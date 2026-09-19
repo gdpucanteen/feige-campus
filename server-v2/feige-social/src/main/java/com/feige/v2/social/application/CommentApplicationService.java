@@ -88,6 +88,16 @@ public final class CommentApplicationService {
         return write(ctx, contentId, parentCommentId, body, anonymous, ContentInteractionVerb.REPLY);
     }
 
+    /**
+     * 楼中楼回复的 REST 入口（契约 {@code POST /api/v2/comments/{id}/replies}）：
+     * 路径里只有父评论 ID，内容 ID 由父评论事实反查——由客户端提交内容 ID 会引入
+     * "评论挂在 A 内容下、父评论属于 B 内容"的伪造面。
+     */
+    public CommentView replyTo(SocialCommandContext ctx, PublicId parentCommentId, String body, boolean anonymous) {
+        Comment parent = load(parentCommentId);
+        return reply(ctx, parent.contentId(), parent.id(), body, anonymous);
+    }
+
     private CommentView write(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId, String body,
                               boolean anonymous, ContentInteractionVerb verb) {
         long contentTenant = contentAccess.tenantOf(contentId)

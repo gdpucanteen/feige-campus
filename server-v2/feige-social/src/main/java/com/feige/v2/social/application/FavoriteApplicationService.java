@@ -103,6 +103,39 @@ public final class FavoriteApplicationService {
         return result;
     }
 
+    /** 契约 {@code FavoriteItem} 视图（POST /api/v2/favorites/folders/{id}/items 的响应面）。 */
+    public record FavoriteItemView(PublicId favoriteItemId, PublicId folderId, ReactionTargetType targetType,
+                                   PublicId targetId, java.time.Instant createdAt, boolean created) {
+    }
+
+    /**
+     * 收藏任意支持的目标到指定文件夹（契约 {@code FavoriteItemCreateRequest.targetType}）。
+     *
+     * <p>契约枚举包含 LISTING / COURSE，但当前反应事实表只建模了 CONTENT / COMMENT 两类目标；
+     * 商品与课程收藏要等交易/课程上下文提供幂等事实表后再放开——静默映射到 CONTENT
+     * 会让"取消收藏商品"误删内容事实，宁可显式 400。
+     *
+     * @param created false = 幂等重放：返回既有收藏事实
+     */
+    public FavoriteItemView favoriteItem(SocialCommandContext ctx, PublicId folderId,
+                                         ReactionTargetType targetType, PublicId targetId) {
+        if (targetType != ReactionTargetType.CONTENT && targetType != ReactionTargetType.COMMENT) {
+            throw ErrorCode.VALIDATION_FAILED.of("暂只支持收藏内容与评论，商品/课程收藏待相应上下文接入");
+        }
+        FavoriteFolder folder = load(folderId);
+        folder.requireOwner(ctx.actorId());
+        ReactionApplicationService.Result result = reactionService.react(ctx, targetId, targetType,
+                ReactionKind.FAVORITE, folderId);
+        if (result.created()) {
+            folder.addItem(time.now());
+            folders.update(folder, folder.lockVersion() - 1);
+        }
+        Reaction fact = reactions.findByTargetAndActor(targetId, targetType, ctx.actorId(), ReactionKind.FAVORITE)
+                .orElseThrow(() -> ErrorCode.CONFLICT.of("收藏事实在写入后不可追溯"));
+        return new FavoriteItemView(fact.reactionId(), folderId, targetType, targetId, fact.createdAt(),
+                result.created());
+    }
+
     public List<FavoriteFolder> foldersOf(ViewerAccess viewer) {
         if (viewer.anonymous()) {
             throw new V2Exception(ErrorCode.TENANT_CONTEXT_MISSING, "未登录不能查看收藏夹列表");

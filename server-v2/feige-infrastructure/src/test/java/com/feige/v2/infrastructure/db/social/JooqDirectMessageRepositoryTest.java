@@ -1,0 +1,190 @@
+package com.feige.v2.infrastructure.db.social;
+
+import static com.feige.v2.infrastructure.db.social.V2Rejections.assertRejected;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.social.domain.DirectMessage;
+import com.feige.v2.social.domain.DirectMessageStatus;
+
+/**
+ * {@link JooqDirectMessageRepository} 的 SQL 与映射断言：作用域幂等键、1062 重放分类、
+ * <b>派生状态版本的 CAS</b>（表无 version 列）、单条 UPDATE 批量置读、收件人经会话 join 推导。
+ */
+class JooqDirectMessageRepositoryTest {
+
+    private static final Field<byte[]> ID = field(name("id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<byte[]> CONVERSATION_ID = field(name("conversation_id"), byte[].class);
+    private static final Field<byte[]> SENDER_ID = field(name("sender_id"), byte[].class);
+    private static final Field<byte[]> BODY = field(name("body_ciphertext"), byte[].class);
+    private static final Field<byte[]> QUOTED = field(name("quoted_content_id"), byte[].class);
+    private static final Field<String> SCOPE = field(name("client_message_id"), String.class);
+    private static final Field<LocalDateTime> DELIVERED_AT = field(name("delivered_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> READ_AT = field(name("read_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> RECALLED_AT = field(name("recalled_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
+    private static final Field<byte[]> PARTICIPANT_A = field(name("participant_a"), byte[].class);
+    private static final Field<byte[]> PARTICIPANT_B = field(name("participant_b"), byte[].class);
+
+    private static final Field<?>[] ROW = {ID, TENANT_ID, CONVERSATION_ID, SENDER_ID, BODY, QUOTED, SCOPE,
+            DELIVERED_AT, READ_AT, RECALLED_AT, CREATED_AT, PARTICIPANT_A, PARTICIPANT_B};
+
+    private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
+    private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
+    private static final AesGcmCipher CIPHER = new AesGcmCipher(new byte[32]);
+
+    private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
+    private final JooqDirectMessageRepository repository = new JooqDirectMessageRepository(db.dsl(), CIPHER);
+
+    private DirectMessage message() {
+        return DirectMessage.send(PublicId.random(), PublicId.random(), PublicId.random(), PublicId.random(),
+                7301L, null, "私信正文", "dm:actor:dm.send:conv:key-1", T0);
+    }
+
+    @Test
+    @DisplayName("insertIfNew：全列绑定，作用域幂等键落 client_message_id，撤回/已读为 NULL")
+    void insertIfNewBindsAllColumns() {
+        DirectMessage message = message();
+        Optional<DirectMessage> inserted = repository.insertIfNew(message);
+
+        assertThat(inserted).contains(message);
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).startsWith("insert into `direct_message`");
+        Object[] bindings = db.lastBindings();
+        assertThat(bindings[6]).isEqualTo("dm:actor:dm.send:conv:key-1");
+        assertThat(bindings[7]).isNull();
+        assertThat(bindings[8]).isNull();
+        assertThat(bindings[9]).isNull();
+        assertThat(bindings[10]).isEqualTo(UTC_T0);
+        assertThat((byte[]) bindings[4]).as("正文密文")
+                .isNotEqualTo("私信正文".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @DisplayName("insertIfNew 撞 uk_message_client：1062 显式分类返回 empty（幂等重放），其它失败照抛")
+    void duplicateScopeMeansReplay() {
+        db.enqueueDuplicateKey("uk_message_client");
+        assertThat(repository.insertIfNew(message())).isEmpty();
+
+        db.enqueueFailure(new org.jooq.exception.DataAccessException("connection dead"));
+        org.assertj.core.api.Assertions.assertThatExceptionOfType(org.jooq.exception.DataAccessException.class)
+                .isThrownBy(() -> repository.insertIfNew(message()));
+    }
+
+    @Test
+    @DisplayName("update：CAS 谓词是派生状态版本（delivered/read/recalled 计数），不是先查后改")
+    void updateUsesDerivedVersionCas() {
+        DirectMessage message = message();
+        message.markDelivered(T0.plusSeconds(1));
+
+        db.enqueueUpdateCount(1);
+        repository.update(message, 1L);
+
+        String where = db.wherePart();
+        assertThat(where).contains("`id` = ?");
+        assertThat(where).contains("`delivered_at` is not null");
+        assertThat(where).contains("`read_at` is not null");
+        assertThat(where).contains("`recalled_at` is not null");
+        Object[] bindings = db.lastBindings();
+        assertThat(bindings[2]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC));
+        assertThat(bindings[6]).as("派生版本谓词绑定 1").isEqualTo(1L);
+
+        db.enqueueUpdateCount(0);
+        assertRejected(com.feige.v2.kernel.error.ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "派生状态版本冲突",
+                () -> repository.update(message, 1L));
+    }
+
+    @Test
+    @DisplayName("版本不连续在写库前拒绝：调用方带着错误期望版本进不来")
+    void versionDiscontinuityRejectedEarly() {
+        DirectMessage message = message();
+        assertRejected(com.feige.v2.kernel.error.ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "乐观锁版本不连续",
+                () -> repository.update(message, 5L));
+        assertThat(db.statementCount()).as("未产生任何写库").isZero();
+    }
+
+    @Test
+    @DisplayName("读取映射：状态按 recalled/read/delivered 推导，收件人取会话里非发送方一方")
+    void mapDerivesStatusAndRecipient() {
+        PublicId messageId = PublicId.random();
+        PublicId conversationId = PublicId.random();
+        PublicId sender = PublicId.random();
+        PublicId recipient = PublicId.random();
+        byte[] body = CIPHER.encrypt("还原正文", JooqDirectMessageRepository.bodyAad(messageId));
+        db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(messageId.uuid()), 7301L,
+                UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), body, null, "scope-x",
+                LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC), null, null, UTC_T0,
+                UuidBytes.toBytes(sender.uuid()), UuidBytes.toBytes(recipient.uuid())});
+
+        DirectMessage restored = repository.findById(messageId).orElseThrow();
+        assertThat(restored.recipientId()).isEqualTo(recipient);
+        assertThat(restored.status()).isEqualTo(DirectMessageStatus.DELIVERED);
+        assertThat(restored.deliveredAt()).isEqualTo(T0.plusSeconds(1));
+        assertThat(restored.persistedBodyForStorage()).isEqualTo("还原正文");
+        assertThat(restored.lockVersion()).as("派生版本 = 1 + delivered").isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("批量置读：单条 UPDATE 同时筛选对方消息与未读状态，返回影响行数")
+    void markConversationReadIsSingleConditionalUpdate() {
+        db.enqueueUpdateCount(3);
+        PublicId conversationId = PublicId.random();
+        PublicId reader = PublicId.random();
+
+        int marked = repository.markConversationRead(conversationId, reader, T0);
+
+        assertThat(marked).isEqualTo(3);
+        assertThat(db.last().normalised()).startsWith("update `direct_message`");
+        assertThat(db.wherePart()).contains("`sender_id` <> ?")
+                .contains("`read_at` is null")
+                .contains("`recalled_at` is null");
+        Object[] bindings = db.lastBindings();
+        assertThat(bindings[0]).isEqualTo(LocalDateTime.ofInstant(T0, ZoneOffset.UTC));
+        assertThat(bindings[1]).isEqualTo(UuidBytes.toBytes(conversationId.uuid()));
+    }
+
+    @Test
+    @DisplayName("离线补发：join 会话取收件人（participant_a/b），delivered_at IS NULL 过滤")
+    void undeliveredForJoinsConversation() {
+        db.enqueueEmptySelect();
+        List<DirectMessage> pending = repository.undeliveredFor(PublicId.random(), 50);
+
+        assertThat(pending).isEmpty();
+        assertThat(db.last().normalised()).contains("join `conversation`");
+        assertThat(db.last().normalised()).contains("`delivered_at` is null");
+        assertThat(db.lastBindings()[db.lastBindings().length - 1]).as("LIMIT 绑定").isEqualTo(50L);
+    }
+
+    @Test
+    @DisplayName("未读计数：对方 + 未读 + 未撤回 + 已读位点之后")
+    void unreadCountFiltersByReadPoint() {
+        db.enqueueRows(new Field<?>[] {field(name("count(*)"), Integer.class)}, new Object[] {4});
+        PublicId conversationId = PublicId.random();
+        PublicId reader = PublicId.random();
+
+        assertThat(repository.unreadCount(conversationId, reader, T0)).isEqualTo(4L);
+
+        Object[] bindings = db.lastBindings();
+        assertThat(bindings[0]).isEqualTo(UuidBytes.toBytes(conversationId.uuid()));
+        assertThat(bindings[1]).isEqualTo(UuidBytes.toBytes(reader.uuid()));
+        assertThat(bindings[2]).isEqualTo(UTC_T0);
+    }
+}

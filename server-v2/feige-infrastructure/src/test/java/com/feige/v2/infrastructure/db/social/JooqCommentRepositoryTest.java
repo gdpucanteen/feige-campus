@@ -1,0 +1,231 @@
+package com.feige.v2.infrastructure.db.social;
+
+import static com.feige.v2.infrastructure.db.social.V2Rejections.assertRejected;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Locale;
+
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.CommentStatus;
+
+/**
+ * {@link JooqCommentRepository} 的 SQL 与映射断言：内容快照继承、正文 AAD、
+ * CAS 谓词、1062 显式分类、顶层/楼中楼 keyset 分页（limit+1 探测）。
+ */
+class JooqCommentRepositoryTest {
+
+    private static final Field<byte[]> ID = field(name("id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<byte[]> CONTENT_ID = field(name("content_id"), byte[].class);
+    private static final Field<byte[]> PARENT_ID = field(name("parent_id"), byte[].class);
+    private static final Field<byte[]> ROOT_ID = field(name("root_id"), byte[].class);
+    private static final Field<byte[]> AUTHOR_ID = field(name("author_id"), byte[].class);
+    private static final Field<byte[]> BODY = field(name("body_ciphertext"), byte[].class);
+    private static final Field<Boolean> ANONYMOUS = field(name("anonymous"), Boolean.class);
+    private static final Field<byte[]> PSEUDONYM = field(name("author_pseudonym_id"), byte[].class);
+    private static final Field<String> VERIFICATION = field(name("author_verification"), String.class);
+    private static final Field<String> STATE = field(name("state"), String.class);
+    private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> DELETED_AT = field(name("deleted_at"), LocalDateTime.class);
+    private static final Field<Long> VERSION = field(name("version"), Long.class);
+    /** 适配器给楼中楼计数子查询起了别名 reply_count：Record 按名字匹配。 */
+    private static final Field<Integer> REPLY_COUNT = field(name("reply_count"), Integer.class);
+    private static final Field<Long> CONTENT_POLICY_VERSION = field(name("policy_version"), Long.class);
+    private static final Field<Long> CONTENT_VERIFICATION_SCHOOL =
+            field(name("author_verification_school_id"), Long.class);
+
+    private static final Field<?>[] ROW = {ID, TENANT_ID, CONTENT_ID, PARENT_ID, ROOT_ID, AUTHOR_ID, BODY, ANONYMOUS,
+            PSEUDONYM, VERIFICATION, STATE, CREATED_AT, DELETED_AT, VERSION, REPLY_COUNT};
+
+    private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
+    private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
+    private static final AesGcmCipher CIPHER = new AesGcmCipher(new byte[32]);
+
+    private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
+    private final JooqCommentRepository repository = new JooqCommentRepository(db.dsl(), CIPHER);
+
+    private Comment comment() {
+        return Comment.post(PublicId.random(), PublicId.random(), 7301L, PublicId.random(), false, null,
+                VerificationStatus.VERIFIED, "评论正文", T0);
+    }
+
+    private void enqueueContentSnapshot(long policyVersion) {
+        db.enqueueRows(new Field<?>[] {CONTENT_POLICY_VERSION, CONTENT_VERIFICATION_SCHOOL},
+                new Object[] {policyVersion, 7301L});
+    }
+    @Test
+    @DisplayName("插入：先读内容行继承快照（policy_version/校验学校），再全列绑定写评论且正文为密文")
+    void insertInheritsSnapshotFromContent() {
+        Comment comment = comment();
+        enqueueContentSnapshot(9L);
+
+        repository.insert(comment);
+
+        assertThat(db.statementCount()).isEqualTo(2);
+        assertThat(db.executed().get(0).sql()).containsIgnoringCase("from `content`");
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).startsWith("insert into `content_comment`");
+        Object[] bindings = db.lastBindings();
+        assertThat(bindings[0]).isEqualTo(UuidBytes.toBytes(comment.id().uuid()));
+        assertThat(bindings[7]).isEqualTo(false);
+        assertThat(bindings[9]).isEqualTo("VERIFIED");
+        assertThat(bindings[10]).isEqualTo("PUBLISHED");
+        assertThat(bindings[11]).isEqualTo(UTC_T0);
+        assertThat(bindings[13]).isEqualTo(1L);
+        assertThat(bindings[14]).as("继承内容行的 policy_version").isEqualTo(9L);
+        assertThat(bindings[15]).as("继承内容行的认证学校").isEqualTo(7301L);
+        assertThat((byte[]) bindings[6]).as("正文必须以密文落库")
+                .isNotEqualTo(comment.persistedBodyForStorage().getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @DisplayName("内容不存在：插入前的快照读取落空，按 RESOURCE_NOT_FOUND 拒绝而不是编快照")
+    void insertRejectsWhenContentMissing() {
+        assertThatExceptionOfType(V2Exception.class)
+                .isThrownBy(() -> repository.insert(comment()))
+                .satisfies(error -> assertThat(error.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    @Test
+    @DisplayName("插入撞唯一键：只有数据库判定的 1062 才转 CONFLICT，其它失败原样上抛")
+    void insertDuplicateKeyIsClassifiedExplicitly() {
+        enqueueContentSnapshot(9L);
+        db.enqueueDuplicateKey("PRIMARY");
+        assertRejected(ErrorCode.CONFLICT, "已存在", () -> repository.insert(comment()));
+
+        Comment comment = comment();
+        enqueueContentSnapshot(9L);
+        db.enqueueFailure(new DataAccessException("connection dead"));
+        assertThatExceptionOfType(DataAccessException.class)
+                .isThrownBy(() -> repository.insert(comment));
+    }
+
+    @Test
+    @DisplayName("楼中楼回复：parent/root 绑定与父评论一致，匿名评论写别名")
+    void replyBindsParentAndRoot() {
+        Comment parent = comment();
+        enqueueContentSnapshot(9L);
+        repository.insert(parent);
+        enqueueContentSnapshot(9L);
+
+        Comment reply = Comment.reply(parent, PublicId.random(), PublicId.random(), true, PublicId.random(),
+                VerificationStatus.VERIFIED, "回复", T0);
+        repository.insert(reply);
+
+        Object[] bindings = db.lastBindings();
+        assertThat(bindings[3]).isEqualTo(UuidBytes.toBytes(parent.id().uuid()));
+        assertThat(bindings[4]).isEqualTo(UuidBytes.toBytes(parent.id().uuid()));
+        assertThat(bindings[7]).isEqualTo(true);
+        assertThat(bindings[8]).isEqualTo(UuidBytes.toBytes(reply.pseudonymId().uuid()));
+    }
+
+    @Test
+    @DisplayName("更新走 CAS：WHERE id = ? AND version = ?，0 行即乐观锁冲突，版本不连续提前拒绝")
+    void updateIsCasOnVersion() {
+        Comment comment = comment();
+        assertRejected(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "乐观锁版本不连续",
+                () -> repository.update(comment, 5L));
+
+        db.enqueueUpdateCount(0);
+        assertRejected(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "乐观锁冲突",
+                () -> repository.update(comment, 0L));
+
+        db.enqueueUpdateCount(1);
+        Comment edited = comment.editBody("编辑后", T0.plusSeconds(1));
+        repository.update(edited, 1L);
+        assertThat(db.wherePart()).contains("`version` = ?");
+        assertThat(db.setPart()).contains("`state` = ?").contains("`version` = ?");
+        Object[] bindings = db.lastBindings();
+        assertThat(bindings[3]).as("SET version = expected + 1").isEqualTo(2L);
+        assertThat(bindings[5]).as("CAS 谓词绑定期望版本").isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("读取映射：状态列还原、正文 AAD 解密、楼中楼计数来自子查询列")
+    void findByIdMapsRow() {
+        PublicId commentId = PublicId.random();
+        byte[] body = CIPHER.encrypt("映射正文", JooqCommentRepository.bodyAad(commentId));
+        db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(commentId.uuid()), 7301L,
+                UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
+                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, "VERIFIED", "HIDDEN",
+                UTC_T0, null, 4L, 7});
+
+        Comment restored = repository.findById(commentId).orElseThrow();
+
+        assertThat(restored.status()).isEqualTo(CommentStatus.HIDDEN_BY_REPORT);
+        assertThat(restored.replyCount()).isEqualTo(7);
+        assertThat(restored.lockVersion()).isEqualTo(4L);
+        assertThat(restored.persistedBodyForStorage()).isEqualTo("映射正文");
+        assertThat(restored.createdAt()).isEqualTo(T0);
+    }
+
+    @Test
+    @DisplayName("未知状态列必须显式报错，而不是静默映射成 VISIBLE")
+    void unknownStateFailsLoudly() {
+        PublicId commentId = PublicId.random();
+        byte[] body = CIPHER.encrypt("正文", JooqCommentRepository.bodyAad(commentId));
+        db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(commentId.uuid()), 1L,
+                UuidBytes.toBytes(PublicId.random().uuid()), null, UuidBytes.toBytes(commentId.uuid()),
+                UuidBytes.toBytes(PublicId.random().uuid()), body, false, null, "VERIFIED", "MYSTERY",
+                UTC_T0, null, 1L, 0});
+
+        assertThatExceptionOfType(V2Exception.class)
+                .isThrownBy(() -> repository.findById(commentId).orElseThrow())
+                .satisfies(error -> assertThat(error.detail()).contains("MYSTERY"));
+    }
+
+    @Test
+    @DisplayName("顶层列表：parent_id IS NULL + keyset 游标 + limit+1 探测")
+    void topLevelPageUsesKeyset() {
+        Comment first = comment();
+        enqueueContentSnapshot(1L);
+        repository.insert(first);
+
+        db.enqueueEmptySelect();
+        String cursor = first.id().value();
+        assertThat(repository.topLevelOf(PublicId.random(), cursor, 20).items()).isEmpty();
+        RecordingDatabase.Executed executed = db.last();
+        assertThat(executed.normalised()).contains("`parent_id` is null");
+        assertThat(executed.normalised()).contains("`content_comment`.`id` < ?");
+        Object[] bindings = executed.bindings();
+        assertThat(bindings[1]).isEqualTo(UuidBytes.toBytes(first.id().uuid()));
+        assertThat(bindings[2]).isEqualTo(21L);
+    }
+
+    @Test
+    @DisplayName("楼中楼列表：root_id 过滤且父评论自身（parent_id IS NULL）不会混入")
+    void repliesPageExcludesRoot() {
+        db.enqueueEmptySelect();
+        repository.repliesOf(PublicId.random(), null, 10);
+        assertThat(db.last().normalised()).contains("`root_id` = ?");
+        assertThat(db.last().normalised()).contains("`parent_id` is not null");
+        assertThat(db.lastBindings()[1]).isEqualTo(11L);
+    }
+
+    @Test
+    @DisplayName("计数与最近列表：recent 有 LIMIT 硬上界，无游标")
+    void countAndRecentAreBounded() {
+        db.enqueueEmptySelect();
+        assertThat(repository.recentOf(PublicId.random(), 5)).isEmpty();
+        assertThat(db.last().normalised()).contains("limit ?");
+        assertThat(db.lastBindings()[1]).isEqualTo(5L);
+    }
+}

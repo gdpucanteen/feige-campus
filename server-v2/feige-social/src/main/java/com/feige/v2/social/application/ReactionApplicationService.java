@@ -50,6 +50,18 @@ public final class ReactionApplicationService {
     }
 
     /**
+     * 契约 {@code Reaction} 视图（POST /api/v2/reactions 的响应面）：
+     * {@link Result} 只带业务结果不带事实 ID，而契约要求返回表态事实本身（id/createdAt），
+     * 因此 REST 出口用本视图，内部协作继续用 {@link Result}。
+     *
+     * @param created false = 幂等重放：返回的是既有事实，计数与首次一致
+     */
+    public record ReactionFactView(PublicId reactionId, ReactionTargetType targetType, PublicId targetId,
+                                   ReactionKind kind, long totalCounter, java.time.Instant createdAt,
+                                   boolean created) {
+    }
+
+    /**
      * @param folderId 仅 {@link ReactionKind#FAVORITE} 需要；其余类型必须为 null（由 Reaction 构造期校验）
      */
     public Result react(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
@@ -79,6 +91,44 @@ public final class ReactionApplicationService {
             return false;
         }
         return reactions.revoke(targetId, targetType, ctx.actorId(), kind, active.get().revoked(time.now()));
+    }
+
+    /**
+     * 按事实 ID 撤回表态（契约 {@code DELETE /api/v2/reactions/{id}}）。
+     *
+     * <p>只能撤回<b>自己</b>的生效事实：按 (actorId, tenantId) 定位，别人的事实 ID 与不存在同样 404，
+     * 不给探测者区分"存在但不属于你"的信号。撤回前的访问判定复用 {@link #cancel}。
+     */
+    public boolean cancelById(SocialCommandContext ctx, PublicId reactionId) {
+        Reaction reaction = reactions.findActiveById(ctx.actorId(), ctx.tenantId(), reactionId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("表态不存在或已撤回"));
+        return cancel(ctx, reaction.targetId(), reaction.targetType(), reaction.kind());
+    }
+
+    /**
+     * 表态并返回契约视图（POST /api/v2/reactions）。
+     *
+     * <p>幂等重放时按首次事实返回：事实槽位（actor + target + kind）唯一，
+     * {@code created=false} 也回填同一 id 与 createdAt，客户端重试拿到稳定结果。
+     */
+    public ReactionFactView apply(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
+                                  ReactionKind kind) {
+        Result result = react(ctx, targetId, targetType, kind, null);
+        Reaction fact = reactions.findByTargetAndActor(targetId, targetType, ctx.actorId(), kind)
+                .orElseThrow(() -> ErrorCode.CONFLICT.of("表态事实在写入后不可追溯"));
+        return new ReactionFactView(fact.reactionId(), targetType, targetId, kind, result.tally(),
+                fact.createdAt(), result.created());
+    }
+
+    /** 目标的公开表态总数（{@code Comment.reactionCount} 等列表口径）：只累计公开计数型档位。 */
+    public long totalCountOf(PublicId targetId, ReactionTargetType targetType) {
+        long total = 0;
+        for (ReactionKind kind : ReactionKind.values()) {
+            if (kind.publicCountable()) {
+                total += reactions.tally(targetId, targetType, kind);
+            }
+        }
+        return total;
     }
 
     public long tally(PublicId targetId, ReactionTargetType targetType, ReactionKind kind) {
@@ -143,8 +193,7 @@ public final class ReactionApplicationService {
     /** 收藏与转发是私人动作，不通知作者，避免"谁收藏了我"成为隐私泄漏。 */
     private static Notification.NotificationAction actionOf(ReactionKind kind) {
         return switch (kind) {
-            case LIKE -> Notification.NotificationAction.LIKE;
-            case THANKS -> Notification.NotificationAction.LIKE;
+            case LIKE, AGREE, INSIGHTFUL, FUNNY, SAD, THANKS -> Notification.NotificationAction.LIKE;
             case REPOST -> Notification.NotificationAction.REPOST;
             default -> throw new V2Exception(ErrorCode.VALIDATION_FAILED, kind + " 不产生通知");
         };

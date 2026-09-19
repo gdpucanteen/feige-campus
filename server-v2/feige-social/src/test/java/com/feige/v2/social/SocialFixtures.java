@@ -146,7 +146,7 @@ public final class SocialFixtures {
                     reactionService, settings, time);
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
                     moderation, settings, time);
-            this.followService = new FollowApplicationService(follows, privacy, notificationService, time);
+            this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
                     contentSummaries, realtime, actors, notificationService, events, settings, time);
         }

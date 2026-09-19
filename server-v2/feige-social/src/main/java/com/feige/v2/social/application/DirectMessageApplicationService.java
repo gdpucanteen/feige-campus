@@ -86,6 +86,21 @@ public final class DirectMessageApplicationService {
                               boolean replay) {
     }
 
+    /** 契约 {@code DmConversation} 视图：peer 是对方参与者的公开标识。 */
+    public record DmConversationView(PublicId conversationId, PublicId peerUserId, String peerHandle,
+                                     java.time.Instant lastMessageAt, long unreadCount,
+                                     java.time.Instant createdAt) {
+    }
+
+    /** 契约 {@code DmMessage} 发送结果：REST 出口需要完整消息事实而不是回执摘要。 */
+    public record SentMessage(PublicId conversationId, MessageView message, boolean replay) {
+    }
+
+    /** 契约 {@code DmReadReceipt}。 */
+    public record ReadReceiptView(PublicId messageId, PublicId conversationId, java.time.Instant readAt,
+                                  long unreadCount) {
+    }
+
     // ------------------------------------------------------------------ 会话
 
     public Conversation open(SocialCommandContext ctx, PublicId recipientId) {
@@ -110,6 +125,38 @@ public final class DirectMessageApplicationService {
 
     public CursorPage<Conversation> listConversations(SocialCommandContext ctx, String cursor, int limit) {
         return conversations.pageOf(ctx.actorId(), ctx.tenantId(), cursor, settings.clamp(limit, 100));
+    }
+
+    /**
+     * 会话列表的契约视图（GET /api/v2/dm/conversations）。
+     *
+     * <p>{@code lastMessagePreview} 契约里可空：当前仓储端口没有"每会话最后一条消息"的查询，
+     * 编造预览要么逐会话翻消息页（N+1），要么复制消息事实（两个真源），
+     * 先返回 null 等端口补齐（登记为缺口），{@code lastMessageAt} 仍真实可用。
+     */
+    public CursorPage<DmConversationView> conversationViews(SocialCommandContext ctx, String cursor, int limit) {
+        CursorPage<Conversation> page = listConversations(ctx, cursor, limit);
+        List<DmConversationView> views = new ArrayList<>(page.items().size());
+        for (Conversation conversation : page.items()) {
+            views.add(conversationView(ctx, conversation));
+        }
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
+    private DmConversationView conversationView(SocialCommandContext ctx, Conversation conversation) {
+        PublicId peer = conversation.otherParticipant(ctx.actorId());
+        String peerHandle = actors.findActor(peer).map(actor -> actor.handle())
+                .orElse(peer.value().substring(0, 8));
+        long unread = messages.unreadCount(conversation.id(), ctx.actorId(),
+                conversation.lastReadAt(ctx.actorId()));
+        return new DmConversationView(conversation.id(), peer, peerHandle, conversation.lastMessageAt(), unread,
+                conversation.createdAt());
+    }
+
+    /** 打开（或复用）与某用户的会话并返回契约视图（POST /api/v2/dm/conversations）。 */
+    public DmConversationView openView(SocialCommandContext ctx, PublicId recipientId) {
+        Conversation conversation = open(ctx, recipientId);
+        return conversationView(ctx, conversation);
     }
 
     // ------------------------------------------------------------------ 发送
@@ -153,6 +200,47 @@ public final class DirectMessageApplicationService {
     }
 
     // ------------------------------------------------------------------ 撤回 / 已读
+
+    /**
+     * REST 发送入口（契约 {@code POST /api/v2/dm/conversations/{id}/messages}）：
+     * 路径定位会话、校验参与权后按既有 {@link #send} 语义投递。
+     * {@code quotedContentId} 对应契约的卡片消息（cardId），文本消息传 null。
+     */
+    public SentMessage sendIn(SocialCommandContext ctx, PublicId conversationId, String body,
+                              PublicId quotedContentId) {
+        Conversation conversation = loadConversation(conversationId);
+        conversation.requireParticipant(ctx.actorId());
+        SendReceipt receipt = send(ctx, conversation.otherParticipant(ctx.actorId()), body, quotedContentId);
+        DirectMessage stored = load(receipt.messageId());
+        return new SentMessage(receipt.conversationId(), toView(ctx.viewerAccess(), stored), receipt.replay());
+    }
+
+    /** 撤回并返回撤回后的消息视图（契约 {@code POST /api/v2/dm/messages/{id}/recall} 返回 200）。 */
+    public MessageView revokeView(SocialCommandContext ctx, PublicId messageId) {
+        revoke(ctx, messageId);
+        DirectMessage message = load(messageId);
+        return toView(ctx.viewerAccess(), message);
+    }
+
+    /**
+     * 按消息 ID 标记已读（契约 {@code PUT /api/v2/dm/messages/{id}/read}）。
+     *
+     * <p>已读语义挂在会话位点而不是单条消息上：把位点推进到"此刻"，该会话内更早的消息一并已读，
+     * 这是防"逐条点亮"闪烁的既定模型。重复调用幂等：位点只前进不回退，回执永远返回当前未读数。
+     */
+    public ReadReceiptView markMessageRead(SocialCommandContext ctx, PublicId messageId) {
+        DirectMessage message = load(messageId);
+        Conversation conversation = loadConversation(message.conversationId());
+        conversation.requireParticipant(ctx.actorId());
+        long expected = conversation.lockVersion();
+        java.time.Instant readAt = time.now();
+        conversation.markRead(ctx.actorId(), readAt);
+        conversations.update(conversation, expected);
+        messages.markConversationRead(conversation.id(), ctx.actorId(), readAt);
+        long unread = messages.unreadCount(conversation.id(), ctx.actorId(),
+                conversation.lastReadAt(ctx.actorId()));
+        return new ReadReceiptView(message.id(), conversation.id(), readAt, unread);
+    }
 
     /** 撤回保留事实：正文仍在表里，只是对所有参与者呈现占位。 */
     public void revoke(SocialCommandContext ctx, PublicId messageId) {

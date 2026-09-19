@@ -1,0 +1,354 @@
+package com.feige.v2.infrastructure.db.social;
+
+import static com.feige.v2.infrastructure.db.social.SocialValues.bytes;
+import static com.feige.v2.infrastructure.db.social.SocialValues.id;
+import static com.feige.v2.infrastructure.db.social.SocialValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.social.SocialValues.requireColumn;
+import static com.feige.v2.infrastructure.db.social.SocialValues.requireInstant;
+import static com.feige.v2.infrastructure.db.social.SocialValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.social.domain.Reaction;
+import com.feige.v2.social.domain.ReactionKind;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.port.ReactionRepository;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code content_reaction}（V1）的 jOOQ 仓储。
+ *
+ * <p>幂等与计数：主键是 {@code idempotency_key}，另有
+ * {@code uk_reaction (account_id, target_type, target_id, kind)}——"每 (actor, target, kind) 一行"。
+ * 因此并发重复提交只有一条生效（1062 → 返回 empty）；取消/再反应都在同一行上以
+ * {@code revoked_at} 的状态 CAS 完成（查影响行数），计数永远由
+ * {@code COUNT(*) WHERE revoked_at IS NULL} 推导，不做读改写。
+ *
+ * <p>与领域模型的差异（已登记进端口/表不匹配清单）：聚合注释说"取消追加一条 active=false 的事实"，
+ * V1 表的唯一键只允许每 (actor, target, kind) 一行，追加会被数据库拒绝——适配器退化为
+ * 同行状态翻转，历史时刻仍由 {@code created_at/revoked_at} 保留。
+ *
+ * <p>{@code reactionId} 无列：按 {@link SocialValues#syntheticId} 从
+ * (account, targetType, targetId, kind, createdAt) 确定性派生。FAVORITE 反应的 {@code folderId}
+ * 由 {@code favorite_item × favorite_folder} 的相关子查询回读（按所有者过滤，LIMIT 1，
+ * 同一内容被同一人收进多个文件夹时任取其一，条目归属仍以 favorite_item 行为准）。
+ */
+public final class JooqReactionRepository implements ReactionRepository {
+
+    private static final Table<?> REACTION = table(name("content_reaction"));
+
+    private static final Field<Long> TENANT_ID = field(name("content_reaction", "tenant_id"), Long.class);
+    private static final Field<byte[]> ACCOUNT_ID = field(name("content_reaction", "account_id"), byte[].class);
+    private static final Field<String> TARGET_TYPE = field(name("content_reaction", "target_type"), String.class);
+    private static final Field<byte[]> TARGET_ID = field(name("content_reaction", "target_id"), byte[].class);
+    private static final Field<String> KIND = field(name("content_reaction", "kind"), String.class);
+    private static final Field<String> IDEMPOTENCY_KEY =
+            field(name("content_reaction", "idempotency_key"), String.class);
+    private static final Field<LocalDateTime> CREATED_AT =
+            field(name("content_reaction", "created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> REVOKED_AT =
+            field(name("content_reaction", "revoked_at"), LocalDateTime.class);
+
+    /** FAVORITE 反应回读收藏夹归属：必须按所有者过滤，否则会把别人文件夹里的同名内容算进来。 */
+    private static final Field<byte[]> FOLDER_ID = field(
+            "(select i.folder_id from favorite_item i join favorite_folder f on f.id = i.folder_id "
+                    + "and f.account_id = {0} where i.content_id = {1} limit 1)", byte[].class, ACCOUNT_ID,
+            TARGET_ID).as("folder_id");
+
+    private static final Field<?>[] COLUMNS = {TENANT_ID, ACCOUNT_ID, TARGET_TYPE, TARGET_ID, KIND,
+            IDEMPOTENCY_KEY, CREATED_AT, REVOKED_AT, FOLDER_ID};
+
+    private static final Table<?> FAVORITE_ITEM = table(name("favorite_item"));
+
+    private final DSLContext dsl;
+
+    public JooqReactionRepository(DSLContext dsl) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+    }
+
+    @Override
+    public Optional<Reaction> insertIfNew(Reaction reaction) {
+        Objects.requireNonNull(reaction, "reaction");
+        try {
+            dsl.insertInto(REACTION)
+                    .set(TENANT_ID, reaction.tenantId())
+                    .set(ACCOUNT_ID, bytes(reaction.actorId()))
+                    .set(TARGET_TYPE, reaction.targetType().name())
+                    .set(TARGET_ID, bytes(reaction.targetId()))
+                    .set(KIND, reaction.kind().name())
+                    .set(IDEMPOTENCY_KEY, requireKey(reaction.scopedIdempotencyKey()))
+                    .set(CREATED_AT, utc(reaction.createdAt()))
+                    .set(REVOKED_AT, utc(reaction.revokedAt()))
+                    .execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            // (actor, target, kind) 已有行：生效中 = 幂等重放（empty）；已撤销 = CAS 复活。
+            return reactivateOrReplay(reaction);
+        }
+        registerFavoriteItem(reaction);
+        return Optional.of(reaction);
+    }
+
+    /** 生效中返回 empty（不重复计数）；已撤销则状态 CAS 复活并回读该行的真源字段。 */
+    private Optional<Reaction> reactivateOrReplay(Reaction reaction) {
+        Record existing = selectByKey(reaction.actorId(), reaction.targetType(), reaction.targetId(),
+                reaction.kind());
+        if (existing == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("反应 " + reaction.reactionId() + " 报唯一键冲突后重读不到行："
+                    + "数据库状态异常");
+        }
+        if (existing.get(REVOKED_AT) == null) {
+            return Optional.empty();
+        }
+        int affected = dsl.update(REACTION)
+                .set(REVOKED_AT, (LocalDateTime) null)
+                .where(ACCOUNT_ID.eq(bytes(reaction.actorId())))
+                .and(TARGET_TYPE.eq(reaction.targetType().name()))
+                .and(TARGET_ID.eq(bytes(reaction.targetId())))
+                .and(KIND.eq(reaction.kind().name()))
+                .and(REVOKED_AT.isNotNull())
+                .execute();
+        if (affected == 0) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反应 " + reaction.reactionId()
+                    + " 复活冲突：并发方先行变更");
+        }
+        return Optional.ofNullable(selectByKey(reaction.actorId(), reaction.targetType(), reaction.targetId(),
+                reaction.kind())).map(JooqReactionRepository::map);
+    }
+
+    /**
+     * FAVORITE 事实同步登记 favorite_item（收藏夹条目的唯一真源）。
+     *
+     * <p>条目 PK (folder_id, content_id) 撞行说明"该文件夹已含该内容"——与本次反应一致，
+     * 显式确认存在后按幂等成功处理；目标不是 CONTENT（收藏评论/用户没有文件夹条目模型）不登记。
+     */
+    private void registerFavoriteItem(Reaction reaction) {
+        if (reaction.folderId() == null || reaction.targetType() != ReactionTargetType.CONTENT) {
+            return;
+        }
+        try {
+            dsl.insertInto(FAVORITE_ITEM)
+                    .set(field(name("folder_id"), byte[].class), bytes(reaction.folderId()))
+                    .set(field(name("tenant_id"), Long.class), reaction.tenantId())
+                    .set(field(name("content_id"), byte[].class), bytes(reaction.targetId()))
+                    .set(field(name("created_at"), LocalDateTime.class), utc(reaction.createdAt()))
+                    .execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            if (!dsl.fetchExists(dsl.selectOne().from(FAVORITE_ITEM)
+                    .where(field(name("folder_id"), byte[].class).eq(bytes(reaction.folderId())))
+                    .and(field(name("content_id"), byte[].class).eq(bytes(reaction.targetId()))))) {
+                throw ErrorCode.INTERNAL_ERROR.of("收藏条目 " + reaction.targetId() + " 报唯一键冲突后重读不到行："
+                        + "数据库状态异常");
+            }
+        }
+    }
+
+    @Override
+    public Optional<Reaction> findByTargetAndActor(PublicId targetId, ReactionTargetType targetType,
+                                                   PublicId actorId, ReactionKind kind) {
+        return Optional.ofNullable(selectByKey(actorId, targetType, targetId, kind))
+                .map(JooqReactionRepository::map);
+    }
+
+    @Override
+    public List<Reaction> activeBy(PublicId actorId, long tenantId, ReactionKind kind, int limit) {
+        Objects.requireNonNull(actorId, "actorId");
+        return dsl.select(COLUMNS).from(REACTION)
+                .where(ACCOUNT_ID.eq(bytes(actorId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(KIND.eq(kind.name()))
+                .and(REVOKED_AT.isNull())
+                .orderBy(IDEMPOTENCY_KEY.asc())
+                .limit(Math.max(1, limit))
+                .fetch(JooqReactionRepository::map);
+    }
+
+    @Override
+    public long tally(PublicId targetId, ReactionTargetType targetType, ReactionKind kind) {
+        Objects.requireNonNull(targetId, "targetId");
+        Integer count = dsl.selectCount().from(REACTION)
+                .where(TARGET_TYPE.eq(targetType.name()))
+                .and(TARGET_ID.eq(bytes(targetId)))
+                .and(KIND.eq(kind.name()))
+                .and(REVOKED_AT.isNull())
+                .fetchOne(0, Integer.class);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public boolean revoke(PublicId targetId, ReactionTargetType targetType, PublicId actorId, ReactionKind kind,
+                          Reaction revoked) {
+        Objects.requireNonNull(revoked, "revoked");
+        int affected = dsl.update(REACTION)
+                .set(REVOKED_AT, utc(revoked.revokedAt()))
+                .where(ACCOUNT_ID.eq(bytes(actorId)))
+                .and(TARGET_TYPE.eq(targetType.name()))
+                .and(TARGET_ID.eq(bytes(targetId)))
+                .and(KIND.eq(kind.name()))
+                .and(REVOKED_AT.isNull())
+                .execute();
+        if (affected == 0) {
+            return false;
+        }
+        unregisterFavoriteItem(revoked);
+        return true;
+    }
+
+    private void unregisterFavoriteItem(Reaction revoked) {
+        if (revoked.folderId() == null || revoked.targetType() != ReactionTargetType.CONTENT) {
+            return;
+        }
+        dsl.deleteFrom(FAVORITE_ITEM)
+                .where(field(name("folder_id"), byte[].class).eq(bytes(revoked.folderId())))
+                .and(field(name("content_id"), byte[].class).eq(bytes(revoked.targetId())))
+                .execute();
+    }
+
+    @Override
+    public boolean existsInFolder(PublicId folderId, PublicId targetId, ReactionTargetType targetType,
+                                  PublicId actorId) {
+        return dsl.fetchExists(dsl.selectOne().from(REACTION)
+                .where(ACCOUNT_ID.eq(bytes(actorId)))
+                .and(TARGET_TYPE.eq(targetType.name()))
+                .and(TARGET_ID.eq(bytes(targetId)))
+                .and(KIND.eq(ReactionKind.FAVORITE.name()))
+                .and(REVOKED_AT.isNull())
+                .andExists(dsl.selectOne().from(FAVORITE_ITEM)
+                        .where(field(name("folder_id"), byte[].class).eq(bytes(folderId)))
+                        .and(field(name("content_id"), byte[].class).eq(bytes(targetId)))));
+    }
+
+    @Override
+    public CursorPage<Reaction> pageOfFolder(PublicId folderId, PublicId actorId, String cursor, int limit) {
+        Objects.requireNonNull(folderId, "folderId");
+        byte[] folder = bytes(folderId);
+        // 条目流以 favorite_item 为主表（文件夹成员资格的真源），反应事实按"所有者 + 目标内容"join；
+        // FAVORITE 反应的 folderId 已知，不需要相关子查询回读。
+        Condition inFolder = field(name("i", "folder_id"), byte[].class).eq(folder);
+        if (cursor != null && !cursor.isBlank()) {
+            inFolder = inFolder.and(field(name("i", "content_id"), byte[].class)
+                    .gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        }
+        int bounded = Math.max(1, limit);
+        List<Reaction> fetched = dsl.select(FOLDER_COLUMNS)
+                .from(FAVORITE_ITEM.as("i"))
+                .join(REACTION)
+                .on(ACCOUNT_ID.eq(bytes(actorId)))
+                .and(TARGET_ID.eq(field(name("i", "content_id"), byte[].class)))
+                .and(KIND.eq(ReactionKind.FAVORITE.name()))
+                .and(REVOKED_AT.isNull())
+                .where(inFolder)
+                .orderBy(field(name("i", "created_at"), LocalDateTime.class).asc(),
+                        field(name("i", "content_id"), byte[].class).asc())
+                .limit(bounded + 1)
+                .fetch(row -> mapWithFolder(row, folderId));
+        return SocialValues.pageOf(fetched, bounded, reaction -> reaction.targetId().value());
+    }
+
+    /** 折叠页投影：不含相关子查询列，folderId 由调用处以被分页的文件夹补齐。 */
+    private static final Field<?>[] FOLDER_COLUMNS = {TENANT_ID, ACCOUNT_ID, TARGET_TYPE, TARGET_ID, KIND,
+            IDEMPOTENCY_KEY, CREATED_AT, REVOKED_AT};
+
+    /**
+     * 包级可见：收藏夹"条目移动"用——解析指定夹（按所有者过滤）内条目对应的生效 FAVORITE 反应。
+     * 有界：夹的条目数天然受限，再以 limit 硬兜底，绝不无界扫描。
+     */
+    java.util.List<Reaction> favoritesInFolder(PublicId folderId, int limit) {
+        Objects.requireNonNull(folderId, "folderId");
+        byte[] folder = bytes(folderId);
+        return dsl.select(FOLDER_COLUMNS).from(REACTION)
+                .where(ACCOUNT_ID.eq(field("(select f.account_id from favorite_folder f where f.id = {0})",
+                        byte[].class, folder)))
+                .and(KIND.eq(ReactionKind.FAVORITE.name()))
+                .and(REVOKED_AT.isNull())
+                .andExists(dsl.selectOne().from(FAVORITE_ITEM)
+                        .where(field(name("folder_id"), byte[].class).eq(folder))
+                        .and(field(name("content_id"), byte[].class).eq(TARGET_ID)))
+                .orderBy(CREATED_AT.asc())
+                .limit(Math.max(1, limit))
+                .fetch(row -> mapWithFolder(row, folderId));
+    }
+
+    private Reaction mapWithFolder(Record row, PublicId folderId) {
+        return map(row, folderId);
+    }
+
+    private Record selectByKey(PublicId actorId, ReactionTargetType targetType, PublicId targetId,
+                               ReactionKind kind) {
+        return dsl.select(COLUMNS).from(REACTION)
+                .where(ACCOUNT_ID.eq(bytes(actorId)))
+                .and(TARGET_TYPE.eq(targetType.name()))
+                .and(TARGET_ID.eq(bytes(targetId)))
+                .and(KIND.eq(kind.name()))
+                .limit(1)
+                .fetchOne();
+    }
+
+    static Reaction map(Record row) {
+        return map(row, null);
+    }
+
+    /** @param presetFolderId 折叠页/条目移动等"文件夹已知"的读路径直接给定，免相关子查询列 */
+    private static Reaction map(Record row, PublicId presetFolderId) {
+        PublicId actorId = requireColumn(id(row.get(ACCOUNT_ID)), "account_id", "反应", null);
+        PublicId targetId = requireColumn(id(row.get(TARGET_ID)), "target_id", "反应", actorId);
+        String kindRaw = requireColumn(row.get(KIND), "kind", "反应", actorId);
+        ReactionKind kind = ReactionKind.valueOf(kindRaw);
+        Instant createdAt = requireInstant(row.get(CREATED_AT), "created_at", "反应", actorId);
+        Instant revokedAt = SocialValues.instant(row.get(REVOKED_AT));
+        byte[] folderRaw = null;
+        if (kind.requiresFolder()) {
+            folderRaw = presetFolderId != null ? bytes(presetFolderId) : row.get(FOLDER_ID);
+        }
+        return new Reaction(
+                SocialValues.syntheticId("social-reaction:" + actorId.value() + ":" + kindRaw + ":"
+                        + targetId.value(), createdAt),
+                targetId,
+                requireColumn(targetTypeOf(row.get(TARGET_TYPE)), "target_type", "反应", actorId),
+                requireColumn(row.get(TENANT_ID), "tenant_id", "反应", actorId),
+                actorId,
+                kind,
+                revokedAt == null,
+                id(folderRaw),
+                requireColumn(row.get(IDEMPOTENCY_KEY), "idempotency_key", "反应", actorId),
+                createdAt,
+                revokedAt);
+    }
+
+    private static ReactionTargetType targetTypeOf(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return ReactionTargetType.valueOf(raw);
+    }
+
+    private static String requireKey(String key) {
+        if (key == null || key.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("反应幂等键不得为空");
+        }
+        if (key.length() > 128) {
+            throw ErrorCode.VALIDATION_FAILED.of("反应幂等键超过 128 字符列宽");
+        }
+        return key;
+    }
+}

@@ -1,0 +1,242 @@
+package com.feige.v2.infrastructure.db.social;
+
+import static com.feige.v2.infrastructure.db.social.SocialValues.bytes;
+import static com.feige.v2.infrastructure.db.social.SocialValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.social.SocialValues.id;
+import static com.feige.v2.infrastructure.db.social.SocialValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.social.SocialValues.requireColumn;
+import static com.feige.v2.infrastructure.db.social.SocialValues.requireInstant;
+import static com.feige.v2.infrastructure.db.social.SocialValues.truncate;
+import static com.feige.v2.infrastructure.db.social.SocialValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.port.IdempotentNotificationRepository;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code notification}（V1 + V13）的 jOOQ 仓储（端口 {@link IdempotentNotificationRepository}）。
+ *
+ * <p>双唯一键语义（端口契约）：
+ * <ul>
+ *   <li>业务级 {@code uk_notification_dedupe (recipient_id, dedupe_key)}：
+ *       dedupe_key 存聚合的 scopedIdempotencyKey（收件人+操作者+动作+目标），
+ *       "两个人点同一条内容"不会被合并；insertIfNew 撞键显式按 1062 分类返回 empty。</li>
+ *   <li>事件级 {@code event_id}（V13）：同一事件的扇出是多行，所以是普通索引而非唯一键；
+ *       {@link #findByEventId} 取最早一行用于重放判定。</li>
+ * </ul>
+ *
+ * <p>正文不存（聚合不变量）：title_ciphertext/body_ciphertext 恒 NULL，masked 恒 0；
+ * 渲染由应用层按收件人权限现算。V13 补的 actor_id/content_id/exposed_actor_id 用于聚合重建
+ * （dedupe_key 里的文本不是可反解的真源）。
+ */
+public final class JooqNotificationRepository implements IdempotentNotificationRepository {
+
+    private static final Table<?> NOTIFICATION = table(name("notification"));
+
+    private static final Field<byte[]> ID = field(name("notification", "id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("notification", "tenant_id"), Long.class);
+    private static final Field<byte[]> RECIPIENT_ID = field(name("notification", "recipient_id"), byte[].class);
+    private static final Field<String> DEDUPE_KEY = field(name("notification", "dedupe_key"), String.class);
+    private static final Field<String> EVENT_ID = field(name("notification", "event_id"), String.class);
+    private static final Field<String> KIND = field(name("notification", "kind"), String.class);
+    private static final Field<byte[]> ACTOR_ID = field(name("notification", "actor_id"), byte[].class);
+    private static final Field<byte[]> CONTENT_ID = field(name("notification", "content_id"), byte[].class);
+    private static final Field<byte[]> EXPOSED_ACTOR_ID =
+            field(name("notification", "exposed_actor_id"), byte[].class);
+    private static final Field<String> TARGET_TYPE = field(name("notification", "target_type"), String.class);
+    private static final Field<byte[]> TARGET_ID = field(name("notification", "target_id"), byte[].class);
+    private static final Field<LocalDateTime> READ_AT = field(name("notification", "read_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> CREATED_AT =
+            field(name("notification", "created_at"), LocalDateTime.class);
+
+    static final int KEY_WIDTH = 160;
+    static final int EVENT_WIDTH = 160;
+
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND, ACTOR_ID,
+            CONTENT_ID, EXPOSED_ACTOR_ID, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
+
+    private final DSLContext dsl;
+
+    public JooqNotificationRepository(DSLContext dsl) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+    }
+
+    @Override
+    public Optional<Notification> insertIfNew(Notification notification) {
+        Objects.requireNonNull(notification, "notification");
+        try {
+            dsl.insertInto(NOTIFICATION)
+                    .set(ID, bytes(notification.notificationId()))
+                    .set(TENANT_ID, notification.tenantId())
+                    .set(RECIPIENT_ID, bytes(notification.recipientId()))
+                    .set(DEDUPE_KEY, requireWidth(notification.scopedIdempotencyKey(), KEY_WIDTH, "dedupe_key"))
+                    .set(EVENT_ID, truncate(requireEventId(notification.eventId()), EVENT_WIDTH))
+                    .set(KIND, notification.action().name())
+                    .set(ACTOR_ID, bytes(notification.actorId()))
+                    .set(CONTENT_ID, bytes(notification.contentId()))
+                    .set(EXPOSED_ACTOR_ID, bytes(notification.exposedActorId()))
+                    .set(TARGET_TYPE, notification.targetType().name())
+                    .set(TARGET_ID, bytes(notification.targetId()))
+                    .set(READ_AT, utc(notification.readAt()))
+                    .set(CREATED_AT, utc(notification.createdAt()))
+                    .execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            boolean exists = dsl.fetchExists(dsl.selectOne().from(NOTIFICATION)
+                    .where(RECIPIENT_ID.eq(bytes(notification.recipientId())))
+                    .and(DEDUPE_KEY.eq(notification.scopedIdempotencyKey())));
+            if (exists) {
+                return Optional.empty();
+            }
+            throw ErrorCode.CONFLICT.of("通知 " + notification.notificationId() + " 写入冲突："
+                    + duplicateKeyDetail(ex));
+        }
+        return Optional.of(notification);
+    }
+
+    @Override
+    public Optional<Notification> findByScope(String scopedIdempotencyKey) {
+        return fetchOne(DEDUPE_KEY.eq(requireWidth(scopedIdempotencyKey, KEY_WIDTH, "dedupe_key")));
+    }
+
+    @Override
+    public Optional<Notification> findByEventId(String eventId) {
+        // 同一事件扇出多行（每个收件人一行）：重放判定取最早一行即可。
+        return dsl.select(COLUMNS).from(NOTIFICATION)
+                .where(EVENT_ID.eq(requireEventId(eventId)))
+                .orderBy(CREATED_AT.asc(), ID.asc())
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public Optional<Notification> findById(PublicId notificationId) {
+        Objects.requireNonNull(notificationId, "notificationId");
+        return fetchOne(ID.eq(bytes(notificationId)));
+    }
+
+    @Override
+    public CursorPage<Notification> pageOf(PublicId recipientId, long tenantId, boolean unreadOnly, String cursor,
+                                           int limit) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        Condition condition = RECIPIENT_ID.eq(bytes(recipientId)).and(TENANT_ID.eq(tenantId));
+        if (unreadOnly) {
+            condition = condition.and(READ_AT.isNull());
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            condition = condition.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        }
+        int bounded = Math.max(1, limit);
+        List<Notification> fetched = dsl.select(COLUMNS).from(NOTIFICATION)
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(bounded + 1)
+                .fetch(this::map);
+        return SocialValues.pageOf(fetched, bounded, notification -> notification.notificationId().value());
+    }
+
+    @Override
+    public long unreadCount(PublicId recipientId, long tenantId) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        Integer count = dsl.selectCount().from(NOTIFICATION)
+                .where(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(READ_AT.isNull())
+                .fetchOne(0, Integer.class);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public void markRead(PublicId notificationId, Notification read) {
+        Objects.requireNonNull(read, "read");
+        int affected = dsl.update(NOTIFICATION)
+                .set(READ_AT, utc(read.readAt()))
+                .where(ID.eq(bytes(notificationId)))
+                .and(READ_AT.isNull())
+                .execute();
+        if (affected == 0) {
+            // 已读重复标记是幂等空操作；行不存在才是错误。
+            if (!dsl.fetchExists(dsl.selectOne().from(NOTIFICATION).where(ID.eq(bytes(notificationId))))) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("通知 " + notificationId + " 不存在");
+            }
+        }
+    }
+
+    @Override
+    public int markAllRead(PublicId recipientId, long tenantId, Instant readAt) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        Objects.requireNonNull(readAt, "readAt");
+        // 单条 UPDATE 完成"筛选 + 置读"，读回的行数即生效数，不存在中间态。
+        return dsl.update(NOTIFICATION)
+                .set(READ_AT, utc(readAt))
+                .where(RECIPIENT_ID.eq(bytes(recipientId)))
+                .and(TENANT_ID.eq(tenantId))
+                .and(READ_AT.isNull())
+                .execute();
+    }
+
+    private Optional<Notification> fetchOne(Condition condition) {
+        return dsl.select(COLUMNS).from(NOTIFICATION).where(condition).limit(1)
+                .fetch(this::map).stream().findFirst();
+    }
+
+    Notification map(Record row) {
+        PublicId notificationId = requireColumn(id(row.get(ID)), "id", "通知", null);
+        String action = requireColumn(row.get(KIND), "kind", "通知", notificationId);
+        PublicId actorId = id(row.get(ACTOR_ID));
+        String eventId = row.get(EVENT_ID);
+        return new Notification(notificationId,
+                requireColumn(eventId, "event_id", "通知", notificationId),
+                requireColumn(row.get(DEDUPE_KEY), "dedupe_key", "通知", notificationId),
+                requireColumn(id(row.get(RECIPIENT_ID)), "recipient_id", "通知", notificationId),
+                actorId,
+                Notification.NotificationAction.valueOf(action),
+                Notification.NotificationTargetType.valueOf(
+                        requireColumn(row.get(TARGET_TYPE), "target_type", "通知", notificationId)),
+                requireColumn(id(row.get(TARGET_ID)), "target_id", "通知", notificationId),
+                id(row.get(CONTENT_ID)),
+                requireColumn(row.get(TENANT_ID), "tenant_id", "通知", notificationId),
+                requireInstant(row.get(CREATED_AT), "created_at", "通知", notificationId),
+                SocialValues.instant(row.get(READ_AT)),
+                id(row.get(EXPOSED_ACTOR_ID)),
+                row.get(READ_AT) != null);
+    }
+
+    private static String requireWidth(String value, int max, String column) {
+        if (value == null || value.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知的 " + column + " 不得为空");
+        }
+        if (value.length() > max) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知的 " + column + " 超过 " + max + " 字符列宽");
+        }
+        return value;
+    }
+
+    private static String requireEventId(String eventId) {
+        if (eventId == null || eventId.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知必须携带稳定 eventId（Inbox 唯一键）");
+        }
+        return eventId;
+    }
+}

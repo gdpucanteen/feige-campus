@@ -7,11 +7,19 @@ import com.feige.v2.kernel.error.ErrorCode;
  *
  * <p>收藏/转发会驱动下游（收藏夹、转发流），因此与纯计数型的"感谢"区分：
  * 只有 {@link #requiresFolder()} 的反应才允许携带 folderId。
+ *
+ * <p>{@code AGREE / INSIGHTFUL / FUNNY / SAD} 是契约 {@code Reaction.kind} 的四个表态档位
+ * （见 packages/api-contract/openapi.yaml，契约冻结）：它们与 LIKE 同为公开计数型事实，
+ * 各自独立落行——合并档位会让"多少人觉得有趣"再也回放不出来。
  */
 public enum ReactionKind {
 
     LIKE(true, false),
     THANKS(true, false),
+    AGREE(true, false),
+    INSIGHTFUL(true, false),
+    FUNNY(true, false),
+    SAD(true, false),
     FAVORITE(false, true),
     REPOST(false, false),
     /** 举报不是"反应"，但同样是幂等事实：同一人对同一目标只能有效举报一次。 */

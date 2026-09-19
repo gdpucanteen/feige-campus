@@ -1,11 +1,14 @@
 package com.feige.v2.social.application;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -15,6 +18,7 @@ import com.feige.v2.social.domain.FollowFact;
 import com.feige.v2.social.domain.Notification;
 import com.feige.v2.social.port.FollowRepository;
 import com.feige.v2.social.port.ProfileAccess;
+import com.feige.v2.social.port.SocialActorQueryPort;
 import com.feige.v2.social.port.UserProfilePrivacyPort;
 
 /**
@@ -28,19 +32,31 @@ public final class FollowApplicationService {
 
     private final FollowRepository follows;
     private final UserProfilePrivacyPort privacy;
+    private final SocialActorQueryPort actors;
     private final NotificationApplicationService notifications;
     private final TimeProvider time;
 
     public FollowApplicationService(FollowRepository follows, UserProfilePrivacyPort privacy,
-                                    NotificationApplicationService notifications, TimeProvider time) {
+                                    SocialActorQueryPort actors, NotificationApplicationService notifications,
+                                    TimeProvider time) {
         this.follows = Objects.requireNonNull(follows, "follows");
         this.privacy = Objects.requireNonNull(privacy, "privacy");
+        this.actors = Objects.requireNonNull(actors, "actors");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.time = Objects.requireNonNull(time, "time");
     }
 
     /** @param replay 已存在生效关系：不重复计数、不重复通知 */
     public record FollowResult(boolean created, boolean replay, PublicId followerId, PublicId followeeId) {
+    }
+
+    /** 契约 {@code Follow} 条目：对方公开标识 + 关系发生时间，隐私过滤后再补充展示信息。 */
+    public record FollowEntry(PublicId userId, String handle, VerificationStatus verification,
+                              java.time.Instant followedAt) {
+    }
+
+    /** 契约 {@code FollowState}：当前关系结论，{@code followedAt} 仅在生效关系存在时非空。 */
+    public record FollowStateView(PublicId targetUserId, boolean following, java.time.Instant followedAt) {
     }
 
     public FollowResult follow(SocialCommandContext ctx, PublicId followeeId, String source) {
@@ -72,6 +88,52 @@ public final class FollowApplicationService {
         }
         follows.update(active.followId(), active.unfollow(time.now()));
         return true;
+    }
+
+    /**
+     * 关注或取关并返回当前关系状态（契约 {@code POST /api/v2/follows}）。
+     *
+     * <p>重复关注是幂等重放：返回 {@code following=true} 与首次关注时间，不产生第二条事实、不重复通知。
+     */
+    public FollowStateView setFollow(SocialCommandContext ctx, PublicId targetUserId, boolean follow) {
+        if (!follow) {
+            unfollow(ctx, targetUserId);
+            return new FollowStateView(targetUserId, false, null);
+        }
+        follow(ctx, targetUserId, null);
+        Instant followedAt = follows.findActive(ctx.actorId(), targetUserId)
+                .map(FollowFact::createdAt)
+                .orElse(null);
+        return new FollowStateView(targetUserId, true, followedAt);
+    }
+
+    /**
+     * 关注/粉丝列表的契约条目（GET /api/v2/follows）。
+     *
+     * <p>{@link #following} / {@link #followers} 只回 ID（扇出与可见性判定用同一口径），
+     * REST 出口需要 handle / 认证状态，因此在隐私过滤之后按 ID 补齐展示信息：
+     * 被隐私过滤掉的人不查账号快照，避免"看不见但仍被枚举"。
+     */
+    public CursorPage<FollowEntry> entries(ViewerAccess viewer, PublicId targetId, boolean followers, String cursor,
+                                           int limit) {
+        privacy.accessOf(viewer, targetId).requireProfileVisible();
+        CursorPage<FollowFact> page = followers
+                ? follows.followersOf(targetId, viewer.activeTenantId(), cursor, Math.min(limit, 100))
+                : follows.followingOf(targetId, viewer.activeTenantId(), cursor, Math.min(limit, 100));
+        List<FollowEntry> entries = new ArrayList<>(page.items().size());
+        for (FollowFact fact : page.items()) {
+            PublicId candidate = followers ? fact.followerId() : fact.followeeId();
+            if (!candidate.equals(viewer.actorId())
+                    && !privacy.accessOf(viewer, candidate).profileVisible()) {
+                continue;
+            }
+            Optional<AuthorSnapshot> snapshot = actors.findActor(candidate);
+            entries.add(new FollowEntry(candidate,
+                    snapshot.map(actor -> actor.handle()).orElse(candidate.value().substring(0, 8)),
+                    snapshot.map(actor -> actor.verification()).orElse(VerificationStatus.UNVERIFIED),
+                    fact.createdAt()));
+        }
+        return new CursorPage<>(List.copyOf(entries), page.nextCursor(), page.hasMore());
     }
 
     public CursorPage<PublicId> followers(ViewerAccess viewer, PublicId targetId, long tenantId, String cursor,

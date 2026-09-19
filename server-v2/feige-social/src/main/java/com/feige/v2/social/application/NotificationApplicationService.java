@@ -2,6 +2,7 @@ package com.feige.v2.social.application;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 import com.feige.v2.contracts.access.AccessDecision;
@@ -147,8 +148,66 @@ public final class NotificationApplicationService {
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
 
+    /**
+     * 契约 {@code NotificationCategory} → 领域动作集合。
+     *
+     * <p>契约的 REACTION 是领域三个计数动作（赞/收藏/转发）的归档口径；
+     * TRADE / VERIFICATION / REMINDER 属交易与身份上下文，社交事实表里没有对应动作——
+     * 显式返回空集合而不是抛错：客户端按该类目拉取时得到空页，等相应上下文接入后自然有数据。
+     */
+    public static java.util.Set<Notification.NotificationAction> actionsOfCategory(String category) {
+        if (category == null || category.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知类目不能为空");
+        }
+        return switch (category.toUpperCase(Locale.ROOT)) {
+            case "COMMENT" -> java.util.Set.of(Notification.NotificationAction.COMMENT);
+            case "REPLY" -> java.util.Set.of(Notification.NotificationAction.REPLY);
+            case "REACTION" -> java.util.Set.of(Notification.NotificationAction.LIKE,
+                    Notification.NotificationAction.COLLECT, Notification.NotificationAction.REPOST);
+            case "FOLLOW" -> java.util.Set.of(Notification.NotificationAction.FOLLOW);
+            case "DM" -> java.util.Set.of(Notification.NotificationAction.DIRECT_MESSAGE);
+            case "SYSTEM" -> java.util.Set.of(Notification.NotificationAction.SYSTEM);
+            case "TRADE", "VERIFICATION", "REMINDER" -> java.util.Set.of();
+            default -> throw ErrorCode.VALIDATION_FAILED.of("未知通知类目: " + category);
+        };
+    }
+
+    /**
+     * 带类目过滤的列表（GET /api/v2/notifications?category=...）。
+     *
+     * <p>仓储分页键不含 action，过滤发生在渲染阶段：游标仍指向未过滤流的下一页，
+     * 因此可能出现"本页为空但 hasMore=true"——客户端按契约继续翻页即可，
+     * 比在内存里吞掉整段游标可靠（不会漏掉后面同类的通知）。
+     */
+    public CursorPage<NotificationView> pageOf(ViewerAccess viewer, long tenantId, boolean unreadOnly,
+                                               String category, String cursor, int limit) {
+        if (category == null || category.isBlank()) {
+            return pageOf(viewer, tenantId, unreadOnly, cursor, limit);
+        }
+        java.util.Set<Notification.NotificationAction> actions = actionsOfCategory(category);
+        CursorPage<Notification> page = notifications.pageOf(viewer.actorId(), tenantId, unreadOnly, cursor,
+                settings.clamp(limit, 100));
+        List<NotificationView> views = new ArrayList<>(page.items().size());
+        for (Notification notification : page.items()) {
+            if (actions.contains(notification.action())) {
+                views.add(render(viewer, notification));
+            }
+        }
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
     public NotificationView viewFor(ViewerAccess viewer, PublicId notificationId) {
         return render(viewer, load(notificationId));
+    }
+
+    /**
+     * 标记已读并返回读后视图（契约 {@code PUT /api/v2/notifications/{id}/read} 返回 200 + 通知）。
+     *
+     * <p>幂等语义：已读再标已读返回同一事实（{@code read=true}、首次 readAt），不产生新行。
+     */
+    public NotificationView markReadView(SocialCommandContext ctx, PublicId notificationId) {
+        markRead(ctx, notificationId);
+        return viewFor(ctx.viewerAccess(), notificationId);
     }
 
     /**

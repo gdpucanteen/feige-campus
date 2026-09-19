@@ -36,4 +36,23 @@ public interface ReactionRepository {
     boolean existsInFolder(PublicId folderId, PublicId targetId, ReactionTargetType targetType, PublicId actorId);
 
     CursorPage<Reaction> pageOfFolder(PublicId folderId, PublicId actorId, String cursor, int limit);
+
+    /**
+     * 按事实 ID 定位<b>本人当前生效</b>的反应（契约 {@code DELETE /api/v2/reactions/{id}} 的入口）。
+     *
+     * <p>默认实现按 kind 逐档扫描 {@link #activeBy}：语义正确但每次撤回都全档扫一遍，
+     * 生产 Jooq 适配器应当用 {@code id = ? AND actor_id = ? AND active} 主键直查覆盖本实现。
+     * 撤回是低频动作，扫描闭包先让 REST 交付面成立，性能优化留给仓储层。
+     */
+    default Optional<Reaction> findActiveById(PublicId actorId, long tenantId, PublicId reactionId) {
+        for (ReactionKind kind : ReactionKind.values()) {
+            List<Reaction> actives = activeBy(actorId, tenantId, kind, 1_000);
+            for (Reaction reaction : actives) {
+                if (reaction.active() && reaction.reactionId().equals(reactionId)) {
+                    return Optional.of(reaction);
+                }
+            }
+        }
+        return Optional.empty();
+    }
 }
