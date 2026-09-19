@@ -106,7 +106,7 @@ describe('v2 登录/学生认证页', () => {
     await vm.handleLogin()
     await flushPromises()
     expect(identity.login).toHaveBeenCalledWith(
-      { identifier: '13800000000', credential: 'secret', trustDevice: false },
+      { identifier: '13800000000', credential: 'secret' },
       expect.anything(),
     )
     expect(taro.setStorageSync).toHaveBeenCalledWith('v2_access_token', 'access-1')

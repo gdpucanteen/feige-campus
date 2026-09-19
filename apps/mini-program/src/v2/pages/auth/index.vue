@@ -12,9 +12,6 @@
       <text class="v2-auth__title">登录肥哥校园</text>
       <input v-model="identifier" class="v2-auth__input" placeholder="手机号 / 账号" />
       <input v-model="credential" class="v2-auth__input" password placeholder="登录口令" />
-      <view class="v2-auth__row" @tap="trustDevice = !trustDevice">
-        <text>{{ trustDevice ? '☑' : '☐' }} 信任本设备</text>
-      </view>
       <button
         class="v2-auth__primary"
         :disabled="isSubmitting || !canLogin"
@@ -74,7 +71,6 @@ const verification = ref<StudentVerification | null>(null)
 
 const identifier = ref('')
 const credential = ref('')
-const trustDevice = ref(false)
 
 const verifying = ref(false)
 const verifyFeedback = ref('')
@@ -140,7 +136,6 @@ async function handleLogin(): Promise<void> {
     const tokens: AuthTokens = await login({
       identifier: identifier.value.trim(),
       credential: credential.value,
-      trustDevice: trustDevice.value,
     }, { skipRetry: true })
     tokenStore.saveTokens(tokens)
     await loadSession()

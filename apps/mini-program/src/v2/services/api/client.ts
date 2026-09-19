@@ -17,6 +17,7 @@
  */
 import Taro from '@tarojs/taro'
 import { LruCache } from '@feige/api-core'
+import { defaultDeviceIdentity, type DeviceIdentity } from './device'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 export type V2ErrorEnvelope = components['schemas']['Error']
@@ -175,6 +176,8 @@ export interface V2ClientOptions {
   clientVersion?: string
   transport?: Transport
   tokens?: TokenStore
+  /** 设备身份：登录与刷新必须取到同一对 deviceId/指纹，默认走 Taro storage 持久化。 */
+  device?: DeviceIdentity
   cacheTtlMs?: number
   timeoutMs?: number
   maxRetries?: number
@@ -458,6 +461,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     baseBackoffMs: options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS,
   }
   const tokens = options.tokens ?? createTaroTokenStore()
+  const device = options.device ?? defaultDeviceIdentity()
   const transport = options.transport ?? taroTransport
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) }))
   const idGenerator = options.idGenerator ?? (() => generateIdempotencyKey())
@@ -590,7 +594,8 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         const result = await rawCall({
           method: 'POST',
           path: REFRESH_PATH,
-          body: { refreshToken },
+          // 刷新必须带上与签发时同一对设备标识：服务端 sameDevice 不匹配就撤销整条会话族。
+          body: { refreshToken, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
           access: null,
           anonymous: true,
           idempotencyKey: idGenerator(),

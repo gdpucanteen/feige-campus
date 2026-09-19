@@ -22,6 +22,8 @@ import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedR
 import com.feige.v2.identity.application.TenantApplicationService.SwitchTenantCommand;
 import com.feige.v2.identity.application.TenantApplicationService.TenantSwitchResult;
 import com.feige.v2.identity.domain.DeviceDescriptor;
+import com.feige.v2.identity.domain.IssuedTokens;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.web.security.V2Principal;
 import com.feige.v2.web.security.V2Requests;
@@ -44,10 +46,25 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>Controller 只做三件事：绑定请求体、取 {@link RequestContext}/{@link ActiveTenant}、调 application service。
  * 一旦这里出现"再查一次库""自己拼 where 条件""自己判角色"，就越过了访问策略，必须下沉回 service。
+ *
+ * <h2>字段名以契约为准，而且只有一份</h2>
+ * <p>本类的请求/响应记录<b>逐字对齐</b> {@code packages/api-contract/openapi.yaml} 的身份类 schema
+ * （{@code credential} 而不是 {@code password}、{@code nickname} 而不是 {@code displayName}、
+ * {@code scope} 枚举而不是 {@code everywhere} 布尔、{@code targetTenantId} 而不是 {@code targetSchoolId}）。
+ * 之前两边各写一套：契约是前端类型的唯一来源（{@code Schemas['AuthLoginRequest']}），
+ * 而服务端读的是另一套名字，于是<b>按契约生成的客户端注册/登录必然 400</b>，
+ * 而 MockMvc 测试直接构造服务端 DTO，永远测不到这道缝（见 check-contract-sync 的 D 段）。
+ *
+ * <p>契约里被删掉的字段（{@code smsCode}、{@code mfaCode}、{@code trustDevice}）不是"忘了实现"，
+ * 是服务端没有任何消费路径：短信渠道未接入、MFA 走 {@code /auth/mfa/verify} 两步、设备信任没有判定模型。
+ * 留着它们只会让客户端以为"填了就生效"。
  */
 @RestController
 @RequestMapping("/api/v2/auth")
 public class AuthController {
+
+    /** 契约 {@code AuthTokens.tokenType} 的唯一取值。 */
+    private static final String BEARER_TOKEN_TYPE = "Bearer";
 
     private final IdentityApplicationService identity;
     private final TenantApplicationService tenants;
@@ -60,99 +77,189 @@ public class AuthController {
         this.profiles = profiles;
     }
 
-    public record RegisterRequest(@NotBlank @Size(max = 64) String identifier,
-                                  @NotBlank @Size(min = 8, max = 72) String password,
-                                  @Size(max = 64) String displayName,
-                                  @NotNull Long homeSchoolId,
-                                  @NotBlank @Size(max = 128) String deviceId,
-                                  @NotBlank @Size(max = 128) String deviceFingerprint,
-                                  @Size(max = 64) String deviceLabel) {
+    // ------------------------------------------------------------------ 请求体（字段名一律取契约，见类注释）
 
-        DeviceDescriptor device() {
-            return new DeviceDescriptor(deviceId, deviceFingerprint, deviceLabel);
+    /**
+     * 契约 {@code AuthRegisterRequest}。
+     *
+     * <p>注册不签发令牌（契约 201 是 {@code AuthRegistrationResult}）；
+     * {@code homeSchoolId} 走 TenantId 线格式（十进制字符串），因为 BIGINT 过 2^53 会在 JS 侧静默失真。
+     */
+    public record RegisterRequest(@NotBlank @Size(max = 32) String phone,
+                                  @NotBlank @Size(max = 32) String nickname,
+                                  @NotBlank @Size(min = 8, max = 64) String credential,
+                                  @NotBlank @Size(max = 20) String homeSchoolId) {
+
+        RegisterCommand toCommand() {
+            return new RegisterCommand(phone, credential, nickname, tenantIdOf(homeSchoolId));
         }
     }
 
+    /**
+     * 契约 {@code AuthLoginRequest}。设备两件套必填：{@code DeviceSession#sameDevice} 在刷新时比对
+     * "同一个 deviceId 且同一个指纹"，不匹配即撤销整条会话族——登录时不登记设备，第一次刷新就把自己踢下线。
+     */
     public record LoginRequest(@NotBlank @Size(max = 64) String identifier,
-                               @NotBlank @Size(max = 72) String password,
+                               @NotBlank @Size(max = 128) String credential,
                                @NotBlank @Size(max = 128) String deviceId,
                                @NotBlank @Size(max = 128) String deviceFingerprint,
-                               @Size(max = 64) String deviceLabel,
-                               Long claimedSchoolId) {
+                               @Size(max = 64) String deviceName) {
 
         LoginCommand toCommand() {
-            return new LoginCommand(identifier, password, new DeviceDescriptor(deviceId, deviceFingerprint, deviceLabel),
-                    claimedSchoolId);
+            return new LoginCommand(identifier, credential,
+                    new DeviceDescriptor(deviceId, deviceFingerprint, deviceName), null);
         }
     }
 
-    public record RefreshRequest(@NotBlank @Size(max = 256) String refreshToken,
+    /** 契约 {@code AuthRefreshRequest}：轮换必须由签发时的同一台设备发起。 */
+    public record RefreshRequest(@NotBlank @Size(max = 2048) String refreshToken,
                                  @NotBlank @Size(max = 128) String deviceId,
-                                 @NotBlank @Size(max = 128) String deviceFingerprint,
-                                 @Size(max = 64) String deviceLabel) {
+                                 @NotBlank @Size(max = 128) String deviceFingerprint) {
 
         RefreshCommand toCommand() {
-            return new RefreshCommand(refreshToken, new DeviceDescriptor(deviceId, deviceFingerprint, deviceLabel));
+            return new RefreshCommand(refreshToken, new DeviceDescriptor(deviceId, deviceFingerprint, null));
         }
     }
 
-    public record LogoutRequest(@NotNull String sessionId, boolean everywhere) {
+    /**
+     * 契约 {@code AuthLogoutRequest}：撤销范围用枚举表达，而不是一个 {@code everywhere} 布尔。
+     *
+     * <p>{@code sessionId} 缺席时撤的是<b>当前令牌所属会话</b>（从已验签上下文取），
+     * 绝不接受"客户端任选一个 sessionId"——那等于把别人的会话 ID 当成撤销入口。
+     */
+    public record LogoutRequest(@NotNull Scope scope, @Size(max = 36) String sessionId) {
+
+        /** 契约 {@code AuthLogoutRequest.scope} 取值域。 */
+        public enum Scope {
+            CURRENT_SESSION, ALL_SESSIONS
+        }
     }
 
     public record ChangePasswordRequest(@NotBlank @Size(max = 72) String currentPassword,
                                         @NotBlank @Size(min = 8, max = 72) String newPassword) {
     }
 
-    public record LoginView(String accountId, String displayName, String tenantId, String role, TokenView tokens) {
+    /** 契约 {@code SchoolSwitchRequest}：目标学校是 TenantId 线格式。 */
+    public record SwitchTenantRequest(@NotBlank @Size(max = 20) String targetTenantId) {
     }
 
-    public record SessionListView(List<SessionView> sessions) {
+    // ------------------------------------------------------------------ 响应体（契约形状）
+
+    /**
+     * 契约 {@code AuthTokens}：令牌的唯一对外形状。
+     *
+     * <p>{@code tokenType} 必填恒为 Bearer、有效期以<b>秒数</b>而不是两个绝对时刻下发：客户端要的是
+     * "还能用多久"，相减的口径由服务端一次定死，不让每台客户端各按自己的时钟算（漂移会把刷新时机算偏）。
+     */
+    public record AuthTokensView(String accessToken, String refreshToken, String tokenType, long expiresInSeconds,
+                                 String tenantId, long tenantVersion) {
+
+        static AuthTokensView of(IssuedTokens tokens) {
+            long seconds = tokens.accessToken().expiresAt().getEpochSecond() - tokens.issuedAt().getEpochSecond();
+            return new AuthTokensView(tokens.accessToken().value(), tokens.refreshToken().value(),
+                    BEARER_TOKEN_TYPE, Math.max(0L, seconds), V2Wire.tenant(tokens.tenantId()), tokens.tenantVersion());
+        }
+
+        @Override
+        public String toString() {
+            return "AuthTokensView{tenant=" + tenantId + ", expiresInSeconds=" + expiresInSeconds + '}';
+        }
     }
 
-    public record SessionView(String sessionId, String deviceId, String label, int generation, String tenantId,
-                              boolean current, boolean active, Instant lastSeenAt, Instant expiresAt) {
+    /** 契约 {@code AuthSessionTokens}（登录响应 = AuthTokens + 本次会话）。 */
+    public record AuthSessionTokensView(String accessToken, String refreshToken, String tokenType,
+                                        long expiresInSeconds, String tenantId, long tenantVersion,
+                                        AuthSessionView session) {
+
+        static AuthSessionTokensView of(LoginResult result) {
+            IssuedTokens tokens = result.tokens();
+            AuthTokensView base = AuthTokensView.of(tokens);
+            // 这里的会话只带签发时已成立的事实；deviceName/IP/最后活跃由 GET /auth/sessions 从会话行读，
+            // 在响应里凭请求参数补一份就是第二个真源。
+            return new AuthSessionTokensView(base.accessToken(), base.refreshToken(), base.tokenType(),
+                    base.expiresInSeconds(), base.tenantId(), base.tenantVersion(),
+                    new AuthSessionView(tokens.sessionId().value(), null, AuthSessionView.STATUS_ACTIVE, true,
+                            base.tenantId(), tokens.issuedAt(), null));
+        }
+    }
+
+    /** 契约 {@code AuthRegistrationResult}：注册成功但尚未登录。 */
+    public record AuthRegistrationView(String accountId, String nickname, String tenantId) {
+    }
+
+    /** 契约 {@code AuthSession}（{@code trusted}/{@code ipMasked}/{@code clientVersion} 没有服务端事实，不下发）。 */
+    public record AuthSessionView(String id, String deviceName, String status, boolean current, String tenantId,
+                                  Instant createdAt, Instant lastSeenAt) {
+
+        static final String STATUS_ACTIVE = "ACTIVE";
+        static final String STATUS_REVOKED = "REVOKED";
+        static final String STATUS_EXPIRED = "EXPIRED";
+
+        static AuthSessionView of(DeviceSessionView view) {
+            // REVOKED 与 EXPIRED 必须在服务端分清楚：客户端据此区分"这台设备已被踢掉"与"该重新登录了"。
+            String status = view.revokedReason() != null ? STATUS_REVOKED : view.active() ? STATUS_ACTIVE : STATUS_EXPIRED;
+            // lastSeenAt 留空：会话行只有 issuedAt/expiresAt，"最后一次活跃"没有事实源，
+            // 拿签发时间冒充会让用户以为这台设备今天还在用。
+            return new AuthSessionView(view.sessionId().value(), view.deviceLabel(), status, view.current(),
+                    V2Wire.tenant(view.tenantId()), view.issuedAt(), null);
+        }
+    }
+
+    /** 契约 {@code AuthSessionListResponse}：账号的设备会话数量有限，一次全给，因此 hasMore 恒 false。 */
+    public record AuthSessionListView(List<AuthSessionView> items, boolean hasMore) {
     }
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    public RegistrationResult register(@RequestBody @jakarta.validation.Valid RegisterRequest body,
-                                       HttpServletRequest request) {
-        RequestContext ctx = V2Requests.context(request);
-        return identity.register(new RegisterCommand(body.identifier(), body.password(), body.displayName(),
-                body.homeSchoolId()), ctx);
+    public AuthRegistrationView register(@RequestBody @jakarta.validation.Valid RegisterRequest body,
+                                         HttpServletRequest request) {
+        RegistrationResult created = identity.register(body.toCommand(), V2Requests.context(request));
+        return new AuthRegistrationView(created.accountId().value(), created.displayName(),
+                V2Wire.tenant(created.homeSchoolId()));
     }
 
     @PostMapping("/login")
-    public LoginView login(@RequestBody @jakarta.validation.Valid LoginRequest body, HttpServletRequest request) {
-        LoginResult result = identity.login(body.toCommand(), V2Requests.context(request));
-        return new LoginView(result.accountId().value(), result.displayName(), V2Wire.tenant(result.tenantId()),
-                result.role().name(), TokenView.of(result.tokens(), result.role()));
+    public AuthSessionTokensView login(@RequestBody @jakarta.validation.Valid LoginRequest body,
+                                       HttpServletRequest request) {
+        return AuthSessionTokensView.of(identity.login(body.toCommand(), V2Requests.context(request)));
     }
 
     @PostMapping("/refresh")
-    public TokenView refresh(@RequestBody @jakarta.validation.Valid RefreshRequest body, HttpServletRequest request) {
-        return TokenView.of(identity.refresh(body.toCommand(), V2Requests.context(request)));
+    public AuthTokensView refresh(@RequestBody @jakarta.validation.Valid RefreshRequest body,
+                                  HttpServletRequest request) {
+        return AuthTokensView.of(identity.refresh(body.toCommand(), V2Requests.context(request)));
     }
 
     /**
-     * 登出：撤销当前会话（{@code everywhere=true} 时撤销该账号全部会话）。
+     * 登出：撤当前会话或该账号全部会话，返回 204。
      *
      * <p>{@code ctx} 必须带 tokenId，否则 access 令牌会活到自己的过期时刻——"点了退出但还能用"就是从这里来的。
+     *
+     * <p>客户端提交别的 sessionId 直接拒：撤销入口只能是"自己这条令牌所属的会话"，
+     * 否则会话 ID 就成了可枚举的撤销目标。
      */
     @PostMapping("/logout")
-    public LogoutResult logout(@RequestBody @jakarta.validation.Valid LogoutRequest body, HttpServletRequest request) {
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logout(@RequestBody @jakarta.validation.Valid LogoutRequest body, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         RequestContext ctx = V2Requests.context(request);
-        return identity.logout(actor, ctx, new LogoutCommand(PublicId.parse(body.sessionId()), body.everywhere()));
+        PublicId own = ctx.sessionId();
+        if (body.sessionId() != null && !body.sessionId().isBlank()) {
+            PublicId claimed = PublicId.parse(body.sessionId());
+            if (!claimed.equals(own)) {
+                throw ErrorCode.ACCESS_DENIED.of("只能撤销当前令牌所属的会话");
+            }
+        }
+        identity.logout(actor, ctx, new LogoutCommand(own, body.scope() == LogoutRequest.Scope.ALL_SESSIONS));
     }
 
     @GetMapping("/sessions")
-    public SessionListView sessions(HttpServletRequest request) {
+    public AuthSessionListView sessions(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        List<SessionView> views = identity.listDeviceSessions(actor, V2Requests.context(request)).stream()
-                .map(AuthController::toView)
+        List<AuthSessionView> views = identity.listDeviceSessions(actor, V2Requests.context(request)).stream()
+                .map(AuthSessionView::of)
                 .toList();
-        return new SessionListView(views);
+        return new AuthSessionListView(views, false);
     }
 
     @DeleteMapping("/sessions/{sessionId}")
@@ -169,15 +276,15 @@ public class AuthController {
      * 且区分"存在但不属于你"会帮探测者确认会话 ID 的存在性。
      */
     @GetMapping("/sessions/{sessionId}")
-    public SessionView session(@PathVariable String sessionId, HttpServletRequest request) {
+    public AuthSessionView session(@PathVariable String sessionId, HttpServletRequest request) {
         PublicId parsed;
         try {
             parsed = PublicId.parse(sessionId);
         } catch (IllegalArgumentException malformed) {
-            throw com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND.of("设备会话不存在");
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("设备会话不存在");
         }
         ActiveTenant actor = V2Requests.tenant(request);
-        return toView(identity.getDeviceSession(actor, V2Requests.context(request), parsed));
+        return AuthSessionView.of(identity.getDeviceSession(actor, V2Requests.context(request), parsed));
     }
 
     @PostMapping("/password")
@@ -194,27 +301,36 @@ public class AuthController {
         return profiles.currentProfile(V2Requests.tenant(request));
     }
 
+    /**
+     * 切换学校并换发新令牌（契约响应就是 {@code AuthTokens}——新租户与版本已经在里面）。
+     */
     @PostMapping("/schools/switch")
-    public TenantSwitchView switchTenant(@RequestBody @jakarta.validation.Valid SwitchTenantRequest body,
-                                         HttpServletRequest request) {
+    public AuthTokensView switchTenant(@RequestBody @jakarta.validation.Valid SwitchTenantRequest body,
+                                       HttpServletRequest request) {
         V2Principal principal = V2Principal.from(request)
-                .orElseThrow(() -> com.feige.v2.kernel.error.ErrorCode.TENANT_CONTEXT_MISSING.of("需要登录"));
+                .orElseThrow(() -> ErrorCode.TENANT_CONTEXT_MISSING.of("需要登录"));
         AuthenticatedRequest authenticated = new AuthenticatedRequest(principal.tenant(), principal.claims());
         TenantSwitchResult result = tenants.switchTenant(authenticated,
                 V2Requests.context(request),
-                new SwitchTenantCommand(body.targetSchoolId(), body.reason()));
-        return new TenantSwitchView(V2Wire.tenant(result.tenant().tenantId()), result.tenant().tenantVersion(),
-                TokenView.of(result.tokens()));
+                new SwitchTenantCommand(tenantIdOf(body.targetTenantId()), null));
+        return AuthTokensView.of(result.tokens());
     }
 
-    public record SwitchTenantRequest(@NotNull Long targetSchoolId, @Size(max = 200) String reason) {
-    }
+    // ------------------------------------------------------------------ 私有
 
-    public record TenantSwitchView(String tenantId, long tenantVersion, TokenView tokens) {
-    }
-
-    private static SessionView toView(DeviceSessionView view) {
-        return new SessionView(view.sessionId().value(), view.deviceId(), view.deviceLabel(), view.generation(),
-                V2Wire.tenant(view.tenantId()), view.current(), view.active(), view.issuedAt(), view.expiresAt());
+    /**
+     * TenantId 线格式 → 服务端 long。契约把它定成十进制字符串（BIGINT 过 2^53 会在 JS 侧静默失真），
+     * 因此入口必须显式解析，并且把非法值判成 400 而不是让 NumberFormatException 冒成 500。
+     */
+    private static long tenantIdOf(String raw) {
+        String trimmed = raw == null ? "" : raw.trim();
+        if (!trimmed.matches("[0-9]{1,19}")) {
+            throw ErrorCode.VALIDATION_FAILED.of("租户标识必须是十进制整数字符串");
+        }
+        try {
+            return Long.parseLong(trimmed);
+        } catch (NumberFormatException overflow) {
+            throw ErrorCode.VALIDATION_FAILED.of("租户标识超出可表示范围");
+        }
     }
 }

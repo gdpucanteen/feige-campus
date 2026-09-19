@@ -210,7 +210,16 @@ describe('401 单飞刷新队列', () => {
       client.post('/api/v2/dm/conversations/dm-1/messages', { clientMessageId: '0198e2a0-0000-7000-8000-000000000000', kind: 'TEXT', body: 'c' }),
     ])
     expect(results.every((item) => (item as { ok: boolean }).ok)).toBe(true)
-    expect(state.requests.filter((request) => request.url === REFRESH_URL)).toHaveLength(1)
+    const refreshCalls = state.requests.filter((request) => request.url === REFRESH_URL)
+    expect(refreshCalls).toHaveLength(1)
+    // 刷新请求必须带与登录时同一对设备标识：服务端 sameDevice 不匹配就整族撤销会话。
+    // 少了这一断言，"刷新只带 refreshToken"（必然 400/被判定成别的设备）还能悄悄留在代码里。
+    const refreshBody = JSON.parse(String(refreshCalls[0].body)) as {
+      refreshToken?: string; deviceId?: string; deviceFingerprint?: string
+    }
+    expect(refreshBody.refreshToken).toBe('stale-refresh-token')
+    expect(refreshBody.deviceId).toMatch(/^dev-[0-9a-f]{32}$/)
+    expect(typeof refreshBody.deviceFingerprint).toBe('string')
     for (const path of ['/api/v2/contents', '/api/v2/contents/c-1/comments', '/api/v2/dm/conversations/dm-1/messages']) {
       const calls = state.requests.filter((request) => request.url === `http://api.test${path}`)
       expect(calls).toHaveLength(2)

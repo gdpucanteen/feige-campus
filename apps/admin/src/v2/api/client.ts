@@ -18,6 +18,7 @@
  * 刻意不复用 V1 的 `CommonResult` / `ApiError`（V2 无成功信封，错误体是 `$Error`）。
  */
 import { LruCache } from '@feige/api-core'
+import { defaultDeviceIdentity, type DeviceIdentity } from './device'
 import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
 
 export type V2ErrorEnvelope = components['schemas']['Error']
@@ -170,6 +171,8 @@ export interface V2ClientOptions {
   clientVersion?: string
   transport?: Transport
   tokens?: TokenStore
+  /** 设备身份：登录与刷新必须同源，默认落 localStorage。 */
+  device?: DeviceIdentity
   cacheTtlMs?: number
   timeoutMs?: number
   maxRetries?: number
@@ -488,6 +491,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     baseBackoffMs: options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS,
   }
   const tokens = options.tokens ?? createSessionTokenStore()
+  const device = options.device ?? defaultDeviceIdentity()
   const transport = options.transport ?? fetchTransport
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) }))
   const idGenerator = options.idGenerator ?? (() => generateIdempotencyKey())
@@ -622,7 +626,12 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         const result = await rawCall({
           method: 'POST',
           path: REFRESH_PATH,
-          body: { refreshToken } satisfies components['schemas']['AuthRefreshRequest'],
+          body: {
+            refreshToken,
+            // 与签发时同一对设备标识：服务端 sameDevice 不匹配就撤销整条会话族。
+            deviceId: device.deviceId(),
+            deviceFingerprint: device.deviceFingerprint(),
+          } satisfies components['schemas']['AuthRefreshRequest'],
           access: null,
           anonymous: true,
           // 刷新端点自身也必须带幂等键（规则 3）；单飞保证同一轮刷新只发一次。

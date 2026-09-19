@@ -18,7 +18,7 @@ export interface paths {
         put?: never;
         /**
          * 注册账号
-         * @description 注册只建立账号本体，不建立学校关系；学校归属由学生认证或显式切换产生。
+         * @description 注册建立账号、凭据与 homeSchoolId 那一所学校的成员关系；不签发令牌，客户端随后调 /auth/login 建立会话。
          */
         post: operations["authRegister"];
         delete?: never;
@@ -2066,27 +2066,24 @@ export interface components {
         };
         AuthRegisterRequest: {
             phone: string;
-            /** @description 手机号归属校验验证码 */
-            smsCode?: string;
             nickname: string;
             /** @description 登录口令，服务端 BCrypt */
             credential: string;
-            deviceName?: string;
-            deviceFingerprint?: string;
+            homeSchoolId: components["schemas"]["TenantId"];
         };
         AuthLoginRequest: {
             /** @description 手机号或账号 */
             identifier: string;
             credential: string;
-            /** @description 已绑定 MFA 时必填 */
-            mfaCode?: string;
+            /** @description 与注册时同一个客户端稳定标识 */
+            deviceId: string;
+            deviceFingerprint: string;
             deviceName?: string;
-            deviceFingerprint?: string;
-            /** @default false */
-            trustDevice: boolean;
         };
         AuthRefreshRequest: {
             refreshToken: string;
+            deviceId: string;
+            deviceFingerprint: string;
         };
         AuthLogoutRequest: {
             /** @enum {string} */
@@ -2113,6 +2110,11 @@ export interface components {
         };
         AuthSessionTokens: components["schemas"]["AuthTokens"] & {
             session?: components["schemas"]["AuthSession"];
+        };
+        AuthRegistrationResult: {
+            accountId: components["schemas"]["UuidV7"];
+            nickname: string;
+            tenantId: components["schemas"]["TenantId"];
         };
         AuthSession: {
             id: components["schemas"]["UuidV7"];
@@ -2244,16 +2246,37 @@ export interface components {
             note: string;
             /** @description 认证有效期 */
             expiresAt?: components["schemas"]["DateOnly"];
+            /**
+             * Format: int64
+             * @description 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT
+             */
+            expectedVersion: number;
+            /** @description 角色开启 MFA 时必填的一次性口令 */
+            otpCode?: string;
         };
         AdminRejectRequest: {
             /** @enum {string} */
             reason: "MATERIAL_UNCLEAR" | "NOT_STUDENT_OF_SCHOOL" | "DUPLICATED" | "STALE_PROOF" | "OTHER";
             note?: string;
+            /**
+             * Format: int64
+             * @description 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT
+             */
+            expectedVersion: number;
+            /** @description 角色开启 MFA 时必填的一次性口令 */
+            otpCode?: string;
         };
         AdminRevokeRequest: {
             /** @enum {string} */
             reason: "GRADUATED" | "WITHDRAWN" | "VIOLATION" | "MISTAKE" | "OTHER";
             note?: string;
+            /**
+             * Format: int64
+             * @description 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT
+             */
+            expectedVersion: number;
+            /** @description 角色开启 MFA 时必填的一次性口令 */
+            otpCode?: string;
         };
         SchoolAccessPolicy: {
             tenantId: components["schemas"]["TenantId"];
@@ -2285,6 +2308,8 @@ export interface components {
             expectedVersion: number;
             /** @description 变更原因，进审计 */
             reason?: string;
+            /** @description 角色开启 MFA 时必填的一次性口令 */
+            otpCode?: string;
         };
         AuthorSnapshotPublic: {
             /** @description 匿名内容下是稳定别名 ID，绝不携带真实用户 ID */
@@ -3158,6 +3183,8 @@ export interface components {
             reason: string;
             /** @description 封禁时长，0=永久 */
             durationMinutes?: number;
+            /** @description 角色开启 MFA 时必填的一次性口令（危险操作：封号/重置口令/撤销会话都在此列） */
+            otpCode?: string;
         };
         AdminOrderRecord: {
             orderId: components["schemas"]["UuidV7"];
@@ -3707,13 +3734,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 注册成功并签发首会话 */
+            /** @description 注册成功（未登录） */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthSessionTokens"];
+                    "application/json": components["schemas"]["AuthRegistrationResult"];
                 };
             };
             400: components["responses"]["ValidationError"];

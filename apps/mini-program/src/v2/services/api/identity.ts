@@ -4,13 +4,21 @@
  * 绝不提交 schoolId（客户端会在请求面直接拦下）。
  */
 import { apiClient, type CursorPage, type RequestOptions } from './client'
+import { defaultDeviceIdentity } from './device'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
 export type AuthTokens = Schemas['AuthTokens']
+export type AuthRegistrationResult = Schemas['AuthRegistrationResult']
 export type CurrentUser = Schemas['CurrentUser']
 export type StudentVerification = Schemas['StudentVerification']
 export type ProfilePrivacy = Schemas['ProfilePrivacy']
+
+/**
+ * 登录入参：契约里去掉了设备两件套——它们由客户端统一供给（见 {@code ./device.ts}）。
+ * 让页面自己传等于把"刷新时被服务端判成另一台设备"的风险摊给每个调用点。
+ */
+export type LoginInput = Omit<Schemas['AuthLoginRequest'], 'deviceId' | 'deviceFingerprint'>
 
 export const IDENTITY_PATHS = {
   register: '/api/v2/auth/register',
@@ -28,12 +36,16 @@ export const IDENTITY_PATHS = {
   profilePrivacy: '/api/v2/profile-privacy',
 } as const
 
-export function login(input: Schemas['AuthLoginRequest'], options?: RequestOptions): Promise<AuthTokens> {
-  return apiClient.post<AuthTokens>(IDENTITY_PATHS.login, input, { anonymous: true, skipRetry: true, ...options })
+export function login(input: LoginInput, options?: RequestOptions): Promise<AuthTokens> {
+  const device = defaultDeviceIdentity()
+  return apiClient.post<AuthTokens>(IDENTITY_PATHS.login,
+    { ...input, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
+    { anonymous: true, skipRetry: true, ...options })
 }
 
-export function register(input: Schemas['AuthRegisterRequest'], options?: RequestOptions): Promise<AuthTokens> {
-  return apiClient.post<AuthTokens>(IDENTITY_PATHS.register, input, { anonymous: true, ...options })
+/** 注册只建立账号，不签发令牌（契约 201 = AuthRegistrationResult）；调用方随后必须再 login 一次。 */
+export function register(input: Schemas['AuthRegisterRequest'], options?: RequestOptions): Promise<AuthRegistrationResult> {
+  return apiClient.post<AuthRegistrationResult>(IDENTITY_PATHS.register, input, { anonymous: true, ...options })
 }
 
 export function logout(input: Schemas['AuthLogoutRequest'], options?: RequestOptions): Promise<void> {

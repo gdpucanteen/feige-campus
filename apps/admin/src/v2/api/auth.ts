@@ -5,17 +5,19 @@
  * 切换学校只提交 `targetTenantId`（意图），租户上下文仍由服务端签发的 token 决定。
  */
 import { apiClient, type RequestOptions } from './client'
+import { defaultDeviceIdentity } from './device'
 import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
 export type AuthTokens = Schemas['AuthTokens']
 export type AuthSession = Schemas['AuthSession']
 export type AuthSessionPage = Schemas['AuthSessionListResponse']
+export type AuthLoginInput = Omit<Schemas['AuthLoginRequest'], 'deviceId' | 'deviceFingerprint'>
 export type CurrentUser = Schemas['CurrentUser']
 export type MfaEnrollChallenge = Schemas['MfaEnrollChallenge']
 export type MfaVerifyResult = Schemas['MfaVerifyResult']
 export type AuthRegisterInput = Schemas['AuthRegisterRequest']
-export type AuthLoginInput = Schemas['AuthLoginRequest']
+export type AuthRegistrationResult = Schemas['AuthRegistrationResult']
 export type AuthLogoutInput = Schemas['AuthLogoutRequest']
 export type MfaEnrollInput = Schemas['MfaEnrollRequest']
 export type MfaVerifyInput = Schemas['MfaVerifyRequest']
@@ -34,13 +36,18 @@ export const AUTH_PATHS = {
   me: '/api/v2/auth/me',
 } as const
 
-export function register(input: AuthRegisterInput, options?: RequestOptions): Promise<AuthTokens & { session?: AuthSession }> {
-  return apiClient.post<AuthTokens & { session?: AuthSession }>(AUTH_PATHS.register, input, options)
+/** 注册只建立账号，不签发令牌（契约 201 = AuthRegistrationResult）；调用方随后必须再 login 一次。 */
+export function register(input: AuthRegisterInput, options?: RequestOptions): Promise<AuthRegistrationResult> {
+  return apiClient.post<AuthRegistrationResult>(AUTH_PATHS.register, input, options)
 }
 
 export function login(input: AuthLoginInput, options?: RequestOptions): Promise<AuthTokens & { session?: AuthSession }> {
-  // 登录必须匿名发起，且不做缓存与静默重试（失败要立刻反馈给表单）
-  return apiClient.post<AuthTokens & { session?: AuthSession }>(AUTH_PATHS.login, input, { anonymous: true, skipRetry: true, ...options })
+  const device = defaultDeviceIdentity()
+  // 登录必须匿名发起，且不做缓存与静默重试（失败要立刻反馈给表单）。
+  // 设备两件套在这里合并：让每个表单自己记着传，等于等着某一次漏传把用户卡在"能登录、刷不动"。
+  return apiClient.post<AuthTokens & { session?: AuthSession }>(AUTH_PATHS.login,
+    { ...input, deviceId: device.deviceId(), deviceFingerprint: device.deviceFingerprint() },
+    { anonymous: true, skipRetry: true, ...options })
 }
 
 export function logout(input: AuthLogoutInput, options?: RequestOptions): Promise<void> {

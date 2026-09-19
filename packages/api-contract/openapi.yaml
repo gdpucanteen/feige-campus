@@ -73,7 +73,7 @@ paths:
       operationId: authRegister
       tags: [identity]
       summary: 注册账号
-      description: 注册只建立账号本体，不建立学校关系；学校归属由学生认证或显式切换产生。
+      description: 注册建立账号、凭据与 homeSchoolId 那一所学校的成员关系；不签发令牌，客户端随后调 /auth/login 建立会话。
       security: []
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -84,10 +84,10 @@ paths:
             schema: { $ref: '#/components/schemas/AuthRegisterRequest' }
       responses:
         '201':
-          description: 注册成功并签发首会话
+          description: 注册成功（未登录）
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AuthSessionTokens' }
+              schema: { $ref: '#/components/schemas/AuthRegistrationResult' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
@@ -3088,39 +3088,46 @@ components:
         details: { type: object, description: 结构化补充信息（字段错误、重试提示等）, additionalProperties: true }
 
     # ---------- 身份 ----------
+    # 设备两件套（deviceId + deviceFingerprint）是必填的：refresh 时服务端用
+    # DeviceSession#sameDevice 比对"同一个 deviceId 且同一个指纹"，不匹配就把整条会话族撤销
+    # （防刷新令牌被搬用）。因此客户端必须自己生成并持久化 deviceId——契约缺这两位时，
+    # 按契约生成的客户端要么注册/登录就 400，要么第一次刷新就被自己的安全闸门踢下线。
     AuthRegisterRequest:
       type: object
-      required: [phone, nickname, credential]
+      required: [phone, nickname, credential, homeSchoolId]
       additionalProperties: false
       properties:
         phone: { type: string, pattern: '^\+?[0-9]{11,15}$' }
-        smsCode: { type: string, pattern: '^[0-9]{4,8}$', description: 手机号归属校验验证码 }
         nickname: { type: string, minLength: 1, maxLength: 32 }
         credential: { type: string, minLength: 8, maxLength: 64, description: 登录口令，服务端 BCrypt }
-        deviceName: { type: string, maxLength: 64 }
-        deviceFingerprint: { type: string, maxLength: 128 }
+        homeSchoolId: { $ref: '#/components/schemas/TenantId' }
     AuthLoginRequest:
       type: object
-      required: [identifier, credential]
+      required: [identifier, credential, deviceId, deviceFingerprint]
       additionalProperties: false
       properties:
         identifier: { type: string, minLength: 3, maxLength: 64, description: 手机号或账号 }
         credential: { type: string, minLength: 1, maxLength: 128 }
-        mfaCode: { type: string, maxLength: 16, description: 已绑定 MFA 时必填 }
+        deviceId: { type: string, minLength: 8, maxLength: 128, description: 与注册时同一个客户端稳定标识 }
+        deviceFingerprint: { type: string, minLength: 8, maxLength: 128 }
         deviceName: { type: string, maxLength: 64 }
-        deviceFingerprint: { type: string, maxLength: 128 }
-        trustDevice: { type: boolean, default: false }
     AuthRefreshRequest:
       type: object
-      required: [refreshToken]
+      required: [refreshToken, deviceId, deviceFingerprint]
       additionalProperties: false
       properties:
         refreshToken: { type: string, minLength: 16, maxLength: 2048 }
+        # 刷新必须与签发时同一台设备：服务端比对 deviceId + 指纹，不匹配即整条会话族撤销
+        # （AUTH_REFRESH_REPLAY）。这两位的缺失会让"能登录、刷不动"成为必然。
+        deviceId: { type: string, minLength: 8, maxLength: 128 }
+        deviceFingerprint: { type: string, minLength: 8, maxLength: 128 }
     AuthLogoutRequest:
       type: object
       required: [scope]
       additionalProperties: false
       properties:
+        # 撤销范围：当前会话 / 该账号全部会话。sessionId 在 CURRENT_SESSION 下必填由服务端判定，
+        # 缺席时取令牌所属会话——不允许"猜别人的 sessionId"。
         scope: { type: string, enum: [CURRENT_SESSION, ALL_SESSIONS] }
         sessionId: { $ref: '#/components/schemas/UuidV7' }
     AuthTokens:
@@ -3140,6 +3147,17 @@ components:
         - type: object
           properties:
             session: { $ref: '#/components/schemas/AuthSession' }
+    # 注册只创建账号/凭据/学籍关系，不签发令牌：签发要过设备会话与租户版本两条链，
+    # 把它塞进注册会让"注册成功"与"已登录"变成两件事却共用一个响应。
+    # 客户端注册后按 AuthLoginRequest 再调一次 /auth/login（这也是口令刚设完、必然要验一次的时点）。
+    AuthRegistrationResult:
+      type: object
+      required: [accountId, nickname, tenantId]
+      additionalProperties: false
+      properties:
+        accountId: { $ref: '#/components/schemas/UuidV7' }
+        nickname: { type: string, maxLength: 32 }
+        tenantId: { $ref: '#/components/schemas/TenantId' }
     AuthSession:
       type: object
       required: [id, status, current, createdAt]
@@ -3296,27 +3314,35 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/StudentVerification' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    # 三个审核动作都必须带 expectedVersion：管理员看到的列表与点"通过"之间隔着别人的同一次操作，
+    # 少版本就成了"后写的审核结论静默覆盖先写的"。otpCode 只在角色开启 MFA 时必填（服务端判定）。
     AdminReviewRequest:
       type: object
-      required: [note]
+      required: [note, expectedVersion]
       additionalProperties: false
       properties:
         note: { type: string, minLength: 2, maxLength: 512, description: 审核说明，进审计 }
         expiresAt: { $ref: '#/components/schemas/DateOnly', description: 认证有效期 }
+        expectedVersion: { type: integer, format: int64, description: 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT }
+        otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令 }
     AdminRejectRequest:
       type: object
-      required: [reason]
+      required: [reason, expectedVersion]
       additionalProperties: false
       properties:
         reason: { type: string, enum: [MATERIAL_UNCLEAR, NOT_STUDENT_OF_SCHOOL, DUPLICATED, STALE_PROOF, OTHER] }
         note: { type: string, maxLength: 512 }
+        expectedVersion: { type: integer, format: int64, description: 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT }
+        otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令 }
     AdminRevokeRequest:
       type: object
-      required: [reason]
+      required: [reason, expectedVersion]
       additionalProperties: false
       properties:
         reason: { type: string, enum: [GRADUATED, WITHDRAWN, VIOLATION, MISTAKE, OTHER] }
         note: { type: string, maxLength: 512 }
+        expectedVersion: { type: integer, format: int64, description: 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT }
+        otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令 }
     SchoolAccessPolicy:
       type: object
       required: [tenantId, mode, policyVersion, updatedAt]
@@ -3339,6 +3365,7 @@ components:
         externalViewerAllowed: { type: boolean }
         expectedVersion: { type: integer, format: int64, description: 乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT }
         reason: { type: string, maxLength: 512, description: 变更原因，进审计 }
+        otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令 }
 
     # ---------- 内容 ----------
     AuthorSnapshotPublic:
@@ -4347,6 +4374,7 @@ components:
         action: { type: string, enum: [DISABLE, ENABLE, RESET_CREDENTIAL, REVOKE_SESSIONS, GRANT_MODERATOR, REVOKE_MODERATOR] }
         reason: { type: string, minLength: 2, maxLength: 500 }
         durationMinutes: { type: integer, minimum: 0, maximum: 5256000, description: 封禁时长，0=永久 }
+        otpCode: { type: string, maxLength: 16, description: 角色开启 MFA 时必填的一次性口令（危险操作：封号/重置口令/撤销会话都在此列） }
     AdminOrderRecord:
       type: object
       required: [orderId, bizType, tenantId, state, amountMinor, currency, createdAt]

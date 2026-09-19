@@ -18,6 +18,7 @@ import com.feige.v2.identity.application.IdentityApplicationService.DeviceSessio
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
+import com.feige.v2.identity.domain.RevocationReason;
 import com.feige.v2.identity.domain.TokenClaims;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -86,7 +87,7 @@ class AuthSessionEndpointTest {
     }
 
     @Test
-    @DisplayName("本人查得 200 全字段：会话/设备/代次/租户/current/active/时间戳逐项可见")
+    @DisplayName("本人查得 200：契约 AuthSession 形状（id/deviceName/status/current/tenantId/时间戳）")
     void returnsFullSessionViewForOwner() throws Exception {
         when(identity.getDeviceSession(any(), any(), eq(SESSION))).thenReturn(ownedSessionView());
 
@@ -94,15 +95,41 @@ class AuthSessionEndpointTest {
                         .header("Authorization", "Bearer good-token")
                         .header(TraceIdFilter.HEADER, "4bf92f3577b34da6a3ce929d0e0e4736"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.sessionId").value(SESSION.value()))
-                .andExpect(jsonPath("$.deviceId").value("dev-phone"))
-                .andExpect(jsonPath("$.label").value("我的手机"))
-                .andExpect(jsonPath("$.generation").value(2))
+                .andExpect(jsonPath("$.id").value(SESSION.value()))
+                .andExpect(jsonPath("$.deviceName").value("我的手机"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.tenantId").value("101"))
                 .andExpect(jsonPath("$.current").value(true))
-                .andExpect(jsonPath("$.active").value(true))
-                .andExpect(jsonPath("$.lastSeenAt").value("2026-03-01T00:00:00Z"))
-                .andExpect(jsonPath("$.expiresAt").value("2026-03-01T00:15:00Z"));
+                .andExpect(jsonPath("$.createdAt").value("2026-03-01T00:00:00Z"))
+                // 会话行没有"最后一次活跃"的事实源（只有 issuedAt/expiresAt），
+                // 拿签发时间冒充会让用户以为这台设备今天还在用 ⇒ 整个键缺席才是诚实答案。
+                .andExpect(jsonPath("$.lastSeenAt").doesNotExist())
+                // 契约外的内部事实不得顺手下发：generation 是会话代次、deviceId 是设备标识，
+                // 一旦出现在报文里就成了前端依赖的隐式契约。
+                .andExpect(jsonPath("$.generation").doesNotExist())
+                .andExpect(jsonPath("$.deviceId").doesNotExist())
+                .andExpect(jsonPath("$.expiresAt").doesNotExist())
+                .andExpect(jsonPath("$.active").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("已撤销会话出 REVOKED、过期但未撤销出 EXPIRED：客户端据此分''被踢'与'该重登'")
+    void revokedAndExpiredSessionsAreDistinguishable() throws Exception {
+        when(identity.getDeviceSession(any(), any(), eq(SESSION)))
+                .thenReturn(new DeviceSessionView(SESSION, PublicId.random(), "dev-phone", "我的手机", 2, 101L, 3L,
+                        false, false, RevocationReason.LOGOUT, T0, EXPIRES));
+        mvc.perform(get("/api/v2/auth/sessions/" + SESSION.value())
+                        .header("Authorization", "Bearer good-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REVOKED"));
+
+        when(identity.getDeviceSession(any(), any(), eq(SESSION)))
+                .thenReturn(new DeviceSessionView(SESSION, PublicId.random(), "dev-phone", "我的手机", 2, 101L, 3L,
+                        false, false, null, T0, EXPIRES));
+        mvc.perform(get("/api/v2/auth/sessions/" + SESSION.value())
+                        .header("Authorization", "Bearer good-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("EXPIRED"));
     }
 
     @Test

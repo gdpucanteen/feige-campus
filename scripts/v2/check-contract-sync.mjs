@@ -46,6 +46,16 @@ const METHOD_ALIASES = {
 // 110 = 前端在调的全部路由都已落到后端（缺口首次归零，此前实测为 73/110）。
 const BACKEND_COVERAGE_MINIMUM = 110
 
+/**
+ * 非 record 请求体的显式豁免：key = `METHOD path`，value = 为什么服务端不把它绑成记录。
+ * 走裸 String/Map 的正文都是"结构本身就是协议的一部分"的那几条，必须写明理由才允许通过。
+ */
+const REQUEST_BODY_EXEMPTIONS = new Map([
+  ['POST /api/v2/callbacks/wechat/pay', '渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文'],
+  ['POST /api/v2/admin/boards', '看板配置项由运营模板决定，服务端按 map 收下再逐键校验'],
+  ['POST /api/v2/admin/activities', '活动配置同上：结构开放，约束在校验层而不在 DTO 形状上'],
+])
+
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
@@ -480,7 +490,7 @@ function walkJava(dir) {
 async function main() {
   const requireBackend = process.argv.includes('--require-backend')
   const asJson = process.argv.includes('--json')
-  const { operations } = await loadContract()
+  const { doc, operations } = await loadContract()
   const contractByPath = contractIndex(operations)
   const client = collectClientSide(contractByPath)
   const backend = collectBackendSide(contractByPath)
@@ -527,7 +537,141 @@ async function main() {
     fail(problems, 'TENANT_ID_WIRE_TYPE', `${hit.file}:${hit.line} 用 ${hit.type} 承载 tenantId，契约 TenantId 是字符串`)
   }
 
-/** Controller 声明里的路径模板可能与契约写法不同（{id} / {sessionId}），按段名占位归一后再比。 */
+  // D 请求体字段：路由对了但字段名不对，同样是断链——而且比路由断链更阴，
+  // 因为 MockMvc 用例直接构造服务端 DTO，前端类型又由契约生成，两边都测不到对方。
+  const bodies = scanRequestBodyFields(doc, backend.declared)
+  for (const hit of bodies.problems) fail(problems, hit.rule, hit.detail)
+
+/** 顶层逗号切分记录分量（容忍嵌套泛型、注解里的括号与数组）。 */
+function splitComponents(body) {
+  const parts = []
+  let depth = 0
+  let current = ''
+  let quote = null
+  for (const ch of body) {
+    if (quote) {
+      current += ch
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === '\'') { quote = ch; current += ch; continue }
+    if (ch === '(' || ch === '<' || ch === '[') depth += 1
+    else if (ch === ')' || ch === '>' || ch === ']') depth -= 1
+    if (ch === ',' && depth === 0) { parts.push(current.trim()); current = '' } else current += ch
+  }
+  if (current.trim()) parts.push(current.trim())
+  return parts
+}
+
+/** 一个分量声明里最后的标识符就是字段名（`@NotNull @Size(max = 64) String nickname` → nickname）。 */
+function componentSource(src) {
+  const records = new Map()
+  for (const match of src.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
+    const components = splitComponents(match[2]).map((raw) => {
+      const stripped = raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim()
+      const tokens = stripped.split(/\s+/)
+      return {
+        name: tokens[tokens.length - 1],
+        // 必填判定：显式校验注解，或基本类型（基本类型不传就编译不过，天然是必填）
+        required: /@(NotNull|NotBlank|NotEmpty|Nonnull)\b/.test(raw)
+          || /\b(boolean|long|int|short|byte|char|float|double)\s+\w+$/.test(stripped),
+      }
+    }).filter((component) => /^[a-z][A-Za-z0-9]*$/.test(component.name))
+    if (!records.has(match[1])) records.set(match[1], components)
+  }
+  return records
+}
+
+function scanRequestBodyFields(doc, declared) {
+  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
+  const files = walkJava(webRoot)
+  const records = new Map()
+  const handlers = []
+  for (const file of files) {
+    const src = readFileSync(file, 'utf8')
+    for (const [name, components] of componentSource(src)) {
+      if (!records.has(name)) records.set(name, components)
+    }
+    const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
+    const methodRe = /@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g
+    for (const match of src.matchAll(methodRe)) {
+      const tail = src.slice(match.index, match.index + 1600)
+      const body = tail.match(/@RequestBody\s+(?:\([^)]*\)\s*)?((?:@[\w.]+(?:\([^)]*\))?\s*)*)([A-Za-z0-9_]+)\s+\w+/)
+      if (!body) continue
+      handlers.push({
+        key: `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`,
+        typeName: body[2],
+        file: relative(REPO, file).split(sep).join('/'),
+        line: src.slice(0, match.index).split(/\r?\n/).length,
+      })
+    }
+  }
+
+  const contractBodies = new Map()
+  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
+    for (const method of HTTP_OPERATIONS) {
+      const op = item?.[method]
+      const schemaRef = op?.requestBody?.content?.['application/json']?.schema?.$ref
+      if (!schemaRef) continue
+      const schema = doc?.components?.schemas?.[schemaRef.split('/').pop()]
+      if (!schema) continue
+      contractBodies.set(`${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}'), {
+        schema: schemaRef.split('/').pop(),
+        required: schema.required ?? [],
+        props: Object.keys(schema.properties ?? {}),
+      })
+    }
+  }
+
+  const problems = []
+  let checked = 0
+  for (const [key, contract] of contractBodies) {
+    const handler = handlers.find((candidate) => candidate.key === key)
+    if (!handler) {
+      // 后端整条路由都还没映射时，"请求体形状"无从对账——那是 B 段/覆盖率棘轮管的事，
+      // 在这里再判一次只会把同一个缺口报成两种错。
+      if (!declaredCovers(declared, key)) continue
+      if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
+        problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 已实现但没绑成记录请求体（契约 ${contract.schema}）` })
+      }
+      continue
+    }
+    const components = records.get(handler.typeName)
+    if (!components) {
+      if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
+        problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 的 @RequestBody 类型 ${handler.typeName} 不是可解析的记录（${handler.file}:${handler.line}）` })
+      }
+      continue
+    }
+    checked += 1
+    const names = new Set(components.map((component) => component.name))
+    for (const prop of contract.required) {
+      if (!names.has(prop)) {
+        problems.push({ rule: 'BODY_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填 ${contract.schema}.${prop}，服务端 ${handler.typeName} 没有该分量（按契约生成的客户端必然 400）` })
+      }
+    }
+    for (const component of components) {
+      if (!contract.props.includes(component.name)) {
+        // 服务端能收、契约没写：客户端类型里就没这个字段，等于该字段永远传不上来
+        // （审核类操作的 expectedVersion/otpCode 就是这样把管理台卡在校验前的）。
+        problems.push({ rule: 'BODY_FIELD_MISSING_IN_CONTRACT', detail: `${key} 服务端分量 ${handler.typeName}.${component.name} 在契约 ${contract.schema} 里没有声明（${handler.file}:${handler.line}）` })
+      }
+    }
+    for (const prop of contract.props) {
+      if (!names.has(prop)) {
+        problems.push({ rule: 'BODY_FIELD_UNKNOWN_TO_BACKEND', detail: `${key} 契约字段 ${contract.schema}.${prop} 服务端记录不接收 ⇒ 全局 fail-on-unknown-properties 会把它拒成 400` })
+      }
+    }
+  }
+  // 豁免项一旦真的绑成了记录，就是过期登记
+  for (const key of REQUEST_BODY_EXEMPTIONS.keys()) {
+    if (contractBodies.has(key) && handlers.some((handler) => handler.key === key && records.has(handler.typeName))) {
+      problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key} 已用记录绑定请求体，请从 REQUEST_BODY_EXEMPTIONS 删除` })
+    }
+  }
+  return { problems, checked, total: contractBodies.size }
+}
+
 function declaredCovers(declared, key) {
   if (declared.has(key)) return true
   const [method, path] = key.split(' ')
@@ -578,6 +722,7 @@ function sameTemplate(left, right) {
     } else {
       console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.controllers} 个 @*Mapping 已比对`)
     }
+    console.log(`[check-contract-sync] D 请求体字段：${bodies.checked}/${bodies.total} 条有请求体的路由已完成分量对账`)
   }
 
   if (problems.length > 0) {
