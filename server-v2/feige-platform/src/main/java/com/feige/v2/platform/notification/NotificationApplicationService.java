@@ -190,6 +190,39 @@ public final class NotificationApplicationService {
         }
     }
 
+    /**
+     * durable job worker 入口：按重试任务的 businessKey（{@code notificationId:CHANNEL}）
+     * 重建投递事实并重试。重建必须走服务内部——token/phone 只能从偏好端口现取，
+     * 任务里从不存渠道凭据。事实已被清理时返回 true 结单：没有事实的投递无从谈起，
+     * 让任务永远重投只会把队列填满噪音。
+     */
+    public boolean retryFromJob(String businessKey) {
+        if (businessKey == null || businessKey.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知重试任务缺少 businessKey");
+        }
+        int separator = businessKey.lastIndexOf(':');
+        if (separator <= 0 || separator == businessKey.length() - 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知重试任务 businessKey 形状非法: " + businessKey);
+        }
+        PublicId notificationId = PublicId.parse(businessKey.substring(0, separator));
+        NotificationDelivery.Channel channel;
+        try {
+            channel = NotificationDelivery.Channel.valueOf(businessKey.substring(separator + 1));
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知重试任务携带未知渠道: " + businessKey);
+        }
+        NotificationFact fact = facts.findById(notificationId).orElse(null);
+        if (fact == null) {
+            return true;
+        }
+        NotificationPreferenceGateway.Preference preference = preferences.of(fact.recipientId());
+        NotificationDelivery delivery = new NotificationDelivery(fact.id(), fact.tenantId(), fact.recipientId(),
+                channel, fact.kind(), fact.title(), fact.body(), fact.masked(),
+                tokenFor(channel, fact.recipientId(), preference),
+                phoneFor(channel, fact.recipientId(), preference), null, time.now());
+        return retryChannel(delivery);
+    }
+
     public Optional<NotificationFact> factOf(PublicId recipientId, PublicId actorId, String action,
                                              String targetType, PublicId targetId) {
         return facts.findByDedupeKey(recipientId,

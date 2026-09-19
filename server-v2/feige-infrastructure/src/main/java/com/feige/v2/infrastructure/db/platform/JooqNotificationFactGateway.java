@@ -129,6 +129,18 @@ public final class JooqNotificationFactGateway implements NotificationFactGatewa
     }
 
     @Override
+    public Optional<NotificationFact> findById(PublicId notificationId) {
+        Objects.requireNonNull(notificationId, "notificationId");
+        return dsl.select(COLUMNS)
+                .from(NOTIFICATION)
+                .where(ID.eq(bytes(notificationId)))
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
     public List<NotificationFact> findBySourceEvent(String sourceEventId) {
         Objects.requireNonNull(sourceEventId, "sourceEventId");
         return dsl.select(COLUMNS)

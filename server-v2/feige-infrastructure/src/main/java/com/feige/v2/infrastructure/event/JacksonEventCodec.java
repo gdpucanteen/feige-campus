@@ -95,6 +95,28 @@ public final class JacksonEventCodec {
         }
     }
 
+    /**
+     * AMQP 消费侧解封：信封字段由传输头承载（见 {@code RabbitEventPublisher}），
+     * 这里只负责"解密负载 + 哈希自证"。payload 以 JSON 树交给路由层——
+     * 消费者按 eventType 路由之后才知道具体负载类型，解封不能预设它。
+     *
+     * @throws IllegalStateException AAD 不对（换钥/串台）或哈希不一致（负载被改）
+     */
+    public com.fasterxml.jackson.databind.JsonNode openPayload(byte[] sealedPayload, String eventId,
+                                                                String payloadHash) {
+        try {
+            byte[] plain = cipher.decrypt(sealedPayload, aad(eventId));
+            if (!AesGcmCipher.sha256Hex(plain).equals(payloadHash)) {
+                throw new IllegalStateException("事件负载哈希不一致，疑似传输中被替换");
+            }
+            return mapper.readTree(plain);
+        } catch (IllegalStateException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("事件负载解封失败: " + eventId, ex);
+        }
+    }
+
     /** @param sealedPayload 由 {@link #seal} 产出的密文负载 */
     public <T> DomainEventEnvelope<T> open(byte[] headerJson, byte[] sealedPayload, Class<T> payloadType) {
         try {

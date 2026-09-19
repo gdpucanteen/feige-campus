@@ -16,6 +16,8 @@ import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.infrastructure.db.money.JooqCallbackInboxRepository;
+import com.feige.v2.infrastructure.db.money.JooqChannelStatementRepository;
+import com.feige.v2.infrastructure.db.money.JooqChannelStatementStore;
 import com.feige.v2.infrastructure.db.money.JooqCompensationCaseRepository;
 import com.feige.v2.infrastructure.db.money.JooqIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.money.JooqLedgerRepository;
@@ -23,6 +25,7 @@ import com.feige.v2.infrastructure.db.money.JooqMoneyAuditTrail;
 import com.feige.v2.infrastructure.db.money.JooqMoneyDurableJobRepository;
 import com.feige.v2.infrastructure.db.money.JooqPaymentOrderRepository;
 import com.feige.v2.infrastructure.db.money.JooqRefundOrderRepository;
+import com.feige.v2.infrastructure.db.money.JooqSettlementRepository;
 import com.feige.v2.infrastructure.db.money.JooqWalletRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
@@ -34,6 +37,8 @@ import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.application.MoneyIdGenerator;
 import com.feige.v2.money.application.PaymentApplicationService;
 import com.feige.v2.money.application.RefundApplicationService;
+import com.feige.v2.money.application.StatementApplicationService;
+import com.feige.v2.money.application.ReconciliationApplicationService;
 import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
@@ -127,7 +132,15 @@ class MoneyJobLeaseAndTopUpIT {
         RefundApplicationService refunds = new RefundApplicationService(orders,
                 new JooqRefundOrderRepository(dsl), cases, idempotency, ledger, gateway, events, jobs, audit,
                 MoneyPolicy.defaults(), unitOfWork, time, ids);
-        worker = new MoneyDurableJobWorker(jobs, payments, refunds, MoneyPolicy.defaults(), time);
+        var statements = new StatementApplicationService(gateway,
+                new JooqChannelStatementStore(dsl), orders, jobs, audit, MoneyPolicy.defaults(), unitOfWork,
+                time, ids);
+        var reconciliations = new ReconciliationApplicationService(orders,
+                new JooqRefundOrderRepository(dsl), new JooqSettlementRepository(dsl, cursors, time),
+                new JooqWalletRepository(dsl, time), ledger, cases,
+                new JooqChannelStatementRepository(dsl, cursors, time), events, audit, unitOfWork, time, ids);
+        worker = new MoneyDurableJobWorker(jobs, payments, refunds, statements, reconciliations,
+                MoneyPolicy.defaults(), time);
     }
 
     // ------------------------------------------------------------------ 租约与退避
@@ -358,6 +371,22 @@ class MoneyJobLeaseAndTopUpIT {
         @Override
         public RefundReceipt refund(RefundOrder refund) {
             return RefundReceipt.unknown();
+        }
+
+        @Override
+        public RefundReceipt queryRefund(String outRefundNo) {
+            throw new UnsupportedOperationException("IT 网关替身不触发退款查询");
+        }
+
+        @Override
+        public RefundReceipt refundLatePayment(PaymentOrder order) {
+            throw new UnsupportedOperationException("IT 网关替身不触发晚付退款");
+        }
+
+        @Override
+        public StatementPage fetchStatement(PaymentChannel channel, String merchantId,
+                                            java.time.LocalDate statementDate, String cursor) {
+            throw new UnsupportedOperationException("IT 网关替身不触发账单拉取");
         }
     }
 }

@@ -131,9 +131,13 @@ public final class JooqInboxRepository implements InboxRepository {
                 .set(RESULT_SUMMARY, truncate(event.resultSummary(), SUMMARY_MAX))
                 .where(EVENT_ID.eq(event.eventId()))
                 .and(CONSUMER_GROUP.eq(event.consumerGroup()))
-                // 幂等事实只进不退：PROCESSED 行永不被改写；本轮开始后才登记的行不认。
+                // 幂等事实只进不退：PROCESSED 行永不被改写。
                 .and(STATE.ne(InboxEvent.State.PROCESSED.name()))
-                .and(FIRST_SEEN_AT.le(utc(expectedSeenAt)))
+                // 乐观锁锚是 attempts 而不是 first_seen_at：插入时间戳出自仓储的 clock，
+                // 模板手里的 now 是更早取的——拿它做 CAS 永远失配（EventDeliveryIT 实证），
+                // 结果是 PROCESSED 永远写不进去、每次重投都重跑处理器。attempts 在事件对象
+                // 与行上同源，失配即说明另一消费者已推进，本更新就该输。
+                .and(ATTEMPTS.eq(event.attempts()))
                 .execute() == 1;
     }
 

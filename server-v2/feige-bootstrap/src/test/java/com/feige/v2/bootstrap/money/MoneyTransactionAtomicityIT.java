@@ -335,5 +335,21 @@ class MoneyTransactionAtomicityIT {
         public RefundReceipt refund(RefundOrder refund) {
             throw new GatewayUnavailableException("本用例不退款", new IllegalStateException("unused"), false);
         }
+
+        @Override
+        public RefundReceipt queryRefund(String outRefundNo) {
+            throw new UnsupportedOperationException("IT 网关替身不触发退款查询");
+        }
+
+        @Override
+        public RefundReceipt refundLatePayment(PaymentOrder order) {
+            throw new UnsupportedOperationException("IT 网关替身不触发晚付退款");
+        }
+
+        @Override
+        public StatementPage fetchStatement(PaymentChannel channel, String merchantId,
+                                            java.time.LocalDate statementDate, String cursor) {
+            throw new UnsupportedOperationException("IT 网关替身不触发账单拉取");
+        }
     }
 }

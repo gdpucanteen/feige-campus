@@ -21,6 +21,12 @@ public interface NotificationFactGateway {
 
     Optional<NotificationFact> findByDedupeKey(PublicId recipientId, String dedupeKey);
 
+    /**
+     * 按主键回查单条事实：渠道重试任务（businessKey = notificationId:CHANNEL）重建投递时用。
+     * 事实已不存在（被清理）时返回 empty——重试任务应就此结单而不是失败重投。
+     */
+    Optional<NotificationFact> findById(PublicId notificationId);
+
     /** 按来源事件回查：验证"同事件重复只有一条"。 */
     List<NotificationFact> findBySourceEvent(String sourceEventId);
 

@@ -924,6 +924,13 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
+        public Optional<NotificationFact> findById(PublicId notificationId) {
+            return rows.values().stream()
+                    .filter(row -> row.id().equals(notificationId))
+                    .findFirst();
+        }
+
+        @Override
         public List<NotificationFact> findBySourceEvent(String sourceEventId) {
             return rows.values().stream().filter(row -> Objects.equals(row.sourceEventId(), sourceEventId)).toList();
         }

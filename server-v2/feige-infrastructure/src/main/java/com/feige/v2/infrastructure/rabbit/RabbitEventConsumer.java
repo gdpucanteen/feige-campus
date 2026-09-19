@@ -1,0 +1,108 @@
+package com.feige.v2.infrastructure.rabbit;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.infrastructure.event.JacksonEventCodec;
+import org.springframework.amqp.core.Message;
+
+/**
+ * {@link RabbitEventPublisher} 的镜像半区：把 AMQP 报文解回
+ * {@link DomainEventEnvelope}（负载为 JSON 树，处理器按 eventType 路由后再解释）。
+ *
+ * <p>解码失败分两类，消费层据此走不同的死信路径：
+ * <ul>
+ *   <li><b>缺头/未知事件类型</b>（{@link MalformedEventException}）：无法可靠入 Inbox
+ *       ——没有 eventId 就没有幂等键；直接 basicNack(requeue=false) 交 DLX；</li>
+ *   <li><b>解密/哈希失败</b>（{@code DecodingException} 之外的一切 IllegalStateException 包装）：
+ *       eventId 可用，仍应走 Inbox → 死信<b>表</b>（可复核），而不是让 broker 无限重投。</li>
+ * </ul>
+ */
+public final class RabbitEventConsumer {
+
+    private final JacksonEventCodec codec;
+
+    public RabbitEventConsumer(JacksonEventCodec codec) {
+        this.codec = Objects.requireNonNull(codec, "codec");
+    }
+
+    public record Decoded(DomainEventEnvelope<JsonNode> envelope, String payloadHash, String queueName) {
+    }
+
+    /** 报文缺必需头或事件类型未登记：无法建立 Inbox 幂等事实，只能交 DLX。 */
+    public static final class MalformedEventException extends IllegalArgumentException {
+
+        public MalformedEventException(String message) {
+            super(message);
+        }
+    }
+
+    public Decoded decode(Message message, String queueName) {
+        Objects.requireNonNull(message, "message");
+        Map<String, Object> rawHeaders = message.getMessageProperties().getHeaders();
+        Map<String, String> headers = new LinkedHashMap<>();
+        rawHeaders.forEach((name, value) -> {
+            if (value != null) {
+                headers.put(name, String.valueOf(value));
+            }
+        });
+        String eventId = requireHeader(headers, RabbitEventPublisher.HEADER_EVENT_ID);
+        String eventType = requireHeader(headers, RabbitEventPublisher.HEADER_EVENT_TYPE);
+        String versionText = requireHeader(headers, RabbitEventPublisher.HEADER_EVENT_VERSION);
+        String payloadHash = requireHeader(headers, RabbitEventPublisher.HEADER_PAYLOAD_HASH);
+        int eventVersion;
+        try {
+            eventVersion = Integer.parseInt(versionText);
+        } catch (NumberFormatException ex) {
+            throw new MalformedEventException("事件版本不是整数: " + versionText);
+        }
+        // 未登记的事件不允许进入消费链路：这是 EventKind 契约矩阵的消费侧闸门。
+        EventKind kind;
+        try {
+            kind = EventKind.resolve(eventType, eventVersion);
+        } catch (IllegalArgumentException ex) {
+            throw new MalformedEventException("未登记的事件: " + eventType + "@" + eventVersion);
+        }
+        JsonNode payload = codec.openPayload(message.getBody(), eventId, payloadHash);
+        String aggregateType = headerOrNull(headers, RabbitEventPublisher.HEADER_AGGREGATE_TYPE);
+        String aggregateId = headerOrNull(headers, RabbitEventPublisher.HEADER_AGGREGATE_ID);
+        if (aggregateType == null || aggregateId == null) {
+            throw new MalformedEventException("事件缺少聚合定位头: " + eventId);
+        }
+        Long tenantId = headers.get(RabbitEventPublisher.HEADER_TENANT_ID) == null
+                ? null : Long.parseUnsignedLong(headers.get(RabbitEventPublisher.HEADER_TENANT_ID), 16);
+        String occurredAtHeader = headers.get("occurredAt");
+        if (occurredAtHeader == null || occurredAtHeader.isBlank()) {
+            throw new MalformedEventException("事件缺少 occurredAt 头: " + eventId);
+        }
+        java.time.Instant occurredAt;
+        try {
+            occurredAt = java.time.Instant.parse(occurredAtHeader);
+        } catch (Exception ex) {
+            throw new MalformedEventException("occurredAt 不是合法时刻: " + occurredAtHeader);
+        }
+        String producer = headerOrNull(headers, RabbitEventPublisher.HEADER_PRODUCER);
+        DomainEventEnvelope<JsonNode> envelope = new DomainEventEnvelope<>(eventId, kind.eventType(),
+                kind.eventVersion(), aggregateType, aggregateId, tenantId, occurredAt,
+                headers.get(RabbitEventPublisher.HEADER_TRACE_ID),
+                producer == null ? kind.producer() : producer, payload, Map.of());
+        return new Decoded(envelope, payloadHash, queueName);
+    }
+
+    private static String requireHeader(Map<String, String> headers, String name) {
+        String value = headers.get(name);
+        if (value == null || value.isBlank()) {
+            throw new MalformedEventException("事件缺少必需头 " + name);
+        }
+        return value;
+    }
+
+    private static String headerOrNull(Map<String, String> headers, String name) {
+        String value = headers.get(name);
+        return value == null || value.isBlank() ? null : value;
+    }
+}

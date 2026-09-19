@@ -3,6 +3,7 @@ package com.feige.v2.bootstrap.config;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import com.feige.v2.infrastructure.ai.UnconfiguredAiGatewayAdapter;
 import com.feige.v2.infrastructure.db.platform.JooqAdSlotRepository;
@@ -45,6 +46,7 @@ import com.feige.v2.platform.ai.AiGatewayPort;
 import com.feige.v2.platform.event.EventReplayService;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.jobs.DurableJobRunner;
+import com.feige.v2.bootstrap.event.PlatformJobDispatcher;
 import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.media.MediaPolicy;
 import com.feige.v2.platform.moderation.ModerationApplicationService;
@@ -439,5 +441,34 @@ public class V2PlatformConfiguration {
                                        @Value("${feige.v2.events.jobs.lease:60s}") Duration lease,
                                        @Value("${feige.v2.events.jobs.backoff:30s}") Duration backoff) {
         return new DurableJobRunner(jobs, time, lease, backoff);
+    }
+
+    /**
+     * 平台任务消费循环：只登记<b>确有用例出口</b>的类型（HANDOFF §15.5.4 的收口）。
+     * 当前唯一有完整出口的是 notification.channelRetry（重建投递 → retryChannel）；
+     * media.transcode / media.virusScanRetry / notification.quietHoursRelease 有排产路径
+     * 但执行出口随 Task 10（OSS/渠道）落地，dispatcher 构造时会点名 WARN，
+     * 这些类型留在队列里可数，绝不领进来假装跑过。
+     */
+    @Bean
+    PlatformJobDispatcher platformJobDispatcher(DurableJobRunner runner,
+                                                NotificationApplicationService notifications,
+                                                @Value("${feige.v2.events.jobs.worker-id:}") String configuredWorkerId,
+                                                @Value("${feige.v2.events.jobs.batch-size:20}") int batchSize) {
+        String workerId = configuredWorkerId == null || configuredWorkerId.isBlank()
+                ? "platform-job-" + java.util.UUID.randomUUID().toString().substring(0, 8)
+                : configuredWorkerId.trim();
+        Map<String, DurableJobRunner.JobHandler> handlers = Map.of(
+                NotificationApplicationService.JOB_NOTIFY_RETRY,
+                job -> DurableJobRunner.Progress.done(notificationJobRows(
+                        notifications.retryFromJob(job.businessKey()))));
+        return new PlatformJobDispatcher(runner, workerId, batchSize, handlers,
+                List.of(MediaApplicationService.JOB_TRANSCODE, MediaApplicationService.JOB_SCAN_RETRY,
+                        NotificationApplicationService.JOB_NOTIFY_QUIET));
+    }
+
+    /** 布尔结果 → 行数：重试成功与否是 handler 唯一能如实上报的事实。 */
+    private static int notificationJobRows(boolean retried) {
+        return retried ? 1 : 0;
     }
 }
