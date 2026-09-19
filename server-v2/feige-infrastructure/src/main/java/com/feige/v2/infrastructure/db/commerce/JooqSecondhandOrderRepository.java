@@ -1,0 +1,354 @@
+package com.feige.v2.infrastructure.db.commerce;
+
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.bytes;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.instant;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.pageOf;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireFreshVersion;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireNextVersion;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireWidth;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.commerce.domain.support.ArbitrationCase;
+import com.feige.v2.commerce.domain.support.PaymentState;
+import com.feige.v2.commerce.domain.support.SettlementState;
+import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import com.feige.v2.commerce.domain.trade.TradeEscrowState;
+import com.feige.v2.commerce.domain.trade.TradeOrderState;
+import com.feige.v2.commerce.domain.trade.TradeShippingState;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code secondhand_order} 的 jOOQ 仓储：五轴状态机唯一的落库通道。
+ *
+ * <p><b>CAS 是硬要求（附录 B 6.3）</b>：{@link #compareAndSet} 把调用方读到的
+ * {@code expectedState + expectVersion} 原样拼进
+ * {@code WHERE id = ? AND order_state = ? AND version = ?}，影响行数为 0 返回 false，
+ * 由应用层翻译成 {@code OPTIMISTIC_LOCK_CONFLICT}——绝不退化成读—改—写，
+ * 因此"发货后直接退款""重复放款"在并发下也进不了库。审计与 Outbox 由应用层在同一事务内
+ * 产出；本类只保证状态行、仲裁案密文行要么一起成功，要么都不发生。
+ *
+ * <p>仲裁案是聚合内的值列表：随 CAS 整列重写 {@code secondhand_order_arbitration} 密文
+ * （AAD 绑定订单号），读路径 LEFT JOIN 一次取回。V1 的 {@code arbitration_case} 独立流程表
+ * 与聚合的状态/裁决枚举不对应，本仓储不写它。
+ */
+public final class JooqSecondhandOrderRepository implements SecondhandOrderRepository {
+
+    private static final Table<?> ORDERS = table(name("secondhand_order"));
+    private static final Table<?> ARBITRATIONS = table(name("secondhand_order_arbitration"));
+    private static final int ORDER_NO_WIDTH = 64;
+    private static final int TITLE_WIDTH = 200;
+
+    private static final Field<byte[]> ID = field(name("secondhand_order", "id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("secondhand_order", "tenant_id"), Long.class);
+    private static final Field<String> ORDER_NO = field(name("secondhand_order", "order_no"), String.class);
+    private static final Field<byte[]> LISTING_ID = field(name("secondhand_order", "listing_id"), byte[].class);
+    private static final Field<byte[]> SELLER_ID = field(name("secondhand_order", "seller_id"), byte[].class);
+    private static final Field<byte[]> BUYER_ID = field(name("secondhand_order", "buyer_id"), byte[].class);
+    private static final Field<String> ITEM_TITLE = field(name("secondhand_order", "item_title"), String.class);
+    private static final Field<Long> AMOUNT_MINOR = field(name("secondhand_order", "amount_minor"), Long.class);
+    private static final Field<String> CURRENCY = field(name("secondhand_order", "currency"), String.class);
+    private static final Field<Long> PAID_MINOR = field(name("secondhand_order", "paid_minor"), Long.class);
+    private static final Field<Long> REFUNDED_MINOR = field(name("secondhand_order", "refunded_minor"), Long.class);
+    private static final Field<byte[]> PAYER_ACCOUNT =
+            field(name("secondhand_order", "payer_account_id"), byte[].class);
+    private static final Field<byte[]> HOLDING_ACCOUNT =
+            field(name("secondhand_order", "holding_account_id"), byte[].class);
+    private static final Field<String> ORDER_STATE = field(name("secondhand_order", "order_state"), String.class);
+    private static final Field<String> PAYMENT_STATE =
+            field(name("secondhand_order", "payment_state"), String.class);
+    private static final Field<String> SHIPPING_STATE =
+            field(name("secondhand_order", "shipping_state"), String.class);
+    private static final Field<String> ESCROW_STATE = field(name("secondhand_order", "escrow_state"), String.class);
+    private static final Field<String> SETTLEMENT_STATE =
+            field(name("secondhand_order", "settlement_state"), String.class);
+    private static final Field<java.time.LocalDateTime> PAID_AT =
+            field(name("secondhand_order", "paid_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> SHIPPED_AT =
+            field(name("secondhand_order", "shipped_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> RECEIVED_AT =
+            field(name("secondhand_order", "received_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> COMPLETED_AT =
+            field(name("secondhand_order", "completed_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> CANCELLED_AT =
+            field(name("secondhand_order", "cancelled_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> CLOSED_AT =
+            field(name("secondhand_order", "closed_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> CREATED_AT =
+            field(name("secondhand_order", "created_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> UPDATED_AT =
+            field(name("secondhand_order", "updated_at"), java.time.LocalDateTime.class);
+    private static final Field<Long> VERSION = field(name("secondhand_order", "version"), Long.class);
+
+    private static final Field<byte[]> DOC_ORDER_ID =
+            field(name("secondhand_order_arbitration", "order_id"), byte[].class);
+    private static final Field<Long> DOC_TENANT_ID =
+            field(name("secondhand_order_arbitration", "tenant_id"), Long.class);
+    private static final Field<byte[]> DOC_CIPHERTEXT =
+            field(name("secondhand_order_arbitration", "arbitrations_ciphertext"), byte[].class);
+    private static final Field<java.time.LocalDateTime> DOC_UPDATED_AT =
+            field(name("secondhand_order_arbitration", "updated_at"), java.time.LocalDateTime.class);
+    /** join 后按别名读仲裁密文，避免与订单列混淆。 */
+    private static final Field<byte[]> ARBITRATIONS_CIPHERTEXT =
+            field(name("arbitrations_ciphertext"), byte[].class);
+
+    /** 显式类型化投影：星号读回来的 DATETIME(6) 会是 Timestamp，类型化字段直接 ClassCastException。 */
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, LISTING_ID, SELLER_ID, BUYER_ID, ITEM_TITLE,
+            AMOUNT_MINOR, CURRENCY, PAID_MINOR, REFUNDED_MINOR, PAYER_ACCOUNT, HOLDING_ACCOUNT,
+            ORDER_STATE, PAYMENT_STATE, SHIPPING_STATE, ESCROW_STATE, SETTLEMENT_STATE,
+            PAID_AT, SHIPPED_AT, RECEIVED_AT, COMPLETED_AT, CANCELLED_AT, CLOSED_AT,
+            CREATED_AT, UPDATED_AT, VERSION, DOC_CIPHERTEXT.as(ARBITRATIONS_CIPHERTEXT)};
+
+    private final DSLContext dsl;
+    private final AesGcmCipher cipher;
+
+    public JooqSecondhandOrderRepository(DSLContext dsl, AesGcmCipher cipher) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
+    }
+
+    @Override
+    public Optional<SecondhandOrder> findById(PublicId orderId) {
+        Objects.requireNonNull(orderId, "orderId");
+        return fetchOne(ID.eq(UuidBytes.toBytes(orderId.uuid())));
+    }
+
+    @Override
+    public boolean insert(SecondhandOrder order) {
+        Objects.requireNonNull(order, "order");
+        requireFreshVersion(order.version(), "二手订单", order.orderId());
+        requireWidth(order.orderNo(), ORDER_NO_WIDTH, "order_no", "二手订单");
+        requireWidth(order.itemTitle(), TITLE_WIDTH, "item_title", "二手订单");
+        try {
+            dsl.insertInto(ORDERS)
+                    .set(ID, UuidBytes.toBytes(order.orderId().uuid()))
+                    .set(TENANT_ID, order.tenantId())
+                    .set(ORDER_NO, order.orderNo())
+                    .set(LISTING_ID, UuidBytes.toBytes(order.listingId().uuid()))
+                    .set(SELLER_ID, UuidBytes.toBytes(order.sellerId().uuid()))
+                    .set(BUYER_ID, UuidBytes.toBytes(order.buyerId().uuid()))
+                    .set(ITEM_TITLE, order.itemTitle())
+                    .set(AMOUNT_MINOR, order.price().minor())
+                    .set(CURRENCY, order.price().currency())
+                    .set(PAID_MINOR, order.paidAmount().minor())
+                    .set(REFUNDED_MINOR, order.refundedAmount().minor())
+                    .set(PAYER_ACCOUNT, bytes(order.payerAccountId()))
+                    .set(HOLDING_ACCOUNT, bytes(order.holdingAccountId()))
+                    .set(ORDER_STATE, order.orderState().name())
+                    .set(PAYMENT_STATE, order.paymentState().name())
+                    .set(SHIPPING_STATE, order.shippingState().name())
+                    .set(ESCROW_STATE, order.escrowState().name())
+                    .set(SETTLEMENT_STATE, order.settlementState().name())
+                    .set(PAID_AT, utc(order.paidAt()))
+                    .set(SHIPPED_AT, utc(order.shippedAt()))
+                    .set(RECEIVED_AT, utc(order.receivedAt()))
+                    .set(COMPLETED_AT, utc(order.completedAt()))
+                    .set(CANCELLED_AT, utc(order.cancelledAt()))
+                    .set(CLOSED_AT, utc(order.closedAt()))
+                    .set(CREATED_AT, utc(order.createdAt()))
+                    .set(UPDATED_AT, utc(order.createdAt()))
+                    .set(VERSION, order.version())
+                    .execute();
+        } catch (RuntimeException ex) {
+            // 正常 INSERT（错误照抛）+ 只按数据库判定的唯一键冲突分类：INSERT IGNORE 会把
+            // 非空违规、列宽溢出这些真 bug 一并降级成"0 行 = 已存在"。
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public boolean compareAndSet(SecondhandOrder next, TradeOrderState expectedState, long expectVersion) {
+        Objects.requireNonNull(next, "next");
+        requireNextVersion(next.version(), expectVersion + 1, "二手订单", next.orderId());
+        int affected = dsl.update(ORDERS)
+                .set(AMOUNT_MINOR, next.price().minor())
+                .set(PAID_MINOR, next.paidAmount().minor())
+                .set(REFUNDED_MINOR, next.refundedAmount().minor())
+                .set(PAYER_ACCOUNT, bytes(next.payerAccountId()))
+                .set(HOLDING_ACCOUNT, bytes(next.holdingAccountId()))
+                .set(ORDER_STATE, next.orderState().name())
+                .set(PAYMENT_STATE, next.paymentState().name())
+                .set(SHIPPING_STATE, next.shippingState().name())
+                .set(ESCROW_STATE, next.escrowState().name())
+                .set(SETTLEMENT_STATE, next.settlementState().name())
+                .set(PAID_AT, utc(next.paidAt()))
+                .set(SHIPPED_AT, utc(next.shippedAt()))
+                .set(RECEIVED_AT, utc(next.receivedAt()))
+                .set(COMPLETED_AT, utc(next.completedAt()))
+                .set(CANCELLED_AT, utc(next.cancelledAt()))
+                .set(CLOSED_AT, utc(next.closedAt()))
+                .set(UPDATED_AT, utc(latestFact(next)))
+                .set(VERSION, expectVersion + 1)
+                .where(ID.eq(UuidBytes.toBytes(next.orderId().uuid())))
+                .and(ORDER_STATE.eq(expectedState.name()))
+                .and(VERSION.eq(expectVersion))
+                .execute();
+        if (affected == 0) {
+            return false;
+        }
+        // 仲裁案随同一事务落库：CAS 成功而密文行缺失/陈旧都会让重载后的聚合丢事实。
+        byte[] arbitrationsDoc = cipher.encrypt(
+                ArbitrationDocCodec.toJson(next.arbitrations(), next.orderId()), aad(next.orderId()));
+        java.time.LocalDateTime updatedAt = utc(latestFact(next));
+        dsl.insertInto(ARBITRATIONS)
+                .set(DOC_ORDER_ID, UuidBytes.toBytes(next.orderId().uuid()))
+                .set(DOC_TENANT_ID, next.tenantId())
+                .set(DOC_CIPHERTEXT, arbitrationsDoc)
+                .set(DOC_UPDATED_AT, updatedAt)
+                .onDuplicateKeyUpdate()
+                .set(DOC_CIPHERTEXT, arbitrationsDoc)
+                .set(DOC_UPDATED_AT, updatedAt)
+                .execute();
+        return true;
+    }
+
+    @Override
+    public Optional<SecondhandOrder> findByOrderNo(long tenantId, String orderNo) {
+        Objects.requireNonNull(orderNo, "orderNo");
+        return fetchOne(TENANT_ID.eq(tenantId).and(ORDER_NO.eq(orderNo)));
+    }
+
+    @Override
+    public CursorPage<SecondhandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit) {
+        return scan(ORDER_STATE.in(TradeOrderState.CREATED.name(), TradeOrderState.RESERVED.name())
+                .and(CREATED_AT.le(utc(createdBefore))), cursor, limit);
+    }
+
+    @Override
+    public CursorPage<SecondhandOrder> findShippedBefore(Instant shippedBefore, String cursor, int limit) {
+        return scan(ORDER_STATE.eq(TradeOrderState.SHIPPED.name())
+                .and(SHIPPED_AT.isNotNull())
+                .and(SHIPPED_AT.le(utc(shippedBefore))), cursor, limit);
+    }
+
+    @Override
+    public CursorPage<SecondhandOrder> findPaidNotShippedBefore(Instant paidBefore, String cursor, int limit) {
+        return scan(ORDER_STATE.eq(TradeOrderState.PAID.name())
+                .and(SHIPPING_STATE.eq(TradeShippingState.NOT_SHIPPED.name()))
+                .and(PAID_AT.isNotNull())
+                .and(PAID_AT.le(utc(paidBefore))), cursor, limit);
+    }
+
+    @Override
+    public CursorPage<SecondhandOrder> findAwaitingSettlementBefore(Instant requestedBefore, String cursor,
+                                                                    int limit) {
+        return scan(SETTLEMENT_STATE.in(SettlementState.SETTLEMENT_REQUESTED.name(),
+                        SettlementState.SETTLEMENT_FAILED.name())
+                .and(COMPLETED_AT.isNotNull())
+                .and(COMPLETED_AT.le(utc(requestedBefore))), cursor, limit);
+    }
+
+    @Override
+    public CursorPage<SecondhandOrder> findPendingRefundBefore(Instant requestedBefore, String cursor, int limit) {
+        return scan(PAYMENT_STATE.eq(PaymentState.REFUND_REQUESTED.name())
+                .and(CANCELLED_AT.isNotNull())
+                .and(CANCELLED_AT.le(utc(requestedBefore))), cursor, limit);
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private CursorPage<SecondhandOrder> scan(Condition predicate, String cursor, int limit) {
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        List<SecondhandOrder> fetched = dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID))
+                .where(condition)
+                .orderBy(ID)
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, order -> order.orderId().value());
+    }
+
+    private Optional<SecondhandOrder> fetchOne(Condition condition) {
+        return dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(ARBITRATIONS).on(DOC_ORDER_ID.eq(ID))
+                .where(condition)
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
+    private SecondhandOrder map(Record row) {
+        PublicId orderId = requireColumn(id(row.get(ID)), "id", "二手订单", null);
+        List<ArbitrationCase> arbitrations = ArbitrationDocCodec.fromJson(row.get(ARBITRATIONS_CIPHERTEXT), orderId);
+        return new SecondhandOrder(
+                orderId,
+                requireColumn(row.get(TENANT_ID), "tenant_id", "二手订单", orderId),
+                requireColumn(row.get(ORDER_NO), "order_no", "二手订单", orderId),
+                requireColumn(id(row.get(LISTING_ID)), "listing_id", "二手订单", orderId),
+                requireColumn(id(row.get(SELLER_ID)), "seller_id", "二手订单", orderId),
+                requireColumn(id(row.get(BUYER_ID)), "buyer_id", "二手订单", orderId),
+                requireColumn(row.get(ITEM_TITLE), "item_title", "二手订单", orderId),
+                money(row, AMOUNT_MINOR, CURRENCY, orderId),
+                money(row, PAID_MINOR, CURRENCY, orderId),
+                money(row, REFUNDED_MINOR, CURRENCY, orderId),
+                id(row.get(PAYER_ACCOUNT)),
+                id(row.get(HOLDING_ACCOUNT)),
+                TradeOrderState.valueOf(requireColumn(row.get(ORDER_STATE), "order_state", "二手订单", orderId)),
+                PaymentState.valueOf(requireColumn(row.get(PAYMENT_STATE), "payment_state", "二手订单", orderId)),
+                TradeShippingState.valueOf(requireColumn(row.get(SHIPPING_STATE), "shipping_state", "二手订单",
+                        orderId)),
+                TradeEscrowState.valueOf(requireColumn(row.get(ESCROW_STATE), "escrow_state", "二手订单", orderId)),
+                SettlementState.valueOf(requireColumn(row.get(SETTLEMENT_STATE), "settlement_state", "二手订单",
+                        orderId)),
+                requireInstant(row.get(CREATED_AT), "created_at", "二手订单", orderId),
+                instant(row.get(PAID_AT)),
+                instant(row.get(SHIPPED_AT)),
+                instant(row.get(RECEIVED_AT)),
+                instant(row.get(COMPLETED_AT)),
+                instant(row.get(CANCELLED_AT)),
+                instant(row.get(CLOSED_AT)),
+                requireColumn(row.get(VERSION), "version", "二手订单", orderId),
+                arbitrations);
+    }
+
+    private static Money money(Record row, Field<Long> minor, Field<String> currency, PublicId orderId) {
+        return Money.ofMinor(requireColumn(row.get(minor), minor.getName(), "二手订单", orderId),
+                requireColumn(row.get(currency), currency.getName(), "二手订单", orderId));
+    }
+
+    /** 写入侧的 updated_at：聚合没有"最后修改时刻"字段，取时间线上最新的事实时刻。 */
+    static Instant latestFact(SecondhandOrder order) {
+        Instant latest = order.createdAt();
+        for (Instant candidate : new Instant[] {order.paidAt(), order.shippedAt(), order.receivedAt(),
+                order.completedAt(), order.cancelledAt(), order.closedAt()}) {
+            if (candidate != null && candidate.isAfter(latest)) {
+                latest = candidate;
+            }
+        }
+        return latest;
+    }
+
+    static String aad(PublicId orderId) {
+        return "secondhand-order:" + orderId.value() + ":arbitrations";
+    }
+}

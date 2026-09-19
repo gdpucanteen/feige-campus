@@ -1,0 +1,152 @@
+package com.feige.v2.infrastructure.db.commerce;
+
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.bytes;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.truncate;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.Set;
+
+import com.feige.v2.commerce.port.SettlementCommandPort;
+import com.feige.v2.contracts.money.SettlementCommand;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.time.TimeProvider;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Table;
+
+/**
+ * {@link SettlementCommandPort} 的落地：写 {@code commerce_settlement_command}（commerce 侧待结算命令表），
+ * 由资金侧 worker 异步受理进 {@code settlement_record} 与账本——交易域依旧没有"改余额"的代码路径，
+ * 与"不得 import money"的门禁互为表里。
+ *
+ * <p>三态语义：
+ * <ul>
+ *   <li>{@link Outcome#ACCEPTED}：INSERT 成功（状态 PENDING），资金侧将按 businessEventId 唯一索引
+ *       只应用一次；</li>
+ *   <li>{@link Outcome#DUPLICATE}：唯一键冲突且既有行为 PENDING/APPLIED——重放，不得再次产生资金事实；</li>
+ *   <li>{@link Outcome#REJECTED}：唯一键冲突且既有行为 REJECTED——资金侧曾拒绝过。此时把该行条件复位
+ *       {@code REJECTED → PENDING}（WHERE state='REJECTED'，影响行数裁决并发），复位成功返回 ACCEPTED
+ *       重新排队：同一幂等键的"重试直到成功一次"由资金侧唯一索引兜底，这里只是重新投递。</li>
+ * </ul>
+ *
+ * <p>kind 白名单限定为交易域的四种结算：这个端口是交易域通向资金域的唯一出口，
+ * 不许顺着枚举顺手放行充值/提现之类的非交易命令。
+ */
+public final class JooqSettlementCommandQueue implements SettlementCommandPort {
+
+    private static final Table<?> COMMANDS = table(name("commerce_settlement_command"));
+
+    static final String STATE_PENDING = "PENDING";
+    static final String STATE_APPLIED = "APPLIED";
+    static final String STATE_REJECTED = "REJECTED";
+
+    /** 交易域允许投递的结算类型；其余走 money 自己的用例，不走本端口。 */
+    private static final Set<String> COMMERCE_KINDS = Set.of(
+            SettlementCommand.SettlementKind.ESCROW_RELEASE.name(),
+            SettlementCommand.SettlementKind.ESCROW_REFUND.name(),
+            SettlementCommand.SettlementKind.RIDER_EARNING.name(),
+            SettlementCommand.SettlementKind.RIDER_DEBIT.name());
+
+    private static final Field<String> BUSINESS_EVENT_ID =
+            field(name("commerce_settlement_command", "business_event_id"), String.class);
+    private static final Field<Long> TENANT_ID =
+            field(name("commerce_settlement_command", "tenant_id"), Long.class);
+    private static final Field<String> KIND = field(name("commerce_settlement_command", "kind"), String.class);
+    private static final Field<String> AGGREGATE_TYPE =
+            field(name("commerce_settlement_command", "aggregate_type"), String.class);
+    private static final Field<byte[]> AGGREGATE_ID =
+            field(name("commerce_settlement_command", "aggregate_id"), byte[].class);
+    private static final Field<byte[]> PAYER_ACCOUNT =
+            field(name("commerce_settlement_command", "payer_account_id"), byte[].class);
+    private static final Field<byte[]> PAYEE_ACCOUNT =
+            field(name("commerce_settlement_command", "payee_account_id"), byte[].class);
+    private static final Field<Long> AMOUNT_MINOR =
+            field(name("commerce_settlement_command", "amount_minor"), Long.class);
+    private static final Field<String> CURRENCY =
+            field(name("commerce_settlement_command", "currency"), String.class);
+    private static final Field<String> STATE = field(name("commerce_settlement_command", "state"), String.class);
+    private static final Field<String> REJECT_REASON =
+            field(name("commerce_settlement_command", "reject_reason"), String.class);
+    private static final Field<String> TRACE_ID =
+            field(name("commerce_settlement_command", "trace_id"), String.class);
+    private static final Field<java.time.LocalDateTime> REQUESTED_AT =
+            field(name("commerce_settlement_command", "requested_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> APPLIED_AT =
+            field(name("commerce_settlement_command", "applied_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> UPDATED_AT =
+            field(name("commerce_settlement_command", "updated_at"), java.time.LocalDateTime.class);
+
+    private static final int EVENT_ID_WIDTH = 160;
+    private static final int REASON_WIDTH = 256;
+    private static final int TRACE_WIDTH = 64;
+
+    private final DSLContext dsl;
+    private final TimeProvider time;
+
+    public JooqSettlementCommandQueue(DSLContext dsl, TimeProvider time) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    @Override
+    public Outcome submit(SettlementCommand command) {
+        Objects.requireNonNull(command, "command");
+        if (!COMMERCE_KINDS.contains(command.kind().name())) {
+            throw ErrorCode.VALIDATION_FAILED.of("结算命令类型不属于交易域出口: " + command.kind());
+        }
+        if (command.tenantId() == null || command.tenantId() <= 0) {
+            throw ErrorCode.TENANT_CONTEXT_MISSING.of("结算命令缺少租户归属: " + command.businessEventId());
+        }
+        if (command.businessEventId().length() > EVENT_ID_WIDTH) {
+            throw ErrorCode.VALIDATION_FAILED.of("businessEventId 超过 " + EVENT_ID_WIDTH + " 字符列宽");
+        }
+        Instant now = time.now();
+        try {
+            dsl.insertInto(COMMANDS)
+                    .set(BUSINESS_EVENT_ID, command.businessEventId())
+                    .set(TENANT_ID, command.tenantId())
+                    .set(KIND, command.kind().name())
+                    .set(AGGREGATE_TYPE, command.aggregateType())
+                    .set(AGGREGATE_ID, UuidBytes.toBytes(command.aggregateId().uuid()))
+                    .set(PAYER_ACCOUNT, bytes(command.payerAccountId()))
+                    .set(PAYEE_ACCOUNT, bytes(command.payeeAccountId()))
+                    .set(AMOUNT_MINOR, command.amount().minor())
+                    .set(CURRENCY, command.amount().currency())
+                    .set(STATE, STATE_PENDING)
+                    .set(TRACE_ID, truncate(command.traceId(), TRACE_WIDTH))
+                    .set(REQUESTED_AT, utc(command.requestedAt()))
+                    .set(UPDATED_AT, utc(now))
+                    .execute();
+            return Outcome.ACCEPTED;
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+        }
+        String existing = dsl.select(STATE).from(COMMANDS)
+                .where(BUSINESS_EVENT_ID.eq(command.businessEventId()))
+                .fetchOne(STATE);
+        if (existing == null) {
+            // 冲突行已被并发复位/删除的窗口：按并发重放对待，让调用方按 DUPLICATE 语义收敛。
+            return Outcome.DUPLICATE;
+        }
+        if (!STATE_REJECTED.equals(existing)) {
+            return Outcome.DUPLICATE;
+        }
+        int reset = dsl.update(COMMANDS)
+                .set(STATE, STATE_PENDING)
+                .set(REJECT_REASON, (String) null)
+                .set(UPDATED_AT, utc(now))
+                .where(BUSINESS_EVENT_ID.eq(command.businessEventId()))
+                .and(STATE.eq(STATE_REJECTED))
+                .execute();
+        return reset == 1 ? Outcome.ACCEPTED : Outcome.DUPLICATE;
+    }
+}
