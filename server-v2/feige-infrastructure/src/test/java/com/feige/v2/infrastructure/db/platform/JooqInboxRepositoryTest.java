@@ -104,15 +104,17 @@ class JooqInboxRepositoryTest {
     }
 
     @Test
-    @DisplayName("update 是 CAS：谓词带 state <> 'PROCESSED' 与 first_seen_at <= 本轮开始时刻，0 行返回 false")
+    @DisplayName("update 是 CAS：谓词带 state <> 'PROCESSED' 与 attempts 同源锚，0 行返回 false")
     void updateCasPredicate() {
         InboxEvent event = received().markProcessed("ok", T0.plusSeconds(1));
 
         assertThat(repository.update(event, T0)).isTrue();
         assertThat(db.wherePart()).contains("`event_id` = ?").contains("`consumer_group` = ?");
         assertThat(db.wherePart()).contains("`state` <> ?");
-        assertThat(db.wherePart()).contains("`first_seen_at` <= ?");
-        assertThat(db.lastBindings()).contains("PROCESSED", UTC_T0);
+        // 乐观锁锚是 attempts（与行上同源）：first_seen_at 出自仓储 clock、模板 now 更早，CAS 永假
+        // ——EventDeliveryIT 实证 PROCESSED 因此永远写不进去，每次重投都重跑处理器。
+        assertThat(db.wherePart()).contains("`attempts` = ?");
+        assertThat(db.lastBindings()).contains("PROCESSED");
         assertThat(db.setPart()).contains("`state` = ?").contains("`processed_at` = ?");
 
         db.enqueueUpdateCount(0);

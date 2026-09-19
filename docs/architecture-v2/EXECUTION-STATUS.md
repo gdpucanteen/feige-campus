@@ -138,3 +138,27 @@ $ node scripts/v2/check-schema-catalog.mjs
 - 勘误：本文件旧 §1 写"已加补偿性 V2ArchitectureCoverageTest"在当时不实（文件不存在），
   R10 已于本轮补齐；端口实现比实为 24/102（旧记 26）。
 - 不变项：V2 仍不可启动（money 2/13 等适配器缺口）；Task 14–17 未动；真 broker/ES/OSS/微信/真机 BLOCKED。
+
+## 8. 2026-09-20 增量轮：资金任务出口全闭合 + 事件消费链路真 broker 实证 + commerce 事务边界
+
+明细见 `HANDOFF-2026-09-19.md` §17。要点：
+
+- **Task 5（支付回调）与 Task 6（Outbox/任务平台）的账面缺口清零**：money 八类 durable job
+  全部有领域出口（查退款/晚付原路退款/账单导入/逐单对账，§15.5.1 的四类缺口收口）；
+  事件消费侧传输半区（消费者解码 + Inbox 路由 + 手动 ACK 协议 + 监听容器）落地，
+  `EventDeliveryIT`（真 MySQL + 真 RabbitMQ 容器）4/4：重复投递只生效一次、RETRY 真实重投、
+  坏报文进 DLX、不可重试进死信表。**"真 broker 链路无法给 PASS"的登记自此解除**；
+  业务处理器（通知/搜索镜像消费）仍属 Task 9/10，注册表 WARN 点名 8 条待接队列。
+- **部署雷两处（真容器实证）**：definitions.json 缺 vhosts 段（节点启动即崩）与
+  x-max-priority（quorum 不支持，导入崩节点）均已修复；16/16 队列建成。
+- **新修生产级缺陷**：Inbox 更新 CAS 锚用 first_seen_at<=模板 now（两处时钟不同源）永假，
+  PROCESSED 永远写不进去、每次重投重跑处理器——改 attempts 同源锚（EventDeliveryIT 实证）。
+  另实证：事务化 channel 上 nack(requeue=false) 死信被静默丢弃，消费 channel 必须非事务。
+- 充值收银台参数（gatewayParams）随 AUTHORIZED 落库并可经详情/重放下发（§15.5.2 收口）；
+  money 幂等占有过期接管（§15.5.5 收口）；commerce 四类资金相关多步写接 UnitOfWork（§16.4 部分）；
+  content/social/commerce 幂等判重读补 FOR UPDATE；ProfilePrivacySettings.updatedAt 截微秒（§13.7 收口）。
+- 门禁：单测 BUILD SUCCESS；`-Pintegration` **49/49**（45 + EventDeliveryIT 4）；spotbugs 0 条；
+  contract-sync A/B/D/E 通过（棘轮 110）；schema-catalog 20 迁移/110 表/problems=0；
+  assert-v2-only hits=0；前端 type-check 9/9、test 全绿（admin 84 文件 / mini 128 文件）。
+- 剩余（下一轮）：content/social 应用服务事务边界；Errand accept/complete/cancel 边界；
+  §14.5 剩余 135 条响应体漂移；Task 14–17 红线照旧（需单独批准）。

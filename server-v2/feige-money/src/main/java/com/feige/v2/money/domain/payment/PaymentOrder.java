@@ -195,12 +195,6 @@ public final class PaymentOrder {
     }
 
     private PaymentOrder withState(PaymentState newState, String newChannelTransactionId, String newFailureReason,
-                                   Instant newPaidAt, Money newRefunded, Instant now, PaymentChannel newChannel) {
-        return withState(newState, newChannelTransactionId, newFailureReason, newPaidAt, newRefunded, now,
-                newChannel, checkoutParams);
-    }
-
-    private PaymentOrder withState(PaymentState newState, String newChannelTransactionId, String newFailureReason,
                                    Instant newPaidAt, Money newRefunded, Instant now, PaymentChannel newChannel,
                                    Map<String, String> newCheckoutParams) {
         requireTransition(newState);

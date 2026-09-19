@@ -66,4 +66,11 @@
         <Class name="com.feige.v2.infrastructure.event.JacksonEventCodec$SealedEvent"/>
         <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
+    <Match>
+        <!-- 调度薄壳持有的 worker/jobs/gateway/merchantRouting 全是 Spring 单例或 record
+             （MerchantRouting 构造时 Map.copyOf，本就不可变）。EI_EXPOSE_REP2 的"外部可变对象"
+             前提不成立。2026-09-20 核对 MoneyJobDispatcher 8 参构造的三个端口入参。 -->
+        <Class name="com.feige.v2.bootstrap.event.MoneyJobDispatcher"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>
