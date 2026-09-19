@@ -123,6 +123,10 @@ public class RiderApplicationService {
     public record RiderProfileView(PublicId riderId, RiderProfile.State state, List<String> serviceAreas,
                                    RiderSelfService.VehicleType vehicleType, boolean online, String acceptedTermsVersion,
                                    Instant updatedAt) {
+
+        public RiderProfileView {
+            serviceAreas = serviceAreas == null ? null : List.copyOf(serviceAreas);
+        }
     }
 
     /** 契约 {@code RiderEligibility} 的可交付子集。 */

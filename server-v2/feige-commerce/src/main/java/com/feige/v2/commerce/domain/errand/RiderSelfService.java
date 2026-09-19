@@ -45,7 +45,7 @@ public record RiderSelfService(
 
     public RiderSelfService {
         riderId = Objects.requireNonNull(riderId, "riderId");
-        serviceAreas = normalizeAreas(serviceAreas);
+        serviceAreas = List.copyOf(normalizeAreas(serviceAreas));
         acceptedTermsVersion = normalizeTerms(acceptedTermsVersion);
         updatedAt = Objects.requireNonNull(updatedAt, "updatedAt").truncatedTo(ChronoUnit.MICROS);
         Invariant.check(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "骑手档案缺少租户归属");

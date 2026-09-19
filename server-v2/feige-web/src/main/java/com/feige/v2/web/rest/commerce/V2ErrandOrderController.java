@@ -124,7 +124,8 @@ public class V2ErrandOrderController {
     @ResponseStatus(HttpStatus.CREATED)
     public ErrandOrderView createErrandOrder(@RequestBody @Valid ErrandOrderCreateRequest body,
                                              HttpServletRequest request) {
-        ActiveTenant actor = V2Requests.tenant(request);
+        // 认证前置：值在这里用不上，但这一行缺席就等于让未登录请求也先拿到"能力未配置"
+        V2Requests.tenant(request);
         requireIdempotencyKey(request);
         throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("跑腿下单未装配：订单聚合要求校园 ID、配送距离与"
                 + "服务时段三项服务端事实（当前币种 " + body.currency() + "），而 V2 既无校园目录也无测距出口，"

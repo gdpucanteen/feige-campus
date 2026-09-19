@@ -366,7 +366,9 @@ public class V2MoneyConfiguration {
             Map<String, Long> merchantTenants) {
 
         public V2WechatPayProperties {
-            merchantTenants = merchantTenants == null ? Map.of() : sanitizeTenants(merchantTenants);
+            // 外层再包一次 Map.copyOf：sanitizeTenants 的返回类型只是 Map，赋值给分量时必须让
+            // "这一步产出不可变集合"在构造器里就近可见（否则静态分析按可变集合处理这份商户映射）。
+            merchantTenants = merchantTenants == null ? Map.of() : Map.copyOf(sanitizeTenants(merchantTenants));
             if (connectTimeout == null || readTimeout == null) {
                 // 防御性守卫：正常路径有 @DefaultValue 兜底；绑定异常在启动期暴露，
                 // 而不是等到网关第一次发请求才由适配器构造器炸出来。

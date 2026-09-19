@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import com.feige.v2.commerce.application.RiderApplicationService;
 import com.feige.v2.commerce.domain.errand.RiderDocument;
+import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderSelfService;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -42,10 +43,10 @@ import org.springframework.web.bind.annotation.RestController;
  *       {@code errand_order} 的完成事实计数（那是订单聚合的读模型，端口今天不提供该计数），
  *       后者要骑手评价事实（V1~V18 只有 {@code course_rating}，没有骑手评价表）。
  *       填 0 会把"还没有评价"与"好评率 0%"说成同一件事；</li>
- *   <li>{@code denialCodes}：省略。{@code RiderStanding} 的判定值（RIDER_INACTIVE、
- *       OUT_OF_SERVICE_WINDOW、DAILY_QUOTA_EXCEEDED…）在契约的稳定错误码清单里没有对应位，
- *       硬映射成 {@code ACCOUNT_NOT_ACTIVE}/{@code CONFLICT} 会凭猜测改变客户端的分支逻辑。
- *       人读原因走 {@code reasons}；</li>
+ *   <li>{@code denialCodes}：契约要，且是 {@code ErrorCode} 枚举——领域判定与它不是一对一，
+ *       映射见 {@link #denialCodeOf}（账号事实有精确码，时段/等级/距离/配额统一落
+ *       {@code ERRAND_RIDER_NOT_ELIGIBLE}，差在哪一项由 {@code reasons} 说明）；
+ *       {@code eligible=true} 时整个键缺席而不是给一个空数组；</li>
  *   <li>{@code requiredDocuments}：省略。"哪些材料是必需的"是学校策略事实，V2 没有任何配置或表
  *       承载它（{@code CommercePolicy} 里也没有该维度），所以宁可不答。</li>
  * </ul>
@@ -141,8 +142,9 @@ public class V2RiderProfileController {
     }
 
     /** 契约 {@code RiderEligibility} 的可交付子集（缺席字段见类注释）。 */
-    public record RiderEligibilityView(boolean eligible, List<String> reasons, List<String> submittedDocuments,
-                                       String acceptedTermsVersion, Instant evaluatedAt) {
+    public record RiderEligibilityView(boolean eligible, List<ErrorCode> denialCodes, List<String> reasons,
+                                       List<String> submittedDocuments, String acceptedTermsVersion,
+                                       Instant evaluatedAt) {
     }
 
     // ------------------------------------------------------------------ 映射
@@ -155,10 +157,31 @@ public class V2RiderProfileController {
 
     private static RiderEligibilityView viewOf(RiderApplicationService.EligibilityView eligibility) {
         return new RiderEligibilityView(eligibility.eligible(),
+                eligibility.eligible() ? null : List.of(denialCodeOf(eligibility.decision())),
                 eligibility.reasons().isEmpty() ? null : eligibility.reasons(),
                 eligibility.submittedDocuments().isEmpty() ? null
                         : eligibility.submittedDocuments().stream().map(RiderDocument.Type::name).toList(),
                 eligibility.acceptedTermsVersion(), eligibility.evaluatedAt());
+    }
+
+    /**
+     * 领域判定 → 契约稳定错误码。账号事实有精确对应（未激活/封禁/跨校），时段、等级、距离、配额
+     * 在契约 {@code ErrorCode} 里没有专属位，统一落到 {@code ERRAND_RIDER_NOT_ELIGIBLE}
+     * ——它是契约里唯一"骑手资质不符合"的码，差在哪一项由 {@code reasons} 里的领域原话说明。
+     * 两栏合起来才不丢信息：只给 reasons 会让客户端按中文文案分支，只给码会丢掉"差在哪一项"。
+     *
+     * <p>{@code ELIGIBLE} 走到这里属于装配错误（上层已按 eligible 分支），显式 500 而不是静默给个码：
+     * "可接单却被标成被拒"这种错必须在开发期就炸出来。
+     */
+    private static ErrorCode denialCodeOf(RiderEligibility.Decision decision) {
+        return switch (decision) {
+            case RIDER_INACTIVE -> ErrorCode.ACCOUNT_NOT_ACTIVE;
+            case RIDER_BANNED -> ErrorCode.ACCOUNT_DISABLED;
+            case CAMPUS_MISMATCH -> ErrorCode.TENANT_MISMATCH;
+            case TIER_TOO_LOW, OUT_OF_SERVICE_WINDOW, DISTANCE_EXCEEDED, DAILY_QUOTA_EXCEEDED ->
+                    ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE;
+            case ELIGIBLE -> throw ErrorCode.INTERNAL_ERROR.of("可接单的结论不应进入拒绝码映射");
+        };
     }
 
     // ------------------------------------------------------------------ 私有

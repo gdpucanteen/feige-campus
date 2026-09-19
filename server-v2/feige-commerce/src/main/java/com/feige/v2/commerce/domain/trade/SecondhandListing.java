@@ -92,6 +92,11 @@ public record SecondhandListing(
             List<PublicId> mediaIds,
             ContactPolicy contactPolicy,
             Instant createdAt) {
+
+        /** 集合分量进聚合前一律复制：商品图片清单是调用方递进来的 ArrayList，不复制就是可被改写的聚合。 */
+        public NewListing {
+            mediaIds = mediaIds == null ? List.of() : List.copyOf(mediaIds);
+        }
     }
 
     /** 可售判定：下单只允许打在 ON_SALE 商品上，其余状态一律 {@code CONFLICT}。 */

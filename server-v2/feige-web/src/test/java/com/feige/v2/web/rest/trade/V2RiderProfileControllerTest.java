@@ -25,6 +25,8 @@ import com.feige.v2.kernel.error.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -169,7 +171,7 @@ class V2RiderProfileControllerTest {
     }
 
     @Test
-    @DisplayName("GET /errand/riders/me/eligibility：denialCodes / requiredDocuments 没有事实源，键整个缺席")
+    @DisplayName("GET /errand/riders/me/eligibility：契约形状，只有 requiredDocuments 没有事实源所以键缺席")
     void eligibilityShape() throws Exception {
         when(riders.myEligibility(any())).thenReturn(new EligibilityView(false,
                 RiderEligibility.Decision.RIDER_INACTIVE, List.of("RIDER_INACTIVE：档案待审批"),
@@ -182,8 +184,51 @@ class V2RiderProfileControllerTest {
                 .andExpect(jsonPath("$.submittedDocuments[0]").value("STUDENT_CARD"))
                 .andExpect(jsonPath("$.acceptedTermsVersion").value("terms-2026-v1"))
                 .andExpect(jsonPath("$.evaluatedAt").value(V2TradeEndpointHarness.ISO_T0))
-                .andExpect(jsonPath("$.denialCodes").doesNotExist())
+                .andExpect(jsonPath("$.denialCodes[0]").value("ACCOUNT_NOT_ACTIVE"))
                 .andExpect(jsonPath("$.requiredDocuments").doesNotExist());
+    }
+
+    /**
+     * 领域判定 → 契约稳定错误码的全映射。逐条测而不是只测一条：客户端要按码分支，
+     * 而"时段外/等级低/配额满"三件事在契约里同码——只测一条就无法发现有人把
+     * {@code DAILY_QUOTA_EXCEEDED} 单独映射成 {@code QUOTA_EXCEEDED}（那会让骑手页多出一条未知分支）。
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "RIDER_INACTIVE, ACCOUNT_NOT_ACTIVE",
+            "RIDER_BANNED, ACCOUNT_DISABLED",
+            "CAMPUS_MISMATCH, TENANT_MISMATCH",
+            "TIER_TOO_LOW, ERRAND_RIDER_NOT_ELIGIBLE",
+            "OUT_OF_SERVICE_WINDOW, ERRAND_RIDER_NOT_ELIGIBLE",
+            "DISTANCE_EXCEEDED, ERRAND_RIDER_NOT_ELIGIBLE",
+            "DAILY_QUOTA_EXCEEDED, ERRAND_RIDER_NOT_ELIGIBLE"
+    })
+    @DisplayName("被拒时 denialCodes 恰好一个稳定码，人读原因留在 reasons 里")
+    void denialCodesAreMappedFromDomainDecision(RiderEligibility.Decision decision, String expectedCode)
+            throws Exception {
+        when(riders.myEligibility(any())).thenReturn(new EligibilityView(false, decision,
+                List.of("当日已接单 5 单，达到配额 5"), List.of(), null, V2TradeEndpointHarness.T0));
+
+        mvc.perform(get("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eligible").value(false))
+                .andExpect(jsonPath("$.denialCodes[0]").value(expectedCode))
+                .andExpect(jsonPath("$.denialCodes[1]").doesNotExist())
+                .andExpect(jsonPath("$.reasons[0]").value("当日已接单 5 单，达到配额 5"));
+    }
+
+    @Test
+    @DisplayName("可接单时 denialCodes 与 submittedDocuments 整个键缺席，不给空数组")
+    void eligibleResponseOmitsDenialCodes() throws Exception {
+        when(riders.myEligibility(any())).thenReturn(new EligibilityView(true, RiderEligibility.Decision.ELIGIBLE,
+                List.of(), List.of(), null, V2TradeEndpointHarness.T0));
+
+        mvc.perform(get("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eligible").value(true))
+                .andExpect(jsonPath("$.denialCodes").doesNotExist())
+                .andExpect(jsonPath("$.reasons").doesNotExist())
+                .andExpect(jsonPath("$.submittedDocuments").doesNotExist());
     }
 
     @Test
