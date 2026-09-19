@@ -12,9 +12,7 @@ import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.rabbitmq.client.Channel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
-import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -75,16 +73,15 @@ public class V2EventConsumerConfiguration {
     /**
      * 手动 ACK 的消费容器：只为已登记队列各起一个容器；拓扑里 {@code x-single-active-consumer}
      * 的约定由 definitions.json 承担，容器侧用单消费者与它对齐。容器实现 SmartLifecycle，
-     * 由 Spring 决定启停，这里绝不手动 start。
+     * 由 Spring 决定启停，这里绝不手动 start。队列拓扑的唯一事实源是 definitions.json，
+     * 这里不重复声明（也就不依赖 RabbitAdmin Bean）。
      */
     @Bean
     List<SimpleMessageListenerContainer> eventListenerContainers(ConnectionFactory connectionFactory,
-                                                                 RabbitAdmin rabbitAdmin,
                                                                  InboxEventDispatcher dispatcher,
                                                                  RabbitEventConsumer consumer) {
         List<SimpleMessageListenerContainer> containers = new ArrayList<>();
         for (String queueName : dispatcher.handledQueues()) {
-            rabbitAdmin.declareQueue(new Queue(queueName, true));
             SimpleMessageListenerContainer container = new SimpleMessageListenerContainer(connectionFactory);
             container.setQueueNames(queueName);
             container.setConcurrentConsumers(1);
