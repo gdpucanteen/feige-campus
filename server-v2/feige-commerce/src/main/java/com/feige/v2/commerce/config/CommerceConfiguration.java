@@ -1,0 +1,112 @@
+package com.feige.v2.commerce.config;
+
+import java.time.Duration;
+import java.util.Objects;
+
+import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService;
+import com.feige.v2.commerce.port.AuditTrailPort;
+import com.feige.v2.commerce.port.DomainEventPublisher;
+import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.IdempotentCommandRepository;
+import com.feige.v2.commerce.port.NotificationPort;
+import com.feige.v2.commerce.port.OrderNumberGenerator;
+import com.feige.v2.commerce.port.PaymentQueryPort;
+import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
+import com.feige.v2.commerce.port.SettlementCommandPort;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 交易上下文（二手担保交易 + 跑腿）的组装根。
+ *
+ * <p>这里刻意不出现任何 Spring 注解：{@code feige-commerce} 的编译期依赖只有 kernel 与 contracts，
+ * 一旦在本模块写 {@code @Service/@Bean}，ArchUnit 门禁与 pom 都会立刻失败。
+ * 交付层（feige-bootstrap）用 {@code @Bean} 把端口实现递给 {@link #compose} 即可，
+ * 构造顺序与共享实例约束留在这里，使"接线"在纯单测里就能被跑起来。
+ *
+ * <p>关键不变量：
+ * <ul>
+ *   <li>两个应用服务必须共享同一批仓储与同一份 {@link CommercePolicy}——分开各 compose 一次会得到
+ *       两套互不相干的幂等仓储与订单号发生器，超卖与重复放款要等并发时才暴露；</li>
+ *   <li>{@code SettlementCommandPort} 与 {@code PaymentQueryPort} 是交易域通向资金域的唯一通道：
+ *       前者只投递命令（jOOQ 落 {@code commerce_settlement_command} 队列表），后者只读资金事实复核，
+ *       本配置不引入任何 money 类型——命令队列由资金侧消费，两侧解耦；</li>
+ *   <li>预约 TTL 必须取自 {@code policy.timeouts().reservationWindow()} 而不是另配一个数：
+ *       下单预占与到期释放如果用了两个不同的窗口，会出现"订单还活着、库存已被放掉"的窗口。</li>
+ * </ul>
+ */
+public record CommerceConfiguration(CommercePolicy policy) {
+
+    public CommerceConfiguration {
+        Objects.requireNonNull(policy, "policy");
+    }
+
+    /**
+     * 生产默认口径：预约 15 分钟、支付 30 分钟、发货 3 天、骑手接单 2 小时、
+     * 自动确认收货 10 天、仲裁举证 2 天；卖家佣金 2%、骑手佣金 3%、骑手违约扣 1%；
+     * 结算命令 6 小时内可重投、回执丢失 10 分钟后重试。
+     *
+     * @param systemOperatorId 系统执行者（超时任务/回执消费）的稳定身份，由部署配置显式给出
+     */
+    public static CommerceConfiguration productionDefaults(PublicId systemOperatorId) {
+        Objects.requireNonNull(systemOperatorId, "systemOperatorId");
+        return new CommerceConfiguration(new CommercePolicy(
+                Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofDays(3), Duration.ofHours(2),
+                Duration.ofDays(10), Duration.ofDays(2),
+                200, 300, 100, Duration.ofHours(6), Duration.ofMinutes(10), systemOperatorId));
+    }
+
+    public CommerceServices compose(PortBundle ports) {
+        Objects.requireNonNull(ports, "ports");
+        TradeApplicationService trades = new TradeApplicationService(ports.secondhandOrders(),
+                ports.reservations(), ports.settlements(), ports.payments(), ports.notifications(),
+                ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy);
+        ErrandApplicationService errands = new ErrandApplicationService(ports.errandOrders(),
+                ports.settlements(), ports.payments(), ports.riderEligibility(), ports.notifications(),
+                ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy);
+        return new CommerceServices(trades, errands);
+    }
+
+    /** 端口清单：由基础设施层（feige-infrastructure/db/commerce）提供实现。 */
+    public record PortBundle(SecondhandOrderRepository secondhandOrders,
+                             ErrandOrderRepository errandOrders,
+                             ReservationRepository reservations,
+                             SettlementCommandPort settlements,
+                             PaymentQueryPort payments,
+                             RiderEligibilityPort riderEligibility,
+                             NotificationPort notifications,
+                             IdempotentCommandRepository idempotency,
+                             DomainEventPublisher events,
+                             AuditTrailPort audit,
+                             OrderNumberGenerator identifiers,
+                             TimeProvider time) {
+
+        public PortBundle {
+            Objects.requireNonNull(secondhandOrders, "secondhandOrders");
+            Objects.requireNonNull(errandOrders, "errandOrders");
+            Objects.requireNonNull(reservations, "reservations");
+            Objects.requireNonNull(settlements, "settlements");
+            Objects.requireNonNull(payments, "payments");
+            Objects.requireNonNull(riderEligibility, "riderEligibility");
+            Objects.requireNonNull(notifications, "notifications");
+            Objects.requireNonNull(idempotency, "idempotency");
+            Objects.requireNonNull(events, "events");
+            Objects.requireNonNull(audit, "audit");
+            Objects.requireNonNull(identifiers, "identifiers");
+            Objects.requireNonNull(time, "time");
+        }
+    }
+
+    /** 两个用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
+    public record CommerceServices(TradeApplicationService trades,
+                                   ErrandApplicationService errands) {
+
+        public CommerceServices {
+            Objects.requireNonNull(trades, "trades");
+            Objects.requireNonNull(errands, "errands");
+        }
+    }
+}

@@ -1,0 +1,188 @@
+package com.feige.v2.bootstrap.config;
+
+import java.time.Duration;
+
+import com.feige.v2.content.application.ContentAccessPolicy;
+import com.feige.v2.content.application.ContentApplicationService;
+import com.feige.v2.content.application.ContentOutletService;
+import com.feige.v2.content.config.ContentConfiguration;
+import com.feige.v2.content.config.ContentPolicyConfiguration;
+import com.feige.v2.content.port.AccessPolicyRepository;
+import com.feige.v2.content.port.AuthorQueryPort;
+import com.feige.v2.content.port.CommentThreadQueryPort;
+import com.feige.v2.content.port.ContentCachePort;
+import com.feige.v2.content.port.ContentFactRepository;
+import com.feige.v2.content.port.ContentRepository;
+import com.feige.v2.content.port.DomainEventPublisher;
+import com.feige.v2.content.port.IdempotentCommandRepository;
+import com.feige.v2.content.port.MediaAccessPort;
+import com.feige.v2.content.port.NotificationMirrorPort;
+import com.feige.v2.content.port.SearchIndexPort;
+import com.feige.v2.content.port.ShareGrantRepository;
+import com.feige.v2.infrastructure.cache.UnconfiguredContentCacheAdapter;
+import com.feige.v2.infrastructure.db.content.JooqAuthorQueryAdapter;
+import com.feige.v2.infrastructure.db.content.JooqCommentThreadQueryAdapter;
+import com.feige.v2.infrastructure.db.content.JooqContentAccessPolicyRepository;
+import com.feige.v2.infrastructure.db.content.JooqContentFactRepository;
+import com.feige.v2.infrastructure.db.content.JooqContentIdempotentCommandRepository;
+import com.feige.v2.infrastructure.db.content.JooqContentNotificationMirrorAdapter;
+import com.feige.v2.infrastructure.db.content.JooqContentRepository;
+import com.feige.v2.infrastructure.db.content.JooqShareGrantRepository;
+import com.feige.v2.infrastructure.search.UnconfiguredSearchIndexAdapter;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.infrastructure.security.HmacIndexer;
+import com.feige.v2.infrastructure.storage.UnconfiguredMediaAccessAdapter;
+import com.feige.v2.kernel.time.TimeProvider;
+import org.jooq.DSLContext;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 内容竖切片的装配：八个 jOOQ 适配器 + 三个 fail-closed 桩 +
+ * {@link ContentConfiguration#compose} 得到应用服务。
+ *
+ * <p>本文件是"端口→适配器"的唯一映射处。任何 if/else、任何查询条件、任何可见性判断出现在这里，
+ * 都说明业务规则漏到了装配层——装配层没有 ArchUnit 之外的护栏。
+ *
+ * <p>事件出口不在本文件：{@code contentEvents}（{@code OutboxAppenders.ForContent}）由
+ * {@link V2InfrastructureConfiguration} 统一注册，六个上下文共用同一个 Outbox 追加器。
+ */
+@Configuration(proxyBeanMethods = false)
+public class V2ContentConfiguration {
+
+    // ---------------------------------------------------------------- jOOQ 适配器
+
+    /** 正文列是 AES-GCM 密文（匿名作者别名等敏感字段随行加密），仓储内完成加解密，不上溢到应用层。 */
+    @Bean
+    ContentRepository contentRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqContentRepository(dsl, cipher);
+    }
+
+    @Bean
+    ContentFactRepository contentFactRepository(DSLContext dsl) {
+        return new JooqContentFactRepository(dsl);
+    }
+
+    @Bean
+    ShareGrantRepository shareGrantRepository(DSLContext dsl, TimeProvider time) {
+        return new JooqShareGrantRepository(dsl, time);
+    }
+
+    @Bean
+    AccessPolicyRepository accessPolicyRepository(DSLContext dsl) {
+        return new JooqContentAccessPolicyRepository(dsl);
+    }
+
+    /**
+     * 匿名别名按 HMAC 精确查找。这里注入的是密码学原语
+     * {@code infrastructure.security.HmacIndexer}（Bean {@code hmacIndexerPrimitive}）——
+     * 它与身份端口的同名 Bean 不同型（{@code StudentIdentifierIndex} 实现的是 identity 端口），
+     * 按类型解析不会歧义；仓储归一化规则（大小写/全角）留在基础设施层，不经过端口。
+     */
+    @Bean
+    AuthorQueryPort authorQueryPort(DSLContext dsl, HmacIndexer pseudonymIndex) {
+        return new JooqAuthorQueryAdapter(dsl, pseudonymIndex);
+    }
+
+    @Bean
+    CommentThreadQueryPort commentThreadQueryPort(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqCommentThreadQueryAdapter(dsl, cipher);
+    }
+
+    /** 写命令幂等事实（content_idempotent_command）：保留期与身份侧幂等日志共用同一配置键。 */
+    @Bean
+    IdempotentCommandRepository idempotentCommandRepository(DSLContext dsl, AesGcmCipher cipher,
+                                                            TimeProvider time,
+                                                            @Value("${feige.v2.idempotency.retention:7d}")
+                                                            Duration retention) {
+        return new JooqContentIdempotentCommandRepository(dsl, cipher, time, retention);
+    }
+
+    @Bean
+    NotificationMirrorPort notificationMirrorPort(DSLContext dsl) {
+        return new JooqContentNotificationMirrorAdapter(dsl);
+    }
+
+    // ---------------------------------------------------------------- fail-closed 桩（未配置 Redis / ES / OSS）
+
+    /**
+     * 未接 Redis 时的拒绝式缓存：get/put 显式抛 {@code CAPABILITY_NOT_CONFIGURED}，
+     * 绝不静默退化成"零缓存全量穿透"。接真实现时用 {@code @Primary} 适配器覆盖本 Bean 并删掉。
+     */
+    @Bean
+    ContentCachePort contentCachePort() {
+        return new UnconfiguredContentCacheAdapter();
+    }
+
+    /**
+     * 未接 Elasticsearch 时的拒绝式检索：search 显式抛错而不是返回空列表
+     * （空列表会把"没配置"伪装成"搜不到"）。接 ES 后用 {@code @Primary} 适配器覆盖本 Bean。
+     */
+    @Bean
+    SearchIndexPort searchIndexPort() {
+        return new UnconfiguredSearchIndexAdapter();
+    }
+
+    /**
+     * 媒体上下文（Task 10）与对象存储都未接入时的拒绝式媒体访问：
+     * requireUsable/signFor 显式抛错，杜绝"携带从未验收过的媒体引用发布"。
+     * 接媒体上下文 + OSS 后用 {@code @Primary} 适配器覆盖本 Bean。
+     */
+    @Bean
+    MediaAccessPort mediaAccessPort() {
+        return new UnconfiguredMediaAccessAdapter();
+    }
+
+    // ---------------------------------------------------------------- 组装
+
+    @Bean
+    ContentPolicyConfiguration contentPolicyConfiguration() {
+        return ContentPolicyConfiguration.productionDefaults();
+    }
+
+    @Bean
+    ContentConfiguration.PortBundle contentPorts(ContentRepository contents,
+                                                 ContentFactRepository facts,
+                                                 ShareGrantRepository shareGrants,
+                                                 AccessPolicyRepository policies,
+                                                 AuthorQueryPort authors,
+                                                 CommentThreadQueryPort commentThreads,
+                                                 IdempotentCommandRepository idempotency,
+                                                 NotificationMirrorPort notifications,
+                                                 ContentCachePort cache,
+                                                 SearchIndexPort searchIndex,
+                                                 MediaAccessPort media,
+                                                 DomainEventPublisher events,
+                                                 TimeProvider time) {
+        return new ContentConfiguration.PortBundle(contents, facts, shareGrants, policies, authors, commentThreads,
+                idempotency, notifications, cache, searchIndex, media, events, time);
+    }
+
+    /**
+     * 只 compose 一次：ContentApplicationService 与 ContentOutletService 必须共享同一份
+     * ContentAccessPolicy / ContentCacheKeyFactory，分开各 compose 会造出两把闸门，
+     * "写完自己回读"就绕过了写侧的失效逻辑。
+     */
+    @Bean
+    ContentConfiguration.ContentServices contentServices(ContentPolicyConfiguration settings,
+                                                         ContentConfiguration.PortBundle ports) {
+        return ContentConfiguration.compose(settings, ports);
+    }
+
+    @Bean
+    ContentApplicationService contentApplicationService(ContentConfiguration.ContentServices services) {
+        return services.contents();
+    }
+
+    @Bean
+    ContentOutletService contentOutletService(ContentConfiguration.ContentServices services) {
+        return services.outlets();
+    }
+
+    /** 交付层需要单独做判定时（如新出口接入检查）只允许复用这份实例，不得自行 new。 */
+    @Bean
+    ContentAccessPolicy contentAccessPolicy(ContentConfiguration.ContentServices services) {
+        return services.access();
+    }
+}

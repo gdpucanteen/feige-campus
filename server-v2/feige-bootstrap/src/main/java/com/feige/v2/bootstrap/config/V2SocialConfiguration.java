@@ -1,0 +1,253 @@
+package com.feige.v2.bootstrap.config;
+
+import java.time.Duration;
+
+import com.feige.v2.content.application.ContentAccessPolicy;
+import com.feige.v2.infrastructure.db.JooqAuditTrail;
+import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
+import com.feige.v2.infrastructure.db.social.JooqContentModerationAdapter;
+import com.feige.v2.infrastructure.db.social.JooqContentSummaryQuery;
+import com.feige.v2.infrastructure.db.social.JooqConversationRepository;
+import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
+import com.feige.v2.infrastructure.db.social.JooqFavoriteFolderRepository;
+import com.feige.v2.infrastructure.db.social.JooqFollowRepository;
+import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
+import com.feige.v2.infrastructure.db.social.JooqReactionRepository;
+import com.feige.v2.infrastructure.db.social.JooqReportRepository;
+import com.feige.v2.infrastructure.db.social.JooqSocialActorQuery;
+import com.feige.v2.infrastructure.db.social.JooqSocialContentAccessQuery;
+import com.feige.v2.infrastructure.db.social.JooqSocialIdempotentCommandRepository;
+import com.feige.v2.infrastructure.db.social.JooqUserProfilePrivacyAdapter;
+import com.feige.v2.infrastructure.realtime.InMemoryRealtimeDelivery;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.DirectMessageApplicationService;
+import com.feige.v2.social.application.FavoriteApplicationService;
+import com.feige.v2.social.application.FollowApplicationService;
+import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.ReactionApplicationService;
+import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.config.SocialConfiguration;
+import com.feige.v2.social.port.CommentRepository;
+import com.feige.v2.social.port.ContentAccessQueryPort;
+import com.feige.v2.social.port.ContentModerationPort;
+import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.port.ConversationRepository;
+import com.feige.v2.social.port.DirectMessageRepository;
+import com.feige.v2.social.port.FavoriteRepository;
+import com.feige.v2.social.port.FollowRepository;
+import com.feige.v2.social.port.IdempotentCommandRepository;
+import com.feige.v2.social.port.IdempotentNotificationRepository;
+import com.feige.v2.social.port.ReactionRepository;
+import com.feige.v2.social.port.RealtimeDeliveryPort;
+import com.feige.v2.social.port.ReportRepository;
+import com.feige.v2.social.port.SocialActorQueryPort;
+import com.feige.v2.social.port.UserProfilePrivacyPort;
+import org.jooq.DSLContext;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 社交竖切片的装配：十四个端口适配器 + {@link SocialConfiguration#compose} 得到七个应用服务。
+ *
+ * <p>与 {@link V2IdentityConfiguration} 同一口径：本文件是"端口→适配器"的唯一映射处，
+ * 任何 if/else、任何查询条件、任何权限判断出现在这里，都说明业务规则漏到了装配层。
+ * 事件出口（{@code social.port.DomainEventPublisher}）不在此处——由
+ * {@link V2InfrastructureConfiguration} 的 {@code socialEvents} 统一接 Outbox。
+ */
+@Configuration(proxyBeanMethods = false)
+public class V2SocialConfiguration {
+
+    // ---------------------------------------------------------------- 八个事实仓储
+
+    @Bean
+    CommentRepository socialCommentRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqCommentRepository(dsl, cipher);
+    }
+
+    /**
+     * 收藏夹仓储的构造需要<b>具体</b>反应仓储（条目在收藏夹间搬移直接操作 reaction 行），
+     * 因此本 Bean 以具体类型声明：端口注入（{@code ReactionRepository}）与具体注入
+     * （{@code JooqReactionRepository}）命中的都是这一个实例，不存在第二真源。
+     */
+    @Bean
+    JooqReactionRepository socialReactionRepository(DSLContext dsl) {
+        return new JooqReactionRepository(dsl);
+    }
+
+    @Bean
+    FavoriteRepository socialFavoriteFolderRepository(DSLContext dsl, JooqReactionRepository reactions,
+                                                      TimeProvider time) {
+        return new JooqFavoriteFolderRepository(dsl, reactions, time);
+    }
+
+    @Bean
+    FollowRepository socialFollowRepository(DSLContext dsl) {
+        return new JooqFollowRepository(dsl);
+    }
+
+    @Bean
+    ReportRepository socialReportRepository(DSLContext dsl) {
+        return new JooqReportRepository(dsl);
+    }
+
+    @Bean
+    IdempotentNotificationRepository socialNotificationRepository(DSLContext dsl) {
+        return new JooqNotificationRepository(dsl);
+    }
+
+    @Bean
+    ConversationRepository socialConversationRepository(DSLContext dsl) {
+        return new JooqConversationRepository(dsl);
+    }
+
+    @Bean
+    DirectMessageRepository socialDirectMessageRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqDirectMessageRepository(dsl, cipher);
+    }
+
+    /**
+     * 社交命令幂等：复用 GLOBAL 表 {@code idempotency_record}（键加 {@code social-cmd:} 前缀隔离），
+     * 保留期与 {@link V2InfrastructureConfiguration} 的 identity 幂等日志共用同一配置项——同一张表
+     * 的清理口径只允许有一个。
+     */
+    @Bean
+    IdempotentCommandRepository socialIdempotentCommandRepository(DSLContext dsl, AesGcmCipher cipher,
+                                                                  TimeProvider time,
+                                                                  @Value("${feige.v2.idempotency.retention:7d}")
+                                                                  Duration retention) {
+        return new JooqSocialIdempotentCommandRepository(dsl, cipher, time, retention);
+    }
+
+    // ---------------------------------------------------------------- 查询与治理端口
+
+    @Bean
+    SocialActorQueryPort socialActorQuery(DSLContext dsl, TimeProvider time) {
+        return new JooqSocialActorQuery(dsl, time);
+    }
+
+    @Bean
+    UserProfilePrivacyPort socialUserProfilePrivacy(DSLContext dsl) {
+        return new JooqUserProfilePrivacyAdapter(dsl);
+    }
+
+    /**
+     * 举报→折叠的治理通道：折叠事实入 moderation 队列，安全事件经 {@link JooqAuditTrail} 落
+     * {@code security_event}。这里内联构造 {@code JooqAuditTrail}：{@link V2InfrastructureConfiguration}
+     * 的 {@code auditTrail} Bean 以 {@code AuditTrailPort} 接口类型声明，按具体类注入命中不了它；
+     * 而再注册一个 {@code JooqAuditTrail} 类型的 Bean 会让 identity 侧按 {@code AuditTrailPort}
+     * 注入出现两个候选（NoUniqueBeanDefinitionException）。JooqAuditTrail 无状态（仅 dsl+cipher），
+     * 两个实例只是两份相同的指针，不构成第二事实源。
+     */
+    @Bean
+    ContentModerationPort socialContentModeration(DSLContext dsl, AesGcmCipher cipher, TimeProvider time) {
+        return new JooqContentModerationAdapter(dsl, new JooqAuditTrail(dsl, cipher), time);
+    }
+
+    /**
+     * "谁能读这段字节"的唯一真源是 feige-content 的 {@link ContentAccessPolicy}——按类型注入，
+     * 等 content 上下文的装配注册该 Bean；在它落地之前本配置 fail-closed（上下文起不来），
+     * 绝不在社交侧本地复写策略矩阵。本 Bean 对 {@code content} 表只读。
+     */
+    @Bean
+    ContentAccessQueryPort socialContentAccessQuery(DSLContext dsl, ContentAccessPolicy contentAccessPolicy) {
+        return new JooqSocialContentAccessQuery(dsl, contentAccessPolicy);
+    }
+
+    /** 通知/私信的摘要出口：脱敏口径复用上面的访问判定，不另起一套。 */
+    @Bean
+    ContentSummaryQueryPort socialContentSummaryQuery(DSLContext dsl, ContentAccessQueryPort access,
+                                                      AesGcmCipher cipher) {
+        return new JooqContentSummaryQuery(dsl, access, cipher);
+    }
+
+    // ---------------------------------------------------------------- 实时投递
+
+    /**
+     * 单实例部署的实时投递（有界队列 + 每会话专用守护线程；慢消费者塞满队列后退离线路径，
+     * 不拖住调用方线程）。实例标识每次启动随机生成——令牌属于其它实例时退回
+     * {@code OFFLINE_QUEUED}，由上线补发兜底；<b>跨实例路由待 rabbit 传输轮</b>接入转发通道。
+     * 实现 {@code AutoCloseable}，Spring 停机时自动收尾排空线程。
+     */
+    @Bean
+    RealtimeDeliveryPort socialRealtimeDelivery(TimeProvider time) {
+        return new InMemoryRealtimeDelivery(PublicId.random(), time);
+    }
+
+    // ---------------------------------------------------------------- compose
+
+    @Bean
+    SocialConfiguration.PortBundle socialPorts(IdempotentNotificationRepository notifications,
+                                                CommentRepository comments,
+                                                ReactionRepository reactions,
+                                                FavoriteRepository favorites,
+                                                ReportRepository reports,
+                                                FollowRepository follows,
+                                                ConversationRepository conversations,
+                                                DirectMessageRepository messages,
+                                                ContentAccessQueryPort contentAccess,
+                                                ContentSummaryQueryPort contentSummaries,
+                                                ContentModerationPort moderation,
+                                                SocialActorQueryPort actors,
+                                                UserProfilePrivacyPort privacy,
+                                                IdempotentCommandRepository idempotency,
+                                                RealtimeDeliveryPort realtime,
+                                                com.feige.v2.social.port.DomainEventPublisher events,
+                                                TimeProvider time) {
+        return new SocialConfiguration.PortBundle(notifications, comments, reactions, favorites, reports, follows,
+                conversations, messages, contentAccess, contentSummaries, moderation, actors, privacy, idempotency,
+                realtime, events, time);
+    }
+
+    @Bean
+    SocialConfiguration socialConfiguration() {
+        return SocialConfiguration.defaults();
+    }
+
+    /** 只 compose 一次：七个服务互持（评论/反应/关注/私信借通知服务发通知，举报收口评论展示）。 */
+    @Bean
+    SocialConfiguration.SocialServices socialServices(SocialConfiguration configuration,
+                                                       SocialConfiguration.PortBundle ports) {
+        return configuration.compose(ports);
+    }
+
+    @Bean
+    NotificationApplicationService socialNotificationApplicationService(
+            SocialConfiguration.SocialServices services) {
+        return services.notifications();
+    }
+
+    @Bean
+    CommentApplicationService socialCommentApplicationService(SocialConfiguration.SocialServices services) {
+        return services.comments();
+    }
+
+    @Bean
+    ReactionApplicationService socialReactionApplicationService(SocialConfiguration.SocialServices services) {
+        return services.reactions();
+    }
+
+    @Bean
+    FavoriteApplicationService socialFavoriteApplicationService(SocialConfiguration.SocialServices services) {
+        return services.favorites();
+    }
+
+    @Bean
+    ReportApplicationService socialReportApplicationService(SocialConfiguration.SocialServices services) {
+        return services.reports();
+    }
+
+    @Bean
+    FollowApplicationService socialFollowApplicationService(SocialConfiguration.SocialServices services) {
+        return services.follows();
+    }
+
+    @Bean
+    DirectMessageApplicationService socialDirectMessageApplicationService(
+            SocialConfiguration.SocialServices services) {
+        return services.messages();
+    }
+}

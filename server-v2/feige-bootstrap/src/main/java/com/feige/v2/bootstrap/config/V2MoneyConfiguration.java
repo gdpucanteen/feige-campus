@@ -1,0 +1,407 @@
+package com.feige.v2.bootstrap.config;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.cert.CertificateFactory;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.Map;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+import com.feige.v2.infrastructure.channel.WechatPayGateway;
+import com.feige.v2.infrastructure.channel.WechatPayV3Crypto;
+import com.feige.v2.infrastructure.db.money.JooqCallbackInboxRepository;
+import com.feige.v2.infrastructure.db.money.JooqChannelStatementRepository;
+import com.feige.v2.infrastructure.db.money.JooqCompensationCaseRepository;
+import com.feige.v2.infrastructure.db.money.JooqIdempotentCommandRepository;
+import com.feige.v2.infrastructure.db.money.JooqLedgerRepository;
+import com.feige.v2.infrastructure.db.money.JooqMoneyAuditTrail;
+import com.feige.v2.infrastructure.db.money.JooqMoneyDurableJobRepository;
+import com.feige.v2.infrastructure.db.money.JooqPaymentOrderRepository;
+import com.feige.v2.infrastructure.db.money.JooqRefundOrderRepository;
+import com.feige.v2.infrastructure.db.money.JooqSettlementRepository;
+import com.feige.v2.infrastructure.db.money.JooqWalletRepository;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.pagination.CursorCodec;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.application.LedgerApplicationService;
+import com.feige.v2.money.application.PaymentApplicationService;
+import com.feige.v2.money.application.PaymentCallbackApplicationService;
+import com.feige.v2.money.application.ReconciliationApplicationService;
+import com.feige.v2.money.application.RefundApplicationService;
+import com.feige.v2.money.application.SettlementApplicationService;
+import com.feige.v2.money.application.WalletApplicationService;
+import com.feige.v2.money.config.MoneyConfiguration;
+import com.feige.v2.money.config.MoneyPolicy;
+import com.feige.v2.money.port.AuditTrailPort;
+import com.feige.v2.money.port.CallbackInboxRepository;
+import com.feige.v2.money.port.CallbackSignatureVerifier;
+import com.feige.v2.money.port.CompensationCaseRepository;
+import com.feige.v2.money.port.DurableJobPort;
+import com.feige.v2.money.port.IdempotentCommandRepository;
+import com.feige.v2.money.port.LedgerRepository;
+import com.feige.v2.money.port.PaymentGatewayPort;
+import com.feige.v2.money.port.PaymentOrderRepository;
+import com.feige.v2.money.port.ReconciliationPort;
+import com.feige.v2.money.port.RefundOrderRepository;
+import com.feige.v2.money.port.SettlementRepository;
+import com.feige.v2.money.port.UnconfiguredCallbackSignatureVerifier;
+import com.feige.v2.money.port.UnconfiguredPaymentGateway;
+import com.feige.v2.money.port.WalletRepository;
+import org.jooq.DSLContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 资金上下文的装配：十一个 jOOQ 仓储 + 审计适配器 + {@link MoneyConfiguration#compose}
+ * 得到七个应用服务。解开 {@code PaymentCallbackController} 缺
+ * {@code PaymentCallbackApplicationService} Bean 的启动阻塞。
+ *
+ * <p>本文件是 money"端口→适配器"的唯一映射处。与 {@link V2IdentityConfiguration} 同款护栏：
+ * 任何 if/else、任何查询条件、任何资金判定出现在这里，都说明业务规则漏到了装配层。
+ * {@code money.port.DomainEventPublisher}（outbox）已由 V2InfrastructureConfiguration 注册，
+ * 此处不重复。
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(V2MoneyConfiguration.V2WechatPayProperties.class)
+public class V2MoneyConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(V2MoneyConfiguration.class);
+
+    /** 游标签名密钥的域分离标签：换标签即换钥，与 refresh 摘要、限流摘要互不可冒充。 */
+    private static final String CURSOR_KEY_DOMAIN = "feige.v2.money.cursor.v1";
+
+    // ---------------------------------------------------------------- 游标与仓储适配器
+
+    /**
+     * 账本/订单/账单分页游标的签名编解码器。
+     *
+     * <p>密钥从 {@link V2Secrets} 的 refresh 密钥<b>域分离派生</b>
+     * （HMAC-SHA256(key=refresh, message=固定标签)）而不是直接复用任何一把原始密钥：
+     * 直接复用会让"能验签游标的人就等于握有 refresh 摘要密钥"，一把钥两种用途互相泄漏
+     * （V2Secrets 自己就按这个理由拒绝 access/refresh 同钥）；派生输出 32 字节，
+     * 原始密钥保持只服务各自原用途，轮换 refresh 密钥时游标自然全部失效（10 分钟 TTL，
+     * 用户最多重翻一页）。新增 CursorCodec Bean 的其他上下文应使用自己的域标签派生，
+     * 或复用本 Bean 时保持同一密钥——绝不各自发明第二套密钥来源。
+     *
+     * <p>命名带 money 前缀：CursorCodec 是 kernel 原语而非 money 端口，其他上下文后续
+     * 装配若各自注册，按类型注入会歧义；本类内部注入一律以 {@code @Qualifier} 钉住。
+     */
+    @Bean
+    CursorCodec moneyCursorCodec(V2Secrets secrets,
+                                 @Value("${feige.v2.money.cursor-ttl:10m}") Duration ttl) {
+        return new CursorCodec(deriveCursorSecret(secrets), ttl);
+    }
+
+    @Bean
+    LedgerRepository moneyLedgerRepository(DSLContext dsl,
+                                           @Qualifier("moneyCursorCodec") CursorCodec cursors,
+                                           TimeProvider time) {
+        return new JooqLedgerRepository(dsl, cursors, time);
+    }
+
+    @Bean
+    WalletRepository moneyWalletRepository(DSLContext dsl, TimeProvider time) {
+        return new JooqWalletRepository(dsl, time);
+    }
+
+    @Bean
+    PaymentOrderRepository paymentOrderRepository(DSLContext dsl,
+                                                  @Qualifier("moneyCursorCodec") CursorCodec cursors,
+                                                  TimeProvider time) {
+        return new JooqPaymentOrderRepository(dsl, cursors, time);
+    }
+
+    @Bean
+    RefundOrderRepository refundOrderRepository(DSLContext dsl) {
+        return new JooqRefundOrderRepository(dsl);
+    }
+
+    @Bean
+    CallbackInboxRepository callbackInboxRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqCallbackInboxRepository(dsl, cipher);
+    }
+
+    @Bean
+    SettlementRepository settlementRepository(DSLContext dsl) {
+        return new JooqSettlementRepository(dsl);
+    }
+
+    @Bean
+    CompensationCaseRepository compensationCaseRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqCompensationCaseRepository(dsl, cipher);
+    }
+
+    @Bean
+    IdempotentCommandRepository moneyIdempotentCommandRepository(
+            DSLContext dsl, AesGcmCipher cipher,
+            @Value("${feige.v2.money.idempotency.retention:7d}") Duration retention) {
+        return new JooqIdempotentCommandRepository(dsl, cipher, retention);
+    }
+
+    @Bean
+    DurableJobPort moneyDurableJobPort(DSLContext dsl, TimeProvider time) {
+        return new JooqMoneyDurableJobRepository(dsl, time);
+    }
+
+    @Bean
+    ReconciliationPort channelStatementRepository(DSLContext dsl,
+                                                  @Qualifier("moneyCursorCodec") CursorCodec cursors,
+                                                  TimeProvider time) {
+        return new JooqChannelStatementRepository(dsl, cursors, time);
+    }
+
+    /** 资金审计：security_event（append-only，与业务写同事务），映射理由见适配器 javadoc。 */
+    @Bean
+    AuditTrailPort moneyAuditTrail(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqMoneyAuditTrail(dsl, cipher);
+    }
+
+    // ---------------------------------------------------------------- 渠道出口（真网关 / 拒绝式桩二选一）
+
+    /**
+     * 微信支付真网关：{@code feige.v2.payment.wechat.enabled=true} 时注册。
+     * 证书五参与 V2InfrastructureConfiguration 的验签器读同一批配置键，
+     * 缺参让上下文刷新失败——渠道密钥绝不允许"缺了就跳过"的兜底。
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "true")
+    PaymentGatewayPort wechatPayGateway(V2WechatPayProperties props, TimeProvider time) {
+        WechatPayV3Crypto crypto = wechatCrypto(props);
+        return new WechatPayGateway(crypto, WechatPayGateway.jdkTransport(props.connectTimeout()), time,
+                props.appId().trim(), props.notifyUrl().trim(), props.refundNotifyUrl(), props.baseUrl(),
+                props.connectTimeout(), props.readTimeout(), props.maxRetries());
+    }
+
+    /**
+     * 未配置渠道时的默认网关：显式拒绝（CAPABILITY_NOT_CONFIGURED，503）而不是假装受理。
+     * worker 重放会在配置补齐后自愈；接真实渠道后由上面的条件 Bean 替换本实现。
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "false",
+            matchIfMissing = true)
+    PaymentGatewayPort unconfiguredPaymentGateway() {
+        log.warn("PaymentGatewayPort 使用拒绝式实现：未配置支付渠道（feige.v2.payment.wechat.enabled 未开启），"
+                + "渠道下单/查询/退款/回调确认一律返回 CAPABILITY_NOT_CONFIGURED。接入渠道后请开启配置。");
+        return new UnconfiguredPaymentGateway();
+    }
+
+    /**
+     * 验签器的拒绝式占位：与 V2InfrastructureConfiguration 的真验签器
+     * （同前缀 enabled=true 条件）互补，保证任何环境下 {@code CallbackSignatureVerifier}
+     * 恰好一个 Bean——否则 PaymentCallbackApplicationService 装不出来，启动仍被卡住。
+     * 未配置环境的回调在本层以 503 拒绝，报文不进收件箱、不产生任何资金事实。
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "false",
+            matchIfMissing = true)
+    CallbackSignatureVerifier unconfiguredCallbackSignatureVerifier() {
+        log.warn("CallbackSignatureVerifier 使用拒绝式实现：未配置微信支付验签材料，"
+                + "供应商回调将收到 CAPABILITY_NOT_CONFIGURED(503) 并按供应商协议自动重试。");
+        return new UnconfiguredCallbackSignatureVerifier();
+    }
+
+    // ---------------------------------------------------------------- 组装
+
+    @Bean
+    MoneyConfiguration.PortBundle moneyPorts(LedgerRepository ledger,
+                                             WalletRepository wallets,
+                                             PaymentOrderRepository orders,
+                                             RefundOrderRepository refunds,
+                                             CallbackInboxRepository inbox,
+                                             SettlementRepository settlements,
+                                             CompensationCaseRepository cases,
+                                             IdempotentCommandRepository idempotency,
+                                             DurableJobPort jobs,
+                                             ReconciliationPort channelBooks,
+                                             PaymentGatewayPort gateway,
+                                             CallbackSignatureVerifier verifier,
+                                             com.feige.v2.money.port.DomainEventPublisher events,
+                                             AuditTrailPort audit,
+                                             TimeProvider time) {
+        return new MoneyConfiguration.PortBundle(ledger, wallets, orders, refunds, inbox, settlements, cases,
+                idempotency, jobs, channelBooks, gateway, verifier, events, audit, time);
+    }
+
+    /**
+     * 生产默认值：{@code MoneyPolicy.defaults()} + 商户号→租户映射
+     * （{@code feige.v2.payment.wechat.merchant-tenants.<商户号>=<租户ID>}）。
+     * 未登记映射时回调按 PAYMENT_CALLBACK_MERCHANT_MISMATCH 拒收——绝不猜测归属。
+     */
+    @Bean
+    MoneyConfiguration moneyConfiguration(V2WechatPayProperties props) {
+        return new MoneyConfiguration(MoneyPolicy.defaults(), props.merchantTenants());
+    }
+
+    /**
+     * 只 compose 一次（V2IdentityConfiguration 同款理由）：分开各调一次会构造出互不共享
+     * 状态的应用服务副本，行为差别要到并发时才暴露。
+     */
+    @Bean
+    MoneyConfiguration.MoneyServices moneyServices(MoneyConfiguration configuration,
+                                                   MoneyConfiguration.PortBundle ports) {
+        return configuration.compose(ports);
+    }
+
+    @Bean
+    LedgerApplicationService ledgerApplicationService(MoneyConfiguration.MoneyServices services) {
+        return services.ledger();
+    }
+
+    @Bean
+    PaymentApplicationService paymentApplicationService(MoneyConfiguration.MoneyServices services) {
+        return services.payments();
+    }
+
+    @Bean
+    RefundApplicationService refundApplicationService(MoneyConfiguration.MoneyServices services) {
+        return services.refunds();
+    }
+
+    @Bean
+    WalletApplicationService walletApplicationService(MoneyConfiguration.MoneyServices services) {
+        return services.wallets();
+    }
+
+    @Bean
+    SettlementApplicationService settlementApplicationService(MoneyConfiguration.MoneyServices services) {
+        return services.settlements();
+    }
+
+    @Bean
+    ReconciliationApplicationService reconciliationApplicationService(MoneyConfiguration.MoneyServices services) {
+        return services.reconciliations();
+    }
+
+    @Bean
+    PaymentCallbackApplicationService paymentCallbackApplicationService(MoneyConfiguration.MoneyServices services) {
+        return services.callbacks();
+    }
+
+    // ---------------------------------------------------------------- 私有构造辅助
+
+    private static byte[] deriveCursorSecret(V2Secrets secrets) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secrets.jwtRefreshKey(), "HmacSHA256"));
+            return mac.doFinal(CURSOR_KEY_DOMAIN.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("游标签名密钥派生失败", ex);
+        }
+    }
+
+    /**
+     * 由内联 PEM 构造渠道密码学原语。解析规则与
+     * {@code WechatPayV3CallbackVerifier.fromPem} 一致（仅支持 X.509 平台证书 + PKCS#8 商户私钥），
+     * 后者不暴露内部 crypto 实例，此处只能平行解析同一批配置值。
+     */
+    private static WechatPayV3Crypto wechatCrypto(V2WechatPayProperties props) {
+        try {
+            PublicKey platformKey = CertificateFactory.getInstance("X.509")
+                    .generateCertificate(new ByteArrayInputStream(
+                            Base64.getMimeDecoder().decode(pemBody(props.platformCertificate(), "CERTIFICATE"))))
+                    .getPublicKey();
+            PrivateKey merchantKey = KeyFactory.getInstance("RSA")
+                    .generatePrivate(new PKCS8EncodedKeySpec(
+                            Base64.getMimeDecoder().decode(pemBody(props.merchantPrivateKey(), "PRIVATE KEY"))));
+            byte[] apiV3Key = Base64.getDecoder().decode(props.apiV3Key().trim());
+            return new WechatPayV3Crypto(platformKey, merchantKey, apiV3Key, props.merchantId().trim(),
+                    props.certificateSerial().trim());
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("微信支付网关初始化失败：证书或私钥无法解析", ex);
+        }
+    }
+
+    private static String pemBody(String pem, String label) {
+        if (pem == null || !pem.contains("BEGIN " + label)) {
+            throw new IllegalStateException("PEM 缺少 " + label + " 段");
+        }
+        return pem.replaceAll("-----BEGIN [A-Z0-9 ]+-----", "")
+                .replaceAll("-----END [A-Z0-9 ]+-----", "")
+                .replaceAll("\\s", "");
+    }
+
+    /**
+     * 微信支付装配参数（{@code feige.v2.payment.wechat.*}）。
+     *
+     * <p>证书五项（platform-certificate / merchant-private-key / api-v3-key / merchant-id /
+     * certificate-serial，均内联 PEM/base64 值，不是文件路径）与
+     * V2InfrastructureConfiguration 验签器 Bean 的 {@code @Value} 读的是同一批键，
+     * 两处必须同值。{@code enabled=true} 时缺任何一项都在启动期失败
+     * （fail-closed：回调验签与渠道密钥没有"缺了就跳过"的兜底）；
+     * {@code enabled} 未开启时全部字段允许为空。
+     */
+    @ConfigurationProperties(prefix = "feige.v2.payment.wechat")
+    public record V2WechatPayProperties(
+            boolean enabled,
+            String appId,
+            String notifyUrl,
+            String refundNotifyUrl,
+            @DefaultValue("https://api.mch.weixin.qq.com") String baseUrl,
+            @DefaultValue("2s") Duration connectTimeout,
+            @DefaultValue("5s") Duration readTimeout,
+            @DefaultValue("2") int maxRetries,
+            String platformCertificate,
+            String merchantPrivateKey,
+            String apiV3Key,
+            String merchantId,
+            String certificateSerial,
+            Map<String, Long> merchantTenants) {
+
+        public V2WechatPayProperties {
+            merchantTenants = merchantTenants == null ? Map.of() : sanitizeTenants(merchantTenants);
+            if (connectTimeout == null || readTimeout == null) {
+                // 防御性守卫：正常路径有 @DefaultValue 兜底；绑定异常在启动期暴露，
+                // 而不是等到网关第一次发请求才由适配器构造器炸出来。
+                throw new IllegalArgumentException("feige.v2.payment.wechat.connect/read-timeout 必须为正时长");
+            }
+            if (enabled) {
+                requireText(appId, "app-id");
+                requireText(notifyUrl, "notify-url");
+                requireText(platformCertificate, "platform-certificate");
+                requireText(merchantPrivateKey, "merchant-private-key");
+                requireText(apiV3Key, "api-v3-key");
+                requireText(merchantId, "merchant-id");
+                requireText(certificateSerial, "certificate-serial");
+            }
+        }
+
+        /** 商户号去空白（端口契约要求 key 为去空白后的商户号），租户 ID 必须为正。 */
+        private static Map<String, Long> sanitizeTenants(Map<String, Long> raw) {
+            Map<String, Long> cleaned = new java.util.LinkedHashMap<>();
+            raw.forEach((merchant, tenant) -> {
+                String key = merchant == null ? "" : merchant.trim();
+                if (key.isEmpty()) {
+                    throw new IllegalArgumentException("feige.v2.payment.wechat.merchant-tenants 存在空商户号");
+                }
+                if (tenant == null || tenant <= 0) {
+                    throw new IllegalArgumentException("商户号 " + key + " 归属的租户 ID 必须为正");
+                }
+                cleaned.put(key, tenant);
+            });
+            return Map.copyOf(cleaned);
+        }
+
+        private static void requireText(String value, String key) {
+            if (value == null || value.trim().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "feige.v2.payment.wechat." + key + " 在 enabled=true 时必填（fail-closed，无默认值兜底）");
+            }
+        }
+    }
+}

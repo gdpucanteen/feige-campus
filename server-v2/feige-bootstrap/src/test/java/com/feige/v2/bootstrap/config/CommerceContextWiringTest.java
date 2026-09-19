@@ -1,0 +1,148 @@
+package com.feige.v2.bootstrap.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Duration;
+import java.util.Base64;
+
+import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService;
+import com.feige.v2.commerce.config.CommerceConfiguration;
+import com.feige.v2.commerce.port.AuditTrailPort;
+import com.feige.v2.commerce.port.DomainEventPublisher;
+import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.IdempotentCommandRepository;
+import com.feige.v2.commerce.port.NotificationPort;
+import com.feige.v2.commerce.port.OrderNumberGenerator;
+import com.feige.v2.commerce.port.PaymentQueryPort;
+import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
+import com.feige.v2.commerce.port.SettlementCommandPort;
+import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
+import com.feige.v2.infrastructure.db.commerce.JooqErrandOrderRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
+import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
+import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility;
+import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
+import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
+import com.feige.v2.infrastructure.event.OutboxAppenders;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 交易竖切片装配验证（五上下文生产组装缺口之一）。
+ *
+ * <p>不起真库——jOOQ 适配器在装配期只被构造，不触库，DSLContext 用替身即可；
+ * 本测试证明的是"端口→适配器→compose"这条链在真实 Spring 装配下能刷新成功、
+ * 两个应用服务来自同一份 compose（共享幂等仓储与订单号发生器）。
+ * 真库行为由竖切片 IT 覆盖（commerce 域已有 SecondhandStateMachineTest / ErrandSettlementIdempotencyTest）。
+ */
+class CommerceContextWiringTest {
+
+    private static final String AES_B64 = Base64.getEncoder().encodeToString(new byte[32]);
+    private static final String HMAC_B64 = Base64.getEncoder().encodeToString(new byte[33]);
+
+    @Configuration(proxyBeanMethods = false)
+    static class SupportBeans {
+
+        @Bean
+        V2Secrets v2Secrets() {
+            return new V2Secrets(
+                    new V2Secrets.Jwt("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210fed",
+                            "feige-campus-v2", Duration.ofMinutes(15), Duration.ofDays(30)),
+                    new V2Secrets.Crypto(AES_B64, HMAC_B64));
+        }
+
+        @Bean
+        org.jooq.DSLContext dsl() {
+            // 装配期只构造适配器，不触库；替身满足构造参数即可
+            return org.mockito.Mockito.mock(org.jooq.DSLContext.class);
+        }
+    }
+
+    private ApplicationContextRunner runner() {
+        // V2InfrastructureConfiguration 一并入场：commerceEvents（OutboxAppenders.ForCommerce）、
+        // AesGcmCipher 与 TimeProvider 都由它提供，单独测本配置会漏掉真实依赖边（照 EventTransportWiringTest）。
+        return new ApplicationContextRunner()
+                .withInitializer(context -> context.getBeanFactory()
+                        .setConversionService(ApplicationConversionService.getSharedInstance()))
+                .withUserConfiguration(SupportBeans.class, V2InfrastructureConfiguration.class,
+                        V2CommerceConfiguration.class);
+    }
+
+    @Test
+    @DisplayName("上下文刷新成功：十个 jOOQ 端口适配器全部落位，二手与跑腿应用服务同时存在")
+    void contextStartsWithCommerceServices() {
+        runner().run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(TradeApplicationService.class);
+            assertThat(context).hasSingleBean(ErrandApplicationService.class);
+            assertThat(context).hasSingleBean(CommerceConfiguration.CommerceServices.class);
+            assertThat(context).hasSingleBean(CommerceConfiguration.PortBundle.class);
+        });
+    }
+
+    @Test
+    @DisplayName("只 compose 一次：两个应用服务共享同一份 CommerceServices（同一套幂等仓储与订单号发生器）")
+    void servicesComeFromSingleCompose() {
+        runner().run(context -> {
+            CommerceConfiguration.CommerceServices services =
+                    context.getBean(CommerceConfiguration.CommerceServices.class);
+            assertThat(context.getBean(TradeApplicationService.class)).isSameAs(services.trades());
+            assertThat(context.getBean(ErrandApplicationService.class)).isSameAs(services.errands());
+        });
+    }
+
+    @Test
+    @DisplayName("端口→适配器映射正确：十个端口各自落到 db/commerce 的 jOOQ 实现")
+    void adaptersAreMappedToJooqImplementations() {
+        runner().run(context -> {
+            assertThat(context.getBean(SecondhandOrderRepository.class))
+                    .isInstanceOf(JooqSecondhandOrderRepository.class);
+            assertThat(context.getBean(ErrandOrderRepository.class)).isInstanceOf(JooqErrandOrderRepository.class);
+            assertThat(context.getBean(ReservationRepository.class)).isInstanceOf(JooqReservationRepository.class);
+            assertThat(context.getBean(IdempotentCommandRepository.class))
+                    .isInstanceOf(JooqIdempotentCommandRepository.class);
+            assertThat(context.getBean(SettlementCommandPort.class)).isInstanceOf(JooqSettlementCommandQueue.class);
+            assertThat(context.getBean(PaymentQueryPort.class)).isInstanceOf(JooqPaymentQuery.class);
+            assertThat(context.getBean(RiderEligibilityPort.class)).isInstanceOf(JooqRiderEligibility.class);
+            assertThat(context.getBean(NotificationPort.class)).isInstanceOf(JooqCommerceNotifier.class);
+            assertThat(context.getBean(OrderNumberGenerator.class)).isInstanceOf(JooqOrderNumberAllocator.class);
+            assertThat(context.getBean(AuditTrailPort.class)).isInstanceOf(JooqStateMoveAudit.class);
+        });
+    }
+
+    @Test
+    @DisplayName("事件出口复用 V2InfrastructureConfiguration 的 commerceEvents（OutboxAppenders.ForCommerce）")
+    void domainEventsGoThroughSharedOutboxAppender() {
+        runner().run(context -> {
+            assertThat(context).hasSingleBean(DomainEventPublisher.class);
+            assertThat(context.getBean(DomainEventPublisher.class)).isInstanceOf(OutboxAppenders.ForCommerce.class);
+            assertThat(context.getBean(CommerceConfiguration.PortBundle.class).events())
+                    .isSameAs(context.getBean(DomainEventPublisher.class));
+        });
+    }
+
+    @Test
+    @DisplayName("系统执行者身份可覆写：配置 UUID 后审计署名稳定，非法值在装配期即失败")
+    void systemOperatorIsConfigurable() {
+        runner()
+                .withPropertyValues("feige.v2.commerce.system-operator-id=01988880-8888-7000-8000-0000000000ff")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(CommerceConfiguration.class).policy().systemOperatorId().value())
+                            .isEqualTo("01988880-8888-7000-8000-0000000000ff");
+                });
+        runner()
+                .withPropertyValues("feige.v2.commerce.system-operator-id=not-a-uuid")
+                .run(context -> assertThat(context).hasFailed());
+    }
+}
