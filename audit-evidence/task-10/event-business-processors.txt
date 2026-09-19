@@ -1,0 +1,40 @@
+=== Task 10 浜嬩欢娑堣垂渚т笟鍔″鐞嗗櫒楠岃瘉璇佹嵁 2026-09-20T07:21:22+08:00 ===
+
+$ mvn -o test -pl feige-bootstrap
+[INFO] Running com.feige.v2.architecture.V2ArchitectureCoverageTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.992 s -- in com.feige.v2.architecture.V2ArchitectureCoverageTest
+[INFO] Running com.feige.v2.architecture.V2ModuleArchitectureTest
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.355 s -- in com.feige.v2.architecture.V2ModuleArchitectureTest
+[INFO] Running com.feige.v2.bootstrap.config.CommerceContextWiringTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.205 s -- in com.feige.v2.bootstrap.config.CommerceContextWiringTest
+[INFO] Running com.feige.v2.bootstrap.config.ContentContextWiringTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.889 s -- in com.feige.v2.bootstrap.config.ContentContextWiringTest
+[INFO] Running com.feige.v2.bootstrap.config.V2SecretsBindingTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.120 s -- in com.feige.v2.bootstrap.config.V2SecretsBindingTest
+[INFO] Running com.feige.v2.bootstrap.config.V2SecretsTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.009 s -- in com.feige.v2.bootstrap.config.V2SecretsTest
+[INFO] Running com.feige.v2.bootstrap.event.EventTransportWiringTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.068 s -- in com.feige.v2.bootstrap.event.EventTransportWiringTest
+[INFO] Running 事件处理器：通知类（notification.issued + 订单状态）
+[INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.068 s -- in 事件处理器：通知类（notification.issued + 订单状态）
+[INFO] Running com.feige.v2.bootstrap.event.OutboxDispatcherTest
+07:21:36.560 [main] ERROR com.feige.v2.bootstrap.event.OutboxDispatcher -- Outbox 分发批次失败 workerId=worker-test：已抢占行保持 PUBLISHING，租约到期后被接手重投
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.008 s -- in com.feige.v2.bootstrap.event.OutboxDispatcherTest
+[INFO] Running 事件处理器：搜索索引镜像（search.indexUpsert / search.indexDelete）
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.013 s -- in 事件处理器：搜索索引镜像（search.indexUpsert / search.indexDelete）
+[INFO] Running com.feige.v2.bootstrap.money.MoneyContextWiringTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.760 s -- in com.feige.v2.bootstrap.money.MoneyContextWiringTest
+[INFO] Running com.feige.v2.bootstrap.social.SocialContextWiringTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.108 s -- in com.feige.v2.bootstrap.social.SocialContextWiringTest
+[INFO] Running com.feige.v2.db.FlywayBaselineTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.048 s -- in com.feige.v2.db.FlywayBaselineTest
+[INFO] Running com.feige.v2.db.RateLimitBucketSchemaTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in com.feige.v2.db.RateLimitBucketSchemaTest
+[INFO] Tests run: 91, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+$ mvn -o spotbugs:check -Pci -pl feige-bootstrap
+[INFO] BugInstance size is 0
+[INFO] Error size is 0
+[INFO] No errors/warnings found
+[INFO] BUILD SUCCESS

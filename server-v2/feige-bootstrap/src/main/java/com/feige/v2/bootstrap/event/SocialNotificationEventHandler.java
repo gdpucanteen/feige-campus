@@ -1,0 +1,121 @@
+package com.feige.v2.bootstrap.event;
+
+import java.util.Objects;
+import java.util.Set;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.notification.NotificationApplicationService;
+import com.feige.v2.platform.notification.NotificationDelivery;
+
+/**
+ * {@code notification.issued}（feige.v2.notify.queue）→ 平台站内通知。
+ *
+ * <p>生产者是 social 上下文的 {@code NotificationApplicationService#issue}：社交动作
+ * （评论/回复/点赞/收藏/转发/关注/提及/私信/系统）落社交通知事实后发一条 issued 事件，
+ * 由本处理器把它接进平台侧 {@link NotificationApplicationService#notifyRecipient}，
+ * 完成"站内事实 + 外部渠道编排"的 V2 半区（Task 9/10 交接里"有拓扑无处理器"的 8 条队列之一）。
+ *
+ * <p><b>收件人与操作者只用负载里的既有事实，不猜</b>：
+ * <ul>
+ *   <li>收件人 = {@code payload.recipientId}（生产者已定）；</li>
+ *   <li>操作者从 {@code payload.scopedIdempotencyKey} 解析——它是 social
+ *       {@code Notification.scopeOf} 的单点构造产物，格式固定为
+ *       {@code recipientId:actorId:action:targetId}，且四段与本负载其余字段交叉校验，
+ *       不一致即契约漂移（死信）。{@code system} 段按约定映射为 null 操作者。</li>
+ * </ul>
+ *
+ * <p><b>两个如实的降级</b>（不是丢事实，是负载里本来就没有）：
+ * <ul>
+ *   <li>{@code targetType} 不在负载里：平台事实的 {@code target_type} 落 NULL
+ *       （幂等键里以 {@code -} 占位），不自猜目标类型；</li>
+ *   <li>{@code contentId} 不传给命令：通知正文策略判定要求"收件人的服务端访问快照"
+ *       （{@code NotificationCommand#recipientViewer}），事件负载里没有这个事实、消费侧
+ *       也没有解析它的端口；而本处理器的标题是<b>固定动作模板、不含任何内容文本</b>，
+ *       正文按收件人权限在 social 读路径现解析——没有可泄露的文本，就没有必须做的判定。
+ *       一旦未来模板要带内容摘录，必须先给消费侧接收件人快照端口，而不是直接拼。</li>
+ * </ul>
+ *
+ * <p>幂等：Inbox（eventId）+ 通知事实唯一键（recipient + dedupeKey）双层兜底，重放安全。
+ */
+public final class SocialNotificationEventHandler {
+
+    /** 通知类型（{@code notification.kind} 列）：社交动作类统一归 SOCIAL，供退订口径使用。 */
+    public static final String KIND = "SOCIAL";
+
+    /**
+     * social {@code Notification.NotificationAction} 的镜像白名单。feige-platform 明令
+     * 禁止 import social（见 {@code NotificationChannelGateway} 类注释），这里只镜像枚举名；
+     * social 侧枚举是封闭集合，出现白名单之外的取值即契约漂移 → 死信。
+     */
+    private static final Set<String> KNOWN_ACTIONS = Set.of("COMMENT", "REPLY", "LIKE", "COLLECT", "REPOST",
+            "FOLLOW", "REPORT", "MENTION", "DIRECT_MESSAGE", "SYSTEM");
+
+    private final NotificationApplicationService notifications;
+
+    public SocialNotificationEventHandler(NotificationApplicationService notifications) {
+        this.notifications = Objects.requireNonNull(notifications, "notifications");
+    }
+
+    public String handleNotificationIssued(DomainEventEnvelope<?> envelope) {
+        JsonNode payload = EventPayloads.payloadOf(envelope);
+        PublicId recipientId = EventPayloads.requirePublicId(payload, "recipientId");
+        String action = EventPayloads.requireText(payload, "action");
+        PublicId targetId = EventPayloads.requirePublicId(payload, "targetId");
+        String scopedKey = EventPayloads.requireText(payload, "scopedIdempotencyKey");
+        if (!KNOWN_ACTIONS.contains(action)) {
+            throw ErrorCode.VALIDATION_FAILED.of("notification.issued 携带未登记的动作: " + action);
+        }
+        PublicId actorId = actorFromScopedKey(scopedKey, recipientId, action, targetId);
+
+        NotificationApplicationService.NotificationOutcome outcome = notifications.notifyRecipient(
+                new NotificationApplicationService.NotificationCommand(
+                        EventPayloads.requireTenant(envelope), recipientId, actorId, action, KIND,
+                        null, targetId, null, envelope.eventId(), titleOf(action), null,
+                        null, null, Set.of(NotificationDelivery.Channel.WEBSOCKET), envelope.traceId()));
+        return "notification-issued:" + outcome.status()
+                + (outcome.notificationId() == null ? "" : ":" + outcome.notificationId().value());
+    }
+
+    /**
+     * 从幂等键解析操作者。键格式是 {@code Notification.scopeOf} 的固定产物
+     * {@code recipientId:actorId:action:targetId}（UUID 与动作词都不含冒号，可安全分割），
+     * 四段与负载逐段对不上即生产者/消费者契约漂移：宁可死信让人看，不可错认操作者
+     * （错认会让幂等键把不同人的通知合并，那是丢事实）。
+     */
+    private static PublicId actorFromScopedKey(String scopedKey, PublicId recipientId, String action,
+                                               PublicId targetId) {
+        String[] segments = scopedKey.split(":", -1);
+        if (segments.length != 4
+                || !segments[0].equals(recipientId.value())
+                || !segments[2].equals(action)
+                || !segments[3].equals(targetId.value())) {
+            throw ErrorCode.VALIDATION_FAILED
+                    .of("notification.issued 幂等键与负载事实不一致: " + scopedKey);
+        }
+        return "system".equals(segments[1]) ? null : EventPayloads.parsePublicId(segments[1], "scopedIdempotencyKey");
+    }
+
+    /**
+     * 标题 = 固定动作模板。与 social 侧模板同一套动作词，但<b>不内嵌操作者标识</b>：
+     * 负载里只有真实 actorId（匿名场景的对外别名 {@code exposedActorId} 不在负载里），
+     * 把真实 ID 拼进标题等于把"谁在看"和"谁做的"绑死，绕过匿名披露规则。
+     */
+    private static String titleOf(String action) {
+        return switch (action) {
+            case "COMMENT" -> "你的内容收到了新评论";
+            case "REPLY" -> "你的评论收到了新回复";
+            case "LIKE" -> "你的内容收到了新的赞";
+            case "COLLECT" -> "你的内容被收藏了";
+            case "REPOST" -> "你的内容被转发了";
+            case "FOLLOW" -> "有同学关注了你";
+            case "REPORT" -> "收到新的举报";
+            case "MENTION" -> "有同学在内容中提到了你";
+            case "DIRECT_MESSAGE" -> "你收到一条新的私信";
+            case "SYSTEM" -> "系统通知";
+            default -> throw new IllegalStateException("动作已过白名单校验，不应到达此处: " + action);
+        };
+    }
+}

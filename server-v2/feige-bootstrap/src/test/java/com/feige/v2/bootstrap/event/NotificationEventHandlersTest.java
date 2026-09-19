@@ -1,0 +1,508 @@
+package com.feige.v2.bootstrap.event;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+import java.util.Map;
+
+import com.feige.v2.bootstrap.event.EventConsumerTestSupport.InMemoryDeadLetters;
+import com.feige.v2.bootstrap.event.EventConsumerTestSupport.InMemoryInbox;
+import com.feige.v2.bootstrap.event.EventConsumerTestSupport.NotificationApplicationServiceWiring;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.event.InboxConsumerTemplate;
+import com.feige.v2.platform.event.InboxEventDispatcher;
+import com.feige.v2.platform.notification.NotificationApplicationService;
+import com.feige.v2.platform.notification.NotificationFact;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 事件消费侧业务处理器（HANDOFF §17.3 收口）：负载到通知命令的逐字段映射、
+ * 坏负载显式死信（不吞不空转）、重复事件与处理器重入的幂等。
+ * 全部走真实 {@link InboxConsumerTemplate} 三段管线，替身只替数据库与外部渠道。
+ */
+@DisplayName("事件处理器：通知类（notification.issued + 订单状态）")
+class NotificationEventHandlersTest {
+
+    private static final long TENANT = 7L;
+
+    private NotificationApplicationServiceWiring wiring;
+    private NotificationApplicationService service;
+    private SocialNotificationEventHandler social;
+    private TradeOrderNotificationHandler trade;
+    private InboxConsumerTemplate template;
+    private InMemoryInbox inbox;
+    private InMemoryDeadLetters deadLetters;
+
+    @BeforeEach
+    void setUp() {
+        wiring = EventConsumerTestSupport.notificationService();
+        service = wiring.service();
+        social = new SocialNotificationEventHandler(service);
+        trade = new TradeOrderNotificationHandler(service);
+        inbox = new InMemoryInbox();
+        deadLetters = new InMemoryDeadLetters();
+        template = new InboxConsumerTemplate(inbox, deadLetters, wiring.clock, 5);
+    }
+
+    private InboxConsumerTemplate.Result consume(String queue, String eventType,
+                                                 InboxConsumerTemplate.BusinessHandler handler,
+                                                 DomainEventEnvelope<?> envelope) {
+        return new InboxEventDispatcher(template, Map.of(queue, Map.of(eventType, handler)))
+                .consume(new InboxEventDispatcher.DecodedEvent(queue, envelope,
+                        EventConsumerTestSupport.payloadHash(envelope)));
+    }
+
+    // ----------------------------------------------------- notification.issued
+
+    @Test
+    @DisplayName("notification.issued：负载事实逐字段落成通知命令与事实行")
+    void issuedEventMapsPayloadFactsToCommand() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId target = PublicId.random();
+        PublicId content = PublicId.random();
+        String eventId = PublicId.random().value();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                eventId, TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "COMMENT",
+                        "targetId", target.value(),
+                        "contentId", content.value(),
+                        "scopedIdempotencyKey",
+                        recipient.value() + ":" + actor.value() + ":COMMENT:" + target.value()));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(wiring.facts.rows).hasSize(1);
+        NotificationFact fact = wiring.facts.rows.values().iterator().next();
+        assertThat(fact.recipientId()).isEqualTo(recipient);
+        assertThat(fact.tenantId()).isEqualTo(TENANT);
+        // 操作者从 scopedIdempotencyKey 解析：幂等键不可把不同 actor 合并
+        assertThat(fact.dedupeKey())
+                .isEqualTo(actor.value() + ":COMMENT:-:" + target.value());
+        assertThat(fact.kind()).isEqualTo(SocialNotificationEventHandler.KIND);
+        assertThat(fact.title()).isEqualTo("你的内容收到了新评论");
+        assertThat(fact.targetId()).isEqualTo(target);
+        assertThat(fact.sourceEventId()).isEqualTo(eventId);
+        assertThat(fact.masked()).isFalse();
+        // 请求渠道只有 WEBSOCKET：消费侧不代用户决定短信/推送
+        assertThat(wiring.websocket.sent).hasSize(1);
+        assertThat(wiring.websocket.sent.get(0).channel())
+                .isEqualTo(com.feige.v2.platform.notification.NotificationDelivery.Channel.WEBSOCKET);
+        assertThat(wiring.websocket.sent.get(0).title()).isEqualTo("你的内容收到了新评论");
+    }
+
+    @Test
+    @DisplayName("system 操作者的 issued 事件：幂等键退化为 system 段且仍可去重")
+    void systemActorFallsBackToSystemSegment() {
+        PublicId recipient = PublicId.random();
+        PublicId target = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "SYSTEM",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey",
+                        recipient.value() + ":system:SYSTEM:" + target.value()));
+
+        InboxConsumerTemplate.Result first = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+
+        assertThat(first).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(wiring.facts.rows.values().iterator().next().dedupeKey())
+                .isEqualTo("system:SYSTEM:-:" + target.value());
+    }
+
+    @Test
+    @DisplayName("缺 recipientId：VALIDATION_FAILED 显式死信，不重试不落事实")
+    void missingRecipientGoesDead() {
+        PublicId actor = PublicId.random();
+        PublicId target = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), TENANT, target, Map.of(
+                        "action", "LIKE",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey", actor.value() + ":LIKE:" + target.value()));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(deadLetters.rows).hasSize(1);
+        assertThat(deadLetters.rows.get(0).errorClass()).isEqualTo(V2Exception.class.getSimpleName());
+        assertThat(wiring.facts.rows).isEmpty();
+        assertThat(wiring.websocket.sent).isEmpty();
+    }
+
+    @Test
+    @DisplayName("幂等键与负载事实不一致：契约漂移进死信，绝不错认操作者")
+    void mismatchedScopedKeyGoesDead() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId otherActor = PublicId.random();
+        PublicId target = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "LIKE",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey",
+                        // 键里是 otherActor，负载没有 actor 字段可对照——格式校验靠自洽性
+                        recipient.value() + ":" + actor.value() + ":LIKE:"
+                                + otherActor.value()));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(wiring.facts.rows).isEmpty();
+    }
+
+    @Test
+    @DisplayName("白名单外动作：死信而不是编一条通知")
+    void unknownActionGoesDead() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId target = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "SUPER_LIKE",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey",
+                        recipient.value() + ":" + actor.value() + ":SUPER_LIKE:" + target.value()));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(wiring.facts.rows).isEmpty();
+    }
+
+    @Test
+    @DisplayName("同一 issued 事件重投：Inbox 判重只落 1 条事实、只触达 1 次渠道")
+    void duplicateEventIsNotifiedOnce() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId target = PublicId.random();
+        String eventId = PublicId.random().value();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                eventId, TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "FOLLOW",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey",
+                        recipient.value() + ":" + actor.value() + ":FOLLOW:" + target.value()));
+
+        InboxConsumerTemplate.Result first = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+        InboxConsumerTemplate.Result second = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+
+        assertThat(first).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(second).isEqualTo(InboxConsumerTemplate.Result.DUPLICATE);
+        assertThat(wiring.facts.rows).hasSize(1);
+        assertThat(wiring.websocket.sent).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("处理器自身可重入：业务成功后 Inbox 落库前崩溃，重跑命中事实唯一键")
+    void handlerIsReentrantOnBusinessKey() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId target = PublicId.random();
+        String eventId = PublicId.random().value();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                eventId, TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "MENTION",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey",
+                        recipient.value() + ":" + actor.value() + ":MENTION:" + target.value()));
+
+        String firstSummary = social.handleNotificationIssued(envelope);
+        String secondSummary = social.handleNotificationIssued(envelope);
+
+        assertThat(firstSummary).startsWith("notification-issued:SENT");
+        assertThat(secondSummary).startsWith("notification-issued:DUPLICATE");
+        assertThat(wiring.facts.rows).hasSize(1);
+        assertThat(wiring.facts.duplicates).isEqualTo(1);
+        // 渠道触达也只发生一次：第二次在渠道选择前就被幂等拦截
+        assertThat(wiring.websocket.sent).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("缺 tenantId 的信封：死信（通知事实行 tenant_id NOT NULL）")
+    void missingTenantGoesDead() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId target = PublicId.random();
+        // tenantId=0 触发 requireTenant 的守卫
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), 0L, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "LIKE",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey",
+                        recipient.value() + ":" + actor.value() + ":LIKE:" + target.value()));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(wiring.facts.rows).isEmpty();
+    }
+
+    // ----------------------------------------------------- 交易状态 → 订单通知
+
+    @Test
+    @DisplayName("secondhand.shipped：买家收发货通知，操作者是卖家，正文带快递单号")
+    void shippedNotifiesBuyer() {
+        PublicId orderId = PublicId.random();
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SECONDHAND_SHIPPED,
+                PublicId.random().value(), TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "buyerId", buyer.value(),
+                        "sellerId", seller.value(),
+                        "trackingNo", "SF123456789"));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.trade.queue", "secondhand.shipped",
+                trade::onSecondhandShipped, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(wiring.facts.rows).hasSize(1);
+        NotificationFact fact = wiring.facts.rows.values().iterator().next();
+        assertThat(fact.recipientId()).isEqualTo(buyer);
+        assertThat(fact.dedupeKey())
+                .isEqualTo(seller.value() + ":SECONDHAND_SHIPPED:secondhand_order:" + orderId.value());
+        assertThat(fact.kind()).isEqualTo(TradeOrderNotificationHandler.KIND);
+        assertThat(fact.title()).isEqualTo("您的二手订单已发货");
+        assertThat(fact.body()).isEqualTo("快递单号：SF123456789");
+        assertThat(wiring.websocket.sent).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("secondhand.completed：卖家收完成通知，操作者是买家，正文带解冻金额")
+    void completedNotifiesSeller() {
+        PublicId orderId = PublicId.random();
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SECONDHAND_COMPLETED,
+                PublicId.random().value(), TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "buyerId", buyer.value(),
+                        "sellerId", seller.value(),
+                        "heldMinor", 1250L));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.trade.queue", "secondhand.completed",
+                trade::onSecondhandCompleted, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        NotificationFact fact = wiring.facts.rows.values().iterator().next();
+        assertThat(fact.recipientId()).isEqualTo(seller);
+        assertThat(fact.dedupeKey())
+                .isEqualTo(buyer.value() + ":SECONDHAND_COMPLETED:secondhand_order:" + orderId.value());
+        assertThat(fact.title()).isEqualTo("订单已完成，货款待结算");
+        assertThat(fact.body()).isEqualTo("解冻货款 1250 分");
+    }
+
+    @Test
+    @DisplayName("secondhand.refundFinal：买家收退款终态通知，操作者为 system")
+    void refundFinalNotifiesBuyerWithSystemActor() {
+        PublicId orderId = PublicId.random();
+        PublicId buyer = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SECONDHAND_REFUND_FINAL,
+                PublicId.random().value(), TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "buyerId", buyer.value(),
+                        "paymentState", "REFUNDED",
+                        "refundedMinor", 800L));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.trade.queue", "secondhand.refundFinal",
+                trade::onSecondhandRefundFinal, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        NotificationFact fact = wiring.facts.rows.values().iterator().next();
+        assertThat(fact.recipientId()).isEqualTo(buyer);
+        assertThat(fact.dedupeKey())
+                .isEqualTo("system:SECONDHAND_REFUND_FINAL:secondhand_order:" + orderId.value());
+        assertThat(fact.body()).isEqualTo("退款金额 800 分，状态：REFUNDED");
+    }
+
+    @Test
+    @DisplayName("errand.accepted：发布人收接单通知，操作者是骑手")
+    void errandAcceptedNotifiesPublisher() {
+        PublicId orderId = PublicId.random();
+        PublicId rider = PublicId.random();
+        PublicId publisher = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.ERRAND_ACCEPTED,
+                PublicId.random().value(), TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "riderId", rider.value(),
+                        "publisherId", publisher.value(),
+                        "tenantId", TENANT));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.trade.queue", "errand.accepted",
+                trade::onErrandAccepted, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        NotificationFact fact = wiring.facts.rows.values().iterator().next();
+        assertThat(fact.recipientId()).isEqualTo(publisher);
+        assertThat(fact.dedupeKey())
+                .isEqualTo(rider.value() + ":ERRAND_ACCEPTED:errand_order:" + orderId.value());
+        assertThat(fact.title()).isEqualTo("你的跑腿订单已被接单");
+    }
+
+    @Test
+    @DisplayName("secondhand.shipped 缺 buyerId：死信，不落半条事实")
+    void shippedMissingBuyerGoesDead() {
+        PublicId orderId = PublicId.random();
+        PublicId seller = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SECONDHAND_SHIPPED,
+                PublicId.random().value(), TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "sellerId", seller.value()));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.trade.queue", "secondhand.shipped",
+                trade::onSecondhandShipped, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(deadLetters.rows).hasSize(1);
+        assertThat(wiring.facts.rows).isEmpty();
+    }
+
+    @Test
+    @DisplayName("负载里 buyerId 不是 PublicId：死信（PublicId 只收 UUIDv7）")
+    void malformedBuyerIdGoesDead() {
+        PublicId orderId = PublicId.random();
+        PublicId seller = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SECONDHAND_SHIPPED,
+                PublicId.random().value(), TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "buyerId", "not-a-uuid",
+                        "sellerId", seller.value()));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.trade.queue", "secondhand.shipped",
+                trade::onSecondhandShipped, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(wiring.facts.rows).isEmpty();
+    }
+
+    @Test
+    @DisplayName("同订单重放 completed：只通知一次（Inbox + 事实唯一键双保险）")
+    void completedReplayNotifiesOnce() {
+        PublicId orderId = PublicId.random();
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        String eventId = PublicId.random().value();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SECONDHAND_COMPLETED,
+                eventId, TENANT, orderId, Map.of(
+                        "orderId", orderId.value(),
+                        "buyerId", buyer.value(),
+                        "sellerId", seller.value(),
+                        "heldMinor", 100L));
+
+        InboxConsumerTemplate.Result first = consume("feige.v2.trade.queue", "secondhand.completed",
+                trade::onSecondhandCompleted, envelope);
+        InboxConsumerTemplate.Result second = consume("feige.v2.trade.queue", "secondhand.completed",
+                trade::onSecondhandCompleted, envelope);
+
+        assertThat(first).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(second).isEqualTo(InboxConsumerTemplate.Result.DUPLICATE);
+        assertThat(wiring.facts.rows).hasSize(1);
+        assertThat(wiring.websocket.sent).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("被退订的 SOCIAL 类型：无任何副作用（无事实无渠道），事件仍按已处理收敛")
+    void mutedPreferenceIsSuppressedButProcessed() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId target = PublicId.random();
+        wiring.preferences.mutedKinds.add(SocialNotificationEventHandler.KIND);
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "LIKE",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey",
+                        recipient.value() + ":" + actor.value() + ":LIKE:" + target.value()));
+
+        InboxConsumerTemplate.Result result = consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(wiring.facts.rows).isEmpty();
+        assertThat(wiring.websocket.sent).isEmpty();
+    }
+
+    @Test
+    @DisplayName("登记表只登记确有处理器支撑的 7 个 (队列, 事件类型)")
+    void registryRegistersExactlyTheImplementedPairs() {
+        InboxEventDispatcher.Registry registry = new com.feige.v2.bootstrap.config.V2EventBusinessHandlerConfiguration()
+                .businessEventConsumerRegistry(social, trade, new SearchIndexMirrorHandler(
+                        new EventConsumerTestSupport.FakeMirror(), new EventConsumerTestSupport.FakeSearchPort(),
+                        "alias"));
+
+        assertThat(registry.registeredEventTypes("feige.v2.notify.queue")).containsExactly("notification.issued");
+        assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
+                "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted");
+        assertThat(registry.registeredEventTypes("feige.v2.search.queue")).containsExactly(
+                "search.indexUpsert", "search.indexDelete");
+        // 其余 5 条工作队列保持不注册：WARN 继续点名
+        assertThat(registry.registeredEventTypes("feige.v2.money.queue")).isEmpty();
+        assertThat(registry.registeredEventTypes("feige.v2.cache.queue")).isEmpty();
+        assertThat(registry.registeredEventTypes("feige.v2.stats.queue")).isEmpty();
+        assertThat(registry.registeredEventTypes("feige.v2.ai.queue")).isEmpty();
+        assertThat(registry.registeredEventTypes("feige.v2.job.queue")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("渠道失败被通知服务吞掉：站内事实照落，事件按已处理收敛，不进重试不死信")
+    void channelFailureDoesNotBreakHandler() throws Exception {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId target = PublicId.random();
+        // 用一个投递即失败的渠道重开一套 wiring：渠道失败不得让事件进重试
+        NotificationApplicationService failingChannelService =
+                new NotificationApplicationService(wiring.facts, wiring.preferences,
+                        new EventConsumerTestSupport.AccessNeverUsed(), new EventConsumerTestSupport.NoopJobs(),
+                        wiring.clock, List.of(new com.feige.v2.platform.port.NotificationChannelGateway() {
+                            @Override
+                            public com.feige.v2.platform.notification.NotificationDelivery.Channel channel() {
+                                return com.feige.v2.platform.notification.NotificationDelivery.Channel.WEBSOCKET;
+                            }
+
+                            @Override
+                            public void deliver(com.feige.v2.platform.notification.NotificationDelivery delivery)
+                                    throws com.feige.v2.platform.port.NotificationChannelGateway.ChannelException {
+                                throw new com.feige.v2.platform.port.NotificationChannelGateway.ChannelException(
+                                        "WS 网关不可用", true);
+                            }
+                        }));
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "LIKE",
+                        "targetId", target.value(),
+                        "scopedIdempotencyKey",
+                        recipient.value() + ":" + actor.value() + ":LIKE:" + target.value()));
+
+        String summary = new SocialNotificationEventHandler(failingChannelService)
+                .handleNotificationIssued(envelope);
+
+        assertThat(summary).startsWith("notification-issued:SENT");
+        assertThat(wiring.facts.rows).hasSize(1);
+        assertThat(deadLetters.rows).isEmpty();
+    }
+}

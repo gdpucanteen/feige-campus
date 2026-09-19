@@ -1,0 +1,181 @@
+package com.feige.v2.bootstrap.event;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Map;
+
+import com.feige.v2.bootstrap.event.EventConsumerTestSupport.FakeMirror;
+import com.feige.v2.bootstrap.event.EventConsumerTestSupport.FakeSearchPort;
+import com.feige.v2.bootstrap.event.EventConsumerTestSupport.InMemoryDeadLetters;
+import com.feige.v2.bootstrap.event.EventConsumerTestSupport.InMemoryInbox;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.event.InboxConsumerTemplate;
+import com.feige.v2.platform.event.InboxEventDispatcher;
+import com.feige.v2.platform.port.SearchMirrorStore;
+import com.feige.v2.platform.search.SearchDocument;
+import com.feige.v2.platform.search.SearchPort;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 搜索镜像消费处理器：以镜像为事实源收敛 ES；ES 不可用是可重试失败（不吞、不死）；
+ * 坏负载显式死信。全部经真实 {@link InboxConsumerTemplate} 三段管线验证。
+ */
+@DisplayName("事件处理器：搜索索引镜像（search.indexUpsert / search.indexDelete）")
+class SearchIndexMirrorHandlerTest {
+
+    private static final long TENANT = 7L;
+    private static final String ALIAS = "feige_v2_content_read";
+
+    private FakeMirror mirror;
+    private FakeSearchPort port;
+    private SearchIndexMirrorHandler handler;
+    private InboxConsumerTemplate template;
+    private InMemoryDeadLetters deadLetters;
+
+    @BeforeEach
+    void setUp() {
+        mirror = new FakeMirror();
+        port = new FakeSearchPort();
+        handler = new SearchIndexMirrorHandler(mirror, port, ALIAS);
+        deadLetters = new InMemoryDeadLetters();
+        template = new InboxConsumerTemplate(new InMemoryInbox(), deadLetters,
+                TimeProvider.mutable(EventConsumerTestSupport.NOW), 5);
+    }
+
+    private InboxConsumerTemplate.Result consume(String eventType,
+                                                 InboxConsumerTemplate.BusinessHandler business,
+                                                 DomainEventEnvelope<?> envelope) {
+        return new InboxEventDispatcher(template,
+                        Map.of("feige.v2.search.queue", Map.of(eventType, business)))
+                .consume(new InboxEventDispatcher.DecodedEvent("feige.v2.search.queue", envelope,
+                        EventConsumerTestSupport.payloadHash(envelope)));
+    }
+
+    @Test
+    @DisplayName("indexUpsert：镜像有文档 → 文档按读别名写入索引（文档以镜像为准）")
+    void upsertIndexesCurrentMirrorDocument() throws Exception {
+        PublicId contentId = PublicId.random();
+        SearchDocument stored = EventConsumerTestSupport.document(contentId, TENANT);
+        mirror.put(stored);
+        // 负载只携带 contentId——两个生产者的负载形状都能走这条路径
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_UPSERT,
+                PublicId.random().value(), TENANT, contentId, Map.of("contentId", contentId.value()));
+
+        String summary = handler.onIndexUpsert(envelope);
+
+        assertThat(summary).isEqualTo("index-upsert:" + contentId.value());
+        assertThat(port.indexed).containsExactly(stored);
+        assertThat(port.deleted).isEmpty();
+    }
+
+    @Test
+    @DisplayName("indexUpsert 但镜像已无此文档：向镜像收敛执行删除，不报错")
+    void upsertConvergesToDeleteWhenMirrorLacksDocument() throws Exception {
+        PublicId contentId = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_UPSERT,
+                PublicId.random().value(), TENANT, contentId, Map.of("contentId", contentId.value()));
+
+        String summary = handler.onIndexUpsert(envelope);
+
+        assertThat(summary).isEqualTo("index-upsert-converged-delete:" + contentId.value());
+        assertThat(port.deleted).containsExactly(contentId);
+        assertThat(port.indexed).isEmpty();
+    }
+
+    @Test
+    @DisplayName("indexDelete：按读别名删除")
+    void deleteRemovesFromIndex() throws Exception {
+        PublicId contentId = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_DELETE,
+                PublicId.random().value(), TENANT, contentId, Map.of("contentId", contentId.value()));
+
+        String summary = handler.onIndexDelete(envelope);
+
+        assertThat(summary).isEqualTo("index-delete:" + contentId.value());
+        assertThat(port.deleted).containsExactly(contentId);
+    }
+
+    @Test
+    @DisplayName("负载缺 contentId：死信（不吞、不重试）")
+    void missingContentIdGoesDead() {
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_UPSERT,
+                PublicId.random().value(), TENANT, PublicId.random(), Map.of("policyVersion", 7L));
+
+        InboxConsumerTemplate.Result result = consume("search.indexUpsert", handler::onIndexUpsert, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(deadLetters.rows).hasSize(1);
+        assertThat(deadLetters.rows.get(0).errorClass()).isEqualTo(V2Exception.class.getSimpleName());
+        assertThat(port.indexed).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ES 不可用：可重试失败 → RETRY 回队列，绝不伪装成已收敛")
+    void unavailableBackendIsRetryable() {
+        PublicId contentId = PublicId.random();
+        mirror.put(EventConsumerTestSupport.document(contentId, TENANT));
+        port.failure = new SearchPort.SearchUnavailableException("ES 集群不可达", true);
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_UPSERT,
+                PublicId.random().value(), TENANT, contentId, Map.of("contentId", contentId.value()));
+
+        InboxConsumerTemplate.Result result = consume("search.indexUpsert", handler::onIndexUpsert, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.RETRY);
+        assertThat(port.indexed).isEmpty();
+        assertThat(deadLetters.rows).isEmpty();
+    }
+
+    @Test
+    @DisplayName("处理器可重入：同一 upsert 事件消费两次，索引内仍只有一份文档")
+    void upsertIsIdempotentOnReentry() throws Exception {
+        PublicId contentId = PublicId.random();
+        SearchDocument stored = EventConsumerTestSupport.document(contentId, TENANT);
+        mirror.put(stored);
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_UPSERT,
+                PublicId.random().value(), TENANT, contentId, Map.of("contentId", contentId.value()));
+
+        handler.onIndexUpsert(envelope);
+        handler.onIndexUpsert(envelope);
+
+        assertThat(port.indexed).hasSize(2);
+        assertThat(port.indexed.get(0)).isEqualTo(port.indexed.get(1));
+    }
+
+    @Test
+    @DisplayName("两个生产者的负载形状（仅 contentId 相同）都能被消费：不依赖负载里的文档字段")
+    void bothProducerPayloadShapesAreAccepted() throws Exception {
+        PublicId contentId = PublicId.random();
+        mirror.put(EventConsumerTestSupport.document(contentId, TENANT));
+        // platform IndexCommand 形状
+        Map<String, Object> indexCommand = Map.of("contentId", contentId.value(), "policyVersion", 7L);
+        // content SearchableContent 形状（多字段，处理器只取 contentId）
+        Map<String, Object> searchableContent = Map.of(
+                "contentId", contentId.value(),
+                "tenantId", TENANT,
+                "policyVersion", 7L,
+                "status", "PUBLISHED",
+                "exposedAuthorId", PublicId.random().value());
+
+        String first = handler.onIndexUpsert(EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_UPSERT,
+                PublicId.random().value(), TENANT, contentId, indexCommand));
+        String second = handler.onIndexUpsert(EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_UPSERT,
+                PublicId.random().value(), TENANT, contentId, searchableContent));
+
+        assertThat(first).isEqualTo(second);
+        assertThat(port.indexed).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("SearchMirrorStore 是显式端口：handler 依赖它而不是应用服务门面")
+    void dependsOnPortsNotFacade() {
+        assertThat(SearchIndexMirrorHandler.class.getConstructors()).hasSize(1);
+        assertThat(SearchIndexMirrorHandler.class.getConstructors()[0].getParameterTypes())
+                .containsExactly(SearchMirrorStore.class, SearchPort.class, String.class);
+    }
+}
