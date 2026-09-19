@@ -21,7 +21,7 @@ import com.feige.v2.identity.port.StudentVerificationRepository;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.identity.port.TokenIssuer;
 import com.feige.v2.identity.port.TokenVerifier;
-import com.feige.v2.identity.port.UnitOfWork;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.identity.port.VerificationEvidencePort;
 import com.feige.v2.infrastructure.db.identity.JooqAccountRepository;
 import com.feige.v2.infrastructure.db.identity.JooqCredentialRepository;

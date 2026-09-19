@@ -23,7 +23,7 @@ import com.feige.v2.identity.config.IdentityConfiguration;
 import com.feige.v2.identity.config.IdentityConfiguration.PortBundle;
 import com.feige.v2.identity.domain.DeviceDescriptor;
 import com.feige.v2.identity.domain.LoginLockPolicy;
-import com.feige.v2.identity.port.UnitOfWork;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.infrastructure.db.JooqAuditTrail;
 import com.feige.v2.infrastructure.db.JooqIdempotentRequestLog;
 import com.feige.v2.infrastructure.db.JooqMfaTicketStore;

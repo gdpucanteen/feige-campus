@@ -15,6 +15,7 @@ import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.application.LedgerApplicationService;
 import com.feige.v2.money.application.MoneyIdGenerator;
 import com.feige.v2.money.application.PaymentApplicationService;
@@ -54,6 +55,9 @@ public final class MoneyWorld {
     public final MerchantRouting merchantRouting = MerchantRouting.forWechatFamily(
             Map.of(MERCHANT, TENANT), Map.of(TENANT, MERCHANT));
 
+    /** 内存端口无事务可言：真回滚语义在 MoneyTransactionAtomicityIT（真库）里证。 */
+    public final UnitOfWork unitOfWork = UnitOfWork.passthrough();
+
     public final InMemoryPorts.Ledger ledgerStore = new InMemoryPorts.Ledger();
     public final InMemoryPorts.Wallets walletStore = new InMemoryPorts.Wallets();
     public final InMemoryPorts.PaymentOrders orderStore = new InMemoryPorts.PaymentOrders();
@@ -85,16 +89,20 @@ public final class MoneyWorld {
 
     public MoneyWorld(MoneyPolicy configuredPolicy) {
         this.policy = Objects.requireNonNull(configuredPolicy, "configuredPolicy");
-        this.ledger = new LedgerApplicationService(ledgerStore, walletStore, ids, time, configuredPolicy);
-        this.settlements = new SettlementApplicationService(settlementStore, ledger, events, auditTrail, time, ids);
+        // 内存端口没有事务可言，因此退化实现；"多步写要么全成要么全无"只能在真库上证明，
+        // 见 MoneyTransactionAtomicityIT。这里用 passthrough 不会让任何断言变得虚绿：
+        // 它不吞异常也不改语义，只是没有回滚能力。
+        this.ledger = new LedgerApplicationService(ledgerStore, walletStore, ids, time, configuredPolicy, unitOfWork);
+        this.settlements = new SettlementApplicationService(settlementStore, ledger, events, auditTrail, unitOfWork,
+                time, ids);
         this.payments = new PaymentApplicationService(orderStore, inboxStore, caseStore, idempotencyStore, ledger,
-                gateway, events, jobs, auditTrail, configuredPolicy, merchantRouting, time, ids);
+                gateway, events, jobs, auditTrail, configuredPolicy, merchantRouting, unitOfWork, time, ids);
         this.refunds = new RefundApplicationService(orderStore, refundStore, caseStore, idempotencyStore, ledger,
-                gateway, events, jobs, auditTrail, configuredPolicy, time, ids);
+                gateway, events, jobs, auditTrail, configuredPolicy, unitOfWork, time, ids);
         this.wallet = new WalletApplicationService(ledger, ledgerStore, walletStore, settlementStore, settlements,
-                idempotencyStore, events, auditTrail, time, ids);
+                idempotencyStore, events, auditTrail, unitOfWork, time, ids);
         this.reconciliation = new ReconciliationApplicationService(orderStore, refundStore, settlementStore,
-                walletStore, ledger, caseStore, books, events, auditTrail, time, ids);
+                walletStore, ledger, caseStore, books, events, auditTrail, unitOfWork, time, ids);
         provisionTenant(TENANT);
     }
 

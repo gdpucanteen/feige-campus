@@ -32,7 +32,7 @@ import com.feige.v2.identity.port.PasswordVerifier;
 import com.feige.v2.identity.port.SchoolRepository;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.identity.port.TokenIssuer;
-import com.feige.v2.identity.port.UnitOfWork;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;

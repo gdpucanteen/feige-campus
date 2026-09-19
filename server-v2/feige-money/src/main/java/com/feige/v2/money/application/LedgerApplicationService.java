@@ -16,6 +16,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.AccountNature;
 import com.feige.v2.money.domain.ledger.AccountSlot;
@@ -55,14 +56,16 @@ public class LedgerApplicationService {
     private final MoneyIdGenerator ids;
     private final TimeProvider time;
     private final MoneyPolicy policy;
+    private final UnitOfWork unitOfWork;
 
     public LedgerApplicationService(LedgerRepository ledger, WalletRepository wallets, MoneyIdGenerator ids,
-                                    TimeProvider time, MoneyPolicy policy) {
+                                    TimeProvider time, MoneyPolicy policy, UnitOfWork unitOfWork) {
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.ids = Objects.requireNonNull(ids, "ids");
         this.time = Objects.requireNonNull(time, "time");
         this.policy = Objects.requireNonNull(policy, "policy");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /**
@@ -78,7 +81,10 @@ public class LedgerApplicationService {
         V2Exception lastConflict = null;
         for (int attempt = 0; attempt < MAX_APPEND_ATTEMPTS; attempt++) {
             try {
-                return postOnce(businessEventId, tenantId, legs, operatorId);
+                // 一次尝试 = 一个工作单元：分录与钱包投影同提交同回滚。
+                // 边界刻意只包住单次尝试——重试要在<b>新事务</b>里重读基线，
+                // 若整个循环待在一个事务里，可重复读快照会让每次重试都看到同一份旧余额。
+                return unitOfWork.inTransaction(() -> postOnce(businessEventId, tenantId, legs, operatorId));
             } catch (V2Exception ex) {
                 if (ex.errorCode() != ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
                     throw ex;

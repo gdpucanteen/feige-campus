@@ -15,6 +15,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.domain.ledger.AccountNature;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerAccountType;
@@ -45,16 +46,18 @@ public class SettlementApplicationService {
     private final LedgerApplicationService ledger;
     private final DomainEventPublisher events;
     private final AuditTrailPort audit;
+    private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
 
     public SettlementApplicationService(SettlementRepository settlements, LedgerApplicationService ledger,
-                                        DomainEventPublisher events, AuditTrailPort audit, TimeProvider time,
-                                        MoneyIdGenerator ids) {
+                                        DomainEventPublisher events, AuditTrailPort audit, UnitOfWork unitOfWork,
+                                        TimeProvider time, MoneyIdGenerator ids) {
         this.settlements = Objects.requireNonNull(settlements, "settlements");
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.events = Objects.requireNonNull(events, "events");
         this.audit = Objects.requireNonNull(audit, "audit");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
         this.ids = Objects.requireNonNull(ids, "ids");
     }
@@ -78,6 +81,12 @@ public class SettlementApplicationService {
      */
     public SettlementResult settle(SettlementCommand command, PublicId operatorId, LedgerBalanceSlot customerSlot) {
         Objects.requireNonNull(command, "command");
+        // 结算 = 结算单 + 账本分录 + 事件 + 审计的多步写，任何一步单独落地都是一条资金差异。
+        return unitOfWork.inTransaction(() -> settleInTx(command, operatorId, customerSlot));
+    }
+
+    private SettlementResult settleInTx(SettlementCommand command, PublicId operatorId,
+                                        LedgerBalanceSlot customerSlot) {
         if (command.tenantId() == null) {
             throw ErrorCode.TENANT_CONTEXT_MISSING.of("结算命令缺少租户上下文");
         }
@@ -133,6 +142,10 @@ public class SettlementApplicationService {
      * <p>红冲幂等键固定为 {@code <原幂等键>:reversal}，因此重复撤销只会落一次反向分录。
      */
     public SettlementResult reverseSettlement(PublicId settlementId, String reason, PublicId operatorId) {
+        return unitOfWork.inTransaction(() -> reverseSettlementInTx(settlementId, reason, operatorId));
+    }
+
+    private SettlementResult reverseSettlementInTx(PublicId settlementId, String reason, PublicId operatorId) {
         SettlementRecord record = settlements.requireById(settlementId);
         if (!record.isSettled()) {
             throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE

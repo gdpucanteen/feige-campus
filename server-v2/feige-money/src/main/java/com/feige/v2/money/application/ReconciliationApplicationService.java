@@ -14,6 +14,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
 import com.feige.v2.money.domain.ledger.LedgerDirection;
@@ -58,6 +59,7 @@ public class ReconciliationApplicationService {
     private final ReconciliationPort channelBooks;
     private final DomainEventPublisher events;
     private final AuditTrailPort audit;
+    private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
 
@@ -65,7 +67,8 @@ public class ReconciliationApplicationService {
                                             SettlementRepository settlements, WalletRepository wallets,
                                             LedgerApplicationService ledger, CompensationCaseRepository cases,
                                             ReconciliationPort channelBooks, DomainEventPublisher events,
-                                            AuditTrailPort audit, TimeProvider time, MoneyIdGenerator ids) {
+                                            AuditTrailPort audit, UnitOfWork unitOfWork, TimeProvider time,
+                                            MoneyIdGenerator ids) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.refunds = Objects.requireNonNull(refunds, "refunds");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
@@ -75,6 +78,7 @@ public class ReconciliationApplicationService {
         this.channelBooks = Objects.requireNonNull(channelBooks, "channelBooks");
         this.events = Objects.requireNonNull(events, "events");
         this.audit = Objects.requireNonNull(audit, "audit");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
         this.ids = Objects.requireNonNull(ids, "ids");
     }
@@ -102,6 +106,13 @@ public class ReconciliationApplicationService {
      */
     public ReconciliationReport reconcilePaymentOrder(PublicId paymentOrderId, LocalDate statementDate,
                                                      boolean statementLoaded) {
+        // 单笔对账 = 差异工单 + 事件 + 审计；逐单一个边界，一批里某单失败不该回滚别人已登记的差异。
+        return unitOfWork.inTransaction(() -> reconcilePaymentOrderInTx(paymentOrderId, statementDate,
+                statementLoaded));
+    }
+
+    private ReconciliationReport reconcilePaymentOrderInTx(PublicId paymentOrderId, LocalDate statementDate,
+                                                          boolean statementLoaded) {
         PaymentOrder order = orders.requireById(paymentOrderId);
         Instant now = time.now();
         ReconciliationSnapshot snapshot = snapshotOf(order, statementDate, statementLoaded, now);
@@ -155,6 +166,12 @@ public class ReconciliationApplicationService {
      */
     public CompensationCase resolveCase(PublicId caseId, PublicId operatorId, boolean approved, String note,
                                         long expectedVersion) {
+        return unitOfWork.inTransaction(
+                () -> resolveCaseInTx(caseId, operatorId, approved, note, expectedVersion));
+    }
+
+    private CompensationCase resolveCaseInTx(PublicId caseId, PublicId operatorId, boolean approved, String note,
+                                             long expectedVersion) {
         CompensationCase caseToResolve = cases.requireById(caseId);
         if (caseToResolve.version() != expectedVersion) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("工单 " + caseId + " 已被其他管理员处理");
@@ -177,6 +194,16 @@ public class ReconciliationApplicationService {
                                                                     String reversalBusinessEventId,
                                                                     PublicId requiredCaseId, PublicId operatorId,
                                                                     String reason) {
+        // 红冲 = 反向分录 + 工单状态 + 审计。三者不同提交会出现"钱冲了但工单还 OPEN"，
+        // 于是同一张工单可以被再冲一次。
+        return unitOfWork.inTransaction(() -> reverseAsCompensationInTx(originalBusinessEventId,
+                reversalBusinessEventId, requiredCaseId, operatorId, reason));
+    }
+
+    private LedgerApplicationService.PostResult reverseAsCompensationInTx(String originalBusinessEventId,
+                                                                         String reversalBusinessEventId,
+                                                                         PublicId requiredCaseId,
+                                                                         PublicId operatorId, String reason) {
         CompensationCase caseToUse = cases.requireById(requiredCaseId);
         if (operatorId == null) {
             throw ErrorCode.VALIDATION_FAILED.of("人工红冲必须记录操作者");

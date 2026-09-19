@@ -34,7 +34,7 @@ import com.feige.v2.infrastructure.security.TotpOtpAdapter;
 import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.identity.port.OtpPort;
-import com.feige.v2.identity.port.UnitOfWork;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.port.CallbackSignatureVerifier;
 import com.feige.v2.platform.port.DeadLetterRepository;

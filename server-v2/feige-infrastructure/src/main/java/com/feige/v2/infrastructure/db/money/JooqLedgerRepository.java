@@ -349,31 +349,33 @@ public final class JooqLedgerRepository implements LedgerRepository {
 
     // ------------------------------------------------------------------ 追加（唯一写路径）
 
+    /**
+     * 追加一整批分录并推进检查点。
+     *
+     * <p><b>本方法刻意不自开事务</b>：唯一调用方 {@code LedgerApplicationService.post} 已经在
+     * {@code UnitOfWork} 边界里执行它，"分录 + 检查点 + 钱包投影"因此是同一个工作单元。
+     * 之前这里包了一层 {@code dsl.transactionResult}，注释还写着"外层已有事务则并入其保存点"——
+     * 那是假的：jOOQ 的 {@code ThreadLocalTransactionProvider} 不做保存点嵌套，嵌套层的 commit
+     * 会直接抛 {@code DataAccessException: Cannot commit transaction} 并把领域异常顶掉
+     * （MoneyTransactionAtomicityIT 的收款确认用例实测）。仓储只写语句，边界归应用层。
+     */
     @Override
     public AppendResult append(LedgerPosting posting, Map<AccountSlot, Long> expectedCheckpointVersions) {
         Objects.requireNonNull(posting, "posting");
         Objects.requireNonNull(expectedCheckpointVersions, "expectedCheckpointVersions");
-        // 整批分录 + 检查点推进同事务：外层已有事务则并入其保存点，任何一步失败整体回滚，
-        // 重试不会把已回滚的分录误判成"重放"。
-        return dsl.transactionResult(configuration -> {
-            boolean hitUniqueKey;
-            try {
-                for (LedgerEntry entry : posting.entries()) {
-                    insertEntry(entry);
-                }
-                hitUniqueKey = false;
-            } catch (RuntimeException ex) {
-                if (!isDuplicateKey(ex)) {
-                    throw ex;
-                }
-                hitUniqueKey = true;
+        try {
+            for (LedgerEntry entry : posting.entries()) {
+                insertEntry(entry);
             }
-            if (hitUniqueKey) {
-                return replayOrDuplicate(posting);
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
             }
-            accountCas.advanceCheckpoints(posting, expectedCheckpointVersions);
-            return new AppendResult(posting.entries(), false);
-        });
+            // 撞唯一键 = 同一业务事实已落过账；只可能是重放，不当失败处理。
+            return replayOrDuplicate(posting);
+        }
+        accountCas.advanceCheckpoints(posting, expectedCheckpointVersions);
+        return new AppendResult(posting.entries(), false);
     }
 
     private void insertEntry(LedgerEntry entry) {

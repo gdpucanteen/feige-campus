@@ -16,6 +16,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.domain.ledger.AccountNature;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerAccountType;
@@ -53,14 +54,15 @@ public class WalletApplicationService {
     private final IdempotentCommandRepository idempotency;
     private final DomainEventPublisher events;
     private final AuditTrailPort audit;
+    private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
 
     public WalletApplicationService(LedgerApplicationService ledger, LedgerRepository ledgerStore,
                                     WalletRepository wallets, SettlementRepository settlements,
                                     SettlementApplicationService settleUseCase, IdempotentCommandRepository idempotency,
-                                    DomainEventPublisher events, AuditTrailPort audit, TimeProvider time,
-                                    MoneyIdGenerator ids) {
+                                    DomainEventPublisher events, AuditTrailPort audit, UnitOfWork unitOfWork,
+                                    TimeProvider time, MoneyIdGenerator ids) {
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.ledgerStore = Objects.requireNonNull(ledgerStore, "ledgerStore");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
@@ -69,6 +71,7 @@ public class WalletApplicationService {
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.events = Objects.requireNonNull(events, "events");
         this.audit = Objects.requireNonNull(audit, "audit");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
         this.ids = Objects.requireNonNull(ids, "ids");
     }
@@ -101,6 +104,10 @@ public class WalletApplicationService {
      * <p>幂等键由调用方给出（通常是补偿工单号派生的确定性字符串），因此同一次补偿重放不会二次加钱。
      */
     public TopUpResult creditTopUp(SlotCommand command) {
+        return unitOfWork.inTransaction(() -> creditTopUpInTx(command));
+    }
+
+    private TopUpResult creditTopUpInTx(SlotCommand command) {
         LedgerAccount wallet = requireWalletAccount(command.tenantId(), command.accountId(), command.amount());
         LedgerAccount cash = ledger.platformAccount(command.tenantId(), LedgerAccountType.USER_WALLET,
                 AccountNature.ASSET);
@@ -136,6 +143,15 @@ public class WalletApplicationService {
     public WithdrawalResult requestWithdrawal(long tenantId, PublicId walletAccountId, Money amount,
                                              IdempotencyKey idempotencyKey, PublicId operatorId, String traceId) {
         Objects.requireNonNull(idempotencyKey, "idempotencyKey");
+        // 申请提现 = 冻结分录 + 结算单 + 幂等占有与完成 + 事件 + 审计。半程落地会出现"钱冻住了但没单"，
+        // 既不能出款也解不回冻（解冻要按单号找幂等键）。
+        return unitOfWork.inTransaction(
+                () -> requestWithdrawalInTx(tenantId, walletAccountId, amount, idempotencyKey, operatorId, traceId));
+    }
+
+    private WithdrawalResult requestWithdrawalInTx(long tenantId, PublicId walletAccountId, Money amount,
+                                                  IdempotencyKey idempotencyKey, PublicId operatorId,
+                                                  String traceId) {
         LedgerAccount wallet = requireWalletAccount(tenantId, walletAccountId, amount);
         Instant now = time.now();
         String scopedKey = idempotencyKey.scopedTo(operatorId, "request-withdrawal");
@@ -188,6 +204,10 @@ public class WalletApplicationService {
 
     /** 提现被拒：解冻回到 AVAILABLE，并把结算记录置 FAILED（不出款）。 */
     public WithdrawalResult rejectWithdrawal(PublicId withdrawalId, String reason, PublicId operatorId) {
+        return unitOfWork.inTransaction(() -> rejectWithdrawalInTx(withdrawalId, reason, operatorId));
+    }
+
+    private WithdrawalResult rejectWithdrawalInTx(PublicId withdrawalId, String reason, PublicId operatorId) {
         SettlementRecord record = settlements.requireById(withdrawalId);
         requireWithdrawal(record);
         Instant now = time.now();
@@ -278,6 +298,13 @@ public class WalletApplicationService {
 
     private LedgerAccount changeFrozenFlag(PublicId accountId, boolean frozen, PublicId operatorId, String reason,
                                            String traceId) {
+        // 账户配置改写与审计同提交：风控冻结"生效但没留痕"在事后追责时与没做过无法区分。
+        return unitOfWork.inTransaction(
+                () -> changeFrozenFlagInTx(accountId, frozen, operatorId, reason, traceId));
+    }
+
+    private LedgerAccount changeFrozenFlagInTx(PublicId accountId, boolean frozen, PublicId operatorId,
+                                               String reason, String traceId) {
         LedgerAccount account = ledger.account(accountId);
         LedgerAccount updated = ledger.updateAccountConfig(account.withFrozen(frozen, account.version()),
                 account.version());
@@ -313,6 +340,11 @@ public class WalletApplicationService {
     }
 
     private WalletActionResult slotTransfer(SlotCommand command, boolean freezing) {
+        // 冻结/解冻 = 分录 + 审计 + 投影读，前两件必须同提交（第三件只读，落在边界内顺手拿一致快照）。
+        return unitOfWork.inTransaction(() -> slotTransferInTx(command, freezing));
+    }
+
+    private WalletActionResult slotTransferInTx(SlotCommand command, boolean freezing) {
         LedgerAccount account = requireWalletAccount(command.tenantId(), command.accountId(), command.amount());
         List<LedgerLeg> legs = freezing ? freezeLegs(account, command.amount(), command.sourceId())
                 : unfreezeLegs(account, command.amount(), command.sourceId());

@@ -3,7 +3,7 @@ package com.feige.v2.infrastructure.db;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-import com.feige.v2.identity.port.UnitOfWork;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import org.jooq.DSLContext;
 
 /**
@@ -15,12 +15,23 @@ import org.jooq.DSLContext;
  * （jOOQ 对 RuntimeException 只回滚不包装，{@code ErrorCode.CONFLICT} 等领域异常
  * 不会在事务边界被改写成 500）。
  *
- * <p>嵌套语义交给 jOOQ 的事务提供者（savepoint）；应用层的 register 只有一层边界，
- * 不依赖嵌套行为。
+ * <p><b>嵌套采用"加入外层"语义</b>（等价于 Spring 的 PROPAGATION_REQUIRED）：用例套用例是常态
+ * （结算里落账、收款确认里落账、退款受理里落账），而 jOOQ 的
+ * {@code ThreadLocalTransactionProvider} <b>不支持嵌套事务</b>——内层一旦真的再开一个事务，
+ * 它的 commit 会抛 {@code DataAccessException: Cannot commit transaction}，
+ * 把本该原样上抛的领域异常整个顶掉（{@code MoneyTransactionAtomicityIT} 的收款确认用例实测）。
+ * 旧注释写着"嵌套语义交给 jOOQ 的事务提供者（savepoint）"是错的，这里就是把那层幻觉实现补上。
+ *
+ * <p>深度记在本实例的 ThreadLocal 上：一个应用一个 {@code JooqUnitOfWork} Bean、一个 DSLContext，
+ * 因此"是否已在事务里"的判断与真实的事务绑定连接同源；用后 {@code remove}，不把工作线程的槽位留着。
+ * <b>约束</b>：同一条调用链上的所有服务必须共用<b>同一个实例</b>（生产由 Spring 单例 Bean 保证，
+ * {@code V2InfrastructureConfiguration.unitOfWork} 是唯一出处）。两个实例各自记账，嵌套时都会
+ * 以为自己是外层，于是又回到上面那个 {@code Cannot commit transaction}。
  */
 public final class JooqUnitOfWork implements UnitOfWork {
 
     private final DSLContext dsl;
+    private final ThreadLocal<Integer> depth = ThreadLocal.withInitial(() -> 0);
 
     public JooqUnitOfWork(DSLContext dsl) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
@@ -29,6 +40,14 @@ public final class JooqUnitOfWork implements UnitOfWork {
     @Override
     public <T> T inTransaction(Supplier<T> action) {
         Objects.requireNonNull(action, "action");
-        return dsl.transactionResult(transactionContext -> action.get());
+        if (depth.get() > 0) {
+            return action.get();
+        }
+        depth.set(1);
+        try {
+            return dsl.transactionResult(transactionContext -> action.get());
+        } finally {
+            depth.remove();
+        }
     }
 }

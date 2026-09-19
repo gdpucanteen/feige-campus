@@ -13,6 +13,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.AccountNature;
@@ -67,6 +68,7 @@ public class PaymentApplicationService {
     private final AuditTrailPort audit;
     private final MoneyPolicy policy;
     private final MerchantRouting merchantRouting;
+    private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
 
@@ -74,8 +76,8 @@ public class PaymentApplicationService {
                                      CompensationCaseRepository cases, IdempotentCommandRepository idempotency,
                                      LedgerApplicationService ledger, PaymentGatewayPort gateway,
                                      DomainEventPublisher events, DurableJobPort jobs, AuditTrailPort audit,
-                                     MoneyPolicy policy, MerchantRouting merchantRouting, TimeProvider time,
-                                     MoneyIdGenerator ids) {
+                                     MoneyPolicy policy, MerchantRouting merchantRouting, UnitOfWork unitOfWork,
+                                     TimeProvider time, MoneyIdGenerator ids) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.inbox = Objects.requireNonNull(inbox, "inbox");
         this.cases = Objects.requireNonNull(cases, "cases");
@@ -87,6 +89,7 @@ public class PaymentApplicationService {
         this.audit = Objects.requireNonNull(audit, "audit");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.merchantRouting = Objects.requireNonNull(merchantRouting, "merchantRouting");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
         this.ids = Objects.requireNonNull(ids, "ids");
     }
@@ -166,6 +169,13 @@ public class PaymentApplicationService {
 
     public CreatePaymentResult createPayment(CreatePaymentCommand command) {
         Objects.requireNonNull(command, "command");
+        // 一个工作单元：订单 + 两张任务 + 幂等占有与完成 + 审计要么全在要么全无。
+        // 崩溃在中间留下的"有订单没任务"或"幂等键被占住但订单不存在"都没有任何自愈路径
+        // （前者永远不会调渠道，后者会让同一把键一直 IDEMPOTENT_REPLAY）。
+        return unitOfWork.inTransaction(() -> createPaymentInTx(command));
+    }
+
+    private CreatePaymentResult createPaymentInTx(CreatePaymentCommand command) {
         Instant now = time.now();
         // 先校验账户：宁可拒绝创建，也不要留下一个"永远无法入账"的支付订单。
         LedgerAccount wallet = ledger.account(command.walletAccountId());
@@ -224,10 +234,17 @@ public class PaymentApplicationService {
         }
         try {
             PaymentGatewayPort.CheckoutTicket ticket = gateway.createPayment(order);
-            PaymentOrder updated = orders.save(order.authorized(ticket.channelTransactionId(), now),
-                    order.expectedVersion());
-            auditSystem(updated.tenantId(), "PAYMENT_CHANNEL_AUTHORIZED", RESOURCE_PAYMENT_ORDER, updated.orderId(),
-                    "OK", "channelTx=" + ticket.channelTransactionId(), updated.traceId(), now);
+            // 外呼之后只剩"订单 CAS + 审计"两段写，它们必须同提交：只落一半会留下
+            // "渠道已给预支付号、本地还是 CREATED"，下一次重投就是一次重复收款。
+            // 边界刻意从 HTTP 之后才开始——事务跨越网络等待会把连接池变成串行队列。
+            PaymentOrder updated = unitOfWork.inTransaction(() -> {
+                PaymentOrder authorized = orders.save(order.authorized(ticket.channelTransactionId(), now),
+                        order.expectedVersion());
+                auditSystem(authorized.tenantId(), "PAYMENT_CHANNEL_AUTHORIZED", RESOURCE_PAYMENT_ORDER,
+                        authorized.orderId(), "OK", "channelTx=" + ticket.channelTransactionId(),
+                        authorized.traceId(), now);
+                return authorized;
+            });
             return new ChannelInvocationResult(updated.orderId(), updated.state(), false,
                     updated.channelTransactionId(), false, null);
         } catch (GatewayUnavailableException ex) {
@@ -251,10 +268,18 @@ public class PaymentApplicationService {
     /**
      * 渠道回调入口：Inbox 先落库，再校验，最后落资金事实。
      *
+     * <p>整个处理是一个工作单元（验签是本地密码学运算，不外呼）：收件行、订单状态、capture 分录、
+     * 领域事件、审计必须一起成立。留下"分录已落但收件行没判定"这种半程状态，
+     * 供应商重投时会因为收件行未判定而再落一次账——而那正是重复入账。
+     *
      * @throws V2Exception 验签 / 商户号 / 金额 / 订单校验失败，且未产生任何资金事实
      */
     public CallbackResult handleCallback(PaymentGatewayPort.ChannelCallback callback) {
         Objects.requireNonNull(callback, "callback");
+        return unitOfWork.inTransaction(() -> handleCallbackInTx(callback));
+    }
+
+    private CallbackResult handleCallbackInTx(PaymentGatewayPort.ChannelCallback callback) {
         Instant now = time.now();
         CallbackInbox pending = CallbackInbox.pending(ids.next(), callback.tenantId(), callback.channel(),
                 callback.channelTransactionId(), callback.paymentOrderId(), callback.merchantId(),
@@ -311,11 +336,12 @@ public class PaymentApplicationService {
             return new CallbackResult(order.orderId(), CallbackResult.Status.IGNORED, order.state(), null, null);
         }
         if (status.isPaid()) {
-            return applyChannelPaid(order, status.channelTransactionId(),
-                    status.paidAt() == null ? now : status.paidAt(), null, now);
+            // 查询走的是外呼，因此边界从"拿到事实之后"才开始：落账那几步必须同提交。
+            return unitOfWork.inTransaction(() -> applyChannelPaid(order, status.channelTransactionId(),
+                    status.paidAt() == null ? now : status.paidAt(), null, now));
         }
         if (status.outcome() == PaymentGatewayPort.ChannelPayOutcome.FAILED) {
-            return applyChannelFailed(order, "渠道查询确认失败", null, now);
+            return unitOfWork.inTransaction(() -> applyChannelFailed(order, "渠道查询确认失败", null, now));
         }
         return new CallbackResult(order.orderId(), CallbackResult.Status.IGNORED, order.state(), null, null);
     }
@@ -340,9 +366,12 @@ public class PaymentApplicationService {
         if (!latest.state().canTransitionTo(PaymentState.CLOSED)) {
             return new CallbackResult(latest.orderId(), CallbackResult.Status.IGNORED, latest.state(), null, null);
         }
-        PaymentOrder closed = orders.save(latest.closed("超时关单", now), latest.expectedVersion());
-        auditSystem(closed.tenantId(), "PAYMENT_ORDER_CLOSED", RESOURCE_PAYMENT_ORDER, closed.orderId(), "OK",
-                "expiresAt=" + order.expiresAt(), closed.traceId(), now);
+        PaymentOrder closed = unitOfWork.inTransaction(() -> {
+            PaymentOrder saved = orders.save(latest.closed("超时关单", now), latest.expectedVersion());
+            auditSystem(saved.tenantId(), "PAYMENT_ORDER_CLOSED", RESOURCE_PAYMENT_ORDER, saved.orderId(), "OK",
+                    "expiresAt=" + order.expiresAt(), saved.traceId(), now);
+            return saved;
+        });
         return new CallbackResult(closed.orderId(), CallbackResult.Status.CLOSED, closed.state(), null, null);
     }
 

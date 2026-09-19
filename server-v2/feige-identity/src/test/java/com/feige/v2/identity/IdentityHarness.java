@@ -26,7 +26,7 @@ import com.feige.v2.identity.fakes.InMemoryRepositories;
 import com.feige.v2.identity.fakes.RecordingPorts;
 import com.feige.v2.identity.fakes.StubSecurityPorts;
 import com.feige.v2.identity.port.LoginStateRepository;
-import com.feige.v2.identity.port.UnitOfWork;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;

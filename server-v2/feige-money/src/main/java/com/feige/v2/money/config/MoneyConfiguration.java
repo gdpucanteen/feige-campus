@@ -27,6 +27,7 @@ import com.feige.v2.money.port.RefundOrderRepository;
 import com.feige.v2.money.port.SettlementRepository;
 import com.feige.v2.money.port.WalletRepository;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
  * 资金上下文的组装根。
@@ -74,25 +75,34 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
         return new MoneyConfiguration(MoneyPolicy.defaults(), Map.of(), MerchantRouting.none());
     }
 
-    public MoneyServices compose(PortBundle ports) {
+    /**
+     * 组装七个用例入口。
+     *
+     * <p>{@code unitOfWork} 是必填参数而不是"两参退化入口"的默认值：资金的多步写一旦各步自动提交，
+     * 崩溃在半路留下的就是真实的资金差异（有订单没任务、分录已落而收件行未判定、钱冻住但没有结算单），
+     * 这类差异没有自愈路径，只能人工红冲。生产装配必须给 {@code JooqUnitOfWork}，
+     * {@code UnitOfWork.passthrough()} 只属于内存测试台。
+     */
+    public MoneyServices compose(PortBundle ports, UnitOfWork unitOfWork) {
         Objects.requireNonNull(ports, "ports");
+        Objects.requireNonNull(unitOfWork, "unitOfWork");
         MoneyIdGenerator ids = new MoneyIdGenerator(ports.time(), new SecureRandom());
         LedgerApplicationService ledger = new LedgerApplicationService(ports.ledger(), ports.wallets(), ids,
-                ports.time(), policy);
+                ports.time(), policy, unitOfWork);
         SettlementApplicationService settlements = new SettlementApplicationService(ports.settlements(), ledger,
-                ports.events(), ports.audit(), ports.time(), ids);
+                ports.events(), ports.audit(), unitOfWork, ports.time(), ids);
         WalletApplicationService wallets = new WalletApplicationService(ledger, ports.ledger(), ports.wallets(),
-                ports.settlements(), settlements, ports.idempotency(), ports.events(), ports.audit(), ports.time(),
-                ids);
+                ports.settlements(), settlements, ports.idempotency(), ports.events(), ports.audit(), unitOfWork,
+                ports.time(), ids);
         PaymentApplicationService payments = new PaymentApplicationService(ports.orders(), ports.inbox(),
                 ports.cases(), ports.idempotency(), ledger, ports.gateway(), ports.events(), ports.jobs(),
-                ports.audit(), policy, merchantRouting, ports.time(), ids);
+                ports.audit(), policy, merchantRouting, unitOfWork, ports.time(), ids);
         RefundApplicationService refunds = new RefundApplicationService(ports.orders(), ports.refunds(),
                 ports.cases(), ports.idempotency(), ledger, ports.gateway(), ports.events(), ports.jobs(),
-                ports.audit(), policy, ports.time(), ids);
+                ports.audit(), policy, unitOfWork, ports.time(), ids);
         ReconciliationApplicationService reconciliations = new ReconciliationApplicationService(ports.orders(),
                 ports.refunds(), ports.settlements(), ports.wallets(), ledger, ports.cases(), ports.channelBooks(),
-                ports.events(), ports.audit(), ports.time(), ids);
+                ports.events(), ports.audit(), unitOfWork, ports.time(), ids);
         PaymentCallbackApplicationService callbacks = new PaymentCallbackApplicationService(ports.verifier(),
                 payments, merchantTenants);
         return new MoneyServices(ledger, payments, refunds, wallets, settlements, reconciliations, callbacks);

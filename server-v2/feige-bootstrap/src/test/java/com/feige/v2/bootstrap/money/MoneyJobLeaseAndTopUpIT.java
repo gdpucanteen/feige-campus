@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.infrastructure.db.JooqUnitOfWork;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.infrastructure.db.money.JooqCallbackInboxRepository;
 import com.feige.v2.infrastructure.db.money.JooqCompensationCaseRepository;
@@ -102,13 +103,15 @@ class MoneyJobLeaseAndTopUpIT {
         jdbc = new JdbcTemplate(dataSource);
         var dsl = DSL.using(dataSource, SQLDialect.MYSQL);
         TimeProvider time = TimeProvider.system();
+        // 真库用例一律用真事务边界：这里的"要么全成要么全无"才是交付时会发生的事。
+        var unitOfWork = new JooqUnitOfWork(dsl);
         AesGcmCipher cipher = new AesGcmCipher(CIPHER_KEY);
         CursorCodec cursors = new CursorCodec(CURSOR_SECRET, Duration.ofMinutes(30));
         ids = new MoneyIdGenerator(time, new SecureRandom());
         jobs = new JooqMoneyDurableJobRepository(dsl, time);
         ledgerStore = new JooqLedgerRepository(dsl, cursors, time);
         LedgerApplicationService ledger = new LedgerApplicationService(ledgerStore,
-                new JooqWalletRepository(dsl, time), ids, time, MoneyPolicy.defaults());
+                new JooqWalletRepository(dsl, time), ids, time, MoneyPolicy.defaults(), unitOfWork);
         var orders = new JooqPaymentOrderRepository(dsl, cursors, time);
         var cases = new JooqCompensationCaseRepository(dsl, cipher);
         var idempotency = new JooqIdempotentCommandRepository(dsl, cipher, Duration.ofDays(7));
@@ -119,10 +122,11 @@ class MoneyJobLeaseAndTopUpIT {
         MerchantRouting routing = MerchantRouting.forWechatFamily(Map.of(MERCHANT, TENANT),
                 Map.of(TENANT, MERCHANT));
         payments = new PaymentApplicationService(orders, new JooqCallbackInboxRepository(dsl, cipher), cases,
-                idempotency, ledger, gateway, events, jobs, audit, MoneyPolicy.defaults(), routing, time, ids);
+                idempotency, ledger, gateway, events, jobs, audit, MoneyPolicy.defaults(), routing, unitOfWork,
+                time, ids);
         RefundApplicationService refunds = new RefundApplicationService(orders,
                 new JooqRefundOrderRepository(dsl), cases, idempotency, ledger, gateway, events, jobs, audit,
-                MoneyPolicy.defaults(), time, ids);
+                MoneyPolicy.defaults(), unitOfWork, time, ids);
         worker = new MoneyDurableJobWorker(jobs, payments, refunds, MoneyPolicy.defaults(), time);
     }
 

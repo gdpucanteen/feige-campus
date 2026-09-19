@@ -22,6 +22,12 @@ spring:
       connection-timeout: 3000
       validation-timeout: 1500
       pool-name: v2-pool
+      # 显式钉住隔离级别，不跟着数据库默认值漂：MySQL 默认 REPEATABLE READ 的事务快照
+      # 与"多步写放进一个 UnitOfWork"直接冲突——幂等重放分支要看见并发动作刚提交的行，
+      # RR 下那条普通 SELECT 用的是赢家提交之前的快照，实测把重放报成 404
+      # （MoneyTransactionAtomicityIT 的同键并发用例）。READ COMMITTED 下每条语句取新快照，
+      # 仓储侧的 CAS / FOR UPDATE 语义不变。
+      transaction-isolation: TRANSACTION_READ_COMMITTED
   flyway:
     enabled: true
     locations: classpath:db/migration

@@ -26,6 +26,7 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.feige.v2.infrastructure.db.JooqUnitOfWork;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.infrastructure.db.money.JooqLedgerRepository;
 import com.feige.v2.infrastructure.db.money.JooqRefundOrderRepository;
@@ -88,7 +89,8 @@ class MoneyLedgerVerticalSliceIT {
         wallets = new JooqWalletRepository(dsl, time);
         refunds = new JooqRefundOrderRepository(dsl);
         ids = new MoneyIdGenerator(time, new java.security.SecureRandom());
-        ledgerApp = new LedgerApplicationService(ledger, wallets, ids, time, MoneyPolicy.defaults());
+        ledgerApp = new LedgerApplicationService(ledger, wallets, ids, time, MoneyPolicy.defaults(),
+                new JooqUnitOfWork(dsl));
     }
 
     @AfterAll

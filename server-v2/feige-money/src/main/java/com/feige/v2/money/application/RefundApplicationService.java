@@ -13,6 +13,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.AccountNature;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
@@ -65,6 +66,7 @@ public class RefundApplicationService {
     private final DurableJobPort jobs;
     private final AuditTrailPort audit;
     private final MoneyPolicy policy;
+    private final UnitOfWork unitOfWork;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
 
@@ -72,7 +74,8 @@ public class RefundApplicationService {
                                     CompensationCaseRepository cases, IdempotentCommandRepository idempotency,
                                     LedgerApplicationService ledger, PaymentGatewayPort gateway,
                                     DomainEventPublisher events, DurableJobPort jobs, AuditTrailPort audit,
-                                    MoneyPolicy policy, TimeProvider time, MoneyIdGenerator ids) {
+                                    MoneyPolicy policy, UnitOfWork unitOfWork, TimeProvider time,
+                                    MoneyIdGenerator ids) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.refunds = Objects.requireNonNull(refunds, "refunds");
         this.cases = Objects.requireNonNull(cases, "cases");
@@ -83,6 +86,7 @@ public class RefundApplicationService {
         this.jobs = Objects.requireNonNull(jobs, "jobs");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.policy = Objects.requireNonNull(policy, "policy");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.time = Objects.requireNonNull(time, "time");
         this.ids = Objects.requireNonNull(ids, "ids");
     }
@@ -115,6 +119,12 @@ public class RefundApplicationService {
 
     public RefundResult initiateRefund(InitiateRefundCommand command) {
         Objects.requireNonNull(command, "command");
+        // 退款受理是"待退科目分录 + 退款单 + 订单已退金额 + 幂等记录 + 事件 + 审计"的多步写：
+        // 少落任何一件，钱都可能在待退科目里悬空，而这条链路上没有任何自动收敛入口。
+        return unitOfWork.inTransaction(() -> initiateRefundInTx(command));
+    }
+
+    private RefundResult initiateRefundInTx(InitiateRefundCommand command) {
         Instant now = time.now();
         PaymentOrder order = orders.requireById(command.paymentOrderId());
         if (order.tenantId() != command.tenantId()) {
@@ -223,6 +233,10 @@ public class RefundApplicationService {
 
     /** 渠道出款成功：落出金分录 + 累加订单已退金额 + 推进退款单终态。 */
     public RefundResult confirmSuccess(PublicId refundId, String channelRefundId) {
+        return unitOfWork.inTransaction(() -> confirmSuccessInTx(refundId, channelRefundId));
+    }
+
+    private RefundResult confirmSuccessInTx(PublicId refundId, String channelRefundId) {
         RefundOrder refund = refunds.requireById(refundId);
         if (refund.alreadySucceeded(channelRefundId)) {
             return result(refund, true);
@@ -258,6 +272,10 @@ public class RefundApplicationService {
      * 只有人工工单判定"不再退"时才由 {@link #releaseReservation} 红冲划回。
      */
     public RefundResult confirmFailure(PublicId refundId, String reason) {
+        return unitOfWork.inTransaction(() -> confirmFailureInTx(refundId, reason));
+    }
+
+    private RefundResult confirmFailureInTx(PublicId refundId, String reason) {
         RefundOrder refund = refunds.requireById(refundId);
         Instant now = time.now();
         RefundOrder failed;
@@ -305,12 +323,16 @@ public class RefundApplicationService {
             // 受理分录缺失说明资金还没锁定，先补一次划转（幂等键固定，不会重复划）。
             ledger.post(refund.reserveBusinessEventId(), refund.tenantId(), reserveLegs(refund), operatorId);
         }
-        jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CHANNEL_CREATE_REFUND,
-                DurableJobPort.Kind.CHANNEL_CREATE_REFUND.name() + ":" + refund.refundId() + ":manual:"
-                        + refund.attempts(), refund.tenantId(), refund.refundId(), time.now(), refund.attempts(),
-                refund.traceId()));
-        audit(RESOURCE_REFUND, refund.tenantId(), "REFUND_RETRY_QUEUED", refund.refundId(), "OK",
-                "operator=" + operatorId, refund.traceId(), time.now());
+        // 排队与审计同提交；外呼（submitToChannel）刻意留在边界之外。
+        unitOfWork.inTransaction(() -> {
+            jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CHANNEL_CREATE_REFUND,
+                    DurableJobPort.Kind.CHANNEL_CREATE_REFUND.name() + ":" + refund.refundId() + ":manual:"
+                            + refund.attempts(), refund.tenantId(), refund.refundId(), time.now(), refund.attempts(),
+                    refund.traceId()));
+            audit(RESOURCE_REFUND, refund.tenantId(), "REFUND_RETRY_QUEUED", refund.refundId(), "OK",
+                    "operator=" + operatorId, refund.traceId(), time.now());
+            return null;
+        });
         return submitToChannel(refundId);
     }
 
@@ -321,6 +343,10 @@ public class RefundApplicationService {
      * 幂等键固定为 {@code refund:<id>:restore}，重复调用只落一次反向分录。
      */
     public RefundResult releaseReservation(PublicId refundId, PublicId operatorId, String reason) {
+        return unitOfWork.inTransaction(() -> releaseReservationInTx(refundId, operatorId, reason));
+    }
+
+    private RefundResult releaseReservationInTx(PublicId refundId, PublicId operatorId, String reason) {
         RefundOrder refund = refunds.requireById(refundId);
         Objects.requireNonNull(operatorId, "operatorId");
         if (!refund.underCompensation()) {

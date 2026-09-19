@@ -33,6 +33,7 @@ import com.feige.v2.infrastructure.db.money.JooqWalletRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.pagination.CursorCodec;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.application.LedgerApplicationService;
 import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.application.PaymentApplicationService;
@@ -265,11 +266,16 @@ public class V2MoneyConfiguration {
     /**
      * 只 compose 一次（V2IdentityConfiguration 同款理由）：分开各调一次会构造出互不共享
      * 状态的应用服务副本，行为差别要到并发时才暴露。
+     *
+     * <p>{@code unitOfWork} 注入的是 {@code V2InfrastructureConfiguration} 的
+     * {@code JooqUnitOfWork}：资金的多步写（订单+任务+幂等+审计、回调收件+分录+事件）
+     * 必须同提交同回滚，这里没有任何"退化成顺序写"的两参入口可走。
      */
     @Bean
     MoneyConfiguration.MoneyServices moneyServices(MoneyConfiguration configuration,
-                                                   MoneyConfiguration.PortBundle ports) {
-        return configuration.compose(ports);
+                                                   MoneyConfiguration.PortBundle ports,
+                                                   UnitOfWork unitOfWork) {
+        return configuration.compose(ports, unitOfWork);
     }
 
     @Bean

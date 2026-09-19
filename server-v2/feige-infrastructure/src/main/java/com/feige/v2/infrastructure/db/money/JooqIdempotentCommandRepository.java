@@ -108,7 +108,14 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            Record existing = fetchRow(scopedKey);
+            // 判重分支必须当前读：可重复读快照里的普通 SELECT 看不见"刚赢下这把键"的那个事务
+            // 提交的行——重复键错误只证明有那么一行，而本事务的快照可能早于它的提交
+            // （多步写接上 UnitOfWork 后这一步就在同一事务内，实测会 NPE）。
+            // 锁读会等对方事务结束：看到已提交的行就按重放处理，一行都没有说明对方回滚了。
+            Record existing = fetchRowForUpdate(scopedKey);
+            if (existing == null) {
+                throw ErrorCode.CONFLICT.of("幂等键 " + scopedKey + " 的占有方尚未提交或已回滚，请重试");
+            }
             String storedDigest = openDigest(scopedKey, existing);
             boolean sameRequest = sha256Hex(requestDigest).equals(existing.get(REQUEST_HASH))
                     && (storedDigest == null || storedDigest.equals(requestDigest));
@@ -161,6 +168,15 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
         return dsl.select(COLUMNS).from(RECORD)
                 .where(SCOPED_KEY.eq(scopedKey))
                 .limit(1)
+                .fetchOne();
+    }
+
+    /** 当前读（{@code FOR UPDATE}）：判重之后只有它能保证看见别的事务刚提交的占有行。 */
+    private Record fetchRowForUpdate(String scopedKey) {
+        return dsl.select(COLUMNS).from(RECORD)
+                .where(SCOPED_KEY.eq(scopedKey))
+                .limit(1)
+                .forUpdate()
                 .fetchOne();
     }
 
