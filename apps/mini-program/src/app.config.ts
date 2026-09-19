@@ -24,6 +24,19 @@ export default defineAppConfig({
     'pages/notification/index',
   ],
   subPackages: [
+    // ↓ V2 平行实现分包：页面与 V1 完全隔离，注册后可独立构建预览（不进 V1 主包路由） ↓
+    {
+      root: 'v2',
+      pages: [
+        'pages/auth/index',
+        'pages/school-switch/index',
+        'pages/content-detail/index',
+        'pages/publish/index',
+        'pages/chat/index',
+        'pages/secondhand-order/index',
+        'pages/errand-order/index',
+      ],
+    },
     {
       root: 'package_errand',
       pages: [
