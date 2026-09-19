@@ -3302,6 +3302,10 @@ components:
         reviewerId: { $ref: '#/components/schemas/UuidV7' }
         reviewNote: { type: string, maxLength: 512 }
         rejectReason: { type: string, maxLength: 512 }
+        revokeReason: { type: string, maxLength: 64, description: 撤销原因（GRADUATED/WITHDRAWN/VIOLATION/MISTAKE/OTHER）；仅在已撤销时出现 }
+        # 乐观锁版本必须下发：审核/拒绝/撤销三个动作都要求提交 expectedVersion，
+        # 客户端拿不到 version 就只能靠"读—改—写"赛跑，后写的审核结论会静默覆盖先写的。
+        version: { type: integer, format: int64, description: 行版本号；审核类请求要原样回填成 expectedVersion }
         expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         uploadUrl: { type: string, maxLength: 2048, description: 仅"新建且需要材料"时出现：一次性上传槽，过期即失效 }
         uploadExpiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
@@ -3352,6 +3356,7 @@ components:
         mode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL], description: SchoolAccessPolicyMode }
         anonymousPublishAllowed: { type: boolean }
         externalViewerAllowed: { type: boolean, description: 是否允许未认证校友读取 PUBLIC 内容 }
+        studentVerificationEnabled: { type: boolean, description: 本校是否开启学生认证闸门；策略读接口下发，页面据此决定要不要显示认证相关开关 }
         policyVersion: { type: integer, format: int64, description: 每次变更递增，缓存 key 必须包含 }
         updatedBy: { $ref: '#/components/schemas/UuidV7' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }

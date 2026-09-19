@@ -56,6 +56,22 @@ const REQUEST_BODY_EXEMPTIONS = new Map([
   ['POST /api/v2/admin/activities', '活动配置同上：结构开放，约束在校验层而不在 DTO 形状上'],
 ])
 
+/**
+ * 响应侧对账的显式豁免：路由 → 为什么形状不在这里比。
+ * 只收"结构本身开放"的那几条；能用记录表达的都必须绑成记录并被比到。
+ */
+const RESPONSE_EXEMPTIONS = new Map([
+  ['GET /api/v2/actuator/{}', 'Actuator 端点由 Spring 自身渲染，契约只声明存在性'],
+])
+
+/**
+ * 响应侧漂移的棘轮上限：E 段第一次跑就量出这么多历史债（管理端读接口的行视图、
+ * 内容与交易视图的 author/seller/buyer 快照）。一次性判红会被立刻忽略（本仓库已有一次
+ * "101 条缺口判红 → 门禁被绕"的教训），所以做成只许降不许涨的棘轮：
+ * 修掉一条就把这个数字改小，台账 §14.5 记着每一类是谁。
+ */
+const RESPONSE_DRIFT_MAXIMUM = 135
+
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
@@ -542,6 +558,19 @@ async function main() {
   const bodies = scanRequestBodyFields(doc, backend.declared)
   for (const hit of bodies.problems) fail(problems, hit.rule, hit.detail)
 
+  // E 响应体字段：请求体对上但响应少一位，客户端读到 undefined 且不报错——比断链更难发现。
+  // 历史债按棘轮管：只许降不许涨，降了要同步改 RESPONSE_DRIFT_MAXIMUM。
+  const responses = scanResponseFields(doc, backend.declared)
+  if (responses.problems.length > RESPONSE_DRIFT_MAXIMUM) {
+    fail(problems, 'RESPONSE_DRIFT_REGRESSION', `响应体字段漂移从 ${RESPONSE_DRIFT_MAXIMUM} 涨到 ${responses.problems.length}：新增/改动的视图必须与契约同名同形`)
+    for (const hit of responses.problems.slice(0, 20)) {
+      console.error(`  ✗ ${hit.rule}: ${hit.detail}`)
+    }
+    if (responses.problems.length > 20) console.error(`  … 其余 ${responses.problems.length - 20} 条同类`)
+  } else if (responses.problems.length < RESPONSE_DRIFT_MAXIMUM) {
+    fail(problems, 'STALE_ALLOWLIST', `响应体漂移已降到 ${responses.problems.length}，请把 RESPONSE_DRIFT_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+
 /** 顶层逗号切分记录分量（容忍嵌套泛型、注解里的括号与数组）。 */
 function splitComponents(body) {
   const parts = []
@@ -672,6 +701,120 @@ function scanRequestBodyFields(doc, declared) {
   return { problems, checked, total: contractBodies.size }
 }
 
+/** 解析契约响应 schema：吃掉 allOf / 数组 / $ref 包装，拿到对象本体。 */
+function resolveSchema(doc, schema, depth = 0) {
+  if (!schema || depth > 6) return null
+  if (schema.$ref) {
+    return resolveSchema(doc, doc?.components?.schemas?.[schema.$ref.split('/').pop()], depth + 1)
+  }
+  if (Array.isArray(schema.allOf)) {
+    const merged = { required: [], properties: {} }
+    for (const part of schema.allOf) {
+      const resolved = resolveSchema(doc, part, depth + 1)
+      if (!resolved) continue
+      merged.required.push(...(resolved.required ?? []))
+      Object.assign(merged.properties, resolved.properties ?? {})
+    }
+    return merged
+  }
+  if (schema.type === 'array' || Array.isArray(schema.items)) {
+    return resolveSchema(doc, Array.isArray(schema.items) ? schema.items[0] : schema.items, depth + 1)
+  }
+  if (schema.items) return resolveSchema(doc, schema.items, depth + 1)
+  return schema.properties ? schema : null
+}
+
+/** 一个分量的类型名（`List<AuthSessionView> items` → List；`PublicId id` → PublicId）。 */
+function componentType(raw) {
+  const stripped = raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim()
+  const tokens = stripped.split(/\s+/)
+  const type = tokens.length > 1 ? tokens[tokens.length - 2] : ''
+  const inner = type.match(/<([A-Za-z0-9_]+)>/)
+  return (inner ? inner[1] : type).replace(/\[\]$/, '')
+}
+
+function scanResponseFields(doc, declared) {
+  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
+  const records = new Map()
+  const handlers = new Map()
+  for (const file of walkJava(webRoot)) {
+    const src = readFileSync(file, 'utf8')
+    for (const match of src.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
+      const components = splitComponents(match[2]).map((raw) => ({
+        name: raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim().split(/\s+/).pop(),
+        type: componentType(raw),
+      })).filter((component) => /^[a-z][A-Za-z0-9]*$/.test(component.name))
+      if (!records.has(match[1])) records.set(match[1], components)
+    }
+    const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
+    for (const match of src.matchAll(/@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g)) {
+      const after = src.slice(match.index, match.index + 1600)
+      const signature = after.match(/(?:public|@[\w.]+(?:\([^)]*\))?\s+)*\s*(?:@\w+(?:\([^)]*\))?\s*)*([A-Za-z][\w.<>,\s]*?)\s+\w+\s*\(/)
+      if (!signature) continue
+      const key = `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`
+      if (!handlers.has(key)) handlers.set(key, signature[1].trim().replace(/\s+/g, ''))
+    }
+  }
+
+  const problems = []
+  let compared = 0
+  let unresolved = 0
+  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
+    for (const method of HTTP_OPERATIONS) {
+      const op = item?.[method]
+      if (!op) continue
+      const key = `${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}')
+      if (RESPONSE_EXEMPTIONS.has(key) || !declaredCovers(declared, key)) continue
+      const okEntry = Object.entries(op.responses ?? {}).find(([code]) => code.startsWith('2') && code !== '204')
+      const jsonSchema = okEntry?.[1]?.content?.['application/json']?.schema
+      if (!jsonSchema) continue
+      const returnType = handlers.get(key)
+      const rootName = (returnType ?? '').match(/([A-Za-z0-9_]+)(?:<([A-Za-z0-9_]+)>)?$/)?.[1]
+      const rootCandidates = [rootName, returnType.match(/<([A-Za-z0-9_]+)>/)?.[1]].filter(Boolean)
+      const rootRecord = rootCandidates.map((name) => records.get(name)).find(Boolean)
+      if (!rootRecord) {
+        // 返回类型不是本层记录（List<String>、别的模块的视图、Map 等）：比不了，如实报数不判错。
+        unresolved += 1
+        continue
+      }
+      const schema = resolveSchema(doc, jsonSchema)
+      if (!schema?.properties) { unresolved += 1; continue }
+      compared += 1
+      const names = new Set(rootRecord.map((component) => component.name))
+      for (const prop of schema.required ?? []) {
+        if (!names.has(prop)) {
+          problems.push({ rule: 'RESPONSE_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填响应字段 ${prop} 不在服务端记录 ${rootRecord === undefined ? '' : rootCandidates.join('/')} 的分量里（客户端按契约读它会拿到 undefined）` })
+        }
+      }
+      for (const component of rootRecord) {
+        if (!Object.keys(schema.properties).includes(component.name)) {
+          problems.push({ rule: 'RESPONSE_FIELD_NOT_IN_CONTRACT', detail: `${key} 服务端下发 ${returnType}.${component.name}，契约响应没声明（additionalProperties:false 下等于自造字段）` })
+        }
+      }
+      // 下一层：分量类型本身是记录、且契约该属性是对象/数组 of 对象时才比。
+      for (const component of rootRecord) {
+        const propSchema = schema.properties?.[component.name]
+        if (!propSchema || !records.has(component.type)) continue
+        const nested = resolveSchema(doc, propSchema)
+        if (!nested?.properties) continue
+        const nestedRecord = records.get(component.type)
+        const nestedNames = new Set(nestedRecord.map((child) => child.name))
+        for (const prop of nested.required ?? []) {
+          if (!nestedNames.has(prop)) {
+            problems.push({ rule: 'RESPONSE_FIELD_MISSING_IN_BACKEND', detail: `${key} 契约必填响应字段 ${component.name}.` + prop + ` 不在服务端记录 ${component.type} 的分量里` })
+          }
+        }
+        for (const child of nestedRecord) {
+          if (!Object.keys(nested.properties).includes(child.name)) {
+            problems.push({ rule: 'RESPONSE_FIELD_NOT_IN_CONTRACT', detail: `${key} 服务端下发 ${component.name}.` + child.name + `，契约响应没声明` })
+          }
+        }
+      }
+    }
+  }
+  return { problems, compared, unresolved }
+}
+
 function declaredCovers(declared, key) {
   if (declared.has(key)) return true
   const [method, path] = key.split(' ')
@@ -723,6 +866,7 @@ function sameTemplate(left, right) {
       console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.controllers} 个 @*Mapping 已比对`)
     }
     console.log(`[check-contract-sync] D 请求体字段：${bodies.checked}/${bodies.total} 条有请求体的路由已完成分量对账`)
+    console.log(`[check-contract-sync] E 响应体字段：${responses.compared} 条完成对账，${responses.unresolved} 条返回类型不是本层记录（未判分）`)
   }
 
   if (problems.length > 0) {

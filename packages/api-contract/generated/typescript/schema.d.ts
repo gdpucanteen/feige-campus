@@ -2229,6 +2229,13 @@ export interface components {
             reviewerId?: components["schemas"]["UuidV7"];
             reviewNote?: string;
             rejectReason?: string;
+            /** @description 撤销原因（GRADUATED/WITHDRAWN/VIOLATION/MISTAKE/OTHER）；仅在已撤销时出现 */
+            revokeReason?: string;
+            /**
+             * Format: int64
+             * @description 行版本号；审核类请求要原样回填成 expectedVersion
+             */
+            version?: number;
             expiresAt?: components["schemas"]["DateTimeRfc3339"];
             /** @description 仅"新建且需要材料"时出现：一次性上传槽，过期即失效 */
             uploadUrl?: string;
@@ -2288,6 +2295,8 @@ export interface components {
             anonymousPublishAllowed?: boolean;
             /** @description 是否允许未认证校友读取 PUBLIC 内容 */
             externalViewerAllowed?: boolean;
+            /** @description 本校是否开启学生认证闸门；策略读接口下发，页面据此决定要不要显示认证相关开关 */
+            studentVerificationEnabled?: boolean;
             /**
              * Format: int64
              * @description 每次变更递增，缓存 key 必须包含
