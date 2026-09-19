@@ -17,10 +17,23 @@
         <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
     <Match>
-        <!-- 装配 DTO（PortBundle / IdentityServices）的组件是 Spring 单例端口本身，不是可变业务状态：
-             这两个 record 只在启动期构造一次、从不出进程，"共享引用"正是它们存在的理由
-             （compose 只调一次，见 V2IdentityConfiguration）。2026-09-19 逐条核对过 14 条告警全部落在这里。 -->
-        <Class name="~com\.feige\.v2\..*\.config\.IdentityConfiguration.*"/>
+        <!-- 装配 DTO（PortBundle / *Services）的组件是 Spring 单例端口本身，不是可变业务状态：
+             这些 record 只在启动期构造一次、从不出进程，"共享引用"正是它们存在的理由
+             （compose 只调一次，见 V2IdentityConfiguration/V2ContentConfiguration/...）。
+             2026-09-19 先逐条核对 identity 14 条；同日再核对 content 10 条
+             （ContentConfiguration$PortBundle 的 13 个组件全是 content.port.* 接口 + TimeProvider，
+             $ContentServices 的 4 个组件是 ContentApplicationService/ContentOutletService/
+             ContentAccessPolicy/ContentCacheKeyFactory，全部无状态协作者）。
+             范围刻意按"上下文 config 包下的组装根"逐个点名，不写成通配 *.config.*：
+             那条会顺带豁免"业务记录恰好放在 config 包里"的未来情形，而这里要豁免的
+             只是"持有单例协作者的装配结构体"这一种。 -->
+        <Or>
+            <Class name="~com\.feige\.v2\.identity\.config\.IdentityConfiguration.*"/>
+            <Class name="~com\.feige\.v2\.content\.config\.ContentConfiguration.*"/>
+            <Class name="~com\.feige\.v2\.social\.config\.SocialConfiguration.*"/>
+            <Class name="~com\.feige\.v2\.commerce\.config\.CommerceConfiguration.*"/>
+            <Class name="~com\.feige\.v2\.money\.config\.MoneyConfiguration.*"/>
+        </Or>
         <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
     <Match>
