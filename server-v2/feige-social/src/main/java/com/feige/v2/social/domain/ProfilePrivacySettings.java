@@ -32,6 +32,9 @@ public record ProfilePrivacySettings(
 
     public ProfilePrivacySettings {
         java.util.Objects.requireNonNull(directMessagePolicy, "directMessagePolicy");
+        // DATETIME(6) 只存微秒：纳秒尾巴会让 PUT 响应里的 updatedAt 与回读值字符串不相等，
+        // 客户端拿它做并发/缓存判据就会误判（WalletAccount 同款收口，HANDOFF §13.7）。
+        updatedAt = updatedAt == null ? null : updatedAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     public static ProfilePrivacySettings defaults() {

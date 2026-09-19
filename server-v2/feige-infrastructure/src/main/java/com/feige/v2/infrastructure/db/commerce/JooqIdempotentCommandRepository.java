@@ -64,6 +64,9 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
         Record row = dsl.select(COLUMNS)
                 .from(CLAIMS)
                 .where(SCOPED_KEY.eq(requireKey(scopedKey)))
+                // 当前读：重放判定必须看见别的事务刚提交的占有行（READ COMMITTED 下普通读
+                // 也安全，这里加锁读是纵深防御——隔离级别被调回 RR 时判重不会静默漏判）。
+                .forUpdate()
                 .fetchOne();
         if (row == null) {
             return Optional.empty();

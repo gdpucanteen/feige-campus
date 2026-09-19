@@ -37,6 +37,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
  * 二手交易应用服务：状态机唯一的落库通道。
@@ -86,6 +87,7 @@ public class TradeApplicationService {
     private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
     private final CommercePolicy policy;
+    private final UnitOfWork unitOfWork;
 
     public TradeApplicationService(SecondhandOrderRepository orders,
                                    ReservationRepository reservations,
@@ -97,7 +99,8 @@ public class TradeApplicationService {
                                    AuditTrailPort audit,
                                    OrderNumberGenerator identifiers,
                                    TimeProvider time,
-                                   CommercePolicy policy) {
+                                   CommercePolicy policy,
+                                   UnitOfWork unitOfWork) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.reservations = Objects.requireNonNull(reservations, "reservations");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
@@ -109,6 +112,7 @@ public class TradeApplicationService {
         this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.time = Objects.requireNonNull(time, "time");
         this.policy = Objects.requireNonNull(policy, "policy");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     // ------------------------------------------------------------------ 命令与查询入参
@@ -231,6 +235,12 @@ public class TradeApplicationService {
         Invariant.check(command.price() != null && !command.price().isNegative(),
                 ErrorCode.VALIDATION_FAILED, "下单金额非法");
 
+        return unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
+    }
+
+    /** 下单整链（幂等占有 + 订单 + 库存预占 + 两次 CAS + 审计）一个工作单元。 */
+    private SecondhandOrder placeOrderInTx(PlaceSecondhandOrder command, ActiveTenant actor,
+                                           IdempotencyKey idempotencyKey) {
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PLACE);
         Instant now = time.now();
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
@@ -283,6 +293,12 @@ public class TradeApplicationService {
         if (order.paymentState().capturesFunds() || order.terminal()) {
             return order;
         }
+        return unitOfWork.inTransaction(() -> consumePaymentSucceededInTx(notice));
+    }
+
+    /** 支付事件消费整链（幂等占有 + 事实复核 + 状态 CAS + 预占消耗 + 审计）一个工作单元。 */
+    private SecondhandOrder consumePaymentSucceededInTx(PaymentSucceededNotice notice) {
+        SecondhandOrder order = load(notice.tenantId(), notice.orderId());
         String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
@@ -498,13 +514,19 @@ public class TradeApplicationService {
     public SettlementSubmission releaseEscrow(ReleaseEscrow command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         SecondhandOrder order = load(command.tenantId(), command.orderId());
-        return release(order, supervisionFor(actor, "申请担保放款", command.approvalRef()), command.traceId())
-                .submission();
+        return unitOfWork.inTransaction(() ->
+                release(order, supervisionFor(actor, "申请担保放款", command.approvalRef()), command.traceId())
+                        .submission());
     }
 
     /** 资金上下文的结算回执；失败会把订单退回可重试态，不留"申请中"僵尸记录。 */
     public SecondhandOrder recordSettlementResult(SettlementReceipt receipt) {
         Objects.requireNonNull(receipt, "receipt");
+        return unitOfWork.inTransaction(() -> recordSettlementResultInTx(receipt));
+    }
+
+    /** 结算回执（CAS 推进 + 审计）一个工作单元：失败退回可重试态必须与回执同提交。 */
+    private SecondhandOrder recordSettlementResultInTx(SettlementReceipt receipt) {
         SecondhandOrder order = load(receipt.tenantId(), receipt.orderId());
         Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
                 reason(receipt.reason(), "结算回执"), receipt.businessEventId(), time.now());

@@ -85,7 +85,10 @@ public final class JooqContentIdempotentCommandRepository implements IdempotentC
                 throw ex;
             }
             // 冲突后必须问数据库"它在哪个阶段"：快照非空=已完成（REPLAY），空=仍在执行（IN_FLIGHT）。
+            // 当前读：判重必须看见别的事务刚提交的占有行（READ COMMITTED 下普通读也安全，
+            // 加锁读是纵深防御——隔离级别被调回 RR 时判重不会静默漏判，money 侧教训）。
             byte[] snapshot = dsl.select(SNAPSHOT).from(RECORD).where(SCOPED_KEY.eq(key))
+                    .forUpdate()
                     .fetchOne(SNAPSHOT);
             return snapshot == null ? State.IN_FLIGHT : State.REPLAY;
         }

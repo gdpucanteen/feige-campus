@@ -55,6 +55,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -103,7 +104,8 @@ class SecondhandStateMachineTest {
     private final ActiveTenant stranger = tenant(strangerId, ActorRole.STUDENT);
 
     private final TradeApplicationService service = new TradeApplicationService(orders, reservations, settlements,
-            payments, notifications, idempotency, events, audit, identifiers, time, policy);
+            payments, notifications, idempotency, events, audit, identifiers, time, policy,
+            UnitOfWork.passthrough());
 
     @Test
     @DisplayName("担保交易闭环：付款→发货→收货→放款一次→结算回执，重复放款被拒绝")

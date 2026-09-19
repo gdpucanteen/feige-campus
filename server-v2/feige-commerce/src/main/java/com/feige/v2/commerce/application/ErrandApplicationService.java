@@ -37,6 +37,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
  * 跑腿应用服务：骑手履约 + 结算命令投递。
@@ -77,6 +78,7 @@ public class ErrandApplicationService {
     private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
     private final CommercePolicy policy;
+    private final UnitOfWork unitOfWork;
 
     public ErrandApplicationService(ErrandOrderRepository orders,
                                     SettlementCommandPort settlements,
@@ -88,7 +90,8 @@ public class ErrandApplicationService {
                                     AuditTrailPort audit,
                                     OrderNumberGenerator identifiers,
                                     TimeProvider time,
-                                    CommercePolicy policy) {
+                                    CommercePolicy policy,
+                                    UnitOfWork unitOfWork) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
         this.payments = Objects.requireNonNull(payments, "payments");
@@ -100,6 +103,7 @@ public class ErrandApplicationService {
         this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.time = Objects.requireNonNull(time, "time");
         this.policy = Objects.requireNonNull(policy, "policy");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     // ------------------------------------------------------------------ 命令入参
@@ -207,6 +211,12 @@ public class ErrandApplicationService {
         Invariant.check(command.fee() != null && command.fee().isPositive(), ErrorCode.VALIDATION_FAILED,
                 "跑腿费必须为正");
 
+        return unitOfWork.inTransaction(() -> placeOrderInTx(command, actor, idempotencyKey));
+    }
+
+    /** 下单整链（幂等占有 + 订单 + 两次 CAS + 审计）一个工作单元。 */
+    private ErrandOrder placeOrderInTx(PlaceErrandOrder command, ActiveTenant actor,
+                                       IdempotencyKey idempotencyKey) {
         String scopedKey = idempotencyKey.scopedTo(actor.actorId(), ACTION_PLACE);
         Instant now = time.now();
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
@@ -243,6 +253,12 @@ public class ErrandApplicationService {
         if (order.paymentState().capturesFunds() || order.terminal()) {
             return order;
         }
+        return unitOfWork.inTransaction(() -> consumePaymentSucceededInTx(notice));
+    }
+
+    /** 支付事件消费整链一个工作单元。 */
+    private ErrandOrder consumePaymentSucceededInTx(PaymentSucceededNotice notice) {
+        ErrandOrder order = load(notice.tenantId(), notice.orderId());
         String scopedKey = ACTION_PAYMENT + ":" + notice.messageId();
         Optional<IdempotentCommandRepository.Claim> existing = idempotency.lookup(scopedKey);
         if (existing.isPresent()) {
@@ -384,6 +400,10 @@ public class ErrandApplicationService {
 
     public ErrandOrder recordSettlementResult(SettlementReceipt receipt) {
         Objects.requireNonNull(receipt, "receipt");
+        return unitOfWork.inTransaction(() -> recordSettlementResultInTx(receipt));
+    }
+
+    private ErrandOrder recordSettlementResultInTx(SettlementReceipt receipt) {
         ErrandOrder order = load(receipt.tenantId(), receipt.orderId());
         Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
                 reason(receipt.reason(), "结算回执"), receipt.businessEventId(), time.now());

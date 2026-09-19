@@ -38,6 +38,7 @@ import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import org.jooq.DSLContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -182,8 +183,9 @@ public class V2CommerceConfiguration {
     /** 只 compose 一次：拆开各 compose 会得到两套幂等仓储与订单号发生器，重复放款要到并发才暴露。 */
     @Bean
     CommerceConfiguration.CommerceServices commerceServices(CommerceConfiguration configuration,
-                                                            CommerceConfiguration.PortBundle ports) {
-        return configuration.compose(ports);
+                                                            CommerceConfiguration.PortBundle ports,
+                                                            UnitOfWork unitOfWork) {
+        return configuration.compose(ports, unitOfWork);
     }
 
     @Bean

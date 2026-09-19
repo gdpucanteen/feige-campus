@@ -32,6 +32,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -79,7 +80,8 @@ class ErrandRiderQuotaServerSideTest {
             Duration.ofHours(6), Duration.ofMinutes(10), PublicId.random());
 
     private final ErrandApplicationService service = new ErrandApplicationService(orders, settlements, payments,
-            riders, notifications, idempotency, events, audit, identifiers, time, policy);
+            riders, notifications, idempotency, events, audit, identifiers, time, policy,
+            UnitOfWork.passthrough());
 
     private int sequence;
 

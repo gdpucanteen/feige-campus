@@ -23,6 +23,7 @@ import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
  * 交易上下文（二手担保交易 + 跑腿）的组装根。
@@ -64,14 +65,21 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 200, 300, 100, Duration.ofHours(6), Duration.ofMinutes(10), systemOperatorId));
     }
 
-    public CommerceServices compose(PortBundle ports) {
+    /**
+     * @param unitOfWork 多步写（订单 CAS + 库存预占 + 幂等占有 + 审计）的工作单元；
+     *                   生产装配必须给 JooqUnitOfWork，内存测试台给 passthrough。
+     */
+    public CommerceServices compose(PortBundle ports, UnitOfWork unitOfWork) {
         Objects.requireNonNull(ports, "ports");
+        Objects.requireNonNull(unitOfWork, "unitOfWork");
         TradeApplicationService trades = new TradeApplicationService(ports.secondhandOrders(),
                 ports.reservations(), ports.settlements(), ports.payments(), ports.notifications(),
-                ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy);
+                ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy,
+                unitOfWork);
         ErrandApplicationService errands = new ErrandApplicationService(ports.errandOrders(),
                 ports.settlements(), ports.payments(), ports.riderEligibility(), ports.notifications(),
-                ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy);
+                ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy,
+                unitOfWork);
         // 商品与骑手自助是"同一批事实的第二批入口"：商品发布要复用同一套幂等表与发号器，
         // 否则两条入口各自 claim 同一把 Idempotency-Key，重试就会造出两条在架商品/两次建档。
         SecondhandListingApplicationService listings = new SecondhandListingApplicationService(

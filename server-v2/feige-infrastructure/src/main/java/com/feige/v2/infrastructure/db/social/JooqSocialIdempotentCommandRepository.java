@@ -88,7 +88,9 @@ public final class JooqSocialIdempotentCommandRepository implements IdempotentCo
     }
 
     private State classifyExisting(String key, PublicId actorId, String action) {
-        Record row = dsl.select(REQUEST_HASH, SNAPSHOT).from(RECORD).where(SCOPED_KEY.eq(key)).limit(1).fetchOne();
+        // 当前读：判重必须看见别的事务刚提交的占有行（money 侧教训的纵深防御）。
+        Record row = dsl.select(REQUEST_HASH, SNAPSHOT).from(RECORD).where(SCOPED_KEY.eq(key)).limit(1)
+                .forUpdate().fetchOne();
         if (row == null) {
             throw ErrorCode.INTERNAL_ERROR.of("幂等占位 " + key + " 报唯一键冲突后重读不到行，数据库状态异常");
         }
