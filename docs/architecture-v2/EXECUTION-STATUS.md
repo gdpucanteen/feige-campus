@@ -162,3 +162,19 @@ $ node scripts/v2/check-schema-catalog.mjs
   assert-v2-only hits=0；前端 type-check 9/9、test 全绿（admin 84 文件 / mini 128 文件）。
 - 剩余（下一轮）：content/social 应用服务事务边界；Errand accept/complete/cancel 边界；
   §14.5 剩余 135 条响应体漂移；Task 14–17 红线照旧（需单独批准）。
+
+## 9. 2026-09-20 续作轮：§16.4 全上下文事务边界 + 漂移 135→79 + 冒烟修复启动失败
+
+明细见 `HANDOFF-2026-09-19.md` §18。要点：
+
+- **§16.4 收口**：social 六服务（评论/反应/收藏/关注/举报/私信）、content 十个写用例、
+  Errand 六用例全部接 UnitOfWork，手工 abandon 补偿由事务回滚取代；
+  `CommercePlaceOrderAtomicityIT`（真库 2 例）证明库存不足时订单/审计/幂等占有零残留。
+- **§14.5 漂移 135→79**：二手/跑腿/商品的 Party/Seller 视图注入 AuthorQueryPort 补
+  handle+verification 真实事实（契约必填靠事实满足而非放宽）；剩余 79 条为管理端行视图长尾。
+- **真进程冒烟抓到启动失败并修复**：事件消费容器注入不存在的 RabbitAdmin Bean——
+  队列拓扑唯一事实源是 definitions.json，配置不重复声明。冒烟同时实证：V20 迁移、
+  资金 worker 退避重投、充值/支付/私信隐私全链路、updatedAt 微秒收口。
+- 门禁：单测 BUILD SUCCESS；`-Pintegration` **51/51**；spotbugs 0 条；契约棘轮 110/RESPONSE 79；
+  schema-catalog 20/110/0；前端上一轮全绿（本轮前端无改动）。
+- 注意：并行会话正在写事件业务处理器（feige-bootstrap 下未提交文件），勿重复建设。
