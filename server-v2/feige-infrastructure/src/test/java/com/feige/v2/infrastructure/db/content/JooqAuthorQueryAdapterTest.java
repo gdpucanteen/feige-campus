@@ -1,0 +1,113 @@
+package com.feige.v2.infrastructure.db.content;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.HmacIndexer;
+import com.feige.v2.kernel.id.PublicId;
+
+/**
+ * {@link JooqAuthorQueryAdapter} 的断言：作者事实只查不写、认证只认归属学校最新一条、
+ * 互关判定双向、稳定别名同键恒定且形状合法。
+ */
+class JooqAuthorQueryAdapterTest {
+
+    private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
+
+    private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
+    private final JooqAuthorQueryAdapter adapter =
+            new JooqAuthorQueryAdapter(db.dsl(), new HmacIndexer(KEY_32));
+
+    @Test
+    @DisplayName("findAuthor：账号行 + 归属学校最新认证 → 快照全字段；ACTIVE 之外即 disabled")
+    void findAuthorJoinsAccountAndLatestVerification() {
+        PublicId authorId = PublicId.random();
+        Field<byte[]> id = DSL.field(DSL.name("account", "id"), byte[].class);
+        Field<String> displayName = DSL.field(DSL.name("account", "display_name"), String.class);
+        Field<Long> homeSchool = DSL.field(DSL.name("account", "home_school_id"), Long.class);
+        Field<String> status = DSL.field(DSL.name("account", "status"), String.class);
+        db.enqueueRows(new Field<?>[] {id, displayName, homeSchool, status},
+                new Object[] {UuidBytes.toBytes(authorId.uuid()), "张三", 7L, "ACTIVE"});
+        Field<String> verification = DSL.field(DSL.name("student_verification", "status"), String.class);
+        db.enqueueRows(new Field<?>[] {verification}, new Object[] {"VERIFIED"});
+
+        AuthorSnapshot snapshot = adapter.findAuthor(authorId).orElseThrow();
+
+        assertThat(snapshot.authorId()).isEqualTo(authorId);
+        assertThat(snapshot.handle()).isEqualTo("张三");
+        assertThat(snapshot.homeSchoolId()).isEqualTo(7L);
+        assertThat(snapshot.verification()).isEqualTo(VerificationStatus.VERIFIED);
+        assertThat(snapshot.disabled()).isFalse();
+        // 认证子查询按归属学校收窄并按申请时间取最新。
+        assertThat(db.executed().get(1).wherePart()).contains("`tenant_id` = ?").contains("`account_id` = ?");
+        assertThat(db.executed().get(1).sql()).containsIgnoringCase("order by").containsIgnoringCase("limit");
+    }
+
+    @Test
+    @DisplayName("无认证记录 → UNVERIFIED；无归属学校不查认证；DISABLED 账号 → disabled")
+    void unverifiedAndDisabledMapping() {
+        PublicId authorId = PublicId.random();
+        Field<byte[]> id = DSL.field(DSL.name("account", "id"), byte[].class);
+        Field<String> displayName = DSL.field(DSL.name("account", "display_name"), String.class);
+        Field<Long> homeSchool = DSL.field(DSL.name("account", "home_school_id"), Long.class);
+        Field<String> status = DSL.field(DSL.name("account", "status"), String.class);
+        db.enqueueRows(new Field<?>[] {id, displayName, homeSchool, status},
+                new Object[] {UuidBytes.toBytes(authorId.uuid()), "李四", 7L, "DISABLED"});
+
+        AuthorSnapshot snapshot = adapter.findAuthor(authorId).orElseThrow();
+
+        assertThat(snapshot.verification()).isEqualTo(VerificationStatus.UNVERIFIED);
+        assertThat(snapshot.disabled()).isTrue();
+        assertThat(db.statementCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("账号不存在：empty，不抛")
+    void missingAuthorIsEmpty() {
+        assertThat(adapter.findAuthor(PublicId.random())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("稳定别名：同 (用户, 学校) 恒定，异参不同值，且是合法 UUIDv7 形状的 PublicId")
+    void pseudonymIsDeterministicAndValid() {
+        PublicId authorId = PublicId.random();
+
+        PublicId first = adapter.pseudonymFor(authorId, 7L);
+        PublicId second = adapter.pseudonymFor(authorId, 7L);
+        PublicId otherSchool = adapter.pseudonymFor(authorId, 8L);
+        PublicId otherAuthor = adapter.pseudonymFor(PublicId.random(), 7L);
+
+        assertThat(first).isEqualTo(second);
+        assertThat(first).isNotEqualTo(otherSchool);
+        assertThat(first).isNotEqualTo(otherAuthor);
+        // PublicId 构造器已校验 version=7 + variant；这里再锁一次防退化。
+        assertThat(first.uuid().version()).isEqualTo(7);
+        // 派生值不携带 userId 的任何可逆路径：不同作者在同一学校下的别名毫无关系。
+        assertThat(first).doesNotHaveToString(authorId.toString());
+    }
+
+    @Test
+    @DisplayName("connected：互相关注（双向且未撤销）才为真；单向为假")
+    void connectedRequiresMutualFollow() {
+        PublicId left = PublicId.random();
+        PublicId right = PublicId.random();
+
+        db.enqueueExists(true);
+        db.enqueueExists(true);
+        assertThat(adapter.connected(left, right)).isTrue();
+
+        db.enqueueExists(true);
+        db.enqueueExists(false);
+        assertThat(adapter.connected(left, right)).isFalse();
+    }
+}

@@ -1,0 +1,553 @@
+package com.feige.v2.infrastructure.db.content;
+
+import static com.feige.v2.infrastructure.db.content.ContentValues.bytes;
+import static com.feige.v2.infrastructure.db.content.ContentValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.content.ContentValues.encodeCursor;
+import static com.feige.v2.infrastructure.db.content.ContentValues.enumOf;
+import static com.feige.v2.infrastructure.db.content.ContentValues.id;
+import static com.feige.v2.infrastructure.db.content.ContentValues.instant;
+import static com.feige.v2.infrastructure.db.content.ContentValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.content.ContentValues.pageOf;
+import static com.feige.v2.infrastructure.db.content.ContentValues.decodeCursor;
+import static com.feige.v2.infrastructure.db.content.ContentValues.requireColumn;
+import static com.feige.v2.infrastructure.db.content.ContentValues.requireInstant;
+import static com.feige.v2.infrastructure.db.content.ContentValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.selectOne;
+import static org.jooq.impl.DSL.table;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.content.domain.Content;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentRecord;
+import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.domain.LostAndFoundInfo;
+import com.feige.v2.content.domain.MediaRef;
+import com.feige.v2.content.domain.ReviewRecord;
+import com.feige.v2.content.port.ContentRepository;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code content}（V1）+ V12 补列的 jOOQ 仓储——12 个内容端口里风险最高的一个：
+ * {@link Content} 是可变聚合（23 字段），全部字段必须经 {@link ContentRecord} 完整往返，
+ * 任何一组字段没有落点都会变成"静默丢字段"。
+ *
+ * <p><b>列映射（V12 补列的来源都在迁移注释里，这里只写对应关系）</b>：
+ * <ul>
+ *   <li>{@code body} → {@code body_ciphertext}（AES-256-GCM，AAD 绑 {@code content:<id>:body}）；
+ *       正文没有公开 getter 的原因（脱敏出口）同样要求存储侧不解密就不出聚合；</li>
+ *   <li>{@code repostNote} → V12 {@code repost_note_ciphertext}；</li>
+ *   <li>{@code lostAndFound} → V12 {@code lost_found_ciphertext}（JSON 密文，AAD
+ *       {@code content:<id>:lost_found}）+ {@code lost_found_orientation} 明文维度（列表过滤用）；</li>
+ *   <li>{@code review} → V12 {@code review_*} 六列（审核结论是审计必填事实，
+ *       照 {@code content_report.detail} 先例存明文以便对账追责）；</li>
+ *   <li>{@code revision}/{@code collapsed}/{@code deletedBy} → V12 同名列；</li>
+ *   <li>{@code topicIds} ↔ {@code content_topic}、{@code media} ↔ {@code content_media}
+ *       走 join 表，读取时按 {@code position} 稳定排序重建 {@link MediaRef}
+ *       （V12 给 content_media 补了 {@code media_kind}/{@code size_bytes}/{@code duration_seconds}，
+ *       没有它们 MediaRef 的非空不变量无法满足）；</li>
+ *   <li>V1 的 {@code title} 与 {@code reply_policy} 在聚合里没有对应字段：写入分别给 NULL 与
+ *       默认 {@code ANYONE}，读取忽略——这是有界的单向映射，不是丢字段（见交接报告）。</li>
+ * </ul>
+ *
+ * <p><b>CAS</b>：{@link #update} 的 WHERE 必须带 {@code version = expectedLockVersion}，
+ * 命中 0 行先区分"行没了"（RESOURCE_NOT_FOUND）与"被人改过"（OPTIMISTIC_LOCK_CONFLICT）；
+ * 可见性快照列（visibility/anonymous/policy_version 等）按契约 immutable，不在 UPDATE SET 里，
+ * 避免"编辑路径顺手改历史快照"这类口子。
+ *
+ * <p><b>游标</b>：BINARY(16) 存 UUIDv7 大端，{@code ORDER BY id DESC} 天然等于
+ * "创建时间 + ID 倒序"（交接文档点名的稳定排序）；游标本体是本页最后一条的 PublicId，
+ * Base64 化自签自验（{@link ContentValues#decodeCursor}），被策略丢弃的条目不会导致翻页漏读。
+ */
+public final class JooqContentRepository implements ContentRepository {
+
+    private static final Table<?> CONTENT = table(name("content"));
+    private static final Table<?> CONTENT_TOPIC = table(name("content_topic"));
+    private static final Table<?> CONTENT_MEDIA = table(name("content_media"));
+
+    private static final Field<byte[]> ID = field(name("content", "id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("content", "tenant_id"), Long.class);
+    private static final Field<byte[]> AUTHOR_ID = field(name("content", "author_id"), byte[].class);
+    private static final Field<String> KIND = field(name("content", "kind"), String.class);
+    private static final Field<String> STATE = field(name("content", "state"), String.class);
+    private static final Field<byte[]> BOARD_ID = field(name("content", "board_id"), byte[].class);
+    private static final Field<byte[]> BODY = field(name("content", "body_ciphertext"), byte[].class);
+    private static final Field<byte[]> REPOST_NOTE = field(name("content", "repost_note_ciphertext"), byte[].class);
+    private static final Field<byte[]> LOST_FOUND = field(name("content", "lost_found_ciphertext"), byte[].class);
+    private static final Field<String> LOST_FOUND_ORIENTATION =
+            field(name("content", "lost_found_orientation"), String.class);
+    private static final Field<String> VISIBILITY = field(name("content", "visibility"), String.class);
+    private static final Field<Boolean> ANONYMOUS = field(name("content", "anonymous"), Boolean.class);
+    private static final Field<byte[]> AUTHOR_PSEUDONYM_ID =
+            field(name("content", "author_pseudonym_id"), byte[].class);
+    private static final Field<String> AUTHOR_VERIFICATION =
+            field(name("content", "author_verification"), String.class);
+    private static final Field<Long> AUTHOR_VERIFICATION_SCHOOL_ID =
+            field(name("content", "author_verification_school_id"), Long.class);
+    private static final Field<Long> POLICY_VERSION = field(name("content", "policy_version"), Long.class);
+    private static final Field<String> REPLY_POLICY = field(name("content", "reply_policy"), String.class);
+    private static final Field<Boolean> PINNED = field(name("content", "pinned"), Boolean.class);
+    private static final Field<Boolean> COLLAPSED = field(name("content", "collapsed"), Boolean.class);
+    private static final Field<byte[]> REPOST_OF = field(name("content", "repost_of"), byte[].class);
+    private static final Field<Long> REVISION = field(name("content", "revision"), Long.class);
+    private static final Field<byte[]> REVIEW_REVIEWER_ID =
+            field(name("content", "review_reviewer_id"), byte[].class);
+    private static final Field<String> REVIEW_OUTCOME = field(name("content", "review_outcome"), String.class);
+    private static final Field<LocalDateTime> REVIEW_REVIEWED_AT =
+            field(name("content", "review_reviewed_at"), LocalDateTime.class);
+    private static final Field<String> REVIEW_REASON = field(name("content", "review_reason"), String.class);
+    private static final Field<String> REVIEW_EVIDENCE_TYPE =
+            field(name("content", "review_evidence_type"), String.class);
+    private static final Field<Long> REVIEW_POLICY_VERSION =
+            field(name("content", "review_policy_version"), Long.class);
+    private static final Field<LocalDateTime> PUBLISHED_AT =
+            field(name("content", "published_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> CREATED_AT = field(name("content", "created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> UPDATED_AT = field(name("content", "updated_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> DELETED_AT = field(name("content", "deleted_at"), LocalDateTime.class);
+    private static final Field<byte[]> DELETED_BY = field(name("content", "deleted_by"), byte[].class);
+    private static final Field<Long> VERSION = field(name("content", "version"), Long.class);
+
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, AUTHOR_ID, KIND, STATE, BOARD_ID, BODY,
+            REPOST_NOTE, LOST_FOUND, LOST_FOUND_ORIENTATION, VISIBILITY, ANONYMOUS, AUTHOR_PSEUDONYM_ID,
+            AUTHOR_VERIFICATION, AUTHOR_VERIFICATION_SCHOOL_ID, POLICY_VERSION, PINNED, COLLAPSED,
+            REPOST_OF, REVISION, REVIEW_REVIEWER_ID, REVIEW_OUTCOME, REVIEW_REVIEWED_AT, REVIEW_REASON,
+            REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, CREATED_AT, UPDATED_AT,
+            DELETED_AT, DELETED_BY, VERSION};
+
+    private static final Field<byte[]> TOPIC_LINK_CONTENT =
+            field(name("content_topic", "content_id"), byte[].class);
+    private static final Field<Long> TOPIC_LINK_TENANT =
+            field(name("content_topic", "tenant_id"), Long.class);
+    private static final Field<byte[]> TOPIC_LINK_TOPIC =
+            field(name("content_topic", "topic_id"), byte[].class);
+
+    private static final Field<byte[]> MEDIA_LINK_CONTENT =
+            field(name("content_media", "content_id"), byte[].class);
+    private static final Field<Long> MEDIA_LINK_TENANT =
+            field(name("content_media", "tenant_id"), Long.class);
+    private static final Field<byte[]> MEDIA_LINK_MEDIA =
+            field(name("content_media", "media_id"), byte[].class);
+    private static final Field<Integer> MEDIA_LINK_POSITION =
+            field(name("content_media", "position"), Integer.class);
+    private static final Field<String> MEDIA_LINK_KIND =
+            field(name("content_media", "media_kind"), String.class);
+    private static final Field<Long> MEDIA_LINK_SIZE =
+            field(name("content_media", "size_bytes"), Long.class);
+    private static final Field<Integer> MEDIA_LINK_DURATION =
+            field(name("content_media", "duration_seconds"), Integer.class);
+
+    static final String REPLY_POLICY_DEFAULT = "ANYONE";
+    static final int MEDIA_ID_MAX_WIDTH = 64;
+
+    private final DSLContext dsl;
+    private final AesGcmCipher cipher;
+
+    public JooqContentRepository(DSLContext dsl, AesGcmCipher cipher) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
+    }
+
+    // ---------------------------------------------------------------- 写入
+
+    @Override
+    public void insert(ContentRecord record) {
+        Objects.requireNonNull(record, "record");
+        if (record.lockVersion() != 1L) {
+            throw new IllegalStateException("新增内容 " + record.id() + " 的 version 必须为 1，实际 "
+                    + record.lockVersion());
+        }
+        try {
+            dsl.insertInto(CONTENT)
+                    .set(ID, bytes(record.id()))
+                    .set(TENANT_ID, record.tenantId())
+                    .set(AUTHOR_ID, bytes(record.authorId()))
+                    .set(KIND, record.type().name())
+                    .set(STATE, record.status().name())
+                    .set(BOARD_ID, bytes(record.boardId()))
+                    // V1 的 title 列在聚合里没有对应字段：显式写 NULL，读取忽略（有界单向映射）。
+                    .set(field(name("content", "title"), String.class), (String) null)
+                    .set(BODY, sealBody(record))
+                    .set(REPOST_NOTE, sealRepostNote(record))
+                    .set(LOST_FOUND, sealLostFound(record))
+                    .set(LOST_FOUND_ORIENTATION, record.lostAndFound() == null ? null
+                            : record.lostAndFound().orientation().name())
+                    .set(VISIBILITY, record.visibility().visibility().name())
+                    .set(ANONYMOUS, record.visibility().anonymous())
+                    .set(AUTHOR_PSEUDONYM_ID, bytes(record.visibility().authorPseudonymId()))
+                    .set(AUTHOR_VERIFICATION, record.visibility().authorVerification().name())
+                    .set(AUTHOR_VERIFICATION_SCHOOL_ID, record.visibility().authorVerificationSchoolId())
+                    .set(POLICY_VERSION, record.visibility().policyVersion())
+                    .set(REPLY_POLICY, REPLY_POLICY_DEFAULT)
+                    .set(PINNED, record.pinned())
+                    .set(COLLAPSED, record.collapsed())
+                    .set(REPOST_OF, bytes(record.repostOf()))
+                    .set(REVISION, record.revision())
+                    .set(REVIEW_REVIEWER_ID, bytes(record.review() == null ? null : record.review().reviewerId()))
+                    .set(REVIEW_OUTCOME, record.review() == null ? null : record.review().outcome().name())
+                    .set(REVIEW_REVIEWED_AT, record.review() == null ? null : utc(record.review().reviewedAt()))
+                    .set(REVIEW_REASON, record.review() == null ? null : record.review().reason())
+                    .set(REVIEW_EVIDENCE_TYPE,
+                            record.review() == null ? null : record.review().evidenceType().name())
+                    .set(REVIEW_POLICY_VERSION, record.review() == null ? null : record.review().policyVersion())
+                    .set(PUBLISHED_AT, utc(record.publishedAt()))
+                    .set(CREATED_AT, utc(record.createdAt()))
+                    .set(UPDATED_AT, utc(record.updatedAt()))
+                    .set(DELETED_AT, utc(record.deletedAt()))
+                    .set(DELETED_BY, bytes(record.deletedBy()))
+                    .set(VERSION, record.lockVersion())
+                    .execute();
+        } catch (RuntimeException ex) {
+            // 不用 INSERT IGNORE：列宽溢出/非空违规不能被降级成"已存在"，只有 1062 才是冲突。
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            throw ErrorCode.CONFLICT.of("内容 " + record.id() + " 已存在："
+                    + duplicateKeyDetail(ex));
+        }
+        rewriteJoins(record);
+    }
+
+    @Override
+    public void update(Content content, long expectedLockVersion) {
+        Objects.requireNonNull(content, "content");
+        ContentRecord record = content.toRecord();
+        if (record.lockVersion() != expectedLockVersion + 1) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("内容 " + record.id() + " 乐观锁版本不连续：期望 "
+                    + (expectedLockVersion + 1) + "，实际 " + record.lockVersion());
+        }
+        int affected = dsl.update(CONTENT)
+                .set(STATE, record.status().name())
+                .set(BODY, sealBody(record))
+                .set(REPOST_NOTE, sealRepostNote(record))
+                .set(LOST_FOUND, sealLostFound(record))
+                .set(LOST_FOUND_ORIENTATION, record.lostAndFound() == null ? null
+                        : record.lostAndFound().orientation().name())
+                .set(PINNED, record.pinned())
+                .set(COLLAPSED, record.collapsed())
+                .set(REVISION, record.revision())
+                .set(REVIEW_REVIEWER_ID, bytes(record.review() == null ? null : record.review().reviewerId()))
+                .set(REVIEW_OUTCOME, record.review() == null ? null : record.review().outcome().name())
+                .set(REVIEW_REVIEWED_AT, record.review() == null ? null : utc(record.review().reviewedAt()))
+                .set(REVIEW_REASON, record.review() == null ? null : record.review().reason())
+                .set(REVIEW_EVIDENCE_TYPE,
+                        record.review() == null ? null : record.review().evidenceType().name())
+                .set(REVIEW_POLICY_VERSION, record.review() == null ? null : record.review().policyVersion())
+                .set(PUBLISHED_AT, utc(record.publishedAt()))
+                .set(UPDATED_AT, utc(record.updatedAt()))
+                .set(DELETED_AT, utc(record.deletedAt()))
+                .set(DELETED_BY, bytes(record.deletedBy()))
+                .set(VERSION, expectedLockVersion + 1)
+                // CAS 谓词落在 WHERE：不匹配时 0 行，绝不整行覆盖别人的事实。
+                .where(ID.eq(bytes(record.id())))
+                .and(VERSION.eq(expectedLockVersion))
+                .execute();
+        if (affected == 0) {
+            Long current = dsl.select(VERSION).from(CONTENT).where(ID.eq(bytes(record.id())))
+                    .fetchOne(VERSION);
+            if (current == null) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在: " + record.id());
+            }
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("内容 " + record.id() + " 乐观锁冲突：期望 version="
+                    + expectedLockVersion + "，库内 " + current);
+        }
+        rewriteJoins(record);
+    }
+
+    /** 话题与媒体 join 表按聚合现状整体重写：只在主行 CAS 成功后调用。 */
+    private void rewriteJoins(ContentRecord record) {
+        byte[] contentId = bytes(record.id());
+        dsl.deleteFrom(CONTENT_TOPIC).where(TOPIC_LINK_CONTENT.eq(contentId)).execute();
+        dsl.deleteFrom(CONTENT_MEDIA).where(MEDIA_LINK_CONTENT.eq(contentId)).execute();
+        int position = 0;
+        for (PublicId topicId : record.topicIds()) {
+            dsl.insertInto(CONTENT_TOPIC)
+                    .set(TOPIC_LINK_TENANT, record.tenantId())
+                    .set(TOPIC_LINK_CONTENT, contentId)
+                    .set(TOPIC_LINK_TOPIC, bytes(topicId))
+                    .execute();
+        }
+        for (MediaRef media : record.media()) {
+            dsl.insertInto(CONTENT_MEDIA)
+                    .set(MEDIA_LINK_CONTENT, contentId)
+                    .set(MEDIA_LINK_TENANT, record.tenantId())
+                    .set(MEDIA_LINK_MEDIA,
+                            UuidBytes.toBytes(UUID.fromString(toMediaId(media, record.id()).value())))
+                    .set(MEDIA_LINK_POSITION, position++)
+                    .set(MEDIA_LINK_KIND, media.kind().name())
+                    .set(MEDIA_LINK_SIZE, media.sizeBytes())
+                    .set(MEDIA_LINK_DURATION, media.durationSeconds())
+                    .execute();
+        }
+    }
+
+    // ---------------------------------------------------------------- 读取
+
+    @Override
+    public Optional<Content> findById(PublicId id) {
+        return findRecordById(id).map(Content::restore);
+    }
+
+    @Override
+    public Optional<ContentRecord> findRecordById(PublicId id) {
+        Objects.requireNonNull(id, "id");
+        Record row = dsl.select(COLUMNS).from(CONTENT).where(ID.eq(bytes(id))).limit(1).fetchOne();
+        return row == null ? Optional.empty() : Optional.of(hydrate(List.of(row)).get(0));
+    }
+
+    @Override
+    public List<Content> findByIds(List<PublicId> ids) {
+        Objects.requireNonNull(ids, "ids");
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        List<byte[]> keys = ids.stream().distinct().map(ContentValues::bytes).toList();
+        List<Record> rows = dsl.select(COLUMNS).from(CONTENT)
+                .where(ID.in(keys))
+                .fetch();
+        // 调用方（列表出口）的入参顺序就是展示顺序，库内命中顺序不承诺任何语义。
+        Map<String, ContentRecord> byId = new LinkedHashMap<>();
+        for (ContentRecord record : hydrate(rows)) {
+            byId.put(record.id().value(), record);
+        }
+        return ids.stream().map(id -> byId.get(id.value())).filter(Objects::nonNull)
+                .map(Content::restore).toList();
+    }
+
+    @Override
+    public CursorPage<Content> list(ContentListQuery query) {
+        List<Condition> conditions = new ArrayList<>();
+        conditions.add(TENANT_ID.eq(query.tenantId()));
+        switch (query.scope()) {
+            // 审核队列只收审核中：其余范围不带状态过滤——可见性口径由应用层逐条判（含 HIDDEN/ARCHIVED），
+            // 仓储先过滤状态会让作者主页"我的全部内容"凭空少行。
+            case REVIEW_QUEUE -> conditions.add(STATE.eq(ContentStatus.UNDER_REVIEW.name()));
+            case AUTHOR_HOME -> conditions.add(AUTHOR_ID.eq(bytes(Objects.requireNonNull(query.authorId()))));
+            case BOARD -> conditions.add(BOARD_ID.eq(bytes(Objects.requireNonNull(query.boardId()))));
+            case TOPIC -> conditions.add(org.jooq.impl.DSL.exists(selectOne().from(CONTENT_TOPIC)
+                    .where(TOPIC_LINK_CONTENT.eq(ID))
+                    .and(TOPIC_LINK_TOPIC.eq(bytes(Objects.requireNonNull(query.topicId()))))));
+            case FEED -> { /* 学校信息流：仅租户收窄，逐条策略判定在应用层 */ }
+        }
+        if (query.cursor() != null) {
+            conditions.add(ID.lt(bytes(decodeCursor(query.cursor()))));
+        }
+        List<Record> rows = dsl.select(COLUMNS).from(CONTENT)
+                .where(conditions)
+                .orderBy(ID.desc())
+                .limit(query.limit() + 1L)
+                .fetch();
+        CursorPage<ContentRecord> page = pageOf(hydrate(rows), query.limit(),
+                record -> encodeCursor(record.id()));
+        return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    @Override
+    public CursorPage<Content> listStalePolicyVersion(long tenantId, long beforePolicyVersion, String cursor,
+                                                      int limit) {
+        List<Condition> conditions = new ArrayList<>();
+        conditions.add(TENANT_ID.eq(tenantId));
+        conditions.add(POLICY_VERSION.lt(beforePolicyVersion));
+        if (cursor != null) {
+            conditions.add(ID.lt(bytes(decodeCursor(cursor))));
+        }
+        List<Record> rows = dsl.select(COLUMNS).from(CONTENT)
+                .where(conditions)
+                .orderBy(ID.desc())
+                .limit(limit + 1L)
+                .fetch();
+        CursorPage<ContentRecord> page = pageOf(hydrate(rows), limit, record -> encodeCursor(record.id()));
+        return new CursorPage<>(page.items().stream().map(Content::restore).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 行 → 聚合记录：主行批量映射后，用两个 IN 查询批量捞 join 表（列表页不做 N+1）。
+     * 任何非空不变量列被违反时给出带内容 ID 的稳定错误，而不是 NPE。
+     */
+    private List<ContentRecord> hydrate(List<Record> rows) {
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        List<byte[]> ids = rows.stream().map(row -> row.get(ID)).toList();
+        Map<String, List<PublicId>> topics = new LinkedHashMap<>();
+        dsl.select(TOPIC_LINK_CONTENT, TOPIC_LINK_TOPIC).from(CONTENT_TOPIC)
+                .where(TOPIC_LINK_CONTENT.in(ids))
+                .orderBy(TOPIC_LINK_TOPIC.asc())
+                .fetch()
+                .forEach(row -> topics.computeIfAbsent(
+                                id(row.get(TOPIC_LINK_CONTENT)).value(), key -> new ArrayList<>())
+                        .add(id(row.get(TOPIC_LINK_TOPIC))));
+        Map<String, List<MediaRef>> media = new LinkedHashMap<>();
+        dsl.select(MEDIA_LINK_CONTENT, MEDIA_LINK_MEDIA, MEDIA_LINK_KIND, MEDIA_LINK_SIZE,
+                        MEDIA_LINK_DURATION, MEDIA_LINK_POSITION)
+                .from(CONTENT_MEDIA)
+                .where(MEDIA_LINK_CONTENT.in(ids))
+                .fetch()
+                .stream()
+                .sorted(java.util.Comparator.comparing(
+                        (Record row) -> row.get(MEDIA_LINK_POSITION),
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                .forEach(row -> media.computeIfAbsent(
+                                id(row.get(MEDIA_LINK_CONTENT)).value(), key -> new ArrayList<>())
+                        .add(toMediaRef(row)));
+        List<ContentRecord> records = new ArrayList<>(rows.size());
+        for (Record row : rows) {
+            records.add(mapContentRow(row,
+                    topics.getOrDefault(id(row.get(ID)).value(), List.of()),
+                    media.getOrDefault(id(row.get(ID)).value(), List.of())));
+        }
+        return records;
+    }
+
+    private ContentRecord mapContentRow(Record row, List<PublicId> topicIds, List<MediaRef> mediaRefs) {
+        PublicId contentId = requireColumn(id(row.get(ID)), "id", "内容", null);
+        PublicId repostOf = id(row.get(REPOST_OF));
+        byte[] lostFoundBytes = row.get(LOST_FOUND);
+        LostAndFoundInfo lostAndFound = lostFoundBytes == null ? null
+                : openLostFound(contentId, lostFoundBytes);
+        byte[] reviewReviewer = row.get(REVIEW_REVIEWER_ID);
+        String reviewOutcome = row.get(REVIEW_OUTCOME);
+        ReviewRecord review = reviewOutcome == null ? null
+                : new ReviewRecord(requireColumn(id(reviewReviewer), "review_reviewer_id", "内容", contentId),
+                        enumOf(ReviewRecord.Outcome.class, reviewOutcome, "review_outcome", contentId),
+                        requireInstant(row.get(REVIEW_REVIEWED_AT), "review_reviewed_at", "内容", contentId),
+                        requireColumn(row.get(REVIEW_REASON), "review_reason", "内容", contentId),
+                        enumOf(ReviewRecord.EvidenceType.class,
+                                requireColumn(row.get(REVIEW_EVIDENCE_TYPE), "review_evidence_type",
+                                        "内容", contentId), "review_evidence_type", contentId),
+                        requireColumn(row.get(REVIEW_POLICY_VERSION), "review_policy_version",
+                                "内容", contentId));
+        byte[] bodyBytes = requireColumn(row.get(BODY), "body_ciphertext", "内容", contentId);
+        ContentVisibilitySnapshot.Visibility visibility = enumOf(ContentVisibilitySnapshot.Visibility.class,
+                requireColumn(row.get(VISIBILITY), "visibility", "内容", contentId), "visibility", contentId);
+        return new ContentRecord(contentId,
+                requireColumn(row.get(TENANT_ID), "tenant_id", "内容", contentId),
+                requireColumn(id(row.get(AUTHOR_ID)), "author_id", "内容", contentId),
+                enumOf(ContentType.class, requireColumn(row.get(KIND), "kind", "内容", contentId),
+                        "kind", contentId),
+                id(row.get(BOARD_ID)),
+                Set.copyOf(topicIds),
+                mediaRefs,
+                openBody(contentId, bodyBytes),
+                repostOf,
+                row.get(REPOST_NOTE) == null ? null : openRepostNote(contentId, row.get(REPOST_NOTE)),
+                lostAndFound,
+                new ContentVisibilitySnapshot(contentId,
+                        requireColumn(row.get(TENANT_ID), "tenant_id", "内容", contentId),
+                        requireColumn(id(row.get(AUTHOR_ID)), "author_id", "内容", contentId),
+                        enumOf(com.feige.v2.contracts.access.VerificationStatus.class,
+                                requireColumn(row.get(AUTHOR_VERIFICATION), "author_verification",
+                                        "内容", contentId), "author_verification", contentId),
+                        row.get(AUTHOR_VERIFICATION_SCHOOL_ID),
+                        Boolean.TRUE.equals(row.get(ANONYMOUS)),
+                        id(row.get(AUTHOR_PSEUDONYM_ID)),
+                        visibility,
+                        requireColumn(row.get(POLICY_VERSION), "policy_version", "内容", contentId)),
+                enumOf(ContentStatus.class, requireColumn(row.get(STATE), "state", "内容", contentId),
+                        "state", contentId),
+                review,
+                requireColumn(row.get(REVISION), "revision", "内容", contentId),
+                Boolean.TRUE.equals(row.get(PINNED)),
+                Boolean.TRUE.equals(row.get(COLLAPSED)),
+                requireInstant(row.get(CREATED_AT), "created_at", "内容", contentId),
+                requireInstant(row.get(UPDATED_AT), "updated_at", "内容", contentId),
+                instant(row.get(PUBLISHED_AT)),
+                instant(row.get(DELETED_AT)),
+                id(row.get(DELETED_BY)),
+                requireColumn(row.get(VERSION), "version", "内容", contentId));
+    }
+
+    private MediaRef toMediaRef(Record row) {
+        PublicId contentId = id(row.get(MEDIA_LINK_CONTENT));
+        PublicId mediaId = requireColumn(id(row.get(MEDIA_LINK_MEDIA)), "media_id", "内容媒体", contentId);
+        MediaRef.Kind kind = enumOf(MediaRef.Kind.class,
+                requireColumn(row.get(MEDIA_LINK_KIND), "media_kind", "内容媒体", mediaId),
+                "media_kind", mediaId);
+        Long sizeBytes = requireColumn(row.get(MEDIA_LINK_SIZE), "size_bytes", "内容媒体", mediaId);
+        Integer duration = row.get(MEDIA_LINK_DURATION);
+        if ((kind == MediaRef.Kind.VIDEO || kind == MediaRef.Kind.AUDIO) && duration == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("内容媒体 " + mediaId + " 的 duration_seconds 列为 NULL，"
+                    + "无法满足音视频必须声明时长的聚合不变量");
+        }
+        return new MediaRef(new MediaRef.PublicMediaId(mediaId.value()), kind, sizeBytes, duration);
+    }
+
+    private static MediaRef.PublicMediaId toMediaId(MediaRef media, PublicId contentId) {
+        String value = media.mediaId().value();
+        if (value.length() > MEDIA_ID_MAX_WIDTH) {
+            throw ErrorCode.VALIDATION_FAILED.of("内容 " + contentId + " 的媒体引用超过可存储长度");
+        }
+        try {
+            UUID.fromString(value);
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("内容 " + contentId
+                    + " 携带了非 UUID 的媒体引用，无法落入 BINARY(16) 的 content_media.media_id: " + value);
+        }
+        return media.mediaId();
+    }
+
+    // ---------------------------------------------------------------- 密文与 AAD
+
+    /** 密文与行的对应关系只能由这一处定义：密文搬到别的行就解不开。 */
+    static String bodyAad(PublicId contentId) {
+        return "content:" + contentId.value() + ":body";
+    }
+
+    static String repostNoteAad(PublicId contentId) {
+        return "content:" + contentId.value() + ":repost_note";
+    }
+
+    static String lostFoundAad(PublicId contentId) {
+        return "content:" + contentId.value() + ":lost_found";
+    }
+
+    byte[] sealBody(ContentRecord record) {
+        return cipher.encrypt(requireColumn(record.body(), "body", "内容", record.id()),
+                bodyAad(record.id()));
+    }
+
+    String openBody(PublicId contentId, byte[] ciphertext) {
+        return cipher.decryptToText(ciphertext, bodyAad(contentId));
+    }
+
+    byte[] sealRepostNote(ContentRecord record) {
+        return record.repostNote() == null ? null
+                : cipher.encrypt(record.repostNote(), repostNoteAad(record.id()));
+    }
+
+    String openRepostNote(PublicId contentId, byte[] ciphertext) {
+        return cipher.decryptToText(ciphertext, repostNoteAad(contentId));
+    }
+
+    byte[] sealLostFound(ContentRecord record) {
+        return record.lostAndFound() == null ? null
+                : cipher.encrypt(LostFoundJson.write(record.lostAndFound()), lostFoundAad(record.id()));
+    }
+
+    LostAndFoundInfo openLostFound(PublicId contentId, byte[] ciphertext) {
+        return LostFoundJson.read(cipher.decryptToText(ciphertext, lostFoundAad(contentId)), contentId);
+    }
+}

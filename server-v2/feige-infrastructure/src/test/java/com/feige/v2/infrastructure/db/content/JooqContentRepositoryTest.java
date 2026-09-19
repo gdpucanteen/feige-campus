@@ -1,0 +1,299 @@
+package com.feige.v2.infrastructure.db.content;
+
+import static com.feige.v2.infrastructure.db.content.ContentRejections.assertRejected;
+import static com.feige.v2.infrastructure.db.content.ContentRows.BODY;
+import static com.feige.v2.infrastructure.db.content.ContentRows.REPOST_NOTE;
+import static com.feige.v2.infrastructure.db.content.ContentRows.REVIEW_REASON;
+import static com.feige.v2.infrastructure.db.content.ContentRows.ROW;
+import static com.feige.v2.infrastructure.db.content.ContentRows.TENANT;
+import static com.feige.v2.infrastructure.db.content.ContentRows.T1;
+import static com.feige.v2.infrastructure.db.content.ContentRows.fresh;
+import static com.feige.v2.infrastructure.db.content.ContentRows.published;
+import static com.feige.v2.infrastructure.db.content.ContentRows.publishedRow;
+import static com.feige.v2.infrastructure.db.content.ContentRows.repost;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
+
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import com.feige.v2.content.domain.Content;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentRecord;
+import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.MediaRef;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.infrastructure.db.UuidBytes;
+
+/**
+ * {@link JooqContentRepository} 的 SQL 与映射断言。23 字段可变聚合最容易被写坏的三处：
+ * CAS 谓词带期望版本、join 表随写重读、正文/附言/失物招领密文 AAD 绑内容 ID。
+ */
+class JooqContentRepositoryTest {
+
+    private final ContentRows.World world = new ContentRows.World();
+    private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
+    private final JooqContentRepository repository = new JooqContentRepository(db.dsl(), world.cipher);
+
+    @Test
+    @DisplayName("insert 绑定全部事实列：正文密文可按行 AAD 解回原文、join 表两语句落话题与媒体")
+    void insertBindsFullRowAndJoins() {
+        ContentRecord record = published(world, 1L, 1L);
+
+        repository.insert(record);
+
+        // 语句序：主行 insert → join 表整体重写（先清后插：delete topic/media → insert topic/media）。
+        assertThat(db.statementCount()).isEqualTo(5);
+        RecordingDatabase.Executed insert = db.executed().get(0);
+        assertThat(insert.sql()).containsIgnoringCase("insert into `content`");
+        assertThat(insert.sql()).doesNotContainIgnoringCase("on duplicate key");
+        Object[] bindings = insert.bindings();
+        // 枚举/默认值绑定齐：类型、状态、审核列、reply_policy 默认、CAS 初版。
+        assertThat(bindings).contains("POST", "PUBLISHED", "LOST", "APPROVED", "ADMIN_CONFIRMED",
+                "ANYONE", "SCHOOL_ONLY", 1L, 1L, 3L);
+        // 正文密文按 AAD 解回原文；明文绝不出现在任何绑定里。
+        assertThat(openBinding(bindings, JooqContentRepository.bodyAad(world.contentId))).isEqualTo(BODY);
+        assertThat(openBinding(bindings, JooqContentRepository.repostNoteAad(world.contentId)))
+                .isEqualTo(REPOST_NOTE);
+        assertThat(String.valueOf(Arrays.deepToString(bindings))).doesNotContain(BODY);
+        // join 表：先清空旧行再落新行，话题 1 行 + 媒体 1 行（带 position 与 MediaRef 规格）。
+        assertThat(db.executed().get(1).sql()).containsIgnoringCase("delete from `content_topic`");
+        assertThat(db.executed().get(2).sql()).containsIgnoringCase("delete from `content_media`");
+        assertThat(db.executed().get(3).sql()).containsIgnoringCase("insert into `content_topic`");
+        assertThat(ContentRows.bindingsContainId(db.executed().get(3).bindings(), world.topicId)).isTrue();
+        assertThat(db.executed().get(4).sql()).containsIgnoringCase("insert into `content_media`");
+        assertThat(db.executed().get(4).bindings()).contains("IMAGE", 2048L, 0);
+    }
+
+    @Test
+    @DisplayName("insert 唯一键冲突：1062 翻译成 CONFLICT 并带索引明细，且不再写 join 表")
+    void insertDuplicateBecomesConflict() {
+        db.enqueueDuplicateKey("content.PRIMARY");
+
+        assertRejected(ErrorCode.CONFLICT, "content.PRIMARY", () -> repository.insert(published(world, 1L, 1L)));
+
+        assertThat(db.statementCount()).as("主行冲突后不得继续写 join 表").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("update 的 CAS 谓词带期望版本，SET 不含 immutable 可见性快照列")
+    void updateCarriesCasPredicate() {
+        Content content = Content.restore(published(world, 6L, 2L));
+
+        repository.update(content, 5L);
+
+        RecordingDatabase.Executed update = lastUpdate();
+        assertThat(update.wherePart()).contains("`version` = ?");
+        Object[] bindings = update.bindings();
+        assertThat(bindings[bindings.length - 1]).as("末位绑定是 CAS 期望版本").isEqualTo(5L);
+        // 可见性快照 immutable：SET 里不得出现列名恰好为 policy_version/visibility 的赋值
+        // （review_policy_version 是审核事实列，允许出现，因此按"`列名` ="精确匹配而不是子串）。
+        assertThat(update.setPart()).doesNotContain("`policy_version` =")
+                .doesNotContain("`visibility` =")
+                .doesNotContain("`anonymous` =")
+                .doesNotContain("`author_verification` =")
+                .doesNotContain("`author_id` =")
+                .doesNotContain("`created_at` =")
+                .as("可见性快照 immutable，不在 UPDATE SET 里");
+    }
+
+    @Test
+    @DisplayName("CAS 0 行 + 行还在：OPTIMISTIC_LOCK_CONFLICT，并报出库内版本；不重写 join 表")
+    void updateCasConflictReportsDbVersion() {
+        Content content = Content.restore(published(world, 6L, 2L));
+        db.enqueueUpdateCount(0);
+        Field<Long> version = field(name("content", "version"), Long.class);
+        db.enqueueRows(new Field<?>[] {version}, new Object[] {9L});
+
+        assertRejected(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "version=5", () -> repository.update(content, 5L));
+
+        assertThat(db.statementCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("CAS 0 行 + 行没了：RESOURCE_NOT_FOUND 而不是笼统的乐观锁")
+    void updateMissingRowReportsNotFound() {
+        Content content = Content.restore(published(world, 6L, 2L));
+        db.enqueueUpdateCount(0);
+        db.enqueueEmptySelect();
+
+        assertRejected(ErrorCode.RESOURCE_NOT_FOUND, "内容不存在", () -> repository.update(content, 5L));
+    }
+
+    @Test
+    @DisplayName("版本不连续直接拒绝：不产生任何 SQL")
+    void updateRejectsVersionGap() {
+        Content content = Content.restore(published(world, 6L, 2L));
+
+        assertRejected(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "版本不连续", () -> repository.update(content, 4L));
+
+        assertThat(db.statementCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("findById 全列往返：正文/附言/失物招领/审核结论/媒体规格/话题/版本全部还原")
+    void findByIdRoundTripsEveryFieldGroup() {
+        db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
+        // join 表行必须带仓储投影的全部列（行内按列名取值，缺列在 jOOQ 里直接炸）。
+        Field<byte[]> topicContent = field(name("content_topic", "content_id"), byte[].class);
+        Field<byte[]> topicField = field(name("content_topic", "topic_id"), byte[].class);
+        db.enqueueRows(new Field<?>[] {topicContent, topicField},
+                new Object[] {UuidBytes.toBytes(world.contentId.uuid()), UuidBytes.toBytes(world.topicId.uuid())});
+        Field<byte[]> mediaContent = field(name("content_media", "content_id"), byte[].class);
+        Field<byte[]> mediaId = field(name("content_media", "media_id"), byte[].class);
+        Field<String> mediaKind = field(name("content_media", "media_kind"), String.class);
+        Field<Long> mediaSize = field(name("content_media", "size_bytes"), Long.class);
+        Field<Integer> mediaDuration = field(name("content_media", "duration_seconds"), Integer.class);
+        Field<Integer> mediaPosition = field(name("content_media", "position"), Integer.class);
+        db.enqueueRows(new Field<?>[] {mediaContent, mediaId, mediaKind, mediaSize, mediaDuration, mediaPosition},
+                new Object[] {UuidBytes.toBytes(world.contentId.uuid()), UuidBytes.toBytes(world.mediaId.uuid()),
+                        "IMAGE", 2048L, null, 0});
+
+        Optional<ContentRecord> loaded = repository.findRecordById(world.contentId);
+
+        assertThat(loaded).isPresent();
+        ContentRecord record = loaded.get();
+        assertThat(record.body()).isEqualTo(BODY);
+        assertThat(record.repostNote()).isEqualTo(REPOST_NOTE);
+        assertThat(record.lostAndFound()).isNotNull();
+        assertThat(record.lostAndFound().itemCategory()).isEqualTo("钥匙");
+        assertThat(record.lostAndFound().orientation())
+                .isEqualTo(com.feige.v2.content.domain.LostAndFoundInfo.Orientation.LOST);
+        assertThat(record.lostAndFound().resolved()).isTrue();
+        assertThat(record.lostAndFound().resolvedBy()).isEqualTo(world.authorId);
+        assertThat(record.review()).isNotNull();
+        assertThat(record.review().reason()).isEqualTo(REVIEW_REASON);
+        assertThat(record.review().policyVersion()).isEqualTo(3L);
+        assertThat(record.revision()).isEqualTo(3L);
+        assertThat(record.lockVersion()).isEqualTo(7L);
+        assertThat(record.collapsed()).isTrue();
+        assertThat(record.pinned()).isTrue();
+        assertThat(record.topicIds()).containsExactly(world.topicId);
+        assertThat(record.media()).hasSize(1);
+        assertThat(record.media().get(0).kind()).isEqualTo(MediaRef.Kind.IMAGE);
+        assertThat(record.media().get(0).sizeBytes()).isEqualTo(2048L);
+        assertThat(record.visibility().authorPseudonymId()).isEqualTo(world.pseudonymId);
+        assertThat(record.visibility().policyVersion()).isEqualTo(5L);
+        assertThat(record.deletedAt()).isNull();
+
+        Content restored = Content.restore(record);
+        assertThat(restored.status()).isEqualTo(ContentStatus.PUBLISHED);
+        assertThat(restored.updatedAt()).isEqualTo(T1);
+    }
+
+    @Test
+    @DisplayName("审核队列：谓词收窄 state=UNDER_REVIEW + tenant，排序 id DESC，limit+1 探测出游标")
+    void reviewQueueAddsStatePredicateAndProbes() {
+        db.enqueueRows(ROW, publishedRow(world, 7L, 3L), publishedRow(world, 8L, 4L));
+
+        CursorPage<Content> page = repository.list(ContentListQuery.reviewQueue(TENANT, null, 1));
+
+        assertThat(db.wherePartAt(0)).contains("`tenant_id` = ?").contains("`state` = ?");
+        assertThat(db.bindingsAt(0)).contains("UNDER_REVIEW", TENANT);
+        assertThat(db.sqlAt(0)).containsIgnoringCase("order by").containsIgnoringCase("limit");
+        assertThat(db.sqlAt(0)).doesNotContainIgnoringCase("offset");
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.hasMore()).isTrue();
+        assertThat(ContentValues.decodeCursor(page.nextCursor()))
+                .as("游标 = 本页最后一条的 ID，可被仓储自解码").isEqualTo(page.items().get(0).id());
+        assertThat(db.executed().get(1).sql()).containsIgnoringCase("content_topic");
+    }
+
+    @Test
+    @DisplayName("话题列表：EXISTS 子查询落在 content_topic，不 join")
+    void topicScopeUsesExistsSubquery() {
+        db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
+
+        repository.list(new ContentListQuery(ContentListQuery.Scope.TOPIC, TENANT, null, null,
+                world.topicId, null, 10, true));
+
+        assertThat(db.sqlAt(0)).containsIgnoringCase("exists");
+        assertThat(db.sqlAt(0)).containsIgnoringCase("content_topic");
+        assertThat(db.wherePartAt(0)).contains("`topic_id` = ?");
+        assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), world.topicId)).isTrue();
+    }
+
+    @Test
+    @DisplayName("游标续页：谓词 id < ?；伪造游标在解码处直接拒绝，进不了 SQL")
+    void cursorKeysetAndRejection() {
+        db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
+        PublicId cursorId = PublicId.random();
+        String cursor = ContentValues.encodeCursor(cursorId);
+
+        repository.list(ContentListQuery.feed(TENANT, cursor, 10));
+
+        assertThat(db.wherePartAt(0)).contains("`id` < ?");
+        assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), cursorId)).isTrue();
+
+        String forged = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("not-a-uuid".getBytes(StandardCharsets.US_ASCII));
+        assertRejected(ErrorCode.VALIDATION_FAILED, "游标",
+                () -> repository.list(ContentListQuery.feed(TENANT, forged, 10)));
+    }
+
+    @Test
+    @DisplayName("stale 策略重算分页：谓词 policy_version < ? 且按 id 倒序游标化")
+    void stalePolicyVersionPredicate() {
+        db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
+
+        CursorPage<Content> page = repository.listStalePolicyVersion(TENANT, 6L, null, 5);
+
+        assertThat(db.wherePartAt(0)).contains("`tenant_id` = ?").contains("`policy_version` < ?");
+        assertThat(db.bindingsAt(0)).contains(TENANT, 6L);
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.hasMore()).isFalse();
+        assertThat(page.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("转发聚合不变式：repostOf 与附言绑定转发类型，附言密文 AAD 与正文独立")
+    void repostAggregateInvariants() {
+        ContentRecord record = repost(world);
+
+        assertThat(record.type()).isEqualTo(com.feige.v2.content.domain.ContentType.REPOST);
+        assertThat(record.repostOf()).isEqualTo(world.repostOfId);
+        assertThat(record.repostNote()).isEqualTo(REPOST_NOTE);
+        assertThat(fresh(world).repostNote()).as("非转发不得携带附言").isNull();
+        byte[] sealedNote = world.cipher.encrypt(REPOST_NOTE,
+                JooqContentRepository.repostNoteAad(world.contentId));
+        assertThat(world.cipher.decryptToText(sealedNote, JooqContentRepository.repostNoteAad(world.contentId)))
+                .isEqualTo(REPOST_NOTE);
+        org.assertj.core.api.Assertions.assertThatExceptionOfType(IllegalStateException.class)
+                .as("附言密文不可以用正文 AAD 解开（AAD 混用即解密失败）")
+                .isThrownBy(() -> world.cipher.decryptToText(sealedNote,
+                        JooqContentRepository.bodyAad(world.contentId)));
+    }
+
+    /** 从绑定里找出能用给定 AAD 解开的密文并解密：AES-GCM 随机 IV，不能按位置或字节比对。 */
+    private String openBinding(Object[] bindings, String aad) {
+        for (Object binding : bindings) {
+            if (binding instanceof byte[] candidate) {
+                try {
+                    return world.cipher.decryptToText(candidate, aad);
+                } catch (RuntimeException ignored) {
+                    // 不是这个 AAD 的密文，继续找。
+                }
+            }
+        }
+        throw new AssertionError("绑定里找不到能用 AAD " + aad + " 解开的密文");
+    }
+
+    private RecordingDatabase.Executed lastUpdate() {
+        List<RecordingDatabase.Executed> updates = db.executed().stream()
+                .filter(executed -> executed.sql().toLowerCase(java.util.Locale.ROOT).startsWith("update"))
+                .toList();
+        assertThat(updates).isNotEmpty();
+        return updates.get(updates.size() - 1);
+    }
+}

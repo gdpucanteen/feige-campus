@@ -148,7 +148,7 @@ public final class ContentOutletService {
                     OutletProjection.project(ContentOutlet.LIST, decision,
                             content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
                     author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
-                    policyVersion));
+                    policyVersion, content.visibility().visibility()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }
@@ -177,7 +177,7 @@ public final class ContentOutletService {
                     OutletProjection.project(ContentOutlet.SEARCH_SUMMARY, decision,
                             content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
                     author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
-                    policyVersion));
+                    policyVersion, content.visibility().visibility()));
         }
         return CursorPage.of(List.copyOf(items), null);
     }
@@ -378,7 +378,8 @@ public final class ContentOutletService {
                 content.revision(), policyVersion, body, note, content.repostOf(), author, signedMedia,
                 new ArrayList<>(content.topicIds()), content.boardId(), content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
-                comments.views(), comments.nextCursor(), cacheKey, fromCache);
+                comments.views(), comments.nextCursor(), cacheKey, fromCache,
+                content.visibility().visibility());
     }
 
     private Content load(PublicId contentId) {

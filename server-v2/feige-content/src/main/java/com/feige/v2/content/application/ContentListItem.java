@@ -2,6 +2,7 @@ package com.feige.v2.content.application;
 
 import java.time.Instant;
 
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.kernel.id.PublicId;
@@ -11,11 +12,14 @@ import com.feige.v2.kernel.id.PublicId;
  *
  * <p>注意：只有<b>允许</b>的候选才会生成列表项（见 {@code ContentListAccess}），
  * 被拒候选整条丢弃，因此这里不存在"占位列表项"这一说。
+ *
+ * @param visibility 作者发布时固化的可见性意图；与摘要、作者呈现一样由策略判定之后才输出
  */
 public record ContentListItem(PublicId contentId, ContentType type, ContentStatus status,
                               OutletProjection excerpt, AuthorPresentation author,
                               PublicId boardId, Instant createdAt, Instant publishedAt,
-                              boolean pinned, long policyVersion) {
+                              boolean pinned, long policyVersion,
+                              ContentVisibilitySnapshot.Visibility visibility) {
 
     public ContentListItem {
         if (excerpt != null && !excerpt.allowed()) {

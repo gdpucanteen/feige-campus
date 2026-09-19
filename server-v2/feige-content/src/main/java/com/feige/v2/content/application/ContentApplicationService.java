@@ -343,7 +343,7 @@ public final class ContentApplicationService {
                     OutletProjection.project(ContentOutlet.DETAIL, decision,
                             content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
                     author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
-                    policyVersion));
+                    policyVersion, content.visibility().visibility()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }

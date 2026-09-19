@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.domain.LostAndFoundInfo;
@@ -40,7 +41,8 @@ public record ContentDetailView(
         List<CommentView> comments,
         String nextCommentCursor,
         String cacheKey,
-        boolean servedFromCache) {
+        boolean servedFromCache,
+        ContentVisibilitySnapshot.Visibility visibility) {
 
     public ContentDetailView {
         comments = comments == null ? List.of() : List.copyOf(comments);
