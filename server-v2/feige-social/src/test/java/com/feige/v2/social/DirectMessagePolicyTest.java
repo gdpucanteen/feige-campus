@@ -1,0 +1,120 @@
+package com.feige.v2.social;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.social.domain.FollowFact;
+import com.feige.v2.social.domain.ProfilePrivacySettings.DirectMessagePolicy;
+import com.feige.v2.contracts.access.VerificationStatus;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 私信准入策略的<b>执行点</b>：收件人的设置必须在建会话的唯一入口上生效。
+ *
+ * <p>设置只有读写、没有执行点，就是"客户端可改的展示文案"——用户把"不接受任何私信"打开，
+ * 陌生人照样能发进来。因此这里逐条判四种策略，并且刻意覆盖三种"看起来一样其实不一样"的形状：
+ * <ol>
+ *   <li><b>老会话也拦</b>：{@code send} 与建会话走同一个 {@code open}，收件人后来收紧策略时，
+ *       已经存在的会话必须立刻停止投递；否则"不接受任何私信"只对陌生人有效；</li>
+ *   <li><b>按学校各判一次</b>：设置行是"账号 + 学校"一行（V19 主键），B 校的 NONE 不得影响 A 校，
+ *       反之亦然——一行全局设置会让一次误操作把用户在所有学校的私信一起关掉；</li>
+ *   <li><b>缺行放行</b>：从未配过隐私的存量账号必须仍能收私信，"默认收紧"会把一次上线变成事故。</li>
+ * </ol>
+ */
+@DisplayName("私信准入：收件人策略在建会话入口上生效")
+class DirectMessagePolicyTest {
+
+    private final SocialFixtures.World world = new SocialFixtures.World();
+
+    @Test
+    @DisplayName("缺设置行按默认放行：从未配过隐私的存量账号仍能收私信")
+    void missingRowAllowsEveryone() {
+        assertThat(world.messageService.openView(world.sender("dm-default"), SocialFixtures.DM_RECEIVER))
+                .as("默认策略是 EVERYONE，缺行不收紧").isNotNull();
+    }
+
+    @Test
+    @DisplayName("NONE 拦截建会话与发送两条入口，且对已存在的会话同样生效")
+    void nonePolicyBlocksBothEntryPoints() {
+        world.profilePrivacy.policyOf(SocialFixtures.DM_RECEIVER, SocialFixtures.SCHOOL_A, DirectMessagePolicy.NONE);
+
+        assertThatThrownBy(() -> world.messageService.openView(world.sender("dm-none-open"),
+                SocialFixtures.DM_RECEIVER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+
+        assertThatThrownBy(() -> world.messageService.send(world.sender("dm-none-send"), SocialFixtures.DM_RECEIVER,
+                SocialFixtures.SECRET_DM, null))
+                .as("发送同样要拦：否则只有建会话被守住，消息照旧进得来")
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(world.conversations.size()).as("拒绝后不得留下会话行").isZero();
+    }
+
+    @Test
+    @DisplayName("VERIFIED_ONLY：未认证读者被拒，认证读者放行")
+    void verifiedOnlyPolicyFollowsReaderVerification() {
+        world.profilePrivacy.policyOf(SocialFixtures.DM_RECEIVER, SocialFixtures.SCHOOL_A,
+                DirectMessagePolicy.VERIFIED_ONLY);
+
+        assertThatThrownBy(() -> world.messageService.openView(
+                world.ctx(SocialFixtures.UNVERIFIED_READER, ActorRole.STUDENT, SocialFixtures.SCHOOL_A,
+                        VerificationStatus.UNVERIFIED, null, "dm-verified-deny"), SocialFixtures.DM_RECEIVER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+
+        assertThat(world.messageService.openView(world.sender("dm-verified-allow"), SocialFixtures.DM_RECEIVER))
+                .as("认证读者在范围内——把范围内的人也拒了等于设置反向")
+                .isNotNull();
+    }
+
+    @Test
+    @DisplayName("FOLLOWERS_ONLY：无关注关系被拒，关注之后放行")
+    void followersOnlyPolicyFollowsFollowFact() {
+        world.profilePrivacy.policyOf(SocialFixtures.DM_RECEIVER, SocialFixtures.SCHOOL_A,
+                DirectMessagePolicy.FOLLOWERS_ONLY);
+
+        assertThatThrownBy(() -> world.messageService.openView(world.sender("dm-follow-deny"),
+                SocialFixtures.DM_RECEIVER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+
+        world.follows.insertIfNew(FollowFact.follow(PublicId.random(), SocialFixtures.DM_SENDER,
+                SocialFixtures.DM_RECEIVER, SocialFixtures.SCHOOL_A, world.time.now(), "test"));
+
+        assertThat(world.messageService.openView(world.sender("dm-follow-allow"), SocialFixtures.DM_RECEIVER))
+                .as("关注关系已成立，设置必须放行——只判拒绝的实现看不出\"永远拒绝\"的 bug")
+                .isNotNull();
+    }
+
+    @Test
+    @DisplayName("策略按学校各判一次：B 校的 NONE 不影响 A 校的私信")
+    void policyIsScopedPerTenant() {
+        world.profilePrivacy.policyOf(SocialFixtures.DM_RECEIVER, SocialFixtures.SCHOOL_B, DirectMessagePolicy.NONE);
+
+        assertThat(world.messageService.openView(world.sender("dm-tenant-scope"), SocialFixtures.DM_RECEIVER))
+                .as("A 校视角读的是 A 校那一行设置，缺行按默认放行")
+                .isNotNull();
+    }
+
+    @Test
+    @DisplayName("拒绝原因不把\"这人关掉了私信\"和\"这人不存在\"混成两种可探测差异")
+    void denialIsIndistinguishableFromOtherDenials() {
+        world.profilePrivacy.policyOf(SocialFixtures.DM_RECEIVER, SocialFixtures.SCHOOL_A, DirectMessagePolicy.NONE);
+
+        assertThatThrownBy(() -> world.messageService.openView(world.sender("dm-shape"), SocialFixtures.DM_RECEIVER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).getMessage())
+                .as("文案只说\"不在范围内\"，不回带策略名——回带等于让抓取方逐人读出谁设了 NONE")
+                .asString().doesNotContain("NONE");
+    }
+}

@@ -1,0 +1,541 @@
+package com.feige.v2.web.rest.commerce;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService.ConfirmReceipt;
+import com.feige.v2.commerce.application.TradeApplicationService.FileArbitration;
+import com.feige.v2.commerce.application.TradeApplicationService.ListOrders;
+import com.feige.v2.commerce.application.TradeApplicationService.PlaceSecondhandOrder;
+import com.feige.v2.commerce.application.TradeApplicationService.ReleaseEscrow;
+import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
+import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
+import com.feige.v2.commerce.domain.support.ArbitrationCase;
+import com.feige.v2.commerce.domain.support.PaymentState;
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import com.feige.v2.commerce.domain.trade.TradeEscrowState;
+import com.feige.v2.commerce.domain.trade.TradeOrderState;
+import com.feige.v2.commerce.port.SecondhandOrderRepository.PartyRole;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2Requests;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 二手担保交易的交付面（契约 {@code createSecondhandOrder} / {@code listSecondhandOrders} /
+ * {@code getSecondhandOrder} / {@code shipSecondhandOrder} / {@code confirmSecondhandOrder} /
+ * {@code requestSecondhandRefund} / {@code completeSecondhandOrder} / {@code openSecondhandArbitration}）。
+ *
+ * <p>本类只做四件事：取服务端签名的租户与身份、把契约字段绑成命令 DTO、调用
+ * {@link TradeApplicationService}（订单）、把五轴事实翻成契约的单值 {@code state}。付款/发货/担保/结算的
+ * 迁移合法性、当事人判定（谁能在哪一步动手）、幂等重放全部在状态机里：交付层重复实现一份判定只会漏，
+ * 而"已发货还能不能直接退款""担保款能不能被第二次放出"恰恰是最值钱的两条判定。
+ * 唯一的例外是下单：成交必须知道"在卖什么、卖给谁、多少钱"，这三项来自
+ * {@link SecondhandListingApplicationService#detail} 这条<b>商品读用例</b>（同一入口给出跨校 404
+ * 与非公开 403），本类不直连商品仓储。
+ *
+ * <h2>动作路由调的是哪个用例</h2>
+ * <ul>
+ *   <li>{@code /ship} → {@link TradeApplicationService#ship}（承运商编码取交付层传来的
+ *       {@code deliveryMode}，运单号必须有——见方法注释）；</li>
+ *   <li>{@code /confirm} → {@link TradeApplicationService#confirmReceipt}；</li>
+ *   <li>{@code /refund} → {@link TradeApplicationService#requestRefund}（未发货才是买家的合法退款入口，
+ *       已发货由领域抛 {@code TRADE_ALREADY_SHIPPED} 409，指向仲裁）；</li>
+ *   <li>{@code /complete} → <b>{@link TradeApplicationService#releaseEscrow}</b>：契约这一步的语义是
+ *       "完成订单并投递 ESCROW_RELEASE 结算命令"，而领域里"确认收货"是 {@code /confirm}、
+ *       "把钱放给卖家"才是放款。该用例返回 {@code SettlementSubmission}（命令 + 受理结果）而不是订单，
+ *       所以动作完成后用同一条租户内读用例 {@link TradeApplicationService#findForActor} 回读订单再返回。
+ *       放款入口在领域内<b>没有</b>当事人判定（它由确认收货与超时任务共同驱动），所以这里在放款<b>之前</b>
+ *       先过一次 {@code findForActor}：交易双方之外的人不能凭一个订单号推动别人的担保资金出账；</li>
+ *   <li>{@code /arbitration} → {@link TradeApplicationService#fileArbitration}。契约不传被申请人，
+ *       领域却要求它非空且不等于申请人——被申请人是<b>这单的另一方</b>，服务端从订单事实里取，
+ *       而不是让客户端指一个账号说"跟他有争议"。</li>
+ * </ul>
+ *
+ * <h2>契约与领域的词汇差（省略而不是编造）</h2>
+ * 应用配置 {@code spring.jackson.default-property-inclusion=non_null}，以下字段因领域无对应事实而一律不下发：
+ * <ul>
+ *   <li>{@code paymentId}／{@code refundId}：订单聚合只固化"实付金额 + 付款/持有账户"，
+ *       渠道支付号与退款工单号不作为订单事实保留（工单号只进结算命令的幂等键），无事实可回；</li>
+ *   <li>{@code deliveryMode}／{@code trackingNo}：{@code ShipmentProof} 的承运商与运单号在
+ *       {@code markShipped} 里只用于校验，落到订单上的物流事实只有"已发货 + 发货时刻"，
+ *       运单本体在 {@code logistics_event}（当前无写入口）；</li>
+ *   <li>{@code buyer}/{@code seller} 的 {@code handle} 与 {@code verification}：身份域没有
+ *       "按账号 ID 批量取展示名/认证态"的出口（{@code GET /profile} 那条在途），
+ *       因此当事人快照只带 {@code authorId} 这一个真事实。</li>
+ * </ul>
+ */
+@RestController
+@RequestMapping("/api/v2/secondhand/orders")
+public class V2SecondhandOrderController {
+
+    /** 二手是一物一单：契约的下单体没有数量位，购买量恒为 1（不是默认值，是契约的取值）。 */
+    private static final int SINGLE_UNIT = 1;
+
+    private final TradeApplicationService trades;
+    private final SecondhandListingApplicationService listings;
+
+    public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings) {
+        this.trades = Objects.requireNonNull(trades, "trades");
+        this.listings = Objects.requireNonNull(listings, "listings");
+    }
+
+    // ------------------------------------------------------------------ 下单
+
+    /**
+     * 下单（契约 {@code POST /api/v2/secondhand/orders}）。
+     *
+     * <p>订单聚合要求三件商品侧事实——{@code sellerId}（钱最终放给谁）、{@code itemTitle}（争议标的）、
+     * {@code price}（担保金额权威值）。它们一律<b>从服务端读到的商品上取</b>
+     * （{@link SecondhandListingApplicationService#detail}，同一入口自带"跨校 404、非公开 403"判定），
+     * 契约的 {@code amountMinor} 只用来<b>核对</b>而不是作为成交金额：不一致即 409，
+     * 这是契约自己写的口径（"服务端不信任客户端价格"）。若让客户端金额直接成为订单价，
+     * 一次改包就能用 1 分钱买走 128 元的手机。
+     *
+     * <p>{@code quantity} 固定为 1：二手商品是一物一单（{@code SecondhandListing} 没有"多件库存"的
+     * 事实，V14 的 {@code secondhand_listing_stock} 由 {@code ReservationRepository} 按件扣减，
+     * 但契约的下单体里没有数量位）。契约的 {@code pickupAddress} 与 {@code remark}
+     * 在订单聚合与 {@code secondhand_order} 表里<b>都没有列</b>，因此被接受但不落库也不回显——
+     * 需要保留必须先补字段与迁移（见交付报告）。
+     */
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public SecondhandOrderView createSecondhandOrder(@RequestBody @Valid SecondhandOrderCreateRequest body,
+                                                     HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
+        SecondhandListing listing = listings.detail(actor, body.listingId());
+        requirePurchasable(listing);
+        requireClientPriceMatchesListing(body, listing);
+        SecondhandOrder placed = trades.placeOrder(new PlaceSecondhandOrder(actor.tenantId(), listing.listingId(),
+                listing.sellerId(), actor.actorId(), listing.title(), listing.price(), SINGLE_UNIT,
+                TraceIdFilter.of(request)), actor, key);
+        return viewOf(placed);
+    }
+
+    // ------------------------------------------------------------------ 列表与详情
+
+    /**
+     * 我买到的 / 我卖出的（契约 {@code GET /api/v2/secondhand/orders}）。
+     *
+     * <p>作用域两把锁都在服务端：租户与当事人 ID 取自已验签的 {@link ActiveTenant}，查询参数只能选
+     * "买方视角还是卖方视角"。{@code state} 参数无法兑现——契约的
+     * {@code SecondhandOrderState} 是五轴的展示派生值（AWAITING_PAYMENT/CONFIRMED/REFUND_REQUESTED
+     * 都不是 {@code order_state} 的取值），仓储没有对应谓词；静默忽略会把用户明确要求排除的状态混着
+     * 返回，所以显式 503。
+     */
+    @GetMapping
+    public SecondhandOrderPage listSecondhandOrders(@RequestParam(required = false) String cursor,
+                                                    @RequestParam(defaultValue = "20") int limit,
+                                                    @RequestParam(required = false) String role,
+                                                    @RequestParam(required = false) String state,
+                                                    HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireNoStateFilter(state);
+        CursorPage<SecondhandOrder> page = trades.listMine(actor,
+                new ListOrders(partyRole(role), requireCursor(cursor), limit));
+        return new SecondhandOrderPage(page.items().stream().map(V2SecondhandOrderController::viewOf).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 订单详情（契约 {@code GET /api/v2/secondhand/orders/{id}}）。
+     *
+     * <p>三段语义由用例给出，本类不改写：不存在或属别校 → 404（跨校不能用 403，否则订单号本身
+     * 就成了"这单在另一所学校存在"的判据）；同校但非当事人 → 403；管理员可读（客诉与仲裁处置）。
+     */
+    @GetMapping("/{id}")
+    public SecondhandOrderView getSecondhandOrder(@PathVariable String id, HttpServletRequest request) {
+        return viewOf(trades.findForActor(V2Requests.tenant(request), requireId(id)));
+    }
+
+    // ------------------------------------------------------------------ 履约与售后动作
+
+    /**
+     * 卖家发货（契约 {@code POST /api/v2/secondhand/orders/{id}/ship}）。
+     *
+     * <p>契约的 {@code deliveryMode} 落到领域的 {@code carrierCode}（同一个事实：这一单按什么方式交付）。
+     * {@code note} 在领域里没有落点（物流备注属于 {@code logistics_event}，当前无写入口），
+     * 因此收下但不向领域传任何一处——不落库也不回显。
+     *
+     * <p>领域只建模"有运单号的交付凭证"（{@code ShipmentProof} 要求承运商与运单号都非空）：
+     * {@code EXPRESS} 缺运单号是客户端缺陷 → 400；{@code CAMPUS_PICKUP}/{@code IN_PERSON} 这类
+     * 无运单交付在领域里无法表达，只能 503 并说明缺什么——逼客户端填一个假运单号，等于让售后争议
+     * 建立在一个编造出来的单号上。
+     */
+    @PostMapping("/{id}/ship")
+    public SecondhandOrderView shipSecondhandOrder(@PathVariable String id,
+                                                   @RequestBody @Valid SecondhandShipRequest body,
+                                                   HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        requireTrackedDelivery(body);
+        SecondhandOrder shipped = trades.ship(new ShipOrder(actor.tenantId(), requireId(id),
+                body.deliveryMode().name(), body.trackingNo().trim(), null, TraceIdFilter.of(request)), actor);
+        return viewOf(shipped);
+    }
+
+    /**
+     * 买家确认收货（契约 {@code POST /api/v2/secondhand/orders/{id}/confirm}）。
+     *
+     * <p>无请求体，但契约仍要求 {@code Idempotency-Key}：确认收货会把担保资金推进到"可放款"，
+     * 一次网络重试变成两次迁移就只能靠 CAS 兜底，而 CAS 冲突对外是 409、对内是重复劳动。
+     */
+    @PostMapping("/{id}/confirm")
+    public SecondhandOrderView confirmSecondhandOrder(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        SecondhandOrder received = trades.confirmReceipt(new ConfirmReceipt(actor.tenantId(), requireId(id), null,
+                null, TraceIdFilter.of(request)), actor);
+        return viewOf(received);
+    }
+
+    /**
+     * 申请退款（契约 {@code POST /api/v2/secondhand/orders/{id}/refund}，202 受理）。
+     *
+     * <p>{@code RequestRefund.ticketId} 契约从不提交，这里<b>服务端现造</b>一个 UUIDv7：退款命令的
+     * 幂等键是 {@code <orderId>:ESCROW_REFUND:<ticketId>}，工单号一旦由客户端提交，两次"换个工单号"的
+     * 重放就能对同一笔可退余额投出两条退款命令。工单号不回出现在响应里（订单不持有工单事实），
+     * 因此也不存在"泄露给对手方"的问题。
+     *
+     * <p>{@code evidenceMediaIds} 非空一律 503：退款申请在领域里没有证据槽位（举证只属于仲裁案），
+     * 收下即丢弃——用户以为凭证已提交，卖家与管理员看到的却是一句理由。
+     */
+    @PostMapping("/{id}/refund")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public SecondhandOrderView requestSecondhandRefund(@PathVariable String id,
+                                                       @RequestBody @Valid SecondhandRefundRequest body,
+                                                       HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        requireNoRefundEvidence(body.evidenceMediaIds());
+        SecondhandOrder requested = trades.requestRefund(new RequestRefund(actor.tenantId(), requireId(id),
+                PublicId.random(), money(body.refundAmountMinor(), body.currency()), refundReason(body), null,
+                TraceIdFilter.of(request)), actor);
+        return viewOf(requested);
+    }
+
+    /**
+     * 完成订单并放款（契约 {@code POST /api/v2/secondhand/orders/{id}/complete}）。
+     *
+     * <p>调的是 {@link TradeApplicationService#releaseEscrow}（理由见类注释）：它推进担保/结算两轴并
+     * 投递 {@code ESCROW_RELEASE} 命令，返回的是投递结果而不是订单。放款是否真的到账由资金上下文的
+     * 回执决定（{@code settlementState} → {@code SETTLED}），因此响应里的 {@code escrowReleased}
+     * 在刚投出去的那一刻仍是 {@code false}——这是事实，不是缺陷，客户端据此显示"放款处理中"。
+     */
+    @PostMapping("/{id}/complete")
+    public SecondhandOrderView completeSecondhandOrder(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        trades.findForActor(actor, orderId);
+        trades.releaseEscrow(new ReleaseEscrow(actor.tenantId(), orderId, null, TraceIdFilter.of(request)), actor);
+        return viewOf(trades.findForActor(actor, orderId));
+    }
+
+    /**
+     * 发起仲裁（契约 {@code POST /api/v2/secondhand/orders/{id}/arbitration}，202 受理）。
+     *
+     * <p>被申请人从订单事实里取（当事人之一是被核验的当前账号 → 对方即被申请人），不接受客户端指名：
+     * 那会让任一方把第三人拖进一场与自己无关的争议。 {@code claimType} 与 {@code claimedAmountMinor}
+     * 是<b>诉求</b>，领域里主张只有 {@code claim} 一段文本，因此把类型并进主张前缀原样留痕；
+     * 裁决金额由管理员在 {@code ruleArbitration} 处独立给出，绝不由申索赔的数决定。
+     * {@code evidenceMediaIds} 同退款：立案时没有证据槽位（举证是 {@code submitArbitrationEvidence}
+     * 那一步、需要案号），非空即 503。
+     */
+    @PostMapping("/{id}/arbitration")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public SecondhandOrderView openSecondhandArbitration(@PathVariable String id,
+                                                         @RequestBody @Valid ArbitrationRequest body,
+                                                         HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        requireNoArbitrationEvidence(body.evidenceMediaIds());
+        PublicId orderId = requireId(id);
+        SecondhandOrder order = trades.findForActor(actor, orderId);
+        PublicId respondent = order.buyerId().equals(actor.actorId()) ? order.sellerId() : order.buyerId();
+        SecondhandOrder filed = trades.fileArbitration(new FileArbitration(actor.tenantId(), orderId, respondent,
+                body.claimType().name() + "：" + body.description(), TraceIdFilter.of(request)), actor);
+        return viewOf(filed);
+    }
+
+    // ------------------------------------------------------------------ 契约形状（请求）
+
+    /** 契约 {@code SecondhandOrderCreateRequest}；未声明字段由 {@code fail-on-unknown-properties} 拒成 400。 */
+    public record SecondhandOrderCreateRequest(@NotNull PublicId listingId, @NotNull @PositiveOrZero Long amountMinor,
+                                               @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
+                                               @Size(max = 200) String pickupAddress,
+                                               @Size(max = 200) String remark) {
+    }
+
+    /** 契约 {@code SecondhandShipRequest}。 */
+    public record SecondhandShipRequest(@NotNull DeliveryMode deliveryMode, @Size(max = 64) String trackingNo,
+                                        @Size(max = 200) String note) {
+
+        /** 契约 {@code SecondhandShipRequest.deliveryMode}。 */
+        public enum DeliveryMode {
+            CAMPUS_PICKUP, EXPRESS, IN_PERSON
+        }
+    }
+
+    /** 契约 {@code SecondhandRefundRequest}。 */
+    public record SecondhandRefundRequest(@NotNull @PositiveOrZero Long refundAmountMinor,
+                                          @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
+                                          @NotNull RefundReason reason, @Size(max = 1000) String detail,
+                                          @Size(max = 9) List<PublicId> evidenceMediaIds) {
+
+        /** 契约 {@code SecondhandRefundRequest.reason}。 */
+        public enum RefundReason {
+            NOT_AS_DESCRIBED, DAMAGED, NOT_RECEIVED, CHANGE_MIND, SELLER_CANCEL, OTHER
+        }
+    }
+
+    /** 契约 {@code ArbitrationRequest}。 */
+    public record ArbitrationRequest(@NotNull ClaimType claimType,
+                                     @NotNull @Size(min = 5, max = 2000) String description,
+                                     @Size(max = 18) List<PublicId> evidenceMediaIds,
+                                     @PositiveOrZero Long claimedAmountMinor,
+                                     @Pattern(regexp = "^[A-Z]{3}$") String currency) {
+
+        /** 契约 {@code ArbitrationRequest.claimType}。 */
+        public enum ClaimType {
+            REFUND_FOR_ME, REFUND_FOR_SELLER, SPLIT, COMPENSATION
+        }
+    }
+
+    // ------------------------------------------------------------------ 契约形状（响应）
+
+    /** 契约 {@code SecondhandOrderListResponse}。 */
+    public record SecondhandOrderPage(List<SecondhandOrderView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 契约 {@code SecondhandOrder}。
+     *
+     * <p>{@code state} 是五轴（订单/付款/物流/担保/结算）的<b>展示派生值</b>，映射见 {@link #stateOf}：
+     * 契约没有 CANCELLED 位，取消中的订单按其付款进度落到 REFUND_REQUESTED / REFUNDED / CLOSED 三档。
+     */
+    public record SecondhandOrderView(PublicId id, PublicId listingId, PartyView buyer, PartyView seller,
+                                      State state, Long amountMinor, Long refundAmountMinor, String currency,
+                                      PublicId paymentId, PublicId refundId, boolean escrowReleased,
+                                      ArbitrationState arbitrationState, String deliveryMode, String trackingNo,
+                                      Long version, Instant createdAt, Instant shippedAt, Instant confirmedAt,
+                                      Instant completedAt) {
+
+        /** 契约 {@code SecondhandOrderState}。 */
+        public enum State {
+            CREATED, AWAITING_PAYMENT, PAID, SHIPPED, CONFIRMED, REFUND_REQUESTED, REFUNDED, COMPLETED, CLOSED
+        }
+
+        /** 契约 {@code SecondhandOrder.arbitrationState}。 */
+        public enum ArbitrationState {
+            NONE, OPEN, RESOLVED, REJECTED
+        }
+    }
+
+    /**
+     * 契约 {@code AuthorSnapshotPublic} 的可用子集：只有 {@code authorId}。
+     *
+     * <p>{@code handle}/{@code verification}/{@code avatarUrl} 在身份域没有"按账号 ID 读展示事实"的出口，
+     * 一律省略——尤其不按"交易对手多半已认证"猜一个 {@code verification}。
+     */
+    public record PartyView(PublicId authorId) {
+    }
+
+    // ------------------------------------------------------------------ 映射
+
+    /** 订单聚合 → 契约视图：只搬事实，派生值只有 {@code state} 与 {@code arbitrationState} 两处。 */
+    static SecondhandOrderView viewOf(SecondhandOrder order) {
+        Money price = order.price();
+        return new SecondhandOrderView(order.orderId(), order.listingId(), new PartyView(order.buyerId()),
+                new PartyView(order.sellerId()), stateOf(order), price.minor(),
+                order.refundedAmount().isPositive() ? order.refundedAmount().minor() : null, price.currency(),
+                null, null, order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
+                null, null, order.version(), order.createdAt(), order.shippedAt(), order.receivedAt(),
+                order.completedAt());
+    }
+
+    /**
+     * 五轴 → 契约单值状态。优先级按"钱在哪"最要紧排：退款在途/已退完时，主流程走到哪一步都只是背景。
+     *
+     * <p>域内 {@code CANCELLED} 在契约里没有枚举位：已捕获资金的取消单必然是"待退款"或"已退款"
+     * （领域不变量如此要求，资金不得悬空），未付款的取消/关闭都落到 {@code CLOSED}。
+     */
+    static SecondhandOrderView.State stateOf(SecondhandOrder order) {
+        PaymentState payment = order.paymentState();
+        if (payment == PaymentState.REFUND_REQUESTED) {
+            return SecondhandOrderView.State.REFUND_REQUESTED;
+        }
+        if (payment == PaymentState.REFUNDED_FULL) {
+            return SecondhandOrderView.State.REFUNDED;
+        }
+        TradeOrderState state = order.orderState();
+        return switch (state) {
+            case CREATED -> SecondhandOrderView.State.CREATED;
+            case RESERVED -> SecondhandOrderView.State.AWAITING_PAYMENT;
+            case PAID -> SecondhandOrderView.State.PAID;
+            case SHIPPED -> SecondhandOrderView.State.SHIPPED;
+            case COMPLETED -> order.escrowState() == TradeEscrowState.RELEASED
+                    ? SecondhandOrderView.State.COMPLETED : SecondhandOrderView.State.CONFIRMED;
+            case CANCELLED, CLOSED -> SecondhandOrderView.State.CLOSED;
+        };
+    }
+
+    /** 仲裁案列表 → 契约四值：未执行完的案子对当事人来说仍然"在争议中"。 */
+    static SecondhandOrderView.ArbitrationState arbitrationStateOf(SecondhandOrder order) {
+        List<ArbitrationCase> cases = order.arbitrations();
+        if (cases.isEmpty()) {
+            return SecondhandOrderView.ArbitrationState.NONE;
+        }
+        SecondhandOrderView.ArbitrationState latest = SecondhandOrderView.ArbitrationState.NONE;
+        for (ArbitrationCase caseItem : cases) {
+            if (!caseItem.executed()) {
+                return SecondhandOrderView.ArbitrationState.OPEN;
+            }
+            latest = caseItem.ruling() == ArbitrationCase.Ruling.DISMISS_CLAIM
+                    ? SecondhandOrderView.ArbitrationState.REJECTED : SecondhandOrderView.ArbitrationState.RESOLVED;
+        }
+        return latest;
+    }
+
+    // ------------------------------------------------------------------ 私有
+
+    /** 契约 {@code role} 只有两个取值；其它值判 400 而不是退回默认视角——静默换视角会返回错集。 */
+    private static PartyRole partyRole(String raw) {
+        String value = raw == null || raw.isBlank() ? PartyRole.BUYER.name() : raw.trim().toUpperCase(Locale.ROOT);
+        try {
+            return PartyRole.valueOf(value);
+        } catch (IllegalArgumentException unknown) {
+            throw ErrorCode.VALIDATION_FAILED.of("role 只支持 BUYER/SELLER，收到 " + raw);
+        }
+    }
+
+    /**
+     * 游标对外是<b>不透明</b>字符串（契约 pattern 允许非 UUID 形态），但当前仓储的游标语义就是
+     * "上一页最后一条订单的 UUIDv7"（{@code WHERE id > cursor}）。不先判形状会在解析处抛
+     * {@code IllegalArgumentException} → 500，把一个客户端缺陷报成服务端故障。
+     */
+    private static String requireCursor(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的游标");
+        }
+        return raw;
+    }
+
+    private static Money money(Long minor, String currency) {
+        if (minor == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("金额必填（单位：分）");
+        }
+        return Money.ofMinor(minor, currency == null ? Money.CNY : currency);
+    }
+
+    /** 契约的枚举理由与自由文本 detail 合并成领域的一段主张文本，两项都是用户自己写的事实。 */
+    private static String refundReason(SecondhandRefundRequest body) {
+        String detail = body.detail();
+        return detail == null || detail.isBlank() ? body.reason().name() : body.reason().name() + "：" + detail.trim();
+    }
+
+    /**
+     * 写操作缺 Idempotency-Key 直接 400：状态机靠它区分"重放"与"二次执行"，放 {@code null} 进领域
+     * 只会在 {@code Objects.requireNonNull} 处炸成无法定位的 500。下单要把同一个键交给用例，故返回它。
+     */
+    private static IdempotencyKey requireIdempotencyKey(HttpServletRequest request) {
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("二手订单写操作必须携带 Idempotency-Key 头");
+        }
+        return key;
+    }
+
+    /**
+     * 可售判定调用商品聚合自己的谓词 {@link SecondhandListing#purchasable()}：{@code detail} 作为读用例
+     * 故意允许买家翻看 LOCKED/SOLD 的商品（"这单曾经买过什么"是用户自己的事实），但下单只能打在
+     * 在架商品上。不判这一步的话，对已售出的商品下单会一路走到库存预占才以"库存被抢完"失败——
+     * 那是把一个状态问题报成另一个问题。
+     */
+    private static void requirePurchasable(SecondhandListing listing) {
+        if (!listing.purchasable()) {
+            throw ErrorCode.CONFLICT.of("商品当前不可下单: " + listing.state());
+        }
+    }
+
+    /**
+     * 客户端提交价与商品价必须<b>完全相等</b>（分位与币种两项）：契约把 amountMinor 定义成"与服务端
+     * 商品价的核对值"，不等即 409。只比分位不够——12800 日元与 12800 元在数值上相同，
+     * 而订单金额与担保资金都只认 CNY。
+     */
+    private static void requireClientPriceMatchesListing(SecondhandOrderCreateRequest body,
+                                                         SecondhandListing listing) {
+        Money quoted = Money.ofMinor(body.amountMinor(), body.currency());
+        if (!quoted.equals(listing.price())) {
+            throw ErrorCode.CONFLICT.of("客户端提交价 " + quoted + " 与商品价 " + listing.price()
+                    + " 不一致：成交金额只认服务端商品价，请按商品当前价格重新下单");
+        }
+    }
+
+    private static void requireNoStateFilter(String state) {
+        if (state != null && !state.isBlank()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("按状态筛选二手订单未装配：契约的 state 是五轴的"
+                    + "展示派生值，订单仓储没有对应谓词列，静默忽略会返回错集");
+        }
+    }
+
+    private static void requireTrackedDelivery(SecondhandShipRequest body) {
+        if (body.deliveryMode() == SecondhandShipRequest.DeliveryMode.EXPRESS) {
+            if (body.trackingNo() == null || body.trackingNo().isBlank()) {
+                throw ErrorCode.VALIDATION_FAILED.of("EXPRESS 发货必须提供运单号（快递单号）");
+            }
+            return;
+        }
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("无运单交付（" + body.deliveryMode() + "）未装配：领域只建模"
+                + "\"有承运商 + 有运单号\"的交付凭证，校内自取/当面交付需先在物流事实里支持无单号交付");
+    }
+
+    private static void requireNoRefundEvidence(List<PublicId> evidenceMediaIds) {
+        if (evidenceMediaIds != null && !evidenceMediaIds.isEmpty()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("退款申请没有证据槽位：举证只属于仲裁案，"
+                    + "先走 /arbitration 立案再提交证据，否则用户以为已提交而卖家只看到一句理由");
+        }
+    }
+
+    private static void requireNoArbitrationEvidence(List<PublicId> evidenceMediaIds) {
+        if (evidenceMediaIds != null && !evidenceMediaIds.isEmpty()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("立案时不能同时提交证据：举证是立案之后的独立用例"
+                    + "（需要返回的案号），当前未装配该入口");
+        }
+    }
+
+    private static PublicId requireId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+}

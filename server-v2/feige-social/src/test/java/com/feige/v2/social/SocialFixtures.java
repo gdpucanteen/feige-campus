@@ -28,6 +28,7 @@ import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
 import com.feige.v2.social.application.FollowApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
@@ -40,6 +41,8 @@ import com.feige.v2.social.domain.DirectMessage;
 import com.feige.v2.social.domain.FavoriteFolder;
 import com.feige.v2.social.domain.FollowFact;
 import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.domain.ProfilePrivacySettings;
+import com.feige.v2.social.domain.ProfilePrivacySettings.DirectMessagePolicy;
 import com.feige.v2.social.domain.RealtimeRouteToken;
 import com.feige.v2.social.domain.Reaction;
 import com.feige.v2.social.domain.ReactionKind;
@@ -57,6 +60,7 @@ import com.feige.v2.social.port.FollowRepository;
 import com.feige.v2.social.port.IdempotentCommandRepository;
 import com.feige.v2.social.port.IdempotentNotificationRepository;
 import com.feige.v2.social.port.ProfileAccess;
+import com.feige.v2.social.port.ProfilePrivacySettingsPort;
 import com.feige.v2.social.port.RealtimeDeliveryPort;
 import com.feige.v2.social.port.ReactionRepository;
 import com.feige.v2.social.port.ReportRepository;
@@ -120,6 +124,7 @@ public final class SocialFixtures {
         public final FakeModeration moderation = new FakeModeration();
         public final RecordingEvents events = new RecordingEvents();
         public final FakePrivacy privacy = new FakePrivacy();
+        public final InMemoryProfilePrivacySettings profilePrivacy = new InMemoryProfilePrivacySettings();
 
         public final NotificationApplicationService notificationService;
         public final CommentApplicationService commentService;
@@ -128,6 +133,7 @@ public final class SocialFixtures {
         public final ReportApplicationService reportService;
         public final FollowApplicationService followService;
         public final DirectMessageApplicationService messageService;
+        public final ProfilePrivacyApplicationService privacySettingsService;
 
         public World() {
             actors.register(CONTENT_OWNER, "内容作者", SCHOOL_A, VerificationStatus.VERIFIED);
@@ -147,8 +153,10 @@ public final class SocialFixtures {
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
                     moderation, settings, time);
             this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time);
+            this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
-                    contentSummaries, realtime, actors, notificationService, events, settings, time);
+                    contentSummaries, realtime, actors, notificationService, events, settings, time,
+                    privacySettingsService);
         }
 
         /** 一条"认证用户发布、学校已开启闸门"的内容。 */
@@ -1014,6 +1022,41 @@ public final class SocialFixtures {
         @Override
         public void recordVisit(ViewerAccess viewer, PublicId targetUserId) {
             visits.add(viewer.actorId().value() + "->" + targetUserId.value());
+        }
+    }
+
+    /**
+     * 隐私设置端口的内存实现：按 (账号, 学校) 存一行，与 V19 的主键同形。
+     * 缺行 = 未设置，由应用层给默认值（{@code EVERYONE} 放行），因此默认不影响任何既有私信用例。
+     */
+    public static final class InMemoryProfilePrivacySettings implements ProfilePrivacySettingsPort {
+
+        private final Map<String, ProfilePrivacySettings> rows = new ConcurrentHashMap<>();
+
+        /** 收件人视角直接设策略，不经过"读—合并—写"，因为这里要设的就是判定的输入。 */
+        public void policyOf(PublicId accountId, long tenantId, DirectMessagePolicy policy) {
+            String key = tenantId + ":" + accountId.value();
+            rows.compute(key, (ignored, current) -> {
+                ProfilePrivacySettings base = current == null ? ProfilePrivacySettings.defaults() : current;
+                return new ProfilePrivacySettings(policy, base.showFollowingList(), base.showFavoritesList(),
+                        base.showWalletEntry(), base.allowSearchIndexing(), base.showCampusBadge(),
+                        base.updatedAt(), base.version());
+            });
+        }
+
+        @Override
+        public Optional<ProfilePrivacySettings> find(long tenantId, PublicId accountId) {
+            return Optional.ofNullable(rows.get(tenantId + ":" + accountId.value()));
+        }
+
+        @Override
+        public ProfilePrivacySettings save(long tenantId, PublicId accountId, ProfilePrivacySettings settings) {
+            ProfilePrivacySettings stamped = new ProfilePrivacySettings(settings.directMessagePolicy(),
+                    settings.showFollowingList(), settings.showFavoritesList(), settings.showWalletEntry(),
+                    settings.allowSearchIndexing(), settings.showCampusBadge(), settings.updatedAt(),
+                    settings.version() == null ? 1L : settings.version() + 1);
+            rows.put(tenantId + ":" + accountId.value(), stamped);
+            return stamped;
         }
     }
 

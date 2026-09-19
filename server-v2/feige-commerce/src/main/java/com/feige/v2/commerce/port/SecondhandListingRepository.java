@@ -1,0 +1,59 @@
+package com.feige.v2.commerce.port;
+
+import java.util.Optional;
+
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+
+/**
+ * 二手商品仓储端口（{@code secondhand_listing} 的 V18 形态）。
+ *
+ * <p><b>为什么这里曾经是一片空白</b>：V1 建表时没有成色/类目/图片/联系策略/浏览数这些列，
+ * 任何适配器都只能把聚合的一部分写出去、读回另一部分，于是上一次会话直接把孤儿端口与孤儿服务删掉了。
+ * V18 补齐五列之后，本端口才有可信的实现；描述正文走 V1 已有的 {@code description_ciphertext}
+ * （字段级加密，AAD 绑定商品 ID）。
+ *
+ * <p>{@link #compareAndSet} 与订单侧同规约：调用方把读到的 {@code expectedState + expectVersion}
+ * 原样带进 {@code WHERE id = ? AND state = ? AND version = ?}，影响行数 0 即并发失败。
+ * 商品状态会随订单生命周期被动迁移（LOCKED/SOLD），没有条件更新就会出现
+ * "两个买家各拿一份 ON_SALE 快照、谁都能把商品标成自己的成交"。
+ *
+ * <p>两个翻页方法都自带租户谓词，不存在"按 ID 直取再判租户"的读法可用于列表；
+ * 软删（{@code deleted_at IS NULL}）在端口内固定成立，调用方无法关掉它。
+ */
+public interface SecondhandListingRepository {
+
+    Optional<SecondhandListing> findById(PublicId listingId);
+
+    /** 租户内读取：跨校商品必须表现为"不存在"，所以这里抛 {@code TENANT_MISMATCH} 而不是静默过滤。 */
+    default Optional<SecondhandListing> findByIdInTenant(PublicId listingId, long tenantId) {
+        return findById(listingId).filter(listing -> {
+            if (listing.tenantId() != tenantId) {
+                throw ErrorCode.TENANT_MISMATCH.of("商品 " + listingId + " 不属于租户 " + tenantId);
+            }
+            return true;
+        });
+    }
+
+    /** 新增商品；主键冲突返回 false（幂等键重放时由上层按已存在处理）。 */
+    boolean insert(SecondhandListing listing);
+
+    /** 条件更新：期望态 + 期望版本都不匹配即 false，绝不退化成读—改—写。 */
+    boolean compareAndSet(SecondhandListing next, SecondhandListing.State expectedState, long expectVersion);
+
+    /**
+     * "我发布的"：同一卖家的全部未软删商品（含 REMOVED/SOLD 终态——卖家要能看到自己已下架的历史）。
+     * 按 ID 升序游标翻页（UUIDv7 即创建序）。
+     */
+    CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId, String cursor, int pageSize);
+
+    /**
+     * 校内浏览：只暴露 {@code ON_SALE} 且未软删的商品。
+     *
+     * <p>状态过滤固定在端口里而不是交给调用方传参：把"能不能被别人看到"交给请求参数，
+     * 就等于让任一次漏传过滤条件的查询把下架/草稿商品推到前台。
+     */
+    CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String cursor, int pageSize);
+}

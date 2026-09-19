@@ -1,0 +1,257 @@
+package com.feige.v2.web.rest.trade;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+
+import com.feige.v2.commerce.application.RiderApplicationService;
+import com.feige.v2.commerce.application.RiderApplicationService.EligibilityView;
+import com.feige.v2.commerce.application.RiderApplicationService.RiderProfileView;
+import com.feige.v2.commerce.application.RiderApplicationService.UpdateRiderProfile;
+import com.feige.v2.commerce.domain.errand.RiderDocument;
+import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderProfile;
+import com.feige.v2.commerce.domain.errand.RiderSelfService;
+import com.feige.v2.kernel.error.ErrorCode;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 骑手自助交付面（契约 {@code getMyRiderProfile} / {@code updateMyRiderProfile} /
+ * {@code getMyRiderEligibility} / {@code submitMyRiderEligibility}）。
+ *
+ * <p>本文件最有价值的一条断言是"带 qualificationLevel 的请求体进不了领域"：越权面在 V1 是
+ * 服务端字段漏挑，在 V2 被两道闸挡住——契约的 {@code additionalProperties: false} 加上全局
+ * {@code fail-on-unknown-properties}（请求形状），以及 {@code RiderSelfService} 里根本没有那个字段
+ * （类型形状，见 {@code RiderSelfServiceGuardTest}）。少一道都会在某个后续改动里被绕过。
+ */
+@DisplayName("骑手自助档案与资质的 REST 交付面")
+class V2RiderProfileControllerTest {
+
+    private static final String IDEMPOTENT = "rider-profile-000001";
+
+    private final RiderApplicationService riders = mock(RiderApplicationService.class);
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        mvc = V2TradeEndpointHarness.mvc(new V2RiderProfileController(riders));
+    }
+
+    @Test
+    @DisplayName("GET /errand/riders/me：契约形状，state 是派生值、updatedAt 是 RFC3339")
+    void readProfile() throws Exception {
+        when(riders.myProfile(any())).thenReturn(pendingProfile());
+
+        mvc.perform(get("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(V2TradeEndpointHarness.RIDER.value()))
+                .andExpect(jsonPath("$.state").value("PENDING"))
+                .andExpect(jsonPath("$.online").value(true))
+                .andExpect(jsonPath("$.serviceAreas[0]").value("东苑"))
+                .andExpect(jsonPath("$.vehicleType").value("ELECTRIC"))
+                .andExpect(jsonPath("$.updatedAt").value(V2TradeEndpointHarness.ISO_T0));
+    }
+
+    @Test
+    @DisplayName("响应不带没有事实源的字段：completedCount / positiveRateBps 整个键缺席而不是填 0")
+    void responseOmitsUnbackedCounters() throws Exception {
+        when(riders.myProfile(any())).thenReturn(pendingProfile());
+
+        mvc.perform(get("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completedCount").doesNotExist())
+                .andExpect(jsonPath("$.positiveRateBps").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /errand/riders/me：无档案行时 404（契约的 NONE 由这里表达）")
+    void missingProfileIsFourOhFour() throws Exception {
+        when(riders.myProfile(any())).thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("尚未创建骑手档案"));
+
+        mvc.perform(get("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("PUT /errand/riders/me：全量替换自助三字段，未提交的 online 保持 null 语义")
+    void updateProfileKeepsAbsentOnlineFlagUncoerced() throws Exception {
+        when(riders.updateMyProfile(any(), any())).thenReturn(pendingProfile());
+
+        mvc.perform(put("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"serviceAreas":["图书馆","南门"],"vehicleType":"BICYCLE"}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("PENDING"));
+
+        ArgumentCaptor<UpdateRiderProfile> captor = ArgumentCaptor.forClass(UpdateRiderProfile.class);
+        verify(riders).updateMyProfile(any(), captor.capture());
+        assertThat(captor.getValue().serviceAreas()).containsExactly("图书馆", "南门");
+        assertThat(captor.getValue().vehicleType()).isEqualTo(RiderSelfService.VehicleType.BICYCLE);
+        // null ≠ false：把"没提交"读成"关掉在线"会让一次局部改动悄悄把骑手踢下线。
+        assertThat(captor.getValue().online()).isNull();
+    }
+
+    @Test
+    @DisplayName("PUT /errand/riders/me 带上 qualificationLevel 即 400，且一次都不进领域")
+    void selfServiceCannotEscalateQualification() throws Exception {
+        mvc.perform(put("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"serviceAreas":["东苑"],"vehicleType":"BICYCLE",
+                                 "qualificationLevel":"PRO","approvedAt":"2026-09-19T08:00:00Z"}"""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verify(riders, never()).updateMyProfile(any(), any());
+    }
+
+    @Test
+    @DisplayName("PUT /errand/riders/me：缺幂等键、空服务区域、缺出行方式、区域超 20 项都是 400")
+    void updateRequestShapeIsEnforced() throws Exception {
+        mvc.perform(put("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token")
+                        .contentType("application/json")
+                        .content("""
+                                {"serviceAreas":["东苑"],"vehicleType":"BICYCLE"}"""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(put("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"serviceAreas":[],"vehicleType":"BICYCLE"}"""))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"serviceAreas":["东苑"]}"""))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"serviceAreas":["东苑"],"vehicleType":"HOVERBOARD"}"""))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"serviceAreas":["区域1","区域2","区域3","区域4","区域5","区域6","区域7","区域8",
+                                 "区域9","区域10","区域11","区域12","区域13","区域14","区域15","区域16",
+                                 "区域17","区域18","区域19","区域20","区域21"],"vehicleType":"BICYCLE"}"""))
+                .andExpect(status().isBadRequest());
+
+        verify(riders, never()).updateMyProfile(any(), any());
+    }
+
+    @Test
+    @DisplayName("乐观锁冲突照契约出 409，不在交付层降级成 200")
+    void conflictIsPropagated() throws Exception {
+        when(riders.updateMyProfile(any(), any())).thenThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("档案已被并发修改"));
+
+        mvc.perform(put("/api/v2/errand/riders/me").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"serviceAreas":["东苑"],"vehicleType":"BICYCLE"}"""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("OPTIMISTIC_LOCK_CONFLICT"));
+    }
+
+    @Test
+    @DisplayName("GET /errand/riders/me/eligibility：denialCodes / requiredDocuments 没有事实源，键整个缺席")
+    void eligibilityShape() throws Exception {
+        when(riders.myEligibility(any())).thenReturn(new EligibilityView(false,
+                RiderEligibility.Decision.RIDER_INACTIVE, List.of("RIDER_INACTIVE：档案待审批"),
+                List.of(RiderDocument.Type.STUDENT_CARD), "terms-2026-v1", V2TradeEndpointHarness.T0));
+
+        mvc.perform(get("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eligible").value(false))
+                .andExpect(jsonPath("$.reasons[0]").value("RIDER_INACTIVE：档案待审批"))
+                .andExpect(jsonPath("$.submittedDocuments[0]").value("STUDENT_CARD"))
+                .andExpect(jsonPath("$.acceptedTermsVersion").value("terms-2026-v1"))
+                .andExpect(jsonPath("$.evaluatedAt").value(V2TradeEndpointHarness.ISO_T0))
+                .andExpect(jsonPath("$.denialCodes").doesNotExist())
+                .andExpect(jsonPath("$.requiredDocuments").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("PUT /errand/riders/me/eligibility：材料与条款版本原样进用例，返回重新评估后的结论")
+    void submitDocumentsMapsToUseCase() throws Exception {
+        when(riders.submitDocuments(any(), any())).thenReturn(new EligibilityView(false,
+                RiderEligibility.Decision.RIDER_INACTIVE, List.of("RIDER_INACTIVE：档案待审批"),
+                List.of(RiderDocument.Type.ID_CARD), "terms-2026-v1", V2TradeEndpointHarness.T0));
+
+        mvc.perform(put("/api/v2/errand/riders/me/eligibility")
+                        .header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"documents":[{"type":"ID_CARD","mediaId":"%s"}],
+                                 "acceptedTermsVersion":"terms-2026-v1"}
+                                """.formatted(V2TradeEndpointHarness.MEDIA.value())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.submittedDocuments[0]").value("ID_CARD"))
+                .andExpect(jsonPath("$.acceptedTermsVersion").value("terms-2026-v1"));
+
+        ArgumentCaptor<RiderApplicationService.SubmitDocuments> captor =
+                ArgumentCaptor.forClass(RiderApplicationService.SubmitDocuments.class);
+        verify(riders).submitDocuments(any(), captor.capture());
+        assertThat(captor.getValue().documents()).singleElement().satisfies(row -> {
+            assertThat(row.type()).isEqualTo(RiderDocument.Type.ID_CARD);
+            assertThat(row.mediaId()).isEqualTo(V2TradeEndpointHarness.MEDIA);
+        });
+        assertThat(captor.getValue().acceptedTermsVersion()).isEqualTo("terms-2026-v1");
+    }
+
+    @Test
+    @DisplayName("PUT /errand/riders/me/eligibility：空材料清单与契约外字段都是 400")
+    void submitRequestShapeIsEnforced() throws Exception {
+        mvc.perform(put("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"documents":[],"acceptedTermsVersion":"terms-2026-v1"}"""))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token")
+                        .header("Idempotency-Key", IDEMPOTENT).contentType("application/json")
+                        .content("""
+                                {"documents":[{"type":"ID_CARD","mediaId":"%s","level":"PRO"}],
+                                 "acceptedTermsVersion":"terms-2026-v1"}
+                                """.formatted(V2TradeEndpointHarness.MEDIA.value())))
+                .andExpect(status().isBadRequest());
+
+        verify(riders, never()).submitDocuments(any(), any());
+    }
+
+    @Test
+    @DisplayName("四条路由都要求登录：匿名先吃 401")
+    void allRoutesRequireAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/errand/riders/me")).andExpect(status().isUnauthorized());
+        mvc.perform(put("/api/v2/errand/riders/me").contentType("application/json")
+                        .content("""
+                                {"serviceAreas":["东苑"],"vehicleType":"BICYCLE"}"""))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v2/errand/riders/me/eligibility")).andExpect(status().isUnauthorized());
+        mvc.perform(put("/api/v2/errand/riders/me/eligibility").contentType("application/json")
+                        .content("""
+                                {"documents":[{"type":"ID_CARD","mediaId":"%s"}],
+                                 "acceptedTermsVersion":"terms-2026-v1"}
+                                """.formatted(V2TradeEndpointHarness.MEDIA.value())))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private static RiderProfileView pendingProfile() {
+        return new RiderProfileView(V2TradeEndpointHarness.RIDER, RiderProfile.State.PENDING, List.of("东苑"),
+                RiderSelfService.VehicleType.ELECTRIC, true, "terms-2026-v1", V2TradeEndpointHarness.T0);
+    }
+}

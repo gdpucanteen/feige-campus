@@ -4,6 +4,8 @@ import java.time.Duration;
 import java.util.Objects;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.RiderApplicationService;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
@@ -13,7 +15,10 @@ import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.kernel.id.PublicId;
@@ -29,7 +34,7 @@ import com.feige.v2.kernel.time.TimeProvider;
  *
  * <p>关键不变量：
  * <ul>
- *   <li>两个应用服务必须共享同一批仓储与同一份 {@link CommercePolicy}——分开各 compose 一次会得到
+ *   <li>四个用例入口必须共享同一批仓储与同一份 {@link CommercePolicy}——分开各 compose 一次会得到
  *       两套互不相干的幂等仓储与订单号发生器，超卖与重复放款要等并发时才暴露；</li>
  *   <li>{@code SettlementCommandPort} 与 {@code PaymentQueryPort} 是交易域通向资金域的唯一通道：
  *       前者只投递命令（jOOQ 落 {@code commerce_settlement_command} 队列表），后者只读资金事实复核，
@@ -67,16 +72,25 @@ public record CommerceConfiguration(CommercePolicy policy) {
         ErrandApplicationService errands = new ErrandApplicationService(ports.errandOrders(),
                 ports.settlements(), ports.payments(), ports.riderEligibility(), ports.notifications(),
                 ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy);
-        return new CommerceServices(trades, errands);
+        // 商品与骑手自助是"同一批事实的第二批入口"：商品发布要复用同一套幂等表与发号器，
+        // 否则两条入口各自 claim 同一把 Idempotency-Key，重试就会造出两条在架商品/两次建档。
+        SecondhandListingApplicationService listings = new SecondhandListingApplicationService(
+                ports.secondhandListings(), ports.idempotency(), ports.identifiers(), ports.time());
+        RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),
+                ports.riderEligibility(), ports.errandOrders(), ports.time());
+        return new CommerceServices(trades, errands, listings, riders);
     }
 
     /** 端口清单：由基础设施层（feige-infrastructure/db/commerce）提供实现。 */
     public record PortBundle(SecondhandOrderRepository secondhandOrders,
+                             SecondhandListingRepository secondhandListings,
                              ErrandOrderRepository errandOrders,
                              ReservationRepository reservations,
                              SettlementCommandPort settlements,
                              PaymentQueryPort payments,
                              RiderEligibilityPort riderEligibility,
+                             RiderProfileRepository riderProfiles,
+                             RiderDocumentRepository riderDocuments,
                              NotificationPort notifications,
                              IdempotentCommandRepository idempotency,
                              DomainEventPublisher events,
@@ -86,11 +100,14 @@ public record CommerceConfiguration(CommercePolicy policy) {
 
         public PortBundle {
             Objects.requireNonNull(secondhandOrders, "secondhandOrders");
+            Objects.requireNonNull(secondhandListings, "secondhandListings");
             Objects.requireNonNull(errandOrders, "errandOrders");
             Objects.requireNonNull(reservations, "reservations");
             Objects.requireNonNull(settlements, "settlements");
             Objects.requireNonNull(payments, "payments");
             Objects.requireNonNull(riderEligibility, "riderEligibility");
+            Objects.requireNonNull(riderProfiles, "riderProfiles");
+            Objects.requireNonNull(riderDocuments, "riderDocuments");
             Objects.requireNonNull(notifications, "notifications");
             Objects.requireNonNull(idempotency, "idempotency");
             Objects.requireNonNull(events, "events");
@@ -100,13 +117,17 @@ public record CommerceConfiguration(CommercePolicy policy) {
         }
     }
 
-    /** 两个用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
+    /** 用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
     public record CommerceServices(TradeApplicationService trades,
-                                   ErrandApplicationService errands) {
+                                   ErrandApplicationService errands,
+                                   SecondhandListingApplicationService listings,
+                                   RiderApplicationService riders) {
 
         public CommerceServices {
             Objects.requireNonNull(trades, "trades");
             Objects.requireNonNull(errands, "errands");
+            Objects.requireNonNull(listings, "listings");
+            Objects.requireNonNull(riders, "riders");
         }
     }
 }

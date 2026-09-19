@@ -1,0 +1,269 @@
+package com.feige.v2.infrastructure.db.commerce;
+
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.pageOf;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireFreshVersion;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireNextVersion;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireWidth;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.splitCsv;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.writeCsv;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code secondhand_listing} 的 jOOQ 仓储：商品聚合唯一的落库通道。
+ *
+ * <p><b>描述正文是密文列</b>：V1 建表时就有 {@code description_ciphertext LONGBLOB}，
+ * 但 V2 此前没有该表的适配器，所以"加密"这件事从来没有真正实现过。这里按公告/反馈侧同一口径处理：
+ * AES-GCM + AAD 绑定商品 ID（{@link #aad}），密文搬到自己行之外就解不开。
+ * 标题与类目是明文——它们是对外展示事实，加密会让搜索与人工审核两条读路径各自再解一遍，
+ * 而"只加密真正敏感的那一列"才是这份 schema 的既有约定。
+ *
+ * <p><b>CAS 谓词是 {@code id + state + version}</b>：商品状态会随订单生命周期被动迁移
+ * （LOCKED/SOLD），卖家下架与买家成交必须有一方失败，靠"读出来比一下再写"挡不住。
+ *
+ * <p><b>软删在端口内固定成立</b>：所有读路径都带 {@code deleted_at IS NULL}；
+ * 商品聚合没有"已删除"这个状态，把过滤条件做成参数就等于让某次漏传参数的查询把历史商品放出来。
+ */
+public final class JooqSecondhandListingRepository implements SecondhandListingRepository {
+
+    private static final Table<?> LISTINGS = table(name("secondhand_listing"));
+
+    private static final int TITLE_WIDTH = 200;
+    private static final int CATEGORY_WIDTH = 32;
+    private static final int MEDIA_CSV_WIDTH = 512;
+
+    private static final Field<byte[]> ID = field(name("secondhand_listing", "id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("secondhand_listing", "tenant_id"), Long.class);
+    private static final Field<byte[]> SELLER_ID = field(name("secondhand_listing", "seller_id"), byte[].class);
+    private static final Field<String> TITLE = field(name("secondhand_listing", "title"), String.class);
+    private static final Field<byte[]> DESCRIPTION =
+            field(name("secondhand_listing", "description_ciphertext"), byte[].class);
+    private static final Field<String> CONDITION_LEVEL =
+            field(name("secondhand_listing", "condition_level"), String.class);
+    private static final Field<String> CATEGORY = field(name("secondhand_listing", "category"), String.class);
+    private static final Field<String> MEDIA_IDS = field(name("secondhand_listing", "media_ids"), String.class);
+    private static final Field<String> CONTACT_POLICY =
+            field(name("secondhand_listing", "contact_policy"), String.class);
+    private static final Field<Long> VIEW_COUNT = field(name("secondhand_listing", "view_count"), Long.class);
+    private static final Field<Long> PRICE_MINOR = field(name("secondhand_listing", "price_minor"), Long.class);
+    private static final Field<String> CURRENCY = field(name("secondhand_listing", "currency"), String.class);
+    private static final Field<String> STATE = field(name("secondhand_listing", "state"), String.class);
+    private static final Field<java.time.LocalDateTime> CREATED_AT =
+            field(name("secondhand_listing", "created_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> UPDATED_AT =
+            field(name("secondhand_listing", "updated_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> DELETED_AT =
+            field(name("secondhand_listing", "deleted_at"), java.time.LocalDateTime.class);
+    private static final Field<Long> VERSION = field(name("secondhand_listing", "version"), Long.class);
+
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, SELLER_ID, TITLE, DESCRIPTION, CONDITION_LEVEL, CATEGORY,
+            MEDIA_IDS, CONTACT_POLICY, VIEW_COUNT, PRICE_MINOR, CURRENCY, STATE, CREATED_AT, UPDATED_AT, VERSION};
+
+    private final DSLContext dsl;
+    private final AesGcmCipher cipher;
+
+    public JooqSecondhandListingRepository(DSLContext dsl, AesGcmCipher cipher) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
+    }
+
+    @Override
+    public Optional<SecondhandListing> findById(PublicId listingId) {
+        Objects.requireNonNull(listingId, "listingId");
+        return fetchOne(ID.eq(UuidBytes.toBytes(listingId.uuid())));
+    }
+
+    @Override
+    public boolean insert(SecondhandListing listing) {
+        Objects.requireNonNull(listing, "listing");
+        requireFreshVersion(listing.version(), "二手商品", listing.listingId());
+        String mediaCsv = mediaCsv(listing);
+        requireWidth(listing.title(), TITLE_WIDTH, "title", "二手商品");
+        requireWidth(listing.category(), CATEGORY_WIDTH, "category", "二手商品");
+        requireWidth(mediaCsv, MEDIA_CSV_WIDTH, "media_ids", "二手商品");
+        try {
+            dsl.insertInto(LISTINGS)
+                    .set(ID, UuidBytes.toBytes(listing.listingId().uuid()))
+                    .set(TENANT_ID, listing.tenantId())
+                    .set(SELLER_ID, UuidBytes.toBytes(listing.sellerId().uuid()))
+                    .set(TITLE, listing.title())
+                    .set(DESCRIPTION, cipher.encrypt(listing.description().getBytes(StandardCharsets.UTF_8),
+                            aad(listing.listingId())))
+                    .set(CONDITION_LEVEL, listing.conditionLevel().name())
+                    .set(CATEGORY, listing.category())
+                    .set(MEDIA_IDS, mediaCsv)
+                    .set(CONTACT_POLICY, listing.contactPolicy().name())
+                    .set(PRICE_MINOR, listing.price().minor())
+                    .set(CURRENCY, listing.price().currency())
+                    .set(STATE, listing.state().name())
+                    .set(CREATED_AT, utc(listing.createdAt()))
+                    .set(UPDATED_AT, utc(listing.updatedAt()))
+                    .set(VERSION, listing.version())
+                    .execute();
+        } catch (RuntimeException ex) {
+            // 正常 INSERT、错误照抛，只把数据库判定的唯一键冲突当成 false：
+            // onConflictDoNothing()/INSERT IGNORE 会把非空违规、列宽溢出这些真 bug 伪装成"已存在"。
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 条件更新。SET 清单刻意<b>不含</b> {@code price_minor}/{@code currency}/{@code view_count}：
+     * 价格是下单时被比对的可信来源、浏览数是读路径的累加事实，商品聚合当前没有改价入口，
+     * 把它们写进同一条 CAS 就会出现"下架动作顺手把并发中的改价与计数抹掉"。
+     */
+    @Override
+    public boolean compareAndSet(SecondhandListing next, SecondhandListing.State expectedState, long expectVersion) {
+        Objects.requireNonNull(next, "next");
+        requireNextVersion(next.version(), expectVersion + 1, "二手商品", next.listingId());
+        String mediaCsv = mediaCsv(next);
+        requireWidth(next.title(), TITLE_WIDTH, "title", "二手商品");
+        requireWidth(next.category(), CATEGORY_WIDTH, "category", "二手商品");
+        requireWidth(mediaCsv, MEDIA_CSV_WIDTH, "media_ids", "二手商品");
+        int affected = dsl.update(LISTINGS)
+                .set(TITLE, next.title())
+                .set(DESCRIPTION, cipher.encrypt(next.description().getBytes(StandardCharsets.UTF_8),
+                        aad(next.listingId())))
+                .set(CONDITION_LEVEL, next.conditionLevel().name())
+                .set(CATEGORY, next.category())
+                .set(MEDIA_IDS, mediaCsv)
+                .set(CONTACT_POLICY, next.contactPolicy().name())
+                .set(STATE, next.state().name())
+                .set(UPDATED_AT, utc(next.updatedAt()))
+                .set(VERSION, expectVersion + 1)
+                .where(ID.eq(UuidBytes.toBytes(next.listingId().uuid())))
+                .and(STATE.eq(expectedState.name()))
+                .and(VERSION.eq(expectVersion))
+                .and(DELETED_AT.isNull())
+                .execute();
+        return affected > 0;
+    }
+
+    @Override
+    public CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId, String cursor,
+                                                          int pageSize) {
+        Objects.requireNonNull(sellerId, "sellerId");
+        return scan(TENANT_ID.eq(tenantId).and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid()))), cursor, pageSize);
+    }
+
+    @Override
+    public CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String cursor, int pageSize) {
+        return scan(TENANT_ID.eq(tenantId).and(STATE.eq(SecondhandListing.State.ON_SALE.name())), cursor, pageSize);
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private CursorPage<SecondhandListing> scan(Condition predicate, String cursor, int limit) {
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+        List<SecondhandListing> fetched = dsl.select(COLUMNS)
+                .from(LISTINGS)
+                .where(condition.and(DELETED_AT.isNull()))
+                .orderBy(ID)
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, listing -> listing.listingId().value());
+    }
+
+    private Optional<SecondhandListing> fetchOne(Condition condition) {
+        return dsl.select(COLUMNS)
+                .from(LISTINGS)
+                .where(condition.and(DELETED_AT.isNull()))
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
+    private SecondhandListing map(Record row) {
+        PublicId listingId = requireColumn(id(row.get(ID)), "id", "二手商品", null);
+        return new SecondhandListing(
+                listingId,
+                requireColumn(row.get(TENANT_ID), "tenant_id", "二手商品", listingId),
+                requireColumn(id(row.get(SELLER_ID)), "seller_id", "二手商品", listingId),
+                requireColumn(row.get(TITLE), "title", "二手商品", listingId),
+                decryptDescription(row.get(DESCRIPTION), listingId),
+                enumOf(requireColumn(row.get(CONDITION_LEVEL), "condition_level", "二手商品", listingId),
+                        SecondhandListing.ConditionLevel.class, "condition_level", listingId),
+                Money.ofMinor(requireColumn(row.get(PRICE_MINOR), "price_minor", "二手商品", listingId),
+                        requireColumn(row.get(CURRENCY), "currency", "二手商品", listingId)),
+                row.get(CATEGORY),
+                mediaIdsOf(row.get(MEDIA_IDS), listingId),
+                enumOf(requireColumn(row.get(CONTACT_POLICY), "contact_policy", "二手商品", listingId),
+                        SecondhandListing.ContactPolicy.class, "contact_policy", listingId),
+                enumOf(requireColumn(row.get(STATE), "state", "二手商品", listingId),
+                        SecondhandListing.State.class, "state", listingId),
+                requireColumn(row.get(VIEW_COUNT), "view_count", "二手商品", listingId),
+                requireInstant(row.get(CREATED_AT), "created_at", "二手商品", listingId),
+                requireInstant(row.get(UPDATED_AT), "updated_at", "二手商品", listingId),
+                requireColumn(row.get(VERSION), "version", "二手商品", listingId));
+    }
+
+    /**
+     * 正文缺失（历史行为 NULL）按"无描述"处理而不是抛错：这一列在 V1 就是可空的，
+     * 而商品标题与价格才是发布必需事实——为一个可选文案让整条列表分页 500 是不成比例的失败。
+     */
+    private String decryptDescription(byte[] ciphertext, PublicId listingId) {
+        if (ciphertext == null || ciphertext.length == 0) {
+            return "";
+        }
+        return cipher.decryptToText(ciphertext, aad(listingId));
+    }
+
+    /** 图片 ID CSV：非法元素直接报错而不是跳过——静默丢一张图，卖家看到的与买家看到的就不是同一份商品。 */
+    private static List<PublicId> mediaIdsOf(String csv, PublicId listingId) {
+        return splitCsv(csv).stream().map(token -> {
+            if (!PublicId.isValid(token)) {
+                throw ErrorCode.INTERNAL_ERROR.of("二手商品 " + listingId + " 的 media_ids 含非法 ID: " + token);
+            }
+            return PublicId.parse(token);
+        }).toList();
+    }
+
+    private static String mediaCsv(SecondhandListing listing) {
+        return writeCsv(listing.mediaIds().stream().map(PublicId::value).toList());
+    }
+
+    private static <E extends Enum<E>> E enumOf(String raw, Class<E> type, String column, PublicId listingId) {
+        try {
+            return Enum.valueOf(type, raw);
+        } catch (IllegalArgumentException unknown) {
+            throw ErrorCode.INTERNAL_ERROR.of("二手商品 " + listingId + " 的 " + column + " 取值 " + raw
+                    + " 不在 " + type.getSimpleName() + " 之内（需要数据回填或补映射）", unknown);
+        }
+    }
+
+    static String aad(PublicId listingId) {
+        return "secondhand-listing:" + listingId.value() + ":description";
+    }
+}

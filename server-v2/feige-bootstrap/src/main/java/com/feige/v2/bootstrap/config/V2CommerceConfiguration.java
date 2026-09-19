@@ -3,6 +3,8 @@ package com.feige.v2.bootstrap.config;
 import java.time.Duration;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.RiderApplicationService;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.config.CommerceConfiguration;
 import com.feige.v2.commerce.config.CommercePolicy;
@@ -14,7 +16,10 @@ import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
@@ -23,7 +28,10 @@ import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
 import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
 import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility;
+import com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
 import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
@@ -36,7 +44,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 交易竖切片的装配：十个 jOOQ 适配器 + {@link CommerceConfiguration#compose} 得到两个应用服务。
+ * 交易竖切片的装配：十三个 jOOQ 适配器 + {@link CommerceConfiguration#compose} 得到四个用例入口。
  *
  * <p>本文件是"端口→适配器"的唯一映射处，只允许出现构造适配器的代码。
  * Bean 方法名一律带 {@code commerce} 前缀：{@code commerce.port.IdempotentCommandRepository} 与
@@ -58,9 +66,25 @@ public class V2CommerceConfiguration {
         return new JooqSecondhandOrderRepository(dsl, cipher);
     }
 
+    /** 商品正文（{@code description_ciphertext}）与订单仲裁案同一把 AES 密钥、各自的 AAD 绑定行身份。 */
+    @Bean
+    SecondhandListingRepository commerceSecondhandListingRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqSecondhandListingRepository(dsl, cipher);
+    }
+
     @Bean
     ErrandOrderRepository commerceErrandOrderRepository(DSLContext dsl) {
         return new JooqErrandOrderRepository(dsl);
+    }
+
+    @Bean
+    RiderProfileRepository commerceRiderProfileRepository(DSLContext dsl) {
+        return new JooqRiderProfileRepository(dsl);
+    }
+
+    @Bean
+    RiderDocumentRepository commerceRiderDocumentRepository(DSLContext dsl) {
+        return new JooqRiderDocumentRepository(dsl);
     }
 
     /**
@@ -113,11 +137,14 @@ public class V2CommerceConfiguration {
 
     @Bean
     CommerceConfiguration.PortBundle commercePorts(SecondhandOrderRepository secondhandOrders,
+                                                   SecondhandListingRepository secondhandListings,
                                                    ErrandOrderRepository errandOrders,
                                                    ReservationRepository reservations,
                                                    SettlementCommandPort settlements,
                                                    PaymentQueryPort payments,
                                                    RiderEligibilityPort riderEligibility,
+                                                   RiderProfileRepository riderProfiles,
+                                                   RiderDocumentRepository riderDocuments,
                                                    NotificationPort notifications,
                                                    IdempotentCommandRepository idempotency,
                                                    DomainEventPublisher events,
@@ -125,8 +152,9 @@ public class V2CommerceConfiguration {
                                                    OrderNumberGenerator identifiers,
                                                    TimeProvider time) {
         // events 由 V2InfrastructureConfiguration 的 commerceEvents（OutboxAppenders.ForCommerce）提供。
-        return new CommerceConfiguration.PortBundle(secondhandOrders, errandOrders, reservations, settlements,
-                payments, riderEligibility, notifications, idempotency, events, audit, identifiers, time);
+        return new CommerceConfiguration.PortBundle(secondhandOrders, secondhandListings, errandOrders, reservations,
+                settlements, payments, riderEligibility, riderProfiles, riderDocuments, notifications, idempotency,
+                events, audit, identifiers, time);
     }
 
     /**
@@ -166,5 +194,16 @@ public class V2CommerceConfiguration {
     @Bean
     ErrandApplicationService errandApplicationService(CommerceConfiguration.CommerceServices services) {
         return services.errands();
+    }
+
+    @Bean
+    SecondhandListingApplicationService secondhandListingApplicationService(
+            CommerceConfiguration.CommerceServices services) {
+        return services.listings();
+    }
+
+    @Bean
+    RiderApplicationService riderApplicationService(CommerceConfiguration.CommerceServices services) {
+        return services.riders();
     }
 }

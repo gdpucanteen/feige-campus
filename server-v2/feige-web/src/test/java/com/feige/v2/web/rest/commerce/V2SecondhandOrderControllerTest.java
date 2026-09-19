@@ -1,0 +1,737 @@
+package com.feige.v2.web.rest.commerce;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService.ListOrders;
+import com.feige.v2.commerce.application.TradeApplicationService.PlaceSecondhandOrder;
+import com.feige.v2.commerce.application.TradeApplicationService.ReleaseEscrow;
+import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
+import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
+import com.feige.v2.commerce.domain.support.ArbitrationCase;
+import com.feige.v2.commerce.domain.support.PaymentState;
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import com.feige.v2.commerce.domain.trade.TradeEscrowState;
+import com.feige.v2.commerce.domain.trade.TradeOrderState;
+import com.feige.v2.commerce.port.SecondhandOrderRepository.PartyRole;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.web.servlet.MockMvc;
+
+import com.feige.v2.web.rest.commerce.V2SecondhandOrderController.ArbitrationRequest;
+
+/**
+ * 二手订单交付面行为：每条路由 happy path + 未认证 401 + 一条并发/隔离用例
+ * （CAS 冲突 ⇒ 领域 409；他校订单 ⇒ 读用例 404；缺 Idempotency-Key ⇒ 400）。
+ *
+ * <p>断言一律按<b>契约线格式</b>写：ID 是字符串、金额是数值、被省略的字段必须
+ * {@code doesNotExist()}——"领域无事实就不下发"是本竖切的主要正确性，如果台架把 null 也序列化出去，
+ * 这类断言会全部变成空断言。
+ */
+@DisplayName("二手订单交付面（下单/列表/详情/发货/确认/退款/放款/仲裁）")
+class V2SecondhandOrderControllerTest {
+
+    private TradeApplicationService trades;
+    private SecondhandListingApplicationService listings;
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        trades = mock(TradeApplicationService.class);
+        listings = mock(SecondhandListingApplicationService.class);
+        mvc = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings),
+                V2CommerceEndpointHarness.tenants());
+    }
+
+    // ------------------------------------------------------------------ 下单
+
+    @Test
+    @DisplayName("POST /secondhand/orders：卖家、商品标题与成交价一律取服务端读到的商品，客户端价只用于核对")
+    void createSecondhandOrderFromListingFacts() throws Exception {
+        when(listings.detail(any(), any())).thenReturn(V2CommerceEndpointHarness.onSaleListing(
+                V2CommerceEndpointHarness.COUNTERPARTY, V2CommerceEndpointHarness.PRICE));
+        when(trades.placeOrder(any(), any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(createJson()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(jsonPath("$.listingId").value(V2CommerceEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.state").value("PAID"))
+                .andExpect(jsonPath("$.amountMinor").value(12_800));
+
+        ArgumentCaptor<PlaceSecondhandOrder> command = ArgumentCaptor.forClass(PlaceSecondhandOrder.class);
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        ArgumentCaptor<IdempotencyKey> key = ArgumentCaptor.forClass(IdempotencyKey.class);
+        verify(trades).placeOrder(command.capture(), actor.capture(), key.capture());
+        assertThat(command.getValue().sellerId()).isEqualTo(V2CommerceEndpointHarness.COUNTERPARTY);
+        assertThat(command.getValue().buyerId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
+        assertThat(command.getValue().listingId()).isEqualTo(V2CommerceEndpointHarness.LISTING);
+        assertThat(command.getValue().itemTitle()).isEqualTo("九成新的机械键盘");
+        assertThat(command.getValue().price()).isEqualTo(V2CommerceEndpointHarness.PRICE);
+        assertThat(command.getValue().quantity()).isEqualTo(1);
+        assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+        assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
+        assertThat(key.getValue().value()).isEqualTo(V2CommerceEndpointHarness.IDEMPOTENCY_KEY);
+    }
+
+    @Test
+    @DisplayName("POST /secondhand/orders：客户端价与商品价不符 ⇒ 409，成交金额不跟着客户端改")
+    void createRejectsClientPriceDifferentFromListing() throws Exception {
+        when(listings.detail(any(), any())).thenReturn(V2CommerceEndpointHarness.onSaleListing(
+                V2CommerceEndpointHarness.COUNTERPARTY, V2CommerceEndpointHarness.PRICE));
+
+        mvc.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"listingId\":\"" + V2CommerceEndpointHarness.LISTING.value()
+                                + "\",\"amountMinor\":1,\"currency\":\"CNY\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+        verify(trades, never()).placeOrder(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /secondhand/orders：非在架商品 ⇒ 409（状态问题不被报成库存问题）；他校商品 ⇒ 404 且不下单")
+    void createGuardsListingStateAndTenant() throws Exception {
+        SecondhandListing sold = V2CommerceEndpointHarness.onSaleListing(V2CommerceEndpointHarness.COUNTERPARTY,
+                V2CommerceEndpointHarness.PRICE).markSold(SecondhandListing.State.ON_SALE, 1L);
+        when(listings.detail(any(), any())).thenReturn(sold);
+        mvc.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(createJson()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        when(listings.detail(any(), any())).thenThrow(
+                ErrorCode.RESOURCE_NOT_FOUND.of("二手商品不存在: " + V2CommerceEndpointHarness.LISTING));
+        mvc.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(createJson()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+        verify(trades, never()).placeOrder(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /secondhand/orders：缺 Idempotency-Key ⇒ 400、未认证 ⇒ 401，两个都不进用例")
+    void createSecondhandOrderGuardsAuthenticationAndKey() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content(createJson()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(post("/api/v2/secondhand/orders")
+                        .contentType("application/json")
+                        .content(createJson()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(trades);
+        verifyNoInteractions(listings);
+    }
+
+    // ------------------------------------------------------------------ 列表
+
+    @Test
+    @DisplayName("GET /secondhand/orders：租户与当事人取自已验签 token，role 默认 BUYER")
+    void listBuyerOrders() throws Exception {
+        when(trades.listMine(any(), any())).thenReturn(new CursorPage<>(
+                List.of(V2CommerceEndpointHarness.paidOrder()), "next-cursor", true));
+
+        mvc.perform(get("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .param("limit", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(jsonPath("$.items[0].listingId").value(V2CommerceEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.items[0].state").value("PAID"))
+                .andExpect(jsonPath("$.items[0].amountMinor").value(12_800))
+                .andExpect(jsonPath("$.items[0].currency").value("CNY"))
+                .andExpect(jsonPath("$.items[0].buyer.authorId").value(V2CommerceEndpointHarness.STUDENT.value()))
+                .andExpect(jsonPath("$.items[0].buyer.handle").doesNotExist())
+                .andExpect(jsonPath("$.items[0].refundAmountMinor").doesNotExist())
+                .andExpect(jsonPath("$.items[0].paymentId").doesNotExist())
+                .andExpect(jsonPath("$.items[0].trackingNo").doesNotExist())
+                .andExpect(jsonPath("$.nextCursor").value("next-cursor"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        ArgumentCaptor<ListOrders> query = ArgumentCaptor.forClass(ListOrders.class);
+        verify(trades).listMine(actor.capture(), query.capture());
+        assertThat(actor.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+        assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
+        assertThat(query.getValue().role()).isEqualTo(PartyRole.BUYER);
+        assertThat(query.getValue().limit()).isEqualTo(20);
+        assertThat(query.getValue().cursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders?role=SELLER：卖方视角走同一读用例，当事人仍是本人")
+    void listSellerOrdersUsesSellerScope() throws Exception {
+        when(trades.listMine(any(), any())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .param("role", "SELLER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ListOrders> query = ArgumentCaptor.forClass(ListOrders.class);
+        verify(trades).listMine(any(), query.capture());
+        assertThat(query.getValue().role()).isEqualTo(PartyRole.SELLER);
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders?state=PAID：契约 state 是五轴派生值、仓储无谓词列 ⇒ 503 而不是忽略")
+    void listWithStateFilterIsRefused() throws Exception {
+        mvc.perform(get("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .param("state", "PAID"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+        verifyNoInteractions(trades);
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders：非法 role 与非 UUID 游标都判 400，不静默退回首页")
+    void listRejectsUnusableQueryParameters() throws Exception {
+        mvc.perform(get("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .param("role", "OBSERVER"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(get("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .param("cursor", "opaque-but-not-an-id"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(get("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer student-token")
+                        .param("limit", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(trades);
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders：他校学生的 token 只翻出自己学校+自己名下的单（谓词由用例给出）")
+    void listIsScopedToTokenTenant() throws Exception {
+        when(trades.listMine(any(), any())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/secondhand/orders")
+                        .header("Authorization", "Bearer other-token"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(trades).listMine(actor.capture(), any());
+        assertThat(actor.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_B);
+        assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.OTHER_SCHOOL_STUDENT);
+    }
+
+    // ------------------------------------------------------------------ 详情
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：已放款单出 COMPLETED，escrowReleased=true")
+    void getReleasedOrder() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.releasedOrder());
+
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("COMPLETED"))
+                .andExpect(jsonPath("$.escrowReleased").value(true))
+                .andExpect(jsonPath("$.arbitrationState").value("NONE"))
+                .andExpect(jsonPath("$.version").value(3))
+                .andExpect(jsonPath("$.createdAt").value("2026-03-01T00:00:00Z"))
+                .andExpect(jsonPath("$.confirmedAt").value("2026-03-01T02:00:00Z"));
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：他校订单 ⇒ 404（订单号不能成为存在性判据）")
+    void foreignOrderIsNotFound() throws Exception {
+        when(trades.findForActor(any(), any())).thenThrow(
+                ErrorCode.RESOURCE_NOT_FOUND.of("二手订单不存在: " + V2CommerceEndpointHarness.ORDER));
+
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：同校非当事人 ⇒ 403（读用例自己的判定）")
+    void nonPartyIsForbidden() throws Exception {
+        when(trades.findForActor(any(), any()))
+                .thenThrow(ErrorCode.ACCESS_DENIED.of("只能读取自己参与的订单"));
+
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/orders/{id}：未认证 401")
+    void getOrderRequiresAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(trades);
+    }
+
+    // ------------------------------------------------------------------ 发货
+
+    @Test
+    @DisplayName("POST /{id}/ship（EXPRESS）：deliveryMode 落承运商编码、运单号原样进凭证，审批引用留给管理端入口")
+    void shipExpressOrder() throws Exception {
+        when(trades.ship(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"EXPRESS\",\"trackingNo\":\"SF1234567890\",\"note\":\"周末发\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(jsonPath("$.state").value("PAID"))
+                .andExpect(jsonPath("$.trackingNo").doesNotExist());
+
+        ArgumentCaptor<ShipOrder> command = ArgumentCaptor.forClass(ShipOrder.class);
+        verify(trades).ship(command.capture(), any());
+        assertThat(command.getValue().carrierCode()).isEqualTo("EXPRESS");
+        assertThat(command.getValue().trackingNo()).isEqualTo("SF1234567890");
+        assertThat(command.getValue().approvalRef()).isNull();
+        assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+        assertThat(command.getValue().orderId()).isEqualTo(V2CommerceEndpointHarness.ORDER);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/ship：无运单交付（IN_PERSON/CAMPUS_PICKUP）⇒ 503，不逼客户端填假单号")
+    void shipWithoutTrackingNumberIsRefused() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"IN_PERSON\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+        verifyNoInteractions(trades);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/ship：EXPRESS 缺运单号 ⇒ 400；缺 Idempotency-Key ⇒ 400")
+    void shipRequiresTrackingAndIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"EXPRESS\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"EXPRESS\",\"trackingNo\":\"SF1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(trades);
+    }
+
+    // ------------------------------------------------------------------ 确认收货
+
+    @Test
+    @DisplayName("POST /{id}/confirm：买家确认收货后担保态进入可放款（视图仍是 CONFIRMED，escrowReleased=false）")
+    void confirmReceipt() throws Exception {
+        when(trades.confirmReceipt(any(), any())).thenReturn(V2CommerceEndpointHarness.confirmedOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/confirm", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("CONFIRMED"))
+                .andExpect(jsonPath("$.escrowReleased").value(false))
+                .andExpect(jsonPath("$.completedAt").value("2026-03-01T02:00:00Z"));
+    }
+
+    @Test
+    @DisplayName("POST /{id}/confirm：管理员强确认缺审批引用 ⇒ 409 ADMIN_ACTION_REQUIRES_APPROVAL（不静默省略）")
+    void adminConfirmSurfacesApprovalRequirement() throws Exception {
+        when(trades.confirmReceipt(any(), any())).thenThrow(
+                ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of("强制/自动确认收货必须携带超时依据或审批引用"));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/confirm", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ADMIN_ACTION_REQUIRES_APPROVAL"));
+    }
+
+    // ------------------------------------------------------------------ 退款
+
+    @Test
+    @DisplayName("POST /{id}/refund：工单号由服务端现造，客户端无法用换号重放刷出第二条退款命令")
+    void requestRefundMintsTicketServerSide() throws Exception {
+        when(trades.requestRefund(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"refundAmountMinor\":12800,\"currency\":\"CNY\",\"reason\":\"NOT_RECEIVED\","
+                                + "\"detail\":\"快递说没收到\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.id").value(V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(jsonPath("$.refundId").doesNotExist());
+
+        ArgumentCaptor<RequestRefund> command = ArgumentCaptor.forClass(RequestRefund.class);
+        verify(trades).requestRefund(command.capture(), any());
+        assertThat(command.getValue().ticketId()).isNotNull();
+        assertThat(command.getValue().amount()).isEqualTo(Money.ofCnyMinor(12_800L));
+        assertThat(command.getValue().reason()).isEqualTo("NOT_RECEIVED：快递说没收到");
+    }
+
+    @Test
+    @DisplayName("POST /{id}/refund：提交证据 ⇒ 503（退款主张没有证据槽位），空 detail 时理由仍带枚举名")
+    void refundWithEvidenceIsRefused() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"refundAmountMinor\":100,\"currency\":\"CNY\",\"reason\":\"DAMAGED\","
+                                + "\"evidenceMediaIds\":[\"" + V2CommerceEndpointHarness.LISTING.value() + "\"]}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+        verifyNoInteractions(trades);
+
+        when(trades.requestRefund(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"refundAmountMinor\":100,\"currency\":\"CNY\",\"reason\":\"DAMAGED\"}"))
+                .andExpect(status().isAccepted());
+        ArgumentCaptor<RequestRefund> command = ArgumentCaptor.forClass(RequestRefund.class);
+        verify(trades).requestRefund(command.capture(), any());
+        assertThat(command.getValue().reason()).isEqualTo("DAMAGED");
+    }
+
+    // ------------------------------------------------------------------ 完成并放款
+
+    @Test
+    @DisplayName("POST /{id}/complete：调 releaseEscrow 投递放款命令，响应是同一条租户内读用例回读的订单")
+    void completeCallsReleaseEscrowAndReadsBack() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.confirmedOrder(),
+                V2CommerceEndpointHarness.releasedOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/complete", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("COMPLETED"))
+                .andExpect(jsonPath("$.escrowReleased").value(true));
+
+        ArgumentCaptor<ReleaseEscrow> command = ArgumentCaptor.forClass(ReleaseEscrow.class);
+        verify(trades).releaseEscrow(command.capture(), any());
+        assertThat(command.getValue().orderId()).isEqualTo(V2CommerceEndpointHarness.ORDER);
+        assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+        // 放款入口在领域内没有当事人判定：先过一次 findForActor 才允许动手，回读响应再走同一条读用例。
+        verify(trades, times(2)).findForActor(any(), eq(V2CommerceEndpointHarness.ORDER));
+    }
+
+    @Test
+    @DisplayName("POST /{id}/complete：非当事人（同校第三人）在放款之前就被读用例拒掉，资金动作不发生")
+    void completeRefusesBeforeTouchingForeignEscrow() throws Exception {
+        when(trades.findForActor(any(), any())).thenThrow(ErrorCode.ACCESS_DENIED.of("只能读取自己参与的订单"));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/complete", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+        verify(trades, never()).releaseEscrow(any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /{id}/complete：已放款后重复点完成 ⇒ 409 SETTLEMENT_ALREADY_DONE")
+    void duplicateReleaseIsConflict() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.releasedOrder());
+        when(trades.releaseEscrow(any(), any()))
+                .thenThrow(ErrorCode.SETTLEMENT_ALREADY_DONE.of("担保资金已放款成功，重复放款被拒绝"));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/complete", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SETTLEMENT_ALREADY_DONE"));
+    }
+
+    // ------------------------------------------------------------------ 仲裁
+
+    @Test
+    @DisplayName("POST /{id}/arbitration：被申请人取订单上的对方，客户端无法指名第三人")
+    void openArbitrationDerivesRespondentFromOrder() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+        when(trades.fileArbitration(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"claimType\":\"REFUND_FOR_ME\",\"description\":\"收到的是坏的，要求全额退款\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.id").value(V2CommerceEndpointHarness.ORDER.value()));
+
+        ArgumentCaptor<TradeApplicationService.FileArbitration> command =
+                ArgumentCaptor.forClass(TradeApplicationService.FileArbitration.class);
+        verify(trades).fileArbitration(command.capture(), any());
+        assertThat(command.getValue().respondentId()).isEqualTo(V2CommerceEndpointHarness.COUNTERPARTY);
+        assertThat(command.getValue().claim()).startsWith(ArbitrationRequest.ClaimType.REFUND_FOR_ME.name());
+    }
+
+    @Test
+    @DisplayName("POST /{id}/arbitration：他校订单 ⇒ 404，且立案不发生")
+    void arbitrationOnForeignOrderIsNotFound() throws Exception {
+        when(trades.findForActor(any(), any())).thenThrow(
+                ErrorCode.RESOURCE_NOT_FOUND.of("二手订单不存在: " + V2CommerceEndpointHarness.ORDER));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"claimType\":\"SPLIT\",\"description\":\"双方各担一半，请裁决\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+        verify(trades, never()).fileArbitration(any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /{id}/arbitration：立案即交证据 ⇒ 503（举证是立案之后的独立用例）；描述过短 ⇒ 400")
+    void arbitrationShapeGuards() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"claimType\":\"COMPENSATION\",\"description\":\"请赔偿我的损失\","
+                                + "\"evidenceMediaIds\":[\"" + V2CommerceEndpointHarness.LISTING.value() + "\"]}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"claimType\":\"COMPENSATION\",\"description\":\"太短\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(trades);
+    }
+
+    // ------------------------------------------------------------------ 跨路由共性
+
+    @Test
+    @DisplayName("五个动作路由：CAS 冲突一律 409 OPTIMISTIC_LOCK_CONFLICT，交付层不重试也不改判")
+    void casConflictsSurfaceAsHttp409() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.confirmedOrder());
+        when(trades.ship(any(), any())).thenThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("发货条件更新失败"));
+        when(trades.confirmReceipt(any(), any())).thenThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("确认收货条件更新失败"));
+        when(trades.requestRefund(any(), any())).thenThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("退款申请条件更新失败"));
+        when(trades.releaseEscrow(any(), any())).thenThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("放款条件更新失败"));
+        when(trades.fileArbitration(any(), any())).thenThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("立案条件更新失败"));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"EXPRESS\",\"trackingNo\":\"SF1\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/confirm", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"refundAmountMinor\":1,\"currency\":\"CNY\",\"reason\":\"OTHER\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/complete", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/arbitration", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"claimType\":\"SPLIT\",\"description\":\"各担一半责任\"}"))
+                .andExpect(status().isConflict());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ship", "confirm", "refund", "complete", "arbitration"})
+    @DisplayName("五个动作路由：缺 Idempotency-Key 一律 400（幂等键是重放与二次执行的唯一区分）")
+    void everyActionRouteRequiresIdempotencyKey(String action) throws Exception {
+        String body = switch (action) {
+            case "ship" -> "{\"deliveryMode\":\"EXPRESS\",\"trackingNo\":\"SF1\"}";
+            case "refund" -> "{\"refundAmountMinor\":1,\"currency\":\"CNY\",\"reason\":\"OTHER\"}";
+            case "arbitration" -> "{\"claimType\":\"SPLIT\",\"description\":\"各担一半责任\"}";
+            default -> null;
+        };
+        var request = post("/api/v2/secondhand/orders/{id}/" + action, V2CommerceEndpointHarness.ORDER.value())
+                .header("Authorization", "Bearer student-token");
+        if (body != null) {
+            request = request.contentType("application/json").content(body);
+        }
+        mvc.perform(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(trades);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ship", "confirm", "refund", "complete", "arbitration"})
+    @DisplayName("五个动作路由 + 列表 + 详情：未认证一律 401")
+    void everyRouteRequiresAuthentication(String action) throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/" + action, V2CommerceEndpointHarness.ORDER.value())
+                        .contentType("application/json")
+                        .content("{}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v2/secondhand/orders"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(trades);
+    }
+
+    @Test
+    @DisplayName("契约枚举位由类型系统把关：非法 deliveryMode / reason 直接 400，不落进领域")
+    void unknownEnumValuesAreRejectedBeforeTheDomain() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"DRONE\",\"trackingNo\":\"SF1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"refundAmountMinor\":1,\"currency\":\"CNY\",\"reason\":\"I_WANT_OUT\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(trades);
+    }
+
+    @Test
+    @DisplayName("订单已发货时申请退款：领域给出 409 TRADE_ALREADY_SHIPPED，指向仲裁而不是放行")
+    void shippedOrderCannotBeRefundedDirectly() throws Exception {
+        when(trades.requestRefund(any(), any())).thenThrow(
+                ErrorCode.TRADE_ALREADY_SHIPPED.of("已发货不得绕过担保直接退款"));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/refund", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"refundAmountMinor\":1,\"currency\":\"CNY\",\"reason\":\"CHANGE_MIND\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TRADE_ALREADY_SHIPPED"));
+    }
+
+    @Test
+    @DisplayName("进行中与已驳回的仲裁案在视图里分别是 OPEN/REJECTED，契约缺的 RULED 位并入 OPEN")
+    void arbitrationStateProjection() throws Exception {
+        SecondhandOrder open = V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.SHIPPED,
+                PaymentState.PAID, TradeEscrowState.HELD, V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.COUNTERPARTY, Money.ZERO_CNY,
+                List.of(V2CommerceEndpointHarness.arbitration(false, null)));
+        when(trades.findForActor(any(), any())).thenReturn(open);
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.arbitrationState").value("OPEN"));
+
+        SecondhandOrder dismissed = V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.SHIPPED,
+                PaymentState.PAID, TradeEscrowState.HELD, V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.COUNTERPARTY, Money.ZERO_CNY,
+                List.of(V2CommerceEndpointHarness.arbitration(true, ArbitrationCase.Ruling.DISMISS_CLAIM)));
+        when(trades.findForActor(any(), any())).thenReturn(dismissed);
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.arbitrationState").value("REJECTED"));
+    }
+
+    @Test
+    @DisplayName("退款在途与全额退款的视图分别是 REFUND_REQUESTED / REFUNDED（主流程 CANCELLED 在契约里无位）")
+    void cancelledOrderFallsBackToPaymentAxis() throws Exception {
+        SecondhandOrder refunding = V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.CANCELLED,
+                PaymentState.REFUND_REQUESTED, TradeEscrowState.HELD, V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.COUNTERPARTY, Money.ZERO_CNY, List.of());
+        when(trades.findForActor(any(), any())).thenReturn(refunding);
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("REFUND_REQUESTED"));
+
+        SecondhandOrder refunded = V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.CANCELLED,
+                PaymentState.REFUNDED_FULL, TradeEscrowState.REFUNDED, V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.COUNTERPARTY, Money.ofCnyMinor(12_800L), List.of());
+        when(trades.findForActor(any(), any())).thenReturn(refunded);
+        mvc.perform(get("/api/v2/secondhand/orders/{id}", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("REFUNDED"))
+                .andExpect(jsonPath("$.refundAmountMinor").value(12_800));
+    }
+
+    @Test
+    @DisplayName("未提交的额外字段被 fail-on-unknown-properties 拒成 400，不会静默丢弃")
+    void unknownRequestPropertyIsRejected() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/ship", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"deliveryMode\":\"EXPRESS\",\"trackingNo\":\"SF1\",\"carrierName\":\"顺丰\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    private static String createJson() {
+        return "{\"listingId\":\"" + V2CommerceEndpointHarness.LISTING.value()
+                + "\",\"amountMinor\":12800,\"currency\":\"CNY\",\"remark\":\"明天能发吗\"}";
+    }
+}

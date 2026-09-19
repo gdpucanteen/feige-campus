@@ -6,6 +6,8 @@ import java.time.Duration;
 import java.util.Base64;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.RiderApplicationService;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.config.CommerceConfiguration;
 import com.feige.v2.commerce.port.AuditTrailPort;
@@ -16,7 +18,10 @@ import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
@@ -25,7 +30,10 @@ import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
 import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
 import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility;
+import com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
 import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
@@ -79,34 +87,40 @@ class CommerceContextWiringTest {
     }
 
     @Test
-    @DisplayName("上下文刷新成功：十个 jOOQ 端口适配器全部落位，二手与跑腿应用服务同时存在")
+    @DisplayName("上下文刷新成功：十三个 jOOQ 端口适配器全部落位，四个用例入口同时存在")
     void contextStartsWithCommerceServices() {
         runner().run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(TradeApplicationService.class);
             assertThat(context).hasSingleBean(ErrandApplicationService.class);
+            assertThat(context).hasSingleBean(SecondhandListingApplicationService.class);
+            assertThat(context).hasSingleBean(RiderApplicationService.class);
             assertThat(context).hasSingleBean(CommerceConfiguration.CommerceServices.class);
             assertThat(context).hasSingleBean(CommerceConfiguration.PortBundle.class);
         });
     }
 
     @Test
-    @DisplayName("只 compose 一次：两个应用服务共享同一份 CommerceServices（同一套幂等仓储与订单号发生器）")
+    @DisplayName("只 compose 一次：四个用例入口共享同一份 CommerceServices（同一套幂等仓储与订单号发生器）")
     void servicesComeFromSingleCompose() {
         runner().run(context -> {
             CommerceConfiguration.CommerceServices services =
                     context.getBean(CommerceConfiguration.CommerceServices.class);
             assertThat(context.getBean(TradeApplicationService.class)).isSameAs(services.trades());
             assertThat(context.getBean(ErrandApplicationService.class)).isSameAs(services.errands());
+            assertThat(context.getBean(SecondhandListingApplicationService.class)).isSameAs(services.listings());
+            assertThat(context.getBean(RiderApplicationService.class)).isSameAs(services.riders());
         });
     }
 
     @Test
-    @DisplayName("端口→适配器映射正确：十个端口各自落到 db/commerce 的 jOOQ 实现")
+    @DisplayName("端口→适配器映射正确：十三个端口各自落到 db/commerce 的 jOOQ 实现")
     void adaptersAreMappedToJooqImplementations() {
         runner().run(context -> {
             assertThat(context.getBean(SecondhandOrderRepository.class))
                     .isInstanceOf(JooqSecondhandOrderRepository.class);
+            assertThat(context.getBean(SecondhandListingRepository.class))
+                    .isInstanceOf(JooqSecondhandListingRepository.class);
             assertThat(context.getBean(ErrandOrderRepository.class)).isInstanceOf(JooqErrandOrderRepository.class);
             assertThat(context.getBean(ReservationRepository.class)).isInstanceOf(JooqReservationRepository.class);
             assertThat(context.getBean(IdempotentCommandRepository.class))
@@ -114,6 +128,8 @@ class CommerceContextWiringTest {
             assertThat(context.getBean(SettlementCommandPort.class)).isInstanceOf(JooqSettlementCommandQueue.class);
             assertThat(context.getBean(PaymentQueryPort.class)).isInstanceOf(JooqPaymentQuery.class);
             assertThat(context.getBean(RiderEligibilityPort.class)).isInstanceOf(JooqRiderEligibility.class);
+            assertThat(context.getBean(RiderProfileRepository.class)).isInstanceOf(JooqRiderProfileRepository.class);
+            assertThat(context.getBean(RiderDocumentRepository.class)).isInstanceOf(JooqRiderDocumentRepository.class);
             assertThat(context.getBean(NotificationPort.class)).isInstanceOf(JooqCommerceNotifier.class);
             assertThat(context.getBean(OrderNumberGenerator.class)).isInstanceOf(JooqOrderNumberAllocator.class);
             assertThat(context.getBean(AuditTrailPort.class)).isInstanceOf(JooqStateMoveAudit.class);

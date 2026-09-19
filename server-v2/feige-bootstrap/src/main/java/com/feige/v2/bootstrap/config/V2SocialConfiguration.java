@@ -12,6 +12,7 @@ import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
 import com.feige.v2.infrastructure.db.social.JooqFavoriteFolderRepository;
 import com.feige.v2.infrastructure.db.social.JooqFollowRepository;
 import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
+import com.feige.v2.infrastructure.db.social.JooqProfilePrivacySettingsAdapter;
 import com.feige.v2.infrastructure.db.social.JooqReactionRepository;
 import com.feige.v2.infrastructure.db.social.JooqReportRepository;
 import com.feige.v2.infrastructure.db.social.JooqSocialActorQuery;
@@ -27,6 +28,7 @@ import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
 import com.feige.v2.social.application.FollowApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.config.SocialConfiguration;
@@ -40,6 +42,7 @@ import com.feige.v2.social.port.FavoriteRepository;
 import com.feige.v2.social.port.FollowRepository;
 import com.feige.v2.social.port.IdempotentCommandRepository;
 import com.feige.v2.social.port.IdempotentNotificationRepository;
+import com.feige.v2.social.port.ProfilePrivacySettingsPort;
 import com.feige.v2.social.port.ReactionRepository;
 import com.feige.v2.social.port.RealtimeDeliveryPort;
 import com.feige.v2.social.port.ReportRepository;
@@ -51,7 +54,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 社交竖切片的装配：十四个端口适配器 + {@link SocialConfiguration#compose} 得到七个应用服务。
+ * 社交竖切片的装配：十五个端口适配器 + {@link SocialConfiguration#compose} 得到八个应用服务。
  *
  * <p>与 {@link V2IdentityConfiguration} 同一口径：本文件是"端口→适配器"的唯一映射处，
  * 任何 if/else、任何查询条件、任何权限判断出现在这里，都说明业务规则漏到了装配层。
@@ -135,6 +138,16 @@ public class V2SocialConfiguration {
     }
 
     /**
+     * 本人隐私设置（V19 {@code profile_privacy_setting}）：与上面的主页隐私判定端口分列——
+     * 一个是"别人对我"的合成结论、一个是"我对外"的设置事实。它同时是私信准入的执行点
+     * （{@code DirectMessageApplicationService#open} 必经），因此不是只服务于设置页的旁路存储。
+     */
+    @Bean
+    ProfilePrivacySettingsPort socialProfilePrivacySettings(DSLContext dsl, TimeProvider time) {
+        return new JooqProfilePrivacySettingsAdapter(dsl, time);
+    }
+
+    /**
      * 举报→折叠的治理通道：折叠事实入 moderation 队列，安全事件经 {@link JooqAuditTrail} 落
      * {@code security_event}。这里内联构造 {@code JooqAuditTrail}：{@link V2InfrastructureConfiguration}
      * 的 {@code auditTrail} Bean 以 {@code AuditTrailPort} 接口类型声明，按具体类注入命中不了它；
@@ -193,13 +206,14 @@ public class V2SocialConfiguration {
                                                 ContentModerationPort moderation,
                                                 SocialActorQueryPort actors,
                                                 UserProfilePrivacyPort privacy,
+                                                ProfilePrivacySettingsPort profilePrivacy,
                                                 IdempotentCommandRepository idempotency,
                                                 RealtimeDeliveryPort realtime,
                                                 com.feige.v2.social.port.DomainEventPublisher events,
                                                 TimeProvider time) {
         return new SocialConfiguration.PortBundle(notifications, comments, reactions, favorites, reports, follows,
-                conversations, messages, contentAccess, contentSummaries, moderation, actors, privacy, idempotency,
-                realtime, events, time);
+                conversations, messages, contentAccess, contentSummaries, moderation, actors, privacy, profilePrivacy,
+                idempotency, realtime, events, time);
     }
 
     @Bean
@@ -207,7 +221,7 @@ public class V2SocialConfiguration {
         return SocialConfiguration.defaults();
     }
 
-    /** 只 compose 一次：七个服务互持（评论/反应/关注/私信借通知服务发通知，举报收口评论展示）。 */
+    /** 只 compose 一次：八个服务互持（评论/反应/关注/私信借通知服务发通知，举报收口评论展示，私信按隐私设置判准入）。 */
     @Bean
     SocialConfiguration.SocialServices socialServices(SocialConfiguration configuration,
                                                        SocialConfiguration.PortBundle ports) {
@@ -249,5 +263,11 @@ public class V2SocialConfiguration {
     DirectMessageApplicationService socialDirectMessageApplicationService(
             SocialConfiguration.SocialServices services) {
         return services.messages();
+    }
+
+    @Bean
+    ProfilePrivacyApplicationService socialProfilePrivacyApplicationService(
+            SocialConfiguration.SocialServices services) {
+        return services.profilePrivacy();
     }
 }

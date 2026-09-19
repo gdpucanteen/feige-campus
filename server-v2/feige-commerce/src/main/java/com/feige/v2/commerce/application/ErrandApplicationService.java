@@ -11,6 +11,7 @@ import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderServiceDay;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.OrderTimeoutPolicy;
 import com.feige.v2.commerce.domain.support.PaymentState;
@@ -461,6 +462,60 @@ public class ErrandApplicationService {
         idempotency.complete(scopedKey, refunded.orderId(), time.now());
         notify(refunded.publisherId(), refunded, "errand.refund.final");
         return refunded;
+    }
+
+    /**
+     * 骑手以本人身份抢单：{@code AcceptErrand.acceptedCountToday} <b>由本方法从订单事实算出</b>。
+     *
+     * <p>{@link AcceptErrand} 的注释就写着"不接受客户端自称我才接了三单"，V1 正是靠请求体里的计数
+     * 绕开配额。交付层要能少写一处判定就少一处能写错的地方，所以配额计数放在这里而不是 Controller：
+     * 日窗口由 {@link RiderServiceDay} 给出（口径与其类注释一致），计数走
+     * {@link ErrandOrderRepository#countAcceptedBetween}，租户与骑手两个条件都取自服务端签发的
+     * {@link ActiveTenant}，客户端无法覆盖任何一个。
+     *
+     * <p>判定本身（资质、CAS、时段）仍然全部留在 {@link #accept} 与聚合里，本方法不复制任何规则。
+     */
+    public ErrandOrder acceptOwnOrder(PublicId orderId, ActiveTenant actor, String traceId) {
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(actor, "actor");
+        Instant now = time.now();
+        RiderServiceDay day = RiderServiceDay.containing(now);
+        int acceptedToday = orders.countAcceptedBetween(actor.tenantId(), actor.actorId(), day.from(), day.to());
+        return accept(new AcceptErrand(actor.tenantId(), orderId, acceptedToday, traceId), actor);
+    }
+
+    // ------------------------------------------------------------------ 只读用例
+
+    /**
+     * {@code GET /errand/orders}：我发布的 / 我接的。
+     *
+     * <p>租户与当事人一律取自服务端签发的 {@link ActiveTenant}，请求参数里没有任何字段能指到别人名下；
+     * 契约的 {@code state} 过滤在端口层就没有谓词位置（见 {@link ErrandOrderRepository#findPageByParty}），
+     * 交付层遇到该参数只能显式失败，不能静默忽略。
+     */
+    public CursorPage<ErrandOrder> listMine(ActiveTenant actor, ListErrands query) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(query, "query");
+        return orders.findPageByParty(query.role(), actor.tenantId(), actor.actorId(), query.cursor(), query.limit());
+    }
+
+    /**
+     * 跑腿订单列表查询：角色视角 + 游标 + 页大小（契约 {@code limit} 为 1~100）。
+     *
+     * <p>{@code GET /errand/riders/me/eligibility} 不在本类：那条读的是"我这个骑手"而不是"我的订单"，
+     * 已由 {@code RiderApplicationService.myEligibility} 承担，两处口径（当日已接单量）同走
+     * {@link RiderServiceDay} 与 {@link ErrandOrderRepository#countAcceptedBetween}。
+     */
+    public record ListErrands(ErrandOrderRepository.PartyRole role, String cursor, int limit) {
+
+        private static final int MAX_PUBLIC_PAGE_SIZE = 100;
+
+        public ListErrands {
+            Objects.requireNonNull(role, "role");
+            if (limit < 1 || limit > MAX_PUBLIC_PAGE_SIZE) {
+                throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须落在 1~" + MAX_PUBLIC_PAGE_SIZE + "，收到 " + limit);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ 超时扫描

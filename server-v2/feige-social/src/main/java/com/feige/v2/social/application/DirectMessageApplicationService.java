@@ -33,9 +33,12 @@ import com.feige.v2.social.port.SocialActorQueryPort;
 /**
  * 私信用例：发送、撤回、已读回执、离线补发与跨实例路由。
  *
- * <p>三条不可让的规矩：
+ * <p>四条不可让的规矩：
  * <ol>
  *   <li>双方必须同校，不一致直接 {@code TENANT_MISMATCH}——私信没有合法的跨校通道；</li>
+ *   <li>建会话前必须过收件人的<b>私信准入策略</b>（{@link ProfilePrivacyApplicationService
+ *       #requireDirectMessageAllowed}）：{@link #open} 是 {@link #send} 与 {@link #openView} 的共同必经
+ *       入口，因此"不接受任何私信"这条设置不存在绕得过去的第二条路；</li>
  *   <li>撤回只改可见性，正文事实保留（争议可核查），双方看到一致的占位文案；</li>
  *   <li>WS 投递<b>前</b>对收件人重新过一次访问判定：连接建立时的权限不代表此刻的权限。</li>
  * </ol>
@@ -52,13 +55,14 @@ public final class DirectMessageApplicationService {
     private final DomainEventPublisher events;
     private final SocialOperationSettings settings;
     private final TimeProvider time;
+    private final ProfilePrivacyApplicationService privacySettings;
 
     public DirectMessageApplicationService(ConversationRepository conversations, DirectMessageRepository messages,
                                           ContentAccessQueryPort contentAccess,
                                           ContentSummaryQueryPort contentSummaries, RealtimeDeliveryPort realtime,
                                           SocialActorQueryPort actors, NotificationApplicationService notifications,
                                           DomainEventPublisher events, SocialOperationSettings settings,
-                                          TimeProvider time) {
+                                          TimeProvider time, ProfilePrivacyApplicationService privacySettings) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
         this.messages = Objects.requireNonNull(messages, "messages");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
@@ -69,6 +73,7 @@ public final class DirectMessageApplicationService {
         this.events = Objects.requireNonNull(events, "events");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
+        this.privacySettings = Objects.requireNonNull(privacySettings, "privacySettings");
     }
 
     /** @param quotedText 收件人视角的引用内容摘要：无权时为占位文案，绝不为原文 */
@@ -114,6 +119,9 @@ public final class DirectMessageApplicationService {
             throw new V2Exception(ErrorCode.TENANT_MISMATCH,
                     "收件人不属于当前学校，无法建立私信会话");
         }
+        // 准入判定放在"复用已有会话"之前：收件人后来关掉私信时，老会话也必须立刻停止投递，
+        // 否则"不接受任何私信"只对陌生人有效、对聊过的人无效，而设置页写的是无例外。
+        privacySettings.requireDirectMessageAllowed(ctx.viewerAccess(), ctx.tenantId(), recipientId);
         return conversations.findBetween(ctx.actorId(), recipientId, ctx.tenantId())
                 .orElseGet(() -> {
                     Conversation fresh = Conversation.open(PublicId.random(), ctx.tenantId(), ctx.actorId(),

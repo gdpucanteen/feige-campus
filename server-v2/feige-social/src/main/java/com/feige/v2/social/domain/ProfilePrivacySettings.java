@@ -10,6 +10,10 @@ import java.time.Instant;
  * 唯独收藏清单默认不公开：收藏行为本身是隐私，公开它等于把"谁收藏了受闸门内容"的清单泄出去。
  *
  * @param updatedAt 落库时间由存储侧盖章，新建（尚未落库的默认值）时为 null
+ * @param version   设置行的当前版本号，由存储侧读出并随每次写入递增；未落库时为 null。
+ *                  它出现在值对象里而不是端口的第二个参数上，是因为"读—合并—全量写"三步之间
+ *                  必须有同一个版本：版本只跟着读到的那份设置走，才能在全量覆盖时判出
+ *                  "我读的那一版已经不是现在库里的那一版"。
  */
 public record ProfilePrivacySettings(
         DirectMessagePolicy directMessagePolicy,
@@ -18,7 +22,8 @@ public record ProfilePrivacySettings(
         boolean showWalletEntry,
         boolean allowSearchIndexing,
         boolean showCampusBadge,
-        Instant updatedAt) {
+        Instant updatedAt,
+        Long version) {
 
     /** 私信准入策略：NONE = 不接受任何私信（会话创建入口据此拒绝）。 */
     public enum DirectMessagePolicy {
@@ -30,6 +35,6 @@ public record ProfilePrivacySettings(
     }
 
     public static ProfilePrivacySettings defaults() {
-        return new ProfilePrivacySettings(DirectMessagePolicy.EVERYONE, true, false, true, true, true, null);
+        return new ProfilePrivacySettings(DirectMessagePolicy.EVERYONE, true, false, true, true, true, null, null);
     }
 }

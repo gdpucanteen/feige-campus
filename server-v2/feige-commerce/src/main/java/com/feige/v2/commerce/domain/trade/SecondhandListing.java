@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.domain.trade;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 
@@ -43,6 +44,9 @@ public record SecondhandListing(
 
     private static final int MAX_MEDIA = 9;
 
+    /** 契约 {@code SecondhandListing.category} 与 V18 列宽同为 32。 */
+    private static final int MAX_CATEGORY_CHARS = 32;
+
     public SecondhandListing {
         listingId = Objects.requireNonNull(listingId, "listingId");
         sellerId = Objects.requireNonNull(sellerId, "sellerId");
@@ -50,17 +54,22 @@ public record SecondhandListing(
         description = description == null ? "" : description;
         conditionLevel = Objects.requireNonNull(conditionLevel, "conditionLevel");
         price = Objects.requireNonNull(price, "price");
+        category = normalizeCategory(category);
         mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
         contactPolicy = contactPolicy == null ? ContactPolicy.DM_ONLY : contactPolicy;
         state = Objects.requireNonNull(state, "state");
-        createdAt = Objects.requireNonNull(createdAt, "createdAt");
-        updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
+        // 库列是 DATETIME(6)，只保留到微秒：带纳秒尾数的 Instant 写进去会被 MySQL 截断，
+        // 于是"聚合里的值"与"读回来的值"不再相等，投影回读检查会莫名其妙地失败（上一轮踩过）。
+        // 在构造期归零一次，内存对象与行从此刻起是同一个值。
+        createdAt = micros(Objects.requireNonNull(createdAt, "createdAt"));
+        updatedAt = micros(Objects.requireNonNull(updatedAt, "updatedAt"));
         Invariant.check(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "商品缺少租户归属");
         Invariant.check(Money.CNY.equals(price.currency()), ErrorCode.VALIDATION_FAILED,
                 "二手交易当前只支持 CNY 定价，收到 " + price.currency());
         Invariant.check(!price.isNegative(), ErrorCode.VALIDATION_FAILED, "商品价格不得为负: " + price);
         Invariant.check(mediaIds.size() <= MAX_MEDIA, ErrorCode.VALIDATION_FAILED,
                 "商品图片最多 " + MAX_MEDIA + " 张，收到 " + mediaIds.size());
+        Invariant.check(viewCount >= 0, ErrorCode.VALIDATION_FAILED, "浏览次数不得为负: " + viewCount);
         Invariant.check(version >= 1, ErrorCode.VALIDATION_FAILED, "商品版本必须从 1 起: " + version);
     }
 
@@ -128,6 +137,21 @@ public record SecondhandListing(
         return normalized;
     }
 
+    /** 类目是展示口径：空串归一为"未分类"（NULL），超宽直接拒绝而不是截断——截断会让两个类目撞成同名。 */
+    private static String normalizeCategory(String category) {
+        if (category == null || category.isBlank()) {
+            return null;
+        }
+        String normalized = category.strip();
+        Invariant.check(normalized.length() <= MAX_CATEGORY_CHARS, ErrorCode.VALIDATION_FAILED,
+                "商品类目最多 " + MAX_CATEGORY_CHARS + " 字，收到 " + normalized.length());
+        return normalized;
+    }
+
+    private static Instant micros(Instant instant) {
+        return instant.truncatedTo(ChronoUnit.MICROS);
+    }
+
     /** 商品生命周期（契约 {@code SecondhandListing.state}；DRAFT 保留给后续草稿能力，当前无入口）。 */
     public enum State {
         DRAFT, ON_SALE, LOCKED, SOLD, REMOVED;
@@ -139,6 +163,17 @@ public record SecondhandListing(
                         || target == ON_SALE;
                 case SOLD, REMOVED -> false;
             };
+        }
+
+        /**
+         * 是否属于"校内任何人可读详情"的状态。
+         *
+         * <p>{@code LOCKED}/{@code SOLD} 仍然公开可读：买家从历史订单点进商品是他自己的事实，
+         * 返回 404 等于告诉他"这单买的东西不存在"。只有从未对外发布过的 {@code DRAFT}
+         * 与卖家主动退出的 {@code REMOVED} 收回到卖家本人（及管理员）。
+         */
+        public boolean publiclyVisible() {
+            return this != DRAFT && this != REMOVED;
         }
     }
 

@@ -43,7 +43,8 @@ const METHOD_ALIASES = {
  * key = `METHOD path`。
  */
 // 棘轮下限：只许涨不许跌。数值来自首次实测，新增实现后请一并上调。
-const BACKEND_COVERAGE_MINIMUM = 73
+// 110 = 前端在调的全部路由都已落到后端（缺口首次归零，此前实测为 73/110）。
+const BACKEND_COVERAGE_MINIMUM = 110
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],

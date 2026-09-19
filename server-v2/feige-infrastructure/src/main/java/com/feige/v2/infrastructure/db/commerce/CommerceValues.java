@@ -71,6 +71,35 @@ final class CommerceValues {
         return value.length() <= max ? value : value.substring(0, max);
     }
 
+    /**
+     * 定长 CSV 列的写侧（商品图片 ID、骑手服务区域）。
+     *
+     * <p>空集合写成 NULL 而不是空串：空串在 {@link #splitCsv} 里也是空集合，但 NULL 才能让
+     * "这一列从未设置"与"设置成了零项"在数据上可区分，也才让 {@code IS NULL} 谓词有意义。
+     * 元素本身不得含逗号——那一约束在领域记录的构造期把守，不在这里静默转义。
+     */
+    static String writeCsv(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return null;
+        }
+        return String.join(",", values);
+    }
+
+    /** 定长 CSV 列的读侧：NULL 与空串都读成空集合，元素两侧的空白被剥掉。 */
+    static List<String> splitCsv(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> values = new java.util.ArrayList<>();
+        for (String token : raw.split(",")) {
+            String trimmed = token.strip();
+            if (!trimmed.isEmpty()) {
+                values.add(trimmed);
+            }
+        }
+        return List.copyOf(values);
+    }
+
     /** 新增只允许 version 1：拿一个改过状态的聚合去 insert 会造出没有历史的"已有版本"记录。 */
     static void requireFreshVersion(long version, String aggregate, Object aggregateId) {
         if (version != 1L) {

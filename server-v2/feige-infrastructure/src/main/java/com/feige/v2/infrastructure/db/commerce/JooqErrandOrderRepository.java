@@ -248,6 +248,22 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
         return counted;
     }
 
+    /**
+     * 我发布的 / 我接的：租户与当事人两把锁同时进 {@code WHERE}，游标按 ID 升序推进（UUIDv7 即创建序）。
+     *
+     * <p>角色决定谓词列而不是"两列 OR"：{@code PUBLISHER} 走 {@code requester_id}、{@code RIDER} 走
+     * {@code rider_id}，与 {@code JooqSecondhandOrderRepository.findPageByParty} 同一条口径，
+     * 也让 {@code idx_errand_rider} 这类单列索引能被真正命中。
+     */
+    @Override
+    public CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
+                                                   int pageSize) {
+        Objects.requireNonNull(role, "role");
+        Objects.requireNonNull(partyId, "partyId");
+        Field<byte[]> party = role == PartyRole.PUBLISHER ? PUBLISHER_ID : RIDER_ID;
+        return scan(TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid()))), cursor, pageSize);
+    }
+
     @Override
     public CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor, int limit) {
         return scan(ORDER_STATE.eq(ErrandOrderState.PAID.name())

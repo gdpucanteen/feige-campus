@@ -8,6 +8,7 @@ import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
 import com.feige.v2.social.application.FollowApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.port.CommentRepository;
@@ -21,6 +22,7 @@ import com.feige.v2.social.port.FavoriteRepository;
 import com.feige.v2.social.port.FollowRepository;
 import com.feige.v2.social.port.IdempotentCommandRepository;
 import com.feige.v2.social.port.IdempotentNotificationRepository;
+import com.feige.v2.social.port.ProfilePrivacySettingsPort;
 import com.feige.v2.social.port.ReactionRepository;
 import com.feige.v2.social.port.RealtimeDeliveryPort;
 import com.feige.v2.social.port.ReportRepository;
@@ -36,8 +38,9 @@ import com.feige.v2.social.port.UserProfilePrivacyPort;
  * {@code @Bean + 本类} 把端口实现注入即可；组装顺序与服务间互持关系收敛在这一处，
  * 使"接线"在纯单测里就能被跑起来（见 test 里 SocialFixtures 的内存组装）。
  *
- * <p>七个应用服务存在互持（评论/反应/关注/私信都要借通知服务发"对方有新动态"，举报折叠要
- * 收口评论展示，收藏夹搬移条目要调反应服务），因此<b>只允许 compose 一次</b>再从
+ * <p>八个应用服务存在互持（评论/反应/关注/私信都要借通知服务发"对方有新动态"，举报折叠要
+ * 收口评论展示，收藏夹搬移条目要调反应服务，私信要按收件人的隐私设置判准入），因此
+ * <b>只允许 compose 一次</b>再从
  * {@link SocialServices} 逐个取用——各处分别 new 会得到互不相干的服务实例，它们各自握着
  * 同一批仓储却互不共享状态，行为差别要等并发时才会暴露。
  */
@@ -70,10 +73,15 @@ public record SocialConfiguration(SocialOperationSettings settings) {
                 ports.contentAccess(), ports.moderation(), settings, ports.time());
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),
                 ports.actors(), notifications, ports.time());
+        // 隐私设置必须在私信之前组装：会话创建的唯一入口要用收件人的准入策略判放行，
+        // 一个只有读写、没有执行点的设置等于把"不接受私信"写成客户端可改的展示文案。
+        ProfilePrivacyApplicationService privacySettings = new ProfilePrivacyApplicationService(
+                ports.profilePrivacy(), ports.follows());
         DirectMessageApplicationService messages = new DirectMessageApplicationService(ports.conversations(),
                 ports.messages(), ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.actors(),
-                notifications, ports.events(), settings, ports.time());
-        return new SocialServices(notifications, comments, reactions, favorites, reports, follows, messages);
+                notifications, ports.events(), settings, ports.time(), privacySettings);
+        return new SocialServices(notifications, comments, reactions, favorites, reports, follows, messages,
+                privacySettings);
     }
 
     /** 端口清单：由基础设施层提供实现。 */
@@ -90,6 +98,7 @@ public record SocialConfiguration(SocialOperationSettings settings) {
                              ContentModerationPort moderation,
                              SocialActorQueryPort actors,
                              UserProfilePrivacyPort privacy,
+                             ProfilePrivacySettingsPort profilePrivacy,
                              IdempotentCommandRepository idempotency,
                              RealtimeDeliveryPort realtime,
                              DomainEventPublisher events,
@@ -109,6 +118,7 @@ public record SocialConfiguration(SocialOperationSettings settings) {
             Objects.requireNonNull(moderation, "moderation");
             Objects.requireNonNull(actors, "actors");
             Objects.requireNonNull(privacy, "privacy");
+            Objects.requireNonNull(profilePrivacy, "profilePrivacy");
             Objects.requireNonNull(idempotency, "idempotency");
             Objects.requireNonNull(realtime, "realtime");
             Objects.requireNonNull(events, "events");
@@ -116,14 +126,15 @@ public record SocialConfiguration(SocialOperationSettings settings) {
         }
     }
 
-    /** 七个用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
+    /** 八个用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
     public record SocialServices(NotificationApplicationService notifications,
                                  CommentApplicationService comments,
                                  ReactionApplicationService reactions,
                                  FavoriteApplicationService favorites,
                                  ReportApplicationService reports,
                                  FollowApplicationService follows,
-                                 DirectMessageApplicationService messages) {
+                                 DirectMessageApplicationService messages,
+                                 ProfilePrivacyApplicationService profilePrivacy) {
 
         public SocialServices {
             Objects.requireNonNull(notifications, "notifications");
@@ -133,6 +144,7 @@ public record SocialConfiguration(SocialOperationSettings settings) {
             Objects.requireNonNull(reports, "reports");
             Objects.requireNonNull(follows, "follows");
             Objects.requireNonNull(messages, "messages");
+            Objects.requireNonNull(profilePrivacy, "profilePrivacy");
         }
     }
 }

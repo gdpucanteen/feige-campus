@@ -154,8 +154,7 @@ class MoneyReadPathsIT {
                 + " VALUES (?, ?, ?, 'TOP_UP', ?, 1000, 'CNY', 'CREATED', 'WECHAT', ?, ?, 'MCH-IT', ?, ?, ?, ?, ?)",
                 bytes(id), tenantId, bytes(payer), bytes(PublicId.random()), tag, tag,
                 bytes(PublicId.random()), bytes(PublicId.random()),
-                java.sql.Timestamp.from(Instant.now().plusSeconds(900)),
-                java.sql.Timestamp.from(Instant.now()), java.sql.Timestamp.from(Instant.now()));
+                utc(Instant.now().plusSeconds(900)), utc(Instant.now()), utc(Instant.now()));
         return id;
     }
 
@@ -167,8 +166,17 @@ class MoneyReadPathsIT {
                 + " aggregate_id, payer_account_id, amount_minor, currency, state, requested_at)"
                 + " VALUES (?, ?, ?, ?, 'withdrawal', ?, ?, 500, 'CNY', 'PENDING', ?)",
                 bytes(id), tenantId, tag, kind, bytes(PublicId.random()), bytes(payerAccount),
-                java.sql.Timestamp.from(Instant.now()));
+                utc(Instant.now()));
         return id;
+    }
+
+    /**
+     * DATETIME(6) 列存 UTC 挂钟时间，与 money 适配器的 utc 换算同一口径。
+     * 用 java.sql.Timestamp 会被驱动按 JVM 默认时区再换算一次，种下的行与谓词差 8 小时——
+     * 本机绿、UTC 机器红（或反之）的那类假象就来自这里。
+     */
+    private static java.time.LocalDateTime utc(Instant instant) {
+        return java.time.LocalDateTime.ofInstant(instant, java.time.ZoneOffset.UTC);
     }
 
     /** 与 {@code UuidBytes.toBytes} 同为大端 MSB→LSB：断言用的字节序就是生产写进去的字节序。 */

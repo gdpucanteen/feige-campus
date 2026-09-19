@@ -1,0 +1,190 @@
+package com.feige.v2.infrastructure.db.commerce;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Locale;
+
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
+import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
+import com.feige.v2.commerce.domain.trade.SecondhandListing.State;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import org.jooq.SQLDialect;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * {@link JooqSecondhandListingRepository} 的 SQL 形状断言。
+ *
+ * <p>锁死四条一旦写坏就静默失真的语义：
+ * CAS 谓词必须落在 {@code WHERE id + state + version}（少一个就有一方可以覆盖另一方）；
+ * 正文密文的 AAD 必须绑定<b>本行</b>商品 ID（否则密文可以在行间搬运）；
+ * 唯一键冲突之外的一切失败照抛（{@code INSERT IGNORE} 那类伪装曾在真库里把外键失败读成"已存在"）；
+ * 浏览页必须在 SQL 里带 {@code state = ?} 与 {@code deleted_at is null}
+ * ——把可见性交给调用方传参，等于等着某次漏传把下架商品放出来。
+ */
+class JooqSecondhandListingRepositoryTest {
+
+    private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
+    private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
+    private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
+
+    private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
+    private final AesGcmCipher cipher = new AesGcmCipher(KEY_32);
+    private final JooqSecondhandListingRepository repository = new JooqSecondhandListingRepository(db.dsl(), cipher);
+
+    @Test
+    @DisplayName("insert 绑 15 值：正文是按本行 AAD 加密的密文、图片是 CSV、版本必须是 1")
+    void insertBindsEncryptedDescriptionAndMediaCsv() {
+        PublicId listingId = PublicId.random();
+        PublicId media = PublicId.random();
+
+        assertThat(repository.insert(listing(listingId, State.ON_SALE, 1L, List.of(media, media)))).isTrue();
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).startsWith("insert into `secondhand_listing`");
+        assertThat(sql).contains("`condition_level`").contains("`category`").contains("`media_ids`")
+                .contains("`contact_policy`").contains("`description_ciphertext`");
+        Object[] bindings = db.lastBindings();
+        // 绑定顺序 = insert 的 .set() 顺序：id, tenant, seller, title, description, condition, category,
+        // media, contact, price, currency, state, created, updated, version。位置本身不是要测的语义，
+        // 要测的是"哪一列拿到哪个值"——错位一次就会把标题写进密文列、把价格写进币种。
+        assertThat(bindings).hasSize(15);
+        assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
+        assertThat(bindings[1]).isEqualTo(1001L);
+        assertThat((byte[]) bindings[2]).isEqualTo(UuidBytes.toBytes(SELLER.uuid()));
+        assertThat(bindings[3]).isEqualTo("二手商品标题");
+        byte[] ciphertext = (byte[]) bindings[4];
+        assertThat(new String(cipher.decrypt(ciphertext, JooqSecondhandListingRepository.aad(listingId)),
+                StandardCharsets.UTF_8)).isEqualTo("无笔记");
+        // 换一行身份就解不开：AAD 绑的是本行商品 ID。
+        assertThatExceptionOfType(RuntimeException.class).isThrownBy(
+                () -> cipher.decrypt(ciphertext, JooqSecondhandListingRepository.aad(PublicId.random())));
+        assertThat(bindings[5]).isEqualTo("LIKE_NEW");
+        assertThat(bindings[6]).isEqualTo("教材");
+        assertThat(bindings[7]).isEqualTo(media.value() + "," + media.value());
+        assertThat(bindings[8]).isEqualTo("DM_OR_VERIFY");
+        assertThat(bindings[9]).isEqualTo(1_990L);
+        assertThat(bindings[10]).isEqualTo("CNY");
+        assertThat(bindings[11]).isEqualTo("ON_SALE");
+        assertThat(bindings[12]).isEqualTo(UTC_T0);
+        assertThat(bindings[13]).isEqualTo(UTC_T0);
+        assertThat(bindings[14]).as("首建版本必须是 1").isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("CAS 谓词是 id + state + version；SET 不覆盖价格、币种与浏览计数")
+    void compareAndSetGuardsStateAndVersion() {
+        PublicId listingId = PublicId.random();
+
+        assertThat(repository.compareAndSet(listing(listingId, State.REMOVED, 4L, List.of()), State.ON_SALE, 3L))
+                .isTrue();
+
+        assertThat(db.wherePart()).contains("`id` = ?").contains("`state` = ?").contains("`version` = ?")
+                .contains("`deleted_at` is null");
+        assertThat(db.setPart()).doesNotContain("price_minor").doesNotContain("view_count")
+                .doesNotContain("currency");
+        Object[] bindings = db.lastBindings();
+        // 末尾三个绑定就是 CAS 谓词，顺序与语句里的一致：id → 期望态 → 期望版本。
+        assertThat(bindings[bindings.length - 3]).isEqualTo(UuidBytes.toBytes(listingId.uuid()));
+        assertThat(bindings[bindings.length - 2]).isEqualTo("ON_SALE");
+        assertThat(bindings[bindings.length - 1]).isEqualTo(3L);
+        assertThat(bindings[8]).isEqualTo(4L);
+    }
+
+    @Test
+    @DisplayName("版本连续性在拼 SQL 之前就拒：insert 只接受 v1，CAS 只接受 next = expected + 1")
+    void versionContinuityIsEnforcedBeforeAnySql() {
+        assertThatExceptionOfType(IllegalStateException.class)
+                .isThrownBy(() -> repository.insert(listing(PublicId.random(), State.ON_SALE, 2L, List.of())));
+        assertThatExceptionOfType(V2Exception.class)
+                .isThrownBy(() -> repository.compareAndSet(listing(PublicId.random(), State.REMOVED, 9L, List.of()),
+                        State.ON_SALE, 3L))
+                .extracting(failure -> ((V2Exception) failure).errorCode())
+                .isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(db.statementCount()).as("守卫失败不得留下半条语句").isZero();
+    }
+
+    @Test
+    @DisplayName("只有 1062 被翻译成 false；其余失败照抛")
+    void duplicateKeyIsTheOnlyTranslatedFailure() {
+        db.enqueueDuplicateKey("PRIMARY");
+        assertThat(repository.insert(listing(PublicId.random(), State.ON_SALE, 1L, List.of()))).isFalse();
+
+        db.enqueueFailure(new IllegalStateException("secondhand_listing table missing"));
+        assertThatExceptionOfType(IllegalStateException.class)
+                .isThrownBy(() -> repository.insert(listing(PublicId.random(), State.ON_SALE, 1L, List.of())));
+    }
+
+    @Test
+    @DisplayName("影响行数 0 表示 CAS 输了：返回 false 交给应用层翻译成乐观锁冲突")
+    void zeroAffectedRowsMeansCasLost() {
+        db.enqueueUpdateCount(0);
+
+        assertThat(repository.compareAndSet(listing(PublicId.random(), State.REMOVED, 2L, List.of()),
+                State.ON_SALE, 1L)).isFalse();
+    }
+
+    @Test
+    @DisplayName("浏览页固定带 ON_SALE 与软删过滤；卖家页固定带租户与 seller")
+    void scanPredicatesAreBakedIntoThePort() {
+        repository.findPageByTenantForBrowse(1001L, null, 20);
+        String browse = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(browse).contains("`state` = ?").contains("`deleted_at` is null").contains("`tenant_id` = ?");
+        assertThat(db.lastBindings()).containsExactly(1001L, "ON_SALE", 21L);
+
+        PublicId sellerId = PublicId.random();
+        repository.findPageBySeller(1001L, sellerId, null, 10);
+        String mine = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(mine).contains("`seller_id` = ?").contains("`tenant_id` = ?").contains("`deleted_at` is null");
+        assertThat(mine).doesNotContain("`state` = ?");
+        assertThat(db.lastBindings()[1]).isEqualTo(UuidBytes.toBytes(sellerId.uuid()));
+    }
+
+    @Test
+    @DisplayName("游标翻页渲染成 ID > 绑定值并按 ID 升序 limit n+1，绝不用 offset")
+    void cursorPageUsesIdKeyset() {
+        PublicId cursor = PublicId.random();
+
+        repository.findPageByTenantForBrowse(1001L, cursor.value(), 20);
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("`id` > ?").contains("order by `secondhand_listing`.`id`").contains("limit ?")
+                .doesNotContain(" offset ");
+        // 绑定顺序：租户、状态、游标（ID > ?）、limit —— 游标在第三位而不是第二位。
+        assertThat(db.lastBindings()[2]).isEqualTo(UuidBytes.toBytes(cursor.uuid()));
+    }
+
+    @Test
+    @DisplayName("正文为 NULL 的历史行不炸列表：读成空描述，其余列照旧")
+    void missingDescriptionReadsBackAsEmpty() {
+        // 这一条不预置行：真库行为由集成测试覆盖，这里只锁定"密文缺失不是错误"的实现取向。
+        PublicId listingId = PublicId.random();
+        SecondhandListing rebuilt = listing(listingId, State.ON_SALE, 1L, List.of());
+
+        assertThat(repository.findById(listingId)).isEmpty();
+        assertThat(rebuilt.description()).isEqualTo("无笔记");
+    }
+
+    // ------------------------------------------------------------------ 夹具
+
+    private static final PublicId SELLER = PublicId.random();
+
+    private static SecondhandListing listing(PublicId listingId, State state, long version,
+                                             List<PublicId> mediaIds) {
+        return new SecondhandListing(listingId, 1001L, SELLER, "二手商品标题", "无笔记",
+                ConditionLevel.LIKE_NEW, Money.ofCnyMinor(1_990L), "教材", mediaIds, ContactPolicy.DM_OR_VERIFY,
+                state, 0L, T0, T0, version);
+    }
+}

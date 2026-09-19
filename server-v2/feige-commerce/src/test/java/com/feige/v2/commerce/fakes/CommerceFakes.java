@@ -17,11 +17,16 @@ import java.util.stream.Collectors;
 
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.errand.RiderDocument;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderProfile;
+import com.feige.v2.commerce.domain.errand.RiderQualification;
+import com.feige.v2.commerce.domain.errand.RiderSelfService;
 import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.support.StateMove;
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.domain.trade.TradeShippingState;
@@ -33,7 +38,10 @@ import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.ReservationRepository;
+import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
@@ -170,6 +178,184 @@ public final class CommerceFakes {
         }
     }
 
+    /**
+     * 二手商品仓储：与 {@code JooqSecondhandListingRepository} 同语义——
+     * 条件更新要求"状态 + 版本"同时命中，读路径固定带软删过滤，翻页按 ID 升序游标。
+     */
+    public static final class SecondhandListings implements SecondhandListingRepository {
+
+        private final Map<PublicId, SecondhandListing> store = new ConcurrentHashMap<>();
+
+        public synchronized void put(SecondhandListing listing) {
+            store.put(listing.listingId(), listing);
+        }
+
+        @Override
+        public synchronized Optional<SecondhandListing> findById(PublicId listingId) {
+            return Optional.ofNullable(store.get(listingId));
+        }
+
+        @Override
+        public synchronized boolean insert(SecondhandListing listing) {
+            return store.putIfAbsent(listing.listingId(), listing) == null;
+        }
+
+        @Override
+        public synchronized boolean compareAndSet(SecondhandListing next, SecondhandListing.State expectedState,
+                                                 long expectVersion) {
+            SecondhandListing current = store.get(next.listingId());
+            if (current == null || current.state() != expectedState || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(next.listingId(), next);
+            return true;
+        }
+
+        @Override
+        public synchronized CursorPage<SecondhandListing> findPageBySeller(long tenantId, PublicId sellerId,
+                                                                          String cursor, int pageSize) {
+            return page(store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
+                    .toList(), SecondhandListing::listingId, cursor, pageSize);
+        }
+
+        @Override
+        public synchronized CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String cursor,
+                                                                                   int pageSize) {
+            return page(store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId)
+                    .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE)
+                    .toList(), SecondhandListing::listingId, cursor, pageSize);
+        }
+
+        public synchronized List<SecondhandListing> all() {
+            return store.values().stream().sorted(Comparator.comparing(SecondhandListing::listingId, BY_ID)).toList();
+        }
+    }
+
+    /**
+     * 骑手档案仓储（只覆盖自助半区的写路径）。
+     *
+     * <p>{@link #insert} 会把平台半区<b>钉成</b> BASIC / 未审批 / 未停用——那正是 jOOQ 适配器
+     * 写死在 SQL 里的行为。fake 不这么做的话，"自助建档给自己审批通过"这条最该被测的规则
+     * 就会因为测试替身太配合而永远测不到。
+     */
+    public static final class RiderProfiles implements RiderProfileRepository {
+
+        private final Map<PublicId, RiderProfile> store = new ConcurrentHashMap<>();
+
+        /** 测试夹具：平台侧已建好的档案行（含审批/停用事实）。生产代码没有这个入口。 */
+        public synchronized void put(RiderProfile profile) {
+            store.put(profile.riderId(), profile);
+        }
+
+        /** 测试夹具：模拟管理员审批通过，同时递增整行版本（两侧共用一个 version 列）。 */
+        public synchronized void approve(PublicId riderId, Instant approvedAt) {
+            update(riderId, profile -> new RiderProfile(profile.selfService(), approved(profile.qualification(),
+                    approvedAt, profile.qualification().suspendedUntil())), true);
+        }
+
+        /** 测试夹具：模拟平台停用（同样递增版本）。 */
+        public synchronized void suspend(PublicId riderId, Instant suspendedUntil) {
+            update(riderId, profile -> new RiderProfile(profile.selfService(), approved(profile.qualification(),
+                    profile.qualification().approvedAt(), suspendedUntil)), true);
+        }
+
+        @Override
+        public synchronized Optional<RiderProfile> findByRider(long tenantId, PublicId riderId) {
+            return Optional.ofNullable(store.get(riderId)).filter(profile -> profile.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized boolean insert(RiderSelfService selfService) {
+            return store.putIfAbsent(selfService.riderId(),
+                    new RiderProfile(selfService, new RiderQualification(RiderQualification.Level.BASIC, null, null,
+                            null, null, null, null))) == null;
+        }
+
+        @Override
+        public synchronized boolean compareAndSet(RiderSelfService next, RiderProfile.State expectedState,
+                                                  long expectVersion, Instant stateEvaluatedAt) {
+            RiderProfile current = store.get(next.riderId());
+            if (current == null || current.version() != expectVersion
+                    || current.stateAt(stateEvaluatedAt) != expectedState) {
+                return false;
+            }
+            // 平台半区原样保留：写路径的对象类型里就没有那些字段。
+            store.put(next.riderId(), new RiderProfile(next, current.qualification()));
+            return true;
+        }
+
+        private synchronized void update(PublicId riderId, java.util.function.UnaryOperator<RiderProfile> mutation,
+                                         boolean bumpVersion) {
+            RiderProfile current = store.get(riderId);
+            if (current == null) {
+                throw new IllegalStateException("测试夹具里没有该骑手档案行: " + riderId);
+            }
+            RiderProfile mutated = mutation.apply(current);
+            store.put(riderId, bumpVersion
+                    ? new RiderProfile(withVersion(mutated.selfService(), current.version() + 1),
+                            mutated.qualification())
+                    : mutated);
+        }
+
+        /** 整行只有一个 version 列（两半区共用），所以平台侧改动也必须推进它。 */
+        private static RiderSelfService withVersion(RiderSelfService selfService, long version) {
+            return new RiderSelfService(selfService.riderId(), selfService.tenantId(), selfService.serviceAreas(),
+                    selfService.vehicleType(), selfService.online(), selfService.acceptedTermsVersion(),
+                    selfService.updatedAt(), version);
+        }
+
+        private static RiderQualification approved(RiderQualification qualification, Instant approvedAt,
+                                                   Instant suspendedUntil) {
+            return new RiderQualification(qualification.level(), qualification.allowedZone(),
+                    qualification.activeFrom(), qualification.activeTo(), approvedAt, PublicId.random(),
+                    suspendedUntil);
+        }
+    }
+
+    /** 骑手材料仓储：{@code (riderId, type)} 唯一一行，写路径全部走版本 CAS。 */
+    public static final class RiderDocuments implements RiderDocumentRepository {
+
+        private final Map<String, RiderDocument> store = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized List<RiderDocument> findByRider(long tenantId, PublicId riderId) {
+            return store.values().stream()
+                    .filter(document -> riderId.equals(document.riderId()) && document.tenantId() == tenantId)
+                    .sorted(Comparator.comparing((RiderDocument document) -> document.type().name()))
+                    .toList();
+        }
+
+        @Override
+        public synchronized Optional<RiderDocument> find(long tenantId, PublicId riderId, RiderDocument.Type type) {
+            return Optional.ofNullable(store.get(key(riderId, type))).filter(d -> d.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized boolean insert(RiderDocument document) {
+            return store.putIfAbsent(key(document.riderId(), document.type()), document) == null;
+        }
+
+        @Override
+        public synchronized boolean compareAndSet(RiderDocument next, long expectVersion) {
+            RiderDocument current = store.get(key(next.riderId(), next.type()));
+            if (current == null || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(key(next.riderId(), next.type()), next);
+            return true;
+        }
+
+        public synchronized int size() {
+            return store.size();
+        }
+
+        private static String key(PublicId riderId, RiderDocument.Type type) {
+            return riderId.value() + '/' + type.name();
+        }
+    }
+
     public static final class ErrandOrders implements ErrandOrderRepository {
 
         private final Map<PublicId, ErrandOrder> store = new ConcurrentHashMap<>();
@@ -251,6 +437,18 @@ public final class CommerceFakes {
                             && order.settlementState() != SettlementState.SETTLED)
                     .filter(order -> order.completedAt() != null && !order.completedAt().isAfter(requestedBefore))
                     .toList(), ErrandOrder::orderId, cursor, limit);
+        }
+
+        /** 与 jOOQ 侧同谓词：租户 + 当事人两把锁同时成立，游标按 ID 升序推进。 */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId,
+                                                                    String cursor, int pageSize) {
+            List<ErrandOrder> mine = store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> role == PartyRole.PUBLISHER
+                            ? partyId.equals(order.publisherId()) : partyId.equals(order.riderId()))
+                    .toList();
+            return page(mine, ErrandOrder::orderId, cursor, pageSize);
         }
 
         public synchronized List<ErrandOrder> all() {

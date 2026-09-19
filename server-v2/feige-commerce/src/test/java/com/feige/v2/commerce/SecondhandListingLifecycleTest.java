@@ -1,0 +1,245 @@
+package com.feige.v2.commerce;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService.ListingPage;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService.PublishListing;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService.RemoveListing;
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
+import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
+import com.feige.v2.commerce.domain.trade.SecondhandListing.State;
+import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 二手商品发布/浏览/下架的行为（V18 补列之后才可能存在的用例）。
+ *
+ * <p>这里守的三件事都是"没有列就没有真源"那一类：卖家身份只能来自签名态、跨校只能表现为 404、
+ * 状态迁移只能由条件更新裁决。上一次会话因为"根本不可能有适配器"把这条链路整个删掉了，
+ * 所以本测试与 {@code JooqSecondhandListingRepository} 是同一件事的两半——留其一就是孤儿代码。
+ */
+class SecondhandListingLifecycleTest {
+
+    private static final long TENANT = 101L;
+    private static final long OTHER_TENANT = 202L;
+    private static final Instant T0 = Instant.parse("2026-09-19T08:00:00Z");
+    private static final Money PRICE = Money.ofCnyMinor(19_900L);
+
+    private final TimeProvider.MutableTimeProvider time = TimeProvider.mutable(T0);
+    private final CommerceFakes.SecondhandListings listings = new CommerceFakes.SecondhandListings();
+    private final CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
+    private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
+    private final SecondhandListingApplicationService service = new SecondhandListingApplicationService(listings,
+            idempotency, identifiers, time);
+
+    private final PublicId seller = PublicId.random();
+    private final PublicId stranger = PublicId.random();
+    private final PublicId admin = PublicId.random();
+
+    private int keySequence;
+
+    @Test
+    @DisplayName("发布即 ON_SALE/v1，卖家取自签名态而不是命令")
+    void publishTakesSellerFromSignedContext() {
+        SecondhandListing published = publish(sellerTenant(), "全新考研英语真题", PRICE);
+
+        assertThat(published.state()).isEqualTo(State.ON_SALE);
+        assertThat(published.version()).isEqualTo(1L);
+        assertThat(published.sellerId()).isEqualTo(seller);
+        assertThat(published.viewCount()).isZero();
+        assertThat(published.conditionLevel()).isEqualTo(ConditionLevel.NEW);
+        assertThat(published.contactPolicy()).isEqualTo(ContactPolicy.DM_ONLY);
+    }
+
+    @Test
+    @DisplayName("同一幂等键重放返回首次那条商品，不再产生第二条在架记录")
+    void publishReplayReturnsFirstListingOnly() {
+        IdempotencyKey key = IdempotencyKey.of("publish-key-replay");
+        SecondhandListing first = service.publish(sellerTenant(), command("折叠自行车 九成新"), key);
+        SecondhandListing replay = service.publish(sellerTenant(), command("折叠自行车 九成新"), key);
+
+        assertThat(replay.listingId()).isEqualTo(first.listingId());
+        assertThat(listings.all()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("DATETIME(6) 语义：纳秒尾数在构造期归零，写库与读回是同一个值")
+    void publishTruncatesToMicros() {
+        time.set(Instant.parse("2026-09-19T08:00:00.123456789Z"));
+
+        SecondhandListing published = publish(sellerTenant(), "带纳秒尾数的商品", PRICE);
+
+        assertThat(published.createdAt()).isEqualTo(Instant.parse("2026-09-19T08:00:00.123456Z"));
+        assertThat(published.updatedAt()).isEqualTo(published.createdAt());
+    }
+
+    @Test
+    @DisplayName("浏览只出本校 ON_SALE；我发布的含终态；他校商品即使存在也只表现为 404")
+    void browseIsTenantScopedAndOnSaleOnly() {
+        SecondhandListing mine = publish(sellerTenant(), "校内可见的商品", PRICE);
+        SecondhandListing foreign = listing(OTHER_TENANT, State.ON_SALE, 1L);
+        SecondhandListing removed = listing(TENANT, State.REMOVED, 2L);
+        listings.put(foreign);
+        listings.put(removed);
+
+        CursorPage<SecondhandListing> browsable = service.browse(sellerTenant(), new ListingPage(null, 20));
+        assertThat(browsable.items()).extracting(SecondhandListing::listingId).containsExactly(mine.listingId());
+
+        CursorPage<SecondhandListing> own = service.myListings(sellerTenant(), new ListingPage(null, 20));
+        assertThat(own.items()).extracting(SecondhandListing::listingId).containsExactlyInAnyOrder(
+                mine.listingId(), removed.listingId());
+
+        assertDenied(() -> service.detail(sellerTenant(), foreign.listingId()), ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("已下架商品：本人可读，同校他人 403（不是 404，也不允许静默可读）")
+    void removedListingIsVisibleToOwnerOnly() {
+        SecondhandListing removed = listing(TENANT, State.REMOVED, 2L);
+        listings.put(removed);
+
+        assertThat(service.detail(sellerTenant(), removed.listingId()).state()).isEqualTo(State.REMOVED);
+        assertDenied(() -> service.detail(tenantOf(stranger, TENANT), removed.listingId()), ErrorCode.ACCESS_DENIED);
+    }
+
+    @Test
+    @DisplayName("卖家下架走状态 + 版本 CAS；两个并发下架只有一个成功")
+    void removeIsConditionalUnderConcurrency() throws Exception {
+        SecondhandListing published = publish(sellerTenant(), "只允许下架一次的商品", PRICE);
+        AtomicInteger conflicts = new AtomicInteger();
+        AtomicInteger succeeded = new AtomicInteger();
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int ignored = 0; ignored < 2; ignored++) {
+                pool.execute(() -> {
+                    ready.countDown();
+                    await(start);
+                    try {
+                        service.remove(sellerTenant(), new RemoveListing(TENANT, published.listingId(), null));
+                        succeeded.incrementAndGet();
+                    } catch (V2Exception failure) {
+                        if (failure.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
+                            conflicts.incrementAndGet();
+                        }
+                    }
+                });
+            }
+            ready.await(5, TimeUnit.SECONDS);
+            start.countDown();
+        } finally {
+            pool.shutdown();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+
+        assertThat(succeeded.get()).as("两个并发下架只能有一个写进去").isEqualTo(1);
+        assertThat(conflicts.get()).as("另一个必须收到乐观锁冲突").isEqualTo(1);
+        assertThat(listings.findById(published.listingId()).orElseThrow().state()).isEqualTo(State.REMOVED);
+    }
+
+    @Test
+    @DisplayName("他人无权下架；管理员无审批引用被拒；带审批引用可下架")
+    void administrativeRemovalRequiresApproval() {
+        SecondhandListing published = publish(sellerTenant(), "被举报的商品", PRICE);
+
+        assertDenied(() -> service.remove(tenantOf(stranger, TENANT),
+                new RemoveListing(TENANT, published.listingId(), null)), ErrorCode.ACCESS_DENIED);
+        assertDenied(() -> service.remove(tenantOf(admin, TENANT, ActorRole.SCHOOL_ADMIN),
+                new RemoveListing(TENANT, published.listingId(), "   ")), ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL);
+
+        SecondhandListing removed = service.remove(tenantOf(admin, TENANT, ActorRole.SCHOOL_ADMIN),
+                new RemoveListing(TENANT, published.listingId(), "举报工单-2026-09-19"));
+        assertThat(removed.state()).isEqualTo(State.REMOVED);
+        assertThat(removed.version()).isEqualTo(published.version() + 1);
+    }
+
+    @Test
+    @DisplayName("发布必须带幂等键；页大小越界直接 400 而不是静默钳制")
+    void commandGuardsAreUpFront() {
+        assertDenied(() -> service.publish(sellerTenant(), command("无幂等键的商品"), null),
+                ErrorCode.VALIDATION_FAILED);
+        assertDenied(() -> service.browse(sellerTenant(), new ListingPage(null, 0)), ErrorCode.VALIDATION_FAILED);
+        assertDenied(() -> service.myListings(sellerTenant(), new ListingPage(null, 101)),
+                ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("非 CNY 定价在聚合构造期即拒（商品价是下单比对的唯一可信来源）")
+    void onlyCnyPricingIsAccepted() {
+        PublishListing usd = new PublishListing(TENANT, "美元定价的商品", "描述正文", ConditionLevel.GOOD,
+                Money.ofMinor(1_000L, "USD"), null, List.of(), ContactPolicy.DM_ONLY);
+
+        assertDenied(() -> service.publish(sellerTenant(), usd, IdempotencyKey.of("publish-key-usd")),
+                ErrorCode.VALIDATION_FAILED);
+        assertThat(listings.all()).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ 夹具
+
+    private SecondhandListing publish(ActiveTenant actor, String title, Money price) {
+        return service.publish(actor, new PublishListing(actor.tenantId(), title, "描述正文", ConditionLevel.NEW,
+                price, null, List.of(), ContactPolicy.DM_ONLY), IdempotencyKey.of("publish-key-" + ++keySequence));
+    }
+
+    private PublishListing command(String title) {
+        return new PublishListing(TENANT, title, "描述正文", ConditionLevel.GOOD, PRICE, null, List.of(),
+                ContactPolicy.DM_ONLY);
+    }
+
+    private SecondhandListing listing(long tenantId, State state, long version) {
+        Instant created = T0.plusSeconds(version);
+        return new SecondhandListing(PublicId.random(), tenantId, seller, "已存在的商品标题", "描述正文",
+                ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY, state, 0L, created, created,
+                version);
+    }
+
+    private ActiveTenant sellerTenant() {
+        return tenantOf(seller, TENANT);
+    }
+
+    private static ActiveTenant tenantOf(PublicId actor, long tenantId) {
+        return tenantOf(actor, tenantId, ActorRole.STUDENT);
+    }
+
+    private static ActiveTenant tenantOf(PublicId actor, long tenantId, ActorRole role) {
+        return new ActiveTenant(actor, tenantId, tenantId, role, 1L, null);
+    }
+
+    private static void assertDenied(ThrowingCallable call, ErrorCode expected) {
+        Throwable thrown = catchThrowable(call);
+        assertThat(thrown).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) thrown).errorCode()).as("错误码：%s", thrown.getMessage()).isEqualTo(expected);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
+    }
+}

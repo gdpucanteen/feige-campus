@@ -40,6 +40,23 @@ public interface ErrandOrderRepository {
      */
     int countAcceptedBetween(long tenantId, PublicId riderId, Instant from, Instant to);
 
+    /**
+     * 我发布的（{@code PUBLISHER}）/ 我接的（{@code RIDER}）跑腿订单，按 ID 升序游标翻页
+     * （UUIDv7 即创建序，与二手 {@code SecondhandOrderRepository.findPageByParty} 同一条游标语义）。
+     *
+     * <p>租户与当事人两个条件同时进 {@code WHERE}，缺一不可：只按 {@code rider_id} 查会让任一订单号
+     * 跨校可读，只按租户查又翻不出"我的"。契约的 {@code state} 过滤这里不提供——
+     * {@code ErrandOrderState} 是订单/付款/结算三轴的展示派生值，且域内多一个 {@code EXPIRED}
+     * （契约枚举里没有），拿契约值去谓词 {@code order_state} 会静默返回错集。
+     */
+    CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
+                                            int pageSize);
+
+    /** 列表的角色视角：同一条订单在下单人与骑手两侧的时间线不同。 */
+    enum PartyRole {
+        PUBLISHER, RIDER
+    }
+
     /** 无人接单超时扫描。 */
     CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor, int limit);
 
