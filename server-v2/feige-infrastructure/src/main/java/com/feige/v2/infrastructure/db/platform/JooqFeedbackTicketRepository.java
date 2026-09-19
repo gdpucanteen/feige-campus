@@ -1,0 +1,184 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.pageOf;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireColumn;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireInstant;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireNextVersion;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.operation.FeedbackTicket;
+import com.feige.v2.platform.port.FeedbackTicketRepository;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code feedback_ticket} 的 jOOQ 仓储（V7）。
+ *
+ * <p>两条契约的落点：
+ * <ul>
+ *   <li><b>联系方式是密文列</b>（{@code contact_ciphertext}，AAD 绑
+ *       {@code feedback_ticket:&lt;id&gt;:contact}）：{@link #findById} 承载受理/结单这类显式
+ *       处理动作，返回完整事实；{@link #listByState} / {@link #listMine} 是列表路径，按端口
+ *       契约"列表接口不得回传联系方式"，读取时**不选** {@code contact_ciphertext} 列
+ *       （与题库 listStems 不选答案列同一手法）——SQL 层拿不到才叫拿不到，取出后再抹不是。</li>
+ *   <li><b>状态机推进是 CAS</b>：{@code WHERE id=? AND tenant_id=? AND version=?} 查影响行数，
+ *       两名管理员同时受理同一单时后提交者拿到 {@code false} 必须重读。</li>
+ * </ul>
+ *
+ * <p>主键冲突（反馈 id 被复用）不是"已存在"的业务语义，照抛 CONFLICT；
+ * {@code insert} 的 {@code boolean} 只表达"本次真正写入"。
+ */
+public final class JooqFeedbackTicketRepository implements FeedbackTicketRepository {
+
+    private static final Table<?> TICKET = table(name("feedback_ticket"));
+    private static final Field<byte[]> ID = field(name("id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<byte[]> ACCOUNT_ID = field(name("account_id"), byte[].class);
+    private static final Field<String> KIND = field(name("kind"), String.class);
+    private static final Field<byte[]> DETAIL = field(name("detail_ciphertext"), byte[].class);
+    private static final Field<byte[]> CONTACT = field(name("contact_ciphertext"), byte[].class);
+    private static final Field<String> STATE = field(name("state"), String.class);
+    private static final Field<byte[]> HANDLER_ID = field(name("handler_id"), byte[].class);
+    private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
+    private static final Field<Long> VERSION = field(name("version"), Long.class);
+
+    private static final Field<?>[] FULL_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT,
+            STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+    /** 列表投影：不含 contact_ciphertext（端口契约：列表不回传联系方式）。 */
+    private static final Field<?>[] LIST_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL,
+            STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+
+    private final DSLContext dsl;
+    private final AesGcmCipher cipher;
+
+    public JooqFeedbackTicketRepository(DSLContext dsl, AesGcmCipher cipher) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
+    }
+
+    @Override
+    public boolean insert(FeedbackTicket ticket) {
+        Objects.requireNonNull(ticket, "ticket");
+        try {
+            dsl.insertInto(TICKET)
+                    .set(ID, bytes(ticket.id()))
+                    .set(TENANT_ID, ticket.tenantId())
+                    .set(ACCOUNT_ID, bytes(ticket.accountId()))
+                    .set(KIND, ticket.kind())
+                    .set(DETAIL, cipher.encrypt(ticket.detail(), aad(ticket.id(), "detail")))
+                    .set(CONTACT, ticket.contact() == null ? null
+                            : cipher.encrypt(ticket.contact(), aad(ticket.id(), "contact")))
+                    .set(STATE, ticket.state())
+                    .set(HANDLER_ID, bytes(ticket.handlerId()))
+                    .set(CREATED_AT, utc(ticket.createdAt()))
+                    .set(CLOSED_AT, utc(ticket.closedAt()))
+                    .set(VERSION, ticket.version())
+                    .execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            // 表上只有 PRIMARY 唯一键：冲突只能是反馈 id 被复用（调用方 bug），不翻译成"已存在"
+            throw ErrorCode.CONFLICT.of("反馈工单 id 冲突: " + duplicateKeyDetail(ex));
+        }
+        return true;
+    }
+
+    @Override
+    public Optional<FeedbackTicket> findById(PublicId id) {
+        return dsl.select(FULL_COLUMNS)
+                .from(TICKET)
+                .where(ID.eq(bytes(id)))
+                .orderBy(ID)
+                .limit(1)
+                .fetch(row -> map(row, true))
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public boolean update(FeedbackTicket ticket, long expectedVersion) {
+        Objects.requireNonNull(ticket, "ticket");
+        requireNextVersion(ticket.version(), expectedVersion + 1, "FeedbackTicket", ticket.id());
+        return dsl.update(TICKET)
+                .set(STATE, ticket.state())
+                .set(HANDLER_ID, bytes(ticket.handlerId()))
+                .set(CLOSED_AT, utc(ticket.closedAt()))
+                .set(VERSION, ticket.version())
+                .where(ID.eq(bytes(ticket.id())))
+                .and(TENANT_ID.eq(ticket.tenantId()))
+                .and(VERSION.eq(expectedVersion))
+                .execute() == 1;
+    }
+
+    @Override
+    public CursorPage<FeedbackTicket> listByState(long tenantId, String state, PublicId cursor, int limit) {
+        return page(keyset(cursor).and(TENANT_ID.eq(tenantId)).and(STATE.eq(state)), limit);
+    }
+
+    @Override
+    public CursorPage<FeedbackTicket> listMine(PublicId accountId, PublicId cursor, int limit) {
+        // 端口签名只有 account_id（本人自查路径）：归属谓词即 account_id 本身，再无任何放宽
+        return page(keyset(cursor).and(ACCOUNT_ID.eq(bytes(accountId))), limit);
+    }
+
+    private Condition keyset(PublicId cursor) {
+        return cursor == null ? org.jooq.impl.DSL.trueCondition() : ID.greaterThan(bytes(cursor));
+    }
+
+    private CursorPage<FeedbackTicket> page(Condition condition, int limit) {
+        // limit+1 探测式翻页：多取一条只为判定 hasMore；contact_ciphertext 不在投影里
+        List<FeedbackTicket> fetched = dsl.select(LIST_COLUMNS)
+                .from(TICKET)
+                .where(condition)
+                .orderBy(ID)
+                .limit(limit + 1)
+                .fetch(row -> map(row, false));
+        return pageOf(fetched, limit, ticket -> ticket.id().value());
+    }
+
+    private FeedbackTicket map(Record row, boolean withContact) {
+        PublicId ticketId = requireColumn(id(row.get(ID)), "id", "FeedbackTicket", null);
+        byte[] detail = requireColumn(row.get(DETAIL), "detail_ciphertext", "FeedbackTicket", ticketId);
+        return new FeedbackTicket(ticketId,
+                requireColumn(row.get(TENANT_ID), "tenant_id", "FeedbackTicket", ticketId),
+                id(row.get(ACCOUNT_ID)),
+                requireColumn(row.get(KIND), "kind", "FeedbackTicket", ticketId),
+                new String(cipher.decrypt(detail, aad(ticketId, "detail")), StandardCharsets.UTF_8),
+                withContact && row.get(CONTACT) != null
+                        ? new String(cipher.decrypt(row.get(CONTACT), aad(ticketId, "contact")),
+                                StandardCharsets.UTF_8)
+                        : null,
+                requireColumn(row.get(STATE), "state", "FeedbackTicket", ticketId),
+                id(row.get(HANDLER_ID)),
+                requireInstant(row.get(CREATED_AT), "created_at", "FeedbackTicket", ticketId),
+                instant(row.get(CLOSED_AT)),
+                requireColumn(row.get(VERSION), "version", "FeedbackTicket", ticketId));
+    }
+
+    private static String aad(PublicId id, String column) {
+        return "feedback_ticket:" + id.value() + ":" + column;
+    }
+}

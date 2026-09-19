@@ -1,0 +1,133 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.port.AdminReadGateway.AdminField;
+import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
+import com.feige.v2.platform.port.AdminReadGateway.AdminStatRow;
+import com.feige.v2.platform.port.AdminReadGateway.TenantScoped;
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+
+/**
+ * {@link JooqAdminReadGateway} 的断言：SQL 层租户收窄（tenant_id IN filter）、
+ * 反馈联系方式列不进 SELECT 但以 masked 字段行登记、统计按租户分组。
+ */
+class JooqAdminReadGatewayTest {
+
+    private static final Field<byte[]> F_ID = field(name("id"), byte[].class);
+    private static final Field<Long> F_TENANT = field(name("tenant_id"), Long.class);
+    private static final Field<String> F_STATE = field(name("state"), String.class);
+    private static final Field<LocalDateTime> F_CREATED =
+            field(name("created_at"), LocalDateTime.class);
+    private static final Field<String> F_KIND = field(name("kind"), String.class);
+
+    private RecordingDatabase db;
+    private JooqAdminReadGateway gateway;
+    private PublicId requesterId;
+
+    @BeforeEach
+    void setUp() {
+        db = new RecordingDatabase(SQLDialect.MYSQL);
+        gateway = new JooqAdminReadGateway(db.dsl());
+        requesterId = PublicId.random();
+    }
+
+    private Object[] feedbackRow(PublicId id) {
+        return new Object[] {com.feige.v2.infrastructure.db.UuidBytes.toBytes(id.uuid()), 7L, "OPEN",
+                LocalDateTime.ofInstant(Instant.parse("2026-09-19T02:00:00Z"), ZoneOffset.UTC),
+                "BUG"};
+    }
+
+    @Test
+    @DisplayName("list：租户谓词进 WHERE（IN filter）；联系方式列不在投影，但登记为 masked 字段")
+    void listNarrowedAndMasked() {
+        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND},
+                feedbackRow(PublicId.random()));
+
+        CursorPage<AdminRow> page = gateway.list(TenantScoped.self(7L, requesterId),
+                "FEEDBACK_TICKET", null, 10);
+
+        assertThat(db.wherePart()).contains("`tenant_id` in").contains("`tenant_id` in (?)");
+        assertThat(db.last().normalised()).doesNotContain("contact_ciphertext");
+        assertThat(page.items()).hasSize(1);
+        AdminRow row = page.items().get(0);
+        assertThat(row.tenantId()).isEqualTo(7L);
+        assertThat(row.maskedFieldNames()).containsExactly("contact_ciphertext");
+        AdminField masked = row.fields().stream()
+                .filter(AdminField::masked).findFirst().orElseThrow();
+        assertThat(masked.value()).isEqualTo("[MASKED]");
+    }
+
+    @Test
+    @DisplayName("list：未登记 subjectType 直接拒绝（不回退成任意表查询）")
+    void unknownSubjectRejected() {
+        assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "SECRET_TABLE",
+                null, 10))
+                .isInstanceOf(V2Exception.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(db.executed()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("stats：GROUP BY tenant_id，按租户分组返回，绝不返回未收窄总量")
+    void statsGroupedByTenant() {
+        db.enqueueRows(new Field<?>[] {F_TENANT, field(name("count"), Long.class)},
+                new Object[] {7L, 12L});
+
+        List<AdminStatRow> stats = gateway.stats(TenantScoped.self(7L, requesterId),
+                "FEEDBACK_TICKET",
+                Instant.parse("2026-09-01T00:00:00Z"), Instant.parse("2026-09-19T00:00:00Z"));
+
+        String sql = db.last().normalised();
+        assertThat(sql).contains("group by");
+        assertThat(db.wherePart()).contains("`tenant_id` in").contains("`created_at`");
+        assertThat(stats).hasSize(1);
+        assertThat(stats.get(0).tenantId()).isEqualTo(7L);
+        assertThat(stats.get(0).metric()).isEqualTo("count");
+        assertThat(stats.get(0).value()).isEqualTo(12L);
+    }
+
+    @Test
+    @DisplayName("exportBatch：同一投影、同一收窄（与 list 共用），供导出门禁核对")
+    void exportBatchSameNarrowing() {
+        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND},
+                feedbackRow(PublicId.random()));
+
+        List<AdminRow> batch = gateway.exportBatch(TenantScoped.self(7L, requesterId),
+                "FEEDBACK_TICKET", null, 500);
+
+        assertThat(db.wherePart()).contains("`tenant_id` in");
+        assertThat(batch).hasSize(1);
+        assertThat(batch.get(0).subjectType()).isEqualTo("FEEDBACK_TICKET");
+    }
+
+    @Test
+    @DisplayName("跨校显式授权：filter 为显式集合时 IN 条件展开")
+    void crossTenantExplicitScope() {
+        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND},
+                feedbackRow(PublicId.random()));
+
+        gateway.list(new TenantScoped(7L, List.of(7L, 9L), true, requesterId), "FEEDBACK_TICKET",
+                null, 10);
+
+        assertThat(db.wherePart()).contains("`tenant_id` in (?, ?)");
+    }
+}

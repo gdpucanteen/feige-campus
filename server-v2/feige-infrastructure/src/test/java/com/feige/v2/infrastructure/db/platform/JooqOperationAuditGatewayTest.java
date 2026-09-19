@@ -1,0 +1,158 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.function.Function;
+
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+
+/**
+ * {@link JooqOperationAuditGateway} 的语句形状断言：append-only（全文件无 UPDATE/DELETE）、
+ * 平台级行集按 {@code tenant_id IS NULL} 显式读、摘要密文 AAD 绑行。
+ */
+class JooqOperationAuditGatewayTest {
+
+    private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
+
+    private static final Field<byte[]> ID = field(name("id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<byte[]> ACTOR_ID = field(name("actor_id"), byte[].class);
+    private static final Field<String> ACTOR_ROLE = field(name("actor_role"), String.class);
+    private static final Field<String> ACTION = field(name("action"), String.class);
+    private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
+    private static final Field<String> TARGET_ID = field(name("target_id"), String.class);
+    private static final Field<byte[]> BEFORE_SUMMARY = field(name("before_summary_ciphertext"), byte[].class);
+    private static final Field<byte[]> AFTER_SUMMARY = field(name("after_summary_ciphertext"), byte[].class);
+    private static final Field<String> REASON = field(name("reason"), String.class);
+    private static final Field<String> APPROVAL_REF = field(name("approval_ref"), String.class);
+    private static final Field<String> TRACE_ID = field(name("trace_id"), String.class);
+    private static final Field<String> IP_PREFIX = field(name("ip_prefix"), String.class);
+    private static final Field<java.time.LocalDateTime> OCCURRED_AT =
+            field(name("occurred_at"), java.time.LocalDateTime.class);
+
+    private static final Field<?>[] ROW = {ID, TENANT_ID, ACTOR_ID, ACTOR_ROLE, ACTION, TARGET_TYPE,
+            TARGET_ID, BEFORE_SUMMARY, AFTER_SUMMARY, REASON, APPROVAL_REF, TRACE_ID, IP_PREFIX,
+            OCCURRED_AT};
+
+    private static final Function<String, byte[]> BYTES =
+            text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
+
+    private RecordingDatabase db;
+    private AesGcmCipher cipher;
+    private JooqOperationAuditGateway gateway;
+    private PublicId entryId;
+    private PublicId actorId;
+
+    @BeforeEach
+    void setUp() {
+        db = new RecordingDatabase(SQLDialect.MYSQL);
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        cipher = new AesGcmCipher(key);
+        gateway = new JooqOperationAuditGateway(db.dsl(), cipher);
+        entryId = PublicId.random();
+        actorId = PublicId.random();
+    }
+
+    private OperationAuditEntry entry() {
+        return OperationAuditEntry.of(entryId, 7L, actorId, ActorRole.SCHOOL_ADMIN, "FORCE_REFUND",
+                "payment_order", PublicId.random(), "用户申诉全额退款", "trace-abc", "10.1.2", T0)
+                .withSummaries("调整前余额 100", "调整后余额 0")
+                .withApproval("APPROVAL-1");
+    }
+
+    private Object[] row(OperationAuditEntry source) {
+        return new Object[] {BYTES.apply(source.id().value()), source.tenantId(),
+                BYTES.apply(source.actorId().value()), source.actorRole().name(), source.action(),
+                source.targetType(),
+                source.targetId() == null ? null : source.targetId().value(),
+                cipher.encrypt("调整前余额 100", "operation_audit:" + source.id().value() + ":before"),
+                cipher.encrypt("调整后余额 0", "operation_audit:" + source.id().value() + ":after"),
+                source.reason(), source.approvalRef(), source.traceId(), source.ipPrefix(),
+                LocalDateTime.ofInstant(source.occurredAt(), ZoneOffset.UTC)};
+    }
+
+    @Test
+    @DisplayName("append：只有 INSERT；摘要走密文、角色落枚举名、平台级行 tenant_id 为 NULL 绑定")
+    void appendInsertsEncryptedSummaries() {
+        gateway.append(entry());
+
+        assertThat(db.lastSql()).startsWith("insert into");
+        assertThat(db.lastBindings()).contains("SCHOOL_ADMIN", "FORCE_REFUND");
+        // 平台级审计行：tenant_id 显式 NULL 绑定
+        gateway.append(OperationAuditEntry.of(PublicId.random(), null, actorId, ActorRole.PLATFORM_ADMIN,
+                "CROSS_TENANT_READ", "cross_tenant_analytics_view", null, "跨校统计读取",
+                null, null, T0).withSummaries("schools=[1,2]", null));
+        assertThat(db.lastBindings()).containsNull();
+    }
+
+    @Test
+    @DisplayName("append-only：任何查询路径都不产生 UPDATE/DELETE")
+    void appendOnlyByConstruction() {
+        gateway.append(entry());
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listByActor(7L, actorId, null, 10);
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listPlatformLevel(null, 10);
+        db.enqueueRows(ROW, row(entry()));
+        gateway.findById(entryId);
+
+        assertThat(db.executed()).allSatisfy(executed -> {
+            String sql = executed.normalised();
+            assertThat(sql.startsWith("insert") || sql.startsWith("select"))
+                    .as("审计网关只允许追加与查询: " + sql)
+                    .isTrue();
+        });
+    }
+
+    @Test
+    @DisplayName("listPlatformLevel：谓词就是 tenant_id IS NULL；listByActor 按租户 + 操作者收窄")
+    void platformLevelPredicate() {
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listPlatformLevel(entryId, 10);
+        assertThat(db.wherePart()).contains("`tenant_id` is null").contains("`id` > ?");
+
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listByActor(7L, actorId, null, 10);
+        assertThat(db.wherePart()).contains("`tenant_id` = ?").contains("`actor_id` = ?");
+    }
+
+    @Test
+    @DisplayName("findById：摘要密文解回、手工编码 target_id 读回 null（原文留在库内）")
+    void findByIdDecryptsSummaries() {
+        db.enqueueRows(ROW, row(entry()));
+        OperationAuditEntry loaded = gateway.findById(entryId).orElseThrow();
+
+        assertThat(loaded.beforeSummary()).isEqualTo("调整前余额 100");
+        assertThat(loaded.afterSummary()).isEqualTo("调整后余额 0");
+        assertThat(loaded.approvalRef()).isEqualTo("APPROVAL-1");
+        assertThat(loaded.platformLevel()).isFalse();
+    }
+
+    @Test
+    @DisplayName("listByActor：limit+1 探测翻页")
+    void listPagination() {
+        db.enqueueRows(ROW, row(entry()), row(entry()));
+        CursorPage<OperationAuditEntry> page = gateway.listByActor(7L, actorId, null, 1);
+
+        assertThat(page.hasMore()).isTrue();
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.nextCursor()).isNotNull();
+    }
+}

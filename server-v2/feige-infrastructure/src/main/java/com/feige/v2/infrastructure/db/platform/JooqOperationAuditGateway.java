@@ -1,0 +1,182 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.pageOf;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireColumn;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireInstant;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.truncate;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.port.OperationAuditGateway;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code operation_audit} 的 jOOQ 网关（V2，<b>append-only</b>）。
+ *
+ * <p>审计行的结构性质：本类只有 {@link #append}（INSERT）与读路径，没有任何 UPDATE/DELETE
+ * 语句——审计"永不被改写"靠的是 grep 可验证的类形状，不靠评审记忆。
+ * 读写要点：
+ * <ul>
+ *   <li>{@code before/after} 摘要按端口契约"实现负责加密封存"落
+ *       {@code *_summary_ciphertext}（AAD 绑 {@code operation_audit:&lt;id&gt;:before|after}）；</li>
+ *   <li>{@code tenant_id} 可空 = 平台级跨校操作的表达方式，
+ *       {@link #listPlatformLevel} 按端口签名显式读这一行集（{@code tenant_id IS NULL}）；</li>
+ *   <li>{@code target_id} 列是 VARCHAR(64) 的"UUIDv7 或稳定编码"，领域侧为 PublicId 时存
+ *       {@code value()}；读取还原为 PublicId，手工编码（如 {@code school:100}）在领域类型里
+ *       无处安放，读回为 {@code null}（记录在本类 javadoc 的形状差清单里）。</li>
+ * </ul>
+ */
+public final class JooqOperationAuditGateway implements OperationAuditGateway {
+
+    private static final Table<?> AUDIT = table(name("operation_audit"));
+    private static final Field<byte[]> ID = field(name("id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<byte[]> ACTOR_ID = field(name("actor_id"), byte[].class);
+    private static final Field<String> ACTOR_ROLE = field(name("actor_role"), String.class);
+    private static final Field<String> ACTION = field(name("action"), String.class);
+    private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
+    private static final Field<String> TARGET_ID = field(name("target_id"), String.class);
+    private static final Field<byte[]> BEFORE_SUMMARY = field(name("before_summary_ciphertext"), byte[].class);
+    private static final Field<byte[]> AFTER_SUMMARY = field(name("after_summary_ciphertext"), byte[].class);
+    private static final Field<String> REASON = field(name("reason"), String.class);
+    private static final Field<String> APPROVAL_REF = field(name("approval_ref"), String.class);
+    private static final Field<String> TRACE_ID = field(name("trace_id"), String.class);
+    private static final Field<String> IP_PREFIX = field(name("ip_prefix"), String.class);
+    private static final Field<LocalDateTime> OCCURRED_AT = field(name("occurred_at"), LocalDateTime.class);
+
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ACTOR_ID, ACTOR_ROLE, ACTION, TARGET_TYPE,
+            TARGET_ID, BEFORE_SUMMARY, AFTER_SUMMARY, REASON, APPROVAL_REF, TRACE_ID, IP_PREFIX, OCCURRED_AT};
+
+    private final DSLContext dsl;
+    private final AesGcmCipher cipher;
+
+    public JooqOperationAuditGateway(DSLContext dsl, AesGcmCipher cipher) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
+    }
+
+    @Override
+    public void append(OperationAuditEntry entry) {
+        Objects.requireNonNull(entry, "entry");
+        dsl.insertInto(AUDIT)
+                .set(ID, bytes(entry.id()))
+                .set(TENANT_ID, entry.tenantId())
+                .set(ACTOR_ID, bytes(requireColumn(entry.actorId(), "actor_id", "OperationAudit", entry.id())))
+                .set(ACTOR_ROLE, requireColumn(entry.actorRole(), "actor_role", "OperationAudit",
+                        entry.id()).name())
+                .set(ACTION, requireColumn(entry.action(), "action", "OperationAudit", entry.id()))
+                .set(TARGET_TYPE,
+                        requireColumn(entry.targetType(), "target_type", "OperationAudit", entry.id()))
+                .set(TARGET_ID, entry.targetId() == null ? null : entry.targetId().value())
+                .set(BEFORE_SUMMARY, entry.beforeSummary() == null ? null
+                        : cipher.encrypt(entry.beforeSummary(), aad(entry.id(), "before")))
+                .set(AFTER_SUMMARY, entry.afterSummary() == null ? null
+                        : cipher.encrypt(entry.afterSummary(), aad(entry.id(), "after")))
+                .set(REASON, truncate(entry.reason(), 1024))
+                .set(APPROVAL_REF, truncate(entry.approvalRef(), 128))
+                .set(TRACE_ID, truncate(entry.traceId(), 64))
+                .set(IP_PREFIX, truncate(entry.ipPrefix(), 64))
+                .set(OCCURRED_AT, utc(requireColumn(entry.occurredAt(), "occurred_at",
+                        "OperationAudit", entry.id())))
+                .execute();
+        // append-only：没有更新路径。失败让 INSERT 异常照抛，审计缺口必须可见。
+    }
+
+    @Override
+    public CursorPage<OperationAuditEntry> listByActor(long tenantId, PublicId actorId, PublicId cursor,
+                                                       int limit) {
+        return page(keyset(cursor)
+                .and(TENANT_ID.eq(tenantId))
+                .and(ACTOR_ID.eq(bytes(actorId))), limit);
+    }
+
+    @Override
+    public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit) {
+        // 平台级操作的显式行集：tenant_id IS NULL 本身就是查询条件（而非"去掉租户条件"）
+        return page(keyset(cursor).and(TENANT_ID.isNull()), limit);
+    }
+
+    @Override
+    public Optional<OperationAuditEntry> findById(PublicId id) {
+        return dsl.select(COLUMNS)
+                .from(AUDIT)
+                .where(ID.eq(bytes(id)))
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
+    private Condition keyset(PublicId cursor) {
+        return cursor == null ? org.jooq.impl.DSL.trueCondition() : ID.greaterThan(bytes(cursor));
+    }
+
+    private CursorPage<OperationAuditEntry> page(Condition condition, int limit) {
+        List<OperationAuditEntry> fetched = dsl.select(COLUMNS)
+                .from(AUDIT)
+                .where(condition)
+                .orderBy(ID)
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, entry -> entry.id().value());
+    }
+
+    private OperationAuditEntry map(Record row) {
+        PublicId entryId = requireColumn(id(row.get(ID)), "id", "OperationAudit", null);
+        return new OperationAuditEntry(entryId,
+                row.get(TENANT_ID),
+                requireColumn(id(row.get(ACTOR_ID)), "actor_id", "OperationAudit", entryId),
+                parseRole(row.get(ACTOR_ROLE), entryId),
+                requireColumn(row.get(ACTION), "action", "OperationAudit", entryId),
+                requireColumn(row.get(TARGET_TYPE), "target_type", "OperationAudit", entryId),
+                parseTargetId(row.get(TARGET_ID)),
+                decryptSummary(row.get(BEFORE_SUMMARY), entryId, "before"),
+                decryptSummary(row.get(AFTER_SUMMARY), entryId, "after"),
+                row.get(REASON),
+                row.get(APPROVAL_REF),
+                row.get(TRACE_ID),
+                row.get(IP_PREFIX),
+                requireInstant(row.get(OCCURRED_AT), "occurred_at", "OperationAudit", entryId));
+    }
+
+    private String decryptSummary(byte[] ciphertext, PublicId entryId, String stage) {
+        return ciphertext == null ? null
+                : new String(cipher.decrypt(ciphertext, aad(entryId, stage)), StandardCharsets.UTF_8);
+    }
+
+    private static ActorRole parseRole(String raw, PublicId entryId) {
+        try {
+            return ActorRole.valueOf(requireColumn(raw, "actor_role", "OperationAudit", entryId));
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.INTERNAL_ERROR.of("审计行 " + entryId.value() + " 的 actor_role 非法: " + raw);
+        }
+    }
+
+    /** 手工编码的 target_id（如 school:100）不是 PublicId：读回 null，原文留在库内可按行审计。 */
+    private static PublicId parseTargetId(String raw) {
+        return raw == null || !PublicId.isValid(raw) ? null : PublicId.parse(raw);
+    }
+
+    private static String aad(PublicId id, String stage) {
+        return "operation_audit:" + id.value() + ":" + stage;
+    }
+}

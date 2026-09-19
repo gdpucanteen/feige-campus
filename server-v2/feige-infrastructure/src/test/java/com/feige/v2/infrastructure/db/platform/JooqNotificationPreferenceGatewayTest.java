@@ -1,0 +1,119 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.security.SecureRandom;
+import java.time.LocalTime;
+import java.time.ZoneId;
+
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.port.NotificationPreferenceGateway.Preference;
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+
+/**
+ * {@link JooqNotificationPreferenceGateway} 的语句形状断言：缺失行 = 全部开启（缺配置不等于禁言）、
+ * 免打扰时区随行读取、推送 token/手机号密文按 AAD 解回。
+ */
+class JooqNotificationPreferenceGatewayTest {
+
+    private static final Field<byte[]> ACCOUNT_ID = field(name("account_id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<String> MUTED_KINDS = field(name("muted_kinds"), String.class);
+    private static final Field<LocalTime> QUIET_START = field(name("quiet_start"), LocalTime.class);
+    private static final Field<LocalTime> QUIET_END = field(name("quiet_end"), LocalTime.class);
+    private static final Field<String> QUIET_ZONE = field(name("quiet_zone"), String.class);
+    private static final Field<Boolean> SMS_DISABLED = field(name("sms_disabled"), Boolean.class);
+    private static final Field<Boolean> PUSH_DISABLED = field(name("push_disabled"), Boolean.class);
+    private static final Field<byte[]> PUSH_TOKEN = field(name("push_token_ciphertext"), byte[].class);
+    private static final Field<byte[]> PHONE = field(name("account", "phone_ciphertext"), byte[].class);
+
+    private RecordingDatabase db;
+    private AesGcmCipher cipher;
+    private JooqNotificationPreferenceGateway gateway;
+    private PublicId accountId;
+
+    @BeforeEach
+    void setUp() {
+        db = new RecordingDatabase(SQLDialect.MYSQL);
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        cipher = new AesGcmCipher(key);
+        gateway = new JooqNotificationPreferenceGateway(db.dsl(), cipher);
+        accountId = PublicId.random();
+    }
+
+    private Object[] preferenceRow() {
+        return new Object[] {
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(accountId.uuid()),
+                7L, "COMMENT,LIKE", LocalTime.of(22, 0), LocalTime.of(7, 0), "Asia/Shanghai",
+                Boolean.TRUE, Boolean.FALSE,
+                cipher.encrypt("device-token-1",
+                        "notification_preference:" + accountId.value() + ":push_token")};
+    }
+
+    @Test
+    @DisplayName("of：缺失行 = Preference.allOn（缺配置绝不解释成禁言）")
+    void missingRowMeansAllOn() {
+        Preference preference = gateway.of(accountId);
+
+        assertThat(db.wherePart()).contains("`account_id` = ?");
+        assertThat(preference.muted("LIKE")).isFalse();
+        assertThat(preference.smsAllowed()).isTrue();
+        assertThat(preference.pushAllowed()).isTrue();
+        assertThat(preference.inQuietHours(java.time.Instant.now())).isFalse();
+    }
+
+    @Test
+    @DisplayName("of：CSV 退订清单 + 免打扰窗口 + 随行时区（跨零点窗口可判定）")
+    void preferenceRoundTrip() {
+        db.enqueueRows(new Field<?>[] {ACCOUNT_ID, TENANT_ID, MUTED_KINDS, QUIET_START, QUIET_END,
+                QUIET_ZONE, SMS_DISABLED, PUSH_DISABLED, PUSH_TOKEN}, preferenceRow());
+
+        Preference preference = gateway.of(accountId);
+
+        assertThat(preference.muted("LIKE")).isTrue();
+        assertThat(preference.muted("FOLLOW")).isFalse();
+        assertThat(preference.smsAllowed()).isFalse();
+        assertThat(preference.pushAllowed()).isTrue();
+        assertThat(preference.quietZone()).isEqualTo(ZoneId.of("Asia/Shanghai"));
+        assertThat(preference.inQuietHours(java.time.Instant.parse("2026-09-19T23:30:00Z")))
+                .as("UTC 23:30 = 上海 07:30，落在 22:00~次日 07:00 的窗口外")
+                .isFalse();
+        assertThat(preference.inQuietHours(java.time.Instant.parse("2026-09-19T15:00:00Z")))
+                .as("UTC 15:00 = 上海 23:00，落在窗口内")
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("pushToken：密文按 AAD 解回；缺失行/缺失列返回空（渠道不可用应降级）")
+    void pushTokenDecryption() {
+        // pushToken 只投影 1 列，行值必须同形：token 密文按实现的 AAD 构造。
+        db.enqueueRows(new Field<?>[] {PUSH_TOKEN},
+                new Object[] {cipher.encrypt("device-token-1",
+                        "notification_preference:" + accountId.value() + ":push_token")});
+        assertThat(gateway.pushToken(accountId)).contains("device-token-1");
+
+        assertThat(gateway.pushToken(PublicId.random())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("phoneNumberForSms：读 account 的字段级加密手机号（AAD 绑账号）")
+    void phoneNumberFromAccount() {
+        db.enqueueRows(new Field<?>[] {PHONE},
+                new Object[] {cipher.encrypt("+8613800000000",
+                        "account:" + accountId.value() + ":phone")});
+
+        assertThat(gateway.phoneNumberForSms(accountId)).contains("+8613800000000");
+        assertThat(db.lastSql()).contains("account");
+
+        assertThat(gateway.phoneNumberForSms(PublicId.random())).isEmpty();
+    }
+}

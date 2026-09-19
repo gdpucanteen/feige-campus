@@ -1,0 +1,181 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.function.Function;
+
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.operation.FeedbackTicket;
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+
+/**
+ * {@link JooqFeedbackTicketRepository} 的语句形状断言：列表投影不选 contact_ciphertext
+ * （端口契约"列表不得回传联系方式"）、状态推进 CAS 落在 id+tenant+version、
+ * PRIMARY 1062 不被翻译成"已存在"。
+ */
+class JooqFeedbackTicketRepositoryTest {
+
+    private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
+    private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
+
+    private static final Field<byte[]> ID = field(name("id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<byte[]> ACCOUNT_ID = field(name("account_id"), byte[].class);
+    private static final Field<String> KIND = field(name("kind"), String.class);
+    private static final Field<byte[]> DETAIL = field(name("detail_ciphertext"), byte[].class);
+    private static final Field<byte[]> CONTACT = field(name("contact_ciphertext"), byte[].class);
+    private static final Field<String> STATE = field(name("state"), String.class);
+    private static final Field<byte[]> HANDLER_ID = field(name("handler_id"), byte[].class);
+    private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
+    private static final Field<Long> VERSION = field(name("version"), Long.class);
+
+    private static final Field<?>[] FULL_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT,
+            STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+    private static final Field<?>[] LIST_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL,
+            STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+
+    private static final Function<String, byte[]> BYTES =
+            text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
+
+    private RecordingDatabase db;
+    private AesGcmCipher cipher;
+    private JooqFeedbackTicketRepository repository;
+    private PublicId ticketId;
+    private PublicId accountId;
+    private PublicId handlerId;
+
+    @BeforeEach
+    void setUp() {
+        db = new RecordingDatabase(SQLDialect.MYSQL);
+        cipher = new AesGcmCipher(newAesKey());
+        repository = new JooqFeedbackTicketRepository(db.dsl(), cipher);
+        ticketId = PublicId.random();
+        accountId = PublicId.random();
+        handlerId = PublicId.random();
+    }
+
+    private static byte[] newAesKey() {
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        return key;
+    }
+
+    private FeedbackTicket open() {
+        return FeedbackTicket.open(ticketId, 100L, accountId, "BUG", "详情正文", "13800000000", T0);
+    }
+
+    private String detailAad() {
+        return "feedback_ticket:" + ticketId.value() + ":detail";
+    }
+
+    private String contactAad() {
+        return "feedback_ticket:" + ticketId.value() + ":contact";
+    }
+
+    private Object[] fullRow(FeedbackTicket ticket) {
+        return new Object[] {BYTES.apply(ticket.id().value()), ticket.tenantId(),
+                BYTES.apply(ticket.accountId().value()), ticket.kind(),
+                cipher.encrypt(ticket.detail(), detailAad()),
+                cipher.encrypt(ticket.contact(), contactAad()),
+                ticket.state(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
+    }
+
+    /** 列表投影没有 contact 列，行值必须按 LIST_COLUMNS 的 10 列序提供。 */
+    private Object[] listRow(FeedbackTicket ticket) {
+        return new Object[] {BYTES.apply(ticket.id().value()), ticket.tenantId(),
+                BYTES.apply(ticket.accountId().value()), ticket.kind(),
+                cipher.encrypt(ticket.detail(), detailAad()),
+                ticket.state(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
+    }
+
+    @Test
+    @DisplayName("insert：正常写入绑定 OPEN 状态与密文；PRIMARY 冲突抛 CONFLICT 而不是返回 false")
+    void insertWithPrimaryKeyConflict() {
+        assertThat(repository.insert(open())).isTrue();
+        assertThat(db.lastSql()).startsWith("insert into");
+        assertThat(db.lastBindings()).contains("OPEN", "BUG");
+
+        db.enqueueDuplicateKey("PRIMARY");
+        assertThatThrownBy(() -> repository.insert(open()))
+                .isInstanceOf(V2Exception.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        db.enqueueFailure(new IllegalStateException("连接断了"));
+        assertThatThrownBy(() -> repository.insert(open()))
+                .as("只有唯一键冲突才被翻译，其余照抛")
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("update：CAS 谓词绑定期望版本，0 行受影响返回 false")
+    void updateCasBindsExpectedVersion() {
+        FeedbackTicket handling = open().startHandling(handlerId, T0.plusSeconds(60));
+
+        assertThat(repository.update(handling, 1L)).isTrue();
+        assertThat(db.setPart()).contains("`state` = ?").contains("`closed_at` = ?")
+                .contains("`version` = ?");
+        assertThat(db.wherePart()).contains("`id` = ?").contains("`tenant_id` = ?")
+                .contains("`version` = ?");
+        assertThat(db.lastBindings()).contains(1L);
+
+        db.enqueueUpdateCount(0);
+        assertThat(repository.update(handling, 1L))
+                .as("两名管理员同时受理同一单时后提交者必须失败重读")
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("listByState：SQL 层不含 contact_ciphertext，租户谓词进 WHERE")
+    void listByStateOmitsContactColumn() {
+        db.enqueueRows(LIST_ROW, listRow(open()));
+        CursorPage<FeedbackTicket> page = repository.listByState(100L, "OPEN", null, 5);
+
+        assertThat(db.last().normalised()).doesNotContain("contact_ciphertext");
+        assertThat(db.wherePart()).contains("`tenant_id` = ?").contains("`state` = ?");
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.items().get(0).contact())
+                .as("列表条目连密文都不携带（列未被选取），回传前再抹一层是双保险")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("findById：受理动作读取完整事实，联系方式密文可解回")
+    void findByIdDecryptsContact() {
+        db.enqueueRows(FULL_ROW, fullRow(open()));
+
+        FeedbackTicket loaded = repository.findById(ticketId).orElseThrow();
+
+        assertThat(db.wherePart()).contains("`id` = ?");
+        assertThat(loaded.contact()).isEqualTo("13800000000");
+        assertThat(loaded.detail()).isEqualTo("详情正文");
+        assertThat(loaded.state()).isEqualTo("OPEN");
+    }
+
+    @Test
+    @DisplayName("listMine：本人自查按 account_id 收窄，同样不带联系方式列")
+    void listMineByAccount() {
+        db.enqueueRows(LIST_ROW, listRow(open()));
+        repository.listMine(accountId, ticketId, 5);
+
+        assertThat(db.wherePart()).contains("`account_id` = ?").contains("`id` > ?");
+        assertThat(db.last().normalised()).doesNotContain("contact_ciphertext");
+    }
+}

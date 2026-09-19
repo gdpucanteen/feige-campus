@@ -122,7 +122,7 @@ class IdentitySecurityAdaptersTest {
     @DisplayName("当前时间步的码通过，同一码二次提交被拒；相邻步的码仍可用")
     void verifyAcceptsCurrentStepAndBlocksReplay() {
         MfaTicketStore store = new MfaTicketStore.InMemory();
-        TotpOtpAdapter otp = new TotpOtpAdapter(store, new AesGcmCipher(CIPHER_KEY));
+        TotpOtpAdapter otp = new TotpOtpAdapter(store, new AesGcmCipher(CIPHER_KEY), () -> T0);
         OtpPort.Enrollment ticket = otp.begin(admin, 100L, "feige", T0, Duration.ofMinutes(10));
         bound(otp, ticket);
         byte[] secret = secretOf(ticket);
@@ -164,7 +164,7 @@ class IdentitySecurityAdaptersTest {
     @DisplayName("未确认的过期票据落到 EXPIRED；确认后的密钥不受票据 TTL 影响")
     void expiryAppliesOnlyToPendingTickets() {
         MfaTicketStore store = new MfaTicketStore.InMemory();
-        TotpOtpAdapter otp = new TotpOtpAdapter(store, new AesGcmCipher(CIPHER_KEY));
+        TotpOtpAdapter otp = new TotpOtpAdapter(store, new AesGcmCipher(CIPHER_KEY), () -> T0);
         OtpPort.Enrollment stale = otp.begin(admin, 100L, "feige", T0, Duration.ofMinutes(10));
         Duration later = Duration.ofMinutes(30);
 
@@ -188,7 +188,7 @@ class IdentitySecurityAdaptersTest {
     @DisplayName("撤销绑定后任何码都失效，并留下原因")
     void invalidationKillsTheSecret() {
         MfaTicketStore store = new MfaTicketStore.InMemory();
-        TotpOtpAdapter otp = new TotpOtpAdapter(store, new AesGcmCipher(CIPHER_KEY));
+        TotpOtpAdapter otp = new TotpOtpAdapter(store, new AesGcmCipher(CIPHER_KEY), () -> T0);
         OtpPort.Enrollment ticket = otp.begin(admin, 100L, "feige", T0, Duration.ofMinutes(10));
         otp.confirmBinding(ticket.secretRef(), admin);
         byte[] secret = secretOf(ticket);
@@ -206,7 +206,7 @@ class IdentitySecurityAdaptersTest {
     @DisplayName("密文与 secretRef 通过 AAD 绑定：搬到别人的票据上直接解不开")
     void ciphertextCannotBeMovedBetweenTickets() {
         MfaTicketStore store = new MfaTicketStore.InMemory();
-        TotpOtpAdapter otp = new TotpOtpAdapter(store, new AesGcmCipher(CIPHER_KEY));
+        TotpOtpAdapter otp = new TotpOtpAdapter(store, new AesGcmCipher(CIPHER_KEY), () -> T0);
         OtpPort.Enrollment real = otp.begin(admin, 100L, "feige", T0, Duration.ofMinutes(10));
         byte[] stolenCiphertext = store.find(real.secretRef()).orElseThrow().secretCiphertext();
 
@@ -249,7 +249,7 @@ class IdentitySecurityAdaptersTest {
     }
 
     private TotpOtpAdapter adapter() {
-        return new TotpOtpAdapter(new MfaTicketStore.InMemory(), new AesGcmCipher(CIPHER_KEY));
+        return new TotpOtpAdapter(new MfaTicketStore.InMemory(), new AesGcmCipher(CIPHER_KEY), () -> T0);
     }
 
     private void bound(TotpOtpAdapter otp, OtpPort.Enrollment ticket) {

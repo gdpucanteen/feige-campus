@@ -1,0 +1,246 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.pageOf;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireColumn;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireInstant;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireNextVersion;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.sum;
+import static org.jooq.impl.DSL.table;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.media.MediaObject;
+import com.feige.v2.platform.port.MediaObjectRepository;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code media_object} 的 jOOQ 仓储（V1）+ {@code content_media} 反查。
+ *
+ * <p>回收语义的数据库侧落法：
+ * <ul>
+ *   <li><b>逻辑删除只是置 {@code deleted_at}</b>；物理删除（{@link #purge}）必须同时满足
+ *       {@code deleted_at IS NOT NULL AND retention_until IS NOT NULL AND retention_until <= notBefore}，
+ *       与应用层判定形成双保险——"回收期未过就物理删除"在 SQL 层就没有成立路径。</li>
+ *   <li><b>配额只计未删除</b>：{@code usedBytes*} 一律带 {@code deleted_at IS NULL}，
+ *       回收期内的对象不再挤占新上传的配额。</li>
+ *   <li><b>登记走显式 1062</b>：{@code uk_media_object_key (object_key)} 冲突返回 {@code false}
+ *       （内容寻址不允许覆盖，调用方复用既有对象）；其余错误照抛。</li>
+ *   <li><b>CAS</b>：{@code WHERE id=? AND version=?}，0 行受影响即审核/隔离/删除状态被并发
+ *       迁移，调用方必须重读，禁止读改写覆盖（V1 媒体状态被并发覆盖是既有的真实事故）。</li>
+ * </ul>
+ */
+public final class JooqMediaObjectRepository implements MediaObjectRepository {
+
+    private static final Table<?> MEDIA_OBJECT = table(name("media_object"));
+    private static final Table<?> CONTENT_MEDIA = table(name("content_media"));
+
+    private static final Field<byte[]> ID = field(name("id"), byte[].class);
+    private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<byte[]> OWNER_ID = field(name("owner_id"), byte[].class);
+    private static final Field<String> OBJECT_KEY = field(name("object_key"), String.class);
+    private static final Field<String> MIME_TYPE = field(name("mime_type"), String.class);
+    private static final Field<Long> BYTE_SIZE = field(name("byte_size"), Long.class);
+    private static final Field<String> SHA256 = field(name("sha256"), String.class);
+    private static final Field<String> MAGIC_SNIFFED = field(name("magic_sniffed"), String.class);
+    private static final Field<String> MODERATION_STATE = field(name("moderation_state"), String.class);
+    private static final Field<Boolean> QUARANTINE = field(name("quarantine"), Boolean.class);
+    private static final Field<LocalDateTime> RETENTION_UNTIL = field(name("retention_until"),
+            LocalDateTime.class);
+    private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> DELETED_AT = field(name("deleted_at"), LocalDateTime.class);
+    private static final Field<Long> VERSION = field(name("version"), Long.class);
+
+    private static final Field<byte[]> CM_CONTENT_ID = field(name("content_media", "content_id"), byte[].class);
+    private static final Field<byte[]> CM_MEDIA_ID = field(name("content_media", "media_id"), byte[].class);
+
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, OWNER_ID, OBJECT_KEY, MIME_TYPE, BYTE_SIZE,
+            SHA256, MAGIC_SNIFFED, MODERATION_STATE, QUARANTINE, RETENTION_UNTIL, CREATED_AT, DELETED_AT,
+            VERSION};
+
+    private final DSLContext dsl;
+
+    public JooqMediaObjectRepository(DSLContext dsl) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+    }
+
+    @Override
+    public boolean insert(MediaObject object) {
+        Objects.requireNonNull(object, "object");
+        try {
+            dsl.insertInto(MEDIA_OBJECT)
+                    .set(ID, bytes(object.id()))
+                    .set(TENANT_ID, object.tenantId())
+                    .set(OWNER_ID, bytes(object.ownerId()))
+                    .set(OBJECT_KEY, object.objectKey())
+                    .set(MIME_TYPE, object.mimeType())
+                    .set(BYTE_SIZE, object.byteSize())
+                    .set(SHA256, object.sha256())
+                    .set(MAGIC_SNIFFED, object.magicSniffed())
+                    .set(MODERATION_STATE, object.moderationState())
+                    .set(QUARANTINE, object.quarantine())
+                    .set(RETENTION_UNTIL, utc(object.retentionUntil()))
+                    .set(CREATED_AT, utc(object.createdAt()))
+                    .set(DELETED_AT, utc(object.deletedAt()))
+                    .set(VERSION, object.version())
+                    .execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public Optional<MediaObject> findById(PublicId id) {
+        Objects.requireNonNull(id, "id");
+        return fetchOne(ID.eq(bytes(id)));
+    }
+
+    @Override
+    public Optional<MediaObject> findByObjectKey(String objectKey) {
+        Objects.requireNonNull(objectKey, "objectKey");
+        return fetchOne(OBJECT_KEY.eq(objectKey));
+    }
+
+    @Override
+    public boolean update(MediaObject object, long expectedVersion) {
+        Objects.requireNonNull(object, "object");
+        requireNextVersion(object.version(), expectedVersion + 1, "MediaObject", object.id().value());
+        return dsl.update(MEDIA_OBJECT)
+                .set(MODERATION_STATE, object.moderationState())
+                .set(QUARANTINE, object.quarantine())
+                .set(RETENTION_UNTIL, utc(object.retentionUntil()))
+                .set(DELETED_AT, utc(object.deletedAt()))
+                .set(VERSION, expectedVersion + 1)
+                .where(ID.eq(bytes(object.id())))
+                .and(VERSION.eq(expectedVersion))
+                .execute() == 1;
+    }
+
+    @Override
+    public long usedBytesByOwner(long tenantId, PublicId ownerId) {
+        return sumBytes(TENANT_ID.eq(tenantId).and(OWNER_ID.eq(bytes(ownerId))).and(DELETED_AT.isNull()));
+    }
+
+    @Override
+    public long usedBytesByTenant(long tenantId) {
+        return sumBytes(TENANT_ID.eq(tenantId).and(DELETED_AT.isNull()));
+    }
+
+    @Override
+    public CursorPage<MediaObject> listByOwner(long tenantId, PublicId ownerId, PublicId cursor, int limit) {
+        Objects.requireNonNull(ownerId, "ownerId");
+        Condition condition = TENANT_ID.eq(tenantId).and(OWNER_ID.eq(bytes(ownerId)));
+        if (cursor != null) {
+            condition = condition.and(ID.gt(bytes(cursor)));
+        }
+        List<MediaObject> fetched = dsl.select(COLUMNS)
+                .from(MEDIA_OBJECT)
+                .where(condition)
+                .orderBy(ID.asc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, object -> object.id().value());
+    }
+
+    @Override
+    public List<PublicId> linkedContentIds(PublicId mediaId) {
+        Objects.requireNonNull(mediaId, "mediaId");
+        return dsl.select(CM_CONTENT_ID)
+                .from(CONTENT_MEDIA)
+                .where(CM_MEDIA_ID.eq(bytes(mediaId)))
+                .fetch(row -> id(row.get(CM_CONTENT_ID)));
+    }
+
+    @Override
+    public List<MediaObject> findReclaimable(Instant now, int limit) {
+        Objects.requireNonNull(now, "now");
+        return dsl.select(COLUMNS)
+                .from(MEDIA_OBJECT)
+                .where(DELETED_AT.isNotNull().and(RETENTION_UNTIL.isNotNull()).and(RETENTION_UNTIL.le(utc(now))))
+                .orderBy(RETENTION_UNTIL.asc())
+                .limit(limit)
+                .fetch(this::map);
+    }
+
+    @Override
+    public int purge(PublicId id, Instant notBefore) {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(notBefore, "notBefore");
+        // 双保险：即使应用层判定被绕过，回收期未过的行在 SQL 层也删不掉。
+        return dsl.deleteFrom(MEDIA_OBJECT)
+                .where(ID.eq(bytes(id)))
+                .and(DELETED_AT.isNotNull())
+                .and(RETENTION_UNTIL.isNotNull())
+                .and(RETENTION_UNTIL.le(utc(notBefore)))
+                .execute();
+    }
+
+    @Override
+    public List<MediaObject> findOrphaned(Instant olderThan, int limit) {
+        Objects.requireNonNull(olderThan, "olderThan");
+        return dsl.select(COLUMNS)
+                .from(MEDIA_OBJECT)
+                .where(RETENTION_UNTIL.isNull().and(DELETED_AT.isNull()).and(CREATED_AT.lt(utc(olderThan))))
+                .orderBy(CREATED_AT.asc())
+                .limit(limit)
+                .fetch(this::map);
+    }
+
+    private long sumBytes(Condition condition) {
+        // SQL SUM 对整数列返回 DECIMAL：按 BigDecimal 声明后显式收敛，避免隐式窄化
+        BigDecimal sum = dsl.select(sum(field(name("byte_size"), Long.class)))
+                .from(MEDIA_OBJECT)
+                .where(condition)
+                .fetchOne(0, BigDecimal.class);
+        return sum == null ? 0L : sum.longValue();
+    }
+
+    private Optional<MediaObject> fetchOne(Condition condition) {
+        return dsl.select(COLUMNS)
+                .from(MEDIA_OBJECT)
+                .where(condition)
+                .limit(1)
+                .fetch(this::map)
+                .stream()
+                .findFirst();
+    }
+
+    private MediaObject map(Record row) {
+        PublicId mediaId = requireColumn(id(row.get(ID)), "id", "MediaObject", null);
+        return new MediaObject(mediaId,
+                requireColumn(row.get(TENANT_ID), "tenant_id", "MediaObject", mediaId),
+                requireColumn(id(row.get(OWNER_ID)), "owner_id", "MediaObject", mediaId),
+                requireColumn(row.get(OBJECT_KEY), "object_key", "MediaObject", mediaId),
+                requireColumn(row.get(MIME_TYPE), "mime_type", "MediaObject", mediaId),
+                requireColumn(row.get(BYTE_SIZE), "byte_size", "MediaObject", mediaId),
+                requireColumn(row.get(SHA256), "sha256", "MediaObject", mediaId),
+                requireColumn(row.get(MAGIC_SNIFFED), "magic_sniffed", "MediaObject", mediaId),
+                requireColumn(row.get(MODERATION_STATE), "moderation_state", "MediaObject", mediaId),
+                Boolean.TRUE.equals(row.get(QUARANTINE)),
+                instant(row.get(RETENTION_UNTIL)),
+                requireInstant(row.get(CREATED_AT), "created_at", "MediaObject", mediaId),
+                instant(row.get(DELETED_AT)),
+                requireColumn(row.get(VERSION), "version", "MediaObject", mediaId));
+    }
+}

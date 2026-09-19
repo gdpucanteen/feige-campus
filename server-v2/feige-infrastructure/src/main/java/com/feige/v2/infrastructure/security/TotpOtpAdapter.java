@@ -29,10 +29,18 @@ public final class TotpOtpAdapter implements OtpPort {
     private final MfaTicketStore store;
     private final AesGcmCipher cipher;
     private final SecureRandom random;
+    private final com.feige.v2.kernel.time.TimeProvider clock;
 
     public TotpOtpAdapter(MfaTicketStore store, AesGcmCipher cipher) {
+        this(store, cipher, com.feige.v2.kernel.time.TimeProvider.system());
+    }
+
+    /** 生产装配与测试共用：时钟可注入，票据过期判定不再依赖系统墙钟。 */
+    public TotpOtpAdapter(MfaTicketStore store, AesGcmCipher cipher,
+                          com.feige.v2.kernel.time.TimeProvider clock) {
         this.store = Objects.requireNonNull(store, "store");
         this.cipher = Objects.requireNonNull(cipher, "cipher");
+        this.clock = Objects.requireNonNull(clock, "clock");
         this.random = new SecureRandom();
     }
 
@@ -125,7 +133,7 @@ public final class TotpOtpAdapter implements OtpPort {
         if (ticket.state() != MfaTicketStore.Ticket.State.PENDING) {
             throw ErrorCode.CONFLICT.of("绑定票据状态为 " + ticket.state() + "，不可确认");
         }
-        Instant now = Instant.now();
+        Instant now = clock.now();
         if (ticket.expiredAt(now)) {
             store.transition(secretRef, MfaTicketStore.Ticket.State.PENDING, MfaTicketStore.Ticket.State.EXPIRED, now,
                     "TICKET_EXPIRED");
@@ -140,7 +148,7 @@ public final class TotpOtpAdapter implements OtpPort {
     @Override
     public void invalidate(String secretRef, String reason) {
         store.find(secretRef).ifPresent(ticket -> store.transition(secretRef, ticket.state(),
-                MfaTicketStore.Ticket.State.INVALIDATED, Instant.now(), reason));
+                MfaTicketStore.Ticket.State.INVALIDATED, clock.now(), reason));
     }
 
     private static String provisioningUri(String issuerLabel, PublicId accountId, byte[] secret) {

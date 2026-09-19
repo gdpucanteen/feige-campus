@@ -1,0 +1,169 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.List;
+import java.util.Locale;
+
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Result;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+import org.jooq.tools.jdbc.MockConnection;
+import org.jooq.tools.jdbc.MockDataProvider;
+import org.jooq.tools.jdbc.MockResult;
+
+/**
+ * 平台端口仓储单测用的"假连接"（与 {@code db.identity.RecordingDatabase} 同一手法的本包副本，
+ * 那个类是包私有且语义上属于身份切片）：不接数据库，只记录实际执行的 SQL 与绑定值，
+ * 并按队列返回影响行数/结果行。
+ *
+ * <p>关键断言都是"绑定值本身"层面的——CAS 谓词绑的是期望版本而不是对象版本、
+ * 判重依赖唯一键冲突异常而不是 0 行受影响、策略条件真的落进了 WHERE。只看 SQL 文本这些全都验不出来。
+ */
+final class RecordingDatabase {
+
+    /** 一次被执行的语句：SQL 文本 + 按序绑定值。 */
+    record Executed(String sql, Object[] bindings) {
+
+        String normalised() {
+            return sql.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+        }
+
+        /** 语句里 {@code where} 之后的部分：CAS 谓词必须落在这里，而不是先查后改。 */
+        String wherePart() {
+            String normalised = normalised();
+            int where = normalised.lastIndexOf(" where ");
+            return where < 0 ? "" : normalised.substring(where);
+        }
+    }
+
+    private final List<Executed> executed = new ArrayList<>();
+    private final Deque<MockResult> queue = new ArrayDeque<>();
+    private final Deque<RuntimeException> failures = new ArrayDeque<>();
+    private final DSLContext dsl;
+
+    RecordingDatabase(SQLDialect dialect) {
+        MockDataProvider provider = context -> {
+            executed.add(new Executed(context.sql(), normalize(context.bindings())));
+            // 约束类失败（1062）只可能发生在 DML 上：失败队列对 SELECT 不可见，
+            // 否则失败会被前面的探测语句抢走而永远到不了被测的写入。
+            boolean probing = context.sql().trim().regionMatches(true, 0, "select", 0, 6);
+            RuntimeException failure = probing ? null : failures.poll();
+            if (failure != null) {
+                throw failure;
+            }
+            MockResult next = queue.poll();
+            if (next != null) {
+                return new MockResult[]{next};
+            }
+            // 未预置响应时：SELECT 给空结果集，DML 给"影响 1 行"，让"忘了排队"表现为断言失败而不是挂住。
+            return new MockResult[]{context.sql().trim().regionMatches(true, 0, "select", 0, 6)
+                    ? new MockResult(0, emptyResult())
+                    : new MockResult(1)};
+        };
+        this.dsl = DSL.using(new MockConnection(provider), dialect);
+    }
+
+    /**
+     * jOOQ 绑定 {@code DATETIME(6)} 参数时会把 {@link java.time.LocalDateTime} 过一遍 JDBC 的
+     * {@link java.sql.Timestamp}；这里还原回来，让断言可以按聚合里的时刻写。
+     */
+    private static Object[] normalize(Object[] bindings) {
+        if (bindings == null) {
+            return new Object[0];
+        }
+        Object[] copy = Arrays.copyOf(bindings, bindings.length);
+        for (int index = 0; index < copy.length; index++) {
+            if (copy[index] instanceof java.sql.Timestamp timestamp) {
+                copy[index] = timestamp.toLocalDateTime();
+            }
+        }
+        return copy;
+    }
+
+    DSLContext dsl() {
+        return dsl;
+    }
+
+    List<Executed> executed() {
+        return List.copyOf(executed);
+    }
+
+    Executed last() {
+        return executed.get(executed.size() - 1);
+    }
+
+    Executed at(int index) {
+        return executed.get(index);
+    }
+
+    String lastSql() {
+        return last().sql();
+    }
+
+    Object[] lastBindings() {
+        return last().bindings();
+    }
+
+    /** 语句里 {@code where} 之后的部分：CAS 谓词必须落在这里，而不是先查后改。 */
+    String wherePart() {
+        return last().wherePart();
+    }
+
+    /** 语句里 {@code set} 与 {@code where} 之间的部分：版本写入必须落在这里。 */
+    String setPart() {
+        String sql = last().normalised();
+        int set = sql.indexOf(" set ");
+        int where = sql.lastIndexOf(" where ");
+        return set < 0 ? "" : sql.substring(set, where < 0 ? sql.length() : where);
+    }
+
+    /** 预置一次"数据库判定的唯一键冲突"：下一条语句抛出真库会给出的那层包装（1062）。 */
+    void enqueueDuplicateKey(String indexName) {
+        failures.add(new org.jooq.exception.DataAccessException("DML failed",
+                new java.sql.SQLIntegrityConstraintViolationException(
+                        "Duplicate entry for key '" + indexName + "'", "23000", 1062)));
+    }
+
+    /** 预置一次任意失败，用来验证"只有唯一键冲突才被翻译"。 */
+    void enqueueFailure(RuntimeException failure) {
+        failures.add(failure);
+    }
+
+    /** 预置一条 DML 的影响行数（0 用来驱动 CAS 冲突分支）。 */
+    void enqueueUpdateCount(int rows) {
+        queue.add(new MockResult(rows));
+    }
+
+    /** 预置一次查询返回的行（按位置填列，列定义与被测仓储的投影一致）。 */
+    void enqueueRows(Field<?>[] fields, Object[]... tuples) {
+        Result<Record> result = dsl.newResult(fields);
+        for (Object[] tuple : tuples) {
+            result.add(record(fields, tuple));
+        }
+        queue.add(new MockResult(tuples.length, result));
+    }
+
+    /** 按位置填一行：测试数据本身就是我们提供的列顺序，不需要再校验一次。 */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Record record(Field<?>[] fields, Object[] tuple) {
+        Record record = dsl.newRecord(fields);
+        for (int index = 0; index < fields.length; index++) {
+            record.set((Field) fields[index], tuple[index]);
+        }
+        return record;
+    }
+
+    private Result<Record> emptyResult() {
+        return dsl.newResult(new Field<?>[] {DSL.field(DSL.name("empty"), String.class)});
+    }
+
+    static Field<?>[] fields(Field<?>... columns) {
+        return Arrays.copyOf(columns, columns.length);
+    }
+}

@@ -1,0 +1,148 @@
+package com.feige.v2.infrastructure.db.platform;
+
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireColumn;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.nio.charset.StandardCharsets;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.port.NotificationPreferenceGateway;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code notification_preference}（V17）+ {@code account.phone_ciphertext}（V1）的 jOOQ 读取网关。
+ *
+ * <p>用户级通知事实的三个读取入口（本端口是只读的：偏好由身份侧用户设置写入）：
+ * <ul>
+ *   <li><b>缺失行 = 全部开启</b>：表注释即语义"缺失行 = 未配置"，没有行的账号返回
+ *       {@link Preference#allOn}——缺配置绝不能解释成"全站禁言"；</li>
+ *   <li><b>免打扰时区随行</b>：{@code quiet_zone} 列是判定时区的唯一事实，
+ *       绝不允许退回服务器默认时区（列上 NOT NULL DEFAULT 'UTC' 只是兜底）；</li>
+ *   <li><b>推送 token 是密文</b>（{@code push_token_ciphertext}，AAD 绑
+ *       {@code notification_preference:&lt;account&gt;:push_token}），
+ *       缺失 = 该渠道不可用，调用方应降级而不是报错；短信手机号读
+ *       {@code account.phone_ciphertext}（字段级加密的同一密钥体系）。</li>
+ * </ul>
+ */
+public final class JooqNotificationPreferenceGateway implements NotificationPreferenceGateway {
+
+    private static final Table<?> PREFERENCE = table(name("notification_preference"));
+    private static final Table<?> ACCOUNT = table(name("account"));
+
+    private static final Field<byte[]> P_ACCOUNT_ID = field(name("account_id"), byte[].class);
+    private static final Field<Long> P_TENANT_ID = field(name("tenant_id"), Long.class);
+    private static final Field<String> MUTED_KINDS = field(name("muted_kinds"), String.class);
+    private static final Field<LocalTime> QUIET_START = field(name("quiet_start"), LocalTime.class);
+    private static final Field<LocalTime> QUIET_END = field(name("quiet_end"), LocalTime.class);
+    private static final Field<String> QUIET_ZONE = field(name("quiet_zone"), String.class);
+    private static final Field<Boolean> SMS_DISABLED = field(name("sms_disabled"), Boolean.class);
+    private static final Field<Boolean> PUSH_DISABLED = field(name("push_disabled"), Boolean.class);
+    private static final Field<byte[]> PUSH_TOKEN = field(name("push_token_ciphertext"), byte[].class);
+
+    private static final Field<byte[]> A_ID = field(name("account", "id"), byte[].class);
+    private static final Field<byte[]> A_PHONE = field(name("account", "phone_ciphertext"), byte[].class);
+
+    private static final Field<?>[] PREFERENCE_COLUMNS = {P_ACCOUNT_ID, P_TENANT_ID, MUTED_KINDS,
+            QUIET_START, QUIET_END, QUIET_ZONE, SMS_DISABLED, PUSH_DISABLED, PUSH_TOKEN};
+
+    private static final String TOKEN_AAD_SUFFIX = ":push_token";
+
+    private final DSLContext dsl;
+    private final AesGcmCipher cipher;
+
+    public JooqNotificationPreferenceGateway(DSLContext dsl, AesGcmCipher cipher) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cipher = Objects.requireNonNull(cipher, "cipher");
+    }
+
+    @Override
+    public Preference of(PublicId accountId) {
+        Objects.requireNonNull(accountId, "accountId");
+        Record row = dsl.select(PREFERENCE_COLUMNS)
+                .from(PREFERENCE)
+                .where(P_ACCOUNT_ID.eq(bytes(accountId)))
+                .limit(1)
+                .fetchOne();
+        if (row == null) {
+            return Preference.allOn(accountId);
+        }
+        return new Preference(accountId,
+                parseKinds(row.get(MUTED_KINDS)),
+                row.get(QUIET_START),
+                row.get(QUIET_END),
+                parseZone(row.get(QUIET_ZONE), accountId),
+                Boolean.TRUE.equals(row.get(SMS_DISABLED)),
+                Boolean.TRUE.equals(row.get(PUSH_DISABLED)));
+    }
+
+    @Override
+    public Optional<String> pushToken(PublicId accountId) {
+        Objects.requireNonNull(accountId, "accountId");
+        Record row = dsl.select(PUSH_TOKEN)
+                .from(PREFERENCE)
+                .where(P_ACCOUNT_ID.eq(bytes(accountId)))
+                .limit(1)
+                .fetchOne();
+        if (row == null || row.get(PUSH_TOKEN) == null) {
+            // 缺失 = 推送渠道不可用：按端口契约返回空而不是报错
+            return Optional.empty();
+        }
+        return Optional.of(new String(cipher.decrypt(row.get(PUSH_TOKEN),
+                tokenAad(accountId)), StandardCharsets.UTF_8));
+    }
+
+    @Override
+    public Optional<String> phoneNumberForSms(PublicId accountId) {
+        Objects.requireNonNull(accountId, "accountId");
+        Record row = dsl.select(A_PHONE)
+                .from(ACCOUNT)
+                .where(A_ID.eq(bytes(accountId)))
+                .limit(1)
+                .fetchOne();
+        if (row == null || row.get(A_PHONE) == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new String(cipher.decrypt(row.get(A_PHONE),
+                "account:" + accountId.value() + ":phone"), StandardCharsets.UTF_8));
+    }
+
+    private static Set<String> parseKinds(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return Set.of();
+        }
+        return Arrays.stream(csv.split(","))
+                .map(String::trim)
+                .filter(kind -> !kind.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static ZoneId parseZone(String raw, PublicId accountId) {
+        try {
+            // ZoneId.of 区分大小写：region 形如 "Asia/Shanghai"，不能整体转大写。
+            return ZoneId.of(requireColumn(raw, "quiet_zone", "NotificationPreference", accountId).trim());
+        } catch (java.time.DateTimeException ex) {
+            throw ErrorCode.INTERNAL_ERROR.of("账号 " + accountId.value() + " 的免打扰时区非法");
+        }
+    }
+
+    private static String tokenAad(PublicId accountId) {
+        return "notification_preference:" + accountId.value() + TOKEN_AAD_SUFFIX;
+    }
+}
