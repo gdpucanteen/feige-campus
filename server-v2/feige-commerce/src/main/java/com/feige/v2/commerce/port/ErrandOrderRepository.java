@@ -31,6 +31,15 @@ public interface ErrandOrderRepository {
 
     Optional<ErrandOrder> findByOrderNo(long tenantId, String orderNo);
 
+    /**
+     * 统计该骑手在 {@code [from, to)} 内已接单的订单数（按 {@code accepted_at} 事实计）。
+     *
+     * <p>这是"当日接单量"的唯一来源：{@code AcceptErrand.acceptedCountToday} 明确禁止由客户端自报
+     * （V1 就是靠请求体里的计数绕开配额）。租户 + 骑手 + 时间窗三个条件同时成立才计数，
+     * 跨校同 ID 的骑手不会互相顶掉配额。
+     */
+    int countAcceptedBetween(long tenantId, PublicId riderId, Instant from, Instant to);
+
     /** 无人接单超时扫描。 */
     CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor, int limit);
 

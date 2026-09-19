@@ -1,0 +1,445 @@
+package com.feige.v2.web.rest.content;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.web.servlet.MockMvc;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.content.application.AuthorPresentation;
+import com.feige.v2.content.application.CommandContext;
+import com.feige.v2.content.application.ContentApplicationService;
+import com.feige.v2.content.application.ContentCommands;
+import com.feige.v2.content.application.ContentOperationResult;
+import com.feige.v2.content.application.ContentOutletService;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.allowedDetailProjection;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.AUTHOR;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.deniedDetailProjection;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.detail;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.EXCERPT_TEXT;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.item;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.maskedAuthor;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.MEDIA;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.PSEUDONYM;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.realAuthor;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.snapshot;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.STUDENT;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.TENANT_A;
+import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.BODY_TEXT;
+
+/**
+ * 内容正文六条路由的交付面行为：happy path + 未认证 401 + 一条授权/限额/错误码分支。
+ * 断言对象是<b>线上形状</b>：字符串 ID、被脱敏时只出现别名、策略占位时不出正文。
+ */
+@DisplayName("内容 CRUD / 转发交付面")
+class V2ContentControllerTest {
+
+    private static final PublicId CONTENT = PublicId.random();
+
+    private ContentApplicationService contents;
+    private ContentOutletService outlets;
+    private StudentVerificationApplicationService profiles;
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        contents = mock(ContentApplicationService.class);
+        outlets = mock(ContentOutletService.class);
+        profiles = mock(StudentVerificationApplicationService.class);
+        when(profiles.snapshotFor(any(), anyLong())).thenReturn(snapshot());
+        mvc = V2ContentEndpointHarness.mvc(
+                new V2ContentController(contents, outlets, profiles), V2ContentEndpointHarness.tenants());
+    }
+
+    private static ContentOperationResult result(ContentStatus status) {
+        return new ContentOperationResult(CONTENT, status, 1L, V2ContentEndpointHarness.POLICY_VERSION, true, false,
+                "cache-key");
+    }
+
+    // ------------------------------------------------------------------ GET /api/v2/contents
+
+    @Test
+    @DisplayName("GET /contents：列表项只出摘要不出正文，租户 ID 不进 Content，被脱敏作者出别名")
+    void listsContents() throws Exception {
+        when(contents.feed(any(), anyLong(), any(), anyInt())).thenReturn(new CursorPage<>(
+                List.of(item(CONTENT, ContentType.POST, ContentStatus.PUBLISHED, maskedAuthor())), "CURSOR_2", true));
+
+        mvc.perform(get("/api/v2/contents").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.items[0].kind").value("POST"))
+                .andExpect(jsonPath("$.items[0].state").value("PUBLISHED"))
+                .andExpect(jsonPath("$.items[0].visibility").value("SCHOOL_ONLY"))
+                .andExpect(jsonPath("$.items[0].excerpt").value(EXCERPT_TEXT))
+                .andExpect(jsonPath("$.items[0].author.authorId").value(PSEUDONYM.value()))
+                .andExpect(jsonPath("$.items[0].author.handle").value(V2ContentEndpointHarness.MASKED_HANDLE))
+                .andExpect(jsonPath("$.items[0].author.masked").value(true))
+                .andExpect(jsonPath("$.items[0].accessGranted").value(true))
+                .andExpect(jsonPath("$.items[0].policyVersion").value(3))
+                .andExpect(jsonPath("$.items[0].createdAt").value("2026-03-01T00:00:00Z"))
+                .andExpect(jsonPath("$.items[0].body").doesNotExist())
+                .andExpect(jsonPath("$.items[0].tenantId").doesNotExist())
+                .andExpect(jsonPath("$.nextCursor").value("CURSOR_2"))
+                .andExpect(jsonPath("$.hasMore").value(true))
+                .andExpect(jsonPath("$.tenantId").doesNotExist());
+
+        verify(contents).feed(any(), eq(TENANT_A), isNull(), eq(20));
+    }
+
+    @Test
+    @DisplayName("GET /contents?boardId：板块作用域直接构造查询，limit 原样透传（这条路径域内不钳制）")
+    void listsBoardScope() throws Exception {
+        when(outlets.list(any(), any())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .param("boardId", V2ContentEndpointHarness.BOARD.value())
+                        .param("limit", "100"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ContentListQuery> query = ArgumentCaptor.forClass(ContentListQuery.class);
+        verify(outlets).list(any(), query.capture());
+        assertThat(query.getValue().scope()).isEqualTo(ContentListQuery.Scope.BOARD);
+        assertThat(query.getValue().tenantId()).isEqualTo(TENANT_A);
+        assertThat(query.getValue().boardId()).isEqualTo(V2ContentEndpointHarness.BOARD);
+        assertThat(query.getValue().limit()).isEqualTo(100);
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("GET /contents?kind：内容列表没有类型谓词 → 503，不静默返回未筛选结果")
+    void kindFilterFailsHonestly() throws Exception {
+        mvc.perform(get("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .param("kind", "POST"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+        verifyNoInteractions(contents, outlets);
+    }
+
+    @Test
+    @DisplayName("GET /contents：authorId 与 boardId 两个作用域互斥 → 400")
+    void mutuallyExclusiveScopes() throws Exception {
+        mvc.perform(get("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .param("authorId", AUTHOR.value())
+                        .param("boardId", V2ContentEndpointHarness.BOARD.value()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(contents, outlets);
+    }
+
+    @Test
+    @DisplayName("GET /contents 未认证 401：请求不进入 Controller")
+    void listRequiresAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/contents"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(contents, outlets);
+    }
+
+    // ------------------------------------------------------------------ GET /api/v2/contents/{id}
+
+    @Test
+    @DisplayName("GET /contents/{id}：放行时出正文与已签名媒体 ID，不出占位摘要，也不出领域没有的字段")
+    void readsDetail() throws Exception {
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
+                List.of(V2ContentEndpointHarness.signedMedia())));
+
+        mvc.perform(get("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.body").value(BODY_TEXT))
+                .andExpect(jsonPath("$.excerpt").doesNotExist())
+                .andExpect(jsonPath("$.accessGranted").value(true))
+                .andExpect(jsonPath("$.author.authorId").value(AUTHOR.value()))
+                .andExpect(jsonPath("$.author.handle").value("小明"))
+                .andExpect(jsonPath("$.author.masked").value(false))
+                .andExpect(jsonPath("$.mediaIds[0]").value(MEDIA.value()))
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.author.verification").doesNotExist())
+                .andExpect(jsonPath("$.stats").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /contents/{id} 命中策略：200 + accessGranted=false，正文不出、作者整体省略")
+    void deniedDetailReturnsPlaceholder() throws Exception {
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, deniedDetailProjection(),
+                AuthorPresentation.undisclosed()));
+
+        mvc.perform(get("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessGranted").value(false))
+                .andExpect(jsonPath("$.body").doesNotExist())
+                .andExpect(jsonPath("$.excerpt").value(AccessDecision.MASKED_EXCERPT))
+                .andExpect(jsonPath("$.author").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /contents/{id} 非法 ID → 400，不打进领域")
+    void malformedIdIsRejected() throws Exception {
+        mvc.perform(get("/api/v2/contents/not-a-uuid").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(outlets);
+    }
+
+    @Test
+    @DisplayName("GET /contents/{id} 未认证 401")
+    void detailRequiresAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/contents/" + CONTENT.value()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(outlets);
+    }
+
+    // ------------------------------------------------------------------ POST /api/v2/contents
+
+    @Test
+    @DisplayName("POST /contents 201：CommandContext 带服务端认证快照与幂等键，缺省可见性收口为 SCHOOL_ONLY")
+    void publishesContent() throws Exception {
+        when(contents.publish(any(), any())).thenReturn(result(ContentStatus.UNDER_REVIEW));
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
+                List.of(), ContentStatus.UNDER_REVIEW));
+
+        mvc.perform(post("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "publish-20260301-a1b2c3")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"body\":\"第一条帖子\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.state").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.kind").value("POST"));
+
+        ArgumentCaptor<CommandContext> ctx = ArgumentCaptor.forClass(CommandContext.class);
+        ArgumentCaptor<ContentCommands.Publish> cmd = ArgumentCaptor.forClass(ContentCommands.Publish.class);
+        verify(contents).publish(ctx.capture(), cmd.capture());
+        assertThat(ctx.getValue().tenantId()).isEqualTo(TENANT_A);
+        assertThat(ctx.getValue().verification()).isEqualTo(VerificationStatus.VERIFIED);
+        assertThat(ctx.getValue().verificationSchoolId()).isEqualTo(TENANT_A);
+        assertThat(ctx.getValue().idempotencyKey()).isNotNull();
+        assertThat(ctx.getValue().traceId()).isNotBlank();
+        assertThat(cmd.getValue().type()).isEqualTo(ContentType.POST);
+        assertThat(cmd.getValue().body()).isEqualTo("第一条帖子");
+        assertThat(cmd.getValue().visibility()).isEqualTo(ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);
+        assertThat(cmd.getValue().media()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("POST /contents 缺 Idempotency-Key → 400：领域按键区分重放与二次执行")
+    void publishRequiresIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"body\":\"缺幂等键\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("POST /contents 带 mediaIds：内容域需要类型/字节数/时长三项事实，显式 503")
+    void publishWithMediaFailsHonestly() throws Exception {
+        mvc.perform(post("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "publish-20260301-m3d4i5")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"body\":\"带图\",\"mediaIds\":[\"" + MEDIA.value() + "\"]}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("POST /contents 契约外字段 → 400：fail-on-unknown-properties 挡住 Mass Assignment")
+    void publishRejectsUnknownField() throws Exception {
+        mvc.perform(post("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "publish-20260301-x1y2z3")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"body\":\"多一个字段\",\"schoolId\":7}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("POST /contents 未认证 401")
+    void publishRequiresAuthentication() throws Exception {
+        mvc.perform(post("/api/v2/contents")
+                        .header("Idempotency-Key", "publish-20260301-a1b2c3")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"body\":\"匿名尝试\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(contents);
+    }
+
+    // ------------------------------------------------------------------ PATCH /api/v2/contents/{id}
+
+    @Test
+    @DisplayName("PATCH /contents/{id}：正文改写后按同一读者快照回读详情")
+    void editsContent() throws Exception {
+        when(contents.edit(any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor()));
+
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-20260301-a1b2c3")
+                        .contentType("application/json")
+                        .content("{\"body\":\"改过的正文\",\"expectedVersion\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.body").value(BODY_TEXT));
+
+        ArgumentCaptor<ContentCommands.Edit> cmd = ArgumentCaptor.forClass(ContentCommands.Edit.class);
+        verify(contents).edit(any(), eq(CONTENT), cmd.capture());
+        assertThat(cmd.getValue().body()).isEqualTo("改过的正文");
+        assertThat(cmd.getValue().media()).isNull();
+    }
+
+    @Test
+    @DisplayName("PATCH /contents/{id}：改状态 503、缺乐观锁 400，都不带进领域")
+    void editRejectsUnsupportedFields() throws Exception {
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-20260301-d3l4e5")
+                        .contentType("application/json")
+                        .content("{\"body\":\"正文\",\"state\":\"FOLDED\",\"expectedVersion\":1}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-20260301-d3l4e5")
+                        .contentType("application/json")
+                        .content("{\"body\":\"正文\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("PATCH /contents/{id} 未认证 401")
+    void editRequiresAuthentication() throws Exception {
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Idempotency-Key", "edit-20260301-a1b2c3")
+                        .contentType("application/json")
+                        .content("{\"body\":\"正文\",\"expectedVersion\":1}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(contents);
+    }
+
+    // ------------------------------------------------------------------ DELETE /api/v2/contents/{id}
+
+    @Test
+    @DisplayName("DELETE /contents/{id} 204：软删与索引删除事件都在领域内，响应不带实体")
+    void deletesContent() throws Exception {
+        when(contents.delete(any(), any())).thenReturn(result(ContentStatus.DELETED));
+
+        mvc.perform(delete("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "delete-20260301-a1b2c3"))
+                .andExpect(status().isNoContent());
+
+        ArgumentCaptor<CommandContext> ctx = ArgumentCaptor.forClass(CommandContext.class);
+        verify(contents).delete(ctx.capture(), eq(CONTENT));
+        assertThat(ctx.getValue().actorId()).isEqualTo(STUDENT);
+    }
+
+    @Test
+    @DisplayName("DELETE /contents/{id}：缺幂等键 400、未认证 401")
+    void deleteGuarded() throws Exception {
+        mvc.perform(delete("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(delete("/api/v2/contents/" + CONTENT.value())
+                        .header("Idempotency-Key", "delete-20260301-a1b2c3"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(contents);
+    }
+
+    // ------------------------------------------------------------------ POST /api/v2/contents/{id}/repost
+
+    @Test
+    @DisplayName("POST /contents/{id}/repost 201：源内容取路径 ID，附言进 Repost 命令")
+    void repostsContent() throws Exception {
+        when(contents.repost(any(), any())).thenReturn(result(ContentStatus.UNDER_REVIEW));
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor()));
+
+        mvc.perform(post("/api/v2/contents/" + CONTENT.value() + "/repost")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "repost-20260301-a1b2")
+                        .contentType("application/json")
+                        .content("{\"rootContentId\":\"" + CONTENT.value() + "\",\"comment\":\"值得一看\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.kind").value("POST"));
+
+        ArgumentCaptor<ContentCommands.Repost> cmd = ArgumentCaptor.forClass(ContentCommands.Repost.class);
+        verify(contents).repost(any(), cmd.capture());
+        assertThat(cmd.getValue().sourceContentId()).isEqualTo(CONTENT);
+        assertThat(cmd.getValue().note()).isEqualTo("值得一看");
+    }
+
+    @Test
+    @DisplayName("POST /contents/{id}/repost：rootContentId 与路径背离 → 400")
+    void repostRejectsDivergentSource() throws Exception {
+        mvc.perform(post("/api/v2/contents/" + CONTENT.value() + "/repost")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "repost-20260301-c3d4")
+                        .contentType("application/json")
+                        .content("{\"rootContentId\":\"" + PublicId.random().value() + "\",\"comment\":\"指鹿为马\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("POST /contents/{id}/repost 未认证 401")
+    void repostRequiresAuthentication() throws Exception {
+        mvc.perform(post("/api/v2/contents/" + CONTENT.value() + "/repost")
+                        .header("Idempotency-Key", "repost-20260301-e5f6")
+                        .contentType("application/json")
+                        .content("{\"rootContentId\":\"" + CONTENT.value() + "\",\"comment\":\"匿名尝试\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(contents);
+    }
+}

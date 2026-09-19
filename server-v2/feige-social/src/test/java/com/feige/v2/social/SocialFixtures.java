@@ -102,7 +102,7 @@ public final class SocialFixtures {
     public static final class World {
 
         public final TimeProvider time = TimeProvider.fixed(Instant.parse("2026-09-18T10:00:00Z"));
-        public final SocialOperationSettings settings = new SocialOperationSettings(20, 10, 1_000, 3,
+        public final SocialOperationSettings settings = new SocialOperationSettings(20, 10, 3,
                 Duration.ofMinutes(5), Duration.ofDays(90), 50, 5);
         public final FakeContentAccess contentAccess = new FakeContentAccess();
         public final FakeContentSummary contentSummaries = new FakeContentSummary(contentAccess);

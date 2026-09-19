@@ -1,8 +1,11 @@
 package com.feige.v2.infrastructure.db.money;
 
 import static com.feige.v2.infrastructure.db.money.MoneyValues.bytes;
+import static com.feige.v2.infrastructure.db.money.MoneyValues.decodeCursor;
+import static com.feige.v2.infrastructure.db.money.MoneyValues.encodeCursor;
 import static com.feige.v2.infrastructure.db.money.MoneyValues.id;
 import static com.feige.v2.infrastructure.db.money.MoneyValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.money.MoneyValues.pageOf;
 import static com.feige.v2.infrastructure.db.money.MoneyValues.requireColumn;
 import static com.feige.v2.infrastructure.db.money.MoneyValues.requireInstant;
 import static com.feige.v2.infrastructure.db.money.MoneyValues.utc;
@@ -21,8 +24,12 @@ import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorCodec;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.domain.settlement.SettlementRecord;
 import com.feige.v2.money.port.SettlementRepository;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
@@ -72,9 +79,13 @@ public final class JooqSettlementRepository implements SettlementRepository {
             REQUESTED_AT, APPLIED_AT, VERSION};
 
     private final DSLContext dsl;
+    private final CursorCodec cursors;
+    private final TimeProvider time;
 
-    public JooqSettlementRepository(DSLContext dsl) {
+    public JooqSettlementRepository(DSLContext dsl, CursorCodec cursors, TimeProvider time) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
+        this.cursors = Objects.requireNonNull(cursors, "cursors");
+        this.time = Objects.requireNonNull(time, "time");
     }
 
     @Override
@@ -101,6 +112,29 @@ public final class JooqSettlementRepository implements SettlementRepository {
                 .where(AGGREGATE_ID.eq(UuidBytes.toBytes(orderId.uuid())))
                 .orderBy(REQUESTED_AT, ID)
                 .fetch(this::map);
+    }
+
+    @Override
+    public CursorPage<SettlementRecord> findWithdrawalsByPayerAccount(long tenantId, PublicId payerAccountId,
+                                                                     String cursor, int pageSize) {
+        Objects.requireNonNull(payerAccountId, "payerAccountId");
+        if (pageSize < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须为正");
+        }
+        Condition condition = TENANT.eq(tenantId)
+                .and(PAYER_ACCOUNT_ID.eq(bytes(payerAccountId)))
+                .and(KIND.eq(SettlementCommand.SettlementKind.WITHDRAWAL.name()));
+        if (cursor != null && !cursor.isBlank()) {
+            // 游标负载是上一页最后一条的结算单号：签名 + TTL 与支付订单列表同一套防线。
+            PublicId cursorId = PublicId.parse(decodeCursor(cursors, cursor, time.now()));
+            condition = condition.and(ID.lt(bytes(cursorId)));
+        }
+        List<SettlementRecord> fetched = dsl.select(COLUMNS).from(SETTLEMENT)
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(pageSize + 1)
+                .fetch(this::map);
+        return pageOf(fetched, pageSize, record -> encodeCursor(cursors, record.settlementId().value(), time.now()));
     }
 
     @Override

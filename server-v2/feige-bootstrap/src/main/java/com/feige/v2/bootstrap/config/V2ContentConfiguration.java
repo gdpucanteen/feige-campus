@@ -51,6 +51,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class V2ContentConfiguration {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(V2ContentConfiguration.class);
+
     // ---------------------------------------------------------------- jOOQ 适配器
 
     /** 正文列是 AES-GCM 密文（匿名作者别名等敏感字段随行加密），仓储内完成加解密，不上溢到应用层。 */
@@ -107,11 +109,32 @@ public class V2ContentConfiguration {
     // ---------------------------------------------------------------- fail-closed 桩（未配置 Redis / ES / OSS）
 
     /**
-     * 未接 Redis 时的拒绝式缓存：get/put 显式抛 {@code CAPABILITY_NOT_CONFIGURED}，
-     * 绝不静默退化成"零缓存全量穿透"。接真实现时用 {@code @Primary} 适配器覆盖本 Bean 并删掉。
+     * 接了 Redis 时的真缓存（{@code feige.v2.cache.enabled=true}）。
+     * 值体是已脱敏投影 + policyVersion + 判定结果，TTL 由 {@code ContentPolicyConfiguration.cacheTtl} 给。
      */
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.cache", name = "enabled", havingValue = "true")
+    ContentCachePort redisContentCachePort(
+            org.springframework.data.redis.core.StringRedisTemplate redis,
+            com.fasterxml.jackson.databind.ObjectMapper mapper) {
+        return new com.feige.v2.infrastructure.cache.RedisContentCacheAdapter(redis, mapper.copy());
+    }
+
+    /**
+     * 未开启缓存开关时的拒绝式实现：get/put 显式抛 {@code CAPABILITY_NOT_CONFIGURED}，
+     * 与上面的真缓存按 {@code feige.v2.cache.enabled} 严格互补，任何环境恰好一个 Bean。
+     *
+     * <p>缺省走拒绝式是有意的："配了 Redis 却忘了开开关"会静默变成零缓存，
+     * 热点学校的详情/列表全量穿透 MySQL，而监控只看得到"没有报错"。
+     * 开关配错必须让请求显式失败。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.cache", name = "enabled", havingValue = "false", matchIfMissing = true)
     ContentCachePort contentCachePort() {
+        log.warn("ContentCachePort 使用拒绝式实现：feige.v2.cache.enabled 未开启，"
+                + "内容详情/投影读写一律 CAPABILITY_NOT_CONFIGURED(503)。接了 Redis 请打开该开关。");
         return new UnconfiguredContentCacheAdapter();
     }
 

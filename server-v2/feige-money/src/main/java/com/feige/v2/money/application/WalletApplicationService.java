@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
@@ -204,6 +205,66 @@ public class WalletApplicationService {
     }
 
     /**
+     * 对外读取钱包读模型（按账户）：跨租户与不存在同答 404。
+     *
+     * <p>{@link #requireWallet} 保留给内部编排（提现/冻结流程已在命令里带租户），公开面一律走本方法，
+     * 免得 REST 层自己去比 {@code tenantId()}——那正是审计里"控制器手搓租户判断"的成因。
+     */
+    public WalletAccount walletInTenant(long tenantId, PublicId accountId) {
+        Objects.requireNonNull(accountId, "accountId");
+        WalletAccount wallet = wallets.require(accountId);
+        if (wallet.tenantId() != tenantId) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("钱包不存在: " + accountId);
+        }
+        return wallet;
+    }
+
+    /**
+     * {@code GET /wallet}：当前租户内、当前用户自己的钱包余额快照。
+     *
+     * <p>归属由"租户 + ownerId"两个条件同时决定，客户端无从指定别人的账户。
+     * 钱包读模型在首笔资金事实投影时才建档，因此"从未发生过资金动作"的账户会 404——
+     * 读用例不建档也不记账（建档是 {@code openWalletAccount} 的写职责）。
+     */
+    public WalletAccount walletOf(long tenantId, PublicId ownerId) {
+        Objects.requireNonNull(ownerId, "ownerId");
+        return wallets.findByOwner(tenantId, ownerId).orElseThrow(
+                () -> ErrorCode.RESOURCE_NOT_FOUND.of("租户 " + tenantId + " 用户 " + ownerId + " 尚无钱包读模型"));
+    }
+
+    /**
+     * {@code GET /withdrawals/{id}}：租户内的提现单。
+     *
+     * <p>除租户外还复核 {@code kind}：拿放款单号来查提现同样返回 404，避免"提现单"变成一个
+     * 可以按任意结算记录遍历的入口。
+     */
+    public SettlementRecord findWithdrawalForTenant(long tenantId, PublicId withdrawalId) {
+        SettlementRecord record = settlements.requireById(withdrawalId);
+        if (record.tenantId() != tenantId || record.kind() != SettlementCommand.SettlementKind.WITHDRAWAL) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("提现单不存在: " + withdrawalId);
+        }
+        return record;
+    }
+
+    /**
+     * {@code GET /withdrawals}：我的提现单（游标翻页）。
+     *
+     * <p>提现记录的付款方就是申请人在本租户的钱包账户，因此先把"用户"收敛成"本租户的钱包账户"，
+     * 再按账户查——用户身份不出现在 settlement 行上，这一跳必须发生在用例内而不是控制器里。
+     * 尚未开户的用户没有提现可查，直接得到空页。
+     */
+    public CursorPage<SettlementRecord> listWithdrawals(long tenantId, PublicId ownerId, String cursor,
+                                                        int pageSize) {
+        Objects.requireNonNull(ownerId, "ownerId");
+        int size = MoneyPage.requireSize(pageSize, "提现单");
+        PublicId walletAccountId = findWalletAccount(tenantId, ownerId).map(LedgerAccount::accountId).orElse(null);
+        if (walletAccountId == null) {
+            return CursorPage.empty();
+        }
+        return settlements.findWithdrawalsByPayerAccount(tenantId, walletAccountId, cursor, size);
+    }
+
+    /**
      * 风控冻结账户：只改账户配置，不写分录也不改余额；被冻结后任何新记账都会被
      * {@code LEDGER_ACCOUNT_FROZEN} 拒绝（红冲除外）。
      */
@@ -225,8 +286,30 @@ public class WalletApplicationService {
         return updated;
     }
 
-    public CursorPage<LedgerEntry> statementOf(PublicId accountId, LedgerBalanceSlot slot, String cursor) {
-        return ledger.entriesOf(accountId, slot, cursor);
+    /**
+     * {@code GET /wallet/ledger}：我的钱包流水（不可变追加事实，只读不记账）。
+     *
+     * <p>三处收敛，缺一处都会变成越权读别人账本：
+     * <ol>
+     *   <li>账户由"租户 + ownerId"解析，客户端不传 accountId；</li>
+     *   <li>{@code slot} 显式给出（对外流水通常只要 {@link LedgerBalanceSlot#AVAILABLE}）；</li>
+     *   <li>{@code sourceTypes} 空集合 = 不过滤，非空 = 只取这些来源；契约的
+     *       {@code LedgerCategory} 与这里的映射由交付层负责，映射不出来的类别（TIP/SCORE_REDEEM/
+     *       AI_USAGE/AI_REFUND/ADJUSTMENT 在分录上统统落成 SETTLEMENT 或 REVERSAL）必须拒绝而不是
+     *       退化成"不过滤"，否则用户换个类别就能看到全量流水。</li>
+     * </ol>
+     */
+    public CursorPage<LedgerEntry> statementOf(long tenantId, PublicId ownerId, LedgerBalanceSlot slot,
+                                               Set<LedgerSourceType> sourceTypes, String cursor, int pageSize) {
+        Objects.requireNonNull(ownerId, "ownerId");
+        Objects.requireNonNull(slot, "slot");
+        int size = MoneyPage.requireSize(pageSize, "流水");
+        PublicId walletAccountId = findWalletAccount(tenantId, ownerId).map(LedgerAccount::accountId).orElse(null);
+        if (walletAccountId == null) {
+            return CursorPage.empty();
+        }
+        return ledgerStore.findEntriesByAccount(walletAccountId, slot,
+                sourceTypes == null ? Set.of() : Set.copyOf(sourceTypes), cursor, size);
     }
 
     private WalletActionResult slotTransfer(SlotCommand command, boolean freezing) {

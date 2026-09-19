@@ -18,7 +18,9 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 把异常翻成 {@link ApiErrorEnvelope}：这是 V2 唯一的错误出口，禁止 Controller 自己拼错误体。
@@ -62,8 +64,36 @@ public class RestErrorHandler {
         return envelope(ErrorCode.VALIDATION_FAILED, "请求体格式非法", request, Map.of());
     }
 
+    /**
+     * 查询参数/路径变量类型转换失败（如 {@code ?limit=abc}、{@code ?cursor=%00}）必须是 400。
+     *
+     * <p>不接这一条时它落进 {@link #onUnexpected} 被翻成 500 INTERNAL_ERROR：客户端拼错一个参数
+     * 就成了"服务端故障"，既污染 5xx 告警（切换窗口的止损阈值正是 5xx 比例，见主执行文档 §10.2），
+     * 也让本该由客户端自纠的错误看起来需要我们排查。
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiErrorEnvelope> onTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                                           HttpServletRequest request) {
+        // 不回显提交值：参数值可能是手机号/令牌片段，且值本身对排障无用（缺的是字段名与目标类型）。
+        return envelope(ErrorCode.VALIDATION_FAILED,
+                "参数 " + ex.getName() + " 不是合法取值", request, Map.of());
+    }
+
     @ExceptionHandler(NoHandlerFoundException.class)
     public ResponseEntity<ApiErrorEnvelope> onNoHandler(NoHandlerFoundException ex, HttpServletRequest request) {
+        return envelope(ErrorCode.RESOURCE_NOT_FOUND, "接口不存在", request, Map.of());
+    }
+
+    /**
+     * 未注册的 API 路径必须是 404，不能落进 500 兜底。
+     *
+     * <p>Spring Boot 3.2 起，"没有任何 Controller 命中"的请求会先落到静态资源处理器并以
+     * {@link NoResourceFoundException} 抛出（而不是 {@link NoHandlerFoundException}），
+     * 于是每一条尚未实现的路由都在贡献 5xx。这不是观感问题：主执行文档 §10.2 的切换止损阈值
+     * 看的就是 5xx 比例，V2 铺开路由期间前端先上线的页面会稳定制造 5xx，把一次正常切换判成故障。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiErrorEnvelope> onNoResource(NoResourceFoundException ex, HttpServletRequest request) {
         return envelope(ErrorCode.RESOURCE_NOT_FOUND, "接口不存在", request, Map.of());
     }
 

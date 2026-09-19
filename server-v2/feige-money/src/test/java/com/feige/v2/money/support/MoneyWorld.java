@@ -184,8 +184,17 @@ public final class MoneyWorld {
     }
 
     public PaymentOrder createOrder(PublicId userId, PublicId walletAccountId, PublicId payeeAccountId, long cents) {
+        return createOrder(TENANT, userId, walletAccountId, payeeAccountId, cents);
+    }
+
+    /**
+     * 带租户形参的版本：跨校隔离的用例必须能"在另一所学校造一单"，
+     * 否则干扰数据只能靠绕过领域写进假仓储——那样测的就是假仓储而不是谓词。
+     */
+    public PaymentOrder createOrder(long tenantId, PublicId userId, PublicId walletAccountId,
+                                    PublicId payeeAccountId, long cents) {
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
-                new PaymentApplicationService.CreatePaymentCommand(TENANT, userId, walletAccountId, payeeAccountId,
+                new PaymentApplicationService.CreatePaymentCommand(tenantId, userId, walletAccountId, payeeAccountId,
                         MERCHANT, PaymentChannel.WECHAT, cny(cents), nextKey("pay"), null));
         return payments.requireOrder(created.paymentOrderId());
     }

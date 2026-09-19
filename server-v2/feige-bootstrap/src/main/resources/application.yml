@@ -146,6 +146,10 @@ feige:
         base-url: ${TIANQUE_BASE_URL:}
         app-id: ${TIANQUE_APP_ID:}
         secret-key: ${TIANQUE_SECRET_KEY:}
+    cache:
+      # 内容读缓存（Redis）。缺省 false 走拒绝式实现：详情/投影一律 503，
+      # 而不是静默退化成"零缓存全量穿透 MySQL"——见 V2ContentConfiguration.contentCachePort。
+      enabled: ${V2_CACHE_ENABLED:false}
     search:
       enabled: ${ES_ENABLED:false}                           # 需 --profile es 起容器 + 此处 true，双条件
       uris: ${ES_URIS:https://127.0.0.1:9200}

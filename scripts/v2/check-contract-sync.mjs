@@ -43,7 +43,7 @@ const METHOD_ALIASES = {
  * key = `METHOD path`。
  */
 // 棘轮下限：只许涨不许跌。数值来自首次实测，新增实现后请一并上调。
-const BACKEND_COVERAGE_MINIMUM = 38
+const BACKEND_COVERAGE_MINIMUM = 73
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
@@ -440,6 +440,42 @@ function joinPaths(base, value) {
 
 // ==================== 主流程 ====================
 
+/**
+ * 扫描交付层视图记录里以数值形态承载的 tenantId。
+ *
+ * 只匹配"声明形态"（`long tenantId` / `Long tenantId`），不匹配局部变量用法以外的东西：
+ * 记录组件声明与构造参数是唯一能稳定成形的写法，命中即应改成 `String tenantId` +
+ * `V2Wire.tenant(...)`（见 server-v2/feige-web/.../rest/V2Wire.java）。
+ */
+function scanTenantIdWireType() {
+  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
+  const hits = []
+  for (const file of walkJava(webRoot)) {
+    const source = readFileSync(file, 'utf8')
+    // 只看记录组件声明：方法参数里的 `long tenantId` 是服务入参/中间量，与线格式无关
+    // （V2Wire.tenant(long) 自己就必须是数值形参）。
+    for (const match of source.matchAll(/\brecord\s+\w+\s*(<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
+      const components = match[2]
+      const drift = /\b(long|Long)\s+tenantId\b/.exec(components)
+      if (!drift) continue
+      const line = source.slice(0, match.index).split(/\r?\n/).length
+      hits.push({ file: relative(REPO, file).split(sep).join('/'), line, type: drift[1] })
+    }
+  }
+  return hits
+}
+
+function walkJava(dir) {
+  if (!existsSync(dir)) return []
+  const out = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...walkJava(full))
+    else if (entry.name.endsWith('.java')) out.push(full)
+  }
+  return out
+}
+
 async function main() {
   const requireBackend = process.argv.includes('--require-backend')
   const asJson = process.argv.includes('--json')
@@ -479,6 +515,15 @@ async function main() {
       console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${missing.length} 条` +
         `${process.argv.includes('--list-missing') ? '：' + missing.join(', ') : '（--list-missing 展开）'}`)
     }
+  }
+
+  // C 线格式：契约里 21 处 tenantId 全部引用 TenantId（十进制字符串），零 integer。
+  // 路由对上了但字段类型不对，同样是断链——BIGINT 过 2^53 会在前端 JSON.parse 静失真，
+  // 而 MockMvc 的 jsonPath 断言会把数值 101 与字符串 "101" 判等，所以测试也拦不住。
+  // 这里按源码形态判：视图记录里出现 `long tenantId` / `Long tenantId` 即为漂移（用 V2Wire.tenant 转）。
+  const wireDrift = scanTenantIdWireType()
+  for (const hit of wireDrift) {
+    fail(problems, 'TENANT_ID_WIRE_TYPE', `${hit.file}:${hit.line} 用 ${hit.type} 承载 tenantId，契约 TenantId 是字符串`)
   }
 
 /** Controller 声明里的路径模板可能与契约写法不同（{id} / {sessionId}），按段名占位归一后再比。 */

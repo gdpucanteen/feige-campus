@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -30,6 +31,7 @@ import com.feige.v2.money.domain.ledger.LedgerBalance;
 import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
 import com.feige.v2.money.domain.ledger.LedgerEntry;
 import com.feige.v2.money.domain.ledger.LedgerPosting;
+import com.feige.v2.money.domain.ledger.LedgerSourceType;
 import com.feige.v2.money.domain.payment.CallbackInbox;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.domain.payment.PaymentOrder;
@@ -64,6 +66,9 @@ import com.feige.v2.money.port.WalletRepository;
  * 所有方法 {@code synchronized}，使多线程测试观察到的是数据库行锁语义而不是集合竞态。
  */
 public final class InMemoryPorts {
+
+    /** UUIDv7 比较器：分页要的是"创建序"，与库里 {@code ORDER BY id} 同一口径。 */
+    private static final Comparator<PublicId> BY_ID = PublicId::compare;
 
     private InMemoryPorts() {
     }
@@ -201,10 +206,12 @@ public final class InMemoryPorts {
 
         @Override
         public synchronized CursorPage<LedgerEntry> findEntriesByAccount(PublicId accountId, LedgerBalanceSlot slot,
+                                                                        Set<LedgerSourceType> sourceTypes,
                                                                         String cursor, int pageSize) {
             List<LedgerEntry> matching = new ArrayList<>();
             for (LedgerEntry entry : allEntries) {
-                if (entry.accountId().equals(accountId) && entry.slot() == slot) {
+                if (entry.accountId().equals(accountId) && entry.slot() == slot
+                        && (sourceTypes == null || sourceTypes.isEmpty() || sourceTypes.contains(entry.sourceType()))) {
                     matching.add(entry);
                 }
             }
@@ -397,13 +404,23 @@ public final class InMemoryPorts {
             return result;
         }
 
+        /**
+         * 与 {@code JooqPaymentOrderRepository.findByUser} 同语义：租户 + 用户两个谓词，
+         * 按 ID（UUIDv7 即创建序）倒序，游标是上一页最后一条的订单号且只取比它更老的记录，
+         * limit+1 探测 hasMore。真适配器多一道游标签名，替身这里管的是翻页算术。
+         */
         @Override
         public synchronized CursorPage<PaymentOrder> findByUser(long tenantId, PublicId userId, String cursor,
                                                                int pageSize) {
-            List<PaymentOrder> matching = orders.values().stream()
+            PublicId before = cursor == null || cursor.isBlank() ? null : PublicId.parse(cursor);
+            List<PaymentOrder> newestFirst = orders.values().stream()
                     .filter(order -> order.tenantId() == tenantId && order.userId().equals(userId))
+                    .sorted(Comparator.comparing(PaymentOrder::orderId, PublicId::compare).reversed())
+                    .filter(order -> before == null || PublicId.compare(order.orderId(), before) < 0)
                     .toList();
-            return CursorPage.of(matching, null);
+            boolean hasMore = newestFirst.size() > pageSize;
+            List<PaymentOrder> items = List.copyOf(newestFirst.subList(0, Math.min(pageSize, newestFirst.size())));
+            return new CursorPage<>(items, hasMore ? items.get(items.size() - 1).orderId().value() : null, hasMore);
         }
 
         public synchronized List<PaymentOrder> all() {
@@ -487,6 +504,29 @@ public final class InMemoryPorts {
         @Override
         public synchronized List<SettlementRecord> findByOrder(PublicId orderId) {
             return byId.values().stream().filter(record -> record.orderId().equals(orderId)).toList();
+        }
+
+        /**
+         * 与真适配器同语义：租户 + 付款账户 + {@code kind=WITHDRAWAL} 三个谓词同时成立，
+         * 按 ID 倒序（UUIDv7 即创建序）翻页，游标是上一页最后一条的单号、只取比它更老的记录。
+         */
+        @Override
+        public synchronized CursorPage<SettlementRecord> findWithdrawalsByPayerAccount(long tenantId,
+                                                                                     PublicId payerAccountId,
+                                                                                     String cursor, int pageSize) {
+            PublicId after = cursor == null || cursor.isBlank() ? null : PublicId.parse(cursor);
+            List<SettlementRecord> newestFirst = byId.values().stream()
+                    .filter(record -> record.tenantId() == tenantId)
+                    .filter(record -> Objects.equals(record.payerAccountId(), payerAccountId))
+                    .filter(record -> record.kind() == SettlementCommand.SettlementKind.WITHDRAWAL)
+                    .sorted(Comparator.comparing(SettlementRecord::settlementId,
+                            PublicId::compare).reversed())
+                    .filter(record -> after == null || PublicId.compare(record.settlementId(), after) < 0)
+                    .toList();
+            boolean hasMore = newestFirst.size() > pageSize;
+            List<SettlementRecord> items = List.copyOf(newestFirst.subList(0, Math.min(pageSize, newestFirst.size())));
+            return new CursorPage<>(items, hasMore ? items.get(items.size() - 1).settlementId().value() : null,
+                    hasMore);
         }
 
         @Override

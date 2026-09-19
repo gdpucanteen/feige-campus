@@ -11,6 +11,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.AccountNature;
@@ -326,6 +327,36 @@ public class PaymentApplicationService {
 
     public PaymentOrder requireOrder(PublicId paymentOrderId) {
         return orders.requireById(paymentOrderId);
+    }
+
+    /**
+     * 对外读取支付订单：只承认本租户的那一份。
+     *
+     * <p>跨租户一律 {@code RESOURCE_NOT_FOUND} 而不是 {@code TENANT_MISMATCH}——403 等于替别人
+     * 确认"这个订单号在另一所学校存在"，支付订单号因此会变成一条跨校枚举信道。
+     * 租户比对发生在用例内，REST 层不得自己拿 {@code tenantId()} 做判断。
+     */
+    public PaymentOrder findForTenant(long tenantId, PublicId paymentOrderId) {
+        Objects.requireNonNull(paymentOrderId, "paymentOrderId");
+        PaymentOrder order = orders.requireById(paymentOrderId);
+        if (order.tenantId() != tenantId) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + paymentOrderId);
+        }
+        return order;
+    }
+
+    /**
+     * 我发起的支付订单（{@code GET /payments}）。按用户 + 租户过滤，游标由仓储用
+     * {@code CursorCodec} 签发，客户端只回传不解析。
+     *
+     * <p>契约的 {@code status} 过滤本方法不提供：契约的 {@code PaymentStatus} 是
+     * {@code (PaymentState, refundedAmount)} 的展示派生值（PAYING 覆盖 CREATED/AUTHORIZED，
+     * REFUNDED/PARTIAL_REFUNDED 根本不是状态轴），按状态列做谓词会静默返回错集，
+     * 需要先在领域内确立派生规则再开筛选。
+     */
+    public CursorPage<PaymentOrder> listForUser(long tenantId, PublicId userId, String cursor, int pageSize) {
+        Objects.requireNonNull(userId, "userId");
+        return orders.findByUser(tenantId, userId, cursor, MoneyPage.requireSize(pageSize, "支付订单"));
     }
 
     private CallbackResult applyChannelPaid(PaymentOrder order, String channelTransactionId, Instant paidAt,

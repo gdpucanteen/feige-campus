@@ -612,6 +612,56 @@ public class TradeApplicationService {
         };
     }
 
+    // ------------------------------------------------------------------ 只读用例
+
+    /**
+     * {@code GET /secondhand/orders}：我买到的 / 我卖出的。
+     *
+     * <p>租户取自服务端签发的 {@link ActiveTenant}，当事人取自 {@link ActiveTenant#actorId()}——
+     * 两个条件都不可由请求体覆盖；请求体式的 {@code sellerId} 一律不参与判定。
+     */
+    public CursorPage<SecondhandOrder> listMine(ActiveTenant actor, ListOrders query) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(query, "query");
+        return orders.findPageByParty(query.role(), actor.tenantId(), actor.actorId(), query.cursor(),
+                query.limit());
+    }
+
+    /**
+     * {@code GET /secondhand/orders/{id}}：只读自己参与的订单。
+     *
+     * <p>三段语义各有其因：
+     * <ul>
+     *   <li>不存在、或属于别的学校 → {@code RESOURCE_NOT_FOUND}。跨校不能用 403，否则单号本身
+     *       就成了"这单在另一所学校存在"的判据；</li>
+     *   <li>同校但既非买家也非卖家 → {@code ACCESS_DENIED}（契约在这里给的是 403）；</li>
+     *   <li>管理员可读，用于客诉与仲裁处置，读取本身不产生任何状态迁移。</li>
+     * </ul>
+     */
+    public SecondhandOrder findForActor(ActiveTenant actor, PublicId orderId) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(orderId, "orderId");
+        SecondhandOrder order = orders.findById(orderId)
+                .filter(loaded -> loaded.tenantId() == actor.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手订单不存在: " + orderId));
+        Invariant.check(actor.role().administrative() || order.buyerId().equals(actor.actorId())
+                || order.sellerId().equals(actor.actorId()), ErrorCode.ACCESS_DENIED, "只能读取自己参与的订单");
+        return order;
+    }
+
+    /** 订单列表查询：角色视角 + 游标 + 页大小。 */
+    public record ListOrders(SecondhandOrderRepository.PartyRole role, String cursor, int limit) {
+
+        private static final int MAX_PUBLIC_PAGE_SIZE = 100;
+
+        public ListOrders {
+            Objects.requireNonNull(role, "role");
+            if (limit < 1 || limit > MAX_PUBLIC_PAGE_SIZE) {
+                throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须落在 1~" + MAX_PUBLIC_PAGE_SIZE + "，收到 " + limit);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ 私有
 
     private Release release(SecondhandOrder order, Supervision supervision, String traceId) {

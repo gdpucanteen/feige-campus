@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -293,7 +294,8 @@ public final class JooqLedgerRepository implements LedgerRepository {
     }
 
     @Override
-    public CursorPage<LedgerEntry> findEntriesByAccount(PublicId accountId, LedgerBalanceSlot slot, String cursor,
+    public CursorPage<LedgerEntry> findEntriesByAccount(PublicId accountId, LedgerBalanceSlot slot,
+                                                        Set<LedgerSourceType> sourceTypes, String cursor,
                                                         int pageSize) {
         Objects.requireNonNull(accountId, "accountId");
         Objects.requireNonNull(slot, "slot");
@@ -302,6 +304,12 @@ public final class JooqLedgerRepository implements LedgerRepository {
         }
         EntryCursorKey cursorKey = decodeEntryCursor(cursor);
         Condition condition = ENTRY_ACCOUNT_ID.eq(bytes(accountId)).and(SLOT.eq(slot.name()));
+        // 空集合 = 不过滤。来源筛选只是同一批不可变分录的子集，不参与任何余额口径。
+        // 排序后入 IN 列表：同一组来源必须生成同一条语句，否则谓词顺序随 Set 实现细节漂移。
+        if (sourceTypes != null && !sourceTypes.isEmpty()) {
+            condition = condition.and(SOURCE_TYPE.in(
+                    sourceTypes.stream().map(LedgerSourceType::name).sorted().toList()));
+        }
         if (cursorKey != null) {
             condition = condition.and(OCCURRED_AT.lt(cursorKey.occurredAt())
                     .or(OCCURRED_AT.eq(cursorKey.occurredAt()).and(ENTRY_ID.lt(cursorKey.entryId))));

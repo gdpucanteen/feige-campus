@@ -138,8 +138,10 @@ public class V2MoneyConfiguration {
     }
 
     @Bean
-    SettlementRepository settlementRepository(DSLContext dsl) {
-        return new JooqSettlementRepository(dsl);
+    SettlementRepository settlementRepository(DSLContext dsl,
+                                              @Qualifier("moneyCursorCodec") CursorCodec cursors,
+                                              TimeProvider time) {
+        return new JooqSettlementRepository(dsl, cursors, time);
     }
 
     @Bean

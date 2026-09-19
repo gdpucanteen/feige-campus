@@ -3246,16 +3246,28 @@ components:
     # ---------- 学生认证与访问策略 ----------
     StudentVerificationSubmitRequest:
       type: object
-      required: [schoolCode, studentNumber, proofMediaId]
+      required: [studentNumber, verificationType]
       additionalProperties: false
       properties:
-        schoolCode: { type: string, minLength: 2, maxLength: 32, description: 学校代码，只用于"选择要加入的学校"，服务端解析成租户后才建立上下文 }
         studentNumber: { type: string, minLength: 4, maxLength: 32, description: 服务端加密落库，响应只回脱敏值 }
-        college: { type: string, maxLength: 64 }
-        major: { type: string, maxLength: 64 }
-        enrollmentYear: { type: integer, minimum: 1950, maximum: 2100 }
-        expectedGraduationAt: { $ref: '#/components/schemas/DateOnly' }
-        proofMediaId: { $ref: '#/components/schemas/UuidV7' }
+        verificationType:
+          type: string
+          enum: [STUDENT_CARD, ENROLLMENT_PROOF]
+          description: |
+            只列"新提交可用"的两种：它们的来源都是 MANUAL_REVIEW 且必须附上传材料
+            （ApplyCommand 的构造期不变量）。EDU_EMAIL / ACADEMIC_NETWORK 需要邮箱验证码与教务在线
+            核验通道，OFFLINE_COUNTER 没有可对应的"新提交"来源（MANUAL_REVIEW 又不接受无材料提交），
+            放进枚举只会让页面收一个必然 400/503 的选项。
+      description: |
+        刻意不含 schoolCode：提交到哪所学校由登录态（令牌里的 tenantId）决定，换校走
+        POST /api/v2/auth/schools/switch；让请求体再带一个 schoolCode 只会制造"体里的校 ≠ 令牌里的校"
+        这种必然要判等的歧义，而它并不能带来任何能力。
+        也刻意不含 proofMediaId：V2 的材料流是"先申请→服务端签发一次性上传槽→上传即封存"
+        （见响应 uploadUrl / uploadExpiresAt），客户端先传一个 MediaID 再引用的做法会留下
+        "过审后换图"的时间窗。
+        college/major/enrollmentYear/expectedGraduationAt 已从契约删除：V2 schema（V1~V17）里没有
+        任何一列能存它们，前端也不提交——留在契约里只会诱导出"填了会保存"的假象，
+        而真实现要么静默丢弃（丢的是用户的身份材料）要么 500。
     StudentVerification:
       type: object
       required: [id, status, submittedAt]
@@ -3264,16 +3276,18 @@ components:
         id: { $ref: '#/components/schemas/UuidV7' }
         status: { $ref: '#/components/schemas/VerificationStatus' }
         studentNumberMasked: { type: string, maxLength: 32 }
-        college: { type: string, maxLength: 64 }
-        major: { type: string, maxLength: 64 }
-        enrollmentYear: { type: integer }
-        expectedGraduationAt: { $ref: '#/components/schemas/DateOnly' }
+        verificationType: { type: string, enum: [STUDENT_CARD, ENROLLMENT_PROOF, OFFLINE_COUNTER, EDU_EMAIL, ACADEMIC_NETWORK] }
         tenantId: { $ref: '#/components/schemas/TenantId' }
         submittedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        reviewDeadlineAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         reviewedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         reviewerId: { $ref: '#/components/schemas/UuidV7' }
         reviewNote: { type: string, maxLength: 512 }
         rejectReason: { type: string, maxLength: 512 }
+        expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        uploadUrl: { type: string, maxLength: 2048, description: 仅"新建且需要材料"时出现：一次性上传槽，过期即失效 }
+        uploadExpiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        replayed: { type: boolean, description: true 表示这是同一 Idempotency-Key 的重放，未产生新申请 }
     StudentVerificationListResponse:
       type: object
       x-list: true
@@ -3462,7 +3476,10 @@ components:
       required: [body]
       additionalProperties: false
       properties:
-        body: { type: string, minLength: 1, maxLength: 5000 }
+        # 域内不变量是"1000 个码点"（Comment.requireBody）。OpenAPI 的 maxLength 数的是
+        # UTF-16 单元，增对字符（emoji、CJK 扩展汉字）一个占两个单元，所以这里放到 2000，
+        # 真判定留在域内——写成 1000 会把合法评论挡在门外。
+        body: { type: string, minLength: 1, maxLength: 2000 }
         mediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
         anonymous: { type: boolean, default: false }
     CommentReplyRequest:
@@ -3470,7 +3487,7 @@ components:
       required: [body]
       additionalProperties: false
       properties:
-        body: { type: string, minLength: 1, maxLength: 5000 }
+        body: { type: string, minLength: 1, maxLength: 2000 }
         replyToCommentId: { $ref: '#/components/schemas/UuidV7' }
         anonymous: { type: boolean, default: false }
     Reaction:

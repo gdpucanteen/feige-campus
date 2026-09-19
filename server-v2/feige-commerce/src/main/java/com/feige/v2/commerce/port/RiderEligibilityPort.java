@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Objects;
 
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 
@@ -16,6 +17,37 @@ import com.feige.v2.kernel.id.PublicId;
 public interface RiderEligibilityPort {
 
     RiderEligibility evaluate(Request request);
+
+    /**
+     * 与订单无关的"我现在能不能接单"（{@code GET /errand/riders/me/eligibility}）。
+     *
+     * <p>不复用 {@link #evaluate(Request)} 是因为那份核验必须绑住具体订单：它产出并复核带
+     * {@code orderId}/{@code campusId}/距离的凭证，为了读一眼自己的状态去编一个订单号，
+     * 等于凭空造出一条不存在的核验事实。这里只判账号、资质、时段、配额四个订单外维度。
+     */
+    RiderStanding evaluateStanding(StandingRequest request);
+
+    /**
+     * @param serviceAt          判定"此刻"用的时刻，由 {@code TimeProvider} 提供
+     * @param acceptedCountToday 当日已接单量，来自订单事实统计，不接受客户端自报
+     */
+    record StandingRequest(
+            PublicId riderId,
+            long tenantId,
+            Instant serviceAt,
+            int acceptedCountToday) {
+
+        public StandingRequest {
+            riderId = Objects.requireNonNull(riderId, "riderId");
+            serviceAt = Objects.requireNonNull(serviceAt, "serviceAt");
+            if (tenantId <= 0) {
+                throw ErrorCode.VALIDATION_FAILED.of("骑手状态核验缺少租户上下文");
+            }
+            if (acceptedCountToday < 0) {
+                throw ErrorCode.VALIDATION_FAILED.of("当日接单量不得为负: " + acceptedCountToday);
+            }
+        }
+    }
 
     /**
      * @param serviceAt            实际服务发生时间，用于判定是否落在骑手可服务时段

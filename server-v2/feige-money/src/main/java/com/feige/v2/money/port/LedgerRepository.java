@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -16,6 +17,7 @@ import com.feige.v2.money.domain.ledger.LedgerBalance;
 import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
 import com.feige.v2.money.domain.ledger.LedgerEntry;
 import com.feige.v2.money.domain.ledger.LedgerPosting;
+import com.feige.v2.money.domain.ledger.LedgerSourceType;
 
 /**
  * 账本仓储：只有"开户、追加、读取"三类动作。
@@ -85,9 +87,14 @@ public interface LedgerRepository {
      */
     AppendResult append(LedgerPosting posting, Map<AccountSlot, Long> expectedCheckpointVersions);
 
-    /** 按账户+槽位游标读分录（时间序）；游标对调用方不透明，由 adapter 用 CursorCodec 签发。 */
-    CursorPage<LedgerEntry> findEntriesByAccount(PublicId accountId, LedgerBalanceSlot slot, String cursor,
-                                                 int pageSize);
+    /**
+     * 按账户+槽位游标读分录（时间序）；游标对调用方不透明，由 adapter 用 CursorCodec 签发。
+     *
+     * @param sourceTypes 只取这些来源的分录；空集合表示不按来源过滤（不是"什么都不返回"）。
+     *                    来源是分录落账时固化的事实，筛选不改变任何余额口径。
+     */
+    CursorPage<LedgerEntry> findEntriesByAccount(PublicId accountId, LedgerBalanceSlot slot,
+                                                 Set<LedgerSourceType> sourceTypes, String cursor, int pageSize);
 
     /** 追加结果：首次写入或幂等重放。 */
     record AppendResult(List<LedgerEntry> entries, boolean replayed) {

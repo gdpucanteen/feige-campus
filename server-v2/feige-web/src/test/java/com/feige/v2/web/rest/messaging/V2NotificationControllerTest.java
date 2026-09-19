@@ -1,0 +1,208 @@
+package com.feige.v2.web.rest.messaging;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.NotificationApplicationService.NotificationView;
+import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.domain.Notification.NotificationAction;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.web.servlet.MockMvc;
+
+/**
+ * 通知信托付面：两条路由的 happy path + 401 + 错误/边界，外加"域内可见性结论不被二次改写"的证据。
+ *
+ * <p>最关键的一条断言是 {@code allowed=false} 的那条通知：线上正文必须仍是域内给出的占位文案、
+ * {@code actorIds} 必须整个键缺席。交付面一旦在这里"顺手补个标题"或把 {@code contentId} 改名成
+ * {@code targetId}，客户端就会跳到错误的详情页——那属于新的判定出口，本测试直接判红。
+ */
+@DisplayName("通知的 REST 交付面")
+class V2NotificationControllerTest {
+
+    private static final String READ_KEY = "notification-read-20260301-0001";
+
+    private NotificationApplicationService notifications;
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        notifications = mock(NotificationApplicationService.class);
+        mvc = V2MessagingEndpointHarness.mvc(
+                new V2NotificationController(notifications, V2MessagingEndpointHarness.profiles()));
+    }
+
+    private static NotificationView visible() {
+        return new NotificationView(V2MessagingEndpointHarness.NOTIFICATION, NotificationAction.COMMENT, true, null,
+                "同学 0198ab12 评论了你发布的内容：讲得不错", V2MessagingEndpointHarness.PEER,
+                V2MessagingEndpointHarness.CONTENT, false, V2MessagingEndpointHarness.T0, null);
+    }
+
+    /** 域内已经判过"无权"：正文是占位文案、操作者标识被清空。 */
+    private static NotificationView masked() {
+        return new NotificationView(V2MessagingEndpointHarness.MESSAGE, NotificationAction.LIKE, false,
+                ErrorCode.CONTENT_VISIBILITY_DENIED, AccessDecision.MASKED_EXCERPT, null,
+                V2MessagingEndpointHarness.CONTENT, true, V2MessagingEndpointHarness.T1, V2MessagingEndpointHarness.T1);
+    }
+
+    @Test
+    @DisplayName("GET /notifications：类目按领域动作归档，域内可见性结论原样透出")
+    void listsNotifications() throws Exception {
+        when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(visible(), masked()), "next-1", true));
+        when(notifications.unreadCount(any(), anyLong())).thenReturn(7L);
+
+        mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(V2MessagingEndpointHarness.NOTIFICATION.value()))
+                .andExpect(jsonPath("$.items[0].category").value("COMMENT"))
+                .andExpect(jsonPath("$.items[0].title").value("同学 0198ab12 评论了你发布的内容：讲得不错"))
+                .andExpect(jsonPath("$.items[0].actorIds[0]").value(V2MessagingEndpointHarness.PEER.value()))
+                .andExpect(jsonPath("$.items[0].read").value(false))
+                .andExpect(jsonPath("$.items[0].createdAt").value(V2MessagingEndpointHarness.ISO_T0))
+                .andExpect(jsonPath("$.items[1].category").value("REACTION"))
+                .andExpect(jsonPath("$.items[1].title").value(AccessDecision.MASKED_EXCERPT))
+                .andExpect(jsonPath("$.items[1].read").value(true))
+                .andExpect(jsonPath("$.nextCursor").value("next-1"))
+                .andExpect(jsonPath("$.hasMore").value(true))
+                .andExpect(jsonPath("$.unreadCount").value(7));
+    }
+
+    @Test
+    @DisplayName("GET /notifications：视图没有的事实（body/eventId/targetId）不凭 contentId 拼出来")
+    void omitsFactsTheDomainViewDoesNotHold() throws Exception {
+        when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(visible(), masked()), null, false));
+        when(notifications.unreadCount(any(), anyLong())).thenReturn(2L);
+
+        mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token")
+                        .param("unreadOnly", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].body").doesNotExist())
+                .andExpect(jsonPath("$.items[0].eventId").doesNotExist())
+                .andExpect(jsonPath("$.items[0].targetId").doesNotExist())
+                .andExpect(jsonPath("$.items[0].targetType").doesNotExist())
+                .andExpect(jsonPath("$.items[1].actorIds").doesNotExist())
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /notifications：category 原样下传，解释口径归通知域")
+    void passesCategoryThroughToDomain() throws Exception {
+        when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
+                .thenReturn(CursorPage.empty());
+        when(notifications.unreadCount(any(), anyLong())).thenReturn(0L);
+
+        mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token")
+                        .param("category", "DM").param("cursor", "c-1").param("limit", "50"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0))
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ViewerAccess> viewer = ArgumentCaptor.forClass(ViewerAccess.class);
+        verify(notifications).pageOf(viewer.capture(), eq(V2MessagingEndpointHarness.TENANT), eq(false), eq("DM"),
+                eq("c-1"), eq(50));
+        assertThat(viewer.getValue().actorId()).isEqualTo(V2MessagingEndpointHarness.STUDENT);
+        assertThat(viewer.getValue().verified()).isTrue();
+    }
+
+    @Test
+    @DisplayName("GET /notifications：未知类目由通知域拒绝，交付面 400 VALIDATION_FAILED")
+    void unknownCategoryIsRejected() throws Exception {
+        when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
+                .thenThrow(ErrorCode.VALIDATION_FAILED.of("未知通知类目: CAT"));
+
+        mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token")
+                        .param("category", "CAT"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.message").value("未知通知类目: CAT"));
+    }
+
+    @Test
+    @DisplayName("GET /notifications：契约里没有归属类目的动作 → 503，不塞进 SYSTEM 蒙过去")
+    void unmappableActionRefusesHonestly() throws Exception {
+        when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(new NotificationView(V2MessagingEndpointHarness.NOTIFICATION,
+                        NotificationAction.REPORT, true, null, "收到新的举报", null, null, false,
+                        V2MessagingEndpointHarness.T0, null)), null, false));
+        when(notifications.unreadCount(any(), anyLong())).thenReturn(1L);
+
+        mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+    }
+
+    @Test
+    @DisplayName("PUT /notifications/{id}/read：200 + 读后通知（read=true、readAt 由域内盖章）")
+    void marksRead() throws Exception {
+        when(notifications.markReadView(any(), eq(V2MessagingEndpointHarness.NOTIFICATION))).thenReturn(
+                new NotificationView(V2MessagingEndpointHarness.NOTIFICATION, NotificationAction.DIRECT_MESSAGE, true,
+                        null, "同学 0198ab12 给你发来一条私信", V2MessagingEndpointHarness.PEER, null, true,
+                        V2MessagingEndpointHarness.T0, V2MessagingEndpointHarness.T1));
+
+        mvc.perform(put("/api/v2/notifications/" + V2MessagingEndpointHarness.NOTIFICATION.value() + "/read")
+                        .header("Authorization", "Bearer student-token").header("Idempotency-Key", READ_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2MessagingEndpointHarness.NOTIFICATION.value()))
+                .andExpect(jsonPath("$.category").value("DM"))
+                .andExpect(jsonPath("$.read").value(true))
+                .andExpect(jsonPath("$.actorIds[0]").value(V2MessagingEndpointHarness.PEER.value()));
+
+        ArgumentCaptor<SocialCommandContext> ctx = ArgumentCaptor.forClass(SocialCommandContext.class);
+        verify(notifications).markReadView(ctx.capture(), eq(V2MessagingEndpointHarness.NOTIFICATION));
+        assertThat(ctx.getValue().idempotencyKey().value()).isEqualTo(READ_KEY);
+    }
+
+    @Test
+    @DisplayName("PUT /notifications/{id}/read 缺 Idempotency-Key → 400：契约声明该头必填")
+    void markReadRequiresIdempotencyKey() throws Exception {
+        mvc.perform(put("/api/v2/notifications/" + V2MessagingEndpointHarness.NOTIFICATION.value() + "/read")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(notifications);
+    }
+
+    @Test
+    @DisplayName("PUT /notifications/{id}/read：路径 ID 非 UUIDv7 → 404")
+    void malformedNotificationIdIsNotFound() throws Exception {
+        mvc.perform(put("/api/v2/notifications/nope/read").header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", READ_KEY))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+        verifyNoInteractions(notifications);
+    }
+
+    @Test
+    @DisplayName("两条路由都要求登录：无令牌 401，不触达通知域")
+    void bothRoutesRequireAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/notifications")).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        mvc.perform(put("/api/v2/notifications/" + V2MessagingEndpointHarness.NOTIFICATION.value() + "/read"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(notifications);
+    }
+}

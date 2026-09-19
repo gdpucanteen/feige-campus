@@ -3,6 +3,7 @@ package com.feige.v2.infrastructure.db.money;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 
@@ -20,6 +21,8 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorCodec;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.money.domain.settlement.SettlementRecord;
 
 /**
@@ -35,7 +38,10 @@ class JooqSettlementRepositoryTest {
             "state", "operator_id", "trace_id", "requested_at", "applied_at", "version");
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
-    private final JooqSettlementRepository repository = new JooqSettlementRepository(db.dsl());
+    private final CursorCodec cursors = new CursorCodec(
+            "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8), Duration.ofMinutes(30));
+    private final JooqSettlementRepository repository =
+            new JooqSettlementRepository(db.dsl(), cursors, () -> T0);
 
     @Test
     @DisplayName("insert：businessEventId 落列，两条唯一键的冲突都映射为 SETTLEMENT_ALREADY_DONE")
@@ -102,6 +108,45 @@ class JooqSettlementRepositoryTest {
         assertThat(restored.version()).isEqualTo(1L);
     }
 
+    @Test
+    @DisplayName("提现分页：租户 + 付款账户 + kind=WITHDRAWAL 三个谓词同进 WHERE，ID 倒序 + limit+1 探测")
+    void withdrawalPagingIsTenantAndAccountScoped() {
+        PublicId payer = PublicId.random();
+        PublicId newest = PublicId.random();
+        PublicId older = PublicId.random();
+        PublicId oldest = PublicId.random();
+        db.enqueueRows(COLUMNS, withdrawalRow(newest, payer), withdrawalRow(older, payer),
+                withdrawalRow(oldest, payer));
+
+        CursorPage<SettlementRecord> page = repository.findWithdrawalsByPayerAccount(TENANT, payer, null, 2);
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?", "`payer_account_id` = ?", "`kind` = ?");
+        assertThat(db.lastSql()).containsIgnoringCase("order by `settlement_record`.`id` desc");
+        assertThat(db.lastBindings()).contains(TENANT, UuidBytes.toBytes(payer.uuid()), "WITHDRAWAL");
+        assertThat(page.items()).extracting(SettlementRecord::settlementId).containsExactly(newest, older);
+        assertThat(page.hasMore()).isTrue();
+        assertThat(PublicId.parse(cursors.decode(page.nextCursor(), T0))).as("游标停在页内最后一条").isEqualTo(older);
+
+        db.enqueueRows(COLUMNS, withdrawalRow(oldest, payer));
+        CursorPage<SettlementRecord> next = repository.findWithdrawalsByPayerAccount(TENANT, payer,
+                page.nextCursor(), 2);
+        assertThat(db.wherePart()).contains("`id` < ?");
+        assertThat(db.lastBindings()).contains(UuidBytes.toBytes(older.uuid()));
+        assertThat(next.hasMore()).isFalse();
+        assertThat(next.nextCursor()).isNull();
+    }
+
+    @Test
+    @DisplayName("提现分页不接受客户端自造游标：裸单号一律 400，翻页越界挡在签名这一关")
+    void withdrawalPagingRejectsUnsignedCursor() {
+        V2Exception thrown = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> repository.findWithdrawalsByPayerAccount(TENANT, PublicId.random(),
+                        PublicId.random().value(), 2),
+                V2Exception.class);
+
+        assertThat(thrown.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
     private SettlementRecord newRecord() {
         PublicId settlementId = PublicId.random();
         PublicId orderId = PublicId.random();
@@ -112,5 +157,14 @@ class JooqSettlementRepositoryTest {
 
     private static Field<?>[] columns(String... names) {
         return Arrays.stream(names).map(name -> field(name(name), Object.class)).toArray(Field<?>[]::new);
+    }
+
+    /** 一行提现结算记录：列顺序与 {@link #COLUMNS} 一致。 */
+    private static Object[] withdrawalRow(PublicId settlementId, PublicId payerAccountId) {
+        java.time.LocalDateTime requestedAt = java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC);
+        return new Object[] {UuidBytes.toBytes(settlementId.uuid()), TENANT,
+                "withdrawal:" + settlementId + ":payout", "WITHDRAWAL", "withdrawal",
+                UuidBytes.toBytes(settlementId.uuid()), UuidBytes.toBytes(payerAccountId.uuid()), null,
+                8800L, "CNY", "SETTLED", null, "trace-w", requestedAt, requestedAt, 1L};
     }
 }

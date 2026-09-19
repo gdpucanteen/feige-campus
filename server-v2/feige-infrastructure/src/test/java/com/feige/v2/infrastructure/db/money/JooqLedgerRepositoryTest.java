@@ -11,6 +11,7 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.jooq.Field;
 import org.jooq.SQLDialect;
@@ -194,7 +195,7 @@ class JooqLedgerRepositoryTest {
         repository.findAccount(setup.walletId());
         repository.balancesOf(List.of(new AccountSlot(setup.walletId(), LedgerBalanceSlot.AVAILABLE)));
         repository.findByBusinessEvent(posting.businessEventId());
-        repository.findEntriesByAccount(setup.walletId(), LedgerBalanceSlot.AVAILABLE, null, 10);
+        repository.findEntriesByAccount(setup.walletId(), LedgerBalanceSlot.AVAILABLE, Set.of(), null, 10);
 
         assertThat(db.executed()).as("前置条件：本用例确实执行过语句").isNotEmpty();
         for (RecordingDatabase.Executed statement : db.executed()) {
@@ -221,13 +222,35 @@ class JooqLedgerRepositoryTest {
         PublicId walletId = PublicId.random();
         String cursor = cursors.encode(T0.toEpochMilli() + "|" + walletId, T0);
 
-        repository.findEntriesByAccount(walletId, LedgerBalanceSlot.AVAILABLE, cursor, 10);
+        repository.findEntriesByAccount(walletId, LedgerBalanceSlot.AVAILABLE, Set.of(), cursor, 10);
 
         assertThat(db.lastSql()).containsIgnoringCase("order by `money_ledger_entry`.`occurred_at` desc");
-        assertThat(db.wherePart()).as("过滤必须含槽位与游标键").contains("`slot` = ?");
+        assertThat(db.wherePart()).as("过滤必须含槽位与游标键").contains("`slot` = ?")
+                .as("空来源集合 = 不生成来源谓词，读的是全量流水")
+                .doesNotContain("`source_type` in");
         Object[] bindings = db.lastBindings();
         assertThat(bindings[2]).isEqualTo(UTC_T0);
         assertThat(bindings[bindings.length - 1]).as("探测式翻页：多取一条判 hasMore").isEqualTo(11L);
+    }
+
+    @Test
+    @DisplayName("来源筛选落在 WHERE 上且集合顺序稳定：同一组来源永远生成同一条语句")
+    void entryPagingFiltersSourceTypes() {
+        PublicId walletId = PublicId.random();
+
+        repository.findEntriesByAccount(walletId, LedgerBalanceSlot.AVAILABLE,
+                Set.of(LedgerSourceType.TOP_UP, LedgerSourceType.REFUND), null, 5);
+        String firstSql = db.lastSql();
+        Object[] firstBindings = db.lastBindings();
+        assertThat(db.wherePart()).contains("`source_type` in");
+        // 排序后绑定：REFUND 在 TOP_UP 之前——不排序就会随 Set 实现细节漂移出两条不同语句。
+        assertThat(firstBindings[2]).isEqualTo("REFUND");
+        assertThat(firstBindings[3]).isEqualTo("TOP_UP");
+
+        repository.findEntriesByAccount(walletId, LedgerBalanceSlot.AVAILABLE,
+                Set.of(LedgerSourceType.REFUND, LedgerSourceType.TOP_UP), null, 5);
+        assertThat(db.lastSql()).isEqualTo(firstSql);
+        assertThat(db.lastBindings()).isEqualTo(firstBindings);
     }
 
     // ---------------------------------------------------------------- 工具

@@ -343,6 +343,21 @@ public class RefundApplicationService {
         return refunds.requireById(refundId);
     }
 
+    /**
+     * 对外读取退款单（{@code GET /refunds/{id}}）：跨租户与不存在同答 404。
+     *
+     * <p>与 {@code requireRefund} 的分工照支付侧：后者是内部编排（回调、worker、管理端）用的
+     * "必须存在"读取，前者是带租户归属的公开读取。租户比对写在用例里，REST 层不得自己比。
+     */
+    public RefundOrder findForTenant(long tenantId, PublicId refundId) {
+        Objects.requireNonNull(refundId, "refundId");
+        RefundOrder refund = refunds.requireById(refundId);
+        if (refund.tenantId() != tenantId) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("退款单不存在: " + refundId);
+        }
+        return refund;
+    }
+
     public List<RefundOrder> refundsOfOrder(PublicId paymentOrderId) {
         return refunds.findByPaymentOrder(paymentOrderId);
     }

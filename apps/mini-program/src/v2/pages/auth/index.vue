@@ -36,9 +36,10 @@
       <!-- 认证提交入口：仅未认证/被拒/过期可见 -->
       <view v-if="showVerifyEntry" class="v2-auth__card v2-auth__card--verify">
         <text class="v2-auth__section">提交学生认证</text>
-        <input v-model="verifyForm.schoolCode" class="v2-auth__input" placeholder="学校代码" />
         <input v-model="verifyForm.studentNumber" class="v2-auth__input" placeholder="学号" />
-        <input v-model="verifyForm.proofMediaId" class="v2-auth__input" placeholder="学生证照片 MediaID" />
+        <picker :range="verificationTypeLabels" :value="verificationTypeIndex" @change="onVerificationTypeChange">
+          <view class="v2-auth__input v2-auth__input--picker">材料类型：{{ verificationTypeLabels[verificationTypeIndex] }}</view>
+        </picker>
         <button
           class="v2-auth__primary"
           :disabled="verifying || !canSubmitVerify"
@@ -78,15 +79,22 @@ const trustDevice = ref(false)
 const verifying = ref(false)
 const verifyFeedback = ref('')
 const verifyOk = ref(false)
-const verifyForm = ref({ schoolCode: '', studentNumber: '', proofMediaId: '' })
+const verifyForm = ref({ studentNumber: '' })
+
+/** 材料类型只有两种可自助提交（契约同名枚举）：学校代码不再由页面提交——提交到哪所学校由令牌决定。 */
+const VERIFICATION_TYPES = ['STUDENT_CARD', 'ENROLLMENT_PROOF'] as const
+const verificationTypeLabels = ['学生证照片', '在读证明']
+const verificationTypeIndex = ref(0)
+
+function onVerificationTypeChange(event: { detail?: { value?: number | string } }): void {
+  const raw = Number(event?.detail?.value ?? 0)
+  verificationTypeIndex.value = Number.isNaN(raw) ? 0 : Math.min(Math.max(raw, 0), VERIFICATION_TYPES.length - 1)
+}
 
 const canLogin = computed(() => identifier.value.trim().length > 0 && credential.value.length > 0)
 /** 模板分支内的 state 已被 vue-tsc 收窄，提交中判定统一走该计算属性避免无交叠比较。 */
 const isSubmitting = computed(() => state.value === 'submitting')
-const canSubmitVerify = computed(() =>
-  verifyForm.value.schoolCode.trim().length > 0
-  && verifyForm.value.studentNumber.trim().length > 0
-  && verifyForm.value.proofMediaId.trim().length > 0)
+const canSubmitVerify = computed(() => verifyForm.value.studentNumber.trim().length >= 4)
 
 const verificationLabel = computed(() => {
   const status = verification.value?.status ?? currentUser.value?.verification
@@ -148,12 +156,14 @@ async function handleVerify(): Promise<void> {
   verifyFeedback.value = ''
   try {
     verification.value = await submitVerification({
-      schoolCode: verifyForm.value.schoolCode.trim(),
       studentNumber: verifyForm.value.studentNumber.trim(),
-      proofMediaId: verifyForm.value.proofMediaId.trim(),
+      verificationType: VERIFICATION_TYPES[verificationTypeIndex.value],
     }, { skipRetry: true })
     verifyOk.value = true
-    verifyFeedback.value = '已提交，等待学校审核'
+    // 材料改为"申请后由服务端签发一次性上传槽"：拿到 uploadUrl 才提示去上传，否则只说在审。
+    verifyFeedback.value = verification.value?.uploadUrl
+      ? '已受理，请在有效期内上传证明材料'
+      : '已提交，等待学校审核'
   } catch (cause) {
     verifyOk.value = false
     verifyFeedback.value = cause instanceof V2ApiError && cause.code === 'STUDENT_VERIFICATION_DUPLICATE'

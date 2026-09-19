@@ -283,6 +283,40 @@ public class StudentVerificationApplicationService {
     }
 
     /**
+     * 本人视角的认证历史（{@code GET /api/v2/verifications}）。
+     *
+     * <p>两个谓词一律取自令牌上下文：账号是 {@code actor.actorId()}、学校是 {@code actor.tenantId()}。
+     * 请求体/查询参数里不接受 accountId 或 schoolId——那是"用别人的学号翻别人的认证记录"唯一的入口，
+     * 而它并不带来任何能力（看别人是审核队列的活儿，走 {@code /admin/verifications}）。
+     *
+     * <p>游标是记录 ID 的排它下界（UUIDv7 时间有序，见 {@link PublicId#compare}）：
+     * 单账号在单校的行数是个位数，所以按 ID 排序后在进程内切片，而不是给 {@code student_verification}
+     * 再加一条按账号的索引——迁移代价换不来读取收益。
+     */
+    public CursorPage<StudentVerification> historyFor(ActiveTenant actor, RequestContext ctx,
+                                                      VerificationStatus status, String cursor, int limit) {
+        Instant now = time.now();
+        int pageSize = Math.max(1, Math.min(limit, 100));
+        PublicId after = cursor == null || cursor.isBlank() ? null : PublicId.parse(cursor);
+        List<StudentVerification> owned = verifications.findByAccountAndSchool(actor.actorId(), actor.tenantId())
+                .stream()
+                .sorted((left, right) -> PublicId.compare(left.verificationId(), right.verificationId()))
+                .filter(verification -> status == null || verification.effectiveStatus(now) == status)
+                .filter(verification -> after == null || PublicId.compare(verification.verificationId(), after) > 0)
+                .toList();
+        boolean hasMore = owned.size() > pageSize;
+        List<StudentVerification> page = hasMore ? owned.subList(0, pageSize) : owned;
+        audit.allow(actor, "verification.history", "account", actor.actorId().value(),
+                "读取本人认证记录 " + page.size() + " 条（状态过滤 " + status + "）", now, ctx.traceId());
+        return CursorPage.of(page, hasMore ? page.get(page.size() - 1).verificationId().value() : null);
+    }
+
+    /** 当前生效的那条认证（{@code GET /api/v2/verifications/me}）；从未提交过时为空，由交付层回 UNVERIFIED 占位。 */
+    public Optional<StudentVerification> latestFor(ActiveTenant actor) {
+        return verifications.findLatestForAccount(actor.actorId(), actor.tenantId(), time.now());
+    }
+
+    /**
      * 读取证明材料：ACL 判定在 domain，端口只负责签名 URL。
      *
      * <p>拒绝也落审计（含被拒读者的角色），这是发现"审核员互相翻别人材料"的唯一线索。

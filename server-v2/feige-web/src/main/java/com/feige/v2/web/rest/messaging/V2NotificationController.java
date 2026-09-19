@@ -1,0 +1,156 @@
+package com.feige.v2.web.rest.messaging;
+
+import java.time.Instant;
+import java.util.List;
+
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.NotificationApplicationService.NotificationView;
+import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.domain.Notification.NotificationAction;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2Requests;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 通知信托付面（契约 {@code GET /api/v2/notifications} 与 {@code PUT /api/v2/notifications/{}/read}）。
+ *
+ * <h2>出口只做投影，不做判定</h2>
+ * {@link NotificationView#body()} 已经是通知域按<b>收件人</b>重算过内容访问判定之后的结果：
+ * 无权时它是占位文案、{@link NotificationView#exposedActorId()} 同时被清空。这里若再按
+ * {@link NotificationView#allowed()} 二次改写正文，就会多出一个"第二出口"——两条链路的结论一旦
+ * 分叉，谁被看到什么就说不清了。所以正文与操作者标识一律原样搬运。
+ *
+ * <h2>字段缺席的原因（逐项登记）</h2>
+ * 契约 {@code Notification} 的 {@code eventId}、{@code targetType}、{@code targetId}、{@code body}
+ * 在领域视图里没有对应事实：视图只带 {@code contentId}（评论类通知里它与 targetId 不是同一个东西，
+ * 私信类通知里 targetId 是会话 ID），把它改名成 {@code targetId} 会让客户端跳到错误的详情页。
+ * 领域渲染的是<b>一句</b>完整展示文案，契约却分 {@code title}/{@code body} 两段——文案落到
+ * 必填的 {@code title} 上，{@code body} 缺席；摘要端口明确禁止二次截断，所以也不做"截 120 字"的粉饰
+ * （长度口径差异见交付报告）。
+ *
+ * <h2>幂等头</h2>
+ * GET 的 {@code category} 按契约的枚举取值集合以字符串收下，交给领域解释（未知类目 → 400
+ * {@code VALIDATION_FAILED}）：绑定成枚举会让类型不匹配绕过 {@code RestErrorHandler} 变成 500。
+ * 读取用现造的每请求幂等键（{@code pageOf} 走 {@code ViewerAccess}，本就不需要键，只有
+ * {@code markReadView} 需要的 {@link SocialCommandContext} 才在结构上要求它）；
+ * PUT 契约声明头必填，缺失即 400。
+ */
+@RestController
+@RequestMapping("/api/v2/notifications")
+public class V2NotificationController {
+
+    private final NotificationApplicationService notifications;
+    private final StudentVerificationApplicationService profiles;
+
+    public V2NotificationController(NotificationApplicationService notifications,
+                                    StudentVerificationApplicationService profiles) {
+        this.notifications = notifications;
+        this.profiles = profiles;
+    }
+
+    @GetMapping
+    public NotificationListResponse list(@RequestParam(required = false) String cursor,
+                                         @RequestParam(defaultValue = "20") int limit,
+                                         @RequestParam(defaultValue = "false") boolean unreadOnly,
+                                         @RequestParam(required = false) String category,
+                                         HttpServletRequest request) {
+        SocialCommandContext ctx = readContext(request);
+        ViewerAccess viewer = ctx.viewerAccess();
+        CursorPage<NotificationView> page = notifications.pageOf(viewer, ctx.tenantId(), unreadOnly, category, cursor,
+                limit);
+        return new NotificationListResponse(page.items().stream().map(V2NotificationController::toWire).toList(),
+                page.nextCursor(), page.hasMore(), notifications.unreadCount(viewer, ctx.tenantId()));
+    }
+
+    @PutMapping("/{id}/read")
+    public Notification markRead(@PathVariable String id, HttpServletRequest request) {
+        PublicId notificationId = parseId(id);
+        return toWire(notifications.markReadView(commandContext(request), notificationId));
+    }
+
+    /** 契约 {@code NotificationListResponse}：分页三元组 + 未读总数。 */
+    public record NotificationListResponse(List<Notification> items, String nextCursor, boolean hasMore,
+                                           Long unreadCount) {
+    }
+
+    /** 契约 {@code Notification}（仅投影领域视图确实持有的事实）。 */
+    public record Notification(String id, NotificationCategory category, String title, List<String> actorIds,
+                               boolean read, Instant createdAt) {
+    }
+
+    /** 契约 {@code NotificationCategory} 的取值域。 */
+    public enum NotificationCategory {
+        COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER
+    }
+
+    // ------------------------------------------------------------------ 私有
+
+    private static Notification toWire(NotificationView view) {
+        return new Notification(view.notificationId().value(), categoryOf(view.action()), view.body(),
+                view.exposedActorId() == null ? null : List.of(view.exposedActorId().value()), view.read(),
+                view.createdAt());
+    }
+
+    /**
+     * 领域动作 → 契约类目，是 {@code NotificationApplicationService#actionsOfCategory} 的反向口径
+     * （REACTION 是赞/收藏/转发三个计数动作的归档类目）。
+     *
+     * <p>REPORT 与 MENTION 在契约的九段类目里没有归属：当前社交域从不签发这两类通知，所以走到这里
+     * 说明事实表里出现了口径之外的行。宁可 503 显式失败，也不把它们塞进 SYSTEM 或 COMMENT——
+     * 归类一旦写错，客户端的"只看未读评论"这类过滤就永久失真。
+     */
+    private static NotificationCategory categoryOf(NotificationAction action) {
+        return switch (action) {
+            case COMMENT -> NotificationCategory.COMMENT;
+            case REPLY -> NotificationCategory.REPLY;
+            case LIKE, COLLECT, REPOST -> NotificationCategory.REACTION;
+            case FOLLOW -> NotificationCategory.FOLLOW;
+            case DIRECT_MESSAGE -> NotificationCategory.DM;
+            case SYSTEM -> NotificationCategory.SYSTEM;
+            case REPORT, MENTION -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                    "通知动作 " + action + " 在契约 NotificationCategory 中没有归属类目");
+        };
+    }
+
+    private SocialCommandContext commandContext(HttpServletRequest request) {
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("标记通知已读必须携带 Idempotency-Key 头");
+        }
+        return context(request, key);
+    }
+
+    private SocialCommandContext readContext(HttpServletRequest request) {
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        return context(request, key == null ? IdempotencyKey.of(PublicId.random().value()) : key);
+    }
+
+    private SocialCommandContext context(HttpServletRequest request, IdempotencyKey key) {
+        ActiveTenant tenant = V2Requests.tenant(request);
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(tenant.actorId(), tenant.tenantId());
+        return new SocialCommandContext(tenant, snapshot.status(), snapshot.verificationSchoolId(), key,
+                snapshot.policyVersion(), TraceIdFilter.of(request));
+    }
+
+    /** 与私信侧同口径：非法 ID 与不存在无法区分，按契约声明的 404 收口。 */
+    private static PublicId parseId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("通知不存在");
+        }
+        return PublicId.parse(raw);
+    }
+}

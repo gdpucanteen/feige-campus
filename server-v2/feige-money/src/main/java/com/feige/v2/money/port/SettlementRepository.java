@@ -6,6 +6,7 @@ import java.util.Optional;
 import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.money.domain.settlement.SettlementRecord;
 
 /**
@@ -23,6 +24,19 @@ public interface SettlementRepository {
     Optional<SettlementRecord> findByUniqueKey(long tenantId, PublicId orderId, SettlementCommand.SettlementKind kind);
 
     List<SettlementRecord> findByOrder(PublicId orderId);
+
+    /**
+     * 某一付款账户名下的提现单（{@code kind = WITHDRAWAL}），按 ID（UUIDv7 即创建序）倒序翻页，
+     * 与 {@link PaymentOrderRepository#findByUser} 同一套游标语义。
+     *
+     * <p>为什么按"付款账户"而不是"用户"：提现记录上归属用户的事实只有
+     * {@code payer_account_id}（= 该用户在该租户下的钱包账户），租户 + 账户两个条件同时进
+     * {@code WHERE}，跨校翻不到别人的提现，也不用把用户→账户的映射塞进仓储。
+     *
+     * @param cursor 上一页游标（{@code CursorCodec} 签发），{@code null} 表示第一页
+     */
+    CursorPage<SettlementRecord> findWithdrawalsByPayerAccount(long tenantId, PublicId payerAccountId, String cursor,
+                                                              int pageSize);
 
     Optional<SettlementRecord> findById(PublicId settlementId);
 

@@ -114,7 +114,7 @@ public final class ContentOutletService {
                     cachedAuthor.exposedAuthorId(), cachedAuthor.handle(), policyVersion);
             return assemble(content, decision, body, cachedAuthor,
                     loadComments(content, decision, policyVersion, null),
-                    media.signFor(content.mediaRefs(), decision), cacheKey, policyVersion, true);
+                    signFor(content, decision), cacheKey, policyVersion, true);
         }
 
         AuthorPresentation resolvedAuthor = author == null ? realAuthorPresentation(content) : author;
@@ -125,7 +125,7 @@ public final class ContentOutletService {
                 resolvedAuthor.handle(), time.now()), settings.cacheTtl());
         return assemble(content, decision, body, resolvedAuthor,
                 loadComments(content, decision, policyVersion, null),
-                media.signFor(content.mediaRefs(), decision), cacheKey, policyVersion, false);
+                signFor(content, decision), cacheKey, policyVersion, false);
     }
 
     // ------------------------------------------------------------------ 出口 2：列表 / 用户主页
@@ -293,6 +293,18 @@ public final class ContentOutletService {
     }
 
     // ------------------------------------------------------------------ 内部
+
+    /**
+     * 没有材料的动态不需要签名 URL：文本帖、纯转发的 {@code mediaRefs()} 是空表，
+     * 此时去问对象存储"给我这批空引用的可下载地址"，在未接入 OSS 的环境里会得到
+     * {@code CAPABILITY_NOT_CONFIGURED}，于是"看一条文字动态"也变成 503。
+     * 空引用直接返回空列表——这与端口自己约定的"无权时返回空列表"同形，不是新的兜底语义。
+     */
+    private java.util.List<MediaAccessPort.SignedMedia> signFor(Content content, AccessDecision decision) {
+        return content.mediaRefs().isEmpty()
+                ? java.util.List.of()
+                : media.signFor(content.mediaRefs(), decision);
+    }
 
     private OutletProjection project(ContentOutlet outlet, ViewerAccess viewer, PublicId contentId,
                                       Function<Content, String> textExtractor) {

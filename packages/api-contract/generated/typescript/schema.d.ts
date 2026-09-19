@@ -2191,31 +2191,48 @@ export interface components {
             crossTenantReadOnly?: boolean;
             memberSince?: components["schemas"]["DateTimeRfc3339"];
         };
+        /**
+         * @description 刻意不含 schoolCode：提交到哪所学校由登录态（令牌里的 tenantId）决定，换校走
+         *     POST /api/v2/auth/schools/switch；让请求体再带一个 schoolCode 只会制造"体里的校 ≠ 令牌里的校"
+         *     这种必然要判等的歧义，而它并不能带来任何能力。
+         *     也刻意不含 proofMediaId：V2 的材料流是"先申请→服务端签发一次性上传槽→上传即封存"
+         *     （见响应 uploadUrl / uploadExpiresAt），客户端先传一个 MediaID 再引用的做法会留下
+         *     "过审后换图"的时间窗。
+         *     college/major/enrollmentYear/expectedGraduationAt 已从契约删除：V2 schema（V1~V17）里没有
+         *     任何一列能存它们，前端也不提交——留在契约里只会诱导出"填了会保存"的假象，
+         *     而真实现要么静默丢弃（丢的是用户的身份材料）要么 500。
+         */
         StudentVerificationSubmitRequest: {
-            /** @description 学校代码，只用于"选择要加入的学校"，服务端解析成租户后才建立上下文 */
-            schoolCode: string;
             /** @description 服务端加密落库，响应只回脱敏值 */
             studentNumber: string;
-            college?: string;
-            major?: string;
-            enrollmentYear?: number;
-            expectedGraduationAt?: components["schemas"]["DateOnly"];
-            proofMediaId: components["schemas"]["UuidV7"];
+            /**
+             * @description 只列"新提交可用"的两种：它们的来源都是 MANUAL_REVIEW 且必须附上传材料
+             *     （ApplyCommand 的构造期不变量）。EDU_EMAIL / ACADEMIC_NETWORK 需要邮箱验证码与教务在线
+             *     核验通道，OFFLINE_COUNTER 没有可对应的"新提交"来源（MANUAL_REVIEW 又不接受无材料提交），
+             *     放进枚举只会让页面收一个必然 400/503 的选项。
+             * @enum {string}
+             */
+            verificationType: "STUDENT_CARD" | "ENROLLMENT_PROOF";
         };
         StudentVerification: {
             id: components["schemas"]["UuidV7"];
             status: components["schemas"]["VerificationStatus"];
             studentNumberMasked?: string;
-            college?: string;
-            major?: string;
-            enrollmentYear?: number;
-            expectedGraduationAt?: components["schemas"]["DateOnly"];
+            /** @enum {string} */
+            verificationType?: "STUDENT_CARD" | "ENROLLMENT_PROOF" | "OFFLINE_COUNTER" | "EDU_EMAIL" | "ACADEMIC_NETWORK";
             tenantId?: components["schemas"]["TenantId"];
             submittedAt: components["schemas"]["DateTimeRfc3339"];
+            reviewDeadlineAt?: components["schemas"]["DateTimeRfc3339"];
             reviewedAt?: components["schemas"]["DateTimeRfc3339"];
             reviewerId?: components["schemas"]["UuidV7"];
             reviewNote?: string;
             rejectReason?: string;
+            expiresAt?: components["schemas"]["DateTimeRfc3339"];
+            /** @description 仅"新建且需要材料"时出现：一次性上传槽，过期即失效 */
+            uploadUrl?: string;
+            uploadExpiresAt?: components["schemas"]["DateTimeRfc3339"];
+            /** @description true 表示这是同一 Idempotency-Key 的重放，未产生新申请 */
+            replayed?: boolean;
         };
         StudentVerificationListResponse: {
             items: components["schemas"]["StudentVerification"][];

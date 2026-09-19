@@ -37,6 +37,24 @@ public interface SecondhandOrderRepository {
 
     Optional<SecondhandOrder> findByOrderNo(long tenantId, String orderNo);
 
+    /**
+     * 我参与的二手订单（买家侧"我买到的" / 卖家侧"我卖出的"），按 ID 升序游标翻页
+     * （UUIDv7 即创建序；与超时扫描同向，复用同一条 {@code ID > cursor} 游标语义）。
+     *
+     * <p>租户与当事人两个条件同时进 {@code WHERE}：只按 {@code buyer_id}/{@code seller_id} 查会让
+     * 任一订单号跨校可读，只按租户查又翻不出"我的"。契约的 {@code state} 过滤这里不提供——
+     * 契约的 {@code SecondhandOrderState} 是五轴（订单/支付/发货/担保/结算）的展示派生值
+     * （AWAITING_PAYMENT、CONFIRMED、REFUND_REQUESTED 都不是 {@code order_state} 的取值），
+     * 拿它去谓词 {@code order_state} 会静默返回错集。
+     */
+    CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
+                                                int pageSize);
+
+    /** 订单列表的角色视角：同一条订单在买卖双方各自的时间线不同。 */
+    enum PartyRole {
+        BUYER, SELLER
+    }
+
     /** 未付款超时扫描：按创建时间游标推进，禁用 offset 分页避免边扫边漏。 */
     CursorPage<SecondhandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit);
 

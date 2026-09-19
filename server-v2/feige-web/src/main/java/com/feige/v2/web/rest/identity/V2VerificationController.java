@@ -1,0 +1,132 @@
+package com.feige.v2.web.rest.identity;
+
+import java.util.List;
+
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.RequestContext;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.ApplicationReceipt;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.ApplyCommand;
+import com.feige.v2.identity.domain.StudentNumber;
+import com.feige.v2.identity.domain.VerificationSource;
+import com.feige.v2.identity.domain.VerificationType;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.web.rest.V2Wire;
+import com.feige.v2.web.security.V2Requests;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 学生认证的用户侧入口（契约 {@code /api/v2/verifications} 三条）。
+ *
+ * <p>账号与学校谓词全部来自令牌（{@link ActiveTenant#actorId()} / {@link ActiveTenant#tenantId()}）：
+ * 这三条路由没有任何参数能指向"别人"。翻别人的记录是审核队列的职责
+ * （{@code /api/v2/admin/verifications}，那里有角色门禁与读审计）。
+ *
+ * <p>提交必须带 {@code Idempotency-Key}：域内以"账号+动作"作用域的幂等日志区分"重复点击"与
+ * "新的一页申请"。缺键时两次点击会各自走完学号冲突检查，客户端拿到的错误码因此不稳定。
+ */
+@RestController
+@RequestMapping("/api/v2/verifications")
+public class V2VerificationController {
+
+    private static final int MAX_PAGE = 100;
+
+    /** 新提交可用的两种方式：都要上传材料，因此来源固定为 {@code MANUAL_REVIEW}（ApplyCommand 的不变量）。 */
+    private static final List<VerificationType> SELF_SERVICE_TYPES =
+            List.of(VerificationType.STUDENT_CARD, VerificationType.ENROLLMENT_PROOF);
+
+    private final StudentVerificationApplicationService verifications;
+
+    public V2VerificationController(StudentVerificationApplicationService verifications) {
+        this.verifications = verifications;
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public VerificationView submit(@RequestBody @Valid SubmitRequest body, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        RequestContext ctx = V2Requests.context(request);
+        if (!ctx.hasIdempotencyKey()) {
+            throw ErrorCode.VALIDATION_FAILED.of("提交认证必须携带 " + V2Requests.IDEMPOTENCY_HEADER + " 头");
+        }
+        if (!SELF_SERVICE_TYPES.contains(body.verificationType())) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("认证方式 " + body.verificationType()
+                    + " 没有自助签发通道，仅支持 " + SELF_SERVICE_TYPES);
+        }
+        ApplicationReceipt receipt = verifications.apply(actor, ctx, new ApplyCommand(
+                new StudentNumber(body.studentNumber()), body.verificationType(), VerificationSource.MANUAL_REVIEW));
+        return new VerificationView(receipt.verificationId().value(), receipt.status().name(), null,
+                body.verificationType().name(), V2Wire.tenant(actor.tenantId()), null,
+                receipt.reviewDeadlineAt() == null ? null : receipt.reviewDeadlineAt().toString(),
+                null, null, null, null, null, receipt.uploadUrl(),
+                receipt.uploadExpiresAt() == null ? null : receipt.uploadExpiresAt().toString(),
+                receipt.replayed());
+    }
+
+    @GetMapping
+    public VerificationListView listMine(@RequestParam(required = false) VerificationStatus status,
+                                        @RequestParam(required = false) String cursor,
+                                        @RequestParam(defaultValue = "20") int limit,
+                                        HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        CursorPage<com.feige.v2.identity.domain.StudentVerification> page = verifications.historyFor(actor,
+                V2Requests.context(request), status, cursor, Math.min(Math.max(limit, 1), MAX_PAGE));
+        return new VerificationListView(page.items().stream().map(V2VerificationController::toView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    @GetMapping("/me")
+    public VerificationView mine(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        return verifications.latestFor(actor)
+                .map(V2VerificationController::toView)
+                // 从未提交过：回 UNVERIFIED 占位而不是 404，认证页据此决定"去提交"还是"看进度"。
+                .orElseGet(() -> new VerificationView(null, VerificationStatus.UNVERIFIED.name(), null, null,
+                        V2Wire.tenant(actor.tenantId()), null, null, null, null, null, null, null, null, null,
+                        null));
+    }
+
+    public record SubmitRequest(@NotNull @Size(min = 4, max = 32) String studentNumber,
+                                @NotNull VerificationType verificationType) {
+    }
+
+    public record VerificationListView(List<VerificationView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 契约 {@code StudentVerification}。刻意不多不少：college/major/入学年/预计毕业在 V2 schema 里
+     * 没有对应列（契约已同步删除），提交回执里没有的复核字段一律留空由 Jackson 的 non_null 省略。
+     */
+    public record VerificationView(String id, String status, String studentNumberMasked, String verificationType,
+                                   String tenantId, String submittedAt, String reviewDeadlineAt, String reviewedAt,
+                                   String reviewerId, String reviewNote, String rejectReason, String expiresAt,
+                                   String uploadUrl, String uploadExpiresAt, Boolean replayed) {
+    }
+
+    private static VerificationView toView(com.feige.v2.identity.domain.StudentVerification v) {
+        boolean rejected = v.status() == VerificationStatus.REJECTED;
+        return new VerificationView(v.verificationId().value(), v.status().name(), v.maskedStudentNumber(),
+                v.verificationType().name(), V2Wire.tenant(v.schoolId()), text(v.submittedAt()),
+                text(v.reviewDeadlineAt()), text(v.reviewedAt()),
+                v.reviewerId() == null ? null : v.reviewerId().value(),
+                rejected ? null : v.reviewReason(), rejected ? v.reviewReason() : null, text(v.expiresAt()),
+                null, null, null);
+    }
+
+    private static String text(java.time.Instant value) {
+        return value == null ? null : value.toString();
+    }
+}

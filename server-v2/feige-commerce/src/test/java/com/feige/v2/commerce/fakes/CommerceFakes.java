@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.domain.support.StateMove;
@@ -154,6 +155,19 @@ public final class CommerceFakes {
         public synchronized List<SecondhandOrder> all() {
             return store.values().stream().sorted(Comparator.comparing(SecondhandOrder::orderId, BY_ID)).toList();
         }
+
+        /** 与 jOOQ 侧同谓词：租户 + 当事人两把锁同时成立，游标按 ID 升序推进。 */
+        @Override
+        public synchronized CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId,
+                                                                        PublicId partyId, String cursor,
+                                                                        int pageSize) {
+            List<SecondhandOrder> mine = store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> role == PartyRole.BUYER
+                            ? partyId.equals(order.buyerId()) : partyId.equals(order.sellerId()))
+                    .toList();
+            return page(mine, SecondhandOrder::orderId, cursor, pageSize);
+        }
     }
 
     public static final class ErrandOrders implements ErrandOrderRepository {
@@ -190,6 +204,16 @@ public final class CommerceFakes {
             return store.values().stream()
                     .filter(order -> order.tenantId() == tenantId && order.orderNo().equals(orderNo))
                     .findFirst();
+        }
+
+        /** 与 jOOQ 侧同事实源：按 {@code acceptedAt} 计，含接单后又被取消的单，否则配额可被刷穿。 */
+        @Override
+        public synchronized int countAcceptedBetween(long tenantId, PublicId riderId, Instant from, Instant to) {
+            return (int) store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId && riderId.equals(order.riderId()))
+                    .filter(order -> order.acceptedAt() != null
+                            && !order.acceptedAt().isBefore(from) && order.acceptedAt().isBefore(to))
+                    .count();
         }
 
         @Override
@@ -395,6 +419,18 @@ public final class CommerceFakes {
                     request.serviceWindowStart(), request.serviceWindowEnd(), request.serviceAt(),
                     request.serviceAt(), decision, decision == RiderEligibility.Decision.ELIGIBLE
                     ? null : "测试注入的资质判定");
+        }
+
+        /** 与订单无关的状态核验：沿用同一份注入判定，配额给一个够用的常数。 */
+        @Override
+        public RiderStanding evaluateStanding(StandingRequest request) {
+            RiderEligibility.Decision decision = decisions.getOrDefault(request.riderId(),
+                    RiderEligibility.Decision.ELIGIBLE);
+            return new RiderStanding(request.riderId(), request.tenantId(), true, decision, riderTier,
+                    null, null, true, request.acceptedCountToday(), 10, maxDistanceMeters,
+                    null, null,
+                    decision == RiderEligibility.Decision.ELIGIBLE ? null : "测试注入的资质判定",
+                    request.serviceAt());
         }
     }
 

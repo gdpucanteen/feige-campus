@@ -9,6 +9,7 @@ import java.time.LocalTime;
 import java.util.Objects;
 
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -109,6 +110,65 @@ public final class JooqRiderEligibility implements RiderEligibilityPort {
                 riderTier, request.requiredTier(), request.distanceMeters(), maxDistanceMeters,
                 request.serviceWindowStart(), request.serviceWindowEnd(), request.serviceAt(), evaluatedAt,
                 RiderEligibility.Decision.ELIGIBLE, null);
+    }
+
+    /**
+     * 订单外的"我现在能不能接单"。判据与 {@link #evaluate(Request)} 同源同序（档案存在且已审批 →
+     * 停用期 → 归属租户 → 服务时段 → 当日配额），只是没有目标订单，因此：
+     * <ul>
+     *   <li>不判 {@code TIER_TOO_LOW}——"等级够不够"必须有"要多少级"的那一单才成立；</li>
+     *   <li>不判 {@code DISTANCE_EXCEEDED}——{@link RiderStanding} 的构造期直接把这条禁掉，
+     *       没有目标订单就没有距离可判。</li>
+     * </ul>
+     * 资质等级仍然原样返回，供页面展示"我是 VERIFIED，能接哪类单"。
+     */
+    @Override
+    public RiderStanding evaluateStanding(StandingRequest request) {
+        Objects.requireNonNull(request, "request");
+        Record profile = dsl.select(QUALIFICATION, PROFILE_TENANT_ID, ACTIVE_FROM, ACTIVE_TO,
+                        SUSPENDED_UNTIL, APPROVED_AT)
+                .from(table(name("errand_rider_profile")))
+                .where(PROFILE_ACCOUNT_ID.eq(UuidBytes.toBytes(request.riderId().uuid())))
+                .fetchOne();
+        Instant evaluatedAt = time.now();
+        LocalTime from = profile == null ? null : profile.get(ACTIVE_FROM);
+        LocalTime to = profile == null ? null : profile.get(ACTIVE_TO);
+        java.time.LocalDateTime suspendedUntil = profile == null ? null : profile.get(SUSPENDED_UNTIL);
+        boolean withinWindow = profile != null && withinServiceWindow(profile, request.serviceAt());
+        int tier = profile == null || profile.get(APPROVED_AT) == null ? 0 : tierOf(profile.get(QUALIFICATION));
+        Long profileTenant = profile == null ? null : profile.get(PROFILE_TENANT_ID);
+        boolean belongsToTenant = profileTenant != null && profileTenant == request.tenantId();
+
+        RiderEligibility.Decision decision;
+        String detail;
+        if (profile == null) {
+            decision = RiderEligibility.Decision.RIDER_INACTIVE;
+            detail = "尚无骑手档案，先在资质页提交材料";
+        } else if (profile.get(APPROVED_AT) == null) {
+            decision = RiderEligibility.Decision.RIDER_INACTIVE;
+            detail = "档案待审批，通过后才能接单";
+        } else if (!belongsToTenant) {
+            decision = RiderEligibility.Decision.CAMPUS_MISMATCH;
+            detail = "档案归属租户 " + profileTenant + "，与当前学校 " + request.tenantId() + " 不一致";
+        } else if (suspendedUntil != null
+                && request.serviceAt().isBefore(CommerceValues.instant(suspendedUntil))) {
+            decision = RiderEligibility.Decision.RIDER_BANNED;
+            detail = "账号停用至 " + suspendedUntil;
+        } else if (!withinWindow) {
+            decision = RiderEligibility.Decision.OUT_OF_SERVICE_WINDOW;
+            detail = "此刻不在可服务时段内";
+        } else if (request.acceptedCountToday() >= dailyAcceptedQuota) {
+            decision = RiderEligibility.Decision.DAILY_QUOTA_EXCEEDED;
+            detail = "当日已接单 " + request.acceptedCountToday() + " 单，达到配额 " + dailyAcceptedQuota;
+        } else {
+            decision = RiderEligibility.Decision.ELIGIBLE;
+            detail = null;
+        }
+        return new RiderStanding(request.riderId(), request.tenantId(), profile != null, decision, tier, from, to,
+                withinWindow, request.acceptedCountToday(), dailyAcceptedQuota, maxDistanceMeters,
+                profile == null || profile.get(APPROVED_AT) == null ? null
+                        : CommerceValues.instant(profile.get(APPROVED_AT)),
+                suspendedUntil == null ? null : CommerceValues.instant(suspendedUntil), detail, evaluatedAt);
     }
 
     // ------------------------------------------------------------------ 内部

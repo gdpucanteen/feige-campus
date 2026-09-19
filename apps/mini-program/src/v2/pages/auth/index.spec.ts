@@ -1,7 +1,7 @@
 /**
  * V2 登录/认证页用例：五态流转 + 认证错误分支 + 学生认证家族错误码文案。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
@@ -118,14 +118,12 @@ describe('v2 登录/学生认证页', () => {
     identity.submitVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_DUPLICATE', '重复提交'))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
-      verifyForm: { schoolCode: string; studentNumber: string; proofMediaId: string }
+      verifyForm: { studentNumber: string }
       verifyFeedback: string
       verifyOk: boolean
       handleVerify: () => Promise<void>
     }
-    vm.verifyForm.schoolCode = 'FG'
     vm.verifyForm.studentNumber = '20260001'
-    vm.verifyForm.proofMediaId = 'm-0001'
     await vm.handleVerify()
     await flushPromises()
     expect(vm.verifyOk).toBe(false)

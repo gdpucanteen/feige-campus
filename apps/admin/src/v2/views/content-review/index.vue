@@ -50,9 +50,9 @@
           </el-table-column>
           <el-table-column label="操作" width="230" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" type="success" :disabled="phase === 'submitting'" @click="applyAction(row, 'APPROVE')">通过</el-button>
-              <el-button size="small" type="warning" :disabled="phase === 'submitting'" @click="applyAction(row, 'REJECT')">拒绝</el-button>
-              <el-button size="small" type="danger" :disabled="phase === 'submitting'" @click="applyAction(row, 'DELETE')">删除</el-button>
+              <el-button size="small" type="success" :disabled="phase === 'submitting'" @click="applyAction(asRow(row), 'APPROVE')">通过</el-button>
+              <el-button size="small" type="warning" :disabled="phase === 'submitting'" @click="applyAction(asRow(row), 'REJECT')">拒绝</el-button>
+              <el-button size="small" type="danger" :disabled="phase === 'submitting'" @click="applyAction(asRow(row), 'DELETE')">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -83,6 +83,14 @@ type Phase = 'loading' | 'empty' | 'error' | 'success' | 'submitting'
 const phase = ref<Phase>('loading')
 const errorText = ref('')
 const rows = ref<AdminContentRecord[]>([])
+/**
+ * el-table 的插槽作用域把行标成 `DefaultRow`（Element Plus 不泛型化插槽），
+ * 而本表的数据源恒为 `AdminContentRecord[]`。在这一处收窄，比在每个按钮里各写一次
+ * `as` 更省，也保住 `applyAction` 的真实签名（缺字段直接编译不过）。
+ */
+function asRow(row: unknown): AdminContentRecord {
+  return row as AdminContentRecord
+}
 const hasMore = ref(false)
 const nextCursor = ref<string | null>(null)
 const stateFilter = ref('PENDING_REVIEW')

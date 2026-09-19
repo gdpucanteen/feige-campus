@@ -1,0 +1,484 @@
+package com.feige.v2.web.rest.content;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.content.application.AuthorPresentation;
+import com.feige.v2.content.application.CommandContext;
+import com.feige.v2.content.application.ContentApplicationService;
+import com.feige.v2.content.application.ContentCommands;
+import com.feige.v2.content.application.ContentDetailView;
+import com.feige.v2.content.application.ContentListItem;
+import com.feige.v2.content.application.ContentOperationResult;
+import com.feige.v2.content.application.ContentOutletService;
+import com.feige.v2.content.application.OutletProjection;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.port.MediaAccessPort;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2Requests;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 内容正文的交付面（契约 {@code listContents} / {@code createContent} / {@code getContent} /
+ * {@code updateContent} / {@code deleteContent} / {@code repostContent}）。
+ *
+ * <p>本类只做四件事：取服务端签名的租户与身份快照、把契约字段绑成 DTO、调用 application service、
+ * 把领域视图翻成契约形状。可见性判定、匿名别名、状态机、幂等重放、列表候选过滤全部留在
+ * {@link ContentApplicationService}（写）与 {@link ContentOutletService}（读）里：
+ * 交付层重复实现一份判定只会漏，而内容正文恰恰是"绕过闸门探测是否存在"的高发面。
+ *
+ * <p><b>写后回读</b>：POST/PATCH 的响应是完整的 {@code Content}，而
+ * {@link ContentOperationResult} 只带 ID/状态/版本，缺 kind 与 createdAt 等契约必填字段。
+ * 因此写完用 {@link CommandContext#viewerAccess(long)} 派生的<b>同一份</b>读者快照回读一次详情
+ * （内容侧要求"写完自己回读也要过同一把策略闸门"）。多一次读取换掉的是"客户端看到的状态源
+ * 与后续 GET 不一致"。
+ *
+ * <p><b>页大小</b>：契约 {@code limit} 允许 1~100，而 {@code ContentApplicationService.feed} /
+ * {@code profileFeed} 会经 {@code ContentPolicyConfiguration.clampPageSize} 静默压到 50
+ * （生产默认 maxPageSize=50）。本类不做钳制也不假装钳制，只把契约值原样传下去。
+ *
+ * <p><b>契约与领域的词汇差</b>（映射集中在本类底部，宁可显式折叠也不新造线上取值）：
+ * <ul>
+ *   <li>{@code kind}：契约 ContentKind 8 值 vs 领域 ContentType 6 值。POST/POLL/REPOST 同名可用；
+ *       请求里的 PHOTO/QUESTION/ANSWER/SECONDHAND/ERRAND 在内容域没有对应类型，直接 503；
+ *       响应里的 LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 在契约里没有枚举位，并入语义最近的
+ *       {@code POST}——前端因此无法区分"草稿"与"帖子"，需契约补枚举；</li>
+ *   <li>{@code state}：契约 ContentState 5 值缺 DRAFT/ARCHIVED。UNDER_REVIEW→PENDING_REVIEW、
+ *       DRAFT→PENDING_REVIEW、HIDDEN→REMOVED、ARCHIVED→REMOVED，其余同名；</li>
+ *   <li>{@code author.verification}、{@code stats}、{@code boardName}、{@code title}、
+ *       {@code pollOptions}、{@code repostRoot}、{@code updatedAt}：领域出口不携带这些事实，
+ *       响应里一律省略（应用配置 {@code default-property-inclusion: non_null}），
+ *       不填"看起来合理"的值。</li>
+ * </ul>
+ */
+@RestController
+@RequestMapping("/api/v2/contents")
+public class V2ContentController {
+
+    private final ContentApplicationService contents;
+    private final ContentOutletService outlets;
+    private final StudentVerificationApplicationService profiles;
+
+    public V2ContentController(ContentApplicationService contents, ContentOutletService outlets,
+                               StudentVerificationApplicationService profiles) {
+        this.contents = Objects.requireNonNull(contents, "contents");
+        this.outlets = Objects.requireNonNull(outlets, "outlets");
+        this.profiles = Objects.requireNonNull(profiles, "profiles");
+    }
+
+    // ------------------------------------------------------------------ 列表
+
+    /**
+     * 内容列表（契约 {@code GET /api/v2/contents}）。
+     *
+     * <p>作用域由查询参数决定，只有三种可表达形态：带 {@code authorId} 走用户主页
+     * （{@link ContentApplicationService#profileFeed}）、带 {@code boardId} 走板块
+     * （{@link ContentOutletService#list} + {@code Scope.BOARD}）、都不带走学校信息流
+     * （{@link ContentApplicationService#feed}）。三者内部都是同一条 {@code canList} 过滤链，
+     * 返回条数可以少于 {@code limit}——那是策略丢弃了无权条目，本类不回填也不解释。
+     *
+     * <p>{@code kind} 参数无法兑现：{@link ContentListQuery} 没有类型谓词字段，域内也没有
+     * "按 ContentType 过滤"的入口。静默忽略等于把用户明确要求排除的类型混着返回，所以显式 503。
+     */
+    @GetMapping
+    public ContentPage listContents(@RequestParam(required = false) String cursor,
+                                    @RequestParam(defaultValue = "20") int limit,
+                                    @RequestParam(required = false) String boardId,
+                                    @RequestParam(required = false) String authorId,
+                                    @RequestParam(required = false) String kind,
+                                    HttpServletRequest request) {
+        // 先建读者上下文：未认证一律 401，能力缺口的 503 不允许变成匿名请求的探测面。
+        ViewerAccess viewer = viewer(request);
+        requireNoKindFilter(kind);
+        boolean hasAuthor = notBlank(authorId);
+        boolean hasBoard = notBlank(boardId);
+        if (hasAuthor && hasBoard) {
+            throw ErrorCode.VALIDATION_FAILED.of("authorId 与 boardId 只能二选一：列表作用域必须是单一维度");
+        }
+        long tenantId = viewer.activeTenantId();
+        String pageCursor = blankToNull(cursor);
+        if (hasAuthor) {
+            return pageOf(contents.profileFeed(viewer, tenantId, requireId(authorId), pageCursor, limit));
+        }
+        if (hasBoard) {
+            // 板块作用域在 application 层没有入口，只能直接构造查询条件；includePinned 与 feed/authorHome 同口径。
+            // 这条路径也不经过 clampPageSize，因此 limit 只受契约 1~100 与 ContentListQuery 构造期校验约束。
+            return pageOf(outlets.list(viewer, new ContentListQuery(ContentListQuery.Scope.BOARD, tenantId,
+                    null, requireId(boardId), null, pageCursor, limit, true)));
+        }
+        return pageOf(contents.feed(viewer, tenantId, pageCursor, limit));
+    }
+
+    // ------------------------------------------------------------------ 详情
+
+    /**
+     * 内容详情（契约 {@code GET /api/v2/contents/{id}}）。
+     *
+     * <p>命中访问策略时领域返回<b>占位视图</b>（{@code body.allowed()==false} + 占位文案 +
+     * 作者不披露）而不是抛异常，所以这里是 200 + {@code accessGranted:false}：
+     * 契约的 {@code accessGranted} 就是为这条分支存在的。本类不改写成 403，也不把占位文案
+     * 放进 {@code body}——那会让"正文"字段里出现一句策略提示语。
+     */
+    @GetMapping("/{id}")
+    public ContentView getContent(@PathVariable String id, HttpServletRequest request) {
+        return viewOf(outlets.detail(viewer(request), requireId(id)));
+    }
+
+    // ------------------------------------------------------------------ 写
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public ContentView createContent(@RequestBody @Valid ContentCreateRequest body, HttpServletRequest request) {
+        CommandContext ctx = commandContext(request);
+        requireNoMediaFacts(body.mediaIds());
+        requireNoTitle(body.title());
+        requireNoPollOptions(body.pollOptions());
+        ContentOperationResult posted = contents.publish(ctx, new ContentCommands.Publish(
+                typeOf(body.kind()), body.boardId(), List.of(), body.body(), List.of(),
+                domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null));
+        return readBack(ctx, posted);
+    }
+
+    /**
+     * 局部修改（契约 {@code PATCH /api/v2/contents/{id}}）。
+     *
+     * <p>领域编辑命令只接受"正文/媒体/话题"三项，可见性与状态不在其中：
+     * {@code visibility} 在发布时冻结进快照（改它等于改写历史口径），
+     * {@code state} 只能由审核与管理动作迁移（见 {@code POST /api/v2/admin/contents}），
+     * 所以两者一旦出现在请求体里就显式 503，而不是收下后静默丢弃。
+     *
+     * <p>契约必填的 {@code expectedVersion} 被接受但<b>不参与判定</b>：详情出口不披露
+     * {@code lockVersion}，客户端回传的版本号在服务端没有可比对的权威副本；并发写保护由
+     * 领域自身的 CAS（{@code ContentRepository.update(content, expectedLock)}）承担，
+     * 冲突仍以 409 {@code OPTIMISTIC_LOCK_CONFLICT} 上报。
+     */
+    @PatchMapping("/{id}")
+    public ContentView updateContent(@PathVariable String id, @RequestBody @Valid ContentUpdateRequest body,
+                                     HttpServletRequest request) {
+        CommandContext ctx = commandContext(request);
+        requireNoTitle(body.title());
+        if (body.visibility() != null) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("可见性不可在编辑路径修改：它在发布时冻结进可见性快照");
+        }
+        if (body.state() != null) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("内容状态只能由审核/管理动作迁移，编辑用例不改状态");
+        }
+        if (body.body() == null || body.body().isBlank()) {
+            // 领域把 null 正文当成"清空正文"，缺这个守卫会让一次无意的 PATCH 抹掉整段正文。
+            throw ErrorCode.VALIDATION_FAILED.of("body 必填：内容编辑用例目前只改写正文");
+        }
+        ContentOperationResult edited = contents.edit(ctx, requireId(id),
+                new ContentCommands.Edit(body.body(), null, null));
+        return readBack(ctx, edited);
+    }
+
+    /** 软删除：领域推进状态机、释放媒体配额、发索引删除事件；这些都不需要交付层复述。 */
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteContent(@PathVariable String id, HttpServletRequest request) {
+        contents.delete(commandContext(request), requireId(id));
+    }
+
+    /**
+     * 转发（契约 {@code POST /api/v2/contents/{id}/repost}）。
+     *
+     * <p>路径 {@code {id}} 与请求体 {@code rootContentId} 是同一件事的两个入口，必须一致：
+     * 允许二者背离就等于让客户端把"附言挂在 A 上"写成"引用 B"。源内容能否被转发由内容域按
+     * {@code canInteract(REPOST)} 裁决——读不到源正文的人不允许转发，本类不复制该判定。
+     */
+    @PostMapping("/{id}/repost")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ContentView repostContent(@PathVariable String id, @RequestBody @Valid ContentRepostRequest body,
+                                     HttpServletRequest request) {
+        CommandContext ctx = commandContext(request);
+        PublicId source = requireId(id);
+        if (!source.equals(body.rootContentId())) {
+            throw ErrorCode.VALIDATION_FAILED.of("rootContentId 必须与路径中的源内容 ID 一致");
+        }
+        ContentOperationResult reposted = contents.repost(ctx, new ContentCommands.Repost(source, body.comment(),
+                null, List.of(), List.of(), domainVisibility(body.visibility()), false));
+        return readBack(ctx, reposted);
+    }
+
+    // ------------------------------------------------------------------ 契约形状（请求）
+
+    /** 契约 {@code ContentCreateRequest}；未声明字段由 {@code fail-on-unknown-properties} 拒成 400。 */
+    public record ContentCreateRequest(@NotNull ContentKind kind, PublicId boardId,
+                                       @Size(max = 120) String title,
+                                       @NotBlank @Size(max = 20_000) String body,
+                                       @Size(max = 18) List<PublicId> mediaIds,
+                                       @Size(max = 10) List<@Size(max = 64) String> pollOptions,
+                                       Visibility visibility, Boolean anonymous) {
+    }
+
+    /** 契约 {@code ContentUpdateRequest}（{@code expectedVersion} 必填，处理口径见 {@link #updateContent}）。 */
+    public record ContentUpdateRequest(@Size(max = 20_000) String body, @Size(max = 120) String title,
+                                       Visibility visibility, State state, @NotNull Long expectedVersion) {
+
+        /** 契约 {@code ContentUpdateRequest.state} 的取值集合。 */
+        public enum State {
+            PUBLISHED, FOLDED
+        }
+    }
+
+    /** 契约 {@code ContentRepostRequest}。 */
+    public record ContentRepostRequest(@NotNull PublicId rootContentId, @Size(max = 2_000) String comment,
+                                       Visibility visibility) {
+    }
+
+    /** 契约 {@code ContentKind}。 */
+    public enum ContentKind {
+        POST, PHOTO, QUESTION, ANSWER, POLL, REPOST, SECONDHAND, ERRAND
+    }
+
+    /** 契约 {@code Visibility}。 */
+    public enum Visibility {
+        PUBLIC, SCHOOL_ONLY, PRIVATE, FRIENDS_ONLY
+    }
+
+    // ------------------------------------------------------------------ 契约形状（响应）
+    //
+    //  四条出口（列表、详情、信息流、搜索）共用这一组视图类型与映射函数：线上形状只有一份真相，
+    //  不可能出现"feed 与 contents 两个页面对同一条内容给出不同字段"的漂移。
+
+    /** 契约 {@code ContentListResponse}。 */
+    public record ContentPage(List<ContentView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 契约 {@code Content}。
+     *
+     * <p>{@code accessGranted=false} 时只出现 {@code excerpt}（策略占位文案）而不出现
+     * {@code body}：契约对正文字段的口径就是"被策略拒绝时不下发正文，只下发 excerpt 占位"。
+     */
+    public record ContentView(String id, String kind, String state, String visibility, String boardId,
+                              AuthorView author, String body, String excerpt, List<String> mediaIds,
+                              String repostOf, boolean accessGranted, Long policyVersion, Long version,
+                              Instant createdAt) {
+    }
+
+    /**
+     * 契约 {@code AuthorSnapshotPublic} 的可用子集。
+     *
+     * <p>{@code authorId} 一律是领域给出的<b>对外标识</b>：正常内容是真实作者 ID，匿名或被策略
+     * 脱敏时是稳定别名；真实 ID 在 {@link AuthorPresentation} 里已经不存在，本类无从泄露。
+     * {@code verification} / {@code avatarUrl} / {@code anonymous} / {@code disabled} 不在
+     * {@link AuthorPresentation} 里，一律省略——尤其不按"多半已认证"猜一个 {@code verification}。
+     */
+    public record AuthorView(String authorId, String handle, boolean masked) {
+    }
+
+    // ------------------------------------------------------------------ 映射（四条出口共用）
+
+    /** 列表页 → 契约分页壳。 */
+    public static ContentPage pageOf(CursorPage<ContentListItem> page) {
+        return new ContentPage(page.items().stream().map(V2ContentController::viewOf).toList(), page.nextCursor(),
+                page.hasMore());
+    }
+
+    /** 详情视图 → 契约 {@code Content}。 */
+    public static ContentView viewOf(ContentDetailView detail) {
+        OutletProjection projection = detail.body();
+        boolean granted = projection != null && projection.allowed();
+        String projected = projection == null ? null : projection.text();
+        return new ContentView(text(detail.contentId()), kindOf(detail.type()), stateOf(detail.status()),
+                nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()),
+                granted ? projected : null, granted ? null : projected,
+                mediaIdsOf(detail), text(detail.sourceContentId()), granted,
+                detail.policyVersion(), detail.revision(), detail.createdAt());
+    }
+
+    /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现。 */
+    public static ContentView viewOf(ContentListItem item) {
+        OutletProjection excerpt = item.excerpt();
+        return new ContentView(text(item.contentId()), kindOf(item.type()), stateOf(item.status()),
+                nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()),
+                null, excerpt == null ? null : excerpt.text(), null, null,
+                excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
+    }
+
+    // ------------------------------------------------------------------ 私有
+
+    /**
+     * 写命令上下文：认证状态与认证学校取身份上下文的服务端快照（不读请求体），
+     * 幂等键取契约要求的 {@code Idempotency-Key} 头。
+     *
+     * <p>缺头直接 400：{@link CommandContext} 对幂等键做非空校验，而内容域的"重放 vs 二次执行"
+     * 完全靠它区分；放一个 null 进去只会在领域深处炸成不可定位的 500。
+     */
+    private CommandContext commandContext(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("内容写操作必须携带 Idempotency-Key 头");
+        }
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(actor.actorId(), actor.tenantId());
+        return new CommandContext(actor, snapshot.status(), snapshot.verificationSchoolId(), key,
+                TraceIdFilter.of(request));
+    }
+
+    /**
+     * 读路径的读者快照。{@code policyVersion} 与内容侧 {@code ContentAccessPolicy.policyOf} 落在
+     * 同一条学校策略记录上；一次 {@code snapshotFor} 同时给出认证状态、认证学校与策略版本，
+     * 不会出现"认证状态新鲜、策略版本陈旧"的混搭视图。
+     */
+    private ViewerAccess viewer(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(actor.actorId(), actor.tenantId());
+        return new ViewerAccess(actor.actorId(), actor.role(), actor.tenantId(), snapshot.status(),
+                snapshot.verificationSchoolId(), snapshot.policyVersion());
+    }
+
+    private ContentView readBack(CommandContext ctx, ContentOperationResult result) {
+        return viewOf(outlets.detail(ctx.viewerAccess(result.policyVersion()), result.contentId()));
+    }
+
+    /** 领域 ContentType → 契约 ContentKind（词汇差见类注释）。 */
+    private static String kindOf(ContentType type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type) {
+            // 契约没有这三个枚举位；并入 POST 是"少披露"而不是"错披露"：类型细化需要契约补值。
+            case POST, LOST_AND_FOUND, ANNOUNCEMENT, DRAFT -> "POST";
+            case POLL -> "POLL";
+            case REPOST -> "REPOST";
+        };
+    }
+
+    /** 领域 ContentStatus → 契约 ContentState（契约缺 DRAFT/ARCHIVED）。 */
+    private static String stateOf(ContentStatus status) {
+        if (status == null) {
+            return null;
+        }
+        return switch (status) {
+            case DRAFT, UNDER_REVIEW -> "PENDING_REVIEW";
+            case PUBLISHED -> "PUBLISHED";
+            case HIDDEN, ARCHIVED -> "REMOVED";
+            case DELETED -> "DELETED";
+        };
+    }
+
+    private static String nameOf(ContentVisibilitySnapshot.Visibility visibility) {
+        return visibility == null ? null : visibility.name();
+    }
+
+    /** 请求里的 ContentKind → 领域 ContentType；内容域没有对应类型的取值只能显式失败。 */
+    private static ContentType typeOf(ContentKind kind) {
+        return switch (kind) {
+            case POST -> ContentType.POST;
+            case POLL -> ContentType.POLL;
+            case REPOST -> ContentType.REPOST;
+            case PHOTO, QUESTION, ANSWER, SECONDHAND, ERRAND -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                    "内容类型 " + kind + " 在内容域没有对应类型：SECONDHAND/ERRAND 归属交易域，"
+                            + "PHOTO/QUESTION/ANSWER 尚未登记类型与审核口径");
+        };
+    }
+
+    /**
+     * 缺省可见性。契约没给 {@code visibility} 默认值，这里按"最小暴露"补 {@code SCHOOL_ONLY}，
+     * 与平台内其它内容写入方（课程评价快照）的缺省口径一致——补 {@code PUBLIC} 会让一次漏传
+     * 变成全校外可读。
+     */
+    private static ContentVisibilitySnapshot.Visibility domainVisibility(Visibility visibility) {
+        return visibility == null ? ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY
+                : ContentVisibilitySnapshot.Visibility.valueOf(visibility.name());
+    }
+
+    private static AuthorView authorOf(AuthorPresentation author) {
+        // 领域在"拒绝读取"时连作者都不披露（exposedAuthorId 为 null）：整个 author 一起省略，
+        // 而不是输出一个 authorId 为 null 的对象——契约里 authorId 是必填字段。
+        if (author == null || author.exposedAuthorId() == null) {
+            return null;
+        }
+        return new AuthorView(author.exposedAuthorId().value(), author.handle(), author.masked());
+    }
+
+    private static List<String> mediaIdsOf(ContentDetailView detail) {
+        List<MediaAccessPort.SignedMedia> signed = detail.media();
+        if (signed == null || signed.isEmpty()) {
+            return null;
+        }
+        return signed.stream().map(row -> row.ref().mediaId().value()).toList();
+    }
+
+    /**
+     * 契约只允许客户端提交媒体 ID，而内容域的 {@code MediaRef} 是一条<b>事实</b>：
+     * 类型（IMAGE/VIDEO/AUDIO/FILE）、字节数、音视频时长缺一不可（构造期不变式）。
+     * 这三项由媒体上下文签发，V2 没有任何出口能在写入时把它们递进内容域，
+     * 因此非空 {@code mediaIds} 只能显式失败——收下来丢弃会让用户以为图已上传，
+     * 审核看到的却是无图内容。
+     */
+    private static void requireNoMediaFacts(List<PublicId> mediaIds) {
+        if (mediaIds != null && !mediaIds.isEmpty()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("内容配图未装配：契约只提交媒体 ID，"
+                    + "而内容域的媒体引用要求类型/字节数/时长三项事实，需先接通媒体上下文");
+        }
+    }
+
+    /** 领域 Content 聚合没有标题列（V1~V17 schema 也无对应列），收下即丢失，故显式失败。 */
+    private static void requireNoTitle(String title) {
+        if (title != null && !title.isBlank()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("内容标题未装配：内容聚合不持有标题字段");
+        }
+    }
+
+    private static void requireNoPollOptions(List<String> pollOptions) {
+        if (pollOptions != null && !pollOptions.isEmpty()) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("投票选项未装配：内容聚合不持有选项与投票事实");
+        }
+    }
+
+    private static void requireNoKindFilter(String kind) {
+        if (notBlank(kind)) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("按内容类型筛选未装配：内容列表查询没有类型谓词");
+        }
+    }
+
+    private static PublicId requireId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+
+    private static boolean notBlank(String raw) {
+        return raw != null && !raw.isBlank();
+    }
+
+    private static String blankToNull(String raw) {
+        return notBlank(raw) ? raw : null;
+    }
+
+    private static String text(PublicId id) {
+        return id == null ? null : id.value();
+    }
+}

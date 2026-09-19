@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -167,9 +168,15 @@ public class LedgerApplicationService {
         return ledger.updateAccount(account, expectedVersion);
     }
 
-    /** 游标读某个账户槽位的分录（对外流水展示与对账重算共用）。 */
+    /**
+     * 游标读某个账户槽位的分录（对账重算与内部编排共用）。
+     *
+     * <p><b>本方法不做租户归属校验</b>：它按账户直读，供对账/推导余额使用。
+     * 对外流水（{@code GET /wallet/ledger}）必须走
+     * {@link WalletApplicationService#statementOf} —— 那条路径先把账户收敛到"当前租户的当前用户"。
+     */
     public CursorPage<LedgerEntry> entriesOf(PublicId accountId, LedgerBalanceSlot slot, String cursor) {
-        return ledger.findEntriesByAccount(accountId, slot, cursor, policy.ledgerPageSize());
+        return ledger.findEntriesByAccount(accountId, slot, Set.of(), cursor, policy.ledgerPageSize());
     }
 
     /**
@@ -191,7 +198,7 @@ public class LedgerApplicationService {
         List<LedgerEntry> collected = new ArrayList<>();
         String cursor = null;
         do {
-            CursorPage<LedgerEntry> page = ledger.findEntriesByAccount(accountId, slot, cursor,
+            CursorPage<LedgerEntry> page = ledger.findEntriesByAccount(accountId, slot, Set.of(), cursor,
                     policy.ledgerPageSize());
             collected.addAll(page.items());
             cursor = page.nextCursor();

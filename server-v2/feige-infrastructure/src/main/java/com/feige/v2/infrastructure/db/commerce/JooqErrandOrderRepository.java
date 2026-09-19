@@ -26,6 +26,7 @@ import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
 import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -219,6 +220,32 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     public Optional<ErrandOrder> findByOrderNo(long tenantId, String orderNo) {
         Objects.requireNonNull(orderNo, "orderNo");
         return fetchOne(TENANT_ID.eq(tenantId).and(ORDER_NO.eq(orderNo)));
+    }
+
+    /**
+     * 当日接单量的唯一来源（{@code [from, to)} 半开区间，避免跨日边界重复计入）。
+     *
+     * <p>按 {@code accepted_at} 事实计而不是按状态计：接单后被取消的单依然占用过骑手的运力，
+     * 用状态过滤会让"接单—取消—再接单"把配额刷穿。
+     */
+    @Override
+    public int countAcceptedBetween(long tenantId, PublicId riderId, Instant from, Instant to) {
+        Objects.requireNonNull(riderId, "riderId");
+        Objects.requireNonNull(from, "from");
+        Objects.requireNonNull(to, "to");
+        Integer counted = dsl.selectCount()
+                .from(ORDERS)
+                .where(TENANT_ID.eq(tenantId)
+                        .and(RIDER_ID.eq(UuidBytes.toBytes(riderId.uuid())))
+                        .and(ACCEPTED_AT.ge(utc(from)))
+                        .and(ACCEPTED_AT.lt(utc(to))))
+                .fetchOne(0, Integer.class);
+        // count(*) 不返回 null，但显式处理比让拆箱 NPE 成为"不可能路径"更诚实：
+        // 一旦有人把这行改成带 outer join 的写法，null 就是真 bug。
+        if (counted == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("骑手当日接单量统计未返回结果");
+        }
+        return counted;
     }
 
     @Override

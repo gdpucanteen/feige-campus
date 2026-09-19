@@ -1,0 +1,181 @@
+package com.feige.v2.web.rest.social;
+
+import java.time.Instant;
+import java.util.List;
+
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.social.application.FavoriteApplicationService;
+import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.domain.FavoriteFolder;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2Requests;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 收藏夹（契约 {@code listFavoriteFolders} / {@code createFavoriteFolder} / {@code addFavoriteItem}）。
+ *
+ * <p>所有者校验、PRIVATE 收藏夹不可被他人（含管理员）读取、条目数量配额、"读得到内容才收藏得了"
+ * 全部在 {@link FavoriteApplicationService} 与 {@code FavoriteFolder} 聚合内裁决，本类不重复判断。
+ *
+ * <p><b>策略版本口径</b>：与 {@code V2CommentController} 一致，{@code ViewerAccess} 与
+ * {@code SocialCommandContext} 的 {@code policyVersion} 都取
+ * {@code StudentVerificationApplicationService#snapshotFor} 的快照版本（同一张
+ * {@code school_access_policy} 的同一行），保证"列收藏夹"和"往里塞一条"看到的是同一个策略版本。
+ *
+ * <p>本组路由都要求登录（契约全局 {@code security: bearerAuth}）：{@code foldersOf} 对匿名读者抛
+ * {@code TENANT_CONTEXT_MISSING}，而 {@link V2Requests#tenant} 在更早的组装阶段就以同一错误码拒绝，
+ * 因此交付层不需要（也不应该）再写一条匿名分支。
+ */
+@RestController
+@RequestMapping("/api/v2/favorites")
+public class V2FavoriteController {
+
+    private final FavoriteApplicationService favorites;
+    private final StudentVerificationApplicationService profiles;
+
+    public V2FavoriteController(FavoriteApplicationService favorites, StudentVerificationApplicationService profiles) {
+        this.favorites = favorites;
+        this.profiles = profiles;
+    }
+
+    /**
+     * 我的收藏夹列表。
+     *
+     * <p>契约按集合路由统一声明了 {@code cursor}/{@code limit}，但领域侧
+     * {@link FavoriteApplicationService#foldersOf} 返回的是<b>本人完整集合</b>（数量上限由
+     * {@code SocialOperationSettings#maxFoldersPerUser} 在创建时挡住，收藏夹本身不分页）。
+     * 因此响应恒为 {@code nextCursor=null, hasMore=false}；两个参数在此不产生分页语义，
+     * 交付层也不自行截断列表——截多截少都是替领域决定"用户能看到自己几个收藏夹"。
+     */
+    @GetMapping("/folders")
+    public FolderListView listFavoriteFolders(@RequestParam(required = false) String cursor,
+                                              @RequestParam(defaultValue = "20") int limit,
+                                              HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        List<FavoriteFolder> folders = favorites.foldersOf(viewer(actor));
+        return new FolderListView(folders.stream().map(V2FavoriteController::toView).toList(), null, false);
+    }
+
+    @PostMapping("/folders")
+    @ResponseStatus(HttpStatus.CREATED)
+    public FolderView createFavoriteFolder(@RequestBody @Valid FolderCreateRequest body, HttpServletRequest request) {
+        FavoriteFolder folder = favorites.create(commandContext(request), body.name());
+        return toView(folder);
+    }
+
+    /**
+     * 收藏到指定文件夹（契约 {@code FavoriteItemCreateRequest.targetType} 允许 CONTENT / COMMENT /
+     * LISTING / COURSE）。
+     *
+     * <p>反应事实表目前只建模了 CONTENT / COMMENT 两类目标：把商品或课程静默写成 CONTENT，
+     * "取消收藏商品"就会误删一条内容事实。因此这两档显式 503，而不是假装成功。
+     */
+    @PostMapping("/folders/{id}/items")
+    @ResponseStatus(HttpStatus.CREATED)
+    public FavoriteItemView addFavoriteItem(@PathVariable String id, @RequestBody @Valid FavoriteItemCreateRequest body,
+                                            HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        FavoriteApplicationService.FavoriteItemView item =
+                favorites.favoriteItem(ctx, requireId(id), targetType(body.targetType()), body.targetId());
+        return new FavoriteItemView(item.favoriteItemId().value(), item.folderId().value(),
+                item.targetType().name(), item.targetId().value(), item.createdAt());
+    }
+
+    // ------------------------------------------------------------------ 契约形状
+
+    /** 契约 {@code FavoriteFolderCreateRequest}。 */
+    public record FolderCreateRequest(@NotBlank @Size(max = 32) String name) {
+    }
+
+    /** 契约 {@code FavoriteItemCreateRequest}。 */
+    public record FavoriteItemCreateRequest(@NotNull ItemTargetType targetType, @NotNull PublicId targetId) {
+    }
+
+    /** 契约 {@code FavoriteFolderListResponse}。 */
+    public record FolderListView(List<FolderView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 契约 {@code FavoriteFolder}：{@code id/name/itemCount/createdAt}。
+     *
+     * <p>{@code isDefault} 不出现在响应里——收藏聚合没有"默认文件夹"概念（每条收藏都必须显式指明
+     * 目标文件夹），填 {@code false} 是在编造领域里没有的事实。
+     * {@code visibility / ownerId / updatedAt} 属于领域事实但契约未声明，一律不外泄。
+     */
+    public record FolderView(String id, String name, long itemCount, Instant createdAt) {
+    }
+
+    /** 契约 {@code FavoriteItem}：收藏事实本身（{@code created} 幂等重放标志不在契约里）。 */
+    public record FavoriteItemView(String id, String folderId, String targetType, String targetId,
+                                   Instant createdAt) {
+    }
+
+    /** 契约 {@code FavoriteItemCreateRequest.targetType} 取值域（比表态路由宽两档）。 */
+    public enum ItemTargetType {
+        CONTENT, COMMENT, LISTING, COURSE
+    }
+
+    // ------------------------------------------------------------------ 私有
+
+    private static ReactionTargetType targetType(ItemTargetType declared) {
+        return switch (declared) {
+            case CONTENT -> ReactionTargetType.CONTENT;
+            case COMMENT -> ReactionTargetType.COMMENT;
+            case LISTING, COURSE -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                    "商品/课程收藏未接入：反应事实表只建模了 CONTENT/COMMENT 目标，需交易与课程上下文提供各自的幂等事实");
+        };
+    }
+
+    /**
+     * {@link FavoriteFolder} 是可变聚合（访问器而非 record 分量），因此逐字段显式映射，
+     * 不做整体拷贝：聚合新增字段不会自动出现在响应里，{@code ownerId} 这类事实也就漏不出去。
+     */
+    private static FolderView toView(FavoriteFolder folder) {
+        return new FolderView(folder.folderId().value(), folder.name(), folder.itemCount(), folder.createdAt());
+    }
+
+    private SocialCommandContext commandContext(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("收藏夹写操作必须携带 Idempotency-Key 头");
+        }
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(actor.actorId(), actor.tenantId());
+        return new SocialCommandContext(actor, snapshot.status(), snapshot.verificationSchoolId(), key,
+                snapshot.policyVersion(), TraceIdFilter.of(request));
+    }
+
+    private ViewerAccess viewer(ActiveTenant actor) {
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(actor.actorId(), actor.tenantId());
+        return new ViewerAccess(actor.actorId(), actor.role(), actor.tenantId(), snapshot.status(),
+                snapshot.verificationSchoolId(), snapshot.policyVersion());
+    }
+
+    private static PublicId requireId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+}

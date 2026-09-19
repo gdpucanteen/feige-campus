@@ -176,6 +176,21 @@ public class SettlementApplicationService {
         return settlements.requireById(settlementId);
     }
 
+    /**
+     * 对外读取结算记录：跨租户与不存在同答 404，避免结算单号成为跨校存在性探针。
+     *
+     * <p>提现单是 {@code kind=WITHDRAWAL} 的结算记录，路由 {@code GET /withdrawals/{id}} 应调用
+     * {@link WalletApplicationService#findWithdrawalForTenant}（它在租户之外还复核 kind）。
+     */
+    public SettlementRecord findForTenant(long tenantId, PublicId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        SettlementRecord record = settlements.requireById(settlementId);
+        if (record.tenantId() != tenantId) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("结算记录不存在: " + settlementId);
+        }
+        return record;
+    }
+
     public List<SettlementRecord> settlementsOfOrder(PublicId orderId) {
         return settlements.findByOrder(orderId);
     }

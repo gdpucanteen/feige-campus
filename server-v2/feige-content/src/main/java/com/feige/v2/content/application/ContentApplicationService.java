@@ -22,6 +22,7 @@ import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentOutlet;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ReviewRecord;
 import com.feige.v2.content.domain.SchoolAccessPolicy;
 import com.feige.v2.content.domain.ShareGrant;
@@ -108,7 +109,7 @@ public final class ContentApplicationService {
             }
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
-            media.requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
+            requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
             ContentVisibilitySnapshot visibility = snapshotFor(contentId, ctx, cmd.anonymous(), cmd.visibility(),
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
@@ -148,7 +149,7 @@ public final class ContentApplicationService {
             activeAuthor(ctx);
             SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
             PublicId contentId = PublicId.random();
-            media.requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
+            requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
             ContentVisibilitySnapshot visibility = snapshotFor(contentId, ctx, cmd.anonymous(), cmd.visibility(),
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
@@ -195,7 +196,7 @@ public final class ContentApplicationService {
             ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
             requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.EDIT), "只有作者可编辑");
             if (cmd.media() != null) {
-                media.requireUsable(content.tenantId(), ctx.actorId(), cmd.media());
+                requireUsable(content.tenantId(), ctx.actorId(), cmd.media());
             }
             ContentStatus before = content.status();
             long expectedLock = content.lockVersion();
@@ -230,7 +231,7 @@ public final class ContentApplicationService {
             long expectedLock = content.lockVersion();
             content.softDelete(time, ctx.actorId());
             contents.update(content, expectedLock);
-            media.release(content.tenantId(), content.authorId(), content.mediaRefs());
+            releaseMedia(content.tenantId(), content.authorId(), content.mediaRefs());
             idempotency.complete(scope, content.id().value());
             invalidate(content);
             notifications.evict(content.id(), currentPolicy(content.tenantId()).policyVersion());
@@ -513,6 +514,26 @@ public final class ContentApplicationService {
         notifications.mirror(new NotificationMirrorPort.MirroredContent(content.id(), content.tenantId(),
                 policyVersion, content.visibility().exposedAuthorId(), content.status().name(),
                 content.summary(strictest, settings.searchExcerptCodePoints()), time.now()));
+    }
+
+    /**
+     * 没有材料就不要惊动媒体子系统。
+     *
+     * <p>文本帖、纯转发、失物招领的 {@code media()} 是空表；此时对象存储既没有被用到的东西，
+     * 就不该因为"这个环境没接 OSS"而让发布/编辑/删除整条路径 503。
+     * 拒绝式的 {@code UnconfiguredMediaAccessAdapter} 守的是"要用材料却没有材料能力"，
+     * 不是"根本不用材料"——把两者混为一谈会让校园主场景（发一条文字动态）依赖一个它不需要的中间件。
+     */
+    private void requireUsable(long tenantId, PublicId actorId, List<MediaRef> refs) {
+        if (!refs.isEmpty()) {
+            media.requireUsable(tenantId, actorId, refs);
+        }
+    }
+
+    private void releaseMedia(long tenantId, PublicId actorId, List<MediaRef> refs) {
+        if (!refs.isEmpty()) {
+            media.release(tenantId, actorId, refs);
+        }
     }
 
     private void invalidate(Content content) {

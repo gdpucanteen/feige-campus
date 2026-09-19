@@ -10,6 +10,7 @@ import type { components } from '../../../../../packages/api-contract/generated/
 type Schemas = components['schemas']
 export type AuditLog = Schemas['AuditLog']
 export type AdminStatsOverview = Schemas['AdminStatsOverview']
+export type AdminContentRecord = Schemas['AdminContentRecord']
 export type StudentVerification = Schemas['StudentVerification']
 export type SchoolAccessPolicy = Schemas['SchoolAccessPolicy']
 

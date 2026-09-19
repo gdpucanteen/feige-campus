@@ -134,6 +134,19 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
         return fetchOne(ID.eq(UuidBytes.toBytes(orderId.uuid())));
     }
 
+    /**
+     * 当事人视角的订单翻页。租户谓词与当事人谓词同时进 WHERE——少一个就是
+     * "任一订单号跨校可读"或"翻不出我的单"，两者都是越权面而不是便利性问题。
+     */
+    @Override
+    public CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId,
+                                                       String cursor, int pageSize) {
+        Objects.requireNonNull(role, "role");
+        Objects.requireNonNull(partyId, "partyId");
+        Field<byte[]> party = role == PartyRole.BUYER ? BUYER_ID : SELLER_ID;
+        return scan(TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid()))), cursor, pageSize);
+    }
+
     @Override
     public boolean insert(SecondhandOrder order) {
         Objects.requireNonNull(order, "order");
