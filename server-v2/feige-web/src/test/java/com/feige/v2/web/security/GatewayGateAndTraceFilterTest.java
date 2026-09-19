@@ -137,12 +137,30 @@ class GatewayGateAndTraceFilterTest {
     }
 
     @Test
-    @DisplayName("健康检查不受闸门影响，否则切换探针会把好节点判死")
+    @DisplayName("探针与指标端点不受闸门影响：K8s liveness/readiness 与 ServiceMonitor 都不带任何头")
     void healthIsExempt() throws Exception {
-        MockHttpServletRequest probe = new MockHttpServletRequest("GET", "/api/v2/health/ready");
-        CountingChain chain = new CountingChain();
-        gate("2.0.0", true).doFilter(probe, new MockHttpServletResponse(), chain);
-        assertThat(chain.entered).isEqualTo(1);
+        // 豁免集必须取生产缺省值：曾经在这里手写一份 List.of(...)，结果生产缺省漏掉 /actuator/
+        // 也照样绿，而真实进程一启动，探针全部 426/401。
+        for (String probe : List.of("/api/v2/health/ready", "/actuator/health", "/actuator/health/liveness",
+                "/actuator/health/readiness", "/actuator/prometheus")) {
+            MockHttpServletRequest request = new MockHttpServletRequest("GET", probe);
+            CountingChain chain = new CountingChain();
+            gate("2.0.0", true).doFilter(request, new MockHttpServletResponse(), chain);
+            assertThat(chain.entered).as(probe + " 必须免闸门").isEqualTo(1);
+        }
+
+        List<String> publicPaths = new com.feige.v2.web.config.V2GatewayProperties(null, false, null, null)
+                .publicPaths();
+        for (String probe : List.of("/actuator/health", "/actuator/health/liveness", "/actuator/prometheus")) {
+            assertThat(V2AuthenticationFilter.isPublicPath(publicPaths, probe))
+                    .as(probe + " 必须免登录，否则探针拿到 401").isTrue();
+        }
+        // 业务面一个都不能被顺带放行（/actuator/ 是目录语义，结尾斜杠之外不成立）
+        assertThat(V2AuthenticationFilter.isPublicPath(publicPaths, "/api/v2/contents")).isFalse();
+        assertThat(V2AuthenticationFilter.isPublicPath(publicPaths, "/api/v2/admin/users")).isFalse();
+        assertThat(V2AuthenticationFilter.isPublicPath(publicPaths, "/actuatorx/health")).isFalse();
+        // 注：形如 /actuator/../api/v2/admin/users 的写法不由本匹配器负责——
+        // 容器在派发前就会把 URI 规范化成 /api/v2/admin/users，那里仍然要登录。
     }
 
     @Test
@@ -166,7 +184,10 @@ class GatewayGateAndTraceFilterTest {
     }
 
     private V2GatewayGateFilter gate(String minimum, boolean frozen) {
-        return new V2GatewayGateFilter(mapper, minimum, frozen, List.of("/api/v2/callbacks/", "/api/v2/health/"));
+        // 豁免集取生产缺省值：早先这里手写 List.of("/api/v2/callbacks/","/api/v2/health/")，
+        // 生产缺省漏掉 /actuator/ 时测试照样绿，真实进程却把所有探针挡在 426/401。
+        return new V2GatewayGateFilter(mapper, minimum, frozen,
+                new com.feige.v2.web.config.V2GatewayProperties(null, frozen, null, null).gateExemptPaths());
     }
 
     private JsonNode body(MockHttpServletResponse response) throws Exception {

@@ -71,7 +71,7 @@ class V2AdminOrderControllerTest {
                 .andExpect(jsonPath("$.receiptId").value(ORDER_ID.value()))
                 .andExpect(jsonPath("$.action").value("FORCE_RELEASE_ESCROW"))
                 .andExpect(jsonPath("$.state").value("APPLIED"))
-                .andExpect(jsonPath("$.tenantId").value(101));
+                .andExpect(jsonPath("$.tenantId").value("101"));
 
         ArgumentCaptor<TradeApplicationService.ReleaseEscrow> command =
                 ArgumentCaptor.forClass(TradeApplicationService.ReleaseEscrow.class);

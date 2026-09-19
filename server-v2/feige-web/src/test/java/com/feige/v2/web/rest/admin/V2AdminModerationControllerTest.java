@@ -80,7 +80,7 @@ class V2AdminModerationControllerTest {
                 .andExpect(jsonPath("$.receiptId").value(CONTENT_ID.value()))
                 .andExpect(jsonPath("$.action").value("TOP"))
                 .andExpect(jsonPath("$.state").value("APPLIED"))
-                .andExpect(jsonPath("$.tenantId").value(101));
+                .andExpect(jsonPath("$.tenantId").value("101"));
 
         ArgumentCaptor<CommandContext> ctx = ArgumentCaptor.forClass(CommandContext.class);
         org.mockito.Mockito.verify(contents).moderate(ctx.capture(), eq(CONTENT_ID),
@@ -132,7 +132,7 @@ class V2AdminModerationControllerTest {
                 .andExpect(jsonPath("$.receiptId").value(USER_ID.value()))
                 .andExpect(jsonPath("$.action").value("DISABLE"))
                 .andExpect(jsonPath("$.state").value("APPLIED"))
-                .andExpect(jsonPath("$.tenantId").value(101));
+                .andExpect(jsonPath("$.tenantId").value("101"));
     }
 
     @Test

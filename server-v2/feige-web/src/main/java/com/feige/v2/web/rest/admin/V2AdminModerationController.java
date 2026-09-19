@@ -22,6 +22,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.rating.CourseRating;
 import com.feige.v2.platform.rating.RatingApplicationService;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -80,7 +81,7 @@ public class V2AdminModerationController {
             case RESTORE -> result = contents.moderate(ctx, body.contentId(), Moderation.UNHIDE, body.reason());
             default -> throw ErrorCode.VALIDATION_FAILED.of("未知内容动作: " + body.action());
         }
-        return new ActionReceipt(result.contentId().value(), body.action().name(), "APPLIED", actor.tenantId(),
+        return new ActionReceipt(result.contentId().value(), body.action().name(), "APPLIED", V2Wire.tenant(actor.tenantId()),
                 result.requiresReview() ? "已提交复核队列" : null, null);
     }
 
@@ -121,7 +122,7 @@ public class V2AdminModerationController {
     }
 
     private static ActionReceipt toReceipt(com.feige.v2.identity.domain.Account account, UserActionRequest body) {
-        return new ActionReceipt(account.accountId().value(), body.action().name(), "APPLIED", account.tenantId(),
+        return new ActionReceipt(account.accountId().value(), body.action().name(), "APPLIED", V2Wire.tenant(account.tenantId()),
                 null, account.updatedAt());
     }
 
@@ -148,13 +149,13 @@ public class V2AdminModerationController {
         }
     }
 
-    public record RatingView(String id, long tenantId, String targetType, String targetId, String raterUserId,
+    public record RatingView(String id, String tenantId, String targetType, String targetId, String raterUserId,
                              Long scoreBps, String comment, String state, Instant createdAt) {
     }
 
     // ------------------------------------------------------------------ 私有
 
-    public record ActionReceipt(String receiptId, String action, String state, long tenantId, String message,
+    public record ActionReceipt(String receiptId, String action, String state, String tenantId, String message,
                                 Instant occurredAt) {
     }
 
@@ -174,7 +175,7 @@ public class V2AdminModerationController {
     }
 
     private static RatingView toView(CourseRating rating) {
-        return new RatingView(rating.id().value(), rating.tenantId(), "COURSE", rating.courseId().value(),
+        return new RatingView(rating.id().value(), V2Wire.tenant(rating.tenantId()), "COURSE", rating.courseId().value(),
                 rating.accountId().value(), scoreBps(rating.score()), rating.comment(), rating.state(),
                 rating.createdAt());
     }

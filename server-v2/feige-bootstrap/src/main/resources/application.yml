@@ -50,7 +50,10 @@ spring:
       simple:
         acknowledge-mode: manual       # 资金链路必须手动 ACK，配合 Inbox 事实
         prefetch: 16
-        concurrency: ${RABBIT_CONCURRENCY:2-8}
+        # Boot 把这两项绑成 Integer，"2-8" 那种 Spring AMQP 的区间写法会直接把启动搞挂
+        # （RabbitProperties.concurrency 是 Integer；区间由 min/max 两个键表达）
+        concurrency: ${RABBIT_CONCURRENCY:2}
+        max-concurrency: ${RABBIT_MAX_CONCURRENCY:8}
     template:
       mandatory: true
   jooq:

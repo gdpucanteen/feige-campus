@@ -73,7 +73,7 @@ class V2AdminOperationControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(ANNOUNCEMENT_ID.value()))
                 .andExpect(jsonPath("$.state").value("PUBLISHED"))
-                .andExpect(jsonPath("$.tenantId").value(101));
+                .andExpect(jsonPath("$.tenantId").value("101"));
 
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
         org.mockito.Mockito.verify(operations).createAnnouncement(actor.capture(),

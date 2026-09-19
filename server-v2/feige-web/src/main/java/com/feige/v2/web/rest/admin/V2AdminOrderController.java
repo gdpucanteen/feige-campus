@@ -23,6 +23,7 @@ import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportRow;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportSummary;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.TermImportCommand;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.rest.V2Wire;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -196,7 +197,7 @@ public class V2AdminOrderController {
 
     // ------------------------------------------------------------------ 私有
 
-    public record ActionReceipt(String receiptId, String action, String state, long tenantId, String message,
+    public record ActionReceipt(String receiptId, String action, String state, String tenantId, String message,
                                 java.time.Instant occurredAt) {
     }
 
@@ -207,16 +208,16 @@ public class V2AdminOrderController {
             case ACCEPTED -> "APPLIED";
             case DUPLICATE -> "NO_OP";
             case REJECTED -> "REJECTED";
-        }, tenantId, "结算命令 " + submission.outcome(), null);
+        }, V2Wire.tenant(tenantId), "结算命令 " + submission.outcome(), null);
     }
 
     private static ActionReceipt orderReceipt(OrderActionRequest body, SecondhandOrder order) {
-        return new ActionReceipt(order.orderId().value(), body.action().name(), "APPLIED", order.tenantId(),
+        return new ActionReceipt(order.orderId().value(), body.action().name(), "APPLIED", V2Wire.tenant(order.tenantId()),
                 order.orderState().name(), order.createdAt());
     }
 
     private static ActionReceipt errandReceipt(OrderActionRequest body, ErrandOrder order) {
-        return new ActionReceipt(order.orderId().value(), body.action().name(), "APPLIED", order.tenantId(),
+        return new ActionReceipt(order.orderId().value(), body.action().name(), "APPLIED", V2Wire.tenant(order.tenantId()),
                 order.status().orderState().name(), null);
     }
 

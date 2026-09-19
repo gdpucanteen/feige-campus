@@ -11,6 +11,7 @@ import com.feige.v2.platform.operation.FeedbackTicket;
 import com.feige.v2.platform.operation.OperationApplicationService;
 import com.feige.v2.platform.operation.PagePublisher;
 import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
+import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -68,7 +69,7 @@ public class V2AdminOperationController {
                                             Instant offlineAt) {
     }
 
-    public record AnnouncementView(String id, long tenantId, String title, String body, String state,
+    public record AnnouncementView(String id, String tenantId, String title, String body, String state,
                                    Instant publishedAt, Instant offlineAt, long version) {
     }
 
@@ -106,7 +107,7 @@ public class V2AdminOperationController {
         }
     }
 
-    public record PageReleaseView(String id, long tenantId, String pageId, int revision, String state,
+    public record PageReleaseView(String id, String tenantId, String pageId, int revision, String state,
                                   String publishedBy, Instant publishedAt) {
     }
 
@@ -136,7 +137,7 @@ public class V2AdminOperationController {
                                        FeedbackState state) {
     }
 
-    public record FeedbackView(String id, long tenantId, String submitterUserId, String category, String state,
+    public record FeedbackView(String id, String tenantId, String submitterUserId, String category, String state,
                                Instant createdAt, Instant repliedAt) {
     }
 
@@ -186,18 +187,18 @@ public class V2AdminOperationController {
     // ------------------------------------------------------------------ 私有
 
     private static AnnouncementView toView(Announcement a) {
-        return new AnnouncementView(a.id().value(), a.tenantId(), a.title(), a.body(), a.state(), a.publishAt(),
+        return new AnnouncementView(a.id().value(), V2Wire.tenant(a.tenantId()), a.title(), a.body(), a.state(), a.publishAt(),
                 a.expireAt(), a.version());
     }
 
     private static PageReleaseView toView(com.feige.v2.platform.operation.PageModel.Release release) {
-        return new PageReleaseView(release.id().value(), release.tenantId(), release.templateId().value(),
+        return new PageReleaseView(release.id().value(), V2Wire.tenant(release.tenantId()), release.templateId().value(),
                 release.revision(), release.state(),
                 release.publishedBy() == null ? null : release.publishedBy().value(), release.publishedAt());
     }
 
     private static FeedbackView toView(FeedbackTicket t) {
-        return new FeedbackView(t.id().value(), t.tenantId(), t.accountId().value(), t.kind(), t.state(),
+        return new FeedbackView(t.id().value(), V2Wire.tenant(t.tenantId()), t.accountId().value(), t.kind(), t.state(),
                 t.createdAt(), t.closedAt());
     }
 

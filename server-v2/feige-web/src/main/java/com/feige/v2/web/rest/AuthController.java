@@ -103,13 +103,13 @@ public class AuthController {
                                         @NotBlank @Size(min = 8, max = 72) String newPassword) {
     }
 
-    public record LoginView(String accountId, String displayName, long tenantId, String role, TokenView tokens) {
+    public record LoginView(String accountId, String displayName, String tenantId, String role, TokenView tokens) {
     }
 
     public record SessionListView(List<SessionView> sessions) {
     }
 
-    public record SessionView(String sessionId, String deviceId, String label, int generation, long tenantId,
+    public record SessionView(String sessionId, String deviceId, String label, int generation, String tenantId,
                               boolean current, boolean active, Instant lastSeenAt, Instant expiresAt) {
     }
 
@@ -125,7 +125,7 @@ public class AuthController {
     @PostMapping("/login")
     public LoginView login(@RequestBody @jakarta.validation.Valid LoginRequest body, HttpServletRequest request) {
         LoginResult result = identity.login(body.toCommand(), V2Requests.context(request));
-        return new LoginView(result.accountId().value(), result.displayName(), result.tenantId(),
+        return new LoginView(result.accountId().value(), result.displayName(), V2Wire.tenant(result.tenantId()),
                 result.role().name(), TokenView.of(result.tokens(), result.role()));
     }
 
@@ -203,18 +203,18 @@ public class AuthController {
         TenantSwitchResult result = tenants.switchTenant(authenticated,
                 V2Requests.context(request),
                 new SwitchTenantCommand(body.targetSchoolId(), body.reason()));
-        return new TenantSwitchView(result.tenant().tenantId(), result.tenant().tenantVersion(),
+        return new TenantSwitchView(V2Wire.tenant(result.tenant().tenantId()), result.tenant().tenantVersion(),
                 TokenView.of(result.tokens()));
     }
 
     public record SwitchTenantRequest(@NotNull Long targetSchoolId, @Size(max = 200) String reason) {
     }
 
-    public record TenantSwitchView(long tenantId, long tenantVersion, TokenView tokens) {
+    public record TenantSwitchView(String tenantId, long tenantVersion, TokenView tokens) {
     }
 
     private static SessionView toView(DeviceSessionView view) {
         return new SessionView(view.sessionId().value(), view.deviceId(), view.deviceLabel(), view.generation(),
-                view.tenantId(), view.current(), view.active(), view.issuedAt(), view.expiresAt());
+                V2Wire.tenant(view.tenantId()), view.current(), view.active(), view.issuedAt(), view.expiresAt());
     }
 }

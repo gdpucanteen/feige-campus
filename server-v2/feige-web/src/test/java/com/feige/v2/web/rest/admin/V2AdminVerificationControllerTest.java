@@ -58,7 +58,7 @@ class V2AdminVerificationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(VERIFICATION.value()))
                 .andExpect(jsonPath("$.items[0].status").value("PENDING"))
-                .andExpect(jsonPath("$.items[0].tenantId").value(101))
+                .andExpect(jsonPath("$.items[0].tenantId").value("101"))
                 .andExpect(jsonPath("$.items[0].studentNumberMasked").value("2023****07"))
                 .andExpect(jsonPath("$.items[0].version").value(4));
 
@@ -125,7 +125,7 @@ class V2AdminVerificationControllerTest {
         mvc.perform(get("/api/v2/admin/schools/101/access-policy")
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.tenantId").value(101))
+                .andExpect(jsonPath("$.tenantId").value("101"))
                 .andExpect(jsonPath("$.mode").value("VERIFIED_ONLY"))
                 .andExpect(jsonPath("$.studentVerificationEnabled").value(true))
                 .andExpect(jsonPath("$.policyVersion").value(3));

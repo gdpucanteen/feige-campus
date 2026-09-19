@@ -69,6 +69,16 @@ public class V2InfrastructureConfiguration {
         return TimeProvider.system();
     }
 
+    /**
+     * 平台仓储的墙钟来源。部分适配器（租约、计数窗口、镜像游标）按 {@code Clock} 而不是
+     * {@code TimeProvider} 取时间：租约比较发生在 SQL 侧，需要一个可对齐的 UTC 时钟，
+     * 而单测通过替换本 Bean 冻结时间。集中在此声明，避免各上下文各造一个系统时钟。
+     */
+    @Bean
+    java.time.Clock clock() {
+        return java.time.Clock.systemUTC();
+    }
+
     @Bean
     AesGcmCipher aesGcmCipher(V2Secrets secrets) {
         return new AesGcmCipher(secrets.aesKey());

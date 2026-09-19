@@ -24,6 +24,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!--
+          /actuator/prometheus 的暴露不只取决于 management.endpoints.web.exposure.include，
+          还取决于这个注册表在不在 classpath：缺席时端点根本不存在，配置里写了也是空气，
+          k8s-v2/base/service-monitor.yaml 抓到的永远是 404（被静态资源处理器翻成 500）。
+        -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+            <scope>runtime</scope>
+        </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>

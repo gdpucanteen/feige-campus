@@ -26,16 +26,22 @@ public record V2GatewayProperties(String minimumClientVersion,
      * 缺省公开集与契约里那份"封闭例外清单"一一对应（{@code contract.spec.ts} 的
      * {@code PUBLIC_OPERATIONS}：register / login / refresh / 两个支付回调）。
      * 刻意不写 {@code /api/v2/auth/}：那会把 me、改密、会话管理一起变成免验签。
+     *
+     * <p>{@code /actuator/} 必须在公开集里：K8s 的 liveness/readiness 探针与 ServiceMonitor
+     * 抓 {@code /actuator/prometheus} 都不会带 {@code Authorization} 或 {@code X-Client-Version}，
+     * 一旦被闸门/认证拦下，探针全部失败 → 副本被反复重启，切换窗口看起来像"V2 起不来"。
+     * 暴露面只有 health/info/metrics/prometheus（{@code show-details: never}，prod 不带组件明细），
+     * 业务接口一个不在其中。
      */
     private static final List<String> DEFAULT_PUBLIC_PATHS = List.of(
             "/api/v2/auth/register", "/api/v2/auth/login", "/api/v2/auth/refresh",
-            "/api/v2/callbacks/", "/api/v2/health/");
+            "/api/v2/callbacks/", "/api/v2/health/", "/actuator/");
 
     public V2GatewayProperties {
         minimumClientVersion = minimumClientVersion == null || minimumClientVersion.isBlank()
                 ? "2.0.0" : minimumClientVersion.trim();
         publicPaths = publicPaths == null || publicPaths.isEmpty() ? DEFAULT_PUBLIC_PATHS : List.copyOf(publicPaths);
         gateExemptPaths = gateExemptPaths == null || gateExemptPaths.isEmpty()
-                ? List.of("/api/v2/callbacks/", "/api/v2/health/") : List.copyOf(gateExemptPaths);
+                ? List.of("/api/v2/callbacks/", "/api/v2/health/", "/actuator/") : List.copyOf(gateExemptPaths);
     }
 }

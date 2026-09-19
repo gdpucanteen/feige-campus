@@ -98,7 +98,7 @@ class AuthSessionEndpointTest {
                 .andExpect(jsonPath("$.deviceId").value("dev-phone"))
                 .andExpect(jsonPath("$.label").value("我的手机"))
                 .andExpect(jsonPath("$.generation").value(2))
-                .andExpect(jsonPath("$.tenantId").value(101))
+                .andExpect(jsonPath("$.tenantId").value("101"))
                 .andExpect(jsonPath("$.current").value(true))
                 .andExpect(jsonPath("$.active").value(true))
                 .andExpect(jsonPath("$.lastSeenAt").value("2026-03-01T00:00:00Z"))

@@ -70,7 +70,7 @@ class V2AdminReadControllerTest {
             mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.items[0].recordId").value(ROW_ID.value()))
-                    .andExpect(jsonPath("$.items[0].tenantId").value(101))
+                    .andExpect(jsonPath("$.items[0].tenantId").value("101"))
                     .andExpect(jsonPath("$.items[0].fields.phone.masked").value(true))
                     .andExpect(jsonPath("$.items[0].fields.nickname.masked").value(false));
         }
@@ -105,7 +105,7 @@ class V2AdminReadControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].action").value("ACCOUNT_BAN"))
                 .andExpect(jsonPath("$.items[0].ipMasked").value("10.1.2.0/24"))
-                .andExpect(jsonPath("$.items[0].tenantId").value(101));
+                .andExpect(jsonPath("$.items[0].tenantId").value("101"));
     }
 
     @Test
@@ -120,11 +120,11 @@ class V2AdminReadControllerTest {
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scope").value("CURRENT_TENANT"))
-                .andExpect(jsonPath("$.tenantId").value(101))
+                .andExpect(jsonPath("$.tenantId").value("101"))
                 .andExpect(jsonPath("$.rangeDays").value(7))
                 .andExpect(jsonPath("$.totals.orderCount").value(42))
                 .andExpect(jsonPath("$.totals.gmvAmountMinor").value(99000))
-                .andExpect(jsonPath("$.tenants[0].tenantId").value(101));
+                .andExpect(jsonPath("$.tenants[0].tenantId").value("101"));
     }
 
     @Test

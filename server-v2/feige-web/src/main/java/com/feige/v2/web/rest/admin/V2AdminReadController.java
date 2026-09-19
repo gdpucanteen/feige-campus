@@ -13,6 +13,7 @@ import com.feige.v2.platform.operation.AdminQueryService;
 import com.feige.v2.platform.port.AdminReadGateway;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
+import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -137,7 +138,7 @@ public class V2AdminReadController {
     public record AdminRowListView(List<AdminRowView> items, String nextCursor, boolean hasMore) {
     }
 
-    public record AdminRowView(String recordId, long tenantId, String state, Instant createdAt,
+    public record AdminRowView(String recordId, String tenantId, String state, Instant createdAt,
                                Map<String, AdminFieldView> fields) {
     }
 
@@ -165,7 +166,7 @@ public class V2AdminReadController {
     public record AuditLogListView(List<AuditLogView> items, String nextCursor, boolean hasMore) {
     }
 
-    public record AuditLogView(String id, String actorId, String actorRole, Long tenantId, String action,
+    public record AuditLogView(String id, String actorId, String actorRole, String tenantId, String action,
                                String targetType, String targetId, String reason, String ipMasked, String traceId,
                                Instant occurredAt) {
     }
@@ -191,11 +192,11 @@ public class V2AdminReadController {
         StatMetrics totals = new StatMetrics(metrics.get("publishedContentCount"), metrics.get("newContentCount"),
                 metrics.get("activeUserCount"), metrics.get("newVerificationCount"), metrics.get("orderCount"),
                 metrics.get("gmvAmountMinor"), metrics.get("refundAmountMinor"), "CNY");
-        return new StatsOverviewView(to, actor.tenantId(), "CURRENT_TENANT", rangeDays, totals,
-                List.of(new TenantStat(actor.tenantId(), null, totals)), false);
+        return new StatsOverviewView(to, V2Wire.tenant(actor.tenantId()), "CURRENT_TENANT", rangeDays, totals,
+                List.of(new TenantStat(V2Wire.tenant(actor.tenantId()), null, totals)), false);
     }
 
-    public record StatsOverviewView(Instant generatedAt, long tenantId, String scope, int rangeDays,
+    public record StatsOverviewView(Instant generatedAt, String tenantId, String scope, int rangeDays,
                                     StatMetrics totals, List<TenantStat> tenants, boolean truncated) {
     }
 
@@ -204,7 +205,7 @@ public class V2AdminReadController {
                               Long refundAmountMinor, String currency) {
     }
 
-    public record TenantStat(long tenantId, String tenantName, StatMetrics metrics) {
+    public record TenantStat(String tenantId, String tenantName, StatMetrics metrics) {
     }
 
     // ------------------------------------------------------------------ 私有
@@ -214,12 +215,12 @@ public class V2AdminReadController {
         for (AdminReadGateway.AdminField field : row.fields()) {
             fields.put(field.name(), new AdminFieldView(field.value(), field.masked()));
         }
-        return new AdminRowView(row.recordId().value(), row.tenantId(), row.state(), row.createdAt(), fields);
+        return new AdminRowView(row.recordId().value(), V2Wire.tenant(row.tenantId()), row.state(), row.createdAt(), fields);
     }
 
     private static AuditLogView toView(OperationAuditEntry entry) {
         return new AuditLogView(entry.id().value(), entry.actorId().value(),
-                entry.actorRole() == null ? null : entry.actorRole().name(), entry.tenantId(), entry.action(),
+                entry.actorRole() == null ? null : entry.actorRole().name(), V2Wire.tenant(entry.tenantId()), entry.action(),
                 entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(), entry.reason(),
                 entry.ipPrefix(), entry.traceId(), entry.occurredAt());
     }

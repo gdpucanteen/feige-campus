@@ -1,0 +1,443 @@
+package com.feige.v2.bootstrap.config;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+
+import com.feige.v2.infrastructure.ai.UnconfiguredAiGatewayAdapter;
+import com.feige.v2.infrastructure.db.platform.JooqAdSlotRepository;
+import com.feige.v2.infrastructure.db.platform.JooqAdminExportJobRepository;
+import com.feige.v2.infrastructure.db.platform.JooqAdminReadGateway;
+import com.feige.v2.infrastructure.db.platform.JooqAiRecordStore;
+import com.feige.v2.infrastructure.db.platform.JooqAnnouncementRepository;
+import com.feige.v2.infrastructure.db.platform.JooqCallbackInboxRepository;
+import com.feige.v2.infrastructure.db.platform.JooqContentAccessGateway;
+import com.feige.v2.infrastructure.db.platform.JooqContentReportRepository;
+import com.feige.v2.infrastructure.db.platform.JooqCourseRatingRepository;
+import com.feige.v2.infrastructure.db.platform.JooqCrossTenantReadGateway;
+import com.feige.v2.infrastructure.db.platform.JooqDurableJobRepository;
+import com.feige.v2.infrastructure.db.platform.JooqFeedbackTicketRepository;
+import com.feige.v2.infrastructure.db.platform.JooqInboxRepository;
+import com.feige.v2.infrastructure.db.platform.JooqMediaObjectRepository;
+import com.feige.v2.infrastructure.db.platform.JooqModerationQueueRepository;
+import com.feige.v2.infrastructure.db.platform.JooqNotificationFactGateway;
+import com.feige.v2.infrastructure.db.platform.JooqNotificationPreferenceGateway;
+import com.feige.v2.infrastructure.db.platform.JooqOperationAuditGateway;
+import com.feige.v2.infrastructure.db.platform.JooqPageTemplateRepository;
+import com.feige.v2.infrastructure.db.platform.JooqQuestionAccessGateway;
+import com.feige.v2.infrastructure.db.platform.JooqQuestionBankRepository;
+import com.feige.v2.infrastructure.db.platform.JooqScheduleRepository;
+import com.feige.v2.infrastructure.db.platform.JooqSearchBuildRunRepository;
+import com.feige.v2.infrastructure.db.platform.JooqSearchMirrorStore;
+import com.feige.v2.infrastructure.db.platform.JooqSettlementGateway;
+import com.feige.v2.infrastructure.db.platform.JooqStatsCounterGateway;
+import com.feige.v2.infrastructure.db.platform.UnconfiguredNotificationChannelAdapter;
+import com.feige.v2.infrastructure.mediascan.UnconfiguredVirusScanAdapter;
+import com.feige.v2.infrastructure.search.UnavailableSearchAdapter;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.infrastructure.storage.UnconfiguredBlobStorageAdapter;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.application.SettlementApplicationService;
+import com.feige.v2.money.port.SettlementRepository;
+import com.feige.v2.platform.ai.AiApplicationService;
+import com.feige.v2.platform.ai.AiChargePolicy;
+import com.feige.v2.platform.ai.AiGatewayPort;
+import com.feige.v2.platform.event.EventReplayService;
+import com.feige.v2.platform.event.InboxConsumerTemplate;
+import com.feige.v2.platform.jobs.DurableJobRunner;
+import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.media.MediaPolicy;
+import com.feige.v2.platform.moderation.ModerationApplicationService;
+import com.feige.v2.platform.notification.NotificationApplicationService;
+import com.feige.v2.platform.notification.NotificationDelivery;
+import com.feige.v2.platform.operation.AdminAuditService;
+import com.feige.v2.platform.operation.AdminQueryService;
+import com.feige.v2.platform.operation.OperationApplicationService;
+import com.feige.v2.platform.operation.PagePublisher;
+import com.feige.v2.platform.port.AdSlotRepository;
+import com.feige.v2.platform.port.AdminExportJobRepository;
+import com.feige.v2.platform.port.AdminReadGateway;
+import com.feige.v2.platform.port.AiRecordStore;
+import com.feige.v2.platform.port.AnnouncementRepository;
+import com.feige.v2.platform.port.BlobStorageGateway;
+import com.feige.v2.platform.port.ContentAccessGateway;
+import com.feige.v2.platform.port.ContentReportRepository;
+import com.feige.v2.platform.port.CourseRatingRepository;
+import com.feige.v2.platform.port.CrossTenantReadGateway;
+import com.feige.v2.platform.port.DurableJobRepository;
+import com.feige.v2.platform.port.FeedbackTicketRepository;
+import com.feige.v2.platform.port.InboxRepository;
+import com.feige.v2.platform.port.MediaObjectRepository;
+import com.feige.v2.platform.port.ModerationQueueRepository;
+import com.feige.v2.platform.port.NotificationChannelGateway;
+import com.feige.v2.platform.port.NotificationFactGateway;
+import com.feige.v2.platform.port.NotificationPreferenceGateway;
+import com.feige.v2.platform.port.OperationAuditGateway;
+import com.feige.v2.platform.port.OutboxRepository;
+import com.feige.v2.platform.port.PageTemplateRepository;
+import com.feige.v2.platform.port.QuestionAccessGateway;
+import com.feige.v2.platform.port.QuestionBankRepository;
+import com.feige.v2.platform.port.ScheduleRepository;
+import com.feige.v2.platform.port.SearchBuildRunRepository;
+import com.feige.v2.platform.port.SearchMirrorStore;
+import com.feige.v2.platform.port.SettlementGateway;
+import com.feige.v2.platform.port.StatsCounterGateway;
+import com.feige.v2.platform.port.VirusScanGateway;
+import com.feige.v2.platform.rating.RatingApplicationService;
+import com.feige.v2.platform.schedule.ScheduleApplicationService;
+import com.feige.v2.platform.search.SearchApplicationService;
+import com.feige.v2.platform.search.SearchPort;
+import org.jooq.DSLContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 平台上下文的装配：端口适配器 + 11 个应用服务 + 事件/任务基础设施。
+ *
+ * <p>这是 V2 最后一个未装配的上下文，也是进程此前起不来的直接原因
+ * （{@code V2AdminModerationController} 注入不到 {@code RatingApplicationService}）。
+ * 与其它上下文同一约定：本文件只做"端口实现 → 应用服务"的映射，不写任何 if/else、
+ * 权限判定或状态迁移——那些漏到装配层就说明领域建模没做完。
+ *
+ * <p>外部系统一律以降级式或拒绝式桩接入，并在启动日志显式告警，绝不静默返回"看起来成功的空结果"：
+ * <ul>
+ *   <li>{@link SearchPort} → {@link UnavailableSearchAdapter}：ES 缺席时读路径降级到
+ *       {@code search_mirror}（MySQL），检索照常服务用户，来源标记成 MYSQL_MIRROR；</li>
+ *   <li>{@link AiGatewayPort} / {@link BlobStorageGateway} / {@link VirusScanGateway} →
+ *       可重试故障或 {@code CAPABILITY_NOT_CONFIGURED}：AI 回合失败会触发额度回补，
+ *       媒体上传/扫描失败就不产出可用媒体；</li>
+ *   <li>三个 {@link NotificationChannelGateway} 渠道各一个桩：渠道缺席只影响"推不推得出去"，
+ *       {@code notification_fact} 与偏好仍然完整落库——渠道是投影，不是真相。</li>
+ * </ul>
+ *
+ * <p>{@link JooqSettlementGateway} 是唯一跨上下文的适配器：把 platform 的结算端口委托给
+ * money 的 {@code SettlementApplicationService}，因此本配置依赖 {@link V2MoneyConfiguration}
+ * 的 Bean（Spring 按依赖图自动排序）。
+ */
+@Configuration(proxyBeanMethods = false)
+public class V2PlatformConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(V2PlatformConfiguration.class);
+
+    /** 别名：platform 的端口与其上下文类型同名，按类型注入时靠 Bean 名区分。 */
+    private static final String PLATFORM_EVENTS = "platformEvents";
+
+    // ---------------------------------------------------------------- 数据库端口适配器
+
+    @Bean
+    ContentAccessGateway contentAccessGateway(DSLContext dsl) {
+        return new JooqContentAccessGateway(dsl);
+    }
+
+    @Bean
+    OperationAuditGateway operationAuditGateway(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqOperationAuditGateway(dsl, cipher);
+    }
+
+    @Bean
+    ModerationQueueRepository moderationQueueRepository(DSLContext dsl) {
+        return new JooqModerationQueueRepository(dsl);
+    }
+
+    @Bean
+    ContentReportRepository contentReportRepository(DSLContext dsl) {
+        return new JooqContentReportRepository(dsl);
+    }
+
+    @Bean
+    AnnouncementRepository announcementRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqAnnouncementRepository(dsl, cipher);
+    }
+
+    @Bean
+    AdSlotRepository adSlotRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqAdSlotRepository(dsl, cipher);
+    }
+
+    @Bean
+    FeedbackTicketRepository feedbackTicketRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqFeedbackTicketRepository(dsl, cipher);
+    }
+
+    @Bean
+    PageTemplateRepository pageTemplateRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqPageTemplateRepository(dsl, cipher);
+    }
+
+    @Bean
+    StatsCounterGateway statsCounterGateway(DSLContext dsl, Clock clock) {
+        return new JooqStatsCounterGateway(dsl, clock);
+    }
+
+    @Bean
+    CourseRatingRepository courseRatingRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqCourseRatingRepository(dsl, cipher);
+    }
+
+    @Bean
+    QuestionBankRepository questionBankRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqQuestionBankRepository(dsl, cipher);
+    }
+
+    @Bean
+    QuestionAccessGateway questionAccessGateway(DSLContext dsl) {
+        return new JooqQuestionAccessGateway(dsl);
+    }
+
+    @Bean
+    ScheduleRepository scheduleRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqScheduleRepository(dsl, cipher);
+    }
+
+    @Bean
+    MediaObjectRepository mediaObjectRepository(DSLContext dsl) {
+        return new JooqMediaObjectRepository(dsl);
+    }
+
+    @Bean
+    DurableJobRepository durableJobRepository(DSLContext dsl, Clock clock) {
+        return new JooqDurableJobRepository(dsl, clock);
+    }
+
+    @Bean
+    InboxRepository inboxRepository(DSLContext dsl, Clock clock) {
+        return new JooqInboxRepository(dsl, clock);
+    }
+
+    /** 供应商回调收件箱（platform 侧）；money 侧另有一份带加密摘要的实现，两者类型不同不冲突。 */
+    @Bean
+    com.feige.v2.platform.port.CallbackInboxRepository platformCallbackInboxRepository(DSLContext dsl) {
+        return new JooqCallbackInboxRepository(dsl);
+    }
+
+    @Bean
+    SearchMirrorStore searchMirrorStore(DSLContext dsl, Clock clock) {
+        return new JooqSearchMirrorStore(dsl, clock);
+    }
+
+    @Bean
+    SearchBuildRunRepository searchBuildRunRepository(DSLContext dsl) {
+        return new JooqSearchBuildRunRepository(dsl);
+    }
+
+    @Bean
+    AdminReadGateway adminReadGateway(DSLContext dsl) {
+        return new JooqAdminReadGateway(dsl);
+    }
+
+    @Bean
+    CrossTenantReadGateway crossTenantReadGateway(DSLContext dsl) {
+        return new JooqCrossTenantReadGateway(dsl);
+    }
+
+    @Bean
+    AdminExportJobRepository adminExportJobRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqAdminExportJobRepository(dsl, cipher);
+    }
+
+    @Bean
+    AiRecordStore aiRecordStore(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqAiRecordStore(dsl, cipher);
+    }
+
+    @Bean
+    NotificationFactGateway notificationFactGateway(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqNotificationFactGateway(dsl, cipher);
+    }
+
+    @Bean
+    NotificationPreferenceGateway notificationPreferenceGateway(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqNotificationPreferenceGateway(dsl, cipher);
+    }
+
+    /** 结算端口桥接：platform 只声明"投递一笔结算命令"，资金事实在 money 上下文落账。 */
+    @Bean
+    SettlementGateway settlementGateway(SettlementApplicationService settlements,
+                                        SettlementRepository settlementRecords) {
+        return new JooqSettlementGateway(settlements, settlementRecords);
+    }
+
+    // ---------------------------------------------------------------- 外部系统（降级式 / 拒绝式桩）
+
+    /**
+     * 检索读端口：ES 未接入时 {@code available()=false}，应用层自动降级到 MySQL 镜像，
+     * 而不是把检索功能对用户关掉。接入 ES 后（{@code --profile es} 且 {@code ES_ENABLED=true}）
+     * 由真适配器替换本 Bean。
+     */
+    @Bean
+    SearchPort searchPort() {
+        log.warn("SearchPort 使用降级实现：未接入 Elasticsearch，检索读路径落到 search_mirror（MySQL）");
+        return new UnavailableSearchAdapter();
+    }
+
+    @Bean
+    BlobStorageGateway blobStorageGateway() {
+        log.warn("BlobStorageGateway 使用拒绝式实现：未接入对象存储，媒体上传/签名下载一律 CAPABILITY_NOT_CONFIGURED");
+        return new UnconfiguredBlobStorageAdapter();
+    }
+
+    @Bean
+    VirusScanGateway virusScanGateway() {
+        log.warn("VirusScanGateway 使用拒绝式实现：未接入病毒扫描，媒体在扫描环节显式失败而不是跳过");
+        return new UnconfiguredVirusScanAdapter();
+    }
+
+    @Bean
+    AiGatewayPort aiGatewayPort() {
+        log.warn("AiGatewayPort 使用拒绝式实现：未接入 AI 供应商，回合以可重试故障拒绝并触发额度回补");
+        return new UnconfiguredAiGatewayAdapter();
+    }
+
+    @Bean
+    NotificationChannelGateway websocketChannelGateway() {
+        return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.WEBSOCKET);
+    }
+
+    @Bean
+    NotificationChannelGateway smsChannelGateway() {
+        return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.SMS);
+    }
+
+    @Bean
+    NotificationChannelGateway pushChannelGateway() {
+        return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.PUSH);
+    }
+
+    // ---------------------------------------------------------------- 应用服务
+
+    @Bean
+    SearchApplicationService platformSearchApplicationService(SearchPort port,
+                                                              SearchMirrorStore mirror,
+                                                              ContentAccessGateway access,
+                                                              com.feige.v2.platform.port.DomainEventPublisher events,
+                                                              TimeProvider time,
+                                                              @Value("${feige.v2.search.index-prefix:feige_v2_content}")
+                                                              String indexPrefix) {
+        return new SearchApplicationService(port, mirror, access, events, time, indexPrefix);
+    }
+
+    @Bean
+    MediaApplicationService mediaApplicationService(MediaObjectRepository media,
+                                                    BlobStorageGateway storage,
+                                                    VirusScanGateway virusScanner,
+                                                    ModerationQueueRepository moderationQueue,
+                                                    DurableJobRepository jobs,
+                                                    ContentAccessGateway access,
+                                                    TimeProvider time) {
+        return new MediaApplicationService(media, storage, virusScanner, moderationQueue, jobs, access,
+                MediaPolicy.defaults(), time);
+    }
+
+    @Bean
+    ModerationApplicationService moderationApplicationService(ModerationQueueRepository queue,
+                                                              ContentReportRepository reports,
+                                                              com.feige.v2.platform.port.DomainEventPublisher events,
+                                                              OperationAuditGateway audit,
+                                                              TimeProvider time) {
+        return new ModerationApplicationService(queue, reports, events, audit, time);
+    }
+
+    @Bean
+    OperationApplicationService operationApplicationService(AnnouncementRepository announcements,
+                                                            AdSlotRepository adSlots,
+                                                            FeedbackTicketRepository feedback,
+                                                            StatsCounterGateway stats,
+                                                            ContentAccessGateway access,
+                                                            OperationAuditGateway audit,
+                                                            com.feige.v2.platform.port.DomainEventPublisher events,
+                                                            TimeProvider time) {
+        return new OperationApplicationService(announcements, adSlots, feedback, stats, access, audit, events, time);
+    }
+
+    @Bean
+    PagePublisher pagePublisher(PageTemplateRepository pages,
+                                com.feige.v2.platform.port.DomainEventPublisher events,
+                                TimeProvider time) {
+        return new PagePublisher(pages, events, time);
+    }
+
+    @Bean
+    AdminAuditService adminAuditService(OperationAuditGateway audit, TimeProvider time) {
+        return new AdminAuditService(audit, time);
+    }
+
+    @Bean
+    AdminQueryService adminQueryService(AdminReadGateway read,
+                                        CrossTenantReadGateway crossTenant,
+                                        AdminExportJobRepository exports,
+                                        OperationAuditGateway audit,
+                                        TimeProvider time) {
+        return new AdminQueryService(read, crossTenant, exports, audit, time);
+    }
+
+    @Bean
+    RatingApplicationService ratingApplicationService(CourseRatingRepository ratings,
+                                                      QuestionBankRepository questions,
+                                                      ScheduleRepository schedule,
+                                                      StatsCounterGateway stats,
+                                                      ContentReportRepository reports,
+                                                      ContentAccessGateway access,
+                                                      QuestionAccessGateway questionAccess,
+                                                      TimeProvider time) {
+        return new RatingApplicationService(ratings, questions, schedule, stats, reports, access, questionAccess, time);
+    }
+
+    @Bean
+    ScheduleApplicationService scheduleApplicationService(ScheduleRepository schedule,
+                                                          MediaApplicationService media,
+                                                          TimeProvider time) {
+        return new ScheduleApplicationService(schedule, media, time);
+    }
+
+    @Bean
+    NotificationApplicationService platformNotificationApplicationService(NotificationFactGateway facts,
+                                                                          NotificationPreferenceGateway preferences,
+                                                                          ContentAccessGateway access,
+                                                                          DurableJobRepository jobs,
+                                                                          TimeProvider time,
+                                                                          List<NotificationChannelGateway> channels) {
+        return new NotificationApplicationService(facts, preferences, access, jobs, time, channels);
+    }
+
+    @Bean
+    AiApplicationService aiApplicationService(AiRecordStore store,
+                                              AiGatewayPort gateway,
+                                              SettlementGateway settlement,
+                                              SearchApplicationService search,
+                                              ContentAccessGateway access,
+                                              com.feige.v2.platform.port.DomainEventPublisher events,
+                                              TimeProvider time) {
+        return new AiApplicationService(store, gateway, settlement, search, access, events, time,
+                AiChargePolicy.defaults());
+    }
+
+    // ---------------------------------------------------------------- 事件与任务基础设施
+
+    @Bean
+    EventReplayService eventReplayService(OutboxRepository outbox) {
+        return new EventReplayService(outbox);
+    }
+
+    @Bean
+    InboxConsumerTemplate inboxConsumerTemplate(InboxRepository inbox,
+                                                com.feige.v2.platform.port.DeadLetterRepository deadLetters,
+                                                TimeProvider time,
+                                                @Value("${feige.v2.events.inbox.max-attempts:5}") int maxAttempts) {
+        return new InboxConsumerTemplate(inbox, deadLetters, time, maxAttempts);
+    }
+
+    /**
+     * 任务平台执行骨架。租约/退避来自 {@code feige.v2.events.jobs.*}；每个 {@code job_type}
+     * 的业务处理器由所属上下文在消费者侧登记，本装配不猜有哪些任务要跑。
+     */
+    @Bean
+    DurableJobRunner durableJobRunner(DurableJobRepository jobs,
+                                       TimeProvider time,
+                                       @Value("${feige.v2.events.jobs.lease:60s}") Duration lease,
+                                       @Value("${feige.v2.events.jobs.backoff:30s}") Duration backoff) {
+        return new DurableJobRunner(jobs, time, lease, backoff);
+    }
+}
