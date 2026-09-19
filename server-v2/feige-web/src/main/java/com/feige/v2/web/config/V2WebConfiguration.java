@@ -6,6 +6,7 @@ import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.feige.v2.web.security.V2GatewayGateFilter;
+import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -32,6 +33,15 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 @EnableConfigurationProperties(V2GatewayProperties.class)
 public class V2WebConfiguration {
+
+    /**
+     * 交付层的 JSON 值类型映射（{@link PublicId} ↔ UUID 字符串）。Boot 会把容器内全部
+     * {@code Module} Bean 装进自动配置的 ObjectMapper，Controller、过滤器与测试台架共用同一份。
+     */
+    @Bean
+    Module v2ValueJsonModule() {
+        return new V2ValueJsonModule();
+    }
 
     @Bean
     FilterRegistrationBean<TraceIdFilter> traceIdFilter() {

@@ -3328,10 +3328,31 @@ export interface components {
             semesterCode: string;
             /** @enum {string} */
             format: "JSON" | "CSV";
-            /** @description 导入原文；服务端解析后逐行落库并回报失败行 */
-            payload: string;
+            rows: components["schemas"]["CourseImportRow"][];
             /** @default false */
             dryRun: boolean;
+            /**
+             * Format: date
+             * @description 单双周计算基准；缺省按当天（需要精确周次必须显式传）
+             */
+            semesterStartDate?: string;
+            /** @description 批次幂等键；缺省为 semesterCode + 学期起点 */
+            batchKey?: string;
+        };
+        CourseImportRow: {
+            courseCode: string;
+            courseName: string;
+            teacherName?: string;
+            department?: string;
+            /** Format: double */
+            credit?: number;
+            weekday?: number;
+            startSlot?: number;
+            endSlot?: number;
+            /** @enum {string} */
+            weekParity?: "ALL" | "ODD" | "EVEN";
+            classroom?: string;
+            externalRef?: string;
         };
         CourseImportReceipt: {
             jobId: components["schemas"]["UuidV7"];

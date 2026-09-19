@@ -4540,13 +4540,35 @@ components:
         hasMore: { $ref: '#/components/schemas/HasMore' }
     CourseImportRequest:
       type: object
-      required: [semesterCode, format, payload]
+      required: [semesterCode, format, rows]
       additionalProperties: false
       properties:
         semesterCode: { type: string, maxLength: 16 }
         format: { type: string, enum: [JSON, CSV] }
-        payload: { type: string, maxLength: 4194304, description: 导入原文；服务端解析后逐行落库并回报失败行 }
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items: { $ref: '#/components/schemas/CourseImportRow' }
         dryRun: { type: boolean, default: false }
+        semesterStartDate: { type: string, format: date, description: 单双周计算基准；缺省按当天（需要精确周次必须显式传） }
+        batchKey: { type: string, maxLength: 64, description: 批次幂等键；缺省为 semesterCode + 学期起点 }
+    CourseImportRow:
+      type: object
+      required: [courseCode, courseName]
+      additionalProperties: false
+      properties:
+        courseCode: { type: string, maxLength: 64 }
+        courseName: { type: string, maxLength: 128 }
+        teacherName: { type: string, maxLength: 64 }
+        department: { type: string, maxLength: 64 }
+        credit: { type: number, format: double, minimum: 0, maximum: 20 }
+        weekday: { type: integer, minimum: 1, maximum: 7 }
+        startSlot: { type: integer, minimum: 1 }
+        endSlot: { type: integer, minimum: 1 }
+        weekParity: { type: string, enum: [ALL, ODD, EVEN] }
+        classroom: { type: string, maxLength: 64 }
+        externalRef: { type: string, maxLength: 128 }
     CourseImportReceipt:
       type: object
       required: [jobId, state, totalRows]

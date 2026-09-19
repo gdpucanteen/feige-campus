@@ -43,7 +43,7 @@ const METHOD_ALIASES = {
  * key = `METHOD path`。
  */
 // 棘轮下限：只许涨不许跌。数值来自首次实测，新增实现后请一并上调。
-const BACKEND_COVERAGE_MINIMUM = 8
+const BACKEND_COVERAGE_MINIMUM = 38
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
@@ -477,7 +477,7 @@ async function main() {
     }
     if (missing.length > 0) {
       console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${missing.length} 条` +
-        `${process.argv.includes('--list-missing') ? '：' + missing.slice(0, 40).join(', ') : '（--list-missing 展开）'}`)
+        `${process.argv.includes('--list-missing') ? '：' + missing.join(', ') : '（--list-missing 展开）'}`)
     }
   }
 

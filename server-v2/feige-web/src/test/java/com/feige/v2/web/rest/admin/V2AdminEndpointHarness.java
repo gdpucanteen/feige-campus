@@ -1,0 +1,117 @@
+package com.feige.v2.web.rest.admin;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.time.Instant;
+
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.identity.application.TenantApplicationService;
+import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
+import com.feige.v2.identity.domain.SchoolAccessPolicy;
+import com.feige.v2.identity.domain.StudentNumberFingerprint;
+import com.feige.v2.identity.domain.StudentVerification;
+import com.feige.v2.identity.domain.TokenClaims;
+import com.feige.v2.identity.domain.VerificationSource;
+import com.feige.v2.identity.domain.VerificationType;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.web.config.V2GatewayProperties;
+import com.feige.v2.web.config.V2ValueJsonModule;
+import com.feige.v2.web.error.RestErrorHandler;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2AuthenticationFilter;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+/**
+ * 管理端端点测试的公共台架：无容器 standalone MockMvc + 真过滤器链（trace → 认证），
+ * 应用服务全部 Mockito 替身。token 语义与 {@code AuthSessionEndpointTest} 一致：
+ * "admin-token"=101 校管理员，"student-token"=101 学生，"stale-token" 已撤销。
+ */
+final class V2AdminEndpointHarness {
+
+    static final PublicId ADMIN = PublicId.random();
+    static final PublicId STUDENT = PublicId.random();
+    static final long TENANT_A = 101L;
+    static final long TENANT_B = 202L;
+    static final Instant T0 = Instant.parse("2026-03-01T00:00:00Z");
+
+    private V2AdminEndpointHarness() {
+    }
+
+    static TenantApplicationService tenants() {
+        TenantApplicationService tenants = mock(TenantApplicationService.class);
+        when(tenants.authenticate("admin-token"))
+                .thenReturn(new AuthenticatedRequest(admin(TENANT_A), claims(ADMIN, TENANT_A, ActorRole.SCHOOL_ADMIN)));
+        when(tenants.authenticate("student-token"))
+                .thenReturn(new AuthenticatedRequest(student(TENANT_A), claims(STUDENT, TENANT_A, ActorRole.STUDENT)));
+        when(tenants.authenticate("stale-token"))
+                .thenThrow(com.feige.v2.kernel.error.ErrorCode.AUTH_TOKEN_REVOKED.of("访问令牌已被撤销"));
+        return tenants;
+    }
+
+    static MockMvc mvc(Object controller, TenantApplicationService tenants) {
+        ObjectMapper viewMapper = new ObjectMapper()
+                .registerModule(new V2ValueJsonModule())
+                .registerModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
+                new V2GatewayProperties(null, false, null, null).publicPaths());
+        return MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new RestErrorHandler())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
+                .addFilters(new TraceIdFilter(), authentication)
+                .build();
+    }
+
+    static ActiveTenant admin(long tenantId) {
+        return new ActiveTenant(ADMIN, tenantId, tenantId, ActorRole.SCHOOL_ADMIN, 1L, null);
+    }
+
+    static ActiveTenant student(long tenantId) {
+        return new ActiveTenant(STUDENT, tenantId, tenantId, ActorRole.STUDENT, 1L, null);
+    }
+
+    static TokenClaims claims(PublicId actor, long tenantId, ActorRole role) {
+        return new TokenClaims("token-1", actor, PublicId.random(), tenantId, 1L, tenantId, role, T0,
+                T0.plusSeconds(900));
+    }
+
+    static SchoolAccessPolicy policy(long schoolId, SchoolAccessPolicyMode mode, long version) {
+        return new SchoolAccessPolicy(schoolId, mode, mode != SchoolAccessPolicyMode.OFF, version, T0, ADMIN, "测试");
+    }
+
+    /**
+     * EDU_EMAIL 自动核验：不需要证据材料，PENDING/VERIFIED/REJECTED/REVOKED 四种形态都可直接构造。
+     *
+     * <p>{@code StudentVerification} 的构造期不变量要求 VERIFIED 带 verifiedAt/expiresAt/审核人、
+     * REVOKED 带撤销操作者与原因——缺任何一项直接抛 {@link IllegalStateException}。替身数据必须
+     * 自己满足不变量：否则异常在 {@code when(...).thenReturn(本方法)} 的实参求值阶段抛出，
+     * 打断了 Mockito 的打桩流程，报出来的却是**下一个测试**的 UnfinishedStubbing。
+     */
+    static StudentVerification verification(PublicId id, long schoolId, VerificationStatus status, long version) {
+        boolean reviewed = status == VerificationStatus.VERIFIED || status == VerificationStatus.REJECTED
+                || status == VerificationStatus.REVOKED;
+        boolean revoked = status == VerificationStatus.REVOKED;
+        return new StudentVerification(id, STUDENT, schoolId, status, VerificationType.EDU_EMAIL,
+                VerificationSource.EDU_EMAIL_AUTO,
+                new StudentNumberFingerprint("digest-" + id.value(), "index-" + id.value(), "2023****07"),
+                null, 1L, T0, T0.plusSeconds(3600), reviewed ? T0 : null, reviewed ? ADMIN : null,
+                reviewed ? "邮箱域名自动通过" : null, status.verified() ? T0 : null,
+                status.verified() ? T0.plusSeconds(86400) : null, revoked ? T0 : null,
+                revoked ? ADMIN : null, revoked ? "毕业信息失效" : null, version);
+    }
+
+    static StudentVerificationApplicationService.VerificationSnapshot snapshot() {
+        return new StudentVerificationApplicationService.VerificationSnapshot(STUDENT, TENANT_A,
+                VerificationStatus.VERIFIED, TENANT_A, SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL, 3L, null);
+    }
+}
