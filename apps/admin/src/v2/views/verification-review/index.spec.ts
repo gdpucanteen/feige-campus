@@ -1,0 +1,290 @@
+/**
+ * 学生认证审核页（V2）交互测试。
+ *
+ * 覆盖：列表加载与状态过滤、通过/驳回/撤销三类危险动作携带行内 expectedVersion、
+ * 驳回/撤销原因必填校验、通过说明契约最小长度、乐观锁冲突（409 OPTIMISTIC_LOCK_CONFLICT）
+ * 的明确反馈与列表刷新、行缺 version 时的 fail-closed 拦截、状态守卫与取消路径。
+ *
+ * 「缺 expectedVersion 必须编译失败」这一条由 `src/v2/api/contract-shape.spec.ts`
+ * 以 @ts-expect-error 全局钉住，本文件不重复；这里钉的是"页面在运行时真的带上了它"。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createGlobalConfig } from '@/test/mount-helper'
+import { V2ApiError } from '../../api/client'
+import type { StudentVerification } from '../../api/admin'
+
+const mockAdminApi = {
+  listAdminVerifications: vi.fn(),
+  approveVerification: vi.fn(),
+  rejectVerification: vi.fn(),
+  revokeVerification: vi.fn(),
+}
+vi.mock('../../api/admin', () => mockAdminApi)
+
+const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+
+function row(overrides: Partial<StudentVerification> = {}): StudentVerification {
+  return {
+    id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+    status: 'PENDING',
+    studentNumberMasked: '2026***7',
+    verificationType: 'STUDENT_CARD',
+    tenantId: '101',
+    submittedAt: '2026-09-18T02:30:00Z',
+    reviewDeadlineAt: '2026-09-20T02:30:00Z',
+    version: 7,
+    ...overrides,
+  }
+}
+
+function pageBody(items: StudentVerification[], extra: { nextCursor?: string | null; hasMore?: boolean } = {}) {
+  return { items, nextCursor: extra.nextCursor ?? null, hasMore: extra.hasMore ?? false }
+}
+
+function conflictError(): V2ApiError {
+  return new V2ApiError({
+    code: 'OPTIMISTIC_LOCK_CONFLICT',
+    number: 40_900,
+    httpStatus: 409,
+    message: '版本不一致',
+    traceId: 'trace-conflict-1',
+    retryable: false,
+    details: {},
+    envelope: true,
+  })
+}
+
+async function mountPage() {
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, createGlobalConfig())
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([row()]))
+  mockAdminApi.approveVerification.mockResolvedValue(row({ status: 'VERIFIED' }))
+  mockAdminApi.rejectVerification.mockResolvedValue(row({ status: 'REJECTED', rejectReason: 'MATERIAL_UNCLEAR' }))
+  mockAdminApi.revokeVerification.mockResolvedValue(row({ status: 'REVOKED', revokeReason: 'GRADUATED' }))
+  mockElMessage.success.mockClear()
+  mockElMessage.error.mockClear()
+  mockElMessage.warning.mockClear()
+})
+
+describe('学生认证审核页（V2）', () => {
+  it('正常渲染：默认拉取待审队列并展示行数据', async () => {
+    const wrapper = await mountPage()
+    expect(mockAdminApi.listAdminVerifications).toHaveBeenCalledWith({ status: 'PENDING', limit: 20 })
+    expect(wrapper.vm.phase).toBe('success')
+    expect(wrapper.vm.rows).toHaveLength(1)
+    expect(wrapper.vm.rows[0].version).toBe(7)
+    expect(wrapper.find('.v2-verification-review').exists()).toBe(true)
+    expect(wrapper.find('.el-table').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('状态过滤切换到「全部」时不带 status 查询参数', async () => {
+    const wrapper = await mountPage()
+    mockAdminApi.listAdminVerifications.mockClear()
+    wrapper.vm.statusFilter = ''
+    await wrapper.vm.reload()
+    expect(mockAdminApi.listAdminVerifications).toHaveBeenCalledWith({ status: undefined, limit: 20 })
+    wrapper.unmount()
+  })
+
+  it('加载更多：携带游标翻页并合并行', async () => {
+    mockAdminApi.listAdminVerifications.mockReset()
+    mockAdminApi.listAdminVerifications
+      .mockResolvedValueOnce(pageBody([row()], { nextCursor: 'cursor-1', hasMore: true }))
+      .mockResolvedValueOnce(pageBody([row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002' })]))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.rows).toHaveLength(1)
+    expect(wrapper.vm.hasMore).toBe(true)
+    await wrapper.vm.loadMore()
+    expect(mockAdminApi.listAdminVerifications).toHaveBeenLastCalledWith({ status: 'PENDING', limit: 20, cursor: 'cursor-1' })
+    expect(wrapper.vm.rows).toHaveLength(2)
+    expect(wrapper.vm.hasMore).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('通过成功：携带行内 expectedVersion 提交并刷新列表', async () => {
+    const wrapper = await mountPage()
+    const target = wrapper.vm.rows[0]
+    wrapper.vm.openAction(target, 'APPROVE')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    wrapper.vm.form.note = '材料清晰，学号与院校一致'
+    await wrapper.vm.confirmAction()
+    await flushPromises()
+    expect(mockAdminApi.approveVerification).toHaveBeenCalledTimes(1)
+    const [calledId, calledBody] = mockAdminApi.approveVerification.mock.calls[0]
+    expect(calledId).toBe(target.id)
+    expect(calledBody).toEqual({ note: '材料清晰，学号与院校一致', expectedVersion: 7 })
+    expect(mockElMessage.success).toHaveBeenCalled()
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    // 成功后重拉列表（首页 + 审核后刷新共 2 次）
+    expect(mockAdminApi.listAdminVerifications).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('通过成功可携带可选的 expiresAt 与 MFA 口令（口令去除空白）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    wrapper.vm.form.note = '材料清晰'
+    wrapper.vm.form.expiresAt = '2027-06-30'
+    wrapper.vm.form.otpCode = ' 123456 '
+    await wrapper.vm.confirmAction()
+    await flushPromises()
+    expect(mockAdminApi.approveVerification).toHaveBeenCalledWith(wrapper.vm.rows[0].id, {
+      note: '材料清晰',
+      expectedVersion: 7,
+      expiresAt: '2027-06-30',
+      otpCode: '123456',
+    })
+    wrapper.unmount()
+  })
+
+  it('通过说明不足 2 字符（契约 minLength 2）被拦截且不进入提交态', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    wrapper.vm.form.note = '短'
+    await wrapper.vm.confirmAction()
+    expect(mockAdminApi.approveVerification).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('审核说明至少 2 个字符（进审计日志）')
+    expect(wrapper.vm.phase).not.toBe('submitting')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('驳回原因必填校验：未选原因时不发请求', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REJECT')
+    wrapper.vm.form.note = '材料模糊'
+    await wrapper.vm.confirmAction()
+    expect(mockAdminApi.rejectVerification).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('请选择驳回原因')
+    wrapper.unmount()
+  })
+
+  it('驳回成功：reason 取封闭枚举并携带行内 expectedVersion', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REJECT')
+    wrapper.vm.form.reason = 'MATERIAL_UNCLEAR'
+    await wrapper.vm.confirmAction()
+    await flushPromises()
+    expect(mockAdminApi.rejectVerification).toHaveBeenCalledWith(wrapper.vm.rows[0].id, {
+      reason: 'MATERIAL_UNCLEAR',
+      expectedVersion: 7,
+    })
+    expect(mockElMessage.success).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('撤销成功：针对 VERIFIED 行携带 reason 枚举与行内 expectedVersion', async () => {
+    const verified = row({ status: 'VERIFIED', version: 12, reviewedAt: '2026-09-19T01:00:00Z' })
+    mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([verified]))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REVOKE')
+    wrapper.vm.form.reason = 'GRADUATED'
+    wrapper.vm.form.note = '学生已毕业'
+    await wrapper.vm.confirmAction()
+    await flushPromises()
+    expect(mockAdminApi.revokeVerification).toHaveBeenCalledWith(verified.id, {
+      reason: 'GRADUATED',
+      expectedVersion: 12,
+      note: '学生已毕业',
+    })
+    expect(mockElMessage.success).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('撤销原因必填校验：未选原因时不发请求', async () => {
+    const verified = row({ status: 'VERIFIED' })
+    mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([verified]))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REVOKE')
+    await wrapper.vm.confirmAction()
+    expect(mockAdminApi.revokeVerification).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('请选择撤销原因')
+    wrapper.unmount()
+  })
+
+  it('乐观锁冲突：明确反馈、关闭弹窗并刷新列表，绝不带旧版本重试', async () => {
+    mockAdminApi.approveVerification.mockRejectedValueOnce(conflictError())
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    wrapper.vm.form.note = '材料清晰'
+    await wrapper.vm.confirmAction()
+    await flushPromises()
+    expect(wrapper.vm.conflictCount).toBe(1)
+    expect(mockElMessage.error).toHaveBeenCalledWith('该认证记录已被其他管理员处理（版本冲突），已刷新列表，请基于最新状态重试')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    // 冲突后重拉列表（首页 + 冲突刷新共 2 次），且只调用了一次通过接口（无静默重试）
+    expect(mockAdminApi.approveVerification).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.listAdminVerifications).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.phase).not.toBe('submitting')
+    wrapper.unmount()
+  })
+
+  it('行缺 version（契约违约）时 fail-closed：不打开弹窗、不发请求', async () => {
+    const noVersion = row({ version: undefined })
+    mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([noVersion]))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    expect(wrapper.vm.blockedMissingVersionCount).toBe(1)
+    await wrapper.vm.confirmAction()
+    expect(mockAdminApi.approveVerification).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('该记录缺少乐观锁版本号（契约违约），已阻止操作，请刷新列表')
+    wrapper.unmount()
+  })
+
+  it('状态守卫：非 PENDING 行不可通过/驳回，非 VERIFIED 行不可撤销', async () => {
+    const rejected = row({ status: 'REJECTED', rejectReason: 'STALE_PROOF' })
+    mockAdminApi.listAdminVerifications.mockResolvedValue(pageBody([rejected]))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    expect(mockElMessage.warning).toHaveBeenCalledWith('当前状态下不可执行该操作')
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REVOKE')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    await wrapper.vm.confirmAction()
+    expect(mockAdminApi.revokeVerification).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('取消弹窗后确认是无操作', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    wrapper.vm.cancelAction()
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    wrapper.vm.form.note = '材料清晰'
+    await wrapper.vm.confirmAction()
+    expect(mockAdminApi.approveVerification).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('普通失败：透出错误消息且页面回到可操作状态', async () => {
+    mockAdminApi.rejectVerification.mockRejectedValueOnce(new V2ApiError({
+      code: 'STUDENT_VERIFICATION_REJECTED',
+      number: 40_301,
+      httpStatus: 409,
+      message: '该认证已驳回，不能重复驳回',
+      traceId: 'trace-1',
+      retryable: false,
+      details: {},
+      envelope: true,
+    }))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REJECT')
+    wrapper.vm.form.reason = 'DUPLICATED'
+    await wrapper.vm.confirmAction()
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith('该认证已驳回，不能重复驳回')
+    expect(wrapper.vm.phase).toBe('success')
+    expect(wrapper.vm.conflictCount).toBe(0)
+    wrapper.unmount()
+  })
+})

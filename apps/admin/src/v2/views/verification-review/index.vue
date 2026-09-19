@@ -1,0 +1,489 @@
+<template>
+  <div class="v2-verification-review">
+    <el-card>
+      <template #header>
+        <div class="v2-verification-review__bar">
+          <span class="v2-verification-review__title">学生认证审核（V2）</span>
+          <el-select v-model="statusFilter" class="v2-verification-review__select" @change="reload">
+            <el-option label="待审核" value="PENDING" />
+            <el-option label="已认证" value="VERIFIED" />
+            <el-option label="已驳回" value="REJECTED" />
+            <el-option label="已过期" value="EXPIRED" />
+            <el-option label="已撤销" value="REVOKED" />
+            <el-option label="全部" value="" />
+          </el-select>
+          <el-button :disabled="phase === 'loading' || phase === 'submitting'" @click="reload">刷新</el-button>
+        </div>
+      </template>
+
+      <div v-if="phase === 'loading'" class="v2-verification-review__phase">加载中…</div>
+      <div v-else-if="phase === 'error'" class="v2-verification-review__phase v2-verification-review__phase--error">
+        <p>{{ errorText }}</p>
+        <el-button @click="reload">重试</el-button>
+      </div>
+      <el-empty v-else-if="phase === 'empty'" description="当前过滤条件下没有认证记录" />
+
+      <template v-else>
+        <el-table :data="rows" class="v2-verification-review__table">
+          <el-table-column label="学号（脱敏）" min-width="130">
+            <template #default="{ row }">{{ asRow(row).studentNumberMasked ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="认证类型" width="110">
+            <template #default="{ row }">{{ verificationTypeText(asRow(row).verificationType) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag :type="verificationStatusTag(asRow(row).status)">{{ verificationStatusText(asRow(row).status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="学校（租户）" min-width="120">
+            <!-- 跨校可见性由服务端决定，本页不下发任何租户入参，只呈现响应里的 tenantId -->
+            <template #default="{ row }">{{ asRow(row).tenantId ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="提交时间" min-width="140">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) }}</template>
+          </el-table-column>
+          <el-table-column label="审核期限" min-width="140">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).reviewDeadlineAt) || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="版本" width="70">
+            <template #default="{ row }">{{ asRow(row).version ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="结论/原因" min-width="150">
+            <template #default="{ row }">{{ reviewOutcomeText(asRow(row)) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="210" fixed="right">
+            <template #default="{ row }">
+              <template v-if="asRow(row).status === 'PENDING'">
+                <el-button size="small" type="success" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'APPROVE')">通过</el-button>
+                <el-button size="small" type="warning" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'REJECT')">驳回</el-button>
+              </template>
+              <el-button
+                v-else-if="asRow(row).status === 'VERIFIED'"
+                size="small"
+                type="danger"
+                :disabled="phase === 'submitting'"
+                @click="openAction(asRow(row), 'REVOKE')"
+              >撤销</el-button>
+              <span v-else class="v2-verification-review__noop">无可用操作</span>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div v-if="hasMore" class="v2-verification-review__more">
+          <el-button :disabled="phase === 'submitting'" :loading="phase === 'submitting'" @click="loadMore">加载更多</el-button>
+        </div>
+      </template>
+    </el-card>
+
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
+      <p class="v2-verification-review__dialog-fact">
+        学号 {{ activeRow?.studentNumberMasked ?? '—' }} · 提交于 {{ formatRfc3339(activeRow?.submittedAt) }} ·
+        乐观锁版本 v{{ activeRow?.version ?? '—' }}（提交时原样回填，版本不一致服务端返回 409）
+      </p>
+
+      <el-form>
+        <el-form-item v-if="activeAction === 'APPROVE'" label="审核说明（必填，进审计）">
+          <el-input v-model="form.note" type="textarea" :rows="3" maxlength="512" placeholder="至少 2 个字符，例如：材料清晰，学号与院校一致" />
+        </el-form-item>
+
+        <el-form-item v-if="activeAction === 'APPROVE'" label="认证有效期（可选）">
+          <el-date-picker v-model="form.expiresAt" type="date" value-format="YYYY-MM-DD" placeholder="不填则由服务端按默认有效期处理" />
+        </el-form-item>
+
+        <el-form-item v-if="activeAction === 'REJECT'" label="驳回原因（必填）">
+          <el-select v-model="form.reason" class="v2-verification-review__reason">
+            <el-option v-for="item in REJECT_REASONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item v-if="activeAction === 'REVOKE'" label="撤销原因（必填）">
+          <el-select v-model="form.reason" class="v2-verification-review__reason">
+            <el-option v-for="item in REVOKE_REASONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item v-if="activeAction !== 'APPROVE'" label="补充说明（可选，进审计）">
+          <el-input v-model="form.note" type="textarea" :rows="3" maxlength="512" placeholder="补充上下文，便于追溯" />
+        </el-form-item>
+
+        <el-form-item label="MFA 口令（可选）">
+          <el-input v-model="form.otpCode" maxlength="16" placeholder="当前角色开启 MFA 时服务端要求必填" />
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button :disabled="phase === 'submitting'" @click="cancelAction">取消</el-button>
+        <el-button type="primary" :disabled="phase === 'submitting'" @click="confirmAction">{{ confirmButtonText }}</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * V2 平行实现：学生认证审核（Admin 端）。
+ *
+ * 三个危险动作（通过/驳回/撤销）的契约要点（packages/api-contract/openapi.yaml）：
+ *  - `expectedVersion` 必填：必须携带列表行快照里的 `version` 原值，服务端比对不一致返回
+ *    409 OPTIMISTIC_LOCK_CONFLICT——本页把它与行数据绑定，行缺 version 时宁可拦下操作也不发请求
+ *    （fail-closed），并发冲突时明确提示并刷新列表，绝不静默重试。
+ *  - 通过（AdminReviewRequest）：note 必填（minLength 2，进审计），expiresAt/otpCode 可选；
+ *  - 驳回（AdminRejectRequest）/撤销（AdminRevokeRequest）：reason 是封闭枚举必填，note/otpCode 可选；
+ *  - otpCode 只在角色开启 MFA 时由服务端判定必填，客户端恒提供输入框但不强制。
+ * 租户上下文取会话（access token），本页不接受任何 schoolId 入参（客户端会直接拒绝）；
+ * 幂等键由 V2 客户端生成并在重试中复用，同一动作不会二次提交。
+ */
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { approveVerification, listAdminVerifications, rejectVerification, revokeVerification } from '../../api/admin'
+import type { StudentVerification } from '../../api/admin'
+import { V2ApiError } from '../../api/client'
+import { formatRfc3339, verificationStatusTag, verificationStatusText } from '../shared/format'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+type ReviewAction = 'APPROVE' | 'REJECT' | 'REVOKE'
+type RejectReason = Schemas['AdminRejectRequest']['reason']
+type RevokeReason = Schemas['AdminRevokeRequest']['reason']
+
+const OPTIMISTIC_LOCK_CONFLICT_CODE = 'OPTIMISTIC_LOCK_CONFLICT'
+
+const REJECT_REASONS: Array<{ value: RejectReason; label: string }> = [
+  { value: 'MATERIAL_UNCLEAR', label: '材料不清晰' },
+  { value: 'NOT_STUDENT_OF_SCHOOL', label: '非本校学生' },
+  { value: 'DUPLICATED', label: '重复提交' },
+  { value: 'STALE_PROOF', label: '材料已过期' },
+  { value: 'OTHER', label: '其他' },
+]
+
+const REVOKE_REASONS: Array<{ value: RevokeReason; label: string }> = [
+  { value: 'GRADUATED', label: '已毕业' },
+  { value: 'WITHDRAWN', label: '学籍已注销' },
+  { value: 'VIOLATION', label: '违规获得认证' },
+  { value: 'MISTAKE', label: '认证有误' },
+  { value: 'OTHER', label: '其他' },
+]
+
+const VERIFICATION_TYPE_TEXT: Record<string, string> = {
+  STUDENT_CARD: '学生证',
+  ENROLLMENT_PROOF: '录取证明',
+  OFFLINE_COUNTER: '线下窗口',
+  EDU_EMAIL: '教育邮箱',
+  ACADEMIC_NETWORK: '学信网核验',
+}
+
+function verificationTypeText(value: string | undefined): string {
+  if (!value) return '—'
+  return VERIFICATION_TYPE_TEXT[value] ?? value
+}
+
+/** 审核结论列：撤销原因（枚举）/ 驳回原因（枚举）/ 审核备注，按事实出现顺序展示。 */
+function reviewOutcomeText(row: StudentVerification): string {
+  return row.revokeReason ?? row.rejectReason ?? row.reviewNote ?? '—'
+}
+
+type Phase = 'loading' | 'empty' | 'error' | 'success' | 'submitting'
+
+const phase = ref<Phase>('loading')
+const errorText = ref('')
+const rows = ref<StudentVerification[]>([])
+/**
+ * el-table 的插槽作用域把行标成 `DefaultRow`（Element Plus 不泛型化插槽），
+ * 而本表的数据源恒为 `StudentVerification[]`。在这一处收窄，保住动作函数的真实签名
+ * （缺字段直接编译不过），比在每个按钮里各写一次 `as` 更省。
+ */
+function asRow(row: unknown): StudentVerification {
+  return row as StudentVerification
+}
+const hasMore = ref(false)
+const nextCursor = ref<string | null>(null)
+/** '' 表示不过滤（契约里 status 是可选查询参数）。 */
+const statusFilter = ref('PENDING')
+
+/** 行内缺 version 的拦截计数：契约保证下发 version，出现该计数即服务端违约，必须暴露。 */
+const blockedMissingVersionCount = ref(0)
+/** 乐观锁冲突计数：409 OPTIMISTIC_LOCK_CONFLICT 的发生次数（测试与排查用）。 */
+const conflictCount = ref(0)
+
+const dialogVisible = ref(false)
+const activeAction = ref<ReviewAction | null>(null)
+/** 打开弹窗那一刻的行快照：expectedVersion 与之绑定，列表刷新不影响已打开的提交语义。 */
+const activeRow = ref<StudentVerification | null>(null)
+const form = ref({
+  note: '',
+  reason: '',
+  expiresAt: '',
+  otpCode: '',
+})
+
+const dialogTitle = computed(() => {
+  if (activeAction.value === 'APPROVE') return '通过学生认证'
+  if (activeAction.value === 'REJECT') return '驳回学生认证'
+  if (activeAction.value === 'REVOKE') return '撤销已通过的认证'
+  return ''
+})
+
+const confirmButtonText = computed(() => {
+  if (activeAction.value === 'APPROVE') return '确认通过'
+  if (activeAction.value === 'REJECT') return '确认驳回'
+  if (activeAction.value === 'REVOKE') return '确认撤销'
+  return '确认'
+})
+
+async function reload(): Promise<void> {
+  phase.value = 'loading'
+  errorText.value = ''
+  nextCursor.value = null
+  try {
+    const page = await listAdminVerifications({ status: statusFilter.value || undefined, limit: 20 })
+    rows.value = page.items
+    nextCursor.value = page.nextCursor
+    hasMore.value = page.hasMore && page.nextCursor !== null
+    phase.value = page.items.length === 0 ? 'empty' : 'success'
+  } catch (cause) {
+    errorText.value = cause instanceof Error ? cause.message : '加载失败，请稍后重试'
+    phase.value = 'error'
+  }
+}
+
+async function loadMore(): Promise<void> {
+  if (!nextCursor.value || phase.value === 'submitting') return
+  phase.value = 'submitting'
+  try {
+    const page = await listAdminVerifications({ status: statusFilter.value || undefined, limit: 20, cursor: nextCursor.value })
+    rows.value = [...rows.value, ...page.items]
+    nextCursor.value = page.nextCursor
+    hasMore.value = page.hasMore && page.nextCursor !== null
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '加载更多失败')
+  } finally {
+    phase.value = rows.value.length > 0 ? 'success' : 'empty'
+  }
+}
+
+function openAction(row: StudentVerification, action: ReviewAction): void {
+  // fail-closed：行内没有乐观锁版本号就绝不发起审核动作——没有 version 的请求要么被服务端拒绝，
+  // 要么退化成"后写覆盖先写"，两者都比明确拦截更糟。
+  if (row.version === undefined) {
+    blockedMissingVersionCount.value += 1
+    ElMessage.warning('该记录缺少乐观锁版本号（契约违约），已阻止操作，请刷新列表')
+    return
+  }
+  // 状态守卫：通过/驳回只对 PENDING，撤销只对 VERIFIED（状态机的客户端兜底，服务端仍终审）。
+  const allowed = action === 'REVOKE' ? row.status === 'VERIFIED' : row.status === 'PENDING'
+  if (!allowed) {
+    ElMessage.warning('当前状态下不可执行该操作')
+    return
+  }
+  activeRow.value = row
+  activeAction.value = action
+  form.value = { note: '', reason: '', expiresAt: '', otpCode: '' }
+  dialogVisible.value = true
+}
+
+function cancelAction(): void {
+  dialogVisible.value = false
+  activeAction.value = null
+  activeRow.value = null
+}
+
+function isRejectReason(value: string): value is RejectReason {
+  return REJECT_REASONS.some((item) => item.value === value)
+}
+
+function isRevokeReason(value: string): value is RevokeReason {
+  return REVOKE_REASONS.some((item) => item.value === value)
+}
+
+/** 校验通过后待提交的请求体：三个动作的契约类型互不相同，用可辨识联合逐一钉死。 */
+type PreparedRequest =
+  | { kind: 'APPROVE'; body: Schemas['AdminReviewRequest'] }
+  | { kind: 'REJECT'; body: Schemas['AdminRejectRequest'] }
+  | { kind: 'REVOKE'; body: Schemas['AdminRevokeRequest'] }
+
+/**
+ * 本地校验并构造请求体。所有"必不合法"的分支都在进入提交态之前返回，
+ * 保证任何早退都不会把页面留在 `submitting`（按钮永久禁用）。
+ * `expectedVersion` 取打开弹窗时的行快照 `activeRow.version`，与契约一一对应。
+ */
+function prepareRequest(): PreparedRequest | null {
+  const row = activeRow.value
+  const action = activeAction.value
+  if (!row || !action || phase.value === 'submitting') return null
+
+  const version = row.version
+  if (version === undefined) {
+    blockedMissingVersionCount.value += 1
+    ElMessage.warning('该记录缺少乐观锁版本号（契约违约），已阻止操作，请刷新列表')
+    dialogVisible.value = false
+    return null
+  }
+
+  const note = form.value.note.trim()
+  const otpCode = form.value.otpCode.trim()
+  if (note.length > 512) {
+    ElMessage.warning('说明最长 512 个字符')
+    return null
+  }
+  if (otpCode.length > 16) {
+    ElMessage.warning('MFA 口令最长 16 个字符')
+    return null
+  }
+
+  if (action === 'APPROVE') {
+    // AdminReviewRequest：note 必填（契约 minLength 2，进审计）
+    if (note.length < 2) {
+      ElMessage.warning('审核说明至少 2 个字符（进审计日志）')
+      return null
+    }
+    const expiresAt = form.value.expiresAt.trim()
+    if (expiresAt !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) {
+      ElMessage.warning('认证有效期格式必须为 YYYY-MM-DD')
+      return null
+    }
+    return {
+      kind: 'APPROVE',
+      body: {
+        note,
+        expectedVersion: version,
+        ...(expiresAt !== '' ? { expiresAt } : {}),
+        ...(otpCode !== '' ? { otpCode } : {}),
+      },
+    }
+  }
+
+  const reason = form.value.reason
+  if (action === 'REJECT') {
+    // AdminRejectRequest：reason 是封闭枚举且必填
+    if (!isRejectReason(reason)) {
+      ElMessage.warning('请选择驳回原因')
+      return null
+    }
+    return {
+      kind: 'REJECT',
+      body: {
+        reason,
+        expectedVersion: version,
+        ...(note !== '' ? { note } : {}),
+        ...(otpCode !== '' ? { otpCode } : {}),
+      },
+    }
+  }
+
+  if (!isRevokeReason(reason)) {
+    // AdminRevokeRequest：reason 是封闭枚举且必填
+    ElMessage.warning('请选择撤销原因')
+    return null
+  }
+  return {
+    kind: 'REVOKE',
+    body: {
+      reason,
+      expectedVersion: version,
+      ...(note !== '' ? { note } : {}),
+      ...(otpCode !== '' ? { otpCode } : {}),
+    },
+  }
+}
+
+async function confirmAction(): Promise<void> {
+  const row = activeRow.value
+  if (!row) return
+  const prepared = prepareRequest()
+  if (!prepared) return
+
+  phase.value = 'submitting'
+  try {
+    if (prepared.kind === 'APPROVE') {
+      await approveVerification(row.id, prepared.body)
+    } else if (prepared.kind === 'REJECT') {
+      await rejectVerification(row.id, prepared.body)
+    } else {
+      await revokeVerification(row.id, prepared.body)
+    }
+
+    ElMessage.success(`${confirmButtonText.value}：已提交（v${String(prepared.body.expectedVersion)}）`)
+    dialogVisible.value = false
+    activeAction.value = null
+    activeRow.value = null
+    await reload()
+  } catch (cause) {
+    phase.value = rows.value.length > 0 ? 'success' : 'empty'
+    if (cause instanceof V2ApiError && cause.code === OPTIMISTIC_LOCK_CONFLICT_CODE) {
+      // 乐观锁冲突：别人的审核结论先落库了。明确告知、关掉弹窗、拉最新列表，
+      // 绝不带着旧版本静默重试（那正是乐观锁要防的覆盖写）。
+      conflictCount.value += 1
+      dialogVisible.value = false
+      activeAction.value = null
+      activeRow.value = null
+      ElMessage.error('该认证记录已被其他管理员处理（版本冲突），已刷新列表，请基于最新状态重试')
+      await reload()
+      return
+    }
+    ElMessage.error(cause instanceof Error ? cause.message : '操作失败，请稍后重试')
+  }
+}
+
+defineExpose({
+  phase,
+  errorText,
+  rows,
+  hasMore,
+  statusFilter,
+  dialogVisible,
+  activeAction,
+  activeRow,
+  form,
+  blockedMissingVersionCount,
+  conflictCount,
+  reload,
+  loadMore,
+  openAction,
+  cancelAction,
+  confirmAction,
+})
+
+onMounted(() => {
+  void reload()
+})
+</script>
+
+<style scoped>
+.v2-verification-review__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.v2-verification-review__title {
+  font-weight: 600;
+}
+.v2-verification-review__select {
+  width: 140px;
+}
+.v2-verification-review__reason {
+  width: 240px;
+}
+.v2-verification-review__phase {
+  padding: 48px 0;
+  text-align: center;
+  color: #646a73;
+}
+.v2-verification-review__phase--error {
+  color: #d03050;
+}
+.v2-verification-review__more {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+.v2-verification-review__noop {
+  color: #a8abb2;
+  font-size: 12px;
+}
+.v2-verification-review__dialog-fact {
+  margin: 0 0 12px;
+  color: #646a73;
+  font-size: 13px;
+}
+</style>

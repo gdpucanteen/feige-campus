@@ -1,0 +1,101 @@
+任务 12（交接文档 §14.4-①）：管理端 v2 学生认证审核页落地 — 验证证据
+日期：2026-09-20    仓库：feige-campus    包：@feige/admin（apps/admin）
+环境：Windows / Git Bash / Node v26.4.0 / pnpm 10.0.0（依赖已就绪，未改动 lockfile 与任何依赖）
+
+====================================================================
+一、契约核对结论（packages/api-contract/openapi.yaml + generated/typescript/schema.d.ts）
+====================================================================
+路由（tags: [verification]，x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]，全部带 Idempotency-Key）：
+1. GET  /api/v2/admin/verifications                      (adminListVerifications)
+   - query：cursor / limit / status(可选, VerificationStatus)；响应 StudentVerificationListResponse
+2. POST /api/v2/admin/verifications/{id}/approve          (adminApproveVerification)
+   - requestBody 必填：AdminReviewRequest；200 → StudentVerification；409 → Conflict
+3. POST /api/v2/admin/verifications/{id}/reject           (adminRejectVerification)
+   - requestBody 必填：AdminRejectRequest；200 → StudentVerification；409 → Conflict
+4. POST /api/v2/admin/verifications/{id}/revoke           (adminRevokeVerification)
+   - requestBody 必填：AdminRevokeRequest；200 → StudentVerification；409 → Conflict
+   - 契约说明：撤销必须带原因并写审计，触发 studentVerification.changed 与 accessPolicy 缓存失效事件
+
+字段与必填规则（generated/typescript/schema.d.ts 组件名逐一核对）：
+- StudentVerification：required [id, status, submittedAt]；可选 studentNumberMasked,
+  verificationType(STUDENT_CARD|ENROLLMENT_PROOF|OFFLINE_COUNTER|EDU_EMAIL|ACADEMIC_NETWORK),
+  tenantId, reviewDeadlineAt, reviewedAt, reviewerId, reviewNote, rejectReason,
+  revokeReason(GRADUATED/WITHDRAWN/VIOLATION/MISTAKE/OTHER，仅已撤销时出现), version(int64),
+  expiresAt, uploadUrl, uploadExpiresAt, replayed
+- VerificationStatus：UNVERIFIED|PENDING|VERIFIED|REJECTED|EXPIRED|REVOKED
+- AdminReviewRequest：required [note, expectedVersion]；note minLength 2 / maxLength 512（进审计）；
+  expiresAt(DateOnly, 可选)；otpCode(maxLength 16, 可选，角色开启 MFA 时服务端判定必填)
+- AdminRejectRequest：required [reason, expectedVersion]；
+  reason 枚举 MATERIAL_UNCLEAR|NOT_STUDENT_OF_SCHOOL|DUPLICATED|STALE_PROOF|OTHER；note/otpCode 可选
+- AdminRevokeRequest：required [reason, expectedVersion]；
+  reason 枚举 GRADUATED|WITHDRAWN|VIOLATION|MISTAKE|OTHER；note/otpCode 可选
+- expectedVersion：乐观锁版本，不一致返回 409 OPTIMISTIC_LOCK_CONFLICT（Error 信封：
+  code/number/httpStatus/message/traceId/retryable/details）
+- StudentVerificationListResponse：required [items, hasMore]，游标分页（nextCursor 可空）
+- 「漏传 expectedVersion 必须编译失败」已由 src/v2/api/contract-shape.spec.ts 的
+  @ts-expect-error 全局钉住（本次未改动该文件，其 5 个用例在全量测试中通过）
+
+====================================================================
+二、新建/修改文件清单
+====================================================================
+新建：
+1. apps/admin/src/v2/views/verification-review/index.vue
+   - 学生认证审核页（V2 平行实现）：状态过滤（待审/已认证/已驳回/已过期/已撤销/全部）+ 游标分页（加载更多）
+   - 列展示：学号（脱敏）/认证类型/状态(tag)/学校（租户 tenantId）/提交时间/审核期限/版本 version/结论原因
+   - 通过（note 必填≥2 字符 + expiresAt 可选 + otpCode 可选）、驳回（reason 枚举必填）、
+     撤销（reason 枚举必填），全部携带打开弹窗时行快照的 expectedVersion
+   - 行缺 version 时 fail-closed 拦截（计数 exposed：blockedMissingVersionCount）；
+     409 OPTIMISTIC_LOCK_CONFLICT 时明确报错 + 关弹窗 + 刷新列表（conflictCount exposed），绝不静默重试
+   - 状态守卫：通过/驳回仅 PENDING，撤销仅 VERIFIED；确认校验全部在进入 submitting 前完成（无卡死态）
+2. apps/admin/src/v2/views/verification-review/index.spec.ts（15 个用例）
+
+未新建 api 客户端：src/v2/api/admin.ts 已存在 listAdminVerifications / approveVerification /
+rejectVerification / revokeVerification（ADMIN_PATHS.verifications 等），本次零改动复用。
+未改动：router/index.ts、v2/api/**、contract-shape.spec.ts、契约与 server-v2、mini-program。
+
+路由/菜单注册说明（重要）：
+跟随 content-review 的注册方式 = 「v2 平行实现、不触 V1 路由」。该模式是仓库既定决策：
+- 提交 23f3d723 明确标注 admin 三视图「均为平行实现不触 V1 路由」，content-review 即未注册；
+- src/router/routes-smoke.spec.ts 的静态断言只认 /src/views/** glob，把 v2 视图挂进
+  src/router/index.ts 会直接打破「路由组件文件必须存在」断言，且冒烟真挂载会对 v2 apiClient
+  发起真实网络请求；V1 路由守卫的角色模型（authStore.role='admin'）与 V2
+  （SCHOOL_ADMIN/PLATFORM_ADMIN）也不同源。
+因此本页与 content-review 保持一致：不注册 V1 路由/菜单，页面经测试直接挂载验证。
+待 v2 切换上线时再统一接线（需同时改 router 与 routes-smoke 的 glob/mock）。
+
+====================================================================
+三、测试结果
+====================================================================
+1) 新增定向测试：pnpm exec vitest run src/v2/views/verification-review/index.spec.ts
+   → Test Files 1 passed (1)，Tests 15 passed (15)
+   覆盖：正常渲染与默认待审过滤 / 「全部」不带 status / 游标加载更多 /
+   通过成功携带行内 expectedVersion=7 并刷新 / 通过携带可选 expiresAt+otpCode（trim）/
+   通过说明<2 字符拦截且不卡 submitting / 驳回原因必填拦截 / 驳回成功 reason 枚举+expectedVersion /
+   撤销成功（VERIFIED 行，expectedVersion=12）/ 撤销原因必填拦截 /
+   乐观锁冲突：conflictCount=1、明确报错、关弹窗、列表刷新、仅调用一次（无静默重试）/
+   行缺 version fail-closed / 状态守卫 / 取消无请求 / 普通失败透出 message 且可恢复
+2) 全量 admin 套件：pnpm --filter @feige/admin test（vitest run）
+   → Test Files 85 passed (85)，Tests 1339 passed (1339)（含既有
+   src/v2/api/client.spec.ts 与 contract-shape.spec.ts 全部通过）
+
+====================================================================
+四、type-check 结果
+====================================================================
+pnpm --filter @feige/admin exec vue-tsc --noEmit（即包内 type-check 脚本）
+→ 退出码 0，无输出（0 错误）。
+备注：首跑曾报 1 个错误（schema.d.ts 相对路径少了一级，TS2307），已修复为
+'../../../../../../packages/api-contract/generated/typescript/schema' 后复跑通过；
+修复后定向测试复跑 15/15 通过。
+
+====================================================================
+五、未完成项 / 限制（如实）
+====================================================================
+1. 「申请人」列：契约 StudentVerification 没有申请人昵称/姓名字段（只有 studentNumberMasked 脱敏学号），
+   页面以「学号（脱敏）」+「学校（租户）」呈现申请人身份，未杜撰字段。
+2. 路由/菜单未接入 V1 路由表：遵循仓库既定「v2 平行实现不触 V1 路由」模式（见上），非遗漏；
+   后续 v2 上线接线时需同步调整 routes-smoke.spec.ts 的 /src/views/** glob 与 API mock。
+3. e2e（Playwright）未新增：现有 e2e/content-review.spec.ts 针对的是 V1 页面；v2 平行页无先例，
+   组件级交互已由 15 个用例覆盖，避免在无 v2 路由的情况下写不可导航的 e2e。
+4. ESLint 未单独运行（任务验证口径为 test + type-check）；代码风格对齐 admin.ts / content-review 既有写法。
+5. 本会话遵守只读 git 纪律：未执行任何 git 写操作；工作树中其他会话的在飞改动（约 177 个文件，
+   均不在 apps/admin/src/v2 与本任务范围内）未被触碰。
