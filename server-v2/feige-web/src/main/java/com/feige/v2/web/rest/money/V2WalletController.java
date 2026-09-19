@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -120,11 +121,11 @@ public class V2WalletController {
      *       幂等重放（同键同摘要）因此返回首次那笔订单的真实状态，而不是请求体里的数字。</li>
      * </ol>
      *
-     * <p><b>{@code gatewayParams} 不下发</b>（契约里是可选对象）：渠道调起参数由
-     * {@code PaymentGatewayPort.createPayment} 产生，而该端口只能由 durable worker 调用
-     * （事务提交回调里发 HTTP 被禁止）。客户端拿 {@code paymentId} 轮询
-     * {@code GET /api/v2/payments/{id}} 观察状态推进；缺了这一位意味着收银台参数目前
-     * 到不了客户端，已登记为待办（见 HANDOFF 台账）。
+     * <p><b>{@code gatewayParams} 的时序</b>（契约里是可选对象）：渠道调起参数由
+     * {@code PaymentGatewayPort.createPayment} 产生，而该端口只能由 durable worker 异步调用。
+     * 新单响应里它必然缺席（worker 还没外呼）；幂等重放回读已授权订单时会随响应下发。
+     * 客户端的正规路径是拿 {@code paymentId} 轮询 {@code GET /api/v2/payments/{id}}——
+     * 订单 AUTHORIZED 后收银台参数随详情下发（V20 checkout_params 落点）。
      *
      * <p>守卫顺序：401（未认证）→ 400（缺 Idempotency-Key，契约把 400 列在本操作上，
      * 漏带头是客户端可自纠的错误，不该被 503 掩盖）→ 503（TIANQUE 通道未迁入 V2、
@@ -151,8 +152,12 @@ public class V2WalletController {
                         wallet.accountId(), wallet.accountId(), merchantId, channel, amount,
                         V2Requests.idempotencyKey(request), TraceIdFilter.of(request)));
         PaymentOrder order = payments.findForTenant(actor.tenantId(), created.paymentOrderId());
+        // 幂等重放回读的订单若已 AUTHORIZED，收银台参数随首次响应下发；新单为空（worker 尚未外呼），
+        // 客户端随后轮询 GET /payments/{id} 获取。
+        Map<String, String> gatewayParams =
+                order.checkoutParams().isEmpty() ? null : order.checkoutParams();
         return new TopUpView(order.orderId().value(), order.amount().minor(), order.amount().currency(),
-                V2PaymentController.statusOf(order.state()), order.expiresAt());
+                V2PaymentController.statusOf(order.state()), gatewayParams, order.expiresAt());
     }
 
     // ------------------------------------------------------------------ 流水
@@ -197,8 +202,9 @@ public class V2WalletController {
 
     // ------------------------------------------------------------------ 契约形状（响应）
 
-    /** 契约 {@code TopUpResult}；{@code gatewayParams} 见 {@link #walletTopUp} 的说明。 */
-    public record TopUpView(String paymentId, long amountMinor, String currency, String state, Instant expiresAt) {
+    /** 契约 {@code TopUpResult}；{@code gatewayParams} 仅在重放已授权订单时非空，见 {@link #walletTopUp}。 */
+    public record TopUpView(String paymentId, long amountMinor, String currency, String state,
+                            Map<String, String> gatewayParams, Instant expiresAt) {
     }
 
     /** 契约 {@code WalletAccount}。 */

@@ -1,6 +1,8 @@
 package com.feige.v2.money.port;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -37,6 +39,44 @@ public interface PaymentGatewayPort {
 
     /** 发起渠道退款。返回 PROCESSING/UNKNOWN 都不代表失败，必须继续查询而非重发。 */
     RefundReceipt refund(RefundOrder refund);
+
+    /**
+     * 查询渠道退款结果（{@code CHANNEL_QUERY_REFUND} 的出口）。
+     *
+     * @param outRefundNo 我方退款单号——与 {@code refund(...)} 提交时用的 {@code out_refund_no} 同源
+     */
+    RefundReceipt queryRefund(String outRefundNo);
+
+    /**
+     * 关单后渠道仍收款的原路退回（{@code CHANNEL_REFUND_LATE_PAYMENT} 的出口，补偿路径）。
+     *
+     * <p>这条路径<b>没有本地退款单</b>：订单关单时资金从未入账，渠道退回的每一分钱都是
+     * "从未在账本上出现过的钱"，落退款单反而会凭空多出一条待退科目分录。出款号由
+     * 订单号确定性派生（实现方约定），同一订单重复执行在渠道侧天然去重。
+     */
+    RefundReceipt refundLatePayment(PaymentOrder order);
+
+    /**
+     * 拉取渠道账单行（{@code IMPORT_CHANNEL_STATEMENT} 的取数半区）。
+     * 落库由 {@link ChannelStatementStore} 承担——对账只读本地表，绝不现场调渠道。
+     *
+     * @param cursor 翻页游标；首次传 {@code null}，实现方翻完时返回 {@code nextCursor=null}
+     */
+    StatementPage fetchStatement(PaymentChannel channel, String merchantId, LocalDate statementDate,
+                                 String cursor);
+
+    /** 是否具备账单拉取能力；调度层据此决定要不要排产 IMPORT_CHANNEL_STATEMENT。 */
+    default boolean canImportStatements() {
+        return false;
+    }
+
+    /**
+     * 晚付原路退款的商户退款号约定：由订单号确定性派生。实现方提交、应用层审计与
+     * 查询对齐共用这一个派生式——两侧各写一份迟早漂移。
+     */
+    static String latePaymentRefundNo(PublicId orderId) {
+        return "latepay-" + orderId.value();
+    }
 
     /**
      * 渠道回调的规范化事实（由 adapter 解析原始报文得到）。
@@ -114,6 +154,18 @@ public interface PaymentGatewayPort {
 
         public static RefundReceipt unknown() {
             return new RefundReceipt(null, ChannelRefundOutcome.UNKNOWN, null, "UNKNOWN");
+        }
+    }
+
+    /** 渠道账单的一页；行结构复用 {@link ReconciliationPort.ChannelStatementLine}（同一事实，两侧共享）。 */
+    record StatementPage(List<ReconciliationPort.ChannelStatementLine> lines, String nextCursor) {
+
+        public StatementPage {
+            lines = lines == null ? List.of() : List.copyOf(lines);
+        }
+
+        public boolean hasMore() {
+            return nextCursor != null && !nextCursor.isBlank();
         }
     }
 }

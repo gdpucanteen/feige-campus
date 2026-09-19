@@ -132,10 +132,11 @@ class JooqMoneyDurableJobRepositoryTest {
         PublicId subjectId = PublicId.random();
         Field<?>[] columns = {field(name("id"), byte[].class), field(name("job_type"), String.class),
                 field(name("business_key"), String.class), field(name("tenant_id"), Long.class),
-                field(name("payload_ciphertext"), byte[].class), field(name("run_after"), Object.class),
+                field(name("payload_ciphertext"), byte[].class), field(name("params_json"), String.class),
+                field(name("run_after"), Object.class),
                 field(name("attempts"), Integer.class), field(name("trace_id"), String.class)};
         db.enqueueRows(columns, new Object[] {MoneyValues.bytes(jobId), "CHANNEL_CREATE_PAYMENT",
-                "CHANNEL_CREATE_PAYMENT:" + subjectId, TENANT, MoneyValues.bytes(subjectId),
+                "CHANNEL_CREATE_PAYMENT:" + subjectId, TENANT, MoneyValues.bytes(subjectId), null,
                 java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), 0, "trace-c"});
         db.enqueueUpdateCount(1);
 
@@ -169,10 +170,11 @@ class JooqMoneyDurableJobRepositoryTest {
         PublicId jobId = PublicId.random();
         Field<?>[] columns = {field(name("id"), byte[].class), field(name("job_type"), String.class),
                 field(name("business_key"), String.class), field(name("tenant_id"), Long.class),
-                field(name("payload_ciphertext"), byte[].class), field(name("run_after"), Object.class),
+                field(name("payload_ciphertext"), byte[].class), field(name("params_json"), String.class),
+                field(name("run_after"), Object.class),
                 field(name("attempts"), Integer.class), field(name("trace_id"), String.class)};
         db.enqueueRows(columns, new Object[] {MoneyValues.bytes(jobId), "CHANNEL_QUERY_PAYMENT",
-                "CHANNEL_QUERY_PAYMENT:" + PublicId.random(), TENANT, MoneyValues.bytes(PublicId.random()),
+                "CHANNEL_QUERY_PAYMENT:" + PublicId.random(), TENANT, MoneyValues.bytes(PublicId.random()), null,
                 java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), 0, null});
         db.enqueueUpdateCount(0);
 

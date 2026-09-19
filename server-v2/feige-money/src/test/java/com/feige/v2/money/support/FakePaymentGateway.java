@@ -1,6 +1,7 @@
 package com.feige.v2.money.support;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -10,6 +11,7 @@ import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.domain.payment.RefundOrder;
 import com.feige.v2.money.port.GatewayUnavailableException;
 import com.feige.v2.money.port.PaymentGatewayPort;
+import com.feige.v2.money.port.ReconciliationPort;
 
 /**
  * 可编程渠道替身：只负责计数与按脚本返回结果，不做任何资金判定。
@@ -27,13 +29,21 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
     private boolean signatureValid = true;
     private boolean createUnavailable;
     private boolean refundUnavailable;
+    private boolean lateRefundUnavailable;
+    private boolean statementUnavailable;
     private boolean channelMayHaveAccepted;
     private String channelTransactionPrefix = "CH-TX-";
     private ChannelPayOutcome queryOutcome = ChannelPayOutcome.PENDING;
     private ChannelRefundOutcome refundOutcome = ChannelRefundOutcome.PROCESSING;
+    private ChannelRefundOutcome queryRefundOutcome = ChannelRefundOutcome.PROCESSING;
+    private ChannelRefundOutcome lateRefundOutcome = ChannelRefundOutcome.SUCCEEDED;
+    private List<ReconciliationPort.ChannelStatementLine> statementLines = List.of();
     private int createCalls;
     private int queryCalls;
     private int refundCalls;
+    private int queryRefundCalls;
+    private int lateRefundCalls;
+    private int statementFetchCalls;
 
     @Override
     public boolean supports(PaymentChannel channel) {
@@ -85,7 +95,76 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
         return new RefundReceipt("CH-REFUND-" + refundCalls, refundOutcome, refund.amount(), "SCRIPTED");
     }
 
+    @Override
+    public RefundReceipt queryRefund(String outRefundNo) {
+        queryRefundCalls++;
+        calls.add("queryRefund:" + outRefundNo);
+        if (refundUnavailable) {
+            throw new GatewayUnavailableException("渠道退款查询不可用", new IllegalStateException("down"), false);
+        }
+        return new RefundReceipt("CH-REFUND-Q" + queryRefundCalls, queryRefundOutcome, null, "SCRIPTED");
+    }
+
+    @Override
+    public RefundReceipt refundLatePayment(PaymentOrder order) {
+        lateRefundCalls++;
+        calls.add("lateRefund:" + order.orderId());
+        if (lateRefundUnavailable) {
+            throw new GatewayUnavailableException("渠道晚付退款不可用", new IllegalStateException("down"), false);
+        }
+        return new RefundReceipt("CH-REFUND-L" + lateRefundCalls, lateRefundOutcome, order.amount(), "SCRIPTED");
+    }
+
+    @Override
+    public StatementPage fetchStatement(PaymentChannel channel, String merchantId,
+                                        java.time.LocalDate statementDate, String cursor) {
+        statementFetchCalls++;
+        calls.add("statement:" + statementDate);
+        if (statementUnavailable) {
+            throw new GatewayUnavailableException("渠道账单不可用（尚未生成）", new IllegalStateException("down"),
+                    true);
+        }
+        return new StatementPage(statementLines, null);
+    }
+
+    @Override
+    public boolean canImportStatements() {
+        return true;
+    }
+
     // ---- 脚本控制与观测 ----
+
+    public void queryRefundAnswersWith(ChannelRefundOutcome outcome) {
+        this.queryRefundOutcome = outcome;
+    }
+
+    public void lateRefundAnswersWith(ChannelRefundOutcome outcome) {
+        this.lateRefundOutcome = outcome;
+    }
+
+    public void lateRefundUnavailable(boolean unavailable) {
+        this.lateRefundUnavailable = unavailable;
+    }
+
+    public void statementUnavailable(boolean unavailable) {
+        this.statementUnavailable = unavailable;
+    }
+
+    public void statementContains(List<ReconciliationPort.ChannelStatementLine> lines) {
+        this.statementLines = List.copyOf(lines);
+    }
+
+    public int queryRefundCalls() {
+        return queryRefundCalls;
+    }
+
+    public int lateRefundCalls() {
+        return lateRefundCalls;
+    }
+
+    public int statementFetchCalls() {
+        return statementFetchCalls;
+    }
 
     public void signaturesValid(boolean valid) {
         this.signatureValid = valid;

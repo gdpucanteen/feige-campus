@@ -116,6 +116,16 @@ public final class JooqChannelStatementRepository implements ReconciliationPort 
                 .fetch(this::map).stream().findFirst();
     }
 
+    @Override
+    public boolean statementImported(PaymentChannel channel, String merchantId, LocalDate statementDate) {
+        Objects.requireNonNull(channel, "channel");
+        Objects.requireNonNull(statementDate, "statementDate");
+        return dsl.fetchExists(dsl.selectOne().from(ROW)
+                .where(CHANNEL.eq(channel.name()))
+                .and(MERCHANT.eq(requireMerchant(merchantId)))
+                .and(STATEMENT_DATE.eq(statementDate)));
+    }
+
     private ChannelStatementLine map(Record row) {
         String channel = requireColumn(row.get(CHANNEL), "channel", "渠道账单行", null);
         String outTradeNo = requireColumn(row.get(OUT_TRADE_NO), "out_trade_no", "渠道账单行", null);

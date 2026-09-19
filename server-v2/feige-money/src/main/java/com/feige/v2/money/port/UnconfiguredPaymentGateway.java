@@ -6,6 +6,8 @@ import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.domain.payment.RefundOrder;
 
+import java.time.LocalDate;
+
 /**
  * {@link PaymentGatewayPort} 的<b>拒绝式</b>实现：部署环境没有配置任何支付渠道时，
  * 渠道调用每一条路径都显式失败（{@code CAPABILITY_NOT_CONFIGURED}，HTTP 503）。
@@ -58,6 +60,22 @@ public final class UnconfiguredPaymentGateway implements PaymentGatewayPort {
     @Override
     public RefundReceipt refund(RefundOrder refund) {
         throw refuse("refund");
+    }
+
+    @Override
+    public RefundReceipt queryRefund(String outRefundNo) {
+        throw refuse("queryRefund");
+    }
+
+    @Override
+    public RefundReceipt refundLatePayment(PaymentOrder order) {
+        throw refuse("refundLatePayment");
+    }
+
+    @Override
+    public StatementPage fetchStatement(PaymentChannel channel, String merchantId, LocalDate statementDate,
+                                        String cursor) {
+        throw refuse("fetchStatement");
     }
 
     private static V2Exception refuse(String operation) {

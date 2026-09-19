@@ -208,6 +208,87 @@ class WechatPayGatewayTest {
         assertThat(gateway.verifySignature(forged)).isFalse();
     }
 
+    @Test
+    @DisplayName("查退款：按 out_refund_no 发签名 GET，渠道状态映射为退款回执终态")
+    void queryRefundMapsChannelStatus() {
+        wire(new FakeTransport(List.of(signed(200,
+                "{\"refund_id\":\"wx-r-1\",\"status\":\"SUCCESS\",\"amount\":{\"refund\":2500,\"currency\":\"CNY\"}}"))));
+
+        PaymentGatewayPort.RefundReceipt receipt = gateway.queryRefund("refund-order-1");
+
+        assertThat(receipt.outcome()).isEqualTo(PaymentGatewayPort.ChannelRefundOutcome.SUCCEEDED);
+        assertThat(receipt.channelRefundId()).isEqualTo("wx-r-1");
+        assertThat(transport.requests.get(0).url())
+                .contains("/v3/refund/domestic/refunds/refund-order-1")
+                .contains("mchid=" + MCHID);
+    }
+
+    @Test
+    @DisplayName("晚付原路退款：先查原单取实付总额，再按确定性退款号提交等额退款")
+    void refundLatePaymentUsesDeterministicRefundNoAndOriginalTotal() {
+        PaymentOrder order = newOrder();
+        wire(new FakeTransport(List.of(
+                // 第一次调用：原单查询（晚付退款需要渠道侧实付总额）
+                signed(200, "{\"trade_state\":\"SUCCESS\",\"amount\":{\"total\":2500,\"currency\":\"CNY\"}}"),
+                // 第二次调用：提交退款
+                signed(200, "{\"refund_id\":\"wx-r-2\",\"status\":\"PROCESSING\",\"amount\":{\"refund\":2500}}"))));
+
+        PaymentGatewayPort.RefundReceipt receipt = gateway.refundLatePayment(order);
+
+        assertThat(receipt.outcome()).isEqualTo(PaymentGatewayPort.ChannelRefundOutcome.PROCESSING);
+        String refundBody = new String(transport.requests.get(1).body());
+        assertThat(refundBody)
+                .as("出款号由订单号确定性派生：重复执行渠道侧天然去重")
+                .contains("\"out_refund_no\":\"" + PaymentGatewayPort.latePaymentRefundNo(order.orderId()) + "\"")
+                .contains("\"out_trade_no\":\"" + order.orderId().value() + "\"")
+                .contains("\"refund\":2500")
+                .contains("\"total\":2500");
+    }
+
+    @Test
+    @DisplayName("账单拉取：清单取 download_url → 下载 CSV → 按列名解析；汇总行终止，非订单号行保留交易号定位")
+    void fetchStatementDownloadsAndParsesTradeBill() throws IOException {
+        PublicId paidOrderId = PublicId.random();
+        String csv = "记账日期,微信支付订单号,商户订单号,交易状态,订单金额,货币种类\r\n"
+                + "2026-09-18,wx-tx-1," + paidOrderId.value() + ",SUCCESS,`25.00`,CNY\r\n"
+                + "2026-09-18,wx-tx-2,OUT-LEGACY-1,REFUND,10.50,CNY\r\n"
+                + "总退款,总退款,总退款,#,总退款,总退款\r\n";
+        wire(new FakeTransport(List.of(
+                signed(200, "{\"download_url\":\"https://api.mch.weixin.qq.com/v3/billdownload/file?token=abc\"}"),
+                new FakeTransport.Response(200, Map.of(), csv.getBytes(java.nio.charset.StandardCharsets.UTF_8)))));
+
+        PaymentGatewayPort.StatementPage page = gateway.fetchStatement(PaymentChannel.WECHAT, MCHID,
+                java.time.LocalDate.of(2026, 9, 18), null);
+
+        assertThat(page.hasMore()).isFalse();
+        org.assertj.core.api.Assertions.assertThat(page.lines()).hasSize(2);
+        PaymentGatewayPort.StatementPage parsed = page;
+        assertThat(parsed.lines().get(0).paymentOrderId()).isEqualTo(paidOrderId);
+        assertThat(parsed.lines().get(0).paid()).isTrue();
+        assertThat(parsed.lines().get(0).billedAmount()).isEqualTo(Money.ofCnyMinor(2500L));
+        // 非订单号形态的历史行：保留渠道交易号定位能力。
+        assertThat(parsed.lines().get(1).paymentOrderId()).isNull();
+        assertThat(parsed.lines().get(1).channelTransactionId()).isEqualTo("wx-tx-2");
+        assertThat(parsed.lines().get(1).paid()).isTrue();
+        assertThat(parsed.lines().get(1).billedAmount()).isEqualTo(Money.ofCnyMinor(1050L));
+        String listingUrl = transport.requests.get(0).url();
+        assertThat(listingUrl).contains("/v3/bill/tradebill").contains("bill_date=20260918")
+                .contains("mchid=" + MCHID);
+    }
+
+    @Test
+    @DisplayName("账单表头缺必需列：按渠道协议漂移拒绝，绝不用猜测的列位继续解析")
+    void fetchStatementRejectsUnknownHeader() throws IOException {
+        String csv = "A,B,C\r\n1,2,3\r\n";
+        wire(new FakeTransport(List.of(
+                signed(200, "{\"download_url\":\"https://api.mch.weixin.qq.com/v3/billdownload/file\"}"),
+                new FakeTransport.Response(200, Map.of(), csv.getBytes(java.nio.charset.StandardCharsets.UTF_8)))));
+
+        assertThatThrownBy(() -> gateway.fetchStatement(PaymentChannel.WECHAT, MCHID,
+                java.time.LocalDate.of(2026, 9, 18), null))
+                .isInstanceOf(GatewayUnavailableException.class);
+    }
+
     // ---------------------------------------------------------------- 工具
 
     private static PaymentOrder newOrder() {

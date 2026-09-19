@@ -36,6 +36,7 @@ import com.feige.v2.money.domain.ledger.LedgerSourceType;
 import com.feige.v2.money.domain.payment.CallbackInbox;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.domain.payment.PaymentOrder;
+import com.feige.v2.money.domain.payment.PaymentState;
 import com.feige.v2.money.domain.payment.RefundOrder;
 import com.feige.v2.money.domain.reconciliation.CompensationCase;
 import com.feige.v2.money.domain.reconciliation.CompensationKind;
@@ -44,6 +45,7 @@ import com.feige.v2.money.domain.wallet.WalletAccount;
 import com.feige.v2.money.domain.wallet.WalletOperation;
 import com.feige.v2.money.port.AuditTrailPort;
 import com.feige.v2.money.port.CallbackInboxRepository;
+import com.feige.v2.money.port.ChannelStatementStore;
 import com.feige.v2.money.port.CompensationCaseRepository;
 import com.feige.v2.money.port.DurableJobPort;
 import com.feige.v2.money.port.DomainEventPublisher;
@@ -399,6 +401,19 @@ public final class InMemoryPorts {
             List<PublicId> result = new ArrayList<>();
             for (PaymentOrder order : orders.values()) {
                 if (order.state().payable() && order.isExpired(now) && result.size() < limit) {
+                    result.add(order.orderId());
+                }
+            }
+            return result;
+        }
+
+        @Override
+        public synchronized List<PublicId> findPaidBetween(long tenantId, Instant from, Instant to, int limit) {
+            List<PublicId> result = new ArrayList<>();
+            for (PaymentOrder order : orders.values()) {
+                boolean paidInWindow = order.tenantId() == tenantId && order.state() == PaymentState.PAID
+                        && order.paidAt() != null && !order.paidAt().isBefore(from) && order.paidAt().isBefore(to);
+                if (paidInWindow && result.size() < limit) {
                     result.add(order.orderId());
                 }
             }
@@ -919,6 +934,55 @@ public final class InMemoryPorts {
                             && (statementDate == null || Objects.equals(line.statementDate(), statementDate))
                             && line.matchesOrder(paymentOrderId))
                     .findFirst();
+        }
+
+        @Override
+        public synchronized boolean statementImported(PaymentChannel channel, String merchantId,
+                                                      LocalDate statementDate) {
+            return lines.stream()
+                    .anyMatch(line -> line.channel() == channel
+                            && Objects.equals(line.merchantId(), merchantId)
+                            && Objects.equals(line.statementDate(), statementDate));
+        }
+    }
+
+    /** 账单导入写半区的内存替身：同键不同内容照 jOOQ 实现的口径抛 CONFLICT。 */
+    public static final class Statements implements ChannelStatementStore {
+
+        private final List<ReconciliationPort.ChannelStatementLine> rows = new ArrayList<>();
+
+        @Override
+        public synchronized void upsertAll(List<ReconciliationPort.ChannelStatementLine> lines) {
+            for (ReconciliationPort.ChannelStatementLine line : lines) {
+                if (conflictsWithStoredRow(line)) {
+                    throw ErrorCode.CONFLICT.of("账单行已存在且内容不一致: " + line.channelTransactionId());
+                }
+                if (!rows.contains(line)) {
+                    rows.add(line);
+                }
+            }
+        }
+
+        public synchronized List<ReconciliationPort.ChannelStatementLine> rows() {
+            return List.copyOf(rows);
+        }
+
+        private boolean conflictsWithStoredRow(ReconciliationPort.ChannelStatementLine line) {
+            return rows.stream().anyMatch(stored -> sameIdentity(stored, line)
+                    && (!stored.billedAmount().equals(line.billedAmount()) || stored.paid() != line.paid()));
+        }
+
+        private static boolean sameIdentity(ReconciliationPort.ChannelStatementLine a,
+                                            ReconciliationPort.ChannelStatementLine b) {
+            return a.channel() == b.channel()
+                    && Objects.equals(a.merchantId(), b.merchantId())
+                    && Objects.equals(a.statementDate(), b.statementDate())
+                    && Objects.equals(identityToken(a), identityToken(b));
+        }
+
+        private static String identityToken(ReconciliationPort.ChannelStatementLine line) {
+            return line.paymentOrderId() == null ? "txn:" + line.channelTransactionId()
+                    : "order:" + line.paymentOrderId();
         }
     }
 }

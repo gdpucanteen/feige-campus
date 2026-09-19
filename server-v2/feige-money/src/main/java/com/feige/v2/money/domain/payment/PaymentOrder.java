@@ -2,6 +2,7 @@ package com.feige.v2.money.domain.payment;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.kernel.error.ErrorCode;
@@ -41,12 +42,13 @@ public final class PaymentOrder {
     private final Instant paidAt;
     private final Instant updatedAt;
     private final long version;
+    private final Map<String, String> checkoutParams;
 
     private PaymentOrder(PublicId orderId, long tenantId, PublicId userId, PublicId walletAccountId,
                          PublicId payeeAccountId, String merchantId, PaymentChannel channel, Money amount,
                          PaymentState state, Money refundedAmount, String channelTransactionId, String failureReason,
                          String captureBusinessEventId, String traceId, Instant createdAt, Instant expiresAt,
-                         Instant paidAt, Instant updatedAt, long version) {
+                         Instant paidAt, Instant updatedAt, long version, Map<String, String> checkoutParams) {
         this.orderId = orderId;
         this.tenantId = tenantId;
         this.userId = userId;
@@ -66,6 +68,7 @@ public final class PaymentOrder {
         this.paidAt = paidAt;
         this.updatedAt = updatedAt;
         this.version = version;
+        this.checkoutParams = checkoutParams == null ? Map.of() : Map.copyOf(checkoutParams);
     }
 
     public static PaymentOrder create(PublicId orderId, long tenantId, PublicId userId, PublicId walletAccountId,
@@ -93,7 +96,8 @@ public final class PaymentOrder {
         }
         return new PaymentOrder(orderId, tenantId, userId, walletAccountId, payeeAccountId, merchantId, channel,
                 amount, PaymentState.CREATED, Money.ofMinor(0L, amount.currency()), null, null,
-                "payment:" + orderId + ":capture", traceId, createdAt, createdAt.plus(ttl), null, createdAt, 0L);
+                "payment:" + orderId + ":capture", traceId, createdAt, createdAt.plus(ttl), null, createdAt, 0L,
+                null);
     }
 
     /** 幂等重放/反序列化入口：从持久化行重建聚合，不改变任何字段。 */
@@ -102,10 +106,11 @@ public final class PaymentOrder {
                                        Money amount, PaymentState state, Money refundedAmount,
                                        String channelTransactionId, String failureReason, String traceId,
                                        Instant createdAt, Instant expiresAt, Instant paidAt, Instant updatedAt,
-                                       long version) {
+                                       long version, Map<String, String> checkoutParams) {
         return new PaymentOrder(orderId, tenantId, userId, walletAccountId, payeeAccountId, merchantId, channel,
                 amount, state, refundedAmount, channelTransactionId, failureReason,
-                "payment:" + orderId + ":capture", traceId, createdAt, expiresAt, paidAt, updatedAt, version);
+                "payment:" + orderId + ":capture", traceId, createdAt, expiresAt, paidAt, updatedAt, version,
+                checkoutParams);
     }
 
     public PaymentOrder requirePayable(Instant now) {
@@ -120,10 +125,19 @@ public final class PaymentOrder {
 
     /** 渠道下单成功：CREATED -> AUTHORIZED，并绑定渠道交易号。 */
     public PaymentOrder authorized(String channelTransactionId, Instant now) {
+        return authorized(channelTransactionId, Map.of(), now);
+    }
+
+    /**
+     * 渠道下单成功并携带收银台参数：参数随订单持久化，客户端轮询详情时才有调起收银台的凭据
+     * ——worker 栈帧里的参数在下一次重放时就没了，"参数只在内存里"等于客户端永远拿不到。
+     */
+    public PaymentOrder authorized(String channelTransactionId, Map<String, String> checkoutParams, Instant now) {
         if (channelTransactionId == null || channelTransactionId.isBlank()) {
             throw ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE.of("渠道未返回交易号，不能置为 AUTHORIZED");
         }
-        return withState(PaymentState.AUTHORIZED, channelTransactionId, null, null, refundedAmount, now);
+        return withState(PaymentState.AUTHORIZED, channelTransactionId, null, null, refundedAmount, now,
+                channel, checkoutParams);
     }
 
     /** 渠道确认收款：-> PAID。同一渠道交易号重复确认为幂等（仓储层按版本拒绝二次写）。 */
@@ -171,20 +185,29 @@ public final class PaymentOrder {
         }
         return new PaymentOrder(orderId, tenantId, userId, walletAccountId, payeeAccountId, merchantId, newChannel,
                 amount, state, refundedAmount, channelTransactionId, failureReason, captureBusinessEventId, traceId,
-                createdAt, expiresAt, paidAt, Objects.requireNonNull(now, "now"), version + 1);
+                createdAt, expiresAt, paidAt, Objects.requireNonNull(now, "now"), version + 1, checkoutParams);
     }
 
     private PaymentOrder withState(PaymentState newState, String newChannelTransactionId, String newFailureReason,
                                    Instant newPaidAt, Money newRefunded, Instant now) {
-        return withState(newState, newChannelTransactionId, newFailureReason, newPaidAt, newRefunded, now, channel);
+        return withState(newState, newChannelTransactionId, newFailureReason, newPaidAt, newRefunded, now, channel,
+                checkoutParams);
     }
 
     private PaymentOrder withState(PaymentState newState, String newChannelTransactionId, String newFailureReason,
                                    Instant newPaidAt, Money newRefunded, Instant now, PaymentChannel newChannel) {
+        return withState(newState, newChannelTransactionId, newFailureReason, newPaidAt, newRefunded, now,
+                newChannel, checkoutParams);
+    }
+
+    private PaymentOrder withState(PaymentState newState, String newChannelTransactionId, String newFailureReason,
+                                   Instant newPaidAt, Money newRefunded, Instant now, PaymentChannel newChannel,
+                                   Map<String, String> newCheckoutParams) {
         requireTransition(newState);
         return new PaymentOrder(orderId, tenantId, userId, walletAccountId, payeeAccountId, merchantId, newChannel,
                 amount, newState, newRefunded, newChannelTransactionId, newFailureReason, captureBusinessEventId,
-                traceId, createdAt, expiresAt, newPaidAt, Objects.requireNonNull(now, "now"), version + 1);
+                traceId, createdAt, expiresAt, newPaidAt, Objects.requireNonNull(now, "now"), version + 1,
+                newCheckoutParams);
     }
 
     private void requireTransition(PaymentState target) {
@@ -254,6 +277,11 @@ public final class PaymentOrder {
 
     public String channelTransactionId() {
         return channelTransactionId;
+    }
+
+    /** 渠道收银台调起参数（AUTHORIZED 后有值）；未下单时为空 Map，读侧据此省略字段。 */
+    public Map<String, String> checkoutParams() {
+        return checkoutParams;
     }
 
     public String failureReason() {

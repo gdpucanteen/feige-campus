@@ -2,24 +2,31 @@ package com.feige.v2.infrastructure.channel;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.SplittableRandom;
+import java.util.zip.GZIPInputStream;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.domain.payment.PaymentChannel;
@@ -27,6 +34,7 @@ import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.domain.payment.RefundOrder;
 import com.feige.v2.money.port.GatewayUnavailableException;
 import com.feige.v2.money.port.PaymentGatewayPort;
+import com.feige.v2.money.port.ReconciliationPort;
 
 /**
  * 微信支付 APIv3 网关适配器（{@link PaymentGatewayPort} 的真实现，V2 只用 JDK HttpClient，
@@ -280,16 +288,8 @@ public final class WechatPayGateway implements PaymentGatewayPort {
         HttpTransport.Response response = postWithRetry("/v3/refund/domestic/refunds", body);
         String bodyText = requireVerifiedBody(response, "退款");
         JsonNode payload = parse(bodyText, "退款");
-        String refundId = payload.path("refund_id").asText(null);
-        String status = payload.path("status").asText("");
-        return switch (status.toUpperCase(Locale.ROOT)) {
-            case "SUCCESS" -> new RefundReceipt(refundId, ChannelRefundOutcome.SUCCEEDED, refund.amount(), status);
-            case "PROCESSING" -> new RefundReceipt(refundId, ChannelRefundOutcome.PROCESSING, refund.amount(),
-                    status);
-            case "CLOSED" -> new RefundReceipt(refundId, ChannelRefundOutcome.FAILED, refund.amount(), status);
-            // ABNORMAL：退款异常需要人工介入，UNKNOWN 保证调用方"只查询不重发"。
-            default -> RefundReceipt.unknown();
-        };
+        return mapRefundStatus(payload.path("status").asText(""), payload.path("refund_id").asText(null),
+                refund.amount().minor(), refund.amount().currency());
     }
 
     /** 部分退款需要原订单实付总额：先查询渠道原单，取不到就明确失败，绝不拿退款金额冒充 total。 */
@@ -318,6 +318,306 @@ public final class WechatPayGateway implements PaymentGatewayPort {
             throw new GatewayUnavailableException("渠道原订单缺少实付金额，退款尚未提交", null, false);
         }
         return total;
+    }
+
+    // ------------------------------------------------------------------ 账单与退款查询
+
+    @Override
+    public boolean canImportStatements() {
+        return true;
+    }
+
+    /** 晚付原路退款的商户退款号：与端口约定同源（{@code PaymentGatewayPort#latePaymentRefundNo}）。 */
+    static String latePaymentRefundNo(PublicId orderId) {
+        return PaymentGatewayPort.latePaymentRefundNo(orderId);
+    }
+
+    @Override
+    public RefundReceipt queryRefund(String outRefundNo) {
+        if (outRefundNo == null || outRefundNo.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("查询退款必须携带商户退款号");
+        }
+        HttpTransport.Response response;
+        try {
+            response = exchange("GET", "/v3/refund/domestic/refunds/" + outRefundNo
+                    + "?mchid=" + crypto.merchantId(), null);
+        } catch (IOException ex) {
+            return RefundReceipt.unknown();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return RefundReceipt.unknown();
+        }
+        if (response.status() < 200 || response.status() >= 300 || !responseSignatureValid(response)) {
+            return RefundReceipt.unknown();
+        }
+        JsonNode payload = parse(new String(response.body(), UTF_8), "退款查询");
+        return mapRefundStatus(payload.path("status").asText(""), payload.path("refund_id").asText(null),
+                payload.path("amount").path("refund").asLong(0L),
+                payload.path("amount").path("currency").asText(Money.CNY));
+    }
+
+    @Override
+    public RefundReceipt refundLatePayment(PaymentOrder order) {
+        Objects.requireNonNull(order, "order");
+        // 原路退回必须按原交易退：先拿渠道侧的实付金额（SUCCESS 才成立），再提交退款。
+        long originalTotal = channelPaidTotalOf(order.orderId().value());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("out_trade_no", order.orderId().value());
+        body.put("out_refund_no", latePaymentRefundNo(order.orderId()));
+        if (refundNotifyUrl != null) {
+            body.put("notify_url", refundNotifyUrl);
+        }
+        Map<String, Object> amount = new LinkedHashMap<>();
+        amount.put("refund", originalTotal);
+        amount.put("total", originalTotal);
+        amount.put("currency", order.amount().currency());
+        body.put("amount", amount);
+
+        HttpTransport.Response response = postWithRetry("/v3/refund/domestic/refunds", body);
+        String bodyText = requireVerifiedBody(response, "晚付原路退款");
+        JsonNode payload = parse(bodyText, "晚付原路退款");
+        return mapRefundStatus(payload.path("status").asText(""), payload.path("refund_id").asText(null),
+                payload.path("amount").path("refund").asLong(originalTotal), order.amount().currency());
+    }
+
+    @Override
+    public StatementPage fetchStatement(PaymentChannel channel, String merchantId, LocalDate statementDate,
+                                        String cursor) {
+        Objects.requireNonNull(channel);
+        Objects.requireNonNull(statementDate);
+        if (!supports(channel)) {
+            throw ErrorCode.VALIDATION_FAILED.of("渠道 " + channel + " 不由微信网关受理，账单无法拉取");
+        }
+        if (!merchantId.equals(crypto.merchantId())) {
+            // 一个网关实例只持有一份证书：请求别的商户号的账单必然签名不过，提前拒绝。
+            throw ErrorCode.VALIDATION_FAILED.of("账单商户号 " + merchantId + " 与网关证书商户号 "
+                    + crypto.merchantId() + " 不一致");
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("微信交易账单单日单文件，不支持翻页游标");
+        }
+        String billDate = statementDate.format(DateTimeFormatter.BASIC_ISO_DATE);
+        HttpTransport.Response listing;
+        try {
+            listing = exchange("GET", "/v3/bill/tradebill?bill_date=" + billDate
+                    + "&account_type=ALL&mchid=" + crypto.merchantId(), null);
+        } catch (IOException ex) {
+            throw new GatewayUnavailableException("账单清单请求失败: " + billDate, ex, true);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new GatewayUnavailableException("账单清单请求被中断: " + billDate, ex, false);
+        }
+        if (listing.status() == 404 || listing.status() == 400) {
+            // 账单未生成（微信在次日 10 点后可取）：调用方按"稍后重试"处理。
+            throw new GatewayUnavailableException("账单 " + billDate + " 尚未生成（HTTP " + listing.status() + "）",
+                    null, true);
+        }
+        String listingBody = requireVerifiedBody(listing, "账单清单");
+        String downloadUrl = parse(listingBody, "账单清单").path("download_url").asText(null);
+        if (downloadUrl == null || downloadUrl.isBlank()) {
+            throw ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE.of("账单清单缺少 download_url，按渠道协议漂移拒绝");
+        }
+        byte[] csv = downloadBill(downloadUrl);
+        return new StatementPage(parseTradeBillCsv(channel, csv, statementDate), null);
+    }
+
+    /** 下载账单文件（gzip CSV）。下载走签名请求；内容以清单里的摘要自证完整性。 */
+    private byte[] downloadBill(String downloadUrl) {
+        HttpTransport.Response response;
+        try {
+            response = exchangeAbsolute("GET", downloadUrl, null);
+        } catch (IOException ex) {
+            throw new GatewayUnavailableException("账单文件下载失败", ex, true);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new GatewayUnavailableException("账单文件下载被中断", ex, false);
+        }
+        if (response.status() < 200 || response.status() >= 300) {
+            throw new GatewayUnavailableException("账单文件下载失败（HTTP " + response.status() + "）", null, true);
+        }
+        byte[] raw = response.body() == null ? new byte[0] : response.body();
+        if (raw.length >= 2 && (raw[0] & 0xFF) == 0x1F && (raw[1] & 0xFF) == 0x8B) {
+            try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(raw))) {
+                return gzip.readAllBytes();
+            } catch (IOException ex) {
+                throw new GatewayUnavailableException("账单文件解压失败", ex, true);
+            }
+        }
+        return raw;
+    }
+
+    /**
+     * 解析微信交易账单 CSV。
+     *
+     * <p>格式要点（与渠道确认过格式漂移时，只改这里，别动对账）：首行表头按<b>列名</b>定位
+     * （列顺序渠道可调）；金额为元（十进制）；尾部汇总行首格不是日期，直接终止；
+     * 单元格可能被反引号/引号包裹（Excel 兼容产物），剥掉后再用。
+     */
+    List<ReconciliationPort.ChannelStatementLine> parseTradeBillCsv(PaymentChannel channel, byte[] csv,
+                                                                    LocalDate statementDate) {
+        String text = new String(csv, UTF_8);
+        if (text.startsWith("\uFEFF")) {
+            text = text.substring(1);
+        }
+        String[] lines = text.split("\r\n|\n|\r");
+        if (lines.length == 0 || lines[0].isBlank()) {
+            throw new GatewayUnavailableException("账单文件为空，按渠道协议漂移拒绝", null, true);
+        }
+        Map<String, Integer> header = new LinkedHashMap<>();
+        String[] headers = splitCsvLine(lines[0]);
+        for (int i = 0; i < headers.length; i++) {
+            header.putIfAbsent(stripCell(headers[i]), i);
+        }
+        Integer outTradeNoIdx = requireColumn(header, "商户订单号");
+        Integer channelTxnIdx = requireColumn(header, "微信支付订单号");
+        Integer stateIdx = requireColumn(header, "交易状态");
+        Integer amountIdx = header.containsKey("订单金额") ? header.get("订单金额") : requireColumn(header, "应结订单金额");
+        Integer currencyIdx = requireColumn(header, "货币种类");
+
+        List<ReconciliationPort.ChannelStatementLine> parsed = new ArrayList<>();
+        for (int i = 1; i < lines.length; i++) {
+            if (lines[i].isBlank()) {
+                continue;
+            }
+            String[] cells = splitCsvLine(lines[i]);
+            String first = stripCell(cells.length > 0 ? cells[0] : "");
+            if (!first.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                // 汇总行/说明行：首格不是记账日期，其后不再有数据行。
+                break;
+            }
+            if (cells.length <= Math.max(outTradeNoIdx, Math.max(channelTxnIdx,
+                    Math.max(stateIdx, Math.max(amountIdx, currencyIdx))))) {
+                throw new GatewayUnavailableException("账单第 " + (i + 1) + " 行列数不足，按渠道协议漂移拒绝", null, true);
+            }
+            String outTradeNo = stripCell(cells[outTradeNoIdx]);
+            String channelTxn = stripCell(cells[channelTxnIdx]);
+            String state = stripCell(cells[stateIdx]).toUpperCase(Locale.ROOT);
+            String currency = stripCell(cells[currencyIdx]);
+            Money billed;
+            try {
+                billed = Money.ofMinor(new BigDecimal(stripCell(cells[amountIdx]))
+                        .movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact(), currency);
+            } catch (ArithmeticException | NumberFormatException ex) {
+                throw new GatewayUnavailableException("账单第 " + (i + 1) + " 行金额不是合法十进制元值", ex, true);
+            }
+            // SUCCESS=收款成功；REFUND=收款事实已发生（退款由退款单跟踪）——两者都是"渠道已收到钱"。
+            boolean paid = "SUCCESS".equals(state) || "REFUND".equals(state);
+            PublicId orderId = null;
+            if (!outTradeNo.isBlank()) {
+                try {
+                    orderId = PublicId.parse(outTradeNo);
+                } catch (RuntimeException ignored) {
+                    // 非订单号形态的历史行：保留渠道交易号定位能力（账单行记录自身约束）。
+                }
+            }
+            if (orderId == null && (channelTxn == null || channelTxn.isBlank())) {
+                continue;
+            }
+            parsed.add(new ReconciliationPort.ChannelStatementLine(channel, crypto.merchantId(), statementDate,
+                    orderId, channelTxn.isBlank() ? null : channelTxn, billed, paid, null));
+        }
+        return parsed;
+    }
+
+    private long channelPaidTotalOf(String outTradeNo) {
+        HttpTransport.Response response;
+        try {
+            response = exchange("GET", "/v3/pay/out-trade-no/" + outTradeNo + "?mchid=" + crypto.merchantId(),
+                    null);
+        } catch (IOException ex) {
+            throw new GatewayUnavailableException("晚付退款前查询原订单失败，退款尚未提交", ex, false);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new GatewayUnavailableException("晚付退款前查询被中断，退款尚未提交", ex, false);
+        }
+        if (response.status() < 200 || response.status() >= 300 || !responseSignatureValid(response)) {
+            throw new GatewayUnavailableException("晚付退款前查询原订单结果未知，退款尚未提交", null, false);
+        }
+        JsonNode payload = parse(new String(response.body(), UTF_8), "晚付退款前查询");
+        if (!"SUCCESS".equalsIgnoreCase(payload.path("trade_state").asText(""))) {
+            throw ErrorCode.PAYMENT_ORDER_NOT_PAYABLE.of("渠道订单 " + outTradeNo + " 状态 "
+                    + payload.path("trade_state").asText("UNKNOWN") + "，晚付原路退款失去依据");
+        }
+        long total = payload.path("amount").path("total").asLong(-1L);
+        if (total <= 0) {
+            throw new GatewayUnavailableException("渠道原订单缺少实付金额，退款尚未提交", null, false);
+        }
+        return total;
+    }
+
+    private RefundReceipt mapRefundStatus(String status, String channelRefundId, long refundMinor,
+                                          String currency) {
+        return switch (status.toUpperCase(Locale.ROOT)) {
+            case "SUCCESS" -> new RefundReceipt(channelRefundId, ChannelRefundOutcome.SUCCEEDED,
+                    Money.ofMinor(refundMinor, currency), status);
+            case "PROCESSING" -> new RefundReceipt(channelRefundId, ChannelRefundOutcome.PROCESSING,
+                    Money.ofMinor(refundMinor, currency), status);
+            case "CLOSED" -> new RefundReceipt(channelRefundId, ChannelRefundOutcome.FAILED,
+                    Money.ofMinor(refundMinor, currency), status);
+            // ABNORMAL：退款异常需要人工介入，UNKNOWN 保证调用方"只查询不重发"。
+            default -> RefundReceipt.unknown();
+        };
+    }
+
+    /** 签名请求打到清单返回的绝对 URL（下载域名与 API 域名不同）。 */
+    private HttpTransport.Response exchangeAbsolute(String method, String absoluteUrl, byte[] body)
+            throws IOException, InterruptedException {
+        long timestamp = time.now().getEpochSecond();
+        String nonce = nonce();
+        String pathWithQuery = URI.create(absoluteUrl).getRawPath()
+                + (URI.create(absoluteUrl).getRawQuery() == null ? "" : "?" + URI.create(absoluteUrl).getRawQuery());
+        String signature = crypto.signRequest(method, pathWithQuery, timestamp, nonce,
+                body == null ? null : new String(body, UTF_8));
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put(HEADER_AUTHORIZATION, SCHEMA + " mchid=\"" + crypto.merchantId() + "\",nonce_str=\"" + nonce
+                + "\",signature=\"" + signature + "\",timestamp=\"" + timestamp + "\",serial_no=\""
+                + crypto.certificateSerialNumber() + "\"");
+        headers.put("Content-Type", "application/json");
+        headers.put("User-Agent", "feige-campus-v2");
+        return transport.send(new HttpTransport.Request(method, absoluteUrl, headers, body,
+                connectTimeout, readTimeout));
+    }
+
+    private static Integer requireColumn(Map<String, Integer> header, String name) {
+        Integer index = header.get(name);
+        if (index == null) {
+            throw new GatewayUnavailableException("账单表头缺少必需列「" + name + "」，按渠道协议漂移拒绝", null, true);
+        }
+        return index;
+    }
+
+    /** CSV 单行切分：只处理账单里出现的两种形态——无引号单元格与整体被引号/反引号包裹的单元格。 */
+    private static String[] splitCsvLine(String line) {
+        List<String> cells = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '"') {
+                inQuotes = !inQuotes;
+            } else if (c == ',' && !inQuotes) {
+                cells.add(current.toString());
+                current.setLength(0);
+            } else {
+                current.append(c);
+            }
+        }
+        cells.add(current.toString());
+        return cells.toArray(String[]::new);
+    }
+
+    private static String stripCell(String cell) {
+        String trimmed = cell.trim();
+        while (trimmed.length() >= 2
+                && ((trimmed.startsWith("`") && trimmed.endsWith("`"))
+                || (trimmed.startsWith("\"") && trimmed.endsWith("\"")))) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
+        }
+        // Excel 兼容导出常给数字/单号前加反引号防科学计数：只影响行首，逐字符剥。
+        while (trimmed.startsWith("`")) {
+            trimmed = trimmed.substring(1);
+        }
+        return trimmed;
     }
 
     // ------------------------------------------------------------------ HTTP 骨架

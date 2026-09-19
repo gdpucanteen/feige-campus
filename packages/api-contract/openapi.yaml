@@ -4048,6 +4048,7 @@ components:
         channel: { $ref: '#/components/schemas/PaymentChannel' }
         channelTradeNo: { type: string, maxLength: 128, description: 渠道流水号，仅在有权视图下返回 }
         status: { $ref: '#/components/schemas/PaymentStatus' }
+        gatewayParams: { type: object, description: 渠道收银台调起参数（AUTHORIZED 后随详情下发；新单为空）, additionalProperties: { type: string } }
         tenantId: { $ref: '#/components/schemas/TenantId' }
         paidAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }

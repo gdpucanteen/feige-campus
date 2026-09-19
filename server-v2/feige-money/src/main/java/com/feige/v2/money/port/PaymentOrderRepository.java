@@ -41,5 +41,11 @@ public interface PaymentOrderRepository {
     /** 供超时关单 worker 使用：仍未支付且已过期的订单。 */
     List<PublicId> findExpiredPayable(Instant now, int limit);
 
+    /**
+     * 某租户在半开区间 [from, to) 内收款成功的订单（对账导入侧用：账单日 D 的对账对象
+     * 是"D 当天 paidAt 落库"的订单——渠道账单缺失一单时差异才找得回来）。
+     */
+    List<PublicId> findPaidBetween(long tenantId, Instant from, Instant to, int limit);
+
     CursorPage<PaymentOrder> findByUser(long tenantId, PublicId userId, String cursor, int pageSize);
 }

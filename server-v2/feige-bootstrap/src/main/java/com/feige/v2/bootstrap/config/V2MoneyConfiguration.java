@@ -21,6 +21,7 @@ import com.feige.v2.infrastructure.channel.WechatPayGateway;
 import com.feige.v2.infrastructure.channel.WechatPayV3Crypto;
 import com.feige.v2.infrastructure.db.money.JooqCallbackInboxRepository;
 import com.feige.v2.infrastructure.db.money.JooqChannelStatementRepository;
+import com.feige.v2.infrastructure.db.money.JooqChannelStatementStore;
 import com.feige.v2.infrastructure.db.money.JooqCompensationCaseRepository;
 import com.feige.v2.infrastructure.db.money.JooqIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.money.JooqLedgerRepository;
@@ -48,6 +49,7 @@ import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.port.AuditTrailPort;
 import com.feige.v2.money.port.CallbackInboxRepository;
 import com.feige.v2.money.port.CallbackSignatureVerifier;
+import com.feige.v2.money.port.ChannelStatementStore;
 import com.feige.v2.money.port.CompensationCaseRepository;
 import com.feige.v2.money.port.DurableJobPort;
 import com.feige.v2.money.port.IdempotentCommandRepository;
@@ -173,6 +175,12 @@ public class V2MoneyConfiguration {
         return new JooqChannelStatementRepository(dsl, cursors, time);
     }
 
+    /** 账单导入写半区：幂等导入，同键不同内容 CONFLICT 转人工（对账可复核性的根基）。 */
+    @Bean
+    ChannelStatementStore channelStatementStore(DSLContext dsl) {
+        return new JooqChannelStatementStore(dsl);
+    }
+
     /** 资金审计：security_event（append-only，与业务写同事务），映射理由见适配器 javadoc。 */
     @Bean
     AuditTrailPort moneyAuditTrail(DSLContext dsl, AesGcmCipher cipher) {
@@ -236,13 +244,14 @@ public class V2MoneyConfiguration {
                                              IdempotentCommandRepository idempotency,
                                              DurableJobPort jobs,
                                              ReconciliationPort channelBooks,
+                                             ChannelStatementStore statements,
                                              PaymentGatewayPort gateway,
                                              CallbackSignatureVerifier verifier,
                                              com.feige.v2.money.port.DomainEventPublisher events,
                                              AuditTrailPort audit,
                                              TimeProvider time) {
         return new MoneyConfiguration.PortBundle(ledger, wallets, orders, refunds, inbox, settlements, cases,
-                idempotency, jobs, channelBooks, gateway, verifier, events, audit, time);
+                idempotency, jobs, channelBooks, statements, gateway, verifier, events, audit, time);
     }
 
     /**
@@ -326,7 +335,7 @@ public class V2MoneyConfiguration {
                                                 MoneyConfiguration.PortBundle ports,
                                                 MoneyConfiguration configuration, TimeProvider time) {
         return new MoneyDurableJobWorker(ports.jobs(), services.payments(), services.refunds(),
-                configuration.policy(), time);
+                services.statements(), services.reconciliations(), configuration.policy(), time);
     }
 
     /**
@@ -337,13 +346,17 @@ public class V2MoneyConfiguration {
      */
     @Bean
     MoneyJobDispatcher moneyJobDispatcher(MoneyDurableJobWorker worker,
+                                          MoneyConfiguration configuration,
+                                          MoneyConfiguration.PortBundle ports,
                                           @Value("${feige.v2.events.jobs.batch-size:20}") int batchSize,
                                           @Value("${feige.v2.events.jobs.lease:60s}") Duration lease,
-                                          @Value("${feige.v2.events.jobs.worker-id:}") String configuredWorkerId) {
+                                          @Value("${feige.v2.events.jobs.worker-id:}") String configuredWorkerId,
+                                          @Value("${feige.v2.events.jobs.statement-import:true}") boolean statementImport) {
         String workerId = configuredWorkerId == null || configuredWorkerId.isBlank()
                 ? "money-job-" + UUID.randomUUID().toString().substring(0, 8)
                 : configuredWorkerId.trim();
-        return new MoneyJobDispatcher(worker, workerId, batchSize, lease);
+        return new MoneyJobDispatcher(worker, workerId, batchSize, lease, configuration.merchantRouting(),
+                ports.gateway(), ports.jobs(), statementImport);
     }
 
     // ---------------------------------------------------------------- 私有构造辅助

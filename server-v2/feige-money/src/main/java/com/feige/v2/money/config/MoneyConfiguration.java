@@ -11,10 +11,12 @@ import com.feige.v2.money.application.PaymentCallbackApplicationService;
 import com.feige.v2.money.application.ReconciliationApplicationService;
 import com.feige.v2.money.application.RefundApplicationService;
 import com.feige.v2.money.application.SettlementApplicationService;
+import com.feige.v2.money.application.StatementApplicationService;
 import com.feige.v2.money.application.WalletApplicationService;
 import com.feige.v2.money.port.AuditTrailPort;
 import com.feige.v2.money.port.CallbackInboxRepository;
 import com.feige.v2.money.port.CallbackSignatureVerifier;
+import com.feige.v2.money.port.ChannelStatementStore;
 import com.feige.v2.money.port.CompensationCaseRepository;
 import com.feige.v2.money.port.DomainEventPublisher;
 import com.feige.v2.money.port.DurableJobPort;
@@ -103,9 +105,13 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
         ReconciliationApplicationService reconciliations = new ReconciliationApplicationService(ports.orders(),
                 ports.refunds(), ports.settlements(), ports.wallets(), ledger, ports.cases(), ports.channelBooks(),
                 ports.events(), ports.audit(), unitOfWork, ports.time(), ids);
+        StatementApplicationService statements = new StatementApplicationService(ports.gateway(),
+                ports.statements(), ports.orders(), ports.jobs(), ports.audit(), policy, unitOfWork, ports.time(),
+                ids);
         PaymentCallbackApplicationService callbacks = new PaymentCallbackApplicationService(ports.verifier(),
                 payments, merchantTenants);
-        return new MoneyServices(ledger, payments, refunds, wallets, settlements, reconciliations, callbacks);
+        return new MoneyServices(ledger, payments, refunds, wallets, settlements, reconciliations, callbacks,
+                statements);
     }
 
     /** 端口清单：由基础设施层提供实现（jOOQ 仓储、渠道网关、验签器、审计与事件出口）。 */
@@ -119,6 +125,7 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
                              IdempotentCommandRepository idempotency,
                              DurableJobPort jobs,
                              ReconciliationPort channelBooks,
+                             ChannelStatementStore statements,
                              PaymentGatewayPort gateway,
                              CallbackSignatureVerifier verifier,
                              DomainEventPublisher events,
@@ -136,6 +143,7 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
             Objects.requireNonNull(idempotency, "idempotency");
             Objects.requireNonNull(jobs, "jobs");
             Objects.requireNonNull(channelBooks, "channelBooks");
+            Objects.requireNonNull(statements, "statements");
             Objects.requireNonNull(gateway, "gateway");
             Objects.requireNonNull(verifier, "verifier");
             Objects.requireNonNull(events, "events");
@@ -154,7 +162,8 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
                                 WalletApplicationService wallets,
                                 SettlementApplicationService settlements,
                                 ReconciliationApplicationService reconciliations,
-                                PaymentCallbackApplicationService callbacks) {
+                                PaymentCallbackApplicationService callbacks,
+                                StatementApplicationService statements) {
 
         public MoneyServices {
             Objects.requireNonNull(ledger, "ledger");
@@ -164,6 +173,7 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
             Objects.requireNonNull(settlements, "settlements");
             Objects.requireNonNull(reconciliations, "reconciliations");
             Objects.requireNonNull(callbacks, "callbacks");
+            Objects.requireNonNull(statements, "statements");
         }
     }
 }

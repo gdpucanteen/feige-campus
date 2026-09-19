@@ -458,6 +458,31 @@ public class RefundApplicationService {
         return opened.caseId();
     }
 
+    /**
+     * durable worker 入口：查询渠道退款结果并推进本地状态（{@code CHANNEL_QUERY_REFUND}）。
+     *
+     * <p>退款停在 PROCESSING 时这是唯一的收敛手段（回调可能永远不来）。查询是只读外呼，
+     * 状态推进走 {@code confirmSuccess}/{@code confirmFailure} 的既有幂等路径——
+     * 与回调到达时的落账完全同源，不产生第二真相。
+     */
+    public RefundResult queryRefundFromChannel(PublicId refundId) {
+        RefundOrder refund = refunds.requireById(refundId);
+        if (refund.state().isFinal()) {
+            return result(refund, true);
+        }
+        if (refund.state() == RefundState.FAILED) {
+            // FAILED 的重投由 CHANNEL_CREATE_REFUND 驱动（submitToChannel），查询对它没有意义。
+            return result(refund, true);
+        }
+        PaymentGatewayPort.RefundReceipt receipt = gateway.queryRefund(refund.refundId().value());
+        return switch (receipt.outcome()) {
+            case SUCCEEDED -> confirmSuccess(refundId, receipt.channelRefundId());
+            case FAILED -> confirmFailure(refundId,
+                    receipt.rawCode() == null ? "渠道查询确认退款失败" : receipt.rawCode());
+            case PROCESSING, UNKNOWN -> result(refund, false);
+        };
+    }
+
     private void scheduleQuery(RefundOrder refund, Instant now) {
         jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CHANNEL_QUERY_REFUND,
                 DurableJobPort.Kind.CHANNEL_QUERY_REFUND.name() + ":" + refund.refundId(), refund.tenantId(),

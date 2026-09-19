@@ -2893,6 +2893,10 @@ export interface components {
             /** @description 渠道流水号，仅在有权视图下返回 */
             channelTradeNo?: string;
             status: components["schemas"]["PaymentStatus"];
+            /** @description 渠道收银台调起参数（AUTHORIZED 后随详情下发；新单为空） */
+            gatewayParams?: {
+                [key: string]: string;
+            };
             tenantId?: components["schemas"]["TenantId"];
             paidAt?: components["schemas"]["DateTimeRfc3339"];
             expiresAt?: components["schemas"]["DateTimeRfc3339"];

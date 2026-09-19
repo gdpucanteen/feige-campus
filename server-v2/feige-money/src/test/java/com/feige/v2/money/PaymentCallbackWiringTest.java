@@ -244,5 +244,21 @@ class PaymentCallbackWiringTest {
         public RefundReceipt refund(RefundOrder refund) {
             throw new UnsupportedOperationException("回调链路不触发退款");
         }
+
+        @Override
+        public RefundReceipt queryRefund(String outRefundNo) {
+            throw new UnsupportedOperationException("回调链路不触发退款查询");
+        }
+
+        @Override
+        public RefundReceipt refundLatePayment(PaymentOrder order) {
+            throw new UnsupportedOperationException("回调链路不触发晚付退款");
+        }
+
+        @Override
+        public StatementPage fetchStatement(PaymentChannel channel, String merchantId, java.time.LocalDate date,
+                                            String cursor) {
+            throw new UnsupportedOperationException("回调链路不触发账单拉取");
+        }
     }
 }

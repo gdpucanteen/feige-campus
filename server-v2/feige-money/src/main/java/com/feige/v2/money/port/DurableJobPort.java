@@ -38,14 +38,20 @@ public interface DurableJobPort {
      */
     List<DurableJob> claimDue(Kind kind, String workerId, Instant now, int limit, Duration lease);
 
-    /** 排队任务。 */
+    /**
+     * 排队任务。
+     *
+     * <p>{@code subjectId} 是聚合型任务的目标引用（订单号/退款号）；{@code params} 是
+     * 非聚合任务的结构化参数（账单导入的 渠道/商户/账单日、对账的账单日），两者互斥地承载
+     * "这次外部调用打向谁"。允许 {@code subjectId} 为空的前提是带了非空 {@code params}——
+     * 两者都空的任务无法重放，属于装配错误。
+     */
     record DurableJob(PublicId jobId, Kind kind, String dedupeKey, long tenantId, PublicId subjectId,
-                      Instant runAfter, int attempt, String traceId) {
+                      Instant runAfter, int attempt, String traceId, String params) {
 
         public DurableJob {
             Objects.requireNonNull(jobId, "jobId");
             Objects.requireNonNull(kind, "kind");
-            Objects.requireNonNull(subjectId, "subjectId");
             Objects.requireNonNull(runAfter, "runAfter");
             if (dedupeKey == null || dedupeKey.isBlank()) {
                 throw new IllegalArgumentException("任务必须携带去重键");
@@ -56,6 +62,18 @@ public interface DurableJobPort {
             if (attempt < 0) {
                 throw new IllegalArgumentException("尝试次数不得为负");
             }
+            if (subjectId == null && (params == null || params.isBlank())) {
+                throw new IllegalArgumentException("任务必须能定位目标：subjectId 与 params 至少携带一个");
+            }
+            if (params != null && params.length() > 1024) {
+                throw new IllegalArgumentException("任务参数不得超过 1024 字符");
+            }
+        }
+
+        /** 兼容入口：聚合型任务（有明确 subjectId、无附加参数）。 */
+        public DurableJob(PublicId jobId, Kind kind, String dedupeKey, long tenantId, PublicId subjectId,
+                          Instant runAfter, int attempt, String traceId) {
+            this(jobId, kind, dedupeKey, tenantId, subjectId, runAfter, attempt, traceId, null);
         }
 
         public static DurableJob immediate(PublicId jobId, Kind kind, long tenantId, PublicId subjectId,
@@ -63,8 +81,15 @@ public interface DurableJobPort {
             return new DurableJob(jobId, kind, kind.name() + ":" + subjectId, tenantId, subjectId, now, 0, traceId);
         }
 
+        /** 参数化任务（账单导入/逐单对账）：目标由 params 描述，去重键自带定位信息。 */
+        public static DurableJob parameterized(PublicId jobId, Kind kind, String dedupeKey, long tenantId,
+                                               String params, Instant runAfter, String traceId) {
+            return new DurableJob(jobId, kind, dedupeKey, tenantId, null, runAfter, 0, traceId, params);
+        }
+
         public DurableJob retryAt(Instant newRunAfter) {
-            return new DurableJob(jobId, kind, dedupeKey, tenantId, subjectId, newRunAfter, attempt + 1, traceId);
+            return new DurableJob(jobId, kind, dedupeKey, tenantId, subjectId, newRunAfter, attempt + 1, traceId,
+                    params);
         }
     }
 

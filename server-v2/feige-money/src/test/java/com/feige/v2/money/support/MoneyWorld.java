@@ -22,6 +22,7 @@ import com.feige.v2.money.application.PaymentApplicationService;
 import com.feige.v2.money.application.ReconciliationApplicationService;
 import com.feige.v2.money.application.RefundApplicationService;
 import com.feige.v2.money.application.SettlementApplicationService;
+import com.feige.v2.money.application.StatementApplicationService;
 import com.feige.v2.money.application.WalletApplicationService;
 import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.config.MoneyPolicy;
@@ -70,6 +71,7 @@ public final class MoneyWorld {
     public final InMemoryPorts.Jobs jobs = new InMemoryPorts.Jobs();
     public final InMemoryPorts.Audit auditTrail = new InMemoryPorts.Audit();
     public final InMemoryPorts.Books books = new InMemoryPorts.Books();
+    public final InMemoryPorts.Statements statementsStore = new InMemoryPorts.Statements();
     public final FakePaymentGateway gateway = new FakePaymentGateway();
 
     public final LedgerApplicationService ledger;
@@ -78,6 +80,7 @@ public final class MoneyWorld {
     public final SettlementApplicationService settlements;
     public final WalletApplicationService wallet;
     public final ReconciliationApplicationService reconciliation;
+    public final StatementApplicationService statements;
 
     private final Map<Long, Map<LedgerAccountType, LedgerAccount>> platformAccounts = new LinkedHashMap<>();
     private final Map<String, LedgerAccount> userAccounts = new LinkedHashMap<>();
@@ -103,6 +106,8 @@ public final class MoneyWorld {
                 idempotencyStore, events, auditTrail, unitOfWork, time, ids);
         this.reconciliation = new ReconciliationApplicationService(orderStore, refundStore, settlementStore,
                 walletStore, ledger, caseStore, books, events, auditTrail, unitOfWork, time, ids);
+        this.statements = new StatementApplicationService(gateway, statementsStore, orderStore, jobs, auditTrail,
+                configuredPolicy, unitOfWork, time, ids);
         provisionTenant(TENANT);
     }
 

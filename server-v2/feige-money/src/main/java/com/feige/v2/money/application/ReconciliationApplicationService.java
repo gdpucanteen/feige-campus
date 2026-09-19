@@ -99,6 +99,31 @@ public class ReconciliationApplicationService {
     }
 
     /**
+     * durable worker 入口：任务参数只可能带账单日；没带时按订单自身推导——
+     * 已收款用 paidAt 的 UTC 日（渠道账单按交易成功日记账），没收款用今天。
+     * 渠道侧规则是否参与由"该日账单是否已导入"决定，不让"账单还没下来"判成差异。
+     */
+    public ReconciliationReport reconcileFromQueue(PublicId paymentOrderId, String params) {
+        PaymentOrder order = orders.requireById(paymentOrderId);
+        LocalDate statementDate = null;
+        if (params != null && !params.isBlank()) {
+            for (String part : params.split("\\|")) {
+                if (part.startsWith("date=")) {
+                    statementDate = LocalDate.parse(part.substring("date=".length()));
+                }
+            }
+        }
+        if (statementDate == null) {
+            statementDate = order.paidAt() == null
+                    ? time.now().atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                    : order.paidAt().atZone(java.time.ZoneOffset.UTC).toLocalDate();
+        }
+        boolean statementLoaded = channelBooks.statementImported(order.channel(), order.merchantId(),
+                statementDate);
+        return reconcilePaymentOrder(paymentOrderId, statementDate, statementLoaded);
+    }
+
+    /**
      * 单笔订单四方对账。
      *
      * @param statementDate    渠道账单归属日；账单尚未导入时传当天并置 {@code statementLoaded=false}

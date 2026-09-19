@@ -237,8 +237,10 @@ public class PaymentApplicationService {
             // 外呼之后只剩"订单 CAS + 审计"两段写，它们必须同提交：只落一半会留下
             // "渠道已给预支付号、本地还是 CREATED"，下一次重投就是一次重复收款。
             // 边界刻意从 HTTP 之后才开始——事务跨越网络等待会把连接池变成串行队列。
+            // 收银台参数随订单落库（V20 checkout_params）：客户端轮询详情时才有调起收银台的凭据。
             PaymentOrder updated = unitOfWork.inTransaction(() -> {
-                PaymentOrder authorized = orders.save(order.authorized(ticket.channelTransactionId(), now),
+                PaymentOrder authorized = orders.save(
+                        order.authorized(ticket.channelTransactionId(), ticket.clientParams(), now),
                         order.expectedVersion());
                 auditSystem(authorized.tenantId(), "PAYMENT_CHANNEL_AUTHORIZED", RESOURCE_PAYMENT_ORDER,
                         authorized.orderId(), "OK", "channelTx=" + ticket.channelTransactionId(),
@@ -373,6 +375,35 @@ public class PaymentApplicationService {
             return saved;
         });
         return new CallbackResult(closed.orderId(), CallbackResult.Status.CLOSED, closed.state(), null, null);
+    }
+
+    /**
+     * durable worker 入口：关单后渠道仍收款的原路退回（{@code CHANNEL_REFUND_LATE_PAYMENT}）。
+     *
+     * <p>这条路径<b>没有本地退款单</b>：关单订单的资金从未入账，渠道退回的是"从未在账本上
+     * 出现过的钱"，本地不落任何分录；差异事实由 {@code raiseCompensation} 开的补偿工单承载。
+     * 出款号由订单号确定性派生，重复执行在渠道侧天然去重——本用例因此不需要本地幂等行。
+     */
+    public record LateRefundOutcome(PublicId orderId, PaymentGatewayPort.ChannelRefundOutcome outcome,
+                                    boolean stale) {
+    }
+
+    public LateRefundOutcome refundLatePaymentFromChannel(PublicId paymentOrderId) {
+        PaymentOrder order = orders.requireById(paymentOrderId);
+        Instant now = time.now();
+        if (order.state().holdsFunds() || order.state() == PaymentState.CREATED) {
+            // 订单还能正常推进到 PAID：晚付退款的前提（本地关单/失败）不成立，按过时任务结单，
+            // 真正的收款对齐交给回调/查询路径——在这里退款会把一笔本该入账的钱退回去。
+            return new LateRefundOutcome(order.orderId(), null, true);
+        }
+        PaymentGatewayPort.RefundReceipt receipt = gateway.refundLatePayment(order);
+        auditSystem(order.tenantId(), "PAYMENT_LATE_REFUND_" + receipt.outcome().name(), RESOURCE_PAYMENT_ORDER,
+                order.orderId(), receipt.outcome() == PaymentGatewayPort.ChannelRefundOutcome.SUCCEEDED ? "OK"
+                        : receipt.outcome().name(),
+                "outRefundNo=" + PaymentGatewayPort.latePaymentRefundNo(order.orderId())
+                        + " channelTx=" + order.channelTransactionId(),
+                order.traceId(), now);
+        return new LateRefundOutcome(order.orderId(), receipt.outcome(), false);
     }
 
     public PaymentOrder requireOrder(PublicId paymentOrderId) {

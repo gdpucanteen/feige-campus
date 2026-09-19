@@ -136,10 +136,14 @@ final class V2MoneyEndpointHarness {
 
     static PaymentOrder order(long tenantId, PaymentChannel channel, PaymentState state, long amountMinor,
                               long refundedMinor) {
+        // AUTHORIZED 订单带一份收银台参数，供断言"详情下发 gatewayParams、新单省略"。
         return PaymentOrder.restore(ORDER, tenantId, STUDENT, WALLET, WALLET, MERCHANT, channel,
                 cny(amountMinor), state, cny(refundedMinor), "CH-TX-1", null, "trace-1", T0,
                 T0.plusSeconds(1_800), state == PaymentState.CREATED || state == PaymentState.AUTHORIZED ? null : T0,
-                T0.plusSeconds(60), 2L);
+                T0.plusSeconds(60), 2L,
+                state == PaymentState.AUTHORIZED
+                        ? java.util.Map.of("appId", "wx-app", "prepayId", "prep-1", "signType", "RSA")
+                        : java.util.Map.of());
     }
 
     static RefundOrder refund(long tenantId, RefundState state, long amountMinor) {

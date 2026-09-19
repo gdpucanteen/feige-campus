@@ -60,7 +60,7 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
             field(name("idempotency_record", "completed_at"), java.time.LocalDateTime.class);
 
     private static final Field<?>[] COLUMNS = {SCOPED_KEY, REQUEST_HASH, ACTOR_ID, DIGEST_CIPHERTEXT, SNAPSHOT,
-            CREATED_AT, COMPLETED_AT};
+            CREATED_AT, COMPLETED_AT, EXPIRES_AT};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -127,9 +127,28 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
             if (replayed.completed()) {
                 return replayed;
             }
+            if (isExpired(existing, now)) {
+                // 过期接管（HANDOFF §15.5.5）：占有未完成但保留期已过——发单方已死。
+                // §16 起 reserve 与 complete 在同一事务里提交，新代码不会产生这种行；
+                // 这里兜的是历史遗留行。不接管的话，这把键会永久返回 IDEMPOTENT_REPLAY，
+                // 客户端只能换键重试——而换键在支付/退款上等于绕开幂等。
+                // FOR UPDATE 持有期间删除再重占：并发接管的另一方会在插入时撞新行、
+                // 回读到"未过期的受理中"记录，按重放等待，不会双占。
+                dsl.deleteFrom(RECORD)
+                        .where(SCOPED_KEY.eq(requireKey(scopedKey)))
+                        .and(COMPLETED_AT.isNull())
+                        .execute();
+                return reserve(scopedKey, actorId, requestDigest, now);
+            }
             // 仍在受理中：返回"非本次创建"的占位，调用方按 IDEMPOTENT_REPLAY 提示稍后重试。
             return replayed;
         }
+    }
+
+    /** 占有是否已过期：expires_at 为空的行（身份侧/历史行）永不接管，保守优先。 */
+    private boolean isExpired(Record row, Instant now) {
+        java.time.LocalDateTime expiresAt = row.get(EXPIRES_AT);
+        return expiresAt != null && expiresAt.isBefore(utc(now));
     }
 
     @Override

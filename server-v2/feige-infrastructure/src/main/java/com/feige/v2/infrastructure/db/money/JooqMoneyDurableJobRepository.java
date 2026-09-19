@@ -57,6 +57,7 @@ public final class JooqMoneyDurableJobRepository implements DurableJobPort {
     private static final Field<String> BUSINESS_KEY = field(name("durable_job", "business_key"), String.class);
     private static final Field<Long> TENANT = field(name("durable_job", "tenant_id"), Long.class);
     private static final Field<byte[]> PAYLOAD = field(name("durable_job", "payload_ciphertext"), byte[].class);
+    private static final Field<String> PARAMS = field(name("durable_job", "params_json"), String.class);
     private static final Field<String> STATE = field(name("durable_job", "state"), String.class);
     private static final Field<java.time.LocalDateTime> RUN_AFTER =
             field(name("durable_job", "run_after"), java.time.LocalDateTime.class);
@@ -74,9 +75,9 @@ public final class JooqMoneyDurableJobRepository implements DurableJobPort {
     private static final Field<java.time.LocalDateTime> FINISHED_AT =
             field(name("durable_job", "finished_at"), java.time.LocalDateTime.class);
 
-    /** 领取后要还原 {@link DurableJob} 所需的列；与执行无关的列（账单游标、时间戳）不读。 */
-    private static final Field<?>[] CLAIM_COLUMNS = {ID, JOB_TYPE, BUSINESS_KEY, TENANT, PAYLOAD, RUN_AFTER,
-            ATTEMPTS, TRACE_ID};
+    /** 领取后要还原 {@link DurableJob} 所需的列；与执行无关的列（时间戳）不读。 */
+    private static final Field<?>[] CLAIM_COLUMNS = {ID, JOB_TYPE, BUSINESS_KEY, TENANT, PAYLOAD, PARAMS,
+            RUN_AFTER, ATTEMPTS, TRACE_ID};
 
     /** 可被资金 worker 回填的状态：排队中/执行中/待重试。 */
     private static final List<String> OPEN_STATES = List.of("READY", "RUNNING", "RETRY");
@@ -105,7 +106,9 @@ public final class JooqMoneyDurableJobRepository implements DurableJobPort {
                     .set(JOB_TYPE, job.kind().name())
                     .set(BUSINESS_KEY, requireDedupeKey(job))
                     .set(TENANT, job.tenantId())
-                    .set(PAYLOAD, bytes(job.subjectId()))
+                    // 非聚合任务（IMPORT_*）没有主体订单：payload 两列按"subjectId 为空则 params 必有"互补落库。
+                    .set(PAYLOAD, job.subjectId() == null ? null : bytes(job.subjectId()))
+                    .set(PARAMS, job.params())
                     .set(STATE, "READY")
                     .set(RUN_AFTER, utc(job.runAfter()))
                     .set(ATTEMPTS, job.attempt())
@@ -235,11 +238,13 @@ public final class JooqMoneyDurableJobRepository implements DurableJobPort {
 
     private DurableJob mapClaimed(Record row) {
         PublicId jobId = id(requireColumn(row.get(ID), "id", "资金任务", row.get(BUSINESS_KEY)));
+        byte[] payload = row.get(PAYLOAD);
         return new DurableJob(jobId, Kind.valueOf(row.get(JOB_TYPE)), row.get(BUSINESS_KEY),
                 requireColumn(row.get(TENANT), "tenant_id", "资金任务", jobId),
-                id(requireColumn(row.get(PAYLOAD), "payload_ciphertext", "资金任务", jobId)),
+                payload == null ? null : id(payload),
                 instant(requireColumn(row.get(RUN_AFTER), "run_after", "资金任务", jobId)),
-                requireColumn(row.get(ATTEMPTS), "attempts", "资金任务", jobId), row.get(TRACE_ID));
+                requireColumn(row.get(ATTEMPTS), "attempts", "资金任务", jobId), row.get(TRACE_ID),
+                row.get(PARAMS));
     }
 
     /** 租户约束之外的第二条入队前提：去重键缺失会让"同一外部调用只排队一次"失效。 */

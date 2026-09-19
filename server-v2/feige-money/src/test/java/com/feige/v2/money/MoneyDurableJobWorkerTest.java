@@ -4,20 +4,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
 import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.application.RefundApplicationService;
+import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.domain.payment.PaymentState;
 import com.feige.v2.money.domain.payment.RefundState;
 import com.feige.v2.money.port.DurableJobPort.DurableJob;
 import com.feige.v2.money.port.DurableJobPort.Kind;
+import com.feige.v2.money.port.PaymentGatewayPort;
+import com.feige.v2.money.port.ReconciliationPort;
 import com.feige.v2.money.support.MoneyWorld;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,7 +41,7 @@ class MoneyDurableJobWorkerTest {
 
     private final MoneyWorld world = new MoneyWorld();
     private final MoneyDurableJobWorker worker = new MoneyDurableJobWorker(world.jobs, world.payments,
-            world.refunds, world.policy, world.time);
+            world.refunds, world.statements, world.reconciliation, world.policy, world.time);
 
     @Test
     @DisplayName("每张新订单出生时就带关单任务：否则过期单永远停在 CREATED")
@@ -99,31 +104,125 @@ class MoneyDurableJobWorkerTest {
     }
 
     @Test
-    @DisplayName("没有领域出口的类型拒绝领取，队列里的行原样留着（不领、不结、不洗成成功）")
-    void refusesToClaimKindsWithoutExit() {
-        world.jobs.schedule(DurableJob.immediate(PublicId.random(), Kind.IMPORT_CHANNEL_STATEMENT,
-                MoneyWorld.TENANT, PublicId.random(), world.time.now(), null));
+    @DisplayName("退款停在 PROCESSING 时查询任务是唯一收敛手段：渠道终态前按查询延迟重排，不重发出金请求")
+    void keepsQueryingRefundUntilFinal() {
+        PaymentOrder order = world.paidTopUp(buyer, wallet(), 5_000L);
+        RefundApplicationService.RefundResult refund = world.refunds.initiateRefund(
+                new RefundApplicationService.InitiateRefundCommand(MoneyWorld.TENANT, order.orderId(), buyer,
+                        null, MoneyWorld.cny(1_000), "用户申请退款", world.nextKey("refund"), null));
+        // submitToChannel 已经把退款推进到 PROCESSING 并排了一张查询任务；把它领掉但渠道仍回 PROCESSING。
+        worker.drain(Kind.CHANNEL_CREATE_REFUND, WORKER, 10, LEASE);
+        int refundCallsBefore = world.gateway.refundCalls();
 
-        assertThatThrownBy(() -> worker.drain(Kind.IMPORT_CHANNEL_STATEMENT, WORKER, 10, LEASE))
-                .isInstanceOf(V2Exception.class)
-                .extracting(error -> ((V2Exception) error).errorCode())
-                .isEqualTo(ErrorCode.CAPABILITY_NOT_CONFIGURED);
+        MoneyDurableJobWorker.DrainOutcome outcome = worker.drain(Kind.CHANNEL_QUERY_REFUND, WORKER, 10, LEASE);
 
-        assertThat(world.jobs.pending()).extracting(DurableJob::kind).containsExactly(Kind.IMPORT_CHANNEL_STATEMENT);
-        assertThat(world.jobs.leaseOwner(world.jobs.pending().get(0).jobId())).isNull();
+        assertThat(outcome.retried()).isEqualTo(1);
+        assertThat(world.gateway.refundCalls()).as("查询路径绝不允许再次提交出金")
+                .isEqualTo(refundCallsBefore);
+        assertThat(world.gateway.queryRefundCalls()).isEqualTo(1);
+        assertThat(world.refunds.requireRefund(refund.refundId()).state()).isEqualTo(RefundState.PROCESSING);
+
+        // 渠道给出成功终态：退款推进到 SUCCEEDED 并结单。重投的查询任务带 gatewayQueryDelay 退避，先推进时间。
+        world.gateway.queryRefundAnswersWith(PaymentGatewayPort.ChannelRefundOutcome.SUCCEEDED);
+        world.time.advance(world.policy.gatewayQueryDelay());
+        MoneyDurableJobWorker.DrainOutcome finalOutcome =
+                worker.drain(Kind.CHANNEL_QUERY_REFUND, WORKER, 10, LEASE);
+        assertThat(finalOutcome.succeeded()).isEqualTo(1);
+        assertThat(world.refunds.requireRefund(refund.refundId()).state()).isEqualTo(RefundState.SUCCEEDED);
     }
 
     @Test
-    @DisplayName("有出口与没出口的类型互补且互斥：新类型不会因为没人登记而被静默跳过")
-    void ownedAndUnownedPartitionEveryKind() {
-        assertThat(worker.ownedKinds()).containsExactlyInAnyOrder(Kind.CHANNEL_CREATE_PAYMENT,
-                Kind.CHANNEL_QUERY_PAYMENT, Kind.CLOSE_EXPIRED_PAYMENT, Kind.CHANNEL_CREATE_REFUND);
-        assertThat(worker.unownedKinds()).containsExactlyInAnyOrder(Kind.CHANNEL_QUERY_REFUND,
-                Kind.CHANNEL_REFUND_LATE_PAYMENT, Kind.IMPORT_CHANNEL_STATEMENT, Kind.RECONCILE_PAYMENT_ORDER);
-        Set<Kind> union = new java.util.HashSet<>(worker.ownedKinds());
-        union.addAll(worker.unownedKinds());
-        assertThat(union).containsExactlyInAnyOrder(Kind.values());
-        assertThat(union).hasSize(Kind.values().length);
+    @DisplayName("关单后渠道仍收款：原路退回执行且本地不动任何资金事实（补偿工单已在排队前开出）")
+    void refundsLatePaymentAfterClose() {
+        PaymentOrder order = newTopUpOrder();
+        worker.drain(Kind.CHANNEL_CREATE_PAYMENT, WORKER, 10, LEASE);
+        world.time.advance(world.ttl().plus(world.policy.gatewayQueryDelay()).plusSeconds(1));
+        // 渠道仍回 PENDING：关单任务查一次渠道（结果未知）后把订单关掉。
+        assertThat(worker.drain(Kind.CLOSE_EXPIRED_PAYMENT, WORKER, 10, LEASE).succeeded()).isEqualTo(1);
+        assertThat(world.payments.requireOrder(order.orderId()).state()).isEqualTo(PaymentState.CLOSED);
+        // 关单之后渠道才确认收款：状态机进不去 → 走补偿路径开工单并排队晚付退款任务。
+        world.payments.handleCallback(world.callback(world.payments.requireOrder(order.orderId()),
+                world.channelTxOf(world.payments.requireOrder(order.orderId())),
+                PaymentGatewayPort.ChannelPayOutcome.PAID, order.amount(), MoneyWorld.MERCHANT, true));
+        assertThat(world.payments.requireOrder(order.orderId()).state()).as("晚付回调不改本地状态")
+                .isEqualTo(PaymentState.CLOSED);
+
+        assertThat(world.jobs.pending()).extracting(DurableJob::kind)
+                .contains(Kind.CHANNEL_REFUND_LATE_PAYMENT);
+        MoneyDurableJobWorker.DrainOutcome outcome =
+                worker.drain(Kind.CHANNEL_REFUND_LATE_PAYMENT, WORKER, 10, LEASE);
+
+        assertThat(outcome.succeeded()).isEqualTo(1);
+        assertThat(world.gateway.lateRefundCalls()).isEqualTo(1);
+        assertThat(world.payments.requireOrder(order.orderId()).state()).isEqualTo(PaymentState.CLOSED);
+        // 晚付退款不落任何本地分录：关单订单的资金从未入账，账本上也没有任何东西可退。
+        assertThat(world.ledgerBalance(world.cash(MoneyWorld.TENANT).accountId(), LedgerBalanceSlot.AVAILABLE))
+                .isEqualTo(Money.ofMinor(0L, "CNY"));
+        assertThat(world.refunds.refundsOfOrder(order.orderId())).as("没有退款单").isEmpty();
+    }
+
+    @Test
+    @DisplayName("账单导入任务：拉取+落库+为涉事订单排对账任务，重复导入不再重排")
+    void importsStatementAndSchedulesReconciles() {
+        PaymentOrder order = world.paidTopUp(buyer, wallet(), 5_000L);
+        LocalDate billDate = LocalDate.of(2026, 3, 1);
+        world.gateway.statementContains(List.of(new ReconciliationPort.ChannelStatementLine(
+                PaymentChannel.WECHAT, MoneyWorld.MERCHANT, billDate, order.orderId(), "CH-TX-BILL-1",
+                MoneyWorld.cny(5_000), true, null)));
+
+        String params = "channel=WECHAT|merchant=" + MoneyWorld.MERCHANT + "|date=" + billDate;
+        world.jobs.schedule(DurableJob.parameterized(PublicId.random(), Kind.IMPORT_CHANNEL_STATEMENT,
+                Kind.IMPORT_CHANNEL_STATEMENT + ":WECHAT:" + MoneyWorld.MERCHANT + ":" + billDate,
+                MoneyWorld.TENANT, params, world.time.now(), null));
+        MoneyDurableJobWorker.DrainOutcome outcome =
+                worker.drain(Kind.IMPORT_CHANNEL_STATEMENT, WORKER, 10, LEASE);
+
+        assertThat(outcome.succeeded()).isEqualTo(1);
+        assertThat(world.gateway.statementFetchCalls()).isEqualTo(1);
+        assertThat(world.statementsStore.rows()).hasSize(1);
+        assertThat(world.jobs.pending()).extracting(DurableJob::kind)
+                .contains(Kind.RECONCILE_PAYMENT_ORDER);
+
+        // 重复导入（换任务的键、同一份账单）：账单行在落库侧幂等，RECONCILE 去重键挡住第二张对账任务。
+        world.jobs.schedule(DurableJob.parameterized(PublicId.random(), Kind.IMPORT_CHANNEL_STATEMENT,
+                Kind.IMPORT_CHANNEL_STATEMENT + ":WECHAT:" + MoneyWorld.MERCHANT + ":" + billDate + ":again",
+                MoneyWorld.TENANT, params, world.time.now(), null));
+        worker.drain(Kind.IMPORT_CHANNEL_STATEMENT, WORKER, 10, LEASE);
+        assertThat(world.gateway.statementFetchCalls()).isEqualTo(2);
+        assertThat(world.statementsStore.rows()).as("账单行幂等").hasSize(1);
+        long reconcileJobs = world.jobs.pending().stream()
+                .filter(job -> job.kind() == Kind.RECONCILE_PAYMENT_ORDER).count();
+        assertThat(reconcileJobs).as("对账任务按 (订单,账单日) 去重").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("逐单对账任务：账单已导入时渠道侧规则参与，干净订单结单不产生工单")
+    void reconcilesOrderFromQueue() {
+        PaymentOrder order = world.paidTopUp(buyer, wallet(), 5_000L);
+        LocalDate billDate = LocalDate.of(2026, 3, 1);
+        // 渠道账单与本地事实完全一致（含渠道交易号）：对账应当干净。
+        world.books.add(new ReconciliationPort.ChannelStatementLine(PaymentChannel.WECHAT, MoneyWorld.MERCHANT,
+                billDate, order.orderId(), world.channelTxOf(order), MoneyWorld.cny(5_000), true, null));
+
+        MoneyDurableJobWorker.DrainOutcome outcome = worker.drain(Kind.RECONCILE_PAYMENT_ORDER, WORKER, 10, LEASE);
+
+        // 没有排过 RECONCILE 任务：领不到任何行——这本身就是"对账任务必须先被排产"的编排证明。
+        assertThat(outcome.claimed()).isZero();
+        world.jobs.schedule(new DurableJob(PublicId.random(), Kind.RECONCILE_PAYMENT_ORDER,
+                Kind.RECONCILE_PAYMENT_ORDER + ":" + order.orderId() + ":" + billDate,
+                MoneyWorld.TENANT, order.orderId(), world.time.now(), 0, null, "date=" + billDate));
+        MoneyDurableJobWorker.DrainOutcome second =
+                worker.drain(Kind.RECONCILE_PAYMENT_ORDER, WORKER, 10, LEASE);
+        assertThat(second.succeeded()).isEqualTo(1);
+        assertThat(world.caseStore.all()).as("四方一致时不开补偿工单").isEmpty();
+    }
+
+    @Test
+    @DisplayName("八类任务全部有领域出口：ownedKinds 覆盖 Kind 全集，新增类型漏登记即红")
+    void ownsEveryKind() {
+        assertThat(worker.ownedKinds()).containsExactlyInAnyOrder(Kind.values());
+        Set<Kind> declarationOrderCheck = new java.util.HashSet<>(worker.ownedKinds());
+        assertThat(declarationOrderCheck).hasSize(Kind.values().length);
     }
 
     @Test

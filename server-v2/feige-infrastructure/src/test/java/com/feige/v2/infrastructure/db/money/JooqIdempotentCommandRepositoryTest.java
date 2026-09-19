@@ -30,7 +30,8 @@ class JooqIdempotentCommandRepositoryTest {
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Field<?>[] COLUMNS = columns("scoped_key", "request_hash", "actor_id",
-            "request_digest_ciphertext", "response_snapshot_ciphertext", "created_at", "completed_at");
+            "request_digest_ciphertext", "response_snapshot_ciphertext", "created_at", "completed_at",
+            "expires_at");
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final AesGcmCipher cipher = new AesGcmCipher(KEY_32);
@@ -60,7 +61,8 @@ class JooqIdempotentCommandRepositoryTest {
         db.enqueueDuplicateKey("PRIMARY");
         db.enqueueRows(COLUMNS, new Object[] {SCOPED, JooqIdempotentCommandRepository.sha256Hex(
                 "order-1|CNY:100|null"), UuidBytes.toBytes(PublicId.random().uuid()), sealed, null,
-                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), null});
+                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), null,
+                java.time.LocalDateTime.ofInstant(T0.plus(Duration.ofDays(7)), java.time.ZoneOffset.UTC)});
 
         var record = repository.reserve(SCOPED, PublicId.random(), "order-1|CNY:100|null", T0);
 
@@ -76,7 +78,8 @@ class JooqIdempotentCommandRepositoryTest {
         db.enqueueDuplicateKey("PRIMARY");
         db.enqueueRows(COLUMNS, new Object[] {SCOPED, JooqIdempotentCommandRepository.sha256Hex(
                 "order-1|CNY:100|null"), null, null, null,
-                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), null});
+                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), null,
+                java.time.LocalDateTime.ofInstant(T0.plus(Duration.ofDays(7)), java.time.ZoneOffset.UTC)});
 
         V2Exception thrown = org.assertj.core.api.Assertions.catchThrowableOfType(
                 () -> repository.reserve(SCOPED, PublicId.random(), "order-1|CNY:1|null", T0), V2Exception.class);
@@ -111,16 +114,40 @@ class JooqIdempotentCommandRepositoryTest {
         assertThat(db.wherePart()).contains("`completed_at` is null");
     }
 
+    @Test
+    @DisplayName("过期接管：占有未完成且 expires_at 已过 → 删除重占，本次调用成为占有者而不是永远 REPLAY")
+    void expiredUncompletedRowIsTakenOver() {
+        String digest = "order-1|CNY:100|null";
+        db.enqueueDuplicateKey("PRIMARY");
+        // 判重的 FOR UPDATE 回读：未完成、保留期（7 天）已过的遗留行。
+        db.enqueueRows(COLUMNS, inFlightRow(digest, java.time.LocalDateTime.ofInstant(T0.minusSeconds(1),
+                java.time.ZoneOffset.UTC)));
+
+        var record = repository.reserve(SCOPED, PublicId.random(), digest, T0);
+
+        assertThat(record.createdThisCall()).as("接管后本次调用就是占有者").isTrue();
+        RecordingDatabase.Executed delete = db.executed().stream()
+                .filter(statement -> statement.normalised().startsWith("delete"))
+                .findFirst().orElseThrow();
+        assertThat(delete.wherePart()).as("接管只清除未完成的占有").contains("`completed_at` is null");
+    }
+
     private Object[] inFlightRow() {
-        return new Object[] {SCOPED, JooqIdempotentCommandRepository.sha256Hex("d"), null, null, null,
-                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), null};
+        return inFlightRow("d", java.time.LocalDateTime.ofInstant(T0.plus(Duration.ofDays(7)),
+                java.time.ZoneOffset.UTC));
+    }
+
+    private Object[] inFlightRow(String digest, java.time.LocalDateTime expiresAt) {
+        return new Object[] {SCOPED, JooqIdempotentCommandRepository.sha256Hex(digest), null, null, null,
+                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), null, expiresAt};
     }
 
     private Object[] completedRow(PublicId refundId) {
         byte[] snapshot = cipher.encrypt(refundId.value(), "money:idempotency:" + SCOPED + ":result");
         return new Object[] {SCOPED, JooqIdempotentCommandRepository.sha256Hex("d"), null, null, snapshot,
                 java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC),
-                java.time.LocalDateTime.ofInstant(T0.plusSeconds(30), java.time.ZoneOffset.UTC)};
+                java.time.LocalDateTime.ofInstant(T0.plusSeconds(30), java.time.ZoneOffset.UTC),
+                java.time.LocalDateTime.ofInstant(T0.plus(Duration.ofDays(7)), java.time.ZoneOffset.UTC)};
     }
 
     private static Field<?>[] columns(String... names) {

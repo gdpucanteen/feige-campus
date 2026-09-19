@@ -38,6 +38,12 @@ public interface ReconciliationPort {
     Optional<ChannelStatementLine> findLine(PaymentChannel channel, String merchantId, LocalDate statementDate,
                                             PublicId paymentOrderId);
 
+    /**
+     * 指定商户该账单日是否已导入过账单。逐单对账用它区分"渠道侧干净"与"账单还没下来"
+     * ——未导入就参与渠道侧规则，会把等待判成差异。
+     */
+    boolean statementImported(PaymentChannel channel, String merchantId, LocalDate statementDate);
+
     /** 渠道账单的一行。 */
     record ChannelStatementLine(PaymentChannel channel, String merchantId, LocalDate statementDate,
                                 PublicId paymentOrderId, String channelTransactionId, Money billedAmount,

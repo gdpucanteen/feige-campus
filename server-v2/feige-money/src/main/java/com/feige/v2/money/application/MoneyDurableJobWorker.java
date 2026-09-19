@@ -3,7 +3,6 @@ package com.feige.v2.money.application;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,15 +24,18 @@ import com.feige.v2.money.port.PaymentGatewayPort;
  * ——请求线程里"事务提交后发 HTTP"会在提交与调用之间崩溃，留下"本地有单、渠道无单"；
  * 放到这里，进程崩溃后同一任务按租约被接管重放，重复外呼由渠道请求号与账本幂等键兜住。
  *
- * <p><b>本类只编排，不判定业务</b>：每种任务对应一个既有用例入口（{@code invokeChannelCreate}、
- * {@code confirmPaymentFromQuery}、{@code closeExpiredPayment}、{@code submitToChannel}），
- * 用例自己决定状态怎么推进、要不要再排一张后续任务；这里只看返回值决定"结单"还是"退避重投"。
+ * <p><b>本类只编排，不判定业务</b>：每种任务对应一个既有用例入口
+ * （{@code invokeChannelCreate}、{@code confirmPaymentFromQuery}、{@code closeExpiredPayment}、
+ * {@code submitToChannel}、{@code queryRefundFromChannel}、{@code refundLatePaymentFromChannel}、
+ * {@code importStatement}、{@code reconcileFromQueue}），用例自己决定状态怎么推进、
+ * 要不要再排一张后续任务；这里只看返回值决定"结单"还是"退避重投"。
  * 任何"如果订单是 X 就改成 Y"出现在本类，都说明领域规则漏到了执行层。
  *
- * <p><b>只领取自己确有出口的类型</b>（{@link #ownedKinds()}）：其余类型（{@link #unownedKinds()}）
- * 的领域用例还不存在，宁可让任务留在队列里可被数出来，也不领进来然后就地标成功——
- * "领了却什么都没做"会把一条真实的资金差异洗成 SUCCEEDED，比排队不动更危险。
- * 未领取行的堆积由 {@code durable_job} 的 READY/RETRY 计数暴露给运维（见台账登记）。
+ * <p>八类任务全部有领域出口（HANDOFF §15.5.1 的四类缺口已闭合）：
+ * 没有出口的类型宁可留在队列里可数，也不领进来就地标成功——"领了却什么都没做"
+ * 会把一条真实的资金差异洗成 SUCCEEDED，比排队不动更危险。外部能力未配置时
+ * （渠道证书缺失等），用例抛 503 → 这里转"带原因的退避重投"，预算耗尽置 FAILED，
+ * 差异可见且有尽头。
  */
 public final class MoneyDurableJobWorker {
 
@@ -59,44 +61,36 @@ public final class MoneyDurableJobWorker {
     private final DurableJobPort jobs;
     private final PaymentApplicationService payments;
     private final RefundApplicationService refunds;
+    private final StatementApplicationService statements;
+    private final ReconciliationApplicationService reconciliations;
     private final MoneyPolicy policy;
     private final TimeProvider time;
     private final Map<Kind, TaskHandler> handlers = new LinkedHashMap<>();
 
     public MoneyDurableJobWorker(DurableJobPort jobs, PaymentApplicationService payments,
-                                 RefundApplicationService refunds, MoneyPolicy policy, TimeProvider time) {
+                                 RefundApplicationService refunds, StatementApplicationService statements,
+                                 ReconciliationApplicationService reconciliations, MoneyPolicy policy,
+                                 TimeProvider time) {
         this.jobs = Objects.requireNonNull(jobs, "jobs");
         this.payments = Objects.requireNonNull(payments, "payments");
         this.refunds = Objects.requireNonNull(refunds, "refunds");
+        this.statements = Objects.requireNonNull(statements, "statements");
+        this.reconciliations = Objects.requireNonNull(reconciliations, "reconciliations");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.time = Objects.requireNonNull(time, "time");
         handlers.put(Kind.CHANNEL_CREATE_PAYMENT, this::createPaymentAtChannel);
         handlers.put(Kind.CHANNEL_QUERY_PAYMENT, this::queryPaymentAtChannel);
         handlers.put(Kind.CLOSE_EXPIRED_PAYMENT, this::closeExpiredPayment);
         handlers.put(Kind.CHANNEL_CREATE_REFUND, this::submitRefundToChannel);
+        handlers.put(Kind.CHANNEL_QUERY_REFUND, this::queryRefundAtChannel);
+        handlers.put(Kind.CHANNEL_REFUND_LATE_PAYMENT, this::refundLatePaymentAtChannel);
+        handlers.put(Kind.IMPORT_CHANNEL_STATEMENT, this::importChannelStatement);
+        handlers.put(Kind.RECONCILE_PAYMENT_ORDER, this::reconcilePaymentOrder);
     }
 
     /** 有领域出口、因此会被领取的任务类型。 */
     public Set<Kind> ownedKinds() {
         return Set.copyOf(handlers.keySet());
-    }
-
-    /**
-     * 没有领域出口、因此<b>不领取</b>的任务类型。每一项都对应一处尚未建成的用例，不是遗漏：
-     * <ul>
-     *   <li>{@code CHANNEL_QUERY_REFUND}：{@link PaymentGatewayPort} 只有 {@code refund(...)}，
-     *       没有"查退款结果"的出口，退款停在 PROCESSING 时无处可查；</li>
-     *   <li>{@code CHANNEL_REFUND_LATE_PAYMENT}：关单后渠道仍收款要"按原交易退回"，而
-     *       {@link RefundApplicationService} 的入口是退款单号，这条路径没有退款单；</li>
-     *   <li>{@code IMPORT_CHANNEL_STATEMENT}：渠道账单由 {@code ReconciliationPort} 现读现比，
-     *       没有"导入落库"的用例；</li>
-     *   <li>{@code RECONCILE_PAYMENT_ORDER}：对账需要账单日期，而任务只带主体 ID（没有日期列）。</li>
-     * </ul>
-     */
-    public Set<Kind> unownedKinds() {
-        Set<Kind> rest = new LinkedHashSet<>(List.of(Kind.values()));
-        rest.removeAll(handlers.keySet());
-        return Set.copyOf(rest);
     }
 
     /**
@@ -110,7 +104,7 @@ public final class MoneyDurableJobWorker {
         TaskHandler handler = handlers.get(Objects.requireNonNull(kind, "kind"));
         if (handler == null) {
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("资金任务类型 " + kind
-                    + " 没有领域出口，拒绝领取（详见 MoneyDurableJobWorker#unownedKinds）");
+                    + " 没有领域出口，拒绝领取");
         }
         Instant now = time.now();
         List<DurableJob> claimed = jobs.claimDue(kind, workerId, now, limit, lease);
@@ -149,7 +143,7 @@ public final class MoneyDurableJobWorker {
         }
     }
 
-    // ------------------------------------------------------------------ 四类有出口的任务
+    // ------------------------------------------------------------------ 八类有出口的任务
 
     private Decision createPaymentAtChannel(DurableJob job) {
         PaymentApplicationService.ChannelInvocationResult result = payments.invokeChannelCreate(job.subjectId());
@@ -181,6 +175,41 @@ public final class MoneyDurableJobWorker {
      */
     private Decision submitRefundToChannel(DurableJob job) {
         refunds.submitToChannel(job.subjectId());
+        return new Finished();
+    }
+
+    /** 查询渠道退款结果：仍停在 PROCESSING 说明渠道还没给终态，按查询延迟再来一轮。 */
+    private Decision queryRefundAtChannel(DurableJob job) {
+        RefundApplicationService.RefundResult result = refunds.queryRefundFromChannel(job.subjectId());
+        return result.state() == com.feige.v2.money.domain.payment.RefundState.PROCESSING
+                ? new Retry("渠道退款仍在处理，稍后再查", policy.gatewayQueryDelay())
+                : new Finished();
+    }
+
+    /**
+     * 关单后渠道仍收款的原路退回。FAILED 即结单：补偿工单已在排队任务之前开出，
+     * 人工通道已就位；确定性出款号的重复失败靠人看，不靠无限重试。
+     */
+    private Decision refundLatePaymentAtChannel(DurableJob job) {
+        PaymentApplicationService.LateRefundOutcome outcome = payments.refundLatePaymentFromChannel(job.subjectId());
+        if (outcome.stale()) {
+            return new Finished();
+        }
+        return switch (outcome.outcome()) {
+            case SUCCEEDED, FAILED -> new Finished();
+            case PROCESSING, UNKNOWN -> new Retry("渠道晚付退款未到终态，稍后再查", policy.gatewayQueryDelay());
+        };
+    }
+
+    /** 拉取并落库渠道账单，并为涉事订单排逐单对账任务。 */
+    private Decision importChannelStatement(DurableJob job) {
+        statements.importFromJob(job.tenantId(), job.params(), job.traceId());
+        return new Finished();
+    }
+
+    /** 逐单四方对账：差异在用例内开工单，本层不重复判差异。 */
+    private Decision reconcilePaymentOrder(DurableJob job) {
+        reconciliations.reconcileFromQueue(job.subjectId(), job.params());
         return new Finished();
     }
 
