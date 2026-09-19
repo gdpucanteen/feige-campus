@@ -1,0 +1,67 @@
+/**
+ * V2 小程序平行页面共享工具：五态、错误码文案、金额/时间展示、UUIDv7。
+ *
+ * 只依赖 v2 client（绝不 import V1 页面/组件/服务）；
+ * 错误文案按服务端稳定错误码渲染，`message` 仅在契约信封完整时兜底展示。
+ */
+import { NetworkError, V2ApiError } from '../../services/api/client'
+
+/** 页面五态：加载中 / 空态 / 错误态 / 成功态 / 提交中。 */
+export type PagePhase = 'loading' | 'empty' | 'error' | 'success' | 'submitting'
+
+/**
+ * 学生认证可见性家族：命中任一稳定码都渲染同一条引导文案，
+ * 引导用户去完成认证而不是暴露"内容存在但你看不了"之外的实施细节。
+ */
+export const STUDENT_VERIFY_FAMILY: ReadonlySet<string> = new Set([
+  'STUDENT_VERIFICATION_REQUIRED',
+  'STUDENT_VERIFICATION_PENDING',
+  'STUDENT_VERIFICATION_REJECTED',
+  'STUDENT_VERIFICATION_EXPIRED',
+  'STUDENT_VERIFICATION_REVOKED',
+  'CONTENT_VISIBILITY_DENIED',
+])
+
+export const STUDENT_VERIFY_GUIDE_TEXT = '完成学生认证后可查看'
+
+/** 按服务端错误码渲染文案：稳定码优先，契约信封 message 兜底，非信封错误保守描述。 */
+export function errorTextOf(error: unknown, fallback = '请求失败，请稍后重试'): string {
+  if (error instanceof V2ApiError) {
+    if (STUDENT_VERIFY_FAMILY.has(error.code)) return STUDENT_VERIFY_GUIDE_TEXT
+    if (error.envelope) return error.message || fallback
+    return fallback
+  }
+  if (error instanceof NetworkError) return '网络不稳定，请检查网络后重试'
+  return fallback
+}
+
+/**
+ * 金额展示：`*Minor` 整数（分）→ 字符串。只做整数运算，禁止浮点参与金额。
+ * 负数（如账本冲正）保留符号。
+ */
+export function formatMoney(amountMinor: number, currency = 'CNY'): string {
+  const sign = amountMinor < 0 ? '-' : ''
+  const abs = Math.abs(Math.trunc(amountMinor))
+  const symbol = currency === 'CNY' ? '¥' : `${currency} `
+  return `${sign}${symbol}${Math.floor(abs / 100)}.${(abs % 100).toString().padStart(2, '0')}`
+}
+
+/** RFC3339 → `YYYY-MM-DD HH:mm`（本地展示截断，不做时区换算承诺）。 */
+export function formatDateTime(value: string | undefined): string {
+  if (!value) return ''
+  return value.slice(0, 16).replace('T', ' ')
+}
+
+/**
+ * 客户端生成 UUIDv7（时间有序）：用于 DM `clientMessageId` 等契约里的去重 ID。
+ * 服务端按它做幂等去重，弱网重发同一条消息不会产生第二条事实。
+ */
+export function uuidV7(now = Date.now(), random: () => number = Math.random): string {
+  let tail = ''
+  for (let index = 0; index < 16; index += 1) {
+    tail += Math.floor(random() * 256).toString(16).padStart(2, '0')
+  }
+  const timeHex = now.toString(16).padStart(12, '0')
+  const hex = timeHex + tail
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7${hex.slice(13, 16)}-${((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}

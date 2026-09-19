@@ -1,0 +1,180 @@
+<template>
+  <view class="v2-chat">
+    <!-- WS 未接通：如实提示离线，不假装在线 -->
+    <view class="v2-chat__offline">
+      <text>实时通道未接通 · 消息经服务端接口收发，下拉/重进刷新最新消息</text>
+    </view>
+
+    <view v-if="state === 'loading'" class="v2-chat__phase">加载中…</view>
+
+    <view v-else-if="state === 'error'" class="v2-chat__phase v2-chat__phase--error">
+      <text>{{ errorText }}</text>
+      <button class="v2-chat__retry" @tap="load">重试</button>
+    </view>
+
+    <!-- empty（无历史消息）与 success 共用会话面板：空会话也要能发第一条消息 -->
+    <view v-else class="v2-chat__panel">
+      <view class="v2-chat__messages">
+        <view v-if="messages.length === 0" class="v2-chat__empty">会话暂无消息，打个招呼吧</view>
+        <view
+          v-for="message in messages"
+          :key="message.id"
+          class="v2-chat__bubble-row"
+          :class="{ 'v2-chat__bubble-row--self': isSelf(message) }"
+        >
+          <view class="v2-chat__bubble" :class="{ 'v2-chat__bubble--self': isSelf(message), 'v2-chat__bubble--recalled': message.recalled }">
+            <text>{{ message.recalled ? '（已撤回）' : message.body }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="v2-chat__composer">
+        <input v-model="draft" class="v2-chat__input" placeholder="输入消息…" :disabled="state === 'submitting'" />
+        <button
+          class="v2-chat__send"
+          :disabled="state === 'submitting' || !draft.trim()"
+          @tap="handleSend"
+        >{{ state === 'submitting' ? '发送中…' : '发送' }}</button>
+      </view>
+      <text v-if="sendError" class="v2-chat__error">{{ sendError }}</text>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+/**
+ * V2 平行实现：私聊会话。
+ * 诚实原则：V2 WS 通道尚未接通，页面顶部固定离线横幅，收发全部走 REST（契约存在），
+ * 不渲染任何"在线/对方正在输入"的假状态。
+ * 幂等：每条消息生成 clientMessageId（UUIDv7），发送失败重试复用同一 ID，服务端按 ID 去重。
+ */
+import { computed, onMounted, ref } from 'vue'
+import Taro from '@tarojs/taro'
+import { V2ApiError } from '../../services/api/client'
+import { listDmMessages, sendDmMessage } from '../../services/api/content'
+import type { DmMessage } from '../../services/api/content'
+import { me } from '../../services/api/identity'
+import { errorTextOf, uuidV7, type PagePhase } from '../shared/page-utils'
+
+const state = ref<PagePhase>('loading')
+const errorText = ref('')
+const sendError = ref('')
+const messages = ref<DmMessage[]>([])
+const draft = ref('')
+const sendingId = ref('')
+const selfUserId = ref('')
+
+const conversationId = computed(() => {
+  const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
+  return params?.id ?? ''
+})
+
+function isSelf(message: DmMessage): boolean {
+  return message.senderUserId === selfUserId.value
+}
+
+async function load(): Promise<void> {
+  if (!conversationId.value) {
+    state.value = 'empty'
+    return
+  }
+  state.value = 'loading'
+  errorText.value = ''
+  try {
+    try {
+      const user = await me()
+      selfUserId.value = user.userId
+    } catch {
+      selfUserId.value = ''
+    }
+    const page = await listDmMessages(conversationId.value, { limit: 50 })
+    messages.value = page.items
+    state.value = page.items.length === 0 ? 'empty' : 'success'
+  } catch (cause) {
+    errorText.value = errorTextOf(cause, '消息加载失败')
+    state.value = 'error'
+  }
+}
+
+async function handleSend(): Promise<void> {
+  const body = draft.value.trim()
+  if (!body || !conversationId.value || state.value === 'submitting') return
+  // 重试复用同一 clientMessageId：失败不换 ID，服务端幂等去重，不会出现第二条消息事实
+  if (!sendingId.value) sendingId.value = uuidV7()
+  state.value = 'submitting'
+  sendError.value = ''
+  try {
+    const sent = await sendDmMessage(conversationId.value, {
+      clientMessageId: sendingId.value,
+      kind: 'TEXT',
+      body,
+    }, { skipRetry: true })
+    messages.value = [...messages.value, sent]
+    draft.value = ''
+    sendingId.value = ''
+    state.value = 'success'
+  } catch (cause) {
+    sendError.value = cause instanceof V2ApiError && cause.code === 'CONTENT_VISIBILITY_DENIED'
+      ? '对方设置了私信权限，无法发送'
+      : errorTextOf(cause, '发送失败，消息未丢失，可重试')
+    state.value = 'success'
+  }
+}
+
+defineExpose({
+  state,
+  errorText,
+  sendError,
+  messages,
+  draft,
+  selfUserId,
+  sendingId,
+  load,
+  handleSend,
+  isSelf,
+})
+
+onMounted(() => {
+  void load()
+})
+</script>
+
+<style lang="scss">
+.v2-chat {
+  min-height: 100vh;
+  background: #f5f6fa;
+  display: flex;
+  flex-direction: column;
+
+  &__offline {
+    background: #fff7e6; color: #ad6800; font-size: 24rpx;
+    padding: 12rpx 24rpx; text-align: center;
+  }
+  &__phase { padding: 120rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
+  &__panel { flex: 1; display: flex; flex-direction: column; }
+  &__messages { flex: 1; padding: 24rpx; display: flex; flex-direction: column; gap: 16rpx; }
+  &__bubble-row {
+    display: flex;
+    &--self { justify-content: flex-end; }
+  }
+  &__bubble {
+    max-width: 70%; background: #fff; border-radius: 16rpx; padding: 16rpx 24rpx;
+    font-size: 28rpx; color: #1f2329;
+    &--self { background: #4f46e5; color: #fff; }
+    &--recalled { background: #f0f1f5; color: #8f959e; }
+  }
+  &__empty { text-align: center; color: #8f959e; font-size: 26rpx; padding: 48rpx 0; }
+  &__composer { display: flex; gap: 16rpx; padding: 24rpx; background: #fff; }
+  &__input {
+    flex: 1; height: 76rpx; padding: 0 24rpx;
+    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+  }
+  &__send {
+    width: 140rpx; height: 76rpx; line-height: 76rpx; background: #4f46e5; color: #fff;
+    border-radius: 12rpx; font-size: 28rpx;
+    &[disabled] { opacity: 0.5; }
+  }
+  &__error { font-size: 24rpx; color: #d03050; padding: 0 24rpx 16rpx; }
+  &__retry { margin: 16rpx 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
+}
+</style>
