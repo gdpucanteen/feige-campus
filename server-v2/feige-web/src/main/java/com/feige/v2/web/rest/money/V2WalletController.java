@@ -10,15 +10,19 @@ import java.util.Set;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
-import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.money.application.PaymentApplicationService;
 import com.feige.v2.money.application.WalletApplicationService;
+import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
 import com.feige.v2.money.domain.ledger.LedgerEntry;
 import com.feige.v2.money.domain.ledger.LedgerSourceType;
+import com.feige.v2.money.domain.payment.PaymentChannel;
+import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.domain.wallet.WalletAccount;
+import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -72,9 +76,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2WalletController {
 
     private final WalletApplicationService wallets;
+    private final PaymentApplicationService payments;
 
-    public V2WalletController(WalletApplicationService wallets) {
+    public V2WalletController(WalletApplicationService wallets, PaymentApplicationService payments) {
         this.wallets = Objects.requireNonNull(wallets, "wallets");
+        this.payments = Objects.requireNonNull(payments, "payments");
     }
 
     // ------------------------------------------------------------------ 余额快照
@@ -97,49 +103,37 @@ public class V2WalletController {
     /**
      * 充值下单（契约 {@code POST /api/v2/wallet/top-up}，201 + {@code TopUpResult}）。
      *
-     * <p><b>本路由今天只能诚实失败（503）</b>，缺的是"商户号"这一项事实，而它是领域硬要求：
-     * {@code PaymentOrder.create} 对空白商户号直接 {@code VALIDATION_FAILED}
-     * （"支付订单必须绑定商户号"），回调侧又用 {@code Objects.equals(order.merchantId(),
-     * callback.merchantId())} 拒收商户号不一致的收款确认。商户号只有两个存放处，都在交付层够不着的地方：
-     * <ul>
-     *   <li>{@code feige.v2.payment.wechat.merchant-id}：部署级配置，由 bootstrap 的配置类以
-     *       {@code @Value} 读出后注入 infrastructure 的渠道适配器（{@code rest} 依赖这两个模块之一
-     *       都是 ArchUnit 明令禁止的）；</li>
-     *   <li>{@code MoneyConfiguration.merchantTenants}：商户号 → 租户的反向钉扎，服务于回调归属；
-     *       一个租户可挂多个商户号，反查不是函数。</li>
-     * </ul>
-     * money 侧没有"租户 + 渠道 → 商户号"的解析用例，控制器也不该自己拿部署配置拼一个（那是把资金
-     * 准入规则搬进适配器）。<b>需要补的用例</b>：{@code PaymentApplicationService#merchantIdOf(tenantId,
-     * channel)}（或等价的渠道配置出口）。补齐后本方法按下列序列实现，字段都已核对：
+     * <p>本路由建的是<b>支付意图</b>，不是入账：钱有没有真收到由渠道回调决定（回调走
+     * {@code PaymentCallbackApplicationService}），所以响应里没有任何余额变化，
+     * 也绝不调用 {@code WalletApplicationService#creditTopUp}——那是人工/补偿入账的入口，
+     * 让一次 POST 直接加钱等于把"渠道是否收到钱"交给请求方。
+     *
+     * <p>三步顺序是刻意的：
      * <ol>
-     *   <li>{@code wallets.findWalletAccount(tenantId, actorId)}，缺失则
-     *       {@code wallets.openWalletAccount(tenantId, actorId, currency)} 建钱包账户；</li>
-     *   <li>{@code payments.createPayment(new CreatePaymentCommand(tenantId, actorId, 钱包账户,
-     *       同一钱包账户作 payeeAccountId, 商户号, PaymentChannel.WECHAT,
-     *       Money.ofMinor(amountMinor, currency), key, traceId))}——入账账户就是申请人自己的钱包：
-     *       {@code postCaptureFact} 正是用 {@code payee == wallet} 这个等式把来源判成 {@code TOP_UP}
-     *       而不是 {@code PAYMENT_CAPTURE}；</li>
-     *   <li>{@code payments.findForTenant(tenantId, 订单号)} 回读订单并翻成 {@code TopUpResult}：
-     *       {@code paymentId}/{@code amountMinor}/{@code currency}/{@code state}/{@code expiresAt}
-     *       都有事实，{@code gatewayParams} 没有——渠道调起参数由 {@code CheckoutTicket} 产生，
-     *       而 {@code PaymentGatewayPort} 只能由 durable worker 调用（事务提交回调里发 HTTP 被禁止），
-     *       所以创建响应里只能省略该可选字段。</li>
+     *   <li><b>先解析商户号再产生任何写</b>：{@code payments.merchantIdOf} 解析不出收单主体时抛
+     *       503，此时既没开户也没建单——反过来先开户再失败，会在账本里留下一批空账户；</li>
+     *   <li><b>钱包账户按"缺才开"处理</b>：{@code findWalletAccount} 命中就直接复用，
+     *       {@code openWalletAccount} 自身对唯一键幂等（并发首充只会有一条账户行）；
+     *       入账账户与申请人钱包是同一个账户，{@code postCaptureFact} 正是用
+     *       {@code payee == wallet} 这个等式把来源判成 {@code TOP_UP} 而不是 {@code PAYMENT_CAPTURE}；</li>
+     *   <li><b>回读订单而不是照抄入参</b>：响应来自 {@code findForTenant} 的那一行，
+     *       幂等重放（同键同摘要）因此返回首次那笔订单的真实状态，而不是请求体里的数字。</li>
      * </ol>
      *
-     * <p><b>为什么不是 {@code creditTopUp}</b>：{@code WalletApplicationService#creditTopUp} 的 javadoc
-     * 写明它是"人工/补偿入账（正常充值入账由支付确认路径完成）"，并要求调用方给出
-     * {@code businessEventId} 与 {@code sourceId}。让客户端一次 {@code POST /top-up} 就直接加钱，
-     * 等于把"渠道是否真收到钱"交给请求方，而契约的 {@code summary} 正是"实际入账由渠道回调驱动"。
-     * 因此本路由的正确实现是 {@code createPayment}，不是 {@code creditTopUp}。
+     * <p><b>{@code gatewayParams} 不下发</b>（契约里是可选对象）：渠道调起参数由
+     * {@code PaymentGatewayPort.createPayment} 产生，而该端口只能由 durable worker 调用
+     * （事务提交回调里发 HTTP 被禁止）。客户端拿 {@code paymentId} 轮询
+     * {@code GET /api/v2/payments/{id}} 观察状态推进；缺了这一位意味着收银台参数目前
+     * 到不了客户端，已登记为待办（见 HANDOFF 台账）。
      *
-     * <p>缺 {@code Idempotency-Key} 的 400 排在能力缺口判定<b>之前</b>：契约把 400 列在本操作上，
-     * 漏带头是客户端可自纠的错误，不该被 503 掩盖。
+     * <p>守卫顺序：401（未认证）→ 400（缺 Idempotency-Key，契约把 400 列在本操作上，
+     * 漏带头是客户端可自纠的错误，不该被 503 掩盖）→ 503（TIANQUE 通道未迁入 V2、
+     * {@code clientBackUrl} 无落点、商户号未登记）。
      */
     @PostMapping("/top-up")
     @ResponseStatus(HttpStatus.CREATED)
-    public void walletTopUp(@RequestBody @Valid TopUpRequest body, HttpServletRequest request) {
-        // 认证前置：未登录一律 401，能力缺口的 503 不允许变成匿名请求的探测面。
-        V2Requests.tenant(request);
+    public TopUpView walletTopUp(@RequestBody @Valid TopUpRequest body, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request, "钱包充值下单");
         requireNoDestinationHint(body.clientBackUrl());
         // 契约的 TopUpRequest.channel 是 [WECHAT, TIANQUE]，域内 PaymentChannel 只有
@@ -147,7 +141,18 @@ public class V2WalletController {
         if (body.channel() == TopUpChannel.TIANQUE) {
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("充值渠道 TIANQUE 未装配：支付渠道枚举只有微信主渠道与备用渠道");
         }
-        throw merchantNotResolvable("充值下单");
+        PaymentChannel channel = PaymentChannel.WECHAT;
+        String merchantId = payments.merchantIdOf(actor.tenantId(), channel);
+        Money amount = Money.ofMinor(body.amountMinor(), body.currency());
+        LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
+                .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
+        PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
+                new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
+                        wallet.accountId(), wallet.accountId(), merchantId, channel, amount,
+                        V2Requests.idempotencyKey(request), TraceIdFilter.of(request)));
+        PaymentOrder order = payments.findForTenant(actor.tenantId(), created.paymentOrderId());
+        return new TopUpView(order.orderId().value(), order.amount().minor(), order.amount().currency(),
+                V2PaymentController.statusOf(order.state()), order.expiresAt());
     }
 
     // ------------------------------------------------------------------ 流水
@@ -191,6 +196,10 @@ public class V2WalletController {
     }
 
     // ------------------------------------------------------------------ 契约形状（响应）
+
+    /** 契约 {@code TopUpResult}；{@code gatewayParams} 见 {@link #walletTopUp} 的说明。 */
+    public record TopUpView(String paymentId, long amountMinor, String currency, String state, Instant expiresAt) {
+    }
 
     /** 契约 {@code WalletAccount}。 */
     public record WalletView(String accountId, String currency, long availableAmountMinor, long frozenAmountMinor,
@@ -299,12 +308,6 @@ public class V2WalletController {
         if (key == null) {
             throw ErrorCode.VALIDATION_FAILED.of(what + "必须携带 Idempotency-Key 头");
         }
-    }
-
-    /** 商户号解析缺失的统一出口（成因见 {@link #walletTopUp}）。 */
-    static V2Exception merchantNotResolvable(String what) {
-        return ErrorCode.CAPABILITY_NOT_CONFIGURED.of(what + "未装配：支付订单要求绑定商户号，"
-                + "而 money 没有\"租户 + 渠道 → 商户号\"的解析用例（商户号只存在于部署配置与回调钉扎映射里）");
     }
 
     private static String blankToNull(String raw) {

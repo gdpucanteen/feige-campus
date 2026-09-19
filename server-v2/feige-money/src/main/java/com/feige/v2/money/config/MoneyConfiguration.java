@@ -51,11 +51,13 @@ import com.feige.v2.kernel.time.TimeProvider;
  * 一个 {@link MoneyIdGenerator} 实例被全部服务共享：分录、订单、工单、审计 ID 出自
  * 同一 UUIDv7 时间源，"ID 顺序即业务时间顺序"才对全上下文成立。
  */
-public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantTenants) {
+public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantTenants,
+                                 MerchantRouting merchantRouting) {
 
     public MoneyConfiguration {
         Objects.requireNonNull(policy, "policy");
         Objects.requireNonNull(merchantTenants, "merchantTenants");
+        Objects.requireNonNull(merchantRouting, "merchantRouting");
         for (Map.Entry<String, Long> entry : merchantTenants.entrySet()) {
             if (entry.getKey() == null || entry.getKey().isBlank()) {
                 throw new IllegalArgumentException("商户号→租户映射的 key 不能为空");
@@ -69,7 +71,7 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
 
     /** 生产默认值：照 {@link MoneyPolicy#defaults()}；未登记任何商户映射，回调按 MERCHANT_MISMATCH 拒收。 */
     public static MoneyConfiguration defaults() {
-        return new MoneyConfiguration(MoneyPolicy.defaults(), Map.of());
+        return new MoneyConfiguration(MoneyPolicy.defaults(), Map.of(), MerchantRouting.none());
     }
 
     public MoneyServices compose(PortBundle ports) {
@@ -84,7 +86,7 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
                 ids);
         PaymentApplicationService payments = new PaymentApplicationService(ports.orders(), ports.inbox(),
                 ports.cases(), ports.idempotency(), ledger, ports.gateway(), ports.events(), ports.jobs(),
-                ports.audit(), policy, ports.time(), ids);
+                ports.audit(), policy, merchantRouting, ports.time(), ids);
         RefundApplicationService refunds = new RefundApplicationService(ports.orders(), ports.refunds(),
                 ports.cases(), ports.idempotency(), ledger, ports.gateway(), ports.events(), ports.jobs(),
                 ports.audit(), policy, ports.time(), ids);

@@ -2,6 +2,7 @@ package com.feige.v2.web.rest.money;
 
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.CNY;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.ENTRY;
+import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.ORDER;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.SOURCE;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.STUDENT;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.TENANT_A;
@@ -24,20 +25,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.money.application.PaymentApplicationService;
+import com.feige.v2.money.application.WalletApplicationService;
 import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
 import com.feige.v2.money.domain.ledger.LedgerDirection;
 import com.feige.v2.money.domain.ledger.LedgerEntry;
 import com.feige.v2.money.domain.ledger.LedgerSourceType;
-import com.feige.v2.money.application.WalletApplicationService;
+import com.feige.v2.money.domain.payment.PaymentChannel;
+import com.feige.v2.money.domain.payment.PaymentState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
  * 钱包三条路由的交付面行为：happy path + 未认证 401 + 一条隔离/错误分支。
@@ -49,13 +55,18 @@ import org.springframework.test.web.servlet.MockMvc;
 @DisplayName("钱包快照 / 充值下单 / 流水交付面")
 class V2WalletControllerTest {
 
+    private static final String TOP_UP_PATH = "/api/v2/wallet/top-up";
+
     private WalletApplicationService wallets;
+    private PaymentApplicationService payments;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         wallets = mock(WalletApplicationService.class);
-        mvc = V2MoneyEndpointHarness.mvc(new V2WalletController(wallets), V2MoneyEndpointHarness.tenants());
+        payments = mock(PaymentApplicationService.class);
+        mvc = V2MoneyEndpointHarness.mvc(new V2WalletController(wallets, payments),
+                V2MoneyEndpointHarness.tenants());
     }
 
     // ------------------------------------------------------------------ GET /api/v2/wallet
@@ -105,83 +116,135 @@ class V2WalletControllerTest {
     // ------------------------------------------------------------------ POST /api/v2/wallet/top-up
 
     @Test
-    @DisplayName("POST /wallet/top-up：诚实 503——支付订单要求绑定商户号，而 money 没有商户号解析用例")
-    void topUpFailsHonestlyOnMissingMerchant() throws Exception {
-        mvc.perform(post("/api/v2/wallet/top-up")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "topup-20260301-a1b2")
-                        .contentType("application/json")
-                        .content("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}"))
+    @DisplayName("POST /wallet/top-up：201 出订单事实，入账账户就是申请人自己的钱包（TOP_UP 判据）")
+    void createsTopUpOrder() throws Exception {
+        givenMerchantResolvable();
+        when(wallets.findWalletAccount(TENANT_A, STUDENT))
+                .thenReturn(Optional.of(V2MoneyEndpointHarness.walletAccount(TENANT_A, WALLET)));
+        stubOrderCreatedAndReadBack(5_000L);
+
+        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.paymentId").value(ORDER.value()))
+                .andExpect(jsonPath("$.amountMinor").value(5_000))
+                .andExpect(jsonPath("$.currency").value(CNY))
+                // 领域 CREATED 在契约侧是展示派生值 PAYING（见 V2PaymentController.statusOf）
+                .andExpect(jsonPath("$.state").value("PAYING"))
+                .andExpect(jsonPath("$.expiresAt").value("2026-03-01T00:30:00Z"))
+                // 渠道调起参数只能由 worker 产生，创建响应里没有这一项事实
+                .andExpect(jsonPath("$.gatewayParams").doesNotExist())
+                .andExpect(jsonPath("$.accountId").doesNotExist());
+
+        ArgumentCaptor<PaymentApplicationService.CreatePaymentCommand> command =
+                ArgumentCaptor.forClass(PaymentApplicationService.CreatePaymentCommand.class);
+        verify(payments).createPayment(command.capture());
+        PaymentApplicationService.CreatePaymentCommand sent = command.getValue();
+        assertThat(sent.tenantId()).isEqualTo(TENANT_A);
+        assertThat(sent.userId()).isEqualTo(STUDENT);
+        // 钱包账户既是付款方也是入账方：postCaptureFact 用这个等式把来源判成 TOP_UP。
+        assertThat(sent.walletAccountId()).isEqualTo(WALLET);
+        assertThat(sent.payeeAccountId()).isEqualTo(WALLET);
+        assertThat(sent.merchantId()).isEqualTo(V2MoneyEndpointHarness.MERCHANT);
+        assertThat(sent.channel()).isEqualTo(PaymentChannel.WECHAT);
+        assertThat(sent.amount().minor()).isEqualTo(5_000L);
+        assertThat(sent.idempotencyKey().value()).isEqualTo("topup-20260301-a1b2");
+        // 首充不重复开户，任何充值都不走人工补偿入账。
+        verify(wallets, never()).openWalletAccount(anyLong(), any(), any());
+        verify(wallets, never()).creditTopUp(any());
+    }
+
+    @Test
+    @DisplayName("POST /wallet/top-up：从未开过钱包的用户先开户，订单挂到新账户")
+    void opensWalletOnFirstTopUp() throws Exception {
+        givenMerchantResolvable();
+        when(wallets.findWalletAccount(TENANT_A, STUDENT)).thenReturn(Optional.empty());
+        when(wallets.openWalletAccount(TENANT_A, STUDENT, CNY))
+                .thenReturn(V2MoneyEndpointHarness.walletAccount(TENANT_A, WALLET));
+        stubOrderCreatedAndReadBack(1_200L);
+
+        mvc.perform(topUp("{\"amountMinor\":1200,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.paymentId").value(ORDER.value()));
+
+        verify(wallets).openWalletAccount(TENANT_A, STUDENT, CNY);
+    }
+
+    @Test
+    @DisplayName("POST /wallet/top-up：幂等重放回读订单事实，响应不照抄请求体")
+    void replaysExistingOrder() throws Exception {
+        givenMerchantResolvable();
+        when(wallets.findWalletAccount(TENANT_A, STUDENT))
+                .thenReturn(Optional.of(V2MoneyEndpointHarness.walletAccount(TENANT_A, WALLET)));
+        // 首次那笔是 5000 分并已授权；这次请求体写 9999 分（同键重放）也不能改写事实。
+        when(payments.createPayment(any())).thenReturn(
+                new PaymentApplicationService.CreatePaymentResult(ORDER, PaymentState.AUTHORIZED, true, null));
+        when(payments.findForTenant(TENANT_A, ORDER))
+                .thenReturn(V2MoneyEndpointHarness.order(TENANT_A, PaymentState.AUTHORIZED, 5_000L, 0L));
+
+        mvc.perform(topUp("{\"amountMinor\":9999,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.amountMinor").value(5_000))
+                .andExpect(jsonPath("$.state").value("PAYING"));
+    }
+
+    @Test
+    @DisplayName("POST /wallet/top-up：商户号解析不出来时 503，且不产生任何钱包写入")
+    void topUpFailsBeforeTouchingWalletWhenMerchantUnmapped() throws Exception {
+        when(payments.merchantIdOf(TENANT_A, PaymentChannel.WECHAT))
+                .thenThrow(ErrorCode.CAPABILITY_NOT_CONFIGURED.of("租户 101 在 WECHAT 渠道上没有登记收单商户号"));
+
+        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("商户号")));
 
-        // 补偿入账不得被当成充值：那等于让请求方决定"渠道是否真收到钱"。
-        verify(wallets, never()).creditTopUp(any());
-        verify(wallets, never()).openWalletAccount(anyLong(), any(), any());
+        verifyNoInteractions(wallets);
+        verify(payments, never()).createPayment(any());
     }
 
     @Test
     @DisplayName("POST /wallet/top-up：缺 Idempotency-Key 400、契约外字段 400、TIANQUE 与 clientBackUrl 503")
-    void topUpGuardsRunBeforeTheCapabilityGap() throws Exception {
+    void topUpGuardsRunBeforeAnyMoneyAction() throws Exception {
         String body = "{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}";
-        mvc.perform(post("/api/v2/wallet/top-up")
+        mvc.perform(post(TOP_UP_PATH)
                         .header("Authorization", "Bearer student-token")
                         .contentType("application/json").content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
-        mvc.perform(post("/api/v2/wallet/top-up")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "topup-20260301-c3d4")
-                        .contentType("application/json")
-                        .content("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\",\"schoolId\":7}"))
+        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\",\"schoolId\":7}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
-        mvc.perform(post("/api/v2/wallet/top-up")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "topup-20260301-e5f6")
-                        .contentType("application/json")
-                        .content("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"ALIPAY\"}"))
+        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"ALIPAY\"}"))
                 .andExpect(status().isBadRequest());
 
-        mvc.perform(post("/api/v2/wallet/top-up")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "topup-20260301-g7h8")
-                        .contentType("application/json")
-                        .content("{\"amountMinor\":5000,\"currency\":\"cny\",\"channel\":\"WECHAT\"}"))
+        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"cny\",\"channel\":\"WECHAT\"}"))
                 .andExpect(status().isBadRequest());
 
-        mvc.perform(post("/api/v2/wallet/top-up")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "topup-20260301-i9j0")
-                        .contentType("application/json")
-                        .content("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"TIANQUE\"}"))
-                .andExpect(status().isServiceUnavailable());
+        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"TIANQUE\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("TIANQUE")));
 
-        mvc.perform(post("/api/v2/wallet/top-up")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "topup-20260301-k1l2")
-                        .contentType("application/json")
-                        .content("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\","
-                                + "\"clientBackUrl\":\"https://app.example/back\"}"))
+        mvc.perform(topUp("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\","
+                + "\"clientBackUrl\":\"https://app.example/back\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("clientBackUrl")));
 
-        verifyNoInteractions(wallets);
+        // 守卫排在解析商户号与开户之前：非法请求不该消耗任何资金侧动作。
+        verifyNoInteractions(wallets, payments);
     }
 
     @Test
     @DisplayName("POST /wallet/top-up 未认证 401：能力缺口的 503 不是匿名探测面")
     void topUpRequiresAuthentication() throws Exception {
-        mvc.perform(post("/api/v2/wallet/top-up")
+        mvc.perform(post(TOP_UP_PATH)
                         .header("Idempotency-Key", "topup-20260301-m3n4")
                         .contentType("application/json")
                         .content("{\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
-        verifyNoInteractions(wallets);
+        verifyNoInteractions(wallets, payments);
     }
 
     // ------------------------------------------------------------------ GET /api/v2/wallet/ledger
@@ -283,6 +346,27 @@ class V2WalletControllerTest {
     }
 
     // ------------------------------------------------------------------ 造数
+
+    /** 每条充值请求都带自己的幂等键：交付层不生成、不改写，原样交给用例。 */
+    private static MockHttpServletRequestBuilder topUp(String json) {
+        return post(TOP_UP_PATH)
+                .header("Authorization", "Bearer student-token")
+                .header("Idempotency-Key", "topup-20260301-a1b2")
+                .contentType("application/json")
+                .content(json);
+    }
+
+    private void givenMerchantResolvable() {
+        when(payments.merchantIdOf(TENANT_A, PaymentChannel.WECHAT)).thenReturn(V2MoneyEndpointHarness.MERCHANT);
+    }
+
+    private void stubOrderCreatedAndReadBack(long amountMinor) {
+        when(payments.createPayment(any())).thenReturn(
+                new PaymentApplicationService.CreatePaymentResult(ORDER, PaymentState.CREATED, false,
+                        "CHANNEL_CREATE_PAYMENT"));
+        when(payments.findForTenant(TENANT_A, ORDER))
+                .thenReturn(V2MoneyEndpointHarness.order(TENANT_A, PaymentState.CREATED, amountMinor, 0L));
+    }
 
     private static LedgerEntry entry(LedgerSourceType sourceType, LedgerDirection direction, long amountMinor,
                                      long balanceAfterMinor) {

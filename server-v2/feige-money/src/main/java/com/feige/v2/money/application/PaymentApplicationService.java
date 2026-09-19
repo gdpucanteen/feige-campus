@@ -13,6 +13,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.AccountNature;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
@@ -65,6 +66,7 @@ public class PaymentApplicationService {
     private final DurableJobPort jobs;
     private final AuditTrailPort audit;
     private final MoneyPolicy policy;
+    private final MerchantRouting merchantRouting;
     private final TimeProvider time;
     private final MoneyIdGenerator ids;
 
@@ -72,7 +74,8 @@ public class PaymentApplicationService {
                                      CompensationCaseRepository cases, IdempotentCommandRepository idempotency,
                                      LedgerApplicationService ledger, PaymentGatewayPort gateway,
                                      DomainEventPublisher events, DurableJobPort jobs, AuditTrailPort audit,
-                                     MoneyPolicy policy, TimeProvider time, MoneyIdGenerator ids) {
+                                     MoneyPolicy policy, MerchantRouting merchantRouting, TimeProvider time,
+                                     MoneyIdGenerator ids) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.inbox = Objects.requireNonNull(inbox, "inbox");
         this.cases = Objects.requireNonNull(cases, "cases");
@@ -83,8 +86,20 @@ public class PaymentApplicationService {
         this.jobs = Objects.requireNonNull(jobs, "jobs");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.policy = Objects.requireNonNull(policy, "policy");
+        this.merchantRouting = Objects.requireNonNull(merchantRouting, "merchantRouting");
         this.time = Objects.requireNonNull(time, "time");
         this.ids = Objects.requireNonNull(ids, "ids");
+    }
+
+    /**
+     * 下单前的收单主体解析：交付层只需要"这个租户在这个渠道上用哪个商户号"，
+     * 配置来源、两个方向的一致性都由 {@link MerchantRouting} 承担。
+     *
+     * <p>解析不出来时抛 {@code CAPABILITY_NOT_CONFIGURED}（503）而不是返回 null 或默认商户号：
+     * 商户号会写进订单并被回调侧当作拒收判据，猜一个等于把资金事故推迟到对账日。
+     */
+    public String merchantIdOf(long tenantId, PaymentChannel channel) {
+        return merchantRouting.merchantIdOf(tenantId, channel);
     }
 
     /** 创建支付订单命令：{@code payeeAccountId} 决定这笔钱最终落在钱包还是担保户。 */
@@ -178,6 +193,12 @@ public class PaymentApplicationService {
         orders.insert(order);
         jobs.schedule(DurableJobPort.DurableJob.immediate(ids.next(), DurableJobPort.Kind.CHANNEL_CREATE_PAYMENT,
                 order.tenantId(), order.orderId(), now, command.traceId()));
+        // 每张订单出生时就带上关单任务：否则"过期未付"的订单会永远停在 CREATED，
+        // 而渠道侧可能已经生成了收银台单据。延迟一个 gatewayQueryDelay 再关，
+        // 是给"用户已付款但回调还在路上"留出收敛窗口——关单前 closeExpiredPayment 还会再查一次渠道。
+        jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CLOSE_EXPIRED_PAYMENT,
+                DurableJobPort.Kind.CLOSE_EXPIRED_PAYMENT.name() + ":" + order.orderId(), order.tenantId(),
+                order.orderId(), order.expiresAt().plus(policy.gatewayQueryDelay()), 0, command.traceId()));
         idempotency.complete(scopedKey, order.orderId().value(), now);
         auditSystem(order.tenantId(), "PAYMENT_ORDER_CREATED", RESOURCE_PAYMENT_ORDER, order.orderId(), "OK",
                 "state=" + order.state() + " amount=" + order.amount(), order.traceId(), now);

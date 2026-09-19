@@ -54,7 +54,7 @@ class PaymentCallbackWiringTest {
         // 回调承接走被测组合，两边看到的是同一份事实。
         PaymentApplicationService callbackPayments = new PaymentApplicationService(world.orderStore,
                 world.inboxStore, world.caseStore, world.idempotencyStore, world.ledger, gatewayStub,
-                world.events, world.jobs, world.auditTrail, world.policy, world.time, world.ids);
+                world.events, world.jobs, world.auditTrail, world.policy, world.merchantRouting, world.time, world.ids);
         callbacks = new PaymentCallbackApplicationService(verifier, callbackPayments, Map.of(MERCHANT, TENANT));
     }
 
@@ -144,7 +144,7 @@ class PaymentCallbackWiringTest {
         PaymentCallbackApplicationService strangers = new PaymentCallbackApplicationService(verifier,
                 new PaymentApplicationService(world.orderStore, world.inboxStore, world.caseStore,
                         world.idempotencyStore, world.ledger, gatewayStub, world.events, world.jobs,
-                        world.auditTrail, world.policy, world.time, world.ids),
+                        world.auditTrail, world.policy, world.merchantRouting, world.time, world.ids),
                 Map.of("MCH-SOMEONE-ELSE", MoneyWorld.OTHER_TENANT));
 
         assertThatThrownBy(() -> strangers.handleWechatPayNotification(notificationOf(order)))

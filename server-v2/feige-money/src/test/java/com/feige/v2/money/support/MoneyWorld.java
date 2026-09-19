@@ -22,6 +22,7 @@ import com.feige.v2.money.application.ReconciliationApplicationService;
 import com.feige.v2.money.application.RefundApplicationService;
 import com.feige.v2.money.application.SettlementApplicationService;
 import com.feige.v2.money.application.WalletApplicationService;
+import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.AccountNature;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
@@ -48,6 +49,10 @@ public final class MoneyWorld {
     public final TimeProvider.MutableTimeProvider time = TimeProvider.mutable(START);
     public final MoneyIdGenerator ids = new MoneyIdGenerator(time, new SecureRandom());
     public final MoneyPolicy policy;
+
+    /** 只有 {@link #TENANT} 登记了收单商户号：未登记的租户（如 {@link #OTHER_TENANT}）解析必须 503。 */
+    public final MerchantRouting merchantRouting = MerchantRouting.forWechatFamily(
+            Map.of(MERCHANT, TENANT), Map.of(TENANT, MERCHANT));
 
     public final InMemoryPorts.Ledger ledgerStore = new InMemoryPorts.Ledger();
     public final InMemoryPorts.Wallets walletStore = new InMemoryPorts.Wallets();
@@ -83,7 +88,7 @@ public final class MoneyWorld {
         this.ledger = new LedgerApplicationService(ledgerStore, walletStore, ids, time, configuredPolicy);
         this.settlements = new SettlementApplicationService(settlementStore, ledger, events, auditTrail, time, ids);
         this.payments = new PaymentApplicationService(orderStore, inboxStore, caseStore, idempotencyStore, ledger,
-                gateway, events, jobs, auditTrail, configuredPolicy, time, ids);
+                gateway, events, jobs, auditTrail, configuredPolicy, merchantRouting, time, ids);
         this.refunds = new RefundApplicationService(orderStore, refundStore, caseStore, idempotencyStore, ledger,
                 gateway, events, jobs, auditTrail, configuredPolicy, time, ids);
         this.wallet = new WalletApplicationService(ledger, ledgerStore, walletStore, settlementStore, settlements,

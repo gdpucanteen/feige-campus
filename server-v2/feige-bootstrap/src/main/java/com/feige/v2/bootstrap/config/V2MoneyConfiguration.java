@@ -11,10 +11,12 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import java.util.UUID;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import com.feige.v2.bootstrap.event.MoneyJobDispatcher;
 import com.feige.v2.infrastructure.channel.WechatPayGateway;
 import com.feige.v2.infrastructure.channel.WechatPayV3Crypto;
 import com.feige.v2.infrastructure.db.money.JooqCallbackInboxRepository;
@@ -32,12 +34,14 @@ import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.pagination.CursorCodec;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.application.LedgerApplicationService;
+import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.application.PaymentApplicationService;
 import com.feige.v2.money.application.PaymentCallbackApplicationService;
 import com.feige.v2.money.application.ReconciliationApplicationService;
 import com.feige.v2.money.application.RefundApplicationService;
 import com.feige.v2.money.application.SettlementApplicationService;
 import com.feige.v2.money.application.WalletApplicationService;
+import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.config.MoneyConfiguration;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.port.AuditTrailPort;
@@ -241,13 +245,21 @@ public class V2MoneyConfiguration {
     }
 
     /**
-     * 生产默认值：{@code MoneyPolicy.defaults()} + 商户号→租户映射
-     * （{@code feige.v2.payment.wechat.merchant-tenants.<商户号>=<租户ID>}）。
-     * 未登记映射时回调按 PAYMENT_CALLBACK_MERCHANT_MISMATCH 拒收——绝不猜测归属。
+     * 生产默认值：{@code MoneyPolicy.defaults()} + 商户号的两向配置。
+     *
+     * <p>反向是商户号→租户（{@code merchant-tenants.<商户号>=<租户ID>}），未登记时回调按
+     * PAYMENT_CALLBACK_MERCHANT_MISMATCH 拒收——绝不猜测归属；正向是租户→下单商户号
+     * （{@code tenant-merchants.<租户ID>=<商户号>}），未登记时充值/下单一律 503。
+     * 两向必须互相印证，{@link MerchantRouting#forWechatFamily} 在装配期就校验，
+     * 半配置的环境起不来而不是等到第一笔钱对不上才发现。
      */
     @Bean
     MoneyConfiguration moneyConfiguration(V2WechatPayProperties props) {
-        return new MoneyConfiguration(MoneyPolicy.defaults(), props.merchantTenants());
+        MerchantRouting routing = MerchantRouting.forWechatFamily(props.merchantTenants(), props.tenantMerchants());
+        if (!routing.describe().isEmpty()) {
+            log.info("微信收单商户号路由：{}", routing.describe());
+        }
+        return new MoneyConfiguration(MoneyPolicy.defaults(), props.merchantTenants(), routing);
     }
 
     /**
@@ -293,6 +305,39 @@ public class V2MoneyConfiguration {
     @Bean
     PaymentCallbackApplicationService paymentCallbackApplicationService(MoneyConfiguration.MoneyServices services) {
         return services.callbacks();
+    }
+
+    // ---------------------------------------------------------------- 渠道调用 worker（durable job 的执行侧）
+
+    /**
+     * 资金任务执行器：把"必须外呼渠道"的动作从请求线程里拿出来。
+     *
+     * <p>端口清单里的 {@code jobs} 与用例服务必须来自同一次 compose，否则 worker 领到的任务
+     * 会调用另一份应用服务副本（各自的幂等/账本判据不再共享同一份仓储）。
+     */
+    @Bean
+    MoneyDurableJobWorker moneyDurableJobWorker(MoneyConfiguration.MoneyServices services,
+                                                MoneyConfiguration.PortBundle ports,
+                                                MoneyConfiguration configuration, TimeProvider time) {
+        return new MoneyDurableJobWorker(ports.jobs(), services.payments(), services.refunds(),
+                configuration.policy(), time);
+    }
+
+    /**
+     * 分发循环：{@code feige.v2.events.jobs.*} 决定批次、租约与轮询间隔。
+     *
+     * <p>{@code worker-id} 与 outbox 同理——多副本靠它区分租约归属，留空时随机短后缀兜底
+     * （单机起两个进程也不会互顶租约，代价是日志署名不可读，生产必须显式配置）。
+     */
+    @Bean
+    MoneyJobDispatcher moneyJobDispatcher(MoneyDurableJobWorker worker,
+                                          @Value("${feige.v2.events.jobs.batch-size:20}") int batchSize,
+                                          @Value("${feige.v2.events.jobs.lease:60s}") Duration lease,
+                                          @Value("${feige.v2.events.jobs.worker-id:}") String configuredWorkerId) {
+        String workerId = configuredWorkerId == null || configuredWorkerId.isBlank()
+                ? "money-job-" + UUID.randomUUID().toString().substring(0, 8)
+                : configuredWorkerId.trim();
+        return new MoneyJobDispatcher(worker, workerId, batchSize, lease);
     }
 
     // ---------------------------------------------------------------- 私有构造辅助
@@ -363,12 +408,14 @@ public class V2MoneyConfiguration {
             String apiV3Key,
             String merchantId,
             String certificateSerial,
-            Map<String, Long> merchantTenants) {
+            Map<String, Long> merchantTenants,
+            Map<Long, String> tenantMerchants) {
 
         public V2WechatPayProperties {
             // 外层再包一次 Map.copyOf：sanitizeTenants 的返回类型只是 Map，赋值给分量时必须让
             // "这一步产出不可变集合"在构造器里就近可见（否则静态分析按可变集合处理这份商户映射）。
             merchantTenants = merchantTenants == null ? Map.of() : Map.copyOf(sanitizeTenants(merchantTenants));
+            tenantMerchants = tenantMerchants == null ? Map.of() : Map.copyOf(sanitizeMerchants(tenantMerchants));
             if (connectTimeout == null || readTimeout == null) {
                 // 防御性守卫：正常路径有 @DefaultValue 兜底；绑定异常在启动期暴露，
                 // 而不是等到网关第一次发请求才由适配器构造器炸出来。
@@ -397,6 +444,22 @@ public class V2MoneyConfiguration {
                     throw new IllegalArgumentException("商户号 " + key + " 归属的租户 ID 必须为正");
                 }
                 cleaned.put(key, tenant);
+            });
+            return Map.copyOf(cleaned);
+        }
+
+        /** 正向路由（租户 → 下单商户号）：key 必须为正租户，value 去空白后不得为空。 */
+        private static Map<Long, String> sanitizeMerchants(Map<Long, String> raw) {
+            Map<Long, String> cleaned = new java.util.LinkedHashMap<>();
+            raw.forEach((tenant, merchant) -> {
+                if (tenant == null || tenant <= 0) {
+                    throw new IllegalArgumentException("feige.v2.payment.wechat.tenant-merchants 的租户键必须为正");
+                }
+                String key = merchant == null ? "" : merchant.trim();
+                if (key.isEmpty()) {
+                    throw new IllegalArgumentException("租户 " + tenant + " 没有配上微信商户号");
+                }
+                cleaned.put(tenant, key);
             });
             return Map.copyOf(cleaned);
         }

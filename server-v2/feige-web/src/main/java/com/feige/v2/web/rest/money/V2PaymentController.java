@@ -123,21 +123,20 @@ public class V2PaymentController {
     /**
      * 创建支付订单（契约 {@code POST /api/v2/payments}，201 + {@code PaymentOrder}）。
      *
-     * <p><b>本路由今天只能诚实失败（503）</b>，三件事在 V2 资金域里都还没有落点：
+     * <p><b>本路由仍然只能诚实失败（503）</b>，缺两件领域事实，都在用例侧：
      * <ol>
-     *   <li><b>商户号</b>：与 {@code POST /wallet/top-up} 同一处缺口，
-     *       见 {@link V2WalletController#walletTopUp} 的说明——{@code PaymentOrder.create} 拒绝空白商户号，
-     *       而"租户 + 渠道 → 商户号"没有用例出口；</li>
-     *   <li><b>入账账户</b>：{@code CreatePaymentCommand.payeeAccountId} 决定资金最终落在钱包、担保户
+     *   <li><b>入账账户</b>：{@code CreatePaymentCommand.payeeAccountId} 决定这笔钱最终落在钱包、担保户
      *       还是平台收入科目，这是"按业务类型选收款账户"的业务规则，属 money/commerce 的用例职责；
-     *       交付层按 {@code bizType} 自己挑科目等于把资金路由写进适配器；</li>
+     *       交付层按 {@code bizType} 自己挑科目等于把资金路由写进适配器。
+     *       需要补的用例：{@code PaymentApplicationService} 增加"按业务主体解析入账账户"的入口。</li>
      *   <li><b>{@code bizType} / {@code bizId}</b>：支付聚合不持有业务主体，收下即丢失（响应里也没有
-     *       这两项事实可回显）。</li>
+     *       这两项事实可回显）。{@code payment_order} 从 V15 起就有 {@code business_type}/{@code business_id}
+     *       两列（当时为"V2 不承载业务关联"改成可空），缺的是聚合字段与适配器映射，不必再来一次迁移。</li>
      * </ol>
-     * 需要补的用例：{@code PaymentApplicationService} 增加"按业务主体解析入账账户与商户号"的入口，
-     * 并把 {@code payment_order} 已有的 {@code business_type}/{@code business_id} 两列接进聚合与
-     * 适配器映射（迁移不必再来一次）；三者齐备后本方法即可按
-     * {@code createPayment} + {@code findForTenant} 回读实现。
+     *
+     * <p>商户号曾经也是这里的阻塞项，现在由 {@code PaymentApplicationService#merchantIdOf} 解析
+     * （见 {@code MerchantRouting}），因此不再是缺口；{@code WALLET_TOP_UP} 也不该走本路由——
+     * 它有明确的入账账户（申请人自己的钱包），已由 {@code POST /api/v2/wallet/top-up} 承接。
      *
      * <p>缺 {@code Idempotency-Key} 的 400 排在前面：契约把 400 列在本操作上，
      * 而 {@code CreatePaymentCommand} 对幂等键做非空校验（重放与二次执行只能靠它区分）。
@@ -152,7 +151,9 @@ public class V2PaymentController {
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("充值类支付请走 POST /api/v2/wallet/top-up："
                     + "统一入口不持有业务主体，无法区分充值的入账账户");
         }
-        throw V2WalletController.merchantNotResolvable("创建支付订单（" + body.bizType() + "）");
+        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("创建支付订单未装配：money 没有按 bizType 解析入账账户的用例出口，"
+                + "而 payeeAccountId 决定这笔钱落在钱包、担保户还是平台收入科目；"
+                + "bizType/bizId 也尚未进入支付聚合，收下即丢失");
     }
 
     // ------------------------------------------------------------------ 退款

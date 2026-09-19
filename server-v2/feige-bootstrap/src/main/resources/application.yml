@@ -127,8 +127,9 @@ feige:
         worker-id: ${V2_OUTBOX_WORKER_ID:}         # 多副本租约互斥的署名，必须逐副本互异；留空则启动期随机生成
       jobs:
         batch-size: 20
-        lease: 60s
-        poll-interval: 1s
+        lease: 60s                                 # 一次执行的最坏时长上限：租约到期后别的副本才接管
+        poll-interval: 1s                          # MoneyJobDispatcher 的 fixedDelay（资金渠道调用 worker）
+        worker-id: ${V2_JOB_WORKER_ID:}            # 多副本租约互斥的署名；留空则启动期随机生成
       queues:
         money: feige.v2.money.queue                          # 见 EventKind#queueName，资金独立且不被通知阻塞
         trade: feige.v2.trade.queue
@@ -136,20 +137,27 @@ feige:
         search: feige.v2.search.queue
         job: feige.v2.job.queue
     payment:
-      callback-ip-whitelist: ${PAYMENT_CALLBACK_IP_WHITELIST:}
+      # 这一组键名必须与 V2MoneyConfiguration.V2WechatPayProperties 逐字对应：
+      # @ConfigurationProperties 默认忽略未知键，写错一个名字不会报错，只会静默拿到 null/false——
+      # 上一次这里就是 V1 的 *-path 键名（证书走文件路径），V2 读不到却照常启动。
+      # 证书与私钥一律内联 PEM/base64 值，不给容器挂密钥文件；enabled=true 时以下五项缺一即启动失败。
       wechat:
-        merchant-id: ${WECHAT_MCH_ID:}
+        enabled: ${WECHAT_PAY_ENABLED:false}
+        app-id: ${WECHAT_APP_ID:}
+        notify-url: ${WECHAT_NOTIFY_URL:}
+        refund-notify-url: ${WECHAT_REFUND_NOTIFY_URL:}
         api-v3-key: ${WECHAT_API_V3_KEY:}
-        certificate-serial-number: ${WECHAT_CERT_SERIAL:}
-        private-key-path: ${WECHAT_PRIVATE_KEY_PATH:}
-        platform-certificate-path: ${WECHAT_PLATFORM_CERT_PATH:}
+        merchant-id: ${WECHAT_MCH_ID:}
+        certificate-serial: ${WECHAT_MCH_SERIAL_NO:}
+        merchant-private-key: ${WECHAT_MERCHANT_PRIVATE_KEY_PEM:}
+        platform-certificate: ${WECHAT_PLATFORM_CERT_PEM:}
         connect-timeout: 2s
         read-timeout: 5s
-      tianque:
-        enabled: ${TIANQUE_ENABLED:false}
-        base-url: ${TIANQUE_BASE_URL:}
-        app-id: ${TIANQUE_APP_ID:}
-        secret-key: ${TIANQUE_SECRET_KEY:}
+        max-retries: 2
+        # 商户号两向配置，缺一向就是半配置：正向决定下单把哪笔钱交给哪个收单主体，
+        # 反向把回调归属钉死到具体租户。两向不一致时装配期直接失败（见 MerchantRouting）。
+        merchant-tenants: {}                       # 商户号 → 租户 ID：{ "1900000109": 101 }
+        tenant-merchants: {}                       # 租户 ID → 商户号：{ "101": "1900000109" }
     cache:
       # 内容读缓存（Redis）。缺省 false 走拒绝式实现：详情/投影一律 503，
       # 而不是静默退化成"零缓存全量穿透 MySQL"——见 V2ContentConfiguration.contentCachePort。
@@ -194,8 +202,6 @@ feige:
         # 旧值解码 31 字节，dev profile 从来起不来（V2Secrets 运行时绑定首次真实验证即暴露）。
         school-encrypt-key: ZGV2LW9ubHktYWVzLTI1Ni1rZXktMzItYnl0ZXMhISE=
         phone-hmac-key: ZGV2LW9ubHktcGhvbmUtaG1hYy1rZXktMzJieXRlcyE=
-    payment:
-      callback-ip-whitelist: 127.0.0.1
     search:
       trust-all: true
 management:
@@ -220,9 +226,9 @@ spring:
       on-profile: prod
 feige:
   v2:
-    payment:
-      # prod 下 PAYMENT_CALLBACK_IP_WHITELIST 为空会阻断启动（PaymentCallbackIpFilter 语义在 V2 保留）
-      callback-ip-whitelist: ${PAYMENT_CALLBACK_IP_WHITELIST}
+    # 这里刻意没有 callback-ip-whitelist：V1 的 PaymentCallbackIpFilter 尚未迁入 V2，
+    # 配了也没有实现读它（旧文件写着这一行并声称"prod 下为空会阻断启动"，是假事实）。
+    # 回调当前的把关是平台证书验签（未配置即 503，报文不进收件箱），见台账登记。
     security:
       require-mfa-for-admin: true
 management:

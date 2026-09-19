@@ -1,6 +1,7 @@
 package com.feige.v2.infrastructure.db.money;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
@@ -13,13 +14,15 @@ import org.junit.jupiter.api.Test;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.port.DurableJobPort;
 
 /**
  * {@link JooqMoneyDurableJobRepository} 的关键断言：只读写 money 名字空间的 job_type、
- * schedule 撞 uk_job_business_key 返回 false、markFinished/markFailed 都查影响行数。
+ * schedule 撞 uk_job_business_key 返回 false、claimDue 用 SKIP LOCKED 领取并写租约（抢不到 0 行就不返回）、
+ * markFinished/markFailed 都查影响行数且都放租约。
  */
 class JooqMoneyDurableJobRepositoryTest {
 
@@ -120,6 +123,86 @@ class JooqMoneyDurableJobRepositoryTest {
                         DurableJobPort.Kind.CLOSE_EXPIRED_PAYMENT, "k", 0, PublicId.random(), T0, 0, null),
                 IllegalArgumentException.class);
         assertThat(thrown).isNotNull();
+    }
+
+    @Test
+    @DisplayName("claimDue：SELECT ... FOR UPDATE SKIP LOCKED 圈住到期的 money 任务，租约靠条件 UPDATE 抢")
+    void claimSelectsSkipLockedAndWritesLease() {
+        PublicId jobId = PublicId.random();
+        PublicId subjectId = PublicId.random();
+        Field<?>[] columns = {field(name("id"), byte[].class), field(name("job_type"), String.class),
+                field(name("business_key"), String.class), field(name("tenant_id"), Long.class),
+                field(name("payload_ciphertext"), byte[].class), field(name("run_after"), Object.class),
+                field(name("attempts"), Integer.class), field(name("trace_id"), String.class)};
+        db.enqueueRows(columns, new Object[] {MoneyValues.bytes(jobId), "CHANNEL_CREATE_PAYMENT",
+                "CHANNEL_CREATE_PAYMENT:" + subjectId, TENANT, MoneyValues.bytes(subjectId),
+                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), 0, "trace-c"});
+        db.enqueueUpdateCount(1);
+
+        List<DurableJobPort.DurableJob> claimed = repository.claimDue(DurableJobPort.Kind.CHANNEL_CREATE_PAYMENT,
+                "worker-1", T0, 5, java.time.Duration.ofSeconds(60));
+
+        assertThat(claimed).singleElement().satisfies(job -> {
+            assertThat(job.jobId()).isEqualTo(jobId);
+            assertThat(job.subjectId()).isEqualTo(subjectId);
+            assertThat(job.tenantId()).isEqualTo(TENANT);
+            assertThat(job.kind()).isEqualTo(DurableJobPort.Kind.CHANNEL_CREATE_PAYMENT);
+            assertThat(job.runAfter()).isEqualTo(T0);
+            assertThat(job.traceId()).isEqualTo("trace-c");
+        });
+        RecordingDatabase.Executed select = db.executed().get(0);
+        assertThat(select.normalised())
+                .as("并发 worker 各领一批：不排队等待，也不重复领同一行")
+                .contains("for update").contains("skip locked")
+                .contains("`job_type` = ?").contains("`run_after` <= ?");
+        assertThat(select.bindings()).contains("CHANNEL_CREATE_PAYMENT");
+        RecordingDatabase.Executed update = db.executed().get(1);
+        assertThat(update.normalised()).contains("`lease_owner`").contains("`lease_until`");
+        assertThat(update.bindings()).contains("RUNNING", "worker-1");
+        assertThat(update.wherePart()).as("抢租约必须带可领取态谓词，不能只按 id 改")
+                .contains("`state`").contains("`lease_until`");
+    }
+
+    @Test
+    @DisplayName("claimDue：条件更新 0 行（被别人抢先）时不返回该任务")
+    void claimYieldsToConcurrentWorker() {
+        PublicId jobId = PublicId.random();
+        Field<?>[] columns = {field(name("id"), byte[].class), field(name("job_type"), String.class),
+                field(name("business_key"), String.class), field(name("tenant_id"), Long.class),
+                field(name("payload_ciphertext"), byte[].class), field(name("run_after"), Object.class),
+                field(name("attempts"), Integer.class), field(name("trace_id"), String.class)};
+        db.enqueueRows(columns, new Object[] {MoneyValues.bytes(jobId), "CHANNEL_QUERY_PAYMENT",
+                "CHANNEL_QUERY_PAYMENT:" + PublicId.random(), TENANT, MoneyValues.bytes(PublicId.random()),
+                java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC), 0, null});
+        db.enqueueUpdateCount(0);
+
+        assertThat(repository.claimDue(DurableJobPort.Kind.CHANNEL_QUERY_PAYMENT, "worker-1", T0, 5,
+                java.time.Duration.ofSeconds(60))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("claimDue 参数守卫：署名/批次/租约任一无效就直接拒绝，不带病去抢锁")
+    void claimRejectsMeaninglessParameters() {
+        assertThatThrownBy(() -> repository.claimDue(DurableJobPort.Kind.CHANNEL_QUERY_PAYMENT, " ", T0, 5,
+                java.time.Duration.ofSeconds(60))).isInstanceOf(V2Exception.class);
+        assertThatThrownBy(() -> repository.claimDue(DurableJobPort.Kind.CHANNEL_QUERY_PAYMENT, "w", T0, 0,
+                java.time.Duration.ofSeconds(60))).isInstanceOf(V2Exception.class);
+        assertThatThrownBy(() -> repository.claimDue(DurableJobPort.Kind.CHANNEL_QUERY_PAYMENT, "w", T0, 5,
+                java.time.Duration.ZERO)).isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("markFinished/markFailed 都放租约：终态与 RETRY 行不该还像在被执行")
+    void terminalWritesReleaseTheLease() {
+        db.enqueueUpdateCount(1);
+        repository.markFinished(PublicId.random(), T0.plusSeconds(60));
+        assertThat(db.lastSql()).contains("lease_until");
+
+        Field<?>[] columns = {field(name("attempts"), Object.class), field(name("max_attempts"), Object.class)};
+        db.enqueueRows(columns, new Object[] {1, 8});
+        db.enqueueUpdateCount(1);
+        repository.markFailed(PublicId.random(), "渠道超时", T0.plusSeconds(120));
+        assertThat(db.lastSql()).contains("lease_until");
     }
 
     private DurableJobPort.DurableJob newJob() {

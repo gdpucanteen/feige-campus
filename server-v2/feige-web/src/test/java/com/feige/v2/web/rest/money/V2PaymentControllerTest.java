@@ -182,7 +182,7 @@ class V2PaymentControllerTest {
     // ------------------------------------------------------------------ POST /api/v2/payments
 
     @Test
-    @DisplayName("POST /payments 诚实 503：入账账户按业务类型选、商户号无解析用例、bizType/bizId 无落点")
+    @DisplayName("POST /payments 诚实 503：入账账户没有按业务类型解析的用例出口、bizType/bizId 无落点")
     void createPaymentFailsHonestly() throws Exception {
         mvc.perform(post("/api/v2/payments")
                         .header("Authorization", "Bearer student-token")
@@ -191,7 +191,7 @@ class V2PaymentControllerTest {
                         .content(vipPaymentBody()))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("商户号")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("入账账户")));
 
         mvc.perform(post("/api/v2/payments")
                         .header("Authorization", "Bearer student-token")

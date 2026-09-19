@@ -1,5 +1,6 @@
 package com.feige.v2.money.support;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -776,6 +777,8 @@ public final class InMemoryPorts {
         private final Map<PublicId, DurableJob> byId = new LinkedHashMap<>();
         private final Map<PublicId, String> finished = new LinkedHashMap<>();
         private final Map<PublicId, String> failed = new LinkedHashMap<>();
+        private final Map<PublicId, String> heldBy = new LinkedHashMap<>();
+        private final Map<PublicId, Instant> heldUntil = new LinkedHashMap<>();
 
         @Override
         public synchronized boolean schedule(DurableJob job) {
@@ -794,11 +797,47 @@ public final class InMemoryPorts {
         }
 
         @Override
+        public synchronized List<DurableJob> claimDue(Kind kind, String workerId, Instant now, int limit,
+                                                      Duration lease) {
+            Objects.requireNonNull(kind, "kind");
+            if (workerId == null || workerId.isBlank()) {
+                throw new IllegalArgumentException("worker 署名不能为空");
+            }
+            if (limit < 1 || lease == null || lease.isNegative() || lease.isZero()) {
+                throw new IllegalArgumentException("批次上限必须 >= 1 且租约必须为正时长");
+            }
+            List<DurableJob> claimed = new ArrayList<>();
+            for (DurableJob job : new ArrayList<>(pendingByDedupeKey.values())) {
+                if (claimed.size() == limit) {
+                    break;
+                }
+                if (job.kind() != kind || job.runAfter().isAfter(now)) {
+                    continue;
+                }
+                Instant leaseUntil = heldUntil.get(job.jobId());
+                if (leaseUntil != null && leaseUntil.isAfter(now)) {
+                    continue;
+                }
+                heldUntil.put(job.jobId(), now.plus(lease));
+                heldBy.put(job.jobId(), workerId);
+                claimed.add(job);
+            }
+            return List.copyOf(claimed);
+        }
+
+        /** 当前持有该任务租约的 worker（未被领取则为空）：断言"同一任务不被两个 worker 同时领到"。 */
+        public synchronized String leaseOwner(PublicId jobId) {
+            return heldBy.get(jobId);
+        }
+
+        @Override
         public synchronized boolean markFinished(PublicId jobId, Instant finishedAt) {
             DurableJob job = pendingByDedupeKey.remove(byId.get(jobId) == null ? null : byId.get(jobId).dedupeKey());
             if (job == null) {
                 return false;
             }
+            heldBy.remove(jobId);
+            heldUntil.remove(jobId);
             finished.put(jobId, finishedAt.toString());
             return true;
         }
@@ -809,6 +848,8 @@ public final class InMemoryPorts {
             if (job == null) {
                 return false;
             }
+            heldBy.remove(jobId);
+            heldUntil.remove(jobId);
             failed.put(jobId, reason);
             DurableJob retry = job.retryAt(nextRunAt);
             pendingByDedupeKey.put(retry.dedupeKey(), retry);

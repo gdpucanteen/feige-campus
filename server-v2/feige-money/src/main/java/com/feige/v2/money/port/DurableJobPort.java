@@ -1,6 +1,8 @@
 package com.feige.v2.money.port;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 import com.feige.v2.kernel.id.PublicId;
@@ -22,6 +24,19 @@ public interface DurableJobPort {
     boolean markFinished(PublicId jobId, Instant finishedAt);
 
     boolean markFailed(PublicId jobId, String reason, Instant nextRunAt);
+
+    /**
+     * worker 领取：把"到期且当前无人持有"的任务租给本 worker。
+     *
+     * <p>可领取的形态有两种：READY/RETRY 且 {@code runAfter} 已到，或 RUNNING 但租约已过期
+     * （持锁 worker 崩溃后由后来者接管）。实现方必须以行级锁 + 条件更新保证同一任务只被一个
+     * worker 拿到——两个 worker 同时调渠道就是两次扣款。
+     *
+     * @param limit   单批上限，避免一次领取把整个队列压在同一个连接上
+     * @param lease   租约时长：必须大于一次外部调用的最坏耗时，否则慢调用会被别人接管重复执行
+     * @return 本 worker 实际拿到的任务（已被置为 RUNNING 并写上租约）
+     */
+    List<DurableJob> claimDue(Kind kind, String workerId, Instant now, int limit, Duration lease);
 
     /** 排队任务。 */
     record DurableJob(PublicId jobId, Kind kind, String dedupeKey, long tenantId, PublicId subjectId,
