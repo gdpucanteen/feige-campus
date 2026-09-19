@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
 
@@ -76,6 +76,22 @@ vi.mock('echarts', () => ({
 // ── 测试 ──
 describe('Mini-program 模块交互测试', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  /**
+   * 本文件的用例按"用到哪个页面就 await import 哪个 .vue"写，冷启动时第一次动态 import 要把
+   * SFC 现场编译一遍——那笔开销会被算进**当时那个用例**的 5s 预算里。单独跑全绿，
+   * 而 `pnpm test` 里 admin 与 mini-program 并行、CPU 抢不满时第一个撞上的用例就超时翻红
+   * （实测是 decoration.vue 的第一条）。
+   *
+   * <p>在这里一次性把三个页面编译掉，用例只测行为不测编译器；warm-up 给自己 30s 预算——
+   * 它量的是"transform 三个 SFC"这件一次性的事，不是任何被断言的行为，
+   * 让它去吃默认 5s 只会把偶发变成常发（第一版改动就是这么翻红的）。
+   */
+  beforeAll(async () => {
+    await import('./settings.vue')
+    await import('./decoration.vue')
+    await import('./pay-config.vue')
+  }, 30_000)
 
   // ============ settings.vue 交互测试 ============
   describe('settings.vue - 小程序设置', () => {
