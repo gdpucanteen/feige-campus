@@ -29,9 +29,17 @@ final class SocialValues {
     private SocialValues() {
     }
 
-    /** {@code Instant} → UTC {@code DATETIME(6)}：库内所有时间列都是 UTC，禁止依赖会话时区。 */
+    /**
+     * {@code Instant} → UTC {@code DATETIME(6)}：库内所有时间列都是 UTC，禁止依赖会话时区。
+     *
+     * <p>顺带截到微秒，因为 DATETIME(6) 存不下更细的位数，而 MySQL 对超出的小数位是<b>四舍五入</b>
+     * 不是丢弃：写 {@code ...123456789} 进去，回读是 {@code ...123457}。于是"写响应回一个字符串、
+     * GET 回读另一个字符串"，客户端拿时间戳当并发或缓存判据时，一次普通的写入就会被判成
+     * "这条记录被别处改过"。在这一层截断等于承认列的精度上限，且覆盖本包所有 DATETIME(6) 写入。
+     */
     static LocalDateTime utc(Instant instant) {
-        return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+        return instant == null ? null
+                : LocalDateTime.ofInstant(instant.truncatedTo(java.time.temporal.ChronoUnit.MICROS), ZoneOffset.UTC);
     }
 
     static Instant instant(LocalDateTime value) {

@@ -60,8 +60,13 @@ class ProfilePrivacyReadPathsIT {
 
     private static final long TENANT = 9851L;
     private static final long OTHER_TENANT = 9852L;
-    private static final Instant STAMP_A = Instant.parse("2026-03-01T08:30:00Z");
-    private static final Instant STAMP_B = Instant.parse("2026-03-02T09:30:00Z");
+    /**
+     * 时钟故意给到纳秒（`Clock.systemUTC()` 在本机就是亚微秒精度），断言用微秒值：
+     * 列是 DATETIME(6)，写入侧不截断的话 PUT 响应回一个字符串、GET 回读另一个字符串，
+     * 客户端把它当并发/缓存判据就会误判"设置被别处改过"。内存替身照不出这个差，只有真库能。
+     */
+    private static final Instant CLOCK_NANOS = Instant.parse("2026-03-01T08:30:00.123456789Z");
+    private static final Instant STAMP_A = Instant.parse("2026-03-01T08:30:00.123456Z");
 
     private static JdbcTemplate jdbc;
     private static TimeProvider clock;
@@ -72,7 +77,7 @@ class ProfilePrivacyReadPathsIT {
         DriverManagerDataSource dataSource = V2TestSchemas.dataSource(MYSQL);
         assertThat(V2TestSchemas.migrate(dataSource)).as("Flyway 必须真的跑过（含 V19）").isPositive();
         jdbc = new JdbcTemplate(dataSource);
-        clock = TimeProvider.fixed(STAMP_A);
+        clock = TimeProvider.fixed(CLOCK_NANOS);
         port = new JooqProfilePrivacySettingsAdapter(DSL.using(dataSource, org.jooq.SQLDialect.MYSQL), clock);
     }
 
@@ -88,6 +93,8 @@ class ProfilePrivacyReadPathsIT {
         assertThat(saved.updatedAt()).as("落库时间取注入时钟而不是调用方带来的值").isEqualTo(STAMP_A);
 
         ProfilePrivacySettings stored = port.find(TENANT, account).orElseThrow();
+        assertThat(stored.updatedAt()).as("写入响应与回读必须是同一个字符串：客户端拿它当并发/缓存判据")
+                .isEqualTo(saved.updatedAt());
         assertThat(stored.directMessagePolicy()).isEqualTo(DirectMessagePolicy.FOLLOWERS_ONLY);
         assertThat(stored.showFollowingList()).isTrue();
         assertThat(stored.showFavoritesList()).isFalse();
