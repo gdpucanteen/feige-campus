@@ -1,0 +1,204 @@
+package com.feige.v2.infrastructure.db.money;
+
+import static com.feige.v2.infrastructure.db.money.MoneyValues.bytes;
+import static com.feige.v2.infrastructure.db.money.MoneyValues.id;
+import static com.feige.v2.infrastructure.db.money.MoneyValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.money.MoneyValues.requireColumn;
+import static com.feige.v2.infrastructure.db.money.MoneyValues.requireInstant;
+import static com.feige.v2.infrastructure.db.money.MoneyValues.utc;
+
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.money.SettlementCommand;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.money.domain.settlement.SettlementRecord;
+import com.feige.v2.money.port.SettlementRepository;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code settlement_record} 的 jOOQ 仓储。两条唯一索引就是端口契约的两条硬约束：
+ * <ul>
+ *   <li>{@code uk_settlement_event (business_event_id)}：同一业务事实重复投递只落一条记录，
+ *       冲突即 {@code SETTLEMENT_ALREADY_DONE}（无论既有记录处于什么状态——同一幂等键
+ *       只认一个事实）；</li>
+ *   <li>{@code uk_settlement_unique_key (tenant_id, aggregate_id, kind)}：同一订单同一结算类型
+ *       只允许存在一条记录，读检查（{@code findByUniqueKey}）挡不住并发，这里兜底。</li>
+ * </ul>
+ * 状态迁移经 {@link #save} 的版本 CAS：并发放款/红冲只有一个赢家。
+ */
+public final class JooqSettlementRepository implements SettlementRepository {
+
+    private static final Table<?> SETTLEMENT = table(name("settlement_record"));
+
+    private static final Field<byte[]> ID = field(name("settlement_record", "id"), byte[].class);
+    private static final Field<Long> TENANT = field(name("settlement_record", "tenant_id"), Long.class);
+    private static final Field<String> BUSINESS_EVENT_ID =
+            field(name("settlement_record", "business_event_id"), String.class);
+    private static final Field<String> KIND = field(name("settlement_record", "kind"), String.class);
+    private static final Field<String> AGGREGATE_TYPE =
+            field(name("settlement_record", "aggregate_type"), String.class);
+    private static final Field<byte[]> AGGREGATE_ID =
+            field(name("settlement_record", "aggregate_id"), byte[].class);
+    private static final Field<byte[]> PAYER_ACCOUNT_ID =
+            field(name("settlement_record", "payer_account_id"), byte[].class);
+    private static final Field<byte[]> PAYEE_ACCOUNT_ID =
+            field(name("settlement_record", "payee_account_id"), byte[].class);
+    private static final Field<Long> AMOUNT_MINOR = field(name("settlement_record", "amount_minor"), Long.class);
+    private static final Field<String> CURRENCY = field(name("settlement_record", "currency"), String.class);
+    private static final Field<String> STATE = field(name("settlement_record", "state"), String.class);
+    private static final Field<String> TRACE_ID = field(name("settlement_record", "trace_id"), String.class);
+    private static final Field<java.time.LocalDateTime> REQUESTED_AT =
+            field(name("settlement_record", "requested_at"), java.time.LocalDateTime.class);
+    private static final Field<java.time.LocalDateTime> APPLIED_AT =
+            field(name("settlement_record", "applied_at"), java.time.LocalDateTime.class);
+    private static final Field<byte[]> OPERATOR_ID = field(name("settlement_record", "operator_id"), byte[].class);
+    private static final Field<Long> VERSION = field(name("settlement_record", "version"), Long.class);
+
+    private static final Field<?>[] COLUMNS = {ID, TENANT, BUSINESS_EVENT_ID, KIND, AGGREGATE_TYPE, AGGREGATE_ID,
+            PAYER_ACCOUNT_ID, PAYEE_ACCOUNT_ID, AMOUNT_MINOR, CURRENCY, STATE, OPERATOR_ID, TRACE_ID,
+            REQUESTED_AT, APPLIED_AT, VERSION};
+
+    private final DSLContext dsl;
+
+    public JooqSettlementRepository(DSLContext dsl) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+    }
+
+    @Override
+    public Optional<SettlementRecord> findByBusinessEvent(String businessEventId) {
+        if (businessEventId == null || businessEventId.isBlank()) {
+            return Optional.empty();
+        }
+        return fetchOne(BUSINESS_EVENT_ID.eq(businessEventId));
+    }
+
+    @Override
+    public Optional<SettlementRecord> findByUniqueKey(long tenantId, PublicId orderId,
+                                                      SettlementCommand.SettlementKind kind) {
+        Objects.requireNonNull(orderId, "orderId");
+        Objects.requireNonNull(kind, "kind");
+        return fetchOne(TENANT.eq(tenantId).and(AGGREGATE_ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .and(KIND.eq(kind.name())));
+    }
+
+    @Override
+    public List<SettlementRecord> findByOrder(PublicId orderId) {
+        Objects.requireNonNull(orderId, "orderId");
+        return dsl.select(COLUMNS).from(SETTLEMENT)
+                .where(AGGREGATE_ID.eq(UuidBytes.toBytes(orderId.uuid())))
+                .orderBy(REQUESTED_AT, ID)
+                .fetch(this::map);
+    }
+
+    @Override
+    public Optional<SettlementRecord> findById(PublicId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        return fetchOne(ID.eq(UuidBytes.toBytes(settlementId.uuid())));
+    }
+
+    @Override
+    public SettlementRecord insert(SettlementRecord record) {
+        Objects.requireNonNull(record, "record");
+        try {
+            dsl.insertInto(SETTLEMENT)
+                    .set(ID, UuidBytes.toBytes(record.settlementId().uuid()))
+                    .set(TENANT, record.tenantId())
+                    .set(BUSINESS_EVENT_ID, record.businessEventId())
+                    .set(KIND, record.kind().name())
+                    .set(AGGREGATE_TYPE, record.aggregateType())
+                    .set(AGGREGATE_ID, UuidBytes.toBytes(record.orderId().uuid()))
+                    .set(PAYER_ACCOUNT_ID, bytes(record.payerAccountId()))
+                    .set(PAYEE_ACCOUNT_ID, bytes(record.payeeAccountId()))
+                    .set(AMOUNT_MINOR, record.amount().minor())
+                    .set(CURRENCY, record.amount().currency())
+                    .set(STATE, record.state().name())
+                    .set(OPERATOR_ID, bytes(record.operatorId()))
+                    .set(TRACE_ID, record.traceId())
+                    .set(REQUESTED_AT, utc(record.requestedAt()))
+                    .set(APPLIED_AT, utc(record.settledAt()))
+                    .set(VERSION, record.version())
+                    .execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            // 两条唯一键都指向同一件事：这笔结算的事实已经存在。区分仅为了排障可读。
+            throw ErrorCode.SETTLEMENT_ALREADY_DONE.of(byWhichKey(record));
+        }
+        return record;
+    }
+
+    @Override
+    public SettlementRecord save(SettlementRecord record, long expectedVersion) {
+        Objects.requireNonNull(record, "record");
+        MoneyValues.requireNextVersion(record.version(), expectedVersion + 1, "结算记录", record.settlementId());
+        int affected = dsl.update(SETTLEMENT)
+                .set(STATE, record.state().name())
+                .set(APPLIED_AT, utc(record.settledAt()))
+                .set(VERSION, expectedVersion + 1)
+                .where(ID.eq(UuidBytes.toBytes(record.settlementId().uuid())))
+                .and(VERSION.eq(expectedVersion))
+                .execute();
+        if (affected == 0) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("结算记录 " + record.settlementId()
+                    + " 乐观锁冲突：期望 version=" + expectedVersion);
+        }
+        return record;
+    }
+
+    private String byWhichKey(SettlementRecord record) {
+        boolean sameEvent = findByBusinessEvent(record.businessEventId()).isPresent();
+        return sameEvent
+                ? "幂等键 " + record.businessEventId() + " 已登记结算（uk_settlement_event）"
+                : "订单 " + record.orderId() + " 的 " + record.kind() + " 已存在结算记录"
+                        + "（uk_settlement_unique_key）";
+    }
+
+    private Optional<SettlementRecord> fetchOne(org.jooq.Condition condition) {
+        return dsl.select(COLUMNS).from(SETTLEMENT)
+                .where(condition)
+                .limit(1)
+                .fetch(this::map).stream().findFirst();
+    }
+
+    private SettlementRecord map(Record row) {
+        PublicId settlementId = requireColumn(id(row.get(ID)), "id", "结算记录", null);
+        String currency = requireColumn(row.get(CURRENCY), "currency", "结算记录", settlementId);
+        return new SettlementRecord(settlementId,
+                requireColumn(row.get(BUSINESS_EVENT_ID), "business_event_id", "结算记录", settlementId),
+                SettlementCommand.SettlementKind.valueOf(
+                        requireColumn(row.get(KIND), "kind", "结算记录", settlementId)),
+                requireColumn(row.get(TENANT), "tenant_id", "结算记录", settlementId),
+                requireColumn(id(row.get(AGGREGATE_ID)), "aggregate_id", "结算记录", settlementId),
+                requireColumn(row.get(AGGREGATE_TYPE), "aggregate_type", "结算记录", settlementId),
+                id(row.get(PAYER_ACCOUNT_ID)),
+                id(row.get(PAYEE_ACCOUNT_ID)),
+                Money.ofMinor(requireColumn(row.get(AMOUNT_MINOR), "amount_minor", "结算记录", settlementId),
+                        currency),
+                SettlementRecord.State.valueOf(
+                        requireColumn(row.get(STATE), "state", "结算记录", settlementId)),
+                id(row.get(OPERATOR_ID)),
+                row.get(TRACE_ID),
+                requireInstant(row.get(REQUESTED_AT), "requested_at", "结算记录", settlementId),
+                instant(row.get(APPLIED_AT)),
+                null,
+                requireColumn(row.get(VERSION), "version", "结算记录", settlementId));
+    }
+
+    private static Instant instant(java.time.LocalDateTime value) {
+        return MoneyValues.instant(value);
+    }
+}

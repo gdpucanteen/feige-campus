@@ -1,0 +1,431 @@
+package com.feige.v2.infrastructure.channel;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.SplittableRandom;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.domain.payment.PaymentChannel;
+import com.feige.v2.money.domain.payment.PaymentOrder;
+import com.feige.v2.money.domain.payment.RefundOrder;
+import com.feige.v2.money.port.GatewayUnavailableException;
+import com.feige.v2.money.port.PaymentGatewayPort;
+
+/**
+ * 微信支付 APIv3 网关适配器（{@link PaymentGatewayPort} 的真实现，V2 只用 JDK HttpClient，
+ * 不引入厂商 SDK）。
+ *
+ * <p>结构上的关键决定：
+ * <ul>
+ *   <li><b>HTTP 是可注入的接缝</b>：构造器收 {@link HttpTransport}，单测用假传输覆盖
+ *       成功/超时/5xx 重试边界/响应验签失败，绝不发真网络请求；生产装配传
+ *       {@link #jdkTransport(Duration)}。连接与读取超时是构造参数，不使用任何默认网络值。</li>
+ *   <li><b>幂等锚 = 商户单号</b>：下单 {@code out_trade_no} 与退款 {@code out_refund_no}
+ *       都由本地 ID 确定性派生，与回调侧约定（{@code CallbackSignatureVerifier.Translation}）
+ *       同源——超时后的补偿路径"先查询后重发"因此安全，渠道天然按单号去重。</li>
+ *   <li><b>结果未知 ≠ 失败</b>：读超时/响应验签失败抛
+ *       {@code GatewayUnavailableException(channelMayHaveAccepted=true)}，worker 只能排查询任务；
+ *       只有 5xx（渠道明确没受理）才在进程内按 {@code maxRetries} 重试。</li>
+ *   <li><b>响应同样验签</b>：微信对响应报文签名（Wechatpay-* 头）。验不过的响应一律按
+ *       "未知"处理而不是采信内容——这是资金数据不信任传输层的最后一道闸。</li>
+ * </ul>
+ *
+ * <p>已知边界（BLOCKED 项，装配前需与渠道确认）：部分退款需要原订单实付金额
+ * {@code amount.total}，端口 {@code RefundOrder} 不携带它；本实现先查原订单取
+ * {@code total} 再提交退款（两次渠道调用），装配组若希望省一次往返，需要在端口上补金额。
+ */
+public final class WechatPayGateway implements PaymentGatewayPort {
+
+    /** HTTP 接缝：一个请求进、一个响应出，异常只可能是 IOException（含超时）。 */
+    public interface HttpTransport {
+
+        Response send(Request request) throws IOException;
+
+        record Request(String method, String url, Map<String, String> headers, byte[] body,
+                       Duration connectTimeout, Duration readTimeout) {
+        }
+
+        record Response(int status, Map<String, String> headers, byte[] body) {
+        }
+    }
+
+    public static final String HEADER_AUTHORIZATION = "Authorization";
+    public static final String HEADER_TIMESTAMP = "Wechatpay-Timestamp";
+    public static final String HEADER_NONCE = "Wechatpay-Nonce";
+    public static final String HEADER_SIGNATURE = "Wechatpay-Signature";
+    public static final String HEADER_SERIAL = "Wechatpay-Serial";
+    public static final String SCHEMA = "WECHATPAY2-SHA256-RSA2048";
+
+    private static final DateTimeFormatter RFC3339 = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
+
+    private final WechatPayV3Crypto crypto;
+    private final HttpTransport transport;
+    private final TimeProvider time;
+    private final ObjectMapper mapper;
+    private final String appId;
+    private final String notifyUrl;
+    private final String refundNotifyUrl;
+    private final String baseUrl;
+    private final Duration connectTimeout;
+    private final Duration readTimeout;
+    private final int maxRetries;
+    private final SplittableRandom random = new SplittableRandom();
+
+    public WechatPayGateway(WechatPayV3Crypto crypto, HttpTransport transport, TimeProvider time,
+                            String appId, String notifyUrl, String refundNotifyUrl, String baseUrl,
+                            Duration connectTimeout, Duration readTimeout, int maxRetries) {
+        this.crypto = Objects.requireNonNull(crypto, "crypto");
+        this.transport = Objects.requireNonNull(transport, "transport");
+        this.time = Objects.requireNonNull(time, "time");
+        this.mapper = new ObjectMapper();
+        this.appId = requireText(appId, "appId");
+        this.notifyUrl = requireText(notifyUrl, "notifyUrl");
+        this.refundNotifyUrl = refundNotifyUrl == null || refundNotifyUrl.isBlank() ? null : refundNotifyUrl.trim();
+        this.baseUrl = requireText(baseUrl, "baseUrl").replaceAll("/+$", "");
+        Objects.requireNonNull(connectTimeout, "connectTimeout");
+        Objects.requireNonNull(readTimeout, "readTimeout");
+        if (connectTimeout.isNegative() || connectTimeout.isZero() || readTimeout.isNegative()
+                || readTimeout.isZero()) {
+            throw new IllegalArgumentException("连接/读取超时必须为正");
+        }
+        if (maxRetries < 0 || maxRetries > 5) {
+            throw new IllegalArgumentException("进程内重试上限必须在 0..5 之间");
+        }
+        this.connectTimeout = connectTimeout;
+        this.readTimeout = readTimeout;
+        this.maxRetries = maxRetries;
+    }
+
+    /** 生产装配用：JDK HttpClient 接缝。测试绝不调用（注入假传输）。 */
+    public static HttpTransport jdkTransport(Duration connectTimeout) {
+        HttpClient client = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
+        return request -> {
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create(request.url()))
+                    .timeout(request.readTimeout())
+                    .header("Accept", "application/json");
+            request.headers().forEach(builder::header);
+            if ("POST".equals(request.method())) {
+                builder.POST(HttpRequest.BodyPublishers.ofByteArray(request.body()));
+            } else {
+                builder.GET();
+            }
+            HttpResponse<byte[]> response;
+            try {
+                response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IOException("渠道请求被中断", ex);
+            }
+            Map<String, String> headers = new LinkedHashMap<>();
+            response.headers().map().forEach((name, values) -> {
+                if (!values.isEmpty()) {
+                    headers.put(name, values.get(0));
+                }
+            });
+            return new HttpTransport.Response(response.statusCode(), headers, response.body());
+        };
+    }
+
+    @Override
+    public boolean supports(PaymentChannel channel) {
+        return channel == PaymentChannel.WECHAT || channel == PaymentChannel.WECHAT_FALLBACK;
+    }
+
+    /**
+     * 回调的二次确认：验签（RSA）已在 {@code CallbackSignatureVerifier} 入口完成一次，
+     * 这里的 {@code signature} 携带的是已验证的钉扎证书序列号——与当前配置一致才放行。
+     */
+    @Override
+    public boolean verifySignature(ChannelCallback callback) {
+        Objects.requireNonNull(callback, "callback");
+        if (!supports(callback.channel())) {
+            return false;
+        }
+        return crypto.certificateSerialNumber().equals(callback.signature());
+    }
+
+    // ------------------------------------------------------------------ 下单
+
+    @Override
+    public CheckoutTicket createPayment(PaymentOrder order) {
+        Objects.requireNonNull(order, "order");
+        String outTradeNo = order.orderId().value();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("mchid", crypto.merchantId());
+        body.put("appid", appId);
+        body.put("description", "feige-campus order " + outTradeNo);
+        body.put("out_trade_no", outTradeNo);
+        body.put("time_expire", rfc3339(order.expiresAt()));
+        body.put("notify_url", notifyUrl);
+        body.put("amount", Map.of("total", order.amount().minor(), "currency", order.amount().currency()));
+
+        HttpTransport.Response response = postWithRetry("/v3/pay/transactions/jsapi", body);
+        String bodyText = requireVerifiedBody(response, "下单");
+        JsonNode payload = parse(bodyText, "下单");
+        String prepayId = payload.path("prepay_id").asText(null);
+        if (prepayId == null || prepayId.isBlank()) {
+            // 渠道 200 但没有预支付单号：按协议漂移处理，绝不能把空单号当成下单成功。
+            throw ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE.of("下单响应缺少 prepay_id，按渠道协议漂移拒绝");
+        }
+        return new CheckoutTicket(outTradeNo, order.expiresAt(),
+                Map.of("appId", appId, "prepayId", prepayId, "signType", "RSA"));
+    }
+
+    // ------------------------------------------------------------------ 查询
+
+    @Override
+    public PaymentStatus queryPayment(PaymentOrder order) {
+        Objects.requireNonNull(order, "order");
+        String outTradeNo = order.orderId().value();
+        HttpTransport.Response response;
+        try {
+            response = exchange("GET", "/v3/pay/out-trade-no/" + outTradeNo + "?mchid=" + crypto.merchantId(),
+                    null);
+        } catch (IOException ex) {
+            // 渠道不可达：调用方只能稍后重试，不得改本地状态。
+            return PaymentStatus.unknown();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return PaymentStatus.unknown();
+        }
+        if (response.status() < 200 || response.status() >= 300) {
+            return PaymentStatus.unknown();
+        }
+        if (!responseSignatureValid(response)) {
+            // 验不过的响应不能采信：查询是只读操作，返回未知即可（与"渠道不可达"同一分支）。
+            return PaymentStatus.unknown();
+        }
+        JsonNode payload = parse(new String(response.body(), UTF_8), "查询");
+        return mapTradeState(payload, outTradeNo);
+    }
+
+    /** 交易状态归一；ORDERNOTEXIST 不判失败——用户可能尚未支付，只能等回调或下轮查询。 */
+    private PaymentStatus mapTradeState(JsonNode payload, String outTradeNo) {
+        String tradeState = payload.path("trade_state").asText("");
+        return switch (tradeState.toUpperCase(Locale.ROOT)) {
+            case "SUCCESS" -> new PaymentStatus(ChannelPayOutcome.PAID, outTradeNo,
+                    Money.ofMinor(payload.path("amount").path("total").asLong(0L),
+                            payload.path("amount").path("currency").asText(Money.CNY)),
+                    parseInstant(payload.path("success_time").asText(null)));
+            case "PAYERROR", "CLOSED", "REVOKED" -> new PaymentStatus(ChannelPayOutcome.FAILED, outTradeNo,
+                    null, null);
+            // REFUND：收款事实已发生（退款由本地退款单跟踪），支付订单侧仍按已收处理。
+            case "REFUND", "NOTPAY", "USERPAYING", "ACCEPT" -> new PaymentStatus(ChannelPayOutcome.PENDING,
+                    outTradeNo, null, null);
+            default -> PaymentStatus.unknown();
+        };
+    }
+
+    // ------------------------------------------------------------------ 退款
+
+    @Override
+    public RefundReceipt refund(RefundOrder refund) {
+        Objects.requireNonNull(refund, "refund");
+        long originalTotal = originalTotalOf(refund);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("out_trade_no", refund.paymentOrderId().value());
+        body.put("out_refund_no", refund.refundId().value());
+        if (refundNotifyUrl != null) {
+            body.put("notify_url", refundNotifyUrl);
+        }
+        Map<String, Object> amount = new LinkedHashMap<>();
+        amount.put("refund", refund.amount().minor());
+        amount.put("total", originalTotal);
+        amount.put("currency", refund.amount().currency());
+        body.put("amount", amount);
+
+        HttpTransport.Response response = postWithRetry("/v3/refund/domestic/refunds", body);
+        String bodyText = requireVerifiedBody(response, "退款");
+        JsonNode payload = parse(bodyText, "退款");
+        String refundId = payload.path("refund_id").asText(null);
+        String status = payload.path("status").asText("");
+        return switch (status.toUpperCase(Locale.ROOT)) {
+            case "SUCCESS" -> new RefundReceipt(refundId, ChannelRefundOutcome.SUCCEEDED, refund.amount(), status);
+            case "PROCESSING" -> new RefundReceipt(refundId, ChannelRefundOutcome.PROCESSING, refund.amount(),
+                    status);
+            case "CLOSED" -> new RefundReceipt(refundId, ChannelRefundOutcome.FAILED, refund.amount(), status);
+            // ABNORMAL：退款异常需要人工介入，UNKNOWN 保证调用方"只查询不重发"。
+            default -> RefundReceipt.unknown();
+        };
+    }
+
+    /** 部分退款需要原订单实付总额：先查询渠道原单，取不到就明确失败，绝不拿退款金额冒充 total。 */
+    private long originalTotalOf(RefundOrder refund) {
+        HttpTransport.Response response;
+        try {
+            response = exchange("GET",
+                    "/v3/pay/out-trade-no/" + refund.paymentOrderId().value() + "?mchid=" + crypto.merchantId(),
+                    null);
+        } catch (IOException ex) {
+            throw new GatewayUnavailableException("退款前查询原订单失败，退款尚未提交", ex, false);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new GatewayUnavailableException("退款前查询被中断，退款尚未提交", ex, false);
+        }
+        if (response.status() < 200 || response.status() >= 300 || !responseSignatureValid(response)) {
+            throw new GatewayUnavailableException("退款前查询原订单结果未知，退款尚未提交", null, false);
+        }
+        JsonNode payload = parse(new String(response.body(), UTF_8), "退款前查询");
+        if (!"SUCCESS".equalsIgnoreCase(payload.path("trade_state").asText(""))) {
+            throw ErrorCode.PAYMENT_ORDER_NOT_PAYABLE.of("渠道订单 " + refund.paymentOrderId()
+                    + " 状态 " + payload.path("trade_state").asText("UNKNOWN") + "，不可退款");
+        }
+        long total = payload.path("amount").path("total").asLong(-1L);
+        if (total <= 0) {
+            throw new GatewayUnavailableException("渠道原订单缺少实付金额，退款尚未提交", null, false);
+        }
+        return total;
+    }
+
+    // ------------------------------------------------------------------ HTTP 骨架
+
+    /**
+     * 带进程内重试的提交：只有 5xx/429（渠道明确未受理）才重试，上限 {@code maxRetries}；
+     * 传输异常（含读超时）绝不重试——请求可能已被渠道受理，必须走"先查询"的补偿路径。
+     */
+    private HttpTransport.Response postWithRetry(String path, Map<String, Object> body) {
+        byte[] payload = toJson(body);
+        for (int attempt = 0; ; attempt++) {
+            HttpTransport.Response response;
+            try {
+                response = exchange("POST", path, payload);
+            } catch (IOException ex) {
+                throw new GatewayUnavailableException("渠道请求失败（结果未知，禁止直接重发）: " + path, ex, true);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new GatewayUnavailableException("渠道请求被中断（结果未知，禁止直接重发）: " + path, ex, true);
+            }
+            boolean retryableStatus = response.status() >= 500 || response.status() == 429;
+            if (!retryableStatus || attempt >= maxRetries) {
+                return response;
+            }
+        }
+    }
+
+    private HttpTransport.Response exchange(String method, String pathWithQuery, byte[] body)
+            throws IOException, InterruptedException {
+        long timestamp = time.now().getEpochSecond();
+        String nonce = nonce();
+        String signature = crypto.signRequest(method, pathWithQuery, timestamp, nonce,
+                body == null ? null : new String(body, UTF_8));
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put(HEADER_AUTHORIZATION, SCHEMA + " mchid=\"" + crypto.merchantId() + "\",nonce_str=\"" + nonce
+                + "\",signature=\"" + signature + "\",timestamp=\"" + timestamp + "\",serial_no=\""
+                + crypto.certificateSerialNumber() + "\"");
+        headers.put("Content-Type", "application/json");
+        headers.put("User-Agent", "feige-campus-v2");
+        return transport.send(new HttpTransport.Request(method, baseUrl + pathWithQuery, headers, body,
+                connectTimeout, readTimeout));
+    }
+
+    /**
+     * 响应验签 + 2xx 校验（提交类调用共用）：签名缺失/序列不符/验签失败按"结果未知"抛出，
+     * worker 只能查询收敛；4xx 是渠道明确拒绝（参数/状态/权限），转为稳定领域错误。
+     */
+    private String requireVerifiedBody(HttpTransport.Response response, String action) {
+        if (response.status() < 200 || response.status() >= 300) {
+            String code = errorCodeOf(response);
+            if (response.status() >= 500 || response.status() == 429) {
+                // 收到了明确的 5xx 响应：本次尝试未被受理（单号幂等保证此前尝试可被查询收敛）。
+                throw new GatewayUnavailableException(action + "持续失败（HTTP " + response.status()
+                        + (code == null ? "" : " " + code) + "）", null, false);
+            }
+            if ("ORDERPAID".equals(code)) {
+                // 同一商户单号已被支付：不是失败事实，交由查询路径对齐本地状态。
+                throw ErrorCode.CONFLICT.of("渠道返回 ORDERPAID：订单已支付，须以查询结果为准");
+            }
+            throw ErrorCode.PAYMENT_ORDER_NOT_PAYABLE.of(action + "被渠道拒绝（HTTP " + response.status()
+                    + (code == null ? "" : " " + code) + "）");
+        }
+        if (!responseSignatureValid(response)) {
+            throw new GatewayUnavailableException(action + "响应验签失败，内容不可采信", null, true);
+        }
+        return new String(response.body(), UTF_8);
+    }
+
+    /** 响应验签：序列号必须等于钉扎证书，签名覆盖 timestamp\nnonce\nbody\n（与回调同一套原语）。 */
+    private boolean responseSignatureValid(HttpTransport.Response response) {
+        String timestamp = response.headers().get(HEADER_TIMESTAMP);
+        String nonce = response.headers().get(HEADER_NONCE);
+        String signature = response.headers().get(HEADER_SIGNATURE);
+        String serial = response.headers().get(HEADER_SERIAL);
+        if (timestamp == null || nonce == null || signature == null || serial == null) {
+            return false;
+        }
+        if (!crypto.certificateSerialNumber().equals(serial)) {
+            return false;
+        }
+        return crypto.verifyCallback(timestamp, nonce,
+                response.body() == null ? "" : new String(response.body(), UTF_8), signature);
+    }
+
+    private JsonNode parse(String bodyText, String action) {
+        try {
+            return mapper.readTree(bodyText);
+        } catch (Exception ex) {
+            throw new GatewayUnavailableException(action + "响应不是合法 JSON，内容不可采信", ex, true);
+        }
+    }
+
+    private String errorCodeOf(HttpTransport.Response response) {
+        try {
+            JsonNode payload = mapper.readTree(response.body() == null
+                    ? new byte[0] : response.body());
+            return payload.path("code").asText(null);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private byte[] toJson(Map<String, Object> body) {
+        try {
+            return mapper.writeValueAsBytes(body);
+        } catch (Exception ex) {
+            throw new IllegalStateException("渠道请求体序列化失败", ex);
+        }
+    }
+
+    private Instant parseInstant(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return RFC3339.parse(value, Instant::from);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static String rfc3339(Instant instant) {
+        return instant == null ? null : RFC3339.format(instant.atOffset(ZoneOffset.UTC));
+    }
+
+    private String nonce() {
+        return Long.toHexString(random.nextLong()) + Long.toHexString(random.nextLong());
+    }
+
+    private static String requireText(String value, String label) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(label + " 不能为空");
+        }
+        return value.trim();
+    }
+}

@@ -32,6 +32,10 @@ public record WalletAccount(
         Objects.requireNonNull(currency, "currency");
         Objects.requireNonNull(available, "available");
         Objects.requireNonNull(frozen, "frozen");
+        Objects.requireNonNull(updatedAt, "updatedAt");
+        // 存储精度是 DATETIME(6)：域内统一截断到微秒，保证投影写读往返相等，
+        // 否则"投影与账本同步落地"的回读校验会被纳秒尾巴误伤。
+        updatedAt = updatedAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         if (tenantId <= 0) {
             throw ErrorCode.TENANT_MISMATCH.of("钱包必须属于具体租户: " + accountId);
         }
