@@ -73,7 +73,8 @@ class JooqErrandOrderRepositoryTest {
             field(name("cancelled_at"), LocalDateTime.class),
             field(name("created_at"), LocalDateTime.class),
             field(name("updated_at"), LocalDateTime.class),
-            field(name("version"), Long.class)};
+            field(name("version"), Long.class),
+            field(name("pending_refund_ticket"), byte[].class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
@@ -95,7 +96,7 @@ class JooqErrandOrderRepositoryTest {
         assertThat(sql).contains("`order_no`").contains("`campus_id`").contains("`service_window_start`")
                 .contains("`deliver_to_point`").contains("`rider_debit_minor`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(33);
+        assertThat(bindings).hasSize(34);
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat(bindings[2]).isEqualTo("ER-1001-20260919-00000001");
         assertThat(bindings[5]).isEqualTo(UuidBytes.toBytes(CAMPUS.uuid()));
@@ -106,7 +107,9 @@ class JooqErrandOrderRepositoryTest {
         assertThat(bindings[21]).isEqualTo("CREATED");
         assertThat(bindings[22]).isEqualTo("UNPAID");
         assertThat(bindings[23]).isEqualTo("NOT_SETTLED");
-        assertThat(bindings[32]).isEqualTo(1L);
+        assertThat((byte[]) bindings[32]).as("开单没有在途退款命令，工单列必须留 NULL 而不是零值字节")
+                .isNull();
+        assertThat(bindings[33]).isEqualTo(1L);
     }
 
     @Test
@@ -137,14 +140,16 @@ class JooqErrandOrderRepositoryTest {
                 .contains("`accepted_at` = ?");
         assertThat(db.wherePart()).contains("`id` = ?").contains("`order_state` = ?").contains("`version` = ?");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(21);
+        assertThat(bindings).hasSize(22);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(riderId.uuid()));
         assertThat(bindings[7]).isEqualTo("ACCEPTED");
         assertThat(bindings[11]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC));
-        assertThat(bindings[17]).isEqualTo(3L);
-        assertThat((byte[]) bindings[18]).isEqualTo(UuidBytes.toBytes(paid.orderId().uuid()));
-        assertThat(bindings[19]).isEqualTo("PAID");
-        assertThat(bindings[20]).isEqualTo(paid.version());
+        assertThat((byte[]) bindings[16]).as("CAS 必须把在途退款工单整列重写，否则重启后在途事实丢失")
+                .isNull();
+        assertThat(bindings[18]).isEqualTo(3L);
+        assertThat((byte[]) bindings[19]).isEqualTo(UuidBytes.toBytes(paid.orderId().uuid()));
+        assertThat(bindings[20]).isEqualTo("PAID");
+        assertThat(bindings[21]).isEqualTo(paid.version());
 
         db.enqueueUpdateCount(0);
         assertThat(repository.compareAndSet(accepted, ErrandOrderState.PAID, paid.version()))
@@ -255,7 +260,7 @@ class JooqErrandOrderRepositoryTest {
                 LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC),
                 LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC),
                 null, null, null, null,
-                UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC), 3L};
+                UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC), 3L, null};
     }
 
     private static Object[] paidUnacceptedRow(PublicId orderId) {
@@ -269,6 +274,6 @@ class JooqErrandOrderRepositoryTest {
                 "PAID", "PAID", "NOT_SETTLED",
                 LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC),
                 null, null, null, null, null,
-                UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC), 2L};
+                UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC), 2L, null};
     }
 }

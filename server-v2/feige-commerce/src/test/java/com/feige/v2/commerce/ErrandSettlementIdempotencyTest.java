@@ -18,12 +18,15 @@ import java.util.stream.IntStream;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandApplicationService.AcceptErrand;
+import com.feige.v2.commerce.application.ErrandApplicationService.ApproveRefund;
+import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.CompleteErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.DeclareRiderDefault;
 import com.feige.v2.commerce.application.ErrandApplicationService.PaymentSucceededNotice;
 import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrder;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
+import com.feige.v2.commerce.application.ErrandApplicationService.RefundReceipt;
 import com.feige.v2.commerce.application.ErrandApplicationService.ScanQuery;
 import com.feige.v2.commerce.application.ErrandApplicationService.SettlementReceipt;
 import com.feige.v2.commerce.application.ErrandApplicationService.TimeoutKind;
@@ -306,6 +309,45 @@ class ErrandSettlementIdempotencyTest {
                 "没有审批引用", "t"), admin), ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL);
         assertDenied(() -> service.declareRiderDefault(new DeclareRiderDefault(TENANT, other.orderId(),
                 "TICKET-BREACH-3", "骑手自述", "t"), rider), ErrorCode.ACCESS_DENIED);
+    }
+
+    @Test
+    @DisplayName("P0-F 跑腿侧：中止派生的在途退款不能被后台换个工单号再审一次；回执对上才释放")
+    void abortedRefundInFlightCannotBeApprovedAgainUnderAnotherTicket() {
+        // 跑腿的退款比二手更早出生：取消/过期/违约回退任一中止动作都会直接把钱推上退回路。
+        // 原来 ErrandOrder#approveRefund 收下工单号就丢掉，refundCommand 又按调用方给的号算幂等键
+        // ⇒ 后台"强制退款"每点一次（每次一个新审批引用）就多一条 ESCROW_REFUND，全按毛额过校验。
+        ErrandOrder paid = paid(placed());
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, paid.orderId(), null, "临时不寄了", "t"),
+                publisher);
+        assertThat(cancelled.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        PublicId ticket = cancelled.pendingRefundTicket();
+        assertThat(ticket).as("退款在这一步出生，工单号必须登记进聚合").isNotNull();
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+
+        assertDenied(() -> service.approveRefund(new ApproveRefund(TENANT, paid.orderId(), PublicId.random(),
+                FEE, "APPROVAL-AGAIN", "管理员再退一次", "t"), admin), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND))
+                .as("被拒的审核不得留下第二条退款命令").hasSize(1);
+        assertDenied(() -> service.confirmRefund(new RefundReceipt(TENANT, paid.orderId(), PublicId.random(),
+                FEE, "refund-wrong-ticket", "t")), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+
+        // 出账咽喉单独打一次：不经过审核，任何调用方换个工单号都拿不到第二条命令。
+        assertDenied(() -> cancelled.refundCommand(PublicId.random(), FEE, time.now(), "t"),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        assertThat(cancelled.refundCommand(ticket, FEE, time.now(), "t").amount()).isEqualTo(FEE);
+
+        // 同一张工单重放＝"审核已提交、命令未投递"崩溃窗口的人工补投：幂等键相同 ⇒ 队列判 DUPLICATE。
+        SettlementSubmission replay = service.approveRefund(new ApproveRefund(TENANT, paid.orderId(), ticket,
+                FEE, "APPROVAL-REPLAY", "补投同一条", "t"), admin);
+        assertThat(replay.outcome()).isEqualTo(Outcome.DUPLICATE);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+
+        ErrandOrder refunded = service.confirmRefund(new RefundReceipt(TENANT, paid.orderId(), ticket, FEE,
+                "refund-right-ticket", "t"));
+        assertThat(refunded.paymentState()).isEqualTo(PaymentState.REFUNDED_FULL);
+        assertThat(refunded.refundedAmount()).isEqualTo(FEE);
+        assertThat(refunded.pendingRefundTicket()).as("回执落地即释放在途工单").isNull();
     }
 
     @Test

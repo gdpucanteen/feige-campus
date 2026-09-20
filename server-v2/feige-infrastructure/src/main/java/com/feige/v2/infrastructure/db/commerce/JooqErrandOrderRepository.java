@@ -111,6 +111,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     private static final Field<java.time.LocalDateTime> UPDATED_AT =
             field(name("errand_order", "updated_at"), java.time.LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("errand_order", "version"), Long.class);
+    private static final Field<byte[]> PENDING_REFUND_TICKET =
+            field(name("errand_order", "pending_refund_ticket"), byte[].class);
 
     /** 显式类型化投影，列顺序即 map() 的读取顺序。 */
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, PUBLISHER_ID, RIDER_ID, CAMPUS_ID,
@@ -119,7 +121,7 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             RIDER_INCOME_MINOR, RIDER_DEBIT_MINOR,
             ORDER_STATE, PAYMENT_STATE, SETTLEMENT_STATE,
             PAID_AT, ACCEPTED_AT, PICKED_UP_AT, DELIVERED_AT, COMPLETED_AT, CANCELLED_AT,
-            CREATED_AT, UPDATED_AT, VERSION};
+            CREATED_AT, UPDATED_AT, VERSION, PENDING_REFUND_TICKET};
 
     private final DSLContext dsl;
 
@@ -174,6 +176,7 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                     .set(CANCELLED_AT, utc(order.cancelledAt()))
                     .set(CREATED_AT, utc(order.createdAt()))
                     .set(UPDATED_AT, utc(order.createdAt()))
+                    .set(PENDING_REFUND_TICKET, bytes(order.pendingRefundTicket()))
                     .set(VERSION, order.version())
                     .execute();
         } catch (RuntimeException ex) {
@@ -207,6 +210,7 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .set(DELIVERED_AT, utc(next.deliveredAt()))
                 .set(COMPLETED_AT, utc(next.completedAt()))
                 .set(CANCELLED_AT, utc(next.cancelledAt()))
+                .set(PENDING_REFUND_TICKET, bytes(next.pendingRefundTicket()))
                 .set(UPDATED_AT, utc(latestFact(next)))
                 .set(VERSION, expectVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.orderId().uuid())))
@@ -356,7 +360,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                         instant(row.get(DELIVERED_AT)),
                         instant(row.get(COMPLETED_AT)),
                         instant(row.get(CANCELLED_AT))),
-                requireColumn(row.get(VERSION), "version", "跑腿订单", orderId));
+                requireColumn(row.get(VERSION), "version", "跑腿订单", orderId),
+                id(row.get(PENDING_REFUND_TICKET)));
     }
 
     private static Money money(Record row, Field<Long> minor, Field<String> currency, PublicId orderId) {

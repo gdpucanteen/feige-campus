@@ -34,6 +34,9 @@ import com.feige.v2.commerce.application.TradeApplicationService.RefundReceipt;
 import com.feige.v2.commerce.application.TradeApplicationService.ReleaseEscrow;
 import com.feige.v2.commerce.application.TradeApplicationService.RequestRefund;
 import com.feige.v2.commerce.application.TradeApplicationService.RuleArbitration;
+import com.feige.v2.commerce.application.TradeApplicationService.ScanQuery;
+import com.feige.v2.commerce.application.TradeApplicationService.TimeoutKind;
+import com.feige.v2.commerce.application.TradeApplicationService.TimeoutTask;
 import com.feige.v2.commerce.application.TradeApplicationService.SettlementReceipt;
 import com.feige.v2.commerce.application.TradeApplicationService.ShipOrder;
 import com.feige.v2.commerce.config.CommerceConfiguration;
@@ -388,6 +391,70 @@ class SecondhandArbitrationSettlementIT {
                 .as("CANCELLED 是终态：复活必须显式改动状态机并推翻本断言").isFalse();
     }
 
+    @Test
+    @DisplayName("P0-G 真库：裁决放款遇到在途退款时放款超时对真表干净跳过，退款回执落地后按净额放款")
+    void settlementSubmitTimeoutYieldsToInFlightRefundAgainstRealTable() {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        PublicId order = seedPaidOrder(buyer, seller, 10_000L);
+        trades.ship(new ShipOrder(TENANT, order, "SF", "SF-IT-7", null, "trace-ship7"), party(seller));
+
+        PublicId refundCase = trades.fileArbitration(new FileArbitration(TENANT, order, seller, "商品与描述不符",
+                "trace-file7"), party(buyer)).arbitrations().get(0).caseId();
+        trades.ruleArbitration(new RuleArbitration(TENANT, order, refundCase, ArbitrationCase.Ruling.REFUND_PARTIAL,
+                Money.ofCnyMinor(3_000L), "APPROVAL-IT-7", "部分退款", "trace-rule7"), admin());
+        trades.executeArbitration(new ExecuteArbitration(TENANT, order, refundCase, "执行部分退款", "trace-exec7"),
+                admin()).orElseThrow();
+        assertThat(pendingTicketOf(order)).as("在途退款工单必须真的写进 V26 那一列")
+                .containsExactly(bytes(refundCase));
+
+        // 第二条裁决把钱判给卖家：订单一步进入"申请放款"，而那 30.00 还在退回买家的路上。
+        PublicId releaseCase = trades.fileArbitration(new FileArbitration(TENANT, order, buyer, "卖家主张放款",
+                "trace-file7b"), party(seller)).arbitrations().get(1).caseId();
+        trades.ruleArbitration(new RuleArbitration(TENANT, order, releaseCase, ArbitrationCase.Ruling.RELEASE_ESCROW,
+                null, "APPROVAL-IT-7B", "裁决放款", "trace-rule7b"), admin());
+        trades.executeArbitration(new ExecuteArbitration(TENANT, order, releaseCase, "执行放款裁决", "trace-exec7b"),
+                admin());
+        assertThat(orderRow(order)).containsEntry("order_state", "COMPLETED")
+                .containsEntry("payment_state", "REFUND_REQUESTED")
+                .containsEntry("settlement_state", "SETTLEMENT_REQUESTED");
+        assertThat(pendingTicketOf(order)).as("放款裁决那次 CAS 不得抹掉在途工单")
+                .containsExactly(bytes(refundCase));
+
+        // 把完成时间推到放款重投窗口之外，让真表扫描确实把这条单捞出来（否则下面的"跳过"是同义反复）。
+        jdbc.update("UPDATE secondhand_order SET completed_at = ? WHERE id = ?",
+                utc(Instant.now().minus(Duration.ofMinutes(30))), bytes(order));
+        List<TimeoutTask> due = trades.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 50)).items();
+        List<TimeoutTask> mine = due.stream().filter(task -> task.orderId().equals(order)).toList();
+        assertThat(mine).as("真库扫描确实捞到了这条待放款单").hasSize(1);
+        for (TimeoutTask task : mine) {
+            assertThat(trades.applyTimeout(task, "trace-timeout7"))
+                    .as("退款在途时放款命令必然被领域层拒：调度器这一轮必须是干净跳过而不是抛异常")
+                    .isEmpty();
+        }
+        assertThat(commandRowsOf(order)).as("被跳过的放款不留任何命令")
+                .filteredOn(row -> "ESCROW_RELEASE".equals(row.get("kind"))).isEmpty();
+
+        // 退款回执落地 ⇒ V26 那一列被清空 ⇒ 同一个超时任务把扣佣后的净额放给卖家。
+        trades.confirmRefund(new RefundReceipt(TENANT, order, refundCase, Money.ofCnyMinor(3_000L),
+                "msg-refund7", "trace-refund7"));
+        assertThat(pendingTicketOf(order)).as("回执落地即在库中释放在途工单").isNull();
+        assertThat(orderRow(order)).containsEntry("refunded_minor", 3_000L);
+        List<TimeoutTask> dueAgain = trades.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 50))
+                .items();
+        List<TimeoutTask> mineAgain = dueAgain.stream().filter(task -> task.orderId().equals(order)).toList();
+        assertThat(mineAgain).as("跳过不等于丢失：这条单仍在待放款扫描里").hasSize(1);
+        assertThat(trades.applyTimeout(mineAgain.get(0), "trace-timeout7b")).isPresent();
+
+        assertThat(commandRowsOf(order)).hasSize(2);
+        assertThat(commandRowsOf(order)).filteredOn(row -> "ESCROW_RELEASE".equals(row.get("kind")))
+                .extracting("amount_minor")
+                .as("放款按已落账退款之后的余额算：(100.00 − 30.00) × 98% = 68.60")
+                .containsExactly(6_860L);
+        assertThat(orderRow(order)).containsEntry("payment_state", "REFUNDED_PARTIAL")
+                .containsEntry("settlement_state", "SETTLEMENT_REQUESTED");
+    }
+
     // ------------------------------------------------------------------ 造数与读回
 
     private static ActiveTenant party(PublicId actorId) {
@@ -461,6 +528,12 @@ class SecondhandArbitrationSettlementIT {
     private List<String> moveActions(PublicId orderId) {
         return jdbc.queryForList("SELECT action FROM trade_order_move WHERE aggregate_id = ? ORDER BY id",
                 String.class, bytes(orderId));
+    }
+
+    /** V26 那一列的原始字节：放款裁决的 CAS 会不会抹掉在途工单，只能从真表读回才算数。 */
+    private static byte[] pendingTicketOf(PublicId orderId) {
+        return jdbc.queryForObject("SELECT pending_refund_ticket FROM secondhand_order WHERE id = ?",
+                byte[].class, bytes(orderId));
     }
 
     private static LocalDateTime utc(Instant instant) {
