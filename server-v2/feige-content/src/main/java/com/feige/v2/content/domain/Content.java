@@ -242,6 +242,7 @@ public final class Content {
             this.body = newBody;
         }
         if (newTitle != null) {
+            requireTitleLength(newTitle);
             this.title = ContentRecord.normalizeTitle(newTitle);
         }
         if (newMedia != null) {
@@ -350,6 +351,13 @@ public final class Content {
         }
         if (newBody.codePointCount(0, newBody.length()) > 20_000) {
             throw ErrorCode.VALIDATION_FAILED.of("正文超过 20000 字");
+        }
+    }
+
+    /** 标题上限在"写进聚合"这一刻把住：等到 {@code toRecord()} 才拒，聚合会短暂持有非法状态。 */
+    private static void requireTitleLength(String newTitle) {
+        if (newTitle.codePointCount(0, newTitle.length()) > ContentRecord.MAX_TITLE_CODE_POINTS) {
+            throw ErrorCode.VALIDATION_FAILED.of("标题超过 " + ContentRecord.MAX_TITLE_CODE_POINTS + " 字");
         }
     }
 
@@ -527,6 +535,9 @@ public final class Content {
             }
             if (!draftWorkspace && body != null) {
                 requireBodyLength(body);
+            }
+            if (title != null) {
+                requireTitleLength(title);
             }
         }
     }

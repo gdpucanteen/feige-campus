@@ -107,10 +107,19 @@ export function presentError(cause: unknown): PresentedError {
   }
 }
 
-/** 列表/详情读取失败时的一行提示（带 traceId 便于对日志）。 */
-export function describeLoadFailure(cause: unknown): string {
+/**
+ * 中性呈现：只给"服务端消息（契约码 · trace）"，不承诺任何后续动作。
+ * 页面在"这次失败不代表记录状态已刷新"的情况下必须用这一条，
+ * 否则会对着管理员说一句没做过的事（`describeActionFailure` 的冲突分支会说"列表已刷新"）。
+ */
+export function describeFailure(cause: unknown): string {
   const error = presentError(cause)
   return error.traceId === '' ? error.text : `${error.text}（${error.code} · trace ${error.traceId}）`
+}
+
+/** 列表/详情读取失败时的一行提示（带 traceId 便于对日志）。 */
+export function describeLoadFailure(cause: unknown): string {
+  return describeFailure(cause)
 }
 
 /**
@@ -131,5 +140,5 @@ export function describeActionFailure(cause: unknown): string {
   if (error.kind === 'auth') {
     return `会话或权限问题：${error.text}`
   }
-  return error.traceId === '' ? error.text : `${error.text}（${error.code} · trace ${error.traceId}）`
+  return describeFailure(cause)
 }

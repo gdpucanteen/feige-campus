@@ -71,7 +71,21 @@ public final class AdminQueryService {
         return read.list(scope, subjectType, cursor, limit);
     }
 
-    /** 本校统计。 */
+    /**
+     * 统计总览（契约 {@code GET /admin/stats/overview}）：七个具名指标，口径在网关里逐条写死。
+     *
+     * <p>这条入口原先调的是 {@code stats(scope, "overview", ...)}——把"总览"当成一个 subjectType
+     * 传进"按表数行"的查询里，而 {@code "overview"} 从来没在网关注册过，于是真库上必然
+     * {@code VALIDATION_FAILED}（契约要的那七个指标一个也回不来），mock 测试却把它读成绿灯。
+     */
+    public List<AdminReadGateway.AdminStatRow> overviewWithinTenant(ActiveTenant tenant, Instant from, Instant to) {
+        Objects.requireNonNull(tenant, "tenant");
+        requireWindow(from, to);
+        return read.overviewMetrics(AdminReadGateway.TenantScoped.self(tenant.tenantId(), tenant.actorId()),
+                from, to);
+    }
+
+    /** 单个 subject 的行数统计（按租户分组）。 */
     public List<AdminReadGateway.AdminStatRow> statsWithinTenant(ActiveTenant tenant, String subjectType,
                                                                  Instant from, Instant to) {
         Objects.requireNonNull(tenant, "tenant");

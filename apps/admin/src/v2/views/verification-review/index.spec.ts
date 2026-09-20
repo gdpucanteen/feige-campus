@@ -266,7 +266,7 @@ describe('学生认证审核页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('普通失败：透出错误消息且页面回到可操作状态', async () => {
+  it('普通失败：错误码与 trace 必须一起呈现（只给 message 就无法按码分支）', async () => {
     mockAdminApi.rejectVerification.mockRejectedValueOnce(new V2ApiError({
       code: 'STUDENT_VERIFICATION_REJECTED',
       number: 40_301,
@@ -282,9 +282,53 @@ describe('学生认证审核页（V2）', () => {
     wrapper.vm.form.reason = 'DUPLICATED'
     await wrapper.vm.confirmAction()
     await flushPromises()
-    expect(mockElMessage.error).toHaveBeenCalledWith('该认证已驳回，不能重复驳回')
+    // 2026-09-21 复查改的：这一页此前直接把 `cause.message` 扔给管理员，
+    // 码与 trace 全丢了——而契约明写"只按 code 分支，message 可随文案变"。
+    expect(mockElMessage.error).toHaveBeenCalledWith(
+      '该认证已驳回，不能重复驳回（STUDENT_VERIFICATION_REJECTED · trace trace-1）',
+    )
+    expect(mockElMessage.error.mock.calls[0][0]).not.toContain('列表已刷新')
     expect(wrapper.vm.phase).toBe('success')
     expect(wrapper.vm.conflictCount).toBe(0)
+    wrapper.unmount()
+  })
+
+  /*
+   * 真进程冒烟（2026-09-20）实测：审核/驳回/撤销都是服务端的高风险动作，
+   * 没绑定 MFA 的管理员进来第一条响应就是 403 AUTH_MFA_REQUIRED。
+   * 这里刻意用中性呈现而不是 describeActionFailure 的 auth 分支：后者会加"会话或权限问题"
+   * 前缀但把 traceId 丢掉，而服务端这句 message 本身已经说清要绑 MFA（怎么绑见页顶 alert），
+   * 排查反而更需要码与 trace。
+   */
+  it('未绑定 MFA 的 403 AUTH_MFA_REQUIRED：给出服务端原因 + 码 + trace，且不谎称刷新过列表', async () => {
+    mockAdminApi.approveVerification.mockRejectedValueOnce(new V2ApiError({
+      code: 'AUTH_MFA_REQUIRED', number: 20_006, httpStatus: 403,
+      message: '管理员必须先绑定 MFA 才能执行 STUDENT_VERIFICATION_REVIEW',
+      traceId: 'trace-2', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    wrapper.vm.form.note = '材料清晰，学号可核'
+    await wrapper.vm.confirmAction()
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith(
+      '管理员必须先绑定 MFA 才能执行 STUDENT_VERIFICATION_REVIEW（AUTH_MFA_REQUIRED · trace trace-2）',
+    )
+    expect(mockElMessage.error.mock.calls[0][0]).not.toContain('列表已刷新')
+    expect(wrapper.vm.phase).toBe('success')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('列表读失败：errorText 带码与 trace，安全排查能直接对日志', async () => {
+    mockAdminApi.listAdminVerifications.mockRejectedValueOnce(new V2ApiError({
+      code: 'ACCESS_DENIED', number: 40_300, httpStatus: 403, message: '需要管理端角色',
+      traceId: 'trace-3', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.phase).toBe('error')
+    expect(wrapper.vm.errorText).toContain('ACCESS_DENIED')
+    expect(wrapper.vm.errorText).toContain('trace-3')
     wrapper.unmount()
   })
 })

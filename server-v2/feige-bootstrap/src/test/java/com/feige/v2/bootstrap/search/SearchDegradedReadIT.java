@@ -85,7 +85,7 @@ class SearchDegradedReadIT {
                 Instant.parse("2026-09-20T07:30:00Z"));
     }
 
-    private PolicyFilter permissiveFilter() {
+    private static PolicyFilter permissiveFilter() {
         return new PolicyFilter(TENANT, POLICY_VERSION, Set.of(), false, false, false, null, null, Set.of());
     }
 

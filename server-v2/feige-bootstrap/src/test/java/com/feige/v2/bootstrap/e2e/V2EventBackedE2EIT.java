@@ -71,7 +71,7 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
         // （rabbitmqctl list_users 返回空、list_permissions -p / 返回空），应用侧一律 ACCESS_REFUSED；
         // 而 16 条队列与 2 个交换机都建成了。definitions.json 只有 vhosts/exchanges/queues/bindings 四段，
         // 没有 users/permissions —— 也就是说<b>凭据的生命周期不在拓扑事实源里</b>。
-        // 本用例因此显式建号（与恢复演练手册给运维的指令一致），并把这条差异登记进 HANDOFF §25：
+        // 本用例因此显式建号（与恢复演练手册给运维的指令一致），并把这条差异登记进 HANDOFF §37：
         // 归因未做完之前不写成"definitions 会删用户"的结论，只写成"节点必须显式建账号与 vhost 权限"。
         createApplicationAccount();
     }

@@ -50,29 +50,85 @@ POS_FILE="${OUT_DIR}/${BASE_NAME}.binlog-pos.txt"
 mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e \
   "SELECT CONCAT('gtid=', @@global.gtid_executed);" >> "${POS_FILE}" 2>/dev/null || \
   printf 'gtid=unavailable\n' >> "${POS_FILE}"
-# MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两者都试一次
-mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e "SHOW BINARY LOG STATUS;" 2>/dev/null \
-  | awk '{print "binlog_file="$1, "binlog_pos="$2}' >> "${POS_FILE}" \
-  || mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e "SHOW MASTER STATUS;" 2>/dev/null \
-  | awk '{print "binlog_file="$1, "binlog_pos="$2}' >> "${POS_FILE}" \
-  || printf 'binlog_file=unavailable\n' >> "${POS_FILE}"
+# MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两者都试一次。
+# 必须分两条语句试，不能写成 `mysql … | awk … || mysql … | awk …`：awk 收到空输入也算
+# 退出 0，整条 `||` 永远不会触发，实测在 8.0（不认新语法）上位点行会被静默省略。
+show_binlog_status() {
+    mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B \
+        -e "$1" 2>/dev/null | awk 'NF{print "pre_dump_binlog_file="$1, "pre_dump_binlog_pos="$2; found=1} END{exit !found}'
+}
+show_binlog_status "SHOW BINARY LOG STATUS;" >> "${POS_FILE}" \
+  || show_binlog_status "SHOW MASTER STATUS;" >> "${POS_FILE}" \
+  || printf 'pre_dump_binlog_file=unavailable\n' >> "${POS_FILE}"
 # FLUSH BINARY LOGS 需要额外权限；无权限时跳过，不影响全量可用性（只影响 PITR 精度）
 mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -e "FLUSH BINARY LOGS;" 2>/dev/null || \
   log "WARN: FLUSH BINARY LOGS 被拒绝，PITR 切点精度下降，请为备份账号补 RELOAD/REPLICATION CLIENT"
 
 # 2) 逻辑全量
-mysqldump -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" \
-  --defaults-extra-file=/dev/null \
+#    三条硬约束，都是演练里踩过才写下的：
+#    a) --defaults-extra-file 必须是命令行**第一个**选项，否则 MySQL 客户端把它当未知变量直接
+#       报错退出（实测 mysqldump: [ERROR] unknown variable 'defaults-extra-file=/dev/null'）。
+#    b) 不能把 mysqldump 直接管进 gzip：管道退出码取的是 gzip 的，导出失败会被读成"备份成功"。
+#       实测过一份 20 字节（即空）的 .sql.gz 走完 sha256 + manifest 全流程并只有因未上传才退 3。
+#    c) 光看退出码还不够：导出内容必须自己作证——CREATE TABLE 条数要等于库里的基表数，
+#       且带 mysqldump 的收尾标记，否则以退出码 4 结束（宁可不出备份，也不出"看起来完整"的备份）。
+RAW_DUMP="${OUT_DIR}/${BASE_NAME}.sql"
+DUMP_ERR="${OUT_DIR}/${BASE_NAME}.dump.err"
+DUMP_RC=0
+# GTID 模式下用 AUTO：把导出一致性快照对应的 GTID 集写进 dump 头部，这是唯一精确的 PITR 锚点。
+# gtid_mode=OFF 的库（例如某些本地裸跑）AUTO 会退回 OFF，此时只能靠导出前位点，下面会 WARN。
+mysqldump --defaults-extra-file=/dev/null \
+  -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" \
   --single-transaction --routines --triggers --events \
-  --set-gtid-purged=OFF --source-data=2 --hex-blob \
-  --databases "${MYSQL_DATABASE}" 2>"${OUT_DIR}/${BASE_NAME}.dump.err" \
-  | gzip -"${GZIP_LEVEL}" > "${DUMP_FILE}"
+  --set-gtid-purged=AUTO --source-data=2 --hex-blob \
+  --databases "${MYSQL_DATABASE}" > "${RAW_DUMP}" 2>"${DUMP_ERR}" || DUMP_RC=$?
+if [ "${DUMP_RC}" -ne 0 ]; then
+    log "FATAL: mysqldump 退出码 ${DUMP_RC}，本轮不产出备份。stderr: $(tail -n 3 "${DUMP_ERR}" | tr '\n' ' ')"
+    rm -f "${RAW_DUMP}"
+    exit 4
+fi
+
+TABLES_IN_DB="$(mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e \
+  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${MYSQL_DATABASE}' AND table_type='BASE TABLE';" \
+  2>/dev/null || echo 0)"
+TABLES_IN_DUMP="$(grep -c '^CREATE TABLE' "${RAW_DUMP}" || true)"
+grep -q '^-- Dump completed' "${RAW_DUMP}" || { log "FATAL: 导出缺少收尾标记，判定为半截文件"; rm -f "${RAW_DUMP}"; exit 4; }
+if [ "${TABLES_IN_DB}" -le 0 ] || [ "${TABLES_IN_DUMP}" -ne "${TABLES_IN_DB}" ]; then
+    log "FATAL: 导出内容自证失败——库内基表 ${TABLES_IN_DB} 张，dump 里 CREATE TABLE ${TABLES_IN_DUMP} 条"
+    rm -f "${RAW_DUMP}"
+    exit 4
+fi
+
+# PITR 锚点必须取 dump **自己**声明的坐标，不能取上面那个导出前的位点：
+# 用导出前的位点重放会把全量里已经包含的事务再算一遍，恢复必然撞主键冲突。
+# 实测 MySQL 8.4 的 mysqldump 在 --source-data=2 下**不再输出 CHANGE MASTER 行**（有无
+# --single-transaction 都一样），所以 GTID 集是唯一可用的锚点来源。
+GTID_ANCHOR="$(grep -m1 'GTID_PURGED' "${RAW_DUMP}" | sed -e "s/.*'\([^']*\)'.*/\1/" || true)"
+if [ -n "${GTID_ANCHOR}" ]; then
+    printf 'pitr_gtid_purged=%s\n' "${GTID_ANCHOR}" >> "${POS_FILE}"
+    log "PITR 锚点：GTID 集 ${GTID_ANCHOR}（增量段从它之后开始；有 mysqlbinlog 就 --exclude-gtids 取它，"
+    log "  没有则在恢复实例上 START REPLICA UNTIL SQL_AFTER_GTIDS='<事故前一刻>'——见 V2-RECOVERY-DRILL.md）"
+else
+    CHANGE_LINE="$(grep -m1 "^-- CHANGE MASTER TO" "${RAW_DUMP}" || true)"
+    if [ -n "${CHANGE_LINE}" ]; then
+        printf '%s\n' "${CHANGE_LINE}" \
+          | sed -e "s/.*MASTER_LOG_FILE='\([^']*\)'.*/pitr_binlog_file=\1/" \
+                -e "s/.*MASTER_LOG_POS=\([0-9]*\).*/ pitr_binlog_pos=\1/" >> "${POS_FILE}"
+    else
+        printf 'pitr_gtid_purged=unavailable\n' >> "${POS_FILE}"
+        log "WARN: 本轮拿不到精确 PITR 锚点（源库 gtid_mode=OFF），只能回到全量时刻"
+    fi
+fi
+
+gzip -"${GZIP_LEVEL}" -c "${RAW_DUMP}" > "${DUMP_FILE}" || { log "FATAL: gzip 失败"; exit 4; }
+gzip -t "${DUMP_FILE}" || { log "FATAL: 产物解压自检失败"; exit 4; }
+rm -f "${RAW_DUMP}"
 
 # 3) 校验和（本地先自证完整，上传后再比对远端）
 ( cd "${OUT_DIR}" && sha256sum "$(basename "${DUMP_FILE}")" > "$(basename "${DUMP_FILE}").sha256" )
 SHA="$(awk '{print $1}' "${DUMP_FILE}.sha256")"
 BYTES="$(wc -c < "${DUMP_FILE}" | tr -d ' ')"
-log "全量完成：${BYTES} 字节 sha256=${SHA}"
+log "全量完成：${BYTES} 字节 / ${TABLES_IN_DUMP} 张表 sha256=${SHA}"
 
 # 4) 上传跨故障域对象存储
 UPLOAD_STATE="skipped"

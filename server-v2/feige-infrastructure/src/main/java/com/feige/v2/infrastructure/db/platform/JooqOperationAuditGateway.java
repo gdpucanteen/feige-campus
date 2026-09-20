@@ -38,8 +38,9 @@ import org.jooq.Table;
  * <ul>
  *   <li>{@code before/after} 摘要按端口契约"实现负责加密封存"落
  *       {@code *_summary_ciphertext}（AAD 绑 {@code operation_audit:&lt;id&gt;:before|after}）；</li>
- *   <li>{@code tenant_id} 可空 = 平台级跨校操作的表达方式，
- *       {@link #listPlatformLevel} 按端口签名显式读这一行集（{@code tenant_id IS NULL}）；</li>
+ *   <li>{@code tenant_id} 可空 = 平台级跨校操作的表达方式（只有跨校统计那一类动作记 NULL，
+ *       平台管理员的普通强操作仍记在他自己的租户下）；平台管理员的可见集因此是
+ *       "本人租户行 ∪ 平台级行"，见 {@link #listVisibleToPlatformAdmin}；</li>
  *   <li>{@code target_id} 列是 VARCHAR(64) 的"UUIDv7 或稳定编码"，领域侧为 PublicId 时存
  *       {@code value()}；读取还原为 PublicId，手工编码（如 {@code school:100}）在领域类型里
  *       无处安放，读回为 {@code null}（记录在本类 javadoc 的形状差清单里）。</li>
@@ -111,9 +112,15 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
     }
 
     @Override
-    public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit, AuditFilter filter) {
-        // 平台级操作的显式行集：tenant_id IS NULL 本身就是查询条件（而非"去掉租户条件"）
-        return page(keyset(cursor).and(TENANT_ID.isNull()).and(filteredBy(filter)), limit);
+    public CursorPage<OperationAuditEntry> listVisibleToPlatformAdmin(PublicId actorId, long actorTenantId,
+                                                                      PublicId cursor, int limit,
+                                                                      AuditFilter filter) {
+        // 操作者本人的动作行（记在他自己的租户下）∪ 平台级行（tenant_id IS NULL）。
+        // 括号是语义的一部分：丢了括号，`a AND b OR c` 会把"所有平台级行"无视 actor 与筛选条件放行。
+        return page(keyset(cursor)
+                .and(ACTOR_ID.eq(bytes(actorId)))
+                .and(TENANT_ID.eq(actorTenantId).or(TENANT_ID.isNull()))
+                .and(filteredBy(filter)), limit);
     }
 
     /** 契约声明的三个筛选项全部进 WHERE；不带条件时是恒真，不是"忘了拼"。 */

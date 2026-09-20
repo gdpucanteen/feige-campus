@@ -17,6 +17,32 @@ public interface AdminReadGateway {
 
     CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit);
 
+    /**
+     * 已登记的 subjectType 全集。
+     *
+     * <p>它存在的理由是<b>把真库遍历的分母交给注册表本身</b>：新增一个 subject 只要进了注册表，
+     * 就会被 {@code AdminReadModelIT} 的遍历用例在真 MySQL 上 SELECT 一次。列名写错、投影了表里
+     * 根本没有的列（{@code board}/{@code activity}/{@code ad_slot} 都无 {@code created_at}，
+     * 早期版本照抄了别的 subject 的投影 ⇒ 三条管理端路由一上真库就 500，而所有 mock 测试全绿）
+     * 都会当场翻红，而不是靠人记得补测试。
+     */
+    java.util.Set<String> subjectTypes();
+
+    /**
+     * 统计总览：返回的行以 {@code metric} 命名（契约 {@code StatMetrics} 的七个属性名），
+     * 而不是"某个 subject 的行数"。
+     *
+     * <p>为什么单开一个方法而不是复用 {@link #stats}：{@code stats} 的形状是"一张表 GROUP BY
+     * tenant_id 数行"，把 {@code gmvAmountMinor} 这种跨表求和与"存量 vs 窗口内新增"两种口径
+     * 硬塞进去，只会得到一个谁也不敢信的数字。原先 {@code GET /admin/stats/overview} 走的正是
+     * {@code stats(scope, "overview", ...)}——{@code "overview"} 从来没登记过，所以那条路由
+     * 在真库上必然 {@code VALIDATION_FAILED}（mock 测试把它读成绿灯）。
+     *
+     * @param from 窗口起点（含）；只作用于"新增/成交/退款"这类流水口径
+     * @param to   窗口终点（不含）
+     */
+    List<AdminStatRow> overviewMetrics(TenantScoped scope, Instant from, Instant to);
+
     /** 统计：按租户分组返回，绝不允许返回未收窄的总量。 */
     List<AdminStatRow> stats(TenantScoped scope, String subjectType, Instant from, Instant to);
 
@@ -56,7 +82,10 @@ public interface AdminReadGateway {
     /**
      * 管理端列表行。
      *
-     * @param fields 已按 PII 规则脱敏的字段；{@code masked=true} 的字段值不可逆
+     * @param createdAt 该行的创建时刻；{@code null} = 这个 subject 根本没有"什么时候建的"这个事实
+     *                  （{@code board}/{@code activity}/{@code ad_slot} 三张表无 {@code created_at} 列）。
+     *                  调用方不得把它当时间渲染——契约里那三条响应本来就不声明该字段。
+     * @param fields    已按 PII 规则脱敏的字段；{@code masked=true} 的字段值不可逆
      */
     record AdminRow(String subjectType, PublicId recordId, long tenantId, String state,
                     Instant createdAt, List<AdminField> fields) {

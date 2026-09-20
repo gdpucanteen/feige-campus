@@ -110,7 +110,7 @@ describe('审计日志页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('actorId 形状不对就不发请求：服务端对非 UUIDv7 回的是 500，不是可读错误', async () => {
+  it('actorId 形状不对就不发请求：服务端今天回 400（此前 500），守卫只为当场指到该改哪个框', async () => {
     const wrapper = await mountPage()
     wrapper.vm.actorId = '00000000-0000-0000-0000-000000000007'
     expect(wrapper.vm.queryGuard()).toContain('UUIDv7')

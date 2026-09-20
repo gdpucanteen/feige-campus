@@ -207,7 +207,7 @@ class AdminTenantScopeTest {
     }
 
     @Test
-    @DisplayName("审计查询：校级只看本校，平台级看跨校动作")
+    @DisplayName("审计查询：校级只看本校，平台级看\"本人租户行 + 平台级行\"，两边都按操作者收窄")
     void auditQueriesRespectRole() {
         service.crossTenantStats(platformTenant, List.of(V2PlatformTestFakes.SCHOOL_A), "dau", T0,
                 T0.plusSeconds(3600));
@@ -217,6 +217,9 @@ class AdminTenantScopeTest {
 
         var platformView = adminService.listForActor(platformTenant, platformAdmin, null, 20, OperationAuditGateway.AuditFilter.NONE);
         assertThat(platformView.items()).anyMatch(entry -> entry.action().equals("CROSS_TENANT_READ"));
+        assertThat(platformView.items())
+                .as("平台管理员自己的强操作行记在他的租户下（不是 NULL）：只读平台级行集会把每一条资金动作漏掉")
+                .anyMatch(entry -> entry.action().equals("FORCE_REFUND"));
         var schoolView = adminService.listForActor(schoolTenant, schoolAdmin, null, 20, OperationAuditGateway.AuditFilter.NONE);
         assertThat(schoolView.items()).noneMatch(entry -> entry.action().equals("CROSS_TENANT_READ"));
 
@@ -279,17 +282,18 @@ class AdminTenantScopeTest {
     }
 
     @Test
-    @DisplayName("动作目录与审批闸一致：资金强操作必须带审批引用，内容/账号动作不必")
+    @DisplayName("动作目录与审批闸一致：闸按「客户端能不能填这一格」定，不按「看着严重」定")
     void approvalGateFollowsActionSeverity() {
         var adminService = new AdminAuditService(audit, TimeProvider.fixed(T0));
+        // 资金类：契约请求体里确有这一格（AdminOrderActionRequest.approvalId，全仓 approvalId 只命中它），
+        // 交付层在进入领域前就校，所以这道闸是真的能被满足、也真的会拦下缺审批单的请求。
         for (var action : List.of(AdminAuditService.SensitiveAction.FORCE_REFUND,
                 AdminAuditService.SensitiveAction.ESCROW_RELEASE,
                 AdminAuditService.SensitiveAction.ORDER_FORCE_COMPLETE,
                 AdminAuditService.SensitiveAction.ORDER_FORCE_CANCEL,
                 AdminAuditService.SensitiveAction.ORDER_CLOSE,
-                AdminAuditService.SensitiveAction.BALANCE_ADJUST,
-                AdminAuditService.SensitiveAction.VERIFICATION_REVOKE)) {
-            assertThat(action.requiresApproval()).as("%s 是资金/撤销类强操作，必须二次确认", action).isTrue();
+                AdminAuditService.SensitiveAction.BALANCE_ADJUST)) {
+            assertThat(action.requiresApproval()).as("%s 是资金类强操作，必须带审批引用", action).isTrue();
             assertThatThrownBy(() -> adminService.record(schoolTenant, action, "secondhand_order", recordA,
                     "已核实的争议判定", null, null, null, "10.1.2.3", null))
                     .isInstanceOf(V2Exception.class)
@@ -306,7 +310,15 @@ class AdminTenantScopeTest {
                 AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE,
                 AdminAuditService.SensitiveAction.CONTENT_RESTORE,
                 AdminAuditService.SensitiveAction.ACCOUNT_BAN,
-                AdminAuditService.SensitiveAction.ACCOUNT_ENABLE)) {
+                AdminAuditService.SensitiveAction.ACCOUNT_ENABLE,
+                // 身份类三条 + 策略：契约请求体里没有审批引用这一格（openapi.yaml 全文 approval_ref
+                // 命中 0 处、approvalId 只有订单动作那一个），标成 true 只会得到"动作已生效、回执 500、
+                // 审计零行"。它们的闸在领域内的 MFA 二次因子（见 StudentVerificationLifecycleTest
+                // #revokeIsGatedBySecondFactor 与 #review 那三条 MFA 断言）。
+                AdminAuditService.SensitiveAction.VERIFICATION_APPROVE,
+                AdminAuditService.SensitiveAction.VERIFICATION_REJECT,
+                AdminAuditService.SensitiveAction.VERIFICATION_REVOKE,
+                AdminAuditService.SensitiveAction.SCHOOL_ACCESS_POLICY_CHANGE)) {
             assertThat(action.requiresApproval()).as("%s 的闸门是审核流程/MFA，不是审批单", action).isFalse();
             assertThat(adminService.record(schoolTenant, action, "content", recordA, "板块运营已复核", null,
                     null, null, "10.1.2.3", null).action()).isEqualTo(action.actionCode());

@@ -361,8 +361,15 @@ public class V2ContentController {
                 snapshot.verificationSchoolId(), snapshot.policyVersion());
     }
 
+    /**
+     * 写回执：回读刚提交的行，走不带缓存的详情出口。
+     *
+     * <p>不用带缓存的 {@code detail} 有两个理由：一是没接 Redis 的环境里那会让一次已成功的写入
+     * 返回 503；二是刚失效过的 key 立刻被同一次请求回填，回读到的应当是这一行的当前事实，
+     * 而不是任何加速器里的副本。
+     */
     private ContentView readBack(CommandContext ctx, ContentOperationResult result) {
-        return viewOf(outlets.detail(ctx.viewerAccess(result.policyVersion()), result.contentId()));
+        return viewOf(outlets.detailForReceipt(ctx.viewerAccess(result.policyVersion()), result.contentId()));
     }
 
     /** 领域 ContentType → 契约 ContentKind（词汇差见类注释）。 */

@@ -290,7 +290,9 @@ public class TradeApplicationService {
         Objects.requireNonNull(notice, "notice");
         Invariant.requireText(notice.messageId(), ErrorCode.VALIDATION_FAILED, "支付事件缺少 messageId");
         SecondhandOrder order = load(notice.tenantId(), notice.orderId());
-        if (order.paymentState().capturesFunds() || order.terminal()) {
+        // fundsArrived 而不是 capturesFunds：退款在途的订单钱已经记过一次账，
+        // 重投的通知必须按重放返回，否则它会把在履约的订单当成"未付款首投"处理。
+        if (order.paymentState().fundsArrived() || order.terminal()) {
             return order;
         }
         return unitOfWork.inTransaction(() -> consumePaymentSucceededInTx(notice));
@@ -327,9 +329,12 @@ public class TradeApplicationService {
         commit(order, paid, ACTION_PAYMENT, channel, notice.traceId());
         if (!reservations.consume(order.listingId(), order.orderId())) {
             // 预约已失效：钱到账但不能履约，立刻转入待退款，资金不得悬空。
-            SecondhandOrder cancelled = paid.cancel(channel, TradeOrderState.PAID, paid.version());
+            // 登记工单并投命令——此前这里只翻标记、没有生成退款命令，钱就此卡在担保户（P0-F 顺带修）。
+            SecondhandOrder cancelled = paid.cancel(paid.cancelsIntoRefund() ? identifiers.nextPublicId() : null,
+                    channel, TradeOrderState.PAID, paid.version());
             commit(paid, cancelled, ACTION_CANCEL, channel, notice.traceId());
             reservations.release(order.listingId(), order.orderId(), "预约失效转退款");
+            submitRefundOfRegisteredTicket(cancelled, notice.traceId());
             idempotency.complete(scopedKey, cancelled.orderId(), time.now());
             return cancelled;
         }
@@ -548,12 +553,11 @@ public class TradeApplicationService {
         Objects.requireNonNull(command, "command");
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "取消订单"), command.approvalRef());
-        SecondhandOrder cancelled = order.cancel(supervision, order.orderState(), order.version());
+        SecondhandOrder cancelled = order.cancel(order.cancelsIntoRefund() ? identifiers.nextPublicId() : null,
+                supervision, order.orderState(), order.version());
         commit(order, cancelled, ACTION_CANCEL, supervision, command.traceId());
         reservations.release(order.listingId(), order.orderId(), "订单取消");
-        if (cancelled.paymentState() == PaymentState.REFUND_REQUESTED) {
-            submitRefundOfRemainingBalance(cancelled, command.traceId());
-        }
+        submitRefundOfRegisteredTicket(cancelled, command.traceId());
         return cancelled;
     }
 
@@ -625,8 +629,7 @@ public class TradeApplicationService {
             case AUTO_CONFIRM -> order.orderState() == TradeOrderState.SHIPPED
                     && timeouts.autoConfirmDue(order.shippedAt(), time)
                     ? Optional.of(confirmReceiptTimeout(order, system, traceId)) : Optional.empty();
-            case REFUND_AUTO_APPROVAL -> order.paymentState() == PaymentState.REFUND_REQUESTED
-                    && !order.shippingState().shippedOrLater()
+            case REFUND_AUTO_APPROVAL -> !order.shippingState().shippedOrLater() && order.refundApprovable()
                     ? Optional.of(approveRefundTimeout(order, system, traceId)) : Optional.empty();
             case SETTLEMENT_SUBMIT -> order.settlementState() == SettlementState.SETTLEMENT_REQUESTED
                     || order.settlementState() == SettlementState.SETTLEMENT_FAILED
@@ -725,9 +728,11 @@ public class TradeApplicationService {
     }
 
     private SecondhandOrder cancelTimeout(SecondhandOrder order, Supervision system, String traceId) {
-        SecondhandOrder cancelled = order.cancel(system, order.orderState(), order.version());
+        SecondhandOrder cancelled = order.cancel(order.cancelsIntoRefund() ? identifiers.nextPublicId() : null,
+                system, order.orderState(), order.version());
         commit(order, cancelled, ACTION_CANCEL, system, traceId);
         reservations.release(order.listingId(), order.orderId(), "卖家发货超时取消");
+        submitRefundOfRegisteredTicket(cancelled, traceId);
         return cancelled;
     }
 
@@ -753,12 +758,17 @@ public class TradeApplicationService {
         return approved;
     }
 
-    private void submitRefundOfRemainingBalance(SecondhandOrder order, String traceId) {
+    /**
+     * 为聚合已登记的在途退款投递命令：取消派生的退款没有"人工审核"那一步，工单号在 {@code cancel}
+     * 迁移时就写进聚合了，命令只按登记的那张工单取——没有登记就不投，避免凭空多出一条退款。
+     */
+    private void submitRefundOfRegisteredTicket(SecondhandOrder order, String traceId) {
+        PublicId ticketId = order.pendingRefundTicket();
         Money remaining = order.refundable();
-        if (!remaining.isPositive()) {
+        if (ticketId == null || !remaining.isPositive()) {
             return;
         }
-        submit(order.escrowRefundCommand(identifiers.nextPublicId(), remaining, time.now(), traceId), traceId, order);
+        submit(order.escrowRefundCommand(ticketId, remaining, time.now(), traceId), traceId, order);
     }
 
     /** 投递结算命令：只有首次受理才广播 {@code settlement.requested}，重放不得产生第二条事件。 */

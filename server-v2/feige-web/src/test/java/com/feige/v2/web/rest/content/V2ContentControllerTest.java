@@ -233,7 +233,7 @@ class V2ContentControllerTest {
     @DisplayName("POST /contents 201：CommandContext 带服务端认证快照与幂等键，缺省可见性收口为 SCHOOL_ONLY")
     void publishesContent() throws Exception {
         when(contents.publish(any(), any())).thenReturn(result(ContentStatus.UNDER_REVIEW));
-        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
                 List.of(), ContentStatus.UNDER_REVIEW));
 
         mvc.perform(post("/api/v2/contents")
@@ -316,7 +316,7 @@ class V2ContentControllerTest {
     @DisplayName("PATCH /contents/{id}：正文改写后按同一读者快照回读详情")
     void editsContent() throws Exception {
         when(contents.edit(any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
-        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor()));
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor()));
 
         mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
                         .header("Authorization", "Bearer student-token")
@@ -403,7 +403,7 @@ class V2ContentControllerTest {
     @DisplayName("POST /contents/{id}/repost 201：源内容取路径 ID，附言进 Repost 命令")
     void repostsContent() throws Exception {
         when(contents.repost(any(), any())).thenReturn(result(ContentStatus.UNDER_REVIEW));
-        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor()));
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor()));
 
         mvc.perform(post("/api/v2/contents/" + CONTENT.value() + "/repost")
                         .header("Authorization", "Bearer student-token")
@@ -453,7 +453,7 @@ class V2ContentControllerTest {
     @DisplayName("POST /contents 带标题 → 201：标题进 Publish 命令，响应直出领域给的标题")
     void publishCarriesTitle() throws Exception {
         when(contents.publish(any(), any())).thenReturn(result(ContentStatus.UNDER_REVIEW));
-        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
                 List.of(), ContentStatus.UNDER_REVIEW, TITLE));
 
         mvc.perform(post("/api/v2/contents")
@@ -499,7 +499,7 @@ class V2ContentControllerTest {
     @DisplayName("PATCH /contents/{id} 只改标题 → 200：body 以 null 进命令（不改写），标题进命令")
     void patchTitleOnlyKeepsBody() throws Exception {
         when(contents.edit(any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
-        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
                 List.of(), ContentStatus.PUBLISHED, "改名后的标题"));
 
         mvc.perform(patch("/api/v2/contents/" + CONTENT.value())

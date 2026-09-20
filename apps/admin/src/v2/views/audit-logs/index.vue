@@ -143,7 +143,11 @@
  * 服务端事实（`V2AdminReadController#auditLogs`，出处登记在 shared/capability.ts）：
  *  - actorId 缺省时按"当前管理员自己"过滤——这不是全站审计流水，是"我的操作记录"。
  *    缺省语义必须写在页面最显眼处，否则安全排查会把"查不到"读成"没发生"。
- *  - actorId 只认 UUIDv7 形状：填错服务端 500 INTERNAL_ERROR（不是 400），本页先发形状守卫。
+ *    这句话在 2026-09-21 之前对平台管理员是假的（服务端把 actorId 丢掉、只按 tenant_id IS NULL 查，
+ *    等于把别的平台管理员的动作算到他头上）；W1 复查轮换成 listVisibleToPlatformAdmin 后才成立。
+ *  - actorId 只认 UUIDv7 形状：填错今天回 400 VALIDATION_FAILED（W1 复查轮补的 parseActorId，
+ *    此前是 500 INTERNAL_ERROR，登记条目因此从 capability.ts 删掉）。本页仍保留客户端形状守卫，
+ *    为的是当场提示、不白跑一次必然失败的请求，而不是替服务端做校验。
  *  - 2026-09-20 真进程复现：`action` 与时间窗**由服务端参与查询**，且 action 是精确匹配
  *    （写 `LOGIN` 或前缀一律 0 行），时间窗不带时区直接 400。所以条件改动必须重取一次，
  *    本地筛不再充当筛选口径。时间窗两个输入框是这一轮才接进模板的：此前只有 ref 与用例赋值，
@@ -208,14 +212,14 @@ const list = useCursorList<AuditRow, Query>({
 })
 
 /**
- * 三个入口条件都先过形状：actorId 非 UUIDv7 服务端回的是 500 而不是可读错误，
- * 时间窗不带时区服务端 400 —— 客户端先拦，既省一次必然失败的请求，
- * 也把错误指向"该改哪个框"。
+ * 三个入口条件都先过形状：时间窗不带时区服务端 400，actorId 非 UUIDv7 今天也回 400
+ * （2026-09-21 之前是 500）—— 客户端先拦不是为了替服务端校验，而是把错误直接指到
+ * "该改哪个框"，并省掉一次必然失败的请求。
  */
 function queryGuard(): string | undefined {
   const actor = actorId.value.trim()
   if (actor !== '' && !isUuidV7(actor)) {
-    return '操作者账号 ID 必须是 UUIDv7 形状（形如 0197…-7…-…）：填错服务端返回 500，读不出问题在哪'
+    return '操作者账号 ID 必须是 UUIDv7 形状（形如 0197…-7…-…）：这个值服务端会直接拒绝'
   }
   for (const value of [timeFrom.value.trim(), timeTo.value.trim()]) {
     if (value !== '' && !isRfc3339(value)) {
@@ -367,13 +371,14 @@ onMounted(() => {
 .v2-audit__resource {
   width: 200px;
 }
-.v2-audit__note--warn {
-  color: #b8860b;
-}
 .v2-audit__note {
   margin: 0 0 8px;
   color: #646a73;
   font-size: 12px;
+}
+/* 修饰类必须排在基类之后：两边都是单类选择器，同分时后写的规则胜，写反了这条琥珀色永远不会生效。 */
+.v2-audit__note--warn {
+  color: #b8860b;
 }
 .v2-audit__phase {
   padding: 48px 0;

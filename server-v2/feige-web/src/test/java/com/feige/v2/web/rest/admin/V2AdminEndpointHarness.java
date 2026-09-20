@@ -147,7 +147,9 @@ final class V2AdminEndpointHarness {
         }
 
         @Override
-        public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit, AuditFilter filter) {
+        public CursorPage<OperationAuditEntry> listVisibleToPlatformAdmin(PublicId actorId, long actorTenantId,
+                                                                          PublicId cursor, int limit,
+                                                                          AuditFilter filter) {
             return new CursorPage<>(List.of(), null, false);
         }
 

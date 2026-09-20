@@ -1,0 +1,393 @@
+package com.feige.v2.bootstrap.social;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.infrastructure.db.JooqUnitOfWork;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.infrastructure.db.OutboxRepositoryJooq;
+import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
+import com.feige.v2.infrastructure.db.social.JooqConversationRepository;
+import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
+import com.feige.v2.infrastructure.db.social.JooqFollowRepository;
+import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
+import com.feige.v2.infrastructure.db.social.JooqProfilePrivacySettingsAdapter;
+import com.feige.v2.infrastructure.db.social.JooqReactionRepository;
+import com.feige.v2.infrastructure.db.social.JooqSocialIdempotentCommandRepository;
+import com.feige.v2.infrastructure.event.JacksonEventCodec;
+import com.feige.v2.infrastructure.event.OutboxAppenders;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.DirectMessageApplicationService;
+import com.feige.v2.social.application.FollowApplicationService;
+import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.ProfilePrivacyApplicationService;
+import com.feige.v2.social.application.ReactionApplicationService;
+import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.config.SocialOperationSettings;
+import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.ContentInteractionVerb;
+import com.feige.v2.social.domain.ContentSummary;
+import com.feige.v2.social.domain.ReactionKind;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.domain.RealtimeRouteToken;
+import com.feige.v2.social.port.ContentAccessQueryPort;
+import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.port.DomainEventPublisher;
+import com.feige.v2.social.port.IdempotentCommandRepository;
+import com.feige.v2.social.port.ProfilePrivacySettingsPort;
+import com.feige.v2.social.port.ProfileAccess;
+import com.feige.v2.social.port.RealtimeDeliveryPort;
+import com.feige.v2.social.port.SocialActorQueryPort;
+import com.feige.v2.social.port.UserProfilePrivacyPort;
+import com.feige.v2.testutil.V2TestSchemas;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+/**
+ * 通知事件的 ID 身份：outbox 主键必须由通知事实自己的 UUID 派生，业务键不进信封。
+ *
+ * <p>这颗缺陷是 W6 二轮真进程冒烟在 {@code POST /api/v2/dm/...} 上实测出来的（§32.1）：
+ * 通知发布器把业务级幂等键（{@code dm:<msgId>}、{@code <id>:reply}、{@code follow:a:b}、
+ * {@code react:...}）当作事件信封的 {@code eventId} 发出去，而 {@code outbox_event.id} 是
+ * {@code BINARY(16)} 主键、由 {@code UuidBytes.toBytes(eventId)} 派生——
+ * {@code UUID string too large} 直接把私信/评论回复/关注/点赞通知打成 500。
+ *
+ * <p><b>为什么必须先有真 outbox</b>：既有 social IT 全部把 {@code DomainEventPublisher} 桩成
+ * {@code event -> {}}，投递键的形态从来没碰过真库，所以这颗 P0 在 100 多例全绿之上照样成立。
+ * 这里用真实的 {@link OutboxRepositoryJooq} + 真实 jOOQ 仓储 + 真 MySQL 8.4，读路径（可见性、
+ * 作者、摘要、隐私设置）用内存桩——被检的是写侧的键形态，读桩不参与这件事。
+ */
+@Tag("integration")
+@Testcontainers
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DisplayName("通知事件 ID：outbox 主键取通知自己的 UUID，业务键留在 notification.event_id")
+class NotificationOutboxIdentityIT {
+
+    @Container
+    private static final MySQLContainer<?> MYSQL = V2TestSchemas.mysql();
+
+    private static final long TENANT = 9701L;
+    private static final byte[] CIPHER_KEY = "feige-outbox-it-aes-key-01234567".getBytes();
+    private static final PublicId CONTENT_OWNER = PublicId.random();
+    private static final PublicId PEER = PublicId.random();
+
+    private static JdbcTemplate jdbc;
+    private static OutboxAppenders.Appender appender;
+    private static NotificationApplicationService notifications;
+    private static DirectMessageApplicationService directMessages;
+    private static FollowApplicationService follows;
+    private static CommentApplicationService comments;
+    private static ReactionApplicationService reactions;
+    private static JooqCommentRepository commentRows;
+
+    private final PublicId sender = PublicId.random();
+
+    @BeforeAll
+    static void wireAgainstRealDatabase() {
+        DriverManagerDataSource flywaySource = V2TestSchemas.dataSource(MYSQL);
+        assertThat(V2TestSchemas.migrate(flywaySource)).as("Flyway 必须真的跑过").isPositive();
+        jdbc = new JdbcTemplate(flywaySource);
+        javax.sql.DataSource dataSource = V2TestSchemas.pooledDataSource(MYSQL);
+        org.jooq.impl.DefaultConfiguration jooqConfiguration = new org.jooq.impl.DefaultConfiguration();
+        jooqConfiguration.setConnectionProvider(new org.jooq.impl.DataSourceConnectionProvider(dataSource));
+        jooqConfiguration.setTransactionProvider(new org.jooq.impl.ThreadLocalTransactionProvider(
+                jooqConfiguration.connectionProvider()));
+        jooqConfiguration.set(SQLDialect.MYSQL);
+        org.jooq.DSLContext dsl = DSL.using(jooqConfiguration);
+        UnitOfWork unitOfWork = new JooqUnitOfWork(dsl);
+        TimeProvider time = TimeProvider.system();
+        var cipher = new AesGcmCipher(CIPHER_KEY);
+        // 关键区别：这里的事件发布器是真的落 outbox 的，不是 event -> {}。
+        JacksonEventCodec codec = new JacksonEventCodec(cipher);
+        appender = new OutboxAppenders.Appender(new OutboxRepositoryJooq(dsl, codec, 3), codec, time);
+        DomainEventPublisher events = new OutboxAppenders.ForSocial(appender);
+
+        notifications = new NotificationApplicationService(new JooqNotificationRepository(dsl), access(),
+                summaries(), realtime(), events, SocialOperationSettings.productionDefaults(), time);
+        var followRows = new JooqFollowRepository(dsl);
+        ProfilePrivacySettingsPort privacyRows = new JooqProfilePrivacySettingsAdapter(dsl, time);
+        ProfilePrivacyApplicationService privacyCases = new ProfilePrivacyApplicationService(privacyRows,
+                followRows);
+        follows = new FollowApplicationService(followRows, privacy(), actors(), notifications, time, unitOfWork);
+        directMessages = new DirectMessageApplicationService(new JooqConversationRepository(dsl),
+                new JooqDirectMessageRepository(dsl, cipher), access(), summaries(), realtime(), actors(),
+                notifications, events, SocialOperationSettings.productionDefaults(), time, privacyCases,
+                unitOfWork);
+        commentRows = new JooqCommentRepository(dsl, cipher);
+        IdempotentCommandRepository idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time,
+                Duration.ofDays(7));
+        comments = new CommentApplicationService(commentRows, access(), actors(), idempotency, notifications,
+                SocialOperationSettings.productionDefaults(), time, unitOfWork);
+        reactions = new ReactionApplicationService(new JooqReactionRepository(dsl), commentRows, access(),
+                notifications, time, unitOfWork);
+    }
+
+    @BeforeEach
+    void clearFacts() {
+        jdbc.update("DELETE FROM direct_message");
+        jdbc.update("DELETE FROM conversation");
+        jdbc.update("DELETE FROM content_comment");
+        jdbc.update("DELETE FROM content_reaction");
+        jdbc.update("DELETE FROM notification");
+        jdbc.update("DELETE FROM outbox_event");
+        jdbc.update("DELETE FROM idempotency_record");
+        jdbc.update("DELETE FROM follow_fact");
+        jdbc.update("DELETE FROM content");
+    }
+
+    @Test
+    @DisplayName("发一条私信：通知事件的 outbox 主键 = 通知行自己的 UUID，业务键只在 notification.event_id")
+    void dmSendAppendsUuidKeyedOutboxRow() {
+        var receipt = directMessages.send(ctx(sender), PEER, "在吗", null);
+
+        List<String> issued = issuedEventIds();
+        assertThat(issued).as("私信通知必须真的产出一条投递事件（修前在这里整链 500）").hasSize(1);
+        assertThatCode(() -> UUID.fromString(issued.get(0)))
+                .as("信封 eventId 必须是合法 UUID，否则 outbox 主键编码不下")
+                .doesNotThrowAnyException();
+        assertThat(issued.get(0))
+                .as("信封 eventId 必须是通知事实自己的 ID")
+                .isEqualTo(notificationIds().get(0));
+        assertThat(jdbc.queryForObject("SELECT event_id FROM notification", String.class))
+                .as("业务级幂等键仍留在自己的列里，供同一事件扇出分组与重放查找")
+                .isEqualTo("dm:" + receipt.messageId().value());
+    }
+
+    @Test
+    @DisplayName("楼中楼回复扇出两位收件人：两条通知各自一条 outbox，不再撞主键被静默吞掉")
+    void replyFanOutProducesOneRowPerRecipient() {
+        PublicId contentId = PublicId.random();
+        PublicId parentId = PublicId.random();
+        seedParent(contentId, parentId);
+
+        comments.replyTo(ctx(sender), parentId, "回复正文", false);
+
+        List<String> issued = issuedEventIds();
+        // 内容作者一条 COMMENT、被回复者一条 REPLY：业务键分别是 <commentId> 与 <commentId>:reply，
+        // 但信封里谁都不出现——各自的通知 ID 才是事件身份。
+        assertThat(issued).as("两位收件人 = 两条投递事件").hasSize(2);
+        assertThat(issued).as("两条事件的 ID 必须互不相同（相同会被 outbox 主键去重静默吞第二条）").doesNotHaveDuplicates();
+        assertThat(issued).allSatisfy(id -> assertThatCode(() -> UUID.fromString(id)).doesNotThrowAnyException());
+        assertThat(notificationIds()).containsExactlyInAnyOrderElementsOf(issued);
+    }
+
+    @Test
+    @DisplayName("关注：follow:a:b 这类拼接键留在 event_id 列，信封带的是通知自己的 ID")
+    void followKeepsBusinessKeyOutOfTheEnvelope() {
+        follows.follow(ctx(sender), PEER, "IT");
+
+        assertThat(jdbc.queryForObject("SELECT event_id FROM notification", String.class))
+                .isEqualTo("follow:" + sender.value() + ":" + PEER.value());
+        assertThat(issuedEventIds()).singleElement().isEqualTo(notificationIds().get(0));
+    }
+
+    @Test
+    @DisplayName("点赞：react:a:KIND:t 拼接键留在 event_id 列，通知事件照常落 outbox")
+    void reactionNotifiesOwnerThroughRealOutbox() {
+        PublicId contentId = PublicId.random();
+        seedContent(contentId);
+
+        reactions.react(ctx(sender), contentId, ReactionTargetType.CONTENT, ReactionKind.LIKE, null);
+
+        assertThat(jdbc.queryForObject("SELECT event_id FROM notification", String.class))
+                .isEqualTo("react:" + sender.value() + ":LIKE:" + contentId.value());
+        assertThat(issuedEventIds()).singleElement().isEqualTo(notificationIds().get(0));
+    }
+
+    @Test
+    @DisplayName("同一业务事件扇出给两个人：两行通知、两条事件，第二行不再被静默丢弃")
+    void sameBusinessEventForTwoRecipientsStillYieldsTwoEvents() {
+        notifications.issue(issuance(PublicId.random(), "it:one:event"));
+        notifications.issue(issuance(PEER, "it:one:event"));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification", Integer.class))
+                .as("幂等唯一性在 (recipient_id, dedupe_key) 上，不按业务事件键合并收件人").isEqualTo(2);
+        assertThat(issuedEventIds()).hasSize(2).doesNotHaveDuplicates();
+    }
+
+    @Test
+    @DisplayName("负对照：把业务键当信封 eventId 发，真实 outbox 就是收不下（这条解释了为什么要改）")
+    void businessKeyCannotEncodeAsOutboxPrimaryKey() {
+        DomainEventEnvelope<NotificationApplicationService.IssuedPayload> forged =
+                DomainEventEnvelope.of(EventKind.NOTIFICATION_ISSUED, "dm:not-a-uuid",
+                        PublicId.random().value(), TENANT, Instant.now(), null,
+                        new NotificationApplicationService.IssuedPayload(PEER.value(), "DIRECT_MESSAGE",
+                                PublicId.random().value(), null, "r:a:DIRECT_MESSAGE:t"));
+
+        assertThatThrownBy(() -> appender.append(forged))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("UUID");
+        assertThat(issuedEventIds()).as("崩在写入前，不留半行").isEmpty();
+    }
+
+    // ------------------------------------------------------------------ 断言辅助
+
+    private List<String> issuedEventIds() {
+        return jdbc.queryForList("SELECT event_id FROM outbox_event WHERE event_type = ? ORDER BY id",
+                        String.class, EventKind.NOTIFICATION_ISSUED.eventType())
+                .stream().sorted().toList();
+    }
+
+    private List<String> notificationIds() {
+        return jdbc.queryForList("SELECT id FROM notification", byte[].class).stream()
+                .map(UuidBytes::toString).sorted().toList();
+    }
+
+    private NotificationApplicationService.Issuance issuance(PublicId recipientId, String businessEventId) {
+        return new NotificationApplicationService.Issuance(recipientId, sender,
+                Notification.NotificationAction.FOLLOW, Notification.NotificationTargetType.USER, sender,
+                null, TENANT, businessEventId, sender);
+    }
+
+    // ------------------------------------------------------------------ 装配与桩
+
+    private void seedParent(PublicId contentId, PublicId parentId) {
+        seedContent(contentId);
+        commentRows.insert(Comment.post(parentId, contentId, TENANT, CONTENT_OWNER, false, null,
+                VerificationStatus.VERIFIED, "顶层", Instant.now()));
+    }
+
+    /** 评论/反应继承内容行的策略快照，所以必须先有一条真实 content 行。 */
+    private void seedContent(PublicId contentId) {
+        jdbc.update("INSERT INTO content (id, tenant_id, author_id, kind, state, visibility,"
+                        + " author_verification, policy_version, created_at, updated_at)"
+                        + " VALUES (UNHEX(REPLACE(?, '-', '')), ?, UNHEX(REPLACE(?, '-', '')), 'POST',"
+                        + " 'PUBLISHED', 'SCHOOL_ONLY', 'VERIFIED', 1, NOW(6), NOW(6))",
+                contentId.value(), TENANT, CONTENT_OWNER.value());
+    }
+
+    private SocialCommandContext ctx(PublicId actorId) {
+        return new SocialCommandContext(
+                new ActiveTenant(actorId, TENANT, TENANT, ActorRole.STUDENT, 1L, java.util.Set.of()),
+                VerificationStatus.UNVERIFIED, null,
+                IdempotencyKey.of("it-outbox-" + System.nanoTime()), 1L, "trace-it");
+    }
+
+    /** 可见性判定读桩：全部放行。被检的是写侧的键形态，判定矩阵在 feige-content 侧另有覆盖。 */
+    private static ContentAccessQueryPort access() {
+        return new ContentAccessQueryPort() {
+            @Override
+            public AccessDecision decideRead(ViewerAccess viewer, PublicId contentId) {
+                return AccessDecision.allow();
+            }
+
+            @Override
+            public AccessDecision decideInteract(ViewerAccess viewer, PublicId contentId,
+                                                 ContentInteractionVerb verb) {
+                return AccessDecision.allow();
+            }
+
+            @Override
+            public Optional<Long> tenantOf(PublicId contentId) {
+                return Optional.of(TENANT);
+            }
+
+            @Override
+            public boolean deleted(PublicId contentId) {
+                return false;
+            }
+
+            @Override
+            public long policyVersionOf(long tenantId) {
+                return 1L;
+            }
+
+            @Override
+            public Optional<PublicId> ownerForNotification(PublicId contentId) {
+                return Optional.of(CONTENT_OWNER);
+            }
+        };
+    }
+
+    private static SocialActorQueryPort actors() {
+        return new SocialActorQueryPort() {
+            @Override
+            public Optional<AuthorSnapshot> findActor(PublicId actorId) {
+                return Optional.of(new AuthorSnapshot(actorId, "作者", TENANT, VerificationStatus.VERIFIED, false));
+            }
+
+            @Override
+            public PublicId pseudonymFor(PublicId actorId, long schoolId) {
+                return PublicId.random();
+            }
+        };
+    }
+
+    private static ContentSummaryQueryPort summaries() {
+        return new ContentSummaryQueryPort() {
+            @Override
+            public ContentSummary summaryFor(ViewerAccess viewer, PublicId contentId) {
+                return new ContentSummary(contentId, TENANT, 1L, "正文", CONTENT_OWNER, false, false, false);
+            }
+        };
+    }
+
+    /** 关注一律放行；私信准入用领域默认值（无设置行 = EVERYONE）。 */
+    private static UserProfilePrivacyPort privacy() {
+        return new UserProfilePrivacyPort() {
+            @Override
+            public ProfileAccess accessOf(ViewerAccess viewer, PublicId targetUserId) {
+                return ProfileAccess.full();
+            }
+
+            @Override
+            public void recordVisit(ViewerAccess viewer, PublicId targetUserId) {
+            }
+        };
+    }
+
+    private static RealtimeDeliveryPort realtime() {
+        return new RealtimeDeliveryPort() {
+            @Override
+            public Result deliver(Receipt receipt) {
+                return new Result(Outcome.DELIVERED_LOCAL, receipt.recipientId(), null);
+            }
+
+            @Override
+            public void registerRoute(RealtimeRouteToken token) {
+            }
+
+            @Override
+            public Optional<RealtimeRouteToken> routeOf(PublicId recipientId) {
+                return Optional.empty();
+            }
+
+            @Override
+            public boolean replaceDelivered(Receipt receipt) {
+                return true;
+            }
+        };
+    }
+}

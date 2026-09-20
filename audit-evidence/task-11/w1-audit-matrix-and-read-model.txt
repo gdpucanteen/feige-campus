@@ -93,3 +93,241 @@ $ mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=AdminReadModelIT -Dsu
       `scripts/v2/check-contract-sync.mjs` 的轨迹注释与 `AdminTenantScopeTest` 的一行注释，不涉行为。
       注：`-Pintegration` 下 feige-platform 模块的 `-Dtest=AdminTenantScopeTest` 匹配到 0 例
       （该 profile 的 surefire 只收 `*IT`），该类的实测覆盖来自第 1 节全量 `mvn -o clean test`。
+
+--- 7) 复查轮：平台管理员审计可见集（§27.3.5）—— 先红、修、再绿、再变异 ---
+基线 A：隔离工作树 .w1-fix @ 4f298d75（我上一笔提交，编译干净）+ 仅 W1 名下 9 个文件
+
+[7.1] 先证"这个缺陷是真的"：只加用例、不改实现，真库跑 AdminReadModelIT
+$ mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=AdminReadModelIT -Dsurefire.failIfNoSpecifiedTests=false
+  [ERROR] Tests run: 14, Failures: 1, Errors: 0, Skipped: 0 <<< FAILURE! -- in 管理端读模型与审计（真库）
+  [ERROR]   AdminReadModelIT.platformAdminSeesOwnForcedActionsNotOnlyPlatformLevelRows:334
+            [本人做过的资金与账号动作都要查得回来]
+  [INFO] BUILD FAILURE
+  ⇒ 未修之前，平台管理员 listForActor 走 tenant_id IS NULL 且丢 actorId：他自己的 FORCE_REFUND
+    / ACCOUNT_BAN 行（记在其自有租户下）一条都读不回来。
+
+[7.2] 修完后同一棵树（AdminAuditService.listForActor 换 listVisibleToPlatformAdmin、jOOQ 加
+      actor_id = ? AND (tenant_id = ? OR tenant_id IS NULL)、两个替身与单测同步）：
+$ mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=AdminReadModelIT -Dsurefire.failIfNoSpecifiedTests=false
+  [INFO] Tests run: 14, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 24.83 s
+  [INFO] BUILD SUCCESS
+$ mvn -o clean test                                  → BUILD SUCCESS，1553 例 0 红（11 模块同第 1 节分布）
+$ mvn -o -Pintegration clean test                    → BUILD SUCCESS，77 例 0 红 1 例预存在 @Disabled
+$ mvn -o spotbugs:check -Pci                         → "BugInstance size is 0" 出现 11 个模块
+$ node scripts/v2/check-schema-catalog.mjs           → problems=0（23 迁移 / 110 表）
+$ node scripts/v2/assert-v2-only.mjs                 → 965 文件 hits=0
+$ node scripts/v2/check-contract-sync.mjs            → 通过，未登记差异 0（E 段 101 条对账）
+  注：该门禁要在装了 node_modules 的树里跑（.w1-fix 没装，报"无法解析 YAML"）；改在主工作树跑，绿。
+
+[7.3] 变异：删掉 jOOQ listVisibleToPlatformAdmin 里的 `.and(ACTOR_ID.eq(bytes(actorId)))` 再跑 IT
+  [ERROR] Tests run: 14, Failures: 3 <<< FAILURE!
+  [ERROR]   AdminReadModelIT.auditQueriesRespectTenantAndPlatformLevel:318
+  [ERROR]   AdminReadModelIT.platformAdminSeesOwnForcedActionsNotOnlyPlatformLevelRows:339
+            [留空 actorId 的默认视图是"本人"，不是全站流水]
+  [ERROR]   AdminReadModelIT.platformAdminVisibilityDoesNotExtendToOtherActors:361
+  ⇒ 三条一起翻红；其中 :361 是复查时新加的"同租户 + 不同操作者"数据——
+    只有它能单独证到 actor 谓词（别校那条靠租户谓词就被挡住了，删了 actor 谓词也不会红）。
+  （已还原：jOOQ 网关文件 md5=670f35d31e32644fc7c4ff1702e66baf，主工作树同一枚；
+    隔离树里 `git checkout --` 那次把它退回过头版，随后从主工作树 cp 回来才等于我的实现——
+    这条记录就是防止"绿的是没带修复的树"。）
+
+基线 B：同一隔离树 checkout 到复查时的 HEAD=3bc21571（含 W2/W3/W4/W7/W8 五笔提交）+ 我的 9 个文件
+  ⚠ HEAD 本身 testCompile 是断的，且不是我引入的：§30.5.2 已登记 `V2AiControllerTest:74`
+    （调 `new V2AiController()` 而构造器要 `AiApplicationService`）与 `SearchDegradedReadIT:154`。
+    本轮在 **scratch 树**里把这两个文件移到 ../.w1-fix-movedaside 才跑得动；主工作树未动一行。
+$ mvn -o test -pl feige-web -am -Dtest='AdminTenantScopeTest,JooqOperationAuditGatewayTest,V2Admin*'
+  [INFO] Tests run: 14 ... -- in 管理端：租户收窄、跨校审计与导出脱敏登记   （feige-platform）
+  [INFO] Tests run: 59, Failures: 0 -- （feige-web：19 内容/账号 + 8 公告 + 13 订单 + 9 读路径 + 10 认证审核）
+  [INFO] BUILD SUCCESS
+$ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
+  [INFO] Tests run: 6, Failures: 0 -- in com.feige.v2.infrastructure.db.platform.JooqOperationAuditGatewayTest
+  （括号形状断言 `(`tenant_id` = ? or `tenant_id` is null)` 在 HEAD 上同样成立：jOOQ 会把 OR 组加括号）
+$ mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=AdminReadModelIT
+  [INFO] Tests run: 14, Failures: 0, Errors: 0 -- BUILD SUCCESS
+$ mvn -o clean test（基线 B 全量，未移文件时）
+  [ERROR] Tests run: 6, Failures: 1, Errors: 1 ... in 内容标题：入库、脱敏与部分编辑
+  ⇒ 停在 feige-content 的 ContentTitleTest 两例（§30.5.2 在册、那条流在修）。
+    feige-content 只依赖 kernel/contracts（见其 pom），我的 9 个文件全在 platform/infrastructure/web/bootstrap，
+    无编译与运行关系——所以基线 B 只声明"我的模块定向全绿"，不声明全 reactor 绿。
+
+[7.4] 复查第二处：GET /admin/audit-logs?actorId 形状错回 500（W7 §26 登记在册）
+$ mvn -o test -pl feige-web -am -Dtest='V2Admin*'          （加 parseActorId 之后）
+  [INFO] Tests run: 60, Failures: 0, Errors: 0 -- BUILD SUCCESS（读路径类 10 例，含新增 400 用例）
+$ 变异：把 parseActorId(actorId) 换回裸 PublicId.parse(actorId)
+  [ERROR] Tests run: 10, Failures: 1 <<< FAILURE! -- in 管理端列表 / 审计 / 统计读路径
+  [ERROR]   V2AdminReadControllerTest.malformedActorIdIsBadRequestNotServerError:167
+            Status expected:<400> but was:<500>
+  [INFO] BUILD FAILURE
+  （已还原：V2AdminReadController.java md5=57d25af73778c792e71859a856496ad6，主工作树与 scratch 树同一枚）
+
+[7.5] 基线 B（HEAD=3bc21571 + 我的 10 个文件）全量单测定量（-Dmaven.test.failure.ignore=true 才能数到分母）
+$ mvn -o clean test -Dmaven.test.failure.ignore=true
+  模块合计: total=1596 failures=1 errors=2 skipped=0
+  [ERROR] ... in 内容标题：入库、脱敏与部分编辑        ← ContentTitleTest.titleOnlyEditKeepsBody / blankTitleClearsAndAbsentTitleKeeps
+  [ERROR] ... in com.feige.v2.infrastructure.db.platform.JooqAiRecordStoreTest
+                                                        ← usageByBusinessEvent（读不到 V24 新列）
+  ⇒ 三处红全在 §30.5.2 已登记的别人的名单上；我改的类一例都不在里面。
+  注：本目录里的 `git status` 一度把别人 in-flight 的 17 个文件也 cp 进了 scratch 树（我用
+  `git diff HEAD --name-only` 取文件清单，而主工作树本身是脏的）——发现后整树
+  `git checkout -f -- server-v2` 重置，再按显式 10 个文件重拷。这条记录是给自己的提醒：
+  **在共享工作树里，"我的文件清单"不能从 git diff 推，只能自己列死。**
+
+[7.6] spotbugs 差分（证明那 2 条不是我新增的）
+$ git checkout -- server-v2 && mvn -o spotbugs:check -Pci -pl feige-platform -am   （纯 HEAD）
+  [INFO] BugInstance size is 0 / 0 / **2**
+  [ERROR] Medium: ...AiApplicationService$AiUsagePage.items() ... EI_EXPOSE_REP   At AiApplicationService.java:528
+  [ERROR] Medium: new ...AiUsagePage(List, boolean) ... EI_EXPOSE_REP2            At AiApplicationService.java:528
+$ 同一棵树放回我的 10 个文件后 mvn -o spotbugs:check -Pci（全 reactor）
+  → kernel..money 八模块 0；feige-platform 仍是**同样这 2 条**（其余模块未跑到，platform 之后停止）
+  ⇒ 我的改动新增 0 条；这 2 条属 AI 那条流（§30.5.2 在册）。
+
+================================================================================
+[8] 续作轮 II（§35）：管理端读侧——15 个 subject 全上真库 + 统计总览落地
+    基线：scratch 链接树 HEAD=47cfad39 + 显式 36 文件清单同步（本轮实际改动 7 个文件）
+================================================================================
+
+[8.1] 三张表的列事实（DDL 直读，不靠记忆）
+  V7__community_operation_course_ai.sql
+    :8   CREATE TABLE board    -> id,tenant_id,code,name,kind,verified_only,sort_order,active,version
+    :38  CREATE TABLE ad_slot  -> id,tenant_id,placement,creative_ciphertext,target_url,start_at,end_at,
+                                  impressions_cap,state,version
+    :73  CREATE TABLE activity -> id,tenant_id,title,body_ciphertext,kind,capacity,waitlist_capacity,
+                                  fee_minor,currency,start_at,end_at,signup_deadline_at,state,version
+  三者均无 created_at；grep 全部 25 个迁移无一条 ALTER TABLE 给这三张表补过该列。
+  对照：feedback_ticket(V1) 有 created_at，course 的列表在真库上跑通 -> 证明确实只有这三张表缺。
+
+[8.2] 修前：三条列表路由 + 一条统计路由在真库上必炸（本轮第一跑翻出来的）
+  修前形状：SUBJECTS 里 board/activity/AD_SLOT 三条 spec 传的都是 F_CREATED
+    -> SELECT `id`,`tenant_id`,`state`,`created_at`,... FROM board ...
+    -> MySQL 解析阶段报 Unknown column 'created_at' in 'field list'（= 该路由现网 500）
+  统计总览修前形状：statsOverview -> adminQueries.statsWithinTenant(actor, "overview", from, to)
+    -> spec("overview") 命中注册表失败 -> VALIDATION_FAILED（= 契约声明的七个指标一个也回不来）
+
+[8.3] 修后 IT（真 MySQL / Testcontainers）
+$ mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=AdminReadModelIT \
+      -Dsurefire.failIfNoSpecifiedTests=false -Dmaven.test.failure.ignore=true
+  [INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 25.20 s
+        -- in 管理端读模型与审计（真库）：role 子查询 / 送审时刻 / 双表 UNION / 审计密文与平台级行
+  （修前该文件是 14 例；本轮 +3：全 subject 遍历 / 无 created_at 的时间窗拒绝 / 七指标口径）
+
+[8.4] 变异实证：把 NO_CREATED 换回真实列引用（只在 scratch 树，主树未动）
+  补丁：private static final Field<LocalDateTime> NO_CREATED = null;
+     -> = field(name("created_at"), LocalDateTime.class);
+$ 同一命令重跑
+  [ERROR] Tests run: 17, Failures: 2, Errors: 0
+  [ERROR]   AdminReadModelIT.everyRegisteredSubjectIsExecutableOnRealSchema:282
+            [列表查询在真库上跑不通：AD_SLOT]
+            SQL [select `id`,`tenant_id`,`state`,`created_at`,`placement` from `ad_slot`
+                 where (`tenant_id` in (?) and true) order by `id` limit ?];
+            Unknown column 'created_at' in 'field list'
+  [ERROR]   AdminReadModelIT.statsTimeWindowOnSubjectWithoutCreatedAtFailsLoudly:293
+            SQL [select `tenant_id`, count(*) from `board` where (... and `created_at` >= ?
+                 and `created_at` < ?) group by `tenant_id`];
+            Unknown column 'created_at' in 'where clause'
+  ⇒ 遍历用例与时间窗用例都不是空转：分母取自注册表本身，列形状一错就当场点名是哪个 subject。
+  （还原后重跑 = [8.3] 的 17/17）
+  注：遍历按注册表迭代顺序进行，第一个失败项就断言失败，所以 board 的"列表侧"签名被 AD_SLOT 挡住，
+      board 的缺列由统计用例那一条签名证明。
+
+[8.5] 我自己第一跑的两条红是夹具的，不是产品的（如实记）
+  [ERROR] AdminReadModelIT.overviewMetricsReportEachDeclaredMetric:310->insertSession:545 ? DuplicateKey
+          Duplicate entry 'aaaa...aa'(64) for key 'device_session.uk_session_refresh'   (V1:90)
+  同类风险在 student_verification.uk_verification_number (tenant_id, student_number_hmac) (V1:115)：
+  两条种子用同一个 "bbbb..bb" 会同样撞键，改在同一轮里一起换掉。
+  修法：夹具改为每行随机 64 位十六进制（uniqueTokenHash()）。产品代码一行未因这条改动。
+
+[8.6] 全 reactor 单测（scratch 树，HEAD=47cfad39 + 我的 7 个文件）
+$ mvn -o test -fae
+  kernel 21 / contracts 6 / identity 59 / content 98 / social 26 / commerce 47 / money 63 /
+  platform 148 全 SUCCESS；
+  infrastructure: Tests run: 640, Failures: 0, Errors: 1  <-- 唯一那条是
+      JooqAiRecordStoreTest.usageByBusinessEvent:139（读不到 ai_usage_record.conversation_id，§30.5.2 在册）
+  web: SUCCESS
+  另：HEAD 上 feige-web 的 testCompile 仍被 V2AiControllerTest:74 的构造器不匹配掐断，
+      本轮在 scratch 树里把该文件移开（/tmp/aside/）才跑得动 feige-web；主工作树未动一行，
+      且主工作树里已存在一份未提交的修复 new V2AiController(ai)（不是我的改动）。
+$ mvn -o test -pl feige-web -am -Dmaven.test.failure.ignore=true   （删掉死代码之后）
+  [INFO] Tests run: 393, Failures: 0, Errors: 0 -- BUILD SUCCESS
+
+[8.7] spotbugs（同树，-Dspotbugs.failOnError=false 才能数到后两个模块）
+$ mvn -o spotbugs:check -Pci -pl feige-infrastructure,feige-web -am -Dspotbugs.failOnError=false
+  十个模块逐个（awk 把每条 "BugInstance size" 归到它的 @feige-xxx 之后数的）：
+    kernel 0 / contracts 0 / identity 0 / content 0 / social 0 / commerce 0 / money 0 /
+    platform **2** / infrastructure 0 / web 0
+  唯一非零是 feige-platform 的那 2 条 AiApplicationService$AiUsagePage.items()/构造器
+  EI_EXPOSE_REP(2)（§30.5.2 在册，非本轮新增）
+  ⇒ 本轮新增代码所在的 feige-infrastructure=0、feige-web=0、feige-platform 未新增。
+  注：第一次跑没加 -Dspotbugs.failOnError=false，reactor 在 feige-platform 就停了，
+      infrastructure/web 根本没被分析——"看到 BUILD FAILURE 就报 0"会把没跑到读成没发现问题。
+
+[8.8] 契约门禁（主工作树，本轮无契约改动，只证没把形状改坏）
+$ node scripts/v2/check-contract-sync.mjs
+  [check-contract-sync] 契约 116 个操作 / 88 条路径
+  A 前端：31 个文件、198 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对
+  D 请求体字段：52/57 条有请求体的路由已完成分量对账
+  E 响应体字段：101 条完成对账，6 条返回类型不是本层记录（未判分）
+  通过：A 侧无断链，未登记差异 0；backend=OK
+  注：statsOverview 的响应形状（StatMetrics 八分量）本轮一行未动，改的是"数字从哪来"。
+
+[8.9] 死代码删除的可追溯记录（删前逐个引用点核过）
+  V2AdminReadController：私有 list(...) 无调用方；AdminRowListView/AdminRowView/AdminFieldView
+  与 toView(AdminRow) 只被它引用；grep 全仓（server-v2 / packages / scripts / apps）
+  AdminRowView|AdminRowListView 命中 0 处（除本文件），契约里 recordId 出现 0 次。
+
+================================================================================
+[9] 续作轮 III（§36）：认证审核四条动作接上管理端审计矩阵
+    基线：同一棵 scratch 链接树（HEAD=47cfad39 + 显式 38 文件清单）
+================================================================================
+
+[9.1] 四条动作 × 审计行（feige-web 交付面，真 AdminAuditService 套 RecordingAudit）
+$ mvn -o test -pl feige-web -am -Dtest=V2AdminVerificationControllerTest -Dsurefire.failIfNoSpecifiedTests=false
+  [INFO] Tests run: 11, Failures: 0, Errors: 0 -- BUILD SUCCESS
+  钉住的内容：
+    approve -> action=VERIFICATION_APPROVE, targetType=student_verification, targetId=那条认证,
+               reason="材料齐全", approvalRef=null（身份类请求体没有这一格）
+    reject  -> action=VERIFICATION_REJECT，且 reason 与领域命令收到的**同一串**
+               （"MATERIAL_UNCLEAR: 学号截图看不清"）
+    revoke  -> action=VERIFICATION_REVOKE
+    policy  -> action=SCHOOL_ACCESS_POLICY_CHANGE, targetId=null（策略主键是学校 BIGINT，不铸假 UUID）,
+               after_summary 带"学校 101 / VERIFIED_SAME_SCHOOL / v4"
+    400 缺 expectedVersion 与 403 跨校 PUT -> appended.isEmpty()（没执行的动作不得进审计表）
+
+[9.2] 变异检验四发（全部只在 scratch 树，改完即还原）
+ M1 删掉 approve 的 record 调用
+    -> approvesVerification:104 [通过审核是一条可检索的管理端审计，不是只有身份侧那张表]
+       Expected size: 1 but was: 0 in: []
+ M2 审计侧自己拼理由（丢掉备注）：record(..., body.reason().name(), ...)
+    -> rejectsAndRevokes:149 [审计行与领域命令收到的是同一串理由——两处各拼一次迟早会漂]
+       expected: "MATERIAL_UNCLEAR: 学号截图看不清"  but was: "MATERIAL_UNCLEAR"
+ M3 把 reject 的 record 提到领域动作之前（= 审计先于事实）
+    -> failedActionsLeaveNoAuditRow:216
+       Expecting empty but was: [OperationAuditEntry[..., action=VERIFICATION_REJECT,
+          targetId=01a0c0f0-9520-..., afterSummary=认证状态 REJECTED, ...]]
+       ⇒ 这一发同时证明"after_summary 里的结论是动作真实结果"这件事被钉住了。
+ M4 删掉 StudentVerificationApplicationService#revoke 里的 adminMfa.requireSecondFactor(...)
+    -> StudentVerificationLifecycleTest.revokeIsGatedBySecondFactor:259
+       Expecting code to raise a throwable.
+ 还原后：identity 60/60、platform 148/148、web 394/394（w1c2-test4.log）
+
+[9.3] VERIFICATION_REVOKE 的 requiresApproval 由 true 改 false —— 这条不是放宽，是修一处满足不了的闸
+  事实面（逐个 grep 数过，不是推断）：
+    openapi.yaml 全文 approvalId 命中 1 处（:4419 AdminOrderActionRequest）；approval_ref 命中 0 处。
+    认证审核/撤销/策略三条请求体的分量清单里没有任何审批字段（ReviewRequest=note/expiresAt/
+    expectedVersion/otpCode，Reject/RevokeRequest=reason/note/expectedVersion/otpCode）。
+  所以旧的 true 一旦真的接线（本轮就是接线这一轮），每一次撤销都会是
+  "领域已把认证撤销 -> record() 抛 ADMIN_ACTION_REQUIRES_APPROVAL -> 500 且审计零行"。
+  旧测试把 true 钉成了契约（AdminTenantScopeTest:295 "VERIFICATION_REVOKE 是资金/撤销类强操作"），
+  本轮连同判据一起改：闸按"客户端能不能填这一格"定。真实闸门是 MFA，且已实证（[9.2] M4）。
+  被这条改动牵动的两处断言都重跑过：AdminTenantScopeTest 全绿（platform 148/148）。
+
+[9.4] 全量与门禁（本轮末）
+$ mvn -o test -fae                 kernel 21 / contracts 6 / identity 60 / content 98 / social 26 /
+                                   commerce 47 / money 63 / platform 148 / web 394 全绿；
+                                   infrastructure 640 里 1 错 = §30.5.2 在册的 usageByBusinessEvent
+$ mvn -o -Pintegration ... AdminReadModelIT   Tests run: 17, Failures: 0, Errors: 0
+$ mvn -o spotbugs:check -Pci -pl feige-infrastructure,feige-web -am -Dspotbugs.failOnError=false
+  逐模块（同 [8.7] 的归并法）：kernel 0 / contracts 0 / identity **0** / content 0 / social 0 /
+  commerce 0 / money 0 / platform 2（AI 那两条在册红，非本轮）/ infrastructure 0 / web 0
+  ⇒ 本轮改了 feige-identity 的测试源码（不是产品码），identity 仍 0；新增的两条 web 登记 0。
+$ node scripts/v2/check-contract-sync.mjs   → 见 [8.8]，本轮无契约改动：未登记差异 0

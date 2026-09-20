@@ -15,11 +15,22 @@ const { taro, contentApi } = vi.hoisted(() => ({
     showToast: vi.fn(),
     navigateTo: vi.fn(),
   },
-  contentApi: { listDmConversations: vi.fn() },
+  contentApi: { listDmConversationsPager: vi.fn() },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/content', () => contentApi)
+
+function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): { next: ReturnType<typeof vi.fn> } {
+  let call = 0
+  return {
+    next: vi.fn(() => {
+      const page = pages[Math.min(call, pages.length - 1)]
+      call += 1
+      return Promise.resolve(page)
+    }),
+  }
+}
 
 function conversation(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -49,11 +60,9 @@ beforeEach(() => {
 
 describe('v2 私信会话列表', () => {
   it('有会话 → success 渲染对方句柄与最后一条消息；点击进入会话详情', async () => {
-    contentApi.listDmConversations.mockResolvedValue({
-      items: [conversation('c-1')],
-      nextCursor: null,
-      hasMore: false,
-    })
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([
+      { items: [conversation('c-1')], hasMore: false },
+    ]))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { state: string; openChat: (id: string) => void }
     expect(vm.state).toBe('success')
@@ -66,12 +75,12 @@ describe('v2 私信会话列表', () => {
   })
 
   it('空列表 → empty；失败 → error 与文案', async () => {
-    contentApi.listDmConversations.mockResolvedValueOnce({ items: [], nextCursor: null, hasMore: false })
+    contentApi.listDmConversationsPager.mockReturnValueOnce(makePager([{ items: [], hasMore: false }]))
     const empty = await mountPage()
     expect((empty.vm as unknown as { state: string }).state).toBe('empty')
     empty.unmount()
 
-    contentApi.listDmConversations.mockRejectedValueOnce(new NetworkError('断网'))
+    contentApi.listDmConversationsPager.mockReturnValueOnce({ next: vi.fn(() => Promise.reject(new NetworkError('断网'))) })
     const failed = await mountPage()
     expect((failed.vm as unknown as { state: string }).state).toBe('error')
     expect((failed.vm as unknown as { errorText: string }).errorText).toBe('网络不稳定，请检查网络后重试')
@@ -79,11 +88,9 @@ describe('v2 私信会话列表', () => {
   })
 
   it('未读角标：>99 截断 99+；blocked 会话如实标注屏蔽', async () => {
-    contentApi.listDmConversations.mockResolvedValue({
-      items: [conversation('c-hot', { unreadCount: 120 }), conversation('c-blocked', { blocked: true, unreadCount: 0 })],
-      nextCursor: null,
-      hasMore: false,
-    })
+    contentApi.listDmConversationsPager.mockReturnValue(makePager([
+      { items: [conversation('c-hot', { unreadCount: 120 }), conversation('c-blocked', { blocked: true, unreadCount: 0 })], hasMore: false },
+    ]))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { unreadLabel: (count: number) => string }
     expect(vm.unreadLabel(120)).toBe('99+')
@@ -93,12 +100,54 @@ describe('v2 私信会话列表', () => {
   })
 
   it('契约信封错误（非信封网络响应）→ 保守兜底文案', async () => {
-    contentApi.listDmConversations.mockRejectedValueOnce(new V2ApiError({
-      code: 'INTERNAL_ERROR', number: 10_004, httpStatus: 500,
-      message: '', traceId: 't', retryable: false, details: {}, envelope: false,
-    }))
+    contentApi.listDmConversationsPager.mockReturnValueOnce({
+      next: vi.fn(() => Promise.reject(new V2ApiError({
+        code: 'INTERNAL_ERROR', number: 10_004, httpStatus: 500,
+        message: '', traceId: 't', retryable: false, details: {}, envelope: false,
+      }))),
+    })
     const wrapper = await mountPage()
     expect((wrapper.vm as unknown as { errorText: string }).errorText).toBe('会话加载失败')
     wrapper.unmount()
+  })
+
+  it('游标分页：hasMore 时"加载更多"追加；追加失败不丢已有列表且可重试', async () => {
+    const pager = makePager([
+      { items: [conversation('c-1')], hasMore: true },
+      { items: [conversation('c-2')], hasMore: false },
+    ])
+    contentApi.listDmConversationsPager.mockReturnValue(pager)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      hasMore: boolean
+      conversations: Array<{ id: string }>
+      loadMore: () => Promise<void>
+    }
+    expect(vm.hasMore).toBe(true)
+
+    await vm.loadMore()
+    expect(vm.conversations.map((item) => item.id)).toEqual(['c-1', 'c-2'])
+    expect(vm.hasMore).toBe(false)
+
+    await vm.loadMore()
+    expect(pager.next).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+
+    const failingPager = {
+      next: vi.fn()
+        .mockResolvedValueOnce({ items: [conversation('c-1')], hasMore: true })
+        .mockRejectedValueOnce(new NetworkError('断网'))
+        .mockResolvedValueOnce({ items: [conversation('c-2')], hasMore: false }),
+    }
+    contentApi.listDmConversationsPager.mockReturnValue(failingPager)
+    const failing = await mountPage()
+    const failingVm = failing.vm as unknown as { moreError: string; conversations: Array<{ id: string }>; loadMore: () => Promise<void> }
+    await failingVm.loadMore()
+    expect(failingVm.moreError).toBe('网络不稳定，请检查网络后重试')
+    expect(failingVm.conversations.map((item) => item.id)).toEqual(['c-1'])
+
+    await failingVm.loadMore()
+    expect(failingVm.conversations.map((item) => item.id)).toEqual(['c-1', 'c-2'])
+    failing.unmount()
   })
 })

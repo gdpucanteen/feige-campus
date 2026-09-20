@@ -18,6 +18,9 @@ import com.feige.v2.identity.domain.StudentVerification;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.operation.AdminAuditService;
+import com.feige.v2.platform.operation.AdminAuditService.SensitiveAction;
+import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,15 +45,30 @@ import org.springframework.web.bind.annotation.RestController;
  * {@link StudentVerificationApplicationService} 内完成；本类唯一的自设谓词是
  * {@link V2AdminRequests#requireSchoolInScope}——策略读取没有对应的租户感知服务入口，
  * 谓词直接取自服务端签发的 {@link ActiveTenant}，不读任何请求体字段。
+ *
+ * <p><b>四个改变他人身份/全校门槛的动作都要落 {@code operation_audit}</b>（通过、驳回、撤销、改策略）。
+ * 身份侧另有一张审计表（{@code AuditTrailPort} 写的 auth 审计，记的是"账号上发生了什么"），
+ * 那张表量不到的是"哪个管理员、用什么理由、从哪个 IP 做的"——运营核查走的是
+ * {@code GET /admin/audit-logs}，缺这一行就等于这四条强操作在管理端审计里不存在。
+ * 顺序是"领域动作成功 → 写审计行 → 出回执"，与内容/订单/账号三条动作流同一形状；
+ * 回执里没有 {@code auditLogId} 这个分量（契约 {@code StudentVerification}/{@code AccessPolicy}
+ * 的响应形状不含它，E 段漂移预算为 0），所以行的可追溯性由 action + targetId 承载。
  */
 @RestController
 @RequestMapping("/api/v2/admin")
 public class V2AdminVerificationController {
 
-    private final StudentVerificationApplicationService verifications;
+    /** 审计行的目标类型：与管理端别的动作流同源，取的是 schema 目录里的表名。 */
+    private static final String TARGET_VERIFICATION = "student_verification";
+    private static final String TARGET_ACCESS_POLICY = "school_access_policy";
 
-    public V2AdminVerificationController(StudentVerificationApplicationService verifications) {
+    private final StudentVerificationApplicationService verifications;
+    private final AdminAuditService adminAudit;
+
+    public V2AdminVerificationController(StudentVerificationApplicationService verifications,
+                                         AdminAuditService adminAudit) {
         this.verifications = verifications;
+        this.adminAudit = adminAudit;
     }
 
     // ------------------------------------------------------------------ 认证队列
@@ -85,7 +103,14 @@ public class V2AdminVerificationController {
     public VerificationView approve(@PathVariable String id,
                                     @RequestBody @Valid ReviewRequest body,
                                     HttpServletRequest request) {
-        return decide(id, ReviewDecision.APPROVE, body, request);
+        ActiveTenant reviewer = V2AdminRequests.administrator(request);
+        StudentVerification decided = verifications.review(reviewer, V2Requests.context(request),
+                new ReviewCommand(parseId(id), ReviewDecision.APPROVE, body.note(),
+                        requireVersion(body.expectedVersion()), body.otpCode()));
+        adminAudit.record(reviewer, SensitiveAction.VERIFICATION_APPROVE, TARGET_VERIFICATION,
+                decided.verificationId(), body.note(), null, null, "认证状态 " + decided.status(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return toView(decided);
     }
 
     @PostMapping("/verifications/{id}/reject")
@@ -93,10 +118,13 @@ public class V2AdminVerificationController {
                                    @RequestBody @Valid RejectRequest body,
                                    HttpServletRequest request) {
         ActiveTenant reviewer = V2AdminRequests.administrator(request);
-        String reason = body.reason().name() + (body.note() == null ? "" : ": " + body.note());
+        String reason = decisionReason(body.reason(), body.note());
         StudentVerification decided = verifications.review(reviewer, V2Requests.context(request),
                 new ReviewCommand(parseId(id), ReviewDecision.REJECT, reason, requireVersion(body.expectedVersion()),
                         body.otpCode()));
+        adminAudit.record(reviewer, SensitiveAction.VERIFICATION_REJECT, TARGET_VERIFICATION,
+                decided.verificationId(), reason, null, null, "认证状态 " + decided.status(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return toView(decided);
     }
 
@@ -105,19 +133,18 @@ public class V2AdminVerificationController {
                                    @RequestBody @Valid RevokeRequest body,
                                    HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
+        String reason = decisionReason(body.reason(), body.note());
         StudentVerification decided = verifications.revoke(admin, V2Requests.context(request),
-                new RevokeCommand(parseId(id), body.reason().name() + (body.note() == null ? "" : ": " + body.note()),
-                        requireVersion(body.expectedVersion()), body.otpCode()));
+                new RevokeCommand(parseId(id), reason, requireVersion(body.expectedVersion()), body.otpCode()));
+        adminAudit.record(admin, SensitiveAction.VERIFICATION_REVOKE, TARGET_VERIFICATION,
+                decided.verificationId(), reason, null, null, "认证状态 " + decided.status(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return toView(decided);
     }
 
-    private VerificationView decide(String id, ReviewDecision decision, ReviewRequest body,
-                                    HttpServletRequest request) {
-        ActiveTenant reviewer = V2AdminRequests.administrator(request);
-        StudentVerification decided = verifications.review(reviewer, V2Requests.context(request),
-                new ReviewCommand(parseId(id), decision, body.note(), requireVersion(body.expectedVersion()),
-                        body.otpCode()));
-        return toView(decided);
+    /** 驳回/撤销的理由是"枚举码 + 可选备注"拼出来的：审计行与领域命令必须收到同一串，不能各拼一次。 */
+    private static String decisionReason(Enum<?> reason, String note) {
+        return note == null || note.isBlank() ? reason.name() : reason.name() + ": " + note;
     }
 
     /** 乐观锁版本缺失即 400：放过去只会得到一次必然失败的 409。 */
@@ -146,6 +173,12 @@ public class V2AdminVerificationController {
         SchoolAccessPolicy updated = verifications.changePolicy(admin, V2Requests.context(request),
                 new ChangePolicyCommand(schoolId, body.mode(),
                         body.mode() != SchoolAccessPolicyMode.OFF, body.reason(), body.otpCode()));
+        // 策略没有 PublicId（主键是学校的 BIGINT）：targetId 留空，学校与版本写进 after_summary，
+        // 免得为了填这一格把学校 id 铸成一个假 UUID。
+        adminAudit.record(admin, SensitiveAction.SCHOOL_ACCESS_POLICY_CHANGE, TARGET_ACCESS_POLICY, null,
+                body.reason(), null, null,
+                "学校 " + schoolId + " 模式 " + updated.mode() + " v" + updated.policyVersion(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
         return toView(updated);
     }
 

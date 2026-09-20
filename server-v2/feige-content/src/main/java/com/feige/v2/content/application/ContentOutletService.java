@@ -83,12 +83,30 @@ public final class ContentOutletService {
     // ------------------------------------------------------------------ 出口 1：详情
 
     public ContentDetailView detail(ViewerAccess viewer, PublicId contentId) {
-        return detail(viewer, contentId, AccessPurpose.USER_READ, null);
+        return detail(viewer, contentId, AccessPurpose.USER_READ, null, true);
+    }
+
+    /**
+     * 写回执专用详情：读<b>刚提交的那一行</b>，不经过读缓存。
+     *
+     * <p>POST/PATCH 成功后要把契约 {@code Content} 回给客户端，此前这一步复用了带缓存的
+     * {@link #detail}，于是"环境没接 Redis"会让一次<b>已经成功</b>的写入返回 503——
+     * 客户端只能拿同一个幂等键重试，而它看到的是一句"能力未配置"。写回执的权威性来自
+     * 领域刚写完的事实，缓存对它既不是必要条件也不是充分条件（本类的详情路径无论命中与否
+     * 都会先按主键读一次行）。读侧是否要在没有 Redis 时降级，是另一条口径，见交接台账。
+     */
+    public ContentDetailView detailForReceipt(ViewerAccess viewer, PublicId contentId) {
+        return detail(viewer, contentId, AccessPurpose.USER_READ, null, false);
     }
 
     /** 审核视角详情：必须带审计理由，且只有管理员命中；否则退化为普通判定（内容审核台用这一条）。 */
     public ContentDetailView detail(ViewerAccess viewer, PublicId contentId, AccessPurpose purpose,
                                     String reviewJustification) {
+        return detail(viewer, contentId, purpose, reviewJustification, true);
+    }
+
+    private ContentDetailView detail(ViewerAccess viewer, PublicId contentId, AccessPurpose purpose,
+                                     String reviewJustification, boolean useCache) {
         Content content = load(contentId);
         long tenantId = content.tenantId();
         long policyVersion = access.policyOf(tenantId).policyVersion();
@@ -105,27 +123,33 @@ public final class ContentOutletService {
         }
 
         AuthorPresentation author = projectionAuthor(content, decision).orElse(null);
-        Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
-                .filter(value -> value.consistentWith(policyVersion, viewerClass.name()));
-        if (hit.isPresent() && hit.get().allowed()) {
-            var cachedVerification = hit.get().authorVerification() == null ? null
-                    : com.feige.v2.contracts.access.VerificationStatus.valueOf(hit.get().authorVerification());
-            AuthorPresentation cachedAuthor = new AuthorPresentation(hit.get().exposedAuthorId(),
-                    hit.get().authorHandle(), hit.get().authorMasked(), cachedVerification);
-            OutletProjection body = new OutletProjection(ContentOutlet.DETAIL, true, null, hit.get().projectedText(),
-                    cachedAuthor.exposedAuthorId(), cachedAuthor.handle(), policyVersion);
-            return assemble(content, decision, body, cachedAuthor,
-                    loadComments(content, decision, policyVersion, null),
-                    signFor(content, decision), cacheKey, policyVersion, true);
+        if (useCache) {
+            Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
+                    .filter(value -> value.consistentWith(policyVersion, viewerClass.name()));
+            if (hit.isPresent() && hit.get().allowed()) {
+                var cachedVerification = hit.get().authorVerification() == null ? null
+                        : com.feige.v2.contracts.access.VerificationStatus.valueOf(hit.get().authorVerification());
+                AuthorPresentation cachedAuthor = new AuthorPresentation(hit.get().exposedAuthorId(),
+                        hit.get().authorHandle(), hit.get().authorMasked(), cachedVerification);
+                OutletProjection body = new OutletProjection(ContentOutlet.DETAIL, true, null,
+                        hit.get().projectedText(), cachedAuthor.exposedAuthorId(), cachedAuthor.handle(),
+                        policyVersion);
+                return assemble(content, decision, body, cachedAuthor,
+                        loadComments(content, decision, policyVersion, null),
+                        signFor(content, decision), cacheKey, policyVersion, true);
+            }
         }
 
         AuthorPresentation resolvedAuthor = author == null ? realAuthorPresentation(content) : author;
         OutletProjection body = OutletProjection.project(ContentOutlet.DETAIL, decision,
                 content.redactedBody(decision), resolvedAuthor, policyVersion);
-        cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion, viewerClass.name(),
-                true, resolvedAuthor.masked(), body.text(), resolvedAuthor.exposedAuthorId(),
-                resolvedAuthor.handle(), resolvedAuthor.verification() == null ? null
-                        : resolvedAuthor.verification().name(), time.now()), settings.cacheTtl());
+        if (useCache) {
+            cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
+                    viewerClass.name(), true, resolvedAuthor.masked(), body.text(),
+                    resolvedAuthor.exposedAuthorId(), resolvedAuthor.handle(),
+                    resolvedAuthor.verification() == null ? null : resolvedAuthor.verification().name(),
+                    time.now()), settings.cacheTtl());
+        }
         return assemble(content, decision, body, resolvedAuthor,
                 loadComments(content, decision, policyVersion, null),
                 signFor(content, decision), cacheKey, policyVersion, false);

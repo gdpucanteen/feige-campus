@@ -18,7 +18,7 @@
 
     <view v-else class="v2-detail__panel">
       <view class="v2-detail__main">
-        <text class="v2-detail__title">{{ content?.title ?? '（无标题）' }}</text>
+        <text v-if="content?.title" class="v2-detail__title">{{ content?.title }}</text>
         <view class="v2-detail__meta">
           <text>{{ content?.author?.handle ?? '匿名' }}</text>
           <text>{{ createdAtText }}</text>

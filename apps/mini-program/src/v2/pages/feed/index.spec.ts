@@ -143,4 +143,58 @@ describe('v2 首页瀑布流', () => {
     expect(vm.items.map((item) => item.id)).toEqual(['c-s'])
     wrapper.unmount()
   })
+
+  it('竞态防护：慢的旧 Tab 响应晚于新 Tab 返回时，不得覆盖新列表', async () => {
+    // 旧 Tab 的响应挂起，新 Tab 立即返回
+    let resolveOld: (page: { items: unknown[]; hasMore: boolean }) => void = () => undefined
+    const oldPager = { next: vi.fn(() => new Promise<{ items: unknown[]; hasMore: boolean }>((resolve) => { resolveOld = resolve })) }
+    const schoolPager = makePager([{ items: [content('c-school')], hasMore: false }])
+    contentApi.feedPager.mockReturnValueOnce(oldPager).mockReturnValueOnce(schoolPager)
+
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { items: Array<{ id: string }>; switchTab: (tab: 'SCHOOL') => Promise<void> }
+
+    const switchPromise = vm.switchTab('SCHOOL')
+    await flushPromises()
+    expect(vm.items.map((item) => item.id)).toEqual(['c-school'])
+
+    // 旧 Tab 的响应此刻才回来：不得把 RECOMMEND 的结果写进 SCHOOL 列表
+    resolveOld({ items: [content('c-stale')], hasMore: false })
+    await flushPromises()
+    await switchPromise
+    expect(vm.items.map((item) => item.id)).toEqual(['c-school'])
+    expect((vm as unknown as { state: string }).state).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('竞态防护：Tab 切换后在飞的 loadMore 旧分页不得追加进新列表', async () => {
+    let resolveMore: (page: { items: unknown[]; hasMore: boolean }) => void = () => undefined
+    const oldPager = {
+      next: vi.fn()
+        .mockResolvedValueOnce({ items: [content('c-old-1')], hasMore: true })
+        // 旧 Tab 的第二页挂起（不 await，模拟慢网）
+        .mockImplementationOnce(() => new Promise<{ items: unknown[]; hasMore: boolean }>((resolve) => { resolveMore = resolve })),
+    }
+    contentApi.feedPager.mockReturnValueOnce(oldPager)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { items: Array<{ id: string }>; loadMore: () => Promise<void>; switchTab: (tab: 'FOLLOWING') => Promise<void> }
+    expect(vm.items.map((item) => item.id)).toEqual(['c-old-1'])
+
+    const pending = vm.loadMore()
+    await flushPromises()
+
+    // 期间切走：新 Tab 立即返回
+    contentApi.feedPager.mockReturnValueOnce(makePager([{ items: [content('c-new')], hasMore: false }]))
+    const switchPromise = vm.switchTab('FOLLOWING')
+    await flushPromises()
+    expect(vm.items.map((item) => item.id)).toEqual(['c-new'])
+
+    // 旧 Tab 的第二页此刻才回来：不得追加
+    resolveMore({ items: [content('c-stale-more')], hasMore: false })
+    await flushPromises()
+    await pending
+    await switchPromise
+    expect(vm.items.map((item) => item.id)).toEqual(['c-new'])
+    wrapper.unmount()
+  })
 })

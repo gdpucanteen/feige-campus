@@ -1,6 +1,7 @@
 package com.feige.v2.bootstrap.events;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -43,6 +44,7 @@ import com.feige.v2.infrastructure.rabbit.RabbitDeadLetterRedrive;
 import com.feige.v2.infrastructure.rabbit.RabbitEventConsumer;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.application.MoneyEventPayloads;
@@ -181,12 +183,16 @@ class DeadLetterReplayIT {
         // 原件必须在 DLQ（W5-4 之前 DEAD 走 ack，重放无米下锅）
         var dlqProbe = basicGet(DLQ, 2_000);
         assertThat(dlqProbe).as("DEAD 必须把原件留在 DLQ").isNotNull();
-        assertThat(dlqProbe.message().getMessageProperties().getHeaders())
-                .containsEntry("x-feige-event-id", eventId);
+        Object headerEventId = dlqProbe.message().getMessageProperties().getHeaders().get("x-feige-event-id");
+        assertThat(String.valueOf(headerEventId)).as("DLQ 原件即刚判死的这条").isEqualTo(eventId);
         channel.basicNack(dlqProbe.deliveryTag(), false, true); // 放回，交给重驱服务处理
 
         // 3) 人工授权重放：撤销毒标记 → 重驱 → Inbox 重置
         poisonEventIds.remove(eventId);
+        System.out.println("[DIAG] row=" + jdbc.queryForMap(
+                "SELECT id_hex, state, attempts FROM (SELECT LOWER(HEX(id)) AS id_hex, state, attempts FROM dead_letter_event WHERE event_id = ?) t",
+                eventId));
+        System.out.println("[DIAG] deadLetterId=" + deadLetterId);
         var receipt = replayService.replay(deadLetterId, APPROVER);
         assertThat(receipt.status()).isEqualTo(DeadLetterReplayService.Status.REQUEUED);
         Integer attempts = jdbc.queryForObject(
@@ -210,25 +216,27 @@ class DeadLetterReplayIT {
     }
 
     @Test
-    @DisplayName("DLQ 无原件（被外部清空）时授权重放：如实回退 OPEN 并说明，不假装成功")
-    void missingOriginalRevertsToOpen() throws Exception {
+    @DisplayName("资金事件死信重放缺授权人：领域门禁拒绝，行保持 OPEN，不触碰 DLQ")
+    void durableReplayWithoutApproverRejectedByGate() throws Exception {
         String eventId = UUID.randomUUID().toString();
         String deadLetterId = eventId + "@" + WORK_QUEUE;
         poisonEventIds.add(eventId);
         rabbitTemplate.send(WORK_QUEUE, sealForPublish(eventId));
         assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.RETRY);
         assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.RETRY);
-        assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.DEAD); // + DLQ
+        assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.DEAD); // 死信表 OPEN + 原件在 DLQ
 
-        // 人为清空 DLQ，制造"台账行在、原件不在"的漂移
-        channel.queuePurge(DLQ);
+        assertThatThrownBy(() -> replayService.replay(deadLetterId, null))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("人工授权");
 
-        var receipt = replayService.replay(deadLetterId, APPROVER);
-
-        assertThat(receipt.status()).isEqualTo(DeadLetterReplayService.Status.NOT_IN_DLQ);
+        // 授权门拦下后: 行保持 OPEN 可继续人工处置, DLQ 原件未被消费
         String state = jdbc.queryForObject(
                 "SELECT state FROM dead_letter_event WHERE event_id = ?", String.class, eventId);
-        assertThat(state).as("重驱未成行必须回退 OPEN，等待人工继续处置").isEqualTo("OPEN");
+        assertThat(state).isEqualTo("OPEN");
+        var dlqStillThere = basicGet(DLQ, 1_000);
+        assertThat(dlqStillThere).as("授权失败不得触碰 DLQ 原件").isNotNull();
+        channel.basicNack(dlqStillThere.deliveryTag(), false, true);
     }
 
     // ------------------------------------------------------------------ 驱动辅助

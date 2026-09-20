@@ -110,7 +110,7 @@ class JooqOperationAuditGatewayTest {
         db.enqueueRows(ROW, row(entry()));
         gateway.listByActor(7L, actorId, null, 10, AuditFilter.NONE);
         db.enqueueRows(ROW, row(entry()));
-        gateway.listPlatformLevel(null, 10, AuditFilter.NONE);
+        gateway.listVisibleToPlatformAdmin(actorId, 7L, null, 10, AuditFilter.NONE);
         db.enqueueRows(ROW, row(entry()));
         gateway.findById(entryId);
 
@@ -123,15 +123,22 @@ class JooqOperationAuditGatewayTest {
     }
 
     @Test
-    @DisplayName("listPlatformLevel：谓词就是 tenant_id IS NULL；listByActor 按租户 + 操作者收窄")
-    void platformLevelPredicate() {
+    @DisplayName("平台管理员可见集：操作者必进谓词，租户是\"本校 OR 平台级\"；listByActor 仍是本校 + 操作者")
+    void platformAdminVisibilityPredicate() {
         db.enqueueRows(ROW, row(entry()));
-        gateway.listPlatformLevel(entryId, 10, AuditFilter.NONE);
-        assertThat(db.wherePart()).contains("`tenant_id` is null").contains("`id` > ?");
+        gateway.listVisibleToPlatformAdmin(actorId, 7L, entryId, 10, AuditFilter.NONE);
+        assertThat(db.wherePart())
+                .as("漏掉 actor_id 就变成全站流水；OR 组丢了括号则 `a AND b OR c` 会无视前半段放行所有平台级行")
+                .contains("`actor_id` = ?")
+                .contains("(`tenant_id` = ? or `tenant_id` is null)")
+                .contains("`id` > ?");
+        assertThat(db.lastBindings()).contains(7L);
 
         db.enqueueRows(ROW, row(entry()));
         gateway.listByActor(7L, actorId, null, 10, AuditFilter.NONE);
-        assertThat(db.wherePart()).contains("`tenant_id` = ?").contains("`actor_id` = ?");
+        assertThat(db.wherePart()).contains("`tenant_id` = ?").contains("`actor_id` = ?")
+                .as("校级查询不得沾上 OR 分支：那是平台管理员的可见集")
+                .doesNotContain(" or ");
     }
 
     @Test
@@ -169,10 +176,10 @@ class JooqOperationAuditGatewayTest {
         assertThat(db.lastBindings()).contains("FORCE_REFUND");
 
         db.enqueueRows(ROW, row(entry()));
-        gateway.listPlatformLevel(null, 10, new AuditFilter("  ", T0, null));
+        gateway.listVisibleToPlatformAdmin(actorId, 7L, null, 10, new AuditFilter("  ", T0, null));
         assertThat(db.wherePart())
                 .as("空白动作码等于不筛：不能拼出 action = ''；时间窗只给下界时不得凭空加 < ?")
                 .doesNotContain("`action` =").contains("`occurred_at` >= ?").doesNotContain("`occurred_at` < ?")
-                .contains("`tenant_id` is null");
+                .contains("(`tenant_id` = ? or `tenant_id` is null)");
     }
 }

@@ -113,6 +113,24 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('标题行只随真实标题出现：无标题内容不再顶一行「（无标题）」占位', async () => {
+    // 服务端此前从不发 title（该列一直空），这一行恒显示占位；本轮服务端补齐后，
+    // "没有标题"是常态（文字动态本来可以不带标题），不该再被渲染成一条叫「（无标题）」的标题。
+    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1' } } })
+    contentApi.getContent.mockResolvedValue(content({ title: undefined }))
+    contentApi.listComments.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    const withoutTitle = await mountPage()
+    expect((withoutTitle.vm as unknown as { state: string }).state).toBe('success')
+    expect(withoutTitle.find('.v2-detail__title').exists()).toBe(false)
+    expect(withoutTitle.text()).not.toContain('（无标题）')
+    withoutTitle.unmount()
+
+    contentApi.getContent.mockResolvedValue(content())
+    const withTitle = await mountPage()
+    expect(withTitle.find('.v2-detail__title').text()).toBe('标题')
+    withTitle.unmount()
+  })
+
   it('无内容参数 → empty；正常内容 → success 且评论游标 hasMore 置位，可加载第二页', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
     const missing = await mountPage()

@@ -134,6 +134,10 @@ export function listDmConversations(query: { cursor?: string; limit?: number } =
   return apiClient.page<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
 }
 
+export function listDmConversationsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<Schemas['DmConversation']> {
+  return apiClient.pager<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
+}
+
 export function createDmConversation(body: Schemas['DmConversationCreateRequest'], options?: RequestOptions): Promise<Schemas['DmConversation']> {
   return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, body, options)
 }

@@ -1,0 +1,185 @@
+# V2 上线检查清单（W8-6）
+
+> 适用范围：`server-v2` 这套 V2 应用**从"能跑"到"可以切换"**的全部前置判据。
+> 不覆盖 Task 14–17（历史数据 ETL / staging 切换演练 / 生产切换 / `server-v2`→`server` 目录收敛）——
+> 这四件按 `docs/architecture-v2/HANDOFF-2026-09-19.md` §24.1 是红线，需要单独批准，
+> 本清单里没有任何一条是在替它们放行。
+>
+> 每条判据都必须留**命令 + 输出 + 时间戳**到 `audit-evidence/`，不接受"看过了""应该没问题"。
+> 表格里标注"本轮实测"的是 2026-09-21 由 W8 在同一棵工作树上真跑出来的数，其余为待执行时填。
+
+## 0. 三条一票否决
+
+| # | 判据 | 为什么是一票否决 |
+|---|---|---|
+| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 E2E 套件是 36 例里 4 例 `@Disabled`（全是 P0 卡片）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
+| 0.2 | 备份链路必须产出**非空且可自证**的全量，且当天有一次成功恢复 | `scripts/v2/backup-v2.sh` 在本轮之前会产出 20 字节的空 gzip 并走完 sha256 + manifest（详见 §3.1）。没有可用备份的切换等于把资金事实交给运气 |
+| 0.3 | 契约/门禁脚本本身要能被证伪（有变异检验） | 本项目出现过"守卫恒真"和"仪器说谎"多次；只报绿色的门禁等于没有门禁 |
+
+## 1. 代码门禁（每人提交前 + 切换前各跑一次）
+
+```bash
+cd server-v2
+mvn -o clean test                        # 全 reactor 单测
+mvn -o -Pintegration clean test          # 真库/真 broker 的 IT（Testcontainers，需要 docker）
+mvn -o spotbugs:check -Pci               # 静态分析 0 条
+```
+
+| 判据 | 本轮实测（2026-09-21） |
+|---|---|
+| `mvn -o clean test` BUILD SUCCESS | **红**（阻断项，见 §1.1） |
+| `-Pintegration` 全绿且 skipped=0 | **红**（同上：4 例 `@Disabled` 是已登记 P0，不是失败） |
+| spotbugs 0 条 | 待执行时填 |
+| W8 E2E 子集：`mvn -o -Pintegration test -pl feige-bootstrap -Dtest='V2*E2EIT'` | **36 例 / 0 失败 / 4 skipped / BUILD SUCCESS**（隔离 worktree，HEAD=`3bc21571`） |
+
+### 1.1 已知阻断项（全 reactor 编译不过，切换前必须归零）
+
+| 位置 | 现象 | 归属 | 根因 |
+|---|---|---|---|
+| `feige-web/src/test/.../ai/V2AiControllerTest.java:74` | `new V2AiController()` 无参构造已不存在 → testCompile 失败 | W4（AI 交付面） | `9bff1c74` 把构造器改成要求 `AiApplicationService`，没跟着改测试 |
+| `feige-bootstrap/src/test/.../search/SearchDegradedReadIT.java:154` | `无法从静态上下文中引用非静态方法 permissiveFilter()` | W3/W4 在制品 | 同一批签名变更；主工作树已改但未提交，HEAD 仍红 |
+
+`-am` 的 reactor 会把上游模块的 `testCompile` 一起拖进来，所以只要这两处红，**任何人的下游门禁都取不到证据**。
+W8 本轮的绕行做法是在隔离 worktree 里先 `install -Dmaven.test.skip=true` 钉上游主构件、再单模块编译自己的测试源码
+（`scripts/v2/run-e2e-suite.mjs` 把这套做法固化了下来），但这是**取证据的办法，不是放行理由**。
+
+### 1.2 并行会话的环境坑（会伪装成代码问题）
+
+- `~/.m2` 被全体会话共用：别人 `install` 一次，单模块构建就可能报
+  `NoClassDefFoundError: com/feige/v2/platform/port/RateLimitDecision`。
+  判据：先 `mvn -o install -Dmaven.test.skip=true -pl <模块> -am` 再重跑，若消失即为构件混用而非代码缺陷。
+- 本机 shell 是 GBK：Maven 输出要 `iconv -f GBK -t UTF-8` 才看得懂中文断言消息。
+  测试源码里的字符串字面量**必须 ASCII**（本项目已因此踩过两次）。
+
+## 2. 契约与交付面门禁
+
+```bash
+node scripts/v2/assert-v2-only.mjs        # V1 残留扫描
+node scripts/v2/check-schema-catalog.mjs  # 表分类登记 + 租户约束
+node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Controller ↔ 请求/响应字段
+```
+
+| 判据 | 本轮实测（2026-09-21，同一工作树） |
+|---|---|
+| `assert-v2-only` hits=0 | `mode=v2-tree files_scanned=1007 hits=0 exempted=7` → 通过 |
+| `check-schema-catalog` problems=0 | `{"migrations":25,"tables":110,"catalogRows":109,"problems":0}` → 通过 |
+| `check-contract-sync` 后端 OK、未登记差异=0 | 契约 116 操作 / 88 路径；前端绑定 110 条、登记未调用 6 条；B 段 29 个 Controller / 112 个 `@*Mapping`；D 段请求体 52/57；E 段响应体 101 条 → 通过 |
+
+注意 `tables=110 / catalogRows=109`：这一格差由 `flyway_schema_history` 不入分类账造成，
+`problems=0` 说明守卫认得它。**别把 109 当成"漏登记一张表"去改脚本**，也别反过来把断言放宽。
+
+## 3. 数据库与备份前置
+
+### 3.1 备份链路（本轮 P0 修复点）
+
+`scripts/v2/backup-v2.sh` 的四条硬判据，逐条都要有证据：
+
+| 判据 | 本轮实测 |
+|---|---|
+| 产物字节数 ≫ 空 gzip | 修复前 **20 字节**（mysqldump 已失败仍产出）；修复后 **32959 字节 / 110 张表** |
+| dump 内 `CREATE TABLE` 条数 = 库内基表数 | 110 = 110（这一条就是防"空备份"的自证） |
+| `binlog-pos.txt` 里有 `pitr_gtid_purged=<uuid>:<区间>` | 有；`--source-data=2` 在 MySQL 8.4 已不再输出 `CHANGE MASTER` 行，GTID 集是唯一锚点 |
+| 未上传跨故障域时退 3、导出失败时退 4 | 退 3 与退 4 都由 `recovery-drill.mjs` 的变异检验实测命中（用不存在的库名诱导失败） |
+
+mysqldump 失败的根因也记在这里，避免回退：`--defaults-extra-file` **必须是命令行第一个选项**，
+写在 `-h/-P/-u` 之后会被 MySQL 客户端当未知变量直接报错；而 `mysqldump … | gzip` 的管道退出码取的是 gzip 的，
+导出失败会被读成"备份成功"。两条都修在 `scripts/v2/backup-v2.sh` 的注释里。
+
+### 3.2 Flyway / 迁移
+
+- `spring.flyway.baseline-on-migrate=false`：V2 是全新库，禁止对未知 schema 做 baseline。
+- `spring.flyway.clean-disabled=true`，`validate-on-migrate=true`。
+- `V1..V25` 与 `rollback/U1..U25` 一一对应（本轮实测 25/25 配对，无缺号）。
+- Hikari 钉死 `TRANSACTION_READ_COMMITTED`：`REPEATABLE READ` 的快照会把幂等重放分支读成 404
+  （`MoneyTransactionAtomicityIT` 同键并发用例实测过），切换前不要为了"看起来更严"改掉它。
+- 迁移在切换窗口内**只向前**；回滚是"关写入口 + 按快照恢复"，不是 `flyway:undo`。
+
+### 3.3 恢复能力（没有演练证据 = RTO 只是承诺）
+
+```bash
+node scripts/v2/recovery-drill.mjs              # MySQL 全量+PITR、Redis AOF、RabbitMQ 拓扑重建
+node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自检
+```
+判据与实测输出见 `docs/operations/V2-RECOVERY-DRILL.md` 与 `audit-evidence/w8/`。
+`docker-v2/monitoring/rules/v2-alerts.yml` 里的 `V2RestoreDrillOverdue`（>45 天）就是为这件事设的。
+
+## 4. 中间件拓扑与凭据
+
+| 判据 | 说明 / 本轮实测 |
+|---|---|
+| RabbitMQ 拓扑只认 `docker-v2/rabbitmq/definitions.json` | 演练重建出 16 条队列 + `feige.v2.exchange` + `feige.v2.dlx` + 16 条绑定，与原节点集合逐项一致 |
+| **应用账号必须显式创建** | 实测：`definitions.json` 只有 `vhosts/exchanges/queues/bindings` 四段，**没有 `users`/`permissions`**。从事实源重建出来的节点上账号不存在，应用首连即 `ACCESS_REFUSED`。恢复手册第 4 步就是 `add_user` + `set_user_tags` + `set_permissions` |
+| 队列参数不可原地变更 | quorum / `x-single-active-consumer` / `x-delivery-limit` / DLX 任一改动都要走维护窗口删队列重建，否则 `PRECONDITION_FAILED - inequivalent arg` |
+| `money/trade/job` 三条队列带 SAC | 实测：对它们做 `basic.get` 返回 `405 RESOURCE_LOCKED`。消费侧只能注册真 consumer，任何"手工捞一下看看"的运维动作都不适用于这三条队列 |
+| `EVENTS_TRANSPORT` 默认 `memory` | memory 仅供本地单机（投递即成功、重启即丢）。多副本/生产必须显式 `rabbit`，否则 outbox 事件在副本重启后静默消失 |
+
+## 5. 密钥与配置（拒绝式默认，不给兜底值）
+
+- 所有密钥只来自环境变量，`application.yml` 里除 dev profile 外不写明文默认值。
+- dev profile 自带一套 dev-only 密钥（且必须能通过 `V2Secrets` 自身校验：AES 解码 32 字节、HMAC ≥32 字节）。
+  **测试与 dev 的密钥要和 dev 默认值不同**，否则"配错密钥也能跑绿"。W8 的 E2E 台架就是这么做的。
+- prod 只校验密钥形状，**不校验"该启用的是不是真配了"**——所以下面 §6 那一组开关必须逐条人工确认。
+- 回调侧当前没有 IP 白名单实现（V1 的 `PaymentCallbackIpFilter` 未迁入 V2），把关点是平台证书验签；
+  这是**已登记缺口**，不是"prod 会阻断启动"。
+- 不配 `TRUSTED_PROXY_PREFIXES` 时 `X-Forwarded-For` 不被信任，限流会按代理 IP 归集（等于全局限流）。
+
+## 6. 能力开关：切换前必须逐条有决策记录
+
+| 键 | 缺省 | 留空的真实后果 |
+|---|---|---|
+| `feige.v2.cache.enabled` | `false` | 走拒绝式实现：详情/投影一律 503，**不是**"零缓存全量穿透 MySQL"。要么开，要么接受 503 |
+| `feige.v2.events.transport` | `memory` | 见 §4：多副本必须 `rabbit` |
+| `feige.v2.search.enabled` | `false` | 搜索是双条件（容器 + 此键）。只起容器不开此键 → 搜索 503 |
+| `feige.v2.ratelimit.rules` | `[]` | `enabled=true` 但规则为空 = 不过滤任何路径（只保留机制）。上线要显式配档位；配错 scope 会在首个请求上显式报错 |
+| `feige.v2.payment.wechat.enabled` | `false` | 置 true 时五项缺一即启动失败；`merchant-tenants` 与 `tenant-merchants` 两向不一致时装配期失败（`MerchantRouting`） |
+| `feige.v2.payment.wechat.*` 键名 | — | 必须与 `V2MoneyConfiguration.V2WechatPayProperties` 逐字对应：`@ConfigurationProperties` 默认忽略未知键，写错不报错、只静默拿 null |
+| `feige.v2.release.minimum-client-version` | `2.0.0` | 低于此版本的客户端拿 426 `CLIENT_UPGRADE_REQUIRED` |
+| `feige.v2.release.write-frozen` | `false` | 切换窗口冻结写入的总开关（k8s 形态的停写依赖 Java 侧闸门实现，见 `k8s-v2/README.md` 第 6 节） |
+
+## 7. 网关与客户端
+
+- 交付面前端必须带 `X-Client-Version`，否则被网关闸门挡在 426（**不是 401**）。
+  本轮真进程冒烟里出现过"把 426 当鉴权失败排查半天"的情形，排查顺序：先看状态码是不是 426、再查 `X-Feige-Trace-Id`。
+- 公开路径来自 `PUBLIC_OPERATIONS` + `DEFAULT_PUBLIC_PATHS`，新增匿名接口必须同时改契约与这两处，否则 401。
+- 错误信封是 `ApiErrorEnvelope`：404/405/415 都有映射，`traceId` 必备。
+
+## 8. 观察窗口与回滚判据
+
+窗口长度、采样与看板见 `docs/architecture-v2/OBSERVABILITY.md` §5；
+`scripts/v2/blue-green-deploy.ps1`（W4 归属）按 `v2-alerts.yml` 的 6 条 PromQL 轮询。
+
+**任一命中即关写入口**（不是"继续观察"）：
+
+| 告警 | 判据 |
+|---|---|
+| V2LedgerImbalance | `increase(feige_v2_ledger_imbalance_total[5m]) > 0` |
+| V2PaymentCallbackSignatureFailure | 验签失败率 > 1% for 3m |
+| V2TenantMismatchRate | 命中率 > 2% for 5m |
+| V2InboxPayloadConflict | > 0（同 eventId 不同 payload = 重放被篡改） |
+| V2DeadLetterOpen（资金类） | 新增死信 or DLQ 非空 |
+| V2OutboxOldestAgeExceedsRPO | `feige_v2_outbox_oldest_pending_seconds > 300` |
+
+回滚的唯一处置是「保持/恢复关闭 V2 写入口」+「按经账本校验的 V2 快照恢复」：
+**不实现蓝绿、不实现影子流量、不回切旧运行环境**。差异不自动抹平，只出报告与人工后续动作（反向分录、`event_replay_request` 授权重放）。
+
+## 9. 证据归档
+
+| 内容 | 位置 |
+|---|---|
+| 恢复演练原始输出 | `audit-evidence/w8/recovery-drill.txt` |
+| 性能基线原始 JSON + 复现口径 | `audit-evidence/w8/v2-load-report.json`、`docs/architecture-v2/PERFORMANCE-BASELINE.md` |
+| 契约/门禁快照 | `audit-evidence/w8/gates.txt` |
+| E2E/IT surefire 报告 | `server-v2/feige-bootstrap/target/surefire-reports/`（切换前把对应轮次归档进 `audit-evidence/`） |
+| 台账登记 | `docs/architecture-v2/HANDOFF-2026-09-19.md` 最新一节 + `EXECUTION-STATUS.md` |
+
+## 10. 签核
+
+| 角色 | 项 | 结论（通过/阻断/带条件通过） | 签名/时间 |
+|---|---|---|---|
+| 后端 | §1 代码门禁 + §3 迁移 | | |
+| 资金 | §3.1 备份自证 + §3.3 恢复演练 + §8 前四条 | | |
+| 运维 | §4 拓扑与凭据 + §5 密钥 + §6 开关 | | |
+| 前端 | §2 契约同步 + §7 客户端网关 | | |
+| 测试 | §0.1 skipped=0 + §2 全门禁 + 性能基线不劣化 | | |
+
+> 带条件通过必须把条件写进 `HANDOFF` 台账的未收口表，不能只写在签核格子里。

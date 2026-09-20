@@ -855,8 +855,12 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
-        public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit, AuditFilter filter) {
-            return page(entries.stream().filter(OperationAuditEntry::platformLevel), filter, limit);
+        public CursorPage<OperationAuditEntry> listVisibleToPlatformAdmin(PublicId actorId, long actorTenantId,
+                                                                         PublicId cursor, int limit,
+                                                                         AuditFilter filter) {
+            return page(entries.stream().filter(entry -> entry.actorId().equals(actorId))
+                    .filter(entry -> entry.platformLevel() || Objects.equals(entry.tenantId(), actorTenantId)),
+                    filter, limit);
         }
 
         /** 与 jOOQ 实现同一套筛选语义：替身不筛，测试就会把"参数没穿过去"读成绿灯。 */
@@ -1050,6 +1054,20 @@ public final class V2PlatformTestFakes {
 
         public final List<AdminRow> table = new ArrayList<>();
         public final List<TenantScoped> receivedScopes = new ArrayList<>();
+        /** 总览指标由用例自己种：替身不猜网关的七个口径各自该怎么数。 */
+        public final List<AdminStatRow> overview = new ArrayList<>();
+
+        @Override
+        public java.util.Set<String> subjectTypes() {
+            return java.util.Set.copyOf(new java.util.LinkedHashSet<>(
+                    table.stream().map(AdminRow::subjectType).toList()));
+        }
+
+        @Override
+        public List<AdminStatRow> overviewMetrics(TenantScoped scope, Instant from, Instant to) {
+            receivedScopes.add(scope);
+            return overview.stream().filter(row -> scope.contains(row.tenantId())).toList();
+        }
 
         @Override
         public CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit) {

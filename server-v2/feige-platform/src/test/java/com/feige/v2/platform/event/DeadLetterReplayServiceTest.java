@@ -50,7 +50,9 @@ class DeadLetterReplayServiceTest {
     }
 
     private DeadLetterEntry durableOpen() {
-        return new DeadLetterEntry("evt-1@group#dlq", "INBOX", "evt-1",
+        // 行 id 必须与调用键一致：仓储 find(id) 返回的行经 canon() 归一（BINARY(16) 主键映射），
+        // id 不同会被重建为副本，聚合变异就落不到测试持有的实例上。
+        return new DeadLetterEntry("id", "INBOX", "evt-1",
                 EventKind.PAYMENT_SUCCEEDED.eventType(), "group", new byte[] {1},
                 "RETRY_EXHAUSTED", "boom", 5, T0, true, DeadLetterEntry.State.OPEN, 1L);
     }

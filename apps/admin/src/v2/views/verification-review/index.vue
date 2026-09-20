@@ -143,6 +143,7 @@ import { approveVerification, listAdminVerifications, rejectVerification, revoke
 import type { StudentVerification } from '../../api/admin'
 import { V2ApiError } from '../../api/client'
 import { formatRfc3339, verificationStatusTag, verificationStatusText } from '../shared/format'
+import { describeFailure, describeLoadFailure } from '../shared/errors'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
@@ -245,7 +246,7 @@ async function reload(): Promise<void> {
     hasMore.value = page.hasMore && page.nextCursor !== null
     phase.value = page.items.length === 0 ? 'empty' : 'success'
   } catch (cause) {
-    errorText.value = cause instanceof Error ? cause.message : '加载失败，请稍后重试'
+    errorText.value = describeLoadFailure(cause)
     phase.value = 'error'
   }
 }
@@ -259,7 +260,7 @@ async function loadMore(): Promise<void> {
     nextCursor.value = page.nextCursor
     hasMore.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : '加载更多失败')
+    ElMessage.error(describeLoadFailure(cause))
   } finally {
     phase.value = rows.value.length > 0 ? 'success' : 'empty'
   }
@@ -424,7 +425,8 @@ async function confirmAction(): Promise<void> {
       await reload()
       return
     }
-    ElMessage.error(cause instanceof Error ? cause.message : '操作失败，请稍后重试')
+    // 只呈现码与 trace：这条分支没刷新过列表，不能说"已刷新"那种话
+    ElMessage.error(describeFailure(cause))
   }
 }
 

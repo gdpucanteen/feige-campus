@@ -79,7 +79,7 @@
  */
 import { onMounted, ref } from 'vue'
 import { listActivities } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
+import { capabilityGap, capabilityNotice } from '../shared/capability'
 import { formatMoneyMinor, formatRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -92,11 +92,14 @@ const LIST_NOTICE = capabilityNotice('GET /api/v2/admin/activities') ?? ''
 
 const stateFilter = ref('')
 
+/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
+const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/activities#state') !== undefined
+
 const list = useCursorList<ActivityRow, { state?: string }>({
   fetchPage: (query) => listActivities(query),
   filter: () => ({ state: stateFilter.value || undefined }),
-  local: (row, filter) => !filter.state || row.state === filter.state,
-  localLabel: '本地筛选（服务端不按 state 过滤，只作用于已加载行）',
+  local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
+  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
 })
 
 function asRow(row: unknown): ActivityRow {
@@ -113,7 +116,7 @@ function ticketText(row: ActivityRow): string {
   return row.ticketAmountMinor === 0 ? '免费' : formatMoneyMinor(row.ticketAmountMinor, row.currency)
 }
 
-defineExpose({ list, stateFilter, optional, ticketText, CREATE_NOTICE, LIST_NOTICE })
+defineExpose({ list, stateFilter, optional, ticketText, CREATE_NOTICE, LIST_NOTICE, LOCAL_FILTER })
 
 onMounted(() => {
   void list.reload()

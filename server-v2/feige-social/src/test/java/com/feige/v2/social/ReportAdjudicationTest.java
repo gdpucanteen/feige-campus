@@ -1,0 +1,129 @@
+package com.feige.v2.social;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.domain.CommentStatus;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Report;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 举报裁决（解除折叠）的租户边界。
+ *
+ * <p>举报达到阈值会<b>自动折叠</b>评论/内容，而驳回举报是把它们放出来的唯一正规出口。
+ * 此前 {@code decide} 只看"是不是管理员"，不看"这条举报是哪所学校的"，而折叠动作本身
+ * （{@code foldByReport}/{@code unfold}）连操作者都不传——于是任一学校的管理员拿到别校的
+ * 举报 ID，就能驳回它并把对方被折叠的违规评论恢复可见。
+ *
+ * <p>同一条规则在相邻的治理动作上早就有了（{@code hideByModeration} 要求同校），这里补齐的是
+ * 举报联动那条支路：裁决按举报所属学校把住，折叠与解除再各自按评论所属学校把第二道。
+ */
+@DisplayName("举报裁决：成立维持折叠，驳回解除折叠，且只能在本校范围内")
+class ReportAdjudicationTest {
+
+    private SocialFixtures.World world;
+    private PublicId commentId;
+    private PublicId reportId;
+
+    @BeforeEach
+    void foldCommentByThreeReports() {
+        world = new SocialFixtures.World();
+        PublicId contentId = SocialFixtures.id("c0");
+        world.gatedContent(contentId, SocialFixtures.CONTENT_OWNER, SchoolAccessPolicyMode.VERIFIED_ONLY);
+        world.contentSummaries.seed(contentId, SocialFixtures.SECRET_BODY);
+        commentId = world.commentService.post(world.verifiedCommenter("adj00key001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+
+        world.reportService.file(world.owner("adj01key001"), commentId, ReactionTargetType.COMMENT,
+                Report.Reason.SPAM, "广告");
+        world.reportService.file(world.verifiedCommenter("adj02key001"), commentId, ReactionTargetType.COMMENT,
+                Report.Reason.SPAM, "广告");
+        ReportApplicationService.Filing third = world.reportService.file(
+                world.ctx(SocialFixtures.OTHER_SCHOOL_READER, ActorRole.STUDENT, SocialFixtures.SCHOOL_A,
+                        VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_B, "adj03key001"),
+                commentId, ReactionTargetType.COMMENT, Report.Reason.SPAM, "广告");
+        assertThat(third.foldedByThreshold()).as("阈值 3 条不同举报人应触发自动折叠").isTrue();
+        reportId = third.report().reportId();
+        assertThat(world.comments.findById(commentId).orElseThrow().status())
+                .isEqualTo(CommentStatus.HIDDEN_BY_REPORT);
+    }
+
+    private SocialCommandContext adminOf(long school, String key) {
+        return world.ctx(SocialFixtures.id("ad"), ActorRole.SCHOOL_ADMIN, school,
+                VerificationStatus.VERIFIED, school, key);
+    }
+
+    @Test
+    @DisplayName("本校管理员驳回：评论恢复可见，举报落 UPHELD/REJECTED 结论与裁决人")
+    void rejectingReportRestoresComment() {
+        Report decided = world.reportService.decide(adminOf(SocialFixtures.SCHOOL_A, "decide0001"), reportId,
+                Report.Status.REJECTED, "复核不构成违规");
+
+        assertThat(decided.status()).isEqualTo(Report.Status.REJECTED);
+        assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
+        assertThat(world.commentService.thread(world.verifiedViewer(), SocialFixtures.id("c0"), null, 20).items())
+                .singleElement()
+                .extracting(CommentApplicationService.CommentView::body)
+                .isEqualTo(SocialFixtures.SECRET_COMMENT);
+    }
+
+    @Test
+    @DisplayName("本校管理员认定成立：折叠维持原样，不是裁决就顺手放开")
+    void upholdingReportKeepsCommentFolded() {
+        world.reportService.decide(adminOf(SocialFixtures.SCHOOL_A, "decide0002"), reportId,
+                Report.Status.UPHELD, "确认违规内容");
+
+        assertThat(world.comments.findById(commentId).orElseThrow().status())
+                .isEqualTo(CommentStatus.HIDDEN_BY_REPORT);
+    }
+
+    @Test
+    @DisplayName("跨校管理员裁决被拒：举报结论不落库，被折叠的评论也不会被放出")
+    void crossSchoolAdminCannotAdjudicate() {
+        assertThatThrownBy(() -> world.reportService.decide(adminOf(SocialFixtures.SCHOOL_B, "decide0003"),
+                reportId, Report.Status.REJECTED, "越权尝试"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        Report stored = world.reports.findById(reportId).orElseThrow();
+        assertThat(stored.status()).as("越权裁决不得改写举报结论").isEqualTo(Report.Status.FOLDED);
+        assertThat(world.comments.findById(commentId).orElseThrow().status())
+                .as("越权裁决不得解除折叠").isEqualTo(CommentStatus.HIDDEN_BY_REPORT);
+    }
+
+    @Test
+    @DisplayName("非管理员不能裁决：举报人自己无法自审自批")
+    void nonAdminCannotAdjudicate() {
+        assertThatThrownBy(() -> world.reportService.decide(world.owner("decide0004"), reportId,
+                Report.Status.REJECTED, "自己举报自己放行"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+    }
+
+    @Test
+    @DisplayName("第二道闸门：直接调 unfold 也认评论自己的学校，不靠调用方自律")
+    void unfoldIsTenantScopedOnTheCommentItself() {
+        assertThatThrownBy(() -> world.commentService.unfold(adminOf(SocialFixtures.SCHOOL_B, "unfold0001"),
+                commentId))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        world.commentService.unfold(adminOf(SocialFixtures.SCHOOL_A, "unfold0002"), commentId);
+        assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
+    }
+}

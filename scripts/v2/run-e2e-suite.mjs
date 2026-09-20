@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+/**
+ * V2 集成/E2E 门禁执行器（W8）。存在的唯一理由：**把"SKIP 被读成 PASS"这条路堵死**。
+ *
+ * 背景（本轮实测）：
+ *   - 台架用 `@Testcontainers(disabledWithoutDocker = true)`，docker 守护进程没起时
+ *     整套 E2E 会**全部跳过**，而 `mvn` 照样打 BUILD SUCCESS；
+ *   - `-Dtest=<模式>` 打错字或类名改了名，surefire 默认"没匹配到也算通过"；
+ *   - `@Disabled` 的 P0 卡片也计入 skipped，混在噪声里没人数。
+ * 所以本执行器不解析 Maven 的中文日志（本机 GBK 会把断言消息烧成乱码），
+ * 而是解析 surefire 的 XML 报告，并且要求报告是**本轮新写的**。
+ *
+ * 用法：
+ *   node scripts/v2/run-e2e-suite.mjs                                  # 跑 V2*E2EIT 全套
+ *   node scripts/v2/run-e2e-suite.mjs --class=V2MoneyE2EIT              # 只跑一个类
+ *   node scripts/v2/run-e2e-suite.mjs --load-report=audit-evidence/w8/v2-load-report.json
+ *   node scripts/v2/run-e2e-suite.mjs --expected-skips=4 --skip-reason="W8-E2E-P0-1..5 已登记台账"
+ *
+ * 退出码：0=按判据通过；1=有用例失败/数量不符/skipped 未被显式申报；2=环境不满足。
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const MODULE = join(REPO, 'server-v2');
+const TEST_ROOT = join(MODULE, 'feige-bootstrap', 'src', 'test', 'java');
+const REPORTS = join(MODULE, 'feige-bootstrap', 'target', 'surefire-reports');
+/** W8 拥有的三个用例目录：默认作用域就从文件系统现扫，不写死清单（写死会漂）。 */
+const W8_DIRS = ['com/feige/v2/bootstrap/e2e', 'com/feige/v2/bootstrap/load', 'com/feige/v2/bootstrap/security'];
+
+const argv = process.argv.slice(2);
+const opt = (name, dflt) => {
+    const hit = argv.find(a => a.startsWith(`--${name}=`));
+    return hit ? hit.slice(name.length + 3) : dflt;
+};
+
+/**
+ * 作用域：默认 = W8 三个目录里现扫到的每个 *IT 类的**全限定类名**，逗号拼接。
+ * 为什么不用通配符（本轮实测踩过）：`-Dtest=V2*IT` 会匹配到本模块**所有** IT——
+ * surefire 的通配是按"整串里出现 v2…IT"宽松命中的，而这个模块每个类的包名都含 `.v2.`，
+ * 于是别人的 ContentTitleIT / EventDeliveryIT 一起进来，本门禁的判据面被悄悄放大，
+ * 报出来的红也分不清是谁的。显式类名列表 + "每个都必须有报告"才是可核对的作用域。
+ */
+function scanClasses(dir) {
+    const out = [];
+    const walk = (abs, pkg) => {
+        if (!existsSync(abs)) return;
+        for (const ent of readdirSync(abs, { withFileTypes: true })) {
+            const p = join(abs, ent.name);
+            if (ent.isDirectory()) walk(p, pkg ? `${pkg}.${ent.name}` : ent.name);
+            else if (/IT\.java$/.test(ent.name)) out.push(`${pkg}.${ent.name.replace(/\.java$/, '')}`);
+        }
+    };
+    walk(join(TEST_ROOT, dir), dir.split('/').join('.'));
+    return out;
+}
+const CLASS_OPT = opt('class', '');
+const EXPECTED_CLASSES = (CLASS_OPT
+    ? CLASS_OPT.split(',').map(s => s.trim()).filter(Boolean)
+    : W8_DIRS.flatMap(scanClasses)).sort();
+if (!EXPECTED_CLASSES.length) fail(2, '作用域为空：--class 给了空值，或 W8 目录下没有 *IT.java');
+const SUITE = EXPECTED_CLASSES.join(',');
+const EXPECTED_SKIPS = Number(opt('expected-skips', '0'));
+const SKIP_REASON = opt('skip-reason', '');
+const LOAD_REPORT = opt('load-report', '');
+
+const RED = s => `\x1b[31m${s}\x1b[0m`, GRN = s => `\x1b[32m${s}\x1b[0m`, YLW = s => `\x1b[33m${s}\x1b[0m`;
+const fail = (code, msg) => { console.error(RED(`\n[run-e2e-suite] ${msg}`)); process.exit(code); };
+
+/**
+ * Windows 上 mvn 是 `mvn.cmd`，而 Node ≥18.20 不允许不经 shell 直接 spawn .cmd
+ * （CVE-2024-27980 之后是 EINVAL），实测报 `spawnSync mvn ENOENT`。
+ * 走 `cmd.exe /d /s /c mvn …` 而不是 `shell:true`：argv 逐项交给 cmd，
+ * `-Dtest=V2*IT` 里的 `*` 不会被展开（cmd 不做 glob），而 shell:true 会把整串拼起来重新解析。
+ */
+/** 调用方一律不写 `-o`：离线模式在这里集中加上（本机无外网，非离线会卡在拉仓库索引上）。 */
+function mvnExec(args_) {
+    const full = ['-o', ...args_];
+    if (process.platform === 'win32') {
+        return spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'mvn', ...full],
+            { cwd: MODULE, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
+    }
+    return spawnSync('mvn', full, { cwd: MODULE, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
+}
+
+function mvn(args_, { stream = true } = {}) {
+    const r = mvnExec(args_);
+    if (r.error) fail(2, `起不了 mvn：${r.error.message}（PATH 里没有 maven？或本机要求先装 JDK 21）`);
+    if (stream && r.stdout) process.stdout.write(r.stdout);
+    if (r.status !== 0 && r.stderr) process.stdout.write(r.stderr);
+    return { code: r.status, out: (r.stdout || '') + (r.stderr || '') };
+}
+
+// ── 1. 环境前置：docker 不可用就直接判 2，绝不给"全部跳过然后绿"的机会
+console.log('[run-e2e-suite] 判据：docker 可用 · 报告是本轮新写的 · failures=0 · errors=0 · skipped 已显式申报');
+const dk = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], { encoding: 'utf8' });
+if (dk.error) fail(2, `docker CLI 不可用：${dk.error.message}`);
+if (dk.status !== 0) fail(2, `docker 守护进程没起（Testcontainers 会把整套 E2E 全跳过，而 mvn 仍打 BUILD SUCCESS）。原始错误：${(dk.stderr || '').trim().slice(0, 200)}`);
+console.log(`  ✓ docker ${dk.stdout.trim()} 可用`);
+
+// ── 2. 清掉上一轮的报告，否则"本轮 0 例"会被旧文件读成通过
+if (existsSync(REPORTS)) rmSync(REPORTS, { recursive: true, force: true });
+const startedAt = Date.now() - 1000;   // 留 1s 余量，避免文件系统时间粒度导致的自证失败
+
+// ── 3. 上游构件必须先钉住：~/.m2 被全体并行会话共用，别人 install 一次就可能报
+//        NoClassDefFoundError（实测 com/feige/v2/platform/port/RateLimitDecision）。
+//        跳过上游测试编译是因为 HEAD 的在制品测试可能红（别人的文件，不在本门禁的判据范围内）。
+console.log('\n[1/3] install 上游主构件（-Dmaven.test.skip=true：不编译上游测试源码）');
+const install = mvn(['install', '-Dmaven.test.skip=true', '-pl', 'feige-bootstrap', '-am', '-q']);
+if (install.code !== 0) fail(1, '上游构件构建失败——先看上面 Maven 的报错，别去改判据');
+
+// ── 4. 跑用例
+console.log(`\n[2/3] mvn -o -Pintegration test -pl feige-bootstrap -Dtest=${SUITE}`);
+const itArgs = ['-Pintegration', 'test', '-pl', 'feige-bootstrap',
+    `-Dtest=${SUITE}`, '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'];
+if (LOAD_REPORT) itArgs.push(`-Dv2.load.report=${resolve(REPO, LOAD_REPORT)}`);
+const run = mvn(itArgs, { stream: false });
+// Maven 的中文输出在本机是 GBK，这里只取 ASCII 骨架，不拿它做判据
+const tail = run.out.split('\n').filter(l => /\b(Tests run|BUILD|ERROR)\b/.test(l)).slice(-12).join('\n');
+console.log(tail);
+
+// ── 5. 判据全看 XML 报告
+console.log('\n[3/3] 解析 surefire XML 报告');
+if (!existsSync(REPORTS)) fail(1, `没有生成 ${REPORTS}：用例压根没跑（-Dtest=${SUITE} 打错了，还是构建阶段就失败了？）`);
+const files = readdirSync(REPORTS).filter(f => f.startsWith('TEST-') && f.endsWith('.xml'));
+if (!files.length) fail(1, `surefire-reports 里没有 TEST-*.xml：本轮一条用例都没执行。BUILD 是否 SUCCESS 见上方 Maven 输出：\n${run.out.slice(-800)}`);
+
+const stale = files.filter(f => statSync(join(REPORTS, f)).mtimeMs < startedAt);
+if (stale.length) fail(1, `报告里有 ${stale.length} 份早于本轮开始时间（说明读到的是上一轮残留）：${stale.join(', ')}`);
+
+const classes = files.map(f => {
+    const xml = readFileSync(join(REPORTS, f), 'utf8');
+    const head = xml.match(/<testsuite\b[^>]*>/)?.[0] || '';
+    const num = attr => Number((head.match(new RegExp(`${attr}="(\\d+)"`)) || [0, '0'])[1]);
+    const name = (head.match(/\bname="([^"]+)"/) || [0, f])[1];
+    return {
+        name, file: f,
+        tests: num('tests'), failures: num('failures'), errors: num('errors'),
+        skipped: num('skipped'), time: (head.match(/time="([\d.]+)"/) || [0, '0'])[1],
+        disabled: (xml.match(/<skipped\b/g) || []).length,
+    };
+});
+
+const inScope = c => EXPECTED_CLASSES.some(e => c.name === e || c.name.endsWith('.' + e));
+const mine = classes.filter(inScope);
+const extras = classes.filter(c => !inScope(c)).sort((a, b) => a.name.localeCompare(b.name));
+const sum = k => mine.reduce((a, c) => a + c[k], 0);
+for (const c of mine.sort((a, b) => b.tests - a.tests)) {
+    const mark = c.failures + c.errors > 0 ? RED('✗') : c.skipped > 0 ? YLW('▶') : GRN('✓');
+    console.log(`  ${mark} ${c.name}  tests=${c.tests} failures=${c.failures} errors=${c.errors} skipped=${c.skipped} (${c.time}s)`);
+}
+const totals = { tests: sum('tests'), failures: sum('failures'), errors: sum('errors'), skipped: sum('skipped') };
+console.log(`\n  W8 判据合计：tests=${totals.tests} failures=${totals.failures} errors=${totals.errors} skipped=${totals.skipped}`);
+
+// 作用域自证：期望名单里每一个类都要有报告。少一个类不是"少跑一个"，而是这个类的判据
+// 从此不再被执行——类被改名、被误删、被 @Disabled 到整类，都会从这里露出来。
+const ran = new Set(classes.map(c => c.name));
+const absent = EXPECTED_CLASSES.filter(e => ![...ran].some(r => r === e || r.endsWith('.' + e)));
+if (absent.length) fail(1, `作用域里有 ${absent.length} 个类没有产生报告（改名/删类/编译被跳过？）：\n  ${absent.join('\n  ')}`);
+console.log(`  ✓ 作用域自证：期望 ${EXPECTED_CLASSES.length} 个类，全部有本轮报告`);
+// 反向也要说出口：本项目的 surefire 配置下 `-Dtest=<显式类名列表>` **并不能把执行面限制到这些类**
+// （实测要 1 个类跑了 4 个、要 8 个类跑了 117 个）。多跑不是错，但"我以为只判了 8 个类"是错觉，
+// 所以这里把实际执行面点名打印——别人的红会被标成"非 W8 判据"，既不混进我的合计，也不替他们遮掉。
+if (extras.length) {
+    console.log(YLW(`  · 实际执行面比申报作用域多 ${extras.length} 个类（-Dtest 在本工程不限定执行面，下列不计入 W8 判据）：`));
+    for (const c of extras) {
+        const bad = c.failures + c.errors;
+        console.log(YLW(`      ${c.name}  tests=${c.tests} failures=${c.failures} errors=${c.errors}${bad ? '   ← 非 W8 判据，红了要单独归因' : ''}`));
+    }
+}
+
+// 跳过面：skipped 必须被显式申报且数量吻合，否则等于把红灯涂绿
+if (totals.failures || totals.errors) {
+    const detail = classes.filter(c => c.failures + c.errors > 0).map(c => c.name).join(', ');
+    fail(1, `有失败用例（failures=${totals.failures} errors=${totals.errors}），涉及：${detail}。明细见 ${REPORTS}`);
+}
+if (totals.skipped !== EXPECTED_SKIPS) {
+    fail(1, totals.skipped > EXPECTED_SKIPS
+        ? `出现未申报的跳过：skipped=${totals.skipped}，申报值=${EXPECTED_SKIPS}。`
+            + `\n  每一条 @Disabled 都要在台账里有编号卡片；新增跳过要么带上 --expected-skips=<新值> --skip-reason=<台账出处>，要么把用例改绿。`
+        : `申报了 ${EXPECTED_SKIPS} 条跳过，实测只有 ${totals.skipped} 条——有卡片被悄悄摘掉了，台账与门禁的差值要同步。`);
+}
+if (totals.skipped > 0 && !SKIP_REASON) fail(1, `有 ${totals.skipped} 条跳过却没给 --skip-reason，拒绝出绿灯`);
+if (totals.tests === 0) fail(1, '一条用例都没有：模式或类名不对');
+
+console.log(GRN(`\n[run-e2e-suite] 通过：${totals.tests} 例全绿` +
+    (totals.skipped ? `，${totals.skipped} 条已申报跳过（${SKIP_REASON}）` : '，无跳过')));
+if (LOAD_REPORT) {
+    const p = resolve(REPO, LOAD_REPORT);
+    console.log(existsSync(p) ? `  · 负载报告已写出：${LOAD_REPORT}` : YLW(`  · 声明了 --load-report 但文件不存在：${p}`));
+}

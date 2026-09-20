@@ -160,9 +160,20 @@ class V2AdminReadControllerTest {
     }
 
     @Test
+    @DisplayName("GET /audit-logs 的 actorId 形状错回 400：裸 PublicId.parse 会把用户输入错报成 500")
+    void malformedActorIdIsBadRequestNotServerError() throws Exception {
+        mvc.perform(get("/api/v2/admin/audit-logs?actorId=not-a-uuid")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verifyNoInteractions(adminAudit);
+    }
+
+    @Test
     @DisplayName("GET /stats/overview：本校口径聚合，scope=CURRENT_TENANT 且明细只含本校")
     void statsOverviewIsTenantScoped() throws Exception {
-        when(adminQueries.statsWithinTenant(any(), any(), any(), any()))
+        when(adminQueries.overviewWithinTenant(any(), any(), any()))
                 .thenReturn(List.of(
                         new AdminStatRow(V2AdminEndpointHarness.TENANT_A, "overview", "orderCount", 42L),
                         new AdminStatRow(V2AdminEndpointHarness.TENANT_A, "overview", "gmvAmountMinor", 990_00L)));
@@ -176,6 +187,22 @@ class V2AdminReadControllerTest {
                 .andExpect(jsonPath("$.totals.orderCount").value(42))
                 .andExpect(jsonPath("$.totals.gmvAmountMinor").value(99000))
                 .andExpect(jsonPath("$.tenants[0].tenantId").value("101"));
+    }
+
+    @Test
+    @DisplayName("GET /stats/overview 走具名指标入口：\"overview\" 不是 subjectType，按表数行永远拿不到七个指标")
+    void statsOverviewUsesNamedMetrics() throws Exception {
+        when(adminQueries.overviewWithinTenant(any(), any(), any())).thenReturn(List.of());
+
+        mvc.perform(get("/api/v2/admin/stats/overview").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        org.mockito.Mockito.verify(adminQueries).overviewWithinTenant(actor.capture(), any(), any());
+        org.mockito.Mockito.verify(adminQueries, org.mockito.Mockito.never())
+                .statsWithinTenant(any(), any(), any(), any());
+        org.assertj.core.api.Assertions.assertThat(actor.getValue().tenantId())
+                .isEqualTo(V2AdminEndpointHarness.TENANT_A);
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.feige.v2.bootstrap.content;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -26,6 +25,7 @@ import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.content.domain.Content;
 import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.infrastructure.db.content.JooqContentRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -89,10 +89,7 @@ class ContentTitleIT {
 
     /** BINARY(16) 主键的物理形态。 */
     private static byte[] rowKey(PublicId id) {
-        return ByteBuffer.allocate(16)
-                .putLong(id.uuid().getMostSignificantBits())
-                .putLong(id.uuid().getLeastSignificantBits())
-                .array();
+        return UuidBytes.toBytes(id.value());
     }
 
     /** 直接读物理列：绕开仓储映射，才能证明"列里真有这个值"而不是映射层自说自话。 */
@@ -164,5 +161,28 @@ class ContentTitleIT {
 
         assertThat(titleColumnOf(post.id())).as("失败的一次编辑不得留下半套事实").isEqualTo("题".repeat(120));
         assertThat(versionOf(post.id())).as("聚合内校验失败不得推进版本").isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("存量长标题（121~200 字）仍然读得出来：读取按列宽把，不按契约 120 把")
+    void legacyTitleBeyondContractCapStaysReadable() {
+        Content post = newPost(TITLE);
+        contents.insert(post.toRecord());
+        // 模拟 Task 14 把 V1 bbs_content.title（同样是 VARCHAR(200)）整段搬进来的存量行：
+        // 写路径永远产不出这种值，但库里可能已经有。
+        String legacy = "题".repeat(150);
+        assertThat(jdbc.update("update content set title = ? where id = ?", legacy, rowKey(post.id())))
+                .as("存量行必须能落到 200 字列宽里").isEqualTo(1);
+
+        Content reread = contents.findById(post.id()).orElseThrow();
+
+        assertThat(reread.toRecord().title())
+                .as("按契约 120 在读取路径上拒，会让这一行内容每次读都抛 VALIDATION_FAILED")
+                .isEqualTo(legacy);
+        // 存量能读不等于新增可以超：写路径仍然只认 120。
+        assertThatThrownBy(() -> reread.editContent(null, null, null, "题".repeat(121),
+                TimeProvider.fixed(T0.plusSeconds(240))))
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 }

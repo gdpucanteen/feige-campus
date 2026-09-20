@@ -53,8 +53,8 @@ GET  /api/v2/refunds/{} [RefundView]
 
 1. **`POST /api/v2/payments` 返回类型是 `void` ⇒ E 段"未判分"**（6 条未判分之一）。
    该路由是诚实 503 桩（`V2PaymentController:145`，永远抛 `CAPABILITY_NOT_CONFIGURED`），
-   形状无从比是合理的。**但它 javadoc 与异常文案里那句
-   "bizType/bizId 也尚未进入支付聚合，收下即丢失"现在已经过时**——W2-2 已把两字段接进
+   形状无从比是合理的。**但 503 文案里那句
+   "bizType/bizId 也尚未进入支付聚合，收下即丢失"（`:157`）现在已经过时**——W2-2 已把两字段接进
    `CreatePaymentCommand` 与 `payment_order`（V23），真实缺口只剩"没有按 bizType 解析入账账户的用例出口"。
    留一句过时的自辩在桩函数里，会让下一个读到它的人以为字段还没打通。
    `feige-web/rest/money` 不在 W2 名下文件（§24.1 不跨人改），故登记不自行修，请 rest 侧负责人删那半句。

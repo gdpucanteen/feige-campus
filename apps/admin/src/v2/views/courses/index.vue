@@ -113,7 +113,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { importCourses, listCourses } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
+import { capabilityGap, capabilityNotice } from '../shared/capability'
 import { formatBps, importStateText, maskedOrDash } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
@@ -129,15 +129,20 @@ const CSV_NOTICE = capabilityNotice('POST /api/v2/admin/courses#CSV') ?? ''
 
 const keyword = ref('')
 
+/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
+const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/courses#keyword') !== undefined
+
 const list = useCursorList<CourseRow, { keyword?: string }>({
   fetchPage: (query) => listCourses(query),
   filter: () => ({ keyword: keyword.value.trim() || undefined }),
-  local: (row, filter) => {
-    const needle = (filter.keyword ?? '').toLowerCase()
-    if (needle === '') return true
-    return (row.name ?? '').toLowerCase().includes(needle) || (row.code ?? '').toLowerCase().includes(needle)
-  },
-  localLabel: '本地筛选（服务端不按 keyword 过滤，只作用于已加载行）',
+  local: LOCAL_FILTER
+    ? (row, filter) => {
+        const needle = (filter.keyword ?? '').toLowerCase()
+        if (needle === '') return true
+        return (row.name ?? '').toLowerCase().includes(needle) || (row.code ?? '').toLowerCase().includes(needle)
+      }
+    : undefined,
+  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 keyword 过滤，只作用于已加载行）' : undefined,
 })
 
 function asRow(row: unknown): CourseRow {
@@ -237,6 +242,7 @@ async function submitImport(): Promise<void> {
 }
 
 defineExpose({
+  LOCAL_FILTER,
   list,
   keyword,
   importVisible,

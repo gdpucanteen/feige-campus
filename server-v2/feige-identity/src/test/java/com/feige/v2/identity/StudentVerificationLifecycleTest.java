@@ -249,6 +249,27 @@ class StudentVerificationLifecycleTest {
     }
 
     @Test
+    @DisplayName("撤销的闸门是 MFA 二次因子：缺码/错码都拒，记录停在 VERIFIED，也不留 revoke 审计")
+    void revokeIsGatedBySecondFactor() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        StudentVerification approved = review(receipt.verificationId(), ReviewDecision.APPROVE, 1L);
+        assertThat(approved.status()).isEqualTo(VerificationStatus.VERIFIED);
+
+        assertRejected(ErrorCode.AUTH_MFA_REQUIRED, () -> harness.services.verifications().revoke(
+                dean.tenant(), dean.context(),
+                new RevokeCommand(receipt.verificationId(), "缺码不得撤销", approved.version(), null)));
+        assertRejected(ErrorCode.AUTH_MFA_INVALID, () -> harness.services.verifications().revoke(
+                dean.tenant(), dean.context(),
+                new RevokeCommand(receipt.verificationId(), "码错了不得撤销", approved.version(),
+                        IdentityHarness.WRONG_OTP)));
+
+        assertThat(harness.verificationStore.findById(receipt.verificationId()).orElseThrow().status())
+                .as("两次被拒的撤销请求都不能改变认证事实").isEqualTo(VerificationStatus.VERIFIED);
+        assertThat(harness.audit.withAction("verification.revoke")).isEmpty();
+    }
+
+    @Test
     @DisplayName("审核必须带前置版本，避免两名管理员互相覆盖")
     void reviewRequiresExpectedVersion() {
         enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);

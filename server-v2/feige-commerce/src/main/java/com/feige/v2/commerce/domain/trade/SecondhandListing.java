@@ -113,6 +113,10 @@ public record SecondhandListing(
     /** 卖家下架：未成交商品的主动退出，已售出商品不可下架。 */
     public SecondhandListing remove(State expectedState, long expectVersion, Instant at) {
         requireConditional(expectedState, expectVersion, State.REMOVED, "下架商品");
+        // 已是 REMOVED 的自环放行会让并发双下架双双"成功"（恰好一次语义破缺口）——显式拒绝
+        if (state == State.REMOVED) {
+            throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("商品已下架，不可重复下架");
+        }
         return with(State.REMOVED, at);
     }
 
