@@ -95,7 +95,7 @@
 **复核轮纠正的一个读数错误**：上一轮我记录 "`vitest exit=1`" 其实读的是管道里 `grep` 的退出码，不是 vitest 的。
 重跑并单独取 `${PIPESTATUS[0]}` ⇒ **真实退出码 0，Test Files 2 passed / Tests 37 passed**。这条写在这里是因为它和这张卡判的是同一类问题：把"控制台的中间量"当成结论，就会既可能误报红也可能误报绿。
 
-**全新检出复跑**（`git worktree add --detach` 到 `fg-L7-verify-final`，只接 `node_modules` 接点，不改主树）：
+**全新检出复跑**（`git worktree add --detach <临时树> HEAD`，再把 `node_modules` 与 `packages/api-contract/node_modules` 两个目录用 `fs.symlinkSync(..., 'junction')` 接进临时树；跑完**先 unlink 接点**再 `git worktree remove --force` ⇒ 主树 `node_modules` 全程不动）：
 
 | 项 | 结果 |
 |---|---|
@@ -110,7 +110,8 @@
 本卡的判据在这种"真实 Windows 检出形态"下仍然 37/37 绿 ⇒ **eol 归一不是便利，而是这条门禁能在 Windows 上活着的唯一原因**；
 反过来，两处输出差异都由此解释得通：① 探针第一行打印的是自己的树路径；② sha 行取值随文件 eol 形态不同（`prove-env-guard.mjs` 的 spec：LF 开发树 `bde323d2…` / CRLF 检出树 `1824d154…`）——
 它的还原校验是**同树内**比对，所以两棵树各自都报"一致"。env-guard 证据里那段 vitest 代码帧带行号，spec 增删行时必然漂移 ⇒ 已按最终版重新生成 `env-guard-probe.txt`（两棵树现在除 sha 行外逐字节相同）。
-上表是在**最终 tip 3a378323** 的全新检出里重跑的，不是复述上一轮。
+上表那一轮跑在 tip `3a378323` 的全新检出里（其后到本行为止的提交只动 `audit-evidence/**` 的文档与证据文本，不含代码），不是复述上一轮。
+**新树跑完后 `git status --porcelain -uall` 为空** —— 这条本身就是证据：三个探针各自改过 `openapi.yaml` / `schema.d.ts` / spec，全都还原到位，没给下一个使用者留脏树。
 
 ## 六 · 同族清扫
 
