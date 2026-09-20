@@ -4280,14 +4280,14 @@ components:
         id: { $ref: '#/components/schemas/UuidV7' }
         occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         conversationId: { $ref: '#/components/schemas/UuidV7' }
-        messageId: { $ref: '#/components/schemas/UuidV7' }
+        messageId: { $ref: '#/components/schemas/UuidV7', description: 回合成功收口后回填；失败/重放为空 }
         scene: { type: string, enum: [SUMMARY, RAG_QA, SEARCH_EXPAND, MODERATION_ASSIST] }
         model: { type: string, maxLength: 64 }
-        inputUnits: { type: integer, format: int64, minimum: 0, description: token 计量单位，非货币 }
-        outputUnits: { type: integer, format: int64, minimum: 0 }
-        chargedUnits: { type: integer, format: int64, minimum: 0 }
-        refundedUnits: { type: integer, format: int64, minimum: 0 }
-        status: { type: string, enum: [CHARGED, REFUNDED, FAILED] }
+        inputUnits: { type: integer, format: int64, minimum: 0, description: prompt token 数 }
+        outputUnits: { type: integer, format: int64, minimum: 0, description: completion token 数 }
+        chargedUnits: { type: integer, format: int64, minimum: 0, description: 资金计量（分，AI_TOKEN 账本），非 token }
+        refundedUnits: { type: integer, format: int64, minimum: 0, description: 已回补的资金分（全额回补=chargedUnits） }
+        status: { type: string, enum: [CHARGED, REFUNDED, FAILED], description: 回补在途（REFUND_PENDING）折叠为 CHARGED——资金动作完成前 charge 仍生效 }
         traceId: { $ref: '#/components/schemas/TraceId' }
     AiUsageListResponse:
       type: object

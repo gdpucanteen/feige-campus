@@ -11,6 +11,7 @@ import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireNext
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.utc;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.row;
 import static org.jooq.impl.DSL.table;
 
 import java.nio.charset.StandardCharsets;
@@ -62,6 +63,10 @@ public final class JooqAiRecordStore implements AiRecordStore {
     private static final Field<String> C_STATE = field(name("state"), String.class);
     private static final Field<LocalDateTime> C_CREATED = field(name("created_at"), LocalDateTime.class);
     private static final Field<Long> C_VERSION = field(name("version"), Long.class);
+    // V24: 会话场景与上下文绑定
+    private static final Field<String> C_SCENE = field(name("scene"), String.class);
+    private static final Field<String> C_CTX_TYPE = field(name("context_target_type"), String.class);
+    private static final Field<byte[]> C_CTX_ID = field(name("context_target_id"), byte[].class);
 
     private static final Field<byte[]> M_ID = field(name("id"), byte[].class);
     private static final Field<Long> M_TENANT = field(name("tenant_id"), Long.class);
@@ -93,16 +98,20 @@ public final class JooqAiRecordStore implements AiRecordStore {
     private static final Field<String> U_FAILURE = field(name("failure_reason"), String.class);
     private static final Field<LocalDateTime> U_CREATED = field(name("created_at"), LocalDateTime.class);
     private static final Field<Long> U_VERSION = field(name("version"), Long.class);
+    // V24: 用量归属会话
+    private static final Field<byte[]> U_CONVERSATION = field(name("conversation_id"), byte[].class);
+    // V24: 用量关联的消息（updateUsage CAS 写路径引用；W5 补声明的缺失行）
+    private static final Field<byte[]> U_MESSAGE = field(name("message_id"), byte[].class);
 
     private static final Field<?>[] CONVERSATION_COLUMNS = {C_ID, C_TENANT, C_ACCOUNT, C_TITLE,
-            C_SCHOOL_CONTEXT, C_STATE, C_CREATED, C_VERSION};
+            C_SCHOOL_CONTEXT, C_STATE, C_CREATED, C_VERSION, C_SCENE, C_CTX_TYPE, C_CTX_ID};
     private static final Field<?>[] MESSAGE_COLUMNS = {M_ID, M_TENANT, M_CONVERSATION, M_ROLE, M_CONTENT,
             M_USAGE_RECORD, M_CREATED};
     private static final Field<?>[] CITATION_COLUMNS = {Q_ID, Q_TENANT, Q_MESSAGE, Q_CONTENT,
             Q_POLICY_VERSION, Q_EXCERPT, Q_CREATED};
     private static final Field<?>[] USAGE_COLUMNS = {U_ID, U_TENANT, U_ACCOUNT, U_PROVIDER, U_MODEL,
             U_PROMPT, U_COMPLETION, U_CHARGED, U_CURRENCY, U_STATE, U_BUSINESS_EVENT, U_FAILURE,
-            U_CREATED, U_VERSION};
+            U_CREATED, U_VERSION, U_CONVERSATION};
 
     private static final String UK_AI_USAGE_EVENT = "uk_ai_usage_event";
     private static final int FAILURE_REASON_MAX = 512;
@@ -141,6 +150,9 @@ public final class JooqAiRecordStore implements AiRecordStore {
                     .set(C_STATE, conversation.state())
                     .set(C_CREATED, utc(conversation.createdAt()))
                     .set(C_VERSION, conversation.version())
+                    .set(C_SCENE, conversation.scene())
+                    .set(C_CTX_TYPE, conversation.contextTargetType())
+                    .set(C_CTX_ID, bytes(conversation.contextTargetId()))
                     .execute();
         } catch (RuntimeException ex) {
             if (!isDuplicateKey(ex)) {
@@ -204,6 +216,7 @@ public final class JooqAiRecordStore implements AiRecordStore {
                 .set(U_COMPLETION, record.completionTokens())
                 .set(U_FAILURE, record.failureReason() == null ? null
                         : PlatformValues.truncate(record.failureReason(), FAILURE_REASON_MAX))
+                .set(U_MESSAGE, bytes(record.messageId()))
                 .set(U_VERSION, record.version())
                 .where(U_ID.eq(bytes(record.id())))
                 .and(U_TENANT.eq(record.tenantId()))
@@ -293,7 +306,8 @@ public final class JooqAiRecordStore implements AiRecordStore {
                 .set(U_FAILURE, record.failureReason() == null ? null
                         : PlatformValues.truncate(record.failureReason(), FAILURE_REASON_MAX))
                 .set(U_CREATED, utc(record.createdAt()))
-                .set(U_VERSION, record.version());
+                .set(U_VERSION, record.version())
+                .set(U_CONVERSATION, bytes(record.conversationId()));
     }
 
     private AiConversation mapConversation(Record row) {
@@ -305,7 +319,10 @@ public final class JooqAiRecordStore implements AiRecordStore {
                 Boolean.TRUE.equals(row.get(C_SCHOOL_CONTEXT)),
                 requireColumn(row.get(C_STATE), "state", "AiConversation", conversationId),
                 requireInstant(row.get(C_CREATED), "created_at", "AiConversation", conversationId),
-                requireColumn(row.get(C_VERSION), "version", "AiConversation", conversationId));
+                requireColumn(row.get(C_VERSION), "version", "AiConversation", conversationId),
+                row.get(C_SCENE),
+                row.get(C_CTX_TYPE),
+                id(row.get(C_CTX_ID)));
     }
 
     private AiMessage mapMessage(Record row) {
@@ -348,7 +365,42 @@ public final class JooqAiRecordStore implements AiRecordStore {
                 requireColumn(row.get(U_BUSINESS_EVENT), "business_event_id", "AiUsageRecord", usageId),
                 row.get(U_FAILURE),
                 requireInstant(row.get(U_CREATED), "created_at", "AiUsageRecord", usageId),
-                requireColumn(row.get(U_VERSION), "version", "AiUsageRecord", usageId));
+                requireColumn(row.get(U_VERSION), "version", "AiUsageRecord", usageId),
+                id(row.get(U_CONVERSATION)),
+                null);
+    }
+
+    /** V24: 按账号列用量（keyset 分页 + 可选会话过滤）。 */
+    @Override
+    public List<AiUsageRecord> usagesOfAccount(PublicId accountId, PublicId conversationId,
+                                               java.time.Instant createdBefore, PublicId beforeId, int limit) {
+        var condition = U_ACCOUNT.eq(bytes(accountId));
+        if (conversationId != null) {
+            condition = condition.and(U_CONVERSATION.eq(bytes(conversationId)));
+        }
+        if (createdBefore != null && beforeId != null) {
+            var beforeCreated = utc(createdBefore);
+            condition = condition.and(
+                    row(U_CREATED, U_ID).lt(row(beforeCreated, bytes(beforeId))));
+        }
+        return dsl.select(USAGE_COLUMNS)
+                .from(USAGE)
+                .where(condition)
+                .orderBy(U_CREATED.desc(), U_ID.desc())
+                .limit(limit)
+                .fetch(this::mapUsage);
+    }
+
+    /** V24: 批量取会话。 */
+    @Override
+    public List<AiConversation> conversationsOf(Collection<PublicId> conversationIds) {
+        if (conversationIds == null || conversationIds.isEmpty()) {
+            return List.of();
+        }
+        return dsl.select(CONVERSATION_COLUMNS)
+                .from(CONVERSATION)
+                .where(C_ID.in(conversationIds.stream().map(PlatformValues::bytes).toList()))
+                .fetch(this::mapConversation);
     }
 
     private static String contentAad(PublicId id) {

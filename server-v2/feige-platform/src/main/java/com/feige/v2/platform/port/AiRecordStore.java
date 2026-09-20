@@ -1,5 +1,6 @@
 package com.feige.v2.platform.port;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -49,4 +50,15 @@ public interface AiRecordStore {
     default boolean schoolContextEnabled(PublicId conversationId) {
         return conversation(conversationId).map(AiConversation::schoolContext).orElse(false);
     }
+
+    /**
+     * V24: 按账号列用量（keyset 分页：{@code createdBefore + beforeId} 为上一页最后一行的
+     * {@code created_at / id}）。{@code conversationId} 非空时追加会话过滤。
+     * 结果按 {@code created_at DESC, id DESC} 排序，limit 上限由用例层钳制。
+     */
+    List<AiUsageRecord> usagesOfAccount(PublicId accountId, PublicId conversationId,
+                                        Instant createdBefore, PublicId beforeId, int limit);
+
+    /** V24: 批量取会话（用量视图回显 scene 用，避免 N+1 逐条回查）。 */
+    List<AiConversation> conversationsOf(Collection<PublicId> conversationIds);
 }
