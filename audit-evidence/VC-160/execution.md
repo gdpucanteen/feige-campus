@@ -152,11 +152,11 @@
 | D 未对账请求体 | `scanRequestBodyFields` 每条 `continue` 前 `skipped.push(原因)`，打印 `52+5=57` | `BODY_DENOMINATOR_BROKEN`：`checked + 点名 ≠ total` 即有一条既没比也没点名 |
 | E 未判分响应体 | `scanResponseFields` 两处 `unresolved += 1` 各配一条 `notJudged`（仓库相对路径） | `RESPONSE_DENOMINATOR_BROKEN`：`compared + unresolved ≠ candidates` |
 
-`stripComments` 顺手改成**等长剥离**：原来把整段块注释压成一个空格，剥离后文本里的偏移对不回原文件 —— 我第一版用"搜表达式文本"取行号，给出的 `client.ts:216/217/218` 其实是 interface 声明行（子串 `path` 的第一次巧合）。现在偏移可信，且打印前仍复核"那一行确实看得见这个表达式"，对不上就写 `<行号未证实>`（给错坐标比不给坐标更坏）。
+`stripComments` 顺手改成**等长剥离**：原来把整段块注释压成一个空格，剥离后文本里的偏移对不回原文件 —— 我第一版用"搜表达式文本"取行号，给出的 `client.ts:216/217/218` 其实是 interface 声明行（子串 `path` 的第一次巧合，真值是当时该文件里三处 `client.request(...)` 中转 `806/811/818`；并入 `5f4df8ed` 之后 admin 那份被重构挪成 `795/800/807` —— 这组数字本来就只该由 `baselineReadout()` 现场给，样本期望里没钉它）。现在偏移可信，且打印前仍复核"那一行确实看得见这个表达式"，对不上就写 `<行号未证实>`（给错坐标比不给坐标更坏）。
 
 ### 点名之后立刻量到的事实（这些是本轮真正的产出）
 
-- **A 侧 8 处全部是传输层自身的泛型转发**：`apps/admin/src/v2/api/client.ts:466/806/811/818` 与 `apps/mini-program/src/v2/services/api/client.ts:436/769/773/780`，表达式是 `this.path` / `path`（`request`/`pager` 的中转与 `collect`）。⇒ 不是漏接的路由，也不该靠"改进解析"消掉；上限锁在 8 的含义是：**以后任何人在业务页里写出解析不出的调用形状，当场判红**。
+- **A 侧 8 处全部是传输层自身的泛型转发**：`apps/admin/src/v2/api/client.ts` 与 `apps/mini-program/src/v2/services/api/client.ts` 里各 4 处（点名当时读到 `466/806/811/818` 与 `436/769/773/780`），表达式是 `this.path` / `path`（`request`/`pager` 的中转与 `collect`）。⇒ 不是漏接的路由，也不该靠"改进解析"消掉；上限锁在 8 的含义是：**以后任何人在业务页里写出解析不出的调用形状，当场判红**。
 - **D 少比的 5 条**：3 条是已登记豁免（wechat 回调裸 `String`、boards/activities 收 `Object`，都带文件行号），**2 条是后端根本没映射** —— `POST /api/v2/callbacks/tianque/pay`、`POST /api/v2/ai/conversations/{}/messages`。后者归 B 段/覆盖棘轮管，但此前从没人看得见它们没映射。
 - **E 未判分的 6 条**里有一条直接指着本号段刚接线的路由：`POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/.../rest/AuthController.java）`。⇒ **改密响应的三个 required 字段没有被任何机器判据对过账**，我是靠点名发现的，不是靠猜；`GET /api/v2/auth/me`（`StudentVerificationApplicationService.CurrentProfile`）同因。另有 4 条返回 `void` 而契约声明了 JSON 响应体（`POST /api/v2/payments`、`GET /api/v2/reconciliation/runs/{}`、两条 admin 动作），归 L6 判。这几条都**不在 L7 写域**，本轮只点名不代改。
 
