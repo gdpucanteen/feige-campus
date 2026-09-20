@@ -125,4 +125,16 @@ describe('v2 发帖页', () => {
     expect(taro.removeStorageSync).toHaveBeenCalledWith(DRAFT_KEY)
     wrapper.unmount()
   })
+
+  it('标题输入框按契约 maxLength=120 设上限：服务端超长直接 400，不该让人多打', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    // 默认类型 POST 没有标题栏：标题只对带标题的类型开放
+    expect(wrapper.find('.v2-publish__input').exists()).toBe(false)
+
+    vm.form.kind = 'QUESTION'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.v2-publish__input').attributes('maxlength')).toBe('120')
+    wrapper.unmount()
+  })
 })

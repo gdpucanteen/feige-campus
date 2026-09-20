@@ -22,7 +22,13 @@
         >{{ kind.label }}</text>
       </view>
 
-      <input v-if="form.kind !== 'POST'" v-model="form.title" class="v2-publish__input" placeholder="标题（选填）" />
+      <input
+        v-if="form.kind !== 'POST'"
+        v-model="form.title"
+        :maxlength="120"
+        class="v2-publish__input"
+        placeholder="标题（选填）"
+      />
       <textarea
         v-model="form.body"
         class="v2-publish__textarea"
