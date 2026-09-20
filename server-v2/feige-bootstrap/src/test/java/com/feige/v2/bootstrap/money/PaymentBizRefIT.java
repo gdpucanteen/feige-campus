@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,10 @@ import com.feige.v2.infrastructure.db.money.JooqLedgerRepository;
 import com.feige.v2.infrastructure.db.money.JooqMoneyAuditTrail;
 import com.feige.v2.infrastructure.db.money.JooqMoneyDurableJobRepository;
 import com.feige.v2.infrastructure.db.money.JooqPaymentOrderRepository;
+import com.feige.v2.infrastructure.db.money.JooqRefundOrderRepository;
+import com.feige.v2.infrastructure.db.money.JooqSettlementRepository;
+import com.feige.v2.infrastructure.db.money.JooqChannelStatementRepository;
+import com.feige.v2.infrastructure.db.money.JooqChannelStatementStore;
 import com.feige.v2.infrastructure.db.money.JooqWalletRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -28,16 +33,23 @@ import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorCodec;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.application.LedgerApplicationService;
+import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.application.MoneyIdGenerator;
 import com.feige.v2.money.application.PaymentApplicationService;
+import com.feige.v2.money.application.ReconciliationApplicationService;
+import com.feige.v2.money.application.RefundApplicationService;
+import com.feige.v2.money.application.SettlementApplicationService;
+import com.feige.v2.money.application.StatementApplicationService;
 import com.feige.v2.money.config.MerchantRouting;
 import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
 import com.feige.v2.money.domain.ledger.LedgerAccountType;
+import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.domain.payment.PaymentOrder;
 import com.feige.v2.money.domain.payment.PaymentState;
 import com.feige.v2.money.domain.payment.RefundOrder;
+import com.feige.v2.money.port.DurableJobPort;
 import com.feige.v2.money.port.DomainEventPublisher;
 import com.feige.v2.money.port.PaymentGatewayPort;
 import com.feige.v2.testutil.V2TestSchemas;
@@ -83,7 +95,11 @@ class PaymentBizRefIT {
     private static PaymentApplicationService payments;
     private static JooqPaymentOrderRepository orders;
     private static JooqLedgerRepository ledgerStore;
+    private static JooqWalletRepository wallets;
+    private static JooqMoneyDurableJobRepository jobs;
+    private static MoneyDurableJobWorker worker;
     private static MoneyIdGenerator ids;
+    private static StubGateway gatewayField;
 
     @BeforeAll
     static void wireAgainstRealDatabase() {
@@ -96,27 +112,43 @@ class PaymentBizRefIT {
         AesGcmCipher cipher = new AesGcmCipher(CIPHER_KEY);
         CursorCodec cursors = new CursorCodec(CURSOR_SECRET, Duration.ofMinutes(30));
         ids = new MoneyIdGenerator(time, new SecureRandom());
-        var jobs = new JooqMoneyDurableJobRepository(dsl, time);
+        jobs = new JooqMoneyDurableJobRepository(dsl, time);
         ledgerStore = new JooqLedgerRepository(dsl, cursors, time);
-        LedgerApplicationService ledger = new LedgerApplicationService(ledgerStore,
-                new JooqWalletRepository(dsl, time), ids, time, MoneyPolicy.defaults(), unitOfWork);
+        wallets = new JooqWalletRepository(dsl, time);
+        LedgerApplicationService ledger = new LedgerApplicationService(ledgerStore, wallets, ids, time,
+                MoneyPolicy.defaults(), unitOfWork);
         orders = new JooqPaymentOrderRepository(dsl, cursors, time);
         var idempotency = new JooqIdempotentCommandRepository(dsl, cipher, Duration.ofDays(7));
         StubGateway gateway = new StubGateway();
+        gatewayField = gateway;
         DomainEventPublisher events = event -> {
         };
         payments = new PaymentApplicationService(orders, new JooqCallbackInboxRepository(dsl, cipher),
                 new JooqCompensationCaseRepository(dsl, cipher), idempotency, ledger, gateway, events, jobs,
                 new JooqMoneyAuditTrail(dsl, cipher), MoneyPolicy.defaults(), merchantRouting(), unitOfWork, time,
                 ids);
+        var refunds = new RefundApplicationService(orders, new JooqRefundOrderRepository(dsl),
+                new JooqCompensationCaseRepository(dsl, cipher), idempotency, ledger, gateway, events, jobs,
+                new JooqMoneyAuditTrail(dsl, cipher), MoneyPolicy.defaults(), unitOfWork, time, ids);
+        var statements = new StatementApplicationService(gateway, new JooqChannelStatementStore(dsl), orders,
+                jobs, new JooqMoneyAuditTrail(dsl, cipher), MoneyPolicy.defaults(), unitOfWork, time, ids);
+        var reconciliations = new ReconciliationApplicationService(orders,
+                new JooqRefundOrderRepository(dsl), new JooqSettlementRepository(dsl, cursors, time), wallets,
+                ledger, new JooqCompensationCaseRepository(dsl, cipher),
+                new JooqChannelStatementRepository(dsl, cursors, time), events,
+                new JooqMoneyAuditTrail(dsl, cipher), unitOfWork, time, ids);
+        worker = new MoneyDurableJobWorker(jobs, payments, refunds, statements, reconciliations,
+                MoneyPolicy.defaults(), time);
     }
 
     /** 四个用例租户各自登记商户号：路由表缺位的租户过不了资金校验。 */
     private static MerchantRouting merchantRouting() {
         Map<String, Long> merchantToTenant = Map.of(
-                "156009701", 9701L, "156009702", 9702L, "156009703", 9703L, "156009704", 9704L);
+                "156009701", 9701L, "156009702", 9702L, "156009703", 9703L, "156009704", 9704L,
+                "156009705", 9705L);
         Map<Long, String> tenantToMerchant = Map.of(
-                9701L, "156009701", 9702L, "156009702", 9703L, "156009703", 9704L, "156009704");
+                9701L, "156009701", 9702L, "156009702", 9703L, "156009703", 9704L, "156009704",
+                9705L, "156009705");
         return MerchantRouting.forWechatFamily(merchantToTenant, tenantToMerchant);
     }
 
@@ -204,6 +236,42 @@ class PaymentBizRefIT {
                 .isEqualTo(PaymentState.AUTHORIZED);
         assertThat(after.orElseThrow().bizType()).as("CAS 更新不得丢业务类型").isEqualTo("SECONDHAND");
         assertThat(after.orElseThrow().bizId()).as("CAS 更新不得丢业务单号").isEqualTo(bizId);
+    }
+
+    @Test
+    @DisplayName("充值 E2E（§24 W2-3）：下单排队 → worker 领取调渠道 → 回调确认 → 钱包到账 → 详情直出 biz 归属")
+    void topUpEndToEndThroughWorkerCallbackAndDetail() {
+        long tenant = 9705L;
+        PublicId owner = PublicId.random();
+        LedgerAccount wallet = openWallet(tenant, owner);
+        // 捕获事实要求平台备付金户（cash）与入账钱包同在。
+        ledgerStore.openAccount(LedgerAccount.openPlatformAccount(ids.next(), tenant,
+                LedgerAccountType.USER_WALLET,
+                com.feige.v2.money.domain.ledger.AccountNature.ASSET, "CNY"));
+
+        PaymentApplicationService.CreatePaymentResult created = payments.createPayment(command(
+                tenant, owner, wallet, "WALLET_TOP_UP", wallet.accountId(), "it-biz-e2e"));
+        assertThat(orders.findById(created.paymentOrderId()).orElseThrow().state())
+                .isEqualTo(PaymentState.CREATED);
+
+        MoneyDurableJobWorker.DrainOutcome drained = worker.drain(
+                DurableJobPort.Kind.CHANNEL_CREATE_PAYMENT, "worker-e2e", 50, Duration.ofSeconds(30));
+        assertThat(drained.succeeded()).as("渠道调用任务被 worker 真实领取执行").isGreaterThanOrEqualTo(1);
+        assertThat(orders.findById(created.paymentOrderId()).orElseThrow().state())
+                .isEqualTo(PaymentState.AUTHORIZED);
+
+        PaymentOrder latest = payments.requireOrder(created.paymentOrderId());
+        payments.handleCallback(new PaymentGatewayPort.ChannelCallback(latest.tenantId(), latest.orderId(),
+                latest.channel(), latest.channelTransactionId(), "156009705", latest.amount(),
+                PaymentGatewayPort.ChannelPayOutcome.PAID, Instant.now(), "notify-" + latest.orderId(),
+                "digest-" + latest.orderId(), "raw-" + latest.orderId(), "sig-e2e-valid"));
+
+        PaymentOrder detail = orders.findById(created.paymentOrderId()).orElseThrow();
+        assertThat(detail.state()).as("回调确认后订单已支付").isEqualTo(PaymentState.PAID);
+        assertThat(detail.bizType()).as("详情直出 biz 归属：充值类型").isEqualTo("WALLET_TOP_UP");
+        assertThat(detail.bizId()).as("详情直出 biz 归属：钱包账户").isEqualTo(wallet.accountId());
+        assertThat(wallets.find(wallet.accountId()).orElseThrow().available())
+                .as("钱包恰好到账一次").isEqualTo(Money.ofCnyMinor(2_000L));
     }
 
     // ------------------------------------------------------------------ 夹具

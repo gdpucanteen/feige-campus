@@ -148,8 +148,9 @@ class SecondhandArbitrationChainIT {
                 ledger, new StubGateway(), events,
                 new com.feige.v2.infrastructure.db.money.JooqMoneyDurableJobRepository(dsl, time),
                 new com.feige.v2.infrastructure.db.money.JooqMoneyAuditTrail(dsl, cipher),
-                MoneyPolicy.defaults(), MerchantRouting.forWechatFamily(Map.of(MERCHANT, TENANT),
-                        Map.of(TENANT, MERCHANT)), unitOfWork, time, ids);
+                MoneyPolicy.defaults(), MerchantRouting.forWechatFamily(Map.of(MERCHANT, TENANT,
+                        "156009502", 9502L), Map.of(TENANT, MERCHANT, 9502L, "156009502")),
+                unitOfWork, time, ids);
         moneySettlements = new SettlementApplicationService(new JooqSettlementRepository(dsl, cursors, time),
                 ledger, events, new com.feige.v2.infrastructure.db.money.JooqMoneyAuditTrail(dsl, cipher),
                 unitOfWork, time, ids);
@@ -274,10 +275,96 @@ class SecondhandArbitrationChainIT {
         assertThat(balance(buyerWallet.accountId())).as("退款回款到买家钱包").isEqualTo(PRICE);
     }
 
+    @Test
+    @DisplayName("管理员强制完成（带审批引用）→ 放款结算：超时单安全出账，佣金留存担保户")
+    void adminForceCompleteReleasesEscrowWithCommission() {
+        long tenant = 9502L;
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        PublicId listingId = PublicId.random();
+        ActiveTenant buyerActor = actor(buyer, ActorRole.STUDENT, tenant);
+        ActiveTenant sellerActor = actor(seller, ActorRole.STUDENT, tenant);
+        ActiveTenant adminActor = actor(PublicId.random(), ActorRole.SCHOOL_ADMIN, tenant);
+        LedgerAccount buyerWallet = openWallet(tenant, buyer);
+        LedgerAccount sellerWallet = openWallet(tenant, seller);
+        LedgerAccount escrow = openPlatformEscrow(tenant);
+        openPlatformCash(tenant);
+
+        jdbc.update("INSERT INTO secondhand_listing_stock (listing_id, tenant_id, available, version, updated_at) "
+                + "VALUES (UNHEX(REPLACE(?, '-', '')), ?, 5, 1, NOW(6))", listingId.value(), tenant);
+        SecondhandOrder placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
+                        tenant, listingId, seller, buyer, "强制完成商品", PRICE, 1, "trace-force"),
+                buyerActor, IdempotencyKey.of("it-force-" + listingId.value().substring(0, 8)));
+
+        PaymentApplicationService.CreatePaymentResult payment = moneyPayments.createPayment(
+                new PaymentApplicationService.CreatePaymentCommand(tenant, buyer, buyerWallet.accountId(),
+                        escrow.accountId(), "156009502", PaymentChannel.WECHAT, PRICE, "SECONDHAND",
+                        placed.orderId(), IdempotencyKey.of("it-force-pay-" + UUID.randomUUID()),
+                        "trace-force-pay"));
+        moneyPayments.invokeChannelCreate(payment.paymentOrderId());
+        PaymentOrder latest = moneyPayments.requireOrder(payment.paymentOrderId());
+        moneyPayments.handleCallback(new PaymentGatewayPort.ChannelCallback(latest.tenantId(),
+                latest.orderId(), latest.channel(), latest.channelTransactionId(), "156009502", latest.amount(),
+                PaymentGatewayPort.ChannelPayOutcome.PAID, java.time.Instant.now(),
+                "notify-" + latest.orderId(), "digest-" + latest.orderId(), "raw-" + latest.orderId(),
+                "sig-force-valid"));
+        trades.consumePaymentSucceeded(new TradeApplicationService.PaymentSucceededNotice(
+                tenant, placed.orderId(), payment.paymentOrderId(), PRICE, "payment-force-1", "t"));
+        trades.ship(new TradeApplicationService.ShipOrder(tenant, placed.orderId(), "SF", "SF-FORCE-1",
+                null, "t"), sellerActor);
+
+        // 强制完成：管理员带审批引用走确认收货同一入口（审批引用缺失会被拒绝）。
+        SecondhandOrder completed = trades.confirmReceipt(new TradeApplicationService.ConfirmReceipt(tenant,
+                placed.orderId(), "APPROVAL-FORCE-0001", "超时未收货，运营强制完成", "t"), adminActor);
+        assertThat(completed.orderState()).isEqualTo(TradeOrderState.COMPLETED);
+        assertThat(completed.escrowState()).isEqualTo(TradeEscrowState.RELEASE_READY);
+
+        SettlementSubmission release = trades.releaseEscrow(new TradeApplicationService.ReleaseEscrow(tenant,
+                placed.orderId(), null, "t"), sellerActor);
+        assertThat(release.outcome()).as("放款命令被资金上下文受理入队").isEqualTo(Outcome.ACCEPTED);
+        Money net = release.command().amount();
+        assertThat(net.isPositive()).as("放款净额为正").isTrue();
+        assertThat(net.isGreaterThan(PRICE)).as("放款净额不超过担保额").isFalse();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM commerce_settlement_command WHERE business_event_id = ?", Integer.class,
+                release.command().businessEventId())).as("放款命令真实落库队列表").isEqualTo(1);
+
+        SettlementApplicationService.SettlementResult result =
+                moneySettlements.settle(release.command(), PublicId.random());
+        assertThat(result.fundsMovedNow()).as("放款真实出账一次").isTrue();
+        assertThat(balance(sellerWallet.accountId())).as("卖家钱包到账净额").isEqualTo(net);
+        assertThat(balance(escrow.accountId())).as("佣金余额留存担保户").isEqualTo(PRICE.subtract(net));
+
+        SecondhandOrder settled = trades.recordSettlementResult(new TradeApplicationService.SettlementReceipt(
+                tenant, placed.orderId(), release.command().businessEventId(), true, "结算回执", "t"));
+        assertThat(settled.settlementState().name()).isEqualTo("SETTLED");
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private ActiveTenant actor(PublicId actorId, ActorRole role) {
-        return new ActiveTenant(actorId, TENANT, TENANT, role, 1L, Set.of());
+        return actor(actorId, role, TENANT);
+    }
+
+    private ActiveTenant actor(PublicId actorId, ActorRole role, long tenant) {
+        return new ActiveTenant(actorId, tenant, tenant, role, 1L, Set.of());
+    }
+
+    private LedgerAccount openWallet(long tenant, PublicId owner) {
+        return ledgerStore.openAccount(LedgerAccount.open(ids.next(), tenant, LedgerAccountType.USER_WALLET,
+                owner, "CNY"));
+    }
+
+    private LedgerAccount openPlatformEscrow(long tenant) {
+        return ledgerStore.openAccount(LedgerAccount.openPlatformAccount(ids.next(), tenant,
+                LedgerAccountType.PLATFORM_ESCROW,
+                com.feige.v2.money.domain.ledger.AccountNature.LIABILITY, "CNY"));
+    }
+
+    private LedgerAccount openPlatformCash(long tenant) {
+        return ledgerStore.openAccount(LedgerAccount.openPlatformAccount(ids.next(), tenant,
+                LedgerAccountType.USER_WALLET,
+                com.feige.v2.money.domain.ledger.AccountNature.ASSET, "CNY"));
     }
 
     private Money balance(PublicId accountId) {
