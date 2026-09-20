@@ -207,3 +207,18 @@ $ node scripts/v2/check-schema-catalog.mjs
   schema-catalog 22/110/0。
 - 剩余 12 条漂移全部定性：auditLogId×3（审计矩阵）、author.verification×4（缓存端口扩展）、
   payments bizType/bizId×4（V23 补列+写路径）、PageRelease×1（publishedAt 空值语义）。
+
+## 12. 2026-09-20 续作轮 III：Task 11 第二批完成 + 漂移 37→3 + 全门禁绿
+
+明细见 `HANDOFF-2026-09-19.md` §22。要点：
+
+- **管理端九路由读模型已完成七条**（boards/announcements/pages/activities/courses/ratings/feedback
+  + 前一批的 contents），剩余 users/orders 三条需跨表联查/联合——已定性归 Task 11 余项。
+- **漂移 135 → 3**，棘轮同步至 3。剩余 3 条全部定性：AuthorView.verification 缓存端口
+  + auditLogId 审计矩阵 + PageRelease publishedAt 语义。
+- **§16.4 完成**：social/content/commerce 全接 UnitOfWork；三个真库回滚 IT 落库
+  （money 3 例 + commerce 2 例 + social 2 例，共 7 例真库回滚证据）。
+- **§17/§20 遗留收口**：payments bizType/bizId（4 条）、ai/usage 豁免（1 条）、
+  pages 发布回执契约对齐（5 条）、users role 子查询（8 条）、contents submittedAt（5 条）。
+- 门禁：单测 BUILD SUCCESS；`-Pintegration` **63/63**；spotbugs **0 条**；
+  契约 A/B/D/E 通过（棘轮 110/RESPONSE 3）；schema-catalog 22/110/0；assert-v2-only hits=0。

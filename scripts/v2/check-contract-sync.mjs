@@ -71,7 +71,7 @@ const RESPONSE_EXEMPTIONS = new Map([
  * "101 条缺口判红 → 门禁被绕"的教训），所以做成只许降不许涨的棘轮：
  * 修掉一条就把这个数字改小，台账 §14.5 记着每一类是谁。
  */
-const RESPONSE_DRIFT_MAXIMUM = 17
+const RESPONSE_DRIFT_MAXIMUM = 3
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
