@@ -142,7 +142,10 @@ class SecondhandListingLifecycleTest {
                         service.remove(sellerTenant(), new RemoveListing(TENANT, published.listingId(), null));
                         succeeded.incrementAndGet();
                     } catch (V2Exception failure) {
-                        if (failure.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
+                        // 落败方两种合法表现：CAS 版本冲突（输在 compareAndSet），或状态守卫拒绝
+                        // （加载时还是 ON_SALE、写入前已被对手置 REMOVED——DOMAIN 层拒绝重复下架）
+                        if (failure.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT
+                                || failure.errorCode() == ErrorCode.TRADE_STATE_TRANSITION_DENIED) {
                             conflicts.incrementAndGet();
                         }
                     }
