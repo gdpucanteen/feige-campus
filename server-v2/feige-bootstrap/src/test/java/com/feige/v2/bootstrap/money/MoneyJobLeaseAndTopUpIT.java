@@ -233,7 +233,7 @@ class MoneyJobLeaseAndTopUpIT {
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(TENANT, owner, wallet.accountId(),
                         wallet.accountId(), payments.merchantIdOf(TENANT, PaymentChannel.WECHAT),
-                        PaymentChannel.WECHAT, Money.ofCnyMinor(5_000L),
+                        PaymentChannel.WECHAT, Money.ofCnyMinor(5_000L), null, null,
                         IdempotencyKey.of("it-topup-" + UUID.randomUUID()), "trace-topup"));
 
         Map<String, Object> order = orderRow(created.paymentOrderId());
@@ -266,7 +266,7 @@ class MoneyJobLeaseAndTopUpIT {
         LedgerAccount wallet = openWallet(owner);
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(TENANT, owner, wallet.accountId(),
-                        wallet.accountId(), MERCHANT, PaymentChannel.WECHAT, Money.ofCnyMinor(800L),
+                        wallet.accountId(), MERCHANT, PaymentChannel.WECHAT, Money.ofCnyMinor(800L), null, null,
                         IdempotencyKey.of("it-topup-" + UUID.randomUUID()), "trace-unavailable"));
         gateway.unavailable = true;
         try {
@@ -289,7 +289,7 @@ class MoneyJobLeaseAndTopUpIT {
         LedgerAccount wallet = openWallet(owner);
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(TENANT, owner, wallet.accountId(),
-                        wallet.accountId(), MERCHANT, PaymentChannel.WECHAT, Money.ofCnyMinor(1_500L),
+                        wallet.accountId(), MERCHANT, PaymentChannel.WECHAT, Money.ofCnyMinor(1_500L), null, null,
                         IdempotencyKey.of("it-topup-" + UUID.randomUUID()), "trace-race"));
         // 订单任务以墙钟排队，因此按墙钟领取。
         Instant claimedAt = Instant.now();

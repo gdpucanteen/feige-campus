@@ -244,13 +244,13 @@ class MoneyTransactionAtomicityIT {
     private PaymentApplicationService.CreatePaymentCommand command(PublicId owner, PublicId walletId, long minor,
                                                                   String key) {
         return new PaymentApplicationService.CreatePaymentCommand(TENANT, owner, walletId, walletId, MERCHANT,
-                PaymentChannel.WECHAT, Money.ofCnyMinor(minor), IdempotencyKey.of(key), "trace-tx");
+                PaymentChannel.WECHAT, Money.ofCnyMinor(minor), null, null, IdempotencyKey.of(key), "trace-tx");
     }
 
     private PaymentApplicationService.CreatePaymentCommand command(PublicId owner, PublicId walletId, long minor,
                                                                   IdempotencyKey key) {
         return new PaymentApplicationService.CreatePaymentCommand(TENANT, owner, walletId, walletId, MERCHANT,
-                PaymentChannel.WECHAT, Money.ofCnyMinor(minor), key, "trace-tx");
+                PaymentChannel.WECHAT, Money.ofCnyMinor(minor), null, null, key, "trace-tx");
     }
 
     private PaymentGatewayPort.ChannelCallback paidCallback(PaymentOrder order) {
