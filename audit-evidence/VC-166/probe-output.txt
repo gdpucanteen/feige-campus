@@ -1,4 +1,4 @@
-[probe] Node v22.18.0｜树 C:\Users\Admin\AppData\Local\fg-L7-campus｜备份 sha d01aaa0b1b1e369b｜门禁是否在位：是
+[probe] Node v22.18.0｜树 C:\Users\Admin\AppData\Local\fg-L7-campus｜备份 sha bb56be157bd4e39d｜门禁是否在位：是
 [probe] 已注入漂移：ProfileUpdateRequest.nickname → nickName（契约改了、提交物没重生成）
 
 ⓪ 重新生成 vs 提交物：🔴 已经不一致 ⇒ 漂移真实存在

@@ -41,7 +41,7 @@ if (!victim) {
   console.error(`[cov-probe] 探针失效：${keys.length} 个路由键里没有一个是契约里写的 ⇒ 拒绝动手`)
   process.exit(1)
 }
-const total = [...yamlText.matchAll(/^  (\/[^:]+):$/gm)].map((m) => m[1]).length
+const total = [...yamlText.matchAll(/^ {2}(\/[^:]+):$/gm)].map((m) => m[1]).length
 
 const failures = []
 try {

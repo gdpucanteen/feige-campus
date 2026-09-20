@@ -34,5 +34,5 @@
       "建议阶段": "下一轮 · 归 L5/L1（`packages/i18n` 不在 L7 写域）：先实测它的生成命令与真实 import 点，再照本卡形状加一条 eol 归一的同步断言"
     }
   ],
-  "_L7本轮小结": "两张卡关闭（VC-160 契约门禁空输入判据 / VC-166 生成物同步判据），登记 VC-161~165 五项交 L1 入账。Task 12 页面续作、Task 5 的 PaymentCallbackAdapter、P2 跨域 E2E 三条仍未推进，原因与所需前置见 audit-evidence/VC-160/exceptions.md。"
+  "_L7本轮小结": "两张卡关闭（VC-160 契约门禁空输入判据 / VC-166 生成物同步判据），两卡都已并入 campus 主树 71d741e5（分支提交 f424034c）并全套复跑；登记 8 项交 L1 入账：VC-161 门禁假绿同族 / VC-162 CI 缺 install / VC-163 缺 .gitattributes / VC-164 写域（本轮复核已放开，转为 VC-169）/ VC-165 合并冲突（已在本分支解掉）/ VC-167 i18n dist 同款漂移 / VC-168 eslint 覆盖边界 / VC-169 本人改密前端接线。Task 5 的 PaymentCallbackAdapter（server-v2 全仓 0 命中，依赖 L6 的 money 端口形状）与 P2 跨域 E2E（无 mini-program e2e 面、无真机）仍未推进，原因与前置见 audit-evidence/VC-160/exceptions.md。"
 }

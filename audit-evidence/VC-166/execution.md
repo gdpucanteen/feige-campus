@@ -90,7 +90,7 @@
 | `node audit-evidence/VC-166/prove-env-guard.mjs` | ✔ 缺 CLI 被判成"环境没装好"、未被误报成契约漂移，sha256 还原一致（`env-guard-probe.txt`） |
 | `node audit-evidence/VC-166/prove-coverage-bites.mjs` | ✔ 改掉一个契约路由键 ⇒ 红在"分母齐备"、打印 `只覆盖 87/88` 并点名该键，sha256 还原一致（`coverage-bites-probe.txt`） |
 | 泄漏复查 | spec + 三个探针跑完后：`Temp/` 下无 `feige-v166-*`（spec 用）/`fg-vc166-fresh-*`（blind 探针用），`git status --porcelain -uall` 无我产生的残留 |
-| `node scripts/v2/check-contract-sync.mjs --selftest`（VC-160） | 10/10 仍绿 —— 本卡没有把上一张卡的判据带偏 |
+| `node scripts/v2/check-contract-sync.mjs --selftest`（VC-160） | 9/9 实跑仍绿（现网漂移归零后另有 1 条打印"不适用、不计入分母"）—— 本卡没有把上一张卡的判据带偏 |
 
 **复核轮纠正的一个读数错误**：上一轮我记录 "`vitest exit=1`" 其实读的是管道里 `grep` 的退出码，不是 vitest 的。
 重跑并单独取 `${PIPESTATUS[0]}` ⇒ **真实退出码 0，Test Files 2 passed / Tests 37 passed**。这条写在这里是因为它和这张卡判的是同一类问题：把"控制台的中间量"当成结论，就会既可能误报红也可能误报绿。
@@ -100,7 +100,7 @@
 | 项 | 结果 |
 |---|---|
 | `check-contract-sync.mjs` | exit 0，读数与开发树完全一致（B 112 条 @*Mapping / 已实现 110、E 比了 101、漂移 3/3） |
-| `check-contract-sync.mjs --selftest` | 10/10 |
+| `check-contract-sync.mjs --selftest` | 9/9 实跑 + 1 条带理由不适用 |
 | `mutate-VC-160.mjs`（VC-160 的变异检验） | 6/6（1 加载证明 + 5 变异），sha256 还原一致 |
 | `vitest run`（本包） | exit 0，**37/37** |
 | `tsc --noEmit` + `eslint --max-warnings=0` | 均 exit 0；并用 `tsc --listFilesOnly` 证明 `tests/generated-sync.spec.ts` **确实在类型检查的文件集里**（否则"类型检查绿"对我这个新文件就是空话） |
@@ -128,10 +128,10 @@
 | V2 管理端（`apps/admin/src/v2/**`） | 无行为变更；只是"提交物过期"从不可见变成 `pnpm test` 判红。当前实测两侧路由键 88/88 一致 ⇒ 不会给在途的 `apps/**` 重构添红（那条在途见 VC-164） |
 | V2 后端 | 无：本卡不读 Java，与 `check-contract-sync` 的 D/E 段（yaml ↔ Java）互补不重叠 —— **此前 yaml ↔ 生成 TS 这一段是空的**，三端里只有这一对没人比 |
 | 非 Windows | 归一 eol 后比较 ⇒ LF 检出与 CRLF 检出同结论 |
-| **在途会话**（主树 `packages/api-contract/**` 有未提交改动） | **实测不挡**：主树当前 `openapi.yaml` 有 5 处 `description:` 增补 + `generated/typescript/schema.d.ts` 同步改过，用只读方式（生成到 tmp、不改仓库）量得"重生成 == 工作区那份"= `true` ⇒ 他们已经重生成过，本卡这条断言对他们就是绿的。反过来说：如果他们哪天忘了重生成，这条会当场点名 —— 正是本卡要的那件事 |
+| **在途会话**（原"主树 `packages/api-contract/**` 有未提交改动"） | **已落地并验证**：那批改动（`openapi.yaml` 12 行 + `schema.d.ts` 23 行）随 `71d741e5` 的祖先进了主树，本分支在 `f424034c` 并进来；合并后 `vitest 37/37` ⇒ 他们确实重生成过，本卡这条断言在他们那份上是绿的。**这正是本卡要的后续状态**：谁哪天改了契约忘了重生成，`pnpm test` 当场点名，而不是等到 CI 里"重新生成再测"把过期状态原地抹掉 |
 
 ## 八 · 回滚
 
 - 回滚面 = 新增 1 个 spec + 新增 `audit-evidence/VC-166/`，**不连带任何生产代码**；删掉即回到今天的状态（不会留下半个引用）。
 - 若未来"故意让提交物落后"（不应该，但真会发生：改契约的人在 CI 里被这条判红挡住、又拿不到重生成权限）⇒ 正确动作是跑 `pnpm -C packages/api-contract api:generate` 把生成物一并提交，而不是把这条用例改成 `it.skip`。探针 `prove-generated-blind.mjs` 会在任何时刻重新量出这条判据还咬不咬得住。
-- 与 **VC-165**（另一会话在主树未提交的 `check-contract-sync.mjs` 改动）**无冲突**：本卡没碰那个文件。
+- 与 **VC-165**（另一会话对 `check-contract-sync.mjs` 的改动）：本卡始终没碰那个文件；那次冲突由 **VC-160** 一侧在合并提交 `f424034c` 里解掉（解法与复跑记录见 `audit-evidence/VC-160/execution.md` §五/§八）。合并后本卡的 `vitest 37/37` 与 `tsc 0` 已复测。

@@ -7,7 +7,8 @@
   ```bash
   export PATH="/c/Users/Admin/node22/node-v22.18.0-win-x64:$PATH"   # Node v22.18.0
   # 树 = C:/Users/Admin/AppData/Local/fg-L7-campus（隔离工作树，分支 qoder/L7-0921，基线 HEAD 234e3f5b）
-  node scripts/v2/check-contract-sync.mjs --selftest          # 10 条坏样本
+  # 本卡证据在 f424034c（已并入 campus 主树 71d741e5）之后重新生成过一次，见 §八"并入主树"
+  node scripts/v2/check-contract-sync.mjs --selftest          # 9 条实跑坏样本 + 1 条带理由不适用
   node audit-evidence/VC-160/probe-empty-input-false-green.mjs  # 5 个形状，红证据/绿证据各一份
   node audit-evidence/VC-160/mutate-VC-160.mjs                 # 1 加载证明 + 5 变异
   node audit-evidence/VC-160/sweep-empty-input-gates.mjs       # 同族清扫
@@ -38,13 +39,14 @@
 
 - 先红：`red-before-fix.txt`（对**未修改**的门禁跑 5 个形状；C0 原样拷贝 exit 0，用来证明夹具保真 —— 其读数与主树完全一致：116 操作 / 197 调用 / 112 mapping / 52 请求体 / 101 响应）。
 - 判定力：`mutate-VC-160.mjs` 把新加的每条判据逐个改坏，断言 `--selftest` 当场失效、**且失效的必须是预期中那几条样本**。分母 **6 项（1 加载证明 + 5 条变异），未达期望 0**（`mutation-check.txt`）：
-  - `L0` 先把磁盘上的 `RESPONSE_DRIFT_MAXIMUM` 改成 77，要求真树输出出现 `漂移 3/77` ⇒ 自证"改的就是运行时读的那份"（否则改 A 测 B 就是假判定）。
+  - `L0` 先从磁盘读 `RESPONSE_DRIFT_MAXIMUM` 的**现值声明行**、从真树输出读**现网漂移**，再把常量换成一个必然不同的值（现网 0 ⇒ 注入 77），要求输出出现 `漂移 <现网值>/77` ⇒ 自证"改的就是运行时读的那份"（否则改 A 测 B 就是假判定）。锚点不写死数值：写死 `= 3` 的第一版在别的泳道把棘轮合法改成 0 之后命中 0 处直接崩（它拒绝空操作是正确行为，但腐烂本身是我这条探针的缺陷）。
   - `M1` `'LOST'`→`'SKIP'` ⇒ S2/S3/S5 三条同时失效；`M2` 关掉 `SHAPE_SCAN_LOST` ⇒ S4 失效；`M3` 去掉 `&& responses.compared > 0` ⇒ S10 复现"零对账也建议改小棘轮"；`M4` 让 E 在零对账时自称 `OK` ⇒ S10 失效；`M5` 去掉"扫描根之外还有多少个 @*Mapping"诊断 ⇒ S4 的"包路径漂移"归因消失。
+  **M3 是本轮实测抓出来的"变异检验自己失效"**：主树把棘轮降到 0 之后，S10 夹具里 `problems(0) < MAXIMUM(0)` 恒假 ⇒ 去掉那条守卫后 selftest 照样全绿（`实报（无）`）。给 S10 也加上 `drift+1` 的余量之后，M3 重新被判住。
   - 每条变异锚点强制"恰好命中 1 处"，命中 0 处直接抛错（空变异会被当成"判据有效"）；全部还原后 sha256 校验一致，并复跑 `--selftest` 确认回绿。
 - **未被样本覆盖的一项（诚实口径）**：`scanResponseFields` 里 `handlers.get(key) ?? ''` 是防崩兜底（旧版正是这里抛 TypeError），本卡没有构造出"路由已声明但返回类型签名解析失败"的现网形状样本，所以它只是防御性修复，不计入判定力分母。
 - **复核轮又抓到自证自己的两个缺陷**（已在第三笔提交里修，均带实测）：
   1. **样本把现网数字钉死**。第一版把"漂移 3 / 已实现 110"写进 S7~S9 的常量里，而复核时发现另一会话正把 `RESPONSE_DRIFT_MAXIMUM` **合法降到 0**（最后三条漂移被真修掉）—— 那一刻 S8 会从"证明判据有效"变成"证明判据坏了"。现在 S7/S8/S9 的常量由 `baselineReadout()`（跑一次 `--json` 量出来的 `implemented` / `drift` / `compared`）推导，漂移归零时 S8 显式打印"不适用，不计入分母"，而不是静默少一条或假红。
-  2. **同值 retune 会自崩**。`retuneConstant` 原来拿 `next === src` 当"探针失效"，可在 `MAX` 已经是 0 的世界里 S3 就是要把 0 改成 0 ⇒ 自证当场抛栈。在一次性校验树里把常量改成 0 复现了它（旧版：`Error: 自证探针失效…`；新版：S3 正常判住，唯一红的是 S1，而 S1 红得对——漂移 3 确实超过已声明的 0）。
+  2. **同值 retune 是装饰样本，不是"自崩"**（这条判据本轮反转了一次）。第一版复核时我把 `next === src` 的断言删掉，理由是"别在别人修好东西的那天自己崩"；并进来之后实测发现真正的后果更糟：`MAX` 已是 0 时 S3 的"把它改成 0"变成 **C1/S2 的复制品**，样本数照报 10、判定力却少一条，且 M3 那种回归就此检不出来。正解不是"允许同值"，而是**样本的值必须相对现网推导**（S3/S10 用 `drift+1`/`drift+2`）+ 同值就抛（`retuneConstant` 与夹具侧 `setConstant` 都加了这条）。
   3. 顺带把样本循环改成逐条 try/catch + `finally` 清目录：单条样本自己崩了记成"探针失效"并继续跑完，否则一条异常会吞掉整个分母并留下临时目录。
 
 ## 三 · 实现
@@ -55,14 +57,14 @@
 2. **B 侧三态**：`SKIP`（覆盖下限登记为 0 ⇒ 交付面尚未起步，本轮不判分）/ `LOST`（下限 >0 却扫不到任何 `@*Mapping` ⇒ 判 `BACKEND_COVERAGE_LOST`）/ `OK`。新增规则 `SHAPE_SCAN_LOST`：B=OK 而交付层零对账时判失败，并把可归因信息带上（扫描根之外还有 29 个带 `@*Mapping` 的文件 ⇒ 就是包路径搬家）。
 3. **每段自带分母**：C 报 `Java 文件数 / 记录声明数 / 命中数`，D 报 `checked/total/handlers/records`，E 报 `candidates/compared/unresolved/drift/ratchetMaximum`；打印行的状态按"到底比了多少"给，零对账时不再自称 OK。
 4. **结论可机器判读**：`verdict ∈ PASS | PASS_WITH_SKIP | FAIL` + `skippedSegments[]` 逐段点名，全部进 `--json`；`--json` 模式下 stdout 只剩 JSON（原先混入的两行文本已移入报告段），`--list-missing` 语义保留。
-5. **`--selftest`**：10 条样本，夹具是**真实子树拷贝**（956KB / 92 文件，逐个拷进 `tmp`）再施加变异，并把**磁盘上的本文件**拷进每个夹具作为子进程入口 ⇒ 变异检验天然自证。
+5. **`--selftest`**：10 条样本（现网漂移归零后 S8 显式打印"不适用、不计入分母"，实跑 9 条；样本数与实跑数不等会被自己判失败），夹具是**真实子树拷贝**（956KB / 92 文件，逐个拷进 `tmp`）再施加变异，并把**磁盘上的本文件**拷进每个夹具作为子进程入口 ⇒ 变异检验天然自证。
 
 ## 四 · 真实依赖复验
 
 本卡不涉库（纯静态源码/契约扫描），真库判据不适用；"真实依赖"在这里的含义是**判据必须打在现网真实形状上，而不是造的入参上**：
 
-- 真树复跑（`gate-json.json`）：`verdict=PASS`，`skippedSegments=[]`，`backend.coverage={minimum:110,consumed:110,implemented:110,missing:0}`，`bodies={checked:52,total:57,handlers:77,records:146}`，`responses={compared:101,candidates:107,unresolved:6,drift:3,ratchetMaximum:3}`，`wire={records:153,hits:0}`。
-- 棘轮不变：`BACKEND_COVERAGE_MINIMUM=110`、`RESPONSE_DRIFT_MAXIMUM=3` 两个数字**一个字没抬**（S7/S8 证明它们仍然咬得住）。
+- 真树复跑（`gate-json.json`，并入主树之后）：`verdict=PASS`，`skippedSegments=[]`，`client={files:30,calls:197,bound:110,unresolvedExpressions:8}`，`backend.coverage={minimum:110,consumed:110,implemented:110,missing:0}`，`bodies={checked:52,total:57,handlers:77,records:147}`，`responses={compared:101,candidates:107,unresolved:6,drift:0,ratchetMaximum:0}`，`wire={records:154,hits:0}`。
+- 棘轮：`BACKEND_COVERAGE_MINIMUM=110` 未动；`RESPONSE_DRIFT_MAXIMUM` **取自主树一侧的 0**（别的泳道把最后 3 条漂移真修掉之后合法收紧，见 §八）。本卡没有为了让任何一轮变绿而动过任何一个基线数字 —— 唯一的取值变化是"接受别人把它改严"。
 - 连跑 3 次不抖：见"五"。
 
 ## 五 · 门禁
@@ -71,10 +73,21 @@
 |---|---|
 | `npx eslint scripts/v2/check-contract-sync.mjs` | 0 error 0 warning |
 | `npm run check:contract-sync` | exit 0，`verdict=PASS` |
-| `node scripts/v2/check-contract-sync.mjs --selftest` | **分母：10 条样本｜实跑 10｜未达期望 0**（约 4.6s） |
+| `node scripts/v2/check-contract-sync.mjs --selftest` | **分母：9 条样本｜实跑 9｜未达期望 0**（另 1 条 S8 打印"现网漂移已归零 ⇒ 不适用，不计入分母"；约 4.6s） |
 | `node audit-evidence/VC-160/mutate-VC-160.mjs` | **分母：6 项｜未达期望 0**，还原后 sha256 一致、selftest 复绿 |
 | `node audit-evidence/VC-160/probe-empty-input-false-green.mjs`（修复后重跑） | C0 exit 0；C1/C2/C4 → `BACKEND_COVERAGE_LOST`；C3 → `SHAPE_SCAN_LOST` 带归因；**四条假绿全部消失** |
-| `--selftest` 连跑 3 次 | 3/3 同一读数（`gate-3x.txt`） |
+| `--selftest` 连跑 3 次 | 3/3 同一读数（`gate-3x.txt` 现在是 A 段"门禁本体 ×3" + B 段"--selftest ×3"，两段各自三次读数唯一） |
+
+**并入 campus 主树之后的全套复跑**（`f424034c` 把 `71d741e5` 并进来：他们的"同名记录按声明文件解析"+ E 棘轮 3→0）：
+门禁 exit 0、`--selftest` 9/9 实跑 + 1 条带理由不适用、`mutate-VC-160.mjs` 6/6、探针 5 形状（C0 绿 / C1~C4 全判住）、
+`pnpm -C packages/api-contract test` 37/37、`tsc --noEmit` 0、`eslint --max-warnings=0 scripts/v2/check-contract-sync.mjs` 0。
+（注意 `eslint` 只对**门禁本体**是 0：`audit-evidence/**/*.mjs` 不在 `eslint.config.js` 的 Node globals 组里，一旦有人对全仓跑 eslint，
+我这些证据脚本会报 **23 个 error / 36 个 warning**（`no-undef process|Buffer` 22 个 —— 该目录不在那个 Node globals 组里；`no-console` 36 个 warning —— 同样只有 `scripts/**` 被豁免；另有 1 个 `no-control-regex`，是 `prove-generated-blind.mjs` 里**故意**剥 vitest 输出的 ANSI 转义，属误报）—— 已登记 **VC-168**，正解是把 `audit-evidence/**/*.mjs` 加进根配置那两个组、归 L1。）
+**并树之后才发现的三处自身腐烂**（都是"把某一天的现网读数当判据"，全部由我自己的探针当场喊出来的，不是我想出来的）：
+① `mutate-VC-160.mjs` 的 L0 锚点写死 `= 3` ⇒ 棘轮变 0 后命中 0 处，探针拒绝空操作并崩在半路（分母如实报"未达期望 1 项"，没有假装全绿）；
+② S3 的"把 E 棘轮改成 0"退化成 S2 的复制品；③ **M3 失去判定力** —— 棘轮为 0 时 `problems(0) < MAXIMUM(0)` 恒假，
+去掉"零对账不许建议改小棘轮"那条守卫后 selftest 照样全绿。②③ 都改成**相对现网值推导**（`drift+1`/`drift+2`），
+并给 `retuneConstant`/`setConstant` 加了"同值即抛"，让装饰样本活不过第一秒。
 | `.github/workflows/ci-v2.yml` | **未改**（`.github/**` 非 L7 写域；见"七"的 VC-162） |
 
 ## 六 · 同族清扫（§8.1 P-3 · campus 侧 node 门禁）
@@ -98,20 +111,25 @@
 |---|---|---|
 | V1（`server/`，仍可运行） | **无影响**：本门禁只读 `server-v2/`、`apps/*/src/v2`、`packages/api-contract`，一行 V1 代码都不进判据 | `check-migration-consistency` 才读 `server/feige-web/.../db/migration`（空输入夹具里报出的绝对路径为证） |
 | V2（`server-v2/`，Task 17 前与 V1 并存） | 结论由二态（红/绿）改三态（`PASS`/`PASS_WITH_SKIP`/`FAIL`）。**默认退出码语义未改**：B 侧 SKIP 仍 exit 0（除非 `--require-backend`），因此现网与 CI 的既有判读不变；只有"下限 >0 却零 Controller"和"B 在而交付层零对账"这两种此前不存在于判据里的形状开始变红 | S1/S10 vs S2/S3/S4/S5 的退出码对照 |
-| 契约 `openapi.yaml` / 前端类型生成 | 未触碰，棘轮两个常量未抬 | 真树 `implemented 110/110`、`drift 3/3` |
+| 契约 `openapi.yaml` / 前端类型生成 | 未触碰，两个棘轮常量都没抬（E 侧那个是被别人改严到 0） | 真树 `implemented 110/110`、`drift 0/0` |
 
 随本卡一并登记的**卡外发现（只登记不修，§7/§8.3）**：
 
 - **VC-161**（L8）：`assert-v2-only` 空输入即 `hits=0 通过` —— 实测见"六"。
 - **VC-162**（L1：`.github/**`）：`ci-v2.yml` 的 `v2-purity` job 无 `pnpm install` 步骤，而三条 node 门禁里只有 `check-contract-sync` 需要 `yaml` ⇒ 该 job 在 CI 上会把契约门禁跑成"抛错 exit 1"（本地有 node_modules 所以从不复现）。这是 fail-closed 不是假绿，但意味着**这条门禁在 CI 上从未真正判过绿**。建议改法：该 job 加 `pnpm install --frozen-lockfile --filter @feige/api-contract...`，或把该步骤改挂 `--require-backend` 前先确认安装面。
 - **VC-163**（L1/L8）：campus **没有 `.gitattributes`** 且 `core.autocrlf=true` ⇒ 每棵新工作树把仓库里的 LF 全量展开成 CRLF（实测：本卡基线树 `git status` 一出就是 168 个"已修改"，其中含 `packages/i18n/dist/*`），这正是 approval 侧 NEW-87 同族的"环境身份依赖"。本卡证据文件全部用 LF 写、后缀只用 `.md/.txt/.json/.mjs`，不撞这条。
-- **VC-165**（协调项，本卡复核轮实测）：**主工作树上有别人未提交的 `scripts/v2/check-contract-sync.mjs` 改动** —— `git diff --stat` = 55 插入 / 8 删除，把 `RESPONSE_DRIFT_MAXIMUM` 从 3 降到 0，并在 `scanRequestBodyFields` 里加"同名记录按声明文件解析"的 `resolveRecord`；而 `git log 234e3f5b..codex/v2-foundation -- <该文件>` = **0 笔** ⇒ 这 55 行只活在主树工作区。与本卡改在同一个函数的同一段 ⇒ 后合的必冲突。**L7 未覆盖主树那份**（§3.1 主树禁写 + §3.7 写域），两条判据互不排斥，合并目标是"两条都在"。
-- **VC-164**（协调项，非代码）：**L7 的 `apps/**` 写域正被另一会话在途占用** —— campus 主工作树 `codex/v2-foundation` 上 168 个未提交文件（`apps/mini-program/**` 为主的样式/结构重构，+4204 −4116）。按 §3.1「主工作树是公共物」与 §3.7，本轮**不动 `apps/**`**，Task 12 的前端页面续作需先与该会话定档交接。
+- **VC-165**（协调项，**已在本分支解决**）：原状态——**主工作树上有别人未提交的 `scripts/v2/check-contract-sync.mjs` 改动** —— `git diff --stat` = 55 插入 / 8 删除，把 `RESPONSE_DRIFT_MAXIMUM` 从 3 降到 0，并在 `scanRequestBodyFields` 里加"同名记录按声明文件解析"的 `resolveRecord`；而 `git log 234e3f5b..codex/v2-foundation -- <该文件>` = **0 笔** ⇒ 这 55 行只活在主树工作区。与本卡改在同一个函数的同一段 ⇒ 后合的必冲突。**那 55 行后来作为 `71d741e5` 的祖先提交进了主树**，本卡分支已把它并进来（`f424034c`）：冲突两块，D 段保留他们的 `resolveRecord(name, sourceFile)`、去掉与我 `contractBodyIndex(doc)` 重复的内联构造，E 段合并成"他们的 `{type,file}` handler 形状 + 我的 `candidates` 计数"，棘轮取主树的 0。合并后全套复跑见 §八。L1 现在并我这根分支是**无冲突**的。
+- **VC-164**（协调项，非代码）：**L7 的 `apps/**` 写域曾正被另一会话在途占用**（登记当时：主树 168 个未提交文件）。本轮复核时该在飞面已收敛到 **41 个文件、其中 `apps/**` 只剩 7 个**（`apps/mini-program/src/v2/pages/{dm-list,feed,search}/**` 与 `services/api/content.ts`）⇒ `apps/admin/src/v2/**` 已放开，也确实有页面进来了（A 侧从 22 文件 / 我的基线涨到 30 文件 / 197 调用）。**但本卡仍未动 `apps/**`**：Task 12 剩下的真实缺口是"本人改密"的前端接线，见新登记的 **VC-169**（缺的不是那 30 行，是一个 UX 口径 + 真机验证）。
 
 ## 八 · 回滚
 
 - 回滚面只有 `scripts/v2/check-contract-sync.mjs` 一个文件 + `audit-evidence/VC-160/` 一个新增目录，**不连带任何生产代码、迁移或契约文件**；`git revert` 该提交不会碰到别人的文件（提交前按 §3.5-1 比对过 staged 全量）。
 - 但**直接 revert 会把四条假绿放回原处**（C2 的"零 Controller ⇒ 通过"、C3 的未捕获异常）。若必须回退，至少要保住 `--selftest`（它是唯一会当场点名这四条的东西），否则退回去是静默的。
+- **哪些证据是"当时那一刻"、不该重跑覆盖**：`red-before-fix.txt` 是对**未修改**的旧门禁跑 5 个形状的输出，
+  它的价值恰恰是记录旧行为，所以并入主树后**没有**重新生成（里面还写着旧的 C2 名字与"棘轮改成 0"的口径）。
+  与之相对，`selftest.txt` / `mutation-check.txt` / `gate-3x.txt` / `gate-json.json` / `after-fix-probe.txt` 描述的是"现在的代码能不能判住"，
+  一律按 `f424034c` 重新生成 —— 留着过期证据比留着过期代码更危险：下一个读的人会拿它当现状。
+  夹具形状 `C2-unwired-ratchet0` 随之改名 `C2-unwired-with-e-slack`（同值即装饰，见 §五）。
 - 行为回退风险点两条，都不需要改代码就能关掉：
   1. 若某天真要让"后端整体未接线"重新算通过 ⇒ 把 `BACKEND_COVERAGE_MINIMUM` 登记为 0（SKIP 分支就是为这个场景留的），而不是把判据删掉；
   2. `--json` 消费方若依赖旧的两行文本混在 stdout 里，会看到行为变化（现在 stdout 是纯 JSON）—— 真实调用点已逐条核过：全仓只有 `ci-v2.yml:56` 与 `package.json:29` 两处**调用**本脚本，两处都不带 `--json`；另有一处 `apps/admin/src/v2/api/contract-shape.spec.ts:9` 只在注释里引用 D/E 段的语义、不调用本脚本，因此没有消费方会被这个改动打到。

@@ -5,7 +5,7 @@
     "contractOperations": 116,
     "contractPaths": 88,
     "client": {
-      "files": 22,
+      "files": 30,
       "calls": 197,
       "bound": 110,
       "unresolvedExpressions": 8
@@ -30,7 +30,7 @@
     },
     "wire": {
       "status": "OK",
-      "records": 153,
+      "records": 154,
       "hits": 0
     },
     "bodies": {
@@ -38,15 +38,15 @@
       "checked": 52,
       "total": 57,
       "handlers": 77,
-      "records": 146
+      "records": 147
     },
     "responses": {
       "status": "OK",
       "compared": 101,
       "candidates": 107,
       "unresolved": 6,
-      "drift": 3,
-      "ratchetMaximum": 3
+      "drift": 0,
+      "ratchetMaximum": 0
     },
     "registeredContractOnly": 6,
     "unregisteredDifferences": 0,

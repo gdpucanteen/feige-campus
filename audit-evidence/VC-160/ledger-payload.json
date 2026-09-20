@@ -9,8 +9,23 @@
     "主树在途": "168 个未提交文件全在 apps/** 与 packages/i18n/dist/**（另一会话的样式/结构重构），本泳道未触碰（§3.1 主树禁写 + §3.7 写域）"
   },
   "_列定义": {
-    "D-1": ["卡号", "负责人", "状态（待办/进行/自验过/PM签核）", "提交号", "失败用例", "真实依赖证据", "兼容/性能证据", "回滚提交", "PM签名/日期"],
-    "D-2": ["新卡号", "发现来源", "风险", "建议阶段"]
+    "D-1": [
+      "卡号",
+      "负责人",
+      "状态（待办/进行/自验过/PM签核）",
+      "提交号",
+      "失败用例",
+      "真实依赖证据",
+      "兼容/性能证据",
+      "回滚提交",
+      "PM签名/日期"
+    ],
+    "D-2": [
+      "新卡号",
+      "发现来源",
+      "风险",
+      "建议阶段"
+    ]
   },
   "d1Rows": [
     {
@@ -18,8 +33,8 @@
       "负责人": "L7/qoder-l7",
       "状态": "自验过（PM签核待）",
       "提交号": "见本卡 fix 提交（campus 仓 qoder/L7-0921）",
-      "失败用例": "audit-evidence/VC-160/probe-empty-input-false-green.mjs + red-before-fix.txt（C2 形状在未修门禁上 exit 0 且打印「通过」）；--selftest 10 条坏样本；mutate-VC-160.mjs 6 项（1 加载证明 + 5 变异）全检出",
-      "真实依赖证据": "本卡不涉库（纯静态契约/源码扫描，真库判据不适用，理由见 execution.md §四）；夹具为真实子树拷贝 956KB/92 文件，非造入参；gate-3x.txt 连跑 3 次同读数；gate-json.json 为现网分母",
+      "失败用例": "audit-evidence/VC-160/probe-empty-input-false-green.mjs + red-before-fix.txt（\"摘掉后端 @*Mapping\"形状在未修门禁上 exit 0 且打印「通过」；该文件按当时口径冻结，故里面写的是旧样本名 C2）；`--selftest` 10 条坏样本（现网实测跑 9 条 + 1 条打印\"不适用、不计入分母\"，跑数与样本数不符会被自己判失败）；`mutate-VC-160.mjs` 6 项（1 加载证明 + 5 条变异）全检出",
+      "真实依赖证据": "本卡不涉库（纯静态契约/源码扫描，真库判据不适用，理由见 execution.md §四）；夹具为真实子树拷贝 956KB/92 文件，非造入参；gate-3x.txt 连跑 3 次同读数；gate-json.json 为现网分母；并入 campus 主树 71d741e5 之后（分支 f424034c）全套重跑：门禁 exit 0（implemented 110/110、E 该比 107 / 比了 101、漂移 0/0）、--selftest 9/9、变异检验 6/6、探针 5 形状、vitest 37/37、tsc 0。并树过程中被自己的探针当场点名三处\"钉死现网读数\"的腐烂（L0 锚点、S3 同值退化、M3 失去判定力），已改成相对现网值推导 + 同值即抛",
       "兼容/性能证据": "execution.md §七（V1 不进判据 / V2 三态 PASS-PASS_WITH_SKIP-FAIL / 两个棘轮常量未抬 / 真实调用点仅 ci-v2.yml:56 与 package.json:29 且都不带 --json）",
       "回滚提交": "单文件 scripts/v2/check-contract-sync.mjs + 新增 audit-evidence/VC-160/；直接 revert 会把四条假绿放回去，回退须保 --selftest（execution.md §八）",
       "PM签名/日期": ""
@@ -54,14 +69,26 @@
       "新卡号": "VC-164",
       "发现来源": "L7 Day-0 认领在途时实测（§6.3 同类：在树 WIP 归属未定）",
       "风险": "🟡 中：L7 的写域 `apps/**` 正被另一会话在途重写（campus 主树 codex/v2-foundation 上 168 文件 +4204 −4116，以 mini-program 样式/结构重构为主，含删除 4 个 .scss），按 §3.1/§3.7 本轮不动 apps/** ⇒ **Task 12 的前端页面续作与 Task 5 的适配器接线均无法开工**，本卡只交付了 Task 12 括号内的门禁判据",
-      "建议阶段": "需协调：L1 与持有该在途的会话定档（谁先落 apps/**、何时换写域），否则 Task 12 会一直被挡；材料见 audit-evidence/VC-160/exceptions.md"
+      "建议阶段": "已放开（本轮复核实测）：主树在飞面从 168 收敛到 41 文件，`apps/**` 只剩 7 个（mini-program 的 dm-list/feed/search + services/api/content.ts），`apps/admin/src/v2/**` 已无在飞 ⇒ 本卡不再是\"被挡\"，剩下的真实缺口另立 **VC-169**。L1 入账时可把本行状态记为\"已解除，转 VC-169\""
     },
     {
       "新卡号": "VC-165",
       "发现来源": "L7 复核轮（提交后再查主树状态时实测）",
       "风险": "🔴 高（协作面）：主工作树 `codex/v2-foundation` 上有**未提交**的 `scripts/v2/check-contract-sync.mjs` 改动（55 插入 / 8 删除；`RESPONSE_DRIFT_MAXIMUM` 3→0 + `scanRequestBodyFields` 内新增按声明文件解析同名记录的 `resolveRecord`），而该文件按 §3.7 归 L7。与本卡 VC-160 改在**同一个函数的同一段**，`git log 234e3f5b..codex/v2-foundation -- <该文件>` = 0 笔 ⇒ 那条改动只活在主树工作区，一旦有人 reset/checkout 就无迹可寻；两边后合的必冲突",
-      "建议阶段": "立即 · L1 协调：让持有方先把那 55 行入账（或转成交互证据），再由 L7/L6 手工合成「两条都在」—— 对方的 per-file 记录解析 × 本卡的 shape 分母，判据互不排斥。L7 本轮未覆盖主树那份"
+      "建议阶段": "已解决：对方那 55 行随 71d741e5 进了主树，本分支 f424034c 把它并进来并解掉冲突（D 段保留对方 resolveRecord、去掉与我 contractBodyIndex 重复的内联构造；E 段合并 {type,file} 与我的 candidates 计数；棘轮取对方的 0，我没有抬任何基线）。L1 现在并 qoder/L7-0921 无冲突"
+    },
+    {
+      "新卡号": "VC-168",
+      "发现来源": "VC-166 复核轮：想确认\"门禁本体在合并后仍然 lint 干净\"时，顺手对自己的证据目录跑了一次 eslint",
+      "风险": "🟡 中（配置边界，今天不红）：`audit-evidence/**/*.mjs` 不在 `eslint.config.js` 的 Node globals 组与 no-console 豁免组里（只有 `scripts/**` 在）⇒ 6 个证据脚本共 **23 error / 36 warning**（`no-undef process|Buffer` 22、`no-console` 36、1 个 `no-control-regex` 属故意剥 ANSI 的误报）。现行 `pnpm lint` 走 turbo 分包、lint-staged 的 `*.{ts,vue,js}` 不匹配 `.mjs`，所以不炸；但任何一次\"全仓 eslint\"或 CI 扩面都会把 L7 的证据脚本变成别人的红",
+      "建议阶段": "下一轮 · 归 L1（根配置不在 L7 写域）：把 `audit-evidence/**/*.mjs` 加进 `eslint.config.js` 现有那个 scripts Node-globals 组（同组里顺手沿用 no-console: off 即可）。L7 侧已先把能自己收的收掉：格式统一成 prettier/no-semi（问题总数 266 → 59）、删掉 2 个死导入、修掉 1 个 `no-regex-spaces`"
+    },
+    {
+      "新卡号": "VC-169",
+      "发现来源": "VC-164 放开后复查 Task 12 的真实缺口时实测（`grep -rn auth/password apps/` ⇒ 0 命中）",
+      "风险": "🟡 中（功能面）：`POST /api/v2/auth/password` 契约已声明、后端已实现并有测试，前端零调用 —— 登记在 `CONTRACT_ONLY_WITH_REASON` 里所以门禁不假绿，但\"本人改密\"在 V2 双端目前**没有任何入口**。缺的不是调用（v2 客户端 `RequestOptions.idempotencyKey` + `generateIdempotencyKey()` 已具备，写操作自动带且重放复用），而是 ① 会话口径：契约明写 `passwordVersion +1` 会让除当前会话外的 access/refresh 全失效，UI 是否给用户\"踢出其它设备\"的选择、被踢端如何恢复；② 真机验证（§5·L7 出口判据不许以编译通过代偿真机）",
+      "建议阶段": "下一轮 · 归 L7 + PM 口径：落点 `apps/mini-program/src/v2/services/api/identity.ts`（已有 login/register/logout/MFA/sessions），页面挂在 profile 一侧；先由 PM 定 ① 的口径，再按\"先红后绿 + 真机\"两件套收口"
     }
   ],
-  "_本卡未关闭的 Task 面": "Task 12 只完成「契约脚本空输入判据」这一半；Task 5（具名交付物 PaymentCallbackAdapter 在 server-v2 全仓 0 命中，实测）与 P2 关键 E2E 链路（campus 无 mini-program e2e 目录，apps/admin/e2e 只有 10 个既有 spec，无跨域链路）本轮按 §9 进例外清单，不声称完成。"
+  "_本卡未关闭的 Task 面": "Task 12 只完成「契约脚本空输入判据」这一半；页面接线剩下的具体一条已立成 VC-169（本人改密：缺 PM 口径 + 真机）。Task 5（具名交付物 PaymentCallbackAdapter 在 server-v2 全仓 0 命中，实测；依赖 L6 的 money 端口形状）与 P2 关键 E2E 链路（campus 无 mini-program e2e 目录，`apps/admin/e2e` 只有既有 spec，无跨域链路）按 §9 进例外清单，不声称完成。"
 }

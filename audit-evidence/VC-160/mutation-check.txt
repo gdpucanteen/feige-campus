@@ -1,18 +1,18 @@
-✔ L0-load-proof｜exit=1，输出含新常量 77
-✔ M1-coverage-lost-becomes-skip｜selftest exit=1｜预期失效样本 S2-backend-unwired,S3-unwired-ratchet-zero,S5-shape-root-deleted｜实报 S2-backend-unwired,S3-unwired-ratchet-zero,S5-shape-root-deleted
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M1-coverage-lost-becomes-skip｜selftest exit=1｜预期失效样本 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted｜实报 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted
       ✘ S2-backend-unwired｜exit=0｜{"摘除带注解的文件":29}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST
-      ✘ S3-unwired-ratchet-zero｜exit=0｜{"摘除带注解的文件":29,"RESPONSE_DRIFT_MAXIMUM":0}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST + 输出不得出现 [check-contract-sync] 通过
+      ✘ S3-unwired-with-e-slack｜exit=0｜{"摘除带注解的文件":29,"RESPONSE_DRIFT_MAXIMUM":2}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST + 输出不得出现 [check-contract-sync] 通过
       ✘ S5-shape-root-deleted｜exit=0｜{"删除":"server-v2/feige-web/src/main/java/com/feige/v2/web"}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST
 ✔ M2-shape-scan-lost-disabled｜selftest exit=1｜预期失效样本 S4-shape-root-moved｜实报 S4-shape-root-moved
       ✘ S4-shape-root-moved｜exit=0｜{"交付层包改名":"com.feige.v2.web → com.feige.v2.rest"}｜退出码期望 1 实得 0 + 输出缺 SHAPE_SCAN_LOST
 ✔ M3-empty-input-ratchet-advice｜selftest exit=1｜预期失效样本 S10-greenfield-skip｜实报 S10-greenfield-skip
-      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0}｜退出码期望 0 实得 1 + 输出不得出现 STALE_ALLOWLIST + 输出不得出现 请把 RESPONSE_DRIFT_MAXIMUM 同步改小 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
+      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + 输出不得出现 STALE_ALLOWLIST + 输出不得出现 请把 RESPONSE_DRIFT_MAXIMUM 同步改小 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
 ✔ M4-zero-compare-prints-ok｜selftest exit=1｜预期失效样本 S10-greenfield-skip｜实报 S10-greenfield-skip
-      ✘ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0}｜输出缺 E 响应体字段：SKIP
+      ✘ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜输出缺 E 响应体字段：SKIP
 ✔ M5-stray-diagnosis-gone｜selftest exit=1｜预期失效样本 S4-shape-root-moved｜实报 S4-shape-root-moved
       ✘ S4-shape-root-moved｜exit=1｜{"交付层包改名":"com.feige.v2.web → com.feige.v2.rest"}｜输出缺 包路径漂移
 
-[mutate] 还原校验：sha256 一致 19ecd162bf06b20611f5e757c62974b95f5a4bfb195f297afb00a3945e4fd159
+[mutate] 还原校验：sha256 一致 a274190af582e20521c8272f6a2b7874def5d4682638fee9eaf4a8e6e47948eb
 [mutate] 还原后 selftest exit=0
 
 [mutate] 分母：6 项（1 加载证明 + 5 条变异）｜未达期望 0 项

@@ -1105,10 +1105,14 @@ function retuneConstant(dir, name, value) {
   const script = scriptCopyOf(dir)
   const src = readFileSync(script, 'utf8')
   const anchor = new RegExp(`^(const ${name} = )\\d+`, 'm')
-  // 只断言"声明还在"，不断言"值变了"：棘轮被合法降到 0 之后，
-  // 若拿 next===src 当"探针失效"，自证会在别人修好东西的那天自己崩掉。
+  // 声明必须在；但"改完还是原值"同样要停——那是一条与上一条样本完全重复的装饰样本，
+  // 静默放行会让分母虚高（本轮实测：棘轮被别的泳道合法归零后，"把它改成 0"就退化成了这种样本）。
   if (!anchor.test(src)) throw new Error(`自证探针失效：夹具脚本里找不到常量 ${name} 的声明`)
-  writeFileSync(script, src.replace(anchor, `$1${value}`))
+  const next = src.replace(anchor, `$1${value}`)
+  if (next === src) {
+    throw new Error(`自证探针失效：常量 ${name} 现值已是 ${value} ⇒ 这条样本是空操作，请改成相对现网值推导（否则分母在说谎）`)
+  }
+  writeFileSync(script, next)
 }
 
 const MUTATIONS = {

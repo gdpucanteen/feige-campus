@@ -1,4 +1,4 @@
 [cov-probe] 已把 /api/v2/auth/register 的键改名（契约路径 88 条，生成物路由键 88 个）
 [cov-probe] 变异后：exit=1 分母用例报红=true（判据原文 "只覆盖 87/88 条契约路径"）点名被改的键=true
-[cov-probe] 还原校验：sha256 一致 541aef1e45901bea / 541aef1e45901bea
+[cov-probe] 还原校验：sha256 一致 6949ba2a17a5699c / 6949ba2a17a5699c
 [cov-probe] ✔ 通过：少一条契约路径会被分母用例点名，且给出确切位置
