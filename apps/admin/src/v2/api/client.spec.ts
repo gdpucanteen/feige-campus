@@ -191,6 +191,29 @@ describe('错误与重试', () => {
     expect(state.sleeps[1]).toBeGreaterThanOrEqual(state.sleeps[0])
   })
 
+  it('服务端已作出裁决的 4xx（409 乐观锁）即便标着 retryable 也不重发：一次性 otpCode 不能被重放', async () => {
+    // 真浏览器实测到的形状：审核命令带 expectedVersion + otpCode，库里版本已被并发审核员推进。
+    // 服务端答 409（且 envelope 里 retryable=true），客户端若照单重试，第二次落在新的 30 秒窗口里
+    // 变成 401 AUTH_MFA_INVALID——管理员会以为是码填错了。
+    const state = harness(() => json(409, errorEnvelope({
+      code: 'OPTIMISTIC_LOCK_CONFLICT', number: 40_003, httpStatus: 409, retryable: true, message: '认证记录版本 1 已过期，当前为 5',
+    })))
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.1.0',
+      transport: state.transport,
+      tokens: createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'r' }),
+      maxRetries: 2,
+      baseBackoffMs: 100,
+      sleep: async (ms) => { state.sleeps.push(ms) },
+    })
+    await expect(client.post('/api/v2/admin/verifications/01a0c119-8ebc-73bf-8206-589d25441b81/approve', {
+      note: 'W7 乐观锁用例', expectedVersion: 1, otpCode: '757052',
+    })).rejects.toMatchObject({ code: 'OPTIMISTIC_LOCK_CONFLICT', httpStatus: 409 })
+    expect(state.requests).toHaveLength(1)
+    expect(state.sleeps).toHaveLength(0)
+  })
+
   it('非 retryable 错误只发一次', async () => {
     const state = harness(() => json(409, errorEnvelope({ code: 'CONFLICT', number: 10_003, httpStatus: 409, retryable: false, message: '资源状态冲突' })))
     const client = clientWith(state)
@@ -314,10 +337,84 @@ describe('401 单飞刷新队列', () => {
   })
 
   it('refresh 端点自身的 401 不再触发刷新（无递归）', async () => {
-    const state = harness(() => json(401, errorEnvelope({ code: 'AUTH_REFRESH_REPLAY', number: 20_004, httpStatus: 401, retryable: false })))
+    const state = harness((request) => json(401, errorEnvelope(request.url.endsWith(REFRESH_PATH)
+      ? { code: 'AUTH_REFRESH_REPLAY', number: 20_004, httpStatus: 401, retryable: false }
+      : { code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true })))
     const client = clientWith(state)
     await expect(client.post('/api/v2/auth/schools/switch', { targetTenantId: '0198e2a0-0000-7000-8000-000000000000' })).rejects.toBeInstanceOf(V2ApiError)
     expect(state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))).toHaveLength(1)
+  })
+
+  it('AUTH_MFA_INVALID 不触发刷新：会话没坏，错误原样上屏', async () => {
+    const onUnauthorized = vi.fn()
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'refresh-1-abcdef' })
+    const state = harness(() => json(401, errorEnvelope({ code: 'AUTH_MFA_INVALID', number: 20_007, httpStatus: 401, retryable: false, message: '多因素认证码错误' })))
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.1.0',
+      transport: state.transport,
+      tokens,
+      onUnauthorized,
+      maxRetries: 0,
+    })
+    await expect(client.post('/api/v2/admin/verifications/01a0c108-193a-7851-95fa-e7807b95687c/approve', {
+      note: '材料清晰', otpCode: '000000',
+    })).rejects.toMatchObject({ code: 'AUTH_MFA_INVALID' })
+    // 一次填错的校验码不得顺手清掉整条会话，也不得白刷一次令牌再重放高风险写
+    expect(state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))).toHaveLength(0)
+    expect(state.requests.filter((request) => request.url.includes('/approve'))).toHaveLength(1)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(tokens.getAccessToken()).toContain('sig-a')
+    expect(tokens.getRefreshToken()).toBe('refresh-1-abcdef')
+  })
+
+  it('刷新之后才回来的 AUTH_MFA_INVALID 同样不清会话（重放路径上的同一判据）', async () => {
+    let refreshed = false
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'refresh-1-abcdef' })
+    const state = harness((request) => {
+      if (request.url.endsWith(REFRESH_PATH)) {
+        refreshed = true
+        return json(200, { accessToken: fakeJwt('tenant-b', 'b'), refreshToken: 'refresh-2-abcdef', tokenType: 'Bearer', expiresInSeconds: 900 })
+      }
+      return refreshed
+        ? json(401, errorEnvelope({ code: 'AUTH_MFA_INVALID', number: 20_007, httpStatus: 401, retryable: false }))
+        : json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))
+    })
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.1.0', transport: state.transport, tokens, maxRetries: 0,
+    })
+    await expect(client.post('/api/v2/admin/users/a1/ban', { reason: 'x' })).rejects.toMatchObject({ code: 'AUTH_MFA_INVALID' })
+    expect(tokens.getAccessToken()).toContain('sig-b')
+    expect(tokens.getRefreshToken()).toBe('refresh-2-abcdef')
+  })
+
+  it('服务端已撤销会话（AUTH_TOKEN_REVOKED）：清令牌并回调，但不白刷一次', async () => {
+    const onUnauthorized = vi.fn()
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'refresh-1-abcdef' })
+    const state = harness(() => json(401, errorEnvelope({ code: 'AUTH_TOKEN_REVOKED', number: 20_003, httpStatus: 401, retryable: false })))
+    const client = createV2Client({
+      baseUrl: 'http://api.test', clientVersion: '2.1.0', transport: state.transport, tokens, onUnauthorized, maxRetries: 0,
+    })
+    await expect(client.get('/api/v2/admin/users')).rejects.toMatchObject({ code: 'AUTH_TOKEN_REVOKED' })
+    expect(state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))).toHaveLength(0)
+    expect(tokens.getAccessToken()).toBeNull()
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('裸 401（网关 HTML，无契约码）仍按"可能到期"处理：刷新一次并重放', async () => {
+    let refreshed = false
+    const state = harness((request) => {
+      if (request.url.endsWith(REFRESH_PATH)) {
+        refreshed = true
+        return json(200, { accessToken: fakeJwt('tenant-b'), refreshToken: 'refresh-2-abcdef', tokenType: 'Bearer', expiresInSeconds: 900 })
+      }
+      return refreshed ? json(200, pageBody([{ id: 'c-9' }], null, false))
+        : { status: 401, body: '<html>gateway</html>', headers: { 'content-type': 'text/html' } }
+    })
+    const client = clientWith(state)
+    const page = await client.get<V2Page<{ id: string }>>('/api/v2/contents', { limit: 5 })
+    expect(refreshed).toBe(true)
+    expect(page.items[0].id).toBe('c-9')
   })
 })
 
