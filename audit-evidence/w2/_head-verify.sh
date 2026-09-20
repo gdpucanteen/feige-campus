@@ -1,4 +1,6 @@
 #!/bin/sh
+# 注：脚本里的 w2verify / w2mut / w2head 是当时那三条一次性 scratch 树，已随轮次删除；
+# 复跑请换成自己的工作树路径（git worktree add -d ../<name> <base>）。
 # 提交后复验：在 HEAD（已含 W2 全部代码）的干净工作树上跑
 #   1) 全量单测  2) W2 名下四支真库 IT  3) spotbugs
 set -u

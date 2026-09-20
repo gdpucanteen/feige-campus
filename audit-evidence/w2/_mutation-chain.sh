@@ -1,4 +1,6 @@
 #!/bin/sh
+# 注：脚本里的 w2verify / w2mut / w2head 是当时那三条一次性 scratch 树，已随轮次删除；
+# 复跑请换成自己的工作树路径（git worktree add -d ../<name> <base>）。
 # W2-5 变异检验：三处修复逐个抽掉，看 IT 是否各自翻红（在独立工作树 w2mut 里跑，不碰验证树）。
 set -u
 W=/c/Users/Admin/Desktop/feige-campus-w2mut

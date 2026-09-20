@@ -1,4 +1,6 @@
 #!/bin/sh
+# 注：脚本里的 w2verify / w2mut / w2head 是当时那三条一次性 scratch 树，已随轮次删除；
+# 复跑请换成自己的工作树路径（git worktree add -d ../<name> <base>）。
 # W2 收口门禁链：在隔离工作树上依次跑 单测 / 真库 IT / spotbugs。
 # 三段都跑完再退出（互不遮蔽），每段退出码单独留档。
 set -u
