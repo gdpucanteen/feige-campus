@@ -14,12 +14,18 @@ import org.springframework.web.servlet.HandlerMapping;
 /**
  * 请求分母计数（OBSERVABILITY.md 第 3.3 节的 {@code feige_v2_http_requests_total}）。
  *
- * <p>它存在的理由不是"看 QPS"，而是那三条命中率类告警的分母：
- * {@code V2TenantMismatchRate}、{@code V2ContentVisibilityDeniedRate}、
- * {@code V2PaymentCallbackSignatureFailure} 都是"分子 ÷ 本指标"。分母不存在时
- * {@code clamp_min(rate(...), 1)} 会把分母钉成 1，于是告警退化成"绝对次数超过阈值"——
- * 看起来还在告警，实际判据已经换了，而且换得更灵敏（更容易在流量低谷误报）。
+ * <p>它存在的理由不是"看 QPS"，而是比率类告警的分母。但要按规则文件逐条读，不能按"命中率类告警"
+ * 这个统称想当然：{@code v2-alerts.yml} 里三条 {@code 分子 / 分母} 形状的告警，
+ * <b>只有</b> {@code V2TenantMismatchRate} 用本指标做分母（另两条除的是自己的
+ * {@code payment_callback_received_total} 与 {@code content_reads_total}）。
+ * 分母不存在时 {@code clamp_min(rate(...), 1)} 会把分母钉成 1，于是那条告警退化成
+ * "绝对次数超过阈值"——看起来还在告警，实际判据已经换了，而且换得更灵敏（更容易在流量低谷误报）。
  * 这种"门禁还在但含义变了"的退化，比直接缺指标更难被发现。
+ *
+ * <p>反过来也要如实：注册好分母并不等于 {@code V2TenantMismatchRate} 就活了——它的分子
+ * {@code feige_v2_tenant_mismatch_total} 还没打点，这条 critical 告警今天仍恒不响。
+ * "哪条比率告警缺哪一半"由 {@code scripts/v2/check-metrics-contract.mjs} 的 C7 逐条判定，
+ * 不靠本注释维护（本注释在 VC-176 就写错过一次，见台账 §16）。
  *
  * <p>{@code route} 取 Spring 匹配到的路径模板（{@code /api/v2/orders/{orderPublicId}}），
  * 不是实际 URI：用 URI 会把每个订单号变成一个时间序列，Prometheus 端会被自己的业务撑爆。

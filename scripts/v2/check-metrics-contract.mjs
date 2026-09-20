@@ -17,6 +17,9 @@
  *   C5 命中契约的注册条目数不得低于下限（棘轮：只准上调，防止接好的线被默默拆掉）
  *   C6 被告警引用但尚未注册的名字必须逐个写进第 7 节
  *      （缺口要带归属；只报一个数字，第二天就没人知道少的是哪几条）
+ *   C7 比率类告警（`分子 / 分母`）的两端各自要么已注册、要么在第 7 节里**点名这条告警**
+ *      （VC-176 我自己把"本指标是三条命中率类告警的分母"写进 javadoc，实测只有一条是——
+ *       比率判据的两端缺任何一端，这条告警今天都恒不响；这种"分子分母各缺哪一半"不能靠散文记住）
  *
  * 用法：
  *   node scripts/v2/check-metrics-contract.mjs            # 真仓判定
@@ -39,6 +42,8 @@ const SOURCE_ROOT = 'server-v2';
 const REGISTERED_MINIMUM = 3;
 /** 自证里对真仓解析规模的断言（低于它说明解析器与文档同时漂移）。 */
 const REAL_TREE_TYPED_ROWS = 20;
+/** 真仓 `分子 / 分母` 形状的告警条数下限（同理：解析器读不到比率时 C7 是空转的）。 */
+const REAL_TREE_RATIO_ALERTS = 3;
 
 const KIND_BY_TYPE_WORD = {
     counter: 'counter', gauge: 'gauge', histogram: 'timer', timer: 'timer', summary: 'summary',
@@ -108,6 +113,58 @@ function parseRuleNames(yamlText) {
     const names = new Set();
     for (const match of yamlText.matchAll(/\b(feige_v2_[a-z0-9_]+)\b/g)) names.add(match[1]);
     return names;
+}
+
+/**
+ * 比率类告警：形如 `rate(分子) / clamp_min(rate(分母), k) > 阈值`。
+ *
+ * 只认"一次除法、恰好两个 feige_v2_* 名字"这一种形状；形状不认识就记进 unparsed 而不是跳过 ——
+ * 否则告警作者改写成 `A / B / C` 或加了第四个指标，这条判据会静默变成"没有比率告警"。
+ * expr 支持 `expr: |` 块与 `expr: 单行` 两种写法（本仓两种都有）。
+ */
+function parseRatioAlerts(yamlText) {
+    const lines = yamlText.split(/\r?\n/);
+    const ratios = [];
+    const unparsed = [];
+    let currentAlert = null;
+    for (let i = 0; i < lines.length; i++) {
+        const alert = /^\s*-?\s*alert:\s*([A-Za-z0-9_-]+)\s*$/.exec(lines[i]);
+        if (alert) {
+            currentAlert = alert[1];
+            continue;
+        }
+        const expr = /^(\s*)expr:\s*(.*)$/.exec(lines[i]);
+        if (!expr || !currentAlert) continue;
+        const indent = expr[1].length;
+        let body = expr[2];
+        if (body === '' || /^[|>]/.test(body)) {
+            body = '';
+            while (i + 1 < lines.length && /^\s{1,}\S/.test(lines[i + 1])
+                && (lines[i + 1].match(/^\s*/)[0].length > indent)) {
+                i++;
+                body += ` ${lines[i].trim()}`;
+            }
+        }
+        body = body.replace(/#.*/g, '');
+        if (!body.includes('/')) continue;
+        const names = [...body.matchAll(/\b(feige_v2_[a-z0-9_]+)\b/g)].map((m) => m[1]);
+        // 一个本仓名字都没有的除法（jvm_/node_ 那类 exporter 自身口径的比率）不归本判据管；
+        // 但只要掺进了 1 个或 3 个以上的本仓名字，就必须是人能读的"一端分子、一端分母"，
+        // 否则这条判据会在无人察觉时把比率告警读成 0 条。
+        if (names.length === 0) continue;
+        const divisions = (body.match(/\/(?!\/)/g) ?? []).length;
+        if (names.length !== 2 || divisions !== 1) {
+            unparsed.push(`${currentAlert}: ${body.trim()}（识别到 ${names.length} 个指标 / ${divisions} 次除法）`);
+            continue;
+        }
+        ratios.push({ alert: currentAlert, numerator: names[0], denominator: names[1] });
+    }
+    return { ratios, unparsed };
+}
+
+/** 第 7 节里"某个指标"所在的那些表行（一行一条缺口登记）。 */
+function section7RowsFor(section7, metric) {
+    return section7.split(/\r?\n/).filter((row) => row.includes(`\`${metric}\``));
 }
 
 /** 注册点：字符串字面量与 `static final String` 常量名都认（本仓两种写法都有）。 */
@@ -202,6 +259,34 @@ function analyze(repo) {
         failures.push(`C6 被告警引用但尚未注册、且没写进第 7 节的指标: ${undocumented.join(', ')}`
             + '（缺口要逐名带归属登记，否则"还差 N 条"这个数第二天就没人知道差的是哪几条）');
     }
+
+    const { ratios, unparsed } = parseRatioAlerts(rulesText);
+    if (unparsed.length > 0) {
+        failures.push(`C7 认不出的比率表达式（不能因为形状变了就当"没有比率告警"）:\n    ${unparsed.join('\n    ')}`);
+    }
+    const ratioStatus = [];
+    for (const ratio of ratios) {
+        const sides = [];
+        for (const [role, metric] of [['分子', ratio.numerator], ['分母', ratio.denominator]]) {
+            if (covered.has(metric)) {
+                sides.push({ role, metric, ok: true, how: '已注册' });
+                continue;
+            }
+            const rows = section7RowsFor(contract.section7, metric);
+            const named = rows.some((row) => row.includes(ratio.alert));
+            sides.push({
+                role, metric, ok: named,
+                how: named ? `第 7 节已点名 ${ratio.alert}`
+                    : (rows.length === 0 ? '第 7 节无此行' : `第 7 节有此行但未点名 ${ratio.alert}`),
+            });
+            if (!named) {
+                failures.push(`C7 ${ratio.alert} 的${role} ${metric} 既未注册、第 7 节那一行也没点名这条告警`
+                    + `（${rows.length === 0 ? '整行缺失' : '写的是别的告警'}）：`
+                    + '比率判据缺一端就恒不响，而"恒不响"与"一切正常"在看板上长得一样');
+            }
+        }
+        ratioStatus.push({ ...ratio, sides });
+    }
     return {
         failures,
         covered: [...covered.keys()].sort(),
@@ -210,6 +295,8 @@ function analyze(repo) {
         ruleCount: ruleNames.size,
         registrationCount: registrations.length,
         unregisteredReferenced,
+        ratios: ratioStatus,
+        unparsedRatios: unparsed,
     };
 }
 
@@ -221,6 +308,10 @@ function render(report) {
         + (report.covered.length > 0 ? report.covered.join(', ') : '（无）'));
     lines.push(`被告警引用但尚未注册 ${report.unregisteredReferenced.length} 条：`
         + (report.unregisteredReferenced.length > 0 ? report.unregisteredReferenced.join(', ') : '（无）'));
+    lines.push(`比率类告警 ${report.ratios.length} 条（缺一端即恒不响）：`);
+    for (const ratio of report.ratios) {
+        lines.push(`  ${ratio.alert} ← ${ratio.sides.map((s) => `${s.role} ${s.metric}[${s.how}]`).join(' ÷ ')}`);
+    }
     for (const failure of report.failures) lines.push(`FAIL ${failure}`);
     lines.push(report.failures.length === 0 ? '结论：PASS —— 指标契约、注册与告警引用三者一致'
         : `结论：FAIL —— ${report.failures.length} 项不一致`);
@@ -238,14 +329,22 @@ const GOOD_DOC = [
     '| `feige_v2_beta_total` | Counter | `scope` | 尚未注册，见第 7 节 |', '',
     '## 4. 其它', '',
     '第 6 节这种写法也要认得：| 应用 | 令牌桶 | `feige_v2_zeta_total{kind}` | 409 |', '',
-    '## 7. 实现待补', '', '| 指标 | 归属 | 打点位置 |', '|---|---|---|',
-    '| `feige_v2_beta_total` | L8 | `Beta#handle` |', '',
+    '## 7. 实现待补', '', '| 指标 | 归属 | 打点位置 | 状态 |', '|---|---|---|---|',
+    '| `feige_v2_beta_total` | L8 | `Beta#handle` | 待补。消费方 V2BetaOverAlpha 的分子 |', '',
 ].join('\n');
 const GOOD_RULES = [
-    'expr: rate(feige_v2_alpha_total[5m])',
-    'expr: rate(feige_v2_epsilon_total[5m])',
-    'expr: feige_v2_beta_total > 0',
-    'expr: feige_v2_delta == 1',
+    '- alert: V2AlphaSeen',
+    '  expr: rate(feige_v2_alpha_total[5m])',
+    '- alert: V2EpsilonSeen',
+    '  expr: rate(feige_v2_epsilon_total[5m])',
+    '- alert: V2BetaOverAlpha',
+    '  expr: |',
+    '    rate(feige_v2_beta_total[5m])',
+    '      / clamp_min(rate(feige_v2_alpha_total[5m]), 1) > 0.02',
+    '- alert: V2DeltaOpen',
+    '  expr: feige_v2_delta == 1',
+    '- alert: V2HostCpuHigh',
+    '  expr: sum(node_cpu_seconds_total{mode="user"}) / count(node_cpu_seconds_total) > 2',
 ].join('\n');
 const GOOD_JAVA = [
     'package p;',
@@ -318,9 +417,37 @@ function selftest() {
         GOOD_JAVA.replace('r.counter(EPSILON, "scope", "login");', '/* 拆线 */')
             .replace('r.counter(ZETA, "kind", "ai");', '/* 拆线 */'), /C5/);
     check('C6 缺口没写进第 7 节',
-        GOOD_DOC.replace('| `feige_v2_beta_total` | L8 | `Beta#handle` |', ''), GOOD_RULES, GOOD_JAVA, /C6/);
+        GOOD_DOC.replace('| `feige_v2_beta_total` | L8 | `Beta#handle` | 待补。消费方 V2BetaOverAlpha 的分子 |', ''),
+        GOOD_RULES, GOOD_JAVA, /C6/);
+    check('C7 比率某一端未注册、且第 7 节那行没点名消费它的告警',
+        GOOD_DOC.replace('待补。消费方 V2BetaOverAlpha 的分子', '待补'), GOOD_RULES, GOOD_JAVA, /C7/);
+    check('C7 三名字比率（A / B / C）必须报"认不出"，不能被读成"没有比率告警"',
+        GOOD_DOC,
+        GOOD_RULES.replace('/ clamp_min(rate(feige_v2_alpha_total[5m]), 1) > 0.02',
+            '/ clamp_min(rate(feige_v2_alpha_total[5m]), 1) / rate(feige_v2_epsilon_total[5m]) > 0.02'),
+        GOOD_JAVA, /C7 认不出/);
+    check('C7 只掺进一个本仓名字的除法是"认不出"，不是"这一条不管"',
+        GOOD_DOC,
+        GOOD_RULES.replace('expr: feige_v2_delta == 1',
+            'expr: feige_v2_delta / 1024 > 1'), GOOD_JAVA, /C7 认不出/);
     check('C0 第 3 节标题被改：类型判据失效必须报红，不能静默放过',
         GOOD_DOC.replace('## 3. 指标清单', '## 3 指标清单（换了标题）'), GOOD_RULES, GOOD_JAVA, /C0/);
+
+    // C7 的"通过"必须建立在"确实读到了比率"之上：好样本里恰好一条比率、零条认不出。
+    put(DOC, GOOD_DOC);
+    put(RULES, GOOD_RULES);
+    put(javaPath, GOOD_JAVA);
+    const fixture = analyze(root);
+    if (fixture.ratios.length !== 1 || fixture.unparsedRatios.length !== 0) {
+        throw new Error('自证失败：好样本应恰好解析出 1 条比率告警且无"认不出"，实际 '
+            + `ratios=${fixture.ratios.length}、unparsed=${fixture.unparsedRatios.length}`
+            + ' —— 一条都没解析出来时 C7 的"0 失败"是空转出来的');
+    }
+    if (fixture.ratios[0].sides.filter((side) => side.ok).length !== 2) {
+        throw new Error(`自证失败：好样本那条比率两端都应可判定，实际 ${JSON.stringify(fixture.ratios[0].sides)}`);
+    }
+    passed++;
+    console.log('自证通过: 好样本确实解析出 1 条比率告警（C7 不是靠"没读到比率"变绿的）');
 
     rmSync(join(root, RULES));
     const unreadable = analyze(root);
@@ -338,9 +465,14 @@ function selftest() {
     if (real.covered.length < REGISTERED_MINIMUM) {
         throw new Error(`自证失败：真仓命中契约的注册只有 ${real.covered.length} 条 < ${REGISTERED_MINIMUM}`);
     }
+    if (real.ratios.length < REAL_TREE_RATIO_ALERTS) {
+        throw new Error(`自证失败：真仓只解析出 ${real.ratios.length} 条比率告警 < ${REAL_TREE_RATIO_ALERTS}`
+            + ' 条 —— 说明 expr 的形状已经变了而解析器没跟上，C7 此刻在空转');
+    }
     passed++;
     console.log(`自证通过: 真仓解析 契约 ${real.contractCount} 条（带类型 ${real.typedRows}）`
-        + ` / 规则引用 ${real.ruleCount} 条 / 命中契约的注册 ${real.covered.length} 条`);
+        + ` / 规则引用 ${real.ruleCount} 条 / 命中契约的注册 ${real.covered.length} 条`
+        + ` / 比率类告警 ${real.ratios.length} 条`);
 
     rmSync(root, { recursive: true, force: true });
     console.log(`\n自检 ${passed} 项全部通过`);

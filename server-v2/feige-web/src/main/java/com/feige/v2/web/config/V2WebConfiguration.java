@@ -61,8 +61,9 @@ public class V2WebConfiguration {
     /**
      * 请求分母计数，排在所有会拒请求的过滤器之前。
      *
-     * <p>注册为 bean 而不是塞进 SecurityFilterChain：命中率类告警的分母必须包含被闸门拒掉的那些，
-     * 而 Security 链（{@code -100}）与限流（{@code -90}）只看到穿过链的请求。
+     * <p>注册为 bean 而不是塞进 SecurityFilterChain：比率类告警的分母必须包含被闸门拒掉的那些
+     * （用本指标做分母的是 {@code V2TenantMismatchRate}），而 Security 链（{@code -100}）与限流（{@code -90}）
+     * 只看到穿过链的请求。
      *
      * <p>{@code +1} 而不是 {@code HIGHEST_PRECEDENCE}：Boot 的字符集过滤器默认就占
      * {@code HIGHEST_PRECEDENCE}，并列时相对顺序由 bean 名兜底决定，不是一个可以依赖的性质。

@@ -1,0 +1,16 @@
+# VC-177 提交前门禁复跑（2026-09-20T21:57:03Z）
+$ node scripts/v2/check-metrics-contract.mjs
+  V2ContentVisibilityDeniedRate ← 分子 feige_v2_content_visibility_denied_total[第 7 节已点名 V2ContentVisibilityDeniedRate] ÷ 分母 feige_v2_content_reads_total[第 7 节已点名 V2ContentVisibilityDeniedRate]
+结论：PASS —— 指标契约、注册与告警引用三者一致
+  exit=0
+$ node scripts/v2/assert-v2-only.mjs
+[assert-v2-only] mode=v2-tree files_scanned=981 hits=0 exempted=11
+[assert-v2-only] 通过
+  exit=0
+$ node scripts/v2/check-schema-catalog.mjs
+[check-schema-catalog] {"migrations":23,"tables":110,"catalogRows":109,"tenantOwned":78,"global":27,"userOwned":3,"readModel":1,"appendOnly":18,"problems":0}
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+  exit=0
+$ node docs/evidence/VC-176/check-citations.mjs
+引用自检 50/50 条命中（±4 行窗口）
+  exit=0

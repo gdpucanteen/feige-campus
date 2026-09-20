@@ -43,7 +43,7 @@ B-2 的原始形状是：`v2-alerts.yml` 引用 14 个 `feige_v2_*` 指标名，
 
 | 契约名 | 注册处 | 为什么是这条形状 |
 |---|---|---|
-| `feige_v2_http_requests_total{route,method,status,errorCode}` | `web/observability/V2MetricsFilter`，`HIGHEST_PRECEDENCE + 1` | 三条命中率类 critical 告警的分母。`route` 取 Spring 的路径模板，未映射记 `UNMAPPED`（404 恰恰是本轮两个缺陷的表现形式） |
+| `feige_v2_http_requests_total{route,method,status,errorCode}` | `web/observability/V2MetricsFilter`，`HIGHEST_PRECEDENCE + 1` | 比率类告警的分母之一（**VC-177 更正**：原先这里写"三条命中率类 critical 告警的分母"，按 `v2-alerts.yml` 实测只有 `V2TenantMismatchRate` 一条除本指标）。`route` 取 Spring 的路径模板，未映射记 `UNMAPPED`（404 恰恰是本轮两个缺陷的表现形式） |
 | `feige_v2_write_frozen` | `V2WebConfiguration#writeFrozenGauge` | 切换窗口四块看板之一。绑 `WriteGate#frozen()` 而不是"变更时 set 一下"，避免第二个真相 |
 | `feige_v2_rate_limit_rejected_total{scope}` | `V2RateLimitFilter#reject` | 契约要求按档位分；`scope` 用规则原文不归一化，写错的档位要能以"陌生的 scope"现身 |
 
@@ -133,3 +133,19 @@ SpotBugs 第一次跑是 **1 条 `EI_EXPOSE_REP2`**（`V2MetricsFilter(MeterRegi
   一条永远红或永远 0 下限的门禁。
 - 文档侧：第 7 节的逐名表即使代码回滚也应当保留（它记录的是"哪里该打点"，与有没有打点无关）。
 - 不动 V1：本卡全部落在 `server-v2/`、`scripts/v2/`、`docs/`、`k8s-v2/`，`server/`、`src/`、`taro-app/` 零改动。
+
+## 九 本卡自己的一处过度声明（由 VC-177 更正）
+
+第三节那行"三条命中率类 critical 告警的分母"是**照统称写的，没去 `v2-alerts.yml` 逐条读 expr**。实测比率形状的告警只有三条，
+除 `feige_v2_http_requests_total` 的只有一条：
+
+| 告警 | 分子 | 分母 | 今天的状态 |
+|---|---|---|---|
+| `V2TenantMismatchRate` | `tenant_mismatch_total` | **`http_requests_total`** | 缺分子（分母本卡已注册） |
+| `V2PaymentCallbackSignatureFailure` | `payment_callback_signature_failure_total` | `payment_callback_received_total` | 两端都缺 |
+| `V2ContentVisibilityDeniedRate` | `content_visibility_denied_total` | `content_reads_total` | 两端都缺 |
+
+所以本卡对告警面的**净效果要说小一档**：它让 `V2TenantMismatchRate` 不再会在分母上被 `clamp_min(...,1)` 钉成 1，
+但那条 critical 告警今天**仍然恒不响**（分子没打点），另两条连分母都还没接。
+第 7 节原先只说"某指标待补"，没说它是哪条告警的哪一端——这正是让人误以为"接了分母就救了三条"的形状。
+VC-177 因此加了门禁判据 C7（比率两端要么已注册、要么在第 7 节点名消费它的告警），把这件事从散文挪到机器判定。

@@ -334,3 +334,37 @@ $ node scripts/v2/check-schema-catalog.mjs
   本卡结论止步于"单测 + 门禁 + 清单一致"，需真环境的四条动作列在 `L8-exceptions-2026-09-21.md` 末节，
   **未用 mock 顶替**。X-2 另记一个并行环境缺陷：worktree 无 `node_modules`，
   `check-contract-sync.mjs` 在 L8 树里根本跑不起来，因此上卡转述的 B-5 结论在并行泳道不可复现。
+
+## 16. 2026-09-21 L8 续（VC-177）：更正 §15 依赖的一处过度声明，并把"比率告警缺哪一半"做成判据
+
+证据：`docs/evidence/VC-177/execution.md`。运行时与树身份：`Temurin 21.0.11+10` /
+`Maven 3.9.16`（离线）/ `node v26.4.0`；工作树 `qoder/L8-0921`，基线 `1e795516`。
+
+- **§15 有一条我写错的声明，这里更正**：`V2MetricsFilter` 的 javadoc 与本卡第三节表格原先说
+  `feige_v2_http_requests_total` 是"三条命中率类 critical 告警的分母"。**照统称写的，没逐条读 expr**。
+  实测 `v2-alerts.yml` 三条比率告警里**只有 `V2TenantMismatchRate` 除本指标**，另两条除各自的
+  `payment_callback_received_total` / `content_reads_total`。⇒ VC-176 对告警面的净效果要小一档：
+  它让那条 critical 不再会在分母上被 `clamp_min(...,1)` 钉成 1，**但它今天仍恒不响**（分子未注册），
+  另两条**两端都缺**。
+- **交付物因此不是"把注释改对"**：新增门禁判据 **C7**——比率式两端要么已注册、要么第 7 节那行**点名消费它的告警**；
+  第 7 节 6 行按此补齐。判据带自己的分母：只认"一次除法 + 恰好两个本仓名字"，
+  掺进 1 个/3 个以上名字记为"认不出"并**报红**（防止表达式改写后 C7 静默读成"本仓没有比率告警"），
+  `--selftest` 增加"好样本必须确实解析出 1 条比率"的非空转断言，真仓侧加 `REAL_TREE_RATIO_ALERTS = 3`。
+  自证 11 项 → **15 项**；变异 **G6**（停用比率循环）与 **G7**（把形状门改成 `if (false)`）均被检出。
+- **范围判据是被真实样本逼出来的**：第一版把"任何含 `/` 的式子"当比率候选，`V2ProcessJvmHeapHigh`
+  与 `V2BackupVolumeAlmostFull`（`jvm_*` / `node_*` 的 exporter 自身口径比率）当场误报 2 条。
+  改成"本仓名字数为 0 才跳过"，并把这条边界写进注释——**误报是我自己的解析造成的，不是仓里的错**。
+- **顺手扫到两处更大的，都没擅自改**：
+  (a) 我给 §3 写的新注解引用成"第 6 节"，实测告警表在第 4 节（第 6 节是分层限流口径），已改；
+  (b) **X-11**：第 4 节引言承诺 `service-monitor.yaml` 的 `PrometheusRule` 承载"关写入口=是"的那批，
+  实测表里标"是" **6 条**、k8s 侧只有 **4 条** `V2Gate*`，缺 **`V2InboxPayloadConflict`**（重放被篡改，critical）
+  与 **`V2DeadLetterOpen / V2DlqNotEmpty`**（资金类），该文件 grep `inbox|dead_letter|dlq` **命中 0**；
+  且两边刻意改名（`V2TenantMismatchRate` vs `V2GateTenantMismatch`），没有任何机器判据能发现少一条。
+  **没往 k8s 加规则**：加一条就是给生产加一个"会关写入口"的自动动作，属对外语义变更需拍板 → 登记待 L6/告警 owner，
+  门禁侧留作 VC-178（C8：按 expr 的指标集合对齐，缺则红，已声明豁免失效也报红）。
+- **我自己原地复现了一次记过的假绿**：单模块复跑用了 `-Dtest=A+B+C`，surefire 0 选中却 `BUILD SUCCESS`
+  （VC-175 证据里写过同族）。这次靠"surefire 段后直接跟 Reactor Summary、中间没有 `Tests run:` 行"回查出来，
+  改逗号后 `Tests run: 23`。**教训形态**：复跑是否成立以 `Tests run:` 行为准，不以退出码为准。
+- 回归：reactor `verify -Pci` **1576 tests / 0 failures** + `BugInstance size is 0` × 11（本卡无新用例，
+  Java 侧只改注释与一处断言文案，仍全量复跑）；`assert-v2-only`、`check-schema-catalog`、
+  `check-metrics-contract`(+`--selftest`)、`check-citations` 50/50 全绿。

@@ -134,6 +134,23 @@ const MUTATIONS = [
         expect: 'selftest',
         why: '文档标题一改，类型判据静默空转还报 PASS —— 这是最坏的一种假绿',
     },
+    {
+        id: 'G6-门禁 C7 比率判据整体停用',
+        file: GATE,
+        from: '    for (const ratio of ratios) {',
+        to: '    for (const ratio of []) { //MUT',
+        expect: 'selftest',
+        why: '比率两端缺一半这件事不再有人核对：告警恒不响与一切正常在看板上同形，'
+            + '而注册数下限照旧绿（VC-176 的过度声明就是这么漏出去的）',
+    },
+    {
+        id: 'G7-门禁 C7 认不出的形状被硬读成比率',
+        file: GATE,
+        from: '        if (names.length !== 2 || divisions !== 1) {',
+        to: '        if (false) { //MUT',
+        expect: 'selftest',
+        why: 'A / B / C 这类改写会被前两个名字"读成功"，判据看起来在跑实则漏看了第三个名字',
+    },
 ];
 
 function runMvn(testClasses) {

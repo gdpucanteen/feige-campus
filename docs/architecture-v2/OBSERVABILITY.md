@@ -94,7 +94,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 | 指标 | 类型 | labels | 含义 |
 |---|---|---|---|
-| `feige_v2_http_requests_total` | Counter | `route`, `method`, `status`, `errorCode` | 分母；`route` 用模板 |
+| `feige_v2_http_requests_total` | Counter | `route`, `method`, `status`, `errorCode` | 分母；`route` 用模板。**第 4 节三条比率告警里只有 `V2TenantMismatchRate` 除的是本指标**，另两条除各自的 `payment_callback_received_total` / `content_reads_total`（由门禁 C7 逐条判定，别按"命中率类告警"这个统称想当然） |
 | `feige_v2_tenant_mismatch_total` | Counter | `domain`(content/commerce/identity/admin) | **TENANT_MISMATCH 命中率**的分子 |
 | `feige_v2_content_visibility_denied_total` | Counter | `reason`(VISIBILITY/SCHOOL_ONLY/PRIVATE/VERIFIED/DELETED/COMMENT) | **CONTENT_VISIBILITY_DENIED 命中率**分子 |
 | `feige_v2_content_reads_total` | Counter | `surface`(feed/detail/outlet/search) | 内容读分母 |
@@ -204,8 +204,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_ledger_imbalance_total` | feige-money | `LedgerPosting#build`（`:75` 无腿、`:80` 币种、`:87` 借贷不等）；`DUPLICATE_EVENT` 在 `JooqLedgerRepository#replayOrDuplicate` | 待补：critical 且关写入口 |
 | `feige_v2_ledger_entry_total` | feige-infrastructure | `JooqLedgerRepository#insertEntry:380`（`DIRECTION:386`、`SOURCE_TYPE:389` 给两个 label） | 待补 |
 | `feige_v2_ledger_balance_negative_total` | feige-money | `LedgerPosting:106-107`（`next.isNegative()` → `LEDGER_INSUFFICIENT_BALANCE`）；另一处 `LedgerEntry:58-59` | 待补 |
-| `feige_v2_payment_callback_received_total` | feige-web | `PaymentCallbackController#wechatPay:43` | 待补：这是唯一在验签**之前**记"收到量"的点，写别处就把重复回调丢了 |
-| `feige_v2_payment_callback_signature_failure_total` | feige-money | `PaymentApplicationService#handleCallbackInTx`（SIGNATURE `:310`、MERCHANT `:315`、CHANNEL `:320`、AMOUNT `:325`）；早退路径在 `PaymentCallbackApplicationService:65` | 待补：两处都要，否则分母与分子不来自同一条链 |
+| `feige_v2_payment_callback_received_total` | feige-web | `PaymentCallbackController#wechatPay:43` | 待补：这是唯一在验签**之前**记"收到量"的点，写别处就把重复回调丢了。消费方 V2PaymentCallbackSignatureFailure 的**分母** |
+| `feige_v2_payment_callback_signature_failure_total` | feige-money | `PaymentApplicationService#handleCallbackInTx`（SIGNATURE `:310`、MERCHANT `:315`、CHANNEL `:320`、AMOUNT `:325`）；早退路径在 `PaymentCallbackApplicationService:65` | 待补：两处都要，否则分母与分子不来自同一条链。消费方 V2PaymentCallbackSignatureFailure 的**分子**（critical、关写入口）；该比率**两端都缺**，只补这一条它仍恒不响 |
 | `feige_v2_payment_callback_unresolved_count` | feige-infrastructure | 未决谓词在 `JooqCallbackInboxRepository#decide:157`：`.and(PROCESS_STATE.eq(processState(PENDING)))` 在 `:168`，而 `PENDING` 落库就是字符串 `RECEIVED`（映射在 `:206`） | **待实现**：该仓储没有任何计数方法，"未决条数"目前问不出来 |
 | `feige_v2_reconciliation_difference_total` | feige-money | `ReconciliationApplicationService:144-146`（对 `differences` 的循环） | 待补 |
 | `feige_v2_compensation_case_open` | feige-infrastructure | `JooqCompensationCaseRepository#openIfAbsent:88`；读侧 `findOpenByTenant:151` | **待实现**：要的是全局未关闭数，现有读方法按租户且返回行 |
@@ -215,9 +215,9 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | 指标 | 模块 | 打点位置 | 状态 |
 |---|---|---|---|
 | `feige_v2_http_requests_total` | feige-web | `V2MetricsFilter#doFilterInternal` | ✅ 已注册（`route` 取路径模板，`errorCode` 由四个错误产生点写进请求属性） |
-| `feige_v2_tenant_mismatch_total` | 三域各一处 | content `AccessPolicyEngine:79`、commerce `TradeApplicationService:316`、identity `IdentityApplicationService:446` | 待补：没有单一漏斗。若改为在 `RestErrorHandler#onDomain:41` 统一打点，`domain` label 只能从 route 反推——两种取舍请先定口径 |
-| `feige_v2_content_visibility_denied_total` | feige-content | 单一漏斗 `ContentAccessPolicy#canRead:67`；`reason` 细节在 `:187` 与 `AccessPolicyEngine:76-84`/`:97`/`:103` | 待补 |
-| `feige_v2_content_reads_total` | feige-content | `ContentOutletService#detail:85`、`#list:136`、`#search:162`；feed 在 `ContentApplicationService#feed:363`、`#profileFeed:357` | 待补：命中率类告警的第二分母 |
+| `feige_v2_tenant_mismatch_total` | 三域各一处 | content `AccessPolicyEngine:79`、commerce `TradeApplicationService:316`、identity `IdentityApplicationService:446` | 待补：没有单一漏斗。若改为在 `RestErrorHandler#onDomain:41` 统一打点，`domain` label 只能从 route 反推——两种取舍请先定口径。消费方 V2TenantMismatchRate 的**分子**（critical、关写入口）；其分母 `feige_v2_http_requests_total` 已注册，所以这条告警今天只差分子 |
+| `feige_v2_content_visibility_denied_total` | feige-content | 单一漏斗 `ContentAccessPolicy#canRead:67`；`reason` 细节在 `:187` 与 `AccessPolicyEngine:76-84`/`:97`/`:103` | 待补。消费方 V2ContentVisibilityDeniedRate 的**分子** |
+| `feige_v2_content_reads_total` | feige-content | `ContentOutletService#detail:85`、`#list:136`、`#search:162`；feed 在 `ContentApplicationService#feed:363`、`#profileFeed:357` | 待补：V2ContentVisibilityDeniedRate 的**分母**（该告警分子 `content_visibility_denied_total` 也还没注册，两端各一处） |
 | `feige_v2_access_policy_cache_hit_total` | — | 无策略缓存可打 | **待实现**：本仓没有策略快照缓存。最近的 `JooqContentAccessPolicyRepository#findPolicy:49` 每次查库，`RedisContentCacheAdapter#get:55` 缓存的是内容投影不是策略 |
 | `feige_v2_cursor_decode_failure_total` | feige-kernel → 调用方 | 抛点 `CursorCodec:53`（另有 `:57`/`:62`/`:68`/`:72`/`:78`/`:85`），但 `surface` 不在那里 | 待补：要打点必须在调用方 `ContentValues:118`、`MoneyValues:89` |
 | `feige_v2_idempotent_replay_total` | feige-infrastructure | `JooqIdempotentCommandRepository#reserve`（replay 返回 `:128`/`:144`）；同形兄弟 `db/commerce/`、`db/content/`、`db/social/`、`JooqIdempotentRequestLog` | 待补：四个仓储都要，漏一个就是"幂等在工作但看不见" |

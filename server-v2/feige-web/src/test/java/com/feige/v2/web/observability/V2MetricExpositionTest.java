@@ -74,7 +74,7 @@ class V2MetricExpositionTest {
                 .andExpect(status().is(426));
 
         assertThat(registry.scrape())
-                .as("命中率类告警的分母必须含被拒请求，否则 426/429/451 会被算成没发生过")
+                .as("比率类告警的分母必须含被拒请求，否则 426/429/451 会被算成没发生过")
                 .contains("errorCode=\"CLIENT_UPGRADE_REQUIRED\"", "status=\"426\"");
     }
 
