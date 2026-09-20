@@ -2,17 +2,18 @@
 
 **一句话**：二手/跑腿的放款与退款命令在跑着的进程里**永远不会被执行**——队列表有人写、没人读，
 回执入口有人实现、没人调。**钱不会动，也不会有任何告警说它没动。**
-这不是推测，是下面五条 grep 的结论。
+这不是推测，是下面六条 grep 的结论。
 
-## 1. 五条取证（全部 `server-v2` 主干源码，命令可直接复跑）
+## 1. 六条取证（全部 `server-v2` 主干源码，命令可直接复跑）
 
 | # | 断言 | 取证 |
 |---|---|---|
-| 1 | `commerce_settlement_command` 全仓**只有写入方** | `grep -rn "commerce_settlement_command" server-v2 --include=*.java \| grep /src/main/java/` → 代码命中只有 `JooqSettlementCommandQueue` 自己（1 处 INSERT + 1 处 `REJECTED→PENDING` 复位 UPDATE），另有两处 **javadoc 提及**（见第 5 行）。**零处 SELECT。** |
+| 1 | `commerce_settlement_command` 全仓**只有写入方** | `grep -rn "commerce_settlement_command" server-v2 --include=*.java \| grep /src/main/java/` → 代码命中只有 `JooqSettlementCommandQueue` 自己（1 处 INSERT + 1 处 `REJECTED→PENDING` 复位 UPDATE），另有两处 **javadoc 提及**（见第 6 行）。**零处 SELECT。** |
 | 2 | 资金侧的结算用例确实存在，但只被"提现"和"AI 扣费"调用 | `grep -rn "\.settle(" server-v2/*/src/main/java` → `WalletApplicationService:199`（提现出账）、`AiApplicationService:378`（走 `SettlementGateway`，另一条接口）。**交易域的四类结算（`ESCROW_RELEASE/ESCROW_REFUND/RIDER_EARNING/RIDER_DEBIT`）无人调用。** |
 | 3 | 回执入口 `recordSettlementResult` **零生产调用方** | `grep -rn "recordSettlementResult" server-v2 --include=*.java` → 定义 2 处（Trade/Errand）+ 测试 5 处（`SecondhandStateMachineTest`/`ErrandSettlementIdempotencyTest`/我的 IT）。**main 里没有任何调用点**，MQ 消费侧、HTTP、job 都没有。 |
 | 4 | 兜底重投的超时扫描同样**没人跑** | `grep -rn "dueTimeouts" server-v2/*/src/main/java` → 只有两处定义。`@Scheduled` 的生产 worker 只有 `OutboxDispatcher`/`MoneyJobDispatcher`/`PlatformJobDispatcher`/`EventBacklogGauges`，其中 `PlatformJobDispatcher` 的 handlers 表在 `V2PlatformConfiguration:469` 里只登记了 `notification.retry` 一类。`TimeoutKind.SETTLEMENT_SUBMIT` 的排产路径存在、无驱动。 |
-| 5 | 装配注释把愿望写成事实 | `V2CommerceConfiguration:56`："{@link JooqSettlementCommandQueue} 只写 `commerce_settlement_command` 队列表**由资金侧消费**"；`CommerceConfiguration:41` 同调。全仓没有那个消费者。注释属 bootstrap/CommerceConfiguration（不在 W2 名下文件），本轮不跨人改，登记在此并请下一轮把"由资金侧消费"改成"当前无消费方，见 audit-evidence/w2/w2-5-settlement-loop.md"。 |
+| 5 | 退款到账的**回执入口本身也没有生产调用方** | `grep -rn "confirmRefund(" server-v2 --include=*.java`（排除测试与领域方法）→ 只有 `TradeApplicationService:416` / `ErrandApplicationService:483` 两处定义；`grep -rln "RefundReceipt" feige-web/src/main feige-bootstrap/src/main` → **零命中**。也就是说即便渠道真退了款，也没有任何东西会把它写回订单。（`V2EventBusinessHandlerConfiguration:86` 注册的是 `SECONDHAND_REFUND_FINAL` 的**出站**消费方，不是回执入口。） |
+| 6 | 装配注释把愿望写成事实 | `V2CommerceConfiguration:56`："{@link JooqSettlementCommandQueue} 只写 `commerce_settlement_command` 队列表**由资金侧消费**"；`CommerceConfiguration:41` 同调。全仓没有那个消费者。注释属 bootstrap/CommerceConfiguration（不在 W2 名下文件），本轮不跨人改，登记在此并请下一轮把"由资金侧消费"改成"当前无消费方，见 audit-evidence/w2/w2-5-settlement-loop.md"。 |
 
 ## 2. 后果（按订单轴读，不是按"报错"读）
 

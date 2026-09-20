@@ -18,9 +18,10 @@
 排除掉的两个假设（都做过实证，不是推断）：
 1. `surefire:test` 不带 `-am` 的 4/4 Error 是**加载了本地仓库里旧的 feige-contracts jar**
    （`NoClassDefFoundError: PaymentBizType`），与本缺陷无关，实验作废重做。
-2. 内存台架多语句不原子导致的超额退款：写了 40 轮 ×2 场景的压力探针，
-   `reds=0/40`——`ledger.post` 的检查点 CAS + 边界外重试已经把"总额不超付"守住，探针已删除。
-   `junit.jupiter.testinvocation.count` 只作用于 @TestTemplate，对普通 @Test 无效（第一次"复现失败"即此因）。
+2. "内存台架多语句不原子 ⇒ 超额退款"这个更吓人的猜测不成立：40 轮 ×2 场景的压力探针
+   `reds=0/40`——`ledger.post` 的检查点 CAS + 边界外重试把"总额不超付"守住了，探针已删除。
+   （第一次想用 `-Djunit.jupiter.testinvocation.count=60` 复现是无效的：该参数只作用于
+   `@TestTemplate`，对普通 `@Test` 不起作用——探针因此才改成手写循环。）
 
 ## 修法
 1. 断言改为与调度无关的不变量：四个调用方都有结论 + 恰好一个 `fundsMovedNow()` +

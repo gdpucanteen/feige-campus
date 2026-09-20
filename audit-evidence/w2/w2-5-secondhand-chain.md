@@ -2,7 +2,7 @@
 
 新增 `server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/SecondhandArbitrationSettlementIT.java`
 （5 例，真 MySQL 8.4 + Testcontainers + 生产装配 `CommerceConfiguration.productionDefaults(...).compose(15 个真 jOOQ 适配器, JooqUnitOfWork)`）。
-跑一次即挖出**两个 P0**，都在主代码里，都不是内存替身能看见的形状。
+跑一次即挖出**三个 P0**，都在主代码里，都不是内存替身能看见的形状。
 
 ## 1. 为什么必须真库
 
@@ -11,9 +11,9 @@
 `trade_order_move` 审计、五根状态轴在同一条 CAS 上的推进。这四样恰好是全仓唯一
 "错了一定静默"的地方——列/绑定/约束与领域契约不一致时，内存台架一声不响。
 
-## 2. P0-A：仲裁案卷写密文、读明文（任何一次立案之后订单永久读不回）
+## 2. P0-A：案卷写密文、读明文（任何一次 CAS 写之后订单永久读不回）
 
-`JooqSecondhandOrderRepository` 写侧把案卷加密进 `secondhand_arbitration.doc_ciphertext`：
+`JooqSecondhandOrderRepository` 写侧把案卷加密进 `secondhand_order_arbitration.doc_ciphertext`：
 
 ```java
 // 第 228 行
@@ -28,10 +28,12 @@ List<ArbitrationCase> arbitrations = ArbitrationDocCodec.fromJson(
         row.get(ARBITRATIONS_CIPHERTEXT), orderId);   // ← 修复前
 ```
 
-后果不是"读不到案卷"，而是**整个订单一律读不了**：`fromJson` 撞见二进制首字节就抛
-`V2Exception("订单 … 的仲裁案卷解码失败: Illegal character ((CTRL-CHAR, code 1)) …")`。
-`load()` 是每个命令的第一步，所以任何一次 `fileArbitration` 成功之后，该订单的
-详情/发货/退款/放款/仲裁全部 500，且没有回退路径——买家已发货的钱就此卡死在担保户。
+后果不是"读不到案卷"，而是**任何一次 CAS 写之后，整个订单一律读不回**：`compareAndSet` 在
+状态行更新成功后**无条件**重写案卷密文行（哪怕聚合里一个仲裁案都没有，`toJson(List.of())` 也要加密落库），
+于是下一次 `load()` 就把密文容器喂给了 JSON 解析器。`load()` 是每个命令的第一步，
+所以真实影响面不是"发过仲裁的单子"，而是**付过款的每一单**：付款通知本身是一次 CAS，
+之后详情/发货/退款/放款/仲裁全部 500，且没有回退路径——买家的钱就此卡死在担保户。
+（变异检验 M1 里 `preShipmentRefundClosesOnChannelReceipt` 这一路**根本没立案仲裁**，也照样炸，见第 5 节。）
 
 修法：读侧按同一 AAD 解密，空容器（无案卷的行）保持 null 交给 codec 处理。
 
@@ -108,18 +110,21 @@ IT 的 T1 因此扩成"在途被拒 → 回执落地 → 按净额 (10000−3000
 | `buyerReceiptThenEscrowRelease` | 管理员无审批引用的强制确认收货 = `ADMIN_ACTION_REQUIRES_APPROVAL`；路人代确认 = `ACCESS_DENIED`；确认→放款命令 `PENDING`（**缺陷留档**，见 `w2-5-settlement-loop.md`）；重复申请放款返回 `DUPLICATE` 且库里仍只有 1 条；结算回执把两轴落到 `SETTLED`+`RELEASED` |
 | `cancelledOrderCannotBeRevivedByReleaseRuling` | 已取消/未发货订单的放款裁决写得进案卷、执行必被拒（`SETTLEMENT_NOT_ELIGIBLE`），且**不留任何资金命令**；另钉 `CANCELLED → COMPLETED` 本身即非法迁移（终态保护不依赖上面那道守卫） |
 
-## 5. 鉴别力自证（变异检验，不是"应该能抓到"）
+## 5. 鉴别力自证（三处修复各自承重，逐个抽掉重跑）
 
-在隔离工作树 `feige-campus-w2verify @ 3ce8f17c` 里把主代码改回原样，同一命令重跑：
+工作树 `feige-campus-w2mut @ b4a7e717 + 仅 W2 的 9 个文件`（一次性 scratch 树，跑完即 `git worktree remove`；
+它与验证树分开，是为了让变异态不污染门禁跑），
+命令固定 `mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=SecondhandArbitrationSettlementIT`：
 
-- **两处修复同时回退**（`_w2-5-mutation.log`）：`Tests run: 5, Failures: 3, Errors: 2` —— 5 例全红，
-  失败信息全部是 `仲裁案卷解码失败: Illegal character ((CTRL-CHAR, code 1))`，即 P0-A 的直接现场。
-- **只回退领域不变量**（`_w2-5-mutation2.log`）：`Tests run: 5, Failures: 0, Errors: 1`，
-  唯一红的是 `shippedOrderRefundsThroughArbitrationOnly:153 ? V2 履约/完成态必须已完成付款` ——
-  P0-B 被单独、可定位地钉住，说明两条修复各自都是承重的。
-- 两处都改回来：`Tests run: 5, Failures: 0, Errors: 0`（`_w2-5-run.log`）。
+| 变异 | 结果 | 现场 |
+|---|---|---|
+| **M1** 同时抽掉 解密修复 + 不变量 + 放款在途守卫 | `Tests run: 5, Failures: 3, Errors: 2`（5 例全红） | 两处 ERROR 直接是 `JooqSecondhandOrderRepository.map:315 → 仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1))`；三处 FAILURE 是"该给的领域错误码全部退化成了 `INTERNAL_ERROR`"：T1 期望 `TRADE_ALREADY_SHIPPED`（`:145`）、T3 期望 `TRADE_STATE_TRANSITION_DENIED`（`:266`）、T4 期望 `ADMIN_ACTION_REQUIRES_APPROVAL`（`:299`）。**T3/T4 全程没有立案仲裁也照样炸**，坐实 P0-A 的影响面是"每一次 CAS 写之后"，不是"立案之后" |
+| **M2** 只抽掉领域不变量（保留解密修复与守卫） | `Tests run: 5, Failures: 0, Errors: 1` | 唯一红的正是 `shippedOrderRefundsThroughArbitrationThenReleasesNetBalance:153 ? V2 履约/完成态必须已完成付款`，落在裁决执行那一步 |
+| **M3** 只抽掉 `escrowReleaseCommand` 的在途守卫 | `Tests run: 5, Failures: 0, Errors: 1` | `…:176 Expecting code to raise a throwable` —— 退款在途时**卖家申请放款不再抛错，走通了**。按 `release()` 的固定动作，走通即必定投出一条 `ESCROW_RELEASE` 命令，金额 = `sellerPayout(heldBalance) = 10000 × 98% = 9800` 分（该算法本身由 T2 实测钉住：`8800 → 8624`）；与已挂着的 `ESCROW_REFUND(3000)` 合计 **12800 分 > 担保资金 10000 分**。P0-C 不是纸面推演，"在途金额不进 refundedAmount"这条差值就是会被放出去的钱 |
+| 三处都在（最终版） | `Tests run: 5, Failures: 0, Errors: 0` | 摘录末段 `BUILD SUCCESS` |
 
-原始日志：本目录 `_w2-5-run.log` / `_w2-5-mutation.log` / `_w2-5-mutation2.log`（收口后改名留存）。
+脚本 `_mutation-chain.sh` / `_gate-chain.sh` / `_head-verify.sh` 可整链复跑；
+关键日志摘录（GBK → UTF-8 后逐段 grep 的原文行）留档在 **`w2-5-mutation-evidence.txt`**。
 
 ## 6. 夹具上的两条事实（写在这里省别人的时间）
 

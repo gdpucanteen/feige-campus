@@ -1,0 +1,33 @@
+############ _w2-5-mutation.log
+[ERROR] Tests run: 5, Failures: 3, Errors: 2, Skipped: 0, Time elapsed: 25.61 s <<< FAILURE! -- in 二手退款→仲裁→强制完成→放款（真库全链路）
+ but was: INTERNAL_ERROR
+订单 01a0c080-1bfd-7cfd-a3c5-d3b81eea14aa 的仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1)): only regular white space (\r, \n, \t) is allowed between tokens
+ but was: INTERNAL_ERROR
+ but was: INTERNAL_ERROR
+订单 01a0c080-1cd8-785b-b5a0-58d9222dbaa5 的仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1)): only regular white space (\r, \n, \t) is allowed between tokens
+[ERROR]   SecondhandArbitrationSettlementIT.buyerReceiptThenEscrowRelease:298->lambda$buyerReceiptThenEscrowRelease$13:299 
+ but was: INTERNAL_ERROR
+[ERROR]   SecondhandArbitrationSettlementIT.preShipmentRefundClosesOnChannelReceipt:265->lambda$preShipmentRefundClosesOnChannelReceipt$11:266 
+ but was: INTERNAL_ERROR
+[ERROR]   SecondhandArbitrationSettlementIT.shippedOrderRefundsThroughArbitrationThenReleasesNetBalance:144->lambda$shippedOrderRefundsThroughArbitrationThenReleasesNetBalance$2:145 
+ but was: INTERNAL_ERROR
+[ERROR]   SecondhandArbitrationSettlementIT.cancelledOrderCannotBeRevivedByReleaseRuling:340 ? V2 订单 01a0c080-1bfd-7cfd-a3c5-d3b81eea14aa 的仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1)): only regular white space (\r, \n, \t) is allowed between tokens
+[ERROR]   SecondhandArbitrationSettlementIT.ruledReleaseEscrowCompletesOrderAndQueuesOneCommand:220 ? V2 订单 01a0c080-1cd8-785b-b5a0-58d9222dbaa5 的仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1)): only regular white space (\r, \n, \t) is allowed between tokens
+[ERROR] Tests run: 5, Failures: 3, Errors: 2, Skipped: 0
+[INFO] BUILD FAILURE
+############ _w2-5-mutation2.log
+[ERROR] Tests run: 5, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 27.03 s <<< FAILURE! -- in 二手退款→仲裁→强制完成→放款（真库全链路）
+[ERROR]   SecondhandArbitrationSettlementIT.shippedOrderRefundsThroughArbitrationThenReleasesNetBalance:153 ? V2 履约/完成态必须已完成付款
+[ERROR] Tests run: 5, Failures: 0, Errors: 1, Skipped: 0
+[INFO] BUILD FAILURE
+############ _w2-5-mutation3.log
+[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 34.51 s <<< FAILURE! -- in 二手退款→仲裁→强制完成→放款（真库全链路）
+Expecting code to raise a throwable.
+[ERROR]   SecondhandArbitrationSettlementIT.shippedOrderRefundsThroughArbitrationThenReleasesNetBalance:176 
+Expecting code to raise a throwable.
+[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+############ _w2-5-run.log
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 41.83 s -- in 二手退款→仲裁→强制完成→放款（真库全链路）
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
