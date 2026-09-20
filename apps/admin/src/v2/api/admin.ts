@@ -114,8 +114,12 @@ export function createAnnouncement(body: Schemas['AnnouncementCreateRequest'], o
   return apiClient.post<Schemas['Announcement']>(ADMIN_PATHS.announcements, body, options)
 }
 
-export function releasePage(body: Schemas['PageReleaseRequest'], options?: RequestOptions): Promise<Schemas['PageTemplate']> {
-  return apiClient.post<Schemas['PageTemplate']>(ADMIN_PATHS.pages, body, options)
+/**
+ * 发布/回滚是异步受理：契约 202 返回的是**发布单**（PageReleaseReceipt），
+ * 不是模板行。把返回类型写成 PageTemplate 会让页面读到 undefined 的 revision/state。
+ */
+export function releasePage(body: Schemas['PageReleaseRequest'], options?: RequestOptions): Promise<Schemas['PageReleaseReceipt']> {
+  return apiClient.post<Schemas['PageReleaseReceipt']>(ADMIN_PATHS.pages, body, options)
 }
 
 export function createActivity(body: Schemas['ActivityCreateRequest'], options?: RequestOptions): Promise<Schemas['Activity']> {

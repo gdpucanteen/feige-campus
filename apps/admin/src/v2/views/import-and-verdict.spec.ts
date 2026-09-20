@@ -1,0 +1,187 @@
+/**
+ * 课程导入与评价裁决两页的测试。
+ *
+ * 课程导入是写库动作，所以钉子全在"发出去之前先把形状校验做完"：
+ * 行数组非合法 JSON 数组不许发、CSV 不给选项、试算与真导入的文案分开。
+ * 评价裁决只有隐藏/恢复两条出口，改写按钮必须按住。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createGlobalConfig } from '@/test/mount-helper'
+import { V2ApiError } from '../api/client'
+import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+type CourseRow = Schemas['Course']
+type RatingRow = Schemas['Rating']
+
+const mockAdminApi = {
+  listCourses: vi.fn(),
+  importCourses: vi.fn(),
+  listRatings: vi.fn(),
+  moderateRating: vi.fn(),
+}
+vi.mock('../api/admin', () => mockAdminApi)
+
+const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+
+const ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
+
+function course(overrides: Partial<CourseRow> = {}): CourseRow {
+  return { id: ID, tenantId: '101', code: 'CS101', name: '计算机导论', creditBps: 300, ...overrides } as CourseRow
+}
+
+function rating(overrides: Partial<RatingRow> = {}): RatingRow {
+  return {
+    id: ID, tenantId: '101', targetType: 'COURSE', targetId: ID, scoreBps: 4500,
+    comment: '讲得清楚', state: 'PUBLISHED', createdAt: '2026-09-18T02:30:00Z', ...overrides,
+  } as RatingRow
+}
+
+async function mountPage(path: './courses/index.vue' | './ratings/index.vue') {
+  const mod = path === './courses/index.vue' ? await import('./courses/index.vue') : await import('./ratings/index.vue')
+  const wrapper = mount(mod.default, createGlobalConfig())
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  mockAdminApi.listCourses.mockResolvedValue({ items: [course()], nextCursor: null, hasMore: false })
+  mockAdminApi.importCourses.mockResolvedValue({
+    jobId: 'batch-2026-1', state: 'SUCCEEDED', totalRows: 1, importedRows: 1, failedRows: 0,
+  })
+  mockAdminApi.listRatings.mockResolvedValue({ items: [rating()], nextCursor: null, hasMore: false })
+  mockAdminApi.moderateRating.mockResolvedValue(rating({ state: 'REMOVED' }))
+})
+
+describe('课程列表与导入页（V2）', () => {
+  it('首屏带 keyword 参数并声明本地筛选；学分口径由纯函数负责', async () => {
+    const wrapper = await mountPage('./courses/index.vue')
+    expect(mockAdminApi.listCourses).toHaveBeenCalledWith({ keyword: undefined, limit: 20 })
+    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
+    expect(wrapper.vm.optional(undefined)).toBe('未下发')
+    // 注：createGlobalConfig 的 ElTable 桩用自己的假行渲染插槽，DOM 里永远看不到真数据，
+    // 所以列内容只能在 vm 上断言（×100 学分的换算口径由 shared/format.spec.ts 直接钉）。
+    expect(wrapper.vm.list.rows.value[0].creditBps).toBe(300)
+    wrapper.unmount()
+  })
+
+  it('试算：dryRun 原样发送，回执文案不谎称已导入', async () => {
+    const wrapper = await mountPage('./courses/index.vue')
+    wrapper.vm.openImport()
+    wrapper.vm.importForm.semesterCode = '2026-2027-1'
+    wrapper.vm.importForm.dryRun = true
+    wrapper.vm.importForm.rowsJson = '[{"courseCode":"CS101","courseName":"计算机导论","credit":3}]'
+    await wrapper.vm.submitImport()
+    await flushPromises()
+    expect(mockAdminApi.importCourses).toHaveBeenCalledWith({
+      semesterCode: '2026-2027-1',
+      format: 'JSON',
+      rows: [{ courseCode: 'CS101', courseName: '计算机导论', credit: 3 }],
+      dryRun: true,
+    })
+    expect(mockElMessage.success).toHaveBeenCalledWith('试算完成（未写库）')
+    expect(wrapper.vm.receiptVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['非 JSON', 'not json'],
+    ['不是数组', '{"courseCode":"CS101"}'],
+    ['空数组', '[]'],
+    ['缺 courseCode', '[{"courseName":"x"}]'],
+    ['缺 courseName', '[{"courseCode":"x"}]'],
+    ['credit 为负', '[{"courseCode":"a","courseName":"b","credit":-1}]'],
+    ['weekParity 非法', '[{"courseCode":"a","courseName":"b","weekParity":"WEEKDAY"}]'],
+  ])('行数组非法（%s）：本地拦住，不发请求', async (_label, raw) => {
+    const wrapper = await mountPage('./courses/index.vue')
+    wrapper.vm.openImport()
+    wrapper.vm.importForm.semesterCode = '2026-1'
+    wrapper.vm.importForm.rowsJson = raw
+    await wrapper.vm.submitImport()
+    expect(mockAdminApi.importCourses).not.toHaveBeenCalled()
+    expect(wrapper.vm.importError).not.toBe('')
+    wrapper.unmount()
+  })
+
+  it('学期代码为空 / 学期起点格式错：都不发请求', async () => {
+    const wrapper = await mountPage('./courses/index.vue')
+    wrapper.vm.openImport()
+    wrapper.vm.importForm.rowsJson = '[{"courseCode":"a","courseName":"b"}]'
+    await wrapper.vm.submitImport()
+    expect(mockAdminApi.importCourses).not.toHaveBeenCalled()
+    expect(wrapper.vm.importError).toContain('学期代码')
+
+    wrapper.vm.importForm.semesterCode = '2026-1'
+    wrapper.vm.importForm.semesterStartDate = '2026/09/01'
+    await wrapper.vm.submitImport()
+    expect(mockAdminApi.importCourses).not.toHaveBeenCalled()
+    expect(wrapper.vm.importError).toContain('YYYY-MM-DD')
+    wrapper.unmount()
+  })
+
+  it('显式批次键与学期起点都会进入请求体（重放同批要能钉住同一把键）', async () => {
+    const wrapper = await mountPage('./courses/index.vue')
+    wrapper.vm.openImport()
+    wrapper.vm.importForm.semesterCode = '2026-1'
+    wrapper.vm.importForm.batchKey = ' import-2026-09-20 '
+    wrapper.vm.importForm.dryRun = false
+    wrapper.vm.importForm.rowsJson = '[{"courseCode":"a","courseName":"b"}]'
+    await wrapper.vm.submitImport()
+    await flushPromises()
+    expect(mockAdminApi.importCourses).toHaveBeenCalledWith(expect.objectContaining({
+      batchKey: 'import-2026-09-20', dryRun: false,
+    }))
+    wrapper.unmount()
+  })
+})
+
+describe('评价申诉裁决页（V2）', () => {
+  it('首屏带 state 参数并声明本地筛选', async () => {
+    const wrapper = await mountPage('./ratings/index.vue')
+    expect(mockAdminApi.listRatings).toHaveBeenCalledWith({ state: undefined, limit: 20 })
+    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
+    wrapper.unmount()
+  })
+
+  it('隐藏裁决：verdict=REMOVED + 依据进请求，成功后按服务端回读的状态显示', async () => {
+    const wrapper = await mountPage('./ratings/index.vue')
+    wrapper.vm.openVerdict(wrapper.vm.list.rows.value[0], 'REMOVED')
+    wrapper.vm.reason = '  与订单事实不符，申诉成立  '
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.moderateRating).toHaveBeenCalledWith({
+      ratingId: ID, verdict: 'REMOVED', reason: '与订单事实不符，申诉成立',
+    })
+    expect(mockElMessage.success).toHaveBeenCalledWith('裁决已生效：已移除')
+    wrapper.unmount()
+  })
+
+  it('依据不足 2 字符不发请求，相位不留在 submitting', async () => {
+    const wrapper = await mountPage('./ratings/index.vue')
+    wrapper.vm.openVerdict(wrapper.vm.list.rows.value[0], 'UPHELD')
+    wrapper.vm.reason = '短'
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.moderateRating).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('裁决依据至少 2 个字符（进审计）')
+    expect(wrapper.vm.list.phase.value).not.toBe('submitting')
+    wrapper.unmount()
+  })
+
+  it('RESOURCE_NOT_FOUND：他校评价不可见时如实呈现', async () => {
+    mockAdminApi.moderateRating.mockRejectedValueOnce(new V2ApiError({
+      code: 'RESOURCE_NOT_FOUND', number: 40_400, httpStatus: 404, message: '评价不在当前学校可见范围',
+      traceId: 'tr-9', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage('./ratings/index.vue')
+    wrapper.vm.openVerdict(wrapper.vm.list.rows.value[0], 'UPHELD')
+    wrapper.vm.reason = '体验与记录一致'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('不在当前学校可见范围'))
+    expect(wrapper.vm.list.phase.value).toBe('success')
+    wrapper.unmount()
+  })
+})
