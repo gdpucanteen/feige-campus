@@ -1,0 +1,166 @@
+# VC-150 变异对照（mutate-check）2026-09-21 03:13 +08:00
+# 判定力检验：把候选迁移 V24__errand_rider_income_nullable.sql（列改 NULLable DEFAULT NULL，
+# 全文见 decision-brief.md §候选 DDL）临时放入迁移链后复跑同一条 IT——
+# 预期两条先红用例翻绿。实际：Tests run: 3, Failures: 0, Errors: 0，BUILD SUCCESS。
+# 这同时证明：(a) 判定用例真能检出该缺陷（变异前后一红一绿）；(b) 候选 DDL 真的修复它。
+# 注意：V24 仅为对照件，拍板（执行文档 §7 第 14 项）通过前不得提交；对照跑完已从工作树删除。
+# 运行时/树身份/命令与 red-before-fix.txt 相同（差异：-pl feige-bootstrap 不带 -am，模块已编译；
+# 迁移链含临时 V24）。以下为 mvn 原始输出全量（未裁剪）：
+# =====================================================================================
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 47 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-bootstrap ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+03:13:05.035 [main] INFO com.tngtech.archunit.ArchConfiguration -- Reading ArchUnit properties from file:/C:/Users/Admin/AppData/Local/Temp/fg-L6-campus/server-v2/feige-bootstrap/target/test-classes/archunit.properties
+[INFO] Running VC-150 跑腿骑手收益列与聚合'NULL=未固化'契约（真库）：非完成态读/写各一条先红 + 完成态对照
+03:13:05.194 [main] INFO org.testcontainers.images.PullPolicy -- Image pull policy will be performed by: DefaultPullPolicy()
+03:13:05.197 [main] INFO org.testcontainers.utility.ImageNameSubstitutor -- Image name substitution will be performed by: DefaultImageNameSubstitutor (composite of 'ConfigurationFileImageNameSubstitutor' and 'PrefixingImageNameSubstitutor')
+03:13:05.232 [main] INFO org.testcontainers.DockerClientFactory -- Testcontainers version: 1.21.4
+03:13:05.408 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Loaded org.testcontainers.dockerclient.NpipeSocketClientProviderStrategy from ~/.testcontainers.properties, will try it first
+03:13:05.641 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Found Docker environment with local Npipe socket (npipe:////./pipe/docker_engine)
+03:13:05.642 [main] INFO org.testcontainers.DockerClientFactory -- Docker host IP address is localhost
+03:13:05.656 [main] INFO org.testcontainers.DockerClientFactory -- Connected to docker: 
+  Server Version: 29.8.0
+  API Version: 1.56
+  Operating System: Docker Desktop
+  Total Memory: 31723 MB
+  Labels: 
+    com.docker.desktop.address=npipe://\\.\pipe\docker_cli
+03:13:05.726 [main] INFO tc.testcontainers/ryuk:0.12.0 -- Creating container for image: testcontainers/ryuk:0.12.0
+03:13:05.797 [main] INFO org.testcontainers.utility.RegistryAuthLocator -- Credential helper/store (docker-credential-desktop) does not have credentials for https://index.docker.io/v1/
+03:13:05.938 [main] INFO tc.testcontainers/ryuk:0.12.0 -- Container testcontainers/ryuk:0.12.0 is starting: b77b50e79bbfa12a627a0e5cb33528b03eaab288127ad469dd096d6b1ca0d5a8
+03:13:06.178 [main] INFO tc.testcontainers/ryuk:0.12.0 -- Container testcontainers/ryuk:0.12.0 started in PT0.4519358S
+03:13:06.184 [main] INFO org.testcontainers.utility.RyukResourceReaper -- Ryuk started - will monitor and terminate Testcontainers containers on JVM exit
+03:13:06.184 [main] INFO org.testcontainers.DockerClientFactory -- Checking the system...
+03:13:06.184 [main] INFO org.testcontainers.DockerClientFactory -- ?? Docker server version should be at least 1.6.0
+03:13:06.187 [main] INFO tc.mysql:8.4 -- Creating container for image: mysql:8.4
+03:13:06.305 [main] INFO tc.mysql:8.4 -- Container mysql:8.4 is starting: 6d8e0594dcf7261ff0d7a0c851e92805c1410d5bd4ccf6f6707590265333eeaf
+03:13:06.469 [main] INFO tc.mysql:8.4 -- Waiting for database connection to become available at jdbc:mysql://localhost:53133/feige_campus_v2 using query 'SELECT 1'
+03:13:16.158 [main] INFO tc.mysql:8.4 -- Container mysql:8.4 started in PT9.9716074S
+03:13:16.159 [main] INFO tc.mysql:8.4 -- Container is started (JDBC URL: jdbc:mysql://localhost:53133/feige_campus_v2)
+03:13:16.583 [main] INFO org.flywaydb.core.internal.resource.ResourceNameValidator -- 23 SQL migrations were detected but not run because they did not follow the filename convention.
+03:13:16.584 [main] INFO org.flywaydb.core.internal.resource.ResourceNameValidator -- Set 'validateMigrationNaming' to true to fail fast and see a list of the invalid file names.
+03:13:16.604 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:mysql://localhost:53133/feige_campus_v2 (MySQL 8.4)
+03:13:16.670 [main] WARN org.flywaydb.core.internal.database.base.Database -- Flyway upgrade recommended: MySQL 8.4 is newer than this version of Flyway and support has not been tested. The latest supported version of MySQL is 8.1.
+03:13:16.730 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table `feige_campus_v2`.`flyway_schema_history` does not exist yet
+03:13:16.736 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 24 migrations (execution time 00:00.052s)
+03:13:16.762 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table `feige_campus_v2`.`flyway_schema_history` ...
+03:13:16.882 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema `feige_campus_v2`: << Empty Schema >>
+03:13:16.922 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "1 - v2 baseline"
+03:13:16.977 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:17.036 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:17.385 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:17.385 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:17.510 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:17.565 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:18.017 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:18.060 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:18.119 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:18.681 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "2 - v2 money and audit"
+03:13:18.744 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:19.288 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:19.658 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "3 - schema catalog"
+03:13:19.703 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:19.737 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "4 - historical id map"
+03:13:19.984 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "5 - outbox inbox jobs"
+03:13:20.196 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:20.516 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:20.517 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:20.574 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "6 - search and read models"
+03:13:20.900 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:21.026 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:21.252 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "7 - community operation course ai"
+03:13:21.323 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:21.323 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:22.838 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:23.056 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "8 - identity runtime facts"
+03:13:23.374 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "9 - identity persistence columns"
+03:13:23.923 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:24.218 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:24.258 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "10 - school domain suffix"
+03:13:24.739 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "11 - school version column"
+03:13:25.063 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "12 - content facts shares mirror"
+03:13:25.249 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:26.104 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:26.755 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "13 - social port alignment"
+03:13:27.087 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "14 - commerce state machine persistence"
+03:13:27.786 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "15 - money adapter columns"
+03:13:28.654 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:28.757 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "16 - platform adapter cas columns"
+03:13:29.053 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "17 - platform adapter fact columns"
+03:13:29.190 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.410 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.410 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.445 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "18 - commerce listing and rider self service"
+03:13:29.585 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.643 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "19 - profile privacy settings"
+03:13:29.677 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.677 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.677 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.677 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.677 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+03:13:29.700 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "20 - money job params and checkout params"
+03:13:29.883 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "21 - errand order paid at"
+03:13:29.986 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "22 - content submitted at"
+03:13:30.122 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "23 - payment biz ref"
+03:13:30.237 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "24 - errand rider income nullable"
+03:13:30.354 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Successfully applied 24 migrations to schema `feige_campus_v2`, now at version v24 (execution time 00:12.616s)
+03:13:31.028 [main] INFO org.jooq.Constants -- 
+                                      
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@  @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@  @@  @@    @@@@@@@@@@
+@@@@@@@@@@  @@@@  @@  @@    @@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@    @@  @@  @@@@  @@@@@@@@@@
+@@@@@@@@@@    @@  @@  @@@@  @@@@@@@@@@
+@@@@@@@@@@        @@  @  @  @@@@@@@@@@
+@@@@@@@@@@        @@        @@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@  @@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@  Thank you for using jOOQ 3.19.35 (Build date: 2026-06-04T07:55Z)
+                                      
+03:13:31.045 [main] INFO org.jooq.Constants -- 
+
+jOOQ tip of the day: By default, all user values generate implicit bind values in jOOQ. But you can use DSL.val() explicitly, or create inline values (constants, literals) using DSL.inline(), too: https://www.jooq.org/doc/latest/manual/sql-building/bind-values/
+
+03:13:31.122 [main] INFO org.jooq.impl.DefaultExecuteContext.logVersionSupport -- Version                  : Database version is supported by dialect SQLDialect.MYSQL: 8.4.11
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 26.52 s -- in VC-150 跑腿骑手收益列与聚合'NULL=未固化'契约（真库）：非完成态读/写各一条先红 + 完成态对照
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  29.490 s
+[INFO] Finished at: 2026-09-21T03:13:32+08:00
+[INFO] ------------------------------------------------------------------------
