@@ -195,3 +195,15 @@ $ node scripts/v2/check-schema-catalog.mjs
   schema-catalog 20+/110/0；assert-v2-only hits=0。
 - 已知问题：`ConcurrentRefundTest` 并发偶发翻红（预存在 flaky，待专项）；
   `payments bizType/bizId` 列不存在（交接 §16 误记勘误），需补列迁移。
+
+## 11. 2026-09-20 续作轮 II：Task 11 第二批（users/contents 类型化 + V22）
+
+明细见 `HANDOFF-2026-09-19.md` §21。要点：
+
+- `admin/users` 类型化（role 走 membership 标量子查询）；`admin/contents` 类型化
+  （V22 补 `content.submitted_at`，聚合三处回填，author 升级为 AuthorSnapshotPublic 形状）。
+- `ai/usage` 加入响应豁免（诚实 503，论证入表）；pages 发布回执契约对齐（PageReleaseReceipt）。
+- 门禁：单测/IT/spotbugs 全绿（单测 1538、IT 63、spotbugs 0）；契约棘轮 110/RESPONSE 17；
+  schema-catalog 22/110/0。
+- 剩余 12 条漂移全部定性：auditLogId×3（审计矩阵）、author.verification×4（缓存端口扩展）、
+  payments bizType/bizId×4（V23 补列+写路径）、PageRelease×1（publishedAt 空值语义）。
