@@ -397,6 +397,94 @@ export const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // V2 平行页面族（交接 §24 W7）：走 /api/v2 客户端与 V2 独立会话，与上面的 V1 页面族互不接管。
+  // 刻意不带 i18nKey：菜单文案用 meta.title 回退，等 V2 收口替换 V1 菜单时再一次性进语言包。
+  {
+    path: '/v2',
+    component: Layout,
+    redirect: '/v2/session',
+    meta: { title: 'V2 平行页面', icon: 'Connection', roles: ['admin'] },
+    children: [
+      {
+        path: 'session',
+        name: 'V2Session',
+        component: () => import('@/v2/views/login/index.vue'),
+        meta: { title: 'V2 会话', icon: 'Key', roles: ['admin'] },
+      },
+      {
+        path: 'users',
+        name: 'V2Users',
+        component: () => import('@/v2/views/users/index.vue'),
+        meta: { title: '用户管理(V2)', icon: 'UserFilled', roles: ['admin'] },
+      },
+      {
+        path: 'contents',
+        name: 'V2Contents',
+        component: () => import('@/v2/views/content-review/index.vue'),
+        meta: { title: '内容审核(V2)', icon: 'CircleCheck', roles: ['admin'] },
+      },
+      {
+        path: 'orders',
+        name: 'V2Orders',
+        component: () => import('@/v2/views/orders/index.vue'),
+        meta: { title: '订单管理(V2)', icon: 'ShoppingCart', roles: ['admin'] },
+      },
+      {
+        path: 'verifications',
+        name: 'V2Verifications',
+        component: () => import('@/v2/views/verification-review/index.vue'),
+        meta: { title: '认证审核(V2)', icon: 'Medal', roles: ['admin'] },
+      },
+      {
+        path: 'pages',
+        name: 'V2Pages',
+        component: () => import('@/v2/views/page-release/index.vue'),
+        meta: { title: '页面发布(V2)', icon: 'Files', roles: ['admin'] },
+      },
+      {
+        path: 'announcements',
+        name: 'V2Announcements',
+        component: () => import('@/v2/views/announcements/index.vue'),
+        meta: { title: '公告管理(V2)', icon: 'Notification', roles: ['admin'] },
+      },
+      {
+        path: 'feedback',
+        name: 'V2Feedback',
+        component: () => import('@/v2/views/feedback/index.vue'),
+        meta: { title: '反馈工单(V2)', icon: 'ChatLineRound', roles: ['admin'] },
+      },
+      {
+        path: 'ratings',
+        name: 'V2Ratings',
+        component: () => import('@/v2/views/ratings/index.vue'),
+        meta: { title: '评价申诉(V2)', icon: 'Star', roles: ['admin'] },
+      },
+      {
+        path: 'courses',
+        name: 'V2Courses',
+        component: () => import('@/v2/views/courses/index.vue'),
+        meta: { title: '课程管理(V2)', icon: 'Reading', roles: ['admin'] },
+      },
+      {
+        path: 'boards',
+        name: 'V2Boards',
+        component: () => import('@/v2/views/boards/index.vue'),
+        meta: { title: '板块列表(V2)', icon: 'Grid', roles: ['admin'] },
+      },
+      {
+        path: 'activities',
+        name: 'V2Activities',
+        component: () => import('@/v2/views/activities/index.vue'),
+        meta: { title: '活动列表(V2)', icon: 'Calendar', roles: ['admin'] },
+      },
+      {
+        path: 'audit-logs',
+        name: 'V2AuditLogs',
+        component: () => import('@/v2/views/audit-logs/index.vue'),
+        meta: { title: '操作审计(V2)', icon: 'Tickets', roles: ['admin'] },
+      },
+    ],
+  },
   // FE-001修复: 404 兜底路由 — 访问不存在的路径时显示 404 页面而非空白
   {
     path: '/:pathMatch(.*)*',

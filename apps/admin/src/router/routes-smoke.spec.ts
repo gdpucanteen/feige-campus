@@ -79,6 +79,30 @@ vi.mock('@/api/modules', () => {
 })
 
 // ── 3. 图表 / i18n / router composables 隔离 ──────────────────
+// V2 平行页面族走 src/v2/api/*（契约客户端），这里把它们换成"空游标页"桩：
+// 冒烟只验证视图可导入可挂载，不让 12 个页面在测试里各自发一次真 fetch。
+const V2_API_NAMES = vi.hoisted(() => ({
+  admin: [
+    'listAdminContents', 'moderateContent', 'listAdminUsers', 'actOnUser', 'listAdminOrders', 'actOnOrder',
+    'listAdminVerifications', 'approveVerification', 'rejectVerification', 'revokeVerification',
+    'listBoards', 'listAnnouncements', 'createAnnouncement', 'listPages', 'releasePage',
+    'listActivities', 'listCourses', 'importCourses', 'listRatings', 'moderateRating',
+    'listFeedback', 'replyFeedback', 'listAuditLogs', 'createExport', 'statsOverview',
+  ],
+  auth: ['login', 'logout', 'me'],
+}))
+
+function v2Module(names: string[]) {
+  const mod: Record<string, unknown> = {}
+  for (const name of names) {
+    mod[name] = () => Promise.resolve({ items: [], nextCursor: null, hasMore: false, accessToken: 'a', refreshToken: 'r', tokenType: 'Bearer', expiresInSeconds: 900 })
+  }
+  return mod
+}
+
+vi.mock('@/v2/api/admin', () => v2Module(V2_API_NAMES.admin))
+vi.mock('@/v2/api/auth', () => v2Module(V2_API_NAMES.auth))
+
 vi.mock('vue-echarts', () => ({ default: { name: 'VChart', template: '<div class="v-chart-mock" />' } }))
 vi.mock('echarts/core', () => ({ use: vi.fn() }))
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {}, SVGRenderer: {} }))
@@ -114,8 +138,8 @@ vi.mock('vue-router', () => ({
 
 // ── 4. 静态断言：路由表完整性 ──────────────────────────────────
 describe('路由表静态完整性', () => {
-  it('每个路由组件文件都存在于视图目录', () => {
-    const viewModules = import.meta.glob('/src/views/**/*.vue')
+  it('每个路由组件文件都存在（V1 视图目录 + V2 平行页面族）', () => {
+    const viewModules = { ...import.meta.glob('/src/views/**/*.vue'), ...import.meta.glob('/src/v2/views/**/*.vue') }
     const layoutKey = '/src/layout/index.vue'
     const missing: string[] = []
     for (const p of componentPaths) {
@@ -144,8 +168,9 @@ describe('路由表静态完整性', () => {
 
 // ── 5. 全视图动态导入 + 真实挂载 ───────────────────────────────
 describe('路由视图挂载冒烟', () => {
-  // 视图目录全部模块（layout 用静态 import 单测）
-  const viewModules = import.meta.glob('/src/views/**/*.vue')
+  // 视图目录全部模块（layout 用静态 import 单测）；V2 平行页面族一起挂，
+  // 否则"写了 12 个页面但没有任何一次真挂载"这种状态没人发现。
+  const viewModules = { ...import.meta.glob('/src/views/**/*.vue'), ...import.meta.glob('/src/v2/views/**/index.vue') }
 
   const toFsKey = (p: string) => p.replace(/^@\//, '/src/')
   const routeViewKeys = componentPaths.map(toFsKey).filter(k => k in viewModules)
