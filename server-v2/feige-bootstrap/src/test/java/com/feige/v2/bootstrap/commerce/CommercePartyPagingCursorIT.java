@@ -82,15 +82,22 @@ class CommercePartyPagingCursorIT {
     }
 
     @Test
-    @org.junit.jupiter.api.Disabled("生产缺陷待修（登记不静默修）：JooqErrandOrderRepository.java:98 声明了 "
-            + "errand_order.paid_at 字段，但真表没有这一列——V1 建表无此列，V14 A2 段给 errand_order 补列时漏了它"
-            + "（V14 只给 secondhand_order 加了 paid_at，见 V14__commerce_state_machine_persistence.sql:26）。"
-            + "适配器的 COLUMNS 投影（findById/findByOrderNo/findPageByParty/四个超时扫描）与 insert(:169)、"
-            + "compareAndSet(:204) 全部引用该列，真库上一律 1054 Unknown column——跑腿单的读和写在真库上是死的。"
-            + "MockConnection 语句形状单测照不进此缺陷，唯有真库 IT 能量出。修法需补迁移"
-            + " ADD COLUMN paid_at DATETIME(6) NULL，属生产代码/迁移变更，按纪律挂起本用例并在报告登记。")
+    @org.junit.jupiter.api.Disabled("仍被生产缺陷阻断（登记不静默修），2026-09-20 解除挂起实证后重新挂起，缺陷分两段："
+            + "【已修】JooqErrandOrderRepository.java:98 声明了 errand_order.paid_at 字段，但真表没有这一列——"
+            + "V1 建表无此列，V14 A2 段给 errand_order 补列时漏了它（V14 只给 secondhand_order 加了 paid_at，"
+            + "见 V14__commerce_state_machine_persistence.sql:26）。适配器的 COLUMNS 投影（findById/findByOrderNo/"
+            + "findPageByParty/四个超时扫描）与 insert(:169)、compareAndSet(:204) 全部引用该列，真库上一律 "
+            + "1054 Unknown column。已由 V21__errand_order_paid_at.sql 补列（DATETIME(6) NULL，对齐 secondhand_order）；"
+            + "解除挂起后 1054 实证消失，用例推进到聚合重构段。"
+            + "【未修·当前阻断根因】errand_order.rider_income_minor 是 NOT NULL DEFAULT 0（V1:430，后续迁移未改），"
+            + "而聚合契约是\"NULL=未固化\"：JooqErrandOrderRepository.minor(:368) 只把 NULL 折成 riderEarning=null，"
+            + "非 NULL（含列默认值 0）一律折成 Money 事实，ErrandOrder.checkInvariants(:635) 随即抛"
+            + "\"只有完成订单可以固化骑手收益\"——非完成态行在真库上无法重构；insert(:164)/compareAndSet(:199) "
+            + "对未固化收益写 NULL 又会被 NOT NULL 拒绝，跑腿单写路径同样死于该列。"
+            + "夹具无论填 0/1000 还是省略（落默认 0）都过不了，唯一修法是迁移把该列改 NULLable"
+            + "（并决策既有非完成态行的 0 值是否回填 NULL），属生产 schema 语义变更，超出当次授权，按纪律挂起待修。")
     @DisplayName("跑腿单当事人翻页：角色决定谓词列、他校同身份不串台；游标升序推进不重不漏、越界游标空页"
-            + "【挂起：被 errand_order.paid_at 缺列缺陷阻断】")
+            + "【挂起：paid_at 缺列已由 V21 修复，仍被 rider_income_minor 非空约束阻断】")
     void errandPartyPagingWalksCursorWithoutDupOrLoss() {
         long tenant = 9411L;
         long otherTenant = 9412L;
@@ -262,15 +269,20 @@ class CommercePartyPagingCursorIT {
                                               Instant acceptedAt) {
         PublicId id = PublicId.random();
         Instant now = Instant.now();
+        // 夹具携带资金事实（paid_minor + 双方账户）：行是 payment_state='PAID' 的已捕获资金态，
+        // 聚合重构不变量（ErrandOrder.checkInvariants）要求实付为正且付款/持有账户齐备，
+        // 缺了会在仓储读路径 map() 时被拒——这是夹具与聚合语义对齐，不是断言放宽。
         jdbc.update("INSERT INTO errand_order (id, tenant_id, order_no, requester_id, rider_id, campus_id,"
                 + " required_rider_tier, distance_meters, service_window_start, service_window_end,"
-                + " service_type, fee_minor, currency, rider_income_minor, platform_fee_minor, pickup_point,"
+                + " service_type, fee_minor, paid_minor, payer_account_id, holding_account_id, currency,"
+                + " rider_income_minor, platform_fee_minor, pickup_point,"
                 + " deliver_to_point, order_state, payment_state, settlement_state, accepted_at, version,"
                 + " created_at, updated_at)"
-                + " VALUES (?, ?, ?, ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 'CNY', 1000, 200, 'A1',"
+                + " VALUES (?, ?, ?, ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 1200, ?, ?, 'CNY', 1000, 200, 'A1',"
                 + " 'B2', ?, 'PAID', 'NOT_SETTLED', ?, 1, ?, ?)",
                 bytes(id), tenantId, tag, bytes(publisher), bytes(rider), bytes(PublicId.random()),
                 utc(now.plusSeconds(60)), utc(now.plusSeconds(3600)),
+                bytes(PublicId.random()), bytes(PublicId.random()),
                 acceptedAt == null ? "CREATED" : "PAID",
                 acceptedAt == null ? null : utc(acceptedAt), utc(now), utc(now));
         return id.value();
