@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { NetworkError, V2ApiError } from '../../api/client'
-import { describeActionFailure, describeLoadFailure, kindOfCode, presentError } from './errors'
+import { describeActionFailure, describeFailure, describeLoadFailure, kindOfCode, presentError } from './errors'
 
 function envelope(code: string, message = '', overrides: Partial<{ httpStatus: number; retryable: boolean; traceId: string }> = {}): V2ApiError {
   return new V2ApiError({
@@ -74,5 +74,19 @@ describe('面向管理员的一句话', () => {
     const text = describeActionFailure(envelope('OPTIMISTIC_LOCK_CONFLICT', '版本不一致'))
     expect(text).toContain('版本不一致')
     expect(text).toContain('列表已刷新')
+  })
+
+  // 2026-09-21 复查补的：认证审核页那条"非版本冲突"的失败分支并没有刷新列表，
+  // 用它就会对着管理员说一句没做过的事 ⇒ 中性呈现必须是独立的一条。
+  it('describeFailure 只给消息+码+trace，不承诺任何后续动作', () => {
+    const text = describeFailure(envelope('STUDENT_VERIFICATION_REJECTED', '该认证已驳回', { traceId: 'tr-9' }))
+    expect(text).toBe('该认证已驳回（STUDENT_VERIFICATION_REJECTED · trace tr-9）')
+    expect(text).not.toContain('列表已刷新')
+    expect(text).not.toContain('重新登录')
+  })
+
+  it('动作失败落到未知码时也用中性呈现（不硬编行为承诺）', () => {
+    expect(describeActionFailure(envelope('STUDENT_VERIFICATION_REJECTED', '不能重复驳回', { traceId: 'tr-9' })))
+      .toBe('不能重复驳回（STUDENT_VERIFICATION_REJECTED · trace tr-9）')
   })
 })

@@ -75,7 +75,11 @@ describe('内容审核与处置页（V2）', () => {
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
       state: undefined, reviewOnly: undefined, limit: 20,
     })
+    // 本地筛选与弹窗文案都由登记表驱动：W1 补齐服务端筛选后删条目，这两处会一起消失，
+    // 不会留下"看起来在筛"的空壳（users 页同一口径，见 users/index.spec.ts）。
+    expect(wrapper.vm.LOCAL_FILTER).toBe(true)
     expect(wrapper.vm.list.localNote.value).toContain('服务端不按 state/reviewOnly 过滤')
+    expect(wrapper.vm.NOTIFY_NOTICE).toContain('notifyAuthor')
     wrapper.unmount()
   })
 
@@ -143,6 +147,12 @@ describe('内容审核与处置页（V2）', () => {
     // 无送审时刻且不在待审态的那一行不算"送审队列"，不能被当成已送审
     expect(wrapper.vm.list.rows.value.map((item: ContentRow) => item.contentId))
       .toEqual(['0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'])
+    // 条件仍然原样发给服务端：这是"登记表是唯一开关"的另一半——服务端补上过滤后
+    // 只删登记条目就够了，页面不必再改一次查询串（当前服务端收下但不参与查询）。
+    await wrapper.vm.list.reload()
+    expect(mockAdminApi.listAdminContents).toHaveBeenLastCalledWith({
+      state: 'PUBLISHED', reviewOnly: true, limit: 20,
+    })
     wrapper.unmount()
   })
 

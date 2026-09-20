@@ -94,7 +94,7 @@
         </el-form-item>
       </el-form>
       <p class="v2-content-review__dialog-note">
-        契约的 notifyAuthor 当前服务端不参与裁决（不据此发通知），本页固定按缺省值发送、不提供开关；
+        notifyAuthor {{ NOTIFY_NOTICE || '服务端已消费' }}；补齐落点后这里要换成真开关，不是留着这句话。
         通过/拒绝会写入审核流水，其余六个动作走内容域的治理迁移。
       </p>
 
@@ -123,6 +123,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listAdminContents, moderateContent } from '../../api/admin'
+import { capabilityGap, capabilityNotice } from '../shared/capability'
 import {
   contentKindText,
   contentStateTag,
@@ -161,6 +162,14 @@ const ACTION_BY_STATE: Record<string, readonly ContentAction[]> = {
 }
 
 const stateFilter = ref('')
+/**
+ * 登记表是唯一开关：W1 把 state/reviewOnly 接进 SQL 之后删掉那条登记，
+ * 本页的本地筛选与口径说明会一起撤掉——不会留下一个"看起来在筛"的空壳。
+ */
+const CONTENT_STATE_GAP = 'GET /api/v2/admin/contents#state'
+const LOCAL_FILTER = capabilityGap(CONTENT_STATE_GAP) !== undefined
+const NOTIFY_NOTICE = capabilityNotice('POST /api/v2/admin/contents#notifyAuthor') ?? ''
+
 const reviewOnly = ref(false)
 
 const list = useCursorList<ContentRow, ContentListFilter>({
@@ -174,13 +183,15 @@ const list = useCursorList<ContentRow, ContentListFilter>({
     state: stateFilter.value || undefined,
     reviewOnly: reviewOnly.value || undefined,
   }),
-  local: (row, filter) => {
-    if (filter.state && row.state !== filter.state) return false
-    // "送审队列"= 有送审时刻或处于待审状态；submittedAt 未记录的历史行不能被判成"已送审"。
-    if (filter.reviewOnly && row.state !== 'PENDING_REVIEW' && !row.submittedAt) return false
-    return true
-  },
-  localLabel: '本地筛选（服务端不按 state/reviewOnly 过滤，只作用于已加载行）',
+  local: LOCAL_FILTER
+    ? (row, filter) => {
+        if (filter.state && row.state !== filter.state) return false
+        // "送审队列"= 有送审时刻或处于待审状态；submittedAt 未记录的历史行不能被判成"已送审"。
+        if (filter.reviewOnly && row.state !== 'PENDING_REVIEW' && !row.submittedAt) return false
+        return true
+      }
+    : undefined,
+  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state/reviewOnly 过滤，只作用于已加载行）' : undefined,
 })
 
 function asRow(row: unknown): ContentRow {
@@ -268,6 +279,8 @@ defineExpose({
   list,
   stateFilter,
   reviewOnly,
+  LOCAL_FILTER,
+  NOTIFY_NOTICE,
   dialogVisible,
   activeRow,
   activeAction,

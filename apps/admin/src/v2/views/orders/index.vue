@@ -130,7 +130,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { actOnOrder, listAdminOrders } from '../../api/admin'
-import { capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
+import { capabilityGap, capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
 import {
   bizTypeText,
   formatMoneyMinor,
@@ -163,16 +163,21 @@ const INTEGER_MINOR = /^\d+$/
 const bizTypeFilter = ref('')
 const stateFilter = ref('')
 
+/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
+const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/orders#bizType') !== undefined
+
 const list = useCursorList<OrderRow, { bizType?: BizType; state?: string }>({
   fetchPage: (query) => listAdminOrders(query),
   filter: () => ({
     bizType: bizTypeFilter.value === '' ? undefined : (bizTypeFilter.value as BizType),
     state: stateFilter.value.trim() || undefined,
   }),
-  local: (row, filter) =>
-    (!filter.bizType || row.bizType === filter.bizType)
-    && (!filter.state || row.state.toUpperCase().includes(filter.state.trim().toUpperCase())),
-  localLabel: '本地筛选（服务端不按 bizType/state 过滤，只作用于已加载行）',
+  local: LOCAL_FILTER
+    ? (row, filter) =>
+        (!filter.bizType || row.bizType === filter.bizType)
+        && (!filter.state || row.state.toUpperCase().includes(filter.state.trim().toUpperCase()))
+    : undefined,
+  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 bizType/state 过滤，只作用于已加载行）' : undefined,
 })
 
 function asRow(row: unknown): OrderRow {
@@ -291,6 +296,7 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
 }
 
 defineExpose({
+  LOCAL_FILTER,
   list,
   bizTypeFilter,
   stateFilter,

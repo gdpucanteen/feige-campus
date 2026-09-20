@@ -7,6 +7,13 @@
  *
  * 每条都写着**读到的服务端代码位置**（不是推测）。服务端补齐用例后，删除对应条目即可，
  * 页面会立刻把控件放开；不删就会继续禁用，宁可少给一个按钮也不给一个假按钮。
+ *
+ * `filter` 类条目是列表页本地筛选的唯一开关：页面用 `capabilityGap(key) !== undefined`
+ * 决定要不要挂本地谓词和"本地筛选"说明，所以删条目 = 谓词与说明一起撤掉，
+ * 不会留下"看起来在筛"的空壳。一条登记代表 notice 里列出的**那组参数**（如
+ * `orders#bizType` 的 notice 同时写 bizType 与 state），要切回服务端筛选就得整条删。
+ * 唯一例外是 boards 的名称过滤：契约里根本没有这个查询参数，它是纯客户端便利筛选，
+ * 不属于"服务端该过滤而没过滤"，因此不挂在这套开关上。
  */
 export type GapKind =
   /** 动作有枚举、服务端显式抛 CAPABILITY_NOT_CONFIGURED */
@@ -154,16 +161,46 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminReadController#contents → AdminQueryService.listWithinTenant',
   },
   {
+    key: 'GET /api/v2/admin/announcements#state',
+    kind: 'filter',
+    notice: '公告状态筛选服务端不参与查询，本页只做本地筛选',
+    evidence: 'V2AdminReadController#announcements → announcementsView(不带 state)',
+  },
+  {
+    key: 'GET /api/v2/admin/pages#state',
+    kind: 'filter',
+    notice: '页面模板状态筛选服务端不参与查询，本页只做本地筛选',
+    evidence: 'V2AdminReadController#pages → pagesView(不带 state)',
+  },
+  {
+    key: 'GET /api/v2/admin/activities#state',
+    kind: 'filter',
+    notice: '活动状态筛选服务端不参与查询，本页只做本地筛选',
+    evidence: 'V2AdminReadController#activities → activitiesView(不带 state)',
+  },
+  {
+    key: 'GET /api/v2/admin/courses#keyword',
+    kind: 'filter',
+    notice: '课程关键字筛选服务端不参与查询，本页只做本地筛选',
+    evidence: 'V2AdminReadController#courses → coursesView(不带 keyword)',
+  },
+  {
+    key: 'GET /api/v2/admin/ratings#state',
+    kind: 'filter',
+    notice: '评价状态筛选服务端不参与查询，本页只做本地筛选',
+    evidence: 'V2AdminReadController#ratings → ratingsView(不带 state)',
+  },
+  {
+    key: 'GET /api/v2/admin/feedback#state',
+    kind: 'filter',
+    notice: '反馈工单状态筛选服务端不参与查询，本页只做本地筛选',
+    evidence: 'V2AdminReadController#feedback → feedbacksView(不带 state)',
+  },
+  {
     key: 'GET /api/v2/admin/orders#bizType',
     kind: 'filter',
     notice: '业务类型与订单状态两个参数服务端当前不参与查询，本页只做本地筛选',
     evidence: 'V2AdminReadController#orders → AdminQueryService.listWithinTenant',
-  },
-  {
-    key: 'GET /api/v2/admin/audit-logs#actorId',
-    kind: 'field',
-    notice: 'actorId 只接受 UUIDv7 形状：填错（非 v7 或乱码）服务端返回 500 INTERNAL_ERROR 而不是 400，本页先在客户端把形状判住再发请求',
-    evidence: 'V2AdminReadController#auditLogs → PublicId.parse（真进程复现：actorId=not-a-uuid → 500）',
   },
   {
     key: 'GET /api/v2/admin/audit-logs#state',

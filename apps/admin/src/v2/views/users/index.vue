@@ -306,6 +306,7 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
 
 defineExpose({
   list,
+  LOCAL_FILTER,
   keyword,
   verificationFilter,
   dialogVisible,

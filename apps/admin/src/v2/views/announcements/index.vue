@@ -116,7 +116,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createAnnouncement, listAnnouncements } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
+import { capabilityGap, capabilityNotice } from '../shared/capability'
 import { formatRfc3339, isRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
@@ -132,11 +132,14 @@ const published = ref(0)
 
 const stateFilter = ref('')
 
+/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
+const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/announcements#state') !== undefined
+
 const list = useCursorList<AnnouncementRow, { state?: string }>({
   fetchPage: (query) => listAnnouncements(query),
   filter: () => ({ state: stateFilter.value || undefined }),
-  local: (row, filter) => !filter.state || row.state === filter.state,
-  localLabel: '本地筛选（服务端不按 state 过滤，只作用于已加载行）',
+  local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
+  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
 })
 
 function asRow(row: unknown): AnnouncementRow {
@@ -200,6 +203,7 @@ async function confirm(): Promise<void> {
 }
 
 defineExpose({
+  LOCAL_FILTER,
   list,
   stateFilter,
   dialogVisible,

@@ -6,9 +6,10 @@
  * 整页控件按住（否则同一个幂等键会被点成两次动作）。
  *
  * `local` 分支是本项目的一条红线：服务端某些列表**不参与过滤**（见 shared/capability.ts），
- * 此时下拉筛选框只能过滤已加载行。把这种筛选悄悄发给服务端、再把未过滤的结果显示成
- * "已按状态筛选"，就是假成功——所以本 composable 强制调用方在传 `local` 时给出 label，
- * 页面把它显示出来。
+ * 此时下拉筛选框只能过滤已加载行。假成功发生在**显示**环节——把未过滤的结果显示成
+ * "已按状态筛选"，所以本 composable 强制调用方在传 `local` 时给出 label，页面把它显示出来。
+ * 过滤条件仍照常发给服务端（本 composable 不知道哪些键是本地专用的，也不该猜）：
+ * 服务端补上过滤后，删掉登记条目即可切回服务端筛选，页面无需二次改查询串。
  */
 import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
 import type { CursorPage } from '../../api/client'

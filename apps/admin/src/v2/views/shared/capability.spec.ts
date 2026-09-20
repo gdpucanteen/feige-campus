@@ -61,9 +61,25 @@ describe('服务端能力登记表', () => {
     expect(capabilityGap('GET /api/v2/admin/audit-logs#state')?.kind).toBe('field')
     expect(capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? '').toContain('自己的账号')
     expect(capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? '').toContain('两条公告')
-    expect(capabilityGap('GET /api/v2/admin/audit-logs#actorId')?.kind).toBe('field')
+    // actorId 形状：W1 复查轮（ffe943b8）补了 parseActorId → 400 VALIDATION_FAILED，
+    // "500 而不是 400"这条登记随之失效；页面的客户端守卫留着，但不再是一张缺口登记。
+    expect(capabilityGap('GET /api/v2/admin/audit-logs#actorId')).toBeUndefined()
     // 审计的 action/时间窗在服务端参与查询（HEAD 事实），所以它们不再是登记缺口
     expect(capabilityGap('GET /api/v2/admin/audit-logs#action')).toBeUndefined()
+  })
+
+  it('列表筛选缺口齐全：每个做本地筛选的页面都要有自己那条 filter 登记', () => {
+    // 这些键是页面 LOCAL_FILTER 开关的坐标（见 shared/local-filter-gating.spec.ts）：
+    // 少一条，页面就会在没有服务端事实支撑的情况下挂着本地谓词。
+    for (const key of [
+      'GET /api/v2/admin/users#keyword', 'GET /api/v2/admin/users#verification',
+      'GET /api/v2/admin/contents#state', 'GET /api/v2/admin/orders#bizType',
+      'GET /api/v2/admin/announcements#state', 'GET /api/v2/admin/pages#state',
+      'GET /api/v2/admin/activities#state', 'GET /api/v2/admin/courses#keyword',
+      'GET /api/v2/admin/ratings#state', 'GET /api/v2/admin/feedback#state',
+    ]) {
+      expect(capabilityGap(key)?.kind, key).toBe('filter')
+    }
   })
 
   it('筛选类缺口标成 filter，页面据此把控件说明成本地筛选', () => {
