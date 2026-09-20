@@ -19,6 +19,7 @@ import {
   formatMoneyMinor,
   formatRfc3339,
   isRfc3339,
+  isUuidV7,
   maskedOrDash,
   orderStateText,
   ratingAppealStateText,
@@ -60,6 +61,17 @@ describe('时刻与掩码', () => {
     expect(isRfc3339('2026-10-01T16:00:00')).toBe(false)
     expect(isRfc3339('2026-10-01 16:00:00Z')).toBe(false)
     expect(isRfc3339('2026-10-01')).toBe(false)
+  })
+
+  // 真进程复现：审计接口对形状不对的 actorId 回的是 500 INTERNAL_ERROR，不是可读的 400
+  it('UUIDv7 形状：版本位与变体位都必须对，v4 与乱码都判非法', () => {
+    expect(isUuidV7('0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1')).toBe(true)
+    expect(isUuidV7('01A0C05F-8CE2-719A-A3F7-A592C5CF7AD1')).toBe(true)
+    expect(isUuidV7('0197dddd-7bbb-4ccc-8ddd-eeeeffff00b1')).toBe(false)
+    expect(isUuidV7('0197dddd-7bbb-7ccc-cddd-eeeeffff00b1')).toBe(false)
+    expect(isUuidV7('00000000-0000-0000-0000-000000000007')).toBe(false)
+    expect(isUuidV7('not-a-uuid')).toBe(false)
+    expect(isUuidV7('')).toBe(false)
   })
 
   it('掩码值原样显示，空串按缺省处理', () => {

@@ -293,8 +293,9 @@ async function confirm(): Promise<void> {
 
 /**
  * 回执文案只写服务端确实给了的东西。
- * `auditLogId` 目前是契约必填、服务端尚未回填（交接 §23.3 剩余 3 条漂移），
- * 所以这里显示"未回填"而不是拼一个 undefined 或者伪造一个 ID。
+ * `auditLogId` 现在服务端会回填（W1 §27.3.3；2026-09-20 真进程复现：DISABLE/APPROVE 回执都带
+ * 审计行 ID 与同一时刻的 occurredAt），但字段仍按可缺失处理——老回执与缺列时文案要说"未回填"，
+ * 不能拼出一个 undefined。
  */
 function receiptText(receipt: Schemas['AdminActionReceipt']): string {
   const audit = receipt.auditLogId ?? ''

@@ -4,7 +4,8 @@
  * 钉住的是这个页面最容易自欺的三处：
  *  1) 服务端未装配的四个账号动作必须**拦住**（不开弹窗、不发请求），而不是发出去收 5xx；
  *  2) 列表筛选是本地筛选，页面必须把口径显示出来（否则管理员会把"未过滤"读成"已过滤"）；
- *  3) 回执里的 auditLogId 服务端尚未回填，文案必须如实说"未回填"，不能拼出一个 undefined。
+ *  3) 回执文案两种形状都要如实：服务端现在会带 auditLogId（显示"审计 <id>"），
+ *     缺字段的老回执则显示"未回填"——两种都不许拼出 undefined。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'

@@ -29,6 +29,17 @@ export function formatRfc3339(value: string | undefined): string {
  */
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/
 
+/**
+ * 契约 UuidV7 的边界形状。客户端必须先判：服务端对形状不合法的 actorId 不是 400 而是 500
+ * （真进程复现：`actorId=not-a-uuid` → INTERNAL_ERROR 服务内部错误），
+ * 管理员的一个笔误就会打出一条 5xx。
+ */
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+export function isUuidV7(value: string): boolean {
+  return UUID_V7.test(value)
+}
+
 export function isRfc3339(value: string): boolean {
   return RFC3339.test(value)
 }

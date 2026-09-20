@@ -63,46 +63,68 @@ beforeEach(() => {
 })
 
 describe('审计日志页（V2）', () => {
-  it('缺省不带 actorId，并把"只查本人"的口径显示出来', async () => {
+  it('缺省四个过滤维度都不发，并把"只查本人"的口径显示出来', async () => {
     const wrapper = await mountPage()
-    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({ actorId: undefined, limit: 20 })
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({
+      actorId: undefined, action: undefined, from: undefined, to: undefined, limit: 20,
+    })
     expect(wrapper.text()).toContain('当前登录管理员本人')
+    expect(wrapper.text()).toContain('动作名与时间窗都由服务端参与查询')
     wrapper.unmount()
   })
 
-  it('填了 actorId 才把它作为服务端唯一参与的过滤维度发出去', async () => {
+  /*
+   * 2026-09-20 真进程复现：action 与时间窗现在由服务端参与查询，且 action 是**精确匹配**
+   * （`identity.login` 1 行、`LOGIN` 0 行、前缀 `identity` 0 行）。
+   * 所以页面不再本地筛，条件全部发出去；下面的用例因此按"发出了什么"断言，
+   * 而不是按"已加载行里剩下几行"断言。
+   */
+  it('动作名按服务端精确匹配发出去（不是本地 contains）', async () => {
     const wrapper = await mountPage()
-    wrapper.vm.actorId = '  0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1  '
+    wrapper.vm.actionFilter = '  identity.login  '
     mockAdminApi.listAuditLogs.mockClear()
-    await wrapper.vm.list.reload()
+    await wrapper.vm.runQuery()
+    await flushPromises()
     expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({
-      actorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', limit: 20,
+      actorId: undefined, action: 'identity.login', from: undefined, to: undefined, limit: 20,
     })
     wrapper.unmount()
   })
 
-  it('action 本地筛选只作用于已加载行，且大小写不敏感', async () => {
-    mockAdminApi.listAuditLogs.mockResolvedValue(pageBody([
-      row(),
-      row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', action: 'UNBAN_ACCOUNT' }),
-    ]))
+  it('时间窗发往服务端；不带时区的形状在客户端就拦（服务端会 400）', async () => {
     const wrapper = await mountPage()
-    wrapper.vm.actionFilter = 'unban'
+    wrapper.vm.timeFrom = '2026-09-01'
+    mockAdminApi.listAuditLogs.mockClear()
+    await wrapper.vm.runQuery()
+    expect(mockAdminApi.listAuditLogs).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('RFC3339'))
+
+    wrapper.vm.timeFrom = '2026-09-10T00:00:00Z'
+    wrapper.vm.timeTo = '2026-09-20T00:00:00Z'
+    mockAdminApi.listAuditLogs.mockClear()
+    await wrapper.vm.runQuery()
     await flushPromises()
-    expect(wrapper.vm.list.rows.value).toHaveLength(1)
-    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({
+      actorId: undefined, action: undefined, from: '2026-09-10T00:00:00Z', to: '2026-09-20T00:00:00Z', limit: 20,
+    })
     wrapper.unmount()
   })
 
-  it('时间窗本地筛选：按 RFC3339 时刻比较，不猜时区', async () => {
-    mockAdminApi.listAuditLogs.mockResolvedValue(pageBody([
-      row({ occurredAt: '2026-09-01T00:00:00Z' }),
-      row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', occurredAt: '2026-09-18T00:00:00Z' }),
-    ]))
+  it('actorId 形状不对就不发请求：服务端对非 UUIDv7 回的是 500，不是可读错误', async () => {
     const wrapper = await mountPage()
-    wrapper.vm.timeFrom = '2026-09-10T00:00:00Z'
+    wrapper.vm.actorId = '00000000-0000-0000-0000-000000000007'
+    expect(wrapper.vm.queryGuard()).toContain('UUIDv7')
+    mockAdminApi.listAuditLogs.mockClear()
+    await wrapper.vm.runQuery()
+    expect(mockAdminApi.listAuditLogs).not.toHaveBeenCalled()
+
+    wrapper.vm.actorId = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1'
+    expect(wrapper.vm.queryGuard()).toBeUndefined()
+    await wrapper.vm.runQuery()
     await flushPromises()
-    expect(wrapper.vm.list.rows.value.map((item: Row) => item.occurredAt)).toEqual(['2026-09-18T00:00:00Z'])
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({
+      actorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', action: undefined, from: undefined, to: undefined, limit: 20,
+    })
     wrapper.unmount()
   })
 

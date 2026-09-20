@@ -160,10 +160,10 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminReadController#orders → AdminQueryService.listWithinTenant',
   },
   {
-    key: 'GET /api/v2/admin/audit-logs#action',
-    kind: 'filter',
-    notice: '审计查询服务端只认 actorId（缺省为本人），action/时间窗不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#auditLogs → AdminAuditService.listForActor',
+    key: 'GET /api/v2/admin/audit-logs#actorId',
+    kind: 'field',
+    notice: 'actorId 只接受 UUIDv7 形状：填错（非 v7 或乱码）服务端返回 500 INTERNAL_ERROR 而不是 400，本页先在客户端把形状判住再发请求',
+    evidence: 'V2AdminReadController#auditLogs → PublicId.parse（真进程复现：actorId=not-a-uuid → 500）',
   },
   {
     key: 'GET /api/v2/admin/audit-logs#state',

@@ -117,7 +117,8 @@
  *  - `state` / `reviewOnly` 不参与服务端查询 ⇒ 本地筛选并把口径显示出来。
  *  - `notifyAuthor` 无落点 ⇒ 不暴露复选框（暴露即假）。
  *  - 契约必填的 `reason` 与审计最小长度（2）在这里先把住。
- *  - 回执的 auditLogId 服务端尚未回填（交接 §23.3 剩余 3 条漂移）⇒ 文案如实标注。
+ *  - 回执的 auditLogId 服务端现在会回填（W1 §27.3.3；真进程复现：APPROVE/TOP 都带审计行 ID），
+ *    字段仍按可缺失处理 ⇒ 缺失时文案如实标注"未回填"。
  */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'

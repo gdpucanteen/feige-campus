@@ -61,10 +61,12 @@ describe('服务端能力登记表', () => {
     expect(capabilityGap('GET /api/v2/admin/audit-logs#state')?.kind).toBe('field')
     expect(capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? '').toContain('自己的账号')
     expect(capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? '').toContain('两条公告')
+    expect(capabilityGap('GET /api/v2/admin/audit-logs#actorId')?.kind).toBe('field')
+    // 审计的 action/时间窗在服务端参与查询（HEAD 事实），所以它们不再是登记缺口
+    expect(capabilityGap('GET /api/v2/admin/audit-logs#action')).toBeUndefined()
   })
 
   it('筛选类缺口标成 filter，页面据此把控件说明成本地筛选', () => {
-    expect(capabilityGap('GET /api/v2/admin/audit-logs#action')?.kind).toBe('filter')
     expect(capabilityGap('GET /api/v2/admin/orders#bizType')?.kind).toBe('filter')
     expect(capabilityGap('POST /api/v2/admin/feedback#reply')?.kind).toBe('field')
   })
