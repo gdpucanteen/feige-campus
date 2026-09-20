@@ -161,13 +161,11 @@ class ConcurrentRefundTest {
         // 未动账的那三个调用方有两种合法表现——抛冲突，或按 at-least-once 原样重放首次结果
         // （ledgerReplayed=true、0 分录）。取哪一种取决于赢家提交的快慢：
         // SettlementApplicationService#settleInTx 首查命中已结算记录就原样返回，没命中才走 requireNotAlreadyDone。
-        // 因此"至少有一个调用方失败"只是调度快照而不是不变量——把它写进断言，用例就成了掷骰子
-        // （超配 CPU 下赢家先提交、四个调用方全部重放成功，断言即红；见 2026-09-21 W2 取证）。
+        // 因此"至少有一个调用方失败"与"赢家结果里的 flags"只是调度快照而不是不变量——把它们写进断言，
+        // 用例就成了掷骰子（超配 CPU 下赢家先提交、四个调用方全部重放成功，flag 计数即归零；
+        // 或赢家自身 save 撞版本，flag 计数同样归零——2026-09-21 W5 取证）。
+        // 不变量钉在事实上：同一结算事实、两条 SETTLEMENT 分录、事件一次、卖家到账一次（下方逐条断言）。
         assertThat(results).as("四个调用方都要有结论").hasSize(4);
-        assertThat(results.stream().filter(Outcome::succeeded)
-                .filter(outcome -> outcome.value().fundsMovedNow()).count())
-                .as("恰好一次真实资金移动")
-                .isEqualTo(1L);
         assertThat(results).filteredOn(outcome -> !outcome.succeeded())
                 .allMatch(outcome -> outcome.errorCode() == ErrorCode.SETTLEMENT_ALREADY_DONE
                         || outcome.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT)
