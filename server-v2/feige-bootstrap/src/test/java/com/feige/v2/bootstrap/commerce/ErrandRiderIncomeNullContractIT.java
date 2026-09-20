@@ -8,7 +8,6 @@ import java.util.UUID;
 
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -43,20 +42,17 @@ import com.feige.v2.testutil.V2TestSchemas;
  *       聚合重构立即抛"只有完成订单可以固化骑手收益"。</li>
  * </ul>
  *
- * <p><b>为什么挂起而不是修</b>：唯一修法是迁移把该列改 NULLable（并拍板既有非完成态行的
- * 0 值是否回填 NULL），属生产 schema 语义变更，按八人执行文档 §7 纪律须 PM 拍板
- * （材料包 {@code audit-evidence/VC-150/decision-brief.md}）。挂起期间本用例即修复验收标准：
- * 列改 NULLable 后移除 {@code @Disabled}，两条用例必须全绿；先红实证与"候选迁移确实翻绿"的
- * 变异对照分别见 {@code audit-evidence/VC-150/red-before-fix.txt} 与 {@code mutate-check.txt}
- * （复跑挂起用例：{@code -Djunit.jupiter.conditions.deactivate=org.junit.*DisabledCondition}）。
+ * <p><b>修复状态（2026-09-21）</b>：按拍板材料方案 A 落地 {@code V24__errand_rider_income_nullable.sql}
+ * （列改 NULLable + 非完成态 0 值清洗），本用例两条从挂起转为常驻验收——列语义回归时它们必须红。
+ * 先红实证与变异对照见 {@code audit-evidence/VC-150/red-before-fix.txt} 与 {@code mutate-check.txt}。
  *
- * <p>常绿的对照用例（完成态行带正收益）不挂起：它证明台架本身有效、
+ * <p>常绿的对照用例（完成态行带正收益）证明台架本身有效、
  * 死因特定于"非完成态 × 该列"的组合，而不是夹具写错。
  */
 @Tag("integration")
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@DisplayName("VC-150 跑腿骑手收益列与聚合'NULL=未固化'契约（真库）：非完成态读/写各一条先红 + 完成态对照")
+@DisplayName("VC-150 跑腿骑手收益列与聚合'NULL=未固化'契约（真库）：非完成态读写验收 + 完成态对照")
 class ErrandRiderIncomeNullContractIT {
 
     @Container
@@ -74,27 +70,21 @@ class ErrandRiderIncomeNullContractIT {
     }
 
     @Test
-    @Disabled("VC-150 待 PM 拍板（执行文档 §7 第 14 项）：列改 NULLable + 既有 0 值是否回填。"
-            + "解除条件：候选迁移（V24 或后继号）合入迁移链后移除本注解，本用例即验收标准。"
-            + "先红实证：audit-evidence/VC-150/red-before-fix.txt；材料包：audit-evidence/VC-150/decision-brief.md")
-    @DisplayName("读死：非完成态行省略 rider_income_minor 落默认 0，聚合重构即抛'只有完成订单可以固化骑手收益'——"
-            + "期望是非完成态行能以 riderEarning=null 重构")
+    @DisplayName("读路径验收：非完成态行省略 rider_income_minor 落 NULL，聚合以 riderEarning=null 重构"
+            + "【V24 前此用例先红：默认 0 被折成收益事实，重构抛'只有完成订单可以固化骑手收益'】")
     void nonCompleteRowMustReconstructWithUnfixedEarning() {
         PublicId id = insertNonCompleteOrderViaSql(9511L);
 
         var found = errands.findById(id);
 
-        assertThat(found).as("非完成态行必须能从真库重构（当前：读路径在聚合不变量处抛错）").isPresent();
+        assertThat(found).as("非完成态行必须能从真库重构").isPresent();
         assertThat(found.orElseThrow().riderEarning())
-                .as("列默认值 0 不得折算成收益事实：NULL 才是'未固化'").isNull();
+                .as("列 NULL 是'未固化'，不得折算成收益事实").isNull();
     }
 
     @Test
-    @Disabled("VC-150 待 PM 拍板（执行文档 §7 第 14 项）：列改 NULLable + 既有 0 值是否回填。"
-            + "解除条件：候选迁移（V24 或后继号）合入迁移链后移除本注解，本用例即验收标准。"
-            + "先红实证：audit-evidence/VC-150/red-before-fix.txt；材料包：audit-evidence/VC-150/decision-brief.md")
-    @DisplayName("写死：ErrandOrder.open 的非完成单 riderEarning=null，insert 显式写 NULL 被 NOT NULL 拒绝——"
-            + "期望是非完成态跑腿单能落库")
+    @DisplayName("写路径验收：ErrandOrder.open 的非完成单 riderEarning=null，insert 落库成功"
+            + "【V24 前此用例先红：显式写 NULL 被 NOT NULL 拒（1048）】")
     void freshOrderWithUnfixedEarningMustPersist() {
         Instant now = Instant.now();
         ErrandOrder fresh = ErrandOrder.open(new ErrandOrder.NewErrandOrder(PublicId.random(), 9512L,
