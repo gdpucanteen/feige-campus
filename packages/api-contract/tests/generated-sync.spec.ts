@@ -94,7 +94,12 @@ function firstDiff(left: string, right: string): string {
 }
 
 describe('契约生成物 ↔ openapi.yaml 同步（VC-166）', () => {
-  it('分母齐备：两侧都覆盖契约路由全集（否则"一致"是空的）', () => {
+  // 第一条用例里藏着一次真子进程调用（openapi-typescript 生成 7468 行产物），所以必须显式给超时：
+  // 实测同一条在空闲机器 738ms，三份小程序套件并发时 2389ms（默认 5s 预算只剩 2 倍余量），
+  // 而本会话确实撞见过一次"这条判失败、连跑 12 次不复现"。放宽的只是"等多久"，判据一字未动。
+  const GENERATE_TIMEOUT = 60_000
+
+  it('分母齐备：两侧都覆盖契约路由全集（否则"一致"是空的）', { timeout: GENERATE_TIMEOUT }, () => {
     const { fresh, committed, yamlPaths } = artifacts()
     // 下界只用来挡"输入为空"这一种形状，不钉现网条数：条数由 contract.spec.ts 里
     // 逐条手抄的 ROUTE_TABLE 独立钉住，这里再钉一次只会造出第二个会腐烂的常量。
@@ -116,7 +121,7 @@ describe('契约生成物 ↔ openapi.yaml 同步（VC-166）', () => {
     }
   })
 
-  it('重生成结果与提交进仓库的那一份逐行一致（不一致 ⇒ 客户端正按过期类型编译）', () => {
+  it('重生成结果与提交进仓库的那一份逐行一致（不一致 ⇒ 客户端正按过期类型编译）', { timeout: GENERATE_TIMEOUT }, () => {
     const { fresh, committed } = artifacts()
     expect(
       committed,
@@ -124,7 +129,7 @@ describe('契约生成物 ↔ openapi.yaml 同步（VC-166）', () => {
     ).toBe(fresh)
   })
 
-  it('负对照：比较器自己必须能失败 —— 注入一处标识符改动就要报差异并指认位置', () => {
+  it('负对照：比较器自己必须能失败 —— 注入一处标识符改动就要报差异并指认位置', { timeout: GENERATE_TIMEOUT }, () => {
     const { fresh } = artifacts()
     const anchor = /nickname: string;/.test(fresh) ? 'nickname: string;' : 'nextCursor'
     const mutated = fresh.replace(anchor, `${anchor}/* 注入 */`)
