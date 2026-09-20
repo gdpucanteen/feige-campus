@@ -285,6 +285,39 @@ class SecondhandArbitrationSettlementIT {
     }
 
     @Test
+    @DisplayName("真库：换个工单号重复审核不多出第二条退款命令——在途标记落在列里才拒得掉")
+    void repeatApprovalUnderAnotherTicketQueuesNoSecondCommand() {
+        PublicId buyer = PublicId.random();
+        PublicId seller = PublicId.random();
+        PublicId order = seedPaidOrder(buyer, seller, 7_000L);
+        PublicId ticket = PublicId.random();
+        trades.requestRefund(new RequestRefund(TENANT, order, ticket, Money.ofCnyMinor(7_000L),
+                "尺码不合", null, "trace-f-req"), party(buyer));
+        trades.approveRefund(new ApproveRefund(TENANT, order, ticket, Money.ofCnyMinor(7_000L), null,
+                "卖家同意", "trace-f-appr"), party(seller));
+        assertThat(commandRows(order)).isEqualTo(1);
+
+        // 每个命令都是独立事务、独立 load()：只有 pending_refund_ticket 真的落库并读得回来，
+        // 第二次审核才拒得掉——内存态挡不住跨请求的重复出账（P0-A 那次的教训是同一条）。
+        assertThatThrownBy(() -> trades.approveRefund(new ApproveRefund(TENANT, order, PublicId.random(),
+                Money.ofCnyMinor(7_000L), null, "换个工单号再审一次", "trace-f-appr2"), party(seller)))
+                .isInstanceOfSatisfying(V2Exception.class, ex -> assertThat(ex.errorCode())
+                        .isEqualTo(ErrorCode.TRADE_STATE_TRANSITION_DENIED));
+        assertThat(commandRows(order)).as("70.00 的担保资金不能被投两次：库里仍只有那一条退款命令")
+                .isEqualTo(1);
+
+        // 对不上号的回执也进不来；对上之后在途标记释放，回执才落得下来。
+        assertThatThrownBy(() -> trades.confirmRefund(new RefundReceipt(TENANT, order, PublicId.random(),
+                Money.ofCnyMinor(7_000L), "msg-f-wrong-ticket", "trace-f-rcpt-wrong")))
+                .isInstanceOfSatisfying(V2Exception.class, ex -> assertThat(ex.errorCode())
+                        .isEqualTo(ErrorCode.TRADE_STATE_TRANSITION_DENIED));
+        trades.confirmRefund(new RefundReceipt(TENANT, order, ticket, Money.ofCnyMinor(7_000L),
+                "msg-f-right-ticket", "trace-f-rcpt"));
+        assertThat(orderRow(order)).containsEntry("payment_state", "REFUNDED_FULL")
+                .containsEntry("refunded_minor", 7_000L);
+    }
+
+    @Test
     @DisplayName("买家确认收货→申请放款：命令一笔；管理员无审批引用的强制确认被拒")
     void buyerReceiptThenEscrowRelease() {
         PublicId buyer = PublicId.random();

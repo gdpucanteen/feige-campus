@@ -5,11 +5,11 @@
  but was: INTERNAL_ERROR
  but was: INTERNAL_ERROR
 订单 01a0c080-1cd8-785b-b5a0-58d9222dbaa5 的仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1)): only regular white space (\r, \n, \t) is allowed between tokens
-[ERROR]   SecondhandArbitrationSettlementIT.buyerReceiptThenEscrowRelease:298->lambda$buyerReceiptThenEscrowRelease$13:299 
+[ERROR]   SecondhandArbitrationSettlementIT.buyerReceiptThenEscrowRelease:298->lambda$buyerReceiptThenEscrowRelease$13:299
  but was: INTERNAL_ERROR
-[ERROR]   SecondhandArbitrationSettlementIT.preShipmentRefundClosesOnChannelReceipt:265->lambda$preShipmentRefundClosesOnChannelReceipt$11:266 
+[ERROR]   SecondhandArbitrationSettlementIT.preShipmentRefundClosesOnChannelReceipt:265->lambda$preShipmentRefundClosesOnChannelReceipt$11:266
  but was: INTERNAL_ERROR
-[ERROR]   SecondhandArbitrationSettlementIT.shippedOrderRefundsThroughArbitrationThenReleasesNetBalance:144->lambda$shippedOrderRefundsThroughArbitrationThenReleasesNetBalance$2:145 
+[ERROR]   SecondhandArbitrationSettlementIT.shippedOrderRefundsThroughArbitrationThenReleasesNetBalance:144->lambda$shippedOrderRefundsThroughArbitrationThenReleasesNetBalance$2:145
  but was: INTERNAL_ERROR
 [ERROR]   SecondhandArbitrationSettlementIT.cancelledOrderCannotBeRevivedByReleaseRuling:340 ? V2 订单 01a0c080-1bfd-7cfd-a3c5-d3b81eea14aa 的仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1)): only regular white space (\r, \n, \t) is allowed between tokens
 [ERROR]   SecondhandArbitrationSettlementIT.ruledReleaseEscrowCompletesOrderAndQueuesOneCommand:220 ? V2 订单 01a0c080-1cd8-785b-b5a0-58d9222dbaa5 的仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1)): only regular white space (\r, \n, \t) is allowed between tokens
@@ -23,7 +23,7 @@
 ############ _w2-5-mutation3.log
 [ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 34.51 s <<< FAILURE! -- in 二手退款→仲裁→强制完成→放款（真库全链路）
 Expecting code to raise a throwable.
-[ERROR]   SecondhandArbitrationSettlementIT.shippedOrderRefundsThroughArbitrationThenReleasesNetBalance:176 
+[ERROR]   SecondhandArbitrationSettlementIT.shippedOrderRefundsThroughArbitrationThenReleasesNetBalance:176
 Expecting code to raise a throwable.
 [ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0
 [INFO] BUILD FAILURE
@@ -31,3 +31,87 @@ Expecting code to raise a throwable.
 [INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 41.83 s -- in 二手退款→仲裁→强制完成→放款（真库全链路）
 [INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
 [INFO] BUILD SUCCESS
+
+############ M5：P0-E 重复出账（第三轮复检；三道变异各自承重）
+命令：mvn -o test -pl feige-commerce -am -Dtest=SecondhandStateMachineTest -Dsurefire.failIfNoSpecifiedTests=false
+
+--- M5a：只抽掉 SecondhandOrder#approveRefund 的领域守卫（超时判据保留）
+[ERROR] Tests run: 17, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.362 s <<< FAILURE! -- in com.feige.v2.commerce.SecondhandStateMachineTest
+[ERROR] com.feige.v2.commerce.SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout -- Time elapsed: 0.009 s <<< FAILURE!
+Expecting actual not to be null
+	at com.feige.v2.commerce.SecondhandStateMachineTest.assertDenied(SecondhandStateMachineTest.java:708)
+	at com.feige.v2.commerce.SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout(SecondhandStateMachineTest.java:615)
+[ERROR]   SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout:615->assertDenied:708
+Expecting actual not to be null
+[ERROR] Tests run: 17, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+
+--- M5b：只抽掉 TradeApplicationService#applyTimeout 的 REFUND_AUTO_APPROVAL 判据（领域守卫保留）
+[ERROR] Tests run: 17, Failures: 0, Errors: 2, Skipped: 0, Time elapsed: 0.312 s <<< FAILURE! -- in com.feige.v2.commerce.SecondhandStateMachineTest
+[ERROR] com.feige.v2.commerce.SecondhandStateMachineTest.autoApprovalMustWaitForAnOpenArbitrationCase -- Time elapsed: 0.011 s <<< ERROR!
+	at com.feige.v2.commerce.SecondhandStateMachineTest.autoApprovalMustWaitForAnOpenArbitrationCase(SecondhandStateMachineTest.java:641)
+[ERROR] com.feige.v2.commerce.SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout -- Time elapsed: 0.004 s <<< ERROR!
+	at com.feige.v2.commerce.SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout(SecondhandStateMachineTest.java:604)
+[ERROR]   SecondhandStateMachineTest.autoApprovalMustWaitForAnOpenArbitrationCase:641 ? V2 退款在途由仲裁案件推进，审核通道不得重复出账
+[ERROR]   SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout:604 ? V2 退款在途由仲裁案件推进，审核通道不得重复出账
+[ERROR] Tests run: 17, Failures: 0, Errors: 2, Skipped: 0
+[INFO] BUILD FAILURE
+
+--- M5c：两道一起抽掉 —— 钱直接落在命令计数上
+[ERROR] Tests run: 17, Failures: 2, Errors: 0, Skipped: 0, Time elapsed: 0.241 s <<< FAILURE! -- in com.feige.v2.commerce.SecondhandStateMachineTest
+[ERROR] com.feige.v2.commerce.SecondhandStateMachineTest.autoApprovalMustWaitForAnOpenArbitrationCase -- Time elapsed: 0.012 s <<< FAILURE!
+expected: 0
+ but was: 1
+	at com.feige.v2.commerce.SecondhandStateMachineTest.autoApprovalMustWaitForAnOpenArbitrationCase(SecondhandStateMachineTest.java:645)
+[ERROR] com.feige.v2.commerce.SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout -- Time elapsed: 0.001 s <<< FAILURE!
+expected: 1
+ but was: 2
+	at com.feige.v2.commerce.SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout(SecondhandStateMachineTest.java:608)
+[ERROR]   SecondhandStateMachineTest.autoApprovalMustWaitForAnOpenArbitrationCase:645 [案件未结就自动审核，等于在裁决之前先把毛额 100.00 退掉]
+expected: 0
+ but was: 1
+[ERROR]   SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout:608 [裁决已把这笔退款接走：自动审核不得对同一余额再投一条退款命令]
+expected: 1
+ but was: 2
+[ERROR] Tests run: 17, Failures: 2, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+
+--- 最终版（两道都在）+ 真库 IT
+[INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0 -- in com.feige.v2.commerce.SecondhandStateMachineTest
+[INFO] Tests run: 51, Failures: 0, Errors: 0, Skipped: 0  (feige-commerce 全模块)
+
+############################################################ M6：P0-F 在途退款工单（V26 落列之后；六道变异各自承重）
+单位层命令：mvn -o test -pl feige-commerce -am -Dtest=SecondhandStateMachineTest
+真库层命令：mvn -o test -Pintegration -pl feige-bootstrap -am -Dtest=SecondhandArbitrationSettlementIT
+（真库两条必须带 -am 从源码建：~/.m2 是共享的，别的会话一 install 就把变异态盖掉——
+ 第一次跑 M6a 就是这样"绿"的，class sha 复核后重跑才红。）
+
+--- M5a 只抽掉 approveRefund 的仲裁守卫（在途工单守卫保留）
+[ERROR] Tests run: 52, Failures: 1  SecondhandStateMachineTest.autoApprovalMustWaitForAnOpenArbitrationCase
+        （后台人工审核抢在裁决之前把毛额退掉）
+--- M5b 只抽掉 applyTimeout 的 refundApprovable 判据
+[ERROR] Tests run: 52, Errors: 2  autoApprovalMustWaitForAnOpenArbitrationCase + ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout
+        V2Exception: 退款在途由仲裁案件推进，审核通道不得重复出账
+        at ...approveRefundTimeout(TradeApplicationService.java:751) at ...applyTimeout(:632)
+--- M5c 两道都抽掉
+[ERROR] Tests run: 52, Failures: 1, Errors: 1
+--- M6c 只抽掉 approveRefund 的"换工单号"守卫（仲裁守卫保留）
+[ERROR] Tests run: 52, Failures: 2
+  SecondhandStateMachineTest.inFlightRefundCannotBeApprovedAgainUnderAnotherTicket:681->assertDenied:752
+    Expecting actual not to be null            ← 同一笔在途退款被投了第二条命令
+  SecondhandStateMachineTest.ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout
+--- M6d 只抽掉 escrowRefundCommand 的工单核对（出账咽喉）
+[ERROR] Tests run: 52, Failures: 1  inFlightRefundCannotBeApprovedAgainUnderAnotherTicket
+--- M6a 仓储读侧不映射 pending_refund_ticket（真库 IT，其余 5 例仍绿）
+[ERROR] Tests run: 6, Failures: 1
+  SecondhandArbitrationSettlementIT.repeatApprovalUnderAnotherTicketQueuesNoSecondCommand:302
+    Expecting code to raise a throwable        ← 列读不回，第二次审核就拒不掉
+--- M6b 仓储写侧 CAS 不绑这一列（真库 IT）
+[ERROR] Tests run: 6, Failures: 1  同上 :302 Expecting code to raise a throwable
+        class sha ba34b01dbec193e7（变异态）↔ ac17510968d48851（复原态）——自证加载的是被变异构件
+--- 最终版（全部守卫在位，隔离树 feige-campus-w2head3 @ 5beb3767）
+[INFO] Tests run: 52, Failures: 0, Errors: 0 -- feige-commerce
+[INFO] Tests run: 63, Failures: 0, Errors: 0 -- feige-money
+[INFO] Tests run: 641, Failures: 0, Errors: 1 -- feige-infrastructure（唯一红 = JooqAiRecordStoreTest，非 W2 名下）
+[INFO] Tests run: 38, Failures: 0, Errors: 0 -- 9 支真库 IT 合计（含 V2SchemaInstallIT 5/5：V26 在空库上装得起来）
+[INFO] BugInstance size is 0 -- commerce / money / infrastructure

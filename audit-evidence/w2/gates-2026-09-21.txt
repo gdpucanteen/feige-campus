@@ -88,3 +88,41 @@ D. c7e7b13b 上不属于 W2 的红（本轮为了测自己的东西临时处理�
 5) feige-platform AiApplicationService$AiUsagePage 两条 EI_EXPOSE_REP（spotbugs -Pci 判红）
 处理：1/2/4 三个测试文件在 **scratch 树** 里被 `mv` 出去（未改内容、未提交），
     3/5 原样跑出来。W2 未替他修，登记在此请平台/AI 一条流收口。
+
+=====================================================================================
+E 段：第三次复检追加（P0-D/P0-E/P0-F 收口，2026-09-21 06:2x 起）
+隔离工作树 feige-campus-w2head3 @ 5beb3767 + 仅 W2 的 9 个文件（迁移 V26/U26 在其中）
+
+--- E1 全 reactor 单测（mvn -o clean test -Dmaven.test.failure.ignore=true）---
+kernel 21 / contracts 6 / identity 59 / content 98 / social 26 / commerce 52 / money 63
+platform 148 / infrastructure 641(1 error) / web 392 / bootstrap 103   合计 1609 例，红点 1
+[ERROR]   JooqAiRecordStoreTest.usageByBusinessEvent:139 ? DataAccess SQL [... `conversation_id`
+        from `ai_usage_record` ...]; Error while reading field: "conversation_id", at JDBC index: 15
+        ↑ 非 W2 名下（V24 新列的 Instant/Timestamp 同形缺陷，§30.5.2 已登记，仍在主干）
+        另外 feige-web 的 V2AiControllerTest 在 HEAD 上掐断 testCompile（§30.5.2 第 2 条），
+        本轮把该文件临时移出 scratch 树才跑到 web/bootstrap 两段；主干未动，跑完已复原。
+
+--- E2 真库 IT（-Pintegration，9 支一次跑）---
+[INFO] Tests run: 38, Failures: 0, Errors: 0, Skipped: 0
+  SecondhandArbitrationSettlementIT 6（新增 repeatApprovalUnderAnotherTicketQueuesNoSecondCommand）
+  V2SchemaInstallIT 5（V26 在空库上装得起来）/ CommerceReadPathsIT 3 / CommercePlaceOrderAtomicityIT 2
+  CommercePartyPagingCursorIT 4 / MoneyTopUpBizChainIT 4 / MoneyJobLeaseAndTopUpIT 7
+  MoneyLedgerVerticalSliceIT 4 / MoneyTransactionAtomicityIT 3
+
+--- E3 spotbugs（mvn -o spotbugs:check -Pci -pl 三个我的模块）---
+[INFO] BugInstance size is 0   ← feige-commerce
+[INFO] BugInstance size is 0   ← feige-money
+[INFO] BugInstance size is 0   ← feige-infrastructure
+[INFO] BUILD SUCCESS
+
+--- E4 契约/结构门禁（主工作树，node scripts/v2/*.mjs）---
+[check-schema-catalog] {"migrations":26,"tables":110,"catalogRows":109,...,"problems":0} 通过
+[check-contract-sync] E 响应体字段：101 条完成对账，6 条未判分；未登记差异 0 → 通过
+[assert-v2-only] mode=v2-tree files_scanned=1013 hits=0 exempted=7 → 通过
+git diff --check：本轮把证据文件里 2 处 surefire 摘录的行尾空格去掉后干净
+
+--- E5 两条测量学更正（写进门禁，避免下一轮重犯）---
+1) `-Dtest=A+B+C` 匹配不到任何类，配 `-Dsurefire.failIfNoSpecifiedTests=false` 会报 BUILD SUCCESS
+   而 Tests run=0 —— 本轮第一次"IT 全绿"就是这个假绿；多类必须逗号分隔。
+2) 单模块跑（不带 -am）用的是 ~/.m2 里上一次 install 的构件：并行会话一装就把我的变异态盖掉，
+   第一次 M6a 因此"绿"。改为 -am 源码直建 + 比对 .class sha 才拿到红点。

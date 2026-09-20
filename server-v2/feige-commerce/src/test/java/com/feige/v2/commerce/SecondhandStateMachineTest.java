@@ -345,7 +345,7 @@ class SecondhandStateMachineTest {
                 buyerId, "免费送", Money.ZERO_CNY, Money.ZERO_CNY, Money.ZERO_CNY, null, null,
                 TradeOrderState.RESERVED, PaymentState.UNPAID, TradeShippingState.NOT_SHIPPED,
                 TradeEscrowState.HELD, SettlementState.NOT_SETTLED, T0, null, null, null, null, null, null, 1L,
-                List.of()), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+                List.of(), null), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
     }
 
     @Test
@@ -516,6 +516,191 @@ class SecondhandStateMachineTest {
         assertThat(events.countOf(EventKind.SETTLEMENT_REQUESTED)).isEqualTo(1);
         SecondhandOrder afterRetry = orders.findById(received.orderId()).orElseThrow();
         assertThat(afterRetry.settlementState()).isEqualTo(SettlementState.SETTLEMENT_REQUESTED);
+    }
+
+    @Test
+    @DisplayName("退款在途仍不得走\"未成交关闭\"：主流程轴 PAID→CLOSED 本来就非法")
+    void ruledRefundInFlightOrderCannotBeClosedInsteadOfRefunded() {
+        // close() 的"没捕获资金才让关"这条判据不认 REFUND_REQUESTED，真正兜住它的是轴迁移表；
+        // 本例把这条兜底钉成事实，避免以后有人以为改一处判据就能关掉在途退款的单。
+        SecondhandOrder paid = pay(placed(PRICE));
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, paid.orderId(), sellerId,
+                "商品与描述不符", "t"), buyer);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        service.ruleArbitration(new RuleArbitration(TENANT, paid.orderId(), caseId,
+                ArbitrationCase.Ruling.REFUND_PARTIAL, Money.ofCnyMinor(3_000L), "ARBITRATION-2026-0003",
+                "部分退款", "t"), admin);
+        service.executeArbitration(new ExecuteArbitration(TENANT, paid.orderId(), caseId, "按裁决退款", "t"), admin)
+                .orElseThrow();
+        SecondhandOrder inFlight = orders.findById(paid.orderId()).orElseThrow();
+        assertThat(inFlight.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+
+        assertDenied(() -> service.close(new CloseOrder(TENANT, paid.orderId(), null, "不想卖了", "t"), buyer),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        assertThat(orders.findById(paid.orderId()).orElseThrow().orderState()).isEqualTo(TradeOrderState.PAID);
+    }
+
+    @Test
+    @DisplayName("未发货就被裁决部分退款：订单留在 PAID + 退款在途，重复的支付到账通知按重放处理")
+    void duplicatePaymentNoticeCannotWipeRuledRefundInFlight() {
+        SecondhandOrder paid = pay(placed(PRICE));
+        PublicId replayedPayment = PublicId.random();
+        payments.recordPayment(replayedPayment, paid.orderId(), TENANT, paid.price(), payerAccount, holdingAccount,
+                time.now());
+
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, paid.orderId(), sellerId,
+                "商品与描述不符，要求部分退款", "t"), buyer);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        service.ruleArbitration(new RuleArbitration(TENANT, paid.orderId(), caseId,
+                ArbitrationCase.Ruling.REFUND_PARTIAL, Money.ofCnyMinor(3_000L), "ARBITRATION-2026-0002",
+                "部分退款", "t"), admin);
+        SettlementSubmission refund = service.executeArbitration(new ExecuteArbitration(TENANT, paid.orderId(),
+                caseId, "按裁决退款", "t"), admin).orElseThrow();
+        assertThat(refund.command().amount()).isEqualTo(Money.ofCnyMinor(3_000L));
+
+        SecondhandOrder inFlight = orders.findById(paid.orderId()).orElseThrow();
+        assertThat(inFlight.orderState()).as("部分退款裁决刻意把订单留在履约态").isEqualTo(TradeOrderState.PAID);
+        assertThat(inFlight.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+
+        // 渠道按新 messageId 重投同一条支付事实：那是一次重放，不是第二笔钱。
+        SecondhandOrder replayed = service.consumePaymentSucceeded(new PaymentSucceededNotice(TENANT,
+                paid.orderId(), replayedPayment, paid.price(), "payment-duplicate", "t"));
+        assertThat(replayed.orderState())
+                .as("重投不得把还在履约的订单推到 CANCELLED")
+                .isEqualTo(TradeOrderState.PAID);
+        assertThat(replayed.paymentState())
+                .as("在途退款标记不得被支付回执的重放覆盖")
+                .isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(audit.withAction("secondhand.payment-consumed"))
+                .as("一笔订单只该有一条支付到账事实").hasSize(1);
+
+        // 在途标记还在，回执才落得下来。
+        SecondhandOrder refunded = service.confirmRefund(new RefundReceipt(TENANT, paid.orderId(), caseId,
+                Money.ofCnyMinor(3_000L), "refund-msg-duplicate", "t"));
+        assertThat(refunded.paymentState()).isEqualTo(PaymentState.REFUNDED_PARTIAL);
+        assertThat(refunded.refundedAmount()).isEqualTo(Money.ofCnyMinor(3_000L));
+    }
+
+    @Test
+    @DisplayName("买家申请退款后又由仲裁裁决部分退款：审核通道（人工/自动）不得把同一笔余额再退一遍")
+    void ruledRefundMustNotBeAutoApprovedAgainBySellerTimeout() {
+        SecondhandOrder paid = pay(placed(PRICE));
+        PublicId ticket = PublicId.random();
+        service.requestRefund(new RequestRefund(TENANT, paid.orderId(), ticket, PRICE, "尺码不合", null, "t"), buyer);
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, paid.orderId(), buyerId,
+                "双方就退款金额争执不下", "t"), seller);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        service.ruleArbitration(new RuleArbitration(TENANT, paid.orderId(), caseId,
+                ArbitrationCase.Ruling.REFUND_PARTIAL, Money.ofCnyMinor(3_000L), "ARBITRATION-2026-0004",
+                "部分退款", "t"), admin);
+        service.executeArbitration(new ExecuteArbitration(TENANT, paid.orderId(), caseId, "按裁决退款", "t"), admin)
+                .orElseThrow();
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND)).isEqualTo(1);
+
+        time.advance(Duration.ofMinutes(30));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.REFUND_AUTO_APPROVAL, new ScanQuery(null, 10));
+        assertThat(due.items()).as("先证明这条单确实进了卖家超时扫描，否则下面的断言是同义反复").hasSize(1);
+        for (TimeoutTask task : due.items()) {
+            service.applyTimeout(task, "t");
+        }
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND))
+                .as("裁决已把这笔退款接走：自动审核不得对同一余额再投一条退款命令")
+                .isEqualTo(1);
+        // 让路还必须是"干净跳过"：只留领域守卫、去掉超时判据，调度器每个周期拿到的是异常而不是空结论。
+        for (TimeoutTask task : due.items()) {
+            assertThat(service.applyTimeout(task, "t")).as("超时自动审核对裁决在途让路").isEmpty();
+        }
+
+        // 管理员/卖家在后台点"同意退款"（V2AdminOrderController 的审核入口）同样不得重复出账。
+        assertDenied(() -> service.approveRefund(new ApproveRefund(TENANT, paid.orderId(), ticket, PRICE,
+                null, "卖家同意", "t"), seller), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+
+        // 让路不等于卡死：裁决那条退款的回执照样落得下来，余额随之收敛。
+        SecondhandOrder refunded = service.confirmRefund(new RefundReceipt(TENANT, paid.orderId(), caseId,
+                Money.ofCnyMinor(3_000L), "refund-after-ruling", "t"));
+        assertThat(refunded.paymentState()).isEqualTo(PaymentState.REFUNDED_PARTIAL);
+        assertThat(refunded.refundable()).isEqualTo(Money.ofCnyMinor(7_000L));
+    }
+
+    @Test
+    @DisplayName("仲裁还在举证中就到期：自动审核不得先投全额，否则裁决执行时同一笔钱退两遍")
+    void autoApprovalMustWaitForAnOpenArbitrationCase() {
+        SecondhandOrder paid = pay(placed(PRICE));
+        service.requestRefund(new RequestRefund(TENANT, paid.orderId(), PublicId.random(), PRICE, "尺码不合", null,
+                "t"), buyer);
+        SecondhandOrder filed = service.fileArbitration(new FileArbitration(TENANT, paid.orderId(), sellerId,
+                "卖家拒绝退款，买家申请仲裁", "t"), buyer);
+        PublicId caseId = filed.arbitrations().get(0).caseId();
+        assertThat(filed.arbitrations().get(0).state()).isEqualTo(ArbitrationCase.State.FILED);
+
+        time.advance(Duration.ofMinutes(30));
+        List<TimeoutTask> due = service.dueTimeouts(TimeoutKind.REFUND_AUTO_APPROVAL, new ScanQuery(null, 10))
+                .items();
+        assertThat(due).as("这条单确实到了自动审核的时限").hasSize(1);
+        for (TimeoutTask task : due) {
+            service.applyTimeout(task, "t");
+        }
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND))
+                .as("案件未结就自动审核，等于在裁决之前先把毛额 100.00 退掉")
+                .isZero();
+        for (TimeoutTask task : due) {
+            assertThat(service.applyTimeout(task, "t")).as("仲裁案没结，超时任务只能是干净跳过").isEmpty();
+        }
+
+        // 后台人工审核也不能抢在裁决之前把毛额退掉：这条打的是 approveRefund 自己的仲裁守卫，
+        // 与"已有在途命令"那道守卫是两件事（此时 pending 还是空）。
+        assertDenied(() -> service.approveRefund(new ApproveRefund(TENANT, paid.orderId(), PublicId.random(),
+                PRICE, null, "卖家反悔，直接同意", "t"), seller), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+
+        // 裁决落地后走仲裁通道出账：一条命令，金额是裁决金额而不是毛额。
+        service.ruleArbitration(new RuleArbitration(TENANT, paid.orderId(), caseId,
+                ArbitrationCase.Ruling.REFUND_PARTIAL, Money.ofCnyMinor(3_000L), "ARBITRATION-2026-0005",
+                "部分退款", "t"), admin);
+        SettlementSubmission ruled = service.executeArbitration(new ExecuteArbitration(TENANT, paid.orderId(),
+                caseId, "按裁决退款", "t"), admin).orElseThrow();
+        assertThat(ruled.command().amount()).isEqualTo(Money.ofCnyMinor(3_000L));
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND))
+                .as("全程只有裁决那一条退款命令")
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("P0-F：同一笔在途退款不能换个工单号再审一次；同工单号只是补投，回执必须对上")
+    void inFlightRefundCannotBeApprovedAgainUnderAnotherTicket() {
+        // 工单号原本是调用方给的关联 id（后台"强制退款"把审批引用直接当工单号用），服务端不留痕；
+        // refundedAmount 又只在渠道回执时推进 ⇒ 审核通道对同一笔在途退款可以反复通过。
+        // 现在"这笔退款已投命令、在等回执"是聚合里的一条事实 pending_refund_ticket，精确到笔。
+        SecondhandOrder paid = pay(placed(PRICE));
+        PublicId ticket = PublicId.random();
+        service.requestRefund(new RequestRefund(TENANT, paid.orderId(), ticket, PRICE, "尺码不合", null, "t"), buyer);
+        SettlementSubmission approved = service.approveRefund(new ApproveRefund(TENANT, paid.orderId(), ticket,
+                PRICE, null, "卖家同意", "t"), seller);
+        assertThat(approved.outcome()).isEqualTo(Outcome.ACCEPTED);
+        assertThat(orders.findById(paid.orderId()).orElseThrow().pendingRefundTicket()).isEqualTo(ticket);
+
+        assertDenied(() -> service.approveRefund(new ApproveRefund(TENANT, paid.orderId(), PublicId.random(),
+                PRICE, null, "换个工单号再审一次", "t"), seller), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND))
+                .as("换工单号被拒之后，队列里仍只有那一条退款命令")
+                .hasSize(1);
+
+        // 同工单号重放是"审核已提交、命令未投递"崩溃窗口的人工补偿路径：幂等键相同 ⇒ 队列去重。
+        SettlementSubmission replay = service.approveRefund(new ApproveRefund(TENANT, paid.orderId(), ticket,
+                PRICE, null, "重放补投", "t"), seller);
+        assertThat(replay.outcome()).as("重放拿到 DUPLICATE，而不是第二次受理").isEqualTo(Outcome.DUPLICATE);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+
+        // 对不上号的回执同样进不来：否则一条无关回执能把在途标记洗掉，等于替别人认了账。
+        assertDenied(() -> service.confirmRefund(new RefundReceipt(TENANT, paid.orderId(), PublicId.random(),
+                PRICE, "refund-wrong-ticket", "t")), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        // 出账咽喉：命令只认聚合登记的那张工单，任何调用方换个 id 都拿不到第二条命令。
+        SecondhandOrder inFlight = orders.findById(paid.orderId()).orElseThrow();
+        assertDenied(() -> inFlight.escrowRefundCommand(PublicId.random(), PRICE, inFlight.paidAt(), "t"),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+        SecondhandOrder refunded = service.confirmRefund(new RefundReceipt(TENANT, paid.orderId(), ticket,
+                PRICE, "refund-right-ticket", "t"));
+        assertThat(refunded.paymentState()).isEqualTo(PaymentState.REFUNDED_FULL);
+        assertThat(refunded.pendingRefundTicket()).as("回执落地即在途标记释放，才有资格退下一笔").isNull();
     }
 
     // ------------------------------------------------------------------ 夹具

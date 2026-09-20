@@ -41,6 +41,19 @@ public enum PaymentState {
         return this == PAID || this == REFUNDED_PARTIAL || this == REFUNDED_FULL;
     }
 
+    /**
+     * 买家的钱是否已经到达过平台：含"退款在途"。
+     *
+     * <p>{@link #capturesFunds()} 回答的是"此刻还在不在账上"，而支付到账回执要问的是
+     * "这笔钱是否已经记过一次"——退款在途时钱仍是事实上的已捕获（只是正在退出），
+     * 拿 {@code capturesFunds()} 当回执闸门会把重投的支付通知当成第一笔：
+     * {@code SecondhandStateMachineTest.duplicatePaymentNoticeCannotWipeRuledRefundInFlight}
+     * 的现场是订单被从 PAID 推到 CANCELLED。
+     */
+    public boolean fundsArrived() {
+        return capturesFunds() || this == REFUND_REQUESTED;
+    }
+
     public boolean canMoveTo(PaymentState target) {
         return switch (this) {
             case UNPAID -> target == AUTHORIZED || target == PAID;

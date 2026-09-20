@@ -97,6 +97,8 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             field(name("secondhand_order", "closed_at"), java.time.LocalDateTime.class);
     private static final Field<java.time.LocalDateTime> CREATED_AT =
             field(name("secondhand_order", "created_at"), java.time.LocalDateTime.class);
+    private static final Field<byte[]> PENDING_REFUND_TICKET =
+            field(name("secondhand_order", "pending_refund_ticket"), byte[].class);
     private static final Field<java.time.LocalDateTime> UPDATED_AT =
             field(name("secondhand_order", "updated_at"), java.time.LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("secondhand_order", "version"), Long.class);
@@ -117,7 +119,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, LISTING_ID, SELLER_ID, BUYER_ID, ITEM_TITLE,
             AMOUNT_MINOR, CURRENCY, PAID_MINOR, REFUNDED_MINOR, PAYER_ACCOUNT, HOLDING_ACCOUNT,
             ORDER_STATE, PAYMENT_STATE, SHIPPING_STATE, ESCROW_STATE, SETTLEMENT_STATE,
-            PAID_AT, SHIPPED_AT, RECEIVED_AT, COMPLETED_AT, CANCELLED_AT, CLOSED_AT,
+            PAID_AT, SHIPPED_AT, RECEIVED_AT, COMPLETED_AT, CANCELLED_AT, CLOSED_AT, PENDING_REFUND_TICKET,
             CREATED_AT, UPDATED_AT, VERSION, DOC_CIPHERTEXT.as(ARBITRATIONS_CIPHERTEXT)};
 
     private final DSLContext dsl;
@@ -179,6 +181,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                     .set(COMPLETED_AT, utc(order.completedAt()))
                     .set(CANCELLED_AT, utc(order.cancelledAt()))
                     .set(CLOSED_AT, utc(order.closedAt()))
+                    .set(PENDING_REFUND_TICKET, bytes(order.pendingRefundTicket()))
                     .set(CREATED_AT, utc(order.createdAt()))
                     .set(UPDATED_AT, utc(order.createdAt()))
                     .set(VERSION, order.version())
@@ -215,6 +218,7 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 .set(COMPLETED_AT, utc(next.completedAt()))
                 .set(CANCELLED_AT, utc(next.cancelledAt()))
                 .set(CLOSED_AT, utc(next.closedAt()))
+                .set(PENDING_REFUND_TICKET, bytes(next.pendingRefundTicket()))
                 .set(UPDATED_AT, utc(latestFact(next)))
                 .set(VERSION, expectVersion + 1)
                 .where(ID.eq(UuidBytes.toBytes(next.orderId().uuid())))
@@ -342,7 +346,8 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
                 instant(row.get(CANCELLED_AT)),
                 instant(row.get(CLOSED_AT)),
                 requireColumn(row.get(VERSION), "version", "二手订单", orderId),
-                arbitrations);
+                arbitrations,
+                id(row.get(PENDING_REFUND_TICKET)));
     }
 
     private static Money money(Record row, Field<Long> minor, Field<String> currency, PublicId orderId) {
