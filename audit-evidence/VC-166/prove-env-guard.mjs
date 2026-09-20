@@ -12,6 +12,9 @@
  * 复跑：export PATH="/c/Users/Admin/node22/node-v22.18.0-win-x64:$PATH"
  *      node audit-evidence/VC-166/prove-env-guard.mjs
  */
+// 根 eslint flat config 的 Node 全局只声明给 scripts/**，本目录不在其中 ⇒ 显式声明。
+/* global process */
+/* eslint-disable no-console -- 探针/变异脚本的产出就是 console 里打印的分母与判定 */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'

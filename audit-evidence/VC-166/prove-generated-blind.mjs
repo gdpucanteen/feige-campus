@@ -2,6 +2,10 @@
 // 一次同时证明两件事 —— 老的对漂移无感知（所以这是真缺陷）、新的判得住（所以这不是装饰）。
 // 这样无论在本卡落地前后重跑，读到的结论都一样；不依赖"当时那份树是什么样"。
 // 全程只改 openapi.yaml 一处，跑完按字节还原并校验 sha256。
+
+// 根 eslint flat config 的 Node 全局只声明给 scripts/**，本目录不在其中 ⇒ 显式声明。
+/* global process */
+/* eslint-disable no-console -- 探针/变异脚本的产出就是 console 里打印的分母与判定 */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -27,6 +31,7 @@ function vitest(specFile) {
     encoding: 'utf8',
     shell: process.platform === 'win32',
   })
+  // eslint-disable-next-line no-control-regex -- 剥掉 vitest 的 ANSI 转义，否则断言读到的是颜色码
   const out = `${res.stdout ?? ''}${res.stderr ?? ''}`.replace(/\r\n/g, '\n').replace(/\u001b\[[0-9;]*m/g, '')
   return {
     exit: res.status ?? -1,

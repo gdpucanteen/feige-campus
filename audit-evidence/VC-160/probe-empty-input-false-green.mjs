@@ -1,5 +1,9 @@
 // L7 复现探针：证明 check-contract-sync.mjs 把"空输入"当成"零结果"判绿。
 // 对未修改的门禁跑，输出红证据。夹具 = 真实子树拷贝（不造入参，§4 判据 3/4）。
+
+// 根 eslint flat config 的 Node 全局只声明给 scripts/**，本目录不在其中 ⇒ 显式声明。
+/* global process */
+/* eslint-disable no-console -- 探针/变异脚本的产出就是 console 里打印的分母与判定 */
 import {
   cpSync,
   existsSync,

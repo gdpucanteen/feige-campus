@@ -2,6 +2,10 @@
 // 断言 `--selftest` 当场失效，并且**失效的必须是预期中的那几条样本**。
 // 自证加载的是被变异构件：先做一次"改常量 → 真实跑的输出必须带新数字"的加载证明，
 // 再逐条变异（否则改的是 A、测的是 B，就是假判定）。
+
+// 根 eslint flat config 的 Node 全局只声明给 scripts/**，本目录不在其中 ⇒ 显式声明。
+/* global process, Buffer */
+/* eslint-disable no-console -- 探针/变异脚本的产出就是 console 里打印的分母与判定 */
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'

@@ -1,6 +1,10 @@
 // 同族清扫（§8.1 P-3 · campus 侧）：node 门禁在"输入为空"时能不能失败？
 // 判据：把每个门禁的扫描根整体拿掉（等价于目录搬家/检出残缺），看它是判失败还是判通过。
 // 只测量、不修：命中项立卡进 D-2（§8.3 "不在清扫提交里顺手修"）。
+
+// 根 eslint flat config 的 Node 全局只声明给 scripts/**，本目录不在其中 ⇒ 显式声明。
+/* global process */
+/* eslint-disable no-console -- 探针/变异脚本的产出就是 console 里打印的分母与判定 */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, relative } from 'node:path'
