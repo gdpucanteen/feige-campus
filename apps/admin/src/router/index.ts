@@ -1,7 +1,11 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores'
+import { hasV2SessionToken } from '@/v2/api/session'
 
 const Layout = () => import('@/layout/index.vue')
+
+/** V2 页面族自己的登录/会话页；守卫在没有 V2 会话时回这里（不是 V1 的 /login）。 */
+export const V2_SESSION_PATH = '/v2/session'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -402,7 +406,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/v2',
     component: Layout,
-    redirect: '/v2/session',
+    redirect: V2_SESSION_PATH,
     meta: { title: 'V2 平行页面', icon: 'Connection', roles: ['admin'] },
     children: [
       {
@@ -501,6 +505,18 @@ const router = createRouter({
 
 // 路由守卫 — RBAC 权限校验
 router.beforeEach((to, _from, next) => {
+  // V2 平行页面族是**另一个会话域**（accessToken 在 sessionStorage 的 v2_access_token），
+  // 不能拿 V1 的登录态当门：那样连 /v2/session 自己都进不去（实测会被弹到 V1 /login），
+  // 12 个 V2 页面在浏览器里根本打不开。角色判定交给服务端（401/403），这里只把"有没有 V2 会话"。
+  if (to.path === '/v2' || to.path.startsWith('/v2/')) {
+    if (to.path === '/v2/session' || hasV2SessionToken()) {
+      next()
+    } else {
+      next(V2_SESSION_PATH)
+    }
+    return
+  }
+
   const authStore = useAuthStore()
 
   // 登录页直接放行

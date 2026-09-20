@@ -350,43 +350,14 @@ export function assertNoTenantField(query: QueryParams | undefined, body: unknow
   walk(body, new Set<unknown>(), 'body')
 }
 
-// ==================== sessionStorage 令牌存储（admin 默认） ====================
+// ==================== sessionStorage 令牌存储（实现见 ./session.ts） ====================
 
-const ACCESS_KEY = 'v2_access_token'
-const REFRESH_KEY = 'v2_refresh_token'
+// 密钥名与探针放在 session.ts：路由守卫只需要"有没有 V2 会话"，
+// 不该为了这一个问题把整个客户端（重试/刷新排队/幂等）拉进首屏 chunk。
+// 这里是"导入 + 转出"而不是纯 re-export：客户端自己要拿 createSessionTokenStore() 当缺省令牌库。
+import { createSessionTokenStore, hasV2SessionToken } from './session'
 
-function webStorage(name: 'sessionStorage' | 'localStorage'): Storage | null {
-  try {
-    const value = (globalThis as Record<string, unknown>)[name]
-    return isStorage(value) ? value : null
-  } catch {
-    return null
-  }
-}
-
-function isStorage(value: unknown): value is Storage {
-  return typeof value === 'object' && value !== null && typeof (value as Storage).getItem === 'function'
-}
-
-/** accessToken 只落 sessionStorage（关闭标签即失效），refreshToken 落 localStorage。 */
-export function createSessionTokenStore(): TokenStore {
-  return {
-    getAccessToken() {
-      return webStorage('sessionStorage')?.getItem(ACCESS_KEY) ?? null
-    },
-    getRefreshToken() {
-      return webStorage('localStorage')?.getItem(REFRESH_KEY) ?? null
-    },
-    saveTokens(tokens: AuthTokens) {
-      webStorage('sessionStorage')?.setItem(ACCESS_KEY, tokens.accessToken)
-      webStorage('localStorage')?.setItem(REFRESH_KEY, tokens.refreshToken)
-    },
-    clear() {
-      webStorage('sessionStorage')?.removeItem(ACCESS_KEY)
-      webStorage('localStorage')?.removeItem(REFRESH_KEY)
-    },
-  }
-}
+export { createSessionTokenStore, hasV2SessionToken }
 
 export function createMemoryTokenStore(initial?: { access?: string | null; refresh?: string | null }): TokenStore {
   const store: { access: string | null; refresh: string | null } = {
@@ -481,9 +452,27 @@ class CursorPagerImpl<T> implements CursorPager<T> {
   }
 }
 
+/**
+ * V2 的源用**自己的**环境变量，缺省同源（`''` → 请求打在页面自己的 origin 上的 /api/v2）。
+ *
+ * 原来这里读的是 `VITE_API_BASE`——那是 V1 的基址（dev 里是 `http://localhost:8082`），
+ * 于是整个 V2 页面族在真浏览器里把登录 POST 到 `http://localhost:8082/api/v2/auth/login`，
+ * V1 服务没起就是"网络不可达"，起了也是 404：页面族在浏览器里一条都不通。
+ * V1/V2 是两个会话域，源也不该共用一个变量。
+ */
+export function resolveV2BaseUrl(env: Record<string, string | undefined>): string {
+  return env.VITE_V2_API_BASE ?? ''
+}
+
+function currentV2BaseUrl(): string {
+  // node（vitest）里 import.meta.env 不存在，缺省同源即可
+  const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : undefined
+  return resolveV2BaseUrl({ VITE_V2_API_BASE: env?.VITE_V2_API_BASE })
+}
+
 export function createV2Client(options: V2ClientOptions = {}): V2Client {
   const resolved = {
-    baseUrl: options.baseUrl ?? (typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_API_BASE ?? '' : ''),
+    baseUrl: options.baseUrl ?? currentV2BaseUrl(),
     clientVersion: options.clientVersion ?? '2.0.0',
     cacheTtlMs: options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS,
     timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,

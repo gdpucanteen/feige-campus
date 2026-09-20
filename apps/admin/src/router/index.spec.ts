@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.setConfig({ clearMocks: false, restoreMocks: false, mockReset: false })
 
 // 使用 vi.hoisted 提升 mock 变量
-const { mockRouter, mockAuthStore } = vi.hoisted(() => {
+const { mockRouter, mockAuthStore, mockV2Session } = vi.hoisted(() => {
   const router = {
     beforeEach: vi.fn(),
     push: vi.fn(),
@@ -14,8 +14,12 @@ const { mockRouter, mockAuthStore } = vi.hoisted(() => {
     role: '' as string | undefined,
     schoolId: 0,
   }
-  return { mockRouter: router, mockAuthStore: authStore }
+  // V2 是独立会话域：守卫要问的是"有没有 v2_access_token"，不是 V1 的 isLoggedIn
+  const v2Session = { has: false }
+  return { mockRouter: router, mockAuthStore: authStore, mockV2Session: v2Session }
 })
+
+vi.mock('@/v2/api/session', () => ({ hasV2SessionToken: () => mockV2Session.has }))
 
 vi.mock('vue-router', () => ({
   createRouter: vi.fn(() => mockRouter),
@@ -218,6 +222,44 @@ describe('router', () => {
       const next = vi.fn()
       guard({ path: '/some-page', meta: { schoolId: 1 } }, {}, next)
       expect(next).toHaveBeenCalledWith()
+    })
+
+    /*
+     * 浏览器复验（2026-09-21）抓到的那条：守卫原来只认 V1 登录态，
+     * 结果 /v2/session 自己也被弹回 /login —— 12 个 V2 页面在真实浏览器里一个都打不开，
+     * 而单测直接 mount 组件，永远照不到这一层。
+     */
+    it('V2 登录页在两侧都没会话时也必须进得去', () => {
+      mockAuthStore.isLoggedIn = false
+      mockV2Session.has = false
+      const next = vi.fn()
+      guard({ path: '/v2/session' }, {}, next)
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    it('V2 业务页没有 V2 会话时回 V2 登录页，而不是 V1 的 /login', () => {
+      mockAuthStore.isLoggedIn = false
+      mockV2Session.has = false
+      const next = vi.fn()
+      guard({ path: '/v2/users', name: 'V2Users' }, {}, next)
+      expect(next).toHaveBeenCalledWith('/v2/session')
+    })
+
+    it('V2 会话有效就放行，哪怕 V1 未登录（两个会话域互不接管）', () => {
+      mockAuthStore.isLoggedIn = false
+      mockAuthStore.role = undefined
+      mockV2Session.has = true
+      const next = vi.fn()
+      guard({ path: '/v2/audit-logs', name: 'V2AuditLogs', meta: { roles: ['admin'] } }, {}, next)
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    it('反面对照：V1 路由依旧要 V1 登录态，V2 令牌不算数', () => {
+      mockAuthStore.isLoggedIn = false
+      mockV2Session.has = true
+      const next = vi.fn()
+      guard({ path: '/dashboard' }, {}, next)
+      expect(next).toHaveBeenCalledWith('/login')
     })
   })
 })

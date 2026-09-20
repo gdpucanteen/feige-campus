@@ -23,14 +23,31 @@ vi.setConfig({ testTimeout: 30_000 })
 const dir = dirname(fileURLToPath(import.meta.url))
 const routerSrc = readFileSync(resolve(dir, './index.ts'), 'utf8')
 
+/**
+ * routes 数组字面量的范围：从 `export const routes` 到 `createRouter(` 之前。
+ * 静态解析只在这个区间里数路由，是因为文件其余部分（守卫、next({...})、常量）
+ * 也会出现 name:/path: 字面量，拿整份文件当路由表会数出假重复。
+ */
+const routesSrc = (() => {
+  const start = routerSrc.indexOf('export const routes')
+  const end = routerSrc.indexOf('const router = createRouter(')
+  if (start < 0 || end < 0 || end <= start) {
+    throw new Error('routes-smoke: 找不到 routes 数组边界（router/index.ts 结构变了要同步这里）')
+  }
+  return routerSrc.slice(start, end)
+})()
+
 // ── 1. 静态解析路由表 ──────────────────────────────────────────
 const componentPaths = [
   ...new Set(
-    [...routerSrc.matchAll(/component:\s*\(\)\s*=>\s*import\('(@\/[^']+)'\)/g)].map(m => m[1]),
+    [...routesSrc.matchAll(/component:\s*\(\)\s*=>\s*import\('(@\/[^']+)'\)/g)].map(m => m[1]),
   ),
 ]
-const routeNames = [...routerSrc.matchAll(/\bname:\s*'([^']+)'/g)].map(m => m[1])
-const routePaths = [...routerSrc.matchAll(/\bpath:\s*'([^']+)'/g)].map(m => m[1])
+// 只在 routes 数组字面量里数路由名/路径：守卫函数、next({...}) 之类的对象字面量
+// 同样写成 name: '...'，拿整份文件当路由表会把它们算进来（实测：守卫里的
+// next({ name: 'V2Session' }) 让"路由 name 全局唯一"报出假重复）。
+const routeNames = [...routesSrc.matchAll(/\bname:\s*'([^']+)'/g)].map(m => m[1])
+const routePaths = [...routesSrc.matchAll(/\bpath:\s*'([^']+)'/g)].map(m => m[1])
 
 // ── 2. 万能 API mock（数组 + 对象双形态返回值） ────────────────
 const { apiGroupNames } = vi.hoisted(() => ({
@@ -160,9 +177,14 @@ describe('路由表静态完整性', () => {
 
   it('每个路由 meta 都有 title（i18n 回退文案）', () => {
     // 提取所有 meta 行，i18nKey 与 title 必须成对出现
-    const metaBlocks = routerSrc.match(/meta:\s*\{[^}]*\}/g) || []
+    const metaBlocks = routesSrc.match(/meta:\s*\{[^}]*\}/g) || []
     const noTitle = metaBlocks.filter(b => b.includes('i18nKey') && !b.includes('title'))
     expect(noTitle, `i18nKey 缺少 title 回退: ${noTitle.join(' | ')}`).toEqual([])
+  })
+
+  it('静态解析的分母不能是空（切片边界失效时先报这个，别让下面的断言空转）', () => {
+    expect(routeNames.length, 'routesSrc 里一个路由名都没解析到 = 边界切错了').toBeGreaterThan(50)
+    expect(routePaths.length).toBeGreaterThan(50)
   })
 })
 
