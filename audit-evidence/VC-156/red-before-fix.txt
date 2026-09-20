@@ -1,0 +1,22 @@
+# VC-156 先红实证（red-before-fix）2026-09-21 05:4x +08:00
+# SecondhandArbitrationChainIT 首次真库运行即撞出生产缺陷：
+#   仲裁单读路径缺失解密——写入侧 cipher.encrypt 后存库（JooqSecondhandOrderRepository:228），
+#   读取侧 map(:315) 把密文原封不动交给 ArbitrationDocCodec.fromJson 做 JSON 解析，
+#   密文首字节（版本号 0x01）即非法 JSON 字符 ⇒ 任何带仲裁案的订单 load 必炸 INTERNAL_ERROR，
+#   即"买家一发仲裁，订单永久不可读"。单元测试走 fakes 探不到，真库链路 IT 首跑撞出。
+# 修复：map() 先 cipher.decrypt(doc, aad(orderId)) 再解析（LEFT JOIN 无仲裁行保持 null）。
+# 运行时：Maven 3.9.16 / Java 21.0.11 / mysql:8.4 容器；树 fg-L6-campus。
+# 以下为修复前 surefire 报告摘录：
+Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 37.00 s <<< FAILURE! -- in com.feige.v2.bootstrap.commerce.SecondhandArbitrationChainIT
+com.feige.v2.bootstrap.commerce.SecondhandArbitrationChainIT.arbitrationRefundFullChainOnRealDatabase -- Time elapsed: 2.228 s <<< ERROR!
+com.feige.v2.kernel.error.V2Exception: 
+订单 01a0c0be-8ab5-77e1-bd64-e5cac1e0d85d 的仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1)): only regular white space (\r, \n, \t) is allowed between tokens
+ at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 2]
+	at com.feige.v2.kernel.error.ErrorCode.of(ErrorCode.java:143)
+	at com.feige.v2.infrastructure.db.commerce.ArbitrationDocCodec.fromJson(ArbitrationDocCodec.java:66)
+	at com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository.map(JooqSecondhandOrderRepository.java:315)
+	at org.jooq.RecordMapper.apply(RecordMapper.java:87)
+	at org.jooq.RecordMapper.apply(RecordMapper.java:72)
+	at java.base/java.util.stream.Collectors.lambda$mapping$13(Collectors.java:432)
+	at org.jooq.impl.Tools.collect(Tools.java:6917)
+	at org.jooq.impl.AbstractCursor.collect(AbstractCursor.java:78)

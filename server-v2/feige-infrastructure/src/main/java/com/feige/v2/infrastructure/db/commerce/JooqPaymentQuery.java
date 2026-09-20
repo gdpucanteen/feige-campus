@@ -47,7 +47,9 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
 
     private static final Field<byte[]> PAYMENT_ID = field(name("payment_order", "id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("payment_order", "tenant_id"), Long.class);
-    private static final Field<byte[]> BUSINESS_ID = field(name("payment_order", "business_id"), byte[].class);
+    // V23 起业务归属列是 biz_type/biz_id（money 侧 JooqPaymentOrderRepository 只写这一对）；
+    // 旧的 business_id 列 V15 起可空、money 永不写——读它必得 NULL（VC-156 链路 IT 实证）。
+    private static final Field<byte[]> BUSINESS_ID = field(name("payment_order", "biz_id"), byte[].class);
     private static final Field<Long> AMOUNT_MINOR = field(name("payment_order", "amount_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("payment_order", "currency"), String.class);
     private static final Field<String> STATE = field(name("payment_order", "state"), String.class);
