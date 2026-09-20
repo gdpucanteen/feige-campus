@@ -1,0 +1,171 @@
+/**
+ * 管理端列表页共用状态机：五态分离 + 游标翻页 + 动作期互斥。
+ *
+ * 五态是 `loading / empty / error / success / submitting`，其中 `submitting` 与
+ * `loading` 分开是有意的：读请求可以被"加载更多"打断重入，而危险动作进行中必须把
+ * 整页控件按住（否则同一个幂等键会被点成两次动作）。
+ *
+ * `local` 分支是本项目的一条红线：服务端某些列表**不参与过滤**（见 shared/capability.ts），
+ * 此时下拉筛选框只能过滤已加载行。把这种筛选悄悄发给服务端、再把未过滤的结果显示成
+ * "已按状态筛选"，就是假成功——所以本 composable 强制调用方在传 `local` 时给出 label，
+ * 页面把它显示出来。
+ */
+import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
+import type { CursorPage } from '../../api/client'
+import { describeLoadFailure } from './errors'
+
+export type ListPhase = 'loading' | 'empty' | 'error' | 'success' | 'submitting'
+
+export interface CursorListOptions<T, F> {
+  /** 一次游标读取：入参是已合并好的查询串（含 cursor/limit）。 */
+  fetchPage: (query: F & { cursor?: string; limit: number }) => Promise<CursorPage<T>>
+  /**
+   * 取当前过滤条件快照（发请求那一刻读，避免闭包捕获旧值）。
+   * 注意：本地筛选时它也在 `rows` 这个 computed 里被调用，因此**必须读响应式状态**
+   * （ref / computed）——读一个普通变量的话条件变了筛选不会重算。
+   */
+  filter: () => F
+  /** 本地筛选谓词：服务端不参与过滤时唯一诚实的做法。 */
+  local?: (row: T, filter: F) => boolean
+  /** 本地筛选生效时给管理员看的说明文案（必填：没有 label 就不许有 local）。 */
+  localLabel?: string
+  limit?: number
+}
+
+export interface CursorList<T> {
+  phase: Ref<ListPhase>
+  errorText: Ref<string>
+  /** 已从服务端加载到的原始行（未过滤）。 */
+  loaded: Ref<T[]>
+  /** 页面表格实际绑定的行：传了 local 就是本地筛选后的结果。 */
+  rows: ComputedRef<T[]>
+  hasMore: Ref<boolean>
+  nextCursor: Ref<string | null>
+  /** 「加载更多」按钮自己的加载态：相位在 v-else 分支里已被排除 'loading'，不能拿它当按钮 loading。 */
+  loadingMore: Ref<boolean>
+  busy: ComputedRef<boolean>
+  /** 本地筛选说明；未启用本地筛选时为 ''。 */
+  localNote: ComputedRef<string>
+  reload: () => Promise<void>
+  loadMore: () => Promise<void>
+  /** 动作期把整页按住；异常按"列表是否还有行"回落，绝不留在 submitting。 */
+  runAction: <R>(action: () => Promise<R>) => Promise<{ ok: true; value: R } | { ok: false; cause: unknown }>
+  /** 动作成功后统一收口：关弹窗 + 重拉列表。 */
+  settleAfterAction: () => ListPhase
+}
+
+const DEFAULT_LIMIT = 20
+
+/** 过滤条件快照 + 游标参数 → 一次请求的查询串。类型收窄集中在这一个 cast 上。 */
+function mergeQuery<F>(filter: F, limit: number, cursor?: string): F & { cursor?: string; limit: number } {
+  const query = { ...(filter as Record<string, unknown>), limit } as F & { cursor?: string; limit: number }
+  if (cursor !== undefined) (query as Record<string, unknown>).cursor = cursor
+  return query
+}
+
+export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorList<T> {
+  const limit = options.limit ?? DEFAULT_LIMIT
+  const phase = ref<ListPhase>('loading')
+  const errorText = ref('')
+  /** 行是只读展示数据：shallowRef 既保住 `T[]` 的原类型（不被 UnwrapRef 改写），也不给每行建代理。 */
+  const loaded = shallowRef<T[]>([])
+  const hasMore = ref(false)
+  const nextCursor = ref<string | null>(null)
+  const loadingMore = ref(false)
+
+  const local = options.local
+  if (local && !options.localLabel) {
+    // 构造期就拦住：允许无说明的本地筛选，等于允许页面把"未过滤"显示成"已过滤"。
+    throw new Error('useCursorList: 启用本地筛选必须提供 localLabel（管理员必须看见筛选只作用于已加载行）')
+  }
+
+  const rows = computed(() => {
+    if (!local) return loaded.value
+    const snapshot = options.filter()
+    return loaded.value.filter((row) => local(row, snapshot))
+  })
+
+  const localNote = computed(() => {
+    if (!local || !options.localLabel) return ''
+    return `${options.localLabel}（已加载 ${loaded.value.length} 行，命中 ${rows.value.length} 行）`
+  })
+
+  const busy = computed(() => phase.value === 'loading' || phase.value === 'submitting')
+
+  function restorePhaseAfterLoad(page: CursorPage<T>): void {
+    hasMore.value = page.hasMore && page.nextCursor !== null
+    phase.value = rows.value.length === 0 ? 'empty' : 'success'
+  }
+
+  async function reload(): Promise<void> {
+    phase.value = 'loading'
+    errorText.value = ''
+    nextCursor.value = null
+    hasMore.value = false
+    try {
+      const page = await options.fetchPage(mergeQuery(options.filter(), limit))
+      loaded.value = page.items
+      nextCursor.value = page.nextCursor
+      restorePhaseAfterLoad(page)
+    } catch (cause) {
+      loaded.value = []
+      errorText.value = describeLoadFailure(cause)
+      phase.value = 'error'
+    }
+  }
+
+  async function loadMore(): Promise<void> {
+    const cursor = nextCursor.value
+    if (!cursor || phase.value === 'submitting' || phase.value === 'loading') return
+    const previous = phase.value
+    phase.value = 'loading'
+    loadingMore.value = true
+    try {
+      const page = await options.fetchPage(mergeQuery(options.filter(), limit, cursor))
+      loaded.value = [...loaded.value, ...page.items]
+      nextCursor.value = page.nextCursor
+      restorePhaseAfterLoad(page)
+    } catch (cause) {
+      // 追加失败不能把已经看到的行清空：保留原列表，只在顶部提示
+      errorText.value = describeLoadFailure(cause)
+      phase.value = previous === 'empty' ? 'empty' : 'success'
+      hasMore.value = nextCursor.value !== null && hasMore.value
+    } finally {
+      loadingMore.value = false
+    }
+  }
+
+  async function runAction<R>(action: () => Promise<R>): Promise<{ ok: true; value: R } | { ok: false; cause: unknown }> {
+    phase.value = 'submitting'
+    try {
+      const value = await action()
+      return { ok: true as const, value }
+    } catch (cause) {
+      return { ok: false as const, cause }
+    } finally {
+      // 成功与失败都要收口：把"按住"的生命周期限定在这一次动作内。
+      // 动作后紧跟 reload() 的页面会立刻进入 loading，不会在这里闪出可重复点的窗口。
+      phase.value = settleAfterAction()
+    }
+  }
+
+  function settleAfterAction(): ListPhase {
+    return loaded.value.length > 0 ? 'success' : 'empty'
+  }
+
+  return {
+    phase,
+    errorText,
+    loaded,
+    rows,
+    hasMore,
+    nextCursor,
+    loadingMore,
+    busy,
+    localNote,
+    reload,
+    loadMore,
+    runAction,
+    settleAfterAction,
+  }
+}

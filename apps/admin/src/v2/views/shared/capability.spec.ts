@@ -1,0 +1,62 @@
+/**
+ * 能力登记表的自检：每条缺口必须有出处与文案，键名必须可预测。
+ *
+ * 这个文件不测"服务端有没有装配"（那要真进程），它测的是**登记表本身能不能被信**——
+ * 页面按 `capabilityNotice(key)` 决定禁用还是放开，键拼错或条目缺出处就会把一个假按钮放出去。
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  allCapabilityGaps,
+  capabilityGap,
+  capabilityNotice,
+  isBlockedAction,
+  orderActionKey,
+  pageActionKey,
+  userActionKey,
+} from './capability'
+
+describe('服务端能力登记表', () => {
+  it('每条都有 key/文案/出处，且 key 不重复', () => {
+    const gaps = allCapabilityGaps()
+    expect(gaps.length).toBeGreaterThanOrEqual(15)
+    const seen = new Set<string>()
+    for (const gap of gaps) {
+      expect(gap.key, 'key 不能为空').toMatch(/^(GET|POST|PUT|PATCH|DELETE) \/api\/v2\/[a-z/-]+/)
+      expect(gap.notice.length, `${gap.key} 缺文案`).toBeGreaterThan(8)
+      expect(gap.evidence, `${gap.key} 缺服务端出处`).toMatch(/#[A-Za-z]+/)
+      expect(['action', 'field', 'filter']).toContain(gap.kind)
+      expect(seen.has(gap.key), `重复的 key: ${gap.key}`).toBe(false)
+      seen.add(gap.key)
+    }
+  })
+
+  it('键拼法与页面一致：动作类带 #ACTION，跨业务类型带 @BIZ', () => {
+    expect(userActionKey('RESET_CREDENTIAL')).toBe('POST /api/v2/admin/users#RESET_CREDENTIAL')
+    expect(orderActionKey('FORCE_RELEASE_ESCROW', 'ERRAND')).toBe('POST /api/v2/admin/orders#FORCE_RELEASE_ESCROW@ERRAND')
+    expect(orderActionKey('FORCE_RELEASE_ESCROW', 'SECONDHAND')).toBe('POST /api/v2/admin/orders#FORCE_RELEASE_ESCROW')
+    expect(pageActionKey('OFFLINE')).toBe('POST /api/v2/admin/pages#OFFLINE')
+  })
+
+  it('已登记的封号动作可用，未装配的四个动作禁用并给出理由', () => {
+    expect(capabilityGap(userActionKey('DISABLE'))).toBeUndefined()
+    expect(isBlockedAction(userActionKey('DISABLE'))).toBe(false)
+    expect(isBlockedAction(userActionKey('REVOKE_SESSIONS'))).toBe(true)
+    expect(capabilityNotice(userActionKey('GRANT_MODERATOR')) ?? '').toContain('版主授予')
+  })
+
+  it('跑腿放款被禁用，二手放款不受影响', () => {
+    expect(isBlockedAction(orderActionKey('FORCE_RELEASE_ESCROW', 'ERRAND'))).toBe(true)
+    expect(isBlockedAction(orderActionKey('FORCE_RELEASE_ESCROW', 'SECONDHAND'))).toBe(false)
+  })
+
+  it('整条路由被禁的场景（板块/活动新建）也要在表里，页面才有理由把按钮按住', () => {
+    expect(isBlockedAction('POST /api/v2/admin/boards')).toBe(true)
+    expect(isBlockedAction('POST /api/v2/admin/activities')).toBe(true)
+  })
+
+  it('筛选类缺口标成 filter，页面据此把控件说明成本地筛选', () => {
+    expect(capabilityGap('GET /api/v2/admin/audit-logs#action')?.kind).toBe('filter')
+    expect(capabilityGap('GET /api/v2/admin/orders#bizType')?.kind).toBe('filter')
+    expect(capabilityGap('POST /api/v2/admin/feedback#reply')?.kind).toBe('field')
+  })
+})
