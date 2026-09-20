@@ -89,14 +89,16 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
         assertThat(afterDenied.body().path("body").asText())
                 .as("作者读回来的必须还是正文，不是上一位读者的占位").startsWith("仅本校可见");
 
-        // 键的判据只能打在"确实发生过写"的那一侧。实测：拒绝路径**不写桶**（与
-        // ContentOutletService#detail 里"占位投影同样按 viewerClass 分桶落缓存（只写不读）"
-        // 的注释相反，另记一条），放行读才写。所以先钉放行桶存在，再判"没有别的读者类别被写出来"
-        // ——顺序反过来写就会变成：整表为空时两条断言同时成立，一种很安静的假绿。
+        // 键的判据只能打在"确实发生过写"的那一侧，且要写清是哪个时点：
+        // HEAD=5f4df8ed 上**拒绝路径不写桶**（与 ContentOutletService#detail 当时那句
+        // "占位投影同样按 viewerClass 分桶落缓存（只写不读）"的注释相反），本轮按 §39 登记后，
+        // 由 `2a8a5610`（W3）在 detail 的被拒分支补上了 cache.put。
+        // 现在两侧都会写同一个 key（同 tenant/policyVersion/viewerClass/outlet/id），
+        // 所以这里判"这一条内容的桶只有一类、且是 UNVERIFIED"，而不是判"谁写的"。
         var keys = redis.keys("v2:content:" + SCHOOL_A + ":*:" + contentId);
         assertThat(keys).as("放行读必须落桶，否则下面两条会因为压根没键而空转").isNotEmpty();
         assertThat(keys.stream().filter(k -> k.contains(":UNVERIFIED:")).count())
-                .as("作者的放行投影就落在 UNVERIFIED 桶，且只此一条").isEqualTo(1L);
+                .as("作者与未认证读者同桶，两次读收敛成一条键").isEqualTo(1L);
         assertThat(keys.stream().filter(k -> !k.contains(":UNVERIFIED:")).toList())
                 .as("无权读者的投影不得出现在任何其他读者类别桶里").isEmpty();
 

@@ -36,12 +36,19 @@ const opt = (name, dflt) => {
     return hit ? hit.slice(name.length + 3) : dflt;
 };
 
+const RED = s => `\x1b[31m${s}\x1b[0m`, GRN = s => `\x1b[32m${s}\x1b[0m`, YLW = s => `\x1b[33m${s}\x1b[0m`;
+// 必须在下面任何调用之前定义：这里曾是 `const fail = …` 声明在使用之后，
+// 于是"作用域为空"这条本该报 2 的守卫自己抛 ReferenceError（TDZ）—— 实测确认过。
+function fail(code, msg) { console.error(RED(`\n[run-e2e-suite] ${msg}`)); process.exit(code); }
+
 /**
  * 作用域：默认 = W8 三个目录里现扫到的每个 *IT 类的**全限定类名**，逗号拼接。
- * 为什么不用通配符（本轮实测踩过）：`-Dtest=V2*IT` 会匹配到本模块**所有** IT——
- * surefire 的通配是按"整串里出现 v2…IT"宽松命中的，而这个模块每个类的包名都含 `.v2.`，
- * 于是别人的 ContentTitleIT / EventDeliveryIT 一起进来，本门禁的判据面被悄悄放大，
- * 报出来的红也分不清是谁的。显式类名列表 + "每个都必须有报告"才是可核对的作用域。
+ * 为什么不用通配符：本工程每个 IT 的包名都含 `.v2.`，`-Dtest=V2*IT` 这类写法可能宽松命中
+ * 别人的类，判据面会被悄悄放大、报出来的红也分不清是谁的。
+ * 显式 FQCN 列表本轮实测限得住：期望 8 个类 → 报告恰好 8 份、44 例。
+ * ⚠️ 读数分歧待对齐：§38（W1）记过一条相反的读数——"同一个执行器要 8 个类跑了 117 个"。
+ *   本轮没能复现它，也没替谁改那一行；两种读数都保留，用同一份 HEAD 再测一次才算收口。
+ * 因此"限得住"不能靠相信命令行：下面既查"每个期望类都要有报告"，也把多出来的报告点名。
  */
 function scanClasses(dir) {
     const out = [];
@@ -56,18 +63,22 @@ function scanClasses(dir) {
     walk(join(TEST_ROOT, dir), dir.split('/').join('.'));
     return out;
 }
-const CLASS_OPT = opt('class', '');
+const CLASS_OPT = opt('class', null);
+if (CLASS_OPT !== null && !CLASS_OPT.trim()) {
+    fail(2, '--class= 给了空值。这时若退回默认作用域，等于把"我只判 1 个类"悄悄换成"判 W8 全目录"——'
+        + '要么给出类名，要么别带 --class。');
+}
 const EXPECTED_CLASSES = (CLASS_OPT
     ? CLASS_OPT.split(',').map(s => s.trim()).filter(Boolean)
     : W8_DIRS.flatMap(scanClasses)).sort();
 if (!EXPECTED_CLASSES.length) fail(2, '作用域为空：--class 给了空值，或 W8 目录下没有 *IT.java');
 const SUITE = EXPECTED_CLASSES.join(',');
 const EXPECTED_SKIPS = Number(opt('expected-skips', '0'));
+if (!Number.isInteger(EXPECTED_SKIPS) || EXPECTED_SKIPS < 0) {
+    fail(2, `--expected-skips 要是一个非负整数，实收 "${opt('expected-skips', '')}"`);
+}
 const SKIP_REASON = opt('skip-reason', '');
 const LOAD_REPORT = opt('load-report', '');
-
-const RED = s => `\x1b[31m${s}\x1b[0m`, GRN = s => `\x1b[32m${s}\x1b[0m`, YLW = s => `\x1b[33m${s}\x1b[0m`;
-const fail = (code, msg) => { console.error(RED(`\n[run-e2e-suite] ${msg}`)); process.exit(code); };
 
 /**
  * Windows 上 mvn 是 `mvn.cmd`，而 Node ≥18.20 不允许不经 shell 直接 spawn .cmd
@@ -102,6 +113,16 @@ console.log(`  ✓ docker ${dk.stdout.trim()} 可用`);
 
 // ── 2. 清掉上一轮的报告，否则"本轮 0 例"会被旧文件读成通过
 if (existsSync(REPORTS)) rmSync(REPORTS, { recursive: true, force: true });
+// 负载报告同理：V2LoadHarness#appendToReport 是**追加**语义（同一次 JVM 里逐场景累加），
+// 而 --load-report 指向的是仓库里被跟踪的证据文件。不清就会把两轮 7+7 行混进同一个 JSON，
+// recordedAt 只反映最后一轮，文档表格与文件逐格对不上——一种很安静的假证据。
+if (LOAD_REPORT) {
+    const target = resolve(REPO, LOAD_REPORT);
+    if (existsSync(target)) {
+        rmSync(target);
+        console.log(`[run-e2e-suite] 已清空上一轮的负载报告（追加语义会让两轮数字混在一起）：${LOAD_REPORT}`);
+    }
+}
 const startedAt = Date.now() - 1000;   // 留 1s 余量，避免文件系统时间粒度导致的自证失败
 
 // ── 3. 上游构件必须先钉住：~/.m2 被全体并行会话共用，别人 install 一次就可能报
@@ -160,11 +181,12 @@ const ran = new Set(classes.map(c => c.name));
 const absent = EXPECTED_CLASSES.filter(e => ![...ran].some(r => r === e || r.endsWith('.' + e)));
 if (absent.length) fail(1, `作用域里有 ${absent.length} 个类没有产生报告（改名/删类/编译被跳过？）：\n  ${absent.join('\n  ')}`);
 console.log(`  ✓ 作用域自证：期望 ${EXPECTED_CLASSES.length} 个类，全部有本轮报告`);
-// 反向也要说出口：本项目的 surefire 配置下 `-Dtest=<显式类名列表>` **并不能把执行面限制到这些类**
-// （实测要 1 个类跑了 4 个、要 8 个类跑了 117 个）。多跑不是错，但"我以为只判了 8 个类"是错觉，
-// 所以这里把实际执行面点名打印——别人的红会被标成"非 W8 判据"，既不混进我的合计，也不替他们遮掉。
+// 反向也要说出口。显式 FQCN 列表**是**能限定执行面的（本轮实测：期望 8 个类 → 报告恰好 8 份），
+// 但这条保证会被两件小事悄悄拆掉：cmd.exe 把 `-Dtest=…` 吞了、或有人改了 surefire 的 includes。
+// 那时 mvn 会跑整片 IT 而期望名单照样"全都有报告"——于是多跑的部分必须被点名打印出来，
+// 别人的红会被标成"非 W8 判据"：既不混进我的合计，也不替他们遮掉。
 if (extras.length) {
-    console.log(YLW(`  · 实际执行面比申报作用域多 ${extras.length} 个类（-Dtest 在本工程不限定执行面，下列不计入 W8 判据）：`));
+    console.log(YLW(`  · 实际执行面比申报作用域多 ${extras.length} 个类（-Dtest 没生效或被 includes 放宽，下列不计入 W8 判据）：`));
     for (const c of extras) {
         const bad = c.failures + c.errors;
         console.log(YLW(`      ${c.name}  tests=${c.tests} failures=${c.failures} errors=${c.errors}${bad ? '   ← 非 W8 判据，红了要单独归因' : ''}`));

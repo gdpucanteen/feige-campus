@@ -66,6 +66,13 @@ class V2SecurityE2EIT extends V2EndToEndFixture {
         String contentId = owner.publishText("只许我看 " + randomHex(6));
         Session stranger = registerAndLogin(SCHOOL_B);
 
+        // 正向对照先立住：同租户作者自己点赞必须过。缺了这一步，"陌生人拿到 403"
+        // 就分不清是"越权判定生效"还是"这条路由对谁都是 403"——后者是 §37 W8-E2E-P0-1
+        // 实测到的形态（跨用户点赞在 §34 修复后由 500 变 403，未归因），本类不能靠它蒙混过关。
+        assertThat(owner.post("/api/v2/reactions", body()
+                .put("targetType", "CONTENT").put("targetId", contentId).put("kind", "LIKE")).status())
+                .as("正向对照：同租户作者自己的点赞必须能成，否则下面的 403 是空转").isIn(200, 201);
+
         Response comment = stranger.post("/api/v2/contents/" + contentId + "/comments",
                 body().put("body", "隔壁学校来评论"));
         assertThat(comment.status()).as("跨租户评论必须拒").isIn(403, 404);
@@ -74,6 +81,16 @@ class V2SecurityE2EIT extends V2EndToEndFixture {
                 .as("跨租户点赞必须拒").isIn(403, 404);
         assertThat(count("SELECT COUNT(*) FROM content_comment WHERE content_id = ?",
                 UuidBytes.toBytes(UUID.fromString(contentId)))).as("库里没被写进去").isZero();
+        // 点赞不能只看响应码：上面作者自己那一笔是合法行，所以判据必须精确到"陌生人的那一笔不存在"，
+        // 既不会因为误伤作者的正向对照而红，也不会因为"整表没数据"而空转。
+        assertThat(count("SELECT COUNT(*) FROM content_reaction WHERE target_id = ? AND account_id = ?",
+                UuidBytes.toBytes(UUID.fromString(contentId)),
+                UuidBytes.toBytes(UUID.fromString(stranger.accountId))))
+                .as("跨租户点赞不得在事实表里留下陌生人的行").isZero();
+        assertThat(count("SELECT COUNT(*) FROM content_reaction WHERE target_id = ? AND account_id = ?",
+                UuidBytes.toBytes(UUID.fromString(contentId)),
+                UuidBytes.toBytes(UUID.fromString(owner.accountId))))
+                .as("反向对照：作者那一笔确实在表里——证明上一条判据不是" + "因为整表为空而成立").isEqualTo(1);
     }
 
     @Test
@@ -122,7 +139,11 @@ class V2SecurityE2EIT extends V2EndToEndFixture {
             assertThat(cursor.status()).as("游标探针 %s", probe).isIn(200, 400, 404);
             assertThat(cursor.code()).as("不得翻成 500（%s）", probe).isNotIn("INTERNAL_ERROR");
             // 游标是签名串：被接受（200）时也必须只返回正常分页，而不是全表。
+            // 先判字段存在：字段名一旦改，path("items") 返回 MissingNode、size()=0，
+            // "≤10" 会永远成立——那时这条判据就只是看起来很绿（用 has() 而不是 isNotEmpty()，
+            // 因为"空页"是合法返回，不该被判红）。
             if (cursor.status() == 200) {
+                assertThat(cursor.body().has("items")).as("200 必须还是分页信封").isTrue();
                 assertThat(cursor.body().path("items").size()).isLessThanOrEqualTo(10);
             }
         }
@@ -130,8 +151,16 @@ class V2SecurityE2EIT extends V2EndToEndFixture {
         assertThat(session.get("/api/v2/contents/" + UUID.randomUUID()).code())
                 .as("随机 UUID 路径参数不得进 SQL").isNotEqualTo("INTERNAL_ERROR");
         assertThat(count("SELECT COUNT(*) FROM content")).as("表还在、行数没变").isEqualTo(contentsBefore);
-        // 数字型参数被塞进非数字：判 400，不是 500
-        assertThat(session.get("/api/v2/contents?limit=99999999999999999999").status()).isIn(400, 200);
+        // 数字型参数被塞进非数字：判 400，不是 500。
+        // 这里不接受"200 且原样按超大 limit 返回"：契约面上限 1~100（ContentListQuery 构造期校验、
+        // ContentPolicyConfiguration.maxPageSize ≤100 并由其自身断言守住），所以 200 只允许是钳制后的正常页。
+        Response overflow = session.get("/api/v2/contents?limit=99999999999999999999");
+        assertThat(overflow.status()).as("超大 limit 不得翻成 500").isIn(400, 200);
+        if (overflow.status() == 200) {
+            assertThat(overflow.body().has("items")).as("钳制后仍是分页信封，不是全表导出").isTrue();
+            assertThat(overflow.body().path("items").size())
+                    .as("契约上限 100：200 说明服务端钳了，那就必须真钳住").isLessThanOrEqualTo(100);
+        }
     }
 
     @Test
@@ -178,6 +207,10 @@ class V2SecurityE2EIT extends V2EndToEndFixture {
         assertThat(detail.header("X-Feige-Trace-Id")).as("每个响应都要带 traceId（事故复盘靠它）").isNotBlank();
         // CSP 当前**没有**下发（实测 200 响应头里没有 Content-Security-Policy）。
         // 交付面只出 JSON，所以这不是活的执行点；登记为加固项而非缺陷（见 HANDOFF §37 W8 段）。
+        // 但"读不到"这类否定式断言必须先证明访问器读得到东西——否则 accessor 一坏，
+        // 这条就永久绿，CSP 缺口从"登记事实"变成"没人再看"。
+        assertThat(detail.headerValues("X-Feige-Trace-Id"))
+                .as("正向对照：headerValues 在这份响应上确实能读到值").isNotEmpty();
         assertThat(detail.headerValues("Content-Security-Policy")).as("CSP 缺口是登记事实，别悄悄改成断言它存在")
                 .isEmpty();
 

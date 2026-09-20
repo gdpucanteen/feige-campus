@@ -12,7 +12,7 @@
 
 | # | 判据 | 为什么是一票否决 |
 |---|---|---|
-| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 E2E 套件是 36 例里 4 例 `@Disabled`（全是 P0 卡片）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
+| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 W8 套件是 44 例里 5 例 `@Disabled`（全是 P0 卡片）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
 | 0.2 | 备份链路必须产出**非空且可自证**的全量，且当天有一次成功恢复 | `scripts/v2/backup-v2.sh` 在本轮之前会产出 20 字节的空 gzip 并走完 sha256 + manifest（详见 §3.1）。没有可用备份的切换等于把资金事实交给运气 |
 | 0.3 | 契约/门禁脚本本身要能被证伪（有变异检验） | 本项目出现过"守卫恒真"和"仪器说谎"多次；只报绿色的门禁等于没有门禁 |
 
@@ -25,21 +25,28 @@ mvn -o -Pintegration clean test          # 真库/真 broker 的 IT（Testcontai
 mvn -o spotbugs:check -Pci               # 静态分析 0 条
 ```
 
-| 判据 | 本轮实测（2026-09-21） |
+| 判据 | 本轮实测（2026-09-21，HEAD=`946a3437`，隔离 worktree） |
 |---|---|
 | `mvn -o clean test` BUILD SUCCESS | **红**（阻断项，见 §1.1） |
-| `-Pintegration` 全绿且 skipped=0 | **红**（同上：4 例 `@Disabled` 是已登记 P0，不是失败） |
+| `-Pintegration` 全绿且 skipped=0 | **红**（同上：5 例 `@Disabled` 是已登记 P0，不是失败） |
 | spotbugs 0 条 | 待执行时填 |
-| W8 E2E 子集：`mvn -o -Pintegration test -pl feige-bootstrap -Dtest='V2*E2EIT'` | **36 例 / 0 失败 / 4 skipped / BUILD SUCCESS**（隔离 worktree，HEAD=`3bc21571`） |
+| W8 全套（8 个 IT 类） | **44 例 / 0 失败 / 0 错误 / 5 条已申报跳过 / 退出码 0**，判据由 `node scripts/v2/run-e2e-suite.mjs --expected-skips=5 --skip-reason="HANDOFF §37.3 W8-E2E-P0-1..5"` 出，报告时间戳 `2026-09-20T23:38:27Z` |
+
+上面这条**不要改用 `mvn -Dtest='V2*E2EIT'` 代替**：显式 FQCN 列表能限定执行面（本轮实测 8 个类
+→ 报告恰好 8 份），但通配写法会宽松命中别人的类（本工程每个 IT 的包名都含 `.v2.`），
+而 `-Dtest` 被 cmd 吞掉时 mvn 会跑整片 IT 却照样"每个期望类都有报告"。
+所以"我跑的是 W8 子集"必须是执行器算出来的自证（期望数、缺失数、多余数三个都印），
+不能是命令行上的一句愿望。
 
 ### 1.1 已知阻断项（全 reactor 编译不过，切换前必须归零）
 
 | 位置 | 现象 | 归属 | 根因 |
 |---|---|---|---|
 | `feige-web/src/test/.../ai/V2AiControllerTest.java:74` | `new V2AiController()` 无参构造已不存在 → testCompile 失败 | W4（AI 交付面） | `9bff1c74` 把构造器改成要求 `AiApplicationService`，没跟着改测试 |
-| `feige-bootstrap/src/test/.../search/SearchDegradedReadIT.java:154` | `无法从静态上下文中引用非静态方法 permissiveFilter()` | W3/W4 在制品 | 同一批签名变更；主工作树已改但未提交，HEAD 仍红 |
+| `feige-bootstrap/src/test/.../search/SearchDegradedReadIT.java:154` | ~~`permissiveFilter()` 静态引用~~ **已收口**：HEAD=`5f4df8ed` 上 `:88` 已是 `private static PolicyFilter permissiveFilter()`，`-am` 不再被它挡住（本轮复核） | W3/W4 在制品 | 同一批签名变更，后续提交已把 helper 改成静态 |
 
-`-am` 的 reactor 会把上游模块的 `testCompile` 一起拖进来，所以只要这两处红，**任何人的下游门禁都取不到证据**。
+`-am` 的 reactor 会把上游模块的 `testCompile` 一起拖进来，所以只要上面这条未归零，**任何人的下游门禁都取不到证据**
+（本轮实测：`V2AiController` 只有 `V2AiController(AiApplicationService)` 一个构造器，测试仍写 `new V2AiController()`）。
 W8 本轮的绕行做法是在隔离 worktree 里先 `install -Dmaven.test.skip=true` 钉上游主构件、再单模块编译自己的测试源码
 （`scripts/v2/run-e2e-suite.mjs` 把这套做法固化了下来），但这是**取证据的办法，不是放行理由**。
 
