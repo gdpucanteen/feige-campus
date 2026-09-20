@@ -20,6 +20,11 @@
  *   C7 比率类告警（`分子 / 分母`）的两端各自要么已注册、要么在第 7 节里**点名这条告警**
  *      （VC-176 我自己把"本指标是三条命中率类告警的分母"写进 javadoc，实测只有一条是——
  *       比率判据的两端缺任何一端，这条告警今天都恒不响；这种"分子分母各缺哪一半"不能靠散文记住）
+ *   C8 第 4 节标"关写入口=是"的每条告警，必须在 k8s 形态的 PrometheusRule 里有**同一条判据**
+ *      （两边刻意改过名，所以按"指标集合 + 阈值"对齐而不是按名字）；确实不带进 k8s 的，
+ *      要点名写进 K8S_GATE_EXEMPTIONS 并带理由，且该豁免失效时同样报红
+ *      （VC-177 扫出的 X-11：第 4 节有 6 行标"是"、其中一行点名两条告警 ⇒ 共 7 条，
+ *       而 k8s 侧只有 4 条 —— 缺的恰好是会关写入口的那几条，却没人能发现）
  *
  * 用法：
  *   node scripts/v2/check-metrics-contract.mjs            # 真仓判定
@@ -36,6 +41,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DOC = 'docs/architecture-v2/OBSERVABILITY.md';
 const RULES = 'docker-v2/monitoring/rules/v2-alerts.yml';
+const K8S_GATE = 'k8s-v2/base/service-monitor.yaml';
 const SOURCE_ROOT = 'server-v2';
 
 /** 棘轮下限：只准上调。下调就等于把 C5 改成装饰。 */
@@ -44,6 +50,33 @@ const REGISTERED_MINIMUM = 3;
 const REAL_TREE_TYPED_ROWS = 20;
 /** 真仓 `分子 / 分母` 形状的告警条数下限（同理：解析器读不到比率时 C7 是空转的）。 */
 const REAL_TREE_RATIO_ALERTS = 3;
+/** 真仓第 4 节里标了"关写入口"的告警条数下限（同理：那一列形状变了 C8 会空转）。 */
+const REAL_TREE_MARKED_GATE_ALERTS = 7;
+
+/**
+ * C8 的已声明豁免：第 4 节标了"关写入口=是"、但 k8s 形态 `PrometheusRule` 里**故意**没有对应规则的那些。
+ *
+ * 形状与 `v2-spotbugs-excludes.xml` 一致：只准点名具体告警 + 带理由，且豁免**生效中**会被门禁打印出来；
+ * 一旦某条豁免其实已经被覆盖了，那条豁免本身要删（G8 变异专门盯这条）。
+ * 新增"会关写入口"的自动动作属对外语义变更，需拍板，不由本卡擅自加进 `service-monitor.yaml`。
+ */
+const K8S_GATE_EXEMPTIONS = [
+    {
+        alert: 'V2InboxPayloadConflict',
+        reason: '2026-09-21 由 VC-177 扫出（X-11）：文档承诺与 k8s 实际承载不一致，是否要在 k8s 形态'
+            + '也关写入口需告警 owner/L6 拍板；拍板前保持现状并由本条点名，不让它退回散文',
+    },
+    {
+        alert: 'V2DeadLetterOpen',
+        reason: '同上（X-11）：第 4 节标"资金类：是"，但该判据不区分资金类与其它类，'
+            + '直接搬进 k8s 会让任意一类死信都关写入口——粒度要先定',
+    },
+    {
+        alert: 'V2DlqNotEmpty',
+        reason: '同上（X-11）：expr 基于 rabbitmq exporter（`rabbitmq_queue_messages_ready`），'
+            + '没有 feige_v2 指标可用作对齐身份',
+    },
+];
 
 const KIND_BY_TYPE_WORD = {
     counter: 'counter', gauge: 'gauge', histogram: 'timer', timer: 'timer', summary: 'summary',
@@ -116,16 +149,12 @@ function parseRuleNames(yamlText) {
 }
 
 /**
- * 比率类告警：形如 `rate(分子) / clamp_min(rate(分母), k) > 阈值`。
- *
- * 只认"一次除法、恰好两个 feige_v2_* 名字"这一种形状；形状不认识就记进 unparsed 而不是跳过 ——
- * 否则告警作者改写成 `A / B / C` 或加了第四个指标，这条判据会静默变成"没有比率告警"。
- * expr 支持 `expr: |` 块与 `expr: 单行` 两种写法（本仓两种都有）。
+ * 逐条读出 `- alert: NAME` 与它的 `expr`（支持 `expr: |` 块与 `expr: 单行`，本仓两种都有）。
+ * C7（比率）与 C8（k8s 门禁子集）共用这一份解析，避免两处各写一套 YAML 读法而漂移。
  */
-function parseRatioAlerts(yamlText) {
+function parseAlertExprs(yamlText) {
     const lines = yamlText.split(/\r?\n/);
-    const ratios = [];
-    const unparsed = [];
+    const out = [];
     let currentAlert = null;
     for (let i = 0; i < lines.length; i++) {
         const alert = /^\s*-?\s*alert:\s*([A-Za-z0-9_-]+)\s*$/.exec(lines[i]);
@@ -145,7 +174,25 @@ function parseRatioAlerts(yamlText) {
                 body += ` ${lines[i].trim()}`;
             }
         }
-        body = body.replace(/#.*/g, '');
+        out.push({
+            alert: currentAlert,
+            body: body.replace(/#.*/g, '').trim(),
+            names: [...body.replace(/#.*/g, '').matchAll(/\b(feige_v2_[a-z0-9_]+)\b/g)].map((m) => m[1]),
+        });
+    }
+    return out;
+}
+
+/**
+ * 比率类告警：形如 `rate(分子) / clamp_min(rate(分母), k) > 阈值`。
+ *
+ * 只认"一次除法、恰好两个 feige_v2_* 名字"这一种形状；形状不认识就记进 unparsed 而不是跳过 ——
+ * 否则告警作者改写成 `A / B / C` 或加了第四个指标，这条判据会静默变成"没有比率告警"。
+ */
+function parseRatioAlerts(exprs) {
+    const ratios = [];
+    const unparsed = [];
+    for (const { alert, body } of exprs) {
         if (!body.includes('/')) continue;
         const names = [...body.matchAll(/\b(feige_v2_[a-z0-9_]+)\b/g)].map((m) => m[1]);
         // 一个本仓名字都没有的除法（jvm_/node_ 那类 exporter 自身口径的比率）不归本判据管；
@@ -154,10 +201,10 @@ function parseRatioAlerts(yamlText) {
         if (names.length === 0) continue;
         const divisions = (body.match(/\/(?!\/)/g) ?? []).length;
         if (names.length !== 2 || divisions !== 1) {
-            unparsed.push(`${currentAlert}: ${body.trim()}（识别到 ${names.length} 个指标 / ${divisions} 次除法）`);
+            unparsed.push(`${alert}: ${body}（识别到 ${names.length} 个指标 / ${divisions} 次除法）`);
             continue;
         }
-        ratios.push({ alert: currentAlert, numerator: names[0], denominator: names[1] });
+        ratios.push({ alert, numerator: names[0], denominator: names[1] });
     }
     return { ratios, unparsed };
 }
@@ -165,6 +212,39 @@ function parseRatioAlerts(yamlText) {
 /** 第 7 节里"某个指标"所在的那些表行（一行一条缺口登记）。 */
 function section7RowsFor(section7, metric) {
     return section7.split(/\r?\n/).filter((row) => row.includes(`\`${metric}\``));
+}
+
+/**
+ * 第 4 节表里"是否关写入口"这一列标了"是"的行，返回这些行点名的告警名。
+ * 一行可能写两个名字（`V2DeadLetterOpen / V2DlqNotEmpty`），所以按"规则文件里已知的告警名"
+ * 做**定界**匹配来取，而不是拿 `/` 去切单元格（那会把 `p99 > 2s` 这类文本切坏），
+ * 也不是裸 includes（那会让一次改名洗成"还是原来那条"）。
+ */
+function parseWriteGateAlerts(docText, knownAlerts) {
+    const section4 = sliceHeading(docText, '## 4.');
+    if (section4 === null) return { rows: [], missingSection: true };
+    // 名字要按"前后是非单词字符"来认，不能用裸 includes：`V2AlphaSeenTypo` 里含着
+    // `V2AlphaSeen`，裸匹配会把一次改名静默洗成"还是那条告警"，而这正是本判据要抓的形状。
+    const delimited = (name) => new RegExp(`(^|[^A-Za-z0-9_])${name}($|[^A-Za-z0-9_])`);
+    const matchers = knownAlerts.map((name) => ({ name, re: delimited(name) }));
+    const rows = [];
+    for (const line of section4.split(/\r?\n/)) {
+        if (!/^\|\s*V2/.test(line)) continue;
+        const cells = line.split('|').map((cell) => cell.trim());
+        if (cells.length < 5) continue;
+        const marked = /是/.test(cells[4]);
+        const alerts = matchers.filter(({ re }) => re.test(cells[1])).map(({ name }) => name);
+        rows.push({ label: cells[1], alerts, marked });
+    }
+    return { rows, missingSection: false };
+}
+
+/** 一条告警的"身份"：指标集合 + 比较符 + 阈值。两边刻意改了名（V2TenantMismatchRate vs
+ *  V2GateTenantMismatch），所以只能按表达式对齐；聚合包裹（sum/max）不算身份的一部分。 */
+function gateKeyOf(expr) {
+    const names = [...new Set(expr.names)].sort();
+    const threshold = /([<>]=?|==)\s*(-?[0-9][0-9.]*)/.exec(expr.body);
+    return `${names.join('+') || '（无 feige_v2 指标）'}${threshold ? ` ${threshold[1]} ${threshold[2]}` : ''}`;
 }
 
 /** 注册点：字符串字面量与 `static final String` 常量名都认（本仓两种写法都有）。 */
@@ -192,18 +272,30 @@ function parseRegistrations(repo) {
     return found;
 }
 
-function analyze(repo) {
+function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS) {
+    const blank = (failures) => ({
+        failures, covered: [], contractCount: 0, typedRows: 0, ruleCount: 0,
+        registrationCount: 0, unregisteredReferenced: [], ratios: [], unparsedRatios: [],
+        gateCoverage: [], markedGateCount: 0, missingInputs: failures.length,
+    });
     let docText;
     let rulesText;
+    let k8sText;
     try {
         docText = readFileSync(join(repo, DOC), 'utf8');
     } catch (missing) {
-        return { failures: [`C0 输入缺失：读不到 ${DOC} —— 契约判不了，不能记成"没有违规"`], covered: [] };
+        return blank([`C0 输入缺失：读不到 ${DOC} —— 契约判不了，不能记成"没有违规"`]);
     }
     try {
         rulesText = readFileSync(join(repo, RULES), 'utf8');
     } catch (missing) {
-        return { failures: [`C0 输入缺失：读不到 ${RULES} —— 契约判不了，不能记成"没有违规"`], covered: [] };
+        return blank([`C0 输入缺失：读不到 ${RULES} —— 契约判不了，不能记成"没有违规"`]);
+    }
+    try {
+        k8sText = readFileSync(join(repo, K8S_GATE), 'utf8');
+    } catch (missing) {
+        // 第三个输入也不能"读不到就算通过"：k8s 形态的门禁子集恰恰是切换时真会执行的那一份
+        return blank([`C0 输入缺失：读不到 ${K8S_GATE} —— C8 无法核对 k8s 门禁子集，不能记成"没有违规"`]);
     }
 
     const contract = parseContract(docText);
@@ -260,7 +352,8 @@ function analyze(repo) {
             + '（缺口要逐名带归属登记，否则"还差 N 条"这个数第二天就没人知道差的是哪几条）');
     }
 
-    const { ratios, unparsed } = parseRatioAlerts(rulesText);
+    const ruleExprs = parseAlertExprs(rulesText);
+    const { ratios, unparsed } = parseRatioAlerts(ruleExprs);
     if (unparsed.length > 0) {
         failures.push(`C7 认不出的比率表达式（不能因为形状变了就当"没有比率告警"）:\n    ${unparsed.join('\n    ')}`);
     }
@@ -287,6 +380,69 @@ function analyze(repo) {
         }
         ratioStatus.push({ ...ratio, sides });
     }
+
+    // C8：第 4 节标"关写入口=是"的告警，必须在 k8s 形态的 PrometheusRule 里也有同一条判据
+    //     （按"指标集合 + 阈值"对齐，因为两边刻意改过名），或落在带理由的已声明豁免里。
+    const exprByKey = new Map();
+    for (const expr of ruleExprs) {
+        if (!exprByKey.has(expr.alert)) exprByKey.set(expr.alert, expr);
+    }
+    const gate = parseWriteGateAlerts(docText, [...exprByKey.keys()]);
+    if (gate.missingSection) {
+        failures.push('C8 读不到第 4 节（告警阈值 ↔ RPO/RTO）：k8s 门禁子集的覆盖面判不了，不能记成"没有违规"');
+    }
+    for (const row of gate.rows) {
+        if (!row.marked || row.alerts.length > 0) continue;
+        failures.push(`C8 第 4 节标了"关写入口"的那一行没对上任何规则文件里的告警名：${row.label}`
+            + '（改名只发生在一边时，对齐会静默失效——这正是要拦的形状）');
+    }
+    const k8sExprs = parseAlertExprs(k8sText);
+    const k8sKeys = new Map();
+    for (const expr of k8sExprs) k8sKeys.set(gateKeyOf(expr), expr.alert);
+    const exempted = new Set(exemptions.map((entry) => entry.alert));
+    const gateCoverage = [];
+    for (const row of gate.rows) {
+        for (const alert of row.alerts) {
+            if (!row.marked) continue;
+            const key = gateKeyOf(exprByKey.get(alert));
+            const coveredBy = k8sKeys.get(key);
+            if (coveredBy) {
+                gateCoverage.push({ alert, key, state: exempted.has(alert) ? '已覆盖但仍在豁免表里（应删豁免）' : `k8s 侧 = ${coveredBy}` });
+                if (exempted.has(alert)) {
+                    failures.push(`C8 豁免已失效：${alert}（判据 ${key}）其实在 k8s 侧由 ${coveredBy} 承载着，`
+                        + '豁免条目必须删掉，否则它会替下一个人把改动洗成"早就登记过"');
+                }
+            } else if (!exempted.has(alert)) {
+                failures.push(`C8 ${alert} 在第 4 节标了"关写入口"，但 k8s 形态的 ${K8S_GATE} 里没有判据 ${key}`
+                    + '：切换时真正执行的是 k8s 那一份，缺一条就等于那道闸在该形态下不存在。'
+                    + '要么补规则（需拍板，它会关写入口），要么加一条带理由的 K8S_GATE_EXEMPTIONS');
+            } else {
+                const declared = exemptions.find((entry) => entry.alert === alert);
+                gateCoverage.push({ alert, key, state: `已声明豁免（${String(declared.reason).slice(0, 24)}…）` });
+            }
+        }
+    }
+    const markedCount = gate.rows.filter((row) => row.marked).reduce((n, row) => n + row.alerts.length, 0);
+    for (const expr of k8sExprs) {
+        // 反方向：k8s 里每条规则都要能在 docker 规则里找到同一条判据。**不按名字前缀筛**——
+        // 把 V2Gate* 改个名就能绕开这条检查，而"改名只发生在一边"正是本判据要防的形状。
+        const key = gateKeyOf(expr);
+        const known = [...exprByKey.values()].some((docker) => gateKeyOf(docker) === key);
+        if (!known) {
+            failures.push(`C8 k8s 侧的 ${expr.alert}（${key}）在 docker 规则文件里对不上任何判据`
+                + '：一条会关写入口的自动动作不能只存在于一个产物里');
+        }
+    }
+    const markedNames = new Set(gate.rows.filter((row) => row.marked).flatMap((row) => row.alerts));
+    for (const entry of exemptions) {
+        if (!markedNames.has(entry.alert)) {
+            failures.push(`C8 豁免表点名了 ${entry.alert}，但它已不在第 4 节"关写入口"清单里`
+                + '（改名或删除只发生在两边之一）：豁免条目要跟着删，否则它变成一张没人能对账的长期饭票');
+        }
+        if (!entry.reason || entry.reason.length < 20) {
+            failures.push(`C8 豁免 ${entry.alert} 没有理由（或太短）：无理由的豁免就是"把缺闸写成合规"`);
+        }
+    }
     return {
         failures,
         covered: [...covered.keys()].sort(),
@@ -297,6 +453,8 @@ function analyze(repo) {
         unregisteredReferenced,
         ratios: ratioStatus,
         unparsedRatios: unparsed,
+        gateCoverage,
+        markedGateCount: markedCount,
     };
 }
 
@@ -311,6 +469,10 @@ function render(report) {
     lines.push(`比率类告警 ${report.ratios.length} 条（缺一端即恒不响）：`);
     for (const ratio of report.ratios) {
         lines.push(`  ${ratio.alert} ← ${ratio.sides.map((s) => `${s.role} ${s.metric}[${s.how}]`).join(' ÷ ')}`);
+    }
+    lines.push(`第 4 节标"关写入口"的告警 ${report.markedGateCount} 条 ↔ k8s PrometheusRule 承载 ${report.gateCoverage.length} 条对账：`);
+    for (const entry of report.gateCoverage) {
+        lines.push(`  ${entry.alert} :: ${entry.state}（判据 ${entry.key}）`);
     }
     for (const failure of report.failures) lines.push(`FAIL ${failure}`);
     lines.push(report.failures.length === 0 ? '结论：PASS —— 指标契约、注册与告警引用三者一致'
@@ -327,14 +489,21 @@ const GOOD_DOC = [
     '| `feige_v2_delta` | Gauge | — | 状态位 |',
     '| `feige_v2_epsilon_total` | Counter | `scope` | 被拒计数 |',
     '| `feige_v2_beta_total` | Counter | `scope` | 尚未注册，见第 7 节 |', '',
-    '## 4. 其它', '',
+    '## 4. 告警阈值 ↔ RPO/RTO', '',
+    '| 告警 | 判据 | severity | 是否关写入口 | 关联目标 | 为什么是这个数 |',
+    '|---|---|---|---|---|---|',
+    '| V2AlphaSeen | `increase(feige_v2_alpha_total[5m]) > 0` | critical | **是** | 核心账务 | 样例：任何一笔都是事实异常 |',
+    '| V2BetaOverAlpha | 命中率 > 2% for 5m | critical | 否 | 隐私 | 样例：非门禁项 |',
+    '| V2EpsilonSeen | 被拒量 | warning | 否 | 可用性 | 样例 |', '',
+    '## 4.5 其它', '', '不该被当成第 4 节的行：| V2GhostOnlyInK8s | x | critical | 是 | y | z |', '',
+    '## 5. 别的', '',
     '第 6 节这种写法也要认得：| 应用 | 令牌桶 | `feige_v2_zeta_total{kind}` | 409 |', '',
     '## 7. 实现待补', '', '| 指标 | 归属 | 打点位置 | 状态 |', '|---|---|---|---|',
     '| `feige_v2_beta_total` | L8 | `Beta#handle` | 待补。消费方 V2BetaOverAlpha 的分子 |', '',
 ].join('\n');
 const GOOD_RULES = [
     '- alert: V2AlphaSeen',
-    '  expr: rate(feige_v2_alpha_total[5m])',
+    '  expr: increase(feige_v2_alpha_total[5m]) > 0',
     '- alert: V2EpsilonSeen',
     '  expr: rate(feige_v2_epsilon_total[5m])',
     '- alert: V2BetaOverAlpha',
@@ -345,6 +514,18 @@ const GOOD_RULES = [
     '  expr: feige_v2_delta == 1',
     '- alert: V2HostCpuHigh',
     '  expr: sum(node_cpu_seconds_total{mode="user"}) / count(node_cpu_seconds_total) > 2',
+].join('\n');
+/** k8s 形态的门禁子集：名字与 docker 侧刻意不同，只有"指标集合 + 阈值"能对齐。 */
+const GOOD_K8S = [
+    'spec:',
+    '  groups:',
+    '    - name: feige-v2-write-gate',
+    '      rules:',
+    '        - alert: V2GateAlpha',
+    '          expr: sum(increase(feige_v2_alpha_total[5m])) > 0',
+    '          for: 0m',
+    '          labels:',
+    '            severity: critical',
 ].join('\n');
 const GOOD_JAVA = [
     'package p;',
@@ -372,11 +553,12 @@ function selftest() {
         writeFileSync(path, content, { encoding: 'utf8', mode: 0o600 });
     };
     let passed = 0;
-    const check = (label, doc, rules, java, pattern, expectCovered) => {
+    const check = (label, doc, rules, java, pattern, expectCovered, k8s) => {
         put(DOC, doc);
         put(RULES, rules);
         put(javaPath, java);
-        const report = analyze(root);
+        put(K8S_GATE, k8s ?? GOOD_K8S);
+        const report = analyze(root, []);
         if (pattern === null) {
             if (report.failures.length !== 0) {
                 throw new Error(`自证失败：${label} 应全通过，实际：${report.failures.join(' | ')}`);
@@ -430,6 +612,37 @@ function selftest() {
         GOOD_DOC,
         GOOD_RULES.replace('expr: feige_v2_delta == 1',
             'expr: feige_v2_delta / 1024 > 1'), GOOD_JAVA, /C7 认不出/);
+    check('C8 文档标"关写入口"而 k8s 侧那条判据被删 ⇒ 红（该形态下这道闸根本不存在）',
+        GOOD_DOC, GOOD_RULES, GOOD_JAVA, /C8/, undefined,
+        GOOD_K8S.replace('> 0', '> 999'));
+    // 名字不参与对齐是 C8 的设计前提（真仓两边就叫 V2TenantMismatchRate / V2GateTenantMismatch）。
+    // 只改 k8s 侧的名字必须**仍然绿**——这条不是在找红，是在钉住"别拿名字当身份"。
+    check('C8 只改 k8s 侧告警名不影响对齐（身份是"指标集合 + 阈值"）',
+        GOOD_DOC, GOOD_RULES, GOOD_JAVA, null, 4, GOOD_K8S.replace('V2GateAlpha', 'V2GateRenamedOnlyHere'));
+    check('C8 k8s 侧阈值被改动 ⇒ 判据身份变了，红',
+        GOOD_DOC, GOOD_RULES, GOOD_JAVA, /C8/, undefined, GOOD_K8S.replace('> 0', '> 0.5'));
+    check('C8 第 4 节标"是"的那行对不上任何规则文件告警（只在一边改名）',
+        GOOD_DOC.replace('| V2AlphaSeen |', '| V2AlphaSeenTypo |'), GOOD_RULES, GOOD_JAVA, /C8/);
+    {
+        put(DOC, GOOD_DOC);
+        put(RULES, GOOD_RULES);
+        put(javaPath, GOOD_JAVA);
+        put(K8S_GATE, GOOD_K8S);
+        const stale = analyze(root, [{ alert: 'V2GhostNotInDoc', reason: '这条豁免指向一个第 4 节里根本没有的告警名，长度是够的' }]);
+        if (!stale.failures.some((f) => /C8 豁免表点名了 V2GhostNotInDoc/.test(f))) {
+            throw new Error(`自证失败：指向不存在的豁免应报红，实际 ${JSON.stringify(stale.failures)}`);
+        }
+        const noReason = analyze(root, [{ alert: 'V2AlphaSeen', reason: '略' }]);
+        if (!noReason.failures.some((f) => /C8 豁免 V2AlphaSeen 没有理由/.test(f))) {
+            throw new Error(`自证失败：无理由豁免应报红，实际 ${JSON.stringify(noReason.failures)}`);
+        }
+        const conflicting = analyze(root, [{ alert: 'V2AlphaSeen', reason: '这条说没覆盖，其实 k8s 侧 V2GateAlpha 已覆盖它' }]);
+        if (!conflicting.failures.some((f) => /C8 豁免已失效/.test(f))) {
+            throw new Error(`自证失败：其实已覆盖却被豁免挂着应当报红，实际 ${JSON.stringify(conflicting.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C8 豁免表三个方向都能红（指向不存在的、无理由的、其实已覆盖的）');
+    }
     check('C0 第 3 节标题被改：类型判据失效必须报红，不能静默放过',
         GOOD_DOC.replace('## 3. 指标清单', '## 3 指标清单（换了标题）'), GOOD_RULES, GOOD_JAVA, /C0/);
 
@@ -450,12 +663,16 @@ function selftest() {
     console.log('自证通过: 好样本确实解析出 1 条比率告警（C7 不是靠"没读到比率"变绿的）');
 
     rmSync(join(root, RULES));
-    const unreadable = analyze(root);
+    const unreadable = analyze(root, []);
     if (!unreadable.failures.some((f) => /C0 输入缺失/.test(f))) {
         throw new Error(`自证失败：读不到规则文件时应当判失败，实际 ${JSON.stringify(unreadable.failures)}`);
     }
+    // 缺输入这条路径本身也要能打印：早退返回的报告字段不全时，CI 上会是一串 TypeError 而不是原因。
+    if (!render(unreadable).includes('C0 输入缺失')) {
+        throw new Error('自证失败：缺输入的判定结果打印不出来（render 与早退报告的字段形状不一致）');
+    }
     passed++;
-    console.log('自证通过: 输入缺失判失败，而不是当成"没有违规"');
+    console.log('自证通过: 输入缺失判失败，而不是当成"没有违规"（且缺输入时 render 仍出得来原因）');
 
     const real = analyze(REPO);
     if (real.typedRows < REAL_TREE_TYPED_ROWS) {
@@ -469,10 +686,20 @@ function selftest() {
         throw new Error(`自证失败：真仓只解析出 ${real.ratios.length} 条比率告警 < ${REAL_TREE_RATIO_ALERTS}`
             + ' 条 —— 说明 expr 的形状已经变了而解析器没跟上，C7 此刻在空转');
     }
+    if (real.markedGateCount < REAL_TREE_MARKED_GATE_ALERTS) {
+        throw new Error(`自证失败：真仓第 4 节只解析出 ${real.markedGateCount} 条"关写入口"告警`
+            + ` < ${REAL_TREE_MARKED_GATE_ALERTS} 条 —— 那一列的形状变了而 C8 没跟上，此刻在空转`);
+    }
+    if (real.gateCoverage.length < real.markedGateCount) {
+        throw new Error(`自证失败：C8 对账条目 ${real.gateCoverage.length} 少于标"是"的告警 ${real.markedGateCount}`
+            + ' 条 —— 有标了"是"的行没进对账，等于漏判');
+    }
     passed++;
     console.log(`自证通过: 真仓解析 契约 ${real.contractCount} 条（带类型 ${real.typedRows}）`
         + ` / 规则引用 ${real.ruleCount} 条 / 命中契约的注册 ${real.covered.length} 条`
-        + ` / 比率类告警 ${real.ratios.length} 条`);
+        + ` / 比率类告警 ${real.ratios.length} 条`
+        + ` / 关写入口告警 ${real.markedGateCount} 条（k8s 承载 ${real.gateCoverage.filter((e) => e.state.startsWith('k8s')).length} 条、`
+        + `已声明豁免 ${real.gateCoverage.filter((e) => e.state.startsWith('已声明豁免')).length} 条）`);
 
     rmSync(root, { recursive: true, force: true });
     console.log(`\n自检 ${passed} 项全部通过`);

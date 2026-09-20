@@ -151,6 +151,24 @@ const MUTATIONS = [
         expect: 'selftest',
         why: 'A / B / C 这类改写会被前两个名字"读成功"，判据看起来在跑实则漏看了第三个名字',
     },
+    {
+        id: 'G8-门禁 C8 的"关写入口"列被读成永远不标是',
+        file: GATE,
+        from: '        const marked = /是/.test(cells[4]);',
+        to: '        const marked = false; //MUT',
+        expect: 'selftest',
+        why: '第 4 节那一列一改排版（多个空格、换列序）C8 就会读成"没有门禁告警"，'
+            + '于是"文档承诺 7 条、k8s 只有 4 条"这种缺口重新无人可发现',
+    },
+    {
+        id: 'G9-门禁 C8 把豁免当万能遮羞布（失效不报）',
+        file: GATE,
+        from: '                if (exempted.has(alert)) {',
+        to: '                if (false) { //MUT',
+        expect: 'selftest',
+        why: '已覆盖却还挂在豁免表里不被发现 ⇒ 豁免表只会变长不会变短，'
+            + '下一个人补了规则也拿不到"该删豁免了"的信号',
+    },
 ];
 
 function runMvn(testClasses) {

@@ -368,3 +368,37 @@ $ node scripts/v2/check-schema-catalog.mjs
 - 回归：reactor `verify -Pci` **1576 tests / 0 failures** + `BugInstance size is 0` × 11（本卡无新用例，
   Java 侧只改注释与一处断言文案，仍全量复跑）；`assert-v2-only`、`check-schema-catalog`、
   `check-metrics-contract`(+`--selftest`)、`check-citations` 50/50 全绿。
+
+## 17. 2026-09-21 L8 续（VC-178）：X-11 收口 —— 文档承诺的"关写入口"必须在 k8s 形态真的存在（C8）
+
+证据：`docs/evidence/VC-178/execution.md`。运行时：`node v26.4.0`；工作树 `qoder/L8-0921`，
+基线 `76231f27`。**本卡零 Java 改动，故未跑 maven**（不是漏跑：改的只有 `scripts/v2/` 与 `docs/`）。
+
+- **第四个引用面**：`OBSERVABILITY.md` 第 4 节引言说 `service-monitor.yaml` 的 `PrometheusRule`
+  承载"表中标注'是否关写入口=是'的项"。逐行数实测：**6 行标"是"、其中一行点名两条告警 ⇒ 7 条**，
+  k8s 侧只有 **4 条** `V2Gate*`。缺的 3 条是 `V2InboxPayloadConflict`（同 eventId 不同 payload =
+  重放被篡改，critical）、`V2DeadLetterOpen`、`V2DlqNotEmpty`；该文件 grep `inbox|dead_letter|dlq`
+  **命中 0**。切换时真正执行的是 k8s 那一份 ⇒ **这三道闸在该形态下并不存在**，而文档说它们在。
+  与 VC-171 的 B、VC-175 的 B-1、VC-176 的 B-2 同形状。
+- **为什么一直抓不到**：两边刻意不同名（`V2TenantMismatchRate` ↔ `V2GateTenantMismatch`），
+  任何按名字的核对都发现不了少一条。⇒ C8 的"判据身份"取 **指标集合 + 比较符 + 阈值**，
+  `sum()/max()` 包裹不算身份；正向（标"是"必须有 k8s 判据）与反向（k8s 每条判据要对得上 docker 规则）
+  都判，且反向**不按 `V2Gate` 前缀筛**（改个名就绕过，而"改名只发生在一边"正是本判据要防的）。
+  缺口允许点名豁免 `K8S_GATE_EXEMPTIONS`（形状照 `v2-spotbugs-excludes.xml`），豁免本身三条约束：
+  指向已不在清单里的告警 ⇒ 红、无理由/过短 ⇒ 红、**其实已覆盖 ⇒ 也红**（补了规则却留着豁免要被看见）。
+- **本卡自己被抓到的三处，都值得留在台账**：
+  (1) 夹具给 `expectCovered` 传 `null` 当"不关心"，而 helper 判的是"应等于 null" ⇒ 自证当场红；
+  (2) **裸 `includes` 让一次改名被吞**：`V2AlphaSeen` → `V2AlphaSeenTypo` 时 C8 没报红（新名含着旧名）
+  ⇒ 匹配改成定界。这一条最重：**判据以为自己会抓改名，实际它把改名洗成了"还是原来那条"**；
+  (3) `exempted` 读模块常量而非注入参数 ⇒ 夹具传的豁免全不生效、"已覆盖仍豁免"那条永不触发。
+  另有一次 Edit 少写一行把 `analyze()` 的 return 对象删成了 `return {`（语法坏），按防自伤纪律回看才发现。
+- **判定力**：`--selftest` 15 项 → **20 项**；变异 **G8**（"是否关写入口"列读成恒不标是）、
+  **G9**（豁免失效不报）均被门禁自身检出，探针失效/未还原 0。另加一条**正向**夹具
+  "只改 k8s 侧告警名必须仍然绿"——它不找红，是钉住"身份不是名字"这个决定，防后人顺手改回按名字匹配。
+  真仓读数：**7 条对账 = 4 承载 + 3 已声明豁免**，PASS。非空转靠 `REAL_TREE_MARKED_GATE_ALERTS = 7`
+  与"对账条目数 ≥ 标是条数"两条兜住。
+- **刻意没做的事**：**没有往 `service-monitor.yaml` 加任何规则**。加一条就是给生产加一个
+  "会关写入口"的自动动作，属对外语义变更 → 需 L6/告警 owner 就 X-11 拍板；文档只把承诺改成与实际一致。
+- 回归：`check-metrics-contract`(+`--selftest` 20 项)、`assert-v2-only`、`check-schema-catalog`、
+  `check-citations` 50/50、`verify-deploy.ps1 -Environment staging` **60 PASS / 0 FAIL** 全绿。
+  本树 `.husky/_` 不存在 ⇒ 钩子不执行（X-10），以上手工跑，记录在 `pre-commit-gates.txt`。

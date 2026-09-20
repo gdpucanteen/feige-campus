@@ -1,0 +1,9 @@
+检出: G8-门禁 C8 的"关写入口"列被读成永远不标是 [自证通过 14 项]
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\scripts\v2\check-metrics-contract.mjs sha256=c07cdac44511d4cd
+
+变异 1/1 条被检出（B 系列=注册鉴别力，G 系列=门禁自证），探针失效/未还原 0 项
+--
+检出: G9-门禁 C8 把豁免当万能遮羞布（失效不报） [自证通过 15 项]
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\scripts\v2\check-metrics-contract.mjs sha256=c07cdac44511d4cd
+
+变异 1/1 条被检出（B 系列=注册鉴别力，G 系列=门禁自证），探针失效/未还原 0 项

@@ -126,8 +126,13 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 "是否关写入口"列 = 该告警触发 `scripts/v2/blue-green-deploy.ps1` 观察窗口的停写动作，
 或值班按 `docs/operations` 的处置手册人工执行同一动作。
 阈值与 `docker-v2/monitoring/rules/v2-alerts.yml` 一一对应；
-`k8s-v2/base/service-monitor.yaml` 的 `PrometheusRule` 目前只承载**切换门禁子集**（表中标注"是否关写入口=是"的项），
-新增门禁规则必须两处同步，否则 k8s 形态的门禁会静默缺判据。
+`k8s-v2/base/service-monitor.yaml` 的 `PrometheusRule` 承载的是**切换门禁子集**，但**它今天不等于本表标「是」的那些**：
+本表有 6 行标「是」（其中一行点名两条告警 ⇒ **7 条**），k8s 侧只有 **4 条** `V2Gate*`；缺的 3 条是
+`V2InboxPayloadConflict`、`V2DeadLetterOpen`、`V2DlqNotEmpty`，逐条理由与「要不要补」的待定见
+`docs/evidence/L8-exceptions-2026-09-21.md` X-11（补一条就是给生产加一个会关写入口的自动动作，需拍板，不由门禁擅自加）。
+两边**刻意不同名**（`V2TenantMismatchRate` ↔ `V2GateTenantMismatch`），所以对齐只能按「指标集合 + 阈值」做；
+新增门禁规则必须两处同步，否则 k8s 形态的门禁会静默缺判据 —— 这条对账由 `scripts/v2/check-metrics-contract.mjs` 的
+**C8** 机器核对：新增「是」行而 k8s 没有同一条判据会报红；豁免条目失效（其实已覆盖 / 指向已改名或删除的告警 / 无理由）同样报红。
 
 | 告警 | 判据 | severity | 是否关写入口 | 关联目标 | 为什么是这个数 |
 |---|---|---|---|---|---|
