@@ -178,3 +178,20 @@ $ node scripts/v2/check-schema-catalog.mjs
 - 门禁：单测 BUILD SUCCESS；`-Pintegration` **51/51**；spotbugs 0 条；契约棘轮 110/RESPONSE 79；
   schema-catalog 20/110/0；前端上一轮全绿（本轮前端无改动）。
 - 注意：并行会话正在写事件业务处理器（feige-bootstrap 下未提交文件），勿重复建设。
+
+## 10. 2026-09-20 Task 11 第一批：管理端七路由类型化读模型 + 回滚 IT 补齐
+
+明细见 `HANDOFF-2026-09-19.md` §19–§20。要点：
+
+- **管理端读路径从"整体瘫痪"到七路由可用**：通用读网关此前只登记 5 个平台本域 subject
+  且键名与控制器不匹配，十条 admin 列表路由运行时全部 400/500。本批注册七主域 subject
+  并在交付层换强类型行视图（契约字段名直出、时刻转 UTC、金额转基点）。
+- **漂移 135 → 79 → 37**：第一批类型化路由 + 角色视图作者快照接线；剩余 37 条全部定性
+  （users/contents/orders 类型化、auditLogId 审计矩阵、PageRelease、payments bizType 补列、
+  author.verification 缓存扩展）——不再有未知漂移。
+- **§16.4 收口**：social/content/commerce 全部接 UnitOfWork；
+  `SocialCommentRollbackIT` / `CommercePlaceOrderAtomicityIT` 真库回滚证据落库。
+- 门禁：单测 1537+ 全绿；`-Pintegration` 63/63；spotbugs 0；契约棘轮 110/RESPONSE 37；
+  schema-catalog 20+/110/0；assert-v2-only hits=0。
+- 已知问题：`ConcurrentRefundTest` 并发偶发翻红（预存在 flaky，待专项）；
+  `payments bizType/bizId` 列不存在（交接 §16 误记勘误），需补列迁移。

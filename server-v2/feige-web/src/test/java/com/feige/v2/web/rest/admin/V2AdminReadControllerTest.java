@@ -38,9 +38,8 @@ class V2AdminReadControllerTest {
 
     private static final PublicId ROW_ID = PublicId.random();
 
-    /** 契约声明的 10 条队列路由：逐一命中（列出具名断言之外的按 200+行内容校验）。 */
-    private static final String[] QUEUE_PATHS = {"/contents", "/users", "/orders", "/boards", "/announcements",
-            "/pages", "/activities", "/courses", "/ratings", "/feedback"};
+    /** 仍走通用行的三条路由：users/contents/orders（类型化读模型属 Task 11 余项）。 */
+    private static final String[] GENERIC_PATHS = {"/contents", "/users", "/orders"};
 
     private AdminQueryService adminQueries;
     private AdminAuditService adminAudit;
@@ -60,19 +59,44 @@ class V2AdminReadControllerTest {
                 new AdminField("phone", "138****0001", true)));
     }
 
+    /** 已类型化的七条路由：行视图按契约字段名直出（id/tenantId + 各自的事实列）。 */
+    private static final String[] TYPED_PATHS = {"/boards", "/announcements", "/pages", "/activities", "/courses",
+            "/ratings", "/feedback"};
+
     @Test
-    @DisplayName("10 条队列路由全部 200：行视图携带脱敏标记，masked 字段不可逆")
+    @DisplayName("三条通用路由全部 200：行视图携带脱敏标记，masked 字段不可逆")
     void everyQueueRouteAnswers() throws Exception {
         when(adminQueries.listWithinTenant(any(), any(), any(), anyInt()))
                 .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
 
-        for (String path : QUEUE_PATHS) {
+        for (String path : GENERIC_PATHS) {
             mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.items[0].recordId").value(ROW_ID.value()))
                     .andExpect(jsonPath("$.items[0].tenantId").value("101"))
                     .andExpect(jsonPath("$.items[0].fields.phone.masked").value(true))
                     .andExpect(jsonPath("$.items[0].fields.nickname.masked").value(false));
+        }
+    }
+
+    @Test
+    @DisplayName("七条类型化路由全部 200：行视图按契约字段名直出（id/name/state/sortIndex 等）")
+    void typedRoutesAnswerWithContractFieldNames() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
+
+        for (String path : TYPED_PATHS) {
+            var result = mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[0].id").value(ROW_ID.value()))
+                    .andExpect(jsonPath("$.items[0].tenantId").value("101"))
+                    .andReturn();
+            // course 表没有 state 列（NO_STATE），其余类型化行都直出 state
+            if (!path.equals("/courses")) {
+                String state = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(),
+                        "$.items[0].state");
+                org.assertj.core.api.Assertions.assertThat(state).isEqualTo("ACTIVE");
+            }
         }
     }
 
