@@ -15,6 +15,9 @@
     <!-- empty（无历史消息）与 success 共用会话面板：空会话也要能发第一条消息 -->
     <view v-else class="v2-chat__panel">
       <view class="v2-chat__messages">
+        <view v-if="hasEarlier" class="v2-chat__earlier" @tap="loadEarlier">
+          <text>{{ loadingEarlier ? '加载中…' : '加载更早的消息' }}</text>
+        </view>
         <view v-if="messages.length === 0" class="v2-chat__empty">会话暂无消息，打个招呼吧</view>
         <view
           v-for="message in messages"
@@ -22,7 +25,11 @@
           class="v2-chat__bubble-row"
           :class="{ 'v2-chat__bubble-row--self': isSelf(message) }"
         >
-          <view class="v2-chat__bubble" :class="{ 'v2-chat__bubble--self': isSelf(message), 'v2-chat__bubble--recalled': message.recalled }">
+          <view
+            class="v2-chat__bubble"
+            :class="{ 'v2-chat__bubble--self': isSelf(message), 'v2-chat__bubble--recalled': message.recalled }"
+            @longpress="onRecall(message)"
+          >
             <text>{{ message.recalled ? '（已撤回）' : message.body }}</text>
           </view>
         </view>
@@ -51,7 +58,7 @@
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
-import { listDmMessages, sendDmMessage } from '../../services/api/content'
+import { dmMessagesPager, markDmMessageRead, recallDmMessage, sendDmMessage } from '../../services/api/content'
 import type { DmMessage } from '../../services/api/content'
 import { me } from '../../services/api/identity'
 import { errorTextOf, uuidV7, type PagePhase } from '../shared/page-utils'
@@ -63,6 +70,10 @@ const messages = ref<DmMessage[]>([])
 const draft = ref('')
 const sendingId = ref('')
 const selfUserId = ref('')
+const hasEarlier = ref(false)
+const loadingEarlier = ref(false)
+
+let pager: ReturnType<typeof dmMessagesPager> | null = null
 
 const conversationId = computed(() => {
   const params = Taro.getCurrentInstance?.().router?.params as Record<string, string | undefined> | undefined
@@ -87,12 +98,64 @@ async function load(): Promise<void> {
     } catch {
       selfUserId.value = ''
     }
-    const page = await listDmMessages(conversationId.value, { limit: 50 })
-    messages.value = page.items
-    state.value = page.items.length === 0 ? 'empty' : 'success'
+    pager = dmMessagesPager(conversationId.value, { limit: 50 })
+    const page = await pager.next()
+    messages.value = page?.items ?? []
+    hasEarlier.value = page?.hasMore ?? false
+    state.value = messages.value.length === 0 ? 'empty' : 'success'
+    void markPeerMessagesRead()
   } catch (cause) {
     errorText.value = errorTextOf(cause, '消息加载失败')
     state.value = 'error'
+  }
+}
+
+/** 加载更早：pager 游标按时间回走，返回的是更早的一页，前插保持正序。 */
+async function loadEarlier(): Promise<void> {
+  if (!pager || loadingEarlier.value || !hasEarlier.value) return
+  loadingEarlier.value = true
+  try {
+    const page = await pager.next()
+    if (!page) {
+      hasEarlier.value = false
+      return
+    }
+    messages.value = [...page.items, ...messages.value]
+    hasEarlier.value = page.hasMore
+  } catch (cause) {
+    errorText.value = errorTextOf(cause, '更早消息加载失败')
+  } finally {
+    loadingEarlier.value = false
+  }
+}
+
+/**
+ * 已读回执：进入会话即把"对方发的、还没读过"的消息逐条上报，
+ * 否则会话列表的未读角标永不消失。不阻塞主流程，失败静默（下次进入重试）。
+ */
+async function markPeerMessagesRead(): Promise<void> {
+  const unread = messages.value.filter((message) => !isSelf(message) && !message.recalled && !message.readAt)
+  if (unread.length === 0) return
+  const results = await Promise.allSettled(unread.map((message) => markDmMessageRead(message.id)))
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      const target = messages.value.find((message) => message.id === unread[index].id)
+      if (target) target.readAt = new Date().toISOString()
+    }
+  })
+}
+
+/** 撤回自己的消息：长按 → 确认 → 服务端撤回（对端按 state 渲染已撤回气泡）。 */
+async function onRecall(message: DmMessage): Promise<void> {
+  if (message.recalled || !isSelf(message) || state.value === 'submitting') return
+  const confirmed = await Taro.showModal({ title: '撤回消息', content: '确定撤回这条消息吗？' })
+  if (!confirmed.confirm) return
+  try {
+    const recalled = await recallDmMessage(message.id)
+    const index = messages.value.findIndex((item) => item.id === message.id)
+    if (index >= 0) messages.value.splice(index, 1, recalled)
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '撤回失败'), icon: 'none' })
   }
 }
 
@@ -130,7 +193,12 @@ defineExpose({
   draft,
   selfUserId,
   sendingId,
+  hasEarlier,
+  loadingEarlier,
   load,
+  loadEarlier,
+  markPeerMessagesRead,
+  onRecall,
   handleSend,
   isSelf,
 })
@@ -165,6 +233,12 @@ onMounted(() => {
     &--recalled { background: #f0f1f5; color: #8f959e; }
   }
   &__empty { text-align: center; color: #8f959e; font-size: 26rpx; padding: 48rpx 0; }
+  &__earlier {
+    text-align: center;
+    color: #4f46e5;
+    font-size: 24rpx;
+    padding: 8rpx 0;
+  }
   &__composer { display: flex; gap: 16rpx; padding: 24rpx; background: #fff; }
   &__input {
     flex: 1; height: 76rpx; padding: 0 24rpx;
