@@ -1,0 +1,341 @@
+package com.feige.v2.bootstrap.social;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.infrastructure.db.JooqUnitOfWork;
+import com.feige.v2.infrastructure.db.social.JooqCommentRepository;
+import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
+import com.feige.v2.infrastructure.db.social.JooqSocialIdempotentCommandRepository;
+import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.config.SocialOperationSettings;
+import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.ContentInteractionVerb;
+import com.feige.v2.social.port.CommentRepository;
+import com.feige.v2.social.port.ContentAccessQueryPort;
+import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.domain.ContentSummary;
+import com.feige.v2.social.domain.RealtimeRouteToken;
+import com.feige.v2.social.port.IdempotentCommandRepository;
+import com.feige.v2.social.port.RealtimeDeliveryPort;
+import com.feige.v2.social.port.SocialActorQueryPort;
+import com.feige.v2.testutil.V2TestSchemas;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+/**
+ * 真库回滚用例（§16.4：social 接 UnitOfWork 的验收证据）。
+ *
+ * <p>场景：楼中楼回复 = "幂等占有 → 子评论落库 → 父评论计数 CAS → 通知镜像"。装饰器在
+ * 父评论计数那条 CAS 上注入故障——接边界之前，子评论早已各自提交，异常留下
+ * "孤儿回复 + 被占死的幂等键"；接上之后，回滚把本轮抹平，同键可以安全重试。
+ *
+ * <p>读路径（可见性判定/作者快照/摘要）用内存桩：回滚语义只关乎<b>写</b>，读桩不参与事务。
+ * 对照组用不注入故障的同一链路，证明断言查的是真实参与写入的表。
+ */
+@Tag("integration")
+@Testcontainers
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DisplayName("social 评论事务原子性（真库回滚）")
+class SocialCommentRollbackIT {
+
+    @Container
+    private static final MySQLContainer<?> MYSQL = V2TestSchemas.mysql();
+
+    private static final long TENANT = 9601L;
+    private static final byte[] CIPHER_KEY = "feige-social-it-aes-key-01234567".getBytes();  // 32 字节
+    private static final PublicId OWNER = PublicId.random();
+
+    private static JdbcTemplate jdbc;
+    private static org.jooq.DSLContext dsl;
+    private static UnitOfWork unitOfWork;
+    private static JooqCommentRepository plainComments;
+    private static IdempotentCommandRepository idempotency;
+    private static NotificationApplicationService notificationService;
+    private static volatile boolean explodeOnParentUpdate;
+
+    private final PublicId authorId = PublicId.random();
+
+    @BeforeAll
+    static void wireAgainstRealDatabase() {
+        DriverManagerDataSource flywaySource = V2TestSchemas.dataSource(MYSQL);
+        assertThat(V2TestSchemas.migrate(flywaySource)).as("Flyway 必须真的跑过").isPositive();
+        jdbc = new JdbcTemplate(flywaySource);
+        // 池化 + READ COMMITTED + ThreadLocal 事务提供者：与生产同构（money/commerce IT 同款三件套）。
+        javax.sql.DataSource dataSource = V2TestSchemas.pooledDataSource(MYSQL);
+        org.jooq.impl.DefaultConfiguration jooqConfiguration = new org.jooq.impl.DefaultConfiguration();
+        jooqConfiguration.setConnectionProvider(new org.jooq.impl.DataSourceConnectionProvider(dataSource));
+        jooqConfiguration.setTransactionProvider(new org.jooq.impl.ThreadLocalTransactionProvider(
+                jooqConfiguration.connectionProvider()));
+        jooqConfiguration.set(SQLDialect.MYSQL);
+        dsl = DSL.using(jooqConfiguration);
+        unitOfWork = new JooqUnitOfWork(dsl);
+        TimeProvider time = TimeProvider.system();
+        var cipher = new AesGcmCipher(CIPHER_KEY);
+        plainComments = new JooqCommentRepository(dsl, cipher);
+        idempotency = new JooqSocialIdempotentCommandRepository(dsl, cipher, time, Duration.ofDays(7));
+        notificationService = new NotificationApplicationService(new JooqNotificationRepository(dsl),
+                access(), summaries(), realtime(), event -> {
+                }, SocialOperationSettings.productionDefaults(), time);
+    }
+
+    @BeforeEach
+    void reset() {
+        explodeOnParentUpdate = false;
+        jdbc.update("DELETE FROM content_comment");
+        jdbc.update("DELETE FROM idempotency_record");
+        jdbc.update("DELETE FROM notification");
+    }
+
+    @AfterAll
+    static void tearDown() {
+        explodeOnParentUpdate = false;
+    }
+
+    @Test
+    @DisplayName("父评论计数注入故障：子评论/占有/通知镜像全部回滚，父计数不变")
+    void failedReplyLeavesZeroRows() {
+        PublicId contentId = PublicId.random();
+        PublicId parentId = PublicId.random();
+        seedParent(contentId, parentId);
+        CommentApplicationService service = service(new ExplodingComments(plainComments, true));
+
+        assertThatThrownBy(() -> service.replyTo(ctx(), parentId, "回复正文", false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("IT 注入");
+
+        assertThat(countComments()).as("孤儿子评论必须随事务回滚消失").isEqualTo(1);
+        assertThat(replyCountOf(parentId)).as("父评论计数不得被部分推进").isZero();
+        assertThat(countTable("idempotency_record")).as("幂等占有随回滚消失，同键可安全重试").isZero();
+        assertThat(countTable("notification")).as("通知镜像随回滚消失").isZero();
+    }
+
+    @Test
+    @DisplayName("对照组：不注入故障时同一回复全部落库（证明断言查的是真实参与写入的表）")
+    void successfulReplyPersistsEverything() {
+        PublicId contentId = PublicId.random();
+        PublicId parentId = PublicId.random();
+        seedParent(contentId, parentId);
+        CommentApplicationService service = service(plainComments);
+
+        service.replyTo(ctx(), parentId, "回复正文", false);
+
+        assertThat(countComments()).isEqualTo(2);
+        assertThat(replyCountOf(parentId)).isEqualTo(1);
+        assertThat(countTable("idempotency_record")).isEqualTo(1);
+        // notifyAuthors 发两条独立事实：内容作者一条、被回复者一条（幂等键不同，互不吞并）。
+        assertThat(countTable("notification")).isEqualTo(2);
+    }
+
+    // ------------------------------------------------------------------ 装配
+
+    private CommentApplicationService service(CommentRepository comments) {
+        return new CommentApplicationService(comments, access(), actors(), idempotency,
+                notificationService, SocialOperationSettings.productionDefaults(), TimeProvider.system(),
+                unitOfWork);
+    }
+
+    private void seedParent(PublicId contentId, PublicId parentId) {
+        // 评论继承内容行的策略快照（JooqCommentRepository.contentSnapshot JOIN content 表）：
+        // 先种一条最小内容行，再种顶层评论。
+        String insertContent = "INSERT INTO content (id, tenant_id, author_id, kind, state, visibility,"
+                + " author_verification, policy_version, created_at, updated_at)"
+                + " VALUES (UNHEX(REPLACE(?, '-', '')), ?, UNHEX(REPLACE(?, '-', '')), 'POST', 'PUBLISHED',"
+                + " 'SCHOOL_ONLY', 'VERIFIED', 1, NOW(6), NOW(6))";
+        jdbc.update(insertContent, contentId.value(), TENANT, OWNER.value());
+        plainComments.insert(Comment.post(parentId, contentId, TENANT, OWNER, false, null,
+                VerificationStatus.VERIFIED, "顶层", Instant.now()));
+    }
+
+    private SocialCommandContext ctx() {
+        return new SocialCommandContext(
+                new ActiveTenant(authorId, TENANT, TENANT, ActorRole.STUDENT, 1L, java.util.Set.of()),
+                VerificationStatus.UNVERIFIED, null,
+                IdempotencyKey.of("it-comment-" + System.nanoTime()), 1L, "trace-it");
+    }
+
+    private int countComments() {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM content_comment", Integer.class);
+        return count == null ? 0 : count;
+    }
+
+    private int countTable(String table) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+        return count == null ? 0 : count;
+    }
+
+    /** 表上没有 reply_count 列：回复数由子行推导（与仓储读路径同一口径）。 */
+    private int replyCountOf(PublicId commentId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM content_comment WHERE parent_id = UNHEX(REPLACE(?, '-', ''))",
+                Integer.class, commentId.value());
+        return count == null ? -1 : count;
+    }
+
+    // ------------------------------------------------------------------ 读桩与故障注入
+
+    /** 可见性判定的读桩：全部放行（回滚语义只关乎写，读桩不参与事务）。 */
+    private static ContentAccessQueryPort access() {
+        return new ContentAccessQueryPort() {
+            @Override
+            public AccessDecision decideRead(com.feige.v2.contracts.access.ViewerAccess viewer,
+                                             PublicId contentId) {
+                return AccessDecision.allow();
+            }
+
+            @Override
+            public AccessDecision decideInteract(com.feige.v2.contracts.access.ViewerAccess viewer,
+                                                 PublicId contentId, ContentInteractionVerb verb) {
+                return AccessDecision.allow();
+            }
+
+            @Override
+            public Optional<Long> tenantOf(PublicId contentId) {
+                return Optional.of(TENANT);
+            }
+
+            @Override
+            public boolean deleted(PublicId contentId) {
+                return false;
+            }
+
+            @Override
+            public long policyVersionOf(long tenantId) {
+                return 1L;
+            }
+
+            @Override
+            public Optional<PublicId> ownerForNotification(PublicId contentId) {
+                return Optional.of(OWNER);
+            }
+        };
+    }
+
+    private static SocialActorQueryPort actors() {
+        return new SocialActorQueryPort() {
+            @Override
+            public Optional<AuthorSnapshot> findActor(PublicId actorId) {
+                return Optional.of(new AuthorSnapshot(actorId, "作者", TENANT,
+                        VerificationStatus.VERIFIED, false));
+            }
+
+            @Override
+            public PublicId pseudonymFor(PublicId actorId, long schoolId) {
+                return PublicId.random();
+            }
+        };
+    }
+
+    private static ContentSummaryQueryPort summaries() {
+        return new ContentSummaryQueryPort() {
+            @Override
+            public ContentSummary summaryFor(com.feige.v2.contracts.access.ViewerAccess viewer,
+                                             PublicId contentId) {
+                return new ContentSummary(contentId, TENANT, 1L, "正文", OWNER, false, false, false);
+            }
+        };
+    }
+
+    private static RealtimeDeliveryPort realtime() {
+        return new RealtimeDeliveryPort() {
+            @Override
+            public Result deliver(Receipt receipt) {
+                return new Result(Outcome.DELIVERED_LOCAL, receipt.recipientId(), null);
+            }
+
+            @Override
+            public void registerRoute(RealtimeRouteToken token) {
+            }
+
+            @Override
+            public Optional<RealtimeRouteToken> routeOf(PublicId recipientId) {
+                return Optional.empty();
+            }
+
+            @Override
+            public boolean replaceDelivered(Receipt receipt) {
+                return true;
+            }
+        };
+    }
+
+    /** 故障注入装饰器：父评论计数 CAS 上抛注入异常，其余调用原样透传。 */
+    private record ExplodingComments(JooqCommentRepository delegate, boolean failOnUpdate)
+            implements CommentRepository {
+
+        @Override
+        public void insert(Comment comment) {
+            delegate.insert(comment);
+        }
+
+        @Override
+        public void update(Comment comment, long expectedLockVersion) {
+            if (failOnUpdate) {
+                throw new IllegalStateException("IT 注入的父评论计数故障");
+            }
+            delegate.update(comment, expectedLockVersion);
+        }
+
+        @Override
+        public Optional<Comment> findById(PublicId commentId) {
+            return delegate.findById(commentId);
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Comment> topLevelOf(PublicId contentId, String cursor,
+                                                                            int limit) {
+            return delegate.topLevelOf(contentId, cursor, limit);
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor,
+                                                                           int limit) {
+            return delegate.repliesOf(rootCommentId, cursor, limit);
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<Comment> byAuthor(PublicId authorId, long tenantId,
+                                                                          String cursor, int limit) {
+            return delegate.byAuthor(authorId, tenantId, cursor, limit);
+        }
+
+        @Override
+        public long countOf(PublicId contentId) {
+            return delegate.countOf(contentId);
+        }
+
+        @Override
+        public java.util.List<Comment> recentOf(PublicId contentId, int limit) {
+            return delegate.recentOf(contentId, limit);
+        }
+    }
+}

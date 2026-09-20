@@ -75,13 +75,7 @@ class CommercePlaceOrderAtomicityIT {
         jdbc = new JdbcTemplate(flywaySource);
         // 与生产同构：池化 + READ COMMITTED + ThreadLocalTransactionProvider（money IT 同款三件套）。
         // 发号器的 LAST_INSERT_ID 是会话级：事务边界内全部语句共享同一条连接才拿得到序号。
-        com.zaxxer.hikari.HikariConfig poolConfig = new com.zaxxer.hikari.HikariConfig();
-        poolConfig.setJdbcUrl(MYSQL.getJdbcUrl());
-        poolConfig.setUsername(MYSQL.getUsername());
-        poolConfig.setPassword(MYSQL.getPassword());
-        poolConfig.setTransactionIsolation("TRANSACTION_READ_COMMITTED");
-        poolConfig.setMaximumPoolSize(4);
-        javax.sql.DataSource dataSource = new com.zaxxer.hikari.HikariDataSource(poolConfig);
+        javax.sql.DataSource dataSource = V2TestSchemas.pooledDataSource(MYSQL);
         org.jooq.impl.DefaultConfiguration jooqConfiguration = new org.jooq.impl.DefaultConfiguration();
         jooqConfiguration.setConnectionProvider(new org.jooq.impl.DataSourceConnectionProvider(dataSource));
         jooqConfiguration.setTransactionProvider(new org.jooq.impl.ThreadLocalTransactionProvider(

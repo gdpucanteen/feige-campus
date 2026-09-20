@@ -34,6 +34,24 @@ public final class V2TestSchemas {
         return dataSource;
     }
 
+    /**
+     * 事务语义 IT 用的池化 DataSource：READ COMMITTED + Hikari。
+     *
+     * <p>为什么要池化：{@link #dataSource} 的非池化实现每条语句各拿一个连接——
+     * 发号器 {@code LAST_INSERT_ID} 这类<b>会话级</b>语义直接失灵（commerce IT 实测
+     * "发号器未返回序号"），嵌套工作单元也会把共享连接关掉（money IT 实测）。
+     * 事务回滚类 IT 一律用本方法 + {@code ThreadLocalTransactionProvider} 组装。
+     */
+    public static javax.sql.DataSource pooledDataSource(MySQLContainer<?> container) {
+        com.zaxxer.hikari.HikariConfig poolConfig = new com.zaxxer.hikari.HikariConfig();
+        poolConfig.setJdbcUrl(container.getJdbcUrl());
+        poolConfig.setUsername(container.getUsername());
+        poolConfig.setPassword(container.getPassword());
+        poolConfig.setTransactionIsolation("TRANSACTION_READ_COMMITTED");
+        poolConfig.setMaximumPoolSize(4);
+        return new com.zaxxer.hikari.HikariDataSource(poolConfig);
+    }
+
     /** 安装全部 V*.* 迁移；返回实际执行条数，调用方可以据此断言"迁移真的跑了"。 */
     public static int migrate(DataSource dataSource) {
         return (int) Flyway.configure()

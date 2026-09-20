@@ -568,7 +568,6 @@ async function main() {
     }
     if (responses.problems.length > 20) console.error(`  … 其余 ${responses.problems.length - 20} 条同类`)
   } else if (responses.problems.length < RESPONSE_DRIFT_MAXIMUM) {
-      for (const problem of responses.problems) console.error(`  [DETAIL] ${problem.rule}: ${problem.detail}`)
     fail(problems, 'STALE_ALLOWLIST', `响应体漂移已降到 ${responses.problems.length}，请把 RESPONSE_DRIFT_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
   }
 

@@ -139,30 +139,28 @@ public final class CommentApplicationService {
             return replayed;
         }
         idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
-        {
-            PublicId pseudonym = anonymous ? actors.pseudonymFor(ctx.actorId(), ctx.tenantId()) : null;
-            VerificationStatus frozen = ctx.verification();
-            Comment comment;
-            if (parentCommentId == null) {
-                comment = Comment.post(PublicId.random(), contentId, ctx.tenantId(), ctx.actorId(), anonymous,
-                        pseudonym, frozen, body, time.now());
-                comments.insert(comment);
-            } else {
-                Comment parent = load(parentCommentId);
-                if (!parent.contentId().equals(contentId)) {
-                    throw ErrorCode.VALIDATION_FAILED.of("被回复的评论不属于该内容");
-                }
-                comment = Comment.reply(parent, PublicId.random(), ctx.actorId(), anonymous, pseudonym, frozen, body,
-                        time.now());
-                comments.insert(comment);
-                long expectedParentLock = parent.lockVersion();
-                parent.recordReply(time.now());
-                comments.update(parent, expectedParentLock);
+        PublicId pseudonym = anonymous ? actors.pseudonymFor(ctx.actorId(), ctx.tenantId()) : null;
+        VerificationStatus frozen = ctx.verification();
+        Comment comment;
+        if (parentCommentId == null) {
+            comment = Comment.post(PublicId.random(), contentId, ctx.tenantId(), ctx.actorId(), anonymous,
+                    pseudonym, frozen, body, time.now());
+            comments.insert(comment);
+        } else {
+            Comment parent = load(parentCommentId);
+            if (!parent.contentId().equals(contentId)) {
+                throw ErrorCode.VALIDATION_FAILED.of("被回复的评论不属于该内容");
             }
-            idempotency.complete(scope, comment.id().value());
-            notifyAuthors(ctx, contentId, comment);
-            return view(comment, decision, author);
+            comment = Comment.reply(parent, PublicId.random(), ctx.actorId(), anonymous, pseudonym, frozen, body,
+                    time.now());
+            comments.insert(comment);
+            long expectedParentLock = parent.lockVersion();
+            parent.recordReply(time.now());
+            comments.update(parent, expectedParentLock);
         }
+        idempotency.complete(scope, comment.id().value());
+        notifyAuthors(ctx, contentId, comment);
+        return view(comment, decision, author);
     }
 
     // ------------------------------------------------------------------ 读取
