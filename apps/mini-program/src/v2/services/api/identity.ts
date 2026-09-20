@@ -25,6 +25,7 @@ export const IDENTITY_PATHS = {
   login: '/api/v2/auth/login',
   refresh: '/api/v2/auth/refresh',
   logout: '/api/v2/auth/logout',
+  password: '/api/v2/auth/password',
   mfaEnroll: '/api/v2/auth/mfa/enroll',
   mfaVerify: '/api/v2/auth/mfa/verify',
   sessions: '/api/v2/auth/sessions',
@@ -50,6 +51,20 @@ export function register(input: Schemas['AuthRegisterRequest'], options?: Reques
 
 export function logout(input: Schemas['AuthLogoutRequest'], options?: RequestOptions): Promise<void> {
   return apiClient.post<void>(IDENTITY_PATHS.logout, input, options)
+}
+
+/**
+ * 本人改密（`POST /api/v2/auth/password`）。
+ * 契约事实（`ChangePasswordResult`）：服务端总是把其它会话撤销、默认保留当前会话，
+ * 并把两个数如实回传——所以调用方必须按结果分支处理，不能只当"提交成功"。
+ * 幂等键由客户端统一生成且在重放/退避重试时复用同一个（见 ./client.ts），
+ * 这里不接收页面传入的 key：让每个调用点自己造 key 等于把"重试会不会二次改密"摊给页面。
+ */
+export function changePassword(
+  input: Schemas['ChangePasswordRequest'],
+  options?: RequestOptions,
+): Promise<Schemas['ChangePasswordResult']> {
+  return apiClient.post<Schemas['ChangePasswordResult']>(IDENTITY_PATHS.password, input, options)
 }
 
 export function enrollMfa(input: Schemas['MfaEnrollRequest'], options?: RequestOptions): Promise<Schemas['MfaEnrollChallenge']> {

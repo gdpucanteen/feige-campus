@@ -1,0 +1,45 @@
+{
+  "_说明": "L7 号段最后一张卡（VC-169）的入账载荷。§3.3：附录 D-1/D-2 只有 L1 会话能写，本文件是给 L1 的现成行，不是我自己往台账里塞。",
+  "_运行时": {
+    "node": "v22.18.0",
+    "仓库": "feige-campus",
+    "树": "C:/Users/Admin/AppData/Local/fg-L7-campus（隔离工作树，分支 qoder/L7-0921）",
+    "基线HEAD": "234e3f5b",
+    "本卡提交前的分支HEAD": "dcef92a0",
+    "写域": "apps/mini-program/src/v2/**（新增 security 页 + 形状守卫，改 auth/profile 两页与 identity.ts）、apps/mini-program/src/app.config.ts、apps/mini-program/config/index.ts、scripts/v2/check-contract-sync.mjs（§3.7 点名给 L7 的唯一文件）、audit-evidence/VC-169/**；未碰 server-v2/**、未碰任何 package.json 与 .github/**、未碰别人写域的 scripts/v2/*.mjs"
+  },
+  "d1Rows": [
+    {
+      "卡号": "VC-169",
+      "负责人": "L7/qoder-l7",
+      "状态": "自验过（PM签核待）；真机一栏未验，按 §5·L7 出口口径记在 exceptions 第 3 行",
+      "提交号": "见 qoder/L7-0921 上 fix(小程序V2)「本人改密接线」那笔",
+      "失败用例": "三条真实红证：① red-contract-gate.txt —— 摘掉登记、页面未接线时门禁报 `CONTRACT_UNCONSUMED: 契约路由 POST /api/v2/auth/password 既无前端调用也未登记理由`，exit 1（同轮 绑定 110 / 登记 5 / 已实现 110）；② red-spec-before-wiring.txt —— 先写用例后写实现：`Failed to resolve import \"./index.vue\"`，Tests 数 `no tests`（红在该红的地方）；③ shape-guard-first-scan-wide-denominator.txt —— 形状守卫第一版扫描根错到整个 src，把 V1 页面 package_schedule/pages/edu-system 的 type=\"password\" 判成违规，属本卡守卫自身的分母红，修窄到 src/v2/** 后复扫通过。判定力：prove-vc169-bites.mjs 5 条源码级变异（会话口径分支/锁定提示/72 位上限/设备数播报/裸写 password）全部点名判红 + sha256 还原一致；prove-mask-shape.mjs 两次真 taro build 的两态产物对照（auth 分片 password:\"\" ↔ password:!0，security 两态恒 2 处 true，分母固定 3）",
+      "真实依赖复验": "后端不是假设：AuthController.java:291（交付层 @*Mapping）+ IdentityApplicationService.java:361（passwordVersion+1、撤销其它会话、当前会话默认保留）+ 后端自己的用例 TokenRotationTest.java:134 / IdentityVerticalSliceIT.java:212 / GatewayGateAndTraceFilterTest.java:177（改密非公开路径）；契约分量取 openapi.yaml 的 ChangePasswordRequest（required [currentPassword,newPassword]、additionalProperties false、maxLength 72）与 ChangePasswordResult（required [passwordVersion,revokedOtherSessions,currentSessionKept]），页面播报字段与三个 required 一一对应。真构建：taro build --type weapp 两轮 exit 0，dist/app.json v2 分包 13 页含 pages/security/index，新页四份产物齐全。真测试：src/v2 15 文件 81 用例、整包 135 文件 1253 用例全绿；vue-tsc exit 0；eslint（本卡全部可写面 + audit-evidence）0 problems；门禁 --selftest 9/9 + 1 条带理由不适用、VC-160 变异 6/6",
+      "兼容/性能证据": "execution.md §七：happy-dom 下 defineExpose 的 ref 在 wrapper.vm 上已解包（首版用例据此写错、真实红过一次）；app.config.ts 与 config/index.ts 必须同步否则仓库自带 config-build-manifest.spec.ts 判红（实测）；minLength 8 一类服务端可收紧的策略不在前端复制数字、只播服务端文案，72 位 BCrypt 硬边界例外（挡本地）；无 .gitattributes ⇒ 检出即 CRLF，产物判定均做归一；幂等键由 client.ts:647 的写路径统一注入、client.spec.ts:142 已有通用判据（未新增逐路由断言）；真机未验证 ⇒ 不以编译通过代偿，记在 VC-160/exceptions.md",
+      "回滚提交": "删 apps/mini-program/src/v2/pages/security/ + src/v2/password-input-shape.spec.ts + audit-evidence/VC-169/，回退 identity.ts / auth/index.vue / profile/index.{vue,spec.ts} / app.config.ts / config/index.ts，登记项加回 CONTRACT_ONLY_WITH_REASON 且 BACKEND_COVERAGE_MINIMUM 改回 110 ⇒ 完整回到动手前，不留悬空引用。被挡住时的正确动作是把路由真的接进调用点（或说明它属流式/回调面），不是把登记加回去、不是把下限改回去",
+      "PM签名/日期": ""
+    }
+  ],
+  "d2Rows": [
+    {
+      "新卡号": "VC-169",
+      "发现来源": "VC-160 例外清单第 6 行（本卡自登记）：写域放开后由 L7 自己接线",
+      "风险": "🟡 中（本轮已关闭）：`POST /api/v2/auth/password` 后端已实现且自带测试，契约 required 三字段齐备，而小程序 V2 面调用点为 0，只挂着 `CONTRACT_ONLY_WITH_REASON` 的一条理由 ⇒ 门禁『登记即通过』的形状下，这条 Task 12 缺口不会被任何机器判据逼出来。接线过程中另实测到一个真实缺陷：登录页口令框裸写 `password`，编译产物是 `password:\"\"` 而不是 true（Taro 模板 `password=\"{{xs.b(i.p12,!1)}}\"`，xs.b 只对 undefined 兜底），遮蔽与否被交给微信的布尔属性转换、产物不担保 ⇒ 已改为 `:password=\"true\"` 并新增 V2 面形状守卫（含分母断言）",
+      "建议阶段": "本轮已关闭（自验过，待 PM 签核）；真机遮蔽效果仍未验证，挂在 §9 例外（运维给设备）"
+    },
+    {
+      "新卡号": "（**本项不取号**：L7 号段 VC-160~169 已用满，实测 VC-170~179 属 L8 —— 主树提交 db93eb45「[VC-170~174]」、1e795516「[VC-176]」、7c521b0c「[VC-179]」已经用掉这些号；号段表见执行文档 §5 L8 行。请 L1 另给号段后代登，我不自己往下编号）",
+      "发现来源": "VC-169 交付时逐条读门禁输出：三处『只报计数、不报名字』的判据面",
+      "风险": "🟡 中：`client.unresolvedExpressions=8`（A 侧 8 处计算/模板路径没解析成路由，人读输出里一个字都没出现，只有 --json 有这个数）、`bodies 52/57`（5 条有请求体的契约路由没进分量对账，不知道是哪 5 条）、`responses.unresolved=6`（6 条返回类型不是本层记录，同样无名）。计数的作用是判『有没有少扫』，名字的作用才是判『我这条路由到底被不被判』⇒ 现在任何人新接一条路由后，无法从输出里确认它进了对账集合，只能相信总数变了。与 VC-160 的『空输入 vs 零结果』同族，是它的下半段",
+      "建议阶段": "下一轮 · 归 L7（写域仍只有 scripts/v2/check-contract-sync.mjs 这一个文件）：把三处计数改成点名清单（或在人读输出里点名），并按 §4 判据 2 配 selftest 样本 + 变异检验。**取号前必须现扫 D-2**（本轮先例：我自己顺手写了 VC-170/171，扫历史才发现已在 L8 号段里）"
+    },
+    {
+      "新卡号": "（同上，不自行取号）",
+      "发现来源": "VC-169 复跑 eslint 时实测到的边界外债务",
+      "风险": "🟢 低：`scripts/v2/assert-v2-only.mjs`（L8 写域）与 `scripts/v2/check-schema-catalog.mjs` 合计 200 个 `semi` warning + 1 个真 error（`check-schema-catalog.mjs:237` 的 `tenant` 赋值后未使用）。它们不在仓库任何 lint 入口里（`turbo lint` 只进 apps/*，`security:eslint-report` 只扫 apps/*/src，lint-staged 的 glob 是 `*.{ts,vue,js}` 不含 .mjs）⇒ 平时看不见，但谁在根目录跑 `eslint .` 就会撞一屏。本卡未碰这两个文件",
+      "建议阶段": "归 L8/L6 各自写域顺手清（或 L1 决定把 scripts/**/*.mjs 纳入某个 lint 入口，纳入前先清，否则门禁当场全红）"
+    }
+  ],
+  "_L7本轮小结": "L7 号段 VC-160~169 用满：关闭 3 张（VC-160 契约门禁空输入判据 / VC-166 生成物同步判据 / VC-169 本人改密前端接线 + 遮蔽输入形状守卫），另有 2 项待 L1 取号后代登（门禁计数不点名 / scripts/v2 的 lint 边界外债务），加上此前 6 项登记。L7 名下仍未推进：Task 5 的 `PaymentCallbackAdapter`（写域：主树 50 条在飞改动里 `server-v2/**` 占 26 条，L6/L8 正在改，含 `PaymentState.java`；且适配器形状依赖 L6 的 money 端口）、P2 跨域 E2E（小程序面无 e2e 目录，且 §5·L7 出口判据要求真机，本会话无设备）。原因与可复跑实测见 audit-evidence/VC-160/exceptions.md。"
+}

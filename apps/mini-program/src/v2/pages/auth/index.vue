@@ -11,7 +11,7 @@
     <view v-else-if="state === 'empty'" class="v2-auth__panel">
       <text class="v2-auth__title">登录肥哥校园</text>
       <input v-model="identifier" class="v2-auth__input" placeholder="手机号 / 账号" />
-      <input v-model="credential" class="v2-auth__input" password placeholder="登录口令" />
+      <input v-model="credential" class="v2-auth__input" :password="true" placeholder="登录口令" />
       <button
         class="v2-auth__primary"
         :disabled="isSubmitting || !canLogin"

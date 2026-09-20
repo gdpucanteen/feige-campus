@@ -59,7 +59,8 @@ const METHOD_ALIASES = {
  */
 // 棘轮下限：只许涨不许跌。数值来自首次实测，新增实现后请一并上调。
 // 110 = 前端在调的全部路由都已落到后端（缺口首次归零，此前实测为 73/110）。
-const BACKEND_COVERAGE_MINIMUM = 110
+// 111 = VC-169 把"本人改密"接进小程序 V2 账号安全页之后的实测值（此前这条路由挂在登记表里当"契约有、页面没有"）。
+const BACKEND_COVERAGE_MINIMUM = 111
 
 /**
  * 非 record 请求体的显式豁免：key = `METHOD path`，value = 为什么服务端不把它绑成记录。
@@ -94,7 +95,6 @@ const RESPONSE_EXEMPTIONS = new Map([
 const RESPONSE_DRIFT_MAXIMUM = 0
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
-  ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（Task 5 回调适配器）'],
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：由 ws 通道实现使用，不走 REST 客户端'],

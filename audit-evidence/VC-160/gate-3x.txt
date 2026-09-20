@@ -1,9 +1,9 @@
-# 门禁本体 + --selftest 各连跑 3 次（判读数不是碰出来的）｜Node v22.18.0｜树 fg-L7-campus@f424034c
+# 门禁本体 + --selftest 各连跑 3 次（判读数不是碰出来的）｜Node v22.18.0｜树 fg-L7-campus@dcef92a0
 ## A. 门禁本体（不带参数）
 --- 第 1 次
 [check-contract-sync] 契约 116 个操作 / 88 条路径
-[check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
-[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 110 条已实现 110 条（下限 110）
+[check-contract-sync] A 前端：31 个文件、198 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
 [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
 [check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（147 个记录、77 个 handler）
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
@@ -11,8 +11,8 @@
 exit=0
 --- 第 2 次
 [check-contract-sync] 契约 116 个操作 / 88 条路径
-[check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
-[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 110 条已实现 110 条（下限 110）
+[check-contract-sync] A 前端：31 个文件、198 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
 [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
 [check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（147 个记录、77 个 handler）
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
@@ -20,8 +20,8 @@ exit=0
 exit=0
 --- 第 3 次
 [check-contract-sync] 契约 116 个操作 / 88 条路径
-[check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
-[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 110 条已实现 110 条（下限 110）
+[check-contract-sync] A 前端：31 个文件、198 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
 [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
 [check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（147 个记录、77 个 handler）
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
@@ -31,16 +31,16 @@ exit=0
 ## B. --selftest
 --- 第 1 次
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：9 条样本（基线：已实现 110 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
+[selftest] 分母：9 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出
 exit=0
 --- 第 2 次
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：9 条样本（基线：已实现 110 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
+[selftest] 分母：9 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出
 exit=0
 --- 第 3 次
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：9 条样本（基线：已实现 110 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
+[selftest] 分母：9 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出
 exit=0

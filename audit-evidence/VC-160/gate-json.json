@@ -5,9 +5,9 @@
     "contractOperations": 116,
     "contractPaths": 88,
     "client": {
-      "files": 30,
-      "calls": 197,
-      "bound": 110,
+      "files": 31,
+      "calls": 198,
+      "bound": 111,
       "unresolvedExpressions": 8
     },
     "backend": {
@@ -15,9 +15,9 @@
       "reason": "29 个 Controller 文件",
       "mappings": 112,
       "coverage": {
-        "minimum": 110,
-        "consumed": 110,
-        "implemented": 110,
+        "minimum": 111,
+        "consumed": 111,
+        "implemented": 111,
         "missing": 0,
         "keys": []
       }
@@ -48,7 +48,7 @@
       "drift": 0,
       "ratchetMaximum": 0
     },
-    "registeredContractOnly": 6,
+    "registeredContractOnly": 5,
     "unregisteredDifferences": 0,
     "problems": 0
   },

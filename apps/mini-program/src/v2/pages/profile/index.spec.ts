@@ -124,12 +124,16 @@ describe('v2 个人中心', () => {
     })
     identityApi.myVerification.mockRejectedValueOnce(apiError('RESOURCE_NOT_FOUND', 404))
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { verificationLabel: string; goAuth: () => void; goSettings: () => void }
+    const vm = wrapper.vm as unknown as { verificationLabel: string; goAuth: () => void; goSettings: () => void; goSecurity: () => void }
     expect(vm.verificationLabel).toBe('未认证')
     vm.goAuth()
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
     vm.goSettings()
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/settings/index' })
+    // 改密入口必须真的在页面上（不只是有个函数）：VC-169 的整条链就靠这一跳被用户走到
+    expect(wrapper.text()).toContain('账号安全')
+    vm.goSecurity()
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/security/index' })
     wrapper.unmount()
   })
 

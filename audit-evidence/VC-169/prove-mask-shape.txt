@@ -1,0 +1,20 @@
+〔构建 A：裸写 password〕exit=0｜✔ Webpack   Compiled successfully in 23.75s
+〔态 A｜源码裸写 password〕共 3 处遮蔽输入：password:""，password:!0，password:!0
+   v2/pages/auth/index.js → password:""
+   v2/pages/security/index.js → password:!0
+   v2/pages/security/index.js → password:!0
+
+〔构建 B：:password="true"〕exit=0｜✔ Webpack   Compiled successfully in 34.92s
+〔态 B｜源码 :password="true"〕共 3 处遮蔽输入：password:!0，password:!0，password:!0
+   v2/pages/auth/index.js → password:!0
+   v2/pages/security/index.js → password:!0
+   v2/pages/security/index.js → password:!0
+
+〔运行时形状〕xs.b 兜底实现：b: function (a, b) { return a === undefined ? b : a }
+〔运行时形状〕base.wxml 里 password 的绑定：{{xs.b(i.p12,!1)}}
+〔产物清单〕dist/app.json 的 v2 分包 13 页：pages/auth/index, pages/school-switch/index, pages/content-detail/index, pages/publish/index, pages/chat/index, pages/secondhand-order/index, pages/errand-order/index, pages/feed/index, pages/dm-list/index, pages/profile/index, pages/search/index, pages/settings/index, pages/security/index
+〔产物清单〕dist/v2/pages/security/ 实际文件：index.js, index.json, index.wxml, index.wxss
+
+[build] 还原 apps\mini-program\src\v2\pages\auth\index.vue：sha256 一致 7a438ef5a2bc3698 / 7a438ef5a2bc3698
+
+[build] 判定项：态 A 字面量 + 态 B 字面量 + app.json 点名 + 四个产物文件｜未达期望 0
