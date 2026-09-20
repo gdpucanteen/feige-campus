@@ -1,0 +1,12 @@
+✔ S1-pristine｜exit=0｜{}｜PASS
+✔ S2-backend-unwired｜exit=1｜{"摘除带注解的文件":29}｜BACKEND_COVERAGE_LOST
+✔ S3-unwired-ratchet-zero｜exit=1｜{"摘除带注解的文件":29,"RESPONSE_DRIFT_MAXIMUM":0}｜BACKEND_COVERAGE_LOST
+✔ S4-shape-root-moved｜exit=1｜{"交付层包改名":"com.feige.v2.web → com.feige.v2.rest"}｜SHAPE_SCAN_LOST/包路径漂移
+✔ S5-shape-root-deleted｜exit=1｜{"删除":"server-v2/feige-web/src/main/java/com/feige/v2/web"}｜BACKEND_COVERAGE_LOST
+✔ S6-client-missing｜exit=1｜{"删除":"apps/*/src/v2"}｜CLIENT_MISSING
+✔ S7-coverage-floor-bites｜exit=1｜{"BACKEND_COVERAGE_MINIMUM":111}｜BACKEND_COVERAGE_REGRESSION
+✔ S8-response-ratchet-bites｜exit=1｜{"RESPONSE_DRIFT_MAXIMUM":2}｜RESPONSE_DRIFT_REGRESSION
+✔ S9-stale-allowlist-bites｜exit=1｜{"RESPONSE_DRIFT_MAXIMUM":5}｜STALE_ALLOWLIST
+✔ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0}｜E 响应体字段：SKIP/B 后端：SKIP
+[selftest] 分母：10 条样本｜实跑 10 条｜未达期望 0 条
+[selftest] 通过：全部坏样本均被检出

@@ -1,0 +1,13 @@
+# --selftest 连跑 3 次｜Node v22.18.0｜树 fg-L7-campus@234e3f5b
+--- 第 1 次
+✔ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0}｜E 响应体字段：SKIP/B 后端：SKIP
+[selftest] 分母：10 条样本｜实跑 10 条｜未达期望 0 条
+[selftest] 通过：全部坏样本均被检出
+--- 第 2 次
+✔ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0}｜E 响应体字段：SKIP/B 后端：SKIP
+[selftest] 分母：10 条样本｜实跑 10 条｜未达期望 0 条
+[selftest] 通过：全部坏样本均被检出
+--- 第 3 次
+✔ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0}｜E 响应体字段：SKIP/B 后端：SKIP
+[selftest] 分母：10 条样本｜实跑 10 条｜未达期望 0 条
+[selftest] 通过：全部坏样本均被检出

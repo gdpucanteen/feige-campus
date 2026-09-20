@@ -1,0 +1,56 @@
+{
+  "summary": {
+    "verdict": "PASS",
+    "skippedSegments": [],
+    "contractOperations": 116,
+    "contractPaths": 88,
+    "client": {
+      "files": 22,
+      "calls": 197,
+      "bound": 110,
+      "unresolvedExpressions": 8
+    },
+    "backend": {
+      "status": "OK",
+      "reason": "29 个 Controller 文件",
+      "mappings": 112,
+      "coverage": {
+        "minimum": 110,
+        "consumed": 110,
+        "implemented": 110,
+        "missing": 0,
+        "keys": []
+      }
+    },
+    "shape": {
+      "status": "OK",
+      "root": "server-v2/feige-web/src/main/java/com/feige/v2/web",
+      "javaFiles": 43,
+      "reason": "43 个 Java 文件"
+    },
+    "wire": {
+      "status": "OK",
+      "records": 153,
+      "hits": 0
+    },
+    "bodies": {
+      "status": "OK",
+      "checked": 52,
+      "total": 57,
+      "handlers": 77,
+      "records": 146
+    },
+    "responses": {
+      "status": "OK",
+      "compared": 101,
+      "candidates": 107,
+      "unresolved": 6,
+      "drift": 3,
+      "ratchetMaximum": 3
+    },
+    "registeredContractOnly": 6,
+    "unregisteredDifferences": 0,
+    "problems": 0
+  },
+  "problems": []
+}

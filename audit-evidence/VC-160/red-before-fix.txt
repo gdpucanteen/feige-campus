@@ -1,0 +1,59 @@
+# 复现探针输出（对未修复门禁）— Node v22.18.0 树=fg-L7-campus@234e3f5b
+
+
+########## C0-pristine :: 真实子树原样拷贝（夹具保真度自检）
+mutation: {}
+exit=0
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：22 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对
+  | [check-contract-sync] D 请求体字段：52/57 条有请求体的路由已完成分量对账
+  | [check-contract-sync] E 响应体字段：101 条完成对账，6 条返回类型不是本层记录（未判分）
+  | [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK
+  | 
+
+########## C1-backend-unwired :: 后端 @*Mapping 全部摘掉（Controller 回退为零）
+mutation: {"files":43,"stripped":29}
+exit=1
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：22 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：SKIP —— 后端未接线：server-v2/feige-web 下 43 个 Java 文件里没有 @*Mapping，Controller 尚未落地
+  | [check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）
+  | [check-contract-sync] D 请求体字段：0/57 条有请求体的路由已完成分量对账
+  | [check-contract-sync] E 响应体字段：0 条完成对账，0 条返回类型不是本层记录（未判分）
+  |   ✗ STALE_ALLOWLIST: 响应体漂移已降到 0，请把 RESPONSE_DRIFT_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）
+  | [check-contract-sync] 失败：1 项未登记差异
+  | 
+
+########## C2-unwired-ratchet0 :: 同 C1，但按门禁自己的建议把 RESPONSE_DRIFT_MAXIMUM 改成 0
+mutation: {"files":43,"stripped":29}
+exit=0
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：22 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：SKIP —— 后端未接线：server-v2/feige-web 下 43 个 Java 文件里没有 @*Mapping，Controller 尚未落地
+  | [check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）
+  | [check-contract-sync] D 请求体字段：0/57 条有请求体的路由已完成分量对账
+  | [check-contract-sync] E 响应体字段：0 条完成对账，0 条返回类型不是本层记录（未判分）
+  | [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=SKIP
+  | 
+
+########## C3-web-package-moved :: 交付层包重命名 com.feige.v2.web → .rest（Controller 一个没动）
+mutation: {"moved":true}
+exit=1
+  | [check-contract-sync] 异常：Cannot read properties of undefined (reading 'match')
+  | 
+
+########## C4-web-package-deleted :: 交付层目录被删，其它 Java 文件仍在（扫描根蒸发）
+mutation: {"deleted":true}
+exit=1
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：22 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：SKIP —— 后端未接线：server-v2/feige-web 下 0 个 Java 文件里没有 @*Mapping，Controller 尚未落地
+  | [check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）
+  | [check-contract-sync] D 请求体字段：0/57 条有请求体的路由已完成分量对账
+  | [check-contract-sync] E 响应体字段：0 条完成对账，0 条返回类型不是本层记录（未判分）
+  |   ✗ STALE_ALLOWLIST: 响应体漂移已降到 0，请把 RESPONSE_DRIFT_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）
+  | [check-contract-sync] 失败：1 项未登记差异
+  | 
+
+[probe] 报告：..\Temp\fg-L7-vc160-probe\probe-report.json
