@@ -488,7 +488,8 @@ public final class ContentFixtures {
                          PublicId pseudonym, String body) {
             threads.computeIfAbsent(contentId.value(), key -> new ArrayList<>())
                     .add(new RawComment(PublicId.random(), contentId, authorId, handle, anonymous, pseudonym, null,
-                            body, 1, Instant.parse("2026-09-18T10:01:00Z"), false));
+                            body, 1, Instant.parse("2026-09-18T10:01:00Z"), false,
+                            VerificationStatus.VERIFIED));
         }
 
         @Override

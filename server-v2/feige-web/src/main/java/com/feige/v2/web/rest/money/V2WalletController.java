@@ -150,6 +150,7 @@ public class V2WalletController {
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
                         wallet.accountId(), wallet.accountId(), merchantId, channel, amount,
+                        com.feige.v2.contracts.money.PaymentBizType.WALLET_TOP_UP.name(), wallet.accountId(),
                         V2Requests.idempotencyKey(request), TraceIdFilter.of(request)));
         PaymentOrder order = payments.findForTenant(actor.tenantId(), created.paymentOrderId());
         // 幂等重放回读的订单若已 AUTHORIZED，收银台参数随首次响应下发；新单为空（worker 尚未外呼），

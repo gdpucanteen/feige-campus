@@ -71,6 +71,8 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
             field(name("content_comment", "deleted_at"), LocalDateTime.class);
     private static final Field<String> AUTHOR_HANDLE = field(name("account", "display_name"), String.class);
     private static final Field<byte[]> ACCOUNT_KEY = field(name("account", "id"), byte[].class);
+    private static final Field<String> AUTHOR_VERIFICATION =
+            field(name("content_comment", "author_verification"), String.class);
 
     /** 可见素材 = 未删除 且 状态是 PUBLISHED 或 HIDDEN（HIDDEN 以 reportedHidden=true 出场）。 */
     private static final String STATE_PUBLISHED = "PUBLISHED";
@@ -129,7 +131,8 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
 
     private List<RawComment> fetchPage(List<Condition> conditions, int limit) {
         List<Record> rows = dsl.select(new Field<?>[]{COMMENT_ID, CONTENT_ID, AUTHOR_ID, AUTHOR_HANDLE,
-                        ANONYMOUS, PSEUDONYM_ID, PARENT_ID, BODY_CIPHERTEXT, STATE, CREATED_AT})
+                        ANONYMOUS, PSEUDONYM_ID, PARENT_ID, BODY_CIPHERTEXT, STATE, CREATED_AT,
+                        field(name("content_comment", "author_verification"), String.class)})
                 .from(COMMENT)
                 .leftJoin(ACCOUNT).on(ACCOUNT_KEY.eq(AUTHOR_ID))
                 .where(conditions).orderBy(COMMENT_ID.desc()).limit(limit + 1L).fetch();
@@ -182,7 +185,10 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
                 openBody(commentId, requireColumn(row.get(BODY_CIPHERTEXT), "body_ciphertext", "评论", commentId)),
                 replyCount,
                 requireInstant(row.get(CREATED_AT), "created_at", "评论", commentId),
-                STATE_HIDDEN.equals(row.get(STATE)));
+                STATE_HIDDEN.equals(row.get(STATE)),
+                row.get(AUTHOR_VERIFICATION) == null ? null
+                        : com.feige.v2.contracts.access.VerificationStatus.valueOf(
+                                String.valueOf(row.get(AUTHOR_VERIFICATION))));
     }
 
     private org.jooq.Condition visible() {

@@ -78,6 +78,8 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
             field(name("payment_order", "refunded_amount_minor"), Long.class);
     private static final Field<String> CHECKOUT_PARAMS =
             field(name("payment_order", "checkout_params"), String.class);
+    private static final Field<String> BIZ_TYPE = field(name("payment_order", "biz_type"), String.class);
+    private static final Field<byte[]> BIZ_ID = field(name("payment_order", "biz_id"), byte[].class);
     private static final Field<String> TRACE_ID = field(name("payment_order", "trace_id"), String.class);
     private static final Field<Long> VERSION = field(name("payment_order", "version"), Long.class);
     private static final Field<java.time.LocalDateTime> CREATED_AT =
@@ -87,7 +89,7 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
 
     private static final Field<?>[] COLUMNS = {ID, TENANT, PAYER, AMOUNT_MINOR, CURRENCY, STATE, CHANNEL,
             CHANNEL_TXN, MERCHANT, PAID_AT, EXPIRES_AT, FAILURE_REASON, WALLET_ACCOUNT_ID, PAYEE_ACCOUNT_ID,
-            REFUNDED_MINOR, CHECKOUT_PARAMS, TRACE_ID, VERSION, CREATED_AT, UPDATED_AT};
+            REFUNDED_MINOR, CHECKOUT_PARAMS, BIZ_TYPE, BIZ_ID, TRACE_ID, VERSION, CREATED_AT, UPDATED_AT};
 
     /** 需要超时关单的"还可支付"状态，与 {@link PaymentState#payable()} 对齐。 */
     private static final List<String> PAYABLE_STATES =
@@ -141,6 +143,8 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
                     .set(PAYEE_ACCOUNT_ID, MoneyValues.bytes(order.payeeAccountId()))
                     .set(REFUNDED_MINOR, order.refundedAmount().minor())
                     .set(CHECKOUT_PARAMS, CheckoutParamsCodec.encode(order.checkoutParams()))
+                    .set(BIZ_TYPE, order.bizType())
+                    .set(BIZ_ID, order.bizId() == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(order.bizId().uuid()))
                     .set(TRACE_ID, order.traceId())
                     .set(VERSION, order.version())
                     .set(CREATED_AT, utc(order.createdAt()))
@@ -174,6 +178,8 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
                 .set(PAYEE_ACCOUNT_ID, MoneyValues.bytes(order.payeeAccountId()))
                 .set(REFUNDED_MINOR, order.refundedAmount().minor())
                 .set(CHECKOUT_PARAMS, CheckoutParamsCodec.encode(order.checkoutParams()))
+                .set(BIZ_TYPE, order.bizType())
+                .set(BIZ_ID, order.bizId() == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(order.bizId().uuid()))
                 .set(TRACE_ID, order.traceId())
                 .set(VERSION, expectedVersion + 1)
                 .set(UPDATED_AT, utc(order.updatedAt()))
@@ -270,7 +276,9 @@ public final class JooqPaymentOrderRepository implements PaymentOrderRepository 
                 requireInstant(row.get(UPDATED_AT), "updated_at", "支付订单", orderId),
                 requireColumn(row.get(VERSION), "version", "支付订单", orderId),
                 // V20 前的历史行该列为 NULL：读回空 Map，不做非空校验（V15 补列未回填的教训）。
-                CheckoutParamsCodec.decode(row.get(CHECKOUT_PARAMS)));
+                CheckoutParamsCodec.decode(row.get(CHECKOUT_PARAMS)),
+                row.get(BIZ_TYPE),
+                row.get(BIZ_ID) == null ? null : id(row.get(BIZ_ID)));
     }
 
     private static Instant instant(java.time.LocalDateTime value) {

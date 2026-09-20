@@ -130,9 +130,10 @@ public final class ContentAccessPolicy {
             return AuthorPresentation.undisclosed();
         }
         if (snapshot.anonymous() || decision.maskAuthor()) {
-            return AuthorPresentation.of(snapshot.authorPseudonymId(), MASKED_AUTHOR_HANDLE, true);
+            return AuthorPresentation.of(snapshot.authorPseudonymId(), MASKED_AUTHOR_HANDLE, true,
+                    snapshot.authorVerification());
         }
-        return AuthorPresentation.of(snapshot.authorId(), authorHandle, false);
+        return AuthorPresentation.of(snapshot.authorId(), authorHandle, false, snapshot.authorVerification());
     }
 
     // ------------------------------------------------------------------ 策略版本

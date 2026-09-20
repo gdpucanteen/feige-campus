@@ -152,6 +152,34 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         F_CREATED, List.of(new FieldProjection(F_KIND, "category", false),
                                 new FieldProjection(field(name("account_id"), byte[].class),
                                         "submitterUserId", false)))),
+                // 订单 = 二手 ⋃ 跑腿 双表联合派生表（bizType 区分来源）；列名与契约 AdminOrderRecord 对齐
+                Map.entry("order", new SubjectSpec(
+                        table("(select id, tenant_id, order_state as state, amount_minor, currency,"
+                                + " created_at, buyer_id as buyer_user_id, seller_id as seller_user_id,"
+                                + " cast(null as binary(16)) as rider_user_id, 'SECONDHAND' as biz_type"
+                                + " from secondhand_order"
+                                + " union all"
+                                + " select id, tenant_id, order_state as state, fee_minor as amount_minor,"
+                                + " currency, created_at, requester_id as buyer_user_id,"
+                                + " cast(null as binary(16)) as seller_user_id, rider_id as rider_user_id,"
+                                + " 'ERRAND' as biz_type"
+                                + " from errand_order) ord"),
+                        field(name("ord", "id"), byte[].class),
+                        field(name("ord", "tenant_id"), Long.class),
+                        field(name("ord", "state"), String.class),
+                        field(name("ord", "created_at"), LocalDateTime.class),
+                        List.of(new FieldProjection(field(name("ord", "biz_type"), String.class),
+                                        "bizType", false),
+                                new FieldProjection(field(name("ord", "amount_minor"), Long.class),
+                                        "amountMinor", false),
+                                new FieldProjection(field(name("ord", "currency"), String.class),
+                                        "currency", false),
+                                new FieldProjection(field(name("ord", "buyer_user_id"), byte[].class),
+                                        "buyerUserId", false),
+                                new FieldProjection(field(name("ord", "seller_user_id"), byte[].class),
+                                        "sellerUserId", false),
+                                new FieldProjection(field(name("ord", "rider_user_id"), byte[].class),
+                                        "riderUserId", false)))),
                 Map.entry("user", new SubjectSpec(table(name("account")), F_ID,
                         field(name("home_school_id"), Long.class), field(name("status"), String.class),
                         F_CREATED, List.of(new FieldProjection(field(name("display_name"), String.class),

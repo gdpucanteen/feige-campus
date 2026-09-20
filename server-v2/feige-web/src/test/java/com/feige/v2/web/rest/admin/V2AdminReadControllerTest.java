@@ -38,9 +38,6 @@ class V2AdminReadControllerTest {
 
     private static final PublicId ROW_ID = PublicId.random();
 
-    /** 仍走通用行的路由：orders（双表联合读模型属 Task 11 余项）。 */
-    private static final String[] GENERIC_PATHS = {"/orders"};
-
     /** 已类型化的路由：行视图按契约字段名直出（id/tenantId + 各自的事实列）。 */
     private static final String[] TYPED_PATHS = {"/contents", "/users", "/boards", "/announcements", "/pages",
             "/activities", "/courses", "/ratings", "/feedback"};
@@ -68,21 +65,7 @@ class V2AdminReadControllerTest {
                 new AdminField("phone", "138****0001", true)));
     }
 
-    @Test
-    @DisplayName("通用路由全部 200：行视图携带脱敏标记，masked 字段不可逆")
-    void everyQueueRouteAnswers() throws Exception {
-        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt()))
-                .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
 
-        for (String path : GENERIC_PATHS) {
-            mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.items[0].recordId").value(ROW_ID.value()))
-                    .andExpect(jsonPath("$.items[0].tenantId").value("101"))
-                    .andExpect(jsonPath("$.items[0].fields.phone.masked").value(true))
-                    .andExpect(jsonPath("$.items[0].fields.nickname.masked").value(false));
-        }
-    }
 
     @Test
     @DisplayName("七条类型化路由全部 200：行视图按契约字段名直出（id/name/state/sortIndex 等）")

@@ -109,6 +109,7 @@ public final class RedisContentCacheAdapter implements ContentCachePort {
                 requireText(node, "projectedText"),
                 node.hasNonNull("exposedAuthorId") ? PublicId.parse(node.get("exposedAuthorId").asText()) : null,
                 node.hasNonNull("authorHandle") ? node.get("authorHandle").asText() : null,
+                node.hasNonNull("authorVerification") ? node.get("authorVerification").asText() : null,
                 Instant.ofEpochMilli(node.path("cachedAt").asLong()));
     }
 

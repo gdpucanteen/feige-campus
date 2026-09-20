@@ -294,7 +294,7 @@ class WechatPayGatewayTest {
     private static PaymentOrder newOrder() {
         return PaymentOrder.create(PublicId.random(), 3301L, PublicId.random(), PublicId.random(),
                 PublicId.random(), MCHID, PaymentChannel.WECHAT, Money.ofCnyMinor(2500L),
-                Duration.ofMinutes(30), T0, "trace-g");
+                Duration.ofMinutes(30), T0, "trace-g", null, null);
     }
 
     /** 用平台证书私钥对响应签名（生产中签名来自微信平台；测试自签以驱动同一验签路径）。 */

@@ -86,7 +86,7 @@ class V2PaymentControllerTest {
                 .andExpect(jsonPath("$.items[0].createdAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.items[0].paidAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.items[0].expiresAt").value("2026-03-01T00:30:00Z"))
-                .andExpect(jsonPath("$.items[0].bizType").doesNotExist())
+                .andExpect(jsonPath("$.items[0].bizType").value("WALLET_TOP_UP"))
                 .andExpect(jsonPath("$.items[0].bizId").doesNotExist())
                 .andExpect(jsonPath("$.items[0].paidAmountMinor").doesNotExist())
                 .andExpect(jsonPath("$.items[0].channelTradeNo").doesNotExist())

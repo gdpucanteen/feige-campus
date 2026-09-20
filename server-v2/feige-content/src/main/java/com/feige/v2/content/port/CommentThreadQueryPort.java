@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 
@@ -32,7 +33,8 @@ public interface CommentThreadQueryPort {
      */
     record RawComment(PublicId commentId, PublicId contentId, PublicId authorId, String authorHandle,
                       boolean anonymous, PublicId pseudonymId, PublicId parentId, String body,
-                      int replyCount, Instant createdAt, boolean reportedHidden) {
+                      int replyCount, Instant createdAt, boolean reportedHidden,
+                      VerificationStatus authorVerification) {
 
         public RawComment {
             if (authorId == null) {

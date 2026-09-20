@@ -114,6 +114,8 @@ public class PaymentApplicationService {
             String merchantId,
             PaymentChannel channel,
             Money amount,
+            String bizType,
+            PublicId bizId,
             IdempotencyKey idempotencyKey,
             String traceId) {
 
@@ -124,6 +126,15 @@ public class PaymentApplicationService {
             Objects.requireNonNull(channel, "channel");
             Objects.requireNonNull(amount, "amount");
             Objects.requireNonNull(idempotencyKey, "idempotencyKey");
+            // 业务归属（契约 PaymentOrder.bizType/bizId）：充值等尚无独立业务实体的场景允许为空，
+            // 有值时必须是已登记的枚举名，绝不能下发未定义的业务字串。
+            if (bizType != null) {
+                try {
+                    com.feige.v2.contracts.money.PaymentBizType.valueOf(bizType);
+                } catch (IllegalArgumentException ex) {
+                    throw ErrorCode.VALIDATION_FAILED.of("未登记的业务类型: " + bizType);
+                }
+            }
         }
 
         String requestDigest() {
@@ -199,7 +210,8 @@ public class PaymentApplicationService {
 
         PaymentOrder order = PaymentOrder.create(ids.next(), command.tenantId(), command.userId(),
                 command.walletAccountId(), command.payeeAccountId(), command.merchantId(), command.channel(),
-                command.amount(), policy.paymentOrderTtl(), now, command.traceId());
+                command.amount(), policy.paymentOrderTtl(), now, command.traceId(),
+                command.bizType(), command.bizId());
         orders.insert(order);
         jobs.schedule(DurableJobPort.DurableJob.immediate(ids.next(), DurableJobPort.Kind.CHANNEL_CREATE_PAYMENT,
                 order.tenantId(), order.orderId(), now, command.traceId()));

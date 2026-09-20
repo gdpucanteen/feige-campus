@@ -140,10 +140,7 @@ final class V2MoneyEndpointHarness {
         return PaymentOrder.restore(ORDER, tenantId, STUDENT, WALLET, WALLET, MERCHANT, channel,
                 cny(amountMinor), state, cny(refundedMinor), "CH-TX-1", null, "trace-1", T0,
                 T0.plusSeconds(1_800), state == PaymentState.CREATED || state == PaymentState.AUTHORIZED ? null : T0,
-                T0.plusSeconds(60), 2L,
-                state == PaymentState.AUTHORIZED
-                        ? java.util.Map.of("appId", "wx-app", "prepayId", "prep-1", "signType", "RSA")
-                        : java.util.Map.of());
+                T0.plusSeconds(60), 2L, null, "WALLET_TOP_UP", null);
     }
 
     static RefundOrder refund(long tenantId, RefundState state, long amountMinor) {

@@ -43,12 +43,15 @@ public final class PaymentOrder {
     private final Instant updatedAt;
     private final long version;
     private final Map<String, String> checkoutParams;
+    private final String bizType;
+    private final PublicId bizId;
 
     private PaymentOrder(PublicId orderId, long tenantId, PublicId userId, PublicId walletAccountId,
                          PublicId payeeAccountId, String merchantId, PaymentChannel channel, Money amount,
                          PaymentState state, Money refundedAmount, String channelTransactionId, String failureReason,
                          String captureBusinessEventId, String traceId, Instant createdAt, Instant expiresAt,
-                         Instant paidAt, Instant updatedAt, long version, Map<String, String> checkoutParams) {
+                         Instant paidAt, Instant updatedAt, long version,
+                         Map<String, String> checkoutParams, String bizType, PublicId bizId) {
         this.orderId = orderId;
         this.tenantId = tenantId;
         this.userId = userId;
@@ -69,11 +72,14 @@ public final class PaymentOrder {
         this.updatedAt = updatedAt;
         this.version = version;
         this.checkoutParams = checkoutParams == null ? Map.of() : Map.copyOf(checkoutParams);
+        this.bizType = bizType;
+        this.bizId = bizId;
     }
 
     public static PaymentOrder create(PublicId orderId, long tenantId, PublicId userId, PublicId walletAccountId,
                                       PublicId payeeAccountId, String merchantId, PaymentChannel channel,
-                                      Money amount, Duration ttl, Instant createdAt, String traceId) {
+                                      Money amount, Duration ttl, Instant createdAt, String traceId,
+                                      String bizType, PublicId bizId) {
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(userId, "userId");
         Objects.requireNonNull(walletAccountId, "walletAccountId");
@@ -97,7 +103,7 @@ public final class PaymentOrder {
         return new PaymentOrder(orderId, tenantId, userId, walletAccountId, payeeAccountId, merchantId, channel,
                 amount, PaymentState.CREATED, Money.ofMinor(0L, amount.currency()), null, null,
                 "payment:" + orderId + ":capture", traceId, createdAt, createdAt.plus(ttl), null, createdAt, 0L,
-                null);
+                null, bizType, bizId);
     }
 
     /** 幂等重放/反序列化入口：从持久化行重建聚合，不改变任何字段。 */
@@ -106,11 +112,12 @@ public final class PaymentOrder {
                                        Money amount, PaymentState state, Money refundedAmount,
                                        String channelTransactionId, String failureReason, String traceId,
                                        Instant createdAt, Instant expiresAt, Instant paidAt, Instant updatedAt,
-                                       long version, Map<String, String> checkoutParams) {
+                                       long version, Map<String, String> checkoutParams,
+                                       String bizType, PublicId bizId) {
         return new PaymentOrder(orderId, tenantId, userId, walletAccountId, payeeAccountId, merchantId, channel,
                 amount, state, refundedAmount, channelTransactionId, failureReason,
                 "payment:" + orderId + ":capture", traceId, createdAt, expiresAt, paidAt, updatedAt, version,
-                checkoutParams);
+                checkoutParams, bizType, bizId);
     }
 
     public PaymentOrder requirePayable(Instant now) {
@@ -185,7 +192,8 @@ public final class PaymentOrder {
         }
         return new PaymentOrder(orderId, tenantId, userId, walletAccountId, payeeAccountId, merchantId, newChannel,
                 amount, state, refundedAmount, channelTransactionId, failureReason, captureBusinessEventId, traceId,
-                createdAt, expiresAt, paidAt, Objects.requireNonNull(now, "now"), version + 1, checkoutParams);
+                createdAt, expiresAt, paidAt, Objects.requireNonNull(now, "now"), version + 1, checkoutParams,
+                bizType, bizId);
     }
 
     private PaymentOrder withState(PaymentState newState, String newChannelTransactionId, String newFailureReason,
@@ -201,7 +209,7 @@ public final class PaymentOrder {
         return new PaymentOrder(orderId, tenantId, userId, walletAccountId, payeeAccountId, merchantId, newChannel,
                 amount, newState, newRefunded, newChannelTransactionId, newFailureReason, captureBusinessEventId,
                 traceId, createdAt, expiresAt, newPaidAt, Objects.requireNonNull(now, "now"), version + 1,
-                newCheckoutParams);
+                newCheckoutParams, bizType, bizId);
     }
 
     private void requireTransition(PaymentState target) {
@@ -276,6 +284,16 @@ public final class PaymentOrder {
     /** 渠道收银台调起参数（AUTHORIZED 后有值）；未下单时为空 Map，读侧据此省略字段。 */
     public Map<String, String> checkoutParams() {
         return checkoutParams;
+    }
+
+    /** 业务归属（契约 PaymentOrder.bizType 枚举名）；无业务归属的支付为 null。 */
+    public String bizType() {
+        return bizType;
+    }
+
+    /** 业务对象 ID（bizType 对应的业务实体）；无业务归属时为 null。 */
+    public PublicId bizId() {
+        return bizId;
     }
 
     public String failureReason() {

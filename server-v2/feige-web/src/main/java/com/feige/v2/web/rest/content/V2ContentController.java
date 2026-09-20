@@ -291,7 +291,7 @@ public class V2ContentController {
      * {@code verification} / {@code avatarUrl} / {@code anonymous} / {@code disabled} 不在
      * {@link AuthorPresentation} 里，一律省略——尤其不按"多半已认证"猜一个 {@code verification}。
      */
-    public record AuthorView(String authorId, String handle, boolean masked) {
+    public record AuthorView(String authorId, String handle, boolean masked, String verification) {
     }
 
     // ------------------------------------------------------------------ 映射（四条出口共用）
@@ -419,7 +419,8 @@ public class V2ContentController {
         if (author == null || author.exposedAuthorId() == null) {
             return null;
         }
-        return new AuthorView(author.exposedAuthorId().value(), author.handle(), author.masked());
+        return new AuthorView(author.exposedAuthorId().value(), author.handle(), author.masked(),
+                author.verification() == null ? null : author.verification().name());
     }
 
     private static List<String> mediaIdsOf(ContentDetailView detail) {

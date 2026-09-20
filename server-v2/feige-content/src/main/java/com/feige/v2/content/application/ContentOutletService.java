@@ -108,8 +108,10 @@ public final class ContentOutletService {
         Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
                 .filter(value -> value.consistentWith(policyVersion, viewerClass.name()));
         if (hit.isPresent() && hit.get().allowed()) {
+            var cachedVerification = hit.get().authorVerification() == null ? null
+                    : com.feige.v2.contracts.access.VerificationStatus.valueOf(hit.get().authorVerification());
             AuthorPresentation cachedAuthor = new AuthorPresentation(hit.get().exposedAuthorId(),
-                    hit.get().authorHandle(), hit.get().authorMasked());
+                    hit.get().authorHandle(), hit.get().authorMasked(), cachedVerification);
             OutletProjection body = new OutletProjection(ContentOutlet.DETAIL, true, null, hit.get().projectedText(),
                     cachedAuthor.exposedAuthorId(), cachedAuthor.handle(), policyVersion);
             return assemble(content, decision, body, cachedAuthor,
@@ -122,7 +124,8 @@ public final class ContentOutletService {
                 content.redactedBody(decision), resolvedAuthor, policyVersion);
         cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion, viewerClass.name(),
                 true, resolvedAuthor.masked(), body.text(), resolvedAuthor.exposedAuthorId(),
-                resolvedAuthor.handle(), time.now()), settings.cacheTtl());
+                resolvedAuthor.handle(), resolvedAuthor.verification() == null ? null
+                        : resolvedAuthor.verification().name(), time.now()), settings.cacheTtl());
         return assemble(content, decision, body, resolvedAuthor,
                 loadComments(content, decision, policyVersion, null),
                 signFor(content, decision), cacheKey, policyVersion, false);
@@ -328,7 +331,8 @@ public final class ContentOutletService {
         OutletProjection projection = OutletProjection.project(outlet, decision, textExtractor.apply(content),
                 author, policyVersion);
         cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion, viewerClass.name(),
-                true, author.masked(), projection.text(), author.exposedAuthorId(), author.handle(), time.now()),
+                true, author.masked(), projection.text(), author.exposedAuthorId(), author.handle(),
+                author.verification() == null ? null : author.verification().name(), time.now()),
                 settings.cacheTtl());
         return projection;
     }
@@ -350,8 +354,9 @@ public final class ContentOutletService {
             return AuthorPresentation.undisclosed();
         }
         return raw.anonymous()
-                ? AuthorPresentation.of(raw.pseudonymId(), ContentAccessPolicy.MASKED_AUTHOR_HANDLE, true)
-                : AuthorPresentation.of(raw.authorId(), raw.authorHandle(), false);
+                ? AuthorPresentation.of(raw.pseudonymId(), ContentAccessPolicy.MASKED_AUTHOR_HANDLE, true,
+                        raw.authorVerification())
+                : AuthorPresentation.of(raw.authorId(), raw.authorHandle(), false, raw.authorVerification());
     }
 
     /** 匿名/需脱敏时直接用快照别名，不查身份，避免把真实 handle 带进结果。 */
@@ -362,14 +367,14 @@ public final class ContentOutletService {
         }
         if (snapshot.anonymous() || decision.maskAuthor()) {
             return Optional.of(AuthorPresentation.of(snapshot.exposedAuthorId(),
-                    ContentAccessPolicy.MASKED_AUTHOR_HANDLE, true));
+                    ContentAccessPolicy.MASKED_AUTHOR_HANDLE, true, snapshot.authorVerification()));
         }
         return Optional.empty();
     }
 
     private AuthorPresentation realAuthorPresentation(Content content) {
         return AuthorPresentation.of(content.visibility().authorId(), realHandleOf(content, AccessDecision.allow()),
-                false);
+                false, content.visibility().authorVerification());
     }
 
     private String realHandleOf(Content content, AccessDecision decision) {

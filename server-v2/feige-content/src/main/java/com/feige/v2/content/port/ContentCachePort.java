@@ -26,7 +26,7 @@ public interface ContentCachePort {
     /** @param allowed 判定结果本身也进缓存，避免用"文本等于占位符"这种脆弱推断复原权限 */
     record CachedProjection(PublicId contentId, long policyVersion, String verificationClass, boolean allowed,
                             boolean authorMasked, String projectedText, PublicId exposedAuthorId,
-                            String authorHandle, Instant cachedAt) {
+                            String authorHandle, String authorVerification, Instant cachedAt) {
 
         public CachedProjection {
             if (contentId == null) {

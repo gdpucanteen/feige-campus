@@ -189,7 +189,7 @@ class V2ContentControllerTest {
                 .andExpect(jsonPath("$.author.masked").value(false))
                 .andExpect(jsonPath("$.mediaIds[0]").value(MEDIA.value()))
                 .andExpect(jsonPath("$.version").value(1))
-                .andExpect(jsonPath("$.author.verification").doesNotExist())
+                .andExpect(jsonPath("$.author.verification").value("VERIFIED"))
                 .andExpect(jsonPath("$.stats").doesNotExist());
     }
 

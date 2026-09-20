@@ -240,9 +240,10 @@ public class V2PaymentController {
      * {@code gatewayParams}（可选）是渠道收银台调起参数：worker 向渠道下单成功（AUTHORIZED）后
      * 才存在，客户端轮询详情拿到它才能调起收银台（HANDOFF §15.5.2 的收口）。
      */
-    public record PaymentView(String id, Long amountMinor, Long refundedAmountMinor, String currency, String channel,
-                              String status, Map<String, String> gatewayParams, String tenantId, Instant paidAt,
-                              Instant expiresAt, Instant createdAt, Instant updatedAt) {
+    public record PaymentView(String id, String bizType, String bizId, Long amountMinor, Long refundedAmountMinor,
+                              String currency, String channel, String status, Map<String, String> gatewayParams,
+                              String tenantId, Instant paidAt, Instant expiresAt, Instant createdAt,
+                              Instant updatedAt) {
     }
 
     /** 契约 {@code RefundOrder}；领域没有的字段见类注释。 */
@@ -255,7 +256,8 @@ public class V2PaymentController {
     static PaymentView viewOf(PaymentOrder order) {
         // 收银台参数只在 AUTHORIZED 之后存在；空 Map 归一为 null（non_null 序列化省略字段）。
         Map<String, String> gatewayParams = order.checkoutParams().isEmpty() ? null : order.checkoutParams();
-        return new PaymentView(order.orderId().value(), order.amount().minor(), order.refundedAmount().minor(),
+        return new PaymentView(order.orderId().value(), order.bizType(), order.bizId() == null ? null
+                : order.bizId().value(), order.amount().minor(), order.refundedAmount().minor(),
                 order.amount().currency(), channelOf(order.channel()), statusOf(order.state()), gatewayParams,
                 V2Wire.tenant(order.tenantId()), order.paidAt(), order.expiresAt(), order.createdAt(),
                 order.updatedAt());

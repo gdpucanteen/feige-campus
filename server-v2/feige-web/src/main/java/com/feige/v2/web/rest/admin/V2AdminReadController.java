@@ -123,12 +123,33 @@ public class V2AdminReadController {
     }
 
     @GetMapping("/orders")
-    public AdminRowListView orders(@RequestParam(required = false) String cursor,
-                                   @RequestParam(defaultValue = "20") int limit,
-                                   @RequestParam(required = false) String bizType,
-                                   @RequestParam(required = false) String state,
-                                   HttpServletRequest request) {
-        return list("order", cursor, limit, request);
+    public AdminOrderListView orders(@RequestParam(required = false) String cursor,
+                                     @RequestParam(defaultValue = "20") int limit,
+                                     @RequestParam(required = false) String bizType,
+                                     @RequestParam(required = false) String state,
+                                     HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "order", parseCursor(cursor), limit);
+        return new AdminOrderListView(page.items().stream().map(this::orderView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 契约 {@code AdminOrderRecord}：secondhand ⋃ errand 双表联合行（bizType 区分来源）；
+     * buyer/seller/rider 随来源单边为空（non_null 序列化省略）。
+     */
+    public record AdminOrderListView(List<AdminOrderView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record AdminOrderView(String orderId, String bizType, String tenantId, String state, Long amountMinor,
+                                 String currency, Instant createdAt, String buyerUserId, String sellerUserId,
+                                 String riderUserId) {
+    }
+
+    private AdminOrderView orderView(AdminRow row) {
+        return new AdminOrderView(row.recordId().value(), field(row, "bizType"), V2Wire.tenant(row.tenantId()),
+                row.state(), longField(row, "amountMinor"), field(row, "currency"), row.createdAt(),
+                field(row, "buyerUserId"), field(row, "sellerUserId"), field(row, "riderUserId"));
     }
 
     @GetMapping("/boards")

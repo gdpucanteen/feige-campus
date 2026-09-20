@@ -159,12 +159,13 @@ final class V2ContentEndpointHarness {
     }
 
     static AuthorPresentation realAuthor() {
-        return AuthorPresentation.of(AUTHOR, "小明", false);
+        return AuthorPresentation.of(AUTHOR, "小明", false,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED);
     }
 
     /** 匿名/被脱敏：对外标识是别名，真实作者 ID 不在视图里。 */
     static AuthorPresentation maskedAuthor() {
-        return AuthorPresentation.of(PSEUDONYM, MASKED_HANDLE, true);
+        return AuthorPresentation.of(PSEUDONYM, MASKED_HANDLE, true, null);
     }
 
     static MediaAccessPort.SignedMedia signedMedia() {

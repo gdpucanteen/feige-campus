@@ -213,7 +213,8 @@ public final class MoneyWorld {
                                     PublicId payeeAccountId, long cents) {
         PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
                 new PaymentApplicationService.CreatePaymentCommand(tenantId, userId, walletAccountId, payeeAccountId,
-                        MERCHANT, PaymentChannel.WECHAT, cny(cents), nextKey("pay"), null));
+                        MERCHANT, PaymentChannel.WECHAT, cny(cents), "WALLET_TOP_UP", null, nextKey("pay"),
+                        null));
         return payments.requireOrder(created.paymentOrderId());
     }
 

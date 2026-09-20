@@ -48,6 +48,7 @@ class JooqCommentThreadQueryAdapterTest {
             DSL.field(DSL.name("content_comment", "body_ciphertext"), byte[].class),
             DSL.field(DSL.name("content_comment", "state"), String.class),
             DSL.field(DSL.name("content_comment", "created_at"), LocalDateTime.class),
+            DSL.field(DSL.name("content_comment", "author_verification"), String.class),
     };
 
     private PublicId contentId;
@@ -71,6 +72,7 @@ class JooqCommentThreadQueryAdapterTest {
                 cipher.encrypt(BODY, JooqCommentThreadQueryAdapter.bodyAad(commentId)),
                 state,
                 UTC_T0,
+                "VERIFIED",
         };
     }
 

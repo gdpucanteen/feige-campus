@@ -78,7 +78,7 @@ class RedisContentCacheAdapterTest {
     @DisplayName("被拒投影可以往返：allowed=false 且不带任何作者标识")
     void deniedProjectionRoundTrips() {
         CachedProjection denied = new CachedProjection(CONTENT, 7L, "UNVERIFIED", false, false,
-                "内容不可见", null, null, T0);
+                "内容不可见", null, null, null, T0);
         adapter.put("k7", denied, Duration.ofMinutes(1));
 
         assertThat(adapter.get("k7")).get()
@@ -103,7 +103,7 @@ class RedisContentCacheAdapterTest {
 
     private static CachedProjection allowed(String text, PublicId exposedAuthor, String handle) {
         return new CachedProjection(CONTENT, 3L, "VERIFIED_SAME_SCHOOL", true, false, text, exposedAuthor, handle,
-                T0);
+                "VERIFIED", T0);
     }
 
     /** 内存假值：只记录写了什么、TTL 多少、删了哪些，够验证端口语义。 */

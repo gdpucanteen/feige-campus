@@ -39,7 +39,7 @@ class JooqPaymentOrderRepositoryTest {
     private static final Field<?>[] ORDER_COLUMNS = columns("id", "tenant_id", "payer_id", "amount_minor",
             "currency", "state", "channel", "channel_txn_id", "merchant_id", "paid_at", "expires_at",
             "failure_reason", "wallet_account_id", "payee_account_id", "refunded_amount_minor", "checkout_params",
-            "trace_id", "version", "created_at", "updated_at");
+            "biz_type", "biz_id", "trace_id", "version", "created_at", "updated_at");
 
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final JooqPaymentOrderRepository repository = new JooqPaymentOrderRepository(db.dsl(),
@@ -119,7 +119,7 @@ class JooqPaymentOrderRepositoryTest {
                 UuidBytes.toBytes(order.userId().uuid()), 2500L, "CNY", "CREATED", "WECHAT", null,
                 "mch-1", null, java.time.LocalDateTime.ofInstant(T0.plusSeconds(1800), java.time.ZoneOffset.UTC),
                 null, UuidBytes.toBytes(order.walletAccountId().uuid()),
-                UuidBytes.toBytes(order.payeeAccountId().uuid()), 0L, null, "trace-1", 0L,
+                UuidBytes.toBytes(order.payeeAccountId().uuid()), 0L, null, "WALLET_TOP_UP", null, "trace-1", 0L,
                 java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC),
                 java.time.LocalDateTime.ofInstant(T0, java.time.ZoneOffset.UTC)});
 
@@ -134,7 +134,7 @@ class JooqPaymentOrderRepositoryTest {
     private PaymentOrder newOrder() {
         return PaymentOrder.create(PublicId.random(), TENANT, PublicId.random(), PublicId.random(),
                 PublicId.random(), "mch-1", PaymentChannel.WECHAT, Money.ofCnyMinor(2500L),
-                Duration.ofMinutes(30), T0, "trace-1");
+                Duration.ofMinutes(30), T0, "trace-1", "WALLET_TOP_UP", null);
     }
 
     private static CursorCodec cursors() {

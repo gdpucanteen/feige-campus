@@ -31,8 +31,8 @@ class UnconfiguredContentCacheAdapterTest {
     void readAndWriteRefuseWithStableCode() {
         V2Exception getError = refuse(() -> adapter.get("any:key"));
         V2Exception putError = refuse(() -> adapter.put("any:key", new CachedProjection(PublicId.random(),
-                1L, "VERIFIED", true, false, "文本", PublicId.random(), "作者", java.time.Instant.now()),
-                Duration.ofMinutes(5)));
+                1L, "VERIFIED", true, false, "文本", PublicId.random(), "作者", "VERIFIED",
+                java.time.Instant.now()), Duration.ofMinutes(5)));
 
         assertThat(getError.errorCode()).isEqualTo(ErrorCode.CAPABILITY_NOT_CONFIGURED);
         assertThat(getError.httpStatus()).isEqualTo(503);
