@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 
@@ -46,10 +47,18 @@ interface Artifacts {
 
 let cache: Artifacts | null = null
 
-/** 真的跑一次仓库自带的 CLI 生成到临时文件；临时文件在取完内容后立刻回收。 */
+/**
+ * 真的跑一次仓库自带的 CLI 生成到临时文件。
+ * 临时文件刻意落在 **仓库外的 tmpdir**：`packages/api-contract/` 既被 assert-v2-only 扫、
+ * 又没进 .gitignore，写在里面一旦泄漏就是给别人添垃圾；落在 tmpdir 则最坏也只是留一个孤儿文件。
+ * （不写"重试删除"那类兜底：那条路径平时永不执行，等于一条未验证的守卫。）
+ */
 function artifacts(): Artifacts {
   if (cache) return cache
-  const temp = join(dirname(COMMITTED), `.vc166-regen-${process.pid}.d.ts`)
+  if (!existsSync(CLI)) {
+    throw new Error(`环境没装好，不是契约坏了：找不到 ${CLI}，请先在仓库根 pnpm install`)
+  }
+  const temp = join(tmpdir(), `feige-v166-${process.pid}.d.ts`)
   try {
     const res = spawnSync(process.execPath, [CLI, YAML_PATH, '--output', temp], { encoding: 'utf8' })
     if (res.status !== 0 || !existsSync(temp)) {

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PKG = join(REPO, 'packages', 'api-contract');
@@ -46,7 +47,7 @@ try {
 
   // ⓪ 漂移是真的吗：用仓库自带的 CLI 生成到临时文件，与提交进仓库的那一份比
   const cli = join(PKG, 'node_modules', 'openapi-typescript', 'bin', 'cli.js');
-  const tmp = join(PKG, `.vc166-fresh-${process.pid}.d.ts`);
+  const tmp = join(tmpdir(), `fg-vc166-fresh-${process.pid}.d.ts`);
   run([cli, YAML, '--output', tmp]);
   const drifted = norm(readFileSync(tmp, 'utf8')) !== norm(readFileSync(GEN, 'utf8'));
   rmSync(tmp, { force: true });

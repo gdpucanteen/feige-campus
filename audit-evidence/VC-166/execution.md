@@ -7,9 +7,11 @@
   export PATH="/c/Users/Admin/node22/node-v22.18.0-win-x64:$PATH"   # Node v22.18.0
   # 树 = C:/Users/Admin/AppData/Local/fg-L7-campus（隔离树，分支 qoder/L7-0921，基线 HEAD 234e3f5b）
   node audit-evidence/VC-166/prove-generated-blind.mjs     # 两态自证探针（注入漂移 → 老套件绿 / 新门禁红 → 还原 → 新门禁绿）
+  node audit-evidence/VC-166/prove-env-guard.mjs           # 第三条变异：把 CLI 指向不存在的文件，要求报"环境没装好"而非"契约漂移"
   pnpm -C packages/api-contract test                       # 37 条（34 老 + 3 新）
   npx eslint --max-warnings=0 packages/api-contract/tests/generated-sync.spec.ts
   ```
+  两个探针都会**临时改写**仓库内文件再按 sha256 还原 ⇒ 只在工作树干净时跑；跑到一半被 Ctrl-C 会留下被改过的文件，此时 `git diff` 一眼可见，`git checkout -- <那个文件>` 即可。
 
 ## 一 · 缺陷实况（含"为什么一直没被抓住"）
 
@@ -38,6 +40,9 @@
 - 还原后复跑新门禁 **3/3 绿** ⇒ 证明它不在干净树上误伤（否则下一轮就被静音）；
 - 判据内部还带一条**负对照**用例：往新生成物里注入一处标识符改动，断言比较器既报不等、又给出 `第 N 行起不同`（比较器自己失效时这条先红）；
 - 分母断言：两侧路由键数必须各自 `== 契约路径数`（88/88、88/88）。不钉数量的话，"两边都缺同一批路由"也能算通过。
+- **复核轮补的第三条变异**（`prove-env-guard.mjs` / `env-guard-probe.txt`）：守卫里那句"找不到 CLI 就报`环境没装好`"是新写的分支，没被验过就等于没写。
+  做法是把 spec 里的 CLI 常量临时指向不存在的文件名（先断言锚点恰好命中 1 处），跑 vitest，要求 **exit≠0 且打印`环境没装好`、且不打印`api:generate`那条修法提示**，再按字节还原并校验 sha256。
+  实测：`exit=1 报"环境没装好"=true 误报成"契约漂移"=false`，还原 `sha256 一致 e241de1f031ad87d`。第三条判据是这张卡存在的理由本身 —— 环境问题如果被报成契约漂移，会把人赶去跑 `api:generate`，而那是完全无关的动作。
 
 ## 三 · 实现
 
@@ -46,6 +51,13 @@
 1. **不改 CI yaml、不改任何 `package.json`** —— 守卫接在 `pnpm test` 上，而 `v2-frontend` job 已经在跑 `pnpm test`，所以它自动进 CI；同时避开 §3.7 里 `.github/**` 与 `package.json` 归 L1 的写域。
 2. **不自己拼 `transformSchema + astToString` 另起一条生成路径** —— 那等于换一把新尺子量"同步"。改为 `process.execPath` 直接跑仓库自带的 `node_modules/openapi-typescript/bin/cli.js`（不经 shell、Linux/Windows 同一条路），输出到临时文件，比对后立刻回收。
 3. **不逐字节比** —— 按 eol 归一后比，理由见"一"的 ②；这条恰好把 `api:check` 不可用的根因绕开了。
+
+复核轮改的两处（都不是装饰）：
+
+- **临时文件从 `packages/api-contract/` 挪到 `os.tmpdir()`**。原先写在包目录里，而那个目录既被 `assert-v2-only` 扫、又没进 `.gitignore` ⇒ 一旦 `rmSync` 没跑成（进程被杀、只读盘），我给全仓留下一个未跟踪的 `.d.ts`，还可能变成别人的红。
+  同时**没有**为删除加"重试 5 次"那种兜底：那条路径平时永不执行，等于一条未验证的守卫 —— 与"守卫必须被验过才算数"是同一条纪律。
+  实测回收：跑完 spec + 两个探针后 `Temp/` 下无 `feige-v166-*`/`fg-vc166-fresh-*`，仓库内 `git status` 无残留。
+- **CLI 缺失时判"环境坏了"而不是"契约漂移"**：`existsSync(CLI)` 不成立就抛 `环境没装好，不是契约坏了：找不到 …，请先在仓库根 pnpm install`。这条分支本身也被变异检验过，见"二"的最后一条。
 
 失败时给的是：第一个差异行号 + 两侧原文 + `pnpm -C packages/api-contract api:generate` 的修法，而不是"两个字符串不相等"。
 
@@ -62,8 +74,13 @@
 | `npx prettier --check`（该文件） | 通过（先 `--write` 过一次） |
 | `pnpm -C packages/api-contract test` | **37 passed**（老 34 + 新 3） |
 | `pnpm -C packages/api-contract type-check` | exit 0 |
-| `node audit-evidence/VC-166/prove-generated-blind.mjs` | ⓪漂移成立 / ①老套件绿 / ②新门禁红 / 还原后新门禁绿 / **sha256 还原一致** |
+| `node audit-evidence/VC-166/prove-generated-blind.mjs` | ⓪漂移成立 / ①老套件绿 / ②新门禁红 / 还原后新门禁绿 / **sha256 还原一致**（复核轮把临时产物挪到 tmpdir 后**重跑**，输出与已提交的 `probe-output.txt` **逐字节相同**） |
+| `node audit-evidence/VC-166/prove-env-guard.mjs` | ✔ 缺 CLI 被判成"环境没装好"、未被误报成契约漂移，sha256 还原一致（`env-guard-probe.txt`） |
+| 泄漏复查 | spec + 两个探针跑完后：`Temp/` 下无 `feige-v166-*`/`fg-vc166-fresh-*`，`git status --porcelain -uall` 无我产生的残留 |
 | `node scripts/v2/check-contract-sync.mjs --selftest`（VC-160） | 10/10 仍绿 —— 本卡没有把上一张卡的判据带偏 |
+
+**复核轮纠正的一个读数错误**：上一轮我记录 "`vitest exit=1`" 其实读的是管道里 `grep` 的退出码，不是 vitest 的。
+重跑并单独取 `${PIPESTATUS[0]}` ⇒ **真实退出码 0，Test Files 2 passed / Tests 37 passed**。这条写在这里是因为它和这张卡判的是同一类问题：把"控制台的中间量"当成结论，就会既可能误报红也可能误报绿。
 
 ## 六 · 同族清扫
 
