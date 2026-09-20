@@ -217,6 +217,39 @@ class ConcurrentSettlementIT {
                 .as("钱包投影与账本余额一致").isEqualTo(Money.ofCnyMinor(1_000L));
     }
 
+    @Test
+    @DisplayName("单边 AI 额度冲回（payee-only）：真实序列 充值→购买→冲回，分录平衡、钱包回款")
+    void aiTokenRefundSingleSideSettlesBalanced() {
+        PublicId user = PublicId.random();
+        LedgerAccount userWallet = openWallet(user);
+        // 对账科目：额度购买确认收入、冲回出账，都要求平台收入户已开户。
+        ledgerStore.openAccount(LedgerAccount.openPlatformAccount(ids.next(), 9601L,
+                LedgerAccountType.PLATFORM_REVENUE,
+                com.feige.v2.money.domain.ledger.AccountNature.REVENUE, "CNY"));
+
+        // 真实序列①：渠道充值给钱包 1000 分（复用既有 createAndPay 链）。
+        createAndPay(topUpCommand(user, userWallet.accountId()));
+        assertThat(balance(userWallet.accountId())).isEqualTo(Money.ofCnyMinor(1_000L));
+
+        // 真实序列②：AI 额度购买扣 1000（单边 payer=钱包），收入科目 +1000。
+        settlements.settle(new SettlementCommand("vc155-ai-purchase-" + UUID.randomUUID(),
+                SettlementCommand.SettlementKind.AI_TOKEN_PURCHASE, PublicId.random(), "test_aggregate", 9601L,
+                userWallet.accountId(), null, Money.ofCnyMinor(1_000L), java.time.Instant.now(), "t"),
+                PublicId.random());
+        assertThat(balance(userWallet.accountId())).isEqualTo(Money.ofCnyMinor(0L));
+
+        // 真实序列③：对账冲回多扣的 1000（payee-only，与 AiApplicationService 同形状）：
+        // 收入出账（DEBIT）+ 钱包回款（CREDIT），分录必须平衡。
+        SettlementApplicationService.SettlementResult refund = settlements.settle(
+                new SettlementCommand("vc155-ai-refund-" + UUID.randomUUID(),
+                        SettlementCommand.SettlementKind.AI_TOKEN_REFUND, PublicId.random(), "test_aggregate",
+                        9601L, null, userWallet.accountId(), Money.ofCnyMinor(1_000L), java.time.Instant.now(),
+                        "t"),
+                PublicId.random());
+        assertThat(refund.fundsMovedNow()).as("单边冲回真实出账一次").isTrue();
+        assertThat(balance(userWallet.accountId())).as("冲回到账用户钱包").isEqualTo(Money.ofCnyMinor(1_000L));
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private record Outcome<T>(T value, ErrorCode errorCode) {
