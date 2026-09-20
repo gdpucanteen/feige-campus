@@ -169,6 +169,23 @@ const MUTATIONS = [
         why: '已覆盖却还挂在豁免表里不被发现 ⇒ 豁免表只会变长不会变短，'
             + '下一个人补了规则也拿不到"该删豁免了"的信号',
     },
+    {
+        id: 'G10-门禁 C9 不再比较谁更紧',
+        file: GATE,
+        from: '        const edgeTighter = zone.perSecond < scope.perSecond;',
+        to: '        const edgeTighter = false; //MUT',
+        expect: 'selftest',
+        why: '边缘比应用更紧 ⇒ 应用那档永不生效，这件事不再报红；'
+            + '"配了两层其实只有一层"重新变成没人看的形状',
+    },
+    {
+        id: 'G11-门禁 C9 的"N 类"计数句不再核对',
+        file: GATE,
+        from: '    for (const match of section6.matchAll(/(\\d+)\\s*类/g)) {',
+        to: "    for (const match of ''.matchAll(/(\\d+)\\s*类/g)) { //MUT",
+        expect: 'selftest',
+        why: '散文里的"N 类一致"不被对账 ⇒ 第 6 节可以重新长回一句与两侧都不符的话（本卡删掉的就是这句）',
+    },
 ];
 
 function runMvn(testClasses) {

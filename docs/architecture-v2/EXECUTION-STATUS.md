@@ -402,3 +402,43 @@ $ node scripts/v2/check-schema-catalog.mjs
 - 回归：`check-metrics-contract`(+`--selftest` 20 项)、`assert-v2-only`、`check-schema-catalog`、
   `check-citations` 50/50、`verify-deploy.ps1 -Environment staging` **60 PASS / 0 FAIL** 全绿。
   本树 `.husky/_` 不存在 ⇒ 钩子不执行（X-10），以上手工跑，记录在 `pre-commit-gates.txt`。
+
+## 18. 2026-09-21 L8 续（VC-179）：C9 把"分层限流"从口号变成对账 —— L8 号段 VC-170~179 收尾
+
+证据：`docs/evidence/VC-179/execution.md`。运行时：`node v26.4.0`；工作树 `qoder/L8-0921`，
+基线 `6cdb6dd6`。**本卡零 Java 改动 ⇒ 未跑 maven**（B 系列变异复跑时读到的三个 Java sha256
+与 VC-177 提交时逐一对上）。
+
+- **第五个引用面**：第 6 节原写"scope 与 nginx 分层的 **8 类一致**"。实测
+  `nginx.conf:55-60` 是 **6 个 zone**、`RateLimitPolicy#defaults()` 是 **14 个档位**，
+  8 与哪一边都不等；且两边粒度不同（zone 按路径前缀 / 档位按 scope），本就不是一一对应。
+  逐条比速率的**实质结论**：**没有任何 zone 比其可比档位更紧** ⇒ 当前参数下这 6 个 zone
+  正常流量里一个都不会先触发（`burst=… nodelay` 只影响瞬时），"分层"其实是
+  一层真限额 + 一层只在应用故障时才可能起作用的粗筛。
+- **两个产物各自声称与对方一一对应，两句都是假的**：`nginx.conf` 的注释也写着
+  "与 OBSERVABILITY.md 的 429 指标一一对应"，而那一行的 `{status="429",layer="edge"}`
+  在 Java 侧根本无法成立（X-5）。两处均已按事实改写；**X-5 的口径决定仍留给 owner，未擅改**。
+- **新增判据 C9**：`ZONE_SCOPE_JOIN` 显式对照表（每条给可比档位，或 `scope: null` + 理由），
+  新增 zone 不进表 ⇒ 红、表指向已改名档位 ⇒ 红、表里 zone 在 nginx 已不存在 ⇒ 红；
+  任一 zone 比可比档位**更紧** ⇒ 红（应用那档永不生效）；第 6 节边缘行的每个速率必须与
+  `nginx.conf` 一致，任何 `<N> 类` 计数句必须等于实测 6 或 14。非空转下限
+  `REAL_TREE_NGINX_ZONES = 6` / `REAL_TREE_POLICY_SCOPES = 14`。
+- **门禁拒绝"引用式绕过"**：我新写的更正段落里逐字引用了被删的"8 类一致"，C9 立刻把它又判红；
+  改成不带数字的描述才绿。这是期望行为，也是这条判据真的在跑的证据。
+- **判定力**：`--selftest` 20 项 → **26 项**（好样本非空转 + 5 张坏样本）；
+  全量变异 **17/17 检出**、探针失效/未还原 0，含新增 **G10**（不再比较谁更紧）与
+  **G11**（"N 类"计数句不再核对）。首跑 C9 在真仓报 1 项红，内容就是那句被删的计数承诺。
+- **又一枚"退出码说谎"样本（本轮第三次，与前两次同族）**：`node 变异脚本 > 文件 2>&1; echo EXIT=$? >> 文件`
+  这条复合命令的退出码由**最后的 echo** 决定，于是后台任务通知报 exit 0，而文件里是
+  `SyntaxError … MUT_EXIT=1`（G11 的 `to` 里含 `''`，写进单引号串把 harness 自己弄坏了）。
+  修成双引号并改为**先 `node --check` 再跑**。**判据**：包了重定向/追加之后，外层退出码不代表被测对象，
+  一切以产物文件里的 `MUT_EXIT=` 与 `变异 N/M` 行为准。
+- **刻意没做**：没有收紧任何 nginx 速率让"分层"名副其实 —— 那会改变对外 429 行为，属参数决策，
+  交 L6/告警 owner（与 X-5、X-8 一并）。C9 只保证再出现"两层一致"这类说法时必须与两份真配置对得上。
+- **号段收尾**：VC-170~174 `db93eb45` · VC-175 `fb747933` · VC-176 `1e795516` ·
+  VC-177 `76231f27` · VC-178 `6cdb6dd6` · VC-179 本笔。号段内**未做**的仍是
+  **B-3（真进程证据）与 B-4（staging/生产）** —— 两条都不是"再写代码"能收的，
+  可执行清单与 X-1~X-11 集中在 `docs/evidence/L8-exceptions-2026-09-21.md`。
+- 回归：C9 门禁 PASS、`--selftest` 26 项、`assert-v2-only`、`check-schema-catalog`、
+  `check-citations` 50/50、`verify-deploy -Environment staging` **60 PASS / 0 FAIL**
+  （改了 `nginx.conf` 注释故连清单门禁复跑）。本树 `.husky/_` 不存在 ⇒ 手工跑（X-10）。

@@ -42,6 +42,8 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DOC = 'docs/architecture-v2/OBSERVABILITY.md';
 const RULES = 'docker-v2/monitoring/rules/v2-alerts.yml';
 const K8S_GATE = 'k8s-v2/base/service-monitor.yaml';
+const NGINX = 'docker-v2/nginx/nginx.conf';
+const POLICY = 'server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/ratelimit/RateLimitPolicy.java';
 const SOURCE_ROOT = 'server-v2';
 
 /** 棘轮下限：只准上调。下调就等于把 C5 改成装饰。 */
@@ -52,6 +54,9 @@ const REAL_TREE_TYPED_ROWS = 20;
 const REAL_TREE_RATIO_ALERTS = 3;
 /** 真仓第 4 节里标了"关写入口"的告警条数下限（同理：那一列形状变了 C8 会空转）。 */
 const REAL_TREE_MARKED_GATE_ALERTS = 7;
+/** 真仓分层限流两侧的条数下限：读不出来时 C9 就是在空转，不能把"没有不一致"当成通过。 */
+const REAL_TREE_NGINX_ZONES = 6;
+const REAL_TREE_POLICY_SCOPES = 14;
 
 /**
  * C8 的已声明豁免：第 4 节标了"关写入口=是"、但 k8s 形态 `PrometheusRule` 里**故意**没有对应规则的那些。
@@ -76,6 +81,23 @@ const K8S_GATE_EXEMPTIONS = [
         reason: '同上（X-11）：expr 基于 rabbitmq exporter（`rabbitmq_queue_messages_ready`），'
             + '没有 feige_v2 指标可用作对齐身份',
     },
+];
+
+/**
+ * C9：nginx zone ↔ 应用档位的对照表。**两边本来就不是一一对应**（实测 nginx 6 个 zone、
+ * Java 目录 14 个档位），所以这张表是"哪些 zone 与应用层某个档位可比"的显式声明：
+ *  - `scope` 给了名字 ⇒ 比速率，边缘更紧就是"该档位永不生效"，要么改参数要么写理由；
+ *  - `scope: null` ⇒ 该 zone 覆盖的路径在应用层由多个档位分担（或根本没有对应写路径），不比速率，
+ *    但**必须带 reason**，否则它会被误当成"已经对齐了"。
+ * 新增 zone 而表里没有 ⇒ C9 直接报红（不让对照表悄悄漏项）。
+ */
+const ZONE_SCOPE_JOIN = [
+    { zone: 'v2_login_limit', docLabel: 'login', scope: 'login', reason: '登录：边缘与应用同为 5 次/分' },
+    { zone: 'v2_sms_limit', docLabel: 'sms', scope: 'sms', reason: '验证码：边缘 1r/s、应用 3 次/分 ⇒ 应用更紧' },
+    { zone: 'v2_pay_limit', docLabel: 'pay', scope: 'pay', reason: '下单：边缘 20r/m、应用 10 次/分 ⇒ 应用更紧' },
+    { zone: 'v2_cb_limit', docLabel: 'callback', scope: 'callback', reason: '回调：边缘 50r/s、应用 5/s ⇒ 应用更紧' },
+    { zone: 'v2_admin_limit', docLabel: 'admin', scope: 'admin-write', reason: 'admin 在应用层拆成 read/write/export 三档，这里只与写档可比' },
+    { zone: 'v2_api_limit', docLabel: 'api', scope: null, reason: 'api 是全站兜底 zone，应用层由 feed/search/publish 等分担，无单一档位可比' },
 ];
 
 const KIND_BY_TYPE_WORD = {
@@ -247,6 +269,26 @@ function gateKeyOf(expr) {
     return `${names.join('+') || '（无 feige_v2 指标）'}${threshold ? ` ${threshold[1]} ${threshold[2]}` : ''}`;
 }
 
+/** nginx 的 zone 与速率（rate=Nr/s | Nr/m → 次/秒）。 */
+function parseNginxZones(text) {
+    const zones = [];
+    for (const match of text.matchAll(/limit_req_zone[^;]*zone=([a-z0-9_]+):\d+m\s+rate=(\d+)r(\/s|\/m)/g)) {
+        const per = Number(match[2]);
+        zones.push({ zone: match[1], perSecond: match[3] === '/m' ? per / 60 : per, declared: `${match[2]}r${match[3]}` });
+    }
+    return zones;
+}
+
+/** 应用侧档位目录：`new RateLimitPolicy("scope", capacity, refill, cost)`，refill 写成 `5.0 / 60`。 */
+function parsePolicyScopes(text) {
+    const scopes = [];
+    for (const match of text.matchAll(/new RateLimitPolicy\(\s*"([^"]+)"\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*\/\s*([\d.]+))?\s*,/g)) {
+        const refill = match[4] ? Number(match[3]) / Number(match[4]) : Number(match[3]);
+        scopes.push({ scope: match[1], capacity: Number(match[2]), perSecond: refill, declared: match[3] + (match[4] ? ` / ${match[4]}` : '') });
+    }
+    return scopes;
+}
+
 /** 注册点：字符串字面量与 `static final String` 常量名都认（本仓两种写法都有）。 */
 function parseRegistrations(repo) {
     const found = [];
@@ -272,11 +314,11 @@ function parseRegistrations(repo) {
     return found;
 }
 
-function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS) {
+function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS, joins = ZONE_SCOPE_JOIN) {
     const blank = (failures) => ({
         failures, covered: [], contractCount: 0, typedRows: 0, ruleCount: 0,
         registrationCount: 0, unregisteredReferenced: [], ratios: [], unparsedRatios: [],
-        gateCoverage: [], markedGateCount: 0, missingInputs: failures.length,
+        gateCoverage: [], markedGateCount: 0, tiering: [], zoneCount: 0, scopeCount: 0, missingInputs: failures.length,
     });
     let docText;
     let rulesText;
@@ -296,6 +338,15 @@ function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS) {
     } catch (missing) {
         // 第三个输入也不能"读不到就算通过"：k8s 形态的门禁子集恰恰是切换时真会执行的那一份
         return blank([`C0 输入缺失：读不到 ${K8S_GATE} —— C8 无法核对 k8s 门禁子集，不能记成"没有违规"`]);
+    }
+    let nginxText;
+    let policyText;
+    try {
+        nginxText = readFileSync(join(repo, NGINX), 'utf8');
+        policyText = readFileSync(join(repo, POLICY), 'utf8');
+    } catch (missing) {
+        return blank([`C0 输入缺失：读不到 ${NGINX} 或 ${POLICY}（${missing.message}）`
+            + ' —— C9 无法核对分层限流，不能记成"没有违规"']);
     }
 
     const contract = parseContract(docText);
@@ -443,6 +494,66 @@ function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS) {
             failures.push(`C8 豁免 ${entry.alert} 没有理由（或太短）：无理由的豁免就是"把缺闸写成合规"`);
         }
     }
+    // C9：分层限流的"边缘 ↔ 应用"对照。第 6 节原来写着"scope 与 nginx 分层的 8 类一致"，
+    // 实测两边都不等于 8（nginx 6 个 zone、Java 14 个档位），而且它们本来就不是一一对应关系。
+    const zones = parseNginxZones(nginxText);
+    const scopes = parsePolicyScopes(policyText);
+    if (zones.length === 0 || scopes.length === 0) {
+        failures.push(`C9 解析不出分层限流的两侧（nginx zone ${zones.length} 个、Java 档位 ${scopes.length} 个）`
+            + '：写法一改这条判据就空转，必须报红而不是"没有不一致"');
+    }
+    const section6 = sliceHeading(docText, '## 6.') ?? '';
+    const edgeRow = section6.split(/\r?\n/).find((line) => /^\|\s*边缘/.test(line)) ?? '';
+    const zoneByName = new Map(zones.map((zone) => [zone.zone, zone]));
+    const scopeByName = new Map(scopes.map((scope) => [scope.scope, scope]));
+    const joinByName = new Map(joins.map((entry) => [entry.zone, entry]));
+    const tiering = [];
+    for (const zone of zones) {
+        const joined = joinByName.get(zone.zone);
+        if (!joined) {
+            failures.push(`C9 nginx 的 ${zone.zone}（${zone.declared}）不在 ZONE_SCOPE_JOIN 里`
+                + '：新增 zone 要同时说明它与应用层哪个档位可比（或为何不可比），否则"分层"只是两句口号');
+            continue;
+        }
+        if (!edgeRow.includes(`${joined.docLabel} ${zone.declared}`)) {
+            failures.push(`C9 第 6 节边缘行没如实写 ${joined.docLabel} = ${zone.declared}（nginx.conf 实测值）`
+                + '：文档里的速率与真配置脱钩后，"改哪一层才有效"就只能靠猜');
+        }
+        if (joined.scope === null) {
+            if (!joined.reason || joined.reason.length < 12) {
+                failures.push(`C9 ${zone.zone} 声明为"无可比档位"却没写理由：这会被下一个人读成"已对齐"`);
+            }
+            tiering.push({ zone: zone.zone, edge: zone.declared, scope: '—', app: '（无单一档位可比）', binding: '不比' });
+            continue;
+        }
+        const scope = scopeByName.get(joined.scope);
+        if (!scope) {
+            failures.push(`C9 ZONE_SCOPE_JOIN 把 ${zone.zone} 对到档位 ${joined.scope}，但 Java 目录里没有这个档位`);
+            continue;
+        }
+        const edgeTighter = zone.perSecond < scope.perSecond;
+        tiering.push({
+            zone: zone.zone, edge: zone.declared, scope: scope.scope, app: `${scope.declared}/s`,
+            binding: edgeTighter ? '边缘更紧 ⇒ 该档位永不生效' : (zone.perSecond === scope.perSecond ? '两层同速' : '应用更紧'),
+        });
+        if (edgeTighter) {
+            failures.push(`C9 ${zone.zone}（${zone.declared} = ${zone.perSecond.toFixed(4)}/s）比应用档位 `
+                + `${scope.scope}（${scope.declared} = ${scope.perSecond.toFixed(4)}/s）更紧`
+                + '：应用层这一档永远不会先触发，"配了但看不见"就是这一族的原始形状');
+        }
+    }
+    for (const joined of joins) {
+        if (!zoneByName.has(joined.zone)) {
+            failures.push(`C9 ZONE_SCOPE_JOIN 里的 ${joined.zone} 在 nginx.conf 里已不存在：对照表要跟着删`);
+        }
+    }
+    for (const match of section6.matchAll(/(\d+)\s*类/g)) {
+        const claimed = Number(match[1]);
+        if (claimed !== zones.length && claimed !== scopes.length) {
+            failures.push(`C9 第 6 节写了"${claimed} 类"，实测 nginx ${zones.length} 个 zone、Java ${scopes.length} 个档位`
+                + '：两边本来就不是一一对应，这种计数句要么如实要么删掉');
+        }
+    }
     return {
         failures,
         covered: [...covered.keys()].sort(),
@@ -455,6 +566,9 @@ function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS) {
         unparsedRatios: unparsed,
         gateCoverage,
         markedGateCount: markedCount,
+        tiering,
+        zoneCount: zones.length,
+        scopeCount: scopes.length,
     };
 }
 
@@ -473,6 +587,10 @@ function render(report) {
     lines.push(`第 4 节标"关写入口"的告警 ${report.markedGateCount} 条 ↔ k8s PrometheusRule 承载 ${report.gateCoverage.length} 条对账：`);
     for (const entry of report.gateCoverage) {
         lines.push(`  ${entry.alert} :: ${entry.state}（判据 ${entry.key}）`);
+    }
+    lines.push(`分层限流：nginx ${report.zoneCount} 个 zone ↔ Java ${report.scopeCount} 个档位（不是一一对应）`);
+    for (const row of report.tiering) {
+        lines.push(`  ${row.zone} 边缘 ${row.edge} ↔ 档位 ${row.scope} ${row.app} ⇒ ${row.binding}`);
     }
     for (const failure of report.failures) lines.push(`FAIL ${failure}`);
     lines.push(report.failures.length === 0 ? '结论：PASS —— 指标契约、注册与告警引用三者一致'
@@ -498,6 +616,10 @@ const GOOD_DOC = [
     '## 4.5 其它', '', '不该被当成第 4 节的行：| V2GhostOnlyInK8s | x | critical | 是 | y | z |', '',
     '## 5. 别的', '',
     '第 6 节这种写法也要认得：| 应用 | 令牌桶 | `feige_v2_zeta_total{kind}` | 409 |', '',
+    '## 6. 分层限流的可观测口径', '',
+    '| 层 | 位置 | 指标 | 超限返回 |', '|---|---|---|---|',
+    '| 边缘 | nginx `limit_req_zone`（login 5r/m、other 30r/s） | `feige_v2_http_requests_total{status="429",layer="edge"}` | 429 |',
+    '| 应用 | 令牌桶 | `feige_v2_rate_limit_rejected_total{scope}` | 429 |', '',
     '## 7. 实现待补', '', '| 指标 | 归属 | 打点位置 | 状态 |', '|---|---|---|---|',
     '| `feige_v2_beta_total` | L8 | `Beta#handle` | 待补。消费方 V2BetaOverAlpha 的分子 |', '',
 ].join('\n');
@@ -527,6 +649,25 @@ const GOOD_K8S = [
     '          labels:',
     '            severity: critical',
 ].join('\n');
+/** C9 的两个输入：nginx 的 zone 与应用侧档位目录。 */
+const GOOD_NGINX = [
+    '    limit_req_zone $binary_remote_addr zone=v2_login_limit:10m rate=5r/m;',
+    '    limit_req_zone $binary_remote_addr zone=v2_other_limit:10m rate=30r/s;',
+    '    limit_req_status 429;',
+].join('\n');
+const GOOD_POLICY = [
+    'class RateLimitPolicy {',
+    '    static List<RateLimitPolicy> defaults() {',
+    '        return List.of(',
+    '                new RateLimitPolicy("login", 5, 5.0 / 60, 1),',
+    '                new RateLimitPolicy("other", 60, 1.0, 1));',
+    '    }',
+    '}',
+].join('\n');
+const GOOD_JOINS = [
+    { zone: 'v2_login_limit', docLabel: 'login', scope: 'login', reason: '登录：两层同速' },
+    { zone: 'v2_other_limit', docLabel: 'other', scope: 'other', reason: '另一档：边缘 30r/s 比应用 1/s 松，应用先触发' },
+];
 const GOOD_JAVA = [
     'package p;',
     'class A {',
@@ -558,7 +699,9 @@ function selftest() {
         put(RULES, rules);
         put(javaPath, java);
         put(K8S_GATE, k8s ?? GOOD_K8S);
-        const report = analyze(root, []);
+        put(NGINX, GOOD_NGINX);
+        put(POLICY, GOOD_POLICY);
+        const report = analyze(root, [], GOOD_JOINS);
         if (pattern === null) {
             if (report.failures.length !== 0) {
                 throw new Error(`自证失败：${label} 应全通过，实际：${report.failures.join(' | ')}`);
@@ -643,6 +786,69 @@ function selftest() {
         passed++;
         console.log('自证通过: C8 豁免表三个方向都能红（指向不存在的、无理由的、其实已覆盖的）');
     }
+    // C9：分层限流的两侧对照。四张坏样本各打一个方向，另加"边缘更紧"这一条实质结论。
+    {
+        const runWith = (patchNginx, patchPolicy, patchDoc, joins) => {
+            put(NGINX, patchNginx ?? GOOD_NGINX);
+            put(POLICY, patchPolicy ?? GOOD_POLICY);
+            put(DOC, patchDoc ? patchDoc(GOOD_DOC) : GOOD_DOC);
+            put(RULES, GOOD_RULES);
+            put(javaPath, GOOD_JAVA);
+            put(K8S_GATE, GOOD_K8S);
+            return analyze(root, [], joins ?? GOOD_JOINS);
+        };
+        const clean = runWith();
+        if (clean.failures.length !== 0) {
+            throw new Error(`自证失败：C9 好样本应通过，实际 ${clean.failures.join(' | ')}`);
+        }
+        if (clean.tiering.length !== 2 || clean.zoneCount !== 2 || clean.scopeCount !== 2) {
+            throw new Error(`自证失败：C9 好样本没真读到两侧（zone ${clean.zoneCount}、档位 ${clean.scopeCount}`
+                + `、对照 ${clean.tiering.length} 行）—— 读不到时"0 失败"是空转出来的`);
+        }
+        passed++;
+        console.log(`自证通过: C9 好样本确实读到 ${clean.zoneCount} 个 zone 与 ${clean.scopeCount} 个档位并逐条比对`);
+
+        // 边缘收紧到比应用还快 ⇒ 该档位永不生效，必须红
+        const edgeTighter = runWith(GOOD_NGINX.replace('zone=v2_login_limit:10m rate=5r/m',
+            'zone=v2_login_limit:10m rate=1r/m'));
+        if (!edgeTighter.failures.some((f) => /C9 v2_login_limit/.test(f) && /更紧/.test(f))) {
+            throw new Error(`自证失败：边缘比应用更紧应报红，实际 ${JSON.stringify(edgeTighter.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C9 边缘比应用更紧 ⇒ 红（应用那层配置永不生效）');
+
+        const staleDoc = runWith(null, null, (doc) => doc.replace('login 5r/m、other 30r/s',
+            'login 6r/m、other 30r/s'));
+        if (!staleDoc.failures.some((f) => /C9 第 6 节边缘行没如实写 login = 5r\/m/.test(f))) {
+            throw new Error(`自证失败：文档速率与 nginx.conf 不一致应报红，实际 ${JSON.stringify(staleDoc.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C9 文档里的速率与 nginx.conf 脱钩 ⇒ 红');
+
+        const countLie = runWith(null, null, (doc) => doc.replace('## 6. 分层限流的可观测口径',
+            '## 6. 分层限流的可观测口径\n\nscope 与 nginx 是 8 类一致'));
+        if (!countLie.failures.some((f) => /C9 第 6 节写了"8 类"/.test(f))) {
+            throw new Error(`自证失败：与实测不符的"N 类"计数句应报红，实际 ${JSON.stringify(countLie.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C9 与实测不符的"N 类"计数句 ⇒ 红（不让散文重新长回来）');
+
+        const orphanZone = runWith(`${GOOD_NGINX}\n    limit_req_zone $binary_remote_addr zone=v2_new_limit:10m rate=9r/s;`);
+        if (!orphanZone.failures.some((f) => /C9 nginx 的 v2_new_limit/.test(f))) {
+            throw new Error(`自证失败：新增 zone 未进对照表应报红，实际 ${JSON.stringify(orphanZone.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C9 新增 zone 没进对照表 ⇒ 红（不声明可比性就不算分层）');
+
+        const noJoin = runWith(null, null, null, GOOD_JOINS.map((entry) => (entry.zone === 'v2_other_limit'
+            ? { ...entry, scope: 'scope-that-got-renamed' } : entry)));
+        if (!noJoin.failures.some((f) => /Java 目录里没有这个档位/.test(f))) {
+            throw new Error(`自证失败：对照表指向不存在的档位应报红，实际 ${JSON.stringify(noJoin.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C9 对照表指向已改名的档位 ⇒ 红');
+    }
+
     check('C0 第 3 节标题被改：类型判据失效必须报红，不能静默放过',
         GOOD_DOC.replace('## 3. 指标清单', '## 3 指标清单（换了标题）'), GOOD_RULES, GOOD_JAVA, /C0/);
 
@@ -690,6 +896,10 @@ function selftest() {
         throw new Error(`自证失败：真仓第 4 节只解析出 ${real.markedGateCount} 条"关写入口"告警`
             + ` < ${REAL_TREE_MARKED_GATE_ALERTS} 条 —— 那一列的形状变了而 C8 没跟上，此刻在空转`);
     }
+    if (real.zoneCount < REAL_TREE_NGINX_ZONES || real.scopeCount < REAL_TREE_POLICY_SCOPES) {
+        throw new Error(`自证失败：真仓只解析出 nginx ${real.zoneCount} 个 zone / Java ${real.scopeCount} 个档位，`
+            + `低于实测下限 ${REAL_TREE_NGINX_ZONES}/${REAL_TREE_POLICY_SCOPES} —— C9 此刻在空转`);
+    }
     if (real.gateCoverage.length < real.markedGateCount) {
         throw new Error(`自证失败：C8 对账条目 ${real.gateCoverage.length} 少于标"是"的告警 ${real.markedGateCount}`
             + ' 条 —— 有标了"是"的行没进对账，等于漏判');
@@ -700,6 +910,7 @@ function selftest() {
         + ` / 比率类告警 ${real.ratios.length} 条`
         + ` / 关写入口告警 ${real.markedGateCount} 条（k8s 承载 ${real.gateCoverage.filter((e) => e.state.startsWith('k8s')).length} 条、`
         + `已声明豁免 ${real.gateCoverage.filter((e) => e.state.startsWith('已声明豁免')).length} 条）`);
+    console.log(`  分层限流：真仓 nginx ${real.zoneCount} 个 zone ↔ Java ${real.scopeCount} 个档位，逐条比对 ${real.tiering.length} 行`);
 
     rmSync(root, { recursive: true, force: true });
     console.log(`\n自检 ${passed} 项全部通过`);

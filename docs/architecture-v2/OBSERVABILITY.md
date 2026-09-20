@@ -170,12 +170,32 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 | 层 | 位置 | 指标 | 超限返回 |
 |---|---|---|---|
-| 边缘 | nginx `limit_req_zone`（api 30r/s、admin 10r/s、login 5r/m、sms 1r/s、pay 20r/m、callback 50r/s） | `feige_v2_http_requests_total{status="429",layer="edge"}` | 429 |
-| 应用 | 令牌桶（Redis 主、`rate_limit_bucket` 表兜底），scope 与 nginx 分层的 8 类一致 | `feige_v2_rate_limit_rejected_total{scope}` | 429 + `70001 RATE_LIMITED` |
+| 边缘 | nginx `limit_req_zone`（api 30r/s、admin 10r/s、login 5r/m、sms 1r/s、pay 20r/m、callback 50r/s） | **今天没有序列**：nginx 自己返回 429，不产 Prometheus，被它拒掉的请求也到不了应用计数器。原先这格写的 `feige_v2_http_requests_total{status="429",layer="edge"}` 在 Java 侧无法成立（`layer` 也不在第 3 节 label 清单里）→ 待拍板见 X-5 | 429 |
+| 应用 | 令牌桶（Redis 主、`rate_limit_bucket` 表兜底），档位目录见 `RateLimitPolicy#defaults` | `feige_v2_rate_limit_rejected_total{scope}` | 429 + `70001 RATE_LIMITED` |
 | 配额 | AI 额度、媒体配额 | `feige_v2_quota_exceeded_total{kind}` | 409 + `70002/70003` |
 
 要求：**Redis 不可用时限流降级到持久桶而不是放开**。`rate_limit_bucket` 表就是为此存在，
 所以 `hikaricp_connections_pending` 异常升高时要同时看 `feige_v2_rate_limit_rejected_total{scope="*"}` 是否暴涨。
+
+**"边缘与应用一一对应"这句以前是错的，这里按实测写**（2026-09-21，`node scripts/v2/check-metrics-contract.mjs` 的 C9 打印）：
+nginx 有 **6 个 zone**（按路径前缀），`RateLimitPolicy.defaults()` 有 **14 个档位**（按 scope），
+两者**不是一一对应**，原话里那个计数（说两层"一致"的那个数字）与哪一边都不相等，已删；
+下面按实测写。逐 zone 比速率后的结论：
+
+| nginx zone | 边缘 | 可比档位 | 应用 | 谁先触发 |
+|---|---|---|---|---|
+| `v2_login_limit` | 5r/m | `login` | 5 次/分 | 两层同速 |
+| `v2_sms_limit` | 1r/s | `sms` | 3 次/分 | 应用 |
+| `v2_pay_limit` | 20r/m | `pay` | 10 次/分 | 应用 |
+| `v2_cb_limit` | 50r/s | `callback` | 5 次/秒 | 应用 |
+| `v2_admin_limit` | 10r/s | `admin-write`（应用层另拆 `admin-read`/`admin-export`） | 20 次/分 | 应用 |
+| `v2_api_limit` | 30r/s | — 全站兜底，应用层由 `feed`/`search`/`publish` 等分担 | — | 不比 |
+
+⇒ **实测没有任何一个 zone 比应用档位更紧**，也就是当前参数下这 6 个 zone 都不会先触发
+（`burst=… nodelay` 只影响瞬时，不改变持续速率）。这一层今天的作用是"应用层挂掉时的粗筛"，
+不是第二道独立限额；把某条限额"调到边缘层"目前不会生效。对照表本身由 C9 核对：
+新增 zone 而没说明它与哪个档位可比 ⇒ 红；文档里的速率与 `nginx.conf` 不一致 ⇒ 红；
+出现与实测（6 / 14）不符的"N 类"计数句 ⇒ 红。
 
 ## 7. 实现待补（逐名归属）
 
