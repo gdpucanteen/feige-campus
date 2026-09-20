@@ -3,12 +3,11 @@
     <view
       v-for="item in list"
       :key="item.activityId || item.id"
-      class="activity-item"
-      @tap="goDetail(item.activityId || item.id)"
-    >
+      class="activity-item t-press"
+      hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.activityId || item.id)">
       <image v-if="item.image || item.coverUrl" class="activity-item__img" :src="item.image || item.coverUrl" mode="aspectFill" />
       <view v-else class="activity-item__placeholder">
-        <text>🎉</text>
+        <view class="fi fi--md fi-party" />
       </view>
       <view class="activity-item__info">
         <text class="activity-item__title">{{ item.title || '活动' }}</text>
@@ -16,7 +15,7 @@
           <text v-if="item.startTime" class="activity-item__time">{{ item.startTime }}</text>
           <text v-if="p.showState" class="activity-item__state" :class="stateClass(item.state)">{{ stateText(item.state) }}</text>
         </view>
-        <view v-if="p.showJoinBtn && item.state === 0" class="activity-item__action" @tap.stop="handleSignUp(item)">
+        <view v-if="p.showJoinBtn && item.state === 0" class="activity-item__action t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleSignUp(item)">
           <text class="activity-item__btn">立即报名</text>
         </view>
       </view>
@@ -88,19 +87,19 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.activity-item { display: flex; gap: 16rpx; background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
+.activity-item { display: flex; gap: 16rpx; background: var(--bg-card); padding: 24rpx; border-bottom: 1rpx solid var(--separator); }
 .activity-item__img { width: 160rpx; height: 160rpx; border-radius: 12rpx; flex-shrink: 0; }
-.activity-item__placeholder { width: 160rpx; height: 160rpx; border-radius: 12rpx; background: var(--bg-primary); display: flex; align-items: center; justify-content: center; font-size: 56rpx; flex-shrink: 0; }
+.activity-item__placeholder { width: 160rpx; height: 160rpx; border-radius: 12rpx; background: var(--bg-primary); display: flex; align-items: center; justify-content: center; font-size: var(--fs-56); flex-shrink: 0; }
 .activity-item__info { flex: 1; }
-.activity-item__title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
+.activity-item__title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; }
 .activity-item__meta { display: flex; gap: 16rpx; margin-top: 8rpx; }
-.activity-item__time { font-size: 24rpx; color: var(--text-tertiary); }
-.activity-item__state { font-size: 22rpx; padding: 2rpx 12rpx; border-radius: 16rpx; }
-.activity-item__state--0 { background: rgba(16, 185, 129, 0.10); color: var(--success); }
-.activity-item__state--1 { background: rgba(59, 130, 246, 0.10); color: var(--info); }
+.activity-item__time { font-size: var(--fs-24); color: var(--text-tertiary); }
+.activity-item__state { font-size: var(--fs-22); padding: 2rpx 12rpx; border-radius: 16rpx; }
+.activity-item__state--0 { background: var(--success-bg); color: var(--success); }
+.activity-item__state--1 { background: var(--info-bg); color: var(--info); }
 .activity-item__state--2 { background: var(--bg-primary); color: var(--text-tertiary); }
-.activity-item__state--3 { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
+.activity-item__state--3 { background: var(--danger-bg); color: var(--danger); }
 .activity-item__action { margin-top: 12rpx; }
-.activity-item__btn { display: inline-block; padding: 8rpx 32rpx; background: var(--accent); color: #fff; font-size: 24rpx; border-radius: 24rpx; }
-.activity-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
+.activity-item__btn { display: inline-block; padding: 8rpx 32rpx; background: var(--accent); color: #fff; font-size: var(--fs-24); border-radius: 24rpx; }
+.activity-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: var(--fs-26); }
 </style>

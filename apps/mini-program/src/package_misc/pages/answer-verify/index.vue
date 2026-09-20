@@ -167,28 +167,28 @@ const goHome = () => {
   min-height: 100vh; background: var(--bg-primary);
 
   &__content { padding: 16rpx; }
-  &__tip { font-size: 26rpx; color: var(--text-tertiary); padding: 24rpx; text-align: center; }
+  &__tip { font-size: var(--fs-26); color: var(--text-tertiary); padding: 24rpx; text-align: center; }
 
-  &__question { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
+  &__question { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
   &__question-title { display: flex; margin-bottom: 20rpx; }
-  &__question-num { font-size: 32rpx; font-weight: 700; color: var(--accent); margin-right: 12rpx; }
-  &__question-text { font-size: 32rpx; font-weight: 600; color: var(--text-primary); }
+  &__question-num { font-size: var(--fs-32); font-weight: 700; color: var(--accent); margin-right: 12rpx; }
+  &__question-text { font-size: var(--fs-32); font-weight: 600; color: var(--text-primary); }
   &__option { display: flex; align-items: center; height: 80rpx; }
-  &__option-text { font-size: 28rpx; color: var(--text-primary); }
+  &__option-text { font-size: var(--fs-28); color: var(--text-primary); }
 
-  &__submit { width: 60%; height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: 30rpx; font-weight: 600; border: none; margin: 32rpx auto; display: block; }
+  &__submit { width: 60%; height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: var(--fs-30); font-weight: 600; border: none; margin: 32rpx auto; display: block; }
 
   &__result { display: flex; align-items: center; justify-content: center; min-height: 80vh; }
-  &__result-card { width: 80%; background: #fff; border-radius: 24rpx; overflow: hidden; }
+  &__result-card { width: 80%; background: var(--bg-card); border-radius: 24rpx; overflow: hidden; }
   &__result-header { padding: 40rpx; text-align: center; }
   &__result-header.success { background: var(--success); }
   &__result-header.fail { background: var(--danger); }
-  &__result-title { font-size: 36rpx; font-weight: 700; color: #fff; }
+  &__result-title { font-size: var(--fs-36); font-weight: 700; color: #fff; }
   &__result-body { padding: 40rpx; text-align: center; }
-  &__result-text { font-size: 28rpx; color: var(--text-primary); display: block; margin-bottom: 32rpx; }
+  &__result-text { font-size: var(--fs-28); color: var(--text-primary); display: block; margin-bottom: 32rpx; }
   &__result-actions { margin-bottom: 24rpx; }
-  &__result-warn { font-size: 26rpx; color: var(--danger); display: block; margin-bottom: 16rpx; }
-  &__result-btn { width: 50%; height: 72rpx; border-radius: 36rpx; font-size: 28rpx; font-weight: 600; border: none; margin: 12rpx auto; display: block; }
+  &__result-warn { font-size: var(--fs-26); color: var(--danger); display: block; margin-bottom: 16rpx; }
+  &__result-btn { width: 50%; height: 72rpx; border-radius: 36rpx; font-size: var(--fs-28); font-weight: 600; border: none; margin: 12rpx auto; display: block; }
   &__result-btn.retry { background: var(--success); color: #fff; }
   &__result-btn.manual { background: var(--accent); color: #fff; }
   &__result-btn.home { background: var(--bg-primary); color: var(--text-primary); }

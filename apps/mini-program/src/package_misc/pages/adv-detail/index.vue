@@ -82,26 +82,26 @@ useLoad(async (options) => {
 .adv-detail-page {
   min-height: 100vh; background: var(--bg-primary);
 
-  &__loading, &__empty { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
+  &__loading, &__empty { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
 
-  &__content { background: #fff; margin: 16rpx; border-radius: 20rpx; overflow: hidden; }
+  &__content { background: var(--bg-card); margin: 16rpx; border-radius: 20rpx; overflow: hidden; }
   &__img { width: 100%; }
-  &__title { font-size: 36rpx; font-weight: 700; padding: 24rpx; color: var(--text-primary); }
-  &__desc { font-size: 28rpx; color: var(--text-secondary); padding: 0 24rpx 24rpx; line-height: 1.6; }
-  &__rich { padding: 0 24rpx 24rpx; font-size: 28rpx; }
+  &__title { font-size: var(--fs-36); font-weight: 700; padding: 24rpx; color: var(--text-primary); }
+  &__desc { font-size: var(--fs-28); color: var(--text-secondary); padding: 0 24rpx 24rpx; line-height: 1.6; }
+  &__rich { padding: 0 24rpx 24rpx; font-size: var(--fs-28); }
 
   &__form { padding: 24rpx; border-top: 1rpx solid var(--border-light); }
-  &__form-title { font-size: 32rpx; font-weight: 700; margin-bottom: 12rpx; }
-  &__form-warn { font-size: 22rpx; color: var(--danger); margin-bottom: 20rpx; line-height: 1.5; }
-  &__form-item { display: flex; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+  &__form-title { font-size: var(--fs-32); font-weight: 700; margin-bottom: 12rpx; }
+  &__form-warn { font-size: var(--fs-22); color: var(--danger); margin-bottom: 20rpx; line-height: 1.5; }
+  &__form-item { display: flex; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid var(--separator); }
   &__form-required { color: var(--danger); margin-right: 4rpx; }
-  &__form-label { width: 160rpx; font-size: 28rpx; font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
-  &__form-input { flex: 1; font-size: 28rpx; }
-  &__form-picker { flex: 1; font-size: 28rpx; color: var(--text-secondary); }
-  &__form-submit { width: 100%; height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: 30rpx; border: none; margin-top: 24rpx; }
+  &__form-label { width: 160rpx; font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
+  &__form-input { flex: 1; font-size: var(--fs-28); }
+  &__form-picker { flex: 1; font-size: var(--fs-28); color: var(--text-secondary); }
+  &__form-submit { width: 100%; height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: var(--fs-30); border: none; margin-top: 24rpx; }
 
-  &__contact { display: flex; padding: 24rpx; margin-top: 16rpx; background: #fff; border-radius: 16rpx; }
-  &__contact-label { font-size: 28rpx; color: var(--text-tertiary); }
-  &__contact-value { font-size: 28rpx; color: var(--accent); }
+  &__contact { display: flex; padding: 24rpx; margin-top: 16rpx; background: var(--bg-card); border-radius: 16rpx; }
+  &__contact-label { font-size: var(--fs-28); color: var(--text-tertiary); }
+  &__contact-value { font-size: var(--fs-28); color: var(--accent); }
 }
 </style>

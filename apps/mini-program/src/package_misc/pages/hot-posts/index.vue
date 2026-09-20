@@ -7,10 +7,9 @@
       <view
         v-for="(tab, i) in tabs"
         :key="i"
-        class="hot-posts-page__tab"
+        class="hot-posts-page__tab t-press"
         :class="{ active: currentTab === i }"
-        @tap="switchTab(i)"
-      >{{ tab.name }}</view>
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchTab(i)">{{ tab.name }}</view>
     </view>
 
     <!-- 帖子列表 -->
@@ -22,9 +21,8 @@
         <view
           v-for="(item, index) in list"
           :key="index"
-          class="hot-posts-page__item"
-          @tap="goDetail(item)"
-        >
+          class="hot-posts-page__item t-press"
+          hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item)">
           <view class="hot-posts-page__rank" :class="{ top: index < 3 }">{{ index + 1 }}</view>
           <view class="hot-posts-page__item-body">
             <view class="hot-posts-page__item-header">
@@ -179,29 +177,29 @@ useShareTimeline(() => ({
 .hot-posts-page {
   min-height: 100vh; background: var(--bg-primary); display: flex; flex-direction: column;
 
-  &__tabs { display: flex; background: #fff; padding: 0 16rpx; border-bottom: 1rpx solid var(--border-light); }
-  &__tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: 28rpx; color: var(--text-secondary); position: relative; }
+  &__tabs { display: flex; background: var(--bg-card); padding: 0 16rpx; border-bottom: 1rpx solid var(--border-light); }
+  &__tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: var(--fs-28); color: var(--text-secondary); position: relative; }
   &__tab.active { color: var(--accent); font-weight: 600; }
   &__tab.active::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 6rpx; background: var(--accent); border-radius: 3rpx; }
 
   &__list { flex: 1; }
   &__list-inner { padding: 16rpx; }
-  &__loading, &__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
-  &__more, &__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
+  &__loading, &__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
+  &__more, &__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: var(--fs-24); }
 
-  &__item { display: flex; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
-  &__rank { width: 60rpx; font-size: 36rpx; font-weight: 700; color: var(--text-tertiary); flex-shrink: 0; }
+  &__item { display: flex; background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+  &__rank { width: 60rpx; font-size: var(--fs-36); font-weight: 700; color: var(--text-tertiary); flex-shrink: 0; }
   &__rank.top { color: var(--danger); }
   &__item-body { flex: 1; min-width: 0; }
   &__item-header { display: flex; justify-content: space-between; }
   &__item-text { flex: 1; min-width: 0; }
-  &__item-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 8rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__item-content { font-size: 26rpx; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  &__item-title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 8rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__item-content { font-size: var(--fs-26); color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   &__item-img { width: 180rpx; height: 120rpx; border-radius: 12rpx; margin-left: 16rpx; flex-shrink: 0; }
   &__item-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 16rpx; }
-  &__item-tag { background: rgba(16, 185, 129, 0.10); color: #68c778; font-size: 22rpx; padding: 6rpx 16rpx; border-radius: 6rpx; }
+  &__item-tag { background: var(--success-bg); color: var(--success); font-size: var(--fs-22); padding: 6rpx 16rpx; border-radius: 6rpx; }
   &__item-stats { display: flex; gap: 16rpx; }
-  &__item-hot { color: #ff9d93; font-weight: 600; font-size: 24rpx; }
-  &__item-comment, &__item-like { color: #bababa; font-size: 24rpx; }
+  &__item-hot { color: var(--danger-light); font-weight: 600; font-size: var(--fs-24); }
+  &__item-comment, &__item-like { color: #bababa; font-size: var(--fs-24); }
 }
 </style>

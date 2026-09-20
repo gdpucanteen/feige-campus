@@ -6,7 +6,7 @@
       </view>
       <view style="flex: 1">
         <text style="font-size: 30rpx; font-weight: 600; color: #333">{{ p.name || '联系人' }}</text>
-        <text v-if="p.phone" style="font-size: 24rpx; color: #999; display: block; margin-top: 4rpx" @tap="handleCall(p.phone)">{{ p.phone }}</text>
+        <text v-if="p.phone" style="font-size: 24rpx; color: #999; display: block; margin-top: 4rpx" hover-class="h-dim" :hover-stay-time="90" @tap="handleCall(p.phone)">{{ p.phone }}</text>
       </view>
     </view>
   </view>

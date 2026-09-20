@@ -24,7 +24,7 @@
           <view class="author-name-row">
             <text class="author-name">{{ content.nickName || t('匿名用户') }}</text>
             <!-- P2: 官方账号标识 -->
-            <text v-if="authorOfficial" class="author-official">🏛 {{ t('官方') }}</text>
+            <view v-if="authorOfficial" class="author-official u-inline-row"><view class="fi fi--2xs fi-idcard" /><text>{{ t('官方') }}</text></view>
           </view>
           <text class="author-meta">{{ content.plateName }} · {{ content.place || t('未知') }}</text>
         </view>
@@ -37,8 +37,7 @@
           v-for="size in fontSizes"
           :key="size.value"
           :class="['detail-toolbar__btn', { 'detail-toolbar__btn--active': fontSize === size.value }]"
-          @tap="setFontSize(size.value)"
-        >{{ size.label }}</text>
+          class="t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="setFontSize(size.value)">{{ size.label }}</text>
       </view>
       <text class="detail-title">{{ content.title }}</text>
       <view class="detail-content" :style="{ fontSize: fontSizePx }"><text>{{ content.contentText }}</text></view>
@@ -50,8 +49,7 @@
           v-for="r in reactions"
           :key="r.emoji"
           :class="['reaction-bar__item', { 'reaction-bar__item--mine': r.emoji === myReaction }]"
-          @tap="handleReact(r.emoji)"
-        >
+          class="t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="handleReact(r.emoji)">
           <text class="reaction-bar__emoji">{{ r.emoji }}</text>
           <text v-if="r.count > 0" class="reaction-bar__count">{{ r.count }}</text>
         </view>
@@ -66,19 +64,21 @@
         <text>{{ t('阅读') }} {{ content.readNum }}</text>
         <text>{{ t('点赞') }} {{ content.upNum }}</text>
         <text>{{ t('评论') }} {{ content.commentNum }}</text>
-        <text v-if="readTime > 0">⏱ {{ readTime }}分钟</text>
+        <view v-if="readTime > 0" class="u-inline-row"><view class="fi fi--xs fi-clock" /><text>{{ readTime }}{{ t('分钟') }}</text></view>
         <!-- P2-6: 长帖AI摘要入口 -->
-        <text
+        <view
           v-if="(content.contentText?.length ?? 0) > 300"
-          class="detail-stats__ai"
-          @tap="handleSummary"
-        >✨ {{ t('AI摘要') }}</text>
+          class="detail-stats__ai t-press u-inline-row"
+          hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="handleSummary">
+          <view class="fi fi--xs fi-sparkle" />
+          <text>{{ t('AI摘要') }}</text>
+        </view>
       </view>
       <!-- P2-6: AI摘要卡片 -->
       <view v-if="summaryLoading || summaryText" class="ai-summary">
         <view class="ai-summary__head">
-          <text class="ai-summary__label">✨ {{ aiLabel }}</text>
-          <text v-if="summaryText" class="ai-summary__close" @tap="summaryText = ''">×</text>
+          <view class="ai-summary__label u-inline-row"><view class="fi fi--xs fi-sparkle" /><text>{{ aiLabel }}</text></view>
+          <text v-if="summaryText" class="ai-summary__close t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="summaryText = ''">×</text>
         </view>
         <text v-if="summaryLoading" class="ai-summary__text">{{ t('AI 正在阅读全文...') }}</text>
         <text v-else class="ai-summary__text">{{ summaryText }}</text>
@@ -113,33 +113,38 @@
             />
             <view class="comment-meta">
               <text class="comment-time">{{ comment.createTime }}</text>
-              <text
-                :class="['comment-action', { 'comment-action--liked': comment.isLiked }]"
-                @tap.stop="handleLikeComment(comment)"
-              >❤ {{ comment.upNum }}</text>
-              <text class="comment-action" @tap.stop="handleReplyTo(comment)">{{ t('回复') }}</text>
-              <text class="comment-action" @tap.stop="handleReportComment(comment)">🚩 {{ t('举报') }}</text>
+              <view
+                :class="['comment-action', 't-press', 'u-inline-row', { 'comment-action--liked': comment.isLiked }]"
+                hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleLikeComment(comment)">
+                <view :class="['fi', 'fi--xs', comment.isLiked ? 'fi-heart-fill' : 'fi-heart']" />
+                <text>{{ comment.upNum }}</text>
+              </view>
+              <text class="comment-action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleReplyTo(comment)">{{ t('回复') }}</text>
+              <view class="comment-action t-press u-inline-row" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleReportComment(comment)">
+                <view class="fi fi--xs fi-flag" />
+                <text>{{ t('举报') }}</text>
+              </view>
             </view>
             <!-- AE1: 子评论（楼中楼）可展开/折叠 -->
             <view v-if="comment.children && comment.children.length > 0" class="comment-children">
               <view v-for="child in (comment._expanded ? comment.children : comment.children.slice(0, 2))" :key="child.commentId" class="comment-child">
                 <text class="comment-child__author">{{ child.nickName }}</text>
-                <text v-if="child.replyToName" class="comment-child__reply">↩ {{ child.replyToName }}</text>
+                <view v-if="child.replyToName" class="comment-child__reply u-inline-row"><view class="fi fi--2xs fi-forward" /><text>{{ child.replyToName }}</text></view>
                 <text class="comment-child__text">: {{ child.commentText }}</text>
               </view>
               <!-- AE1: 展开/折叠按钮 -->
-              <text v-if="comment.children.length > 2" class="comment-more-children" @tap.stop="toggleCommentExpand(comment)">
+              <text v-if="comment.children.length > 2" class="comment-more-children t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="toggleCommentExpand(comment)">
                 {{ comment._expanded ? t('收起') : t('展开') }} ({{ comment.children.length }})
               </text>
               <!-- 审计P1修复(楼中楼): childCount>0 即显示加载入口(原>3致1~3条回复永不可见); -->
               <!-- childCount 由后端 pageMainComments 回填(childrenNum) -->
-              <text v-else-if="(comment.childCount ?? 0) > 0 && (!comment.children || comment.children.length < (comment.childCount ?? 0))" class="comment-more-children" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount ?? 0 }})</text>
+              <text v-else-if="(comment.childCount ?? 0) > 0 && (!comment.children || comment.children.length < (comment.childCount ?? 0))" class="comment-more-children t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount ?? 0 }})</text>
             </view>
             <!-- 审计P1修复(楼中楼): 尚未加载过子评论且有回复时也显示入口 -->
-            <text v-else-if="(comment.childCount ?? 0) > 0" class="comment-more-children" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount ?? 0 }})</text>
+            <text v-else-if="(comment.childCount ?? 0) > 0" class="comment-more-children t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount ?? 0 }})</text>
           </view>
         </view>
-        <view v-if="hasMoreComments" class="load-more" @tap="loadMoreComments"><text>{{ t('加载更多...') }}</text></view>
+        <view v-if="hasMoreComments" class="load-more t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="loadMoreComments"><text>{{ t('加载更多...') }}</text></view>
       </view>
       <!-- 相关推荐 -->
       <view v-if="relatedPosts.length > 0" class="related-section">
@@ -148,11 +153,13 @@
           <view
             v-for="post in relatedPosts"
             :key="post.contentId"
-            class="related-item"
-            @tap="goRelated(post.contentId)"
-          >
+            class="related-item t-press"
+            hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="goRelated(post.contentId)">
             <text class="related-item__title">{{ post.title }}</text>
-            <text class="related-item__meta">{{ post.nickName }} · ❤ {{ post.upNum }}</text>
+            <view class="related-item__meta">
+              <text class="related-item__author">{{ post.nickName }}</text>
+              <view class="u-inline-row"><view class="fi fi--2xs fi-heart" /><text>{{ post.upNum }}</text></view>
+            </view>
           </view>
         </view>
       </view>
@@ -161,12 +168,12 @@
     <view v-if="content" class="bottom-bar">
       <view v-if="replyTo" class="bottom-bar__reply-hint">
         <text>{{ t('回复') }} {{ replyTo.nickName }}</text>
-        <text class="bottom-bar__reply-cancel" @tap="cancelReply">×</text>
+        <text class="bottom-bar__reply-cancel t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="cancelReply">×</text>
       </view>
       <!-- P1-1: 待发送的评论图片预览 -->
       <view v-if="pendingCommentImage" class="bottom-bar__img-preview">
         <image :src="pendingCommentImage" class="bottom-bar__img-thumb" mode="aspectFill" />
-        <view class="bottom-bar__img-remove" @tap="pendingCommentImage = ''">×</view>
+        <view class="bottom-bar__img-remove t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="pendingCommentImage = ''">×</view>
       </view>
       <input
         v-if="content.noComment !== 1"
@@ -180,55 +187,55 @@
       />
       <view v-else class="bottom-bar__input bottom-bar__closed"><text>{{ t('该帖子已关闭评论') }}</text></view>
       <!-- P1-1: 评论配图按钮 -->
-      <view v-if="content.noComment !== 1" class="bar-item" @tap="chooseCommentImage"><text>📷</text></view>
-      <view class="bar-item" @tap="handleLike"><text>{{ liked ? '❤️' : '🤍' }} {{ content.upNum + likeDelta }}</text></view>
-      <view class="bar-item"><text>💬 {{ content.commentNum }}</text></view>
-      <view class="bar-item" @tap="handleCollect"><text>{{ collected ? '🔖' : '📑' }}</text></view>
-      <view class="bar-item" @tap="showMoreActions"><text>⋯</text></view>
+      <view v-if="content.noComment !== 1" class="bar-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="chooseCommentImage"><view class="fi fi--md fi-camera" /></view>
+      <view class="bar-item t-press" :class="{ 'is-liked': liked }" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleLike"><view :class="['fi', 'fi--md', liked ? 'fi-heart-fill' : 'fi-heart']" /><text class="num">{{ content.upNum + likeDelta }}</text></view>
+      <view class="bar-item"><view class="u-inline-row"><view class="fi fi--xs fi-comment" /><text>{{ content.commentNum }}</text></view></view>
+      <view class="bar-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleCollect"><view :class="['fi', 'fi--md', collected ? 'fi-bookmark-fill' : 'fi-bookmark']" /></view>
+      <view class="bar-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="showMoreActions"><view class="fi fi--md fi-more" /></view>
       <view class="bar-item"><ShareButton type="icon" size="small" /></view>
     </view>
 
     <!-- V1: 更多操作弹层 -->
-    <view v-if="content && showActionSheet" class="action-overlay" @tap="showActionSheet = false">
-      <view class="action-sheet" @tap.stop>
-        <view class="action-sheet__item" @tap="handleCopyLink">
-          <text class="action-sheet__icon">🔗</text>
+    <view v-if="content && showActionSheet" class="action-overlay animate-mask-in" @tap="showActionSheet = false">
+      <view class="action-sheet animate-sheet-up" @tap.stop>
+        <view class="action-sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleCopyLink">
+          <view class="fi fi--md action-sheet__icon fi-link" />
           <text>{{ t('复制链接') }}</text>
         </view>
-        <view class="action-sheet__item" @tap="handleReport">
-          <text class="action-sheet__icon">🚩</text>
+        <view class="action-sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleReport">
+          <view class="fi fi--md action-sheet__icon action-sheet__icon--danger fi-flag" />
           <text>{{ t('举报') }}</text>
         </view>
-<view class="action-sheet__item" @tap="handleShareCard">
-<text class="action-sheet__icon">🖼️</text>
+<view class="action-sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleShareCard">
+<view class="fi fi--md action-sheet__icon fi-image" />
 <text>{{ t('生成分享图') }}</text>
 </view>
 <!-- P3-19: 转发 -->
-<view class="action-sheet__item" @tap="handleForward">
-<text class="action-sheet__icon">📤</text>
+<view class="action-sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleForward">
+<view class="action-sheet__icon fi fi--md fi-forward" />
 <text>{{ t('转发') }}</text>
 </view>
 <!-- P3-20: 已解决标记（仅作者可见） -->
-<view v-if="content && content.userId === auth.user?.id" class="action-sheet__item" @tap="handleToggleSolved">
-<text class="action-sheet__icon">{{ content.isSolved ? '↩️' : '✅' }}</text>
+<view v-if="content && content.userId === auth.user?.id" class="action-sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleToggleSolved">
+<view :class="['fi', 'fi--md', 'action-sheet__icon', content.isSolved ? 'fi-refresh' : 'fi-check']" />
 <text>{{ content.isSolved ? t('取消已解决') : t('标记已解决') }}</text>
 </view>
 <!-- P0-8: 版主版务操作（仅板块版主可见） -->
 <template v-if="isModerator && content">
-  <view class="action-sheet__item" @tap="handleModerateTop">
-    <text class="action-sheet__icon">📌</text>
+  <view class="action-sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleModerateTop">
+    <view class="fi fi--md action-sheet__icon fi-pin" />
     <text>{{ content.isTop ? t('取消置顶(版务)') : t('置顶(版务)') }}</text>
   </view>
-  <view class="action-sheet__item" @tap="handleModerateSpecial">
-    <text class="action-sheet__icon">⭐</text>
+  <view class="action-sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleModerateSpecial">
+    <view class="fi fi--md action-sheet__icon action-sheet__icon--warning fi-star-fill" />
     <text>{{ content.isSpecial ? t('取消加精(版务)') : t('加精(版务)') }}</text>
   </view>
-  <view class="action-sheet__item" @tap="handleModerateDelete">
-    <text class="action-sheet__icon">🗑️</text>
+  <view class="action-sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleModerateDelete">
+    <view class="fi fi--md action-sheet__icon action-sheet__icon--danger fi-trash" />
     <text>{{ t('删帖(版务)') }}</text>
   </view>
 </template>
-        <view class="action-sheet__item action-sheet__item--cancel" @tap="showActionSheet = false">
+        <view class="action-sheet__item action-sheet__item--cancel t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="showActionSheet = false">
           <text>{{ t('取消') }}</text>
         </view>
       </view>
@@ -892,83 +899,80 @@ useShareTimeline(() => ({
 </script>
 
 <style lang="scss">
-.content-detail { min-height: 100vh; background: #fff; }
+.content-detail { min-height: 100vh; background: var(--bg-card); }
 .detail-skeleton { padding: 16rpx; }
 .detail-loading, .detail-empty { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); }
-.reading-progress { position: fixed; top: 0; left: 0; right: 0; height: 4rpx; background: rgba(0,0,0,0.05); z-index: 999; }
-.reading-progress__bar { height: 100%; background: linear-gradient(90deg, var(--accent), var(--secondary)); border-radius: 2rpx; transition: width 0.1s ease; }
+.reading-progress { position: fixed; top: 0; left: 0; right: 0; height: 4rpx; background: var(--separator); z-index: 999; }
+.reading-progress__bar { height: 100%; background: linear-gradient(90deg, var(--accent), var(--secondary)); border-radius: 2rpx; transition: width var(--dur-fast) linear; }
 .detail-scroll { height: calc(100vh - 180rpx); }
 .author-bar { display: flex; align-items: center; padding: 24rpx; }
 .author-avatar { width: 72rpx; height: 72rpx; border-radius: 50%; }
 .author-avatar--placeholder {
   background: var(--accent); color: #fff;
   display: flex; align-items: center; justify-content: center;
-  font-size: 28rpx; font-weight: 600;
+  font-size: var(--fs-28); font-weight: 600;
 }
 .author-info { flex: 1; margin-left: 16rpx; display: flex; flex-direction: column; }
-.author-name { font-size: 28rpx; font-weight: 600; }
+.author-name { font-size: var(--fs-28); font-weight: 600; }
 .author-name-row { display: flex; align-items: center; gap: 10rpx; }
 .author-official {
-  font-size: 20rpx; color: #d48806; background: rgba(245, 158, 11, 0.10);
+  font-size: var(--fs-20); color: var(--warning); background: var(--warning-bg);
   border-radius: 6rpx; padding: 2rpx 10rpx; font-weight: 600;
 }
-.author-meta { font-size: 22rpx; color: var(--text-tertiary); }
-.post-time { font-size: 22rpx; color: var(--text-disabled); }
-.detail-title { display: block; font-size: 36rpx; font-weight: 700; padding: 0 24rpx; }
+.author-meta { font-size: var(--fs-22); color: var(--text-tertiary); }
+.post-time { font-size: var(--fs-22); color: var(--text-disabled); }
+.detail-title { display: block; font-size: var(--fs-36); font-weight: 700; padding: 0 24rpx; }
 .detail-toolbar { display: flex; align-items: center; gap: 8rpx; padding: 8rpx 24rpx; }
-.detail-toolbar__label { font-size: 24rpx; color: var(--text-disabled); }
-.detail-toolbar__btn { font-size: 24rpx; color: var(--text-tertiary); padding: 8rpx 16rpx; border-radius: 8rpx; background: var(--bg-primary); }
-.detail-toolbar__btn--active { color: var(--accent); background: rgba(79, 70, 229, 0.08); font-weight: 600; }
-.detail-content { padding: 16rpx 24rpx; font-size: 28rpx; color: var(--text-primary); line-height: 1.8; }
+.detail-toolbar__label { font-size: var(--fs-24); color: var(--text-disabled); }
+.detail-toolbar__btn { font-size: var(--fs-24); color: var(--text-tertiary); padding: 8rpx 16rpx; border-radius: 8rpx; background: var(--bg-primary); }
+.detail-toolbar__btn--active { color: var(--accent); background: var(--accent-bg); font-weight: 600; }
+.detail-content { padding: 16rpx 24rpx; font-size: var(--fs-28); color: var(--text-primary); line-height: 1.8; }
 .detail-images { padding: 0 24rpx; }
 .detail-image-wrap { position: relative; margin-bottom: 12rpx; }
 .detail-image { width: 100%; border-radius: 8rpx; }
-.detail-image-badge { position: absolute; right: 12rpx; bottom: 20rpx; background: rgba(0,0,0,0.6); color: #fff; font-size: 20rpx; padding: 4rpx 12rpx; border-radius: 20rpx; }
-.detail-stats { display: flex; gap: 24rpx; padding: 16rpx 24rpx; font-size: 24rpx; color: var(--text-tertiary); }
+.detail-image-badge { position: absolute; right: 12rpx; bottom: 20rpx; background: rgba(0,0,0,0.6); color: #fff; font-size: var(--fs-20); padding: 4rpx 12rpx; border-radius: 20rpx; }
+.detail-stats { display: flex; gap: 24rpx; padding: 16rpx 24rpx; font-size: var(--fs-24); color: var(--text-tertiary); }
 .detail-stats__ai { color: var(--accent); font-weight: 600; margin-left: auto; }
 /* P2-6: AI 摘要卡片 */
 .ai-summary {
   margin: 0 24rpx 16rpx;
-  background: linear-gradient(135deg, rgba(79, 70, 229, 0.08), rgba(124, 58, 237, 0.08));
-  border: 1rpx solid rgba(79, 70, 229, 0.10);
-  border-radius: 16rpx;
+  background: var(--accent-bg);
+  border-radius: var(--radius-lg);
   padding: 24rpx;
 }
 .ai-summary__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8rpx; }
-.ai-summary__label { font-size: 22rpx; color: var(--accent); font-weight: 600; }
-.ai-summary__close { font-size: 32rpx; color: var(--text-tertiary); padding: 0 8rpx; }
-.ai-summary__text { font-size: 26rpx; color: #444; line-height: 1.7; }
+.ai-summary__label { font-size: var(--fs-22); color: var(--accent); font-weight: 600; }
+.ai-summary__close { font-size: var(--fs-32); color: var(--text-tertiary); padding: 0 8rpx; }
+.ai-summary__text { font-size: var(--fs-26); color: var(--text-secondary); line-height: 1.7; }
 /* P1-10: 表情回应栏 */
 .reaction-bar { display: flex; flex-wrap: wrap; gap: 12rpx; padding: 8rpx 24rpx 16rpx; }
 .reaction-bar__item {
   display: flex; align-items: center; gap: 6rpx;
   background: var(--bg-primary); border-radius: 28rpx; padding: 10rpx 22rpx;
-  transition: transform 0.15s ease;
-  &:active { transform: scale(0.92); }
-  &--mine { background: rgba(79, 70, 229, 0.08); box-shadow: inset 0 0 0 2rpx var(--accent); }
+  &--mine { background: var(--accent-bg); box-shadow: inset 0 0 0 2rpx var(--accent); }
 }
-.reaction-bar__emoji { font-size: 30rpx; }
-.reaction-bar__count { font-size: 24rpx; color: var(--accent); font-weight: 600; }
+.reaction-bar__emoji { font-size: var(--fs-30); }
+.reaction-bar__count { font-size: var(--fs-24); color: var(--accent); font-weight: 600; }
 .comment-section { padding: 24rpx; }
-.section-title { font-size: 30rpx; font-weight: 600; margin-bottom: 16rpx; display: block; }
+.section-title { font-size: var(--fs-30); font-weight: 600; margin-bottom: 16rpx; display: block; }
 .comment-section__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16rpx; }
 .comment-sort { display: flex; align-items: center; gap: 8rpx; }
-.comment-sort__btn { font-size: 24rpx; color: var(--text-tertiary); }
+.comment-sort__btn { font-size: var(--fs-24); color: var(--text-tertiary); }
 .comment-sort__btn--active { color: var(--accent); font-weight: 600; }
-.comment-sort__sep { font-size: 20rpx; color: #ddd; }
-.empty-comments { text-align: center; padding: 48rpx; color: var(--text-disabled); font-size: 26rpx; }
-.comment-item { display: flex; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+.comment-sort__sep { font-size: var(--fs-20); color: var(--text-disabled); }
+.empty-comments { text-align: center; padding: 48rpx; color: var(--text-disabled); font-size: var(--fs-26); }
+.comment-item { display: flex; padding: 16rpx 0; border-bottom: var(--hairline) solid var(--separator); }
 .comment-avatar { width: 56rpx; height: 56rpx; border-radius: 50%; }
 .comment-avatar--placeholder {
   background: var(--accent); color: #fff;
   display: flex; align-items: center; justify-content: center;
-  font-size: 24rpx; font-weight: 600; flex-shrink: 0;
+  font-size: var(--fs-24); font-weight: 600; flex-shrink: 0;
 }
 .comment-body { flex: 1; margin-left: 16rpx; }
 .comment-header { display: flex; align-items: center; gap: 8rpx; }
-.comment-author { font-size: 24rpx; font-weight: 600; }
-.comment-level { font-size: 20rpx; }
-.comment-text { display: block; font-size: 26rpx; color: var(--text-primary); margin: 8rpx 0; }
+.comment-author { font-size: var(--fs-24); font-weight: 600; }
+.comment-level { font-size: var(--fs-20); }
+.comment-text { display: block; font-size: var(--fs-26); color: var(--text-primary); margin: 8rpx 0; }
 .comment-image { width: 240rpx; border-radius: 12rpx; margin-top: 8rpx; }
 .bottom-bar__img-preview { position: relative; display: inline-flex; margin-right: 8rpx; }
 .bottom-bar__img-thumb { width: 64rpx; height: 64rpx; border-radius: 8rpx; }
@@ -976,73 +980,62 @@ useShareTimeline(() => ({
   position: absolute; top: -10rpx; right: -10rpx;
   width: 32rpx; height: 32rpx; border-radius: 50%;
   background: rgba(0,0,0,0.6); color: #fff;
-  display: flex; align-items: center; justify-content: center; font-size: 22rpx;
+  display: flex; align-items: center; justify-content: center; font-size: var(--fs-22);
 }
-.comment-meta { display: flex; gap: 24rpx; font-size: 22rpx; color: var(--text-tertiary); }
+.comment-meta { display: flex; gap: 24rpx; font-size: var(--fs-22); color: var(--text-tertiary); }
 .comment-action { padding: 4rpx 8rpx; border-radius: 8rpx; }
 .comment-action--liked { color: var(--danger); }
 .comment-children { background: var(--bg-primary); border-radius: 8rpx; padding: 12rpx 16rpx; margin-top: 8rpx; }
-.comment-child { font-size: 24rpx; line-height: 1.6; color: var(--text-secondary); }
+.comment-child { font-size: var(--fs-24); line-height: 1.6; color: var(--text-secondary); }
 .comment-child__author { font-weight: 600; color: var(--accent); }
 .comment-child__reply { color: var(--text-tertiary); margin-left: 4rpx; }
 .comment-child__text { color: var(--text-primary); }
-.comment-more-children { display: block; font-size: 22rpx; color: var(--accent); margin-top: 8rpx; }
-.load-more { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
-.bottom-bar { display: flex; align-items: center; height: 100rpx; border-top: 1rpx solid var(--border-light); background: #fff; padding: 0 16rpx; gap: 8rpx; }
-.bottom-bar__reply-hint { position: absolute; top: -56rpx; left: 0; right: 0; height: 56rpx; background: var(--bg-primary); display: flex; align-items: center; justify-content: space-between; padding: 0 24rpx; font-size: 24rpx; color: var(--text-secondary); }
-.bottom-bar__reply-cancel { font-size: 36rpx; color: var(--text-tertiary); padding: 0 12rpx; }
-.bottom-bar__input { flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
-.bottom-bar__closed { display: flex; align-items: center; justify-content: center; color: var(--text-tertiary); font-size: 24rpx; }
-.bar-item { display: flex; align-items: center; justify-content: center; font-size: 26rpx; color: var(--text-secondary); min-width: 80rpx; }
+.comment-more-children { display: block; font-size: var(--fs-22); color: var(--accent); margin-top: 8rpx; }
+.load-more { text-align: center; padding: 24rpx; font-size: var(--fs-24); color: var(--text-disabled); }
+/* position:relative 是给回复提示条定位用的 —— 缺它时提示条按视口定位，
+   负 top 会把它顶到屏幕外，等于"回复 ×"永远看不见 */
+.bottom-bar {
+  position: relative;
+  display: flex; align-items: center; gap: 8rpx;
+  height: 100rpx; padding: 0 16rpx;
+  background: var(--bg-card);
+  box-shadow: inset 0 var(--hairline) 0 var(--separator);
+}
+.bottom-bar__reply-hint { position: absolute; top: -56rpx; left: 0; right: 0; height: 56rpx; background: var(--bg-primary); display: flex; align-items: center; justify-content: space-between; padding: 0 24rpx; font-size: var(--fs-24); color: var(--text-secondary); }
+.bottom-bar__reply-cancel { font-size: var(--fs-36); color: var(--text-tertiary); padding: 0 12rpx; }
+.bottom-bar__input { flex: 1; height: 64rpx; background: var(--bg-fill); border-radius: 32rpx; padding: 0 24rpx; font-size: var(--fs-26); color: var(--text-primary); }
+.bottom-bar__closed { display: flex; align-items: center; justify-content: center; color: var(--text-tertiary); font-size: var(--fs-24); }
+.bar-item {
+  display: flex; align-items: center; justify-content: center; gap: 6rpx;
+  font-size: var(--fs-26); color: var(--text-secondary); min-width: 80rpx;
+  transition: color var(--dur-fast) var(--ease-default);
+}
+.bar-item.is-liked { color: var(--danger); }
 .related-section { padding: 24rpx; background: var(--bg-primary); }
-.related-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+.related-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
 .related-list { display: flex; flex-direction: column; gap: 12rpx; }
-.related-item { background: #fff; border-radius: 12rpx; padding: 20rpx; }
-.related-item__title { font-size: 26rpx; color: var(--text-primary); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.related-item__meta { font-size: 22rpx; color: var(--text-tertiary); margin-top: 4rpx; display: block; }
+.related-item { background: var(--bg-elevated); border-radius: var(--radius-md); padding: 20rpx; }
+.related-item__title { font-size: var(--fs-26); color: var(--text-primary); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.related-item__meta { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-top: 6rpx; font-size: var(--fs-22); color: var(--text-tertiary); }
+.related-item__author { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-canvas { width: 600px; height: 900px; position: fixed; left: -9999px; top: 0; }
 
 /* V1: 更多操作弹层 */
-.action-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1000; display: flex; align-items: flex-end; }
-.action-sheet { width: 100%; background: #fff; border-radius: 24rpx 24rpx 0 0; padding-bottom: env(safe-area-inset-bottom); }
-.action-sheet__item { display: flex; align-items: center; gap: 16rpx; padding: 28rpx 32rpx; font-size: 28rpx; color: var(--text-primary); border-bottom: 1rpx solid #f5f5f5; }
-.action-sheet__icon { font-size: 36rpx; }
-.action-sheet__item--cancel { justify-content: center; color: var(--text-tertiary); border-bottom: none; margin-top: 8rpx; }
-
-@media (prefers-color-scheme: dark) {
-  .content-detail { background: #121212; }
-  .author-name { color: #f5f5f5; }
-  .author-meta { color: #888; }
-  .detail-title { color: #f5f5f5; }
-  .detail-content { color: #ccc; }
-  .detail-toolbar__btn { color: #666; background: #2a2a2a; }
-  .detail-toolbar__btn--active { color: #818cf8; background: #312e81; }
-  .detail-stats { color: #888; }
-  .detail-stats__ai { color: #818cf8; }
-  .ai-summary { background: #1a1a2e; border-color: #312e81; }
-  .ai-summary__label { color: #818cf8; }
-  .ai-summary__text { color: #bbb; }
-  .reaction-bar__item { background: #2a2a2a; &--mine { background: #312e81; } }
-  .reaction-bar__count { color: #818cf8; }
-  .comment-section { background: #121212; }
-  .section-title { color: #f5f5f5; }
-  .comment-item { border-bottom-color: #333; }
-  .comment-author { color: #f5f5f5; }
-  .comment-text { color: #ccc; }
-  .comment-meta { color: #888; }
-  .comment-children { background: #1a1a1a; }
-  .comment-child { color: #aaa; }
-  .comment-child__author { color: #818cf8; }
-  .comment-child__text { color: #ccc; }
-  .comment-more-children { color: #818cf8; }
-  .bottom-bar { background: #1e1e1e; border-top-color: #333; }
-  .bottom-bar__reply-hint { background: #2a2a2a; color: #aaa; }
-  .bottom-bar__input { background: #2a2a2a; color: #ccc; }
-  .bar-item { color: #aaa; }
-  .related-section { background: #0a0a0a; }
-  .related-title { color: #f5f5f5; }
-  .related-item { background: #1e1e1e; }
-  .related-item__title { color: #ccc; }
-  .related-item__meta { color: #888; }
+.action-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--bg-overlay); z-index: 1000; display: flex; align-items: flex-end; }
+.action-sheet {
+  width: 100%; background: var(--bg-elevated);
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: inset 0 var(--hairline) 0 var(--separator);
 }
+.action-sheet__item {
+  display: flex; align-items: center; gap: 20rpx;
+  padding: 30rpx var(--space-gutter); font-size: var(--fs-28); color: var(--text-primary);
+  border-bottom: var(--hairline) solid var(--separator);
+}
+/* 图标本身尺寸走 .fi--md，这里只给语义色 */
+.action-sheet__icon { color: var(--text-secondary); }
+.action-sheet__icon--danger { color: var(--danger); }
+.action-sheet__icon--warning { color: var(--warning); }
+.action-sheet__item--cancel { justify-content: center; color: var(--text-tertiary); border-bottom: none; margin-top: 8rpx; }
 </style>

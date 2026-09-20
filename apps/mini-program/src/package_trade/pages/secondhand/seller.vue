@@ -21,9 +21,9 @@
       :refresher-triggered="refreshing" @scrolltolower="loadMore" @refresherrefresh="onRefresh">
       <view v-if="list.length > 0" class="seller-grid">
         <view class="seller-col">
-          <view v-for="item in leftCol" :key="item.id" class="seller-card" @tap="goDetail(item.id)">
+          <view v-for="item in leftCol" :key="item.id" class="seller-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
             <image v-if="itemImg(item)" class="seller-card__img" :src="itemImg(item)" mode="widthFix" />
-            <view v-else class="seller-card__img seller-card__img--placeholder"><text>📦</text></view>
+            <view v-else class="seller-card__img seller-card__img--placeholder"><view class="fi fi--md fi-box" /></view>
             <view class="seller-card__body">
               <text class="seller-card__title">{{ item.orderTitle }}</text>
               <text class="seller-card__price">¥{{ formatPrice(item.orderCost) }}</text>
@@ -31,9 +31,9 @@
           </view>
         </view>
         <view class="seller-col">
-          <view v-for="item in rightCol" :key="item.id" class="seller-card" @tap="goDetail(item.id)">
+          <view v-for="item in rightCol" :key="item.id" class="seller-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
             <image v-if="itemImg(item)" class="seller-card__img" :src="itemImg(item)" mode="widthFix" />
-            <view v-else class="seller-card__img seller-card__img--placeholder"><text>📦</text></view>
+            <view v-else class="seller-card__img seller-card__img--placeholder"><view class="fi fi--md fi-box" /></view>
             <view class="seller-card__body">
               <text class="seller-card__title">{{ item.orderTitle }}</text>
               <text class="seller-card__price">¥{{ formatPrice(item.orderCost) }}</text>
@@ -185,9 +185,9 @@ const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/se
 .seller-col { flex: 1; display: flex; flex-direction: column; gap: var(--space-sm); min-width: 0; }
 .seller-card { background: var(--bg-card); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
 .seller-card__img { width: 100%; display: block; min-height: 160rpx; background: var(--bg-hover); }
-.seller-card__img--placeholder { display: flex; align-items: center; justify-content: center; font-size: 60rpx; height: 280rpx; }
+.seller-card__img--placeholder { display: flex; align-items: center; justify-content: center; font-size: var(--fs-60); height: 280rpx; }
 .seller-card__body { padding: var(--space-sm); }
-.seller-card__title { font-size: 26rpx; font-weight: 500; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
+.seller-card__title { font-size: var(--fs-26); font-weight: 500; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
 .seller-card__price { display: block; font-size: var(--font-md); color: var(--price, var(--price)); font-weight: 700; margin-top: var(--space-xs); }
 .seller-loading { text-align: center; padding: var(--space-md); font-size: var(--font-xs); color: var(--text-tertiary); }
 .seller-no-more { text-align: center; padding: var(--space-md); font-size: var(--font-xs); color: var(--text-disabled); }

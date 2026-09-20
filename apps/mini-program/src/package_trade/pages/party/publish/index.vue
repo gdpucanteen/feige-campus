@@ -16,10 +16,9 @@
           <view
             v-for="item in kindList"
             :key="item.kindId"
-            class="topic"
+            class="topic t-press"
             :class="{ 'topic--active': form.kindId === item.kindId }"
-            @tap="selectKind(item)"
-          >
+            hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="selectKind(item)">
             <text>{{ item.kindName }}</text>
           </view>
         </view>
@@ -39,9 +38,9 @@
         <view class="upload-area">
           <view v-for="(img, idx) in imageList" :key="idx" class="upload-item">
             <image :src="img" mode="aspectFill" class="upload-img" @tap="previewImage(idx)" />
-            <text class="upload-del" @tap="removeImage(idx)">✕</text>
+            <text class="upload-del t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="removeImage(idx)">✕</text>
           </view>
-          <view v-if="imageList.length < 9" class="upload-add" @tap="chooseImage">
+          <view v-if="imageList.length < 9" class="upload-add t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="chooseImage">
             <text class="upload-add-icon">+</text>
             <text class="upload-add-text">{{ t('添加图片') }}</text>
           </view>
@@ -58,14 +57,14 @@
       <view class="form-row">
         <text class="form-label">{{ t('活动人数') }}</text>
         <view class="num-control">
-          <text class="num-btn" @tap="changeNum(-1)">−</text>
+          <text class="num-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="changeNum(-1)">−</text>
           <text class="num-val">{{ form.num }}</text>
-          <text class="num-btn" @tap="changeNum(1)">+</text>
+          <text class="num-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="changeNum(1)">+</text>
         </view>
       </view>
 
       <!-- 性别限制 -->
-      <view class="form-row" @tap="showSexPicker = true">
+      <view class="form-row t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="showSexPicker = true">
         <text class="form-label">{{ t('性别限制') }}</text>
         <view class="picker-value">
           <text>{{ form.sexType || t('不限性别') }}</text>
@@ -74,7 +73,7 @@
       </view>
 
       <!-- 活动时间 -->
-      <view class="form-row" @tap="showTimePicker = true">
+      <view class="form-row t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="showTimePicker = true">
         <text class="form-label">{{ t('活动时间') }}</text>
         <view class="picker-value">
           <text>{{ form.time ? formatTime(form.time) : t('请选择时间') }}</text>
@@ -83,7 +82,7 @@
       </view>
 
       <!-- 支付方式 -->
-      <view class="form-row" @tap="showPayPicker = true">
+      <view class="form-row t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="showPayPicker = true">
         <text class="form-label">{{ t('支付方式') }}</text>
         <view class="picker-value">
           <text>{{ form.payType || t('请选择方式') }}</text>
@@ -108,30 +107,30 @@
     </view>
 
     <!-- 性别选择 -->
-    <view v-if="showSexPicker" class="mask" @tap="showSexPicker = false">
-      <view class="sheet" @tap.stop>
+    <view v-if="showSexPicker" class="mask t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showSexPicker = false">
+      <view class="sheet t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="sheet__title">{{ t('选择性别限制') }}</view>
-        <view class="sheet__item" @tap="pickSex(0, '不限性别')">{{ t('不限性别') }}</view>
-        <view class="sheet__item" @tap="pickSex(1, '限性别')">{{ t('限性别') }}</view>
-        <view class="sheet__cancel" @tap="showSexPicker = false">{{ t('取消') }}</view>
+        <view class="sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="pickSex(0, '不限性别')">{{ t('不限性别') }}</view>
+        <view class="sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="pickSex(1, '限性别')">{{ t('限性别') }}</view>
+        <view class="sheet__cancel t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showSexPicker = false">{{ t('取消') }}</view>
       </view>
     </view>
 
     <!-- 支付方式选择 — P0-5: 取消"AA制"假线上收款标签；功能A: 新增"在线收费"= 平台真实代收每人费用 -->
-    <view v-if="showPayPicker" class="mask" @tap="showPayPicker = false">
-      <view class="sheet" @tap.stop>
+    <view v-if="showPayPicker" class="mask t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showPayPicker = false">
+      <view class="sheet t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="sheet__title">{{ t('选择支付方式') }}</view>
-        <view class="sheet__item" @tap="pickPay('免费')">{{ t('免费') }}</view>
-        <view class="sheet__item" @tap="pickPay('我请客')">{{ t('我请客（发起人承担）') }}</view>
-        <view class="sheet__item" @tap="pickPay('到店AA')">{{ t('到店AA（线下各付各的）') }}</view>
-        <view class="sheet__item" @tap="pickPay('在线收费')">{{ t('在线收费（平台代收，按人收取）') }}</view>
-        <view class="sheet__cancel" @tap="showPayPicker = false">{{ t('取消') }}</view>
+        <view class="sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="pickPay('免费')">{{ t('免费') }}</view>
+        <view class="sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="pickPay('我请客')">{{ t('我请客（发起人承担）') }}</view>
+        <view class="sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="pickPay('到店AA')">{{ t('到店AA（线下各付各的）') }}</view>
+        <view class="sheet__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="pickPay('在线收费')">{{ t('在线收费（平台代收，按人收取）') }}</view>
+        <view class="sheet__cancel t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showPayPicker = false">{{ t('取消') }}</view>
       </view>
     </view>
 
     <!-- 时间选择 -->
-    <view v-if="showTimePicker" class="mask" @tap="showTimePicker = false">
-      <view class="sheet" @tap.stop>
+    <view v-if="showTimePicker" class="mask t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showTimePicker = false">
+      <view class="sheet t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="sheet__title">{{ t('选择活动时间') }}</view>
         <picker mode="date" class="full-picker" @change="onDateChange">
           <view class="picker-row">📅 日期: {{ tempDate || t('请选择') }}</view>
@@ -139,8 +138,8 @@
         <picker mode="time" class="full-picker" @change="onTimeChange">
           <view class="picker-row">🕐 时间: {{ tempTime || t('请选择') }}</view>
         </picker>
-        <view class="sheet__item sheet__item--confirm" @tap="confirmTime">{{ t('确认') }}</view>
-        <view class="sheet__cancel" @tap="showTimePicker = false">{{ t('取消') }}</view>
+        <view class="sheet__item sheet__item--confirm t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="confirmTime">{{ t('确认') }}</view>
+        <view class="sheet__cancel t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showTimePicker = false">{{ t('取消') }}</view>
       </view>
     </view>
   </view>
@@ -327,37 +326,37 @@ const handleSubmit = async () => {
 </script>
 
 <style lang="scss">
-.publish-party { min-height: 100vh; background: #f6f8fb; }
+.publish-party { min-height: 100vh; background: var(--bg-primary); }
 .form-scroll { height: calc(100vh - 200rpx); padding-bottom: 160rpx; }
 
 .card {
-  margin: 16rpx; padding: 28rpx; border-radius: 20rpx; background: #fff;
+  margin: 16rpx; padding: 28rpx; border-radius: 20rpx; background: var(--bg-card);
   box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
   &__head { display: flex; justify-content: space-between; align-items: center; }
-  &__title { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
+  &__title { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); }
   &__count {
     display: flex; align-items: baseline; padding: 6rpx 16rpx;
-    border-radius: 999rpx; background: rgba(59, 130, 246, 0.08);
+    border-radius: 999rpx; background: var(--info-bg);
   }
-  &__count-label { font-size: 22rpx; color: var(--text-secondary); }
-  &__count-num { margin: 0 4rpx; font-size: 30rpx; font-weight: 800; color: var(--accent); }
+  &__count-label { font-size: var(--fs-22); color: var(--text-secondary); }
+  &__count-num { margin: 0 4rpx; font-size: var(--fs-30); font-weight: 800; color: var(--accent); }
   &--detail { padding: 0; overflow: hidden; }
 }
 
-.section-title { display: block; margin: 24rpx 20rpx 14rpx; font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
+.section-title { display: block; margin: 24rpx 20rpx 14rpx; font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); }
 
 .topic-list { display: flex; flex-wrap: wrap; gap: 14rpx; margin-top: 18rpx; }
 .topic {
   height: 60rpx; padding: 0 18rpx; border-radius: 999rpx;
-  background: #f3f6fb; color: var(--text-secondary);
+  background: var(--bg-primary); color: var(--text-secondary);
   display: flex; align-items: center; justify-content: center;
-  font-size: 24rpx; font-weight: 600;
+  font-size: var(--fs-24); font-weight: 600;
 }
-.topic--active { background: rgba(79,70,229,0.1); border-color: rgba(79,70,229,0.16); color: var(--accent); }
+.topic--active { background: var(--accent-bg); border-color: var(--accent-bg); color: var(--accent); }
 
 .textarea {
   width: 100%; min-height: 190rpx; padding: 28rpx;
-  font-size: 28rpx; line-height: 42rpx; color: var(--text-primary); box-sizing: border-box;
+  font-size: var(--fs-28); line-height: 42rpx; color: var(--text-primary); box-sizing: border-box;
 }
 
 .upload-area { display: flex; flex-wrap: wrap; gap: 12rpx; padding: 4rpx 28rpx 28rpx; }
@@ -366,48 +365,48 @@ const handleSubmit = async () => {
 .upload-del {
   position: absolute; top: -8rpx; right: -8rpx; width: 36rpx; height: 36rpx;
   background: rgba(0,0,0,0.5); color: #fff; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center; font-size: 20rpx;
+  display: flex; align-items: center; justify-content: center; font-size: var(--fs-20);
 }
 .upload-add {
   width: 132rpx; height: 132rpx; border: 2rpx dashed var(--accent); border-radius: 12rpx;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: rgba(59, 130, 246, 0.06);
+  background: var(--info-bg);
 }
-.upload-add-icon { font-size: 48rpx; color: var(--accent); }
-.upload-add-text { font-size: 20rpx; color: var(--text-secondary); margin-top: 4rpx; }
+.upload-add-icon { font-size: var(--fs-48); color: var(--accent); }
+.upload-add-text { font-size: var(--fs-20); color: var(--text-secondary); margin-top: 4rpx; }
 
 .form-row {
   display: flex; align-items: center; justify-content: space-between;
   margin: 0 16rpx 16rpx; padding: 24rpx 28rpx; border-radius: 20rpx;
-  background: #fff; box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
+  background: var(--bg-card); box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
 }
-.form-label { font-size: 28rpx; font-weight: 700; color: var(--text-primary); }
-.form-input { flex: 1; text-align: right; font-size: 28rpx; color: var(--text-secondary); }
+.form-label { font-size: var(--fs-28); font-weight: 700; color: var(--text-primary); }
+.form-input { flex: 1; text-align: right; font-size: var(--fs-28); color: var(--text-secondary); }
 .form-input--price { color: var(--danger); font-weight: 600; }
 
 /* 功能A: 每人费用说明文案 */
 .fee-hint { margin: -6rpx 32rpx 16rpx; }
-.fee-hint text { font-size: 22rpx; color: var(--text-tertiary); line-height: 1.6; }
+.fee-hint text { font-size: var(--fs-22); color: var(--text-tertiary); line-height: 1.6; }
 
-.picker-value { display: flex; align-items: center; gap: 8rpx; color: var(--text-secondary); font-size: 28rpx; }
-.picker-arrow { font-size: 36rpx; color: var(--text-disabled); }
+.picker-value { display: flex; align-items: center; gap: 8rpx; color: var(--text-secondary); font-size: var(--fs-28); }
+.picker-arrow { font-size: var(--fs-36); color: var(--text-disabled); }
 
 .num-control { display: flex; align-items: center; gap: 24rpx; }
 .num-btn {
-  width: 56rpx; height: 56rpx; border-radius: 50%; background: rgba(59, 130, 246, 0.08);
+  width: 56rpx; height: 56rpx; border-radius: 50%; background: var(--info-bg);
   display: flex; align-items: center; justify-content: center;
-  font-size: 36rpx; color: var(--accent); font-weight: 700;
+  font-size: var(--fs-36); color: var(--accent); font-weight: 700;
 }
-.num-val { font-size: 32rpx; font-weight: 600; min-width: 40rpx; text-align: center; }
+.num-val { font-size: var(--fs-32); font-weight: 600; min-width: 40rpx; text-align: center; }
 
 .footer {
   position: fixed; left: 0; right: 0; bottom: 0;
-  background: #fff; padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+  background: var(--bg-card); padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
   box-shadow: 0 -4rpx 18rpx rgba(0,0,0,0.05); z-index: 100;
 }
 .submit-btn {
   width: 100%; height: 88rpx; background: var(--accent); color: #fff;
-  border-radius: 44rpx; font-size: 32rpx; font-weight: 700; border: none;
+  border-radius: 44rpx; font-size: var(--fs-32); font-weight: 700; border: none;
 }
 
 .mask {
@@ -416,14 +415,14 @@ const handleSubmit = async () => {
   display: flex; align-items: flex-end;
 }
 .sheet {
-  width: 100%; background: #fff; border-radius: 24rpx 24rpx 0 0;
+  width: 100%; background: var(--bg-card); border-radius: 24rpx 24rpx 0 0;
   padding: 16rpx 0 calc(16rpx + env(safe-area-inset-bottom));
-  &__title { text-align: center; font-size: 28rpx; color: var(--text-tertiary); padding: 20rpx 0; }
-  &__item { text-align: center; font-size: 32rpx; color: var(--text-primary); padding: 28rpx 0; border-top: 1rpx solid var(--border-light);
+  &__title { text-align: center; font-size: var(--fs-28); color: var(--text-tertiary); padding: 20rpx 0; }
+  &__item { text-align: center; font-size: var(--fs-32); color: var(--text-primary); padding: 28rpx 0; border-top: 1rpx solid var(--border-light);
     &--confirm { color: var(--accent); font-weight: 600; }
   }
-  &__cancel { text-align: center; font-size: 32rpx; color: var(--text-tertiary); padding: 28rpx 0; border-top: 1rpx solid var(--border-light); }
+  &__cancel { text-align: center; font-size: var(--fs-32); color: var(--text-tertiary); padding: 28rpx 0; border-top: 1rpx solid var(--border-light); }
 }
 .full-picker { width: 100%; }
-.picker-row { text-align: center; font-size: 30rpx; padding: 24rpx; border-top: 1rpx solid var(--border-light); }
+.picker-row { text-align: center; font-size: var(--fs-30); padding: 24rpx; border-top: 1rpx solid var(--border-light); }
 </style>

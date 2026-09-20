@@ -7,12 +7,12 @@
     <view v-else-if="riderInfo" class="ra-card">
       <!-- P0-1: 审核状态 0=审核中 1=已通过 2=已驳回（对齐后端 auditRider 语义） -->
       <view v-if="riderInfo.auditState === 0" class="ra-status ra-status--pending">
-        <text style="font-size: 72rpx">⏳</text>
+        <view class="medal medal--sm medal--warning"><view class="fi fi--lg fi-clock" /></view>
         <text class="ra-status__title">{{ t('审核中') }}</text>
         <text class="ra-status__desc">{{ t('您的骑手申请已提交，平台将在1-3个工作日内完成审核') }}</text>
       </view>
       <view v-else-if="riderInfo.auditState === 1" class="ra-status ra-status--approved">
-        <text style="font-size: 72rpx">✅</text>
+        <view class="medal medal--sm medal--success"><view class="fi fi--lg fi-check" /></view>
         <text class="ra-status__title">{{ t('认证骑手') }}</text>
         <text class="ra-status__desc">{{ t('您已通过骑手认证，可在跑腿大厅接单赚钱') }}</text>
         <view class="ra-metrics">
@@ -32,7 +32,7 @@
         <button class="ra-btn" @tap="goErrandHall">{{ t('去接单') }}</button>
       </view>
       <view v-else class="ra-status ra-status--rejected">
-        <text style="font-size: 72rpx">❌</text>
+        <view class="medal medal--sm medal--danger"><view class="fi fi--lg fi-close" /></view>
         <text class="ra-status__title">{{ t('审核未通过') }}</text>
         <text class="ra-status__desc">{{ t('很遗憾，您的骑手申请未通过审核。如有疑问请联系平台客服') }}</text>
       </view>
@@ -41,7 +41,7 @@
     <!-- 无申请记录: 申请表单（字段对齐后端 ErrandRiderController.RiderApplyDTO: realName 必填，其余选填） -->
     <view v-else class="ra-card">
       <view class="ra-form-head">
-        <text style="font-size: 64rpx">🛵</text>
+        <view class="medal medal--sm medal--accent"><view class="fi fi--lg fi-bolt" /></view>
         <text class="ra-status__title">{{ t('申请成为骑手') }}</text>
         <text class="ra-status__desc">{{ t('认证通过后即可在跑腿大厅接单，收益即时入账钱包') }}</text>
       </view>
@@ -67,7 +67,7 @@
             class="ra-upload__img"
             @tap="previewQualification"
           />
-          <view v-else class="ra-upload__add" @tap="chooseQualification">
+          <view v-else class="ra-upload__add t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="chooseQualification">
             <text class="ra-upload__icon">+</text>
             <text class="ra-upload__text">{{ t('上传照片') }}</text>
           </view>
@@ -199,10 +199,10 @@ const goErrandHall = () => {
   justify-content: center;
   height: 60vh;
   color: var(--text-tertiary);
-  font-size: 28rpx;
+  font-size: var(--fs-28);
 }
 .ra-card {
-  background: #fff;
+  background: var(--bg-card);
   margin: 16rpx;
   border-radius: 20rpx;
   padding: 40rpx 32rpx;
@@ -215,13 +215,14 @@ const goErrandHall = () => {
   gap: 16rpx;
   padding: 24rpx 0;
 }
+/* 状态徽标用共享 .medal 柔光盘（app.scss），不再本地重复一套尺寸 */
 .ra-status__title {
-  font-size: 36rpx;
+  font-size: var(--fs-36);
   font-weight: 700;
   color: var(--text-primary);
 }
 .ra-status__desc {
-  font-size: 26rpx;
+  font-size: var(--fs-26);
   color: var(--text-tertiary);
   text-align: center;
   line-height: 1.6;
@@ -238,12 +239,12 @@ const goErrandHall = () => {
     gap: 8rpx;
   }
   &__num {
-    font-size: 36rpx;
+    font-size: var(--fs-36);
     font-weight: 700;
     color: var(--accent);
   }
   &__label {
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-tertiary);
   }
 }
@@ -253,7 +254,7 @@ const goErrandHall = () => {
   gap: 12rpx;
   margin-top: 28rpx;
   &__label {
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     color: var(--text-primary);
     font-weight: 600;
   }
@@ -263,14 +264,14 @@ const goErrandHall = () => {
   }
   &__input {
     height: 84rpx;
-    background: #f5f6fa;
+    background: var(--bg-fill);
     border-radius: 12rpx;
     padding: 0 24rpx;
-    font-size: 28rpx;
+    font-size: var(--fs-28);
   }
   &__tip {
-    font-size: 22rpx;
-    color: #bbb;
+    font-size: var(--fs-22);
+    color: var(--text-tertiary);
   }
 }
 .ra-upload {
@@ -279,7 +280,7 @@ const goErrandHall = () => {
     height: 200rpx;
     border: 2rpx dashed var(--accent);
     border-radius: 12rpx;
-    background: rgba(59, 130, 246, 0.06);
+    background: var(--info-bg);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -287,11 +288,11 @@ const goErrandHall = () => {
     gap: 4rpx;
   }
   &__icon {
-    font-size: 56rpx;
+    font-size: var(--fs-56);
     color: var(--accent);
   }
   &__text {
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-secondary);
   }
   &__img {
@@ -307,7 +308,7 @@ const goErrandHall = () => {
   background: var(--accent);
   color: #fff;
   border-radius: 44rpx;
-  font-size: 32rpx;
+  font-size: var(--fs-32);
   border: none;
   line-height: 88rpx;
 
@@ -317,10 +318,5 @@ const goErrandHall = () => {
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  .rider-apply-page { background: #121212; }
-  .ra-card { background: #1e1e1e; }
-  .ra-status__title { color: #f5f5f5; }
-  .ra-field__input { background: #2a2a2a; color: #eee; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

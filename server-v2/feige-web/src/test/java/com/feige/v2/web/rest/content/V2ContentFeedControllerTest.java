@@ -234,6 +234,7 @@ class V2ContentFeedControllerTest {
         OutletProjection excerpt = new OutletProjection(ContentOutlet.SEARCH_SUMMARY, true, null, text,
                 PSEUDONYM, V2ContentEndpointHarness.MASKED_HANDLE, V2ContentEndpointHarness.POLICY_VERSION);
         return new ContentListItem(contentId, ContentType.POST, ContentStatus.PUBLISHED, excerpt, maskedAuthor(),
+                null,
                 V2ContentEndpointHarness.BOARD, V2ContentEndpointHarness.T0, V2ContentEndpointHarness.T0, false,
                 V2ContentEndpointHarness.POLICY_VERSION,
                 com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);

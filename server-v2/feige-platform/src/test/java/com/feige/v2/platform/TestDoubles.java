@@ -179,7 +179,7 @@ public final class TestDoubles {
         }
 
         @Override
-        public boolean update(InboxEvent event, Instant expectedSeenAt) {
+        public boolean update(InboxEvent event, int expectedAttempts) {
             if (crashAt != null && crashAt.equals("UPDATE")) {
                 throw new CrashSignal(crashAt);
             }

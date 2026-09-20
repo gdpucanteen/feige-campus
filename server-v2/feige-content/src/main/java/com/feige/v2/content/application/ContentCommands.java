@@ -3,6 +3,7 @@ package com.feige.v2.content.application;
 import java.util.List;
 import java.util.Objects;
 
+import com.feige.v2.content.domain.ContentRecord;
 import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.domain.LostAndFoundInfo;
 import com.feige.v2.content.domain.MediaRef;
@@ -22,7 +23,7 @@ public final class ContentCommands {
     }
 
     /** 发布/存草稿共用一个命令：草稿态由 {@link ContentType#DRAFT} 表达，而不是一个布尔开关。 */
-    public record Publish(ContentType type, PublicId boardId, List<PublicId> topicIds, String body,
+    public record Publish(ContentType type, PublicId boardId, String title, List<PublicId> topicIds, String body,
                           List<MediaRef> media, Visibility visibility, boolean anonymous,
                           LostAndFoundInfo lostAndFound) {
 
@@ -49,13 +50,20 @@ public final class ContentCommands {
         }
     }
 
-    public record Edit(String body, List<MediaRef> media, List<PublicId> topicIds) {
+    /**
+     * 部分编辑：每一项 {@code null} 都是"不改写"，与各 REST PATCH 的缺省语义一致。
+     * 想清空标题要显式传空串（会被归一为 null），清空正文只对草稿类型开放且同样要显式传空串。
+     */
+    public record Edit(String body, List<MediaRef> media, List<PublicId> topicIds, String title) {
 
         public Edit {
             media = media == null ? null : List.copyOf(media);
             topicIds = topicIds == null ? null : List.copyOf(topicIds);
             if (body != null && body.codePointCount(0, body.length()) > 20_000) {
                 throw ErrorCode.VALIDATION_FAILED.of("正文超过 20000 字");
+            }
+            if (title != null && title.codePointCount(0, title.length()) > ContentRecord.MAX_TITLE_CODE_POINTS) {
+                throw ErrorCode.VALIDATION_FAILED.of("标题超过 " + ContentRecord.MAX_TITLE_CODE_POINTS + " 字");
             }
         }
     }

@@ -447,22 +447,25 @@ class NotificationEventHandlersTest {
     }
 
     @Test
-    @DisplayName("登记表只登记确有处理器支撑的 7 个 (队列, 事件类型)")
+    @DisplayName("登记表只登记确有处理器支撑的 10 个 (队列, 事件类型)")
     void registryRegistersExactlyTheImplementedPairs() {
+        StatsCounterEventHandler stats = new StatsCounterEventHandler(
+                new EventConsumerTestSupport.FakeStatsCounters());
         InboxEventDispatcher.Registry registry = new com.feige.v2.bootstrap.config.V2EventBusinessHandlerConfiguration()
                 .businessEventConsumerRegistry(social, trade, new SearchIndexMirrorHandler(
                         new EventConsumerTestSupport.FakeMirror(), new EventConsumerTestSupport.FakeSearchPort(),
-                        "alias"));
+                        "alias"), stats);
 
         assertThat(registry.registeredEventTypes("feige.v2.notify.queue")).containsExactly("notification.issued");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
                 "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted");
         assertThat(registry.registeredEventTypes("feige.v2.search.queue")).containsExactly(
-                "search.indexUpsert", "search.indexDelete");
-        // 其余 5 条工作队列保持不注册：WARN 继续点名
+                "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged");
+        assertThat(registry.registeredEventTypes("feige.v2.stats.queue")).containsExactly("stats.counterIncremented");
+        // 其余 4 条工作队列保持不注册：chat.messageRouted(实时WS半区)/reminder.due(无生产者)/
+        // announcement.published(租户扇出待决策)/ai+job+cache+money(各自 Task 领域)——WARN 继续点名
         assertThat(registry.registeredEventTypes("feige.v2.money.queue")).isEmpty();
         assertThat(registry.registeredEventTypes("feige.v2.cache.queue")).isEmpty();
-        assertThat(registry.registeredEventTypes("feige.v2.stats.queue")).isEmpty();
         assertThat(registry.registeredEventTypes("feige.v2.ai.queue")).isEmpty();
         assertThat(registry.registeredEventTypes("feige.v2.job.queue")).isEmpty();
     }

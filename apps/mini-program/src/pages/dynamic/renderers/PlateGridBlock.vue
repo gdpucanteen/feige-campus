@@ -4,9 +4,8 @@
       <view
         v-for="item in list"
         :key="item.plateId || item.id"
-        class="plate-grid__item"
-        @tap="goPlate(item.plateId || item.id)"
-      >
+        class="plate-grid__item t-press"
+        hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goPlate(item.plateId || item.id)">
         <view class="plate-grid__icon" :style="{ background: item.iconColor || '#4f46e5' }">
           <text>{{ item.icon || '📝' }}</text>
         </view>
@@ -14,10 +13,9 @@
         <text v-if="p.showPostNum" class="plate-grid__count">{{ item.postCount || 0 }}帖</text>
         <text
           v-if="p.showJoinBtn"
-          class="plate-grid__join"
+          class="plate-grid__join t-press"
           :class="{ 'plate-grid__join--joined': item.joined }"
-          @tap.stop="toggleJoin(item)"
-        >{{ item.joined ? '已关注' : '关注' }}</text>
+          hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap.stop="toggleJoin(item)">{{ item.joined ? '已关注' : '关注' }}</text>
       </view>
     </view>
     <view v-if="!list.length" class="plate-empty">
@@ -79,11 +77,11 @@ onMounted(async () => {
 
 <style scoped>
 .plate-grid { display: grid; gap: 16rpx; }
-.plate-grid__item { background: #fff; border-radius: 16rpx; padding: 24rpx 16rpx; text-align: center; }
-.plate-grid__icon { width: 80rpx; height: 80rpx; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 12rpx; font-size: 40rpx; }
-.plate-grid__name { font-size: 26rpx; color: var(--text-primary); display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plate-grid__count { font-size: 22rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
-.plate-grid__join { font-size: 22rpx; color: var(--accent); border: 2rpx solid var(--accent); border-radius: 20rpx; padding: 4rpx 16rpx; display: inline-block; margin-top: 8rpx; }
-.plate-grid__join--joined { color: var(--text-tertiary); border-color: #ddd; }
-.plate-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
+.plate-grid__item { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx 16rpx; text-align: center; }
+.plate-grid__icon { width: 80rpx; height: 80rpx; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 12rpx; font-size: var(--fs-40); }
+.plate-grid__name { font-size: var(--fs-26); color: var(--text-primary); display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plate-grid__count { font-size: var(--fs-22); color: var(--text-tertiary); display: block; margin-top: 4rpx; }
+.plate-grid__join { font-size: var(--fs-22); color: var(--accent); border: 2rpx solid var(--accent); border-radius: 20rpx; padding: 4rpx 16rpx; display: inline-block; margin-top: 8rpx; }
+.plate-grid__join--joined { color: var(--text-tertiary); border-color: var(--separator); }
+.plate-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: var(--fs-26); }
 </style>

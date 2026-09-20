@@ -11,8 +11,7 @@
             v-for="tp in feedbackTypes"
             :key="tp.value"
             :class="['feedback-page__type', { 'feedback-page__type--active': form.type === tp.value }]"
-            @tap="form.type = tp.value"
-          >{{ tp.label }}</view>
+            class="t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="form.type = tp.value">{{ tp.label }}</view>
         </view>
       </view>
 
@@ -164,47 +163,47 @@ const handleSubmit = async () => {
   min-height: 100vh; background: var(--bg-primary);
 
   &__form { padding: 24rpx; }
-  &__section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 24rpx; }
-  &__label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__section { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 24rpx; }
+  &__label { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
 
   &__types { display: flex; flex-wrap: wrap; gap: 16rpx; }
   &__type {
-    padding: 12rpx 24rpx; font-size: 26rpx; color: var(--text-secondary);
+    padding: 12rpx 24rpx; font-size: var(--fs-26); color: var(--text-secondary);
     background: var(--bg-primary); border-radius: 8rpx;
   }
   &__type--active { color: #fff; background: var(--accent); font-weight: 600; }
 
   &__textarea {
-    width: 100%; min-height: 200rpx; font-size: 28rpx; line-height: 1.6;
+    width: 100%; min-height: 200rpx; font-size: var(--fs-28); line-height: 1.6;
     padding: 16rpx; background: var(--bg-primary); border-radius: 12rpx; box-sizing: border-box;
   }
-  &__count { font-size: 22rpx; color: var(--text-disabled); text-align: right; display: block; margin-top: 8rpx; }
+  &__count { font-size: var(--fs-22); color: var(--text-disabled); text-align: right; display: block; margin-top: 8rpx; }
 
   &__input {
-    width: 100%; height: 80rpx; font-size: 28rpx;
+    width: 100%; height: 80rpx; font-size: var(--fs-28);
     padding: 0 16rpx; background: var(--bg-primary); border-radius: 12rpx; box-sizing: border-box;
   }
 
   &__submit {
     width: 100%; height: 88rpx; line-height: 88rpx;
-    background: var(--accent); color: #fff; font-size: 30rpx; font-weight: 600;
+    background: var(--accent); color: #fff; font-size: var(--fs-30); font-weight: 600;
     border-radius: 12rpx; border: none; margin-bottom: 32rpx;
     &[disabled] { opacity: 0.5; }
   }
 
-  &__history { background: #fff; border-radius: 16rpx; padding: 24rpx; }
-  &__history-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__history { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; }
+  &__history-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__history-item { padding: 16rpx 0; border-bottom: 1rpx solid var(--border-light); }
   &__history-header { display: flex; justify-content: space-between; margin-bottom: 8rpx; }
-  &__history-type { font-size: 24rpx; color: var(--text-tertiary); }
-  &__history-status { font-size: 22rpx; padding: 2rpx 12rpx; border-radius: 4rpx;
-    &--pending { color: var(--warning); background: #fef3c7; }
-    &--processing { color: var(--info); background: rgba(59, 130, 246, 0.12); }
-    &--resolved { color: var(--success); background: #d1fae5; }
+  &__history-type { font-size: var(--fs-24); color: var(--text-tertiary); }
+  &__history-status { font-size: var(--fs-22); padding: 2rpx 12rpx; border-radius: 4rpx;
+    &--pending { color: var(--warning); background: var(--warning-bg); }
+    &--processing { color: var(--info); background: var(--info-bg); }
+    &--resolved { color: var(--success); background: var(--success-bg); }
     &--closed { color: var(--text-secondary); background: var(--bg-hover); }
   }
-  &__history-content { font-size: 28rpx; color: var(--text-primary); display: block; margin-bottom: 8rpx; }
-  &__history-reply { font-size: 24rpx; color: var(--accent); display: block; margin-bottom: 8rpx; background: rgba(124, 58, 237, 0.08); padding: 8rpx 12rpx; border-radius: 8rpx; }
-  &__history-time { font-size: 22rpx; color: var(--text-disabled); }
+  &__history-content { font-size: var(--fs-28); color: var(--text-primary); display: block; margin-bottom: 8rpx; }
+  &__history-reply { font-size: var(--fs-24); color: var(--accent); display: block; margin-bottom: 8rpx; background: var(--secondary-bg); padding: 8rpx 12rpx; border-radius: 8rpx; }
+  &__history-time { font-size: var(--fs-22); color: var(--text-disabled); }
 }
 </style>

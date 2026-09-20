@@ -66,12 +66,14 @@
           </el-table-column>
           <el-table-column label="操作" width="260" fixed="right">
             <template #default="{ row }">
-              <el-button
-                size="small"
-                :type="asRow(row).status === 'DISABLED' ? 'success' : 'danger'"
-                :disabled="list.busy.value"
-                @click="openAction(asRow(row), asRow(row).status === 'DISABLED' ? 'ENABLE' : 'DISABLE')"
-              >{{ asRow(row).status === 'DISABLED' ? '解封' : '封禁' }}</el-button>
+              <el-tooltip :content="SELF_NOTICE" :disabled="!isSelf(asRow(row))">
+                <el-button
+                  size="small"
+                  :type="asRow(row).status === 'DISABLED' ? 'success' : 'danger'"
+                  :disabled="list.busy.value || isSelf(asRow(row))"
+                  @click="openAction(asRow(row), asRow(row).status === 'DISABLED' ? 'ENABLE' : 'DISABLE')"
+                >{{ asRow(row).status === 'DISABLED' ? '解封' : '封禁' }}</el-button>
+              </el-tooltip>
               <el-tooltip
                 v-for="action in UNSUPPORTED_ACTIONS"
                 :key="action.action"
@@ -105,9 +107,10 @@
         <el-form-item label="操作理由（必填，进审计）">
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" placeholder="2~500 字符，说明依据；审计事实不允许空泛措辞" />
         </el-form-item>
-        <el-form-item label="MFA 口令（可选）">
-          <el-input v-model="otpCode" maxlength="16" placeholder="当前角色开启 MFA 时服务端要求必填" />
+        <el-form-item label="MFA 校验码">
+          <el-input v-model="otpCode" maxlength="16" placeholder="封禁/解封属高风险动作：必须已绑定 MFA 并填码，否则 403 AUTH_MFA_REQUIRED" />
         </el-form-item>
+        <p class="v2-users__dialog-note">{{ MFA_NOTICE }}</p>
       </el-form>
       <p class="v2-users__dialog-note">
         契约的「封禁时长」字段当前服务端不参与裁决，本页不显示该输入框——封禁一律按永久处理，解除用「解封」。
@@ -139,6 +142,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { actOnUser, listAdminUsers } from '../../api/admin'
+import { me } from '../../api/auth'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
 import {
   accountStatusTag,
@@ -156,6 +160,9 @@ type Schemas = components['schemas']
 type UserRow = Schemas['AdminUserRecord']
 type UserAction = Schemas['AdminUserActionRequest']['action']
 
+const SELF_NOTICE = capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? ''
+/** 真进程复现：未绑定 MFA 的管理员执行封禁 → 403 AUTH_MFA_REQUIRED；码在同一个 30 秒步内只用一次。 */
+const MFA_NOTICE = '封禁/解封是服务端的高风险动作：管理员必须先绑定 MFA（否则 403 AUTH_MFA_REQUIRED），且同一个校验码在 30 秒窗口内只能用一次——连续两次处置需要等新码。'
 const KEYWORD_GAP = 'GET /api/v2/admin/users#keyword'
 const VERIFICATION_GAP = 'GET /api/v2/admin/users#verification'
 /** 只要有一个过滤参数没落到服务端查询里，整页筛选就按"本地筛选"处理并显示口径（登记表是唯一开关）。 */
@@ -203,6 +210,8 @@ const activeRow = ref<UserRow | null>(null)
 const activeAction = ref<UserAction | null>(null)
 const reason = ref('')
 const otpCode = ref('')
+/** 本人账号 ID：服务端拒绝对自己封禁/解封（403），取不到就留空，按钮照旧可用，闸门仍在服务端。 */
+const selfId = ref('')
 
 const ACTION_LABEL: Record<UserAction, string> = {
   DISABLE: '封禁账号',
@@ -220,6 +229,10 @@ const activeNotice = computed(() => {
   return capabilityNotice(`POST /api/v2/admin/users#${action}`) ?? ''
 })
 
+function isSelf(row: UserRow): boolean {
+  return selfId.value !== '' && row.userId === selfId.value
+}
+
 function openAction(row: UserRow, action: UserAction): void {
   const blocked = capabilityNotice(`POST /api/v2/admin/users#${action}`)
   if (blocked) {
@@ -228,6 +241,10 @@ function openAction(row: UserRow, action: UserAction): void {
   }
   if (row.status === 'DELETED') {
     ElMessage.warning('已注销账号不再提供处置入口')
+    return
+  }
+  if (isSelf(row)) {
+    ElMessage.warning(SELF_NOTICE)
     return
   }
   activeRow.value = row
@@ -295,13 +312,19 @@ defineExpose({
   activeAction,
   reason,
   otpCode,
+  isSelf,
+  selfId,
   openAction,
   confirm,
   receiptText,
+  SELF_NOTICE,
+  MFA_NOTICE,
 })
 
 onMounted(() => {
   void list.reload()
+  // 只用于把"自己那一行"的按钮按住；失败不阻塞列表（服务端本来就会拒绝对自己的处置）
+  me().then((user) => { selfId.value = user.userId }).catch(() => { selfId.value = '' })
 })
 </script>
 

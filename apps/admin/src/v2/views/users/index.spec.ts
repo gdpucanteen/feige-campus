@@ -21,6 +21,11 @@ const mockAdminApi = {
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
+/** 页面拉 /auth/me 只为认出"本人那一行"（服务端拒绝对自己封禁/解封）；不 mock 就是在测试里真发一次请求。 */
+const mockAuthApi = { me: vi.fn() }
+vi.mock('../../api/auth', () => mockAuthApi)
+const ADMIN_ID = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00ff'
+
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
@@ -70,6 +75,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listAdminUsers.mockResolvedValue(pageBody([row()]))
   mockAdminApi.actOnUser.mockResolvedValue(receipt())
+  // 缺省让"当前登录者"是另一个账号，免得既有用例被 self 闸门按住
+  mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID })
 })
 
 describe('用户管理页（V2）', () => {
@@ -191,6 +198,26 @@ describe('用户管理页（V2）', () => {
     await wrapper.vm.list.loadMore()
     expect(mockAdminApi.listAdminUsers).toHaveBeenLastCalledWith({ keyword: undefined, verification: undefined, limit: 20, cursor: 'cursor-1' })
     expect(wrapper.vm.list.rows.value).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('本人那一行不放处置入口：服务端会 403「不能对自己的账号执行封禁/解封」', async () => {
+    mockAuthApi.me.mockResolvedValue({ userId: row().userId })
+    const wrapper = await mountPage()
+    expect(wrapper.vm.selfId).toBe(row().userId)
+    expect(wrapper.vm.isSelf(row())).toBe(true)
+    wrapper.vm.openAction(row(), 'DISABLE')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('自己的账号'))
+    expect(mockAdminApi.actOnUser).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('封禁/解封的 MFA 前置写在弹窗里：未绑定 MFA 时服务端直接 403', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.MFA_NOTICE).toContain('AUTH_MFA_REQUIRED')
+    expect(wrapper.vm.MFA_NOTICE).toContain('30 秒')
+    expect(wrapper.vm.SELF_NOTICE).toContain('封禁/解封')
     wrapper.unmount()
   })
 

@@ -9,19 +9,20 @@
 
     <!-- P2-9.4: 防诈骗警示条 —— 会话命中站外引流/私下交易关键词时显示 -->
     <view v-if="fraudWarning" class="chat-page__fraud-banner">
-      <text>⚠️ {{ t('请勿脱离平台私下交易或转账，担保外交易不受保护') }}</text>
+      <view class="fi fi--xs fi-alert" /><text>{{ t('请勿脱离平台私下交易或转账，担保外交易不受保护') }}</text>
     </view>
 
     <!-- 订单跳转条（跑腿订单聊天） -->
-    <view v-if="orderId" class="chat-page__order-bar" @tap="goOrderDetail">
-      <text>📋 {{ t('点击查看订单详情') }}</text>
-      <text class="chat-page__order-arrow">›</text>
+    <view v-if="orderId" class="chat-page__order-bar t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goOrderDetail">
+      <view class="fi fi--xs fi-wallet" />
+      <text>{{ t('点击查看订单详情') }}</text>
+      <view class="fi fi--xs fi-chevron-right chat-page__order-arrow" />
     </view>
 
     <!-- P0-3: 二手商品上下文条（"我想要"商品卡片会话） -->
-    <view v-if="isSecondhand && itemInfo" class="chat-page__item-bar" @tap="goContextItemDetail">
+    <view v-if="isSecondhand && itemInfo" class="chat-page__item-bar t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goContextItemDetail">
       <image v-if="itemInfo.img" class="chat-page__item-img" :src="itemInfo.img" mode="aspectFill" />
-      <view v-else class="chat-page__item-img chat-page__item-img--placeholder"><text>📦</text></view>
+      <view v-else class="chat-page__item-img chat-page__item-img--placeholder"><view class="fi fi--md fi-box" /></view>
       <view class="chat-page__item-info">
         <text class="chat-page__item-title">{{ itemInfo.title }}</text>
         <text class="chat-page__item-price">¥{{ itemInfo.price }}</text>
@@ -70,16 +71,15 @@
             <!-- P0-3: 二手商品卡片消息（messageType=10，内容为 itemId） -->
             <view
               v-if="msg.messageType === 10"
-              class="msg-item-card"
-              @tap.stop="goItemCardDetail(msg.messageContent)"
-            >
+              class="msg-item-card t-press"
+              hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap.stop="goItemCardDetail(msg.messageContent)">
               <image
                 v-if="itemCache[msg.messageContent]?.img"
                 class="msg-item-card__img"
                 :src="itemCache[msg.messageContent].img"
                 mode="aspectFill"
               />
-              <view v-else class="msg-item-card__img msg-item-card__img--placeholder"><text>📦</text></view>
+              <view v-else class="msg-item-card__img msg-item-card__img--placeholder"><view class="fi fi--md fi-box" /></view>
               <view class="msg-item-card__info">
                 <text class="msg-item-card__title">{{ itemCache[msg.messageContent]?.title || t('商品卡片') }}</text>
                 <text v-if="itemCache[msg.messageContent]" class="msg-item-card__price">¥{{ itemCache[msg.messageContent].price }}</text>
@@ -126,16 +126,15 @@
               <!-- P0-3: 自己发送的商品卡片消息同样渲染为商品条 -->
               <view
                 v-if="msg.messageType === 10"
-                class="msg-item-card"
-                @tap.stop="goItemCardDetail(msg.messageContent)"
-              >
+                class="msg-item-card t-press"
+                hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap.stop="goItemCardDetail(msg.messageContent)">
                 <image
                   v-if="itemCache[msg.messageContent]?.img"
                   class="msg-item-card__img"
                   :src="itemCache[msg.messageContent].img"
                   mode="aspectFill"
                 />
-                <view v-else class="msg-item-card__img msg-item-card__img--placeholder"><text>📦</text></view>
+                <view v-else class="msg-item-card__img msg-item-card__img--placeholder"><view class="fi fi--md fi-box" /></view>
                 <view class="msg-item-card__info">
                   <text class="msg-item-card__title">{{ itemCache[msg.messageContent]?.title || t('商品卡片') }}</text>
                   <text v-if="itemCache[msg.messageContent]" class="msg-item-card__price">¥{{ itemCache[msg.messageContent].price }}</text>
@@ -175,11 +174,11 @@
     <!-- 输入栏 -->
     <view class="chat-page__input-bar">
       <!-- V3-R2-1: 二手商品会话提供"出价"入口（买家对卖家商品议价） -->
-      <button v-if="canOffer" class="chat-page__offer-btn" :disabled="sending" @tap="showOfferDialog">💰 {{ t('出价') }}</button>
+      <button v-if="canOffer" class="chat-page__offer-btn t-press" hover-class="h-pill" :hover-stay-time="80" :disabled="sending" @tap="showOfferDialog"><view class="fi fi--sm fi-wallet" />{{ t('出价') }}</button>
       <!-- P1-2: 发送图片 -->
-      <text class="chat-page__emoji-btn" @tap="chooseAndSendImage">📷</text>
-      <text class="chat-page__emoji-btn" @tap="showQuickPanel = !showQuickPanel">⚡</text>
-      <text class="chat-page__emoji-btn" @tap="showEmojiPanel = !showEmojiPanel">😊</text>
+      <view class="chat-page__emoji-btn t-press" hover-class="h-icon" :hover-start-time="0" :hover-stay-time="70" @tap="chooseAndSendImage"><view class="fi fi--md fi-camera" /></view>
+      <view class="chat-page__emoji-btn t-press" hover-class="h-icon" :hover-start-time="0" :hover-stay-time="70" @tap="showQuickPanel = !showQuickPanel"><view class="fi fi--md fi-bolt" /></view>
+      <view class="chat-page__emoji-btn t-press" hover-class="h-icon" :hover-start-time="0" :hover-stay-time="70" @tap="showEmojiPanel = !showEmojiPanel"><view class="fi fi--md fi-smile" /></view>
       <input
         v-model="inputText"
         class="chat-page__input"
@@ -190,7 +189,8 @@
         @focus="showEmojiPanel = false"
       />
       <button
-        class="chat-page__send-btn"
+        class="chat-page__send-btn t-press"
+        hover-class="h-pill" :hover-stay-time="80"
         :disabled="!inputText.trim() || sending"
         @tap="sendMessage"
       >{{ t('发送') }}</button>
@@ -201,9 +201,8 @@
       <text
         v-for="emoji in emojiList"
         :key="emoji"
-        class="chat-page__emoji-item"
-        @tap="insertEmoji(emoji)"
-      >{{ emoji }}</text>
+        class="chat-page__emoji-item t-press"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="insertEmoji(emoji)">{{ emoji }}</text>
     </view>
 
     <!-- P1-D: 快捷短语面板 -->
@@ -211,14 +210,13 @@
       <text
         v-for="phrase in quickPhrases"
         :key="phrase"
-        class="chat-page__quick-item"
-        @tap="applyQuickPhrase(phrase)"
-      >{{ phrase }}</text>
+        class="chat-page__quick-item t-press"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="applyQuickPhrase(phrase)">{{ phrase }}</text>
     </view>
 
     <!-- V3-R2-1: 出价弹窗（BUG-13 模式: showModal editable 部分微信版本不兼容，用自定义弹层） -->
-    <view v-if="offerDialog.visible" class="chat-offer-dialog" @tap="closeOfferDialog">
-      <view class="chat-offer-dialog__content" @tap.stop>
+    <view v-if="offerDialog.visible" class="chat-offer-dialog t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="closeOfferDialog">
+      <view class="chat-offer-dialog__content t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="chat-offer-dialog__title">{{ t('向卖家出价') }}</view>
         <view v-if="itemInfo" class="chat-offer-dialog__item">{{ itemInfo.title }} · ¥{{ itemInfo.price }}</view>
         <input v-model="offerDialog.price" class="chat-offer-dialog__input" type="digit"
@@ -946,17 +944,15 @@ const goOrderDetail = () => {
     align-items: center;
     justify-content: center;
     gap: 8rpx;
-    background: #fff;
-    padding: 16rpx 24rpx;
-    font-size: 26rpx;
+    background: var(--bg-card);
+    padding: 18rpx 24rpx;
+    font-size: var(--font-sm);
+    font-weight: 500;
     color: var(--accent);
-    border-bottom: 1rpx solid var(--border-light);
+    border-bottom: var(--hairline) solid var(--border-light);
   }
 
-  &__order-arrow {
-    font-size: 32rpx;
-    color: var(--accent);
-  }
+  &__order-arrow { color: var(--accent); }
 
   /* P0-3: 二手商品上下文条 */
   &__item-bar {
@@ -979,7 +975,7 @@ const goOrderDetail = () => {
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 40rpx;
+      font-size: var(--fs-40);
     }
   }
 
@@ -992,7 +988,7 @@ const goOrderDetail = () => {
   }
 
   &__item-title {
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     color: var(--text-primary, #1a1a1a);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1000,23 +996,23 @@ const goOrderDetail = () => {
   }
 
   &__item-price {
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     font-weight: 700;
     color: var(--price, var(--price));
   }
 
   &__item-arrow {
-    font-size: 32rpx;
+    font-size: var(--fs-32);
     color: var(--text-tertiary, #999);
   }
 
   &__ws-status {
     text-align: center;
     padding: 8rpx 24rpx;
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-tertiary);
-    background: rgba(245, 158, 11, 0.10);
-    border-bottom: 1rpx solid rgba(245, 158, 11, 0.12);
+    background: var(--warning-bg);
+    border-bottom: 1rpx solid var(--warning-bg);
   }
 
   &__messages {
@@ -1027,58 +1023,74 @@ const goOrderDetail = () => {
   &__divider {
     text-align: center;
     padding: 20rpx 0;
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-disabled);
   }
 
   &__loading {
     text-align: center;
     padding: 16rpx;
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-disabled);
   }
 
   &__input-bar {
     display: flex;
     align-items: center;
-    background: #fff;
+    background: var(--bg-glass-strong);
+    border-top: var(--hairline) solid var(--separator);
+    box-shadow: inset 0 1rpx 0 var(--glass-highlight);
     padding: 16rpx 20rpx;
-    gap: 16rpx;
-    box-shadow: 0 -2rpx 12rpx rgba(0, 0, 0, 0.06);
+    gap: 12rpx;
     padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
+
+    @supports (backdrop-filter: blur(1px)) {
+      backdrop-filter: var(--blur-heavy);
+      -webkit-backdrop-filter: var(--blur-heavy);
+    }
   }
 
   &__input {
     flex: 1;
-    height: 72rpx;
-    background: var(--bg-primary);
-    border-radius: 12rpx;
-    padding: 0 24rpx;
-    font-size: 28rpx;
+    height: 76rpx;
+    background: var(--bg-fill);
+    border-radius: var(--radius-full);
+    padding: 0 28rpx;
+    font-size: var(--font-md);
     color: var(--text-primary);
   }
 
   &__send-btn {
     flex-shrink: 0;
-    height: 72rpx;
-    line-height: 72rpx;
-    padding: 0 36rpx;
-    background: var(--accent);
-    color: #fff;
-    font-size: 28rpx;
-    border-radius: 12rpx;
+    height: 76rpx;
+    line-height: 76rpx;
+    padding: 0 34rpx;
+    background: var(--gradient-accent);
+    color: var(--accent-contrast);
+    font-size: var(--font-md);
+    font-weight: 600;
+    border-radius: var(--radius-full);
     border: none;
+    box-shadow: 0 6rpx 16rpx -6rpx var(--accent-glow);
 
     &[disabled] {
-      background: var(--border-dark);
-      color: #fff;
+      /* 禁用态用透明度而不是灰底白字: 灰块在暗色下几乎看不见，且读起来像"坏了" */
+      background: var(--accent);
+      opacity: 0.4;
+      box-shadow: none;
+      color: var(--accent-contrast);
     }
   }
 
   &__emoji-btn {
-    font-size: 44rpx;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 68rpx;
+    height: 68rpx;
     flex-shrink: 0;
-    padding: 0 8rpx;
+    border-radius: 50%;
+    color: var(--text-secondary);
   }
 
   /* V3-R2-1: 出价入口 */
@@ -1090,14 +1102,14 @@ const goOrderDetail = () => {
     margin: 0;
     background: rgba(255, 68, 0, 0.08);
     color: var(--price, var(--price));
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     border-radius: 12rpx;
     border: 1rpx solid var(--price, var(--price));
 
     &[disabled] {
       opacity: 0.6;
       color: var(--text-tertiary);
-      border-color: #ddd;
+      border-color: var(--separator);
       background: var(--bg-primary);
     }
   }
@@ -1106,7 +1118,7 @@ const goOrderDetail = () => {
     display: flex;
     flex-wrap: wrap;
     padding: 16rpx 20rpx;
-    background: #fff;
+    background: var(--bg-card);
     border-top: 1rpx solid var(--border-light);
     max-height: 400rpx;
     overflow-y: auto;
@@ -1119,14 +1131,14 @@ const goOrderDetail = () => {
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 44rpx;
+    font-size: var(--fs-44);
   }
 
   /* P1-D: 快捷短语 */
   &__quick-item {
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     color: var(--text-primary);
-    background: #f5f6fa;
+    background: var(--bg-primary);
     border-radius: 28rpx;
     padding: 14rpx 28rpx;
     margin: 8rpx;
@@ -1142,8 +1154,8 @@ const goOrderDetail = () => {
 .msg-time {
   text-align: center;
   padding: 20rpx 0 12rpx;
-  font-size: 22rpx;
-  color: #aaa;
+  font-size: var(--fs-22);
+  color: var(--text-tertiary);
 }
 
 /* P0-3: 二手商品卡片消息（mini 商品条） */
@@ -1165,7 +1177,7 @@ const goOrderDetail = () => {
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 40rpx;
+      font-size: var(--fs-40);
     }
   }
 
@@ -1178,7 +1190,7 @@ const goOrderDetail = () => {
   }
 
   &__title {
-    font-size: 24rpx;
+    font-size: var(--fs-24);
     color: var(--text-primary, #1a1a1a);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1186,7 +1198,7 @@ const goOrderDetail = () => {
   }
 
   &__price {
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     font-weight: 700;
     color: var(--price, var(--price));
   }
@@ -1194,7 +1206,7 @@ const goOrderDetail = () => {
 
 /* P0-3: 二手出价消息（价格卡样式） */
 .msg-offer-text {
-  font-size: 28rpx;
+  font-size: var(--fs-28);
   font-weight: 600;
   color: var(--price, var(--price));
 }
@@ -1208,13 +1220,17 @@ const goOrderDetail = () => {
 
 /* P2-9.4: 防诈骗警示条 */
 .chat-page__fraud-banner {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
   padding: 14rpx 24rpx;
-  background: #fffbeb;
-  border-bottom: 1rpx solid #fde68a;
+  background: var(--warning-bg);
+  border-bottom: var(--hairline) solid var(--border-light);
 }
 .chat-page__fraud-banner text {
-  font-size: 22rpx;
-  color: #b45309;
+  font-size: var(--font-sm);
+  color: var(--warning);
+  line-height: 1.45;
 }
 
 /* V3-R2-1: 出价卡片（文本 + 卖家"接受改价"操作） */
@@ -1229,7 +1245,7 @@ const goOrderDetail = () => {
     line-height: 54rpx;
     padding: 0 24rpx;
     margin: 0;
-    font-size: 24rpx;
+    font-size: var(--fs-24);
     color: #fff;
     background: var(--price, var(--price));
     border: none;
@@ -1255,13 +1271,13 @@ const goOrderDetail = () => {
   background: rgba(0, 0, 0, 0.5); z-index: 999;
   display: flex; align-items: center; justify-content: center;
 
-  &__content { width: 80%; background: #fff; border-radius: 24rpx; padding: 32rpx; box-sizing: border-box; }
-  &__title { font-size: 32rpx; font-weight: 600; text-align: center; color: var(--text-primary); margin-bottom: 20rpx; }
-  &__item { font-size: 24rpx; color: var(--text-secondary); text-align: center; margin-bottom: 20rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 32rpx; color: var(--text-primary); box-sizing: border-box; }
-  &__tip { margin-top: 16rpx; font-size: 22rpx; color: var(--text-tertiary); text-align: center; }
+  &__content { width: 80%; background: var(--bg-card); border-radius: 24rpx; padding: 32rpx; box-sizing: border-box; }
+  &__title { font-size: var(--fs-32); font-weight: 600; text-align: center; color: var(--text-primary); margin-bottom: 20rpx; }
+  &__item { font-size: var(--fs-24); color: var(--text-secondary); text-align: center; margin-bottom: 20rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__input { width: 100%; height: 80rpx; background: var(--bg-fill); border-radius: 12rpx; padding: 0 24rpx; font-size: var(--fs-32); color: var(--text-primary); box-sizing: border-box; }
+  &__tip { margin-top: 16rpx; font-size: var(--fs-22); color: var(--text-tertiary); text-align: center; }
   &__actions { display: flex; gap: 20rpx; margin-top: 28rpx; }
-  &__btn { flex: 1; height: 76rpx; line-height: 76rpx; border-radius: 38rpx; font-size: 28rpx; border: none; padding: 0;
+  &__btn { flex: 1; height: 76rpx; line-height: 76rpx; border-radius: 38rpx; font-size: var(--fs-28); border: none; padding: 0;
     &--cancel { background: var(--bg-primary); color: var(--text-secondary); }
     &--confirm { background: var(--price, var(--price)); color: #fff;
       &[disabled] { opacity: 0.6; }
@@ -1294,7 +1310,7 @@ const goOrderDetail = () => {
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 28rpx;
+      font-size: var(--fs-28);
       font-weight: 600;
       color: #fff;
       background: linear-gradient(135deg, var(--accent), var(--secondary));
@@ -1308,13 +1324,13 @@ const goOrderDetail = () => {
   &__content {
     max-width: 60%;
     padding: 20rpx 28rpx;
-    font-size: 30rpx;
+    font-size: var(--fs-30);
     line-height: 1.5;
     word-break: break-all;
     position: relative;
 
     &--left {
-      background: #fff;
+      background: var(--bg-card);
       color: var(--text-primary);
       border-radius: 4rpx 24rpx 24rpx 24rpx;
       margin-left: 16rpx;
@@ -1322,65 +1338,37 @@ const goOrderDetail = () => {
     }
 
     &--right {
-      background: #95ec69;
-      color: var(--text-primary);
+      background: var(--bubble-mine);
+      color: var(--bubble-mine-contrast);
       border-radius: 24rpx 4rpx 24rpx 24rpx;
       margin-right: 16rpx;
     }
   }
-}
 
-@media (prefers-color-scheme: dark) {
-  .chat-page {
-    background: #121212;
-
-    /* P2-9.4: 防诈警示条暗色 */
-    &__fraud-banner, .chat-page__fraud-banner {
-      background: #451a03;
-      border-bottom-color: #92400e;
-    }
-    .chat-page__fraud-banner text { color: #fbbf24; }
-
-    &__order-bar {
-      background: #1e1e1e;
-      border-bottom-color: #333;
-    }
-
-    &__input-bar {
-      background: #1e1e1e;
-    }
-
-    &__input {
-      background: #2a2a2a;
-      color: #f5f5f5;
-    }
+  /* 引用与撤回提示此前只在暗色块里定义过，等于亮色模式下完全没有样式
+     （引用块没有缩进感、撤回提示和正文同权重）。这里补成中性的当前色派生，
+     两种底色都能自适应，不必再分暗色。 */
+  &__quote {
+    background: rgba(120, 120, 128, 0.16);
+    border-left: 4rpx solid currentColor;
+    border-radius: var(--radius-sm);
+    padding: 8rpx 14rpx;
+    margin-bottom: 10rpx;
+    opacity: 0.75;
   }
-
-  .msg-bubble__content--left {
-    background: #2a2a2a;
-    color: #f5f5f5;
+  &__quote-text {
+    font-size: var(--font-sm);
+    line-height: 1.45;
   }
-
-  .msg-bubble__content--right {
-    background: #3d6b1f;
-    color: #f5f5f5;
-  }
-
-  /* AF1: 撤回/引用样式 */
-  .msg-bubble__recalled {
-    width: 100%; text-align: center; font-size: 22rpx; color: #999;
-    padding: 8rpx 0; font-style: italic;
-  }
-  .msg-bubble__quote {
-    background: rgba(0,0,0,0.08); border-radius: 8rpx; padding: 6rpx 12rpx;
-    margin-bottom: 6rpx; border-left: 3rpx solid rgba(255,255,255,0.4);
-  }
-  .msg-bubble__quote-text {
-    font-size: 22rpx; color: rgba(255,255,255,0.7);
-  }
-
-  .msg-time {
-    color: #555;
+  &__recalled {
+    width: 100%;
+    text-align: center;
+    padding: 8rpx 0;
+    font-size: var(--font-sm);
+    font-style: italic;
+    color: var(--text-tertiary);
   }
 }
+
+/* 暗色不再单列覆盖块：基样式已令牌化（含 --bubble-mine 气泡对），由 app.scss 双通道切换。 */
 </style>

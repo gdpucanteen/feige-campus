@@ -136,7 +136,12 @@ public record SecondhandOrder(
                     "预授权未捕获资金，担保态必须为 NONE");
         }
         if (orderState.inFulfilment() || orderState == TradeOrderState.COMPLETED) {
-            Invariant.check(paymentState == PaymentState.PAID || paymentState.refunded() || !needsPayment,
+            // REFUND_REQUESTED 同样是"买家已实付、钱还在平台手上"：它只能从 PAID 迁入。
+            // 仲裁裁决部分退款时订单留在履约态，只认 PAID/refunded() 会让 REFUND_PARTIAL
+            // 这条分支在领域层就落不进聚合（W2-5 真库 IT 第一次跑到才暴露）。
+            Invariant.check(paymentState == PaymentState.PAID
+                            || paymentState == PaymentState.REFUND_REQUESTED || paymentState.refunded()
+                            || !needsPayment,
                     ErrorCode.TRADE_STATE_TRANSITION_DENIED, "履约/完成态必须已完成付款");
         }
         if (orderState == TradeOrderState.SHIPPED || orderState == TradeOrderState.COMPLETED) {
@@ -307,10 +312,17 @@ public record SecondhandOrder(
 
     /**
      * 生成放款命令。金额上限由聚合把门：调用方（佣金算错、重放脚本）都无法让放款超过在途资金。
+     *
+     * <p>退款在途（{@code REFUND_REQUESTED}，含仲裁裁决部分退款）时一律拒绝：
+     * {@link #heldBalance()} 只减**已落账**的退款（{@code refundedAmount} 由渠道回执推进），
+     * 此刻按它算出的净额放款，等于同一笔担保资金两头出账——买家拿回裁决的那部分，
+     * 卖家拿走全额扣佣。放款要等退款回执落地，让 {@code heldBalance} 先反映事实。
      */
     public SettlementCommand escrowReleaseCommand(PublicId sellerAccountId, Money payout, Instant at, String traceId) {
         Invariant.check(settlementState == SettlementState.SETTLEMENT_REQUESTED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "订单未进入申请放款态，不生成放款命令");
+        Invariant.check(paymentState != PaymentState.REFUND_REQUESTED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "退款在途不得生成放款命令：在途金额未进 refundedAmount，先放后退会两头出账");
         Invariant.check(payout != null && !payout.isNegative(), ErrorCode.VALIDATION_FAILED, "放款金额非法: " + payout);
         Invariant.check(!payout.isGreaterThan(heldBalance()), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "放款金额 " + payout + " 超过在途担保资金 " + heldBalance());

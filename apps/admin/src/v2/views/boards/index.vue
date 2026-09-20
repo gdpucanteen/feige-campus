@@ -18,6 +18,8 @@
       <div v-if="list.phase.value === 'loading'" class="v2-boards__phase">加载中…</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-boards__phase v2-boards__phase--error">
         <p>{{ list.errorText.value }}</p>
+        <!-- 真进程复现：这条列表路由在任何已提交 schema 上都必然 500，重试不会改变结果 -->
+        <p v-if="LIST_NOTICE" class="v2-boards__note">{{ LIST_NOTICE }}</p>
         <el-button @click="list.reload()">重试</el-button>
       </div>
       <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校还没有板块" />
@@ -65,6 +67,9 @@
  * （BoardApplicationService 未落地，出处登记在 shared/capability.ts），
  * 建了表单就等于挂一个必然失败的按钮。契约里的 slug/description/requiresVerification
  * 在管理端行视图里没有对应列，页面显示「未下发」而不是补默认值。
+ *
+ * 真进程冒烟（2026-09-20）补一条：`GET /api/v2/admin/boards` 自己也是必然 500
+ * （投影引用 board.created_at，schema 里没有这一列），所以本页在修好之前只会停在错误态。
  */
 import { onMounted, ref } from 'vue'
 import { listBoards } from '../../api/admin'
@@ -77,6 +82,7 @@ type Schemas = components['schemas']
 type BoardRow = Schemas['Board']
 
 const CREATE_NOTICE = capabilityNotice('POST /api/v2/admin/boards') ?? ''
+const LIST_NOTICE = capabilityNotice('GET /api/v2/admin/boards') ?? ''
 
 const nameFilter = ref('')
 
@@ -95,7 +101,7 @@ function optional(value: unknown): string {
   return value === undefined || value === null || value === '' ? '未下发' : String(value)
 }
 
-defineExpose({ list, nameFilter, optional, CREATE_NOTICE })
+defineExpose({ list, nameFilter, optional, CREATE_NOTICE, LIST_NOTICE })
 
 onMounted(() => {
   void list.reload()

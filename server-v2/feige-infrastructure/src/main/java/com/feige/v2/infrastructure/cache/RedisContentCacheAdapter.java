@@ -94,7 +94,8 @@ public final class RedisContentCacheAdapter implements ContentCachePort {
         return new Wire(value.contentId().value(), value.policyVersion(), value.verificationClass(),
                 value.allowed(), value.authorMasked(), value.projectedText(),
                 value.exposedAuthorId() == null ? null : value.exposedAuthorId().value(),
-                value.authorHandle(), value.cachedAt() == null ? 0 : value.cachedAt().toEpochMilli());
+                value.authorHandle(), value.authorVerification(),
+                value.cachedAt() == null ? 0 : value.cachedAt().toEpochMilli());
     }
 
     /**
@@ -131,7 +132,7 @@ public final class RedisContentCacheAdapter implements ContentCachePort {
 
     private record Wire(String contentId, long policyVersion, String verificationClass, boolean allowed,
                         boolean authorMasked, String projectedText, String exposedAuthorId, String authorHandle,
-                        long cachedAt) {
+                        String authorVerification, long cachedAt) {
     }
 
     private static final class RedisValues implements Values {

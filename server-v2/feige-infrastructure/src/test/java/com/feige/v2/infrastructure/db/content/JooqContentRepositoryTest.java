@@ -7,6 +7,7 @@ import static com.feige.v2.infrastructure.db.content.ContentRows.REVIEW_REASON;
 import static com.feige.v2.infrastructure.db.content.ContentRows.ROW;
 import static com.feige.v2.infrastructure.db.content.ContentRows.TENANT;
 import static com.feige.v2.infrastructure.db.content.ContentRows.T1;
+import static com.feige.v2.infrastructure.db.content.ContentRows.TITLE;
 import static com.feige.v2.infrastructure.db.content.ContentRows.fresh;
 import static com.feige.v2.infrastructure.db.content.ContentRows.published;
 import static com.feige.v2.infrastructure.db.content.ContentRows.publishedRow;
@@ -62,6 +63,8 @@ class JooqContentRepositoryTest {
         // 枚举/默认值绑定齐：类型、状态、审核列、reply_policy 默认、CAS 初版。
         assertThat(bindings).contains("POST", "PUBLISHED", "LOST", "APPROVED", "ADMIN_CONFIRMED",
                 "ANYONE", "SCHOOL_ONLY", 1L, 1L, 3L);
+        // 标题走明文列（V1 基线即 VARCHAR(200) NULL），正文/附言/失物招领才走密文。
+        assertThat(bindings).contains(TITLE);
         // 正文密文按 AAD 解回原文；明文绝不出现在任何绑定里。
         assertThat(openBinding(bindings, JooqContentRepository.bodyAad(world.contentId))).isEqualTo(BODY);
         assertThat(openBinding(bindings, JooqContentRepository.repostNoteAad(world.contentId)))

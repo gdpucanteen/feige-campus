@@ -1,7 +1,7 @@
 <template>
   <view :style="getWrapperStyle(p)">
     <view style="display: flex; align-items: center; padding: 16rpx 24rpx; background: #fffbe6; border-radius: 8rpx">
-      <text style="font-size: 28rpx; color: #faad14; margin-right: 8rpx">📢</text>
+      <view class="fi fi--md fi-megaphone" style="font-size: 28rpx; color: #faad14; margin-right: 8rpx" />
       <text style="font-size: 26rpx; color: #666; flex: 1">{{ p.content || '公告内容' }}</text>
     </view>
   </view>

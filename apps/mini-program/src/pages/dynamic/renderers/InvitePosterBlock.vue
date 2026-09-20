@@ -10,7 +10,7 @@
         <text class="invite-poster__qrcode-tip">扫码一起加入</text>
       </view>
       <view v-if="p.showShare" class="invite-poster__action">
-        <text class="invite-poster__share-btn" @tap="handleShare">分享给好友</text>
+        <text class="invite-poster__share-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="handleShare">分享给好友</text>
       </view>
     </view>
   </view>
@@ -32,11 +32,11 @@ const handleShare = () => {
 <style scoped>
 .invite-poster { text-align: center; }
 .invite-poster__top { margin-bottom: 32rpx; }
-.invite-poster__title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); display: block; }
-.invite-poster__code { font-size: 40rpx; font-weight: 800; color: var(--accent); display: block; margin-top: 16rpx; letter-spacing: 8rpx; }
+.invite-poster__title { font-size: var(--fs-32); font-weight: 700; color: var(--text-primary); display: block; }
+.invite-poster__code { font-size: var(--fs-40); font-weight: 800; color: var(--accent); display: block; margin-top: 16rpx; letter-spacing: 8rpx; }
 .invite-poster__qrcode { display: flex; flex-direction: column; align-items: center; gap: 8rpx; margin: 32rpx 0; }
-.invite-poster__qrcode-placeholder { font-size: 120rpx; }
-.invite-poster__qrcode-tip { font-size: 24rpx; color: var(--text-tertiary); }
+.invite-poster__qrcode-placeholder { font-size: var(--fs-120); }
+.invite-poster__qrcode-tip { font-size: var(--fs-24); color: var(--text-tertiary); }
 .invite-poster__action { margin-top: 16rpx; }
-.invite-poster__share-btn { display: inline-block; padding: 16rpx 64rpx; background: var(--accent); color: #fff; font-size: 28rpx; font-weight: 600; border-radius: 40rpx; }
+.invite-poster__share-btn { display: inline-block; padding: 16rpx 64rpx; background: var(--accent); color: #fff; font-size: var(--fs-28); font-weight: 600; border-radius: 40rpx; }
 </style>

@@ -23,7 +23,7 @@
             <image class="detail__swiper-img" :src="img" mode="aspectFill" @tap="previewImg" />
           </swiper-item>
         </swiper>
-        <view v-else class="detail__swiper detail__swiper--placeholder"><text class="detail__placeholder-icon">📦</text></view>
+        <view v-else class="detail__swiper detail__swiper--placeholder"><view class="detail__placeholder-icon fi fi--md fi-box" /></view>
         <view v-if="gallery.length > 1" class="detail__counter">{{ swiperIndex + 1 }}/{{ gallery.length }}</view>
       </view>
 
@@ -54,7 +54,7 @@
       </view>
 
       <!-- P1-4: 卖家名片卡（头像/昵称/信用摘要/在售数，点击进卖家在售列表） -->
-      <view class="detail__seller" @tap="goSellerStore">
+      <view class="detail__seller t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goSellerStore">
         <image v-if="sellerInfo.avatar" class="detail__seller-avatar" :src="ossImage(sellerInfo.avatar, 96, 96)" mode="aspectFill" />
         <view v-else class="detail__seller-avatar detail__seller-avatar--placeholder">
           <text>{{ sellerPlaceholderChar }}</text>
@@ -75,13 +75,13 @@
 
       <!-- 交易保障条 -->
       <view class="detail__guarantee">
-        <text>🔒 {{ t('平台担保交易') }} · {{ t('7天自动确认') }} · {{ t('校区见面/自提') }}</text>
+        <view class="u-inline-row"><view class="fi fi--xs fi-lock" /><text>{{ t('平台担保交易') }} · {{ t('7天自动确认') }} · {{ t('校区见面/自提') }}</text></view>
       </view>
 
       <!-- PM-二手 P1 收尾: 买家视角已购 — 展示卖家发货运单号 + 发货时间 -->
       <view v-if="isPurchaser && detail.deliveryNo" class="detail__delivery">
         <view class="detail__delivery-header">
-          <text class="detail__delivery-title">🚚 {{ t('卖家已发货') }}</text>
+          <view class="detail__delivery-title u-inline-row"><view class="fi fi--xs fi-bolt" /><text>{{ t('卖家已发货') }}</text></view>
           <text v-if="detail.deliveredTime" class="detail__delivery-time">{{ t('发货') }} {{ formatFullTime(detail.deliveredTime) }}</text>
         </view>
         <text class="detail__delivery-no">{{ t('运单号') }}: {{ detail.deliveryNo }}</text>
@@ -128,9 +128,9 @@
         <text class="detail__section-title">{{ t('看了又看') }}</text>
         <scroll-view scroll-x class="detail__similar-scroll" :show-scrollbar="false">
           <view class="detail__similar-row">
-            <view v-for="s in similar" :key="s.id" class="detail__similar-card" @tap="goDetail(s.id)">
+            <view v-for="s in similar" :key="s.id" class="detail__similar-card t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(s.id)">
               <image v-if="similarImg(s)" class="detail__similar-img" :src="similarImg(s)" mode="aspectFill" />
-              <view v-else class="detail__similar-img detail__similar-img--placeholder"><text>📦</text></view>
+              <view v-else class="detail__similar-img detail__similar-img--placeholder"><view class="fi fi--md fi-box" /></view>
               <text class="detail__similar-name">{{ s.orderTitle }}</text>
               <text class="detail__similar-price">¥{{ formatPrice(s.orderCost) }}</text>
             </view>
@@ -141,12 +141,12 @@
 
     <!-- 底部固定操作栏 -->
     <view v-if="detail" class="detail__bar">
-      <view class="detail__btn detail__btn--fav" @tap="handleFavorite">
+      <view class="detail__btn detail__btn--fav t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="handleFavorite">
         <text class="detail__fav-icon">{{ favorited ? '❤️' : '🤍' }}</text>
         <text v-if="detail.favCount != null" class="detail__fav-count">{{ detail.favCount }}</text>
       </view>
-      <view class="detail__btn detail__btn--report" @tap="handleReport">
-        <text class="detail__report-icon">⚠️</text>
+      <view class="detail__btn detail__btn--report t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="handleReport">
+        <view class="detail__report-icon u-inline-row"><view class="fi fi--xs fi-alert" /></view>
       </view>
       <!-- 卖家视角：擦亮 -->
       <button v-if="isOwner" class="detail__btn detail__btn--bump" @tap="handleBump">✨ {{ t('擦亮') }}</button>
@@ -520,7 +520,7 @@ const handleBump = async () => {
 .detail__swiper { width: 100%; height: 750rpx; }
 .detail__swiper-img { width: 100%; height: 100%; }
 .detail__swiper--placeholder { display: flex; align-items: center; justify-content: center; background: var(--bg-hover); }
-.detail__placeholder-icon { font-size: 80rpx; }
+.detail__placeholder-icon { font-size: var(--fs-80); }
 .detail__counter {
   position: absolute; right: var(--space-md); bottom: var(--space-md);
   padding: 4rpx 20rpx; border-radius: var(--radius-full);
@@ -530,8 +530,8 @@ const handleBump = async () => {
 /* 价格卡 */
 .detail__price-card { background: var(--bg-card); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-xs); }
 .detail__price-row { display: flex; align-items: baseline; gap: var(--space-sm); }
-.detail__price { font-size: 56rpx; color: var(--price, var(--price)); font-weight: 700; }
-.detail__price--free { color: var(--success); font-size: 44rpx; }
+.detail__price { font-size: var(--fs-56); color: var(--price, var(--price)); font-weight: 700; }
+.detail__price--free { color: var(--success); font-size: var(--fs-44); }
 .detail__origin-price { font-size: var(--font-sm); color: var(--price-stroke, var(--price-stroke)); text-decoration: line-through; }
 .detail__tag-nego {
   font-size: var(--font-xs); padding: 2rpx 12rpx; border-radius: var(--radius-xs);
@@ -539,7 +539,7 @@ const handleBump = async () => {
 }
 .detail__meta-line { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xs); }
 .detail__meta-line text { font-size: var(--font-xs); color: var(--text-tertiary); }
-.detail__title { display: block; font-size: 34rpx; font-weight: 600; color: var(--text-primary); margin-top: var(--space-sm); line-height: 1.5; }
+.detail__title { display: block; font-size: var(--fs-34); font-weight: 600; color: var(--text-primary); margin-top: var(--space-sm); line-height: 1.5; }
 
 /* 描述 */
 .detail__content-section { background: var(--bg-card); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-xs); }
@@ -564,7 +564,7 @@ const handleBump = async () => {
 .detail__seller-credit-badge {
   font-size: var(--font-xs);
   color: var(--warning);
-  background: #fef3c7;
+  background: var(--warning-bg);
   border-radius: 6rpx;
   padding: 2rpx 10rpx;
 }
@@ -608,7 +608,7 @@ const handleBump = async () => {
 .detail__review-tag {
   font-size: var(--font-xs);
   color: var(--accent);
-  background: rgba(79, 70, 229, 0.08);
+  background: var(--accent-bg);
   border-radius: 6rpx;
   padding: 2rpx 12rpx;
 }
@@ -619,7 +619,7 @@ const handleBump = async () => {
 .detail__similar-row { display: inline-flex; gap: var(--space-sm); padding: 0 var(--space-lg); }
 .detail__similar-card { display: inline-flex; flex-direction: column; width: 200rpx; }
 .detail__similar-img { width: 200rpx; height: 200rpx; border-radius: var(--radius-md); background: var(--bg-hover); }
-.detail__similar-img--placeholder { display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
+.detail__similar-img--placeholder { display: flex; align-items: center; justify-content: center; font-size: var(--fs-60); }
 .detail__similar-name { font-size: var(--font-xs); color: var(--text-primary); margin-top: var(--space-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200rpx; }
 .detail__similar-price { font-size: var(--font-sm); color: var(--price, var(--price)); font-weight: 700; }
 
@@ -631,10 +631,10 @@ const handleBump = async () => {
 }
 .detail__btn { flex: 1; height: 80rpx; border-radius: var(--radius-full); font-size: var(--font-md); border: none; display: flex; align-items: center; justify-content: center; gap: 4rpx; }
 .detail__btn--fav { width: 110rpx; flex-shrink: 0; flex-direction: column; gap: 0; background: var(--bg-hover); }
-.detail__fav-icon { font-size: 32rpx; line-height: 1; }
-.detail__fav-count { font-size: 20rpx; color: var(--text-tertiary); line-height: 1.2; }
+.detail__fav-icon { font-size: var(--fs-32); line-height: 1; }
+.detail__fav-count { font-size: var(--fs-20); color: var(--text-tertiary); line-height: 1.2; }
 .detail__btn--report { width: 88rpx; flex-shrink: 0; background: var(--bg-hover); }
-.detail__report-icon { font-size: 30rpx; }
+.detail__report-icon { font-size: var(--fs-30); }
 .detail__btn--bump { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
 .detail__btn--want { background: var(--bg-card); color: var(--accent); border: 2rpx solid var(--accent); font-weight: 600; }
 .detail__btn--want[disabled] { background: var(--bg-disabled); color: var(--text-disabled); border-color: var(--border-color); }

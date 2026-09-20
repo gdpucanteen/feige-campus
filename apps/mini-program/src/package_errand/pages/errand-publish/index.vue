@@ -155,9 +155,9 @@ const handleSubmit = async () => {
 <style lang="scss">
 .publish-page { min-height: 100vh; background: var(--bg-primary); }
 .form { padding: 24rpx; }
-.form__input { width: 100%; height: 80rpx; background: #fff; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; margin-bottom: 16rpx; }
-.form__textarea { width: 100%; height: 200rpx; background: #fff; border-radius: 12rpx; padding: 24rpx; font-size: 28rpx; margin-bottom: 16rpx; }
-.form__row { display: flex; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 32rpx; }
-.form__price { flex: 1; margin-left: 16rpx; font-size: 32rpx; font-weight: 600; color: var(--danger); }
-.form__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+.form__input { width: 100%; height: 80rpx; background: var(--bg-card); border-radius: 12rpx; padding: 0 24rpx; font-size: var(--fs-28); margin-bottom: 16rpx; }
+.form__textarea { width: 100%; height: 200rpx; background: var(--bg-card); border-radius: 12rpx; padding: 24rpx; font-size: var(--fs-28); margin-bottom: 16rpx; }
+.form__row { display: flex; align-items: center; background: var(--bg-card); border-radius: 12rpx; padding: 24rpx; margin-bottom: 32rpx; }
+.form__price { flex: 1; margin-left: 16rpx; font-size: var(--fs-32); font-weight: 600; color: var(--danger); }
+.form__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; }
 </style>

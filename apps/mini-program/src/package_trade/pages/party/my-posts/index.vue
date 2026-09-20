@@ -3,14 +3,13 @@
     <CustomNavBar :title="t('我创建的')" show-back />
 
     <!-- 分类筛选 -->
-    <scroll-view v-if="kindList.length > 0" scroll-x class="kind-bar">
+    <scroll-view v-if="kindList.length > 0" scroll-x class="kind-bar" enhanced :show-scrollbar="false">
       <view
         v-for="item in kindList"
         :key="item.kindId"
-        class="kind-item"
+        class="kind-item t-press"
         :class="{ 'kind-item--active': selectedKindId === item.kindId }"
-        @tap="selectKind(item.kindId)"
-      >
+        hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="selectKind(item.kindId)">
         {{ item.kindName }}
       </view>
     </scroll-view>
@@ -25,14 +24,14 @@
           <text class="party-card__kind">{{ findKindName(item.kindId) }}</text>
           <view class="party-card__head-right">
             <text class="party-card__count">{{ item.numJoin || 0 }}/{{ item.num || '∞' }}</text>
-            <text class="party-card__manage" @tap="goManage(item.id)">{{ t('管理') }}</text>
+            <text class="party-card__manage t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goManage(item.id)">{{ t('管理') }}</text>
           </view>
         </view>
         <text class="party-card__title">{{ item.title }}</text>
         <text class="party-card__detail">{{ item.detail }}</text>
         <view class="party-card__footer">
-          <text class="party-card__time">⏰ {{ formatTime(item.time) }}</text>
-          <text class="party-card__place">📍 {{ item.address || t('未知') }}</text>
+          <view class="party-card__time u-inline-row"><view class="fi fi--xs fi-clock" /><text>{{ formatTime(item.time) }}</text></view>
+          <view class="party-card__place u-inline-row"><view class="fi fi--xs fi-location" /><text>{{ item.address || t('未知') }}</text></view>
         </view>
       </view>
       <view v-if="loading" class="loading-text"><text>{{ t('加载中...') }}</text></view>
@@ -130,30 +129,30 @@ const formatTime = (t: string) => {
 
 <style lang="scss">
 .my-posts-page { min-height: 100vh; background: var(--bg-primary); }
-.kind-bar { white-space: nowrap; padding: 16rpx 24rpx; background: #fff; border-bottom: 1rpx solid var(--border-light); }
+.kind-bar { white-space: nowrap; padding: 16rpx 24rpx; background: var(--bg-card); border-bottom: 1rpx solid var(--border-light); }
 .kind-item {
   display: inline-block; padding: 10rpx 24rpx; margin-right: 12rpx;
-  border-radius: 999rpx; background: #f3f6fb; color: var(--text-secondary);
-  font-size: 24rpx; font-weight: 600;
+  border-radius: 999rpx; background: var(--bg-primary); color: var(--text-secondary);
+  font-size: var(--fs-24); font-weight: 600;
 }
-.kind-item--active { background: rgba(79,70,229,0.1); color: var(--accent); }
+.kind-item--active { background: var(--accent-bg); color: var(--accent); }
 
 .list-scroll { height: calc(100vh - 200rpx); }
 .party-card {
-  background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 16rpx;
+  background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin: 16rpx;
   &__head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12rpx; }
   &__head-right { display: flex; align-items: center; gap: 12rpx; }
-  &__kind { font-size: 22rpx; color: var(--accent); background: rgba(79,70,229,0.08); padding: 4rpx 16rpx; border-radius: 8rpx; }
-  &__count { font-size: 24rpx; color: var(--accent); background: rgba(59, 130, 246, 0.08); padding: 4rpx 16rpx; border-radius: 999rpx; }
-  &__manage { font-size: 24rpx; color: var(--price); padding: 4rpx 16rpx; border: 1rpx solid var(--price); border-radius: 8rpx; }
-  &__title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; }
-  &__detail { font-size: 26rpx; color: var(--text-secondary); margin: 8rpx 0; display: block;
+  &__kind { font-size: var(--fs-22); color: var(--accent); background: var(--accent-bg); padding: 4rpx 16rpx; border-radius: 8rpx; }
+  &__count { font-size: var(--fs-24); color: var(--accent); background: var(--info-bg); padding: 4rpx 16rpx; border-radius: 999rpx; }
+  &__manage { font-size: var(--fs-24); color: var(--price); padding: 4rpx 16rpx; border: 1rpx solid var(--price); border-radius: 8rpx; }
+  &__title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); display: block; }
+  &__detail { font-size: var(--fs-26); color: var(--text-secondary); margin: 8rpx 0; display: block;
     overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
     -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   }
-  &__footer { display: flex; justify-content: space-between; font-size: 22rpx; color: var(--text-tertiary); margin-top: 12rpx; }
+  &__footer { display: flex; justify-content: space-between; font-size: var(--fs-22); color: var(--text-tertiary); margin-top: 12rpx; }
 }
 
-.empty { display: flex; justify-content: center; align-items: center; height: 60vh; color: var(--text-tertiary); font-size: 28rpx; }
-.loading-text { text-align: center; padding: 32rpx; color: var(--text-disabled); font-size: 24rpx; }
+.empty { display: flex; justify-content: center; align-items: center; height: 60vh; color: var(--text-tertiary); font-size: var(--fs-28); }
+.loading-text { text-align: center; padding: 32rpx; color: var(--text-disabled); font-size: var(--fs-24); }
 </style>

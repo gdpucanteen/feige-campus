@@ -5,7 +5,7 @@
     <view class="rating-detail-page__header">
       <view class="rating-detail-page__avatar">
         <image v-if="obj.objectImage" :src="obj.objectImage" mode="aspectFill" class="rating-detail-page__avatar-img" />
-        <text v-else style="font-size: 48rpx">{{ obj.objectName?.[0] || '?' }}</text>
+        <text v-else class="fs-48">{{ obj.objectName?.[0] || '?' }}</text>
       </view>
       <view class="rating-detail-page__info">
         <text class="rating-detail-page__name">{{ obj.objectName }}</text>
@@ -52,7 +52,7 @@
         <text class="rating-detail-page__comment-text">{{ item.comment || t('该用户未填写评价') }}</text>
         <view class="rating-detail-page__comment-footer">
           <text class="rating-detail-page__comment-date">{{ item.createTime || '' }}</text>
-          <text class="rating-detail-page__comment-like" @tap="likeScore(item.id)">
+          <text class="rating-detail-page__comment-like t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="likeScore(item.id)">
             👍 {{ item.likeCount || 0 }}
           </text>
         </view>
@@ -63,7 +63,7 @@
     </view>
 
     <!-- T7.3: 分享海报入口 -->
-    <view class="rating-detail-page__share-poster" @tap="goSharePoster">
+    <view class="rating-detail-page__share-poster t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goSharePoster">
       <text class="rating-detail-page__share-poster-text">{{ t('生成分享海报') }}</text>
       <text class="rating-detail-page__share-poster-arrow">›</text>
     </view>
@@ -182,37 +182,37 @@ const goSharePoster = () => {
   &__avatar { width: 120rpx; height: 120rpx; border-radius: 50%; background: rgba(255,255,255,0.3); display: flex; align-items: center; justify-content: center; overflow: hidden; }
   &__avatar-img { width: 100%; height: 100%; }
   &__info { margin-left: 24rpx; }
-  &__name { font-size: 36rpx; font-weight: 700; color: #fff; }
+  &__name { font-size: var(--fs-36); font-weight: 700; color: #fff; }
   &__score-bar { display: flex; gap: 16rpx; margin-top: 8rpx; }
-  &__avg { font-size: 28rpx; color: #ffd700; font-weight: 600; }
-  &__count { font-size: 24rpx; color: rgba(255,255,255,0.8); }
+  &__avg { font-size: var(--fs-28); color: #ffd700; font-weight: 600; }
+  &__count { font-size: var(--fs-24); color: rgba(255,255,255,0.8); }
   /* V3-R2-2: 历史评分制式说明 */
-  &__scale-hint { display: block; margin-top: 8rpx; font-size: 20rpx; color: rgba(255,255,255,0.65); }
-  &__rate-section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__rate-label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
-  &__picker-value { height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 16rpx; font-size: 26rpx; color: var(--text-primary); display: flex; align-items: center; margin-bottom: 16rpx;
+  &__scale-hint { display: block; margin-top: 8rpx; font-size: var(--fs-20); color: rgba(255,255,255,0.65); }
+  &__rate-section { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__rate-label { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__picker-value { height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 16rpx; font-size: var(--fs-26); color: var(--text-primary); display: flex; align-items: center; margin-bottom: 16rpx;
     /* V3-R2-3: 已评分只读态 */
     &--readonly { color: var(--warning); font-weight: 600; }
   }
-  &__textarea { width: 100%; height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; font-size: 26rpx; box-sizing: border-box; }
-  &__submit-btn { width: 100%; height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: 28rpx; border: none; margin-top: 16rpx; }
-  &__list { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__list-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
-  &__comment { padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+  &__textarea { width: 100%; height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; font-size: var(--fs-26); box-sizing: border-box; }
+  &__submit-btn { width: 100%; height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: var(--fs-28); border: none; margin-top: 16rpx; }
+  &__list { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__list-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__comment { padding: 16rpx 0; border-bottom: 1rpx solid var(--separator); }
   &__comment-header { display: flex; justify-content: space-between; align-items: center; }
-  &__comment-user { font-size: 26rpx; font-weight: 600; color: var(--text-primary); }
-  &__comment-score { font-size: 24rpx; color: var(--warning); }
-  &__comment-text { display: block; font-size: 26rpx; color: var(--text-secondary); margin: 8rpx 0; }
+  &__comment-user { font-size: var(--fs-26); font-weight: 600; color: var(--text-primary); }
+  &__comment-score { font-size: var(--fs-24); color: var(--warning); }
+  &__comment-text { display: block; font-size: var(--fs-26); color: var(--text-secondary); margin: 8rpx 0; }
   &__comment-footer { display: flex; justify-content: space-between; }
-  &__comment-date { font-size: 22rpx; color: var(--text-disabled); }
-  &__comment-like { font-size: 22rpx; color: var(--accent); }
-  &__empty { text-align: center; padding: 48rpx; font-size: 26rpx; color: var(--text-disabled); }
+  &__comment-date { font-size: var(--fs-22); color: var(--text-disabled); }
+  &__comment-like { font-size: var(--fs-22); color: var(--accent); }
+  &__empty { text-align: center; padding: 48rpx; font-size: var(--fs-26); color: var(--text-disabled); }
   &__share-poster {
     display: flex; align-items: center; justify-content: space-between;
-    background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx;
+    background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 24rpx;
     border: 1rpx solid var(--border-light);
   }
-  &__share-poster-text { font-size: 28rpx; color: var(--accent, var(--accent)); font-weight: 600; }
-  &__share-poster-arrow { font-size: 32rpx; color: var(--text-disabled); }
+  &__share-poster-text { font-size: var(--fs-28); color: var(--accent, var(--accent)); font-weight: 600; }
+  &__share-poster-arrow { font-size: var(--fs-32); color: var(--text-disabled); }
 }
 </style>

@@ -12,6 +12,7 @@
       </template>
 
       <p class="v2-audit__note">{{ SCOPE_NOTICE }}</p>
+      <p v-if="STATE_NOTICE" class="v2-audit__note v2-audit__note--warn">{{ STATE_NOTICE }}</p>
       <p v-if="list.localNote.value" class="v2-audit__note">{{ list.localNote.value }}</p>
 
       <div v-if="list.phase.value === 'loading'" class="v2-audit__phase">加载中…</div>
@@ -29,7 +30,7 @@
           <el-table-column label="动作" min-width="160">
             <template #default="{ row }">{{ asRow(row).action }}</template>
           </el-table-column>
-          <el-table-column label="结果" width="100">
+          <el-table-column label="结果（服务端恒下发）" width="130">
             <template #default="{ row }">
               <el-tag :type="auditStateTag(asRow(row).state)">{{ auditStateText(asRow(row).state) }}</el-tag>
             </template>
@@ -65,6 +66,13 @@
     </el-card>
 
     <el-dialog v-model="exportVisible" title="新建导出任务（V2）" width="560px">
+      <el-alert
+        v-if="EXPORT_NOTICE"
+        class="v2-audit__alert"
+        type="error"
+        :closable="false"
+        :title="EXPORT_NOTICE"
+      />
       <el-alert
         class="v2-audit__alert"
         type="warning"
@@ -102,7 +110,9 @@
 
       <template #footer>
         <el-button :disabled="exportBusy" @click="exportVisible = false">关闭</el-button>
-        <el-button type="primary" :disabled="exportBusy" @click="submitExport">提交</el-button>
+        <el-tooltip :content="EXPORT_NOTICE" :disabled="!exportBlocked">
+          <el-button type="primary" :disabled="exportBusy || exportBlocked" @click="submitExport">提交</el-button>
+        </el-tooltip>
       </template>
     </el-dialog>
 
@@ -113,7 +123,7 @@
       </p>
       <p class="v2-audit__dialog-fact">
         <!-- 受理响应里 downloadUrl 恒为空：产物是异步生成的短时效签名地址 -->
-        下载链接：{{ job?.downloadUrl || '受理时不下发（任务完成后另行获取）' }}
+        下载链接：{{ job?.downloadUrl || '受理时不下发；契约里也没有任何查询/下载路由，事后取不到件' }}
         <template v-if="job?.expiresAt"> · 有效期至 {{ formatRfc3339(job.expiresAt) }}</template>
       </p>
       <p v-if="job?.failureReason" class="v2-audit__dialog-fact">失败原因：{{ job.failureReason }}</p>
@@ -134,11 +144,20 @@
  *    否则安全排查会把"查不到"读成"没发生"。
  *  - `action` 与时间窗不参与服务端查询 ⇒ 本地筛选 + 显示口径。
  *  - 导出任务必须带列清单（PII 门禁静态校验的前提），缺列 400；
- *    受理响应不含 downloadUrl（异步产物），页面据此显示"受理时不下发"。
+ *    受理响应不含 downloadUrl；真进程复现：`GET /api/v2/admin/exports/{id}` 根本不存在
+ *    （404 接口不存在），契约也没有任何取件路由 —— 所以文案只说"事后取不到件"，
+ *    不承诺"任务完成后另行获取"（那需要一个今天不存在的通道）。
+ *
+ * 2026-09-20 真进程冒烟改了两处：
+ *  - 「结果」列不做任何判断依据 —— 服务端 toView 里 state 恒为字符串 APPLIED，
+ *    被 MFA/自封禁/审批门禁拒掉的动作用于是也显示成"已生效"，所以列名与页顶说明都点名这件事；
+ *  - 导出提交按钮默认禁用 —— 契约的 resource 九个取值服务端一个都不认（400 未登记 subjectType），
+ *    表单留着是让管理员看见原因，不是留着让人去点一个必然失败的按钮。
  */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createExport, listAuditLogs } from '../../api/admin'
+import { capabilityNotice } from '../shared/capability'
 import {
   actorRoleText,
   auditStateTag,
@@ -158,6 +177,9 @@ type ExportResource = Schemas['ExportCreateRequest']['resource']
 type Query = { actorId?: string }
 
 const SCOPE_NOTICE = '缺省只查询「当前登录管理员本人」的审计事实：服务端把空的 actorId 解释为本人，不是全平台。'
+const STATE_NOTICE = capabilityNotice('GET /api/v2/admin/audit-logs#state') ?? ''
+const EXPORT_NOTICE = capabilityNotice('POST /api/v2/admin/exports#resource') ?? ''
+const exportBlocked = computed(() => EXPORT_NOTICE !== '')
 
 const EXPORT_RESOURCES: readonly ExportResource[] = [
   'CONTENTS', 'USERS', 'ORDERS', 'PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'RATINGS', 'FEEDBACK', 'AUDIT_LOGS',
@@ -243,6 +265,12 @@ function prepareExport(): { ok: true; body: Schemas['ExportCreateRequest'] } | {
 
 async function submitExport(): Promise<void> {
   if (exportBusy.value) return
+  // 服务端登记的 subjectType 与契约 resource 枚举零交集（真进程复现：九个合法取值全部 400），
+  // 表单留着让管理员看见原因，但这一次提交无论如何不会成功，所以不发请求。
+  if (EXPORT_NOTICE !== '') {
+    ElMessage.warning(EXPORT_NOTICE)
+    return
+  }
   const prepared = prepareExport()
   if (!prepared.ok) {
     ElMessage.warning(prepared.warning)
@@ -276,6 +304,10 @@ defineExpose({
   job,
   exportForm,
   exportState,
+  exportBlocked,
+  SCOPE_NOTICE,
+  STATE_NOTICE,
+  EXPORT_NOTICE,
   shortId,
   openExport,
   prepareExport,
@@ -304,6 +336,9 @@ onMounted(() => {
 }
 .v2-audit__resource {
   width: 200px;
+}
+.v2-audit__note--warn {
+  color: #b8860b;
 }
 .v2-audit__note {
   margin: 0 0 8px;

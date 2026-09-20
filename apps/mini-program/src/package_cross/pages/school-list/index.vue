@@ -9,11 +9,11 @@
     </view>
     <!-- 学校列表 -->
     <scroll-view scroll-y class="school-list-page__scroll">
-      <view v-for="school in list" :key="school.schoolId || school.id" class="school-list-page__card"
-        @tap="selectSchool(school)">
+      <view v-for="school in list" :key="school.schoolId || school.id" class="school-list-page__card t-press"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="selectSchool(school)">
         <view class="school-list-page__logo">
           <image v-if="school.logo" :src="school.logo" mode="aspectFill" class="school-list-page__logo-img" />
-          <text v-else style="font-size: 40rpx">🏫</text>
+          <view class="medal medal--xs medal--accent"><view class="fi fi--md fi-cap" /></view>
         </view>
         <view class="school-list-page__info">
           <text class="school-list-page__name">{{ school.schoolName || school.name }}</text>
@@ -86,17 +86,17 @@ const selectSchool = (school: SchoolItem) => {
 <style lang="scss">
 .school-list-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__search { display: flex; gap: 12rpx; padding: 16rpx 24rpx; background: #fff; }
-  &__search-input { flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
-  &__search-btn { width: 120rpx; height: 64rpx; background: var(--accent); color: #fff; border-radius: 32rpx; font-size: 26rpx; border: none; line-height: 64rpx; }
+  &__search { display: flex; gap: 12rpx; padding: 16rpx 24rpx; background: var(--bg-card); }
+  &__search-input { flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: var(--fs-26); }
+  &__search-btn { width: 120rpx; height: 64rpx; background: var(--accent); color: #fff; border-radius: 32rpx; font-size: var(--fs-26); border: none; line-height: 64rpx; }
   &__scroll { height: calc(100vh - 220rpx); }
-  &__card { display: flex; align-items: center; background: #fff; margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__card { display: flex; align-items: center; background: var(--bg-card); margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
   &__logo { width: 80rpx; height: 80rpx; border-radius: 16rpx; background: var(--border-light); display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
   &__logo-img { width: 100%; height: 100%; }
   &__info { flex: 1; margin-left: 20rpx; }
-  &__name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; }
-  &__desc { font-size: 24rpx; color: var(--text-tertiary); }
-  &__check { font-size: 40rpx; color: var(--accent); }
-  &__empty { text-align: center; padding: 80rpx; font-size: 28rpx; color: var(--text-disabled); }
+  &__name { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); display: block; }
+  &__desc { font-size: var(--fs-24); color: var(--text-tertiary); }
+  &__check { font-size: var(--fs-40); color: var(--accent); }
+  &__empty { text-align: center; padding: 80rpx; font-size: var(--fs-28); color: var(--text-disabled); }
 }
 </style>

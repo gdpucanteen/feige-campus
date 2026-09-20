@@ -64,16 +64,34 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminOrderController#errand',
   },
   {
+    key: 'POST /api/v2/admin/users#DISABLE@SELF',
+    kind: 'action',
+    notice: '服务端拒绝对自己的账号执行封禁/解封（403），本页对本人那一行不放按钮',
+    evidence: 'IdentityApplicationService#ban（self 谓词）',
+  },
+  {
     key: 'POST /api/v2/admin/boards',
     kind: 'action',
-    notice: '板块管理用例尚未装配（BoardApplicationService 未落地），列表可读、新建恒 503',
+    notice: '板块管理用例尚未装配（BoardApplicationService 未落地），新建恒 503',
     evidence: 'V2AdminOperationController#createBoard',
+  },
+  {
+    key: 'GET /api/v2/admin/boards',
+    kind: 'action',
+    notice: '板块列表在服务端必然 500：投影引用 board.created_at，而 V1~V23 迁移里 board 表没有这一列（真进程复现，trace 见台账）',
+    evidence: 'JooqAdminReadGateway#fetch(BAD_SQL) → V2AdminReadController#boards',
   },
   {
     key: 'POST /api/v2/admin/activities',
     kind: 'action',
-    notice: '活动管理用例尚未装配（活动目前是内容域的一种展示形态），列表可读、新建恒 503',
+    notice: '活动管理用例尚未装配（活动目前是内容域的一种展示形态），新建恒 503',
     evidence: 'V2AdminOperationController#createActivity',
+  },
+  {
+    key: 'GET /api/v2/admin/activities',
+    kind: 'action',
+    notice: '活动列表在服务端必然 500：投影引用 activity.created_at，而 V1~V23 迁移里 activity 表没有这一列（真进程复现，trace 见台账）',
+    evidence: 'JooqAdminReadGateway#fetch(BAD_SQL) → V2AdminReadController#activities',
   },
   {
     key: 'POST /api/v2/admin/pages#OFFLINE',
@@ -146,6 +164,24 @@ const GAPS: CapabilityGap[] = [
     kind: 'filter',
     notice: '审计查询服务端只认 actorId（缺省为本人），action/时间窗不参与查询，本页只做本地筛选',
     evidence: 'V2AdminReadController#auditLogs → AdminAuditService.listForActor',
+  },
+  {
+    key: 'GET /api/v2/admin/audit-logs#state',
+    kind: 'field',
+    notice: '「结果」列服务端恒下发 APPLIED：operation_audit 没有区分允许/拒绝的列，被拒的高风险动作也会显示成已生效，不能用它判断动作是否执行',
+    evidence: 'V2AdminReadController#toView（注释自陈 state 恒为 APPLIED）',
+  },
+  {
+    key: 'POST /api/v2/admin/exports#resource',
+    kind: 'action',
+    notice: '契约的 resource 枚举（CONTENTS/USERS/ORDERS/AUDIT_LOGS…）与服务端登记的 subjectType 集合零交集：任何按契约提交的取值都 400，导出任务今天建不出来',
+    evidence: 'JooqAdminReadGateway#spec（真进程复现：202 只接受 content/order/announcement 等非契约值）',
+  },
+  {
+    key: 'POST /api/v2/admin/announcements#Idempotency-Key',
+    kind: 'field',
+    notice: '公告写操作服务端不按 Idempotency-Key 去重：同一个键提交两次会落两条公告事实，客户端的键复用在这里没有防重效果',
+    evidence: 'V2AdminOperationController#publishAnnouncement（真进程复现：同键两次 201，列表两行）',
   },
 ]
 

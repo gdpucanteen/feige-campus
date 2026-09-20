@@ -158,15 +158,20 @@ class ConcurrentRefundTest {
         List<Outcome<SettlementApplicationService.SettlementResult>> results = awaitAll(attempts);
 
         // 真正的资金安全性质不是"只有一个调用方拿到成功响应"，而是"只动一次资金"：
-        // 落败方有两种合法表现——抛冲突，或按 at-least-once 原样重放首次结果（ledgerReplayed=true、0 分录）。
-        assertThat(results.stream().filter(Outcome::succeeded).filter(o -> o.value().fundsMovedNow()).count())
+        // 未动账的那三个调用方有两种合法表现——抛冲突，或按 at-least-once 原样重放首次结果
+        // （ledgerReplayed=true、0 分录）。取哪一种取决于赢家提交的快慢：
+        // SettlementApplicationService#settleInTx 首查命中已结算记录就原样返回，没命中才走 requireNotAlreadyDone。
+        // 因此"至少有一个调用方失败"只是调度快照而不是不变量——把它写进断言，用例就成了掷骰子
+        // （超配 CPU 下赢家先提交、四个调用方全部重放成功，断言即红；见 2026-09-21 W2 取证）。
+        assertThat(results).as("四个调用方都要有结论").hasSize(4);
+        assertThat(results.stream().filter(Outcome::succeeded)
+                .filter(outcome -> outcome.value().fundsMovedNow()).count())
                 .as("恰好一次真实资金移动")
                 .isEqualTo(1L);
         assertThat(results).filteredOn(outcome -> !outcome.succeeded())
                 .allMatch(outcome -> outcome.errorCode() == ErrorCode.SETTLEMENT_ALREADY_DONE
                         || outcome.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT)
-                .as("落败方只能是\"已有一路在处理\"的两种表现：幂等键已占用，或结算记录版本被抢先推进")
-                .isNotEmpty();
+                .as("落败方若报错，只能是\"已有一路在处理\"的两种表现：幂等键已占用，或结算记录版本被抢先推进");
         assertThat(results.stream().filter(Outcome::succeeded).map(o -> o.value().settlementId()).distinct())
                 .as("所有拿到成功的调用方必须指向同一笔结算事实")
                 .hasSize(1);
@@ -174,6 +179,35 @@ class ConcurrentRefundTest {
         assertThat(world.ledgerStore.entries()).filteredOn(entry -> entry.sourceType() == LedgerSourceType.SETTLEMENT)
                 .hasSize(2);
         assertThat(world.available(sellerWallet)).isEqualTo(cny(1_000));
+        assertThat(world.eventCount(com.feige.v2.contracts.event.EventKind.SETTLEMENT_SUCCEEDED)).isEqualTo(1);
+    }
+
+    /**
+     * 并发用例里"未动账的调用方抛错还是重放"取决于调度，本用例把另一极钉成确定事实：
+     * 赢家已经提交之后，后来者必须原样拿到首次结果（同一 settlementId、0 条新分录），
+     * 而不是被报成失败——否则一次重投就让调用方误判"这笔结算没做成"。
+     */
+    @Test
+    @DisplayName("赢家提交后的重放：原样返回首次结果，不再动账也不报错")
+    void lateCallerReplaysFirstSettlementResult() {
+        world.userWallet(TENANT, buyer);
+        PaymentOrder order = world.escrowOrder(buyer, world.userWallet(TENANT, buyer).accountId(), 1_000);
+        world.payments.invokeChannelCreate(order.orderId());
+        world.confirmPaid(order);
+        PublicId sellerWallet = world.userWallet(TENANT, seller).accountId();
+        SettlementCommand release = world.settlement(SettlementCommand.SettlementKind.ESCROW_RELEASE,
+                PublicId.random(), world.escrow(TENANT).accountId(), sellerWallet, cny(1_000),
+                "secondhand-late-replay");
+
+        SettlementApplicationService.SettlementResult first = world.settlements.settle(release, operator);
+        SettlementApplicationService.SettlementResult late = world.settlements.settle(release, operator);
+
+        assertThat(first.fundsMovedNow()).as("首次调用真实动账").isTrue();
+        assertThat(late.settlementId()).as("重放指向同一笔结算事实").isEqualTo(first.settlementId());
+        assertThat(late.fundsMovedNow()).as("重放不再动账").isFalse();
+        assertThat(late.entryCount()).as("重放不带新分录，否则卖家余额会被推第二次").isZero();
+        assertThat(world.available(sellerWallet)).isEqualTo(cny(1_000));
+        assertThat(world.settlementStore.all()).hasSize(1);
         assertThat(world.eventCount(com.feige.v2.contracts.event.EventKind.SETTLEMENT_SUCCEEDED)).isEqualTo(1);
     }
 

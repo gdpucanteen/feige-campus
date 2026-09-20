@@ -118,20 +118,20 @@ const handleVerify = async () => {
 <style lang="scss">
 .verify-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__loading { display: flex; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__loading { display: flex; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: var(--fs-28); }
   &__content { padding: 16rpx; }
-  &__activity { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__activity-title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); }
-  &__activity-count { font-size: 26rpx; color: var(--text-tertiary); }
-  &__activity-count-num { color: var(--accent); font-weight: 700; font-size: 32rpx; }
-  &__form { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; align-items: center; gap: 20rpx; }
-  &__form-tip { font-size: 26rpx; color: var(--text-secondary); }
-  &__code-input { width: 80%; height: 96rpx; background: var(--bg-primary); border-radius: 16rpx; text-align: center; font-size: 48rpx; font-weight: 700; letter-spacing: 12rpx; color: var(--text-primary); }
-  &__submit-btn { width: 80%; height: 88rpx; border-radius: 44rpx; background: var(--accent); color: #fff; font-size: 32rpx; border: none; }
-  &__result { background: #fff; border-radius: 16rpx; padding: 24rpx; display: flex; flex-direction: column; gap: 12rpx; border: 1rpx solid rgba(16, 185, 129, 0.10); }
-  &__result--error { border-color: rgba(239, 68, 68, 0.08); }
-  &__result-title { font-size: 30rpx; font-weight: 700; color: var(--success); }
+  &__activity { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; gap: 8rpx; }
+  &__activity-title { font-size: var(--fs-32); font-weight: 700; color: var(--text-primary); }
+  &__activity-count { font-size: var(--fs-26); color: var(--text-tertiary); }
+  &__activity-count-num { color: var(--accent); font-weight: 700; font-size: var(--fs-32); }
+  &__form { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; align-items: center; gap: 20rpx; }
+  &__form-tip { font-size: var(--fs-26); color: var(--text-secondary); }
+  &__code-input { width: 80%; height: 96rpx; background: var(--bg-primary); border-radius: 16rpx; text-align: center; font-size: var(--fs-48); font-weight: 700; letter-spacing: 12rpx; color: var(--text-primary); }
+  &__submit-btn { width: 80%; height: 88rpx; border-radius: 44rpx; background: var(--accent); color: #fff; font-size: var(--fs-32); border: none; }
+  &__result { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; display: flex; flex-direction: column; gap: 12rpx; border: 1rpx solid var(--success-bg); }
+  &__result--error { border-color: var(--danger-bg); }
+  &__result-title { font-size: var(--fs-30); font-weight: 700; color: var(--success); }
   &__result--error &__result-title { color: var(--danger); }
-  &__result-row { font-size: 26rpx; color: var(--text-secondary); }
+  &__result-row { font-size: var(--fs-26); color: var(--text-secondary); }
 }
 </style>

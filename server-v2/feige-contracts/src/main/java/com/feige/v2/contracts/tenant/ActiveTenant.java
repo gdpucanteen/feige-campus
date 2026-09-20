@@ -27,6 +27,11 @@ public record ActiveTenant(
     /** 平台级视图哨兵：表示不受学校集合限制。 */
     public static final long PLATFORM_SCOPE = 0L;
 
+    /** 测试/IT 便捷工厂：本校学生身份。 */
+    public static ActiveTenant of(long tenantId, PublicId actorId) {
+        return new ActiveTenant(actorId, tenantId, tenantId, ActorRole.STUDENT, 1L, java.util.Set.of());
+    }
+
     public ActiveTenant {
         viewScope = viewScope == null ? java.util.Set.of() : java.util.Set.copyOf(viewScope);
         if (tenantId < 0) {

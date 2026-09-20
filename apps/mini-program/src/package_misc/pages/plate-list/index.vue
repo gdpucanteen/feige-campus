@@ -10,17 +10,16 @@
         confirm-type="search"
         @confirm="handleSearch"
       />
-      <text class="plate-list-page__search-btn" @tap="handleSearch">{{ t('搜索') }}</text>
+      <text class="plate-list-page__search-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleSearch">{{ t('搜索') }}</text>
     </view>
 
     <!-- 分类切换 -->
-    <scroll-view scroll-x class="plate-list-page__cate">
+    <scroll-view scroll-x class="plate-list-page__cate" enhanced :show-scrollbar="false">
       <view
         v-for="cate in categories"
         :key="cate.cateId"
         :class="['plate-list-page__cate-item', { 'plate-list-page__cate-item--active': currentCate === cate.cateId }]"
-        @tap="switchCate(cate.cateId)"
-      >
+        class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchCate(cate.cateId)">
         <text>{{ cate.cateName }}</text>
       </view>
     </scroll-view>
@@ -31,7 +30,7 @@
     </view>
 
     <view v-else-if="!loading && filteredPlateList.length === 0" class="plate-list-page__empty">
-      <text style="font-size: 80rpx">📭</text>
+      <view class="medal"><view class="fi fi--xl fi-inbox" /></view>
       <text class="plate-list-page__empty-text">{{ t('暂无板块') }}</text>
     </view>
 
@@ -39,9 +38,8 @@
       <view
         v-for="item in filteredPlateList"
         :key="item.plateId"
-        class="plate-list-page__card"
-        @tap="goPlateDetail(item.plateId)"
-      >
+        class="plate-list-page__card t-press"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goPlateDetail(item.plateId)">
         <image
           class="plate-list-page__card-img"
           :src="item.portraitUrl || defaultIcon"
@@ -161,21 +159,21 @@ const goPlateDetail = (plateId: string | number | undefined) => {
 <style lang="scss">
 .plate-list-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__search { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx; }
-  &__search-input { flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: 28rpx; }
-  &__search-btn { color: var(--accent); font-size: 28rpx; padding: 8rpx 16rpx; }
-  &__cate { display: flex; white-space: nowrap; background: #fff; padding: 0 16rpx 16rpx; border-bottom: 1rpx solid var(--border-light); }
-  &__cate-item { display: inline-block; padding: 12rpx 24rpx; margin-right: 8rpx; border-radius: 24rpx; font-size: 26rpx; color: var(--text-secondary); background: var(--bg-primary); }
+  &__search { display: flex; align-items: center; padding: 16rpx 24rpx; background: var(--bg-card); gap: 16rpx; }
+  &__search-input { flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: var(--fs-28); }
+  &__search-btn { color: var(--accent); font-size: var(--fs-28); padding: 8rpx 16rpx; }
+  &__cate { display: flex; white-space: nowrap; background: var(--bg-card); padding: 0 16rpx 16rpx; border-bottom: 1rpx solid var(--border-light); }
+  &__cate-item { display: inline-block; padding: 12rpx 24rpx; margin-right: 8rpx; border-radius: 24rpx; font-size: var(--fs-26); color: var(--text-secondary); background: var(--bg-primary); }
   &__cate-item--active { color: #fff; background: var(--accent); font-weight: 600; }
   &__list { height: calc(100vh - 280rpx); padding: 16rpx; }
-  &__card { display: flex; align-items: center; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+  &__card { display: flex; align-items: center; background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
   &__card-img { width: 100rpx; height: 100rpx; border-radius: 16rpx; flex-shrink: 0; background: var(--border-light); }
   &__card-info { flex: 1; margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__card-name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
-  &__card-desc { font-size: 24rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
-  &__card-meta { display: flex; gap: 24rpx; font-size: 22rpx; color: #bbb; }
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
-  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+  &__card-name { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
+  &__card-desc { font-size: var(--fs-24); color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+  &__card-meta { display: flex; gap: 24rpx; font-size: var(--fs-22); color: var(--text-tertiary); }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: var(--fs-28); }
+  &__empty-text { font-size: var(--fs-28); color: var(--text-tertiary); margin-top: 16rpx; }
+  &__end { text-align: center; padding: 24rpx; font-size: var(--fs-24); color: var(--text-disabled); }
 }
 </style>

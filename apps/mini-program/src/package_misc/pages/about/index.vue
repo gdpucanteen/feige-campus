@@ -4,7 +4,7 @@
     <!-- LOGO 与名称 -->
     <view class="about-page__hero">
       <view class="about-page__logo">
-        <text style="font-size: 80rpx">🏫</text>
+        <view class="medal medal--accent"><view class="fi fi--xl fi-cap" /></view>
       </view>
       <text class="about-page__name">{{ t('肥哥校园') }}</text>
       <text class="about-page__version">v2.0.0</text>
@@ -31,11 +31,11 @@
     <!-- 联系方式 -->
     <view class="about-page__section">
       <text class="about-page__section-title">{{ t('联系我们') }}</text>
-      <view class="about-page__contact" @tap="copyEmail">
+      <view class="about-page__contact t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="copyEmail">
         <text class="about-page__contact-label">{{ t('邮箱') }}</text>
         <text class="about-page__contact-value">support@feige-campus.com</text>
       </view>
-      <view class="about-page__contact" @tap="copyQQ">
+      <view class="about-page__contact t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="copyQQ">
         <text class="about-page__contact-label">QQ群</text>
         <text class="about-page__contact-value">123456789</text>
       </view>
@@ -83,24 +83,24 @@ const copyQQ = () => {
   min-height: 100vh; background: var(--bg-primary); padding-bottom: env(safe-area-inset-bottom);
   &__hero { display: flex; flex-direction: column; align-items: center; padding: 60rpx 24rpx; background: linear-gradient(135deg, var(--accent), var(--secondary)); }
   &__logo { width: 140rpx; height: 140rpx; border-radius: 28rpx; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; }
-  &__name { font-size: 40rpx; font-weight: 700; color: #fff; margin-top: 20rpx; }
-  &__version { font-size: 24rpx; color: rgba(255,255,255,0.6); margin-top: 4rpx; }
-  &__slogan { font-size: 26rpx; color: rgba(255,255,255,0.8); margin-top: 12rpx; }
-  &__section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__section-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
-  &__feature { display: flex; align-items: flex-start; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__feature-icon { font-size: 40rpx; flex-shrink: 0; }
+  &__name { font-size: var(--fs-40); font-weight: 700; color: #fff; margin-top: 20rpx; }
+  &__version { font-size: var(--fs-24); color: rgba(255,255,255,0.6); margin-top: 4rpx; }
+  &__slogan { font-size: var(--fs-26); color: rgba(255,255,255,0.8); margin-top: 12rpx; }
+  &__section { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__section-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__feature { display: flex; align-items: flex-start; padding: 16rpx 0; border-bottom: 1rpx solid var(--separator); }
+  &__feature-icon { font-size: var(--fs-40); flex-shrink: 0; }
   &__feature-info { margin-left: 20rpx; flex: 1; }
-  &__feature-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
-  &__feature-desc { font-size: 24rpx; color: var(--text-tertiary); margin-top: 4rpx; display: block; }
+  &__feature-name { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; }
+  &__feature-desc { font-size: var(--fs-24); color: var(--text-tertiary); margin-top: 4rpx; display: block; }
   &__tags { display: flex; flex-wrap: wrap; gap: 12rpx; }
-  &__tag { padding: 8rpx 20rpx; background: rgba(79, 70, 229, 0.08); color: var(--accent); border-radius: 20rpx; font-size: 24rpx; }
-  &__contact { display: flex; justify-content: space-between; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__contact-label { font-size: 26rpx; color: var(--text-secondary); }
-  &__contact-value { font-size: 26rpx; color: var(--accent); }
-  &__disclaimer { font-size: 24rpx; color: var(--text-tertiary); line-height: 1.6; }
+  &__tag { padding: 8rpx 20rpx; background: var(--accent-bg); color: var(--accent); border-radius: 20rpx; font-size: var(--fs-24); }
+  &__contact { display: flex; justify-content: space-between; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid var(--separator); }
+  &__contact-label { font-size: var(--fs-26); color: var(--text-secondary); }
+  &__contact-value { font-size: var(--fs-26); color: var(--accent); }
+  &__disclaimer { font-size: var(--fs-24); color: var(--text-tertiary); line-height: 1.6; }
   &__footer { display: flex; flex-direction: column; align-items: center; padding: 32rpx; }
-  &__copyright { font-size: 24rpx; color: var(--text-disabled); }
-  &__icp { font-size: 22rpx; color: #ddd; margin-top: 4rpx; }
+  &__copyright { font-size: var(--fs-24); color: var(--text-disabled); }
+  &__icp { font-size: var(--fs-22); color: var(--text-disabled); margin-top: 4rpx; }
 }
 </style>

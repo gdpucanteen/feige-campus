@@ -10,14 +10,15 @@
       <ErrorState v-else-if="loadError" :text="t('会话列表加载失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新加载')" @retry="handleRetry" />
 
       <!-- 空状态 -->
-      <EmptyState v-else-if="chatList.length === 0" icon="💬" :text="t('暂无私信')" :hint="t('去帖子评论区找同学聊聊吧')" />
+      <EmptyState v-else-if="chatList.length === 0" type="message" :text="t('暂无私信')" :hint="t('去帖子评论区找同学聊聊吧')" />
 
       <!-- 会话列表 -->
       <template v-else>
         <view
           v-for="item in chatList"
           :key="item.userId || item.chatterId"
-          class="chat-item"
+          class="chat-item t-press"
+          hover-class="h-card" :hover-start-time="0" :hover-stay-time="100"
           @tap="goChat(item)"
           @longpress="onLongPress(item)"
         >
@@ -186,22 +187,19 @@ const formatTime = (timeStr: string): string => {
 }
 
 .chat-list {
-  padding: 12rpx;
+  padding: 12rpx var(--space-gutter) calc(var(--safe-bottom) + 24rpx);
 }
 
 .chat-item {
   display: flex;
   align-items: center;
   background: var(--bg-card);
-  border-radius: var(--radius-lg);
+  border: var(--hairline) solid var(--border-light);
+  border-radius: var(--radius-xl);
   padding: 24rpx;
   margin-bottom: 12rpx;
   position: relative;
-  transition: all 0.15s;
-
-  &:active {
-    background: var(--bg-hover);
-  }
+  box-shadow: var(--shadow-sm);
 
   &__avatar-wrap {
     position: relative;
@@ -209,19 +207,21 @@ const formatTime = (timeStr: string): string => {
   }
 
   &__avatar {
-    width: 88rpx;
-    height: 88rpx;
+    width: 92rpx;
+    height: 92rpx;
     border-radius: 50%;
-    background: var(--bg-hover);
+    background: var(--bg-fill);
+    box-shadow: 0 0 0 1rpx var(--border-light);
 
     &--placeholder {
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 36rpx;
+      font-size: var(--fs-36);
       font-weight: 600;
       color: var(--accent-contrast);
-      background: linear-gradient(135deg, var(--accent), var(--secondary));
+      background: var(--gradient-accent);
+      box-shadow: none;
     }
   }
 
@@ -231,10 +231,12 @@ const formatTime = (timeStr: string): string => {
     right: -6rpx;
     background: var(--danger);
     color: var(--accent-contrast);
-    font-size: 20rpx;
+    font-size: var(--fs-20);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     min-width: 32rpx;
     height: 32rpx;
-    border-radius: 16rpx;
+    border-radius: var(--radius-full);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -261,8 +263,9 @@ const formatTime = (timeStr: string): string => {
   }
 
   &__name {
-    font-size: 30rpx;
+    font-size: var(--font-md);
     font-weight: 600;
+    letter-spacing: -0.3rpx;
     color: var(--text-primary);
     max-width: 360rpx;
     overflow: hidden;
@@ -271,19 +274,19 @@ const formatTime = (timeStr: string): string => {
   }
 
   &__verified {
-    font-size: 20rpx;
+    font-size: var(--fs-20);
     color: var(--success);
   }
 
   &__time {
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-disabled);
     flex-shrink: 0;
   }
 
   &__last {
     display: block;
-    font-size: 24rpx;
+    font-size: var(--fs-24);
     color: var(--text-tertiary);
     margin-top: 8rpx;
     overflow: hidden;

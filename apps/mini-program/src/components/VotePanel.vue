@@ -2,26 +2,32 @@
   <!-- 投票面板：帖子详情页投票互动（后端 bbs_vote 每选项一行） -->
   <view v-if="options.length" class="vote-panel">
     <view class="vote-panel__header">
-      <text class="vote-panel__title">📊 {{ t('投票') }}</text>
+      <view class="fi fi--sm fi-chart vote-panel__title-icon" />
+      <text class="vote-panel__title">{{ t('投票') }}</text>
       <text v-if="isMultiple" class="vote-panel__type">{{ t('多选') }}</text>
       <text v-if="isExpired" class="vote-panel__expired">{{ t('已截止') }}</text>
     </view>
     <view
       v-for="opt in options"
       :key="opt.voteId"
-      :class="['vote-panel__option', { 'vote-panel__option--voted': isMyChoice(opt.voteId) }]"
+      :class="['vote-panel__option', 't-press', { 'vote-panel__option--voted': isMyChoice(opt.voteId) }]"
+      hover-class="h-solid" :hover-start-time="0" :hover-stay-time="80"
       @tap="handleVote(opt)"
     >
       <view class="vote-panel__fill" :style="{ width: percentage(opt) + '%' }" />
       <view class="vote-panel__option-row">
-        <text class="vote-panel__option-check">{{ isMyChoice(opt.voteId) ? '●' : '○' }}</text>
+        <view :class="['vote-panel__check', { 'vote-panel__check--on': isMyChoice(opt.voteId) }]">
+          <view class="fi fi--xs fi-check" />
+        </view>
         <text class="vote-panel__option-text">{{ opt.optionText }}</text>
-        <text v-if="revealResult" class="vote-panel__option-num">{{ opt.ticketNum }}票 · {{ percentage(opt) }}%</text>
+        <text v-if="revealResult" class="vote-panel__option-num"><text class="num">{{ opt.ticketNum }}</text>{{ t('票') }} · <text class="num">{{ percentage(opt) }}</text>%</text>
       </view>
     </view>
     <view class="vote-panel__footer">
-      <text>{{ totalTickets }} {{ t('人参与') }}</text>
-      <text v-if="deadlineText && !isExpired">⏱ {{ t('截止') }} {{ deadlineText }}</text>
+      <text><text class="num">{{ totalTickets }}</text> {{ t('人参与') }}</text>
+      <view v-if="deadlineText && !isExpired" class="vote-panel__deadline">
+        <view class="fi fi--xs fi-clock" /><text>{{ t('截止') }} {{ deadlineText }}</text>
+      </view>
       <text v-if="isMultiple && !isExpired" class="vote-panel__hint">{{ t('可多选') }}</text>
     </view>
   </view>
@@ -129,34 +135,47 @@ const handleVote = async (opt: VoteOption) => {
   border-radius: var(--radius-lg);
   padding: 24rpx;
 
-  &__header { display: flex; align-items: center; gap: 12rpx; margin-bottom: 16rpx; }
-  &__title { font-size: 28rpx; font-weight: 600; color: var(--accent); }
-  &__type { font-size: 20rpx; color: var(--accent); background: rgba(var(--accent-rgb), 0.16); border-radius: var(--radius-sm); padding: 2rpx 12rpx; }
-  &__expired { font-size: 22rpx; color: var(--text-tertiary); margin-left: auto; }
+  &__header { display: flex; align-items: center; gap: 10rpx; margin-bottom: 18rpx; }
+  &__title-icon { color: var(--accent); }
+  &__title { font-size: var(--font-md); font-weight: 700; letter-spacing: -0.3rpx; color: var(--accent); }
+  &__type { font-size: var(--font-2xs); color: var(--accent); background: rgba(var(--accent-rgb), 0.16); border-radius: var(--radius-full); padding: 2rpx 14rpx; font-weight: 600; }
+  &__expired { font-size: var(--font-sm); color: var(--text-tertiary); margin-left: auto; }
 
   &__option {
     position: relative;
     border: 2rpx solid var(--border-color);
-    border-radius: var(--radius-md);
-    padding: 20rpx;
-    margin-bottom: 16rpx;
+    border-radius: var(--radius-lg);
+    padding: 22rpx;
+    margin-bottom: 14rpx;
     overflow: hidden;
     background: var(--bg-card);
-    transition: border-color var(--dur-fast) var(--ease-default);
+    transition: transform var(--dur-press) var(--ease-out-quint),
+                border-color var(--dur-fast) var(--ease-default);
     &--voted { border-color: var(--accent); }
   }
+  /* 结果条: 0.3s 的宽度动画已经够用，但它必须压在文字下面，所以文字行抬层 */
   &__fill {
     position: absolute;
     left: 0; top: 0; bottom: 0;
     background: var(--bg-accent-soft);
-    transition: width 0.3s var(--ease-default);
+    transition: width 420ms var(--ease-out-quint);
   }
-  &__option-row { position: relative; display: flex; align-items: center; gap: 12rpx; }
-  &__option-check { font-size: 24rpx; color: var(--accent); }
-  &__option-text { flex: 1; font-size: 28rpx; color: var(--text-primary); }
-  &__option-num { font-size: 22rpx; color: var(--accent); font-weight: 600; }
+  &__option-row { position: relative; z-index: 1; display: flex; align-items: center; gap: 14rpx; }
+  /* 选中标记用自绘圆环 + 勾，不用 ●/○ 字符（字符基线随字体漂移，勾选态也没有颜色层次） */
+  &__check {
+    width: 34rpx; height: 34rpx; border-radius: 50%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    border: 2rpx solid var(--border-dark); color: transparent;
+    transition: background-color var(--dur-fast) var(--ease-default),
+                border-color var(--dur-fast) var(--ease-default),
+                color var(--dur-fast) var(--ease-default);
+    &--on { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+  }
+  &__option-text { flex: 1; min-width: 0; font-size: var(--font-md); color: var(--text-primary); }
+  &__option-num { font-size: var(--font-sm); color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-  &__footer { display: flex; align-items: center; gap: 24rpx; margin-top: 8rpx; font-size: 22rpx; color: var(--text-tertiary); }
+  &__footer { display: flex; align-items: center; gap: 24rpx; margin-top: 10rpx; font-size: var(--font-sm); color: var(--text-tertiary); }
+  &__deadline { display: inline-flex; align-items: center; gap: 6rpx; }
   &__hint { color: var(--accent); }
 }
 </style>

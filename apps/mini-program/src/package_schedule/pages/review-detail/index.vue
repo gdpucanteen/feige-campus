@@ -26,12 +26,12 @@
         <view v-if="comment.score != null" class="review-detail-page__comment-score">{{ t('评分') }}：{{ comment.score }} / 10</view>
         <!-- 点赞/点踩 -->
         <view class="review-detail-page__comment-actions">
-          <view class="review-detail-page__action" @tap="toggleLike(comment, 1)">
+          <view class="review-detail-page__action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="toggleLike(comment, 1)">
             <!-- BUG-36修复: 选中态与未选中态区分显示 -->
             <text>{{ comment.liked ? '👍' : '🤍' }}</text>
             <text class="review-detail-page__action-count">{{ comment.likeCount || 0 }}</text>
           </view>
-          <view class="review-detail-page__action" @tap="toggleLike(comment, 0)">
+          <view class="review-detail-page__action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="toggleLike(comment, 0)">
             <text>{{ comment.disliked ? '💥' : '👎' }}</text>
           </view>
         </view>
@@ -157,27 +157,27 @@ useShareTimeline(() => ({
 
 <style lang="scss">
 .review-detail-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 160rpx; }
-.review-detail-page__course-card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 16rpx; }
-.review-detail-page__course-name { font-size: 32rpx; font-weight: 700; color: var(--text-primary); display: block; }
-.review-detail-page__course-teacher { font-size: 26rpx; color: var(--text-secondary); display: block; margin-top: 8rpx; }
-.review-detail-page__section-title { font-size: 30rpx; font-weight: 700; padding: 16rpx 24rpx; }
+.review-detail-page__course-card { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin: 16rpx; }
+.review-detail-page__course-name { font-size: var(--fs-32); font-weight: 700; color: var(--text-primary); display: block; }
+.review-detail-page__course-teacher { font-size: var(--fs-26); color: var(--text-secondary); display: block; margin-top: 8rpx; }
+.review-detail-page__section-title { font-size: var(--fs-30); font-weight: 700; padding: 16rpx 24rpx; }
 /* V3-R2-2: 历史评分制式说明 */
-.review-detail-page__scale-hint { padding: 0 24rpx 8rpx; font-size: 20rpx; color: var(--text-tertiary); }
-.review-detail-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
+.review-detail-page__scale-hint { padding: 0 24rpx 8rpx; font-size: var(--fs-20); color: var(--text-tertiary); }
+.review-detail-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
 .review-detail-page__comment-list { padding: 0 16rpx; }
-.review-detail-page__comment { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+.review-detail-page__comment { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
 .review-detail-page__comment-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12rpx; }
-.review-detail-page__comment-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
-.review-detail-page__comment-time { font-size: 22rpx; color: var(--text-tertiary); }
-.review-detail-page__comment-text { font-size: 28rpx; color: var(--text-primary); line-height: 1.6; }
-.review-detail-page__comment-score { margin-top: 8rpx; font-size: 24rpx; color: #ff9800; }
+.review-detail-page__comment-name { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); }
+.review-detail-page__comment-time { font-size: var(--fs-22); color: var(--text-tertiary); }
+.review-detail-page__comment-text { font-size: var(--fs-28); color: var(--text-primary); line-height: 1.6; }
+.review-detail-page__comment-score { margin-top: 8rpx; font-size: var(--fs-24); color: var(--warning); }
 .review-detail-page__comment-arr { margin-top: 8rpx; }
-.review-detail-page__comment-arr-item { margin: 8rpx 0; font-size: 26rpx; }
+.review-detail-page__comment-arr-item { margin: 8rpx 0; font-size: var(--fs-26); }
 .review-detail-page__comment-arr-label { font-weight: 600; color: var(--text-primary); }
 .review-detail-page__comment-arr-text { color: var(--text-secondary); }
 .review-detail-page__comment-actions { display: flex; gap: 32rpx; margin-top: 16rpx; }
 .review-detail-page__action { display: flex; align-items: center; gap: 8rpx; }
-.review-detail-page__action-count { font-size: 24rpx; color: var(--text-tertiary); }
-.review-detail-page__bottom { position: fixed; bottom: 0; left: 0; right: 0; padding: 24rpx; background: #fff; box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
-.review-detail-page__write-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+.review-detail-page__action-count { font-size: var(--fs-24); color: var(--text-tertiary); }
+.review-detail-page__bottom { position: fixed; bottom: 0; left: 0; right: 0; padding: 24rpx; background: var(--bg-card); box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
+.review-detail-page__write-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; }
 </style>

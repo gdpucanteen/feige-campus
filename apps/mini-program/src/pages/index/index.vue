@@ -1,95 +1,107 @@
 <template>
   <view class="index-page">
-    <CustomNavBar :title="t('肥哥校园')" transparent />
-    <!-- 搜索入口 -->
-    <view class="index-page__search" @tap="goSearch">
-      <text class="index-page__search-icon">🔍</text>
-      <text class="index-page__search-placeholder">{{ t('搜索帖子、话题...') }}</text>
-    </view>
+    <CustomNavBar :title="t('肥哥校园')" :transparent="!scrolled" />
 
-    <!-- AG1: 快捷入口 -->
-    <view class="index-page__quick-entry">
-      <view class="index-page__quick-item" @tap="goQuickEntry('publish')">
-        <text class="index-page__quick-icon">📝</text>
-        <text class="index-page__quick-label">{{ t('发帖') }}</text>
+    <view class="index-page__head">
+      <!-- 搜索入口 -->
+      <view class="index-page__search t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="80" @tap="goSearch">
+        <view class="fi fi--sm fi-search index-page__search-icon" />
+        <text class="index-page__search-placeholder">{{ t('搜索帖子、话题...') }}</text>
       </view>
-      <view class="index-page__quick-item" @tap="goQuickEntry('vote')">
-        <text class="index-page__quick-icon">📊</text>
-        <text class="index-page__quick-label">{{ t('投票') }}</text>
-      </view>
-      <view class="index-page__quick-item" @tap="goQuickEntry('errand')">
-        <text class="index-page__quick-icon">🏃</text>
-        <text class="index-page__quick-label">{{ t('跑腿') }}</text>
-      </view>
-      <!-- P0-5: 二手闲置全站入口（原藏在"我的"二级菜单） -->
-      <view class="index-page__quick-item" @tap="goSecondhand">
-        <text class="index-page__quick-icon">🛍️</text>
-        <text class="index-page__quick-label">{{ t('闲置') }}</text>
-      </view>
-      <view class="index-page__quick-item" @tap="goQuickEntry('checkin')">
-        <text class="index-page__quick-icon">📅</text>
-        <text class="index-page__quick-label">{{ t('签到') }}</text>
+
+      <!-- AG1: 快捷入口 -->
+      <view class="index-page__quick-entry">
+        <view class="index-page__quick-item t-press" hover-class="h-icon" :hover-start-time="0" :hover-stay-time="80" @tap="goQuickEntry('publish')">
+          <view class="index-page__quick-tile index-page__quick-tile--pen"><view class="fi fi--md fi-pen" /></view>
+          <text class="index-page__quick-label">{{ t('发帖') }}</text>
+        </view>
+        <view class="index-page__quick-item t-press" hover-class="h-icon" :hover-start-time="0" :hover-stay-time="80" @tap="goQuickEntry('vote')">
+          <view class="index-page__quick-tile index-page__quick-tile--info"><view class="fi fi--md fi-chart" /></view>
+          <text class="index-page__quick-label">{{ t('投票') }}</text>
+        </view>
+        <view class="index-page__quick-item t-press" hover-class="h-icon" :hover-start-time="0" :hover-stay-time="80" @tap="goQuickEntry('errand')">
+          <view class="index-page__quick-tile index-page__quick-tile--warn"><view class="fi fi--md fi-bolt" /></view>
+          <text class="index-page__quick-label">{{ t('跑腿') }}</text>
+        </view>
+        <!-- P0-5: 二手闲置全站入口（原藏在"我的"二级菜单） -->
+        <view class="index-page__quick-item t-press" hover-class="h-icon" :hover-start-time="0" :hover-stay-time="80" @tap="goSecondhand">
+          <view class="index-page__quick-tile index-page__quick-tile--price"><view class="fi fi--md fi-tag" /></view>
+          <text class="index-page__quick-label">{{ t('闲置') }}</text>
+        </view>
+        <view class="index-page__quick-item t-press" hover-class="h-icon" :hover-start-time="0" :hover-stay-time="80" @tap="goQuickEntry('checkin')">
+          <view class="index-page__quick-tile index-page__quick-tile--violet"><view class="fi fi--md fi-calendar" /></view>
+          <text class="index-page__quick-label">{{ t('签到') }}</text>
+        </view>
       </view>
     </view>
 
     <!-- P1-6: 置顶帖区域（仅在“最新”/“热门”tab 且无话题筛选时显示） -->
-    <view v-if="topContents.length > 0 && !selectedTopic && sort !== 'follow'" class="index-page__top-section">
+    <view v-if="topContents.length > 0 && !selectedTopic && sort !== 'follow'" class="index-page__top-section animate-rise">
       <view class="index-page__top-header">
-        <text class="index-page__top-title">📌 {{ t('置顶') }}</text>
+        <text class="index-page__top-title">{{ t('置顶') }}</text>
       </view>
-      <scroll-view scroll-x class="index-page__top-scroll" show-scrollbar="false">
+      <scroll-view scroll-x class="index-page__top-scroll" :show-scrollbar="false">
         <view class="index-page__top-list">
-          <view v-for="item in topContents" :key="item.contentId" class="index-page__top-item" @tap="goDetail(item.contentId)">
+          <view v-for="item in topContents" :key="item.contentId" class="index-page__top-item t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="80" @tap="goDetail(item.contentId)">
+            <view class="fi fi--xs fi-pin index-page__top-item-pin" />
             <view class="index-page__top-item-content">
               <text class="index-page__top-item-title">{{ item.title }}</text>
-              <text class="index-page__top-item-meta">{{ item.nickName }} · 👍{{ item.upNum }}</text>
+              <text class="index-page__top-item-meta">{{ item.nickName }} · {{ t('赞') }}{{ item.upNum }}</text>
             </view>
-            <text v-if="item.isSpecial" class="index-page__top-item-special">⭐</text>
+            <view v-if="item.isSpecial" class="fi fi--xs fi-star-fill index-page__top-item-special" />
           </view>
         </view>
       </scroll-view>
     </view>
 
-    <!-- 排序选项 -->
-    <view class="index-page__tabs">
-      <text v-for="tab in tabs" :key="tab.value"
-        :class="['index-page__tab', { 'index-page__tab--active': sort === tab.value }]"
-        @tap="handleSort(tab.value)">{{ tab.label }}</text>
-    </view>
-
-    <!-- 热门话题横栏 -->
-    <scroll-view v-if="hotTopics.length > 0" scroll-x class="index-page__topics" show-scrollbar="false">
-      <view class="index-page__topics-inner">
-        <text
-          :class="['index-page__topic-chip', { 'index-page__topic-chip--active': selectedTopic === '' }]"
-          @tap="handleSelectTopic('')"
-        >{{ t('全部') }}</text>
-        <text
-          v-for="topic in hotTopics"
-          :key="topic"
-          :class="['index-page__topic-chip', { 'index-page__topic-chip--active': selectedTopic === topic }]"
-          @tap="handleSelectTopic(topic)"
-        >#{{ topic }}</text>
+    <!-- 排序: 分段控件，指示块滑动切换 -->
+    <view class="index-page__tabs-wrap">
+      <view class="seg">
+        <view class="seg__thumb" :style="segThumbStyle" />
+        <view v-for="tab in tabs" :key="tab.value"
+          :class="['seg__item', { 'seg__item--on': sort === tab.value }]"
+          :hover-class="sort === tab.value ? 'none' : 'h-pill'" :hover-stay-time="80"
+          @tap="handleSort(tab.value)">
+          <text>{{ tab.label }}</text>
+        </view>
       </view>
-    </scroll-view>
 
-    <!-- AB1: 话题广场入口 -->
-    <view v-if="hotTopics.length > 0" class="index-page__topic-square" @tap="goTopicSquare">
-      <text class="index-page__topic-square-icon">🏷️</text>
-      <text class="index-page__topic-square-text">{{ t('话题广场') }}</text>
-      <text class="index-page__topic-square-arrow">›</text>
+      <!-- 热门话题横栏 -->
+      <scroll-view v-if="hotTopics.length > 0" scroll-x class="index-page__topics" :show-scrollbar="false">
+        <view class="index-page__topics-inner">
+          <text
+            :class="['chip', 'index-page__topic-chip', { 'chip--active': selectedTopic === '' }]"
+            hover-class="h-pill" :hover-stay-time="80"
+            @tap="handleSelectTopic('')"
+          >{{ t('全部') }}</text>
+          <text
+            v-for="topic in hotTopics"
+            :key="topic"
+            :class="['chip', 'index-page__topic-chip', { 'chip--active': selectedTopic === topic }]"
+            hover-class="h-pill" :hover-stay-time="80"
+            @tap="handleSelectTopic(topic)"
+          >#{{ topic }}</text>
+        </view>
+      </scroll-view>
     </view>
 
-    <!-- P2-1: 跨校广场入口 — 同校流之外的跨校社交距离 -->
-    <view class="index-page__topic-square" @tap="goCrossSquare">
-      <text class="index-page__topic-square-icon">🌐</text>
-      <text class="index-page__topic-square-text">{{ t('跨校广场') }}</text>
-      <text class="index-page__topic-square-arrow">›</text>
+    <!-- AB1 / P2-1: 话题广场 + 跨校广场入口（两枚并列，取代此前两条通栏描边行） -->
+    <view class="index-page__entries">
+      <view v-if="hotTopics.length > 0" class="index-page__entry t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="80" @tap="goTopicSquare">
+        <view class="index-page__entry-icon index-page__entry-icon--accent"><view class="fi fi--sm fi-label" /></view>
+        <text class="index-page__entry-text">{{ t('话题广场') }}</text>
+        <view class="fi fi--xs fi-chevron-right index-page__entry-arrow" />
+      </view>
+      <view class="index-page__entry t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="80" @tap="goCrossSquare">
+        <view class="index-page__entry-icon index-page__entry-icon--info"><view class="fi fi--sm fi-globe" /></view>
+        <text class="index-page__entry-text">{{ t('跨校广场') }}</text>
+        <view class="fi fi--xs fi-chevron-right index-page__entry-arrow" />
+      </view>
     </view>
 
     <!-- 自定义下拉刷新动画 -->
     <view v-if="refreshing" class="index-page__refreshing">
-      <view class="index-page__refreshing-icon">⟳</view>
+      <view class="index-page__refresh-bars"><view class="index-page__refresh-bar" /><view class="index-page__refresh-bar" /><view class="index-page__refresh-bar" /></view>
       <text class="index-page__refreshing-text">{{ t('正在刷新...') }}</text>
     </view>
 
@@ -102,23 +114,23 @@
     <ErrorState v-else-if="loadError" :text="t('内容加载失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新加载')" @retry="handleRetry" />
 
     <!-- 帖子瀑布流（CSS columns 自动分栏，避免 JS 分栏高度不均衡） -->
-    <scroll-view v-else-if="contents.length > 0" scroll-y class="index-page__scroll" :lower-threshold="300" @scrolltolower="handleLoadMore">
+    <view v-else-if="contents.length > 0" class="index-page__scroll">
       <view class="index-page__waterfall">
-        <PostCard v-for="item in contents" :key="item.contentId" :content="item"
+        <PostCard v-for="(item, i) in contents" :key="item.contentId" :content="item" :idx="i"
           @like="(id: string) => handleLike(id)" @collect="(id: string) => handleCollect(id)" />
       </view>
-      <view v-if="hasMore" class="index-page__loading"><text>{{ t('加载中...') }}</text></view>
-      <view v-else class="index-page__end"><text>{{ t('没有更多了~') }}</text></view>
+      <view v-if="hasMore" class="index-page__loading"><view class="index-page__loading-dot" /><text>{{ t('加载中...') }}</text></view>
+      <view v-else class="index-page__end"><text>{{ t('没有更多了') }}</text></view>
       <!-- IntersectionObserver 哨兵元素 -->
       <view id="load-more-sentinel" class="index-page__sentinel" />
-    </scroll-view>
+    </view>
 
     <!-- 空状态 -->
     <EmptyState v-else type="post" :text="t('还没有帖子，快来发第一帖吧！')" :action-text="t('去发帖')" @action="goPublish" />
 
     <!-- 浮动发帖按钮 -->
-    <view class="index-page__fab" @tap="goPublish">
-      <text style="font-size: 48rpx">✏️</text>
+    <view class="index-page__fab t-press-out accent-gradient" hover-class="h-fab" :hover-start-time="0" :hover-stay-time="90" @tap="goPublish">
+      <view class="fi fi--lg fi-pen index-page__fab-icon" />
     </view>
 
     <!-- 首次使用引导 -->
@@ -127,8 +139,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onUnmounted } from 'vue'
-import Taro, { usePullDownRefresh, useLoad } from '@tarojs/taro'
+import { ref, computed, onUnmounted } from 'vue'
+import Taro, { usePullDownRefresh, usePageScroll, useReachBottom, useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import PostCard from '@/components/PostCard.vue'
 import Skeleton from '@/components/Skeleton.vue'
@@ -191,6 +203,20 @@ const tabs = [
   { label: t('热门'), value: 'hottest' as const },
 ]
 
+// 分段控件的滑块位置：只改 transform，让浏览器用合成层完成动画
+const segThumbStyle = computed(() => {
+  const i = Math.max(0, tabs.findIndex(tab => tab.value === sort.value))
+  return `transform: translateX(${i * 100}%)`
+})
+
+// 导航栏玻璃只在滚动后浮现：首屏顶部与状态栏融为一体，滚起来才有层次
+const scrolled = ref(false)
+usePageScroll(({ scrollTop }) => {
+  // 只在跨越阈值时改 ref：每帧写 ref 会触发整页重渲染，滚动反而掉帧
+  const next = scrollTop > 20
+  if (next !== scrolled.value) scrolled.value = next
+})
+
 const loadData = async (pageNum = 1, sortType = sort.value) => {
   if (pageNum === 1) { loading.value = true; loadError.value = false }
   // 修复: 竞态条件防护
@@ -247,6 +273,10 @@ const setupObserver = () => {
     }
   })
 }
+
+// 观察者要在首屏数据落地后延时 500ms 才挂上，节点晚渲染/慢网时可能整个漏掉，
+// 表现是"翻到最后一页就卡住"。原生触底是零成本的兜底（handleLoadMore 自带锁）。
+useReachBottom(() => { handleLoadMore() })
 
 useLoad(async () => {
   startPageTimer('index')
@@ -344,56 +374,143 @@ const onOnboardingFinish = () => { Taro.showToast({ title: t('欢迎来到肥哥
 </script>
 
 <style lang="scss">
-/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
+/* 全部颜色/圆角/阴影/曲线取自 app.scss 令牌，明暗双通道自动切换。
+   页面级原生滚动（原嵌套 scroll-view 会让 sticky 失效、且滚动物理不如原生） */
 .index-page {
-  min-height: 100vh; background: var(--bg-primary);
+  min-height: 100vh;
+  padding-bottom: calc(var(--safe-bottom) + 180rpx);
+  background: var(--bg-primary);
+
+  &__head { padding: 0 var(--space-gutter); }
+
+  &__search {
+    display: flex; align-items: center; gap: 12rpx;
+    height: 76rpx; padding: 0 26rpx;
+    background: var(--bg-card);
+    border: var(--hairline) solid var(--border-light);
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-sm);
+  }
+  &__search-icon { color: var(--text-tertiary); }
+  &__search-placeholder { font-size: var(--font-sm); color: var(--text-disabled); }
+
+  /* AG1: 快捷入口 —— 彩色 squircle tile，图标由 .fi 继承 tile 色 */
+  &__quick-entry { display: flex; justify-content: space-between; padding: 30rpx 4rpx 18rpx; }
+  &__quick-item { display: flex; flex-direction: column; align-items: center; gap: 10rpx; width: 124rpx; }
+  &__quick-tile {
+    width: 92rpx; height: 92rpx; border-radius: 30rpx;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(var(--tile-rgb), 0.11);
+    color: rgb(var(--tile-rgb));
+    box-shadow: inset 0 0 0 1rpx rgba(var(--tile-rgb), 0.1);
+  }
+  &__quick-tile--pen { --tile-rgb: 79, 70, 229; }
+  &__quick-tile--info { --tile-rgb: 59, 130, 246; }
+  &__quick-tile--warn { --tile-rgb: 245, 158, 11; }
+  &__quick-tile--price { --tile-rgb: 255, 68, 0; }
+  &__quick-tile--violet { --tile-rgb: 124, 58, 237; }
+  &__quick-label { font-size: var(--font-2xs); font-weight: 500; color: var(--text-secondary); }
+
   /* P1-6: 置顶帖区域 */
-  &__top-section { background: var(--bg-card); margin-top: 12rpx; padding: 16rpx 0; }
-  &__top-header { padding: 0 24rpx 12rpx; }
-  &__top-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
+  &__top-section {
+    margin: 10rpx var(--space-gutter) 0; padding: 20rpx 0;
+    background: var(--bg-card);
+    border: var(--hairline) solid var(--border-light);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sm);
+  }
+  &__top-header { padding: 0 24rpx 14rpx; }
+  &__top-title { font-size: var(--font-2xs); font-weight: 600; letter-spacing: 1rpx; color: var(--text-tertiary); }
   &__top-scroll { white-space: nowrap; }
   &__top-list { display: inline-flex; gap: 12rpx; padding: 0 24rpx; }
-  &__top-item { display: inline-flex; align-items: center; gap: 12rpx; min-width: 400rpx; padding: 16rpx 24rpx; background: var(--bg-hover); border-radius: var(--radius-lg); }
-  &__top-item-content { flex: 1; }
-  &__top-item-title { display: block; font-size: 26rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300rpx; }
-  &__top-item-meta { display: block; font-size: 22rpx; color: var(--text-tertiary); margin-top: 4rpx; }
-  &__top-item-special { font-size: 28rpx; }
-  &__tabs { display: flex; padding: 16rpx 24rpx; gap: 32rpx; background: var(--bg-card); }
-  &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx 0; height: 64rpx; background: var(--bg-card); border-radius: var(--radius-full); padding: 0 24rpx; }
-  &__search-icon { font-size: 28rpx; }
-  &__search-placeholder { font-size: 26rpx; color: var(--text-disabled); }
-  /* AG1: 快捷入口 */
-  &__quick-entry { display: flex; justify-content: space-around; padding: 20rpx 24rpx; background: var(--bg-card); margin-top: 12rpx; }
-  &__quick-item { display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
-  &__quick-icon { font-size: 44rpx; }
-  &__quick-label { font-size: 22rpx; color: var(--text-secondary); }
-  &__tab { font-size: 28rpx; color: var(--text-tertiary); padding: 8rpx 0; position: relative; }
-  &__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
-  &__topics { white-space: nowrap; background: var(--bg-card); padding: 12rpx 0; border-bottom: 1rpx solid var(--border-light); }
-  &__topics-inner { display: inline-flex; gap: 12rpx; padding: 0 24rpx; }
-  &__topic-square { display: flex; align-items: center; padding: 16rpx 24rpx; background: var(--bg-card); border-bottom: 1rpx solid var(--border-light); }
-  &__topic-square-icon { font-size: 32rpx; margin-right: 12rpx; }
-  &__topic-square-text { flex: 1; font-size: 26rpx; color: var(--accent); font-weight: 500; }
-  &__topic-square-arrow { font-size: 32rpx; color: var(--text-disabled); }
-  &__topic-chip { display: inline-block; padding: 8rpx 24rpx; font-size: 24rpx; color: var(--text-secondary); background: var(--bg-hover); border-radius: 20rpx; white-space: nowrap; }
-  &__topic-chip--active { color: var(--accent-contrast); background: var(--accent); font-weight: 600; }
-  &__scroll { height: calc(100vh - 180rpx); }
-  &__skeleton { padding: 16rpx; }
-  &__waterfall { column-count: 2; column-gap: 16rpx; padding: 16rpx; }
+  &__top-item {
+    display: inline-flex; align-items: center; gap: 12rpx;
+    min-width: 380rpx; padding: 18rpx 22rpx;
+    background: var(--bg-fill); border-radius: var(--radius-lg);
+  }
+  &__top-item-pin { color: var(--danger); }
+  &__top-item-content { flex: 1; min-width: 0; }
+  &__top-item-title { display: block; font-size: var(--font-sm); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300rpx; }
+  &__top-item-meta { display: block; font-size: var(--font-2xs); color: var(--text-tertiary); margin-top: 4rpx; }
+  &__top-item-special { color: var(--star); }
+
+  &__tabs-wrap {
+    position: sticky; top: calc(var(--status-bar, 0px) + 88rpx); z-index: 90;
+    margin-top: 18rpx; padding: 10rpx var(--space-gutter) 12rpx;
+    background: var(--bg-primary);
+  }
+  /* 分段控件本体在 app.scss 的 .seg 工具类（消息页共用同一份） */
+
+  &__topics { white-space: nowrap; margin-top: 6rpx; }
+  &__topics-inner { display: inline-flex; gap: 12rpx; padding: 4rpx 0; }
+  &__topic-chip { white-space: nowrap; flex-shrink: 0; }
+
+  &__entries { display: flex; gap: 12rpx; padding: 6rpx var(--space-gutter) 0; }
+  &__entry {
+    flex: 1; min-width: 0;
+    display: flex; align-items: center; gap: 12rpx;
+    padding: 18rpx 20rpx;
+    background: var(--bg-card);
+    border: var(--hairline) solid var(--border-light);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+  }
+  &__entry-icon {
+    width: 44rpx; height: 44rpx; border-radius: 15rpx; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(var(--tile-rgb), 0.12); color: rgb(var(--tile-rgb));
+  }
+  &__entry-icon--accent { --tile-rgb: 79, 70, 229; }
+  &__entry-icon--info { --tile-rgb: 59, 130, 246; }
+  &__entry-text { flex: 1; min-width: 0; font-size: var(--font-sm); font-weight: 500; color: var(--text-primary); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  &__entry-arrow { color: var(--text-disabled); }
+
+  &__skeleton { padding: 20rpx var(--space-gutter) 0; }
+  /* 本 style 块不是 scoped，:deep() 在这里会编译成无效选择器（旧规则因此从未生效），
+     跨组件覆盖直接写类选择器即可 */
+  &__skeleton .skeleton { padding: 0; }
+  &__scroll { min-height: 50vh; }
+  &__waterfall { column-count: 2; column-gap: 14rpx; padding: 18rpx var(--space-gutter) 0; }
   /* PostCard 在瀑布流中避免被分栏截断 */
-  &__waterfall > :deep(.post-card) { break-inside: avoid; margin-bottom: 16rpx; display: inline-block; width: 100%; }
-  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+  &__waterfall > .post-card { break-inside: avoid; margin-bottom: 14rpx; width: 100%; }
+
+  &__loading, &__end {
+    display: flex; align-items: center; justify-content: center; gap: 12rpx;
+    padding: 36rpx 0 24rpx; font-size: var(--font-sm); color: var(--text-disabled);
+  }
+  &__end { position: relative; }
+  &__loading-dot {
+    width: 28rpx; height: 28rpx; border-radius: 50%;
+    border: 3rpx solid var(--border-color);
+    border-top-color: var(--accent);
+    animation: spin 760ms linear infinite;
+  }
   &__sentinel { height: 1rpx; }
-  &__refreshing { display: flex; align-items: center; justify-content: center; gap: 12rpx; padding: 16rpx; background: var(--bg-card); }
-  &__refreshing-icon { font-size: 32rpx; color: var(--accent); animation: index-refresh-spin 0.6s linear infinite; display: inline-block; }
-  &__refreshing-text { font-size: 24rpx; color: var(--text-tertiary); }
-  &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
-  &__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 100rpx; height: 100rpx; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-fab); z-index: 100; }
+
+  &__refreshing { display: flex; align-items: center; justify-content: center; gap: 14rpx; padding: 24rpx 0; }
+  &__refresh-bars { display: flex; align-items: flex-end; gap: 6rpx; height: 26rpx; }
+  &__refresh-bar {
+    width: 6rpx; height: 26rpx; border-radius: 3rpx;
+    background: var(--accent); transform-origin: bottom;
+    animation: index-bar 880ms var(--ease-in-out-quart) infinite;
+  }
+  &__refresh-bar:nth-child(2) { animation-delay: 110ms; }
+  &__refresh-bar:nth-child(3) { animation-delay: 220ms; }
+  &__refreshing-text { font-size: var(--font-sm); color: var(--text-tertiary); }
+
+  &__fab {
+    position: fixed; right: var(--space-lg);
+    bottom: calc(var(--safe-bottom) + 140rpx);
+    width: 104rpx; height: 104rpx; border-radius: 34rpx;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--accent-contrast);
+    box-shadow: var(--shadow-fab);
+    z-index: 100;
+  }
 }
 
-@keyframes index-refresh-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+@keyframes index-bar {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.45; }
+  50%      { transform: scaleY(1); opacity: 1; }
 }
 </style>

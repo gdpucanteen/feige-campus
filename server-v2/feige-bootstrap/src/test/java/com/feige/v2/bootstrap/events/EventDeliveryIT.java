@@ -251,7 +251,7 @@ class EventDeliveryIT {
     }
 
     @Test
-    @DisplayName("不可重试的业务失败 → 模板直接进死信表并 ack（broker 侧消息完成使命）")
+    @DisplayName("不可重试的业务失败 → 模板进死信表 + 原件 nack(requeue=false) 留 DLQ（W5-4 重放的事实源）")
     void nonRetryableFailureLandsInDeadLetterTable() throws IOException {
         String eventId = UUID.randomUUID().toString();
         var envelope = new DomainEventEnvelope<>(eventId, EventKind.PAYMENT_SUCCEEDED.eventType(),

@@ -1,6 +1,6 @@
 <template>
   <view class="mine-page">
-    <CustomNavBar :title="t('我的')" transparent />
+    <CustomNavBar :title="t('我的')" />
     <!-- 用户信息卡片 -->
     <view class="mine-page__profile">
       <template v-if="auth.isAuthenticated">
@@ -25,7 +25,7 @@
             <text class="mine-page__progress-text">{{ t('还差') }} {{ levelInfo.nextLevelNeeded }} {{ t('积分升级') }}</text>
           </view>
           <view v-else-if="levelInfo && levelInfo.maxLevel" class="mine-page__max-level">
-            <text>🏆 {{ t('已达到最高等级') }}</text>
+            <view class="u-inline-row"><view class="fi fi--xs fi-trophy" /><text>{{ t('已达到最高等级') }}</text></view>
           </view>
         </view>
       </template>
@@ -38,23 +38,23 @@
     </view>
     <!-- P1-16: 资产聚合条 — 钱包余额 / 积分 / AI 资源点（接口失败显示 —） -->
     <view v-if="auth.isAuthenticated" class="mine-page__assets">
-      <view class="mine-page__asset-card" @tap="goAsset(ASSET_ROUTES.wallet)">
-        <text class="mine-page__asset-value">{{ walletDisplay }}</text>
+      <view class="mine-page__asset-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goAsset(ASSET_ROUTES.wallet)">
+        <text class="mine-page__asset-value num">{{ walletDisplay }}</text>
         <text class="mine-page__asset-label">{{ t('钱包余额') }}</text>
       </view>
-      <view class="mine-page__asset-card" @tap="goAsset(ASSET_ROUTES.score)">
-        <text class="mine-page__asset-value">{{ scoreDisplay }}</text>
+      <view class="mine-page__asset-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goAsset(ASSET_ROUTES.score)">
+        <text class="mine-page__asset-value num">{{ scoreDisplay }}</text>
         <text class="mine-page__asset-label">{{ t('积分') }}</text>
       </view>
-      <view class="mine-page__asset-card" @tap="goAsset(ASSET_ROUTES.ai)">
-        <text class="mine-page__asset-value">{{ aiDisplay }}</text>
+      <view class="mine-page__asset-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goAsset(ASSET_ROUTES.ai)">
+        <text class="mine-page__asset-value num">{{ aiDisplay }}</text>
         <text class="mine-page__asset-label">{{ t('AI资源点') }}</text>
       </view>
     </view>
     <!-- K1: 成就徽章 -->
     <view v-if="auth.isAuthenticated && achievements.length > 0" class="mine-page__achievements">
-      <text class="mine-page__achievements-title">🏆 {{ t('成就徽章') }}</text>
-      <scroll-view scroll-x class="mine-page__achievements-scroll">
+      <view class="mine-page__achievements-title u-inline-row"><view class="fi fi--xs fi-trophy" /><text>{{ t('成就徽章') }}</text></view>
+      <scroll-view scroll-x class="mine-page__achievements-scroll" enhanced :show-scrollbar="false">
         <view
           v-for="badge in achievements"
           :key="badge.id"
@@ -97,7 +97,7 @@
         <text>{{ t(group.title) }}</text>
       </view>
       <view class="mine-page__menu-grid">
-        <view v-for="item in group.items" :key="item.text" class="mine-page__menu-item" @tap="() => item.url && Taro.navigateTo({ url: item.url })">
+        <view v-for="item in group.items" :key="item.text" class="mine-page__menu-item t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="80" @tap="() => item.url && Taro.navigateTo({ url: item.url })">
           <text class="mine-page__menu-icon">{{ item.icon }}</text>
           <text class="mine-page__menu-text">{{ t(item.text) }}</text>
         </view>
@@ -107,12 +107,16 @@
     <!-- 内容 Tab: 我的发布 / 收藏 / 点赞 -->
     <view v-if="auth.isAuthenticated" class="mine-page__content">
       <view class="mine-page__content-tabs">
-        <text
-          v-for="tab in contentTabs"
-          :key="tab.value"
-          :class="['mine-page__content-tab', { 'mine-page__content-tab--active': activeTab === tab.value }]"
-          @tap="switchTab(tab.value)"
-        >{{ tab.label }}</text>
+        <view class="seg" style="--seg-part: 0.333333">
+          <view class="seg__thumb" :style="contentSegThumbStyle" />
+          <text
+            v-for="tab in contentTabs"
+            :key="tab.value"
+            :class="['seg__item', { 'seg__item--on': activeTab === tab.value }]"
+            :hover-class="activeTab === tab.value ? 'none' : 'h-pill'" :hover-stay-time="80"
+            @tap="switchTab(tab.value)"
+          >{{ tab.label }}</text>
+        </view>
       </view>
       <view v-if="tabLoading" class="mine-page__tab-loading">
         <Skeleton :loading="true" type="post-list" :count="3" />
@@ -121,19 +125,20 @@
         <view
           v-for="item in tabContents"
           :key="item.contentId"
-          class="mine-page__tab-item"
+          class="mine-page__tab-item t-press"
+          hover-class="h-row" :hover-start-time="0" :hover-stay-time="100"
           @tap="goDetail(item.contentId)"
         >
           <text class="mine-page__tab-item-title">{{ item.title }}</text>
           <view class="mine-page__tab-item-meta">
-            <text>❤ {{ item.upNum || 0 }}</text>
-            <text>💬 {{ item.commentNum || 0 }}</text>
+            <view class="mine-page__tab-item-stat"><view class="fi fi--xs fi-heart" /><text class="num">{{ item.upNum || 0 }}</text></view>
+            <view class="mine-page__tab-item-stat"><view class="fi fi--xs fi-comment" /><text class="num">{{ item.commentNum || 0 }}</text></view>
             <text v-if="item.plateName" class="mine-page__tab-item-plate">{{ item.plateName }}</text>
           </view>
         </view>
       </view>
       <view v-else class="mine-page__tab-empty">
-        <text style="font-size: 60rpx">{{ activeTab === 'posts' ? '📝' : activeTab === 'collects' ? '🔖' : '❤️' }}</text>
+        <text class="fs-60">{{ activeTab === 'posts' ? '📝' : activeTab === 'collects' ? '🔖' : '❤️' }}</text>
         <text class="mine-page__tab-empty-text">{{ activeTab === 'posts' ? t('还没有发布过帖子') : activeTab === 'collects' ? t('还没有收藏过帖子') : t('还没有点赞过帖子') }}</text>
       </view>
     </view>
@@ -206,6 +211,8 @@ const contentTabs = [
   { label: t('我的点赞'), value: 'likes' as const },
 ]
 const activeTab = ref<'posts' | 'collects' | 'likes'>('posts')
+const contentSegThumbStyle = computed(
+  () => `transform: translateX(${Math.max(0, contentTabs.findIndex(tab => tab.value === activeTab.value)) * 100}%)`)
 const tabContents = ref<TabContent[]>([])
 const tabLoading = ref(false)
 // 修复: 请求 ID 追踪，防止快速切换 tab 时旧请求覆盖新数据
@@ -397,20 +404,20 @@ const handleLogout = () => {
   &__profile { display: flex; align-items: center; padding: 32rpx 24rpx; background: linear-gradient(135deg, var(--accent), var(--secondary)); }
   &__avatar { width: 100rpx; height: 100rpx; border-radius: 50%; background: rgba(255,255,255,0.3); display: flex; align-items: center; justify-content: center; overflow: hidden; }
   &__avatar-img { width: 100%; height: 100%; }
-  &__avatar-default { font-size: 40rpx; color: #fff; font-weight: 600; }
+  &__avatar-default { font-size: var(--fs-40); color: #fff; font-weight: 600; }
   &__info { margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; flex: 1; }
   &__name-row { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
-  &__nickname { font-size: 34rpx; font-weight: 600; color: var(--text-inverse); }
+  &__nickname { font-size: var(--fs-34); font-weight: 600; color: var(--text-inverse); }
   &__badge { display: inline-flex; align-items: center; gap: 4rpx; background: rgba(255,255,255,0.25); border-radius: 20rpx; padding: 4rpx 16rpx; }
-  &__badge-icon { font-size: 24rpx; }
-  &__badge-text { font-size: 22rpx; color: var(--text-inverse); font-weight: 600; }
-  &__score { font-size: 24rpx; color: rgba(255,255,255,0.8); }
+  &__badge-icon { font-size: var(--fs-24); }
+  &__badge-text { font-size: var(--fs-22); color: var(--text-inverse); font-weight: 600; }
+  &__score { font-size: var(--fs-24); color: rgba(255,255,255,0.8); }
   &__progress { margin-top: 8rpx; }
   &__progress-bar { height: 12rpx; background: rgba(255,255,255,0.2); border-radius: 6rpx; overflow: hidden; }
   &__progress-fill { height: 100%; background: linear-gradient(90deg, var(--warning-light), var(--warning)); border-radius: 6rpx; transition: width 0.6s ease; }
-  &__progress-text { font-size: 20rpx; color: rgba(255,255,255,0.7); margin-top: 4rpx; display: block; }
-  &__max-level { margin-top: 8rpx; font-size: 22rpx; color: var(--warning-light); }
-  &__login-btn { font-size: 28rpx; color: var(--text-inverse); background: transparent; border: 1px solid rgba(255,255,255,0.5); border-radius: 30rpx; padding: 8rpx 32rpx; }
+  &__progress-text { font-size: var(--fs-20); color: rgba(255,255,255,0.7); margin-top: 4rpx; display: block; }
+  &__max-level { margin-top: 8rpx; font-size: var(--fs-22); color: var(--warning-light); }
+  &__login-btn { font-size: var(--fs-28); color: var(--text-inverse); background: transparent; border: 1px solid rgba(255,255,255,0.5); border-radius: 30rpx; padding: 8rpx 32rpx; }
 
   /* P1-16: 资产聚合条 — 钱包余额/积分/AI 资源点三卡 */
   &__assets { display: flex; gap: 16rpx; margin: 24rpx 24rpx 0; }
@@ -419,8 +426,8 @@ const handleLogout = () => {
     background: var(--bg-card); border-radius: 16rpx; padding: 24rpx 12rpx;
     box-shadow: var(--shadow-sm);
   }
-  &__asset-value { font-size: 34rpx; font-weight: 700; color: var(--accent); }
-  &__asset-label { font-size: 22rpx; color: var(--text-tertiary); }
+  &__asset-value { font-size: var(--fs-34); font-weight: 700; color: var(--accent); }
+  &__asset-label { font-size: var(--fs-22); color: var(--text-tertiary); }
 
   &__checkin {
     margin: 24rpx; background: linear-gradient(135deg, var(--accent-light), var(--secondary));
@@ -428,8 +435,8 @@ const handleLogout = () => {
   }
   &__checkin-info { display: flex; align-items: center; gap: 32rpx; }
   &__checkin-streak { display: flex; flex-direction: column; align-items: center; }
-  &__checkin-streak-num { font-size: 48rpx; font-weight: 700; color: #fff; }
-  &__checkin-streak-label { font-size: 20rpx; color: rgba(255,255,255,0.8); }
+  &__checkin-streak-num { font-size: var(--fs-48); font-weight: 700; color: #fff; }
+  &__checkin-streak-label { font-size: var(--fs-20); color: rgba(255,255,255,0.8); }
   &__checkin-days { display: flex; gap: 8rpx; }
   &__checkin-day {
     width: 56rpx; height: 56rpx; border-radius: 50%; background: rgba(255,255,255,0.2);
@@ -437,46 +444,65 @@ const handleLogout = () => {
     &--done { background: rgba(255,255,255,0.5); }
     &--today { border: 2rpx solid #fff; }
   }
-  &__checkin-day-label { font-size: 18rpx; color: rgba(255,255,255,0.8); }
-  &__checkin-day-icon { font-size: 22rpx; color: #fff; font-weight: 600; }
+  &__checkin-day-label { font-size: var(--fs-18); color: rgba(255,255,255,0.8); }
+  &__checkin-day-icon { font-size: var(--fs-22); color: #fff; font-weight: 600; }
   &__checkin-btn {
-    font-size: 26rpx; padding: 16rpx 40rpx; border-radius: 32rpx; border: none;
-    background: #fff; color: var(--secondary); font-weight: 600; line-height: 1.5;
+    font-size: var(--fs-26); padding: 16rpx 40rpx; border-radius: 32rpx; border: none;
+    background: var(--bg-card); color: var(--secondary); font-weight: 600; line-height: 1.5;
     &--done { background: rgba(255,255,255,0.3); color: rgba(255,255,255,0.6); }
   }
 
   /* P1-16: 分组菜单 — 每组一张卡 + 4 列网格 */
   &__menu-group { margin: 24rpx; background: var(--bg-card); border-radius: 16rpx; overflow: hidden; }
-  &__menu-group-title { padding: 24rpx 24rpx 8rpx; font-size: 26rpx; font-weight: 600; color: var(--text-secondary); }
+  &__menu-group-title { padding: 24rpx 24rpx 8rpx; font-size: var(--fs-26); font-weight: 600; color: var(--text-secondary); }
   &__menu-grid { display: grid; grid-template-columns: repeat(4, 1fr); padding: 8rpx 12rpx 20rpx; }
   &__menu-item {
     display: flex; flex-direction: column; align-items: center; gap: 10rpx;
     padding: 20rpx 4rpx; border-radius: 12rpx;
     &:active { background: var(--bg-hover); }
   }
-  &__menu-icon { font-size: 40rpx; line-height: 1; }
-  &__menu-text { font-size: 24rpx; color: var(--text-primary); text-align: center; }
+  &__menu-icon { font-size: var(--fs-40); line-height: 1; }
+  &__menu-text { font-size: var(--fs-24); color: var(--text-primary); text-align: center; }
   &__logout { margin: 32rpx 24rpx; }
-  &__logout-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: var(--bg-card); color: var(--danger); font-size: 30rpx; border: none; }
-  &__content { margin: 24rpx; background: var(--bg-card); border-radius: 16rpx; overflow: hidden; }
-  &__content-tabs { display: flex; border-bottom: 1rpx solid var(--border-light); }
-  &__content-tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: 28rpx; color: var(--text-tertiary); position: relative; }
-  &__content-tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
+  &__logout-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: var(--bg-card); color: var(--danger); font-size: var(--fs-30); border: none; }
+  &__content {
+    margin: 24rpx; padding-bottom: 8rpx;
+    background: var(--bg-card);
+    border: var(--hairline) solid var(--border-light);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
+  /* 标签本体用 app.scss 的 .seg 全局分段控件，这里只给它在卡片里的留白 */
+  &__content-tabs { padding: 16rpx 20rpx 8rpx; }
   &__tab-loading { padding: 16rpx; }
-  &__tab-list { padding: 0 24rpx; }
-  &__tab-item { padding: 24rpx 0; border-bottom: 1rpx solid var(--border-light); }
-  &__tab-item-title { font-size: 28rpx; color: var(--text-primary); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__tab-item-meta { display: flex; gap: 24rpx; margin-top: 8rpx; font-size: 22rpx; color: var(--text-tertiary); }
+  &__tab-list { padding: 8rpx 24rpx 0; }
+  &__tab-item {
+    padding: 22rpx 8rpx;
+    border-bottom: var(--hairline) solid var(--border-light);
+    border-radius: var(--radius-md);
+  }
+  &__tab-item:last-child { border-bottom: none; }
+  &__tab-item-title {
+    font-size: var(--font-md); color: var(--text-primary); font-weight: 500;
+    display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    letter-spacing: -0.3rpx;
+  }
+  &__tab-item-meta {
+    display: flex; align-items: center; gap: 24rpx; margin-top: 10rpx;
+    margin-left: -8rpx; font-size: var(--font-2xs); color: var(--text-tertiary);
+  }
+  &__tab-item-stat { display: inline-flex; align-items: center; gap: 6rpx; }
   &__tab-item-plate { color: var(--accent); }
   &__tab-empty { display: flex; flex-direction: column; align-items: center; padding: 80rpx 0; }
-  &__tab-empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__tab-empty-text { font-size: var(--fs-26); color: var(--text-tertiary); margin-top: 16rpx; }
   &__achievements { margin: 24rpx; background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; }
-  &__achievements-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__achievements-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__achievements-scroll { white-space: nowrap; }
   &__badge { display: inline-flex; flex-direction: column; align-items: center; width: 160rpx; margin-right: 16rpx; padding: 20rpx 8rpx; background: var(--accent-bg); border-radius: 12rpx; vertical-align: top; }
   &__badge--locked { opacity: 0.4; filter: grayscale(1); }
-  &__badge-icon { font-size: 48rpx; }
-  &__badge-name { font-size: 22rpx; font-weight: 600; color: var(--text-primary); margin-top: 8rpx; text-align: center; }
-  &__badge-desc { font-size: 18rpx; color: var(--text-tertiary); margin-top: 4rpx; text-align: center; white-space: normal; }
+  &__badge-icon { font-size: var(--fs-48); }
+  &__badge-name { font-size: var(--fs-22); font-weight: 600; color: var(--text-primary); margin-top: 8rpx; text-align: center; }
+  &__badge-desc { font-size: var(--fs-18); color: var(--text-tertiary); margin-top: 4rpx; text-align: center; white-space: normal; }
 }
 </style>

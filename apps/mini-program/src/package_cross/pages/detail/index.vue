@@ -16,7 +16,7 @@
             <text class="cross-detail-page__user-name">{{ detail.nickName || t('匿名用户') }}</text>
           </view>
         </view>
-        <view v-if="detail.userId && detail.isFollow === false" class="cross-detail-page__follow-btn" @tap="onFollow">{{ t('关注') }}</view>
+        <view v-if="detail.userId && detail.isFollow === false" class="cross-detail-page__follow-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="onFollow">{{ t('关注') }}</view>
       </view>
 
       <!-- 内容 -->
@@ -45,7 +45,7 @@
       <view class="cross-detail-page__divider" />
 
       <!-- 评论区入口 -->
-      <view class="cross-detail-page__comment-section" @tap="goComments">
+      <view class="cross-detail-page__comment-section t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goComments">
         <text class="cross-detail-page__comment-title">{{ t('评论') }} {{ detail.commentNum || 0 }}</text>
         <text class="cross-detail-page__comment-arrow">›</text>
       </view>
@@ -53,17 +53,17 @@
       <!-- 操作栏 -->
       <view class="cross-detail-page__actions">
         <!-- BUG-14修复: 使用后端返回的 liked/upNum（原 isLike/likeNum 不存在，点赞数恒 0） -->
-        <view class="cross-detail-page__action" @tap="toggleLike">
+        <view class="cross-detail-page__action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="toggleLike">
           <text>{{ detail.liked ? '❤️' : '🤍' }}</text>
           <text class="cross-detail-page__action-count">{{ detail.upNum || 0 }}</text>
         </view>
-        <view class="cross-detail-page__action" @tap="goComments">
-          <text>💬</text>
+        <view class="cross-detail-page__action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goComments">
+          <view class="fi fi--md fi-comment" />
           <text class="cross-detail-page__action-count">{{ detail.commentNum || 0 }}</text>
         </view>
         <!-- P1-11: 转发接线 — open-type=share 触发原生分享卡，tap 时调 /v1/content/{id}/forward 计数 -->
         <button class="cross-detail-page__action cross-detail-page__share-btn" open-type="share" @tap="onShareTap">
-          <text>📤</text>
+          <view class="fi fi--md fi-forward" />
           <text class="cross-detail-page__action-count">{{ detail.forwardNum || 0 }}</text>
         </button>
       </view>
@@ -206,30 +206,30 @@ const onShareTap = () => {
 
 <style lang="scss">
 .cross-detail-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 120rpx; }
-.cross-detail-page__loading, .cross-detail-page__empty { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
-.cross-detail-page__body { background: #fff; border-radius: 16rpx; margin: 16rpx; padding: 24rpx; }
+.cross-detail-page__loading, .cross-detail-page__empty { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
+.cross-detail-page__body { background: var(--bg-card); border-radius: 16rpx; margin: 16rpx; padding: 24rpx; }
 .cross-detail-page__user { display: flex; align-items: center; margin-bottom: 24rpx; }
-.cross-detail-page__avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: #eee; }
-.cross-detail-page__avatar--fallback { display: flex; align-items: center; justify-content: center; font-size: 44rpx; }
+.cross-detail-page__avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: var(--bg-primary); }
+.cross-detail-page__avatar--fallback { display: flex; align-items: center; justify-content: center; font-size: var(--fs-44); }
 .cross-detail-page__user-info { flex: 1; margin-left: 20rpx; }
 .cross-detail-page__user-name-row { display: flex; align-items: center; gap: 8rpx; }
-.cross-detail-page__user-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
-.cross-detail-page__verified-tag { font-size: 20rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 4rpx 12rpx; border-radius: 8rpx; }
-.cross-detail-page__school-name { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
-.cross-detail-page__follow-btn { background: var(--accent); color: #fff; padding: 12rpx 28rpx; border-radius: 28rpx; font-size: 26rpx; }
+.cross-detail-page__user-name { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); }
+.cross-detail-page__verified-tag { font-size: var(--fs-20); color: var(--accent); background: var(--accent-bg); padding: 4rpx 12rpx; border-radius: 8rpx; }
+.cross-detail-page__school-name { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-top: 4rpx; }
+.cross-detail-page__follow-btn { background: var(--accent); color: #fff; padding: 12rpx 28rpx; border-radius: 28rpx; font-size: var(--fs-26); }
 .cross-detail-page__content { margin-bottom: 20rpx; }
-.cross-detail-page__content-title { font-size: 34rpx; font-weight: 700; color: #222; line-height: 1.5; display: block; margin-bottom: 12rpx; }
-.cross-detail-page__content-text { font-size: 30rpx; color: var(--text-primary); line-height: 1.7; display: block; }
+.cross-detail-page__content-title { font-size: var(--fs-34); font-weight: 700; color: var(--text-primary); line-height: 1.5; display: block; margin-bottom: 12rpx; }
+.cross-detail-page__content-text { font-size: var(--fs-30); color: var(--text-primary); line-height: 1.7; display: block; }
 .cross-detail-page__images { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 20rpx; }
 .cross-detail-page__content-img { width: 220rpx; height: 220rpx; border-radius: 12rpx; }
-.cross-detail-page__meta { display: flex; gap: 20rpx; font-size: 24rpx; color: var(--text-tertiary); }
+.cross-detail-page__meta { display: flex; gap: 20rpx; font-size: var(--fs-24); color: var(--text-tertiary); }
 .cross-detail-page__divider { height: 1rpx; background: var(--border-light); margin: 24rpx 0; }
 .cross-detail-page__comment-section { display: flex; justify-content: space-between; align-items: center; padding: 16rpx 0; }
-.cross-detail-page__comment-title { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
-.cross-detail-page__comment-arrow { font-size: 36rpx; color: var(--text-disabled); }
+.cross-detail-page__comment-title { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); }
+.cross-detail-page__comment-arrow { font-size: var(--fs-36); color: var(--text-disabled); }
 .cross-detail-page__actions { display: flex; justify-content: space-around; padding: 24rpx 0; border-top: 1rpx solid var(--border-light); }
 .cross-detail-page__action { display: flex; align-items: center; gap: 8rpx; }
-.cross-detail-page__action-count { font-size: 26rpx; color: var(--text-secondary); }
+.cross-detail-page__action-count { font-size: var(--fs-26); color: var(--text-secondary); }
 /* P1-11: open-type=share 按钮样式对齐相邻 action（重置原生 button 默认样式） */
 .cross-detail-page__share-btn {
   background: transparent; border: none; padding: 0; margin: 0;

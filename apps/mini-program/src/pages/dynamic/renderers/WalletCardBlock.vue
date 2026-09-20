@@ -2,7 +2,7 @@
   <view :style="walletStyle">
     <view class="wallet-card__top">
       <text class="wallet-card__label">我的钱包</text>
-      <view v-if="p.showWithdraw" class="wallet-card__withdraw" @tap="goRecharge">
+      <view v-if="p.showWithdraw" class="wallet-card__withdraw t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="goRecharge">
         <text>提现</text>
       </view>
     </view>
@@ -53,13 +53,13 @@ onMounted(async () => {
 
 <style scoped>
 .wallet-card__top { display: flex; justify-content: space-between; align-items: center; }
-.wallet-card__label { font-size: 26rpx; color: rgba(255,255,255,0.8); }
+.wallet-card__label { font-size: var(--fs-26); color: rgba(255,255,255,0.8); }
 .wallet-card__withdraw { padding: 8rpx 24rpx; background: rgba(255,255,255,0.2); border-radius: 24rpx; }
-.wallet-card__withdraw text { font-size: 24rpx; color: #fff; }
+.wallet-card__withdraw text { font-size: var(--fs-24); color: #fff; }
 .wallet-card__balance { display: flex; align-items: baseline; gap: 8rpx; margin-top: 24rpx; }
-.wallet-card__balance-num { font-size: 56rpx; font-weight: 700; color: #fff; }
-.wallet-card__balance-unit { font-size: 28rpx; color: rgba(255,255,255,0.8); }
+.wallet-card__balance-num { font-size: var(--fs-56); font-weight: 700; color: #fff; }
+.wallet-card__balance-unit { font-size: var(--fs-28); color: rgba(255,255,255,0.8); }
 .wallet-card__income { display: flex; align-items: baseline; gap: 12rpx; margin-top: 16rpx; }
-.wallet-card__income-label { font-size: 24rpx; color: rgba(255,255,255,0.7); }
-.wallet-card__income-num { font-size: 28rpx; color: #fff; font-weight: 600; }
+.wallet-card__income-label { font-size: var(--fs-24); color: rgba(255,255,255,0.7); }
+.wallet-card__income-num { font-size: var(--fs-28); color: #fff; font-weight: 600; }
 </style>

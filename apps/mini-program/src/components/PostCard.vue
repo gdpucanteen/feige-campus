@@ -1,7 +1,11 @@
 <template>
   <!-- PostCard组件 — 性能优化: 图片懒加载+触觉反馈+数字格式化 -->
   <view
-    class="post-card"
+    class="post-card animate-rise"
+    :style="enterStyle"
+    hover-class="h-card"
+    :hover-start-time="0"
+    :hover-stay-time="90"
     @tap="handleTap"
     @longpress="handleLongPress"
   >
@@ -18,7 +22,7 @@
         @error="handleCoverError"
       />
       <view v-else class="post-card__cover-fallback">
-        <text style="font-size: 48rpx">🖼️</text>
+        <view class="fi fi--xl fi-image post-card__cover-fallback-icon" />
       </view>
       <!-- 骨架占位 -->
       <view v-if="!coverLoaded && !coverError" class="post-card__cover-placeholder" />
@@ -26,11 +30,11 @@
     <view class="post-card__body">
       <!-- P1-6: 置顶/精华标记 -->
       <view v-if="content.isTop || content.isSpecial || content.isSolved || isVotePost || lostFoundLabel || shKindLabel" class="post-card__badges">
-        <text v-if="content.isTop" class="post-card__badge post-card__badge--top">📌 {{ t('置顶') }}</text>
-        <text v-if="content.isSpecial" class="post-card__badge post-card__badge--special">⭐ {{ t('精华') }}</text>
-        <text v-if="content.isSolved" class="post-card__badge post-card__badge--solved">✅ {{ t('已解决') }}</text>
+        <text v-if="content.isTop" class="post-card__badge post-card__badge--top">{{ t('置顶') }}</text>
+        <text v-if="content.isSpecial" class="post-card__badge post-card__badge--special">{{ t('精华') }}</text>
+        <text v-if="content.isSolved" class="post-card__badge post-card__badge--solved">{{ t('已解决') }}</text>
         <!-- P0-1: 投票帖标识（contentType=1） -->
-        <text v-if="isVotePost" class="post-card__badge post-card__badge--vote">📊 {{ t('投票') }}</text>
+        <text v-if="isVotePost" class="post-card__badge post-card__badge--vote">{{ t('投票') }}</text>
         <!-- P2-4: 失物招领标识（contentType 3=丢失 4=捡到） -->
         <text v-if="lostFoundLabel" :class="['post-card__badge', content.contentType === 3 ? 'post-card__badge--lost' : 'post-card__badge--found']">{{ lostFoundLabel }}</text>
         <!-- P2: 二手求购/免费送标识 -->
@@ -53,6 +57,8 @@
           v-for="(img, i) in displayImages"
           :key="i"
           class="post-card__img-wrap"
+          hover-class="h-dim"
+          :hover-stay-time="60"
           @tap.stop="previewImage(i)"
         >
           <image
@@ -73,7 +79,7 @@
         </view>
       </view>
       <!-- P3-17: 视频渲染 -->
-      <view v-if="videoUrl" class="post-card__video" @tap.stop="handleTap">
+      <view v-if="videoUrl" class="post-card__video t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleTap">
         <video
           class="post-card__video-player"
           :src="formatImageUrl(videoUrl)"
@@ -85,7 +91,7 @@
           style="width: 100%; height: 200rpx;"
         />
         <view class="post-card__video-overlay">
-          <text class="post-card__video-play">▶</text>
+          <view class="post-card__video-play"><view class="fi fi-fill-triangle" /></view>
         </view>
       </view>
       <!-- 话题标签展示 -->
@@ -96,6 +102,8 @@
       <view class="post-card__footer">
         <view
           class="post-card__author"
+          hover-class="h-dim"
+          :hover-stay-time="60"
           @tap.stop="goUserHome"
         >
           <image
@@ -122,36 +130,47 @@
             v-if="content.plateName"
             class="post-card__plate"
           >
-            · {{ content.plateName }}
+            {{ content.plateName }}
           </text>
         </view>
         <view class="post-card__stats">
           <text v-if="relativeTime" class="post-card__stat post-card__stat--time">{{ relativeTime }}</text>
-          <text v-if="viewNum > 0" class="post-card__stat post-card__stat--time">👁 {{ formatNum(viewNum) }}</text>
-          <text
+          <view v-if="viewNum > 0" class="post-card__stat post-card__stat--time">
+            <view class="fi fi--xs fi-eye" /><text class="num">{{ formatNum(viewNum) }}</text>
+          </view>
+          <view
             class="post-card__stat"
-            :class="{ 'post-card__stat--liked': isLiked }"
+            :class="{ 'post-card__stat--liked': isLiked, 'post-card__stat--pulse': likePulse }"
+            hover-class="h-icon"
+            :hover-start-time="0"
+            :hover-stay-time="60"
             @tap.stop="handleLike"
           >
-            {{ isLiked ? '❤️' : '🤍' }} {{ formatNum(upNum) }}
-          </text>
-          <text class="post-card__stat">
-            💬 {{ formatNum(content.commentNum) }}
-          </text>
-          <text
+            <view :class="['fi', 'fi--sm', isLiked ? 'fi-heart-fill' : 'fi-heart']" /><text class="num">{{ formatNum(upNum) }}</text>
+          </view>
+          <view class="post-card__stat">
+            <view class="fi fi--sm fi-comment" /><text class="num">{{ formatNum(content.commentNum) }}</text>
+          </view>
+          <view
             class="post-card__stat"
-            :class="{ 'post-card__stat--collected': isCollected }"
+            :class="{ 'post-card__stat--collected': isCollected, 'post-card__stat--pulse': collectPulse }"
+            hover-class="h-icon"
+            :hover-start-time="0"
+            :hover-stay-time="60"
             @tap.stop="handleCollect"
           >
-            {{ isCollected ? '📌' : '🔖' }}
-          </text>
+            <view :class="['fi', 'fi--sm', isCollected ? 'fi-bookmark-fill' : 'fi-bookmark']" />
+          </view>
           <!-- P3-19: 转发按钮 -->
-          <text
+          <view
             class="post-card__stat"
+            hover-class="h-icon"
+            :hover-start-time="0"
+            :hover-stay-time="60"
             @tap.stop="handleForward"
           >
-            🔄 {{ formatNum(content.forwardNum || 0) }}
-          </text>
+            <view class="fi fi--sm fi-forward" /><text class="num">{{ formatNum(content.forwardNum || 0) }}</text>
+          </view>
         </view>
       </view>
     </view>
@@ -160,7 +179,7 @@
 
 <script setup lang="ts">
 import Taro from '@tarojs/taro'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { ossImage } from '@/utils/ossImage'
 import { contentApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
@@ -197,21 +216,25 @@ export interface PostCardContent {
   orderKind?: string
 }
 
-const props = defineProps<{ content: PostCardContent }>()
+const props = withDefaults(defineProps<{ content: PostCardContent; /** 瀑布流中的序号，用于错峰入场；不传则不做入场动画 */ idx?: number }>(), { idx: undefined })
 const emit = defineEmits(['like', 'collect'])
+
+// 错峰入场：前 10 张依次浮起，之后同帧出现（再长就变成"等动画"而非"顺滑"了）
+const enterStyle = computed(() =>
+  props.idx === undefined ? '' : `animation-delay:${Math.min(props.idx, 9) * 46}ms`)
 
 // P0-1: 投票帖标识
 const isVotePost = computed(() => props.content.contentType === 1)
 // P2: 二手求购/免费送标识（orderKind 由 Secondhand 列表透传）
 const shKindLabel = computed(() => {
-  if (props.content.orderKind === '求购') return `🔍 ${t('求购')}`
-  if (props.content.orderKind === '免费送') return `🎁 ${t('免费送')}`
+  if (props.content.orderKind === '求购') return t('求购')
+  if (props.content.orderKind === '免费送') return t('免费送')
   return ''
 })
 // P2-4: 失物招领标识文案
 const lostFoundLabel = computed(() => {
-  if (props.content.contentType === 3) return `🔍 ${t('丢失')}`
-  if (props.content.contentType === 4) return `🎉 ${t('捡到')}`
+  if (props.content.contentType === 3) return t('丢失')
+  if (props.content.contentType === 4) return t('捡到')
   return ''
 })
 
@@ -254,6 +277,17 @@ const coverLoaded = ref(false)
 const coverError = ref(false)
 const coverRetryCount = ref(0)
 const loadedImages = ref<Record<number, boolean>>({})
+
+// 点赞/收藏的确认动效：图标弹一下，比 toast 更轻、比不变化更有反馈
+const likePulse = ref(false)
+const collectPulse = ref(false)
+const pulseTimers: ReturnType<typeof setTimeout>[] = []
+function pulse(target: typeof likePulse) {
+  target.value = false
+  Taro.nextTick(() => { target.value = true })
+  pulseTimers.push(setTimeout(() => { target.value = false }, 460))
+}
+onUnmounted(() => pulseTimers.forEach(clearTimeout))
 
 // 封面图错误重试（最多重试2次）
 const handleCoverError = () => {
@@ -387,8 +421,8 @@ const handleLike = async () => {
     upNum.value = (upNum.value || 0) + (isLiked.value ? 1 : -1)
     if (upNum.value < 0) upNum.value = 0
     emit('like', props.content.contentId)
-    // B3修复: 使用更新后的 isLiked.value 而非旧的 props.content.isLiked
-    Taro.showToast({ title: isLiked.value ? t('点赞成功') : t('已取消'), icon: 'none', duration: 800 })
+    // 状态由图标填充 + 弹跳表达，不再叠一层 toast（每次点赞都弹提示反而打断手感）
+    if (isLiked.value) pulse(likePulse)
   } catch {
     Taro.showToast({ title: t('操作失败'), icon: 'none' })
   }
@@ -402,7 +436,7 @@ const handleCollect = async () => {
     isCollected.value = !isCollected.value
     // BUG-26修复: 后端无收藏计数字段，仅切换图标状态
     emit('collect', props.content.contentId)
-    Taro.showToast({ title: isCollected.value ? t('收藏成功') : t('已取消收藏'), icon: 'none', duration: 800 })
+    if (isCollected.value) pulse(collectPulse)
   } catch {
     Taro.showToast({ title: t('操作失败'), icon: 'none' })
   }
@@ -448,112 +482,154 @@ const goUserHome = () => {
 </script>
 
 <style lang="scss">
-/* UI 升级 2026-09: 全量 token 化（暗色由 :root/.theme-dark 变量自动适配，
-   移除独立的 prefers-color-scheme 块），多层阴影 + 按压回弹反馈 */
+/* 卡片语言: 大圆角 + 双层阴影 + 发丝描边，明暗两套由 app.scss 令牌切换。
+   窄瀑布流（单卡约 344rpx）里 footer 必须是两行，一行塞 5 个统计项只会挤成一团。 */
 .post-card {
+  position: relative;
   background: var(--bg-card);
-  border-radius: var(--radius-lg);
+  border: var(--hairline) solid var(--border-light);
+  border-radius: var(--radius-xl);
   overflow: hidden;
   box-shadow: var(--shadow-md);
-  margin-bottom: 12rpx;
-  transition: transform var(--dur-fast) var(--ease-spring),
-              box-shadow var(--dur-normal) var(--ease-default);
+  margin-bottom: 16rpx;
 
-  &:active {
-    transform: scale(0.98);
+  &__cover-wrap { width: 100%; height: 300rpx; position: relative; overflow: hidden; background: var(--bg-fill); }
+  /* 图片载入时轻微"呼吸"落位 —— 比单纯淡入更接近系统相册的观感 */
+  &__cover {
+    width: 100%; height: 100%;
+    opacity: 0; transform: scale(1.04);
+    transition: opacity 460ms var(--ease-out-quint), transform 720ms var(--ease-out-quint);
   }
+  &__cover--loaded { opacity: 1; transform: scale(1); }
+  &__cover-placeholder {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: linear-gradient(100deg, var(--bg-fill) 30%, var(--border-light) 48%, var(--bg-fill) 66%);
+    background-size: 220% 100%;
+    animation: shimmer 1.6s var(--ease-in-out-quart) infinite;
+  }
+  &__cover-fallback {
+    width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bg-fill);
+  }
+  &__cover-fallback-icon { color: var(--text-disabled); }
 
-  &__cover-wrap { width: 100%; height: 280rpx; position: relative; overflow: hidden; }
-  &__cover { width: 100%; height: 280rpx; opacity: 0; transition: opacity 0.4s ease; }
-  &__cover--loaded { opacity: 1; }
-  &__cover-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(135deg, var(--border-light), var(--border-color)); animation: shimmer 1.5s infinite; }
-  &__cover-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: var(--bg-hover); }
+  &__body { padding: 20rpx 20rpx 16rpx; }
 
-  &__body { padding: 20rpx; }
-
-  /* P1-6: 置顶/精华标记 — 半透明色底 + 语义 token，明暗自动适配 */
-  &__badges { display: flex; gap: 8rpx; margin-bottom: 8rpx; }
-  &__badge { font-size: 20rpx; padding: 2rpx 12rpx; border-radius: var(--radius-sm); font-weight: 500; }
-  &__badge--top { background: rgba(239, 68, 68, 0.12); color: var(--danger); }
-  &__badge--special { background: rgba(245, 158, 11, 0.14); color: var(--warning); }
+  /* 标记: 半透明色底 + 语义 token，明暗自动适配 */
+  &__badges { display: flex; flex-wrap: wrap; gap: 8rpx; margin-bottom: 10rpx; }
+  &__badge {
+    font-size: var(--font-2xs); font-weight: 600; line-height: 1.5;
+    padding: 2rpx 14rpx; border-radius: var(--radius-full);
+    letter-spacing: 0.2rpx;
+  }
+  &__badge--top { background: var(--danger-bg); color: var(--danger); }
+  &__badge--special { background: var(--warning-bg); color: var(--warning); }
   &__badge--solved { background: var(--success-bg); color: var(--success); }
   &__badge--vote { background: var(--accent-bg); color: var(--accent); }
-  /* P2-4: 失物招领 */
   &__badge--lost { background: var(--danger-bg); color: var(--danger); }
   &__badge--found { background: var(--success-bg); color: var(--success); }
-  /* P2: 二手求购/免费送 */
-  &__badge--sh { background: var(--warning-bg, #fce7f3); color: var(--warning, #be185d); }
+  &__badge--sh { background: var(--secondary-bg); color: var(--secondary); }
 
   &__title {
-    font-size: 30rpx; font-weight: 600; color: var(--text-primary);
+    font-size: calc(29rpx * var(--font-scale)); font-weight: 600; color: var(--text-primary);
     display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden;
-    line-height: 1.4;
+    line-height: 1.38; letter-spacing: -0.4rpx;
+    word-break: break-word;
   }
 
   &__content {
-    font-size: 26rpx; color: var(--text-secondary); margin-top: 8rpx;
+    font-size: calc(25rpx * var(--font-scale)); color: var(--text-secondary); margin-top: 8rpx;
     display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden;
     line-height: 1.5;
   }
 
-  &__images {
-    display: flex; gap: 8rpx; margin-top: 12rpx;
-  }
-
-  &__img-wrap { width: 200rpx; height: 200rpx; border-radius: var(--radius-md); position: relative; overflow: hidden; }
+  /* 三图并排: 等分剩余宽度，而不是 3×200rpx 硬塞进 344rpx 的卡里 */
+  &__images { display: flex; gap: 8rpx; margin-top: 14rpx; }
+  &__img-wrap { flex: 1 1 0; height: 172rpx; border-radius: var(--radius-md); position: relative; overflow: hidden; background: var(--bg-fill); transition: opacity var(--dur-fast) var(--ease-default); }
   &__img {
-    width: 200rpx; height: 200rpx; border-radius: var(--radius-md); opacity: 0; transition: opacity 0.3s ease;
+    width: 100%; height: 100%; border-radius: var(--radius-md);
+    opacity: 0; transform: scale(1.04);
+    transition: opacity 420ms var(--ease-out-quint), transform 640ms var(--ease-out-quint);
   }
-  &__img--loaded { opacity: 1; }
-  &__img-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: var(--border-light); border-radius: var(--radius-md); animation: shimmer 1.5s infinite; }
-
+  &__img--loaded { opacity: 1; transform: scale(1); }
+  &__img-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg-fill); border-radius: var(--radius-md); }
   &__img-more {
-    width: 200rpx; height: 200rpx; border-radius: var(--radius-md);
-    background: rgba(0,0,0,0.5); color: #fff;
+    position: absolute; right: 0; bottom: 0;
+    min-width: 56rpx; height: 40rpx; padding: 0 12rpx;
+    border-radius: var(--radius-full);
+    background: var(--bg-overlay); color: #fff;
     display: flex; align-items: center; justify-content: center;
-    font-size: 28rpx;
+    font-size: var(--font-2xs); font-weight: 600;
   }
 
   /* P3-17: 视频渲染 */
-  &__video { position: relative; margin-top: 12rpx; border-radius: var(--radius-md); overflow: hidden; }
+  &__video { position: relative; margin-top: 14rpx; border-radius: var(--radius-md); overflow: hidden; }
   &__video-player { width: 100%; height: 200rpx; border-radius: var(--radius-md); }
-  &__video-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.15); }
-  &__video-play { font-size: 48rpx; color: #fff; opacity: 0.9; }
-
-  &__footer {
-    display: flex; justify-content: space-between;
-    align-items: center; margin-top: 16rpx;
+  &__video-overlay {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, rgba(0,0,0,0.04), rgba(0,0,0,0.22));
+  }
+  &__video-play {
+    width: 84rpx; height: 84rpx; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bg-glass-strong); color: var(--text-primary);
+    box-shadow: var(--shadow-lg);
+    padding-left: 6rpx;
   }
 
-  &__author { display: flex; align-items: center; gap: 8rpx; }
+  &__footer {
+    display: flex; flex-direction: column; gap: 14rpx;
+    margin-top: 18rpx; padding-top: 16rpx;
+    border-top: var(--hairline) solid var(--border-light);
+  }
+
+  &__author { display: flex; align-items: center; gap: 8rpx; min-width: 0; transition: opacity var(--dur-fast) var(--ease-default); }
 
   &__avatar {
-    width: 48rpx; height: 48rpx; border-radius: 50%;
+    width: 44rpx; height: 44rpx; border-radius: 50%; flex-shrink: 0;
+    box-shadow: 0 0 0 1rpx var(--border-light);
     &--placeholder {
       background: var(--accent); color: var(--accent-contrast);
       display: flex; align-items: center; justify-content: center;
-      font-size: 24rpx;
+      font-size: var(--font-2xs); font-weight: 600;
+      box-shadow: none;
     }
   }
 
-  &__name { font-size: 24rpx; color: var(--text-secondary); }
-  &__level { font-size: 20rpx; margin-left: 2rpx; }
-  &__plate { font-size: 22rpx; color: var(--text-tertiary); }
+  &__name {
+    font-size: calc(23rpx * var(--font-scale)); color: var(--text-secondary);
+    max-width: 190rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  &__level { font-size: var(--font-2xs); flex-shrink: 0; }
+  &__plate {
+    flex-shrink: 0;
+    font-size: calc(21rpx * var(--font-scale)); color: var(--text-tertiary);
+    background: var(--bg-fill); border-radius: var(--radius-sm);
+    padding: 2rpx 10rpx;
+  }
 
-  &__stats { display: flex; gap: 20rpx; font-size: 24rpx; color: var(--text-tertiary); }
-  &__stat { transition: all 0.2s; }
-  &__stat--time { font-size: 22rpx; color: var(--text-disabled); }
+  &__stats { display: flex; align-items: center; gap: 4rpx; font-size: calc(22rpx * var(--font-scale)); color: var(--text-tertiary); }
+  &__stat {
+    display: inline-flex; align-items: center; gap: 5rpx;
+    padding: 6rpx 8rpx; margin-left: -8rpx;
+    border-radius: var(--radius-sm);
+    transition: color var(--dur-fast) var(--ease-default);
+  }
+  &__stat:first-child { margin-right: auto; }
+  &__stat--time { font-size: calc(21rpx * var(--font-scale)); color: var(--text-disabled); }
   &__stat--liked { color: var(--danger); }
   &__stat--collected { color: var(--warning); }
+  &__stat--pulse .fi { animation: heartbeat 440ms var(--ease-spring); }
 
-  &__topics { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 8rpx; }
-  &__topic { font-size: 22rpx; color: var(--accent); background: var(--accent-bg); border-radius: var(--radius-sm); padding: 2rpx 12rpx; }
-}
-
-@keyframes shimmer {
-  0% { background-position: -200rpx 0; }
-  100% { background-position: 200rpx 0; }
+  &__topics { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 12rpx; }
+  &__topic {
+    font-size: calc(22rpx * var(--font-scale)); color: var(--accent);
+    background: var(--accent-bg); border-radius: var(--radius-full);
+    padding: 3rpx 14rpx;
+  }
 }
 </style>

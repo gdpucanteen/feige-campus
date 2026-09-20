@@ -1,7 +1,7 @@
 /**
  * V2 发帖页用例：草稿保留/恢复闭环 + 学生认证家族错误文案 + 本地校验。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'

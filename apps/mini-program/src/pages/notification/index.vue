@@ -2,20 +2,24 @@
   <view class="notification-page">
     <CustomNavBar :title="t('通知中心')" show-back />
 
-    <!-- 分类Tab -->
+    <!-- 分类Tab: 复用全局 .seg 分段控件 -->
     <view class="notification-page__tabs">
-      <text
-        v-for="tab in tabs"
-        :key="tab.value"
-        :class="['notification-page__tab', { 'notification-page__tab--active': activeTab === tab.value }]"
-        @tap="switchTab(tab.value)"
-      >{{ tab.label }}</text>
-      <text v-if="unreadCount > 0" class="notification-page__unread-badge">{{ unreadCount > 99 ? '99+' : unreadCount }}</text>
+      <view class="seg" :style="`--seg-part: ${1 / tabs.length}`">
+        <view class="seg__thumb" :style="segThumbStyle" />
+        <text
+          v-for="tab in tabs"
+          :key="tab.value"
+          :class="['seg__item', { 'seg__item--on': activeTab === tab.value }]"
+          :hover-class="activeTab === tab.value ? 'none' : 'h-pill'" :hover-stay-time="80"
+          @tap="switchTab(tab.value)"
+        >{{ tab.label }}</text>
+      </view>
     </view>
 
-    <!-- 全部已读按钮 -->
+    <!-- 全部已读按钮（未读数放在这里，避免浮在分段控件上） -->
     <view v-if="displayList.length > 0 && unreadCount > 0" class="notification-page__action-bar">
-      <text class="notification-page__read-all" @tap="markAllRead">{{ t('全部已读') }}</text>
+      <text class="notification-page__unread-hint">{{ t('未读') }} <text class="num">{{ unreadCount > 99 ? '99+' : unreadCount }}</text></text>
+      <text class="notification-page__read-all t-press" hover-class="h-pill" :hover-stay-time="80" @tap="markAllRead">{{ t('全部已读') }}</text>
     </view>
 
     <!-- 骨架屏 -->
@@ -31,11 +35,12 @@
       <view
         v-for="item in displayList"
         :key="item.id"
-        :class="['notification-page__item', { 'notification-page__item--unread': item.state === 0 }]"
+        :class="['notification-page__item', 't-press', { 'notification-page__item--unread': item.state === 0 }]"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="100"
         @tap="handleTapItem(item)"
       >
         <view class="notification-page__item-icon">
-          <text style="font-size: 36rpx">{{ getTypeIcon(item.type) }}</text>
+          <view :class="['fi', 'fi--md', getTypeIcon(item.type)]" />
         </view>
         <view class="notification-page__item-body">
           <text class="notification-page__item-text">{{ getTypeText(item.type) }}</text>
@@ -94,12 +99,19 @@ const tabs = [
   { label: t('@我'), value: 7 },
 ]
 
+const segThumbStyle = computed(
+  () => `transform: translateX(${Math.max(0, tabs.findIndex(tab => tab.value === activeTab.value)) * 100}%)`)
+
 // P1-4: Tab 切换走服务端过滤
 const displayList = computed(() => reminds.value)
 
 const getTypeIcon = (type: number): string => {
-  const icons: Record<number, string> = { 1: '💬', 2: '👍', 3: '💬', 4: '➕', 5: '🛵', 6: '💰', 7: '📣', 8: '🛵' }
-  return icons[type] || '🔔'
+  // 返回 .fi-* 图标类而不是 emoji：跨机型一致，颜色随 currentColor 走暗色
+  const icons: Record<number, string> = {
+    1: 'fi-comment', 2: 'fi-heart', 3: 'fi-comment', 4: 'fi-users',
+    5: 'fi-bolt', 6: 'fi-wallet', 7: 'fi-bell', 8: 'fi-bolt',
+  }
+  return icons[type] || 'fi-bell'
 }
 
 const getTypeText = (type: number): string => {
@@ -210,21 +222,45 @@ const markAllRead = async () => {
 /* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .notification-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__tabs { display: flex; padding: 16rpx 24rpx; gap: 24rpx; background: var(--bg-card); position: relative; border-bottom: 1rpx solid var(--border-light); }
-  &__tab { font-size: 28rpx; color: var(--text-tertiary); padding: 8rpx 0; position: relative; }
-  &__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
-  &__unread-badge { position: absolute; right: 24rpx; top: 50%; transform: translateY(-50%); background: var(--danger); color: var(--accent-contrast); font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
-  &__action-bar { display: flex; justify-content: flex-end; padding: 12rpx 24rpx; background: var(--bg-card); }
-  &__read-all { font-size: 24rpx; color: var(--accent); }
-  &__scroll { height: calc(100vh - 200rpx); }
-  &__skeleton { padding: 16rpx; }
-  &__item { display: flex; align-items: center; background: var(--bg-card); padding: 24rpx; margin: 0 16rpx 12rpx; border-radius: var(--radius-md); position: relative; }
-  &__item--unread { background: var(--accent-bg); border-left: 6rpx solid var(--accent); }
-  &__item-icon { width: 72rpx; height: 72rpx; border-radius: 50%; background: var(--bg-hover); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-  &__item-body { flex: 1; margin-left: 16rpx; display: flex; flex-direction: column; gap: 4rpx; }
-  &__item-text { font-size: 28rpx; color: var(--text-primary); }
-  &__item-time { font-size: 22rpx; color: var(--text-disabled); }
-  &__item-dot { width: 16rpx; height: 16rpx; border-radius: 50%; background: var(--danger); }
-  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+  padding-bottom: calc(var(--safe-bottom) + 24rpx);
+
+  &__tabs { padding: 14rpx var(--space-gutter) 6rpx; }
+  &__action-bar { display: flex; align-items: center; justify-content: space-between; padding: 10rpx var(--space-gutter) 14rpx; }
+  &__unread-hint { font-size: var(--font-sm); color: var(--text-tertiary); }
+  &__read-all { font-size: var(--font-sm); font-weight: 500; color: var(--accent); padding: 8rpx 12rpx; border-radius: var(--radius-sm); }
+
+  &__scroll { height: calc(100vh - 210rpx); padding: 4rpx var(--space-gutter) 0; }
+  &__skeleton { padding: 16rpx var(--space-gutter); }
+
+  &__item {
+    display: flex; align-items: center;
+    padding: 24rpx; margin: 0 0 12rpx;
+    background: var(--bg-card);
+    border: var(--hairline) solid var(--border-light);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sm);
+  }
+  /* 未读=文字加重 + 红点，不用左侧色条（色条更像"选中"，且会挤动行宽） */
+  &__item--unread &__item-text { font-weight: 700; color: var(--text-primary); }
+
+  &__item-icon {
+    width: 76rpx; height: 76rpx; border-radius: 24rpx; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bg-fill); color: var(--text-secondary);
+  }
+  &__item-body { flex: 1; min-width: 0; margin-left: 20rpx; display: flex; flex-direction: column; gap: 6rpx; }
+  &__item-text {
+    font-size: var(--font-md); color: var(--text-secondary); font-weight: 500;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  &__item-time { font-size: var(--font-2xs); color: var(--text-disabled); font-variant-numeric: tabular-nums; }
+  &__item-dot {
+    width: 14rpx; height: 14rpx; border-radius: 50%; flex-shrink: 0;
+    margin-left: 16rpx; background: var(--danger);
+  }
+  &__loading, &__end {
+    display: flex; justify-content: center; padding: 28rpx;
+    font-size: var(--font-sm); color: var(--text-disabled);
+  }
 }
 </style>

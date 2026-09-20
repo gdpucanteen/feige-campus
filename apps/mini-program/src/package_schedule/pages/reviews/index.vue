@@ -5,12 +5,12 @@
     <!-- 搜索栏 -->
     <view class="reviews-page__search">
       <input v-model="searchText" class="reviews-page__search-input" :placeholder="t('搜索课程名称或老师名')" @confirm="onSearch" />
-      <view class="reviews-page__search-btn" @tap="onSearch">{{ t('搜索') }}</view>
+      <view class="reviews-page__search-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="onSearch">{{ t('搜索') }}</view>
     </view>
 
     <!-- 搜索范围 -->
     <view class="reviews-page__filter">
-      <view v-for="(item, i) in searchItems" :key="i" class="reviews-page__filter-item" :class="{ active: currentSearchItem === i }" @tap="onSearchTypeChange(i)">
+      <view v-for="(item, i) in searchItems" :key="i" class="reviews-page__filter-item t-press" :class="{ active: currentSearchItem === i }" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="onSearchTypeChange(i)">
         {{ item.name }}
       </view>
     </view>
@@ -23,7 +23,7 @@
       <view v-if="loading && courseList.length === 0" class="reviews-page__loading">{{ t('加载中...') }}</view>
       <view v-if="!loading && courseList.length === 0" class="reviews-page__empty">{{ t('暂无课程数据') }}</view>
 
-      <view v-for="course in courseList" :key="course.id" class="reviews-page__card" @tap="goDetail(course)">
+      <view v-for="course in courseList" :key="course.id" class="reviews-page__card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(course)">
         <view class="reviews-page__card-info">
           <text class="reviews-page__card-name">《{{ course.objectName }}》</text>
           <text v-if="course.description" class="reviews-page__card-teacher">{{ course.description }}</text>
@@ -38,8 +38,8 @@
     </scroll-view>
 
     <!-- 添加评价 FAB -->
-    <view class="reviews-page__fab" @tap="goAdd">
-      <text>✏️</text>
+    <view class="reviews-page__fab t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goAdd">
+      <view class="u-inline-row"><view class="fi fi--xs fi-pen" /></view>
     </view>
   </view>
 </template>
@@ -137,23 +137,23 @@ const goAdd = () => {
 
 <style lang="scss">
 .reviews-page { min-height: 100vh; background: var(--bg-primary); }
-.reviews-page__search { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx; }
-.reviews-page__search-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
-.reviews-page__search-btn { color: var(--accent); font-size: 28rpx; font-weight: 600; }
-.reviews-page__filter { display: flex; gap: 16rpx; padding: 16rpx 24rpx; background: #fff; }
-.reviews-page__filter-item { padding: 12rpx 24rpx; background: var(--bg-primary); border-radius: 24rpx; font-size: 24rpx; color: var(--text-secondary); }
+.reviews-page__search { display: flex; align-items: center; padding: 16rpx 24rpx; background: var(--bg-card); gap: 16rpx; }
+.reviews-page__search-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: var(--fs-28); }
+.reviews-page__search-btn { color: var(--accent); font-size: var(--fs-28); font-weight: 600; }
+.reviews-page__filter { display: flex; gap: 16rpx; padding: 16rpx 24rpx; background: var(--bg-card); }
+.reviews-page__filter-item { padding: 12rpx 24rpx; background: var(--bg-primary); border-radius: 24rpx; font-size: var(--fs-24); color: var(--text-secondary); }
 .reviews-page__filter-item.active { background: var(--accent); color: #fff; }
 /* V3-R2-2: 历史评分制式说明 */
-.reviews-page__scale-hint { padding: 8rpx 24rpx; font-size: 20rpx; color: var(--text-tertiary); }
+.reviews-page__scale-hint { padding: 8rpx 24rpx; font-size: var(--fs-20); color: var(--text-tertiary); }
 .reviews-page__list { height: calc(100vh - 300rpx); }
-.reviews-page__loading, .reviews-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
-.reviews-page__more, .reviews-page__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
-.reviews-page__card { display: flex; align-items: center; justify-content: space-between; background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 0 16rpx 12rpx; }
+.reviews-page__loading, .reviews-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
+.reviews-page__more, .reviews-page__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: var(--fs-24); }
+.reviews-page__card { display: flex; align-items: center; justify-content: space-between; background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin: 0 16rpx 12rpx; }
 .reviews-page__card-info { flex: 1; }
-.reviews-page__card-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); display: block; }
-.reviews-page__card-teacher { font-size: 26rpx; color: var(--accent); display: block; margin-top: 8rpx; }
-.reviews-page__card-count { font-size: 24rpx; color: var(--danger); display: block; margin-top: 8rpx; }
-.reviews-page__card-count-empty { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 8rpx; }
-.reviews-page__card-btn { background: var(--danger); color: #fff; padding: 12rpx 20rpx; border-radius: 12rpx; font-size: 22rpx; white-space: nowrap; }
-.reviews-page__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 96rpx; height: 96rpx; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 40rpx; box-shadow: var(--shadow-fab); }
+.reviews-page__card-name { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); display: block; }
+.reviews-page__card-teacher { font-size: var(--fs-26); color: var(--accent); display: block; margin-top: 8rpx; }
+.reviews-page__card-count { font-size: var(--fs-24); color: var(--danger); display: block; margin-top: 8rpx; }
+.reviews-page__card-count-empty { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-top: 8rpx; }
+.reviews-page__card-btn { background: var(--danger); color: #fff; padding: 12rpx 20rpx; border-radius: 12rpx; font-size: var(--fs-22); white-space: nowrap; }
+.reviews-page__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 96rpx; height: 96rpx; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--fs-40); box-shadow: var(--shadow-fab); }
 </style>

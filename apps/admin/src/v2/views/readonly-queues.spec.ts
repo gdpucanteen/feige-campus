@@ -88,6 +88,9 @@ describe('板块列表页（V2）', () => {
     const wrapper = await mountPage('./boards/index.vue')
     expect(wrapper.vm.list.phase.value).toBe('error')
     expect(wrapper.vm.list.errorText.value).toContain('未登记的 subjectType')
+    // 真进程复现：这条列表路由自己就必然 500（投影引用 board.created_at），重试不会改变结果
+    expect(wrapper.vm.LIST_NOTICE).toContain('board.created_at')
+    expect(wrapper.text()).toContain('必然 500')
     wrapper.unmount()
   })
 })
@@ -106,6 +109,18 @@ describe('活动列表页（V2）', () => {
     expect(wrapper.vm.ticketText(activity({ ticketAmountMinor: 0 }))).toBe('免费')
     expect(wrapper.vm.ticketText(activity({ ticketAmountMinor: 3000, currency: 'CNY' }))).toBe('¥30.00')
     expect(wrapper.vm.ticketText(activity({ ticketAmountMinor: undefined }))).toBe('未下发')
+    wrapper.unmount()
+  })
+
+  it('活动列表同样必然 500：错误态要点名结构性缺陷，而不是让人反复重试', async () => {
+    mockAdminApi.listActivities.mockRejectedValueOnce(new V2ApiError({
+      code: 'INTERNAL_ERROR', number: 10_004, httpStatus: 500, message: '服务内部错误',
+      traceId: 'tr-7', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage('./activities/index.vue')
+    expect(wrapper.vm.list.phase.value).toBe('error')
+    expect(wrapper.vm.LIST_NOTICE).toContain('activity.created_at')
+    expect(wrapper.text()).toContain('必然 500')
     wrapper.unmount()
   })
 

@@ -24,6 +24,7 @@ public final class OutboxPublisher {
     private final TimeProvider time;
     private final Duration lease;
     private final RetryPolicy retryPolicy;
+    private final EventBusMetrics metrics;
 
     public OutboxPublisher(OutboxRepository outbox,
                            EventTransport transport,
@@ -31,12 +32,23 @@ public final class OutboxPublisher {
                            TimeProvider time,
                            Duration lease,
                            RetryPolicy retryPolicy) {
+        this(outbox, transport, deadLetters, time, lease, retryPolicy, EventBusMetrics.noop());
+    }
+
+    public OutboxPublisher(OutboxRepository outbox,
+                           EventTransport transport,
+                           DeadLetterRepository deadLetters,
+                           TimeProvider time,
+                           Duration lease,
+                           RetryPolicy retryPolicy,
+                           EventBusMetrics metrics) {
         this.outbox = Objects.requireNonNull(outbox, "outbox");
         this.transport = Objects.requireNonNull(transport, "transport");
         this.deadLetters = Objects.requireNonNull(deadLetters, "deadLetters");
         this.time = Objects.requireNonNull(time, "time");
         this.lease = Objects.requireNonNull(lease, "lease");
         this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy");
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     public Outcome publishBatch(String workerId, int limit) {
@@ -60,6 +72,7 @@ public final class OutboxPublisher {
                 }
                 if (event.state() == OutboxState.DEAD) {
                     deadLetters.append(toDeadLetter(event, attemptAt));
+                    metrics.onDeadLetter("OUTBOX", event.envelope().eventType());
                     dead++;
                 } else {
                     retried++;
@@ -77,6 +90,7 @@ public final class OutboxPublisher {
             }
             published++;
         }
+        metrics.onOutboxBatch(claimed.size(), dead);
         return new Outcome(claimed.size(), published, retried, dead, lost);
     }
 

@@ -10,9 +10,9 @@
       </view>
       <text class="detail__content">{{ detail.orderContent }}</text>
       <view class="detail__meta">
-        <text>📍 {{ detail.orderStartPlace }} → {{ detail.orderEndPlace }}</text>
-        <text>👤 {{ detail.orderContact }}</text>
-        <text>⏰ {{ t('截止') }}: {{ detail.orderDeadline }}</text>
+        <view class="u-inline-row"><view class="fi fi--xs fi-location" /><text>{{ detail.orderStartPlace }} → {{ detail.orderEndPlace }}</text></view>
+        <view class="u-inline-row"><view class="fi fi--xs fi-person" /><text>{{ detail.orderContact }}</text></view>
+        <view class="u-inline-row"><view class="fi fi--xs fi-clock" /><text>{{ t('截止') }}: {{ detail.orderDeadline }}</text></view>
       </view>
       <!-- P1-3: 订单时间线（发布→支付→接单→完成，字段缺失的时间点显示 "—"） -->
       <view class="detail__timeline">
@@ -36,7 +36,7 @@
       </view>
       <!-- P0-6: 申诉进度同步展示 — 申诉中显示原因与等待提示；仲裁完成后显示判定结果 -->
       <view v-if="detail.orderState === 7 && detail.appealReason" class="detail__appeal">
-        <text class="detail__appeal-title">🗣 {{ t('申诉处理中') }}</text>
+        <view class="detail__appeal-title u-inline-row"><view class="fi fi--xs fi-megaphone" /><text>{{ t('申诉处理中') }}</text></view>
         <text class="detail__appeal-reason">{{ detail.appealReason }}</text>
         <text class="detail__appeal-tip">{{ t('客服正在仲裁，结果将通过消息通知双方') }}</text>
       </view>
@@ -108,7 +108,7 @@
     </view>
     <!-- M8修复: 添加空状态分支，API 返回 null 时显示提示 -->
     <view v-else class="detail-empty">
-      <text style="font-size: 80rpx">📦</text>
+      <view class="medal"><view class="fi fi--xl fi-box" /></view>
       <text class="detail-empty__text">{{ t('订单不存在或已被删除') }}</text>
       <button class="detail-empty__btn" @tap="goBack">{{ t('返回列表') }}</button>
     </view>
@@ -288,16 +288,16 @@ useShareTimeline(() => ({
 
 <style lang="scss">
 .errand-detail-page { min-height: 100vh; background: var(--bg-primary); }
-.detail-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); font-size: 28rpx; }
-.detail { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 32rpx; }
-.detail__title { font-size: 36rpx; font-weight: 700; }
+.detail-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); font-size: var(--fs-28); }
+.detail { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 32rpx; }
+.detail__title { font-size: var(--fs-36); font-weight: 700; }
 .detail__info { display: flex; justify-content: space-between; align-items: center; margin: 16rpx 0; }
-.detail__price { font-size: 40rpx; color: var(--danger); font-weight: 700; }
-.detail__state { font-size: 26rpx; color: var(--accent); }
-.detail__content { display: block; font-size: 28rpx; color: var(--text-primary); line-height: 1.8; margin: 16rpx 0; }
-.detail__meta { display: flex; flex-direction: column; gap: 12rpx; font-size: 24rpx; color: var(--text-tertiary); }
-.detail__section-title { display: block; font-size: 28rpx; font-weight: 600; color: var(--text-primary); margin-top: 32rpx; }
-.detail__btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin-top: 32rpx; }
+.detail__price { font-size: var(--fs-40); color: var(--danger); font-weight: 700; }
+.detail__state { font-size: var(--fs-26); color: var(--accent); }
+.detail__content { display: block; font-size: var(--fs-28); color: var(--text-primary); line-height: 1.8; margin: 16rpx 0; }
+.detail__meta { display: flex; flex-direction: column; gap: 12rpx; font-size: var(--fs-24); color: var(--text-tertiary); }
+.detail__section-title { display: block; font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); margin-top: 32rpx; }
+.detail__btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; margin-top: 32rpx; }
 .detail__share { margin-top: 20rpx; }
 /* P1-3: 竖向时间线 */
 .detail__timeline { margin-top: 8rpx; }
@@ -312,22 +312,22 @@ useShareTimeline(() => ({
 .timeline__line { width: 3rpx; flex: 1; background: var(--border-color); margin: 4rpx 0; }
 .timeline__line--done { background: var(--accent); }
 .timeline__body { display: flex; flex-direction: column; gap: 4rpx; padding: 0 0 32rpx 16rpx; }
-.timeline__label { font-size: 26rpx; color: var(--text-tertiary); }
+.timeline__label { font-size: var(--fs-26); color: var(--text-tertiary); }
 .timeline__label--done { color: var(--text-primary); font-weight: 600; }
-.timeline__time { font-size: 22rpx; color: #bbb; }
+.timeline__time { font-size: var(--fs-22); color: var(--text-tertiary); }
 /* P0-6: 申诉进度样式 */
 .detail__appeal {
   margin-top: 24rpx;
-  background: rgba(236, 72, 153, 0.08);
+  background: var(--secondary-bg);
   border-radius: 12rpx;
   padding: 24rpx;
   display: flex;
   flex-direction: column;
   gap: 8rpx;
 }
-.detail__appeal-title { font-size: 28rpx; font-weight: 600; color: #eb2f96; }
-.detail__appeal-reason { font-size: 26rpx; color: var(--text-secondary); line-height: 1.6; }
-.detail__appeal-tip { font-size: 22rpx; color: #bbb; }
+.detail__appeal-title { font-size: var(--fs-28); font-weight: 600; color: var(--secondary); }
+.detail__appeal-reason { font-size: var(--fs-26); color: var(--text-secondary); line-height: 1.6; }
+.detail__appeal-tip { font-size: var(--fs-22); color: var(--text-tertiary); }
 /* P1-1: 评价列表样式 */
 .detail__ratings { margin-top: 8rpx; }
 .rating-item {
@@ -335,12 +335,12 @@ useShareTimeline(() => ({
   display: flex; flex-direction: column; gap: 10rpx;
 }
 .rating-item__head { display: flex; justify-content: space-between; align-items: center; gap: 12rpx; }
-.rating-item__role { font-size: 22rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 4rpx 14rpx; border-radius: 14rpx; flex-shrink: 0; }
-.rating-item__stars { font-size: 28rpx; color: #ffb400; letter-spacing: 4rpx; margin-right: auto; }
-.rating-item__time { font-size: 22rpx; color: #bbb; }
+.rating-item__role { font-size: var(--fs-22); color: var(--accent); background: var(--accent-bg); padding: 4rpx 14rpx; border-radius: 14rpx; flex-shrink: 0; }
+.rating-item__stars { font-size: var(--fs-28); color: #ffb400; letter-spacing: 4rpx; margin-right: auto; }
+.rating-item__time { font-size: var(--fs-22); color: var(--text-tertiary); }
 .rating-item__tags { display: flex; flex-wrap: wrap; gap: 10rpx; }
-.rating-item__tag { font-size: 22rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 4rpx 16rpx; border-radius: 16rpx; }
-.rating-item__content { font-size: 26rpx; color: #555; line-height: 1.6; }
+.rating-item__tag { font-size: var(--fs-22); color: var(--accent); background: var(--accent-bg); padding: 4rpx 16rpx; border-radius: 16rpx; }
+.rating-item__content { font-size: var(--fs-26); color: var(--text-secondary); line-height: 1.6; }
 /* V40: 取送凭证样式 */
 .detail__evidence { margin-top: 8rpx; }
 .evidence { margin-top: 20rpx; display: flex; gap: 24rpx; }
@@ -348,17 +348,17 @@ useShareTimeline(() => ({
   flex: 1; background: var(--bg-primary); border-radius: 12rpx; padding: 20rpx;
   display: flex; flex-direction: column; align-items: center; gap: 12rpx;
 }
-.evidence__label { font-size: 24rpx; color: var(--text-secondary); }
-.evidence__thumb { width: 200rpx; height: 200rpx; border-radius: 12rpx; background: #eee; }
-.evidence__empty { font-size: 22rpx; color: #bbb; padding: 84rpx 0; }
+.evidence__label { font-size: var(--fs-24); color: var(--text-secondary); }
+.evidence__thumb { width: 200rpx; height: 200rpx; border-radius: 12rpx; background: var(--bg-primary); }
+.evidence__empty { font-size: var(--fs-22); color: var(--text-tertiary); padding: 84rpx 0; }
 .evidence__upload {
-  width: 160rpx; height: 56rpx; line-height: 56rpx; font-size: 24rpx;
-  color: var(--accent); background: #fff; border: 1rpx solid var(--accent); border-radius: 28rpx;
+  width: 160rpx; height: 56rpx; line-height: 56rpx; font-size: var(--fs-24);
+  color: var(--accent); background: var(--bg-card); border: 1rpx solid var(--accent); border-radius: 28rpx;
   padding: 0;
 }
 .evidence__upload[disabled] { opacity: 0.6; }
 /* M8修复: 空状态样式 */
 .detail-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; gap: 16rpx; }
-.detail-empty__text { font-size: 28rpx; color: var(--text-tertiary); }
-.detail-empty__btn { margin-top: 24rpx; width: 240rpx; height: 72rpx; background: var(--accent); color: #fff; border-radius: 36rpx; font-size: 28rpx; border: none; }
+.detail-empty__text { font-size: var(--fs-28); color: var(--text-tertiary); }
+.detail-empty__btn { margin-top: 24rpx; width: 240rpx; height: 72rpx; background: var(--accent); color: #fff; border-radius: 36rpx; font-size: var(--fs-28); border: none; }
 </style>

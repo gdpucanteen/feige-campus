@@ -49,9 +49,13 @@ class EventTransportWiringTest {
     private ApplicationContextRunner runner() {
         // 裸 Spring 上下文没有 Boot 的转换服务：@Value 的 Duration（"7d"/"30s"）解析不出来，
         // 生产上由 SpringApplication 注册同一转换服务——这里显式补齐等价环境。
+        // EventBusMetrics：W5 起 OutboxDispatcher 装配的必选依赖，切片里给 noop 替身
+        //（生产 Bean 在 V2EventOperationsConfiguration 的 MicrometerEventBusMetrics）。
         return new ApplicationContextRunner()
                 .withInitializer(context -> context.getBeanFactory()
                         .setConversionService(ApplicationConversionService.getSharedInstance()))
+                .withBean(com.feige.v2.platform.event.EventBusMetrics.class,
+                        com.feige.v2.platform.event.EventBusMetrics::noop)
                 .withUserConfiguration(SupportBeans.class, V2InfrastructureConfiguration.class);
     }
 

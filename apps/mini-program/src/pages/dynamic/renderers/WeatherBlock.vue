@@ -45,12 +45,12 @@
         </view>
         <view v-if="p.variant === 'detailed' && (p.showHumidity || p.showWind)" style="display: flex; margin-top: 32rpx; padding-top: 24rpx; border-top: 1rpx solid rgba(255,255,255,0.15)">
           <view v-if="p.showHumidity" style="display: flex; flex-direction: column; alignItems: center; flex: 1">
-            <text style="font-size: 40rpx">💧</text>
+            <text class="fs-40">💧</text>
             <text style="font-size: 22rpx; color: rgba(255,255,255,0.7); margin-top: 4rpx">湿度</text>
             <text style="font-size: 28rpx; color: #fff; font-weight: 600">{{ p.humidity }}</text>
           </view>
           <view v-if="p.showWind" style="display: flex; flex-direction: column; alignItems: center; flex: 1">
-            <text style="font-size: 40rpx">🌬️</text>
+            <text class="fs-40">🌬️</text>
             <text style="font-size: 22rpx; color: rgba(255,255,255,0.7); margin-top: 4rpx">风力</text>
             <text style="font-size: 28rpx; color: #fff; font-weight: 600">{{ p.windSpeed }}</text>
           </view>

@@ -107,8 +107,8 @@
           <el-input v-model="form.note" type="textarea" :rows="3" maxlength="512" placeholder="补充上下文，便于追溯" />
         </el-form-item>
 
-        <el-form-item label="MFA 口令（可选）">
-          <el-input v-model="form.otpCode" maxlength="16" placeholder="当前角色开启 MFA 时服务端要求必填" />
+        <el-form-item label="MFA 校验码">
+          <el-input v-model="form.otpCode" maxlength="16" placeholder="审核/驳回/撤销都是高风险动作：必须已绑定 MFA 并填码，否则 403 AUTH_MFA_REQUIRED" />
         </el-form-item>
       </el-form>
 
@@ -130,7 +130,10 @@
  *    （fail-closed），并发冲突时明确提示并刷新列表，绝不静默重试。
  *  - 通过（AdminReviewRequest）：note 必填（minLength 2，进审计），expiresAt/otpCode 可选；
  *  - 驳回（AdminRejectRequest）/撤销（AdminRevokeRequest）：reason 是封闭枚举必填，note/otpCode 可选；
- *  - otpCode 只在角色开启 MFA 时由服务端判定必填，客户端恒提供输入框但不强制。
+ *  - otpCode 不是"可选增强"：真进程复现（2026-09-20）表明审核/驳回/撤销三条都走
+ *    {@code AdminMfaService#requireSecondFactor}，管理员未绑定 MFA 直接 403 AUTH_MFA_REQUIRED，
+ *    缺码同样 403；同一个 30 秒步的码只能用一次，第二次提交是 401 AUTH_MFA_INVALID。
+ *    客户端仍不强制填写（服务端才是裁决方），但把这条前置说清楚。
  * 租户上下文取会话（access token），本页不接受任何 schoolId 入参（客户端会直接拒绝）；
  * 幂等键由 V2 客户端生成并在重试中复用，同一动作不会二次提交。
  */

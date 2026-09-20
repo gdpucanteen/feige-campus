@@ -121,9 +121,8 @@ public final class JooqInboxRepository implements InboxRepository {
     }
 
     @Override
-    public boolean update(InboxEvent event, Instant expectedSeenAt) {
+    public boolean update(InboxEvent event, int expectedAttempts) {
         Objects.requireNonNull(event, "event");
-        Objects.requireNonNull(expectedSeenAt, "expectedSeenAt");
         return dsl.update(INBOX)
                 .set(STATE, event.state().name())
                 .set(PROCESSED_AT, utc(event.processedAt()))
@@ -133,11 +132,26 @@ public final class JooqInboxRepository implements InboxRepository {
                 .and(CONSUMER_GROUP.eq(event.consumerGroup()))
                 // 幂等事实只进不退：PROCESSED 行永不被改写。
                 .and(STATE.ne(InboxEvent.State.PROCESSED.name()))
-                // 乐观锁锚是 attempts 而不是 first_seen_at：插入时间戳出自仓储的 clock，
-                // 模板手里的 now 是更早取的——拿它做 CAS 永远失配（EventDeliveryIT 实证），
-                // 结果是 PROCESSED 永远写不进去、每次重投都重跑处理器。attempts 在事件对象
-                // 与行上同源，失配即说明另一消费者已推进，本更新就该输。
-                .and(ATTEMPTS.eq(event.attempts()))
+                // 乐观锁锚是调用方从行里读到的旧 attempts：markFailed 后聚合已 +1，
+                // 锚定旧值才能把失败计数真正持久化（锚定新值则永远失配——RETRY 永远
+                // 进不了死信台账，DeadLetterReplayIT 实证）。失配即另一消费者已推进。
+                .and(ATTEMPTS.eq(expectedAttempts))
+                .execute() == 1;
+    }
+
+    @Override
+    public boolean resetForReplay(String eventId, String consumerGroup) {
+        Objects.requireNonNull(eventId, "eventId");
+        Objects.requireNonNull(consumerGroup, "consumerGroup");
+        // PROCESSED 行绝不允许被重放改写：已生效事实只有反向补偿一条路
+        return dsl.update(INBOX)
+                .set(STATE, InboxEvent.State.RECEIVED.name())
+                .set(ATTEMPTS, 0)
+                .set(RESULT_SUMMARY, (String) null)
+                .set(PROCESSED_AT, (LocalDateTime) null)
+                .where(EVENT_ID.eq(eventId))
+                .and(CONSUMER_GROUP.eq(consumerGroup))
+                .and(STATE.ne(InboxEvent.State.PROCESSED.name()))
                 .execute() == 1;
     }
 

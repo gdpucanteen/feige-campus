@@ -1,5 +1,5 @@
 <template>
-  <view :style="getWrapperStyle(p)" @tap="goChatList">
+  <view :style="getWrapperStyle(p)" hover-class="h-dim" :hover-stay-time="90" @tap="goChatList">
     <view class="chat-entry">
       <view class="chat-entry__left">
         <view class="chat-entry__avatar">💬</view>
@@ -49,11 +49,11 @@ onMounted(async () => {
 <style scoped>
 .chat-entry { display: flex; align-items: center; gap: 16rpx; }
 .chat-entry__left { flex: 1; display: flex; align-items: center; gap: 16rpx; }
-.chat-entry__avatar { width: 72rpx; height: 72rpx; border-radius: 50%; background: rgba(79, 70, 229, 0.08); display: flex; align-items: center; justify-content: center; font-size: 36rpx; }
+.chat-entry__avatar { width: 72rpx; height: 72rpx; border-radius: 50%; background: var(--accent-bg); display: flex; align-items: center; justify-content: center; font-size: var(--fs-36); }
 .chat-entry__info { flex: 1; }
-.chat-entry__title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
-.chat-entry__preview { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-entry__title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; }
+.chat-entry__preview { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-entry__badge { background: var(--danger); border-radius: 50%; min-width: 36rpx; height: 36rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
-.chat-entry__badge-num { font-size: 20rpx; color: #fff; }
-.chat-entry__arrow { font-size: 36rpx; color: var(--text-disabled); }
+.chat-entry__badge-num { font-size: var(--fs-20); color: #fff; }
+.chat-entry__arrow { font-size: var(--fs-36); color: var(--text-disabled); }
 </style>

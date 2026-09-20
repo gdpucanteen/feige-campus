@@ -312,7 +312,8 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
 
     private SecondhandOrder map(Record row) {
         PublicId orderId = requireColumn(id(row.get(ID)), "id", "二手订单", null);
-        List<ArbitrationCase> arbitrations = ArbitrationDocCodec.fromJson(row.get(ARBITRATIONS_CIPHERTEXT), orderId);
+        List<ArbitrationCase> arbitrations = ArbitrationDocCodec.fromJson(
+                decryptArbitrationDoc(row.get(ARBITRATIONS_CIPHERTEXT), orderId), orderId);
         return new SecondhandOrder(
                 orderId,
                 requireColumn(row.get(TENANT_ID), "tenant_id", "二手订单", orderId),
@@ -359,6 +360,29 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
             }
         }
         return latest;
+    }
+
+    /**
+     * 读回仲裁案密文的<b>解密</b>半区。
+     *
+     * <p>写侧（{@code compareAndSet}）存的是 {@code cipher.encrypt(toJson(...), aad(orderId))}，
+     * 而读侧曾经把这段字节直接交给 JSON 解析器——密文容器首字节是格式版本 0x01，
+     * Jackson 报 "Illegal character (CTRL-CHAR, code 1)"，聚合层看到的是 INTERNAL_ERROR。
+     * 后果不是"仲裁案读不出"而是<b>整条订单永久读不回来</b>：任何一次状态迁移（发货、退款、
+     * 确认收货…）都会写下这行密文，之后详情、列表、当事人翻页、超时扫描全部 500。
+     * 单测走 MockConnection（不接数据库、只看 SQL 形状），状态机测试走内存替身，
+     * 两侧都不经过"写进真列再读回来"这一步，所以缺陷一直活着。
+     * 真库 IT 捕获：{@code SecondhandArbitrationSettlementIT}。
+     *
+     * <p>列缺失（从未发生过 CAS 写入的历史行）按"无仲裁案"处理而不是抛错：聚合的仲裁列表
+     * 本来就由 {@code fileArbitration} 从空列表增长，为一个可选事实让整条订单分页 500
+     * 是不成比例的失败（与同目录 {@link JooqSecondhandListingRepository} 的正文解密同一口径）。
+     */
+    private byte[] decryptArbitrationDoc(byte[] container, PublicId orderId) {
+        if (container == null || container.length == 0) {
+            return null;
+        }
+        return cipher.decrypt(container, aad(orderId));
     }
 
     static String aad(PublicId orderId) {

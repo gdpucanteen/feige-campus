@@ -67,8 +67,9 @@ import org.jooq.Table;
  *       走 join 表，读取时按 {@code position} 稳定排序重建 {@link MediaRef}
  *       （V12 给 content_media 补了 {@code media_kind}/{@code size_bytes}/{@code duration_seconds}，
  *       没有它们 MediaRef 的非空不变量无法满足）；</li>
- *   <li>V1 的 {@code title} 与 {@code reply_policy} 在聚合里没有对应字段：写入分别给 NULL 与
- *       默认 {@code ANYONE}，读取忽略——这是有界的单向映射，不是丢字段（见交接报告）。</li>
+ *   <li>{@code title} 与聚合的 {@code ContentRecord.title()} 双向映射（明文列，V1 基线即有）；
+ *       V1 的 {@code reply_policy} 在聚合里没有对应字段：写入取默认 {@code ANYONE}、读取忽略——
+ *       这是有界的单向映射，契约与领域都没有"回复策略"这一维度（见交接报告）。</li>
  * </ul>
  *
  * <p><b>CAS</b>：{@link #update} 的 WHERE 必须带 {@code version = expectedLockVersion}，
@@ -92,6 +93,7 @@ public final class JooqContentRepository implements ContentRepository {
     private static final Field<String> KIND = field(name("content", "kind"), String.class);
     private static final Field<String> STATE = field(name("content", "state"), String.class);
     private static final Field<byte[]> BOARD_ID = field(name("content", "board_id"), byte[].class);
+    private static final Field<String> TITLE = field(name("content", "title"), String.class);
     private static final Field<byte[]> BODY = field(name("content", "body_ciphertext"), byte[].class);
     private static final Field<byte[]> REPOST_NOTE = field(name("content", "repost_note_ciphertext"), byte[].class);
     private static final Field<byte[]> LOST_FOUND = field(name("content", "lost_found_ciphertext"), byte[].class);
@@ -131,7 +133,7 @@ public final class JooqContentRepository implements ContentRepository {
     private static final Field<byte[]> DELETED_BY = field(name("content", "deleted_by"), byte[].class);
     private static final Field<Long> VERSION = field(name("content", "version"), Long.class);
 
-    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, AUTHOR_ID, KIND, STATE, BOARD_ID, BODY,
+    private static final Field<?>[] COLUMNS = {ID, TENANT_ID, AUTHOR_ID, KIND, STATE, BOARD_ID, TITLE, BODY,
             REPOST_NOTE, LOST_FOUND, LOST_FOUND_ORIENTATION, VISIBILITY, ANONYMOUS, AUTHOR_PSEUDONYM_ID,
             AUTHOR_VERIFICATION, AUTHOR_VERIFICATION_SCHOOL_ID, POLICY_VERSION, PINNED, COLLAPSED,
             REPOST_OF, REVISION, REVIEW_REVIEWER_ID, REVIEW_OUTCOME, REVIEW_REVIEWED_AT, REVIEW_REASON,
@@ -188,8 +190,8 @@ public final class JooqContentRepository implements ContentRepository {
                     .set(KIND, record.type().name())
                     .set(STATE, record.status().name())
                     .set(BOARD_ID, bytes(record.boardId()))
-                    // V1 的 title 列在聚合里没有对应字段：显式写 NULL，读取忽略（有界单向映射）。
-                    .set(field(name("content", "title"), String.class), (String) null)
+                    // 标题明文入库（V1 基线就是 VARCHAR(200) NULL），正文才走密文列。
+                    .set(TITLE, record.title())
                     .set(BODY, sealBody(record))
                     .set(REPOST_NOTE, sealRepostNote(record))
                     .set(LOST_FOUND, sealLostFound(record))
@@ -242,6 +244,8 @@ public final class JooqContentRepository implements ContentRepository {
         }
         int affected = dsl.update(CONTENT)
                 .set(STATE, record.status().name())
+                // 标题随编辑整列覆写：清空标题（聚合给出 null）必须真的落到库里，不能只增不改。
+                .set(TITLE, record.title())
                 .set(BODY, sealBody(record))
                 .set(REPOST_NOTE, sealRepostNote(record))
                 .set(LOST_FOUND, sealLostFound(record))
@@ -453,6 +457,7 @@ public final class JooqContentRepository implements ContentRepository {
                 enumOf(ContentType.class, requireColumn(row.get(KIND), "kind", "内容", contentId),
                         "kind", contentId),
                 id(row.get(BOARD_ID)),
+                row.get(TITLE),
                 Set.copyOf(topicIds),
                 mediaRefs,
                 openBody(contentId, bodyBytes),

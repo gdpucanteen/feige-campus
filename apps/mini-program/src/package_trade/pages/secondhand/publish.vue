@@ -13,9 +13,9 @@
             <view v-for="(img, i) in images" :key="i" class="form__image-item">
               <image class="form__image-thumb" :src="img" mode="aspectFill" @tap="previewImage(i)" />
               <view v-if="i === 0" class="form__image-cover">{{ t('封面') }}</view>
-              <view class="form__image-del" @tap.stop="removeImage(i)"><text>×</text></view>
+              <view class="form__image-del t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="removeImage(i)"><text>×</text></view>
             </view>
-            <view v-if="images.length < 9" class="form__image-add" @tap="chooseImages">
+            <view v-if="images.length < 9" class="form__image-add t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="chooseImages">
               <text class="form__image-add-icon">+</text>
               <text class="form__image-add-text">{{ t('添加图片') }}</text>
             </view>
@@ -35,10 +35,9 @@
             <!-- P2-9.8: AI 文案生成（需标题+分类，Coze 未配置时提示） -->
             <text
               v-if="form.orderTitle"
-              class="form__label-hint"
+              class="form__label-hint t-press"
               style="color: #4f46e5"
-              @tap="generateAiCopy"
-            >{{ copyLoading ? t('AI 生成中...') : '✨ AI 生成描述' }}</text>
+              hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="generateAiCopy">{{ copyLoading ? t('AI 生成中...') : '✨ AI 生成描述' }}</text>
           </view>
           <textarea v-model="form.orderContent" class="form__textarea" :placeholder="t('详细描述商品成色、使用情况等')" maxlength="2000" />
         </view>
@@ -62,8 +61,7 @@
               v-for="opt in conditionOptions"
               :key="opt.value"
               :class="['form__condition-chip', { 'form__condition-chip--active': form.conditionLevel === opt.value }]"
-              @tap="selectCondition(opt.value)"
-            >{{ t(opt.label) }}</text>
+              class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="selectCondition(opt.value)">{{ t(opt.label) }}</text>
           </view>
         </view>
 
@@ -79,17 +77,15 @@
           <view class="form__mode-row">
             <text
               :class="['form__mode-chip', { 'form__mode-chip--active': form.orderKind === '求购' }]"
-              @tap="toggleWantMode"
-            >🔍 {{ t('我是求购') }}</text>
+              class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="toggleWantMode">🔍 {{ t('我是求购') }}</text>
             <text
               :class="['form__mode-chip', { 'form__mode-chip--active': isFreeGiveaway }]"
-              @tap="toggleFreeMode"
-            >🎁 {{ t('免费送') }}</text>
+              class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="toggleFreeMode">🎁 {{ t('免费送') }}</text>
           </view>
           <view class="form__price-line">
             <text class="form__label">{{ isWantedMode ? t('预算') : t('价格') }}</text>
             <!-- P3: 智能定价建议入口 -->
-            <text v-if="!isWantedMode" class="form__price-ai" @tap="fetchPriceSuggestion">✨ {{ priceSuggestionText || t('同款行情') }}</text>
+            <text v-if="!isWantedMode" class="form__price-ai t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="fetchPriceSuggestion">✨ {{ priceSuggestionText || t('同款行情') }}</text>
             <view class="form__price-input">
               <text class="form__price-symbol">¥</text>
               <input v-model="form.orderCost" class="form__price" type="digit" placeholder="0.00" />
@@ -97,7 +93,7 @@
           </view>
           <view v-if="priceSuggestionText && !isWantedMode" class="form__price-suggest">
             <text>{{ priceSuggestionText }}</text>
-            <text class="form__price-suggest-apply" @tap="applySuggestedPrice">{{ t('采用中位数') }}</text>
+            <text class="form__price-suggest-apply t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="applySuggestedPrice">{{ t('采用中位数') }}</text>
           </view>
           <view class="form__price-line">
             <text class="form__label">{{ t('原价') }}（{{ t('选填') }}）</text>
@@ -114,7 +110,7 @@
 
         <!-- 防诈骗提示 -->
         <view class="form__notice">
-          <text>⚠️ {{ t('请勿发布违禁品（电动车电池、药品、代考代写等）。平台担保交易，请勿线下转账。') }}</text>
+          <view class="u-inline-row"><view class="fi fi--xs fi-alert" /><text>{{ t('请勿发布违禁品（电动车电池、药品、代考代写等）。平台担保交易，请勿线下转账。') }}</text></view>
         </view>
 
         <!-- 底部常驻发布按钮的占位（滚动内不重复放按钮） -->
@@ -418,15 +414,15 @@ const handleSubmit = async () => {
 /* P2: 求购/免费送快捷模式 */
 .form__mode-row { display: flex; gap: 12rpx; margin-bottom: var(--space-sm); }
 .form__mode-chip {
-  font-size: 26rpx; color: var(--text-secondary); background: var(--bg-page);
+  font-size: var(--fs-26); color: var(--text-secondary); background: var(--bg-page);
   border-radius: 28rpx; padding: 12rpx 28rpx; border: 2rpx solid transparent;
 }
 .form__mode-chip--active {
-  color: #4f46e5; background: #eef2ff;
-  border-color: #4f46e5; font-weight: 600;
+  color: var(--accent); background: var(--accent-bg);
+  border-color: var(--accent); font-weight: 600;
 }
 .form__label-row { display: flex; align-items: center; justify-content: space-between; }
-.form__label { font-size: 26rpx; color: var(--text-secondary); display: block; margin-bottom: var(--space-sm); }
+.form__label { font-size: var(--fs-26); color: var(--text-secondary); display: block; margin-bottom: var(--space-sm); }
 .form__label-hint { font-size: var(--font-xs); color: var(--warning); }
 .form__input { width: 100%; height: 72rpx; font-size: var(--font-md); border: none; background: transparent; color: var(--text-primary); }
 .form__textarea { width: 100%; min-height: 160rpx; font-size: var(--font-md); border: none; background: transparent; color: var(--text-primary); }
@@ -434,26 +430,26 @@ const handleSubmit = async () => {
 .form__picker { display: flex; justify-content: space-between; align-items: center; height: 72rpx; font-size: var(--font-md); }
 .form__picker-value { color: var(--text-primary); }
 .form__picker-value--empty { color: var(--text-disabled); }
-.form__picker-arrow { font-size: 36rpx; color: var(--text-disabled); }
+.form__picker-arrow { font-size: var(--fs-36); color: var(--text-disabled); }
 .form__images { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 .form__image-item { position: relative; width: 160rpx; height: 160rpx; }
 .form__image-thumb { width: 100%; height: 100%; border-radius: var(--radius-md); }
 .form__image-cover {
   position: absolute; left: 0; bottom: 0;
   padding: 2rpx 12rpx; border-radius: 0 var(--radius-md) 0 0;
-  background: var(--bg-overlay); color: var(--text-inverse); font-size: 20rpx;
+  background: var(--bg-overlay); color: var(--text-inverse); font-size: var(--fs-20);
 }
 .form__image-del { position: absolute; top: -8rpx; right: -8rpx; width: 36rpx; height: 36rpx; background: var(--bg-overlay); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--text-inverse); font-size: var(--font-xs); }
 .form__image-add { width: 160rpx; height: 160rpx; background: var(--bg-primary); border: 2rpx dashed var(--border-dark); border-radius: var(--radius-md); display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.form__image-add-icon { font-size: 48rpx; color: var(--text-disabled); }
-.form__image-add-text { font-size: 20rpx; color: var(--text-tertiary); margin-top: 4rpx; }
+.form__image-add-icon { font-size: var(--fs-48); color: var(--text-disabled); }
+.form__image-add-text { font-size: var(--fs-20); color: var(--text-tertiary); margin-top: 4rpx; }
 
 /* 价格卡（现价/原价/可小刀） */
 .form__price-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); }
 .form__price-line + .form__price-line { margin-top: var(--space-sm); }
 .form__price-line .form__label { margin-bottom: 0; flex-shrink: 0; }
 .form__price-input { display: flex; align-items: center; flex: 1; justify-content: flex-end; }
-.form__price-symbol { font-size: 36rpx; color: var(--price, var(--price)); font-weight: 700; margin-right: var(--space-xs); }
+.form__price-symbol { font-size: var(--fs-36); color: var(--price, var(--price)); font-weight: 700; margin-right: var(--space-xs); }
 .form__price { flex: 1; font-size: var(--font-lg); font-weight: 600; color: var(--price, var(--price)); border: none; text-align: right; }
 .form__origin-symbol { font-size: var(--font-md); color: var(--price-stroke, var(--price-stroke)); margin-right: var(--space-xs); }
 .form__origin-price { flex: 1; font-size: var(--font-md); color: var(--text-secondary); border: none; text-align: right; }

@@ -120,8 +120,8 @@ public final class ContentApplicationService {
             ContentVisibilitySnapshot visibility = snapshotFor(contentId, ctx, cmd.anonymous(), cmd.visibility(),
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
-                    cmd.type(), cmd.boardId(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(), cmd.body(), null, null,
-                    cmd.lostAndFound()), visibility, time);
+                    cmd.type(), cmd.boardId(), cmd.title(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
+                    cmd.body(), null, null, cmd.lostAndFound()), visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "首次提交", false);
@@ -164,8 +164,8 @@ public final class ContentApplicationService {
             ContentVisibilitySnapshot visibility = snapshotFor(contentId, ctx, cmd.anonymous(), cmd.visibility(),
                     policy);
             Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
-                    ContentType.REPOST, cmd.boardId(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(), cmd.note(),
-                    cmd.sourceContentId(), cmd.note(), null), visibility, time);
+                    ContentType.REPOST, cmd.boardId(), null, new LinkedHashSet<>(cmd.topicIds()), cmd.media(),
+                    cmd.note(), cmd.sourceContentId(), cmd.note(), null), visibility, time);
             contents.insert(content.toRecord());
             idempotency.complete(scope, contentId.value());
             syncAfterWrite(ctx, content, null, "转发", false);
@@ -219,7 +219,7 @@ public final class ContentApplicationService {
             }
             ContentStatus before = content.status();
             long expectedLock = content.lockVersion();
-            content.editContent(cmd.body(), cmd.media(), cmd.topicIds(), time);
+            content.editContent(cmd.body(), cmd.media(), cmd.topicIds(), cmd.title(), time);
             contents.update(content, expectedLock);
             idempotency.complete(scope, content.id().value());
             syncAfterWrite(ctx, content, before, "作者编辑", true);
@@ -379,8 +379,8 @@ public final class ContentApplicationService {
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.DETAIL, decision,
                             content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
-                    author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
-                    policyVersion, content.visibility().visibility()));
+                    author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }

@@ -44,12 +44,21 @@ public final class InboxConsumerTemplate {
     private final DeadLetterRepository deadLetters;
     private final TimeProvider time;
     private final int maxAttempts;
+    private final EventBusMetrics metrics;
 
+    /** @deprecated 仅供既有测试装配；生产装配必须传 metrics（V2PlatformConfiguration）。 */
+    @Deprecated
     public InboxConsumerTemplate(InboxRepository inbox, DeadLetterRepository deadLetters, TimeProvider time, int maxAttempts) {
+        this(inbox, deadLetters, time, maxAttempts, EventBusMetrics.noop());
+    }
+
+    public InboxConsumerTemplate(InboxRepository inbox, DeadLetterRepository deadLetters, TimeProvider time,
+                                 int maxAttempts, EventBusMetrics metrics) {
         this.inbox = Objects.requireNonNull(inbox, "inbox");
         this.deadLetters = Objects.requireNonNull(deadLetters, "deadLetters");
         this.time = Objects.requireNonNull(time, "time");
         this.maxAttempts = maxAttempts < 1 ? 5 : maxAttempts;
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     public Result consume(String consumerGroup, DomainEventEnvelope<?> envelope, String payloadHash, BusinessHandler handler) {
@@ -57,25 +66,37 @@ public final class InboxConsumerTemplate {
         Instant now = time.now();
         Optional<InboxEvent> existing = inbox.find(envelope.eventId(), consumerGroup);
         InboxEvent event;
+        int attemptsAtLoad;
         if (existing.isPresent()) {
             event = existing.get();
-            event.assertSamePayload(payloadHash);
+            try {
+                event.assertSamePayload(payloadHash);
+            } catch (V2Exception conflict) {
+                // 同 eventId 不同 payload_hash：重放被篡改，P0 信号先于死信流程记录
+                metrics.onInboxPayloadConflict(consumerGroup);
+                throw conflict;
+            }
             if (event.alreadyProcessed()) {
+                metrics.onInboxDuplicate(consumerGroup);
                 return Result.DUPLICATE;
             }
             if (event.state() == InboxEvent.State.FAILED) {
                 if (event.attempts() >= maxAttempts) {
                     deadLetters.append(deadLetter(envelope, consumerGroup, payloadHash, event, now,
                             "RETRY_EXHAUSTED"));
+                    metrics.onDeadLetter("INBOX", envelope.eventType());
                     return Result.DEAD;
                 }
                 event.retry();
             }
+            attemptsAtLoad = event.attempts();
         } else {
+            attemptsAtLoad = 0;
             event = InboxEvent.received(envelope.eventId(), consumerGroup, payloadHash,
                     envelope.aggregateType(), envelope.aggregateId());
             if (!inbox.insertIfAbsent(event)) {
                 // 并发投递：另一个消费者已登记，本条按重复处理
+                metrics.onInboxDuplicate(consumerGroup);
                 return Result.DUPLICATE;
             }
         }
@@ -83,14 +104,17 @@ public final class InboxConsumerTemplate {
         try {
             String summary = handler.handle(envelope);
             event.markProcessed(summary, time.now());
-            inbox.update(event, now);
+            inbox.update(event, attemptsAtLoad);
             return Result.PROCESSED;
         } catch (Exception ex) {
             event.markFailed(ex);
-            inbox.update(event, now);
+            // CAS 锚 = 本轮开始前行上的 attempts：失败计数必须真正持久化，
+            // 否则 attempts 永远停在 0，RETRY 无限循环、死信台账永远缺失（DeadLetterReplayIT 实证）。
+            inbox.update(event, attemptsAtLoad);
             if (!retryable(ex)) {
                 deadLetters.append(deadLetter(envelope, consumerGroup, payloadHash, event, time.now(),
                         ex.getClass().getSimpleName()));
+                metrics.onDeadLetter("INBOX", envelope.eventType());
                 return Result.DEAD;
             }
             return Result.RETRY;

@@ -178,4 +178,88 @@ class SearchIndexMirrorHandlerTest {
         assertThat(SearchIndexMirrorHandler.class.getConstructors()[0].getParameterTypes())
                 .containsExactly(SearchMirrorStore.class, SearchPort.class, String.class);
     }
+
+    // ==================== content.published / content.stateChanged（W5 第二批） ====================
+
+    @Test
+    @DisplayName("content.published：镜像有文档 → 收敛写入读别名（与 indexUpsert 同语义）")
+    void contentPublishedUpsertsFromMirror() throws Exception {
+        PublicId contentId = PublicId.random();
+        SearchDocument stored = EventConsumerTestSupport.document(contentId, TENANT);
+        mirror.put(stored);
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.CONTENT_PUBLISHED,
+                PublicId.random().value(), TENANT, contentId, Map.of(
+                        "contentId", contentId.value(), "exposedAuthorId", PublicId.random().value(),
+                        "contentType", "POST", "revision", 1L, "policyVersion", 1L));
+
+        String summary = handler.onContentPublished(envelope);
+
+        assertThat(summary).isEqualTo("content-published:index-upsert:" + contentId.value());
+        assertThat(port.indexed).containsExactly(stored);
+    }
+
+    @Test
+    @DisplayName("content.published 但镜像已无文档：向镜像收敛删除（发布与删除竞态时镜像赢）")
+    void contentPublishedConvergesWhenMirrorEmpty() throws Exception {
+        PublicId contentId = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.CONTENT_PUBLISHED,
+                PublicId.random().value(), TENANT, contentId, Map.of("contentId", contentId.value()));
+
+        assertThat(handler.onContentPublished(envelope))
+                .isEqualTo("content-published:converged-delete:" + contentId.value());
+        assertThat(port.deleted).containsExactly(contentId);
+    }
+
+    @Test
+    @DisplayName("content.stateChanged → PUBLISHED：收敛 upsert；→ HIDDEN：收敛删除")
+    void contentStateChangedConvergesByStatus() throws Exception {
+        PublicId contentId = PublicId.random();
+        SearchDocument stored = EventConsumerTestSupport.document(contentId, TENANT);
+        mirror.put(stored);
+        DomainEventEnvelope<?> published = EventConsumerTestSupport.envelope(EventKind.CONTENT_STATE_CHANGED,
+                PublicId.random().value(), TENANT, contentId, Map.of(
+                        "contentId", contentId.value(), "fromStatus", "UNDER_REVIEW",
+                        "toStatus", "PUBLISHED", "revision", 2L, "policyVersion", 1L,
+                        "actorId", PublicId.random().value(), "reason", "review-approved"));
+
+        assertThat(handler.onContentStateChanged(published))
+                .isEqualTo("content-state-published:index-upsert:" + contentId.value());
+        assertThat(port.indexed).containsExactly(stored);
+
+        DomainEventEnvelope<?> hidden = EventConsumerTestSupport.envelope(EventKind.CONTENT_STATE_CHANGED,
+                PublicId.random().value(), TENANT, contentId, Map.of(
+                        "contentId", contentId.value(), "fromStatus", "PUBLISHED",
+                        "toStatus", "HIDDEN", "revision", 3L, "policyVersion", 1L,
+                        "actorId", PublicId.random().value(), "reason", "moderation"));
+
+        assertThat(handler.onContentStateChanged(hidden))
+                .isEqualTo("content-state-delete:HIDDEN:" + contentId.value());
+        assertThat(port.deleted).containsExactly(contentId);
+    }
+
+    @Test
+    @DisplayName("content.stateChanged 状态名不在封闭集：死信（拼错的状态不能悄悄删索引）")
+    void contentStateChangedUnknownStatusGoesDead() {
+        PublicId contentId = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.CONTENT_STATE_CHANGED,
+                PublicId.random().value(), TENANT, contentId, Map.of(
+                        "contentId", contentId.value(), "toStatus", "PUBLISHEDD"));
+
+        InboxConsumerTemplate.Result result = consume("content.stateChanged", handler::onContentStateChanged, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+        assertThat(port.deleted).isEmpty();
+        assertThat(port.indexed).isEmpty();
+    }
+
+    @Test
+    @DisplayName("content.stateChanged 缺 toStatus：死信")
+    void contentStateChangedMissingStatusGoesDead() {
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.CONTENT_STATE_CHANGED,
+                PublicId.random().value(), TENANT, PublicId.random(), Map.of("contentId", PublicId.random().value()));
+
+        InboxConsumerTemplate.Result result = consume("content.stateChanged", handler::onContentStateChanged, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+    }
 }

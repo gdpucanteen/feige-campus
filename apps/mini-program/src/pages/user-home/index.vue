@@ -23,16 +23,16 @@
             <text class="user-home__name">{{ userInfo.nickName || t('校园用户') }}</text>
             <text v-if="userLevelIcon" class="user-home__level-icon">{{ userLevelIcon }}</text>
             <!-- P2: 官方账号标识 -->
-            <text v-if="Number(userInfo.isOfficial) === 1" class="user-home__badge user-home__badge--official">🏛 {{ t('官方账号') }}</text>
+            <view v-if="Number(userInfo.isOfficial) === 1" class="user-home__badge user-home__badge--official u-inline-row"><view class="fi fi--2xs fi-idcard" /><text>{{ t('官方账号') }}</text></view>
             <text v-if="userInfo.userState === 2" class="user-home__badge user-home__badge--verified">{{ t('已认证') }}</text>
             <text v-else class="user-home__badge user-home__badge--unverified">{{ t('未认证') }}</text>
           </view>
           <view class="user-home__stats">
-            <view class="user-home__stat" @tap="goFollow">
+            <view class="user-home__stat t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goFollow">
               <text class="user-home__stat-num">{{ userInfo.focusCount || 0 }}</text>
               <text class="user-home__stat-label">{{ t('关注') }}</text>
             </view>
-            <view class="user-home__stat" @tap="goFans">
+            <view class="user-home__stat t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goFans">
               <text class="user-home__stat-num">{{ userInfo.fansCount || 0 }}</text>
               <text class="user-home__stat-label">{{ t('粉丝') }}</text>
             </view>
@@ -80,23 +80,23 @@
           <text v-if="userInfo.introduction" class="user-home__intro">{{ userInfo.introduction }}</text>
           <!-- U1: 加入时间 + 最后活跃 -->
           <view class="user-home__meta-row">
-            <text v-if="userInfo.createTime" class="user-home__meta-item">📅 {{ formatDate(userInfo.createTime) }}</text>
-            <text v-if="userInfo.lastLoginTime" class="user-home__meta-item">⚡ {{ formatRelativeTime(userInfo.lastLoginTime) }}</text>
+            <view v-if="userInfo.createTime" class="user-home__meta-item u-inline-row"><view class="fi fi--2xs fi-calendar" /><text>{{ formatDate(userInfo.createTime) }}</text></view>
+            <view v-if="userInfo.lastLoginTime" class="user-home__meta-item u-inline-row"><view class="fi fi--2xs fi-bolt" /><text>{{ formatRelativeTime(userInfo.lastLoginTime) }}</text></view>
           </view>
           <!-- U1: 数据概览条 -->
           <view v-if="!isSelf || postList.length > 0" class="user-home__data-bar">
             <view class="user-home__data-item">
-              <text class="user-home__data-icon">📝</text>
+              <view class="user-home__data-icon fi fi--md fi-pen" />
               <text class="user-home__data-num">{{ userInfo.plateNum || postList.length || 0 }}</text>
               <text class="user-home__data-label">{{ t('发帖') }}</text>
             </view>
             <view class="user-home__data-item">
-              <text class="user-home__data-icon">👁</text>
+              <view class="user-home__data-icon fi fi--md fi-eye" />
               <text class="user-home__data-num">{{ userInfo.homepageView || 0 }}</text>
               <text class="user-home__data-label">{{ t('浏览') }}</text>
             </view>
             <view class="user-home__data-item">
-              <text class="user-home__data-icon">⭐</text>
+              <view class="user-home__data-icon fi fi--md fi-star-fill" />
               <text class="user-home__data-num">{{ userInfo.scores || 0 }}</text>
               <text class="user-home__data-label">{{ t('积分') }}</text>
             </view>
@@ -114,10 +114,9 @@
         <view
           v-for="(tab, i) in tabs"
           :key="i"
-          class="user-home__tab"
+          class="user-home__tab t-press"
           :class="{ 'user-home__tab--active': currentTab === i }"
-          @tap="currentTab = i"
-        >
+          hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="currentTab = i">
           <text>{{ tab }}</text>
         </view>
       </view>
@@ -164,9 +163,8 @@
             <view
               v-for="plate in plateList"
               :key="plate.plateId"
-              class="user-home__plate"
-              @tap="goPlate(plate.plateId)"
-            >
+              class="user-home__plate t-press"
+              hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goPlate(plate.plateId)">
               <!-- BUG-11修复: 后端 Plate 实体字段为 name/introduction（无 plateName） -->
               <text class="user-home__plate-name">{{ plate.name }}</text>
               <text class="user-home__plate-desc">{{ plate.introduction || t('暂无描述') }}</text>
@@ -480,12 +478,12 @@ const formatRelativeTime = (dateStr: string): string => {
     &--placeholder {
       background: rgba(255,255,255,0.3); color: #fff;
       display: flex; align-items: center; justify-content: center;
-      font-size: 48rpx; font-weight: 600;
+      font-size: var(--fs-48); font-weight: 600;
     }
   }
 
   &__info-card {
-    background: #fff; border-radius: 24rpx; padding: 32rpx 24rpx;
+    background: var(--bg-card); border-radius: 24rpx; padding: 32rpx 24rpx;
     margin-top: 24rpx; width: 100%;
     box-shadow: 0 4rpx 20rpx rgba(0,0,0,0.08);
     display: flex; flex-direction: column; align-items: center;
@@ -493,14 +491,14 @@ const formatRelativeTime = (dateStr: string): string => {
 
   &__name-row { display: flex; align-items: center; gap: 12rpx; }
 
-  &__name { font-size: 36rpx; font-weight: 600; color: var(--text-primary); }
-  &__level-icon { font-size: 32rpx; }
+  &__name { font-size: var(--fs-36); font-weight: 600; color: var(--text-primary); }
+  &__level-icon { font-size: var(--fs-32); }
 
   &__badge {
-    font-size: 20rpx; padding: 4rpx 12rpx; border-radius: 8rpx;
-    &--verified { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+    font-size: var(--fs-20); padding: 4rpx 12rpx; border-radius: 8rpx;
+    &--verified { background: var(--success-bg); color: var(--success); }
     &--unverified { background: var(--bg-primary); color: var(--text-tertiary); }
-    &--official { background: rgba(245, 158, 11, 0.10); color: #d48806; }
+    &--official { background: var(--warning-bg); color: var(--warning); }
   }
 
   &__stats {
@@ -508,18 +506,18 @@ const formatRelativeTime = (dateStr: string): string => {
   }
 
   &__stat { display: flex; flex-direction: column; align-items: center; }
-  &__stat-num { font-size: 32rpx; font-weight: 600; color: var(--text-primary); }
-  &__stat-label { font-size: 22rpx; color: var(--text-tertiary); margin-top: 4rpx; }
+  &__stat-num { font-size: var(--fs-32); font-weight: 600; color: var(--text-primary); }
+  &__stat-label { font-size: var(--fs-22); color: var(--text-tertiary); margin-top: 4rpx; }
 
   &__actions { display: flex; gap: 20rpx; margin-top: 8rpx; }
 
   &__btn {
-    font-size: 26rpx; padding: 12rpx 32rpx; border-radius: 32rpx;
+    font-size: var(--fs-26); padding: 12rpx 32rpx; border-radius: 32rpx;
     border: none; line-height: 1.5;
     &--follow { background: var(--accent); color: #fff; }
     &--followed { background: var(--bg-primary); color: var(--text-secondary); }
-    &--block { background: #fff; color: var(--danger); border: 1px solid var(--danger); }
-    &--unblock { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
+    &--block { background: var(--bg-card); color: var(--danger); border: 1px solid var(--danger); }
+    &--unblock { background: var(--danger-bg); color: var(--danger); }
   }
 
   &__privacy {
@@ -527,79 +525,63 @@ const formatRelativeTime = (dateStr: string): string => {
     width: 100%; margin-top: 16rpx; padding: 16rpx 0;
     border-top: 1px solid var(--border-light);
   }
-  &__privacy-label { font-size: 26rpx; color: var(--text-secondary); }
+  &__privacy-label { font-size: var(--fs-26); color: var(--text-secondary); }
 
-  &__intro { font-size: 24rpx; color: var(--text-tertiary); margin-top: 12rpx; text-align: center; }
+  &__intro { font-size: var(--fs-24); color: var(--text-tertiary); margin-top: 12rpx; text-align: center; }
 
   &__meta-row { display: flex; gap: 20rpx; margin-top: 12rpx; }
-  &__meta-item { font-size: 22rpx; color: #bbb; }
+  &__meta-item { font-size: var(--fs-22); color: var(--text-tertiary); }
 
   &__data-bar {
     display: flex; justify-content: space-around; width: 100%;
     margin-top: 20rpx; padding-top: 20rpx; border-top: 1px solid var(--border-light);
   }
   &__data-item { display: flex; flex-direction: column; align-items: center; gap: 4rpx; }
-  &__data-icon { font-size: 32rpx; }
-  &__data-num { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
-  &__data-label { font-size: 20rpx; color: var(--text-tertiary); }
+  &__data-icon { font-size: var(--fs-32); }
+  &__data-num { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); }
+  &__data-label { font-size: var(--fs-20); color: var(--text-tertiary); }
 
   &__blocked {
     display: flex; justify-content: center; align-items: center;
-    height: 400rpx; color: var(--text-tertiary); font-size: 30rpx;
+    height: 400rpx; color: var(--text-tertiary); font-size: var(--fs-30);
   }
 
   &__tabs {
-    display: flex; background: #fff; margin-top: 2rpx;
+    display: flex; background: var(--bg-card); margin-top: 2rpx;
     border-bottom: 1px solid var(--border-light);
   }
 
   &__tab {
     flex: 1; text-align: center; padding: 24rpx 0;
-    font-size: 28rpx; color: var(--text-tertiary); transition: all 0.2s;
+    font-size: var(--fs-28); color: var(--text-tertiary); transition: all 0.2s;
     &--active { color: var(--accent); font-weight: 600; border-bottom: 4rpx solid var(--accent); }
   }
 
   &__content { padding: 24rpx; }
 
   &__basic-card {
-    background: #fff; border-radius: 16rpx; padding: 24rpx;
+    background: var(--bg-card); border-radius: 16rpx; padding: 24rpx;
   }
-  &__basic-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__basic-title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__basic-row { display: flex; margin-bottom: 12rpx; }
-  &__basic-label { font-size: 26rpx; color: var(--text-tertiary); width: 100rpx; flex-shrink: 0; }
-  &__basic-value { font-size: 26rpx; color: var(--text-primary); flex: 1; }
+  &__basic-label { font-size: var(--fs-26); color: var(--text-tertiary); width: 100rpx; flex-shrink: 0; }
+  &__basic-value { font-size: var(--fs-26); color: var(--text-primary); flex: 1; }
 
   &__empty {
     display: flex; justify-content: center; align-items: center;
-    height: 300rpx; color: var(--text-tertiary); font-size: 28rpx;
+    height: 300rpx; color: var(--text-tertiary); font-size: var(--fs-28);
   }
 
-  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
+  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: var(--fs-24); }
 
   &__plates { display: flex; flex-direction: column; gap: 16rpx; }
   &__plate {
-    background: #fff; border-radius: 16rpx; padding: 24rpx;
+    background: var(--bg-card); border-radius: 16rpx; padding: 24rpx;
     display: flex; flex-direction: column; gap: 8rpx;
   }
-  &__plate-name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
-  &__plate-desc { font-size: 24rpx; color: var(--text-tertiary); }
+  &__plate-name { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
+  &__plate-desc { font-size: var(--fs-24); color: var(--text-tertiary); }
 }
 
-@media (prefers-color-scheme: dark) {
-  .user-home {
-    background: #121212;
-    &__info-card { background: #1e1e1e; }
-    &__name { color: #f5f5f5; }
-    &__stat-num { color: #f5f5f5; }
-    &__tabs { background: #1e1e1e; border-bottom-color: #333; }
-    &__tab { color: #666; }
-    &__basic-card { background: #1e1e1e; }
-    &__basic-title { color: #f5f5f5; }
-    &__basic-value { color: #ccc; }
-    &__plate { background: #1e1e1e; }
-    &__plate-name { color: #f5f5f5; }
-    &__data-num { color: #f5f5f5; }
-    &__data-bar { border-top-color: #333; }
-  }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

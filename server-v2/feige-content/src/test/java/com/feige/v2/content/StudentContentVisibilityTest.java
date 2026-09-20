@@ -242,6 +242,60 @@ class StudentContentVisibilityTest {
     }
 
     @Test
+    @DisplayName("缓存命中路径不丢作者认证状态：实名与匿名作者的 verification 第二次读取仍在")
+    void cacheHitPreservesAuthorVerification() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL);
+        ViewerAccess verified = viewerOf(world, ReaderCase.VERIFIED_SAME_SCHOOL);
+
+        // 实名作者：第一次读走"未命中"写缓存，第二次读必须从缓存重建出同一认证状态。
+        PublicId named = world.publishVerifiedAuthorPost(AUTHOR, false,
+                ContentVisibilitySnapshot.Visibility.PUBLIC);
+        ContentDetailView firstRead = world.outlets.detail(verified, named);
+        assertThat(firstRead.servedFromCache()).as("首读必须未命中").isFalse();
+        assertThat(firstRead.author().verification()).isEqualTo(VerificationStatus.VERIFIED);
+
+        String cacheKey = firstRead.cacheKey();
+        assertThat(world.cache.entries.get(cacheKey).authorVerification()).isEqualTo("VERIFIED");
+
+        ContentDetailView secondRead = world.outlets.detail(verified, named);
+        assertThat(secondRead.servedFromCache()).as("二读必须命中缓存").isTrue();
+        assertThat(secondRead.author().exposedAuthorId()).isEqualTo(AUTHOR);
+        assertThat(secondRead.author().handle()).isNotNull();
+        assertThat(secondRead.author().verification())
+                .as("缓存命中路径丢了 verification 等于列表页认证标消失")
+                .isEqualTo(VerificationStatus.VERIFIED);
+
+        // 匿名作者：缓存里的作者本来就是脱敏形态，认证状态同样必须随投影往返存活。
+        PublicId anonAuthorId = id("c3");
+        PublicId anon = world.publishVerifiedAuthorPost(anonAuthorId, true,
+                ContentVisibilitySnapshot.Visibility.PUBLIC);
+        world.outlets.detail(verified, anon);
+        ContentDetailView anonCached = world.outlets.detail(verified, anon);
+        assertThat(anonCached.servedFromCache()).isTrue();
+        assertThat(anonCached.author().masked()).isTrue();
+        assertThat(anonCached.author().verification()).isEqualTo(VerificationStatus.VERIFIED);
+    }
+
+    @Test
+    @DisplayName("列表出口的作者呈现带认证状态：详情与列表同一份 AuthorPresentation")
+    void listItemsCarryAuthorVerification() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        world.publishVerifiedAuthorPost(AUTHOR, false, ContentVisibilitySnapshot.Visibility.PUBLIC);
+        ViewerAccess verified = viewerOf(world, ReaderCase.VERIFIED_SAME_SCHOOL);
+
+        CursorPage<ContentListItem> page = world.service.profileFeed(verified, ContentFixtures.SCHOOL_A, AUTHOR,
+                null, 20);
+        assertThat(page.items()).hasSize(1);
+        ContentListItem item = page.items().get(0);
+        assertThat(item.author().verification())
+                .as("列表页认证标取自与详情同一份冻结快照")
+                .isEqualTo(VerificationStatus.VERIFIED);
+        assertThat(item.excerpt().allowed()).isTrue();
+    }
+
+    @Test
     @DisplayName("异校管理员无审核作用域；越权审核回落普通判定")
     void crossSchoolAdminCannotReview() {
         ContentFixtures.World world = new ContentFixtures.World();

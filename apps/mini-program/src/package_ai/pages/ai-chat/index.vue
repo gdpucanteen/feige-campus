@@ -6,7 +6,7 @@
     <view class="ai-session-bar">
       <text class="ai-session-bar__title">{{ sessionTitle || t('新对话') }}</text>
       <view class="ai-session-bar__actions">
-        <text class="ai-session-bar__balance" @tap="goRecharge">⚡ {{ balanceText }}</text>
+        <text class="ai-session-bar__balance t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goRecharge">⚡ {{ balanceText }}</text>
         <button class="ai-session-bar__btn" size="mini" @tap="onNewSession()">{{ t('新对话') }}</button>
         <button class="ai-session-bar__btn ai-session-bar__btn--ghost" size="mini" @tap="openSessions">{{ t('历史') }}</button>
       </view>
@@ -48,8 +48,8 @@
           <text v-if="thinking && i === messages.length - 1" class="md-cursor">▍</text>
           <!-- P1-1: bot 消息操作区（复制 / 末条可重新生成） -->
           <view v-if="canAct(i)" class="ai-msg__actions">
-            <text class="ai-msg__action" @tap="copyMessage(msg)">{{ t('复制') }}</text>
-            <text v-if="canRegenerate(i)" class="ai-msg__action" @tap="regenerate">{{ t('重新生成') }}</text>
+            <text class="ai-msg__action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="copyMessage(msg)">{{ t('复制') }}</text>
+            <text v-if="canRegenerate(i)" class="ai-msg__action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="regenerate">{{ t('重新生成') }}</text>
           </view>
         </template>
       </view>
@@ -64,8 +64,8 @@
     </view>
 
     <!-- 历史会话抽屉: 列表 + 切换 + 删除 + 新建 -->
-    <view v-if="showSessions" class="ai-drawer-mask" @tap="showSessions = false">
-      <view class="ai-drawer" @tap.stop>
+    <view v-if="showSessions" class="ai-drawer-mask t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showSessions = false">
+      <view class="ai-drawer t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="ai-drawer__head">
           <text class="ai-drawer__title">{{ t('历史会话') }}</text>
           <button class="ai-session-bar__btn" size="mini" @tap="onNewSession()">{{ t('+ 新对话') }}</button>
@@ -77,13 +77,12 @@
             v-for="s in sessions"
             :key="s.id"
             :class="['ai-drawer__item', s.id === sessionId ? 'ai-drawer__item--active' : '']"
-            @tap="onSelectSession(s)"
-          >
+            class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="onSelectSession(s)">
             <view class="ai-drawer__item-main">
               <text class="ai-drawer__item-title">{{ s.title || t('新对话') }}</text>
               <text class="ai-drawer__item-time">{{ fmtTime(s.updateTime || s.createTime) }}</text>
             </view>
-            <text class="ai-drawer__item-del" @tap.stop="onDeleteSession(s)">{{ t('删除') }}</text>
+            <text class="ai-drawer__item-del t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap.stop="onDeleteSession(s)">{{ t('删除') }}</text>
           </view>
         </scroll-view>
       </view>
@@ -581,54 +580,54 @@ const requestReply = async (text: string) => {
 
 <style lang="scss">
 .ai-page { height: 100vh; display: flex; flex-direction: column; background: var(--bg-primary); }
-.ai-session-bar { display: flex; align-items: center; justify-content: space-between; padding: 12rpx 24rpx; background: #fff; border-bottom: 1rpx solid var(--border-light); }
-.ai-session-bar__title { flex: 1; font-size: 26rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-session-bar { display: flex; align-items: center; justify-content: space-between; padding: 12rpx 24rpx; background: var(--bg-card); border-bottom: 1rpx solid var(--border-light); }
+.ai-session-bar__title { flex: 1; font-size: var(--fs-26); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-session-bar__actions { display: flex; align-items: center; margin-left: 16rpx; }
-.ai-session-bar__balance { font-size: 22rpx; color: #b45309; background: #fef3c7; border-radius: 24rpx; padding: 6rpx 18rpx; margin-right: 4rpx; white-space: nowrap; }
-.ai-session-bar__btn { margin: 0 0 0 12rpx; background: var(--accent); color: #fff; border-radius: 28rpx; padding: 0 24rpx; font-size: 22rpx; line-height: 52rpx; height: 52rpx; border: none; }
-.ai-session-bar__btn--ghost { background: #fff; color: var(--accent); border: 1rpx solid var(--accent); }
+.ai-session-bar__balance { font-size: var(--fs-22); color: var(--warning); background: var(--warning-bg); border-radius: 24rpx; padding: 6rpx 18rpx; margin-right: 4rpx; white-space: nowrap; }
+.ai-session-bar__btn { margin: 0 0 0 12rpx; background: var(--accent); color: #fff; border-radius: 28rpx; padding: 0 24rpx; font-size: var(--fs-22); line-height: 52rpx; height: 52rpx; border: none; }
+.ai-session-bar__btn--ghost { background: var(--bg-card); color: var(--accent); border: 1rpx solid var(--accent); }
 .ai-msgs { flex: 1; padding: 24rpx; }
-.ai-msg { max-width: 80%; padding: 20rpx 24rpx; border-radius: 16rpx; margin-bottom: 16rpx; font-size: 28rpx; }
+.ai-msg { max-width: 80%; padding: 20rpx 24rpx; border-radius: 16rpx; margin-bottom: 16rpx; font-size: var(--fs-28); }
 .ai-msg--user { background: var(--accent); color: #fff; margin-left: auto; }
-.ai-msg--bot { background: #fff; color: var(--text-primary); }
+.ai-msg--bot { background: var(--bg-card); color: var(--text-primary); }
 .ai-msg__actions { display: flex; gap: 24rpx; margin-top: 12rpx; padding-top: 8rpx; border-top: 1rpx solid var(--border-light); }
-.ai-msg__action { font-size: 22rpx; color: var(--accent); }
+.ai-msg__action { font-size: var(--fs-22); color: var(--accent); }
 
 // 轻量 Markdown 渲染
 .md-block { margin: 4rpx 0; }
-.md-heading { display: block; font-weight: 600; color: #111; }
-.md-heading--1 { font-size: 34rpx; }
-.md-heading--2 { font-size: 32rpx; }
-.md-heading--3 { font-size: 30rpx; }
+.md-heading { display: block; font-weight: 600; color: var(--text-primary); }
+.md-heading--1 { font-size: var(--fs-34); }
+.md-heading--2 { font-size: var(--fs-32); }
+.md-heading--3 { font-size: var(--fs-30); }
 .md-para { display: block; line-height: 1.6; }
 .md-bold { font-weight: 600; }
-.md-inline-code { font-family: Menlo, Consolas, monospace; font-size: 24rpx; color: #b45309; background: #fef3c7; border-radius: 6rpx; padding: 2rpx 8rpx; }
+.md-inline-code { font-family: Menlo, Consolas, monospace; font-size: var(--fs-24); color: var(--warning); background: var(--warning-bg); border-radius: 6rpx; padding: 2rpx 8rpx; }
 .md-code-scroll { width: 100%; background: #0f172a; border-radius: 12rpx; padding: 16rpx 20rpx; box-sizing: border-box; margin: 8rpx 0; }
-.md-code { display: inline-block; min-width: 100%; color: #e2e8f0; font-family: Menlo, Consolas, monospace; font-size: 24rpx; line-height: 1.5; white-space: pre; }
+.md-code { display: inline-block; min-width: 100%; color: #e2e8f0; font-family: Menlo, Consolas, monospace; font-size: var(--fs-24); line-height: 1.5; white-space: pre; }
 .md-list { display: block; }
 .md-list__row { display: flex; margin: 4rpx 0; }
 .md-list__bullet { margin-right: 12rpx; color: var(--accent); }
 .md-list__text { flex: 1; line-height: 1.6; }
-.md-quote { border-left: 6rpx solid #c7d2fe; background: #f8fafc; border-radius: 0 8rpx 8rpx 0; padding: 12rpx 16rpx; margin: 8rpx 0; color: #555; line-height: 1.6; }
+.md-quote { border-left: 6rpx solid #c7d2fe; background: var(--bg-primary); border-radius: 0 8rpx 8rpx 0; padding: 12rpx 16rpx; margin: 8rpx 0; color: var(--text-secondary); line-height: 1.6; }
 .md-cursor { color: var(--accent); animation: md-blink 1s step-end infinite; }
 @keyframes md-blink { 50% { opacity: 0; } }
-.ai-ai-label { padding: 4rpx 24rpx 0; font-size: 20rpx; color: var(--text-tertiary); text-align: center; }
-.ai-input { display: flex; padding: 16rpx; background: #fff; border-top: 1rpx solid var(--border-light); }
-.ai-input__field { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 24rpx; font-size: 28rpx; }
-.ai-input__btn { margin-left: 16rpx; background: var(--accent); color: #fff; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; border: none; }
+.ai-ai-label { padding: 4rpx 24rpx 0; font-size: var(--fs-20); color: var(--text-tertiary); text-align: center; }
+.ai-input { display: flex; padding: 16rpx; background: var(--bg-card); border-top: 1rpx solid var(--border-light); }
+.ai-input__field { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 24rpx; font-size: var(--fs-28); }
+.ai-input__btn { margin-left: 16rpx; background: var(--accent); color: #fff; border-radius: 36rpx; padding: 0 32rpx; font-size: var(--fs-28); border: none; }
 .ai-input__btn--stop { background: var(--danger); }
 
 // 历史会话抽屉
 .ai-drawer-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 100; display: flex; align-items: flex-start; justify-content: flex-start; }
-.ai-drawer { width: 78%; max-width: 640rpx; height: 100%; background: #fff; padding: 24rpx; box-sizing: border-box; display: flex; flex-direction: column; }
+.ai-drawer { width: 78%; max-width: 640rpx; height: 100%; background: var(--bg-card); padding: 24rpx; box-sizing: border-box; display: flex; flex-direction: column; }
 .ai-drawer__head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16rpx; border-bottom: 1rpx solid var(--border-light); }
-.ai-drawer__title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+.ai-drawer__title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
 .ai-drawer__list { flex: 1; }
-.ai-drawer__empty { padding: 60rpx 0; text-align: center; color: var(--text-tertiary); font-size: 26rpx; }
-.ai-drawer__item { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 16rpx; border-radius: 12rpx; border-bottom: 1rpx solid #f5f5f5; }
-.ai-drawer__item--active { background: rgba(79, 70, 229, 0.08); }
+.ai-drawer__empty { padding: 60rpx 0; text-align: center; color: var(--text-tertiary); font-size: var(--fs-26); }
+.ai-drawer__item { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 16rpx; border-radius: 12rpx; border-bottom: 1rpx solid var(--separator); }
+.ai-drawer__item--active { background: var(--accent-bg); }
 .ai-drawer__item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.ai-drawer__item-title { font-size: 26rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-drawer__item-time { margin-top: 4rpx; font-size: 20rpx; color: var(--text-tertiary); }
-.ai-drawer__item-del { margin-left: 16rpx; font-size: 22rpx; color: var(--danger); padding: 8rpx 12rpx; }
+.ai-drawer__item-title { font-size: var(--fs-26); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-drawer__item-time { margin-top: 4rpx; font-size: var(--fs-20); color: var(--text-tertiary); }
+.ai-drawer__item-del { margin-left: 16rpx; font-size: var(--fs-22); color: var(--danger); padding: 8rpx 12rpx; }
 </style>

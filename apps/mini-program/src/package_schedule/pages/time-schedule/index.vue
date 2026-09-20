@@ -17,13 +17,13 @@
       >
         <view class="time-schedule-page__card-top">
           <view class="time-schedule-page__card-title">{{ item.name }}</view>
-          <view v-if="item.id !== 'default'" class="time-schedule-page__card-action" @tap="onViewEdit(item)">
+          <view v-if="item.id !== 'default'" class="time-schedule-page__card-action t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="onViewEdit(item)">
             <text>{{ t('查看/修改') }}</text>
             <text class="time-schedule-page__arrow">›</text>
           </view>
         </view>
         <view class="time-schedule-page__divider" />
-        <view v-if="!item.active" class="time-schedule-page__use-btn" @tap="onUse(item)">{{ t('使用') }}</view>
+        <view v-if="!item.active" class="time-schedule-page__use-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="onUse(item)">{{ t('使用') }}</view>
         <view v-else class="time-schedule-page__used-text">{{ t('已使用') }}</view>
       </view>
     </view>
@@ -80,17 +80,17 @@ const onCreate = () => {
 
 <style lang="scss">
 .time-schedule-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 160rpx; }
-.time-schedule-page__term-pill { display: flex; align-items: center; padding: 24rpx; font-size: 26rpx; color: var(--text-secondary); }
+.time-schedule-page__term-pill { display: flex; align-items: center; padding: 24rpx; font-size: var(--fs-26); color: var(--text-secondary); }
 .time-schedule-page__list { padding: 0 16rpx; }
-.time-schedule-page__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
+.time-schedule-page__card { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
 .time-schedule-page__card.active { border: 2rpx solid var(--accent); }
 .time-schedule-page__card-top { display: flex; justify-content: space-between; align-items: center; }
-.time-schedule-page__card-title { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
-.time-schedule-page__card-action { display: flex; align-items: center; gap: 8rpx; font-size: 26rpx; color: var(--accent); }
-.time-schedule-page__arrow { font-size: 32rpx; }
+.time-schedule-page__card-title { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); }
+.time-schedule-page__card-action { display: flex; align-items: center; gap: 8rpx; font-size: var(--fs-26); color: var(--accent); }
+.time-schedule-page__arrow { font-size: var(--fs-32); }
 .time-schedule-page__divider { height: 1rpx; background: var(--border-light); margin: 16rpx 0; }
-.time-schedule-page__use-btn { display: inline-block; padding: 12rpx 32rpx; background: var(--accent); color: #fff; border-radius: 24rpx; font-size: 26rpx; }
-.time-schedule-page__used-text { display: inline-block; padding: 12rpx 32rpx; background: var(--bg-primary); color: var(--text-tertiary); border-radius: 24rpx; font-size: 26rpx; }
-.time-schedule-page__bottom { position: fixed; bottom: 0; left: 0; right: 0; padding: 24rpx; background: #fff; box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
-.time-schedule-page__create-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+.time-schedule-page__use-btn { display: inline-block; padding: 12rpx 32rpx; background: var(--accent); color: #fff; border-radius: 24rpx; font-size: var(--fs-26); }
+.time-schedule-page__used-text { display: inline-block; padding: 12rpx 32rpx; background: var(--bg-primary); color: var(--text-tertiary); border-radius: 24rpx; font-size: var(--fs-26); }
+.time-schedule-page__bottom { position: fixed; bottom: 0; left: 0; right: 0; padding: 24rpx; background: var(--bg-card); box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
+.time-schedule-page__create-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; }
 </style>

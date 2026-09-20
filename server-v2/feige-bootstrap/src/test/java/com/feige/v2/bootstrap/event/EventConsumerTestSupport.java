@@ -240,7 +240,8 @@ final class EventConsumerTestSupport {
         }
 
         @Override
-        public boolean update(InboxEvent event, Instant expectedSeenAt) {
+        public boolean update(InboxEvent event, int expectedAttempts) {
+            rows.put(key(event.eventId(), event.consumerGroup()), event);
             return true;
         }
 

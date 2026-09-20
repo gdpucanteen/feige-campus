@@ -137,6 +137,6 @@ const goPublish = () => Taro.navigateTo({ url: '/pages/publish/index' })
 .my-posts {
   min-height: 100vh; background: var(--bg-primary);
   &__list { padding: 24rpx; }
-  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
+  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: var(--fs-24); }
 }
 </style>

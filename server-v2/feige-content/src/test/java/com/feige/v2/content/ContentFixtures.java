@@ -121,7 +121,7 @@ public final class ContentFixtures {
             CommandFixture writer = new CommandFixture(authorId, ActorRole.STUDENT, SCHOOL_A, authorVerification,
                     authorVerificationSchool, "publish" + suffix(authorId));
             PublicId contentId = service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
-                    PublicId.parse(BOARD_ID), List.of(), body, List.of(), visibility, anonymous, null)).contentId();
+                    PublicId.parse(BOARD_ID), null, List.of(), body, List.of(), visibility, anonymous, null)).contentId();
             approve(contentId);
             return contentId;
         }

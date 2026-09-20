@@ -161,7 +161,7 @@ export default defineAppConfig({
     navigationBarBackgroundColor: '#ffffff',
     navigationBarTitleText: '肥哥校园',
     navigationBarTextStyle: 'black',
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#f4f4f7',
     navigationStyle: 'custom',
     enablePullDownRefresh: true,
     onReachBottomDistance: 100,
@@ -169,8 +169,8 @@ export default defineAppConfig({
   darkmode: true,
   themeLocation: 'theme.json',
   tabBar: {
-    color: '#999999',
-    selectedColor: '#4F46E5',
+    color: '#8e8e93',
+    selectedColor: '#4f46e5',
     backgroundColor: '#ffffff',
     borderStyle: 'white',
     list: [

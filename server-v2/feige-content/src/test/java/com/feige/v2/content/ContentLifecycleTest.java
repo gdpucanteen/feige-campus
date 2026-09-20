@@ -49,7 +49,7 @@ class ContentLifecycleTest {
         world.useMode(SchoolAccessPolicyMode.OFF);
         world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         PublicId draftId = world.service.publish(writer().context(), new ContentCommands.Publish(
-                ContentType.DRAFT, BOARD, List.of(), "", List.of(),
+                ContentType.DRAFT, BOARD, null, List.of(), "", List.of(),
                 ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)).contentId();
         assertThat(world.contents.findById(draftId).orElseThrow().status()).isEqualTo(ContentStatus.DRAFT);
 
@@ -72,7 +72,7 @@ class ContentLifecycleTest {
         world.useMode(SchoolAccessPolicyMode.OFF);
         world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         PublicId contentId = world.service.publish(writer().context(), new ContentCommands.Publish(
-                ContentType.POST, BOARD, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
                 ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)).contentId();
         Content content = world.contents.findById(contentId).orElseThrow();
 
@@ -160,7 +160,7 @@ class ContentLifecycleTest {
         world.useMode(SchoolAccessPolicyMode.OFF);
         world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         assertThatThrownBy(() -> world.service.publish(writer().context(), new ContentCommands.Publish(
-                ContentType.LOST_AND_FOUND, BOARD, List.of(), "丢了一张校园卡", List.of(),
+                ContentType.LOST_AND_FOUND, BOARD, null, List.of(), "丢了一张校园卡", List.of(),
                 ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
@@ -169,7 +169,7 @@ class ContentLifecycleTest {
         LostAndFoundInfo info = new LostAndFoundInfo(LostAndFoundInfo.Orientation.LOST, "证件", "校园卡一张",
                 BOARD, Instant.parse("2026-09-17T09:00:00Z"), false, null, null);
         PublicId contentId = world.service.publish(writer().context(), new ContentCommands.Publish(
-                ContentType.LOST_AND_FOUND, BOARD, List.of(), "丢了一张校园卡", List.of(),
+                ContentType.LOST_AND_FOUND, BOARD, null, List.of(), "丢了一张校园卡", List.of(),
                 ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, false, info)).contentId();
         world.approve(contentId);
         world.service.markLostAndFoundResolved(writer().context(), contentId);
@@ -192,7 +192,7 @@ class ContentLifecycleTest {
         world.events.published.clear();
 
         ContentOperationResult edited = world.service.edit(writer().context(), contentId,
-                new ContentCommands.Edit("编辑后的正文", null, null));
+                new ContentCommands.Edit("编辑后的正文", null, null, null));
         assertThat(edited.revision()).isEqualTo(2L);
         assertThat(edited.status()).isEqualTo(ContentStatus.UNDER_REVIEW);
         assertThat(world.events.eventTypes()).contains(EventKind.SEARCH_INDEX_DELETE.eventType(),
@@ -211,10 +211,10 @@ class ContentLifecycleTest {
         world.useMode(SchoolAccessPolicyMode.OFF);
         world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
         ContentOperationResult first = world.service.publish(writer().context(), new ContentCommands.Publish(
-                ContentType.POST, BOARD, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
                 ContentVisibilitySnapshot.Visibility.PUBLIC, false, null));
         ContentOperationResult second = world.service.publish(writer().context(), new ContentCommands.Publish(
-                ContentType.POST, BOARD, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
                 ContentVisibilitySnapshot.Visibility.PUBLIC, false, null));
 
         assertThat(second.replay()).isTrue();
@@ -232,7 +232,7 @@ class ContentLifecycleTest {
                 ContentFixtures.SECRET_BODY);
         Content stale = world.contents.findById(contentId).orElseThrow();
 
-        world.service.edit(writer().context(), contentId, new ContentCommands.Edit("新正文", null, null));
+        world.service.edit(writer().context(), contentId, new ContentCommands.Edit("新正文", null, null, null));
         assertThatThrownBy(() -> world.contents.update(stale, stale.lockVersion()))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
@@ -252,7 +252,7 @@ class ContentLifecycleTest {
                 ContentFixtures.SCHOOL_B, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_B, "outsiderkey1");
 
         assertThatThrownBy(() -> world.service.edit(outsider.context(), contentId,
-                new ContentCommands.Edit("篡改", null, null)))
+                new ContentCommands.Edit("篡改", null, null, null)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
                 .isEqualTo(ErrorCode.TENANT_MISMATCH);
@@ -266,7 +266,7 @@ class ContentLifecycleTest {
         world.authors.disable(AUTHOR);
 
         assertThatThrownBy(() -> world.service.publish(writer().context(), new ContentCommands.Publish(
-                ContentType.POST, BOARD, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                ContentType.POST, BOARD, null, List.of(), ContentFixtures.SECRET_BODY, List.of(),
                 ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())

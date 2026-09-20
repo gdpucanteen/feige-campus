@@ -12,9 +12,9 @@
         <view class="vote-config__section">
           <view v-for="(item, index) in voteOptions" :key="index" class="vote-config__option">
             <input v-model="item.value" class="vote-config__option-input" :placeholder="'选项' + (index + 1)" />
-            <view v-if="voteOptions.length > 2" class="vote-config__option-del" @tap="removeOption(index)">✕</view>
+            <view v-if="voteOptions.length > 2" class="vote-config__option-del t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="removeOption(index)">✕</view>
           </view>
-          <view class="vote-config__add" @tap="addOption">
+          <view class="vote-config__add t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="addOption">
             <text class="vote-config__add-icon">+</text>
             <text>{{ t('添加选项') }}</text>
           </view>
@@ -23,20 +23,20 @@
         <view class="vote-config__section">
           <text class="vote-config__label">{{ t('投票类型') }}</text>
           <view class="vote-config__choices">
-            <view class="vote-config__choice" :class="{ active: voteType === 1 }" @tap="voteType = 1">{{ t('单选') }}</view>
-            <view class="vote-config__choice" :class="{ active: voteType === 2 }" @tap="voteType = 2">{{ t('多选') }}</view>
+            <view class="vote-config__choice t-press" :class="{ active: voteType === 1 }" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="voteType = 1">{{ t('单选') }}</view>
+            <view class="vote-config__choice t-press" :class="{ active: voteType === 2 }" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="voteType = 2">{{ t('多选') }}</view>
           </view>
         </view>
 
         <view class="vote-config__section">
           <text class="vote-config__label">{{ t('投票有效期') }}</text>
           <view class="vote-config__choices">
-            <view v-for="d in [1, 7, 30, 90]" :key="d" class="vote-config__choice" :class="{ active: expireDays === d }" @tap="expireDays = d">
+            <view v-for="d in [1, 7, 30, 90]" :key="d" class="vote-config__choice t-press" :class="{ active: expireDays === d }" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="expireDays = d">
               {{ d === 1 ? t('一天') : d + '天' }}
             </view>
           </view>
           <!-- AJ1: 倍计时显示 -->
-          <text class="vote-config__expire-hint">⏱ {{ t('截止时间') }}: {{ getExpireDate() }}</text>
+          <view class="vote-config__expire-hint u-inline-row"><view class="fi fi--xs fi-clock" /><text>{{ t('截止时间') }}: {{ getExpireDate() }}</text></view>
         </view>
 
         <button
@@ -52,7 +52,7 @@
     <view v-else class="vote-content">
       <view class="vote-content__title">{{ title }}</view>
       <textarea v-model="contentText" class="vote-content__text" :placeholder="t('投票补充内容...')" :auto-height="true" maxlength="-1" />
-      <view class="vote-content__preview" @tap="showConfig = true">
+      <view class="vote-content__preview t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showConfig = true">
         <view class="vote-content__preview-type">{{ voteType === 1 ? t('单选') : t('多选') }}</view>
         <view v-for="(item, index) in voteOptions" :key="index" class="vote-content__preview-option">{{ item.value }}</view>
       </view>
@@ -145,29 +145,29 @@ const handleSubmit = async () => {
 
 .vote-config {
   &__scroll { max-height: calc(100vh - 132rpx); }
-  &__section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__title-input { width: 100%; height: 72rpx; font-size: 32rpx; font-weight: 600; }
+  &__section { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__title-input { width: 100%; height: 72rpx; font-size: var(--fs-32); font-weight: 600; }
   &__option { display: flex; align-items: center; margin-bottom: 16rpx; }
-  &__option-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; }
-  &__option-del { margin-left: 16rpx; color: var(--danger); font-size: 32rpx; }
+  &__option-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: var(--fs-28); }
+  &__option-del { margin-left: 16rpx; color: var(--danger); font-size: var(--fs-32); }
   &__add { display: flex; align-items: center; justify-content: center; border: 2rpx dashed var(--border-color); border-radius: 12rpx; padding: 20rpx; color: var(--accent); }
-  &__add-icon { font-size: 36rpx; margin-right: 8rpx; }
-  &__label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
-  &__expire-hint { font-size: 24rpx; color: var(--text-tertiary); margin-top: 12rpx; display: block; }
+  &__add-icon { font-size: var(--fs-36); margin-right: 8rpx; }
+  &__label { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__expire-hint { font-size: var(--fs-24); color: var(--text-tertiary); margin-top: 12rpx; display: block; }
   &__choices { display: flex; flex-wrap: wrap; gap: 16rpx; }
-  &__choice { padding: 16rpx 32rpx; background: var(--bg-primary); border-radius: 12rpx; font-size: 26rpx; color: var(--text-secondary); }
+  &__choice { padding: 16rpx 32rpx; background: var(--bg-primary); border-radius: 12rpx; font-size: var(--fs-26); color: var(--text-secondary); }
   &__choice.active { background: var(--accent); color: #fff; }
-  &__next { width: calc(100% - 32rpx); margin: 32rpx 16rpx; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+  &__next { width: calc(100% - 32rpx); margin: 32rpx 16rpx; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; }
   &__next.disabled { background: #ccc; }
 }
 
 .vote-content {
   padding: 24rpx;
-  &__title { font-size: 36rpx; font-weight: 700; margin-bottom: 16rpx; }
-  &__text { width: 100%; min-height: 200rpx; background: #fff; border-radius: 16rpx; padding: 24rpx; font-size: 28rpx; margin-bottom: 16rpx; }
+  &__title { font-size: var(--fs-36); font-weight: 700; margin-bottom: 16rpx; }
+  &__text { width: 100%; min-height: 200rpx; background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; font-size: var(--fs-28); margin-bottom: 16rpx; }
   &__preview { background: var(--bg-primary); border-radius: 16rpx; padding: 24rpx; margin-bottom: 32rpx; }
-  &__preview-type { font-size: 24rpx; color: var(--text-tertiary); margin-bottom: 16rpx; }
-  &__preview-option { background: #fff; border: 2rpx solid var(--border-color); border-radius: 12rpx; text-align: center; padding: 20rpx; margin-bottom: 16rpx; font-size: 28rpx; }
-  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+  &__preview-type { font-size: var(--fs-24); color: var(--text-tertiary); margin-bottom: 16rpx; }
+  &__preview-option { background: var(--bg-card); border: 2rpx solid var(--border-color); border-radius: 12rpx; text-align: center; padding: 20rpx; margin-bottom: 16rpx; font-size: var(--fs-28); }
+  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; }
 }
 </style>

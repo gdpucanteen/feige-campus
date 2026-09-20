@@ -1,7 +1,7 @@
 <template>
   <view :style="getWrapperStyle(p)">
     <view style="display: flex; align-items: center; background: #f5f5f5; borderRadius: 40rpx; padding: 16rpx 24rpx">
-      <text style="font-size: 28rpx; color: #999; margin-right: 8rpx">🔍</text>
+      <view class="fi fi--md fi-search" style="font-size: 28rpx; color: #999; margin-right: 8rpx" />
       <input
         v-model="keyword"
         type="text"

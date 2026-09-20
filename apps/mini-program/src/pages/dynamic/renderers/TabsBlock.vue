@@ -2,7 +2,7 @@
   <view :style="getTabsContainerStyle(p)">
     <view v-for="(tab, i) in parseList<TabItem>(p.tabs)" :key="i"
       :style="getTabItemStyle(p, block.id, i, activeTabs)"
-      @tap="onTabTap(i, tab)">{{ tab.text }}</view>
+      hover-class="h-dim" :hover-stay-time="90" @tap="onTabTap(i, tab)">{{ tab.text }}</view>
   </view>
 </template>
 

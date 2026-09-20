@@ -21,9 +21,8 @@
       <view
         v-for="item in fansList"
         :key="item.userId"
-        class="my-fans__item"
-        @tap="goUserHome(item.userId)"
-      >
+        class="my-fans__item t-press"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goUserHome(item.userId)">
         <image
           v-if="item.headimgUrl"
           class="my-fans__avatar"
@@ -155,7 +154,7 @@ const goUserHome = (userId: string) => {
     padding: 24rpx; background: var(--bg-card);
     border-bottom: 1rpx solid var(--border-light);
   }
-  &__switch-label { font-size: 28rpx; color: var(--text-primary); font-weight: 500; }
+  &__switch-label { font-size: var(--fs-28); color: var(--text-primary); font-weight: 500; }
 
   &__list { padding: 16rpx 24rpx; }
 
@@ -169,16 +168,16 @@ const goUserHome = (userId: string) => {
     &--placeholder {
       background: var(--accent); color: var(--accent-contrast);
       display: flex; align-items: center; justify-content: center;
-      font-size: 32rpx;
+      font-size: var(--fs-32);
     }
   }
 
   &__info { flex: 1; margin-left: 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__name { font-size: 30rpx; font-weight: 500; color: var(--text-primary); }
-  &__intro { font-size: 24rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__name { font-size: var(--fs-30); font-weight: 500; color: var(--text-primary); }
+  &__intro { font-size: var(--fs-24); color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  &__arrow { font-size: 36rpx; color: var(--text-disabled); }
+  &__arrow { font-size: var(--fs-36); color: var(--text-disabled); }
 
-  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
+  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: var(--fs-24); }
 }
 </style>

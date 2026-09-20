@@ -70,6 +70,12 @@
         :closable="false"
         :title="AUDIENCE_NOTICE"
       />
+      <el-alert
+        class="v2-announcements__alert"
+        type="warning"
+        :closable="false"
+        :title="DEDUPE_NOTICE"
+      />
       <el-form>
         <el-form-item label="标题（必填，≤120 字）">
           <el-input v-model="form.title" maxlength="120" show-word-limit />
@@ -120,6 +126,9 @@ type Schemas = components['schemas']
 type AnnouncementRow = Schemas['Announcement']
 
 const AUDIENCE_NOTICE = capabilityNotice('POST /api/v2/admin/announcements#audience') ?? ''
+const DEDUPE_NOTICE = capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? ''
+/** 真进程复现：服务端忽略 Idempotency-Key，所以"重复点击会不会多一条"只能由本页自己回答。 */
+const published = ref(0)
 
 const stateFilter = ref('')
 
@@ -180,7 +189,13 @@ async function confirm(): Promise<void> {
     return
   }
   dialogVisible.value = false
-  ElMessage.success(`公告已提交（${releaseStateText(result.value.state)}）：${createTitle.value === '发布' ? '发布事件走 Outbox，异步生效' : '草稿事实已落地'}`)
+  published.value += 1
+  // 服务端不按 Idempotency-Key 去重（真进程复现：同键两次提交 = 列表两行），
+  // 所以同一会话里第二次之后的提交必须把条数说出来，管理员才知道自己发了几条。
+  const repeat = published.value > 1
+    ? `；本页已提交 ${published.value} 条（服务端不合并重放，多一条就是一条事实）`
+    : ''
+  ElMessage.success(`公告已提交（${releaseStateText(result.value.state)}）：${createTitle.value === '发布' ? '发布事件走 Outbox，异步生效' : '草稿事实已落地'}${repeat}`)
   await list.reload()
 }
 
@@ -188,7 +203,10 @@ defineExpose({
   list,
   stateFilter,
   dialogVisible,
+  published,
   form,
+  AUDIENCE_NOTICE,
+  DEDUPE_NOTICE,
   openCreate,
   prepare,
   confirm,

@@ -44,8 +44,9 @@ class RedisContentCacheAdapterTest {
         assertThat(adapter.get("k1")).get()
                 .extracting(CachedProjection::contentId, CachedProjection::projectedText,
                         CachedProjection::exposedAuthorId, CachedProjection::authorHandle,
+                        CachedProjection::authorVerification,
                         CachedProjection::allowed, CachedProjection::cachedAt)
-                .containsExactly(CONTENT, "正文摘要", AUTHOR, "小明", true, T0);
+                .containsExactly(CONTENT, "正文摘要", AUTHOR, "小明", "VERIFIED", true, T0);
         assertThat(adapter.get("missing")).isEmpty();
         assertThat(store.ttlOf("k1")).isEqualTo(Duration.ofMinutes(5));
     }

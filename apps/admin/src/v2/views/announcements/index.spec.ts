@@ -82,6 +82,27 @@ describe('公告管理页（V2）', () => {
     wrapper.unmount()
   })
 
+  it('服务端不按 Idempotency-Key 去重：同一会话重复提交的条数要如实说出来', async () => {
+    expect(mockElMessage.success).not.toHaveBeenCalled()
+    const wrapper = await mountPage()
+    expect(wrapper.vm.DEDUPE_NOTICE).toContain('Idempotency-Key')
+    wrapper.vm.openCreate()
+    wrapper.vm.form.title = '第一次'
+    wrapper.vm.form.body = '第一条公告正文。'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockElMessage.success.mock.calls[0][0]).not.toContain('本页已提交')
+
+    wrapper.vm.openCreate()
+    wrapper.vm.form.title = '第二次'
+    wrapper.vm.form.body = '第二条公告正文。'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockElMessage.success.mock.calls[1][0]).toContain('本页已提交 2 条')
+    expect(mockAdminApi.createAnnouncement).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('存为草稿：publishImmediately=false 原样发送，文案不谎称已发布', async () => {
     mockAdminApi.createAnnouncement.mockResolvedValue(row({ state: 'DRAFT', publishedAt: undefined as unknown as string }))
     const wrapper = await mountPage()

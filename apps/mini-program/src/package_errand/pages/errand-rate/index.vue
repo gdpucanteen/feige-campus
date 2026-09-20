@@ -20,8 +20,7 @@
           v-for="n in 5"
           :key="n"
           :class="['rate-stars__star', { 'rate-stars__star--on': n <= score }]"
-          @tap="score = n"
-        >★</text>
+          class="t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="score = n">★</text>
         <text class="rate-stars__num">{{ score }} / 5</text>
       </view>
       <view class="rate-tags">
@@ -29,8 +28,7 @@
           v-for="tag in tagOptions"
           :key="tag"
           :class="['rate-tags__item', { 'rate-tags__item--on': selectedTags.includes(tag) }]"
-          @tap="toggleTag(tag)"
-        >{{ t(tag) }}</text>
+          class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="toggleTag(tag)">{{ t(tag) }}</text>
       </view>
       <textarea
         v-model="content"
@@ -151,33 +149,33 @@ const goBack = () => Taro.navigateBack({ delta: 1 })
 
 <style lang="scss">
 .rate-page { min-height: 100vh; background: var(--bg-primary); }
-.rate-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); font-size: 28rpx; }
+.rate-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); font-size: var(--fs-28); }
 .rate-card {
-  background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 40rpx 32rpx;
+  background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 40rpx 32rpx;
   display: flex; flex-direction: column; gap: 28rpx;
 }
-.rate-card__title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
-.rate-card__hint { font-size: 26rpx; color: var(--text-secondary); }
-.rate-card__content { font-size: 26rpx; color: #555; line-height: 1.6; }
+.rate-card__title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
+.rate-card__hint { font-size: var(--fs-26); color: var(--text-secondary); }
+.rate-card__content { font-size: var(--fs-26); color: var(--text-secondary); line-height: 1.6; }
 .rate-stars { display: flex; align-items: center; gap: 8rpx; }
-.rate-stars__star { font-size: 64rpx; color: var(--border-color); }
+.rate-stars__star { font-size: var(--fs-64); color: var(--border-color); }
 .rate-stars__star--on { color: #ffb400; }
-.rate-stars__num { margin-left: 16rpx; font-size: 26rpx; color: var(--text-tertiary); }
-.rate-stars--readonly { font-size: 40rpx; color: #ffb400; letter-spacing: 6rpx; }
+.rate-stars__num { margin-left: 16rpx; font-size: var(--fs-26); color: var(--text-tertiary); }
+.rate-stars--readonly { font-size: var(--fs-40); color: #ffb400; letter-spacing: 6rpx; }
 .rate-tags { display: flex; flex-wrap: wrap; gap: 16rpx; }
 .rate-tags__item {
-  font-size: 24rpx; color: var(--text-secondary); background: var(--bg-primary);
+  font-size: var(--fs-24); color: var(--text-secondary); background: var(--bg-primary);
   padding: 10rpx 28rpx; border-radius: 28rpx; border: 1rpx solid transparent;
 }
-.rate-tags__item--on { color: var(--accent); background: rgba(79, 70, 229, 0.08); border-color: var(--accent); }
+.rate-tags__item--on { color: var(--accent); background: var(--accent-bg); border-color: var(--accent); }
 .rate-textarea {
   width: 100%; min-height: 200rpx; background: var(--bg-primary); border-radius: 12rpx;
-  padding: 20rpx; font-size: 26rpx; box-sizing: border-box;
+  padding: 20rpx; font-size: var(--fs-26); box-sizing: border-box;
 }
 .rate-textarea__ph { color: var(--text-disabled); }
 .rate-submit {
   width: 100%; height: 88rpx; background: var(--accent); color: #fff;
-  border-radius: 44rpx; font-size: 32rpx; border: none;
+  border-radius: 44rpx; font-size: var(--fs-32); border: none;
 }
 .rate-submit[disabled] { opacity: 0.6; }
 </style>

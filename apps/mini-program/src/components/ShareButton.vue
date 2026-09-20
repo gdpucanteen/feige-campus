@@ -15,14 +15,15 @@
 -->
 <template>
   <button
-    class="share-btn"
+    class="share-btn t-press"
     :class="[`share-btn--${type}`, `share-btn--${size}`]"
     open-type="share"
+    hover-class="h-pill" :hover-stay-time="80"
     :disabled="disabled"
   >
     <!-- 图标模式 -->
     <template v-if="type === 'icon'">
-      <text class="share-btn__icon">↗</text>
+      <view class="fi fi-forward share-btn__icon" />
     </template>
 
     <!-- 卡片模式 -->
@@ -38,7 +39,7 @@
 
     <!-- 默认按钮模式 -->
     <template v-else>
-      <text class="share-btn__icon">↗</text>
+      <view class="fi fi-forward share-btn__icon" />
       <text class="share-btn__text">{{ label }}</text>
     </template>
   </button>
@@ -97,17 +98,17 @@ withDefaults(defineProps<ShareButtonProps>(), {
     &.share-btn--small {
       height: 56rpx;
       padding: 0 20rpx;
-      font-size: 24rpx;
+      font-size: var(--fs-24);
     }
     &.share-btn--medium {
       height: 72rpx;
       padding: 0 32rpx;
-      font-size: 28rpx;
+      font-size: var(--fs-28);
     }
     &.share-btn--large {
       height: 88rpx;
       padding: 0 40rpx;
-      font-size: 32rpx;
+      font-size: var(--fs-32);
     }
   }
 
@@ -120,17 +121,17 @@ withDefaults(defineProps<ShareButtonProps>(), {
     &.share-btn--small {
       width: 56rpx;
       height: 56rpx;
-      .share-btn__icon { font-size: 28rpx; }
+      .share-btn__icon { width: 28rpx; height: 28rpx; }
     }
     &.share-btn--medium {
       width: 72rpx;
       height: 72rpx;
-      .share-btn__icon { font-size: 32rpx; }
+      .share-btn__icon { width: 32rpx; height: 32rpx; }
     }
     &.share-btn--large {
       width: 88rpx;
       height: 88rpx;
-      .share-btn__icon { font-size: 36rpx; }
+      .share-btn__icon { width: 36rpx; height: 36rpx; }
     }
   }
 
@@ -149,7 +150,7 @@ withDefaults(defineProps<ShareButtonProps>(), {
       width: 100%;
     }
     .share-btn__card-title {
-      font-size: 28rpx;
+      font-size: var(--fs-28);
       color: var(--text-primary, #1a1a1a);
       overflow: hidden;
       text-overflow: ellipsis;
@@ -164,21 +165,21 @@ withDefaults(defineProps<ShareButtonProps>(), {
       flex-shrink: 0;
     }
     .share-btn__card-icon {
-      font-size: 28rpx;
+      font-size: var(--fs-28);
       color: var(--accent, var(--accent));
     }
     .share-btn__card-text {
-      font-size: 26rpx;
+      font-size: var(--fs-26);
       color: var(--accent, var(--accent));
     }
   }
 
   // ---- 通用元素 ----
   &__icon {
-    font-size: 28rpx;
+    font-size: var(--fs-28);
   }
   &__text {
-    font-size: 28rpx;
+    font-size: var(--fs-28);
   }
 
   // ---- 禁用状态 ----

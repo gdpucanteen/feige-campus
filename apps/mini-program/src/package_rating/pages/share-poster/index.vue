@@ -468,7 +468,7 @@ const savePoster = async () => {
 }
 
 .poster-page__source-label {
-  font-size: 24rpx;
+  font-size: var(--fs-24);
   color: rgba(255, 255, 255, 0.7);
   display: block;
   margin-bottom: 20rpx;
@@ -492,7 +492,7 @@ const savePoster = async () => {
 }
 
 .poster-page__object-title {
-  font-size: 36rpx;
+  font-size: var(--fs-36);
   font-weight: 700;
   color: #fff;
   display: block;
@@ -507,7 +507,7 @@ const savePoster = async () => {
 }
 
 .poster-page__school-text {
-  font-size: 22rpx;
+  font-size: var(--fs-22);
   color: #fff;
 }
 
@@ -526,14 +526,14 @@ const savePoster = async () => {
 }
 
 .poster-page__score-number {
-  font-size: 72rpx;
+  font-size: var(--fs-72);
   font-weight: 700;
   color: var(--star);
   display: block;
 }
 
 .poster-page__score-label {
-  font-size: 24rpx;
+  font-size: var(--fs-24);
   color: var(--text-tertiary, #999);
 }
 
@@ -549,7 +549,7 @@ const savePoster = async () => {
 }
 
 .poster-page__star-icon {
-  font-size: 20rpx;
+  font-size: var(--fs-20);
   color: var(--star);
   width: 120rpx;
 }
@@ -574,7 +574,7 @@ const savePoster = async () => {
 }
 
 .poster-page__comment-label {
-  font-size: 26rpx;
+  font-size: var(--fs-26);
   font-weight: 600;
   color: var(--text-primary, #333);
   display: block;
@@ -582,7 +582,7 @@ const savePoster = async () => {
 }
 
 .poster-page__comment-text {
-  font-size: 28rpx;
+  font-size: var(--fs-28);
   color: var(--text-secondary, #666);
   line-height: 1.6;
   font-style: italic;
@@ -618,7 +618,7 @@ const savePoster = async () => {
 }
 
 .poster-page__qrcode-loading {
-  font-size: 20rpx;
+  font-size: var(--fs-20);
   color: var(--text-tertiary, #999);
 }
 
@@ -627,14 +627,14 @@ const savePoster = async () => {
 }
 
 .poster-page__app-name {
-  font-size: 32rpx;
+  font-size: var(--fs-32);
   font-weight: 700;
   color: var(--text-primary, #333);
   display: block;
 }
 
 .poster-page__slogan {
-  font-size: 24rpx;
+  font-size: var(--fs-24);
   color: var(--text-tertiary, #999);
 }
 
@@ -662,7 +662,7 @@ const savePoster = async () => {
   background: var(--accent, var(--accent));
   color: #fff;
   border-radius: 44rpx;
-  font-size: 32rpx;
+  font-size: var(--fs-32);
   border: none;
 }
 </style>

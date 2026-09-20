@@ -134,8 +134,14 @@ final class V2ContentEndpointHarness {
 
     static ContentListItem item(PublicId contentId, ContentType type, ContentStatus status,
                                 AuthorPresentation author) {
-        return new ContentListItem(contentId, type, status, allowedListProjection(), author, BOARD, T0, T0, false,
-                POLICY_VERSION, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);
+        return item(contentId, type, status, author, null);
+    }
+
+    /** 带标题的列表项：标题走领域脱敏出口，被拒条目不会出现在列表里，所以这里给的就是真实值。 */
+    static ContentListItem item(PublicId contentId, ContentType type, ContentStatus status,
+                                AuthorPresentation author, String title) {
+        return new ContentListItem(contentId, type, status, allowedListProjection(), author, title, BOARD, T0, T0,
+                false, POLICY_VERSION, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);
     }
 
     static ContentDetailView detail(PublicId contentId, OutletProjection body, AuthorPresentation author) {
@@ -153,9 +159,15 @@ final class V2ContentEndpointHarness {
      */
     static ContentDetailView detail(PublicId contentId, OutletProjection body, AuthorPresentation author,
                                     List<MediaAccessPort.SignedMedia> media, ContentStatus status) {
+        return detail(contentId, body, author, media, status, null);
+    }
+
+    /** 带标题的详情视图：{@code body} 被拒时标题必须为 null，否则构造期不变式直接抛错。 */
+    static ContentDetailView detail(PublicId contentId, OutletProjection body, AuthorPresentation author,
+                                    List<MediaAccessPort.SignedMedia> media, ContentStatus status, String title) {
         return new ContentDetailView(contentId, TENANT_A, ContentType.POST, status, 1L,
-                POLICY_VERSION, body, null, null, author, media, List.of(), BOARD, false, false, T0, T0, null,
-                List.of(), null, "outlet:detail", false, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);
+                POLICY_VERSION, body, null, title, null, author, media, List.of(), BOARD, false, false, T0, T0,
+                null, List.of(), null, "outlet:detail", false, ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY);
     }
 
     static AuthorPresentation realAuthor() {

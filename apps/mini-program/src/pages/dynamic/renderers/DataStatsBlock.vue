@@ -6,7 +6,7 @@
           <text style="font-size: 40rpx; font-weight: bold; color: #4f46e5">{{ stat.value }}</text>
           <text v-if="stat.unit" style="font-size: 22rpx; color: #999; margin-left: 4rpx">{{ stat.unit }}</text>
         </view>
-        <text v-if="stat.icon" style="font-size: 28rpx">{{ stat.icon }}</text>
+        <text v-if="stat.icon" class="fs-28">{{ stat.icon }}</text>
         <text style="font-size: 22rpx; color: #999; display: block; margin-top: 4rpx">{{ stat.label }}</text>
       </view>
     </view>

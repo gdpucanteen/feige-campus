@@ -54,6 +54,15 @@ describe('服务端能力登记表', () => {
     expect(isBlockedAction('POST /api/v2/admin/activities')).toBe(true)
   })
 
+  it('真进程冒烟（2026-09-20）新增的缺口都在册：两条列表 500、导出资源零交集、审计 state 恒定', () => {
+    expect(isBlockedAction('GET /api/v2/admin/boards')).toBe(true)
+    expect(isBlockedAction('GET /api/v2/admin/activities')).toBe(true)
+    expect(isBlockedAction('POST /api/v2/admin/exports#resource')).toBe(true)
+    expect(capabilityGap('GET /api/v2/admin/audit-logs#state')?.kind).toBe('field')
+    expect(capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? '').toContain('自己的账号')
+    expect(capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? '').toContain('两条公告')
+  })
+
   it('筛选类缺口标成 filter，页面据此把控件说明成本地筛选', () => {
     expect(capabilityGap('GET /api/v2/admin/audit-logs#action')?.kind).toBe('filter')
     expect(capabilityGap('GET /api/v2/admin/orders#bizType')?.kind).toBe('filter')

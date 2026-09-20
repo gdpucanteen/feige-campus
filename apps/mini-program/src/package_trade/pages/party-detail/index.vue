@@ -7,9 +7,9 @@
       <text class="detail__title">{{ detail.title }}</text>
       <text class="detail__content">{{ detail.detail }}</text>
       <view class="detail__meta">
-        <text>📍 {{ detail.address || t('未知') }}</text>
-        <text>👥 {{ detail.numJoin || 0 }}/{{ detail.num || '∞' }}</text>
-        <text>⏰ {{ formatTime(detail.time) }}</text>
+        <view class="u-inline-row"><view class="fi fi--xs fi-location" /><text>{{ detail.address || t('未知') }}</text></view>
+        <view class="u-inline-row"><view class="fi fi--xs fi-users" /><text>{{ detail.numJoin || 0 }}/{{ detail.num || '∞' }}</text></view>
+        <view class="u-inline-row"><view class="fi fi--xs fi-clock" /><text>{{ formatTime(detail.time) }}</text></view>
         <!-- 功能A: 在线收费组局（payType 在线收费 且 price>0）为平台代收每人费用，支付成功才占名额；
              V5-R1-6: 存量旧文案（AA制/到店AA等）按线下结算展示，不引导在线支付 -->
         <text v-if="requiresOnlinePay" class="detail__price">💰 {{ t('每人') }} ¥{{ formatYuan(perPersonFee) }}（{{ t('在线支付后加入，平台代收') }}）</text>
@@ -39,7 +39,7 @@
     </view>
     <!-- 加载失败/不存在：区分网络错误（可重试）与不存在 -->
     <view v-else class="detail-empty">
-      <text style="font-size: 80rpx">🎉</text>
+      <view class="medal medal--success"><view class="fi fi--xl fi-party" /></view>
       <text class="detail-empty__text">{{ loadFailed ? t('加载失败，请重试') : t('组局不存在或已被删除') }}</text>
       <button v-if="loadFailed" class="detail-empty__btn" @tap="loadDetail">{{ t('重试') }}</button>
       <button v-else class="detail-empty__btn" @tap="goBack">{{ t('返回列表') }}</button>
@@ -319,29 +319,23 @@ useShareTimeline(() => ({
 
 <style lang="scss">
 .party-detail { min-height: 100vh; background: var(--bg-primary); }
-.detail-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); font-size: 28rpx; }
-.detail { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 32rpx; }
-.detail__title { font-size: 36rpx; font-weight: 700; }
-.detail__content { display: block; font-size: 28rpx; color: var(--text-primary); line-height: 1.8; margin: 16rpx 0; }
-.detail__meta { display: flex; flex-direction: column; gap: 12rpx; font-size: 24rpx; color: var(--text-tertiary); margin: 24rpx 0; }
+.detail-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); font-size: var(--fs-28); }
+.detail { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 32rpx; }
+.detail__title { font-size: var(--fs-36); font-weight: 700; }
+.detail__content { display: block; font-size: var(--fs-28); color: var(--text-primary); line-height: 1.8; margin: 16rpx 0; }
+.detail__meta { display: flex; flex-direction: column; gap: 12rpx; font-size: var(--fs-24); color: var(--text-tertiary); margin: 24rpx 0; }
 .detail__price { color: var(--danger); font-weight: 600; }
-.detail__btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none;
+.detail__btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none;
   &[disabled] { background: rgba(79, 70, 229, 0.5); color: rgba(255, 255, 255, 0.8); } }
-.detail__btn--leave { background: #fff; color: var(--danger); border: 2rpx solid var(--danger); }
+.detail__btn--leave { background: var(--bg-card); color: var(--danger); border: 2rpx solid var(--danger); }
 .detail__state-bar {
   height: 88rpx; border-radius: 44rpx; display: flex; align-items: center; justify-content: center;
-  font-size: 28rpx;
+  font-size: var(--fs-28);
   &--ended, &--full { background: var(--bg-primary); color: var(--text-tertiary); }
 }
 .detail-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; gap: 16rpx; }
-.detail-empty__text { font-size: 28rpx; color: var(--text-tertiary); }
-.detail-empty__btn { margin-top: 24rpx; width: 240rpx; height: 72rpx; background: var(--accent); color: #fff; border-radius: 36rpx; font-size: 28rpx; border: none; }
+.detail-empty__text { font-size: var(--fs-28); color: var(--text-tertiary); }
+.detail-empty__btn { margin-top: 24rpx; width: 240rpx; height: 72rpx; background: var(--accent); color: #fff; border-radius: 36rpx; font-size: var(--fs-28); border: none; }
 
-@media (prefers-color-scheme: dark) {
-  .party-detail { background: #121212; }
-  .detail { background: #1e1e1e; }
-  .detail__title { color: #f5f5f5; }
-  .detail__content { color: #ccc; }
-  .detail__state-bar { background: #2a2a2a; color: #888; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

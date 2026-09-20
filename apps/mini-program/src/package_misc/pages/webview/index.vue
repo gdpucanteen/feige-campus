@@ -2,7 +2,7 @@
   <view class="webview-page">
     <web-view v-if="url && isAllowed" :src="url" />
     <view v-else class="webview-page__error">
-      <text style="font-size: 80rpx">⚠️</text>
+      <view class="medal medal--warning"><view class="fi fi--xl fi-alert" /></view>
       <text class="webview-page__error-text">{{ t('不安全的链接，无法打开') }}</text>
     </view>
   </view>
@@ -78,7 +78,7 @@ useLoad((options) => {
   }
 
   &__error-text {
-    font-size: 28rpx;
+    font-size: var(--fs-28);
     color: var(--text-tertiary);
   }
 }

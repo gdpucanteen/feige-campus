@@ -50,7 +50,7 @@ defineProps<{ rankingList: RankingUser[] }>()
 
 <style lang="scss">
 .ranking-card {
-  background: #fff;
+  background: var(--bg-card);
   margin: 16rpx;
   border-radius: 16rpx;
   padding: 24rpx;
@@ -63,15 +63,15 @@ defineProps<{ rankingList: RankingUser[] }>()
   }
 
   &__subtitle {
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-disabled);
   }
 
   &__header {
     display: flex;
     padding: 12rpx 0;
-    border-bottom: 1rpx solid #f5f5f5;
-    font-size: 22rpx;
+    border-bottom: var(--hairline) solid var(--border-light);
+    font-size: var(--fs-22);
     color: var(--text-tertiary);
   }
 
@@ -79,7 +79,7 @@ defineProps<{ rankingList: RankingUser[] }>()
     display: flex;
     align-items: center;
     padding: 16rpx 0;
-    border-bottom: 1rpx solid #f8f8f8;
+    border-bottom: var(--hairline) solid var(--border-light);
   }
 
   &__col {
@@ -92,11 +92,11 @@ defineProps<{ rankingList: RankingUser[] }>()
   }
 
   &__medal {
-    font-size: 36rpx;
+    font-size: var(--fs-36);
   }
 
   &__rank-num {
-    font-size: 32rpx;
+    font-size: var(--fs-32);
     font-weight: 600;
     color: var(--text-tertiary);
   }
@@ -111,7 +111,7 @@ defineProps<{ rankingList: RankingUser[] }>()
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 24rpx;
+      font-size: var(--fs-24);
       font-weight: 600;
       color: #fff;
       background: linear-gradient(135deg, var(--accent), var(--secondary));
@@ -119,7 +119,7 @@ defineProps<{ rankingList: RankingUser[] }>()
   }
 
   &__name {
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -127,23 +127,18 @@ defineProps<{ rankingList: RankingUser[] }>()
   }
 
   &__amount {
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     font-weight: 600;
-    color: #ff8c00;
+    color: var(--warning);
   }
 
   &__empty {
     text-align: center;
     padding: 48rpx;
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     color: var(--text-disabled);
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  .ranking-card { background: #1e1e1e; }
-  .ranking-card__header { border-bottom-color: #333; }
-  .ranking-card__row { border-bottom-color: #2a2a2a; }
-  .ranking-card__name { color: #f5f5f5; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

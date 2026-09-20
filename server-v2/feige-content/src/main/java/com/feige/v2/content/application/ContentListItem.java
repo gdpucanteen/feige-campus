@@ -14,9 +14,10 @@ import com.feige.v2.kernel.id.PublicId;
  * 被拒候选整条丢弃，因此这里不存在"占位列表项"这一说。
  *
  * @param visibility 作者发布时固化的可见性意图；与摘要、作者呈现一样由策略判定之后才输出
+ * @param title 已脱敏标题：只有允许的候选才会生成列表项（构造期断言兜住），因此这里恒为真实标题或 null
  */
 public record ContentListItem(PublicId contentId, ContentType type, ContentStatus status,
-                              OutletProjection excerpt, AuthorPresentation author,
+                              OutletProjection excerpt, AuthorPresentation author, String title,
                               PublicId boardId, Instant createdAt, Instant publishedAt,
                               boolean pinned, long policyVersion,
                               ContentVisibilitySnapshot.Visibility visibility) {

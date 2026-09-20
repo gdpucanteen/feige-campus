@@ -5,25 +5,25 @@
     <view class="sh-toolbar">
       <view class="sh-search">
         <input v-model="keyword" class="sh-search__input" :placeholder="t('搜索商品')" confirm-type="search" @confirm="onSearch" />
-        <text class="sh-search__btn" @tap="onSearch">{{ t('搜索') }}</text>
+        <text class="sh-search__btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="onSearch">{{ t('搜索') }}</text>
       </view>
       <view class="sh-filters">
         <scroll-view scroll-x class="sh-filters__scroll">
           <view class="sh-filters__chips">
-            <text :class="['sh-chip', { 'sh-chip--active': !selectedCategory }]" @tap="selectCategory('')">{{ t('全部') }}</text>
+            <text :class="['sh-chip', { 'sh-chip--active': !selectedCategory }]" class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="selectCategory('')">{{ t('全部') }}</text>
             <text v-for="cat in categories" :key="cat.name"
               :class="['sh-chip', { 'sh-chip--active': selectedCategory === cat.name }]"
-              @tap="selectCategory(cat.name)">{{ cat.icon }} {{ cat.name }}</text>
+              class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="selectCategory(cat.name)">{{ cat.icon }} {{ cat.name }}</text>
           </view>
         </scroll-view>
-        <view class="sh-filter-entry" @tap="openFilter">
+        <view class="sh-filter-entry t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="openFilter">
           <text>{{ filterEntryText }}</text>
-          <text class="sh-filter-entry__icon">⚙</text>
+          <view class="sh-filter-entry__icon fi fi--md fi-gear" />
         </view>
       </view>
     </view>
     <!-- P2: 运营位/Banner -->
-    <view v-if="banner" class="sh-banner" @tap="onBannerTap">
+    <view v-if="banner" class="sh-banner t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="onBannerTap">
       <image v-if="banner.image" class="sh-banner__img" :src="ossImage(banner.image, 750)" mode="aspectFill" lazy-load />
       <view class="sh-banner__content">
         <text class="sh-banner__title">{{ banner.title }}</text>
@@ -35,9 +35,9 @@
       <text class="sh-recommend__title">{{ t('🔥 热门推荐') }}</text>
       <scroll-view scroll-x class="sh-recommend__scroll">
         <view class="sh-recommend__row">
-          <view v-for="item in recommendations" :key="item.id" class="sh-recommend__card" @tap="goDetail(item.id)">
+          <view v-for="item in recommendations" :key="item.id" class="sh-recommend__card t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
             <image v-if="itemImg(item)" class="sh-recommend__img" :src="itemImg(item)" mode="aspectFill" lazy-load />
-            <view v-else class="sh-recommend__img sh-recommend__img--placeholder"><text>📦</text></view>
+            <view v-else class="sh-recommend__img sh-recommend__img--placeholder"><view class="fi fi--md fi-box" /></view>
             <text class="sh-recommend__name">{{ item.orderTitle }}</text>
             <text class="sh-recommend__price">¥{{ formatPrice(item.orderCost) }}</text>
           </view>
@@ -66,10 +66,10 @@
       </view>
       <view v-else class="sh-grid">
         <view class="sh-col">
-          <view v-for="item in leftCol" :key="item.id" class="sh-card" @tap="goDetail(item.id)">
+          <view v-for="item in leftCol" :key="item.id" class="sh-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
             <view class="sh-card__imgwrap">
               <image v-if="itemImg(item)" class="sh-card__img" :src="itemImg(item)" mode="widthFix" lazy-load @load="onImgLoad(item.id, $event)" />
-              <view v-else class="sh-card__img sh-card__img--placeholder"><text>📦</text></view>
+              <view v-else class="sh-card__img sh-card__img--placeholder"><view class="fi fi--md fi-box" /></view>
               <!-- 收藏角标（favCount 后端就绪后展示） -->
               <view v-if="item.favCount" class="sh-card__fav">♡ {{ item.favCount }}</view>
               <view v-if="item.orderState !== 0" :class="['sh-card__state', { 'sh-card__state--sold': item.orderState === 2 }]">{{ stateText(item.orderState) }}</view>
@@ -90,16 +90,16 @@
               <view class="sh-card__footer">
                 <text v-if="relativeTime(item)" class="sh-card__time">{{ relativeTime(item) }}</text>
                 <text v-else class="sh-card__time"></text>
-                <view class="sh-card__want" @tap.stop="handleWant(item)">{{ t('我想要') }}</view>
+                <view class="sh-card__want t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleWant(item)">{{ t('我想要') }}</view>
               </view>
             </view>
           </view>
         </view>
         <view class="sh-col">
-          <view v-for="item in rightCol" :key="item.id" class="sh-card" @tap="goDetail(item.id)">
+          <view v-for="item in rightCol" :key="item.id" class="sh-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
             <view class="sh-card__imgwrap">
               <image v-if="itemImg(item)" class="sh-card__img" :src="itemImg(item)" mode="widthFix" lazy-load @load="onImgLoad(item.id, $event)" />
-              <view v-else class="sh-card__img sh-card__img--placeholder"><text>📦</text></view>
+              <view v-else class="sh-card__img sh-card__img--placeholder"><view class="fi fi--md fi-box" /></view>
               <view v-if="item.favCount" class="sh-card__fav">♡ {{ item.favCount }}</view>
               <view v-if="item.orderState !== 0" :class="['sh-card__state', { 'sh-card__state--sold': item.orderState === 2 }]">{{ stateText(item.orderState) }}</view>
             </view>
@@ -119,7 +119,7 @@
               <view class="sh-card__footer">
                 <text v-if="relativeTime(item)" class="sh-card__time">{{ relativeTime(item) }}</text>
                 <text v-else class="sh-card__time"></text>
-                <view class="sh-card__want" @tap.stop="handleWant(item)">{{ t('我想要') }}</view>
+                <view class="sh-card__want t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleWant(item)">{{ t('我想要') }}</view>
               </view>
             </view>
           </view>
@@ -130,23 +130,23 @@
       <view v-if="!hasMore && list.length > 0" class="sh-no-more"><text>{{ t('没有更多了') }}</text></view>
     </scroll-view>
     <!-- P1-3: 筛选面板（排序/成色/价格区间，半屏弹层） -->
-    <view v-if="filterVisible" class="sh-mask" @tap="closeFilter">
-      <view class="sh-panel" @tap.stop>
+    <view v-if="filterVisible" class="sh-mask t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="closeFilter">
+      <view class="sh-panel t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="sh-panel__block">
           <text class="sh-panel__label">{{ t('排序') }}</text>
           <view class="sh-panel__chips">
             <text v-for="opt in sortOptions" :key="opt.value"
               :class="['sh-chip', { 'sh-chip--active': draftSort === opt.value }]"
-              @tap="draftSort = opt.value">{{ opt.label }}</text>
+              class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="draftSort = opt.value">{{ opt.label }}</text>
           </view>
         </view>
         <view class="sh-panel__block">
           <text class="sh-panel__label">{{ t('成色') }}</text>
           <view class="sh-panel__chips">
-            <text :class="['sh-chip', { 'sh-chip--active': draftCondition === null }]" @tap="draftCondition = null">{{ t('全部') }}</text>
+            <text :class="['sh-chip', { 'sh-chip--active': draftCondition === null }]" class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="draftCondition = null">{{ t('全部') }}</text>
             <text v-for="(label, level) in conditionMap" :key="level"
               :class="['sh-chip', { 'sh-chip--active': draftCondition === Number(level) }]"
-              @tap="draftCondition = Number(level)">{{ t(label) }}</text>
+              class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="draftCondition = Number(level)">{{ t(label) }}</text>
           </view>
         </view>
         <view class="sh-panel__block">
@@ -164,7 +164,7 @@
       </view>
     </view>
     <!-- FAB：闲鱼式"＋ 卖闲置"胶囊（UI专项 3.2） -->
-    <view class="sh-fab" @tap="goPublish">
+    <view class="sh-fab t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goPublish">
       <text class="sh-fab__icon">＋</text>
       <text class="sh-fab__text">{{ t('卖闲置') }}</text>
     </view>
@@ -449,7 +449,7 @@ const goPublish = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/
 .sh-recommend__row { display: inline-flex; gap: var(--space-sm); padding: 0 var(--space-md); }
 .sh-recommend__card { display: inline-flex; flex-direction: column; width: 200rpx; }
 .sh-recommend__img { width: 200rpx; height: 200rpx; border-radius: var(--radius-md); background: var(--bg-hover); }
-.sh-recommend__img--placeholder { display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
+.sh-recommend__img--placeholder { display: flex; align-items: center; justify-content: center; font-size: var(--fs-60); }
 .sh-recommend__name { font-size: var(--font-xs); color: var(--text-primary); margin-top: var(--space-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200rpx; }
 .sh-recommend__price { font-size: var(--font-sm); color: var(--price, var(--price)); font-weight: 700; }
 .sh-banner__img { width: 200rpx; height: 120rpx; flex-shrink: 0; }
@@ -483,34 +483,34 @@ const goPublish = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/
 .sh-card { background: var(--bg-card); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
 .sh-card__imgwrap { position: relative; width: 100%; }
 .sh-card__img { width: 100%; display: block; min-height: 120rpx; }
-.sh-card__img--placeholder { display: flex; align-items: center; justify-content: center; background: var(--bg-hover); font-size: 60rpx; height: 280rpx; }
+.sh-card__img--placeholder { display: flex; align-items: center; justify-content: center; background: var(--bg-hover); font-size: var(--fs-60); height: 280rpx; }
 .sh-card__fav {
   position: absolute; top: var(--space-xs); left: var(--space-xs);
   padding: 2rpx 12rpx; border-radius: var(--radius-full);
-  background: var(--bg-overlay); color: var(--text-inverse); font-size: 20rpx;
+  background: var(--bg-overlay); color: var(--text-inverse); font-size: var(--fs-20);
 }
 .sh-card__state {
   position: absolute; top: var(--space-xs); right: var(--space-xs);
   padding: 2rpx 12rpx; border-radius: var(--radius-full);
-  background: var(--warning); color: var(--text-inverse); font-size: 20rpx;
+  background: var(--warning); color: var(--text-inverse); font-size: var(--fs-20);
 }
 .sh-card__state--sold { background: var(--text-tertiary); }
 .sh-card__body { padding: var(--space-sm); }
-.sh-card__title { font-size: 26rpx; font-weight: 600; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
+.sh-card__title { font-size: var(--fs-26); font-weight: 600; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
 .sh-card__price-row { display: flex; align-items: baseline; gap: var(--space-xs); margin: var(--space-xs) 0; flex-wrap: wrap; }
-.sh-card__price { font-size: 32rpx; color: var(--price, var(--price)); font-weight: 700; }
-.sh-card__origin { font-size: 22rpx; color: var(--price-stroke, var(--price-stroke)); text-decoration: line-through; }
-.sh-card__nego { font-size: 20rpx; padding: 0 8rpx; border-radius: var(--radius-xs); background: rgba(255, 214, 2, 0.25); color: #b8860b; }
+.sh-card__price { font-size: var(--fs-32); color: var(--price, var(--price)); font-weight: 700; }
+.sh-card__origin { font-size: var(--fs-22); color: var(--price-stroke, var(--price-stroke)); text-decoration: line-through; }
+.sh-card__nego { font-size: var(--fs-20); padding: 0 8rpx; border-radius: var(--radius-xs); background: rgba(255, 214, 2, 0.25); color: #b8860b; }
 .sh-card__meta { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
-.sh-card__condition { font-size: 20rpx; color: var(--info); background: var(--info-bg); padding: 2rpx 8rpx; border-radius: var(--radius-xs); }
-.sh-card__area { font-size: 20rpx; color: var(--text-tertiary); }
-.sh-card__want-num { font-size: 20rpx; color: var(--text-tertiary); }
-.sh-card__views { font-size: 20rpx; color: var(--text-disabled); }
+.sh-card__condition { font-size: var(--fs-20); color: var(--info); background: var(--info-bg); padding: 2rpx 8rpx; border-radius: var(--radius-xs); }
+.sh-card__area { font-size: var(--fs-20); color: var(--text-tertiary); }
+.sh-card__want-num { font-size: var(--fs-20); color: var(--text-tertiary); }
+.sh-card__views { font-size: var(--fs-20); color: var(--text-disabled); }
 .sh-card__footer { display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-xs); }
-.sh-card__time { font-size: 20rpx; color: var(--text-disabled); }
+.sh-card__time { font-size: var(--fs-20); color: var(--text-disabled); }
 .sh-card__want {
   padding: 6rpx 20rpx; border-radius: var(--radius-full);
-  border: 1rpx solid var(--accent); color: var(--accent); font-size: 22rpx;
+  border: 1rpx solid var(--accent); color: var(--accent); font-size: var(--fs-22);
   background: var(--accent-bg);
 }
 .sh-empty { display: flex; flex-direction: column; align-items: center; padding: 80rpx 0; }
@@ -550,6 +550,6 @@ const goPublish = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/
   box-shadow: var(--shadow-fab);
   z-index: 90;
 }
-.sh-fab__icon { font-size: 36rpx; color: var(--accent-contrast); line-height: 1; }
+.sh-fab__icon { font-size: var(--fs-36); color: var(--accent-contrast); line-height: 1; }
 .sh-fab__text { font-size: var(--font-md); color: var(--accent-contrast); font-weight: 600; }
 </style>

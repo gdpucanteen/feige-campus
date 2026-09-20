@@ -23,6 +23,8 @@
       <div v-if="list.phase.value === 'loading'" class="v2-activities__phase">加载中…</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-activities__phase v2-activities__phase--error">
         <p>{{ list.errorText.value }}</p>
+        <!-- 真进程复现：这条列表路由在任何已提交 schema 上都必然 500，重试不会改变结果 -->
+        <p v-if="LIST_NOTICE" class="v2-activities__note">{{ LIST_NOTICE }}</p>
         <el-button @click="list.reload()">重试</el-button>
       </div>
       <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校还没有活动" />
@@ -72,6 +74,8 @@
  * 报名/签到/开奖/结算四个动作文档里列了，但契约没有任何对应路由，也没有事实源列，
  * 所以这一页不做那四个按钮——挂上去只会产生必然失败的点击。
  * 票价 0 是"免费活动"的事实（契约注明 0 表示免费），与"未下发"分开显示。
+ * 真进程冒烟（2026-09-20）补一条：`GET /api/v2/admin/activities` 自己也是必然 500
+ * （投影引用 activity.created_at，schema 里没有这一列），所以本页在修好之前只会停在错误态。
  */
 import { onMounted, ref } from 'vue'
 import { listActivities } from '../../api/admin'
@@ -84,6 +88,7 @@ type Schemas = components['schemas']
 type ActivityRow = Schemas['Activity']
 
 const CREATE_NOTICE = capabilityNotice('POST /api/v2/admin/activities') ?? ''
+const LIST_NOTICE = capabilityNotice('GET /api/v2/admin/activities') ?? ''
 
 const stateFilter = ref('')
 
@@ -108,7 +113,7 @@ function ticketText(row: ActivityRow): string {
   return row.ticketAmountMinor === 0 ? '免费' : formatMoneyMinor(row.ticketAmountMinor, row.currency)
 }
 
-defineExpose({ list, stateFilter, optional, ticketText, CREATE_NOTICE })
+defineExpose({ list, stateFilter, optional, ticketText, CREATE_NOTICE, LIST_NOTICE })
 
 onMounted(() => {
   void list.reload()

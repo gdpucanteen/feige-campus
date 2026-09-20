@@ -5,7 +5,7 @@
     <view class="sh-orders__tabs">
       <text v-for="tab in tabs" :key="tab.value"
         :class="['sh-orders__tab', { 'sh-orders__tab--active': activeTab === tab.value }]"
-        @tap="switchTab(tab.value)">{{ tab.label }}</text>
+        class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchTab(tab.value)">{{ tab.label }}</text>
     </view>
     <!-- 订单列表 -->
     <scroll-view scroll-y class="sh-orders__scroll" refresher-enabled
@@ -20,9 +20,9 @@
               {{ t(stateOf(order).text) }}
             </text>
           </view>
-          <view class="sh-orders__card-body" @tap="goDetail(order.id)">
+          <view class="sh-orders__card-body t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(order.id)">
             <image v-if="thumbOf(order)" class="sh-orders__thumb" :src="thumbOf(order)" mode="aspectFill" />
-            <view v-else class="sh-orders__thumb sh-orders__thumb--empty"><text>📦</text></view>
+            <view v-else class="sh-orders__thumb sh-orders__thumb--empty"><view class="fi fi--md fi-box" /></view>
             <view class="sh-orders__card-info">
               <text class="sh-orders__card-title">{{ order.orderTitle }}</text>
               <text class="sh-orders__card-price">¥{{ formatPrice(order.orderCost) }}</text>
@@ -30,7 +30,7 @@
           </view>
           <!-- PM-二手 P1 收尾: 卖家已填运单号 → 买家卡片展示运单号 + 发货时间 -->
           <view v-if="order.deliveryNo" class="sh-orders__delivery">
-            <text>🚚</text>
+            <view class="fi fi--md fi-bolt" />
             <text class="sh-orders__delivery-text">{{ t('运单号') }}: {{ order.deliveryNo }}<template v-if="order.deliveredTime"> · {{ t('发货') }} {{ formatTime(order.deliveredTime) }}</template></text>
           </view>
           <!-- P0-7 担保流程时间线: 进度条 + 提示文案 -->
@@ -65,8 +65,8 @@
     </scroll-view>
 
     <!-- 通用输入弹窗（BUG-13 模式） -->
-    <view v-if="dialog.visible" class="sh-dialog" @tap="closeDialog">
-      <view class="sh-dialog__content" @tap.stop>
+    <view v-if="dialog.visible" class="sh-dialog t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="closeDialog">
+      <view class="sh-dialog__content t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="sh-dialog__title">{{ dialog.title }}</view>
         <view v-if="dialog.hint" class="sh-dialog__hint">{{ dialog.hint }}</view>
         <textarea v-if="dialog.mode === 'textarea'" v-model="dialog.value" class="sh-dialog__textarea"
@@ -79,12 +79,12 @@
           <view class="sh-dialog__evidence-grid">
             <view v-for="(url, i) in evidence" :key="url" class="sh-dialog__evidence-item">
               <image class="sh-dialog__evidence-img" :src="url" mode="aspectFill" @tap="previewEvidence(i)" />
-              <view class="sh-dialog__evidence-remove" @tap.stop="removeEvidence(i)">×</view>
+              <view class="sh-dialog__evidence-remove t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="removeEvidence(i)">×</view>
             </view>
             <view v-if="evidenceUploading" class="sh-dialog__evidence-item sh-dialog__evidence-item--uploading">
               <text>{{ t('上传中') }}...</text>
             </view>
-            <view v-else-if="evidence.length < MAX_REFUND_EVIDENCE" class="sh-dialog__evidence-item sh-dialog__evidence-item--add" @tap="addEvidence">＋</view>
+            <view v-else-if="evidence.length < MAX_REFUND_EVIDENCE" class="sh-dialog__evidence-item sh-dialog__evidence-item--add t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="addEvidence">＋</view>
           </view>
         </view>
         <view class="sh-dialog__actions">
@@ -537,7 +537,7 @@ const goIndex = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/in
   display: flex; flex-direction: column;
 
   &__tabs { display: flex; background: var(--bg-card); border-bottom: 1rpx solid var(--bg-primary); }
-  &__tab { flex: 1; text-align: center; padding: var(--space-sm) 0; font-size: 26rpx; color: var(--text-tertiary); position: relative;
+  &__tab { flex: 1; text-align: center; padding: var(--space-sm) 0; font-size: var(--fs-26); color: var(--text-tertiary); position: relative;
     &--active { color: var(--accent); font-weight: 600;
       &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 4rpx; background: var(--accent); border-radius: var(--radius-xs); }
     }
@@ -546,8 +546,8 @@ const goIndex = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/in
 
   &__card { background: var(--bg-card); margin: var(--space-xs) var(--space-sm); border-radius: var(--radius-lg); padding: var(--space-sm); }
   &__card-header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-sm); }
-  &__order-num { font-size: 22rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__state { font-size: 24rpx; font-weight: 600; flex-shrink: 0;
+  &__order-num { font-size: var(--fs-22); color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__state { font-size: var(--fs-24); font-weight: 600; flex-shrink: 0;
     &--danger { color: var(--danger); }
     &--warning { color: var(--warning); }
     &--success { color: var(--success); }
@@ -556,11 +556,11 @@ const goIndex = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/in
   }
   &__card-body { display: flex; gap: var(--space-sm); }
   &__thumb { width: 140rpx; height: 140rpx; border-radius: var(--radius-md); flex-shrink: 0; background: var(--bg-primary);
-    &--empty { display: flex; align-items: center; justify-content: center; font-size: 48rpx; }
+    &--empty { display: flex; align-items: center; justify-content: center; font-size: var(--fs-48); }
   }
   &__card-info { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
-  &__card-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  &__card-price { font-size: 32rpx; color: var(--price); font-weight: 700; }
+  &__card-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  &__card-price { font-size: var(--fs-32); color: var(--price); font-weight: 700; }
 
   /* P0-7 担保时间线 */
   &__timeline { margin-top: var(--space-sm); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); background: var(--bg-primary);
@@ -570,24 +570,24 @@ const goIndex = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/in
     &--accent { background: var(--accent-bg); }
   }
   /* PM-二手 P1 收尾: 运单号行 */
-  &__delivery { display: flex; align-items: center; gap: var(--space-xs); margin-top: var(--space-sm); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); background: var(--bg-primary); font-size: 24rpx; }
-  &__delivery-text { font-size: 22rpx; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__delivery { display: flex; align-items: center; gap: var(--space-xs); margin-top: var(--space-sm); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); background: var(--bg-primary); font-size: var(--fs-24); }
+  &__delivery-text { font-size: var(--fs-22); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   &__steps { display: flex; gap: var(--space-xs); margin-bottom: var(--space-xs); }
   &__step { flex: 1; height: 6rpx; border-radius: var(--radius-full); background: var(--bg-card);
     &--on { background: var(--accent); }
   }
-  &__timeline-text { font-size: 22rpx; color: var(--text-secondary); }
+  &__timeline-text { font-size: var(--fs-22); color: var(--text-secondary); }
 
   &__card-footer { display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: 1rpx solid var(--bg-primary); gap: var(--space-xs); }
-  &__card-time { font-size: 22rpx; color: var(--text-tertiary); }
+  &__card-time { font-size: var(--fs-22); color: var(--text-tertiary); }
   &__card-actions { display: flex; gap: var(--space-xs); flex-shrink: 0; }
-  &__act { font-size: 24rpx; height: 56rpx; line-height: 54rpx; padding: 0 var(--space-md); margin: 0; border-radius: var(--radius-full); border: none;
+  &__act { font-size: var(--fs-24); height: 56rpx; line-height: 54rpx; padding: 0 var(--space-md); margin: 0; border-radius: var(--radius-full); border: none;
     &--primary { background: var(--accent); color: var(--accent-contrast); }
     &--outline { background: transparent; color: var(--accent); border: 1rpx solid var(--accent); }
   }
 
-  &__loading { text-align: center; padding: var(--space-sm); font-size: 24rpx; color: var(--text-tertiary); }
-  &__no-more { text-align: center; padding: var(--space-sm); font-size: 24rpx; color: var(--text-tertiary); }
+  &__loading { text-align: center; padding: var(--space-sm); font-size: var(--fs-24); color: var(--text-tertiary); }
+  &__no-more { text-align: center; padding: var(--space-sm); font-size: var(--fs-24); color: var(--text-tertiary); }
 }
 
 /* 通用输入弹窗 */
@@ -597,24 +597,24 @@ const goIndex = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/in
   display: flex; align-items: center; justify-content: center;
 
   &__content { width: 84%; max-height: 84vh; overflow-y: auto; background: var(--bg-card); border-radius: var(--radius-xl); padding: var(--space-md); box-sizing: border-box; }
-  &__title { font-size: 32rpx; font-weight: 600; text-align: center; margin-bottom: var(--space-sm); color: var(--text-primary); }
-  &__hint { font-size: 24rpx; color: var(--text-tertiary); text-align: center; margin-bottom: var(--space-sm); }
-  &__textarea { width: 100%; min-height: 160rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: var(--space-sm); font-size: 28rpx; color: var(--text-primary); box-sizing: border-box; }
-  &__input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: 0 var(--space-sm); font-size: 28rpx; color: var(--text-primary); box-sizing: border-box; }
+  &__title { font-size: var(--fs-32); font-weight: 600; text-align: center; margin-bottom: var(--space-sm); color: var(--text-primary); }
+  &__hint { font-size: var(--fs-24); color: var(--text-tertiary); text-align: center; margin-bottom: var(--space-sm); }
+  &__textarea { width: 100%; min-height: 160rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: var(--space-sm); font-size: var(--fs-28); color: var(--text-primary); box-sizing: border-box; }
+  &__input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: 0 var(--space-sm); font-size: var(--fs-28); color: var(--text-primary); box-sizing: border-box; }
 
   /* 退款凭证 */
   &__evidence { margin-top: var(--space-sm); }
-  &__evidence-title { font-size: 24rpx; color: var(--text-secondary); margin-bottom: var(--space-xs); }
+  &__evidence-title { font-size: var(--fs-24); color: var(--text-secondary); margin-bottom: var(--space-xs); }
   &__evidence-grid { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
   &__evidence-item { position: relative; width: 136rpx; height: 136rpx; border-radius: var(--radius-md); overflow: visible;
-    &--add { display: flex; align-items: center; justify-content: center; font-size: 56rpx; color: var(--text-tertiary); background: var(--bg-primary); }
-    &--uploading { display: flex; align-items: center; justify-content: center; font-size: 22rpx; color: var(--text-tertiary); background: var(--bg-primary); }
+    &--add { display: flex; align-items: center; justify-content: center; font-size: var(--fs-56); color: var(--text-tertiary); background: var(--bg-primary); }
+    &--uploading { display: flex; align-items: center; justify-content: center; font-size: var(--fs-22); color: var(--text-tertiary); background: var(--bg-primary); }
   }
   &__evidence-img { width: 100%; height: 100%; border-radius: var(--radius-md); }
-  &__evidence-remove { position: absolute; top: -12rpx; right: -12rpx; width: 36rpx; height: 36rpx; line-height: 32rpx; text-align: center; font-size: 26rpx; color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: var(--radius-full); }
+  &__evidence-remove { position: absolute; top: -12rpx; right: -12rpx; width: 36rpx; height: 36rpx; line-height: 32rpx; text-align: center; font-size: var(--fs-26); color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: var(--radius-full); }
 
   &__actions { display: flex; gap: var(--space-sm); margin-top: var(--space-sm); }
-  &__btn { flex: 1; height: 72rpx; line-height: 72rpx; border-radius: var(--radius-full); font-size: 28rpx; border: none; padding: 0;
+  &__btn { flex: 1; height: 72rpx; line-height: 72rpx; border-radius: var(--radius-full); font-size: var(--fs-28); border: none; padding: 0;
     &--cancel { background: var(--bg-primary); color: var(--text-secondary); }
     &--confirm { background: var(--accent); color: var(--accent-contrast);
       &:disabled { opacity: 0.6; }

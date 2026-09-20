@@ -1,5 +1,5 @@
 <template>
-  <view :style="getFloatStyle(p)" @tap="handleAction(p)">
+  <view :style="getFloatStyle(p)" hover-class="h-dim" :hover-stay-time="90" @tap="handleAction(p)">
     <text style="font-size: 40rpx; color: #fff">{{ p.icon || '✚' }}</text>
   </view>
 </template>

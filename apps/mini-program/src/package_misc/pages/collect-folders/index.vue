@@ -7,25 +7,25 @@
       <!-- 新建 -->
       <view class="cf-page__create">
         <input v-model="newName" class="cf-page__create-input" :placeholder="t('新建收藏夹名称')" :maxlength="50" />
-        <text class="cf-page__create-btn" @tap="handleCreate">{{ t('新建') }}</text>
+        <text class="cf-page__create-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleCreate">{{ t('新建') }}</text>
       </view>
 
       <view v-if="loading" class="cf-page__loading">
         <Skeleton :loading="true" type="default" :count="3" />
       </view>
       <view v-else-if="folders.length === 0" class="cf-page__empty">
-        <text style="font-size: 80rpx">🗂️</text>
+        <view class="medal"><view class="fi fi--xl fi-grid" /></view>
         <text class="cf-page__empty-text">{{ t('还没有收藏夹，创建一个吧') }}</text>
       </view>
       <view v-else class="cf-page__list">
-        <view v-for="f in folders" :key="f.id" class="cf-page__folder" @tap="openFolder(f)">
+        <view v-for="f in folders" :key="f.id" class="cf-page__folder t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="openFolder(f)">
           <view class="cf-page__folder-info">
-            <text class="cf-page__folder-name">📁 {{ f.name }}</text>
+            <view class="cf-page__folder-name u-inline-row"><view class="fi fi--xs fi-folder" /><text>{{ f.name }}</text></view>
             <text class="cf-page__folder-count">{{ f.count }} {{ t('篇内容') }}</text>
           </view>
           <view class="cf-page__folder-actions">
-            <text class="cf-page__folder-action" @tap.stop="handleRename(f)">✏️</text>
-            <text class="cf-page__folder-action" @tap.stop="handleDelete(f)">🗑️</text>
+            <text class="cf-page__folder-action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleRename(f)">✏️</text>
+            <text class="cf-page__folder-action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleDelete(f)">🗑️</text>
           </view>
         </view>
       </view>
@@ -34,23 +34,23 @@
     <!-- 夹内内容视图 -->
     <view v-else>
       <view class="cf-page__folder-head">
-        <text class="cf-page__folder-back" @tap="closeFolder">‹ {{ t('返回') }}</text>
+        <text class="cf-page__folder-back t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="closeFolder">‹ {{ t('返回') }}</text>
         <text class="cf-page__folder-title">{{ currentFolder.name }}</text>
       </view>
       <view v-if="loadingItems" class="cf-page__loading">
         <Skeleton :loading="true" type="post-list" :count="3" />
       </view>
       <view v-else-if="items.length === 0" class="cf-page__empty">
-        <text style="font-size: 80rpx">📭</text>
+        <view class="medal"><view class="fi fi--xl fi-inbox" /></view>
         <text class="cf-page__empty-text">{{ t('文件夹还是空的') }}</text>
       </view>
       <view v-else class="cf-page__items">
         <view v-for="post in items" :key="post.contentId" class="cf-page__item">
-          <view class="cf-page__item-body" @tap="goDetail(post.contentId)">
+          <view class="cf-page__item-body t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(post.contentId)">
             <text class="cf-page__item-title">{{ post.title || post.contentText?.slice(0, 30) }}</text>
             <text class="cf-page__item-meta">👍 {{ post.upNum || 0 }} · 💬 {{ post.commentNum || 0 }}</text>
           </view>
-          <text class="cf-page__item-remove" @tap.stop="handleRemoveItem(post.contentId)">移除</text>
+          <text class="cf-page__item-remove t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap.stop="handleRemoveItem(post.contentId)">移除</text>
         </view>
       </view>
     </view>
@@ -189,46 +189,40 @@ const goDetail = (contentId: string) => {
 .cf-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 40rpx; }
 
 .cf-page__create { display: flex; align-items: center; gap: 16rpx; padding: 16rpx 24rpx; }
-.cf-page__create-input { flex: 1; height: 72rpx; background: #fff; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; }
-.cf-page__create-btn { color: var(--accent); font-size: 28rpx; font-weight: 600; padding: 8rpx 12rpx; }
+.cf-page__create-input { flex: 1; height: 72rpx; background: var(--bg-card); border-radius: 12rpx; padding: 0 24rpx; font-size: var(--fs-28); }
+.cf-page__create-btn { color: var(--accent); font-size: var(--fs-28); font-weight: 600; padding: 8rpx 12rpx; }
 
 .cf-page__loading { padding: 16rpx; }
 .cf-page__list, .cf-page__items { padding: 8rpx 24rpx; }
 
 .cf-page__folder {
   display: flex; align-items: center; justify-content: space-between;
-  background: #fff; border-radius: 16rpx; padding: 28rpx 24rpx; margin-bottom: 12rpx;
+  background: var(--bg-card); border-radius: 16rpx; padding: 28rpx 24rpx; margin-bottom: 12rpx;
 }
 .cf-page__folder-info { display: flex; flex-direction: column; gap: 6rpx; }
-.cf-page__folder-name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
-.cf-page__folder-count { font-size: 22rpx; color: var(--text-tertiary); }
+.cf-page__folder-name { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
+.cf-page__folder-count { font-size: var(--fs-22); color: var(--text-tertiary); }
 .cf-page__folder-actions { display: flex; gap: 20rpx; }
-.cf-page__folder-action { font-size: 30rpx; padding: 8rpx; }
+.cf-page__folder-action { font-size: var(--fs-30); padding: 8rpx; }
 
 .cf-page__folder-head { display: flex; align-items: center; gap: 16rpx; padding: 20rpx 24rpx; }
-.cf-page__folder-back { font-size: 28rpx; color: var(--accent); }
-.cf-page__folder-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+.cf-page__folder-back { font-size: var(--fs-28); color: var(--accent); }
+.cf-page__folder-title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
 
 .cf-page__item {
   display: flex; align-items: center; justify-content: space-between;
-  background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 12rpx;
+  background: var(--bg-card); border-radius: 12rpx; padding: 24rpx; margin-bottom: 12rpx;
 }
 .cf-page__item-body { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
-.cf-page__item-title { font-size: 28rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cf-page__item-meta { font-size: 22rpx; color: var(--text-tertiary); }
-.cf-page__item-remove { font-size: 24rpx; color: var(--danger); padding: 8rpx 16rpx; }
+.cf-page__item-title { font-size: var(--fs-28); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-page__item-meta { font-size: var(--fs-22); color: var(--text-tertiary); }
+.cf-page__item-remove { font-size: var(--fs-24); color: var(--danger); padding: 8rpx 16rpx; }
 
 .cf-page__empty {
   display: flex; flex-direction: column; align-items: center;
   padding: 120rpx 0;
 }
-.cf-page__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+.cf-page__empty-text { font-size: var(--fs-26); color: var(--text-tertiary); margin-top: 16rpx; }
 
-@media (prefers-color-scheme: dark) {
-  .cf-page { background: #121212; }
-  .cf-page__create-input { background: #1e1e1e; color: #ccc; }
-  .cf-page__folder, .cf-page__item { background: #1e1e1e; }
-  .cf-page__folder-name, .cf-page__folder-title, .cf-page__item-title { color: #ccc; }
-  .cf-page__empty-text { color: #888; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

@@ -3,7 +3,7 @@
     <CustomNavBar :title="t('编辑资料')" show-back />
     <view class="edit-profile__form">
       <!-- 头像 -->
-      <view class="edit-profile__item" @tap="chooseAvatar">
+      <view class="edit-profile__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="chooseAvatar">
         <text class="edit-profile__label">{{ t('头像') }}</text>
         <view class="edit-profile__avatar-wrap">
           <image
@@ -54,7 +54,7 @@
         />
       </view>
       <!-- 性别 -->
-      <view class="edit-profile__item" @tap="showGenderPicker = true">
+      <view class="edit-profile__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="showGenderPicker = true">
         <text class="edit-profile__label">{{ t('性别') }}</text>
         <view class="edit-profile__value-wrap">
           <text class="edit-profile__value">{{ genderText }}</text>
@@ -88,19 +88,18 @@
     </view>
 
     <!-- 性别选择弹窗 -->
-    <view v-if="showGenderPicker" class="edit-profile__mask" @tap="showGenderPicker = false">
-      <view class="edit-profile__picker" @tap.stop>
+    <view v-if="showGenderPicker" class="edit-profile__mask t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showGenderPicker = false">
+      <view class="edit-profile__picker t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="edit-profile__picker-header">
           <text class="edit-profile__picker-title">{{ t('选择性别') }}</text>
-          <text class="edit-profile__picker-close" @tap="showGenderPicker = false">✕</text>
+          <text class="edit-profile__picker-close t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showGenderPicker = false">✕</text>
         </view>
         <view
           v-for="opt in genderOptions"
           :key="opt.value"
-          class="edit-profile__picker-item"
+          class="edit-profile__picker-item t-press"
           :class="{ 'edit-profile__picker-item--active': form.sex === opt.value }"
-          @tap="selectGender(opt.value)"
-        >
+          hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="selectGender(opt.value)">
           <text>{{ opt.label }}</text>
         </view>
       </view>
@@ -313,22 +312,22 @@ const handleLogout = () => {
   min-height: 100vh; background: var(--bg-primary);
 
   &__form {
-    margin: 24rpx; background: #fff; border-radius: 16rpx; overflow: hidden;
+    margin: 24rpx; background: var(--bg-card); border-radius: 16rpx; overflow: hidden;
   }
 
   &__item {
     display: flex; align-items: center; padding: 24rpx;
-    border-bottom: 1px solid #f5f5f5;
+    border-bottom: var(--hairline) solid var(--border-light);
     &--switch { justify-content: space-between; }
   }
 
-  &__label { font-size: 28rpx; color: var(--text-primary); width: 200rpx; flex-shrink: 0; }
+  &__label { font-size: var(--fs-28); color: var(--text-primary); width: 200rpx; flex-shrink: 0; }
 
-  &__input { flex: 1; font-size: 28rpx; color: var(--text-primary); text-align: right; }
+  &__input { flex: 1; font-size: var(--fs-28); color: var(--text-primary); text-align: right; }
 
   &__value-wrap { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8rpx; }
-  &__value { font-size: 28rpx; color: var(--text-tertiary); }
-  &__arrow { font-size: 36rpx; color: var(--text-disabled); }
+  &__value { font-size: var(--fs-28); color: var(--text-tertiary); }
+  &__arrow { font-size: var(--fs-36); color: var(--text-disabled); }
 
   &__avatar-wrap { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8rpx; }
   &__avatar {
@@ -336,14 +335,14 @@ const handleLogout = () => {
     &--placeholder {
       background: var(--accent); color: #fff;
       display: flex; align-items: center; justify-content: center;
-      font-size: 32rpx;
+      font-size: var(--fs-32);
     }
   }
 
   &__save-wrap { padding: 32rpx 24rpx 16rpx; }
   &__save-btn {
     width: 100%; height: 88rpx; border-radius: 44rpx;
-    background: var(--accent); color: #fff; font-size: 30rpx;
+    background: var(--accent); color: #fff; font-size: var(--fs-30);
     border: none; line-height: 88rpx;
     &[disabled] { opacity: 0.6; }
   }
@@ -351,7 +350,7 @@ const handleLogout = () => {
   &__logout { padding: 16rpx 24rpx; }
   &__logout-btn {
     width: 100%; height: 80rpx; border-radius: 40rpx;
-    background: #fff; color: var(--danger); font-size: 28rpx;
+    background: var(--bg-card); color: var(--danger); font-size: var(--fs-28);
     border: 1px solid var(--danger); line-height: 80rpx;
   }
 
@@ -362,7 +361,7 @@ const handleLogout = () => {
   }
 
   &__picker {
-    width: 100%; background: #fff; border-radius: 24rpx 24rpx 0 0;
+    width: 100%; background: var(--bg-card); border-radius: 24rpx 24rpx 0 0;
     padding: 24rpx; padding-bottom: env(safe-area-inset-bottom);
   }
 
@@ -370,28 +369,15 @@ const handleLogout = () => {
     display: flex; justify-content: space-between; align-items: center;
     margin-bottom: 16rpx;
   }
-  &__picker-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
-  &__picker-close { font-size: 36rpx; color: var(--text-tertiary); }
+  &__picker-title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
+  &__picker-close { font-size: var(--fs-36); color: var(--text-tertiary); }
 
   &__picker-item {
-    padding: 28rpx 24rpx; text-align: center; font-size: 30rpx;
-    border-bottom: 1px solid #f5f5f5; color: var(--text-primary);
+    padding: 28rpx 24rpx; text-align: center; font-size: var(--fs-30);
+    border-bottom: var(--hairline) solid var(--border-light); color: var(--text-primary);
     &--active { color: var(--accent); font-weight: 600; }
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  .edit-profile {
-    background: #121212;
-    &__form { background: #1e1e1e; }
-    &__item { border-bottom-color: #333; }
-    &__label { color: #f5f5f5; }
-    &__input { color: #f5f5f5; }
-    &__value { color: #aaa; }
-    &__logout-btn { background: #1e1e1e; }
-    &__picker { background: #1e1e1e; }
-    &__picker-item { color: #f5f5f5; border-bottom-color: #333; }
-    &__picker-title { color: #f5f5f5; }
-  }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

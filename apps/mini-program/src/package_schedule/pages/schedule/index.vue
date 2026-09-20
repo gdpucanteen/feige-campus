@@ -4,11 +4,11 @@
     <!-- 学期/周次切换 -->
     <view class="schedule-page__header">
       <view class="schedule-page__week-switch">
-        <text class="schedule-page__week-btn" @tap="changeWeek(-1)">‹</text>
+        <text class="schedule-page__week-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="changeWeek(-1)">‹</text>
         <text class="schedule-page__week-label">{{ t('第') }} {{ currentWeek }} {{ t('周') }}</text>
-        <text class="schedule-page__week-btn" @tap="changeWeek(1)">›</text>
+        <text class="schedule-page__week-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="changeWeek(1)">›</text>
       </view>
-      <text class="schedule-page__today" @tap="goToday">{{ t('回到本周') }}</text>
+      <text class="schedule-page__today t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goToday">{{ t('回到本周') }}</text>
     </view>
 
     <!-- 课表网格 -->
@@ -42,9 +42,8 @@
             v-for="d in 7"
             :key="d"
             :class="['schedule-page__grid-cell', 'schedule-page__grid-cell--course', { 'schedule-page__grid-cell--today': isTodayCol(d) }]"
-            @tap="goCourseDetail(d, section)"
-            @longpress="onCourseActions(d, section)"
-          >
+            class="t-press"
+            hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goCourseDetail(d, section)" @longpress="onCourseActions(d, section)">
             <view v-if="getCourse(d, section)" class="schedule-page__course"
               :style="{ background: getCourse(d, section)?.color || '#4f46e5' }">
               <text class="schedule-page__course-name">{{ getCourse(d, section)?.courseName }}</text>
@@ -56,8 +55,8 @@
     </view>
 
     <!-- 添加课程 FAB -->
-    <view class="schedule-page__fab" @tap="goAddCourse">
-      <text style="font-size: 48rpx">➕</text>
+    <view class="schedule-page__fab t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goAddCourse">
+      <view class="medal medal--xs"><view class="fi fi--md fi-plus" /></view>
     </view>
   </view>
 </template>
@@ -288,30 +287,30 @@ const goAddCourse = () => {
 <style lang="scss">
 .schedule-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__header { display: flex; align-items: center; justify-content: space-between; padding: 16rpx 24rpx; background: #fff; }
+  &__header { display: flex; align-items: center; justify-content: space-between; padding: 16rpx 24rpx; background: var(--bg-card); }
   &__week-switch { display: flex; align-items: center; gap: 24rpx; }
-  &__week-btn { font-size: 40rpx; color: var(--accent); padding: 8rpx 16rpx; }
-  &__week-label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
-  &__today { font-size: 24rpx; color: var(--accent); }
+  &__week-btn { font-size: var(--fs-40); color: var(--accent); padding: 8rpx 16rpx; }
+  &__week-label { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); }
+  &__today { font-size: var(--fs-24); color: var(--accent); }
   &__loading { padding: 24rpx; }
-  &__grid { background: #fff; margin: 16rpx; border-radius: 16rpx; overflow: hidden; }
-  &__grid-header { display: flex; border-bottom: 1rpx solid #eee; }
+  &__grid { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; overflow: hidden; }
+  &__grid-header { display: flex; border-bottom: 1rpx solid var(--separator); }
   &__grid-row { display: flex; border-bottom: 1rpx solid #f9f9f9; }
-  &__grid-cell { flex: 1; min-height: 100rpx; border-right: 1rpx solid #f5f5f5; display: flex; align-items: center; justify-content: center; }
+  &__grid-cell { flex: 1; min-height: 100rpx; border-right: 1rpx solid var(--separator); display: flex; align-items: center; justify-content: center; }
   &__grid-cell--time { flex: 0 0 60rpx; min-height: 100rpx; }
   &__grid-cell--day { min-height: 70rpx; background: var(--bg-primary); }
-  &__grid-cell--day-today { background: rgba(79, 70, 229, 0.08); }
+  &__grid-cell--day-today { background: var(--accent-bg); }
   &__day-wrap { display: flex; flex-direction: column; align-items: center; padding: 8rpx 0; }
-  &__day-today-mark { margin-top: 4rpx; width: 30rpx; height: 30rpx; line-height: 30rpx; text-align: center; font-size: 18rpx; color: #fff; background: var(--accent); border-radius: 50%; }
-  &__grid-cell--today { background: #fafaff; }
-  &__grid-cell--now { background: rgba(79, 70, 229, 0.08); }
+  &__day-today-mark { margin-top: 4rpx; width: 30rpx; height: 30rpx; line-height: 30rpx; text-align: center; font-size: var(--fs-18); color: #fff; background: var(--accent); border-radius: 50%; }
+  &__grid-cell--today { background: var(--bg-primary); }
+  &__grid-cell--now { background: var(--accent-bg); }
   &__section-num--now { color: var(--accent); font-weight: 700; }
-  &__day-name { font-size: 24rpx; color: var(--text-secondary); font-weight: 600; }
-  &__section-num { font-size: 22rpx; color: var(--text-tertiary); }
+  &__day-name { font-size: var(--fs-24); color: var(--text-secondary); font-weight: 600; }
+  &__section-num { font-size: var(--fs-22); color: var(--text-tertiary); }
   &__grid-body { max-height: calc(100vh - 280rpx); }
   &__course { width: 100%; height: 100%; min-height: 100rpx; border-radius: 8rpx; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 4rpx; box-sizing: border-box; }
-  &__course-name { font-size: 20rpx; color: #fff; font-weight: 600; text-align: center; word-break: break-all; }
-  &__course-room { font-size: 18rpx; color: rgba(255,255,255,0.8); margin-top: 4rpx; }
+  &__course-name { font-size: var(--fs-20); color: #fff; font-weight: 600; text-align: center; word-break: break-all; }
+  &__course-room { font-size: var(--fs-18); color: rgba(255,255,255,0.8); margin-top: 4rpx; }
   &__fab { position: fixed; right: 32rpx; bottom: 64rpx; width: 100rpx; height: 100rpx; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-fab); z-index: 100; }
 }
 </style>

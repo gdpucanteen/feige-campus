@@ -18,12 +18,12 @@
           <view class="comments-page__item-meta">
             <text class="comments-page__item-time">{{ comment.createTime }}</text>
             <view class="comments-page__item-actions">
-              <text @tap="toggleCommentLike(comment)">👍 {{ comment.upNum || 0 }}</text>
-              <text @tap="reply(comment)">{{ t('回复') }}</text>
+              <text hover-class="h-dim" :hover-stay-time="90" @tap="toggleCommentLike(comment)">👍 {{ comment.upNum || 0 }}</text>
+              <text hover-class="h-dim" :hover-stay-time="90" @tap="reply(comment)">{{ t('回复') }}</text>
             </view>
           </view>
           <!-- 子回复 -->
-          <view v-if="(comment.childrenNum || 0) > 0 && !comment.replies" class="comments-page__replies-toggle" @tap="loadReplies(comment)">
+          <view v-if="(comment.childrenNum || 0) > 0 && !comment.replies" class="comments-page__replies-toggle t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="loadReplies(comment)">
             {{ t('查看') }} {{ comment.childrenNum }} {{ t('条回复') }}
           </view>
           <view v-if="comment.replies && comment.replies.length > 0" class="comments-page__replies">
@@ -44,7 +44,7 @@
     <!-- 底部输入 -->
     <view class="comments-page__input-bar">
       <input v-model="inputText" class="comments-page__input" :placeholder="placeholder" confirm-type="send" @confirm="sendComment" />
-      <view class="comments-page__send-btn" @tap="sendComment">{{ t('发送') }}</view>
+      <view class="comments-page__send-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="sendComment">{{ t('发送') }}</view>
     </view>
   </view>
 </template>
@@ -184,26 +184,26 @@ const toggleCommentLike = async (comment: Comment) => {
 <style lang="scss">
 .comments-page { min-height: 100vh; background: var(--bg-primary); }
 .comments-page__list { height: calc(100vh - 120rpx); }
-.comments-page__loading, .comments-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
-.comments-page__more, .comments-page__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
-.comments-page__item { display: flex; background: #fff; padding: 24rpx; margin: 0 16rpx 8rpx; border-radius: 12rpx; }
-.comments-page__avatar { width: 64rpx; height: 64rpx; border-radius: 50%; background: #eee; flex-shrink: 0; }
-.comments-page__avatar--fallback { display: flex; align-items: center; justify-content: center; font-size: 36rpx; }
-.comments-page__replies-toggle { margin-top: 12rpx; font-size: 24rpx; color: var(--accent); }
+.comments-page__loading, .comments-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
+.comments-page__more, .comments-page__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: var(--fs-24); }
+.comments-page__item { display: flex; background: var(--bg-card); padding: 24rpx; margin: 0 16rpx 8rpx; border-radius: 12rpx; }
+.comments-page__avatar { width: 64rpx; height: 64rpx; border-radius: 50%; background: var(--bg-primary); flex-shrink: 0; }
+.comments-page__avatar--fallback { display: flex; align-items: center; justify-content: center; font-size: var(--fs-36); }
+.comments-page__replies-toggle { margin-top: 12rpx; font-size: var(--fs-24); color: var(--accent); }
 .comments-page__item-body { flex: 1; margin-left: 16rpx; }
 .comments-page__item-header { display: flex; align-items: center; gap: 12rpx; margin-bottom: 8rpx; }
-.comments-page__item-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
-.comments-page__item-school { font-size: 22rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 2rpx 8rpx; border-radius: 6rpx; }
-.comments-page__item-text { font-size: 28rpx; color: var(--text-primary); line-height: 1.6; display: block; }
+.comments-page__item-name { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); }
+.comments-page__item-school { font-size: var(--fs-22); color: var(--accent); background: var(--accent-bg); padding: 2rpx 8rpx; border-radius: 6rpx; }
+.comments-page__item-text { font-size: var(--fs-28); color: var(--text-primary); line-height: 1.6; display: block; }
 .comments-page__item-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 12rpx; }
-.comments-page__item-time { font-size: 22rpx; color: var(--text-tertiary); }
-.comments-page__item-actions { display: flex; gap: 24rpx; font-size: 24rpx; color: var(--text-secondary); }
+.comments-page__item-time { font-size: var(--fs-22); color: var(--text-tertiary); }
+.comments-page__item-actions { display: flex; gap: 24rpx; font-size: var(--fs-24); color: var(--text-secondary); }
 .comments-page__replies { background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; margin-top: 12rpx; }
-.comments-page__reply { font-size: 26rpx; color: var(--text-secondary); margin-bottom: 8rpx; }
+.comments-page__reply { font-size: var(--fs-26); color: var(--text-secondary); margin-bottom: 8rpx; }
 .comments-page__reply-name { color: var(--accent); font-weight: 500; }
 .comments-page__reply-to { color: var(--text-tertiary); }
 .comments-page__reply-text { color: var(--text-primary); }
-.comments-page__input-bar { position: fixed; bottom: 0; left: 0; right: 0; display: flex; align-items: center; gap: 16rpx; padding: 16rpx 24rpx; background: #fff; box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
-.comments-page__input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
-.comments-page__send-btn { background: var(--accent); color: #fff; padding: 16rpx 32rpx; border-radius: 36rpx; font-size: 28rpx; font-weight: 600; }
+.comments-page__input-bar { position: fixed; bottom: 0; left: 0; right: 0; display: flex; align-items: center; gap: 16rpx; padding: 16rpx 24rpx; background: var(--bg-card); box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
+.comments-page__input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: var(--fs-28); }
+.comments-page__send-btn { background: var(--accent); color: #fff; padding: 16rpx 32rpx; border-radius: 36rpx; font-size: var(--fs-28); font-weight: 600; }
 </style>

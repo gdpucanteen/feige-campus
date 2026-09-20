@@ -3,10 +3,9 @@
     <view
       v-for="toast in toasts"
       :key="toast.id"
-      :class="['toast-item', { 'toast-item--show': toast.visible, 'toast-item--hide': !toast.visible }]"
+      :class="['toast-item', { 'toast-item--show': toast.visible, 'toast-item--hide': !toast.visible }]" class="t-press"
       :style="{ borderColor: typeColors[toast.type] }"
-      @tap="remove(toast.id)"
-    >
+      hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="remove(toast.id)">
       <text class="toast-item__icon" :style="{ color: typeColors[toast.type] }">{{ typeIcons[toast.type] }}</text>
       <text class="toast-item__msg">{{ toast.message }}</text>
     </view>
@@ -60,12 +59,12 @@ const { toasts, typeIcons, typeColors, remove } = useToast()
   transform: translateX(100rpx);
 }
 .toast-item__icon {
-  font-size: 32rpx;
+  font-size: var(--fs-32);
   font-weight: 700;
   flex-shrink: 0;
 }
 .toast-item__msg {
-  font-size: 26rpx;
+  font-size: var(--fs-26);
   color: var(--text-primary);
   flex: 1;
 }

@@ -1,9 +1,9 @@
 <template>
   <view :style="getWrapperStyle(p)">
     <view style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16rpx">
-      <view v-for="(item, i) in parseList<IconItem>(p.items)" :key="i" style="display: flex; flex-direction: column; align-items: center" @tap="navigateTo(item.url || '')">
+      <view v-for="(item, i) in parseList<IconItem>(p.items)" :key="i" style="display: flex; flex-direction: column; align-items: center" hover-class="h-dim" :hover-stay-time="90" @tap="navigateTo(item.url || '')">
         <view style="width: 88rpx; height: 88rpx; border-radius: 24rpx; background: #f5f5f5; display: flex; align-items: center; justify-content: center">
-          <text style="font-size: 40rpx">{{ item.icon || '📋' }}</text>
+          <text class="fs-40">{{ item.icon || '📋' }}</text>
         </view>
         <text style="font-size: 22rpx; color: #666; margin-top: 8rpx; text-align: center">{{ item.text }}</text>
       </view>

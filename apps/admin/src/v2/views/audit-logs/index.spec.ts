@@ -106,74 +106,78 @@ describe('审计日志页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('导出：列清单拆成数组并带上资源/格式/PII 口径', async () => {
+  it('导出请求体：列清单拆成数组并带上资源/格式/PII 口径', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openExport()
     wrapper.vm.exportForm.columns = 'occurredAt, action ,,reason'
     wrapper.vm.exportForm.resource = 'USERS'
-    await wrapper.vm.submitExport()
-    await flushPromises()
-    expect(mockAdminApi.createExport).toHaveBeenCalledWith({
+    const prepared = wrapper.vm.prepareExport()
+    expect(prepared.ok).toBe(true)
+    expect(prepared.body).toEqual({
       resource: 'USERS',
       format: 'CSV',
       piiMode: 'MASKED',
       columns: ['occurredAt', 'action', 'reason'],
     })
-    expect(wrapper.vm.jobVisible).toBe(true)
-    expect(wrapper.vm.exportState).toBe('排队中')
     wrapper.unmount()
   })
 
-  it('导出：空列清单不发请求（服务端 400 之前先把住）', async () => {
+  it('导出：空列清单与非法时间窗在装配阶段就被拒（服务端 400 之前先把住）', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openExport()
     wrapper.vm.exportForm.columns = '  ,  , '
-    await wrapper.vm.submitExport()
-    expect(mockAdminApi.createExport).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('列清单'))
-    wrapper.unmount()
-  })
+    expect(wrapper.vm.prepareExport()).toEqual({ ok: false, warning: expect.stringContaining('列清单') })
 
-  it('导出：非法时间窗不发请求，合法时进入请求体', async () => {
-    const wrapper = await mountPage()
-    wrapper.vm.openExport()
+    wrapper.vm.exportForm.columns = 'occurredAt,action'
     wrapper.vm.exportForm.from = '2026-09-01'
-    await wrapper.vm.submitExport()
-    expect(mockAdminApi.createExport).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('RFC3339'))
+    expect(wrapper.vm.prepareExport()).toEqual({ ok: false, warning: expect.stringContaining('RFC3339') })
 
     wrapper.vm.exportForm.from = '2026-09-01T00:00:00Z'
     wrapper.vm.exportForm.to = '2026-09-30T00:00:00Z'
-    await wrapper.vm.submitExport()
-    await flushPromises()
-    expect(mockAdminApi.createExport).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(wrapper.vm.prepareExport().body).toEqual(expect.objectContaining({
       from: '2026-09-01T00:00:00Z', to: '2026-09-30T00:00:00Z',
     }))
     wrapper.unmount()
   })
 
-  it('受理响应不含 downloadUrl 时如实说明，而不是显示空白', async () => {
+  /*
+   * 2026-09-20 真进程冒烟：契约 ExportCreateRequest.resource 的九个取值（CONTENTS/USERS/…/AUDIT_LOGS）
+   * 在服务端全部 400「未登记的管理端 subjectType」，只有 content/order/announcement 这类非契约值拿到 202。
+   * 所以这条提交今天被能力登记表按住：表单仍然打得开（要让管理员看见原因），但一个字节都不发。
+   * 服务端登记齐 subjectType 后删掉该条目，这条用例会重新变成"能提交"。
+   */
+  it('导出提交被能力登记表按住：可见原因、按钮禁用、不发请求', async () => {
     const wrapper = await mountPage()
+    expect(wrapper.vm.EXPORT_NOTICE).toContain('subjectType')
+    expect(wrapper.vm.exportBlocked).toBe(true)
+    // 全局桩把 ElAlert 渲染成空壳（title 只是入参），所以这条按 vm 断；真实组件里它是对话框顶部的红色告警。
     wrapper.vm.openExport()
-    await wrapper.vm.submitExport()
     await flushPromises()
-    expect(wrapper.text()).toContain('受理时不下发')
-    wrapper.unmount()
-  })
-
-  it('VALIDATION_FAILED 的错误按码呈现并带回可重试判定', async () => {
-    mockAdminApi.createExport.mockRejectedValueOnce(new V2ApiError({
-      code: 'VALIDATION_FAILED', number: 40_000, httpStatus: 400, message: '列清单含未登记列',
-      traceId: 'tr-2', retryable: false, details: {}, envelope: true,
-    }))
-    const wrapper = await mountPage()
-    wrapper.vm.openExport()
+    expect(wrapper.vm.EXPORT_NOTICE).toContain('零交集')
     await wrapper.vm.submitExport()
-    await flushPromises()
-    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('列清单含未登记列'))
+    expect(mockAdminApi.createExport).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('subjectType'))
     expect(wrapper.vm.exportBusy).toBe(false)
     wrapper.unmount()
   })
+
+  it('「结果」列服务端恒下发 APPLIED：页顶必须说明它不能判断动作是否被拒', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.STATE_NOTICE).toContain('恒下发 APPLIED')
+    expect(wrapper.text()).toContain('不能用它判断动作是否执行')
+    wrapper.unmount()
+  })
+
+  it('回执不含 downloadUrl：文案只说事后取不到件，不承诺一个不存在的取件通道', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.job = job()
+    wrapper.vm.jobVisible = true
+    await flushPromises()
+    expect(wrapper.text()).toContain('事后取不到件')
+    expect(wrapper.text()).not.toContain('另行获取')
+    wrapper.unmount()
+  })
+
 
   it('读审计失败进 error 态：安全排查不能把"查不到"读成"没发生"', async () => {
     mockAdminApi.listAuditLogs.mockRejectedValueOnce(new V2ApiError({

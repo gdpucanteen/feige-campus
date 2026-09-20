@@ -108,7 +108,7 @@ class JooqInboxRepositoryTest {
     void updateCasPredicate() {
         InboxEvent event = received().markProcessed("ok", T0.plusSeconds(1));
 
-        assertThat(repository.update(event, T0)).isTrue();
+        assertThat(repository.update(event, 0)).isTrue();
         assertThat(db.wherePart()).contains("`event_id` = ?").contains("`consumer_group` = ?");
         assertThat(db.wherePart()).contains("`state` <> ?");
         // 乐观锁锚是 attempts（与行上同源）：first_seen_at 出自仓储 clock、模板 now 更早，CAS 永假
@@ -118,7 +118,7 @@ class JooqInboxRepositoryTest {
         assertThat(db.setPart()).contains("`state` = ?").contains("`processed_at` = ?");
 
         db.enqueueUpdateCount(0);
-        assertThat(repository.update(event, T0))
+        assertThat(repository.update(event, 0))
                 .as("行在本轮开始后才被登记/已是 PROCESSED：本轮不认，必须重读")
                 .isFalse();
     }
@@ -128,7 +128,7 @@ class JooqInboxRepositoryTest {
     void updateTruncatesSummary() {
         InboxEvent event = received().markProcessed("E".repeat(600), T0.plusSeconds(1));
 
-        assertThat(repository.update(event, T0)).isTrue();
+        assertThat(repository.update(event, 0)).isTrue();
         Object[] bindings = db.lastBindings();
         assertThat(bindings).anyMatch(value -> value instanceof String text
                 && text.length() == 512);
@@ -143,5 +143,21 @@ class JooqInboxRepositoryTest {
                 .hasMessageContaining("负载哈希不一致");
         assertThat(new String(event.payloadHash().getBytes(StandardCharsets.UTF_8)))
                 .isEqualTo("hash-1hash-1hash-1hash-1");
+    }
+
+    @Test
+    @DisplayName("resetForReplay（W5-4）：FAILED/RECEIVED 回 RECEIVED、attempts 归零、清 processed_at 与摘要；PROCESSED 行永不改写")
+    void resetForReplayRewindsOnlyNonProcessed() {
+        assertThat(repository.resetForReplay("evt-1", "notify")).isTrue();
+        assertThat(db.setPart()).contains("`state` = ?", "`attempts` = ?")
+                .contains("`processed_at` = ?", "`result_summary` = ?");
+        assertThat(db.wherePart()).contains("`event_id` = ?", "`consumer_group` = ?")
+                .contains("`state` <> ?");
+        assertThat(db.lastBindings()).contains("RECEIVED", 0, "PROCESSED");
+
+        db.enqueueUpdateCount(0);
+        assertThat(repository.resetForReplay("evt-1", "notify"))
+                .as("行不存在或已 PROCESSED：无行可重置")
+                .isFalse();
     }
 }

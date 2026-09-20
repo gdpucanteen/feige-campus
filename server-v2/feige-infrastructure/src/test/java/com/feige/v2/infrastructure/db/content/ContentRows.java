@@ -35,6 +35,7 @@ final class ContentRows {
     static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
     static final LocalDateTime UTC_T1 = LocalDateTime.ofInstant(T1, ZoneOffset.UTC);
     static final long TENANT = 7L;
+    static final String TITLE = "今晚操场有流星雨";
     static final String BODY = "校园墙正文：今晚操场有流星雨。";
     static final String REPOST_NOTE = "转发附言：求扩。";
     static final String REVIEW_REASON = "机审通过转人工确认";
@@ -47,6 +48,7 @@ final class ContentRows {
             DSL.field(DSL.name("content", "kind"), String.class),
             DSL.field(DSL.name("content", "state"), String.class),
             DSL.field(DSL.name("content", "board_id"), byte[].class),
+            DSL.field(DSL.name("content", "title"), String.class),
             DSL.field(DSL.name("content", "body_ciphertext"), byte[].class),
             DSL.field(DSL.name("content", "repost_note_ciphertext"), byte[].class),
             DSL.field(DSL.name("content", "lost_found_ciphertext"), byte[].class),
@@ -116,7 +118,7 @@ final class ContentRows {
                 ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, 5L);
         MediaRef media = new MediaRef(new MediaRef.PublicMediaId(world.mediaId.value()),
                 MediaRef.Kind.IMAGE, 2048L, null);
-        return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.POST, world.boardId,
+        return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.POST, world.boardId, TITLE,
                 Set.of(world.topicId), List.of(media), BODY, null, REPOST_NOTE, lostAndFound, visibility,
                 ContentStatus.PUBLISHED, review, revision, true, true, T0, T1, T1, null, null, null,
                 lockVersion);
@@ -127,8 +129,8 @@ final class ContentRows {
         ContentVisibilitySnapshot visibility = new ContentVisibilitySnapshot(world.contentId, TENANT,
                 world.authorId, VerificationStatus.UNVERIFIED, null, true, world.pseudonymId,
                 ContentVisibilitySnapshot.Visibility.PUBLIC, 0L);
-        return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.DRAFT, null,
-                Set.of(world.topicId), List.of(), "", null, null, null, visibility,
+        return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.DRAFT,
+                null, null, Set.of(world.topicId), List.of(), "", null, null, null, visibility,
                 ContentStatus.DRAFT, null, 1L, false, false, T0, T0, null, null, null, null, 1L);
     }
 
@@ -137,7 +139,7 @@ final class ContentRows {
         ContentVisibilitySnapshot visibility = new ContentVisibilitySnapshot(world.contentId, TENANT,
                 world.authorId, VerificationStatus.VERIFIED, TENANT, false, world.pseudonymId,
                 ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, 5L);
-        return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.REPOST, world.boardId,
+        return new ContentRecord(world.contentId, TENANT, world.authorId, ContentType.REPOST, world.boardId, null,
                 Set.of(), List.of(), BODY, world.repostOfId, REPOST_NOTE, null, visibility,
                 ContentStatus.PUBLISHED, null, 2L, false, false, T0, T1, T1, null, null, null, 4L);
     }
@@ -152,6 +154,7 @@ final class ContentRows {
                 "POST",
                 "PUBLISHED",
                 UuidBytes.toBytes(world.boardId.uuid()),
+                TITLE,
                 world.cipher.encrypt(BODY, JooqContentRepository.bodyAad(world.contentId)),
                 world.cipher.encrypt(REPOST_NOTE, JooqContentRepository.repostNoteAad(world.contentId)),
                 world.cipher.encrypt(LostFoundJson.write(record.lostAndFound()),

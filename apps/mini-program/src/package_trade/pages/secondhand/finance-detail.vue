@@ -102,11 +102,11 @@ function formatTime(value: string | undefined): string {
     flex-direction: column;
     gap: 12rpx;
     padding: 32rpx 24rpx;
-    background: #fff;
+    background: var(--bg-card);
   }
 
-  &__summary-label { color: var(--text-secondary); font-size: 24rpx; }
-  &__summary-amount { color: var(--text-primary); font-size: 48rpx; font-weight: 700; }
+  &__summary-label { color: var(--text-secondary); font-size: var(--fs-24); }
+  &__summary-amount { color: var(--text-primary); font-size: var(--fs-48); font-weight: 700; }
   &__scroll { height: calc(100vh - 230rpx); }
 
   &__item {
@@ -117,17 +117,17 @@ function formatTime(value: string | undefined): string {
     margin: 12rpx 16rpx;
     padding: 24rpx;
     border-radius: 12rpx;
-    background: #fff;
+    background: var(--bg-card);
   }
 
   &__item-main { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 8rpx; }
-  &__item-title { overflow: hidden; color: var(--text-primary); font-size: 28rpx; text-overflow: ellipsis; white-space: nowrap; }
-  &__item-time { color: var(--text-tertiary); font-size: 22rpx; }
-  &__item-amount { flex-shrink: 0; color: var(--success); font-size: 30rpx; font-weight: 700; }
+  &__item-title { overflow: hidden; color: var(--text-primary); font-size: var(--fs-28); text-overflow: ellipsis; white-space: nowrap; }
+  &__item-time { color: var(--text-tertiary); font-size: var(--fs-22); }
+  &__item-amount { flex-shrink: 0; color: var(--success); font-size: var(--fs-30); font-weight: 700; }
   &__item-amount--expense { color: var(--danger); }
   &__empty { display: flex; flex-direction: column; align-items: center; gap: 12rpx; padding: 160rpx 24rpx; }
-  &__empty-title { color: var(--text-secondary); font-size: 28rpx; }
-  &__empty-hint { color: var(--text-tertiary); font-size: 24rpx; text-align: center; }
-  &__status { padding: 24rpx; color: var(--text-tertiary); font-size: 24rpx; text-align: center; }
+  &__empty-title { color: var(--text-secondary); font-size: var(--fs-28); }
+  &__empty-hint { color: var(--text-tertiary); font-size: var(--fs-24); text-align: center; }
+  &__status { padding: 24rpx; color: var(--text-tertiary); font-size: var(--fs-24); text-align: center; }
 }
 </style>

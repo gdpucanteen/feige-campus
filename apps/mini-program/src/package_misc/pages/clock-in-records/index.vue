@@ -7,7 +7,7 @@
     </view>
 
     <view v-else-if="!loading && records.length === 0" class="clock-in-records-page__empty">
-      <text style="font-size: 80rpx">📅</text>
+      <view class="medal medal--accent"><view class="fi fi--xl fi-calendar" /></view>
       <text class="clock-in-records-page__empty-text">{{ t('暂无打卡记录') }}</text>
     </view>
 
@@ -81,15 +81,15 @@ const formatTime = (dateStr: string) => {
 <style lang="scss">
 .clock-in-records-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: var(--fs-28); }
+  &__empty-text { font-size: var(--fs-28); color: var(--text-tertiary); margin-top: 16rpx; }
   &__list { padding: 16rpx; }
-  &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+  &__card { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
   &__card-date { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8rpx; }
-  &__date-text { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
-  &__time-text { font-size: 24rpx; color: var(--text-tertiary); }
+  &__date-text { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
+  &__time-text { font-size: var(--fs-24); color: var(--text-tertiary); }
   &__card-content { display: flex; align-items: center; gap: 8rpx; }
-  &__content-label { font-size: 24rpx; color: var(--text-tertiary); }
-  &__content-link { font-size: 24rpx; color: var(--accent); }
+  &__content-label { font-size: var(--fs-24); color: var(--text-tertiary); }
+  &__content-link { font-size: var(--fs-24); color: var(--accent); }
 }
 </style>
