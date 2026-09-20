@@ -59,7 +59,11 @@ public final class NotificationApplicationService {
     }
 
     /**
-     * @param eventId 稳定事件 ID（UUIDv7 字符串）：由触发方生成一次，重投时保持不变
+     * @param eventId 业务级事件键——{@code notification.event_id} 列，标记"这条通知由哪个业务动作触发"。
+     *                <b>它不是 UUID、也不得进事件信封</b>（见 {@link #publishIssued}）：DM/评论回复/关注/点赞
+     *                都拼了形如 {@code dm:<msgId>} 的稳定键，用来在同一事件扇出多收件人时把多行归到一起，
+     *                并支撑 {@code findByEventId} 的重放查找。真正的幂等唯一性在
+     *                {@code (recipient_id, dedupe_key)} 联合唯一键上，不在这一列。
      */
     public record Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
                            Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
@@ -306,8 +310,25 @@ public final class NotificationApplicationService {
         return summaryText == null ? head : head + "：" + summaryText;
     }
 
+    /**
+     * 事件信封的 {@code eventId} 是<b>这条通知事实自己的身份</b>，不是触发它的业务键。
+     *
+     * <p>两个键各自有各自的落点，混用会同时踩两颗坑：
+     * <ul>
+     *   <li>outbox 的 {@code id} 列由 {@code UuidBytes.toBytes(eventId)} 派生（BINARY(16) 主键），
+     *       消费侧 Inbox 也以它去重——业务键（{@code dm:<msgId>}、{@code <id>:reply}、
+     *       {@code follow:a:b}、{@code react:...}）不是 UUID，真实装配下直接
+     *       {@code UUID string too large} → 私信/评论回复/关注/点赞通知整链 500。</li>
+     *   <li>即便键是合法 UUID，"同一业务事件扇出给多个收件人"会让多行共用一个 eventId，
+     *       第二行起撞 outbox 主键并被 {@code append} 的重复键分支静默吞掉——通知事实落了库、
+     *       投递事件却永远不发。</li>
+     * </ul>
+     * 业务键继续存在 {@code notification.event_id} 列里做分组与重放查找（V13 注明该列是普通索引，
+     * 唯一性由联合唯一键 {@code (recipient_id, dedupe_key)} 承担），它不进信封。
+     */
     private void publishIssued(Notification notification) {
-        events.publish(DomainEventEnvelope.of(EventKind.NOTIFICATION_ISSUED, notification.eventId(),
+        events.publish(DomainEventEnvelope.of(EventKind.NOTIFICATION_ISSUED,
+                notification.notificationId().value(),
                 notification.notificationId().value(), notification.tenantId(), notification.createdAt(), null,
                 new IssuedPayload(notification.recipientId().value(), notification.action().name(),
                         notification.targetId().value(), notification.contentId() == null ? null
