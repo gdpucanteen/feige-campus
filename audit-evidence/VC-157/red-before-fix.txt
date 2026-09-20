@@ -1,0 +1,20 @@
+# VC-157 先红实证（red-before-fix）2026-09-21 06:0x +08:00
+# ErrandLifecycleChainIT 首次真库运行撞出第三个生产缺陷（确定性，非偶发）：
+#   跑腿接单在真实时钟下 100% 被拒——"资质核验凭证时间窗不合法，拒绝陈旧或未生效的凭证"。
+#   根因：ErrandApplicationService.acceptInTx 先取 now（=断言右界 at）再调资质评估
+#   （evaluatedAt 必然晚于 at），聚合断言 paidAt ≤ evaluatedAt ≤ at 恒假。
+#   单测使用 MutableTimeProvider 冻结时钟，T1==T0 恒等掩盖了此序。
+# 影响：骑手接单接口在任何真实部署上不可用（errand 写路径 V24 前本就全死，
+#       V24 解锁写路径后此序缺陷立即成为接单的下一道死门）。
+# 修复：接单时刻改在资质评估之后取证（at = evaluate 之后的 time.now()）。
+# 运行时：Maven 3.9.16 / Java 21.0.11 / mysql:8.4 容器；树 fg-L6-campus。
+# 以下为修复前 surefire 报告摘录：
+com.feige.v2.bootstrap.commerce.ErrandLifecycleChainIT.errandLifecycleEndToEndOnRealDatabase -- Time elapsed: 0.870 s <<< ERROR!
+com.feige.v2.kernel.error.V2Exception: 资质核验凭证时间窗不合法，拒绝陈旧或未生效的凭证
+	at com.feige.v2.kernel.error.ErrorCode.of(ErrorCode.java:143)
+	at com.feige.v2.commerce.domain.support.Invariant.check(Invariant.java:19)
+	at com.feige.v2.commerce.domain.errand.ErrandOrder.authorizeRiderEligibility(ErrandOrder.java:503)
+	at com.feige.v2.commerce.domain.errand.ErrandOrder.accept(ErrandOrder.java:330)
+	at com.feige.v2.commerce.application.ErrandApplicationService.acceptInTx(ErrandApplicationService.java:315)
+	at com.feige.v2.commerce.application.ErrandApplicationService.lambda$accept$3(ErrandApplicationService.java:297)
+	at com.feige.v2.infrastructure.db.JooqUnitOfWork.lambda$inTransaction$1(JooqUnitOfWork.java:48)
