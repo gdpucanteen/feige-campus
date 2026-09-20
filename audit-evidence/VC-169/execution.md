@@ -133,4 +133,45 @@
 
 - 删 `apps/mini-program/src/v2/pages/security/`、`apps/mini-program/src/v2/password-input-shape.spec.ts`、`audit-evidence/VC-169/`，回退 `identity.ts` / `auth/index.vue` / `profile/index.{vue,spec.ts}` / `app.config.ts` / `config/index.ts` 五个文件的改动，把登记项加回 `CONTRACT_ONLY_WITH_REASON` 且 `BACKEND_COVERAGE_MINIMUM` 改回 110 ⇒ 完整回到动手前状态，不留悬空 import（构建清单用例同时消失，不会半红）。
 - 被本卡门禁挡住时的**正确动作**：把那条契约路由真的接进前端调用点（或明确它属于流式/回调面并说明理由），**不是**把登记加回去、更不是把下限改回去。
-- 与本卡相关的历史口径更新：`VC-160/exceptions.md` 第 1、6 行已改写为"VC-169 已接线（110→111）"，号段 VC-160~169 至此用满。
+- 与本卡相关的历史口径更新：`VC-160/exceptions.md` 第 1、5、6 行已改写（第 6 行 = VC-169 已接线 110→111；第 5 行 = VC-168 的脚本侧债务已在探针内消化），号段 VC-160~169 至此用满；本轮并入主树后的窗口实测见第 4 行。
+
+## 九 · 检出树（CRLF）复核轮 —— 在"别人拿到的那棵树"里重跑本卡全部判据
+
+**为什么要单独做这一轮**：本仓没有 `.gitattributes` 且 `core.autocrlf=true`（VC-163，L1 写域），
+所以任何人从 HEAD 检出的每一行都是 **CRLF**；而我这棵编辑树里本轮新写的文件是 LF。
+"在我树里绿"不等于"在检出树上绿" —— 跨行锚点是这一类里唯一会静默分叉的形状。
+
+**做法**：`git worktree add --detach …/fg-L7-pristine HEAD`（HEAD=`30db363e`），只 junction 三个 `node_modules`
+（根 / `packages/api-contract` / `apps/mini-program`），不复制依赖。检出后先证明形态确实是 CRLF：
+
+```
+scripts/v2/check-contract-sync.mjs｜总换行 1370｜CRLF 1370｜裸 LF 0
+apps/mini-program/src/v2/pages/security/index.vue｜总换行 180｜CRLF 180｜裸 LF 0
+audit-evidence/VC-169/prove-mask-shape.mjs｜总换行 130｜CRLF 130｜裸 LF 0
+```
+
+**抓到一条真缺陷（本卡自己的 harness）**：`prove-vc169-bites.mjs` 的 `M3-length-cap-gone` 锚点是**两行**
+（`() => …> 0` ⏎ `&& … <= PASSWORD_MAX_LENGTH …`），字面量里含 `\n` ⇒ 在检出树上命中 **0 处**，
+探针按设计抛"要求恰好 1"停住（它拒绝空操作是对的，坏的是我给的素材）。
+前两条变异（M1/M2，单行锚点）在同一棵树上照常判住 —— 缺陷只在跨行这一种形状上出现。
+**修法**：harness 先把文件按 `\r\n → \n` 归一再匹配/替换（还原仍按字节写回，sha256 校验不变），
+归一后检出树里 5/5。顺带证实另一件事：JS 的 `^`/`$` 把 `\r` 也当行终止符，所以**单行**锚点本来就 CRLF 安全
+（门禁里的 `retuneConstant`、`muteBodyNaming` 在检出树上都照常判住，见下）。
+
+**检出树上的全套读数（10 条探针，逐条真跑）**：
+
+| 探针 | 结果 |
+|---|---|
+| 门禁本体 | exit 0（A 侧 32 文件 / 199 调用 / 绑定 111 / 未解析 8 处全部点名成功，行号与 LF 树一致） |
+| 门禁 `--selftest` | exit 0，分母 13 条实跑 + 1 条带理由不适用，未达期望 0 |
+| `mutate-VC-160.mjs` | exit 0，分母 8 项（1 加载证明 + 7 条变异）未达期望 0 |
+| `prove-vc169-bites.mjs` | 修前 ✘（M3 锚点命中 0）→ 修后 ✔ 5/5，两个被改文件 sha256 还原一致 |
+| `prove-mask-shape.mjs` | exit 0：两轮**真 taro build**（在 pristine 树里重新构建），态 A `password:""` ↔ 态 B `password:!0`×3、`dist/app.json` v2 13 页含 `pages/security/index`、新页四份产物齐全 |
+| `prove-env-guard.mjs` | exit 0（缺依赖判"环境没装好"，未伪装成契约漂移） |
+| `prove-coverage-bites.mjs` | exit 0（少一条契约路径被分母用例点名） |
+| `prove-generated-blind.mjs` | exit 0（还原后复跑新门禁 3/3 绿） |
+| `packages/api-contract` 套件 | exit 0，2 文件 / 37 用例 |
+| `apps/mini-program` 的 `src/v2` 用例 | exit 0，15 文件 / 89 用例 |
+
+**结论**：本卡交付的判据在"从 HEAD 检出的那棵树"上同样成立，唯一分叉点是本卡自己 harness 的跨行锚点，已修并有前后两次真跑为证。
+复现命令：`git worktree add --detach <tmp> HEAD` → junction 三个 `node_modules` → 依次跑上表的 10 条；用完先 `unlink` 接点再 `git worktree remove`。

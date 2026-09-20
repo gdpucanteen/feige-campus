@@ -84,7 +84,11 @@ function runVitest(spec) {
 
 try {
   for (const mutant of MUTANTS) {
-    const src = originals.get(mutant.target).toString('utf8')
+    // 一律在 LF 形态下匹配/替换：本仓没有 .gitattributes 且 autocrlf=true，
+    // 别人（和 CI）从 HEAD 检出的每一行都以 CRLF 结尾 —— 锚点里带 \n 的跨行样本
+    // 在检出树上会命中 0 处（M3 就是这样在 pristine 树里把探针停住的，见 execution.md §九）。
+    // 单行锚点不受影响（JS 的 ^/$ 把 \r 也当行终止符），但等长归一之后两类都一定对得上。
+    const src = originals.get(mutant.target).toString('utf8').replace(/\r\n/g, '\n')
     const hits = src.split(mutant.from).length - 1
     if (hits !== 1) throw new Error(`探针失效：${mutant.id} 的锚点在 ${mutant.target} 里命中 ${hits} 处（要求恰好 1）`)
     writeFileSync(mutant.target, src.replace(mutant.from, mutant.to))
