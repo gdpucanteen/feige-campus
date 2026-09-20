@@ -33,9 +33,9 @@ Task 14~16 的真实源库/staging/生产动作、Task 3 的 `V2SchemaInstallIT`
 > 近期门禁快照（HANDOFF §23.2，全部为真实复跑）：单测 1537 绿 / `-Pintegration` 63 例 / spotbugs 0 /
 > 契约棘轮 110/3 / schema-catalog 22 迁移·110 表·0 problems / assert-v2-only hits=0。
 > 本轮（2026-09-21 L6）复跑读数：单测 **1537 与基线一致**（修复 ConcurrentRefundTest 台架失真后 ×2 复跑确认）；
-> `-Pintegration` **74 例全绿 + 0 skipped**
+> `-Pintegration` **75 例全绿 + 0 skipped**
 > （63 基线 + VC-150 判定 3 条解挂 + VC-153 biz 归属 4 条 + VC-155 真库并发结算 1 条 + VC-156 二手仲裁全链路 1 条
-> + 充值 E2E 1 条 + 管理员强制完成 1 条）；spotbugs 0；
+> + 充值 E2E 1 条 + 管理员强制完成 1 条 + VC-157 跑腿全生命周期 1 条）；spotbugs 0；
 > schema-catalog **24 迁移** / 110 表 / 0（V24 合入）；assert-v2-only hits=0；contract-sync 通过（棘轮 110/3 未抬）。
 
 | Task | 范围 | 状态 | 证据路径 | 剩余缺口 |
