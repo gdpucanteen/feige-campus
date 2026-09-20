@@ -154,11 +154,11 @@ const MUTATIONS = [
     {
         id: 'G8-门禁 C8 的"关写入口"列被读成永远不标是',
         file: GATE,
-        from: '        const marked = /是/.test(cells[4]);',
+        from: '        const marked = /是/.test(cells[columnIndex]);',
         to: '        const marked = false; //MUT',
         expect: 'selftest',
-        why: '第 4 节那一列一改排版（多个空格、换列序）C8 就会读成"没有门禁告警"，'
-            + '于是"文档承诺 7 条、k8s 只有 4 条"这种缺口重新无人可发现',
+        why: '"是否关写入口"这一列不再参与判定 ⇒ 7 条门禁告警全部消失，'
+            + '于是"文档承诺 7 条、k8s 只承载 4 条"这种缺口重新无人可发现（列序本身已由表头定位兜住）',
     },
     {
         id: 'G9-门禁 C8 把豁免当万能遮羞布（失效不报）',

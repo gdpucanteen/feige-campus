@@ -1,0 +1,7 @@
+# VC-179 第三轮复核（加固后）2026-09-20T22:38:13Z
+selftest 项数 = 30
+真仓 gate exit = 0
+反空转验证 exit = 0
+node scripts/v2/assert-v2-only.mjs exit = 0
+node scripts/v2/check-schema-catalog.mjs exit = 0
+node docs/evidence/VC-176/check-citations.mjs exit = 0

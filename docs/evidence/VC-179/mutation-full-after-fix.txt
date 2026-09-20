@@ -1,0 +1,24 @@
+检出: B1-route 改用真实 URI [Tests run: 4, Failures: 2, Errors: 0, Skipped: 0]
+检出: B2-errorCode 不写请求属性 [Tests run: 4, Failures: 2, Errors: 0, Skipped: 0]
+检出: B3-未映射路径不进分母 [Tests run: 4, Failures: 0, Errors: 2, Skipped: 0]
+检出: B4-写闸门指标名打错 [Tests run: 4, Failures: 1, Errors: 0, Skipped: 0]
+检出: B5-限流计数只记不分 scope [Tests run: 9, Failures: 0, Errors: 1, Skipped: 0]
+检出: B6-被拒时根本不计数 [Tests run: 9, Failures: 0, Errors: 1, Skipped: 0]
+检出: G1-门禁 C1 判据失效 [自证通过 1 项]
+检出: G2-门禁 C5 下限被抬成地板 [自证通过 6 项]
+检出: G3-门禁 C6 只看数量不逐名 [自证通过 7 项]
+检出: G4-门禁 C3 只数命中不数落空 [自证通过 2 项]
+检出: G5-门禁 C0 分母自证被删 [自证通过 26 项]
+检出: G6-门禁 C7 比率判据整体停用 [自证通过 8 项]
+检出: G7-门禁 C7 认不出的形状被硬读成比率 [自证通过 9 项]
+探针失效: G8-门禁 C8 的"关写入口"列被读成永远不标是 的锚点在 scripts\v2\check-metrics-contract.mjs 里找不到
+检出: G9-门禁 C8 把豁免当万能遮羞布（失效不报） [自证通过 15 项]
+检出: G10-门禁 C9 不再比较谁更紧 [自证通过 17 项]
+检出: G11-门禁 C9 的"N 类"计数句不再核对 [自证通过 19 项]
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\observability\V2MetricsFilter.java sha256=4e4df363532d3b0e
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\config\V2WebConfiguration.java sha256=e2631f7028ff21a7
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\security\V2RateLimitFilter.java sha256=1697998b00fe5a09
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\scripts\v2\check-metrics-contract.mjs sha256=61b778e53ffd7331
+
+变异 16/17 条被检出（B 系列=注册鉴别力，G 系列=门禁自证），探针失效/未还原 1 项
+MUT_EXIT=1

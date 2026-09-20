@@ -177,6 +177,9 @@ function parseRuleNames(yamlText) {
 function parseAlertExprs(yamlText) {
     const lines = yamlText.split(/\r?\n/);
     const out = [];
+    // 注释**逐行**摘：整串摘（join 之后再 replace）会让块内的一行注释把它后面的表达式一起吃掉，
+    // 于是分母静默消失 —— 那正是 C7 要防的事，不能由判据自己制造。
+    const strip = (text) => text.replace(/#.*$/, '');
     let currentAlert = null;
     for (let i = 0; i < lines.length; i++) {
         const alert = /^\s*-?\s*alert:\s*([A-Za-z0-9_-]+)\s*$/.exec(lines[i]);
@@ -187,19 +190,20 @@ function parseAlertExprs(yamlText) {
         const expr = /^(\s*)expr:\s*(.*)$/.exec(lines[i]);
         if (!expr || !currentAlert) continue;
         const indent = expr[1].length;
-        let body = expr[2];
-        if (body === '' || /^[|>]/.test(body)) {
+        let body = strip(expr[2]);
+        if (expr[2] === '' || /^[|>]/.test(expr[2])) {
             body = '';
             while (i + 1 < lines.length && /^\s{1,}\S/.test(lines[i + 1])
                 && (lines[i + 1].match(/^\s*/)[0].length > indent)) {
                 i++;
-                body += ` ${lines[i].trim()}`;
+                const content = strip(lines[i]).trim();
+                if (content !== '') body += ` ${content}`;
             }
         }
         out.push({
             alert: currentAlert,
-            body: body.replace(/#.*/g, '').trim(),
-            names: [...body.replace(/#.*/g, '').matchAll(/\b(feige_v2_[a-z0-9_]+)\b/g)].map((m) => m[1]),
+            body: body.trim(),
+            names: [...body.matchAll(/\b(feige_v2_[a-z0-9_]+)\b/g)].map((m) => m[1]),
         });
     }
     return out;
@@ -211,6 +215,7 @@ function parseAlertExprs(yamlText) {
  * 只认"一次除法、恰好两个 feige_v2_* 名字"这一种形状；形状不认识就记进 unparsed 而不是跳过 ——
  * 否则告警作者改写成 `A / B / C` 或加了第四个指标，这条判据会静默变成"没有比率告警"。
  */
+
 function parseRatioAlerts(exprs) {
     const ratios = [];
     const unparsed = [];
@@ -231,9 +236,15 @@ function parseRatioAlerts(exprs) {
     return { ratios, unparsed };
 }
 
-/** 第 7 节里"某个指标"所在的那些表行（一行一条缺口登记）。 */
+/**
+ * 第 7 节里**该指标自己那一行**（首格就是它）。
+ * 不能退回"任何提到它的行"：实测 `feige_v2_http_requests_total` 被 2 行提到、
+ * 其中一行只是别的模块顺带写的"其分母已注册"。按"提到"判，别人的顺带一句就能替
+ * 缺口的归属登记过关，而登记的意义正是"谁去打这个点"。
+ */
 function section7RowsFor(section7, metric) {
-    return section7.split(/\r?\n/).filter((row) => row.includes(`\`${metric}\``));
+    const ownRow = new RegExp(`^\\|\\s*\`${metric}\`\\s*\\|`);
+    return section7.split(/\r?\n/).filter((row) => ownRow.test(row));
 }
 
 /**
@@ -245,6 +256,16 @@ function section7RowsFor(section7, metric) {
 function parseWriteGateAlerts(docText, knownAlerts) {
     const section4 = sliceHeading(docText, '## 4.');
     if (section4 === null) return { rows: [], missingSection: true };
+    // 列**按表头文字定位**，不写死 cells[4]：那一列插一列或换顺序时，写死的下标会去读"关联目标"
+    // 之类的文字，里若有"是"字就把非门禁项当成关写入口（反之静默漏判）。找不到表头 ⇒ 判不了 ⇒ 报红。
+    const headerLine = section4.split(/\r?\n/).find((line) => /^\|\s*告警\s*\|/.test(line));
+    if (!headerLine) {
+        return { rows: [], missingSection: false, missingColumn: true, reason: '找不到第 4 节表头行' };
+    }
+    const columnIndex = headerLine.split('|').map((cell) => cell.trim()).findIndex((cell) => cell.includes('关写入口'));
+    if (columnIndex < 0) {
+        return { rows: [], missingSection: false, missingColumn: true, reason: '表头里没有"是否关写入口"这一列' };
+    }
     // 名字要按"前后是非单词字符"来认，不能用裸 includes：`V2AlphaSeenTypo` 里含着
     // `V2AlphaSeen`，裸匹配会把一次改名静默洗成"还是那条告警"，而这正是本判据要抓的形状。
     const delimited = (name) => new RegExp(`(^|[^A-Za-z0-9_])${name}($|[^A-Za-z0-9_])`);
@@ -253,8 +274,8 @@ function parseWriteGateAlerts(docText, knownAlerts) {
     for (const line of section4.split(/\r?\n/)) {
         if (!/^\|\s*V2/.test(line)) continue;
         const cells = line.split('|').map((cell) => cell.trim());
-        if (cells.length < 5) continue;
-        const marked = /是/.test(cells[4]);
+        if (cells.length <= columnIndex) continue;
+        const marked = /是/.test(cells[columnIndex]);
         const alerts = matchers.filter(({ re }) => re.test(cells[1])).map(({ name }) => name);
         rows.push({ label: cells[1], alerts, marked });
     }
@@ -441,6 +462,10 @@ function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS, joins = ZONE_SCOPE_JOIN
     const gate = parseWriteGateAlerts(docText, [...exprByKey.keys()]);
     if (gate.missingSection) {
         failures.push('C8 读不到第 4 节（告警阈值 ↔ RPO/RTO）：k8s 门禁子集的覆盖面判不了，不能记成"没有违规"');
+    }
+    if (gate.missingColumn) {
+        failures.push(`C8 第 4 节${gate.reason}：不知道哪一列是"关写入口"就没法对账，`
+            + '判不了必须报红，不能因为读不出行就当成"没有需要覆盖的门禁告警"');
     }
     for (const row of gate.rows) {
         if (!row.marked || row.alerts.length > 0) continue;
@@ -847,6 +872,70 @@ function selftest() {
         }
         passed++;
         console.log('自证通过: C9 对照表指向已改名的档位 ⇒ 红');
+    }
+
+    // 三处"复核轮才找出来"的加固，各配一条**旧写法会漏判**的用例（不是装饰）：
+    {
+        put(RULES, GOOD_RULES); put(javaPath, GOOD_JAVA); put(K8S_GATE, GOOD_K8S);
+        put(NGINX, GOOD_NGINX); put(POLICY, GOOD_POLICY);
+
+        // (a) 列按表头定位：把"是否关写入口"与"关联目标"整列调换，读到的门禁行数必须不变。
+        //     旧写法写死 cells[4] ⇒ 调换后读到"关联目标"列，markedGateCount 会掉成 0，C8 静默空转。
+        const swapped = GOOD_DOC
+            .replace('| 告警 | 判据 | severity | 是否关写入口 | 关联目标 | 为什么是这个数 |',
+                '| 告警 | 判据 | severity | 关联目标 | 是否关写入口 | 为什么是这个数 |')
+            .replace('| V2AlphaSeen | `increase(feige_v2_alpha_total[5m]) > 0` | critical | **是** | 核心账务 | 样例：任何一笔都是事实异常 |',
+                '| V2AlphaSeen | `increase(feige_v2_alpha_total[5m]) > 0` | critical | 核心账务 | **是** | 样例：任何一笔都是事实异常 |')
+            .replace('| V2BetaOverAlpha | 命中率 > 2% for 5m | critical | 否 | 隐私 | 样例：非门禁项 |',
+                '| V2BetaOverAlpha | 命中率 > 2% for 5m | critical | 隐私 | 否 | 样例：非门禁项 |')
+            .replace('| V2EpsilonSeen | 被拒量 | warning | 否 | 可用性 | 样例 |',
+                '| V2EpsilonSeen | 被拒量 | warning | 可用性 | 否 | 样例 |');
+        put(DOC, swapped);
+        const reordered = analyze(root, [], GOOD_JOINS);
+        if (reordered.markedGateCount !== 1 || reordered.failures.length !== 0) {
+            throw new Error(`自证失败：第 4 节列序调换后读到的门禁数应仍是 1 且无违规，`
+                + `实际 marked=${reordered.markedGateCount}、failures=${JSON.stringify(reordered.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C8 列按表头定位 —— 整列调换顺序不改变读到的门禁告警数');
+
+        // 表头被改名 ⇒ 判不了 ⇒ 必须红（不能因为"一行都没标是"而报绿）。
+        put(DOC, GOOD_DOC.replace('| 是否关写入口 |', '| 关写? |'));
+        const noColumn = analyze(root, [], GOOD_JOINS);
+        if (!noColumn.failures.some((f) => /C8 第 4 节表头里没有"是否关写入口"这一列/.test(f))) {
+            throw new Error(`自证失败：找不到该列时应报红，实际 ${JSON.stringify(noColumn.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C8 表头缺"是否关写入口"列 ⇒ 红（判不了 ≠ 没有门禁）');
+
+        // (b) 注释逐行摘：块内一行注释不得吃掉它后面的分母。
+        put(DOC, GOOD_DOC);
+        put(RULES, GOOD_RULES.replace('    rate(feige_v2_beta_total[5m])',
+            '    rate(feige_v2_beta_total[5m])   # 分子：尚未注册'));
+        const commented = analyze(root, [], GOOD_JOINS);
+        if (commented.ratios.length !== 1 || commented.unparsedRatios.length !== 0) {
+            throw new Error(`自证失败：块内注释把分母一起吃掉了（ratios=${commented.ratios.length}、`
+                + `unparsed=${JSON.stringify(commented.unparsedRatios)}）—— 旧写法正是在这里假绿`);
+        }
+        passed++;
+        console.log('自证通过: C7 表达式块内的注释不会吞掉分母（注释按行摘）');
+
+        // (c) 缺口登记要在该指标**自己那一行**：§7 里别的行顺带提一句不算登记完成。
+        //     （第一版误把借用的那句话放进第 3 节 ⇒ 旧写法也照样红，用例抓不到东西，靠反空转验证发现。）
+        put(RULES, GOOD_RULES);
+        put(DOC, GOOD_DOC
+            .replace('| `feige_v2_beta_total` | L8 | `Beta#handle` | 待补。消费方 V2BetaOverAlpha 的分子 |',
+                '| `feige_v2_beta_total` | L8 | `Beta#handle` | 待补 |')
+            // 追加一行同样在第 7 节之内：它提到 beta 也点名了告警，但不该替 beta 自己那行交差。
+            + '| `feige_v2_alpha_total` | feige-web | 见上 | 已注册；与 `feige_v2_beta_total` 一起构成 V2BetaOverAlpha |\n');
+        const borrowed = analyze(root, [], GOOD_JOINS);
+        if (!borrowed.failures.some((f) => /C7 V2BetaOverAlpha 的分子 feige_v2_beta_total/.test(f))) {
+            throw new Error(`自证失败：把告警名写在别人那一行不该让本行过关，`
+                + `实际 ${JSON.stringify(borrowed.failures)}`);
+        }
+        passed++;
+        console.log('自证通过: C7 点名必须落在该指标自己那一行（别人的顺带一句不算登记）');
+        put(DOC, GOOD_DOC);
     }
 
     check('C0 第 3 节标题被改：类型判据失效必须报红，不能静默放过',
