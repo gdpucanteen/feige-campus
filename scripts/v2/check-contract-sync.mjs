@@ -11,16 +11,25 @@
  *   - 客户端调用了契约里不存在的路径/方法 = 断链 → 失败
  *   - 契约声明但前端未调用且未登记 = 失败（防止"契约写了没人用"的僵尸路由）
  *   - 后端声明了契约外的路径/方法 = 失败
- *   - 后端未接线（feige-web 下没有任何 @*Mapping 的 Java 文件）→ C 侧输出 **SKIP**，
- *     绝不把"没实现"当成"已通过"；`--require-backend` 下 SKIP 直接判失败。
+ *   - **空输入不等于零结果**（VC-160）：每段扫描都要带分母报数，且
+ *       · 覆盖下限登记 >0 却扫不到任何 @*Mapping → `BACKEND_COVERAGE_LOST` 判失败
+ *         （"把输入清空就能绕过棘轮"是此前最大的假绿通道）；
+ *       · B 侧扫到了 Controller、C/D/E 却一条都没比到 → `SHAPE_SCAN_LOST` 判失败
+ *         （交付层包路径漂移时旧版会抛未捕获异常，连结论都没有）。
+ *     只有覆盖下限登记为 0（交付面尚未起步）才允许 SKIP。
+ *   - 结论三态：`PASS` / `PASS_WITH_SKIP`（有段未对账，逐段点名）/ `FAIL`；
+ *     `--json` 的 `summary.verdict` 与各段 `status`+分母可被 CI 直接判读。
  *
  * 用法：
- *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json]
+ *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json] [--list-missing]
+ *   node scripts/v2/check-contract-sync.mjs --selftest   # 10 条坏样本，断言每条都被判住
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, relative, sep } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..')
@@ -30,6 +39,12 @@ const CLIENT_ROOTS = [
   join(REPO, 'apps', 'mini-program', 'src', 'v2'),
 ]
 const BACKEND_ROOT = join(REPO, 'server-v2', 'feige-web', 'src', 'main', 'java')
+/**
+ * 交付层扫描根：C（tenantId 线格式）/ D（请求体）/ E（响应体）三段共用的唯一入口。
+ * 只允许在这里推导一次 —— 三处各自 join 的话，包路径一动就会出现"B 侧说有序、
+ * C/D/E 一条都没比"的静默失明（VC-160 的根因形状）。
+ */
+const SHAPE_ROOT = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
 const HTTP_OPERATIONS = ['get', 'post', 'put', 'patch', 'delete']
 const METHOD_ALIASES = {
   get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', del: 'DELETE', delete: 'DELETE',
@@ -373,11 +388,30 @@ function collectClientSide(contractByPath) {
 
 const SPRING_MAPPING = '@(Get|Post|Put|Patch|Delete|Request)Mapping'
 
+/**
+ * "扫不到 Controller"有两种含义，绝不能给同一个结论（VC-160）：
+ *   - 交付面尚未起步（覆盖下限登记为 0）→ SKIP，本轮不判分；
+ *   - 下限登记过 N>0 条、现在一条都扫不到 → LOST，交付面整体消失。
+ * 此前这里无条件返回 SKIP，而 main 的覆盖棘轮写在 `if (backend.status === 'OK')`
+ * 里面 ⇒ **把输入清空就能整段绕过棘轮**。下限 110 就是 110 条真实实现，
+ * 它不存在不代表"没接线"，只代表扫描失败或 Controller 被删了。
+ */
+function backendAbsence(detail) {
+  if (BACKEND_COVERAGE_MINIMUM > 0) {
+    return {
+      status: 'LOST',
+      reason: `${detail}；但后端覆盖下限已登记 ${BACKEND_COVERAGE_MINIMUM} 条 ⇒ 这是交付面整体消失（删除/扫描根漂移），不是"尚未接线"`,
+    }
+  }
+  return { status: 'SKIP', reason: `${detail}（覆盖下限 ${BACKEND_COVERAGE_MINIMUM}，交付面尚未起步，本轮不判分）` }
+}
+
 function collectBackendSide(contractByPath) {
   const problems = []
   const declared = new Map()
   if (!existsSync(BACKEND_ROOT)) {
-    return { status: 'SKIP', reason: `后端未接线：${relative(REPO, BACKEND_ROOT)} 不存在`, problems, declared }
+    const absence = backendAbsence(`后端未接线：${rel(BACKEND_ROOT)} 不存在`)
+    return { ...absence, problems, declared }
   }
   const files = walk(BACKEND_ROOT, (name) => name.endsWith('.java'))
   const withMapping = []
@@ -386,12 +420,10 @@ function collectBackendSide(contractByPath) {
     if (new RegExp(SPRING_MAPPING).test(source)) withMapping.push({ file, source })
   }
   if (withMapping.length === 0) {
-    return {
-      status: 'SKIP',
-      reason: `后端未接线：server-v2/feige-web 下 ${files.length} 个 Java 文件里没有 @*Mapping，Controller 尚未落地`,
-      problems,
-      declared,
-    }
+    const absence = backendAbsence(files.length === 0
+      ? `后端未接线：${rel(BACKEND_ROOT)} 下没有 Java 文件`
+      : `后端未接线：${rel(BACKEND_ROOT)} 下 ${files.length} 个 Java 文件里没有 @*Mapping`)
+    return { ...absence, problems, declared }
   }
   for (const { file, source } of withMapping) {
     const label = relative(REPO, file).split(sep).join('/')
@@ -475,22 +507,24 @@ function joinPaths(base, value) {
  * 记录组件声明与构造参数是唯一能稳定成形的写法，命中即应改成 `String tenantId` +
  * `V2Wire.tenant(...)`（见 server-v2/feige-web/.../rest/V2Wire.java）。
  */
-function scanTenantIdWireType() {
-  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
+function scanTenantIdWireType(shape) {
   const hits = []
-  for (const file of walkJava(webRoot)) {
+  if (shape.status !== 'OK') return { hits, records: 0, files: 0, status: 'SKIP' }
+  let records = 0
+  for (const file of shape.paths) {
     const source = readFileSync(file, 'utf8')
     // 只看记录组件声明：方法参数里的 `long tenantId` 是服务入参/中间量，与线格式无关
     // （V2Wire.tenant(long) 自己就必须是数值形参）。
     for (const match of source.matchAll(/\brecord\s+\w+\s*(<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
+      records += 1
       const components = match[2]
       const drift = /\b(long|Long)\s+tenantId\b/.exec(components)
       if (!drift) continue
       const line = source.slice(0, match.index).split(/\r?\n/).length
-      hits.push({ file: relative(REPO, file).split(sep).join('/'), line, type: drift[1] })
+      hits.push({ file: rel(file), line, type: drift[1] })
     }
   }
-  return hits
+  return { hits, records, files: shape.files, status: 'OK' }
 }
 
 function walkJava(dir) {
@@ -504,13 +538,53 @@ function walkJava(dir) {
   return out
 }
 
+function rel(target) {
+  return relative(REPO, target).split(sep).join('/')
+}
+
+/**
+ * 交付层源集（C/D/E 三段的输入）。**空输入必须自带身份**：
+ * 三段只拿"扫到什么"去比对，拿不到"该扫到什么"，所以根目录一旦为空，
+ * 它们的输出与"全部一致"完全同形 —— 这就是 VC-160 的假绿通道。
+ * status: OK=有源可读 | SKIP=根为空（是否判失败由 main 结合 B 侧结论决定）
+ */
+function inspectShapeRoot() {
+  if (!existsSync(SHAPE_ROOT)) {
+    const strays = strayMappingFiles()
+    return {
+      status: 'SKIP',
+      files: 0,
+      reason: strays > 0
+        ? `${rel(SHAPE_ROOT)} 不存在，但扫描根之外有 ${strays} 个带 @*Mapping 的 Java 文件 ⇒ 交付层包路径漂移，C/D/E 三段本轮零对账`
+        : `${rel(SHAPE_ROOT)} 不存在，C/D/E 三段本轮零对账`,
+    }
+  }
+  const files = walkJava(SHAPE_ROOT)
+  if (files.length === 0) {
+    return { status: 'SKIP', files: 0, reason: `${rel(SHAPE_ROOT)} 存在但一个 .java 都没有，C/D/E 三段本轮零对账` }
+  }
+  return { status: 'OK', files: files.length, paths: files, reason: `${files.length} 个 Java 文件` }
+}
+
+/** 扫描根之外仍带 @*Mapping 的文件数：非 0 即说明"目录搬家"而非"没实现"。 */
+function strayMappingFiles() {
+  if (!existsSync(BACKEND_ROOT)) return 0
+  return walkJava(BACKEND_ROOT).filter((file) => {
+    const inside = relative(SHAPE_ROOT, file)
+    if (inside && !inside.startsWith('..') && !isAbsolute(inside)) return false
+    return new RegExp(SPRING_MAPPING).test(readFileSync(file, 'utf8'))
+  }).length
+}
+
 async function main() {
   const requireBackend = process.argv.includes('--require-backend')
   const asJson = process.argv.includes('--json')
+  const listMissing = process.argv.includes('--list-missing')
   const { doc, operations } = await loadContract()
   const contractByPath = contractIndex(operations)
   const client = collectClientSide(contractByPath)
   const backend = collectBackendSide(contractByPath)
+  const shape = inspectShapeRoot()
   const problems = [...client.problems, ...backend.problems]
 
   // 契约声明但客户端未调用 → 必须在 CONTRACT_ONLY_WITH_REASON 里登记理由
@@ -531,6 +605,7 @@ async function main() {
   // 于是 GET /api/v2/auth/me 这种"三端里只有后端缺"的路由可以一路绿灯穿过门禁。
   // 一次性判红会暴露上百条真实缺口（V2 后端交付面本来就还没铺开），那种门禁会被立刻忽略，
   // 所以做成棘轮：已实现条数不得低于登记的下限，且每次都把缺口如实打印出来。
+  let coverage = null
   if (backend.status === 'OK') {
     const consumed = [...client.used]
     const missing = consumed.filter((key) => !declaredCovers(backend.declared, key))
@@ -539,37 +614,48 @@ async function main() {
       fail(problems, 'BACKEND_COVERAGE_REGRESSION',
         `后端已实现的前端在调路由从 ${BACKEND_COVERAGE_MINIMUM} 降到 ${implemented}：交付面不得收缩`)
     }
-    if (missing.length > 0) {
-      console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${missing.length} 条` +
-        `${process.argv.includes('--list-missing') ? '：' + missing.join(', ') : '（--list-missing 展开）'}`)
-    }
+    coverage = { minimum: BACKEND_COVERAGE_MINIMUM, consumed: consumed.length, implemented, missing: missing.length, keys: missing }
+  } else if (backend.status === 'LOST') {
+    fail(problems, 'BACKEND_COVERAGE_LOST', backend.reason)
+    coverage = { minimum: BACKEND_COVERAGE_MINIMUM, consumed: client.used.size, implemented: 0, missing: null, keys: [] }
   }
 
   // C 线格式：契约里 21 处 tenantId 全部引用 TenantId（十进制字符串），零 integer。
   // 路由对上了但字段类型不对，同样是断链——BIGINT 过 2^53 会在前端 JSON.parse 静失真，
   // 而 MockMvc 的 jsonPath 断言会把数值 101 与字符串 "101" 判等，所以测试也拦不住。
   // 这里按源码形态判：视图记录里出现 `long tenantId` / `Long tenantId` 即为漂移（用 V2Wire.tenant 转）。
-  const wireDrift = scanTenantIdWireType()
-  for (const hit of wireDrift) {
+  const wire = scanTenantIdWireType(shape)
+  for (const hit of wire.hits) {
     fail(problems, 'TENANT_ID_WIRE_TYPE', `${hit.file}:${hit.line} 用 ${hit.type} 承载 tenantId，契约 TenantId 是字符串`)
   }
 
   // D 请求体字段：路由对了但字段名不对，同样是断链——而且比路由断链更阴，
   // 因为 MockMvc 用例直接构造服务端 DTO，前端类型又由契约生成，两边都测不到对方。
-  const bodies = scanRequestBodyFields(doc, backend.declared)
+  const bodies = scanRequestBodyFields(doc, backend.declared, shape)
   for (const hit of bodies.problems) fail(problems, hit.rule, hit.detail)
 
   // E 响应体字段：请求体对上但响应少一位，客户端读到 undefined 且不报错——比断链更难发现。
   // 历史债按棘轮管：只许降不许涨，降了要同步改 RESPONSE_DRIFT_MAXIMUM。
-  const responses = scanResponseFields(doc, backend.declared)
+  const responses = scanResponseFields(doc, backend.declared, shape)
   if (responses.problems.length > RESPONSE_DRIFT_MAXIMUM) {
     fail(problems, 'RESPONSE_DRIFT_REGRESSION', `响应体字段漂移从 ${RESPONSE_DRIFT_MAXIMUM} 涨到 ${responses.problems.length}：新增/改动的视图必须与契约同名同形`)
-    for (const hit of responses.problems.slice(0, 20)) {
-      console.error(`  ✗ ${hit.rule}: ${hit.detail}`)
-    }
-    if (responses.problems.length > 20) console.error(`  … 其余 ${responses.problems.length - 20} 条同类`)
-  } else if (responses.problems.length < RESPONSE_DRIFT_MAXIMUM) {
+  } else if (responses.problems.length < RESPONSE_DRIFT_MAXIMUM && responses.compared > 0) {
     fail(problems, 'STALE_ALLOWLIST', `响应体漂移已降到 ${responses.problems.length}，请把 RESPONSE_DRIFT_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+  // `compared === 0` 时**不许**建议抬/降棘轮：空输入下 problems 天然为 0，照原样输出
+  // "请把 RESPONSE_DRIFT_MAXIMUM 改小"会把操作者亲手推向棘轮=0 —— 那正是 VC-160 的假绿入口。
+
+  // 空输入判据（VC-160 主修）：B 侧认定后端在跑，而 C/D/E 一段都没比到 ⇒
+  // 是门禁丢了输入，不是"没有差异"。此前这条完全没人管，所以摘掉 @*Mapping
+  // 或搬走 com.feige.v2.web 都能让整条后端形状对账静默消失。
+  const shapeGaps = []
+  if (shape.status !== 'OK') shapeGaps.push(shape.reason)
+  if (backend.declared.size === 0) shapeGaps.push('B 侧 @*Mapping 解析出 0 条路由')
+  if (bodies.checked + responses.compared + responses.unresolved === 0) {
+    shapeGaps.push(`D 比了 ${bodies.checked}/${bodies.total} 条请求体、E 比了 ${responses.compared}/${responses.candidates} 条响应体、C 解析到 ${wire.records} 个记录声明`)
+  }
+  if (backend.status === 'OK' && shapeGaps.length > 0) {
+    fail(problems, 'SHAPE_SCAN_LOST', `后端已扫到 ${backend.declared.size} 条 @*Mapping，交付层形状对账却为空 ⇒ 判"输入丢失"而非"无差异"：${shapeGaps.join('；')}`)
   }
 
 /** 顶层逗号切分记录分量（容忍嵌套泛型、注解里的括号与数组）。 */
@@ -612,9 +698,32 @@ function componentSource(src) {
   return records
 }
 
-function scanRequestBodyFields(doc, declared) {
-  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
-  const files = walkJava(webRoot)
+/** 契约里"有 JSON 请求体"的路由索引：D 段的分母从这里来。 */
+function contractBodyIndex(doc) {
+  const index = new Map()
+  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
+    for (const method of HTTP_OPERATIONS) {
+      const op = item?.[method]
+      const schemaRef = op?.requestBody?.content?.['application/json']?.schema?.$ref
+      if (!schemaRef) continue
+      const schema = doc?.components?.schemas?.[schemaRef.split('/').pop()]
+      if (!schema) continue
+      index.set(`${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}'), {
+        schema: schemaRef.split('/').pop(),
+        required: schema.required ?? [],
+        props: Object.keys(schema.properties ?? {}),
+      })
+    }
+  }
+  return index
+}
+
+function scanRequestBodyFields(doc, declared, shape) {
+  const contractBodies = contractBodyIndex(doc)
+  if (shape.status !== 'OK') {
+    return { problems: [], checked: 0, total: contractBodies.size, files: 0, records: 0, handlers: 0, status: 'SKIP' }
+  }
+  const files = shape.paths
   const records = new Map()
   const handlers = []
   for (const file of files) {
@@ -633,22 +742,6 @@ function scanRequestBodyFields(doc, declared) {
         typeName: body[2],
         file: relative(REPO, file).split(sep).join('/'),
         line: src.slice(0, match.index).split(/\r?\n/).length,
-      })
-    }
-  }
-
-  const contractBodies = new Map()
-  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
-    for (const method of HTTP_OPERATIONS) {
-      const op = item?.[method]
-      const schemaRef = op?.requestBody?.content?.['application/json']?.schema?.$ref
-      if (!schemaRef) continue
-      const schema = doc?.components?.schemas?.[schemaRef.split('/').pop()]
-      if (!schema) continue
-      contractBodies.set(`${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}'), {
-        schema: schemaRef.split('/').pop(),
-        required: schema.required ?? [],
-        props: Object.keys(schema.properties ?? {}),
       })
     }
   }
@@ -699,7 +792,7 @@ function scanRequestBodyFields(doc, declared) {
       problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key} 已用记录绑定请求体，请从 REQUEST_BODY_EXEMPTIONS 删除` })
     }
   }
-  return { problems, checked, total: contractBodies.size }
+  return { problems, checked, total: contractBodies.size, files: files.length, records: records.size, handlers: handlers.length, status: 'OK' }
 }
 
 /** 解析契约响应 schema：吃掉 allOf / 数组 / $ref 包装，拿到对象本体。 */
@@ -734,11 +827,13 @@ function componentType(raw) {
   return (inner ? inner[1] : type).replace(/\[\]$/, '')
 }
 
-function scanResponseFields(doc, declared) {
-  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
+function scanResponseFields(doc, declared, shape) {
+  if (shape.status !== 'OK') {
+    return { problems: [], compared: 0, unresolved: 0, candidates: 0, files: 0, records: 0, handlers: 0, status: 'SKIP' }
+  }
   const records = new Map()
   const handlers = new Map()
-  for (const file of walkJava(webRoot)) {
+  for (const file of shape.paths) {
     const src = readFileSync(file, 'utf8')
     for (const match of src.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
       const components = splitComponents(match[2]).map((raw) => ({
@@ -760,6 +855,7 @@ function scanResponseFields(doc, declared) {
   const problems = []
   let compared = 0
   let unresolved = 0
+  let candidates = 0
   for (const [path, item] of Object.entries(doc?.paths ?? {})) {
     for (const method of HTTP_OPERATIONS) {
       const op = item?.[method]
@@ -769,8 +865,11 @@ function scanResponseFields(doc, declared) {
       const okEntry = Object.entries(op.responses ?? {}).find(([code]) => code.startsWith('2') && code !== '204')
       const jsonSchema = okEntry?.[1]?.content?.['application/json']?.schema
       if (!jsonSchema) continue
-      const returnType = handlers.get(key)
-      const rootName = (returnType ?? '').match(/([A-Za-z0-9_]+)(?:<([A-Za-z0-9_]+)>)?$/)?.[1]
+      // 走到这里 = 契约有声明、后端已实现、没被豁免 —— E 段本轮**该**比这一条。
+      // 没有这个计数，"一条都该比"与"比了且零漂移"在输出上是同一个形状。
+      candidates += 1
+      const returnType = handlers.get(key) ?? ''
+      const rootName = returnType.match(/([A-Za-z0-9_]+)(?:<([A-Za-z0-9_]+)>)?$/)?.[1]
       const rootCandidates = [rootName, returnType.match(/<([A-Za-z0-9_]+)>/)?.[1]].filter(Boolean)
       const rootRecord = rootCandidates.map((name) => records.get(name)).find(Boolean)
       if (!rootRecord) {
@@ -813,7 +912,7 @@ function scanResponseFields(doc, declared) {
       }
     }
   }
-  return { problems, compared, unresolved }
+  return { problems, compared, unresolved, candidates, files: shape.files, records: records.size, handlers: handlers.size, status: 'OK' }
 }
 
 function declaredCovers(declared, key) {
@@ -844,13 +943,31 @@ function sameTemplate(left, right) {
     if (operations.has(key)) fail(problems, 'STALE_ALLOWLIST', `${key} 已在契约中，请从 CLIENT_ONLY_WITH_REASON 中删除`)
   }
 
+  // verdict 三态：PASS 之外一律不许被读成"已通过"（VC-160）。SKIP 段单独点名，
+  // 这样 CI 与人都能区分"比了 101 条且一致"与"一条都没比"。
+  const skipped = []
+  if (backend.status !== 'OK') skipped.push(`B 后端=${backend.status}`)
+  if (shape.status !== 'OK') skipped.push('C/D/E 交付层形状=SKIP')
+  if (bodies.checked === 0) skipped.push('D 请求体=0 对账')
+  if (responses.compared === 0) skipped.push('E 响应体=0 对账')
+  const verdict = problems.length > 0 ? 'FAIL' : (skipped.length > 0 ? 'PASS_WITH_SKIP' : 'PASS')
+
   const summary = {
+    // 每段的 status 只回答"输入可得吗"；"这轮到底比了多少"看同段的 checked/compared/candidates，
+    // 一条都没比的段会进 skippedSegments —— 三者合起来才允许判绿。
+    verdict,
+    skippedSegments: skipped,
     contractOperations: operations.size,
     contractPaths: contractByPath.size,
     client: { files: client.summary.files, calls: client.summary.calls, bound: client.used.size, unresolvedExpressions: client.summary.unresolved },
-    backend: backend.status === 'SKIP'
-      ? { status: 'SKIP', reason: backend.reason }
-      : { status: 'OK', controllers: backend.declared.size },
+    backend: { status: backend.status, reason: backend.reason, mappings: backend.declared.size, coverage },
+    shape: { status: shape.status, root: rel(SHAPE_ROOT), javaFiles: shape.files, reason: shape.reason },
+    wire: { status: wire.status, records: wire.records, hits: wire.hits.length },
+    bodies: { status: bodies.status, checked: bodies.checked, total: bodies.total, handlers: bodies.handlers, records: bodies.records },
+    responses: {
+      status: responses.status, compared: responses.compared, candidates: responses.candidates,
+      unresolved: responses.unresolved, drift: responses.problems.length, ratchetMaximum: RESPONSE_DRIFT_MAXIMUM,
+    },
     registeredContractOnly: registered,
     unregisteredDifferences: unregistered.length,
     problems: problems.length,
@@ -860,14 +977,21 @@ function sameTemplate(left, right) {
   else {
     console.log(`[check-contract-sync] 契约 ${summary.contractOperations} 个操作 / ${summary.contractPaths} 条路径`)
     console.log(`[check-contract-sync] A 前端：${summary.client.files} 个文件、${summary.client.calls} 个调用点、绑定 ${summary.client.bound} 条契约路由、登记未调用 ${summary.registeredContractOnly} 条`)
-    if (backend.status === 'SKIP') {
-      console.log(`[check-contract-sync] B 后端：SKIP —— ${backend.reason}`)
-      console.log('[check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）')
+    if (backend.status === 'OK') {
+      console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.mappings} 个 @*Mapping 已比对` +
+        `，前端在调的 ${coverage.consumed} 条已实现 ${coverage.implemented} 条（下限 ${coverage.minimum}）`)
+      if (coverage.missing > 0) {
+        console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${coverage.missing} 条` +
+          `${listMissing ? '：' + coverage.keys.join(', ') : '（--list-missing 展开）'}`)
+      }
     } else {
-      console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.controllers} 个 @*Mapping 已比对`)
+      console.log(`[check-contract-sync] B 后端：${backend.status} —— ${backend.reason}`)
+      console.log(`[check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）`)
     }
-    console.log(`[check-contract-sync] D 请求体字段：${bodies.checked}/${bodies.total} 条有请求体的路由已完成分量对账`)
-    console.log(`[check-contract-sync] E 响应体字段：${responses.compared} 条完成对账，${responses.unresolved} 条返回类型不是本层记录（未判分）`)
+    console.log(`[check-contract-sync] C 线格式：${shape.status === 'OK' ? `OK —— ${shape.files} 个 Java 文件、${wire.records} 个记录声明` : `SKIP —— ${shape.reason}`}，命中 ${wire.hits.length} 处`)
+    // 打印行的状态一律按"这轮到底比了多少"给，不许在零对账时自称 OK。
+    console.log(`[check-contract-sync] D 请求体字段：${bodies.checked > 0 ? 'OK' : 'SKIP'} —— ${bodies.checked}/${bodies.total} 条有请求体的路由完成分量对账（${bodies.records} 个记录、${bodies.handlers} 个 handler）`)
+    console.log(`[check-contract-sync] E 响应体字段：${responses.compared > 0 ? 'OK' : 'SKIP'} —— 该比 ${responses.candidates} 条，比了 ${responses.compared} 条，${responses.unresolved} 条返回类型不是本层记录（未判分），漂移 ${responses.problems.length}/${RESPONSE_DRIFT_MAXIMUM}`)
   }
 
   if (problems.length > 0) {
@@ -875,14 +999,174 @@ function sameTemplate(left, right) {
     console.error(`[check-contract-sync] 失败：${problems.length} 项未登记差异`)
     process.exit(1)
   }
-  if (requireBackend && backend.status === 'SKIP') {
-    console.error('[check-contract-sync] 失败：--require-backend 指定下后端未接线不可跳过')
+  if (requireBackend && backend.status !== 'OK') {
+    console.error(`[check-contract-sync] 失败：--require-backend 指定下后端未对账（${backend.status}）不可跳过`)
     process.exit(1)
   }
-  console.log(`[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=${backend.status}`)
+  if (!asJson) {
+    console.log(`[check-contract-sync] ${verdict === 'PASS' ? '通过' : '通过但有段未对账'}：A 侧无断链，未登记差异 0；backend=${backend.status} shape=${shape.status}` +
+      (skipped.length > 0 ? ` ⚠️ 未对账段：${skipped.join('、')}` : ''))
+  }
 }
 
-main().catch((error) => {
-  console.error(`[check-contract-sync] 异常：${error.message}`)
+// ==================== 自证：坏样本（--selftest） ====================
+/*
+ * 本仓纪律：门禁脚本自己的判据腐烂是历史 P0 来源，所以每条新判据都要有"能失败"的样本。
+ * 夹具是**真实子树的拷贝**再施加变异，不是手搓入参 —— 手搓的样本只能证明"我以为的输入"，
+ * 证明不了"现网形状下这条判据会响"。
+ * 关键设计：每个夹具都拷入**本文件当前磁盘内容**并作为子进程运行，
+ * 所以改坏本文件的任何一条判据，selftest 加载的就是被改坏的那一份（变异检验因此自证）。
+ */
+
+const SELF_PATH = fileURLToPath(import.meta.url)
+const SELF_REL = relative(REPO, SELF_PATH)
+const FIXTURE_SUBTREES = [
+  CONTRACT,
+  join(REPO, 'packages', 'api-contract', 'package.json'),
+  ...CLIENT_ROOTS,
+  BACKEND_ROOT,
+]
+
+/** 真实路径 → 夹具内路径（同一相对位置）。 */
+function inFixture(dir, absPath) {
+  return join(dir, relative(REPO, absPath))
+}
+
+function scriptCopyOf(dir) {
+  return inFixture(dir, SELF_PATH)
+}
+
+function buildFixture(dir) {
+  mkdirSync(dir, { recursive: true })
+  for (const abs of FIXTURE_SUBTREES) cpSync(abs, inFixture(dir, abs), { recursive: true })
+  const script = scriptCopyOf(dir)
+  mkdirSync(dirname(script), { recursive: true })
+  cpSync(SELF_PATH, script)
+  // 契约解析要 yaml：链接真实 node_modules，失败则去引用拷贝（Linux runner 走这条）。
+  const link = inFixture(dir, join(REPO, 'packages', 'api-contract', 'node_modules'))
+  const target = realpathSync(join(REPO, 'packages', 'api-contract', 'node_modules'))
+  mkdirSync(dirname(link), { recursive: true })
+  try {
+    symlinkSync(target, link, 'junction')
+  } catch {
+    cpSync(target, link, { dereference: true, recursive: true })
+  }
+}
+
+/** 改夹具里那份脚本的常量：模拟"操作者照门禁的建议去动棘轮"这个真实动作。 */
+function retuneConstant(dir, name, value) {
+  const script = scriptCopyOf(dir)
+  const src = readFileSync(script, 'utf8')
+  const next = src.replace(new RegExp(`^(const ${name} = )\\d+`, 'm'), `$1${value}`)
+  if (next === src) throw new Error(`自证探针失效：夹具脚本里找不到可改的常量 ${name}`)
+  writeFileSync(script, next)
+}
+
+const MUTATIONS = {
+  pristine: () => ({}),
+  stripMappings(dir) {
+    let touched = 0
+    for (const file of walkJava(inFixture(dir, BACKEND_ROOT))) {
+      const src = readFileSync(file, 'utf8')
+      const next = src.replace(/@(Get|Post|Put|Patch|Delete|Request)Mapping\b(\([^)]*\))?/g, '')
+      if (next !== src) {
+        writeFileSync(file, next)
+        touched += 1
+      }
+    }
+    return { 摘除带注解的文件: touched }
+  },
+  moveShapeRoot(dir) {
+    const from = inFixture(dir, SHAPE_ROOT)
+    cpSync(from, join(dirname(from), 'rest'), { recursive: true })
+    rmSync(from, { recursive: true, force: true })
+    return { 交付层包改名: 'com.feige.v2.web → com.feige.v2.rest' }
+  },
+  deleteShapeRoot(dir) {
+    rmSync(inFixture(dir, SHAPE_ROOT), { recursive: true, force: true })
+    return { 删除: rel(SHAPE_ROOT) }
+  },
+  deleteClients(dir) {
+    for (const root of CLIENT_ROOTS) rmSync(inFixture(dir, root), { recursive: true, force: true })
+    return { 删除: 'apps/*/src/v2' }
+  },
+  /** 只改夹具里那份脚本的常量，并回报改了什么（日志要能自证样本施加了什么变异）。 */
+  retune(name, value) {
+    return (dir) => {
+      retuneConstant(dir, name, value)
+      return { [name]: value }
+    }
+  },
+}
+
+/** 每条样本 = 一个"门禁必须给出明确结论"的形状。verdict/exit/must* 共同构成期望。 */
+const SELFTEST_SAMPLES = [
+  { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: () => MUTATIONS.pristine(), expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
+  { id: 'S2-backend-unwired', note: '后端 @*Mapping 全摘：覆盖下限 110 却扫到 0 条', mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
+  { id: 'S3-unwired-ratchet-zero', note: '同 S2 且把 E 棘轮改成 0（VC-160 原假绿入口：旧版在此判"通过"）', mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', 0)(d)); return m }, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'], mustNotInclude: ['[check-contract-sync] 通过'] } },
+  { id: 'S4-shape-root-moved', note: '交付层包重命名 web→rest，Controller 一条没动（旧版在此抛未捕获异常）', mutate: MUTATIONS.moveShapeRoot, expect: { exit: 1, mustInclude: ['SHAPE_SCAN_LOST', '包路径漂移'], mustNotInclude: ['异常'] } },
+  { id: 'S5-shape-root-deleted', note: '交付层目录整体删除', mutate: MUTATIONS.deleteShapeRoot, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
+  { id: 'S6-client-missing', note: 'apps/*/src/v2 被清空：A 侧无输入', mutate: MUTATIONS.deleteClients, expect: { exit: 1, mustInclude: ['CLIENT_MISSING'] } },
+  { id: 'S7-coverage-floor-bites', note: '覆盖下限抬到 111（现网 110）：棘轮仍必须响', mutate: MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 111), expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_REGRESSION'] } },
+  { id: 'S8-response-ratchet-bites', note: 'E 棘轮压到 2（现网漂移 3）：涨棘轮必须响', mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', 2), expect: { exit: 1, mustInclude: ['RESPONSE_DRIFT_REGRESSION'] } },
+  { id: 'S9-stale-allowlist-bites', note: 'E 棘轮抬到 5（现网漂移 3、比了 101 条）：比过之后才许建议改小', mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', 5), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST'] } },
+  { id: 'S10-greenfield-skip', note: '覆盖下限归零 + 后端全摘 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**再建议改小 E 棘轮', mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
+]
+
+function runFixture(dir, args) {
+  const res = spawnSync(process.execPath, [SELF_REL, ...args], { cwd: dir, encoding: 'utf8' })
+  return { exit: res.status ?? -1, out: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.replace(/\r\n/g, '\n') }
+}
+
+function selftest() {
+  if (FIXTURE_SUBTREES.some((abs) => !existsSync(abs))) {
+    console.error('[selftest] 探针失效：真实子树不全，夹具无从构建（不要拿缺输入当通过）')
+    process.exit(1)
+  }
+  const root = join(tmpdir(), `fg-contract-selftest-${process.pid}`)
+  rmSync(root, { recursive: true, force: true })
+  const failures = []
+  let ran = 0
+  for (const sample of SELFTEST_SAMPLES) {
+    const dir = join(root, sample.id)
+    buildFixture(dir)
+    const mutation = sample.mutate(dir) ?? {}
+    const gate = runFixture(dir, [])
+    ran += 1
+    const misses = []
+    if (gate.exit !== sample.expect.exit) misses.push(`退出码期望 ${sample.expect.exit} 实得 ${gate.exit}`)
+    for (const needle of sample.expect.mustInclude ?? []) {
+      if (!gate.out.includes(needle)) misses.push(`输出缺 ${needle}`)
+    }
+    for (const needle of sample.expect.mustNotInclude ?? []) {
+      if (gate.out.includes(needle)) misses.push(`输出不得出现 ${needle}`)
+    }
+    if (sample.expect.verdict) {
+      const needle = sample.expect.verdict === 'PASS' ? '[check-contract-sync] 通过：' : '[check-contract-sync] 通过但有段未对账'
+      if (!gate.out.includes(needle)) misses.push(`verdict 期望 ${sample.expect.verdict}，未打印对应结论行`)
+    }
+    const badge = misses.length === 0 ? '✔' : '✘'
+    console.log(`${badge} ${sample.id}｜exit=${gate.exit}｜${JSON.stringify(mutation)}｜${misses.length === 0 ? (sample.expect.mustInclude ?? []).join('/') || 'PASS' : misses.join(' + ')}`)
+    if (misses.length > 0) failures.push({ id: sample.id, note: sample.note, misses, output: gate.out })
+    rmSync(dir, { recursive: true, force: true })
+  }
+  rmSync(root, { recursive: true, force: true })
+  console.log(`[selftest] 分母：${SELFTEST_SAMPLES.length} 条样本｜实跑 ${ran} 条｜未达期望 ${failures.length} 条`)
+  if (ran !== SELFTEST_SAMPLES.length) {
+    console.error('[selftest] 探针失效：实跑条数与样本数不一致，判绿无效')
+    process.exit(1)
+  }
+  for (const failure of failures) console.error(`[selftest] ${failure.id} 未被判住：${failure.note}\n${failure.output}`)
+  if (failures.length > 0) {
+    console.error(`[selftest] 失败：${failures.length} 条坏样本没被检出 ⇒ 新判据失效`)
+    process.exit(1)
+  }
+  console.log('[selftest] 通过：全部坏样本均被检出')
+}
+
+const selftestRequested = process.argv.includes('--selftest')
+if (selftestRequested) selftest()
+else main().catch((error) => {
+  console.error(`[check-contract-sync] 异常：${error.stack ?? error.message}`)
   process.exit(1)
 })
