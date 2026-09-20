@@ -66,9 +66,22 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- FlywayEndpoint 的描述符里 getState() 返回 org.flywaydb.core.api.MigrationState，
+             迁移判据要用它区分 applied/failed，类型引用避不开（不是拿来开连接查业务表）。 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 迁移判据的适配器测试跑真 Flyway + 真 H2：head 取错、把 PENDING/FAILED 算进已应用条数，
+             只有在真实历史表上才测得出来；mock 描述符等于让实现自己说数字对。 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

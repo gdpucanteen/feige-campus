@@ -1,0 +1,324 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-web                                                          [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/10]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/10]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/10]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/10]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/10]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/10]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/10]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/10]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/10]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0                                         [10/10]
+[INFO]   from feige-web\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-web ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 46 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/AuthEndpointTest.java: 某些输入文件使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/AuthEndpointTest.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-web ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.feige.v2.web.config.FlywayEndpointMigrationStatusSourceTest
+04:24:12.036 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:h2:mem:empty-24c416b7-fca7-435e-8b2b-f5b400b6dbf2 (H2 2.3)
+04:24:12.073 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "PUBLIC"."flyway_schema_history" does not exist yet
+04:24:12.215 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:h2:mem:pending-31f7f3d9-8ef7-4cb1-ad31-65f6d34b4360 (H2 2.3)
+04:24:12.220 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "PUBLIC"."flyway_schema_history" does not exist yet
+04:24:12.221 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 3 migrations (execution time 00:00.002s)
+04:24:12.224 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table "PUBLIC"."flyway_schema_history" ...
+04:24:12.257 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema "PUBLIC": << Empty Schema >>
+04:24:12.262 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "1 - step"
+04:24:12.273 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "2 - step"
+04:24:12.277 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Successfully applied 2 migrations to schema "PUBLIC", now at version v2 (execution time 00:00.002s)
+04:24:12.346 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:h2:mem:failed-11fa4484-d11a-4de6-9c9e-361e33f89079 (H2 2.3)
+04:24:12.348 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "PUBLIC"."flyway_schema_history" does not exist yet
+04:24:12.348 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 2 migrations (execution time 00:00.001s)
+04:24:12.349 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table "PUBLIC"."flyway_schema_history" ...
+04:24:12.352 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema "PUBLIC": << Empty Schema >>
+04:24:12.353 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "1 - one"
+04:24:12.357 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "2 - boom"
+04:24:12.365 [main] ERROR org.flywaydb.core.internal.command.DbMigrate -- Migration of schema "PUBLIC" to version "2 - boom" failed! Please restore backups and roll back database and code!
+04:24:12.394 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:h2:mem:only-failed-f1fda2e0-911f-4876-a1b2-85af6f79d1ba (H2 2.3)
+04:24:12.395 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "PUBLIC"."flyway_schema_history" does not exist yet
+04:24:12.396 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 1 migration (execution time 00:00.001s)
+04:24:12.397 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table "PUBLIC"."flyway_schema_history" ...
+04:24:12.399 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema "PUBLIC": << Empty Schema >>
+04:24:12.400 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "1 - boom"
+04:24:12.402 [main] ERROR org.flywaydb.core.internal.command.DbMigrate -- Migration of schema "PUBLIC" to version "1 - boom" failed! Please restore backups and roll back database and code!
+04:24:12.437 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:h2:mem:multi-a-459d338b-5bdf-4d59-abc9-438b97d81d1e (H2 2.3)
+04:24:12.439 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "PUBLIC"."flyway_schema_history" does not exist yet
+04:24:12.444 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:h2:mem:multi-b-6a9e7b87-01f1-427a-8e64-fb05b7f8b6f2 (H2 2.3)
+04:24:12.446 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "PUBLIC"."flyway_schema_history" does not exist yet
+04:24:12.481 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:h2:mem:rank-66eab746-93ba-4dff-9995-e3d797af2e34 (H2 2.3)
+04:24:12.486 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "PUBLIC"."flyway_schema_history" does not exist yet
+04:24:12.487 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 10 migrations (execution time 00:00.004s)
+04:24:12.487 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table "PUBLIC"."flyway_schema_history" ...
+04:24:12.489 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema "PUBLIC": << Empty Schema >>
+04:24:12.491 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "1 - step"
+04:24:12.494 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "2 - step"
+04:24:12.496 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "3 - step"
+04:24:12.499 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "4 - step"
+04:24:12.502 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "5 - step"
+04:24:12.504 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "6 - step"
+04:24:12.507 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "7 - step"
+04:24:12.509 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "8 - step"
+04:24:12.511 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "9 - step"
+04:24:12.514 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "10 - step"
+04:24:12.515 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Successfully applied 10 migrations to schema "PUBLIC", now at version v10 (execution time 00:00.001s)
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.527 s -- in com.feige.v2.web.config.FlywayEndpointMigrationStatusSourceTest
+[INFO] Running com.feige.v2.web.config.V2WebConfigurationWiringTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.017 s -- in com.feige.v2.web.config.V2WebConfigurationWiringTest
+[INFO] Running com.feige.v2.web.rest.V2HealthProbeReachabilityTest
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+04:24:13.969 [main] INFO org.hibernate.validator.internal.util.Version -- HV000001: Hibernate Validator 8.0.3.Final
+04:24:14.886 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:14.886 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:14.895 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 7 ms
+04:24:15.255 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:15.256 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:15.256 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+04:24:15.301 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:15.301 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:15.301 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+04:24:15.319 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:15.319 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:15.319 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+04:24:15.336 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:15.337 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:15.337 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+04:24:15.338 [main] WARN org.springframework.web.servlet.PageNotFound -- No mapping for GET /api/v2/health/readnes
+04:24:15.356 [main] WARN org.springframework.web.servlet.PageNotFound -- No endpoint GET /api/v2/health/readnes.
+04:24:15.374 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:15.374 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:15.374 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+04:24:15.391 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:15.391 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:15.391 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+04:24:15.423 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:15.423 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:15.423 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+04:24:15.436 [main] INFO org.springframework.mock.web.MockServletContext -- Initializing Spring TestDispatcherServlet ''
+04:24:15.436 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Initializing Servlet ''
+04:24:15.436 [main] INFO org.springframework.test.web.servlet.TestDispatcherServlet -- Completed initialization in 0 ms
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.882 s -- in com.feige.v2.web.rest.V2HealthProbeReachabilityTest
+[INFO] Running com.feige.v2.web.rest.V2ReadinessControllerTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.214 s -- in com.feige.v2.web.rest.V2ReadinessControllerTest
+[INFO] Running com.feige.v2.web.security.GatewayGateAndTraceFilterTest
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.101 s -- in com.feige.v2.web.security.GatewayGateAndTraceFilterTest
+[INFO] Running com.feige.v2.web.security.WriteGateTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.099 s -- in com.feige.v2.web.security.WriteGateTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 39, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  0.002 s]
+[INFO] feige-kernel ....................................... SUCCESS [  0.790 s]
+[INFO] feige-contracts .................................... SUCCESS [  0.122 s]
+[INFO] feige-identity ..................................... SUCCESS [  0.141 s]
+[INFO] feige-content ...................................... SUCCESS [  0.118 s]
+[INFO] feige-social ....................................... SUCCESS [  0.153 s]
+[INFO] feige-commerce ..................................... SUCCESS [  0.122 s]
+[INFO] feige-money ........................................ SUCCESS [  0.175 s]
+[INFO] feige-platform ..................................... SUCCESS [  0.242 s]
+[INFO] feige-web .......................................... SUCCESS [ 11.561 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  13.751 s
+[INFO] Finished at: 2026-09-21T04:24:16+08:00
+[INFO] ------------------------------------------------------------------------

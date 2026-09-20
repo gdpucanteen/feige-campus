@@ -22,8 +22,9 @@ import org.springframework.web.bind.annotation.RestController;
  * 分组算过一遍（k8s 的 readinessProbe 用的就是它），再起第二套判据只会出现两个互相矛盾的结论。
  * 本类只做三件事：转译成 {@code /api/v2} 命名空间、把 UP/DOWN 映射成 200/503、如实下发当前停写状态。
  *
- * <p>响应面固定两个字段：这是一个免鉴权路径（见 {@code V2GatewayProperties} 的公开集），
- * 组件明细、依赖地址、闸门文件路径都不该出现在这里。
+ * <p>响应面刻意收窄：这是一个免鉴权路径（见 {@code V2GatewayProperties} 的公开集），
+ * 组件明细、依赖地址、闸门文件路径都不该出现在这里。两个端点各自只下发
+ * "状态 + 是否停写"与"版本 + 条数 + 是否有失败记录"，没有第四种信息。
  */
 @RestController
 @RequestMapping("/api/v2/health")
@@ -31,10 +32,12 @@ public final class V2ReadinessController {
 
     private final HealthEndpoint health;
     private final WriteGate writeGate;
+    private final MigrationStatusSource migrations;
 
-    public V2ReadinessController(HealthEndpoint health, WriteGate writeGate) {
+    public V2ReadinessController(HealthEndpoint health, WriteGate writeGate, MigrationStatusSource migrations) {
         this.health = health;
         this.writeGate = writeGate;
+        this.migrations = migrations;
     }
 
     /**
@@ -54,6 +57,35 @@ public final class V2ReadinessController {
                 .body(new ReadinessView(probe.getStatus().getCode(), writeGate.frozen()));
     }
 
+    /**
+     * 开写前的"线上库到没到 head"判据（切换脚本第 4 步）。
+     *
+     * <p>字段名对齐 {@code blue-green-deploy.ps1} 已实现的解析顺序
+     * （{@code currentVersion | current | version | migrationsApplied}），不新造一套。
+     *
+     * <p>刻意不提供 {@code /api/v2/admin/migrations/status} 那个原设计路径：它在鉴权前缀下，
+     * 而发布脚本发的是匿名 GET —— 实现出来也只会拿到 401。判据必须落在免鉴权 + 闸门豁免的
+     * {@code /api/v2/health/} 下才可用（见 {@code V2GatewayProperties} 的公开集）。
+     */
+    @GetMapping("/migrations")
+    public ResponseEntity<MigrationView> migrations() {
+        MigrationStatusSource.MigrationStatus snapshot = migrations.snapshot();
+        if (!snapshot.available()) {
+            // 拿不到可信事实时不返回 200 + 空版本：那会被脚本读成"版本不一致"以外的任何东西，
+            // 甚至被下一个只判 HTTP 200 的检查读成通过。
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(new MigrationView(null, 0, snapshot.failed(), snapshot.reason()));
+        }
+        HttpStatus status = snapshot.failed()
+                ? HttpStatus.SERVICE_UNAVAILABLE   // 有失败记录：禁止跳版本，必须人工修复后重跑
+                : HttpStatus.OK;
+        return ResponseEntity.status(status).body(new MigrationView(
+                snapshot.currentVersion(), snapshot.migrationsApplied(), snapshot.failed(), null));
+    }
+
     public record ReadinessView(String status, boolean writeFrozen) {
+    }
+
+    public record MigrationView(String currentVersion, int migrationsApplied, boolean failed, String reason) {
     }
 }

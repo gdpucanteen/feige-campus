@@ -260,3 +260,29 @@ $ node scripts/v2/check-schema-catalog.mjs
 - **越界登记**：`server-v2/feige-bootstrap/src/main/resources/application.yml` 属 L6 名下，
   本笔新增 2 行（`release.write-gate-file` 绑定、`group.readiness.include`）。均为新增、可单独回滚，
   回滚它们会让 `verify-deploy` 的 3 条新判据重新变红（期望行为）。**请 L1 入账时点名 L6 复核。**
+
+## 14. 2026-09-21 L8 续（VC-175）：B-1 关闭 —— 迁移判据落地并可被证明
+
+证据：`docs/evidence/VC-175/execution.md`。运行时与树身份：`Temurin 21.0.11+10` /
+`Maven 3.9.16`（离线）/ `Flyway 11.7.2` / `H2 2.3.232` / `node v26.4.0`；
+工作树 `qoder/L8-0921`，基线 `db93eb45`。
+
+- **B-1 关闭**：`GET /api/v2/health/migrations` 落地（事实来源是 actuator 的 `FlywayEndpoint`）。
+  刻意**不**实现清单原来写的那条 `/api/v2/admin/migrations/status` —— 该前缀要鉴权而发布脚本发匿名
+  GET，实现出来必然 401，表现与"没实现"完全一样。路径改在 `ConfigMap` 与本节同步。
+- `verify-deploy.ps1 -Environment staging`：**59 PASS / 1 FAIL → 60 PASS / 0 FAIL**。
+  §13 里那句"那 1 项 FAIL 是真阻塞"到此闭环；FAIL→0 是靠补实现，不是靠放宽判据。
+- **实现期才发现的一个假绿**：Flyway 的 `FAILED` 行 `isApplied()` 也是 `true` 且占一个
+  `installed_rank`（从 flyway-core 11.7.2 字节码读出）。上一版写法会把没跑成的迁移算进条数并让它当 head，
+  于是"线上已到 V23"能在一支失败的迁移上成立。已改为失败行既不计数也不占 head，另加 `ONLY_FAILED_MIGRATION`
+  原因码与"读不出历史表 → 503"。
+- **判定力**：真 Flyway + 真 H2 历史表 9 条用例；真过滤器链 + 生产默认名单的可达性 4 条
+  （含 401/426/WRITE_FROZEN 三个对照组）；装配 3 条。变异 **13/13 全部在行为上检出**，
+  其中 `A3` 专门把 head 改回"版本字符串字典序"——只有那条 V1..V10 夹具的用例会红。
+- **又一枚假绿样本**：`-Dtest=A+B+C` 用 `+` 分隔时 surefire 一条都没选中却 `BUILD SUCCESS`
+  （`docs/evidence/VC-175/mvn-run3.txt`）。变异脚本因此增加"分母为 0 记探针失效"这条判据；
+  与 §13 的 `-Pintegration` 是同族，都是"退出码绿但没跑东西"。
+- 回归：reactor `verify` **1570 tests / 0 failures**（上卡 1550 + 本卡 20），`-Pci` 下
+  `BugInstance size is 0` × 11 个模块，`V2ModuleArchitectureTest` 9 条仍绿（交付层未直接注入 `Flyway`）。
+- **仍未关**：B-2 指标 0/14（VC-176）、B-3 无进程级证据、B-4 无 staging/生产。
+  本卡所有结论止步于"单测 + 清单一致"，四条真机动作已写成可执行清单放在 VC-175 证据第 4 节。

@@ -154,10 +154,12 @@ V2 全部为 quorum queue，`money/trade/job` 额外 `x-single-active-consumer=t
 |---|---|---|
 | `GET /api/v2/health/ready` | 开写门禁（第 4、6 节） | ✅ 已实现（`V2ReadinessController`，转发 Boot 的 readiness 分组）。缺失时曾表现为切换脚本第 5 步恒 404 |
 | 读 `FEIGE_V2_WRITE_GATE_FILE` 并拒绝写方法（10007） | k8s 形态停写 | ✅ 已实现（`WriteGate`，每请求重读挂载文件）。缺失时曾表现为 patch ConfigMap 静默无效 |
-| `GET /api/v2/admin/migrations/status` | 迁移版本与 head 校验 | ⬜ **仍缺，且按现路径实现也不可用**：该前缀要鉴权，而发布脚本发的是匿名 GET ⇒ 必然 401。落地时应挪到 `/api/v2/health/` 下并同步 `FEIGE_V2_MIGRATION_PROBE_PATH`。缺它时表现为禁止开写（fail-closed，可接受但切换做不完）|
+| 迁移版本与 head 校验（原设计路径 `/api/v2/admin/migrations/status`） | 开写门禁第 4 步 | ✅ 已实现，但**刻意不在原路径**：`/api/v2/admin/**` 要鉴权，而发布脚本发的是匿名 GET ⇒ 实现出来必然 401。落在 `GET /api/v2/health/migrations`（`V2ReadinessController`），事实来源是 actuator 的 `FlywayEndpoint`，按 `installed_rank` 取 head；`FEIGE_V2_MIGRATION_PROBE_PATH` 已同步。拿不到可信事实（端点缺席 / 无 Flyway bean / 历史表读不出 / 多库歧义 / 只有失败记录）一律 503 并带原因码 |
 | actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | 三探针 + 指标 | ✅ 已在 `application.yml`；**并且 readiness 分组现在显式含 `db,redis,rabbit`** —— 只开 `probes.enabled` 而不在 `group.readiness.include` 里列依赖探针时，MySQL 全挂也报 UP |
 | `feige_v2_*` 指标（OBSERVABILITY.md 第 3 节） | 告警与观察窗口判据 | ⬜ `v2-alerts.yml` 引用 14 个 `feige_v2_*` 指标名，`server-v2/**/*.java` 里注册数为 **0/14**（逐名 grep，2026-09-21 实测）。缺它时规则无数据，`absent()` 类告警会把"没有指标"报成"链路停摆" |
 
-> 前两行以前只是"表格里写着待补"，没有任何东西会因此变红 —— 这正是它能长期存在的原因。
+> 前四行以前只是"表格里写着待补"，没有任何东西会因此变红 —— 这正是它能长期存在的原因。
 > 现在 `scripts/v2/verify-deploy.ps1` 第 6 节会跨产物核对：清单引用的每个切换判据端点，
 > 必须既有 Java 映射、又在免鉴权公开集里，否则门禁直接把切换挡住。
+> 最后一行（指标）仍是 ⬜，且它不在第 6 节的覆盖面里：判据端点是"路径↔实现"的对应，
+> 指标是"规则↔注册"的对应，后者还没有门禁，所以它只能靠这张表被人看见。

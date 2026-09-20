@@ -4,11 +4,14 @@ import java.util.List;
 
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.rest.MigrationStatusSource;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.feige.v2.web.security.V2GatewayGateFilter;
 import com.feige.v2.web.security.WriteGate;
 import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.actuate.flyway.FlywayEndpoint;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -59,6 +62,19 @@ public class V2WebConfiguration {
     @Bean
     WriteGate writeGate(V2GatewayProperties gateway) {
         return WriteGate.fileBacked(gateway.writeFrozen(), gateway.writeGateFile());
+    }
+
+    /**
+     * 迁移事实的读法收敛成一个端口，控制器才能在无进程的情况下被证明会 fail-closed。
+     *
+     * <p>用 {@link ObjectProvider} 而不是直接注入：{@code FlywayEndpointAutoConfiguration} 带
+     * {@code @ConditionalOnAvailableEndpoint}，只改一行配置把 flyway 端点收起来就会让这个 bean
+     * 无从注入 —— 直接依赖它等于"关掉一个 actuator 端点，整个后端起不来"。缺席改为在判据侧
+     * 上报 {@code NO_FLYWAY_ENDPOINT} 并返回 503，切换脚本照样不开写。
+     */
+    @Bean
+    MigrationStatusSource migrationStatusSource(ObjectProvider<FlywayEndpoint> flyway) {
+        return new FlywayEndpointMigrationStatusSource(flyway.getIfAvailable());
     }
 
     @Bean

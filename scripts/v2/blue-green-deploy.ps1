@@ -11,7 +11,7 @@
       1 清单门禁     verify-deploy.ps1
       2 镜像校验     待切换镜像可解析、tag 非 latest、与清单渲染结果一致
       3 停写         边缘闸门（compose: nginx gate 文件；k8s: feige-v2-write-gate ConfigMap）
-      4 迁移校验     GET /api/v2/admin/migrations/status 与本地 Flyway 目录 head 比对
+      4 迁移校验     GET /api/v2/health/migrations 与本地 Flyway 目录 head 比对
       5 只读健康检查  GET /api/v2/health/ready + 全部副本 readiness
       6 开写         恢复闸门并回读确认
       7 观察窗口     按 OBSERVABILITY.md 阈值轮询 Prometheus，越界立即关写入口
@@ -63,6 +63,10 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
 }
 $composeFile = Join-Path $Root 'docker-v2\docker-compose.yml'
 $gateFile    = Join-Path $Root 'docker-v2\nginx\gate\write-enabled'
+# 两条切换判据的路径集中在这里：第 4/5 步与 DryRun 打印必须指同一个端点，
+# 分头写字面量就会出现"文档说 A、脚本查 B、Java 服务 C"那种三方不一致（本轮就是这么发现的）。
+$readyProbe     = '/api/v2/health/ready'
+$migrationProbe = '/api/v2/health/migrations'
 $migrationDir = Join-Path $Root 'server-v2\feige-bootstrap\src\main\resources\db\migration'
 $k8sNamespace = 'feige-v2-staging'
 if ($Environment -eq 'production') { $k8sNamespace = 'feige-v2-prod' }
@@ -271,11 +275,11 @@ if ([string]::IsNullOrWhiteSpace($ExpectedMigrationVersion)) {
 }
 Write-Log ("本地 Flyway head = {0}（期望线上到达同一版本）" -f $ExpectedMigrationVersion)
 if ($DryRun) {
-    Write-Log ("DryRun：将 GET {0}/api/v2/admin/migrations/status 并比对 head" -f $BaseUrl) 'SKIP'
+    Write-Log ("DryRun：将 GET {0}{1} 并比对 head" -f $BaseUrl, $migrationProbe) 'SKIP'
 } else {
-    $m = Invoke-HttpGet -Url ($BaseUrl.TrimEnd('/') + '/api/v2/admin/migrations/status')
+    $m = Invoke-HttpGet -Url ($BaseUrl.TrimEnd('/') + $migrationProbe)
     if ($m.Status -ne 200) {
-        Stop-AndHold ("迁移状态端点不可用（HTTP {0}）：{1} —— 该端点是开写门禁的硬前置，需 Java 侧补 /api/v2/admin/migrations/status" -f $m.Status, $m.Body) 14
+        Stop-AndHold ("迁移状态判据不可用（HTTP {0}）：{1} —— 它是开写门禁的硬前置，拿不到可信事实就不开写" -f $m.Status, $m.Body) 14
     }
     $mj = $null
     try { $mj = ConvertFrom-Json $m.Body } catch { Stop-AndHold '迁移状态响应不是合法 JSON' 14 }
@@ -299,19 +303,19 @@ if ($DryRun) {
 # ---------------------------------------------------------------- 5 V2 只读健康检查
 Start-Step 'V2 只读健康检查（能否开写的判据）'
 if ($DryRun) {
-    Write-Log ("DryRun：将轮询 GET {0}/api/v2/health/ready 至多 {1}s" -f $BaseUrl, $ReadyTimeoutSeconds) 'SKIP'
+    Write-Log ("DryRun：将轮询 GET {0}{1} 至多 {2}s" -f $BaseUrl, $readyProbe, $ReadyTimeoutSeconds) 'SKIP'
 } else {
     $deadline = (Get-Date).AddSeconds($ReadyTimeoutSeconds)
     $ready = $false
     $lastBody = ''
     while ((Get-Date) -lt $deadline) {
-        $h = Invoke-HttpGet -Url ($BaseUrl.TrimEnd('/') + '/api/v2/health/ready')
+        $h = Invoke-HttpGet -Url ($BaseUrl.TrimEnd('/') + $readyProbe)
         $lastBody = $h.Body
         if ($h.Status -eq 200) { $ready = $true; break }
         Start-Sleep -Seconds 5
     }
     if (-not $ready) { Stop-AndHold ("只读健康检查未通过：{0}" -f $lastBody) 15 }
-    Write-Log '/api/v2/health/ready = 200' 'PASS'
+    Write-Log ("{0} = 200" -f $readyProbe) 'PASS'
 
     if ($Topology -eq 'k8s') {
         $line = & kubectl -n $k8sNamespace get deploy feige-v2-backend -o 'jsonpath={.status.readyReplicas}/{.spec.replicas}' 2>&1 | Out-String

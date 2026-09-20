@@ -91,7 +91,65 @@ class V2ReadinessControllerTest {
     }
 
     private V2ReadinessController controller(ApplicationContext context, boolean frozen) {
-        return new V2ReadinessController(context.getBean(HealthEndpoint.class), WriteGate.fromStartupConfig(frozen));
+        return new V2ReadinessController(context.getBean(HealthEndpoint.class), WriteGate.fromStartupConfig(frozen),
+                () -> MigrationStatusSource.MigrationStatus.available("23", 23, false));
+    }
+
+    private V2ReadinessController controller(ApplicationContext context, boolean frozen,
+                                             MigrationStatusSource migrations) {
+        return new V2ReadinessController(context.getBean(HealthEndpoint.class),
+                WriteGate.fromStartupConfig(frozen), migrations);
+    }
+
+    // ------------------------------------------------------------- 迁移判据（开写门禁第 4 步）
+
+    @Test
+    @DisplayName("迁移到位时 200，并下发脚本认得的 currentVersion / migrationsApplied")
+    void migrationsReportsHead() {
+        runner(AcceptingIndicator.class).run(context -> {
+            var response = controller(context, false,
+                    () -> MigrationStatusSource.MigrationStatus.available("23", 23, false)).migrations();
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getBody().currentVersion()).isEqualTo("23");
+            assertThat(response.getBody().migrationsApplied()).isEqualTo(23);
+            assertThat(response.getBody().failed()).isFalse();
+        });
+    }
+
+    @Test
+    @DisplayName("存在失败迁移记录 = 503，禁止跳版本继续")
+    void migrationsRefuseWhenFailed() {
+        runner(AcceptingIndicator.class).run(context -> {
+            var response = controller(context, false,
+                    () -> MigrationStatusSource.MigrationStatus.available("22", 22, true)).migrations();
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(response.getBody().failed()).isTrue();
+        });
+    }
+
+    @Test
+    @DisplayName("拿不到可信迁移事实时不得回 200：NO_FLYWAY_BEAN 与\"版本为空\"必须能区分")
+    void migrationsFailClosedWhenSourceUnusable() {
+        runner(AcceptingIndicator.class).run(context -> {
+            var response = controller(context, false,
+                    () -> MigrationStatusSource.MigrationStatus.unavailable("NO_FLYWAY_BEAN")).migrations();
+            assertThat(response.getStatusCode())
+                    .as("空上下文若回 200 + null 版本，脚本会停在\"不是合法 JSON\"或误判成版本不一致")
+                    .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(response.getBody().currentVersion()).isNull();
+            assertThat(response.getBody().reason()).isEqualTo("NO_FLYWAY_BEAN");
+        });
+    }
+
+    @Test
+    @DisplayName("迁移判据也不下发库地址/连接串，只下发三个业务字段加原因")
+    void migrationsResponseCarriesNoConnectionDetails() throws Exception {
+        runner(RejectingIndicator.class).run(context -> {
+            String json = mapper.writeValueAsString(controller(context, false,
+                    () -> MigrationStatusSource.MigrationStatus.available("23", 23, false))
+                    .migrations().getBody());
+            assertThat(json).doesNotContain("mysql").doesNotContain("3306").doesNotContain("jdbc");
+        });
     }
 
     private ApplicationContextRunner runner(Class<?> indicator) {
