@@ -228,16 +228,30 @@ public abstract class V2EndToEndFixture {
     /** 非 JSON 正文（安全用例里的注入/XSS 探针按原文发，不让序列化替我"洗干净"）。 */
     protected Response sendRaw(String method, String path, String bearer, String idempotencyKey, String body,
                               String contentType, String clientVersion) {
-        return dispatch(method, path, bearer, idempotencyKey, body, contentType, clientVersion);
+        return dispatch(method, path, bearer, idempotencyKey, body, contentType, clientVersion, null);
+    }
+
+    /** 带 Origin 的原始请求：CSRF/CORS 口径要用浏览器同源语义打给真闸门。 */
+    protected Response sendRawWithOrigin(String method, String path, String bearer, String idempotencyKey,
+                                         String body, String contentType, String clientVersion, String origin) {
+        return dispatch(method, path, bearer, idempotencyKey, body, contentType, clientVersion, origin);
     }
 
     /** 唯一入口：{@code clientVersion == null} 时<b>不发</b>该头（426 闸门用例就靠这个）。 */
     private Response dispatch(String method, String path, String bearer, String idempotencyKey, String body,
                               String contentType, String clientVersion) {
+        return dispatch(method, path, bearer, idempotencyKey, body, contentType, clientVersion, null);
+    }
+
+    private Response dispatch(String method, String path, String bearer, String idempotencyKey, String body,
+                              String contentType, String clientVersion, String originHeader) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(origin + path))
                 .timeout(Duration.ofSeconds(30));
         if (clientVersion != null) {
             builder.header("X-Client-Version", clientVersion);
+        }
+        if (originHeader != null) {
+            builder.header("Origin", originHeader);
         }
         if (bearer != null) {
             builder.header("Authorization", "Bearer " + bearer);
@@ -249,13 +263,12 @@ public abstract class V2EndToEndFixture {
         if (contentType != null && (body != null || "POST".equals(method) || "PUT".equals(method))) {
             builder.header("Content-Type", contentType);
         }
-        switch (method) {
-            case "GET" -> builder.GET();
-            case "DELETE" -> builder.DELETE();
-            case "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(payload, UTF_8));
-            case "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString(payload, UTF_8));
-            default -> throw new IllegalArgumentException("未覆盖的方法: " + method);
-        }
+        // 通用 method 而不是逐个 case：405 用例要打 PATCH/TRACE 这类"路由没声明"的方法，
+        // 台架每加一个方法就补一个分支，迟早会漏掉正要测的那一个。
+        HttpRequest.BodyPublisher publisher = payload.isEmpty()
+                ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(payload, UTF_8);
+        builder.method(method, publisher);
         try {
             HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString(UTF_8));
             return new Response(response.statusCode(), parse(response.body()), response);

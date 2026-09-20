@@ -222,3 +222,18 @@ $ node scripts/v2/check-schema-catalog.mjs
   pages 发布回执契约对齐（5 条）、users role 子查询（8 条）、contents submittedAt（5 条）。
 - 门禁：单测 BUILD SUCCESS；`-Pintegration` **63/63**；spotbugs **0 条**；
   契约 A/B/D/E 通过（棘轮 110/RESPONSE 3）；schema-catalog 22/110/0；assert-v2-only hits=0。
+
+## 13. 2026-09-21 W8 并行轮：E2E 台架 + 并发/性能基线 + 恢复演练真跑（明细见 HANDOFF §37）
+
+- **本仓第一个真 @SpringBootTest 台架落地**：RANDOM_PORT 真 HTTP + Testcontainers 真 MySQL/Redis/RabbitMQ，
+  Identity / ContentSocial / Money / EventBacked 四个竖切片 + Security / RateLimit 两个安全类 + Load 两个性能类。
+- 门禁分两个时点记账，不合并成一句"全绿"：HEAD=`3bc21571` 时 **36 例 / 0 失败 / 4 跳过**；
+  HEAD=`7602890d`（§31/§33/§34/§35 并入后）复跑**红 1 例**
+  `V2ContentSocialE2EIT.commentThreadRoundTrip`（评论从详情读不回来），已回退到 05:07 那份绿版本复验——**同一例仍红，不是 W8 改动引入**，归因 OPEN。
+- **恢复演练是真跑的**：`node scripts/v2/recovery-drill.mjs` 45 条断言全绿（MySQL 全量 + GTID `UNTIL` 到事故前一刻 + Redis AOF + RabbitMQ 拓扑重建），
+  顺带挖出并修掉 `scripts/v2/backup-v2.sh` 的 P0："备份成功"其实产出 20 字节空 gzip。
+- 新增三份 V2 专用手册：`docs/operations/V2-RELEASE-CHECKLIST.md`、`V2-OPERATIONS.md`、`V2-RECOVERY-DRILL.md`，
+  与 `docs/architecture-v2/PERFORMANCE-BASELINE.md`；证据在 `audit-evidence/w8/`。
+- 契约类门禁本轮全通过：`assert-v2-only` 1007 文件 hits=0；`check-schema-catalog` 25 迁移 / 110 表 / problems=0；
+  `check-contract-sync` 契约 116 操作、A/B/D/E 无未登记差异。
+- **红线未碰**：Task 14–17 一件未做（无 ETL、无 staging 切换、无生产切换、无 `server-v2`→`server` 收敛）。

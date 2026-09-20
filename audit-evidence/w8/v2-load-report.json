@@ -1,0 +1,110 @@
+{
+  "environment" : "closed-loop, single host, Docker Desktop (Windows) + Testcontainers mysql:8.4 / redis:7.4-alpine, same JVM as the test harness, warmup=25, hikari pool=32; 不是生产容量结论",
+  "recordedAt" : "2026-09-20T22:06:27.568498400Z",
+  "runs" : [ {
+    "scenario" : "GET /actuator/health/readiness",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 392,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 1.8,
+    "p95Ms" : 3.0,
+    "p99Ms" : 4.7,
+    "maxMs" : 8.1,
+    "requestsPerSecond" : 510.2,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "GET /contents/{id} (cache hit)",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 3863,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 18.6,
+    "p95Ms" : 24.2,
+    "p99Ms" : 40.5,
+    "maxMs" : 42.3,
+    "requestsPerSecond" : 51.8,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "GET /contents?limit=20",
+    "total" : 200,
+    "concurrency" : 1,
+    "wallMillis" : 3230,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 15.5,
+    "p95Ms" : 19.7,
+    "p99Ms" : 25.1,
+    "maxMs" : 38.8,
+    "requestsPerSecond" : 61.9,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "POST /auth/login (bcrypt)",
+    "total" : 50,
+    "concurrency" : 1,
+    "wallMillis" : 11032,
+    "ok" : 50,
+    "failed" : 0,
+    "p50Ms" : 218.3,
+    "p95Ms" : 233.4,
+    "p99Ms" : 321.6,
+    "maxMs" : 321.6,
+    "requestsPerSecond" : 4.5,
+    "outcomes" : {
+      "200" : 50
+    }
+  }, {
+    "scenario" : "POST /contents",
+    "total" : 100,
+    "concurrency" : 1,
+    "wallMillis" : 3945,
+    "ok" : 100,
+    "failed" : 0,
+    "p50Ms" : 37.9,
+    "p95Ms" : 52.9,
+    "p99Ms" : 61.1,
+    "maxMs" : 63.3,
+    "requestsPerSecond" : 25.3,
+    "outcomes" : {
+      "201" : 100
+    }
+  }, {
+    "scenario" : "GET /contents?limit=20 @concurrency=16",
+    "total" : 200,
+    "concurrency" : 16,
+    "wallMillis" : 1146,
+    "ok" : 200,
+    "failed" : 0,
+    "p50Ms" : 76.7,
+    "p95Ms" : 151.9,
+    "p99Ms" : 155.1,
+    "maxMs" : 157.1,
+    "requestsPerSecond" : 174.5,
+    "outcomes" : {
+      "200" : 200
+    }
+  }, {
+    "scenario" : "POST /wallet/top-up",
+    "total" : 60,
+    "concurrency" : 1,
+    "wallMillis" : 1898,
+    "ok" : 60,
+    "failed" : 0,
+    "p50Ms" : 31.0,
+    "p95Ms" : 40.3,
+    "p99Ms" : 44.5,
+    "maxMs" : 44.5,
+    "requestsPerSecond" : 31.6,
+    "outcomes" : {
+      "201" : 60
+    }
+  } ]
+}

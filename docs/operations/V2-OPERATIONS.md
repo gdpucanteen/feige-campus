@@ -1,0 +1,293 @@
+# V2 运维手册（W8-7）—— 按症状查，不按模块查
+
+> 适用对象：`server-v2` 这套 V2 应用（`feige-campus-v2`，端口 8092，库 `feige_campus_v2`）。
+> **V1 的运维事项仍见 [KNOWN-ISSUES-AND-OPS.md](./KNOWN-ISSUES-AND-OPS.md)**，两份手册不共用结论：
+> V1 有 `PaymentCallbackIpFilter`、有 MyBatis-Plus、有蓝绿脚本；V2 一样都没有。
+>
+> 每条都写"为什么会这样 + 怎么一步确认"，不写"应该重启试试"。
+> 标注「实测」的条目是 W8 在 2026-09-21 的真容器/真进程上跑出来的，不是从代码推的。
+
+## 0. 十五秒定位表
+
+| 症状 | 先看这里 |
+|---|---|
+| 小程序/管理端全线 401，但令牌没过期 | §1.1（八成是 426 或闸门，不是鉴权） |
+| 详情/投影全线 503 | §1.2 `feige.v2.cache.enabled=false` 是**设计**，不是故障 |
+| 充值下单返回 503 `CAPABILITY_NOT_CONFIGURED` | §1.3 渠道能力未接线，`durable_job` 停在 RETRY |
+| 事件"发出去了但没人收到" | §1.4 先看 `EVENTS_TRANSPORT` 是不是 `memory` |
+| 副本重启后 outbox 里的行不动了 | §1.5 租约与 worker-id |
+| 后台任务把某条动作"吞了"，日志里没有 | §2.1 孤儿 `durable_job` |
+| `mvn` 报"找不到符号/程序包不存在"，源码明明在 | §3.1 共用 `~/.m2` 的构件混用 |
+| 测试"跳过了但 CI 是绿的" | §3.2 docker 没起时 Testcontainers 全跳 |
+| 备份跑完没报错，恢复时才发现是空的 | §4.1 本轮 P0，已修，判据在清单里 |
+
+## 1. 请求进得来吗（网关链，不是业务链）
+
+### 1.1 426 伪装成 401
+
+V2 的闸门链是 `V2GatewayGateFilter`（客户端版本）→ `V2AuthenticationFilter`（鉴权）→ 业务。
+**版本闸门在鉴权之前**：低于 `feige.v2.release.minimum-client-version`（默认 `2.0.0`）的请求
+直接 `426 CLIENT_UPGRADE_REQUIRED`，跟令牌无关。
+
+一步确认：看响应体的 `code` 是不是 `CLIENT_UPGRADE_REQUIRED`、状态码是不是 426；
+再确认请求头带了 `X-Client-Version`。缺这个头的新客户端会**全部**被挡，症状是"全线 426"而不是"部分 401"。
+另一条同源症状：写冻结时 `403/503 + WRITE_FROZEN`，也不要按鉴权查。
+
+### 1.2 缓存是拒绝式的，关掉就是 503
+
+`feige.v2.cache.enabled` 缺省 `false`，此时详情/投影走**拒绝式实现 → 503**，
+而不是"零缓存全量穿透 MySQL"。这是刻意选择：宁可显式失败，也不要在故障时把数据库打穿。
+所以"503 但 MySQL 很闲"是预期行为，处置是开缓存或改代码，**不是**扩容 MySQL。
+
+真缓存生效的判据（E2E 已钉住）：读一次详情后，Redis 里应出现
+`v2:content:{tenant}:{policyVersion}:{viewerClass}:detail:{id}`；
+`policyVersion` 或 `viewerClass` 变了 key 就变——**权限策略发布后没有立即生效**，先查是不是旧 key 还在被命中。
+
+### 1.3 资金渠道：诚实的 503 比假的 201 好
+
+微信支付未配置（`feige.v2.payment.wechat.enabled=false` 或五项缺一）时，下单是显式失败，
+`durable_job` 落 `state=RETRY`、`last_error` 含 `CAPABILITY_NOT_CONFIGURED`，
+同时**关单任务仍留在 READY**（不会把没成功的单子当已履约关掉）。
+E2E 里 `V2MoneyE2EIT` 就是钉这几条事实的。查现场：
+
+```sql
+SELECT kind, state, COUNT(*) FROM durable_job GROUP BY kind, state;
+SELECT business_key, state, last_error FROM durable_job WHERE state <> 'DONE' ORDER BY id DESC LIMIT 20;
+```
+
+`business_key` 的形态是 `CHANNEL_CREATE_PAYMENT:<paymentId>` / `CLOSE_EXPIRED_PAYMENT:<paymentId>`，
+用它可以直接把任务对回业务单据。
+
+### 1.4 `EVENTS_TRANSPORT` 的默认值是给单机的
+
+缺省 `memory`：投递即成功、**重启即丢**。本地跑没事，多副本一定出事（副本 A 发的事件副本 B 看不见）。
+多副本/生产必须 `EVENTS_TRANSPORT=rabbit`。判据：装配期是否声明了真实容器（E2E 的
+`V2EventBackedE2EIT` 里那条被 `@Disabled` 的消费循环就是这个坑的取证点）。
+
+### 1.5 outbox / job 的租约
+
+`feige.v2.events.outbox.lease=30s`、`jobs.lease=60s`、`poll-interval` 分别 500ms / 1s。
+`worker-id` 留空时启动期随机生成——**这意味着同一副本重启会换署名**，租约要等旧署名过期才接管。
+多副本部署务必显式注入 `V2_OUTBOX_WORKER_ID` / `V2_JOB_WORKER_ID` 且逐副本互异，
+否则表现为"发布后事件延迟 30s 才出去"，看起来像 broker 慢。
+
+## 2. 事实链自查（钱、事件、幂等）
+
+### 2.1 孤儿 durable_job
+
+`durable_job` 里有 `CHANNEL_CREATE_PAYMENT` 而 `payment` 表里没有对应单据，是**装配缺口的直接信号**：
+任务表与业务表之间没有外键约束保护这种不一致。发现即登记，不要手工删任务——删了就等于把缺口抹平到看不见。
+
+### 2.2 幂等键的复用是 409，不是 500
+
+同 `Idempotency-Key` 同参数 → 重放首个结果（同一个 `paymentId`，库里仍只有一行）；
+同 key 不同参数 → `409 IDEMPOTENT_KEY_REUSED`；不带 key → `400`。
+这三条都在 `V2MoneyE2EIT` 里。线上如果看到大面积 409，**是客户端复用了键**，不是服务端故障。
+
+竞态的另一面：幂等预留用 `SELECT … FOR UPDATE`，InnoDB 在并发下会给 gap lock 死锁。
+实测 100 并发同键会出现 `{201: 6, 500: 94}` 的分布（`V2ConcurrencyGuardIT` 里那条被 `@Disabled` 的可用性用例），
+这是**已登记 P0**，不是偶发。
+
+### 2.3 隔离级别不要"顺手改严"
+
+Hikari 显式钉 `TRANSACTION_READ_COMMITTED`。改回 MySQL 默认的 `REPEATABLE READ` 之后，
+幂等重放分支读不到并发动作刚提交的行，会把已存在的单据报成 404（实测于同键并发用例）。
+谁提"生产应该用更严格的隔离级别"，请把这条一起回答。
+
+### 2.4 死信与重放
+
+- 死信落两处：broker 的 `feige.v2.*.dlq`（拓扑在 `docker-v2/rabbitmq/definitions.json`）
+  与库里的 `dead_letter_event`（业务侧不可重试失败）。**只查一处会漏**。
+- 重放要有授权事实：`event_replay_request`。人工把 DLQ 里的钱类消息直接推回业务队列是禁止动作。
+- 手动 ACK 是配置项：`spring.rabbitmq.listener.simple.acknowledge-mode: manual` + `prefetch: 16`。
+
+## 3. 构建与门禁（这台机器上会反复咬人的几件事）
+
+### 3.1 共用 `~/.m2` 造成的"找不到符号"
+
+所有并行会话共用本机 Maven 仓库。**别人 `install` 一次，你单模块构建拿到的就是他们工作树的半成品**，
+典型报错是 `NoClassDefFoundError: com/feige/v2/platform/port/RateLimitDecision` 或"程序包不存在"。
+处置顺序：
+
+```bash
+cd server-v2
+mvn -o install -Dmaven.test.skip=true -pl feige-bootstrap -am   # 把上游钉回你的源码
+mvn -o -Pintegration test -pl feige-bootstrap -Dtest=V2*E2EIT
+```
+判据：钉完再跑就好了 → 是构件混用，不是代码问题。
+
+更狠的一种同源故障（本轮实测）：**别人 install 的正此刻写到一半**，
+你的 JVM 读那个 jar 会拿到
+`java.util.zip.ZipException: ZipFile invalid LOC header (bad signature)`，
+而它**不报在构建期，而是报在测试期**：Spring 侧表现为
+`Failed to load ApplicationContext`，再往上一层被我的台架翻译成
+"注册失败 13902967871: 401 {}"。看着像鉴权炸了，其实是磁盘上的半截 zip。
+三条自查顺序（都只要几十秒，能省掉半天）：
+
+1. `ls -l ~/.m2/repository/com/feige/v2/*/2.0.0/*.jar` 看 mtime 是否晚于你这次构建开始时间；
+2. `for j in ~/.m2/repository/com/feige/v2/*/2.0.0/*.jar; do unzip -tqq "$j" || echo BAD $j; done`；
+   全都完好而你的进程仍报错 → 就是读取窗口撞上写入，重跑即可；
+3. `netstat -ano | grep 8092` 与 `tasklist | grep java.exe`：本机可能同时有**别人的 V2 实例在跑**
+   （本轮实测 8092 与 6379 都被占），这时任何"端口不对/拿到奇怪响应"的猜测都优先怀疑共用主机。
+
+**取门禁证据请在独立 worktree 里跑**（`git worktree add --detach <路径> <commit>`），
+只同步自己那三个用例目录，别人的测试源码保持该 commit 的版本——
+否则会把别人未提交的在途测试（他们依赖尚未提交的主代码）算成你的红。
+本轮就是这么把"管理端 `AdminReadModelIT` 编译不过"从自己的账上摘出去的。
+
+### 3.2 `-am` 会被别人的测试源码拖住
+
+`-am` 的 reactor 会连上游模块的 **testCompile** 一起做。HEAD 上任何一处别人未跟改的测试源码
+（本轮是 `V2AiControllerTest:74`）都会让下游所有人的门禁跑不到自己。
+`scripts/v2/run-e2e-suite.mjs` 固化了"先 install 跳测试编译、再单模块跑"的取证据顺序，
+**但这是取证据的办法，不是放行理由**——全 reactor 红仍然是发布阻断项。
+
+### 3.3 SKIP 不是 PASS（本轮踩过两次）
+
+- 台架带 `@Testcontainers(disabledWithoutDocker = true)`：docker 守护进程没起 → 整套 E2E **全部跳过**
+  → `mvn` 仍然 BUILD SUCCESS。
+- `-Dtest=<模式>` 打错字 → surefire 默认"没匹配到"也不算失败。
+
+用 `node scripts/v2/run-e2e-suite.mjs` 跑，它解析 surefire XML 并要求
+"报告是本轮新写的 + failures=0 + errors=0 + skipped 必须用 `--expected-skips=<n> --skip-reason=<台账出处>` 显式申报"。
+申报数与实测数不等就红——多加一条 `@Disabled` 或者悄悄摘掉一条，都会被发现。
+
+### 3.4 中文断言消息与 GBK
+
+本机 shell 输出是 GBK，Maven/中文断言消息直接看是乱码，要 `iconv -f GBK -t UTF-8`。
+**测试源码里的字符串字面量保持 ASCII**：非 ASCII 字面量在编译期没问题，
+但在报告/日志/比对里全是坑（本项目已因此踩过两次）。程序判据一律走 XML 或退出码，不解析中文日志。
+
+### 3.5 `.sh` 在 Windows 工作树里是 CRLF，进不了 Linux 容器
+
+仓库以 LF 存储，但本机 `core.autocrlf=true` → 工作树里 `.sh` 是 CRLF。
+`docker cp` 进容器再 `sh` 执行，第一行 `set -eu\r` 就 `invalid option`，脚本压根没跑起来。
+两条正解，任选其一，别混用：
+- 灌进容器时剥 CR：`tr -d '\r' < scripts/v2/backup-v2.sh | docker exec -i C sh -c 'cat > /tmp/x.sh'`（演练脚本就是这么做的）；
+- 或者给仓库加 `.gitattributes`（`*.sh text eol=lf`）——**仓库根文件，需单独批准**，见台账登记。
+
+顺带：`docker exec` 的参数在 Git Bash 下会被 MSYS 路径转换，`/tmp/x.sh` 会变成 `C:/Users/.../Temp/x.sh`。
+调用侧设 `MSYS_NO_PATHCONV=1`（演练脚本改用 Node 起进程，天然绕开）。
+
+## 4. 备份与恢复
+
+完整可执行版本见 [V2-RECOVERY-DRILL.md](./V2-RECOVERY-DRILL.md)（`node scripts/v2/recovery-drill.mjs`），
+这一节只放"为什么这么规定"。
+
+### 4.1 备份必须自己作证（本轮 P0）
+
+`scripts/v2/backup-v2.sh` 曾经产出 **20 字节的空 gzip**，走完 sha256 + manifest 全流程，
+只因未配对象存储才退 3——也就是说"看起来备份成功了"。两个根因：
+
+1. `--defaults-extra-file` 必须是命令行**第一个**选项，放在 `-h/-P/-u` 之后 MySQL 客户端直接报
+   `unknown variable`，mysqldump 立刻失败；
+2. `mysqldump … | gzip` 的管道退出码取的是 gzip 的，导出失败被吞。
+
+现在的判据（`recovery-drill.mjs` 里有变异检验，用不存在的库名诱导失败必须退 4）：
+产物字节数、dump 内 `CREATE TABLE` 条数 = 库内基表数（本轮 110=110）、`-- Dump completed` 收尾标记、
+`gzip -t` 解压自检。**任何一条不成立就不出备份**，而不是出一个完整的假备份。
+
+### 4.2 PITR 锚点只能来自 dump 自己
+
+实测 MySQL 8.4 的 mysqldump 在 `--source-data=2` 下**不再输出 `CHANGE MASTER` 行**（有无 `--single-transaction` 都一样）。
+现在用 `--set-gtid-purged=AUTO`，把 dump 一致性快照对应的 GTID 集写进 `pitr_gtid_purged=`。
+用"导出前记录的位点"重放会把全量已含的事务再算一遍，恢复必然撞主键——这类做法现在脚本里直接拒绝。
+
+另两条实测事实：
+- 恢复实例导入后 `gtid_executed` 是**两个 server uuid 的并集**（源实例的 + 恢复实例自己的），
+  判据只能问"锚点是否被覆盖"（`GTID_SUBSET`），问"是否等于锚点"会把正常读成故障；
+- 多行 `INSERT INTO … VALUES (…),(…),(…)` 在 autocommit 下是**一个事务一个 GTID**。
+  想按"笔数"估恢复点，会估错。
+
+### 4.3 官方 `mysql:8.4` 镜像里没有 `mysqlbinlog`
+
+实测 `command not found`。所以"mysqlbinlog 文件流 | mysql"这种教科书式 PITR 在容器里**执行不了**。
+恢复实例的增量段走 GTID 复制：`CHANGE REPLICATION SOURCE TO … SOURCE_AUTO_POSITION=1`
++ `START REPLICA UNTIL SQL_AFTER_GTIDS='<事故前一刻>'`。
+真要在宿主机上用 mysqlbinlog，需要额外装客户端工具包，别假设容器里有。
+
+顺带两个复制现场的坑（都是本轮实测）：
+- 恢复实例与源实例 **`server-id` 必须互异**，否则 IO 线程直接停在
+  `Last_IO_Error: … source and replica have equal MySQL server ids`，而 SQL 线程显示 Yes，很迷惑；
+- GTID 复制对"已应用的事务"天然幂等，但对**事故本身**毫不设防：不加 `UNTIL` 追到最新，
+  那条误删会被原样重放（演练里 8 行 → 0 行）。"恢复到最新" ≠ "恢复到正确时刻"。
+
+### 4.4 Redis 的恢复依据是 AOF，不是快照
+
+`docker-v2/redis/redis.conf`：`appendonly yes`、`appendfsync everysec`、**`save ""`**、
+`rename-command FLUSHALL ""`（`FLUSHDB`/`DEBUG` 同样禁用）。含义：
+
+- **永远不会产出 `dump.rdb`**（实测数据目录里没有它）→ 任何"恢复 dump.rdb"的通用手册指令对 V2 无效；
+- 运维**无法手工清空缓存**（`FLUSHALL` 报 unknown command）→ 冷启动只能靠丢卷重建，
+  这是刻意的：把"清缓存"变成一次有计划的运维动作而不是随手一条命令；
+- 设计语义写在配置头部：Redis 只承载缓存/限流热桶/WS 路由，**所有 key 必须可重建**，
+  AOF 只是"重启少打一次 DB"的优化，不是恢复依据（见 `docs/architecture-v2/RPO-RTO.md` 第 3 节）。
+  所以 Redis 全丢的正确处置不是"抢救数据"，而是确认冷启动降级路径成立（§1.2 的 503 与 §6 的限流兜底）。
+
+### 4.5 RabbitMQ：拓扑回来了不等于能用
+
+`docker-v2/rabbitmq/definitions.json` 是队列/交换机/绑定的**唯一事实源**，
+但它只有 `vhosts / exchanges / queues / bindings` 四段——**没有 `users`，也没有 `permissions`**（实测）。
+所以从事实源重建出来的新节点上应用账号不存在，应用首连一律 `ACCESS_REFUSED`，
+而 16 条队列看着一切正常。恢复流程必须显式两步：
+
+```bash
+rabbitmqctl add_user "$RABBIT_USER" "$RABBITMQ_PASSWORD"
+rabbitmqctl set_user_tags "$RABBIT_USER" administrator
+rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
+```
+（`docker-v2/docker-compose.yml` 里的 `RABBITMQ_DEFAULT_USER/PASS` 只在**首次建库**时生效，
+对"从 definitions 重建"这条路径不起作用——归因未做满之前不要写成"definitions 会删用户"。）
+
+其余实测约束：
+- 队列参数（`x-queue-type` / `x-single-active-consumer` / `x-delivery-limit` / DLX）**不可原地变更**，
+  改任一参数都要维护窗口删队列重建，否则 `PRECONDITION_FAILED - inequivalent arg`；
+- `money / trade / job` 三条队列带 SAC：**禁止 `basic.get`**，
+  实测返回 `405 RESOURCE_LOCKED - basic.get operations are not supported by quorum queues with single active consumer`。
+  想"手工捞一条看看"只能对不带 SAC 的队列（`notify/search/cache/stats/ai`）做，或起真消费者；
+- quorum 队列的深度是 raft 提交后**最终一致**，投完立刻读会看到 0（实测会把成功判成失败）；
+- `rabbitmqctl` / `rabbitmqadmin` 的正常输出走 **stderr**。用 `2>/dev/null` 取它们会得到空，
+  看起来像"没有队列"；
+- 每条队列还有一条指向默认交换机的隐式绑定，`list_bindings` 把它打印成以 TAB 开头的行。
+  按行数判断绑定是否齐会数出 32（= 声明 16 + 隐式 16）——要按三元组集合比。
+
+## 5. 数据与租户边界
+
+- 多租户收窄在仓储层，不在 Controller：漏一处就是跨校读。E2E 的越权矩阵（`V2SecurityE2EIT`）
+  覆盖跨租户写、平台级路由、匿名与伪造令牌、会话劫持四类。
+- 平台级读要显式授权事实：`account_tenant_membership` 缺记录时切租户被拒，
+  **不要**为了让测试通过而把校验注成通过（本轮 E2E 是插入真实 membership 事实来测正向路径的）。
+- `account.phone_hmac_index` 是**死列**（无写入点）而管理端投影在读它。这类"列在、值永远是空"的
+  形状，加日志/索引都不如先看写入点：判据 `grep -rn "phone_hmac_index" server-v2 --include=*.java`。
+
+## 6. 限流
+
+- `feige.v2.ratelimit.enabled=true` 只是机制总开关；`rules: []` 时**不过滤任何路径**。
+  档位目录在 `RateLimitPolicy`（`login=5/min` 等），配错 scope 会在首个请求上显式报错（好事）。
+- 桶按**调用方**归集，不是按账号：`login` 档位的桶打满会把同一来源的其它登录一起饿死
+  （实测：给共用上下文配了规则，隔壁用例的登录被限死）。给限流单独一套上下文/用例。
+- 不配 `TRUSTED_PROXY_PREFIXES` 时 `X-Forwarded-For` 不被信任，限流按代理 IP 计 → 表现为"全站一起被限"。
+- Redis 不可用时降级到 `rate_limit_bucket` 持久桶而不是放开。所以 `hikaricp_connections_pending` 异常升高时
+  要同时看 `feige_v2_rate_limit_rejected_total{scope}`——两者一起涨说明是降级而不是数据库慢。
+  （配置里 `backend: redis` 是**预留**：Redis 热路径尚未接线，当前唯一存储就是那张表。）
+
+## 7. 交付面的已知缺口（登记，不是待办清单）
+
+| 缺口 | 现状 | 影响 |
+|---|---|---|
+| CSP 未下发 | 响应头有 `nosniff` / `X-Frame-Options: DENY` / `Cache-Control: no-store`，**没有** `Content-Security-Policy`（实测，E2E 显式断言其不存在并留卡） | 交付面只出 JSON，不是活的执行点；纵深防御少一层 |
+| 回调 IP 白名单 | V1 的 `PaymentCallbackIpFilter` 未迁入 V2，prod 里也没有对应实现 | 回调把关只有平台证书验签；"prod 不配就阻断启动"是假事实 |
+| 通知 eventId 契约 | Reply/Reaction/Follow/DM 四类通知的 eventId 是拼接串，超 `UuidBytes` 长度 → 真进程 500 | E2E 里 `@Disabled` 的 4 张 P0 卡片之一 |
+| 评论正文 AAD 两侧不一致 | 写侧与读侧 `bodyAad` 组成不同 | 同上，卡片在台账 |
+
+这四条都有编号卡片与调用点清单，**不要**在没读卡片前"顺手修一下"或把测试改绿。
+
+## 8. 相关文档
+
+- [V2-RELEASE-CHECKLIST.md](./V2-RELEASE-CHECKLIST.md) — 上线检查清单（门禁、开关、回滚判据）
+- [V2-RECOVERY-DRILL.md](./V2-RECOVERY-DRILL.md) — 恢复演练：可执行脚本 + 本轮实测输出
+- [../architecture-v2/OBSERVABILITY.md](../architecture-v2/OBSERVABILITY.md) — 指标与告警契约
+- [../architecture-v2/RPO-RTO.md](../architecture-v2/RPO-RTO.md) — 恢复目标与依据
+- [../architecture-v2/CONFIGURATION.md](../architecture-v2/CONFIGURATION.md) — 配置项事实源
+- [../architecture-v2/PERFORMANCE-BASELINE.md](../architecture-v2/PERFORMANCE-BASELINE.md) — 性能基线与口径
+- [RELEASE-AND-ROLLBACK.md](./RELEASE-AND-ROLLBACK.md) / [DATABASE-MIGRATIONS.md](./DATABASE-MIGRATIONS.md) — **V1** 手册

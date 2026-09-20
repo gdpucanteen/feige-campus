@@ -159,7 +159,11 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
             + "\"IllegalArgumentException: UUID string too large\" → HTTP 500。"
             + "顶层评论（eventId=comment.id()）不受影响，所以既有单测/IT 都没碰到。"
             + "归属 feige-social（Issuance javadoc 自己写明\"稳定事件 ID（UUIDv7 字符串）\"），"
-            + "证据与调用点清单见 audit-findings/ 对应卡片与 HANDOFF §25。修复后去掉本注解即可作为回归。")
+            + "证据与调用点清单见 audit-findings/ 对应卡片与 HANDOFF §37。修复后去掉本注解即可作为回归。"
+            + "§37 复跑记录（2026-09-21，工作树含 §34 的事件身份键修复）：去掉本注解后 500 确实消失，"
+            + "但同一条 POST /api/v2/reactions 变成 403 ACCESS_DENIED——**未归因**，"
+            + "可能是策略/认证侧的在途变更，也可能是并行会话共用 ~/.m2 与 8092 端口造成的现场污染。"
+            + "归因完成前保持本注解，别把 403 读成\"已经修好\"。")
     void followFanOutIsBlockedByOutboxEventIdContract() {
         Session author = registerAndLogin(SCHOOL_A);
         Session reader = registerAndLogin(SCHOOL_A);
@@ -212,6 +216,27 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
                 .isEqualTo(503);
         assertThat(response.code()).isEqualTo("CAPABILITY_NOT_CONFIGURED");
         assertThat(response.body().path("retryable").asBoolean()).isFalse();
+    }
+
+    @Test
+    @DisplayName("带评论的内容详情当前 500：评论正文 AAD 两侧不同源（已登记 P0）")
+    @Disabled("W8-E2E-P0-4（真库真进程实测）：写入侧 JooqCommentRepository#bodyAad 用 "
+            + "\"social:comment:<id>:body\"，读取侧 JooqCommentThreadQueryAdapter#bodyAad 用 "
+            + "\"comment:<id>:body\" —— 同一列两套 AAD，详情读评论必然解密失败："
+            + "IllegalStateException: 密文校验失败（被篡改、密钥不匹配或 AAD 不一致），"
+            + "对外表现为 GET /api/v2/contents/{id} 在内容**只要有评论**时返 500。"
+            + "评论列表走另一套适配器所以是绿的，这也是它一直没被发现的原因"
+            + "（两条读路径共用同一份密文，却各用各的 AAD）。"
+            + "归属 W3/content：AAD 组成收敛成一个常量出口，并补一条\"两侧同 AAD\"的真库用例。"
+            + "修复后去掉本注解即成为常驻回归。")
+    void detailWithCommentsIsBlockedByAadMismatch() {
+        Session author = registerAndLogin(SCHOOL_A);
+        String contentId = author.publishText("有评论就该能读 " + randomHex(6));
+        assertThat(author.post("/api/v2/contents/" + contentId + "/comments",
+                body().put("body", "一楼")).status()).isEqualTo(201);
+
+        Response detail = author.get("/api/v2/contents/" + contentId);
+        assertThat(detail.status()).as("作者读自己的带评论内容不得失败（信封=%s）", detail.body()).isEqualTo(200);
     }
 
     private static java.util.List<String> idsOf(Response page) {

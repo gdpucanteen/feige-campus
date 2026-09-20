@@ -12,6 +12,9 @@
 | [operations/DATABASE-MIGRATIONS.md](./operations/DATABASE-MIGRATIONS.md) | 数据库迁移说明：V1~V54 清单、动态 DDL 幂等模式、`rollback/U*` 约定、`docker/mysql/init` 与 Flyway 边界、Sharding 迁移四步 | 新增 `V*.sql` 时补一行 |
 | [operations/KNOWN-ISSUES-AND-OPS.md](./operations/KNOWN-ISSUES-AND-OPS.md) | 已知问题与运维事项：密钥轮换、`PAYMENT_DLX`/`TRANSFER_RECONCILE` 人工补偿 SOP、对账缺口、队列/ES/Sharding 运维、教务 HTTPS 强制默认、AI 资源点换算、未修问题登记簿 | 修复/新增已知问题时更新第 10 节 |
 | [admin-api.md](./admin-api.md) | 管理端接口清单：23 个 `controller/admin` Controller 全量表格 + 3 个同前缀根包 Controller + 用户反馈管理接口 + 权限模型现状 | 新增/修改管理端接口时同步，或用 `scripts/export-openapi.sh` 导出比对 |
+| [operations/V2-RELEASE-CHECKLIST.md](./operations/V2-RELEASE-CHECKLIST.md) | **V2 专用**上线检查清单：代码/契约/迁移三类门禁、能力开关逐条决策、拓扑与凭据、观察窗口 6 条停写判据、签核表；含三条一票否决（SKIP 不算 PASS） | 每次切换前执行并填"本轮实测"列；门禁命令变了同步改 |
+| [operations/V2-OPERATIONS.md](./operations/V2-OPERATIONS.md) | **V2 专用**运维手册（按症状查）：426/401 混淆、拒绝式缓存、`CAPABILITY_NOT_CONFIGURED`、事件 `memory` 缺省、孤儿 durable_job、共用 `~/.m2`、CRLF 脚本、限流按调用方归集、交付面已知缺口登记表 | 每轮踩到新坑就加一条"症状 → 一步确认"，不写"重启试试" |
+| [operations/V2-RECOVERY-DRILL.md](./operations/V2-RECOVERY-DRILL.md) | **V2 专用**恢复演练：`node scripts/v2/recovery-drill.mjs` 的 MySQL 全量+PITR、Redis AOF、RabbitMQ 拓扑重建三段真演练，含变异检验与本轮实测输出 | 每次演练后把脚本输出归档到 `audit-evidence/w8/`；判据变化必须同时改脚本 |
 
 ## 2. 仍然有效的规范类文档
 
