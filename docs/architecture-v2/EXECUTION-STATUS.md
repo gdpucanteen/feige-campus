@@ -478,3 +478,46 @@ $ node scripts/v2/check-schema-catalog.mjs
 - **给下一轮的可复用判据**：新写一条"数格子"式判据时，除了"坏样本要被抓到"，
   必须再做一次**把加固改回旧写法**的反空转验证；而任何**按下标/按"提到某名字"**取数的判据，
   默认视为待加固 —— 它们在全绿的那天就已经和现实脱钩了。
+
+## 20. 2026-09-21 L8 第四轮复核（VC-175/VC-179 收尾后）：把"我的工具"放到干净检出树 + CI 钉的运行时上再跑一遍
+
+上一轮的方法论是"质疑判据取数方式"，这一轮换一把尺子：**同样的命令换一棵树、换一个运行时**。
+结果分三档：**我自己的工具坏了**（两处，都已修）、**不是我的文件**（一处 CI 缺陷，只登记不越界）、
+**检查过确认不需要改**（一次全仓锚点普查 + 一次换运行时补测）。外加台账文件自己的两处坏。
+
+- **跨行锚点 × CRLF（两处，都是我的）**：本仓**没有 `.gitattributes`** 且 `core.autocrlf=true`
+  ⇒ 索引里 LF、检出后 CRLF。`verify-anti-vacuity.cjs` 与 `mutate-VC-175.mjs` 的 `A1` 用**带 `\n` 的字面量**
+  去匹配被跟踪文件 ⇒ 开发树绿、干净树分别报 `✗ (b)(c) 锚点没命中` 与 `探针失效 … 12/13`。
+  两者都**没有假绿**（锚点失配记"探针失效"，是上一轮定的口径在起作用）。修法不同：验证器读入即归一；
+  变异 harness **不能**归一整个文件（那会把每行行尾都改掉、"只改了那一行"就成假的，且 sha 还原要按字节比），
+  改成按被变异文件自己的行尾落地锚点（`matchEol`）。复跑：开发树 `13/13`、干净 CRLF 树同样 `13/13`，
+  两棵树 `git status --porcelain -- server-v2` 皆空。证据 `docs/evidence/VC-175/eol-anchor-and-node22.txt`
+  ＋ `mutation-full-eol-fix.txt` / `mutation-full-crlf-tree.txt`。
+- **普查（检查过、不需要改的）**：对整棵树所有 `js/mjs/cjs/ts` 扫"锚点字面量里含 `\n`"的形状 ⇒
+  **命中 3 处、2 个文件，全是我自己的**（`docs/evidence` 下 7 个 `.mjs/.cjs`、5 个 harness、42 处单行 `from:` 都不在此列）
+  ⇒ 其它泳道都是单行锚点，无同类待修项。门禁侧逐条读过：`assert-v2-only` 的 9 条规则
+  **没有一条以 `$` 收尾**（它用 `split('\n')`，每行留一个尾随 `\r`，但规则都在行内匹配 ⇒ 不受影响）；
+  `check-metrics-contract` 一律 `/\r?\n/`，唯一的裸 `\n` 判据 `indexOf('\n## ')` 在 CRLF 下仍命中
+  —— 这不是推断：干净树里它 `--selftest` 30 项 + 真仓分母下限全部命中。
+- **CI 钉 Node 22，我此前只在 v26.4.0 上跑过** ⇒ 补测：`node v22.18.0` 下 **8 个 node 入口全部 exit 0**
+  （`check-metrics-contract` 门禁本体与它的 `--selftest`（30 项）；`check-schema-catalog` / `assert-v2-only` /
+  `verify-import-parity` / `v1-blast-radius` 四条自证；`verify-anti-vacuity.cjs`；`check-citations.mjs`（50/50））。
+  新门禁只 import `node:*`，这是它能换运行时、也能在裸树跑成立的原因。
+- **X-12（不是我的文件，只登记）**：`ci-v2.yml` 的 `v2-purity` 作业只有 `checkout` + `setup-node`，
+  却调用需要 `yaml` 的 `check-contract-sync.mjs` ⇒ **该步在 CI 里必然非零退出**。实测两棵树对照：
+  干净树 `exit=1` 点名"请先在仓库根执行 pnpm install"，主树同命令 `exit=0` 通过。
+  这把 X-2 的归因（"泳道树没装依赖"）**更正为**：那条门禁声明了作业不提供的外部依赖；
+  也让 X-1 那句"改 `scripts/v2/**` 要把作业每一步都跑一遍"在裸树里做不到（5 步里只有 4 步能跑）。
+  `check-contract-sync.mjs` 归 **L6**（号段 VC-160~169）、`.github/workflows/**` 不在任何泳道的可写清单里
+  ⇒ 我没动，给了两处可选改法。**未在真实 Actions 上观测到**（本机无 `gh`、分支未推），一句可证伪。
+- **X-13**：`.gitattributes` 缺失是上面 CRLF 一族的根条件。加它=一次性改动全仓所有文本文件的检出形态、
+  别人在途 diff 全变 ⇒ 属 L1 拍板，不属本卡顺手做。
+- **顺带修掉台账文件自己两处坏**（`docs/evidence/L8-exceptions-2026-09-21.md`）：① X-11 那一行**被写成两个物理行**
+  且格内有 **4 根裸竖线** ⇒ 渲染成 10 列、表格断了；② 该行给的"复跑命令"
+  是 `awk … | grep -E "^| V2"` —— 那根 ERE 交替使模式**匹配所有行**，**它从来没真的数出过 6**。
+  改成引用门禁自己的 `--json`（今日复测：`markedGateCount=7`、`gateCoverage` 里 4 条 k8s 承载 / 3 条已声明豁免），
+  并把整份移交清单的表格用一次性脚本按"每行 6 格、无裸竖线"复验通过（15 行全合）。
+- **没跑什么（如实）**：本轮零 Java 生产代码改动；但为跑变异检验，在两棵树里各执行了一整套
+  `mvn -o test -pl feige-web -am`（13 条变异 × 2 棵树，全部按预期转红）。**未重跑** reactor 全量、
+  SpotBugs、`verify-deploy.ps1`、Testcontainers 真库 —— 上一次的全量读数（reactor 1576 tests / 0 failures、
+  `BugInstance size is 0` × 11、staging 60 PASS / 0 FAIL）仍是当前有效读数。**B-3（进程级证据）与 B-4（staging/生产）本轮依然未关。**

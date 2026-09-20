@@ -6,7 +6,9 @@ const { spawnSync } = require('child_process');
 const path = require('path');
 
 const SRC = 'scripts/v2/check-metrics-contract.mjs';
-const original = fs.readFileSync(SRC, 'utf8');
+// 锚点里带 \n，而**全新检出的树是 CRLF**（core.autocrlf=true）⇒ 不归一就会"锚点没命中"，
+// 验证器在开发树绿、在干净树红。这个坑是我自己的工具踩的，不是被检物的。
+const original = fs.readFileSync(SRC, 'utf8').replace(/\r\n/g, '\n');
 
 const variants = [
     {

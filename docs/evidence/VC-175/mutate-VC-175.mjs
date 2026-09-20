@@ -47,6 +47,16 @@ function writeWithRetry(path, bytes) {
     throw last;
 }
 
+/**
+ * 锚点里带 \n 时，全新检出的树（core.autocrlf=true ⇒ CRLF）会"锚点没命中"，
+ * 于是 A1 在开发树绿、在干净树报探针失效。按被变异文件自己的换行符落地，
+ * 而不是把整个文件归一成 LF —— 后者会让"只改了那一行"这句话变成假的。
+ */
+function matchEol(source, snippet) {
+    const eol = source.includes('\r\n') ? '\r\n' : '\n';
+    return snippet.replace(/\n/g, eol);
+}
+
 const sha = (path) => createHash('sha256').update(readFileSync(path)).digest('hex').slice(0, 16);
 
 const MUTATIONS = [
@@ -182,17 +192,19 @@ try {
         const file = mutation.file;
         if (!touched.has(file)) touched.set(file, { bytes: readFileSync(file), sha: sha(file) });
         const original = readFileSync(file, 'utf8');
-        if (!original.includes(mutation.from)) {
+        const from = matchEol(original, mutation.from);
+        const to = matchEol(original, mutation.to);
+        if (!original.includes(from)) {
             console.log(`探针失效: ${mutation.id} 的锚点在 ${file} 里找不到 —— 变异没有落到生产代码上`);
             failed++;
             continue;
         }
-        if (original.split(mutation.from).length > 2) {
+        if (original.split(from).length > 2) {
             console.log(`探针失效: ${mutation.id} 的锚点在同一个文件里出现多次，无法确认改的是哪一处`);
             failed++;
             continue;
         }
-        writeWithRetry(file, Buffer.from(original.replace(mutation.from, mutation.to), 'utf8'));
+        writeWithRetry(file, Buffer.from(original.replace(from, to), 'utf8'));
         const run = runTests(mutation.expectTest);
         if (!run.compiled) {
             // 编不过只证明"编译器在看"，不证明"用例有鉴别力"——VC-171 的 M1 就是这样蒙过去的。

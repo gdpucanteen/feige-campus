@@ -135,3 +135,13 @@ shell 的退出码由**最后那条 echo** 决定。**结论：包一层重定�
 `check-metrics-contract`(+`--selftest`) / `check-citations` **全部 exit 0**
 ⇒ 这些绿不依赖本树的 `node_modules`、`.env`、`.husky/_`（本树后两样根本不存在，见 X-10）。
 探针与读数记录：`probe-column-and-row.cjs` / `.txt`、`third-check.txt`。
+
+## 九 本卡的验证器自己被干净检出树判红（第四轮复核）
+
+`verify-anti-vacuity.cjs` 的 (b)(c) 两条锚点带 `\n`，而本仓无 `.gitattributes` + `core.autocrlf=true`
+⇒ 工作树是 CRLF。在 `15722fbe` 的干净检出树里它报 `✗ 锚点没命中 ⇒ 验证本身无效`（**exit 1**），
+开发树却绿。读入时归一行尾即修好，两棵树同绿。
+同因的还有 `docs/evidence/VC-175/mutate-VC-175.mjs` 的 `A1`（那边改成按被变异文件的行尾落地锚点，
+不能整体归一 —— 会把每行行尾都改掉、sha 还原也就不是"只改了那一行"）。
+完整读数与普查（全仓只有我这 3 条跨行锚点、Node 22 下 7 个入口全绿）：
+`docs/evidence/VC-175/eol-anchor-and-node22.txt`。根条件登记为 **X-13**（`.gitattributes` 归 L1 拍板）。
