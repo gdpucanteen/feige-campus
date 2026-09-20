@@ -172,12 +172,86 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 要求：**Redis 不可用时限流降级到持久桶而不是放开**。`rate_limit_bucket` 表就是为此存在，
 所以 `hikaricp_connections_pending` 异常升高时要同时看 `feige_v2_rate_limit_rejected_total{scope="*"}` 是否暴涨。
 
-## 7. 实现待补（阻塞项，需 Java 侧）
+## 7. 实现待补（逐名归属）
 
-| 需要 | 位置 | 缺失后果 |
+门禁 `scripts/v2/check-metrics-contract.mjs` 会把三样东西对齐：第 3 节的契约名、
+`server-v2` 里的实际注册、`docker-v2/monitoring/rules/v2-alerts.yml` 里被引用的名字。
+其中判据 C6 要求：**每个"被告警引用但尚未注册"的名字都必须出现在本节**——只报"还差 N 条"
+这个数，第二天就没人知道差的是哪几条。
+
+状态只有三种：`✅ 已注册` / `待补` （有现成打点位置） / `待实现` （**本仓当前没有可打的位置**，
+得先有查询或先有机制本身）。第三类不是"忘了打点"，不要按"补一行代码"的规模排期。
+
+### 7.1 事件与任务链路（3.1）
+
+| 指标 | 模块 | 打点位置（现有类#方法:行） | 状态 |
+|---|---|---|---|
+| `feige_v2_outbox_pending_count` | feige-infrastructure | `OutboxRepositoryJooq#countByState:165` 出数、`OutboxDispatcher#dispatchDue:54` 发布 | 待补：现有 `countByState` 没有按 `queue_name` 分组，label 需要新 SQL |
+| `feige_v2_outbox_oldest_pending_seconds` | feige-infrastructure | 最近的是 `OutboxRepositoryJooq#findForReplay:153`（已按 `CREATED_AT asc` 排序） | **待实现**：没有任何查询取最老未投递事件的年龄 |
+| `feige_v2_outbox_publish_total` | feige-platform | `OutboxPublisher#publishBatch`：`transport.send(event.queueName(), ...)` 在 `:54`，失败 catch 在 `:55` | 待补：`queue_name` 只在 `:54` 这一行有意义，`publishBatch` 返回的 `Outcome`(`:98`) 只有 claimed/published/retried/dead/lost 五个总数，带不出队列维度 |
+| `feige_v2_outbox_attempts` | feige-infrastructure | `outbox_event.attempts` 列存在（`V5__outbox_inbox_jobs.sql:24`），读写在 `OutboxRepositoryJooq:135`/`:190` | 待补 |
+| `feige_v2_dead_letter_total` | feige-infrastructure | `JooqDeadLetterRepository#append:64`（`SOURCE_TABLE:38`、`EVENT_TYPE:40` 都是它的列） | 待补：一个点覆盖 OUTBOX/INBOX；MQ 侧目前由 Rabbit DLX 兜（`V2EventConsumerConfiguration:32`），**Java 里没有 MQ 死信 producer** |
+| `feige_v2_dlq_open_count` | feige-infrastructure | `JooqDeadLetterRepository#findOpen:87` | **待实现**：该方法带 limit 且返回行，没有 `COUNT`、没有按 `event_type` 分组 |
+| `feige_v2_inbox_duplicate_total` | feige-platform | `InboxConsumerTemplate:77-79`（`insertIfAbsent` 返回 false 就是主键重复投递） | 待补 |
+| `feige_v2_inbox_payload_conflict_total` | feige-platform | `InboxEvent#assertSamePayload:82`（唯一调用点 `InboxConsumerTemplate:62`） | 待补：P0，"同 eventId 不同 payload" |
+| `feige_v2_durable_job_state` | feige-platform | `DurableJobRunner#runBatch:65`（分支 `:81`/`:85`/`:89`/`:92`） | 待补 |
+| `feige_v2_durable_job_duration_seconds` | feige-platform | 无 | **待实现**：没有任何地方计算单个任务的起止差（`:66` 与 `:81` 是两次独立 `time.now()`） |
+
+### 7.2 资金与账本（3.2）
+
+| 指标 | 模块 | 打点位置 | 状态 |
+|---|---|---|---|
+| `feige_v2_ledger_imbalance_total` | feige-money | `LedgerPosting#build`（`:75` 无腿、`:80` 币种、`:87` 借贷不等）；`DUPLICATE_EVENT` 在 `JooqLedgerRepository#replayOrDuplicate` | 待补：critical 且关写入口 |
+| `feige_v2_ledger_entry_total` | feige-infrastructure | `JooqLedgerRepository#insertEntry:380`（`DIRECTION:386`、`SOURCE_TYPE:389` 给两个 label） | 待补 |
+| `feige_v2_ledger_balance_negative_total` | feige-money | `LedgerPosting:106-107`（`next.isNegative()` → `LEDGER_INSUFFICIENT_BALANCE`）；另一处 `LedgerEntry:58-59` | 待补 |
+| `feige_v2_payment_callback_received_total` | feige-web | `PaymentCallbackController#wechatPay:43` | 待补：这是唯一在验签**之前**记"收到量"的点，写别处就把重复回调丢了 |
+| `feige_v2_payment_callback_signature_failure_total` | feige-money | `PaymentApplicationService#handleCallbackInTx`（SIGNATURE `:310`、MERCHANT `:315`、CHANNEL `:320`、AMOUNT `:325`）；早退路径在 `PaymentCallbackApplicationService:65` | 待补：两处都要，否则分母与分子不来自同一条链 |
+| `feige_v2_payment_callback_unresolved_count` | feige-infrastructure | 未决谓词在 `JooqCallbackInboxRepository#decide:157`：`.and(PROCESS_STATE.eq(processState(PENDING)))` 在 `:168`，而 `PENDING` 落库就是字符串 `RECEIVED`（映射在 `:206`） | **待实现**：该仓储没有任何计数方法，"未决条数"目前问不出来 |
+| `feige_v2_reconciliation_difference_total` | feige-money | `ReconciliationApplicationService:144-146`（对 `differences` 的循环） | 待补 |
+| `feige_v2_compensation_case_open` | feige-infrastructure | `JooqCompensationCaseRepository#openIfAbsent:88`；读侧 `findOpenByTenant:151` | **待实现**：要的是全局未关闭数，现有读方法按租户且返回行 |
+
+### 7.3 租户与访问策略（3.3）
+
+| 指标 | 模块 | 打点位置 | 状态 |
+|---|---|---|---|
+| `feige_v2_http_requests_total` | feige-web | `V2MetricsFilter#doFilterInternal` | ✅ 已注册（`route` 取路径模板，`errorCode` 由四个错误产生点写进请求属性） |
+| `feige_v2_tenant_mismatch_total` | 三域各一处 | content `AccessPolicyEngine:79`、commerce `TradeApplicationService:316`、identity `IdentityApplicationService:446` | 待补：没有单一漏斗。若改为在 `RestErrorHandler#onDomain:41` 统一打点，`domain` label 只能从 route 反推——两种取舍请先定口径 |
+| `feige_v2_content_visibility_denied_total` | feige-content | 单一漏斗 `ContentAccessPolicy#canRead:67`；`reason` 细节在 `:187` 与 `AccessPolicyEngine:76-84`/`:97`/`:103` | 待补 |
+| `feige_v2_content_reads_total` | feige-content | `ContentOutletService#detail:85`、`#list:136`、`#search:162`；feed 在 `ContentApplicationService#feed:363`、`#profileFeed:357` | 待补：命中率类告警的第二分母 |
+| `feige_v2_access_policy_cache_hit_total` | — | 无策略缓存可打 | **待实现**：本仓没有策略快照缓存。最近的 `JooqContentAccessPolicyRepository#findPolicy:49` 每次查库，`RedisContentCacheAdapter#get:55` 缓存的是内容投影不是策略 |
+| `feige_v2_cursor_decode_failure_total` | feige-kernel → 调用方 | 抛点 `CursorCodec:53`（另有 `:57`/`:62`/`:68`/`:72`/`:78`/`:85`），但 `surface` 不在那里 | 待补：要打点必须在调用方 `ContentValues:118`、`MoneyValues:89` |
+| `feige_v2_idempotent_replay_total` | feige-infrastructure | `JooqIdempotentCommandRepository#reserve`（replay 返回 `:128`/`:144`）；同形兄弟 `db/commerce/`、`db/content/`、`db/social/`、`JooqIdempotentRequestLog` | 待补：四个仓储都要，漏一个就是"幂等在工作但看不见" |
+| `feige_v2_write_frozen` | feige-web | `V2WebConfiguration#writeFrozenGauge` 绑 `WriteGate#frozen()` | ✅ 已注册（切换窗口四块看板之一） |
+
+### 7.4 实时与外部依赖（3.4）
+
+| 指标 | 模块 | 打点位置 | 状态 |
+|---|---|---|---|
+| `feige_v2_ws_online_sessions` | feige-infrastructure | `InMemoryRealtimeDelivery#localSessionCount:182`（`sessions.size()`） | 待补但**语义不等于契约**：这是本实例计数，契约要的是"全集群（Redis 路由表聚合）"，而 `routes`/`sessions` 都是本进程的 `ConcurrentHashMap`（`:56-57`），跨实例聚合今天不存在 |
+| `feige_v2_ws_delivery_p99_seconds` | — | 无 | **待实现**：没有"发送→接收"时延可取。该类里唯一的 `System.currentTimeMillis()` 在 `:254`，那是队列满时的等待上限，不是投递耗时 |
+| `feige_v2_ws_relay_cross_instance_total` | — | 无 | **待实现**：跨实例现在根本不转发——`deliver` 在 `:86-88` 直接返回 `OFFLINE_QUEUED`，`ROUTED_REMOTE` 只作为预留语义写在类注释 `:30`。此刻打这个点只会恒记"未转发"，要先有 rabbit 转发轮 |
+| `feige_v2_ws_delivery_dropped_total` | feige-infrastructure | `deliver` 的三条退队分支：`:83`（无有效会话）、`:92`（令牌指向本实例但会话已断）、`:98`（队列满/慢消费者） | 待补：契约要求"不允许静默"，今天只有 `reason` 文案带过，没有任何计数 |
+| `feige_v2_external_call_duration_seconds` | feige-infrastructure | wechat：`WechatPayGateway` 两个 send 出口 `:577`/`:660`（重试循环 `:631`） | 待补：tianque/sms/oss/ai 目前都是 `Unconfigured*Adapter` 桩，桩上没有真实调用可计时 |
+| `feige_v2_external_call_circuit_open` | feige-infrastructure | 无使用点 | **待实现**：`resilience4j-circuitbreaker` / `resilience4j-retry` 已在 `feige-infrastructure/pom.xml:80-86` 声明、版本由根 pom 管，但**全仓 Java 侧 0 处使用**；微信侧目前是 `WechatPayGateway#maxRetries` 手写的重试（`:141` 限定 ≤5）。所以缺的是"真的挂上熔断器"，不是"缺一个依赖" |
+| `feige_v2_ai_usage_charged_total` | feige-platform | `AiApplicationService`：CHARGED `:110`、REFUNDED `:357`（在 `refund:337` 内） | 待补："只扣不退"唯一的可见方式 |
+
+### 7.5 限流与配额（第 6 节引入的两个名字）
+
+| 指标 | 模块 | 打点位置 | 状态 |
+|---|---|---|---|
+| `feige_v2_rate_limit_rejected_total` | feige-web | `V2RateLimitFilter#reject` | ✅ 已注册 |
+| `feige_v2_quota_exceeded_total` | feige-platform / feige-commerce | 业务配额抛点 `MediaApplicationService:202`/`:207`、`TradeApplicationService:276` | 待补 |
+
+> 另：第 6 节的边缘层那一行写的是 `feige_v2_http_requests_total{status="429",layer="edge"}`。
+> nginx 的 `limit_req` 不产 Prometheus 序列，这一行在 Java 侧无法满足（`layer` 也不在第 3 节的
+> label 列表里）。要么改告警去用 nginx exporter 的指标名，要么把这条从契约里改掉——**需要先定口径**，
+> 本轮只登记不擅改。
+
+### 7.6 其它
+
+| 需要 | 位置 | 状态 |
 |---|---|---|
-| `feige_v2_*` 指标注册与 MDC 字段 | `server-v2/feige-infrastructure/.../observability/`（Task 13 Java 部分） | 规则无数据；`absent()` 类告警会误报为"链路停摆" |
-| 访问策略拒绝与租户不匹配打点（含 `reason` 维度） | `ContentAccessPolicy` / `ActiveTenant` | 3.3 节命中率类告警全部失去分母 |
-| 游标解码异常计数 | 分页解码器 | 游标契约漂移不可见 |
-| WS 在线数与投递延迟聚合 | 私信/提醒 handler + Redis 路由表 | 3.4 节不可观测 |
-| actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | `server-v2/feige-bootstrap` 配置 | 三探针与 ServiceMonitor 都不成立 |
+| MDC 四字段（traceId/tenantId/actorId/eventId） | `application.yml` 的日志 pattern | ✅ 已在（VC-171 实测） |
+| actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | `server-v2/feige-bootstrap` 配置 | ✅ 已在；`readiness` 分组显式含 `db,redis,rabbit` |
+| Gauge 类指标需要一个周期发布者 | 三个 `@Scheduled` 全在 `feige-bootstrap/.../bootstrap/event/`：`OutboxDispatcher#dispatchDue:54`、`MoneyJobDispatcher#drainDueJobs:102`、`PlatformJobDispatcher#drainDueJobs:64`（全仓无 `@Cron`） | 待补：7.1/7.2/7.4 里所有 Gauge 都落在这三处之一，别各起一个 |
+

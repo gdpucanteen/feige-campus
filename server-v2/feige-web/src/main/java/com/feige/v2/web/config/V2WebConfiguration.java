@@ -4,12 +4,15 @@ import java.util.List;
 
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.observability.V2MetricsFilter;
 import com.feige.v2.web.rest.MigrationStatusSource;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.feige.v2.web.security.V2GatewayGateFilter;
 import com.feige.v2.web.security.WriteGate;
 import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.actuate.flyway.FlywayEndpoint;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -26,8 +29,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 /**
  * V2 交付层的过滤器编排。
  *
- * <p>顺序是硬性的：traceId 最先（否则后面的拒绝响应带不走可查标识）→ 发布闸门 → 认证。
- * 把版本/停写放在认证之前，是为了让旧客户端在验签开销之外不承担认证成本，
+ * <p>顺序是硬性的：traceId 最先（否则后面的拒绝响应带不走可查标识）→ 指标计数
+ * （分母要含被拒请求）→ 发布闸门 → 认证。把版本/停写放在认证之前，是为了让旧客户端在验签开销之外不承担认证成本，
  * 也让"停写窗口"对未登录流量同样生效。
  *
  * <p>Spring Security 在这里只保留"无会话、无 CSRF 表单、全部 permitAll"的骨架，
@@ -53,6 +56,43 @@ public class V2WebConfiguration {
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
         registration.setUrlPatterns(List.of("/api/v2/*"));
         return registration;
+    }
+
+    /**
+     * 请求分母计数，排在所有会拒请求的过滤器之前。
+     *
+     * <p>注册为 bean 而不是塞进 SecurityFilterChain：命中率类告警的分母必须包含被闸门拒掉的那些，
+     * 而 Security 链（{@code -100}）与限流（{@code -90}）只看到穿过链的请求。
+     *
+     * <p>{@code +1} 而不是 {@code HIGHEST_PRECEDENCE}：Boot 的字符集过滤器默认就占
+     * {@code HIGHEST_PRECEDENCE}，并列时相对顺序由 bean 名兜底决定，不是一个可以依赖的性质。
+     * traceId 保持在最前（后面所有拒绝响应都带得走可查标识），这个次序是硬性的。
+     */
+    @Bean
+    FilterRegistrationBean<V2MetricsFilter> v2MetricsFilter(MeterRegistry registry) {
+        FilterRegistrationBean<V2MetricsFilter> registration =
+                new FilterRegistrationBean<>(new V2MetricsFilter(registry));
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 1);
+        registration.setUrlPatterns(List.of("/api/v2/*"));
+        return registration;
+    }
+
+    /**
+     * 停写状态指标（{@code feige_v2_write_frozen}）：切换窗口四块门禁看板之一，
+     * 0=开写 / 1=停写。
+     *
+     * <p>用 lambda 绑定 {@link WriteGate#frozen()} 而不是在停写时 set 一个值：闸门文件是每请求重读的，
+     * 指标如果靠"变更时打点"，就会与真实判据分叉（重启后从没打过点 → 看板永远显示 0，
+     * 而实际正在停写）。让两者读同一个方法，就没有"第二个真相"可分叉。
+     *
+     * <p>刻意不加 label：{@code /actuator/} 在免鉴权公开集里，任何带路径或来源的 label
+     * 都会把闸门文件位置暴露给匿名请求。
+     */
+    @Bean
+    Gauge writeFrozenGauge(MeterRegistry registry, WriteGate writeGate) {
+        return Gauge.builder("feige.v2.write.frozen", writeGate, gate -> gate.frozen() ? 1d : 0d)
+                .description("V2 写闸门状态：1=停写，0=开写")
+                .register(registry);
     }
 
     /**

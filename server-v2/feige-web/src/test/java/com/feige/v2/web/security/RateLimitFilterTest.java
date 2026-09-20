@@ -20,6 +20,7 @@ import com.feige.v2.platform.port.RateLimitStore;
 import com.feige.v2.web.config.V2RateLimitProperties.Rule;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -41,6 +42,7 @@ class RateLimitFilterTest {
             new Rule("/api/v2/content/", "publish"));
 
     private final ObjectMapper mapper = new ObjectMapper();
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private RecordingStore store;
 
     @BeforeEach
@@ -89,6 +91,29 @@ class RateLimitFilterTest {
         assertThat(body.get("code").asText()).isEqualTo("RATE_LIMITED");
         assertThat(body.get("retryable").asBoolean()).isTrue();
         assertThat(body.get("traceId").asText()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("只有被拒才计数，且按档位分开：告警看的是哪个 scope 在校")
+    void countsOnlyRejectionsAndSplitsByScope() throws Exception {
+        store.next = RateLimitDecision.reject(30);
+        filter(true).doFilter(loginRequest(), new MockHttpServletResponse(), new CountingChain());
+        filter(true).doFilter(new MockHttpServletRequest("POST", "/api/v2/content/publish"),
+                new MockHttpServletResponse(), new CountingChain());
+
+        assertThat(registry.get(V2RateLimitFilter.REJECTED).tag("scope", "login").counter().count())
+                .as("scope 用规则里的档位名，不归一化：写错的 scope 必须一眼看得出没在校")
+                .isEqualTo(1.0);
+        assertThat(registry.get(V2RateLimitFilter.REJECTED).tag("scope", "publish").counter().count())
+                .isEqualTo(1.0);
+
+        store.next = RateLimitDecision.allow();
+        filter(true).doFilter(loginRequest(), new MockHttpServletResponse(), new CountingChain());
+        store.next = RateLimitDecision.reject(30);
+        filter(false).doFilter(loginRequest(), new MockHttpServletResponse(), new CountingChain());
+        assertThat(registry.get(V2RateLimitFilter.REJECTED).tag("scope", "login").counter().count())
+                .as("放行与关闸都不算被拒：把分母一样的东西记进分子，限流告警就自己把自己抬高")
+                .isEqualTo(1.0);
     }
 
     @Test
@@ -168,7 +193,7 @@ class RateLimitFilterTest {
 
     private V2RateLimitFilter filter(boolean enabled) {
         return new V2RateLimitFilter(store, raw -> "hash-of:" + raw, mapper, RULES, enabled,
-                TimeProvider.fixed(NOW));
+                TimeProvider.fixed(NOW), registry);
     }
 
     private static MockHttpServletRequest loginRequest() {

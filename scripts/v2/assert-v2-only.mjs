@@ -137,6 +137,13 @@ const EXEMPTIONS = [
     { file: /^packages\/api-contract\/tests\//, rule: 'V1_ROUTE', reason: '契约测试断言"不得出现 /v1"' },
     { file: /^apps\/(admin|mini-program)\/src\/v2\/.*\.spec\.ts$/, rule: 'V1_ROUTE', reason: '客户端回归测试断言旧路由被拒绝' },
     { file: /^scripts\/v2\/check-/, rule: '*', reason: '门禁脚本自身的匹配模式' },
+    {
+        file: 'scripts/v2/v1-blast-radius.mjs',
+        rule: 'V1_ROUTE',
+        reason: 'Task 17 预演脚本的 --selftest 坏样本夹具：它必须能认出 V1 痕迹，'
+            + '样本本身就是被禁字符串（含反向用例：删掉 server/ 后命中必须归零）。'
+            + '这里豁免的是"检测器带样本"，不是"V2 交付面允许 /v1"',
+    },
 ];
 
 function exempt(rel, rule) {

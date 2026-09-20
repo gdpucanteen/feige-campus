@@ -54,6 +54,10 @@ jobs:
         run: node scripts/v2/check-schema-catalog.mjs
       - name: 契约同步（OpenAPI ↔ 前端 ↔ 后端注解）
         run: node scripts/v2/check-contract-sync.mjs
+      - name: 指标契约（告警引用 ↔ 文档契约 ↔ Java 注册）
+        run: node scripts/v2/check-metrics-contract.mjs
+      - name: 指标门禁自检（坏样本必须被检出）
+        run: node scripts/v2/check-metrics-contract.mjs --selftest
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁

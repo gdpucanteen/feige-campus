@@ -67,8 +67,9 @@ key 集合必须与该模板一致（`scripts/v2/verify-deploy.ps1` 会比对模
 | 端点 | 谁在用 | 语义 | 失败后果 |
 |---|---|---|---|
 | `/actuator/health/liveness` | kubelet livenessProbe | **只看进程自身**（死锁、线程池卡死），不含外部依赖 | 重启容器 |
-| `/actuator/health/readiness` | kubelet readinessProbe | 该副本可服务：DB/Redis/MQ 连通 + 迁移已到 head | 摘出 Service Endpoints，不重启 |
-| `/api/v2/health/ready` | `scripts/v2/blue-green-deploy.ps1` 开写门禁 + ingress 独立 path | **集群级只读健康检查**：迁移版本一致、outbox worker 心跳、账本自检、写闸门状态；无任何写副作用 | 不开写；已开写则触发关写入口评估 |
+| `/actuator/health/readiness` | kubelet readinessProbe | 该副本可服务：DB/Redis/MQ 连通（分组里就这三项 + `readinessState`，见 `application.yml` 的 `group.readiness.include`）。**不含"迁移已到 head"**——那是 `GET /api/v2/health/migrations` 单独回答的问题，Boot 没有 Flyway 健康指示器，别把两件事混成一个探针 | 摘出 Service Endpoints，不重启 |
+| `/api/v2/health/ready` | `scripts/v2/blue-green-deploy.ps1` 第 5 步开写门禁 + ingress 独立 path | 转译 Boot 的 `readiness` 分组（`readinessState/db/redis/rabbit`）+ 如实下发当前写闸门状态。**不含迁移版本、outbox 心跳、账本自检**：迁移由下一条单独判，后两者至今没有任何实现（OBSERVABILITY.md 第 7 节的 `feige_v2_outbox_*`/`feige_v2_ledger_imbalance_total` 全部标为待补/待实现） | 不开写；已开写则触发关写入口评估 |
+| `/api/v2/health/migrations` | 同上脚本第 4 步 | 迁移是否已到 head（`currentVersion` 按 `installed_rank` 取）、有无失败记录；读不到可信事实一律 503 + 原因码 | 不开写（exit 14） |
 
 liveness 不含外部依赖是刻意的：MySQL 抖动时如果 liveness 也失败，滚动会把全部副本重启掉，
 把一次依赖抖动放大成全站不可用。
@@ -156,10 +157,10 @@ V2 全部为 quorum queue，`money/trade/job` 额外 `x-single-active-consumer=t
 | 读 `FEIGE_V2_WRITE_GATE_FILE` 并拒绝写方法（10007） | k8s 形态停写 | ✅ 已实现（`WriteGate`，每请求重读挂载文件）。缺失时曾表现为 patch ConfigMap 静默无效 |
 | 迁移版本与 head 校验（原设计路径 `/api/v2/admin/migrations/status`） | 开写门禁第 4 步 | ✅ 已实现，但**刻意不在原路径**：`/api/v2/admin/**` 要鉴权，而发布脚本发的是匿名 GET ⇒ 实现出来必然 401。落在 `GET /api/v2/health/migrations`（`V2ReadinessController`），事实来源是 actuator 的 `FlywayEndpoint`，按 `installed_rank` 取 head；`FEIGE_V2_MIGRATION_PROBE_PATH` 已同步。拿不到可信事实（端点缺席 / 无 Flyway bean / 历史表读不出 / 多库歧义 / 只有失败记录）一律 503 并带原因码 |
 | actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | 三探针 + 指标 | ✅ 已在 `application.yml`；**并且 readiness 分组现在显式含 `db,redis,rabbit`** —— 只开 `probes.enabled` 而不在 `group.readiness.include` 里列依赖探针时，MySQL 全挂也报 UP |
-| `feige_v2_*` 指标（OBSERVABILITY.md 第 3 节） | 告警与观察窗口判据 | ⬜ `v2-alerts.yml` 引用 14 个 `feige_v2_*` 指标名，`server-v2/**/*.java` 里注册数为 **0/14**（逐名 grep，2026-09-21 实测）。缺它时规则无数据，`absent()` 类告警会把"没有指标"报成"链路停摆" |
+| `feige_v2_*` 指标（OBSERVABILITY.md 第 3 节） | 告警与观察窗口判据 | 🟡 部分已注册：`v2-alerts.yml` 引用 14 个指标名，Java 侧注册命中契约 **3 条**（`http_requests_total`、`rate_limit_rejected_total`、`write_frozen`；2026-09-21 由 `scripts/v2/check-metrics-contract.mjs` 实测，分母同属该脚本输出）。被告警引用但仍未注册 **13 条**，已逐名带归属登记在 OBSERVABILITY.md 第 7 节，其中 2 条（`outbox_oldest_pending_seconds`、`ws_delivery_p99_seconds`）标注为**本仓当前没有可打点的位置**，不是"忘打点"。缺它时规则无数据，`absent()` 类告警会把"没有指标"报成"链路停摆" |
 
 > 前四行以前只是"表格里写着待补"，没有任何东西会因此变红 —— 这正是它能长期存在的原因。
 > 现在 `scripts/v2/verify-deploy.ps1` 第 6 节会跨产物核对：清单引用的每个切换判据端点，
 > 必须既有 Java 映射、又在免鉴权公开集里，否则门禁直接把切换挡住。
-> 最后一行（指标）仍是 ⬜，且它不在第 6 节的覆盖面里：判据端点是"路径↔实现"的对应，
-> 指标是"规则↔注册"的对应，后者还没有门禁，所以它只能靠这张表被人看见。
+> 最后一行是同一个形状的第三个引用面（规则 ↔ 注册），它不归 `verify-deploy` 管，
+> 归 `scripts/v2/check-metrics-contract.mjs`：名字对不上、类型对不上、接线被拆、缺口没登记，都直接红。

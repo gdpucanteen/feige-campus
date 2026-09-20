@@ -6,6 +6,7 @@ import java.util.List;
 import com.feige.v2.contracts.api.ApiErrorEnvelope;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.observability.V2MetricsFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -92,6 +93,7 @@ public final class V2GatewayGateFilter extends OncePerRequestFilter {
         if (response.isCommitted()) {
             return;
         }
+        V2MetricsFilter.recordErrorCode(request, code);
         response.setStatus(code.httpStatus());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");

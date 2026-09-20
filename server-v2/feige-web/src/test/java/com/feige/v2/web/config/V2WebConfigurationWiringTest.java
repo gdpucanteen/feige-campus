@@ -8,6 +8,8 @@ import java.nio.file.Path;
 
 import com.feige.v2.web.rest.MigrationStatusSource;
 import com.feige.v2.web.security.WriteGate;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -76,5 +78,37 @@ class V2WebConfigurationWiringTest {
         assertThat(wired.frozen())
                 .as("同一个实例必须每次重读：热开写不重启 Pod")
                 .isFalse();
+    }
+
+    @Test
+    @DisplayName("feige_v2_write_frozen 由真导出器落地：告警规则那一行匹配的是暴露名，不是注册名")
+    void writeFrozenIsScrapedUnderTheContractName(@TempDir Path workspace) throws IOException {
+        Path gate = workspace.resolve("enabled");
+        Files.writeString(gate, "false");
+        PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        new V2WebConfiguration().writeFrozenGauge(registry, WriteGate.fileBacked(false, gate.toString()));
+
+        assertThat(scrapedValue(registry, "feige_v2_write_frozen"))
+                .as("切换窗口四块门禁看板之一：「现在到底停没停写」只能有一个读数来源")
+                .isOne();
+
+        Files.writeString(gate, "true");
+        assertThat(scrapedValue(registry, "feige_v2_write_frozen")).isZero();
+
+        Files.writeString(gate, "false");
+        assertThat(scrapedValue(registry, "feige_v2_write_frozen"))
+                .as("gauge 绑的是 frozen() 而不是「变更时 set 一下」：重启后从没打过点也不会显示成开写")
+                .isOne();
+    }
+
+    private static double scrapedValue(PrometheusMeterRegistry registry, String expositionName) {
+        for (String line : registry.scrape().split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith(expositionName + " ") || trimmed.startsWith(expositionName + "{")) {
+                return Double.parseDouble(trimmed.substring(trimmed.lastIndexOf(' ') + 1));
+            }
+        }
+        throw new AssertionError("暴露文本里没有 " + expositionName
+                + " 这条序列 —— 注册名与告警规则用的名字不一致。实际输出：\n" + registry.scrape());
     }
 }

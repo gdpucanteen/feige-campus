@@ -73,4 +73,13 @@
         <Class name="com.feige.v2.bootstrap.event.MoneyJobDispatcher"/>
         <Bug pattern="EI_EXPOSE_REP2"/>
     </Match>
+    <Match>
+        <!-- 指标过滤器持有的 MeterRegistry 就是容器里那一个 PrometheusMeterRegistry。
+             这里"防御性拷贝"不是无用而是有害：拷一份 registry 后计数写进没人抓取的副本，
+             /actuator/prometheus 上就什么都看不见——那正是本轮 B-2 要拦的事故形状。
+             2026-09-21 核对：入参只有 MeterRegistry 一个，另有 static 的属性名常量；
+             范围刻意只点名这一个类，没有扩到 web.observability.*。 -->
+        <Class name="com.feige.v2.web.observability.V2MetricsFilter"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

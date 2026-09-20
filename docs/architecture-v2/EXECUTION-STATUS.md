@@ -286,3 +286,51 @@ $ node scripts/v2/check-schema-catalog.mjs
   `BugInstance size is 0` × 11 个模块，`V2ModuleArchitectureTest` 9 条仍绿（交付层未直接注入 `Flyway`）。
 - **仍未关**：B-2 指标 0/14（VC-176）、B-3 无进程级证据、B-4 无 staging/生产。
   本卡所有结论止步于"单测 + 清单一致"，四条真机动作已写成可执行清单放在 VC-175 证据第 4 节。
+
+## 15. 2026-09-21 L8 续（VC-176）：B-2 指标契约棘轮 —— 3/14 注册 + 缺口逐名点名
+
+证据：`docs/evidence/VC-176/execution.md`；例外与待拍板项：`docs/evidence/L8-exceptions-2026-09-21.md`（X-1~X-9）。
+运行时与树身份：`Temurin 21.0.11+10` / `Maven 3.9.16`（离线）/ `Micrometer 1.15.12` / `node v26.4.0`；
+工作树 `qoder/L8-0921`，基线 `fb747933`。
+
+- **B-2 从"0/14 且没人知道缺哪些"变成"3 条已注册 + 逐点名缺口"**：L8 名下 web 层注册
+  `feige_v2_http_requests_total{route,method,status,errorCode}`、
+  `feige_v2_rate_limit_rejected_total{scope}`、`feige_v2_write_frozen`（无 label —— `/actuator/` 匿名可达，
+  带租户 label 会把基数泄露出去）。三条都由**真 `PrometheusMeterRegistry` scrape** 断言 exposition 名，
+  不是断言注册名：`V2MetricExpositionTest` 4 条与装配测试里的 1 条抓的是 `registry.scrape()` 文本，
+  因此"点→下划线、Counter 加 `_total`"这层映射错了会直接红（注册名对了而抓取名错掉，
+  是本仓最容易的一种静默失效）。本轮没有注册 Timer，所以 `_seconds` 那半条映射尚未被用例覆盖。
+- **缺口如实登记，不用桩充数**：`OBSERVABILITY.md` 第 7 节重写为 **35 行**（3 已注册 / 23 待补 / 9 待实现），
+  "待实现"指**当前没有可打的位置**、要先有新查询或新机制（含 `outbox_oldest_pending_seconds` ——
+  它是 critical 且会关写入口的判据，而这条告警此刻恒无数据）。23 条"待补"的第 7 节"模块"列实测为
+  infrastructure 8 / platform 6（含 1 条跨 commerce）/ money 4 / content 2 / web 1 / kernel→调用方 1 /
+  三域各一处 1，**本卡刻意没有把 `MeterRegistry` 塞进别人泳道的构造签名里**。每行的模块/落点带行号，
+  行号本身由 `check-citations.mjs` 自检 **50/50 命中（±4 行窗口）**。
+- **新门禁 `scripts/v2/check-metrics-contract.mjs`（C0~C6）+ `--selftest` 11 项**：把"文档契约名 ↔ Java 注册 ↔
+  告警引用"三者拉平，含类型判据（Gauge 却以 `_total` 结尾报红）、typo 判据、以及一条
+  `REGISTERED_MINIMUM = 3` 的**只准上调**下限（下调等于把判据改成装饰）。CI（`ci-v2.yml`）新增两步跑它和它的 `--selftest`。
+- **判定力**：变异 **11/11 全部检出**（B 系列 6 条打注册实现，G 系列 5 条打门禁自己）。
+  其中 `G2` 把下限抬成地板、`G5` 删掉门禁的分母自证 —— 用来证明"门禁改坏"这件事本身可被检出。
+  run1 有一条 `B6` 锚点没找到，记为**探针失效**而不是"未检出"，改锚点后 run2 全绿。
+  改完过滤器次序后又跑了 **run3**（`mutation-run3-current-tree.txt`）：11/11 仍全检出，
+  且脚本回显的四个 sha256 与提交时的树逐一对上 —— run2 的哈希是改次序之前的文件，不能拿来当本卡的判定力证据。
+- **自查自纠一次自己引入的 CI 红（X-1）**：上卡 `db93eb45` 的 `v1-blast-radius.mjs` 夹具带 `/v1/` 字面量，
+  被同作业里的 `assert-v2-only.mjs` 判成 `V1_ROUTE` 命中 —— 那条 CI 自我上次提交起就是红的，
+  因为我只跑了自己那条门禁。本卡补一条只点名该文件、只豁免 `V1_ROUTE` 的白名单，
+  `hits 4→0`、`exempted 7→11`（豁免数量仍打印）。**请 L1 记流程约束**：改 `scripts/v2/**` 必须跑满
+  `ci-v2.yml` "V2-only 静态门禁"作业的全部步骤（本卡之后是 5 步），而不是只跑自己新增那条。
+- **两处口径没擅自改，只登记**：X-5 第 6 节 `{layer="edge"}` 那行在 Java 侧永远无法满足
+  （nginx `limit_req` 不产 Prometheus 序列，`layer` 也不在第 3 节 label 列表里）；
+  X-8 `/api/v2/health/ready` 会被计进 `http_requests_total` 分母 —— 当前只有发布脚本每 5s 轮询（≤60 次/切换），
+  但 k8s 探针走 `/actuator/**`，若以后有人把探针改指过来，命中率类告警会系统性迟钝。
+  另 X-4 `tenant_mismatch_total{domain}` 三域各有一个真实判定点、无单一漏斗，先定口径再实现。
+- **删掉一处上卡的虚的（X-7）**：`WriteGate.source()` 是死代码，javadoc 却声称"供 `/api/v2/health/ready` 下发"；
+  控制器为了不在免鉴权路径泄露文件路径本来就没用它。已删。
+- 回归：reactor `verify -Pci` **1576 tests / 0 failures**（上卡 1570 + 本卡 6），
+  `BugInstance size is 0` × 11 个模块。为此给 `V2MetricsFilter` 加了**单类**`EI_EXPOSE_REP2` 豁免
+  （复制 `MeterRegistry` 是有害不是防御），没有通配、没有抬阈值。
+  `verify-deploy.ps1 -Environment staging` **60 PASS / 0 FAIL**（与 VC-175 后同数，本卡未新增清单判据）。
+- **仍未关**：B-2 剩下 13 条被告警引用的指标（X-3，按第 7 节"模块"列分派）、B-3 无进程级证据、B-4 无 staging/生产。
+  本卡结论止步于"单测 + 门禁 + 清单一致"，需真环境的四条动作列在 `L8-exceptions-2026-09-21.md` 末节，
+  **未用 mock 顶替**。X-2 另记一个并行环境缺陷：worktree 无 `node_modules`，
+  `check-contract-sync.mjs` 在 L8 树里根本跑不起来，因此上卡转述的 B-5 结论在并行泳道不可复现。

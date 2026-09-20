@@ -66,6 +66,20 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- 交付层自己注册 feige_v2_* 指标（写闸门、请求分母、限流拒绝）。
+             原先它只经 actuator 传递进来：那是"能编译因为别人恰好依赖了它"，
+             actuator 换版本或被精简时会当场断，且断了也不知道是谁的依赖。 -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+        </dependency>
+        <!-- 只在测试里用：让真的 Prometheus 导出器判定"注册名 → 暴露名"，
+             而不是门禁脚本自己猜点号怎么转下划线、_total 是谁加的后缀。 -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- FlywayEndpoint 的描述符里 getState() 返回 org.flywaydb.core.api.MigrationState，
              迁移判据要用它区分 applied/failed，类型引用避不开（不是拿来开连接查业务表）。 -->
         <dependency>

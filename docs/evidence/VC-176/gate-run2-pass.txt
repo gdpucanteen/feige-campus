@@ -1,0 +1,4 @@
+契约条目(文档反引号名) 35 条（其中带类型 33 条） / 告警引用的指标名 14 条 / Java 注册点 3 处
+已注册且命中契约 3 条（下限 3）：feige_v2_http_requests_total, feige_v2_rate_limit_rejected_total, feige_v2_write_frozen
+被告警引用但尚未注册 13 条：feige_v2_content_reads_total, feige_v2_content_visibility_denied_total, feige_v2_cursor_decode_failure_total, feige_v2_dead_letter_total, feige_v2_inbox_payload_conflict_total, feige_v2_ledger_imbalance_total, feige_v2_outbox_oldest_pending_seconds, feige_v2_outbox_pending_count, feige_v2_payment_callback_received_total, feige_v2_payment_callback_signature_failure_total, feige_v2_tenant_mismatch_total, feige_v2_ws_delivery_p99_seconds, feige_v2_ws_online_sessions
+结论：PASS —— 指标契约、注册与告警引用三者一致

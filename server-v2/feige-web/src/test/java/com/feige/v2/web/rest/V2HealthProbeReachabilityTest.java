@@ -41,8 +41,9 @@ class V2HealthProbeReachabilityTest {
     @Test
     @DisplayName("停写窗口里两条判据仍可匿名读到：判据不能被自己拦住的闸门关掉")
     void probesStayReadableDuringWriteFreeze() throws Exception {
-        // 不带 X-Client-Version，也不带 Authorization：kubelet 的 httpGet 探针发不出自定义头，
-        // 发布脚本发的也是匿名 GET。这两点若被闸门管住，Pod 会永远 NotReady。
+        // 不带 X-Client-Version，也不带 Authorization：发布脚本发的就是这样的匿名 GET。
+        // k8s 的三个探针走 /actuator/**（见 k8s-v2/base/backend-deployment.yaml），所以这里保护的是
+        // 切换窗口判据本身能不能被读到，不是副本 Ready —— 上一版注释把两者混了，已更正。
         mockMvc(true).perform(get("/api/v2/health/ready"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"))

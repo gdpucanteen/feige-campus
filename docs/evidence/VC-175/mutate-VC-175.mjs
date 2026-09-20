@@ -153,7 +153,7 @@ const MUTATIONS = [
         from: '                ? List.of("/api/v2/callbacks/", "/api/v2/health/", "/actuator/")',
         to: '                ? List.of("/api/v2/callbacks/", "/actuator/")',
         expectTest: REACH_TEST,
-        why: 'kubelet 探针发不出 X-Client-Version：删掉豁免后每个副本永远 NotReady，停写期判据也读不到',
+        why: '删掉豁免后，发布机的匿名 GET 先被版本闸门按 426 挡下：判据实现好了也读不到（k8s 探针走 /actuator，不受这条影响）',
     },
 ];
 

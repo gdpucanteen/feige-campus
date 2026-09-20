@@ -1,0 +1,9 @@
+# 提交前最后一次复跑（2026-09-20T21:44:02Z）
+## check-citations
+引用自检 50/50 条命中（±4 行窗口）
+## check-metrics-contract
+结论：PASS —— 指标契约、注册与告警引用三者一致
+## check-metrics-contract --selftest
+自检 11 项全部通过
+## check-schema-catalog
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立

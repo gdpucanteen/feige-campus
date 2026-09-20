@@ -87,7 +87,9 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 3
             failureThreshold: 3
-          # readiness：DB/Redis/MQ 连通 + 迁移已到 head，决定该副本是否接流量
+          # readiness：DB/Redis/MQ 连通（application.yml 的分组 = readinessState,db,redis,rabbit）。
+          # **不含"迁移已到 head"** —— 那是 `/api/v2/health/migrations` 的判据（见 README 第 4 节），
+          # 由切换脚本单独读；副本 Ready 不等于 schema 到齐，两者混在一条探针里会让"到 head"没有独立读数。
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness

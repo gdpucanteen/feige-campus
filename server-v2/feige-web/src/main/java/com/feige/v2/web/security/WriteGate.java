@@ -24,8 +24,6 @@ public final class WriteGate {
     /** 闸门文件里"允许写入"的唯一取值；大小写不敏感，其余一律视为停写。 */
     public static final String WRITES_ALLOWED = "true";
 
-    private static final String SOURCE_STARTUP = "startup-config";
-
     private final boolean frozenAtStartup;
     private final Path gateFile;
 
@@ -53,17 +51,6 @@ public final class WriteGate {
 
     public boolean frozen() {
         return frozenAtStartup || fileRequestsFreeze();
-    }
-
-    /** 当前停写判据来自哪里，供 {@code /api/v2/health/ready} 如实下发（不含文件内容）。 */
-    public String source() {
-        if (!frozenAtStartup && gateFile == null) {
-            return SOURCE_STARTUP;
-        }
-        if (gateFile == null) {
-            return SOURCE_STARTUP;
-        }
-        return frozenAtStartup ? SOURCE_STARTUP + "+" + gateFile : gateFile.toString();
     }
 
     private boolean fileRequestsFreeze() {

@@ -6,6 +6,7 @@ import java.util.Map;
 import com.feige.v2.contracts.api.ApiErrorEnvelope;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.web.observability.V2MetricsFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -118,6 +119,9 @@ public class RestErrorHandler {
 
     private ResponseEntity<ApiErrorEnvelope> envelope(ErrorCode code, String detail, HttpServletRequest request,
                                                       Map<String, Object> extra) {
+        // 交给请求外层的指标过滤器：errorCode 是本指标唯一有鉴别力的 label，
+        // 而在过滤器里反解响应体既贵又看不到"还没写出响应就被拒"的那一批。
+        V2MetricsFilter.recordErrorCode(request, code);
         ApiErrorEnvelope body = ApiErrorEnvelope.of(code, detail, TraceIdFilter.of(request), extra);
         return ResponseEntity.status(HttpStatus.valueOf(code.httpStatus())).body(body);
     }
