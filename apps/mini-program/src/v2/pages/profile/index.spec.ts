@@ -118,16 +118,18 @@ describe('v2 个人中心', () => {
     wrapper.unmount()
   })
 
-  it('未认证（verification 404 / me.verification=NONE）→ 出"去认证"按钮并跳认证页', async () => {
+  it('未认证（verification 404 / me.verification=UNVERIFIED）→ 出"去认证"按钮并跳认证页；隐私设置入口跳设置页', async () => {
     identityApi.me.mockResolvedValueOnce({
       userId: 'u-1', nickname: '小明', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: '101',
     })
     identityApi.myVerification.mockRejectedValueOnce(apiError('RESOURCE_NOT_FOUND', 404))
     const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as { verificationLabel: string; goAuth: () => void }
+    const vm = wrapper.vm as unknown as { verificationLabel: string; goAuth: () => void; goSettings: () => void }
     expect(vm.verificationLabel).toBe('未认证')
     vm.goAuth()
     expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    vm.goSettings()
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/settings/index' })
     wrapper.unmount()
   })
 

@@ -40,6 +40,7 @@ export default defineAppConfig({
         'pages/dm-list/index',
         'pages/profile/index',
         'pages/search/index',
+        'pages/settings/index',
       ],
     },
     {

@@ -25,6 +25,7 @@
           class="v2-profile__verify-btn"
           @tap="goAuth"
         >去认证</button>
+        <button class="v2-profile__settings-btn" @tap="goSettings">隐私设置</button>
       </view>
 
       <!-- 钱包卡：未开户（404）是合法状态，如实展示而不是当错误 -->
@@ -135,6 +136,10 @@ function goAuth(): void {
   Taro.navigateTo({ url: '/v2/pages/auth/index' })
 }
 
+function goSettings(): void {
+  Taro.navigateTo({ url: '/v2/pages/settings/index' })
+}
+
 async function loadSections(): Promise<void> {
   walletError.value = ''
   paymentsError.value = ''
@@ -197,6 +202,7 @@ defineExpose({
   paymentsError,
   bizLabel,
   load,
+  goSettings,
 })
 
 onMounted(() => {
@@ -254,6 +260,18 @@ onMounted(() => {
     border-radius: 32rpx;
     font-size: 24rpx;
     flex-shrink: 0;
+  }
+  &__settings-btn {
+    width: 140rpx;
+    height: 64rpx;
+    line-height: 64rpx;
+    background: transparent;
+    color: #4f46e5;
+    border: 2rpx solid #4f46e5;
+    border-radius: 32rpx;
+    font-size: 24rpx;
+    flex-shrink: 0;
+    margin-left: 8rpx;
   }
   &__card-head { display: flex; align-items: center; gap: 16rpx; }
   &__card-title { font-size: 28rpx; font-weight: 600; color: #1d2129; }
