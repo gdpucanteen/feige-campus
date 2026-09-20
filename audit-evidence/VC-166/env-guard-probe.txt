@@ -1,15 +1,15 @@
 [env-guard-probe] 缺 CLI 时：exit=1 报"环境没装好"=true 误报成"契约漂移"=false
-  | 2m59:11[22m[39m
-  |     [90m 57| [39m  [35mif[39m (cache) [35mreturn[39m cache
-  |     [90m 58| [39m  [35mif[39m ([33m![39m[34mexistsSync[39m([33mCLI[39m)) {
-  |     [90m 59| [39m    [35mthrow[39m [35mnew[39m [33mError[39m([32m`环境没装好，不是契约坏了：找不到 [39m[36m${[39m[33mCLI[39m[36m}[39m[32m，请先在仓库根 pnpm install`[39m)
+  | 2m63:11[22m[39m
+  |     [90m 61| [39m  [35mif[39m (cache) [35mreturn[39m cache
+  |     [90m 62| [39m  [35mif[39m ([33m![39m[34mexistsSync[39m([33mCLI[39m)) {
+  |     [90m 63| [39m    [35mthrow[39m [35mnew[39m [33mError[39m([32m`环境没装好，不是契约坏了：找不到 [39m[36m${[39m[33mCLI[39m[36m}[39m[32m，请先在仓库根 pnpm install`[39m)
   |     [90m   | [39m          [31m^[39m
-  |     [90m 60| [39m  }
-  |     [90m 61| [39m  [35mconst[39m temp [33m=[39m [34mjoin[39m([34mtmpdir[39m()[33m,[39m [32m`feige-v166-[39m[36m${[39mprocess[33m.[39mpid[36m}[39m[32m.d.ts`[39m)
-  | [90m [2m❯[22m tests/generated-sync.spec.ts:[2m126:23[22m[39m
+  |     [90m 64| [39m  }
+  |     [90m 65| [39m  [35mconst[39m temp [33m=[39m [34mjoin[39m([34mtmpdir[39m()[33m,[39m [32m`feige-v166-[39m[36m${[39mprocess[33m.[39mpid[36m}[39m[32m.d.ts`[39m)
+  | [90m [2m❯[22m tests/generated-sync.spec.ts:[2m128:23[22m[39m
   | 
   | [31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯[22m[39m
   | 
   | 
-[env-guard-probe] 还原校验：sha256 一致 e241de1f031ad87d / e241de1f031ad87d
+[env-guard-probe] 还原校验：sha256 一致 bde323d2484b61f2 / bde323d2484b61f2
 [env-guard-probe] ✔ 通过：缺依赖被判成"环境没装好"，且没有伪装成契约漂移
