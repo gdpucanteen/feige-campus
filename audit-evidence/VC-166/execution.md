@@ -82,6 +82,21 @@
 **复核轮纠正的一个读数错误**：上一轮我记录 "`vitest exit=1`" 其实读的是管道里 `grep` 的退出码，不是 vitest 的。
 重跑并单独取 `${PIPESTATUS[0]}` ⇒ **真实退出码 0，Test Files 2 passed / Tests 37 passed**。这条写在这里是因为它和这张卡判的是同一类问题：把"控制台的中间量"当成结论，就会既可能误报红也可能误报绿。
 
+**全新检出复跑**（`git worktree add --detach` 到 `fg-L7-verify-final`，只接 `node_modules` 接点，不改主树）：
+
+| 项 | 结果 |
+|---|---|
+| `check-contract-sync.mjs` | exit 0，读数与开发树完全一致（B 112 条 @*Mapping / 已实现 110、E 比了 101、漂移 3/3） |
+| `check-contract-sync.mjs --selftest` | 10/10 |
+| `mutate-VC-160.mjs`（VC-160 的变异检验） | 6/6（1 加载证明 + 5 变异），sha256 还原一致 |
+| `vitest run`（本包） | exit 0，**37/37** |
+| `tsc --noEmit` + `eslint --max-warnings=0` | 均 exit 0；并用 `tsc --listFilesOnly` 证明 `tests/generated-sync.spec.ts` **确实在类型检查的文件集里**（否则"类型检查绿"对我这个新文件就是空话） |
+| 两个探针 | 结论与已提交证据一致，唯一差别是打印的树路径 + spec 自身 sha（见下） |
+
+顺带被这轮实测钉死的一件事：新检出的 `schema.d.ts` 是 **7467/7467 行全 CRLF**（`core.autocrlf=true` 且无 `.gitattributes`，见 VC-163），而生成器吐 LF。
+本卡的判据在这种"真实 Windows 检出形态"下仍然 37/37 绿 ⇒ **eol 归一不是便利，而是这条门禁能在 Windows 上活着的唯一原因**；
+反过来，探针 `prove-env-guard.mjs` 打印的 spec sha 在两棵树不同（LF 开发树 `e241de1f…` / CRLF 检出树 `2c9bf083…`），这正是同一件事的另一个症状 —— 它的还原校验是**同树内**比对，所以照样一致。
+
 ## 六 · 同族清扫
 
 `packages/api-contract` 内其余"提交进仓库的派生物"面：`events/*.yaml`（6 个）不是派生物而是**源**，且被 `contract.spec.ts` 与 `EventKind.java` 双向对账钉住。
