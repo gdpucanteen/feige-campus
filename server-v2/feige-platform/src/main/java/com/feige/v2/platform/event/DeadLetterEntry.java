@@ -148,4 +148,20 @@ public final class DeadLetterEntry {
         this.version++;
         return this;
     }
+
+    /**
+     * 重放未成行（DLQ 里找不到原消息 / redrive 抛传输异常）：回退到 OPEN 继续等待人工处置。
+     * 只有 REPLAYING 可回退；授权人与授权时刻一并清除——下一次授权重新记录，
+     * 审计上"谁授权过"以最终成功的那次为准。
+     */
+    public DeadLetterEntry revertReplay() {
+        if (state != State.REPLAYING) {
+            throw new V2Exception(ErrorCode.CONFLICT, "只有 REPLAYING 可回退，当前 " + state);
+        }
+        this.state = State.OPEN;
+        this.replayedBy = null;
+        this.replayedAt = null;
+        this.version++;
+        return this;
+    }
 }

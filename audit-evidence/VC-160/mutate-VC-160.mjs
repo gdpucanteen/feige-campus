@@ -45,15 +45,28 @@ function mutate(source, from, to) {
   return source.replace(from, to);
 }
 
-const LOAD_PROOF = {
-  id: 'L0-load-proof',
-  why: '证明改磁盘上的这份文件，门禁运行时就读到了新值（selftest 的夹具拷的也是这份磁盘内容）',
-  from: 'const RESPONSE_DRIFT_MAXIMUM = 3',
-  to: 'const RESPONSE_DRIFT_MAXIMUM = 77',
-  assert(out) {
-    return out.includes('漂移 3/77') ? [] : ['输出里找不到 `漂移 3/77` ⇒ 子进程加载的不是被变异构件'];
-  },
-};
+const LOAD_PROOF = (() => {
+  // 常量值与现网漂移都不是本探针的"期望"，一律当场从磁盘/输出里读。
+  // 钉死成 `= 3` 的那版在 E 棘轮被别的泳道改成 0 之后立刻命中 0 处 —— 而"命中 0 处"要么是拒绝动手（我这版的行为），
+  // 要么更糟：静默空操作后被当成"判据有效"。
+  const src = ORIGINAL.toString('utf8');
+  const decl = /^const RESPONSE_DRIFT_MAXIMUM = (\d+)$/m.exec(src);
+  if (!decl) throw new Error('探针失效：磁盘上找不到 RESPONSE_DRIFT_MAXIMUM 的声明行，加载证明无从注入');
+  const gate = spawnSync(process.execPath, [TARGET], { cwd: REPO, encoding: 'utf8' });
+  const baseline = /漂移 (\d+)\/(\d+)/.exec(`${gate.stdout ?? ''}${gate.stderr ?? ''}`);
+  if (!baseline) throw new Error(`探针失效：现网跑不出"漂移 N/M"读数（exit=${gate.status}），加载证明没有可比对的基线`);
+  const injected = Number(decl[1]) === 77 ? 78 : 77;
+  return {
+    id: 'L0-load-proof',
+    why: '证明改磁盘上的这份文件，门禁运行时就读到了新值（selftest 的夹具拷的也是这份磁盘内容）',
+    from: decl[0],
+    to: `const RESPONSE_DRIFT_MAXIMUM = ${injected}`,
+    assert(out) {
+      const needle = `漂移 ${baseline[1]}/${injected}`;
+      return out.includes(needle) ? [] : [`输出里找不到 ${needle} ⇒ 子进程加载的不是被变异构件`];
+    },
+  };
+})();
 
 const MUTANTS = [
   {
@@ -61,7 +74,7 @@ const MUTANTS = [
     why: '摘掉"下限>0 却扫不到 Controller ⇒ 判失败"这条主判据（VC-160 的头条假绿通道）',
     from: "      status: 'LOST',",
     to: "      status: 'SKIP',",
-    expectSamples: ['S2-backend-unwired', 'S3-unwired-ratchet-zero', 'S5-shape-root-deleted'],
+    expectSamples: ['S2-backend-unwired', 'S3-unwired-with-e-slack', 'S5-shape-root-deleted'],
   },
   {
     id: 'M2-shape-scan-lost-disabled',
@@ -101,7 +114,7 @@ try {
     const gate = spawnSync(process.execPath, [TARGET], { cwd: REPO, encoding: 'utf8' });
     const out = `${gate.stdout ?? ''}${gate.stderr ?? ''}`;
     const misses = LOAD_PROOF.assert(out);
-    results.push({ id: LOAD_PROOF.id, ok: misses.length === 0 && gate.status === 1, detail: misses.join('；') || `exit=${gate.status}，输出含新常量 77` });
+    results.push({ id: LOAD_PROOF.id, ok: misses.length === 0 && gate.status === 1, detail: misses.join('；') || `exit=${gate.status}，输出按新值 ${LOAD_PROOF.to} 变化` });
     console.log(`${results.at(-1).ok ? '✔' : '✘'} ${LOAD_PROOF.id}｜${results.at(-1).detail}`);
     restore();
   }

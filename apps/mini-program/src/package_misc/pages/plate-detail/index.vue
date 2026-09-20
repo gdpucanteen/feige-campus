@@ -21,15 +21,13 @@
           <text
             v-for="m in moderators"
             :key="m.userId"
-            class="plate-detail__mod"
-            @tap="goUserHome(m.userId)"
-          >{{ m.isCreator ? '👑 ' : '' }}{{ m.nickName }}</text>
+            class="plate-detail__mod t-press"
+            hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="goUserHome(m.userId)">{{ m.isCreator ? '👑 ' : '' }}{{ m.nickName }}</text>
         </view>
       </view>
         <view
           :class="['plate-detail__join', { 'plate-detail__join--active': joined }]"
-          @tap="handleToggleJoin"
-        >{{ joined ? t('已加入') : t('+ 加入') }}</view>
+          class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleToggleJoin">{{ joined ? t('已加入') : t('+ 加入') }}</view>
       </view>
     </view>
 
@@ -38,13 +36,11 @@
       <text class="plate-detail__feed-title">{{ t('板块内容') }}</text>
       <text
         :class="['plate-detail__sort', { 'plate-detail__sort--active': sort === 'new' }]"
-        @tap="switchSort('new')"
-      >{{ t('最新') }}</text>
+        class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchSort('new')">{{ t('最新') }}</text>
       <text class="plate-detail__sort-sep">|</text>
       <text
         :class="['plate-detail__sort', { 'plate-detail__sort--active': sort === 'hot' }]"
-        @tap="switchSort('hot')"
-      >{{ t('热门') }}</text>
+        class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchSort('hot')">{{ t('热门') }}</text>
     </view>
     <!-- P2-4: 失物招领板块的分类筛选 -->
     <view v-if="isLostFound" class="plate-detail__lf-tabs">
@@ -52,28 +48,27 @@
         v-for="tab in lfTabs"
         :key="tab.value"
         :class="['plate-detail__lf-tab', { 'plate-detail__lf-tab--active': lfFilter === tab.value }]"
-        @tap="switchLfFilter(tab.value)"
-      >{{ tab.label }}</text>
+        class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchLfFilter(tab.value)">{{ tab.label }}</text>
     </view>
 
     <view v-if="loading && posts.length === 0" class="plate-detail__loading">
       <Skeleton :loading="true" type="post-list" :count="3" />
     </view>
     <view v-else-if="posts.length === 0" class="plate-detail__empty">
-      <text style="font-size: 80rpx">📭</text>
+      <view class="medal"><view class="fi fi--xl fi-inbox" /></view>
       <text class="plate-detail__empty-text">{{ t('板块还没有内容，来发第一帖吧~') }}</text>
     </view>
     <view v-else class="plate-detail__list">
       <PostCard v-for="post in posts" :key="post.contentId" :content="post" @like="onLike" @collect="onCollect" />
       <view v-if="!hasMore" class="plate-detail__end"><text>{{ t('没有更多了') }}</text></view>
-      <view v-else class="plate-detail__load-more" @tap="loadMore">
+      <view v-else class="plate-detail__load-more t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="loadMore">
         <text>{{ loading ? t('加载中...') : t('加载更多') }}</text>
       </view>
     </view>
 
     <!-- 发帖到本板块 -->
-    <view class="plate-detail__fab" @tap="goPublish">
-      <text class="plate-detail__fab-icon">✏️</text>
+    <view class="plate-detail__fab t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="goPublish">
+      <view class="plate-detail__fab-icon u-inline-row"><view class="fi fi--xs fi-pen" /></view>
       <text class="plate-detail__fab-text">{{ t('发帖') }}</text>
     </view>
   </view>
@@ -275,17 +270,17 @@ useShareTimeline(() => ({
   background: var(--border-light); flex-shrink: 0;
 }
 .plate-detail__info { flex: 1; margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
-.plate-detail__name { font-size: 34rpx; font-weight: 700; color: #fff; text-shadow: 0 1rpx 4rpx rgba(0,0,0,0.3); }
+.plate-detail__name { font-size: var(--fs-34); font-weight: 700; color: #fff; text-shadow: 0 1rpx 4rpx rgba(0,0,0,0.3); }
 .plate-detail__desc {
-  font-size: 24rpx; color: rgba(255,255,255,0.9);
+  font-size: var(--fs-24); color: rgba(255,255,255,0.9);
   overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
   -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
-.plate-detail__meta { display: flex; gap: 24rpx; font-size: 22rpx; color: rgba(255,255,255,0.8); }
+.plate-detail__meta { display: flex; gap: 24rpx; font-size: var(--fs-22); color: rgba(255,255,255,0.8); }
 /* P2-16b: 版主展示 */
 .plate-detail__mods {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12rpx;
-  margin-top: 4rpx; font-size: 20rpx; color: rgba(255,255,255,0.75);
+  margin-top: 4rpx; font-size: var(--fs-20); color: rgba(255,255,255,0.75);
 }
 .plate-detail__mods-label { color: rgba(255,255,255,0.6); }
 .plate-detail__mod {
@@ -295,7 +290,7 @@ useShareTimeline(() => ({
 .plate-detail__join {
   flex-shrink: 0;
   padding: 12rpx 32rpx; border-radius: 36rpx;
-  background: #fff; color: var(--accent); font-size: 26rpx; font-weight: 600;
+  background: var(--bg-card); color: var(--accent); font-size: var(--fs-26); font-weight: 600;
   &--active { background: rgba(255,255,255,0.25); color: #fff; }
 }
 
@@ -303,23 +298,23 @@ useShareTimeline(() => ({
   display: flex; align-items: center; gap: 16rpx;
   padding: 24rpx 32rpx 8rpx;
 }
-.plate-detail__feed-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); margin-right: auto; }
-.plate-detail__sort { font-size: 26rpx; color: var(--text-tertiary); }
+.plate-detail__feed-title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); margin-right: auto; }
+.plate-detail__sort { font-size: var(--fs-26); color: var(--text-tertiary); }
 .plate-detail__sort--active { color: var(--accent); font-weight: 600; }
-.plate-detail__sort-sep { font-size: 22rpx; color: #ddd; }
+.plate-detail__sort-sep { font-size: var(--fs-22); color: var(--text-disabled); }
 /* P2-4: 失物招领分类筛选 */
 .plate-detail__lf-tabs { display: flex; gap: 14rpx; padding: 8rpx 32rpx 12rpx; }
-.plate-detail__lf-tab { font-size: 24rpx; color: var(--text-secondary); background: #fff; border-radius: 26rpx; padding: 8rpx 26rpx; }
+.plate-detail__lf-tab { font-size: var(--fs-24); color: var(--text-secondary); background: var(--bg-card); border-radius: 26rpx; padding: 8rpx 26rpx; }
 .plate-detail__lf-tab--active { color: #fff; background: var(--accent); font-weight: 600; }
 
 .plate-detail__loading, .plate-detail__empty {
   display: flex; flex-direction: column; align-items: center;
   padding: 120rpx 0;
 }
-.plate-detail__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+.plate-detail__empty-text { font-size: var(--fs-26); color: var(--text-tertiary); margin-top: 16rpx; }
 .plate-detail__list { padding: 16rpx; }
-.plate-detail__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
-.plate-detail__load-more { text-align: center; padding: 24rpx; font-size: 26rpx; color: var(--accent); }
+.plate-detail__end { text-align: center; padding: 24rpx; font-size: var(--fs-24); color: var(--text-disabled); }
+.plate-detail__load-more { text-align: center; padding: 24rpx; font-size: var(--fs-26); color: var(--accent); }
 
 .plate-detail__fab {
   position: fixed; right: 32rpx; bottom: 140rpx;
@@ -329,13 +324,8 @@ useShareTimeline(() => ({
   box-shadow: var(--shadow-fab);
   z-index: 100;
 }
-.plate-detail__fab-icon { font-size: 32rpx; line-height: 1.2; }
-.plate-detail__fab-text { font-size: 20rpx; }
+.plate-detail__fab-icon { font-size: var(--fs-32); line-height: 1.2; }
+.plate-detail__fab-text { font-size: var(--fs-20); }
 
-@media (prefers-color-scheme: dark) {
-  .plate-detail { background: #121212; }
-  .plate-detail__feed-title { color: #f5f5f5; }
-  .plate-detail__empty-text { color: #888; }
-  .plate-detail__end { color: #555; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

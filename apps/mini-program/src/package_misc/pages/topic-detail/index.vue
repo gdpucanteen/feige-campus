@@ -14,8 +14,7 @@
       </view>
       <view
         :class="['topic-detail__subscribe', { 'topic-detail__subscribe--active': subscribed }]"
-        @tap="handleToggleSubscribe"
-      >{{ subscribed ? t('已订阅') : t('+ 订阅') }}</view>
+        class="t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="handleToggleSubscribe">{{ subscribed ? t('已订阅') : t('+ 订阅') }}</view>
     </view>
 
     <!-- 话题内 feed -->
@@ -26,13 +25,13 @@
       <Skeleton :loading="true" type="post-list" :count="3" />
     </view>
     <view v-else-if="posts.length === 0" class="topic-detail__empty">
-      <text style="font-size: 80rpx">🏷️</text>
+      <view class="medal medal--accent"><view class="fi fi--xl fi-label" /></view>
       <text class="topic-detail__empty-text">{{ t('这个话题还没有内容，来发第一帖吧~') }}</text>
     </view>
     <view v-else class="topic-detail__list">
       <PostCard v-for="post in posts" :key="post.contentId" :content="post" />
       <view v-if="!hasMore" class="topic-detail__end"><text>{{ t('没有更多了') }}</text></view>
-      <view v-else class="topic-detail__load-more" @tap="loadMore">
+      <view v-else class="topic-detail__load-more t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="loadMore">
         <text>{{ loading ? t('加载中...') : t('加载更多') }}</text>
       </view>
     </view>
@@ -154,36 +153,31 @@ const handleToggleSubscribe = async () => {
   background: linear-gradient(135deg, var(--accent), var(--secondary));
 }
 .topic-detail__info { flex: 1; display: flex; flex-direction: column; gap: 10rpx; }
-.topic-detail__name { font-size: 38rpx; font-weight: 700; color: #fff; }
+.topic-detail__name { font-size: var(--fs-38); font-weight: 700; color: #fff; }
 .topic-detail__desc {
-  font-size: 24rpx; color: rgba(255,255,255,0.85);
+  font-size: var(--fs-24); color: rgba(255,255,255,0.85);
   overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
   -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
-.topic-detail__meta { display: flex; gap: 24rpx; font-size: 22rpx; color: rgba(255,255,255,0.75); }
+.topic-detail__meta { display: flex; gap: 24rpx; font-size: var(--fs-22); color: rgba(255,255,255,0.75); }
 .topic-detail__subscribe {
   flex-shrink: 0;
   padding: 12rpx 32rpx; border-radius: 36rpx;
-  background: #fff; color: var(--accent); font-size: 26rpx; font-weight: 600;
+  background: var(--bg-card); color: var(--accent); font-size: var(--fs-26); font-weight: 600;
   &--active { background: rgba(255,255,255,0.25); color: #fff; }
 }
 
 .topic-detail__feed-head { padding: 24rpx 32rpx 8rpx; }
-.topic-detail__feed-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+.topic-detail__feed-title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
 
 .topic-detail__loading, .topic-detail__empty {
   display: flex; flex-direction: column; align-items: center;
   padding: 120rpx 0;
 }
-.topic-detail__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+.topic-detail__empty-text { font-size: var(--fs-26); color: var(--text-tertiary); margin-top: 16rpx; }
 .topic-detail__list { padding: 16rpx; }
-.topic-detail__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
-.topic-detail__load-more { text-align: center; padding: 24rpx; font-size: 26rpx; color: var(--accent); }
+.topic-detail__end { text-align: center; padding: 24rpx; font-size: var(--fs-24); color: var(--text-disabled); }
+.topic-detail__load-more { text-align: center; padding: 24rpx; font-size: var(--fs-26); color: var(--accent); }
 
-@media (prefers-color-scheme: dark) {
-  .topic-detail { background: #121212; }
-  .topic-detail__feed-title { color: #f5f5f5; }
-  .topic-detail__empty-text { color: #888; }
-  .topic-detail__end { color: #555; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

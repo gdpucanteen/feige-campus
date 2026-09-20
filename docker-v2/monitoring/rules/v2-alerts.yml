@@ -213,3 +213,50 @@ groups:
           severity: warning
         annotations:
           summary: "距上次恢复演练已超 45 天，RTO 目标失去证据支撑"
+
+  # ============================================================
+  # 事件总线（HANDOFF §24 W5）：积压/死信/篡改三类信号。
+  # 指标由 bootstrap 的 EventBacklogGauges（Gauge）与 MicrometerEventBusMetrics（Counter）暴露，
+  # 名称即契约，见 OBSERVABILITY.md §3。
+  # ============================================================
+  - name: feige-v2-event-bus
+    rules:
+      - alert: V2OutboxBatchUnhealthy
+        # W5-6: OutboxPublisher.Outcome.healthy()==false（本批有事件进死信）持续 5 分钟
+        expr: feige_v2_outbox_batch_healthy == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox 批次不健康（批内出现死信）已持续 5 分钟"
+          description: "事件无法投递且重试预算耗尽。查 outbox_event 的 last_error 与死信表，必要时走人工授权重放（DeadLetterReplayService）。"
+
+      - alert: V2InboxPayloadConflict
+        # 同 eventId 不同 payload_hash = 重放被篡改，P0（OBSERVABILITY §3 定性）
+        expr: increase(feige_v2_inbox_payload_conflict_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "检测到 Inbox 载荷哈希冲突（重放被篡改）"
+          description: "同一事件再次投递但负载与首投不一致。立即冻结相关队列消费，导出 inbox_event 证据并核查生产者。"
+
+      - alert: V2DeadLetterOpenBacklog
+        # 死信事实行停在 OPEN 必须人工归零；30 分钟宽限给排障留窗口
+        expr: sum(feige_v2_dlq_open_count) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "死信表存在 OPEN 条目已超 30 分钟（{{ $value }} 条）"
+          description: "诊断后二选一：人工授权重放（资金/交易类需 approverId），或按契约漂移登记放弃原因。"
+
+      - alert: V2DurableJobStuck
+        # RETRY 持续堆积 = 领域出口持续失败（退避已无法收敛）
+        expr: sum(feige_v2_durable_job_state{state="RETRY"}) > 50
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "durable_job RETRY 堆积 {{ $value }} 条超 15 分钟"
+          description: "资金任务退避重投未收敛。按 job_type 定位出口（渠道凭据/网络/下游）后决定等待或人工介入。"

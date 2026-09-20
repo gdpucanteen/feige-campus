@@ -91,7 +91,7 @@ describe('Skeleton 组件', () => {
       props: { loading: true, type: 'post-list', count: 2 },
       global: { stubs: stubComponents },
     })
-    expect(wrapper.findAll('.skeleton__post-card')).toHaveLength(2)
+    expect(wrapper.findAll('.skeleton__card')).toHaveLength(2)
     expect(wrapper.find('.skeleton__line--avatar').exists()).toBe(true)
   })
 
@@ -116,7 +116,7 @@ describe('ErrorState 组件', () => {
       global: { stubs: stubComponents },
     })
     expect(wrapper.find('.error-state').exists()).toBe(true)
-    expect(wrapper.find('.error-state__icon').text()).toBe('⚠️')
+    expect(wrapper.find('.error-state__medallion .fi-alert').exists()).toBe(true)
     expect(wrapper.find('.error-state__retry').exists()).toBe(true)
     expect(wrapper.find('.error-state__retry-text').text()).toBe('重试')
   })
@@ -160,16 +160,16 @@ describe('EmptyState 组件', () => {
       global: { stubs: stubComponents },
     })
     expect(wrapper.find('.empty-state').exists()).toBe(true)
-    expect(wrapper.find('.empty-state__icon').text()).toBe('📭')
+    expect(wrapper.find('.empty-state__medallion .fi-inbox').exists()).toBe(true)
   })
 
-  it('type=post 应显示 📝', async () => {
+  it('type=post 应显示发帖矢量图标', async () => {
     const EmptyState = (await import('./EmptyState.vue')).default
     const wrapper = mount(EmptyState, {
       props: { type: 'post' },
       global: { stubs: stubComponents },
     })
-    expect(wrapper.find('.empty-state__icon').text()).toBe('📝')
+    expect(wrapper.find('.empty-state__medallion .fi-pen').exists()).toBe(true)
   })
 
   it('应显示自定义文本和提示', async () => {

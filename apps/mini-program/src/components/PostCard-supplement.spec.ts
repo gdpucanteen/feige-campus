@@ -279,7 +279,7 @@ describe('PostCard 组件', () => {
 
     it('handleLike 点赞成功应更新状态并 emit', async () => {
       const wrapper = mountCard({ liked: false, upNum: 5 })
-      const likeStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🤍'))
+      const likeStat = wrapper.findAll('.post-card__stat').find(el => el.find('.fi-heart, .fi-heart-fill').exists())
       await likeStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
       expect(contentApiMock.like).toHaveBeenCalledWith('c001')
@@ -289,7 +289,7 @@ describe('PostCard 组件', () => {
     it('handleLike API 失败应显示错误提示', async () => {
       contentApiMock.like.mockRejectedValue(new Error('fail'))
       const wrapper = mountCard({ liked: false, upNum: 5 })
-      const likeStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🤍'))
+      const likeStat = wrapper.findAll('.post-card__stat').find(el => el.find('.fi-heart, .fi-heart-fill').exists())
       await likeStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
       expect(taroMock.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '操作失败' }))
@@ -297,7 +297,7 @@ describe('PostCard 组件', () => {
 
     it('handleCollect 收藏成功应更新状态并 emit', async () => {
       const wrapper = mountCard({ collected: false })
-      const collectStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🔖'))
+      const collectStat = wrapper.findAll('.post-card__stat').find(el => el.find('.fi-bookmark, .fi-bookmark-fill').exists())
       await collectStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
       expect(contentApiMock.collect).toHaveBeenCalledWith('c001')
@@ -307,7 +307,7 @@ describe('PostCard 组件', () => {
     it('handleCollect API 失败应显示错误提示', async () => {
       contentApiMock.collect.mockRejectedValue(new Error('fail'))
       const wrapper = mountCard({ collected: false })
-      const collectStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🔖'))
+      const collectStat = wrapper.findAll('.post-card__stat').find(el => el.find('.fi-bookmark, .fi-bookmark-fill').exists())
       await collectStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
       expect(taroMock.showToast).toHaveBeenCalledWith(expect.objectContaining({ title: '操作失败' }))
@@ -316,7 +316,7 @@ describe('PostCard 组件', () => {
     it('handleForward 应弹出操作菜单', async () => {
       taroMock.showActionSheet.mockImplementation(({ success }) => success({ tapIndex: 0 }))
       const wrapper = mountCard({})
-      const forwardStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🔄'))
+      const forwardStat = wrapper.findAll('.post-card__stat').find(el => el.find('.fi-forward').exists())
       await forwardStat!.trigger('tap')
       expect(taroMock.showActionSheet).toHaveBeenCalled()
       await new Promise(r => setTimeout(r, 0))
@@ -327,7 +327,7 @@ describe('PostCard 组件', () => {
       taroMock.showActionSheet.mockImplementation(({ success }) => success({ tapIndex: 1 }))
       taroMock.setClipboardData.mockImplementation(({ success }) => success())
       const wrapper = mountCard({})
-      const forwardStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🔄'))
+      const forwardStat = wrapper.findAll('.post-card__stat').find(el => el.find('.fi-forward').exists())
       await forwardStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
       expect(taroMock.setClipboardData).toHaveBeenCalled()
@@ -395,8 +395,8 @@ describe('PostCard 组件', () => {
       const wrapper = mountCard({ liked: false })
       await wrapper.setProps({ content: { ...wrapper.props('content'), liked: true } })
       await wrapper.vm.$nextTick()
-      // 点赞按钮应显示 ❤️
-      expect(wrapper.text()).toContain('❤️')
+      // 点赞按钮应切到实心爱心
+      expect(wrapper.find('.fi-heart-fill').exists()).toBe(true)
     })
 
     it('upNum 变化时应同步本地状态', async () => {

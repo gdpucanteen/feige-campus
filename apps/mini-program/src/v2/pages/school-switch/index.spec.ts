@@ -2,7 +2,7 @@
  * V2 学校切换页用例：五态流转 + 切校错误分支。
  * 不强求真实路由：Taro 组件以自定义元素渲染，交互通过 defineExpose 暴露的方法驱动。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'

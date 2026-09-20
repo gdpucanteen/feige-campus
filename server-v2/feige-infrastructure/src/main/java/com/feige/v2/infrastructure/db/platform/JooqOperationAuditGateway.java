@@ -103,16 +103,33 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
 
     @Override
     public CursorPage<OperationAuditEntry> listByActor(long tenantId, PublicId actorId, PublicId cursor,
-                                                       int limit) {
+                                                       int limit, AuditFilter filter) {
         return page(keyset(cursor)
                 .and(TENANT_ID.eq(tenantId))
-                .and(ACTOR_ID.eq(bytes(actorId))), limit);
+                .and(ACTOR_ID.eq(bytes(actorId)))
+                .and(filteredBy(filter)), limit);
     }
 
     @Override
-    public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit) {
+    public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit, AuditFilter filter) {
         // 平台级操作的显式行集：tenant_id IS NULL 本身就是查询条件（而非"去掉租户条件"）
-        return page(keyset(cursor).and(TENANT_ID.isNull()), limit);
+        return page(keyset(cursor).and(TENANT_ID.isNull()).and(filteredBy(filter)), limit);
+    }
+
+    /** 契约声明的三个筛选项全部进 WHERE；不带条件时是恒真，不是"忘了拼"。 */
+    private static Condition filteredBy(AuditFilter filter) {
+        AuditFilter effective = filter == null ? AuditFilter.NONE : filter;
+        Condition condition = org.jooq.impl.DSL.trueCondition();
+        if (effective.hasAction()) {
+            condition = condition.and(ACTION.eq(effective.action().trim()));
+        }
+        if (effective.from() != null) {
+            condition = condition.and(OCCURRED_AT.ge(utc(effective.from())));
+        }
+        if (effective.to() != null) {
+            condition = condition.and(OCCURRED_AT.lt(utc(effective.to())));
+        }
+        return condition;
     }
 
     @Override

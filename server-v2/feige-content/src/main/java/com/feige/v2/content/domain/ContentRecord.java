@@ -22,6 +22,7 @@ public record ContentRecord(
         PublicId authorId,
         ContentType type,
         PublicId boardId,
+        String title,
         Set<PublicId> topicIds,
         List<MediaRef> media,
         String body,
@@ -42,6 +43,17 @@ public record ContentRecord(
         PublicId deletedBy,
         long lockVersion) {
 
+    /**
+     * 标题上限（码点）。契约 {@code Content.title} 与 {@code ContentCreateRequest.title} 都是
+     * maxLength 120，而 {@code content.title} 列宽 200——按契约把住，列宽留余量给索引与排序规则。
+     */
+    public static final int MAX_TITLE_CODE_POINTS = 120;
+
+    /** 全空白标题归一为 null；聚合编辑与记录构造共用这一条口径。 */
+    public static String normalizeTitle(String title) {
+        return title == null || title.isBlank() ? null : title;
+    }
+
     public ContentRecord {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(type, "type");
@@ -52,6 +64,11 @@ public record ContentRecord(
         Objects.requireNonNull(updatedAt, "updatedAt");
         topicIds = topicIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(topicIds));
         media = media == null ? List.of() : List.copyOf(media);
+        // 全空白标题等同于没有标题：契约把 title 定为可选，客户端清空输入框不该留下一个空格串。
+        title = title == null || title.isBlank() ? null : title;
+        if (title != null && title.codePointCount(0, title.length()) > MAX_TITLE_CODE_POINTS) {
+            throw ErrorCode.VALIDATION_FAILED.of("标题超过 " + MAX_TITLE_CODE_POINTS + " 字");
+        }
         if (!id.equals(visibility.contentId())) {
             throw ErrorCode.VALIDATION_FAILED.of("可见性快照与内容 ID 不一致: " + id);
         }

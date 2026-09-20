@@ -47,6 +47,12 @@ public final class AiApplicationService {
 
     private static final String AGGREGATE_TYPE = "ai_usage";
     private static final int MAX_PROMPT_LENGTH = 8000;
+    private static final int MAX_PAGE_SIZE = 100;
+
+    /** 契约 {@code AiConversationCreateRequest.scene} 的取值域（交付层枚举与这里同源）。 */
+    private static final java.util.Set<String> SCENES =
+            java.util.Set.of("SUMMARY", "RAG_QA", "SEARCH_EXPAND", "MODERATION_ASSIST");
+    private static final int MAX_TITLE_LENGTH = 80;
 
     private final AiRecordStore store;
     private final AiGatewayPort gateway;
@@ -108,7 +114,7 @@ public final class AiApplicationService {
             throw ErrorCode.AI_TOKEN_INSUFFICIENT.of("AI 额度不足或账户异常");
         }
         store.insertUsage(AiUsageRecord.charged(usageId, conversation.tenantId(), tenant.actorId(),
-                gateway.provider(), command.model, estimate, chargeKey, time.now()));
+                gateway.provider(), command.model, estimate, conversation.id(), chargeKey, time.now()));
 
         AiGatewayPort.Turn turn;
         try {
@@ -200,8 +206,11 @@ public final class AiApplicationService {
         PublicId assistantMessageId = PublicId.random();
         store.appendMessage(new AiMessage(assistantMessageId, withTokens.tenantId(), session.conversationId(),
                 AiMessage.ROLE_ASSISTANT, session.accumulatedText(), withTokens.id(), time.now()));
+        // V24: assistant 消息落库后回填 message_id（契约 AiUsageRecord.messageId）
+        AiUsageRecord withMessage = withTokens.withMessage(assistantMessageId);
+        store.updateUsage(withMessage, withTokens.version());
         List<AiCitation> saved = saveCitations(session, assistantMessageId);
-        AiUsageRecord finalRecord = store.usage(withTokens.id()).orElse(withTokens);
+        AiUsageRecord finalRecord = store.usage(withMessage.id()).orElse(withMessage);
         events.publish(DomainEventEnvelope.of(EventKind.AI_USAGE_CHARGED, PublicId.random().value(),
                 finalRecord.id().value(), finalRecord.tenantId(), time.now(), null,
                 new AiUsageFact(finalRecord.id().value(), finalRecord.businessEventId(), usage.promptTokens(),
@@ -507,5 +516,61 @@ public final class AiApplicationService {
     /** {@code ai.usageRefunded} 负载。 */
     public record AiRefundFact(String usageId, String refundBusinessEventId, long amountMinor, String currency,
                                String reason) {
+    }
+
+    // ==================== V24: 会话创建与用量列表（W4） ====================
+
+    /** 契约 {@code AiConversationCreateRequest} 的领域形状。 */
+    public record OpenConversationCommand(String scene, String title, boolean schoolContext) {
+    }
+
+    /** 用量分页（领域事实 + hasMore；cursor 编解码归交付层）。 */
+    public record AiUsagePage(List<AiUsageRecord> items, boolean hasMore) {
+    }
+
+    /**
+     * V24: 开会话 —— 补齐契约 {@code POST /api/v2/ai/conversations} 缺失的用例。
+     *
+     * <p>场景白名单校验 + 标题钳制（≤80）+ 落库。上下文绑定（contextTargetType=CONTENT/COURSE）
+     * 的 RAG 收窄通道未实现，交付层在其到达本用例前拒绝（fail-closed）。
+     */
+    public AiConversation openConversation(ActiveTenant tenant, OpenConversationCommand cmd) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(cmd, "cmd");
+        if (cmd.scene() == null || !SCENES.contains(cmd.scene())) {
+            throw ErrorCode.VALIDATION_FAILED.of("未知的会话场景: " + cmd.scene());
+        }
+        String title = cmd.title() == null ? "" : cmd.title().trim();
+        if (title.length() > MAX_TITLE_LENGTH) {
+            throw ErrorCode.VALIDATION_FAILED.of("标题长度不得超过 " + MAX_TITLE_LENGTH);
+        }
+        AiConversation conversation = AiConversation.open(PublicId.random(), tenant.tenantId(),
+                tenant.actorId(), cmd.scene(), title, cmd.schoolContext(), time.now());
+        store.insertConversation(conversation);
+        return conversation;
+    }
+
+    /**
+     * V24: 按账号列用量 —— 补齐契约 {@code GET /api/v2/ai/usage} 缺失的用例。
+     *
+     * <p>keyset 分页：{@code cursor} 由交付层解码为 {@code createdBefore/beforeId} 传入；
+     * {@code limit} 钳制在 1~100。{@code conversationId} 非空时按会话过滤。
+     */
+    public AiUsagePage usagesOfAccount(ActiveTenant tenant, PublicId accountId, PublicId conversationId,
+                                       java.time.Instant createdBefore, PublicId beforeId, int limit) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(accountId, "accountId");
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("limit 必须在 1~" + MAX_PAGE_SIZE + " 之间");
+        }
+        List<AiUsageRecord> records = store.usagesOfAccount(accountId, conversationId,
+                createdBefore, beforeId, limit + 1);
+        boolean hasMore = records.size() > limit;
+        return new AiUsagePage(List.copyOf(hasMore ? records.subList(0, limit) : records), hasMore);
+    }
+
+    /** V24: 批量取会话（交付层拼装用量视图的 scene 回显）。 */
+    public List<AiConversation> conversationsOf(java.util.Collection<PublicId> conversationIds) {
+        return store.conversationsOf(conversationIds);
     }
 }

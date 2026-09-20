@@ -15,7 +15,7 @@
         </view>
       </view>
     </view>
-    <view v-if="activityData?.state === 1 && activityData.id" class="clockin-action" @tap="handleClockIn">
+    <view v-if="activityData?.state === 1 && activityData.id" class="clockin-action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="handleClockIn">
       <text class="clockin-action__btn">今日打卡</text>
     </view>
     <view v-if="!activityData && loaded" class="clockin-empty"><text>暂无打卡活动</text></view>
@@ -84,16 +84,16 @@ onMounted(loadData)
 
 <style scoped>
 .clockin-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24rpx; }
-.clockin-title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); }
-.clockin-streak { font-size: 24rpx; color: var(--accent); }
+.clockin-title { font-size: var(--fs-32); font-weight: 700; color: var(--text-primary); }
+.clockin-streak { font-size: var(--fs-24); color: var(--accent); }
 .clockin-weekdays, .clockin-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4rpx; }
-.clockin-weekday { text-align: center; font-size: 22rpx; color: var(--text-tertiary); padding: 8rpx 0; }
+.clockin-weekday { text-align: center; font-size: var(--fs-22); color: var(--text-tertiary); padding: 8rpx 0; }
 .clockin-day { aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 8rpx; background: var(--bg-primary); }
-.clockin-day--checked { background: rgba(79, 70, 229, 0.08); }
+.clockin-day--checked { background: var(--accent-bg); }
 .clockin-day--today { border: 2rpx solid var(--accent); }
-.clockin-day__num { font-size: 24rpx; color: var(--text-secondary); }
-.clockin-day__check { font-size: 20rpx; color: var(--accent); }
+.clockin-day__num { font-size: var(--fs-24); color: var(--text-secondary); }
+.clockin-day__check { font-size: var(--fs-20); color: var(--accent); }
 .clockin-action { margin-top: 24rpx; text-align: center; }
-.clockin-action__btn { display: inline-block; padding: 16rpx 64rpx; background: var(--accent); color: #fff; font-size: 28rpx; border-radius: 40rpx; }
-.clockin-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
+.clockin-action__btn { display: inline-block; padding: 16rpx 64rpx; background: var(--accent); color: #fff; font-size: var(--fs-28); border-radius: 40rpx; }
+.clockin-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: var(--fs-26); }
 </style>

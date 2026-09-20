@@ -3,9 +3,8 @@
     <view
       v-for="item in list"
       :key="item.id || item.partyId"
-      class="party-item"
-      @tap="goDetail(item.id || item.partyId)"
-    >
+      class="party-item t-press"
+      hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id || item.partyId)">
       <view class="party-item__main">
         <text class="party-item__title">{{ item.title || '组局活动' }}</text>
         <view v-if="p.showPublisher" class="party-item__meta">
@@ -62,15 +61,15 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.party-item { display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
+.party-item { display: flex; justify-content: space-between; align-items: center; background: var(--bg-card); padding: 24rpx; border-bottom: 1rpx solid var(--separator); }
 .party-item__main { flex: 1; }
-.party-item__title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
+.party-item__title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); }
 .party-item__meta { display: flex; gap: 16rpx; margin-top: 8rpx; }
-.party-item__publisher { font-size: 24rpx; color: var(--text-tertiary); }
-.party-item__join-num { font-size: 24rpx; color: var(--accent); }
-.party-item__state { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx; }
-.party-item__state--0 { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+.party-item__publisher { font-size: var(--fs-24); color: var(--text-tertiary); }
+.party-item__join-num { font-size: var(--fs-24); color: var(--accent); }
+.party-item__state { font-size: var(--fs-22); padding: 4rpx 16rpx; border-radius: 20rpx; }
+.party-item__state--0 { background: var(--success-bg); color: var(--success); }
 .party-item__state--1 { background: var(--bg-primary); color: var(--text-tertiary); }
-.party-item__state--2 { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
-.party-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
+.party-item__state--2 { background: var(--danger-bg); color: var(--danger); }
+.party-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: var(--fs-26); }
 </style>

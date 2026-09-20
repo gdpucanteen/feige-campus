@@ -240,8 +240,24 @@ final class EventConsumerTestSupport {
         }
 
         @Override
-        public boolean update(InboxEvent event, Instant expectedSeenAt) {
+        public boolean update(InboxEvent event, int expectedAttempts) {
+            rows.put(key(event.eventId(), event.consumerGroup()), event);
             return true;
+        }
+
+        /** V24 对齐端口新方法：FAILED 行重置回 RECEIVED、attempts 归零；PROCESSED/不存在返回 false。 */
+        @Override
+        public boolean resetForReplay(String eventId, String consumerGroup) {
+            InboxEvent row = rows.get(key(eventId, consumerGroup));
+            if (row == null || row.state() == InboxEvent.State.PROCESSED) {
+                return false;
+            }
+            try {
+                row.retry();
+                return true;
+            } catch (com.feige.v2.kernel.error.V2Exception ex) {
+                return false;
+            }
         }
     }
 
@@ -392,5 +408,40 @@ final class EventConsumerTestSupport {
         return new SearchDocument(contentId, tenantId, PublicId.random(), VerificationStatus.VERIFIED,
                 100L, 7L, false, "可检索文本 " + contentId.value(), "摘录占位", PublicId.random(), List.of(),
                 "PUBLISHED", 0L, NOW, NOW);
+    }
+
+    /** StatsCounterGateway 替身：记录 increment 调用供断言。 */
+    static final class FakeStatsCounters implements com.feige.v2.platform.port.StatsCounterGateway {
+
+        record Increment(long tenantId, String subjectType, PublicId subjectId, String metric, long delta) {
+        }
+
+        final List<Increment> increments = new ArrayList<>();
+
+        @Override
+        public void increment(long tenantId, String subjectType, PublicId subjectId, String metric, long delta) {
+            increments.add(new Increment(tenantId, subjectType, subjectId, metric, delta));
+        }
+
+        @Override
+        public void recompute(long tenantId, String subjectType, PublicId subjectId, String metric, long value) {
+            throw new IllegalStateException("统计消费路径不做重算");
+        }
+
+        @Override
+        public long value(long tenantId, String subjectType, PublicId subjectId, String metric) {
+            return 0;
+        }
+
+        @Override
+        public Map<PublicId, Long> values(long tenantId, String subjectType, java.util.Collection<PublicId> subjectIds,
+                                          String metric) {
+            return Map.of();
+        }
+
+        @Override
+        public java.util.List<CounterRow> scan(long tenantId, String subjectType, PublicId cursor, int limit) {
+            return List.of();
+        }
     }
 }

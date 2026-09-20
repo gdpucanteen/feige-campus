@@ -12,6 +12,7 @@ import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.operation.AdminQueryService;
 import com.feige.v2.platform.port.AdminReadGateway;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
+import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
@@ -411,7 +412,7 @@ public class V2AdminReadController {
         ActiveTenant actor = V2AdminRequests.administrator(request);
         PublicId actorFilter = actorId == null || actorId.isBlank() ? actor.actorId() : PublicId.parse(actorId);
         CursorPage<OperationAuditEntry> page = adminAudit.listForActor(actor, actorFilter, parseCursor(cursor),
-                limit);
+                limit, new AuditFilter(action, from, to));
         return new AuditLogListView(page.items().stream().map(V2AdminReadController::toView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -472,8 +473,11 @@ public class V2AdminReadController {
     }
 
     private static AuditLogView toView(OperationAuditEntry entry) {
-        // state 恒为 APPLIED：operation_audit 的唯一写入方是 AdminAuditService.record，
-        // 它只在动作成功执行后落行；DENIED/FAILED 形态随审计矩阵扩展时补列。
+        // state 表达的是"这次管理动作已被受理并记录在案"：operation_audit 没有 state 列，而写入方
+        // 一律在领域动作成功之后才落行（AdminAuditService.record），所以这里恒为 APPLIED。
+        // 动作的业务结局——结算命令幂等重放（NO_OP）、资金侧拒绝（REJECTED）——在 after_summary 里，
+        // 回执侧另有 state。"动作根本没执行"（DENIED/FAILED）不落表：没有需要追责的事实；
+        // 真要把那两种形态下发，先给表补列，不要拿 APPLIED 顶。
         return new AuditLogView(entry.id().value(), entry.actorId().value(),
                 entry.actorRole() == null ? null : entry.actorRole().name(), V2Wire.tenant(entry.tenantId()), entry.action(),
                 entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(), "APPLIED", entry.reason(),

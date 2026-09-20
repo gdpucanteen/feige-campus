@@ -4,32 +4,36 @@
     <view class="form">
       <input v-model="form.title" class="form__input" :placeholder="t('请输入标题')" @input="saveDraft" />
       <textarea v-model="form.contentText" class="form__textarea" :placeholder="t('分享你的想法...')" @input="saveDraft" />
-      <view class="form__plate" @tap="goChoosePlate">
+      <view class="form__plate t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="goChoosePlate">
         <!-- BUG-11修复: 后端 Plate 实体字段为 name（无 plateName） -->
         <text>{{ selectedPlate ? (selectedPlate.name || t('选择板块')) : t('选择板块') }}</text>
         <text>›</text>
       </view>
       <!-- P1-12b: 位置（POI） -->
-      <view class="form__plate" @tap="choosePlace">
-        <text>📍 {{ form.place || t('添加位置') }}</text>
+      <view class="form__plate t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="choosePlace">
+        <view class="u-inline-row"><view class="fi fi--xs fi-location" /><text>{{ form.place || t('添加位置') }}</text></view>
         <text>{{ form.place ? '×' : '›' }}</text>
       </view>
       <!-- P2-4: 失物招领结构化模板（板块名含"失物/招领/寻物"时启用） -->
       <view v-if="lostFoundMode" class="form__lf">
         <view class="form__lf-types">
-          <text
-            :class="['form__lf-type', { 'form__lf-type--lost': lfType === 3 }]"
-            @tap="lfType = 3"
-          >🔍 {{ t('我丢失了物品') }}</text>
-          <text
-            :class="['form__lf-type', { 'form__lf-type--found': lfType === 4 }]"
-            @tap="lfType = 4"
-          >🎉 {{ t('我捡到了物品') }}</text>
+          <view
+            :class="['form__lf-type', 't-press', 'u-inline-row', { 'form__lf-type--lost': lfType === 3 }]"
+            hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="lfType = 3">
+            <view class="fi fi--xs fi-search" />
+            <text>{{ t('我丢失了物品') }}</text>
+          </view>
+          <view
+            :class="['form__lf-type', 't-press', 'u-inline-row', { 'form__lf-type--found': lfType === 4 }]"
+            hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="lfType = 4">
+            <view class="fi fi--xs fi-party" />
+            <text>{{ t('我捡到了物品') }}</text>
+          </view>
         </view>
         <input v-model="lfItem" class="form__lf-input" :placeholder="t('物品名称（如：校园卡/雨伞/耳机）')" :maxlength="30" />
         <picker mode="date" :value="lfDate" @change="(e: any) => lfDate = e.detail.value">
           <view class="form__lf-input form__lf-date">
-            <text :style="{ color: lfDate ? '#333' : '#999' }">{{ lfDate || t('发生日期') }}</text>
+            <text :class="{ 'form__lf-date--filled': lfDate }">{{ lfDate || t('发生日期') }}</text>
           </view>
         </picker>
       </view>
@@ -39,7 +43,7 @@
         <view class="form__tags">
           <view v-for="(tag, i) in topicTags" :key="i" class="form__tag">
             <text>#{{ tag }}</text>
-            <text class="form__tag-remove" @tap="removeTag(i)">×</text>
+            <text class="form__tag-remove t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="removeTag(i)">×</text>
           </view>
           <input
             v-if="topicTags.length < 5"
@@ -58,9 +62,9 @@
         <view class="form__images-grid">
           <view v-for="(img, i) in images" :key="i" class="form__image-item">
             <image class="form__image-preview" :src="img" mode="aspectFill" @tap="previewImage(i)" />
-            <text class="form__image-remove" @tap.stop="removeImage(i)">×</text>
-            <view v-if="i > 0" class="form__image-move form__image-move--left" @tap.stop="moveImage(i, -1)"><text>‹</text></view>
-            <view v-if="i < images.length - 1" class="form__image-move form__image-move--right" @tap.stop="moveImage(i, 1)"><text>›</text></view>
+            <text class="form__image-remove t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="removeImage(i)">×</text>
+            <view v-if="i > 0" class="form__image-move form__image-move--left t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="moveImage(i, -1)"><text>‹</text></view>
+            <view v-if="i < images.length - 1" class="form__image-move form__image-move--right t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="moveImage(i, 1)"><text>›</text></view>
             <view class="form__image-index"><text>{{ i + 1 }}</text></view>
           </view>
           <!-- P3-17: 视频预览 -->
@@ -73,68 +77,66 @@
               object-fit="cover"
               style="width: 100%; height: 100%;"
             />
-            <text class="form__image-remove" @tap.stop="removeVideo">×</text>
-            <view class="form__image-index"><text>🎬</text></view>
+            <text class="form__image-remove t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="removeVideo">×</text>
+            <view class="form__image-index"><view class="fi fi--2xs fi-film" /></view>
           </view>
-          <view v-if="images.length < 9 && !videoFile" class="form__image-add" @tap="chooseImages">
+          <view v-if="images.length < 9 && !videoFile" class="form__image-add t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="chooseImages">
             <text class="form__image-add-icon">+</text>
             <text class="form__image-add-text">{{ t('添加图片') }}</text>
           </view>
           <!-- P3-17: 视频上传入口 -->
-          <view v-if="!videoFile && images.length === 0" class="form__image-add form__video-add" @tap="chooseVideo">
-            <text class="form__image-add-icon">🎬</text>
+          <view v-if="!videoFile && images.length === 0" class="form__image-add form__video-add t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="chooseVideo">
+            <view class="fi fi--xl fi-film form__image-add-icon" />
             <text class="form__image-add-text">{{ t('添加视频') }}</text>
           </view>
         </view>
-        <text class="form__images-count">{{ images.length }}/9{{ videoFile ? ' +1🎬' : '' }}</text>
+        <text class="form__images-count">{{ images.length }}/9{{ videoFile ? ' +1' : '' }}</text>
       </view>
       <!-- 草稿提示 -->
-      <view v-if="hasDraft && !form.title && !form.contentText" class="form__draft-hint" @tap="restoreDraft">
-        <text>📝 {{ t('恢复草稿') }}</text>
-        <text class="form__draft-clear" @tap.stop="clearDraft">{{ t('清除') }}</text>
+      <view v-if="hasDraft && !form.title && !form.contentText" class="form__draft-hint t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="restoreDraft">
+        <view class="u-inline-row"><view class="fi fi--xs fi-pen" /><text>{{ t('恢复草稿') }}</text></view>
+        <text class="form__draft-clear t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="clearDraft">{{ t('清除') }}</text>
       </view>
-      <view v-if="draftSaved" class="form__draft-status"><text>✓ {{ t('草稿已自动保存') }}</text></view>
+      <view v-if="draftSaved" class="form__draft-status"><view class="u-inline-row"><view class="fi fi--xs fi-check" /><text>{{ t('草稿已自动保存') }}</text></view></view>
       <!-- P1-7: 草稿箱 -->
       <view class="form__draftbox-bar">
-        <text class="form__draftbox-btn" @tap="toggleDraftBox">🗂️ {{ t('草稿箱') }} ({{ draftBox.length }})</text>
-        <text v-if="form.title || form.contentText" class="form__draftbox-save" @tap="saveToDraftBox">{{ t('存入草稿箱') }}</text>
+        <view class="form__draftbox-btn t-press u-inline-row" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="toggleDraftBox"><view class="fi fi--xs fi-folder" /><text>{{ t('草稿箱') }} ({{ draftBox.length }})</text></view>
+        <text v-if="form.title || form.contentText" class="form__draftbox-save t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="saveToDraftBox">{{ t('存入草稿箱') }}</text>
       </view>
       <view v-if="showDraftBox" class="form__draftbox">
         <view v-if="draftBox.length === 0" class="form__draftbox-empty"><text>{{ t('草稿箱为空') }}</text></view>
         <view v-for="item in draftBox" :key="item.id" class="form__draftbox-item">
-          <view class="form__draftbox-info" @tap="restoreFromDraftBox(item)">
+          <view class="form__draftbox-info t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="restoreFromDraftBox(item)">
             <text class="form__draftbox-title">{{ item.title || t('无标题') }}</text>
             <text class="form__draftbox-meta">{{ formatDraftTime(item.savedAt) }}</text>
           </view>
-          <text class="form__draftbox-delete" @tap.stop="deleteFromDraftBox(item.id)">🗑️</text>
+          <view class="form__draftbox-delete t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="deleteFromDraftBox(item.id)"><view class="fi fi--sm fi-trash" /></view>
         </view>
       </view>
       <!-- 内容审核提示 -->
       <view v-if="moderationWarning" class="form__moderation-warning">
-        <text class="form__moderation-icon">⚠️</text>
+        <view class="form__moderation-icon u-inline-row"><view class="fi fi--xs fi-alert" /></view>
         <text class="form__moderation-text">{{ moderationWarning }}</text>
       </view>
       <!-- L1: 字数统计 -->
       <view class="form__word-count">
         <text :class="['form__word-count-text', { 'form__word-count-text--over': form.contentText.length > 5000 }]">{{ form.contentText.length }} / 5000</text>
-        <text v-if="readTimeEst > 0" class="form__word-count-read">⏱ ~{{ readTimeEst }}min</text>
+        <view v-if="readTimeEst > 0" class="form__word-count-read u-inline-row"><view class="fi fi--2xs fi-clock" /><text>~{{ readTimeEst }}min</text></view>
       </view>
       <view class="form__anon-toggle">
-  <text class="form__anon-label">🎭 {{ t('匿名发布') }}</text>
+  <view class="form__anon-label u-inline-row"><view class="fi fi--xs fi-lock" /><text>{{ t('匿名发布') }}</text></view>
   <switch :checked="form.isAnonymous" color="#4f46e5" @change="(e: any) => form.isAnonymous = e.detail.value" />
 </view>
       <!-- P1-12: 可见范围（后端 P0-4 已生效：仅自己可见的帖子不进入信息流/搜索） -->
       <view class="form__visible">
-        <text class="form__visible-label">👁 {{ t('可见范围') }}</text>
+        <view class="form__visible-label u-inline-row"><view class="fi fi--xs fi-eye" /><text>{{ t('可见范围') }}</text></view>
         <view class="form__visible-opts">
           <text
             :class="['form__visible-opt', { 'form__visible-opt--active': form.visibleRange === 0 }]"
-            @tap="form.visibleRange = 0"
-          >{{ t('公开') }}</text>
+            class="t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="form.visibleRange = 0">{{ t('公开') }}</text>
           <text
             :class="['form__visible-opt', { 'form__visible-opt--active': form.visibleRange === 1 }]"
-            @tap="form.visibleRange = 1"
-          >{{ t('仅自己可见') }}</text>
+            class="t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="form.visibleRange = 1">{{ t('仅自己可见') }}</text>
         </view>
       </view>
 <button class="form__submit" :loading="submitting" :disabled="!!moderationWarning" @tap="handleSubmit">{{ t('发布') }}</button>
@@ -639,96 +641,72 @@ const handleSubmit = async () => {
 <style lang="scss">
 .publish-page { min-height: 100vh; background: var(--bg-primary); }
 .form { padding: 24rpx; }
-.form__input { width: 100%; height: 80rpx; background: #fff; border-radius: 12rpx; padding: 0 24rpx; font-size: 30rpx; margin-bottom: 16rpx; }
-.form__textarea { width: 100%; height: 300rpx; background: #fff; border-radius: 12rpx; padding: 24rpx; font-size: 28rpx; margin-bottom: 16rpx; }
-.form__plate { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; font-size: 28rpx; color: var(--text-secondary); margin-bottom: 16rpx; }
+.form__input { width: 100%; height: 80rpx; background: var(--bg-card); border-radius: 12rpx; padding: 0 24rpx; font-size: var(--fs-30); margin-bottom: 16rpx; }
+.form__textarea { width: 100%; height: 300rpx; background: var(--bg-card); border-radius: 12rpx; padding: 24rpx; font-size: var(--fs-28); margin-bottom: 16rpx; }
+.form__plate { display: flex; justify-content: space-between; align-items: center; background: var(--bg-card); border-radius: 12rpx; padding: 24rpx; font-size: var(--fs-28); color: var(--text-secondary); margin-bottom: 16rpx; }
 /* P2-4: 失物招领模板 */
-.form__lf { background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; gap: 16rpx; }
+.form__lf { background: var(--bg-card); border-radius: 12rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; gap: 16rpx; }
 .form__lf-types { display: flex; gap: 16rpx; }
-.form__lf-type { flex: 1; text-align: center; font-size: 26rpx; padding: 18rpx 0; border-radius: 12rpx; background: var(--bg-primary); color: var(--text-secondary); border: 2rpx solid transparent; }
-.form__lf-type--lost { background: rgba(239, 68, 68, 0.08); color: var(--danger); border-color: var(--danger); font-weight: 600; }
-.form__lf-type--found { background: rgba(16, 185, 129, 0.10); color: var(--success); border-color: var(--success); font-weight: 600; }
-.form__lf-input { height: 72rpx; background: var(--bg-primary); border-radius: 10rpx; padding: 0 24rpx; font-size: 26rpx; width: 100%; box-sizing: border-box; }
+.form__lf-type { flex: 1; justify-content: center; font-size: var(--fs-26); padding: 18rpx 0; border-radius: 12rpx; background: var(--bg-primary); color: var(--text-secondary); border: 2rpx solid transparent; }
+.form__lf-type--lost { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); font-weight: 600; }
+.form__lf-type--found { background: var(--success-bg); color: var(--success); border-color: var(--success); font-weight: 600; }
+.form__lf-input { height: 72rpx; background: var(--bg-primary); border-radius: 10rpx; padding: 0 24rpx; font-size: var(--fs-26); width: 100%; box-sizing: border-box; }
 .form__lf-date { display: flex; align-items: center; color: var(--text-tertiary); }
+.form__lf-date--filled { color: var(--text-primary); }
 .form__images { margin-bottom: 16rpx; }
 .form__images-grid { display: flex; flex-wrap: wrap; gap: 16rpx; }
 .form__image-item { position: relative; width: 200rpx; height: 200rpx; }
 .form__image-preview { width: 100%; height: 100%; border-radius: 12rpx; }
-.form__image-remove { position: absolute; top: -8rpx; right: -8rpx; width: 40rpx; height: 40rpx; background: rgba(0,0,0,0.6); color: #fff; border-radius: 50%; font-size: 28rpx; display: flex; align-items: center; justify-content: center; }
-.form__image-move { position: absolute; top: 50%; transform: translateY(-50%); width: 36rpx; height: 36rpx; background: rgba(0,0,0,0.5); color: #fff; border-radius: 50%; font-size: 24rpx; display: flex; align-items: center; justify-content: center; }
+.form__image-remove { position: absolute; top: -8rpx; right: -8rpx; width: 40rpx; height: 40rpx; background: rgba(0,0,0,0.6); color: #fff; border-radius: 50%; font-size: var(--fs-28); display: flex; align-items: center; justify-content: center; }
+.form__image-move { position: absolute; top: 50%; transform: translateY(-50%); width: 36rpx; height: 36rpx; background: rgba(0,0,0,0.5); color: #fff; border-radius: 50%; font-size: var(--fs-24); display: flex; align-items: center; justify-content: center; }
 .form__image-move--left { left: 4rpx; }
 .form__image-move--right { right: 4rpx; }
-.form__image-index { position: absolute; bottom: 4rpx; left: 4rpx; background: rgba(0,0,0,0.5); color: #fff; font-size: 18rpx; padding: 2rpx 8rpx; border-radius: 4rpx; }
-.form__image-add { width: 200rpx; height: 200rpx; background: #fff; border-radius: 12rpx; border: 2rpx dashed #ddd; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8rpx; }
-.form__image-add-icon { font-size: 48rpx; color: var(--text-disabled); }
-.form__image-add-text { font-size: 22rpx; color: var(--text-tertiary); }
+.form__image-index { position: absolute; bottom: 4rpx; left: 4rpx; background: rgba(0,0,0,0.5); color: #fff; font-size: var(--fs-18); padding: 2rpx 8rpx; display: inline-flex; align-items: center; border-radius: 4rpx; }
+.form__image-add { width: 200rpx; height: 200rpx; background: var(--bg-card); border-radius: 12rpx; border: 2rpx dashed var(--separator); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8rpx; }
+.form__image-add-icon { font-size: var(--fs-48); color: var(--text-disabled); }
+.form__image-add-text { font-size: var(--fs-22); color: var(--text-tertiary); }
 /* P3-17: 视频上传 */
-.form__video-add { border-color: #a78bfa; }
+.form__video-add { border-color: var(--secondary-light); }
 .form__video-item { position: relative; overflow: hidden; }
-.form__images-count { font-size: 22rpx; color: var(--text-tertiary); margin-top: 8rpx; display: block; }
-.form__topics { background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
-.form__topics-label { font-size: 26rpx; color: var(--text-tertiary); display: block; margin-bottom: 12rpx; }
+.form__images-count { font-size: var(--fs-22); color: var(--text-tertiary); margin-top: 8rpx; display: block; }
+.form__topics { background: var(--bg-card); border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
+.form__topics-label { font-size: var(--fs-26); color: var(--text-tertiary); display: block; margin-bottom: 12rpx; }
 .form__tags { display: flex; flex-wrap: wrap; gap: 12rpx; align-items: center; }
-.form__tag { display: flex; align-items: center; gap: 4rpx; background: rgba(79, 70, 229, 0.08); border-radius: 20rpx; padding: 8rpx 20rpx; font-size: 24rpx; color: var(--accent); }
-.form__tag-remove { font-size: 28rpx; color: var(--text-disabled); margin-left: 4rpx; }
-.form__tag-input { flex: 1; min-width: 200rpx; height: 56rpx; font-size: 24rpx; color: var(--text-primary); background: var(--bg-primary); border-radius: 12rpx; padding: 0 16rpx; }
-.form__draft-hint { display: flex; align-items: center; justify-content: space-between; background: rgba(245, 158, 11, 0.10); border-radius: 12rpx; padding: 16rpx 24rpx; font-size: 26rpx; color: var(--warning); margin-bottom: 16rpx; }
-.form__draft-clear { color: var(--text-tertiary); font-size: 24rpx; padding: 4rpx 16rpx; }
-.form__draft-status { text-align: right; font-size: 22rpx; color: var(--success); margin-bottom: 12rpx; }
-.form__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+.form__tag { display: flex; align-items: center; gap: 4rpx; background: var(--accent-bg); border-radius: 20rpx; padding: 8rpx 20rpx; font-size: var(--fs-24); color: var(--accent); }
+.form__tag-remove { font-size: var(--fs-28); color: var(--text-disabled); margin-left: 4rpx; }
+.form__tag-input { flex: 1; min-width: 200rpx; height: 56rpx; font-size: var(--fs-24); color: var(--text-primary); background: var(--bg-primary); border-radius: 12rpx; padding: 0 16rpx; }
+.form__draft-hint { display: flex; align-items: center; justify-content: space-between; background: var(--warning-bg); border-radius: 12rpx; padding: 16rpx 24rpx; font-size: var(--fs-26); color: var(--warning); margin-bottom: 16rpx; }
+.form__draft-clear { color: var(--text-tertiary); font-size: var(--fs-24); padding: 4rpx 16rpx; }
+.form__draft-status { text-align: right; font-size: var(--fs-22); color: var(--success); margin-bottom: 12rpx; }
+.form__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; }
 .form__submit[disabled] { background: #ccc; }
 .form__word-count { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
-.form__word-count-text { font-size: 22rpx; color: var(--text-tertiary); }
+.form__word-count-text { font-size: var(--fs-22); color: var(--text-tertiary); }
 .form__word-count-text--over { color: var(--danger); font-weight: 600; }
-.form__word-count-read { font-size: 22rpx; color: var(--accent); }
-.form__moderation-warning { display: flex; align-items: flex-start; gap: 8rpx; background: rgba(245, 158, 11, 0.10); border: 1rpx solid #ffcc80; border-radius: 12rpx; padding: 16rpx 24rpx; margin-bottom: 16rpx; }
-.form__moderation-icon { font-size: 28rpx; flex-shrink: 0; }
-.form__moderation-text { font-size: 24rpx; color: #e65100; flex: 1; line-height: 1.5; }
-.form__anon-toggle { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
+.form__word-count-read { font-size: var(--fs-22); color: var(--accent); }
+.form__moderation-warning { display: flex; align-items: flex-start; gap: 8rpx; background: var(--warning-bg); border: 1rpx solid #ffcc80; border-radius: 12rpx; padding: 16rpx 24rpx; margin-bottom: 16rpx; }
+.form__moderation-icon { font-size: var(--fs-28); flex-shrink: 0; }
+.form__moderation-text { font-size: var(--fs-24); color: var(--warning); flex: 1; line-height: 1.5; }
+.form__anon-toggle { display: flex; justify-content: space-between; align-items: center; background: var(--bg-card); border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
 /* P1-12: 可见范围 */
-.form__visible { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
-.form__visible-label { font-size: 28rpx; color: var(--text-primary); }
+.form__visible { display: flex; justify-content: space-between; align-items: center; background: var(--bg-card); border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
+.form__visible-label { font-size: var(--fs-28); color: var(--text-primary); }
 .form__visible-opts { display: flex; gap: 12rpx; }
-.form__visible-opt { font-size: 24rpx; color: var(--text-secondary); background: var(--bg-primary); padding: 8rpx 24rpx; border-radius: 24rpx; }
+.form__visible-opt { font-size: var(--fs-24); color: var(--text-secondary); background: var(--bg-primary); padding: 8rpx 24rpx; border-radius: 24rpx; }
 .form__visible-opt--active { color: #fff; background: var(--accent); font-weight: 600; }
 /* P1-7: 草稿箱 */
 .form__draftbox-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
-.form__draftbox-btn { font-size: 26rpx; color: var(--accent); }
-.form__draftbox-save { font-size: 24rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 8rpx 20rpx; border-radius: 24rpx; }
-.form__draftbox { background: #fff; border-radius: 12rpx; padding: 8rpx 24rpx; margin-bottom: 16rpx; }
-.form__draftbox-empty { padding: 24rpx 0; text-align: center; font-size: 24rpx; color: #bbb; }
-.form__draftbox-item { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+.form__draftbox-btn { font-size: var(--fs-26); color: var(--accent); }
+.form__draftbox-save { font-size: var(--fs-24); color: var(--accent); background: var(--accent-bg); padding: 8rpx 20rpx; border-radius: 24rpx; }
+.form__draftbox { background: var(--bg-card); border-radius: 12rpx; padding: 8rpx 24rpx; margin-bottom: 16rpx; }
+.form__draftbox-empty { padding: 24rpx 0; text-align: center; font-size: var(--fs-24); color: var(--text-tertiary); }
+.form__draftbox-item { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 0; border-bottom: var(--hairline) solid var(--border-light); }
 .form__draftbox-item:last-child { border-bottom: none; }
 .form__draftbox-info { flex: 1; display: flex; flex-direction: column; gap: 4rpx; }
-.form__draftbox-title { font-size: 26rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.form__draftbox-meta { font-size: 20rpx; color: #bbb; }
-.form__draftbox-delete { font-size: 28rpx; padding: 8rpx; }
-.form__anon-label { font-size: 28rpx; color: var(--text-primary); }
+.form__draftbox-title { font-size: var(--fs-26); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.form__draftbox-meta { font-size: var(--fs-20); color: var(--text-tertiary); }
+.form__draftbox-delete { display: inline-flex; padding: 8rpx; color: var(--text-tertiary); }
+.form__anon-label { font-size: var(--fs-28); color: var(--text-primary); }
 
-@media (prefers-color-scheme: dark) {
-  .publish-page { background: #121212; }
-  .form__input { background: #1e1e1e; color: #ccc; }
-  .form__textarea { background: #1e1e1e; color: #ccc; }
-  .form__plate { background: #1e1e1e; color: #aaa; }
-  .form__image-add { background: #1e1e1e; border-color: #444; }
-  .form__image-add-icon { color: #666; }
-  .form__image-add-text { color: #666; }
-  .form__images-count { color: #666; }
-  .form__topics { background: #1e1e1e; }
-  .form__topics-label { color: #666; }
-  .form__tag { background: #312e81; color: #818cf8; }
-  .form__tag-input { background: #2a2a2a; color: #ccc; }
-  .form__draft-hint { background: #2a2a1a; color: #faad14; }
-  .form__anon-toggle { background: #1e1e1e; }
-  .form__visible { background: #1e1e1e; }
-  .form__visible-label { color: #ccc; }
-  .form__visible-opt { color: #888; background: #2a2a2a; }
-  .form__visible-opt--active { color: #fff; background: #4f46e5; }
-  .form__draftbox { background: #1e1e1e; }
-  .form__draftbox-item { border-bottom-color: #333; }
-  .form__draftbox-title { color: #ccc; }
-  .form__draftbox-meta { color: #666; }
-  .form__draftbox-save { background: #312e81; }
-  .form__anon-label { color: #ccc; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

@@ -43,9 +43,9 @@
       <view class="verify-page__upload-area">
         <view v-for="(img, i) in imgList" :key="i" class="verify-page__upload-img">
           <image :src="img" mode="aspectFill" @tap="previewImg(i)" />
-          <view class="verify-page__upload-del" @tap.stop="delImg(i)">✕</view>
+          <view class="verify-page__upload-del t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="delImg(i)">✕</view>
         </view>
-        <view v-if="imgList.length < 1" class="verify-page__upload-add" @tap="chooseImg">+</view>
+        <view v-if="imgList.length < 1" class="verify-page__upload-add t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="chooseImg">+</view>
       </view>
     </view>
 
@@ -247,35 +247,35 @@ const handleSubmit = async () => {
 .verify-page {
   min-height: 100vh; background: var(--bg-primary); padding-bottom: 60rpx;
 
-  &__form { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 0 24rpx; }
-  &__item { display: flex; align-items: center; padding: 28rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+  &__form { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 0 24rpx; }
+  &__item { display: flex; align-items: center; padding: 28rpx 0; border-bottom: 1rpx solid var(--separator); }
   &__item:last-child { border: none; }
-  &__item-label { width: 200rpx; font-size: 28rpx; color: var(--text-primary); font-weight: 500; flex-shrink: 0; }
-  &__item-value { flex: 1; font-size: 28rpx; color: var(--text-secondary); }
-  &__item-input { flex: 1; font-size: 28rpx; }
-  &__item-picker { flex: 1; font-size: 28rpx; color: var(--text-primary); }
+  &__item-label { width: 200rpx; font-size: var(--fs-28); color: var(--text-primary); font-weight: 500; flex-shrink: 0; }
+  &__item-value { flex: 1; font-size: var(--fs-28); color: var(--text-secondary); }
+  &__item-input { flex: 1; font-size: var(--fs-28); }
+  &__item-picker { flex: 1; font-size: var(--fs-28); color: var(--text-primary); }
 
-  &__upload-title { display: flex; justify-content: space-between; padding: 24rpx 0; font-size: 26rpx; color: var(--text-secondary); }
+  &__upload-title { display: flex; justify-content: space-between; padding: 24rpx 0; font-size: var(--fs-26); color: var(--text-secondary); }
   &__upload-area { display: flex; flex-wrap: wrap; padding-bottom: 24rpx; gap: 16rpx; }
   &__upload-img { position: relative; width: 200rpx; height: 200rpx; }
   &__upload-img image { width: 100%; height: 100%; border-radius: 12rpx; }
-  &__upload-del { position: absolute; top: -10rpx; right: -10rpx; width: 40rpx; height: 40rpx; background: var(--danger); color: #fff; border-radius: 50%; text-align: center; line-height: 40rpx; font-size: 24rpx; }
-  &__upload-add { width: 200rpx; height: 200rpx; border: 2rpx dashed var(--border-color); border-radius: 12rpx; display: flex; align-items: center; justify-content: center; font-size: 64rpx; color: var(--text-disabled); }
+  &__upload-del { position: absolute; top: -10rpx; right: -10rpx; width: 40rpx; height: 40rpx; background: var(--danger); color: #fff; border-radius: 50%; text-align: center; line-height: 40rpx; font-size: var(--fs-24); }
+  &__upload-add { width: 200rpx; height: 200rpx; border: 2rpx dashed var(--border-color); border-radius: 12rpx; display: flex; align-items: center; justify-content: center; font-size: var(--fs-64); color: var(--text-disabled); }
 
-  &__privacy { margin: 16rpx; padding: 24rpx; background: #fff; border-radius: 16rpx; }
-  &__privacy-title { font-size: 24rpx; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 12rpx; }
-  &__privacy-text { font-size: 24rpx; color: var(--text-secondary); line-height: 1.8; display: block; margin-bottom: 12rpx; text-indent: 2em; }
-  &__privacy-tip { font-size: 24rpx; color: var(--text-secondary); display: block; text-indent: 2em; }
+  &__privacy { margin: 16rpx; padding: 24rpx; background: var(--bg-card); border-radius: 16rpx; }
+  &__privacy-title { font-size: var(--fs-24); font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 12rpx; }
+  &__privacy-text { font-size: var(--fs-24); color: var(--text-secondary); line-height: 1.8; display: block; margin-bottom: 12rpx; text-indent: 2em; }
+  &__privacy-tip { font-size: var(--fs-24); color: var(--text-secondary); display: block; text-indent: 2em; }
 
-  &__status { margin: 16rpx; padding: 32rpx; background: #fff; border-radius: 16rpx; text-align: center; }
-  &__status-icon { font-size: 32rpx; font-weight: 700; padding: 16rpx 32rpx; border-radius: 12rpx; display: inline-block; }
-  &__status-icon.pending { background: rgba(245, 158, 11, 0.10); color: var(--warning); }
-  &__status-icon.success { background: rgba(16, 185, 129, 0.10); color: var(--success); }
-  &__status-icon.fail { background: #fff2f0; color: var(--danger); }
-  &__status-desc { font-size: 26rpx; color: var(--text-tertiary); display: block; margin-top: 16rpx; }
+  &__status { margin: 16rpx; padding: 32rpx; background: var(--bg-card); border-radius: 16rpx; text-align: center; }
+  &__status-icon { font-size: var(--fs-32); font-weight: 700; padding: 16rpx 32rpx; border-radius: 12rpx; display: inline-block; }
+  &__status-icon.pending { background: var(--warning-bg); color: var(--warning); }
+  &__status-icon.success { background: var(--success-bg); color: var(--success); }
+  &__status-icon.fail { background: var(--danger-bg); color: var(--danger); }
+  &__status-desc { font-size: var(--fs-26); color: var(--text-tertiary); display: block; margin-top: 16rpx; }
 
   &__submit-wrap { padding: 24rpx; }
-  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; }
   &__submit[disabled] { background: #ccc; }
 }
 </style>

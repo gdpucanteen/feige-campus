@@ -2,24 +2,24 @@
   <view class="cross-square-page">
     <CustomNavBar :title="t('跨校广场')" show-back />
     <!-- 学校切换 -->
-    <view class="cross-square-page__school-bar" @tap="goSchoolList">
-      <text class="cross-square-page__school-name">🏫 {{ currentSchoolName }}</text>
+    <view class="cross-square-page__school-bar t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goSchoolList">
+      <view class="cross-square-page__school-name u-inline-row"><view class="fi fi--xs fi-cap" /><text>{{ currentSchoolName }}</text></view>
       <text class="cross-square-page__switch">{{ t('切换学校') }} ›</text>
     </view>
     <!-- 帖子列表 -->
     <scroll-view v-if="contents.length > 0" scroll-y class="cross-square-page__scroll" @scrolltolower="loadMore">
       <!-- 字段对齐 Content 实体（contentText/upNum/commentNum），无 nickname/schoolName 聚合 -->
-      <view v-for="item in contents" :key="item.contentId" class="cross-square-page__card"
-        @tap="goDetail(item.contentId)">
+      <view v-for="item in contents" :key="item.contentId" class="cross-square-page__card t-press"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.contentId)">
         <view class="cross-square-page__card-header">
           <text class="cross-square-page__card-user">{{ t('匿名') }}</text>
-          <text class="cross-square-page__card-school">🏫 {{ currentSchoolName }}</text>
+          <view class="cross-square-page__card-school u-inline-row"><view class="fi fi--xs fi-cap" /><text>{{ currentSchoolName }}</text></view>
         </view>
         <text class="cross-square-page__card-title">{{ item.title }}</text>
         <text class="cross-square-page__card-content">{{ item.contentText ? item.contentText.substring(0, 80) + '...' : '' }}</text>
         <view class="cross-square-page__card-footer">
-          <text class="cross-square-page__card-stat">❤️ {{ item.upNum || 0 }}</text>
-          <text class="cross-square-page__card-stat">💬 {{ item.commentNum || 0 }}</text>
+          <view class="cross-square-page__card-stat u-inline-row"><view class="fi fi--xs fi-heart" /><text>{{ item.upNum || 0 }}</text></view>
+          <view class="cross-square-page__card-stat u-inline-row"><view class="fi fi--xs fi-comment" /><text>{{ item.commentNum || 0 }}</text></view>
           <text class="cross-square-page__card-time">{{ item.createTime }}</text>
         </view>
       </view>
@@ -27,11 +27,11 @@
       <view v-else class="cross-square-page__end"><text>{{ t('没有更多了~') }}</text></view>
     </scroll-view>
     <view v-else-if="loading" class="cross-square-page__empty">
-      <text style="font-size: 80rpx">⏳</text>
+      <view class="medal medal--warning"><view class="fi fi--xl fi-hourglass" /></view>
       <text class="cross-square-page__empty-text">{{ t('加载中...') }}</text>
     </view>
     <view v-else class="cross-square-page__empty">
-      <text style="font-size: 80rpx">🌐</text>
+      <view class="medal medal--accent"><view class="fi fi--xl fi-globe" /></view>
       <text class="cross-square-page__empty-text">{{ t('该学校暂无内容') }}</text>
     </view>
   </view>
@@ -130,21 +130,21 @@ const goSchoolList = () => Taro.navigateTo({ url: '/package_cross/pages/school-l
 <style lang="scss">
 .cross-square-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__school-bar { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 24rpx; background: #fff; border-bottom: 1rpx solid #eee; }
-  &__school-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
-  &__switch { font-size: 24rpx; color: var(--accent); }
+  &__school-bar { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 24rpx; background: var(--bg-card); border-bottom: 1rpx solid var(--separator); }
+  &__school-name { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); }
+  &__switch { font-size: var(--fs-24); color: var(--accent); }
   &__scroll { height: calc(100vh - 200rpx); }
-  &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 12rpx 16rpx; }
+  &__card { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin: 12rpx 16rpx; }
   &__card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12rpx; }
-  &__card-user { font-size: 26rpx; color: var(--text-secondary); }
-  &__card-school { font-size: 22rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 4rpx 12rpx; border-radius: 8rpx; }
-  &__card-title { display: block; font-size: 30rpx; font-weight: 600; color: var(--text-primary); margin-bottom: 8rpx; }
-  &__card-content { display: block; font-size: 26rpx; color: var(--text-tertiary); line-height: 1.5; }
+  &__card-user { font-size: var(--fs-26); color: var(--text-secondary); }
+  &__card-school { font-size: var(--fs-22); color: var(--accent); background: var(--accent-bg); padding: 4rpx 12rpx; border-radius: 8rpx; }
+  &__card-title { display: block; font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); margin-bottom: 8rpx; }
+  &__card-content { display: block; font-size: var(--fs-26); color: var(--text-tertiary); line-height: 1.5; }
   &__card-footer { display: flex; gap: 24rpx; margin-top: 12rpx; }
-  &__card-stat { font-size: 22rpx; color: #aaa; }
-  &__card-time { font-size: 22rpx; color: var(--text-disabled); margin-left: auto; }
-  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+  &__card-stat { font-size: var(--fs-22); color: var(--text-tertiary); }
+  &__card-time { font-size: var(--fs-22); color: var(--text-disabled); margin-left: auto; }
+  &__loading, &__end { text-align: center; padding: 24rpx; font-size: var(--fs-24); color: var(--text-disabled); }
   &__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__empty-text { font-size: var(--fs-28); color: var(--text-tertiary); margin-top: 16rpx; }
 }
 </style>

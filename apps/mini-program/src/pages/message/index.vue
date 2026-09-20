@@ -1,28 +1,37 @@
 <template>
   <view class="message-page">
-    <CustomNavBar :title="t('消息')" transparent />
+    <CustomNavBar :title="t('消息')" />
 
-    <!-- 顶部Tab -->
+    <!-- 顶部Tab: 复用 app.scss 的 .seg 分段控件（--seg-part 给出单项占比） -->
     <view class="message-page__tabs">
-      <view
-        :class="['message-page__tab', { 'message-page__tab--active': activeTab === 'chat' }]"
-        @tap="switchTab('chat')"
-      >
-        <text>{{ t('私信') }}</text>
-        <view v-if="chatUnread > 0" class="message-page__tab-badge">{{ chatUnread > 99 ? '99+' : chatUnread }}</view>
-      </view>
-      <view
-        :class="['message-page__tab', { 'message-page__tab--active': activeTab === 'notify' }]"
-        @tap="switchTab('notify')"
-      >
-        <text>{{ t('通知') }}</text>
-        <view v-if="notifyUnread > 0" class="message-page__tab-badge">{{ notifyUnread > 99 ? '99+' : notifyUnread }}</view>
+      <view class="seg" style="--seg-part: 0.5">
+        <view class="seg__thumb" :style="segThumbStyle" />
+        <view
+          :class="['seg__item', { 'seg__item--on': activeTab === 'chat' }]"
+          :hover-class="activeTab === 'chat' ? 'none' : 'h-pill'" :hover-stay-time="80"
+          @tap="switchTab('chat')"
+        >
+          <text>{{ t('私信') }}</text>
+          <view v-if="chatUnread > 0" class="badge-count">{{ chatUnread > 99 ? '99+' : chatUnread }}</view>
+        </view>
+        <view
+          :class="['seg__item', { 'seg__item--on': activeTab === 'notify' }]"
+          :hover-class="activeTab === 'notify' ? 'none' : 'h-pill'" :hover-stay-time="80"
+          @tap="switchTab('notify')"
+        >
+          <text>{{ t('通知') }}</text>
+          <view v-if="notifyUnread > 0" class="badge-count">{{ notifyUnread > 99 ? '99+' : notifyUnread }}</view>
+        </view>
       </view>
     </view>
 
     <!-- 私信列表 -->
     <view v-if="activeTab === 'chat'" class="message-page__content">
-      <view v-for="item in chatList" :key="item.chatterId" class="msg-item" @tap="goChat(item)">
+      <view
+        v-for="item in chatList" :key="item.chatterId"
+        class="msg-item t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="100"
+        @tap="goChat(item)"
+      >
         <image class="msg-item__avatar" :src="ossImage(item.headimgUrl || '', 96, 96)" mode="aspectFill" />
         <view class="msg-item__body">
           <view class="msg-item__top">
@@ -31,34 +40,32 @@
           </view>
           <text class="msg-item__last">{{ item.lastMessage }}</text>
         </view>
-        <view v-if="(item.unread ?? 0) > 0" class="msg-item__badge">{{ item.unread }}</view>
+        <view v-if="(item.unread ?? 0) > 0" class="msg-item__badge badge-count">{{ item.unread }}</view>
       </view>
-      <view v-if="chatList.length === 0 && !chatLoading" class="msg-empty">
-        <text style="font-size: 80rpx">💬</text>
-        <text class="msg-empty__text">{{ t('暂无私信') }}</text>
-      </view>
+      <EmptyState v-if="chatList.length === 0 && !chatLoading" type="message" :text="t('暂无私信')" />
     </view>
 
     <!-- 通知列表 -->
     <view v-if="activeTab === 'notify'" class="message-page__content">
       <!-- W1: 操作栏 -->
       <view v-if="notifyList.length > 0" class="message-page__action-bar">
-        <text v-if="notifyUnread > 0" class="message-page__read-all" @tap="markAllRead">{{ t('全部已读') }}</text>
-        <text v-if="selectedIds.size > 0" class="message-page__delete-selected" @tap="batchDeleteNotify">{{ t('删除') }}({{ selectedIds.size }})</text>
-        <text v-else-if="notifyList.length > 0" class="message-page__read-all" @tap="toggleSelectMode">{{ selectMode ? t('取消') : t('管理') }}</text>
+        <text v-if="notifyUnread > 0" class="message-page__read-all t-press" hover-class="h-pill" :hover-stay-time="80" @tap="markAllRead">{{ t('全部已读') }}</text>
+        <text v-if="selectedIds.size > 0" class="message-page__delete-selected t-press" hover-class="h-pill" :hover-stay-time="80" @tap="batchDeleteNotify">{{ t('删除') }}({{ selectedIds.size }})</text>
+        <text v-else-if="notifyList.length > 0" class="message-page__read-all t-press" hover-class="h-pill" :hover-stay-time="80" @tap="toggleSelectMode">{{ selectMode ? t('取消') : t('管理') }}</text>
       </view>
       <view
         v-for="item in notifyList"
         :key="item.id"
-        :class="['msg-item', { 'msg-item--unread': item.state === 0, 'msg-item--selected': selectedIds.has(item.id) }]"
+        :class="['msg-item', 't-press', { 'msg-item--unread': item.state === 0, 'msg-item--selected': selectedIds.has(item.id) }]"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="100"
         @tap="selectMode ? toggleSelect(item.id) : handleTapNotify(item)"
         @longpress="enterSelectMode(item.id)"
       >
         <view v-if="selectMode" class="msg-item__checkbox" :class="{ 'msg-item__checkbox--checked': selectedIds.has(item.id) }">
-          <text v-if="selectedIds.has(item.id)">✓</text>
+          <view class="fi fi--xs fi-check" />
         </view>
         <view class="msg-item__icon">
-          <text style="font-size: 36rpx">{{ getNotifyIcon(item.type) }}</text>
+          <view :class="['fi', 'fi--md', notifyIconClass(item.type)]" />
         </view>
         <view class="msg-item__body">
           <view class="msg-item__top">
@@ -68,11 +75,8 @@
         </view>
         <view v-if="item.state === 0" class="msg-item__dot" />
       </view>
-      <view v-if="notifyList.length === 0 && !notifyLoading" class="msg-empty">
-        <text style="font-size: 80rpx">🔔</text>
-        <text class="msg-empty__text">{{ t('暂无通知') }}</text>
-      </view>
-      <view v-if="notifyHasMore" class="message-page__load-more" @tap="loadMoreNotify">
+      <EmptyState v-if="notifyList.length === 0 && !notifyLoading" type="notification" :text="t('暂无通知')" />
+      <view v-if="notifyHasMore" class="message-page__load-more t-press" hover-class="h-pill" :hover-stay-time="80" @tap="loadMoreNotify">
         <text>{{ t('加载更多') }}</text>
       </view>
     </view>
@@ -81,9 +85,10 @@
 
 <script setup lang="ts">
 import { ossImage } from '@/utils/ossImage'
-import { ref, onUnmounted } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import Taro, { useDidShow, useDidHide, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import { chatApi, remindApi, commonApi } from '@/services/api'
 import { resolveRemindRoute } from '@/utils/remind-route'
 import { useI18n } from 'vue-i18n'
@@ -92,6 +97,7 @@ const { t } = useI18n()
 
 type TabType = 'chat' | 'notify'
 const activeTab = ref<TabType>('chat')
+const segThumbStyle = computed(() => `transform: translateX(${activeTab.value === 'chat' ? 0 : 100}%)`)
 
 // === 私信数据 ===
 interface ChatListItem {
@@ -250,10 +256,13 @@ const goChat = (item: ChatListItem) => {
 }
 
 // === 通知相关 ===
-const getNotifyIcon = (type: number): string => {
+const notifyIconClass = (type: number): string => {
   // 与后端 NotificationConsumer.persistAndPush 的 remindType 一致
-  const icons: Record<number, string> = { 1: '💬', 2: '👍', 3: '💬', 4: '➕', 5: '🛵', 6: '💰', 7: '📣', 8: '🛵' }
-  return icons[type] || '🔔'
+  const icons: Record<number, string> = {
+    1: 'fi-comment', 2: 'fi-heart', 3: 'fi-comment', 4: 'fi-users',
+    5: 'fi-bolt', 6: 'fi-wallet', 7: 'fi-bell', 8: 'fi-bolt',
+  }
+  return icons[type] || 'fi-bell'
 }
 
 const getNotifyText = (type: number): string => {
@@ -309,39 +318,84 @@ const markAllRead = async () => {
 </script>
 
 <style lang="scss">
-.message-page { min-height: 100vh; background: var(--bg-primary); }
-.message-page__tabs { display: flex; background: #fff; border-bottom: 1rpx solid var(--border-light); }
-.message-page__tab { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24rpx 0; font-size: 30rpx; color: var(--text-tertiary); position: relative; gap: 8rpx; }
-.message-page__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 60rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
-.message-page__tab-badge { background: var(--danger); color: #fff; font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
-.message-page__content { padding: 16rpx; }
-.message-page__action-bar { display: flex; justify-content: flex-end; padding: 0 8rpx 16rpx; }
-.message-page__read-all { font-size: 24rpx; color: var(--accent); }
-.message-page__load-more { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--accent); }
-.msg-item { display: flex; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 12rpx; position: relative; }
-.msg-item--unread { background: #f8f8ff; border-left: 6rpx solid var(--accent); }
-.msg-item__avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: var(--border-light); flex-shrink: 0; }
-.msg-item__icon { width: 80rpx; height: 80rpx; border-radius: 50%; background: var(--bg-primary); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.msg-item__body { flex: 1; margin-left: 16rpx; }
-.msg-item__top { display: flex; justify-content: space-between; }
-.msg-item__name { font-size: 28rpx; font-weight: 600; }
-.msg-item__time { font-size: 22rpx; color: var(--text-disabled); }
-.msg-item__last { display: block; font-size: 24rpx; color: var(--text-tertiary); margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msg-item__badge { position: absolute; top: 16rpx; right: 16rpx; background: var(--danger); color: #fff; font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
-.msg-item__dot { width: 16rpx; height: 16rpx; border-radius: 50%; background: var(--danger); }
-.msg-empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-.msg-empty__text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+/* 只写一份亮色即可: 暗色由 app.scss 的 .theme-dark / prefers-color-scheme 双通道
+   切换同名令牌。原先这里另有一整块 @media (prefers-color-scheme: dark) 硬编码
+   #121212/#1e1e1e —— 与令牌层的暗色值互相打架，现全部删除。 */
+.message-page {
+  min-height: 100vh;
+  padding-bottom: calc(var(--safe-bottom) + 32rpx);
+  background: var(--bg-primary);
+}
+.message-page__tabs { padding: 12rpx var(--space-gutter) 4rpx; }
+.message-page__content {
+  padding: 16rpx var(--space-gutter) 0;
+  animation: riseIn var(--dur-enter) var(--ease-out-quint) both;
+}
+.message-page__action-bar { display: flex; justify-content: flex-end; gap: 28rpx; padding: 0 10rpx 16rpx; }
+.message-page__read-all,
+.message-page__delete-selected { font-size: var(--font-sm); font-weight: 500; padding: 8rpx 12rpx; border-radius: var(--radius-sm); }
+.message-page__read-all { color: var(--accent); }
+.message-page__delete-selected { color: var(--danger); }
+.message-page__load-more {
+  display: flex; justify-content: center; padding: 28rpx;
+  font-size: var(--font-sm); color: var(--accent);
+}
 
-@media (prefers-color-scheme: dark) {
-  .message-page { background: #121212; }
-  .message-page__tabs { background: #1e1e1e; border-bottom-color: #333; }
-  .message-page__tab { color: #666; }
-  .message-page__read-all { color: #818cf8; }
-  .msg-item { background: #1e1e1e; }
-  .msg-item--unread { background: #1a1a2e; }
-  .msg-item__icon { background: #2a2a2a; }
-  .msg-item__name { color: #f5f5f5; }
-  .msg-item__last { color: #888; }
-  .msg-empty__text { color: #888; }
+/* 列表行 */
+.msg-item {
+  position: relative;
+  display: flex; align-items: center;
+  padding: 24rpx; margin-bottom: 12rpx;
+  background: var(--bg-card);
+  border: var(--hairline) solid var(--border-light);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+/* 未读靠「姓名加重 + 红点 + 计数徽标」表达，不再用左侧色条（色条会挤动行宽，
+   且读起来像"选中"而不是"未读"） */
+.msg-item--unread .msg-item__name { font-weight: 700; }
+.msg-item--selected { border-color: var(--accent); box-shadow: 0 0 0 2rpx var(--accent-bg); }
+
+.msg-item__avatar {
+  width: 88rpx; height: 88rpx; border-radius: 50%; flex-shrink: 0;
+  background: var(--bg-fill);
+  box-shadow: 0 0 0 1rpx var(--border-light);
+}
+.msg-item__icon {
+  width: 88rpx; height: 88rpx; border-radius: 28rpx; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg-fill); color: var(--text-secondary);
+}
+.msg-item__body { flex: 1; min-width: 0; margin-left: 20rpx; }
+.msg-item__top { display: flex; align-items: baseline; justify-content: space-between; gap: 16rpx; }
+.msg-item__name {
+  font-size: var(--font-md); font-weight: 600; color: var(--text-primary);
+  letter-spacing: -0.3rpx;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.msg-item__time {
+  flex-shrink: 0; font-size: var(--font-2xs); color: var(--text-disabled);
+  font-variant-numeric: tabular-nums;
+}
+.msg-item__last {
+  display: block; font-size: var(--font-sm); color: var(--text-tertiary);
+  margin-top: 8rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.msg-item__badge { position: absolute; top: 20rpx; right: 20rpx; }
+.msg-item__dot {
+  width: 14rpx; height: 14rpx; border-radius: 50%; flex-shrink: 0;
+  margin-left: 16rpx; background: var(--danger);
+}
+.msg-item__checkbox {
+  width: 40rpx; height: 40rpx; border-radius: 50%; flex-shrink: 0;
+  margin-right: 16rpx;
+  display: flex; align-items: center; justify-content: center;
+  border: 2rpx solid var(--border-dark); color: transparent;
+  transition: background-color var(--dur-fast) var(--ease-default),
+              border-color var(--dur-fast) var(--ease-default),
+              color var(--dur-fast) var(--ease-default);
+}
+.msg-item__checkbox--checked {
+  background: var(--accent); border-color: var(--accent); color: var(--accent-contrast);
 }
 </style>

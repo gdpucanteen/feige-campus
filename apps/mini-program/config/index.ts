@@ -80,6 +80,7 @@ export default defineConfig(async (merge) => {
         }
       },
       subPackages: [
+        { root: 'v2', pages: ['pages/auth/index', 'pages/school-switch/index', 'pages/content-detail/index', 'pages/publish/index', 'pages/chat/index', 'pages/secondhand-order/index', 'pages/errand-order/index', 'pages/feed/index', 'pages/dm-list/index', 'pages/profile/index', 'pages/search/index', 'pages/settings/index'] },
         { root: 'package_errand', pages: ['pages/errand-list/index', 'pages/errand-detail/index', 'pages/errand-publish/index', 'pages/my-orders/index', 'pages/my-center/index', 'pages/rider-apply/index', 'pages/errand-rate/index'] },
         { root: 'package_trade', pages: ['pages/secondhand/index', 'pages/secondhand/detail', 'pages/secondhand/publish', 'pages/secondhand/my-center', 'pages/secondhand/my-orders', 'pages/secondhand/finance-detail', 'pages/secondhand/payment', 'pages/secondhand/seller', 'pages/party-list/index', 'pages/party-detail/index', 'pages/party/publish/index', 'pages/party/manage/index', 'pages/party/my-joins/index', 'pages/party/my-posts/index', 'pages/party/search/index'] },
         { root: 'package_ai', pages: ['pages/ai-chat/index'] },

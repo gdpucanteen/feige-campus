@@ -1,0 +1,135 @@
+/**
+ * V2 管理端错误呈现：只按 `code` 分支，绝不按 `message` 判断。
+ *
+ * 契约在 `Error` 描述里写死了这条口径（"message 允许随文案调整，不得用于分支判断"），
+ * 所以本页族把所有分支放在这里：UI 需要区分的是"能力没装配 / 缺审批单 / 版本冲突 /
+ * 令牌失效"这四类，而不是服务端今天这句中文怎么写。
+ */
+import { NetworkError, V2ApiError } from '../../api/client'
+
+export type ErrorKind =
+  | 'capability'
+  | 'approval'
+  | 'conflict'
+  | 'auth'
+  | 'validation'
+  | 'frozen'
+  | 'upgrade'
+  | 'notFound'
+  | 'unavailable'
+  | 'unknown'
+
+export interface PresentedError {
+  /** 契约 ErrorCode 原值；网络层失败时为 `NETWORK_ERROR`（不是契约码，仅用于展示）。 */
+  code: string
+  kind: ErrorKind
+  /** 面向管理员的一句话：优先服务端 message，缺失时退到本表文案。 */
+  text: string
+  retryable: boolean
+  traceId: string
+}
+
+/** 需要改变 UI 行为（禁用控件、要求补字段）的码，逐一映射到 kind。 */
+const CODE_KIND: Record<string, ErrorKind> = {
+  CAPABILITY_NOT_CONFIGURED: 'capability',
+  ADMIN_ACTION_REQUIRES_APPROVAL: 'approval',
+  OPTIMISTIC_LOCK_CONFLICT: 'conflict',
+  IDEMPOTENT_KEY_REUSED: 'conflict',
+  IDEMPOTENT_REPLAY: 'conflict',
+  CONFLICT: 'conflict',
+  AUTH_INVALID_CREDENTIALS: 'auth',
+  AUTH_TOKEN_EXPIRED: 'auth',
+  AUTH_TOKEN_REVOKED: 'auth',
+  AUTH_REFRESH_REPLAY: 'auth',
+  AUTH_MFA_REQUIRED: 'auth',
+  AUTH_MFA_INVALID: 'auth',
+  TENANT_CONTEXT_MISSING: 'auth',
+  ACCESS_DENIED: 'auth',
+  ACCOUNT_DISABLED: 'auth',
+  VALIDATION_FAILED: 'validation',
+  WRITE_FROZEN: 'frozen',
+  CLIENT_UPGRADE_REQUIRED: 'upgrade',
+  RESOURCE_NOT_FOUND: 'notFound',
+  MAINTENANCE_MODE: 'unavailable',
+  RATE_LIMITED: 'unavailable',
+}
+
+/** 服务端 message 为空（或不是信封）时的兜底文案。 */
+const KIND_TEXT: Record<ErrorKind, string> = {
+  capability: '服务端该能力未装配（CAPABILITY_NOT_CONFIGURED），本操作暂不可用',
+  approval: '该动作需要二次确认审批单（ADMIN_ACTION_REQUIRES_APPROVAL）',
+  conflict: '并发冲突：记录已被他人改动，请基于最新状态重试',
+  auth: '会话无效或已失效，请重新登录 V2 会话',
+  validation: '请求不满足契约约束，请检查表单',
+  frozen: '切换窗口内写入被冻结（WRITE_FROZEN），稍后自动恢复',
+  upgrade: '客户端版本过低，需要升级后才能调用该接口',
+  notFound: '目标记录不存在，或不在当前学校的可见范围内',
+  unavailable: '服务暂不可用（维护中或限流），请稍后重试',
+  unknown: '请求失败，请稍后重试',
+}
+
+export function kindOfCode(code: string): ErrorKind {
+  return CODE_KIND[code] ?? 'unknown'
+}
+
+/** 只有契约码才算"服务端明确说了"；本表用于"页面在发请求前就知道会失败"的场景。 */
+export function fallbackText(kind: ErrorKind): string {
+  return KIND_TEXT[kind]
+}
+
+export function presentError(cause: unknown): PresentedError {
+  if (cause instanceof V2ApiError) {
+    const kind = kindOfCode(cause.code)
+    return {
+      code: cause.code,
+      kind,
+      text: cause.message.trim() === '' ? KIND_TEXT[kind] : cause.message,
+      retryable: cause.retryable,
+      traceId: cause.traceId,
+    }
+  }
+  if (cause instanceof NetworkError) {
+    return {
+      code: 'NETWORK_ERROR',
+      kind: 'unavailable',
+      text: `网络不可达：${cause.message}`,
+      retryable: true,
+      traceId: '',
+    }
+  }
+  const message = cause instanceof Error ? cause.message : ''
+  return {
+    code: 'UNKNOWN',
+    kind: 'unknown',
+    text: message.trim() === '' ? KIND_TEXT.unknown : message,
+    retryable: false,
+    traceId: '',
+  }
+}
+
+/** 列表/详情读取失败时的一行提示（带 traceId 便于对日志）。 */
+export function describeLoadFailure(cause: unknown): string {
+  const error = presentError(cause)
+  return error.traceId === '' ? error.text : `${error.text}（${error.code} · trace ${error.traceId}）`
+}
+
+/**
+ * 危险动作失败时的提示：乐观锁冲突与幂等键复用必须说清"不要重试同一把键"，
+ * 否则管理员会连着点，把 409 当成网络抖动。
+ */
+export function describeActionFailure(cause: unknown): string {
+  const error = presentError(cause)
+  if (error.kind === 'capability') {
+    return `该操作服务端未装配：${error.text}`
+  }
+  if (error.kind === 'approval') {
+    return '强制动作需要审批单：请在弹窗内填写 approvalId 后重新提交（本次未执行）'
+  }
+  if (error.kind === 'conflict') {
+    return `并发/幂等冲突：${error.text}（列表已刷新，请基于最新状态重新操作）`
+  }
+  if (error.kind === 'auth') {
+    return `会话或权限问题：${error.text}`
+  }
+  return error.traceId === '' ? error.text : `${error.text}（${error.code} · trace ${error.traceId}）`
+}

@@ -27,11 +27,15 @@ const FONT_SCALE_MAP: Record<FontSize, number> = {
   xlarge: 1.25,
 }
 
-/** 暗色模式下的原生导航栏/TabBar 配色 */
-const DARK_NAV_BG = '#1a1a1a'
+/** 暗色模式下的原生导航栏/TabBar/页面底色（与 app.scss 令牌保持同一套值） */
+const DARK_NAV_BG = '#1c1c20'
 const LIGHT_NAV_BG = '#ffffff'
-const DARK_TAB_BG = '#1a1a1a'
+const DARK_TAB_BG = '#1c1c20'
 const LIGHT_TAB_BG = '#ffffff'
+const DARK_PAGE_BG = '#0b0b0e'
+const LIGHT_PAGE_BG = '#f4f4f7'
+const DARK_TAB_FONT = '#636368'
+const LIGHT_TAB_FONT = '#8E8E93'
 
 /** 标记系统主题监听是否已注册，避免重复注册 */
 let systemThemeListenerRegistered = false
@@ -136,10 +140,11 @@ export const useThemeStore = defineStore('theme', {
       }
     },
 
-    /** 应用原生导航栏和 TabBar 暗色样式（微信小程序） */
+    /** 应用原生导航栏、TabBar 与页面底色（微信小程序） */
     applyNativeTheme(dark: boolean) {
       const navBg = dark ? DARK_NAV_BG : LIGHT_NAV_BG
       const tabBg = dark ? DARK_TAB_BG : LIGHT_TAB_BG
+      const pageBg = dark ? DARK_PAGE_BG : LIGHT_PAGE_BG
       const navStyle: 'black' | 'white' = dark ? 'white' : 'black'
       const tabBorderStyle: 'black' | 'white' = dark ? 'black' : 'white'
 
@@ -158,11 +163,22 @@ export const useThemeStore = defineStore('theme', {
         Taro.setTabBarStyle({
           backgroundColor: tabBg,
           borderStyle: tabBorderStyle,
-          color: dark ? '#666666' : '#999999',
+          color: dark ? DARK_TAB_FONT : LIGHT_TAB_FONT,
           selectedColor: dark ? '#6366F1' : '#4F46E5',
         })
       } catch {
         // 静默失败（非微信小程序环境或无 TabBar）
+      }
+
+      // 页面底色（回弹区 / 下拉刷新区）:
+      // .theme-dark 挂在 page 的后代节点上，CSS 自定义属性只能向下继承，
+      // 所以手动暗色下 page 自身的底色必须走原生 API，否则下拉时会露一块浅灰。
+      if (typeof Taro.setBackgroundColor === 'function') {
+        Taro.setBackgroundColor({
+          backgroundColor: pageBg,
+          backgroundColorTop: pageBg,
+          backgroundColorBottom: pageBg,
+        }).catch(() => { /* 非微信小程序环境 */ })
       }
     },
 

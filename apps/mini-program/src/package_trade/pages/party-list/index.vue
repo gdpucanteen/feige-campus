@@ -2,13 +2,13 @@
   <view class="party-page">
     <CustomNavBar :title="t('组局')" show-back />
     <scroll-view scroll-y class="party-scroll" @scrolltolower="loadMore">
-      <view v-for="item in list" :key="item.id" class="party-card" @tap="goDetail(item.id)">
+      <view v-for="item in list" :key="item.id" class="party-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
         <!-- BUG-5修复: 字段对齐后端 Party 实体 title/detail/address/numJoin/num -->
         <text class="party-card__title">{{ item.title }}</text>
         <text class="party-card__content">{{ item.detail }}</text>
         <view class="party-card__footer">
-          <text>📍 {{ item.address || t('未知') }}</text>
-          <text>👥 {{ item.numJoin || 0 }}/{{ item.num || '∞' }}</text>
+          <view class="u-inline-row"><view class="fi fi--xs fi-location" /><text>{{ item.address || t('未知') }}</text></view>
+          <view class="u-inline-row"><view class="fi fi--xs fi-users" /><text>{{ item.numJoin || 0 }}/{{ item.num || '∞' }}</text></view>
         </view>
       </view>
       <view v-if="list.length === 0" class="party-empty"><text>{{ t('暂无组局') }}</text></view>
@@ -51,9 +51,9 @@ const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/pa
 <style lang="scss">
 .party-page { min-height: 100vh; background: var(--bg-primary); }
 .party-scroll { height: calc(100vh - 140rpx); }
-.party-card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 16rpx; }
-.party-card__title { font-size: 30rpx; font-weight: 600; }
-.party-card__content { display: block; font-size: 26rpx; color: var(--text-secondary); margin: 12rpx 0; }
-.party-card__footer { display: flex; justify-content: space-between; font-size: 22rpx; color: var(--text-tertiary); }
+.party-card { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin: 16rpx; }
+.party-card__title { font-size: var(--fs-30); font-weight: 600; }
+.party-card__content { display: block; font-size: var(--fs-26); color: var(--text-secondary); margin: 12rpx 0; }
+.party-card__footer { display: flex; justify-content: space-between; font-size: var(--fs-22); color: var(--text-tertiary); }
 .party-empty { text-align: center; padding: 48rpx; color: var(--text-disabled); }
 </style>

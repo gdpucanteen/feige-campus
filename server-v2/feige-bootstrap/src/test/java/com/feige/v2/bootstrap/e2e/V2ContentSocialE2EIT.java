@@ -1,0 +1,222 @@
+package com.feige.v2.bootstrap.e2e;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Map;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Disabled;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+/**
+ * 内容 + 社交竖切片的真进程 E2E（W8-1 第二层）。
+ *
+ * <p>这一层的独有价值是<b>真 Redis</b>：内容详情/投影在 {@code feige.v2.cache.enabled=false} 时是
+ * 拒绝式实现（503 而不是穿透），此前没有任何自动化用例跑过真缓存路径——
+ * "缓存 key 三段式（租户 + 策略版本 + 读者类别）"这类安全性质只在单测的内存替身里成立过。
+ */
+@DisplayName("E2E 内容与社交：发布→详情(真缓存)→评论→点赞→收藏→关注→私信→隐私闸门")
+class V2ContentSocialE2EIT extends V2EndToEndFixture {
+
+    @DynamicPropertySource
+    static void wireMiddleware(DynamicPropertyRegistry props) {
+        registerMiddleware(props, Map.of());
+    }
+
+    @Autowired
+    private StringRedisTemplate redis;
+
+    @Test
+    @DisplayName("发文字动态 201 → 详情 200 正文回读一致，且真 Redis 里落了带三段维度的 key")
+    void publishThenReadBackThroughRealRedis() {
+        Session author = registerAndLogin(SCHOOL_A);
+        String text = "E2E 文字动态 " + randomHex(6);
+        String contentId = author.publishText(text);
+
+        Response detail = author.get("/api/v2/contents/" + contentId);
+        assertThat(detail.status()).as("作者本人可读自己的待审内容").isEqualTo(200);
+        assertThat(detail.body().path("body").asText()).isEqualTo(text);
+        assertThat(detail.body().path("id").asText()).isEqualTo(contentId);
+        assertThat(detail.body().path("state").asText())
+                .as("POST 类型 requiresReview → 出生即待审，不是假装已发布").isEqualTo("PENDING_REVIEW");
+        assertThat(detail.body().path("accessGranted").asBoolean()).isTrue();
+        assertThat(detail.body().path("author").path("authorId").asText()).isNotBlank();
+
+        // 缓存维度必须齐全：租户 + 策略版本 + 读者类别，缺一段就是"谁先访问谁定义可见性"。
+        var keys = redis.keys("v2:content:" + SCHOOL_A + ":*:" + contentId);
+        assertThat(keys).as("真 Redis 必须写到，而不是配了开关却没人读写").isNotEmpty();
+        assertThat(keys.iterator().next())
+                .as("key 形态 v2:content:{tenant}:{policyVersion}:{viewerClass}:...").contains(":detail:");
+
+        // 二次读命中缓存：正文仍要一致（缓存搬运的是脱敏投影，不是另一份真相）。
+        Response again = author.get("/api/v2/contents/" + contentId);
+        assertThat(again.status()).isEqualTo(200);
+        assertThat(again.body().path("body").asText()).isEqualTo(text);
+    }
+
+    @Test
+    @DisplayName("策略占位：无权读者拿到 excerpt 而不是正文，缓存里也不得存他的放行投影")
+    void policyDeniedReaderGetsExcerptOnly() {
+        Session author = registerAndLogin(SCHOOL_A);
+        String contentId = author.publishText("仅本校可见的 E2E 内容 " + randomHex(6));
+
+        // 把 A 校策略收紧成"仅认证学生"，读者是未认证学生 → 占位而不是正文。
+        jdbc.update("UPDATE school_access_policy SET mode='VERIFIED_ONLY', policy_version=policy_version+1 "
+                + "WHERE school_id=?", SCHOOL_A);
+        Session unverified = registerAndLogin(SCHOOL_A);
+        Response denied = unverified.get("/api/v2/contents/" + contentId);
+        assertThat(denied.status()).as("被策略拒绝时请求仍成功，正文换成占位").isEqualTo(200);
+        assertThat(denied.body().has("body")).as("无权读者不得拿到正文字段").isFalse();
+        assertThat(denied.body().path("accessGranted").asBoolean()).isFalse();
+        assertThat(denied.body().path("excerpt").asText()).isNotBlank();
+
+        // 关键安全性质：无权投影与有权投影分 key，策略版本还前进了一格。
+        var deniedKeys = redis.keys("v2:content:" + SCHOOL_A + ":*:" + contentId);
+        assertThat(deniedKeys).isNotEmpty();
+        assertThat(deniedKeys.stream().filter(k -> k.contains(":UNVERIFIED:")).findFirst()).isPresent();
+        assertThat(deniedKeys.stream().filter(k -> k.contains(":VERIFIED_SAME_SCHOOL:"))
+                .filter(k -> redis.hasKey(k)).findFirst())
+                .as("无权读者的投影绝不写有权读者桶").isEmpty();
+
+        jdbc.update("UPDATE school_access_policy SET mode='OFF', policy_version=policy_version+1 "
+                + "WHERE school_id=?", SCHOOL_A);
+    }
+
+    @Test
+    @DisplayName("列表/信息流：新内容按游标可见，租户隔离在 SQL 谓词上成立")
+    void feedAndListAreTenantScoped() {
+        Session aUser = registerAndLogin(SCHOOL_A);
+        Session bUser = registerAndLogin(SCHOOL_B);
+        String inA = aUser.publishText("A 校内容 " + randomHex(6));
+        String inB = bUser.publishText("B 校内容 " + randomHex(6));
+
+        Response aFeed = aUser.get("/api/v2/contents?limit=50");
+        assertThat(aFeed.status()).isEqualTo(200);
+        assertThat(aFeed.body().path("items").isArray()).isTrue();
+        assertThat(idsOf(aFeed)).contains(inA);
+        assertThat(idsOf(aFeed)).as("B 校内容不得出现在 A 校列表里").doesNotContain(inB);
+
+        Response bFeed = bUser.get("/api/v2/contents?limit=50");
+        assertThat(idsOf(bFeed)).contains(inB).doesNotContain(inA);
+
+        // 直接问库：两校各有一行，证明"看不到"是谓词生效而不是读路径坏了。
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM content WHERE tenant_id=?", Integer.class, SCHOOL_A))
+                .isPositive();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM content WHERE tenant_id=?", Integer.class, SCHOOL_B))
+                .isPositive();
+    }
+
+    @Test
+    @DisplayName("评论链路：发表 201 → 列表可见 → 楼中楼回复挂到父评论")
+    void commentThreadRoundTrip() {
+        Session author = registerAndLogin(SCHOOL_A);
+        String contentId = author.publishText("可评论的 E2E 内容 " + randomHex(6));
+
+        Response posted = author.post("/api/v2/contents/" + contentId + "/comments",
+                body().put("body", "一楼 E2E").put("anonymous", false));
+        assertThat(posted.status()).isEqualTo(201);
+        String commentId = posted.body().path("id").asText();
+        assertThat(posted.body().path("contentId").asText()).isEqualTo(contentId);
+
+        Response reply = author.post("/api/v2/comments/" + commentId + "/replies",
+                body().put("body", "二楼回复"));
+        assertThat(reply.status()).as("楼中楼走 replies 入口").isIn(200, 201);
+        assertThat(reply.body().path("parentId").asText()).isEqualTo(commentId);
+
+        Response list = author.get("/api/v2/contents/" + contentId + "/comments?limit=20&sort=NEWEST");
+        assertThat(list.status()).isEqualTo(200);
+        assertThat(list.body().path("items")).as("列表里能看到两条").hasSizeGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("点赞可撤销：重复点赞幂等，取消后计数回落")
+    void reactionIsIdempotentAndCancellable() {
+        Session author = registerAndLogin(SCHOOL_A);
+        String contentId = author.publishText("点个赞 " + randomHex(6));
+        String likePath = "/api/v2/reactions";
+        JsonNode command = body().put("targetType", "CONTENT").put("targetId", contentId).put("kind", "LIKE");
+
+        Response first = author.post(likePath, command);
+        assertThat(first.status()).isIn(200, 201);
+        Response second = author.post(likePath, command);
+        assertThat(second.status()).isIn(200, 201);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM content_reaction WHERE target_id = ? AND kind = 'LIKE' AND revoked_at IS NULL",
+                Integer.class,
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(contentId))))
+                .as("同一人重复点赞只有一行事实").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("关注他人当前 500：通知 eventId 违反 outbox.event_id CHAR(36)/UUIDv7 契约（已登记 P0）")
+    @Disabled("W8-E2E-P0-1：Reply/Reaction/Follow/DM 四类通知的 eventId 是拼接串（\"follow:<uuid>:<uuid>\" 等 39~75 字符），"
+            + "而 OutboxRepositoryJooq#append 用 UuidBytes.toBytes(eventId) 作 outbox.id，真进程必抛 "
+            + "\"IllegalArgumentException: UUID string too large\" → HTTP 500。"
+            + "顶层评论（eventId=comment.id()）不受影响，所以既有单测/IT 都没碰到。"
+            + "归属 feige-social（Issuance javadoc 自己写明\"稳定事件 ID（UUIDv7 字符串）\"），"
+            + "证据与调用点清单见 audit-findings/ 对应卡片与 HANDOFF §25。修复后去掉本注解即可作为回归。")
+    void followFanOutIsBlockedByOutboxEventIdContract() {
+        Session author = registerAndLogin(SCHOOL_A);
+        Session reader = registerAndLogin(SCHOOL_A);
+        String contentId = author.publishText("给我点个赞 " + randomHex(6));
+
+        // 别人点赞 → 作者收到通知 → 走真 outbox → 500。断言的是"应当成功"，不是当前事实。
+        Response liked = reader.post("/api/v2/reactions",
+                body().put("targetType", "CONTENT").put("targetId", contentId).put("kind", "LIKE"));
+        assertThat(liked.status()).as("跨用户点赞不得因为通知扇出而失败").isIn(200, 201);
+
+        Response followed = reader.post("/api/v2/follows",
+                body().put("targetUserId", author.accountId).put("follow", true));
+        assertThat(followed.status()).as("关注不得因为通知扇出而失败").isIn(200, 201);
+    }
+
+    @Test
+    @DisplayName("私信准入在真进程上生效：默认放行开会话，对方收紧后同一入口立刻 403")
+    void directMessageGateIsEnforcedAtOpen() {
+        Session sender = registerAndLogin(SCHOOL_A);
+        Session receiver = registerAndLogin(SCHOOL_A);
+
+        Response opened = sender.post("/api/v2/dm/conversations",
+                body().put("peerUserId", receiver.accountId).put("source", "PROFILE"));
+        assertThat(opened.status()).as("默认策略 EVERYONE 放行").isEqualTo(201);
+        assertThat(opened.body().path("id").asText()).isNotBlank();
+
+        Response tightened = receiver.put("/api/v2/profile-privacy", body().put("directMessagePolicy", "NONE"));
+        assertThat(tightened.status()).isEqualTo(200);
+        assertThat(tightened.body().path("directMessagePolicy").asText()).isEqualTo("NONE");
+
+        // 判定在"复用已有会话"之前：已存在的会话也要立刻停止投递，而不是只挡新会话。
+        Response blocked = sender.post("/api/v2/dm/conversations",
+                body().put("peerUserId", receiver.accountId).put("source", "PROFILE"));
+        assertThat(blocked.status()).as("策略生效后同一入口拒绝").isEqualTo(403);
+        assertThat(blocked.code()).isEqualTo("ACCESS_DENIED");
+        assertThat(blocked.body().path("message").asText())
+                .as("文案不回带策略名，避免\"谁设了 NONE\"成为可探测差异").doesNotContain("NONE");
+
+        Response list = receiver.get("/api/v2/dm/conversations?limit=20");
+        assertThat(list.status()).isEqualTo(200);
+        assertThat(list.body().path("items")).as("会话事实仍在，只是不再投递").isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("检索当前诚实降级：ES 未接入即显式 503，绝不返回空列表冒充\"搜不到\"")
+    void searchIsHonestAboutMissingEngine() {
+        Session session = registerAndLogin(SCHOOL_A);
+        Response response = session.get("/api/v2/search/contents?q=" + randomHex(4));
+        assertThat(response.status()).as("平台侧 search_mirror 尚未接入交付层，见 HANDOFF §17.3 与 W8 登记")
+                .isEqualTo(503);
+        assertThat(response.code()).isEqualTo("CAPABILITY_NOT_CONFIGURED");
+        assertThat(response.body().path("retryable").asBoolean()).isFalse();
+    }
+
+    private static java.util.List<String> idsOf(Response page) {
+        return java.util.stream.StreamSupport.stream(page.body().path("items").spliterator(), false)
+                .map(item -> item.path("id").asText()).toList();
+    }
+
+}

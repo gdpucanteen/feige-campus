@@ -1,7 +1,7 @@
 /**
  * V2 私聊会话页用例：加载五态 + 发送幂等（clientMessageId 复用）+ 私信权限错误文案。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'

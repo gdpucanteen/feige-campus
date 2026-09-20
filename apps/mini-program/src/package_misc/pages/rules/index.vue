@@ -64,9 +64,9 @@ const loadTextPage = async (index?: string) => {
 </script>
 
 <style lang="scss">
-.rules-page { min-height: 100vh; background: #fff; }
-.rules-page__loading { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
+.rules-page { min-height: 100vh; background: var(--bg-card); }
+.rules-page__loading { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
 .rules-page__content { padding: 32rpx; }
-.rules-page__rich-text { font-size: 28rpx; color: var(--text-primary); line-height: 1.8; }
-.rules-page__default-text { display: block; text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
+.rules-page__rich-text { font-size: var(--fs-28); color: var(--text-primary); line-height: 1.8; }
+.rules-page__default-text { display: block; text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
 </style>

@@ -7,7 +7,7 @@
       <view class="profit-card__top">
         <view class="profit-card__label-row">
           <text class="profit-card__label">{{ t('可提现金额') }}</text>
-          <text class="profit-card__help" @tap="showExplain">?</text>
+          <text class="profit-card__help t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="showExplain">?</text>
         </view>
         <view class="profit-card__amount-row">
           <view class="profit-card__amount-wrap">
@@ -47,25 +47,25 @@
 
     <!-- 快捷入口 -->
     <view class="quick-entry">
-      <view class="quick-entry__item" @tap="goMyOrders(0)">
-        <text style="font-size: 44rpx">📦</text>
+      <view class="quick-entry__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goMyOrders(0)">
+        <view class="medal medal--xs"><view class="fi fi--md fi-box" /></view>
         <text class="quick-entry__label">{{ t('我的发布') }}</text>
       </view>
-      <view class="quick-entry__item" @tap="goMyOrders(1)">
-        <text style="font-size: 44rpx">🛵</text>
+      <view class="quick-entry__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goMyOrders(1)">
+        <view class="medal medal--xs medal--accent"><view class="fi fi--md fi-bolt" /></view>
         <text class="quick-entry__label">{{ t('我的接取') }}</text>
       </view>
-      <view class="quick-entry__item" @tap="goErrandList">
-        <text style="font-size: 44rpx">🏠</text>
+      <view class="quick-entry__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goErrandList">
+        <view class="medal medal--xs"><view class="fi fi--md fi-home" /></view>
         <text class="quick-entry__label">{{ t('跑腿大厅') }}</text>
       </view>
-      <view class="quick-entry__item" @tap="goPublish">
-        <text style="font-size: 44rpx">➕</text>
+      <view class="quick-entry__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goPublish">
+        <view class="medal medal--xs"><view class="fi fi--md fi-plus" /></view>
         <text class="quick-entry__label">{{ t('发布跑腿') }}</text>
       </view>
       <!-- P0-1: 骑手申请入口 — 无认证入口则接单校验永远拒绝 -->
-      <view class="quick-entry__item" @tap="goRiderApply">
-        <text style="font-size: 44rpx">🪪</text>
+      <view class="quick-entry__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goRiderApply">
+        <view class="medal medal--xs medal--accent"><view class="fi fi--md fi-idcard" /></view>
         <text class="quick-entry__label">{{ t('成为骑手') }}</text>
       </view>
     </view>
@@ -262,8 +262,8 @@ const goRiderApply = () => {
   }
 
   &__label {
-    font-size: 26rpx;
-    color: #8a6d1a;
+    font-size: var(--fs-26);
+    color: var(--warning);
   }
 
   &__help {
@@ -273,8 +273,8 @@ const goRiderApply = () => {
     text-align: center;
     border-radius: 50%;
     background: rgba(138, 109, 26, 0.2);
-    color: #8a6d1a;
-    font-size: 22rpx;
+    color: var(--warning);
+    font-size: var(--fs-22);
   }
 
   &__amount-row {
@@ -291,20 +291,20 @@ const goRiderApply = () => {
   }
 
   &__amount {
-    font-size: 60rpx;
+    font-size: var(--fs-60);
     font-weight: 700;
     color: #5a4500;
   }
 
   &__unit {
-    font-size: 28rpx;
-    color: #8a6d1a;
+    font-size: var(--fs-28);
+    color: var(--warning);
   }
 
   &__withdraw-btn {
     background: #3a2c00;
     color: #fff;
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     padding: 12rpx 40rpx;
     border-radius: 32rpx;
     border: none;
@@ -322,8 +322,8 @@ const goRiderApply = () => {
   }
 
   &__sub {
-    font-size: 22rpx;
-    color: #8a6d1a;
+    font-size: var(--fs-22);
+    color: var(--warning);
   }
 }
 
@@ -336,7 +336,7 @@ const goRiderApply = () => {
 
 .stats-card {
   flex: 1;
-  background: #fff;
+  background: var(--bg-card);
   border-radius: 16rpx;
   padding: 24rpx;
   display: flex;
@@ -344,7 +344,7 @@ const goRiderApply = () => {
   gap: 8rpx;
 
   &__label {
-    font-size: 24rpx;
+    font-size: var(--fs-24);
     color: var(--text-tertiary);
   }
 
@@ -355,13 +355,13 @@ const goRiderApply = () => {
   }
 
   &__value {
-    font-size: 48rpx;
+    font-size: var(--fs-48);
     font-weight: 700;
     color: var(--text-primary);
   }
 
   &__unit {
-    font-size: 24rpx;
+    font-size: var(--fs-24);
     color: var(--text-tertiary);
   }
 }
@@ -369,7 +369,7 @@ const goRiderApply = () => {
 /* 快捷入口 */
 .quick-entry {
   display: flex;
-  background: #fff;
+  background: var(--bg-card);
   margin: 16rpx;
   border-radius: 16rpx;
   padding: 24rpx 0;
@@ -387,16 +387,10 @@ const goRiderApply = () => {
   }
 
   &__label {
-    font-size: 24rpx;
+    font-size: var(--fs-24);
     color: var(--text-secondary);
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  .my-center-page { background: #121212; }
-  .stats-card { background: #1e1e1e; }
-  .stats-card__value { color: #f5f5f5; }
-  .quick-entry { background: #1e1e1e; }
-  .quick-entry__label { color: #aaa; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

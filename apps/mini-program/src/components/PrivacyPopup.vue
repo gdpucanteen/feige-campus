@@ -67,7 +67,7 @@ const handleRefuse = () => emit('refuse')
 
 .privacy-modal {
   width: 600rpx;
-  background: #fff;
+  background: var(--bg-card);
   border-radius: 24rpx;
   padding: 40rpx;
   display: flex;
@@ -75,7 +75,7 @@ const handleRefuse = () => emit('refuse')
   max-height: 80vh;
 
   &__title {
-    font-size: 36rpx;
+    font-size: var(--fs-36);
     font-weight: 700;
     text-align: center;
     margin-bottom: 24rpx;
@@ -89,7 +89,7 @@ const handleRefuse = () => emit('refuse')
 
   &__text {
     display: block;
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     color: var(--text-secondary);
     line-height: 1.8;
     margin-bottom: 12rpx;
@@ -104,7 +104,7 @@ const handleRefuse = () => emit('refuse')
     flex: 1;
     height: 80rpx;
     border-radius: 40rpx;
-    font-size: 30rpx;
+    font-size: var(--fs-30);
     border: none;
     display: flex;
     align-items: center;

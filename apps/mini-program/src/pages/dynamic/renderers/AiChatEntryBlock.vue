@@ -1,5 +1,5 @@
 <template>
-  <view :style="entryStyle" @tap="goAiChat">
+  <view :style="entryStyle" hover-class="h-dim" :hover-stay-time="90" @tap="goAiChat">
     <view class="aichat__icon">🤖</view>
     <view class="aichat__content">
       <text class="aichat__title">{{ p.title || 'AI助手' }}</text>
@@ -48,12 +48,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.aichat__icon { font-size: 56rpx; }
+.aichat__icon { font-size: var(--fs-56); }
 .aichat__content { flex: 1; }
-.aichat__title { font-size: 32rpx; font-weight: 700; color: var(--accent-light); display: block; }
-.aichat__desc { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
+.aichat__title { font-size: var(--fs-32); font-weight: 700; color: var(--accent-light); display: block; }
+.aichat__desc { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-top: 4rpx; }
 .aichat__token { text-align: right; }
-.aichat__token-num { font-size: 28rpx; font-weight: 700; color: var(--accent-light); }
-.aichat__token-unit { font-size: 20rpx; color: var(--text-tertiary); display: block; }
-.aichat__arrow { font-size: 36rpx; color: var(--text-disabled); }
+.aichat__token-num { font-size: var(--fs-28); font-weight: 700; color: var(--accent-light); }
+.aichat__token-unit { font-size: var(--fs-20); color: var(--text-tertiary); display: block; }
+.aichat__arrow { font-size: var(--fs-36); color: var(--text-disabled); }
 </style>

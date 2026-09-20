@@ -8,6 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import com.feige.v2.kernel.error.V2Exception;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -177,7 +179,7 @@ public final class TestDoubles {
         }
 
         @Override
-        public boolean update(InboxEvent event, Instant expectedSeenAt) {
+        public boolean update(InboxEvent event, int expectedAttempts) {
             if (crashAt != null && crashAt.equals("UPDATE")) {
                 throw new CrashSignal(crashAt);
             }
@@ -195,6 +197,21 @@ public final class TestDoubles {
 
         public InboxEvent get(String eventId, String group) {
             return rows.get(key(eventId, group));
+        }
+
+        /** V24 对齐端口新方法：FAILED 行重置回 RECEIVED、attempts 归零；PROCESSED/不存在返回 false。 */
+        @Override
+        public boolean resetForReplay(String eventId, String consumerGroup) {
+            InboxEvent row = rows.get(key(eventId, consumerGroup));
+            if (row == null || row.state() == InboxEvent.State.PROCESSED) {
+                return false;
+            }
+            try {
+                row.retry();
+                return true;
+            } catch (V2Exception ex) {
+                return false;
+            }
         }
 
         public int size() {

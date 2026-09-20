@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import com.feige.v2.bootstrap.event.OutboxDispatcher;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.OutboxPublisher;
 import com.feige.v2.platform.event.RetryPolicy;
 import com.feige.v2.platform.port.DeadLetterRepository;
@@ -30,12 +31,13 @@ public class V2OutboxDispatcherConfiguration {
                                       EventTransport transport,
                                       DeadLetterRepository deadLetters,
                                       TimeProvider time,
+                                      EventBusMetrics eventBusMetrics,
                                       @Value("${feige.v2.events.outbox.lease:30s}") Duration lease,
                                       @Value("${feige.v2.events.outbox.max-attempts:8}") int maxAttempts,
                                       @Value("${feige.v2.events.outbox.batch-size:100}") int batchSize,
                                       @Value("${feige.v2.events.outbox.worker-id:}") String configuredWorkerId) {
         OutboxPublisher publisher = new OutboxPublisher(outbox, transport, deadLetters, time, lease,
-                new RetryPolicy(Duration.ofSeconds(2), Duration.ofMinutes(15), maxAttempts));
+                new RetryPolicy(Duration.ofSeconds(2), Duration.ofMinutes(15), maxAttempts), eventBusMetrics);
         String workerId = configuredWorkerId == null || configuredWorkerId.isBlank()
                 ? "outbox-" + UUID.randomUUID().toString().substring(0, 8)
                 : configuredWorkerId.trim();

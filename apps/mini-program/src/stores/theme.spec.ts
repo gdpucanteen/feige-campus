@@ -127,10 +127,10 @@ describe('Theme Store', () => {
 
     expect(taroMock.setNavigationBarColor).toHaveBeenCalledWith({
       frontColor: '#ffffff',
-      backgroundColor: '#1a1a1a',
+      backgroundColor: '#1c1c20',
     })
     expect(taroMock.setTabBarStyle).toHaveBeenCalledWith(
-      expect.objectContaining({ backgroundColor: '#1a1a1a' })
+      expect.objectContaining({ backgroundColor: '#1c1c20' })
     )
   })
 

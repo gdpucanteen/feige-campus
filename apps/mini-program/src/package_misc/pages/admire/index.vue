@@ -5,7 +5,7 @@
     <view class="admire-page__profile">
       <view class="admire-page__avatar">
         <image v-if="targetUser.avatarUrl" :src="targetUser.avatarUrl" mode="aspectFill" class="admire-page__avatar-img" />
-        <text v-else style="font-size: 48rpx">{{ targetUser.nickname?.[0] || '?' }}</text>
+        <text v-else class="fs-48">{{ targetUser.nickname?.[0] || '?' }}</text>
       </view>
       <text class="admire-page__name">{{ targetUser.nickname || t('匿名用户') }}</text>
       <text class="admire-page__hint">{{ t('感谢创作者的优质内容，给他一个赞赏吧！') }}</text>
@@ -14,9 +14,9 @@
     <view class="admire-page__amount-section">
       <text class="admire-page__section-title">{{ t('选择金额') }}</text>
       <view class="admire-page__amount-grid">
-        <view v-for="amt in presetAmounts" :key="amt" class="admire-page__amount-item"
+        <view v-for="amt in presetAmounts" :key="amt" class="admire-page__amount-item t-press"
           :class="{ 'admire-page__amount-item--active': amount === amt }"
-          @tap="amount = amt">
+          hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="amount = amt">
           <text>¥{{ amt }}</text>
         </view>
       </view>
@@ -167,19 +167,19 @@ const getWechatAppId = (): string => {
   &__profile { display: flex; flex-direction: column; align-items: center; padding: 48rpx 24rpx; background: linear-gradient(135deg, #ffd700, #ffa500); }
   &__avatar { width: 120rpx; height: 120rpx; border-radius: 50%; background: rgba(255,255,255,0.3); display: flex; align-items: center; justify-content: center; overflow: hidden; }
   &__avatar-img { width: 100%; height: 100%; }
-  &__name { font-size: 32rpx; font-weight: 600; color: #fff; margin-top: 16rpx; }
-  &__hint { font-size: 24rpx; color: rgba(255,255,255,0.8); margin-top: 8rpx; }
-  &__amount-section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__section-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__name { font-size: var(--fs-32); font-weight: 600; color: #fff; margin-top: 16rpx; }
+  &__hint { font-size: var(--fs-24); color: rgba(255,255,255,0.8); margin-top: 8rpx; }
+  &__amount-section { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__section-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__amount-grid { display: flex; flex-wrap: wrap; gap: 16rpx; }
   &__amount-item { width: calc(33.33% - 12rpx); height: 80rpx; display: flex; align-items: center; justify-content: center; background: var(--bg-primary); border-radius: 12rpx; border: 2rpx solid transparent; }
-  &__amount-item--active { background: rgba(245, 158, 11, 0.10); border-color: #ffd700; color: #ffa500; font-weight: 700; }
+  &__amount-item--active { background: var(--warning-bg); border-color: #ffd700; color: #ffa500; font-weight: 700; }
   &__custom { display: flex; align-items: center; margin-top: 16rpx; gap: 8rpx; }
-  &__custom-label { font-size: 26rpx; color: var(--text-secondary); }
-  &__custom-input { width: 160rpx; height: 60rpx; border: 1rpx solid #ddd; border-radius: 8rpx; padding: 0 16rpx; font-size: 26rpx; }
-  &__message-section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__textarea { width: 100%; height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; font-size: 26rpx; box-sizing: border-box; }
+  &__custom-label { font-size: var(--fs-26); color: var(--text-secondary); }
+  &__custom-input { width: 160rpx; height: 60rpx; border: 1rpx solid var(--separator); border-radius: 8rpx; padding: 0 16rpx; font-size: var(--fs-26); }
+  &__message-section { background: var(--bg-card); margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__textarea { width: 100%; height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; font-size: var(--fs-26); box-sizing: border-box; }
   &__submit { padding: 24rpx 16rpx; }
-  &__submit-btn { width: 100%; height: 88rpx; background: linear-gradient(135deg, #ffd700, #ffa500); color: #fff; border-radius: 44rpx; font-size: 30rpx; border: none; font-weight: 600; }
+  &__submit-btn { width: 100%; height: 88rpx; background: linear-gradient(135deg, #ffd700, #ffa500); color: #fff; border-radius: 44rpx; font-size: var(--fs-30); border: none; font-weight: 600; }
 }
 </style>

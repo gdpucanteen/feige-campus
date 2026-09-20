@@ -340,6 +340,23 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
+        public java.util.List<AiUsageRecord> usagesOfAccount(PublicId accountId, PublicId conversationId,
+                                              java.time.Instant createdBefore, PublicId beforeId, int limit) {
+            return usages.values().stream()
+                    .filter(row -> row.accountId().equals(accountId))
+                    .filter(row -> conversationId == null ||
+                            (row.conversationId() != null && row.conversationId().equals(conversationId)))
+                    .sorted(java.util.Comparator.comparing(AiUsageRecord::createdAt).reversed())
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
+        public java.util.List<AiConversation> conversationsOf(java.util.Collection<PublicId> ids) {
+            return ids.stream().map(conversations::get).filter(java.util.Objects::nonNull).toList();
+        }
+
+        @Override
         public boolean insertUsage(AiUsageRecord record) {
             if (usages.values().stream().anyMatch(
                     row -> row.businessEventId().equals(record.businessEventId()))) {
@@ -831,15 +848,26 @@ public final class V2PlatformTestFakes {
 
         @Override
         public CursorPage<OperationAuditEntry> listByActor(long tenantId, PublicId actorId, PublicId cursor,
-                                                           int limit) {
-            return new CursorPage<>(entries.stream()
+                                                           int limit, AuditFilter filter) {
+            return page(entries.stream()
                     .filter(entry -> Objects.equals(entry.tenantId(), tenantId)
-                            && entry.actorId().equals(actorId)).limit(limit).toList(), null, false);
+                            && entry.actorId().equals(actorId)), filter, limit);
         }
 
         @Override
-        public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit) {
-            return new CursorPage<>(entries.stream().filter(OperationAuditEntry::platformLevel)
+        public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit, AuditFilter filter) {
+            return page(entries.stream().filter(OperationAuditEntry::platformLevel), filter, limit);
+        }
+
+        /** 与 jOOQ 实现同一套筛选语义：替身不筛，测试就会把"参数没穿过去"读成绿灯。 */
+        private static CursorPage<OperationAuditEntry> page(java.util.stream.Stream<OperationAuditEntry> rows,
+                                                            AuditFilter filter, int limit) {
+            AuditFilter effective = filter == null ? AuditFilter.NONE : filter;
+            return new CursorPage<>(rows
+                    .filter(entry -> !effective.hasAction() || entry.action().equals(effective.action().trim()))
+                    .filter(entry -> effective.from() == null
+                            || !entry.occurredAt().isBefore(effective.from()))
+                    .filter(entry -> effective.to() == null || entry.occurredAt().isBefore(effective.to()))
                     .limit(limit).toList(), null, false);
         }
 

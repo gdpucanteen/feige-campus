@@ -24,8 +24,8 @@
 
     <!-- 次级数据 -->
     <view class="cc-page__sub">
-      <text>💬 {{ stats?.totalComment ?? 0 }} {{ t('评论') }}</text>
-      <text>🔄 {{ stats?.totalForward ?? 0 }} {{ t('转发') }}</text>
+      <view class="u-inline-row"><view class="fi fi--xs fi-comment" /><text>{{ stats?.totalComment ?? 0 }} {{ t('评论') }}</text></view>
+      <view class="u-inline-row"><view class="fi fi--xs fi-refresh" /><text>{{ stats?.totalForward ?? 0 }} {{ t('转发') }}</text></view>
     </view>
 
     <!-- 热门作品 -->
@@ -35,11 +35,11 @@
         <Skeleton :loading="true" type="default" :count="3" />
       </view>
       <view v-else-if="(stats?.topPosts?.length ?? 0) === 0" class="cc-page__empty">
-        <text style="font-size: 72rpx">📝</text>
+        <view class="medal medal--sm medal--accent"><view class="fi fi--lg fi-pen" /></view>
         <text class="cc-page__empty-text">{{ t('还没有作品，去发布第一帖吧') }}</text>
       </view>
       <view v-else class="cc-page__list">
-        <view v-for="(post, i) in stats?.topPosts" :key="post.contentId" class="cc-page__item" @tap="goDetail(post.contentId)">
+        <view v-for="(post, i) in stats?.topPosts" :key="post.contentId" class="cc-page__item t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(post.contentId)">
           <text class="cc-page__item-rank">{{ i + 1 }}</text>
           <view class="cc-page__item-body">
             <text class="cc-page__item-title">{{ post.title || t('无标题') }}</text>
@@ -105,43 +105,36 @@ const goDetail = (contentId: string) => {
   border-radius: 20rpx;
 }
 .cc-page__stat { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
-.cc-page__stat-num { font-size: 36rpx; font-weight: 700; color: #fff; }
-.cc-page__stat-label { font-size: 22rpx; color: rgba(255,255,255,0.8); }
+.cc-page__stat-num { font-size: var(--fs-36); font-weight: 700; color: #fff; }
+.cc-page__stat-label { font-size: var(--fs-22); color: rgba(255,255,255,0.8); }
 
 .cc-page__sub {
   display: flex; justify-content: center; gap: 48rpx;
   margin: 0 16rpx 16rpx; padding: 20rpx;
-  background: #fff; border-radius: 16rpx;
-  font-size: 26rpx; color: var(--text-secondary);
+  background: var(--bg-card); border-radius: 16rpx;
+  font-size: var(--fs-26); color: var(--text-secondary);
 }
 
 .cc-page__section { padding: 16rpx; }
-.cc-page__section-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+.cc-page__section-title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
 .cc-page__loading { padding: 8rpx; }
 
 .cc-page__item {
   display: flex; align-items: center; gap: 20rpx;
-  background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 12rpx;
+  background: var(--bg-card); border-radius: 12rpx; padding: 24rpx; margin-bottom: 12rpx;
 }
 .cc-page__item-rank {
   width: 44rpx; height: 44rpx; border-radius: 8rpx;
-  background: rgba(79, 70, 229, 0.08); color: var(--accent);
+  background: var(--accent-bg); color: var(--accent);
   display: flex; align-items: center; justify-content: center;
-  font-size: 24rpx; font-weight: 700; flex-shrink: 0;
+  font-size: var(--fs-24); font-weight: 700; flex-shrink: 0;
 }
 .cc-page__item-body { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
-.cc-page__item-title { font-size: 28rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cc-page__item-meta { font-size: 22rpx; color: var(--text-tertiary); }
+.cc-page__item-title { font-size: var(--fs-28); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-page__item-meta { font-size: var(--fs-22); color: var(--text-tertiary); }
 
 .cc-page__empty { display: flex; flex-direction: column; align-items: center; padding: 100rpx 0; }
-.cc-page__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+.cc-page__empty-text { font-size: var(--fs-26); color: var(--text-tertiary); margin-top: 16rpx; }
 
-@media (prefers-color-scheme: dark) {
-  .cc-page { background: #121212; }
-  .cc-page__sub, .cc-page__item { background: #1e1e1e; }
-  .cc-page__sub { color: #aaa; }
-  .cc-page__section-title { color: #f5f5f5; }
-  .cc-page__item-title { color: #ccc; }
-  .cc-page__empty-text { color: #888; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

@@ -1,0 +1,159 @@
+{
+  "rows": [
+    {
+      "step": "order:FORCE_REFUND",
+      "status": 409,
+      "codeVal": "ADMIN_ACTION_REQUIRES_APPROVAL",
+      "path": "/api/v2/admin/orders",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": "no approvalId"
+    },
+    {
+      "step": "order:FORCE_RELEASE_ESCROW",
+      "status": 503,
+      "codeVal": "CAPABILITY_NOT_CONFIGURED",
+      "path": "/api/v2/admin/orders",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": "no approvalId"
+    },
+    {
+      "step": "order:FORCE_COMPLETE",
+      "status": 409,
+      "codeVal": "ADMIN_ACTION_REQUIRES_APPROVAL",
+      "path": "/api/v2/admin/orders",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": "no approvalId"
+    },
+    {
+      "step": "order:FORCE_CANCEL",
+      "status": 409,
+      "codeVal": "ADMIN_ACTION_REQUIRES_APPROVAL",
+      "path": "/api/v2/admin/orders",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": "no approvalId"
+    },
+    {
+      "step": "order:CLOSE",
+      "status": 409,
+      "codeVal": "ADMIN_ACTION_REQUIRES_APPROVAL",
+      "path": "/api/v2/admin/orders",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": "no approvalId"
+    },
+    {
+      "step": "order:FORCE_REFUND+approval",
+      "status": 400,
+      "codeVal": "VALIDATION_FAILED",
+      "path": "/api/v2/admin/orders",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": ""
+    },
+    {
+      "step": "order:FORCE_REFUND+amount+currency",
+      "status": 404,
+      "codeVal": "RESOURCE_NOT_FOUND",
+      "path": "/api/v2/admin/orders",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": ""
+    },
+    {
+      "step": "page:OFFLINE+tv",
+      "status": 503,
+      "codeVal": "CAPABILITY_NOT_CONFIGURED",
+      "path": "/api/v2/admin/pages",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": ""
+    },
+    {
+      "step": "page:PUBLISH+tv",
+      "status": 404,
+      "codeVal": "RESOURCE_NOT_FOUND",
+      "path": "/api/v2/admin/pages",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": ""
+    },
+    {
+      "step": "page:ROLLBACK+tv",
+      "status": 404,
+      "codeVal": "RESOURCE_NOT_FOUND",
+      "path": "/api/v2/admin/pages",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": ""
+    },
+    {
+      "step": "page:PUBLISH-stale-version",
+      "status": 404,
+      "codeVal": "RESOURCE_NOT_FOUND",
+      "path": "/api/v2/admin/pages",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": "wrong expectedVersion -> OPTIMISTIC_LOCK_CONFLICT claim"
+    },
+    {
+      "step": "ann:count",
+      "status": 200,
+      "codeVal": "ok",
+      "path": "/api/v2/admin/announcements?limit=50",
+      "keys": "items,hasMore",
+      "note": "items=2 replayProbeRows=0"
+    },
+    {
+      "step": "ann:no-Idempotency-Key",
+      "status": 201,
+      "codeVal": "ok",
+      "path": "/api/v2/admin/announcements",
+      "keys": "id,tenantId,title,body,state,publishedAt,version",
+      "note": "is the key mandatory on this write?"
+    },
+    {
+      "step": "audit:states",
+      "status": 200,
+      "codeVal": "ok",
+      "path": "/api/v2/admin/audit-logs?limit=100",
+      "keys": "id,actorId,actorRole,tenantId,action,targetType,targetId,state,reason,traceId,occurredAt",
+      "note": "{\"APPLIED\":10}"
+    },
+    {
+      "step": "policy:read",
+      "status": 200,
+      "codeVal": "ok",
+      "path": "/api/v2/admin/schools/7301/access-policy",
+      "keys": "tenantId,mode,studentVerificationEnabled,policyVersion,updatedAt",
+      "note": ""
+    },
+    {
+      "step": "policy:update-no-otp",
+      "status": 403,
+      "codeVal": "AUTH_MFA_REQUIRED",
+      "path": "/api/v2/admin/schools/7301/access-policy",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": "ACCESS_POLICY_CHANGE is high-risk: no otp in body"
+    },
+    {
+      "step": "policy:update-bogus-otp",
+      "status": 403,
+      "codeVal": "AUTH_MFA_REQUIRED",
+      "path": "/api/v2/admin/schools/7301/access-policy",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": "wrong code -> 401 per contract"
+    },
+    {
+      "step": "stats",
+      "status": 400,
+      "codeVal": "VALIDATION_FAILED",
+      "path": "/api/v2/admin/stats/overview?rangeDays=7&topN=5",
+      "keys": "code,number,httpStatus,message,traceId,retryable,details",
+      "note": ""
+    }
+  ],
+  "annTitles": [
+    "W7 Smoke Notice",
+    "W7 Smoke Notice 2"
+  ],
+  "auditActions": [
+    "identity.register",
+    "identity.login",
+    "verification.queue",
+    "mfa.ACCOUNT_BAN",
+    "ANNOUNCEMENT_PUBLISH"
+  ]
+}

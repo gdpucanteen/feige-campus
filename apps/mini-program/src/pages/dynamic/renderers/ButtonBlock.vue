@@ -1,5 +1,5 @@
 <template>
-  <view :style="getBtnStyle(p)" @tap="handleAction(p)">{{ p.text || '按钮' }}</view>
+  <view :style="getBtnStyle(p)" hover-class="h-dim" :hover-stay-time="90" @tap="handleAction(p)">{{ p.text || '按钮' }}</view>
 </template>
 
 <script setup lang="ts">

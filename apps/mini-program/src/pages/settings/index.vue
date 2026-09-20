@@ -6,25 +6,25 @@
     <view class="settings__section">
       <text class="settings__section-title">{{ t('账号与隐私') }}</text>
       <view class="settings__card">
-        <view class="settings__item" @tap="goEditProfile">
-          <text class="settings__item-icon">👤</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goEditProfile">
+          <view class="fi fi--md settings__item-icon fi-pen" />
           <text class="settings__item-text">{{ t('编辑资料') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
-        <view class="settings__item" @tap="goMyPosts">
-          <text class="settings__item-icon">📝</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goMyPosts">
+          <view class="fi fi--md settings__item-icon fi-comment" />
           <text class="settings__item-text">{{ t('我的帖子') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
-        <view class="settings__item" @tap="goMyFollow">
-          <text class="settings__item-icon">👥</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goMyFollow">
+          <view class="fi fi--md settings__item-icon fi-users" />
           <text class="settings__item-text">{{ t('我的关注') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
-        <view class="settings__item" @tap="goMyFans">
-          <text class="settings__item-icon">❤️</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goMyFans">
+          <view class="fi fi--md settings__item-icon fi-heart" />
           <text class="settings__item-text">{{ t('我的粉丝') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
       </view>
     </view>
@@ -33,25 +33,25 @@
     <view class="settings__section">
       <text class="settings__section-title">{{ t('服务与帮助') }}</text>
       <view class="settings__card">
-        <view class="settings__item" @tap="openCustomerService">
-          <text class="settings__item-icon">🎧</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="openCustomerService">
+          <view class="fi fi--md settings__item-icon fi-headset" />
           <text class="settings__item-text">{{ t('联系客服') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
-        <view class="settings__item" @tap="goRules">
-          <text class="settings__item-icon">📋</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goRules">
+          <view class="fi fi--md settings__item-icon fi-check" />
           <text class="settings__item-text">{{ t('社区规范') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
-        <view class="settings__item" @tap="goFeedback">
-          <text class="settings__item-icon">💬</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goFeedback">
+          <view class="fi fi--md settings__item-icon fi-megaphone" />
           <text class="settings__item-text">{{ t('意见反馈') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
-        <view class="settings__item" @tap="goAbout">
-          <text class="settings__item-icon">ℹ️</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goAbout">
+          <view class="fi fi--md settings__item-icon fi-info" />
           <text class="settings__item-text">{{ t('关于我们') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
       </view>
     </view>
@@ -61,29 +61,29 @@
       <text class="settings__section-title">{{ t('通用') }}</text>
       <view class="settings__card">
         <!-- P1-4: 暗色模式（三态: 跟随系统 / 亮色 / 暗色） -->
-        <view class="settings__item" @tap="showDarkModePicker">
-          <text class="settings__item-icon">🌙</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="showDarkModePicker">
+          <view class="fi fi--md settings__item-icon fi-moon" />
           <text class="settings__item-text">{{ t('暗色模式') }}</text>
           <text class="settings__item-value">{{ darkModeLabel }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
         <!-- Q1: 字号设置 -->
-        <view class="settings__item" @tap="showFontSizePicker">
-          <text class="settings__item-icon">🔤</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="showFontSizePicker">
+          <view class="fi fi--md settings__item-icon fi-type" />
           <text class="settings__item-text">{{ t('字体大小') }}</text>
           <text class="settings__item-value">{{ fontSizeLabel }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
         <!-- Q1: 通知开关 -->
         <view class="settings__item">
-          <text class="settings__item-icon">🔔</text>
+          <view class="fi fi--md settings__item-icon fi-bell" />
           <text class="settings__item-text">{{ t('消息通知') }}</text>
           <switch :checked="notificationEnabled" color="#4f46e5" @change="toggleNotification" />
         </view>
-        <view class="settings__item" @tap="clearCache">
-          <text class="settings__item-icon">🗑️</text>
+        <view class="settings__item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="clearCache">
+          <view class="fi fi--md settings__item-icon fi-trash" />
           <text class="settings__item-text">{{ t('清除缓存') }}</text>
-          <text class="settings__item-arrow">›</text>
+          <view class="fi fi--xs fi-chevron-right settings__item-arrow" />
         </view>
       </view>
     </view>
@@ -91,7 +91,7 @@
     <!-- 退出登录 -->
     <view class="settings__section">
       <view class="settings__card">
-        <view class="settings__item settings__item--logout" @tap="handleLogout">
+        <view class="settings__item settings__item--logout t-press" hover-class="h-row" :hover-stay-time="100" @tap="handleLogout">
           <text class="settings__item-text">{{ t('退出登录') }}</text>
         </view>
       </view>
@@ -251,29 +251,47 @@ const handleLogout = () => {
 <style lang="scss">
 /* P1-4: 全部颜色改用 CSS 变量，暗色模式由 .theme-dark class 自动切换 */
 .settings {
-  min-height: 100vh; background: var(--bg-primary); padding-bottom: env(safe-area-inset-bottom);
+  min-height: 100vh; background: var(--bg-primary);
+  padding: 8rpx 0 calc(var(--safe-bottom) + 40rpx);
 
-  &__section { margin: 24rpx; }
-  &__section-title { font-size: var(--font-sm); color: var(--text-tertiary); margin-left: 12rpx; margin-bottom: 12rpx; display: block; }
+  &__section { margin: 16rpx var(--space-gutter) 0; }
+  /* iOS 分组标题: 小字 + 收一点字距 + 弱化色，靠留白分组，不靠分割线 */
+  &__section-title {
+    font-size: var(--font-sm); font-weight: 500; color: var(--text-tertiary);
+    margin: 0 0 12rpx 12rpx; display: block;
+  }
 
-  &__card { background: var(--bg-card); border-radius: var(--radius-lg); overflow: hidden; }
+  &__card {
+    background: var(--bg-card);
+    border: var(--hairline) solid var(--border-light);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
 
   &__item {
-    display: flex; align-items: center; padding: 28rpx 24rpx;
-    border-bottom: 1px solid var(--border-light);
+    display: flex; align-items: center; padding: 28rpx 28rpx;
+    border-bottom: var(--hairline) solid var(--border-light);
     &:last-child { border-bottom: none; }
     &--logout { justify-content: center; }
   }
 
-  &__item-icon { font-size: var(--font-xl); margin-right: 16rpx; }
-  &__item-text { flex: 1; font-size: var(--font-md); color: var(--text-primary); }
-  &__item-value { font-size: var(--font-sm); color: var(--text-tertiary); margin-right: 8rpx; }
-  &__item-arrow { font-size: var(--font-xl); color: var(--text-disabled); }
+  &__item-icon {
+    color: var(--text-secondary);
+    margin-right: 20rpx;
+    flex-shrink: 0;
+  }
+  &__item-text { flex: 1; min-width: 0; font-size: var(--font-md); color: var(--text-primary); letter-spacing: -0.2rpx; }
+  &__item-value { font-size: var(--font-sm); color: var(--text-tertiary); margin-right: 10rpx; }
+  &__item-arrow { color: var(--text-disabled); flex-shrink: 0; }
 
-  &__item--logout &__item-text { flex: none; color: var(--danger); text-align: center; }
+  &__item--logout &__item-text {
+    flex: none; color: var(--danger); text-align: center; font-weight: 600;
+  }
 
   &__version {
-    text-align: center; padding: 48rpx 0; color: var(--text-disabled); font-size: var(--font-sm);
+    text-align: center; padding: 56rpx 0 8rpx; color: var(--text-disabled);
+    font-size: var(--font-sm); font-variant-numeric: tabular-nums;
   }
 }
 </style>

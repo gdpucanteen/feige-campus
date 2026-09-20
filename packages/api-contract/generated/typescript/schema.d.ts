@@ -3103,22 +3103,35 @@ export interface components {
             id: components["schemas"]["UuidV7"];
             occurredAt: components["schemas"]["DateTimeRfc3339"];
             conversationId: components["schemas"]["UuidV7"];
+            /** @description 回合成功收口后回填；失败/重放为空 */
             messageId?: components["schemas"]["UuidV7"];
             /** @enum {string} */
             scene?: "SUMMARY" | "RAG_QA" | "SEARCH_EXPAND" | "MODERATION_ASSIST";
             model?: string;
             /**
              * Format: int64
-             * @description token 计量单位，非货币
+             * @description prompt token 数
              */
             inputUnits?: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description completion token 数
+             */
             outputUnits?: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 资金计量（分，AI_TOKEN 账本），非 token
+             */
             chargedUnits?: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 已回补的资金分（全额回补=chargedUnits）
+             */
             refundedUnits?: number;
-            /** @enum {string} */
+            /**
+             * @description 回补在途（REFUND_PENDING）折叠为 CHARGED——资金动作完成前 charge 仍生效
+             * @enum {string}
+             */
             status: "CHARGED" | "REFUNDED" | "FAILED";
             traceId?: components["schemas"]["TraceId"];
         };

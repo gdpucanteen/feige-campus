@@ -1,7 +1,7 @@
 <template>
   <view :style="getWrapperStyle(p)">
     <view :style="{ display: 'grid', gridTemplateColumns: `repeat(${toPositiveInt(p.columns, 4, 6)}, 1fr)`, gap: '16rpx' }">
-      <view v-for="(item, i) in parseList<GridItem>(p.items)" :key="i" style="display: flex; flex-direction: column; align-items: center" @tap="navigateTo(item.url || '')">
+      <view v-for="(item, i) in parseList<GridItem>(p.items)" :key="i" style="display: flex; flex-direction: column; align-items: center" hover-class="h-dim" :hover-stay-time="90" @tap="navigateTo(item.url || '')">
         <!-- P0修复: 兼容 emoji 文本和图片URL两种 icon 格式 -->
         <text v-if="isEmoji(item.icon)" style="font-size: 56rpx; line-height: 64rpx">{{ item.icon }}</text>
         <image v-else-if="item.icon" :src="item.icon" :style="{ width: (toNumber(p.iconSize, 28)) * 2 + 'rpx', height: (toNumber(p.iconSize, 28)) * 2 + 'rpx' }" />

@@ -7,11 +7,7 @@
     <view v-if="loading" class="dynamic-skeleton">
       <Skeleton :loading="true" type="post-list" :count="3" />
     </view>
-    <view v-else-if="loadError" class="dynamic-error">
-      <text style="font-size: 80rpx">😵</text>
-      <text class="dynamic-error__text">{{ t('页面加载失败') }}</text>
-      <text class="dynamic-error__retry" @tap="loadPage">{{ t('点击重试') }}</text>
-    </view>
+    <ErrorState v-else-if="loadError" :text="t('页面加载失败')" :retry-text="t('点击重试')" @retry="loadPage" />
 
     <template v-else-if="visibleBlocks.length > 0">
       <view
@@ -31,10 +27,7 @@
     </template>
 
     <!-- 空状态 -->
-    <view v-else-if="!loading" class="dynamic-empty">
-      <text style="font-size: 80rpx">📄</text>
-      <text style="font-size: 28rpx; color: #999; margin-top: 16rpx">{{ t('页面内容为空') }}</text>
-    </view>
+    <EmptyState v-else-if="!loading" type="post" :text="t('页面内容为空')" />
   </view>
 </template>
 
@@ -43,6 +36,8 @@ import { ref, reactive, computed, onUnmounted } from 'vue'
 import { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import { pageBuilderApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { parsePageSchema, type BlockData } from '@feige/page-renderer-schema'
@@ -197,12 +192,11 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss">
-.dynamic-page { min-height: 100vh; background: var(--bg-primary); }
-.dynamic-skeleton { padding: 16rpx; }
-.dynamic-error { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; gap: 16rpx; }
-.dynamic-error__text { font-size: 28rpx; color: var(--text-tertiary); }
-.dynamic-error__retry { font-size: 28rpx; color: var(--accent); padding: 16rpx 48rpx; border: 2rpx solid var(--accent); border-radius: 32rpx; }
-.dynamic-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; }
+.dynamic-page {
+  min-height: 100vh; background: var(--bg-primary);
+  padding-bottom: calc(var(--safe-bottom) + 24rpx);
+}
+.dynamic-skeleton { padding: 16rpx var(--space-gutter); }
 .dynamic-block { position: relative; }
 .notice-scroll {
   display: inline-block;
@@ -214,9 +208,7 @@ onUnmounted(() => {
   to { transform: translateX(-100%); }
 }
 
-@media (prefers-color-scheme: dark) {
-  .dynamic-page { background: #121212; }
-  .dynamic-error__text { color: #888; }
-  .dynamic-error__retry { color: #818cf8; border-color: #818cf8; }
-}
+/* 暗色不再单列覆盖块：基样式已全部走令牌，由 app.scss 双通道切换。
+   原先这里的 .dynamic-page { background: #121212 } 会盖掉令牌层的 #0b0b0e，
+   等于同一页有两套暗色真相。 */
 </style>

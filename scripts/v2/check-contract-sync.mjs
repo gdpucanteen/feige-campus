@@ -85,8 +85,13 @@ const RESPONSE_EXEMPTIONS = new Map([
  * 内容与交易视图的 author/seller/buyer 快照）。一次性判红会被立刻忽略（本仓库已有一次
  * "101 条缺口判红 → 门禁被绕"的教训），所以做成只许降不许涨的棘轮：
  * 修掉一条就把这个数字改小，台账 §14.5 记着每一类是谁。
+ *
+ * <p>轨迹：151 → 135 → 79 → 37 → 3（台账 §19~§23，管理类行视图逐个补成真事实）
+ * → **0**（台账 §27：最后 3 条是管理动作回执缺 `auditLogId`，根因不是"字段没对齐"而是
+ * `operation_audit` 从来没有写入方——三条 admin 动作流程接上审计后归零）。
+ * 现在归零了，任何新增漂移都会立刻判红，棘轮不再当装饰。
  */
-const RESPONSE_DRIFT_MAXIMUM = 3
+const RESPONSE_DRIFT_MAXIMUM = 0
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
@@ -725,12 +730,19 @@ function scanRequestBodyFields(doc, declared, shape) {
   }
   const files = shape.paths
   const records = new Map()
+  const byFile = new Map()
+  const declaredBy = new Map()
   const handlers = []
   for (const file of files) {
     const src = readFileSync(file, 'utf8')
+    const local = new Map()
     for (const [name, components] of componentSource(src)) {
+      if (!local.has(name)) local.set(name, components)
       if (!records.has(name)) records.set(name, components)
+      if (!declaredBy.has(name)) declaredBy.set(name, new Set())
+      declaredBy.get(name).add(file)
     }
+    byFile.set(file, local)
     const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
     const methodRe = /@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g
     for (const match of src.matchAll(methodRe)) {
@@ -740,10 +752,20 @@ function scanRequestBodyFields(doc, declared, shape) {
       handlers.push({
         key: `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`,
         typeName: body[2],
+        sourceFile: file,
         file: relative(REPO, file).split(sep).join('/'),
         line: src.slice(0, match.index).split(/\r?\n/).length,
       })
     }
+  }
+
+  // 与 E 段同一口径：同名记录先按声明文件解析，跨文件兜底只允许在全局唯一时生效。
+  const resolveRecord = (name, sourceFile) => {
+    const local = byFile.get(sourceFile)?.get(name)
+    if (local) return local
+    const owners = declaredBy.get(name)
+    if (!owners || owners.size > 1) return undefined
+    return records.get(name)
   }
 
   const problems = []
@@ -759,7 +781,7 @@ function scanRequestBodyFields(doc, declared, shape) {
       }
       continue
     }
-    const components = records.get(handler.typeName)
+    const components = resolveRecord(handler.typeName, handler.sourceFile)
     if (!components) {
       if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
         problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 的 @RequestBody 类型 ${handler.typeName} 不是可解析的记录（${handler.file}:${handler.line}）` })
@@ -788,7 +810,8 @@ function scanRequestBodyFields(doc, declared, shape) {
   }
   // 豁免项一旦真的绑成了记录，就是过期登记
   for (const key of REQUEST_BODY_EXEMPTIONS.keys()) {
-    if (contractBodies.has(key) && handlers.some((handler) => handler.key === key && records.has(handler.typeName))) {
+    if (contractBodies.has(key) && handlers.some((handler) => handler.key === key
+      && resolveRecord(handler.typeName, handler.sourceFile))) {
       problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key} 已用记录绑定请求体，请从 REQUEST_BODY_EXEMPTIONS 删除` })
     }
   }
@@ -832,24 +855,47 @@ function scanResponseFields(doc, declared, shape) {
     return { problems: [], compared: 0, unresolved: 0, candidates: 0, files: 0, records: 0, handlers: 0, status: 'SKIP' }
   }
   const records = new Map()
+  const byFile = new Map()
+  const declaredBy = new Map()
   const handlers = new Map()
   for (const file of shape.paths) {
     const src = readFileSync(file, 'utf8')
+    const local = new Map()
     for (const match of src.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
       const components = splitComponents(match[2]).map((raw) => ({
         name: raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim().split(/\s+/).pop(),
         type: componentType(raw),
       })).filter((component) => /^[a-z][A-Za-z0-9]*$/.test(component.name))
+      if (!local.has(match[1])) local.set(match[1], components)
       if (!records.has(match[1])) records.set(match[1], components)
+      if (!declaredBy.has(match[1])) declaredBy.set(match[1], new Set())
+      declaredBy.get(match[1]).add(file)
     }
+    byFile.set(file, local)
     const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
     for (const match of src.matchAll(/@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g)) {
       const after = src.slice(match.index, match.index + 1600)
       const signature = after.match(/(?:public|@[\w.]+(?:\([^)]*\))?\s+)*\s*(?:@\w+(?:\([^)]*\))?\s*)*([A-Za-z][\w.<>,\s]*?)\s+\w+\s*\(/)
       if (!signature) continue
       const key = `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`
-      if (!handlers.has(key)) handlers.set(key, signature[1].trim().replace(/\s+/g, ''))
+      if (!handlers.has(key)) handlers.set(key, { type: signature[1].trim().replace(/\s+/g, ''), file })
     }
+  }
+
+  /**
+   * 记录解析：**先按声明它的那个文件取**。同名记录在多个 Controller 里各有一份是这里的常态
+   * （admin 的 RatingView / FeedbackView / AnnouncementView 与用户侧同名记录的分量根本不同），
+   * 只按 simple name 全局先到先得，就会把 A 文件的分量表套到 B 文件的路由上。
+   * 实测：把 orders 回执的 `auditLogId` 分量整条删掉，旧口径的门禁照绿——因为它比的是
+   * moderation 那份同名记录。跨文件兜底只允许在"全局唯一"时使用，否则判比不了而不是猜。
+   */
+  const resolveRecord = (name, file) => {
+    if (!name) return undefined
+    const local = byFile.get(file)?.get(name)
+    if (local) return local
+    const owners = declaredBy.get(name)
+    if (!owners || owners.size > 1) return undefined
+    return records.get(name)
   }
 
   const problems = []
@@ -868,10 +914,11 @@ function scanResponseFields(doc, declared, shape) {
       // 走到这里 = 契约有声明、后端已实现、没被豁免 —— E 段本轮**该**比这一条。
       // 没有这个计数，"一条都该比"与"比了且零漂移"在输出上是同一个形状。
       candidates += 1
-      const returnType = handlers.get(key) ?? ''
+      const handler = handlers.get(key)
+      const returnType = handler?.type ?? ''
       const rootName = returnType.match(/([A-Za-z0-9_]+)(?:<([A-Za-z0-9_]+)>)?$/)?.[1]
       const rootCandidates = [rootName, returnType.match(/<([A-Za-z0-9_]+)>/)?.[1]].filter(Boolean)
-      const rootRecord = rootCandidates.map((name) => records.get(name)).find(Boolean)
+      const rootRecord = rootCandidates.map((name) => resolveRecord(name, handler?.file)).find(Boolean)
       if (!rootRecord) {
         // 返回类型不是本层记录（List<String>、别的模块的视图、Map 等）：比不了，如实报数不判错。
         unresolved += 1
@@ -894,10 +941,10 @@ function scanResponseFields(doc, declared, shape) {
       // 下一层：分量类型本身是记录、且契约该属性是对象/数组 of 对象时才比。
       for (const component of rootRecord) {
         const propSchema = schema.properties?.[component.name]
-        if (!propSchema || !records.has(component.type)) continue
+        const nestedRecord = resolveRecord(component.type, handler?.file)
+        if (!propSchema || !nestedRecord) continue
         const nested = resolveSchema(doc, propSchema)
         if (!nested?.properties) continue
-        const nestedRecord = records.get(component.type)
         const nestedNames = new Set(nestedRecord.map((child) => child.name))
         for (const prop of nested.required ?? []) {
           if (!nestedNames.has(prop)) {
@@ -1126,14 +1173,14 @@ function buildSamples(baseline) {
   const samples = [
     { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
     { id: 'S2-backend-unwired', note: `后端 @*Mapping 全摘：覆盖下限登记 ${implemented} 条却扫到 0 条`, mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
-    { id: 'S3-unwired-ratchet-zero', note: '同 S2 且把 E 棘轮改成 0（VC-160 原假绿入口：旧版在此判"通过"）', mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', 0)(d)); return m }, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'], mustNotInclude: ['[check-contract-sync] 通过'] } },
+    { id: 'S3-unwired-with-e-slack', note: `同 S2 且把 E 棘轮放到 ${drift + 2}（现网漂移 ${drift}）：E 侧留有余量时，B 侧空输入照样必须是 LOST —— 旧版在这里判"通过"`, mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 2)(d)); return m }, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'], mustNotInclude: ['[check-contract-sync] 通过'] } },
     { id: 'S4-shape-root-moved', note: '交付层包重命名 web→rest，Controller 一条没动（旧版在此抛未捕获异常）', mutate: MUTATIONS.moveShapeRoot, expect: { exit: 1, mustInclude: ['SHAPE_SCAN_LOST', '包路径漂移'], mustNotInclude: ['异常'] } },
     { id: 'S5-shape-root-deleted', note: '交付层目录整体删除', mutate: MUTATIONS.deleteShapeRoot, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
     { id: 'S6-client-missing', note: 'apps/*/src/v2 被清空：A 侧无输入', mutate: MUTATIONS.deleteClients, expect: { exit: 1, mustInclude: ['CLIENT_MISSING'] } },
     { id: 'S7-coverage-floor-bites', note: `覆盖下限抬到 ${implemented + 1}（现网已实现 ${implemented}）：棘轮仍必须响`, mutate: MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', implemented + 1), expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_REGRESSION'] } },
     { id: 'S8-response-ratchet-bites', note: `E 棘轮压到 ${drift - 1}（现网漂移 ${drift}）：涨棘轮必须响`, mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift - 1), expect: { exit: 1, mustInclude: ['RESPONSE_DRIFT_REGRESSION'] }, onlyIf: drift > 0, skipReason: '现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
     { id: 'S9-stale-allowlist-bites', note: `E 棘轮抬到 ${drift + 1}（现网漂移 ${drift}、比了 ${baseline.responses.compared} 条）：比过之后才许建议改小`, mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST'] } },
-    { id: 'S10-greenfield-skip', note: '覆盖下限归零 + 后端全摘 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**再建议改小 E 棘轮', mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
+    { id: 'S10-greenfield-skip', note: `覆盖下限归零 + 后端全摘 + E 棘轮留 ${drift + 1} 余量 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**建议改小 E 棘轮（留余量是让这条判据有鉴别力——棘轮为 0 时"零对账也建议改小"那种回归根本没机会说话）`, mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d), MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),

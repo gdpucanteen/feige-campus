@@ -10,6 +10,7 @@ type Schemas = components['schemas']
 export type Content = Schemas['Content']
 export type Comment = Schemas['Comment']
 export type DmMessage = Schemas['DmMessage']
+export type DmConversation = Schemas['DmConversation']
 export type Notification = Schemas['Notification']
 
 export const CONTENT_PATHS = {

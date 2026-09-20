@@ -24,6 +24,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
+import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
@@ -47,10 +48,14 @@ import com.feige.v2.testutil.V2TestSchemas;
  *       {@code id > ?} 与 {@code order by id} 同向、翻页不重不漏，只在真库上量得出来；</li>
  *   <li>二手侧的<b>游标行为</b>：越界游标空页、同一游标重放结果稳定、游标后页不回放前页；</li>
  *   <li>{@code countAcceptedBetween} 的<b>区间端点</b>：{@code [from, to)} 含头不含尾
- *       必须在边界行上钉死——半开写成了闭区间，跨日边界就会重复计入配额。</li>
+ *       必须在边界行上钉死——半开写成了闭区间，跨日边界就会重复计入配额；</li>
+ *   <li>V21 补的 {@code paid_at} 列：它同时是"无人接单超时扫描"的谓词列与聚合时间线的还原列，
+ *       见 {@link #paidAtColumnDrivesTimeoutScanAndTimeline}。</li>
  * </ul>
  *
- * <p>行由本用例直接 INSERT（读路径不借写路径），每条用例用自己的租户，互不污染。
+ * <p>行由本用例直接 INSERT（读路径不借写路径），每条用例占一段自己的租户号互不污染；
+ * 唯一的例外是超时扫描——它按设计就是全表面扫描（{@code dueTimeouts} 没有租户入参），
+ * 因此那条用例把"他校行照常入选、但必须自带租户身份"当成断言而不是干扰。
  */
 @Tag("integration")
 @Testcontainers
@@ -82,22 +87,7 @@ class CommercePartyPagingCursorIT {
     }
 
     @Test
-    @org.junit.jupiter.api.Disabled("仍被生产缺陷阻断（登记不静默修），2026-09-20 解除挂起实证后重新挂起，缺陷分两段："
-            + "【已修】JooqErrandOrderRepository.java:98 声明了 errand_order.paid_at 字段，但真表没有这一列——"
-            + "V1 建表无此列，V14 A2 段给 errand_order 补列时漏了它（V14 只给 secondhand_order 加了 paid_at，"
-            + "见 V14__commerce_state_machine_persistence.sql:26）。适配器的 COLUMNS 投影（findById/findByOrderNo/"
-            + "findPageByParty/四个超时扫描）与 insert(:169)、compareAndSet(:204) 全部引用该列，真库上一律 "
-            + "1054 Unknown column。已由 V21__errand_order_paid_at.sql 补列（DATETIME(6) NULL，对齐 secondhand_order）；"
-            + "解除挂起后 1054 实证消失，用例推进到聚合重构段。"
-            + "【未修·当前阻断根因】errand_order.rider_income_minor 是 NOT NULL DEFAULT 0（V1:430，后续迁移未改），"
-            + "而聚合契约是\"NULL=未固化\"：JooqErrandOrderRepository.minor(:368) 只把 NULL 折成 riderEarning=null，"
-            + "非 NULL（含列默认值 0）一律折成 Money 事实，ErrandOrder.checkInvariants(:635) 随即抛"
-            + "\"只有完成订单可以固化骑手收益\"——非完成态行在真库上无法重构；insert(:164)/compareAndSet(:199) "
-            + "对未固化收益写 NULL 又会被 NOT NULL 拒绝，跑腿单写路径同样死于该列。"
-            + "夹具无论填 0/1000 还是省略（落默认 0）都过不了，唯一修法是迁移把该列改 NULLable"
-            + "（并决策既有非完成态行的 0 值是否回填 NULL），属生产 schema 语义变更，超出当次授权，按纪律挂起待修。")
-    @DisplayName("跑腿单当事人翻页：角色决定谓词列、他校同身份不串台；游标升序推进不重不漏、越界游标空页"
-            + "【挂起：paid_at 缺列已由 V21 修复，仍被 rider_income_minor 非空约束阻断】")
+    @DisplayName("跑腿单当事人翻页：角色决定谓词列、他校同身份不串台；游标升序推进不重不漏、越界游标空页")
     void errandPartyPagingWalksCursorWithoutDupOrLoss() {
         long tenant = 9411L;
         long otherTenant = 9412L;
@@ -226,6 +216,68 @@ class CommercePartyPagingCursorIT {
                 .as("空区间 [from, from) 返回 0").isZero();
     }
 
+    /**
+     * V21 补的 {@code paid_at} 列在真库上的两条出口：
+     * <ul>
+     *   <li>{@code findPaidUnacceptedBefore}（超时未接单扫描）——它的谓词就是这一列，
+     *       列不存在时整个适配器 1054，列在但语义错则"已付款但没人接单"的收敛任务空转；</li>
+     *   <li>读路径的时间线还原：DATETIME(6) 往返必须回到同一微秒，且 UTC 挂钟口径不能被驱动
+     *       按 JVM 默认时区再换算一次（§13.4.2 那类"本机绿、UTC 机器红"的源头）。</li>
+     * </ul>
+     */
+    @Test
+    @DisplayName("跑腿单 paid_at 真库往返：超时扫描按含头边界命中、paid_at 缺失与已接单都不进、跨校行自带租户；时间线还原到微秒")
+    void paidAtColumnDrivesTimeoutScanAndTimeline() {
+        long tenant = 9441L;
+        long otherTenant = 9442L;
+        PublicId publisher = PublicId.random();
+        // 截到微秒：DATETIME(6) 的比较与存储粒度就是微秒，纳秒尾数会让边界行落进"差一截"的假象。
+        Instant cutoff = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+        PublicId atCutoff = insertAwaitingRider(tenant, publisher, "it-pa-at", cutoff);
+        PublicId inside = insertAwaitingRider(tenant, publisher, "it-pa-inside", cutoff.minusNanos(1_000));
+        insertAwaitingRider(tenant, publisher, "it-pa-after", cutoff.plusNanos(1_000));
+        insertAwaitingRider(tenant, publisher, "it-pa-null-paidat", null);
+        // 已接单的行不在扫描范围：有人接了就由接单方的时限管，不再占用"无人接单"的收敛窗口。
+        insertErrandOrderAt(tenant, publisher, PublicId.random(), "it-pa-taken", cutoff.minusSeconds(30),
+                cutoff.minusSeconds(60));
+        PublicId crossTenant = insertAwaitingRider(otherTenant, publisher, "it-pa-other-tenant",
+                cutoff.minusSeconds(5));
+
+        List<ErrandOrder> scanned = new ArrayList<>();
+        String cursor = null;
+        for (int page = 0; page < 20; page++) {
+            CursorPage<ErrandOrder> current = errands.findPaidUnacceptedBefore(cutoff, cursor, 2);
+            scanned.addAll(current.items());
+            if (!current.hasMore()) {
+                break;
+            }
+            cursor = current.nextCursor();
+        }
+        assertThat(scanned).extracting(order -> order.orderId().value())
+                .as("含头（paid_at <= cutoff）三单；晚一头与 paid_at 为 NULL 的不进，已接单的不进")
+                .containsExactlyInAnyOrder(atCutoff.value(), inside.value(), crossTenant.value());
+
+        // 这条扫描是全校的（ErrandApplicationService#dueTimeouts 无租户入参），租户必须随行携带，
+        // 否则 applyTimeout 的 load(task.tenantId(), …) 会把别校的单据拿到本校上下文里处理。
+        assertThat(scanned).extracting(ErrandOrder::tenantId)
+                .as("跨校行照常入选，但必须自带租户身份供收敛任务落点")
+                .contains(tenant, otherTenant);
+
+        ErrandOrder restored = errands.findById(atCutoff).orElseThrow();
+        assertThat(restored.paidAt()).as("DATETIME(6) 往返到微秒，且不被驱动按本地时区再换算一次")
+                .isEqualTo(cutoff);
+        assertThat(restored.orderState()).isEqualTo(ErrandOrderState.PAID);
+        assertThat(restored.riderId()).as("扫描条件要求无骑手").isNull();
+        assertThat(restored.riderEarning()).as("未固化收益读回应是 null 而不是 0 元事实（V25 的语义）")
+                .isNull();
+
+        // 同一列也在当事人翻页的投影里：列表页要显示"何时付的款"，读不出就是交付面缺字段。
+        assertThat(errands.findPageByParty(ErrandOrderRepository.PartyRole.PUBLISHER, tenant, publisher, null, 10)
+                .items()).filteredOn(order -> atCutoff.equals(order.orderId()))
+                .extracting(ErrandOrder::paidAt).containsExactly(cutoff);
+    }
+
     // ------------------------------------------------------------------ 翻页工具
 
     /** 从首页开始按 nextCursor 走完整条分页链；带 100 页保险上限，游标协议坏了就显式失败而不是死循环。 */
@@ -249,6 +301,35 @@ class CommercePartyPagingCursorIT {
 
     // ------------------------------------------------------------------ 直接建行
 
+    /**
+     * "已付款、还没人接单"的跑腿行：超时扫描 {@code findPaidUnacceptedBefore} 的谓词三件套
+     * （order_state=PAID + rider_id IS NULL + paid_at 非空且不晚于 cutoff）在这里逐维度取反。
+     *
+     * <p>{@code rider_income_minor} 绑 NULL 而非 0：V25 之前该列 NOT NULL DEFAULT 0，
+     * 读路径会把 0 折成一笔已固化的骑手收益，聚合不变量当场拒绝非完成态行——
+     * 这条造数路径本身就在证明迁移前后语义的差别。
+     *
+     * @param paidAt 付款事实时刻；null 造出"状态已是 PAID、但 paid_at 列没有值"的行——
+     *               这正是 V21 补列之前历史行的形状。扫描必须按事实列放行而不是按状态放行，
+     *               否则会把"付款时刻无从考证"的单当成早就该收敛的单。
+     */
+    private static PublicId insertAwaitingRider(long tenantId, PublicId publisher, String tag, Instant paidAt) {
+        PublicId id = PublicId.random();
+        Instant now = Instant.now();
+        jdbc.update("INSERT INTO errand_order (id, tenant_id, order_no, requester_id, rider_id, campus_id,"
+                + " required_rider_tier, distance_meters, service_window_start, service_window_end,"
+                + " service_type, fee_minor, paid_minor, payer_account_id, holding_account_id, currency,"
+                + " rider_income_minor, platform_fee_minor, pickup_point, deliver_to_point,"
+                + " order_state, payment_state, settlement_state, paid_at, version, created_at, updated_at)"
+                + " VALUES (?, ?, ?, ?, NULL, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 1200, ?, ?, 'CNY', NULL, 200,"
+                + " 'A1', 'B2', 'PAID', 'PAID', 'NOT_SETTLED', ?, 1, ?, ?)",
+                bytes(id), tenantId, tag, bytes(publisher), bytes(PublicId.random()),
+                utc(now.plusSeconds(60)), utc(now.plusSeconds(3600)),
+                bytes(PublicId.random()), bytes(PublicId.random()),
+                paidAt == null ? null : utc(paidAt), utc(now), utc(now));
+        return id;
+    }
+
     private static String insertSecondhandOrder(long tenantId, PublicId buyer, PublicId seller, String tag) {
         PublicId id = PublicId.random();
         Instant now = Instant.now();
@@ -267,23 +348,35 @@ class CommercePartyPagingCursorIT {
 
     private static String insertErrandOrderAt(long tenantId, PublicId publisher, PublicId rider, String tag,
                                               Instant acceptedAt) {
+        return insertErrandOrderAt(tenantId, publisher, rider, tag, acceptedAt, null);
+    }
+
+    /**
+     * @param paidAt 付款事实时刻；null 表示这一单还没付过钱（列可空，NULL 即真值）
+     */
+    private static String insertErrandOrderAt(long tenantId, PublicId publisher, PublicId rider, String tag,
+                                              Instant acceptedAt, Instant paidAt) {
         PublicId id = PublicId.random();
         Instant now = Instant.now();
         // 夹具携带资金事实（paid_minor + 双方账户）：行是 payment_state='PAID' 的已捕获资金态，
         // 聚合重构不变量（ErrandOrder.checkInvariants）要求实付为正且付款/持有账户齐备，
         // 缺了会在仓储读路径 map() 时被拒——这是夹具与聚合语义对齐，不是断言放宽。
+        // rider_income_minor 绑定 NULL：这几行都不是 COMPLETED，而聚合的契约是
+        // "收益已固化 ⇒ 必须 COMPLETED"（V25 之前该列 NOT NULL DEFAULT 0，0 会被 minor() 折成
+        // 一笔真实收益，读路径当场抛"只有完成订单可以固化骑手收益"——本用例此前挂起在这个约束上）。
         jdbc.update("INSERT INTO errand_order (id, tenant_id, order_no, requester_id, rider_id, campus_id,"
                 + " required_rider_tier, distance_meters, service_window_start, service_window_end,"
                 + " service_type, fee_minor, paid_minor, payer_account_id, holding_account_id, currency,"
                 + " rider_income_minor, platform_fee_minor, pickup_point,"
-                + " deliver_to_point, order_state, payment_state, settlement_state, accepted_at, version,"
+                + " deliver_to_point, order_state, payment_state, settlement_state, paid_at, accepted_at, version,"
                 + " created_at, updated_at)"
-                + " VALUES (?, ?, ?, ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 1200, ?, ?, 'CNY', 1000, 200, 'A1',"
-                + " 'B2', ?, 'PAID', 'NOT_SETTLED', ?, 1, ?, ?)",
+                + " VALUES (?, ?, ?, ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 1200, ?, ?, 'CNY', NULL, 200, 'A1',"
+                + " 'B2', ?, 'PAID', 'NOT_SETTLED', ?, ?, 1, ?, ?)",
                 bytes(id), tenantId, tag, bytes(publisher), bytes(rider), bytes(PublicId.random()),
                 utc(now.plusSeconds(60)), utc(now.plusSeconds(3600)),
                 bytes(PublicId.random()), bytes(PublicId.random()),
                 acceptedAt == null ? "CREATED" : "PAID",
+                paidAt == null ? null : utc(paidAt),
                 acceptedAt == null ? null : utc(acceptedAt), utc(now), utc(now));
         return id.value();
     }

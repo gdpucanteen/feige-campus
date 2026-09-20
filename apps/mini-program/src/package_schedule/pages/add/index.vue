@@ -20,7 +20,7 @@
         <view class="add-course-page__item">
           <text class="add-course-page__label">{{ t('课程颜色') }}</text>
           <view class="add-course-page__colors">
-            <view v-for="c in courseColors" :key="c" class="add-course-page__color" :class="{ selected: form.courseColor === c }" :style="{ background: c }" @tap="form.courseColor = c" />
+            <view v-for="c in courseColors" :key="c" class="add-course-page__color t-press" :class="{ selected: form.courseColor === c }" :style="{ background: c }" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="form.courseColor = c" />
           </view>
         </view>
       </view>
@@ -29,13 +29,13 @@
       <view class="add-course-page__section">
         <view class="add-course-page__section-title">
           <text>{{ t('时间安排') }}</text>
-          <text class="add-course-page__add-btn" @tap="addSchedule">+ 添加时间段</text>
+          <text class="add-course-page__add-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="addSchedule">+ 添加时间段</text>
         </view>
         <view v-if="schedules.length === 0" class="add-course-page__empty-schedule">{{ t('暂无时间安排，请点击上方按钮添加') }}</view>
         <view v-for="(s, i) in schedules" :key="i" class="add-course-page__schedule">
           <view class="add-course-page__schedule-header">
             <text class="add-course-page__schedule-title">时间段 {{ i + 1 }}</text>
-            <text class="add-course-page__schedule-del" @tap="schedules.splice(i, 1)">{{ t('删除') }}</text>
+            <text class="add-course-page__schedule-del t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="schedules.splice(i, 1)">{{ t('删除') }}</text>
           </view>
           <view class="add-course-page__schedule-row">
             <view class="add-course-page__schedule-col">
@@ -223,26 +223,26 @@ const handleSubmit = async () => {
 <style lang="scss">
 .add-course-page { min-height: 100vh; background: var(--bg-primary); }
 .add-course-page__form { padding: 16rpx; }
-.add-course-page__section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
-.add-course-page__section-title { font-size: 30rpx; font-weight: 700; color: var(--text-primary); margin-bottom: 20rpx; display: flex; justify-content: space-between; align-items: center; }
-.add-course-page__add-btn { font-size: 26rpx; color: var(--accent); font-weight: 400; }
+.add-course-page__section { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
+.add-course-page__section-title { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); margin-bottom: 20rpx; display: flex; justify-content: space-between; align-items: center; }
+.add-course-page__add-btn { font-size: var(--fs-26); color: var(--accent); font-weight: 400; }
 .add-course-page__item { margin-bottom: 20rpx; }
-.add-course-page__label { font-size: 26rpx; color: var(--text-secondary); display: block; margin-bottom: 8rpx; }
+.add-course-page__label { font-size: var(--fs-26); color: var(--text-secondary); display: block; margin-bottom: 8rpx; }
 .add-course-page__req { color: var(--danger); }
-.add-course-page__input { width: 100%; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
+.add-course-page__input { width: 100%; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: var(--fs-28); box-sizing: border-box; }
 .add-course-page__colors { display: flex; flex-wrap: wrap; gap: 16rpx; }
 .add-course-page__color { width: 64rpx; height: 64rpx; border-radius: 50%; border: 4rpx solid transparent; }
 .add-course-page__color.selected { border-color: var(--text-primary); transform: scale(1.1); }
-.add-course-page__empty-schedule { text-align: center; padding: 40rpx; color: var(--text-tertiary); font-size: 26rpx; }
+.add-course-page__empty-schedule { text-align: center; padding: 40rpx; color: var(--text-tertiary); font-size: var(--fs-26); }
 .add-course-page__schedule { background: var(--bg-primary); border-radius: 12rpx; padding: 20rpx; margin-bottom: 16rpx; }
 .add-course-page__schedule-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
-.add-course-page__schedule-title { font-size: 28rpx; font-weight: 600; }
-.add-course-page__schedule-del { font-size: 24rpx; color: var(--danger); }
+.add-course-page__schedule-title { font-size: var(--fs-28); font-weight: 600; }
+.add-course-page__schedule-del { font-size: var(--fs-24); color: var(--danger); }
 .add-course-page__schedule-row { display: flex; gap: 24rpx; margin-bottom: 12rpx; }
 .add-course-page__schedule-col { flex: 1; }
-.add-course-page__picker { height: 64rpx; line-height: 64rpx; background: #fff; border-radius: 8rpx; padding: 0 16rpx; font-size: 26rpx; }
+.add-course-page__picker { height: 64rpx; line-height: 64rpx; background: var(--bg-card); border-radius: 8rpx; padding: 0 16rpx; font-size: var(--fs-26); }
 .add-course-page__periods { display: flex; align-items: center; gap: 12rpx; }
-.add-course-page__period-sep { font-size: 24rpx; color: var(--text-tertiary); }
-.add-course-page__input-mini { width: 80rpx; height: 64rpx; background: #fff; border-radius: 8rpx; text-align: center; font-size: 26rpx; }
-.add-course-page__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin-top: 16rpx; }
+.add-course-page__period-sep { font-size: var(--fs-24); color: var(--text-tertiary); }
+.add-course-page__input-mini { width: 80rpx; height: 64rpx; background: var(--bg-card); border-radius: 8rpx; text-align: center; font-size: var(--fs-26); }
+.add-course-page__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; margin-top: 16rpx; }
 </style>

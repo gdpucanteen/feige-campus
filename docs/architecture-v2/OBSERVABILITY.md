@@ -68,6 +68,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 |---|---|---|---|
 | `feige_v2_outbox_pending_count` | Gauge | `queue_name`, `priority` | `outbox_event` 中 `PENDING/PUBLISHING` 数量（**outbox 积压**） |
 | `feige_v2_outbox_oldest_pending_seconds` | Gauge | `queue_name` | 最老未投递事件的年龄；核心账务 RPO 的直接判据 |
+| `feige_v2_outbox_batch_healthy` | Gauge | — | 最近一批 Outbox 分发是否健康（1/0，`Outcome.healthy()` 即批内死信为 0）；告警见 v2-alerts `V2OutboxBatchUnhealthy` |
+| `feige_v2_inbox_unprocessed` | Gauge | — | `inbox_event` 未收敛（RECEIVED/FAILED）条数 |
 | `feige_v2_outbox_publish_total` | Counter | `queue_name`, `outcome` | 发布尝试（`ok`/`error`） |
 | `feige_v2_outbox_attempts` | Summary | `queue_name` | 投递重试次数分布，识别租约抢占失效 |
 | `feige_v2_dead_letter_total` | Counter | `source_table`(OUTBOX/INBOX/MQ), `event_type` | **死信计数**（对应 `dead_letter_event`） |

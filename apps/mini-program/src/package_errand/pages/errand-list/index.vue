@@ -9,8 +9,7 @@
             v-for="kind in HALL_KINDS"
             :key="kind.value"
             :class="['hall-chip', { 'hall-chip--active': filters.orderKind === kind.value }]"
-            @tap="setKind(kind.value)"
-          >{{ t(kind.label) }}</text>
+            class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="setKind(kind.value)">{{ t(kind.label) }}</text>
         </view>
       </scroll-view>
       <view class="hall-filters__row hall-filters__row--fixed">
@@ -19,8 +18,7 @@
             v-for="s in HALL_SORTS"
             :key="s.value"
             :class="['hall-chip', 'hall-chip--sort', { 'hall-chip--active': filters.sort === s.value }]"
-            @tap="setSort(s.value)"
-          >{{ t(s.label) }}</text>
+            class="t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="setSort(s.value)">{{ t(s.label) }}</text>
         </view>
         <view class="hall-cost-range">
           <input
@@ -44,21 +42,21 @@
       </view>
     </view>
     <scroll-view scroll-y class="errand-scroll" @scrolltolower="loadMore">
-      <view v-for="item in list" :key="item.id" class="errand-card" @tap="goDetail(item.id)">
+      <view v-for="item in list" :key="item.id" class="errand-card t-press" hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
         <view class="errand-card__header">
           <text class="errand-card__title">{{ item.orderTitle }}</text>
           <text class="errand-card__price">¥{{ item.orderCost }}</text>
         </view>
         <text class="errand-card__content">{{ item.orderContent }}</text>
         <view class="errand-card__footer">
-          <text class="errand-card__route">📍 {{ item.orderStartPlace }} → {{ item.orderEndPlace }}</text>
+          <view class="errand-card__route u-inline-row"><view class="fi fi--xs fi-location" /><text>{{ item.orderStartPlace }} → {{ item.orderEndPlace }}</text></view>
           <text class="errand-card__state">{{ stateText(item.orderState) }}</text>
         </view>
       </view>
       <view v-if="list.length === 0" class="errand-empty"><text>{{ t('暂无跑腿订单') }}</text></view>
       <view v-if="hasMore && list.length > 0" class="errand-more"><text>{{ t('加载更多...') }}</text></view>
     </scroll-view>
-    <view class="errand-fab" @tap="goPublish"><text style="font-size:48rpx">➕</text></view>
+    <view class="errand-fab t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goPublish"><view class="medal medal--xs"><view class="fi fi--md fi-plus" /></view></view>
   </view>
 </template>
 
@@ -148,16 +146,16 @@ useShareTimeline(() => ({
 .hall-filters__chips { display: inline-flex; gap: 12rpx; }
 .hall-chip {
   display: inline-block; padding: 8rpx 24rpx; border-radius: var(--radius-full);
-  font-size: 24rpx; color: var(--text-secondary); background: var(--bg-hover); margin-right: 4rpx;
+  font-size: var(--fs-24); color: var(--text-secondary); background: var(--bg-hover); margin-right: 4rpx;
   transition: all var(--dur-fast) var(--ease-default);
 }
 .hall-chip--sort { background: var(--bg-card); border: 1rpx solid var(--border-color); }
 .hall-chip--active { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
 .hall-cost-range { display: flex; align-items: center; gap: 8rpx; flex-shrink: 0; margin-left: 16rpx; }
-.hall-cost-range__sep { font-size: 24rpx; color: var(--text-tertiary); }
+.hall-cost-range__sep { font-size: var(--fs-24); color: var(--text-tertiary); }
 .hall-cost-input {
   width: 96rpx; height: 52rpx; border: 1rpx solid var(--border-color); border-radius: var(--radius-md);
-  font-size: 22rpx; padding: 0 12rpx; text-align: center; color: var(--text-primary); background: var(--bg-card);
+  font-size: var(--fs-22); padding: 0 12rpx; text-align: center; color: var(--text-primary); background: var(--bg-card);
 }
 .hall-cost-input__ph { color: var(--text-disabled); }
 .errand-scroll { height: calc(100vh - 300rpx); }
@@ -168,13 +166,13 @@ useShareTimeline(() => ({
   &:active { transform: scale(0.98); }
 }
 .errand-card__header { display: flex; justify-content: space-between; align-items: center; }
-.errand-card__title { font-size: 30rpx; font-weight: 600; flex: 1; color: var(--text-primary); }
-.errand-card__price { font-size: 36rpx; color: var(--price); font-weight: 700; font-variant-numeric: tabular-nums; }
-.errand-card__content { display: block; font-size: 26rpx; color: var(--text-secondary); margin: 12rpx 0; }
+.errand-card__title { font-size: var(--fs-30); font-weight: 600; flex: 1; color: var(--text-primary); }
+.errand-card__price { font-size: var(--fs-36); color: var(--price); font-weight: 700; font-variant-numeric: tabular-nums; }
+.errand-card__content { display: block; font-size: var(--fs-26); color: var(--text-secondary); margin: 12rpx 0; }
 .errand-card__footer { display: flex; justify-content: space-between; align-items: center; }
-.errand-card__route { font-size: 22rpx; color: var(--text-tertiary); }
-.errand-card__state { font-size: 22rpx; color: var(--accent); }
-.errand-empty, .errand-more { text-align: center; padding: 48rpx; color: var(--text-disabled); font-size: 26rpx; }
+.errand-card__route { font-size: var(--fs-22); color: var(--text-tertiary); }
+.errand-card__state { font-size: var(--fs-22); color: var(--accent); }
+.errand-empty, .errand-more { text-align: center; padding: 48rpx; color: var(--text-disabled); font-size: var(--fs-26); }
 .errand-fab {
   position: fixed; right: 32rpx; bottom: 64rpx; width: 100rpx; height: 100rpx;
   background: var(--accent); border-radius: 50%;

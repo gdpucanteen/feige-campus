@@ -1,8 +1,8 @@
 <template>
-  <view :style="{ background: props.props.bgColor || '#fff', borderRadius: (toNumber(props.props.borderRadius, 12)) * 2 + 'rpx', overflow: 'hidden', boxShadow: '0 4rpx 24rpx rgba(0,0,0,0.08)' }" @tap="handleAction(props.props)">
+  <view :style="{ background: props.props.bgColor || '#fff', borderRadius: (toNumber(props.props.borderRadius, 12)) * 2 + 'rpx', overflow: 'hidden', boxShadow: '0 4rpx 24rpx rgba(0,0,0,0.08)' }" hover-class="h-dim" :hover-stay-time="90" @tap="handleAction(props.props)">
     <view :style="{ height: '280rpx', background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center' }">
       <image v-if="props.props.image" :src="props.props.image" mode="aspectFill" style="width:100%;height:100%" />
-      <text v-else style="font-size: 64rpx">🎯</text>
+      <view class="medal medal--sm medal--accent"><view class="fi fi--lg fi-target" /></view>
     </view>
     <view style="padding: 24rpx 32rpx">
       <text style="font-size: 32rpx; font-weight: 600">{{ props.props.title }}</text>

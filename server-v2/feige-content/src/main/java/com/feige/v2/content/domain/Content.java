@@ -38,6 +38,7 @@ public final class Content {
     private final PublicId repostOf;
     private final Instant createdAt;
 
+    private String title;
     private String body;
     private String repostNote;
     private LostAndFoundInfo lostAndFound;
@@ -64,6 +65,7 @@ public final class Content {
         this.visibility = record.visibility();
         this.repostOf = record.repostOf();
         this.createdAt = record.createdAt();
+        this.title = record.title();
         this.body = record.body();
         this.repostNote = record.repostNote();
         this.lostAndFound = record.lostAndFound();
@@ -91,8 +93,8 @@ public final class Content {
         ContentStatus initial = spec.type().isDraftWorkspace() ? ContentStatus.DRAFT
                 : spec.type().requiresReview() ? ContentStatus.UNDER_REVIEW : ContentStatus.PUBLISHED;
         ContentRecord record = new ContentRecord(spec.id(), spec.tenantId(), spec.authorId(), spec.type(),
-                spec.boardId(), spec.topicIds(), spec.media(), spec.body(), spec.repostOf(), spec.repostNote(),
-                spec.lostAndFound(), visibility, initial, null, 1L, false, false,
+                spec.boardId(), spec.title(), spec.topicIds(), spec.media(), spec.body(), spec.repostOf(),
+                spec.repostNote(), spec.lostAndFound(), visibility, initial, null, 1L, false, false,
                 now, now, initial == ContentStatus.PUBLISHED ? now : null,
                 initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L);
         return new Content(record);
@@ -104,7 +106,7 @@ public final class Content {
     }
 
     public ContentRecord toRecord() {
-        return new ContentRecord(id, tenantId, authorId, type, boardId, topicIds, media, body, repostOf,
+        return new ContentRecord(id, tenantId, authorId, type, boardId, title, topicIds, media, body, repostOf,
                 repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
                 createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion);
     }
@@ -221,18 +223,27 @@ public final class Content {
     }
 
     /**
-     * 编辑正文/媒体/话题：产生新版本号，由应用层据此发出重索引事件。
+     * 编辑正文/媒体/话题/标题：产生新版本号，由应用层据此发出重索引事件。
      * 需要审核的类型编辑后回到 UNDER_REVIEW，避免"审核通过的正文被静默替换"。
+     *
+     * <p><b>null 一律是"这一项不改写"</b>，不是"清空"：PATCH 的部分更新语义若把缺省当成删除，
+     * 一次只想改标题的请求就会抹掉整段正文。清空正文要显式传空串，且只对草稿类型开放。
      */
-    public Content editContent(String newBody, List<MediaRef> newMedia, List<PublicId> newTopics, TimeProvider time) {
+    public Content editContent(String newBody, List<MediaRef> newMedia, List<PublicId> newTopics, String newTitle,
+                               TimeProvider time) {
         if (!status.authorEditable()) {
             throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("当前状态 " + status + " 不可编辑");
         }
-        boolean draftSave = type.isDraftWorkspace() && (newBody == null || newBody.isBlank());
-        if (!draftSave) {
+        boolean draftSave = type.isDraftWorkspace() && newBody != null && newBody.isBlank();
+        if (newBody != null && !draftSave) {
             requireBodyLength(newBody);
         }
-        this.body = newBody == null ? "" : newBody;
+        if (newBody != null) {
+            this.body = newBody;
+        }
+        if (newTitle != null) {
+            this.title = ContentRecord.normalizeTitle(newTitle);
+        }
         if (newMedia != null) {
             if (!type.supportsMedia()) {
                 throw ErrorCode.MEDIA_REJECTED.of("内容类型 " + type + " 不允许携带媒体");
@@ -285,6 +296,17 @@ public final class Content {
             return placeholderOf(decision);
         }
         return body == null ? "" : body;
+    }
+
+    /**
+     * 标题按正文同等强度脱敏：一条"寻人：某某某的联系方式"式的标题本身就是内容要点，
+     * 因此无权时返回 null（契约的 {@code Content.title} 是可选字段），而不是给一个真实前缀。
+     */
+    public String redactedTitle(AccessDecision decision) {
+        if (decision == null || !decision.allowed()) {
+            return null;
+        }
+        return title;
     }
 
     public String redactedRepostNote(AccessDecision decision) {
@@ -467,6 +489,7 @@ public final class Content {
             PublicId authorId,
             ContentType type,
             PublicId boardId,
+            String title,
             Set<PublicId> topicIds,
             List<MediaRef> media,
             String body,

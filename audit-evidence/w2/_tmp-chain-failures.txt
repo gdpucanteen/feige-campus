@@ -1,0 +1,4 @@
+PASS  buyerReceiptThenEscrowRelease
+FAIL  shippedOrderRefundsThroughArbitrationOnly @143 :: 履约/完成态必须已完成付款
+FAIL  cancelledOrderCannotBeRevivedByReleaseRuling @143 :: 仲裁双方不能是同一账号
+FAIL  preShipmentRefundClosesOnChannelReceipt @143 :: 裁决 RELEASE_ESCROW 与退款金额 CNY 0.00 不匹配

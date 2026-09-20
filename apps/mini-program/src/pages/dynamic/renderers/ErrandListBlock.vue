@@ -3,9 +3,8 @@
     <view
       v-for="item in list"
       :key="item.id"
-      class="errand-item"
-      @tap="goDetail(item.id)"
-    >
+      class="errand-item t-press"
+      hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
       <view class="errand-item__header">
         <text class="errand-item__title">{{ item.title || item.description || '跑腿订单' }}</text>
         <text v-if="p.showCost" class="errand-item__cost">¥{{ item.cost || item.reward || 0 }}</text>
@@ -64,12 +63,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.errand-item { background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
+.errand-item { background: var(--bg-card); padding: 24rpx; border-bottom: 1rpx solid var(--separator); }
 .errand-item__header { display: flex; justify-content: space-between; align-items: center; }
-.errand-item__title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.errand-item__cost { font-size: 28rpx; color: var(--danger); font-weight: 600; margin-left: 16rpx; }
+.errand-item__title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.errand-item__cost { font-size: var(--fs-28); color: var(--danger); font-weight: 600; margin-left: 16rpx; }
 .errand-item__meta { display: flex; justify-content: space-between; margin-top: 8rpx; }
-.errand-item__publisher { font-size: 24rpx; color: var(--text-tertiary); }
-.errand-item__time { font-size: 24rpx; color: var(--text-disabled); }
-.errand-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
+.errand-item__publisher { font-size: var(--fs-24); color: var(--text-tertiary); }
+.errand-item__time { font-size: var(--fs-24); color: var(--text-disabled); }
+.errand-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: var(--fs-26); }
 </style>

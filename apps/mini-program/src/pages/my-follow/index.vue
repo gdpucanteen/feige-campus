@@ -3,7 +3,7 @@
     <CustomNavBar :title="t('我的关注')" show-back />
     <!-- AL1: 搜索栏 -->
     <view class="my-follow__search">
-      <text class="my-follow__search-icon">🔍</text>
+      <view class="my-follow__search-icon fi fi--md fi-search" />
       <input v-model="searchKey" class="my-follow__search-input" :placeholder="t('搜索关注的人...')" />
     </view>
     <!-- 骨架屏 -->
@@ -19,7 +19,7 @@
         :key="item.userId"
         class="my-follow__item"
       >
-        <view class="my-follow__user" @tap="goUserHome(item.userId)">
+        <view class="my-follow__user t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goUserHome(item.userId)">
           <image
             v-if="item.headimgUrl"
             class="my-follow__avatar"
@@ -161,12 +161,12 @@ const goUserHome = (userId: string) => {
 
   /* AL1: 搜索栏 */
   &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx; height: 64rpx; background: var(--bg-card); border-radius: var(--radius-full); padding: 0 24rpx; }
-  &__search-icon { font-size: 28rpx; }
-  &__search-input { flex: 1; font-size: 26rpx; color: var(--text-primary); }
+  &__search-icon { font-size: var(--fs-28); }
+  &__search-input { flex: 1; font-size: var(--fs-26); color: var(--text-primary); }
 
   /* AL1: 互关标记 */
   &__name-row { display: flex; align-items: center; gap: 8rpx; }
-  &__mutual { font-size: 18rpx; color: var(--accent); background: var(--accent-bg); padding: 2rpx 8rpx; border-radius: var(--radius-xs); }
+  &__mutual { font-size: var(--fs-18); color: var(--accent); background: var(--accent-bg); padding: 2rpx 8rpx; border-radius: var(--radius-xs); }
 
   &__item {
     display: flex; align-items: center; justify-content: space-between;
@@ -180,20 +180,20 @@ const goUserHome = (userId: string) => {
     &--placeholder {
       background: var(--accent); color: var(--accent-contrast);
       display: flex; align-items: center; justify-content: center;
-      font-size: 32rpx;
+      font-size: var(--fs-32);
     }
   }
 
   &__info { flex: 1; margin-left: 20rpx; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
-  &__name { font-size: 30rpx; font-weight: 500; color: var(--text-primary); }
-  &__intro { font-size: 24rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__name { font-size: var(--fs-30); font-weight: 500; color: var(--text-primary); }
+  &__intro { font-size: var(--fs-24); color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   &__btn {
-    font-size: 24rpx; padding: 12rpx 24rpx; border-radius: var(--radius-full);
+    font-size: var(--fs-24); padding: 12rpx 24rpx; border-radius: var(--radius-full);
     background: var(--bg-hover); color: var(--text-secondary); border: none; line-height: 1.5;
     flex-shrink: 0; margin-left: 16rpx;
   }
 
-  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
+  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: var(--fs-24); }
 }
 </style>

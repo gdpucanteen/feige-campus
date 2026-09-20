@@ -5,7 +5,7 @@
       <text class="sevenday__title">{{ p.title || '七日情侣' }}</text>
       <text class="sevenday__desc">{{ p.desc || '匹配你的专属缘分' }}</text>
     </view>
-    <view class="sevenday__action" @tap="goSevenDay">
+    <view class="sevenday__action t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="goSevenDay">
       <text class="sevenday__btn">{{ matchState === 1 ? '查看匹配' : '去报名' }}</text>
     </view>
   </view>
@@ -41,10 +41,10 @@ const goSevenDay = () => {
 </script>
 
 <style scoped>
-.sevenday__icon { font-size: 56rpx; }
+.sevenday__icon { font-size: var(--fs-56); }
 .sevenday__content { flex: 1; }
-.sevenday__title { font-size: 32rpx; font-weight: 700; color: #ec4899; display: block; }
-.sevenday__desc { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
+.sevenday__title { font-size: var(--fs-32); font-weight: 700; color: #ec4899; display: block; }
+.sevenday__desc { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-top: 4rpx; }
 .sevenday__action { padding: 12rpx 32rpx; background: #ec4899; border-radius: 32rpx; }
-.sevenday__btn { font-size: 26rpx; color: #fff; }
+.sevenday__btn { font-size: var(--fs-26); color: #fff; }
 </style>

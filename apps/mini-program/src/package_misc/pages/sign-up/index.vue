@@ -7,7 +7,7 @@
     </view>
 
     <view v-else-if="!activity" class="sign-up-page__empty">
-      <text style="font-size: 80rpx">❓</text>
+      <view class="medal medal--accent"><view class="fi fi--xl fi-question" /></view>
       <text class="sign-up-page__empty-text">{{ t('活动不存在或已结束') }}</text>
     </view>
 
@@ -63,7 +63,7 @@
 
       <!-- 已报名状态 -->
       <view v-else-if="hasSignedUp" class="sign-up-page__signed">
-        <text style="font-size: 80rpx">✅</text>
+        <view class="medal medal--success"><view class="fi fi--xl fi-check" /></view>
         <text class="sign-up-page__signed-text">{{ t('您已成功报名') }}</text>
 
         <!-- P0-7: 签到码卡片（大字号便于现场出示） -->
@@ -92,7 +92,7 @@
       </view>
 
       <view v-else class="sign-up-page__ended">
-        <text style="font-size: 80rpx">🏁</text>
+        <view class="medal"><view class="fi fi--xl fi-flag" /></view>
         <text class="sign-up-page__ended-text">{{ t('活动已结束报名') }}</text>
       </view>
 
@@ -416,38 +416,38 @@ useShareTimeline(() => ({
 <style lang="scss">
 .sign-up-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__loading, &__empty, &__ended { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
-  &__empty-text, &__ended-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__loading, &__empty, &__ended { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: var(--fs-28); }
+  &__empty-text, &__ended-text { font-size: var(--fs-28); color: var(--text-tertiary); margin-top: 16rpx; }
   &__content { padding: 16rpx; }
-  &__info { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
+  &__info { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
   &__img { width: 100%; height: 240rpx; border-radius: 12rpx; margin-bottom: 16rpx; }
-  &__title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__title { font-size: var(--fs-32); font-weight: 700; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__meta { display: flex; flex-wrap: wrap; gap: 24rpx; }
   &__meta-item { display: flex; flex-direction: column; gap: 4rpx; }
-  &__meta-label { font-size: 22rpx; color: var(--text-tertiary); }
-  &__meta-value { font-size: 28rpx; color: var(--text-primary); font-weight: 600; }
-  &__form { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
-  &__form-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__meta-label { font-size: var(--fs-22); color: var(--text-tertiary); }
+  &__meta-value { font-size: var(--fs-28); color: var(--text-primary); font-weight: 600; }
+  &__form { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
+  &__form-title { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__form-item { margin-bottom: 20rpx; }
-  &__form-label { font-size: 26rpx; color: var(--text-secondary); display: block; margin-bottom: 8rpx; }
-  &__form-input { width: 100%; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
-  &__form-textarea { width: 100%; height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx 24rpx; font-size: 28rpx; box-sizing: border-box; }
+  &__form-label { font-size: var(--fs-26); color: var(--text-secondary); display: block; margin-bottom: 8rpx; }
+  &__form-input { width: 100%; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: var(--fs-28); box-sizing: border-box; }
+  &__form-textarea { width: 100%; height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx 24rpx; font-size: var(--fs-28); box-sizing: border-box; }
   &__action { padding: 16rpx 0; }
-  &__submit-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: var(--accent); color: #fff; font-size: 32rpx; border: none; }
+  &__submit-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: var(--accent); color: #fff; font-size: var(--fs-32); border: none; }
   &__signed { display: flex; flex-direction: column; align-items: center; padding: 80rpx 0; gap: 24rpx; }
-  &__signed-text { font-size: 32rpx; color: var(--success); font-weight: 600; }
+  &__signed-text { font-size: var(--fs-32); color: var(--success); font-weight: 600; }
   // P0-7: 签到码卡片 — 大字号便于现场出示
   &__code-card { width: 80%; display: flex; flex-direction: column; align-items: center; gap: 12rpx; padding: 32rpx 24rpx; background: rgba(79, 70, 229, 0.08); border-radius: 16rpx; box-sizing: border-box; }
-  &__code-label { font-size: 24rpx; color: var(--accent-light); }
-  &__code-value { font-size: 72rpx; font-weight: 700; color: var(--accent); letter-spacing: 12rpx; line-height: 1.2; }
-  &__code-tip { font-size: 22rpx; color: var(--text-tertiary); }
-  &__code-done { font-size: 24rpx; color: var(--success); font-weight: 600; }
-  &__checkin-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #00b894; color: #fff; font-size: 28rpx; border: none; }
+  &__code-label { font-size: var(--fs-24); color: var(--accent-light); }
+  &__code-value { font-size: var(--fs-72); font-weight: 700; color: var(--accent); letter-spacing: 12rpx; line-height: 1.2; }
+  &__code-tip { font-size: var(--fs-22); color: var(--text-tertiary); }
+  &__code-done { font-size: var(--fs-24); color: var(--success); font-weight: 600; }
+  &__checkin-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #00b894; color: #fff; font-size: var(--fs-28); border: none; }
   &__checkin-btn--guide { background: var(--accent); }
   // P0-7/V5-R2-F2: 组织者核销入口（顶部常驻，不依赖已报名状态）
-  &__owner-entry { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; align-items: center; gap: 12rpx; }
-  &__owner-tip { font-size: 22rpx; color: var(--text-tertiary); }
-  &__owner-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: var(--accent); font-size: 28rpx; border: 1rpx solid var(--accent); }
-  &__cancel-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: var(--danger); font-size: 28rpx; border: 1rpx solid var(--danger); }
+  &__owner-entry { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; align-items: center; gap: 12rpx; }
+  &__owner-tip { font-size: var(--fs-22); color: var(--text-tertiary); }
+  &__owner-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: var(--bg-card); color: var(--accent); font-size: var(--fs-28); border: 1rpx solid var(--accent); }
+  &__cancel-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: var(--bg-card); color: var(--danger); font-size: var(--fs-28); border: 1rpx solid var(--danger); }
 }
 </style>

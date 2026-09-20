@@ -4,7 +4,7 @@
     <!-- 搜索框 -->
     <view class="search-bar">
       <input v-model="searchKey" class="search-input" :placeholder="t('搜索昵称')" @confirm="loadData" />
-      <text class="search-btn" @tap="loadData">{{ t('搜索') }}</text>
+      <text class="search-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="loadData">{{ t('搜索') }}</text>
     </view>
 
     <!-- 操作按钮 -->
@@ -12,7 +12,7 @@
       <text class="action-text">{{ t('已报名') }} {{ appliedCount }} {{ t('人') }}</text>
       <text class="action-text">{{ t('已确认') }} {{ confirmedCount }} {{ t('人') }}</text>
       <!-- BUG-8修复: 后端 updatePartyStatus 仅做状态 CAS（0=关闭），无删除语义，文案改为"关闭组局" -->
-      <view class="delete-btn" @tap="handleCloseParty">{{ t('关闭组局') }}</view>
+      <view class="delete-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="handleCloseParty">{{ t('关闭组局') }}</view>
     </view>
 
     <!-- 参加人员列表 -->
@@ -24,9 +24,9 @@
           <text class="member-time">{{ t('报名时间') }} {{ formatTime(item.joinTime) }}</text>
         </view>
         <view class="member-actions">
-          <view v-if="item.state === 1" class="confirm-btn" @tap="handleApprove(item)">{{ t('确认') }}</view>
+          <view v-if="item.state === 1" class="confirm-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="handleApprove(item)">{{ t('确认') }}</view>
           <text v-if="item.state === 2" class="confirmed-text">{{ t('已确认') }}</text>
-          <view class="kick-btn" @tap="handleReject(item)">{{ t('踢出') }}</view>
+          <view class="kick-btn t-press" hover-class="h-pill" :hover-start-time="0" :hover-stay-time="90" @tap="handleReject(item)">{{ t('踢出') }}</view>
         </view>
       </view>
       <view v-if="list.length === 0" class="empty"><text>{{ t('暂无报名人员') }}</text></view>
@@ -147,45 +147,45 @@ const formatTime = (t: string) => {
 <style lang="scss">
 .manage-page { min-height: 100vh; background: var(--bg-primary); }
 .search-bar {
-  display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff;
+  display: flex; align-items: center; padding: 16rpx 24rpx; background: var(--bg-card);
   border-bottom: 1rpx solid var(--border-light);
 }
 .search-input {
   flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx;
-  padding: 0 24rpx; font-size: 28rpx;
+  padding: 0 24rpx; font-size: var(--fs-28);
 }
-.search-btn { margin-left: 16rpx; color: var(--accent); font-size: 28rpx; padding: 8rpx 16rpx; }
+.search-btn { margin-left: 16rpx; color: var(--accent); font-size: var(--fs-28); padding: 8rpx 16rpx; }
 
 .action-bar {
   display: flex; align-items: center; justify-content: flex-end; gap: 24rpx;
   padding: 16rpx 24rpx;
 }
-.action-text { font-size: 24rpx; color: var(--text-secondary); }
+.action-text { font-size: var(--fs-24); color: var(--text-secondary); }
 .delete-btn {
-  background: rgba(245, 158, 11, 0.10); color: var(--price); font-size: 24rpx;
+  background: var(--warning-bg); color: var(--price); font-size: var(--fs-24);
   padding: 8rpx 20rpx; border-radius: 8rpx;
 }
 
 .list-scroll { height: calc(100vh - 280rpx); }
 .member-card {
-  display: flex; align-items: center; background: #fff; border-radius: 16rpx;
+  display: flex; align-items: center; background: var(--bg-card); border-radius: 16rpx;
   padding: 24rpx; margin: 12rpx 16rpx;
 }
 .member-avatar { width: 100rpx; height: 100rpx; border-radius: 50%; background: var(--border-light); }
 .member-info { flex: 1; margin-left: 20rpx; }
-.member-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
-.member-time { font-size: 24rpx; color: var(--text-tertiary); margin-top: 8rpx; display: block; }
+.member-name { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; }
+.member-time { font-size: var(--fs-24); color: var(--text-tertiary); margin-top: 8rpx; display: block; }
 .member-actions { display: flex; align-items: center; gap: 12rpx; }
 .confirm-btn {
-  background: var(--accent); color: #fff; font-size: 24rpx;
+  background: var(--accent); color: #fff; font-size: var(--fs-24);
   padding: 8rpx 20rpx; border-radius: 8rpx;
 }
-.confirmed-text { font-size: 24rpx; color: var(--success); padding: 8rpx 20rpx; }
+.confirmed-text { font-size: var(--fs-24); color: var(--success); padding: 8rpx 20rpx; }
 .kick-btn {
-  background: rgba(245, 158, 11, 0.10); color: var(--price); font-size: 24rpx;
+  background: var(--warning-bg); color: var(--price); font-size: var(--fs-24);
   padding: 8rpx 20rpx; border-radius: 8rpx;
 }
 
-.empty { text-align: center; padding: 120rpx; color: var(--text-disabled); font-size: 28rpx; }
-.loading-text { text-align: center; padding: 32rpx; color: var(--text-disabled); font-size: 24rpx; }
+.empty { text-align: center; padding: 120rpx; color: var(--text-disabled); font-size: var(--fs-28); }
+.loading-text { text-align: center; padding: 32rpx; color: var(--text-disabled); font-size: var(--fs-24); }
 </style>

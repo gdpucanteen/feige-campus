@@ -3,37 +3,37 @@
     <CustomNavBar :title="t('交易中心')" show-back />
     <!-- 统计卡片 -->
     <view class="sh-center__stats">
-      <view class="sh-center__stat-item" @tap="switchTab('onsale')">
+      <view class="sh-center__stat-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchTab('onsale')">
         <text class="sh-center__stat-num">{{ stats.onSale }}</text>
         <text class="sh-center__stat-label">{{ t('在售中') }}</text>
       </view>
-      <view class="sh-center__stat-item" @tap="switchTab('sold')">
+      <view class="sh-center__stat-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchTab('sold')">
         <text class="sh-center__stat-num">{{ stats.sold }}</text>
         <text class="sh-center__stat-label">{{ t('已售出') }}</text>
       </view>
-      <view class="sh-center__stat-item" @tap="switchTab('bought')">
+      <view class="sh-center__stat-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchTab('bought')">
         <text class="sh-center__stat-num">{{ stats.bought }}</text>
         <text class="sh-center__stat-label">{{ t('已购买') }}</text>
       </view>
     </view>
     <!-- 资金/订单入口 -->
     <view class="sh-center__finance">
-      <view class="sh-center__finance-item" @tap="goIncome">
-        <text class="sh-center__finance-icon">💰</text>
+      <view class="sh-center__finance-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goIncome">
+        <view class="sh-center__finance-icon fi fi--md fi-wallet" />
         <text class="sh-center__finance-label">{{ t('收入明细') }}</text>
       </view>
-      <view class="sh-center__finance-item" @tap="goSpending">
-        <text class="sh-center__finance-icon">📊</text>
+      <view class="sh-center__finance-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goSpending">
+        <view class="sh-center__finance-icon fi fi--md fi-chart" />
         <text class="sh-center__finance-label">{{ t('支出明细') }}</text>
       </view>
-      <view class="sh-center__finance-item" @tap="goOrderCenter">
+      <view class="sh-center__finance-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goOrderCenter">
         <text class="sh-center__finance-icon">🧾</text>
         <text class="sh-center__finance-label">{{ t('订单中心') }}</text>
       </view>
     </view>
     <!-- Tab 切换 — P0 升级: 在售/已卖出/我买到的/收藏/浏览历史 -->
     <view class="sh-center__tabs">
-      <view v-for="tab in tabs" :key="tab.value" class="sh-center__tab-item" @tap="switchTab(tab.value)">
+      <view v-for="tab in tabs" :key="tab.value" class="sh-center__tab-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchTab(tab.value)">
         <text :class="['sh-center__tab', { 'sh-center__tab--active': activeTab === tab.value }]">{{ tab.label }}</text>
         <view v-if="tab.value === 'sold' && refundPendingCount > 0" class="sh-center__tab-badge">
           {{ refundPendingCount > 99 ? '99+' : refundPendingCount }}
@@ -47,10 +47,10 @@
       <Skeleton v-if="firstLoading" type="post-list" :count="4" />
       <template v-else>
         <view v-for="item in list" :key="item.id" class="sh-center__card">
-          <view class="sh-center__card-main" @tap="goDetail(item.id)">
+          <view class="sh-center__card-main t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
             <image v-if="thumbOf(item)" class="sh-center__card-img" :src="thumbOf(item)" mode="aspectFill" />
             <view v-else class="sh-center__card-img sh-center__card-img--empty">
-              <text>📦</text>
+              <view class="fi fi--md fi-box" />
             </view>
             <view class="sh-center__card-body">
               <text class="sh-center__card-title">{{ item.orderTitle }}</text>
@@ -95,8 +95,8 @@
     </scroll-view>
 
     <!-- 通用输入弹窗（BUG-13 模式: showModal editable 部分微信版本不兼容） -->
-    <view v-if="dialog.visible" class="sh-dialog" @tap="closeDialog">
-      <view class="sh-dialog__content" @tap.stop>
+    <view v-if="dialog.visible" class="sh-dialog t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="closeDialog">
+      <view class="sh-dialog__content t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="sh-dialog__title">{{ dialog.title }}</view>
         <view v-if="dialog.hint" class="sh-dialog__hint">{{ dialog.hint }}</view>
         <textarea v-if="dialog.mode === 'textarea'" v-model="dialog.value" class="sh-dialog__textarea"
@@ -599,39 +599,39 @@ const goEmptyAction = () => {
 
   &__stats { display: flex; background: linear-gradient(135deg, var(--accent), var(--accent-light)); padding: var(--space-md) 0; }
   &__stat-item { flex: 1; display: flex; flex-direction: column; align-items: center; }
-  &__stat-num { font-size: 40rpx; font-weight: 700; color: var(--accent-contrast); }
-  &__stat-label { font-size: 24rpx; color: rgba(255, 255, 255, 0.8); margin-top: 4rpx; }
+  &__stat-num { font-size: var(--fs-40); font-weight: 700; color: var(--accent-contrast); }
+  &__stat-label { font-size: var(--fs-24); color: rgba(255, 255, 255, 0.8); margin-top: 4rpx; }
 
   &__finance { display: flex; background: var(--bg-card); padding: var(--space-sm) 0; margin-bottom: var(--space-xs); }
   &__finance-item { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--space-xs); }
-  &__finance-icon { font-size: 40rpx; }
-  &__finance-label { font-size: 24rpx; color: var(--text-secondary); }
+  &__finance-icon { font-size: var(--fs-40); }
+  &__finance-label { font-size: var(--fs-24); color: var(--text-secondary); }
 
   &__tabs { display: flex; background: var(--bg-card); border-bottom: 1rpx solid var(--bg-primary); }
   &__tab-item { flex: 1; position: relative; display: flex; justify-content: center; }
-  &__tab { text-align: center; padding: var(--space-sm) 0; font-size: 26rpx; color: var(--text-tertiary); position: relative; }
+  &__tab { text-align: center; padding: var(--space-sm) 0; font-size: var(--fs-26); color: var(--text-tertiary); position: relative; }
   &__tab--active { color: var(--accent); font-weight: 600;
     &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 4rpx; background: var(--accent); border-radius: var(--radius-xs); }
   }
-  &__tab-badge { position: absolute; top: 4rpx; right: 4rpx; min-width: 32rpx; height: 32rpx; line-height: 32rpx; padding: 0 8rpx; box-sizing: border-box; text-align: center; font-size: 20rpx; color: #fff; background: var(--danger); border-radius: var(--radius-full); }
+  &__tab-badge { position: absolute; top: 4rpx; right: 4rpx; min-width: 32rpx; height: 32rpx; line-height: 32rpx; padding: 0 8rpx; box-sizing: border-box; text-align: center; font-size: var(--fs-20); color: #fff; background: var(--danger); border-radius: var(--radius-full); }
 
   &__scroll { flex: 1; height: calc(100vh - 460rpx); }
 
   &__card { background: var(--bg-card); margin: var(--space-xs) var(--space-sm); border-radius: var(--radius-lg); padding: var(--space-sm); }
   &__card-main { display: flex; gap: var(--space-sm); }
   &__card-img { width: 180rpx; height: 180rpx; border-radius: var(--radius-md); flex-shrink: 0; background: var(--bg-primary);
-    &--empty { display: flex; align-items: center; justify-content: center; font-size: 56rpx; }
+    &--empty { display: flex; align-items: center; justify-content: center; font-size: var(--fs-56); }
   }
   &__card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-xs); }
-  &__card-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  &__card-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   &__card-meta { display: flex; justify-content: space-between; align-items: baseline; }
-  &__card-price { font-size: 32rpx; color: var(--price); font-weight: 700; }
-  &__card-time { font-size: 22rpx; color: var(--text-tertiary); }
+  &__card-price { font-size: var(--fs-32); color: var(--price); font-weight: 700; }
+  &__card-time { font-size: var(--fs-22); color: var(--text-tertiary); }
   &__card-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
-  &__appeal { flex-basis: 100%; font-size: 22rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__delivery-line { flex-basis: 100%; font-size: 22rpx; color: var(--text-secondary); word-break: break-all; }
+  &__appeal { flex-basis: 100%; font-size: var(--fs-22); color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__delivery-line { flex-basis: 100%; font-size: var(--fs-22); color: var(--text-secondary); word-break: break-all; }
 
-  &__badge { font-size: 22rpx; padding: 4rpx 12rpx; border-radius: var(--radius-sm); align-self: flex-start;
+  &__badge { font-size: var(--fs-22); padding: 4rpx 12rpx; border-radius: var(--radius-sm); align-self: flex-start;
     &--success { color: var(--success); background: var(--success-bg); }
     &--warning { color: var(--warning); background: var(--warning-bg); }
     &--danger { color: var(--danger); background: var(--danger-bg); }
@@ -640,15 +640,15 @@ const goEmptyAction = () => {
   }
 
   &__card-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: 1rpx solid var(--bg-primary); }
-  &__act { font-size: 24rpx; height: 56rpx; line-height: 54rpx; padding: 0 var(--space-md); margin: 0; border-radius: var(--radius-full); border: none;
+  &__act { font-size: var(--fs-24); height: 56rpx; line-height: 54rpx; padding: 0 var(--space-md); margin: 0; border-radius: var(--radius-full); border: none;
     &--primary { background: var(--accent); color: var(--accent-contrast); }
     &--outline { background: transparent; color: var(--accent); border: 1rpx solid var(--accent); }
     &--danger { background: transparent; color: var(--danger); border: 1rpx solid var(--danger); }
   }
 
   &__empty { padding: var(--space-xl) 0; }
-  &__loading { text-align: center; padding: var(--space-sm); font-size: 24rpx; color: var(--text-tertiary); }
-  &__no-more { text-align: center; padding: var(--space-sm); font-size: 24rpx; color: var(--text-tertiary); }
+  &__loading { text-align: center; padding: var(--space-sm); font-size: var(--fs-24); color: var(--text-tertiary); }
+  &__no-more { text-align: center; padding: var(--space-sm); font-size: var(--fs-24); color: var(--text-tertiary); }
 }
 
 /* 通用输入弹窗 */
@@ -658,12 +658,12 @@ const goEmptyAction = () => {
   display: flex; align-items: center; justify-content: center;
 
   &__content { width: 80%; background: var(--bg-card); border-radius: var(--radius-xl); padding: var(--space-md); }
-  &__title { font-size: 32rpx; font-weight: 600; text-align: center; margin-bottom: var(--space-sm); color: var(--text-primary); }
-  &__hint { font-size: 24rpx; color: var(--text-tertiary); text-align: center; margin-bottom: var(--space-sm); }
-  &__textarea { width: 100%; min-height: 160rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: var(--space-sm); font-size: 28rpx; color: var(--text-primary); box-sizing: border-box; }
-  &__input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: 0 var(--space-sm); font-size: 28rpx; color: var(--text-primary); box-sizing: border-box; }
+  &__title { font-size: var(--fs-32); font-weight: 600; text-align: center; margin-bottom: var(--space-sm); color: var(--text-primary); }
+  &__hint { font-size: var(--fs-24); color: var(--text-tertiary); text-align: center; margin-bottom: var(--space-sm); }
+  &__textarea { width: 100%; min-height: 160rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: var(--space-sm); font-size: var(--fs-28); color: var(--text-primary); box-sizing: border-box; }
+  &__input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: 0 var(--space-sm); font-size: var(--fs-28); color: var(--text-primary); box-sizing: border-box; }
   &__actions { display: flex; gap: var(--space-sm); margin-top: var(--space-sm); }
-  &__btn { flex: 1; height: 72rpx; line-height: 72rpx; border-radius: var(--radius-full); font-size: 28rpx; border: none; padding: 0;
+  &__btn { flex: 1; height: 72rpx; line-height: 72rpx; border-radius: var(--radius-full); font-size: var(--fs-28); border: none; padding: 0;
     &--cancel { background: var(--bg-primary); color: var(--text-secondary); }
     &--confirm { background: var(--accent); color: var(--accent-contrast); }
   }

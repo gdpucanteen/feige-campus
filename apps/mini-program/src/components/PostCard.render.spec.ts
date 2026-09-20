@@ -92,20 +92,21 @@ describe('PostCard 组件渲染', () => {
     expect(wrapper.text()).toContain('校园杂谈')
   })
 
-  it('未点赞时应显示空心emoji', () => {
+  it('未点赞时应显示空心爱心图标', () => {
     const wrapper = mount(PostCard, {
       props: { content: { ...mockContent, liked: false } },
       global: { plugins: [i18n] },
     })
-    expect(wrapper.text()).toContain('🤍')
+    expect(wrapper.find('.fi-heart').exists()).toBe(true)
+    expect(wrapper.find('.fi-heart-fill').exists()).toBe(false)
   })
 
-  it('已点赞时应显示实心emoji', () => {
+  it('已点赞时应显示实心爱心图标', () => {
     const wrapper = mount(PostCard, {
       props: { content: { ...mockContent, liked: true } },
       global: { plugins: [i18n] },
     })
-    expect(wrapper.text()).toContain('❤️')
+    expect(wrapper.find('.fi-heart-fill').exists()).toBe(true)
   })
 
   it('卡片根元素应正确渲染并携带 contentId', async () => {

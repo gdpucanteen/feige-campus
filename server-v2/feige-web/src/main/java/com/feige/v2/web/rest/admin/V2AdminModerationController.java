@@ -19,6 +19,7 @@ import com.feige.v2.identity.application.RequestContext;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.rating.CourseRating;
 import com.feige.v2.platform.rating.RatingApplicationService;
 import com.feige.v2.web.error.TraceIdFilter;
@@ -42,6 +43,13 @@ import org.springframework.web.bind.annotation.RestController;
  * 由身份上下文的服务端快照（{@code snapshotFor}）提供，不读请求体。
  * 账号动作（封禁/解封）走 identity 的 {@code banAccount/unbanAccount}（内部有 MFA 门禁与审计）；
  * 评价裁决走 rating 的 hide/restore。三类动作都收窄在本校聚合上，跨校资源在领域层得到 404/403。
+ *
+ * <p><b>每条动作都要落 {@code operation_audit} 并回填 {@code auditLogId}</b>（契约
+ * {@code AdminActionReceipt.auditLogId} 必填）：顺序是"领域动作成功 → 写审计行 → 出回执"。
+ * 反过来先写审计就会留下"记了却没做"的假事实，比少一行更糟。审计校验只到契约承诺的强度
+ * （理由长度下限见 {@code AdminAuditService} javadoc），所以不存在"动作已生效、回执却因
+ * 审计校验失败而 500"的中间态；真要把这一格也消掉，需要 web 层与领域共用一个事务边界，
+ * 那是资金边界工程（台账 §16.2）而不是本层能顺手加的东西。
  */
 @RestController
 @RequestMapping("/api/v2/admin")
@@ -51,14 +59,17 @@ public class V2AdminModerationController {
     private final IdentityApplicationService identity;
     private final RatingApplicationService ratings;
     private final StudentVerificationApplicationService profiles;
+    private final AdminAuditService adminAudit;
 
     public V2AdminModerationController(ContentApplicationService contents, IdentityApplicationService identity,
                                        RatingApplicationService ratings,
-                                       StudentVerificationApplicationService profiles) {
+                                       StudentVerificationApplicationService profiles,
+                                       AdminAuditService adminAudit) {
         this.contents = contents;
         this.identity = identity;
         this.ratings = ratings;
         this.profiles = profiles;
+        this.adminAudit = adminAudit;
     }
 
     // ------------------------------------------------------------------ 内容审核
@@ -81,8 +92,36 @@ public class V2AdminModerationController {
             case RESTORE -> result = contents.moderate(ctx, body.contentId(), Moderation.UNHIDE, body.reason());
             default -> throw ErrorCode.VALIDATION_FAILED.of("未知内容动作: " + body.action());
         }
-        return new ActionReceipt(result.contentId().value(), body.action().name(), "APPLIED", V2Wire.tenant(actor.tenantId()),
-                result.requiresReview() ? "已提交复核队列" : null, null);
+        var entry = adminAudit.record(actor, auditAction(body.action()), "content", result.contentId(),
+                body.reason(), null, null, contentOutcome(result), V2AdminRequests.clientIp(request),
+                TraceIdFilter.of(request));
+        return new ActionReceipt(result.contentId().value(), body.action().name(), "APPLIED", entry.id().value(),
+                V2Wire.tenant(actor.tenantId()),
+                result.requiresReview() ? "已提交复核队列" : null, entry.occurredAt());
+    }
+
+    /** 内容动作 → 审计动作目录：一行一条，动作码必须能按 {@code GET /admin/audit-logs} 检索。 */
+    private static AdminAuditService.SensitiveAction auditAction(ContentAction action) {
+        return switch (action) {
+            case APPROVE -> AdminAuditService.SensitiveAction.CONTENT_APPROVE;
+            case REJECT -> AdminAuditService.SensitiveAction.CONTENT_REJECT;
+            case TOP -> AdminAuditService.SensitiveAction.CONTENT_TOP;
+            case UNTOP -> AdminAuditService.SensitiveAction.CONTENT_UNTOP;
+            case FOLD -> AdminAuditService.SensitiveAction.CONTENT_FOLD;
+            case UNFOLD -> AdminAuditService.SensitiveAction.CONTENT_UNFOLD;
+            case DELETE -> AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE;
+            case RESTORE -> AdminAuditService.SensitiveAction.CONTENT_RESTORE;
+        };
+    }
+
+    /**
+     * 审计摘要只写状态事实：幂等重放（{@code replay=true}，结果里没有新状态）必须与首次执行
+     * 可区分，否则审计查询会把一次重放读成一次二次执行。
+     */
+    private static String contentOutcome(ContentOperationResult result) {
+        return result.replay()
+                ? "replayed=true"
+                : "status=" + result.status() + " revision=" + result.revision();
     }
 
     public enum ContentAction {
@@ -102,10 +141,12 @@ public class V2AdminModerationController {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         RequestContext ctx = V2Requests.context(request);
         return switch (body.action()) {
-            case DISABLE -> toReceipt(identity.banAccount(admin, ctx,
-                    new BanCommand(body.userId(), body.reason(), body.otpCode())), body);
-            case ENABLE -> toReceipt(identity.unbanAccount(admin, ctx,
-                    new UnbanCommand(body.userId(), body.reason(), body.otpCode())), body);
+            case DISABLE -> userReceipt(admin, body, identity.banAccount(admin, ctx,
+                    new BanCommand(body.userId(), body.reason(), body.otpCode())),
+                    AdminAuditService.SensitiveAction.ACCOUNT_BAN, request);
+            case ENABLE -> userReceipt(admin, body, identity.unbanAccount(admin, ctx,
+                    new UnbanCommand(body.userId(), body.reason(), body.otpCode())),
+                    AdminAuditService.SensitiveAction.ACCOUNT_ENABLE, request);
             case RESET_CREDENTIAL, REVOKE_SESSIONS, GRANT_MODERATOR, REVOKE_MODERATOR ->
                     throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
                             "账号动作 " + body.action() + " 的用例尚未装配（identity 仅有封禁/解封入口）");
@@ -121,9 +162,13 @@ public class V2AdminModerationController {
         }
     }
 
-    private static ActionReceipt toReceipt(com.feige.v2.identity.domain.Account account, UserActionRequest body) {
-        return new ActionReceipt(account.accountId().value(), body.action().name(), "APPLIED", V2Wire.tenant(account.tenantId()),
-                null, account.updatedAt());
+    private ActionReceipt userReceipt(ActiveTenant admin, UserActionRequest body,
+                                      com.feige.v2.identity.domain.Account account,
+                                      AdminAuditService.SensitiveAction action, HttpServletRequest request) {
+        var entry = adminAudit.record(admin, action, "account", account.accountId(), body.reason(), null,
+                null, "status=" + account.status(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new ActionReceipt(account.accountId().value(), body.action().name(), "APPLIED", entry.id().value(),
+                V2Wire.tenant(account.tenantId()), null, entry.occurredAt());
     }
 
     // ------------------------------------------------------------------ 评价裁决
@@ -155,8 +200,8 @@ public class V2AdminModerationController {
 
     // ------------------------------------------------------------------ 私有
 
-    public record ActionReceipt(String receiptId, String action, String state, String tenantId, String message,
-                                Instant occurredAt) {
+    public record ActionReceipt(String receiptId, String action, String state, String auditLogId, String tenantId,
+                                String message, Instant occurredAt) {
     }
 
     /**

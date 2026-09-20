@@ -4,8 +4,8 @@
     <scroll-view scroll-y class="rating-category-page__scroll" @scrolltolower="loadMore">
       <!-- BUG-10修复: 后端 RatingCategory 字段为 id/categoryName/categoryIcon/sortOrder，
            原先读 categoryId/color/emoji/description 导致 key 恒 undefined、跳转分类过滤失效 -->
-      <view v-for="cat in list" :key="cat.id" class="rating-category-page__card"
-        @tap="goObjectList(cat.id, cat.categoryName)">
+      <view v-for="cat in list" :key="cat.id" class="rating-category-page__card t-press"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="goObjectList(cat.id, cat.categoryName)">
         <view class="rating-category-page__icon">
           <text style="font-size: 40rpx; color: #fff">{{ cat.categoryIcon || '📊' }}</text>
         </view>
@@ -15,7 +15,7 @@
         <text class="rating-category-page__arrow">›</text>
       </view>
       <view v-if="list.length === 0 && !loading" class="rating-category-page__empty">
-        <text style="font-size: 80rpx">📋</text>
+        <view class="medal"><view class="fi fi--xl fi-clipboard" /></view>
         <text class="rating-category-page__empty-text">{{ t('暂无评分分类') }}</text>
       </view>
     </scroll-view>
@@ -63,13 +63,13 @@ const goObjectList = (categoryId: number | string, name: string) => {
 .rating-category-page {
   min-height: 100vh; background: var(--bg-primary);
   &__scroll { height: calc(100vh - 140rpx); }
-  &__card { display: flex; align-items: center; background: #fff; margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__card { display: flex; align-items: center; background: var(--bg-card); margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
   &__icon { width: 80rpx; height: 80rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
   &__info { flex: 1; margin-left: 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
-  &__desc { font-size: 24rpx; color: var(--text-tertiary); }
-  &__arrow { font-size: 36rpx; color: var(--text-disabled); }
+  &__name { font-size: var(--fs-30); font-weight: 600; color: var(--text-primary); }
+  &__desc { font-size: var(--fs-24); color: var(--text-tertiary); }
+  &__arrow { font-size: var(--fs-36); color: var(--text-disabled); }
   &__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__empty-text { font-size: var(--fs-28); color: var(--text-tertiary); margin-top: 16rpx; }
 }
 </style>

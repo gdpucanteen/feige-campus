@@ -31,6 +31,9 @@ import com.feige.v2.platform.schedule.ScheduleApplicationService;
 /**
  * 管理端订单强操作与课程导入的交付面行为：每条路由 happy path + 未认证 401 + 跨租户拒绝
  * （跨校订单在两套订单状态机里按 findByIdInTenant 谓词得到 404，不区分"不存在"与"别校的"）。
+ *
+ * <p>审计网关用真 {@code AdminAuditService} + 记录型替身：每条强操作必须留下**恰好一行**
+ * {@code operation_audit}，且其 id 原样回填进回执的 {@code auditLogId}（契约必填字段）。
  */
 @DisplayName("管理端订单强操作 / 课程导入")
 class V2AdminOrderControllerTest {
@@ -41,6 +44,7 @@ class V2AdminOrderControllerTest {
     private TradeApplicationService trades;
     private ErrandApplicationService errands;
     private ScheduleApplicationService schedule;
+    private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
 
     @BeforeEach
@@ -48,8 +52,9 @@ class V2AdminOrderControllerTest {
         trades = mock(TradeApplicationService.class);
         errands = mock(ErrandApplicationService.class);
         schedule = mock(ScheduleApplicationService.class);
+        audit = new V2AdminEndpointHarness.RecordingAudit();
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminOrderController(trades, errands, schedule),
+                new V2AdminOrderController(trades, errands, schedule, V2AdminEndpointHarness.adminAudit(audit)),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -71,6 +76,7 @@ class V2AdminOrderControllerTest {
                 .andExpect(jsonPath("$.receiptId").value(ORDER_ID.value()))
                 .andExpect(jsonPath("$.action").value("FORCE_RELEASE_ESCROW"))
                 .andExpect(jsonPath("$.state").value("APPLIED"))
+                .andExpect(jsonPath("$.occurredAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.tenantId").value("101"));
 
         ArgumentCaptor<TradeApplicationService.ReleaseEscrow> command =
@@ -79,6 +85,78 @@ class V2AdminOrderControllerTest {
         org.assertj.core.api.Assertions.assertThat(command.getValue().tenantId())
                 .isEqualTo(V2AdminEndpointHarness.TENANT_A);
         org.assertj.core.api.Assertions.assertThat(command.getValue().orderId()).isEqualTo(ORDER_ID);
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.action()).isEqualTo("ESCROW_RELEASE");
+        org.assertj.core.api.Assertions.assertThat(entry.targetType()).isEqualTo("secondhand_order");
+        org.assertj.core.api.Assertions.assertThat(entry.targetId()).isEqualTo(ORDER_ID);
+        org.assertj.core.api.Assertions.assertThat(entry.approvalRef()).isEqualTo(APPROVAL_ID.value());
+        org.assertj.core.api.Assertions.assertThat(entry.reason()).isEqualTo("管理端强制操作");
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary()).isEqualTo("settlement=ACCEPTED");
+        org.assertj.core.api.Assertions.assertThat(entry.ipPrefix())
+                .as("完整来源 IP 属 PII，入表的只能是 /24 前缀")
+                .isEqualTo("127.0.0.0/24");
+        org.assertj.core.api.Assertions.assertThat(entry.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("回执的 auditLogId 就是刚落的那行审计：客户端据此可回查 /admin/audit-logs")
+    void receiptCarriesTheAuditEntryId() throws Exception {
+        when(trades.releaseEscrow(any(), any())).thenReturn(submission(Outcome.ACCEPTED));
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(orderJson("SECONDHAND", "FORCE_RELEASE_ESCROW", null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.auditLogId").value(onlyAuditRow().id().value()));
+    }
+
+    @Test
+    @DisplayName("结算命令重放（NO_OP）也要留审计行：重放是一次真实的按钮操作，只是不产生第二份资金事实")
+    void duplicateSettlementStillLeavesOneAuditRow() throws Exception {
+        when(trades.approveRefund(any(), any())).thenReturn(submission(Outcome.DUPLICATE));
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(orderJson("SECONDHAND", "FORCE_REFUND", 5000L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("NO_OP"))
+                .andExpect(jsonPath("$.auditLogId").exists());
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.action()).isEqualTo("FORCE_REFUND");
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary())
+                .as("业务结局写进摘要，审计查询才能把\"投递成功\"和\"幂等重放\"分开")
+                .isEqualTo("settlement=DUPLICATE");
+    }
+
+    @Test
+    @DisplayName("二手 FORCE_COMPLETE/CANCEL/CLOSE 与跑腿强操作各自落到自己的动作码与表名")
+    void eachOverrideHasItsOwnActionCodeAndTarget() throws Exception {
+        SecondhandOrder order = mock(SecondhandOrder.class);
+        when(order.orderState()).thenReturn(com.feige.v2.commerce.domain.trade.TradeOrderState.COMPLETED);
+        when(trades.confirmReceipt(any(), any())).thenReturn(order);
+        mvc.perform(post("/api/v2/admin/orders")
+                .header("Authorization", "Bearer admin-token")
+                .contentType("application/json")
+                .content(orderJson("SECONDHAND", "FORCE_COMPLETE", null))).andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(onlyAuditRow().action())
+                .isEqualTo("ORDER_FORCE_COMPLETE");
+
+        audit.appended.clear();
+        // 先造好替身再打桩：在 when(...) 与 thenReturn(...) 之间调用会打桩的工厂方法，
+        // 会把外层桩顶成 UnfinishedStubbing（台账 §13.4.3 踩过的那一颗）。
+        ErrandOrder delivery = errandOrder();
+        when(errands.cancel(any(), any())).thenReturn(delivery);
+        mvc.perform(post("/api/v2/admin/orders")
+                .header("Authorization", "Bearer admin-token")
+                .contentType("application/json")
+                .content(orderJson("ERRAND", "FORCE_CANCEL", null))).andExpect(status().isOk());
+        var cancelled = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(cancelled.action()).isEqualTo("ORDER_FORCE_CANCEL");
+        org.assertj.core.api.Assertions.assertThat(cancelled.targetType()).isEqualTo("errand_order");
     }
 
     @Test
@@ -147,6 +225,9 @@ class V2AdminOrderControllerTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
         verifyNoInteractions(errands);
+        org.assertj.core.api.Assertions.assertThat(audit.appended)
+                .as("动作没有执行就不许有审计行：append-only 表没有\"作废\"这一说")
+                .isEmpty();
     }
 
     @Test
@@ -160,6 +241,9 @@ class V2AdminOrderControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ADMIN_ACTION_REQUIRES_APPROVAL"));
         verifyNoInteractions(trades);
+        org.assertj.core.api.Assertions.assertThat(audit.appended)
+                .as("审批闸在动作与审计之前：既没动订单，也没留下痕迹")
+                .isEmpty();
     }
 
     @Test
@@ -211,6 +295,9 @@ class V2AdminOrderControllerTest {
                         .content(orderJson("SECONDHAND", "FORCE_RELEASE_ESCROW", null)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+        org.assertj.core.api.Assertions.assertThat(audit.appended)
+                .as("别校订单根本没被改动，审计里也不许出现这条动作")
+                .isEmpty();
     }
 
     @Test
@@ -229,6 +316,14 @@ class V2AdminOrderControllerTest {
         return "{\"orderId\":\"" + ORDER_ID.value() + "\",\"bizType\":\"" + bizType + "\",\"action\":\"" + action
                 + "\",\"reason\":\"管理端强制操作\",\"approvalId\":\"" + APPROVAL_ID.value() + "\""
                 + (amountMinor == null ? "" : ",\"amountMinor\":" + amountMinor) + "}";
+    }
+
+    /** 恰好一行审计：多写=一次点击记成两次动作，少写=强操作无人可查，两种都判红。 */
+    private com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry onlyAuditRow() {
+        org.assertj.core.api.Assertions.assertThat(audit.appended)
+                .as("每条成功的强操作必须留下恰好一行 operation_audit")
+                .hasSize(1);
+        return audit.appended.get(0);
     }
 
     private static ErrandOrder errandOrder() {

@@ -7,10 +7,9 @@
       <view
         v-for="(tab, i) in tabs"
         :key="i"
-        class="orders-tabs__item"
+        class="orders-tabs__item t-press"
         :class="{ 'orders-tabs__item--active': currentTab === i }"
-        @tap="switchTab(i)"
-      >
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="switchTab(i)">
         <text>{{ tab }}</text>
       </view>
     </view>
@@ -20,9 +19,8 @@
       <view
         v-for="item in orders"
         :key="item.id"
-        class="order-card"
-        @tap="goDetail(item.id)"
-      >
+        class="order-card t-press"
+        hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id)">
         <view class="order-card__header">
           <text class="order-card__title">{{ item.orderTitle }}</text>
           <text class="order-card__state" :class="`order-card__state--${item.orderState}`">
@@ -33,7 +31,7 @@
         <view class="order-card__footer">
           <view class="order-card__info">
             <text class="order-card__price">¥{{ item.orderCost }}</text>
-            <text class="order-card__route">📍 {{ item.orderStartPlace }} → {{ item.orderEndPlace }}</text>
+            <view class="order-card__route u-inline-row"><view class="fi fi--xs fi-location" /><text>{{ item.orderStartPlace }} → {{ item.orderEndPlace }}</text></view>
           </view>
           <text class="order-card__time">{{ formatTime(item.createTime) }}</text>
         </view>
@@ -76,7 +74,7 @@
 
       <!-- 空状态 -->
       <view v-if="!loading && orders.length === 0" class="orders-empty">
-        <text style="font-size: 80rpx">📋</text>
+        <view class="medal"><view class="fi fi--xl fi-clipboard" /></view>
         <text class="orders-empty__text">{{ t('暂无订单') }}</text>
       </view>
 
@@ -90,8 +88,8 @@
     </scroll-view>
 
     <!-- D15修复: 自定义申诉弹窗，替代 showModal editable（部分微信版本不兼容） -->
-    <view v-if="appealDialog.visible" class="appeal-dialog" @tap="closeAppealDialog">
-      <view class="appeal-dialog__content" @tap.stop>
+    <view v-if="appealDialog.visible" class="appeal-dialog t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="closeAppealDialog">
+      <view class="appeal-dialog__content t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="appeal-dialog__title">{{ t('申诉') }}</view>
         <textarea
           v-model="appealDialog.reason"
@@ -349,14 +347,14 @@ const formatTime = (timeStr?: string): string => {
 
 .orders-tabs {
   display: flex;
-  background: #fff;
+  background: var(--bg-card);
   border-bottom: 1rpx solid var(--border-light);
 
   &__item {
     flex: 1;
     text-align: center;
     padding: 24rpx 0;
-    font-size: 28rpx;
+    font-size: var(--fs-28);
     color: var(--text-tertiary);
     transition: all 0.2s;
 
@@ -374,7 +372,7 @@ const formatTime = (timeStr?: string): string => {
 }
 
 .order-card {
-  background: #fff;
+  background: var(--bg-card);
   border-radius: 16rpx;
   padding: 24rpx;
   margin: 16rpx;
@@ -386,7 +384,7 @@ const formatTime = (timeStr?: string): string => {
   }
 
   &__title {
-    font-size: 30rpx;
+    font-size: var(--fs-30);
     font-weight: 600;
     color: var(--text-primary);
     flex: 1;
@@ -396,22 +394,22 @@ const formatTime = (timeStr?: string): string => {
   }
 
   &__state {
-    font-size: 24rpx;
+    font-size: var(--fs-24);
     padding: 4rpx 16rpx;
     border-radius: 8rpx;
     flex-shrink: 0;
 
-    &--0 { background: rgba(245, 158, 11, 0.10); color: var(--warning); }
-    &--1 { background: rgba(59, 130, 246, 0.10); color: var(--info); }
-    &--2 { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+    &--0 { background: var(--warning-bg); color: var(--warning); }
+    &--1 { background: var(--info-bg); color: var(--info); }
+    &--2 { background: var(--success-bg); color: var(--success); }
     &--5 { background: var(--border-light); color: var(--text-tertiary); }
-    &--7 { background: rgba(236, 72, 153, 0.08); color: #eb2f96; }
-    &--10 { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
+    &--7 { background: var(--secondary-bg); color: var(--secondary); }
+    &--10 { background: var(--danger-bg); color: var(--danger); }
   }
 
   &__content {
     display: block;
-    font-size: 26rpx;
+    font-size: var(--fs-26);
     color: var(--text-secondary);
     margin: 12rpx 0;
     overflow: hidden;
@@ -434,18 +432,18 @@ const formatTime = (timeStr?: string): string => {
   }
 
   &__price {
-    font-size: 36rpx;
+    font-size: var(--fs-36);
     color: var(--danger);
     font-weight: 700;
   }
 
   &__route {
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-tertiary);
   }
 
   &__time {
-    font-size: 22rpx;
+    font-size: var(--fs-22);
     color: var(--text-disabled);
   }
 
@@ -454,22 +452,22 @@ const formatTime = (timeStr?: string): string => {
     gap: 16rpx;
     margin-top: 16rpx;
     padding-top: 16rpx;
-    border-top: 1rpx solid #f5f5f5;
+    border-top: var(--hairline) solid var(--border-light);
   }
 
   &__btn {
     flex: 1;
     height: 64rpx;
     line-height: 64rpx;
-    font-size: 24rpx;
+    font-size: var(--fs-24);
     border-radius: 32rpx;
     border: none;
     padding: 0;
 
     &--cancel { background: var(--bg-primary); color: var(--text-secondary); }
     &--finish { background: var(--accent); color: #fff; }
-    &--appeal { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
-    &--chat { background: rgba(59, 130, 246, 0.10); color: var(--info); }
+    &--appeal { background: var(--danger-bg); color: var(--danger); }
+    &--chat { background: var(--info-bg); color: var(--info); }
   }
 }
 
@@ -480,7 +478,7 @@ const formatTime = (timeStr?: string): string => {
   padding: 160rpx 0;
 
   &__text {
-    font-size: 28rpx;
+    font-size: var(--fs-28);
     color: var(--text-tertiary);
     margin-top: 16rpx;
   }
@@ -489,7 +487,7 @@ const formatTime = (timeStr?: string): string => {
 .orders-loading, .orders-nomore {
   text-align: center;
   padding: 24rpx;
-  font-size: 22rpx;
+  font-size: var(--fs-22);
   color: var(--text-disabled);
 }
 
@@ -508,13 +506,13 @@ const formatTime = (timeStr?: string): string => {
 
   &__content {
     width: 80%;
-    background: #fff;
+    background: var(--bg-card);
     border-radius: 20rpx;
     padding: 32rpx;
   }
 
   &__title {
-    font-size: 32rpx;
+    font-size: var(--fs-32);
     font-weight: 600;
     text-align: center;
     margin-bottom: 24rpx;
@@ -527,7 +525,7 @@ const formatTime = (timeStr?: string): string => {
     background: var(--bg-primary);
     border-radius: 12rpx;
     padding: 20rpx;
-    font-size: 28rpx;
+    font-size: var(--fs-28);
     box-sizing: border-box;
   }
 
@@ -542,7 +540,7 @@ const formatTime = (timeStr?: string): string => {
     height: 72rpx;
     line-height: 72rpx;
     border-radius: 36rpx;
-    font-size: 28rpx;
+    font-size: var(--fs-28);
     border: none;
     padding: 0;
 
@@ -553,15 +551,5 @@ const formatTime = (timeStr?: string): string => {
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  .my-orders-page { background: #121212; }
-  .orders-tabs { background: #1e1e1e; border-bottom-color: #333; }
-  .orders-tabs__item { color: #666; }
-  .orders-tabs__item--active { color: #818cf8; border-bottom-color: #818cf8; }
-  .order-card { background: #1e1e1e; }
-  .order-card__title { color: #f5f5f5; }
-  .order-card__content { color: #aaa; }
-  .order-card__actions { border-top-color: #333; }
-  .order-card__btn--cancel { background: #2a2a2a; color: #aaa; }
-}
+/* 暗色不再单列覆盖块：基样式已令牌化，由 app.scss 的 :root/.theme-dark 双通道切换。 */
 </style>

@@ -10,7 +10,7 @@
         :placeholder="t('搜索我日常浏览的学校')"
         @confirm="handleSearch"
       />
-      <view class="change-school-page__search-btn" @tap="handleSearch">{{ t('搜索') }}</view>
+      <view class="change-school-page__search-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleSearch">{{ t('搜索') }}</view>
     </view>
 
     <!-- 搜索结果 -->
@@ -20,9 +20,8 @@
       <view
         v-for="school in searchResults"
         :key="school.schoolId"
-        class="change-school-page__school"
-        @tap="selectSchool(school)"
-      >
+        class="change-school-page__school t-press"
+        hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="selectSchool(school)">
         <image v-if="school.schoolAddress" class="change-school-page__school-avatar" :src="school.schoolAddress" mode="aspectFill" />
         <view v-else class="change-school-page__school-avatar-placeholder">{{ school.schoolName?.[0] || '?' }}</view>
         <text class="change-school-page__school-name">{{ school.schoolName }}</text>
@@ -33,7 +32,7 @@
     <view v-else>
       <view v-if="currentSchool" class="change-school-page__section">
         <view class="change-school-page__section-title">{{ t('当前选择') }}</view>
-        <view class="change-school-page__school" @tap="selectSchool(currentSchool)">
+        <view class="change-school-page__school t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="selectSchool(currentSchool)">
           <image v-if="currentSchool.schoolAddress" class="change-school-page__school-avatar" :src="currentSchool.schoolAddress" mode="aspectFill" />
           <view v-else class="change-school-page__school-avatar-placeholder">{{ currentSchool.schoolName?.[0] || '?' }}</view>
           <view>
@@ -50,9 +49,8 @@
         <template v-for="school in schoolList" :key="school.schoolId">
           <view
             v-if="!currentSchool || school.schoolId !== currentSchool.schoolId"
-            class="change-school-page__school"
-            @tap="selectSchool(school)"
-          >
+            class="change-school-page__school t-press"
+            hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="selectSchool(school)">
             <image v-if="school.schoolAddress" class="change-school-page__school-avatar" :src="school.schoolAddress" mode="aspectFill" />
             <view v-else class="change-school-page__school-avatar-placeholder">{{ school.schoolName?.[0] || '?' }}</view>
             <text class="change-school-page__school-name">{{ school.schoolName }}</text>
@@ -152,23 +150,23 @@ const selectSchool = (school: School) => {
   min-height: 100vh; background: var(--bg-primary);
 
   &__search {
-    display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx;
+    display: flex; align-items: center; padding: 16rpx 24rpx; background: var(--bg-card); gap: 16rpx;
   }
-  &__search-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
-  &__search-btn { color: var(--accent); font-size: 28rpx; font-weight: 600; }
+  &__search-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: var(--fs-28); }
+  &__search-btn { color: var(--accent); font-size: var(--fs-28); font-weight: 600; }
 
-  &__section { background: #fff; margin-top: 16rpx; padding: 0 24rpx; }
-  &__section-title { font-size: 24rpx; color: gray; font-weight: 700; padding: 24rpx 0 12rpx; }
-  &__loading { text-align: center; padding: 60rpx; color: var(--text-tertiary); font-size: 28rpx; }
-  &__empty { text-align: center; padding: 60rpx; color: var(--text-tertiary); font-size: 28rpx; }
+  &__section { background: var(--bg-card); margin-top: 16rpx; padding: 0 24rpx; }
+  &__section-title { font-size: var(--fs-24); color: gray; font-weight: 700; padding: 24rpx 0 12rpx; }
+  &__loading { text-align: center; padding: 60rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
+  &__empty { text-align: center; padding: 60rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
 
   &__school {
-    display: flex; align-items: center; padding: 24rpx 0; border-bottom: 1rpx solid #f5f5f5;
+    display: flex; align-items: center; padding: 24rpx 0; border-bottom: 1rpx solid var(--separator);
   }
   &__school:last-child { border: none; }
   &__school-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: var(--border-light); }
-  &__school-avatar-placeholder { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: #8072f3; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 36rpx; font-weight: 700; }
-  &__school-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
-  &__school-tag { font-size: 22rpx; color: var(--accent); background: rgba(124, 58, 237, 0.08); padding: 4rpx 12rpx; border-radius: 6rpx; margin-left: 12rpx; }
+  &__school-avatar-placeholder { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: var(--accent-light); color: #fff; display: flex; align-items: center; justify-content: center; font-size: var(--fs-36); font-weight: 700; }
+  &__school-name { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); }
+  &__school-tag { font-size: var(--fs-22); color: var(--accent); background: var(--secondary-bg); padding: 4rpx 12rpx; border-radius: 6rpx; margin-left: 12rpx; }
 }
 </style>

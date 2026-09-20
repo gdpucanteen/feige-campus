@@ -1,0 +1,78 @@
+/**
+ * 错误呈现的钉子：分支只认契约码，文案缺失时退到本地方，绝不因为 message 变了就换行为。
+ */
+import { describe, expect, it } from 'vitest'
+import { NetworkError, V2ApiError } from '../../api/client'
+import { describeActionFailure, describeLoadFailure, kindOfCode, presentError } from './errors'
+
+function envelope(code: string, message = '', overrides: Partial<{ httpStatus: number; retryable: boolean; traceId: string }> = {}): V2ApiError {
+  return new V2ApiError({
+    code,
+    number: 10_000,
+    httpStatus: overrides.httpStatus ?? 409,
+    message,
+    traceId: overrides.traceId ?? 'tr-1',
+    retryable: overrides.retryable ?? false,
+    details: {},
+    envelope: true,
+  })
+}
+
+describe('presentError：按码分支', () => {
+  it.each([
+    ['CAPABILITY_NOT_CONFIGURED', 'capability'],
+    ['ADMIN_ACTION_REQUIRES_APPROVAL', 'approval'],
+    ['OPTIMISTIC_LOCK_CONFLICT', 'conflict'],
+    ['IDEMPOTENT_KEY_REUSED', 'conflict'],
+    ['AUTH_TOKEN_EXPIRED', 'auth'],
+    ['ACCESS_DENIED', 'auth'],
+    ['VALIDATION_FAILED', 'validation'],
+    ['WRITE_FROZEN', 'frozen'],
+    ['CLIENT_UPGRADE_REQUIRED', 'upgrade'],
+    ['RESOURCE_NOT_FOUND', 'notFound'],
+    ['RATE_LIMITED', 'unavailable'],
+    ['LEDGER_IMBALANCE', 'unknown'],
+  ] as const)('%s → %s', (code, kind) => {
+    expect(kindOfCode(code)).toBe(kind)
+    expect(presentError(envelope(code)).kind).toBe(kind)
+  })
+
+  it('message 只是展示，不参与判定：同一码换文案行为不变', () => {
+    const bare = presentError(envelope('CAPABILITY_NOT_CONFIGURED', ''))
+    const verbose = presentError(envelope('CAPABILITY_NOT_CONFIGURED', '跑腿没有独立放款入口'))
+    expect(bare.kind).toBe(verbose.kind)
+    expect(bare.text).toBe('服务端该能力未装配（CAPABILITY_NOT_CONFIGURED），本操作暂不可用')
+    expect(verbose.text).toBe('跑腿没有独立放款入口')
+  })
+
+  it('网络层失败归入 unavailable 且可重试，与契约错误信封区分开', () => {
+    const presented = presentError(new NetworkError('fetch 超时'))
+    expect(presented.code).toBe('NETWORK_ERROR')
+    expect(presented.kind).toBe('unavailable')
+    expect(presented.retryable).toBe(true)
+    expect(presented.text).toContain('fetch 超时')
+  })
+
+  it('非 Error 抛出不能把页面打崩', () => {
+    expect(presentError('boom').kind).toBe('unknown')
+    expect(presentError(undefined).text).toBe('请求失败，请稍后重试')
+  })
+})
+
+describe('面向管理员的一句话', () => {
+  it('读取失败带码与 trace，便于对日志', () => {
+    expect(describeLoadFailure(envelope('RESOURCE_NOT_FOUND', '订单不存在', { traceId: 'tr-9' })))
+      .toBe('订单不存在（RESOURCE_NOT_FOUND · trace tr-9）')
+  })
+
+  it('缺审批单时明确「本次未执行」，不让管理员以为已提交', () => {
+    expect(describeActionFailure(envelope('ADMIN_ACTION_REQUIRES_APPROVAL', '需要 approvalId')))
+      .toBe('强制动作需要审批单：请在弹窗内填写 approvalId 后重新提交（本次未执行）')
+  })
+
+  it('并发冲突提示刷新后重试，并保留服务端文案', () => {
+    const text = describeActionFailure(envelope('OPTIMISTIC_LOCK_CONFLICT', '版本不一致'))
+    expect(text).toContain('版本不一致')
+    expect(text).toContain('列表已刷新')
+  })
+})

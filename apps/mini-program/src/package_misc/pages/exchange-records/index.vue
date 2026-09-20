@@ -7,7 +7,7 @@
     </view>
 
     <view v-else-if="!loading && records.length === 0" class="exchange-records-page__empty">
-      <text style="font-size: 80rpx">📋</text>
+      <view class="medal"><view class="fi fi--xl fi-clipboard" /></view>
       <text class="exchange-records-page__empty-text">{{ t('暂无兑换记录') }}</text>
     </view>
 
@@ -91,19 +91,19 @@ const loadMore = () => {
 <style lang="scss">
 .exchange-records-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: var(--fs-28); }
+  &__empty-text { font-size: var(--fs-28); color: var(--text-tertiary); margin-top: 16rpx; }
   &__list { padding: 16rpx; }
-  &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+  &__card { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
   &__card-info { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8rpx; }
-  &__card-item { font-size: 28rpx; color: var(--text-primary); font-weight: 600; }
-  &__card-points { font-size: 30rpx; color: var(--price); font-weight: 700; }
+  &__card-item { font-size: var(--fs-28); color: var(--text-primary); font-weight: 600; }
+  &__card-points { font-size: var(--fs-30); color: var(--price); font-weight: 700; }
   &__card-meta { display: flex; align-items: center; justify-content: space-between; }
-  &__card-status { font-size: 22rpx; padding: 4rpx 12rpx; border-radius: 16rpx; }
-  &__card-status--completed { background: rgba(16, 185, 129, 0.10); color: var(--success); }
-  &__card-status--pending { background: rgba(245, 158, 11, 0.10); color: #ef6c00; }
-  &__card-status--failed { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
-  &__card-time { font-size: 22rpx; color: var(--text-disabled); }
-  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+  &__card-status { font-size: var(--fs-22); padding: 4rpx 12rpx; border-radius: 16rpx; }
+  &__card-status--completed { background: var(--success-bg); color: var(--success); }
+  &__card-status--pending { background: var(--warning-bg); color: var(--warning); }
+  &__card-status--failed { background: var(--danger-bg); color: var(--danger); }
+  &__card-time { font-size: var(--fs-22); color: var(--text-disabled); }
+  &__end { text-align: center; padding: 24rpx; font-size: var(--fs-24); color: var(--text-disabled); }
 }
 </style>

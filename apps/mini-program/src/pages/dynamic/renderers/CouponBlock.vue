@@ -1,7 +1,7 @@
 <template>
   <view :style="getWrapperStyle(p)">
     <view style="border: 2rpx dashed #4f46e5; borderRadius: 16rpx; padding: 24rpx; text-align: center">
-      <text style="font-size: 48rpx">🎫</text>
+      <view class="medal medal--xs medal--star"><view class="fi fi--md fi-ticket" /></view>
       <text style="font-size: 30rpx; font-weight: 600; color: #4f46e5; display: block; margin-top: 8rpx">{{ p.title || '优惠券' }}</text>
       <text v-if="p.desc" style="font-size: 24rpx; color: #999; display: block; margin-top: 4rpx">{{ p.desc }}</text>
     </view>

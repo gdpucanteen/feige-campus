@@ -1,0 +1,167 @@
+<template>
+  <view class="v2-search">
+    <view class="v2-search__bar">
+      <input
+        v-model="query"
+        class="v2-search__input"
+        placeholder="搜索内容关键词"
+        confirm-type="search"
+        @confirm="handleSearch"
+      />
+      <button
+        class="v2-search__go"
+        :disabled="state === 'loading' || !query.trim()"
+        @tap="handleSearch"
+      >搜索</button>
+    </view>
+
+    <view v-if="state === 'loading'" class="v2-search__phase">搜索中…</view>
+
+    <view v-else-if="state === 'error'" class="v2-search__phase v2-search__phase--error">
+      <text>{{ errorText }}</text>
+      <button class="v2-search__retry" @tap="handleSearch">重试</button>
+    </view>
+
+    <view v-else-if="state === 'empty'" class="v2-search__phase">
+      {{ searched ? '没有找到相关内容' : '输入关键词搜索内容' }}
+    </view>
+
+    <view v-else class="v2-search__list">
+      <text class="v2-search__summary">共 {{ items.length }} 条结果</text>
+      <view
+        v-for="item in items"
+        :key="item.id"
+        class="v2-search__card"
+        @tap="openDetail(item.id)"
+      >
+        <view class="v2-search__card-meta">
+          <text class="v2-search__board">{{ item.boardName || '广场' }}</text>
+          <text v-if="item.author?.handle" class="v2-search__author">@{{ item.author.handle }}</text>
+        </view>
+        <text v-if="item.title" class="v2-search__title">{{ item.title }}</text>
+        <text class="v2-search__body">{{ bodyOf(item) }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+/**
+ * V2 平行实现：内容搜索（/api/v2/search/contents）。
+ * ES 不可用时服务端自行降级 search_mirror 读取——前端只渲染结果，不感知降级。
+ * 空关键词不发请求；结果卡与瀑布流同构，accessGranted=false 渲染认证引导占位。
+ */
+import { onMounted, ref } from 'vue'
+import Taro from '@tarojs/taro'
+import { searchContents } from '../../services/api/content'
+import type { Content } from '../../services/api/content'
+import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, type PagePhase } from '../shared/page-utils'
+
+const state = ref<PagePhase>('empty')
+const errorText = ref('')
+const query = ref('')
+const searched = ref(false)
+const items = ref<Content[]>([])
+
+function bodyOf(item: Content): string {
+  if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
+  return item.excerpt || item.body || ''
+}
+
+function openDetail(contentId: string): void {
+  if (!contentId) return
+  Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${contentId}` })
+}
+
+async function handleSearch(): Promise<void> {
+  const keyword = query.value.trim()
+  if (!keyword || state.value === 'loading') return
+  state.value = 'loading'
+  errorText.value = ''
+  try {
+    const page = await searchContents({ q: keyword, limit: 20 })
+    items.value = page.items
+    searched.value = true
+    state.value = page.items.length === 0 ? 'empty' : 'success'
+  } catch (cause) {
+    errorText.value = errorTextOf(cause, '搜索失败，请稍后重试')
+    state.value = 'error'
+  }
+}
+
+defineExpose({
+  state,
+  errorText,
+  query,
+  searched,
+  items,
+  handleSearch,
+  bodyOf,
+})
+
+onMounted(() => {
+  // 初始态即 empty：搜索页没有"自动加载全部"的语义
+})
+</script>
+
+<style lang="scss">
+.v2-search {
+  min-height: 100vh;
+  background: #f5f6fa;
+
+  &__bar {
+    display: flex;
+    gap: 16rpx;
+    padding: 24rpx;
+    background: #fff;
+  }
+  &__input {
+    flex: 1;
+    height: 76rpx;
+    padding: 0 24rpx;
+    border: 2rpx solid #e5e6eb;
+    border-radius: 38rpx;
+    font-size: 28rpx;
+    box-sizing: border-box;
+  }
+  &__go {
+    width: 130rpx;
+    height: 76rpx;
+    line-height: 76rpx;
+    background: #4f46e5;
+    color: #fff;
+    border-radius: 38rpx;
+    font-size: 28rpx;
+    &[disabled] { opacity: 0.5; }
+  }
+  &__phase { padding: 160rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
+  &__list { padding: 24rpx; display: flex; flex-direction: column; gap: 20rpx; }
+  &__summary { font-size: 24rpx; color: #86909c; }
+  &__card {
+    background: #fff;
+    border-radius: 16rpx;
+    padding: 24rpx;
+    display: flex;
+    flex-direction: column;
+    gap: 12rpx;
+  }
+  &__card-meta {
+    display: flex;
+    gap: 16rpx;
+    font-size: 24rpx;
+    color: #86909c;
+  }
+  &__board { color: #4f46e5; }
+  &__author { color: #4e5969; }
+  &__title { font-size: 30rpx; font-weight: 600; color: #1d2129; }
+  &__body {
+    font-size: 26rpx;
+    color: #4e5969;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  &__retry { margin: 16rpx 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
+}
+</style>

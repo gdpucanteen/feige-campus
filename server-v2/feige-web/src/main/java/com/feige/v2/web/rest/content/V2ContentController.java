@@ -71,10 +71,11 @@ import org.springframework.web.bind.annotation.RestController;
  *       {@code POST}——前端因此无法区分"草稿"与"帖子"，需契约补枚举；</li>
  *   <li>{@code state}：契约 ContentState 5 值缺 DRAFT/ARCHIVED。UNDER_REVIEW→PENDING_REVIEW、
  *       DRAFT→PENDING_REVIEW、HIDDEN→REMOVED、ARCHIVED→REMOVED，其余同名；</li>
- *   <li>{@code author.verification}、{@code stats}、{@code boardName}、{@code title}、
- *       {@code pollOptions}、{@code repostRoot}、{@code updatedAt}：领域出口不携带这些事实，
+ *   <li>{@code stats}、{@code boardName}、{@code pollOptions}、{@code repostRoot}、{@code updatedAt}：
+ *       领域出口不携带这些事实，
  *       响应里一律省略（应用配置 {@code default-property-inclusion: non_null}），
- *       不填"看起来合理"的值。</li>
+ *       不填"看起来合理"的值。{@code title} 曾经也在这一列里——那是错的：
+ *       {@code content.title} 列自 V1 基线就存在，只是聚合与仓储没把它接上；</li>
  * </ul>
  */
 @RestController
@@ -157,10 +158,9 @@ public class V2ContentController {
     public ContentView createContent(@RequestBody @Valid ContentCreateRequest body, HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
         requireNoMediaFacts(body.mediaIds());
-        requireNoTitle(body.title());
         requireNoPollOptions(body.pollOptions());
         ContentOperationResult posted = contents.publish(ctx, new ContentCommands.Publish(
-                typeOf(body.kind()), body.boardId(), List.of(), body.body(), List.of(),
+                typeOf(body.kind()), body.boardId(), body.title(), List.of(), body.body(), List.of(),
                 domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null));
         return readBack(ctx, posted);
     }
@@ -168,10 +168,12 @@ public class V2ContentController {
     /**
      * 局部修改（契约 {@code PATCH /api/v2/contents/{id}}）。
      *
-     * <p>领域编辑命令只接受"正文/媒体/话题"三项，可见性与状态不在其中：
-     * {@code visibility} 在发布时冻结进快照（改它等于改写历史口径），
+     * <p>领域编辑命令只接受"正文/标题/媒体/话题"四项，且 {@code null} 一律是"这一项不改写"：
+     * 可见性与状态不在其中——{@code visibility} 在发布时冻结进快照（改它等于改写历史口径），
      * {@code state} 只能由审核与管理动作迁移（见 {@code POST /api/v2/admin/contents}），
      * 所以两者一旦出现在请求体里就显式 503，而不是收下后静默丢弃。
+     *
+     * <p>清空标题要显式传空串（领域把空白归一为 null），传 {@code null} 或不传都是保留原标题。
      *
      * <p>契约必填的 {@code expectedVersion} 被接受但<b>不参与判定</b>：详情出口不披露
      * {@code lockVersion}，客户端回传的版本号在服务端没有可比对的权威副本；并发写保护由
@@ -182,19 +184,19 @@ public class V2ContentController {
     public ContentView updateContent(@PathVariable String id, @RequestBody @Valid ContentUpdateRequest body,
                                      HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
-        requireNoTitle(body.title());
         if (body.visibility() != null) {
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("可见性不可在编辑路径修改：它在发布时冻结进可见性快照");
         }
         if (body.state() != null) {
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("内容状态只能由审核/管理动作迁移，编辑用例不改状态");
         }
-        if (body.body() == null || body.body().isBlank()) {
-            // 领域把 null 正文当成"清空正文"，缺这个守卫会让一次无意的 PATCH 抹掉整段正文。
-            throw ErrorCode.VALIDATION_FAILED.of("body 必填：内容编辑用例目前只改写正文");
+        if (body.body() == null && body.title() == null) {
+            // 两项都缺省就等于一次空写：领域会把"不改写"如实执行，但 revision 仍会推进，
+            // 一次误发的 PATCH 不该让内容多一个版本并重投索引事件。
+            throw ErrorCode.VALIDATION_FAILED.of("body 与 title 至少给一项：编辑用例只改写正文与标题");
         }
         ContentOperationResult edited = contents.edit(ctx, requireId(id),
-                new ContentCommands.Edit(body.body(), null, null));
+                new ContentCommands.Edit(body.body(), null, null, body.title()));
         return readBack(ctx, edited);
     }
 
@@ -276,9 +278,10 @@ public class V2ContentController {
      *
      * <p>{@code accessGranted=false} 时只出现 {@code excerpt}（策略占位文案）而不出现
      * {@code body}：契约对正文字段的口径就是"被策略拒绝时不下发正文，只下发 excerpt 占位"。
+     * {@code title} 与正文同级脱敏——被拒时它同样不下发（契约里 title 是可选字段）。
      */
     public record ContentView(String id, String kind, String state, String visibility, String boardId,
-                              AuthorView author, String body, String excerpt, List<String> mediaIds,
+                              AuthorView author, String title, String body, String excerpt, List<String> mediaIds,
                               String repostOf, boolean accessGranted, Long policyVersion, Long version,
                               Instant createdAt) {
     }
@@ -288,8 +291,9 @@ public class V2ContentController {
      *
      * <p>{@code authorId} 一律是领域给出的<b>对外标识</b>：正常内容是真实作者 ID，匿名或被策略
      * 脱敏时是稳定别名；真实 ID 在 {@link AuthorPresentation} 里已经不存在，本类无从泄露。
-     * {@code verification} / {@code avatarUrl} / {@code anonymous} / {@code disabled} 不在
-     * {@link AuthorPresentation} 里，一律省略——尤其不按"多半已认证"猜一个 {@code verification}。
+     * {@code verification} 由发布时固化的认证快照给出（缺省即领域没有这个事实）；
+     * {@code avatarUrl} / {@code anonymous} / {@code disabled} 不在 {@link AuthorPresentation} 里，
+     * 一律省略——尤其不按"多半已认证"猜一个 {@code verification}。
      */
     public record AuthorView(String authorId, String handle, boolean masked, String verification) {
     }
@@ -308,17 +312,17 @@ public class V2ContentController {
         boolean granted = projection != null && projection.allowed();
         String projected = projection == null ? null : projection.text();
         return new ContentView(text(detail.contentId()), kindOf(detail.type()), stateOf(detail.status()),
-                nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()),
+                nameOf(detail.visibility()), text(detail.boardId()), authorOf(detail.author()), detail.title(),
                 granted ? projected : null, granted ? null : projected,
                 mediaIdsOf(detail), text(detail.sourceContentId()), granted,
                 detail.policyVersion(), detail.revision(), detail.createdAt());
     }
 
-    /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现。 */
+    /** 列表项 → 契约 {@code Content}：列表只有摘要出口，因此 {@code body} 恒不出现；标题照常下发。 */
     public static ContentView viewOf(ContentListItem item) {
         OutletProjection excerpt = item.excerpt();
         return new ContentView(text(item.contentId()), kindOf(item.type()), stateOf(item.status()),
-                nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()),
+                nameOf(item.visibility()), text(item.boardId()), authorOf(item.author()), item.title(),
                 null, excerpt == null ? null : excerpt.text(), null, null,
                 excerpt != null && excerpt.allowed(), item.policyVersion(), null, item.createdAt());
     }
@@ -442,13 +446,6 @@ public class V2ContentController {
         if (mediaIds != null && !mediaIds.isEmpty()) {
             throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("内容配图未装配：契约只提交媒体 ID，"
                     + "而内容域的媒体引用要求类型/字节数/时长三项事实，需先接通媒体上下文");
-        }
-    }
-
-    /** 领域 Content 聚合没有标题列（V1~V17 schema 也无对应列），收下即丢失，故显式失败。 */
-    private static void requireNoTitle(String title) {
-        if (title != null && !title.isBlank()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("内容标题未装配：内容聚合不持有标题字段");
         }
     }
 

@@ -138,8 +138,14 @@ public class PaymentApplicationService {
         }
 
         String requestDigest() {
+            // bizType/bizId 必须在摘要里：缺了它们，同一把幂等键换一个业务对象会被判成"同一笔请求"，
+            // 于是调用方拿到的是另一笔业务的订单号——比报错更糟，因为它看起来像成功。
+            // （交易类支付的 bizId 由下单方传入，不像充值的 bizId 恒等于钱包账户那样自然同值。）
+            // 摘要口径变更的一次性代价：改动前预留的幂等行（开发库冒烟数据）重放时会报
+            // IDEMPOTENT_KEY_REUSED 而不是重放首次结果；V2 无生产流量，不做兼容分支。
             return String.join("|", String.valueOf(tenantId), walletAccountId.value(), payeeAccountId.value(),
-                    String.valueOf(merchantId), channel.name(), amount.currency() + ':' + amount.minor());
+                    String.valueOf(merchantId), channel.name(), amount.currency() + ':' + amount.minor(),
+                    String.valueOf(bizType), bizId == null ? "" : bizId.value());
         }
     }
 

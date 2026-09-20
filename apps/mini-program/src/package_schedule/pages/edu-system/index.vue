@@ -30,7 +30,7 @@
               mode="aspectFit"
               @tap="loadCaptcha"
             />
-            <view v-else class="edu-system-page__captcha-img edu-system-page__captcha-img--loading" @tap="loadCaptcha">
+            <view v-else class="edu-system-page__captcha-img edu-system-page__captcha-img--loading t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="loadCaptcha">
               <text>{{ t('点击获取') }}</text>
             </view>
           </view>
@@ -172,21 +172,21 @@ const importExcel = () => {
 .edu-system-page { min-height: 100vh; background: var(--bg-primary); }
 .edu-system-page__content { padding: 24rpx; }
 .edu-system-page__login-header { text-align: center; margin: 40rpx 0; }
-.edu-system-page__title { font-size: 40rpx; font-weight: 700; color: var(--text-primary); display: block; }
-.edu-system-page__subtitle { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 8rpx; }
-.edu-system-page__form { background: #fff; border-radius: 20rpx; padding: 32rpx; }
+.edu-system-page__title { font-size: var(--fs-40); font-weight: 700; color: var(--text-primary); display: block; }
+.edu-system-page__subtitle { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-top: 8rpx; }
+.edu-system-page__form { background: var(--bg-card); border-radius: 20rpx; padding: 32rpx; }
 .edu-system-page__form-item { margin-bottom: 24rpx; }
-.edu-system-page__form-label { font-size: 28rpx; color: var(--text-primary); display: block; margin-bottom: 12rpx; font-weight: 500; }
-.edu-system-page__form-input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
+.edu-system-page__form-label { font-size: var(--fs-28); color: var(--text-primary); display: block; margin-bottom: 12rpx; font-weight: 500; }
+.edu-system-page__form-input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: var(--fs-28); box-sizing: border-box; }
 .edu-system-page__captcha-row { display: flex; align-items: center; gap: 16rpx; }
 .edu-system-page__captcha-input { flex: 1; }
 .edu-system-page__captcha-img { width: 200rpx; height: 80rpx; border-radius: 12rpx; background: var(--bg-primary); }
-.edu-system-page__captcha-img--loading { display: flex; align-items: center; justify-content: center; font-size: 24rpx; color: var(--text-tertiary); }
-.edu-system-page__login-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin-top: 16rpx; }
+.edu-system-page__captcha-img--loading { display: flex; align-items: center; justify-content: center; font-size: var(--fs-24); color: var(--text-tertiary); }
+.edu-system-page__login-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; margin-top: 16rpx; }
 .edu-system-page__login-btn[disabled] { background: #ccc; }
 .edu-system-page__tips { padding: 24rpx; }
-.edu-system-page__tip { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-bottom: 8rpx; }
-.edu-system-page__alt-section { background: #fff; border-radius: 16rpx; padding: 32rpx; margin-top: 16rpx; text-align: center; }
-.edu-system-page__alt-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 20rpx; }
-.edu-system-page__alt-btn { background: var(--bg-primary); color: var(--accent); border: none; font-size: 28rpx; height: 72rpx; line-height: 72rpx; border-radius: 36rpx; }
+.edu-system-page__tip { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-bottom: 8rpx; }
+.edu-system-page__alt-section { background: var(--bg-card); border-radius: 16rpx; padding: 32rpx; margin-top: 16rpx; text-align: center; }
+.edu-system-page__alt-title { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 20rpx; }
+.edu-system-page__alt-btn { background: var(--bg-primary); color: var(--accent); border: none; font-size: var(--fs-28); height: 72rpx; line-height: 72rpx; border-radius: 36rpx; }
 </style>

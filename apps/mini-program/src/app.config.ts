@@ -35,6 +35,12 @@ export default defineAppConfig({
         'pages/chat/index',
         'pages/secondhand-order/index',
         'pages/errand-order/index',
+        // W6: 首页瀑布流/私信会话列表/个人中心/搜索（V2 平行分包）
+        'pages/feed/index',
+        'pages/dm-list/index',
+        'pages/profile/index',
+        'pages/search/index',
+        'pages/settings/index',
       ],
     },
     {
@@ -155,7 +161,7 @@ export default defineAppConfig({
     navigationBarBackgroundColor: '#ffffff',
     navigationBarTitleText: '肥哥校园',
     navigationBarTextStyle: 'black',
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#f4f4f7',
     navigationStyle: 'custom',
     enablePullDownRefresh: true,
     onReachBottomDistance: 100,
@@ -163,8 +169,8 @@ export default defineAppConfig({
   darkmode: true,
   themeLocation: 'theme.json',
   tabBar: {
-    color: '#999999',
-    selectedColor: '#4F46E5',
+    color: '#8e8e93',
+    selectedColor: '#4f46e5',
     backgroundColor: '#ffffff',
     borderStyle: 'white',
     list: [

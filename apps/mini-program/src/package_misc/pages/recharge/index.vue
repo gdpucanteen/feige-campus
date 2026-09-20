@@ -8,7 +8,7 @@
         <text class="recharge-page__balance-label">{{ t('现有资源点') }}</text>
         <text class="recharge-page__balance-num">{{ tokenBalance }}</text>
       </view>
-      <view class="recharge-page__balance-btn" @tap="showRecords = true">{{ t('充值明细') }}</view>
+      <view class="recharge-page__balance-btn t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="showRecords = true">{{ t('充值明细') }}</view>
     </view>
 
     <!-- 套餐选择 -->
@@ -17,10 +17,9 @@
       <view
         v-for="(item, index) in rechargeList"
         :key="index"
-        class="recharge-page__item"
+        class="recharge-page__item t-press"
         :class="{ selected: selectedIndex === index }"
-        @tap="selectItem(index)"
-      >
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="selectItem(index)">
         <view class="recharge-page__item-amount">{{ item.coinNum }}点</view>
         <view class="recharge-page__item-price">￥{{ item.payNum }}</view>
         <view class="recharge-page__item-note">{{ item.notes }}</view>
@@ -59,11 +58,11 @@
     </view>
 
     <!-- 充值记录弹窗 -->
-    <view v-if="showRecords" class="recharge-modal" @tap="showRecords = false">
-      <view class="recharge-modal__content" @tap.stop>
+    <view v-if="showRecords" class="recharge-modal t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showRecords = false">
+      <view class="recharge-modal__content t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <view class="recharge-modal__header">
           <text class="recharge-modal__title">{{ t('充值记录') }}</text>
-          <text class="recharge-modal__close" @tap="showRecords = false">✕</text>
+          <text class="recharge-modal__close t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="showRecords = false">✕</text>
         </view>
         <scroll-view scroll-y class="recharge-modal__list">
           <view v-if="records.length === 0" class="recharge-modal__empty">{{ t('暂无充值记录') }}</view>
@@ -246,56 +245,56 @@ watch(showRecords, (val) => { if (val) loadRecords() })
     margin: 16rpx; padding: 32rpx; background: linear-gradient(135deg, var(--accent), var(--secondary));
     border-radius: 20rpx; color: #fff;
   }
-  &__balance-label { font-size: 26rpx; opacity: 0.9; }
-  &__balance-num { font-size: 48rpx; font-weight: 700; display: block; margin-top: 8rpx; }
-  &__balance-btn { background: rgba(255,255,255,0.2); padding: 12rpx 24rpx; border-radius: 24rpx; font-size: 24rpx; }
+  &__balance-label { font-size: var(--fs-26); opacity: 0.9; }
+  &__balance-num { font-size: var(--fs-48); font-weight: 700; display: block; margin-top: 8rpx; }
+  &__balance-btn { background: rgba(255,255,255,0.2); padding: 12rpx 24rpx; border-radius: 24rpx; font-size: var(--fs-24); }
 
-  &__section-title { font-size: 28rpx; font-weight: 600; padding: 16rpx 24rpx 0; color: var(--text-primary); }
+  &__section-title { font-size: var(--fs-28); font-weight: 600; padding: 16rpx 24rpx 0; color: var(--text-primary); }
 
   &__list { display: flex; flex-wrap: wrap; padding: 16rpx; gap: 16rpx; }
   &__item {
-    width: calc(50% - 8rpx); background: #fff; border-radius: 16rpx; padding: 32rpx 24rpx;
+    width: calc(50% - 8rpx); background: var(--bg-card); border-radius: 16rpx; padding: 32rpx 24rpx;
     text-align: center; border: 4rpx solid transparent; box-sizing: border-box;
   }
-  &__item.selected { border-color: var(--accent); background: rgba(124, 58, 237, 0.08); }
-  &__item-amount { font-size: 36rpx; font-weight: 700; color: var(--text-primary); }
-  &__item-price { font-size: 32rpx; color: var(--price); margin: 8rpx 0; }
-  &__item-note { font-size: 24rpx; color: var(--text-tertiary); }
+  &__item.selected { border-color: var(--accent); background: var(--secondary-bg); }
+  &__item-amount { font-size: var(--fs-36); font-weight: 700; color: var(--text-primary); }
+  &__item-price { font-size: var(--fs-32); color: var(--price); margin: 8rpx 0; }
+  &__item-note { font-size: var(--fs-24); color: var(--text-tertiary); }
 
   &__benefits {
-    margin: 16rpx; background: #fff; border-radius: 20rpx; padding: 24rpx;
+    margin: 16rpx; background: var(--bg-card); border-radius: 20rpx; padding: 24rpx;
   }
   &__benefits-header { text-align: center; margin-bottom: 24rpx; }
-  &__benefits-title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); }
+  &__benefits-title { font-size: var(--fs-32); font-weight: 700; color: var(--text-primary); }
   &__benefits-grid { display: flex; flex-wrap: wrap; gap: 24rpx; }
   &__benefit { display: flex; align-items: center; width: calc(50% - 12rpx); }
-  &__benefit-icon { font-size: 40rpx; margin-right: 16rpx; }
-  &__benefit-name { font-size: 26rpx; font-weight: 600; color: var(--text-primary); }
-  &__benefit-desc { font-size: 22rpx; color: var(--text-tertiary); display: block; }
+  &__benefit-icon { font-size: var(--fs-40); margin-right: 16rpx; }
+  &__benefit-name { font-size: var(--fs-26); font-weight: 600; color: var(--text-primary); }
+  &__benefit-desc { font-size: var(--fs-22); color: var(--text-tertiary); display: block; }
 
   &__submit-wrap { padding: 24rpx; }
-  &__submit-tip { font-size: 22rpx; color: var(--text-tertiary); text-align: center; display: block; margin-bottom: 16rpx; }
-  &__submit { width: 100%; height: 88rpx; background: #cba380; color: #fff; border-radius: 44rpx; font-size: 36rpx; font-weight: 700; border: none; }
+  &__submit-tip { font-size: var(--fs-22); color: var(--text-tertiary); text-align: center; display: block; margin-bottom: 16rpx; }
+  &__submit { width: 100%; height: 88rpx; background: #cba380; color: #fff; border-radius: 44rpx; font-size: var(--fs-36); font-weight: 700; border: none; }
 
   &__notice { padding: 0 24rpx; margin-top: 16rpx; }
-  &__notice-title { font-size: 28rpx; font-weight: 500; margin-bottom: 12rpx; }
-  &__notice-item { font-size: 24rpx; color: var(--text-tertiary); line-height: 1.8; }
+  &__notice-title { font-size: var(--fs-28); font-weight: 500; margin-bottom: 12rpx; }
+  &__notice-item { font-size: var(--fs-24); color: var(--text-tertiary); line-height: 1.8; }
 }
 
 .recharge-modal {
   position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5);
   display: flex; align-items: flex-end; z-index: 999;
 
-  &__content { width: 100%; max-height: 70vh; background: #fff; border-radius: 32rpx 32rpx 0 0; display: flex; flex-direction: column; }
+  &__content { width: 100%; max-height: 70vh; background: var(--bg-card); border-radius: 32rpx 32rpx 0 0; display: flex; flex-direction: column; }
   &__header { display: flex; justify-content: space-between; align-items: center; padding: 32rpx; border-bottom: 1rpx solid var(--border-light); }
-  &__title { font-size: 32rpx; font-weight: 600; }
-  &__close { font-size: 36rpx; color: var(--text-tertiary); }
+  &__title { font-size: var(--fs-32); font-weight: 600; }
+  &__close { font-size: var(--fs-36); color: var(--text-tertiary); }
   &__list { flex: 1; max-height: 50vh; }
-  &__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
-  &__item { display: flex; justify-content: space-between; align-items: center; padding: 24rpx 32rpx; border-bottom: 1rpx solid #f5f5f5; }
-  &__item-amount { font-size: 28rpx; color: var(--text-primary); }
-  &__item-time { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
-  &__item-num { font-size: 32rpx; font-weight: 600; color: var(--text-primary); }
+  &__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
+  &__item { display: flex; justify-content: space-between; align-items: center; padding: 24rpx 32rpx; border-bottom: 1rpx solid var(--separator); }
+  &__item-amount { font-size: var(--fs-28); color: var(--text-primary); }
+  &__item-time { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-top: 4rpx; }
+  &__item-num { font-size: var(--fs-32); font-weight: 600; color: var(--text-primary); }
   &__item-num.plus { color: var(--price); }
 }
 </style>

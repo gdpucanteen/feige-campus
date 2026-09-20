@@ -1,0 +1,240 @@
+<template>
+  <div class="v2-ratings">
+    <el-card>
+      <template #header>
+        <div class="v2-ratings__bar">
+          <span class="v2-ratings__title">评价申诉（V2）</span>
+          <el-select v-model="stateFilter" class="v2-ratings__select">
+            <el-option label="全部状态" value="" />
+            <el-option label="待审核" value="PENDING_REVIEW" />
+            <el-option label="已发布" value="PUBLISHED" />
+            <el-option label="已移除" value="REMOVED" />
+          </el-select>
+          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+        </div>
+      </template>
+
+      <p v-if="list.localNote.value" class="v2-ratings__note">{{ list.localNote.value }}</p>
+
+      <div v-if="list.phase.value === 'loading'" class="v2-ratings__phase">加载中…</div>
+      <div v-else-if="list.phase.value === 'error'" class="v2-ratings__phase v2-ratings__phase--error">
+        <p>{{ list.errorText.value }}</p>
+        <el-button @click="list.reload()">重试</el-button>
+      </div>
+      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校没有待裁决评价" />
+
+      <template v-else>
+        <el-table :data="list.rows.value" class="v2-ratings__table">
+          <el-table-column label="评价 ID" min-width="200">
+            <template #default="{ row }">{{ asRow(row).id }}</template>
+          </el-table-column>
+          <el-table-column label="对象" min-width="150">
+            <template #default="{ row }">{{ asRow(row).targetType }} / {{ shortId(asRow(row).targetId) }}</template>
+          </el-table-column>
+          <el-table-column label="评分" width="90">
+            <template #default="{ row }">{{ formatBps(asRow(row).scoreBps, 1000) }}</template>
+          </el-table-column>
+          <el-table-column label="正文" min-width="160">
+            <template #default="{ row }">{{ maskedOrDash(asRow(row).comment) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="contentStateTag(asRow(row).state)">{{ contentStateText(asRow(row).state) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="申诉" width="110">
+            <template #default="{ row }">
+              <span v-if="asRow(row).appealState">{{ ratingAppealStateText(asRow(row).appealState) }}</span>
+              <span v-else class="v2-ratings__absent">未下发</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="创建时间" min-width="140">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="200" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" type="danger" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'REMOVED')">隐藏</el-button>
+              <el-button size="small" type="success" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'UPHELD')">恢复</el-button>
+              <el-tooltip :content="EDIT_NOTICE">
+                <el-button size="small" disabled>改写</el-button>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div v-if="list.hasMore.value" class="v2-ratings__more">
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+        </div>
+      </template>
+    </el-card>
+
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
+      <p class="v2-ratings__dialog-fact">
+        评价 {{ activeRow?.id }} · 评分 {{ formatBps(activeRow?.scoreBps, 1000) }} · 当前 {{ contentStateText(activeRow?.state) }}
+      </p>
+      <el-form>
+        <el-form-item label="裁决依据（必填）">
+          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" placeholder="2~500 字符：申诉材料与实际体验的核对结论" />
+        </el-form-item>
+      </el-form>
+      <p class="v2-ratings__dialog-note">{{ EDIT_NOTICE }}</p>
+
+      <template #footer>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">提交裁决</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * V2 平行实现：课程/骑手/卖家评价申诉裁决（Admin 端）。
+ *
+ * 服务端只给了两条出口（`V2AdminModerationController#moderateRating`）：
+ *  REMOVED → hideRating、UPHELD → restoreRating；EDITED 显式 503（管理员不得改写评价正文），
+ *  所以「改写」按钮禁用并给理由。契约的 verdict 枚举名与动作语义不完全一致，
+ *  按钮文案按服务端效果（隐藏/恢复）写，提交值按契约枚举写，两边都不猜。
+ * 评分是 `scoreBps = 评分×1000` 的整数，展示走 formatBps，禁止浮点参与。
+ */
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { listRatings, moderateRating } from '../../api/admin'
+import { capabilityNotice } from '../shared/capability'
+import {
+  contentStateTag,
+  contentStateText,
+  formatBps,
+  formatRfc3339,
+  maskedOrDash,
+  ratingAppealStateText,
+} from '../shared/format'
+import { describeActionFailure } from '../shared/errors'
+import { useCursorList } from '../shared/useCursorList'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+type RatingRow = Schemas['Rating']
+type Verdict = Schemas['RatingModerationRequest']['verdict']
+
+const EDIT_NOTICE = capabilityNotice('POST /api/v2/admin/ratings#EDITED') ?? ''
+
+const stateFilter = ref('')
+
+const list = useCursorList<RatingRow, { state?: string }>({
+  fetchPage: (query) => listRatings(query),
+  filter: () => ({ state: stateFilter.value || undefined }),
+  local: (row, filter) => !filter.state || row.state === filter.state,
+  localLabel: '本地筛选（服务端不按 state 过滤，只作用于已加载行）',
+})
+
+function asRow(row: unknown): RatingRow {
+  return row as RatingRow
+}
+
+function shortId(value: string | undefined): string {
+  return value ? `${value.slice(0, 8)}…` : '—'
+}
+
+const dialogVisible = ref(false)
+const activeRow = ref<RatingRow | null>(null)
+const activeVerdict = ref<Verdict | null>(null)
+const reason = ref('')
+
+const dialogTitle = computed(() => (activeVerdict.value === 'REMOVED' ? '隐藏评价（V2）' : '恢复评价（V2）'))
+
+function openVerdict(row: RatingRow, verdict: Verdict): void {
+  activeRow.value = row
+  activeVerdict.value = verdict
+  reason.value = ''
+  dialogVisible.value = true
+}
+
+async function confirm(): Promise<void> {
+  const row = activeRow.value
+  const verdict = activeVerdict.value
+  if (!row || !verdict || list.phase.value === 'submitting') return
+  const text = reason.value.trim()
+  if (text.length < 2) {
+    ElMessage.warning('裁决依据至少 2 个字符（进审计）')
+    return
+  }
+  if (text.length > 500) {
+    ElMessage.warning('裁决依据最长 500 个字符')
+    return
+  }
+  const body: Schemas['RatingModerationRequest'] = { ratingId: row.id, verdict, reason: text }
+  const result = await list.runAction(() => moderateRating(body))
+  if (!result.ok) {
+    ElMessage.error(describeActionFailure(result.cause))
+    return
+  }
+  dialogVisible.value = false
+  activeRow.value = null
+  activeVerdict.value = null
+  ElMessage.success(`裁决已生效：${contentStateText(result.value.state)}`)
+  await list.reload()
+}
+
+defineExpose({
+  list,
+  stateFilter,
+  dialogVisible,
+  activeRow,
+  activeVerdict,
+  reason,
+  shortId,
+  openVerdict,
+  confirm,
+})
+
+onMounted(() => {
+  void list.reload()
+})
+</script>
+
+<style scoped>
+.v2-ratings__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.v2-ratings__title {
+  font-weight: 600;
+}
+.v2-ratings__select {
+  width: 140px;
+}
+.v2-ratings__note {
+  margin: 0 0 8px;
+  color: #646a73;
+  font-size: 12px;
+}
+.v2-ratings__phase {
+  padding: 48px 0;
+  text-align: center;
+  color: #646a73;
+}
+.v2-ratings__phase--error {
+  color: #d03050;
+}
+.v2-ratings__absent {
+  color: #a8abb2;
+  font-size: 12px;
+}
+.v2-ratings__more {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+.v2-ratings__dialog-fact {
+  margin: 0 0 12px;
+  color: #646a73;
+  font-size: 13px;
+}
+.v2-ratings__dialog-note {
+  margin: 8px 0 0;
+  color: #a8abb2;
+  font-size: 12px;
+}
+</style>

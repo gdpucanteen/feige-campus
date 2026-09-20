@@ -150,8 +150,8 @@ public final class ContentOutletService {
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.LIST, decision,
                             content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
-                    author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
-                    policyVersion, content.visibility().visibility()));
+                    author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }
@@ -179,8 +179,8 @@ public final class ContentOutletService {
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
                     OutletProjection.project(ContentOutlet.SEARCH_SUMMARY, decision,
                             content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
-                    author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
-                    policyVersion, content.visibility().visibility()));
+                    author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
+                    content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
         }
         return CursorPage.of(List.copyOf(items), null);
     }
@@ -392,8 +392,9 @@ public final class ContentOutletService {
                 : OutletProjection.project(ContentOutlet.REPOST_NOTE, decision,
                         content.redactedRepostNote(decision), author, policyVersion);
         return new ContentDetailView(content.id(), content.tenantId(), content.type(), content.status(),
-                content.revision(), policyVersion, body, note, content.repostOf(), author, signedMedia,
-                new ArrayList<>(content.topicIds()), content.boardId(), content.pinned(), content.collapsed(),
+                content.revision(), policyVersion, body, note, content.redactedTitle(decision), content.repostOf(),
+                author, signedMedia, new ArrayList<>(content.topicIds()), content.boardId(),
+                content.pinned(), content.collapsed(),
                 content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
                 comments.views(), comments.nextCursor(), cacheKey, fromCache,
                 content.visibility().visibility());

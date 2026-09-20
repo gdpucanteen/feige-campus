@@ -1,7 +1,7 @@
 <template>
   <view :style="getWrapperStyle(p)">
     <view style="display: flex; align-items: center; gap: 24rpx">
-      <text style="font-size: 40rpx">🏆</text>
+      <view class="medal medal--xs medal--star"><view class="fi fi--md fi-trophy" /></view>
       <text style="font-size: 30rpx; font-weight: 600; color: #333">{{ p.title || '排行榜' }}</text>
     </view>
     <view v-for="(item, i) in parseList<RankItem>(p.items)" :key="i" style="display: flex; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5">

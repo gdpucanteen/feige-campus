@@ -49,4 +49,12 @@ final class V2AdminRequests {
             throw ErrorCode.TENANT_MISMATCH.of("学校 " + schoolId + " 不在当前管理员的可视范围内");
         }
     }
+
+    /**
+     * 审计行的来源地址：{@code getRemoteAddr()} 已是 {@code server.tomcat.remoteip.*} 还原后的
+     * 客户端地址（与 {@code V2RateLimitFilter} 同一口径），本值只以 /24 前缀入表（PII 门禁）。
+     */
+    static String clientIp(HttpServletRequest request) {
+        return request.getRemoteAddr();
+    }
 }

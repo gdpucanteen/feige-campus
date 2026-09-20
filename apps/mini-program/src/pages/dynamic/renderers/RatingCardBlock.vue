@@ -3,9 +3,8 @@
     <view
       v-for="item in list"
       :key="item.id || item.objectId"
-      class="rating-card"
-      @tap="goDetail(item.id || item.objectId)"
-    >
+      class="rating-card t-press"
+      hover-class="h-card" :hover-start-time="0" :hover-stay-time="90" @tap="goDetail(item.id || item.objectId)">
       <view class="rating-card__main">
         <text class="rating-card__name">{{ item.name || item.objectName || '评分对象' }}</text>
         <text v-if="p.showCount" class="rating-card__count">{{ item.commentCount || item.rateCount || 0 }}人评价</text>
@@ -77,12 +76,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.rating-card { display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
+.rating-card { display: flex; justify-content: space-between; align-items: center; background: var(--bg-card); padding: 24rpx; border-bottom: 1rpx solid var(--separator); }
 .rating-card__main { flex: 1; }
-.rating-card__name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
-.rating-card__count { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 8rpx; }
+.rating-card__name { font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); }
+.rating-card__count { font-size: var(--fs-24); color: var(--text-tertiary); display: block; margin-top: 8rpx; }
 .rating-card__score { display: flex; align-items: baseline; gap: 4rpx; }
-.rating-card__score-num { font-size: 36rpx; font-weight: 700; color: var(--warning); }
-.rating-card__score-unit { font-size: 22rpx; color: var(--warning); }
-.rating-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
+.rating-card__score-num { font-size: var(--fs-36); font-weight: 700; color: var(--warning); }
+.rating-card__score-unit { font-size: var(--fs-22); color: var(--warning); }
+.rating-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: var(--fs-26); }
 </style>

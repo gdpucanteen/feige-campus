@@ -37,8 +37,8 @@ useLoad((options) => {
 <style lang="scss">
 .maintenance-page { min-height: 100vh; background: var(--bg-hover); display: flex; align-items: center; justify-content: center; }
 .maintenance-page__container { display: flex; flex-direction: column; align-items: center; padding: 64rpx; }
-.maintenance-page__icon { font-size: 120rpx; margin-bottom: 32rpx; }
-.maintenance-page__message { font-size: 36rpx; color: var(--text-primary); text-align: center; margin-bottom: 16rpx; }
-.maintenance-page__time { font-size: 28rpx; color: var(--text-secondary); text-align: center; margin-bottom: 16rpx; }
-.maintenance-page__sub-message { font-size: 26rpx; color: var(--text-tertiary); text-align: center; }
+.maintenance-page__icon { font-size: var(--fs-120); margin-bottom: 32rpx; }
+.maintenance-page__message { font-size: var(--fs-36); color: var(--text-primary); text-align: center; margin-bottom: 16rpx; }
+.maintenance-page__time { font-size: var(--fs-28); color: var(--text-secondary); text-align: center; margin-bottom: 16rpx; }
+.maintenance-page__sub-message { font-size: var(--fs-26); color: var(--text-tertiary); text-align: center; }
 </style>

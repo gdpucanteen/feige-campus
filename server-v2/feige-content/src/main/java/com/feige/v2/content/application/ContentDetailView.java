@@ -28,6 +28,7 @@ public record ContentDetailView(
         long policyVersion,
         OutletProjection body,
         OutletProjection repostNote,
+        String title,
         PublicId sourceContentId,
         AuthorPresentation author,
         List<MediaAccessPort.SignedMedia> media,
@@ -50,6 +51,10 @@ public record ContentDetailView(
         media = media == null ? List.of() : List.copyOf(media);
         if (body != null && !body.allowed() && !comments.isEmpty()) {
             throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "详情正文被拒却携带了评论列表，已阻断输出");
+        }
+        if (body != null && !body.allowed() && title != null) {
+            // 标题本身就是内容要点（"寻人：某某某的联系方式"），正文被拒时它必须一起消失。
+            throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "详情正文被拒却携带了标题，已阻断输出");
         }
         if (lostAndFound != null && (body == null || !body.allowed())) {
             // 失物招领的结构化字段同样承载正文语义（物品描述），无权时一并丢弃。

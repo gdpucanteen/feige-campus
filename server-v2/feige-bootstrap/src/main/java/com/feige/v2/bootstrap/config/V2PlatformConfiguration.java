@@ -43,6 +43,7 @@ import com.feige.v2.money.port.SettlementRepository;
 import com.feige.v2.platform.ai.AiApplicationService;
 import com.feige.v2.platform.ai.AiChargePolicy;
 import com.feige.v2.platform.ai.AiGatewayPort;
+import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.EventReplayService;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.jobs.DurableJobRunner;
@@ -207,6 +208,12 @@ public class V2PlatformConfiguration {
     @Bean
     InboxRepository inboxRepository(DSLContext dsl, Clock clock) {
         return new JooqInboxRepository(dsl, clock);
+    }
+
+    /** 事件总线积压探针（W5-5）：四条聚合 SQL 喂 Gauge，只读、无租户谓词（平台全局视角）。 */
+    @Bean
+    com.feige.v2.platform.port.EventBacklogProbe eventBacklogProbe(DSLContext dsl, TimeProvider time) {
+        return new com.feige.v2.infrastructure.db.platform.JooqEventBacklogProbe(dsl, time);
     }
 
     /** 供应商回调收件箱（platform 侧）；money 侧另有一份带加密摘要的实现，两者类型不同不冲突。 */
@@ -427,8 +434,9 @@ public class V2PlatformConfiguration {
     InboxConsumerTemplate inboxConsumerTemplate(InboxRepository inbox,
                                                 com.feige.v2.platform.port.DeadLetterRepository deadLetters,
                                                 TimeProvider time,
+                                                EventBusMetrics eventBusMetrics,
                                                 @Value("${feige.v2.events.inbox.max-attempts:5}") int maxAttempts) {
-        return new InboxConsumerTemplate(inbox, deadLetters, time, maxAttempts);
+        return new InboxConsumerTemplate(inbox, deadLetters, time, maxAttempts, eventBusMetrics);
     }
 
     /**

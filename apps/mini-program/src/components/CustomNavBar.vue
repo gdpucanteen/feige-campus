@@ -4,10 +4,13 @@
     <view class="custom-navbar__bar">
       <view
         v-if="showBack"
-        class="custom-navbar__back press-scale"
+        class="custom-navbar__back t-press"
+        hover-class="h-icon"
+        :hover-start-time="0"
+        :hover-stay-time="80"
         @tap="handleBack"
       >
-        <text class="custom-navbar__back-icon">‹</text>
+        <view class="fi fi--md fi-chevron-left" />
       </view>
       <text class="custom-navbar__title">{{ title }}</text>
     </view>
@@ -29,46 +32,60 @@ const handleBack = () => Taro.navigateBack({ delta: 1 })
 </script>
 
 <style lang="scss">
-/* UI 升级 2026-09: 全面 token 化。
-   暗色不再依赖组件内的 isDark 分支 / prefers-color-scheme 块 —
-   --bg-glass/--text-* 变量在 :root、系统暗色、.theme-dark 三通道下自动切换，
-   与 app.vue 的手动暗色开关保持一致。玻璃底 + 毛玻璃模糊（不支持的渲染器降级为半透明底）。 */
+/* 玻璃层单独抽成 ::before，用 opacity 淡入而不是直接开/关 backdrop-filter ——
+   模糊无法平滑过渡，开关会造成"啪"地一跳。
+   暗色不再走组件内 isDark 分支：--bg-glass/--text-* 在 :root、系统暗色、
+   .theme-dark 三通道下由 app.scss 统一切换。 */
 .custom-navbar {
   position: sticky; top: 0; z-index: 1000;
-  background: var(--bg-glass);
-  border-bottom: 1rpx solid var(--glass-border);
 
-  @supports (backdrop-filter: blur(1px)) {
-    backdrop-filter: blur(40rpx) saturate(180%);
-    -webkit-backdrop-filter: blur(40rpx) saturate(180%);
+  &::before {
+    content: '';
+    position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+    background: var(--bg-glass);
+    box-shadow: inset 0 1rpx 0 var(--glass-highlight), 0 1rpx 0 var(--separator);
+    opacity: 1;
+    transition: opacity var(--dur-normal) var(--ease-default);
+
+    @supports (backdrop-filter: blur(1px)) {
+      backdrop-filter: var(--blur-heavy);
+      -webkit-backdrop-filter: var(--blur-heavy);
+    }
   }
 
-  &--transparent {
-    background: transparent;
-    border-bottom-color: transparent;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+  /* transparent 不等于"什么都不画"：全站 91 处引用里绝大多数是静态
+     :transparent="true" 且没接滚动状态，若底色完全为空，列表文字滚到标题下
+     会直接糊在一起。这里退化为自上而下的页面色渐隐，保住吸顶可读性，
+     同时不像玻璃那样压住顶部内容。 */
+  &--transparent::before {
+    background: linear-gradient(180deg,
+      rgba(var(--bg-primary-rgb), 0.94) 0%,
+      rgba(var(--bg-primary-rgb), 0.55) 55%,
+      rgba(var(--bg-primary-rgb), 0) 100%);
+    box-shadow: none;
+
+    @supports (backdrop-filter: blur(1px)) {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
   }
 
   &__bar {
     height: 88rpx; display: flex; align-items: center; justify-content: center; position: relative;
   }
+  /* 用 top/bottom + margin:auto 居中，不用 translateY(-50%) ——
+     后者会被按压态的 transform: scale() 覆盖，一按就跳到顶边 */
   &__back {
-    position: absolute; left: 12rpx; top: 50%; transform: translateY(-50%);
-    width: 64rpx; height: 64rpx;
+    position: absolute; left: 16rpx; top: 0; bottom: 0; margin: auto 0;
+    width: 68rpx; height: 68rpx;
     display: flex; align-items: center; justify-content: center;
     border-radius: var(--radius-full);
-    transition: background-color var(--dur-fast) var(--ease-default);
-
-    &:active { background: var(--bg-accent-soft); }
-  }
-  &__back-icon {
-    font-size: 48rpx; color: var(--text-primary);
-    line-height: 1; margin-top: -6rpx;
+    color: var(--text-primary);
   }
   &__title {
+    position: relative;
     font-size: var(--font-lg); font-weight: 600; color: var(--text-primary);
-    letter-spacing: -0.5rpx;
+    letter-spacing: -0.6rpx;
   }
 }
 </style>

@@ -41,8 +41,8 @@
     </view>
 
     <!-- 领取弹窗 -->
-    <view v-if="claimModalVisible" class="welfare-page__modal" @tap="claimModalVisible = false">
-      <view class="welfare-page__modal-content" @tap.stop>
+    <view v-if="claimModalVisible" class="welfare-page__modal t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="claimModalVisible = false">
+      <view class="welfare-page__modal-content t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop>
         <text class="welfare-page__modal-title">{{ t('领取') }}「{{ currentItem?.name }}」</text>
         <view class="welfare-page__modal-form">
           <view class="welfare-page__modal-item">
@@ -153,27 +153,27 @@ const submitClaim = async () => {
 <style lang="scss">
 .welfare-page { min-height: 100vh; background: var(--bg-primary); }
 .welfare-page__score { background: linear-gradient(135deg, var(--accent), var(--secondary)); padding: 32rpx; display: flex; justify-content: center; }
-.welfare-page__score-num { display: flex; align-items: center; gap: 8rpx; color: #fff; font-size: 28rpx; }
-.welfare-page__score-icon { font-size: 36rpx; }
-.welfare-page__score-value { font-size: 40rpx; font-weight: 700; }
+.welfare-page__score-num { display: flex; align-items: center; gap: 8rpx; color: #fff; font-size: var(--fs-28); }
+.welfare-page__score-icon { font-size: var(--fs-36); }
+.welfare-page__score-value { font-size: var(--fs-40); font-weight: 700; }
 .welfare-page__list { padding: 16rpx; }
-.welfare-page__loading, .welfare-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
-.welfare-page__card { display: flex; align-items: center; justify-content: space-between; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+.welfare-page__loading, .welfare-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
+.welfare-page__card { display: flex; align-items: center; justify-content: space-between; background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
 .welfare-page__card-info { flex: 1; }
-.welfare-page__card-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); display: block; }
-.welfare-page__card-desc { font-size: 26rpx; color: var(--text-secondary); display: block; margin-top: 8rpx; }
-.welfare-page__card-meta { display: flex; gap: 24rpx; margin-top: 8rpx; font-size: 22rpx; color: var(--text-tertiary); }
+.welfare-page__card-name { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); display: block; }
+.welfare-page__card-desc { font-size: var(--fs-26); color: var(--text-secondary); display: block; margin-top: 8rpx; }
+.welfare-page__card-meta { display: flex; gap: 24rpx; margin-top: 8rpx; font-size: var(--fs-22); color: var(--text-tertiary); }
 .welfare-page__card-action { margin-left: 16rpx; }
-.welfare-page__claim-btn { background: #00b894; color: #fff; border: none; font-size: 24rpx; padding: 0 24rpx; height: 64rpx; line-height: 64rpx; border-radius: 12rpx; }
-.welfare-page__coming-btn { background: #ccc; color: #fff; border: none; font-size: 24rpx; padding: 0 24rpx; height: 64rpx; line-height: 64rpx; border-radius: 12rpx; }
+.welfare-page__claim-btn { background: #00b894; color: #fff; border: none; font-size: var(--fs-24); padding: 0 24rpx; height: 64rpx; line-height: 64rpx; border-radius: 12rpx; }
+.welfare-page__coming-btn { background: #ccc; color: #fff; border: none; font-size: var(--fs-24); padding: 0 24rpx; height: 64rpx; line-height: 64rpx; border-radius: 12rpx; }
 .welfare-page__modal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 999; }
-.welfare-page__modal-content { width: 80%; background: #fff; border-radius: 24rpx; padding: 32rpx; }
-.welfare-page__modal-title { font-size: 32rpx; font-weight: 700; text-align: center; display: block; margin-bottom: 24rpx; }
+.welfare-page__modal-content { width: 80%; background: var(--bg-card); border-radius: 24rpx; padding: 32rpx; }
+.welfare-page__modal-title { font-size: var(--fs-32); font-weight: 700; text-align: center; display: block; margin-bottom: 24rpx; }
 .welfare-page__modal-form { }
 .welfare-page__modal-item { margin-bottom: 20rpx; }
-.welfare-page__modal-item text { font-size: 26rpx; color: var(--text-primary); display: block; margin-bottom: 8rpx; }
-.welfare-page__modal-item input, .welfare-page__modal-item textarea { width: 100%; background: var(--bg-primary); border-radius: 8rpx; padding: 16rpx; font-size: 28rpx; box-sizing: border-box; }
+.welfare-page__modal-item text { font-size: var(--fs-26); color: var(--text-primary); display: block; margin-bottom: 8rpx; }
+.welfare-page__modal-item input, .welfare-page__modal-item textarea { width: 100%; background: var(--bg-primary); border-radius: 8rpx; padding: 16rpx; font-size: var(--fs-28); box-sizing: border-box; }
 .welfare-page__modal-actions { display: flex; gap: 16rpx; margin-top: 24rpx; }
-.welfare-page__modal-actions button { flex: 1; height: 72rpx; border-radius: 36rpx; font-size: 28rpx; }
+.welfare-page__modal-actions button { flex: 1; height: 72rpx; border-radius: 36rpx; font-size: var(--fs-28); }
 .welfare-page__modal-confirm { background: #00b894; color: #fff; }
 </style>

@@ -95,7 +95,7 @@ describe('VotePanel 组件', () => {
     preAuth()
     const wrapper = mountPanel()
     await flushPromises()
-    expect(wrapper.text()).toContain('●')
+    expect(wrapper.find('.vote-panel__check--on').exists()).toBe(true)
   })
 
   it('截止后投票被拒绝并提示', async () => {

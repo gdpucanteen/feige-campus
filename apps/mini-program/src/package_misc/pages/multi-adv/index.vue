@@ -15,10 +15,9 @@
           <template v-for="(item, i) in businessList" :key="i">
           <view
             v-if="item.business_name"
-            class="multi-adv-page__business"
+            class="multi-adv-page__business t-press"
             :class="{ selected: item.check === 1 }"
-            @tap="toggleBusiness(item)"
-          >
+            hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="toggleBusiness(item)">
             <view class="multi-adv-page__business-header">
               <text class="multi-adv-page__business-icon">{{ item.check === 1 ? '☑' : '☐' }}</text>
               <text class="multi-adv-page__business-name">{{ item.business_name }}</text>
@@ -175,28 +174,28 @@ const handleSubmit = async () => {
 .multi-adv-page {
   min-height: 100vh; background: var(--bg-primary);
 
-  &__loading { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
+  &__loading { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: var(--fs-28); }
 
   &__content { padding: 16rpx; }
-  &__section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
-  &__section-title { font-size: 32rpx; font-weight: 700; margin-bottom: 20rpx; color: var(--text-primary); }
+  &__section { background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
+  &__section-title { font-size: var(--fs-32); font-weight: 700; margin-bottom: 20rpx; color: var(--text-primary); }
 
   &__business-list { display: flex; flex-wrap: wrap; }
   &__business { width: 50%; padding: 16rpx; box-sizing: border-box; }
   &__business.selected { .multi-adv-page__business-name { color: var(--accent); } }
   &__business-header { display: flex; align-items: center; }
-  &__business-icon { font-size: 36rpx; margin-right: 12rpx; }
-  &__business-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
-  &__business-children { display: flex; flex-wrap: wrap; font-size: 24rpx; color: var(--text-tertiary); margin-top: 8rpx; }
+  &__business-icon { font-size: var(--fs-36); margin-right: 12rpx; }
+  &__business-name { font-size: var(--fs-30); font-weight: 700; color: var(--text-primary); }
+  &__business-children { display: flex; flex-wrap: wrap; font-size: var(--fs-24); color: var(--text-tertiary); margin-top: 8rpx; }
   &__business-child { margin-right: 8rpx; }
 
-  &__form-warn { font-size: 22rpx; color: var(--danger); margin-bottom: 20rpx; line-height: 1.5; }
-  &__form-item { display: flex; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+  &__form-warn { font-size: var(--fs-22); color: var(--danger); margin-bottom: 20rpx; line-height: 1.5; }
+  &__form-item { display: flex; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid var(--separator); }
   &__form-required { color: var(--danger); margin-right: 4rpx; }
-  &__form-label { width: 160rpx; font-size: 28rpx; font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
-  &__form-input { flex: 1; font-size: 28rpx; }
-  &__form-picker { flex: 1; font-size: 28rpx; color: var(--text-secondary); }
+  &__form-label { width: 160rpx; font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
+  &__form-input { flex: 1; font-size: var(--fs-28); }
+  &__form-picker { flex: 1; font-size: var(--fs-28); color: var(--text-secondary); }
 
-  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin-top: 16rpx; }
+  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: var(--fs-32); border: none; margin-top: 16rpx; }
 }
 </style>

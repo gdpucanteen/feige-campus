@@ -64,6 +64,7 @@ import static com.feige.v2.web.rest.content.V2ContentEndpointHarness.BODY_TEXT;
 class V2ContentControllerTest {
 
     private static final PublicId CONTENT = PublicId.random();
+    private static final String TITLE = "今晚操场有流星雨";
 
     private ContentApplicationService contents;
     private ContentOutletService outlets;
@@ -441,5 +442,97 @@ class V2ContentControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         verifyNoInteractions(contents);
+    }
+
+    // ------------------------------------------------------------------ 标题
+    //
+    //  content.title 列自 V1 基线就在，契约三个位置也都声明了 title，此前服务端却在"收下即丢失"
+    //  的口径下直接 503。以下几例钉住修好之后的交付面形状。
+
+    @Test
+    @DisplayName("POST /contents 带标题 → 201：标题进 Publish 命令，响应直出领域给的标题")
+    void publishCarriesTitle() throws Exception {
+        when(contents.publish(any(), any())).thenReturn(result(ContentStatus.UNDER_REVIEW));
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
+                List.of(), ContentStatus.UNDER_REVIEW, TITLE));
+
+        mvc.perform(post("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "publish-20260301-t1t2l3")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"title\":\"" + TITLE + "\",\"body\":\"第一条帖子\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value(TITLE));
+
+        ArgumentCaptor<ContentCommands.Publish> cmd = ArgumentCaptor.forClass(ContentCommands.Publish.class);
+        verify(contents).publish(any(), cmd.capture());
+        assertThat(cmd.getValue().title()).isEqualTo(TITLE);
+    }
+
+    @Test
+    @DisplayName("POST /contents 标题超契约 120 字 → 400，不进领域")
+    void publishRejectsOverlongTitle() throws Exception {
+        mvc.perform(post("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "publish-20260301-o3v4l5")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"title\":\"" + "题".repeat(121) + "\",\"body\":\"正文\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("GET /contents/{id} 命中策略：正文是占位文案，标题整个键缺席而不是空串")
+    void deniedDetailOmitsTitle() throws Exception {
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, deniedDetailProjection(), maskedAuthor(),
+                List.of(), ContentStatus.PUBLISHED, null));
+
+        mvc.perform(get("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessGranted").value(false))
+                .andExpect(jsonPath("$.title").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("PATCH /contents/{id} 只改标题 → 200：body 以 null 进命令（不改写），标题进命令")
+    void patchTitleOnlyKeepsBody() throws Exception {
+        when(contents.edit(any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
+        when(outlets.detail(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
+                List.of(), ContentStatus.PUBLISHED, "改名后的标题"));
+
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-20260301-t6i7t8")
+                        .contentType("application/json")
+                        .content("{\"title\":\"改名后的标题\",\"expectedVersion\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("改名后的标题"));
+
+        ArgumentCaptor<ContentCommands.Edit> cmd = ArgumentCaptor.forClass(ContentCommands.Edit.class);
+        verify(contents).edit(any(), eq(CONTENT), cmd.capture());
+        assertThat(cmd.getValue().title()).isEqualTo("改名后的标题");
+        assertThat(cmd.getValue().body()).isNull();
+    }
+
+    @Test
+    @DisplayName("PATCH /contents/{id} 正文与标题都不给 → 400：空写不推进 revision")
+    void patchWithoutAnyChangeIsRejected() throws Exception {
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-20260301-n9u0v1")
+                        .contentType("application/json")
+                        .content("{\"expectedVersion\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("列表项映射直出标题：feed/列表与详情共用同一份视图映射")
+    void listViewCarriesTitle() {
+        assertThat(V2ContentController.viewOf(item(CONTENT, ContentType.POST, ContentStatus.PUBLISHED,
+                realAuthor(), TITLE)).title()).isEqualTo(TITLE);
     }
 }

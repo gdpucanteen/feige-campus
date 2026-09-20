@@ -1,0 +1,214 @@
+/**
+ * 审计日志页（V2）交互测试。
+ *
+ * 两条安全相关的口径必须被钉住：
+ *  1) actorId 留空 ≠ 查全平台，服务端会解释成"当前管理员本人"，页面必须把这句话显示出来；
+ *  2) 导出任务必须带列清单（PII 门禁的静态校验前提），空列清单不发请求。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createGlobalConfig } from '@/test/mount-helper'
+import { V2ApiError } from '../../api/client'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+type Row = Schemas['AuditLog']
+
+const mockAdminApi = {
+  listAuditLogs: vi.fn(),
+  createExport: vi.fn(),
+}
+vi.mock('../../api/admin', () => mockAdminApi)
+
+const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+
+function row(overrides: Partial<Row> = {}): Row {
+  return {
+    id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+    actorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+    actorRole: 'SCHOOL_ADMIN',
+    tenantId: '101',
+    action: 'BAN_ACCOUNT',
+    state: 'APPLIED',
+    occurredAt: '2026-09-18T02:30:00Z',
+    ...overrides,
+  }
+}
+
+function pageBody(items: Row[]): Schemas['AuditLogListResponse'] {
+  return { items, nextCursor: null, hasMore: false }
+}
+
+function job(overrides: Partial<Schemas['ExportJob']> = {}): Schemas['ExportJob'] {
+  return {
+    jobId: '0197bbbb-7bbb-7ccc-8ddd-eeeeffff00b2',
+    resource: 'AUDIT_LOGS',
+    state: 'QUEUED',
+    ...overrides,
+  } as Schemas['ExportJob']
+}
+
+async function mountPage() {
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, createGlobalConfig())
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  mockAdminApi.listAuditLogs.mockResolvedValue(pageBody([row()]))
+  mockAdminApi.createExport.mockResolvedValue(job())
+})
+
+describe('审计日志页（V2）', () => {
+  it('缺省四个过滤维度都不发，并把"只查本人"的口径显示出来', async () => {
+    const wrapper = await mountPage()
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({
+      actorId: undefined, action: undefined, from: undefined, to: undefined, limit: 20,
+    })
+    expect(wrapper.text()).toContain('当前登录管理员本人')
+    expect(wrapper.text()).toContain('动作名与时间窗都由服务端参与查询')
+    wrapper.unmount()
+  })
+
+  /*
+   * 2026-09-20 真进程复现：action 与时间窗现在由服务端参与查询，且 action 是**精确匹配**
+   * （`identity.login` 1 行、`LOGIN` 0 行、前缀 `identity` 0 行）。
+   * 所以页面不再本地筛，条件全部发出去；下面的用例因此按"发出了什么"断言，
+   * 而不是按"已加载行里剩下几行"断言。
+   */
+  it('动作名按服务端精确匹配发出去（不是本地 contains）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.actionFilter = '  identity.login  '
+    mockAdminApi.listAuditLogs.mockClear()
+    await wrapper.vm.runQuery()
+    await flushPromises()
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({
+      actorId: undefined, action: 'identity.login', from: undefined, to: undefined, limit: 20,
+    })
+    wrapper.unmount()
+  })
+
+  it('时间窗发往服务端；不带时区的形状在客户端就拦（服务端会 400）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.timeFrom = '2026-09-01'
+    mockAdminApi.listAuditLogs.mockClear()
+    await wrapper.vm.runQuery()
+    expect(mockAdminApi.listAuditLogs).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('RFC3339'))
+
+    wrapper.vm.timeFrom = '2026-09-10T00:00:00Z'
+    wrapper.vm.timeTo = '2026-09-20T00:00:00Z'
+    mockAdminApi.listAuditLogs.mockClear()
+    await wrapper.vm.runQuery()
+    await flushPromises()
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({
+      actorId: undefined, action: undefined, from: '2026-09-10T00:00:00Z', to: '2026-09-20T00:00:00Z', limit: 20,
+    })
+    wrapper.unmount()
+  })
+
+  it('actorId 形状不对就不发请求：服务端对非 UUIDv7 回的是 500，不是可读错误', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.actorId = '00000000-0000-0000-0000-000000000007'
+    expect(wrapper.vm.queryGuard()).toContain('UUIDv7')
+    mockAdminApi.listAuditLogs.mockClear()
+    await wrapper.vm.runQuery()
+    expect(mockAdminApi.listAuditLogs).not.toHaveBeenCalled()
+
+    wrapper.vm.actorId = '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1'
+    expect(wrapper.vm.queryGuard()).toBeUndefined()
+    await wrapper.vm.runQuery()
+    await flushPromises()
+    expect(mockAdminApi.listAuditLogs).toHaveBeenCalledWith({
+      actorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', action: undefined, from: undefined, to: undefined, limit: 20,
+    })
+    wrapper.unmount()
+  })
+
+  it('导出请求体：列清单拆成数组并带上资源/格式/PII 口径', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openExport()
+    wrapper.vm.exportForm.columns = 'occurredAt, action ,,reason'
+    wrapper.vm.exportForm.resource = 'USERS'
+    const prepared = wrapper.vm.prepareExport()
+    expect(prepared.ok).toBe(true)
+    expect(prepared.body).toEqual({
+      resource: 'USERS',
+      format: 'CSV',
+      piiMode: 'MASKED',
+      columns: ['occurredAt', 'action', 'reason'],
+    })
+    wrapper.unmount()
+  })
+
+  it('导出：空列清单与非法时间窗在装配阶段就被拒（服务端 400 之前先把住）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openExport()
+    wrapper.vm.exportForm.columns = '  ,  , '
+    expect(wrapper.vm.prepareExport()).toEqual({ ok: false, warning: expect.stringContaining('列清单') })
+
+    wrapper.vm.exportForm.columns = 'occurredAt,action'
+    wrapper.vm.exportForm.from = '2026-09-01'
+    expect(wrapper.vm.prepareExport()).toEqual({ ok: false, warning: expect.stringContaining('RFC3339') })
+
+    wrapper.vm.exportForm.from = '2026-09-01T00:00:00Z'
+    wrapper.vm.exportForm.to = '2026-09-30T00:00:00Z'
+    expect(wrapper.vm.prepareExport().body).toEqual(expect.objectContaining({
+      from: '2026-09-01T00:00:00Z', to: '2026-09-30T00:00:00Z',
+    }))
+    wrapper.unmount()
+  })
+
+  /*
+   * 2026-09-20 真进程冒烟：契约 ExportCreateRequest.resource 的九个取值（CONTENTS/USERS/…/AUDIT_LOGS）
+   * 在服务端全部 400「未登记的管理端 subjectType」，只有 content/order/announcement 这类非契约值拿到 202。
+   * 所以这条提交今天被能力登记表按住：表单仍然打得开（要让管理员看见原因），但一个字节都不发。
+   * 服务端登记齐 subjectType 后删掉该条目，这条用例会重新变成"能提交"。
+   */
+  it('导出提交被能力登记表按住：可见原因、按钮禁用、不发请求', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.EXPORT_NOTICE).toContain('subjectType')
+    expect(wrapper.vm.exportBlocked).toBe(true)
+    // 全局桩把 ElAlert 渲染成空壳（title 只是入参），所以这条按 vm 断；真实组件里它是对话框顶部的红色告警。
+    wrapper.vm.openExport()
+    await flushPromises()
+    expect(wrapper.vm.EXPORT_NOTICE).toContain('零交集')
+    await wrapper.vm.submitExport()
+    expect(mockAdminApi.createExport).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('subjectType'))
+    expect(wrapper.vm.exportBusy).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('「结果」列服务端恒下发 APPLIED：页顶必须说明它不能判断动作是否被拒', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.STATE_NOTICE).toContain('恒下发 APPLIED')
+    expect(wrapper.text()).toContain('不能用它判断动作是否执行')
+    wrapper.unmount()
+  })
+
+  it('回执不含 downloadUrl：文案只说事后取不到件，不承诺一个不存在的取件通道', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.job = job()
+    wrapper.vm.jobVisible = true
+    await flushPromises()
+    expect(wrapper.text()).toContain('事后取不到件')
+    expect(wrapper.text()).not.toContain('另行获取')
+    wrapper.unmount()
+  })
+
+
+  it('读审计失败进 error 态：安全排查不能把"查不到"读成"没发生"', async () => {
+    mockAdminApi.listAuditLogs.mockRejectedValueOnce(new V2ApiError({
+      code: 'ACCESS_DENIED', number: 40_300, httpStatus: 403, message: '需要管理端角色',
+      traceId: 'tr-3', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.list.phase.value).toBe('error')
+    expect(wrapper.vm.list.errorText.value).toContain('ACCESS_DENIED')
+    wrapper.unmount()
+  })
+})

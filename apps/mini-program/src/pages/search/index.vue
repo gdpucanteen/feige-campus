@@ -2,14 +2,18 @@
   <view class="search-page">
     <CustomNavBar :title="t('搜索')" show-back />
 
-    <!-- P1-3: Tab 切换 — 帖子 / 用户 / 板块 / 话题 -->
+    <!-- P1-3: Tab 切换 — 帖子 / 用户 / 板块 / 话题（复用全局 .seg 分段控件） -->
     <view class="search-page__tabs">
-      <text
-        v-for="tab in pageTabs"
-        :key="tab.value"
-        :class="['search-page__tab', { 'search-page__tab--active': activeTab === tab.value }]"
-        @tap="switchTab(tab.value)"
-      >{{ tab.label }}</text>
+      <view class="seg" :style="`--seg-part: ${1 / pageTabs.length}`">
+        <view class="seg__thumb" :style="segThumbStyle" />
+        <text
+          v-for="tab in pageTabs"
+          :key="tab.value"
+          :class="['seg__item', { 'seg__item--on': activeTab === tab.value }]"
+          :hover-class="activeTab === tab.value ? 'none' : 'h-pill'" :hover-stay-time="80"
+          @tap="switchTab(tab.value)"
+        >{{ tab.label }}</text>
+      </view>
     </view>
 
     <!-- 用户搜索结果 -->
@@ -22,7 +26,7 @@
           confirm-type="search"
           @confirm="loadUsers"
         />
-        <text class="search-page__btn" @tap="loadUsers">{{ t('搜索') }}</text>
+        <text class="search-page__btn t-press" hover-class="h-pill" :hover-stay-time="80" @tap="loadUsers">{{ t('搜索') }}</text>
       </view>
       <view v-if="userSearching" class="search-page__skeleton">
         <Skeleton :loading="true" type="user-list" :count="4" />
@@ -30,7 +34,7 @@
       <!-- P1-15: 错误态 -->
       <ErrorState v-else-if="userError" size="small" :text="t('用户搜索失败')" :retry-text="t('重新搜索')" @retry="loadUsers" />
       <view v-else-if="userResults.length > 0" class="search-page__topic-list">
-        <view v-for="u in userResults" :key="u.userId" class="search-page__topic-item" @tap="goUserHome(u.userId)">
+        <view v-for="u in userResults" :key="u.userId" class="search-page__topic-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goUserHome(u.userId)">
           <view class="search-page__user-row">
             <image class="search-page__user-avatar" :src="ossImage(u.headimgUrl, 96, 96)" mode="aspectFill" />
             <view class="search-page__topic-info">
@@ -38,10 +42,10 @@
               <text class="search-page__topic-count">{{ levelEmoji(u.scores) }} {{ t('等级积分') }} {{ u.scores ?? 0 }}</text>
             </view>
           </view>
-          <text class="search-page__topic-arrow">›</text>
+          <view class="fi fi--sm fi-chevron-right search-page__topic-arrow" />
         </view>
       </view>
-      <EmptyState v-else-if="userSearched" icon="👤" :text="t('未找到相关用户')" :hint="t('换个昵称试试吧')" />
+      <EmptyState v-else-if="userSearched" type="user" :text="t('未找到相关用户')" :hint="t('换个昵称试试吧')" />
     </view>
 
     <!-- 板块搜索 -->
@@ -53,7 +57,7 @@
           :placeholder="t('搜索板块名称...')"
           confirm-type="search"
         />
-        <text class="search-page__btn" @tap="loadPlates">{{ t('刷新') }}</text>
+        <text class="search-page__btn t-press" hover-class="h-pill" :hover-stay-time="80" @tap="loadPlates">{{ t('刷新') }}</text>
       </view>
       <view v-if="plateLoading" class="search-page__skeleton">
         <Skeleton :loading="true" type="user-list" :count="4" />
@@ -61,7 +65,7 @@
       <!-- P1-15: 错误态 -->
       <ErrorState v-else-if="plateError" size="small" :text="t('板块加载失败')" :retry-text="t('重新加载')" @retry="loadPlates" />
       <view v-else-if="filteredPlates.length > 0" class="search-page__topic-list">
-        <view v-for="p in filteredPlates" :key="p.plateId" class="search-page__topic-item" @tap="goPlateDetail(String(p.plateId))">
+        <view v-for="p in filteredPlates" :key="p.plateId" class="search-page__topic-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goPlateDetail(String(p.plateId))">
           <view class="search-page__user-row">
             <image class="search-page__user-avatar" :src="ossImage(p.portraitUrl, 96, 96)" mode="aspectFill" />
             <view class="search-page__topic-info">
@@ -69,10 +73,10 @@
               <text class="search-page__topic-count">{{ p.contentNum || 0 }} {{ t('篇内容') }} · {{ p.userNum || 0 }} {{ t('成员') }}</text>
             </view>
           </view>
-          <text class="search-page__topic-arrow">›</text>
+          <view class="fi fi--sm fi-chevron-right search-page__topic-arrow" />
         </view>
       </view>
-      <EmptyState v-else icon="📭" :text="t('未找到相关板块')" />
+      <EmptyState v-else type="plate" :text="t('未找到相关板块')" />
     </view>
 
     <!-- 话题广场内容 -->
@@ -84,15 +88,15 @@
       <ErrorState v-else-if="topicError" size="small" :text="t('话题加载失败')" :retry-text="t('重新加载')" @retry="loadTopicList" />
       <view v-else>
         <view v-if="topicResults.length > 0" class="search-page__topic-list">
-          <view v-for="topic in topicResults" :key="topic.tag" class="search-page__topic-item" @tap="goTopicDetail(topic.tag)">
+          <view v-for="topic in topicResults" :key="topic.tag" class="search-page__topic-item t-press" hover-class="h-row" :hover-start-time="0" :hover-stay-time="100" @tap="goTopicDetail(topic.tag)">
             <view class="search-page__topic-info">
               <text class="search-page__topic-tag">#{{ topic.tag }}</text>
               <text class="search-page__topic-count">{{ topic.count }} {{ t('篇帖子') }}</text>
             </view>
-            <text class="search-page__topic-arrow">›</text>
+            <view class="fi fi--sm fi-chevron-right search-page__topic-arrow" />
           </view>
         </view>
-        <EmptyState v-else icon="🏷️" :text="t('暂无话题')" />
+        <EmptyState v-else type="topic" :text="t('暂无话题')" />
       </view>
     </view>
 
@@ -110,7 +114,7 @@
         @confirm="handleSearch"
         @input="handleSuggest"
       />
-      <text class="search-page__btn" @tap="handleSearch">{{ t('搜索') }}</text>
+      <text class="search-page__btn t-press" hover-class="h-pill" :hover-stay-time="80" @tap="handleSearch">{{ t('搜索') }}</text>
     </view>
 
     <!-- 搜索建议 -->
@@ -118,9 +122,8 @@
       <text
         v-for="sug in suggestions"
         :key="sug"
-        class="search-page__suggestion-item"
-        @tap="handleSelectSuggestion(sug)"
-      >{{ sug }}</text>
+        class="search-page__suggestion-item t-press"
+        hover-class="h-row" :hover-start-time="0" :hover-stay-time="90" @tap="handleSelectSuggestion(sug)">{{ sug }}</text>
     </view>
 
     <!-- 搜索结果 -->
@@ -128,7 +131,7 @@
       <!-- X1: 排序（前端本地排序，基于已加载结果） -->
       <view v-if="!searching && results.length > 0" class="search-page__filters">
         <view class="search-page__sort">
-          <text class="search-page__sort-label" @tap="cycleSort">{{ sortOptions.find(s => s.value === sortBy)?.label }} ▾</text>
+          <text class="search-page__sort-label t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="cycleSort">{{ sortOptions.find(s => s.value === sortBy)?.label }} ▾</text>
         </view>
       </view>
       <!-- 骨架屏 -->
@@ -154,7 +157,7 @@
         <!-- L2: 智能纠错 -->
         <view v-if="correction" class="search-page__correction">
           <text>{{ t('您是不是想找') }}: </text>
-          <text class="search-page__correction-link" @tap="handleSelectSuggestion(correction)">{{ correction }}</text>
+          <text class="search-page__correction-link t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="handleSelectSuggestion(correction)">{{ correction }}</text>
         </view>
       </view>
     </view>
@@ -163,22 +166,21 @@
     <view v-else class="search-page__discover">
       <!-- 热门搜索 -->
       <view v-if="hotKeywords.length > 0" class="search-page__section">
-        <text class="search-page__section-title">🔥 {{ t('热门搜索') }}</text>
+        <view class="search-page__section-title"><view class="fi fi--xs fi-flame" /><text>{{ t('热门搜索') }}</text></view>
         <view class="search-page__tags">
           <text
             v-for="kw in hotKeywords"
             :key="kw"
-            class="search-page__tag"
-            @tap="handleSelectSuggestion(kw)"
-          >{{ kw }}</text>
+            class="search-page__tag t-press"
+            hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="handleSelectSuggestion(kw)">{{ kw }}</text>
         </view>
       </view>
 
       <!-- 搜索历史 -->
       <view v-if="history.length > 0" class="search-page__section">
         <view class="search-page__section-header">
-          <text class="search-page__section-title">📋 {{ t('搜索历史') }}</text>
-          <text class="search-page__clear-history" @tap="clearHistory">{{ t('清空') }}</text>
+          <view class="search-page__section-title u-inline-row"><view class="fi fi--xs fi-clipboard" /><text>{{ t('搜索历史') }}</text></view>
+          <text class="search-page__clear-history t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="clearHistory">{{ t('清空') }}</text>
         </view>
         <view class="search-page__tags">
           <view
@@ -187,10 +189,9 @@
             class="search-page__tag-wrap"
           >
             <text
-              class="search-page__tag search-page__tag--history"
-              @tap="handleSelectSuggestion(h)"
-            >{{ h }}</text>
-            <text class="search-page__tag-delete" @tap.stop="deleteHistoryItem(idx)">×</text>
+              class="search-page__tag search-page__tag--history t-press"
+              hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap="handleSelectSuggestion(h)">{{ h }}</text>
+            <text class="search-page__tag-delete t-press" hover-class="h-dim" :hover-start-time="0" :hover-stay-time="90" @tap.stop="deleteHistoryItem(idx)">×</text>
           </view>
         </view>
       </view>
@@ -225,6 +226,8 @@ const pageTabs = [
   { label: t('板块'), value: 'plate' as const },
   { label: t('话题'), value: 'topic' as const },
 ]
+const segThumbStyle = computed(
+  () => `transform: translateX(${Math.max(0, pageTabs.findIndex(tab => tab.value === activeTab.value)) * 100}%)`)
 
 interface SearchResultItem {
   contentId: string
@@ -559,45 +562,53 @@ onUnmounted(() => {
 /* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .search-page {
   min-height: 100vh; background: var(--bg-primary);
-  &__tabs { display: flex; background: var(--bg-card); border-bottom: 1rpx solid var(--border-light); }
-  &__tab { flex: 1; text-align: center; padding: 20rpx 0; font-size: 28rpx; color: var(--text-tertiary); position: relative; }
-  &__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 6rpx; background: var(--accent); border-radius: 3rpx; } }
-  &__topic-square { padding: 16rpx; }
-  &__topic-list { background: var(--bg-card); border-radius: var(--radius-lg); overflow: hidden; }
-  &__topic-item { display: flex; align-items: center; justify-content: space-between; padding: 24rpx; border-bottom: 1rpx solid var(--border-light); }
-  &__topic-info { display: flex; flex-direction: column; gap: 8rpx; }
-  &__topic-tag { font-size: 30rpx; font-weight: 600; color: var(--accent); }
-  &__topic-count { font-size: 22rpx; color: var(--text-tertiary); }
-  &__topic-arrow { font-size: 36rpx; color: var(--text-disabled); }
-  &__user-panel { padding: 16rpx; }
-  &__user-row { display: flex; align-items: center; gap: 16rpx; flex: 1; }
-  &__user-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: var(--bg-hover); flex-shrink: 0; }
-  &__bar { display: flex; align-items: center; padding: 16rpx 24rpx; background: var(--bg-card); gap: 16rpx; }
-  &__input { flex: 1; height: 72rpx; background: var(--bg-hover); border-radius: 36rpx; padding: 0 28rpx; font-size: 28rpx; color: var(--text-primary); }
-  &__btn { font-size: 28rpx; color: var(--accent); font-weight: 600; padding: 0 8rpx; }
-  &__suggestions { background: var(--bg-card); padding: 8rpx 24rpx; }
-  &__suggestion-item { display: block; padding: 20rpx 0; font-size: 28rpx; color: var(--text-primary); border-bottom: 1rpx solid var(--border-light); }
+  padding-bottom: calc(var(--safe-bottom) + 24rpx);
+  /* Tab 本体是全局 .seg，这里只给留白 */
+  &__tabs { padding: 14rpx var(--space-gutter) 10rpx; }
+  &__topic-square { padding: 8rpx var(--space-gutter); }
+  &__topic-list {
+    background: var(--bg-card);
+    border: var(--hairline) solid var(--border-light);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
+  &__topic-item { display: flex; align-items: center; justify-content: space-between; padding: 26rpx 28rpx; border-bottom: var(--hairline) solid var(--border-light); }
+  &__topic-item:last-child { border-bottom: none; }
+  &__topic-info { display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
+  &__topic-tag { font-size: var(--font-md); font-weight: 600; letter-spacing: -0.3rpx; color: var(--text-primary); }
+  &__topic-count { font-size: var(--font-sm); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+  &__topic-arrow { color: var(--text-disabled); flex-shrink: 0; margin-left: 12rpx; }
+  &__user-panel { padding: 8rpx var(--space-gutter); }
+  &__user-row { display: flex; align-items: center; gap: 16rpx; flex: 1; min-width: 0; }
+  &__user-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: var(--bg-fill); box-shadow: 0 0 0 1rpx var(--border-light); flex-shrink: 0; }
+  &__bar { display: flex; align-items: center; padding: 16rpx 0; gap: 16rpx; }
+  &__input { flex: 1; height: 76rpx; background: var(--bg-card); border: var(--hairline) solid var(--border-light); border-radius: var(--radius-full); padding: 0 28rpx; font-size: var(--font-md); color: var(--text-primary); box-shadow: var(--shadow-sm); }
+  &__btn { font-size: var(--font-md); color: var(--accent); font-weight: 600; padding: 8rpx 12rpx; border-radius: var(--radius-sm); }
+  &__suggestions { background: var(--bg-card); padding: 8rpx 24rpx; border-radius: var(--radius-lg); }
+  &__suggestion-item { display: block; padding: 22rpx 0; font-size: var(--font-md); color: var(--text-primary); border-bottom: var(--hairline) solid var(--border-light); }
   &__results { margin-top: 8rpx; }
-  &__skeleton { padding: 16rpx; }
-  &__scroll { height: calc(100vh - 160rpx); }
-  &__waterfall { column-count: 2; column-gap: 16rpx; padding: 16rpx; }
-  &__waterfall > :deep(.post-card) { break-inside: avoid; margin-bottom: 16rpx; display: inline-block; width: 100%; }
-  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+  &__skeleton { padding: 16rpx var(--space-gutter); }
+  &__scroll { height: calc(100vh - 200rpx); }
+  &__waterfall { column-count: 2; column-gap: 14rpx; padding: 4rpx var(--space-gutter) 0; }
+  /* 本页 style 非 scoped，:deep() 会编译成无效选择器（旧规则从未生效），直接写类名 */
+  &__waterfall > .post-card { break-inside: avoid; margin-bottom: 14rpx; width: 100%; }
+  &__loading, &__end { text-align: center; padding: 28rpx; font-size: var(--font-sm); color: var(--text-disabled); }
   &__no-result { display: flex; flex-direction: column; align-items: center; padding: 40rpx 0; }
-  &__correction { margin-top: 16rpx; font-size: 26rpx; color: var(--text-tertiary); padding-bottom: 60rpx; }
+  &__correction { margin-top: 16rpx; font-size: var(--fs-26); color: var(--text-tertiary); padding-bottom: 60rpx; }
   &__correction-link { color: var(--accent); font-weight: 600; }
   &__filters { display: flex; gap: 16rpx; padding: 16rpx 24rpx; background: var(--bg-card); overflow-x: auto; }
-  &__filter { flex-shrink: 0; padding: 8rpx 24rpx; font-size: 24rpx; color: var(--text-secondary); background: var(--bg-hover); border-radius: 20rpx; }
+  &__filter { flex-shrink: 0; padding: 8rpx 24rpx; font-size: var(--fs-24); color: var(--text-secondary); background: var(--bg-hover); border-radius: 20rpx; }
   &__filter--active { color: var(--accent-contrast); background: var(--accent); font-weight: 600; }
   &__tag-wrap { position: relative; }
-  &__tag-delete { position: absolute; top: -8rpx; right: -8rpx; width: 32rpx; height: 32rpx; background: var(--border-dark); color: var(--accent-contrast); border-radius: 50%; font-size: 20rpx; display: flex; align-items: center; justify-content: center; }
+  &__tag-delete { position: absolute; top: -8rpx; right: -8rpx; width: 32rpx; height: 32rpx; background: var(--border-dark); color: var(--accent-contrast); border-radius: 50%; font-size: var(--fs-20); display: flex; align-items: center; justify-content: center; }
   &__discover { padding: 24rpx; }
   &__section { margin-bottom: 32rpx; }
   &__section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16rpx; }
-  &__section-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
-  &__clear-history { font-size: 24rpx; color: var(--text-tertiary); }
+  &__section-title { display: flex; align-items: center; gap: 6rpx; font-size: var(--fs-28); font-weight: 600; color: var(--text-primary); margin-bottom: 16rpx; }
+  &__clear-history { font-size: var(--fs-24); color: var(--text-tertiary); }
   &__tags { display: flex; flex-wrap: wrap; gap: 16rpx; }
-  &__tag { display: inline-block; padding: 12rpx 28rpx; font-size: 26rpx; color: var(--accent); background: var(--accent-bg); border-radius: 24rpx; }
+  &__tag { display: inline-block; padding: 12rpx 28rpx; font-size: var(--fs-26); color: var(--accent); background: var(--accent-bg); border-radius: 24rpx; }
   &__tag--history { color: var(--text-secondary); background: var(--bg-hover); }
 }
 </style>

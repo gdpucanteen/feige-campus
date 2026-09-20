@@ -1,0 +1,150 @@
+/**
+ * 反馈工单页（V2）交互测试。
+ *
+ * 核心是"服务端没有落点的字段不能显示成生效了"：
+ * reply 文本必填但当前不落库 → 成功文案只说状态推进；
+ * RESOLVED/REJECTED 在收敛到同一个关单动作 → 页面只给一个结单按钮，且状态守卫按服务端语义。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createGlobalConfig } from '@/test/mount-helper'
+import { V2ApiError } from '../../api/client'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+type FeedbackRow = Schemas['Feedback']
+
+const mockAdminApi = {
+  listFeedback: vi.fn(),
+  replyFeedback: vi.fn(),
+}
+vi.mock('../../api/admin', () => mockAdminApi)
+
+const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
+vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+
+const ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
+
+function row(overrides: Partial<FeedbackRow> = {}): FeedbackRow {
+  return {
+    id: ID,
+    tenantId: '101',
+    submitterUserId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1',
+    category: 'BUG',
+    state: 'OPEN',
+    createdAt: '2026-09-18T02:30:00Z',
+    ...overrides,
+  }
+}
+
+function pageBody(items: FeedbackRow[]): Schemas['FeedbackListResponse'] {
+  return { items, nextCursor: null, hasMore: false }
+}
+
+async function mountPage() {
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, createGlobalConfig())
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  mockAdminApi.listFeedback.mockResolvedValue(pageBody([row()]))
+  mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'IN_PROGRESS' }))
+})
+
+describe('反馈工单页（V2）', () => {
+  it('首屏带契约 state 参数并声明本地筛选', async () => {
+    const wrapper = await mountPage()
+    expect(mockAdminApi.listFeedback).toHaveBeenCalledWith({ state: undefined, limit: 20 })
+    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
+    wrapper.unmount()
+  })
+
+  it('受理 OPEN 工单：state=IN_PROGRESS，reply 原样（去空白）提交', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'IN_PROGRESS')
+    wrapper.vm.reply = '  已排期修复，按工单流程受理  '
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.replyFeedback).toHaveBeenCalledWith({
+      feedbackId: ID,
+      reply: '已排期修复，按工单流程受理',
+      state: 'IN_PROGRESS',
+    })
+    wrapper.unmount()
+  })
+
+  it('成功文案只说状态推进，不谎称"已回复用户"', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'IN_PROGRESS')
+    wrapper.vm.reply = '已受理'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockElMessage.success).toHaveBeenCalledWith('工单状态已推进为 处理中（处置说明当前不落库）')
+    expect(mockAdminApi.listFeedback).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('说明为空：不发请求（服务端非空校验）', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'IN_PROGRESS')
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.replyFeedback).not.toHaveBeenCalled()
+    expect(mockElMessage.warning).toHaveBeenCalledWith('处置说明不能为空（服务端非空校验）')
+    expect(wrapper.vm.list.phase.value).not.toBe('submitting')
+    wrapper.unmount()
+  })
+
+  it('状态守卫：受理只对 OPEN，结单对 OPEN/IN_PROGRESS', async () => {
+    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'RESOLVED' })]))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.closable(row({ state: 'RESOLVED' }))).toBe(false)
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'IN_PROGRESS')
+    expect(wrapper.vm.dialogVisible).toBe(false)
+    expect(mockElMessage.warning).toHaveBeenCalledWith('当前状态下不可执行该操作')
+    wrapper.unmount()
+  })
+
+  it('结单：state=RESOLVED 走同一路由', async () => {
+    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'IN_PROGRESS' })]))
+    mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'RESOLVED' }))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'RESOLVED')
+    wrapper.vm.reply = '问题已修复并复核'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.replyFeedback).toHaveBeenCalledWith({ feedbackId: ID, reply: '问题已修复并复核', state: 'RESOLVED' })
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已解决'))
+    wrapper.unmount()
+  })
+
+  it('404 RESOURCE_NOT_FOUND：他校工单不可见时按 notFound 呈现，不静默', async () => {
+    mockAdminApi.replyFeedback.mockRejectedValueOnce(new V2ApiError({
+      code: 'RESOURCE_NOT_FOUND', number: 40_400, httpStatus: 404, message: '工单不存在或不可见',
+      traceId: 'tr-4', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'IN_PROGRESS')
+    wrapper.vm.reply = '已受理'
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith(expect.stringContaining('工单不存在或不可见'))
+    expect(wrapper.vm.list.phase.value).toBe('success')
+    wrapper.unmount()
+  })
+
+  it('本地筛选按状态收敛行', async () => {
+    mockAdminApi.listFeedback.mockResolvedValue(pageBody([
+      row(),
+      row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', state: 'IN_PROGRESS' }),
+    ]))
+    const wrapper = await mountPage()
+    wrapper.vm.stateFilter = 'IN_PROGRESS'
+    await flushPromises()
+    expect(wrapper.vm.list.rows.value).toHaveLength(1)
+    expect(wrapper.vm.shortId(undefined)).toBe('—')
+    wrapper.unmount()
+  })
+})
