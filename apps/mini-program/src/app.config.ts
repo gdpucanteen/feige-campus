@@ -35,6 +35,11 @@ export default defineAppConfig({
         'pages/chat/index',
         'pages/secondhand-order/index',
         'pages/errand-order/index',
+        // W6: 首页瀑布流/私信会话列表/个人中心/搜索（V2 平行分包）
+        'pages/feed/index',
+        'pages/dm-list/index',
+        'pages/profile/index',
+        'pages/search/index',
       ],
     },
     {

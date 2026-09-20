@@ -1,0 +1,120 @@
+/**
+ * V2 内容搜索页用例：空关键词不发请求、成功/空结果/失败三态、结果卡点击进详情。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { V2ApiError } from '../../services/api/client'
+
+const { taro, contentApi } = vi.hoisted(() => ({
+  taro: {
+    getCurrentInstance: vi.fn(),
+    getStorageSync: vi.fn(),
+    setStorageSync: vi.fn(),
+    removeStorageSync: vi.fn(),
+    showToast: vi.fn(),
+    navigateTo: vi.fn(),
+  },
+  contentApi: { searchContents: vi.fn() },
+}))
+
+vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('../../services/api/content', () => contentApi)
+
+function result(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    kind: 'TEXT',
+    state: 'PUBLISHED',
+    visibility: 'SCHOOL',
+    boardName: '树洞',
+    author: { authorId: 'u-1', handle: 'bob', verification: 'NONE' },
+    body: `命中 ${id}`,
+    accessGranted: true,
+    createdAt: '2026-09-19T08:00:00Z',
+    ...overrides,
+  }
+}
+
+async function mountPage(): Promise<VueWrapper<unknown>> {
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, {
+    global: { config: { warnHandler: () => undefined } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  taro.getStorageSync.mockReturnValue('')
+})
+
+describe('v2 内容搜索页', () => {
+  it('初始即 empty（不自动搜索）；空关键词不发请求', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { state: string; query: string; handleSearch: () => Promise<void> }
+    expect(vm.state).toBe('empty')
+    vm.query = '   '
+    await vm.handleSearch()
+    expect(contentApi.searchContents).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('有关键词 → 成功渲染结果；点卡片带 id 进详情', async () => {
+    contentApi.searchContents.mockResolvedValue({
+      items: [result('c-1', { title: '考研资料' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { query: string; state: string; handleSearch: () => Promise<void>; openDetail: (id: string) => void }
+    vm.query = '考研'
+    await vm.handleSearch()
+    expect(vm.state).toBe('success')
+    expect(contentApi.searchContents).toHaveBeenCalledWith({ q: '考研', limit: 20 })
+    expect(wrapper.text()).toContain('考研资料')
+
+    vm.openDetail('c-1')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-1' })
+    wrapper.unmount()
+  })
+
+  it('无结果 → empty 与"没有找到"文案；命中策略占位 → 认证引导而非正文', async () => {
+    contentApi.searchContents.mockResolvedValueOnce({ items: [], nextCursor: null, hasMore: false })
+    const empty = await mountPage()
+    const emptyVm = empty.vm as unknown as { query: string; state: string; handleSearch: () => Promise<void> }
+    emptyVm.query = '不存在的词'
+    await emptyVm.handleSearch()
+    expect(emptyVm.state).toBe('empty')
+    expect(empty.text()).toContain('没有找到相关内容')
+    empty.unmount()
+
+    contentApi.searchContents.mockResolvedValueOnce({
+      items: [result('c-2', { accessGranted: false, body: '受保护' })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const guarded = await mountPage()
+    const guardedVm = guarded.vm as unknown as { query: string; handleSearch: () => Promise<void> }
+    guardedVm.query = '受保护'
+    await guardedVm.handleSearch()
+    expect(guarded.text()).toContain('完成学生认证后可查看')
+    expect(guarded.text()).not.toContain('受保护内容正文')
+    guarded.unmount()
+  })
+
+  it('搜索失败（信封错误）→ error 展示服务端 message', async () => {
+    contentApi.searchContents.mockRejectedValue(new V2ApiError({
+      code: 'VALIDATION_FAILED', number: 10_001, httpStatus: 400,
+      message: '关键词过长', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { query: string; state: string; errorText: string; handleSearch: () => Promise<void> }
+    vm.query = '关键词'
+    await vm.handleSearch()
+    expect(vm.state).toBe('error')
+    expect(vm.errorText).toBe('关键词过长')
+    wrapper.unmount()
+  })
+})

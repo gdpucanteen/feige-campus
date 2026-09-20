@@ -1,0 +1,147 @@
+/**
+ * V2 个人中心用例：me() 主态、钱包 404=未开户如实展示、订单/钱包分区独立降级、认证引导。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { NetworkError, V2ApiError } from '../../services/api/client'
+
+const { taro, moneyApi, identityApi } = vi.hoisted(() => ({
+  taro: {
+    getCurrentInstance: vi.fn(),
+    getStorageSync: vi.fn(),
+    setStorageSync: vi.fn(),
+    removeStorageSync: vi.fn(),
+    showToast: vi.fn(),
+    navigateTo: vi.fn(),
+  },
+  moneyApi: {
+    getWallet: vi.fn(),
+    listPayments: vi.fn(),
+  },
+  identityApi: {
+    me: vi.fn(),
+    myVerification: vi.fn(),
+  },
+}))
+
+vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('../../services/api/money', () => moneyApi)
+vi.mock('../../services/api/identity', () => identityApi)
+
+function apiError(code: string, httpStatus: number): V2ApiError {
+  return new V2ApiError({
+    code, number: 10_004, httpStatus, message: '错误', traceId: 't',
+    retryable: false, details: {}, envelope: true,
+  })
+}
+
+function wallet(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    accountId: 'w-1',
+    currency: 'CNY',
+    availableAmountMinor: 12500,
+    frozenAmountMinor: 0,
+    escrowHeldAmountMinor: 3000,
+    pointsBalance: 88,
+    state: 'ACTIVE',
+    updatedAt: '2026-09-19T08:00:00Z',
+    ...overrides,
+  }
+}
+
+async function mountPage(): Promise<VueWrapper<unknown>> {
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, {
+    global: { config: { warnHandler: () => undefined } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  taro.getStorageSync.mockReturnValue('')
+  identityApi.me.mockResolvedValue({
+    userId: 'u-1', nickname: '小明', role: 'STUDENT', verification: 'PENDING',
+    tenantId: '101', tenantName: '测试大学',
+  })
+  identityApi.myVerification.mockResolvedValue({ id: 'v-1', status: 'PENDING', submittedAt: '2026-09-19T08:00:00Z' })
+  moneyApi.getWallet.mockResolvedValue(wallet())
+  moneyApi.listPayments.mockResolvedValue({
+    items: [
+      { id: 'p-1', bizType: 'WALLET_TOP_UP', bizId: 'b-1', amountMinor: 5000, currency: 'CNY', status: 'PAID' },
+      { id: 'p-2', bizType: 'SECONDHAND', bizId: 'b-2', amountMinor: 1800, currency: 'CNY', status: 'PAYING' },
+    ],
+    nextCursor: null,
+    hasMore: false,
+  })
+})
+
+describe('v2 个人中心', () => {
+  it('me() 成功 → success：身份卡 + 钱包三金额 + 订单列表与业务标签', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { state: string; verificationLabel: string; bizLabel: (type: string) => string }
+    expect(vm.state).toBe('success')
+    expect(vm.verificationLabel).toBe('审核中')
+    expect(vm.bizLabel('WALLET_TOP_UP')).toBe('充值')
+    expect(vm.bizLabel('SECONDHAND')).toBe('二手')
+    expect(wrapper.text()).toContain('小明')
+    expect(wrapper.text()).toContain('¥125.00')
+    expect(wrapper.text()).toContain('担保中')
+    wrapper.unmount()
+  })
+
+  it('me() 失败 → 整页 error；钱包 404（未开户）不是错误，如实展示引导文案', async () => {
+    identityApi.me.mockRejectedValueOnce(new NetworkError('断网'))
+    const failed = await mountPage()
+    expect((failed.vm as unknown as { state: string }).state).toBe('error')
+    failed.unmount()
+
+    moneyApi.getWallet.mockRejectedValueOnce(apiError('RESOURCE_NOT_FOUND', 404))
+    const noWallet = await mountPage()
+    const vm = noWallet.vm as unknown as { state: string; walletError: string; wallet: unknown }
+    expect(vm.state).toBe('success')
+    expect(vm.walletError).toBe('')
+    expect(vm.wallet).toBeNull()
+    expect(noWallet.text()).toContain('尚未开通钱包')
+    noWallet.unmount()
+  })
+
+  it('钱包非 404 失败 → 只在钱包卡显示错误，订单区照常渲染（分区独立降级）', async () => {
+    moneyApi.getWallet.mockRejectedValueOnce(new NetworkError('断网'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { state: string; walletError: string; payments: unknown[] }
+    expect(vm.state).toBe('success')
+    expect(vm.walletError).toBe('网络不稳定，请检查网络后重试')
+    expect(vm.payments).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('未认证（verification 404 / me.verification=NONE）→ 出"去认证"按钮并跳认证页', async () => {
+    identityApi.me.mockResolvedValueOnce({
+      userId: 'u-1', nickname: '小明', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: '101',
+    })
+    identityApi.myVerification.mockRejectedValueOnce(apiError('RESOURCE_NOT_FOUND', 404))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { verificationLabel: string; goAuth: () => void }
+    expect(vm.verificationLabel).toBe('未认证')
+    vm.goAuth()
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
+    wrapper.unmount()
+  })
+
+  it('订单加载失败 → 只在订单卡显示错误；空订单 → "暂无订单"', async () => {
+    moneyApi.listPayments.mockRejectedValueOnce(new NetworkError('断网'))
+    const failed = await mountPage()
+    const failedVm = failed.vm as unknown as { paymentsError: string; wallet: Record<string, unknown> | null }
+    expect(failedVm.paymentsError).toBe('网络不稳定，请检查网络后重试')
+    expect(failedVm.wallet).not.toBeNull()
+    failed.unmount()
+
+    moneyApi.listPayments.mockResolvedValueOnce({ items: [], nextCursor: null, hasMore: false })
+    const empty = await mountPage()
+    expect(empty.text()).toContain('暂无订单')
+    empty.unmount()
+  })
+})
