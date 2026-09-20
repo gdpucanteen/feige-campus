@@ -274,3 +274,60 @@ $ node scripts/v2/check-contract-sync.mjs
   V2AdminReadController：私有 list(...) 无调用方；AdminRowListView/AdminRowView/AdminFieldView
   与 toView(AdminRow) 只被它引用；grep 全仓（server-v2 / packages / scripts / apps）
   AdminRowView|AdminRowListView 命中 0 处（除本文件），契约里 recordId 出现 0 次。
+
+================================================================================
+[9] 续作轮 III（§36）：认证审核四条动作接上管理端审计矩阵
+    基线：同一棵 scratch 链接树（HEAD=47cfad39 + 显式 38 文件清单）
+================================================================================
+
+[9.1] 四条动作 × 审计行（feige-web 交付面，真 AdminAuditService 套 RecordingAudit）
+$ mvn -o test -pl feige-web -am -Dtest=V2AdminVerificationControllerTest -Dsurefire.failIfNoSpecifiedTests=false
+  [INFO] Tests run: 11, Failures: 0, Errors: 0 -- BUILD SUCCESS
+  钉住的内容：
+    approve -> action=VERIFICATION_APPROVE, targetType=student_verification, targetId=那条认证,
+               reason="材料齐全", approvalRef=null（身份类请求体没有这一格）
+    reject  -> action=VERIFICATION_REJECT，且 reason 与领域命令收到的**同一串**
+               （"MATERIAL_UNCLEAR: 学号截图看不清"）
+    revoke  -> action=VERIFICATION_REVOKE
+    policy  -> action=SCHOOL_ACCESS_POLICY_CHANGE, targetId=null（策略主键是学校 BIGINT，不铸假 UUID）,
+               after_summary 带"学校 101 / VERIFIED_SAME_SCHOOL / v4"
+    400 缺 expectedVersion 与 403 跨校 PUT -> appended.isEmpty()（没执行的动作不得进审计表）
+
+[9.2] 变异检验四发（全部只在 scratch 树，改完即还原）
+ M1 删掉 approve 的 record 调用
+    -> approvesVerification:104 [通过审核是一条可检索的管理端审计，不是只有身份侧那张表]
+       Expected size: 1 but was: 0 in: []
+ M2 审计侧自己拼理由（丢掉备注）：record(..., body.reason().name(), ...)
+    -> rejectsAndRevokes:149 [审计行与领域命令收到的是同一串理由——两处各拼一次迟早会漂]
+       expected: "MATERIAL_UNCLEAR: 学号截图看不清"  but was: "MATERIAL_UNCLEAR"
+ M3 把 reject 的 record 提到领域动作之前（= 审计先于事实）
+    -> failedActionsLeaveNoAuditRow:216
+       Expecting empty but was: [OperationAuditEntry[..., action=VERIFICATION_REJECT,
+          targetId=01a0c0f0-9520-..., afterSummary=认证状态 REJECTED, ...]]
+       ⇒ 这一发同时证明"after_summary 里的结论是动作真实结果"这件事被钉住了。
+ M4 删掉 StudentVerificationApplicationService#revoke 里的 adminMfa.requireSecondFactor(...)
+    -> StudentVerificationLifecycleTest.revokeIsGatedBySecondFactor:259
+       Expecting code to raise a throwable.
+ 还原后：identity 60/60、platform 148/148、web 394/394（w1c2-test4.log）
+
+[9.3] VERIFICATION_REVOKE 的 requiresApproval 由 true 改 false —— 这条不是放宽，是修一处满足不了的闸
+  事实面（逐个 grep 数过，不是推断）：
+    openapi.yaml 全文 approvalId 命中 1 处（:4419 AdminOrderActionRequest）；approval_ref 命中 0 处。
+    认证审核/撤销/策略三条请求体的分量清单里没有任何审批字段（ReviewRequest=note/expiresAt/
+    expectedVersion/otpCode，Reject/RevokeRequest=reason/note/expectedVersion/otpCode）。
+  所以旧的 true 一旦真的接线（本轮就是接线这一轮），每一次撤销都会是
+  "领域已把认证撤销 -> record() 抛 ADMIN_ACTION_REQUIRES_APPROVAL -> 500 且审计零行"。
+  旧测试把 true 钉成了契约（AdminTenantScopeTest:295 "VERIFICATION_REVOKE 是资金/撤销类强操作"），
+  本轮连同判据一起改：闸按"客户端能不能填这一格"定。真实闸门是 MFA，且已实证（[9.2] M4）。
+  被这条改动牵动的两处断言都重跑过：AdminTenantScopeTest 全绿（platform 148/148）。
+
+[9.4] 全量与门禁（本轮末）
+$ mvn -o test -fae                 kernel 21 / contracts 6 / identity 60 / content 98 / social 26 /
+                                   commerce 47 / money 63 / platform 148 / web 394 全绿；
+                                   infrastructure 640 里 1 错 = §30.5.2 在册的 usageByBusinessEvent
+$ mvn -o -Pintegration ... AdminReadModelIT   Tests run: 17, Failures: 0, Errors: 0
+$ mvn -o spotbugs:check -Pci -pl feige-infrastructure,feige-web -am -Dspotbugs.failOnError=false
+  逐模块（同 [8.7] 的归并法）：kernel 0 / contracts 0 / identity **0** / content 0 / social 0 /
+  commerce 0 / money 0 / platform 2（AI 那两条在册红，非本轮）/ infrastructure 0 / web 0
+  ⇒ 本轮改了 feige-identity 的测试源码（不是产品码），identity 仍 0；新增的两条 web 登记 0。
+$ node scripts/v2/check-contract-sync.mjs   → 见 [8.8]，本轮无契约改动：未登记差异 0

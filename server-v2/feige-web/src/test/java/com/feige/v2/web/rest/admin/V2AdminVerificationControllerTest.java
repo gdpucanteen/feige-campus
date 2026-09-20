@@ -24,13 +24,20 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.identity.application.StudentVerificationApplicationService.ReviewCommand;
 import com.feige.v2.identity.application.StudentVerificationApplicationService.ReviewQueueQuery;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.RevokeCommand;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.port.OperationAuditGateway;
 
 /**
  * /api/v2/admin/verifications* 与 /api/v2/admin/schools/{id}/access-policy 的交付面行为：
  * 每条路由 happy path + 未认证 401 + 校级管理员跨校 403 TENANT_MISMATCH（谓词只来自服务端租户上下文）。
+ *
+ * <p>另半边是<b>审计矩阵</b>：通过/驳回/撤销/改策略四条动作各自落一行 {@code operation_audit}
+ * （动作码互不相同、理由与领域命令收到的是同一串），而请求被入口校验收掉时一行都不落。
+ * 审计网关用的是 {@link V2AdminEndpointHarness.RecordingAudit}——真的 {@code AdminAuditService}
+ * 套只收不查的网关，把服务本身 mock 掉就只剩自说自话。
  */
 @DisplayName("管理端认证审核与学校访问策略")
 class V2AdminVerificationControllerTest {
@@ -38,13 +45,16 @@ class V2AdminVerificationControllerTest {
     private static final PublicId VERIFICATION = PublicId.random();
 
     private StudentVerificationApplicationService profiles;
+    private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         profiles = mock(StudentVerificationApplicationService.class);
+        audit = new V2AdminEndpointHarness.RecordingAudit();
         TenantApplicationService tenants = V2AdminEndpointHarness.tenants();
-        mvc = V2AdminEndpointHarness.mvc(new V2AdminVerificationController(profiles), tenants);
+        mvc = V2AdminEndpointHarness.mvc(new V2AdminVerificationController(profiles,
+                V2AdminEndpointHarness.adminAudit(audit)), tenants);
     }
 
     @Test
@@ -90,6 +100,18 @@ class V2AdminVerificationControllerTest {
         assertThat(command.getValue().expectedVersion()).isEqualTo(4L);
         assertThat(command.getValue().decision())
                 .isEqualTo(StudentVerificationApplicationService.ReviewDecision.APPROVE);
+
+        assertThat(audit.appended).as("通过审核是一条可检索的管理端审计，不是只有身份侧那张表").singleElement()
+                .satisfies(entry -> {
+                    assertThat(entry.action()).isEqualTo("VERIFICATION_APPROVE");
+                    assertThat(entry.targetType()).isEqualTo("student_verification");
+                    assertThat(entry.targetId()).isEqualTo(VERIFICATION);
+                    assertThat(entry.tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+                    assertThat(entry.actorId()).isEqualTo(V2AdminEndpointHarness.ADMIN);
+                    assertThat(entry.reason()).isEqualTo("材料齐全");
+                    assertThat(entry.approvalRef()).as("身份类动作不要求审批引用（契约请求体里没有这一格）")
+                            .isNull();
+                });
     }
 
     @Test
@@ -103,7 +125,7 @@ class V2AdminVerificationControllerTest {
         mvc.perform(post("/api/v2/admin/verifications/" + VERIFICATION.value() + "/reject")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
-                        .content("{\"reason\":\"MATERIAL_UNCLEAR\",\"expectedVersion\":4}"))
+                        .content("{\"reason\":\"MATERIAL_UNCLEAR\",\"note\":\"学号截图看不清\",\"expectedVersion\":4}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REJECTED"));
 
@@ -113,6 +135,23 @@ class V2AdminVerificationControllerTest {
                         .content("{\"reason\":\"VIOLATION\",\"expectedVersion\":5}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REVOKED"));
+
+        ArgumentCaptor<ReviewCommand> rejected = ArgumentCaptor.forClass(ReviewCommand.class);
+        org.mockito.Mockito.verify(profiles).review(any(), any(), rejected.capture());
+        ArgumentCaptor<RevokeCommand> revoked = ArgumentCaptor.forClass(RevokeCommand.class);
+        org.mockito.Mockito.verify(profiles).revoke(any(), any(), revoked.capture());
+
+        assertThat(audit.appended).as("驳回与撤销各落一行，动作码不同（同一个码就查不出是谁驳回又谁撤销）")
+                .extracting(OperationAuditGateway.OperationAuditEntry::action)
+                .containsExactly("VERIFICATION_REJECT", "VERIFICATION_REVOKE");
+        assertThat(audit.appended.get(0).reason())
+                .as("审计行与领域命令收到的是同一串理由——两处各拼一次迟早会漂")
+                .isEqualTo(rejected.getValue().reason());
+        assertThat(audit.appended.get(0).reason()).isEqualTo("MATERIAL_UNCLEAR: 学号截图看不清");
+        assertThat(audit.appended.get(1).reason())
+                .isEqualTo(revoked.getValue().reason());
+        assertThat(audit.appended).extracting(OperationAuditGateway.OperationAuditEntry::targetId)
+                .containsExactly(VERIFICATION, VERIFICATION);
     }
 
     @Test
@@ -145,6 +184,36 @@ class V2AdminVerificationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.policyVersion").value(4))
                 .andExpect(jsonPath("$.mode").value("VERIFIED_SAME_SCHOOL"));
+
+        assertThat(audit.appended).as("改的是全校学生的发布/浏览门槛，必须能按动作码查回来").singleElement()
+                .satisfies(entry -> {
+                    assertThat(entry.action()).isEqualTo("SCHOOL_ACCESS_POLICY_CHANGE");
+                    assertThat(entry.targetType()).isEqualTo("school_access_policy");
+                    assertThat(entry.targetId()).as("策略主键是学校的 BIGINT，不铸假 UUID")
+                            .isNull();
+                    assertThat(entry.reason()).isEqualTo("收紧口径");
+                    assertThat(entry.afterSummary()).contains("学校 101").contains("VERIFIED_SAME_SCHOOL")
+                            .contains("v4");
+                });
+    }
+
+    @Test
+    @DisplayName("动作没执行成就不落审计行：400 缺版本与 403 越权都不该在审计里留下「强操作」")
+    void failedActionsLeaveNoAuditRow() throws Exception {
+        mvc.perform(post("/api/v2/admin/verifications/" + VERIFICATION.value() + "/reject")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"reason\":\"MATERIAL_UNCLEAR\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/v2/admin/schools/202/access-policy")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"mode\":\"OFF\",\"expectedVersion\":1,\"reason\":\"越权尝试\"}"))
+                .andExpect(status().isForbidden());
+
+        assertThat(audit.appended)
+                .as("审计表回答的是「谁在什么时候强操作了什么」；把没发生的动作记进去就是污染")
+                .isEmpty();
     }
 
     @Test

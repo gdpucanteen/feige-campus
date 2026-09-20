@@ -1,7 +1,6 @@
 package com.feige.v2.platform.operation;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -53,6 +52,17 @@ public final class AdminAuditService {
      * {@code ANNOUNCEMENT_*}/{@code AD_SLOT_*}/{@code FEEDBACK_*}）。这些是"业务动作自带留痕"，
      * 不走本类的审批引用/理由门槛。审计查询按 action 筛选时两类都能查到；新增管理员强操作时
      * <b>先在这里登记</b>，别再造一个游离码。
+     *
+     * <p><b>{@code requiresApproval} 只标在资金类动作上，这是按契约定的而不是按"看着严重"定的</b>：
+     * 全仓契约请求体里只有一个审批引用字段（{@code openapi.yaml} 全文 {@code approvalId} 命中 1 处、
+     * {@code approval_ref} 0 处，就是 {@code AdminOrderActionRequest} 那个），管理端订单动作路由在进入
+     * 领域前就用 {@code V2AdminOrderController#requireApproval} 校它并抛
+     * {@code ADMIN_ACTION_REQUIRES_APPROVAL}。认证审核/撤销、访问策略变更这些身份类动作的请求体里没有
+     * 任何审批字段可填，把它们标成 {@code true} 等于要求客户端发一个不存在的字段——动作已经在领域里生效，
+     * 回执却是 {@code ADMIN_ACTION_REQUIRES_APPROVAL}，而且因为异常在 {@link #record} 里抛，
+     * <b>这一次强操作连审计行都不会留下</b>，正是本类要消灭的那一格。
+     * 身份侧的真实闸门是 MFA 二次因子（{@code StudentVerificationApplicationService#review/revoke}
+     * 调 {@code adminMfa.requireSecondFactor(HighRiskAction.STUDENT_VERIFICATION_*)}）+ 必填理由。
      */
     public enum SensitiveAction {
 
@@ -72,10 +82,14 @@ public final class AdminAuditService {
         ACCOUNT_BAN(false),
         /** 账号解封 */
         ACCOUNT_ENABLE(false),
-        /** 学生认证审核（驳回/撤销） */
-        VERIFICATION_REVIEW(false),
+        /** 学生认证审核通过 */
+        VERIFICATION_APPROVE(false),
+        /** 学生认证审核驳回 */
+        VERIFICATION_REJECT(false),
         /** 认证撤销 */
-        VERIFICATION_REVOKE(true),
+        VERIFICATION_REVOKE(false),
+        /** 学校访问策略变更（影响全校学生的发布/浏览门槛） */
+        SCHOOL_ACCESS_POLICY_CHANGE(false),
         /** 内容审核通过 */
         CONTENT_APPROVE(false),
         /** 内容审核驳回 */
@@ -232,19 +246,5 @@ public final class AdminAuditService {
         if (!condition) {
             throw code.of(detail);
         }
-    }
-
-    /** 供其它服务复用的批量登记（一次动作可能产生多行，例如批量封禁）。 */
-    public List<OperationAuditGateway.OperationAuditEntry> recordBatch(ActiveTenant tenant, SensitiveAction action,
-                                                                       String targetType,
-                                                                       List<PublicId> targetIds, String reason,
-                                                                       String approvalRef, String rawIp,
-                                                                       String traceId) {
-        Objects.requireNonNull(tenant, "tenant");
-        require(targetIds != null && !targetIds.isEmpty(), ErrorCode.VALIDATION_FAILED, "批量审计目标为空");
-        return targetIds.stream()
-                .map(id -> record(tenant, action, targetType, id, reason, approvalRef, null,
-                        "batch size=" + targetIds.size(), rawIp, traceId))
-                .toList();
     }
 }
