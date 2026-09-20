@@ -1057,9 +1057,11 @@ function buildFixture(dir) {
 function retuneConstant(dir, name, value) {
   const script = scriptCopyOf(dir)
   const src = readFileSync(script, 'utf8')
-  const next = src.replace(new RegExp(`^(const ${name} = )\\d+`, 'm'), `$1${value}`)
-  if (next === src) throw new Error(`自证探针失效：夹具脚本里找不到可改的常量 ${name}`)
-  writeFileSync(script, next)
+  const anchor = new RegExp(`^(const ${name} = )\\d+`, 'm')
+  // 只断言"声明还在"，不断言"值变了"：棘轮被合法降到 0 之后，
+  // 若拿 next===src 当"探针失效"，自证会在别人修好东西的那天自己崩掉。
+  if (!anchor.test(src)) throw new Error(`自证探针失效：夹具脚本里找不到常量 ${name} 的声明`)
+  writeFileSync(script, src.replace(anchor, `$1${value}`))
 }
 
 const MUTATIONS = {
@@ -1099,19 +1101,45 @@ const MUTATIONS = {
   },
 }
 
-/** 每条样本 = 一个"门禁必须给出明确结论"的形状。verdict/exit/must* 共同构成期望。 */
-const SELFTEST_SAMPLES = [
-  { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: () => MUTATIONS.pristine(), expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
-  { id: 'S2-backend-unwired', note: '后端 @*Mapping 全摘：覆盖下限 110 却扫到 0 条', mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
-  { id: 'S3-unwired-ratchet-zero', note: '同 S2 且把 E 棘轮改成 0（VC-160 原假绿入口：旧版在此判"通过"）', mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', 0)(d)); return m }, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'], mustNotInclude: ['[check-contract-sync] 通过'] } },
-  { id: 'S4-shape-root-moved', note: '交付层包重命名 web→rest，Controller 一条没动（旧版在此抛未捕获异常）', mutate: MUTATIONS.moveShapeRoot, expect: { exit: 1, mustInclude: ['SHAPE_SCAN_LOST', '包路径漂移'], mustNotInclude: ['异常'] } },
-  { id: 'S5-shape-root-deleted', note: '交付层目录整体删除', mutate: MUTATIONS.deleteShapeRoot, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
-  { id: 'S6-client-missing', note: 'apps/*/src/v2 被清空：A 侧无输入', mutate: MUTATIONS.deleteClients, expect: { exit: 1, mustInclude: ['CLIENT_MISSING'] } },
-  { id: 'S7-coverage-floor-bites', note: '覆盖下限抬到 111（现网 110）：棘轮仍必须响', mutate: MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 111), expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_REGRESSION'] } },
-  { id: 'S8-response-ratchet-bites', note: 'E 棘轮压到 2（现网漂移 3）：涨棘轮必须响', mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', 2), expect: { exit: 1, mustInclude: ['RESPONSE_DRIFT_REGRESSION'] } },
-  { id: 'S9-stale-allowlist-bites', note: 'E 棘轮抬到 5（现网漂移 3、比了 101 条）：比过之后才许建议改小', mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', 5), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST'] } },
-  { id: 'S10-greenfield-skip', note: '覆盖下限归零 + 后端全摘 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**再建议改小 E 棘轮', mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
-]
+/**
+ * 样本按**当轮实测基线**生成，不把现网数字钉进期望。
+ * 先例：上一版把"漂移 3 / 已实现 110"写死在 S7~S9 的常量里，
+ * 而别人把 `RESPONSE_DRIFT_MAXIMUM` 合法降到 0（最后三条漂移真被修掉）的那一刻，
+ * S8 就从"证明判据有效"变成"证明判据坏了"—— 一条会随交付腐烂的自证等于没有自证。
+ */
+function baselineReadout() {
+  const res = spawnSync(process.execPath, [SELF_PATH, '--json'], { cwd: REPO, encoding: 'utf8' })
+  let summary
+  try {
+    summary = JSON.parse(res.stdout).summary
+  } catch {
+    console.error(`[selftest] 探针失效：取不到基线读数（exit=${res.status}）⇒ 不许在没量到现网形状的情况下判自证通过`)
+    console.error(`${res.stdout ?? ''}${res.stderr ?? ''}`.slice(0, 1200))
+    process.exit(1)
+  }
+  return summary
+}
+
+function buildSamples(baseline) {
+  const drift = baseline.responses.drift
+  const implemented = baseline.backend.coverage?.implemented ?? 0
+  const samples = [
+    { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
+    { id: 'S2-backend-unwired', note: `后端 @*Mapping 全摘：覆盖下限登记 ${implemented} 条却扫到 0 条`, mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
+    { id: 'S3-unwired-ratchet-zero', note: '同 S2 且把 E 棘轮改成 0（VC-160 原假绿入口：旧版在此判"通过"）', mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', 0)(d)); return m }, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'], mustNotInclude: ['[check-contract-sync] 通过'] } },
+    { id: 'S4-shape-root-moved', note: '交付层包重命名 web→rest，Controller 一条没动（旧版在此抛未捕获异常）', mutate: MUTATIONS.moveShapeRoot, expect: { exit: 1, mustInclude: ['SHAPE_SCAN_LOST', '包路径漂移'], mustNotInclude: ['异常'] } },
+    { id: 'S5-shape-root-deleted', note: '交付层目录整体删除', mutate: MUTATIONS.deleteShapeRoot, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
+    { id: 'S6-client-missing', note: 'apps/*/src/v2 被清空：A 侧无输入', mutate: MUTATIONS.deleteClients, expect: { exit: 1, mustInclude: ['CLIENT_MISSING'] } },
+    { id: 'S7-coverage-floor-bites', note: `覆盖下限抬到 ${implemented + 1}（现网已实现 ${implemented}）：棘轮仍必须响`, mutate: MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', implemented + 1), expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_REGRESSION'] } },
+    { id: 'S8-response-ratchet-bites', note: `E 棘轮压到 ${drift - 1}（现网漂移 ${drift}）：涨棘轮必须响`, mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift - 1), expect: { exit: 1, mustInclude: ['RESPONSE_DRIFT_REGRESSION'] }, onlyIf: drift > 0, skipReason: '现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
+    { id: 'S9-stale-allowlist-bites', note: `E 棘轮抬到 ${drift + 1}（现网漂移 ${drift}、比了 ${baseline.responses.compared} 条）：比过之后才许建议改小`, mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST'] } },
+    { id: 'S10-greenfield-skip', note: '覆盖下限归零 + 后端全摘 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**再建议改小 E 棘轮', mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
+  ]
+  return {
+    samples: samples.filter((sample) => sample.onlyIf !== false),
+    skipped: samples.filter((sample) => sample.onlyIf === false).map((sample) => `－ ${sample.id}：${sample.skipReason}`),
+  }
+}
 
 function runFixture(dir, args) {
   const res = spawnSync(process.execPath, [SELF_REL, ...args], { cwd: dir, encoding: 'utf8' })
@@ -1123,36 +1151,49 @@ function selftest() {
     console.error('[selftest] 探针失效：真实子树不全，夹具无从构建（不要拿缺输入当通过）')
     process.exit(1)
   }
+  const baseline = baselineReadout()
+  const { samples, skipped } = buildSamples(baseline)
   const root = join(tmpdir(), `fg-contract-selftest-${process.pid}`)
-  rmSync(root, { recursive: true, force: true })
   const failures = []
   let ran = 0
-  for (const sample of SELFTEST_SAMPLES) {
-    const dir = join(root, sample.id)
-    buildFixture(dir)
-    const mutation = sample.mutate(dir) ?? {}
-    const gate = runFixture(dir, [])
-    ran += 1
-    const misses = []
-    if (gate.exit !== sample.expect.exit) misses.push(`退出码期望 ${sample.expect.exit} 实得 ${gate.exit}`)
-    for (const needle of sample.expect.mustInclude ?? []) {
-      if (!gate.out.includes(needle)) misses.push(`输出缺 ${needle}`)
+  try {
+    rmSync(root, { recursive: true, force: true })
+    for (const sample of samples) {
+      const dir = join(root, sample.id)
+      const misses = []
+      let mutation = {}
+      let gate = { exit: -1, out: '' }
+      try {
+        buildFixture(dir)
+        mutation = sample.mutate(dir) ?? {}
+        gate = runFixture(dir, [])
+        ran += 1
+        if (gate.exit !== sample.expect.exit) misses.push(`退出码期望 ${sample.expect.exit} 实得 ${gate.exit}`)
+        for (const needle of sample.expect.mustInclude ?? []) {
+          if (!gate.out.includes(needle)) misses.push(`输出缺 ${needle}`)
+        }
+        for (const needle of sample.expect.mustNotInclude ?? []) {
+          if (gate.out.includes(needle)) misses.push(`输出不得出现 ${needle}`)
+        }
+        if (sample.expect.verdict) {
+          const needle = sample.expect.verdict === 'PASS' ? '[check-contract-sync] 通过：' : '[check-contract-sync] 通过但有段未对账'
+          if (!gate.out.includes(needle)) misses.push(`verdict 期望 ${sample.expect.verdict}，未打印对应结论行`)
+        }
+      } catch (error) {
+        // 单条样本自己崩了 ≠ 门禁坏了：记成"探针失效"并继续跑完，分母才可信
+        misses.push(`探针失效：${error.message}`)
+      }
+      const badge = misses.length === 0 ? '✔' : '✘'
+      console.log(`${badge} ${sample.id}｜exit=${gate.exit}｜${JSON.stringify(mutation)}｜${misses.length === 0 ? (sample.expect.mustInclude ?? []).join('/') || 'PASS' : misses.join(' + ')}`)
+      if (misses.length > 0) failures.push({ id: sample.id, note: sample.note, misses, output: gate.out })
+      rmSync(dir, { recursive: true, force: true })
     }
-    for (const needle of sample.expect.mustNotInclude ?? []) {
-      if (gate.out.includes(needle)) misses.push(`输出不得出现 ${needle}`)
-    }
-    if (sample.expect.verdict) {
-      const needle = sample.expect.verdict === 'PASS' ? '[check-contract-sync] 通过：' : '[check-contract-sync] 通过但有段未对账'
-      if (!gate.out.includes(needle)) misses.push(`verdict 期望 ${sample.expect.verdict}，未打印对应结论行`)
-    }
-    const badge = misses.length === 0 ? '✔' : '✘'
-    console.log(`${badge} ${sample.id}｜exit=${gate.exit}｜${JSON.stringify(mutation)}｜${misses.length === 0 ? (sample.expect.mustInclude ?? []).join('/') || 'PASS' : misses.join(' + ')}`)
-    if (misses.length > 0) failures.push({ id: sample.id, note: sample.note, misses, output: gate.out })
-    rmSync(dir, { recursive: true, force: true })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
-  rmSync(root, { recursive: true, force: true })
-  console.log(`[selftest] 分母：${SELFTEST_SAMPLES.length} 条样本｜实跑 ${ran} 条｜未达期望 ${failures.length} 条`)
-  if (ran !== SELFTEST_SAMPLES.length) {
+  for (const note of skipped) console.log(note)
+  console.log(`[selftest] 分母：${samples.length} 条样本（基线：已实现 ${baseline.backend.coverage?.implemented} / 漂移 ${baseline.responses.drift} / E 比了 ${baseline.responses.compared} 条）｜实跑 ${ran} 条｜未达期望 ${failures.length} 条`)
+  if (ran !== samples.length) {
     console.error('[selftest] 探针失效：实跑条数与样本数不一致，判绿无效')
     process.exit(1)
   }

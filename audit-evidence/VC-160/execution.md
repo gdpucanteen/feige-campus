@@ -42,6 +42,10 @@
   - `M1` `'LOST'`→`'SKIP'` ⇒ S2/S3/S5 三条同时失效；`M2` 关掉 `SHAPE_SCAN_LOST` ⇒ S4 失效；`M3` 去掉 `&& responses.compared > 0` ⇒ S10 复现"零对账也建议改小棘轮"；`M4` 让 E 在零对账时自称 `OK` ⇒ S10 失效；`M5` 去掉"扫描根之外还有多少个 @*Mapping"诊断 ⇒ S4 的"包路径漂移"归因消失。
   - 每条变异锚点强制"恰好命中 1 处"，命中 0 处直接抛错（空变异会被当成"判据有效"）；全部还原后 sha256 校验一致，并复跑 `--selftest` 确认回绿。
 - **未被样本覆盖的一项（诚实口径）**：`scanResponseFields` 里 `handlers.get(key) ?? ''` 是防崩兜底（旧版正是这里抛 TypeError），本卡没有构造出"路由已声明但返回类型签名解析失败"的现网形状样本，所以它只是防御性修复，不计入判定力分母。
+- **复核轮又抓到自证自己的两个缺陷**（已在第三笔提交里修，均带实测）：
+  1. **样本把现网数字钉死**。第一版把"漂移 3 / 已实现 110"写进 S7~S9 的常量里，而复核时发现另一会话正把 `RESPONSE_DRIFT_MAXIMUM` **合法降到 0**（最后三条漂移被真修掉）—— 那一刻 S8 会从"证明判据有效"变成"证明判据坏了"。现在 S7/S8/S9 的常量由 `baselineReadout()`（跑一次 `--json` 量出来的 `implemented` / `drift` / `compared`）推导，漂移归零时 S8 显式打印"不适用，不计入分母"，而不是静默少一条或假红。
+  2. **同值 retune 会自崩**。`retuneConstant` 原来拿 `next === src` 当"探针失效"，可在 `MAX` 已经是 0 的世界里 S3 就是要把 0 改成 0 ⇒ 自证当场抛栈。在一次性校验树里把常量改成 0 复现了它（旧版：`Error: 自证探针失效…`；新版：S3 正常判住，唯一红的是 S1，而 S1 红得对——漂移 3 确实超过已声明的 0）。
+  3. 顺带把样本循环改成逐条 try/catch + `finally` 清目录：单条样本自己崩了记成"探针失效"并继续跑完，否则一条异常会吞掉整个分母并留下临时目录。
 
 ## 三 · 实现
 
@@ -101,6 +105,7 @@
 - **VC-161**（L8）：`assert-v2-only` 空输入即 `hits=0 通过` —— 实测见"六"。
 - **VC-162**（L1：`.github/**`）：`ci-v2.yml` 的 `v2-purity` job 无 `pnpm install` 步骤，而三条 node 门禁里只有 `check-contract-sync` 需要 `yaml` ⇒ 该 job 在 CI 上会把契约门禁跑成"抛错 exit 1"（本地有 node_modules 所以从不复现）。这是 fail-closed 不是假绿，但意味着**这条门禁在 CI 上从未真正判过绿**。建议改法：该 job 加 `pnpm install --frozen-lockfile --filter @feige/api-contract...`，或把该步骤改挂 `--require-backend` 前先确认安装面。
 - **VC-163**（L1/L8）：campus **没有 `.gitattributes`** 且 `core.autocrlf=true` ⇒ 每棵新工作树把仓库里的 LF 全量展开成 CRLF（实测：本卡基线树 `git status` 一出就是 168 个"已修改"，其中含 `packages/i18n/dist/*`），这正是 approval 侧 NEW-87 同族的"环境身份依赖"。本卡证据文件全部用 LF 写、后缀只用 `.md/.txt/.json/.mjs`，不撞这条。
+- **VC-165**（协调项，本卡复核轮实测）：**主工作树上有别人未提交的 `scripts/v2/check-contract-sync.mjs` 改动** —— `git diff --stat` = 55 插入 / 8 删除，把 `RESPONSE_DRIFT_MAXIMUM` 从 3 降到 0，并在 `scanRequestBodyFields` 里加"同名记录按声明文件解析"的 `resolveRecord`；而 `git log 234e3f5b..codex/v2-foundation -- <该文件>` = **0 笔** ⇒ 这 55 行只活在主树工作区。与本卡改在同一个函数的同一段 ⇒ 后合的必冲突。**L7 未覆盖主树那份**（§3.1 主树禁写 + §3.7 写域），两条判据互不排斥，合并目标是"两条都在"。
 - **VC-164**（协调项，非代码）：**L7 的 `apps/**` 写域正被另一会话在途占用** —— campus 主工作树 `codex/v2-foundation` 上 168 个未提交文件（`apps/mini-program/**` 为主的样式/结构重构，+4204 −4116）。按 §3.1「主工作树是公共物」与 §3.7，本轮**不动 `apps/**`**，Task 12 的前端页面续作需先与该会话定档交接。
 
 ## 八 · 回滚
