@@ -23,8 +23,8 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
 
     public static final String VALID_SIGNATURE = "sig-valid";
 
-    private final List<String> calls = new ArrayList<>();
-    private final List<PublicId> refundedOrders = new ArrayList<>();
+    private final List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<PublicId> refundedOrders = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private boolean signatureValid = true;
     private boolean createUnavailable;
@@ -38,12 +38,12 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
     private ChannelRefundOutcome queryRefundOutcome = ChannelRefundOutcome.PROCESSING;
     private ChannelRefundOutcome lateRefundOutcome = ChannelRefundOutcome.SUCCEEDED;
     private List<ReconciliationPort.ChannelStatementLine> statementLines = List.of();
-    private int createCalls;
-    private int queryCalls;
-    private int refundCalls;
-    private int queryRefundCalls;
-    private int lateRefundCalls;
-    private int statementFetchCalls;
+    private final java.util.concurrent.atomic.AtomicInteger createCalls = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger queryCalls = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger refundCalls = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger queryRefundCalls = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger lateRefundCalls = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger statementFetchCalls = new java.util.concurrent.atomic.AtomicInteger();
 
     @Override
     public boolean supports(PaymentChannel channel) {
@@ -58,7 +58,7 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
 
     @Override
     public CheckoutTicket createPayment(PaymentOrder order) {
-        createCalls++;
+        createCalls.incrementAndGet();
         calls.add("create:" + order.orderId());
         if (createUnavailable) {
             throw new GatewayUnavailableException("渠道下单不可用", new IllegalStateException("down"),
@@ -72,7 +72,7 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
 
     @Override
     public PaymentStatus queryPayment(PaymentOrder order) {
-        queryCalls++;
+        queryCalls.incrementAndGet();
         calls.add("query:" + order.orderId());
         if (createUnavailable) {
             throw new GatewayUnavailableException("渠道查询不可用", new IllegalStateException("down"), false);
@@ -85,40 +85,40 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
 
     @Override
     public RefundReceipt refund(RefundOrder refund) {
-        refundCalls++;
+        refundCalls.incrementAndGet();
         calls.add("refund:" + refund.refundId());
         refundedOrders.add(refund.refundId());
         if (refundUnavailable) {
             throw new GatewayUnavailableException("渠道退款不可用", new IllegalStateException("down"),
                     channelMayHaveAccepted);
         }
-        return new RefundReceipt("CH-REFUND-" + refundCalls, refundOutcome, refund.amount(), "SCRIPTED");
+        return new RefundReceipt("CH-REFUND-" + refundCalls.get(), refundOutcome, refund.amount(), "SCRIPTED");
     }
 
     @Override
     public RefundReceipt queryRefund(String outRefundNo) {
-        queryRefundCalls++;
+        queryRefundCalls.incrementAndGet();
         calls.add("queryRefund:" + outRefundNo);
         if (refundUnavailable) {
             throw new GatewayUnavailableException("渠道退款查询不可用", new IllegalStateException("down"), false);
         }
-        return new RefundReceipt("CH-REFUND-Q" + queryRefundCalls, queryRefundOutcome, null, "SCRIPTED");
+        return new RefundReceipt("CH-REFUND-Q" + queryRefundCalls.get(), queryRefundOutcome, null, "SCRIPTED");
     }
 
     @Override
     public RefundReceipt refundLatePayment(PaymentOrder order) {
-        lateRefundCalls++;
+        lateRefundCalls.incrementAndGet();
         calls.add("lateRefund:" + order.orderId());
         if (lateRefundUnavailable) {
             throw new GatewayUnavailableException("渠道晚付退款不可用", new IllegalStateException("down"), false);
         }
-        return new RefundReceipt("CH-REFUND-L" + lateRefundCalls, lateRefundOutcome, order.amount(), "SCRIPTED");
+        return new RefundReceipt("CH-REFUND-L" + lateRefundCalls.get(), lateRefundOutcome, order.amount(), "SCRIPTED");
     }
 
     @Override
     public StatementPage fetchStatement(PaymentChannel channel, String merchantId,
                                         java.time.LocalDate statementDate, String cursor) {
-        statementFetchCalls++;
+        statementFetchCalls.incrementAndGet();
         calls.add("statement:" + statementDate);
         if (statementUnavailable) {
             throw new GatewayUnavailableException("渠道账单不可用（尚未生成）", new IllegalStateException("down"),
@@ -155,15 +155,15 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
     }
 
     public int queryRefundCalls() {
-        return queryRefundCalls;
+        return queryRefundCalls.get();
     }
 
     public int lateRefundCalls() {
-        return lateRefundCalls;
+        return lateRefundCalls.get();
     }
 
     public int statementFetchCalls() {
-        return statementFetchCalls;
+        return statementFetchCalls.get();
     }
 
     public void signaturesValid(boolean valid) {
@@ -192,15 +192,15 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
     }
 
     public int createCalls() {
-        return createCalls;
+        return createCalls.get();
     }
 
     public int queryCalls() {
-        return queryCalls;
+        return queryCalls.get();
     }
 
     public int refundCalls() {
-        return refundCalls;
+        return refundCalls.get();
     }
 
     public List<String> callLog() {

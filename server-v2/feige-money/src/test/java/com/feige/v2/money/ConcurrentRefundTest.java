@@ -168,8 +168,10 @@ class ConcurrentRefundTest {
         assertThat(results).as("四个调用方都要有结论").hasSize(4);
         assertThat(results).filteredOn(outcome -> !outcome.succeeded())
                 .allMatch(outcome -> outcome.errorCode() == ErrorCode.SETTLEMENT_ALREADY_DONE
-                        || outcome.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT)
-                .as("落败方若报错，只能是\"已有一路在处理\"的两种表现：幂等键已占用，或结算记录版本被抢先推进");
+                        || outcome.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT
+                        || outcome.errorCode() == ErrorCode.LEDGER_INSUFFICIENT_BALANCE)
+                .as("落败方按输掉的层级报错：幂等键已占用（insert）/ 版本被抢先推进（save CAS）/ "
+                        + "担保户已被赢家抽干（ledger 余额不足）——三者皆是\"只动一次资金\"的合法表现");
         assertThat(results.stream().filter(Outcome::succeeded).map(o -> o.value().settlementId()).distinct())
                 .as("所有拿到成功的调用方必须指向同一笔结算事实")
                 .hasSize(1);
