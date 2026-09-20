@@ -3,46 +3,59 @@
 > 唯一真相来源：本文件 + `audit-evidence/<task-id>/<文件>`。
 > 规则（主执行文档 §Global Constraints）：只有真实命令与真实输出才能标记"已验证"；
 > 缺环境就写"待环境"，不得用 mock、编译通过或"应该可以"代替。
-> 最后更新：2026-09-18（分支 `codex/v2-foundation`）
+> 最后更新：2026-09-21（§0 环境事实与 §1 逐任务表由 L6 按 §6~§12、HANDOFF §23~§24 与提交历史重写；
+> 重写基线 HEAD=`234e3f5b`，隔离树 fg-L6-campus。旧 §1 停在最早一轮、与 §6~§12 直接矛盾，
+> 该问题由 approval 执行文档 2026-09-20 §2.2/§6.4 立项，指定 L6 重写——本轮交付）
 
 ## 0. 环境事实（影响所有结论）
 
 | 项 | 状态 | 证据 / 影响 |
 |---|---|---|
-| Java 21.0.11 (Temurin) | 可用 | `java -version` |
+| Java 21.0.11 (Temurin) | 可用 | `java -version` / `mvn -v` |
 | Maven 3.9.16 | 可用 | `mvn -v` |
-| Node v26.4.0 / pnpm 10.0.0 | 可用 | `node -v` / `pnpm -v` |
+| Node v22.18.0（仓库门禁）/ pnpm 10.0.0 | 可用 | `node -v` / `pnpm -v`（2026-09-21 实测：node 门禁脚本在 v22.18.0 下复跑通过） |
 | Maven Central / npm 可达 | 是 | `curl repo1.maven.org → 200`、`registry.npmjs.org → 200`；V2 新依赖（jOOQ、ArchUnit、Testcontainers、Resilience4j）均成功解析并编译 |
-| Docker 守护进程 | **未运行** | `docker version` → `failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine` |
-| 本机 MySQL/Redis/RabbitMQ | **均未监听** | `netstat` 无 3306/6379/5672 LISTENING；`mysql` 客户端不存在 |
+| Docker 守护进程 | **运行中**（2026-09-21 复测；2026-09-18 初版文档记录的"未运行"已过期） | `docker ps`：feige-v2-rabbitmq（healthy）、feige-v2-dev-redis Up；本地已有 mysql:8.4 与 testcontainers/ryuk:0.12.0 镜像 ⇒ Testcontainers 真库 IT 为常规手段（实例：§8 EventDeliveryIT、本轮 VC-150 判定用例真跑） |
+| 本机 MySQL/Redis/RabbitMQ | MySQL 无本机实例；Redis 以容器映射 6379；RabbitMQ 容器端口未映射宿主 | 真库依赖统一走 Testcontainers 拉起 mysql:8.4，不依赖本机实例 |
 | staging / 生产环境 | **不可达** | 本会话未持有任何环境凭据与部署通道 |
 | PowerShell | 仅 Windows PowerShell 5.1；`pwsh` 不存在 | 影响 `scripts/v2/*.ps1` 的验证方式 |
 
-**直接后果**：所有需要真实数据库/Testcontainers 的门禁（附录 B Task 3 安装验证、Task 6 起的集成层、
-Task 14~16 全部）只能产出"代码 + 待环境"状态，不能声称已通过。
+**直接后果（2026-09-21 口径）**：Docker 可用后，Testcontainers 真库 IT 已是常规验证手段
+（Task 6 真 broker 链路自 §8 起解除"无法给 PASS"的登记）；仍只能"代码 + 待环境"的是
+Task 14~16 的真实源库/staging/生产动作、Task 3 的 `V2SchemaInstallIT`/`FlywayBaselineTest`
+（环境已具备、**尚未复跑**，归 Task 3 尾巴）与 kubectl 相关验证。
 
 ## 1. 逐任务状态
 
-| Task | 范围 | 状态 | 证据路径 | 缺口 |
+> 本表 2026-09-21 由 L6 重写（依据：本文 §6~§12、HANDOFF §23~§24、`git log` 提交历史；
+> 每格证据路径均已逐一核实存在于树中，基线 HEAD=`234e3f5b`）。
+> 状态口径沿用本文规则：只有真实命令与真实输出才写"已验证"；红线任务（14~17）不因任何门禁绿而改变。
+> 近期门禁快照（HANDOFF §23.2，全部为真实复跑）：单测 1537 绿 / `-Pintegration` 63 例 / spotbugs 0 /
+> 契约棘轮 110/3 / schema-catalog 22 迁移·110 表·0 problems / assert-v2-only hits=0。
+> 本轮（2026-09-21 L6）复跑读数：单测 **1537 与基线一致**；`-Pintegration` **66 例全绿 + 3 skipped**
+> （= 63 基线 + 本轮 VC-150 判定用例 3 条，其中 2 条随卡挂起）；spotbugs 0；
+> schema-catalog 23 迁移 / 110 表 / 0；assert-v2-only 937 文件 hits=0；contract-sync 通过（棘轮 110/3 未抬）。
+
+| Task | 范围 | 状态 | 证据路径 | 剩余缺口 |
 |---|---|---|---|---|
-| 0 | 分支 + ADR + 依赖规则 + 迁移矩阵 + V1 清点 | 已验证（文档类） | `docs/architecture-v2/{ADR-001..004,DEPENDENCY-RULES,MIGRATION-MATRIX}.md`、`docs/architecture-v2/inventory/{apis,tables,events,risks}.tsv` | 矩阵签字栏待各角色填写 |
-| 1 | V2 Maven 模块与依赖边界 | 部分 | `server-v2/pom.xml` + 11 模块 pom、`V2ModuleArchitectureTest`（9 条规则） | 最近一次真实运行 7 failed（`failOnEmptyShould`），已加 `archunit.properties` 与补偿性 `V2ArchitectureCoverageTest`（待上游编译通过后复跑确认）；`mvn -B -ntp test -pl feige-bootstrap -am` 目前被并行实现中的 `feige-identity` 编译错误阻断 |
-| 2 | Kernel 标准 | 已验证 | `audit-evidence/task-2/kernel-test.log`、`audit-evidence/task-3/reactor-test.log`：`Tests run: 21, Failures: 0, Errors: 0` | 无 |
-| 3 | V2 数据库基线与 Schema Catalog | 部分（结构已验证，安装待环境） | `audit-evidence/task-3/schema-catalog.txt`：90 表 / 89 登记 / 62 TENANT_OWNED / 0 违规；`scripts/v2/check-schema-catalog.mjs` 退出码 0 | `V2SchemaInstallIT`（@Tag integration）需 Docker 才能证明"空库安装 + 重复执行零变更 + 唯一键拒绝"；`FlywayBaselineTest` 7 项静态断言尚未真实跑过（bootstrap 被上游阻断） |
-| 4 | 身份/租户/学生认证 | 进行中 | `server-v2/feige-identity/` | 编译未通过（并行实现中），测试待复跑 |
-| 5 | OpenAPI 与外部协议适配 | 进行中 | `packages/api-contract/`、`scripts/v2/check-contract-sync.mjs` | `PaymentCallbackAdapter` 需 money 端口先落地 |
-| 6 | Outbox/Inbox/回调 Inbox/任务平台 | 已验证（单元层） | `audit-evidence/task-6/platform-test.log`：`Tests run: 23, Failures: 0` → `OutboxCrashRecoveryTest` 8、`InboxIdempotencyTest` 6、`DurableJobAndReplayTest` 9 | 真 MQ（RabbitMQ quorum）与真库唯一键行为待环境；`RabbitEventPublisher` 尚未实现 |
-| 7 | 支付/钱包/账本 | 进行中 | `server-v2/feige-money/` | 同 Task 4 |
-| 8 | 二手/跑腿状态机 | 进行中 | `server-v2/feige-commerce/` | 同 Task 4 |
-| 9 | 内容/社交/访问策略 | 进行中 | `server-v2/{feige-content,feige-social}/` | 同 Task 4 |
-| 10 | 媒体/审核/搜索/AI/通知 | 未开始 | — | 依赖 Task 9 的端口 |
-| 11 | 课程/评价/运营/管理后台 | 未开始 | — | 依赖 Task 9/10 |
-| 12 | 前端 V2 API 层 | 进行中 | `apps/*/src/v2/` | 后端 Controller 未接线，契约同步脚本 B 侧预期 SKIP |
-| 13 | 观测/限流/配置/发布 | 进行中 | `docker-v2/`、`k8s-v2/`、`scripts/v2/*.ps1` | Docker/kubectl 不可用，只能做语法与引用完整性静态校验 |
-| 14 | 历史数据导入与校验 | **未开始（需真实源库）** | — | 见 §3 |
-| 15 | staging 全量切换演练 | **未开始（需 staging）** | — | 见 §3 |
-| 16 | 生产一次性切换与 V1 下线 | **未开始（需生产 + 多角色签字）** | — | 见 §3 |
-| 17 | 默认分支与交付物收口 | **未开始（前置 Task 16）** | — | 见 §3 |
+| 0 | 分支 + ADR + 依赖规则 + 迁移矩阵 + V1 清点 | 已交付（文档类） | `docs/architecture-v2/{ADR-001..004,DEPENDENCY-RULES,MIGRATION-MATRIX}.md`、`docs/architecture-v2/inventory/{apis,tables,events,risks}.tsv` | 矩阵签字栏待各角色填写 |
+| 1 | V2 Maven 模块与依赖边界 | 已验证（门禁绿） | `server-v2/pom.xml` + 11 模块 pom；`server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java`（9 条规则）+ 同目录 `V2ArchitectureCoverageTest.java`（R10，7 例）——旧表"failOnEmptyShould 7 failed / 编译被 identity 阻断"已过时（§6 全量 403 例起全绿，§23 达 1537） | 无 |
+| 2 | Kernel 标准 | 已验证 | `server-v2/feige-kernel/src/test/java/com/feige/v2/kernel/{MoneyTest,PublicIdTest,CursorCodecTest,TimeAndErrorTest}.java`——每次 reactor 构建真实复跑（§2 记录的 21 例全绿；§23 快照 1537 例含之）。旧表引 `audit-evidence/task-2/kernel-test.log` **该文件在树中不存在**，属历史引用失实，本轮勘误 | 证据落盘欠账：kernel 首轮验证日志未归档 `audit-evidence/`（结论本身可由复跑再现） |
+| 3 | V2 数据库基线与 Schema Catalog | 结构已验证；安装 IT 待真跑 | `audit-evidence/task-3/schema-catalog.txt`；`node scripts/v2/check-schema-catalog.mjs`（2026-09-21 本轮实测：23 迁移 / 110 表 / problems=0）；`server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/{V2SchemaInstallIT,FlywayBaselineTest}.java` | `V2SchemaInstallIT`（空库安装 + 重复零变更 + 唯一键拒绝）**尚未真实跑过**——Docker 已可用（§0），复跑归 Task 3 尾巴（L8）；`FlywayBaselineTest` 旧记"7 项未跑"已刷新：本轮全量单测实测 **6 例全绿**（旧表计数失实，实际 6） |
+| 4 | 身份/租户/学生认证 | 已交付（含真库竖切片） | `audit-evidence/task-5-9/LEDGER-2026-09-19.md`（identity 40 例）；`server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/identity/{IdentityVerticalSliceIT,LoginLockoutVerticalSliceIT,RegisterAtomicityVerticalSliceIT}.java`；§7（登录锁定持久化、注册真原子、membership 确定性） | 无 |
+| 5 | OpenAPI 与外部协议适配 | 已交付 | `packages/api-contract/openapi.yaml`；`node scripts/v2/check-contract-sync.mjs`（2026-09-21 实测通过：A 棘轮 110、B 侧 29 Controller 112 Mapping）；`server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java` + `server-v2/feige-money/src/test/java/com/feige/v2/money/PaymentCallbackWiringTest.java`（回调链已落地，旧表"money 端口未落地"过时） | §23.3 剩余 3 条 auditLogId 响应漂移（归 Task 11 审计矩阵，见下） |
+| 6 | Outbox/Inbox/回调 Inbox/任务平台 | 已交付（真 broker 实证） | `server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/events/EventDeliveryIT.java`（真 MySQL + 真 RabbitMQ 4/4：幂等/重投/DLX/死信表）；`server-v2/feige-platform/src/test/java/com/feige/v2/platform/{OutboxCrashRecoveryTest,InboxIdempotencyTest}.java`；`docker-v2/rabbitmq/definitions.json`（vhosts + x-max-priority 双修复，16/16 队列） | 事件业务处理器第二批（W5）；DLX→人工授权→重放 IT |
+| 7 | 支付/钱包/账本 | 已交付 | `audit-evidence/task-7/money-readpath-it-fullrun.txt`；`server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/money/{MoneyLedgerVerticalSliceIT,MoneyTransactionAtomicityIT,MoneyJobLeaseAndTopUpIT,MoneyReadPathsIT}.java`（真库）；`server-v2/feige-money/src/test/java/com/feige/v2/money/LedgerInvariantTest.java`（9 例，含红冲/幂等/链校验）、同目录 `ReconciliationTest`、`ConcurrentRefundTest`、`MoneyDurableJobWorkerTest`；§17 四类 durable job 领域出口 | `ConcurrentRefundTest` awaitAll 台架竞态专项（§23.5-4）；money worker 真库崩溃注入 IT 未做；两条资金红线本轮复核守住（Redis 仅加速不作为永久事实——`IdempotentCommandRepository.java:10` javadoc；money 主代码 `afterCommit` 0 命中） |
+| 8 | 二手/跑腿状态机 | 已交付；**跑腿半区被 VC-150 阻断（挂起有据）** | `audit-evidence/task-8/errand-paid-at-fix.txt`（paid_at 缺列 V21 修复）；`server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/commerce/{CommercePlaceOrderAtomicityIT,CommerceReadPathsIT,CommerceV18AdaptersIT}.java`；跑腿翻页挂起段诊断见 `CommercePartyPagingCursorIT` 注解（已修段=V21 / 未修段=rider_income_minor） | **VC-150**：`errand_order.rider_income_minor` 与聚合"NULL=未固化"契约冲突，非完成态跑腿单读写同死——拍板材料 `audit-evidence/VC-150/decision-brief.md`，先红 `red-before-fix.txt`、变异对照 `mutate-check.txt`、判定用例 `ErrandRiderIncomeNullContractIT.java`；拍板后随 V24 解挂（Task 8 出口判据闭环） |
+| 9 | 内容/社交/访问策略 | 已交付 | `audit-evidence/task-5-9/LEDGER-2026-09-19.md`（content 88 例 + 举报折叠等 10 项实质缺陷修复）；`server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/social/{SocialCommentRollbackIT,ProfilePrivacyReadPathsIT}.java` | content 缓存命中路径 E2E（W3：Redis 写→命中→verification 不丢） |
+| 10 | 媒体/审核/搜索/AI/通知 | 部分（事件侧已实证，AI/媒体/搜索 fail-closed） | `audit-evidence/task-10/event-business-processors.txt`（通知 5 类 + 搜索镜像 2 类，队列 WARN 8→5）；`server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/{NotificationEventHandlersTest,SearchIndexMirrorHandlerTest}.java` | §24 W4：AI 会话/用量落地、媒体上传管道收口、搜索降级读 IT；W5 第二批处理器（社交→通知、统计、重放） |
+| 11 | 课程/评价/运营/管理后台 | 大部分落地（漂移 135→3，棘轮同步） | 本文 §10~§12 与 HANDOFF §20~§23（三批类型化：boards/announcements/pages/activities/courses/ratings/feedback + users/contents/orders）；`scripts/v2/check-contract-sync.mjs` 的 `RESPONSE_DRIFT_MAXIMUM=3`（只许降不许涨） | 剩余 3 条 = `POST /admin/{users,contents,orders}` 的 auditLogId 审计矩阵：扩 `SensitiveAction` 枚举 + 接 `server-v2/feige-platform/src/main/java/com/feige/v2/platform/operation/AdminAuditService.java`（现零调用方）——**归属 feige-web/platform（W1/L8 名下），非交易与资金泳道**；另 admin/users·orders 真库 IT 待补（W1） |
+| 12 | 前端 V2 API 层和关键页面 | 进行中（骨架 + 首批页面已交付） | `audit-evidence/task-12/admin-verification-page.txt`；`apps/mini-program/src/v2/`（29 文件：7 页面）、`apps/admin/src/v2/`（13 文件：审核/订单只读/认证审核）；前端 type-check + test 全绿（§8 记录：admin 84 文件 / mini 128 文件） | §24 W6/W7 剩余页面；后端未接线时契约同步 B 侧必须 SKIP 而非假绿（approval 执行文档 L7 卡口径） |
+| 13 | 观测/限流/配置/发布 | 部分（代码 + 真进程冒烟 + 静态校验） | HANDOFF §18（真进程冒烟：抓到 RabbitAdmin 注入失败并修复；V20 迁移、资金 worker 退避重投实证）；`docker-v2/`（25 文件，含真容器实证的 rabbitmq definitions）；`k8s-v2/`（21 文件，未 dry-run）；`server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/RateLimitBucketSchemaTest.java` | kubectl dry-run / Helm 渲染（环境已备、待执行，W4）；staging 演练（红线前置） |
+| 14 | 历史数据导入与校验 | **未开始（红线：需真实源库 + 单独批准）** | — | 本文 §3 六条前置；导入器必须实现 VC-150 拍板后的 `rider_income_minor` NULL 映射规则（`audit-evidence/VC-150/decision-brief.md` §四已写入验收标准） |
+| 15 | staging 全量切换演练 | **未开始（红线：需 staging）** | — | 本文 §3 |
+| 16 | 生产一次性切换与 V1 下线 | **未开始（红线：需生产 + 多角色签字）** | — | 本文 §3 |
+| 17 | 默认分支与交付物收口 | **未开始（红线：前置 14~16）** | — | 本文 §3；前置未满足前删除 V1 代码 = 不可逆摧毁在用系统 |
 
 ## 2. 已复现的门禁命令与真实输出
 
