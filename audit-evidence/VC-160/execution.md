@@ -77,6 +77,7 @@
 | `node audit-evidence/VC-160/mutate-VC-160.mjs` | **分母：6 项｜未达期望 0**，还原后 sha256 一致、selftest 复绿 |
 | `node audit-evidence/VC-160/probe-empty-input-false-green.mjs`（修复后重跑） | C0 exit 0；C1/C2/C4 → `BACKEND_COVERAGE_LOST`；C3 → `SHAPE_SCAN_LOST` 带归因；**四条假绿全部消失** |
 | `--selftest` 连跑 3 次 | 3/3 同一读数（`gate-3x.txt` 现在是 A 段"门禁本体 ×3" + B 段"--selftest ×3"，两段各自三次读数唯一） |
+| `.github/workflows/ci-v2.yml` | **未改**（`.github/**` 非 L7 写域；见"七"的 VC-162） |
 
 **并入 campus 主树之后的全套复跑**（`f424034c` 把 `71d741e5` 并进来：他们的"同名记录按声明文件解析"+ E 棘轮 3→0）：
 门禁 exit 0、`--selftest` 9/9 实跑 + 1 条带理由不适用、`mutate-VC-160.mjs` 6/6、探针 5 形状（C0 绿 / C1~C4 全判住）、
@@ -88,7 +89,11 @@
 ② S3 的"把 E 棘轮改成 0"退化成 S2 的复制品；③ **M3 失去判定力** —— 棘轮为 0 时 `problems(0) < MAXIMUM(0)` 恒假，
 去掉"零对账不许建议改小棘轮"那条守卫后 selftest 照样全绿。②③ 都改成**相对现网值推导**（`drift+1`/`drift+2`），
 并给 `retuneConstant`/`setConstant` 加了"同值即抛"，让装饰样本活不过第一秒。
-| `.github/workflows/ci-v2.yml` | **未改**（`.github/**` 非 L7 写域；见"七"的 VC-162） |
+
+**证据本身也跨树复现过一次**（`edc8b213` 的全新检出里把 5 套东西各重跑一遍，与仓库里提交的证据逐行比，只允许"树身份类"差异：路径 / PID / 随机临时目录名 / 随 eol 形态变化的 sha）：
+`selftest.txt`、`mutation-check.txt`、`gate-3x.txt`、`gate-json.json`、`after-fix-probe.txt`、`sweep-empty-input-gates.txt`、VC-166 的三个探针输出 —— **9 个文件、0 处不可解释差异**；
+并且新树跑完 `git status --porcelain -uall` 为 **0**（所有就地改文件的探针都还原到位）。
+这一步查的不是代码，是"我交上去的证据是不是只有在我这棵树上成立"。
 
 ## 六 · 同族清扫（§8.1 P-3 · campus 侧 node 门禁）
 
