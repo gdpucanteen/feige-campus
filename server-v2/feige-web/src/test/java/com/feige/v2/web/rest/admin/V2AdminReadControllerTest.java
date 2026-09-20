@@ -27,6 +27,7 @@ import com.feige.v2.platform.port.AdminReadGateway;
 import com.feige.v2.platform.port.AdminReadGateway.AdminField;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.AdminReadGateway.AdminStatRow;
+import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
 
 /**
@@ -112,7 +113,7 @@ class V2AdminReadControllerTest {
                 V2AdminEndpointHarness.ADMIN, com.feige.v2.contracts.tenant.ActorRole.SCHOOL_ADMIN,
                 "ACCOUNT_BAN", "account", PublicId.random(), "屡次发布违规内容", "trace-1", "10.1.2.0/24",
                 V2AdminEndpointHarness.T0);
-        when(adminAudit.listForActor(any(), any(), any(), anyInt()))
+        when(adminAudit.listForActor(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(entry), null, false));
 
         mvc.perform(get("/api/v2/admin/audit-logs").header("Authorization", "Bearer admin-token"))
@@ -120,6 +121,42 @@ class V2AdminReadControllerTest {
                 .andExpect(jsonPath("$.items[0].action").value("ACCOUNT_BAN"))
                 .andExpect(jsonPath("$.items[0].ipMasked").value("10.1.2.0/24"))
                 .andExpect(jsonPath("$.items[0].tenantId").value("101"));
+    }
+
+    @Test
+    @DisplayName("GET /audit-logs 的 action/from/to 必须穿进查询：收了参数不筛，等于给出一份假的核查清单")
+    void auditFiltersReachTheQuery() throws Exception {
+        when(adminAudit.listForActor(any(), any(), any(), anyInt(), any())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/admin/audit-logs?action=FORCE_REFUND"
+                        + "&from=2026-03-01T00:00:00Z&to=2026-03-02T00:00:00Z")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<AuditFilter> filter = ArgumentCaptor.forClass(AuditFilter.class);
+        org.mockito.Mockito.verify(adminAudit)
+                .listForActor(any(), any(), org.mockito.ArgumentMatchers.isNull(), anyInt(), filter.capture());
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().action()).isEqualTo("FORCE_REFUND");
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().from())
+                .isEqualTo(java.time.Instant.parse("2026-03-01T00:00:00Z"));
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().to())
+                .isEqualTo(java.time.Instant.parse("2026-03-02T00:00:00Z"));
+    }
+
+    @Test
+    @DisplayName("缺省查询：三个筛选项都没给时是 NONE 语义（动作码为空、不设时间窗）")
+    void auditWithoutFiltersUsesUnconstrainedFilter() throws Exception {
+        when(adminAudit.listForActor(any(), any(), any(), anyInt(), any())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/admin/audit-logs").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<AuditFilter> filter = ArgumentCaptor.forClass(AuditFilter.class);
+        org.mockito.Mockito.verify(adminAudit)
+                .listForActor(any(), any(), org.mockito.ArgumentMatchers.isNull(), anyInt(), filter.capture());
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().hasAction()).isFalse();
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().from()).isNull();
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().to()).isNull();
     }
 
     @Test
@@ -162,14 +199,14 @@ class V2AdminReadControllerTest {
     @Test
     @DisplayName("审计跨租户拒绝：校级管理员查询他校 actor 的审计走 listForActor 本校谓词（服务内收窄）")
     void auditQueryKeepsTenantPredicate() throws Exception {
-        when(adminAudit.listForActor(any(), any(), any(), anyInt())).thenReturn(CursorPage.empty());
+        when(adminAudit.listForActor(any(), any(), any(), anyInt(), any())).thenReturn(CursorPage.empty());
 
         mvc.perform(get("/api/v2/admin/audit-logs?actorId=" + PublicId.random())
                         .header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk());
 
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
-        org.mockito.Mockito.verify(adminAudit).listForActor(actor.capture(), any(), any(), anyInt());
+        org.mockito.Mockito.verify(adminAudit).listForActor(actor.capture(), any(), any(), anyInt(), any());
         org.assertj.core.api.Assertions.assertThat(actor.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
     }
 

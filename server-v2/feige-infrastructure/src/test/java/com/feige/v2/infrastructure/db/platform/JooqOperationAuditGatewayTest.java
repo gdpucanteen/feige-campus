@@ -12,6 +12,7 @@ import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
 import org.jooq.Field;
 import org.jooq.SQLDialect;
@@ -107,9 +108,9 @@ class JooqOperationAuditGatewayTest {
     void appendOnlyByConstruction() {
         gateway.append(entry());
         db.enqueueRows(ROW, row(entry()));
-        gateway.listByActor(7L, actorId, null, 10);
+        gateway.listByActor(7L, actorId, null, 10, AuditFilter.NONE);
         db.enqueueRows(ROW, row(entry()));
-        gateway.listPlatformLevel(null, 10);
+        gateway.listPlatformLevel(null, 10, AuditFilter.NONE);
         db.enqueueRows(ROW, row(entry()));
         gateway.findById(entryId);
 
@@ -125,11 +126,11 @@ class JooqOperationAuditGatewayTest {
     @DisplayName("listPlatformLevel：谓词就是 tenant_id IS NULL；listByActor 按租户 + 操作者收窄")
     void platformLevelPredicate() {
         db.enqueueRows(ROW, row(entry()));
-        gateway.listPlatformLevel(entryId, 10);
+        gateway.listPlatformLevel(entryId, 10, AuditFilter.NONE);
         assertThat(db.wherePart()).contains("`tenant_id` is null").contains("`id` > ?");
 
         db.enqueueRows(ROW, row(entry()));
-        gateway.listByActor(7L, actorId, null, 10);
+        gateway.listByActor(7L, actorId, null, 10, AuditFilter.NONE);
         assertThat(db.wherePart()).contains("`tenant_id` = ?").contains("`actor_id` = ?");
     }
 
@@ -149,10 +150,29 @@ class JooqOperationAuditGatewayTest {
     @DisplayName("listByActor：limit+1 探测翻页")
     void listPagination() {
         db.enqueueRows(ROW, row(entry()), row(entry()));
-        CursorPage<OperationAuditEntry> page = gateway.listByActor(7L, actorId, null, 1);
+        CursorPage<OperationAuditEntry> page = gateway.listByActor(7L, actorId, null, 1, AuditFilter.NONE);
 
         assertThat(page.hasMore()).isTrue();
         assertThat(page.items()).hasSize(1);
         assertThat(page.nextCursor()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("审计筛选三件套都进 WHERE；不筛时不许凭空拼出条件，也不许丢掉租户谓词")
+    void filtersLandInTheWhereClause() {
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listByActor(7L, actorId, null, 10, new AuditFilter("FORCE_REFUND", T0, T0.plusSeconds(3600)));
+
+        assertThat(db.wherePart())
+                .as("契约声明了 action/from/to 三个筛选项：收了参数不筛，等于给出一份假的核查清单")
+                .contains("`action` = ?").contains("`occurred_at` >= ?").contains("`occurred_at` < ?");
+        assertThat(db.lastBindings()).contains("FORCE_REFUND");
+
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listPlatformLevel(null, 10, new AuditFilter("  ", T0, null));
+        assertThat(db.wherePart())
+                .as("空白动作码等于不筛：不能拼出 action = ''；时间窗只给下界时不得凭空加 < ?")
+                .doesNotContain("`action` =").contains("`occurred_at` >= ?").doesNotContain("`occurred_at` < ?")
+                .contains("`tenant_id` is null");
     }
 }

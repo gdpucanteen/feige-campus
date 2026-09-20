@@ -16,6 +16,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.AdminReadGateway;
+import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.platform.port.V2PlatformTestFakes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -214,21 +215,45 @@ class AdminTenantScopeTest {
         adminService.record(platformTenant, AdminAuditService.SensitiveAction.FORCE_REFUND, "refund_order",
                 recordA, "争议判定成立需强制退款", "APPROVAL-2026-0001", null, null, "203.0.113.77", "trace-9");
 
-        var platformView = adminService.listForActor(platformTenant, platformAdmin, null, 20);
+        var platformView = adminService.listForActor(platformTenant, platformAdmin, null, 20, OperationAuditGateway.AuditFilter.NONE);
         assertThat(platformView.items()).anyMatch(entry -> entry.action().equals("CROSS_TENANT_READ"));
-        var schoolView = adminService.listForActor(schoolTenant, schoolAdmin, null, 20);
+        var schoolView = adminService.listForActor(schoolTenant, schoolAdmin, null, 20, OperationAuditGateway.AuditFilter.NONE);
         assertThat(schoolView.items()).noneMatch(entry -> entry.action().equals("CROSS_TENANT_READ"));
+
+        adminService.record(schoolTenant, AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account", recordA,
+                "多次骚扰他人已核实", null, null, null, "10.1.2.3", "trace-10");
+        adminService.record(schoolTenant, AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE, "content",
+                recordB, "违规内容已核实", null, null, null, "10.1.2.3", "trace-11");
+        assertThat(adminService.listForActor(schoolTenant, schoolAdmin, null, 20,
+                new OperationAuditGateway.AuditFilter("ACCOUNT_BAN", null, null)).items())
+                .as("筛选项要真的生效：按动作码查封禁时不得把内容删除也带回来")
+                .allSatisfy(entry -> assertThat(entry.action()).isEqualTo("ACCOUNT_BAN"));
+        assertThatThrownBy(() -> adminService.listForActor(schoolTenant, schoolAdmin, null, 20,
+                new OperationAuditGateway.AuditFilter(null, T0.plusSeconds(3600), T0)))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .as("倒挂的时间窗不静默返回空页——空页读起来像\"这个人什么都没做过\"")
+                .extracting(failure -> ((com.feige.v2.kernel.error.V2Exception) failure).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 
     @Test
     @DisplayName("敏感操作缺理由/缺审批引用被拒绝；IP 只留 /24 前缀")
     void sensitiveAuditRequiresReasonAndApproval() {
         var adminService = new AdminAuditService(audit, TimeProvider.fixed(T0));
+        // 理由下限与契约 reason.minLength 同源（台账 §27 口径）：审计侧不得比交付层多要，
+        // 否则"动作已执行、审计被拒"会在资金动作上留下无据可查的一格。
         assertThatThrownBy(() -> adminService.record(schoolTenant,
-                AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "调一下", null, null, null,
+                AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "调", null, null, null,
                 "10.1.2.3", null))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThatThrownBy(() -> adminService.record(schoolTenant,
+                AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "   ", null, null, null,
+                "10.1.2.3", null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .as("两个空格不是理由：下限数的是非空白字符")
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
         assertThatThrownBy(() -> adminService.record(schoolTenant,
                 AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "补偿历史漏单需人工调账",
@@ -236,6 +261,13 @@ class AdminTenantScopeTest {
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL);
+        assertThatThrownBy(() -> adminService.record(schoolTenant,
+                AdminAuditService.SensitiveAction.ACCOUNT_ENABLE, "account", recordA, null, null, null, null,
+                "10.1.2.3", null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .as("理由缺失先于审批判定：两道闸都要响亮，但顺序不能反")
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
 
         var entry = adminService.record(schoolTenant, AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account",
                 recordA, "多次骚扰他人已核实", null, null, null, "10.20.30.40", "trace-1");
@@ -244,5 +276,40 @@ class AdminTenantScopeTest {
         assertThat(AdminAuditService.ipPrefix("10.1.2")).isEqualTo("unknown");
         assertThat(AdminAuditService.ipPrefix("10.1.2.999")).isEqualTo("unknown");
         assertThat(AdminAuditService.ipPrefix(null)).isNull();
+    }
+
+    @Test
+    @DisplayName("动作目录与审批闸一致：资金强操作必须带审批引用，内容/账号动作不必")
+    void approvalGateFollowsActionSeverity() {
+        var adminService = new AdminAuditService(audit, TimeProvider.fixed(T0));
+        for (var action : List.of(AdminAuditService.SensitiveAction.FORCE_REFUND,
+                AdminAuditService.SensitiveAction.ESCROW_RELEASE,
+                AdminAuditService.SensitiveAction.ORDER_FORCE_COMPLETE,
+                AdminAuditService.SensitiveAction.ORDER_FORCE_CANCEL,
+                AdminAuditService.SensitiveAction.ORDER_CLOSE,
+                AdminAuditService.SensitiveAction.BALANCE_ADJUST,
+                AdminAuditService.SensitiveAction.VERIFICATION_REVOKE)) {
+            assertThat(action.requiresApproval()).as("%s 是资金/撤销类强操作，必须二次确认", action).isTrue();
+            assertThatThrownBy(() -> adminService.record(schoolTenant, action, "secondhand_order", recordA,
+                    "已核实的争议判定", null, null, null, "10.1.2.3", null))
+                    .isInstanceOf(V2Exception.class)
+                    .extracting(error -> ((V2Exception) error).errorCode())
+                    .as("%s 缺审批引用不得登记", action)
+                    .isEqualTo(ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL);
+        }
+        for (var action : List.of(AdminAuditService.SensitiveAction.CONTENT_APPROVE,
+                AdminAuditService.SensitiveAction.CONTENT_REJECT,
+                AdminAuditService.SensitiveAction.CONTENT_TOP,
+                AdminAuditService.SensitiveAction.CONTENT_UNTOP,
+                AdminAuditService.SensitiveAction.CONTENT_FOLD,
+                AdminAuditService.SensitiveAction.CONTENT_UNFOLD,
+                AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE,
+                AdminAuditService.SensitiveAction.CONTENT_RESTORE,
+                AdminAuditService.SensitiveAction.ACCOUNT_BAN,
+                AdminAuditService.SensitiveAction.ACCOUNT_ENABLE)) {
+            assertThat(action.requiresApproval()).as("%s 的闸门是审核流程/MFA，不是审批单", action).isFalse();
+            assertThat(adminService.record(schoolTenant, action, "content", recordA, "板块运营已复核", null,
+                    null, null, "10.1.2.3", null).action()).isEqualTo(action.actionCode());
+        }
     }
 }

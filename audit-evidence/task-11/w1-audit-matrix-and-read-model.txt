@@ -1,0 +1,95 @@
+=== Task 11 / W1 审计矩阵接线 + 管理端读模型真库 IT 验证证据 2026-09-21 ===
+
+验证在隔离工作树完成：C:/Users/Admin/Desktop/.w1-verify @ 3ce8f17c（HEAD）+ 仅 W1 名下 15 个文件。
+原因：主工作树此刻有 W2/W4/W5 未提交的 in-flight 改动（含 feige-platform/port/AiRecordStore.java 一处编译不通过的半成品），
+混跑门禁会把别人的中间态读成我的结论。
+
+--- 1) 全量单测 ---
+$ mvn -o clean test
+  [INFO] Tests run: 21, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 59, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 88, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 21, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 47, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 62, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 137, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 630, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 391, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] Tests run: 91, Failures: 0, Errors: 0, Skipped: 0
+  合计 1553 例（§23 基线 1537 + 本轮新增 16 例：web 14 / platform 1 / infrastructure 1）
+  [INFO] BUILD SUCCESS
+
+--- 2) 真库 IT ---
+$ mvn -o -Pintegration clean test
+  [INFO] Tests run: 75, Failures: 0, Errors: 0, Skipped: 1
+  NEW AdminReadModelIT: [INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 40.02 s -- in 管理端读模型与审计（真库）：role 子查询 / 送审时刻 / 双表 UNION / 审计密文与平台级行
+  预存在 @Disabled（非本轮）: [WARNING] Tests run: 3, Failures: 0, Errors: 0, Skipped: 1, Time elapsed: 26.02 s -- in 交易当事人翻页与接单量区间（真库）：角色谓词 / 游标同向不重不漏 / 端点含头不含尾
+
+--- 3) SpotBugs ---
+$ mvn -o spotbugs:check -Pci
+  BugInstance size is 0 出现 11 个模块；非零 0 个
+
+--- 4) node 门禁 ---
+$ node scripts/v2/check-contract-sync.mjs
+  [check-contract-sync] 契约 116 个操作 / 88 条路径
+  [check-contract-sync] A 前端：26 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对
+  [check-contract-sync] D 请求体字段：52/57 条有请求体的路由已完成分量对账
+  [check-contract-sync] E 响应体字段：101 条完成对账，6 条返回类型不是本层记录（未判分）
+  [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK
+$ node scripts/v2/check-schema-catalog.mjs
+  [check-schema-catalog] {"migrations":23,"tables":110,"catalogRows":109,"tenantOwned":78,"global":27,"userOwned":3,"readModel":1,"appendOnly":18,"problems":0}
+  [check-schema-catalog] 通过：全部表分类登记且租户约束成立
+$ node scripts/v2/assert-v2-only.mjs
+  [assert-v2-only] mode=v2-tree files_scanned=937 hits=0 exempted=7
+  [assert-v2-only] 通过
+
+[4.1] 主干前进到 4a34f1c6（W6/W7 前端两批）后，把该提交的 apps/ + packages/ 覆盖进本工作树重跑 A/E 段：
+$ git checkout 4a34f1c6 -- apps packages && node scripts/v2/check-contract-sync.mjs
+  [check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对
+  [check-contract-sync] E 响应体字段：101 条完成对账，6 条返回类型不是本层记录（未判分）
+  [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK
+  （上面第 4 节的 26 个文件是 3ce8f17c 时的前端清单；棘轮 0 在两侧新页面上同样成立）
+
+--- 5) 负对照（门禁与 IT 的鉴别力自证） ---
+[5.1] 把 V2AdminOrderController.ActionReceipt 的 auditLogId 分量删掉后：
+$ node scripts/v2/check-contract-sync.mjs
+    ✗ RESPONSE_DRIFT_REGRESSION: 响应体字段漂移从 0 涨到 1：新增/改动的视图必须与契约同名同形
+  [check-contract-sync] 失败：1 项未登记差异
+  （已还原，md5 与备份一致：55cea2fcba9f02b6bcfbd1b9c242ccb8）
+
+[5.1-旧口径] 同名记录跨文件误判：修 E 段之前，同样的删字段变异门禁照绿（这是本轮发现的门禁缺陷，已修）
+
+[5.2] 把 JooqAdminReadGateway 的 role 子查询去掉 `and m.revoked_at is null` 后跑 AdminReadModelIT：
+  [ERROR] Tests run: 11, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 26.60 s <<< FAILURE! -- in 管理端读模型与审计（真库）：role 子查询 / 送审时刻 / 双表 UNION / 审计密文与平台级行
+  [ERROR] com.feige.v2.bootstrap.admin.AdminReadModelIT.roleComesFromEarliestActiveMembershipOfThisSchool -- Time elapsed: 0.135 s <<< FAILURE!
+  expected: "SCHOOL_ADMIN"
+  	at com.feige.v2.bootstrap.admin.AdminReadModelIT.roleComesFromEarliestActiveMembershipOfThisSchool(AdminReadModelIT.java:117)
+  [ERROR]   AdminReadModelIT.roleComesFromEarliestActiveMembershipOfThisSchool:117 [取最早授予的现役角色，而不是最新一次授权] 
+  expected: "SCHOOL_ADMIN"
+  [ERROR] Tests run: 11, Failures: 1, Errors: 0, Skipped: 0
+  （已还原网关文件）
+
+--- 6) 提交前自检轮的复验（2026-09-21 补） ---
+[6.0] 自检发现自己写的一条断言证不到它声称的事：`auditFiltersNarrowTheRealQuery` 里"时间窗上界是
+      开区间"那句，挂在一条只能证到**下界闭区间**的断言上——本 IT 的时钟固定在 T0，所有行都发生在
+      T0，没有任何行压在 to 上，把 `<` 写成 `<=` 也照样绿。补一个 `[T0-1s, T0)` 窗口让行恰好压在
+      to 上，才成为真判别（这正是"用自造入参自我论证"的那一格）。
+
+[6.1] 改完后在同一隔离工作树重跑（只同步了本轮改动的 3 个文件：IT / AdminTenantScopeTest 注释 / 门禁脚本注释）：
+$ mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=AdminReadModelIT -Dsurefire.failIfNoSpecifiedTests=false
+  [INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 25.63 s -- in 管理端读模型与审计（真库）
+  [INFO] BUILD SUCCESS
+
+[6.2] 负对照：把 JooqOperationAuditGateway.filteredBy 的 `OCCURRED_AT.lt(utc(effective.to()))` 改成 `le(...)` 后重跑：
+  [ERROR] Tests run: 12, Failures: 1, Errors: 0, Skipped: 0 <<< FAILURE! -- in 管理端读模型与审计（真库）
+  [ERROR]   AdminReadModelIT.auditFiltersNarrowTheRealQuery:339 [上界是开区间：行恰好压在 to 上时必须落到下一段——写成 <= 会让同一条动作在相邻两个窗口里各出现一次]
+  [INFO] BUILD FAILURE
+  （已还原：变异前工作树该文件 md5=83f7942fbc753c80b5c8cb8fe7145d98，与主干当前内容逐字节相同）
+
+[6.3] 本轮另两处改动是台账交叉引用编号（§25 是 W6 名下，我的段落最终落在 §27）：
+      `scripts/v2/check-contract-sync.mjs` 的轨迹注释与 `AdminTenantScopeTest` 的一行注释，不涉行为。
+      注：`-Pintegration` 下 feige-platform 模块的 `-Dtest=AdminTenantScopeTest` 匹配到 0 例
+      （该 profile 的 surefire 只收 `*IT`），该类的实测覆盖来自第 1 节全量 `mvn -o clean test`。

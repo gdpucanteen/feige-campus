@@ -15,6 +15,8 @@ import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -34,6 +36,10 @@ import com.feige.v2.platform.rating.RatingApplicationService;
 /**
  * 管理端内容/用户/评价处置的交付面行为：每条路由 happy path + 未认证 401 + 跨租户拒绝。
  * 内容命令的租户与认证状态取自服务端快照（snapshotFor），幂等键取契约要求的 Idempotency-Key 头。
+ *
+ * <p>每条成功的动作都必须落一行 {@code operation_audit} 并把它的 id 回填进回执
+ * （契约 {@code AdminActionReceipt.auditLogId} 必填）；审计网关是记录型替身，
+ * 所以"有没有落、落在哪个动作码上"是可以逐条核对的，而不是"看起来返回了 200"。
  */
 @DisplayName("管理端内容审核 / 账号动作 / 评价裁决")
 class V2AdminModerationControllerTest {
@@ -46,6 +52,7 @@ class V2AdminModerationControllerTest {
     private IdentityApplicationService identity;
     private RatingApplicationService ratings;
     private StudentVerificationApplicationService profiles;
+    private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
 
     @BeforeEach
@@ -54,10 +61,12 @@ class V2AdminModerationControllerTest {
         identity = mock(IdentityApplicationService.class);
         ratings = mock(RatingApplicationService.class);
         profiles = mock(StudentVerificationApplicationService.class);
+        audit = new V2AdminEndpointHarness.RecordingAudit();
         when(profiles.snapshotFor(any(), org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(V2AdminEndpointHarness.snapshot());
         mvc = V2AdminEndpointHarness.mvc(
-                new V2AdminModerationController(contents, identity, ratings, profiles),
+                new V2AdminModerationController(contents, identity, ratings, profiles,
+                        V2AdminEndpointHarness.adminAudit(audit)),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -88,6 +97,59 @@ class V2AdminModerationControllerTest {
         org.assertj.core.api.Assertions.assertThat(ctx.getValue().tenantId())
                 .isEqualTo(V2AdminEndpointHarness.TENANT_A);
         org.assertj.core.api.Assertions.assertThat(ctx.getValue().idempotencyKey()).isNotNull();
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.action()).isEqualTo("CONTENT_TOP");
+        org.assertj.core.api.Assertions.assertThat(entry.targetType()).isEqualTo("content");
+        org.assertj.core.api.Assertions.assertThat(entry.targetId()).isEqualTo(CONTENT_ID);
+        org.assertj.core.api.Assertions.assertThat(entry.reason()).isEqualTo("置顶展示");
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary())
+                .as("摘要写状态事实，审计查询才能区分\"这次真的改了\"与\"幂等重放\"")
+                .isEqualTo("status=PUBLISHED revision=1");
+    }
+
+    @ParameterizedTest(name = "{0} → 审计动作码 {1}")
+    @CsvSource({"APPROVE,CONTENT_APPROVE", "REJECT,CONTENT_REJECT", "TOP,CONTENT_TOP", "UNTOP,CONTENT_UNTOP",
+            "FOLD,CONTENT_FOLD", "UNFOLD,CONTENT_UNFOLD", "DELETE,CONTENT_FORCE_DELETE",
+            "RESTORE,CONTENT_RESTORE"})
+    @DisplayName("八种内容动作各自的审计动作码：映射错位=审计查询把删除读成置顶")
+    void everyContentActionHasItsOwnAuditCode(String action, String auditCode) throws Exception {
+        when(contents.moderate(any(), any(), any(), any())).thenReturn(result());
+        when(contents.review(any(), any(), any())).thenReturn(result());
+
+        mvc.perform(post("/api/v2/admin/contents")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "audit-" + action + "-a1b2c3d4")
+                        .contentType("application/json")
+                        .content("{\"contentId\":\"" + CONTENT_ID.value() + "\",\"action\":\"" + action
+                                + "\",\"reason\":\"板块运营已复核\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.action").value(action))
+                .andExpect(jsonPath("$.auditLogId").exists());
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.action()).isEqualTo(auditCode);
+        org.assertj.core.api.Assertions.assertThat(entry.targetType()).isEqualTo("content");
+        org.assertj.core.api.Assertions.assertThat(entry.reason()).isEqualTo("板块运营已复核");
+    }
+
+    @Test
+    @DisplayName("内容动作幂等重放：仍留一行审计，摘要标明 replayed=true（不伪装成一次二次执行）")
+    void replayedContentActionIsStillAudited() throws Exception {
+        when(contents.moderate(any(), any(), any(), any()))
+                .thenReturn(ContentOperationResult.replay(CONTENT_ID, "cache-key"));
+
+        mvc.perform(post("/api/v2/admin/contents")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "pin-20260301-a1b2c3d4")
+                        .contentType("application/json")
+                        .content("{\"contentId\":\"" + CONTENT_ID.value()
+                                + "\",\"action\":\"TOP\",\"reason\":\"置顶展示\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.auditLogId").exists());
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary()).isEqualTo("replayed=true");
     }
 
     @Test
@@ -132,11 +194,19 @@ class V2AdminModerationControllerTest {
                 .andExpect(jsonPath("$.receiptId").value(USER_ID.value()))
                 .andExpect(jsonPath("$.action").value("DISABLE"))
                 .andExpect(jsonPath("$.state").value("APPLIED"))
+                .andExpect(jsonPath("$.occurredAt").value("2026-03-01T00:00:00Z"))
                 .andExpect(jsonPath("$.tenantId").value("101"));
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.action()).isEqualTo("ACCOUNT_BAN");
+        org.assertj.core.api.Assertions.assertThat(entry.targetType()).isEqualTo("account");
+        org.assertj.core.api.Assertions.assertThat(entry.targetId()).isEqualTo(USER_ID);
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary()).isEqualTo("status=DISABLED");
+        org.assertj.core.api.Assertions.assertThat(entry.ipPrefix()).isEqualTo("127.0.0.0/24");
     }
 
     @Test
-    @DisplayName("POST /users（ENABLE）：解封走 unbanAccount")
+    @DisplayName("POST /users（ENABLE）：解封走 unbanAccount，审计动作码与封禁分开")
     void unbansUser() throws Exception {
         when(identity.unbanAccount(any(), any(), any())).thenReturn(account(AccountStatus.ACTIVE));
 
@@ -147,7 +217,13 @@ class V2AdminModerationControllerTest {
                         .content("{\"userId\":\"" + USER_ID.value()
                                 + "\",\"action\":\"ENABLE\",\"reason\":\"申诉通过恢复账号\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.state").value("APPLIED"));
+                .andExpect(jsonPath("$.state").value("APPLIED"))
+                .andExpect(jsonPath("$.auditLogId").exists());
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.action()).as("解封不是封禁，动作码必须可分")
+                .isEqualTo("ACCOUNT_ENABLE");
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary()).isEqualTo("status=ACTIVE");
     }
 
     @Test
@@ -161,6 +237,9 @@ class V2AdminModerationControllerTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
         verifyNoInteractions(identity);
+        org.assertj.core.api.Assertions.assertThat(audit.appended)
+                .as("动作根本没执行，审计里不许出现这条动作")
+                .isEmpty();
     }
 
     @Test
@@ -203,6 +282,17 @@ class V2AdminModerationControllerTest {
                                 + "\",\"action\":\"DISABLE\",\"reason\":\"越权封禁尝试\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("TENANT_MISMATCH"));
+        org.assertj.core.api.Assertions.assertThat(audit.appended)
+                .as("越权尝试在领域层就被挡下，动作没有执行就不许有审计行")
+                .isEmpty();
+    }
+
+    /** 恰好一行审计：多写=一次点击记成两次动作，少写=管理动作无人可查，两种都判红。 */
+    private com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry onlyAuditRow() {
+        org.assertj.core.api.Assertions.assertThat(audit.appended)
+                .as("每条成功的动作必须留下恰好一行 operation_audit")
+                .hasSize(1);
+        return audit.appended.get(0);
     }
 
     @Test

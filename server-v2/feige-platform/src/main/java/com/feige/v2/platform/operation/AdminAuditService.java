@@ -20,12 +20,30 @@ import com.feige.v2.platform.port.OperationAuditGateway;
  * <ul>
  *   <li>{@link SensitiveAction#requiresApproval()} 的动作必须带 {@code approval_ref}
  *       （审批单/工单号），否则拒绝执行审计登记；</li>
- *   <li>理由不得少于 8 个字符，杜绝"1"、"ok" 这类占位；</li>
+ *   <li>理由非空白，长度下限与服务侧契约同源（{@link #REASON_MINIMUM}），见本类 javadoc 末段；</li>
  *   <li>IP 只登记 /24 前缀（{@code ip_prefix} 列），完整 IP 属 PII；</li>
  *   <li>审计行 append-only：本服务没有 update/delete 方法。</li>
  * </ul>
+ *
+ * <p><b>一次请求 = 一行审计</b>，包括幂等重放与"结算命令已投递过（NO_OP）"那两次：
+ * 审计记的是"某管理员在某时刻对某目标发起了某动作，结局如何"，业务结局写进
+ * {@code after_summary}。幂等重放不产生第二份资金事实，但确实是一次真实的按钮操作，
+ * 抹掉它等于让重试过的管理员动作查不到痕迹。
+ *
+ * <p><b>为什么不设"理由至少 8 字"这类长度门槛</b>：交付层的 {@code reason} 由契约
+ * （{@code AdminUserActionRequest}/{@code AdminContentModerationRequest}/{@code AdminOrderActionRequest}
+ * 的 {@code minLength}）承诺，审计侧要求更多就等于在**动作已经提交之后**才判请求非法——
+ * 封禁已经生效、退款已经投递，回执却是 500 且没有审计行，正是本服务要消灭的那一格。
+ * 占位理由的真实闸门是 {@code approval_ref}（资金类必填）与身份侧 MFA，不是散文长度；
+ * 理由按原文入表，"随便写两个字"本身在审计查询里就是可见证据。
  */
 public final class AdminAuditService {
+
+    /** 与契约 {@code reason.minLength} 同源；改一边必须改另一边。 */
+    public static final int REASON_MINIMUM = 2;
+
+    /** 动作码上限：契约 {@code action} 查询参数与 {@code operation_audit.action} 列同宽。 */
+    public static final int ACTION_MAX_LENGTH = 64;
 
     /** 审计动作目录：与 {@code operation_audit.action} 列值域一致。 */
     public enum SensitiveAction {
@@ -36,14 +54,36 @@ public final class AdminAuditService {
         ESCROW_RELEASE(true),
         /** 人工余额调整 */
         BALANCE_ADJUST(true),
+        /** 管理员强制完成订单 */
+        ORDER_FORCE_COMPLETE(true),
+        /** 管理员强制取消订单 */
+        ORDER_FORCE_CANCEL(true),
+        /** 管理员关闭未成交订单 */
+        ORDER_CLOSE(true),
         /** 账号封禁 */
         ACCOUNT_BAN(false),
+        /** 账号解封 */
+        ACCOUNT_ENABLE(false),
         /** 学生认证审核（驳回/撤销） */
         VERIFICATION_REVIEW(false),
         /** 认证撤销 */
         VERIFICATION_REVOKE(true),
+        /** 内容审核通过 */
+        CONTENT_APPROVE(false),
+        /** 内容审核驳回 */
+        CONTENT_REJECT(false),
+        /** 内容置顶 */
+        CONTENT_TOP(false),
+        /** 内容取消置顶 */
+        CONTENT_UNTOP(false),
+        /** 内容折叠 */
+        CONTENT_FOLD(false),
+        /** 内容取消折叠 */
+        CONTENT_UNFOLD(false),
         /** 内容强制删除 */
         CONTENT_FORCE_DELETE(false),
+        /** 内容恢复可见 */
+        CONTENT_RESTORE(false),
         /** 平台级跨校读取 */
         CROSS_TENANT_READ(false);
 
@@ -77,8 +117,8 @@ public final class AdminAuditService {
                                                             String afterSummary, String rawIp, String traceId) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(action, "action");
-        require(reason != null && reason.trim().length() >= 8, ErrorCode.VALIDATION_FAILED,
-                "敏感操作必须写明理由（至少 8 字）");
+        require(reason != null && reason.trim().length() >= REASON_MINIMUM, ErrorCode.VALIDATION_FAILED,
+                "敏感操作必须写明理由（至少 " + REASON_MINIMUM + " 字）");
         if (action.requiresApproval()) {
             require(approvalRef != null && !approvalRef.isBlank(), ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL,
                     action + " 必须携带审批引用（approval_ref）");
@@ -98,13 +138,29 @@ public final class AdminAuditService {
     }
 
     public CursorPage<OperationAuditGateway.OperationAuditEntry> listForActor(ActiveTenant tenant, PublicId actorId,
-                                                                             PublicId cursor, int limit) {
+                                                                             PublicId cursor, int limit,
+                                                                             OperationAuditGateway.AuditFilter filter) {
         Objects.requireNonNull(tenant, "tenant");
         requirePaging(limit);
+        OperationAuditGateway.AuditFilter effective = requireFilterShape(filter == null
+                ? OperationAuditGateway.AuditFilter.NONE : filter);
         if (tenant.isPlatformAdmin()) {
-            return audit.listPlatformLevel(cursor, limit);
+            return audit.listPlatformLevel(cursor, limit, effective);
         }
-        return audit.listByActor(tenant.tenantId(), actorId, cursor, limit);
+        return audit.listByActor(tenant.tenantId(), actorId, cursor, limit, effective);
+    }
+
+    /**
+     * 筛选条件本身也要校：动作码按契约上限 64（与 {@code operation_audit.action} 列同宽），
+     * 时间窗必须同向——倒挂的窗口返回空页看起来像"这个人没做过任何事"，是最难被发现的错。
+     */
+    private static OperationAuditGateway.AuditFilter requireFilterShape(OperationAuditGateway.AuditFilter filter) {
+        require(!filter.hasAction() || filter.action().trim().length() <= ACTION_MAX_LENGTH,
+                ErrorCode.VALIDATION_FAILED, "动作码最长 " + ACTION_MAX_LENGTH + " 字符");
+        require(filter.from() == null || filter.to() == null || filter.from().isBefore(filter.to()),
+                ErrorCode.VALIDATION_FAILED, "审计时间窗方向倒挂：from 必须早于 to");
+        return filter.hasAction() ? new OperationAuditGateway.AuditFilter(filter.action().trim(), filter.from(),
+                filter.to()) : filter;
     }
 
     public Optional<OperationAuditGateway.OperationAuditEntry> entryOf(PublicId entryId) {

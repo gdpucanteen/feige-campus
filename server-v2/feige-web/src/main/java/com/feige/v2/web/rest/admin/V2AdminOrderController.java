@@ -18,6 +18,7 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.schedule.ScheduleApplicationService;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportRow;
 import com.feige.v2.platform.schedule.ScheduleApplicationService.ImportSummary;
@@ -44,6 +45,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 二手走 {@link TradeApplicationService}，跑腿走 {@link ErrandApplicationService}，租户一律取
  * {@link ActiveTenant#tenantId()}——两服务的 {@code findByIdInTenant} 谓词保证跨校订单不可见，
  * 也不存在"用请求体 schoolId 指到别校"的通道。
+ *
+ * <p>每条强操作在领域动作成功后落一行 {@code operation_audit}，回执带 {@code auditLogId}
+ * （契约 {@code AdminActionReceipt.auditLogId} 必填）与审计行同一时刻的 {@code occurredAt}：
+ * 回执里那个"动作发生时刻"取审计行的时间戳，而不是订单创建时间——订单 createdAt 与"管理员按下
+ * 强制退款"没有任何关系，拿它顶替就是一条查得回来却对不上的假事实。
  */
 @RestController
 @RequestMapping("/api/v2/admin")
@@ -52,12 +58,14 @@ public class V2AdminOrderController {
     private final TradeApplicationService trades;
     private final ErrandApplicationService errands;
     private final ScheduleApplicationService schedule;
+    private final AdminAuditService adminAudit;
 
     public V2AdminOrderController(TradeApplicationService trades, ErrandApplicationService errands,
-                                  ScheduleApplicationService schedule) {
+                                  ScheduleApplicationService schedule, AdminAuditService adminAudit) {
         this.trades = trades;
         this.errands = errands;
         this.schedule = schedule;
+        this.adminAudit = adminAudit;
     }
 
     // ------------------------------------------------------------------ 订单强操作
@@ -68,8 +76,8 @@ public class V2AdminOrderController {
         ActiveTenant operator = V2AdminRequests.moneyOperator(request);
         String traceId = TraceIdFilter.of(request);
         return switch (body.bizType()) {
-            case SECONDHAND -> secondhand(body, operator, traceId);
-            case ERRAND -> errand(body, operator, traceId);
+            case SECONDHAND -> secondhand(body, operator, traceId, V2AdminRequests.clientIp(request));
+            case ERRAND -> errand(body, operator, traceId, V2AdminRequests.clientIp(request));
         };
     }
 
@@ -86,43 +94,55 @@ public class V2AdminOrderController {
         }
     }
 
-    private ActionReceipt secondhand(OrderActionRequest body, ActiveTenant operator, String traceId) {
+    private ActionReceipt secondhand(OrderActionRequest body, ActiveTenant operator, String traceId, String ip) {
         long tenantId = operator.tenantId();
         return switch (body.action()) {
-            case FORCE_REFUND -> settlementReceipt(body, tenantId, trades.approveRefund(
-                    new TradeApplicationService.ApproveRefund(tenantId, body.orderId(), requireApproval(body),
-                            requireAmount(body), requireApprovalText(body), body.reason(), traceId), operator));
-            case FORCE_RELEASE_ESCROW -> settlementReceipt(body, tenantId, trades.releaseEscrow(
-                    new TradeApplicationService.ReleaseEscrow(tenantId, body.orderId(),
+            case FORCE_REFUND -> settlementReceipt(body, operator, traceId, ip, "secondhand_order",
+                    trades.approveRefund(new TradeApplicationService.ApproveRefund(tenantId, body.orderId(),
+                            requireApproval(body), requireAmount(body), requireApprovalText(body), body.reason(),
+                            traceId), operator));
+            case FORCE_RELEASE_ESCROW -> settlementReceipt(body, operator, traceId, ip, "secondhand_order",
+                    trades.releaseEscrow(new TradeApplicationService.ReleaseEscrow(tenantId, body.orderId(),
                             requireApprovalText(body), traceId), operator));
-            case FORCE_COMPLETE -> orderReceipt(body, trades.confirmReceipt(
-                    new TradeApplicationService.ConfirmReceipt(tenantId, body.orderId(),
+            case FORCE_COMPLETE -> tradeReceipt(body, operator, traceId, ip,
+                    trades.confirmReceipt(new TradeApplicationService.ConfirmReceipt(tenantId, body.orderId(),
                             requireApprovalText(body), body.reason(), traceId), operator));
-            case FORCE_CANCEL -> orderReceipt(body, trades.cancel(
-                    new TradeApplicationService.CancelOrder(tenantId, body.orderId(), requireApprovalText(body),
-                            body.reason(), traceId), operator));
-            case CLOSE -> orderReceipt(body, trades.close(
-                    new TradeApplicationService.CloseOrder(tenantId, body.orderId(), requireApprovalText(body),
-                            body.reason(), traceId), operator));
+            case FORCE_CANCEL -> tradeReceipt(body, operator, traceId, ip,
+                    trades.cancel(new TradeApplicationService.CancelOrder(tenantId, body.orderId(),
+                            requireApprovalText(body), body.reason(), traceId), operator));
+            case CLOSE -> tradeReceipt(body, operator, traceId, ip,
+                    trades.close(new TradeApplicationService.CloseOrder(tenantId, body.orderId(),
+                            requireApprovalText(body), body.reason(), traceId), operator));
         };
     }
 
-    private ActionReceipt errand(OrderActionRequest body, ActiveTenant operator, String traceId) {
+    private ActionReceipt errand(OrderActionRequest body, ActiveTenant operator, String traceId, String ip) {
         long tenantId = operator.tenantId();
         return switch (body.action()) {
-            case FORCE_REFUND -> settlementReceipt(body, tenantId, errands.approveRefund(
-                    new ApproveRefund(tenantId, body.orderId(), requireApproval(body), requireAmount(body),
-                            requireApprovalText(body), body.reason(), traceId), operator));
+            case FORCE_REFUND -> settlementReceipt(body, operator, traceId, ip, "errand_order",
+                    errands.approveRefund(new ApproveRefund(tenantId, body.orderId(), requireApproval(body),
+                            requireAmount(body), requireApprovalText(body), body.reason(), traceId), operator));
             case FORCE_COMPLETE -> {
                 CompletionResult result = errands.complete(new CompleteErrand(tenantId, body.orderId(),
                         requireApprovalText(body), body.reason(), traceId), operator);
-                yield settlementReceipt(body, tenantId, result.submission());
+                yield settlementReceipt(body, operator, traceId, ip, "errand_order", result.submission());
             }
-            case FORCE_CANCEL, CLOSE -> errandReceipt(body, errands.cancel(
-                    new CancelErrand(tenantId, body.orderId(), requireApprovalText(body), body.reason(), traceId),
-                    operator));
+            case FORCE_CANCEL, CLOSE -> errandReceipt(body, operator, traceId, ip,
+                    errands.cancel(new CancelErrand(tenantId, body.orderId(), requireApprovalText(body),
+                            body.reason(), traceId), operator));
             case FORCE_RELEASE_ESCROW -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
                     "跑腿没有独立放款入口：骑手收入随完成动作自动投递结算命令");
+        };
+    }
+
+    /** 强操作 → 审计动作目录；target_type 用真实表名，审计查询按它筛"二手还是跑腿"。 */
+    private static AdminAuditService.SensitiveAction auditAction(OrderActionRequest body) {
+        return switch (body.action()) {
+            case FORCE_REFUND -> AdminAuditService.SensitiveAction.FORCE_REFUND;
+            case FORCE_RELEASE_ESCROW -> AdminAuditService.SensitiveAction.ESCROW_RELEASE;
+            case FORCE_COMPLETE -> AdminAuditService.SensitiveAction.ORDER_FORCE_COMPLETE;
+            case FORCE_CANCEL -> AdminAuditService.SensitiveAction.ORDER_FORCE_CANCEL;
+            case CLOSE -> AdminAuditService.SensitiveAction.ORDER_CLOSE;
         };
     }
 
@@ -197,28 +217,44 @@ public class V2AdminOrderController {
 
     // ------------------------------------------------------------------ 私有
 
-    public record ActionReceipt(String receiptId, String action, String state, String tenantId, String message,
-                                java.time.Instant occurredAt) {
+    public record ActionReceipt(String receiptId, String action, String state, String auditLogId, String tenantId,
+                                String message, java.time.Instant occurredAt) {
     }
 
-    /** 结算命令回执：ACCEPTED=已投递、DUPLICATE=同键重放（NO_OP）、REJECTED=资金侧拒绝。 */
-    private static ActionReceipt settlementReceipt(OrderActionRequest body, long tenantId,
-                                                   SettlementSubmission submission) {
-        return new ActionReceipt(body.orderId().value(), body.action().name(), switch (submission.outcome()) {
+    /**
+     * 结算命令回执：ACCEPTED=已投递、DUPLICATE=同键重放（NO_OP）、REJECTED=资金侧拒绝。
+     * 三种结局都要落审计——重放同样是管理员的一次真实操作，只是不产生第二份资金事实。
+     */
+    private ActionReceipt settlementReceipt(OrderActionRequest body, ActiveTenant operator, String traceId,
+                                            String ip, String targetType, SettlementSubmission submission) {
+        String state = switch (submission.outcome()) {
             case ACCEPTED -> "APPLIED";
             case DUPLICATE -> "NO_OP";
             case REJECTED -> "REJECTED";
-        }, V2Wire.tenant(tenantId), "结算命令 " + submission.outcome(), null);
+        };
+        return receipt(body, operator, traceId, ip, targetType, state, "结算命令 " + submission.outcome(),
+                "settlement=" + submission.outcome());
     }
 
-    private static ActionReceipt orderReceipt(OrderActionRequest body, SecondhandOrder order) {
-        return new ActionReceipt(order.orderId().value(), body.action().name(), "APPLIED", V2Wire.tenant(order.tenantId()),
-                order.orderState().name(), order.createdAt());
+    private ActionReceipt tradeReceipt(OrderActionRequest body, ActiveTenant operator, String traceId, String ip,
+                                       SecondhandOrder order) {
+        return receipt(body, operator, traceId, ip, "secondhand_order", "APPLIED", order.orderState().name(),
+                "orderState=" + order.orderState().name());
     }
 
-    private static ActionReceipt errandReceipt(OrderActionRequest body, ErrandOrder order) {
-        return new ActionReceipt(order.orderId().value(), body.action().name(), "APPLIED", V2Wire.tenant(order.tenantId()),
-                order.status().orderState().name(), null);
+    private ActionReceipt errandReceipt(OrderActionRequest body, ActiveTenant operator, String traceId, String ip,
+                                        ErrandOrder order) {
+        return receipt(body, operator, traceId, ip, "errand_order", "APPLIED",
+                order.status().orderState().name(), "orderState=" + order.status().orderState().name());
+    }
+
+    /** 动作成功后写审计行，回执带它的 id 与时刻；审批引用已由 {@link #requireApproval} 强制存在。 */
+    private ActionReceipt receipt(OrderActionRequest body, ActiveTenant operator, String traceId, String ip,
+                                  String targetType, String state, String message, String outcomeSummary) {
+        var entry = adminAudit.record(operator, auditAction(body), targetType, body.orderId(), body.reason(),
+                requireApprovalText(body), null, outcomeSummary, ip, traceId);
+        return new ActionReceipt(body.orderId().value(), body.action().name(), state, entry.id().value(),
+                V2Wire.tenant(operator.tenantId()), message, entry.occurredAt());
     }
 
     private static Money requireAmount(OrderActionRequest body) {

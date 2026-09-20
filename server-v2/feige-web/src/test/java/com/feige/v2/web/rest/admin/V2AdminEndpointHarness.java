@@ -4,6 +4,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
 import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
 import com.feige.v2.contracts.access.VerificationStatus;
@@ -19,6 +22,10 @@ import com.feige.v2.identity.domain.TokenClaims;
 import com.feige.v2.identity.domain.VerificationSource;
 import com.feige.v2.identity.domain.VerificationType;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.operation.AdminAuditService;
+import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.web.config.V2GatewayProperties;
 import com.feige.v2.web.config.V2ValueJsonModule;
 import com.feige.v2.web.error.RestErrorHandler;
@@ -113,5 +120,40 @@ final class V2AdminEndpointHarness {
     static StudentVerificationApplicationService.VerificationSnapshot snapshot() {
         return new StudentVerificationApplicationService.VerificationSnapshot(STUDENT, TENANT_A,
                 VerificationStatus.VERIFIED, TENANT_A, SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL, 3L, null);
+    }
+
+    /**
+     * 真的 {@code AdminAuditService} 套在只收不查的审计网关上：动作流程的验收要看
+     * "落没落审计行、id 有没有回填进回执"，把服务本身 mock 掉就只剩自说自话。
+     */
+    static AdminAuditService adminAudit(RecordingAudit gateway) {
+        return new AdminAuditService(gateway, TimeProvider.fixed(T0));
+    }
+
+    /** {@code OperationAuditGateway} 的测试替身：只保留 append 的收件箱，读路径返回空页。 */
+    static final class RecordingAudit implements OperationAuditGateway {
+
+        final List<OperationAuditEntry> appended = new ArrayList<>();
+
+        @Override
+        public void append(OperationAuditEntry entry) {
+            appended.add(entry);
+        }
+
+        @Override
+        public CursorPage<OperationAuditEntry> listByActor(long tenantId, PublicId actorId, PublicId cursor,
+                                                           int limit, AuditFilter filter) {
+            return new CursorPage<>(List.of(), null, false);
+        }
+
+        @Override
+        public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit, AuditFilter filter) {
+            return new CursorPage<>(List.of(), null, false);
+        }
+
+        @Override
+        public Optional<OperationAuditEntry> findById(PublicId id) {
+            return appended.stream().filter(entry -> entry.id().equals(id)).findFirst();
+        }
     }
 }
