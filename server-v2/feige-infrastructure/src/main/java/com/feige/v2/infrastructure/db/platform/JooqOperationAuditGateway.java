@@ -12,6 +12,7 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -47,6 +48,9 @@ import org.jooq.Table;
  * </ul>
  */
 public final class JooqOperationAuditGateway implements OperationAuditGateway {
+
+    /** 大写下划线动作码，最长 64（与 {@code operation_audit.action} 列宽同源）。 */
+    private static final Pattern ACTION_SHAPE = Pattern.compile("[A-Z][A-Z0-9_]{1,62}[0-9A-Z]");
 
     private static final Table<?> AUDIT = table(name("operation_audit"));
     private static final Field<byte[]> ID = field(name("id"), byte[].class);
@@ -84,7 +88,7 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
                 .set(ACTOR_ID, bytes(requireColumn(entry.actorId(), "actor_id", "OperationAudit", entry.id())))
                 .set(ACTOR_ROLE, requireColumn(entry.actorRole(), "actor_role", "OperationAudit",
                         entry.id()).name())
-                .set(ACTION, requireColumn(entry.action(), "action", "OperationAudit", entry.id()))
+                .set(ACTION, requireActionCode(entry))
                 .set(TARGET_TYPE,
                         requireColumn(entry.targetType(), "target_type", "OperationAudit", entry.id()))
                 .set(TARGET_ID, entry.targetId() == null ? null : entry.targetId().value())
@@ -198,6 +202,24 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
     /** 手工编码的 target_id（如 school:100）不是 PublicId：读回 null，原文留在库内可按行审计。 */
     private static PublicId parseTargetId(String raw) {
         return raw == null || !PublicId.isValid(raw) ? null : PublicId.parse(raw);
+    }
+
+    /**
+     * 动作码的形状：大写下划线、总长不超过 {@code operation_audit.action} 的列宽（64）。
+     *
+     * <p>只在<b>写侧</b>校，读侧一律不校——历史行里躺着什么都得能查回来，审计表没有"读不出来"
+     * 这个选项。收口的动机是本轮实测到的两类码：{@code CROSS_TENANT_导出}（混中文的码在按
+     * action 精确匹配的审计查询里永远查不到，等于白记）和超列宽的码（MySQL 当场报错，
+     * 于是"动作已生效、审计零行"）。取值域本身在
+     * {@code AdminAuditService.SensitiveAction}，这里守的是形状，不重复那份清单。
+     */
+    private static String requireActionCode(OperationAuditEntry entry) {
+        String action = requireColumn(entry.action(), "action", "OperationAudit", entry.id());
+        if (!ACTION_SHAPE.matcher(action).matches()) {
+            throw ErrorCode.INTERNAL_ERROR.of("OperationAudit " + entry.id().value()
+                    + " 的动作码必须是大写下划线形式且不超过 64 字符，实际是: " + action);
+        }
+        return action;
     }
 
     private static String aad(PublicId id, String stage) {

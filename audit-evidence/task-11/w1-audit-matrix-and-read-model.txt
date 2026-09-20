@@ -331,3 +331,61 @@ $ mvn -o spotbugs:check -Pci -pl feige-infrastructure,feige-web -am -Dspotbugs.f
   commerce 0 / money 0 / platform 2（AI 那两条在册红，非本轮）/ infrastructure 0 / web 0
   ⇒ 本轮改了 feige-identity 的测试源码（不是产品码），identity 仍 0；新增的两条 web 登记 0。
 $ node scripts/v2/check-contract-sync.mjs   → 见 [8.8]，本轮无契约改动：未登记差异 0
+
+================================================================================
+[10] 续作轮 IV（§38）：operation_audit 动作码收进目录 + 写侧形状闸
+     同一棵 scratch 链接树（HEAD=47cfad39 + 显式 41 文件清单）
+================================================================================
+
+[10.1] 写入点清单（grep 全仓 */src/main 的 OperationAuditEntry 构造点，逐个开文件看过）
+  feige-platform/operation/AdminAuditService.java        1 处（record；19 个码全在目录里）
+  feige-platform/operation/AdminQueryService.java        3 处（跨校统计 / 导出创建 / scopeFor）
+  feige-platform/operation/OperationApplicationService   1 处 helper × 6 个动作
+  feige-platform/moderation/ModerationApplicationService 2 处（裁决 + 升级）
+  —— 以上 7 处是写入方；另有 feige-infrastructure 的 1 处是"行 -> 实体"的读侧映射、
+     feige-platform/port/OperationAuditGateway 的 4 处是 record 自身的 of/withSummaries/withApproval。
+  收口前这 7 处里有 6 处收的是裸字符串（或 "MODERATION_" + name() 拼串），
+  收口后动作码形参全部是 AdminAuditService.SensitiveAction，编译器不再放行游离字符串。
+
+[10.2] 收口顺带修掉的三个事实错误（不是风格问题）
+ a) targetType：helper 原先用 action.split("_")[0] 推导，M6 变异把这一行还原后，用例打印出来的
+    实际写入值就是（原样贴，不是我复述的）：
+      ANNOUNCEMENT_PUBLISH -> ANNOUNCEMENT
+      AD_SLOT_ACTIVATE     -> AD          ← 真实表名是 ad_slot
+      FEEDBACK_HANDLE      -> FEEDBACK    ← 真实表名是 feedback_ticket
+    ⇒ 按 target_type 聚合的审计查询一直查不到广告位与反馈这两类动作。改成调用方显式给表名。
+ b) 动作码 CROSS_TENANT_导出：AdminQueryService#scopeFor 的调用方传的是中文动作名"导出"，
+    原先拼成 "CROSS_TENANT_" + action 落库。按 action 精确匹配的 GET /admin/audit-logs 查不出来。
+    改成：码固定目录里的 CROSS_TENANT_READ，动作名进 reason（"平台级跨校读取: 导出"）。
+    同时暴露一个反向事实：目录里那个 CROSS_TENANT_READ 在此之前**没有任何写入方**。
+ c) 超列宽/小写/中文/空格的动作码以前能一路走到 MySQL：要么报错（动作已生效、审计零行），
+    要么落进库里再也查不回来。现在写侧统一校 [A-Z][A-Z0-9_]{1,62}[0-9A-Z]（64 = 列宽），
+    读侧不校——历史行必须照读，审计表不允许有"格式不合就查不出来"这种第二种缺口。
+
+[10.3] 新增用例（此前这些流一条审计用例都没有）
+$ mvn -o test -pl feige-platform -am -Dtest=OperationAuditTrailTest
+  [INFO] Tests run: 2   （platform 148 -> 150）
+$ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
+  [INFO] Tests run: 7   （infrastructure 640 -> 641，那条外人在修的红不变）
+
+[10.4] 变异两发（scratch 树内，跑完还原）
+ M5 把 requireActionCode 的形状判定短路成 if (false && ...)
+    -> JooqOperationAuditGatewayTest.writeSideGuardsActionShapeReadSideStaysTolerant:116
+       Expecting code to raise a throwable.
+ M6 把 helper 的 targetType 换回 action.name().split("_")[0]
+    -> OperationAuditTrailTest.everyOperationActionRecordsOneRowWithRealTargetType:105
+       Expecting actual: ["ANNOUNCEMENT_PUBLISH -> ANNOUNCEMENT", "AD_SLOT_ACTIVATE -> AD", ...]
+       to contain exactly: [... "-> announcement", ... "-> ad_slot", ...]
+ 还原后全 reactor 单测：kernel 21 / contracts 6 / identity 60 / content 98 / social 26 / commerce 47 /
+ money 63 / platform 150 / infrastructure 641(1 错=外人在修) / web 394 / bootstrap 103。
+
+[10.5] 本轮又踩一次"中文里嵌半角双引号"的 Java 语法自伤，这次写了个能自证的扫描器
+ 现象：新测试的两处 .as("..."..."") 直接把 testCompile 打断（与 §31 W3 那处同类）。
+ 工具：tmp/check-java-quotes.py —— 逐行先摘字符串字面量、再摘行注释，剩余引号数为奇数即可疑。
+ 它自己先被验过（不验不上岗，见 memory 同名片）：
+   第一次跑：7 处 SUSPECT，5 处是块注释里的文档引号（假阳性）→ 加 /* */ 状态机跳过；
+   第二次跑：1 处 SUSPECT，是别人文件里的 "oss://evidence/1.jpg"——串里的 // 被当注释切掉了后半行
+             → 改成"先摘字符串、再摘行注释"的顺序；
+   自证：4 行合成夹具（注释里有引号 / 带 // 的正常串 / 尾注释带引号 / 真·内嵌引号 bug）
+         只有第 4 行被点名，found=1 of 4 ⇒ 有鉴别力且不误报。
+   全仓改动面重跑：scanned 20 java files; suspects = 0。
