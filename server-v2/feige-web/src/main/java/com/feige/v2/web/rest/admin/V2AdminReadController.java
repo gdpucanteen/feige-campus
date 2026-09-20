@@ -410,7 +410,7 @@ public class V2AdminReadController {
                                       @RequestParam(required = false) Instant to,
                                       HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        PublicId actorFilter = actorId == null || actorId.isBlank() ? actor.actorId() : PublicId.parse(actorId);
+        PublicId actorFilter = actorId == null || actorId.isBlank() ? actor.actorId() : parseActorId(actorId);
         CursorPage<OperationAuditEntry> page = adminAudit.listForActor(actor, actorFilter, parseCursor(cursor),
                 limit, new AuditFilter(action, from, to));
         return new AuditLogListView(page.items().stream().map(V2AdminReadController::toView).toList(),
@@ -473,11 +473,12 @@ public class V2AdminReadController {
     }
 
     private static AuditLogView toView(OperationAuditEntry entry) {
-        // state 表达的是"这次管理动作已被受理并记录在案"：operation_audit 没有 state 列，而写入方
-        // 一律在领域动作成功之后才落行（AdminAuditService.record），所以这里恒为 APPLIED。
-        // 动作的业务结局——结算命令幂等重放（NO_OP）、资金侧拒绝（REJECTED）——在 after_summary 里，
-        // 回执侧另有 state。"动作根本没执行"（DENIED/FAILED）不落表：没有需要追责的事实；
-        // 真要把那两种形态下发，先给表补列，不要拿 APPLIED 顶。
+        // state 表达的是"这次管理动作已被受理并记录在案"：operation_audit 没有 state 列，而所有写入方
+        // （AdminAuditService.record，以及 AdminQueryService/ModerationApplicationService/
+        // OperationApplicationService 三个服务里各自直接 append 的用例）都是在动作成功之后才落行，
+        // 所以这里恒为 APPLIED。动作的业务结局——结算命令幂等重放（NO_OP）、资金侧拒绝（REJECTED）——
+        // 在 after_summary 里，回执侧另有 state。"动作根本没执行"（DENIED/FAILED）不落表：
+        // 没有需要追责的事实；真要把那两种形态下发，先给表补列，不要拿 APPLIED 顶。
         return new AuditLogView(entry.id().value(), entry.actorId().value(),
                 entry.actorRole() == null ? null : entry.actorRole().name(), V2Wire.tenant(entry.tenantId()), entry.action(),
                 entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(), "APPLIED", entry.reason(),
@@ -492,6 +493,20 @@ public class V2AdminReadController {
             return PublicId.parse(raw);
         } catch (IllegalArgumentException malformed) {
             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
+        }
+    }
+
+    /**
+     * 契约把 {@code actorId} 声明成 {@code UuidV7}：填错要回 400，不能回 500。
+     * 裸 {@code PublicId.parse} 抛的是 {@code IllegalArgumentException}，落进兜底分支就成了
+     * {@code INTERNAL_ERROR}——调用方（管理端审计页）当时只能自己在前端补一道形状守卫，
+     * 那是替服务端圆场（§26 W7 登记过）。
+     */
+    private static PublicId parseActorId(String raw) {
+        try {
+            return PublicId.parse(raw);
+        } catch (IllegalArgumentException malformed) {
+            throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of("操作者账号必须是合法的 UUIDv7");
         }
     }
 }

@@ -207,7 +207,7 @@ class AdminTenantScopeTest {
     }
 
     @Test
-    @DisplayName("审计查询：校级只看本校，平台级看跨校动作")
+    @DisplayName("审计查询：校级只看本校，平台级看\"本人租户行 + 平台级行\"，两边都按操作者收窄")
     void auditQueriesRespectRole() {
         service.crossTenantStats(platformTenant, List.of(V2PlatformTestFakes.SCHOOL_A), "dau", T0,
                 T0.plusSeconds(3600));
@@ -217,6 +217,9 @@ class AdminTenantScopeTest {
 
         var platformView = adminService.listForActor(platformTenant, platformAdmin, null, 20, OperationAuditGateway.AuditFilter.NONE);
         assertThat(platformView.items()).anyMatch(entry -> entry.action().equals("CROSS_TENANT_READ"));
+        assertThat(platformView.items())
+                .as("平台管理员自己的强操作行记在他的租户下（不是 NULL）：只读平台级行集会把每一条资金动作漏掉")
+                .anyMatch(entry -> entry.action().equals("FORCE_REFUND"));
         var schoolView = adminService.listForActor(schoolTenant, schoolAdmin, null, 20, OperationAuditGateway.AuditFilter.NONE);
         assertThat(schoolView.items()).noneMatch(entry -> entry.action().equals("CROSS_TENANT_READ"));
 

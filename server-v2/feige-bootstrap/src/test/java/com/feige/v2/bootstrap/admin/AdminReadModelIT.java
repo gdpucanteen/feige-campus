@@ -60,9 +60,10 @@ import com.feige.v2.testutil.V2TestSchemas;
  *       {@code rider_id} 不得互相串台；</li>
  *   <li><b>{@code submitted_at}（V22）是"读侧字段名 ↔ 列名"的对照点</b>：管理端送审时刻为空
  *       必须区分"历史行没有这个事实"和"时间就是 0"，所以列可空且读回 null；</li>
- *   <li><b>审计行是密文 + PII 前缀 + 可空租户三件事同时成立的那张表</b>：摘要必须真的以密文落库
- *       （列里出现明文就是加密没生效），平台级动作以 {@code tenant_id IS NULL} 表达并且只由
- *       平台查询读回。</li>
+ *   <li><b>{@code operation_audit} 是密文 + PII 前缀 + 可空租户三件事同时成立的那张表</b>：摘要必须真的以密文落库
+ *       （列里出现明文就是加密没生效）；平台级动作以 {@code tenant_id IS NULL} 表达，而平台管理员的
+ *       普通强操作记在<b>他自己的工作租户</b>下——所以他的可见集是"本人租户行 ∪ 平台级行"，
+ *       按"只读 IS NULL 那一行集"查会把资金动作整批漏掉（本轮就是这么抓出来的）。</li>
  * </ol>
  *
  * <p>时间一律按 UTC 挂钟种进 {@code DATETIME(6)}（与适配器同一口径）：用 {@code java.sql.Timestamp}
@@ -293,7 +294,7 @@ class AdminReadModelIT {
     }
 
     @Test
-    @DisplayName("审计按 actor/租户读回，别的学校的同名操作查不到；平台级行只由平台查询读回")
+    @DisplayName("审计可见集：校级只看本校（平台级行读不到），平台级看\"本人租户行 + 平台级行\"且不串到别人的行")
     void auditQueriesRespectTenantAndPlatformLevel() {
         PublicId mineRow = audit.record(schoolAdmin(), AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account",
                 PublicId.random(), "多次骚扰他人已核实", null, null, "status=DISABLED", "10.20.30.40", null).id();
@@ -307,12 +308,57 @@ class AdminReadModelIT {
         List<OperationAuditEntry> mine = audit.listForActor(schoolAdmin(), OPERATOR, null, 50, AuditFilter.NONE).items();
         assertThat(mine).extracting(OperationAuditEntry::id).contains(mineRow)
                 .doesNotContain(otherSchoolRow, platformRow);
-        assertThat(mine).allSatisfy(entry -> assertThat(entry.tenantId()).isEqualTo(TENANT));
+        assertThat(mine).as("校级管理员连平台级行都读不到：租户谓词是硬边界")
+                .allSatisfy(entry -> assertThat(entry.tenantId()).isEqualTo(TENANT));
 
         List<OperationAuditEntry> platformView = audit.listForActor(platformAdmin(), OPERATOR, null, 50, AuditFilter.NONE).items();
-        assertThat(platformView).extracting(OperationAuditEntry::id).contains(platformRow);
-        assertThat(platformView).as("平台级查询读的是 tenant_id IS NULL 的行集，不是\"去掉租户条件\"")
-                .allSatisfy(entry -> assertThat(entry.platformLevel()).isTrue());
+        assertThat(platformView).extracting(OperationAuditEntry::id).contains(platformRow, mineRow)
+                .as("平台管理员的可见集是\"本人租户行 ∪ 平台级行\"：只读 tenant_id IS NULL 会把他做的每一条强操作漏掉")
+                .doesNotContain(otherSchoolRow);
+        assertThat(platformView).allSatisfy(entry -> assertThat(entry.actorId()).isEqualTo(OPERATOR));
+    }
+
+    @Test
+    @DisplayName("平台级管理员的默认审计查询必须读回他自己的强操作：动作行的 tenant_id 是操作者租户，不是 NULL")
+    void platformAdminSeesOwnForcedActionsNotOnlyPlatformLevelRows() {
+        // 平台管理员对某校订单强制退款：AdminAuditService 只在 CROSS_TENANT_READ 上记 NULL，
+        // 其余动作一律记操作者自己的租户。所以"平台管理员走 tenant_id IS NULL 分支"会把他的
+        // 每一条资金动作整批漏掉——正是"操作审计可追溯"最不该失效的那一类。
+        PublicId refund = audit.record(platformAdmin(), AdminAuditService.SensitiveAction.FORCE_REFUND,
+                "secondhand_order", PublicId.random(), "争议判定成立需强制退款", "APPROVAL-2026-0003", null,
+                "settlement=ACCEPTED", "10.1.2.3", null).id();
+        PublicId ban = audit.record(platformAdmin(), AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account",
+                PublicId.random(), "屡次发布违规内容", null, null, "status=DISABLED", "10.1.2.3", null).id();
+
+        List<OperationAuditEntry> view = audit.listForActor(platformAdmin(), OPERATOR, null, 200,
+                AuditFilter.NONE).items();
+
+        assertThat(view).as("本人做过的资金与账号动作都要查得回来").extracting(OperationAuditEntry::id)
+                .contains(refund, ban);
+        assertThat(view).as("留空 actorId 的默认视图是\"本人\"，不是全站流水")
+                .allSatisfy(entry -> assertThat(entry.actorId()).isEqualTo(OPERATOR));
+    }
+
+    @Test
+    @DisplayName("平台管理员的可见集不放宽到别人的行：同租户的他人动作也不许串进来（把 actor 与租户两个谓词分开证）")
+    void platformAdminVisibilityDoesNotExtendToOtherActors() {
+        audit.record(platformAdmin(), AdminAuditService.SensitiveAction.CONTENT_FORCE_DELETE, "content",
+                PublicId.random(), "违规内容已核实", null, null, "status=HIDDEN", "10.1.2.3", null);
+        PublicId colleagueRowInOtherSchool = audit.record(new ActiveTenant(PublicId.random(), OTHER_TENANT,
+                OTHER_TENANT, ActorRole.PLATFORM_ADMIN, 1L, Set.of(ActiveTenant.PLATFORM_SCOPE)),
+                AdminAuditService.SensitiveAction.FORCE_REFUND, "secondhand_order", PublicId.random(),
+                "他校平台管理员自己的退款", "APPROVAL-2026-0004", null, "settlement=ACCEPTED", "10.1.2.4",
+                null).id();
+        // 同一租户、不同操作者：这条才能单独证到 actor 谓词——丢掉它时"别人的行"会因为租户命中而混进来，
+        // 而上面那条别校行只靠租户谓词就被挡下了，两条都不是多余也不是够用。
+        PublicId colleagueRowInOwnSchool = audit.record(new ActiveTenant(PublicId.random(), TENANT, TENANT,
+                ActorRole.PLATFORM_ADMIN, 1L, Set.of(ActiveTenant.PLATFORM_SCOPE)),
+                AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account", PublicId.random(),
+                "同租户的他人封禁", null, null, "status=DISABLED", "10.1.2.5", null).id();
+
+        assertThat(audit.listForActor(platformAdmin(), OPERATOR, null, 200, AuditFilter.NONE).items())
+                .extracting(OperationAuditEntry::id)
+                .doesNotContain(colleagueRowInOtherSchool, colleagueRowInOwnSchool);
     }
 
     @Test

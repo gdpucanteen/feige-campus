@@ -45,7 +45,15 @@ public final class AdminAuditService {
     /** 动作码上限：契约 {@code action} 查询参数与 {@code operation_audit.action} 列同宽。 */
     public static final int ACTION_MAX_LENGTH = 64;
 
-    /** 审计动作目录：与 {@code operation_audit.action} 列值域一致。 */
+    /**
+     * 敏感动作目录：管理员"代人处置"的那一类动作，取值直接成为 {@code operation_audit.action}。
+     *
+     * <p>它<b>不是</b>该列的完整值域：另有三个服务在各自的用例里直接 append，写入本目录之外的码
+     * （{@code EXPORT_CREATE}、{@code CROSS_TENANT_<动作>}、{@code MODERATION_<裁决>}、
+     * {@code ANNOUNCEMENT_*}/{@code AD_SLOT_*}/{@code FEEDBACK_*}）。这些是"业务动作自带留痕"，
+     * 不走本类的审批引用/理由门槛。审计查询按 action 筛选时两类都能查到；新增管理员强操作时
+     * <b>先在这里登记</b>，别再造一个游离码。
+     */
     public enum SensitiveAction {
 
         /** 管理员强制退款 */
@@ -137,15 +145,25 @@ public final class AdminAuditService {
         return entry;
     }
 
+    /**
+     * 审计查询：两条分支共用"按操作者收窄"这一条规则。
+     *
+     * <p>校级管理员 = 本校该操作者的行；平台级管理员 = 本人（或指定操作者）在自己租户里的行
+     * ∪ 平台级行（{@code tenant_id IS NULL}）。平台分支原先读的是"只有 {@code tenant_id IS NULL}
+     * 的行集"，那样会同时犯两个错：漏掉平台管理员自己做的每一条强操作（那些行记在他的租户下，
+     * 不是 NULL），又把 {@code actorId} 参数丢在地上不捡——留空查询本该是"只看本人"，
+     * 结果返回的是别的平台管理员的动作，在审计场景里等于把别人的行为算到他头上。
+     */
     public CursorPage<OperationAuditGateway.OperationAuditEntry> listForActor(ActiveTenant tenant, PublicId actorId,
                                                                              PublicId cursor, int limit,
                                                                              OperationAuditGateway.AuditFilter filter) {
         Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(actorId, "actorId");
         requirePaging(limit);
         OperationAuditGateway.AuditFilter effective = requireFilterShape(filter == null
                 ? OperationAuditGateway.AuditFilter.NONE : filter);
         if (tenant.isPlatformAdmin()) {
-            return audit.listPlatformLevel(cursor, limit, effective);
+            return audit.listVisibleToPlatformAdmin(actorId, tenant.tenantId(), cursor, limit, effective);
         }
         return audit.listByActor(tenant.tenantId(), actorId, cursor, limit, effective);
     }

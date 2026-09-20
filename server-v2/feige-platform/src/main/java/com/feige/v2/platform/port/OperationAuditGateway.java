@@ -24,7 +24,29 @@ public interface OperationAuditGateway {
     CursorPage<OperationAuditEntry> listByActor(long tenantId, PublicId actorId, PublicId cursor, int limit,
                                                 AuditFilter filter);
 
-    CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit, AuditFilter filter);
+    /**
+     * 平台级管理员的可见集：指定操作者在<b>自己租户</b>里的动作行 ∪ 平台级行（{@code tenant_id IS NULL}）。
+     *
+     * <p>为什么平台管理员不能直接读" {@code tenant_id IS NULL} 那一行集"：审计行的租户列记的是
+     * <b>操作者自己的租户</b>——只有跨校统计这类没有归属学校的动作才记 NULL（见
+     * {@code AdminAuditService#record} 的 {@code auditTenantId} 那一行）。平台管理员对某校订单的
+     * 强制退款因此落在他自己的租户下，按"平台级行"查他的历史会把每一条资金动作整批漏掉，
+     * 而这恰好是"操作审计可追溯"最不该失效的一类。真库用例
+     * {@code AdminReadModelIT#platformAdminSeesOwnForcedActionsNotOnlyPlatformLevelRows} 实证过。
+     *
+     * <p>也<b>不</b>放宽成"平台管理员按 actor 跨所有租户查任意人"：可见集仍只到"本人租户 + 平台级行"。
+     * 逐人跨校核查要单独声明路由（并自带一条 {@code CROSS_TENANT_READ} 审计），不是这条查询的能力。
+     *
+     * <p>本方法取代原先的 {@code listPlatformLevel}（只有 {@code tenant_id IS NULL} 一个谓词）：
+     * 那个行集在生产里没有任何正确用法——既没有声明过的路由要"列出所有平台管理员做过的跨校动作"，
+     * 它也不带 actor 收窄；留着只会让人以为那是平台管理员的正确查询。真要做全站流水，
+     * 连同路由、角色闸与审计一起补，不要复用这个缺口。
+     *
+     * @param actorId       要查的操作者（契约 {@code actorId} 缺省时由交付层填成调用者本人）
+     * @param actorTenantId 调用者自己的租户——只用于收窄，绝不用于"顺便看看别校"
+     */
+    CursorPage<OperationAuditEntry> listVisibleToPlatformAdmin(PublicId actorId, long actorTenantId,
+                                                               PublicId cursor, int limit, AuditFilter filter);
 
     Optional<OperationAuditEntry> findById(PublicId id);
 

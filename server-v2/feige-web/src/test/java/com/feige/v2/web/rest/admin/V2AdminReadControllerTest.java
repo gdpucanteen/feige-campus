@@ -160,6 +160,17 @@ class V2AdminReadControllerTest {
     }
 
     @Test
+    @DisplayName("GET /audit-logs 的 actorId 形状错回 400：裸 PublicId.parse 会把用户输入错报成 500")
+    void malformedActorIdIsBadRequestNotServerError() throws Exception {
+        mvc.perform(get("/api/v2/admin/audit-logs?actorId=not-a-uuid")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verifyNoInteractions(adminAudit);
+    }
+
+    @Test
     @DisplayName("GET /stats/overview：本校口径聚合，scope=CURRENT_TENANT 且明细只含本校")
     void statsOverviewIsTenantScoped() throws Exception {
         when(adminQueries.statsWithinTenant(any(), any(), any(), any()))

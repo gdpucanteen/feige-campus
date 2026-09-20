@@ -855,8 +855,12 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
-        public CursorPage<OperationAuditEntry> listPlatformLevel(PublicId cursor, int limit, AuditFilter filter) {
-            return page(entries.stream().filter(OperationAuditEntry::platformLevel), filter, limit);
+        public CursorPage<OperationAuditEntry> listVisibleToPlatformAdmin(PublicId actorId, long actorTenantId,
+                                                                         PublicId cursor, int limit,
+                                                                         AuditFilter filter) {
+            return page(entries.stream().filter(entry -> entry.actorId().equals(actorId))
+                    .filter(entry -> entry.platformLevel() || Objects.equals(entry.tenantId(), actorTenantId)),
+                    filter, limit);
         }
 
         /** 与 jOOQ 实现同一套筛选语义：替身不筛，测试就会把"参数没穿过去"读成绿灯。 */
