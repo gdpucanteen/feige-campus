@@ -44,10 +44,20 @@ public record ContentRecord(
         long lockVersion) {
 
     /**
-     * 标题上限（码点）。契约 {@code Content.title} 与 {@code ContentCreateRequest.title} 都是
-     * maxLength 120，而 {@code content.title} 列宽 200——按契约把住，列宽留余量给索引与排序规则。
+     * 标题的契约上限（码点）：{@code Content.title} / {@code ContentCreateRequest.title} /
+     * {@code ContentUpdateRequest.title} 都是 maxLength 120，写路径一律按它拒。
      */
     public static final int MAX_TITLE_CODE_POINTS = 120;
+
+    /**
+     * 标题的**存储**上限（码点）：{@code content.title} 列宽 200。
+     *
+     * <p>记录形态按列宽把，而不是按契约的 120 把：V1 的 {@code bbs_content.title} 同样是
+     * VARCHAR(200)，Task 14 的 ETL 会把 121~200 字的存量标题喂进来。若在读取路径上按 120 拒，
+     * 那一行内容会**每次读都抛 VALIDATION_FAILED**——把一条数据映射问题升级成整帖不可读，
+     * 而它本该只是导入侧的一个裁决（超长是截断、拒绝还是加迁移列，归 Task 14 定口径）。
+     */
+    public static final int MAX_TITLE_STORAGE_CHARS = 200;
 
     /** 全空白标题归一为 null；聚合编辑与记录构造共用这一条口径。 */
     public static String normalizeTitle(String title) {
@@ -66,8 +76,8 @@ public record ContentRecord(
         media = media == null ? List.of() : List.copyOf(media);
         // 全空白标题等同于没有标题：契约把 title 定为可选，客户端清空输入框不该留下一个空格串。
         title = title == null || title.isBlank() ? null : title;
-        if (title != null && title.codePointCount(0, title.length()) > MAX_TITLE_CODE_POINTS) {
-            throw ErrorCode.VALIDATION_FAILED.of("标题超过 " + MAX_TITLE_CODE_POINTS + " 字");
+        if (title != null && title.codePointCount(0, title.length()) > MAX_TITLE_STORAGE_CHARS) {
+            throw ErrorCode.VALIDATION_FAILED.of("标题超过 content.title 列宽 " + MAX_TITLE_STORAGE_CHARS + " 字");
         }
         if (!id.equals(visibility.contentId())) {
             throw ErrorCode.VALIDATION_FAILED.of("可见性快照与内容 ID 不一致: " + id);
