@@ -65,8 +65,9 @@ public final class DeadLetterReplayService {
 
     public ReplayReceipt replay(String deadLetterId, String approverId, int scanLimit)
             throws EventTransport.TransportException {
-        DeadLetterEntry entry = deadLetters.find(deadLetterId)
-                .orElseThrow(() -> new V2Exception(ErrorCode.RESOURCE_NOT_FOUND, "死信不存在: " + deadLetterId));
+        DeadLetterEntry entry = canon(deadLetters.find(deadLetterId)
+                .orElseThrow(() -> new V2Exception(ErrorCode.RESOURCE_NOT_FOUND, "死信不存在: " + deadLetterId)),
+                deadLetterId);
         EventKind kind = kindOf(entry.eventType());
         String queueName = kind.queueName();
         String deadLetterQueue = queueName.endsWith(".queue")
@@ -102,8 +103,9 @@ public final class DeadLetterReplayService {
 
     /** 重驱后的消费已验证收敛（Inbox PROCESSED），把死信行推进终态。 */
     public DeadLetterEntry confirmResolved(String deadLetterId) {
-        DeadLetterEntry entry = deadLetters.find(deadLetterId)
-                .orElseThrow(() -> new V2Exception(ErrorCode.RESOURCE_NOT_FOUND, "死信不存在: " + deadLetterId));
+        DeadLetterEntry entry = canon(deadLetters.find(deadLetterId)
+                .orElseThrow(() -> new V2Exception(ErrorCode.RESOURCE_NOT_FOUND, "死信不存在: " + deadLetterId)),
+                deadLetterId);
         entry.resolve(time.now());
         if (!deadLetters.update(entry, entry.version() - 1)) {
             throw new V2Exception(ErrorCode.CONFLICT, "死信状态已被其他人推进: " + deadLetterId);
@@ -116,6 +118,21 @@ public final class DeadLetterReplayService {
         if (!deadLetters.update(entry, entry.version() - 1)) {
             throw new V2Exception(ErrorCode.CONFLICT, "死信回退失败（状态被并发推进）: " + entry.id());
         }
+    }
+
+    /**
+     * 仓储的行主键是 BINARY(16)，由 append 时的 id 字符串经 nameUUIDFromBytes 确定性映射；
+     * find 返回的 entry.id() 是"映射后的格式化 UUID"，再喂给 update 会算出不同字节而 CAS 永败。
+     * 这里把聚合的 id 归一回调用方使用的原始串，保证 find→update 同一行。
+     */
+    private static DeadLetterEntry canon(DeadLetterEntry loaded, String deadLetterId) {
+        if (loaded.id().equals(deadLetterId)) {
+            return loaded;
+        }
+        return new DeadLetterEntry(deadLetterId, loaded.sourceTable(), loaded.eventId(), loaded.eventType(),
+                loaded.consumerGroup(), loaded.payload(), loaded.errorClass(), loaded.errorMessage(),
+                loaded.attempts(), loaded.firstFailedAt(), loaded.durableEvent(), loaded.state(), loaded.version(),
+                loaded.replayedBy(), loaded.replayedAt());
     }
 
     private EventKind kindOf(String eventType) {

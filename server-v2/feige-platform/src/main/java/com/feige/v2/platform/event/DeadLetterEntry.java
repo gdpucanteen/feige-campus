@@ -35,6 +35,15 @@ public final class DeadLetterEntry {
     public DeadLetterEntry(String id, String sourceTable, String eventId, String eventType, String consumerGroup,
                            byte[] payload, String errorClass, String errorMessage, int attempts,
                            Instant firstFailedAt, boolean durableEvent, State state, long version) {
+        this(id, sourceTable, eventId, eventType, consumerGroup, payload, errorClass, errorMessage,
+                attempts, firstFailedAt, durableEvent, state, version, null, null);
+    }
+
+    /** 读路径全量恢复重载：含授权人与授权时刻（重放台账的审计字段）。 */
+    public DeadLetterEntry(String id, String sourceTable, String eventId, String eventType, String consumerGroup,
+                           byte[] payload, String errorClass, String errorMessage, int attempts,
+                           Instant firstFailedAt, boolean durableEvent, State state, long version,
+                           String replayedBy, Instant replayedAt) {
         this.id = Objects.requireNonNull(id, "id");
         this.sourceTable = Objects.requireNonNull(sourceTable, "sourceTable");
         this.eventId = Objects.requireNonNull(eventId, "eventId");
@@ -48,6 +57,8 @@ public final class DeadLetterEntry {
         this.durableEvent = durableEvent;
         this.state = Objects.requireNonNull(state, "state");
         this.version = version;
+        this.replayedBy = replayedBy;
+        this.replayedAt = replayedAt;
     }
 
     public String id() {

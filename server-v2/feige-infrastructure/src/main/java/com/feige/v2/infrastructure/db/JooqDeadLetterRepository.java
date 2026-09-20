@@ -43,10 +43,12 @@ public final class JooqDeadLetterRepository implements DeadLetterRepository {
     private static final Field<String> ERROR_CLASS = field(name("error_class"), String.class);
     private static final Field<String> ERROR_MESSAGE = field(name("error_message"), String.class);
     private static final Field<Integer> ATTEMPTS = field(name("attempts"), Integer.class);
-    private static final Field<LocalDateTime> FIRST_FAILED_AT = field(name("first_failed_at"), LocalDateTime.class);
+    // 动态表/字段没有列元数据：DATETIME(6) 经驱动回来是 java.sql.Timestamp，声明成
+    // LocalDateTime 会在连真库读路径上抛 ClassCastException（§2.5 同款，W5 重放 IT 实证）。
+    private static final Field<Object> FIRST_FAILED_AT = field(name("first_failed_at"), Object.class);
     private static final Field<String> STATE = field(name("state"), String.class);
     private static final Field<byte[]> REPLAYED_BY = field(name("replayed_by"), byte[].class);
-    private static final Field<LocalDateTime> REPLAYED_AT = field(name("replayed_at"), LocalDateTime.class);
+    private static final Field<Object> REPLAYED_AT = field(name("replayed_at"), Object.class);
 
     private static final Field<?>[] ROW = {ID, SOURCE_TABLE, EVENT_ID, EVENT_TYPE, CONSUMER_GROUP,
             PAYLOAD_CIPHERTEXT, ERROR_CLASS, ERROR_MESSAGE, ATTEMPTS, FIRST_FAILED_AT, STATE,
@@ -118,9 +120,26 @@ public final class JooqDeadLetterRepository implements DeadLetterRepository {
                 row.get(ERROR_MESSAGE),
                 row.get(ATTEMPTS),
                 instant(row.get(FIRST_FAILED_AT)),
-                false,
+                durableEventOf(row.get(EVENT_TYPE)),
                 DeadLetterEntry.State.valueOf(row.get(STATE)),
-                versionForState(DeadLetterEntry.State.valueOf(row.get(STATE))));
+                versionForState(DeadLetterEntry.State.valueOf(row.get(STATE))),
+                actorAsString(row.get(REPLAYED_BY)),
+                instant(row.get(REPLAYED_AT)));
+    }
+
+    /**
+     * durable 标志没有落列（表结构决策），由事件目录派生：资金/交易类事件的死信重放必须人工授权。
+     * 未登记的 eventType（畸形负载死信）按非资金处理。
+     */
+    private static boolean durableEventOf(String eventType) {
+        return java.util.Arrays.stream(com.feige.v2.contracts.event.EventKind.values())
+                .anyMatch(kind -> kind.eventType().equals(eventType)
+                        && kind.requiresDurableDelivery());
+    }
+
+    /** BINARY(16) 授权人 → UUID 字符串；NULL（从未重放）原样返回 null。 */
+    private static String actorAsString(byte[] bytes) {
+        return bytes == null ? null : UuidBytes.toString(bytes);
     }
 
     /**
@@ -168,7 +187,17 @@ public final class JooqDeadLetterRepository implements DeadLetterRepository {
         return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
-    private static Instant instant(LocalDateTime localDateTime) {
-        return localDateTime == null ? null : localDateTime.toInstant(ZoneOffset.UTC);
+    /** 动态列没有元数据：DATETIME(6) 实际回来可能是 Timestamp 也可能是 LocalDateTime，双形态都接。 */
+    private static Instant instant(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof LocalDateTime local) {
+            return local.toInstant(ZoneOffset.UTC);
+        }
+        if (value instanceof java.sql.Timestamp timestamp) {
+            return timestamp.toInstant();
+        }
+        throw new IllegalStateException("dead_letter_event 时间列类型不认识: " + value.getClass().getName());
     }
 }

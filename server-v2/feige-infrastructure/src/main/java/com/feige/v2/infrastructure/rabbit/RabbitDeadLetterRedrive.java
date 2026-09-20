@@ -31,6 +31,9 @@ public final class RabbitDeadLetterRedrive implements DeadLetterRedrive {
 
     public static final String DEATH_HEADER = "x-death";
 
+    /** DLQ basicGet 返回空时的小轮询窗口: quorum 队列 nack(requeue=true) 后消息异步回队, 非立即可见。 */
+    private static final long EMPTY_QUEUE_WAIT_MS = 2_000;
+
     private final ConnectionFactory connectionFactory;
 
     public RabbitDeadLetterRedrive(ConnectionFactory connectionFactory) {
@@ -69,14 +72,27 @@ public final class RabbitDeadLetterRedrive implements DeadLetterRedrive {
     private int scanAndRequeue(Channel channel, String deadLetterQueue, String workQueue,
                                String eventId, int scanLimit) throws IOException {
         int scanned = 0;
+        long emptyPollDeadline = System.currentTimeMillis() + EMPTY_QUEUE_WAIT_MS;
         while (scanned < scanLimit) {
             GetResponse response = channel.basicGet(deadLetterQueue, false);
             if (response == null) {
-                return 0; // DLQ 已空
+                // quorum 队列 nack(requeue=true) 后消息异步回队: 短暂轮询等它落位, 超时才判"DLQ 无原件"
+                if (System.currentTimeMillis() >= emptyPollDeadline) {
+                    return 0;
+                }
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return 0;
+                }
+                continue;
             }
             scanned++;
             Map<String, Object> headers = headersOf(response);
-            if (eventId.equals(headers.get(RabbitEventPublisher.HEADER_EVENT_ID))) {
+            // AMQP 头值可能是 LongString: 一律 toString 后比较, 否则永假
+            Object headerEventId = headers.get(RabbitEventPublisher.HEADER_EVENT_ID);
+            if (headerEventId != null && eventId.equals(headerEventId.toString())) {
                 republish(channel, workQueue, response, headers);
                 channel.basicAck(response.getEnvelope().getDeliveryTag(), false);
                 return 1;
