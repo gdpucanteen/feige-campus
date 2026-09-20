@@ -138,3 +138,36 @@
 - 行为回退风险点两条，都不需要改代码就能关掉：
   1. 若某天真要让"后端整体未接线"重新算通过 ⇒ 把 `BACKEND_COVERAGE_MINIMUM` 登记为 0（SKIP 分支就是为这个场景留的），而不是把判据删掉；
   2. `--json` 消费方若依赖旧的两行文本混在 stdout 里，会看到行为变化（现在 stdout 是纯 JSON）—— 真实调用点已逐条核过：全仓只有 `ci-v2.yml:56` 与 `package.json:29` 两处**调用**本脚本，两处都不带 `--json`；另有一处 `apps/admin/src/v2/api/contract-shape.spec.ts:9` 只在注释里引用 D/E 段的语义、不调用本脚本，因此没有消费方会被这个改动打到。
+
+## 九 · 复核轮 II（"只报计数、不报名字"是同一个缺陷的下半段；由 VC-169 交付时立项，本轮关闭）
+
+§五留下的尾巴：门禁把"少扫了什么"报成三个数 —— `client.unresolvedExpressions=8`、`bodies 52/57`、`responses.unresolved=6`。
+计数只能回答"有没有少扫"，回答不了"我这条路由到底进没进被判定集合"。本轮把三处计数全部改成**逐条点名**，并给每条新判据配反向对照。
+
+### 实现（仍只动 §3.7 点名给 L7 的那一个文件）
+
+| 面 | 改法 | 新判据 |
+|---|---|---|
+| A 未解析调用点 | `collectClientSide` 收集 `sites`（`file:line METHOD <表达式>`），人读输出逐条打印，`--json` 加 `client.unresolvedSites` | `CLIENT_UNRESOLVED_MAXIMUM = 8` 棘轮：涨了 `CLIENT_UNRESOLVED_GROWTH`，降了 `STALE_ALLOWLIST` 要求同步改小（与 E 棘轮同形状，含"零输入时不许建议改小"的同一条护栏） |
+| D 未对账请求体 | `scanRequestBodyFields` 每条 `continue` 前 `skipped.push(原因)`，打印 `52+5=57` | `BODY_DENOMINATOR_BROKEN`：`checked + 点名 ≠ total` 即有一条既没比也没点名 |
+| E 未判分响应体 | `scanResponseFields` 两处 `unresolved += 1` 各配一条 `notJudged`（仓库相对路径） | `RESPONSE_DENOMINATOR_BROKEN`：`compared + unresolved ≠ candidates` |
+
+`stripComments` 顺手改成**等长剥离**：原来把整段块注释压成一个空格，剥离后文本里的偏移对不回原文件 —— 我第一版用"搜表达式文本"取行号，给出的 `client.ts:216/217/218` 其实是 interface 声明行（子串 `path` 的第一次巧合）。现在偏移可信，且打印前仍复核"那一行确实看得见这个表达式"，对不上就写 `<行号未证实>`（给错坐标比不给坐标更坏）。
+
+### 点名之后立刻量到的事实（这些是本轮真正的产出）
+
+- **A 侧 8 处全部是传输层自身的泛型转发**：`apps/admin/src/v2/api/client.ts:466/806/811/818` 与 `apps/mini-program/src/v2/services/api/client.ts:436/769/773/780`，表达式是 `this.path` / `path`（`request`/`pager` 的中转与 `collect`）。⇒ 不是漏接的路由，也不该靠"改进解析"消掉；上限锁在 8 的含义是：**以后任何人在业务页里写出解析不出的调用形状，当场判红**。
+- **D 少比的 5 条**：3 条是已登记豁免（wechat 回调裸 `String`、boards/activities 收 `Object`，都带文件行号），**2 条是后端根本没映射** —— `POST /api/v2/callbacks/tianque/pay`、`POST /api/v2/ai/conversations/{}/messages`。后者归 B 段/覆盖棘轮管，但此前从没人看得见它们没映射。
+- **E 未判分的 6 条**里有一条直接指着本号段刚接线的路由：`POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/.../rest/AuthController.java）`。⇒ **改密响应的三个 required 字段没有被任何机器判据对过账**，我是靠点名发现的，不是靠猜；`GET /api/v2/auth/me`（`StudentVerificationApplicationService.CurrentProfile`）同因。另有 4 条返回 `void` 而契约声明了 JSON 响应体（`POST /api/v2/payments`、`GET /api/v2/reconciliation/runs/{}`、两条 admin 动作），归 L6 判。这几条都**不在 L7 写域**，本轮只点名不代改。
+
+### 判定力（`mutation-check.txt`：分母 8 项 = 1 加载证明 + 7 条变异，未达期望 0）
+
+- `S11`（上限压到 `unresolved-1`）/`S12`（抬到 `unresolved+1`）/`S13`（点名内容按基线推导）/`S14`（真删掉一行 `skipped.push` 让 D 分母不闭合）为新判据兜底，样本数从 9 → 13，期望值全部由 `baselineReadout()` 现场量出。
+- 新增两条变异：`M6` 删掉 A 侧逐条点名的打印 ⇒ 只有 `S13` 失效（点名与计数不是同一件事）；`M7` 让 `candidates` 少计一条 ⇒ `S1` 与 `S13` 同时失效（分母判据真的在算术上说话，不是恒真）。
+- `S14` 的锚点踩到一个新坑：锚点字符串字面量**就写在门禁脚本里**，`split(anchor)` 因此在"我的定义行"和"被变异行"各命中一次，探针当场报"命中 2 处"停住。改成行首正则形状后恰好 1 处 —— 这类自引用以后写变异时都要防。
+
+### 回滚与兼容
+
+- 回滚 = 撤销本轮三段 `push`/打印与三个新常量；点名与判据都不改任何生产代码、不改契约、不改后端。
+- `--json` 新增 `client.unresolvedSites`、`bodies.notCompared`、`responses.notJudged` 三个键，**旧键只增不减**；全仓两处调用方（`ci-v2.yml`、`package.json`）都不带 `--json`，无消费方受影响。
+- 人读输出多出 A/D/E 三段点名（共 19 行）。CI 里 `check:contract-sync` 只看退出码，日志变长不影响判定。

@@ -6,9 +6,19 @@
     "contractPaths": 88,
     "client": {
       "files": 31,
-      "calls": 198,
+      "calls": 199,
       "bound": 111,
-      "unresolvedExpressions": 8
+      "unresolvedExpressions": 8,
+      "unresolvedSites": [
+        "apps/admin/src/v2/api/client.ts:466 GET <this.path>",
+        "apps/admin/src/v2/api/client.ts:806 GET <path>",
+        "apps/admin/src/v2/api/client.ts:811 GET <path>",
+        "apps/admin/src/v2/api/client.ts:818 GET <path>",
+        "apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>",
+        "apps/mini-program/src/v2/services/api/client.ts:769 GET <path>",
+        "apps/mini-program/src/v2/services/api/client.ts:773 GET <path>",
+        "apps/mini-program/src/v2/services/api/client.ts:780 GET <path>"
+      ]
     },
     "backend": {
       "status": "OK",
@@ -30,7 +40,7 @@
     },
     "wire": {
       "status": "OK",
-      "records": 154,
+      "records": 151,
       "hits": 0
     },
     "bodies": {
@@ -38,7 +48,14 @@
       "checked": 52,
       "total": 57,
       "handlers": 77,
-      "records": 147
+      "records": 144,
+      "notCompared": [
+        "POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文",
+        "POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）",
+        "POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）",
+        "POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:172）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验",
+        "POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:180）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上"
+      ]
     },
     "responses": {
       "status": "OK",
@@ -46,7 +63,15 @@
       "candidates": 107,
       "unresolved": 6,
       "drift": 0,
-      "ratchetMaximum": 0
+      "ratchetMaximum": 0,
+      "notJudged": [
+        "POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）",
+        "GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）",
+        "POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）",
+        "GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）",
+        "POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）",
+        "POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）"
+      ]
     },
     "registeredContractOnly": 5,
     "unregisteredDifferences": 0,

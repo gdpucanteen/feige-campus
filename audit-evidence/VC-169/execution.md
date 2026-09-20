@@ -9,11 +9,11 @@
   export PATH="/c/Users/Admin/node22/node-v22.18.0-win-x64:$PATH"   # Node v22.18.0
   # 树 = C:/Users/Admin/AppData/Local/fg-L7-campus（隔离工作树，分支 qoder/L7-0921，基线 HEAD 234e3f5b）
   node scripts/v2/check-contract-sync.mjs                 # 绿：绑定 111 / 已实现 111（下限 111）
-  node scripts/v2/check-contract-sync.mjs --selftest      # 9 条实跑 + 1 条带理由不适用
-  node audit-evidence/VC-160/mutate-VC-160.mjs            # 6 项（1 加载证明 + 5 变异），下限提到 111 之后复跑
+  node scripts/v2/check-contract-sync.mjs --selftest      # 12 条实跑 + 1 条带理由不适用（§九 之后；本卡交付时是 9+1）
+  node audit-evidence/VC-160/mutate-VC-160.mjs            # 8 项（1 加载证明 + 7 变异）；本卡交付时是 6 项，下限提到 111 之后复跑过
   node audit-evidence/VC-169/prove-vc169-bites.mjs        # 5 条源码级变异
   node audit-evidence/VC-169/prove-mask-shape.mjs         # 2 次真 taro build 的两态产物对照（约 60s）
-  cd apps/mini-program && npx vitest run src/v2           # 15 文件 / 81 用例
+  cd apps/mini-program && npx vitest run src/v2           # 15 文件 / 81 用例（并入主树后复测 89）
   cd apps/mini-program && npx vue-tsc --noEmit            # exit 0
   ```
 
@@ -80,7 +80,7 @@
 
 - **不 mock 后端**：契约侧读 `packages/api-contract/openapi.yaml`（`ChangePasswordRequest` required `[currentPassword,newPassword]`、`additionalProperties:false`、`maxLength:72`；`ChangePasswordResult` required `[passwordVersion,revokedOtherSessions,currentSessionKept]`），页面播报的字段名与这三个 required 一一对应；后端实现与应用层测试见"一"的文件行号（真实存在，本轮 grep 复核）。
 - **真构建**：`npx taro build --type weapp`（Taro 4.2.1）两轮，产物 `dist/app.json` 的 v2 分包 13 页含新页，`dist/v2/pages/security/{index.js,index.wxml,index.wxss,index.json}` 齐全，chunk 内 `password:!0` × 3（`prove-mask-shape.txt`）。
-- **真测试**：`vitest run src/v2` → 15 文件 / **81 用例**绿（`vitest-v2.txt`）；整个小程序包 → 135 文件 / **1253 用例**绿（`vitest-mini-program-full.txt`）。
+- **真测试**：`vitest run src/v2` → 15 文件 / **81 用例**绿（本卡新增 11 条：账号安全页 9 + 形状守卫 2），并入主树 `f2b7a0e7` 后复测 **89 条**（多的 8 条在别人的 chat 页）；整个小程序包 135 文件 / **1253 用例**，合并后 **1261 用例**。两份 txt 分别是：`vitest-v2.txt` 取合并后的 89，`vitest-mini-program-full.txt` 取接线当时的 1253。
 - **真类型/真 lint**：`vue-tsc --noEmit` exit 0；`eslint apps/mini-program/src/v2 apps/mini-program/config/index.ts apps/mini-program/src/app.config.ts audit-evidence/ scripts/v2/check-contract-sync.mjs` 0 problems。
 - **门禁复跑三份**：`gate-green-floor-111.txt`（绑定 111 / 已实现 111 / 下限 111）、`selftest-floor-111.txt`（9/9 + S8 带理由不计入分母）、VC-160 变异 `分母：6 项｜未达期望 0 项`。
 
@@ -97,6 +97,8 @@
 - `--selftest` 的分母由 `baselineReadout()` 现场量出（`基线：已实现 111 / 漂移 0 / E 比了 101 条`），**不钉死现网读数**（VC-160 复核轮的教训）；抬下限到 111 后 9 条样本全部照旧判住。
 - `mutate-VC-160.mjs` 在下限改动后复跑：6/6，sha256 还原一致，还原后 selftest 仍 exit 0。
 - VC-160 的四份证据（`selftest.txt` / `gate-json.json` / `mutation-check.txt` / `gate-3x.txt`）随下限变化**一并重生成**，本目录只放本卡新增读数。
+- **本卡读数早于 §九（VC-160 复核轮 II）**：今天重跑，A 行是 199 个调用点，并多出「A 未解析 8 处 / D 未对账 5 条 / E 未判分 6 条」三段点名，selftest 变 12 条实跑、变异变 8 项。`red-contract-gate.txt`、`gate-green-floor-111.txt`、`selftest-floor-111.txt` 保留接线当时的原文，是为了留住"摘登记就红 / 接线就绿"那一对差分，不是现状快照。
+- §九 的点名顺带量出：**本卡这条路由的响应形状从未被 E 判过账** —— `POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录`。也就是说 `currentSessionKept`/`revokedOtherSessions` 三个 required 字段是靠我逐条读契约 + 读 `AuthController` 保证的，不是靠门禁；补齐要在 `server-v2`（L6/L8 写域）动，已作为线索登记在 `VC-169/ledger-payload.json`。
 
 ## 六 · 同族清扫
 

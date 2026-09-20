@@ -1,46 +1,87 @@
-# 门禁本体 + --selftest 各连跑 3 次（判读数不是碰出来的）｜Node v22.18.0｜树 fg-L7-campus@dcef92a0
-## A. 门禁本体（不带参数）
---- 第 1 次
 [check-contract-sync] 契约 116 个操作 / 88 条路径
-[check-contract-sync] A 前端：31 个文件、198 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] A 前端：31 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] A 未解析：8 处（上限 8）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/client.ts:466 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:806 GET <path>
+  · apps/admin/src/v2/api/client.ts:811 GET <path>
+  · apps/admin/src/v2/api/client.ts:818 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
 [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
-[check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
-[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（147 个记录、77 个 handler）
+[check-contract-sync] C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）
+[check-contract-sync] D 未对账：5 条（52+5=57）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:172）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:180）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）
+  · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
+  · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+  · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK
-exit=0
---- 第 2 次
+run1 exit=0
 [check-contract-sync] 契约 116 个操作 / 88 条路径
-[check-contract-sync] A 前端：31 个文件、198 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] A 前端：31 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] A 未解析：8 处（上限 8）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/client.ts:466 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:806 GET <path>
+  · apps/admin/src/v2/api/client.ts:811 GET <path>
+  · apps/admin/src/v2/api/client.ts:818 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
 [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
-[check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
-[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（147 个记录、77 个 handler）
+[check-contract-sync] C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）
+[check-contract-sync] D 未对账：5 条（52+5=57）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:172）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:180）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）
+  · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
+  · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+  · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK
-exit=0
---- 第 3 次
+run2 exit=0
 [check-contract-sync] 契约 116 个操作 / 88 条路径
-[check-contract-sync] A 前端：31 个文件、198 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] A 前端：31 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] A 未解析：8 处（上限 8）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/client.ts:466 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:806 GET <path>
+  · apps/admin/src/v2/api/client.ts:811 GET <path>
+  · apps/admin/src/v2/api/client.ts:818 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
 [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
-[check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
-[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（147 个记录、77 个 handler）
+[check-contract-sync] C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）
+[check-contract-sync] D 未对账：5 条（52+5=57）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:172）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:180）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）
+  · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
+  · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+  · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK
-exit=0
-
-## B. --selftest
---- 第 1 次
-－ S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：9 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
-[selftest] 通过：全部坏样本均被检出
-exit=0
---- 第 2 次
-－ S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：9 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
-[selftest] 通过：全部坏样本均被检出
-exit=0
---- 第 3 次
-－ S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：9 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
-[selftest] 通过：全部坏样本均被检出
-exit=0
+run3 exit=0

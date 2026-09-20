@@ -110,6 +110,20 @@ const MUTANTS = [
     to: '  const strays = 0',
     expectSamples: ['S4-shape-root-moved'],
   },
+  {
+    id: 'M6-blind-spots-stop-being-named',
+    why: 'A 侧未解析只报个数、不逐条点名（本轮新判据的反面：计数回到没人能接手的形状）',
+    from: '      for (const site of summary.client.unresolvedSites) console.log(`  · ${site}`)',
+    to: '      void summary.client.unresolvedSites',
+    expectSamples: ['S13-blind-spots-named'],
+  },
+  {
+    id: 'M7-e-denominator-check-lost',
+    why: 'E 段"该比集合"少计一条时，分母闭合判据必须响；把它改哑 ⇒ S1/S13 这两条恒真的样本会一起失去鉴别力',
+    from: '      candidates += 1',
+    to: '      candidates += 0',
+    expectSamples: ['S1-pristine', 'S13-blind-spots-named'],
+  },
 ]
 
 const results = []

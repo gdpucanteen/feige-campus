@@ -7,6 +7,10 @@
 ✔ S7-coverage-floor-bites｜exit=1｜{"BACKEND_COVERAGE_MINIMUM":112}｜BACKEND_COVERAGE_REGRESSION
 ✔ S9-stale-allowlist-bites｜exit=1｜{"RESPONSE_DRIFT_MAXIMUM":1}｜STALE_ALLOWLIST
 ✔ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜E 响应体字段：SKIP/B 后端：SKIP
+✔ S11-client-unresolved-growth｜exit=1｜{"CLIENT_UNRESOLVED_MAXIMUM":7}｜CLIENT_UNRESOLVED_GROWTH
+✔ S12-client-unresolved-shrink｜exit=1｜{"CLIENT_UNRESOLVED_MAXIMUM":9}｜STALE_ALLOWLIST/请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小
+✔ S13-blind-spots-named｜exit=0｜{}｜A 未解析：8 处/apps/admin/src/v2/api/client.ts:466 GET <this.path>/D 未对账：5 条（52+5=57）/POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+✔ S14-body-naming-lost｜exit=1｜{"删掉D段点名":"「后端未映射该路由」不再被点名"}｜BODY_DENOMINATOR_BROKEN
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：9 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 9 条｜未达期望 0 条
+[selftest] 分母：13 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 13 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出

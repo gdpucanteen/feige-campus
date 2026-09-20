@@ -94,6 +94,14 @@ const RESPONSE_EXEMPTIONS = new Map([
  */
 const RESPONSE_DRIFT_MAXIMUM = 0
 
+/**
+ * A 侧"解析不出路由"的调用点上限（只许降不许涨）。这些点不是断链 —— 门禁看得见"这里有个调用"，
+ * 但表达式（计算键、跨文件常量、拼接）解析不成 `METHOD /path`，所以**既没绑上也没判红**。
+ * 以前只报一个数，谁也不知道是哪几处，也就没人回去把它们变成可判定；现在人读输出逐条点名，
+ * 数量再涨就判红。降到 0 的那天真该做两件事：把这条上限改成 0，并把点名分支留着当回归哨。
+ */
+const CLIENT_UNRESOLVED_MAXIMUM = 8
+
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（Task 5 回调适配器）'],
@@ -150,9 +158,18 @@ function contractIndex(operations) {
 
 // ==================== 客户端侧 ====================
 
-/** 去掉块注释与行注释，避免文档注释里的示例路径被当成调用点。 */
 const BACKSLASH = String.fromCharCode(92)
 const LINE_FEED = String.fromCharCode(10)
+
+/**
+ * 去掉块注释与行注释，避免文档注释里的示例路径被当成调用点。
+ * **长度保持**：注释里的每个字符换成等长空白（换行仍是换行）。
+ * 之前是把整段注释压成一个空格 —— 那样"在剥离后文本里算出的偏移"对不回原文件，
+ * 一旦拿它去定位行号，给人的就是一个看着可信、其实指错地方的坐标。
+ */
+function blankSpan(text) {
+  return [...text].map((char) => (char === LINE_FEED ? LINE_FEED : ' ')).join('')
+}
 
 function stripComments(source) {
   let out = ''
@@ -180,13 +197,16 @@ function stripComments(source) {
     }
     if (char === '/' && next === '*') {
       const end = source.indexOf('*/', index + 2)
-      index = end < 0 ? source.length : end + 2
-      out += ' '
+      const stop = end < 0 ? source.length : end + 2
+      out += blankSpan(source.slice(index, stop))
+      index = stop
       continue
     }
     if (char === '/' && next === '/') {
       const end = source.indexOf(LINE_FEED, index)
-      index = end < 0 ? source.length : end
+      const stop = end < 0 ? source.length : end
+      out += blankSpan(source.slice(index, stop))
+      index = stop
       continue
     }
     out += char
@@ -279,10 +299,10 @@ function extractClientCalls(source, tables, consts) {
     if (verb === 'request') {
       const methodLiteral = /^'([A-Z]+)'$/.exec(args[0]?.trim() ?? '')
       const target = resolvePathExpression(args[1] ?? '', tables, consts)
-      calls.push({ method: methodLiteral ? methodLiteral[1] : 'ANY', ...target })
+      calls.push({ index: match.index, method: methodLiteral ? methodLiteral[1] : 'ANY', ...target })
       continue
     }
-    calls.push({ method: METHOD_ALIASES[verb], ...resolvePathExpression(args[0] ?? '', tables, consts) })
+    calls.push({ index: match.index, method: METHOD_ALIASES[verb], ...resolvePathExpression(args[0] ?? '', tables, consts) })
   }
   // 对象字面量式调用（内部 rawCall / 流式请求）：method: 'POST', path: REFRESH_PATH
   for (const match of source.matchAll(/method:\s*'(GET|POST|PUT|PATCH|DELETE)'/g)) {
@@ -350,22 +370,29 @@ function collectClientSide(contractByPath) {
   const problems = []
   const used = new Set()
   const files = CLIENT_ROOTS.flatMap((root) => walk(root, (name) => name.endsWith('.ts') && !name.endsWith('.spec.ts') && !name.endsWith('.test.ts')))
-  const summary = { files: files.length, calls: 0, unresolved: 0 }
+  const summary = { files: files.length, calls: 0, unresolved: 0, sites: [] }
   if (files.length === 0) {
     fail(problems, 'CLIENT_MISSING', 'apps/*/src/v2 下没有任何客户端文件，A 侧无法对账')
     return { problems, used, summary }
   }
   for (const file of files) {
-    const source = stripComments(readFileSync(file, 'utf8'))
+    const raw = readFileSync(file, 'utf8')
+    const source = stripComments(raw)
     const tables = extractPathTables(source)
     const consts = extractConstPaths(source)
     const label = relative(REPO, file).split(sep).join('/')
+    const rawLines = raw.split(/\r?\n/)
     for (const call of extractClientCalls(source, tables, consts)) {
       summary.calls += 1
       const normalized = normalizePath(call.path)
       const entry = contractByPath.get(normalized)
       if (!call.resolved) {
         summary.unresolved += 1
+        // 坐标来自调用点自己的偏移（stripComments 已改成等长），不再靠"搜表达式文本"猜行号。
+        // 仍然复核一次：那一行里必须真的看得见这个表达式，否则只给文件名 —— 给错行号比不给更坏。
+        const line = raw.slice(0, Math.max(call.index ?? 0, 0)).split('\n').length
+        const verified = (rawLines[line - 1] ?? '').includes(call.path)
+        summary.sites.push(`${verified ? `${label}:${line}` : `${label}:<行号未证实>`} ${call.method} <${call.path}>`)
         continue
       }
       if (!entry) {
@@ -592,6 +619,17 @@ async function main() {
   const shape = inspectShapeRoot()
   const problems = [...client.problems, ...backend.problems]
 
+  // A 侧"看得见调用、解析不出路由"的那批点：既没绑上契约也没判红，是门禁的盲区而非成果。
+  // 和 RESPONSE_DRIFT 同一形状 —— 只许降不许涨，降了要同步把上限改小；
+  // 但**不在 files===0 时给"改小"建议**（空输入下 unresolved 天然为 0，CLIENT_MISSING 已经在那条路上判红）。
+  if (client.summary.unresolved > CLIENT_UNRESOLVED_MAXIMUM) {
+    fail(problems, 'CLIENT_UNRESOLVED_GROWTH',
+      `A 侧解析不出路由的调用点从 ${CLIENT_UNRESOLVED_MAXIMUM} 涨到 ${client.summary.unresolved}：新写的调用要走路径表/常量，或把这条改成显式登记（逐条点名见人读输出的 A 未解析段）`)
+  } else if (client.summary.files > 0 && client.summary.unresolved < CLIENT_UNRESOLVED_MAXIMUM) {
+    fail(problems, 'STALE_ALLOWLIST',
+      `A 侧未解析调用点已降到 ${client.summary.unresolved}，请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+
   // 契约声明但客户端未调用 → 必须在 CONTRACT_ONLY_WITH_REASON 里登记理由
   const unregistered = []
   let registered = 0
@@ -638,7 +676,12 @@ async function main() {
   // 因为 MockMvc 用例直接构造服务端 DTO，前端类型又由契约生成，两边都测不到对方。
   const bodies = scanRequestBodyFields(doc, backend.declared, shape)
   for (const hit of bodies.problems) fail(problems, hit.rule, hit.detail)
-
+  // D 段分母自证：既然每条要么被比、要么被点名，两边加起来就必须等于该比的总数。
+  // 不闭合 ⇒ 有一处既没进 checked 也没进 skipped —— 那正是"静默出口"重新长出来的形状。
+  if (bodies.status === 'OK' && bodies.checked + bodies.skipped.length !== bodies.total) {
+    fail(problems, 'BODY_DENOMINATOR_BROKEN',
+      `D 段分母不闭合：比了 ${bodies.checked} + 点名 ${bodies.skipped.length} ≠ 该比 ${bodies.total} ⇒ 有路由既没被比也没被点名（要么补点名分支，要么它被算了两次）`)
+  }
   // E 响应体字段：请求体对上但响应少一位，客户端读到 undefined 且不报错——比断链更难发现。
   // 历史债按棘轮管：只许降不许涨，降了要同步改 RESPONSE_DRIFT_MAXIMUM。
   const responses = scanResponseFields(doc, backend.declared, shape)
@@ -646,6 +689,11 @@ async function main() {
     fail(problems, 'RESPONSE_DRIFT_REGRESSION', `响应体字段漂移从 ${RESPONSE_DRIFT_MAXIMUM} 涨到 ${responses.problems.length}：新增/改动的视图必须与契约同名同形`)
   } else if (responses.problems.length < RESPONSE_DRIFT_MAXIMUM && responses.compared > 0) {
     fail(problems, 'STALE_ALLOWLIST', `响应体漂移已降到 ${responses.problems.length}，请把 RESPONSE_DRIFT_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+  // E 段分母自证：进了"该比"集合的每条，要么真比了、要么被点名成未判分，两边必须闭合。
+  if (responses.status === 'OK' && responses.compared + responses.unresolved !== responses.candidates) {
+    fail(problems, 'RESPONSE_DENOMINATOR_BROKEN',
+      `E 段分母不闭合：比了 ${responses.compared} + 未判分 ${responses.unresolved} ≠ 该比 ${responses.candidates} ⇒ 有路由进了候选集却没被任何一条分支接住`)
   }
   // `compared === 0` 时**不许**建议抬/降棘轮：空输入下 problems 天然为 0，照原样输出
   // "请把 RESPONSE_DRIFT_MAXIMUM 改小"会把操作者亲手推向棘轮=0 —— 那正是 VC-160 的假绿入口。
@@ -726,7 +774,7 @@ function contractBodyIndex(doc) {
 function scanRequestBodyFields(doc, declared, shape) {
   const contractBodies = contractBodyIndex(doc)
   if (shape.status !== 'OK') {
-    return { problems: [], checked: 0, total: contractBodies.size, files: 0, records: 0, handlers: 0, status: 'SKIP' }
+    return { problems: [], checked: 0, total: contractBodies.size, skipped: [], files: 0, records: 0, handlers: 0, status: 'SKIP' }
   }
   const files = shape.paths
   const records = new Map()
@@ -770,22 +818,33 @@ function scanRequestBodyFields(doc, declared, shape) {
 
   const problems = []
   let checked = 0
+  // "57 条里比了 52 条"这句本身不告诉任何人少的是哪 5 条 —— 与 A 段同一毛病，同一修法：点名。
+  const skipped = []
   for (const [key, contract] of contractBodies) {
     const handler = handlers.find((candidate) => candidate.key === key)
     if (!handler) {
       // 后端整条路由都还没映射时，"请求体形状"无从对账——那是 B 段/覆盖率棘轮管的事，
-      // 在这里再判一次只会把同一个缺口报成两种错。
-      if (!declaredCovers(declared, key)) continue
+      // 在这里再判一次只会把同一个缺口报成两种错。但仍然要留名，否则分母是空的还是瞎的没人分得清。
+      if (!declaredCovers(declared, key)) {
+        skipped.push(`${key} —— 后端未映射该路由（归 B 段/覆盖棘轮管）`)
+        continue
+      }
       if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
         problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 已实现但没绑成记录请求体（契约 ${contract.schema}）` })
+        skipped.push(`${key} —— 已实现但没绑成记录请求体（本条已判红）`)
+        continue
       }
+      skipped.push(`${key} —— 显式豁免：${REQUEST_BODY_EXEMPTIONS.get(key)}`)
       continue
     }
     const components = resolveRecord(handler.typeName, handler.sourceFile)
     if (!components) {
       if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
         problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 的 @RequestBody 类型 ${handler.typeName} 不是可解析的记录（${handler.file}:${handler.line}）` })
+        skipped.push(`${key} —— @RequestBody ${handler.typeName} 不是可解析记录（${handler.file}:${handler.line}，本条已判红）`)
+        continue
       }
+      skipped.push(`${key} —— 显式豁免（@RequestBody ${handler.typeName} 不是记录，${handler.file}:${handler.line}）：${REQUEST_BODY_EXEMPTIONS.get(key)}`)
       continue
     }
     checked += 1
@@ -815,7 +874,7 @@ function scanRequestBodyFields(doc, declared, shape) {
       problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key} 已用记录绑定请求体，请从 REQUEST_BODY_EXEMPTIONS 删除` })
     }
   }
-  return { problems, checked, total: contractBodies.size, files: files.length, records: records.size, handlers: handlers.length, status: 'OK' }
+  return { problems, checked, total: contractBodies.size, skipped, files: files.length, records: records.size, handlers: handlers.length, status: 'OK' }
 }
 
 /** 解析契约响应 schema：吃掉 allOf / 数组 / $ref 包装，拿到对象本体。 */
@@ -852,7 +911,7 @@ function componentType(raw) {
 
 function scanResponseFields(doc, declared, shape) {
   if (shape.status !== 'OK') {
-    return { problems: [], compared: 0, unresolved: 0, candidates: 0, files: 0, records: 0, handlers: 0, status: 'SKIP' }
+    return { problems: [], compared: 0, unresolved: 0, notJudged: [], candidates: 0, files: 0, records: 0, handlers: 0, status: 'SKIP' }
   }
   const records = new Map()
   const byFile = new Map()
@@ -901,6 +960,8 @@ function scanResponseFields(doc, declared, shape) {
   const problems = []
   let compared = 0
   let unresolved = 0
+  // 与 D 段同因：`6 条返回类型不是本层记录`只说数量，接手的人不知道该不该管、归谁管。
+  const notJudged = []
   let candidates = 0
   for (const [path, item] of Object.entries(doc?.paths ?? {})) {
     for (const method of HTTP_OPERATIONS) {
@@ -922,10 +983,15 @@ function scanResponseFields(doc, declared, shape) {
       if (!rootRecord) {
         // 返回类型不是本层记录（List<String>、别的模块的视图、Map 等）：比不了，如实报数不判错。
         unresolved += 1
+        notJudged.push(`${key} —— 服务端返回类型 ${returnType || '(没找到 handler)'} 不是本层可解析的记录${handler?.file ? `（${rel(handler.file)}）` : ''}`)
         continue
       }
       const schema = resolveSchema(doc, jsonSchema)
-      if (!schema?.properties) { unresolved += 1; continue }
+      if (!schema?.properties) {
+        unresolved += 1
+        notJudged.push(`${key} —— 契约 2xx 响应里解析不出属性对象（返回类型 ${returnType}）`)
+        continue
+      }
       compared += 1
       const names = new Set(rootRecord.map((component) => component.name))
       for (const prop of schema.required ?? []) {
@@ -959,7 +1025,7 @@ function scanResponseFields(doc, declared, shape) {
       }
     }
   }
-  return { problems, compared, unresolved, candidates, files: shape.files, records: records.size, handlers: handlers.size, status: 'OK' }
+  return { problems, compared, unresolved, notJudged, candidates, files: shape.files, records: records.size, handlers: handlers.size, status: 'OK' }
 }
 
 function declaredCovers(declared, key) {
@@ -1006,14 +1072,18 @@ function sameTemplate(left, right) {
     skippedSegments: skipped,
     contractOperations: operations.size,
     contractPaths: contractByPath.size,
-    client: { files: client.summary.files, calls: client.summary.calls, bound: client.used.size, unresolvedExpressions: client.summary.unresolved },
+    client: {
+      files: client.summary.files, calls: client.summary.calls, bound: client.used.size,
+      unresolvedExpressions: client.summary.unresolved, unresolvedSites: client.summary.sites,
+    },
     backend: { status: backend.status, reason: backend.reason, mappings: backend.declared.size, coverage },
     shape: { status: shape.status, root: rel(SHAPE_ROOT), javaFiles: shape.files, reason: shape.reason },
     wire: { status: wire.status, records: wire.records, hits: wire.hits.length },
-    bodies: { status: bodies.status, checked: bodies.checked, total: bodies.total, handlers: bodies.handlers, records: bodies.records },
+    bodies: { status: bodies.status, checked: bodies.checked, total: bodies.total, handlers: bodies.handlers, records: bodies.records, notCompared: bodies.skipped },
     responses: {
       status: responses.status, compared: responses.compared, candidates: responses.candidates,
       unresolved: responses.unresolved, drift: responses.problems.length, ratchetMaximum: RESPONSE_DRIFT_MAXIMUM,
+      notJudged: responses.notJudged,
     },
     registeredContractOnly: registered,
     unregisteredDifferences: unregistered.length,
@@ -1024,6 +1094,11 @@ function sameTemplate(left, right) {
   else {
     console.log(`[check-contract-sync] 契约 ${summary.contractOperations} 个操作 / ${summary.contractPaths} 条路径`)
     console.log(`[check-contract-sync] A 前端：${summary.client.files} 个文件、${summary.client.calls} 个调用点、绑定 ${summary.client.bound} 条契约路由、登记未调用 ${summary.registeredContractOnly} 条`)
+    if (summary.client.unresolvedSites.length > 0) {
+      // 只报个数等于把盲区留给下一个人：逐条点到 file:line，接手的人才知道该改哪一处。
+      console.log(`[check-contract-sync] A 未解析：${summary.client.unresolvedSites.length} 处（上限 ${CLIENT_UNRESOLVED_MAXIMUM}）—— 这些调用点解析不出路由，既没绑上也没判红：`)
+      for (const site of summary.client.unresolvedSites) console.log(`  · ${site}`)
+    }
     if (backend.status === 'OK') {
       console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.mappings} 个 @*Mapping 已比对` +
         `，前端在调的 ${coverage.consumed} 条已实现 ${coverage.implemented} 条（下限 ${coverage.minimum}）`)
@@ -1038,7 +1113,13 @@ function sameTemplate(left, right) {
     console.log(`[check-contract-sync] C 线格式：${shape.status === 'OK' ? `OK —— ${shape.files} 个 Java 文件、${wire.records} 个记录声明` : `SKIP —— ${shape.reason}`}，命中 ${wire.hits.length} 处`)
     // 打印行的状态一律按"这轮到底比了多少"给，不许在零对账时自称 OK。
     console.log(`[check-contract-sync] D 请求体字段：${bodies.checked > 0 ? 'OK' : 'SKIP'} —— ${bodies.checked}/${bodies.total} 条有请求体的路由完成分量对账（${bodies.records} 个记录、${bodies.handlers} 个 handler）`)
+    if (bodies.skipped.length > 0) {
+      // 分母自证：checked + skipped 必须正好等于 total（那条判据在 problems 段，不在这里）。
+      console.log(`[check-contract-sync] D 未对账：${bodies.skipped.length} 条（${bodies.checked}+${bodies.skipped.length}=${bodies.total}）：`)
+      for (const line of bodies.skipped) console.log(`  · ${line}`)
+    }
     console.log(`[check-contract-sync] E 响应体字段：${responses.compared > 0 ? 'OK' : 'SKIP'} —— 该比 ${responses.candidates} 条，比了 ${responses.compared} 条，${responses.unresolved} 条返回类型不是本层记录（未判分），漂移 ${responses.problems.length}/${RESPONSE_DRIFT_MAXIMUM}`)
+    for (const line of responses.notJudged) console.log(`  · ${line}`)
   }
 
   if (problems.length > 0) {
@@ -1150,6 +1231,23 @@ const MUTATIONS = {
       return { [name]: value }
     }
   },
+  /**
+   * 把 D 段"后端未映射 ⇒ 点名"那一行改成空操作：这条路由既没被比、也没被点名，
+   * 分母判据必须当场响。没有这条反向对照，`BODY_DENOMINATOR_BROKEN` 就是从没被触发过的装饰判据。
+   *
+   * 锚点用"行首的 skipped.push(" 的正形状，不能直接用字符串字面量：
+   * 这段代码自己就在门禁脚本里，字面量会在"我的定义行"和"被变异的那一行"各命中一次 ——
+   * 自证探针读到 2 处当场停住（第一次实跑就是这么暴露的）。
+   */
+  muteBodyNaming(dir) {
+    const script = scriptCopyOf(dir)
+    const src = readFileSync(script, 'utf8')
+    const pattern = /^[ \t]*skipped\.push\(`\$\{key\} —— 后端未映射该路由[^\n]*$/m
+    const hits = [...src.matchAll(new RegExp(pattern.source, 'gm'))].length
+    if (hits !== 1) throw new Error(`自证探针失效：D 段点名锚点在夹具脚本里命中 ${hits} 处（要求恰好 1）`)
+    writeFileSync(script, src.replace(pattern, (line) => `${line.match(/^[ \t]*/)[0]}void 0`))
+    return { 删掉D段点名: '「后端未映射该路由」不再被点名' }
+  },
 }
 
 /**
@@ -1174,6 +1272,10 @@ function baselineReadout() {
 function buildSamples(baseline) {
   const drift = baseline.responses.drift
   const implemented = baseline.backend.coverage?.implemented ?? 0
+  const unresolved = baseline.client.unresolvedExpressions ?? 0
+  const sites = baseline.client.unresolvedSites ?? []
+  const notCompared = baseline.bodies.notCompared?.length ?? 0
+  const notJudged = baseline.responses.notJudged ?? []
   const samples = [
     { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
     { id: 'S2-backend-unwired', note: `后端 @*Mapping 全摘：覆盖下限登记 ${implemented} 条却扫到 0 条`, mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
@@ -1185,6 +1287,10 @@ function buildSamples(baseline) {
     { id: 'S8-response-ratchet-bites', note: `E 棘轮压到 ${drift - 1}（现网漂移 ${drift}）：涨棘轮必须响`, mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift - 1), expect: { exit: 1, mustInclude: ['RESPONSE_DRIFT_REGRESSION'] }, onlyIf: drift > 0, skipReason: '现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
     { id: 'S9-stale-allowlist-bites', note: `E 棘轮抬到 ${drift + 1}（现网漂移 ${drift}、比了 ${baseline.responses.compared} 条）：比过之后才许建议改小`, mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST'] } },
     { id: 'S10-greenfield-skip', note: `覆盖下限归零 + 后端全摘 + E 棘轮留 ${drift + 1} 余量 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**建议改小 E 棘轮（留余量是让这条判据有鉴别力——棘轮为 0 时"零对账也建议改小"那种回归根本没机会说话）`, mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d), MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
+    { id: 'S11-client-unresolved-growth', note: `A 侧未解析上限压到 ${unresolved - 1}（现网 ${unresolved} 处）：盲区变多必须响`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved - 1), expect: { exit: 1, mustInclude: ['CLIENT_UNRESOLVED_GROWTH'] }, onlyIf: unresolved > 0, skipReason: '现网未解析调用点已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
+    { id: 'S12-client-unresolved-shrink', note: `A 侧未解析上限抬到 ${unresolved + 1}（现网 ${unresolved} 处）：棘轮留着宽余量时要被建议改小，不许当装饰`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小'] } },
+    { id: 'S13-blind-spots-named', note: '三处"只报计数"的面必须逐条点名，且行号要被当场证实过（点名为空=守卫退化）', mutate: MUTATIONS.pristine, expect: { exit: 0, mustInclude: [`A 未解析：${unresolved} 处`, sites[0] ?? '', `D 未对账：${notCompared} 条（${baseline.bodies.checked}+${notCompared}=${baseline.bodies.total}）`, notJudged[0] ?? ''], mustNotInclude: ['行号未证实', 'DENOMINATOR_BROKEN'] }, onlyIf: unresolved > 0 && sites.length === unresolved && notJudged.length === baseline.responses.unresolved, skipReason: '点名集合与计数不是一一对应（或已归零）⇒ 这条样本无从推导期望' },
+    { id: 'S14-body-naming-lost', note: '把 D 段"后端未映射⇒点名"那一行删掉：既没比上也没点名 ⇒ 分母判据必须响（否则 BODY_DENOMINATOR_BROKEN 是从没被触发过的装饰）', mutate: MUTATIONS.muteBodyNaming, expect: { exit: 1, mustInclude: ['BODY_DENOMINATOR_BROKEN'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),
