@@ -80,6 +80,7 @@
 | V2 管理端（`apps/admin/src/v2/**`） | 无行为变更；只是"提交物过期"从不可见变成 `pnpm test` 判红。当前实测两侧路由键 88/88 一致 ⇒ 不会给在途的 `apps/**` 重构添红（那条在途见 VC-164） |
 | V2 后端 | 无：本卡不读 Java，与 `check-contract-sync` 的 D/E 段（yaml ↔ Java）互补不重叠 —— **此前 yaml ↔ 生成 TS 这一段是空的**，三端里只有这一对没人比 |
 | 非 Windows | 归一 eol 后比较 ⇒ LF 检出与 CRLF 检出同结论 |
+| **在途会话**（主树 `packages/api-contract/**` 有未提交改动） | **实测不挡**：主树当前 `openapi.yaml` 有 5 处 `description:` 增补 + `generated/typescript/schema.d.ts` 同步改过，用只读方式（生成到 tmp、不改仓库）量得"重生成 == 工作区那份"= `true` ⇒ 他们已经重生成过，本卡这条断言对他们就是绿的。反过来说：如果他们哪天忘了重生成，这条会当场点名 —— 正是本卡要的那件事 |
 
 ## 八 · 回滚
 
