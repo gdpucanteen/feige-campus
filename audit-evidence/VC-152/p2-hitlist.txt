@@ -1,0 +1,15 @@
+[P-2] 运行时间戳: 2026-09-20T19:55:40.629Z
+[P-2] 分母: server-v2 下 .java 文件 801 个 / 125125 行
+[P-2] 命中 6 处（逐条定性，命中≠缺陷）:
+   - [换行符形态依赖] server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/channel/WechatPayGateway.java:462
+     String[] lines = text.split("\r\n|\n|\r");
+   - [换行符形态依赖] server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayGatewayTest.java:252
+     String csv = "记账日期,微信支付订单号,商户订单号,交易状态,订单金额,货币种类\r\n"
+   - [换行符形态依赖] server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayGatewayTest.java:253
+     + "2026-09-18,wx-tx-1," + paidOrderId.value() + ",SUCCESS,`25.00`,CNY\r\n"
+   - [换行符形态依赖] server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayGatewayTest.java:254
+     + "2026-09-18,wx-tx-2,OUT-LEGACY-1,REFUND,10.50,CNY\r\n"
+   - [换行符形态依赖] server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayGatewayTest.java:255
+     + "总退款,总退款,总退款,#,总退款,总退款\r\n";
+   - [换行符形态依赖] server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/channel/WechatPayGatewayTest.java:282
+     String csv = "A,B,C\r\n1,2,3\r\n";
