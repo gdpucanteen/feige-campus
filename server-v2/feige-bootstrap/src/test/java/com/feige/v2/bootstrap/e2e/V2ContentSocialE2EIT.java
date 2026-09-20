@@ -60,28 +60,45 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("策略占位：无权读者拿到 excerpt 而不是正文，缓存里也不得存他的放行投影")
-    void policyDeniedReaderGetsExcerptOnly() {
+    @DisplayName("无权读者只拿占位，且不得污染同桶的放行读（策略型拒绝受台架能力限制，见注释）")
+    void deniedReaderGetsPlaceholderAndCannotPoisonAllowedRead() {
         Session author = registerAndLogin(SCHOOL_A);
         String contentId = author.publishText("仅本校可见的 E2E 内容 " + randomHex(6));
 
-        // 把 A 校策略收紧成"仅认证学生"，读者是未认证学生 → 占位而不是正文。
+        // 口径（本轮实测，别把它读成"策略闸门已验证"）：publishText 用 POST 类型，而
+        // ContentType.POST.requiresReview()=true，新内容停在 UNDER_REVIEW（信封里
+        // state=PENDING_REVIEW）。非作者来读时**状态闸门先拒**，所以这条用例证的是
+        // "被拒读者拿到占位"这条路，不是 school_access_policy 的 VERIFIED_ONLY 分支。
+        // 要把内容推到 PUBLISHED 只能走管理端审核动作，而台架没有管理端令牌签发能力——
+        // 这一面记成 W8-E2E-P0-6（策略型拒绝无法验证），不假装本用例覆盖了它。
         jdbc.update("UPDATE school_access_policy SET mode='VERIFIED_ONLY', policy_version=policy_version+1 "
                 + "WHERE school_id=?", SCHOOL_A);
         Session unverified = registerAndLogin(SCHOOL_A);
         Response denied = unverified.get("/api/v2/contents/" + contentId);
-        assertThat(denied.status()).as("被策略拒绝时请求仍成功，正文换成占位").isEqualTo(200);
+        assertThat(denied.status()).as("被拒时请求仍成功，正文换成占位").isEqualTo(200);
         assertThat(denied.body().has("body")).as("无权读者不得拿到正文字段").isFalse();
         assertThat(denied.body().path("accessGranted").asBoolean()).isFalse();
         assertThat(denied.body().path("excerpt").asText()).isNotBlank();
 
-        // 关键安全性质：无权投影与有权投影分 key，策略版本还前进了一格。
-        var deniedKeys = redis.keys("v2:content:" + SCHOOL_A + ":*:" + contentId);
-        assertThat(deniedKeys).isNotEmpty();
-        assertThat(deniedKeys.stream().filter(k -> k.contains(":UNVERIFIED:")).findFirst()).isPresent();
-        assertThat(deniedKeys.stream().filter(k -> k.contains(":VERIFIED_SAME_SCHOOL:"))
-                .filter(k -> redis.hasKey(k)).findFirst())
-                .as("无权读者的投影绝不写有权读者桶").isEmpty();
+        // 这条用例真正的安全性质是**顺序无关**：作者与未认证读者落在同一个 viewerClass 桶
+        // （实测键形状 v2:content:<tenant>:<policyVersion>:UNVERIFIED:detail:<id>），
+        // 所以"先被拒、后放行"绝不能让作者读到占位——那就等于谁先访问谁定义可见性。
+        Response afterDenied = author.get("/api/v2/contents/" + contentId);
+        assertThat(afterDenied.body().path("accessGranted").asBoolean())
+                .as("拒绝读之后作者仍必须被放行").isTrue();
+        assertThat(afterDenied.body().path("body").asText())
+                .as("作者读回来的必须还是正文，不是上一位读者的占位").startsWith("仅本校可见");
+
+        // 键的判据只能打在"确实发生过写"的那一侧。实测：拒绝路径**不写桶**（与
+        // ContentOutletService#detail 里"占位投影同样按 viewerClass 分桶落缓存（只写不读）"
+        // 的注释相反，另记一条），放行读才写。所以先钉放行桶存在，再判"没有别的读者类别被写出来"
+        // ——顺序反过来写就会变成：整表为空时两条断言同时成立，一种很安静的假绿。
+        var keys = redis.keys("v2:content:" + SCHOOL_A + ":*:" + contentId);
+        assertThat(keys).as("放行读必须落桶，否则下面两条会因为压根没键而空转").isNotEmpty();
+        assertThat(keys.stream().filter(k -> k.contains(":UNVERIFIED:")).count())
+                .as("作者的放行投影就落在 UNVERIFIED 桶，且只此一条").isEqualTo(1L);
+        assertThat(keys.stream().filter(k -> !k.contains(":UNVERIFIED:")).toList())
+                .as("无权读者的投影不得出现在任何其他读者类别桶里").isEmpty();
 
         jdbc.update("UPDATE school_access_policy SET mode='OFF', policy_version=policy_version+1 "
                 + "WHERE school_id=?", SCHOOL_A);

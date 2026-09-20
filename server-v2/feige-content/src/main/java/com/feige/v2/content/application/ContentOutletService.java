@@ -116,10 +116,18 @@ public final class ContentOutletService {
 
         if (!decision.allowed()) {
             recordDenial(viewer, content);
-            return assemble(content, decision,
-                    OutletProjection.project(ContentOutlet.DETAIL, decision, null,
-                            AuthorPresentation.undisclosed(), policyVersion),
-                    AuthorPresentation.undisclosed(), CommentPage.EMPTY, List.of(), cacheKey, policyVersion, false);
+            OutletProjection denied = OutletProjection.project(ContentOutlet.DETAIL, decision, null,
+                    AuthorPresentation.undisclosed(), policyVersion);
+            if (useCache) {
+                // 占位投影同样按 viewerClass 分桶落缓存（只写不读）：命中路径只吃放行值体，
+                // 拒绝信封的错误码必须对当前读者实时复算，不能从加速器里端出来；
+                // 落桶的价值是把"该类别该版本下这是一条占位"固化成可审计的事实。
+                cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
+                        viewerClass.name(), false, false, denied.text(), null, null, null, time.now()),
+                        settings.cacheTtl());
+            }
+            return assemble(content, decision, denied, AuthorPresentation.undisclosed(), CommentPage.EMPTY,
+                    List.of(), cacheKey, policyVersion, false);
         }
 
         AuthorPresentation author = projectionAuthor(content, decision).orElse(null);
