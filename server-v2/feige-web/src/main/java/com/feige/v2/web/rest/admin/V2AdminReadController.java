@@ -74,58 +74,58 @@ public class V2AdminReadController {
     }
 
     @GetMapping("/boards")
-    public AdminRowListView boards(@RequestParam(required = false) String cursor,
-                                   @RequestParam(defaultValue = "20") int limit,
-                                   HttpServletRequest request) {
-        return list("board", cursor, limit, request);
+    public BoardListView boards(@RequestParam(required = false) String cursor,
+                                @RequestParam(defaultValue = "20") int limit,
+                                HttpServletRequest request) {
+        return boardsView("board", cursor, limit, request);
     }
 
     @GetMapping("/announcements")
-    public AdminRowListView announcements(@RequestParam(required = false) String cursor,
-                                          @RequestParam(defaultValue = "20") int limit,
-                                          @RequestParam(required = false) String state,
-                                          HttpServletRequest request) {
-        return list("announcement", cursor, limit, request);
+    public AnnouncementListView announcements(@RequestParam(required = false) String cursor,
+                                              @RequestParam(defaultValue = "20") int limit,
+                                              @RequestParam(required = false) String state,
+                                              HttpServletRequest request) {
+        return announcementsView("announcement", cursor, limit, request);
     }
 
     @GetMapping("/pages")
-    public AdminRowListView pages(@RequestParam(required = false) String cursor,
-                                  @RequestParam(defaultValue = "20") int limit,
-                                  @RequestParam(required = false) String state,
-                                  HttpServletRequest request) {
-        return list("page", cursor, limit, request);
+    public PageTemplateListView pages(@RequestParam(required = false) String cursor,
+                                      @RequestParam(defaultValue = "20") int limit,
+                                      @RequestParam(required = false) String state,
+                                      HttpServletRequest request) {
+        return pagesView("page", cursor, limit, request);
     }
 
     @GetMapping("/activities")
-    public AdminRowListView activities(@RequestParam(required = false) String cursor,
+    public ActivityListView activities(@RequestParam(required = false) String cursor,
                                        @RequestParam(defaultValue = "20") int limit,
                                        @RequestParam(required = false) String state,
                                        HttpServletRequest request) {
-        return list("activity", cursor, limit, request);
+        return activitiesView("activity", cursor, limit, request);
     }
 
     @GetMapping("/courses")
-    public AdminRowListView courses(@RequestParam(required = false) String cursor,
-                                    @RequestParam(defaultValue = "20") int limit,
-                                    @RequestParam(required = false) String keyword,
-                                    HttpServletRequest request) {
-        return list("course", cursor, limit, request);
+    public CourseListView courses(@RequestParam(required = false) String cursor,
+                                  @RequestParam(defaultValue = "20") int limit,
+                                  @RequestParam(required = false) String keyword,
+                                  HttpServletRequest request) {
+        return coursesView("course", cursor, limit, request);
     }
 
     @GetMapping("/ratings")
-    public AdminRowListView ratings(@RequestParam(required = false) String cursor,
-                                    @RequestParam(defaultValue = "20") int limit,
-                                    @RequestParam(required = false) String state,
-                                    HttpServletRequest request) {
-        return list("rating", cursor, limit, request);
+    public RatingListView ratings(@RequestParam(required = false) String cursor,
+                                  @RequestParam(defaultValue = "20") int limit,
+                                  @RequestParam(required = false) String state,
+                                  HttpServletRequest request) {
+        return ratingsView("rating", cursor, limit, request);
     }
 
     @GetMapping("/feedback")
-    public AdminRowListView feedback(@RequestParam(required = false) String cursor,
+    public FeedbackListView feedback(@RequestParam(required = false) String cursor,
                                      @RequestParam(defaultValue = "20") int limit,
                                      @RequestParam(required = false) String state,
                                      HttpServletRequest request) {
-        return list("feedback", cursor, limit, request);
+        return feedbacksView("feedback", cursor, limit, request);
     }
 
     private AdminRowListView list(String subjectType, String cursor, int limit, HttpServletRequest request) {
@@ -133,6 +133,12 @@ public class V2AdminReadController {
         CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, subjectType, parseCursor(cursor), limit);
         return new AdminRowListView(page.items().stream().map(V2AdminReadController::toView).toList(),
                 page.nextCursor(), page.hasMore());
+    }
+
+    /** 七条已类型化的路由共用：租户收窄与游标翻页仍走 AdminQueryService 唯一关口。 */
+    private CursorPage<AdminRow> page(String subjectType, String cursor, int limit, HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        return adminQueries.listWithinTenant(actor, subjectType, parseCursor(cursor), limit);
     }
 
     public record AdminRowListView(List<AdminRowView> items, String nextCursor, boolean hasMore) {
@@ -143,6 +149,174 @@ public class V2AdminReadController {
     }
 
     public record AdminFieldView(String value, boolean masked) {
+    }
+
+    // -------------------------------------------------------------- 类型化行视图（Task 11 第一批）
+
+    /** 契约 {@code Board}：state 由 active 位推导（表上无 state 列）。 */
+    public record BoardView(String id, String tenantId, String name, String state, Integer sortIndex) {
+    }
+
+    public record BoardListView(List<BoardView> items, String nextCursor, boolean hasMore) {
+    }
+
+    private BoardListView boardsView(String subjectType, String cursor, int limit, HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        return new BoardListView(page.items().stream().map(this::boardView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private BoardView boardView(AdminRow row) {
+        return new BoardView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                field(row, "name"), row.state(), integer(row, "sortIndex"));
+    }
+
+    /** 契约 {@code Announcement}：publishedAt/offlineAt 由 publish_at/expire_at 转 UTC 时刻。 */
+    public record AnnouncementListView(List<AnnouncementView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record AnnouncementView(String id, String tenantId, String title, String state, Instant publishedAt,
+                                   Instant offlineAt) {
+    }
+
+    private AnnouncementListView announcementsView(String subjectType, String cursor, int limit,
+                                                   HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        return new AnnouncementListView(page.items().stream().map(this::announcementView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private AnnouncementView announcementView(AdminRow row) {
+        return new AnnouncementView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                field(row, "title"), row.state(), instant(row, "publishedAt"), instant(row, "offlineAt"));
+    }
+
+    /** 契约 {@code PageTemplate}：key 即 slug（页面的稳定标识），version 是当前修订号。 */
+    public record PageTemplateListView(List<PageTemplateView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record PageTemplateView(String id, String tenantId, String key, String name, Integer version,
+                                   String state) {
+    }
+
+    private PageTemplateListView pagesView(String subjectType, String cursor, int limit,
+                                           HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        return new PageTemplateListView(page.items().stream().map(this::pageView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private PageTemplateView pageView(AdminRow row) {
+        return new PageTemplateView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                field(row, "key"), field(row, "name"), integer(row, "version"), row.state());
+    }
+
+    /** 契约 {@code Activity}：startsAt/endsAt/capacity/ticketAmountMinor/currency 均为表上事实列。 */
+    public record ActivityListView(List<ActivityView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record ActivityView(String id, String tenantId, String title, String state, Instant startsAt,
+                               Instant endsAt, Integer capacity, Long ticketAmountMinor, String currency) {
+    }
+
+    private ActivityListView activitiesView(String subjectType, String cursor, int limit,
+                                            HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        return new ActivityListView(page.items().stream().map(this::activityView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private ActivityView activityView(AdminRow row) {
+        return new ActivityView(row.recordId().value(), V2Wire.tenant(row.tenantId()), field(row, "title"),
+                row.state(), instant(row, "startsAt"), instant(row, "endsAt"), integer(row, "capacity"),
+                longField(row, "ticketAmountMinor"), field(row, "currency"));
+    }
+
+    /** 契约 {@code Course}：creditBps = credit × 10000（基点），无学分时不颁发。 */
+    public record CourseListView(List<CourseView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record CourseView(String id, String tenantId, String code, String name, Integer creditBps) {
+    }
+
+    private CourseListView coursesView(String subjectType, String cursor, int limit, HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        return new CourseListView(page.items().stream().map(this::courseView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private CourseView courseView(AdminRow row) {
+        String credit = field(row, "credit");
+        Integer creditBps = credit == null ? null
+                : new java.math.BigDecimal(credit).movePointRight(4).intValueExact();
+        return new CourseView(row.recordId().value(), V2Wire.tenant(row.tenantId()), field(row, "code"),
+                field(row, "name"), creditBps);
+    }
+
+    /** 契约 {@code Rating}：targetType 恒为 COURSE（course_rating 表只承载课程评分）。 */
+    public record RatingListView(List<RatingView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record RatingView(String id, String tenantId, String targetType, String targetId, Long scoreBps,
+                             String state, Instant createdAt, String raterUserId) {
+    }
+
+    private RatingListView ratingsView(String subjectType, String cursor, int limit, HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        return new RatingListView(page.items().stream().map(this::ratingView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private RatingView ratingView(AdminRow row) {
+        String score = field(row, "score");
+        Long scoreBps = score == null ? null
+                : new java.math.BigDecimal(score).movePointRight(4).longValueExact();
+        return new RatingView(row.recordId().value(), V2Wire.tenant(row.tenantId()), "COURSE",
+                field(row, "targetId"), scoreBps, row.state(), row.createdAt(), field(row, "raterUserId"));
+    }
+
+    /** 契约 {@code Feedback}：content/reply 是密文列，管理列表不下发（详情走专用解密出口）。 */
+    public record FeedbackListView(List<FeedbackView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record FeedbackView(String id, String tenantId, String category, String state, Instant createdAt,
+                               String submitterUserId) {
+    }
+
+    private FeedbackListView feedbacksView(String subjectType, String cursor, int limit,
+                                           HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        return new FeedbackListView(page.items().stream().map(this::feedbackView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private FeedbackView feedbackView(AdminRow row) {
+        return new FeedbackView(row.recordId().value(), V2Wire.tenant(row.tenantId()), field(row, "category"),
+                row.state(), row.createdAt(), field(row, "submitterUserId"));
+    }
+
+    // ------------------------------------------------------------------ 字段表访问
+
+    private static String field(AdminRow row, String name) {
+        return row.fields().stream().filter(f -> f.name().equals(name)).findFirst()
+                .map(com.feige.v2.platform.port.AdminReadGateway.AdminField::value).orElse(null);
+    }
+
+    private static Integer integer(AdminRow row, String name) {
+        String value = field(row, name);
+        return value == null ? null : Integer.valueOf(value);
+    }
+
+    private static Long longField(AdminRow row, String name) {
+        String value = field(row, name);
+        return value == null ? null : Long.valueOf(value);
+    }
+
+    /** 通用行的字段值是 UTC 挂钟的 LocalDateTime 字符串；契约时刻一律带 Z。 */
+    private static Instant instant(AdminRow row, String name) {
+        String value = field(row, name);
+        return value == null ? null
+                : java.time.LocalDateTime.parse(value).atZone(java.time.ZoneOffset.UTC).toInstant();
     }
 
     // ------------------------------------------------------------------ 审计日志
@@ -167,8 +341,8 @@ public class V2AdminReadController {
     }
 
     public record AuditLogView(String id, String actorId, String actorRole, String tenantId, String action,
-                               String targetType, String targetId, String reason, String ipMasked, String traceId,
-                               Instant occurredAt) {
+                               String targetType, String targetId, String state, String reason, String ipMasked,
+                               String traceId, Instant occurredAt) {
     }
 
     // ------------------------------------------------------------------ 统计总览
@@ -219,9 +393,11 @@ public class V2AdminReadController {
     }
 
     private static AuditLogView toView(OperationAuditEntry entry) {
+        // state 恒为 APPLIED：operation_audit 的唯一写入方是 AdminAuditService.record，
+        // 它只在动作成功执行后落行；DENIED/FAILED 形态随审计矩阵扩展时补列。
         return new AuditLogView(entry.id().value(), entry.actorId().value(),
                 entry.actorRole() == null ? null : entry.actorRole().name(), V2Wire.tenant(entry.tenantId()), entry.action(),
-                entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(), entry.reason(),
+                entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(), "APPLIED", entry.reason(),
                 entry.ipPrefix(), entry.traceId(), entry.occurredAt());
     }
 

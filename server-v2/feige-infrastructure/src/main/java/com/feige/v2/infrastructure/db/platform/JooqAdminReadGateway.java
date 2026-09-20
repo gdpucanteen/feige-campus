@@ -83,22 +83,84 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             field(name("score"), java.math.BigDecimal.class);
     private static final Field<String> NO_STATE = DSL.val("-");
 
+    /** 主域 subject 的投影列（契约字段名直接做字段表键名，交付层映射一一对应）。 */
+    private static final Field<String> F_NAME = field(name("name"), String.class);
+    private static final Field<Integer> F_SORT_ORDER = field(name("sort_order"), Integer.class);
+    private static final Field<Integer> F_ACTIVE = field(name("active"), Integer.class);
+    private static final Field<String> F_CODE = field(name("code"), String.class);
+    private static final Field<String> F_SLUG = field(name("slug"), String.class);
+    private static final Field<Integer> F_VERSION = field(name("version"), Integer.class);
+    private static final Field<java.math.BigDecimal> F_CREDIT = field(name("credit"), java.math.BigDecimal.class);
+    private static final Field<LocalDateTime> F_START_AT = field(name("start_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> F_END_AT = field(name("end_at"), LocalDateTime.class);
+    private static final Field<java.math.BigDecimal> F_FEE = field(name("fee_minor"), java.math.BigDecimal.class);
+    private static final Field<String> F_CURRENCY = field(name("currency"), String.class);
+    private static final Field<byte[]> F_COURSE_ID = field(name("course_id"), byte[].class);
+    private static final Field<byte[]> F_ACCOUNT_ID = field(name("account_id"), byte[].class);
+    private static final Field<LocalDateTime> F_PUBLISH_AT = field(name("publish_at"), LocalDateTime.class);
+    /** board 无 state 列：active 位即上下架状态（1=ACTIVE）。 */
+    private static final Field<String> BOARD_STATE =
+            DSL.field("case when active = 1 then 'ACTIVE' else 'INACTIVE' end", String.class);
+
     private static final Map<String, SubjectSpec> SUBJECTS = buildSubjects();
 
     private static Map<String, SubjectSpec> buildSubjects() {
         // FEEDBACK_TICKET 的 contact_ciphertext 永远不进 SELECT；以 masked 占位行登记给导出门禁核对
-        return Map.of(
-                "FEEDBACK_TICKET", new SubjectSpec(table(name("feedback_ticket")), F_ID, F_TENANT, F_STATE,
+        return Map.ofEntries(
+                Map.entry("FEEDBACK_TICKET", new SubjectSpec(table(name("feedback_ticket")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_KIND, "kind", false),
-                                new FieldProjection(null, "contact_ciphertext", true))),
-                "ANNOUNCEMENT", new SubjectSpec(table(name("announcement")), F_ID, F_TENANT, F_STATE,
-                        F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false))),
-                "AD_SLOT", new SubjectSpec(table(name("ad_slot")), F_ID, F_TENANT, F_STATE,
-                        F_CREATED, List.of(new FieldProjection(F_PLACEMENT, "placement", false))),
-                "COURSE_RATING", new SubjectSpec(table(name("course_rating")), F_ID, F_TENANT, F_STATE,
-                        F_CREATED, List.of(new FieldProjection(F_SCORE, "score", false))),
-                "COURSE_MATERIAL", new SubjectSpec(table(name("course_material")), F_ID, F_TENANT, NO_STATE,
-                        F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false))));
+                                new FieldProjection(null, "contact_ciphertext", true)))),
+                Map.entry("ANNOUNCEMENT", new SubjectSpec(table(name("announcement")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false)))),
+                Map.entry("AD_SLOT", new SubjectSpec(table(name("ad_slot")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_PLACEMENT, "placement", false)))),
+                Map.entry("COURSE_RATING", new SubjectSpec(table(name("course_rating")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_SCORE, "score", false)))),
+                Map.entry("COURSE_MATERIAL", new SubjectSpec(table(name("course_material")), F_ID, F_TENANT, NO_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false)))),
+                // ---- 管理端主域路由（小写键 = 控制器传入的 subjectType，见 V2AdminReadController）----
+                Map.entry("board", new SubjectSpec(table(name("board")), F_ID, F_TENANT, BOARD_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_NAME, "name", false),
+                                new FieldProjection(F_SORT_ORDER, "sortIndex", false),
+                                new FieldProjection(F_CODE, "code", false)))),
+                Map.entry("announcement", new SubjectSpec(table(name("announcement")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false),
+                                new FieldProjection(F_PUBLISH_AT, "publishedAt", false),
+                                new FieldProjection(field(name("expire_at"), LocalDateTime.class),
+                                        "offlineAt", false)))),
+                Map.entry("page", new SubjectSpec(table(name("page_template")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_SLUG, "key", false),
+                                new FieldProjection(F_NAME, "name", false),
+                                new FieldProjection(field(name("version"), Integer.class), "version", false)))),
+                Map.entry("activity", new SubjectSpec(table(name("activity")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false),
+                                new FieldProjection(F_START_AT, "startsAt", false),
+                                new FieldProjection(F_END_AT, "endsAt", false),
+                                new FieldProjection(field(name("capacity"), Integer.class), "capacity", false),
+                                new FieldProjection(field(name("fee_minor"), Long.class), "ticketAmountMinor", false),
+                                new FieldProjection(F_CURRENCY, "currency", false)))),
+                Map.entry("course", new SubjectSpec(table(name("course")), F_ID, F_TENANT, NO_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_CODE, "code", false),
+                                new FieldProjection(F_NAME, "name", false),
+                                new FieldProjection(F_CREDIT, "credit", false)))),
+                Map.entry("rating", new SubjectSpec(table(name("course_rating")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_SCORE, "score", false),
+                                new FieldProjection(F_COURSE_ID, "targetId", false),
+                                new FieldProjection(field(name("account_id"), byte[].class),
+                                        "raterUserId", false)))),
+                Map.entry("feedback", new SubjectSpec(table(name("feedback_ticket")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_KIND, "category", false),
+                                new FieldProjection(field(name("account_id"), byte[].class),
+                                        "submitterUserId", false)))),
+                Map.entry("user", new SubjectSpec(table(name("account")), F_ID,
+                        field(name("home_school_id"), Long.class), field(name("status"), String.class),
+                        F_CREATED, List.of(new FieldProjection(field(name("display_name"), String.class),
+                                "nickname", false),
+                                new FieldProjection(field(name("phone_hmac_index"), String.class), "phone", true)))),
+                Map.entry("content", new SubjectSpec(table(name("content")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(F_KIND, "kind", false),
+                                new FieldProjection(F_TITLE, "title", false),
+                                new FieldProjection(field(name("author_id"), byte[].class), "authorId", false)))));
     }
 
     private final DSLContext dsl;
@@ -173,6 +235,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 continue;
             }
             Object value = row.get(projection.field());
+            if (value instanceof byte[] bytes) {
+                // BINARY(16) 主键列投影为 UUID 字符串（PublicId 线格式），而不是 JDBC 的字节串
+                value = com.feige.v2.infrastructure.db.UuidBytes.fromBytes(bytes).toString();
+            }
             fields.add(new AdminField(projection.name(), value == null ? null : String.valueOf(value),
                     false));
         }
