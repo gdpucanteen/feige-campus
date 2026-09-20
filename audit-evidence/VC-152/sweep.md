@@ -61,3 +61,16 @@
 - 运行时间戳 ✓（hitlist 首行）；分母 ✓；命中清单 ✓（0 实质缺陷，31 处逐条定性在案）；
 - 命中项立卡 ✓（无需立卡——0 缺陷；探针改进项留在本文件，不顺手改生产代码）；
 - 边界：P-5 限仓储层；P-2 限 server-v2（approval 半区归 L1）。
+
+## 【收回声明】2026-09-21 04:3x +08:00 —— ConcurrentRefundTest「已定性关闭」结论被证伪
+
+本文件上文"ConcurrentRefundTest 历史疑点定性关闭（…连跑 5×5 全绿）"的结论**不成立，公开收回**：
+同日的全量单测（`mvn -o clean test`，11 模块负载条件）中该用例真实翻红
+（`concurrentIdenticalSettlementSettlesOnce:164 恰好一次真实资金移动`，transcript 见
+`audit-evidence/VC-154/red-before-fix.txt`）。教训按 §4 判据 7 记录：**单跑稳定 ≠ 全量稳定**，
+5×5 单跑样本不足以关闭一个负载相关的 flaky。
+
+真正根因（VC-154）：`MoneyWorld.unitOfWork = Passthrough` 无法建模事务隔离与回滚——并发线程
+读到彼此未提交的中间态（REQUESTED 未 SETTLED 的在途结算单）后双双投递分录；生产上该竞争由
+READ COMMITTED + 行锁 + 唯一键 + 失败回滚裁决。修复 = MoneyWorld 换串行化事务替身
+（详见 HANDOFF §25.7）。"恰好一次资金事实"这个性质本身在生产语义下成立，翻红是台架失真。

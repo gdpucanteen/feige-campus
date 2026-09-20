@@ -56,8 +56,32 @@ public final class MoneyWorld {
     public final MerchantRouting merchantRouting = MerchantRouting.forWechatFamily(
             Map.of(MERCHANT, TENANT), Map.of(TENANT, MERCHANT));
 
-    /** 内存端口无事务可言：真回滚语义在 MoneyTransactionAtomicityIT（真库）里证。 */
-    public final UnitOfWork unitOfWork = UnitOfWork.passthrough();
+    /**
+     * 测试台事务语义：<b>全量串行化</b>（同一时刻只允许一个事务在跑）。
+     *
+     * <p>不能再用 Passthrough：并发的资金用例（{@code ConcurrentRefundTest}）在 Passthrough 下
+     * 会读到彼此未提交的中间态——比如"REQUESTED 尚未 SETTLED"的在途结算单——于是两个线程都走
+     * 分录投递，而输家的分录在生产上本应随事务回滚（READ COMMITTED 看不到未提交行 + 行锁 +
+     * 唯一键仲裁）。真回滚语义仍由真库证（MoneyTransactionAtomicityIT）；本替身消除的是
+     * "读到他人在途态"的假象，兑现内存端口"等价于数据库行锁语义"的承诺。
+     * 实测：全量单测负载下 Passthrough 偶发翻红"恰好一次真实资金移动"（VC-154 先红）。
+     */
+    public final UnitOfWork unitOfWork = serializingUnitOfWork();
+
+    private static UnitOfWork serializingUnitOfWork() {
+        java.util.concurrent.locks.ReentrantLock tx = new java.util.concurrent.locks.ReentrantLock();
+        return new UnitOfWork() {
+            @Override
+            public <T> T inTransaction(java.util.function.Supplier<T> action) {
+                tx.lock();
+                try {
+                    return action.get();
+                } finally {
+                    tx.unlock();
+                }
+            }
+        };
+    }
 
     public final InMemoryPorts.Ledger ledgerStore = new InMemoryPorts.Ledger();
     public final InMemoryPorts.Wallets walletStore = new InMemoryPorts.Wallets();
