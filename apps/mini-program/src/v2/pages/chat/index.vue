@@ -114,7 +114,8 @@ async function handleSend(): Promise<void> {
     sendingId.value = ''
     state.value = 'success'
   } catch (cause) {
-    sendError.value = cause instanceof V2ApiError && cause.code === 'CONTENT_VISIBILITY_DENIED'
+    // 私信准入拒绝的稳定码是 ACCESS_DENIED（§13.3：拒绝统一此码且不回带策略名）
+    sendError.value = cause instanceof V2ApiError && cause.code === 'ACCESS_DENIED'
       ? '对方设置了私信权限，无法发送'
       : errorTextOf(cause, '发送失败，消息未丢失，可重试')
     state.value = 'success'

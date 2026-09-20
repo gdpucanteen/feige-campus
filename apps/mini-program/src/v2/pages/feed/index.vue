@@ -86,6 +86,9 @@ const moreError = ref('')
 const exhausted = ref(false)
 
 let pager: CursorPager<Content> | null = null
+// 代际令牌：Tab 切换/刷新会使在飞的 load/loadMore 结果过期——
+// 慢网下旧 Tab 的响应晚于新 Tab 返回时，绝不允许它覆盖或追加进新列表
+let loadGeneration = 0
 
 function bodyOf(item: Content): string {
   if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
@@ -102,6 +105,7 @@ function buildPager(tab: TabKey): CursorPager<Content> {
 }
 
 async function load(): Promise<void> {
+  const generation = ++loadGeneration
   state.value = 'loading'
   errorText.value = ''
   moreError.value = ''
@@ -109,10 +113,12 @@ async function load(): Promise<void> {
   pager = buildPager(activeTab.value)
   try {
     const page = await pager.next()
+    if (generation !== loadGeneration) return
     items.value = page?.items ?? []
     exhausted.value = !page?.hasMore
     state.value = items.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
+    if (generation !== loadGeneration) return
     errorText.value = errorTextOf(cause, '内容加载失败')
     state.value = 'error'
   }
@@ -120,10 +126,12 @@ async function load(): Promise<void> {
 
 async function loadMore(): Promise<void> {
   if (!pager || loadingMore.value || exhausted.value || state.value !== 'success') return
+  const generation = loadGeneration
   loadingMore.value = true
   moreError.value = ''
   try {
     const page = await pager.next()
+    if (generation !== loadGeneration) return
     if (!page) {
       exhausted.value = true
       return
@@ -131,6 +139,7 @@ async function loadMore(): Promise<void> {
     items.value = [...items.value, ...page.items]
     exhausted.value = !page.hasMore
   } catch (cause) {
+    if (generation !== loadGeneration) return
     moreError.value = errorTextOf(cause, '加载更多失败')
   } finally {
     loadingMore.value = false

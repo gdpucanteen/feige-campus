@@ -35,7 +35,9 @@
         </view>
       </view>
 
-      <view v-if="moreError" class="v2-dm-list__more v2-dm-list__more--error">{{ moreError }}</view>
+      <view v-if="loadingMore" class="v2-dm-list__more">加载中…</view>
+      <view v-else-if="moreError" class="v2-dm-list__more v2-dm-list__more--error">{{ moreError }}</view>
+      <view v-else-if="hasMore" class="v2-dm-list__more" @tap="loadMore">加载更多</view>
     </view>
   </view>
 </template>
@@ -45,17 +47,22 @@
  * V2 平行实现：私信会话列表（/api/v2/dm/conversations）。
  * 只读列表 + 进入既有会话详情页；会话的"对方后来收紧私信策略"由后端在 open/send 强制，
  * 列表不预判权限（blocked 会话如实标注但不隐藏——事实如此渲染）。
+ * 游标分页走 client pager 封装；超过一页时提供显式"加载更多"。
  */
 import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { listDmConversations } from '../../services/api/content'
+import { listDmConversationsPager } from '../../services/api/content'
 import type { DmConversation } from '../../services/api/content'
 import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
 const moreError = ref('')
+const loadingMore = ref(false)
+const hasMore = ref(false)
 const conversations = ref<DmConversation[]>([])
+
+let pager: ReturnType<typeof listDmConversationsPager> | null = null
 
 function initialOf(conversation: DmConversation): string {
   const handle = conversation.peerHandle || ''
@@ -75,13 +82,34 @@ async function load(): Promise<void> {
   state.value = 'loading'
   errorText.value = ''
   moreError.value = ''
+  pager = listDmConversationsPager({ limit: 50 })
   try {
-    const page = await listDmConversations({ limit: 50 })
-    conversations.value = page.items
-    state.value = page.items.length === 0 ? 'empty' : 'success'
+    const page = await pager.next()
+    conversations.value = page?.items ?? []
+    hasMore.value = page?.hasMore ?? false
+    state.value = conversations.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
     errorText.value = errorTextOf(cause, '会话加载失败')
     state.value = 'error'
+  }
+}
+
+async function loadMore(): Promise<void> {
+  if (!pager || loadingMore.value || !hasMore.value || state.value !== 'success') return
+  loadingMore.value = true
+  moreError.value = ''
+  try {
+    const page = await pager.next()
+    if (!page) {
+      hasMore.value = false
+      return
+    }
+    conversations.value = [...conversations.value, ...page.items]
+    hasMore.value = page.hasMore
+  } catch (cause) {
+    moreError.value = errorTextOf(cause, '加载更多失败')
+  } finally {
+    loadingMore.value = false
   }
 }
 
@@ -89,8 +117,11 @@ defineExpose({
   state,
   errorText,
   moreError,
+  loadingMore,
+  hasMore,
   conversations,
   load,
+  loadMore,
   initialOf,
   unreadLabel,
   openChat,

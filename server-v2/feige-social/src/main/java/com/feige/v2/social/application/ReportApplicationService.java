@@ -94,6 +94,9 @@ TimeProvider time, UnitOfWork unitOfWork) {
     private Report decideInTx(SocialCommandContext ctx, PublicId reportId, Report.Status outcome, String reason) {
         Report report = reports.findById(reportId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("举报不存在"));
+        // 裁决是治理写：先确认这条举报属于当前学校，再动被举报对象。少了这一步，
+        // 任一管理员拿到别校的举报 ID 就能驳回它并把对方被折叠的评论放出来。
+        ctx.tenant().requireSameTenant(report.tenantId());
         Report decided = report.decide(ctx.actorId(), outcome, reason, time.now());
         reports.update(decided);
         if (outcome == Report.Status.REJECTED) {
@@ -147,7 +150,7 @@ TimeProvider time, UnitOfWork unitOfWork) {
             case CONTENT -> contentModeration.requestCollapse(targetId, reportId, ctx.actorId(),
                     "举报达到自动折叠阈值");
             case COMMENT -> {
-                commentService.foldByReport(targetId);
+                commentService.foldByReport(ctx, targetId);
                 yield true;
             }
             case USER -> false;
@@ -156,7 +159,7 @@ TimeProvider time, UnitOfWork unitOfWork) {
 
     private void releaseFold(SocialCommandContext ctx, Report report) {
         if (report.targetType() == ReactionTargetType.COMMENT) {
-            commentService.unfold(report.targetId());
+            commentService.unfold(ctx, report.targetId());
         } else if (report.targetType() == ReactionTargetType.CONTENT) {
             contentModeration.requestExpand(report.targetId(), report.reportId(), ctx.actorId(), "举报驳回，解除折叠");
         }

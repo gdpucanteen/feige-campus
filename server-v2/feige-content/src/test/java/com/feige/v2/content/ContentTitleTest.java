@@ -109,12 +109,14 @@ class ContentTitleTest {
         world.approve(contentId);
         long revisionBefore = world.contents.findById(contentId).orElseThrow().revision();
 
-        world.service.edit(writer("renamekey").context(), contentId,
+        world.service.edit(writer("rename-key").context(), contentId,
                 new ContentCommands.Edit(null, null, null, "改名后的标题"));
 
         Content edited = world.contents.findById(contentId).orElseThrow();
         assertThat(edited.toRecord().title()).isEqualTo("改名后的标题");
-        assertThat(world.outlets.detail(STRANGER, contentId).body().text()).isEqualTo(ContentFixtures.SECRET_BODY);
+        // 正文走存储层断言而不是出口：需审核的类型编辑后会回到 UNDER_REVIEW，
+        // 此时别的读者拿到的是策略占位——那是另一条既有规则，不是这次要验的东西。
+        assertThat(edited.persistedBodyForStorage()).isEqualTo(ContentFixtures.SECRET_BODY);
         assertThat(edited.revision()).isEqualTo(revisionBefore + 1);
     }
 
@@ -126,11 +128,11 @@ class ContentTitleTest {
                 ContentVisibilitySnapshot.Visibility.PUBLIC, ContentType.POST);
         world.approve(contentId);
 
-        world.service.edit(writer("keepkey").context(), contentId,
+        world.service.edit(writer("keep-title").context(), contentId,
                 new ContentCommands.Edit("新正文", null, null, null));
         assertThat(world.contents.findById(contentId).orElseThrow().toRecord().title()).isEqualTo(TITLE);
 
-        world.service.edit(writer("clearkey").context(), contentId,
+        world.service.edit(writer("clear-title").context(), contentId,
                 new ContentCommands.Edit(null, null, null, "   "));
         assertThat(world.contents.findById(contentId).orElseThrow().toRecord().title()).isNull();
     }

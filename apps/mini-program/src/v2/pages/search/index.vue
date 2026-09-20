@@ -60,6 +60,8 @@ import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, type PagePhase } from '../share
 const state = ref<PagePhase>('empty')
 const errorText = ref('')
 const query = ref('')
+// 失败重试必须记住搜索词：用户在失败后清空输入框时，"重试"按钮仍应重放上一次搜索
+const lastQuery = ref('')
 const searched = ref(false)
 const items = ref<Content[]>([])
 
@@ -74,8 +76,9 @@ function openDetail(contentId: string): void {
 }
 
 async function handleSearch(): Promise<void> {
-  const keyword = query.value.trim()
+  const keyword = query.value.trim() || lastQuery.value
   if (!keyword || state.value === 'loading') return
+  lastQuery.value = keyword
   state.value = 'loading'
   errorText.value = ''
   try {

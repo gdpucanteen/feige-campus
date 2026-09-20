@@ -236,9 +236,15 @@ public final class CommentApplicationService {
         comments.update(comment, expected);
     }
 
-    /** 举报联动折叠：只改可见性，事实与原文都保留，供申诉与审计。 */
-    public void foldByReport(PublicId commentId) {
+    /**
+     * 举报联动折叠：只改可见性，事实与原文都保留，供申诉与审计。
+     *
+     * <p>与 {@link #hideByModeration} 同样要求同校——治理动作（含被举报阈值顺带触发的这一次）
+     * 不能跨校改写别人的评论。
+     */
+    public void foldByReport(SocialCommandContext ctx, PublicId commentId) {
         Comment comment = load(commentId);
+        ctx.tenant().requireSameTenant(comment.tenantId());
         if (!comment.readableByReaders()) {
             return;
         }
@@ -247,8 +253,10 @@ public final class CommentApplicationService {
         comments.update(comment, expected);
     }
 
-    public void unfold(PublicId commentId) {
+    /** 解除举报折叠：同样把住同校，否则一条别校的举报 ID 就能把别人被折叠的评论放出来。 */
+    public void unfold(SocialCommandContext ctx, PublicId commentId) {
         Comment comment = load(commentId);
+        ctx.tenant().requireSameTenant(comment.tenantId());
         if (comment.status() != CommentStatus.HIDDEN_BY_REPORT) {
             return;
         }

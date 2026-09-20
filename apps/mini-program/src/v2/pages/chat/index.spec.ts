@@ -126,13 +126,13 @@ describe('v2 私聊会话页', () => {
     wrapper.unmount()
   })
 
-  it('CONTENT_VISIBILITY_DENIED 发送失败 → 私信权限专属文案', async () => {
+  it('ACCESS_DENIED 发送失败（§13.3 私信准入统一码）→ 私信权限专属文案', async () => {
     contentApi.listDmMessages.mockResolvedValue({
       items: [message('m-1', 'u-other', '在吗')],
       nextCursor: null,
       hasMore: false,
     })
-    contentApi.sendDmMessage.mockRejectedValue(apiError('CONTENT_VISIBILITY_DENIED', '无权限'))
+    contentApi.sendDmMessage.mockRejectedValue(apiError('ACCESS_DENIED', '对方设置了私信准入范围'))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { draft: string; sendError: string; handleSend: () => Promise<void> }
     vm.draft = '你好'

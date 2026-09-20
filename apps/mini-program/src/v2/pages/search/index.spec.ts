@@ -104,7 +104,7 @@ describe('v2 内容搜索页', () => {
     guarded.unmount()
   })
 
-  it('搜索失败（信封错误）→ error 展示服务端 message', async () => {
+  it('搜索失败（信封错误）→ error 展示服务端 message；清空输入后重试仍按原关键词重放', async () => {
     contentApi.searchContents.mockRejectedValue(new V2ApiError({
       code: 'VALIDATION_FAILED', number: 10_001, httpStatus: 400,
       message: '关键词过长', traceId: 't', retryable: false, details: {}, envelope: true,
@@ -115,6 +115,12 @@ describe('v2 内容搜索页', () => {
     await vm.handleSearch()
     expect(vm.state).toBe('error')
     expect(vm.errorText).toBe('关键词过长')
+
+    // 用户放弃修改、清空输入框后点重试：应按上一次的关键词重放，而不是静默无操作
+    vm.query = ''
+    await vm.handleSearch()
+    expect(contentApi.searchContents).toHaveBeenCalledTimes(2)
+    expect(contentApi.searchContents.mock.calls[1][0]).toMatchObject({ q: '关键词' })
     wrapper.unmount()
   })
 })
