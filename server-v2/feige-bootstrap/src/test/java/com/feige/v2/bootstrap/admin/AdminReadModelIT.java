@@ -1,6 +1,7 @@
 package com.feige.v2.bootstrap.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.ByteBuffer;
@@ -8,7 +9,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -254,6 +257,88 @@ class AdminReadModelIT {
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 
+    // ------------------------------------------------------------------ 全 subject 遍历与统计总览
+
+    /**
+     * 分母取自注册表本身：新增 subject 只要进注册表就被这条用例在真库上 SELECT 一次。
+     *
+     * <p>这条用例存在的理由是三个已经在现网 500 的 subject：{@code board} 与 {@code activity}
+     * 表上根本没有 {@code created_at} 列，{@code ad_slot} 也没有——照抄别的 subject 的投影后，
+     * MySQL 在解析阶段就报 Unknown column，而 mock 台架（喂预造 AdminRow）全绿。
+     * 空库也照样能证：列名解析与谓词都发生在有行之前。
+     */
+    @Test
+    @DisplayName("每个登记的 subject 都必须能在真库上跑通列表与导出：列形状错就是那条路由现网 500")
+    void everyRegisteredSubjectIsExecutableOnRealSchema() {
+        java.util.Set<String> subjects = read.subjectTypes();
+        // 两族键名各有现役调用方：小写 = 管理端列表路由，大写 = 导出任务（ExportJob.subjectType）
+        assertThat(subjects).as("注册表本身就是遍历的分母，不能靠人记得补用例")
+                .contains("user", "content", "order", "board", "activity", "course", "page",
+                        "announcement", "rating", "feedback", "FEEDBACK_TICKET", "AD_SLOT");
+
+        for (String subject : subjects) {
+            String label = subject;
+            assertThatCode(() -> read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), subject, null, 10))
+                    .as("列表查询在真库上跑不通：" + label).doesNotThrowAnyException();
+            assertThatCode(() -> read.exportBatch(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), subject,
+                    null, 10)).as("导出批次在真库上跑不通：" + label).doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    @DisplayName("没有创建时刻列的 subject 不接受按时间窗统计：静默丢掉时间窗会给出一个假的总数")
+    void statsTimeWindowOnSubjectWithoutCreatedAtFailsLoudly() {
+        assertThatThrownBy(() -> read.stats(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "board", T0,
+                T0.plusSeconds(3600)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(failure -> ((V2Exception) failure).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+
+        assertThat(read.stats(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "board", null, null))
+                .as("不设窗口时按行统计仍然可用（board 的行是真实存在的）")
+                .allSatisfy(row -> assertThat(row.tenantId()).isEqualTo(TENANT));
+    }
+
+    @Test
+    @DisplayName("统计总览七个指标各自口径可核：存量不看窗口，流水看 [from,to)，两张订单表的钱要数到一起")
+    void overviewMetricsReportEachDeclaredMetric() {
+        // 独立租户：容器在整类用例间共享，只有把 scope 收到自己的租户上，"等于几"这种断言才有意义
+        long home = 7303L;
+        insertContent(home, "PUBLISHED", T0.minusSeconds(86400), null);
+        insertContent(home, "DRAFT", T0.plusSeconds(60), null);
+        insertContent(home, "PUBLISHED", T0.plusSeconds(120), null);
+        insertSession(home, PublicId.random(), "ACTIVE", T0.minusSeconds(60));
+        PublicId repeatAccount = PublicId.random();
+        insertSession(home, repeatAccount, "ACTIVE", T0.minusSeconds(30));
+        insertSession(home, repeatAccount, "ACTIVE", T0.minusSeconds(20));
+        insertSession(home, PublicId.random(), "REVOKED", T0.minusSeconds(10));
+        insertVerification(home, T0.minusSeconds(120));
+        insertVerification(home, T0.minusSeconds(7200));
+        insertSecondhandOrder(home, PublicId.random(), PublicId.random());
+        insertErrandOrder(home, PublicId.random(), PublicId.random());
+        insertRefund(home, 3500L, "SUCCEEDED", T0.minusSeconds(60));
+        insertRefund(home, 9999L, "FAILED", T0.minusSeconds(60));
+
+        Map<String, Long> metrics = new LinkedHashMap<>();
+        read.overviewMetrics(AdminReadGateway.TenantScoped.self(home, OPERATOR), T0.minusSeconds(3600),
+                T0.plusSeconds(3600)).forEach(row -> metrics.merge(row.metric(), row.value(), Long::sum));
+
+        assertThat(metrics).containsOnlyKeys("publishedContentCount", "newContentCount", "activeUserCount",
+                "newVerificationCount", "orderCount", "gmvAmountMinor", "refundAmountMinor");
+        assertThat(metrics.get("publishedContentCount")).as("存量：只数 PUBLISHED，且不看窗口").isEqualTo(2L);
+        assertThat(metrics.get("newContentCount")).as("流水：窗口内新建，与状态无关；窗口外那条不算").isEqualTo(2L);
+        assertThat(metrics.get("activeUserCount")).as("按不同账号去重，已吊销会话不计").isEqualTo(2L);
+        assertThat(metrics.get("newVerificationCount")).as("窗口外的送审不能算进本段").isEqualTo(1L);
+        assertThat(metrics.get("orderCount")).as("二手与跑腿都要进同一个数").isEqualTo(2L);
+        assertThat(metrics.get("gmvAmountMinor")).as("成交额 = 两表已支付金额之和（1000 + 1200）").isEqualTo(2200L);
+        assertThat(metrics.get("refundAmountMinor")).as("只累加成功的退款").isEqualTo(3500L);
+
+        assertThat(read.overviewMetrics(AdminReadGateway.TenantScoped.self(9999L, OPERATOR),
+                T0.minusSeconds(3600), T0.plusSeconds(3600)))
+                .as("换一个租户就一个都数不到：总览同样受 scope 收窄，不是全站汇总")
+                .allSatisfy(row -> assertThat(row.value()).isZero());
+    }
+
     // ------------------------------------------------------------------ 审计：真表往返
 
     @Test
@@ -447,6 +532,46 @@ class AdminReadModelIT {
         return id;
     }
 
+    /** 总览用例用：状态与创建时刻都能指定（"存量"与"流水"两种口径靠这两列分开）。 */
+    private static void insertContent(long tenantId, String state, Instant createdAt, Instant submittedAt) {
+        jdbc.update("INSERT INTO content (id, tenant_id, author_id, kind, state, title, visibility, anonymous,"
+                + " author_verification, policy_version, reply_policy, pinned, version, submitted_at,"
+                + " created_at, updated_at)"
+                + " VALUES (?, ?, ?, 'POST', ?, 'overview seed', 'SCHOOL_ONLY', 0, 'VERIFIED', 1, 'ANYONE', 0,"
+                + " 1, ?, ?, ?)",
+                bytes(PublicId.random()), tenantId, bytes(PublicId.random()), state,
+                submittedAt == null ? null : utc(submittedAt), utc(createdAt), utc(createdAt));
+    }
+
+    private static void insertSession(long tenantId, PublicId accountId, String status, Instant issuedAt) {
+        jdbc.update("INSERT INTO device_session (id, tenant_id, account_id, device_fingerprint,"
+                + " refresh_token_hash, family_id, issued_at, expires_at, status, version)"
+                + " VALUES (?, ?, ?, 'fp-overview', ?, ?, ?, ?, ?, 1)",
+                bytes(PublicId.random()), tenantId, bytes(accountId), uniqueTokenHash(),
+                bytes(PublicId.random()), utc(issuedAt), utc(issuedAt.plusSeconds(7200)), status);
+    }
+
+    /** 唯一键（会话的 refresh_token_hash、认证的 tenant+hmac）上的固定串插第二行就撞：那是夹具的毛病。 */
+    private static String uniqueTokenHash() {
+        return UUID.randomUUID().toString().replace("-", "").repeat(2);
+    }
+
+    private static void insertVerification(long tenantId, Instant appliedAt) {
+        jdbc.update("INSERT INTO student_verification (id, tenant_id, account_id, status, verification_type,"
+                + " verification_source, student_number_digest, student_number_hmac, applied_at, version)"
+                + " VALUES (?, ?, ?, 'PENDING', 'STUDENT_ID', 'SELF_APPLY', ?, ?, ?, 1)",
+                bytes(PublicId.random()), tenantId, bytes(PublicId.random()),
+                "digest".getBytes(StandardCharsets.UTF_8), uniqueTokenHash(), utc(appliedAt));
+    }
+
+    private static void insertRefund(long tenantId, long amountMinor, String state, Instant createdAt) {
+        jdbc.update("INSERT INTO refund_order (id, tenant_id, payment_order_id, amount_minor, currency, state,"
+                + " reason, business_event_id, requested_by, created_at)"
+                + " VALUES (?, ?, ?, ?, 'CNY', ?, 'overview seed refund', ?, ?, ?)",
+                bytes(PublicId.random()), tenantId, bytes(PublicId.random()), amountMinor, state,
+                "ovw-" + UUID.randomUUID(), bytes(OPERATOR), utc(createdAt));
+    }
+
     /** 作者列的期望值取自库里那一行本身：拿测试自己造的 id 反推等于自证。 */
     private static String authorOf(PublicId contentId) {
         byte[] raw = jdbc.queryForObject("SELECT author_id FROM content WHERE id = ?", byte[].class,
@@ -473,6 +598,10 @@ class AdminReadModelIT {
     }
 
     private static PublicId insertErrandOrder(PublicId rider, PublicId publisher) {
+        return insertErrandOrder(TENANT, rider, publisher);
+    }
+
+    private static PublicId insertErrandOrder(long tenantId, PublicId rider, PublicId publisher) {
         PublicId id = PublicId.random();
         jdbc.update("INSERT INTO errand_order (id, tenant_id, order_no, campus_id, requester_id, rider_id,"
                 + " required_rider_tier, distance_meters, service_window_start, service_window_end,"
@@ -481,7 +610,7 @@ class AdminReadModelIT {
                 + " created_at, updated_at)"
                 + " VALUES (?, ?, ?, ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 'CNY', 1000, 200, 'A1',"
                 + " 'B2', 'ACCEPTED', 'PAID', 'NOT_SETTLED', 1, ?, ?)",
-                bytes(id), TENANT, "ER-" + id.value(), bytes(PublicId.random()), bytes(publisher),
+                bytes(id), tenantId, "ER-" + id.value(), bytes(PublicId.random()), bytes(publisher),
                 bytes(rider), utc(T0.plusSeconds(60)), utc(T0.plusSeconds(3600)), utc(T0), utc(T0));
         return id;
     }

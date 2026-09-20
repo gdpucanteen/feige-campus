@@ -208,27 +208,10 @@ public class V2AdminReadController {
         return feedbacksView("feedback", cursor, limit, request);
     }
 
-    private AdminRowListView list(String subjectType, String cursor, int limit, HttpServletRequest request) {
-        ActiveTenant actor = V2AdminRequests.administrator(request);
-        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, subjectType, parseCursor(cursor), limit);
-        return new AdminRowListView(page.items().stream().map(V2AdminReadController::toView).toList(),
-                page.nextCursor(), page.hasMore());
-    }
-
     /** 七条已类型化的路由共用：租户收窄与游标翻页仍走 AdminQueryService 唯一关口。 */
     private CursorPage<AdminRow> page(String subjectType, String cursor, int limit, HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
         return adminQueries.listWithinTenant(actor, subjectType, parseCursor(cursor), limit);
-    }
-
-    public record AdminRowListView(List<AdminRowView> items, String nextCursor, boolean hasMore) {
-    }
-
-    public record AdminRowView(String recordId, String tenantId, String state, Instant createdAt,
-                               Map<String, AdminFieldView> fields) {
-    }
-
-    public record AdminFieldView(String value, boolean masked) {
     }
 
     // -------------------------------------------------------------- 类型化行视图（Task 11 第一批）
@@ -440,7 +423,7 @@ public class V2AdminReadController {
         Instant to = Instant.now();
         Instant from = to.minus(java.time.Duration.ofDays(rangeDays));
         Map<String, Long> metrics = new LinkedHashMap<>();
-        for (AdminReadGateway.AdminStatRow row : adminQueries.statsWithinTenant(actor, "overview", from, to)) {
+        for (AdminReadGateway.AdminStatRow row : adminQueries.overviewWithinTenant(actor, from, to)) {
             metrics.merge(row.metric(), row.value(), Long::sum);
         }
         StatMetrics totals = new StatMetrics(metrics.get("publishedContentCount"), metrics.get("newContentCount"),
@@ -463,14 +446,6 @@ public class V2AdminReadController {
     }
 
     // ------------------------------------------------------------------ 私有
-
-    private static AdminRowView toView(AdminRow row) {
-        Map<String, AdminFieldView> fields = new LinkedHashMap<>();
-        for (AdminReadGateway.AdminField field : row.fields()) {
-            fields.put(field.name(), new AdminFieldView(field.value(), field.masked()));
-        }
-        return new AdminRowView(row.recordId().value(), V2Wire.tenant(row.tenantId()), row.state(), row.createdAt(), fields);
-    }
 
     private static AuditLogView toView(OperationAuditEntry entry) {
         // state 表达的是"这次管理动作已被受理并记录在案"：operation_audit 没有 state 列，而所有写入方

@@ -180,3 +180,97 @@ $ git checkout -- server-v2 && mvn -o spotbugs:check -Pci -pl feige-platform -am
 $ 同一棵树放回我的 10 个文件后 mvn -o spotbugs:check -Pci（全 reactor）
   → kernel..money 八模块 0；feige-platform 仍是**同样这 2 条**（其余模块未跑到，platform 之后停止）
   ⇒ 我的改动新增 0 条；这 2 条属 AI 那条流（§30.5.2 在册）。
+
+================================================================================
+[8] 续作轮 II（§35）：管理端读侧——15 个 subject 全上真库 + 统计总览落地
+    基线：scratch 链接树 HEAD=47cfad39 + 显式 36 文件清单同步（本轮实际改动 7 个文件）
+================================================================================
+
+[8.1] 三张表的列事实（DDL 直读，不靠记忆）
+  V7__community_operation_course_ai.sql
+    :8   CREATE TABLE board    -> id,tenant_id,code,name,kind,verified_only,sort_order,active,version
+    :38  CREATE TABLE ad_slot  -> id,tenant_id,placement,creative_ciphertext,target_url,start_at,end_at,
+                                  impressions_cap,state,version
+    :73  CREATE TABLE activity -> id,tenant_id,title,body_ciphertext,kind,capacity,waitlist_capacity,
+                                  fee_minor,currency,start_at,end_at,signup_deadline_at,state,version
+  三者均无 created_at；grep 全部 25 个迁移无一条 ALTER TABLE 给这三张表补过该列。
+  对照：feedback_ticket(V1) 有 created_at，course 的列表在真库上跑通 -> 证明确实只有这三张表缺。
+
+[8.2] 修前：三条列表路由 + 一条统计路由在真库上必炸（本轮第一跑翻出来的）
+  修前形状：SUBJECTS 里 board/activity/AD_SLOT 三条 spec 传的都是 F_CREATED
+    -> SELECT `id`,`tenant_id`,`state`,`created_at`,... FROM board ...
+    -> MySQL 解析阶段报 Unknown column 'created_at' in 'field list'（= 该路由现网 500）
+  统计总览修前形状：statsOverview -> adminQueries.statsWithinTenant(actor, "overview", from, to)
+    -> spec("overview") 命中注册表失败 -> VALIDATION_FAILED（= 契约声明的七个指标一个也回不来）
+
+[8.3] 修后 IT（真 MySQL / Testcontainers）
+$ mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=AdminReadModelIT \
+      -Dsurefire.failIfNoSpecifiedTests=false -Dmaven.test.failure.ignore=true
+  [INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 25.20 s
+        -- in 管理端读模型与审计（真库）：role 子查询 / 送审时刻 / 双表 UNION / 审计密文与平台级行
+  （修前该文件是 14 例；本轮 +3：全 subject 遍历 / 无 created_at 的时间窗拒绝 / 七指标口径）
+
+[8.4] 变异实证：把 NO_CREATED 换回真实列引用（只在 scratch 树，主树未动）
+  补丁：private static final Field<LocalDateTime> NO_CREATED = null;
+     -> = field(name("created_at"), LocalDateTime.class);
+$ 同一命令重跑
+  [ERROR] Tests run: 17, Failures: 2, Errors: 0
+  [ERROR]   AdminReadModelIT.everyRegisteredSubjectIsExecutableOnRealSchema:282
+            [列表查询在真库上跑不通：AD_SLOT]
+            SQL [select `id`,`tenant_id`,`state`,`created_at`,`placement` from `ad_slot`
+                 where (`tenant_id` in (?) and true) order by `id` limit ?];
+            Unknown column 'created_at' in 'field list'
+  [ERROR]   AdminReadModelIT.statsTimeWindowOnSubjectWithoutCreatedAtFailsLoudly:293
+            SQL [select `tenant_id`, count(*) from `board` where (... and `created_at` >= ?
+                 and `created_at` < ?) group by `tenant_id`];
+            Unknown column 'created_at' in 'where clause'
+  ⇒ 遍历用例与时间窗用例都不是空转：分母取自注册表本身，列形状一错就当场点名是哪个 subject。
+  （还原后重跑 = [8.3] 的 17/17）
+  注：遍历按注册表迭代顺序进行，第一个失败项就断言失败，所以 board 的"列表侧"签名被 AD_SLOT 挡住，
+      board 的缺列由统计用例那一条签名证明。
+
+[8.5] 我自己第一跑的两条红是夹具的，不是产品的（如实记）
+  [ERROR] AdminReadModelIT.overviewMetricsReportEachDeclaredMetric:310->insertSession:545 ? DuplicateKey
+          Duplicate entry 'aaaa...aa'(64) for key 'device_session.uk_session_refresh'   (V1:90)
+  同类风险在 student_verification.uk_verification_number (tenant_id, student_number_hmac) (V1:115)：
+  两条种子用同一个 "bbbb..bb" 会同样撞键，改在同一轮里一起换掉。
+  修法：夹具改为每行随机 64 位十六进制（uniqueTokenHash()）。产品代码一行未因这条改动。
+
+[8.6] 全 reactor 单测（scratch 树，HEAD=47cfad39 + 我的 7 个文件）
+$ mvn -o test -fae
+  kernel 21 / contracts 6 / identity 59 / content 98 / social 26 / commerce 47 / money 63 /
+  platform 148 全 SUCCESS；
+  infrastructure: Tests run: 640, Failures: 0, Errors: 1  <-- 唯一那条是
+      JooqAiRecordStoreTest.usageByBusinessEvent:139（读不到 ai_usage_record.conversation_id，§30.5.2 在册）
+  web: SUCCESS
+  另：HEAD 上 feige-web 的 testCompile 仍被 V2AiControllerTest:74 的构造器不匹配掐断，
+      本轮在 scratch 树里把该文件移开（/tmp/aside/）才跑得动 feige-web；主工作树未动一行，
+      且主工作树里已存在一份未提交的修复 new V2AiController(ai)（不是我的改动）。
+$ mvn -o test -pl feige-web -am -Dmaven.test.failure.ignore=true   （删掉死代码之后）
+  [INFO] Tests run: 393, Failures: 0, Errors: 0 -- BUILD SUCCESS
+
+[8.7] spotbugs（同树，-Dspotbugs.failOnError=false 才能数到后两个模块）
+$ mvn -o spotbugs:check -Pci -pl feige-infrastructure,feige-web -am -Dspotbugs.failOnError=false
+  十个模块逐个（awk 把每条 "BugInstance size" 归到它的 @feige-xxx 之后数的）：
+    kernel 0 / contracts 0 / identity 0 / content 0 / social 0 / commerce 0 / money 0 /
+    platform **2** / infrastructure 0 / web 0
+  唯一非零是 feige-platform 的那 2 条 AiApplicationService$AiUsagePage.items()/构造器
+  EI_EXPOSE_REP(2)（§30.5.2 在册，非本轮新增）
+  ⇒ 本轮新增代码所在的 feige-infrastructure=0、feige-web=0、feige-platform 未新增。
+  注：第一次跑没加 -Dspotbugs.failOnError=false，reactor 在 feige-platform 就停了，
+      infrastructure/web 根本没被分析——"看到 BUILD FAILURE 就报 0"会把没跑到读成没发现问题。
+
+[8.8] 契约门禁（主工作树，本轮无契约改动，只证没把形状改坏）
+$ node scripts/v2/check-contract-sync.mjs
+  [check-contract-sync] 契约 116 个操作 / 88 条路径
+  A 前端：31 个文件、198 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对
+  D 请求体字段：52/57 条有请求体的路由已完成分量对账
+  E 响应体字段：101 条完成对账，6 条返回类型不是本层记录（未判分）
+  通过：A 侧无断链，未登记差异 0；backend=OK
+  注：statsOverview 的响应形状（StatMetrics 八分量）本轮一行未动，改的是"数字从哪来"。
+
+[8.9] 死代码删除的可追溯记录（删前逐个引用点核过）
+  V2AdminReadController：私有 list(...) 无调用方；AdminRowListView/AdminRowView/AdminFieldView
+  与 toView(AdminRow) 只被它引用；grep 全仓（server-v2 / packages / scripts / apps）
+  AdminRowView|AdminRowListView 命中 0 处（除本文件），契约里 recordId 出现 0 次。

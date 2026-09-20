@@ -49,6 +49,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             Field<byte[]> id,
             Field<Long> tenantId,
             Field<?> state,
+            /** 可以没有：{@code board}/{@code activity}/{@code ad_slot} 这三张表根本没有创建时刻列， */
             Field<LocalDateTime> createdAt,
             List<FieldProjection> projections) {
 
@@ -57,7 +58,11 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             columns.add(id);
             columns.add(tenantId);
             columns.add(state);
-            columns.add(createdAt);
+            // 无创建时刻列的 subject 投影 null 而不是造一个假时间：视图侧本来就不下发 createdAt，
+            // 把它塞进 SELECT 会让整条查询在真库上 "Unknown column" —— 那是一条 500 的列表路由。
+            if (createdAt != null) {
+                columns.add(createdAt);
+            }
             for (FieldProjection projection : projections) {
                 // masked 占位行的 field 为 null：列根本不进 SELECT（这是脱敏的第一道闸）
                 if (projection.field() != null) {
@@ -82,6 +87,8 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     private static final Field<java.math.BigDecimal> F_SCORE =
             field(name("score"), java.math.BigDecimal.class);
     private static final Field<String> NO_STATE = DSL.val("-");
+    /** 无创建时刻列的 subject 用这个：既不投影该列，也不接受按时间窗统计（见 timeWindow）。 */
+    private static final Field<LocalDateTime> NO_CREATED = null;
 
     /** 主域 subject 的投影列（契约字段名直接做字段表键名，交付层映射一一对应）。 */
     private static final Field<String> F_NAME = field(name("name"), String.class);
@@ -104,6 +111,15 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
 
     private static final Map<String, SubjectSpec> SUBJECTS = buildSubjects();
 
+    /** 总览不是表名，是指标集的名字；{@link #overviewMetrics} 用它标记自己产出的行。 */
+    private static final String OVERVIEW = "overview";
+
+    /** 两张订单表的金额事实并成一行集（列名对齐二手侧）：订单数与成交额都从这里数。 */
+    private static final Table<?> ORDERS = table("(select tenant_id, amount_minor, payment_state, created_at"
+            + " from secondhand_order"
+            + " union all"
+            + " select tenant_id, fee_minor as amount_minor, payment_state, created_at from errand_order) o");
+
     private static Map<String, SubjectSpec> buildSubjects() {
         // FEEDBACK_TICKET 的 contact_ciphertext 永远不进 SELECT；以 masked 占位行登记给导出门禁核对
         return Map.ofEntries(
@@ -112,15 +128,17 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                 new FieldProjection(null, "contact_ciphertext", true)))),
                 Map.entry("ANNOUNCEMENT", new SubjectSpec(table(name("announcement")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false)))),
+                // ad_slot 只有 start_at/end_at：没有"这条广告位是什么时候建的"这个事实
                 Map.entry("AD_SLOT", new SubjectSpec(table(name("ad_slot")), F_ID, F_TENANT, F_STATE,
-                        F_CREATED, List.of(new FieldProjection(F_PLACEMENT, "placement", false)))),
+                        NO_CREATED, List.of(new FieldProjection(F_PLACEMENT, "placement", false)))),
                 Map.entry("COURSE_RATING", new SubjectSpec(table(name("course_rating")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_SCORE, "score", false)))),
                 Map.entry("COURSE_MATERIAL", new SubjectSpec(table(name("course_material")), F_ID, F_TENANT, NO_STATE,
                         F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false)))),
                 // ---- 管理端主域路由（小写键 = 控制器传入的 subjectType，见 V2AdminReadController）----
+                // board 表只有 code/name/active/sort_order：V7 起就没有 created_at 列
                 Map.entry("board", new SubjectSpec(table(name("board")), F_ID, F_TENANT, BOARD_STATE,
-                        F_CREATED, List.of(new FieldProjection(F_NAME, "name", false),
+                        NO_CREATED, List.of(new FieldProjection(F_NAME, "name", false),
                                 new FieldProjection(F_SORT_ORDER, "sortIndex", false),
                                 new FieldProjection(F_CODE, "code", false)))),
                 Map.entry("announcement", new SubjectSpec(table(name("announcement")), F_ID, F_TENANT, F_STATE,
@@ -132,8 +150,9 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         F_CREATED, List.of(new FieldProjection(F_SLUG, "key", false),
                                 new FieldProjection(F_NAME, "name", false),
                                 new FieldProjection(field(name("version"), Integer.class), "version", false)))),
+                // activity 的时间列是 start_at/end_at/signup_deadline_at：活动档期不是创建时刻
                 Map.entry("activity", new SubjectSpec(table(name("activity")), F_ID, F_TENANT, F_STATE,
-                        F_CREATED, List.of(new FieldProjection(F_TITLE, "title", false),
+                        NO_CREATED, List.of(new FieldProjection(F_TITLE, "title", false),
                                 new FieldProjection(F_START_AT, "startsAt", false),
                                 new FieldProjection(F_END_AT, "endsAt", false),
                                 new FieldProjection(field(name("capacity"), Integer.class), "capacity", false),
@@ -233,6 +252,82 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         return fetch(scope, spec(subjectType), subjectType, cursor, limit);
     }
 
+    @Override
+    public java.util.Set<String> subjectTypes() {
+        return SUBJECTS.keySet();
+    }
+
+    /**
+     * 统计总览的七个指标（名字与契约 {@code StatMetrics} 的属性一一对应）。
+     *
+     * <p>口径全部写死在这里，一条一行，每行都可被真库用例 {@code AdminReadModelIT} 的种子数据复核：
+     * <b>存量</b>指标（已发布内容、现役会话的用户）不看时间窗，<b>流水</b>指标（新发内容、新送审、
+     * 订单数、成交额、退款额）看 {@code [from, to)}。把两种口径混成一个数字是仪表盘最常见的假数。
+     */
+    @Override
+    public List<AdminStatRow> overviewMetrics(TenantScoped scope, Instant from, Instant to) {
+        long tenant = scope.tenantId();
+        List<AdminStatRow> metrics = new ArrayList<>();
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "publishedContentCount",
+                count(table(name("content")), inTenant(scope, "tenant_id").and(text("state").eq("PUBLISHED")))));
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "newContentCount",
+                count(table(name("content")), inTenant(scope, "tenant_id").and(window("created_at", from, to)))));
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "activeUserCount",
+                countDistinct(table(name("device_session")), inTenant(scope, "tenant_id")
+                        .and(text("status").eq("ACTIVE")), "account_id")));
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "newVerificationCount",
+                count(table(name("student_verification")), inTenant(scope, "tenant_id")
+                        .and(window("applied_at", from, to)))));
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "orderCount",
+                count(ORDERS, inTenant(scope, "tenant_id").and(window("created_at", from, to)))));
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "gmvAmountMinor",
+                sumAmount(ORDERS, inTenant(scope, "tenant_id").and(text("payment_state").eq("PAID"))
+                        .and(window("created_at", from, to)))));
+        metrics.add(new AdminStatRow(tenant, OVERVIEW, "refundAmountMinor",
+                sumAmount(table(name("refund_order")), inTenant(scope, "tenant_id")
+                        .and(text("state").eq("SUCCEEDED")).and(window("created_at", from, to)))));
+        return List.copyOf(metrics);
+    }
+
+    /** 租户收窄：与列表路径同一套谓词——总览数字同样只能在 scope 里数。 */
+    private static Condition inTenant(TenantScoped scope, String column) {
+        return field(name(column), Long.class).in(scope.tenantFilter());
+    }
+
+    private static Field<String> text(String column) {
+        return field(name(column), String.class);
+    }
+
+    private static Condition window(String column, Instant from, Instant to) {
+        Field<LocalDateTime> moment = field(name(column), LocalDateTime.class);
+        Condition condition = DSL.trueCondition();
+        if (from != null) {
+            condition = condition.and(moment.ge(LocalDateTime.ofInstant(from, ZoneOffset.UTC)));
+        }
+        if (to != null) {
+            condition = condition.and(moment.lt(LocalDateTime.ofInstant(to, ZoneOffset.UTC)));
+        }
+        return condition;
+    }
+
+    private long count(Table<?> target, Condition condition) {
+        Number rows = dsl.select(DSL.count()).from(target).where(condition).fetchOne(0, Number.class);
+        return rows == null ? 0L : rows.longValue();
+    }
+
+    private long countDistinct(Table<?> target, Condition condition, String column) {
+        Number rows = dsl.select(DSL.countDistinct(field(name(column)))).from(target).where(condition)
+                .fetchOne(0, Number.class);
+        return rows == null ? 0L : rows.longValue();
+    }
+
+    /** SUM 在 MySQL 上回来是 DECIMAL（且全 NULL 时是 NULL），一律按 Number 取 long，不当 BigDecimal 强转。 */
+    private long sumAmount(Table<?> target, Condition condition) {
+        Number total = dsl.select(DSL.sum(field(name("amount_minor"), Long.class))).from(target)
+                .where(condition).fetchOne(0, Number.class);
+        return total == null ? 0L : total.longValue();
+    }
+
     private List<AdminRow> fetch(TenantScoped scope, SubjectSpec spec, String subjectType, PublicId cursor,
                                  int limit) {
         Condition condition = tenantPredicate(scope, spec)
@@ -252,7 +347,14 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     }
 
     private static Condition timeWindow(SubjectSpec spec, Instant from, Instant to) {
+        if ((from != null || to != null) && spec.createdAt() == null) {
+            // 静默忽略时间窗会给出一个"看起来按时间筛过"的总数；缺这个事实就响亮拒绝。
+            throw ErrorCode.VALIDATION_FAILED.of("该 subject 没有登记创建时刻列，不能按时间窗统计");
+        }
         Condition condition = DSL.trueCondition();
+        if (spec.createdAt() == null) {
+            return condition;
+        }
         if (from != null) {
             condition = condition.and(spec.createdAt().ge(LocalDateTime.ofInstant(from, ZoneOffset.UTC)));
         }
@@ -282,7 +384,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
         return new AdminRow(subjectType, recordId,
                 Objects.requireNonNull(row.get(spec.tenantId()), "tenant_id"),
                 String.valueOf(row.get(spec.state())),
-                toInstant(row.get(spec.createdAt())), List.copyOf(fields));
+                spec.createdAt() == null ? null : toInstant(row.get(spec.createdAt())), List.copyOf(fields));
     }
 
     private static Instant toInstant(LocalDateTime value) {
