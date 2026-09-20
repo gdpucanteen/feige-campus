@@ -13,8 +13,8 @@
       "负责人": "L7/qoder-l7",
       "状态": "自验过（PM签核待）",
       "提交号": "见 qoder/L7-0921 上 test(契约生成物) 那笔",
-      "失败用例": "audit-evidence/VC-166/prove-generated-blind.mjs + probe-output.txt：注入 nickname→nickName 漂移后，老套件 contract.spec.ts 34/34 全绿（洞成立），新门禁 generated-sync.spec.ts 1 failed/2 passed（判据咬住），还原后 3/3 绿（不误伤），sha256 还原一致；audit-evidence/VC-166/prove-env-guard.mjs + env-guard-probe.txt：把 CLI 指向不存在的文件 ⇒ exit=1 且报\"环境没装好\"、未被误报成契约漂移（新写的守卫本身也做了变异检验）",
-      "真实依赖复验": "跑仓库自带的真 CLI（node_modules/openapi-typescript/bin/cli.js，经 process.execPath）对真 openapi.yaml 生成真产物：116 操作 / 88 路径 → schema.d.ts 7468 行；分母断言为两侧路由键数各 == 契约路径数（88/88）",
+      "失败用例": "audit-evidence/VC-166/prove-generated-blind.mjs + probe-output.txt：注入 nickname→nickName 漂移后，老套件 contract.spec.ts 34/34 全绿（洞成立），新门禁 generated-sync.spec.ts 1 failed/2 passed（判据咬住），还原后 3/3 绿（不误伤），sha256 还原一致；prove-coverage-bites.mjs + coverage-bites-probe.txt：改掉一个契约路由键 ⇒ 红在分母用例、打印\"只覆盖 87/88\"并点名该键；prove-env-guard.mjs + env-guard-probe.txt：把 CLI 指向不存在的文件 ⇒ exit=1 且报\"环境没装好\"、未被误报成契约漂移（三条判据各自都有变异检验）",
+      "真实依赖复验": "跑仓库自带的真 CLI（node_modules/openapi-typescript/bin/cli.js，经 process.execPath）对真 openapi.yaml 生成真产物：116 操作 / 88 路径 → schema.d.ts 7468 行；分母断言为\"两侧各自覆盖契约里全部 88 条路径\"（只从契约侧数，不数生成物里的斜杠键个数）",
       "兼容/性能证据": "execution.md §七（消费方按真实 import 点实测：全部在 apps/admin/src/v2/**，V1 零命中；与 check-contract-sync 的 yaml↔Java 段互补，本次补的是 yaml↔生成TS 这段空白；eol 归一 ⇒ Windows/Linux 同结论）",
       "回滚提交": "删 packages/api-contract/tests/generated-sync.spec.ts + audit-evidence/VC-166/ 即回到今天状态，不留悬空引用；被这条挡住时的正确动作是 pnpm -C packages/api-contract api:generate 并把生成物一并提交，不是 it.skip",
       "PM签名/日期": ""

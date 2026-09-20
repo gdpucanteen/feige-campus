@@ -34,9 +34,13 @@ function normalize(text: string): string {
   return text.replace(/\r\n/g, '\n')
 }
 
-/** 生成物里的路由键（`"/api/v2/x": {`）—— 用来证明"比过"，而不是只证明"一样"。 */
+/**
+ * 生成物里出现过的"路径键"集合（形如 `"/api/v2/x": {`）。
+ * 只用来做**成员判断**，不用来数数：数数一律从契约侧推（见下面的 covered），
+ * 这样"生成物里恰好有个以 / 开头的普通属性"不会把我判成红，而契约换前缀（v2→v3）也不用改这里。
+ */
 function routeKeys(text: string): Set<string> {
-  return new Set([...text.matchAll(/^\s*("(?:\/api\/v2\/[^"]*)")\s*:\s*\{/gm)].map((m) => m[1]))
+  return new Set([...text.matchAll(/^\s*("(?:\/[^"]*)")\s*:\s*\{/gm)].map((m) => m[1]))
 }
 
 interface Artifacts {
@@ -102,15 +106,13 @@ describe('契约生成物 ↔ openapi.yaml 同步（VC-166）', () => {
     ] as const) {
       const keys = routeKeys(text)
       const missing = yamlPaths.filter((path) => !keys.has(`"${path}"`))
+      // 这一条同时挡三种空转：生成物整体为空、只生成了半截、两侧都缺同一批路由。
+      // 注意判据只从契约侧推（"yaml 里的每条都在"），不数生成物里有多少个斜杠键 ——
+      // 后者会因为"恰好有个以 / 开头的普通属性"而假红，也会随前缀改版（v2→v3）腐烂。
       expect(
         missing,
-        `${label}里找不到 ${missing.length} 条契约路由（前 5：${missing.slice(0, 5).join(', ')}）`
+        `${label}只覆盖 ${yamlPaths.length - missing.length}/${yamlPaths.length} 条契约路径（缺的前 5：${missing.slice(0, 5).join(', ')}）`
       ).toEqual([])
-      // 数量也钉住：不钉的话，"两边都缺同一批路由"这种一致也算通过。
-      expect(
-        keys.size,
-        `${label}的路由键数 ${keys.size} ≠ 契约路径数 ${yamlPaths.length} ⇒ 覆盖不是满的，一致性不作数`
-      ).toBe(yamlPaths.length)
     }
   })
 
