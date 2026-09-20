@@ -90,6 +90,13 @@ management:
       probes:
         enabled: true          # /actuator/health/liveness + /readiness，K8s 与切换窗口都依赖
       show-details: never
+      group:
+        # readiness 必须显式列出依赖探针：只开 probes 而不写 include 时，该分组只含 readinessState，
+        # 于是 /api/v2/health/ready（以及 k8s 的 readinessProbe）在 MySQL/Redis/Rabbit 全挂时照样报 UP，
+        # 而切换脚本把这条判据当成"可以开写"。分组名与实际注册的指示器同名：db / redis / rabbit。
+        # 加列在这里 = 新增依赖探针时的唯一落点；verify-deploy.ps1 会检查 db 是否仍在名单里。
+        readiness:
+          include: readinessState,db,redis,rabbit
   metrics:
     tags:
       application: ${spring.application.name}
@@ -177,7 +184,11 @@ feige:
       index-prefix: feige_v2_content
     release:
       minimum-client-version: ${MIN_CLIENT_VERSION:2.0.0}    # 低于此版本返回 426 CLIENT_UPGRADE_REQUIRED
-      write-frozen: ${V2_WRITE_FROZEN:false}                  # 切换窗口冻结写入的总开关
+      write-frozen: ${V2_WRITE_FROZEN:false}                  # 启动即停写下限（compose / 灾备演练用）
+      # k8s 形态的停写闸门文件：ConfigMap feige-v2-write-gate 以 volume 挂载，kubelet 热同步、不重启 Pod。
+      # 留空 = 不看文件（compose 形态由 nginx 的边缘闸门负责）。配了路径就以它为准，读不到按停写处理。
+      # 缺这一行时 patch ConfigMap 完全静默 —— 见 docs/evidence/VC-171/execution.md 的三段链。
+      write-gate-file: ${FEIGE_V2_WRITE_GATE_FILE:}
 
 springdoc:
   api-docs:

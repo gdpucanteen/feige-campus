@@ -60,6 +60,12 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-websocket</artifactId>
         </dependency>
+        <!-- 切换判据端点 /api/v2/health/ready 要转发 Boot 的 readiness 分组结论（V2ReadinessController），
+             而 /actuator/ 在边缘是 allow 内网、deny 全部，发布机侧只有这一条路可走。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

@@ -91,7 +91,7 @@ final class V2ContentEndpointHarness {
                 .setSerializationInclusion(JsonInclude.Include.NON_NULL)
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                new V2GatewayProperties(null, false, null, null).publicPaths());
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))

@@ -43,6 +43,9 @@ param(
     [string] $PromBaseUrl = '',
     [string] $Image = '',
     [string] $ExpectedMigrationVersion = '',
+    # 写探测要越过版本闸门才能判到停写，所以探测发的版本号必须 >= 线上 MIN_CLIENT_VERSION。
+    # 默认与 application.yml 里 release.minimum-client-version 的缺省值一致；线上抬过就要显式传。
+    [string] $MinimumClientVersion = '2.0.0',
     [int] $ObserveMinutes = 120,
     [int] $ProbeIntervalSeconds = 60,
     [int] $ReadyTimeoutSeconds = 300,
@@ -121,9 +124,14 @@ function Invoke-WriteProbe {
     # 写探测：向一个不属于业务面的固定路径发 POST。
     # 闸门关闭 -> 503（+ 10007 WRITE_FROZEN）；闸门打开 -> 404/405，说明请求确实到达路由层。
     # 该路径不写任何数据，可以安全地反复探测。
+    #
+    # 必须带 X-Client-Version：交付层过滤器把"版本下限"排在"停写"之前求值，
+    # 缺这个头会先拿到 426 CLIENT_UPGRADE_REQUIRED，而 426 不等于 503，
+    # 于是停写窗口里探测会把"已经冻结"读成"还没冻结"，脚本照着这个判断开写。
     $url = $BaseUrl.TrimEnd('/') + '/api/v2/__cutover_write_probe'
     try {
-        $resp = Invoke-WebRequest -Uri $url -Method Post -Body '{}' -ContentType 'application/json' -TimeoutSec 15 -UseBasicParsing
+        $resp = Invoke-WebRequest -Uri $url -Method Post -Body '{}' -ContentType 'application/json' `
+            -Headers @{ 'X-Client-Version' = $MinimumClientVersion } -TimeoutSec 15 -UseBasicParsing
         return @{ Status = [int] $resp.StatusCode; Frozen = $false }
     } catch {
         if ($_.Exception.Response -ne $null) {

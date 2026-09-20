@@ -222,3 +222,41 @@ $ node scripts/v2/check-schema-catalog.mjs
   pages 发布回执契约对齐（5 条）、users role 子查询（8 条）、contents submittedAt（5 条）。
 - 门禁：单测 BUILD SUCCESS；`-Pintegration` **63/63**；spotbugs **0 条**；
   契约 A/B/D/E 通过（棘轮 110/RESPONSE 3）；schema-catalog 22/110/0；assert-v2-only hits=0。
+
+## 13. 2026-09-21 L8 轮（VC-170~VC-174）：切换判据与停写闸门的跨产物一致性
+
+证据：`docs/evidence/VC-170..174/execution.md`。运行时与树身份：`Node v22.18.0` /
+`Temurin 21.0.11` / `Maven 3.9.16` / `Docker 29.8.0`；隔离工作树 `qoder/L8-0921`，
+基线 `234e3f5b` + 本会话改动。**本文件 §0 的"Docker 未运行 / MySQL 均未监听"两行已被本轮实测推翻**
+（本轮用 Testcontainers 真起了 `mysql:8.4`）；§0/§1 的重写仍按执行文档 §6.4 归 L6，L8 不代改，
+只在此登记实测事实。
+
+- **Task 3 尾巴收口**：`V2SchemaInstallIT` 真容器 **5/5 连跑 3 次全绿**（空库安装=迁移目录条数、
+  重复执行 0 变更、TENANT_OWNED 的 `tenant_id NOT NULL`、账本唯一键 `(business_event_id,account_id,direction)`
+  既拒重复又允许另一条腿、utf8mb4/UTC）；邻居 `MoneyLedgerVerticalSliceIT` 回归。
+  `FlywayBaselineTest` 实为 **6 项**（交接文档写的"7 项"与代码不符，已按实测登记）且 3/3 连跑绿。
+- **新登记的门禁形状缺陷**：`mvn -Pintegration` 会把 `<groups>integration</groups>` 设成"只跑该组"，
+  于是**未打标签的 `FlywayBaselineTest` 在该 profile 下 0 选中且 BUILD SUCCESS** ——
+  想同时得到两个类的证据必须跑两条命令。这不是假设：见 `docs/evidence/VC-170/execution.md`。
+- **修掉 4 个会造成生产事故的洞**（细节与判定力见 VC-171）：
+  A 停写闸门在应用侧 0 落点（`kubectl patch configmap` 全程静默无效，操作员看到退出码 0）；
+  B 切换判据 `/api/v2/health/ready` 被三处产物依赖但 Java 侧从未实现（恒 404）；
+  C 写探测不发 `X-Client-Version` ⇒ 版本闸门先返回 426，**已冻结会被读成未冻结**；
+  D `readiness` 分组未列依赖探针 ⇒ MySQL/Redis/Rabbit 全挂也报 UP。
+  另：`V2GatewayProperties` 曾被我加过一个"便捷构造器"，`@ConfigurationProperties` 的 record
+  有两个候选构造器时 Boot 拒绝绑定整个 `feige.v2.release` 前缀 —— 已回退并在代码里写明原因。
+- **门禁读数变化（要如实读）**：`verify-deploy.ps1` 从 HEAD 的 **52 PASS / 0 FAIL** 变成
+  **59 PASS / 1 FAIL**（staging）、**58 PASS / 1 SKIP / 1 FAIL**（production）。
+  多的 7 项是新增判据被逐个补上；**那 1 项 FAIL 是它照出来的真阻塞**（B-1），
+  不是把门禁改坏了：0 FAIL 的旧状态对应的是一次根本做不完、但没人知道的切换。
+- **新增可复跑工具**：`scripts/v2/v1-blast-radius.mjs`（Task 17 预演，只读计数，含 `--selftest`）、
+  `scripts/v2/verify-import-parity.mjs`（Task 14 预备，逐表七类判定，夹具驱动，**未做 ETL**）。
+- **本轮量出来的两个新事实**：切换后仍压在 V1 上的构建描述符 7 条（含 5 个公共质量门禁 + CI）；
+  V1 清点的 127 张表在 V2 schema 中**无一张同名**（V1 `bbs_*` 前缀 vs V2 语义名）
+  ⇒ Task 14 逐表导入没有一张能靠改名糊过去。
+- **移交他泳道的两项**（不顺手修）：B-5 `check-contract-sync.mjs` 在 HEAD 上即红
+  （`RESPONSE_DRIFT_MAXIMUM` 该同步到 0）归 **L7**；B-2 `feige_v2_*` 指标 14 个被告警引用、
+  生产侧注册 0/14 归 **L8 下一轮**。B-1 迁移状态端点需 L8+L6 定归属（路径本身还带 401 缺陷）。
+- **越界登记**：`server-v2/feige-bootstrap/src/main/resources/application.yml` 属 L6 名下，
+  本笔新增 2 行（`release.write-gate-file` 绑定、`group.readiness.include`）。均为新增、可单独回滚，
+  回滚它们会让 `verify-deploy` 的 3 条新判据重新变红（期望行为）。**请 L1 入账时点名 L6 复核。**

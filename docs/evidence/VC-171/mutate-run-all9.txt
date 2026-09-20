@@ -1,0 +1,15 @@
+检出: M1-闸门读不到时放行 -> WriteGateTest 转红 [(编译期即失败)]
+检出: M2-任何文件内容都算允许写入 -> WriteGateTest 转红 [Tests run: 6, Failures: 3, Errors: 0, Skipped: 0, Time elapsed: 0.291 s <<< FAILURE! -- in com.feige.v2.web.security.WriteGateTest]
+检出: M3-启动下限被文件压回 -> WriteGateTest 转红 [Tests run: 6, Failures: 2, Errors: 0, Skipped: 0, Time elapsed: 0.369 s <<< FAILURE! -- in com.feige.v2.web.security.WriteGateTest]
+检出: M4-过滤器不看闸门只看构造期布尔 -> WriteGateTest 转红 [Tests run: 6, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.593 s <<< FAILURE! -- in com.feige.v2.web.security.WriteGateTest]
+检出: M5-DOWN 也回 200 -> V2ReadinessControllerTest 转红 [Tests run: 4, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.787 s <<< FAILURE! -- in com.feige.v2.web.rest.V2ReadinessControllerTest]
+检出: M6-分组缺失当 UP -> V2ReadinessControllerTest 转红 [Tests run: 4, Failures: 2, Errors: 1, Skipped: 0, Time elapsed: 1.031 s <<< FAILURE! -- in com.feige.v2.web.rest.V2ReadinessControllerTest]
+检出: M7-明细从健康端点漏出去 -> V2ReadinessControllerTest 转红 [Tests run: 4, Failures: 2, Errors: 0, Skipped: 0, Time elapsed: 1.028 s <<< FAILURE! -- in com.feige.v2.web.rest.V2ReadinessControllerTest]
+检出: M8-application.yml 删掉闸门绑定那一行 -> V2ReleasePropertiesBindingTest 转红 [Tests run: 3, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.320 s <<< FAILURE! -- in com.feige.v2.web.config.V2ReleasePropertiesBindingTest]
+检出: M9-属性名写错成别的变量 -> V2ReleasePropertiesBindingTest 转红 [Tests run: 3, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.464 s <<< FAILURE! -- in com.feige.v2.web.config.V2ReleasePropertiesBindingTest]
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\security\WriteGate.java sha256=fd4622971d653862
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\security\V2GatewayGateFilter.java sha256=f974742ade67adcb
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\rest\V2ReadinessController.java sha256=1144bc49a9b5b1d2
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-bootstrap\src\main\resources\application.yml sha256=392ab171d25eae9a
+
+变异 9/9 条被检出，探针失效/未还原 0 项

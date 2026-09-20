@@ -29,14 +29,14 @@ public final class V2GatewayGateFilter extends OncePerRequestFilter {
 
     private final ObjectMapper mapper;
     private final String minimumClientVersion;
-    private final boolean writeFrozen;
+    private final WriteGate writeGate;
     private final List<String> exemptPaths;
 
-    public V2GatewayGateFilter(ObjectMapper mapper, String minimumClientVersion, boolean writeFrozen,
+    public V2GatewayGateFilter(ObjectMapper mapper, String minimumClientVersion, WriteGate writeGate,
                                List<String> exemptPaths) {
         this.mapper = mapper;
         this.minimumClientVersion = minimumClientVersion == null ? "2.0.0" : minimumClientVersion.trim();
-        this.writeFrozen = writeFrozen;
+        this.writeGate = writeGate;
         this.exemptPaths = List.copyOf(exemptPaths);
     }
 
@@ -58,7 +58,7 @@ public final class V2GatewayGateFilter extends OncePerRequestFilter {
         if (version != null) {
             return version;
         }
-        if (writeFrozen && isWrite(request.getMethod())) {
+        if (writeGate.frozen() && isWrite(request.getMethod())) {
             return ErrorCode.WRITE_FROZEN;
         }
         return null;

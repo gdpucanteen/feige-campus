@@ -7,20 +7,28 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * 发布期开关（{@code feige.v2.release.*}）。
  *
- * <p>两个开关都必须是"配置驱动、启动生效"，不能做成运行期可改的后台按钮：
- * 停写窗口内被人随手关掉闸门，等于在 ETL 还没跑完时放开写入，制造无法对账的脏数据。
+ * <p>版本下限必须是"配置驱动、启动生效"，不能做成运行期可改的后台按钮：
+ * 客户端协议版本跟着镜像走，放开下限却不换实现，等于把旧字段名的请求放进新协议。
+ *
+ * <p>停写则不同：切换窗口的动作是 {@code kubectl patch configmap}，它不会重启 Pod，
+ * 所以停写判据必须能在运行期改变 —— 见 {@code WriteGate}。这里的 {@code writeFrozen}
+ * 因此只是"启动即停写"的下限（compose 形态与灾备演练用），闸门文件是叠加在它之上的开关。
  *
  * @param minimumClientVersion 允许的最低客户端语义版本；缺省 2.0.0（V2 首个版本）
- * @param writeFrozen          全局停写；只放行读请求与支付回调
+ * @param writeFrozen          启动即停写；只放行读请求与支付回调
  * @param publicPaths          无需登录态即可访问的路径；以 {@code /} 结尾表示该目录下全部公开，
  *                             否则是精确路径（见 {@code V2AuthenticationFilter#isPublicPath}）
  * @param gateExemptPaths      连版本闸门与停写一起豁免的路径（回调、健康检查）
+ * @param writeGateFile        停写闸门文件（k8s 形态由 ConfigMap 热挂载）；空表示不看文件
  */
 @ConfigurationProperties(prefix = "feige.v2.release")
+// 刻意只留一个构造器：@ConfigurationProperties 的 record 出现两个候选构造器时，Boot 无法判定该绑哪个，
+// 会在启动期拒绝绑定整个 feige.v2.release 前缀。想加"便捷构造器"请先解 V2ReleasePropertiesBindingTest 的红灯。
 public record V2GatewayProperties(String minimumClientVersion,
                                   boolean writeFrozen,
                                   List<String> publicPaths,
-                                  List<String> gateExemptPaths) {
+                                  List<String> gateExemptPaths,
+                                  String writeGateFile) {
 
     /**
      * 缺省公开集与契约里那份"封闭例外清单"一一对应（{@code contract.spec.ts} 的

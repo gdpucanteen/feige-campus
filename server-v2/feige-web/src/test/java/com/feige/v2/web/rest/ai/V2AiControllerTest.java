@@ -70,7 +70,7 @@ class V2AiControllerTest {
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .setSerializationInclusion(JsonInclude.Include.NON_NULL);
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                new V2GatewayProperties(null, false, null, null).publicPaths());
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
         mvc = MockMvcBuilders.standaloneSetup(new V2AiController())
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))

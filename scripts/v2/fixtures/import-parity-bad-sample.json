@@ -1,0 +1,39 @@
+{
+  "_comment": "反向夹具：故意做坏的四类缺陷，CLI 必须逐条判红并以退出码 1 结束。用来证明校验器不是只会点头。",
+  "tables": [
+    {
+      "name": "bbs_content -> content",
+      "primaryKeyColumn": "id",
+      "source": [
+        { "id": "c1", "state": "PUBLISHED", "authorId": "u1" },
+        { "id": "c2", "state": "PUBLISHED", "authorId": "u1" },
+        { "id": "c3", "state": "DELETED", "authorId": "u2" }
+      ],
+      "target": [
+        { "id": "n1", "state": "PUBLISHED", "authorId": "a1" },
+        { "id": "n2", "state": "PUBLISHED", "authorId": "ghost-author" }
+      ],
+      "skippedSourceIds": ["c3"],
+      "idMap": { "c1": "n1", "c2": "n2" },
+      "statusColumn": ["state"],
+      "statusMap": { "state=PUBLISHED": "state=PUBLISHED" },
+      "foreignKeys": [{ "column": "authorId", "parentTable": "account" }],
+      "parentRows": { "account": [{ "id": "a1" }] }
+    },
+    {
+      "name": "money_ledger_entry",
+      "primaryKeyColumn": "id",
+      "ledger": true,
+      "amountColumn": ["amountMinor"],
+      "source": [
+        { "id": "l1", "direction": "CREDIT", "amountMinor": 1200, "currency": "CNY" },
+        { "id": "l2", "direction": "DEBIT", "amountMinor": 1000, "currency": "CNY" }
+      ],
+      "target": [
+        { "id": "l1", "accountId": "acct-1", "direction": "CREDIT", "amountMinor": 1200, "currency": "CNY", "balanceAfter": 1200, "occurredAt": "2026-09-01T00:00:00Z", "ownerPhone": "13800001111" },
+        { "id": "l2", "accountId": "acct-1", "direction": "DEBIT", "amountMinor": 1000, "currency": "CNY", "balanceAfter": 999, "occurredAt": "2026-09-02T00:00:00Z" }
+      ],
+      "idMap": { "l1": "l1", "l2": "l2" }
+    }
+  ]
+}

@@ -101,7 +101,7 @@ class AuthEndpointTest {
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
                 .addFilters(new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                        new V2GatewayProperties(null, false, null, null).publicPaths()))
+                        new V2GatewayProperties(null, false, null, null, null).publicPaths()))
                 .build();
     }
 

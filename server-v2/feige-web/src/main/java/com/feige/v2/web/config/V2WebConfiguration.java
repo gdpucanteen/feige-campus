@@ -6,6 +6,7 @@ import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.feige.v2.web.security.V2GatewayGateFilter;
+import com.feige.v2.web.security.WriteGate;
 import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -51,13 +52,23 @@ public class V2WebConfiguration {
         return registration;
     }
 
+    /**
+     * 停写判据单点导出：闸门过滤器与 {@code /api/v2/health/ready} 必须读同一个来源，
+     * 否则会出现"健康检查说没停写、请求却被 503"或反之——切换窗口里这两者就是开写/关写口的依据。
+     */
+    @Bean
+    WriteGate writeGate(V2GatewayProperties gateway) {
+        return WriteGate.fileBacked(gateway.writeFrozen(), gateway.writeGateFile());
+    }
+
     @Bean
     SecurityFilterChain v2FilterChain(HttpSecurity http,
                                       V2GatewayProperties gateway,
+                                      WriteGate writeGate,
                                       TenantApplicationService tenants,
                                       ObjectMapper mapper) throws Exception {
         V2GatewayGateFilter gate = new V2GatewayGateFilter(mapper, gateway.minimumClientVersion(),
-                gateway.writeFrozen(), gateway.gateExemptPaths());
+                writeGate, gateway.gateExemptPaths());
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, mapper, gateway.publicPaths());
         return http
                 .csrf(csrf -> csrf.disable())

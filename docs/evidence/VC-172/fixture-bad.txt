@@ -1,0 +1,7 @@
+bbs_content -> content: 源 3 行 / 目标 2 行
+money_ledger_entry: 源 2 行 / 目标 2 行
+[verify-import-parity] 4 项差异：
+  ✗ ORPHAN_FK [bbs_content -> content] authorId=ghost-author 在父表 account 中不存在
+  ✗ LEDGER_BALANCE [money_ledger_entry] 借 1000 != 贷 1200（分）—— 复式记账不平
+  ✗ LEDGER_BALANCE [money_ledger_entry] 账户 acct-1 第 1 条 balance_after 与上一条不连续（999，应为 200）
+  ✗ PII_LEAK [money_ledger_entry] 目标列 ownerPhone 含疑似明文手机号

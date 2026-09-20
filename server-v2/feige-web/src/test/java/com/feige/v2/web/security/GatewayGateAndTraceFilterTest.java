@@ -149,7 +149,7 @@ class GatewayGateAndTraceFilterTest {
             assertThat(chain.entered).as(probe + " 必须免闸门").isEqualTo(1);
         }
 
-        List<String> publicPaths = new com.feige.v2.web.config.V2GatewayProperties(null, false, null, null)
+        List<String> publicPaths = new com.feige.v2.web.config.V2GatewayProperties(null, false, null, null, null)
                 .publicPaths();
         for (String probe : List.of("/actuator/health", "/actuator/health/liveness", "/actuator/prometheus")) {
             assertThat(V2AuthenticationFilter.isPublicPath(publicPaths, probe))
@@ -166,7 +166,7 @@ class GatewayGateAndTraceFilterTest {
     @Test
     @DisplayName("公开集只按精确路径或目录前缀命中：/api/v2/auth 下需要登录的路由不得免验签")
     void publicPathsMatchExactlyOrByDirectory() {
-        List<String> paths = new com.feige.v2.web.config.V2GatewayProperties(null, false, null, null).publicPaths();
+        List<String> paths = new com.feige.v2.web.config.V2GatewayProperties(null, false, null, null, null).publicPaths();
 
         assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/login")).isTrue();
         assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/refresh")).isTrue();
@@ -186,8 +186,8 @@ class GatewayGateAndTraceFilterTest {
     private V2GatewayGateFilter gate(String minimum, boolean frozen) {
         // 豁免集取生产缺省值：早先这里手写 List.of("/api/v2/callbacks/","/api/v2/health/")，
         // 生产缺省漏掉 /actuator/ 时测试照样绿，真实进程却把所有探针挡在 426/401。
-        return new V2GatewayGateFilter(mapper, minimum, frozen,
-                new com.feige.v2.web.config.V2GatewayProperties(null, frozen, null, null).gateExemptPaths());
+        return new V2GatewayGateFilter(mapper, minimum, WriteGate.fromStartupConfig(frozen),
+                new com.feige.v2.web.config.V2GatewayProperties(null, frozen, null, null, null).gateExemptPaths());
     }
 
     private JsonNode body(MockHttpServletResponse response) throws Exception {
