@@ -116,14 +116,21 @@ const paymentsError = ref('')
 
 const avatarInitial = computed(() => (user.value?.nickname || '?').slice(0, 1))
 
+const VERIFICATION_LABELS: Record<string, string> = {
+  UNVERIFIED: '未认证',
+  PENDING: '审核中',
+  VERIFIED: '已认证',
+  REJECTED: '未通过',
+  EXPIRED: '认证已过期',
+  REVOKED: '认证已撤销',
+}
+
 const verificationLabel = computed(() => {
-  if (user.value?.verification === 'VERIFIED') return '已认证'
+  // 认证状态一律渲染中文文案，绝不把英文枚举原样透给用户
   if (verificationAbsent.value) return '未认证'
-  return verification.value?.status === 'PENDING'
-    ? '审核中'
-    : verification.value?.status === 'REJECTED'
-      ? '未通过'
-      : user.value?.verification === 'UNVERIFIED' ? '未认证' : (verification.value?.status ?? '未认证')
+  return VERIFICATION_LABELS[verification.value?.status ?? user.value?.verification ?? '']
+    ?? VERIFICATION_LABELS[user.value?.verification ?? '']
+    ?? '未认证'
 })
 
 const verificationTone = computed(() => (verificationLabel.value === '已认证' ? 'ok' : 'warn'))
