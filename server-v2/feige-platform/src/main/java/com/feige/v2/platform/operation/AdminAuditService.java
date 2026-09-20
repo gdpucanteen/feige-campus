@@ -47,11 +47,14 @@ public final class AdminAuditService {
     /**
      * 敏感动作目录：管理员"代人处置"的那一类动作，取值直接成为 {@code operation_audit.action}。
      *
-     * <p>它<b>不是</b>该列的完整值域：另有三个服务在各自的用例里直接 append，写入本目录之外的码
-     * （{@code EXPORT_CREATE}、{@code CROSS_TENANT_<动作>}、{@code MODERATION_<裁决>}、
-     * {@code ANNOUNCEMENT_*}/{@code AD_SLOT_*}/{@code FEEDBACK_*}）。这些是"业务动作自带留痕"，
-     * 不走本类的审批引用/理由门槛。审计查询按 action 筛选时两类都能查到；新增管理员强操作时
-     * <b>先在这里登记</b>，别再造一个游离码。
+     * <p>它<b>就是</b> {@code operation_audit.action} 的值域：全仓七个写入点（本类的 {@link #record}、
+     * {@code AdminQueryService} 三处、{@code OperationApplicationService} 的私有 helper 六个动作、
+     * {@code ModerationApplicationService} 两处）的动作码形参都是本枚举，编译器不再放行游离字符串。
+     * 收口前不是这样——目录外躺着 10 个码，其中 {@code AD_SLOT_*} 的 targetType 被
+     * {@code action.split("_")[0]} 切成 "AD"，跨校导出拼出过 {@code CROSS_TENANT_导出}
+     * （按 action 精确匹配的审计查询查不到这种码）。另三个服务是"业务动作自带留痕"，
+     * 不走本类的审批引用/理由门槛，但<b>新增动作先在这里登记</b>，别再造一个游离码；
+     * 码的形状（大写下划线、≤64）由 {@code JooqOperationAuditGateway#requireActionCode} 在写侧守住。
      *
      * <p><b>{@code requiresApproval} 只标在资金类动作上，这是按契约定的而不是按"看着严重"定的</b>：
      * 全仓契约请求体里只有一个审批引用字段（{@code openapi.yaml} 全文 {@code approvalId} 命中 1 处、
@@ -107,7 +110,27 @@ public final class AdminAuditService {
         /** 内容恢复可见 */
         CONTENT_RESTORE(false),
         /** 平台级跨校读取 */
-        CROSS_TENANT_READ(false);
+        CROSS_TENANT_READ(false),
+        /** 导出任务创建（明细行仍由各自的 subject 导出） */
+        EXPORT_CREATE(false),
+        /** 公告发布 */
+        ANNOUNCEMENT_PUBLISH(false),
+        /** 公告下线 */
+        ANNOUNCEMENT_WITHDRAW(false),
+        /** 广告位上线 */
+        AD_SLOT_ACTIVATE(false),
+        /** 广告位暂停 */
+        AD_SLOT_PAUSE(false),
+        /** 反馈工单接单处理 */
+        FEEDBACK_HANDLE(false),
+        /** 反馈工单结单 */
+        FEEDBACK_CLOSE(false),
+        /** 人工审核放行 */
+        MODERATION_APPROVE(false),
+        /** 人工审核驳回 */
+        MODERATION_REJECT(false),
+        /** 人工审核升级到上一级 */
+        MODERATION_ESCALATE(false);
 
         private final boolean requiresApproval;
 

@@ -13,6 +13,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.port.ContentReportRepository;
 import com.feige.v2.platform.port.DomainEventPublisher;
 import com.feige.v2.platform.port.ModerationQueueRepository;
@@ -133,7 +134,7 @@ public final class ModerationApplicationService {
         publishOutcome(decided, reviewerRole, policyVersion);
         audit.append(new OperationAuditGateway.OperationAuditEntry(
                 PublicId.random(), decided.tenantId(), tenant.actorId(), reviewerRole,
-                "MODERATION_" + decided.decision().name(), decided.targetType(), decided.targetId(),
+                moderationAction(decided.decision()).actionCode(), decided.targetType(), decided.targetId(),
                 item.state(), decided.state(), decided.reason(), null, null, null, now));
         if (decision == ModerationItem.Human.REJECT) {
             upholdOpenReports(decided, tenant.actorId(), now);
@@ -155,7 +156,8 @@ public final class ModerationApplicationService {
         }
         audit.append(new OperationAuditGateway.OperationAuditEntry(
                 PublicId.random(), escalated.tenantId(), tenant.actorId(), reviewerRole,
-                "MODERATION_ESCALATE", escalated.targetType(), escalated.targetId(),
+                AdminAuditService.SensitiveAction.MODERATION_ESCALATE.actionCode(), escalated.targetType(),
+                escalated.targetId(),
                 item.state(), escalated.state(), escalated.reason(), null, null, null, now));
         return escalated;
     }
@@ -223,5 +225,18 @@ public final class ModerationApplicationService {
 
     /** {@code search.indexDelete} 负载。 */
     public record IndexRemoval(String contentId, String reason) {
+    }
+
+    /**
+     * 人工裁决 -> 审计动作码。原先这里是 {@code "MODERATION_" + decision.name()} 拼串，
+     * 目录外的码看起来像"有码可查"，实际谁也没登记过；ESCALATE 走 {@code escalate()} 那条分支，
+     * 到不了这里，所以那条分支直接响亮失败。
+     */
+    private static AdminAuditService.SensitiveAction moderationAction(ModerationItem.Human decision) {
+        return switch (decision) {
+            case APPROVE -> AdminAuditService.SensitiveAction.MODERATION_APPROVE;
+            case REJECT -> AdminAuditService.SensitiveAction.MODERATION_REJECT;
+            case ESCALATE -> throw ErrorCode.VALIDATION_FAILED.of("ESCALATE 走 MODERATION_ESCALATE 那条登记路径");
+        };
     }
 }

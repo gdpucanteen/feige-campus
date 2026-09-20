@@ -143,7 +143,7 @@ money 侧的 `CHANNEL_REFUND_LATE_PAYMENT` 只管"**关单后**仍收款"（`Pay
 `confirmPayment` 先把标记洗成 `PAID`、紧接着 `cancel()` 又按 `refundable()` 把它派生成
 `REFUND_REQUESTED`：断言测的是被覆盖之后重新推导出来的值，等于没测。
 换成有判别力的断言（`orderState` 必须留在 `PAID` + `secondhand.payment-consumed` 审计只能有一条）
-立刻红：**`expected: PAID but was: CANCELLED`**（`_dupnotice-red2.log`）。
+立刻红：**`expected: PAID but was: CANCELLED`**（摘录在 `w2-5-mutation-evidence.txt` 的 M4 段；`*.log` 在 .gitignore 第 57 行，原始日志不入库）。
 修完再绿。教训与 §"断言消息超出所种数据的判别力同样空转"同源：**先证明用例会为这个 bug 红，再谈修好了。**
 
 ## 3d. P0-E：仲裁接管的退款与审核通道**重复出账**（第三轮复检抓到，M5 三连）
@@ -264,7 +264,7 @@ refundCommand` 三处），以及"命令消费后把 `refunded_minor` 推进"的
 | **M1** 同时抽掉 解密修复 + 不变量 + 放款在途守卫 | `Tests run: 5, Failures: 3, Errors: 2`（5 例全红） | 两处 ERROR 是 `JooqSecondhandOrderRepository.map:315 → 仲裁案密文解析失败: Illegal character ((CTRL-CHAR, code 1))`；三处 FAILURE 是"该给的领域错误码全部退化成 `INTERNAL_ERROR`"（T1 `:145`、T3 `:266`、T4 `:299`）。**T3/T4 全程没立案仲裁也炸** ⇒ P0-A 的影响面是"每一次 CAS 写之后" |
 | **M2** 只抽掉领域不变量 | `5 / 0F / 1E` | 唯一红在 `shippedOrderRefundsThroughArbitration…:153 ? V2 履约/完成态必须已完成付款`，落在裁决执行那一步 |
 | **M3** 只抽掉 `escrowReleaseCommand` 的在途守卫 | `5 / 0F / 1E` | `:176 Expecting code to raise a throwable`——退款在途时卖家申请放款**走通了**；走通即投出 `ESCROW_RELEASE = 10000 × 98% = 9800` 分，与挂着的 `ESCROW_REFUND(3000)` 合计 **12800 > 10000** |
-| **M4**（P0-D）只回退 `fundsArrived` 判据 | 1 红 | `expected: PAID / but was: CANCELLED`——重投的支付通知把在履约的订单推成取消（`_dupnotice-red2.log`）。修完当时该类 15 例 / 模块 49 例全绿；P0-E、P0-F 之后是 18 例 / 52 例全绿。M4 未随后两轮重跑——那两轮都没碰 `fundsArrived` 这条判据 |
+| **M4**（P0-D）只回退 `fundsArrived` 判据 | 1 红 | `expected: PAID / but was: CANCELLED`——重投的支付通知把在履约的订单推成取消（摘录在 `w2-5-mutation-evidence.txt` 的 M4 段；`*.log` 在 .gitignore 第 57 行，原始日志不入库）。修完当时该类 15 例 / 模块 49 例全绿；P0-E、P0-F 之后是 18 例 / 52 例全绿。M4 未随后两轮重跑——那两轮都没碰 `fundsArrived` 这条判据 |
 | **M5a**（P0-E）只抽掉 `approveRefund` 的仲裁守卫 | `52 / 1F` | 红的是 `autoApprovalMustWaitForAnOpenArbitrationCase`：后台人工审核抢在裁决之前把毛额退掉。**这条红点是被补出来的**——第一版用例只测超时通道，M5a 当场"绿"，说明那道守卫当时没人看着 |
 | **M5b**（P0-E）只抽掉 `applyTimeout` 的 `refundApprovable` 判据 | `52 / 2E` | 两个仲裁用例都 `ERROR`：`V2Exception 退款在途由仲裁案件推进…` 从 `approveRefundTimeout:751 → applyTimeout:632` 抛给调度器——领域守卫兜住了钱，但**每个调度周期对这条单抛一次异常**（毒循环）。这就是"干净跳过"那道判据存在的理由 |
 | **M5c**（P0-E）两道一起抽掉 | `52 / 1F 1E` | 同上两条通道各红一处 |

@@ -125,7 +125,8 @@ public final class AdminQueryService {
                 java.time.LocalDate.ofInstant(toDate, java.time.ZoneOffset.UTC), requested, metric);
         // 跨校读必须留痕：审计行 tenant_id 为空，正是"平台级操作"的表达方式
         audit.append(new OperationAuditGateway.OperationAuditEntry(PublicId.random(), null, tenant.actorId(),
-                tenant.role(), "CROSS_TENANT_READ", "cross_tenant_analytics_view", null, null,
+                tenant.role(), AdminAuditService.SensitiveAction.CROSS_TENANT_READ.actionCode(),
+                "cross_tenant_analytics_view", null, null,
                 "schools=" + requested + " metric=" + metric + " rows=" + metrics.size(), "跨校统计读取", null,
                 null, null, time.now()));
         return metrics;
@@ -179,7 +180,8 @@ public final class AdminQueryService {
             throw ErrorCode.CONFLICT.of("导出任务写入失败");
         }
         audit.append(new OperationAuditGateway.OperationAuditEntry(PublicId.random(), tenant.tenantId(),
-                tenant.actorId(), tenant.role(), "EXPORT_CREATE", "admin_export_job", job.id(), null,
+                tenant.actorId(), tenant.role(), AdminAuditService.SensitiveAction.EXPORT_CREATE.actionCode(),
+                "admin_export_job", job.id(), null,
                 "subject=" + subjectType + " rows=" + rowCount + " masked=" + declared, "导出登记", null, null,
                 null, time.now()));
         return job;
@@ -216,6 +218,10 @@ public final class AdminQueryService {
     /**
      * 由 {@link ActiveTenant} 推导查询收窄集合。
      *
+     * @param operation 触发这次收窄的业务动作名（如"导出"），只进审计理由与错误信息；
+     *                  审计的 action 码固定是目录里的 {@code CROSS_TENANT_READ}——原先这里拼
+     *                  {@code "CROSS_TENANT_" + action}，产出过 {@code CROSS_TENANT_导出} 这种
+     *                  混中文的码，而 {@code GET /admin/audit-logs?action=} 是精确匹配，查不出来。
      * @throws com.feige.v2.kernel.error.V2Exception 校级管理员请求跨校，或平台管理员越出 viewScope
      */
     public AdminReadGateway.TenantScoped scopeFor(ActiveTenant tenant, List<Long> requestedSchoolIds, String action) {
@@ -236,8 +242,9 @@ public final class AdminQueryService {
             }
         }
         audit.append(new OperationAuditGateway.OperationAuditEntry(PublicId.random(), null, tenant.actorId(),
-                tenant.role(), "CROSS_TENANT_" + action, "admin_read", null, null, "schools=" + distinct,
-                "平台级跨校读取", null, null, null, time.now()));
+                tenant.role(), AdminAuditService.SensitiveAction.CROSS_TENANT_READ.actionCode(),
+                "admin_read", null, null, "schools=" + distinct,
+                "平台级跨校读取: " + action, null, null, null, time.now()));
         return new AdminReadGateway.TenantScoped(tenant.tenantId(), distinct, true, tenant.actorId());
     }
 

@@ -93,7 +93,7 @@ public final class OperationApplicationService {
         events.publish(DomainEventEnvelope.of(EventKind.ANNOUNCEMENT_PUBLISHED, PublicId.random().value(),
                 published.id().value(), published.tenantId(), time.now(), null,
                 new AnnouncementPublished(published.id().value(), published.title(), published.policyVersion())));
-        audit("ANNOUNCEMENT_PUBLISH", tenant, published.id(), current.state(), published.state(), null);
+        audit(AdminAuditService.SensitiveAction.ANNOUNCEMENT_PUBLISH, "announcement", tenant, published.id(), current.state(), published.state(), null);
         return published;
     }
 
@@ -107,7 +107,7 @@ public final class OperationApplicationService {
         if (!announcements.update(withdrawn, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("公告并发变更，请重读");
         }
-        audit("ANNOUNCEMENT_WITHDRAW", tenant, withdrawn.id(), current.state(), withdrawn.state(), null);
+        audit(AdminAuditService.SensitiveAction.ANNOUNCEMENT_WITHDRAW, "announcement", tenant, withdrawn.id(), current.state(), withdrawn.state(), null);
         return withdrawn;
     }
 
@@ -169,7 +169,7 @@ public final class OperationApplicationService {
         if (!adSlots.update(activated, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("广告位并发变更");
         }
-        audit("AD_SLOT_ACTIVATE", tenant, activated.id(), current.state(), activated.state(), null);
+        audit(AdminAuditService.SensitiveAction.AD_SLOT_ACTIVATE, "ad_slot", tenant, activated.id(), current.state(), activated.state(), null);
         return activated;
     }
 
@@ -183,7 +183,7 @@ public final class OperationApplicationService {
         if (!adSlots.update(paused, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("广告位并发变更");
         }
-        audit("AD_SLOT_PAUSE", tenant, paused.id(), current.state(), paused.state(), null);
+        audit(AdminAuditService.SensitiveAction.AD_SLOT_PAUSE, "ad_slot", tenant, paused.id(), current.state(), paused.state(), null);
         return paused;
     }
 
@@ -239,7 +239,7 @@ public final class OperationApplicationService {
         if (!feedback.update(handling, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
         }
-        audit("FEEDBACK_HANDLE", tenant, handling.id(), current.state(), handling.state(), null);
+        audit(AdminAuditService.SensitiveAction.FEEDBACK_HANDLE, "feedback_ticket", tenant, handling.id(), current.state(), handling.state(), null);
         return handling;
     }
 
@@ -250,7 +250,7 @@ public final class OperationApplicationService {
         if (!feedback.update(closed, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
         }
-        audit("FEEDBACK_CLOSE", tenant, closed.id(), current.state(), closed.state(), null);
+        audit(AdminAuditService.SensitiveAction.FEEDBACK_CLOSE, "feedback_ticket", tenant, closed.id(), current.state(), closed.state(), null);
         return closed;
     }
 
@@ -305,10 +305,15 @@ public final class OperationApplicationService {
         return viewer.activeTenantId() == schoolId;
     }
 
-    private void audit(String action, ActiveTenant tenant, PublicId targetId, String before, String after,
-                       String reason) {
+    /**
+     * 业务动作自带留痕：动作码取自 {@link AdminAuditService.SensitiveAction}（编译器不允许游离字符串），
+     * targetType 由调用方按真实表名给出——原先这里用 {@code action.split("_")[0]} 推导，
+     * 于是 AD_SLOT_* 的目标类型被切成 "AD"，按 targetType 查的时候什么都查不到。
+     */
+    private void audit(AdminAuditService.SensitiveAction action, String targetType, ActiveTenant tenant,
+                       PublicId targetId, String before, String after, String reason) {
         audit.append(new OperationAuditGateway.OperationAuditEntry(PublicId.random(), tenant.tenantId(),
-                tenant.actorId(), tenant.role(), action, action.split("_")[0], targetId, before, after, reason,
+                tenant.actorId(), tenant.role(), action.actionCode(), targetType, targetId, before, after, reason,
                 null, null, null, time.now()));
     }
 

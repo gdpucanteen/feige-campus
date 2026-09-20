@@ -1,0 +1,131 @@
+package com.feige.v2.platform.operation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.time.Instant;
+import java.util.Optional;
+
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.port.AdSlotRepository;
+import com.feige.v2.platform.port.AnnouncementRepository;
+import com.feige.v2.platform.port.ContentAccessGateway;
+import com.feige.v2.platform.port.DomainEventPublisher;
+import com.feige.v2.platform.port.FeedbackTicketRepository;
+import com.feige.v2.platform.port.StatsCounterGateway;
+import com.feige.v2.platform.port.V2PlatformTestFakes;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 运营域六个动作的审计留痕形状（{@code OperationApplicationService} 此前没有任何审计用例）。
+ *
+ * <p>动作码收进 {@link AdminAuditService.SensitiveAction} 之后，编译器管住了"码是什么"；
+ * 管不住的是"目标类型写没写对"——原先这里用 {@code action.split("_")[0]} 推导 targetType，
+ * 于是 {@code AD_SLOT_ACTIVATE} 记成 "AD"、{@code FEEDBACK_HANDLE} 记成 "FEEDBACK"，
+ * 而真实表名是 {@code ad_slot} 与 {@code feedback_ticket}。按 target_type 聚合的审计查询因此
+ * 一直查不到广告位与反馈这两类动作，而没有任何一条测试发现过。这条用例就是让那个形状回不来。
+ */
+@DisplayName("运营域动作审计：动作码出自目录，target_type 是真实表名")
+class OperationAuditTrailTest {
+
+    private static final Instant T0 = Instant.parse("2026-09-21T02:00:00Z");
+    private static final long SCHOOL = V2PlatformTestFakes.SCHOOL_A;
+
+    private final PublicId announcementId = PublicId.random();
+    private final PublicId slotId = PublicId.random();
+    private final PublicId ticketId = PublicId.random();
+
+    private Announcement announcementsValue;
+    private AdSlot slotValue;
+    private FeedbackTicket ticketValue;
+
+    private AnnouncementRepository announcements;
+    private AdSlotRepository adSlots;
+    private FeedbackTicketRepository feedback;
+    private V2PlatformTestFakes.FakeAudit audit;
+    private OperationApplicationService service;
+    private ActiveTenant admin;
+
+    @BeforeEach
+    void setUp() {
+        admin = new ActiveTenant(PublicId.random(), SCHOOL, SCHOOL, ActorRole.SCHOOL_ADMIN, 1L,
+                java.util.Set.of());
+        announcementsValue = Announcement.draft(announcementId, SCHOOL, "期中周调整", "请同学们注意",
+                admin.actorId(), T0);
+        slotValue = AdSlot.draft(slotId, SCHOOL, "HOME_BANNER", null, null, T0, T0.plusSeconds(3600), null);
+        ticketValue = FeedbackTicket.open(ticketId, SCHOOL, PublicId.random(), "BUG", "点击闪退", null, T0);
+
+        announcements = mock(AnnouncementRepository.class);
+        adSlots = mock(AdSlotRepository.class);
+        feedback = mock(FeedbackTicketRepository.class);
+        // 状态机要求"发布过才能撤回、激活过才能暂停"，所以替身必须像仓储一样把新状态留住
+        when(announcements.findById(announcementId)).thenAnswer(call -> Optional.of(announcementsValue));
+        when(announcements.update(any(Announcement.class), anyLong())).thenAnswer(call -> {
+            announcementsValue = call.getArgument(0);
+            return true;
+        });
+        when(adSlots.findById(slotId)).thenAnswer(call -> Optional.of(slotValue));
+        when(adSlots.update(any(AdSlot.class), anyLong())).thenAnswer(call -> {
+            slotValue = call.getArgument(0);
+            return true;
+        });
+        when(feedback.findById(ticketId)).thenAnswer(call -> Optional.of(ticketValue));
+        when(feedback.update(any(FeedbackTicket.class), anyLong())).thenAnswer(call -> {
+            ticketValue = call.getArgument(0);
+            return true;
+        });
+
+        ContentAccessGateway access = mock(ContentAccessGateway.class);
+        when(access.currentPolicyVersion(anyLong())).thenReturn(1L);
+        audit = new V2PlatformTestFakes.FakeAudit();
+        service = new OperationApplicationService(announcements, adSlots, feedback,
+                mock(StatsCounterGateway.class), access, audit, mock(DomainEventPublisher.class),
+                TimeProvider.fixed(T0));
+    }
+
+    @Test
+    @DisplayName("六个动作各记一行：动作码回解得回目录，target_type 是真实表名而不是动作码前缀")
+    void everyOperationActionRecordsOneRowWithRealTargetType() {
+        service.publishAnnouncement(admin, announcementId, T0, T0.plusSeconds(86400));
+        service.withdrawAnnouncement(admin, announcementId);
+        service.activateAdSlot(admin, slotId);
+        service.pauseAdSlot(admin, slotId);
+        service.startHandlingFeedback(admin, ticketId);
+        service.closeFeedback(admin, ticketId);
+
+        assertThat(audit.entries).extracting(entry -> entry.action() + " -> " + entry.targetType())
+                .containsExactly("ANNOUNCEMENT_PUBLISH -> announcement",
+                        "ANNOUNCEMENT_WITHDRAW -> announcement",
+                        "AD_SLOT_ACTIVATE -> ad_slot",
+                        "AD_SLOT_PAUSE -> ad_slot",
+                        "FEEDBACK_HANDLE -> feedback_ticket",
+                        "FEEDBACK_CLOSE -> feedback_ticket");
+        assertThat(audit.entries).allSatisfy(entry -> {
+            assertThat(entry.tenantId()).isEqualTo(SCHOOL);
+            assertThat(entry.actorId()).isEqualTo(admin.actorId());
+            assertThat(AdminAuditService.SensitiveAction.valueOf(entry.action()))
+                    .as("码必须回解得回目录：列值域与目录同源，valueOf 抛异常就是又造了游离码")
+                    .isNotNull();
+        });
+    }
+
+    @Test
+    @DisplayName("运营动作不带审批引用：门槛是状态机（未发布的公告撤不掉），不是二次确认单")
+    void operationRowCarriesNoApprovalRef() {
+        service.publishAnnouncement(admin, announcementId, null, null);
+
+        assertThat(audit.entries).singleElement().satisfies(entry -> {
+            assertThat(entry.approvalRef()).isNull();
+            assertThat(entry.beforeSummary()).isEqualTo(Announcement.DRAFT);
+            assertThat(entry.afterSummary()).isEqualTo(Announcement.PUBLISHED);
+        });
+    }
+}

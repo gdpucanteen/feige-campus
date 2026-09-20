@@ -1,6 +1,7 @@
 package com.feige.v2.infrastructure.db.platform;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -101,6 +102,30 @@ class JooqOperationAuditGatewayTest {
                 "CROSS_TENANT_READ", "cross_tenant_analytics_view", null, "跨校统计读取",
                 null, null, T0).withSummaries("schools=[1,2]", null));
         assertThat(db.lastBindings()).containsNull();
+    }
+
+    @Test
+    @DisplayName("写侧校动作码形状、读侧不校：混中文或超列宽的码进了库就再也按 action 查不出来")
+    void writeSideGuardsActionShapeReadSideStaysTolerant() {
+        // 目录里的码照常写入
+        gateway.append(entry());
+        assertThat(db.lastSql()).startsWith("insert into");
+
+        for (String malformed : java.util.List.of("CROSS_TENANT_导出", "force_refund", "AD SLOT PAUSE",
+                "FORCE_" + "R".repeat(60))) {
+            assertThatThrownBy(() -> gateway.append(OperationAuditEntry.of(PublicId.random(), 7L, actorId,
+                    ActorRole.SCHOOL_ADMIN, malformed, "payment_order", PublicId.random(), "理由",
+                    null, "10.1.2", T0)))
+                    .as("动作码「" + malformed + "」必须写不进去：查不回来的审计行等于没记")
+                    .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        }
+
+        OperationAuditEntry legacy = OperationAuditEntry.of(entryId, 7L, actorId, ActorRole.SCHOOL_ADMIN,
+                "CROSS_TENANT_导出", "admin_read", null, "平台级跨校读取: 导出", null, "10.1.2", T0);
+        db.enqueueRows(ROW, row(legacy));
+        assertThat(gateway.findById(entryId).orElseThrow().action())
+                .as("历史行照读：审计表不允许有「格式不合就查不出来」这种第二种缺口")
+                .isEqualTo("CROSS_TENANT_导出");
     }
 
     @Test

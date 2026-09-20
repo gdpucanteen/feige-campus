@@ -1,0 +1,32 @@
+step,method,path,status,code,note
+login,POST,/api/v2/auth/login,200,,token ok
+auth-role,GET,/api/v2/auth/me,200,,role=SCHOOL_ADMIN tenant=7301 actor=01a0c0c4-e
+actorId-garbage,GET,/admin/audit-logs?actorId=not-a-uuid,400,VALIDATION_FAILED,期望 400 VALIDATION_FAILED；实得 400 code=VALIDATION_FAILED msg=操作者账号必须是合法的 UUIDv7
+actorId-uuid-not-v7,GET,/admin/audit-logs?actorId=4ccccccc-cccc-4ccc-cccc-cccccccccccc,400,VALIDATION_FAILED,期望 400 VALIDATION_FAILED；实得 400 code=VALIDATION_FAILED msg=操作者账号必须是合法的 UUIDv7
+actorId-all-zero,GET,/admin/audit-logs?actorId=00000000-0000-0000-0000-000000000007,400,VALIDATION_FAILED,期望 400 VALIDATION_FAILED；实得 400 code=VALIDATION_FAILED msg=操作者账号必须是合法的 UUIDv7
+actorId-mine,GET,/admin/audit-logs?actorId=<本人>,200,,8 行，非本人 actor 的行=0
+actorId-random,GET,/admin/audit-logs?actorId=<随机 v7>,200,,0 行（其中我的=0）；基线（本人）行数见上一行 ⇒ 0 行才说明参数进了 SQL
+actorId-blank,GET,/admin/audit-logs（留空）,200,,缺省语义=只看本人：8 行，非本人=0（应为 0）
+window-no-zone,GET,/admin/audit-logs?from=<无时区>,400,VALIDATION_FAILED,期望 400
+action-exact,GET,/admin/audit-logs?action=identity.login,200,,4 行，action 不匹配的行=0（0 ⇒ 服务端参与查询）
+contents-filter,GET,/api/v2/admin/contents?limit=50&state=…,200,,基线=2 行；垃圾值→200/2 行（同集=true）；取值 PUBLISHED→200/2 行（同集=true）；结论=参数不参与查询 ✓
+announcements-filter,GET,/api/v2/admin/announcements?limit=50&state=…,200,,基线=6 行；垃圾值→200/6 行（同集=true）；取值 PUBLISHED→200/6 行（同集=true）；结论=参数不参与查询 ✓
+pages-filter,GET,/api/v2/admin/pages?limit=50&state=…,200,,基线=2 行；垃圾值→200/2 行（同集=true）；取值 PUBLISHED→200/2 行（同集=true）；结论=参数不参与查询 ✓
+activities-baseline,GET,/api/v2/admin/activities?limit=50,500,INTERNAL_ERROR,列表本身就不是 200（见登记表），筛选判别无数据可用
+courses-filter,GET,/api/v2/admin/courses?limit=50&keyword=…,200,,基线=2 行；垃圾值→200/2 行（同集=true）；取值 __W7_ZZZ_NOT_THERE__→200/2 行（同集=true）；结论=参数不参与查询 ✓
+ratings-filter,GET,/api/v2/admin/ratings?limit=50&state=…,200,,基线=2 行；垃圾值→200/2 行（同集=true）；取值 VISIBLE→200/2 行（同集=true）；结论=参数不参与查询 ✓
+feedback-filter,GET,/api/v2/admin/feedback?limit=50&state=…,200,,基线=2 行；垃圾值→200/2 行（同集=true）；取值 PENDING→200/2 行（同集=true）；结论=参数不参与查询 ✓
+orders-filter,GET,/api/v2/admin/orders?limit=50&bizType=…,200,,基线=2 行；垃圾值→200/2 行（同集=true）；取值 ERRAND→200/2 行（同集=true）；结论=参数不参与查询 ✓
+users-filter,GET,/api/v2/admin/users?limit=50&keyword=…,200,,基线=2 行；垃圾值→200/2 行（同集=true）；取值 __W7_ZZZ_NOT_THERE__→200/2 行（同集=true）；结论=参数不参与查询 ✓
+export-CONTENTS,POST,/admin/exports,400,VALIDATION_FAILED,resource=CONTENTS
+export-USERS,POST,/admin/exports,400,VALIDATION_FAILED,resource=USERS
+export-ORDERS,POST,/admin/exports,400,VALIDATION_FAILED,resource=ORDERS
+export-PAYMENTS,POST,/admin/exports,400,VALIDATION_FAILED,resource=PAYMENTS
+export-LEDGER,POST,/admin/exports,400,VALIDATION_FAILED,resource=LEDGER
+export-VERIFICATIONS,POST,/admin/exports,400,VALIDATION_FAILED,resource=VERIFICATIONS
+export-RATINGS,POST,/admin/exports,400,VALIDATION_FAILED,resource=RATINGS
+export-FEEDBACK,POST,/admin/exports,400,VALIDATION_FAILED,resource=FEEDBACK
+export-AUDIT_LOGS,POST,/admin/exports,400,VALIDATION_FAILED,resource=AUDIT_LOGS
+export-summary,POST,/admin/exports,0,,九取值里被受理的=无（登记：一个都不认）
+boards-500,GET,/api/v2/admin/boards?limit=5,500,INTERNAL_ERROR,登记=必然 500（created_at 无列）：实得 500
+activities-500,GET,/api/v2/admin/activities?limit=5,500,INTERNAL_ERROR,登记=必然 500（created_at 无列）：实得 500

@@ -14,6 +14,7 @@ import {
   generateIdempotencyKey,
   isErrorEnvelope,
   normalizePage,
+  resolveV2BaseUrl,
   tenantScope,
   type Transport,
   type TransportRequest,
@@ -450,5 +451,36 @@ describe('游标分页封装', () => {
     ])
     expect(state.requests).toHaveLength(2)
     expect(pages[0].items[0].url).not.toBe(pages[1].items[0].url)
+  })
+})
+
+/*
+ * 2026-09-21 浏览器复验抓到的 P1：V2 客户端原来读 V1 的 VITE_API_BASE，
+ * 真浏览器里整个 V2 页面族的登录被 POST 到 http://localhost:8082/api/v2/auth/login。
+ * 这三条分别钉"缺省同源"、"不许回落到 V1 基址"、"调用点真的按缺省发相对路径"。
+ */
+describe('V2 的源与 V1 分离', () => {
+  it('没配 VITE_V2_API_BASE 时缺省同源', () => {
+    expect(resolveV2BaseUrl({})).toBe('')
+  })
+
+  it('绝不回落到 V1 的 VITE_API_BASE（那会把 V2 请求打到 V1 服务上）', () => {
+    expect(resolveV2BaseUrl({ VITE_API_BASE: 'http://localhost:8082' })).toBe('')
+  })
+
+  it('显式配置时按配置走（V2 与页面不同源的部署）', () => {
+    expect(resolveV2BaseUrl({ VITE_V2_API_BASE: 'http://v2.test' })).toBe('http://v2.test')
+  })
+
+  it('调用点：不传 baseUrl 的客户端发出的是相对 /api/v2 路径', async () => {
+    const state = harness(() => json(200, { items: [], nextCursor: null, hasMore: false }))
+    const client = createV2Client({
+      transport: state.transport,
+      tokens: createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'r' }),
+      maxRetries: 0,
+      sleep: async () => { await Promise.resolve() },
+    })
+    await client.page('/api/v2/contents', { limit: 5 })
+    expect(state.requests[0].url.startsWith('/api/v2/contents')).toBe(true)
   })
 })
