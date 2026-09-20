@@ -37,6 +37,7 @@ public record ContentRecord(
         Instant createdAt,
         Instant updatedAt,
         Instant publishedAt,
+        Instant submittedAt,
         Instant deletedAt,
         PublicId deletedBy,
         long lockVersion) {

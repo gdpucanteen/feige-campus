@@ -62,6 +62,7 @@ const REQUEST_BODY_EXEMPTIONS = new Map([
  */
 const RESPONSE_EXEMPTIONS = new Map([
   ['GET /api/v2/actuator/{}', 'Actuator 端点由 Spring 自身渲染，契约只声明存在性'],
+  ['GET /api/v2/ai/usage', '路由为诚实 503：conversationId/scene 无列、token 与分单位口径、状态档位三处契约前提不成立（V2AiController javadoc 有完整论证），补齐前响应形状无从谈起'],
 ])
 
 /**
@@ -70,7 +71,7 @@ const RESPONSE_EXEMPTIONS = new Map([
  * "101 条缺口判红 → 门禁被绕"的教训），所以做成只许降不许涨的棘轮：
  * 修掉一条就把这个数字改小，台账 §14.5 记着每一类是谁。
  */
-const RESPONSE_DRIFT_MAXIMUM = 37
+const RESPONSE_DRIFT_MAXIMUM = 17
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],

@@ -123,6 +123,8 @@ public final class JooqContentRepository implements ContentRepository {
             field(name("content", "review_policy_version"), Long.class);
     private static final Field<LocalDateTime> PUBLISHED_AT =
             field(name("content", "published_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> SUBMITTED_AT =
+            field(name("content", "submitted_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("content", "created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> UPDATED_AT = field(name("content", "updated_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> DELETED_AT = field(name("content", "deleted_at"), LocalDateTime.class);
@@ -133,7 +135,7 @@ public final class JooqContentRepository implements ContentRepository {
             REPOST_NOTE, LOST_FOUND, LOST_FOUND_ORIENTATION, VISIBILITY, ANONYMOUS, AUTHOR_PSEUDONYM_ID,
             AUTHOR_VERIFICATION, AUTHOR_VERIFICATION_SCHOOL_ID, POLICY_VERSION, PINNED, COLLAPSED,
             REPOST_OF, REVISION, REVIEW_REVIEWER_ID, REVIEW_OUTCOME, REVIEW_REVIEWED_AT, REVIEW_REASON,
-            REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, CREATED_AT, UPDATED_AT,
+            REVIEW_EVIDENCE_TYPE, REVIEW_POLICY_VERSION, PUBLISHED_AT, SUBMITTED_AT, CREATED_AT, UPDATED_AT,
             DELETED_AT, DELETED_BY, VERSION};
 
     private static final Field<byte[]> TOPIC_LINK_CONTENT =
@@ -212,6 +214,7 @@ public final class JooqContentRepository implements ContentRepository {
                             record.review() == null ? null : record.review().evidenceType().name())
                     .set(REVIEW_POLICY_VERSION, record.review() == null ? null : record.review().policyVersion())
                     .set(PUBLISHED_AT, utc(record.publishedAt()))
+                    .set(SUBMITTED_AT, utc(record.submittedAt()))
                     .set(CREATED_AT, utc(record.createdAt()))
                     .set(UPDATED_AT, utc(record.updatedAt()))
                     .set(DELETED_AT, utc(record.deletedAt()))
@@ -255,6 +258,7 @@ public final class JooqContentRepository implements ContentRepository {
                         record.review() == null ? null : record.review().evidenceType().name())
                 .set(REVIEW_POLICY_VERSION, record.review() == null ? null : record.review().policyVersion())
                 .set(PUBLISHED_AT, utc(record.publishedAt()))
+                .set(SUBMITTED_AT, utc(record.submittedAt()))
                 .set(UPDATED_AT, utc(record.updatedAt()))
                 .set(DELETED_AT, utc(record.deletedAt()))
                 .set(DELETED_BY, bytes(record.deletedBy()))
@@ -475,6 +479,7 @@ public final class JooqContentRepository implements ContentRepository {
                 requireInstant(row.get(CREATED_AT), "created_at", "内容", contentId),
                 requireInstant(row.get(UPDATED_AT), "updated_at", "内容", contentId),
                 instant(row.get(PUBLISHED_AT)),
+                instant(row.get(SUBMITTED_AT)),
                 instant(row.get(DELETED_AT)),
                 id(row.get(DELETED_BY)),
                 requireColumn(row.get(VERSION), "version", "内容", contentId));

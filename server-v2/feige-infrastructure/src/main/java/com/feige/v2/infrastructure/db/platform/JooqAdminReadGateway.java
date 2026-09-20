@@ -156,11 +156,20 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         field(name("home_school_id"), Long.class), field(name("status"), String.class),
                         F_CREATED, List.of(new FieldProjection(field(name("display_name"), String.class),
                                 "nickname", false),
-                                new FieldProjection(field(name("phone_hmac_index"), String.class), "phone", true)))),
+                                new FieldProjection(field(name("phone_hmac_index"), String.class), "phone", true),
+                                // 角色在本校的有效成员关系（多条取最早授予）；子查询列须带表限定名
+                                new FieldProjection(DSL.field("(select m.role from tenant_membership m"
+                                        + " where m.account_id = account.id"
+                                        + " and m.tenant_id = account.home_school_id"
+                                        + " and m.revoked_at is null order by m.granted_at limit 1)",
+                                        String.class), "role", false)))),
                 Map.entry("content", new SubjectSpec(table(name("content")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_KIND, "kind", false),
                                 new FieldProjection(F_TITLE, "title", false),
-                                new FieldProjection(field(name("author_id"), byte[].class), "authorId", false)))));
+                                new FieldProjection(field(name("author_id"), byte[].class), "authorId", false),
+                                new FieldProjection(field(name("submitted_at"), LocalDateTime.class),
+                                        "submittedAt", false),
+                                new FieldProjection(field(name("board_id"), byte[].class), "boardId", false)))));
     }
 
     private final DSLContext dsl;

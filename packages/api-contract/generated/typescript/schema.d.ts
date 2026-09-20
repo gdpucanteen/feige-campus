@@ -3319,6 +3319,23 @@ export interface components {
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
         };
+        /** @description 发布单受理回执；生效结果由 page.releaseRequested 事件驱动，发布状态见 state */
+        PageReleaseReceipt: {
+            /** @description 发布单 ID */
+            id: components["schemas"]["UuidV7"];
+            tenantId?: components["schemas"]["TenantId"];
+            /** @description 页面模板 ID */
+            pageId: components["schemas"]["UuidV7"];
+            /** @description 本次发布的目标修订号 */
+            revision: number;
+            /**
+             * @description ReleaseState
+             * @enum {string}
+             */
+            state: "PENDING" | "RENDERING" | "PUBLISHED" | "FAILED" | "ROLLED_BACK";
+            publishedBy?: components["schemas"]["UuidV7"];
+            publishedAt?: components["schemas"]["DateTimeRfc3339"];
+        };
         PageReleaseRequest: {
             pageId: components["schemas"]["UuidV7"];
             /** @enum {string} */
@@ -7077,13 +7094,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 发布请求已受理（page.releaseRequested 事件驱动生效） */
+            /** @description 发布请求已受理（page.releaseRequested 事件驱动生效），回执携带发布单事实 */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageTemplate"];
+                    "application/json": components["schemas"]["PageReleaseReceipt"];
                 };
             };
             400: components["responses"]["ValidationError"];

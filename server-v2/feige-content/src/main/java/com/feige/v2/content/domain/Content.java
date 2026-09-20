@@ -48,6 +48,7 @@ public final class Content {
     private boolean collapsed;
     private Instant updatedAt;
     private Instant publishedAt;
+    private Instant submittedAt;
     private Instant deletedAt;
     private PublicId deletedBy;
     private long lockVersion;
@@ -73,6 +74,7 @@ public final class Content {
         this.collapsed = record.collapsed();
         this.updatedAt = record.updatedAt();
         this.publishedAt = record.publishedAt();
+        this.submittedAt = record.submittedAt();
         this.deletedAt = record.deletedAt();
         this.deletedBy = record.deletedBy();
         this.lockVersion = record.lockVersion();
@@ -91,7 +93,8 @@ public final class Content {
         ContentRecord record = new ContentRecord(spec.id(), spec.tenantId(), spec.authorId(), spec.type(),
                 spec.boardId(), spec.topicIds(), spec.media(), spec.body(), spec.repostOf(), spec.repostNote(),
                 spec.lostAndFound(), visibility, initial, null, 1L, false, false,
-                now, now, initial == ContentStatus.PUBLISHED ? now : null, null, null, 1L);
+                now, now, initial == ContentStatus.PUBLISHED ? now : null,
+                initial == ContentStatus.UNDER_REVIEW ? now : null, null, null, 1L);
         return new Content(record);
     }
 
@@ -103,14 +106,20 @@ public final class Content {
     public ContentRecord toRecord() {
         return new ContentRecord(id, tenantId, authorId, type, boardId, topicIds, media, body, repostOf,
                 repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
-                createdAt, updatedAt, publishedAt, deletedAt, deletedBy, lockVersion);
+                createdAt, updatedAt, publishedAt, submittedAt, deletedAt, deletedBy, lockVersion);
     }
 
     // ---------------------------------------------------------------- 状态机
 
+    /** 最近一次送审时刻（进入 UNDER_REVIEW 的事实时间）；从未送审为 null。 */
+    public Instant submittedAt() {
+        return submittedAt;
+    }
+
     public Content submitForReview(TimeProvider time) {
         status = status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
         review = null;
+        submittedAt = time.now();
         touch(time);
         return this;
     }
@@ -239,6 +248,7 @@ public final class Content {
         if (type.requiresReview() && status == ContentStatus.PUBLISHED) {
             this.status = ContentStatus.UNDER_REVIEW;
             this.review = null;
+            this.submittedAt = time.now();
         }
         touch(time);
         return this;

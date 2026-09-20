@@ -38,8 +38,16 @@ class V2AdminReadControllerTest {
 
     private static final PublicId ROW_ID = PublicId.random();
 
-    /** 仍走通用行的三条路由：users/contents/orders（类型化读模型属 Task 11 余项）。 */
-    private static final String[] GENERIC_PATHS = {"/contents", "/users", "/orders"};
+    /** 仍走通用行的路由：orders（双表联合读模型属 Task 11 余项）。 */
+    private static final String[] GENERIC_PATHS = {"/orders"};
+
+    /** 已类型化的路由：行视图按契约字段名直出（id/tenantId + 各自的事实列）。 */
+    private static final String[] TYPED_PATHS = {"/contents", "/users", "/boards", "/announcements", "/pages",
+            "/activities", "/courses", "/ratings", "/feedback"};
+
+    /** 类型化行里有 state 直出的（users 状态叫 status、courses 无 state 列）。 */
+    private static final String[] TYPED_WITH_STATE = {"/contents", "/boards", "/announcements", "/pages",
+            "/activities", "/ratings", "/feedback"};
 
     private AdminQueryService adminQueries;
     private AdminAuditService adminAudit;
@@ -49,7 +57,8 @@ class V2AdminReadControllerTest {
     void setUp() {
         adminQueries = mock(AdminQueryService.class);
         adminAudit = mock(AdminAuditService.class);
-        mvc = V2AdminEndpointHarness.mvc(new V2AdminReadController(adminQueries, adminAudit),
+        mvc = V2AdminEndpointHarness.mvc(
+                new V2AdminReadController(adminQueries, adminAudit, authors()),
                 V2AdminEndpointHarness.tenants());
     }
 
@@ -59,12 +68,8 @@ class V2AdminReadControllerTest {
                 new AdminField("phone", "138****0001", true)));
     }
 
-    /** 已类型化的七条路由：行视图按契约字段名直出（id/tenantId + 各自的事实列）。 */
-    private static final String[] TYPED_PATHS = {"/boards", "/announcements", "/pages", "/activities", "/courses",
-            "/ratings", "/feedback"};
-
     @Test
-    @DisplayName("三条通用路由全部 200：行视图携带脱敏标记，masked 字段不可逆")
+    @DisplayName("通用路由全部 200：行视图携带脱敏标记，masked 字段不可逆")
     void everyQueueRouteAnswers() throws Exception {
         when(adminQueries.listWithinTenant(any(), any(), any(), anyInt()))
                 .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
@@ -86,13 +91,15 @@ class V2AdminReadControllerTest {
                 .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
 
         for (String path : TYPED_PATHS) {
+            // 各路由的 ID 字段名随契约：users=userId、contents=contentId、其余=id
+            String idField = path.equals("/users") ? "userId" : path.equals("/contents") ? "contentId" : "id";
             var result = mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.items[0].id").value(ROW_ID.value()))
+                    .andExpect(jsonPath("$.items[0]." + idField).value(ROW_ID.value()))
                     .andExpect(jsonPath("$.items[0].tenantId").value("101"))
                     .andReturn();
-            // course 表没有 state 列（NO_STATE），其余类型化行都直出 state
-            if (!path.equals("/courses")) {
+            // course 表没有 state 列（NO_STATE）、users 的状态列叫 status；其余类型化行直出 state
+            if (java.util.Arrays.asList(TYPED_WITH_STATE).contains(path)) {
                 String state = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(),
                         "$.items[0].state");
                 org.assertj.core.api.Assertions.assertThat(state).isEqualTo("ACTIVE");
@@ -181,5 +188,16 @@ class V2AdminReadControllerTest {
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
         org.mockito.Mockito.verify(adminAudit).listForActor(actor.capture(), any(), any(), anyInt());
         org.assertj.core.api.Assertions.assertThat(actor.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    private static com.feige.v2.content.port.AuthorQueryPort authors() {
+        return new com.feige.v2.content.port.AuthorQueryPort() {
+            @Override public java.util.Optional<com.feige.v2.contracts.identity.AuthorSnapshot> findAuthor(
+                    com.feige.v2.kernel.id.PublicId authorId) { return java.util.Optional.empty(); }
+            @Override public com.feige.v2.kernel.id.PublicId pseudonymFor(com.feige.v2.kernel.id.PublicId authorId,
+                    long schoolId) { return com.feige.v2.kernel.id.PublicId.random(); }
+            @Override public boolean connected(com.feige.v2.kernel.id.PublicId left,
+                    com.feige.v2.kernel.id.PublicId right) { return false; }
+        };
     }
 }

@@ -38,30 +38,88 @@ public class V2AdminReadController {
 
     private final AdminQueryService adminQueries;
     private final AdminAuditService adminAudit;
+    private final com.feige.v2.content.port.AuthorQueryPort authorQuery;
 
-    public V2AdminReadController(AdminQueryService adminQueries, AdminAuditService adminAudit) {
+    public V2AdminReadController(AdminQueryService adminQueries, AdminAuditService adminAudit,
+                                 com.feige.v2.content.port.AuthorQueryPort authorQuery) {
         this.adminQueries = adminQueries;
         this.adminAudit = adminAudit;
+        this.authorQuery = authorQuery;
     }
 
     // ------------------------------------------------------------------ 队列列表
 
     @GetMapping("/contents")
-    public AdminRowListView contents(@RequestParam(required = false) String cursor,
-                                     @RequestParam(defaultValue = "20") int limit,
-                                     @RequestParam(required = false) String state,
-                                     @RequestParam(required = false) Boolean reviewOnly,
-                                     HttpServletRequest request) {
-        return list("content", cursor, limit, request);
+    public AdminContentListView contents(@RequestParam(required = false) String cursor,
+                                         @RequestParam(defaultValue = "20") int limit,
+                                         @RequestParam(required = false) String state,
+                                         @RequestParam(required = false) Boolean reviewOnly,
+                                         HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "content", parseCursor(cursor), limit);
+        return new AdminContentListView(page.items().stream().map(this::contentView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 契约 {@code AdminContentRecord}：submittedAt 是 V22 落列的送审时刻（历史行为 null，
+     * non_null 序列化省略）；authorId 是作者账号 ID。
+     */
+    public record AdminContentListView(List<AdminContentView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /** 契约 {@code AuthorSnapshotPublic} 的形状（authorId/handle/verification 必填）。 */
+    public record AuthorSnapshotPublicView(String authorId, String handle, String verification) {
+    }
+
+    public record AdminContentView(String contentId, String tenantId, String kind, String state,
+                                   Instant submittedAt, String title, AuthorSnapshotPublicView author,
+                                   String boardId) {
+    }
+
+    private AdminContentView contentView(AdminRow row) {
+        return new AdminContentView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                field(row, "kind"), row.state(), instant(row, "submittedAt"), field(row, "title"),
+                authorSnapshot(field(row, "authorId")), field(row, "boardId"));
+    }
+
+    /** 作者快照：契约 AuthorSnapshotPublic 要求 handle/verification 必填，由身份侧事实供给。 */
+    private AuthorSnapshotPublicView authorSnapshot(String accountId) {
+        if (accountId == null) {
+            return null;
+        }
+        return authorQuery.findAuthor(PublicId.parse(accountId))
+                .map(snapshot -> new AuthorSnapshotPublicView(accountId, snapshot.handle(),
+                        snapshot.verification().name()))
+                .orElseGet(() -> new AuthorSnapshotPublicView(accountId, null, null));
     }
 
     @GetMapping("/users")
-    public AdminRowListView users(@RequestParam(required = false) String cursor,
-                                  @RequestParam(defaultValue = "20") int limit,
-                                  @RequestParam(required = false) String verification,
-                                  @RequestParam(required = false) String keyword,
-                                  HttpServletRequest request) {
-        return list("user", cursor, limit, request);
+    public AdminUserListView users(@RequestParam(required = false) String cursor,
+                                   @RequestParam(defaultValue = "20") int limit,
+                                   @RequestParam(required = false) String verification,
+                                   @RequestParam(required = false) String keyword,
+                                   HttpServletRequest request) {
+        ActiveTenant actor = V2AdminRequests.administrator(request);
+        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "user", parseCursor(cursor), limit);
+        return new AdminUserListView(page.items().stream().map(this::userView).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 契约 {@code AdminUserRecord}：role 来自本校有效成员关系（子查询取最早授予），
+     * phone 是脱敏值（掩码位在导出门禁核对）。verification/contentCount/lastActiveAt 无事实源，省略。
+     */
+    public record AdminUserListView(List<AdminUserView> items, String nextCursor, boolean hasMore) {
+    }
+
+    public record AdminUserView(String userId, String tenantId, String nickname, String phone, String role,
+                                String status, Instant registeredAt) {
+    }
+
+    private AdminUserView userView(AdminRow row) {
+        return new AdminUserView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                field(row, "nickname"), field(row, "phone"), field(row, "role"), row.state(), row.createdAt());
     }
 
     @GetMapping("/orders")
