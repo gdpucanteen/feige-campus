@@ -230,7 +230,8 @@ const CLEAN_FIXTURES = [
 
 function runSelftest() {
     let fail = 0;
-    const say = (ok, msg) => { if (!ok) fail += 1; console.log(`${ok ? 'OK  ' : 'FAIL'} ${msg}`); };
+    let total = 0;
+    const say = (ok, msg) => { total += 1; if (!ok) fail += 1; console.log(`${ok ? 'OK  ' : 'FAIL'} ${msg}`); };
 
     // 覆盖面对账：规则表里每一条都必须有坏样本，否则加一条规则就悄悄没人验过
     const covered = new Set(BAD_FIXTURES.map(([, , rule]) => rule));
@@ -262,7 +263,11 @@ function runSelftest() {
     say(kept.length === 0 && dropped.length > 0,
         `豁免按文件+规则生效（kept=${kept.length} dropped=${dropped.length}）: ${exRel}`);
 
-    console.log(fail ? `[assert-v2-only] --selftest 失败 ${fail} 项` : '[assert-v2-only] --selftest 通过');
+    // 条数由 say() 现算，不写进 prose —— 加/减用例时这里跟着变，文档里的数字才不会腐烂成假账
+    console.log(fail
+        ? `[assert-v2-only] --selftest 失败 ${fail}/${total} 项`
+        : `[assert-v2-only] --selftest 通过：${total} 项断言（坏样本 ${BAD_FIXTURES.length} + 干净对照 ${CLEAN_FIXTURES.length}`
+        + ` + 规则覆盖面对账 1 + 豁免生效面 1）`);
     process.exit(fail ? 1 : 0);
 }
 
