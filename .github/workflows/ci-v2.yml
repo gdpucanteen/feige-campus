@@ -77,6 +77,21 @@ jobs:
         run: node scripts/v2/check-baseline-table.mjs
       - name: surefire 反假绿门禁自身的判别力自证
         run: node scripts/v2/assert-surefire-ran.mjs --self-test
+      - name: 指标发射面对账（点名的指标必须有发射点，引用空白指标的告警必须挂 # INERT）
+        run: node scripts/v2/check-metric-emission.mjs
+      - name: 指标对账门禁自身的判别力自证
+        run: node scripts/v2/check-metric-emission.mjs --self-test
+      # promtool check rules 遇到 duplicate rule 会打印 FAILED 却**退出码 0**（台账 §29.17 实测），
+      # 所以这条的判据是输出里得有 SUCCESS: N rules found，不能只看退出码。
+      - name: 告警规则可装载（断言输出，不断言退出码）
+        run: |
+          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
+            prom/prometheus:v2.54.0 check rules /m/rules/v2-alerts.yml | tee "$RUNNER_TEMP/rules-check.txt"
+          grep -q 'SUCCESS: ' "$RUNNER_TEMP/rules-check.txt"
+      - name: 告警表达式单测（喂假序列，与"应用有没有发射"是两件事）
+        run: |
+          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
+            prom/prometheus:v2.54.0 test rules /m/tests/v2-alerts-test.yml
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁

@@ -103,13 +103,18 @@ lib 自带 8 条样本是我手写的 ⇒ 只能证明解析器读得懂我自�
 
 ## 6 登记未做（不当作已交付）
 
-1. 这一步没进 `.github/workflows/ci-v2.yml`：本轮提交时该文件正被别的会话改（工作树里 2+/2−），
-   替他们提交会把别人的活一起带走。接线内容是 4 行：先 `--self-test` 再门禁。
+1. ~~这一步没进 `.github/workflows/ci-v2.yml`~~ 已在同一轮补上：`v2-purity` 增加四步（门禁 /
+   `--self-test` / promtool `check rules` / promtool `test rules`）。补之前该文件正被别的会话改
+   （工作树 2+/2−），不带 pathspec 的 commit 会把别人的活一起带走，所以先落门禁本体、等文件干净再接。
+   新命令本地双向跑过：现行规则 → promtool 退出码 0 + 输出 `SUCCESS: 24 rules found` → `grep -q 'SUCCESS: '`
+   通过；换成带 duplicate 的旧版 → **promtool 仍退出码 0**（这就是 fail-open 的原形）而 grep 退出码 1
+   ⇒ CI 这一步会红。牙在 grep 那行，不在退出码上。
 2. 27 个空白指标的发射点仍缺（owner 在 `KNOWN_UNEMITTED`）。R6 只保证没人把空规则当判据，不替代发射。
 3. 待拍阈值口径三条：`feige_v2_inbox_unprocessed`（探针每 15s 整表聚合，近似值适合趋势、
    不适合当停写判据）、`feige_v2_outbox_publish_total`、`feige_v2_inbox_duplicate_total`。
 4. Grafana 12 个面板仍无真出图验证（没有活数据源，且 27/42 的名字本就是空序列）。
 5. k8s `V2Gate*` 与 docker-v2 告警同源两份（本轮实测四条阈值一致：0 / 300 / 2% / 1%），
    但 `OBSERVABILITY §4` 声明的"两处同步"契约还没有机器判据。
-6. `promtool` 两条命令都只在一次性验证里跑过，没进任何门禁脚本（需要 Docker，CI 上跑得起，
-   但要显式断言 `SUCCESS` 而不是退出码，见 §3）。
+6. `promtool` 两条命令已接进 `v2-purity`（本文件第 1 条记了双向验证）。代价是**要拉镜像**：
+   `prom/prometheus:v2.54.0` 本地实测解压后 368.2 MB（`docker image inspect` 的 `.Size`），
+   CI 首跑要下载。若哪天这条变成噪音，撤下来时请留一句"撤的原因"，别静默摘。
