@@ -18,7 +18,11 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
  *
  * <p>三条硬规则：
  * 1) 消息持久化 + mandatory，队列必须声明成 quorum queue（参数变更需删队列重建，见发布手册）；
- * 2) MQ 里只允许出现密文负载，信封头进 AMQP header，便于 broker 侧检索而不泄漏 PII；
+ * 2) MQ 里只允许出现密文负载，信封头进 AMQP header，便于 broker 侧检索而不泄漏 PII。
+ *    "进 AMQP header"是**契约**而不是一句描述：{@link RabbitEventConsumer#decode} 逐个头判必填，
+ *    少发任何一个都会被判成畸形报文直接进 DLX——尤其是 {@link #HEADER_OCCURRED_AT}，
+ *    它由 {@link JacksonEventCodec#seal} 写进 headerJson，而 headerJson 在这条链路上根本不上线，
+ *    所以必须由本类显式发出去（配对关系由 {@code RabbitEventPublisherConsumerRoundTripTest} 钉住）；
  * 3) 只有连接/超时类异常算可重试，其余（路由不存在、序列化失败）立即失败进死信，
  *    否则一条坏事件会永久占住队列。
  */
@@ -33,6 +37,12 @@ public final class RabbitEventPublisher implements EventTransport {
     public static final String HEADER_TRACE_ID = "x-feige-trace-id";
     public static final String HEADER_PRODUCER = "x-feige-producer";
     public static final String HEADER_PAYLOAD_HASH = "x-feige-payload-hash";
+    /**
+     * 事件发生时刻的头名。刻意沿用 {@code occurredAt}（不带 {@code x-feige-} 前缀）：
+     * {@link JacksonEventCodec} 的信封头块与消费侧 {@link RabbitEventConsumer#decode} 都按这个名字读，
+     * 改名要三侧同步，收益为零。
+     */
+    public static final String HEADER_OCCURRED_AT = "occurredAt";
 
     private final RabbitTemplate rabbit;
     private final JacksonEventCodec codec;
@@ -73,6 +83,9 @@ public final class RabbitEventPublisher implements EventTransport {
         properties.setHeader(HEADER_AGGREGATE_ID, envelope.aggregateId());
         properties.setHeader(HEADER_PRODUCER, envelope.producer());
         properties.setHeader(HEADER_PAYLOAD_HASH, sealed.payloadHash());
+        // 消费侧把 occurredAt 判成必填头（缺失即畸形报文 → DLX），这里就必须真的发出去：
+        // headerJson 里那一份在这条链路上不落线。
+        properties.setHeader(HEADER_OCCURRED_AT, envelope.occurredAt().toString());
         if (envelope.tenantId() != null) {
             properties.setHeader(HEADER_TENANT_ID, Long.toHexString(envelope.tenantId()));
         }

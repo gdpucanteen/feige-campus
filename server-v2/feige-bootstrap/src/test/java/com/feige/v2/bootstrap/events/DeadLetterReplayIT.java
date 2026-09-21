@@ -42,6 +42,7 @@ import com.feige.v2.infrastructure.event.JacksonEventCodec;
 import com.feige.v2.infrastructure.rabbit.RabbitAckProtocol;
 import com.feige.v2.infrastructure.rabbit.RabbitDeadLetterRedrive;
 import com.feige.v2.infrastructure.rabbit.RabbitEventConsumer;
+import com.feige.v2.infrastructure.rabbit.RabbitEventPublisher;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -90,6 +91,7 @@ class DeadLetterReplayIT {
     private static RabbitEventConsumer consumer;
     private static InboxEventDispatcher dispatcher;
     private static JacksonEventCodec codec;
+    private static RabbitEventPublisher publisher;
     private static DeadLetterReplayService replayService;
     private static JdbcTemplate jdbc;
     private static Set<String> poisonEventIds;
@@ -151,6 +153,7 @@ class DeadLetterReplayIT {
                 org.springframework.amqp.core.Binding.DestinationType.QUEUE, DLX, "", null));
 
         rabbitTemplate = new RabbitTemplate(connectionFactory);
+        publisher = new RabbitEventPublisher(rabbitTemplate, codec);
         replayService = new DeadLetterReplayService(deadLetters, inbox,
                 new RabbitDeadLetterRedrive(connectionFactory), TimeProvider.system());
     }
@@ -168,7 +171,7 @@ class DeadLetterReplayIT {
         String eventId = UUID.randomUUID().toString();
         String deadLetterId = eventId + "@" + WORK_QUEUE; // 模板的死信行 id 约定
         poisonEventIds.add(eventId);
-        rabbitTemplate.send(WORK_QUEUE, sealForPublish(eventId));
+        publish(eventId);
 
         // 1-2) 前两轮消费：RETRY（maxAttempts=2，attempts 逐轮累加，nack 重投）
         assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.RETRY);
@@ -221,7 +224,7 @@ class DeadLetterReplayIT {
         String eventId = UUID.randomUUID().toString();
         String deadLetterId = eventId + "@" + WORK_QUEUE;
         poisonEventIds.add(eventId);
-        rabbitTemplate.send(WORK_QUEUE, sealForPublish(eventId));
+        publish(eventId);
         assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.RETRY);
         assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.RETRY);
         assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.DEAD); // 死信表 OPEN + 原件在 DLQ
@@ -282,24 +285,16 @@ class DeadLetterReplayIT {
                 decoded.payloadHash()));
     }
 
-    private Message sealForPublish(String eventId) {
+    /**
+     * 投递必须走生产侧的 {@link RabbitEventPublisher}：本 IT 曾自己拼一遍 AMQP 头，
+     * 于是"生产侧漏发某个必填头"这种缺陷在这里永远看不见（台账 §46 的 occurredAt）。
+     */
+    private void publish(String eventId) throws Exception {
         var payload = new MoneyEventPayloads.PaymentSucceeded(PublicId.random(), PublicId.random(),
                 PaymentChannel.WECHAT, Money.ofCnyMinor(2_500L), PublicId.random(), "CH-TX-" + eventId,
                 "payment:" + eventId + ":capture", Instant.now());
-        var envelope = DomainEventEnvelope.of(EventKind.PAYMENT_SUCCEEDED, eventId,
-                "replay-" + eventId, 9801L, Instant.now(), "trace-replay", payload);
-        var sealed = codec.seal(envelope);
-        MessageProperties properties = new MessageProperties();
-        properties.setMessageId(eventId);
-        properties.setHeader("x-feige-event-id", eventId);
-        properties.setHeader("x-feige-event-type", envelope.eventType());
-        properties.setHeader("x-feige-event-version", String.valueOf(envelope.eventVersion()));
-        properties.setHeader("x-feige-aggregate-type", envelope.aggregateType());
-        properties.setHeader("x-feige-aggregate-id", envelope.aggregateId());
-        properties.setHeader("x-feige-producer", envelope.producer());
-        properties.setHeader("x-feige-payload-hash", sealed.payloadHash());
-        properties.setHeader("occurredAt", envelope.occurredAt().toString());
-        return new Message(sealed.sealedPayload(), properties);
+        publisher.send(WORK_QUEUE, DomainEventEnvelope.of(EventKind.PAYMENT_SUCCEEDED, eventId,
+                "replay-" + eventId, 9801L, Instant.now(), "trace-replay", payload));
     }
 
     private int inboxRowsProcessed(String eventId) {

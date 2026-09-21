@@ -47,24 +47,30 @@ public record DomainEventEnvelope<T>(
     }
 
     /**
-     * 只校"能不能被 BINARY(16) 无损编码"这一件事：规范形态的 UUID 字符串。
+     * 事件 ID 的唯一合法形态：规范 UUID 字符串（小写、带连字符、可原样往返）。
+     *
+     * <p>生产侧与消费侧共用这一个判据：构造侧用它挡下 {@code "dm:" + id}、{@code id + ":reply"}
+     * 这类拼接串（真实装配下会打断业务事务），消费侧用它判定"这条报文永远不可能合法"从而直接交 DLX
+     * 而不是留在"不 ack 不 nack"的分支里被无限重投。写两份迟早漂移，所以留一份。
      *
      * <p>不校验版本号（v7 由 {@code PublicId} 在生成处保证）——存储侧要的是可逆的定长键，
      * 多校一层版本会把"用 UUIDv4 造的测试事件"也一起挡掉，而那不是这条规则要防的东西。
-     * 反过来，{@code "dm:" + id}、{@code id + ":reply"} 这类拼接串、以及
-     * {@code UUID.fromString} 会宽容接受的省略/大写/花括号形态，一律在这里挡下。
      */
-    private static void requireCanonicalUuid(String eventId) {
-        UUID parsed;
-        try {
-            parsed = UUID.fromString(eventId);
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException(
-                    "eventId 必须是 UUID 字符串，禁止从业务字段拼接消息 ID: " + eventId, ex);
+    public static boolean isCanonicalEventId(String eventId) {
+        if (eventId == null || eventId.isEmpty()) {
+            return false;
         }
-        if (!parsed.toString().equals(eventId)) {
-            throw new IllegalArgumentException("eventId 必须是规范形态的小写 UUID 字符串（否则 BINARY(16) "
-                    + "主键与 Inbox 去重键不能双向还原）: " + eventId);
+        try {
+            return UUID.fromString(eventId).toString().equals(eventId);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private static void requireCanonicalUuid(String eventId) {
+        if (!isCanonicalEventId(eventId)) {
+            throw new IllegalArgumentException("eventId 必须是规范形态的小写 UUID 字符串（36 字符、带连字符）——"
+                    + "禁止从业务字段拼接消息 ID，否则 BINARY(16) 主键与 Inbox 去重键不能双向还原: " + eventId);
         }
     }
 

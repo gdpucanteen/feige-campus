@@ -51,6 +51,12 @@ public final class RabbitEventConsumer {
             }
         });
         String eventId = requireHeader(headers, RabbitEventPublisher.HEADER_EVENT_ID);
+        // 事件 ID 同时是 outbox 的 BINARY(16) 主键与 Inbox 幂等键：形态错的报文永远不可能变合法。
+        // 必须归到畸形报文这一族交 DLX——落到容器侧"非畸形失败"的 RuntimeException 分支会变成
+        // "不 ack 不 nack"的无限重投（见 V2EventConsumerConfiguration 的分支划分）。
+        if (!DomainEventEnvelope.isCanonicalEventId(eventId)) {
+            throw new MalformedEventException("事件 ID 不是规范 UUID，无法建立 Inbox 幂等键: " + eventId);
+        }
         String eventType = requireHeader(headers, RabbitEventPublisher.HEADER_EVENT_TYPE);
         String versionText = requireHeader(headers, RabbitEventPublisher.HEADER_EVENT_VERSION);
         String payloadHash = requireHeader(headers, RabbitEventPublisher.HEADER_PAYLOAD_HASH);
@@ -75,7 +81,7 @@ public final class RabbitEventConsumer {
         }
         Long tenantId = headers.get(RabbitEventPublisher.HEADER_TENANT_ID) == null
                 ? null : Long.parseUnsignedLong(headers.get(RabbitEventPublisher.HEADER_TENANT_ID), 16);
-        String occurredAtHeader = headers.get("occurredAt");
+        String occurredAtHeader = headers.get(RabbitEventPublisher.HEADER_OCCURRED_AT);
         if (occurredAtHeader == null || occurredAtHeader.isBlank()) {
             throw new MalformedEventException("事件缺少 occurredAt 头: " + eventId);
         }
