@@ -75,8 +75,9 @@ function inventoryClientModules(dir) {
     return listTs(dir).map((p) => basename(p)).sort();
 }
 
-/** V1 与 V2 声明的 MQ 队列名清单；共享队列名是隔离时最容易被漏掉的一条腿。 */
-function inventoryQueueNames(v1ConfigDirs, v2Root) {
+/** V1 与 V2 声明的 MQ 队列名清单；共享队列名是隔离时最容易被漏掉的一条腿。
+ *  两侧都只数 main 代码：测试里复述的生产队列名不构成第二条声明。 */
+function inventoryQueueNames(v1ConfigDirs, v2MainDirs) {
     const queueRe = /"([a-z0-9.]+\.queue)"/g;
     const v1 = new Set();
     for (const dir of v1ConfigDirs) {
@@ -85,14 +86,26 @@ function inventoryQueueNames(v1ConfigDirs, v2Root) {
         }
     }
     const v2 = new Set();
-    for (const f of listJava(v2Root)) {
-        for (const m of readFileSync(f, 'utf8').matchAll(queueRe)) v2.add(m[1]);
+    for (const dir of v2MainDirs) {
+        for (const f of listJava(dir)) {
+            for (const m of readFileSync(f, 'utf8').matchAll(queueRe)) v2.add(m[1]);
+        }
     }
     return {
         v1: [...v1].sort(),
         v2: [...v2].sort(),
         shared: [...v1].filter((q) => v2.has(q)).sort(),
     };
+}
+
+/** V2 的事件队列不走字面量：EventKind.Category 单点构造 "feige.v2.<category>.queue"。
+ *  因此 V2 的队列声明数 = Category 枚举常量数（另有同名 .dlq 成对）。数不到枚举 = 声明结构变了。 */
+function inventoryEventKindCategories(contractsEventDir) {
+    const source = readIfExists(join(contractsEventDir, 'EventKind.java'));
+    if (source === null) return null;
+    const body = /enum\s+Category\s*\{([^}]*)\}/.exec(source);
+    if (body === null) return null;
+    return body[1].split(',').map((t) => t.trim()).filter(Boolean).length;
 }
 
 const v1Web = join(REPO, 'server', 'feige-web', 'src', 'main', 'java', 'com', 'feige', 'web');
@@ -155,7 +168,18 @@ function countFilesReferencingV1(dir) {
     return { runtime, spec };
 }
 
-const queues = inventoryQueueNames([join(v1Web, 'config')], v2Root);
+// V2 侧只数各模块 src/main/java：测试复述的生产队列名不构成第二条声明。
+const v2MainDirs = readdirSync(v2Root, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => join(v2Root, e.name, 'src', 'main', 'java'))
+    .filter((p) => existsSync(p));
+const queues = inventoryQueueNames([join(v1Web, 'config')], v2MainDirs);
+const eventKindCategories = inventoryEventKindCategories(
+    join(REPO, 'server-v2', 'feige-contracts', 'src', 'main', 'java', 'com', 'feige', 'v2', 'contracts', 'event'));
+if (eventKindCategories === null) {
+    console.error('[v1-inventory] EventKind.Category 读不到：V2 队列声明结构变了，判据需要更新');
+    process.exit(2);
+}
 
 let head = 'unknown';
 try {
@@ -177,7 +201,7 @@ const inventory = {
         v2ClientFilesReferencingV1,
         v2ClientTestFilesReferencingV1,
         sharedQueueNames: queues.shared,
-        queueCounts: { v1: queues.v1.length, v2: queues.v2.length },
+        queueCounts: { v1: queues.v1.length, v2Literal: queues.v2.length, v2EventKindCategories: eventKindCategories },
     },
     policy: {
         v1RemovalAllowed: false,
@@ -190,7 +214,8 @@ console.log(`[v1-inventory] V1 面：${v1Backend.controllers} 个 Controller / $
     + `${v1Migrations} 支迁移 / ${v1Background.scheduled} 个定时任务 / ${v1Background.rabbitListeners} 个 MQ 消费者`);
 console.log(`[v1-inventory] 客户端依赖：小程序 V1 API 模块 ${miniModules.length} 个，管理端 V1 API 模块 ${adminModules.length} 个；`
     + `V2 目录里仍 import V1 API 的文件：运行时 ${v2ClientFilesReferencingV1} 个 + 测试 ${v2ClientTestFilesReferencingV1} 个`);
-console.log(`[v1-inventory] MQ 队列：V1 声明 ${queues.v1.length}，V2 声明 ${queues.v2.length}，同名共享 ${queues.shared.length} ${queues.shared.length ? '：' + queues.shared.join(', ') : '（无）'}`);
+console.log(`[v1-inventory] MQ 队列：V1 字面量声明 ${queues.v1.length}；V2 字面量 ${queues.v2.length} + `
+    + `EventKind.Category 派生 ${eventKindCategories} 条工作队列（另成对 .dlq）；同名共享 ${queues.shared.length} ${queues.shared.length ? '：' + queues.shared.join(', ') : '（无）'}`);
 
 if (dryRun) {
     console.log('[v1-inventory] ───── V1 隔离计划（DryRun：仅打印，不执行任何动作）─────');
