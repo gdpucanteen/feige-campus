@@ -10,7 +10,8 @@
  * 判据（全部要求可点名，判不了就报红，不按任何一种读法静默放行）：
  *  G1 被作业调用的 node 门禁若 import 了外部包，该作业必须先装依赖（`pnpm install` / `npm ci` / `yarn install`）。
  *  G2 `scripts/v2/` 下形如 `check-*` / `assert-*` / `verify-*` 的门禁必须被某个作业调用 —— 写了没人跑的门禁等于没有。
- *  G3 `check-*` 门禁必须自带 `--selftest`（本仓历史 P0 来源是门禁自己的正则/解析腐烂），
+ *  G3 门禁（`check-*` / `assert-*` / `verify-*`）必须**解析** `--selftest`（只在文案里提到不算）；
+ *     本仓历史 P0 来源是门禁自己的正则/解析腐烂，第二来源是空旗标造成的假绿。
  *     且该 `--selftest` 也要在 CI 里真的跑一次。
  *  G4 门禁 import 的内置模块一律要 `node:` 前缀：少了前缀的 `fs`/`path` 与同名 npm 包无法区分，
  *     那正是 G1 判据的盲区（本仓已有的门禁全部用 `node:`，这条只是把约定钉住）。
@@ -29,7 +30,10 @@ const GATE_DIR = 'scripts/v2';
 const INSTALL_STEPS = /\b(pnpm|npm|yarn)\s+(--\S+\s+)*(install|ci|frozen-lockfile)\b/;
 /** 只对这些前缀的文件施加"必须被调用 / 必须自证"的判据；其余（台本、一次性探针）不在此列。 */
 const GATE_PATTERN = /^(check|assert|verify)-[a-z0-9-]*\.mjs$/;
-const SELFTEST_REQUIRED_PATTERN = /^check-.*\.mjs$/;
+// 覆盖面必须与 GATE_PATTERN 同宽：只要求 check-* 时，`assert-v2-only` 这种同样挂在 CI 里的
+// 门禁没有自证也不会被点名 —— 本轮实测就是这样（它收到 --selftest 时只是把正常检查又跑一遍，
+// 输出与不带参数逐字节相同），而台账 §20 恰好把它的 exit 0 记成了"自证通过"。
+const SELFTEST_REQUIRED_PATTERN = /^(check|assert|verify)-[a-z0-9-]*\.mjs$/;
 /**
  * CI 里刻意不跑的脚本，必须写明理由。缺了这张表，G2 会把"人工执行的台本"也判成孤儿门禁。
  * key = 相对仓库根的路径，value = 为什么它不需要作业调用。
@@ -39,7 +43,8 @@ const MANUAL_ONLY_WITH_REASON = new Map([
     ['scripts/v2/blue-green-deploy.ps1', '切换窗口的人工执行台本：真流量切换动作，绝不允许由 CI 自动触发'],
     ['scripts/v2/rollback-green.ps1', '回滚台本，同上'],
     ['scripts/v2/check-gate-runtime.mjs', '本文件此刻只在本机跑：它报出的 4 条红要先由 L1/L6 落地（X-12 给 v2-purity 装依赖、'
-        + '两条门禁补 --selftest、verify-import-parity 接线或删掉），接进 ci-v2.yml 的 v2-purity 后本条豁免应删除'],
+        + '三条门禁补真 --selftest（check-contract-sync / check-schema-catalog / assert-v2-only）、'
+        + 'verify-import-parity 接线或删掉），接进 ci-v2.yml 的 v2-purity 后本条豁免应删除'],
 ]);
 /** Node 内置模块名（不带 `node:` 前缀时无法与同名 npm 包区分，G4 用它点名）。 */
 const BUILTIN_NAMES = new Set(['assert', 'async_hooks', 'buffer', 'child_process', 'crypto', 'constants',
@@ -199,9 +204,13 @@ function analyze(repo = REPO) {
             problems.push(`G2 ${rel} 形似门禁，却没有任何 CI 作业调用它，也没写进 MANUAL_ONLY_WITH_REASON`);
         }
         const source = readFileSync(join(repo, rel), 'utf8');
-        const hasSelftest = /--selftest/.test(source);
+        // "有没有自证"必须按**是否解析这个参数**判，不能按字符串里出现过 `--selftest` 判：
+        // 本轮实测 `assert-v2-only.mjs` 全文只有一处 `--selftest`，那是它豁免清单里描述**别的脚本**
+        // 夹具的文案。按旧写法会被判成"有自证但 CI 没跑"，而真跑 `--selftest` 时它只是把正常检查
+        // 又跑一遍（输出逐字节相同、exit 0）—— 空旗标假绿，正是本门禁要防的形状。
+        const hasSelftest = /(?:argv|args|flags|options).{0,80}--selftest/.test(source);
         if (SELFTEST_REQUIRED_PATTERN.test(name)) {
-            if (!hasSelftest) problems.push(`G3 ${rel} 是 check-* 门禁却没有 --selftest（本仓历史 P0：门禁自己的解析腐烂）`);
+            if (!hasSelftest) problems.push(`G3 ${rel} 是门禁（check/assert/verify 前缀）却没有真的 --selftest：它不解析这个参数，带上等于不带（本仓历史 P0：门禁自己的解析腐烂 + 空旗标假绿）`);
             else if (!selftestRuns.has(rel)) problems.push(`G3 ${rel} 有 --selftest，但没有任何 CI 作业跑它`);
         }
     }
@@ -328,9 +337,17 @@ function selftest() {
         /G4 .*check-alpha\.mjs: import 了 'fs'/,
         (root) => writeFileSync(join(root, 'scripts/v2/check-alpha.mjs'), GOOD_ALPHA.replace('node:fs', 'fs')));
 
-    run('G3 check-* 门禁没有 --selftest ⇒ 必须红',
-        /G3 .*check-beta\.mjs 是 check-\* 门禁却没有 --selftest/,
+    run('G3 门禁完全没有 --selftest ⇒ 必须红',
+        /G3 .*check-beta\.mjs 是门禁.*却没有真的 --selftest/,
         (root) => writeFileSync(join(root, 'scripts/v2/check-beta.mjs'), GOOD_BETA.replace('--selftest', '--nope')));
+
+    run('G3 只在文案里提到 --selftest（不解析参数）⇒ 判"没有真自证"，不能判"有但没跑"',
+        /G3 .*check-beta\.mjs 是门禁.*却没有真的 --selftest/,
+        // 把"解析参数"那一行换成一条**提到** --selftest 的文案：按旧的字符串读法这条夹具
+        // 会被判成"有自证"，而真进程里它带上该参数什么也不会发生（assert-v2-only 实测形状）。
+        (root) => writeFileSync(join(root, 'scripts/v2/check-beta.mjs'), GOOD_BETA.replace(
+            "if (process.argv.includes('--selftest')) process.exit(0);",
+            "const reason = 'Task 99 预演脚本的 --selftest 坏样本夹具';")));
 
     run('G3 有 --selftest 但 CI 不跑它 ⇒ 必须红（写了没人跑等于没有）',
         /G3 .*check-beta\.mjs 有 --selftest，但没有任何 CI 作业跑它/,
