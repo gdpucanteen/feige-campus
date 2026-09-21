@@ -125,6 +125,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 ## 4. 告警阈值 ↔ RPO/RTO 对应关系
 
+<a id="v2-alert-runbook"></a>
+
 "是否关写入口"列 = 该告警触发 `scripts/v2/blue-green-deploy.ps1` 观察窗口的停写动作，
 或值班按 `docs/operations` 的处置手册人工执行同一动作。
 阈值与 `docker-v2/monitoring/rules/v2-alerts.yml` 一一对应；
@@ -156,12 +158,27 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2DeadLetterOpenBacklog | `sum(feige_v2_dlq_open_count) > 0` for 30m | warning | **未定** | — | 30 分钟这个窗长是拍的，待与补偿节奏对齐 |
 | V2DurableJobStuck | `sum(feige_v2_durable_job_state{state="RETRY"}) > 50` for 15m | warning | **未定** | — | 50 条与 15 分钟均无出处，待 owner 定 |
 
-**最后 5 行是本轮由 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
+**最后 5 行是 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
 补的只有能机械核对的部分：判据、`for`、severity 三列**逐字取自 `docker-v2/monitoring/rules/v2-alerts.yml`**；
 "是否关写入口 / 关联目标 / 为什么是这个数"三列**没有替 owner 下结论**，所以标 **未定**——
 自动门禁（`scripts/v2/lib/observe-gates.ps1` 的 6 行）里不含它们，但人工要不要为此停写是处置口径，得由 owner 定。
 门禁 R11 钉的是"表里的告警名必须在规则文件里存在"（本轮就是靠它抓到 `V2JvmHeapHigh` 这个死名字，
-真名是 `V2ProcessJvmHeapHigh`），以及"规则里有、表里没行"必须逐条打印出来——它不管这三列填了什么。
+真名是 `V2ProcessJvmHeapHigh`），以及"规则里有、表里（第一格）没行"必须逐条打印出来——它不管那六列填了什么。
+
+**`k8s-v2` 的 4 条门禁副本没有自己的行，它们共用上面哪一行**（`runbook_url` 一律指本节锚点，
+所以这层映射必须写在节内、不能只留在人脑子里）：
+
+| k8s 规则 | 共用哪一行 |
+|---|---|
+| `V2GateLedgerImbalance` | `V2LedgerImbalance` |
+| `V2GateOutboxRpo` | `V2OutboxOldestAgeExceedsRPO` |
+| `V2GateTenantMismatch` | `V2TenantMismatchRate` |
+| `V2GateCallbackSignature` | `V2PaymentCallbackSignatureFailure` |
+
+两条规则门禁一起把这张表与规则文件绑成**双向可达**：R11 管"表里点的名字规则里要有"，
+R12 管"每条规则的 `annotations.runbook_url` 要指得到本节（锚点 `#v2-alert-runbook`），
+且落点那一节逐字点名这条规则"。此前全仓 28 条规则只有 1 条带 `runbook`，而那一条指向
+`#41-资金类`——本文从来没有这个小节，也就是说唯一的指针本身就是死的。
 
 ## 5. 切换窗口专用看板与判据
 
@@ -201,8 +218,12 @@ R9 核对看板面板：引用了缺口的面板必须在 `description` 里挂 I
 R10 核对阈值口径：`scripts/v2/lib/observe-gates.ps1` 每行的 `Max` 必须与引用同一指标的告警规则用的常数一致
 （本文 §3 的阈值、告警、发布门禁三处原本各写一份，只有机械配对能证明它们说的是同一件事）。
 R11 核对本文 §4 那张处置表与两份规则文件的双向点名：表里不许点规则里不存在的告警（红——本轮就是靠它抓到
-死名字 `V2JvmHeapHigh`，真名是 `V2ProcessJvmHeapHigh`）；规则会响而表里没行的逐条打印（k8s 的 `V2Gate*`
-是同一判据的门禁副本，共用已有行是合理的，所以那一档只提示不判红）。
+死名字 `V2JvmHeapHigh`，真名是 `V2ProcessJvmHeapHigh`）；规则会响而表里第一格没名字的逐条打印
+（k8s 的 `V2Gate*` 在 §4 的映射表里写明了共用哪一行，所以它们不再出现在提示里）。
+R12 核对反向那一半：每条规则的 `annotations.runbook_url`（放 `labels` 里也认）必须①存在、②路径指得到仓里的文件、
+③锚点解析得到（显式 `<a id>` 或标题 slug 两种写法都认）、④落点那一节逐字点名这条规则。
+本文的锚点是 §4 的 `#v2-alert-runbook`；此前全仓 28 条规则只有 1 条带 `runbook`，而那一条指向 `#41-资金类`——
+本文从来没有这个小节，也就是说唯一的指针本身就是死的，而 promtool / Prometheus / Alertmanager 都不会为此报错。
 `--dump` 逐名打印三个集合及其出处，`--self-test` 用临时目录里的假仓自证每条规则都有牙。
 
 现读事实（HEAD 上跑该脚本可复现；文件数、面板数这类分母每次由脚本现数并打印，不抄在这里）：

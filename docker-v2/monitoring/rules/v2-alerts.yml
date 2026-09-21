@@ -13,8 +13,8 @@ groups:
         for: 0m
         labels:
           severity: critical
-          runbook: docs/architecture-v2/OBSERVABILITY.md#41-资金类
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "账本出现不平分录（5 分钟内 {{ $value }} 次）"
           description: "立即关闭 V2 写入口，导出 ledger/outbox 证据；禁止直接改余额。"
 
@@ -27,6 +27,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "outbox 积压 {{ $value }} 条超过 5 分钟"
           description: "资金履约链路停摆，按 RPO 5 分钟目标评估是否冻结写入。"
 
@@ -36,6 +37,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "最老 outbox 事件已 {{ $value }} 秒未投递（> 核心账务 RPO 5 分钟）"
 
       - alert: V2DeadLetterOpen
@@ -45,6 +47,7 @@ groups:
           severity: critical
           money: "yes"
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "出现新死信（10 分钟内 {{ $value }} 条）"
           description: "资金/交易类死信重放必须人工授权（event_replay_request.money_event）。"
 
@@ -58,6 +61,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "支付回调验签失败率超过 1%"
 
   - name: feige-v2-tenant-and-access
@@ -71,6 +75,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "TENANT_MISMATCH 命中率超过 2%（跨校越权或租户上下文丢失）"
 
       - alert: V2ContentVisibilityDeniedRate
@@ -82,6 +87,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "CONTENT_VISIBILITY_DENIED 命中率超过 5%（策略变更或缓存未失效）"
 
       - alert: V2CursorDecodeFailure
@@ -91,6 +97,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "游标解码失败速率 {{ $value }}/s（分页契约漂移或跨租户游标）"
 
   - name: feige-v2-realtime
@@ -102,6 +109,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "私信投递 p99 超过 2 秒"
 
       - alert: V2WsOnlineDrop
@@ -114,6 +122,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "WebSocket 在线会话数骤降"
 
   - name: feige-v2-mq-infra
@@ -124,6 +133,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "{{ $labels.queue }} 未确认消息 {{ $value }} 条"
 
       - alert: V2DlqNotEmpty
@@ -132,6 +142,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "{{ $labels.queue }} 有 {{ $value }} 条滞留死信"
 
       - alert: V2QuorumPartitionOrDown
@@ -140,6 +151,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "RabbitMQ 不可采集（quorum 队列可能已失去多数派）"
 
   - name: feige-v2-availability
@@ -154,6 +166,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "V2 后端可用副本数低于期望值"
 
       - alert: V2BackendReadinessFailing
@@ -162,6 +175,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "存在不可采集的 V2 后端副本"
 
       - alert: V2ProcessJvmHeapHigh
@@ -172,6 +186,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "{{ $labels.instance }} 堆使用率 >90% 持续 10 分钟"
 
   - name: feige-v2-backup
@@ -183,6 +198,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "备份挂载点剩余空间 <15%，全量备份即将失败（直接影响 RPO）"
 
       # 事实源：backup 服务成功后推送到 Pushgateway（job=v2_backup），
@@ -194,6 +210,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "未采集到备份时效指标，备份链路可能已停摆"
 
       - alert: V2BackupStale
@@ -202,6 +219,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "最近一次成功备份已超过 15 分钟（核心账务 RPO 5 分钟需依赖 binlog PITR）"
 
       - alert: V2RestoreDrillOverdue
@@ -211,6 +229,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "距上次恢复演练已超 45 天，RTO 目标失去证据支撑"
 
   # ============================================================
@@ -227,6 +246,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "Outbox 批次不健康（批内出现死信）已持续 5 分钟"
           description: "事件无法投递且重试预算耗尽。先查 outbox_event.last_error 与 dead_letter_event 的 error_class/error_message 定位成因。⚠️ 重放服务 DeadLetterReplayService 目前只有 Bean，没有管理端/CLI/actuator 入口（台账 §29.16，归 Task 13 交付面）——在那之前不要直接改队列或库里的状态来「归零」。"
 
@@ -242,6 +262,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "检测到 Inbox 载荷哈希冲突（同 eventId 不同 payload_hash，{{ $value }} 次）"
           description: "同一事件再次投递但负载与首投不一致。立即关闭 V2 写入口并导出 inbox_event 证据、核查生产者；禁止人工补写消费结果，也不要直接改队列或库里的状态来「归零」。"
 
@@ -252,6 +273,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "死信表存在 OPEN 条目已超 30 分钟（{{ $value }} 条）"
           description: "设计上的二选一：人工授权重放（资金/交易类需 approverId）或按契约漂移登记放弃原因。现网事实：重放入口（DeadLetterReplayService#replay/confirmResolved）与放弃动作（DeadLetterEntry#abandon，资金/交易类被领域层禁掉）都已实现，但没有任何可调用的管理端/CLI 面 ⇒ 归零之前只能先定位成因并留痕；本指标会持续 >0 直到入口就绪（台账 §29.16）。"
 
@@ -262,5 +284,6 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "durable_job RETRY 堆积 {{ $value }} 条超 15 分钟"
           description: "资金任务退避重投未收敛。按 job_type 定位出口（渠道凭据/网络/下游）后决定等待或人工介入。"

@@ -223,6 +223,25 @@ POST /api/ds/query ×15 条面板查询            → 15/15 路由到数据源�
 修法是把 `uid:` 显式钉在 `provisioning/datasources/datasource.yml` 里，
 并由门禁 R7 双向核对（看板引用了没声明的 uid → 红；声明了 uid 却没人引用 → 也红）。
 
+**2026-09-21 追加一次实测（R12 给 28 条规则统一加 `annotations.runbook_url` 之后）**：
+
+```
+$ docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool prom/prometheus:v2.54.0 \
+    check rules /m/rules/v2-alerts.yml                → SUCCESS: 24 rules found
+$ ... test rules /m/tests/v2-alerts-test.yml          → SUCCESS（7 个期望块全部补了同一条指针之后）
+$ ... check config /etc/prometheus/prometheus.yml     → SUCCESS: 1 rule files found / 24 rules found
+```
+
+第一条跑出 `SUCCESS` 之前先红过一轮：只改规则、没同步测试，promtool 就把 7 个 `alert_rule_test` 的
+Annotations 全报成不一致——**它对 labels / annotations 做全等比较，不是子集**。这条写进 §9 的 R12 条目里，
+因为下次加任何一个注解都会撞上同一件事。`k8s-v2/base/service-monitor.yaml` 是 `PrometheusRule` CRD，
+promtool 直接吃会报 `field apiVersion not found in type rulefmt.RuleGroups`（现读，不是遗漏：CI 那三步 promtool
+只挂本目录）。也就是说那份文件里的 4 条门禁规则**没有任何 promtool/表达式级校验**——现查全仓：
+只有 `scripts/v2/check-metric-emission.mjs` 会读它做对账（名字 / INERT / 指针三面），
+`k8s-v2/base/kustomization.yaml` 只负责把它交给集群装载，两者都不解析表达式文本 ⇒ 表达式写错没人管。
+要让它们也被校验，得先把 `spec.groups` 抽出来喂 promtool（本轮一次性抽过：**SUCCESS: 4 rules found**，
+所以今天语法是好的），这条接进 CI 的事登记着没做。
+
 仍未真跑过的（不得当作已交付事实）：`up -d` 起全栈、MySQL 主从复制实际建立、quorum 队列参数被 broker
 接受、nginx 闸门行为、备份脚本产物、**看板上有真实序列的图**（本轮只证明看板能装载、
 数据源能解析、查询能路由；网络里没有后端进程，面板上是空图），以及**告警真的投递到接收端**（本机没有
@@ -266,10 +285,18 @@ R7 钉的是本轮真抓到的缺陷，R8 钉的是本轮用负对照证明存�
 * **R11 处置表与规则双向点名**：`OBSERVABILITY.md` §4 那张"告警 → 是否关写入口 → 关联目标"表里的每个告警名，
   必须真的存在于本目录 `rules/*.yml` 或 `k8s-v2` 的 PrometheusRule 里。**本轮实测抓到一条死引用**：
   表里写 `V2JvmHeapHigh`，规则里的真名是 `V2ProcessJvmHeapHigh`——值班照着表去找这条告警是找不到的。
-  反向（规则会响、表里没行）只打印不判红：`k8s-v2` 的 4 条 `V2Gate*` 是同一判据的门禁副本，共用 §4 已有的行是
-  正当形状；其余每轮都会逐条列出，逼着要么补行要么写下为什么不入表。本轮按此补了 5 行（quorum unacked、
+  反向（规则会响、表里第一格没名字）只打印不判红：`k8s-v2` 的 4 条 `V2Gate*` 是同一判据的门禁副本，
+  共用哪一行写在 §4 末尾那张映射表里（本轮补的）；其余每轮都会逐条列出，逼着要么补行要么写下共用哪一行。本轮按此补了 5 行（quorum unacked、
   quorum broker 采不到、outbox 批不健康、DLQ 积压、durable job 卡住），另把那条死名字改回真名，但**只填了能机械核对的三列**，
   "是否关写入口"等三列标 **未定** 留给 owner——门禁钉的是名字对得上，不是替谁下处置结论。
+* **R12 规则 → 处置表的反向指针**：本目录 `rules/*.yml` 与 `k8s-v2/base/service-monitor.yaml` 里每条告警规则
+  必须带 `annotations.runbook_url`（放 `labels` 里也认），而且①路径在仓里存在、②锚点解析得到
+  （显式 `<a id="…">` 或标题 slug）、③**落点那一节逐字点名这条规则**。立项是本轮实测：全仓 28 条规则只有 1 条带
+  `runbook`，而它指向 `OBSERVABILITY.md#41-资金类`——文档里从来没有这个小节，唯一的一条指针本身就是死的；
+  promtool 只把注解当字符串搬，`/-/ready` 更不看它。锚点用 `#v2-alert-runbook`（显式 id，不靠 CJK 标题的 slug 猜）。
+  **改 `labels`/`annotations` 必须同步 `tests/v2-alerts-test.yml`**：promtool 的 `alert_rule_test`
+  对 labels 与 annotations 都做**全等**比较（本轮实测：只给规则加 `runbook_url` 而不同步测试，
+  7 个期望块全部报 "got/exp Annotations 不一致"，CI 那步 `test rules` 直接红）。
 
 > 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
 > 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，

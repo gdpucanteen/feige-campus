@@ -41,6 +41,9 @@
  *       反向则是告警一直在响而门禁说自己没问题。这一对能按指标名机械配对（k8s↔docker 那两份不能，见 §29.19）。
  *   R11 处置表（OBSERVABILITY §4）与规则文件双向点名：表里不许点不存在的告警（红）；
  *       规则有而表里没行的，逐条打印出来（k8s 的 V2Gate* 共用已有行是合理的，所以只提示不判红）。
+ *   R12 反向指针：每条告警规则必须带一个**走得通**的 runbook 指针——路径存在、锚点解析得到、
+ *       落点那一节点名了这条告警。实测立项：全仓仅有的那 1 条指针指向 `#41-资金类`，而文档里
+ *       从来没有这个标题；promtool / Prometheus / Alertmanager 都把注解当字符串搬，没人检查落点。
  *
  * 用法：
  *   node scripts/v2/check-metric-emission.mjs              # 扫仓，退出码非 0 即阻断
@@ -150,6 +153,14 @@ function parseAlertRules(text) {
         if (started) { cur = { alert: started[1], exprNames: new Set(), inert: false, from: i }; rules.push(cur); continue; }
         if (!cur) continue;
         if (/#\s*INERT\b/.test(line)) cur.inert = true;
+        // runbook 指针放 labels 还是 annotations 都收（社区惯例是 annotations.runbook_url，
+        // 但本仓已有一条放在 labels 里的历史形状，判据不该逼人来迁就我）
+        const rb = line.match(/^[ \t]*(?:runbook|runbook_url):[ \t]*(.*)$/);
+        if (rb) {
+            let v = rb[1].trim().replace(/(?:^|\s)#.*$/, '').trim();
+            v = v.replace(/^['"]|['"]$/g, '').trim();
+            if (v) cur.runbook = v;
+        }
         const key = line.match(/^([ \t]*)expr:[ \t]*(.*)$/);
         if (!key) continue;
         const indent = key[1].length;
@@ -249,6 +260,7 @@ function reconcile(repo) {
         r9: panelInertMarks(repo, gapSet),
         r10: gateThresholdAgreement(repo),
         r11: runbookTableBinding(repo),
+        r12: runbookPointers(repo),
         newGaps: gaps.filter((k) => !baseline.has(k)),
         staleBaseline: [...baseline].filter((k) => !gapSet.has(k)),
     };
@@ -517,16 +529,123 @@ function runbookTableBinding(repo) {
         if (!cell) continue;
         for (const m of cell.matchAll(/\bV2[A-Za-z0-9]+\b/g)) out.docNames.push(m[0]);
     }
-    for (const dir of [join(repo, 'docker-v2/monitoring'), join(repo, 'k8s-v2')]) {
-        if (!existsSync(dir)) continue;
-        for (const f of walk(dir, (p) => /\.ya?ml$/.test(p))) {
-            for (const r of parseAlertRules(read(f))) out.ruleNames.push(r.alert);
-        }
-    }
+    out.ruleNames = alertRulesWithFace(repo).map((r) => r.alert);
     const doc = new Set(out.docNames), rule = new Set(out.ruleNames);
     if (!rule.size) { out.deadDoc.push('两份规则文件里一条告警都没读到（R11 判定无效）'); return out; }
     out.deadDoc = [...doc].filter((n) => !rule.has(n));
     out.undocumented = [...rule].filter((n) => !doc.has(n));
+    return out;
+}
+
+/**
+ * 规则扫描面（R6 / R11 / R12 共用一份，别再各抄一遍——抄两份就是本轮在修的这类缺陷）。
+ * docker-v2/monitoring 与 k8s-v2 下所有 *.yml；`tests/v2-alerts-test.yml` 里没有 `- alert:`，
+ * 它用的是 promtool 的 `alertname:` 形状，所以不会污染分母（现读 28 条 = 24 docker + 4 k8s）。
+ */
+function alertRulesWithFace(repo) {
+    const rows = [];
+    for (const dir of [join(repo, 'docker-v2/monitoring'), join(repo, 'k8s-v2')]) {
+        if (!existsSync(dir)) continue;
+        for (const f of walk(dir, (p) => /\.ya?ml$/.test(p))) {
+            const rel = f.slice(repo.length + 1).replace(/\\/g, '/');
+            for (const r of parseAlertRules(read(f))) rows.push({ ...r, file: rel });
+        }
+    }
+    return rows;
+}
+
+/**
+ * Markdown 标题 → GitHub 风格 slug（小写、去掉除字母数字/汉字/-/_/空格 外的标点、空格转连字符）。
+ * 两侧都再收一次连字符（`-+` → `-`、去首尾）：GitHub 不会把连续空格并成一个 `-`，
+ * 而 `↔` `/` 这类被删掉的标点会留下空档 ⇒ 同一个标题能得出 `4-告警阈值--rporto-…` 与
+ * `4-告警阈值-rporto-…` 两种写法。不收这一步，就会把"人按浏览器地址栏抄的锚点"判成死链（假红）。
+ */
+function headingSlug(headingText) {
+    return headingText.toLowerCase()
+        .replace(/[^\p{L}\p{N}\-_ ]/gu, '')
+        .trim()
+        .replace(/ +/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '');
+}
+
+/**
+ * 取"锚点落点"那一段文本：显式 `<a id="x">` / `<a name="x">` 从该行起，标题 slug 从该标题行起，
+ * 都到下一个同级或更高级标题（或下一个显式锚点）为止。找不到锚点返回 null。
+ */
+function anchorSection(lines, anchor) {
+    const want = anchor.toLowerCase().replace(/-+/g, '-').replace(/^-|-$/g, '');
+    let start = -1, level = 0;
+    for (let i = 0; i < lines.length; i++) {
+        const h = lines[i].match(/^(#{1,6})\s+(.*)$/);
+        if (h && headingSlug(h[2]) === want) { start = i; level = h[1].length; break; }
+        const a = lines[i].match(/<a\s+(?:id|name)="([^"]+)"/);
+        if (a && a[1] === anchor) { start = i; break; }
+    }
+    if (start < 0) return null;
+    const stop = lines.findIndex((l, i) => {
+        if (i <= start) return false;
+        const lvl = (l.match(/^(#{1,6})\s/) || [])[1];
+        if (lvl) return level ? lvl.length <= level : true;   // 标题锚点：吃到下一个同级/更高级标题；显式锚点：吃到下一个标题
+        return !level && /<a\s+(?:id|name)=/.test(l);          // 显式锚点之间也切开
+    });
+    return lines.slice(start, stop < 0 ? lines.length : stop).join('\n');
+}
+
+/**
+ * 文本里是否**逐字**点名了这条告警。必须带边界：`V2DeadLetterOpen` 是 `V2DeadLetterOpenBacklog` 的前缀，
+ * 用 `includes` 会让前者"共用"后者的那一行——正是 R12 要避免的那类假通过（两条规则的处置可以完全不同）。
+ */
+function namesAlert(text, alert) {
+    const esc = alert.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+    return new RegExp('(?:^|[^A-Za-z0-9_])' + esc + '(?:$|[^A-Za-z0-9_])').test(text);
+}
+
+/**
+ * R12：每条告警规则必须带一个**能走通**的 runbook 指针（规则 → 文档），与 R11（文档 → 规则）合起来
+ * 才是双向可达。立项是本轮实测：28 条规则里只有 1 条带 runbook，而它那一条指向
+ * `OBSERVABILITY.md#41-资金类` —— 全文**没有**这个标题（§4 是一张表，从未有 4.1 小节），
+ * 也就是说仅有的那条指针本身就是死的。这类断裂 promtool / Prometheus / Alertmanager 都不报错：
+ * 它们只把注解当字符串搬过去，落点是不是真的有人读的地方，没有任何东西检查过。
+ * 四档红因（每种修法不同，所以分开报）：
+ *   missing      —— 规则没有 runbook/runbook_url；
+ *   brokenPath   —— 指针的路径在仓里不存在；
+ *   brokenAnchor —— 带 #锚点但文档里解析不到（显式 <a id> 或标题 slug 两种写法都认）；
+ *   notNamed     —— 落点那一段文本里没有点名这条告警（指针"能打开"但打不到这条告警的处置）。
+ * 分母恒打印：一条规则都没读到时判红，不长得像"28 条全都有指针"。
+ */
+function runbookPointers(repo) {
+    const out = { rules: 0, ok: 0, missing: [], brokenPath: [], brokenAnchor: [], notNamed: [] };
+    const rows = alertRulesWithFace(repo);
+    out.rules = rows.length;
+    if (!rows.length) { out.missing.push('规则扫描面里一条告警都没读到（R12 判定无效）'); return out; }
+    const cache = new Map();
+    for (const r of rows) {
+        if (!r.runbook) { out.missing.push(`${r.file}·${r.alert}`); continue; }
+        const [rawPath, ...rest] = r.runbook.split('#');
+        const anchor = rest.join('#') || '';
+        const file = join(repo, rawPath.replace(/^\/+/, ''));
+        if (!existsSync(file)) { out.brokenPath.push(`${r.alert} → ${r.runbook}（文件不存在）`); continue; }
+        if (!cache.has(file)) cache.set(file, read(file).split('\n'));
+        const lines = cache.get(file);
+        if (!anchor) {
+            if (!namesAlert(lines.join('\n'), r.alert)) {
+                out.notNamed.push(`${r.alert} → ${rawPath}（全文没有点名这条告警）`);
+            } else out.ok++;
+            continue;
+        }
+        const sec = anchorSection(lines, anchor);
+        if (sec === null) {
+            const slugs = lines.filter((l) => /^#{1,6}\s/.test(l)).map((l) => headingSlug(l.replace(/^#{1,6}\s+/, '')));
+            out.brokenAnchor.push(`${r.alert} → #${anchor}（文档里没有这个锚点；现成可指：${slugs.slice(0, 4).join(' / ')} …）`);
+            continue;
+        }
+        if (!namesAlert(sec, r.alert)) {
+            out.notNamed.push(`${r.alert} → ${rawPath}#${anchor}（那一节没有点名这条告警）`);
+            continue;
+        }
+        out.ok++;
+    }
     return out;
 }
 
@@ -769,7 +888,53 @@ const FIXTURES = [
     { id: 'R11 整节缺失 → 分母为 0，判红而不是"没有死引用"（提前返回，所以两个分母都是 0）', obs: '| V2Fixture | x |\n', java: 'class T{}\n',
       alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n',
       expectGaps: ['feige_v2_fixture_metric'], expectR11: { deadDoc: 0, undocumented: 0, noSection: 1, doc: 0, rule: 0 } },
+    // R12：规则 → 文档的反向指针（与 R11 合起来才是双向可达）。四种坏形状各一条，因为修法不同。
+    { id: 'R12 runbook 路径 + 显式锚点 + 落点点名 → 走得通', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: ruleWithRunbook('V2Fixture', 'v2-alert-runbook'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR12: { rules: 1, ok: 1, missing: 0, brokenPath: 0, brokenAnchor: 0, notNamed: 0 } },
+    { id: 'R12 规则没有 runbook → missing（真仓 28 条里曾经有 27 条是这种）', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n',
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR12: { rules: 1, ok: 0, missing: 1, brokenPath: 0, brokenAnchor: 0, notNamed: 0 } },
+    { id: 'R12 runbook 指向不存在的文件 → brokenPath', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: ruleWithRunbook('V2Fixture', 'v2-alert-runbook', 'docs/architecture-v2/NOPE.md'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR12: { rules: 1, ok: 0, missing: 0, brokenPath: 1, brokenAnchor: 0, notNamed: 0 } },
+    { id: 'R12 锚点在文档里解析不到 → brokenAnchor（本轮实测：#41-资金类 从未存在过）', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: ruleWithRunbook('V2Fixture', 'no-such-anchor'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR12: { rules: 1, ok: 0, missing: 0, brokenPath: 0, brokenAnchor: 1, notNamed: 0 } },
+    { id: 'R12 落点那一节没点名这条告警 → notNamed（指针能打开但到不了这条的处置）', obs: RUNBOOK_DOC('V2Other'), java: 'class T{}\n',
+      alerts: ruleWithRunbook('V2Fixture', 'v2-alert-runbook'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR12: { rules: 1, ok: 0, missing: 0, brokenPath: 0, brokenAnchor: 0, notNamed: 1 } },
+    { id: 'R12 人从浏览器地址栏抄的标题锚点也要认（GitHub 不并连续空格，slug 会有连续 -）',
+      obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: ruleWithRunbook('V2Fixture', '4-告警阈值--rporto-对应关系'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR12: { rules: 1, ok: 1, missing: 0, brokenPath: 0, brokenAnchor: 0, notNamed: 0 } },
+    { id: 'R12 前缀陷阱：节里只点了 V2DeadLetterOpenBacklog，规则 V2DeadLetterOpen 不算被点名',
+      obs: RUNBOOK_DOC('V2DeadLetterOpenBacklog'), java: 'class T{}\n',
+      alerts: ruleWithRunbook('V2DeadLetterOpen', 'v2-alert-runbook'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR12: { rules: 1, ok: 0, missing: 0, brokenPath: 0, brokenAnchor: 0, notNamed: 1 } },
+    { id: 'R12 规则扫描面为空 → missing 里点名"判定无效"，不当成全都有指针', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: 'groups: []\n', expectGaps: [],
+      expectR12: { rules: 0, ok: 0, missing: 1, brokenPath: 0, brokenAnchor: 0, notNamed: 0 } },
 ];
+
+/** 一条带 runbook 指针的告警规则（指针键、锚点、目标路径都可换，R12 的四种坏形状就靠这几个参数造）。 */
+function ruleWithRunbook(name, anchor, path) {
+    const target = (path || 'docs/architecture-v2/OBSERVABILITY.md') + (anchor ? '#' + anchor : '');
+    return `- alert: ${name}\n  expr: feige_v2_fixture_metric > 0\n  annotations:\n    runbook_url: '${target}'\n`;
+}
+
+/** §4 处置表 + 表前一个显式 ASCII 锚点（真文档用的就是这个形状：锚点不靠标题 slug 猜）。 */
+function RUNBOOK_DOC(alertName) {
+    return `## 4. 告警阈值 ↔ RPO/RTO 对应关系\n\n<a id="v2-alert-runbook"></a>\n\n`
+        + `| 告警 | 判据 | severity |\n|---|---|---|\n| ${alertName} | \`x > 0\` | critical |\n\n## 5. 下一节\n`;
+}
 
 /** OBSERVABILITY §4 那张处置表的最小形状（第一格点名告警，其余列 R11 不看）。 */
 function SECTION4(name) {
@@ -1022,6 +1187,33 @@ function selfTest() {
                 if (!moved.r11.deadDoc.length) failed++;
             }
         }
+        if (fx.expectR12) {
+            const got = {
+                rules: r.r12.rules, ok: r.r12.ok, missing: r.r12.missing.length,
+                brokenPath: r.r12.brokenPath.length, brokenAnchor: r.r12.brokenAnchor.length,
+                notNamed: r.r12.notNamed.length,
+            };
+            const ok12 = JSON.stringify(got) === JSON.stringify(fx.expectR12);
+            if (!ok12) failed++;
+            console.log(`  ${ok12 ? '✓' : '✗'} R12 反向指针 ${JSON.stringify(got)}（期望 ${JSON.stringify(fx.expectR12)}）`
+                + (ok12 ? '' : ` ${JSON.stringify({ missing: r.r12.missing, brokenPath: r.r12.brokenPath, brokenAnchor: r.r12.brokenAnchor, notNamed: r.r12.notNamed })}`));
+            if (fx.expectR12.ok === 1 && fx.alerts.includes('#v2-alert-runbook')) {
+                // 判别力自证：锚点改成文档里不存在的一个，这条绿必须翻成 brokenAnchor。
+                // 少了这一步，"路径存在就算走得通"也能伪装成 ok=1。
+                // 只对"用显式 id"的样本跑：另一条 ok=1 样本用的是标题 slug，换掉它不等于换掉它的锚点
+                // ——无效变异会被记成"判据不敏感"，那是跑具的错不是量具的错。
+                const moved = reconcile(scratchRepo({ ...fx, alerts: fx.alerts.replace('#v2-alert-runbook', '#anchor-gone') }));
+                console.log(`  ${moved.r12.brokenAnchor.length ? '✓' : '✗'} 变异（改锚点）后 R12 应报锚点解析不到：${JSON.stringify(moved.r12.brokenAnchor)}`);
+                if (!moved.r12.brokenAnchor.length) failed++;
+            }
+            if (fx.expectR12.ok === 1 && fx.alerts.includes('rporto')) {
+                // 标题 slug 那条样本的变异：把 slug 里的词改掉，必须翻成 brokenAnchor
+                // （只证"能认"不证"会拒"，等于给了个逢锚点必过的判据）。
+                const moved = reconcile(scratchRepo({ ...fx, alerts: fx.alerts.replace('rporto', 'rpxto') }));
+                console.log(`  ${moved.r12.brokenAnchor.length ? '✓' : '✗'} 变异（改掉标题 slug）后 R12 应报锚点解析不到：${JSON.stringify(moved.r12.brokenAnchor)}`);
+                if (!moved.r12.brokenAnchor.length) failed++;
+            }
+        }
         if (fx.java.includes('feige.v2.fixture.metric')) {
             // 判别力自证：把发射名改掉，缺口必须出现，否则这条规则是空转的绿
             const broken = scratchRepo({ ...fx, java: fx.java.replaceAll('fixture.metric', 'renamed.metric') });
@@ -1059,7 +1251,7 @@ function selfTest() {
         console.error(`--self-test 失败 ${failed} 项：门禁自己不可信，拒绝用于判定`);
         process.exit(1);
     }
-    console.log('--self-test 通过（R1–R11 各有承重样本，另有五类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名）');
+    console.log('--self-test 通过（R1–R12 各有承重样本，另有六类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名 / 改 runbook 锚点）');
 }
 
 if (process.argv.includes('--self-test')) {
@@ -1109,10 +1301,15 @@ if (process.argv.includes('--self-test')) {
     if (r.r11.noSection) console.error('R11 OBSERVABILITY 里没有 §4 处置表这一节，告警与处置动作无从对齐');
     for (const k of r.r11.deadDoc) console.error(`R11 处置表点了规则里不存在的告警名（值班照表找不到这条告警）：${k}`);
     if (r.r11.undocumented.length) {
-        console.log(`R11 提示：${r.r11.undocumented.length} 条告警在 §4 处置表里没有行（会响但没有"要不要关写入口"这一列可依）。`
-            + `其中 k8s 的 V2Gate* 是同一判据的门禁副本、共用已有行是合理的；其余请补表或说明为什么不入表：`);
+        console.log(`R11 提示：${r.r11.undocumented.length} 条告警在 §4 处置表的第一格里没有名字（会响但没有"要不要关写入口"这一列可依）。`
+            + `补一行，或在 §4 里写明它共用哪一行（k8s 的 V2Gate* 就是这样挂在映射表里的）——只写在别处不算，`
+            + `因为 R12 要求规则的 runbook 落点就在 §4：`);
         for (const k of r.r11.undocumented) console.log(`  ${k}`);
     }
+    for (const k of r.r12.missing) console.error(`R12 规则没有 runbook 指针（告警推到 IM 之后无路可走）：${k}`);
+    for (const k of r.r12.brokenPath) console.error(`R12 runbook 指向不存在的文件：${k}`);
+    for (const k of r.r12.brokenAnchor) console.error(`R12 runbook 锚点解析不到：${k}`);
+    for (const k of r.r12.notNamed) console.error(`R12 runbook 落点没有点名这条告警（指针走得通但到不了处置）：${k}`);
     if (r.r7.templated.length) {
         console.log(`R7 提示：${r.r7.templated.length} 条查询用变量引用数据源，不判定 uid（逐条列出）：`);
         for (const k of r.r7.templated) console.log(`  ${k}`);
@@ -1127,6 +1324,7 @@ if (process.argv.includes('--self-test')) {
         R9: r.r9.missing.length + r.r9.stale.length,
         R10: r.r10.mismatch.length + (r.r10.noRows ? 1 : 0),
         R11: r.r11.deadDoc.length + (r.r11.noSection ? 1 : 0),
+        R12: r.r12.missing.length + r.r12.brokenPath.length + r.r12.brokenAnchor.length + r.r12.notNamed.length,
     };
     if (Object.values(bad).some((n) => n)) {
         console.error(`按规则计的红数：${Object.entries(bad).filter(([, n]) => n).map(([k, n]) => `${k}=${n}`).join(' ')}`);
@@ -1140,7 +1338,9 @@ if (process.argv.includes('--self-test')) {
         + `；看板 ${r.r7.panels} 面板 / ${r.r7.queries} 条查询引用的数据源 uid 全部显式声明（${r.r7.referenced.join('、') || '无引用'}）`
         + `；${r.r9.blankPanels}/${r.r9.panels} 个面板引用空白指标，description 已逐个点名`
         + `；R10 发布门禁 ${r.r10.rows.length} 行的 Max 都能在告警表达式里找到同一个数`
-        + `；R11 处置表点的 ${new Set(r.r11.docNames).size} 个告警名全部存在于规则文件（${r.r11.undocumented.length} 条规则共用或未入表，见上方提示）`);
+        + `；R11 处置表点的 ${new Set(r.r11.docNames).size} 个告警名全部存在于规则文件，`
+        + `${r.r11.undocumented.length ? `${r.r11.undocumented.length} 条规则未入表（见上方提示）` : `${new Set(r.r11.ruleNames).size} 条规则也都在表里（含 k8s 副本的共用映射）`}`
+        + `；R12 ${r.r12.rules} 条规则各自的 runbook 指针路径、锚点、落点逐条走通`);
     console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
         + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
         + ` · ${r.r8.dashPaths.length} 个 provider path 挂上且有看板 · ${r.r8.dsUrls.length} 个数据源 url 指向真服务`);

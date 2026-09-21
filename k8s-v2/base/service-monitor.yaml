@@ -50,6 +50,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
             summary: "开写门禁失败：账本存在不平分录"
         # 开写门禁：最老未投递事件不得超过核心账务 RPO（5 分钟）
         - alert: V2GateOutboxRpo
@@ -58,6 +59,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
             summary: "开写门禁失败：outbox 最老事件已超 5 分钟未投递"
         # 关写判据：越权命中率异常
         - alert: V2GateTenantMismatch
@@ -69,6 +71,7 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
             summary: "观察窗口内 TENANT_MISMATCH 命中率超 2%，需关闭 V2 写入口"
         # 观察窗口：回调验签失败率
         - alert: V2GateCallbackSignature
@@ -80,4 +83,5 @@ spec:
           labels:
             severity: critical
           annotations:
+            runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
             summary: "观察窗口内支付回调验签失败率超 1%"

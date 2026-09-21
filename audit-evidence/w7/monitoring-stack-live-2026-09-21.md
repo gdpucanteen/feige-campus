@@ -290,3 +290,105 @@ undocumented 4（全部是 k8s 的 `V2Gate*` 门禁副本，共用 §4 已有行
 另：`census-runbook-coverage.cjs` 第一版用 `((?:[ \t]+[^\n]*\n)+)` 抓 YAML 块，
 因为 `split('\n')` 把每块最后一行的换行吃掉，误报"10 条规则缺 summary"；
 先用 `debug-summary.cjs` 现读到 24/24 都有 summary 才没去"修"一个不存在的缺陷（量具错 ≠ 被检物错）。
+
+## 11 第六块屏：告警推给人一条 IM，却没有一条路走回处置表（R12）
+
+§10 钉住了"表里的名字规则里要有"。这一节钉反向：**规则响的时候，人手上有没有一个走得通的落点**。
+
+### 11.1 现读（改动前）：28 条规则里只有 1 条带指针，而那 1 条自己是死的
+
+`census-alerting-metadata.cjs` / 直接 grep 两条读数：
+
+| 元数据 | 有多少条规则带（分母 28 = docker 24 + k8s 4） |
+|---|---|
+| `labels.severity` | 28 |
+| `annotations.summary` | 28 |
+| `annotations.description` | 7 |
+| `runbook`（放在 `labels` 里） | **1** |
+
+那唯一的一条是 `docker-v2/monitoring/rules/v2-alerts.yml:16`：
+`runbook: docs/architecture-v2/OBSERVABILITY.md#41-资金类`。
+而 OBSERVABILITY 全文的标题只有 `## 1…7` 与 `### 2.1 / 3.1…3.5`——**从来没有 4.1 这个小节**
+（§4 是一整张表）。所以"值班点告警看处置"这件事在全仓的实现程度 = 1/28，而那 1/28 点开会静默落在文档顶部
+（锚点不存在时浏览器不报错，只是不动）。promtool 不查、Prometheus 不查、Alertmanager 也只是把注解原样搬过去。
+
+### 11.2 新规则 R12：四档红因，每档修法不同
+
+```
+missing      → 规则没有 runbook / runbook_url
+brokenPath   → 指针的路径在仓里不存在
+brokenAnchor → 带 #锚点但解析不到（显式 <a id> 或标题 slug 两种都认）
+notNamed     → 落点那一节的文本里没有逐字点名这条规则
+```
+
+`notNamed` 这一档是整条判据的意义所在：只看"路径存在 + 锚点存在"，那把所有规则都指到
+`OBSERVABILITY.md#1-三条链路` 也能长年绿。落点必须点名这条告警，才逼出"每条规则在处置表里真有一行（或写明共用哪一行）"。
+
+两处实现细节是本轮当场撞出来的：
+
+1. **锚点不能靠标题 slug 猜**。CJK 标题里 `↔` `/` `.` 这类被删掉的标点会留下空档，GitHub 又不合并连续空格 ⇒
+   同一个标题能得出 `4-告警阈值--rporto-…` 与 `4-告警阈值-rporto-…` 两种写法。所以：真文档用**显式 ASCII 锚点**
+   `#v2-alert-runbook`，slug 匹配两侧都收一次 `-+`→`-`（不收就会把人从浏览器地址栏抄来的锚点判成死链——假红）。
+   两种形状在 fixtures 里各有一条承重样本 + 一条变异。
+2. **点名必须带边界**。`V2DeadLetterOpen` 是 `V2DeadLetterOpenBacklog` 的前缀，用 `includes()` 会让前者
+   "共用"后者的那行——两条规则的处置可以完全不同。fixtures 里专门放了这一条（只点后者、期望前者报 notNamed），
+   真实文件变异里也复跑同一形状（摘掉别名 `V2DlqNotEmpty` ⇒ 恰好 1 条红，`V2DeadLetterOpen` 不许顺带绿）。
+
+### 11.3 补的东西
+
+- `OBSERVABILITY.md` §4：表前一个 `<a id="v2-alert-runbook"></a>`；表后一段 **k8s 门禁副本 ↔ 共用哪一行** 的映射表
+  （4 条：`V2GateLedgerImbalance→V2LedgerImbalance`、`V2GateOutboxRpo→V2OutboxOldestAgeExceedsRPO`、
+  `V2GateTenantMismatch→V2TenantMismatchRate`、`V2GateCallbackSignature→V2PaymentCallbackSignatureFailure`）。
+  这层映射以前只在 §29.19 的一次性核对里，没写在文档里——现在它写在锚点落点内，R11 才认它"第一格有名字"。
+- 28 条规则统一加 `annotations.runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'`
+  （脚本 `add-runbook-url.cjs` 注入，不手抄；注入数与回读数都断言 28，上一版因 CRLF 注入 0 条被断言当场逮住）；
+  并把那条历史的 `labels.runbook` 迁走（1 处删除）。
+- `tests/v2-alerts-test.yml`：7 个 `exp_annotations` 块各补同一条指针。**promtool 的 `alert_rule_test`
+  对 labels 与 annotations 做全等比较**（不是子集），所以"只改规则不改测试"= CI 那步 `test rules` 直接红。
+  这是本轮最有代价的一条现场知识：下一次给规则加任何注解都会撞上同一件事。
+
+### 11.4 判别力
+
+`--self-test` 现读 **51 条 fixture / 111 行判定 / 16 行变异自证**（R12 新增 8 条 fixture：走得通、无指针、
+路径不存在、锚点解析不到、落点没点名、slug 形状走得通、前缀陷阱、扫描面为空）。真实文件变异四次
+（`round12/mutate-r12-real.cjs`，靶 = OBSERVABILITY 与 `v2-alerts.yml`）：
+
+```
+删掉 §4 的 <a id>            → exit 1，brokenAnchor 恰好 28 行（"没人引用锚点"这种假绿没有出现）
+把一条指针指向 NO-SUCH-DOC   → exit 1，brokenPath 恰好 1 行并点名 V2LedgerImbalance
+删掉一条指针                  → exit 1，missing 恰好 1 行，红因里带着文件与规则名
+摘掉处置表里的别名 V2DlqNotEmpty → exit 1，notNamed 恰好 1 行（V2DeadLetterOpen 没有顺带被算作已点名）
+还原后 sha：DOC=6b970193a3da3853 / RULES=a505e0feccdcab79，与运行前逐字节一致
+```
+
+其中后两次变异的第一版是**空转**的（`RB + '\n'` 在 CRLF 文件里匹配不到），跑具当场报"没改动任何字节"——
+这一条按老规矩记着：变异必须证明自己动了字节。
+
+另外一处期望值跟着改（不是迁就）：§10 那条"删掉一行只回落到提示"的 R11 变异，现在会让那条规则的
+落点不再点名它 ⇒ 期望从 `exit 0 + 提示 5 条` 改成 `exit 1 + 提示 1 条 + R12 红`。两条判据从两个方向钉同一件事。
+
+### 11.5 promtool 三面读数（改完之后，真容器）
+
+```
+check rules /m/rules/v2-alerts.yml          → SUCCESS: 24 rules found
+test rules  /m/tests/v2-alerts-test.yml     → SUCCESS（7 个期望块补齐之后）
+check config /etc/prometheus/prometheus.yml → SUCCESS: 1 rule files found / 24 rules found
+```
+
+k8s 那份 `service-monitor.yaml` 是 `PrometheusRule` CRD，promtool 直接吃报
+`field apiVersion not found in type rulefmt.RuleGroups`（现读）。把它 `spec.groups` 抽出来单独喂
+promtool ⇒ **SUCCESS: 4 rules found**（`round12/k8srules/v2-k8s-rules.yml`，一次性抽取，未落进仓）。
+所以那 4 条表达式的语法今天是好的，但**没有任何常驻东西会再检查它**——现查全仓：
+只有 `scripts/v2/check-metric-emission.mjs` 会读它做对账（名字 / INERT / 指针三面），
+`k8s-v2/base/kustomization.yaml` 只是把它交给集群装载，两者都不解析表达式文本 ⇒ 表达式写错没人管。
+下一步把抽取 + `check rules` 接进 CI（与已有的"装载面非空"那步同形状：grep `SUCCESS: [1-9][0-9]* rules found`，
+0 条不许长得像通过）。
+
+### 11.6 登记未做（不当作已交付）
+
+- 上面那条 CI 接线（抽取 `spec.groups` 喂 promtool）。
+- `annotations.description` 仍只有 7/28（本轮统一了指针，没有替别人补文案——补 21 条"这条告警在说什么"
+  是要 owner 口径的，写空话比不写更糟）。
+- Alertmanager 侧 `runbook_url` 会不会真的渲染进 IM 卡片：本机没有 Alertmanager，也没部署 `alertbridge`，
+  这条仍是"投递面未证"（§6 登记过，未变）。
+- `docker-compose.yml` 的 `expose` 是声明式的，R8 验不了运行时可达（同 §6）。
