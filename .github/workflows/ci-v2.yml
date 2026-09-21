@@ -102,7 +102,7 @@ jobs:
       - name: 每个模块都得有本轮报告，且 failures/errors 为 0
         if: always()
         working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --since="$(cat "$RUNNER_TEMP/since.txt")"
+        run: node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
       - name: SpotBugs（ci profile）
         run: mvn -B -ntp -Pci verify -DskipTests
 
@@ -138,7 +138,7 @@ jobs:
       - name: IT 真的跑到了例数（不是 BUILD SUCCESS 的空转）
         if: always()
         working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --min-tests=150 --since="$(cat "$RUNNER_TEMP/since.txt")"
+        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --min-tests=150 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
 
   v2-frontend:
     name: V2 前端契约与类型

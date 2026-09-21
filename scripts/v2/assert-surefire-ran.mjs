@@ -19,11 +19,15 @@
  *      为什么单独立一条：本轮在真数据上撞到的形状——集成作业点名 `--only=feige-bootstrap --min-tests=150`
  *      却**在一棵只跑过单测的树上过关**（那 169 例单测把 R1/R2 都喂饱了）。计数认不出"跑的是哪一类用例"，
  *      而 surefire 的报告文件名带类名 ⇒ 判"IT 真跑了"就去看类名后缀，不要去看例数。
+ *   R6 跳过数之和 ≤ `--max-skipped=<N>`（给了才判）。R2 的例数里**含 skipped**：
+ *      一套全挂 `@Disabled` 的套件在 R1..R5 下会一路绿到底，而"skip 不算通过"是检查清单 §0.1 的一票否决。
+ *      这条是棘轮：新挂一张卡片就会撞线，逼人来把"多一条跳过"这件事写进文档与判据里。
  *
- * 用法：
+ * 用法（一律 `--名=值`，下面这三行就是可直接粘贴的形状）：
  *   node scripts/v2/assert-surefire-ran.mjs --self-test
- *   node scripts/v2/assert-surefire-ran.mjs --min-tests 1200
- *   node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --min-tests=150
+ *   node scripts/v2/assert-surefire-ran.mjs --min-tests=1200 --max-skipped=2
+ *   node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 \
+ *       --min-tests=150 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
  *   node scripts/v2/assert-surefire-ran.mjs --root=../w8-cards/server-v2 --only=feige-bootstrap
  *
  * 参数一律 `--名=值`：写成 `--min-tests 150`（空格分隔）时值会被当成位置参数而被忽略，
@@ -88,7 +92,7 @@ function modulesWithTests(root) {
 /**
  * 判据主体。返回 {problems, lines}——不直接 exit，好让 --self-test 能在同进程里跑四种形状。
  */
-export function check(root, { only = null, minTests = null, since = null, suffix = null, minSuffix = null } = {}) {
+export function check(root, { only = null, minTests = null, since = null, suffix = null, minSuffix = null, maxSkipped = null } = {}) {
     const problems = [];
     const lines = [];
     let suffixHits = 0;
@@ -131,6 +135,10 @@ export function check(root, { only = null, minTests = null, since = null, suffix
         problems.push(`R5 类名以 "${suffix}" 结尾的报告只有 ${suffixHits} 份 < 要求的 ${minSuffix}——`
             + `点名了模块、跑够了例数，但跑的可能压根不是那一类用例`);
     }
+    if (maxSkipped !== null && totals.skipped > maxSkipped) {
+        problems.push(`R6 skipped=${totals.skipped} > 允许的 ${maxSkipped}——这些例既没跑也没失败，`
+            + `而 R2 的 tests 里照样把它们算进去了（skip 计入分母但不计入通过，检查清单 §0.1）`);
+    }
     if (totals.failures + totals.errors > 0) {
         problems.push(`R3 failures+errors=${totals.failures + totals.errors}，必须为 0`);
     }
@@ -140,7 +148,7 @@ export function check(root, { only = null, minTests = null, since = null, suffix
 
 function selfTest() {
     const base = mkdtempSync(join(tmpdir(), 'surefire-ran-'));
-    let failed = 0;
+    let failed = 0, seen = 0;
     const scenario = (label, wantRule, build, extraOpts = {}) => {
         const root = join(base, label.replace(/[^\w.-]/g, '_'));
         build(root);
@@ -150,6 +158,7 @@ function selfTest() {
         const res = check(root, { ...itOpts, ...extraOpts });
         const hit = wantRule === null ? res.problems.length === 0 : res.problems.some(p => p.startsWith(wantRule));
         console.log(`${hit ? GRN('ok   ') : RED('FAIL ')} ${label} → 命中 ${JSON.stringify(res.problems[0] ?? '（无）').slice(0, 96)}（期望 ${wantRule ?? '无违规'}）`);
+        seen++;
         if (!hit) failed++;
         rmSync(root, { recursive: true, force: true });
     };
@@ -192,8 +201,17 @@ function selfTest() {
             { name: 'com.feige.v2.bootstrap.e2e.V2MoneyE2EIT', tests: 6, failures: 0, errors: 0, skipped: 0 },
             { name: 'com.feige.v2.bootstrap.e2e.V2IdentityE2EIT', tests: 7, failures: 0, errors: 0, skipped: 0 }]);
     });
+    // R6 的两条要成对读：第一条不是"应该绿"的期望，而是**没有 R6 时长什么样**的展品——
+    // 12 份 IT 报告、每份 1 例且全部 skipped，R1/R2/R3/R5 一路过关。
+    const allDisabled = root => writeModule(root, 'feige-bootstrap',
+        Array.from({ length: 12 }, (_, i) => ({
+            name: 'com.feige.v2.bootstrap.card.DisabledCard' + i + 'IT', tests: 1, failures: 0, errors: 0, skipped: 1 })));
+    scenario('R6：全挂 @Disabled 的 IT 套件，R1..R5 看不见这个洞（展品：期望无违规）', null, allDisabled,
+        { suffix: 'IT', minSuffix: 1, minTests: 5 });
+    scenario('R6：同一棵树加 --max-skipped=2 就红', 'R6', allDisabled,
+        { suffix: 'IT', minSuffix: 1, minTests: 5, maxSkipped: 2 });
     rmSync(base, { recursive: true, force: true });
-    console.log(`自证分母：7 条场景，${failed} 条不符`);
+    console.log(`自证分母：${seen} 条场景，${failed} 条不符`);
     process.exit(failed === 0 ? 0 : 1);
 }
 
@@ -209,6 +227,11 @@ if (onlyRaw !== null && !onlyRaw.trim()) {
 const minTestsRaw = opt('min-tests');
 if (minTestsRaw !== null && !/^\d+$/.test(minTestsRaw)) {
     console.error(RED(`[assert-surefire-ran] --min-tests 要是一个非负整数，实收 "${minTestsRaw}"`));
+    process.exit(2);
+}
+const maxSkippedRaw = opt('max-skipped');
+if (maxSkippedRaw !== null && !/^\d+$/.test(maxSkippedRaw)) {
+    console.error(RED(`[assert-surefire-ran] --max-skipped 要是一个非负整数，实收 "${maxSkippedRaw}"`));
     process.exit(2);
 }
 const suffix = opt('require-suffix');
@@ -238,6 +261,7 @@ const res = check(root, {
     since,
     suffix,
     minSuffix: minSuffixRaw === null ? null : Number(minSuffixRaw),
+    maxSkipped: maxSkippedRaw === null ? null : Number(maxSkippedRaw),
 });
 console.log(`[assert-surefire-ran] 根 ${root}`);
 console.log(res.lines.join('\n'));
@@ -257,10 +281,12 @@ const armed = [`R1 模块=${res.required.join(',')}`, 'R3 failures+errors=0'];
 if (minTestsRaw !== null) armed.push(`R2 tests≥${minTestsRaw}`);
 if (since !== null) armed.push('R4 报告晚于本轮起点');
 if (minSuffixRaw !== null) armed.push(`R5 "${suffix}" 后缀≥${minSuffixRaw}`);
+if (maxSkippedRaw !== null) armed.push(`R6 skipped≤${maxSkippedRaw}`);
 const asleep = [];
 if (minTestsRaw === null) asleep.push('R2(例数下限)');
 if (since === null) asleep.push('R4(本轮起点)');
 if (minSuffixRaw === null) asleep.push('R5(类名后缀)');
+if (maxSkippedRaw === null) asleep.push('R6(跳过上限)');
 console.log(`  生效判据：${armed.join(' | ')}`);
 if (asleep.length) console.log(YLW(`  本轮未生效：${asleep.join('、')}——别把这句读成"那几条也绿了"`));
 console.log(GRN('  ✓ 判据成立：每个被要求的模块都有本轮报告，且 failures/errors 为 0'));
