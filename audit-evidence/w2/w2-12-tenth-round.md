@@ -205,10 +205,18 @@ FROZEN     seq=1  CREDIT   100 balance_after=100 / 200 / 300  同一时刻序
 
 ## 9. 本轮没做的（按"下一步该谁做什么"写）
 
+> **读这段前先确认台账有没有 §68.6**：`git show HEAD:docs/architecture-v2/HANDOFF-2026-09-19.md | grep -c '^### 68\.6 '`。
+> 本轮收尾时台账工作树里正躺着 W1 未提交的 §69（`git diff --numstat HEAD -- 该文件` = `136/0`，单个 hunk
+> 自 6537 行起），带 pathspec 的提交会把别人的正文挂到我的号下，所以这四条卡片当时**只写在这里**。
+> 下一轮接手的人：等台账干净了，把下面四条补成 §68.6——**补之前先跑上面那条判据，别重复登记**。
+
 1. **提现受理这条用例本身仍然没有真库 IT**。本轮补的是它的**分录形状**（同账户 AVAILABLE→FROZEN）
    在真库里能不能落，不是 `WalletApplicationService#requestWithdrawal` 走通一遍：
    全仓 `new WalletApplicationService(` 只有一处命中，在内存夹具 `MoneyWorld:105`，
    真库 IT 从没构造过这个服务 ⇒ "点一次提现，订单/冻结/结算单/幂等占有要么全成要么全无"这一格今天仍是空的。
+   ⇒ 台账 §68.1 那句"`POST /api/v2/withdrawals` 每次都失败"是**形状同构推出来的**（提现的腿
+   正是 §3 那条真库用例的形状，且 `V2WithdrawalController:117` 确实把这条用例接在 HTTP 后面），
+   不是用例级实测；把它当实测读就会高估本轮的覆盖面。
    补法不神秘：11 个构造参数要的真身都在 money IT 里被实例化过（本轮 `grep -c` 实测：
    `JooqWalletRepository` 5 处、`JooqLedgerRepository`/`JooqUnitOfWork`/`JooqMoneyDurableJobRepository` 各 4、
    `JooqSettlementRepository`/`JooqIdempotentCommandRepository`/`JooqMoneyAuditTrail` 各 3），
@@ -220,10 +228,14 @@ FROZEN     seq=1  CREDIT   100 balance_after=100 / 200 / 300  同一时刻序
 
 登记方式说明一句：上面这四条本应同时进台账 §68 的"还留着"小节。落笔时台账工作树里正躺着另一路
 136 行未提交的正文（`git diff --numstat HEAD -- 该文件` = `136/0`，单个 hunk 自 6537 行起，
-`git log -1 --format=%s` 现查知那一路是 W1 的穷尽轮 XIII；不是我的行），
+`git diff HEAD -- 该文件 | grep '^+## '` 只出 W1 的 §69 系列标题；不是我的行），
 而 `git commit --only -- <热文件>` 读的是**工作树** ⇒ 那一次提交会把别人的 §69 挂到我的号下
 （这正是 `feedback-shared-worktree-git-index` 记过的同型事故，本轮第四次撞上）。
-所以本轮只做两件事：§68 正文保持在 `d013509c` 里不动（我已提交的那版，没有追加），
-这四条卡片写在这里；下一轮接手的人请把它们补进台账。
+所以本轮的台账正文保持在 `d013509c` 里不动，卡片只写在这里。
+
+提交归属勘误（对着自己上一条提交说明现查）：`d719c4ee` 的正文写着"台账那 4 行限定语与 §68.6 追加
+此刻一起躺在工作树里"——现查不成立：`git show HEAD:台账 | grep -c '^### 68\.'` = **5**（只有 68.1–68.5），
+而我那两处台账编辑一处撤掉了、一处从未落笔。内容没丢、也没误提交别人的东西，
+但那条提交说明里有一句是错的，按本仓先例在这里点名，不改写已提交的历史。
 
 
