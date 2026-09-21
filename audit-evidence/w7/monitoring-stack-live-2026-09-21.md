@@ -376,19 +376,31 @@ check config /etc/prometheus/prometheus.yml → SUCCESS: 1 rule files found / 24
 ```
 
 k8s 那份 `service-monitor.yaml` 是 `PrometheusRule` CRD，promtool 直接吃报
-`field apiVersion not found in type rulefmt.RuleGroups`（现读）。把它 `spec.groups` 抽出来单独喂
-promtool ⇒ **SUCCESS: 4 rules found**（`round12/k8srules/v2-k8s-rules.yml`，一次性抽取，未落进仓）。
-所以那 4 条表达式的语法今天是好的，但**没有任何常驻东西会再检查它**——现查全仓：
-只有 `scripts/v2/check-metric-emission.mjs` 会读它做对账（名字 / INERT / 指针三面），
-`k8s-v2/base/kustomization.yaml` 只是把它交给集群装载，两者都不解析表达式文本 ⇒ 表达式写错没人管。
-下一步把抽取 + `check rules` 接进 CI（与已有的"装载面非空"那步同形状：grep `SUCCESS: [1-9][0-9]* rules found`，
-0 条不许长得像通过）。
+`field apiVersion not found in type rulefmt.RuleGroups`（现读）。改动之前它属于"没有任何表达式级校验"的一面：
+现查全仓只有 `check-metric-emission.mjs` 读它做对账（名字 / INERT / 指针三面），
+`k8s-v2/base/kustomization.yaml` 只负责把它交给集群装载，两者都不解析表达式文本。
+
+**本轮第二笔把这一面也接上了**：新增 `scripts/v2/extract-k8s-rules.mjs` 抬出 `spec.groups`
+（抬完回读比对告警名集合，不一致就红且不出文件；`--self-test` 四种形状全过：正常抬升 / 没有 groups /
+抬完 0 条 / `spec` 的兄弟键不许混进来），CI 步骤 `k8s 门禁那 4 条规则也要过 promtool` 用它 +
+同一条 grep 判据（0 条不算通过）。正反两面都实测：
+
+```
+$ node scripts/v2/extract-k8s-rules.mjs --out …/v2-k8s-rules.yml
+✓ 4 条告警抬进 …：V2GateLedgerImbalance V2GateOutboxRpo V2GateTenantMismatch V2GateCallbackSignature
+$ docker run --rm -v …:/r:ro --entrypoint promtool prom/prometheus:v2.54.0 check rules /r/v2-k8s-rules.yml
+  SUCCESS: 4 rules found                            → grep 'SUCCESS: [1-9][0-9]* rules found' 命中（exit 0）
+# 负对照：把 V2GateLedgerImbalance 的 increase(…) 拆掉一个括号再喂
+  FAILED: … rule 1, "V2GateLedgerImbalance": could not parse expression: 1:54: unclosed left parenthesis
+                                                  → 同一条 grep 非零 ⇒ 这一步真会拦，不是摆设
+```
 
 ### 11.6 登记未做（不当作已交付）
 
-- 上面那条 CI 接线（抽取 `spec.groups` 喂 promtool）。
 - `annotations.description` 仍只有 7/28（本轮统一了指针，没有替别人补文案——补 21 条"这条告警在说什么"
   是要 owner 口径的，写空话比不写更糟）。
 - Alertmanager 侧 `runbook_url` 会不会真的渲染进 IM 卡片：本机没有 Alertmanager，也没部署 `alertbridge`，
   这条仍是"投递面未证"（§6 登记过，未变）。
 - `docker-compose.yml` 的 `expose` 是声明式的，R8 验不了运行时可达（同 §6）。
+- 那 4 条 k8s 门禁与 docker 侧同判据规则的**形态等价**仍未做（§29.20 写清了什么不做成判据）；
+  本轮新加的 promtool 步骤只保证"两边各自语法成立"。

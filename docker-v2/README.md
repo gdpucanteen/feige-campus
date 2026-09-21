@@ -236,11 +236,16 @@ $ ... check config /etc/prometheus/prometheus.yml     → SUCCESS: 1 rule files 
 Annotations 全报成不一致——**它对 labels / annotations 做全等比较，不是子集**。这条写进 §9 的 R12 条目里，
 因为下次加任何一个注解都会撞上同一件事。`k8s-v2/base/service-monitor.yaml` 是 `PrometheusRule` CRD，
 promtool 直接吃会报 `field apiVersion not found in type rulefmt.RuleGroups`（现读，不是遗漏：CI 那三步 promtool
-只挂本目录）。也就是说那份文件里的 4 条门禁规则**没有任何 promtool/表达式级校验**——现查全仓：
+只挂本目录）。也就是说在**本轮之前**，那 4 条门禁规则没有任何 promtool/表达式级校验——现查全仓：
 只有 `scripts/v2/check-metric-emission.mjs` 会读它做对账（名字 / INERT / 指针三面），
-`k8s-v2/base/kustomization.yaml` 只负责把它交给集群装载，两者都不解析表达式文本 ⇒ 表达式写错没人管。
-要让它们也被校验，得先把 `spec.groups` 抽出来喂 promtool（本轮一次性抽过：**SUCCESS: 4 rules found**，
-所以今天语法是好的），这条接进 CI 的事登记着没做。
+`k8s-v2/base/kustomization.yaml` 只负责把它交给集群装载，两者都不解析表达式文本。
+要让它们也被校验，得先把 `spec.groups` 抽出来喂 promtool。**本轮第二笔就把它接上了**：
+`node scripts/v2/extract-k8s-rules.mjs --out <临时文件>` 抬出那一段（抬完回读比对告警名集合，
+不一致就红且不出文件；`--self-test` 四种形状自证：正常抬升 / 没有 groups / 抬完 0 条 / spec 兄弟键混进来），
+CI 步骤 `k8s 门禁那 4 条规则也要过 promtool` 再喂 `promtool check rules` 并 grep
+`SUCCESS: [1-9][0-9]* rules found`。本轮实测两面：正路 **SUCCESS: 4 rules found**；
+把 `V2GateLedgerImbalance` 的括号拆掉一处 ⇒ promtool `FAILED … unclosed left parenthesis`、
+grep 判据非零（也就是这条真会拦，不是摆设）。
 
 仍未真跑过的（不得当作已交付事实）：`up -d` 起全栈、MySQL 主从复制实际建立、quorum 队列参数被 broker
 接受、nginx 闸门行为、备份脚本产物、**看板上有真实序列的图**（本轮只证明看板能装载、

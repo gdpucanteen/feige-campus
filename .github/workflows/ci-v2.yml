@@ -105,6 +105,18 @@ jobs:
             | tee "$RUNNER_TEMP/config-check.txt"
           grep -qE 'SUCCESS: [1-9][0-9]* rule files found' "$RUNNER_TEMP/config-check.txt"
           grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/config-check.txt"
+      # `k8s-v2/base/service-monitor.yaml` 是 PrometheusRule CRD，promtool 直接吃会报
+      # `field apiVersion not found in type rulefmt.RuleGroups` —— 上面三条 promtool 判据一条都盖不到它。
+      # 而里面那 4 条 V2Gate* 就是开写/关写门禁本身，表达式文本此前**没有任何工具解析过**（台账 §29.22）。
+      # 抽取器自带四形状 --self-test（没有 groups / 抬完 0 条 / spec 兄弟键混进来 都会红），
+      # 判据仍打在输出上：0 条不许长得像通过。
+      - name: k8s 门禁那 4 条规则也要过 promtool（先把 spec.groups 抬成规则文件）
+        run: |
+          node scripts/v2/extract-k8s-rules.mjs --self-test
+          node scripts/v2/extract-k8s-rules.mjs --out "$RUNNER_TEMP/v2-k8s-rules.yml"
+          docker run --rm -v "$RUNNER_TEMP:/r:ro" --entrypoint promtool \
+            prom/prometheus:v2.54.0 check rules /r/v2-k8s-rules.yml | tee "$RUNNER_TEMP/k8s-rules-check.txt"
+          grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/k8s-rules-check.txt"
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁
