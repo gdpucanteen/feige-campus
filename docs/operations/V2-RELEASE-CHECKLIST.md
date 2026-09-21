@@ -28,12 +28,13 @@ mvn -o spotbugs:check -Pci               # 静态分析 0 条
 | 判据 | 本轮实测（2026-09-21 03:19Z，HEAD=`7d9155b3`，隔离 worktree） |
 |---|---|
 | `mvn -o clean test` BUILD SUCCESS | **绿**：全 reactor 11 个模块 **1653 例 / 0 失败 / 0 错误 / 0 跳过**（kernel 21、contracts 7、identity 66、content 98、social 26、commerce 55、money 63、platform 151、infrastructure 654、web 407、bootstrap 105） |
-| `-Pintegration` 全绿且 skipped=0 | **仍不成立**：1 例 `@Disabled` 是已登记 P0 卡片（不是失败）。全仓 IT 本轮读数：**35 个 IT 类 / 174 例 / 0 失败 / 0 错误 / 1 条跳过**（HEAD=`7d9155b3`，`mvn -o -Pintegration test` 全 reactor，BUILD SUCCESS）——那唯一一条跳过就是 W8-E2E-P0-3（`V2ConcurrencyGuardIT`），W8 之外没有别的卡片。**这格之后 W8 又加了一条卡片用例**（P0-8：`V2EventBackedE2EIT#indexUpsertDegradesInsteadOfDeadLettering`，带 `@Disabled`），所以重跑时该读的数是 175 例 / 2 条跳过——**这是推断，本轮没重跑全仓 IT，别抄成读数**。逐类读数见下表 |
-| `-Pintegration` 到底跑了什么（别把它当"全量"） | 它是 `<groups>integration</groups>`：**只跑打了 `@Tag("integration")` 的用例**，所以本轮 11 个模块里 10 个报 `Tests run: 0`、174 例全在 `feige-bootstrap`。**BUILD SUCCESS + 0 例是可能同时出现的**（`server-v2/pom.xml:154-169` 就是为这个坑写的注释）。⇒ 上面两条命令是**互补**关系，谁都不能替代谁：单测看 1653，IT 看 174。 |
-| spotbugs 0 条 | `mvn -o spotbugs:check -Pci` **全 reactor 跑不通**：停在 `feige-platform`（2 条 `EI_EXPOSE_REP` / `EI_EXPOSE_REP2`，都在 `AiApplicationService$AiUsagePage` 的 `List` 出入口上，W4 在飞代码，台账 §27 / §30 / §31 三处早已登记），后段模块因此拿不到读数。**W8 的读数是单模块判的**：`-pl feige-bootstrap` → `BugInstance size is 0 / Error size is 0`（本轮 HEAD=`7d9155b3` 实测）。切换前这 2 条必须归零，**不要用豁免清单把它抹掉** |
+| `-Pintegration` 全绿且 skipped=0 | **仍不成立**：1 例 `@Disabled` 是已登记 P0 卡片（不是失败）。全仓 IT 本轮读数：**35 个 IT 类 / 174 例 / 0 失败 / 0 错误 / 1 条跳过**（HEAD=`7d9155b3`，`mvn -o -Pintegration test` 全 reactor，BUILD SUCCESS）——那唯一一条跳过就是 W8-E2E-P0-3（`V2ConcurrencyGuardIT`），W8 之外没有别的卡片。**这格之后 W8 又加了一条卡片用例**（P0-8：`V2EventBackedE2EIT#indexUpsertDegradesInsteadOfDeadLettering`，带 `@Disabled`），当时写下"重跑该读的数是 175 例 / 2 条跳过"——**那句是推断，现在被实测替掉了**：HEAD=`c37bb208` 的 pristine worktree（`../w8-ci`）跑 `mvn -o -Pintegration test` 全 reactor，真读数是 **37 个 IT 类 / 188 例 / 0 失败 / 0 错误 / 2 条跳过**（BUILD SUCCESS，12:10 min；两条跳过 = P0-3 + P0-8 两张卡片；188 比 174 高出的 14 例来自这中间 W1/W2/W3 并进主干的用例，不是口径漂移），原始逐模块汇总行在 `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §F。**逐类读数不在本表里**——它由 `node scripts/v2/run-e2e-suite.mjs` 每轮现打（下一行就是它的一份读数） |
+| `-Pintegration` 到底跑了什么（别把它当"全量"） | 它是 `<groups>integration</groups>`：**只跑打了 `@Tag("integration")` 的用例**，所以每轮都是 11 个模块里 10 个报 `Tests run: 0`、IT 全落在 `feige-bootstrap`（`7d9155b3` 那轮 174 例；`c37bb208` 复跑 188 例——逐模块 `0,0,0,…,188` 的原文在证据 §F）。**BUILD SUCCESS + 0 例是可能同时出现的**（`server-v2/pom.xml:154-169` 就是为这个坑写的注释；CI 里那两条命令被这个坑吃过，见 §2.1 末）。⇒ 上面两条命令是**互补**关系，谁都不能替代谁：单测看 1653（`7d9155b3`）/1730（`cb7989b5`），IT 看 174/188。 |
+| spotbugs 0 条 | `mvn -o spotbugs:check -Pci` **全 reactor 跑不通**：停在 `feige-platform`（2 条 `EI_EXPOSE_REP` / `EI_EXPOSE_REP2`，都在 `AiApplicationService$AiUsagePage` 的 `List` 出入口上，W4 在飞代码，台账 §27 / §30 / §31 三处早已登记），后段模块因此拿不到读数。**W8 的读数是单模块判的**：`-pl feige-bootstrap` → `BugInstance size is 0 / Error size is 0`（本轮 HEAD=`7d9155b3` 实测）。切换前这 2 条必须归零，**不要用豁免清单把它抹掉**。**HEAD=`c37bb208` 复跑仍是这 2 条**（HEAD=`c37bb208` 的干净 worktree `../w8-sb`，`mvn -o -Pci verify -DskipTests -pl feige-platform -am` → `BugInstance size is 2 / Error size is 0`，两行原文与上面那 2 条逐字同款）⇒ CI 的 v2-backend-unit 在 W4 归零之前会红在这一步；读数判据因此排在它**前面**，见 §2.1 |
 | W8 全套（**判据面** = 脚本里 `W8_OWNED` 那 9 个类） | **49 例 / 0 失败 / 0 错误 / 2 条已申报跳过 / 退出码 0**（HEAD=`21884e6b`，隔离 worktree `../w8-cards`；台账 §56.3），判据由 `node scripts/v2/run-e2e-suite.mjs --expected-skips=2 --skip-reason="W8-E2E-P0-3（同键并发错误分类，归 W2） + W8-E2E-P0-8（无 ES 默认形态每次发布产一条死信，归 W3/W5）"` 出；基线 JSON 读数时间戳 `2026-09-21T03:19:36Z`，与 `PERFORMANCE-BASELINE.md` §2 逐格对齐（`node scripts/v2/check-baseline-table.mjs` 在主工作树上跑过 = 绿）；跳过的 2 例仍计入分母。上一轮同一集合是 48 例 / 1 条跳过，多的那 1 例就是本轮 P0-8 的复现用例本身（挂着卡片也进分母）。**同一轮的执行面是 11 类 55 例**：多的 2 类 6 例是 W1 提进 `e2e/` 的 IT，脚本跑了、按类打印了，但按归属不进 W8 的合计（归属混一次的代价见台账 §56.3）。
 **同一判据面在 HEAD=`a772a234` 复跑 = 50 例 / 0 失败 / 2 条已申报跳过 / 退出码 0**（执行面 11 类 56 例）——
 多的那 1 例是 W3 加进 `V2EventBackedE2EIT` 的 broker 侧 prefetch/并发哨兵（台账 §58），不是 W8 的用例 |
+| 同一判据面在 HEAD=`c37bb208` | **9 类 / 50 例 / 0 失败 / 0 错误 / 2 条已申报跳过**。**取数方式和上一格不同，要分清**：不是又跑一轮 `run-e2e-suite.mjs`，而是从同一天那轮全量 `-Pintegration`（pristine worktree `../w8-ci`，见 §1 第一格与证据 §F）产出的**真 surefire 报告**里按 `W8_OWNED` 现读重算；脚本顺手把手抄清单与 `run-e2e-suite.mjs` 里的事实源做双向差集（0 条才继续），逐类明细在 `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §F-4。这格证明的是"判据面在当前 HEAD 上没有回退"，**不替代** `--expected-skips=2` 那条完整判据（它还带作用域自证与基线时间戳核对） |
 | 新卡片挂 `@Disabled` 之前，必须先证明它在今天的主代码上**红过一次** | 本轮 P0-8 的三次读数都在证据里：①首跑红在"查不到行"（我的 SQL 口径错，`inbox_event` 三列恒为 `-`，见台账 §56.1）；②改成经 `outbox_event` 认领后红在缺陷上（`expected "PROCESSED" but was "FAILED"`，现场 `result_summary=SearchUnavailableException attempts=4`）；③才挂卡片。**只有 ② 那种红才配当卡片证据**，①那种红留着写"为什么这条 SQL 必须这么写"。文件：`audit-evidence/w8/index-upsert-dead-letter-2026-09-21.txt` |
 | 修复回归是否**真的有牙**（不是被"改绿"糊过去） | 抽一条做变异检验：把评论正文读取方的 AAD 换成另一套字面量后，`V2ContentSocialE2EIT#detailWithCommentsReadsBackThroughOneAadOutlet` 在详情读上拿到 `500 INTERNAL_ERROR`，同轮其余 8 例仍绿；改回即恢复全绿。**只有"改回前会红"的回归才算收口** |
 
@@ -80,6 +81,39 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 
 注意 `tables=110 / catalogRows=109`：这一格差由 `flyway_schema_history` 不入分类账造成，
 `problems=0` 说明守卫认得它。**别把 109 当成"漏登记一张表"去改脚本**，也别反过来把断言放宽。
+
+### 2.1 CI 接线表（哪道门禁真在跑、它的下限是从哪一次实测来的）
+
+`.github/workflows/ci-v2.yml` 里现在有 7 道门禁。**"接进 CI"和"在 CI 里真的会判"不是一回事**——
+本轮就是按这个标准重画的：每条下限都要指得回一次带原始输出的读数。
+
+| 门禁 | 跑在哪个 job | 判别力自证 | 判据与下限的依据 |
+|---|---|---|---|
+| `assert-v2-only` | v2-purity、v2-frontend | — | `hits=0`（exempted=7 是显式豁免清单） |
+| `check-schema-catalog` | v2-purity | — | `problems=0` |
+| `check-contract-sync` | v2-purity | — | A 侧无断链；E 段"未判分"那 6 条不是绿灯也不是红灯 |
+| `check-sql-shape` | v2-purity | **同 job 另立一步跑 `--self-test`** | 0 违规（当前扫到 7 处 ODKU 站点、1 处自引用列） |
+| `check-v2-migrations` | v2-purity | 同上（9/9 条符合预期） | V1..V28 连续、回滚一对一、`ignored*=0` |
+| `check-baseline-table` | v2-purity | — | 表 7 行 × 9 列与 `03:19:36Z` 那份 JSON 逐格一致 |
+| `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（7 条场景全过） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` |
+
+三条机制，缺一条就会读错这张表：
+
+1. **门禁的自证与门禁本身是两个步骤**。一次 push 同时复核"被测面没红"和"判据还有牙"；
+   只留前者，恒真的守卫能骗过所有人（§0.3 的原始成因就是"接线欠着"）。
+2. **`--since` 时间闸（R4）**：容器 runner 的 `target/` 跨轮残留，"有没有报告"和"报告是不是本轮的"
+   是两个判据。作业开头先 `date -u | tee "$RUNNER_TEMP/since.txt"`，判据读它。
+3. **R5（类名后缀）是本轮仿真逼出来的**：一棵只跑过单测的树，`feige-bootstrap` 有 169 例、模块名也对，
+   旧参数组合（只点名模块 + 例数）在它上面**过关**。计数认不出"跑的是哪一类用例"，
+   而 surefire 报告文件名带类名 ⇒ 判"IT 真跑了"就去看后缀。原委与三棵树的读数在
+   `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §B/§C。
+
+> 同时更正一条：v2-backend-integration 原来那两条
+> `mvn test -Dgroups=integration -Dsurefire.excludedGroups=` 是**结构空转**——pom 的
+> `<excludedGroups>` 读的是 `${v2.default.excludedGroups}`（`server-v2/pom.xml:156`），CLI 那个属性名
+> 进不了这条配置，实测 `-X` dump 出 `groups=integration` 与 `excludedGroups=integration` 同时成立，
+> 排除组胜出 ⇒ 0 条用例选中仍打 BUILD SUCCESS。现在换成 `mvn -B -ntp -Pintegration test`
+> （profile 一次清空 excludedGroups、设 groups、把 `**/*IT.java` 加进 includes），与本节 §1 的命令口径一致。
 
 ## 3. 数据库与备份前置
 

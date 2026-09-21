@@ -1,0 +1,211 @@
+# W8 阶段证据：把欠着的门禁接进 CI，并先证明这道门禁自己有没有牙
+# 主机: Windows 10.0.26200 / Docker Desktop 29.8.0 / JDK 21 + Maven（子进程）/ Node v24.18.0
+# 主工作树 HEAD: c37bb208（并行会话一直在前进；本文件里每个读数都同时写明它是在哪棵树、哪个 HEAD 上取的）
+# 本轮改的文件: .github/workflows/ci-v2.yml、scripts/v2/assert-surefire-ran.mjs（新增）
+# 记录原则：门禁的"绿"必须有红路径对照，否则它可能只是恒真；仿真的"红"必须打在真报告上，
+#   否则它可能只是我造的道具。两类对照都在下面，且都带原样输出。
+
+================================================================================
+A. CI 的集成作业原来那两条 mvn 命令是结构空转（本轮最硬的一条发现）
+================================================================================
+接线前 ci-v2.yml 的 v2-backend-integration 是：
+
+    mvn -B -ntp test -Dgroups=integration -Dsurefire.excludedGroups=
+    mvn -B -ntp test -Dgroups=integration -Dsurefire.excludedGroups= -Dtest=*IT
+
+用 `-X` 把 surefire 真正生效的配置打出来（在空闲的 ..\w8-round5 树上跑，主树没被动过）：
+
+### 无 -Pintegration（= 上面那两条的形状）
+[DEBUG]   (s) excludedGroups = integration
+[DEBUG]   (s) groups = integration
+[DEBUG] Resolved included and excluded patterns: **/Test*.java, **/*Test.java, **/*Tests.java, **/*TestCase.java, !**/*$*
+[INFO] BUILD SUCCESS
+
+### 有 -Pintegration
+[DEBUG]   (s) groups = integration
+[DEBUG] Resolved included and excluded patterns: **/*Test.java, **/*IT.java, !**/*$*
+
+三条事实，缺一条都读不懂这段输出：
+1. `server-v2/pom.xml:156` 写的是 `<excludedGroups>${v2.default.excludedGroups}</excludedGroups>`，
+   也就是 pom 自己的一条配置读**它自己的属性**。CLI 上那个 `-Dsurefire.excludedGroups=` 是 surefire
+   的参数属性名，配置里已经显式给了值 ⇒ 参数属性被跳过，它**从来没进过这条配置**。
+   实测结果就是 `excludedGroups = integration` 原样站着。
+2. groups 与 excludedGroups 同时等于 integration 时**排除组胜出** ⇒ 0 条用例被选中；
+   而 BUILD SUCCESS 照样打（上面第 4 行）。
+3. `**/*IT.java` 只在 `integration` profile 的 `<includes>` 里（`server-v2/pom.xml:174-181`）。
+   不带 profile 时 IT 连"候选"都不是——第二行那个 patterns 里根本没有它。
+
+⇒ 这个作业此前每一轮都是"跑了两条命令、0 条 IT、两个绿勾"。改法：一条
+   `mvn -B -ntp -Pintegration test`（profile 同时清空 excludedGroups、设 groups、把 *IT.java 加进 includes），
+   并在它后面加一道读数判据（§B/§C）。原来那两条的"分工"（空库安装 / 账本并发）是命令注释里的说法，
+   不是两条真的在跑不同东西的实测事实，所以合并成一条而不是留着两个空壳。
+
+================================================================================
+B. 新门禁 scripts/v2/assert-surefire-ran.mjs 的判别力自证（--self-test 全 7 条）
+================================================================================
+$ node scripts/v2/assert-surefire-ran.mjs --self-test    exit=0
+ok    干净：两个模块各有绿报告 → 命中 "（无）"（期望 无违规）
+ok    R1：一个模块有 src/test/java 却没有报告目录 → 命中 "R1 模块 feige-web 没有 surefire-reports 目录：这个模块一条用例都没执行"（期望 R1）
+ok    R1：报告目录存在但是空的 → 命中 "R1 模块 feige-social 的 surefire-reports 里没有 TEST-*.xml：跑了构建但没有用例"（期望 R1）
+ok    R2：全部报告 tests=0（-Pintegration 下 10/11 模块的形状） → 命中 "R2 汇总 tests=0 < 要求的 1（BUILD SUCCESS 不等于跑到了例数）"（期望 R2）
+ok    R3：failures 计在报告里而不是 Maven 退出码 → 命中 "R3 failures+errors=2，必须为 0"（期望 R3）
+ok    R5：只跑过单测的树，要求 IT 后缀必须红 → 命中 "R5 类名以 \"IT\" 结尾的报告只有 0 份 < 要求的 1——点名了模块、跑够了例数，但跑的可能压根不是那一类用例"（期望 R5）
+ok    R5：真跑了 IT 的树，要求 IT 后缀必须绿 → 命中 "（无）"（期望 无违规）
+自证分母：7 条场景，0 条不符
+
+R5 不是提前设计出来的，是 §C 那次真数据仿真逼出来的：集成作业点名了模块、也跑够了例数，
+判据照样在一棵只跑过单测的树上过关。
+
+参数闸（判据不能靠"我记得我传了"）——三条都是 exit=2，不静默退化：
+$ node ... --since=                      → [assert-surefire-ran] --since 要是一个 ISO8601 时间，实收 ""                      exit=2
+$ node ... --min-suffix=30               → --min-suffix 要配 --require-suffix 一起给，否则"至少 N 份"没有判据对象            exit=2
+$ node ... --min-tests 150（空格写法）   → 参数不合法：未知开关 "--min-tests", 裸值 "150"                                    exit=2
+最后这条的代价实测过：`--min-tests 150` 会让下限悄悄消失、0 例也过关，而输出仍然一片绿字。
+
+过关输出还会点名"本轮哪些判据根本没生效"（同一个 CI 作业里 R5 生效、单元作业里不生效）：
+  生效判据：R1 模块=... | R3 failures+errors=0 | R2 tests≥150 | R4 报告晚于本轮起点 | R5 "IT" 后缀≥30
+  本轮未生效：R2(例数下限)、R4(本轮起点)、R5(类名后缀)——别把这句读成"那几条也绿了"
+
+================================================================================
+C. 真数据仿真：同一套参数，三棵树三个结论
+================================================================================
+C-1) 真跑过 IT 的树 → 期望并实际 exit=0
+$ node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 \
+      --min-tests=150 --since=2026-09-21T00:00:00Z
+  ✓ feige-bootstrap  tests=294 failures=0 errors=0 skipped=2 (55 份报告)
+  合计：模块 1 个 / 报告 55 份 / tests=294 failures=0 errors=0 skipped=2 / 类名后缀 "IT" 命中 37 份
+  生效判据：R1 模块=feige-bootstrap | R3 failures+errors=0 | R2 tests≥150 | R4 报告晚于本轮起点 | R5 "IT" 后缀≥30
+  ✓ 判据成立 …                                                              exit=0
+**这批报告的来历必须写清**：主工作树 2026-09-21 13:46–14:02 那轮全量 `-Pintegration` 留下的，
+HEAD 早于 `1f5f0429`（§58 的消费容器重构）。本节只借它验"判据在真 IT 报告上不误伤"，
+**不构成当前 HEAD 的发布读数**——当前 HEAD 的读数在 §F。
+
+C-2) 只跑过单测的树 → R5 红（这正是接线前会过关的那一棵）
+$ node scripts/v2/assert-surefire-ran.mjs --root=../w8-round5/server-v2 --only=feige-bootstrap \
+      --require-suffix=IT --min-suffix=30 --min-tests=150 --since=2026-09-21T00:00:00Z
+  ✓ feige-bootstrap  tests=169 failures=0 errors=0 skipped=2 (30 份报告)
+  合计：… tests=169 … / 类名后缀 "IT" 命中 11 份
+  ✗ R5 类名以 "IT" 结尾的报告只有 11 份 < 要求的 30——点名了模块、跑够了例数，但跑的可能压根不是那一类用例
+[assert-surefire-ran] 判据不成立——BUILD SUCCESS 不代表用例跑过了。            exit=1
+读法：那 169 例单测把 R1/R2 两条都喂饱了（模块名也对），旧参数组合在这里是给绿灯的；
+新的 R5 把"跑的是哪一类用例"变成判据，同一棵树立刻红。顺带红出第二种形状：
+11 份 IT 报告是**上一轮残留**——真在 CI 里出现这种形状时 R4（--since）也会一起咬住。
+
+C-3) 红路径证明：同一棵真 IT 树把下限抬到 99 → 红
+  合计：… / 类名后缀 "IT" 命中 37 份
+  ✗ R5 类名以 "IT" 结尾的报告只有 37 份 < 要求的 99                              exit=1
+⇒ R5 不是"IT 报告存在就放行"的恒真判据：它对份数敏感，改坏下限一定能看到它红。
+
+================================================================================
+D. 单元作业 1500 例下限的依据
+================================================================================
+$ node scripts/v2/assert-surefire-ran.mjs --root=../w8-round5/server-v2 --min-tests=1500 --since=2026-09-01T00:00:00Z
+  合计：模块 11 个 / 报告 213 份 / tests=1730 failures=0 errors=0 skipped=2      exit=0
+读数取自 pristine 单测树 ..\w8-round5（HEAD=`cb7989b5`，`mvn -o clean test` 全 reactor 跑完的样子）。
+下限取 1500 而不是 1730：留出"别人删用例/挪模块"的余量，同时任何一轮真的没跑（§A 那种 0 例形状）
+必然撞线。检查清单 §1 里 7d9155b3 那格的 1653 例是同一判据在更早一棵树上的读数，两个都是真数，
+差 77 例来自这中间并进主干的用例，不是口径漂移。
+
+================================================================================
+E. 接线不会 red-on-arrival：六条静态门禁在当前工作树上的复跑
+================================================================================
+$ for s in assert-v2-only check-schema-catalog check-contract-sync check-sql-shape check-v2-migrations check-baseline-table
+== assert-v2-only: exit=0 | mode=v2-tree files_scanned=1040 hits=0 exempted=7 → 通过
+== check-schema-catalog: exit=0 | {"migrations":28,"tables":110,"catalogRows":109,"tenantOwned":78,"global":27,
+     "userOwned":3,"readModel":1,"appendOnly":18,"problems":0}
+== check-contract-sync: exit=0 | E 响应体字段：101 条完成对账，6 条返回类型不是本层记录（未判分）→ 通过：A 侧无断链
+== check-sql-shape: exit=0 | 6 个文件含 ON DUPLICATE KEY UPDATE，共 7 处站点，其中 1 处更新式引用了列本身 → 通过（0 违规）
+== check-v2-migrations: exit=0 | {"migrations":28,"rollbacks":28,"latest":"V28","ignoredMigrations":0,"ignoredRollbacks":0,"problems":0}
+== check-baseline-table: exit=0 | ✓ §2 表格 7 行 × 9 列与 2026-09-21T03:19:36Z 那份 JSON 逐格一致
+$ check-sql-shape --self-test:     exit=0 | 自证分母：坏 1 站点/1 自引用/1 违规；好 1/1/0；无自引用 1/0/0
+$ check-v2-migrations --self-test: exit=0 | 9/9 条符合预期
+（跑在 c37bb208 的主工作树上，工作树里带着并行会话的未提交改动——CI 里跑的是**提交后**的树，
+ 这些门禁若在他们那边红，红的是他们那一格，不是本轮接线造成的。）
+
+================================================================================
+F. 当前 HEAD 的全量 -Pintegration 读数（集成作业下限的依据）
+================================================================================
+树: ../w8-ci（`git worktree add --detach c37bb208`，pristine，主工作树未被改写）
+命令: mvn -B -ntp -o -Pintegration test      日志: w8-ci-it.log      耗时 12:10 min
+结果: BUILD SUCCESS / MVN-EXIT=0
+
+逐模块 `[INFO] Tests run:` 汇总行（原样，11 个模块 + 聚合 1 个）：
+    [2/12] feige-kernel          Tests run: 0, Failures: 0, Errors: 0, Skipped: 0
+    [3/12] feige-contracts       Tests run: 0, ...
+    [4/12] feige-identity        Tests run: 0, ...
+    [5/12] feige-content         Tests run: 0, ...
+    [6/12] feige-social          Tests run: 0, ...
+    [7/12] feige-commerce        Tests run: 0, ...
+    [8/12] feige-money           Tests run: 0, ...
+    [9/12] feige-platform        Tests run: 0, ...
+    [10/12] feige-infrastructure Tests run: 0, ...
+    [11/12] feige-web            Tests run: 0, ...
+    [12/12] feige-bootstrap      Tests run: 188, Failures: 0, Errors: 0, Skipped: 2
+⇒ 检查清单 §1 那句"11 个模块里 10 个报 Tests run: 0、BUILD SUCCESS 照样打"在这棵树上逐字成立。
+⇒ 全仓 IT 的真读数：**37 个 IT 类 / 188 例 / 0 失败 / 0 错误 / 2 条跳过**（两条跳过 = W8-E2E-P0-3
+   与 W8-E2E-P0-8 两张卡片）。上一格登记的 174 例是 HEAD=`7d9155b3` 的数，中间并进主干的
+   W1/W2/W3 用例把它抬到 188，不是口径漂移。
+
+F-1) 集成作业判据在这棵树上进，且下限 30 有实测依据
+$ node scripts/v2/assert-surefire-ran.mjs --root=../w8-ci/server-v2 --only=feige-bootstrap \
+      --require-suffix=IT --min-suffix=30 --min-tests=150 --since=2026-09-21T07:05:00Z
+  ✓ feige-bootstrap  tests=188 failures=0 errors=0 skipped=2 (37 份报告)
+  合计：模块 1 个 / 报告 37 份 / tests=188 … / 类名后缀 "IT" 命中 37 份          exit=0
+
+F-2) R4（本轮时间闸）的红路径：同一棵树、同一批报告，只把"本轮起点"往后挪 20 分钟
+$ … --since=2026-09-21T07:30:00Z
+  ✗ R4 feige-bootstrap/TEST-com.feige.v2.bootstrap.social.SocialFeaturesIT.xml 的报告早于本轮开始时间（读到的是上一轮残留）
+  ✗ R4 feige-bootstrap/TEST-com.feige.v2.db.V2SchemaInstallIT.xml 的报告早于本轮开始时间（读到的是上一轮残留）
+  …（37 份全部逐条点名：`… | grep -c "R4 "` = 37）                              exit=1
+⇒ R4 对"报告是不是本轮的"敏感。这一条是容器 runner 的形状：`target/` 跨轮不清，
+   只看"有没有 IT 报告"会把上一轮的绿当成本轮的绿。
+
+F-3) spotbugs 在同一个 HEAD 上仍是那 2 条（所以读数判据排在它前面）
+树: ../w8-sb（HEAD=c37bb208，pristine）  命令: mvn -B -ntp -o -Pci verify -DskipTests -pl feige-platform -am
+    [INFO] --- spotbugs:4.9.8.2:check (spotbugs-check) @ feige-platform ---
+    [INFO] BugInstance size is 2
+    [INFO] Error size is 0
+    [ERROR] Medium: com.feige.v2.platform.ai.AiApplicationService$AiUsagePage.items() may expose internal
+            representation by returning …$AiUsagePage.items   [EI_EXPOSE_REP]
+    [ERROR] Medium: new com.feige.v2.platform.ai.AiApplicationService$AiUsagePage(List, boolean) may expose
+            internal representation by storing an externally mutable object into …   [EI_EXPOSE_REP2]
+    [INFO] BUILD FAILURE   MVN-EXIT=1
+⇒ v2-backend-unit 在 W4 把这两条归零之前会红在 SpotBugs 那一步。CI 里把 `assert-surefire-ran` 排在
+   spotbugs **之前**并加 `if: always()`，否则"用例到底跑没跑"这格读数永远拿不到。
+
+================================================================================
+F-4) W8 判据面在 §F 那一轮里的逐类读数（从真报告重算，不是另跑一轮）
+================================================================================
+同一棵 ../w8-ci（c37bb208）跑完的那 37 份 IT 报告，按 run-e2e-suite.mjs 的 W8_OWNED 重算：
+  判据面自证：手抄 9 条 / 脚本现读 9 条 / 差集 0 条 （一致）
+  ✓ V2ContentSocialE2EIT   tests=9  failures=0 errors=0 skipped=0
+  · V2EventBackedE2EIT     tests=6  failures=0 errors=0 skipped=1   ← W8-E2E-P0-8 卡片
+  ✓ V2IdentityE2EIT        tests=7  failures=0 errors=0 skipped=0
+  ✓ V2MoneyE2EIT           tests=6  failures=0 errors=0 skipped=0
+  ✓ V2VerifiedAuthorE2EIT  tests=3  failures=0 errors=0 skipped=0
+  · V2ConcurrencyGuardIT   tests=7  failures=0 errors=0 skipped=1   ← W8-E2E-P0-3 卡片
+  ✓ V2PerformanceBaselineIT tests=1 failures=0 errors=0 skipped=0
+  ✓ V2RateLimitE2EIT       tests=1  failures=0 errors=0 skipped=0
+  ✓ V2SecurityE2EIT        tests=10 failures=0 errors=0 skipped=0
+  ⇒ 合计 9 类 / 50 例 / 0 失败 / 0 错误 / 2 条已申报跳过
+"差集 0 条"那行不是装饰：重算脚本里那份清单是手抄的，手抄就会和事实源漂移，
+所以它现读 `scripts/v2/run-e2e-suite.mjs` 里的 `W8_OWNED` 做双向差集，漂了就 exit 1。
+（另：全仓 188 例里 W8 判据面占 50 例，剩下 138 例是 W1/W2/W3/W5 的 IT 与 e2e/ 里别人提进来的类——
+ 它们红了归他们，这条归属拆分的代价见台账 §56.3。）
+
+================================================================================
+G. 归属与遗留
+================================================================================
+- 本轮动的是 `.github/workflows/ci-v2.yml` 与 `scripts/v2/**`：W8  owns CI 接线与验收面（§24.1）。
+- 没有改 `server-v2/pom.xml`：`-Dsurefire.excludedGroups=` 这个坑的正确修法是 pom 那条注释里已经写好的
+  profile 路线，改属性名反而会绕开 `**/*IT.java` 的 includes（§A 第 3 条），那是把坑换个形状留下。
+- 下限 30 的依据是 §C-1/§F 的 37 个 IT 类；`*IT.java` 源文件当前 37 个。若哪天有人**删** IT 类，
+  这道判据要人主动来改下限并说明为什么，这正是它该有的摩擦。
+- `run-e2e-suite.mjs`（W8 判据面）与 `recovery-drill.mjs`（要真容器）故意不进 v2-purity：
+  前者是子集判据、后者要 DBA 参与，都不属于"任何一次 push 都要过"的那一类。
+- **一条量不到的事**：v2-backend-integration 挂在 `runs-on: [self-hosted, linux, docker]` 上，
+  本机既没有 `gh` CLI（`command -v gh` → 空）也不能读 Actions 的 runner 清单，
+  所以"这台 self-hosted runner 到底存不存在"本轮**没有读数**。它若不存在，这个作业就是
+  "接了但没人跑"的形状——和 §A 那两条空转命令同一族，只是原因不同。
+  留这条不是免责声明，是让下一个人别把"CI 里有集成作业"当成"IT 真的在 CI 里跑"。
+  核对方法（一次性）：`gh api repos/gdpucanteen/feige-campus/actions/runners --jq .total_count`。
