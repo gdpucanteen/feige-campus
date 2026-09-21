@@ -11,10 +11,10 @@
  * 而是解析 surefire 的 XML 报告，并且要求报告是**本轮新写的**。
  *
  * 用法：
- *   node scripts/v2/run-e2e-suite.mjs                                  # 跑 V2*E2EIT 全套
- *   node scripts/v2/run-e2e-suite.mjs --class=V2MoneyE2EIT              # 只跑一个类
+ *   node scripts/v2/run-e2e-suite.mjs                                  # 判据=W8 拥有清单，执行面另含目录里别人的类
+ *   node scripts/v2/run-e2e-suite.mjs --class=V2MoneyE2EIT              # 只跑一个类（判据面=执行面=这一个）
  *   node scripts/v2/run-e2e-suite.mjs --load-report=audit-evidence/w8/v2-load-report.json
- *   node scripts/v2/run-e2e-suite.mjs --expected-skips=4 --skip-reason="W8-E2E-P0-1..5 已登记台账"
+ *   node scripts/v2/run-e2e-suite.mjs --expected-skips=1 --skip-reason="台账里那张卡片的编号"
  *
  * 退出码：0=按判据通过；1=有用例失败/数量不符/skipped 未被显式申报；2=环境不满足。
  */
@@ -27,8 +27,28 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MODULE = join(REPO, 'server-v2');
 const TEST_ROOT = join(MODULE, 'feige-bootstrap', 'src', 'test', 'java');
 const REPORTS = join(MODULE, 'feige-bootstrap', 'target', 'surefire-reports');
-/** W8 拥有的三个用例目录：默认作用域就从文件系统现扫，不写死清单（写死会漂）。 */
+/** W8 的三个用例目录：默认**执行面**从这里现扫（新类不会消失），**判据面**见下面 W8_OWNED。 */
 const W8_DIRS = ['com/feige/v2/bootstrap/e2e', 'com/feige/v2/bootstrap/load', 'com/feige/v2/bootstrap/security'];
+
+/**
+ * W8 **拥有**的判据类（台账 §37 / §39 / §48 / §51 逐条点名的就是这些）。
+ * 为什么判据面是这份字面清单，而不是"扫目录扫到什么算什么"：别人正往同一批目录里加自己的 IT
+ * （2026-09-21 实测：W1 把 V2AdminAccountActionsE2EIT、V2AdminExportE2EIT 提进了 e2e/）。
+ * 扫目录当判据面会同时造成两件错事——① 他们的红变成我的门禁红，归因落到我头上；
+ * ② 文档里那句"N 类 / M 例"和命令输出再也对不上（分母被别人悄悄加了）。
+ * 执行面**仍然扫全目录**：新类出现在我目录里不会从我眼皮底下消失，只是它单独点名、不进我的合计。
+ */
+const W8_OWNED = [
+    'com.feige.v2.bootstrap.e2e.V2ContentSocialE2EIT',
+    'com.feige.v2.bootstrap.e2e.V2EventBackedE2EIT',
+    'com.feige.v2.bootstrap.e2e.V2IdentityE2EIT',
+    'com.feige.v2.bootstrap.e2e.V2MoneyE2EIT',
+    'com.feige.v2.bootstrap.e2e.V2VerifiedAuthorE2EIT',
+    'com.feige.v2.bootstrap.load.V2ConcurrencyGuardIT',
+    'com.feige.v2.bootstrap.load.V2PerformanceBaselineIT',
+    'com.feige.v2.bootstrap.security.V2RateLimitE2EIT',
+    'com.feige.v2.bootstrap.security.V2SecurityE2EIT',
+];
 
 const argv = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -42,13 +62,20 @@ const RED = s => `\x1b[31m${s}\x1b[0m`, GRN = s => `\x1b[32m${s}\x1b[0m`, YLW = 
 function fail(code, msg) { console.error(RED(`\n[run-e2e-suite] ${msg}`)); process.exit(code); }
 
 /**
- * 作用域：默认 = W8 三个目录里现扫到的每个 *IT 类的**全限定类名**，逗号拼接。
+ * 作用域分成两层，别把它们混回一坨：
+ *   判据面 JUDGED —— W8_OWNED（或 --class 给的那些）：进合计、进 skipped 申报核对、缺报告即 fail。
+ *   执行面 RUN_SCOPE —— 判据面 ∪ 三个目录现扫到的每个 *IT：只保证"跑了并被点名打印"，
+ *                       别人提进我目录的类红了我照样看得见，但不记到我账上。
  * 为什么不用通配符：本工程每个 IT 的包名都含 `.v2.`，`-Dtest=V2*IT` 这类写法可能宽松命中
  * 别人的类，判据面会被悄悄放大、报出来的红也分不清是谁的。
- * 显式 FQCN 列表本轮实测限得住：期望 8 个类 → 报告恰好 8 份、44 例。
- * ⚠️ 读数分歧待对齐：§38（W1）记过一条相反的读数——"同一个执行器要 8 个类跑了 117 个"。
- *   本轮没能复现它，也没替谁改那一行；两种读数都保留，用同一份 HEAD 再测一次才算收口。
- * 因此"限得住"不能靠相信命令行：下面既查"每个期望类都要有报告"，也把多出来的报告点名。
+ * 两层数字因此天然不是同一个量：判据合计只统计 W8_OWNED，执行面 ≥ 判据面
+ * （2026-09-21 一次读数：判据 9 类 49 例、执行面 11 类 55 例，差的 2 类 6 例是别人提进我目录的 IT；
+ * 这类"带日期的读数"会过期，过期了也只是注释不新鲜，不影响判据）。
+ * 出处更正（本轮现扫对过）：那条"要 8 个类跑了 117 个"是**台账 §37（W8 自己）** 的读数，
+ *   不是 §38（W1）——§38 通篇没有这个数（§39 第 6 行那句"从 W1 接过来"记反了，见 §56.3）。
+ *   117 与上面那次为什么不同**没查清**，但拆成两层后判据面是字面清单、扫目录撑不大它，
+ *   所以这条分歧不再影响门禁归属，只留一个"自己欠自己一个复现"的尾巴。
+ * 因此"限得住"不能靠相信命令行：下面既查"每个判据类都要有报告"，也把非我拥有的/多出来的报告点名。
  */
 function scanClasses(dir) {
     const out = [];
@@ -68,11 +95,16 @@ if (CLASS_OPT !== null && !CLASS_OPT.trim()) {
     fail(2, '--class= 给了空值。这时若退回默认作用域，等于把"我只判 1 个类"悄悄换成"判 W8 全目录"——'
         + '要么给出类名，要么别带 --class。');
 }
-const EXPECTED_CLASSES = (CLASS_OPT
-    ? CLASS_OPT.split(',').map(s => s.trim()).filter(Boolean)
-    : W8_DIRS.flatMap(scanClasses)).sort();
-if (!EXPECTED_CLASSES.length) fail(2, '作用域为空：--class 给了空值，或 W8 目录下没有 *IT.java');
-const SUITE = EXPECTED_CLASSES.join(',');
+const SCANNED = W8_DIRS.flatMap(scanClasses);
+const CLASS_LIST = CLASS_OPT ? CLASS_OPT.split(',').map(s => s.trim()).filter(Boolean) : null;
+// 判据面（进合计、查缺失）：--class 指定的就是它；默认用上面那份 W8 拥有清单，而不是"扫到什么算什么"。
+const JUDGED = (CLASS_LIST ?? W8_OWNED).slice().sort();
+// 执行面：--class 时只跑那些；默认把"我拥有的"和"目录里现扫到的"并起来——
+// 别人新加进我目录的类**照样跑、照样打印**，只是红归他们，不混进我的合计。
+const RUN_SCOPE = (CLASS_LIST ?? [...new Set([...W8_OWNED, ...SCANNED])]).sort();
+if (!JUDGED.length) fail(2, '作用域为空：--class 给了空值，或 W8 拥有清单为空');
+if (!RUN_SCOPE.length) fail(2, '执行面为空：W8 目录下没有 *IT.java，且拥有清单里一个类都没扫到');
+const SUITE = RUN_SCOPE.join(',');
 const EXPECTED_SKIPS = Number(opt('expected-skips', '0'));
 if (!Number.isInteger(EXPECTED_SKIPS) || EXPECTED_SKIPS < 0) {
     fail(2, `--expected-skips 要是一个非负整数，实收 "${opt('expected-skips', '')}"`);
@@ -164,9 +196,13 @@ const classes = files.map(f => {
     };
 });
 
-const inScope = c => EXPECTED_CLASSES.some(e => c.name === e || c.name.endsWith('.' + e));
-const mine = classes.filter(inScope);
-const extras = classes.filter(c => !inScope(c)).sort((a, b) => a.name.localeCompare(b.name));
+const matches = (list, c) => list.some(e => c.name === e || c.name.endsWith('.' + e));
+const mine = classes.filter(c => matches(JUDGED, c));
+// 别人提进我目录的 IT：跑、打印、单独归因，就是**不进我的合计**（判据与归因都不替他们背）。
+const others = classes.filter(c => !matches(JUDGED, c) && matches(RUN_SCOPE, c))
+    .sort((a, b) => a.name.localeCompare(b.name));
+const extras = classes.filter(c => !matches(JUDGED, c) && !matches(RUN_SCOPE, c))
+    .sort((a, b) => a.name.localeCompare(b.name));
 const sum = k => mine.reduce((a, c) => a + c[k], 0);
 for (const c of mine.sort((a, b) => b.tests - a.tests)) {
     const mark = c.failures + c.errors > 0 ? RED('✗') : c.skipped > 0 ? YLW('▶') : GRN('✓');
@@ -175,12 +211,19 @@ for (const c of mine.sort((a, b) => b.tests - a.tests)) {
 const totals = { tests: sum('tests'), failures: sum('failures'), errors: sum('errors'), skipped: sum('skipped') };
 console.log(`\n  W8 判据合计：tests=${totals.tests} failures=${totals.failures} errors=${totals.errors} skipped=${totals.skipped}`);
 
-// 作用域自证：期望名单里每一个类都要有报告。少一个类不是"少跑一个"，而是这个类的判据
+// 作用域自证：判据名单里每一个类都要有报告。少一个类不是"少跑一个"，而是这个类的判据
 // 从此不再被执行——类被改名、被误删、被 @Disabled 到整类，都会从这里露出来。
-const ran = new Set(classes.map(c => c.name));
-const absent = EXPECTED_CLASSES.filter(e => ![...ran].some(r => r === e || r.endsWith('.' + e)));
-if (absent.length) fail(1, `作用域里有 ${absent.length} 个类没有产生报告（改名/删类/编译被跳过？）：\n  ${absent.join('\n  ')}`);
-console.log(`  ✓ 作用域自证：期望 ${EXPECTED_CLASSES.length} 个类，全部有本轮报告`);
+const absent = JUDGED.filter(e => !classes.some(c => c.name === e || c.name.endsWith('.' + e)));
+if (absent.length) fail(1, `判据面里有 ${absent.length} 个类没有产生报告（改名/删类/编译被跳过？）：\n  ${absent.join('\n  ')}`);
+console.log(`  ✓ 作用域自证：判据 ${JUDGED.length} 个类（本轮执行面 ${RUN_SCOPE.length} 个）全部有报告`);
+if (others.length) {
+    const bad = others.filter(c => c.failures + c.errors > 0).length;
+    console.log(YLW(`  · 我目录里另有 ${others.length} 个**非 W8 拥有**的 IT（跑了、按归属排除在合计外）`
+        + (bad ? `，其中 ${bad} 个是红的——归因见台账，不由本门禁替他们判绿` : '') + '：'));
+    for (const c of others) {
+        console.log(YLW(`      ${c.name}  tests=${c.tests} failures=${c.failures} errors=${c.errors} skipped=${c.skipped}`));
+    }
+}
 // 反向也要说出口。显式 FQCN 列表**是**能限定执行面的（本轮实测：期望 8 个类 → 报告恰好 8 份），
 // 但这条保证会被两件小事悄悄拆掉：cmd.exe 把 `-Dtest=…` 吞了、或有人改了 surefire 的 includes。
 // 那时 mvn 会跑整片 IT 而期望名单照样"全都有报告"——于是多跑的部分必须被点名打印出来，

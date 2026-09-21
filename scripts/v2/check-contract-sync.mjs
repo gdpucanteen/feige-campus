@@ -111,14 +111,44 @@ const CLIENT_DESCRIPTOR_MAXIMUM = 8
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
-  ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（Task 5 回调适配器）'],
-  ['GET /api/v2/ws/chat', 'WebSocket 升级入口：由 ws 通道实现使用，不走 REST 客户端'],
-  ['GET /api/v2/sse/remind', 'SSE 通道：由 EventSource/fetch-stream 使用，不走 JSON 客户端'],
-  ['POST /api/v2/ai/conversations/{id}/messages', 'SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定'],
+  ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用；**但后端也没有该路由的 handler**，存在性由 B2 判（当前登记为未实现）'],
+  ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；**后端处理器另有 B2 检查，本条不是它的存在性证据**（当前无实现，见 BACKEND_MISSING_WITH_REASON）'],
+  ['GET /api/v2/sse/remind', 'SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端；后端存在性由 B2 判，当前无实现'],
+  ['POST /api/v2/ai/conversations/{id}/messages', 'SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定；后端存在性由 B2 判，当前无实现'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */
 const CLIENT_ONLY_WITH_REASON = new Map([])
+
+/**
+ * B2 后端存在性：契约声明了、后端却没有任何处理器的路由，必须在这里逐条写明"缺哪一层、归谁"。
+ *
+ * <p>为什么单独要这一条：A 段只管"前端在调的路由契约里有没有"，B 段只管"前端在调的路由后端有没有"，
+ * 两边的分母都是**前端调用点**。于是一条被 CONTRACT_ONLY_WITH_REASON 登记为"前端不走 JSON 客户端"
+ * 的路由，就从两端同时掉出对账范围——`GET /api/v2/ws/chat` 与 `GET /api/v2/sse/remind` 正是这样：
+ * 登记理由写着"由 ws 通道实现使用"，而 server-v2 里没有任何 WebSocketHandler/SseEmitter。
+ * 门禁每轮报"未登记差异 0"，实时链路却一条都没实现。
+ *
+ * <p>所以 B2 的分母换成**契约声明的每个操作**，与前端调用点无关。
+ */
+const BACKEND_MISSING_WITH_REASON = new Map([
+  ['GET /api/v2/ws/chat',
+    'server-v2 全仓无 WebSocketHandler/握手拦截器（feige-web/pom.xml 只带了 starter 依赖）；私信实时链路 = 主文档附录 C Task P0-4，缺口与判据见 docs/architecture-v2/GAP-DISPATCH-2026-09-21.md B-2'],
+  ['GET /api/v2/sse/remind',
+    '无 SseEmitter 端点，且 reminder.due 事件除枚举声明外零发布者；同属 GAP-DISPATCH B-2'],
+  ['POST /api/v2/ai/conversations/{id}/messages',
+    'V2AiController 只有 POST /conversations 与 GET /usage，SSE 取帧未接；AI 网关本身还是 UnconfiguredAiGatewayAdapter（GAP-DISPATCH B-1）'],
+  ['POST /api/v2/callbacks/tianque/pay',
+    'PaymentCallbackController 只映射 /wechat/pay，天阙无 handler（真打过来是 404，不是 503）；渠道侧是否还接天阙属产品口径，GAP-DISPATCH B-4'],
+])
+
+/**
+ * B2 棘轮上限：只许降不许涨，目标 0。
+ * 轨迹：4（本条检查新增当天实测：ws 升级、SSE 提醒、AI SSE 取帧、天阙回调）→ 每接一条就把
+ * 登记项与本数字同时改小，STALE_ALLOWLIST 会拦住"实现了但没删登记"的那一侧。
+ */
+const BACKEND_MISSING_MAXIMUM = 4
+
 
 function fail(list, rule, detail) {
   list.push({ rule, detail })
@@ -719,6 +749,32 @@ async function main() {
     coverage = { minimum: BACKEND_COVERAGE_MINIMUM, consumed: client.used.size, implemented: 0, missing: null, keys: [] }
   }
 
+  // B2 后端存在性：分母换成契约声明的每个操作，与前端调用点无关（见 BACKEND_MISSING_WITH_REASON 注释）。
+  const unbacked = []
+  if (backend.status === 'OK') {
+    for (const key of operations.keys()) {
+      if (declaredCovers(backend.declared, key)) continue
+      unbacked.push(key)
+      if (!BACKEND_MISSING_WITH_REASON.has(key)) {
+        fail(problems, 'CONTRACT_UNBACKED',
+          `契约声明 ${key} 而后端没有任何处理器，且未登记缺哪一层：补齐实现，或登记进 BACKEND_MISSING_WITH_REASON 写明归属`)
+      }
+    }
+    if (unbacked.length > BACKEND_MISSING_MAXIMUM) {
+      fail(problems, 'BACKEND_MISSING_ABOVE_RATCHET',
+        `契约有、后端没有 ${unbacked.length} 条 > 棘轮上限 ${BACKEND_MISSING_MAXIMUM}：`
+        + unbacked.map((key) => `${key}（${BACKEND_MISSING_WITH_REASON.get(key) ?? '未登记'}）`).join('；'))
+    }
+    for (const key of BACKEND_MISSING_WITH_REASON.keys()) {
+      if (!operations.has(key)) {
+        fail(problems, 'STALE_ALLOWLIST', `${key} 已不在契约中，请从 BACKEND_MISSING_WITH_REASON 删除`)
+      } else if (declaredCovers(backend.declared, key)) {
+        fail(problems, 'STALE_ALLOWLIST',
+          `${key} 后端已实现，请从 BACKEND_MISSING_WITH_REASON 删除，并把 BACKEND_MISSING_MAXIMUM 同步改小`)
+      }
+    }
+  }
+
   // C 线格式：契约里 21 处 tenantId 全部引用 TenantId（十进制字符串），零 integer。
   // 路由对上了但字段类型不对，同样是断链——BIGINT 过 2^53 会在前端 JSON.parse 静失真，
   // 而 MockMvc 的 jsonPath 断言会把数值 101 与字符串 "101" 判等，所以测试也拦不住。
@@ -1145,6 +1201,9 @@ function sameTemplate(left, right) {
     },
     registeredContractOnly: registered,
     unregisteredDifferences: unregistered.length,
+    b2: backend.status === 'SKIP'
+      ? { status: 'SKIP' }
+      : { operations: operations.size, unbacked: unbacked.length, ceiling: BACKEND_MISSING_MAXIMUM },
     problems: problems.length,
   }
 
@@ -1175,6 +1234,14 @@ function sameTemplate(left, right) {
       console.log(`[check-contract-sync] B 后端：${backend.status} —— ${backend.reason}`)
       console.log(`[check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）`)
     }
+    // B2（L8 那侧新增）：分母换成"契约声明的每个操作"，与前端调不调无关 —— 它抓的正是
+    // A/B 两边都以前端调用点为分母时，"登记为不走 JSON 客户端"的路由从两端同时掉出对账那一族。
+    // 后端 SKIP 时不重复打印：末行的"未对账段：B 后端=SKIP"已经覆盖它。
+    if (backend.status === 'OK') {
+      console.log(`[check-contract-sync] B2 后端存在性：分母=契约 ${summary.b2.operations} 个操作（不看前端调不调）、`
+        + `无处理器 ${summary.b2.unbacked} 条、棘轮上限 ${summary.b2.ceiling}`)
+      for (const key of unbacked) console.log(`  · ${key} —— ${BACKEND_MISSING_WITH_REASON.get(key) ?? '未登记'}`)
+    }
     // 状态词跟命中数挂钩，不跟"扫描有没有跑起来"挂钩：带着一堆命中自称 OK，
     // 和 S10 那条"C/D/E 不许在零对账时自称 OK"是同一个病的两面（S15 就是这条的承重样本）。
     console.log(`[check-contract-sync] C 线格式：${shape.status !== 'OK' ? `SKIP —— ${shape.reason}` : `${wire.hits.length === 0 ? 'OK' : '不 OK'} —— ${shape.files} 个 Java 文件、${wire.records} 个记录声明`}，命中 ${wire.hits.length} 处`)
@@ -1199,7 +1266,12 @@ function sameTemplate(left, right) {
     process.exit(1)
   }
   if (!asJson) {
-    console.log(`[check-contract-sync] ${verdict === 'PASS' ? '通过' : '通过但有段未对账'}：A 侧无断链，未登记差异 0；backend=${backend.status} shape=${shape.status}` +
+    // 末行同时带 B2 的口径（L8 新增）：读日志的人不必翻回上面才知道"B2 到底比没比"。
+    // --json 时这一整块不打印 —— 上游那版没有 !asJson 守卫，会把人读行混进 JSON 里。
+    const b2 = backend.status === 'OK'
+      ? `B2 无处理器 ${unbacked.length} 条（上限 ${BACKEND_MISSING_MAXIMUM}）`
+      : 'B2 后端存在性本轮未对账，**不得计为通过**'
+    console.log(`[check-contract-sync] ${verdict === 'PASS' ? '通过' : '通过但有段未对账'}：A 侧无断链，未登记差异 0；backend=${backend.status} shape=${shape.status}、${b2}` +
       (skipped.length > 0 ? ` ⚠️ 未对账段：${skipped.join('、')}` : ''))
   }
 }

@@ -866,7 +866,9 @@ public final class InMemoryPorts {
             heldBy.remove(jobId);
             heldUntil.remove(jobId);
             failed.put(jobId, reason);
-            DurableJob retry = job.retryAt(nextRunAt);
+            // 与真库仓储同形：markFailed 只推 attempts 与 run_after，payload（含 params）原地不动。
+            DurableJob retry = new DurableJob(job.jobId(), job.kind(), job.dedupeKey(), job.tenantId(),
+                    job.subjectId(), nextRunAt, job.attempt() + 1, job.traceId(), job.params());
             pendingByDedupeKey.put(retry.dedupeKey(), retry);
             byId.put(retry.jobId(), retry);
             return true;
@@ -874,6 +876,16 @@ public final class InMemoryPorts {
 
         public synchronized List<DurableJob> pending() {
             return List.copyOf(pendingByDedupeKey.values());
+        }
+
+        /** 某次任务最近一次失败时写下的原因（未被领过或已结单则为 null）：断言"预算真的前进了"。 */
+        public synchronized String failureReason(PublicId jobId) {
+            return failed.get(jobId);
+        }
+
+        /** 某次任务是否已结单（值为其完成时刻字符串，未结单为 null）。 */
+        public synchronized String finishedAt(PublicId jobId) {
+            return finished.get(jobId);
         }
 
         public synchronized List<DurableJob> all() {

@@ -1,0 +1,136 @@
+# W8-E2E-P0-8 卡片证据：无 ES 默认形态下，每一次可索引内容的发布都产出一条死信
+# 主机: Windows 10.0.26200 / Docker Desktop 29.8.0 / JDK 21 + Maven（子进程）
+# 工作树 HEAD: 21884e6b（在独立 worktree ..\w8-cards 里跑，主工作树未被改写）
+#   主工作树此后前进到 75a9b38e；两处的 SearchIndexMirrorHandler.java 逐字相同（现扫守卫位置见 §C）。
+# 命令: node scripts/v2/run-e2e-suite.mjs --class=V2EventBackedE2EIT [--expected-skips=0|1]
+# 为什么跑了三次：第一次红在"查不到行"（我的 SQL 口径错），第二次红在真正的缺陷上，第三次挂卡片后转跳过。
+#   把第一次也留下，是因为它顺带量到一条独立的表结构事实（§B），而那条事实决定了这条用例必须怎么写。
+
+================================================================================
+A. 第二次跑（缺陷归因成立的那一次）—— surefire 原文
+================================================================================
+Tests run: 5, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 68.081 s <<< FAILURE!
+com.feige.v2.bootstrap.e2e.V2EventBackedE2EIT.indexUpsertDegradesInsteadOfDeadLettering
+org.opentest4j.AssertionFailedError:
+[ES 缺席是出厂默认形态（feige.v2.search.enabled=false），这条分支必须和兄弟分支一样记账跳过，
+而不是抛 SearchUnavailableException 把原件送进 DLQ。Inbox 现场：consumer_group=feige.v2.search.queue
+result_summary=SearchUnavailableException attempts=4]
+expected: "PROCESSED"
+ but was: "FAILED"
+	at ...V2EventBackedE2EIT.indexUpsertDegradesInsteadOfDeadLettering(V2EventBackedE2EIT.java:299)
+
+读数含义：用例只发了一条内容（HTTP 201 → 审核通过 → 状态变 PUBLISHED），消费侧对同一个
+eventId 已经重试到 attempts=4；max-attempts 缺省 5（V2PlatformConfiguration:438
+`feige.v2.events.inbox.max-attempts:5`），即再多一次就 DEAD → dead_letter_event(OPEN)
++ basicNack(requeue=false) → 原件进 feige.v2.search.dlq。
+
+================================================================================
+B. 第一次跑（红在错误的因上）—— 顺带量到的表结构事实
+================================================================================
+MSG: 60s 内没有这条发布的 search.indexUpsert Inbox 事实；同期该类型最近的行=[]
+（原 SQL：SELECT … FROM inbox_event WHERE event_type = 'search.indexUpsert' AND aggregate_id = ?）
+
+事实：inbox_event 的 event_type / aggregate_type / aggregate_id 三列**永远是占位符 '-'**。
+  JooqInboxRepository:75  `static final String UNKNOWN = "-"`
+  JooqInboxRepository:103-105  登记时 .set(EVENT_TYPE, UNKNOWN).set(AGGREGATE_TYPE, UNKNOWN).set(AGGREGATE_ID, UNKNOWN)
+  类注释 :42-45 自陈原因：InboxEvent 域对象没有这三个字段的读取入口，而 V5 把三列钉成 NOT NULL。
+  精确到位：InboxEvent 里 aggregateType/aggregateId **是字段且构造时强制非空**
+  （InboxEvent.java:26-27 与 :37-38 requireNonNull），InboxConsumerTemplate:95-96 也确实把
+  envelope 的两个聚合值传了进去——但这两个字段**没有 getter**，落库那一步读不出来，
+  于是被 '-' 覆盖；event_type 更是压根不是 InboxEvent 的字段（envelope 有、聚合没有）。
+  也就是说：数据在内存里存在过，只在持久化那一格掉了。
+后果（两条，都不是假设）：
+  1. 按事件类型查 Inbox 消费结论 = 恒 0 行。本用例因此必须 JOIN outbox_event 认领
+     （outbox 那三列是真写的：OutboxRepositoryJooq:79-82）。
+  2. JooqEventBacklogProbe.inboxUnprocessed()（:115-121，state <> 'PROCESSED' 的整表计数）
+     会把这些 FAILED 行计入 feige_v2_inbox_unprocessed，而该 Gauge 没有类型标签——
+     运维看到的是"有一堆没消费完"，要定位到类型必须自己写 outbox JOIN。
+     对比：同文件的 outboxPendingByEventType()/deadLetterOpenByEventType() 是真按 event_type
+     分组的，因为它们读的是 outbox / dead_letter 两张"记得住类型"的表。
+
+================================================================================
+C. 静态链路（逐处给出行号，均为 75a9b38e 的仓库内容）
+================================================================================
+1) 发射：feige-content/.../ContentApplicationService.java:449 与 :535 → emitSearchUpsert(:590)
+   条件是 `content.status().indexable()`，没有任何"ES 是否接入"的前置判断。
+2) 消费入口：feige-bootstrap/.../event/SearchIndexMirrorHandler.java
+   :48  onIndexUpsert          ← **唯一没有 portReachable() 守卫的入口**
+   :62  onIndexDelete          有守卫
+   :101 onContentStateChanged  删除分支有守卫
+   :114 convergeUpsert         有守卫（content.published / content.stateChanged=PUBLISHED 走它）
+   :127 portReachable() 即 port.available()；:113 的注释写明既定口径是
+   "无 ES 部署里那个『可重试』永远等不来 ES，每个发布事件都会 RETRY→死信刷屏"，
+   所以 ES 缺席时**记账跳过并打 degraded 标记**，而不是上抛。
+3) 抛点：SearchPort.SearchUnavailableException（SearchPort:48，`extends Exception` 的普通 checked 异常）
+4) 判定：InboxConsumerTemplate:109-121 捕获 → markFailed(ex)（result_summary = 异常类名，:110）
+   → retryable(ex)（:124-132）：既不是 V2Exception 也不是 TransportException，
+   落到兜底 `return !(IAE || UOE)` = true → Result.RETRY
+5) 重投：RabbitAckProtocol:35  `case RETRY -> basicNack(tag, false, true)`（requeue=true，原地热循环）
+6) 重投的终点——**本轮实测推翻了我上一版按代码推的"attempts 耗尽→DEAD→落台账"**：
+   `feige.v2.search.queue` 在 docker-v2/rabbitmq/definitions.json 里带 **`x-delivery-limit: 3`**，
+   原件在 broker 侧到数后就被投进 feige.v2.search.dlq，Inbox 的 attempts 因此停在 4，
+   **永远走不到** InboxConsumerTemplate:83-89 的 RETRY_EXHAUSTED 分支
+   ⇒ `dead_letter_event` 一行都没有（实测：按 event_id 查该表，90 秒内 0 行）。
+7) 报警的实际覆盖面因此只剩一条：broker 侧 `V2DlqNotEmpty`
+   （v2-alerts.yml:132，`rabbitmq_queue_messages_ready{queue=~"feige\\.v2\\..*\\.dlq"} > 0`，for 1m，critical）。
+   读表的那两条**全程静默**：`V2DeadLetterOpen`（:41，`increase(feige_v2_dead_letter_total[10m])`，该计数只有三个调用点：
+   `InboxConsumerTemplate:87`（RETRY_EXHAUSTED）、`:117`（不可重试）、`OutboxPublisher:75`（投递侧判死）；
+   本例三条都没走到——原件由 broker 收走，outbox 早已 PUBLISHED）、
+   `V2DeadLetterOpenBacklog`（:248，`sum(feige_v2_dlq_open_count)`，来自
+   `JooqEventBacklogProbe#deadLetterOpenByEventType` 读 `dead_letter_event`）。
+
+旁证（不是本用例的判据，但在同一台架里独立取得的读数）：同文件的畸形报文用例按 event-id 认领自己那条时，
+会把排在前面的**真实事件**原件打印出来。挂上 @Disabled 之后那一轮（判据 49 例 / 2 条已申报跳过 / EXIT=0）读到：
+
+    [dlx-audit] 在本用例那条畸形报文之前，DLQ 里排着 1 条非本用例的死信原件
+                （event-type#event-id 前 8 位）=[search.indexUpsert#01a0c279]
+
+也就是说 **feige.v2.search.dlq 里那条原件的类型就是 search.indexUpsert**——与 §A/§C 的归因独立对上：
+一次真实发布产生的事件在无 ES 形态下被反复重投、最后由 broker 的 `x-delivery-limit` 收进死信队列
+（**不是**消费者 `nack(requeue=false)`；这条区别就是 §C-6 那两格实测的落点，也正是授权台账没有行的原因）。
+本轮之前那行打印只有 event-id（前 8 位 `01a0c1f8`，台账 §51.8）——认得出"有别人的原件"，认不出是哪条路径，
+所以这轮把 event-type 一并打出来（除 56.1 的 SQL 口径外，本用例唯一的另一处改动）。
+
+================================================================================
+D. 第三次跑（挂上 @Disabled 之后）
+================================================================================
+  ▶ com.feige.v2.bootstrap.e2e.V2EventBackedE2EIT  tests=5 failures=0 errors=0 skipped=1 (37.524s)
+  W8 判据合计：tests=5 failures=0 errors=0 skipped=1
+门禁因此要求 --expected-skips=1；给了期望数却没给 --skip-reason 时脚本照样拒绝出绿灯
+（这一格是本轮之前修的：跳过必须同时申报"几条"和"哪张卡片"）。
+
+================================================================================
+E. 归属与修法（本卡片不主张我已修）
+================================================================================
+主代码一行未改（跨域红线 §24.1）。修法就是给 onIndexUpsert 补上与 :114 同款的 portReachable()
+短路——该类的类注释已经把口径写完了，缺的只是第四个入口没照着做。
+归属：W3/W5（事件总线 + 搜索镜像读侧）。修好后删 @Disabled，本用例即成为常驻回归：
+断言的是 state=PROCESSED 且 result_summary 含 degraded，与兄弟三条分支的现有口径一致。
+
+================================================================================
+F. 第二轮实测：两处死信会分手（这条比"多一条死信"更硬）
+================================================================================
+上一版卡片（提交 `3a839c5c`）写的是"attempts 到 5 后 DEAD → `dead_letter_event(OPEN)` + 原件进 DLQ"，
+那是**按代码推出来的**，不是量出来的。本轮把复现用例改成"两个结局都等、谁先到算谁"
+（等 `dead_letter_event` 出现该 event_id 的行，或 Inbox 收敛成 PROCESSED，上限 90 秒），读数：
+
+    Inbox：state=FAILED、result_summary=SearchUnavailableException、attempts=4（90 秒内不再前进）
+    dead_letter_event：0 行
+    feige.v2.search.dlq：确有同类原件（§C 旁证那行，类型 = search.indexUpsert）
+
+⇒ 三个读数放一起只有一种解释：**原件是被 broker 的 `x-delivery-limit: 3` 收走的，不是消费者判死的**。
+后果按真实代码路径列清楚（每条都能自己复跑）：
+  1. `RabbitAckProtocol` 类注释承诺"DEAD 才会两处都落"——在这条队列上 DEAD 永不发生，承诺空转；
+  2. `DeadLetterReplayService#replay` 以 `deadLetterId` 从**表**里进（:68 `find` 不到即
+     `RESOURCE_NOT_FOUND`）⇒ 表里没有行 = **这类原件今天重放不回来**，只能人工按 event-id 去 DLQ 里捞
+     （而 `RabbitDeadLetterRedrive` 的重驱入口正是被这个服务调用的，绕不过表）；
+  3. 告警面塌成一条（§C-7）：读 `dead_letter_event` 的两条静默，只有 rabbitmq 指标会响；
+  4. `feige_v2_inbox_unprocessed` 长期挂着一行 FAILED 且**没有类型标签**（§B）——运维看到的是一堆，
+     不是"哪一类在挂"。
+
+（本节写完后，卡片文本与 ops/清单里的同一句都已按实测改正；旧措辞留在 `3a839c5c` 的提交里不回改，
+按"只记账不重写已提交记录"处理。）
+
+判据面在同一轮复跑（独立 worktree `../w8-round5`，基线 HEAD=`a772a234`，该树相对基线只改本用例一个文件）：
+**9 类 50 例 / 0 失败 / 0 错误 / 2 条已申报跳过 / EXIT=0**；比 §D 那次 49 例多的 1 例是 W3 的
+`listenerConsumersCarryConfiguredPrefetchAndConcurrency`（台账 §58），不在 W8 归属内、但按类打印。

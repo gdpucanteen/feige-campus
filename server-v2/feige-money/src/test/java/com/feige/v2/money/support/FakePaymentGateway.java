@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.money.domain.payment.PaymentChannel;
@@ -32,6 +33,7 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
     private boolean lateRefundUnavailable;
     private boolean statementUnavailable;
     private boolean channelMayHaveAccepted;
+    private RuntimeException nextCreateFailure;
     private String channelTransactionPrefix = "CH-TX-";
     private ChannelPayOutcome queryOutcome = ChannelPayOutcome.PENDING;
     private ChannelRefundOutcome refundOutcome = ChannelRefundOutcome.PROCESSING;
@@ -60,6 +62,11 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
     public CheckoutTicket createPayment(PaymentOrder order) {
         createCalls.incrementAndGet();
         calls.add("create:" + order.orderId());
+        if (nextCreateFailure != null) {
+            RuntimeException scripted = nextCreateFailure;
+            nextCreateFailure = null;
+            throw scripted;
+        }
         if (createUnavailable) {
             throw new GatewayUnavailableException("渠道下单不可用", new IllegalStateException("down"),
                     channelMayHaveAccepted);
@@ -173,6 +180,20 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
     public void failNextCreate(boolean unavailable, boolean channelMayHaveAccepted) {
         this.createUnavailable = unavailable;
         this.channelMayHaveAccepted = channelMayHaveAccepted;
+    }
+
+    /**
+     * 让下一次 {@code createPayment} 抛出一个<b>非领域</b>异常（不是 {@code V2Exception} 族）。
+     *
+     * <p>这不是想象出来的形状，微信适配器就在这么抛：{@code WechatPayV3Crypto.sign} 在
+     * {@code GeneralSecurityException} 上抛 {@code IllegalStateException("签名失败")}（下单前），
+     * {@code verifyCallback} 在平台证书公钥未配置时抛
+     * {@code IllegalStateException("未配置微信支付平台证书公钥，无法验签")}（下单已发出、响应到手之后），
+     * {@code PublicId.parse} 对非 UUID 抛 {@code IllegalArgumentException}。
+     * worker 遇到它们时的反应决定整批任务是走完预算，还是被一张坏行永久卡住。
+     */
+    public void failNextCreateWith(RuntimeException failure) {
+        this.nextCreateFailure = Objects.requireNonNull(failure, "failure");
     }
 
     public void failNextRefund(boolean unavailable) {

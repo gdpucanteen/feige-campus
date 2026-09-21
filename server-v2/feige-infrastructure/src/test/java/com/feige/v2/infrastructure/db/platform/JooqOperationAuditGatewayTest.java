@@ -16,6 +16,7 @@ import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
+import com.feige.v2.platform.port.OperationAuditGateway.StateFilter;
 import org.jooq.Field;
 import org.jooq.SQLDialect;
 import org.junit.jupiter.api.BeforeEach;
@@ -244,5 +245,34 @@ class JooqOperationAuditGatewayTest {
                 .as("空白动作码等于不筛：不能拼出 action = ''；时间窗只给下界时不得凭空加 < ?")
                 .doesNotContain("`action` =").contains("`occurred_at` >= ?").doesNotContain("`occurred_at` < ?")
                 .contains("(`tenant_id` = ? or `tenant_id` is null)");
+    }
+
+    @Test
+    @DisplayName("结论筛选：UNKNOWN 只能是 outcome is null，多取值之间 OR、与其它条件之间 AND，不筛时一个字都不拼")
+    void stateFilterLandsInTheWhereClause() {
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listByActor(7L, actorId, null, 10,
+                new AuditFilter(null, null, null, java.util.Set.of(StateFilter.UNKNOWN)));
+        assertThat(db.wherePart())
+                .as("V28 之前写入的行这一列根本没有值：折成任何等值都会把它们整个藏掉")
+                .contains("`outcome` is null").doesNotContain("`outcome` = ?");
+
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listByActor(7L, actorId, null, 10, new AuditFilter("FORCE_REFUND", null, null,
+                java.util.Set.of(StateFilter.UNKNOWN, StateFilter.DENIED, StateFilter.APPLIED)));
+        String where = db.wherePart();
+        assertThat(where).as("三格全选也要逐值拼出来，不能退化成\"不过滤\"")
+                .contains("`outcome` = ?").contains("`outcome` is null");
+        assertThat(where).as("三个取值必须在同一个括号组里 OR（允许折叠时带上 jOOQ 的 false 种子）；"
+                        + "拆成三个独立组或干脆不加括号，都会让这一格和别的筛选项互相污染")
+                .containsPattern("\\((?:false or )?`outcome` = \\? or `outcome` = \\? or `outcome` is null\\)");
+        assertThat(where).as("动作码那一格和结论组之间是 AND：筛 FORCE_REFUND 时不许把别的动作也放进来")
+                .containsPattern("`action` = \\? and \\(");
+        assertThat(db.lastBindings()).contains("FORCE_REFUND", "DENIED");
+
+        db.enqueueRows(ROW, row(entry()));
+        gateway.listByActor(7L, actorId, null, 10, AuditFilter.NONE);
+        assertThat(db.wherePart()).as("没提这一格时不得凭空拼出 outcome 条件")
+                .doesNotContain("`outcome`");
     }
 }

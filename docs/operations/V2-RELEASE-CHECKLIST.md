@@ -12,7 +12,7 @@
 
 | # | 判据 | 为什么是一票否决 |
 |---|---|---|
-| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 W8 套件是 48 例里 1 例 `@Disabled`（只剩 P0-3 那张卡，其余四张随修复转为常驻绿）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
+| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 W8 套件是 49 例里 2 例 `@Disabled`（P0-3 同键并发错误分类 + 本轮新登记的 P0-8 无 ES 每次发布都死信；此前四张卡随修复转为常驻绿）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
 | 0.2 | 备份链路必须产出**非空且可自证**的全量，且当天有一次成功恢复 | `scripts/v2/backup-v2.sh` 在本轮之前会产出 20 字节的空 gzip 并走完 sha256 + manifest（详见 §3.1）。没有可用备份的切换等于把资金事实交给运气 |
 | 0.3 | 契约/门禁脚本本身要能被证伪（有变异检验） | 本项目出现过"守卫恒真"和"仪器说谎"多次；只报绿色的门禁等于没有门禁 |
 
@@ -28,13 +28,19 @@ mvn -o spotbugs:check -Pci               # 静态分析 0 条
 | 判据 | 本轮实测（2026-09-21 03:19Z，HEAD=`7d9155b3`，隔离 worktree） |
 |---|---|
 | `mvn -o clean test` BUILD SUCCESS | **绿**：全 reactor 11 个模块 **1653 例 / 0 失败 / 0 错误 / 0 跳过**（kernel 21、contracts 7、identity 66、content 98、social 26、commerce 55、money 63、platform 151、infrastructure 654、web 407、bootstrap 105） |
-| `-Pintegration` 全绿且 skipped=0 | **仍不成立**：1 例 `@Disabled` 是已登记 P0 卡片（不是失败），另有本轮转常驻绿的修复回归；见下表逐类读数 |
-| spotbugs 0 条 | `mvn -o spotbugs:check -Pci` **全 reactor 跑不通**：停在 `feige-platform`（2 条 `EI_EXPOSE_REP` / `EI_EXPOSE_REP2`，都在 `AiApplicationService$AiUsagePage` 的 `List` 出入口上，W4 在飞代码，台账 §27 / §30 / §31 三处早已登记），后段模块因此拿不到读数。**W8 的读数是单模块判的**：`-pl feige-bootstrap` → `BugInstance size is 0 / Error size is 0`（本轮 HEAD=`7d9155b3` 实测）。切换前这 2 条必须归零，**不要用豁免清单把它抹掉** |
-| W8 全套（9 个 IT 类） | **48 例 / 0 失败 / 0 错误 / 1 条已申报跳过 / 退出码 0**，判据由 `node scripts/v2/run-e2e-suite.mjs --expected-skips=1 --skip-reason="HANDOFF 台账 §48 W8-E2E-P0-3（同键并发错误分类，归 W2 主代码）"` 出；基线 JSON 那份读数时间戳 `2026-09-21T02:29:08Z`（跳过的 1 例仍计入分母；上一轮同一集合是 47 例，多的那 1 例是 `cf4700c9` 加进来的畸形报文进 DLX） |
+| `-Pintegration` 全绿且 skipped=0 | **仍不成立**：1 例 `@Disabled` 是已登记 P0 卡片（不是失败）。全仓 IT 本轮读数：**35 个 IT 类 / 174 例 / 0 失败 / 0 错误 / 1 条跳过**（HEAD=`7d9155b3`，`mvn -o -Pintegration test` 全 reactor，BUILD SUCCESS）——那唯一一条跳过就是 W8-E2E-P0-3（`V2ConcurrencyGuardIT`），W8 之外没有别的卡片。**这格之后 W8 又加了一条卡片用例**（P0-8：`V2EventBackedE2EIT#indexUpsertDegradesInsteadOfDeadLettering`，带 `@Disabled`），当时写下"重跑该读的数是 175 例 / 2 条跳过"——**那句是推断，现在被实测替掉了**：HEAD=`c37bb208` 的 pristine worktree（`../w8-ci`）跑 `mvn -o -Pintegration test` 全 reactor，真读数是 **37 个 IT 类 / 188 例 / 0 失败 / 0 错误 / 2 条跳过**（BUILD SUCCESS，12:10 min；两条跳过 = P0-3 + P0-8 两张卡片；188 比 174 高出的 14 例来自这中间 W1/W2/W3 并进主干的用例，不是口径漂移），原始逐模块汇总行在 `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §F。**逐类读数不在本表里**——它由 `node scripts/v2/run-e2e-suite.mjs` 每轮现打（下一行就是它的一份读数） |
+| `-Pintegration` 到底跑了什么（别把它当"全量"） | 它是 `<groups>integration</groups>`：**只跑打了 `@Tag("integration")` 的用例**，所以每轮都是 11 个模块里 10 个报 `Tests run: 0`、IT 全落在 `feige-bootstrap`（`7d9155b3` 那轮 174 例；`c37bb208` 复跑 188 例——逐模块 `0,0,0,…,188` 的原文在证据 §F）。**BUILD SUCCESS + 0 例是可能同时出现的**（`server-v2/pom.xml:154-169` 就是为这个坑写的注释；CI 里那两条命令被这个坑吃过，见 §2.1 末）。⇒ 上面两条命令是**互补**关系，谁都不能替代谁：单测看 1653（`7d9155b3`）/1730（`cb7989b5`），IT 看 174/188。 |
+| spotbugs 0 条 | `mvn -o spotbugs:check -Pci` **全 reactor 跑不通**：停在 `feige-platform`（2 条 `EI_EXPOSE_REP` / `EI_EXPOSE_REP2`，都在 `AiApplicationService$AiUsagePage` 的 `List` 出入口上，W4 在飞代码，台账 §27 / §30 / §31 三处早已登记），后段模块因此拿不到读数。**W8 的读数是单模块判的**：`-pl feige-bootstrap` → `BugInstance size is 0 / Error size is 0`（本轮 HEAD=`7d9155b3` 实测）。切换前这 2 条必须归零，**不要用豁免清单把它抹掉**。**HEAD=`c37bb208` 复跑仍是这 2 条**（HEAD=`c37bb208` 的干净 worktree `../w8-sb`，`mvn -o -Pci verify -DskipTests -pl feige-platform -am` → `BugInstance size is 2 / Error size is 0`，两行原文与上面那 2 条逐字同款）⇒ CI 的 v2-backend-unit 在 W4 归零之前会红在这一步；读数判据因此排在它**前面**，见 §2.1 |
+| W8 全套（**判据面** = 脚本里 `W8_OWNED` 那 9 个类） | **49 例 / 0 失败 / 0 错误 / 2 条已申报跳过 / 退出码 0**（HEAD=`21884e6b`，隔离 worktree `../w8-cards`；台账 §56.3），判据由 `node scripts/v2/run-e2e-suite.mjs --expected-skips=2 --skip-reason="W8-E2E-P0-3（同键并发错误分类，归 W2） + W8-E2E-P0-8（无 ES 默认形态每次发布产一条死信，归 W3/W5）"` 出；基线 JSON 读数时间戳 `2026-09-21T03:19:36Z`，与 `PERFORMANCE-BASELINE.md` §2 逐格对齐（`node scripts/v2/check-baseline-table.mjs` 在主工作树上跑过 = 绿）；跳过的 2 例仍计入分母。上一轮同一集合是 48 例 / 1 条跳过，多的那 1 例就是本轮 P0-8 的复现用例本身（挂着卡片也进分母）。**同一轮的执行面是 11 类 55 例**：多的 2 类 6 例是 W1 提进 `e2e/` 的 IT，脚本跑了、按类打印了，但按归属不进 W8 的合计（归属混一次的代价见台账 §56.3）。
+**同一判据面在 HEAD=`a772a234` 复跑 = 50 例 / 0 失败 / 2 条已申报跳过 / 退出码 0**（执行面 11 类 56 例）——
+多的那 1 例是 W3 加进 `V2EventBackedE2EIT` 的 broker 侧 prefetch/并发哨兵（台账 §58），不是 W8 的用例 |
+| 同一判据面在 HEAD=`c37bb208` | **9 类 / 50 例 / 0 失败 / 0 错误 / 2 条已申报跳过**。**取数方式和上一格不同，要分清**：不是又跑一轮 `run-e2e-suite.mjs`，而是从同一天那轮全量 `-Pintegration`（pristine worktree `../w8-ci`，见 §1 第一格与证据 §F）产出的**真 surefire 报告**里按 `W8_OWNED` 现读重算；脚本顺手把手抄清单与 `run-e2e-suite.mjs` 里的事实源做双向差集（0 条才继续），逐类明细在 `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §F-4。这格证明的是"判据面在当前 HEAD 上没有回退"，**不替代** `--expected-skips=2` 那条完整判据（它还带作用域自证与基线时间戳核对） |
+| 新卡片挂 `@Disabled` 之前，必须先证明它在今天的主代码上**红过一次** | 本轮 P0-8 的三次读数都在证据里：①首跑红在"查不到行"（我的 SQL 口径错，`inbox_event` 三列恒为 `-`，见台账 §56.1）；②改成经 `outbox_event` 认领后红在缺陷上（`expected "PROCESSED" but was "FAILED"`，现场 `result_summary=SearchUnavailableException attempts=4`）；③才挂卡片。**只有 ② 那种红才配当卡片证据**，①那种红留着写"为什么这条 SQL 必须这么写"。文件：`audit-evidence/w8/index-upsert-dead-letter-2026-09-21.txt` |
 | 修复回归是否**真的有牙**（不是被"改绿"糊过去） | 抽一条做变异检验：把评论正文读取方的 AAD 换成另一套字面量后，`V2ContentSocialE2EIT#detailWithCommentsReadsBackThroughOneAadOutlet` 在详情读上拿到 `500 INTERNAL_ERROR`，同轮其余 8 例仍绿；改回即恢复全绿。**只有"改回前会红"的回归才算收口** |
 
-上面这条**不要改用 `mvn -Dtest='V2*E2EIT'` 代替**：显式 FQCN 列表能限定执行面（本轮实测 9 个类
-→ 报告恰好 9 份，上一轮 8 个类同结论），但通配写法会宽松命中别人的类（本工程每个 IT 的包名都含 `.v2.`），
+上面这条**不要改用 `mvn -Dtest='V2*E2EIT'` 代替**：判据面现在是脚本里那份字面清单（`W8_OWNED`），
+扫目录扫到多少都不会把它撑大；执行面默认 = 判据面 ∪ 我三个目录现扫到的每个 `*IT`，所以别人提进来的类**照样跑、
+照样按类打印**，只是红归他们。通配写法仍然禁用：本工程每个 IT 的包名都含 `.v2.`，一放宽就分不清是谁的判据面。
 而 `-Dtest` 被 cmd 吞掉时 mvn 会跑整片 IT 却照样"每个期望类都有报告"。
 所以"我跑的是 W8 子集"必须是执行器算出来的自证（期望数、缺失数、多余数三个都印），
 不能是命令行上的一句愿望。
@@ -75,6 +81,39 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 
 注意 `tables=110 / catalogRows=109`：这一格差由 `flyway_schema_history` 不入分类账造成，
 `problems=0` 说明守卫认得它。**别把 109 当成"漏登记一张表"去改脚本**，也别反过来把断言放宽。
+
+### 2.1 CI 接线表（哪道门禁真在跑、它的下限是从哪一次实测来的）
+
+`.github/workflows/ci-v2.yml` 里现在有 7 道门禁。**"接进 CI"和"在 CI 里真的会判"不是一回事**——
+本轮就是按这个标准重画的：每条下限都要指得回一次带原始输出的读数。
+
+| 门禁 | 跑在哪个 job | 判别力自证 | 判据与下限的依据 |
+|---|---|---|---|
+| `assert-v2-only` | v2-purity、v2-frontend | — | `hits=0`（exempted=7 是显式豁免清单） |
+| `check-schema-catalog` | v2-purity | — | `problems=0` |
+| `check-contract-sync` | v2-purity | — | A 侧无断链；E 段"未判分"那 6 条不是绿灯也不是红灯 |
+| `check-sql-shape` | v2-purity | **同 job 另立一步跑 `--self-test`** | 0 违规（当前扫到 7 处 ODKU 站点、1 处自引用列） |
+| `check-v2-migrations` | v2-purity | 同上（9/9 条符合预期） | V1..V28 连续、回滚一对一、`ignored*=0` |
+| `check-baseline-table` | v2-purity | — | 表 7 行 × 9 列与 `03:19:36Z` 那份 JSON 逐格一致 |
+| `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（7 条场景全过） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` |
+
+三条机制，缺一条就会读错这张表：
+
+1. **门禁的自证与门禁本身是两个步骤**。一次 push 同时复核"被测面没红"和"判据还有牙"；
+   只留前者，恒真的守卫能骗过所有人（§0.3 的原始成因就是"接线欠着"）。
+2. **`--since` 时间闸（R4）**：容器 runner 的 `target/` 跨轮残留，"有没有报告"和"报告是不是本轮的"
+   是两个判据。作业开头先 `date -u | tee "$RUNNER_TEMP/since.txt"`，判据读它。
+3. **R5（类名后缀）是本轮仿真逼出来的**：一棵只跑过单测的树，`feige-bootstrap` 有 169 例、模块名也对，
+   旧参数组合（只点名模块 + 例数）在它上面**过关**。计数认不出"跑的是哪一类用例"，
+   而 surefire 报告文件名带类名 ⇒ 判"IT 真跑了"就去看后缀。原委与三棵树的读数在
+   `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §B/§C。
+
+> 同时更正一条：v2-backend-integration 原来那两条
+> `mvn test -Dgroups=integration -Dsurefire.excludedGroups=` 是**结构空转**——pom 的
+> `<excludedGroups>` 读的是 `${v2.default.excludedGroups}`（`server-v2/pom.xml:156`），CLI 那个属性名
+> 进不了这条配置，实测 `-X` dump 出 `groups=integration` 与 `excludedGroups=integration` 同时成立，
+> 排除组胜出 ⇒ 0 条用例选中仍打 BUILD SUCCESS。现在换成 `mvn -B -ntp -Pintegration test`
+> （profile 一次清空 excludedGroups、设 groups、把 `**/*IT.java` 加进 includes），与本节 §1 的命令口径一致。
 
 ## 3. 数据库与备份前置
 
@@ -137,6 +176,8 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 |---|---|---|
 | `feige.v2.cache.enabled` | `false` | 走拒绝式实现：详情/投影一律 503，**不是**"零缓存全量穿透 MySQL"。要么开，要么接受 503 |
 | `feige.v2.events.transport` | `memory` | 见 §4：多副本必须 `rabbit` |
+| `spring.rabbitmq.listener.simple.prefetch` / `concurrency` / `max-concurrency`（**这三行是开关**） | `16` / `${RABBIT_CONCURRENCY:2}` / `${RABBIT_MAX_CONCURRENCY:8}` | 自台账 §58 起有消费方：V2 的事件消费容器由 Boot 自动装配的 `rabbitListenerContainerFactory` 造（`V2EventConsumerConfiguration#eventConsumerContainers`），改了 yml 就真的改运行时。发布后复核用 broker 侧读数而不是 Java 侧（Spring AMQP 这两项没有 public getter）：`docker exec feige-v2-rabbitmq rabbitmqctl list_consumers -p / queue_name prefetch_count --no-table-headers` —— 每条已登记队列应出现 `concurrency` 行、每行 prefetch 等于 yml 值；读到 250/1 说明容器又被手搓回去了。常驻哨兵 `V2EventBackedE2EIT#listenerConsumersCarryConfiguredPrefetchAndConcurrency` |
+| `spring.rabbitmq.listener.simple.acknowledge-mode`（**这不是开关**） | — | 唯一被代码钉住的一项：`V2EventConsumerConfiguration:104` 的 `setAcknowledgeMode(MANUAL)`（`cf4700c9`）覆盖 yml，因为监听器自己按 `RabbitAckProtocol` ack/nack——AUTO 下每条消息都会被容器再 ack 一次，broker 以 406 `unknown delivery tag` 关通道。写这行 yml 只为让读配置的人看到"这里期望 manual"，改它不会改变行为（`V2EventConsumerConfigurationTest` 用"AUTO 工厂也必须改回 MANUAL"钉住这一点） |
 | `feige.v2.search.enabled` | `false` | 搜索是双条件（容器 + 此键）。只起容器不开此键 → 搜索 503 |
 | `feige.v2.ratelimit.rules` | `[]` | `enabled=true` 但规则为空 = 不过滤任何路径（只保留机制）。上线要显式配档位；配错 scope 会在首个请求上显式报错 |
 | `feige.v2.payment.wechat.enabled` | `false` | 置 true 时五项缺一即启动失败；`merchant-tenants` 与 `tenant-merchants` 两向不一致时装配期失败（`MerchantRouting`） |
@@ -167,13 +208,11 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 | V2TenantMismatchRate | 命中率 > 2% for 5m |
 | V2InboxPayloadConflict | > 0（同 eventId 不同 payload = 重放被篡改） |
 | V2DeadLetterOpen（资金类） | 新增死信 or DLQ 非空 |
+| V2DlqNotEmpty（**所有** V2 死信队列，不只资金） | `rabbitmq_queue_messages_ready{queue=~"feige\\.v2\\..*\\.dlq"} > 0`，`for: 1m`，critical。**注意它可能是唯一会响的那条**：quorum 队列 `x-delivery-limit` 到数后由 broker 收走原件，`dead_letter_event` 与读它的 `V2DeadLetterOpen`/`V2DeadLetterOpenBacklog` 全程静默，且这类原件**重放不回来**（台账 §56.7 / 卡片 P0-8） |
 | V2OutboxOldestAgeExceedsRPO | `feige_v2_outbox_oldest_pending_seconds > 300` |
 | 消费期日志哨兵（**没有指标**，窗口内人工查一次） | 应用日志里 `unknown delivery tag` 必须为 **0** 条。ack 模式没有任何断言能看见（台账 §50.3 已论证），这是目前唯一可复核的替代。W8 侧的两个读数：HEAD=`c65fe29c` 的 W8 全量 = 6 条；`cf4700c9`（MANUAL ack）进 HEAD 后的 `7d9155b3` 同一套全量 = **0 条** |
 
-**非资金类死信目前没有告警**：表里那条 `V2DeadLetterOpen` 只盯资金队列。本轮在事件 E2E 里量到
-`feige.v2.search.dlq` 中混着**真实事件**的原件（用例按 event-id 认领自己那条，其余计数打出；
-本轮 foreign=1，`event_id` 前 8 位 `01a0c1f8`，可拿去查 `inbox_event`）——搜索/投影镜像被死信时没人被叫醒，
-这条归 W5（事件总线），不在本轮代改。
+> **自我更正（本轮先写错过一条）**：我原本在 §8 写"非资金类死信没有告警、`V2DeadLetterOpen` 只盯资金队列"——那是**只按名字 grep `DeadLetter`** 就下否定性结论。按能力再查（队列名正则）才发现 `docker-v2/monitoring/rules/v2-alerts.yml:132` 的 `V2DlqNotEmpty` 覆盖 `feige.v2.*.dlq` 全部死信队列，指标由 rabbitmq prometheus 插件供（`prometheus.yml:28` 的 `feige-v2-rabbitmq` job，`rabbitmq:15692`）。真缺的不是告警，是**成因**：`inbox_event.result_summary` 只存异常类名（台账 §50.5-3），而本轮在事件 E2E 里量到 `feige.v2.search.dlq` 混着**真实事件**的原件（用例按 event-id 认领自己那条，其余计数打出；`foreign=1`，`event_id` 前 8 位 `01a0c1f8`）——这条会被叫醒，但要人去看才知道为什么。归 W5（事件总线）查成因。
 
 回滚的唯一处置是「保持/恢复关闭 V2 写入口」+「按经账本校验的 V2 快照恢复」：
 **不实现蓝绿、不实现影子流量、不回切旧运行环境**。差异不自动抹平，只出报告与人工后续动作（反向分录、`event_replay_request` 授权重放）。

@@ -63,9 +63,11 @@ class EventBacklogProbeIT {
     @BeforeEach
     void emptyBus() {
         jdbc.update("delete from outbox_event");
-        // durable_job 的读数按 (job_type,state) 分组，本类的断言要独占分母：
-        // 别的用例若先种过任务，这里不清就会把"恰好 5 条"变成"5 + 别人那几条"。
+        // durable_job / inbox_event / dead_letter_event 的读数都按整表聚合，本类的断言要独占分母：
+        // 别的用例若先种过行，这里不清就会把"恰好 N 条"变成"N + 别人那几条"。
         jdbc.update("delete from durable_job");
+        jdbc.update("delete from inbox_event");
+        jdbc.update("delete from dead_letter_event");
     }
 
     @Test
@@ -190,6 +192,60 @@ class EventBacklogProbeIT {
         assertThat(jdbc.queryForObject("select count(*) from durable_job", Long.class)).isEqualTo(7L);
     }
 
+    /**
+     * inbox 的口径是"未收敛"＝ {@code state <> 'PROCESSED'}，而主键是
+     * {@code (event_id, consumer_group)}：同一条事件投给两个消费者时算两条独立的处理事实。
+     * 这一格此前只验过"SQL 能在真 schema 上跑"，没验过"数对了哪些行"——
+     * 而 §29.13 那三处缺陷的教训正是：能跑 ≠ 数对。
+     */
+    @Test
+    @DisplayName("inbox 未收敛计数：只排除 PROCESSED，并按 (event_id, consumer_group) 逐条计")
+    void inboxCountsEveryNonProcessedConsumption() {
+        insertInbox("e-1", "feige.v2.search.queue", "RECEIVED");
+        insertInbox("e-2", "feige.v2.search.queue", "PROCESSED");
+        insertInbox("e-3", "feige.v2.search.queue", "FAILED");
+        insertInbox("e-1", "feige.v2.notify.queue", "PROCESSED");
+        insertInbox("e-2", "feige.v2.notify.queue", "RECEIVED");
+
+        assertThat(probe.inboxUnprocessed())
+                .as("未收敛的是 e-1/search、e-3/search、e-2/notify 三条")
+                .isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("死信只数 OPEN 并按事件类型分组：REPLAYING/RESOLVED/ABANDONED 都不是待处置")
+    void deadLetterCountsOnlyOpenByEventType() {
+        insertDeadLetter("w7.dl.a", "OPEN");
+        insertDeadLetter("w7.dl.a", "OPEN");
+        insertDeadLetter("w7.dl.b", "REPLAYING");
+        insertDeadLetter("w7.dl.b", "RESOLVED");
+        insertDeadLetter("w7.dl.c", "ABANDONED");
+
+        assertThat(probe.deadLetterOpenByEventType())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("w7.dl.a", 2L));
+    }
+
+    /**
+     * 消费失败升级死信时两条指标各自 +1：这不是重复计数（一个回答"消息处理完了没"，
+     * 一个回答"要不要人工处置"），但也不能互相抵消——死信归零后 inbox 那条 FAILED
+     * 依旧未收敛。把这格量成事实，作为"升级时要不要给 inbox 落终态"那道口径题的底座。
+     */
+    @Test
+    @DisplayName("升级死信后再归零死信：dlq 读数清空，inbox 仍计那条 FAILED")
+    void escalatedDeadLetterAndInboxAreIndependentSignals() {
+        insertInbox("e-9", "feige.v2.search.queue", "FAILED");
+        insertDeadLetter("w7.dl.escalated", "OPEN");
+        assertThat(probe.inboxUnprocessed()).isEqualTo(1L);
+        assertThat(probe.deadLetterOpenByEventType()).containsEntry("w7.dl.escalated", 1L);
+
+        jdbc.update("update dead_letter_event set state='RESOLVED' where event_type='w7.dl.escalated'");
+
+        assertThat(probe.deadLetterOpenByEventType()).isEmpty();
+        assertThat(probe.inboxUnprocessed())
+                .as("死信被处置完，不会把消费者侧那条失败事实一起抹掉")
+                .isEqualTo(1L);
+    }
+
     /** ageSeconds 取自 MySQL 自己的 UTC 时钟，避免驱动时区把测试输入也一起带偏。 */
     private static void insert(String idHex, String eventType, String status, long ageSeconds) {
         insertWithRetryAt(idHex, eventType, status, ageSeconds, 3600);
@@ -215,5 +271,23 @@ class EventBacklogProbeIT {
                         + "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 1)",
                 UUID.randomUUID().toString().replace("-", ""), jobType, businessKey, state);
         assertThat(updated).as("种子任务必须真的落库，否则下面的断言是空转").isEqualTo(1);
+    }
+
+    private static void insertInbox(String eventId, String consumerGroup, String state) {
+        String uuid = UUID.randomUUID().toString();
+        int updated = jdbc.update("insert into inbox_event (event_id,consumer_group,event_type,"
+                        + "aggregate_type,aggregate_id,payload_hash,state,first_seen_at,attempts) "
+                        + "values (?,?,?,?,?,repeat('0',64),?, UTC_TIMESTAMP(6), 1)",
+                eventId, consumerGroup, "w7.inbox.probe", "W7Inbox", uuid, state);
+        assertThat(updated).as("种子消费事实必须真的落库").isEqualTo(1);
+    }
+
+    private static void insertDeadLetter(String eventType, String state) {
+        String uuid = UUID.randomUUID().toString();
+        int updated = jdbc.update("insert into dead_letter_event (id,source_table,event_id,event_type,"
+                        + "payload_ciphertext,error_class,error_message,attempts,first_failed_at,state) "
+                        + "values (unhex(?),'INBOX',?,?,0x00,'W7Probe',?,1,UTC_TIMESTAMP(6),?)",
+                UUID.randomUUID().toString().replace("-", ""), uuid, eventType, "w7 取证种子行", state);
+        assertThat(updated).as("种子死信必须真的落库").isEqualTo(1);
     }
 }

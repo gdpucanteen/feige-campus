@@ -251,7 +251,13 @@ services:
       SPRING_RABBITMQ_PORT: "5672"
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-feige_v2}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-      SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_STATEFUL_ENABLED: "true"
+      # 这里刻意**不配**任何 listener 层的重试：V2 的重投预算由 broker 的 x-delivery-limit
+      # （见 rabbitmq/definitions.json，工作队列 3~5 次）与 Inbox 的 attempts 各自封顶，
+      # 再叠一层容器内重试只会让同一条事件在进程里空转。
+      # 顺带一条实测事实（台账 §58.8）：原先这行写的是
+      # SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_STATEFUL_ENABLED: "true" —— Boot 的
+      # spring.rabbitmq.listener.simple.retry 下没有 stateful 这一层，该行从来没进过任何 Bean；
+      # 由 V2ComposeRabbitPropertyBindingTest 常驻拦着（用真绑定器判"每个键都被消费掉了"）。
       # ---- Elasticsearch（双条件：容器 profile + 下面的开关）----
       ES_ENABLED: ${ES_ENABLED:-false}
       ES_URIS: http://elasticsearch:9200

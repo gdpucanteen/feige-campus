@@ -261,6 +261,34 @@ class MoneyDurableJobWorkerTest {
     }
 
     @Test
+    @DisplayName("渠道适配器抛出非领域异常：预算照样前进，同批其余任务照常跑完，订单状态不动")
+    void rawChannelExceptionStillAdvancesBudgetAndKeepsBatchMoving() {
+        PaymentOrder poison = newTopUpOrder();
+        PaymentOrder sibling = newTopUpOrder();
+        // 真实形状：WechatPayV3Crypto.verifyCallback 在平台证书公钥未配置时抛 ISE，
+        // 而它发生在 HTTP 已经发出、响应已经到手之后——不是 V2Exception，也不带"渠道可能已受理"的标记。
+        world.gateway.failNextCreateWith(new IllegalStateException("未配置微信支付平台证书公钥，无法验签"));
+
+        MoneyDurableJobWorker.DrainOutcome outcome = worker.drain(Kind.CHANNEL_CREATE_PAYMENT, WORKER, 10, LEASE);
+
+        assertThat(outcome.claimed()).isEqualTo(2);
+        assertThat(outcome.retried()).as("坏行必须记一次失败：否则 attempts 永远不加，尽头不出现").isEqualTo(1);
+        assertThat(outcome.succeeded()).as("同批另一张单不许被它带着一起停在 RUNNING").isEqualTo(1);
+        assertThat(world.gateway.createCalls()).as("两张单都真的走到渠道").isEqualTo(2);
+        assertThat(world.payments.requireOrder(poison.orderId()).state())
+                .as("非领域异常不等于渠道拒付，本地状态一律不动").isEqualTo(PaymentState.CREATED);
+        assertThat(world.payments.requireOrder(sibling.orderId()).state()).isEqualTo(PaymentState.AUTHORIZED);
+
+        DurableJob retry = world.jobs.pending().stream()
+                .filter(job -> job.kind() == Kind.CHANNEL_CREATE_PAYMENT).findFirst().orElseThrow();
+        assertThat(retry.subjectId()).isEqualTo(poison.orderId());
+        assertThat(retry.attempt()).isEqualTo(1);
+        assertThat(world.jobs.failureReason(retry.jobId()))
+                .as("last_error 要能指出是哪一类异常，人工才判得出性质")
+                .contains("IllegalStateException").contains("未配置微信支付平台证书公钥");
+    }
+
+    @Test
     @DisplayName("用例入口的商户号解析：登记的租户出商户号，没登记的 503")
     void resolvesMerchantThroughTheUseCase() {
         assertThat(world.payments.merchantIdOf(MoneyWorld.TENANT, PaymentChannel.WECHAT))

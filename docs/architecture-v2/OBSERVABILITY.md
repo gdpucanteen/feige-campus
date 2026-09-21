@@ -73,7 +73,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_outbox_publish_total` | Counter | `queue_name`, `outcome` | 发布尝试（`ok`/`error`） |
 | `feige_v2_outbox_attempts` | Summary | `queue_name` | 投递重试次数分布，识别租约抢占失效 |
 | `feige_v2_dead_letter_total` | Counter | `source_table`(OUTBOX/INBOX/MQ), `event_type` | **死信计数**（对应 `dead_letter_event`） |
-| `feige_v2_dlq_open_count` | Gauge | `event_type` | `state=OPEN` 的死信数，必须人工归零 |
+| `feige_v2_dlq_open_count` | Gauge | `event_type` | `state=OPEN` 的死信数，必须人工归零 —— 但**人工归零当前没有可调用入口**（重放/放弃只有领域服务与仓储，管理端属 Task 13），所以这条读数在入口就绪前会长期 >0，见台账 §29.16 |
 | `feige_v2_inbox_duplicate_total` | Counter | `consumer_group` | 命中 `inbox_event` 主键的重复投递（幂等生效证据） |
 | `feige_v2_inbox_payload_conflict_total` | Counter | `consumer_group` | 同 `eventId` 不同 `payload_hash` —— 重放被篡改，P0 |
 | `feige_v2_durable_job_state` | Gauge | `job_type`, `state` | 未收敛状态分布；`SUCCEEDED` 是 400 天保留的历史不进读数（否则这条指标是"累计开过多少任务"），`FAILED`/`BLOCKED` 不会自愈必须可见 |

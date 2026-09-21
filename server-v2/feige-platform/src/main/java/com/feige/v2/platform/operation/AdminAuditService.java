@@ -235,7 +235,7 @@ public final class AdminAuditService {
         require(filter.from() == null || filter.to() == null || filter.from().isBefore(filter.to()),
                 ErrorCode.VALIDATION_FAILED, "审计时间窗方向倒挂：from 必须早于 to");
         return filter.hasAction() ? new OperationAuditGateway.AuditFilter(filter.action().trim(), filter.from(),
-                filter.to()) : filter;
+                filter.to(), filter.states()) : filter;
     }
 
     public Optional<OperationAuditGateway.OperationAuditEntry> entryOf(PublicId entryId) {

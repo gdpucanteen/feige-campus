@@ -471,6 +471,56 @@ class AdminReadModelIT {
         assertThat(audit.entryOf(legacy).orElseThrow().outcome())
                 .as("网关投影也必须是 null——下发端靠这个 null 才发出 UNKNOWN，而不是 APPLIED")
                 .isNull();
+
+        // ④ 结论还能**按值筛**：网关返回的行集必须与"直接按 outcome 列查出来的行集"完全一致。
+        //    只在投影里读得回来、却没法当查询条件，等于把 §52 的三态下发又退回成"人肉在清单里找"。
+        for (com.feige.v2.platform.port.OperationAuditGateway.StateFilter state
+                : java.util.List.of(com.feige.v2.platform.port.OperationAuditGateway.StateFilter.APPLIED,
+                        com.feige.v2.platform.port.OperationAuditGateway.StateFilter.DENIED,
+                        com.feige.v2.platform.port.OperationAuditGateway.StateFilter.UNKNOWN)) {
+            String predicate = switch (state) {
+                case APPLIED -> "outcome = 'ALLOWED'";
+                // UNKNOWN 走 IS NULL：这里种下的那条历史行就是它唯一的对应物，
+                // 折成 outcome = 'UNKNOWN' 会查出 0 行并且看起来一切正常。
+                case DENIED -> "outcome = 'DENIED'";
+                case UNKNOWN -> "outcome is null";
+            };
+            java.util.Set<String> straightFromColumn = new java.util.TreeSet<>(jdbc.queryForList(
+                    "SELECT concat(action, '#', coalesce(outcome, 'NULL')) FROM operation_audit"
+                            + " WHERE tenant_id = ? AND actor_id = ? AND " + predicate,
+                    String.class, TENANT, bytes(OPERATOR)));
+            var page = audit.listForActor(schoolAdmin(), OPERATOR, null, 200,
+                    new com.feige.v2.platform.port.OperationAuditGateway.AuditFilter(null, null, null,
+                            java.util.Set.of(state)));
+            assertThat(page.hasMore()).as("窗口装不下，下面的行集比较就不成立").isFalse();
+            java.util.Set<String> throughGateway = new java.util.TreeSet<>();
+            for (var entry : page.items()) {
+                throughGateway.add(entry.action() + "#"
+                        + (entry.outcome() == null ? "NULL" : entry.outcome().name()));
+            }
+            assertThat(throughGateway)
+                    .as("state=%s 必须等于按列直查的结果集（这一格种了 ALLOWED/DENIED/NULL 三种行）", state)
+                    .isEqualTo(straightFromColumn);
+            assertThat(straightFromColumn).as("分母不能是空集，否则三条筛选全都在空转").isNotEmpty();
+        }
+        assertThat(jdbc.queryForList("SELECT concat(action, '#', coalesce(outcome, 'NULL'))"
+                        + " FROM operation_audit WHERE tenant_id = ? AND actor_id = ?", String.class,
+                TENANT, bytes(OPERATOR)))
+                .as("三格各自筛出来的并集要等于不加筛选的那一份：没有哪一行被三种取值同时漏掉")
+                .containsAll(java.util.List.of("mfa.ACCOUNT_BAN#DENIED", "mfa.ACCOUNT_BAN#ALLOWED",
+                        "FORCE_REFUND#NULL"));
+
+        // ⑤ 组合筛选：动作码非空时走的是 AdminAuditService 那条"修剪后重建 AuditFilter"的分支——
+        //    那里如果只带 action/from/to 而漏带 states，结论谓词就会静默消失，而单看第 ④ 段测不出来。
+        var combined = audit.listForActor(schoolAdmin(), OPERATOR, null, 200,
+                new com.feige.v2.platform.port.OperationAuditGateway.AuditFilter("mfa.ACCOUNT_BAN", null, null,
+                        java.util.Set.of(
+                                com.feige.v2.platform.port.OperationAuditGateway.StateFilter.DENIED)));
+        assertThat(combined.items())
+                .as("动作码 + 结论两样必须同时生效：这一格种了 DENIED 与 ALLOWED 各一行")
+                .hasSize(1)
+                .allSatisfy(entry -> assertThat(entry.outcome())
+                        .isEqualTo(com.feige.v2.platform.port.OperationAuditGateway.Outcome.DENIED));
     }
 
     private static String outcomeOf(PublicId id) {

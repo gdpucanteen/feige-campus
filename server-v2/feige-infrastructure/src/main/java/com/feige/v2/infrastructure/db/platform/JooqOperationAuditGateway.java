@@ -142,7 +142,7 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
                 .and(filteredBy(filter)), limit);
     }
 
-    /** 契约声明的三个筛选项全部进 WHERE；不带条件时是恒真，不是"忘了拼"。 */
+    /** 契约声明的四个筛选项全部进 WHERE；不带条件时是恒真，不是"忘了拼"。 */
     private static Condition filteredBy(AuditFilter filter) {
         AuditFilter effective = filter == null ? AuditFilter.NONE : filter;
         Condition condition = org.jooq.impl.DSL.trueCondition();
@@ -154,6 +154,22 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
         }
         if (effective.to() != null) {
             condition = condition.and(OCCURRED_AT.lt(utc(effective.to())));
+        }
+        if (effective.hasStates()) {
+            // 多个取值之间是 OR（"被拒的或结论不可考的"），与其它筛选项之间是 AND。
+            // UNKNOWN 必须是 `outcome IS NULL`：V28 之前写入的那些行的这一列根本没有值，
+            // 折成任何等值都会让它们既查不到、也在这份清单里彻底隐身。
+            // 走 EnumSet 而不是直接遍历 Set.copyOf 的结果：后者迭代顺序不定，同一组筛选条件
+            // 会拼出两种字面的 SQL，日志与用例都没法稳定对账。
+            Condition states = org.jooq.impl.DSL.falseCondition();
+            for (StateFilter state : java.util.EnumSet.copyOf(effective.states())) {
+                states = states.or(switch (state) {
+                    case APPLIED -> OUTCOME.eq(Outcome.ALLOWED.name());
+                    case DENIED -> OUTCOME.eq(Outcome.DENIED.name());
+                    case UNKNOWN -> OUTCOME.isNull();
+                });
+            }
+            condition = condition.and(states);
         }
         return condition;
     }

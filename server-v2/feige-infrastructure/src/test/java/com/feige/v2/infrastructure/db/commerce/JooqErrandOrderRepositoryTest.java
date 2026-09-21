@@ -180,6 +180,36 @@ class JooqErrandOrderRepositoryTest {
     }
 
     @Test
+    @DisplayName("V27 在途退款工单往返：列必须读回聚合，回执落地的 CAS 再把它清成 NULL")
+    void pendingRefundTicketRoundTripsThroughTheColumn() {
+        PublicId orderId = PublicId.random();
+        PublicId ticket = PublicId.random();
+        Object[] row = acceptedRow(orderId, PublicId.random(), PublicId.random(), PublicId.random());
+        row[20] = "CANCELLED";                                // order_state
+        row[21] = "REFUND_REQUESTED";                         // payment_state（工单只在这个态下合法）
+        row[28] = LocalDateTime.ofInstant(T0.plusSeconds(100), ZoneOffset.UTC);  // cancelled_at（终止态必填）
+        row[32] = UuidBytes.toBytes(ticket.uuid());           // pending_refund_ticket（投影最后一列）
+        db.enqueueRows(ROW, row);
+
+        ErrandOrder loaded = repository.findById(orderId).orElseThrow();
+        assertThat(loaded.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(loaded.pendingRefundTicket())
+                .as("读不回工单就等于把\"命令已投出\"这条事实丢掉，重启后再审一次就是第二次出账")
+                .isEqualTo(ticket);
+
+        Supervision channel = Supervision.bySystem(PublicId.random(), "refund.receipt", "msg-errand-1",
+                T0.plusSeconds(120));
+        ErrandOrder refunded = loaded.confirmRefund(new ErrandOrder.RefundTicket(ticket, loaded.paidAmount(),
+                "全额退款到账"), channel, loaded.orderState(), loaded.version());
+        db.enqueueUpdateCount(1);
+        assertThat(repository.compareAndSet(refunded, loaded.orderState(), loaded.version())).isTrue();
+        // executed() 的第 0 条是上面 findById 的投影，第 1 条才是这次 CAS。
+        assertThat((byte[]) db.executed().get(1).bindings()[16])
+                .as("回执落地必须把在途工单清成 NULL，否则这单永远退不了下一笔")
+                .isNull();
+    }
+
+    @Test
     @DisplayName("读路径缺列必须报可定位错误：NULL 的 campus_id 撑不起聚合不变量")
     void nullColumnsFailLoudly() {
         PublicId orderId = PublicId.random();
@@ -188,6 +218,38 @@ class JooqErrandOrderRepositoryTest {
         db.enqueueRows(ROW, row);
 
         assertRejected(ErrorCode.INTERNAL_ERROR, "campus_id", () -> repository.findById(orderId));
+    }
+
+    @Test
+    @DisplayName("按订单号查必须带租户谓词：order_no 只在租户内唯一")
+    void findByOrderNoUsesTenantScopedUniqueKey() {
+        db.enqueueEmptySelect();
+
+        assertThat(repository.findByOrderNo(1001L, "ER-1001-20260919-00000001")).isEmpty();
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?").contains("`order_no` = ?");
+        assertThat(Arrays.asList(db.lastBindings())).contains(1001L, "ER-1001-20260919-00000001");
+    }
+
+    @Test
+    @DisplayName("当日接单量：租户 + 骑手两把锁，窗口是半开区间 [from, to)")
+    void riderQuotaCountsInsideHalfOpenWindow() {
+        PublicId riderId = PublicId.random();
+        Instant from = T0;
+        Instant to = T0.plusSeconds(86_400);
+        db.enqueueRows(new Field<?>[] { field(name("count"), Integer.class) }, new Object[] { 7 });
+
+        assertThat(repository.countAcceptedBetween(1001L, riderId, from, to))
+                .as("count 的返回值必须原样交给配额判定，不能在仓储层被改写")
+                .isEqualTo(7);
+
+        String where = db.wherePart();
+        assertThat(where).contains("`tenant_id` = ?").contains("`rider_id` = ?")
+                .contains("`accepted_at` >= ?").contains("`accepted_at` < ?");
+        // 闭区间会把跨日边界那一秒重复计入相邻两天：接单—取消—再接单因此能刷穿配额。
+        assertThat(where).doesNotContain("`accepted_at` <= ?");
+        assertThat(db.lastBindings()).containsExactly(1001L, UuidBytes.toBytes(riderId.uuid()),
+                LocalDateTime.ofInstant(from, ZoneOffset.UTC), LocalDateTime.ofInstant(to, ZoneOffset.UTC));
     }
 
     @Test

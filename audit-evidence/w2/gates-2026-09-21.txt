@@ -233,3 +233,115 @@ M10 抽掉 feige-money 受理口的币种对齐 if
 2) 统计口径：`mvn -q` 会把 surefire 的 Tests run 行一起吞掉，只留 EXIT=0；
    要计数就别加 -q，或改读 surefire XML（本轮读 XML）。读 XML 时 <testsuite> 不是文件第一个标签，
    按 head.split('>')[0] 取属性会全解析成 0 —— "Tests run: 0" 也能 BUILD SUCCESS，是老坑的新变体。
+
+================================================================================
+H 段：第六轮复检（两份镜像仓储测试的对称性），现场树 feige-campus-w2r6 @ 基线 63117d2e
+================================================================================
+
+--- H1 反应堆（只改 feige-infrastructure/src/test） ---
+mvn -o test -pl feige-infrastructure -am → BUILD SUCCESS，逐模块（surefire 汇总行）：
+  kernel 21 / contracts 7 / identity 66 / content 98 / social 26 / commerce 57 /
+  money 65 / platform 151 / infrastructure 657      —— 全部 Failures 0 / Errors 0 / Skipped 0
+  （infrastructure 654 → 657：JooqErrandOrderRepositoryTest 7 → 10 例）
+
+--- H2 spotbugs ---
+mvn -o spotbugs:check -Pci -pl feige-infrastructure -am -Dspotbugs.failOnError=false
+  kernel / contracts / identity / content / social / commerce / money / infrastructure → BugInstance 0
+  platform → 2（HEAD 已提交的 AiApplicationService:528 EI_EXPOSE_REP/REP2，非本轮引入）
+
+--- H3 结构门禁 ---
+node scripts/v2/check-sql-shape.mjs → 7 处 upsert 站点 / 1 处自引用 / 0 违规
+
+--- H4 变异（一次跑一支，还原后重跑） ---
+M11 map() 里把 id(row.get(PENDING_REFUND_TICKET)) 换成 null
+    → 10 跑 1 红：pendingRefundTicketRoundTripsThroughTheColumn
+      "expected: 01a0c27d-4c4d-75e4-a90e-a68835eb7c08  but was: null"
+M12 findByOrderNo 丢掉 TENANT_ID.eq(tenantId)      } 同时注入的一次跑：
+M13 ACCEPTED_AT.lt(utc(to)) 改成 .le(utc(to))      } 10 跑 2 红 = findByOrderNoUsesTenantScopedUniqueKey
+                                                     + riderQuotaCountsInsideHalfOpenWindow，其余 8 条不受影响
+注入自检：grep -c "M12\|ACCEPTED_AT.le" = 2；还原用 .m11.orig/.m1213.orig 逐字节回写，
+git diff --numstat 对 src/main 归零后才继续。
+
+--- H5 一条"差集"取法（可复用） ---
+grep -o "void [a-zA-Z]*(" A.java | sed 's/void //;s/(//' | sort > a.txt   （B 同理）
+comm -23 a.txt b.txt / comm -13 …：两边用例名的差集一眼可见。
+命名不同构的方法（casBindsExpectedStateAndVersion vs casForRiderAcceptanceBindsPredicates）
+会同时出现在两个差集里，要按"钉住的是哪条事实"复核，不能只看名字。
+
+================================================================================
+I 段：第七轮（全量补跑 + 新增 V2 迁移门禁），现场树 feige-campus-w2r7 @ e7bab05e
+================================================================================
+
+--- I1 全 reactor 单测（第五轮改动此前只跑到 money，这一步补 web/bootstrap） ---
+mvn -o test   → BUILD SUCCESS，12 个模块
+kernel 21 / contracts 7 / identity 66 / content 98 / social 26 / commerce 57 / money 65 /
+platform 151 / infrastructure 659 / web 409 / bootstrap 109   = 1668 例
+Failures 0 / Errors 0 / Skipped 0
+
+--- I2 新门禁 scripts/v2/check-v2-migrations.mjs ---
+真目录：{"migrations":28,"rollbacks":28,"latest":"V28","ignoredMigrations":0,
+        "ignoredRollbacks":0,"problems":0} → 通过，exit=0
+自证：  --self-test → 9/9 条符合预期（断言的是"命中规则集合 == 期望"，不是"退出码非 0"）
+假门禁点名：scripts/check-migration-consistency.mjs 的目录写死在 V1 的 server/feige-web，
+            对 V2 的读数 "61 migrations, latest V61" 与 server-v2（V1..V28）无关。
+
+--- I3 端到端注入（在 scratch 树对真目录做，每步还原后 git status 为空） ---
+V27 头注释插一行丢 -- 前缀（——⇒ …） → R3 点名"V27 第 28 行"，problems:1，exit=1
+挪走 rollback/U27__*.sql             → rollbacks:27，problems:1，exit=1
+挪走 V21__errand_order_paid_at.sql   → problems:2（R1 版本缺口 + R2 孤儿回滚 U21），exit=1
+全部还原                              → problems:0，通过
+（对照：第一版判据未锚定行首时对真目录报 339 条，全是 COMMENT '中文列说明' 这类合规行。）
+
+================================================================================
+J 段：第八轮（用例调用点清点），主工作树 @ a772a234，只读测量、未跑构建
+================================================================================
+
+--- J1 命令形状（可复现） ---
+cd server-v2 && for m in consumePaymentSucceeded recordSettlementResult dueTimeouts applyTimeout returnGoods; do
+  grep -rn "$m" --include=*.java */src/main | grep -v "application/\(Trade\|Errand\)ApplicationService.java"; done
+→ 五个名字在 main 侧全部零命中（唯一一条是 SecondhandOrder:331 的 javadoc 引用 applyTimeout）。
+读法：用**裸方法名**而不是 ".method(" 去搜——跨行调用（trades\n    .applyTimeout(）会让点号形状漏判。
+
+--- J2 事件侧 ---
+grep -rn "payment.succeeded|secondhand.|errand." feige-bootstrap/src/main
+  → 只有 TradeOrderNotificationHandler（消费交易事件发通知），没有任何处理器把
+    payment.succeeded / refund.succeeded 转给 commerce。
+
+--- J3 路由面 ---
+契约 /api/v2/errand/* 共 7 条（orders、{id}/accept|pickup|deliver|complete|cancel、riders/me[/eligibility]）
+后端 @*Mapping 共 5 条动作 + 列表：逐条对齐，无 /orders/{id} 详情路由（两侧一致 ⇒ 不是断链）。
+契约 /api/v2/secondhand/orders/{id}/return 不存在 ⇒ returnGoods 既无调用方也无入口。
+
+--- J4 权限面对齐 ---
+grep -n "authorize" ErrandOrder.java SecondhandOrder.java
+  跑腿：authorizeRider(344,352) / authorizePublisherOrAdmin(365,431) / authorizeAdminOrSystem(453,463,476)
+  二手：authorizePartyOrAdmin(431,459,474,496,560,577,589) / authorizeReceipt
+  ⇒ 每个写动作两侧都有把门点，位置都在聚合里。
+
+本轮不跑 mvn / spotbugs：Java 侧零改动（只写证据与台账）。
+
+--- K 段：第九轮（W2）读数，基线 HEAD=c37bb208，跑在 .w2r9 临时工作树（HEAD + 我名下 5 文件）---
+mvn -o test                                    # server-v2 全 reactor
+  BUILD SUCCESS — 1675 例 / 0 失败 / 0 错误 / 0 跳过（12 模块汇总）
+mvn -o test -pl feige-money                     66 例全绿（本轮 +1）
+mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=MoneyJobLeaseAndTopUpIT
+  修复后：Tests run: 8, Failures: 0, Errors: 0
+  M1b（在 .w2r9 删掉新增 catch 分支）：Tests run: 8, Errors: 1
+    java.lang.IllegalStateException: 未配置微信支付平台证书公钥，无法验签
+      at MoneyJobLeaseAndTopUpIT$StubGateway.createPayment(:404)
+      at PaymentApplicationService.invokeChannelCreate(:254)
+      at MoneyDurableJobWorker.createPaymentAtChannel(:149)
+      at MoneyDurableJobWorker.decide(:140)
+      at MoneyDurableJobWorker.drain(:114)
+      at MoneyJobLeaseAndTopUpIT.rawChannelExceptionExhaustsBudgetInsteadOfStoppingQueue(:318)
+  踩坑记录：上面这条栈来自"不带 -am"的一次跑（~/.m2 里旧 feige-money 构件），
+            它意外复现了修复前行为——但作为变异证据要用带 -am 的那次，读数才是自己写的代码。
+mvn -o spotbugs:check -Pci -pl feige-money -am
+  feige-kernel BugInstance size 0 / feige-contracts 0 / feige-money 0（BUILD SUCCESS）
+node scripts/v2/check-v2-migrations.mjs
+  {"migrations":28,"rollbacks":28,"latest":"V28","problems":0}（本轮无迁移）
+
+feige-money 应用服务零调用入口清点（类型感知量具，576 个 main 文件）：
+  public 成员 96（含嵌套 record）→ 有外部调用点 40 / 只有类内调用 21 / 内外皆零 25
+  其中"人工处置面"10 条：retryRefund releaseReservation resolveCase reverseAsCompensation
+    completeWithdrawal rejectWithdrawal riskFreezeAccount riskUnfreezeAccount creditTopUp(刻意) reverseSettlement

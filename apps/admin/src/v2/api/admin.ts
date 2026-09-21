@@ -5,9 +5,12 @@
  * 本模块不接受任何租户入参（`schoolId` 会被客户端直接拒绝），跨校明细只以响应的 `tenantId` 呈现。
  */
 import { apiClient, type CursorPage, type QueryParams, type RequestOptions } from './client'
-import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+import type { components, operations } from '../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
+/** 结论筛选的取值域取自契约本身：页面不许自己编一个服务端不收的字符串。 */
+export type AuditStateFilter = NonNullable<
+  NonNullable<operations['adminListAuditLogs']['parameters']['query']>['state']>
 export type AuditLog = Schemas['AuditLog']
 export type AdminStatsOverview = Schemas['AdminStatsOverview']
 export type AdminContentRecord = Schemas['AdminContentRecord']
@@ -83,7 +86,7 @@ export function listFeedback(query: { cursor?: string; limit?: number; state?: '
   return apiClient.page<Schemas['Feedback']>(ADMIN_PATHS.feedback, query as QueryParams)
 }
 
-export function listAuditLogs(query: { cursor?: string; limit?: number; actorId?: string; action?: string; from?: string; to?: string } = {}): Promise<CursorPage<AuditLog>> {
+export function listAuditLogs(query: { cursor?: string; limit?: number; actorId?: string; action?: string; from?: string; to?: string; state?: AuditStateFilter } = {}): Promise<CursorPage<AuditLog>> {
   return apiClient.page<AuditLog>(ADMIN_PATHS.auditLogs, query as QueryParams)
 }
 

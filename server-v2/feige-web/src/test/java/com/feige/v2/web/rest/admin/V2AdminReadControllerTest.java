@@ -185,6 +185,32 @@ class V2AdminReadControllerTest {
         org.assertj.core.api.Assertions.assertThat(filter.getValue().hasAction()).isFalse();
         org.assertj.core.api.Assertions.assertThat(filter.getValue().from()).isNull();
         org.assertj.core.api.Assertions.assertThat(filter.getValue().to()).isNull();
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().hasStates())
+                .as("没给 state 时不得凭空加结论谓词——那会把 V28 之前结论为 NULL 的行筛掉")
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("GET /audit-logs 的 state 穿进查询；FAILED 与错拼都 400，不是\"筛出一个空集\"糊弄过去")
+    void auditStateFilterReachesQueryAndRejectsUnwritableValues() throws Exception {
+        when(adminAudit.listForActor(any(), any(), any(), anyInt(), any())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/admin/audit-logs?state=DENIED").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        ArgumentCaptor<AuditFilter> filter = ArgumentCaptor.forClass(AuditFilter.class);
+        org.mockito.Mockito.verify(adminAudit)
+                .listForActor(any(), any(), org.mockito.ArgumentMatchers.isNull(), anyInt(), filter.capture());
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().states())
+                .containsExactly(com.feige.v2.platform.port.OperationAuditGateway.StateFilter.DENIED);
+
+        // FAILED 在响应的 state 枚举里，但本系统今天不会写入它：按它筛必然 0 行，
+        // 那是在替"没发生过的事"出具"查过了"，所以取值域里根本不接受它。
+        for (String bad : java.util.List.of("FAILED", "failed", "SOMETHING")) {
+            mvc.perform(get("/api/v2/admin/audit-logs?state=" + bad)
+                            .header("Authorization", "Bearer admin-token"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
     }
 
     @Test

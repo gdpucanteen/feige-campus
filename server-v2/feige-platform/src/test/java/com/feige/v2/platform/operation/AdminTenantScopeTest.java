@@ -237,6 +237,22 @@ class AdminTenantScopeTest {
                 .as("倒挂的时间窗不静默返回空页——空页读起来像\"这个人什么都没做过\"")
                 .extracting(failure -> ((com.feige.v2.kernel.error.V2Exception) failure).errorCode())
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
+
+        // 结论筛选同样要真的生效。上面那行 ACCOUNT_BAN 走的是 requireFilterShape 里"动作码非空 →
+        // 修剪后重建 AuditFilter"那条分支：重建时漏带 states，这一格就会静默变成"不过滤"，
+        // 而单看动作码那条断言完全看不出来。
+        assertThat(adminService.listForActor(schoolTenant, schoolAdmin, null, 20,
+                new OperationAuditGateway.AuditFilter("ACCOUNT_BAN", null, null,
+                        java.util.Set.of(OperationAuditGateway.StateFilter.UNKNOWN))).items())
+                .as("UNKNOWN 只匹配结论为空的行——把 ALLOWED 也放进来，这份清单就是在说\"这次强操作结论不可考\"")
+                .isEmpty();
+        assertThat(adminService.listForActor(schoolTenant, schoolAdmin, null, 20,
+                new OperationAuditGateway.AuditFilter("ACCOUNT_BAN", null, null,
+                        java.util.Set.of(OperationAuditGateway.StateFilter.APPLIED))).items())
+                .as("APPLIED 必须查出刚记下的那一行：这里空了说明谓词被拼反了")
+                .isNotEmpty()
+                .allSatisfy(entry -> assertThat(entry.outcome())
+                        .isEqualTo(OperationAuditGateway.Outcome.ALLOWED));
     }
 
     @Test

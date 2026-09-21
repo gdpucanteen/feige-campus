@@ -15,6 +15,8 @@
 | 详情/投影全线 503 | §1.2 `feige.v2.cache.enabled=false` 是**设计**，不是故障 |
 | 充值下单返回 503 `CAPABILITY_NOT_CONFIGURED` | §1.3 渠道能力未接线，`durable_job` 停在 RETRY |
 | 事件"发出去了但没人收到" | §1.4 先看 `EVENTS_TRANSPORT` 是不是 `memory` |
+| 事件消费了却没进索引 | §2.4（死信**有**告警 `V2DlqNotEmpty`；先确认 `feige.v2.search.dlq` 里有没有原件，再面对"为什么"——那要日志）|
+| 改了 `spring.rabbitmq.listener.simple.prefetch/concurrency` 但 broker 侧读数没变 | §2.4（这两项自台账 §58 起有消费方；判据是 `rabbitmqctl list_consumers`，不是 Java 侧。`acknowledge-mode` **仍然不是开关**，生效点在 `V2EventConsumerConfiguration:104`）|
 | 副本重启后 outbox 里的行不动了 | §1.5 租约与 worker-id |
 | 管理端写操作 403 `AUTH_MFA_REQUIRED` | §1.6 那个管理员没绑 TOTP，与策略/DB/网络无关 |
 | 学生认证提交恒 503、审核队列永远空 | §1.7 对象存储未接，自助认证在现网**本就不可用** |
@@ -156,9 +158,40 @@ Hikari 显式钉 `TRANSACTION_READ_COMMITTED`。改回 MySQL 默认的 `REPEATAB
 ### 2.4 死信与重放
 
 - 死信落两处：broker 的 `feige.v2.*.dlq`（拓扑在 `docker-v2/rabbitmq/definitions.json`）
-  与库里的 `dead_letter_event`（业务侧不可重试失败）。**只查一处会漏**。
+  与库里的 `dead_letter_event`（业务侧不可重试失败）。**只查一处会漏**——而且这两处**会分手**，
+  不是"迟早都对上"：quorum 队列带 `x-delivery-limit`，到数后是 **broker** 把原件投进 DLQ 的，
+  消费者那一侧从没返回过 `DEAD` ⇒ 表里零行。真进程里已量到实例（卡片 W8-E2E-P0-8，
+  `audit-evidence/w8/index-upsert-dead-letter-2026-09-21.txt` §F）。此时
+  ①只有 broker 侧指标 `V2DlqNotEmpty` 会响（读表的两条静默）；
+  ②`DeadLetterReplayService` 按表里的 `deadLetterId` 进，**这类原件重放不回来**，
+  只能人工按 event-id 去 DLQ 捞——所以 DLQ 报警的处置单里"查一眼 dead_letter_event"必须写"两边各查一次，
+  单边为空不代表另一侧干净"。
+- **死信有告警，缺的是成因**：`V2DlqNotEmpty`（`docker-v2/monitoring/rules/v2-alerts.yml:132`，critical、`for: 1m`）按队列名正则覆盖**全部** `feige.v2.*.dlq`（不只是资金那条 `V2DeadLetterOpen`），指标来自 rabbitmq 的 prometheus 插件（`prometheus.yml:28` 的 `feige-v2-rabbitmq`）。真进程里已量到过实例——W8 的畸形报文用例（`V2EventBackedE2EIT`）在认领自己那条之前，`feige.v2.search.dlq` 里就排着**真实事件**的原件（本轮 foreign=1）：这会叫醒人，但叫完之后为什么死信只能靠日志猜，因为 `inbox_event.result_summary` 只存异常类名（台账 §50.5-3）。切换窗口内除了看告警，还要按发布检查清单 §8 的日志哨兵查一次
+  `unknown delivery tag`（该类盲区目前唯一可复核的替代判据；W8 全量套件的两次读数：
+  `cf4700c9` 之前的 HEAD=`c65fe29c` 是 6 条，之后的 `7d9155b3` 是 0 条）。
 - 重放要有授权事实：`event_replay_request`。人工把 DLQ 里的钱类消息直接推回业务队列是禁止动作。
-- 手动 ACK 是配置项：`spring.rabbitmq.listener.simple.acknowledge-mode: manual` + `prefetch: 16`。
+- ⚠️ **手动 ACK 的真相在代码里，不在这两行 yml 上**：`V2EventConsumerConfiguration:104`
+  （`eventConsumerContainers` 里的 `container.setAcknowledgeMode(MANUAL)`）才是生效的那一处——
+  这一项**不是可调项**：把 yml 的 `acknowledge-mode` 改成 `auto` 也没用，代码会按
+  `RabbitAckProtocol`（监听器自己 ack/nack）再钉一次 MANUAL。钉它的代价是没有别的写法：
+  AUTO 下容器会在 listener 返回后再 ack 一次，broker 以 406 `unknown delivery tag` 关通道（台账 §50.3）。
+- ✅ **`prefetch` / `concurrency` / `max-concurrency` 从台账 §58 起是真开关**：消费容器由 Spring Boot
+  自动装配的 `rabbitListenerContainerFactory` 造（`eventConsumerContainers` 的第一行），
+  所以这三行 yml 有了消费方。此前（≤`75a9b38e`）容器是 `new SimpleMessageListenerContainer(cf)` 手搓的，
+  那类构造器不读 Boot 配置，于是"改了 yml 运行时不动"，预取实际停在 250、并发停在 1。
+  **可复核判据在 broker 侧**，不在 Java 侧（Spring AMQP 对这两项没有 public getter）：
+  ```
+  docker exec feige-v2-rabbitmq rabbitmqctl list_consumers -p / queue_name prefetch_count --no-table-headers
+  ```
+  每条已登记队列应出现 `concurrency` 行、每行 prefetch 等于 yml 的值；出现 250 就是容器又被手搓了。
+  常驻哨兵：`V2EventBackedE2EIT#listenerConsumersCarryConfiguredPrefetchAndConcurrency`（真 broker 读数），
+  结构侧配套 `V2EventConsumerConfigurationTest`（工厂口径落地 + AUTO 也必须改回 MANUAL）。
+  ⚠️ 并发生效意味着同一队列上可能同时有多颗消费者：幂等由 Inbox（`insertIfAbsent` + attempts CAS）承担。
+  拓扑里声明了 `x-single-active-consumer=true` 的只有 **money / trade / job** 三条
+  （`definitions.json` 现扫，notify·search·cache·stats·ai 五条没有）——那三条一次仍只有一颗在消费，
+  多出来那颗是热备，由 broker 负责而不是由容器写死并发负责。
+  要全局退回"一队列一消费者"就把 `RABBIT_CONCURRENCY` 配成 1；
+  反过来要**改队列参数本身**（含 SAC）才需要维护窗口删队列重建，见 §4.5。
 
 ## 3. 构建与门禁（这台机器上会反复咬人的几件事）
 
@@ -337,9 +370,10 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 |---|---|---|
 | CSP 未下发 | 响应头有 `nosniff` / `X-Frame-Options: DENY` / `Cache-Control: no-store`，**没有** `Content-Security-Policy`（实测，E2E 显式断言其不存在并留卡） | 交付面只出 JSON，不是活的执行点；纵深防御少一层 |
 | 回调 IP 白名单 | V1 的 `PaymentCallbackIpFilter` 未迁入 V2，prod 里也没有对应实现 | 回调把关只有平台证书验签；"prod 不配就阻断启动"是假事实 |
-| 事件消费闭环 | ①**已修**：`eventListenerContainers` 那组监听容器改成了 SmartLifecycle 壳（`99f9ae00`，W3），此前返 `List<…>` 不是 Lifecycle Bean，容器从未 start；②仍开放：`eventConsumerRegistry()` 刻意留空 → 没有业务 handler（归 Task 8/9，不是缺陷） | 卡片 W8-E2E-P0-2 的第①层已随修复摘除；第②层是设计上的空档，别把它当故障排查 |
+| 事件消费闭环 | ①**已修**：`eventListenerContainers` 那组监听容器改成了 SmartLifecycle 壳（`99f9ae00`，W3），此前返 `List<…>` 不是 Lifecycle Bean，容器从未 start；②**已不再是空档**：全仓现扫没有 `eventConsumerRegistry` 这个 Bean，登记制是 `V2EventBusinessHandlerConfiguration:70-99` 里那 9 条（notify / trade×4 / search×4 / stats）——真进程读数能证明 handler 真在跑（`inbox_event.consumer_group=feige.v2.search.queue` 且 `result_summary` 是 handler 抛出的异常类名） | 卡片 W8-E2E-P0-2 的第①层已随修复摘除；第②层这句话本身过期了，照它排查会以为死信是"没接处理器"（台账 §56.5-1） |
 | ~~评论正文 AAD 两侧不一致~~ | **已修**（`76f4ac64`，W3）：读取方 `JooqCommentThreadQueryAdapter#bodyAad` 委托唯一写入方 `JooqCommentRepository#bodyAad`，同一列密文收敛成一个 AAD 出口 | 原卡片 W8-E2E-P0-4，现为常驻绿用例 `detailWithCommentsReadsBackThroughOneAadOutlet`。**变异实证**：把读取方 AAD 换成任意另一套字面量，该用例即在详情读上拿到 500 `INTERNAL_ERROR`（同轮其余 8 例仍绿）——这条判据真的咬在 AAD 一致性上 |
-| 同键并发的错误分类 | 100 路同一把 `Idempotency-Key` 充值 `{201=13, 500=87}`，异常是 MySQL 1213 死锁 | 资金不变量没坏（恰好一张单），坏在把可重试条件报成 500；卡片 W8-E2E-P0-3（W8 套件里唯一剩下的 `@Disabled`，归 W2 主代码） |
+| 同键并发的错误分类 | 100 路同一把 `Idempotency-Key` 充值 `{201=13, 500=87}`，异常是 MySQL 1213 死锁 | 资金不变量没坏（恰好一张单），坏在把可重试条件报成 500；卡片 W8-E2E-P0-3（归 W2 主代码） |
+| 无 ES 默认形态下每次发布都死信 | `SearchIndexMirrorHandler` 四个入口里只有 `onIndexUpsert`（`:48`）漏了 `portReachable()` 守卫，而发射侧 `ContentApplicationService:449/:535` 不看 ES 在不在：`search.indexUpsert` 抛 `SearchUnavailableException` → 被判可重试 → nack(requeue=true)；但队列上的 `x-delivery-limit: 3` 会先一步把原件收进 `feige.v2.search.dlq`，**授权台账 `dead_letter_event` 因此一行都没有**（实测 attempts 停在 4、库里 0 行） | 卡片 W8-E2E-P0-8；复现用例已常驻（`@Disabled`），**修好删卡片即转绿**。证据 `audit-evidence/w8/index-upsert-dead-letter-2026-09-21.txt`（含三次跑读数）；归 W3/W5，主代码 W8 未动 |
 | ~~通知 eventId 契约~~ | **已修**：跨用户点赞/关注的扇出现在能跑通，`notification` + `outbox_event` 各留一行，已转成常驻绿用例 | 原卡片 W8-E2E-P0-1；此前"403 未归因"是用例前提不成立（内容没批准，被状态闸门先拒） |
 | ~~详情跨租户读泄漏正文~~ | **系误报**：真 PUBLISHED 内容被跨校读时返 200 + 固定占位（`accessGranted=false`、无 `body`、`authorId`/`handle` 置空），V2 的拒绝词汇本来不是 403/404 | 原卡片 W8-E2E-P0-5；判据已按真实词汇改写并保持绿 |
 

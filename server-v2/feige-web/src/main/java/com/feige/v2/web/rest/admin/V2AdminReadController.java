@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.id.PublicId;
@@ -16,6 +17,7 @@ import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
 import com.feige.v2.platform.port.OperationAuditGateway.Outcome;
+import com.feige.v2.platform.port.OperationAuditGateway.StateFilter;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -398,11 +400,15 @@ public class V2AdminReadController {
                                       @RequestParam(required = false) String action,
                                       @RequestParam(required = false) Instant from,
                                       @RequestParam(required = false) Instant to,
+                                      @RequestParam(required = false) StateFilter state,
                                       HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
         PublicId actorFilter = actorId == null || actorId.isBlank() ? actor.actorId() : parseActorId(actorId);
+        // 直接绑端口的 StateFilter：契约的三格与 SQL 侧的三种取值是一回事，再造一个 web 枚举
+        // 只是多一处会各自漂移的地方。FAILED 不在取值域里（本系统不写它），Spring 的枚举转换
+        // 会把它连同任何错拼一起送进 MethodArgumentTypeMismatchException → 400，不是静默不过滤。
         CursorPage<OperationAuditEntry> page = adminAudit.listForActor(actor, actorFilter, parseCursor(cursor),
-                limit, new AuditFilter(action, from, to));
+                limit, new AuditFilter(action, from, to, state == null ? Set.of() : Set.of(state)));
         return new AuditLogListView(page.items().stream().map(V2AdminReadController::toView).toList(),
                 page.nextCursor(), page.hasMore());
     }

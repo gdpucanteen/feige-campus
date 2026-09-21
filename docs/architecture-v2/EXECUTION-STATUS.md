@@ -317,3 +317,47 @@ $ node scripts/v2/check-schema-catalog.mjs
   是别人在飞的改动，一个都没 stage；台账 §51 一度被我插在 W3 正在生长的 §50.5 表格中间，
   已按"内容守恒"断言整体搬到文件末尾（搬前搬后逐行比对，其余内容零改动）。
 - 红线：一行主代码都没动（变异只存在于隔离树并已还原）；Task 14–17 一件没做；未 push。
+
+## 17. 2026-09-21 W8 续作轮 IV：一条复现先红在错的因上，顺带量到 Inbox 事实表记不住事件类型（明细见 HANDOFF §56）
+
+- 新卡片 **W8-E2E-P0-8**：无 ES 的出厂默认形态下，每一次可索引内容的发布都产出一条死信——
+  `SearchIndexMirrorHandler:48 onIndexUpsert` 是四个入口里唯一漏了 `portReachable()` 守卫的那一个，
+  而发射侧 `ContentApplicationService:449/:535` 根本不看 ES 在不在。主代码一行未改（跨域红线），归属 W3/W5。
+- 挂 `@Disabled` 之前先跑红，而且**红因留在证据里**：首跑红在我的 SQL 口径上
+  （`inbox_event` 按事件类型查恒 0 行），改成经 `outbox_event` 认领后才红在缺陷上
+  （`PROCESSED → FAILED`，现场 `result_summary=SearchUnavailableException attempts=4`）。
+  只有后者配当卡片证据；前者顺手钉出一张表的真实形状（下一条）。
+- `inbox_event.event_type / aggregate_type / aggregate_id` **三列恒为 `-`**（`JooqInboxRepository:75,103-105`）。
+  比它自己的注释更具体：`InboxEvent` 有那两个聚合字段且构造时强制非空，只是**没有 getter**，
+  适配器读不出来 → 数据在内存里存在过、在落库那一格掉了。后果两条：按类型查消费结论必须 JOIN outbox；
+  `feige_v2_inbox_unprocessed` 这条 Gauge 没有类型标签，运维看得到"有一堆没消费完"、看不到是哪一类。
+- **门禁的归属 hole 补上**：`run-e2e-suite.mjs` 拆成"判据面"（脚本里 `W8_OWNED` 那份字面清单，进合计、缺报告即 fail）
+  与"执行面"（判据面 ∪ 三个目录现扫，别人提进我目录的 IT 照样跑、单独打印、不记我账）。
+  本轮：判据 **9 类 49 例 / 2 条已申报跳过 / EXIT=0**，执行面 11 类 55 例（多的 2 类 6 例是 W1 的）。
+  顺带更正一条**我自己写下的错误归属**：那条"要 8 个类跑了 117 个"出自台账 §37（W8 那一轮），
+  而 §39 第 6 行把它记成了"从 §38（W1）接过来的"——§38 通篇没有这个数。已提交的原文不改，本轮记账更正（§56.3）。
+- 文档三处订正，两处是**我自己上一轮写下的假事实**：`eventConsumerRegistry()` 留空（该 Bean 全仓已不存在，
+  9 条业务 handler 在 `V2EventBusinessHandlerConfiguration:70-99` 在册，而本卡片的 `consumer_group` 读数就是"handler 真在跑"的证据）；
+  "P0-3 是 W8 套件里唯一剩下的 `@Disabled`"（现在两条）。§2.4 那条"`listener.simple.*` 没有消费方"在当前 HEAD 仍是事实，
+  但主工作树里 W1 正在把容器改由 Boot 工厂构造，所以给它加了显式**有效期**与"届时的可复核判据"，而不是提前改成未来态。
+- 边界：全仓 `-Pintegration` 本轮没重跑（175 例 / 2 条跳过是**推断**，检查清单里已标明）；红线 Task 14–17 未碰；未 push。
+
+## 18. 2026-09-21 W8 接线轮：CI 里那两条"集成门禁"从来没跑过 IT，而新判据先被自己的仿真放过关（明细见 HANDOFF §64）
+
+- **结构空转**：v2-backend-integration 的两条 `mvn test -Dgroups=integration -Dsurefire.excludedGroups=`
+  用 `-X` 量出 `groups=integration` 与 `excludedGroups=integration` 同时成立、includes 里根本没有 `**/*IT.java`，
+  照样 BUILD SUCCESS。根因不是写法：pom 的那条配置读的是它自己的属性 `${v2.default.excludedGroups}`，
+  CLI 那个参数属性名进不去 ⇒ **结构上不可能生效**。换成一条 `-Pintegration`（不改 pom，理由见 §64.2）。
+- 新门禁 `scripts/v2/assert-surefire-ran.mjs`（读 surefire 报告而不是读 Maven 摘要，R1 报告存在 / R2 例数 /
+  R3 failures+errors / R4 晚于本轮起点 / R5 类名后缀份数）。**R5 是本轮最难看的一次假绿逼出来的**：
+  `--only=feige-bootstrap --min-tests=150` 在一棵只跑过单测的树上过关——169 例单测把 R1/R2 都喂饱了。
+  三棵真树对照 + 两条红路径（`--min-suffix=99` 红、`--since` 后挪 20 分钟红 37 行）都在证据 §B/§C/§F。
+- 三张欠着的静态门禁接进 `v2-purity`，**每道的 `--self-test` 各占一步**；`on.push.branches` 补上
+  `codex/v2-foundation`（V2 提交全在这条分支，只写 main 等于接在没人推的分支上）；
+  读数判据排在 SpotBugs **之前**并带 `if: always()`——`feige-platform` 那 2 条 `EI_EXPOSE_REP*` 在
+  HEAD=`c37bb208` 复跑**仍是 2 条**，排后面的话"用例到底跑没跑"这格永远拿不到读数。
+- §17 那条"175 例 / 2 条跳过是**推断**"这轮换成实测：pristine worktree 全量 `-Pintegration` =
+  **37 个 IT 类 / 188 例 / 0 失败 / 0 错误 / 2 条跳过**（逐模块汇总行 10 个 0 + 最后一个 188）。
+  W8 判据面从同轮真报告重算 = **9 类 / 50 例 / 2 条已申报跳过**（重算脚本现读 `W8_OWNED` 做双向差集，防手抄漂移）。
+- 边界：`pom.xml` 与主代码一行未动；没碰别人的文件；**"self-hosted docker runner 存不存在"本机量不到**
+  （无 `gh` CLI），已作为"接了但可能没人跑"的风险登记在证据 §G，不当成已完成；红线 Task 14–17 未做；未 push。

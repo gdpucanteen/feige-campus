@@ -231,7 +231,7 @@ groups:
           severity: critical
         annotations:
           summary: "Outbox 批次不健康（批内出现死信）已持续 5 分钟"
-          description: "事件无法投递且重试预算耗尽。查 outbox_event 的 last_error 与死信表，必要时走人工授权重放（DeadLetterReplayService）。"
+          description: "事件无法投递且重试预算耗尽。先查 outbox_event.last_error 与 dead_letter_event 的 error_class/error_message 定位成因。⚠️ 重放服务 DeadLetterReplayService 目前只有 Bean，没有管理端/CLI/actuator 入口（台账 §29.16，归 Task 13 交付面）——在那之前不要直接改队列或库里的状态来「归零」。"
 
       - alert: V2InboxPayloadConflict
         # 同 eventId 不同 payload_hash = 重放被篡改，P0（OBSERVABILITY §3 定性）
@@ -251,7 +251,7 @@ groups:
           severity: warning
         annotations:
           summary: "死信表存在 OPEN 条目已超 30 分钟（{{ $value }} 条）"
-          description: "诊断后二选一：人工授权重放（资金/交易类需 approverId），或按契约漂移登记放弃原因。"
+          description: "设计上的二选一：人工授权重放（资金/交易类需 approverId）或按契约漂移登记放弃原因。现网事实：重放入口（DeadLetterReplayService#replay/confirmResolved）与放弃动作（DeadLetterEntry#abandon，资金/交易类被领域层禁掉）都已实现，但没有任何可调用的管理端/CLI 面 ⇒ 归零之前只能先定位成因并留痕；本指标会持续 >0 直到入口就绪（台账 §29.16）。"
 
       - alert: V2DurableJobStuck
         # RETRY 持续堆积 = 领域出口持续失败（退避已无法收敛）
