@@ -96,7 +96,21 @@ public final class RabbitEventPublisher implements EventTransport {
         return new Message(sealed.sealedPayload(), properties);
     }
 
-    /** AMQP 优先级 0~9；资金事件必须排在通知/统计前面，否则会被普通消息阻塞。 */
+    /**
+     * AMQP 优先级 0~9——这是 {@code EventKind.Priority} 随消息带出去的忠实投影，
+     * <b>不是 V2 的投递顺序机制</b>。
+     *
+     * <p>本轮在真 broker 上量过（台账 §66.8）：同一条 quorum 队列上先到 LOW(0)、后到 CRITICAL(9)，
+     * 取回顺序就是 {@code [0, 9]}——quorum 按 FIFO 取，消息优先级不参与排序；而且 quorum 队列
+     * 连 {@code x-max-priority} 都拒绝（{@code 406 PRECONDITION_FAILED - invalid arg 'x-max-priority'
+     * … of queue type rabbit_quorum_queue}），也就是说这个能力没有"打开"的选项。
+     * 拓扑侧那条常驻判据（{@code V2EventBackedE2EIT:154}：16 条队列都不许带 x-max-priority）
+     * 早就为这颗雷立过牌子。
+     *
+     * <p>资金事件不被通知/统计拖慢，靠的是"每个 Category 一条独立队列"这层结构
+     * （见 {@code EventKind.Category} 与 {@code EventKind:9} 的口径），不是这个字段。
+     * 谁要按优先级重排投递，得先换队列类型或加独立队列，改这里的映射不会有任何效果。
+     */
     private static int priorityOf(DomainEventEnvelope<?> envelope) {
         return switch (envelope.kind().priority()) {
             case CRITICAL -> 9;
