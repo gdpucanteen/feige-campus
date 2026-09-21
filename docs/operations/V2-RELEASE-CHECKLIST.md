@@ -98,9 +98,9 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 | `check-sql-shape` | v2-purity | **同 job 另立一步跑 `--self-test`** | 0 违规（当前扫到 7 处 ODKU 站点、1 处自引用列） |
 | `check-v2-migrations` | v2-purity | 同上（9/9 条符合预期） | V1..V28 连续、回滚一对一、`ignored*=0` |
 | `check-baseline-table` | v2-purity | — | 表 7 行 × 9 列与 `03:19:36Z` 那份 JSON 逐格一致 |
-| `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（**9 条**场景全过，含两条专门展品"没有 R6 时长什么样"） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）+ `skipped≤2`；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` + `skipped≤2`（今天这两个 2 都是 W8-E2E-P0-3 / P0-8 两张卡片） |
+| `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（**12 条**场景全过；其中三条是"展品"——期望**无违规**，用来展示没有对应那条判据时长什么样） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）+ `skipped≤2`；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` + `skipped≤2`（今天这两个 2 都是 W8-E2E-P0-3 / P0-8 两张卡片） |
 
-四条机制，缺一条就会读错这张表：
+五条机制，缺一条就会读错这张表：
 
 1. **门禁的自证与门禁本身是两个步骤**。一次 push 同时复核"被测面没红"和"判据还有牙"；
    只留前者，恒真的守卫能骗过所有人（§0.3 的原始成因就是"接线欠着"）。
@@ -116,7 +116,12 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
    12 份 IT 报告、每份 1 例且全跳过，R1/R2/R3/R5 全部过关）。两个后端作业因此都带 `--max-skipped=2`，
    上限 2 = 今天那两张卡片。**它是棘轮**：新挂一张卡片就会撞线，撞线时要么把卡片转成真用例，
    要么把上限与理由一起改进 §2.1——不接受"顺手加个 skip 而判据没人动"。
-   四条机制的原始读数（三棵树对照 + 四条红路径）都在
+5. **R7（源文件 ↔ 报告一一对应）替掉了一个手工数字**：集成作业原来靠 `--min-suffix=30` 守"IT 真跑了"，但那份数是**手抄的**——有人新加一个
+   `*IT.java` 却从来没被跑到时，份数判据既不会红也不会提醒（R5 只数有多少份报告，不数树里有几个源文件）。R7（`--require-each=IT`）把分母换成"现扫
+   `src/test/java` 下有几个 `*IT.java`"，于是这条判据**自动跟着代码走**：加一个 IT 就多要一份报告，删一个就少要一份。实测（证据 §J）：真 IT 树
+   37 个源文件 ↔ 37 份报告 = 绿；往那棵树里放一个从没跑过的 `FreshNeverRunIT.java` 立刻红并点名它，而**同一棵树在同一批参数下的 R5
+   仍然是绿的**——这条判据的自证里那条展品场景钉的就是这个差。R5 没有删：它管"跑的是不是那一类"（单测树会中），R7 管"那一类的每一个是不是都跑了"，缺一条就漏一族。
+   五条机制的原始读数（三棵树对照 + 四条红路径 + 一次 planted 源文件）都在
    `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt`。
 
 > 同时更正一条：v2-backend-integration 原来那两条

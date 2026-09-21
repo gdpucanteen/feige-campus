@@ -273,3 +273,36 @@ I-3) 为什么没把"双向差集"留在常驻命令里
 `--recount-only` 与被核对的 `W8_OWNED` 在**同一个文件**里——自己对自己的清单做差集是恒真判据
 （[[台账 §56.3 的归属拆分]] 之外另一次同源陷阱）。临时脚本那次有价值，恰恰因为它是**手抄的第二份**；
 这种一次性的独立核对做完就该把结论留在这里，而不是把"自己比自己"固化成门禁。
+
+================================================================================
+J. R7（--require-each=IT）：把"IT 是不是每个都跑了"从手工数字换成跟着代码走
+================================================================================
+J-0) 为什么 R5 不够：`--min-suffix=30` 是我手抄的数
+R5 只数"报告有几份"。树里多出一个从没被跑到的 `*IT.java` 时，份数不变、R5 不红、
+也没有任何地方提醒"少了一个"。也就是说"IT 全跑到了"这句话可以是真的也可以是假的，
+而 CI 输出一模一样。R7 的分母改成"现扫 `src/test/java` 下有几个 `*IT.java`"。
+
+J-1) 真 IT 树（../w8-ci，HEAD=c37bb208 全量跑过）→ 绿，37↔37
+$ node scripts/v2/assert-surefire-ran.mjs --root=../w8-ci/server-v2 --only=feige-bootstrap       --require-each=IT --require-suffix=IT --min-suffix=30 --min-tests=150 --max-skipped=2       --since=2026-09-21T07:05:00Z
+  ✓ feige-bootstrap R7：现扫 *IT.java 37 个 → 有报告 37 个
+  ✓ feige-bootstrap  tests=188 failures=0 errors=0 skipped=2 (37 份报告)
+  合计：… / 类名后缀 "IT" 命中 37 份 / R7 现扫 *IT.java 37 个、缺报告 0 个      exit=0
+
+J-2) 红路径：往那棵树里放一个从没跑过的源文件 → R7 点名它，R5 仍绿
+$ echo 'class FreshNeverRunIT {}' > ../w8-ci/…/src/test/java/com/feige/v2/bootstrap/e2e/FreshNeverRunIT.java
+$ … 同一批参数 …
+  ✗ feige-bootstrap R7：现扫 *IT.java 38 个 → 有报告 37 个，缺 1 个
+  合计：… / 类名后缀 "IT" 命中 37 份 / R7 现扫 *IT.java 38 个、缺报告 1 个
+  ✗ R7 模块 feige-bootstrap 的源文件 com.feige.v2.bootstrap.e2e.FreshNeverRunIT 没有对应报告   exit=1
+⇒ 注意那行"类名后缀 IT 命中 37 份"：**R5 在这一刻是绿的**（37 ≥ 30），只有 R7 红。
+   这就是两条判据的分工，也是"手工份数下限"挡不住的那一族。
+   （那个假源文件跑完立刻删掉了：`ls` 确认 No such file；没留任何痕迹在那棵树上。）
+
+J-3) 自证分母 9 → 12 条
+$ node scripts/v2/assert-surefire-ran.mjs --self-test          exit=0
+ok    R7：源文件与报告一一对应时放行 → 命中 "（无）"（期望 无违规）
+ok    R7：新加的 IT 源文件没有报告 → 红 → 命中 "R7 模块 feige-bootstrap 的源文件 com.feige.v2.a.ThirdFreshIT 没有对应报告…"（期望 R7）
+ok    R7：同一棵树在只数份数的 R5 下是绿的（展品：要 R7 红且不得含 R5） → 命中 "R7 …"（期望 R7，且不得含 R5）
+自证分母：12 条场景，0 条不符
+第三条是这条判据的核心：它同时要求 **R7 命中** 且 **R5 不得出现** ——
+只写"R7 会红"是不够的，那可能只是 R5 一起红而已。

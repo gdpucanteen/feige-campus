@@ -146,14 +146,17 @@ jobs:
       # 设 groups、并把 **/*IT.java 加进 includes 的那把钥匙（server-v2/pom.xml 的注释同款口径）。
       - name: 单元 + 真库 IT（Testcontainers MySQL / RabbitMQ / Redis）
         run: mvn -B -ntp -Pintegration test
-      # 真库 IT 全部集中在 feige-bootstrap（当前 37 个 *IT.java），所以这里只点名它：
-      # 既挡住"IT 一条没跑也绿"，又不因"别的模块没有 IT"这种既有形状误报。
-      # --require-suffix=IT 是必需的：只跑过单测的树上 bootstrap 也有 169 例、模块名也对，
-      # 光看例数会过关（本轮本地仿真真撞到这一条）。
+      # 真库 IT 全部集中在 feige-bootstrap，所以这里只点名它：既挡住"IT 一条没跑也绿"，
+      # 又不因"别的模块没有 IT"这种既有形状误报。
+      # 两条后缀判据各管一件事，缺一条就有对应的假绿：
+      #   R5 --require-suffix=IT —— 只跑过单测的树（bootstrap 也有 169 例、模块名也对）必须红；
+      #   R7 --require-each=IT   —— 树里每个 *IT.java 都要有一份报告，"新加一个 IT 却没跑到"
+      #                            在只数份数的 R5 下是隐形的，这条把分母换成源文件数，
+      #                            因此不需要谁去维护"--min-suffix=30"那个手工数字。
       - name: IT 真的跑到了例数（不是 BUILD SUCCESS 的空转）
         if: always()
         working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --min-tests=150 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
+        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
 
   v2-frontend:
     name: V2 前端契约与类型
