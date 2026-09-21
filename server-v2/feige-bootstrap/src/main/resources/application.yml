@@ -13,8 +13,15 @@ spring:
     virtual:
       enabled: true          # Java 21 虚拟线程：WS/SSE 与 Outbox worker 共用平台线程池时避免饥饿
   datasource:
-    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/feige_campus_v2?useSSL=true&serverTimezone=UTC&characterEncoding=utf8&rewriteBatchedStatements=true
-    username: ${FEIGE_APP_DB_USER:feige_app}
+    # 缺省 URL 与三个部署面（docker-v2 / k8s base / k8s overlays）逐字一致：
+    # serverTimezone 必须是 Asia/Shanghai —— 库的 default-time-zone 是 +08:00（docker-v2/mysql/conf.d/my.cnf），
+    # 而这里写 UTC 会把 DATETIME 读写整体错开 8 小时（凌晨窗口的账本与游标分页最先中招）。
+    # 全仓其余 20+ 条 jdbc URL 也都是 Asia/Shanghai，UTC 这一条是孤例。
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/feige_campus_v2?useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8&rewriteBatchedStatements=true
+    # 默认值取 docker-v2 与 k8s 两处实际创建的那个账号名。写 feige_app 时本地裸跑
+    # （只给 DB_HOST/DB_PORT，不覆盖 URL/用户名）会连到一个仓库里任何脚本都不创建的账号上，
+    # 失败信息只有 1045，看不出是配置在指一个不存在的名字。
+    username: ${FEIGE_APP_DB_USER:feige_v2_app}
     password: ${FEIGE_APP_PASSWORD:}
     hikari:
       maximum-pool-size: ${DB_POOL_MAX:20}
@@ -50,7 +57,10 @@ spring:
   rabbitmq:
     host: ${RABBIT_HOST:127.0.0.1}
     port: ${RABBIT_PORT:5672}
-    username: ${RABBIT_USER:feige}
+    # 缺省名与 docker-v2/k8s-v2 实际创建的账号一致（compose 侧用 SPRING_RABBITMQ_USERNAME 覆盖，
+    # 键名还不同：这里是 RABBIT_USER，清单里是 RABBITMQ_USER）。裸跑时若沿用 feige，
+    # 报错只会是"PLAIN login refused: user 'feige'"，看不出这个名字根本没人创建。
+    username: ${RABBIT_USER:feige_v2}
     password: ${RABBITMQ_PASSWORD:}
     listener:
       simple:
