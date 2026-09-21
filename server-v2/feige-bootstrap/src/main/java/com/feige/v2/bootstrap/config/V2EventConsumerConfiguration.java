@@ -22,11 +22,10 @@ import org.springframework.context.annotation.Configuration;
  * 事件消费侧装配（HANDOFF §15.7.7 的"listener 容器 + InboxConsumerTemplate 调用 + 手动 ACK"）。
  *
  * <p><b>订阅制 = 登记制</b>：容器只为 {@link InboxEventDispatcher#handledQueues()} 里的队列启动。
- * 当前 V2 还没有任何事件类型的<b>业务处理器</b>迁入（{@code NotificationApplicationService#notifyRecipient}
- * 等入口的领域调用方属于 Task 9/10），所以本装配启动时注册表为空、容器数为 0，并打一条 WARN
- * 点名全部 8 条工作队列"有拓扑无处理器"——这与资金 worker"没有出口不领取"同一条纪律：
- * 收下却没人处理的事件，要么被静默 ACK（丢事实），要么在队列里空转。
- * 业务处理器落地时，向 {@link #eventConsumerRegistry} 登记一行即可上线对应队列的消费。
+ * 登记处只有一个：{@link V2EventBusinessHandlerConfiguration}（往本文件加登记是无效的，那边才是
+ * 注入 dispatcher 的那一份）。没被任何处理器覆盖的工作队列会在启动时打一条 WARN 点名——
+ * 这与资金 worker"没有出口不领取"同一条纪律：收下却没人处理的事件，
+ * 要么被静默 ACK（丢事实），要么在队列里空转。
  *
  * <p>ACK 协议见 {@link RabbitAckProtocol}：PROCESSED/DUPLICATE/DEAD → ack，
  * RETRY → nack(requeue=true)（quorum 队列的 x-delivery-limit 兜底，超限进 DLX）。
@@ -48,14 +47,13 @@ public class V2EventConsumerConfiguration {
     }
 
     /**
-     * 事件处理器登记表。当前为空是<b>如实陈述</b>：还没有任何事件类型的消费者迁入 V2。
-     * 登记形如 {@code registry.register("feige.v2.notify.queue", "CommentCreated", envelope -> ...)}。
+     * 事件分发器。登记表的<b>唯一</b>来源是
+     * {@link V2EventBusinessHandlerConfiguration#businessEventConsumerRegistry}。
+     *
+     * <p>本文件过去还自带一份"空登记表"Bean，而那边用 {@code @Primary} 覆盖它——于是照着旧注释
+     * 往这份里加一行的人会被静默吞掉（注入 dispatcher 的从来不是它）。整份删掉：
+     * 登记处只有一份这件事，现在由编译期而不是注释保证。
      */
-    @Bean
-    InboxEventDispatcher.Registry eventConsumerRegistry() {
-        return new InboxEventDispatcher.Registry();
-    }
-
     @Bean
     InboxEventDispatcher inboxEventDispatcher(InboxConsumerTemplate template,
                                                InboxEventDispatcher.Registry registry) {
@@ -65,21 +63,25 @@ public class V2EventConsumerConfiguration {
         unhandled.removeAll(handled);
         if (!unhandled.isEmpty()) {
             log.warn("事件队列 {} 有拓扑但没有业务处理器，消费容器不订阅（事件留在 broker 里可见）："
-                    + "补齐消费者后向 eventConsumerRegistry 登记", unhandled);
+                    + "补齐消费者后在 V2EventBusinessHandlerConfiguration 登记一行", unhandled);
         }
         return dispatcher;
     }
 
     /**
      * 手动 ACK 的消费容器：只为已登记队列各起一个容器；拓扑里 {@code x-single-active-consumer}
-     * 的约定由 definitions.json 承担，容器侧用单消费者与它对齐。容器实现 SmartLifecycle，
-     * 由 Spring 决定启停，这里绝不手动 start。队列拓扑的唯一事实源是 definitions.json，
-     * 这里不重复声明（也就不依赖 RabbitAdmin Bean）。
+     * 的约定由 definitions.json 承担，容器侧用单消费者与它对齐。队列拓扑的唯一事实源是
+     * definitions.json，这里不重复声明（也就不依赖 RabbitAdmin Bean）。
+     *
+     * <p><b>为什么是一颗 SmartLifecycle 壳而不是把容器列表暴露成 Bean</b>（W8-E2E-P0-2）：
+     * {@code @Bean List<SimpleMessageListenerContainer>} 在 Spring 眼里是"一个 List 类型的 Bean"，
+     * LifecycleBeanPostProcessor 只认 {@code instanceof Lifecycle} 的 Bean——List 里的容器
+     * 永远不会被 start()，事件留在 broker 里无人消费。壳统一 start/stop，容器不进容器表。
      */
     @Bean
-    List<SimpleMessageListenerContainer> eventListenerContainers(ConnectionFactory connectionFactory,
-                                                                 InboxEventDispatcher dispatcher,
-                                                                 RabbitEventConsumer consumer) {
+    org.springframework.context.SmartLifecycle eventConsumerLifecycle(ConnectionFactory connectionFactory,
+                                                                      InboxEventDispatcher dispatcher,
+                                                                      RabbitEventConsumer consumer) {
         List<SimpleMessageListenerContainer> containers = new ArrayList<>();
         for (String queueName : dispatcher.handledQueues()) {
             SimpleMessageListenerContainer container = new SimpleMessageListenerContainer(connectionFactory);
@@ -108,7 +110,26 @@ public class V2EventConsumerConfiguration {
             });
             containers.add(container);
         }
-        return containers;
+        return new org.springframework.context.SmartLifecycle() {
+            private volatile boolean running;
+
+            @Override
+            public void start() {
+                containers.forEach(SimpleMessageListenerContainer::start);
+                running = true;
+            }
+
+            @Override
+            public void stop() {
+                containers.forEach(SimpleMessageListenerContainer::stop);
+                running = false;
+            }
+
+            @Override
+            public boolean isRunning() {
+                return running;
+            }
+        };
     }
 
     private static void basicNackQuietly(Channel channel, long tag) {

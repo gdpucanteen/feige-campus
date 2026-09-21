@@ -25,10 +25,10 @@ import com.feige.v2.platform.search.SearchPort;
  *   <li>upsert：镜像有文档 → 写入读别名；镜像已没有（事件在途期间内容被删/退出索引）
  *       → 向镜像收敛执行删除，而不是报错——镜像才是真值；</li>
  *   <li>delete：直接按别名删除。</li>
- *   <li>ES 不可用：{@link SearchPort.SearchUnavailableException} 原样上抛——在
- *       {@code InboxConsumerTemplate} 的分类里是可重试失败，事件 nack 重回队列
- *       （quorum 队列 x-delivery-limit 兜底进 DLQ）。ES 接入前后行为一致，
- *       绝不把"没写成"伪装成"已收敛"。</li>
+ *   <li>ES 不可用（{@code available()=false}，系统一等部署形态：读侧整体降级到镜像）：
+ *       记账跳过索引写（summary 带 degraded 标记）。此前的口径是原样上抛让事件可重试，
+ *       但无 ES 部署里那个"可重试"永远等不来 ES，每个发布事件都会 RETRY→死信刷屏；
+ *       ES 回归后的收敛性由 IndexBuildRun 全量重建承担，不靠死等。</li>
  * </ul>
  *
  * <p>幂等：upsert/delete 都是幂等操作，叠加 Inbox（eventId）判重，重放安全。
@@ -59,6 +59,9 @@ public final class SearchIndexMirrorHandler {
 
     public String onIndexDelete(DomainEventEnvelope<?> envelope) throws SearchPort.SearchUnavailableException {
         PublicId contentId = contentIdOf(envelope);
+        if (!portReachable()) {
+            return "index-delete:degraded-mirror-only:" + contentId.value();
+        }
         port.delete(contentId);
         return "index-delete:" + contentId.value();
     }
@@ -95,6 +98,9 @@ public final class SearchIndexMirrorHandler {
             return convergeUpsert(envelope, "content-state-published");
         }
         PublicId contentId = contentIdOf(envelope);
+        if (!portReachable()) {
+            return "content-state-delete:degraded-mirror-only:" + contentId.value();
+        }
         port.delete(contentId);
         return "content-state-delete:" + toStatus + ":" + contentId.value();
     }
@@ -102,6 +108,12 @@ public final class SearchIndexMirrorHandler {
     private String convergeUpsert(DomainEventEnvelope<?> envelope, String action)
             throws SearchPort.SearchUnavailableException {
         PublicId contentId = contentIdOf(envelope);
+        // ES 未接入/不可用是系统显式支持的一等部署形态（ES_ENABLED=false → 读侧整体降级到镜像）：
+        // 此时索引写无从谈起，也不允许让每个发布事件都永久 RETRY→死信刷屏。镜像即真值，
+        // 记账跳过；ES 回归后由 IndexBuildRun 全量重建，不丢收敛性。
+        if (!portReachable()) {
+            return action + ":degraded-mirror-only:" + contentId.value();
+        }
         Optional<SearchDocument> document = mirror.find(contentId);
         if (document.isPresent()) {
             port.indexBatch(readAlias, List.of(document.get()));
@@ -109,6 +121,11 @@ public final class SearchIndexMirrorHandler {
         }
         port.delete(contentId);
         return action + ":converged-delete:" + contentId.value();
+    }
+
+    /** 端口健康位：false 即读侧降级形态，索引写按"镜像即真值"记账跳过。 */
+    private boolean portReachable() {
+        return port.available();
     }
 
     /** content 域 {@code ContentStatus} 的镜像白名单（封闭集合），外值即契约漂移。 */

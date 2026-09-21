@@ -14,7 +14,6 @@ import java.util.stream.StreamSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -180,19 +179,7 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("消费闭环缺口：容器 Bean 是 List（生命周期看不见）＋ 注册表为空（无人消费）")
-    @Disabled("W8-E2E-P0-2（真进程实证，非推断）——同一件事上有**两层**独立阻塞，修一层不够：\n"
-            + "① V2EventConsumerConfiguration#eventListenerContainers 返回 List<SimpleMessageListenerContainer>，"
-            + "DefaultLifecycleProcessor 按 getBeanNamesForType(Lifecycle.class) 找 Bean，"
-            + "List 这个 Bean 本身不实现 Lifecycle（集合元素类型只在注入点解析时才被展开），所以容器从未 start()。"
-            + "现场：handledQueues=[trade,search,notify] 三条已登记、事件已 PUBLISHED 进 feige.v2.search.queue，"
-            + "而 context.getBeanNamesForType(SimpleMessageListenerContainer)=[]、30s 内 inbox_event 仍 0 行。\n"
-            + "② 更前面的一层：eventConsumerRegistry() 是**刻意留空**的（Task 8/9 的业务消费方还没接），"
-            + "因此就算 ① 修好、容器起了，也没有任何 handler 会把事件落到 inbox。"
-            + "本用例的断言面是 inbox_event 出现消费事实，所以两层都要有人动。\n"
-            + "此前无人发现是因为 events.transport 的 dev 缺省是 memory，而 EventDeliveryIT 用 basicGet 手工驱动。\n"
-            + "归属：①= W5（事件总线：每队列一个 Bean，或一个 SmartLifecycle 壳统一 start/stop）；"
-            + "②= Task 8/9 的消费方登记。两层都修好后去掉本注解即成为常驻回归。")
+    @DisplayName("消费闭环：容器 SmartLifecycle 启停 + 业务处理器登记 → 事件落 inbox 且 PROCESSED（P0-2 常驻回归）")
     @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
     void consumedEventLandsInInbox() {
         Session author = registerAndLogin(SCHOOL_A);
