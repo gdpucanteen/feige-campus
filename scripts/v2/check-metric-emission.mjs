@@ -537,7 +537,7 @@ function gateThresholdAgreement(repo) {
  */
 function dashboardStepBinding(repo) {
     const out = { items: 0, steppedPanels: 0, docMetrics: [], missingPanel: [], stepDrift: [],
-        undocumented: [], redNotPaged: [], noRedRule: [] };
+        undocumented: [], redNotPaged: [], noRedRule: [], titleDrift: [] };
     const obsPath = join(repo, 'docs/architecture-v2/OBSERVABILITY.md');
     const obs = existsSync(obsPath) ? read(obsPath) : '';
     const at = obs.indexOf('## 5.');
@@ -567,8 +567,11 @@ function dashboardStepBinding(repo) {
     out.items = items.length;
     out.docMetrics = [...new Set(items.flatMap((i) => i.names))];
 
-    /** 看板里"配了非 base 档位"的面板：档位值 + 它引用的指标名。 */
+    /** 看板里"配了非 base 档位"的面板：档位值 + 它引用的指标名。
+     *  顺带收一份 `titled`：**标题里带比较号的数**（真仓现读只有一格 `最老未投递事件（秒，>300 …）`）——
+     *  那是同一个阈值的第五份抄本，R14 的其余判据都覆盖不到它（它既不是 §5 的一条读数，也不是面板档位）。 */
     const panels = [];
+    const titled = [];
     const dashDir = join(repo, 'docker-v2/monitoring/grafana/dashboards');
     if (existsSync(dashDir)) {
         for (const f of walk(dashDir, (p) => /\.json$/.test(p))) {
@@ -580,10 +583,13 @@ function dashboardStepBinding(repo) {
                     || (p.fieldConfig && p.fieldConfig.defaults && p.fieldConfig.defaults.thresholds
                         && p.fieldConfig.defaults.thresholds.steps) || [])
                     .filter((s) => s && s.value != null);
-                if (!steps.length) continue;
                 const expr = (p.targets || []).map((t) => t.expr || '').join(' ');
                 const names = [...new Set([...expr.matchAll(metricToken())].map((m) => norm(m[0])))];
-                panels.push({ who: `${rel} · ${p.title || p.id}`, values: steps.map((s) => Number(s.value)), names });
+                const who = `${rel} · ${p.title || p.id}`;
+                if (steps.length) panels.push({ who, values: steps.map((s) => Number(s.value)), names });
+                // 只吃"比较号 + 数"（`> 300` / `≥ 300`）；`（5m 增量，必须为 0）` 那种没有号的不算声明阈值
+                const tn = [...String(p.title || '').matchAll(/[>≥]\s*([0-9]+(?:\.[0-9]+)?)/g)].map((m) => Number(m[1]));
+                if (tn.length) titled.push({ who, titleNums: tn, values: steps.map((s) => Number(s.value)), names });
             }
         }
     }
@@ -623,6 +629,23 @@ function dashboardStepBinding(repo) {
     for (const p of panels) {
         if (!p.names.some((n) => out.docMetrics.includes(n))) {
             out.undocumented.push(`${p.who}：配了档位 ${p.values.join('/')}，但 §5 的读数单里没有这条指标（${p.names.join('、') || '读不到指标名'}）`);
+        }
+    }
+    /** 标题里那句"（秒，>300 …）"：第五份抄本。允许的来源与其余判据同源——面板自己的档位、
+     *  §5 给同一指标的数、引用同一指标的规则常数（含 `> n` 的下一档）。都对不上就是手抄漏了一处。 */
+    for (const t of titled) {
+        const fromDoc = items.filter((i) => i.names.some((n) => t.names.includes(n)))
+            .flatMap((i) => i.declared.map((d) => d.val));
+        const fromRule = rules
+            .filter((r) => t.names.some((n) => r.exprNames.has(n) || r.exprNames.has(n + '_total')))
+            .flatMap((r) => (r.nums || []).map((n) => n.val));
+        for (const n of t.titleNums) {
+            const okHere = t.values.includes(n) || fromDoc.includes(n) || agrees(fromRule, n);
+            if (!okHere) {
+                out.titleDrift.push(`${t.who}：标题写着 >${n}，但这个数既不是本面板的档位（${t.values.join('/') || '无'}）、`
+                    + `也不在 §5 给同一指标的读数里（${fromDoc.join('/') || '无'}`
+                    + `），也不是引用该指标的告警规则常数（${[...new Set(fromRule)].join('/') || '无'}）——第五份抄本没跟上`);
+            }
         }
     }
     return out;
@@ -1136,19 +1159,25 @@ const FIXTURES = [
       dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 500] }]),
       r14Mutate: true,
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0 } },
+    { id: 'R14 面板标题里那句 >320 与档位/§5/规则常数全对不上 → titleDrift（第五份抄本没跟上）',
+      obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>100 黄、>300 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 300\n',
+      dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 300], title: '最老积压（秒，>320 破 RPO）' }]),
+      expectGaps: ['feige_v2_fixture_backlog'],
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 1 } },
     { id: 'R14 面板偷偷改了红档数字 → stepDrift（盯屏看到的颜色与读数单不是一回事）',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
       dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 450] }]),
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 1, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 1, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0 } },
     { id: 'R14 §5 点名的指标看板上根本没有面板 → missingPanel',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>500 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
       dashboard: '{"panels":[]}',
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 0, missingPanel: 1, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+      expectR14: { items: 1, steppedPanels: 0, missingPanel: 1, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0 } },
     { id: 'R14 面板配了档位但 §5 没这条读数 → undocumented（读数单不再是全貌）',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>500 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
@@ -1157,29 +1186,29 @@ const FIXTURES = [
           { expr: 'max(feige_v2_fixture_other)', steps: [7] },
       ]),
       expectGaps: ['feige_v2_fixture_backlog', 'feige_v2_fixture_other'],
-      expectR14: { items: 1, steppedPanels: 2, missingPanel: 0, stepDrift: 0, undocumented: 1, redNotPaged: 0, noRedRule: 0 } },
+      expectR14: { items: 1, steppedPanels: 2, missingPanel: 0, stepDrift: 0, undocumented: 1, redNotPaged: 0, noRedRule: 0, titleDrift: 0 } },
     { id: 'R14 读数单与面板都说 900 变红，但规则是 500 才响 → redNotPaged（看板比找人更晚）',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>900 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
       dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [900] }]),
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 1, noRedRule: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 1, noRedRule: 0, titleDrift: 0 } },
     { id: 'R14 红档那个指标根本没有规则引用 → 只提示不判红（空白指标由 R4 钉发射面）',
       obs: SECTION5('`max(feige_v2_fixture_norule)`（>500 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureUnrelated\n  expr: feige_v2_fixture_metric > 0\n',
       dashboard: dashStepped([{ expr: 'max(feige_v2_fixture_norule)', steps: [500] }]),
       expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_norule'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 1 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 1, titleDrift: 0 } },
     { id: 'R14 "1=已停写"这种没有颜色字的档位也要吃（真文档 §5 第四条就是这个形状）',
       obs: SECTION5('`max(feige_v2_fixture_switch)`（1=已停写）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureUnrelated\n  expr: feige_v2_fixture_metric > 0\n',
       dashboard: dashStepped([{ expr: 'max(feige_v2_fixture_switch)', steps: [1] }]),
       expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_switch'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0 } },
     { id: 'R14 §5 只有散文（"每 60s 记录一次"）→ 一条读数都不吃，分母 0 要能被判成无效而不是通过',
       obs: SECTION5('窗口内每 60s 记录一次四个读数到 transcript.txt。'), java: 'class T{}\n',
       alerts: 'groups: []\n', dashboard: '{"panels":[]}', expectGaps: [],
-      expectR14: { items: 0, steppedPanels: 0, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+      expectR14: { items: 0, steppedPanels: 0, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0 } },
 ];
 
 /** alertmanager.yml 的最小形状：声明 declaredReceiver，路由用 usedReceiver，抑制点 alertName，子路由用 severity，webhook 指向 host。 */
@@ -1245,7 +1274,7 @@ function SECTION5(...items) {
 function dashStepped(list) {
     return JSON.stringify({
         panels: list.map((x, i) => ({
-            id: i + 1, type: 'stat', title: `p${i + 1}`,
+            id: i + 1, type: 'stat', title: x.title || `p${i + 1}`,
             datasource: { type: 'prometheus', uid: 'feige-v2-prometheus' },
             targets: [{ refId: 'A', expr: x.expr }],
             thresholds: {
@@ -1531,7 +1560,7 @@ function selfTest() {
                 items: r.r14.items, steppedPanels: r.r14.steppedPanels,
                 missingPanel: r.r14.missingPanel.length, stepDrift: r.r14.stepDrift.length,
                 undocumented: r.r14.undocumented.length, redNotPaged: r.r14.redNotPaged.length,
-                noRedRule: r.r14.noRedRule.length,
+                noRedRule: r.r14.noRedRule.length, titleDrift: r.r14.titleDrift.length,
             };
             const ok14 = JSON.stringify(got) === JSON.stringify(fx.expectR14);
             if (!ok14) failed++;
@@ -1677,6 +1706,7 @@ if (process.argv.includes('--self-test')) {
     for (const k of r.r14.undocumented) console.error(`R14 面板配了阈值档但 §5 没有这条读数（盯屏的人没有出处可依）：${k}`);
     for (const k of r.r14.redNotPaged) console.error(`R14 §5 的红档与告警规则常数不是同一个数：${k}`);
     for (const k of r.r14.noRedRule) console.log(`R14 提示：${k}`);
+    for (const k of r.r14.titleDrift) console.error(`R14 面板标题里的阈值数与其余抄本不一致（第五处手抄）：${k}`);
     const bad = {
         R4: r.newGaps.length + r.staleBaseline.length,
         R5: r5.missing.length + r5.extra.length + (r5.noSection ? 1 : 0),
@@ -1691,7 +1721,7 @@ if (process.argv.includes('--self-test')) {
         R13: (r.r13.missing ? 1 : 0) + r.r13.danglingReceiver.length + r.r13.deadAlertName.length
             + r.r13.unknownSeverity.length,
         R14: (r.r14.items ? 0 : 1) + r.r14.missingPanel.length + r.r14.stepDrift.length
-            + r.r14.undocumented.length + r.r14.redNotPaged.length,
+            + r.r14.undocumented.length + r.r14.redNotPaged.length + r.r14.titleDrift.length,
     };
     if (Object.values(bad).some((n) => n)) {
         console.error(`按规则计的红数：${Object.entries(bad).filter(([, n]) => n).map(([k, n]) => `${k}=${n}`).join(' ')}`);
@@ -1711,7 +1741,7 @@ if (process.argv.includes('--self-test')) {
         + `；R12 ${r.r12.rules} 条规则各自的 runbook 指针路径、锚点、落点逐条走通`
         + `；R13 alertmanager 的 ${new Set(r.r13.referenced).size} 个接收器引用、`
         + `${new Set(r.r13.alertNames).size} 个 alertname 匹配器、${new Set(r.r13.severities).size} 个 severity 值全部落在规则面上`
-        + `；R14 §5 的 ${r.r14.items} 条读数与看板 ${r.r14.steppedPanels} 个带档位的面板逐档相等`
+        + `；R14 §5 的 ${r.r14.items} 条读数与看板 ${r.r14.steppedPanels} 个带档位的面板逐档相等，标题里的比较号也一并核过`
         + `（红档与规则常数同一口径，${r.r14.noRedRule.length} 条无规则指标只提示）`);
     console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
         + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
