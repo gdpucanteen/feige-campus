@@ -629,16 +629,23 @@ Maven 3.9.16 `-o`）。§21 那句"本轮未重跑"按原样留着不涂改，�
   那正是 VC-175 抓到的 `/bin/bash^M: bad interpreter` 静默失效形状；`.gitattributes`
   只保下一次检出，保不了磁盘上已有的副本 ⇒ 逐泳道动作，登记 X-17。V2 交付面（`docker-v2/`、
   `k8s-v2/`、`scripts/v2/`）实测不在名单里。
-- **node 门禁复跑的 runtime 换了**：本机 node 现为 **v26.4.0**，而 CI 钉 `NODE_VERSION: '22'`
-  （node22 便携版本轮不存在）。所以 §20/§21 里"在 CI 钉的运行时上跑过"这句话**对 2026-09-21
-  这一轮不成立**，本轮只在 v26 下复跑过 7 个脚本（都只用 `node:*` 内置模块）。
-  三条空旗标（`assert-v2-only` / `check-schema-catalog` / `check-contract-sync` 的 `--selftest`
-  输出与裸跑逐字节相同）照旧，仍归 X-15；`check-gate-runtime` 裸跑 exit=1 点名 6 条也是按设计。
+- **node 门禁复跑的 runtime（本条已被收尾轮更正，原文照留便于追溯）**：下面这段是 §22 当时写的 ——
+  "本机 node 现为 **v26.4.0**，而 CI 钉 `NODE_VERSION: '22'`（node22 便携版本轮不存在）。
+  所以 §20/§21 里'在 CI 钉的运行时上跑过'这句话对 2026-09-21 这一轮不成立，本轮只在 v26 下复跑过
+  7 个脚本"。**括号里那句是错的**：便携版一直在 `C:/Users/Admin/node22/node-v22.18.0-win-x64/`
+  （`…/node.exe -v` → v22.18.0），我把"没在 PATH 上"当成了"不存在"，判据只用了 `which -a node`。
+  ⇒ 结论也要反过来：那 7 个脚本后来在 **v22.18.0 下逐条重跑过，每一格 exit code 与 v26 相同**
+  （读数见 `docs/evidence/VC-175/final-verification.txt` §5 末），所以 §20/§21 那句"在 CI 钉的
+  运行时上跑过"对本轮**成立**，当时收回去收早了。三条空旗标（`assert-v2-only` /
+  `check-schema-catalog` / `check-contract-sync` 的 `--selftest` 输出与裸跑逐字节相同）照旧，仍归 X-15；
+  `check-gate-runtime` 裸跑 exit=1 点名 6 条也是按设计（两个运行时下都是 6 条）。
 - **豁免清单鉴别力**：`node docs/evidence/VC-175/mutate-contract-exemptions.cjs` 复跑 **4/4**
   按期望检出、探针失效/未还原 0 项，跑完工作树干净。
-- **没跑什么（照旧如实）**：B-4（staging/生产）仍未关；`--profile mysql-ha` 整链、
-  outbox→rabbit 真投递、`backup-v2.sh` 产物链、k8s-v2 形态、ES profile、多副本共享扣桶、
-  以及 CI 的 v2-purity 在 node 22 下的复跑。
+- **没跑什么（照旧如实）**：B-4（staging/生产）仍未关；k8s-v2 形态、ES profile、多副本共享扣桶
+  仍未跑；`--profile mysql-ha` 整链与 `backup-v2.sh` 产物链当时没跑 —— **同一天晚些时候两条都跑穿了**
+  （见 §23、§24，各带缺陷清单，这句保留只为标记 §22 当时的边界）。
+  "CI 的 v2-purity 在 node 22 下的复跑"这一格也已部分作废：门禁脚本本身已在 v22.18.0 下逐条重跑，
+  没跑的只剩**那个作业作为 CI 一步跑起来的样子**（它缺 install 步 = X-12，与 node 版本无关）。
 
 ## 23. 2026-09-21 L8 第七轮（mysql-ha 真演练）：§22 那句"没跑"当天就被自己推翻，一次跑出四个缺陷
 
@@ -771,6 +778,21 @@ Maven 3.9.16 `-o`）。§21 那句"本轮未重跑"按原样留着不涂改，�
   `feige_v2_app` 等账号口令不会跟着变 —— env 与卷对不上时，栈会以"容器起得来、应用连不上"留着。
   （另记一个踩坑事实：redis 容器里的变量名是 `REDIS_PASSWORD_CLI`，不是 `REDIS_PASSWORD`；
   我第一次探测就是拿 `REDIS_PASSWORD` 去读，读出空值、`redis-cli` 回 NOAUTH，差点误报成"口令丢了"。）
+- **更正 4（X-18 整体作废，本轮最该记的一条）**：上一卡我登记了"本机已经没有 node 22 可跑
+  （`which -a node` 只有 v26.4.0）⇒ §20/§21 那句'在 CI 钉的运行时上跑过'对收尾轮不成立"，
+  还顺手建议 L1"给泳道固定一份 node 22"。**这句是错的**，而且错在判据上：`which -a node` 只证明
+  "不在 PATH 上"，不证明"不存在"。收尾轮清 Temp 时反查了一下，便携版一直在
+  `C:/Users/Admin/node22/node-v22.18.0-win-x64/`（`…/node.exe -v` → **v22.18.0**），
+  而**本仓上一轮留下的证据 `eol-anchor-and-node22.txt:68` 就用过它** —— 等于我自己写下的东西
+  推翻我自己写下的结论。真实状况只是"这一次忘了加前缀"，而那正是环境备忘里写明"别再踩第三次"
+  的同一条（第一次栽在拼错前缀，第二次栽在逐条发命令没人断言）。
+  ⇒ 三条动作：**(1)** 7 条门禁全部加前缀在 **v22.18.0** 下逐条重跑，每一格 exit code 与 v26 相同
+  （读数进 `final-verification.txt` §5 末），所以"在 CI 钉的运行时上跑过"这句**恢复成立**，
+  §22 里那句"收回去"已就地更正；**(2)** X-18 从"请 L1 处置"改成"L8 自查、无需任何动作"，
+  连带撤回"给泳道固定一份 node 22"的建议（机器上本来就有）；**(3)** 把纪律从"记得加前缀"
+  改成动作：**验证序列的第一条命令就是 `node -v` 并把输出带进当轮**，
+  以及"否定性结论不许只用一次 `which`/`grep` 的空输出来支撑"——与 X-12 那条
+  "门禁声明了作业不提供的依赖"是同一形状，只是这次我判断的对象是环境而不是代码。
 - **容器处置与它的前置判据**：只 `docker stop` 我那三个（mysql / redis / rabbitmq），
   **没 down、没删卷** —— `feige-v2_v2_rabbitmq_data` 建于 09-19 早于本会话，卷属于 project
   `feige-v2` 的共用面，不是 L8 一家产物，所以不碰。stop 前先取了三条"停它不影响别人"的读数：
@@ -793,6 +815,9 @@ Maven 3.9.16 `-o`）。§21 那句"本轮未重跑"按原样留着不涂改，�
   `check-gate-runtime` exit 1 且**恰好 6 项**、与 X-15 登记的条数逐条相符（不是新增红），
   它的 `--selftest` 仍然通过；`verify-import-parity` 裸调用按设计回 usage（exit 2，
   要 `<manifest.json>` 或 `--selftest`），而"没有任何作业调用它"本来就是 X-15 的第③条。
+  ⇒ 更正 4 之后这一格补了双运行时：同一套 **7 条裸跑 + 7 条 `--selftest`** 在
+  **v26.4.0 与 v22.18.0 各跑一遍**，逐格 exit code 相同（v22 下也是 4 绿 + `check-gate-runtime`
+  同样 6 项 + `verify-import-parity` 裸跑同样 usage 2）。
 - **本轮仍未**（别从上面推）：没有真起重建一遍 docker-v2 栈（§25 那条三步做法只把命令形状用
   临时 probe env 跑过 `docker compose config -q` → exit 0，"照这三步起得来"是推的不是实测的）；
   X-19 只在采集器与 Prometheus API 上取证，没有在生产侧验证；`feige-v2` 那三个容器停在原地，

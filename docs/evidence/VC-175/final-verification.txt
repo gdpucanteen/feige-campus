@@ -8,9 +8,17 @@ VC-175 / B-3 收尾复验：全量 reactor、真容器 IT、合并就绪对账
       是 core.autocrlf=true 的 stat 假红，不是内容差）。
 Java：openjdk 21.0.11 2026-04-21 LTS（Adoptium jdk-21.0.11.10-hotspot）
 Maven：Apache Maven 3.9.16，参数带 `-o`（离线，仓库内已装依赖）
-node：v26.4.0 —— 注意与 CI 钉的 `NODE_VERSION: '22'` 不同版本；本机 node22 便携版本轮不存在
-      （`which -a node` 只有 C:/Program Files/nodejs）。所以 §5 的绿灯证明的是"v26 下成立"，
-      不能替 v22 背书；这 7 个脚本只用 `node:*` 内置模块，反向（用了 v26 新 API）的风险已逐文件排除。
+node：v26.4.0（本节首次跑出来的 runtime）。【2026-09-21 收尾轮更正】这里原先写着"本机 node22
+      便携版本轮不存在（`which -a node` 只有 C:/Program Files/nodejs）"—— 那句是**错的**：
+      它把"没在 PATH 上"当成了"不存在"。便携版一直在 `C:/Users/Admin/node22/node-v22.18.0-win-x64/`
+      （实测 `…/node.exe -v` → **v22.18.0**），本仓另一份证据 §20 还用它跑过。
+      补判据的方式不是引用而是复跑：把这层前缀加进 PATH 后，§5 那 7 条门禁在 **v22.18.0** 下逐条
+      重跑，**结论与 v26 完全相同**（4 条 exit 0；`check-gate-runtime` 同样 exit 1 / 同样点名 6 项；
+      `verify-import-parity --selftest` exit 0；`v1-blast-radius` exit 0）。
+      所以本节的绿灯现在是"v26 与 CI 钉的 22 都成立"，而不是"只在 v26 成立"。
+      另两格事实一并记下以免再踩：本仓 `package.json` 是 `engines.node = ">=22.0.0"`（不是 ==22），
+      且 feige-campus 没有 `scripts/assert-supported-node.mjs` —— 所以 v26 下不会自动拒绝，
+      环境用错不会有人被挡下，只能靠"跑之前先 `node -v`"这条纪律（见用户级环境备忘）。
 容器：feige-v2-mysql:local（自建镜像，基座 mysql 8.4.11）/ rabbitmq:3.13-management-alpine /
       redis:7.4-alpine（B-3 真进程用，compose project=feige-v2）；
       IT 用 Testcontainers 拉起 mysql:8.4（每次一个临时容器）。
@@ -128,7 +136,7 @@ V2GatewayProperties.java:26-27 那条约束（record 出现两个候选构造器
 整个 feige.v2.release 前缀）是我本轮之前就用 V2ReleasePropertiesBindingTest 钉住的，
 "加便捷构造器"这条路在启动期就会炸，不能拿它当兼容垫片。
 
-5. node 门禁收尾复跑（runtime = v26.4.0，见 §0 的钉版本告警）
+5. node 门禁收尾复跑（首次 runtime = v26.4.0；收尾轮又整套在 v22.18.0 下重跑，见 §0 更正）
 ------------------------------------------------------------------------------
 脚本                        裸跑        --selftest             末行
 assert-v2-only              0           0（输出与裸跑逐字节相同） 通过
@@ -140,6 +148,13 @@ v1-blast-radius             0           0                        5 类计数与�
 verify-import-parity        2（要 manifest） 0  16 坏样本全红 + 2 干净样本全绿
 前 3 行的 `--selftest` 是**空旗标**（带不带输出逐字节相同）—— 这与 §21 更正的那两条是同一件事，
 已归 X-15；本轮没有再拿"exit 0"替它们背书。
+
+【收尾轮补：同一张表在 CI 钉的运行时下重跑】
+`export PATH="/c/Users/Admin/node22/node-v22.18.0-win-x64:$PATH"`（先 `node -v` → v22.18.0），
+再把上面 7 条逐条裸跑 + `--selftest`：**每一格的 exit code 与末行语义都与 v26 相同**
+（4 条 0；`check-gate-runtime` 1 且仍点名同样 6 项；`verify-import-parity` 裸跑仍回 usage(2)、
+`--selftest` 仍 0）。⇒ "CI 钉 22 而我只在 26 上验过"这个缺口在**本机门禁面**已经补上；
+仍没补的是 CI 作业本身（`v2-purity` 缺 install 步，见 X-12），那不是运行时版本问题。
 
 6. 变异复跑 + 工作树"假脏"核对
 ------------------------------------------------------------------------------
@@ -196,6 +211,7 @@ CR 审计（这条是真发现，别混在上面那段里）：
 · `backup-v2.sh` → `restore-drill.ps1` 产物链：**同日已跑穿**，五个缺陷 + 我自己一次假绿，
   见 `docs/evidence/VC-175/backup-restore-drill.txt`；该方向上剩下的只有
   "PITR 增量回放"（仓库里没有实现，`RPO-RTO.md` 自己也写明 ≤5min 达不到）与跨域上传分支。
-· CI 的 v2-purity 作业在 node 22 下的复跑（本机只有 v26.4.0，见 §0）。
+· CI 的 `v2-purity` **作业本身**的复跑（门禁脚本已在 CI 钉的 v22.18.0 下逐条重跑，见 §5 末；
+  仍没跑的是那个作业跑起来是什么样 —— 它缺 install 步，是 X-12，与 node 版本无关）。
 · check-gate-runtime / check-metrics-contract 接进 ci-v2.yml（`.github/workflows/**` 不在
   L8 可写清单，阻塞在 X-12）。
