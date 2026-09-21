@@ -137,7 +137,7 @@ R8：cadvisor→cadvisor-old  → exit 1，R8 报"compose 里没有服务 cadvis
   且 `rabbitmq.conf` 写着 `prometheus.tcp.port = 15692`（静态一致），没有起 broker 实测抓一次。
 * `expose:` 在 compose 里是声明性的（同网络容器任何端口都可达），所以 R8 的端口判据是
   "两份文件互相对得上"，不是"网络上一定不通"。这点写进了注释，避免下一个人误读它的强度。
-* Alertmanager 投递、nginx 闸门、备份脚本产物、MySQL 主从、quorum 队列参数：仍未真跑（同 §8 末列表）。
+* Alertmanager 投递、nginx 闸门、备份脚本产物、MySQL 主从、quorum 队列参数：仍未真跑（同 §8 末列表）。**2026-09-21 后续更新：这五项里的"Alertmanager 投递"已由 §13 真跑并接成 CI 常驻判据；其余四项仍未真跑，别顺手当成都补上了。**
 * 27 个空白指标的发射点：owner 见 `KNOWN_UNEMITTED`，本轮一个都没补（那是 Java 侧的活）。
 
 清场：`w7-grafana`、`w7-prom-live`、`w7-scrape` 三个容器与网络 `w7obs` 在本轮收尾时删除；
@@ -399,8 +399,7 @@ $ docker run --rm -v …:/r:ro --entrypoint promtool prom/prometheus:v2.54.0 che
 
 - `annotations.description` 仍只有 7/28（本轮统一了指针，没有替别人补文案——补 21 条"这条告警在说什么"
   是要 owner 口径的，写空话比不写更糟）。
-- Alertmanager 侧 `runbook_url` 会不会真的渲染进 IM 卡片：本机没有 Alertmanager，也没部署 `alertbridge`，
-  这条仍是"投递面未证"（§6 登记过，未变）。
+- Alertmanager 侧 `runbook_url` 会不会真的渲染进 IM 卡片：**指针走到出口那一段已由 §13 真跑证掉**（替身 sink 收到了带 `runbook_url` 的 payload）；未证的只剩"真机器人那一跳"——本机仍没有部署 `alertbridge`，也没有真 token。
 - `docker-compose.yml` 的 `expose` 是声明式的，R8 验不了运行时可达（同 §6）。
 - 那 4 条 k8s 门禁与 docker 侧同判据规则的**形态等价**仍未做（§29.20 写清了什么不做成判据）；
   本轮新加的 promtool 步骤只保证"两边各自语法成立"。
@@ -464,3 +463,77 @@ CI 新增一步 `Alertmanager 路由配置装载不起来就别发布（amtool c
 ```
 判据仍写成 `set -o pipefail` + grep 输出里的 SUCCESS：`| tee` 会把退出码换成 tee 的，
 这与 promtool 那条"打印 FAILED 却退 0"是同一类假绿，只是原因不同。
+
+
+## 13 第八块屏：投递面从"某人手工点一次"变成"可重跑 + 常驻判据"（`prove-alert-delivery.mjs`）
+
+§8 起栈、§12 校路由结构之后，剩下的是 `OBSERVABILITY.md` §8 那句要求："切换窗口之前留一次真实投递证据"。
+那句话的形状很危险：它把一次**人工点击 + 一张截图**当成证据，截图会过期、装配会变，而 amtool 只回答
+"这份配置装载得起来"。本轮把它换成一个能重跑的脚本，并接成 CI 常驻判据。
+
+### 13.1 先纠正两条本轮自己写下的旧话
+
+- §11.6 写过"本机没有 Alertmanager"，§6 的未做清单里写着"Alertmanager 投递 … 仍未真跑"。**前一句不成立**：
+  本机有 docker，`prom/alertmanager:v0.27.0` 已在 §12 那步被拉下来跑过 amtool，缺的从来不是工具，是"有人去起一次并断言收条"。后一句本轮已换成可重跑的实证（§13.3），而 §6 那一条作为**当时的读数保留**，只在原处加了指向，不改写那一轮的结论。
+- 同一句里"投递面未证"这半条本轮已收口（见 §11.6 的改动）：指针能否走到出口=已证；真 IM 是否收到=仍未证。
+
+### 13.2 脚本做什么
+
+起两个自己的容器（`w7-alertmanager` / `w7-alertbridge`）在一张自己的网络（`w7-am-net`）上：替身是个只记账的
+node http server，**容器别名就叫 `alertbridge`**——即 `alertmanager.yml` 里那两条 webhook 的主机名；alertmanager
+用 `--config.file` 吃仓里那份原件，挂载目标逐字照 compose（`/etc/alertmanager/alertmanager.yml`）。
+然后 POST 两条真标签告警（`V2LedgerImbalance`/critical、`V2RestoreDrillOverdue`/warning），轮询替身的收条，
+11 条断言。只碰 `w7-*`，不碰共享的 `feige-v2-*` 栈；`finally` 清场并**断言残留为 0**。
+
+### 13.3 读数（干净跑，未变异）
+
+```
+✓ /-/ready 通过（v0.27.0，compose 同一 tag）
+✓ /api/v2/receivers = ["v2-critical","v2-default"]｜仓里声明的 = 同一集合
+✓ 在跑的配置里确实带着那条抑制规则
+✓ 替身桥接收到 2 次 webhook（耗时 31s）
+✓ critical → /dingtalk/critical 1 次｜warning → /dingtalk/default 1 次
+✓ payload.receiver = v2-critical
+✓ R12 那条 runbook_url 跟着告警走到了出口：docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook
+✓ 抑制之前那条 warning 的 state = active
+✓ readiness 告警活跃后…state=suppressed（inhibitedBy 1 条）
+✓ 同一条 critical 没被抑制（state=active）
+✓ 清场：残留容器 0 个、网络 0 个                                        EXIT=0
+```
+
+两条本轮新量到的形状事实（都不是推断）：
+
+1. **"在跑的就是仓里那份"不能按字节比**。`/api/v2/status.config.original` 是**补全默认值并脱敏**后的再序列化：
+   原文 1045 字节 → 接口 1397 字节，且 `url:` 值显示成 `<secret>`。所以判据写成语义比（接收器集合全等 +
+   抑制规则里的 `V2BackendReadinessFailing` 在位）。一开始按字节比，红得很像"配置不对"，其实量具错了。
+2. **`equal: []` 抑制所有 warning** 这句此前是从配置文本推的，现在是实测：无关 warning 由 `active` →
+   `suppressed` 且 `inhibitedBy` 非空，同一条 critical 不受影响（`target_matchers` 只圈 warning）。
+
+### 13.4 判别力（三发变异，全部跑副本，原件逐字节未动）
+
+脚本支持 `W7_AM_FILE` 指向配置副本，变异因此**不需要动工作树**（共享工作树里改配置文件会被别人一次 commit 带走）。
+变异脚本自带"命中数 ≠ 期望就不写出"的守卫（本轮第一次写 M3 守卫时把条件写反了——删掉那行后上下两行变相邻，
+"结构没变"的判据误报；改成数 `runbook_url: 'docs/` 出现 0 次且断言 `ann.runbook_url ===` 仍在，才是对的守卫）。
+
+| 变异 | 期望 | 实测 |
+|---|---|---|
+| M2：`v2-critical` 的 webhook 主机 → `alertbridge-absent`（复刻 §8 登记的"桥接没部署"） | 投递/路径/receiver/runbook 四处红 | **4 处 ✗，exit 1**（等到 91s 超时；warning 通道仍 1 次，说明分流判据不是整体红瞎猜） |
+| M3：发出去的告警不带 `runbook_url` | 只有那条穿线断言红 | **1 处 ✗，exit 1**，其余 10 处 ✓ |
+| M4：`equal: []` → `equal: [alertname]`（§8 里"要不要收窄"的候选写法） | 只有抑制那处红 | **1 处 ✗（state=active, inhibitedBy 0），exit 1** ⇒ 顺带证明"收窄"真能让无关 warning 保住 |
+
+### 13.5 为什么值得常驻 CI，以及一处为此做的改动
+
+固定 `sleep(38s)` 在 CI 上是一次假红源（group_wait 30s 只留 8s 余量）。改成**轮询 2s/次、上限 90s、收满 2 条即走**，
+并把耗时打进判据文本。改完两面重跑：未变异 31s 绿（比原来还快 7s），M2 烧满 91s 后同样四处红。
+CI 里作为 `v2-purity` 末步，紧接 amtool 那步：amtool 管结构、这一步管行为；镜像与 amtool 同源（不额外拉大镜像），
+成本约 35s。`node` 由该 job 的 `setup-node` 给到 22，全局 `fetch` 可用（脚本用它直投 Alertmanager API）。
+
+### 13.6 登记未做（不当作已交付）
+
+- 真 IM 那一跳：替身 sink 只记账，不带 token，也不渲染卡片。`runbook_url` 在钉钉/飞书卡片里到底长什么样，仍未证。
+- `external_labels`：本脚本不经 Prometheus 直投 Alertmanager，真链路里 stack 那一格由 Prometheus 附，未覆盖。
+- webhook 的重试/退避/限流行为未测（M2 只证明"送不到会判红"，没测 Alertmanager 侧的重试次数与 `group_interval` 语义）。
+- 这一步依赖 docker，跑在 `runs-on: ubuntu-latest` 上；本机无法证明 GitHub runner 上 `-p 127.0.0.1:19093:9093`
+  与 network alias 的行为一致（本地实测通过），首跑要盯一眼。
+- §12 那条"webhook 主机不在 compose 里 ⇒ 只打印不判红"的口径未变：本脚本证明的是"按仓里这份配置，路由行为成立"，
+  不是"出口真的部署了"。

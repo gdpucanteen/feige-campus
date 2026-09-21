@@ -247,10 +247,33 @@ CI 步骤 `k8s 门禁那 4 条规则也要过 promtool` 再喂 `promtool check r
 把 `V2GateLedgerImbalance` 的括号拆掉一处 ⇒ promtool `FAILED … unclosed left parenthesis`、
 grep 判据非零（也就是这条真会拦，不是摆设）。
 
+**2026-09-21 再追加：告警投递面真跑一遍（`scripts/v2/prove-alert-delivery.mjs`）**
+
+上面那句"amtool 只校结构"留了个洞：**配置装载得起来 ≠ 告警真的会路由到出口**。本轮起真容器把它跑通：
+一个只记账的 node 替身，容器别名就叫 `alertbridge`（即 `alertmanager.yml` 里那个主机名），
++ 一个用 `--config.file` 吃本目录那份原件的 `prom/alertmanager:v0.27.0`，POST 两条真标签告警后轮询收条。
+
+```
+$ node scripts/v2/prove-alert-delivery.mjs      → 11 条断言全绿、exit 0（等到第 31s 收满 2 次 webhook）
+```
+
+证明的四件事：仓里那份配置真被装载（`/api/v2/receivers` = `["v2-critical","v2-default"]`，与文件里声明的集合逐字相等）；
+severity 分流**确实落到不同路径**（critical → `/dingtalk/critical`、warning → `/dingtalk/default`，payload 的
+`receiver` 由子路由算出）；R12 钉的 `runbook_url` 跟着告警走到了出口；以及 `OBSERVABILITY.md` §8 那句
+`equal: []` 会抑制**所有** warning 是实测而非推断（推入 `V2BackendReadinessFailing` 后一条无关 warning 变
+`state=suppressed`、`inhibitedBy` 1 条，同一条 critical 保持 `active`）。
+
+**"在跑的就是仓里那份"不能用字节比**：实测 `/api/v2/status.config.original` 是**补全默认值并脱敏**后的再序列化
+结果（1045 字节原文 → 1397 字节，且 `url:` 显示成 `<secret>`），所以那里改成比语义（接收器集合 + 抑制规则在位）。
+
+判别力三发实测（都跑副本，原件逐字节未动）：critical 的出口主机改成网络上不存在的名字 ⇒ 4 处红 + exit 1；
+发出的告警不带 `runbook_url` ⇒ 只有那一处红；`equal: []` 收窄成 `equal: [alertname]` ⇒ 只有抑制那一处红
+（顺带证明"收窄"这个写法真的能让无关 warning 保住）。CI `v2-purity` 已把这一步接成常驻判据。
+
 仍未真跑过的（不得当作已交付事实）：`up -d` 起全栈、MySQL 主从复制实际建立、quorum 队列参数被 broker
 接受、nginx 闸门行为、备份脚本产物、**看板上有真实序列的图**（本轮只证明看板能装载、
-数据源能解析、查询能路由；网络里没有后端进程，面板上是空图），以及**告警真的投递到接收端**（本机没有
-Alertmanager）。这些必须在 staging 首次演练（Task 15）中逐条补证。
+数据源能解析、查询能路由；网络里没有后端进程，面板上是空图）。**告警投递到接收端这一半本轮已经真跑过**
+（就在上面 §8 末"告警投递面真跑一遍"那一段）：仍**未**证的只剩"真 IM 机器人那一跳"（替身 sink 只记账，不带 token）。这些必须在 staging 首次演练（Task 15）中逐条补证。
 
 ## 9. 与监控文档的对应关系
 
@@ -311,6 +334,8 @@ R7 钉的是本轮真抓到的缺陷，R8 钉的是本轮用负对照证明存�
   **"按这份清单起栈，告警不会落到任何人手上"**——详见 `OBSERVABILITY.md` §8。
   结构层面 CI 另有一步 `amtool check-config`（镜像 `prom/alertmanager:v0.27.0`，与 compose 对齐）；
   实测真配置 SUCCESS/exit 0，把 `repeat_interval: 4h` 写成 `4hours` ⇒ FAILED/exit 1。
+  结构之外还有一步**行为**判据：`prove-alert-delivery.mjs` 真起 alertmanager + 替身出口，
+  断言这两条路由真的把告警送到了各自路径（读数与三发变异见 §8 末那一段）。
 
 > 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
 > 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，

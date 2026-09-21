@@ -128,6 +128,15 @@ jobs:
           docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint amtool \
             prom/alertmanager:v0.27.0 check-config /m/alertmanager.yml | tee "$RUNNER_TEMP/am-check.txt"
           grep -q "'/m/alertmanager.yml'  SUCCESS" "$RUNNER_TEMP/am-check.txt"
+      # amtool 只回答"这份配置装载得起来"，不回答"告警真的会路由到出口"。这一步真跑一遍：
+      # 起一个只记账的 alertbridge 替身（容器别名就叫这个主机名）+ 一个吃仓里那份配置的 alertmanager 容器，
+      # POST 两条真标签的告警，断言 critical/warning 各落到自己的 webhook 路径、R12 那条 runbook_url
+      # 跟着告警走到出口、以及 §8 那条 `equal: []` 的抑制面。
+      # 判别力本机三发实证（台账 §29.24）：把 critical 的出口主机改成网络上不存在的名字 ⇒ 4 处红 + exit 1；
+      # 发出的告警不带 runbook_url ⇒ 只有那一处红；收窄成 `equal: [alertname]` ⇒ 只有抑制那一处红。
+      # 它**不**证明真 IM 收到（替身 sink 只是记账），那条口径仍写在 OBSERVABILITY.md §8。
+      - name: 告警投递面真跑一遍（路由 / 出口路径 / 抑制面，不只是"配置装载得起来"）
+        run: node scripts/v2/prove-alert-delivery.mjs
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁

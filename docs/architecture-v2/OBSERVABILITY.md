@@ -312,11 +312,28 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
 | `alertbridge` 在 `docker-v2/docker-compose.yml` 的 14 个服务里吗 | **不在** ⇒ 按这份清单起栈，webhook 那一跳无处可去，告警不会落到任何人手上 |
 | `alertmanager.yml` 的语义核对 | 门禁 R13 每次跑都打印上面那条"桥接未部署"提示（不判红，因为"桥接不进 Git"是本仓声明过的形状） |
 | 结构校验 | CI 一步 `amtool check-config`（镜像与 compose 对齐 `prom/alertmanager:v0.27.0`）；实测真配置 SUCCESS/exit 0、把 `4h` 写成 `4hours` FAILED/exit 1 |
+| **路由行为**（不是"配置装载得起来"） | `node scripts/v2/prove-alert-delivery.mjs` 真起一份 alertmanager + 一个只记账的 `alertbridge` 替身，POST 两条真标签告警，11 条断言全绿（见下）；CI `v2-purity` 末步常驻跑 |
+
+**这个脚本证明了什么、没证明什么**（把线划清，别拿它当"告警已接通"）：
+
+* 证明：仓里那份配置在真 alertmanager v0.27.0 上装载并答 `/api/v2/receivers` = `["v2-critical","v2-default"]`；
+  critical 落 `/dingtalk/critical`、warning 落 `/dingtalk/default`（即 severity 分流不是写在注释里的愿望）；
+  payload 的 `receiver` 由子路由算出；R12 钉的 `runbook_url` **跟着告警走到了出口**；
+  以及下面那条 `equal: []` 抑制面——推入 `V2BackendReadinessFailing` 后，一条与后端可达性无关的
+  warning 的 `/api/v2/alerts` 状态从 `active` 变 `suppressed`（`inhibitedBy` 1 条），同一条 critical 不变。
+* 没证明：真 IM 机器人收没收到（替身 sink 只记账，容器别名恰好叫 `alertbridge`）；真链路里 Prometheus 附的
+  `external_labels`（本脚本不经 Prometheus 直投 Alertmanager）；webhook 的重试/限流行为。
+* 判别力三发实测：把 critical 的出口主机改成网络上不存在的名字 ⇒ 4 处红 + exit 1；发出的告警不带
+  `runbook_url` ⇒ 只有那一处红；把 `equal: []` 收窄成 `equal: [alertname]` ⇒ 只有抑制那一处红。
+  变异跑的是配置/脚本的**副本**（`W7_AM_FILE` 指过去），仓里原件逐字节未动。
 
 **结论与要求**：`up -d` 起来的这套栈**不能**被当作"有告警值守"。切换窗口（Task 15）之前要么部署桥接并
-留一次真实投递证据（IM 截图 + `alertmanager` 的 `/api/v2/alerts` 读数），要么改为**人工盯看板**并在
+留一次真实投递证据，要么改为**人工盯看板**并在
 `docs/operations/RELEASE-AND-ROLLBACK.md` 里写明由谁盯、盯哪块屏。§4 的"是否关写入口"那一列在没有人被叫醒时
 等于没有——这条不要靠"清单里有 alertmanager 服务"来放心。
+"留一次真实投递证据"现在分两半：路由/出口/抑制那一半有上面这个脚本作为**可重跑**的证据（不必再靠某人手点一次
+留截图）；剩下的只有"真 IM 那一跳"——那需要真 token 与真机器人，仍要在有出口通道的环境里跑一次，
+并把 `alertmanager` 的 `/api/v2/alerts` 读数与 IM 侧收条一并归档。
 
 另两处现读形状，写下来免得被当成"配好了"：
 
@@ -324,4 +341,7 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
   + `equal: []` ⇒ 后端 readiness 告警活跃期间，**所有** warning 都被抑制（`equal` 为空即不按任何标签配对）。
   被一起抑制掉的包括 `V2RestoreDrillOverdue`、`V2DeadLetterOpenBacklog` 这类与后端可达性无关的 warning。
   这是刻意的"别让派生指标淹掉资金信号"，但影响面比注释里那句话大，谁要收窄就往 `equal` 里加标签。
+  **影响面已实测**（不是从 `equal: []` 推的）：见上面那条脚本判据；收窄的写法也测过了——
+  `equal: [alertname]` 下那条无关 warning 保持 `active`，即"只抑制同一种告警"确实生效。
+  要不要收窄是 owner 口径（资金信号 vs 漏报 warning），本轮**没有**改配置。
 * `receivers` 只有 webhook 一种出口，没有邮件/短信兜底。
