@@ -675,3 +675,80 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
   node scripts/v2/check-schema-catalog.mjs   problems=0（迁移数随并行轮前推）
   node scripts/v2/assert-v2-only.mjs         files_scanned=1027 hits=0 exempted=7
   node scripts/check-migration-consistency.mjs 通过（只扫 server/ 的 V1~V61，不覆盖 server-v2）
+[15] 穷尽轮 VIII（§52）：把 outcome 送到下发端——state 三态、ElTable 桩的那次假绿险些过关
+
+[15.0] 改动面（13 个文件，本轮唯一一次跨到他人名下文件，见 [15.2]）
+  Java 主代码  OperationAuditGateway(port)  record += Outcome outcome + 端口注释三态映射
+               JooqOperationAuditGateway    append 写 entry.outcome()；map() 用 parseOutcome；COLUMNS += OUTCOME
+               JooqAuditTrail               （C5 已改，本轮未动）
+               V2AdminReadController        toView 不再恒发 APPLIED，新增 stateOf(...)
+               AdminQueryService ×3 / AdminAuditService ×1 / ModerationApplicationService ×2 /
+               OperationApplicationService ×1     7 处构造点显式补 OperationAuditGateway.Outcome.ALLOWED
+  Java 测试    JooqOperationAuditGatewayTest  +2 例（三态照读 / 写侧不许漏结论）+ 夹具 ROW/rowWithOutcome 带 outcome
+               V2AdminReadControllerTest      +1 例（同一行数据三种 outcome 下发三个 state）
+               AdminReadModelIT               outcome 那条 +2 条投影读回断言（ALLOWED 与 NULL）
+  契约         openapi.yaml AuditLog.state 枚举 += UNKNOWN + description；重新生成 schema.d.ts
+  前端         capability.ts 删 audit-logs#state 登记；format.ts 加 UNKNOWN 文案/中性 tag；
+               audit-logs/index.vue 页顶说明改行；capability.spec / format.spec / index.spec 三处用例翻转
+
+[15.1] 为什么拒绝"给 record 加旧元数委托构造器"
+  委托构造器默认 ALLOWED 可以让 7 个业务构造点一行都不改，编译全绿。
+  但那是把"缺结论"降级成"默认已放行"：将来任何新增调用点忘记传 outcome，库里就多一行假 APPLIED。
+  本轮的原则一以贯之（§38/§47/§49 同一类）：**结论必须是显式事实，不能是默认值。**
+  代价如实写下来：改了 2 个不在我名下的文件（ModerationApplicationService、OperationApplicationService），
+  改前两者都是干净的已提交状态（git status 无 M），改动是每个调用点一行实参。
+
+[15.2] 批量插入用的脚本与自检
+  ~/.qoder-cn/tmp/w1-add-outcome-arg.py：括号深度配对定位 `new …OperationAuditEntry(` 的右括号，
+  从后往前插 ", OperationAuditGateway.Outcome.ALLOWED"；每条断言"该文件新增实参次数 == 站点数"，
+  已带 outcome 的站点直接 ABORT（防重复插）。结果：2+1+3+1 = 7 处，与 grep 计数一致。
+  网关的 map()/append() 从清单里排除——读侧必须带列值，写侧必须用传入值，都不能写死。
+
+[15.3] 四条变异（~/.qoder-cn/tmp/w1-mutate-c6.py；控制台只出 ASCII、还原进 finally、与主树比字节）
+  web 模式（V2AdminReadControllerTest）：
+    D-controller-always-APPLIED                     | RED-AS-EXPECTED | restored=OK sha=9efe8ae80a75
+    E-controller-folds-unknown-into-applied         | RED-AS-EXPECTED | restored=OK sha=9efe8ae80a75
+  infra 模式（JooqOperationAuditGatewayTest）：
+    F-gateway-reads-hardcoded-allowed               | RED-AS-EXPECTED | restored=OK sha=56fe4891c471
+    H-gateway-accepts-missing-outcome               | RED-AS-EXPECTED | restored=OK sha=56fe4891c471
+  第一次写脚本时锚点里的 \n 在 CRLF 工作树上必然命中 0 次（会被判"无效"而不是"测试没抓到"）——
+  脚本现在按目标文件的实际换行符改写锚点再计数。
+
+[15.4] 一次差点收进仓库的假绿（ElTable 桩不渲染真实行）
+  第一版页面用例：给 listAuditLogs 喂三行 APPLIED/DENIED/UNKNOWN，断
+    wrapper.text()).toContain('已执行') / '被拒绝' / '结论不可考（早于 V28）'
+  跑出来：前两条"过"、第三条红。真因：src/test/mount-helper.ts:74 的 ElTable 桩渲染的是一行
+  **固定假数据**（data() 里写死的 changeType/averageScore/...），列表行的 state 根本没进 DOM；
+  而"过"的那两条命中的是**页顶说明文本里的同两个字串**。
+  ⇒ 只留那两条就得到一条永久假绿：看似在测单元格，实际在测文案。
+  处理：页面层只断页顶文案（这一层真正拥有的东西），单元格映射交给 format.spec.ts
+  （auditStateText('UNKNOWN')='结论不可考（早于 V28）'、auditStateTag('UNKNOWN')='info'、
+  auditStateTag('APPLIED')='success'）与交付层用例（jsonPath 三态）。测试注释点名这个桩。
+
+[15.5] 门禁与全量读数（隔离树 = 纯 HEAD 4fa3a1c0 + 显式 39 文件清单）
+  mvn -o test                       11 模块 1647 例 0 失败 0 错  BUILD SUCCESS
+  mvn -o -Pintegration test         真库 170 例 0 失败 5 跳过  BUILD SUCCESS（it-exit=0）
+                                    AdminReadModelIT 19/19，含 auditOutcomeIsAQueryableFactOnRealDatabase
+                                    （surefire XML 里逐条核到该用例，报告时间 10:22，本轮那一次）
+  mvn -o spotbugs:check -Pci        10 模块 0 条 + feige-platform 2 条（仍只有 AiApplicationService$AiUsagePage，
+                                    本轮新增 0 条）（spb-exit=0）
+  node scripts/v2/check-contract-sync.mjs          116 操作 / A 无断链 / 未登记差异 0 / D 52 of 57 / E 101 条对账
+  openapi-typescript --check                       退出 0（YAML 与生成类型同步）
+  packages/api-contract  vitest run                34/34
+  apps/admin  vitest run src/v2                    19 文件 238 例全绿
+  apps/admin  vue-tsc --noEmit                     干净（exit 0）
+  grep 全仓：AuditLog 视图只有 admin 用（mini-program 与共享包零命中）⇒ 枚举加值不会打到小程序侧
+
+[15.6] 契约加值的理由与替代方案（这是判断，不是补全）
+  V28 之前写入的行 outcome 是 NULL = "结论不可考"。下发端只有三条路：
+    a) 折进 APPLIED —— 就是本轮要修的原始缺陷，且违反本仓口径"缺席不得返回看起来成功的结果"；
+    b) 折进 DENIED —— 捏造一次拒绝，比 a) 更糟；
+    c) 给枚举加 UNKNOWN，并在 description 写死"不是 APPLIED 的别名、客户端不得当成已生效展示"。
+  选 c)。同时页面把它渲染成中性色（'info'）而不是 success/warning —— 颜色本身也是一种断言。
+  登记项没被"悄悄消化"：capability.ts 那条之所以删，是因为服务端已经不再说谎；
+  页顶说明换了内容而不是取消，因为 UNKNOWN 仍然需要一句解释。
+
+[15.7] 未做（不得当成已完成）
+  - 没给 GET /admin/audit-logs 加 state 筛选参数（"只查被拒的"还没有路由级能力）。
+  - AuditTrailPort.Outcome 与 OperationAuditGateway.Outcome 两个同名枚举未统一（合到 kernel/contracts 要动 12 处签名）。
+  - 真进程冒烟没跑（本轮零新路由、零新 Bean；下发层的判据是 MockMvc + 真库 IT 两级）。

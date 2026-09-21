@@ -158,8 +158,9 @@
  *    不承诺"任务完成后另行获取"（那需要一个今天不存在的通道）。
  *
  * 2026-09-20 真进程冒烟改了两处：
- *  - 「结果」列不做任何判断依据 —— 服务端 toView 里 state 恒为字符串 APPLIED，
- *    被 MFA/自封禁/审批门禁拒掉的动作用于是也显示成"已生效"，所以列名与页顶说明都点名这件事；
+ *  - 「结果」列当时不做任何判断依据 —— 服务端 toView 里 state 恒为字符串 APPLIED，
+ *    被 MFA/自封禁/审批门禁拒掉的动作用于是也显示成"已生效"。**这一条已由 V28 + 读侧下发修掉**：
+ *    现在 APPLIED/DENIED/UNKNOWN 三态各有所指，页顶说明改成解释 UNKNOWN（不可考≠已执行）；
  *  - 导出提交按钮默认禁用 —— 契约的 resource 九个取值服务端一个都不认（400 未登记 subjectType），
  *    表单留着是让管理员看见原因，不是留着让人去点一个必然失败的按钮。
  */
@@ -188,7 +189,9 @@ type Query = { actorId?: string; action?: string; from?: string; to?: string }
 
 const SCOPE_NOTICE = '缺省只查询「当前登录管理员本人」的审计事实：服务端把空的 actorId 解释为本人，不是全平台。'
 const FILTER_NOTICE = '动作名与时间窗都由服务端参与查询（真进程复现：action 是精确匹配，写前缀或子串查不到任何行；时间窗按 RFC3339 比较）——改完条件要按「查询」重取一次，不是在已加载行里筛。'
-const STATE_NOTICE = capabilityNotice('GET /api/v2/admin/audit-logs#state') ?? ''
+const STATE_NOTICE =
+  '「结果」取 operation_audit.outcome（V28）：被拒绝＝门禁把这次动作拒了（MFA 缺失/校验码错、跨校无权、审批引用不合格）；'
+  + '「结论不可考」＝该行写在补列之前，库里没留下结论，不是"已执行"。'
 const EXPORT_NOTICE = capabilityNotice('POST /api/v2/admin/exports#resource') ?? ''
 const exportBlocked = computed(() => EXPORT_NOTICE !== '')
 

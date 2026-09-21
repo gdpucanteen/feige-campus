@@ -66,11 +66,13 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
     private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
     private static final Field<String> TARGET_ID = field(name("target_id"), String.class);
     /**
-     * 只<b>写</b>不读：刻意没进下面的 {@code COLUMNS} 投影——端口记录 {@code OperationAuditEntry} 没有这一格，
-     * 把它读回来无处安放（台账 §49 已登记：扩那条 record 会打断 11 处 canonical 构造点（含他人名下 3 处） + 契约视图，属口径决定）。
+     * 写侧必写、读侧必回的一格（V28）。
+     *
+     * <p>{@link #append} 写调用方传进来的 {@code entry.outcome()}——本端口的构造点全是"动作已生效"的收据
+     * （端口注释写明），所以这里不再有常量；{@link #map} 把列值原样读回，<b>NULL 保持 NULL</b>：
+     * 那是"V28 之前写入、结论不可考"，不是"放行"。下发端把 NULL 显式映成契约的 UNKNOWN。
      */
     private static final Field<String> OUTCOME = field(name("outcome"), String.class);
-    private static final String OUTCOME_ALLOWED = "ALLOWED";
     private static final Field<byte[]> BEFORE_SUMMARY = field(name("before_summary_ciphertext"), byte[].class);
     private static final Field<byte[]> AFTER_SUMMARY = field(name("after_summary_ciphertext"), byte[].class);
     private static final Field<String> REASON = field(name("reason"), String.class);
@@ -80,7 +82,8 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
     private static final Field<LocalDateTime> OCCURRED_AT = field(name("occurred_at"), LocalDateTime.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ACTOR_ID, ACTOR_ROLE, ACTION, TARGET_TYPE,
-            TARGET_ID, BEFORE_SUMMARY, AFTER_SUMMARY, REASON, APPROVAL_REF, TRACE_ID, IP_PREFIX, OCCURRED_AT};
+            TARGET_ID, OUTCOME, BEFORE_SUMMARY, AFTER_SUMMARY, REASON, APPROVAL_REF, TRACE_ID, IP_PREFIX,
+            OCCURRED_AT};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -103,10 +106,7 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
                 .set(TARGET_TYPE,
                         requireColumn(entry.targetType(), "target_type", "OperationAudit", entry.id()))
                 .set(TARGET_ID, entry.targetId() == null ? null : entry.targetId().value())
-                // V28 起该表有 outcome 列。本写入者的 7 个 append 调用点全在动作生效之后（门禁拒绝走
-                // AuditTrailPort.deny 那条路，到不了这里），所以它写常量而不是 NULL——NULL 只保留
-                // "本列之前的历史行，结论不可考"这一种含义。
-                .set(OUTCOME, OUTCOME_ALLOWED)
+                .set(OUTCOME, outcomeOf(entry))
                 .set(BEFORE_SUMMARY, entry.beforeSummary() == null ? null
                         : cipher.encrypt(entry.beforeSummary(), aad(entry.id(), "before")))
                 .set(AFTER_SUMMARY, entry.afterSummary() == null ? null
@@ -198,12 +198,34 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
                 row.get(APPROVAL_REF),
                 row.get(TRACE_ID),
                 row.get(IP_PREFIX),
-                requireInstant(row.get(OCCURRED_AT), "occurred_at", "OperationAudit", entryId));
+                requireInstant(row.get(OCCURRED_AT), "occurred_at", "OperationAudit", entryId),
+                parseOutcome(row.get(OUTCOME)));
     }
 
     private String decryptSummary(byte[] ciphertext, PublicId entryId, String stage) {
         return ciphertext == null ? null
                 : new String(cipher.decrypt(ciphertext, aad(entryId, stage)), StandardCharsets.UTF_8);
+    }
+
+    /** 写侧：结论缺失就是 bug——本端口的每一行都该是"某个动作已生效"的收据。 */
+    private static String outcomeOf(OperationAuditEntry entry) {
+        Outcome outcome = requireColumn(entry.outcome(), "outcome", "OperationAudit", entry.id());
+        return outcome.name();
+    }
+
+    /**
+     * 读侧：列值读不认识的（手工写进来的、或以后新增的取值）降级成 {@code null} = "结论不可考"，
+     * 而不是抛错——审计表没有"读不出来"这个选项（同 {@code requireActionCode} 只在写侧校的口径）。
+     */
+    private static Outcome parseOutcome(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return Outcome.valueOf(raw);
+        } catch (IllegalArgumentException unrecognized) {
+            return null;
+        }
     }
 
     private static ActorRole parseRole(String raw, PublicId entryId) {

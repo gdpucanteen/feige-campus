@@ -160,12 +160,6 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminReadController#orders → AdminQueryService.listWithinTenant',
   },
   {
-    key: 'GET /api/v2/admin/audit-logs#state',
-    kind: 'field',
-    notice: '「结果」列服务端恒下发 APPLIED：operation_audit 没有区分允许/拒绝的列，被拒的高风险动作也会显示成已生效，不能用它判断动作是否执行',
-    evidence: 'V2AdminReadController#toView（注释自陈 state 恒为 APPLIED）',
-  },
-  {
     key: 'POST /api/v2/admin/exports#resource',
     kind: 'action',
     notice: '契约的 resource 枚举（CONTENTS/USERS/ORDERS/AUDIT_LOGS…）与服务端登记的 subjectType 集合零交集：任何按契约提交的取值都 400，导出任务今天建不出来',

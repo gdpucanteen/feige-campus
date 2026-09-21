@@ -135,7 +135,7 @@ public final class ModerationApplicationService {
         audit.append(new OperationAuditGateway.OperationAuditEntry(
                 PublicId.random(), decided.tenantId(), tenant.actorId(), reviewerRole,
                 moderationAction(decided.decision()).actionCode(), decided.targetType(), decided.targetId(),
-                item.state(), decided.state(), decided.reason(), null, null, null, now));
+                item.state(), decided.state(), decided.reason(), null, null, null, now, OperationAuditGateway.Outcome.ALLOWED));
         if (decision == ModerationItem.Human.REJECT) {
             upholdOpenReports(decided, tenant.actorId(), now);
         }
@@ -158,7 +158,7 @@ public final class ModerationApplicationService {
                 PublicId.random(), escalated.tenantId(), tenant.actorId(), reviewerRole,
                 AdminAuditService.SensitiveAction.MODERATION_ESCALATE.actionCode(), escalated.targetType(),
                 escalated.targetId(),
-                item.state(), escalated.state(), escalated.reason(), null, null, null, now));
+                item.state(), escalated.state(), escalated.reason(), null, null, null, now, OperationAuditGateway.Outcome.ALLOWED));
         return escalated;
     }
 

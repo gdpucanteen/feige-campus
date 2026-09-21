@@ -183,10 +183,20 @@ describe('审计日志页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('「结果」列服务端恒下发 APPLIED：页顶必须说明它不能判断动作是否被拒', async () => {
+  /*
+   * V28 之前 toView 恒发 APPLIED，这一列不能当判断依据，页面只能挂"别信它"的说明；
+   * 现在三态各有所指，页顶说明改成解释 UNKNOWN（"不可考"最容易被读成"已执行"）。
+   *
+   * 这里**不**断单元格：共享 harness 的 ElTable 桩渲染的是一行固定假数据（mount-helper.ts:74），
+   * 行的 state 根本进不了 DOM——在这种桩上断"渲染出了被拒绝"只会误命中页顶说明里的同一个词。
+   * 三态映射的两条真判据分别放在：shared/format.spec.ts（auditStateText/Tag 的取值）
+   * 与交付层 V2AdminReadControllerTest（同一行数据三种 outcome 下发三个 state）。
+   */
+  it('「结果」列现在能当判断依据：页顶说明改为点名 UNKNOWN 不是结论，旧的"别信这一列"文案撤掉', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.STATE_NOTICE).toContain('恒下发 APPLIED')
-    expect(wrapper.text()).toContain('不能用它判断动作是否执行')
+    expect(wrapper.vm.STATE_NOTICE).toContain('outcome')
+    expect(wrapper.vm.STATE_NOTICE).toContain('结论不可考')
+    expect(wrapper.text()).not.toContain('不能用它判断动作是否执行')
     wrapper.unmount()
   })
 

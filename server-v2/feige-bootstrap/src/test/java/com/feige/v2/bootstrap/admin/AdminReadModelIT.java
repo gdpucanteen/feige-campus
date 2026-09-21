@@ -405,6 +405,9 @@ class AdminReadModelIT {
                 "secondhand_order", PublicId.random(), "强制退款已生效", "APPROVAL-2026-0002",
                 null, null, "203.0.113.77", "trace-admin-outcome").id();
         assertThat(outcomeOf(forced)).isEqualTo("ALLOWED");
+        // 读回来也要带得回来：下发端的 state 是从这条查询的投影里映射的，只写不读等于没修完
+        assertThat(audit.entryOf(forced).orElseThrow().outcome())
+                .isEqualTo(com.feige.v2.platform.port.OperationAuditGateway.Outcome.ALLOWED);
 
         // ① 身份侧写入者：同一个动作码写一次拒绝、一次放行——分得开才算事实，光有 reason 文案不算
         identityAudit.record(mfaFact("MFA 校验码错误", AuditTrailPort.Outcome.DENIED));
@@ -425,6 +428,9 @@ class AdminReadModelIT {
                 bytes(legacy), TENANT, bytes(OPERATOR), "SCHOOL_ADMIN", "FORCE_REFUND", "secondhand_order",
                 legacy.value(), "V27 之前写入的行", LocalDateTime.ofInstant(T0, ZoneOffset.UTC));
         assertThat(outcomeOf(legacy)).as("NULL 只表达\"结论不可考\"，不得被读成放行").isNull();
+        assertThat(audit.entryOf(legacy).orElseThrow().outcome())
+                .as("网关投影也必须是 null——下发端靠这个 null 才发出 UNKNOWN，而不是 APPLIED")
+                .isNull();
     }
 
     private static String outcomeOf(PublicId id) {

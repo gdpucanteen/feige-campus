@@ -56,11 +56,10 @@ describe('服务端能力登记表', () => {
     expect(isBlockedAction('POST /api/v2/admin/activities')).toBe(true)
   })
 
-  it('真进程冒烟（2026-09-20）新增的缺口都在册：两条列表 500、导出资源零交集、审计 state 恒定', () => {
+  it('真进程冒烟（2026-09-20）新增的缺口都在册：两条列表 500 与导出资源零交集', () => {
     expect(isBlockedAction('GET /api/v2/admin/boards')).toBe(true)
     expect(isBlockedAction('GET /api/v2/admin/activities')).toBe(true)
     expect(isBlockedAction('POST /api/v2/admin/exports#resource')).toBe(true)
-    expect(capabilityGap('GET /api/v2/admin/audit-logs#state')?.kind).toBe('field')
     expect(capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? '').toContain('自己的账号')
     expect(capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? '').toContain('两条公告')
     // actorId 形状：W1 复查轮（ffe943b8）补了 parseActorId → 400 VALIDATION_FAILED，
@@ -68,6 +67,9 @@ describe('服务端能力登记表', () => {
     expect(capabilityGap('GET /api/v2/admin/audit-logs#actorId')).toBeUndefined()
     // 审计的 action/时间窗在服务端参与查询（HEAD 事实），所以它们不再是登记缺口
     expect(capabilityGap('GET /api/v2/admin/audit-logs#action')).toBeUndefined()
+    // 审计 state 恒定那条已失效：V28 给表补了 outcome，toView 按 APPLIED/DENIED/UNKNOWN 三态下发，
+    // 「结果」列重新成为判断依据。登记留着就等于宣称"这一列还是假的"。
+    expect(capabilityGap('GET /api/v2/admin/audit-logs#state')).toBeUndefined()
   })
 
   it('列表筛选缺口齐全：每个做本地筛选的页面都要有自己那条 filter 登记', () => {

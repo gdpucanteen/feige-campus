@@ -15,6 +15,7 @@ import com.feige.v2.platform.port.AdminReadGateway.AdminFilter;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
+import com.feige.v2.platform.port.OperationAuditGateway.Outcome;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -454,16 +455,24 @@ public class V2AdminReadController {
     // ------------------------------------------------------------------ 私有
 
     private static AuditLogView toView(OperationAuditEntry entry) {
-        // state 表达的是"这次管理动作已被受理并记录在案"：operation_audit 没有 state 列，而所有写入方
-        // （AdminAuditService.record，以及 AdminQueryService/ModerationApplicationService/
-        // OperationApplicationService 三个服务里各自直接 append 的用例）都是在动作成功之后才落行，
-        // 所以这里恒为 APPLIED。动作的业务结局——结算命令幂等重放（NO_OP）、资金侧拒绝（REJECTED）——
-        // 在 after_summary 里，回执侧另有 state。"动作根本没执行"（DENIED/FAILED）不落表：
-        // 没有需要追责的事实；真要把那两种形态下发，先给表补列，不要拿 APPLIED 顶。
+        // state 是"门禁对本次动作的结论"，来自 operation_audit.outcome（V28）：
+        //   ALLOWED → APPLIED；DENIED → DENIED；列里是 NULL → UNKNOWN。
+        // NULL 只有一种含义：这行写在 V28 之前，结论不可考。**不许**把它折进 APPLIED——
+        // 那等于替一次可能被拒掉的动作出具"已生效"证明（前端 capability 登记过的那条就是这个坑）。
+        // 动作的业务结局（结算命令幂等重放 NO_OP、资金侧 REJECTED）在 after_summary 里，不占用这一格。
         return new AuditLogView(entry.id().value(), entry.actorId().value(),
                 entry.actorRole() == null ? null : entry.actorRole().name(), V2Wire.tenant(entry.tenantId()), entry.action(),
-                entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(), "APPLIED", entry.reason(),
+                entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(),
+                stateOf(entry), entry.reason(),
                 entry.ipPrefix(), entry.traceId(), entry.occurredAt());
+    }
+
+    /** 三态映射收在这里：新增取值必须同时改契约 {@code AuditLog.state} 的枚举与页面文案表。 */
+    private static String stateOf(OperationAuditEntry entry) {
+        if (entry.outcome() == null) {
+            return "UNKNOWN";
+        }
+        return entry.outcome() == Outcome.DENIED ? "DENIED" : "APPLIED";
     }
 
     private static PublicId parseCursor(String raw) {

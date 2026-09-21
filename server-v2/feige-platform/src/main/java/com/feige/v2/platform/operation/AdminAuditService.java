@@ -66,8 +66,9 @@ public final class AdminAuditService {
      * ② {@code AuditTrailPort.AuditFact} 带 {@code outcome}（ALLOWED/DENIED），该表到 V27 为止<b>没有这一列</b>，
      * 主代码 11 处 {@code audit.deny(...)} 写进去的"被拒"因此与放行行结构上不可区分——
      * {@code mfa.<动作名>} 与 {@code mfa.enrollment.confirm} 更是<b>同一个动作码既写拒绝又写通过</b>，只能靠 reason
-     * 文案读。V28 补了这列并由 {@code JooqAuditTrail} 写值（台账 §49）；<b>读侧仍开放</b>：
-     * {@link com.feige.v2.platform.port.OperationAuditGateway} 不把它读回来，契约里也没有这个字段。
+     * 文案读。V28 补了这列、{@code JooqAuditTrail} 写值，读侧也把它下发成契约的
+     * {@code AuditLog.state}（ALLOWED→APPLIED / DENIED→DENIED / 列为 NULL→UNKNOWN）——台账 §49 收写侧、§52 收读侧。
+     * 仍然没做的一件事：{@code /admin/audit-logs} 没有 {@code state} 筛选参数，"只查被拒的"还做不到。
      *
      * <p><b>{@code requiresApproval} 只标在资金类动作上，这是按契约定的而不是按"看着严重"定的</b>：
      * 全仓契约请求体里只有一个审批引用字段（{@code openapi.yaml} 全文 {@code approvalId} 命中 1 处、
@@ -196,7 +197,7 @@ public final class AdminAuditService {
         OperationAuditGateway.OperationAuditEntry entry = new OperationAuditGateway.OperationAuditEntry(
                 PublicId.random(), auditTenantId, tenant.actorId(), tenant.role(), action.actionCode(),
                 targetType, targetId, beforeSummary, afterSummary, reason.trim(), approvalRef, traceId,
-                ipPrefix(rawIp), now);
+                ipPrefix(rawIp), now, OperationAuditGateway.Outcome.ALLOWED);
         audit.append(entry);
         return entry;
     }
