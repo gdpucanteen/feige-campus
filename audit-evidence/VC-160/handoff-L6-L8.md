@@ -9,16 +9,18 @@
 ## 0 · 运行时身份（读数只在下面这个树上成立）
 
 ```
-lane 工作树  C:/Users/Admin/AppData/Local/fg-L7-campus   基线 39eb83c1（并入主树 63117d2e 之后）   分支 qoder/L7-0921
+lane 工作树  C:/Users/Admin/AppData/Local/fg-L7-campus   基线 = 并入主树 27704232 的那笔 merge（现取：git log --merges -1 --format=%h）   分支 qoder/L7-0921
 campus 主树  C:/Users/Admin/Desktop/feige-campus         codex/v2-foundation
 ```
 
-**本文每一处坐标都由 `node audit-evidence/VC-160/probe-handoff-coordinates.cjs` 当场复核**（39 处"文件:行号 ⇒ 那一行必须含指定文本"；事实消失或锚点不唯一即 exit 1，行号与文不符则报 ⚠ 提示刷新文）。第一版写在 `6f1a61a5` 上；并入 `63117d2e` 之后该探针点了 **4 组漂移**，本文已全部按新值改写：
+**本文每一处坐标都由 `node audit-evidence/VC-160/probe-handoff-coordinates.cjs` 当场复核**（40 处"文件:行号 ⇒ 那一行必须含指定文本"；事实消失或锚点不唯一即 exit 1，行号与文不符则报 ⚠ 提示刷新文）。第一版写在 `6f1a61a5` 上；并入 `63117d2e` 之后该探针点了 **4 组漂移**，并入 `27704232` 之后又点第 5 组，本文全部按新值改写：
 
 1. Java 声明处 5 个行号：`PasswordChangeResult` 582→**636**、admin 的 boards handler 172/173→**246/247**、activities handler 180/181→**254/255**；
 2. A 侧 4 个未解析点 `client.ts:437/795/800/807`→**454/819/824/831**（这一组由门禁自己点名，不钉在探针里）；
 3. `capability.ts` 四条 boards/activities 条目整体上移，且登记清单从 31 条缩到 **27 条**（别的泳道并掉了 4 条 state 类条目）；
-4. `application.yml` 端口行 73→**74**。
+4. `application.yml` 端口行 73→**74**，并入 `27704232` 后再挪到 **78**；
+5. 并入 `27704232`（L8 那 23 笔）另挪两处：`admin.ts` 的 `aiMessages:` 39→**42**、`path: ADMIN_PATHS.aiMessages` 191→**194**（同一文件加了 `AuditStateFilter`，与 AI 那条无关，只是把行推下去了）。
+   ⇒ 这也是本文第一次出现**锚点不唯一**：`tianque/pay` 这个 key 现在同时出现在 `CONTRACT_ONLY_WITH_REASON`（A 侧免对账）与 `BACKEND_MISSING_WITH_REASON`（L8 新增的 B2 缺实现登记）两张表里，探针的 needle 因此改成点理由文本而不是点路由名。
 
 **这就是"别照抄行号"的实跑理由**：主树每并一次，上面这些就会再挪一遍。动作者在自己树上先跑这个探针，它说什么就是什么。
 
@@ -30,6 +32,7 @@ A 前端：32 个文件、199 个调用点、绑定 111 条契约路由、登记
 A 未解析：8 处（上限 8）
 A 描述符：8 处（上限 8；2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）
 B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
+B2 后端存在性：分母=契约 116 个操作（不看前端调不调）、无处理器 4 条、棘轮上限 4   ← L8 在 27704232 一侧新增，见 §2
 C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处
 D 请求体字段：OK —— 52/57（144 个记录、77 个 handler）｜未对账 5 条（52+5=57）
 E 响应体字段：OK —— 该比 107、比了 101、6 条未判分，漂移 0/0
@@ -102,7 +105,13 @@ D 段点名的 5 条未对账里，有 2 条的理由不是"豁免"而是"后端
 **归属**：L6（回调适配器 = Task 5，依赖 money 写域）+ L8（`ai` 域装配与 SSE/WS 通道）。
 **建议动作**：`tianque` 那条最实际——**先确认天阙渠道是否真要接**。真要接，Task 5 的适配器得同时给 `/wechat/pay` 和 `/tianque/pay`（`V2PaymentController.java:222` 的 `PaymentBizType` 枚举里已经有 `TIANQUE`，而 `V2WalletController.java:142-143` 对 `TopUpChannel.TIANQUE` 明确抛 503"未迁入 V2"）；不接，则契约里该删。（**注意渠道口径冲突**：`PaymentBizType` 有 TIANQUE、`TopUpChannel` 契约有 TIANQUE 但服务端 503 —— 枚举命名不一致的既有案底，登记时写清楚是哪一层。）
 **为什么 L7 不动手**：新增 handler / 改契约都不在 `check-contract-sync.mjs` 里。
-**但这一条的门禁侧我确实还没做**：`CONTRACT_ONLY_WITH_REASON` 那 5 条的理由文本是**人写的断言**，门禁只校验"前端确实没调它"，从不校验"后端到底有没有实现"—— §2 这四条能靠 grep 查出来，下次就得靠人记得查。把"登记项必须有实现（或显式标 503 桩）"变成点名读数，是 §4 我认领的下一步。
+**这一条已被 L8 收编，不用再等 L7**：主树 `27704232`（其中 `44986d0f`）在本门禁里加了 **B2 后端存在性** —— 分母换成"契约声明的每个操作"，与前端调不调无关，`BACKEND_MISSING_WITH_REASON` 逐条写明"缺哪一层、归谁"，`BACKEND_MISSING_MAXIMUM = 4` 只许降（现跑 4/4）。我 grep 出来的那四条正是它登记的这四条；A 侧那 5 条理由文本从此不再兼任"后端存在性证据"（对方还把 `CONTRACT_ONLY_WITH_REASON` 的理由文本逐条改写成"存在性由 B2 判"）。⇒ §2 的"下一次得靠人记得查"这个洞闭了。
+
+**剩下两条我认领的**（都不需要别人配合，也不需要新口径）：
+1. **B2 判据一条承重样本都没有**。三条新规则（`CONTRACT_UNBACKED` / `BACKEND_MISSING_ABOVE_RATCHET` / B2 侧 `STALE_ALLOWLIST`）在 `--selftest` 里没有任何样本压 —— 与我 §十 修掉的 `TENANT_ID_WIRE_TYPE` 是同一个形状（"判据写着，会不会响全凭相信"）。补样本归我：这把量具的自证段在我写域里。
+2. **写域被撞了一次，如实记**：`scripts/v2/check-contract-sync.mjs` 按 `docs/8人并行执行文档-2026-09-20.md` §3.7 是"全员例外、只归 L7"的那一个文件，L8 直接在里面加了 B2。这次合并我**原样保留判据**、只把打印去重（B2 的行并到 B 段之后，后端 SKIP 时靠末行"未对账段：B"覆盖，不重复播报），并保住我这版的 `if (!asJson)` 守卫：上游那版把末行 `通过：…` 放在 `if (asJson)` **之外**（`27704232` 的 :992-1000），判绿时 `--json` 会在 JSON 之后多打一行文本，任何 `JSON.parse(stdout)` 的消费者当场崩。
+   **这条我只按代码结构陈述，没有实测到**：我把上游那份单独抽出来跑 `--json`，它在本树上报 `STALE_ALLOWLIST :: POST /api/v2/auth/password 已被前端调用，请从 CONTRACT_ONLY_WITH_REASON 中删除`（他们的 `CONTRACT_ONLY_WITH_REASON` 还留着 `auth/password` 那条登记，而本树前端已接线）⇒ 走的是 `process.exit(1)` 的红路径，压根没走到那行打印。要坐实它，得在**他们的树**上跑一次绿判定，那不是我该动的树。
+   **我不追这笔**（他们的改动本身是对的、也正是我要的），但请 L1 把 §3.7 那句话补上"他人不得改本文件；需要新判据就提给 L7"，否则下次冲突还是我先解一遍才知道。
 
 ---
 
@@ -122,12 +131,12 @@ apps/mini-program/src/v2/services/api/client.ts:436, :769, :773, :780
 
 ## 4 · L7 自己认领的部分 —— **本轮已做掉**（原来的"看不见"现在有了读数）
 
-H-2 里 `admin.ts:191` 那条暴露了**我这把量具的**形状覆盖缺口：`extractClientCalls` 只认 `apiClient.<method>(path, …)` 与"`method: 'X', path: Y` 成对"两种形态，`{ path: ADMIN_PATHS.aiMessages(id) }` 这种**把路径交给别人去 fetch、且不声明动词**的描述符完全不在分母里。
+H-2 里 `admin.ts:191`（并入 `27704232` 后为 :194）那条暴露了**我这把量具的**形状覆盖缺口：`extractClientCalls` 只认 `apiClient.<method>(path, …)` 与"`method: 'X', path: Y` 成对"两种形态，`{ path: ADMIN_PATHS.aiMessages(id) }` 这种**把路径交给别人去 fetch、且不声明动词**的描述符完全不在分母里。
 
 本轮在门禁里补了 `extractDescriptorSites`，现在人读输出多一行 `A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）`，并且**★ 只打真正盲的那一处**：
 
 ```
-★ apps/admin/src/v2/api/admin.ts:191 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages
+★ apps/admin/src/v2/api/admin.ts:194 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages（A 的绑定与 B 的覆盖判定都不含它）
 ```
 
 ⇒ 全仓写在 A/B 分母之外的请求**就这一条**，而它指向的正是 §2 里"契约声明、后端没映射"的那条路由。两件事实对上之后，L6/L8 清 §2 时顺手就能决定它的落地形状（走 `apiClient` 还是留在描述符里）。
@@ -145,7 +154,7 @@ H-2 里 `admin.ts:191` 那条暴露了**我这把量具的**形状覆盖缺口�
 
 | 段 | 现根 | 宽根 |
 |---|---|---|
-| C 线格式 | 43 文件 / 151 记录 / 命中 0 | 851 文件 / 605 记录 / **命中 142** |
+| C 线格式 | 43 文件 / 151 记录 / 命中 0 | 853 文件 / 606 记录 / **命中 142** |
 | D 请求体 | 52/57 | 52/57（未变） |
 | E 响应体 | 该比 107、比了 101、未判分 6、漂移 0 | 该比 107、**比了 103**、未判分 **4**、漂移 0 |
 

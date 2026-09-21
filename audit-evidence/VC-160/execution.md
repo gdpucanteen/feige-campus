@@ -305,3 +305,43 @@ probe-ledger-ingest-state.cjs   Error: Command failed: git -C <lane 树> show HE
 `git diff` 干净：`scripts/v2/check-contract-sync.mjs` 的 sha256 仍是 `1146043644c93f1a…`（与 `mutation-check.txt` 的还原校验行同值），`--selftest` 16/16、变异 10 项未达期望 0、`--json` 与存档逐字段相同 ⇒ 本轮没有把任何判据偷偷改动，改的只是"读别人东西的那双手"。
 
 产物：`client-call-shapes.txt`、`coordinate-check.txt`（39 处：不存在 0／不唯一 0／已挪 0）、`ledger-ingest-check.txt`（新增）现在第一行都带读取树与 `@HEAD`；引用 `check-contract-sync.mjs` 的行号因 §十一 的 +73 行整体下移，已刷新 `:112/:114/:725/:1180` 四处并在文里标"按内容锚点找"。
+
+## 十三 · 第三次并入主树（`27704232`，23 笔 / 51 个文件）—— 这次**有冲突**，冲突面正好 1 个文件 2 处
+
+§十二 交付时"无冲突窗口"那句只对当时的树成立，这次就失效了：L8 的 `44986d0f` 直接在我那一个可写文件 `scripts/v2/check-contract-sync.mjs` 里加了 **B2 后端存在性**（分母换成"契约声明的每个操作"，与前端调不调无关）。冲突 2 处都在打印段，判据代码零冲突。
+
+### 两处冲突怎么解的（每处都能追溯到一件事）
+
+| 冲突 | 对方 | 我这侧 | 解法 |
+|---|---|---|---|
+| 打印段开头 | `if (backend.status===SKIP) … else { B 后端 / B2 三行 }` | 我的 `A 未解析` 点名块（其收尾 `}` 落在冲突标记之后） | 两侧都留，但**去掉对方那份 B 后端打印**（我这侧本来就有，留着会打两遍），把 B2 的读数并到我 B 段之后、`backend.status==='OK'` 分支里；SKIP 时不重复播报，靠末行既有的"未对账段：B 后端=SKIP"覆盖 |
+| 末行"通过" | 按 `backend.status` 分两支打，含 B2 计数，**没有** `!asJson` 守卫 | 我的 `if (!asJson)` + `verdict` 两态 + `shape=` + 未对账段清单 | 合成一条：保留守卫与两态，把 B2 计数接进同一行（`…shape=OK、B2 无处理器 4 条（上限 4）`） |
+
+`CONTRACT_ONLY_WITH_REASON` 里 `POST /api/v2/auth/password` 那条：对方树里还留着（他们分出去的点早于 VC-169 接线），我这侧已摘除 ⇒ 自动合并取摘除版，现跑 `登记未调用 5 条` 里不含它 ✓。
+
+### 并入后全套复测（每一面读数与并入前逐字相同，只多 B2 一行）
+
+```
+契约 116 / 88 路径｜A 32 文件 199 调用 绑 111｜A 未解析 8（上限 8）｜A 描述符 8（2 配对 / 1 盲区 ★admin.ts:194）
+B OK 29 Controller 112 mapping、已实现 111（下限 111）｜B2 无处理器 4（上限 4）
+C OK 43 文件 151 记录 命中 0｜D 52/57 未对账 5｜E 101/107 未判分 6 漂移 0/0
+--selftest 16/16（基线：已实现 111 / 漂移 0 / E 比了 101）｜变异 10 项未达期望 0，还原 sha 7c62c7276e8bcfbd…
+gate-3x.txt 三段 sha 相同（9489e20a7f ×3）｜坐标复核 40 处：不存在 0／不唯一 0／已挪 0｜宽根实验 853 文件 / 606 记录 / 142 命中（原 851/605/142）
+```
+⇒ **四个棘轮一个都没动**（`BACKEND_COVERAGE_MINIMUM` / `RESPONSE_DRIFT_MAXIMUM` / `CLIENT_UNRESOLVED_MAXIMUM` / `CLIENT_DESCRIPTOR_MAXIMUM`），因为这次主树没动 A/B 的分母。
+
+### 行号第三次作废（并把坐标从 39 处推到 40 处）
+
+`application.yml` 端口 74→**78**、`admin.ts` 的 `aiMessages:` 39→**42** 与 `path: ADMIN_PATHS.aiMessages` 191→**194**、门禁内 `视图记录里出现` 725→**781** 与 `C 线格式：` 1180→**1247**。
+新出现的是**锚点不唯一**：`tianque/pay` 这个 key 现在同时在 `CONTRACT_ONLY_WITH_REASON`（:114）与 `BACKEND_MISSING_WITH_REASON`（:141），探针按"那一行必须含此文本"复核时命中 2 处 ⇒ exit 1。这不是探针坏，是**交接文那句"登记在 :114"从此有歧义**：needle 改成点理由文本，并新增一条 :134 坐标（"分母换口径"这件事值得钉住）。§十二 那句"sha 仍是 `1146043644c93f1a…`"描述的是并入前的树，现值为上文的 `7c62c7276e8bcfbd…`。
+
+### 交接状态变化（写下来，免得下一个人重查）
+
+- 我 §2 交出去的四条（`tianque/pay`、`ai/conversations/{}/messages`、`ws/chat`、`sse/remind`）**全部被 L8 的 B2 登记 + 棘轮接管**，A 侧那 5 条理由文本也被逐条改写成"存在性由 B2 判" ⇒ `handoff-L6-L8.md` §2 从"待清"改成本轮已收编。
+- 换来的两条欠账都归我，且都不需要别人配合：**① B2 的三条新规则零承重样本**（`CONTRACT_UNBACKED` / `BACKEND_MISSING_ABOVE_RATCHET` / B2 侧 `STALE_ALLOWLIST`，与我 §十 修掉的 `TENANT_ID_WIRE_TYPE` 同形）；**② §3.7 那句"L7 独占本文件"要 L1 补一句他人改它走什么流程** —— 这次我单方面解了冲突、原样保留判据，不代表这是规矩。
+- 一条**只按代码结构陈述、没实测到**的：对方那版把末行"通过"打在 `if (asJson)` 之外（`27704232` 的 :992-1000），判绿时 `--json` 会在 JSON 之后再打一行文本。我把他们那份抽出来单跑 `--json` 想坐实，结果它在本树上报 `STALE_ALLOWLIST :: POST /api/v2/auth/password 已被前端调用，请从 CONTRACT_ONLY_WITH_REASON 中删除`（他们的登记还留着这条，而本树 VC-169 已接线）⇒ 走的是红路径 `process.exit(1)`，压根没走到那行打印。要实测得在**他们的树**上跑绿判定，那不是我该动的树，所以只记结构不记结论。
+
+### 顺带撞到的一个环境洞（不属本卡，但会骗人）
+
+`pnpm -C apps/admin test` 与 `type-check` 在这棵 lane 树上 exit=1，报的是 `'vitest' 不是内部或外部命令` + `WARN Local package.json exists, but node_modules missing` —— **不是代码红，是依赖没装**。`--filter @feige/admin` 那次 install 返回 0 但什么都没链接（根 `node_modules/.bin` 只有 27 个入口、无 vitest），要整仓 `pnpm install --frozen-lockfile` 才补齐。
+⇒ "exit=1 就是回归"这个默认推断在这台机器上是错的；报绿灯之前得先确认命令**真的跑起来了**。这也正是我把"打印实读目录/分母"写进量具的同一个病。
