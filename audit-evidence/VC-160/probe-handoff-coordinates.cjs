@@ -47,7 +47,7 @@ const CITED = [
   ['server-v2/feige-bootstrap/src/main/resources/application.yml', 78, 'V2_SERVER_PORT:8092'],
   ['scripts/v2/check-contract-sync.mjs', 112, 'CONTRACT_ONLY_WITH_REASON = new Map'],
   ['scripts/v2/check-contract-sync.mjs', 114, '供应商回调：只能由天阙调用，前端不得调用'],
-  ['scripts/v2/check-contract-sync.mjs', 134, 'BACKEND_MISSING_WITH_REASON = new Map'],
+  ['scripts/v2/check-contract-sync.mjs', 134, 'BACKEND_MISSING_WITH_REASON = new Map(['],
   ['scripts/v2/check-contract-sync.mjs', 781, '视图记录里出现'],
   ['scripts/v2/check-contract-sync.mjs', 1247, '[check-contract-sync] C 线格式：'],
   ['apps/admin/src/v2/views/shared/capability.ts', 67, "key: 'POST /api/v2/admin/boards'"],

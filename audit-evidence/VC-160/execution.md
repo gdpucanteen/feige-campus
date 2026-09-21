@@ -345,3 +345,47 @@ gate-3x.txt 三段 sha 相同（9489e20a7f ×3）｜坐标复核 40 处：不存
 
 `pnpm -C apps/admin test` 与 `type-check` 在这棵 lane 树上 exit=1，报的是 `'vitest' 不是内部或外部命令` + `WARN Local package.json exists, but node_modules missing` —— **不是代码红，是依赖没装**。`--filter @feige/admin` 那次 install 返回 0 但什么都没链接（根 `node_modules/.bin` 只有 27 个入口、无 vitest），要整仓 `pnpm install --frozen-lockfile` 才补齐。
 ⇒ "exit=1 就是回归"这个默认推断在这台机器上是错的；报绿灯之前得先确认命令**真的跑起来了**。这也正是我把"打印实读目录/分母"写进量具的同一个病。
+
+## 十四 · 给 L8 的 B2 补承重样本（§十三 那条我自己认领的欠账）
+
+B2 三条规则（`CONTRACT_UNBACKED` / `BACKEND_MISSING_ABOVE_RATCHET` / B2 侧 `STALE_ALLOWLIST`）进我这个文件时一条样本都没有。补法与 §十 的 `S15` 同形：**判据代码一行不改**，只往自证段加样本，反向对照加在证据脚本里。
+
+| 样本 | 种什么 | 期望 |
+|---|---|---|
+| `S18-b2-ceiling-bites` | `BACKEND_MISSING_MAXIMUM` 压到对方注释里写明的目标值 0 | exit 1 + `BACKEND_MISSING_ABOVE_RATCHET` + **点名 `GET /api/v2/ws/chat`** |
+| `S19-b2-unregistered-bites` | 删掉登记里的 ws/chat 整条（键行 + 理由行两行） | exit 1 + `CONTRACT_UNBACKED` + 那条路由名 |
+| `S20-b2-stale-registration-bites` | 往登记里塞一条契约中不存在的路由 | exit 1 + `STALE_ALLOWLIST` + `__probe-not-in-contract__` |
+
+反向对照两条：`M10` 把"逐条操作查后端有没有处理器"的循环换成空数组 ⇒ S19 失效；`M11` 把"登记表还有没有作数"的循环换成空数组 ⇒ S20 失效。分母 `12 项 = 1 加载证明 + 11 条变异`，未达期望 0。
+
+### 这一轮真正的收获是一条**新的假绿形状**：样本被变异"自我调适"掉
+
+S18 第一版的期望写成 `retune('BACKEND_MISSING_MAXIMUM', unbacked - 1)`，`unbacked` 取自 `baselineReadout()`。跑 `M10` 时它**没有失效** —— 因为那一刀先把被检对象的 `unbacked` 打到 0，基线读数为 0 ⇒ `onlyIf: unbacked > 0` 不成立 ⇒ **S18 整条退出分母**，`failedSamples` 里当然找不到它。只看"哪些样本失效"的 harness 会把这读成"变异没打动判据"，而实际上样本也从来没有为这条判据担保过。
+
+两处修：
+1. S18 的变异值改成**与基线无关的字面量**（压到 0，即对方注释里写明的目标值），并把期望从"规则 ID"升成"规则 ID + 那条路由的名字" ⇒ `0 > 0` 不成立，M10 下这条样本真的会失效（实报确认）。
+2. harness 开始**同时解析跳过行**：新增 `skippedSamples` 与每条变异的 `expectSkipped`，且**意外退出分母 = 该变异判失败**。一条样本"悄悄不适用"和"悄悄通过"是同一种腐坏，前者此前完全看不见。
+   `S8-response-ratchet-bites`（现网漂移归零后永久不适用）在白名单里，不白名单化就会每次误报。
+
+### 两条自己撞的红（先红留档，逐字）
+
+```
+✘ S19-b2-unregistered-bites｜exit=-1｜{}｜探针失效：自证探针失效：B2 的 ws/chat 登记锚点在夹具脚本里命中 0 处（要求恰好 1）
+✘ M10-b2-unbacked-loop-gone｜selftest exit=1｜预期失效样本 S18-b2-ceiling-bites,S19-b2-unregistered-bites｜实报 S19-b2-unregistered-bites
+```
+第一条是锚点写漏：map 条目的收尾是 `'],` 而不是 `',`，`'[^\n]*',` 少了一个 `\]` —— 靠"命中数必须恰好 1"的断言当场报出，没有静默变成空操作。
+第二条就是上面那个自我调适。
+
+### 我的量具抓到我自己一次（同一门课的第三遍）
+
+加了 `plantB2Phantom` 之后坐标复核器报 **锚点不唯一**：
+```
+✘ 歧义 scripts/v2/check-contract-sync.mjs "BACKEND_MISSING_WITH_REASON = new Map" 命中 2 处（134/1428）
+```
+:1428 就是我自己那条探针里的正则字面量。解法与 §九 记的那次同源：**needle 要包含只有声明行才有的形状**（改成 `… = new Map([`，我的正则里写作 `Map\(\[`，不含裸 `([`）。写量具的人往被检对象里加"能被量具读到的字符串"时，永远会撞这个。
+
+### 判定与回滚
+
+- 现网人读输出**逐字节未变**：`gate-3x.txt` 与上一轮 diff 为空、`gate-json.json` 零改动 ⇒ 这一轮只加了"它能不能失败"的证据，没加任何会改变读数的东西。
+- 门禁本体只增自证段（`MUTATIONS.dropB2Registration`/`plantB2Phantom` + 三条样本 + 一行基线读数），判据代码、棘轮数字、`--json` 键全部未动；回滚 = 删这四段。
+- 样本分母 16 → 19（`S8` 仍不计入），变异分母 10 → 12；`--selftest` 19/19、变异 12 项未达期望 0、还原 sha `4a966ffb8c064c4e…`（= 当前门禁本体，`--selftest` 的样本声明数在 `coordinate-check.txt` 里同步成 20 条）。

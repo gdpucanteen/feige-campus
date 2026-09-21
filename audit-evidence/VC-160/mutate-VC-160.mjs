@@ -41,7 +41,15 @@ function restore() {
 function runSelftest() {
   const res = spawnSync(process.execPath, [TARGET, '--selftest'], { cwd: REPO, encoding: 'utf8' })
   const out = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.replace(/\r\n/g, '\n')
-  return { exit: res.status ?? -1, out, failedSamples: [...out.matchAll(/✘\s+(S\d+-[a-z0-9-]+)/g)].map((m) => m[1]) }
+  // 除了"哪些样本失效"，还要看得见"哪些样本被跳过"：期望值派生自基线读数的样本，在被变异的那一刀下
+  // 往往不是失效而是**整条退出分母**（基线量到 0 ⇒ onlyIf 不成立）。只盯 failedSamples 会把这种
+  // 自我调适误判成"变异没打动判据"。
+  return {
+    exit: res.status ?? -1,
+    out,
+    failedSamples: [...out.matchAll(/✘\s+(S\d+-[a-z0-9-]+)/g)].map((m) => m[1]),
+    skippedSamples: [...out.matchAll(/^－\s+(S\d+[a-z0-9-]*)：/gm)].map((m) => m[1]),
+  }
 }
 
 /** 一次替换都必须恰好命中 1 处：命中 0 处的"变异"是空操作，会被当成"判据有效"蒙混过去。 */
@@ -138,6 +146,25 @@ const MUTANTS = [
     to: '    for (const item of []) console.log(',
     expectSamples: ['S13-blind-spots-named'],
   },
+  {
+    // B2 是 L8 在 27704232 一侧加进我这个文件的，进来时零样本承重 —— 这两条反向对照就是我补样本的"先红"：
+    // 判据被摘掉时新样本必须失效，否则 S18~S20 与装饰无异。
+    id: 'M10-b2-unbacked-loop-gone',
+    why: '把 B2"逐条操作查后端有没有处理器"的循环换成空数组：无处理器恒为 0，未登记那条判据当场失效；'
+      + 'S18 则不是"通过"而是**整条退出分母**（它的期望值来自基线读数，基线被这一刀打到 0 ⇒ onlyIf 不成立）——'
+      + '这正是要显式断言的形状：只盯 failedSamples 会把它误读成"变异没打动判据"。',
+    from: '    for (const key of operations.keys()) {',
+    to: '    for (const key of []) {',
+    expectSamples: ['S19-b2-unregistered-bites'],
+    expectSkipped: ['S18-b2-ceiling-bites'],
+  },
+  {
+    id: 'M11-b2-stale-loop-gone',
+    why: '把 B2 的"登记表里还有没有作数"循环换成空数组：过期登记不再被点，S20 必须失效',
+    from: '    for (const key of BACKEND_MISSING_WITH_REASON.keys()) {',
+    to: '    for (const key of []) {',
+    expectSamples: ['S20-b2-stale-registration-bites'],
+  },
 ]
 
 const results = []
@@ -159,17 +186,25 @@ try {
   for (const mutant of MUTANTS) {
     writeWithRetry(TARGET, Buffer.from(mutate(ORIGINAL.toString('utf8'), mutant.from, mutant.to)))
     const run = runSelftest()
+    const expectSkipped = mutant.expectSkipped ?? []
     const expectedHit = mutant.expectSamples.filter((s) => run.failedSamples.includes(s))
+    const skippedHit = expectSkipped.filter((s) => run.skippedSamples.includes(s))
+    // 意外退出分母的样本也要算问题：一条样本"悄悄不适用"和"悄悄通过"是同一种腐坏。
+    const unexpectedSkip = run.skippedSamples.filter((s) => !expectSkipped.includes(s) && s !== 'S8-response-ratchet-bites')
     const ok = run.exit !== 0 && expectedHit.length === mutant.expectSamples.length
+      && skippedHit.length === expectSkipped.length && unexpectedSkip.length === 0
     results.push({
       id: mutant.id,
       ok,
       selftestExit: run.exit,
       detected: run.failedSamples,
       expected: mutant.expectSamples,
+      skipped: run.skippedSamples,
     })
     console.log(
-      `${ok ? '✔' : '✘'} ${mutant.id}｜selftest exit=${run.exit}｜预期失效样本 ${mutant.expectSamples.join(',')}｜实报 ${run.failedSamples.join(',') || '（无）'}`
+      `${ok ? '✔' : '✘'} ${mutant.id}｜selftest exit=${run.exit}｜预期失效样本 ${mutant.expectSamples.join(',') || '（无）'}`
+      + `${expectSkipped.length ? `｜预期退出分母 ${expectSkipped.join(',')}` : ''}｜实报 ${run.failedSamples.join(',') || '（无）'}`
+      + `${run.skippedSamples.length ? `／跳过 ${run.skippedSamples.join(',')}` : ''}`
     )
     for (const line of run.out.split('\n').filter((l) => l.startsWith('✘'))) console.log(`      ${line}`)
     restore()

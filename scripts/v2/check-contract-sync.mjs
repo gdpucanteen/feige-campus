@@ -1400,6 +1400,37 @@ const MUTATIONS = {
     writeFileSync(target, 'package com.feige.v2.web;\n\n/** 门禁自证用探针记录：把 tenantId 用数值承载，C 段必须抓到。 */\npublic record WireDriftProbeRecord(long tenantId, String nickname) {\n}\n')
     return { 种入线格式漂移: 'WireDriftProbeRecord(long tenantId, …)' }
   },
+  /**
+   * 把 B2 登记里的 `GET /api/v2/ws/chat` 整条删掉：契约还声明着这条路由、后端依然没有任何处理器，
+   * 而"缺哪一层"的理由没了 ⇒ `CONTRACT_UNBACKED` 必须当场点名它。
+   *
+   * B2 是 L8 在 `27704232` 一侧加进我这个文件的，进来时**一条承重样本都没有**（现网四条全部已登记，
+   * 所以三条新规则一次都没被触发过）—— 与 §十 的 `TENANT_ID_WIRE_TYPE` 同形。补样本归我：自证段在 L7 写域里。
+   * 锚点必须吃"键行 + 紧随的理由行"两行（条目在源码里就是两行），且不能撞上 `CONTRACT_ONLY_WITH_REASON`
+   * 里同一条路由的单行写法。
+   */
+  dropB2Registration(dir) {
+    const script = scriptCopyOf(dir)
+    const src = readFileSync(script, 'utf8')
+    const pattern = /^[ \t]*\['GET \/api\/v2\/ws\/chat',\r?\n[ \t]*'[^\n]*\],\r?\n/gm
+    const hits = [...src.matchAll(pattern)].length
+    if (hits !== 1) throw new Error(`自证探针失效：B2 的 ws/chat 登记锚点在夹具脚本里命中 ${hits} 处（要求恰好 1）`)
+    writeFileSync(script, src.replace(pattern, ''))
+    return { 删掉B2登记: "BACKEND_MISSING_WITH_REASON['GET /api/v2/ws/chat']" }
+  },
+  /**
+   * 往 B2 登记里塞一条**契约中不存在**的路由：`STALE_ALLOWLIST` 必须点名它。
+   * 没有这条样本，"登记了但早就不作数"这一侧就没人拦 —— 棘轮只许降，可降的前提是过期条目会被抓出来。
+   */
+  plantB2Phantom(dir) {
+    const script = scriptCopyOf(dir)
+    const src = readFileSync(script, 'utf8')
+    const pattern = /^const BACKEND_MISSING_WITH_REASON = new Map\(\[\r?\n/gm
+    const hits = [...src.matchAll(pattern)].length
+    if (hits !== 1) throw new Error(`自证探针失效：BACKEND_MISSING_WITH_REASON 声明锚点命中 ${hits} 处（要求恰好 1）`)
+    writeFileSync(script, src.replace(pattern, (line) => `${line}  ['GET /api/v2/__probe-not-in-contract__', '自证探针：契约里没有这条路由，B2 的 STALE_ALLOWLIST 必须点名它'],\n`))
+    return { 种入过期B2登记: "['GET /api/v2/__probe-not-in-contract__']" }
+  },
 }
 
 /**
@@ -1430,6 +1461,7 @@ function buildSamples(baseline) {
   const notJudged = baseline.responses.notJudged ?? []
   const descriptors = baseline.client.descriptorCount ?? 0
   const blindDescriptorSite = (baseline.client.descriptorBlind ?? [])[0]?.site ?? ''
+  const unbacked = baseline.b2?.unbacked ?? 0
   const samples = [
     { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
     { id: 'S2-backend-unwired', note: `后端 @*Mapping 全摘：覆盖下限登记 ${implemented} 条却扫到 0 条`, mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
@@ -1448,6 +1480,9 @@ function buildSamples(baseline) {
     { id: 'S15-wire-drift-bites', note: '交付层里种一条 `long tenantId` 记录：C 段判据此前零样本承重（现网命中 0），既要响、打印行也不许在带着命中时自称 OK', mutate: MUTATIONS.plantWireDrift, expect: { exit: 1, mustInclude: ['TENANT_ID_WIRE_TYPE', 'C 线格式：不 OK'] } },
     { id: 'S16-descriptor-growth-bites', note: `描述符上限压到 ${descriptors - 1}（现网 ${descriptors} 处）：A 的调用抽取看不见的那种写法变多必须响`, mutate: MUTATIONS.retune('CLIENT_DESCRIPTOR_MAXIMUM', descriptors - 1), expect: { exit: 1, mustInclude: ['CLIENT_DESCRIPTOR_GROWTH'] }, onlyIf: descriptors > 0, skipReason: '现网已没有描述符形态调用点 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
     { id: 'S17-descriptor-shrink-stale', note: `描述符上限抬到 ${descriptors + 1}（现网 ${descriptors} 处）：留着宽余量的棘轮要被建议改小，不许当装饰`, mutate: MUTATIONS.retune('CLIENT_DESCRIPTOR_MAXIMUM', descriptors + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '请把 CLIENT_DESCRIPTOR_MAXIMUM 同步改小'] } },
+    { id: 'S18-b2-ceiling-bites', note: `B2 棘轮压到对方注释里写明的目标值 0（现网"契约有、后端无处理器" ${unbacked} 条）：这类路由变多必须响，且响应里要点名`, mutate: MUTATIONS.retune('BACKEND_MISSING_MAXIMUM', 0), expect: { exit: 1, mustInclude: ['BACKEND_MISSING_ABOVE_RATCHET', 'GET /api/v2/ws/chat'] }, onlyIf: unbacked > 0 && (baseline.b2?.ceiling ?? 0) > 0, skipReason: '现网已无此类路由、或棘轮已被合法降到 0 ⇒ 这条样本会成为空操作（不计入分母）' },
+    { id: 'S19-b2-unregistered-bites', note: '把 B2 登记里的 ws/chat 整条删掉：契约仍声明、后端仍无处理器、理由没了 ⇒ CONTRACT_UNBACKED 要点名这条路由', mutate: MUTATIONS.dropB2Registration, expect: { exit: 1, mustInclude: ['CONTRACT_UNBACKED', 'GET /api/v2/ws/chat'] } },
+    { id: 'S20-b2-stale-registration-bites', note: '往 B2 登记里塞一条契约中不存在的路由：STALE_ALLOWLIST 必须点名它，否则"登记了但早就不作数"没人拦', mutate: MUTATIONS.plantB2Phantom, expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '__probe-not-in-contract__'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),

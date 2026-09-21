@@ -108,7 +108,7 @@ D 段点名的 5 条未对账里，有 2 条的理由不是"豁免"而是"后端
 **这一条已被 L8 收编，不用再等 L7**：主树 `27704232`（其中 `44986d0f`）在本门禁里加了 **B2 后端存在性** —— 分母换成"契约声明的每个操作"，与前端调不调无关，`BACKEND_MISSING_WITH_REASON` 逐条写明"缺哪一层、归谁"，`BACKEND_MISSING_MAXIMUM = 4` 只许降（现跑 4/4）。我 grep 出来的那四条正是它登记的这四条；A 侧那 5 条理由文本从此不再兼任"后端存在性证据"（对方还把 `CONTRACT_ONLY_WITH_REASON` 的理由文本逐条改写成"存在性由 B2 判"）。⇒ §2 的"下一次得靠人记得查"这个洞闭了。
 
 **剩下两条我认领的**（都不需要别人配合，也不需要新口径）：
-1. **B2 判据一条承重样本都没有**。三条新规则（`CONTRACT_UNBACKED` / `BACKEND_MISSING_ABOVE_RATCHET` / B2 侧 `STALE_ALLOWLIST`）在 `--selftest` 里没有任何样本压 —— 与我 §十 修掉的 `TENANT_ID_WIRE_TYPE` 是同一个形状（"判据写着，会不会响全凭相信"）。补样本归我：这把量具的自证段在我写域里。
+1. ~~**B2 判据一条承重样本都没有**~~ —— **本轮已补，判据代码一行没改**。自证段新增 `S18`（棘轮压到对方注释里写明的目标值 0，期望同时点名 `GET /api/v2/ws/chat`）、`S19`（删掉一条登记 ⇒ `CONTRACT_UNBACKED` 必须响）、`S20`（塞一条契约里没有的登记 ⇒ B2 侧 `STALE_ALLOWLIST` 必须响），反向对照 `M10`/`M11` 各摘掉一个循环。跑出来的过程里还发现一条新的假绿形状：**期望值派生自基线读数的样本，会被变异"自我调适"掉**（那一刀把基线打到 0 ⇒ `onlyIf` 不成立 ⇒ 样本整条退出分母，`failedSamples` 看不见它）——harness 现在同时解析跳过行，"意外退出分母"直接判该变异失败。详见 `execution.md` §十四。
 2. **写域被撞了一次，如实记**：`scripts/v2/check-contract-sync.mjs` 按 `docs/8人并行执行文档-2026-09-20.md` §3.7 是"全员例外、只归 L7"的那一个文件，L8 直接在里面加了 B2。这次合并我**原样保留判据**、只把打印去重（B2 的行并到 B 段之后，后端 SKIP 时靠末行"未对账段：B"覆盖，不重复播报），并保住我这版的 `if (!asJson)` 守卫：上游那版把末行 `通过：…` 放在 `if (asJson)` **之外**（`27704232` 的 :992-1000），判绿时 `--json` 会在 JSON 之后多打一行文本，任何 `JSON.parse(stdout)` 的消费者当场崩。
    **这条我只按代码结构陈述，没有实测到**：我把上游那份单独抽出来跑 `--json`，它在本树上报 `STALE_ALLOWLIST :: POST /api/v2/auth/password 已被前端调用，请从 CONTRACT_ONLY_WITH_REASON 中删除`（他们的 `CONTRACT_ONLY_WITH_REASON` 还留着 `auth/password` 那条登记，而本树前端已接线）⇒ 走的是 `process.exit(1)` 的红路径，压根没走到那行打印。要坐实它，得在**他们的树**上跑一次绿判定，那不是我该动的树。
    **我不追这笔**（他们的改动本身是对的、也正是我要的），但请 L1 把 §3.7 那句话补上"他人不得改本文件；需要新判据就提给 L7"，否则下次冲突还是我先解一遍才知道。
@@ -187,10 +187,10 @@ H-2 里 `admin.ts:191`（并入 `27704232` 后为 :194）那条暴露了**我这
 export PATH="/c/Users/Admin/node22/node-v22.18.0-win-x64:$PATH"   # 仓约 Node 22，本机另有 24
 cd <lane 或 campus 主树>
 node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
-node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 39 处坐标按内容复核（先跑它，再信本文行号）
+node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处坐标按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
-node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：16 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 10 项 = 1 条加载证明 + 9 个变异体（M1-M9）
+node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：19 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 12 项 = 1 条加载证明 + 11 个变异体（M1-M11）
 node audit-evidence/VC-169/prove-vc169-bites.mjs       # 5 个变异体
 # H-2 的两条"无映射"用 grep 复核最快：
 grep -n "@PostMapping\|@RequestMapping" server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java

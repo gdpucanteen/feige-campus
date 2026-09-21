@@ -1,27 +1,31 @@
 ✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
-✔ M1-coverage-lost-becomes-skip｜selftest exit=1｜预期失效样本 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted｜实报 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted
+✔ M1-coverage-lost-becomes-skip｜selftest exit=1｜预期失效样本 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted｜实报 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted／跳过 S8-response-ratchet-bites
       ✘ S2-backend-unwired｜exit=0｜{"摘除带注解的文件":29}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST
       ✘ S3-unwired-with-e-slack｜exit=0｜{"摘除带注解的文件":29,"RESPONSE_DRIFT_MAXIMUM":2}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST + 输出不得出现 [check-contract-sync] 通过
       ✘ S5-shape-root-deleted｜exit=0｜{"删除":"server-v2/feige-web/src/main/java/com/feige/v2/web"}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST
-✔ M2-shape-scan-lost-disabled｜selftest exit=1｜预期失效样本 S4-shape-root-moved｜实报 S4-shape-root-moved
+✔ M2-shape-scan-lost-disabled｜selftest exit=1｜预期失效样本 S4-shape-root-moved｜实报 S4-shape-root-moved／跳过 S8-response-ratchet-bites
       ✘ S4-shape-root-moved｜exit=0｜{"交付层包改名":"com.feige.v2.web → com.feige.v2.rest"}｜退出码期望 1 实得 0 + 输出缺 SHAPE_SCAN_LOST
-✔ M3-empty-input-ratchet-advice｜selftest exit=1｜预期失效样本 S10-greenfield-skip｜实报 S10-greenfield-skip
+✔ M3-empty-input-ratchet-advice｜selftest exit=1｜预期失效样本 S10-greenfield-skip｜实报 S10-greenfield-skip／跳过 S8-response-ratchet-bites
       ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + 输出不得出现 STALE_ALLOWLIST + 输出不得出现 请把 RESPONSE_DRIFT_MAXIMUM 同步改小 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
-✔ M4-zero-compare-prints-ok｜selftest exit=1｜预期失效样本 S10-greenfield-skip｜实报 S10-greenfield-skip
+✔ M4-zero-compare-prints-ok｜selftest exit=1｜预期失效样本 S10-greenfield-skip｜实报 S10-greenfield-skip／跳过 S8-response-ratchet-bites
       ✘ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜输出缺 E 响应体字段：SKIP
-✔ M5-stray-diagnosis-gone｜selftest exit=1｜预期失效样本 S4-shape-root-moved｜实报 S4-shape-root-moved
+✔ M5-stray-diagnosis-gone｜selftest exit=1｜预期失效样本 S4-shape-root-moved｜实报 S4-shape-root-moved／跳过 S8-response-ratchet-bites
       ✘ S4-shape-root-moved｜exit=1｜{"交付层包改名":"com.feige.v2.web → com.feige.v2.rest"}｜输出缺 包路径漂移
-✔ M6-blind-spots-stop-being-named｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named
+✔ M6-blind-spots-stop-being-named｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named／跳过 S8-response-ratchet-bites
       ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 apps/admin/src/v2/api/client.ts:454 GET <this.path>
-✔ M7-e-denominator-check-lost｜selftest exit=1｜预期失效样本 S1-pristine,S13-blind-spots-named｜实报 S1-pristine,S13-blind-spots-named
+✔ M7-e-denominator-check-lost｜selftest exit=1｜预期失效样本 S1-pristine,S13-blind-spots-named｜实报 S1-pristine,S13-blind-spots-named／跳过 S8-response-ratchet-bites
       ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + verdict 期望 PASS，未打印对应结论行
       ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 DENOMINATOR_BROKEN
-✔ M8-c-status-decoupled-from-hits｜selftest exit=1｜预期失效样本 S15-wire-drift-bites｜实报 S15-wire-drift-bites
+✔ M8-c-status-decoupled-from-hits｜selftest exit=1｜预期失效样本 S15-wire-drift-bites｜实报 S15-wire-drift-bites／跳过 S8-response-ratchet-bites
       ✘ S15-wire-drift-bites｜exit=1｜{"种入线格式漂移":"WireDriftProbeRecord(long tenantId, …)"}｜输出缺 C 线格式：不 OK
-✔ M9-descriptor-star-listing-gone｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named
+✔ M9-descriptor-star-listing-gone｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named／跳过 S8-response-ratchet-bites
       ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 apps/admin/src/v2/api/admin.ts:194 path: ADMIN_PATHS.aiMessages(conversationId)
+✔ M10-b2-unbacked-loop-gone｜selftest exit=1｜预期失效样本 S19-b2-unregistered-bites｜预期退出分母 S18-b2-ceiling-bites｜实报 S19-b2-unregistered-bites／跳过 S8-response-ratchet-bites,S18-b2-ceiling-bites
+      ✘ S19-b2-unregistered-bites｜exit=0｜{"删掉B2登记":"BACKEND_MISSING_WITH_REASON['GET /api/v2/ws/chat']"}｜退出码期望 1 实得 0 + 输出缺 CONTRACT_UNBACKED + 输出缺 GET /api/v2/ws/chat
+✔ M11-b2-stale-loop-gone｜selftest exit=1｜预期失效样本 S20-b2-stale-registration-bites｜实报 S20-b2-stale-registration-bites／跳过 S8-response-ratchet-bites
+      ✘ S20-b2-stale-registration-bites｜exit=0｜{"种入过期B2登记":"['GET /api/v2/__probe-not-in-contract__']"}｜退出码期望 1 实得 0 + 输出缺 STALE_ALLOWLIST + 输出缺 __probe-not-in-contract__
 
-[mutate] 还原校验：sha256 一致 7c62c7276e8bcfbdae30bf122f259b20bf7287e2f7354f1592ba6c0701f304b0
+[mutate] 还原校验：sha256 一致 4a966ffb8c064c4eaa3c8b31197038f9fd35b7d1566c58824264883a7ac9c50e
 [mutate] 还原后 selftest exit=0
 
-[mutate] 分母：10 项（1 加载证明 + 9 条变异）｜未达期望 0 项
+[mutate] 分母：12 项（1 加载证明 + 11 条变异）｜未达期望 0 项
