@@ -752,3 +752,94 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
   - 没给 GET /admin/audit-logs 加 state 筛选参数（"只查被拒的"还没有路由级能力）。
   - AuditTrailPort.Outcome 与 OperationAuditGateway.Outcome 两个同名枚举未统一（合到 kernel/contracts 要动 12 处签名）。
   - 真进程冒烟没跑（本轮零新路由、零新 Bean；下发层的判据是 MockMvc + 真库 IT 两级）。
+
+[16] 穷尽轮 IX（§53）：C3 的账号动作族第一次跑成真进程——首跑 3/3 红，两处红是我的用例在说谎
+     工作树：C:/Users/Admin/Desktop/.w1-c（HEAD=72b6c2e4 + 本轮 4 个文件），Docker 手动起，全程离线 -o。
+
+[16.1] 首跑（红，逐条读数）
+  命令：mvn -o -Pintegration -pl feige-bootstrap -am -Dtest=V2AdminAccountActionsE2EIT \
+              -Dsurefire.failIfNoSpecifiedTests=false test
+  注：不带 -Dsurefire.failIfNoSpecifiedTests=false 时，-am 带出的上游模块会先炸
+      "No tests matching pattern … were executed"（feige-kernel），看不到真正的读数。
+  [ERROR] Tests run: 3, Failures: 3
+    a) sessionRevocationIsGatedAndEveryDenialLeavesTrace
+       allowedRows("identity.session.revoke_all") 期望 0、实得 >0
+       → 用例缺陷：整套 E2E 共用一个容器库，只按 action 计数把别的用例算进来了。
+         这条断言的形状是"证明一次拒绝同时留下已执行行"——与产品相反，而且它会绿。
+    b) successfulRevocationWritesReceiptSessionsAndAudit
+       清单里找不到 "DENIED"
+       → 用例缺陷：从头到尾没制造过一次拒绝，却要断"三态看得见"。
+    c) moderatorRoleIsGrantedAndRevokedWithAudit
+       403 {"code":"ACCESS_DENIED","number":30001,"message":"校级管理员只能授予 STUDENT 角色，
+            管理角色须平台管理员签发"}
+       → 产品事实（反提权门禁），但它当时被我读成了"平台管理员不可达"，见 16.4。
+
+[16.2] 主代码修复：权限门禁的拒绝此前一行痕都不留
+  TenantApplicationService#grantMembership 三道门禁 + revokeSelected"自剪"门禁：只 throw、不写审计；
+  同文件下方的跨校回收分支却写 audit.deny——同一份安全语义两种写法。
+  修法：三道收进 requireGrantAllowed(...)，挡下先 audit.deny("tenant.membership.grant","account",目标账号,
+        why+目标角色/学校) 再抛原契约码（TENANT_MISMATCH / ACCESS_DENIED 与判定条件一字未动，
+        requireSchool(...).requireAcceptsWrites() 位置照旧）；"自剪"分支同址补 deny。
+
+[16.3] 复跑（绿）
+  [INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] BUILD SUCCESS / EXIT=0
+  surefire 报告 mtime 2026-09-21_11:43:12（读数时距 33s，非陈旧报告）
+  三条用例逐条：successfulRevocation… 30.196s / moderatorRoleGates… 2.399s / sessionRevocation… 2.005s
+  现在钉住的事实（同一动作码的两种结论按值分开）：
+    mfa.SESSION_REVOCATION|DENIED、mfa.SESSION_REVOCATION|APPLIED、
+    identity.session.revoke_all|APPLIED、ACCOUNT_SESSIONS_REVOKE|APPLIED   ← GET /admin/audit-logs 读回
+    tenant.membership.grant|DENIED（校级签发被挡）                          ← 本轮新增的可查事实
+    tenant.membership.grant|ALLOWED + MODERATOR_GRANT|ALLOWED（平台签发成功，granted_by 即其本人）
+    tenant.membership.revoke|ALLOWED + MODERATOR_REVOKE|ALLOWED（校级回收本校版主，学生关系未被连带删除）
+    identity.session.revoke_all|DENIED（他校管理员被 TENANT_MISMATCH 挡下）
+
+[16.4] 一次否定性误判的复查路径（记下来防复用）
+  误判："V2 的 HTTP 面上没有任何登录通道能产出 isPlatformAdmin() 为真的上下文"。
+  复查：按"能力"而不是按"某条注释"再查一遍 →
+    MembershipSelection#select 过滤的是 platformWide() 的**行**（哨兵学校 0）；
+    ActiveTenant#isPlatformAdmin() 判的是**当前关系的 role**。
+    TenantIsolationTest 里 harness.managedAdmin(..., ActorRole.PLATFORM_ADMIN) 走 promoteRole(校行 role)，
+    即"某校 role=PLATFORM_ADMIN、platform_wide=0"是一个可登录、门禁认账的平台管理员。
+  真事实是两条独立的：门禁=校行 role；跨校读取=viewScope 含哨兵 0（只从平台级行取）。
+  → E2E 用 promoteToPlatformAdmin（只改 role，不动 tenant_version）把 GRANT_MODERATOR 跑成 200。
+  → 开通脚本（Task 14 红线，未动）必须按"两行装配"写，否则会交付一个过得了门禁读不到跨校清单的半吊子。
+
+[16.5] 变异（三条，各打一层；全部 RED-AS-EXPECTED 且无误伤）
+  M1 主代码：requireGrantAllowed 内 audit.deny 的动作码改成 "tenant.membership.grantX"
+     → E2E 第 3 例红：[试图提权被挡下必须留痕…] expected: 1 but was: 0；**另两例仍绿**。
+     还原证明：改前 sha1=390984c75c61996e0e6de25951ebf6e98d567821 → 还原后同值，且与主工作区同值；
+     grep -c grantX = 0。（脚本先断 sha 再断锚点命中数=1，避免改错文件/改多处）
+  M2 前端：LIVE_ACTIONS 给"回收版主"重新加 platformOnly: true
+     → vitest「校级管理员…」红：「回收版主」应当可点: expected false to be true
+  M3 前端：模板 :disabled 去掉 (action.platformOnly && !canIssueRoles)
+     → vitest 两条红（校级 + /auth/me 取不到退回最小心）
+  M4（自发出现的对照）：本轮第一次改前端时我把授予/回收**一起**按住了——M2 就是那次错误的形状。
+     真进程 E2E 把它暴露出来，纯 MockMvc/单测层看不见（这条规则不在它们的替身里）。
+
+[16.6] 假绿防线：取按钮前先断"渲染出来了"
+  第一版三条角色闸用例写的是 buttonLabelled(...)?.attributes('disabled')。
+  按钮根本没渲染时该表达式同样是 undefined → toBeUndefined() 会"过"。
+  强度如实：第一版**不是**假绿（按钮确实渲染了，断言读的是真状态），但它是一颗潜伏的空转枪——
+  处置入口一旦进 v-if 或行状态判定改一次，它就会在"没有按钮"的页面上继续报绿。
+  现在 labels() 返回列表，expectClickable/expectHeldBack 先 expect(length>0，"未渲染，断言不出任何事")
+  再断状态；"按住"断言要求**每一颗**都按住，"可点"要求**至少一颗**可点。
+
+[16.7] 其余门禁与套件（同 HEAD）
+  mvn -o -pl feige-identity -am test                → Tests run: 66, Failures: 0, Errors: 0 / EXIT=0
+  mvn -o test（全 reactor，11 模块）                → 1653 例 / 0 失败 / 0 错误 / 0 跳过，BUILD SUCCESS / EXIT=0
+  apps/admin  npx vitest run src/v2                 → 19 文件 241 例全绿（[15] 时是 238，本轮 +3）
+  apps/admin  npx vitest run src/v2/views/users     → 16 例全绿（变异期间按预期红过 1 次、2 次）
+  mvn -o -Pci -pl feige-identity,feige-bootstrap spotbugs:check → BugInstance size is 0（两模块），BUILD SUCCESS
+  未跑：契约门禁（未碰 openapi.yaml、未增删路由/查询参数，漂移棘轮不动；本轮唯一下发的新取值 UNKNOWN 在 §52 已进契约）
+  会话撤销条数口径修正：由"revoked_at IS NULL AND expires_at>now"改成与 bulkRevoke 同谓词
+        （status='ACTIVE'），并加"撤销前该数 > 0"——两边都是 0 的等式等于没断言。
+
+[16.8] 未做（不当成已完成）
+  - 平台管理员开通路径无产品实现（E2E 那行是改库造的）；V2EndToEndFixture 里"刻意不用 PLATFORM_ADMIN"
+    那句注释是本轮误读的源头，但该文件多人共用，本轮不改，事实以 §53.3 为准。
+  - GET /admin/audit-logs 仍无 state 筛选参数；两套同名 Outcome 枚举仍未统一。
+  - RESET_CREDENTIAL"下次登录强制改密"仍未装配。
+  - C4 剩余四刀（courses#keyword、users#keyword+verification、orders#bizType+state、contents#state+reviewOnly）。
+  - 真进程里仍未跑过的：版主被授予后其**内容权限**是否即时生效（跨模块，属 W4/W5 面）。
+  - Task 14–17 一条未碰；未 push。

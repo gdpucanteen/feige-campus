@@ -216,19 +216,23 @@ public class TenantApplicationService {
      *
      * <p>校级管理员只能在本校授予 {@link ActorRole#STUDENT}；任何管理角色都必须由平台管理员签发，
      * 否则一个被拿下的校级账号就能自我提权到 MODERATOR/SCHOOL_ADMIN。
+     *
+     * <p><b>这三道权限门禁每一次拒绝都先落一行 DENIED 审计再抛错</b>（台账 §53）：试图提权被挡下，
+     * 是审计里最需要留痕的那一类事实——只回一个 403 的话，运营在 {@code /admin/audit-logs} 里
+     * 看不见"有人在试"，一次成功的尝试和一百次被挡下的尝试就完全同形。同类门禁
+     * （{@link #revokeSelected} 的跨校分支、{@code IdentityApplicationService#requireManagedTarget}）
+     * 本来就是这么写的，这里此前是唯一漏的那条。
      */
     public TenantMembership grantMembership(ActiveTenant actor, RequestContext ctx, GrantMembershipCommand cmd) {
         Instant now = time.now();
         requireAdmin(actor);
         adminMfa.requireSecondFactor(actor, ctx, HighRiskAction.ROLE_GRANT, cmd.otpCode());
-        DomainGuard.requireState(actor.isPlatformAdmin() || cmd.schoolId() == actor.tenantId(),
+        requireGrantAllowed(actor, ctx, cmd, now, actor.isPlatformAdmin() || cmd.schoolId() == actor.tenantId(),
                 ErrorCode.TENANT_MISMATCH, "只能为当前学校授予关系");
-        if (!actor.isPlatformAdmin()) {
-            DomainGuard.requireState(cmd.role() == ActorRole.STUDENT, ErrorCode.ACCESS_DENIED,
-                    "校级管理员只能授予 STUDENT 角色，管理角色须由平台管理员签发");
-        }
+        requireGrantAllowed(actor, ctx, cmd, now, actor.isPlatformAdmin() || cmd.role() == ActorRole.STUDENT,
+                ErrorCode.ACCESS_DENIED, "校级管理员只能授予 STUDENT 角色，管理角色须由平台管理员签发");
         requireSchool(cmd.schoolId()).requireAcceptsWrites();
-        DomainGuard.requireState(!cmd.role().platformWide() || actor.isPlatformAdmin(),
+        requireGrantAllowed(actor, ctx, cmd, now, !cmd.role().platformWide() || actor.isPlatformAdmin(),
                 ErrorCode.ACCESS_DENIED, "平台级角色只能由平台管理员签发");
         TenantMembership granted = TenantMembership.grant(ids.nextId(), cmd.accountId(), cmd.schoolId(),
                 cmd.role(), actor.actorId(), now);
@@ -285,13 +289,30 @@ public class TenantApplicationService {
         }
         TenantMembership target = locator.get().orElseThrow(
                 () -> ErrorCode.RESOURCE_NOT_FOUND.of(missingMessage));
-        DomainGuard.requireState(!target.accountId().equals(actor.actorId()) || actor.isPlatformAdmin(),
-                ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL, "回收自己的关系需平台管理员确认");
+        if (target.accountId().equals(actor.actorId()) && !actor.isPlatformAdmin()) {
+            audit.deny(actor, "tenant.membership.revoke", "tenant_membership", target.membershipId().value(),
+                    "回收自己的关系需平台管理员确认（目标角色 " + target.role() + "）", now, ctx.traceId());
+            throw ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL.of("回收自己的关系需平台管理员确认");
+        }
         TenantMembership revoked = memberships.update(
                 target.changeStatus(MembershipStatus.REVOKED, actor.actorId(), reason, now), target.version());
         audit.allow(actor, "tenant.membership.revoke", "tenant_membership", revoked.membershipId().value(),
                 reason + " -> " + revoked.role(), now, ctx.traceId());
         return revoked;
+    }
+
+    /**
+     * 授予关系的一道权限门禁：放行就什么也不做，挡下就<b>先落一行 DENIED 审计</b>再抛契约码。
+     * 审计理由与信封理由取同一句 {@code why}，两边不会各说各话。
+     */
+    private void requireGrantAllowed(ActiveTenant actor, RequestContext ctx, GrantMembershipCommand cmd,
+                                     Instant now, boolean allowed, ErrorCode code, String why) {
+        if (allowed) {
+            return;
+        }
+        audit.deny(actor, "tenant.membership.grant", "account", cmd.accountId().value(),
+                why + "（目标角色 " + cmd.role() + " @ 学校 " + cmd.schoolId() + "）", now, ctx.traceId());
+        throw code.of(why);
     }
 
     private School requireSchool(long schoolId) {

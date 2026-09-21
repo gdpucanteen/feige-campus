@@ -74,13 +74,18 @@
                   @click="openAction(asRow(row), asRow(row).status === 'DISABLED' ? 'ENABLE' : 'DISABLE')"
                 >{{ asRow(row).status === 'DISABLED' ? '解封' : '封禁' }}</el-button>
               </el-tooltip>
-              <el-button
+              <el-tooltip
                 v-for="action in LIVE_ACTIONS"
                 :key="action.action"
-                size="small"
-                :disabled="list.busy.value"
-                @click="openAction(asRow(row), action.action)"
-              >{{ action.label }}</el-button>
+                :content="ROLE_GATE_NOTICE"
+                :disabled="!action.platformOnly || canIssueRoles"
+              >
+                <el-button
+                  size="small"
+                  :disabled="list.busy.value || (action.platformOnly && !canIssueRoles)"
+                  @click="openAction(asRow(row), action.action)"
+                >{{ action.label }}</el-button>
+              </el-tooltip>
               <el-tooltip
                 v-for="action in UNSUPPORTED_ACTIONS"
                 :key="action.action"
@@ -178,14 +183,26 @@ const LOCAL_FILTER = capabilityGap(KEYWORD_GAP) !== undefined || capabilityGap(V
 
 /**
  * 服务端真执行、各落一行 operation_audit 的三条动作（封禁/解封是那颗状态切换按钮，不在此列）。
- * 授予版主对校级管理员会拿到 403——领域规则是"管理角色须平台管理员签发"，
- * 那是权限判定而不是缺装配，按钮级角色门不在本页。
+ *
+ * <p>`platformOnly` 只标在**授予**上：领域规则（`TenantApplicationService#grantMembership`）是
+ * "校级管理员只能授予 STUDENT，管理角色须平台管理员签发"，真进程 E2E（§53）实测校级管理员点这里
+ * 拿到的就是 403 ACCESS_DENIED。以前这句话只写在注释里、按钮照旧点得动；现在按住它并说明原因——
+ * 一个对当前角色必然失败的按钮，和 §45 那个"点了没反应的下拉框"是同一种缺陷。
+ *
+ * <p>**回收**不加这个闸：同一条 E2E 证明本校管理员回收版主是走得通的（`revokeRole` 按角色精确命中，
+ * 只有跨校和"自剪"才被挡）。把它一起按住等于替运营制造一个做不了的事——按"能不能执行"标，
+ * 不按"名字像不像提权"标。
  */
-const LIVE_ACTIONS: Array<{ action: UserAction; label: string }> = [
+const LIVE_ACTIONS: Array<{ action: UserAction; label: string; platformOnly?: boolean }> = [
   { action: 'REVOKE_SESSIONS', label: '撤销会话' },
-  { action: 'GRANT_MODERATOR', label: '授予版主' },
+  { action: 'GRANT_MODERATOR', label: '授予版主', platformOnly: true },
   { action: 'REVOKE_MODERATOR', label: '回收版主' },
 ]
+
+const ROLE_GATE_NOTICE =
+  '授予管理角色只有平台管理员可执行（校级管理员执行必然 403 ACCESS_DENIED：校级只能授予 STUDENT）。'
+/** 取不到 /auth/me 时保持 false（按最小权限）：这一格的默认值必须是"按住"。 */
+const canIssueRoles = ref(false)
 
 const UNSUPPORTED_ACTIONS: Array<{ action: UserAction; label: string; notice: string | undefined }> = [
   { action: 'RESET_CREDENTIAL', label: '重置密码', notice: capabilityNotice(`POST /api/v2/admin/users#RESET_CREDENTIAL`) },
@@ -336,12 +353,22 @@ defineExpose({
   receiptText,
   SELF_NOTICE,
   MFA_NOTICE,
+  LIVE_ACTIONS,
+  ROLE_GATE_NOTICE,
+  canIssueRoles,
 })
 
 onMounted(() => {
   void list.reload()
-  // 只用于把"自己那一行"的按钮按住；失败不阻塞列表（服务端本来就会拒绝对自己的处置）
-  me().then((user) => { selfId.value = user.userId }).catch(() => { selfId.value = '' })
+  // 两个用途：把"自己那一行"的按钮按住；把"只有平台管理员能做"的版主动作按住。
+  // 失败不阻塞列表，但角色闸必须退回最小心（canIssueRoles 保持 false）。
+  me().then((user) => {
+    selfId.value = user.userId
+    canIssueRoles.value = user.role === 'PLATFORM_ADMIN'
+  }).catch(() => {
+    selfId.value = ''
+    canIssueRoles.value = false
+  })
 })
 </script>
 

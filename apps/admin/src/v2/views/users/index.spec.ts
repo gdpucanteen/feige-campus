@@ -232,4 +232,61 @@ describe('用户管理页（V2）', () => {
     expect(wrapper.vm.list.errorText.value).toContain('ACCESS_DENIED')
     wrapper.unmount()
   })
+
+  /*
+   * 真进程 E2E（§53）实测出来的两条**相反**结论都在这里钉住：
+   * ① 校级管理员执行 GRANT_MODERATOR = 403 ACCESS_DENIED（管理角色须平台管理员签发）→ 这颗必须按住，
+   *    一颗对当前角色必然失败的按钮与 §45 那个"点了没反应的下拉框"是同一种缺陷；
+   * ② 同一个人执行 REVOKE_MODERATOR = 200（revokeRole 按角色精确命中，只有跨校/自剪才被挡）
+   *    → 这颗**不能**按住，按住等于替运营制造一件做不了的事。
+   *
+   * 取按钮一律走 labels()：`?.attributes()` 在按钮根本没渲染时同样得到 undefined，
+   * 会把"没渲染"读成"没禁用"——那是一颗假绿。
+   */
+  function labels(wrapper: Awaited<ReturnType<typeof mountPage>>, label: string) {
+    return wrapper.findAll('button').filter((node) => node.text() === label)
+  }
+
+  /** 先证明按钮渲染出来了，再证明其中有一颗没被按住——"能点"这句话否则什么都证不了。 */
+  function expectClickable(wrapper: Awaited<ReturnType<typeof mountPage>>, label: string) {
+    const found = labels(wrapper, label)
+    expect(found.length, `「${label}」未渲染，断言不出任何事`).toBeGreaterThan(0)
+    const clickable = found.some((node) => node.attributes('disabled') === undefined)
+    expect(clickable, `「${label}」应当可点`).toBe(true)
+  }
+
+  /** 先证明渲染出来了，再证明**每一颗**都被按住：半按半放仍然是个必败的按钮。 */
+  function expectHeldBack(wrapper: Awaited<ReturnType<typeof mountPage>>, label: string) {
+    const found = labels(wrapper, label)
+    expect(found.length, `「${label}」未渲染，断言不出任何事`).toBeGreaterThan(0)
+    for (const node of found) expect(node.attributes('disabled'), `「${label}」应当按住`).toBeDefined()
+  }
+
+  it('校级管理员：授予版主按住并给出原因，回收版主与撤销会话照常可点（E2E 实测的可执行边界）', async () => {
+    mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID, role: 'SCHOOL_ADMIN' })
+    const wrapper = await mountPage()
+    expect(wrapper.vm.canIssueRoles).toBe(false)
+    expectHeldBack(wrapper, '授予版主')
+    // 校级管理员回收本校版主在 E2E 里是 200：把它一起按住就是替运营制造做不了的事
+    expectClickable(wrapper, '回收版主')
+    expectClickable(wrapper, '撤销会话')
+    expect(wrapper.vm.ROLE_GATE_NOTICE).toContain('平台管理员')
+    wrapper.unmount()
+  })
+
+  it('平台管理员：版主动作放开（角色闸只认 /auth/me 的 role，不认前端猜测）', async () => {
+    mockAuthApi.me.mockResolvedValue({ userId: ADMIN_ID, role: 'PLATFORM_ADMIN' })
+    const wrapper = await mountPage()
+    expect(wrapper.vm.canIssueRoles).toBe(true)
+    expectClickable(wrapper, '授予版主')
+    wrapper.unmount()
+  })
+
+  it('/auth/me 取不到时角色闸退回最小心：版主动作必须按住，不得默认放开', async () => {
+    mockAuthApi.me.mockRejectedValueOnce(new Error('网络不可用'))
+    const wrapper = await mountPage()
+    expect(wrapper.vm.canIssueRoles).toBe(false)
+    expectHeldBack(wrapper, '授予版主')
+    wrapper.unmount()
+  })
 })
