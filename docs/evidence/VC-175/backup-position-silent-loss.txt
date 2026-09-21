@@ -137,10 +137,13 @@ $ sh -n scripts/v2/backup-v2.sh   → EXIT=0（POSIX 语法检查）
 §2/§3 的判定由 shell 函数桩驱动 —— 那些结果形状是**我假设的**。这一轮把同一段代码（仍按锚点
 从文件里逐字节抽出）放进**在跑的 staging MySQL 容器**执行，由真 `mysql` 客户端 + 真服务端产生
 形状。驱动件 `Temp/l8-real-shape.cjs`（一次性，不入库）。
-范围纪律：容器内只写 `/tmp`，全程只有 SELECT / SHOW —— **没有** mysqldump、**没有**
-FLUSH BINARY LOGS、没碰 `v2_backup` 卷和业务库。`backup` 容器我没有起来：它的 entrypoint 是
-循环跑整脚本（`docker-v2/backup/backup-loop.sh:9`），会在**八条泳道共用的**卷里落真产物并轮转
-binlog，那不是"读证据"的动作。
+范围纪律（**只声明本节这三次抽段实跑**；本轮末尾的整脚本跑另见 §6 第一条）：容器内只写 `/tmp`，
+全程只有 SELECT / SHOW —— **没有** mysqldump、**没有**
+FLUSH BINARY LOGS、没碰 `v2_backup` 卷和业务库。`backup` 那个**常驻循环**容器我没有起来（它一起来
+就按 `backup-loop.sh:9` 周期跑整脚本），会在**八条泳道共用的**卷里落真产物并轮转
+binlog，那不是"读证据"的动作。整脚本另有三轮是用一次性容器（`compose run --rm`）跑的：
+10:47 / 10:55（位点段**修前**，见 `backup-restore-drill.txt`）与本轮末尾（**修后**，见 §6 第一条）。
+本节这三次抽段实跑只取位点形状，不需要再产一份真产物。
 每段先 `SELECT 1` 自证连通（`PRECHECK_OK=1`），连不上就 exit 9 —— 否则"位点为空"既可能是缺陷
 也可能是没连上。下面 6 段 `SCRIPT_EXIT` **全部是 0**（这正是缺陷的形状：坏结果不进退出码）；
 两次独立重跑逐字节一致。
@@ -190,34 +193,60 @@ binlog，那不是"读证据"的动作。
 其 8.4 对应形状由 R1 给出"。
 
 ------------------------------------------------------------------------------
-6. 本轮仍未（别从上面推）
+6. 本轮末尾的整脚本重跑，与仍未（别从上面推）
 ------------------------------------------------------------------------------
-· **整脚本没跑过**：§5 跑的是位点段。`backup-v2.sh` 全流程（mysqldump → 跨故障域副本 →
-  manifest → FLUSH BINARY LOGS）仍未在真环境完整跑一次，因为要在**八泳道共用**的 `v2_backup`
-  卷里落产物、并轮转共享实例的 binlog。可执行取证（挂载路径按
-  `docker-v2/docker-compose.yml:457~458` 与 `backup-loop.sh:9` 现读：`../scripts/v2` → `/opt/v2`、
-  `BACKUP_ROOT=/backup`）：
+· **修后的整脚本：本轮末尾跑通了**（⚠️ 本条前一版写的是"**整脚本没跑过**"，那句与同目录
+  `backup-restore-drill.txt` 直接矛盾 —— 那里记着 10:47 首跑交出 20 字节空 gzip、10:55 跑到
+  111/111 对账通过。我把"本轮没跑"写成了"从没跑过"，**没去查自己早上留的证据就下了否定结论**；
+  反向的过度声明同样是错报，见台账 §29 三处里的 ③）。真正欠的是"修后重跑一次并把位点**内容**
+  记进证据"（早上那两轮跑的是位点段修前的版本，且证据里只有文件名）。现在补上了：
 
-      # 前置：起栈并建库（见 mysql-init-silent-loss.txt 的三步；卷与 project 名共用，别 down -v）
-      docker compose -f docker-v2/docker-compose.yml --env-file <你的 env> exec -T backup sh -c \
-        'sh /opt/v2/backup-v2.sh; echo "SCRIPT_RC=$?"'
-      docker compose -f docker-v2/docker-compose.yml --env-file <你的 env> exec -T backup sh -c \
-        'latest=$(ls -1t /backup/v2/full-*.binlog-pos.txt | head -1); echo "FILE=$latest"; cat "$latest"'
-
-  期望与归因（原文这里写的是 `binlog_file=mysql-bin.NNNNNN`，按 §5 真库读数更正）：
-    - 位点正常 ⇒ `binlog_file=<非空> binlog_pos=<数字>` + 一行 `gtid=<非空>`；基名取决于
-      `log_bin_basename`，8.4 默认是 `binlog`，**不要按 `mysql-bin` 判红**；
-    - 出现 `binlog_file=unavailable` 或 `gtid=none` ⇒ 看同一次 stdout 里对应那行 WARN，三种因由
-      （binlog 未开 / 账号缺权限 / 两种写法这台服务端都不认）都是**部署面要拍板**，
-      不能按"备份成功"入账 —— 修前那种"文件在、内容空、exit 0"从此不可能出现。
+      $ MSYS_NO_PATHCONV=1 docker compose --env-file <Temp 里的一次性 env> \
+          -f docker-v2/docker-compose.yml run --rm --no-deps \
+          -e BACKUP_ROOT=/tmp/l8-verify --entrypoint /bin/sh backup -c \
+          'sh /opt/v2/backup-v2.sh; echo "SCRIPT_RC=$?"; cat /tmp/l8-verify/v2/full-*.binlog-pos.txt'
+      [06:53:52] 备份开始：mysql:3306/feige_campus_v2 -> /tmp/l8-verify/v2/full-20260921T065352Z.sql.gz
+      [06:53:52] 全量对账通过：111/111 张表，未压缩 173662 字节
+      [06:53:52] 全量完成：32345 字节 sha256=1ed87861c3d7…        （sha256sum -c 自复核在脚本内通过）
+      [06:54:00] WARN: 推送 Pushgateway 失败，V2BackupStale 可能误报  （--no-deps 没起 pushgateway ⇒ 该走的 WARN）
+      [06:54:00] 结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份
+      SCRIPT_RC=3
+      gtid=d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-2486
+      binlog_file=binlog.000008 binlog_pos=198
+      WHO: user=feige_v2_backup host=mysql db=feige_campus_v2
+    · **用的就是 compose 里那个服务账号** `feige_v2_backup`（不是 root）⇒ 原来那条"只证到 root"
+      的仍未一并闭掉；`REPLICATION CLIENT` 不只是写在 `01_create_v2_users.sh:72` 里，该账号下
+      这条 SHOW 实测**真给行**。
+    · **BACKUP_ROOT 特意重定向到容器 /tmp**：产物不落**八泳道共用**的 `v2_backup` 卷。
+      只读复核：`docker run --rm -v feige-v2_v2_backup:/b:ro mysql:8.4 ls -1t /b/v2` →
+      最新仍是早上的 `manifest-20260921T025534Z.json`、共 10 个文件，**没有** 06:53 的产物。
+    · 读数 `binlog_pos=198` 与 R0 一模一样，看着可疑，查清了**不是缺陷**：`SHOW BINARY LOGS` 里
+      000008 收尾 242 字节 = 记录的 198 + 44 字节的 rotate event；早上两份真产物给出同一算式：
+      T024752 记 `binlog.000004 binlog_pos=198` 而该文件实际 242，T025534 记 `binlog.000005
+      binlog_pos=1631` 而该文件实际 1675 —— 两处差值都是同一个 44。
+      198 = 刚轮转出的新文件的初始大小 ⇒ "库里没有新写入"时每次都会读到 198，是**真值不是僵尸值**。
+    · ⚠️ **我自己越了本文件 §5 那句范围声明一次**：为了核上面那个数，用 root 在**共享实例**上
+      手动执行过一条 `FLUSH BINARY LOGS`（新增 `binlog.000010`）。只是轮转、
+      `@@binlog_expire_logs_seconds=604800` 会自行回收，但它确实是对共享状态的写，写在这里
+      而不是藏在叙述里。§5 的"只 SELECT/SHOW"声明**不覆盖**这一条。
+    · 这条命令以后还会重踩的 Windows 坑：git-bash 会把 `--entrypoint /bin/sh` 里的 `/bin/sh`
+      按 POSIX→Windows 路径转换吃掉，容器报
+      `exec: "C:/Program": stat C:/Program: no such file or directory` 而起不来 ⇒ 必须带
+      `MSYS_NO_PATHCONV=1`（或 `MSYS2_ARG_CONV_EXCL='*'`）。
+    · 读数怎么判（给以后重跑的人，也是本卡原来的期望被真库更正后的版本）：正常 ⇒
+      `binlog_file=<非空> binlog_pos=<数字>` + `gtid=<非空>`，基名由 `log_bin_basename` 决定
+      （8.4 默认 `binlog`，**别按 `mysql-bin` 判红**）；出现 `unavailable` / `none` ⇒ 看同一次
+      stdout 的 WARN，三种因由（binlog 未开 / 缺权限 / 两种写法都不认）都要**部署面拍板**，
+      不能按"备份成功"入账。`exit 3` 是"未配对象存储"的 fail-closed，不是失败。
 · **真 8.0 服务端样本没有**：本机在跑的两个 mysql 容器（`feige-v2-mysql`、`feige-v2-dev-mysql`）
   都是 8.4，镜像里也没有 8.0。R1 是在 8.4 上用"必然 1064 的语句"等效复现"这条写法这台服务端
   不认"——机制同一（客户端非零 + 管道空输入），但**不是**在真 8.0 上跑出来的。要拿到那一半：
   另起一个**自己的**容器（独立 project 名 + 独立端口 + 独立卷），把 §5 驱动件的 CONTAINER 改掉重跑。
-· **用的是容器内 root，不是服务账号**：§5 全部以 `MYSQL_USER=root` + 容器自带
-  `MYSQL_ROOT_PASSWORD` 跑。实际备份账号 `feige_v2_backup` 的授权里**写着** `REPLICATION CLIENT`
-  （`docker-v2/mysql/primary/init/01_create_v2_users.sh:72`），但"授了"不等于"该账号下这条查询
-  真给行"——这一半要在 backup 容器起来后用它的 env 跑 §5 同款驱动。
+· **跨故障域上传那一段从来没有真跑过**：整脚本这三轮的 `OBJECT_STORAGE_URI` 都是空 ⇒ 只证到
+  `upload_state=skipped` + `exit 3` 这条 fail-closed。`rclone` / `aws` / `gsutil` 三条分支、
+  上传后"远端 sha256 与本地比对"、以及 `KEEP_LOCAL_WHEN_REMOTE_OK=false` 的**删除路径**都没有样本
+  —— 那半段要一个真的对象存储端点（或 minio）才能收口，属部署面拍板，不是我再跑一次脚本能补的。
+  （这条原来埋在"整脚本没跑过"那句里；现在整脚本跑通了，单独列出来，别跟着一起被划掉。）
 · W8 那侧同一处是否还有我没有对照到的差异：只逐行比过 `scripts/v2/backup-v2.sh`，
   没比 `restore-drill.ps1`（合并时仍需按 X-21 的 ①②③ 逐条判）。
 · 新判据 `verify-backup-position.mjs` **没有任何 CI 作业调用**（与 X-15①/X-12 同一件事：
