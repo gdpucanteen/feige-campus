@@ -33,7 +33,7 @@
 | 发帖、匿名、失物招领、媒体、草稿、编辑、删除、审核、评论、楼中楼、点赞、收藏、转发、举报 | `content` 42、`comment` 5、`admire` 4、`reaction` 2、`collect-folder` 7 | `/api/v2/contents*`、`/api/v2/comments*`、`/api/v2/reactions*`、`/api/v2/favorites*` | 作者 + 版主 + 策略 | `CONTENT_PUBLISHED`、`CONTENT_STATE_CHANGED` | `StudentContentVisibilityTest`、`AnonymousContentMaskingTest`、`CommentAccessTest` | 正文一次性重加密；`alumniOnly` 转认证策略后**不保留字段** | REWRITE |
 | 板块、版主、话题、热门、推荐、阅读事实、搜索、热词、私密过滤 | `plate` 9、`admin` 板块、`search` | `/api/v2/feed`、`/api/v2/search/contents`、`/api/v2/admin/boards*` | 版主限本校本板块 | `SEARCH_INDEX_UPSERT`、`STATS_COUNTER_INCREMENTED` | `SearchVisibilityTest` | 热度/阅读事实重算，不迁 V1 计数表 | REWRITE |
 | 私信、撤回、已读、离线消息、WebSocket、提醒、通知中心、跨实例路由 | `chat` 6、`secondhand-chat` 7、`remind` 7、`inform` 4、Redis pub/sub 频道 | `/api/v2/dm/*`、`/api/v2/notifications*`、`/api/v2/ws/chat`、`/api/v2/sse/remind` | 会话双方 + 租户匹配 | `CHAT_MESSAGE_ROUTED`、`NOTIFICATION_ISSUED`、`REMINDER_DUE` | `NotificationIdempotencyTest`、`CommentAccessTest` | 私信历史一次性导入并保留撤回标记事实 | REWRITE |
-| 活动、报名、候补、签到、抽奖、组局、悬赏、积分奖励 | `activity` 16、`party` 15、`lottery` 10、`clock-in` 9、`score` 2 | `/api/v2/admin/activities*`、`/api/v2/activities/*` | 校级运营 | `SETTLEMENT_*`、`NOTIFICATION_ISSUED` | `LedgerInvariantTest`（积分/报名费）、幂等键用例 | 进行中活动快照导入；历史抽奖结果只读归档 | REWRITE |
+| 活动、报名、候补、签到、抽奖、组局、悬赏、积分奖励 | `activity` 16、`party` 15、`lottery` 10、`clock-in` 9、`score` 2 | **仅 `/api/v2/admin/activities`（只读列表）**；`POST` 是 503，用户侧 `/api/v2/activities/*` **不存在**（2026-09-21 对账：本行此前写的入口是空的） | 校级运营 | `SETTLEMENT_*`、`NOTIFICATION_ISSUED` | 无——`activity_signup`/`lottery_draw`/`party_*`/`clock_in_record`/`score_entry` 五张表在 V2 建了但主代码零引用，已被 `check-schema-catalog.mjs` 判为"未实现"孤儿表 | 演示数据不迁（§0A.3） | **DEFER→待补**（见 GAP-DISPATCH B-3） |
 | 跑腿下单、接单、骑手资质、配送、取消、提现、收入结算、对账 | `errand` 11、`payment` 7 部分 | `/api/v2/errand/*`、`/api/v2/withdrawals*` | 骑手资质 + 本人 | `ERRAND_*`、`SETTLEMENT_REQUESTED` | `ErrandSettlementIdempotencyTest`、`ConcurrentRefundTest` | V1 骑手余额逐笔核验后转 V2 期初分录，差异进补偿工单 | REWRITE |
 | 二手发布、担保支付、发货、收货、退款、仲裁、物流、评价、争议 | `secondhand` 43 | `/api/v2/secondhand/*` | 买卖双方 + 仲裁人 | `SECONDHAND_*` | `SecondhandStateMachineTest` | 在途订单五状态拆分映射；无法映射者阻断切换 | REWRITE |
 | 钱包、充值、支付订单、微信/天阙/虚拟渠道、VIP、积分、AI Token、赞赏、账本、对账 | `payment` 7、`exchange` 9、`reward` 4、`sign` 3、`wx` 4 | `/api/v2/wallet/*`、`/api/v2/payments*`、`/api/v2/callbacks/{wechat,tianque}/pay` | 本人 + `canOperateMoney()` | `PAYMENT_*`、`REFUND_*`、`AI_USAGE_*` | `LedgerInvariantTest`、`CallbackReplayTest`、`ConcurrentRefundTest` | 旧 `PayRecord` 转期初分录；V1 回调 URL 切到 V2 适配器 | REWRITE |
@@ -42,7 +42,7 @@
 | AI 对话、RAG、SSE、审核、扣费、失败退款、引用、学校上下文 | `ai` 11 | `/api/v2/ai/*` | 本人 + 内容策略 | `AI_USAGE_CHARGED`、`AI_USAGE_REFUNDED` | `SearchVisibilityTest`（RAG 只读已授权内容） | 会话历史导入并保留引用快照；两个空转 AI 队列不迁 | REWRITE |
 | OSS 媒体上传、转码、审核、CDN、删除、回收 | `upload` 2、`auxiliary` 7 | `/api/v2/media*` | 本人 + 审核 | `CONTENT_STATE_CHANGED` | 媒体魔数/配额用例（`MediaApplicationServiceTest`） | object key 不变，只重建元数据与保留期 | REWRITE |
 | 管理后台 RBAC、学校隔离、批量操作、审计、导出、告警、配置、数据修复 | `admin` 115、`internal` 13 | `/api/v2/admin/*` | `ActiveTenant.role` + MFA | `LEDGER_COMPENSATION_REQUIRED` | `AdminTenantScopeTest`、`AdminAuditTest` | V1 后台审计只读归档；`internal` 4 个内部端点不迁 | REWRITE |
-| 历史数据 ETL、校验、staging 演练、生产一次性切换、V1 退役、默认分支只留 V2 | 全库 | `scripts/v2/*`（Task 14~17） | DBA + SRE 双签 | `import_variance` 报告 | `verify-import` 报告 + 演练记录 | 旧库加密只读快照，按合规期限销毁 | REWRITE |
+| 历史数据 ETL、校验、staging 演练、生产一次性切换、V1 退役、默认分支只留 V2 | 全库（演示数据） | `scripts/v2/*`（Task 15~17；**Task 14 于 2026-09-21 作废，见主文档 §0A.3**） | DBA + SRE 双签 | `import_variance` 报告（随 Task 14 作废） | Task 15 演练记录 + 恢复演练 `scripts/v2/recovery-drill.mjs` | 无历史数据可迁；V1 代码冻结进 `legacy-v1/`，不进 CI/构建/部署 | **ETL 部分 REMOVE，切换与收口部分仍 REWRITE** |
 
 ## 3. 明确下线（REMOVE）与不建设
 
@@ -66,3 +66,23 @@
 
 任何一行若无法填写"测试"或"历史数据处置"，必须在 `docs/architecture-v2/EXECUTION-STATUS.md` 的
 证据缺口表里出现，并写明负责人与截止时间；不得以"已迁移"字样掩盖。
+
+## 6. 2026-09-21 逐行对账：本矩阵此前有 6 处把"契约声明"当成了"已交付"
+
+对账方法：矩阵"V2 入口"列的每个路径，逐个在 `packages/api-contract/openapi.yaml` 与
+`server-v2/feige-web` 的 `@*Mapping` 里找；两侧都有的才算入口，只有契约有的算"声明未实现"。
+下表是**本轮实测不成立**的格子，其余行未复核、不得当作已验证。
+
+| 行 | 矩阵原写法 | 实测 | 影响 |
+|---|---|---|---|
+| 活动族 | 入口含 `/api/v2/activities/*` | 契约与控制器均 0 命中；`POST /api/v2/admin/activities` 抛 `CAPABILITY_NOT_CONFIGURED` | 已改（§2 该行） |
+| 私信实时 | 入口含 `/api/v2/ws/chat`、`/api/v2/sse/remind` | 两条只在契约里，`server-v2` 全仓无 `WebSocketHandler`/`SseEmitter`；`reminder.due` 除枚举声明外零发布者 | 附录 C P0-4 未做；`check-contract-sync` 新增 B2 后每次运行点名 |
+| 钱包/渠道 | 入口含 `/api/v2/callbacks/{wechat,tianque}/pay` | `PaymentCallbackController` 只映射 `/wechat/pay`；天阙 **404**（`/wallet/top-up` 传 TIANQUE 才是 503） | 供应商回调切过去会静默丢失 |
+| 管理后台 | 覆盖"批量操作、数据修复" | 契约无 batch/bulk；数据修复零实现；"导出"只建任务行不出文件，9 个取值 4 个 503 | §5 功能清单要求但无入口 |
+| OSS 媒体 | 入口 `/api/v2/media*` + "object key 不变，只重建元数据" | `POST /media` 有路由但落 `UnconfiguredBlobStorageAdapter`（503）；转码/病毒扫描/CDN 回收全无实现 | "测试"列写的 `MediaApplicationServiceTest` **这个类不存在**（真实类名是 `platform/media/MediaApplicationTest`，测的是策略与配额，不覆盖任何对象存储落库） |
+| 全部行 | "历史数据处置"列的一次性导入/期初分录/快照导入 | V1 为演示数据，Task 14 作废（主文档 §0A.3） | 全列语义改为"不迁"；ETL 四表登记为 `ETL作废` 孤儿表 |
+
+> 教训（与本仓既有台账同族）：**"表建了、契约写了、桩回了 503"三件事都不等于交付**。
+> 因此本轮同时给两道门禁换了分母——契约侧改看"后端有没有处理器"，schema 侧改看"主代码有没有引用这张表"。
+> 明细与判据见 `GAP-DISPATCH-2026-09-21.md`。
+
