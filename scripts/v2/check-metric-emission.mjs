@@ -36,6 +36,9 @@
  *       Prometheus 装载 **0 条规则**却仍答 `/-/ready` "Server is Ready."（详见 monitoringWiring 注释）。
  *   R9  看板面板引用了空白指标 → 该面板的 `description` 必须挂 INERT 且**逐个点名**这些指标。
  *       面板长年 No data 与"这一刻刚好没数据"在 UI 上是同一个样子，而 R6 的标记只到告警列表为止。
+ *   R10 发布门禁表（`lib/observe-gates.ps1` 每行的 Metric/Max）挡的那个数，必须与告警规则里
+ *       同一指标用的数一致。漂移的形状很具体：门禁 0.02、告警 0.05 ⇒ 窗口放行但要烂到 5% 才有人被喊；
+ *       反向则是告警一直在响而门禁说自己没问题。这一对能按指标名机械配对（k8s↔docker 那两份不能，见 §29.19）。
  *
  * 用法：
  *   node scripts/v2/check-metric-emission.mjs              # 扫仓，退出码非 0 即阻断
@@ -155,9 +158,14 @@ function parseAlertRules(text) {
                 && (lines[i + 1].match(/^[ \t]*/)[0].length > indent)) block.push(lines[++i]);
             body = block.join('\n');
         }
+        cur.expr = (cur.expr || '') + ' ' + body;
         for (const id of body.matchAll(/\b([a-z][a-z0-9_]{5,})\b/g)) {
             if (/^(feige_|v2_|rabbitmq_)/.test(norm(id[1]))) cur.exprNames.add(id[1]);
         }
+    }
+    // 比较式里的常数：R10 用它对账"发布门禁挡的那个数"和"告警喊人的数"是不是同一个
+    for (const r of rules) {
+        r.nums = [...(r.expr || '').matchAll(/([<>]=?|=~?)\s*([0-9]+(?:\.[0-9]+)?)/g)].map((m) => ({ op: m[1], val: Number(m[2]) }));
     }
     return rules;
 }
@@ -237,6 +245,7 @@ function reconcile(repo) {
         r7: datasourceBinding(repo),
         r8: monitoringWiring(repo),
         r9: panelInertMarks(repo, gapSet),
+        r10: gateThresholdAgreement(repo),
         newGaps: gaps.filter((k) => !baseline.has(k)),
         staleBaseline: [...baseline].filter((k) => !gapSet.has(k)),
     };
@@ -442,6 +451,45 @@ function panelInertMarks(repo, gapSet) {
 }
 
 /**
+ * R10：发布门禁挡的那个数，必须就是告警喊人的那个数。
+ * `scripts/v2/lib/observe-gates.ps1` 的门禁表每行都显式写着 `Metric = …` 与 `Max = …`，
+ * 所以这一对是**能机械配**的（k8s ↔ docker 那两份规则名对不上，只能一次性人工核对，见台账 §29.19）。
+ * 漂移的后果很具体：门禁 Max=0.02、告警 >0.05 ⇒ 切换窗口放行，但线上要烂到 5% 才有人被叫醒；
+ * 反过来告警更严 ⇒ 明明一直在响，门禁却说自己没问题。
+ * 只比"该指标确实出现在某条告警表达式里"的那些行；`absent()` 这类没有比较常数的规则跳过。
+ */
+function gateThresholdAgreement(repo) {
+    const out = { rows: [], mismatch: [], uncovered: [], noGateRule: [], noRows: false };
+    const gatesFile = join(repo, 'scripts/v2/lib/observe-gates.ps1');
+    if (!existsSync(gatesFile)) { out.noRows = true; return out; }
+    const text = read(gatesFile);
+    const rows = [...text.matchAll(/Metric\s*=\s*'([^']+)'[\s\S]{0,400}?\bMax\s*=\s*([0-9.]+)/g)]
+        .map((m) => ({ metric: norm(m[1]), max: Number(m[2]) }));
+    if (!rows.length) { out.noRows = true; return out; }   // 形状变了就读不到，主判定按分母为 0 处理
+    const alerts = [];
+    for (const dir of [join(repo, 'docker-v2/monitoring'), join(repo, 'k8s-v2')]) {
+        if (!existsSync(dir)) continue;
+        for (const f of walk(dir, (p) => /\.ya?ml$/.test(p))) {
+            for (const r of parseAlertRules(read(f))) {
+                alerts.push({ ...r, where: f.slice(dir.length + 1).replace(/\\/g, '/') });
+            }
+        }
+    }
+    for (const row of rows) {
+        out.rows.push(row);
+        const rel = alerts.filter((r) => r.exprNames.has(row.metric) || r.exprNames.has(row.metric + '_total'));
+        if (!rel.length) { out.uncovered.push(`${row.metric}（门禁 Max=${row.max}）没有任何告警规则引用它`); continue; }
+        const withNum = rel.filter((r) => (r.nums || []).length);
+        if (!withNum.length) { out.noGateRule.push(`${row.metric}：引用它的规则全是比较不了的形状（absent() 等），无法核对 Max=${row.max}`); continue; }
+        const hit = withNum.filter((r) => r.nums.some((n) => n.val === row.max));
+        if (!hit.length) {
+            out.mismatch.push(`${row.metric}：门禁 Max=${row.max}，但告警侧用的数是 ${withNum.map((r) => `${r.where}·${r.alert}(${r.nums.map((n) => n.op + n.val).join('/')})`).join('、')} —— 挡发布和喊人的不是同一个口径`);
+        }
+    }
+    return out;
+}
+
+/**
  * R7：看板引用的 datasource.uid ↔ provisioning 里**显式声明**的 uid。
  * 实测（grafana/grafana:11.3.0，真容器真 API）：文件供给的数据源不写 uid 时 Grafana 随机发号
  * （当场给的是 PDC5B3943CDE588B9），而看板 15 条查询写死数据源名当 uid ⇒ 每个面板都报
@@ -639,7 +687,41 @@ const FIXTURES = [
       provisioning: PROV('feige-v2-prometheus'),
       dashboard: dashBlank('feige_v2_fixture_metric', 'INERT：feige_v2_fixture_metric、feige_v2_elsewhere_total 无发射点'),
       expectGaps: ['feige_v2_fixture_metric'], expectR9: { missing: 0, stale: 1, panels: 1, blankPanels: 1 } },
+    // R10：发布门禁的 Max 与告警表达式里的数必须是同一个（两半按指标名配对）。
+    { id: 'R10 门禁 Max 与告警阈值同一个数 → 绿', obs: '', java: 'class T{}\n',
+      alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n',
+      gates: GATE_ROWS(["'feige_v2_fixture_metric_total', 0"]),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR10: { rows: 1, mismatch: 0, uncovered: 0, noGateRule: 0, noRows: 0 } },
+    { id: 'R10 门禁挡 0.05 而告警按 0 响 → 报不一致（窗口放行但口径其实不同）', obs: '', java: 'class T{}\n',
+      alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n',
+      gates: GATE_ROWS(["'feige_v2_fixture_metric_total', 0.05"]),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR10: { rows: 1, mismatch: 1, uncovered: 0, noGateRule: 0, noRows: 0 } },
+    { id: 'R10 门禁行引用的指标没有任何告警用到 → 只提示不判红（可能是有意的）', obs: '', java: 'class T{}\n',
+      alerts: '- alert: V2Other\n  expr: feige_v2_something_else > 0\n',
+      gates: GATE_ROWS(["'feige_v2_fixture_metric_total', 0"]),
+      expectGaps: ['feige_v2_something_else'],
+      expectR10: { rows: 1, mismatch: 0, uncovered: 1, noGateRule: 0, noRows: 0 } },
+    { id: 'R10 引用它的规则全是 absent() 这类没有比较常数的形状 → 记为无法核对，不假装通过', obs: '', java: 'class T{}\n',
+      alerts: '- alert: V2Absent\n  expr: absent_over_time(feige_v2_fixture_metric[1h])\n',
+      gates: GATE_ROWS(["'feige_v2_fixture_metric_total', 0"]),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR10: { rows: 1, mismatch: 0, uncovered: 0, noGateRule: 1, noRows: 0 } },
+    { id: 'R10 门禁表形状变了读不到任何行 → 分母为 0，判红而不是"没有不一致"', obs: '', java: 'class T{}\n',
+      alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n',
+      gates: '$gates = @()\n',
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR10: { rows: 0, mismatch: 0, uncovered: 0, noGateRule: 0, noRows: 1 } },
 ];
+
+/** 发布门禁表的 fixture 文本（形状照抄 lib/observe-gates.ps1：Metric + Query + Max 同一行块里）。 */
+function GATE_ROWS(rows) {
+    return '$V2ObservationGates = @(\n'
+        + rows.map((r, i) => `    @{ Name = 'g${i}'; Metric = ${r.split(',')[0]};\n`
+            + `       Query = 'up'; Max = ${r.split(',')[1].trim()} },`).join('\n')
+        + ')\n';
+}
 
 /** OBSERVABILITY §7 表里的一行 = 把名字放进消费面（R1），于是它成为"缺口"，R9 才有账可对。 */
 function gapRow(name) {
@@ -744,6 +826,8 @@ function scratchRepo(fx) {
         fx.provider || PROVIDER('/var/lib/grafana/dashboards'));
     writeFileSync(join(base, 'docker-v2/monitoring/grafana/dashboards/d.json'),
         fx.dashboard === undefined ? '{"panels":[]}\n' : fx.dashboard);
+    mkdirSync(join(base, 'scripts/v2/lib'), { recursive: true });
+    writeFileSync(join(base, 'scripts/v2/lib/observe-gates.ps1'), fx.gates === undefined ? '' : fx.gates);
     return base;
 }
 
@@ -833,6 +917,28 @@ function selfTest() {
                 if (!bites) failed++;
             }
         }
+        if (fx.expectR10) {
+            const got = {
+                rows: r.r10.rows.length, mismatch: r.r10.mismatch.length,
+                uncovered: r.r10.uncovered.length, noGateRule: r.r10.noGateRule.length, noRows: r.r10.noRows ? 1 : 0,
+            };
+            const want = {
+                rows: fx.expectR10.rows, mismatch: fx.expectR10.mismatch, uncovered: fx.expectR10.uncovered,
+                noGateRule: fx.expectR10.noGateRule, noRows: fx.expectR10.noRows,
+            };
+            const ok10 = JSON.stringify(got) === JSON.stringify(want);
+            if (!ok10) failed++;
+            console.log(`  ${ok10 ? '✓' : '✗'} R10 阈值口径 ${JSON.stringify(got)}（期望 ${JSON.stringify(want)}）`
+                + (ok10 ? '' : ` ${JSON.stringify({ mismatch: r.r10.mismatch, uncovered: r.r10.uncovered, noGateRule: r.r10.noGateRule })}`));
+            if (want.mismatch === 0 && want.rows > 0 && want.uncovered === 0 && want.noGateRule === 0) {
+                // 判别力自证：把 Max 改掉，这条绿必须翻红（否则 R10 只是把两边各读一遍）。
+                // 只在"这一行确实配到了可比常数"的样本上做——uncovered / noGateRule 两类样本本来就比不出数，
+                // 拿它们跑变异只会得到"变异不生效"的假失败。
+                const moved = reconcile(scratchRepo({ ...fx, gates: fx.gates.replace(/Max = ([0-9.]+)/, 'Max = 0.037') }));
+                console.log(`  ${moved.r10.mismatch.length ? '✓' : '✗'} 变异（改门禁 Max）后 R10 应报不一致：${JSON.stringify(moved.r10.mismatch)}`);
+                if (!moved.r10.mismatch.length) failed++;
+            }
+        }
         if (fx.java.includes('feige.v2.fixture.metric')) {
             // 判别力自证：把发射名改掉，缺口必须出现，否则这条规则是空转的绿
             const broken = scratchRepo({ ...fx, java: fx.java.replaceAll('fixture.metric', 'renamed.metric') });
@@ -870,7 +976,7 @@ function selfTest() {
         console.error(`--self-test 失败 ${failed} 项：门禁自己不可信，拒绝用于判定`);
         process.exit(1);
     }
-    console.log('--self-test 通过（R1–R9 各有承重样本，另有三类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description）');
+    console.log('--self-test 通过（R1–R10 各有承重样本，另有四类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max）');
 }
 
 if (process.argv.includes('--self-test')) {
@@ -913,6 +1019,10 @@ if (process.argv.includes('--self-test')) {
     for (const k of r.r8.dsProblems) console.error(`R8 Grafana 数据源 url 指向不通：${k}`);
     for (const k of r.r9.missing) console.error(`R9 面板引用了空白指标却没有逐名说明（值班只会看到 No data）：${k}`);
     for (const k of r.r9.stale) console.error(`R9 面板 description 里的 INERT 说明已不成立，请删掉或改名：${k}`);
+    if (r.r10.noRows) console.error('R10 发布门禁表里一行 Metric/Max 都没读到（形状变了？判定无效）');
+    for (const k of r.r10.mismatch) console.error(`R10 门禁与告警的阈值口径不一致：${k}`);
+    for (const k of r.r10.noGateRule) console.log(`R10 提示：${k}`);
+    for (const k of r.r10.uncovered) console.log(`R10 提示：${k}（挡发布用它在、但没有任何告警会因此喊人——确认这是有意的）`);
     if (r.r7.templated.length) {
         console.log(`R7 提示：${r.r7.templated.length} 条查询用变量引用数据源，不判定 uid（逐条列出）：`);
         for (const k of r.r7.templated) console.log(`  ${k}`);
@@ -925,6 +1035,7 @@ if (process.argv.includes('--self-test')) {
         R8: r.r8.badHost.length + r.r8.badPort.length + r.r8.ruleProblems.length
             + r.r8.dashProblems.length + r.r8.dsProblems.length + r.r8.denominator.length,
         R9: r.r9.missing.length + r.r9.stale.length,
+        R10: r.r10.mismatch.length + (r.r10.noRows ? 1 : 0),
     };
     if (Object.values(bad).some((n) => n)) {
         console.error(`按规则计的红数：${Object.entries(bad).filter(([, n]) => n).map(([k, n]) => `${k}=${n}`).join(' ')}`);
@@ -936,7 +1047,8 @@ if (process.argv.includes('--self-test')) {
     console.log(`通过：缺口与基线逐名一致（${r.gaps.length} 个），告警/看板/发布门禁没有清单外的空白指标`
         + `；${r.r6.total} 条告警规则逐条核过，引用缺口的都已标 # INERT`
         + `；看板 ${r.r7.panels} 面板 / ${r.r7.queries} 条查询引用的数据源 uid 全部显式声明（${r.r7.referenced.join('、') || '无引用'}）`
-        + `；${r.r9.blankPanels}/${r.r9.panels} 个面板引用空白指标，description 已逐个点名`);
+        + `；${r.r9.blankPanels}/${r.r9.panels} 个面板引用空白指标，description 已逐个点名`
+        + `；R10 发布门禁 ${r.r10.rows.length} 行的 Max 都能在告警表达式里找到同一个数`);
     console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
         + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
         + ` · ${r.r8.dashPaths.length} 个 provider path 挂上且有看板 · ${r.r8.dsUrls.length} 个数据源 url 指向真服务`);

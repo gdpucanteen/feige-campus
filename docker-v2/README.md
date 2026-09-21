@@ -259,6 +259,10 @@ node scripts/v2/check-metric-emission.mjs --dump     # 逐名打印发射面/缺
   （反过来，指标补了发射点却还留着说明也红）。看板上的 `No data` 与"这一刻刚好没数据"在 UI 上同一个样子，
   R6 那种写在规则旁边的标记到这里就够不着了。现读：9 个面板 15 条查询里 **5 个面板引用了 9 个空白指标**，
   已全部补上 description（Grafana 60 秒后热加载，`/api/dashboards/uid/feige-v2-cutover` 回读到 5/9 带说明）。
+* **R10 阈值口径**：`scripts/v2/lib/observe-gates.ps1` 每行的 `Metric`/`Max`，必须与引用同一指标的告警规则
+  用的常数一致（docker 与 k8s 两份规则都会去找）。漂移的形状是"门禁放行但要更烂才有人被喊"或反之。
+  现读 6 行全部一致（`0/300/0.02/0.01/0/1`）。配不上的两类不判红、只提示：某行没有任何告警用到它
+  （可能是有意的），或引用它的规则是 `absent()` 这类没有比较常数的形状（比不出数，不能假装通过）。
 
 > 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
 > 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，
