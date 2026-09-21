@@ -141,6 +141,52 @@ class V2VerifiedAuthorE2EIT extends V2EndToEndFixture {
         assertThat(buckets.get("VERIFIED_SAME_SCHOOL")).contains(tail);
     }
 
+    @Test
+    @DisplayName("同一条 PUBLIC 内容：VERIFIED_SAME_SCHOOL 拒外校已认证读者，改成 VERIFIED_ONLY 就放行")
+    void sameSchoolModeIsStrictlyNarrowerThanVerifiedOnly() {
+        // 学生认证提交的第一道闸是 `studentVerificationEnabled`，而它是**从 mode 推导**的
+        // （控制器写 `body.mode() != OFF` 才算开启）——mode=OFF 的学校连提交都会 409
+        // STUDENT_VERIFICATION_DISABLED。所以两所学校都必须先各收到一次"非 OFF"的策略写，
+        // 才有认证记录可造；本用例真正比的只有**读者那一侧**的 mode 差值。
+        Session homeAdmin = registerAndLoginAdmin(SCHOOL_E);
+        TotpCodes homeCodes = bindTotp(homeAdmin);
+        changeAccessPolicy(homeAdmin, SCHOOL_E, "VERIFIED_SAME_SCHOOL", "E2E：收紧到同校已认证", homeCodes);
+        Session peerAdmin = registerAndLoginAdmin(SCHOOL_F);
+        TotpCodes peerCodes = bindTotp(peerAdmin);
+        changeAccessPolicy(peerAdmin, SCHOOL_F, "VERIFIED_ONLY", "E2E：F 校只做认证签发，不参与门槛对照", peerCodes);
+
+        Session author = registerAndLogin(SCHOOL_E);
+        submitAndApproveVerification(author, homeAdmin, homeCodes);
+        String tail = "只有该放行才出现的尾巴" + randomHex(12);
+        String text = "认证作者面向全校外的公开正文，前段是为撑开摘要窗口的重复句。"
+                + "认证作者面向全校外的公开正文，前段是为撑开摘要窗口的重复句。" + tail;
+        // 必须是 PUBLIC：SCHOOL_ONLY 会让外校读者先撞上可见性范围闸门，认证模式根本没机会被评估。
+        String contentId = publishApprovedText(author, homeAdmin, text, "PUBLIC");
+
+        // 外校读者自己也是"已认证学生"——两条模式唯一的差值就在"同不同校"这一格。
+        Session outsider = registerAndLogin(SCHOOL_F);
+        submitAndApproveVerification(outsider, peerAdmin, peerCodes);
+        assertThat(outsider.get("/api/v2/auth/me").body().path("verification").asText())
+                .as("对照前提：这位读者在本校确已认证").isEqualTo("VERIFIED");
+
+        assertDeniedPlaceholder(outsider, contentId, tail);
+        assertThat(outsider.get("/api/v2/contents/" + contentId).body().path("author").path("verification").asText(""))
+                .as("被拒的读者不得从作者侧写里读出\"这人已认证\"这类身份事实").isEmpty();
+
+        // 同一位读者、同一条内容、只换作者学校的策略：判定必须翻过来。
+        // 两次读落在不同 policy_version 的键上，所以第二次的放行不可能是"蹭"第一次的缓存。
+        long widened = changeAccessPolicy(homeAdmin, SCHOOL_E, "VERIFIED_ONLY", "E2E：放宽到任意已认证", homeCodes)
+                .path("policyVersion").asLong();
+        Response after = outsider.get("/api/v2/contents/" + contentId);
+        assertThat(after.status()).isEqualTo(200);
+        assertThat(after.body().path("accessGranted").asBoolean())
+                .as("VERIFIED_ONLY 不看学校，已认证就该放行（信封=%s）", after.body()).isTrue();
+        assertThat(after.body().path("body").asText()).isEqualTo(text);
+        assertThat(detailBuckets(SCHOOL_E, widened, contentId).keySet())
+                .as("外校已认证读者单独占一类桶，不能与同校桶混用")
+                .containsExactly("VERIFIED_OTHER_SCHOOL");
+    }
+
     // ------------------------------------------------------------------ 本类专用判据
 
     private void assertDeniedPlaceholder(Session reader, String contentId, String tail) {

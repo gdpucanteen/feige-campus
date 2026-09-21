@@ -107,6 +107,20 @@ E2E 台架为了让这条链路有真进程证据，自带了一个内存对象�
 （`V2E2EObjectStorageDouble`，只替这一次外部调用），而 `V2EvidencePortFailClosedTest`
 钉住"线上装配仍是拒绝式"——两条一起看才不会读成"认证功能可用"。
 
+**还有一条会让人排查半天的推导关系**（E2E 实测，`V2VerifiedAuthorE2EIT` 第三条用例）：
+`student_verification_enabled` 不是一个独立开关，它**由 mode 推导**——
+控制器写的是 `body.mode() != OFF`。所以"mode=OFF 但开启学生认证"这种组合在 API 上不存在，
+mode 一旦设成 OFF，该校连 `POST /api/v2/verifications` 都会 409 `STUDENT_VERIFICATION_DISABLED`。
+运营上要"先收认证、暂时不设阅读门槛"是做不到 的：要么给一个非 OFF 的 mode，要么整条认证链关闭。
+
+**契约里三个字段是惰性的**（登记，不改口径；证据 `V2AdminVerificationController.java:189-190` +
+`packages/api-contract/openapi.yaml:3363-3372`）：`SchoolAccessPolicyUpdateRequest` 声明的
+`anonymousPublishAllowed`、`externalViewerAllowed` 服务端收下后无人读取，
+`expectedVersion` 被契约标成 **required** 但 `changePolicy` 是从库里回读版本再 CAS，
+客户端传什么都不参与判定。响应侧 `SchoolAccessPolicy` 同样声明了那两个字段（且
+`additionalProperties: false`），而 `AccessPolicyView` 里根本没有它们——**永远不会下发**。
+这是契约漂移的一种新形状："声明了但两边都不动"，`check-contract-sync` 目前抓不到。
+
 ### 1.8 管理端身份从哪来（V2 目前没有管理员登录入口）
 
 角色不是 JWT claim 说了算：`TenantApplicationService#authenticate` 每次请求回读

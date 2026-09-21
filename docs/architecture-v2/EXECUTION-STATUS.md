@@ -283,7 +283,7 @@ $ node scripts/v2/check-schema-catalog.mjs
   **自助学生认证在 HTTP 面上到不了 `VERIFIED`**（证据端口拒绝式 + 两条自助方式都要上传材料），
   于是 `VERIFIED_ONLY` 在现网等价关闭——这条由新单测 `V2EvidencePortFailClosedTest` 钉住，
   台架有替身不等于线上能用；`HighRiskAction.FORCED_REFUND` 只有枚举没有调用点。
-- 数字（HEAD=`ce47bed2`，隔离 worktree）：W8 全套 **9 类 / 46 例 / 0 失败 / 3 条已申报跳过 / EXIT=0**；
+- 数字（HEAD=`ce47bed2`，隔离 worktree）：W8 全套 **9 类 / 47 例 / 0 失败 / 3 条已申报跳过 / EXIT=0**（其中 46 例是 §48 提交时的读数，收口 VERIFIED_SAME_SCHOOL 后变 47；在提交点 `139f038e` 另复跑过一次全套同样全绿）；
   全 reactor 单测 **1642 例 / 0 失败**；`spotbugs -pl feige-bootstrap -Pci` **0 条**；
   恢复演练**第三次全量 45 ✓**（重跑的理由是 V27 让旧证据的"输入未变"前提失效，不是结果可疑）。
 - 基线表与 JSON 的逐格核对**升级为常驻门禁脚本** `scripts/v2/check-baseline-table.mjs`，

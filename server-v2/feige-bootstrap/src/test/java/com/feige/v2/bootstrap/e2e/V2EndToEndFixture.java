@@ -81,6 +81,9 @@ public abstract class V2EndToEndFixture {
      */
     protected static final long SCHOOL_C = 7303L;
     protected static final long SCHOOL_D = 7304L;
+    /** E/F 服务"两种收紧模式互为对照"那条用例：需要两所各自有管理员与认证记录的学校。 */
+    protected static final long SCHOOL_E = 7305L;
+    protected static final long SCHOOL_F = 7306L;
     protected static final String PASSWORD = "Correect-Horse-9";
     protected static final String CLIENT_VERSION = "2.0.0";
     /** 商户号路由（E2E 的充值用例需要）：正向与反向必须成对，半配置会直接起不来（MerchantRouting）。 */
@@ -380,9 +383,20 @@ public abstract class V2EndToEndFixture {
 
         /** 发一条文字动态并返回内容 ID（缺省会走审核态，但作者本人可读，E2E 不断言审核后的状态）。 */
         public String publishText(String text) {
-            Response created = post("/api/v2/contents", body()
-                    .put("kind", "POST")
-                    .put("body", text));
+            return publish(text, null);
+        }
+
+        /**
+         * 指定可见性的发布。{@code visibility} 传 null 即让服务端取缺省（SCHOOL_ONLY）——
+         * 想测"跨校已认证读者"这一格必须显式给 {@code PUBLIC}，否则先被可见性范围闸门拒，
+         * 认证策略根本没机会被评估。
+         */
+        public String publish(String text, String visibility) {
+            ObjectNode command = body().put("kind", "POST").put("body", text);
+            if (visibility != null) {
+                command.put("visibility", visibility);
+            }
+            Response created = post("/api/v2/contents", command);
             if (created.status() != 201) {
                 throw new IllegalStateException("POST /contents 失败: " + created.status() + " " + created.body());
             }
@@ -468,7 +482,12 @@ public abstract class V2EndToEndFixture {
 
     /** 发布 + 管理端批准：造出一条**真 PUBLISHED** 的内容，让可见性/认证闸门第一次站到状态闸门之后。 */
     protected String publishApprovedText(Session author, Session admin, String text) {
-        String contentId = author.publishText(text);
+        return publishApprovedText(author, admin, text, null);
+    }
+
+    /** 同上，但显式指定可见性（{@code PUBLIC} 才能把读者送到认证闸门上而不是可见性闸门上）。 */
+    protected String publishApprovedText(Session author, Session admin, String text, String visibility) {
+        String contentId = author.publish(text, visibility);
         approveAsAdmin(admin, contentId, "E2E 台架批准");
         return contentId;
     }

@@ -12,7 +12,7 @@
 
 | # | 判据 | 为什么是一票否决 |
 |---|---|---|
-| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 W8 套件是 46 例里 3 例 `@Disabled`（全是 P0 卡片）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
+| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 W8 套件是 47 例里 3 例 `@Disabled`（全是 P0 卡片）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
 | 0.2 | 备份链路必须产出**非空且可自证**的全量，且当天有一次成功恢复 | `scripts/v2/backup-v2.sh` 在本轮之前会产出 20 字节的空 gzip 并走完 sha256 + manifest（详见 §3.1）。没有可用备份的切换等于把资金事实交给运气 |
 | 0.3 | 契约/门禁脚本本身要能被证伪（有变异检验） | 本项目出现过"守卫恒真"和"仪器说谎"多次；只报绿色的门禁等于没有门禁 |
 
@@ -30,7 +30,7 @@ mvn -o spotbugs:check -Pci               # 静态分析 0 条
 | `mvn -o clean test` BUILD SUCCESS | **绿**：全 reactor 11 个模块 **1642 例 / 0 失败 / 0 错误 / 0 跳过**（kernel 21、contracts 7、identity 66、content 98、social 26、commerce 55、money 63、platform 151、infrastructure 645、web 406、bootstrap 104） |
 | `-Pintegration` 全绿且 skipped=0 | **仍不成立**：3 例 `@Disabled` 是已登记 P0 卡片（不是失败），另有本轮新写的绿用例；见下表逐类读数 |
 | spotbugs 0 条 | `feige-bootstrap` 模块 `BugInstance size is 0 / Error size is 0`（其余模块本轮未复核，沿用台账 §45.6 的读数） |
-| W8 全套（9 个 IT 类） | **46 例 / 0 失败 / 0 错误 / 3 条已申报跳过 / 退出码 0**，判据由 `node scripts/v2/run-e2e-suite.mjs --expected-skips=3 --skip-reason="HANDOFF 台账 W8-E2E-P0-2/3/4 三张卡片"` 出，报告时间戳 `2026-09-21T00:53:14Z` |
+| W8 全套（9 个 IT 类） | **47 例 / 0 失败 / 0 错误 / 3 条已申报跳过 / 退出码 0**（提交点 `139f038e` 之后又复跑一次仍 47/0/0/3），判据由 `node scripts/v2/run-e2e-suite.mjs --expected-skips=3 --skip-reason="HANDOFF 台账 §48 W8-E2E-P0-2/3/4 三张卡片"` 出；基线 JSON 那份读数时间戳 `2026-09-21T00:53:14Z`（本轮 `@Disabled` 三张卡的用例不计入 47） |
 
 上面这条**不要改用 `mvn -Dtest='V2*E2EIT'` 代替**：显式 FQCN 列表能限定执行面（本轮实测 9 个类
 → 报告恰好 9 份，上一轮 8 个类同结论），但通配写法会宽松命中别人的类（本工程每个 IT 的包名都含 `.v2.`），
