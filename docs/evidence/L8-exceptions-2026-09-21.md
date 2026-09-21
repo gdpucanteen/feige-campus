@@ -26,6 +26,7 @@
 | X-19 | **V1 监控栈对"采集器自己死了"没有任何告警，于是 MySQL/Redis 那几条告警在采集器挂掉时静默失明**：机制是 exporter 一挂，`mysql_up` 这类指标**不是变成 0 而是整个消失**（Prometheus 里没有序列），钉在它上面的 `MySQLDown` / `MySQLTooManyConnections` / `MySQLSlowQueries` / `MySQLReplicationBroken` 就没有输入、永不触发 —— 恰好在"数据库出事"那种时刻。而 `prometheus.yml` 第 9~13 行实际加载的两个规则文件里，覆盖存活性的 `up{...}` 只有同一条、且被钉死在应用自己那个 job 上：`up{job="feige-campus"} == 0`（`alerts.yml:15` 与 `business-alerts.yml:25` 各一次）⇒ **覆盖 exporter 的规则 0 条、`absent(` 兜底 0 处**（两个文件分别计数，均为 0） | `docs/evidence/VC-175/monitoring-exporter-blind.txt`（四个事实，含本机一份实物：`mysqld-exporter.my.cnf` 不存在、而它被 gitignore（`.gitignore:101`）⇒ 容器 `restart: always` 崩溃循环 **RestartCount=547**、target `mysql-exporter:9104` health=**down**、`query=mysql_up` 返回**空 vector**）。⚠️ 该文件事实 4 已划范围：**这台机器上 V1 主栈本身没在跑**（没有 `mysql` 容器），所以"547 次重启"不能推成"生产是瞎的"；可主张的是机制 + 仓库对 my.cnf 缺失没有任何判据 + 生产侧用那两条 query 自行判定 | 监控域 / L6（`docker/monitoring/**` 是 V1 侧文件，不在 L8 可写清单） | 两条各一处：**(a)** 加一条按 job 分组、覆盖采集器自身的 `up` 告警（至少 mysql-exporter / redis-exporter 各一条，`for: 2m`），或对关键指标补 `absent(mysql_up)`；**(b)** 把 `docker-compose.yml:134~141` 注释里那句"cp example 并填 `MYSQL_MONITOR_PASSWORD`"变成机器判据（起栈后断言 `mysql_up` 非空），否则它永远是"文档写了、没人跑"。另记一点归因：它 `restart: always`，所以**不体现在任何一次性退出码里** —— 这正是 547 次都没人发现的直接原因 | 否（但它是"数据库全挂时那条专门告数据库挂的告警不会响"这一类，与 VC-176/177 同源，属切换前该拍的观测面） |
 | X-20 | **`git checkout -- <f>` 有两个相反的结果，X-17 只写了其中一个**：文件**干净**时它是彻底 no-op（X-17 的成因 —— 13 个带 `\r` 的副本一个都没刷掉）；文件**脏**时它按 `core.autocrlf=true` 把**整个文件**重新落成 CRLF。⇒ **工作副本的行尾形状由"谁最后写过它"决定，不由仓库决定**，而 `.gitattributes` 只钉了 `*.sh` / `*.bash` / `Dockerfile*` 三类，`*.java` / `*.mjs` / `*.md` / `*.ts` 全在钉住清单之外。全树普查：**5653 个 `i/lf w/crlf`、92 个 `w/lf`、9 个 `w/mixed`**（mixed 里含一个生产源文件 `server-v2/feige-web/src/main/java/com/feige/v2/web/security/V2GatewayGateFilter.java`）；`scripts/v2/*.mjs` 7 个里 **5 个**工作副本是 CRLF（`check-contract-sync` 1083、`check-schema-catalog` 541、`verify-import-parity` 363、`assert-v2-only` 334、`v1-blast-radius` 241 个 `\r`）。**所以 X-17 那 13 个单独成条只是因为"shebang 带 `\r` 会静默坏事"，不能读成"其余文件都是 LF"** | 三条都是本轮实跑：① 对照实验 —— `docs/evidence/VC-175/audit-table-cells.mjs` 改前 `CR=0` → 追加一行使其变脏 → `git checkout --` 之后 `CR=80`，而 `git cat-file blob HEAD:<f>` 与该文件 `cmp` 逐字节相同（⇒ blob 仍是 LF，变的只有工作副本）；② 普查一行式 `git ls-files --eol` 后按 `i/lf`＋`w/crlf` 两个字段过滤计数 → 5653；③ 同一条命令按 `w/mixed` 过滤 → 那 9 行逐名（含 java 那一条）。**判绿方式**：7 条门禁在 CRLF 副本上全部按预期跑（矩阵见台账 §27），因为 node 与 javac 都吃 CRLF —— 本条的主诉不是"坏了"，是"看起来整齐的那个假设不成立" | L1（与 X-13 同一次拍板：要么把 `*.java` / `*.mjs` / `*.ts` / `*.md` 也钉成 `text eol=lf`，要么在泳道建树说明里写死"工作树就是 CRLF"）+ 各泳道（自己树的工具若带跨行锚点要先归一） | 两个动作：**(1)** 别把 `git checkout -- <f>` 当成"内容零变化的还原"用在**脏**文件上 —— 它会顺手改整个文件的行尾，随后任何"按字节 sha 比对""跨行锚点匹配"就只在某一棵树成立（本仓这一族已抓过三次，见台账 §20/§26）；**(2)** 任何读被跟踪文件的工具，起手把 `\r\n` 归一成 `\n`，或按该文件自身的 EOL 落地锚点，并把 `git ls-files --eol` 的分布纳入建树自检。**不要为了"整齐"去刷那 5653 个文件** —— 一次性改动全树检出形态、会让别人在途 diff 全变，属 X-13 的拍板范围，L8 不擅自做 | 否 |
 | X-21 | **两条泳道各自独立修了同一个"备份交空货"缺陷，合并时必撞 `scripts/v2/backup-v2.sh`**（本轮现测：`git merge-tree --write-tree codex/v2-foundation HEAD` → **3 处冲突**，比 X-16 记的 2 处多出这一处）：我 `56c78daf`（VC-175 尾，该文件 +57/−4）与 W8 的 `f2b7a0e7`（台账 §37，+68/−12）都重写了"逻辑全量"那一段 ⇒ **两侧各有对方没有的守卫，整文件取任一侧都会静默丢东西**。逐行比对还查出我自己那份有位点段的静默失效（缺陷 A/B，已在 `bc756f2a` 修掉并立判据，见 `docs/evidence/VC-175/backup-position-silent-loss.txt`） | 五条判定都是现读两侧 blob 得出的（`diff <(git show HEAD:scripts/v2/backup-v2.sh) <(git show codex/v2-foundation:scripts/v2/backup-v2.sh)`）：**① 位点段的"空结果集打断回退链"两侧现在都修好了** —— 他们先修，注释里带一条我没有的**真库观测**（"实测在 8.0 不认新语法时位点行会被静默省略"），我的 `bc756f2a` 用桩复现同一形状并补了 `--check/--selftest`（判据数已从 6 次变 **8 次**：4 条用例 × 两个解释器，且解释器身份先探再当分母，见台账 §29）。**【§29 追加】** 该形状我已在真容器里用真 `mysql` 客户端等效复现（修前丢行、修后显式降级），并且实测到**相反方向**的一半：8.4.11 上 `SHOW MASTER STATUS` 直接 1064（旧写法已不被解析）—— 即"8.0 不认新语法"这句我**仍无 8.0 样本可验**，但"两种写法各只在一半版本可用"这个前提已被现读坐实，取哪侧的函数体都不改变这条结论。**【§7 收窄】** 但“两侧都修好了”只对 **binlog 那一半**成立：真 8.0.21（私有容器、gtid_mode=OFF）上对面那侧仍落 `gtid=`（空值、无 WARN、无标记），只有我这侧落 `gtid=none` 并 WARN —— 见证据 §7。**合并时取哪一侧的函数体都不丢守卫**，但要看 ④。【§29 末尾测：在 `c37bb208` 上同一条 `git merge-tree --write-tree` 仍报这 3 处冲突，逐条判定不变 —— 但这条读数的有效期同样只到一个提交为止，集成者动手前请再跑一次同一命令。】**② 取我这侧**：他们把"读不到活库表数"写成 `… 2>/dev/null \|\| echo 0`，于是 mysql 不可达时 `TABLES_IN_DB=0` 正好对上空的 `TABLES_IN_DUMP=0` ⇒ **对账在"导出本身也是空的"这种情况下假绿**（那正是两个泳道共同要修的形状），我这版判 `exit 1` 并写明"不产出不可核对的备份"。**③ GTID 那一半取我这侧**：他们仍是 `SELECT CONCAT('gtid=', …)` ＋退出码兜底 ⇒ `gtid_executed` 为空时把 `gtid=`（空值）原样落下、既不 WARN 也不标 none；我这版取裸值由脚本判空，写 `gtid=none` 并 WARN。**【已从读代码升级为量出来】** 真 8.0.21 上两侧同跑：对面落 `gtid=`、我这侧落 `gtid=none` 加一行 WARN，两边脚本都 exit 0（证据 §7）。**④ 键名词表不一致（新增，需拍）**：他们落 `pre_dump_binlog_file=` / `pre_dump_binlog_pos=`，我落 `binlog_file=` / `binlog_pos=`。今天没有消费者（`restore-drill.ps1` 只把 `manifest.binlog_position_file` 当**文件名**用，实测 `git grep` 除本脚本外 0 命中），但一旦有 PITR 自动化就会各读一半 ⇒ 合并时选一套并同步文档。**⑤ 三处纯口径**：`--defaults-extra-file=/dev/null` vs `--no-defaults`、`--set-gtid-purged=AUTO` vs `OFF`、dump 失败退出码 4 vs 1 | L1（集成者）＋ **W8 泳道**（`f2b7a0e7` 作者）共同拍：④ 的键名与 ⑤ 的 GTID／退出码口径都是对外语义，不由 L8 单方定 | **别用"取一侧"解决这个文件**：按 ①~⑤ 逐条合（①③④ 键名与 GTID 判据、②⑤ 口径各不同）。合完把守卫逐条对照 `docs/evidence/VC-175/backup-restore-drill.txt`（我列的五个缺陷）、`backup-position-silent-loss.txt`（位点段两个静默失效）与 W8 的 §37，**少一条就红**；然后跑 `node docs/evidence/VC-175/verify-backup-position.mjs --check`（它按锚点抽段实跑，键名换成 `pre_dump_*` 之后**要把用例的期望一起换**，否则它会在合并产物上假红）。退出码若统一，记得同步 `restore-drill.ps1` 与文档里的引用。**另记一条自我更正**：X-16 那句"唯一一处代码类冲突"在 `2a8a5610` 成立、在 `63117d2e` 已不成立（多出本条）—— 与台账 §27 第 7 条同一形状：**合并就绪类结论不跨提交存活，交接前必须现跑** | 否（但不合对就是"备份/恢复"这条保命链上少一条守卫，而且少得静默） |
+| X-22 | **监控规则文件从来没有被真 Prometheus 工具跑过**：`promtool` 全仓零调用点（现跑 `grep -rln promtool` 只命中本轮证据 / 台账 / 门禁注释三处**提及**，无一处执行）。本轮补的 `V2RestoreDrillMetricMissing` 与它要防的那族缺陷（时效告警缺同名 `absent()` 伴生 ⇒ 序列不存在时 `max()` 无数据 ⇒ **恒不响**）只有 promtool 的求值引擎能证；正则判据 C11 只能证"名字配没配上"，证不了"引擎在那种输入下确实不 fire"。 | 一次性取证已做（`prom/prometheus:v2.54.0`）：`promtool check rules` = SUCCESS / 22 条，`promtool test rules` 四条期望两个方向 = SUCCESS。逐字转录 + 复跑命令 + 台本全文见 `docs/evidence/VC-175/promtool-staleness-pair.txt` §2 与附录 A；判据侧 5 刀变异：`node docs/evidence/VC-175/mutate-c10-c11.mjs`（5 项翻红 + 逐字节还原 + numstat 前后一致） | `.github/workflows/**` 不在 L8 可写清单 ⇒ 归 L1 接线（与 X-15① / X-12 同一件事，不是新的权限诉求） | 加两步即可：`promtool check rules docker-v2/monitoring/rules/v2-alerts.yml` 与 `promtool test rules <台本>`（可直接执行的完整命令在本文件末"第六轮新增：需要作业权限才能收口的项"）。台本落 `docker-v2/monitoring/tests/`，**别落 `rules/`** —— Prometheus 按目录加载规则，台本会被当规则读。 | 否（本轮那条缺陷本身已补，这条欠的是"由谁来持续验"） |
 
 ## 需要真环境才能收口的项（可直接执行，别用 mock 顶替）
 
@@ -67,3 +68,61 @@ B-3 起进程时用的是 `EVENTS_TRANSPORT=memory`）、k8s-v2 形态、ES prof
 却报告全量完成"与"15 条对账 SQL 从来没跑到过库里"）。
 这两条方向上真正剩下的只有：PITR 增量回放（仓库里 `git grep mysqlbinlog` 命中 0，
 `RPO-RTO.md` 自己也写明 ≤5min 达不到、实际 ≈15min）、跨故障域上传分支、非空账本上的对账复验。
+
+
+---
+
+## 第六轮新增（2026-09-21，台账 §30）：需要作业权限才能收口的项（可直接执行）
+
+X-22 那条的复跑件。**本轮已经跑过一遍并且读数全绿**，欠的只是"有作业持续跑它"——
+所以下面这套命令的用途是**接线**，不是"待验证"。
+
+### 1) 语法层：规则文件是不是真被 Prometheus 认（30 秒）
+
+```bash
+# 一次性容器，不碰八泳道共用的 feige-* 容器与卷；镜像本机已有，无需构建
+MSYS_NO_PATHCONV=1 docker run --rm --name promtool-check-$$ \
+  -v "C:/Users/Admin/AppData/Local/Temp/fg-L8/docker-v2/monitoring/rules:/rules:ro" \
+  --entrypoint /bin/sh prom/prometheus:v2.54.0 -c \
+  'promtool check rules /rules/v2-alerts.yml; echo "CHECK_RC=$?"'
+```
+
+期望（本轮实测）：`SUCCESS: 22 rules found` + `CHECK_RC=0`。
+CI 里等价写法就是 `promtool check rules docker-v2/monitoring/rules/*.yml`（路径用仓库相对）。
+
+### 2) 语义层：那条"恒不响"的缺陷与补上的伴生，都要能被证伪
+
+台本全文见 `docs/evidence/VC-175/promtool-staleness-pair.txt` 附录 A（**逐字**，照抄即可），
+落盘建议 `docker-v2/monitoring/tests/staleness-pair-test.yml`：
+
+```bash
+mkdir -p docker-v2/monitoring/tests         # 别放 rules/ —— Prometheus 按目录加载规则
+$EDITOR docker-v2/monitoring/tests/staleness-pair-test.yml
+MSYS_NO_PATHCONV=1 docker run --rm --name promtool-test-$$ \
+  -v "$PWD/docker-v2/monitoring/rules:/rules:ro" \
+  -v "$PWD/docker-v2/monitoring/tests:/t:ro" \
+  --entrypoint /bin/sh prom/prometheus:v2.54.0 -c \
+  'promtool test rules /t/staleness-pair-test.yml; echo "TEST_RC=$?"'
+```
+
+期望（本轮实测）：`SUCCESS` + `TEST_RC=0`。四条格子的含义（**少任何一条都不算证到**）：
+无序列 ⇒ `V2RestoreDrillOverdue` 不 fire（这就是缺陷本体）且 `V2RestoreDrillMetricMissing` fire；
+序列存在且停在 52 天前 ⇒ 两者正好互换。
+
+⚠️ 三个坑，都是本轮踩过之后写进来的（别按印象改台本）：
+· 台本的合成时钟**从 0 起算**（实测 `time()` @ `eval_time: 30h` = `108000`）⇒ 值为 0 的时间戳
+  在测试里是"刚刚成功过"，要判 45 天超期必须把 `eval_time` 推到阈值之后（这里用 `52d`）；
+· `series: 名字 0+0x1300` 里的 `x` 后面是**步数**不是时长（写 `0x1d` 会报 `bad number syntax: "1"`）；
+· 台本文件**不要**放进 `docker-v2/monitoring/rules/`，那个目录里的 `*.yml` 会被 Prometheus 当规则读。
+
+### 3) 判据层（已经在仓里，接到作业即可）
+
+```bash
+node scripts/v2/check-metrics-contract.mjs            # 真仓判定（C1~C11），本轮 PASS
+node scripts/v2/check-metrics-contract.mjs --selftest # 38 项，含 C10/C11 的坏样本必红
+node docs/evidence/VC-175/mutate-c10-c11.mjs          # 5 刀变异：每条都要翻红 + 逐字节还原
+node docs/evidence/VC-175/mutate-encoding-auditor.cjs # 3 刀变异：CRLF 分类判据的承重
+```
+
+`check-metrics-contract.mjs` 与其 `--selftest` 已经在 CI 里（`check-gate-runtime` 的红名里
+没有它 ⇒ 这一层不需要再接）。要接的只有上面 1) 与 2) 两步，因为 `promtool` 全仓零调用点。
