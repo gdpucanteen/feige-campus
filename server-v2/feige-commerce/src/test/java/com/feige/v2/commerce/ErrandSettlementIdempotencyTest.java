@@ -351,6 +351,28 @@ class ErrandSettlementIdempotencyTest {
     }
 
     @Test
+    @DisplayName("外币的退款金额按非法请求拒绝，不让 Money 的币种断言冒成 500")
+    void foreignCurrencyRefundAmountIsAnInvalidRequestNotAnInternalError() {
+        // 后台"强制退款"直接拿请求体的 currency 造 Money（V2AdminOrderController#requireAmount），
+        // 而领域里第一处碰到它的是 `!amount.isGreaterThan(refundable())`——Money 的同币种要求
+        // 抛的是 IllegalArgumentException，落进全局兜底就是 500：一个填错币种的点击看起来像服务端故障。
+        ErrandOrder order = paid(placed());
+        ErrandOrder cancelled = service.cancel(new CancelErrand(TENANT, order.orderId(), null, "临时不寄了", "t"),
+                publisher);
+        PublicId ticket = cancelled.pendingRefundTicket();
+        assertThat(ticket).as("同工单号才能走到金额校验这一步").isNotNull();
+
+        assertDenied(() -> service.approveRefund(new ApproveRefund(TENANT, order.orderId(), ticket,
+                Money.ofMinor(2_000L, "USD"), "APPROVAL-USD", "外币退款", "t"), admin),
+                ErrorCode.VALIDATION_FAILED);
+        assertThat(settlements.submissionCount(SettlementKind.ESCROW_REFUND))
+                .as("被拒的外币审核不得留下第二条退款命令").isEqualTo(1);
+        // 同工单号的本币审核仍然放行（幂等键去重，不是第二次出账）。
+        assertThat(service.approveRefund(new ApproveRefund(TENANT, order.orderId(), ticket, FEE,
+                "APPROVAL-CNY", "本币补投", "t"), admin).outcome()).isEqualTo(Outcome.DUPLICATE);
+    }
+
+    @Test
     @DisplayName("未付款与无人接单超时都会过期并退回资金，绝不留在 PAID")
     void timeoutsExpireOrdersAndReturnFunds() {
         ErrandOrder unpaid = placed();

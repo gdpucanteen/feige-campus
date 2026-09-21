@@ -505,6 +505,9 @@ public record ErrandOrder(
     }
 
     private void requireRefundable(Money amount) {
+        // 与二手同一处：金额是调用方给的，币种必须先在领域里对齐，不能让 Money 的比较抛
+        // IllegalArgumentException（那是 500，不是 400）。见 §55。
+        Invariant.checkSameCurrency(refundable(), amount, "退款金额币种与订单不一致");
         Invariant.check(amount != null && amount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID, "退款金额必须为正");
         Invariant.check(!amount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
                 "退款金额 " + amount + " 超过可退余额 " + refundable());

@@ -183,3 +183,53 @@ M8b 抽掉跑腿 refundCommand 出账咽喉                   单位 1 红（:33
 1) 同一棵 scratch 树里并发跑两个 maven → 对明明存在的类报"找不到符号/程序包不存在"（互相洗 target/classes）
 2) 变异注入脚本自己抛 TypeError 却没中止流程 → 变异没写进去、测试对着原始代码"全绿"；此后每条变异后跟一句 diff
 3) git show HEAD:f | sha1sum 与 sha1sum < f 比身份会因 core.autocrlf 假报"脏" → 比对先 tr -d ''
+
+================================================================================
+G 段：第五轮复检（币种对齐），现场树 feige-campus-w2r5b @ 基线 21884e6b
+================================================================================
+
+--- G1 单元测试（改完注释后重跑，surefire XML 汇总） ---
+feige-commerce   tests= 57 failures=0 errors=0 skipped=0
+feige-money      tests= 65 failures=0 errors=0 skipped=0
+                 TOTAL  tests=122 failures=0 errors=0
+（`mvn -o test -pl feige-commerce,feige-money -am`，EXIT=0；计数从
+  target/surefire-reports/*.xml 的 <testsuite> 属性求和，不信控制台行。）
+
+--- G2 spotbugs -Pci ---
+feige-kernel/contracts/commerce/money 各模块 BugInstance size is 0，BUILD SUCCESS
+（命令：mvn -o spotbugs:check -Pci -pl feige-commerce,feige-money -am）
+
+--- G3 真库全量集成（Testcontainers MySQL 8.4，V1..V28） ---
+mvn -o -Pintegration test -pl feige-bootstrap -am → BUILD SUCCESS
+Reactor：kernel…bootstrap 全 SUCCESS（bootstrap 14:30）
+Tests run: 181, Failures: 0, Errors: 0, Skipped: 1
+唯一跳过：V2ConcurrencyGuardIT.concurrentTopUpOnOneKeyIsNotDeadlocked（卡片 W8-E2E-P0-3，
+Idempotency-Key 100 并发重放的 SELECT … FOR UPDATE 死锁），非 W2 名下、本轮未动。
+
+--- G4 结构门禁 ---
+[check-schema-catalog] {"migrations":28,"tables":110,"catalogRows":109,"tenantOwned":78,
+                        "global":27,"userOwned":3,"readModel":1,"appendOnly":18,"problems":0} 通过
+（scratch 树内跑；本轮无新表/新列，故 catalog 无需新增登记）
+[assert-v2-only]       mode=v2-tree files_scanned=1035 hits=0 exempted=7 → 通过
+[check-contract-sync]  契约 116 操作 / 88 路径；A 侧 198 调用点、110 绑定、未登记差异 0；
+                       B 后端 29 Controller / 112 @*Mapping OK；D 52/57；E 101 对账 + 6 未判分
+                       → 通过（在主树跑：该脚本要 pnpm 依赖的 yaml 包，scratch 树没装；
+                         本轮未动 openapi.yaml / schema.d.ts / 任何 DTO，故与主树混态无关）
+
+--- G5 变异 ---
+M9  抽掉 feige-commerce 四处 Invariant.checkSameCurrency
+    → 2 例红（SecondhandStateMachineTest:817、ErrandSettlementIdempotencyTest:365），
+      异常原文 java.lang.IllegalArgumentException: 币种不一致: USD vs CNY（= 修复前的 500）
+    首跑因 -Dtest='A#m1+B#m2' 的 + 只匹配到第一个类（Tests run: 1）→ 该次不作数，逗号重跑
+M10 抽掉 feige-money 受理口的币种对齐 if
+    → RefundAdmissionTest.foreignCurrencyRefundIsRejectedAsInvalidRequest:45 红（同一 IAE 原文）；
+      同文件另一条"本币仍受理"保持绿 ⇒ 用例不是"什么都拒"
+还原：.m9.orig / .m10.orig 逐字节回写并当场 diff，随后 G1/G2/G3 全绿
+
+--- G6 本轮的取证纪律补记 ---
+1) 结论"六个 Money 构造入口里只有一个漏"里，`V2SecondhandOrderController:506` 一度被我列为
+   "仍然 500"的实例 —— 读回该 record 才发现 currency 带 @NotNull @Pattern，bean 校验先 400。
+   登记"别人名下的缺陷"必须打到字段注解，不能只看到 Money.ofMinor(请求体字段) 就下结论。
+2) 统计口径：`mvn -q` 会把 surefire 的 Tests run 行一起吞掉，只留 EXIT=0；
+   要计数就别加 -q，或改读 surefire XML（本轮读 XML）。读 XML 时 <testsuite> 不是文件第一个标签，
+   按 head.split('>')[0] 取属性会全解析成 0 —— "Tests run: 0" 也能 BUILD SUCCESS，是老坑的新变体。

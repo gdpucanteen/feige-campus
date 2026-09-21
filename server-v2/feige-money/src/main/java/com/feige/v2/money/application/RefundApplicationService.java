@@ -148,6 +148,14 @@ public class RefundApplicationService {
             throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的退款正在受理中，请稍后重试");
         }
 
+        // 币种必须在**比较之前**对齐：Money 的同币种要求抛 IllegalArgumentException，
+        // 而交付层的金额连币种都是请求体给的（V2PaymentController#refund 用 body.currency()）⇒
+        // 一个填错币种的退款请求会变成 500"服务端故障"，而不是"这个请求不合法"。
+        // 下面 funding.requireCurrency(...) 管的是账户，晚了一步，救不了这一句比较。
+        if (!command.amount().currency().equals(order.amount().currency())) {
+            throw ErrorCode.VALIDATION_FAILED.of("退款币种 " + command.amount().currency()
+                    + " 与支付订单币种 " + order.amount().currency() + " 不一致");
+        }
         if (command.amount().isGreaterThan(order.remainingRefundable())) {
             throw ErrorCode.REFUND_EXCEEDS_PAID.of("订单 " + order.orderId() + " 可退 " + order.remainingRefundable()
                     + "，申请 " + command.amount());

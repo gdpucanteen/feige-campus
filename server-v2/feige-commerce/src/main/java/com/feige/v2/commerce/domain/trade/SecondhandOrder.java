@@ -376,6 +376,7 @@ public record SecondhandOrder(
                 "退款命令 " + ticketId + " 与本单登记在途的退款 " + pendingRefundTicket + " 不是同一笔");
         Invariant.check(approvedAmount != null && approvedAmount.isPositive(), ErrorCode.VALIDATION_FAILED,
                 "退款命令金额非法: " + approvedAmount);
+        Invariant.checkSameCurrency(refundable(), approvedAmount, "退款命令币种与订单不一致");
         Invariant.check(!approvedAmount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
                 "退款命令金额 " + approvedAmount + " 超过可退余额 " + refundable());
         return new SettlementCommand(escrowRefundEventId(ticketId),
@@ -750,6 +751,7 @@ public record SecondhandOrder(
         Invariant.check(paymentState == PaymentState.PAID || paymentState == PaymentState.REFUNDED_PARTIAL
                         || paymentState == PaymentState.REFUND_REQUESTED,
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED, "当前付款态 " + paymentState + " 不可执行裁决退款");
+        Invariant.checkSameCurrency(refundable(), amount, "裁决退款金额币种与订单不一致");
         Invariant.check(amount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID, "裁决退款金额必须为正");
         Invariant.check(!amount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
                 "裁决退款金额 " + amount + " 超过可退余额 " + refundable());
@@ -780,6 +782,10 @@ public record SecondhandOrder(
     private void requireRefundable(Money amount) {
         Invariant.check(paymentState.refundable(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "当前付款态 " + paymentState + " 不可退款");
+        // 币种先对齐再比大小：Money 的比较要求同币种并抛 IllegalArgumentException，
+        // 而金额是调用方给的（后台"强制退款"直接拿请求体的 currency 造 Money）⇒
+        // 一个写错的币种会变成 500，而不是"这个请求不合法"。见 §55。
+        Invariant.checkSameCurrency(refundable(), amount, "退款金额币种与订单不一致");
         Invariant.check(amount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID,
                 freeGift() ? "免费送订单不存在可退资金" : "退款金额必须为正");
         Invariant.check(!amount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,

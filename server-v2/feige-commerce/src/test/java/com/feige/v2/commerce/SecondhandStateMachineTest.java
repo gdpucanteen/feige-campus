@@ -809,6 +809,26 @@ class SecondhandStateMachineTest {
         assertThat(after.paymentState()).isEqualTo(PaymentState.REFUNDED_PARTIAL);
     }
 
+    @Test
+    @DisplayName("外币的退款申请与退款命令都在领域层按非法请求拒，不冒成 500")
+    void foreignCurrencyRefundAmountsFailAsInvalidRequests() {
+        SecondhandOrder paid = pay(placed(PRICE));
+        // requestRefund → requireRefundable 是第一道碰到金额的判据。
+        assertDenied(() -> service.requestRefund(new RequestRefund(TENANT, paid.orderId(), PublicId.random(),
+                Money.ofMinor(10_000L, "USD"), "币种填错了", null, "t"), buyer), ErrorCode.VALIDATION_FAILED);
+        assertThat(orders.findById(paid.orderId()).orElseThrow().paymentState())
+                .as("被拒的申请不得把订单推进退款在途").isEqualTo(PaymentState.PAID);
+
+        PublicId ticket = PublicId.random();
+        service.requestRefund(new RequestRefund(TENANT, paid.orderId(), ticket, PRICE, "尺码不合", null, "t"), buyer);
+        service.approveRefund(new ApproveRefund(TENANT, paid.orderId(), ticket, PRICE, null, "卖家同意", "t"), seller);
+        SecondhandOrder inFlight = orders.findById(paid.orderId()).orElseThrow();
+        // 出账咽喉单独打一次：拿着正确的工单号、但金额是外币 ⇒ 400 而不是 IllegalArgumentException。
+        assertDenied(() -> inFlight.escrowRefundCommand(ticket, Money.ofMinor(10_000L, "EUR"),
+                inFlight.paidAt(), "t"), ErrorCode.VALIDATION_FAILED);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private SecondhandOrder placed(Money amount) {
