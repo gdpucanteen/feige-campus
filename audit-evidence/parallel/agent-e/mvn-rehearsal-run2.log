@@ -1,0 +1,59 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 57 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-bootstrap ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 10 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 68 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: 某些输入文件使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] -------------------------------------------------------------
+[ERROR] COMPILATION ERROR : 
+[INFO] -------------------------------------------------------------
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/admin/AdminReadModelIT.java:[1154,48] 找不到符号
+  符号:   方法 scoreBps(java.math.BigDecimal)
+  位置: 类 com.feige.v2.web.rest.V2Wire
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/admin/AdminReadModelIT.java:[1181,48] 找不到符号
+  符号:   方法 creditBps(java.math.BigDecimal)
+  位置: 类 com.feige.v2.web.rest.V2Wire
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2MigrationRehearsalIT.java:[168,16] 找不到符号
+  符号:   变量 DriverManager
+  位置: 类 com.feige.v2.db.V2MigrationRehearsalIT
+[INFO] 3 errors 
+[INFO] -------------------------------------------------------------
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  16.857 s
+[INFO] Finished at: 2026-09-22T06:38:20+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.14.1:testCompile (default-testCompile) on project feige-bootstrap: Compilation failure: Compilation failure: 
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/admin/AdminReadModelIT.java:[1154,48] 找不到符号
+[ERROR]   符号:   方法 scoreBps(java.math.BigDecimal)
+[ERROR]   位置: 类 com.feige.v2.web.rest.V2Wire
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/admin/AdminReadModelIT.java:[1181,48] 找不到符号
+[ERROR]   符号:   方法 creditBps(java.math.BigDecimal)
+[ERROR]   位置: 类 com.feige.v2.web.rest.V2Wire
+[ERROR] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/db/V2MigrationRehearsalIT.java:[168,16] 找不到符号
+[ERROR]   符号:   变量 DriverManager
+[ERROR]   位置: 类 com.feige.v2.db.V2MigrationRehearsalIT
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
