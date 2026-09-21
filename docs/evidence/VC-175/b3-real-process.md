@@ -136,8 +136,12 @@ readiness 分组里 rabbit 探针 DOWN ⇒ `/api/v2/health/ready` 恒 503 ⇒ `b
 
 ## 6. 还没验的（不写成已验）
 
-1. `--profile mysql-ha` 整链（副本容器 / `CHANGE REPLICATION SOURCE` / `START REPLICA` / PITR 恢复）。
-   主库侧 `feige_v2_replicator` 已实测建出（回读 4 个账号）；副本脚本这次改了探测与回读断言但没跑过。
+1. ~~`--profile mysql-ha` 整链~~ —— **本条已在同日补做并推翻多处假设，见
+   `docs/evidence/VC-175/mysql-ha-drill.txt`**：副本从零建通道、GTID 对齐 1-210、
+   主库写→副本读、副本写被 1290 拒。当时写"没跑过"是真的，跑出来的是四个缺陷
+   （只读护栏烘进 `[mysqld]` 会把镜像自己的设密步骤撞成 1290，进而让 initdb.d 整体跳过）。
+   本条**剩下没跑的**只有 PITR 的回放侧与"副本提主"的完整台本（见下第 3 条与 runbook）。
+   主库侧 `feige_v2_replicator` 已实测建出（回读 4 个账号）；副本脚本的探测与回读断言现已真跑过。
 2. outbox → RabbitMQ 的真投递（要业务事件；`memory` 传输下 dispatcher 不发网）。
 3. `backup` 服务的 mysqldump/PITR 产物链（`scripts/v2/backup-v2.sh` + `feige_v2_backup` 账号权限面已实测）。
 4. 429 的**多副本共享**（Redis 热路径未接线，当前唯一存储是 `rate_limit_bucket` 表；两副本并发扣桶未测）。

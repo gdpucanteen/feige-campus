@@ -126,8 +126,19 @@ services:
       # 同主库的教训：`mysqladmin ping` 认证被拒时也 exit 0，不能当判据（本机实测见主库注释）。
       # 这里用 root 的真查询而不是应用账号：副本的账号要靠复制从主库过来，
       # 而本清单刻意不自动 START REPLICA（由运维在维护窗口显式启动），所以应用账号在副本上
-      # 判"unhealthy"是假红。副本自身的只读/复制通道状态由 restore-drill 台本核对。
-      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_ROOT_PASSWORD}" mysql -h 127.0.0.1 -u root -N -B -e "SELECT 1" >/dev/null']
+      # 判"unhealthy"是假红。
+      # 2026-09-21 第一次真跑 mysql-ha 抓到两处，都已改在这里：
+      #   ① 原先写 `-h 127.0.0.1`：root 只有 'localhost' 条目（没有 '%'），走 TCP 直接 1130
+      #      "Host '127.0.0.1' is not allowed to connect" ⇒ 这条 healthcheck 从写下起就没通过过。
+      #      改 --protocol=socket。
+      #   ② 原先只判 "SELECT 1" = 判"mysqld 应答"，而副本 initdb.d 被打断后 mysqld 照常应答
+      #      （见 01_configure_replication.sh 里 super_read_only 那段）⇒ 通道不存在也"健康"。
+      #      现在把"复制通道确实存在"折进判据。
+      #      坑（本轮第二次撞到同一形状）：`-e "SELECT … LIMIT 1"` 在**零行**结果时同样 exit 0，
+      #      所以直接把 mysql 的退出码当判据 = 通道不存在也绿；必须过一层 grep 让"没吐出行"变红。
+      #      密码也一并判：镜像自己的设密步骤若没跑成（本轮 ① 就是被 1290 撞掉的），root 停在空密码，
+      #      这条 healthcheck 就会一直红，而不是静默放行一个空密码实例。
+      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_ROOT_PASSWORD}" mysql --protocol=socket --host=localhost -u root -N -B -e "SELECT HOST, PORT FROM performance_schema.replication_connection_configuration" | grep -q .']
       interval: 10s
       timeout: 5s
       retries: 10

@@ -639,3 +639,48 @@ Maven 3.9.16 `-o`）。§21 那句"本轮未重跑"按原样留着不涂改，�
 - **没跑什么（照旧如实）**：B-4（staging/生产）仍未关；`--profile mysql-ha` 整链、
   outbox→rabbit 真投递、`backup-v2.sh` 产物链、k8s-v2 形态、ES profile、多副本共享扣桶、
   以及 CI 的 v2-purity 在 node 22 下的复跑。
+
+## 23. 2026-09-21 L8 第七轮（mysql-ha 真演练）：§22 那句"没跑"当天就被自己推翻，一次跑出四个缺陷
+
+上一条的"没跑什么"清单里第一项 `--profile mysql-ha`，在写完几小时后就地补做了 —— 逐项读数与
+身份见 `docs/evidence/VC-175/mysql-ha-drill.txt`。**结论：这条链上没有一个环节是按设计走通的**，
+四个缺陷全部只有真起容器才看得见，静态检查看一百遍也是绿的。
+
+- **缺陷 1（根因）**：副本把 `super_read_only=ON` **烘进 `[mysqld]`** ⇒ 官方 mysql 镜像在临时
+  服务器上执行**它自己的**设密 SQL（`ALTER USER 'root'@'localhost' …`）先撞
+  `ERROR 1290 … --super-read-only`，entrypoint 当场退出、容器重启，而第二次启动因为数据目录已非空
+  **整段跳过 initdb.d**。后果三连：root 停在**空密码**（回读 `authentication_string` 长度=0，
+  主库同一查询非 0）、复制通道**永远建不上**（`replication_connection_configuration` 回读 0 行）、
+  而这一切发生在"MySQL ready for connections"+`restart=unless-stopped` 的健康外观里 ——
+  与 VC-175 主库那条"initdb.d 静默不执行"完全同一形状。
+  判据是日志**行序**：1290 出现在我脚本任何一行 echo 之前 ⇒ 撞墙的不是我改的那条 `CHANGE
+  REPLICATION SOURCE`。我最初假设是后者，并据此先加了 `SET GLOBAL super_read_only=OFF` 再退回来 ——
+  记下来是因为"想当然的因果"会把修复方向整个带走。
+  修法：护栏从 conf.d 移出，改由 init 脚本在通道建好后 `SET PERSIST super_read_only=ON`
+  （跨重启保留、真实例一起来即生效、不影响复制线程回放）。
+- **缺陷 2**：副本 healthcheck 写的是 `mysql -h 127.0.0.1 -u root`，而 root 只有 `localhost`
+  条目 ⇒ TCP 直接 1130，**这条 healthcheck 从写下起一次都没通过过**。改 `--protocol=socket`。
+- **缺陷 3（我本轮新写的代码里的）**：改成 socket 后我写成
+  `-e "SELECT 1 FROM performance_schema.replication_connection_configuration LIMIT 1" >/dev/null`
+  —— 而 mysql 在**零行**结果时同样 exit 0，判据只看退出码就等于"通道不存在也绿"，结构上不可能变红。
+  修法：结果过一层 `grep -q .`。双向变异实测同一条命令：有通道 exit=0、
+  `STOP REPLICA; RESET REPLICA ALL;` 之后 exit=1。
+  这是本卡在"命令成功 ≠ 判据成立"上第二次撞到（第一次是主库的 `mysqladmin ping`），
+  而且这次是**我自己刚写的那条**。
+- **缺陷 4**：MySQL 8.4 的 `CHANGE REPLICATION SOURCE` 对复制账号密码有 **32 字符上限**，
+  但主库 `CREATE USER` 与登录探测都不限（本轮演练值 44 字符，前两步全绿、只有最后一步拒
+  `ERROR 3056`，而拒的代价又是 initdb.d 从此不再跑）⇒ 副本脚本前置点名判长度 +
+  `.env.example` 写明 ≤32。这是"两个产物对同一事实各判各的"那一族的又一个实例。
+- 顺带修掉脚本头一句与实现相反的描述（"3) 只启动 IO/SQL 线程" —— 本清单刻意**不** START REPLICA）。
+- **从零复验**（删卷重建，`restarts=0` 且 health=healthy 是第一次出现）：
+  探测第 1 次即成功 → "复制通道已建立、只读护栏已持久化"；显式 `START REPLICA` 后
+  `Replica_IO_Running=Yes / Replica_SQL_Running=Yes / Seconds_Behind_Source=0 / Last_*_Errno=0`，
+  `gtid_executed` 主库 `…:1-210`、副本含同一串 ⇒ 判"追上"用 GTID 集合对齐，不用"线程 Yes"。
+  数据面：`information_schema.tables` 主 111 / 副 111（副本一行迁移都没跑）；主库 INSERT
+  → 4s 后副本读到同一条；**反向控制**：副本上 INSERT 被 1290 拒（证明护栏在真实例上生效，
+  不只是 `@@` 变量好看）；主库 DROP 演练表也走到了副本（表已清）。
+- **仍没跑**：PITR 的**回放**侧（`backup-v2.sh` 的 mysqldump + binlog 追放）与"副本提主 + 应用改指"
+  的完整台本；同主机双容器不构成跨故障域 HA。B-4（staging/生产）仍未关。
+- 演练善后：副本容器与副本卷已删；B-3 那三个容器 **stop 未 rm**（随时可再起来复现）；
+  staging 主库的 `feige_v2_replicator` 密码为过 3056 这一关轮换过（44→24 字符），
+  该账号现在没有消费方，密码只存在于已删除的 Temp env 里、未进仓库。
