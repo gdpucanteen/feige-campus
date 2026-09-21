@@ -200,6 +200,47 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     }
 
 
+    @Test
+    @DisplayName("畸形报文经真容器交 DLX：原件必须落在 feige.v2.search.dlq（台账 §50.3 的 ack 模式缺口就藏在这条分支后面）")
+    @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void malformedMessageIsDeadLetteredByTheRealContainer() throws Exception {
+        // 只有事件 ID 头、其余必填头一律不给：decode 必然判畸形。这类报文永远不可能变合法，
+        // 唯一正确的处置是 nack(requeue=false) 让它进 DLX——原件必须在死信队列里取得到。
+        String eventId = java.util.UUID.randomUUID().toString();
+        byte[] body = "not-a-sealed-payload".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (Connection connection = rabbitConnectionFactory.createConnection();
+             com.rabbitmq.client.Channel channel = connection.createChannel(false)) {
+            com.rabbitmq.client.AMQP.BasicProperties headers =
+                    new com.rabbitmq.client.AMQP.BasicProperties.Builder()
+                            .headers(Map.of(com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_ID,
+                                    eventId))
+                            .build();
+            channel.basicPublish("", "feige.v2.search.queue", headers, body);
+        }
+
+        byte[] retrieved = null;
+        for (int attempt = 0; attempt < 120 && retrieved == null; attempt++) {
+            try (Connection connection = rabbitConnectionFactory.createConnection();
+                 com.rabbitmq.client.Channel channel = connection.createChannel(false)) {
+                com.rabbitmq.client.GetResponse got = channel.basicGet("feige.v2.search.dlq", false);
+                if (got != null) {
+                    retrieved = got.getBody();
+                    channel.basicAck(got.getEnvelope().getDeliveryTag(), false);
+                } else {
+                    pause(500);
+                }
+            }
+        }
+        assertThat(new String(retrieved == null ? new byte[0] : retrieved, java.nio.charset.StandardCharsets.UTF_8))
+                .as("原件必须由真容器 nack 进 DLX。EventDeliveryIT 用 basicGet 手工驱动，量不到真容器这一格；"
+                        + "而容器缺省 AUTO ack 时每条消息处理完都会被容器再 ack 一次，"
+                        + "broker 以 406 unknown delivery tag 关通道——台账 §50 实测。")
+                .isEqualTo("not-a-sealed-payload");
+        assertThat(count("SELECT COUNT(*) FROM inbox_event WHERE event_id = ?", eventId))
+                .as("畸形报文不可能建立 Inbox 事实").isZero();
+    }
+
+
     // ------------------------------------------------------------------ 辅助
 
     private JsonNode readDefinitions() {

@@ -86,6 +86,11 @@ public class V2EventConsumerConfiguration {
         for (String queueName : dispatcher.handledQueues()) {
             SimpleMessageListenerContainer container = new SimpleMessageListenerContainer(connectionFactory);
             container.setQueueNames(queueName);
+            // 监听器自己 ack/nack（见 RabbitAckProtocol），容器就必须是 MANUAL。
+            // 缺省 AUTO 时容器会在 listener 返回后再 ack 一次，broker 以
+            // PRECONDITION_FAILED - unknown delivery tag 直接关通道：真进程里没有任何事件
+            // 能消费成（V2EventBackedE2EIT 在真上下文实测，两条 IT 用 basicGet 手驱动所以看不见）。
+            container.setAcknowledgeMode(org.springframework.amqp.core.AcknowledgeMode.MANUAL);
             container.setConcurrentConsumers(1);
             container.setMessageListener(
                     (org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener) (message, channel) -> {
