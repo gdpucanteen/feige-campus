@@ -53,8 +53,6 @@ import com.feige.v2.money.port.DomainEventPublisher;
 import com.feige.v2.money.port.GatewayUnavailableException;
 import com.feige.v2.money.port.PaymentGatewayPort;
 import com.feige.v2.testutil.V2TestSchemas;
-import org.jooq.SQLDialect;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -106,9 +104,11 @@ class MoneyJobLeaseAndTopUpIT {
         DriverManagerDataSource dataSource = V2TestSchemas.dataSource(MYSQL);
         assertThat(V2TestSchemas.migrate(dataSource)).as("Flyway 必须真的跑过").isPositive();
         jdbc = new JdbcTemplate(dataSource);
-        var dsl = DSL.using(dataSource, SQLDialect.MYSQL);
+        var dsl = V2TestSchemas.transactionalDsl(dataSource);
         TimeProvider time = TimeProvider.system();
         // 真库用例一律用真事务边界：这里的"要么全成要么全无"才是交付时会发生的事。
+        // 这一行以前写的是 DSL.using(dataSource, SQLDialect.MYSQL)，那装配根本不装 TransactionProvider，
+        // 注释说的"真事务边界"是空话（四种装配的实测见 V2TestSchemas.transactionalDsl）。
         var unitOfWork = new JooqUnitOfWork(dsl);
         AesGcmCipher cipher = new AesGcmCipher(CIPHER_KEY);
         CursorCodec cursors = new CursorCodec(CURSOR_SECRET, Duration.ofMinutes(30));

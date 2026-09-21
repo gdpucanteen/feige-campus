@@ -80,6 +80,26 @@ class LedgerInvariantTest {
     }
 
     @Test
+    @DisplayName("全量分录按追加顺序取出：余额链只能顺着走，倒着走会把健康账户报成断链")
+    void entryHistoryIsReturnedInAppendOrder() {
+        LedgerAccount wallet = world.userWallet(TENANT, user);
+        LedgerAccount cash = world.cash(TENANT);
+        for (int index = 1; index <= 3; index++) {
+            world.time.advance(java.time.Duration.ofSeconds(index * 10L));
+            world.ledger.post("topup-chain-" + index, TENANT,
+                    topUpLegs(wallet, cash, cny(1000), PublicId.random()), operator);
+        }
+
+        assertThat(world.ledger.allEntries(wallet.accountId(), LedgerBalanceSlot.AVAILABLE).stream()
+                .map(entry -> entry.balanceAfter().minor()).toList())
+                .as("第一笔 1000 → 第三笔 3000：这条顺序就是对账侧唯一的推导方向")
+                .containsExactly(1000L, 2000L, 3000L);
+        LedgerAccount.DerivedBalances derived = world.derived(wallet.accountId());
+        assertThat(derived.chainBroken()).as("差异原文=%s", derived.violation()).isFalse();
+        assertThat(derived.available()).isEqualTo(cny(3000));
+    }
+
+    @Test
     @DisplayName("重复提交同一 businessEventId：返回首次结果，不重复入账")
     void duplicateBusinessEventIdReplaysFirstResult() {
         LedgerAccount wallet = world.userWallet(TENANT, user);

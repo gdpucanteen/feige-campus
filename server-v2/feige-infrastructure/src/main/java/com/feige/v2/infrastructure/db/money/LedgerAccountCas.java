@@ -4,11 +4,13 @@ import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.money.domain.ledger.AccountSlot;
 import com.feige.v2.money.domain.ledger.LedgerAccount;
@@ -17,6 +19,7 @@ import com.feige.v2.money.domain.ledger.LedgerPosting;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Table;
+import org.jooq.UpdateSetMoreStep;
 
 /**
  * {@code ledger_account} 行上仅有的两类<b>条件覆盖</b>（都要求带版本谓词、查影响行数）：
@@ -56,27 +59,56 @@ public final class LedgerAccountCas {
      * 调用方没有携带某槽位的检查点版本时按显式让步跳过——绝不猜测版本号，
      * 猜错会把并发差异伪装成成功。
      *
-     * @throws com.feige.v2.kernel.error.V2Exception {@code OPTIMISTIC_LOCK_CONFLICT}（0 行受影响）
+     * <p><b>一个账户一行，一行只有一列 {@code version}</b>，因此同一账户被触及的多个槽位
+     * 必须合进<b>同一条</b> UPDATE。逐槽位各发一条是错的：提现冻结那种
+     * {@code AVAILABLE→FROZEN} 的同账户双式转移，第一条会把版本推走，第二条的
+     * {@code version = ?} 谓词恒 0 行受影响 ⇒ 抛乐观锁冲突，而 {@link #advanceCheckpoints} 的调用点
+     * 在"分录已插入之后"，重试那一轮撞自己刚落的分录唯一键，被判成"同一业务事实已落账"，
+     * 于是<b>分录在、余额检查点不动</b>，而钱包投影却按分录推进了（两条腿开始互相矛盾）。
+     *
+     * @throws com.feige.v2.kernel.error.V2Exception {@code OPTIMISTIC_LOCK_CONFLICT}（0 行受影响，
+     *                                              或同账户各槽位带回来的版本号彼此不一致 = 基线已撕裂）
      */
     public void advanceCheckpoints(LedgerPosting posting, Map<AccountSlot, Long> expectedVersions) {
         Objects.requireNonNull(posting, "posting");
         Objects.requireNonNull(expectedVersions, "expectedVersions");
+        Map<PublicId, Map<LedgerBalanceSlot, Money>> byAccount = new LinkedHashMap<>();
         for (Map.Entry<AccountSlot, Money> ending : posting.endingBalances().entrySet()) {
-            AccountSlot slot = ending.getKey();
-            Long expectedVersion = expectedVersions.get(slot);
-            if (expectedVersion == null) {
+            byAccount.computeIfAbsent(ending.getKey().accountId(), key -> new LinkedHashMap<>())
+                    .put(ending.getKey().slot(), ending.getValue());
+        }
+        for (Map.Entry<PublicId, Map<LedgerBalanceSlot, Money>> account : byAccount.entrySet()) {
+            PublicId accountId = account.getKey();
+            UpdateSetMoreStep<?> row = null;
+            Long expectedVersion = null;
+            AccountSlot conflictSubject = null;
+            for (Map.Entry<LedgerBalanceSlot, Money> slotEnding : account.getValue().entrySet()) {
+                AccountSlot slot = new AccountSlot(accountId, slotEnding.getKey());
+                Long version = expectedVersions.get(slot);
+                if (version == null) {
+                    continue;   // 调用方没带这一槽位的版本：显式让步，不猜
+                }
+                if (expectedVersion == null) {
+                    expectedVersion = version;
+                    conflictSubject = slot;
+                } else if (!expectedVersion.equals(version)) {
+                    throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("同一账户 " + accountId + " 的两个槽位带着不同的"
+                            + "检查点版本（" + expectedVersion + " 与 " + version + "）：它们读的是同一行，"
+                            + "只能是基线已撕裂，按并发冲突重读");
+                }
+                Field<Long> balanceColumn = slot.slot() == LedgerBalanceSlot.AVAILABLE ? BALANCE_MINOR : FROZEN_MINOR;
+                row = row == null ? dsl.update(ACCOUNT).set(balanceColumn, slotEnding.getValue().minor())
+                        : row.set(balanceColumn, slotEnding.getValue().minor());
+            }
+            if (row == null) {
                 continue;
             }
-            Field<Long> balanceColumn =
-                    slot.slot() == LedgerBalanceSlot.AVAILABLE ? BALANCE_MINOR : FROZEN_MINOR;
-            int affected = dsl.update(ACCOUNT)
-                    .set(balanceColumn, ending.getValue().minor())
-                    .set(VERSION, expectedVersion + 1)
-                    .where(ID.eq(UuidBytes.toBytes(slot.accountId().uuid())))
+            int affected = row.set(VERSION, expectedVersion + 1)
+                    .where(ID.eq(UuidBytes.toBytes(accountId.uuid())))
                     .and(VERSION.eq(expectedVersion))
                     .execute();
             if (affected == 0) {
-                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("账本检查点版本已变化: " + slot
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("账本检查点版本已变化: " + conflictSubject
                         + " 期望 version=" + expectedVersion);
             }
         }

@@ -57,8 +57,6 @@ import com.feige.v2.money.port.DomainEventPublisher;
 import com.feige.v2.money.port.DurableJobPort.Kind;
 import com.feige.v2.money.port.PaymentGatewayPort;
 import com.feige.v2.testutil.V2TestSchemas;
-import org.jooq.SQLDialect;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -115,9 +113,12 @@ class MoneyTopUpBizChainIT {
         var pooled = V2TestSchemas.pooledDataSource(MYSQL);
         assertThat(V2TestSchemas.migrate(pooled)).as("Flyway 必须真的跑过").isPositive();
         jdbc = new JdbcTemplate(pooled);
-        var dsl = DSL.using(pooled, SQLDialect.MYSQL);
+        var dsl = V2TestSchemas.transactionalDsl(pooled);
         // 事务三件套必须齐全（池化 + READ COMMITTED + ThreadLocalTransactionProvider）：
         // 少任何一件，"多步写要么全成要么全无"就是假话——见 §16.1 与 V2TestSchemas.pooledDataSource。
+        // 这一行以前写的是 DSL.using(pooled, dialect)，只配齐了前两件（它不装 TransactionProvider）；
+        // 真容器实测那种装配下工作单元里的写在异常后仍能从另一条连接数到 ⇒ 第三件由
+        // V2TestSchemas.transactionalDsl 补上。
         var unitOfWork = new JooqUnitOfWork(dsl);
         TimeProvider time = TimeProvider.system();
         AesGcmCipher cipher = new AesGcmCipher(CIPHER_KEY);
