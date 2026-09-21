@@ -49,6 +49,10 @@
  *       webhook 主机不在 compose 里只打印（本仓 `alertbridge` 就是"桥接不进 Git"的声明形状，
  *       但它等于告警此刻不会落到任何人手上，切换窗口得靠人盯屏）。Alertmanager 只校语法不校语义，
  *       写错一个名字那条抑制永远不会触发而日志一行都不会有。
+ *   R14 切换窗口同一个数抄了四处：规则表达式、`lib/observe-gates.ps1`（R10 钉这两处）、
+ *       OBSERVABILITY §5 的读数单、看板面板的阈值档。这一条钉后两处：§5 点名的指标必须有面板、
+ *       面板档位数字集合要与 §5 逐字相等（双向）、§5 的红档要与引用同一指标的规则常数一致
+ *       （没有任何规则引用该指标时只提示——空白指标的发射面是 R4 的事）。
  *
  * 用法：
  *   node scripts/v2/check-metric-emission.mjs              # 扫仓，退出码非 0 即阻断
@@ -269,6 +273,7 @@ function reconcile(repo) {
         r11: runbookTableBinding(repo),
         r12: runbookPointers(repo),
         r13: alertmanagerRouting(repo),
+        r14: dashboardStepBinding(repo),
         newGaps: gaps.filter((k) => !baseline.has(k)),
         staleBaseline: [...baseline].filter((k) => !gapSet.has(k)),
     };
@@ -507,6 +512,117 @@ function gateThresholdAgreement(repo) {
         const hit = withNum.filter((r) => r.nums.some((n) => n.val === row.max));
         if (!hit.length) {
             out.mismatch.push(`${row.metric}：门禁 Max=${row.max}，但告警侧用的数是 ${withNum.map((r) => `${r.where}·${r.alert}(${r.nums.map((n) => n.op + n.val).join('/')})`).join('、')} —— 挡发布和喊人的不是同一个口径`);
+        }
+    }
+    return out;
+}
+
+/**
+ * R14：切换窗口的**第四个数**——看板颜色档 ↔ OBSERVABILITY §5 那句读数单 ↔ 告警规则常数。
+ * 为什么需要：§5 自己写着"顶部四个面板就是切换门禁的读数"，而它把阈值写成散文
+ * （"（>100 黄、>500 红）"），面板里写成 `thresholds.steps`。也就是说同一个数一共抄了四处：
+ * 规则、`lib/observe-gates.ps1`（R10 钉这两处）、§5、看板档位。**后面这两处此前没有任何东西在看。**
+ * 漂移的后果落在窗口里盯屏的人身上：看板还是绿的，但线上已经在响；或者反过来，看板早就红了
+ * 却没人被叫起来（R10 管不到这一格，它比的是发布门禁那 6 行）。
+ * 现读四处一致（100/500、300、1、1），所以这条不是"补一个已经坏了的东西"，是把已成立的关系钉住。
+ * 判据分五种，四种红一种提示：
+ *   missingPanel —— §5 点名的指标在看板上根本没有面板（值班照着读数单找不到那一格屏）；
+ *   stepDrift —— 面板档位数字集合与 §5 该条声明的数字集合不逐字相等（多一档、少一档、改一档都算）；
+ *   undocumented —— 面板配了档位但 §5 没有这条指标（含 §5 整节不见了：这时任何档位都没有出处）；
+ *   redNotPaged —— §5 的红档在**引用同一指标**的规则常数里找不到（既不是同一个数、也不是 `> n` 的下一档）；
+ *   noRedRule（提示）—— 该指标没有任何规则引用（`feige_v2_write_frozen` 这类空白指标本就无规则，
+ *     发射面由 R4 钉，这里不能判红）。
+ * 只吃形状对的 §5 条目（反引号点名指标 + 括号里"数字黄/红/橙"或"数字=含义"），形状不符的不参与判定，
+ * 但分母（条目数 / 有档位的面板数）每次打印出来，避免"读到了 0 条"长得像"全都对上了"。
+ */
+function dashboardStepBinding(repo) {
+    const out = { items: 0, steppedPanels: 0, docMetrics: [], missingPanel: [], stepDrift: [],
+        undocumented: [], redNotPaged: [], noRedRule: [] };
+    const obsPath = join(repo, 'docs/architecture-v2/OBSERVABILITY.md');
+    const obs = existsSync(obsPath) ? read(obsPath) : '';
+    const at = obs.indexOf('## 5.');
+    let section = '';
+    if (at >= 0) {
+        const rest = obs.slice(at);
+        const nx = rest.indexOf('\n## ', 5);
+        section = nx < 0 ? rest : rest.slice(0, nx);
+    }
+    /** §5 一条里声明的数字，带颜色角色（红/黄/橙）与"=含义"那种无颜色的。 */
+    const declaredOf = (text) => {
+        const list = [];
+        for (const m of text.matchAll(/([0-9]+(?:\.[0-9]+)?)[ \t]*(?:黄|红|橙)/g)) {
+            list.push({ val: Number(m[1]), color: (m[0].match(/[黄红橙]/) || [])[0] });
+        }
+        for (const m of text.matchAll(/([0-9]+(?:\.[0-9]+)?)[ \t]*[=＝]/g)) list.push({ val: Number(m[1]), color: null });
+        return list;
+    };
+    const items = [];
+    for (const line of section.split('\n')) {
+        const names = [...line.matchAll(metricToken())].map((m) => norm(m[0]));
+        if (!names.length) continue;
+        const declared = declaredOf(line);
+        if (!declared.length) continue;   // 只是顺带提到一个指标名，不是读数条目
+        items.push({ names, declared });
+    }
+    out.items = items.length;
+    out.docMetrics = [...new Set(items.flatMap((i) => i.names))];
+
+    /** 看板里"配了非 base 档位"的面板：档位值 + 它引用的指标名。 */
+    const panels = [];
+    const dashDir = join(repo, 'docker-v2/monitoring/grafana/dashboards');
+    if (existsSync(dashDir)) {
+        for (const f of walk(dashDir, (p) => /\.json$/.test(p))) {
+            let d;
+            try { d = JSON.parse(read(f)); } catch { continue; }   // JSON 语法错由 R7 报，这里不重复
+            const rel = f.slice(dashDir.length + 1).replace(/\\/g, '/');
+            for (const p of (d.panels || []).flatMap((x) => (x.panels ? [x, ...x.panels] : [x]))) {
+                const steps = ((p.thresholds && p.thresholds.steps)
+                    || (p.fieldConfig && p.fieldConfig.defaults && p.fieldConfig.defaults.thresholds
+                        && p.fieldConfig.defaults.thresholds.steps) || [])
+                    .filter((s) => s && s.value != null);
+                if (!steps.length) continue;
+                const expr = (p.targets || []).map((t) => t.expr || '').join(' ');
+                const names = [...new Set([...expr.matchAll(metricToken())].map((m) => norm(m[0])))];
+                panels.push({ who: `${rel} · ${p.title || p.id}`, values: steps.map((s) => Number(s.value)), names });
+            }
+        }
+    }
+    out.steppedPanels = panels.length;
+    if (!items.length && !panels.length) return out;   // 两边都没有东西可对，分母 0 会被打印出来
+
+    const rules = alertRulesWithFace(repo);
+    /** 规则常数与看板/文档数字能不能对上：允许 `> n` 的"下一档"（整数计数器上 >0 与 ≥1 同义）。 */
+    const agrees = (consts, n) => consts.some((c) => c === n)
+        || consts.some((c) => Number.isInteger(c) && c + 1 === n);
+
+    for (const it of items) {
+        const hit = panels.filter((p) => it.names.some((n) => p.names.includes(n)));
+        if (!hit.length) {
+            out.missingPanel.push(`§5 点名的 ${it.names.join('、')}（声明档位 ${it.declared.map((d) => d.val).join('/')}）在看板上没有任何带阈值档的面板引用它`);
+            continue;
+        }
+        for (const p of hit) {
+            const want = [...new Set(it.declared.map((d) => d.val))].sort((a, b) => a - b);
+            const got = [...new Set(p.values)].sort((a, b) => a - b);
+            if (JSON.stringify(want) !== JSON.stringify(got)) {
+                out.stepDrift.push(`${p.who}：面板档位 ${got.join('/')}，§5 声明 ${want.join('/')} —— 盯屏的人看到的颜色与读数单不是一回事`);
+            }
+        }
+        for (const d of it.declared.filter((x) => x.color === '红')) {
+            const rel = rules.filter((r) => it.names.some((n) => r.exprNames.has(n) || r.exprNames.has(n + '_total')));
+            if (!rel.length) {
+                out.noRedRule.push(`${it.names.join('、')}：§5 的红档 ${d.val} 找不到任何引用它的告警规则（空白指标本就无规则；发射面由 R4 钉）`);
+                continue;
+            }
+            const consts = rel.flatMap((r) => (r.nums || []).map((n) => n.val));
+            if (!agrees(consts, d.val)) {
+                out.redNotPaged.push(`${it.names.join('、')}：§5 说红档 ${d.val}，但引用同一指标的规则用的数是 ${consts.join('/')}（${rel.map((r) => r.alert).join('、')}）—— 看板变红与真的找人不是同一个数`);
+            }
+        }
+    }
+    for (const p of panels) {
+        if (!p.names.some((n) => out.docMetrics.includes(n))) {
+            out.undocumented.push(`${p.who}：配了档位 ${p.values.join('/')}，但 §5 的读数单里没有这条指标（${p.names.join('、') || '读不到指标名'}）`);
         }
     }
     return out;
@@ -1013,6 +1129,57 @@ const FIXTURES = [
       am: 'route:\n  receiver: v2-fx\n',
       expectGaps: ['feige_v2_fixture_metric'],
       expectR13: { receivers: 0, dangling: 1, orphan: 0, dead: 0, unknownSev: 0, missing: 0, unknownHost: 0 } },
+    // R14：切换窗口那四个数一共抄了四处（规则 / 发布门禁 / §5 读数单 / 看板档位），R10 只钉前两处。
+    { id: 'R14 §5 的黄红两档 = 面板档位 = 规则常数 → 零差',
+      obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
+      dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 500] }]),
+      r14Mutate: true,
+      expectGaps: ['feige_v2_fixture_backlog'],
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+    { id: 'R14 面板偷偷改了红档数字 → stepDrift（盯屏看到的颜色与读数单不是一回事）',
+      obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
+      dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 450] }]),
+      expectGaps: ['feige_v2_fixture_backlog'],
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 1, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+    { id: 'R14 §5 点名的指标看板上根本没有面板 → missingPanel',
+      obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>500 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
+      dashboard: '{"panels":[]}',
+      expectGaps: ['feige_v2_fixture_backlog'],
+      expectR14: { items: 1, steppedPanels: 0, missingPanel: 1, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+    { id: 'R14 面板配了档位但 §5 没这条读数 → undocumented（读数单不再是全貌）',
+      obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>500 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
+      dashboard: dashStepped([
+          { expr: 'sum(feige_v2_fixture_backlog)', steps: [500] },
+          { expr: 'max(feige_v2_fixture_other)', steps: [7] },
+      ]),
+      expectGaps: ['feige_v2_fixture_backlog', 'feige_v2_fixture_other'],
+      expectR14: { items: 1, steppedPanels: 2, missingPanel: 0, stepDrift: 0, undocumented: 1, redNotPaged: 0, noRedRule: 0 } },
+    { id: 'R14 读数单与面板都说 900 变红，但规则是 500 才响 → redNotPaged（看板比找人更晚）',
+      obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>900 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
+      dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [900] }]),
+      expectGaps: ['feige_v2_fixture_backlog'],
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 1, noRedRule: 0 } },
+    { id: 'R14 红档那个指标根本没有规则引用 → 只提示不判红（空白指标由 R4 钉发射面）',
+      obs: SECTION5('`max(feige_v2_fixture_norule)`（>500 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureUnrelated\n  expr: feige_v2_fixture_metric > 0\n',
+      dashboard: dashStepped([{ expr: 'max(feige_v2_fixture_norule)', steps: [500] }]),
+      expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_norule'],
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 1 } },
+    { id: 'R14 "1=已停写"这种没有颜色字的档位也要吃（真文档 §5 第四条就是这个形状）',
+      obs: SECTION5('`max(feige_v2_fixture_switch)`（1=已停写）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureUnrelated\n  expr: feige_v2_fixture_metric > 0\n',
+      dashboard: dashStepped([{ expr: 'max(feige_v2_fixture_switch)', steps: [1] }]),
+      expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_switch'],
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
+    { id: 'R14 §5 只有散文（"每 60s 记录一次"）→ 一条读数都不吃，分母 0 要能被判成无效而不是通过',
+      obs: SECTION5('窗口内每 60s 记录一次四个读数到 transcript.txt。'), java: 'class T{}\n',
+      alerts: 'groups: []\n', dashboard: '{"panels":[]}', expectGaps: [],
+      expectR14: { items: 0, steppedPanels: 0, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0 } },
 ];
 
 /** alertmanager.yml 的最小形状：声明 declaredReceiver，路由用 usedReceiver，抑制点 alertName，子路由用 severity，webhook 指向 host。 */
@@ -1062,6 +1229,31 @@ function dashBlank(expr, desc) {
             datasource: { type: 'prometheus', uid: 'feige-v2-prometheus' },
             targets: [{ refId: 'A', expr: String(expr) }],
         }],
+    });
+}
+
+/** OBSERVABILITY §5 读数单的最小形状：一条 = 一个列表项（反引号点名指标 + 括号里的档位）。 */
+function SECTION5(...items) {
+    return '## 5. 切换窗口专用看板与判据\n\n'
+        + items.map((s, i) => `${i + 1}. ${s}`).join('\n')
+        + '\n\n## 6. 下一节\n';
+}
+/**
+ * 带阈值档的看板：每个 {expr, steps} 一个 stat 面板，steps 里的第一个是黄、最后一个是红
+ * （Grafana 的 steps 形状：base 绿 + 若干 {color, value}）。R14 只看非 base 的那些值。
+ */
+function dashStepped(list) {
+    return JSON.stringify({
+        panels: list.map((x, i) => ({
+            id: i + 1, type: 'stat', title: `p${i + 1}`,
+            datasource: { type: 'prometheus', uid: 'feige-v2-prometheus' },
+            targets: [{ refId: 'A', expr: x.expr }],
+            thresholds: {
+                mode: 'absolute',
+                steps: [{ color: 'green', value: null },
+                    ...x.steps.map((v, k) => ({ color: k === x.steps.length - 1 ? 'red' : 'yellow', value: v }))],
+            },
+        })),
     });
 }
 
@@ -1334,6 +1526,43 @@ function selfTest() {
                 if (!moved.r13.deadAlertName.length) failed++;
             }
         }
+        if (fx.expectR14) {
+            const got = {
+                items: r.r14.items, steppedPanels: r.r14.steppedPanels,
+                missingPanel: r.r14.missingPanel.length, stepDrift: r.r14.stepDrift.length,
+                undocumented: r.r14.undocumented.length, redNotPaged: r.r14.redNotPaged.length,
+                noRedRule: r.r14.noRedRule.length,
+            };
+            const ok14 = JSON.stringify(got) === JSON.stringify(fx.expectR14);
+            if (!ok14) failed++;
+            console.log(`  ${ok14 ? '✓' : '✗'} R14 看板档位/§5/规则常数 ${JSON.stringify(got)}（期望 ${JSON.stringify(fx.expectR14)}）`
+                + (ok14 ? '' : ` ${JSON.stringify({ missing: r.r14.missingPanel, drift: r.r14.stepDrift, undoc: r.r14.undocumented, notPaged: r.r14.redNotPaged })}`));
+            if (fx.r14Mutate) {
+                // 判别力自证：面板与文档两侧都要有牙（只在标了 r14Mutate 的那条一致样本上跑，
+                // 其余样本的形状各不相同，拿同一套替换去戳它们会造出"变异没生效"的假失败）。
+                const dash = JSON.parse(fx.dashboard);
+                const steps = dash.panels[0].thresholds.steps.filter((s) => s.value != null);
+                const last = steps[steps.length - 1].value;
+                const movedPanel = reconcile(scratchRepo({
+                    ...fx,
+                    dashboard: JSON.stringify(dash).replace(`"value":${last}`, `"value":${last - 1}`)
+                        .replace(`"value": ${last}`, `"value": ${last - 1}`),
+                }));
+                const bitesPanel = movedPanel.r14.stepDrift.length > 0;
+                    // 文档侧：把 §5 第一个档位数字改掉（断言真的改到了，否则这条自证是空跑）
+                const docBefore = fx.obs;
+                const movedObs = docBefore.replace(/([0-9]+)( 黄| 红| 橙)/, (m, n, c) => `${Number(n) + 7}${c}`);
+                if (movedObs === docBefore) {
+                    console.log('  ✗ R14 变异（§5 改数）没有命中任何数字——这条自证是空跑');
+                    failed++;
+                }
+                const movedDoc = reconcile(scratchRepo({ ...fx, obs: movedObs }));
+                const bitesDoc = movedDoc.r14.stepDrift.length > 0;
+                console.log(`  ${bitesPanel ? '✓' : '✗'} 变异（面板把 ${last} 档改成 ${last - 1}）后 R14 应报漂移：${JSON.stringify(movedPanel.r14.stepDrift)}`);
+                console.log(`  ${bitesDoc ? '✓' : '✗'} 变异（§5 改一个数）后 R14 应报漂移：${JSON.stringify(movedDoc.r14.stepDrift)}`);
+                if (!bitesPanel || !bitesDoc) failed++;
+            }
+        }
         if (fx.java.includes('feige.v2.fixture.metric')) {
             // 判别力自证：把发射名改掉，缺口必须出现，否则这条规则是空转的绿
             const broken = scratchRepo({ ...fx, java: fx.java.replaceAll('fixture.metric', 'renamed.metric') });
@@ -1371,7 +1600,7 @@ function selfTest() {
         console.error(`--self-test 失败 ${failed} 项：门禁自己不可信，拒绝用于判定`);
         process.exit(1);
     }
-    console.log('--self-test 通过（R1–R13 各有承重样本，另有七类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名 / 改 runbook 锚点 / 改 alertname 匹配器）');
+    console.log('--self-test 通过（R1–R14 各有承重样本，另有八类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名 / 改 runbook 锚点 / 改 alertname 匹配器 / 改看板档位与 §5 的数）');
 }
 
 if (process.argv.includes('--self-test')) {
@@ -1441,6 +1670,13 @@ if (process.argv.includes('--self-test')) {
         console.log(`R7 提示：${r.r7.templated.length} 条查询用变量引用数据源，不判定 uid（逐条列出）：`);
         for (const k of r.r7.templated) console.log(`  ${k}`);
     }
+    if (!r.r14.items) console.error('R14 OBSERVABILITY §5 的读数单里一条"反引号点名指标 + 档位数字"都没读到'
+        + '（节被删了或形状变了）——这不当成"看板与文档一致"，判定无效');
+    for (const k of r.r14.missingPanel) console.error(`R14 §5 点名的读数在看板上没有对应面板（窗口里照着单子找不到那一格屏）：${k}`);
+    for (const k of r.r14.stepDrift) console.error(`R14 看板颜色档与 §5 声明的数不一致：${k}`);
+    for (const k of r.r14.undocumented) console.error(`R14 面板配了阈值档但 §5 没有这条读数（盯屏的人没有出处可依）：${k}`);
+    for (const k of r.r14.redNotPaged) console.error(`R14 §5 的红档与告警规则常数不是同一个数：${k}`);
+    for (const k of r.r14.noRedRule) console.log(`R14 提示：${k}`);
     const bad = {
         R4: r.newGaps.length + r.staleBaseline.length,
         R5: r5.missing.length + r5.extra.length + (r5.noSection ? 1 : 0),
@@ -1454,11 +1690,14 @@ if (process.argv.includes('--self-test')) {
         R12: r.r12.missing.length + r.r12.brokenPath.length + r.r12.brokenAnchor.length + r.r12.notNamed.length,
         R13: (r.r13.missing ? 1 : 0) + r.r13.danglingReceiver.length + r.r13.deadAlertName.length
             + r.r13.unknownSeverity.length,
+        R14: (r.r14.items ? 0 : 1) + r.r14.missingPanel.length + r.r14.stepDrift.length
+            + r.r14.undocumented.length + r.r14.redNotPaged.length,
     };
     if (Object.values(bad).some((n) => n)) {
         console.error(`按规则计的红数：${Object.entries(bad).filter(([, n]) => n).map(([k, n]) => `${k}=${n}`).join(' ')}`);
         console.error('指标发射面对账失败。缺口侧：补发射点或在 KNOWN_UNEMITTED 登记 owner；规则侧：补/删 `# INERT`；'
-            + '看板侧：把 provisioning 的 uid 与面板引用改到一致、空白指标在面板 description 里逐名点名；'
+            + '看板侧：把 provisioning 的 uid 与面板引用改到一致、空白指标在面板 description 里逐名点名、'
+            + '阈值档与 OBSERVABILITY §5 的读数单改到同一组数（改哪一侧都行，但两边必须同时改）；'
             + '接线侧：把 prometheus.yml / provisioning 与 docker-compose.yml 的服务名、端口、挂载点对齐（每条报错都写了修法）。');
         process.exit(1);
     }
@@ -1471,7 +1710,9 @@ if (process.argv.includes('--self-test')) {
         + `${r.r11.undocumented.length ? `${r.r11.undocumented.length} 条规则未入表（见上方提示）` : `${new Set(r.r11.ruleNames).size} 条规则也都在表里（含 k8s 副本的共用映射）`}`
         + `；R12 ${r.r12.rules} 条规则各自的 runbook 指针路径、锚点、落点逐条走通`
         + `；R13 alertmanager 的 ${new Set(r.r13.referenced).size} 个接收器引用、`
-        + `${new Set(r.r13.alertNames).size} 个 alertname 匹配器、${new Set(r.r13.severities).size} 个 severity 值全部落在规则面上`);
+        + `${new Set(r.r13.alertNames).size} 个 alertname 匹配器、${new Set(r.r13.severities).size} 个 severity 值全部落在规则面上`
+        + `；R14 §5 的 ${r.r14.items} 条读数与看板 ${r.r14.steppedPanels} 个带档位的面板逐档相等`
+        + `（红档与规则常数同一口径，${r.r14.noRedRule.length} 条无规则指标只提示）`);
     console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
         + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
         + ` · ${r.r8.dashPaths.length} 个 provider path 挂上且有看板 · ${r.r8.dsUrls.length} 个数据源 url 指向真服务`);

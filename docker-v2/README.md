@@ -336,6 +336,15 @@ R7 钉的是本轮真抓到的缺陷，R8 钉的是本轮用负对照证明存�
   实测真配置 SUCCESS/exit 0，把 `repeat_interval: 4h` 写成 `4hours` ⇒ FAILED/exit 1。
   结构之外还有一步**行为**判据：`prove-alert-delivery.mjs` 真起 alertmanager + 替身出口，
   断言这两条路由真的把告警送到了各自路径（读数与三发变异见 §8 末那一段）。
+* **R14 看板阈值档 ↔ §5 ↔ 规则常数**：同一个数在本仓抄了四处——`rules/v2-alerts.yml` 的表达式、
+  `scripts/v2/lib/observe-gates.ps1` 的 `Max`（R10 钉这两处）、`OBSERVABILITY.md` §5 的读数单、
+  以及本文件目录里 `grafana/dashboards/*.json` 面板的 `thresholds.steps`。R14 钉后两处：§5 点名的指标
+  必须在看板上真有带档位的面板（红）、面板档位数字集合与 §5 声明的集合逐字相等（红，双向）、
+  §5 标"红"的那个数必须能在引用同一指标的规则常数里找到（同一整数 `> n` 允许看板用下一档 n+1）；
+  该指标没有任何规则引用时只提示（`feige_v2_write_frozen` 就是这种空白指标形状）。
+  本轮实测四处今天一致（100/500、300、1、1），三发真文件变异各自判红：看板 500→450 ⇒ 1 处；
+  §5 的 300→360 ⇒ 同时报"与面板不一致"和"红档≠规则常数"两处（并顺带点名到 k8s 那份 `V2GateOutboxRpo`）；
+  §5 的指标名换成鬼名字 ⇒ 同时报"看板没这格屏"和"面板档位没有出处"两处。靶文件按字节还原并比过 sha。
 
 > 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
 > 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，
