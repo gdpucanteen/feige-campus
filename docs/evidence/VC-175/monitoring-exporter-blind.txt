@@ -1,0 +1,107 @@
+X-19 证据：V1 监控栈对"采集器自己死了"没有任何告警（含本机一份实物现场）
+==============================================================================
+
+运行身份（本文件每个读数出自这一套）
+------------------------------------------------------------------------------
+宿主：Windows 10.0.26200 x64 / Git Bash / Docker Engine 29.8.0
+树：主树 C:/Users/Admin/Desktop/feige-campus（本条不是 L8 泳道树的改动，只是观测）
+对象：compose project `monitoring` = `docker/monitoring/docker-compose.yml`（V1 侧）
+时间：2026-09-21 约 11:40 ~ 12:02（Asia/Shanghai），收尾轮清 Temp 时顺带取到
+说明：全程只读取，未改任何 V1 文件、未重启/停止任何别人的容器。
+
+
+事实 1：一条"文档里写了的手工步骤"没做，于是 exporter 永久崩溃循环
+------------------------------------------------------------------------------
+`docker/monitoring/docker-compose.yml` 第 134~141 行自己写着：
+
+    # BUG-7修复: mysqld-exporter 自 v0.15.0 移除 DATA_SOURCE_NAME 环境变量，
+    # v0.16.0 缺少 my.cnf 会直接退出（"no configuration found"）。
+    # 改为挂载 my.cnf 并通过 --config.my-cnf 指定：
+    #   cp mysqld-exporter.my.cnf.example mysqld-exporter.my.cnf
+    #   并将 password 填为与主栈 .env 中 MYSQL_MONITOR_PASSWORD 相同的值
+    volumes:
+      - ./mysqld-exporter.my.cnf:/cfg/my.cnf:ro
+
+实测那份文件不存在，只有模板：
+
+    $ ls -l docker/monitoring/mysqld-exporter.my.cnf*
+    -rw-r--r-- ... 635 Sep 18 04:39 mysqld-exporter.my.cnf.example      ← 只有 example
+    ls: cannot access 'mysqld-exporter.my.cnf': No such file or directory
+
+它被 gitignore 忽略（`.gitignore:101  docker/monitoring/mysqld-exporter.my.cnf`），
+所以"仓库全绿"永远不会发现它缺失 —— 又是一条"产物 A 引用产物 B，没人核对 B 在不在"。
+
+容器侧后果（`restart: always`，每 60s 一轮）：
+
+    $ docker inspect feige-mysql-exporter --format '{{.RestartCount}}'
+    547
+    $ docker logs --tail 6 feige-mysql-exporter
+    level=ERROR source=config.go:141 msg="failed to validate config" section=client
+        err="no user specified in section or parent"
+    level=INFO  source=mysqld_exporter.go:244 msg="Error parsing host config"
+        file=.my.cnf err="no configuration found"
+
+
+事实 2：Prometheus 侧这个 target 是红的，而指标是"消失"而不是"变 0"
+------------------------------------------------------------------------------
+（该容器没有对外发布端口 —— `PortBindings` 为空，所以判据是在容器内取 API）
+
+    $ docker exec feige-prometheus sh -c 'wget -qO- "http://127.0.0.1:9090/api/v1/targets?state=any"
+          | tr "{" "\n" | grep -A1 "mysql-exporter:9104"'
+    "lastError":"Get \"…                      ← 抓不到
+    "health":"down"
+
+    $ docker exec feige-prometheus sh -c 'wget -qO- "http://127.0.0.1:9090/api/v1/query?query=mysql_up"'
+    {"status":"success","data":{"resultType":"vector","result":[]}}     ← 空 vector，不是 0
+
+这就是本条要说的机制本身：`mysql_up` 没有序列 ⇒ 依赖它的告警**没有输入**，
+不会"报 0"，只会"什么都没有"。
+
+
+事实 3：规则集里没有任何一条覆盖"采集器自己死了"
+------------------------------------------------------------------------------
+`prometheus.yml` 第 9~13 行实际加载两个规则文件，逐个 grep：
+
+    docker/monitoring/rules/alerts.yml          absent( 命中 0    up{ 命中 1
+    docker/monitoring/rules/business-alerts.yml absent( 命中 0    up{ 命中 1
+
+而这两处唯一用到的 `up{...}` 是同一条、且被钉死在应用自己那个 job 上：
+
+    alerts.yml:15          expr: up{job="feige-campus"} == 0
+    business-alerts.yml:25 expr: up{job="feige-campus"} == 0   （FeigeServiceDown，注释自称"同款表达式"）
+
+⇒ 覆盖 exporter 存活的规则：**0 条**；`absent()` 兜底：**0 处**。
+
+受影响的告警（`alerts.yml` 里表达式引用 exporter 指标的全部 4 条）：
+
+    MySQLDown                  mysql_up == 0                    （alerts.yml 第 34~35 行）
+    MySQLTooManyConnections    mysql_global_status_threads_connected / _variables_max_connections
+    MySQLSlowQueries           mysql_global_status_slow_queries
+    MySQLReplicationBroken     mysql_slave_status_slave_io_running / _sql_running
+
+同类的还有 redis：`redis_up == 0` 依赖 redis-exporter，一旦 redis-exporter 挂掉同样失明。
+
+
+事实 4（范围，别把这条读大）
+------------------------------------------------------------------------------
+这台机器上 **V1 主栈本身没在跑**：`docker ps` 里没有名为 `mysql` 的容器
+（只有 `feige-v2-dev-mysql`，它不属于这个 compose project），所以 mysql-exporter 的
+`host=mysql` 即使补上 my.cnf 也解析不到。也就是说：
+
+  - 能主张的：机制（exporter 挂 ⇒ 那 4 条告警无输入 ⇒ 没有任何规则会发现 exporter 挂了）
+    + 本机一份实物（547 次重启、target down、mysql_up 空）+ 仓库对 my.cnf 的缺失无判据。
+  - 不能主张的：生产环境此刻是瞎的。要判生产，得在生产 Prometheus 上跑同两条查询：
+        /api/v1/query?query=mysql_up            → 非空才算活着
+        /api/v1/query?query=up{job="mysql-exporter"}  → 应为 1
+    并且看规则里是否已经有了覆盖 exporter 的那一条（本仓现在没有）。
+
+
+建议处置（两条各一处，都不在 L8 可写面）
+------------------------------------------------------------------------------
+(a) 补一条覆盖采集器自身的告警：把 `up` 按 job 分组判（或至少给 mysql-exporter /
+    redis-exporter 两个 job 各一条 `up == 0`，`for: 2m`），或对关键指标补
+    `absent(mysql_up)`。这一条不改任何业务代码，只加规则。
+(b) 把 compose 注释里那句手工步骤变成机器判据：监控栈起来后断言
+    `query=mysql_up` 非空（可以是一个 20 行的检查脚本），否则它永远是"文档里写了、没人跑"。
+    顺带可考虑把 my.cnf 的缺失做成启动前断言（现在它是运行期崩溃循环，且因为
+    `restart: always` 而不体现在任何一次性退出码里 —— 这也是它 547 次都没人发现的原因）。

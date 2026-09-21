@@ -739,3 +739,59 @@ Maven 3.9.16 `-o`）。§21 那句"本轮未重跑"按原样留着不涂改，�
   非空账本上的对账复验。B-4（staging/生产）仍未关。
 - 善后：隔离库与手工恢复库已 DROP（回读活库 111 张表、`%drill%/%restore%` 残留 0）；
   宿主侧 shim/快照副本/evidence 目录已删；备份卷里故意留了一份空 gzip 坏样本作为 A 的实物证据。
+
+## 25. 2026-09-21 L8 第九轮（收尾处置）：清掉演练残留，顺手把自己写错的三句口径改对
+
+这一轮**没有新代码**，做的是 §21~§24 那几轮的善后：删 Temp 里的演练残留，然后回头把证据里
+"依赖那些临时文件才成立"的说法逐条改到文件没了也站得住。清完发现三句是我自己写错的，一并改。
+
+- **清理范围**：Temp 下 75 个 `b3-*` / `fg-v2-b3-*` 一次性 driver 与 raw log 已删；只保留三份
+  （`fg-v2-b3.env`、`fg-v2-b3-secrets.sh`、`fg-v2-b3-override.yml`）。四条 raw log（约 1.2 MB）
+  **没有**为了"证据齐全"塞进仓库：它们的读数本来就已逐行抄进 `VC-175/final-verification.txt`，
+  而复跑路径是 §1/§2 标题里那两条 mvn 命令，比读我的日志更有说服力。入库前先扫过凭据
+  （只命中 `executeWithoutCancellationToken` 这类栈帧名），确认删除不涉及掩码。
+- **更正 1（X-10）**：上一卡记的"fg-L8 树没有 `.husky/_` ⇒ pre-commit 静默不跑"这句已过期 ——
+  本轮建树补过 `pnpm install`，两个运行时目录都在（`.husky/pre-commit` 02:47 落盘、
+  `.husky/_/pre-commit` 07:18 落盘），而 **07:18 之后**我提交的每一个提交（从 `b7d0dd66` 起）
+  输出里都能看到 `lint-staged` + `> feige-campus@1.0.0 check:bugs`。
+  上卡那 9 个提交没留钩子输出，所以**不反过来声称"其实一直在跑"**；本条剩下的事实是
+  "泳道树有没有钩子取决于建树的人有没有补运行时目录，而这件事没有任何断言"。
+- **更正 2（"0600"）**：宿主上这句不成立（4 处已改）—— 这台 Windows 上 `chmod 600` 根本不生效，
+  改完 `stat -c %a` 仍 644、node `fs.statSync` 报 666，同目录 `~/Desktop` 都是 755。
+  凭据的真实保护是"私有 Temp 目录 + 未入库 + 门禁扫过"，不是模式位。**容器内**的 0600 仍成立
+  （`rabbitmq-zero-users.txt` 那条是渲染脚本以 root 写 0600 真把 uid=100 的 broker 挡在外面），
+  所以留的是"先分清宿主还是容器内"的判别句，不是一律删词。
+- **更正 3（env 保留的理由）**：原文写"停住的容器要用它才能原样起来"—— 这句是错的，实测过：
+  只 `docker start feige-v2-redis`（不带任何 `--env-file`）+ 容器内已有的 `REDIS_PASSWORD_CLI`
+  → `redis-cli` 返回 **PONG**（跑完又 stop 回去了）。口令是建容器时写进容器配置的，start 不读 env。
+  真正该写的理由是：下一次 `docker compose up` 会**重建**容器并重读 `--env-file`，而卷里已建的
+  `feige_v2_app` 等账号口令不会跟着变 —— env 与卷对不上时，栈会以"容器起得来、应用连不上"留着。
+  （另记一个踩坑事实：redis 容器里的变量名是 `REDIS_PASSWORD_CLI`，不是 `REDIS_PASSWORD`；
+  我第一次探测就是拿 `REDIS_PASSWORD` 去读，读出空值、`redis-cli` 回 NOAUTH，差点误报成"口令丢了"。）
+- **容器处置与它的前置判据**：只 `docker stop` 我那三个（mysql / redis / rabbitmq），
+  **没 down、没删卷** —— `feige-v2_v2_rabbitmq_data` 建于 09-19 早于本会话，卷属于 project
+  `feige-v2` 的共用面，不是 L8 一家产物，所以不碰。stop 前先取了三条"停它不影响别人"的读数：
+  应用侧会话数 **0**（processlist 只剩 event_scheduler 守护线程）、13306/16379/15672 无
+  ESTABLISHED、8192 上的真进程当时已退出。stop 后复核别人的容器仍是 10 个在跑，零误伤。
+- **新发现 X-19（清 Temp 时顺带撞到的 V1 侧观测面）**：`feige-mysql-exporter` 因
+  `mysqld-exporter.my.cnf` 缺失（该文件被 gitignore，只有 example 在位）而 `restart: always`
+  崩溃循环 **547 次**，Prometheus 里 target health=down、`mysql_up` 是**空 vector**；
+  而两个已加载的规则文件里覆盖存活性的 `up{...}` 只有钉在应用 job 上的那一条，
+  `absent(` 0 处 ⇒ **exporter 自己死了没人告**，于是 `MySQLDown` 等 4 条恰好在数据库出事时没输入。
+  全文与范围划分见 `docs/evidence/VC-175/monitoring-exporter-blind.txt`（关键的一条是：这台机器上
+  V1 主栈根本没跑，所以本条主张的是机制与"仓库对 my.cnf 缺失无判据"，**不是**"生产是瞎的"）。
+  处置建议两条都写在 X-19，归属监控域/L6，`docker/monitoring/**` 不在 L8 可写清单，我没动。
+- **本轮复跑**：被改的 md/txt 全部 valid UTF-8、无 BOM、U+FFFD=0；表块列数自洽
+  （判据先做变异自证：注入多一列能点名 8 行，所以这个"OK"不是恒真的）；
+  `scripts/v2/**` 那 6 条门禁逐条记 exit code（"6 条"与 `check-gate-runtime --selftest` 自报的
+  "施加判据的门禁 6 个"同口径；该目录第 7 个文件 `v1-blast-radius.mjs` 是计数工具，不算门禁）——
+  **4 条 exit 0**
+  （`check-metrics-contract` / `check-contract-sync` / `check-schema-catalog` / `assert-v2-only`），
+  `check-gate-runtime` exit 1 且**恰好 6 项**、与 X-15 登记的条数逐条相符（不是新增红），
+  它的 `--selftest` 仍然通过；`verify-import-parity` 裸调用按设计回 usage（exit 2，
+  要 `<manifest.json>` 或 `--selftest`），而"没有任何作业调用它"本来就是 X-15 的第③条。
+- **本轮仍未**（别从上面推）：没有真起重建一遍 docker-v2 栈（§25 那条三步做法只把命令形状用
+  临时 probe env 跑过 `docker compose config -q` → exit 0，"照这三步起得来"是推的不是实测的）；
+  X-19 只在采集器与 Prometheus API 上取证，没有在生产侧验证；`feige-v2` 那三个容器停在原地，
+  下一个人接手时的状态就是本节第一段写的那个状态。
+
