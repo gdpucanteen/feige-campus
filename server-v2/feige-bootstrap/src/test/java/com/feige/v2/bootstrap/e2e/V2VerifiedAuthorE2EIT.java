@@ -132,8 +132,8 @@ class V2VerifiedAuthorE2EIT extends V2EndToEndFixture {
         // 缓存分桶必须与判定同向：这一面在 PUBLISHED + 认证闸门下才是可归因的
         // （作者自己永远先被"作者本人可读"短路，所以作者读不构成任何闸门证据）。
         Map<String, String> buckets = detailBuckets(SCHOOL_D, policyVersion, contentId);
-        assertThat(buckets).as("四类读者各写一类桶，键里带读者类别").containsKeys(
-                "VERIFIED_SAME_SCHOOL", "PENDING", "UNVERIFIED");
+        assertThat(buckets).as("四类读者收敛成三类桶：跨校那位与本校未认证读者同落 UNVERIFIED 桶")
+                .containsOnlyKeys("VERIFIED_SAME_SCHOOL", "PENDING", "UNVERIFIED");
         assertThat(buckets.get("VERIFIED_SAME_SCHOOL")).contains("\"allowed\":true");
         assertThat(buckets.get("PENDING")).contains("\"allowed\":false").doesNotContain(tail);
         assertThat(buckets.get("UNVERIFIED")).contains("\"allowed\":false").doesNotContain(tail);
