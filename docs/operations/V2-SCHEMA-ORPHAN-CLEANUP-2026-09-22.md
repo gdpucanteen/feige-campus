@@ -49,6 +49,13 @@ V2 当前 NO-GO、从未上线，不存在"生产库里的既成事实"——这
 3. **生产**：不存在。V2 NO-GO、无生产 schema，本变更没有生产影响面。
 4. **staging（未来搭建时）**：直接用本版迁移空库安装；不存在升级路径，也不需要。
 
+### 3.1 手工回滚演练的一个实测陷阱
+
+U1..U28 逆序真跑后，业务表全部消失，但 `flyway_schema_history` 不会删自己——此时
+`flyway migrate` 会**"成功执行 0 条"**：history 声称全部已应用，实际是空库。
+整库重建必须先 `DROP TABLE flyway_schema_history`（或用 `flyway clean`）再 migrate。
+该行为已固化在 `V2MigrationRehearsalIT.fullRollbackDrillTearsDownAndReinstalls` 里防回归。
+
 重建后的核验命令（全部必须 exit 0）：
 
 ```bash

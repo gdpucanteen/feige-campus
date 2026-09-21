@@ -90,6 +90,9 @@ class V2MigrationRehearsalIT {
 
         assertThat(jdbc.queryForList("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> 'flyway_schema_history'", String.class)).as("逆序回滚后不得残留任何业务表").isEmpty();
 
+        // 运维陷阱（回滚演练首跑实测）：U 脚本不删 flyway_schema_history，此时 migrate() 会
+        // "成功执行 0 条"——history 声称已应用、实际是空库。整库重建必须先清 history。
+        jdbc.execute("DROP TABLE flyway_schema_history");
         assertThat(flyway().migrate().migrationsExecuted).as("拆干净后必须能从空库原样装回").isEqualTo(expectedMigrations);
         assertThat(baseTableCount()).as("重装后的基表数必须与回滚前一致").isEqualTo(baseTablesBefore);
     }
