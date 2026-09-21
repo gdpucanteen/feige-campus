@@ -1,0 +1,127 @@
+VC-175 尾（收尾复跑追加）· backup-v2.sh「PITR 位点段」的两个静默失效
+日期 2026-09-21 · 分支 qoder/L8-0921 · 修前读数取自 `f6ed76e9`（本卡自己的前一笔）
+运行时：Node v22.18.0（C:/Users/Admin/node22/node-v22.18.0-win-x64）＋ git-bash 的 `sh`
+
+------------------------------------------------------------------------------
+0. 这条是怎么被找出来的（不是计划里的卡，是 X-21 那次的副产品）
+------------------------------------------------------------------------------
+登记 X-21（两条泳道各自独立修同一个"空备份"缺陷）时，为了写清"合并时逐条取哪侧"，
+把两个 tip 的 `scripts/v2/backup-v2.sh` 逐行对比了一遍。对比里看到 W8 那份把
+binlog 查询包成函数并用 `END{exit !found}` 判"有没有真的拿到行"，而我那份没有 ——
+顺着这条查下去确认：**我那份有同一个静默失效，而且比 X-21 记的那一条更严重**
+（不只丢标记，还会连带吃掉一次本可以成功的回退查询）。所以本文件不是"复述 X-21"，
+是把我自己交付面里的缺陷单独立证并修掉。
+
+------------------------------------------------------------------------------
+1. 实况：两个缺陷，都是"exit 0 + 文件存在 + 里面什么都没有"
+------------------------------------------------------------------------------
+修前那段（`f6ed76e9:scripts/v2/backup-v2.sh` 第 47~58 行）形状是：
+
+    mysql ... -e "SELECT CONCAT('gtid=', @@global.gtid_executed);" >> "$POS_FILE" 2>/dev/null \
+      || printf 'gtid=unavailable\n' >> "$POS_FILE"
+    mysql ... -e "SHOW BINARY LOG STATUS;" 2>/dev/null \
+      | awk '{print "binlog_file="$1, "binlog_pos="$2}' >> "$POS_FILE" \
+      || mysql ... -e "SHOW MASTER STATUS;" 2>/dev/null \
+      | awk '{print "binlog_file="$1, "binlog_pos="$2}' >> "$POS_FILE" \
+      || printf 'binlog_file=unavailable\n' >> "$POS_FILE"
+
+缺陷 A（判据挂在退出码上）：`mysql` 查询**成功但返回 0 行**时 exit 0，管道右侧的 `awk`
+没有输入行 ⇒ 不打印任何东西、**照常 exit 0** ⇒ 整条 `||` 兜底不触发 ⇒
+`POS_FILE` 里连一行 `binlog_file=` 都没有。GTID 那行同理。
+后果的形状与 VC-175 抓到的"initdb.d 静默不执行"、VC-176 的"指标没注册"完全同一类：
+脚本 exit 0、`manifest.json` 里 `binlog_position_file` 照样写着文件名，
+只有真去读那份位点文件（也就是**出事那天做恢复的时候**）才发现它是空的。
+
+缺陷 B（空结果把回退链打断）：服务端不认 8.4 的 `SHOW BINARY LOG STATUS` 时，
+如果第一条返回的是"空结果"而不是错误，链在第一个 `awk` 就 exit 0 停了 ——
+**第二条明明能拿到位点的 `SHOW MASTER STATUS` 根本不再被尝试**。
+所以这个缺陷不只是"标记缺失"，还会把一次可成功的路径吃掉。
+
+------------------------------------------------------------------------------
+2. 先红：三条用例打在修前的版本上（可复跑）
+------------------------------------------------------------------------------
+判据本体：`docs/evidence/VC-175/verify-backup-position.mjs`
+（被测段用锚点从源文件里**逐字节抽出**后执行，不复制实现；
+ mysql 桩是 shell **函数**而不是临时可执行文件 —— Windows 上 chmod +x 不落盘，
+ 文件桩会因"命令找不到"退 127，那会被读成"查询失败"，三条用例会全部走进取不到值的分支
+ ⇒ 一把永远绿的尺子。这条坑与"作业不提供依赖"同一形状。）
+
+每条用例还在 **sh 与 dash 两个解释器下各跑一次**：容器里的 `/bin/sh` 是 dash
+（`backup` 服务的镜像是 mysql:8.4 = Debian，见 `docker-v2/docker-compose.yml:429~430`），
+而开发机 git-bash 的 `sh` 是 bash 5.3 —— 只用后者测，POSIX 之外的写法（数组、`[[ ]]`、
+`$'…'`、`local`）会当场绿、上线炸。本机没有 dash 时判据会**显式打印这一半分母没覆盖**，
+不静默少一半。
+
+$ node docs/evidence/VC-175/verify-backup-position.mjs --selftest   # 读 f6ed76e9 那份
+  FAIL [sh]   空结果集（binlog 未开 / 被代理吞掉，mysql 仍 exit 0）
+              退出码=0  gtid="(没有 gtid 行)"  binlog="(没有 binlog 行)"
+  FAIL [dash] 同上（两个解释器给出同一种坏行为 ⇒ 不是 shell 方言问题，是判据本身）
+  OK   [sh][dash] 正常（8.4 新语法给一行，GTID 有值）
+              退出码=0  gtid="gtid=1111aaaa-2222:7"  binlog="binlog_file=mysql-bin.000041 binlog_pos=89123"
+  FAIL [sh][dash] 回退（旧服务端不认新语法，第二种写法能给行；GTID 为空）
+              退出码=0  gtid="gtid="  binlog="(没有 binlog 行)"
+  [verify-backup-position] --selftest 通过：坏样本 f6ed76e9 上 ①③ 两条判红（现形状 1/3 绿，共 6 次判定）
+  EXIT(selftest)=0            ← "红"是期望结果：它证明这三条用例有鉴别力，不是在描述现实现
+
+第 1 条里 `POS 全文=""`（整份位点文件为空）而**退出码是 0**，就是缺陷 A 的实物。
+第 3 条里 `gtid=`（空值被原样落下）＋ binlog 行缺失，就是缺陷 B 的实物。
+
+------------------------------------------------------------------------------
+3. 修法与绿
+------------------------------------------------------------------------------
+判据从"命令有没有失败"改成"**位点文件里真的落下了什么**"：
+  · GTID 先取裸值，由脚本判空（空 / NULL / 取不到 ⇒ 写 `gtid=none` 并 WARN），
+    不再让服务端拼字符串、也不再依赖退出码；
+  · binlog 两种写法各包一个 `emit_binlog_pos()`，awk 里 `NF{...; found=1} END{exit !found}`
+    ⇒ 0 行算失败，**继续往下一种写法**；两种都失败才写 `binlog_file=unavailable` 并 WARN。
+  · 函数刻意不叫 `show_binlog_status`（W8 那份的名字）：合并时**同名不同体**在 POSIX sh 里
+    是"后定义的静默覆盖前一个"，换个名字把冲突留在明面上（这正是 X-21 担心的那类）。
+
+$ node docs/evidence/VC-175/verify-backup-position.mjs --check        # 读工作副本
+  OK [sh] + OK [dash] × 三条用例 = 6 次全部按期望落盘
+       空结果集  → gtid="gtid=none"            binlog="binlog_file=unavailable"
+       正常      → gtid="gtid=1111aaaa-2222:7" binlog="binlog_file=mysql-bin.000041 binlog_pos=89123"
+       回退      → gtid="gtid=none"            binlog="binlog_file=mysql-bin.000007 binlog_pos=154"
+  [verify-backup-position] --check 通过：3 条用例 × 2 个解释器 = 6 次全部按期望落盘
+  EXIT(check)=0
+
+$ sh -n scripts/v2/backup-v2.sh   → EXIT=0（POSIX 语法检查）
+契约面核对：`git grep -n "binlog_file\|gtid="` 在改动前只有本脚本自己产出这些键，
+`restore-drill.ps1` 只把 `manifest.binlog_position_file` 当**文件名**用（不解析内容），
+所以 `unavailable` / `none` 这两个值不新增任何下游契约（`unavailable` 本来就在旧兜底里）。
+
+------------------------------------------------------------------------------
+4. 判据写作过程中我自己踩到的两处（都改对了，留痕）
+------------------------------------------------------------------------------
+· 第一版期望把 awk 的输出写成 `\t` 分隔（`/^binlog_file=mysql-bin\.\d+\tbinlog_pos=\d+$/`），
+  于是"完全正常"的那条用例被判红。awk 的 `print a, b` 用的是 **OFS（空格）**不是制表符 ⇒
+  改正则为 `+ +`（一个或多个空格）。这是"探针错、不是被测代码错"的第 N 次，
+  与 [[feedback-verify-own-audit-instrument]] 同一族。
+· 桩一开始写成临时可执行文件，Windows 上执行位不落盘 ⇒ 每条用例都会以 127 落进
+  "取不到"分支，三条用例在**没修的版本上也会全绿**。改成 shell 函数桩后，
+  修前 2 红 1 绿、修后 3 绿 —— 一个有鉴别力的判据才成立。
+
+------------------------------------------------------------------------------
+5. 本轮仍未（别从上面推）
+------------------------------------------------------------------------------
+· **没有对真 MySQL 跑过 backup-v2.sh**。上面 6 次判定测的是"位点段在给定查询结果形状下
+  落下什么"，用 shell 函数桩驱动；真库里"`SHOW BINARY LOG STATUS` 到底返回 0 行还是报错"
+  取决于服务端配置（binlog 是否开、账号权限），本轮没有实测样本。
+  有栈时的可执行取证（挂载路径按 `docker-v2/docker-compose.yml:457~458` 与
+  `docker-v2/backup/backup-loop.sh:9` 现读：`../scripts/v2` → `/opt/v2`、`BACKUP_ROOT=/backup`）：
+
+      # 前置：起栈并建库（见 mysql-init-silent-loss.txt 的三步；卷与 project 名八泳道共用，别 down -v）
+      docker compose -f docker-v2/docker-compose.yml --env-file <你的 env> exec -T backup sh -c \
+        'sh /opt/v2/backup-v2.sh; echo "SCRIPT_RC=$?"'
+      docker compose -f docker-v2/docker-compose.yml --env-file <你的 env> exec -T backup sh -c \
+        'latest=$(ls -1t /backup/v2/full-*.binlog-pos.txt | head -1); echo "FILE=$latest"; cat "$latest"'
+
+  期望与归因：
+    - binlog 开着 ⇒ 文件里出现 `binlog_file=mysql-bin.NNNNNN binlog_pos=NNN` 与一行 `gtid=<非空>`；
+    - 出现 `binlog_file=unavailable` 或 `gtid=none` ⇒ 去看同一次 stdout 里对应那行 WARN，
+      它区分得出"服务端没开 binlog / 账号缺 REPLICATION CLIENT"，两者都是**部署面要拍板**，
+      而不是可以按"备份成功"入账 —— 修前那种"文件在、内容空、exit 0"从此不可能出现。
+· W8 那侧同一处是否还有我没有对照到的差异：只逐行比过 `scripts/v2/backup-v2.sh`，
+  没比 `restore-drill.ps1`（合并时仍需按 X-21 的 ①②③ 逐条判）。
+· 新判据 `verify-backup-position.mjs` **没有任何 CI 作业调用**（与 X-15①/X-12 同一件事：
+  `.github/workflows/**` 不在 L8 可写清单）。它现在只是"改这个脚本时人跑一次"的门禁。

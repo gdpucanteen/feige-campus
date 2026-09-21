@@ -45,17 +45,35 @@ export MYSQL_PWD="${MYSQL_PWD:?必须通过环境变量 MYSQL_PWD 注入备份�
 log "备份开始：${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE} -> ${DUMP_FILE}"
 
 # 1) 记录导出前位点（GTID + binlog file/pos：PITR 起点，缺失则只能回到全量时刻）
+#
+# 这两条判据**不能挂在 mysql 客户端的退出码上**：查询"成功但返回 0 行 / 返回空值"时客户端 exit 0，
+# 于是 `||` 兜底整条不触发，位点文件里连一行标记都没有 —— 而 manifest 照样写着
+# binlog_position_file 的文件名，"有这份位点文件"与"文件里什么都没有"在下游看不出区别。
+# 所以一律以"POS_FILE 里真的落下了什么"为判据：取不到就显式记 unavailable / none 并 WARN。
 POS_FILE="${OUT_DIR}/${BASE_NAME}.binlog-pos.txt"
 : > "${POS_FILE}"
-mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e \
-  "SELECT CONCAT('gtid=', @@global.gtid_executed);" >> "${POS_FILE}" 2>/dev/null || \
-  printf 'gtid=unavailable\n' >> "${POS_FILE}"
-# MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两者都试一次
-mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e "SHOW BINARY LOG STATUS;" 2>/dev/null \
-  | awk '{print "binlog_file="$1, "binlog_pos="$2}' >> "${POS_FILE}" \
-  || mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e "SHOW MASTER STATUS;" 2>/dev/null \
-  | awk '{print "binlog_file="$1, "binlog_pos="$2}' >> "${POS_FILE}" \
-  || printf 'binlog_file=unavailable\n' >> "${POS_FILE}"
+GTID_SET="$(mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e \
+  "SELECT @@global.gtid_executed;" 2>/dev/null || true)"
+if [ -n "${GTID_SET}" ] && [ "${GTID_SET}" != "NULL" ]; then
+  printf 'gtid=%s\n' "${GTID_SET}" >> "${POS_FILE}"
+else
+  printf 'gtid=none\n' >> "${POS_FILE}"
+  log "WARN: gtid_executed 取不到或为空（GTID 未开启 / 备份账号缺权限）——本轮无法用 GTID 定位切点"
+fi
+# MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两种写法各试一次。
+# awk 末尾的 END{exit !found} 就是上面那条判据的落地：0 行 ⇒ 这一种算失败，继续往下兜底。
+# 刻意取名 emit_binlog_pos 而不是 show_binlog_status：与另一条泳道修同一处时**同名不同体**
+# 会在合并后静默互相覆盖（POSIX sh 里后定义的赢），换个名字让冲突显式化。
+emit_binlog_pos() {
+  mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e "$1" 2>/dev/null \
+    | awk 'NF{print "binlog_file="$1, "binlog_pos="$2; found=1} END{exit !found}'
+}
+if emit_binlog_pos "SHOW BINARY LOG STATUS;" >> "${POS_FILE}"; then :
+elif emit_binlog_pos "SHOW MASTER STATUS;" >> "${POS_FILE}"; then :
+else
+  printf 'binlog_file=unavailable\n' >> "${POS_FILE}"
+  log "WARN: 两种 SHOW ... STATUS 都没给出行（binlog 未开 / 账号缺 REPLICATION CLIENT）——PITR 只能回到全量时刻"
+fi
 # FLUSH BINARY LOGS 需要额外权限；无权限时跳过，不影响全量可用性（只影响 PITR 精度）
 mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -e "FLUSH BINARY LOGS;" 2>/dev/null || \
   log "WARN: FLUSH BINARY LOGS 被拒绝，PITR 切点精度下降，请为备份账号补 RELOAD/REPLICATION CLIENT"
