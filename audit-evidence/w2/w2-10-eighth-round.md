@@ -32,7 +32,7 @@ done
 `EventKind.SETTLEMENT_REQUESTED` 的目的地在枚举里写着 `"money"`，而 money 侧没有对应消费者（§30.3 的零 SELECT 同一件事）。
 
 ⇒ **§30.3 那格要读成："跑着的进程里，二手/跑腿订单连付款确认都收不到"**，而不是只影响放款与退款。
-这条更正写在台账 §60，不改写历史节。
+这条更正写在台账 §63（取号时 60/61/62 已被并行会话连着用掉），不改写历史节。
 
 ## 2. 一个 deliberate 的不作为：不给这些缺口补"钉住现状"的测试
 
@@ -70,7 +70,7 @@ done
    所以那是产品面少一个详情页，不是断链（`check-contract-sync` 也判未登记差异 0）。
 2. **`ErrandApplicationService` 的公开面里没有仲裁/退货同类件**：跑腿没有仲裁通道，
    `fileArbitration/submitArbitrationEvidence/ruleArbitration/executeArbitration` 只在二手侧存在，
-   差集在这一族上是设计如此（§55 已经记过"跑腿暴露面小于二手"）。
+   差集在这一族上是设计如此（§30.6 第 5 条原话："跑腿没有仲裁通道，所以暴露面小于二手"）。
 
 ## 4. 用例面覆盖表（本轮实测，别当"都测到了"）
 
