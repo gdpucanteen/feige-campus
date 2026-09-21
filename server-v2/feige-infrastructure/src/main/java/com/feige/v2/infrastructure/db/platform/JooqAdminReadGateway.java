@@ -109,22 +109,59 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     private static final Field<String> BOARD_STATE =
             DSL.field("case when active = 1 then 'ACTIVE' else 'INACTIVE' end", String.class);
 
+    /**
+     * 账号在本校的认证状态：{@code account} 上没有这一列，它是 {@code student_verification} 的推导值——
+     * 取该账号在该校最新一次提交的记录（{@code applied_at} 最大）的状态，没有记录就是 UNVERIFIED。
+     *
+     * <p>{@code sv.id desc} 不是可有可无的修饰，是<b>这一格能同时出现在 SELECT 与 WHERE 的前提</b>：
+     * 同一条表达式在同一条语句里求值两次，MySQL 对每次求值各挑一行。只写 {@code applied_at desc} 时，
+     * 同秒提交的两条记录（先 PENDING、审核后又落一条 VERIFIED，两行的 {@code applied_at} 完全可以相同）
+     * 会让 WHERE 认其中一条、SELECT 认另一条——筛出来"已认证"的那些人，行里却写着"待审核"，
+     * 页面自相矛盾而且换个执行计划就换个样子。加上 {@code id} 平手裁决后全序唯一（id 是主键，
+     * BINARY(16) 大端存储 ⇒ 前 48 位就是 UUIDv7 的创建时刻），两次求值必然同解。
+     *
+     * <p>这一枚排序与仓库里另外两处"每账号最新一条"推导（{@code JooqSocialActorQuery} 的两个相关子查询、
+     * {@code JooqLedgerRepository} 的期初余额子查询）<b>同一形状</b>。作者快照侧
+     * （{@code JooqAuthorQueryAdapter#latestVerification}）今天还缺这半截平手裁决：那一处只投影不过滤，
+     * 不会自相矛盾，但同一个人可能在广场与管理端读出不同的认证徽章。它属于内容域，本切片不代改，
+     * 台账 §70 已作为未决口径登记。
+     *
+     * <p>到期不是这里算的：{@code status} 由策略任务落成 EXPIRED
+     * （{@code StudentVerificationApplicationService} 的到期批处理），批处理跑之前这一格读到的仍是
+     * VERIFIED。读侧另算一套"看起来更准"的过期判定，只会造出第三份事实。
+     */
+    private static final Field<String> ACCOUNT_VERIFICATION = DSL.field(
+            "coalesce((select sv.status from student_verification sv"
+                    + " where sv.account_id = account.id"
+                    + " and sv.tenant_id = account.home_school_id"
+                    + " order by sv.applied_at desc, sv.id desc limit 1), 'UNVERIFIED')", String.class);
+
     private static final Map<String, SubjectSpec> SUBJECTS = buildSubjects();
 
     /**
      * 一个 subject 的过滤能力声明：哪一列可以按值筛、哪些明文列可以搜、有没有区分业务来源的列、
-     * "待处理队列"是哪一格。
+     * "待处理队列"是哪一格、有没有认证状态这一格。
      *
      * <p>为什么不塞进 {@link SubjectSpec}：可展示与可过滤是两件事。{@code board} 能把 active 位
      * <em>显示</em>成 ACTIVE/INACTIVE，却没有一列可以<em>按值筛</em>；{@code order} 的 state 是联合
      * 派生表里真投影出来的列，既能显示也能筛。用投影去表达过滤会重新踩回早期那个坑（给 board/activity
      * 投影了表里根本没有的 created_at ⇒ 三条管理端路由一上真库就 500，而所有 mock 测试全绿）。
      *
+     * <p>{@code verificationColumn} 是这里唯一一枚**不是列**的可筛表达式（{@code user} 的跨表推导值）：
+     * 它是 {@link #ACCOUNT_VERIFICATION} 那一整段 coalesce 子查询，投影与过滤共用同一个表达式，
+     * 所以"读到的值"与"筛得中的值"必然一致——这一条由 {@code AdminReadModelIT} 在真库上钉。
+     *
      * <p>没有登记的 subject 走 {@link #filterable} 的默认值：只有"state 恰好是真实 {@code state} 列"
-     * 这一格可筛，keyword / bizType / reviewOnly 一律拒绝——即切片一之前那五条路由的语义。
+     * 这一格可筛，keyword / bizType / reviewOnly / verification 一律拒绝——即切片一之前那五条路由的语义。
      */
     private record Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
-                              Field<String> bizTypeColumn, String reviewQueueState) {
+                              Field<String> bizTypeColumn, String reviewQueueState,
+                              Field<String> verificationColumn) {
+
+        Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
+                   Field<String> bizTypeColumn, String reviewQueueState) {
+            this(stateColumn, keywordColumns, bizTypeColumn, reviewQueueState, null);
+        }
     }
 
     /** 只有 order 的联合派生表有 biz_type 常量列；course 的两个明文列可搜。 */
@@ -134,7 +171,11 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
             "course", new Filterable(null, List.of(F_NAME, F_CODE), null, null),
             // content 的 state 是真实列；"只看送审队列"= state = UNDER_REVIEW（ContentStatus 的唯一队列态，
             // 出处 feige-content/ContentStatus#submitForReview；真库复现见 AdminReadModelIT 的 reviewOnly 段）
-            "content", new Filterable(F_STATE, List.of(), null, "UNDER_REVIEW"));
+            "content", new Filterable(F_STATE, List.of(), null, "UNDER_REVIEW"),
+            // user 的 state（= account.status）与认证状态是两件事：前者可按值筛的是账号状态列，
+            // 后者是下面那枚推导表达式。两格各登记各的，谁也不替谁。
+            "user", new Filterable(field(name("status"), String.class), List.of(), null, null,
+                    ACCOUNT_VERIFICATION));
 
     private static Filterable filterable(String subjectType, SubjectSpec spec) {
         Filterable declared = FILTERABLE.get(subjectType);
@@ -240,7 +281,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                         + " where m.account_id = account.id"
                                         + " and m.tenant_id = account.home_school_id"
                                         + " and m.revoked_at is null order by m.granted_at limit 1)",
-                                        String.class), "role", false)))),
+                                        String.class), "role", false),
+                                // 认证状态是跨表推导值（规则与作者快照同一条，见 ACCOUNT_VERIFICATION）：
+                                // 以前这一格根本不下发，页面的认证筛选于是永远筛出空集
+                                new FieldProjection(ACCOUNT_VERIFICATION, "verification", false)))),
                 Map.entry("content", new SubjectSpec(table(name("content")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_KIND, "kind", false),
                                 new FieldProjection(F_TITLE, "title", false),
@@ -426,6 +470,15 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                         + " 没有\"待处理队列\"这一格事实，不能按 reviewOnly 过滤");
             }
             condition = condition.and(capable.stateColumn().eq(capable.reviewQueueState()));
+        }
+        if (filter.hasVerification()) {
+            if (capable.verificationColumn() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
+                        + " 没有认证状态这一格事实（它是 student_verification 的跨表推导值，"
+                        + "只有 user 登记了），不能按 verification 过滤");
+            }
+            // 过滤与投影用的是同一枚表达式：读到的值就是筛得中的值
+            condition = condition.and(capable.verificationColumn().eq(filter.verification().trim()));
         }
         return condition;
     }

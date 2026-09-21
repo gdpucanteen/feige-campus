@@ -37,6 +37,9 @@ function row(overrides: Partial<UserRow> = {}): UserRow {
     nickname: '小明',
     phone: '138****1111',
     role: 'STUDENT',
+    // 契约把这一格列为必发（§70：网关 coalesce 出来，恒有值）⇒ 夹具必须与契约同形。
+    // 少了它不只是 vue-tsc 会红：本地筛选那条用例还会把"行里没有这一格"当成前提测出来。
+    verification: 'VERIFIED',
     status: 'ACTIVE',
     registeredAt: '2026-09-01T02:30:00Z',
     ...overrides,
@@ -89,7 +92,7 @@ describe('用户管理页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('本地筛选生效且必须把口径显示出来（服务端不参与过滤）', async () => {
+  it('关键字仍是本地筛选，且必须把口径显示出来（服务端只按 verification 过滤，不按 keyword）', async () => {
     mockAdminApi.listAdminUsers.mockResolvedValue(pageBody([
       row({ nickname: '小明' }),
       row({ userId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', nickname: '小红' }),

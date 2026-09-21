@@ -546,6 +546,9 @@ const ADMIN_DOMAIN_PAIRS = [
   ['AdminRatingState', 'RATING_STATE_DOMAIN'],
   ['AdminOrderState', 'ORDER_STATE_DOMAIN'],
   ['AdminAuditFilterState', 'AUDIT_FILTER_STATE_DOMAIN'],
+  // 认证状态不是 Admin* 前缀的那批：它与身份侧、审核队列共用同一枚枚举。
+  // 值域链路对前缀无感——下拉里的值来自契约，那契约叫什么都得钉住（§70）。
+  ['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -573,6 +576,20 @@ const ADMIN_PARAM_PAIRS = [
   ['/api/v2/admin/ratings', 'Rating', 'AdminRatingState'],
   ['/api/v2/admin/feedback', 'Feedback', 'AdminFeedbackState'],
   ['/api/v2/admin/orders', 'AdminOrderRecord', 'AdminOrderState'],
+]
+
+/**
+ * 参数名**不叫 state** 的那一类：[路由, 行 schema, 参数名, 枚举名]。
+ *
+ * §70 的 `GET /api/v2/admin/users?verification` 是第一条。把它单列而不是塞进上面那张表，
+ * 是因为上面那条判据钉的是"state 这一枚"；而"查询参数与行字段共用一枚枚举、且那一格必须下发"
+ * 这条规矩跟参数叫什么名字无关——下一枚叫 `category`、叫 `channel` 的都得走同一条路。
+ */
+const ADMIN_ENUM_PARAM_PAIRS = [
+  ['/api/v2/admin/users', 'AdminUserRecord', 'verification', 'VerificationStatus'],
+  // 认证队列那枚下拉比 users 早存在（参数叫 status，行里也叫 status）：
+  // 这条判据一上线就把它也拽进对账，说明"值域链路"本来就该覆盖它，不是为 §70 特设的。
+  ['/api/v2/admin/verifications', 'StudentVerification', 'status', 'VerificationStatus'],
 ]
 
 function resolveSchema(doc, refOrSchema, problems, where) {
@@ -637,6 +654,38 @@ function checkAdminStateDomains(doc) {
     }
     compared += 1
   }
+  // 不叫 state 的枚举入参：同一枚枚举要同时站在筛选侧与响应侧，而且响应侧那格必须恒下发
+  for (const [route, recordName, paramName, enumName] of ADMIN_ENUM_PARAM_PAIRS) {
+    const params = doc?.paths?.[route]?.get?.parameters ?? []
+    const declared = params.find((item) => item?.name === paramName)
+    if (!declared) {
+      fail(problems, 'ENUM_PARAM_PAIR_STALE',
+        `F 段登记的 GET ${route}#${paramName} 在契约里已经没有这枚查询参数了：筛选被撤走却没删登记`)
+      continue
+    }
+    const paramSchema = resolveSchema(doc, declared.schema, problems, `${route}#${paramName}`)
+    const rowSchema = resolveSchema(doc, schemas[recordName]?.properties?.[paramName], problems,
+      `${recordName}.${paramName}`)
+    const canonical = schemas[enumName]
+    // 判"同一枚"而不是"同一套取值"：内容相同的两份内联枚举会各自漂移，那正是 §62 的成因
+    for (const [label, schema] of [[`GET ${route}#${paramName}`, paramSchema], [`${recordName}.${paramName}`, rowSchema]]) {
+      if (schema !== canonical) {
+        fail(problems, 'ENUM_PARAM_SIDE_DRIFT',
+          `${label} 不是 $ref 到 ${enumName} 本身：两侧一旦各抄一份，"筛得出的值读不回来"就没人管了`)
+      }
+    }
+    if (!Array.isArray(schemas[recordName]?.required)
+      || !schemas[recordName].required.includes(paramName)) {
+      fail(problems, 'ENUM_PARAM_ROW_NOT_REQUIRED',
+        `${recordName}.${paramName} 是筛选入参却不在 required 里：能按它筛的那一格必须每行都下发，`
+        + '否则页面就得为「服务端到底发没发」再猜一次（§69 那条 users#verification 登记就是这么长出来的）')
+    }
+    if (!ADMIN_DOMAIN_PAIRS.some((pair) => pair[0] === enumName)) {
+      fail(problems, 'ENUM_PARAM_DOMAIN_UNPAIRED',
+        `${enumName} 被 ${route}#${paramName} 用来筛值，却没有配对应的前端下拉数组：值域链路断在最前面那一跳`)
+    }
+    compared += 1
+  }
   // 真子集那一类路由：两侧不许"各说一套"，但要允许响应侧多出**点名过的那几格**
   for (const [path, recordName, enumName, extras] of ADMIN_PARAM_SUBSET_PAIRS) {
     const params = doc?.paths?.[path]?.get?.parameters ?? []
@@ -689,6 +738,34 @@ function checkAdminStateDomains(doc) {
         `F 段登记的 ${path} 在契约里已经没有 state 参数了：要么路由改名，要么这条筛选已经没了`)
     }
   }
+  // 同一套"清单 ⇄ 派生"的规矩，管的是**不叫 state** 的枚举入参（§70 起才有第二条腿）：
+  // 契约里每一枚带值域的管理端查询参数都必须在 ADMIN_ENUM_PARAM_PAIRS 里有一条，
+  // 反过来在册的每条都得还能从契约里派生出来。少了这一圈，"新接一枚枚举筛选却没人对账值域"
+  // 就又成了一条只能靠人记得的暗路。
+  const derivedEnumParams = []
+  for (const [route, operation] of Object.entries(doc?.paths ?? {})) {
+    if (!route.startsWith('/api/v2/admin/')) continue
+    for (const item of operation?.get?.parameters ?? []) {
+      const ref = item?.schema?.$ref
+      if (typeof ref !== 'string' || !ref.startsWith('#/')) continue
+      const target = ref.slice(2).split('/').reduce((acc, part) => (acc ? acc[part.replace(/~/g, '/')] : undefined), doc)
+      if (Array.isArray(target?.enum)) derivedEnumParams.push({ route, name: item?.name, enumName: ref.split('/').pop() })
+    }
+  }
+  const registeredEnumParams = ADMIN_ENUM_PARAM_PAIRS.map(([route, , name]) => ({ route, name }))
+  for (const found of derivedEnumParams.filter((item) => item.name !== 'state')) {
+    if (!registeredEnumParams.some((reg) => reg.route === found.route && reg.name === found.name)) {
+      fail(problems, 'ENUM_PARAM_UNREGISTERED',
+        `GET ${found.route}#${found.name} 的取值域是枚举（${found.enumName}）却没登记进 F 段：`
+        + '这枚下拉里的值从此没人对账')
+    }
+  }
+  for (const reg of registeredEnumParams) {
+    if (!derivedEnumParams.some((found) => found.route === reg.route && found.name === reg.name)) {
+      fail(problems, 'ENUM_PARAM_STALE',
+        `F 段登记的 ${reg.route}#${reg.name} 在契约里已经不是枚举形状的查询参数了：改名或撤参数都要同步清单`)
+    }
+  }
   // 契约里每一枚 Admin*State 都必须有对应的前端下拉数组；例外逐条写明出处，不写例外名一律算事故
   const derivedStateEnums = Object.keys(schemas).filter((name) => /^Admin.*State$/.test(name)).sort()
   const pairedEnums = ADMIN_DOMAIN_PAIRS.map((pair) => pair[0]).sort()
@@ -699,16 +776,21 @@ function checkAdminStateDomains(doc) {
     }
   }
   for (const enumName of pairedEnums) {
-    if (!derivedStateEnums.includes(enumName)) {
-      fail(problems, 'STATE_ENUM_PAIR_STALE', `F 段登记的 ${enumName} 在契约里已经不是枚举了`)
+    // 反向判据不能拿名字形状当依据： paired 清单里可以出现非 Admin* 前缀的共用枚举
+    // （VerificationStatus 就是），只要它在契约里真的还是一枚枚举。
+    if (!Array.isArray(schemas[enumName]?.enum)) {
+      fail(problems, 'STATE_ENUM_PAIR_STALE',
+        `F 段登记的 ${enumName} 在契约里已经不是一枚枚举了（改名或取值被内联进 schema）`)
     }
   }
   // 分母：两条清单都要逐条对上，少一条就是改名/删条目级别的事故
-  if (compared < ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length) {
+  const floor = ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length + ADMIN_ENUM_PARAM_PAIRS.length
+  if (compared < floor) {
     fail(problems, 'STATE_DOMAIN_COVERAGE_REGRESSION',
-      `F 段对账从 ${ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length} 降到 ${compared}：值域链路上有人改了名或删了数组`)
+      `F 段对账从 ${floor} 降到 ${compared}：值域链路上有人改了名或删了数组`)
   }
-  return { problems, compared, derivedParams: derivedParamPaths.length, derivedEnums: derivedStateEnums.length }
+  return { problems, compared, derivedParams: derivedParamPaths.length, derivedEnums: derivedStateEnums.length,
+    derivedEnumParams: derivedEnumParams.filter((item) => item.name !== 'state').length }
 }
 
 function walkJava(dir) {

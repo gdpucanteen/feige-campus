@@ -159,6 +159,79 @@ class AdminStateContractVocabularyTest {
                 .containsExactlyInAnyOrderElementsOf(AdminStateVocabulary.registeredSubjects());
     }
 
+    /**
+     * 认证状态这一格的值域<b>不是</b>管理端自造的一套词：它与身份侧共用的 {@code VerificationStatus}
+     * 枚举逐字逐序相等（审核队列、访问策略、用户列表说的是同一件事，三处不许各有词汇），
+     * 且契约的 {@code AdminUserRecord.verification} 既指向它、又是<b>必发</b>项。
+     *
+     * <p>必发这件事本身要钉住：网关那一格是 {@code coalesce} 出来的推导值，恒有值。若哪天有人把
+     * {@code required} 里那一项撤掉，页面就得为「服务端到底发没发」再猜一次——§69 之前那条
+     * capability 登记就是这么变成一坨说不清的文案的。
+     */
+    @Test
+    @DisplayName("verification：值域 = 共用的 VerificationStatus；行 schema 指向它且列为必发")
+    void verificationVocabularyIsTheSharedEnumAndRequiredOnTheRow() throws IOException {
+        String yaml = readContract();
+        List<String> declared = enumBlocks(yaml).get("VerificationStatus");
+        assertThat(declared).as("契约里没有 VerificationStatus 枚举块（判据本身要能失败）").isNotNull();
+        assertThat(AdminStateVocabulary.VERIFICATION)
+                .as("服务端筛选值域 ⇄ 契约枚举：逐字且逐序")
+                .containsExactlyElementsOf(declared);
+        assertThat(refOf(yaml, "AdminUserRecord", "verification"))
+                .as("行视图那一格用的是同一个词汇，不是内联抄一份")
+                .isEqualTo("#/components/schemas/VerificationStatus");
+        assertThat(requiredOf(yaml, "AdminUserRecord"))
+                .as("契约把 verification 列为必发项")
+                .contains("verification");
+    }
+
+    /**
+     * 契约上每个<b>必发</b>字段都得在对应的行视图 record 里真有一格。
+     *
+     * <p>这一条盯的是"契约说了算、交付层兑现不了"的方向：往 schema 里加一格 required 而不动 record，
+     * 类型对账（{@code check-api-types.mjs}）与运行时序列化都不会红——Jackson 只是少发一个字段，
+     * 页面拿到 {@code undefined} 然后按"没有这一格"渲染。§69 的 {@code users#verification}
+     * 登记（{@code AdminUserView} 里根本没那个分量）就是这一类问题，只是当时方向反过来。
+     */
+    @Test
+    @DisplayName("行视图 record 的分量 ⊇ 契约 required：声明必发的字段不许交付层没有")
+    void everyRequiredContractPropertyHasAViewComponent() throws IOException {
+        String yaml = readContract();
+        Map<String, String> viewForSchema = ordered(
+                "AdminContentRecord", "AdminContentView",
+                "AdminUserRecord", "AdminUserView",
+                "AdminOrderRecord", "AdminOrderView",
+                "Board", "BoardView",
+                "Announcement", "AnnouncementView",
+                "PageTemplate", "PageTemplateView",
+                "Activity", "ActivityView",
+                "Course", "CourseView",
+                "Rating", "RatingView",
+                "Feedback", "FeedbackView",
+                "AuditLog", "AuditLogView");
+        for (Map.Entry<String, String> entry : viewForSchema.entrySet()) {
+            List<String> viewComponents = viewComponents(entry.getValue());
+            assertThat(viewComponents)
+                    .as("找不到 %s：record 改名或挪走了，这条对账得跟着改而不是静默跳过", entry.getValue())
+                    .isNotEmpty();
+            assertThat(viewComponents)
+                    .as("%s 的必发字段必须各有一格视图分量（缺哪个就是页面拿到 undefined 的那个字段）",
+                            entry.getKey())
+                    .containsAll(requiredOf(yaml, entry.getKey()));
+        }
+    }
+
+    /** 反射 {@code V2AdminReadController} 的嵌套 record 分量清单；类不存在返回空表，由调用方那条断言判红。 */
+    private static List<String> viewComponents(String simpleName) {
+        for (Class<?> nested : V2AdminReadController.class.getDeclaredClasses()) {
+            if (nested.getSimpleName().equals(simpleName) && nested.isRecord()) {
+                return java.util.Arrays.stream(nested.getRecordComponents())
+                        .map(java.lang.reflect.RecordComponent::getName).toList();
+            }
+        }
+        return List.of();
+    }
+
     // ------------------------------------------------------------------ 读契约
 
     /** 从模块目录或仓库根往上找契约；<b>找不到就抛</b>，不返回 null 让用例假绿。 */
@@ -174,10 +247,15 @@ class AdminStateContractVocabularyTest {
                 + " 往上找）——契约核对不能因为读不到文件就跳过");
     }
 
-    /** {@code Name:\n  type: string\n  enum: [A, B]} 形状 ⇒ 枚数名 → 值列表（保持声明顺序）。 */
+    /**
+     * {@code Name:\n  type: string\n  [其他键…]\n  enum: [A, B]} ⇒ 枚数名 → 值列表（保持声明顺序）。
+     *
+     * <p>中间允许夹 {@code description} 等兄弟键（{@code VerificationStatus} 就夹了一条），但每个夹着的
+     * 键都必须是 6 空格缩进——4 空格开头就是下一个 schema，所以这一段永远跨不出当前块。
+     */
     private static Map<String, List<String>> enumBlocks(String yaml) {
         Map<String, List<String>> blocks = new LinkedHashMap<>();
-        Matcher matcher = Pattern.compile("(?m)^ {4}(\\w+):\\n {6}type: string\\n {6}enum: \\[([^\\]]*)\\]")
+        Matcher matcher = Pattern.compile("(?m)^ {4}(\\w+):\\n(?: {6}\\w+:.*\\n)*? {6}enum: \\[([^\\]]*)\\]")
                 .matcher(yaml);
         while (matcher.find()) {
             List<String> values = new ArrayList<>();
@@ -196,10 +274,31 @@ class AdminStateContractVocabularyTest {
 
     /** 在某个 schema 块里找 {@code state: { $ref: ... }}；块边界是下一个"四空格开头的键"。 */
     private static String stateRefOf(String yaml, String schemaName) {
+        return refOf(yaml, schemaName, "state");
+    }
+
+    /** 某个 schema 里 {@code prop: { $ref: '…' }} 的指向；解析不到就失败（不返回 null 让用例假绿）。 */
+    private static String refOf(String yaml, String schemaName, String prop) {
         String block = schemaBlock(yaml, schemaName);
-        Matcher ref = Pattern.compile("state: \\{ \\$ref: '([^']+)' \\}").matcher(block);
-        assertThat(ref.find()).as("%s 里找不到 state 的 $ref（块=%s）".formatted(schemaName, block.trim())).isTrue();
+        Matcher ref = Pattern.compile("\\b" + prop + ": \\{ \\$ref: '([^']+)' \\}").matcher(block);
+        assertThat(ref.find()).as("%s.%s 找不到 $ref（块=%s）".formatted(schemaName, prop, block.trim())).isTrue();
         return ref.group(1);
+    }
+
+    /** 某个 schema 的 {@code required: [...]} 清单（保持声明顺序）。 */
+    private static List<String> requiredOf(String yaml, String schemaName) {
+        Matcher required = Pattern.compile("(?m)^ {6}required: \\[([^\\]]*)\\]")
+                .matcher(schemaBlock(yaml, schemaName));
+        assertThat(required.find())
+                .as("%s 没有 required 清单：一个「必发字段」都没声明的响应 schema 不值得核对".formatted(schemaName))
+                .isTrue();
+        List<String> names = new ArrayList<>();
+        for (String token : required.group(1).split(",")) {
+            if (!token.isBlank()) {
+                names.add(token.trim());
+            }
+        }
+        return List.copyOf(names);
     }
 
     /** 某个 schema 的 {@code state} 若是**内联**枚举（不是 $ref），按声明顺序读出它的取值。 */

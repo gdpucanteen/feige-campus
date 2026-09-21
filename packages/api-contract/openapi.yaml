@@ -4400,7 +4400,11 @@ components:
         notifyAuthor: { type: boolean, default: true }
     AdminUserRecord:
       type: object
-      required: [userId, tenantId, role, status, registeredAt]
+      description: >-
+        `verification` 是**必发**的一格：值取本校（`account.home_school_id`）最新一条
+        `student_verification` 的 status，从未提交认证时折成 `UNVERIFIED`，所以它恒有值、也恒可按值筛。
+        切换浏览学校不改变这一格——认证跟着归属学校走，跟着当前租户走的是 `tenantId`。
+      required: [userId, tenantId, role, verification, status, registeredAt]
       additionalProperties: false
       properties:
         userId: { $ref: '#/components/schemas/UuidV7' }

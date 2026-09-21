@@ -36,21 +36,32 @@ public interface AdminReadGateway {
      *   <li>{@code reviewOnly}：只有该 subject 有"待处理队列"这个事实（{@code content} 的
      *       {@code state = UNDER_REVIEW}）时生效，其他 subject 拿到 {@code true} 同样响亮拒绝：
      *       收下却不过滤等于让管理员以为队列已被筛过。</li>
+     *   <li>{@code verification}：只有 {@code user} 登记了它，而且它<strong>不是任何一列</strong>——
+     *       是 {@code student_verification} 的跨表推导值（规则写在
+     *       {@code JooqAdminReadGateway#ACCOUNT_VERIFICATION}：本校 + 最新一条，平手按 id 裁决，
+     *       无记录 = UNVERIFIED）。内容侧的作者快照用的是同一张表，但今天缺那半截平手裁决，
+     *       两处暂未同一条（台账 §70.7 登记为未决口径）。
+     *       没有这一格的 subject 拿到非空值照样响亮拒绝。</li>
      * </ul>
      *
      * <p>取值域由调用方（Web 边界）先把关：{@code AdminStateVocabulary} 按 subject 列出该列真能写的值，
      * 域外的值在进 SQL 之前就成了 400。网关只保证"筛不中就是空集"，不保证"进来的值有意义"——
      * 把编造的状态值筛成空页，和把它收下当没看见，是同一件事的两种做法。
      */
-    record AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly) {
+    record AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly, String verification) {
 
         public static AdminFilter none() {
-            return new AdminFilter(null, null, null, null);
+            return new AdminFilter(null, null, null, null, null);
         }
 
         /** 只按 state 筛的简写：五条只声明了这一个参数的路由仍在用。 */
         public AdminFilter(String state) {
-            this(state, null, null, null);
+            this(state, null, null, null, null);
+        }
+
+        /** 认证维度只有 user 路由会传；其余调用方用这一支，不必在每个调用点补一枚 null。 */
+        public AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly) {
+            this(state, keyword, bizType, reviewOnly, null);
         }
 
         public AdminFilter {
@@ -67,6 +78,10 @@ public interface AdminReadGateway {
 
         public boolean hasBizType() {
             return bizType != null && !bizType.isBlank();
+        }
+
+        public boolean hasVerification() {
+            return verification != null && !verification.isBlank();
         }
     }
 

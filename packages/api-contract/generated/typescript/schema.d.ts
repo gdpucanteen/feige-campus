@@ -3232,13 +3232,14 @@ export interface components {
             /** @default true */
             notifyAuthor: boolean;
         };
+        /** @description `verification` 是**必发**的一格：值取本校（`account.home_school_id`）最新一条 `student_verification` 的 status，从未提交认证时折成 `UNVERIFIED`，所以它恒有值、也恒可按值筛。 切换浏览学校不改变这一格——认证跟着归属学校走，跟着当前租户走的是 `tenantId`。 */
         AdminUserRecord: {
             userId: components["schemas"]["UuidV7"];
             tenantId: components["schemas"]["TenantId"];
             nickname?: string;
             phone?: components["schemas"]["MaskedPhone"];
             role: components["schemas"]["ActorRole"];
-            verification?: components["schemas"]["VerificationStatus"];
+            verification: components["schemas"]["VerificationStatus"];
             /** @enum {string} */
             status: "ACTIVE" | "DISABLED" | "DELETED";
             /** Format: int64 */
