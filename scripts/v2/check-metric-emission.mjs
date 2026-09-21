@@ -49,10 +49,11 @@
  *       webhook 主机不在 compose 里只打印（本仓 `alertbridge` 就是"桥接不进 Git"的声明形状，
  *       但它等于告警此刻不会落到任何人手上，切换窗口得靠人盯屏）。Alertmanager 只校语法不校语义，
  *       写错一个名字那条抑制永远不会触发而日志一行都不会有。
- *   R14 切换窗口同一个数抄了四处：规则表达式、`lib/observe-gates.ps1`（R10 钉这两处）、
- *       OBSERVABILITY §5 的读数单、看板面板的阈值档。这一条钉后两处：§5 点名的指标必须有面板、
- *       面板档位数字集合要与 §5 逐字相等（双向）、§5 的红档要与引用同一指标的规则常数一致
- *       （没有任何规则引用该指标时只提示——空白指标的发射面是 R4 的事）。
+ *   R14 切换窗口同一个数抄了五处：规则表达式、`lib/observe-gates.ps1`（R10 钉这两处）、
+ *       OBSERVABILITY §5 的读数单、看板面板的阈值档、面板标题里那句比较号。这一条钉后三处：§5 点名的
+ *       指标必须有面板、面板档位数字集合要与 §5 逐字相等（双向）、§5 的红档要与引用同一指标的规则常数
+ *       一致（没有任何规则引用该指标时只提示——空白指标的发射面是 R4 的事）、标题里的数要在其余抄本里
+ *       找得到出处。§5 的分母来自文档遍历，所以它自己也在这条的判定面里（unparsed / unshaped 两发）。
  *
  * 用法：
  *   node scripts/v2/check-metric-emission.mjs              # 扫仓，退出码非 0 即阻断
@@ -525,19 +526,23 @@ function gateThresholdAgreement(repo) {
  * 漂移的后果落在窗口里盯屏的人身上：看板还是绿的，但线上已经在响；或者反过来，看板早就红了
  * 却没人被叫起来（R10 管不到这一格，它比的是发布门禁那 6 行）。
  * 现读四处一致（100/500、300、1、1），所以这条不是"补一个已经坏了的东西"，是把已成立的关系钉住。
- * 判据分五种，四种红一种提示：
+ * 判据分六种，五种红一种提示：
  *   missingPanel —— §5 点名的指标在看板上根本没有面板（值班照着读数单找不到那一格屏）；
  *   stepDrift —— 面板档位数字集合与 §5 该条声明的数字集合不逐字相等（多一档、少一档、改一档都算）；
  *   undocumented —— 面板配了档位但 §5 没有这条指标（含 §5 整节不见了：这时任何档位都没有出处）；
  *   redNotPaged —— §5 的红档在**引用同一指标**的规则常数里找不到（既不是同一个数、也不是 `> n` 的下一档）；
+ *   unshaped —— 一条读数写在"编号列表行"之外（表格行、`-` 项目符号、散文）。它照样参与上面几项比较，
+ *     所以四项全绿、门禁却打印出一个自相矛盾的 `4/0`——分母数不到这条，读数的增减就再也不会让门禁变红。
+ *     本仓 committed HEAD 在整节换成 `-` 列表 / 表格时**静默 exit 0**，A/B 实测见证据 §16；
  *   noRedRule（提示）—— 该指标没有任何规则引用（`feige_v2_write_frozen` 这类空白指标本就无规则，
  *     发射面由 R4 钉，这里不能判红）。
- * 只吃形状对的 §5 条目（反引号点名指标 + 括号里"数字黄/红/橙"或"数字=含义"），形状不符的不参与判定，
- * 但分母（条目数 / 有档位的面板数）每次打印出来，避免"读到了 0 条"长得像"全都对上了"。
+ * 只吃形状对的 §5 条目（反引号点名指标 + 括号里"数字黄/红/橙"或"数字=含义"），且要求这条读数落在
+ * 编号列表行上；形状不符的由 unparsed（编号行里读不出数字）与 unshaped（读数在编号行外）两发兜住，
+ * 分母（编号行数 / 读进来的条目数 / 有档位的面板数）每次打印出来，避免"读到了 0 条"长得像"全都对上了"。
  */
 function dashboardStepBinding(repo) {
     const out = { items: 0, steppedPanels: 0, docMetrics: [], missingPanel: [], stepDrift: [],
-        undocumented: [], redNotPaged: [], noRedRule: [], titleDrift: [], listItems: 0, unparsed: [] };
+        undocumented: [], redNotPaged: [], noRedRule: [], titleDrift: [], listItems: 0, unparsed: [], unshaped: [] };
     const obsPath = join(repo, 'docs/architecture-v2/OBSERVABILITY.md');
     const obs = existsSync(obsPath) ? read(obsPath) : '';
     const at = obs.indexOf('## 5.');
@@ -558,6 +563,7 @@ function dashboardStepBinding(repo) {
     };
     const items = [];
     let listSeen = 0;                     // §5 里"编号读数条目"有几行（分母来自文档，所以它自己也要被钉住）
+    const unshapedSeen = [];              // 读进了、但整行不在编号列表上的读数（分母数不到它们）
     for (const line of section.split('\n')) {
         const isListItem = /^[ \t]*[0-9]+[.)][ \t]/.test(line);
         if (isListItem) listSeen++;
@@ -576,7 +582,18 @@ function dashboardStepBinding(repo) {
             continue;
         }
         items.push({ names, declared });
+        // 读数写在"编号列表行"之外（表格行 / `-` 项目符号 / 散文）：上面几项比较照样过得去，
+        // 但分母只数编号行，于是门禁会打印出 items/listItems = 4/0 这种自相矛盾的数还 exit 0
+        // （committed HEAD 实测，见证据 §16）。分母一旦数不到读数，以后加减读数就不会再让它变红。
+        if (!isListItem) {
+            unshapedSeen.push(line.trim().replace(/^[^`A-Za-z0-9]+/, '').slice(0, 60));
+        }
     }
+    // 措辞要等循环结束才定得下来："整节换形状"与"只有这一条跑外面"是两回事，
+    // 而 listSeen 在遍历到一半时还不是最终值（项目符号排在第一条编号行之前就会误判成前者）。
+    out.unshaped = unshapedSeen.map((preview) => `${listSeen ? `本节口径是"编号行 = 一条读数"（现读 ${listSeen} 条编号行）` : '本节一条编号读数都没有（整节换形状了）'}，`
+        + `这一条读数写在形状外、分母数不到它："${preview}"`
+        + `（要么让它以 "1. " 开头，要么把 §5 的口径、本判据与 §7 的说明同步改掉——两边必须一起改）`);
     out.items = items.length;
     out.listItems = listSeen;
     out.docMetrics = [...new Set(items.flatMap((i) => i.names))];
@@ -1173,31 +1190,31 @@ const FIXTURES = [
       dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 500] }]),
       r14Mutate: true,
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 0 } },
     { id: 'R14 §5 多出一条把数字写进散文的编号读数 → 只有 unparsed 会红（其余四处今天全静默）',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）', 'feige_v2_fixture_escape 十分钟增量超过 3 条就必须归零'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
       dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 500] }]),
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 2, unparsed: 1 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 2, unparsed: 1, unshaped: 0 } },
     { id: 'R14 面板标题里那句 >320 与档位/§5/规则常数全对不上 → titleDrift（第五份抄本没跟上）',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>100 黄、>300 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 300\n',
       dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 300], title: '最老积压（秒，>320 破 RPO）' }]),
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 1, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 1, listItems: 1, unparsed: 0, unshaped: 0 } },
     { id: 'R14 面板偷偷改了红档数字 → stepDrift（盯屏看到的颜色与读数单不是一回事）',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
       dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 450] }]),
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 1, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 1, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 0 } },
     { id: 'R14 §5 点名的指标看板上根本没有面板 → missingPanel',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>500 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
       dashboard: '{"panels":[]}',
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 0, missingPanel: 1, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 1, steppedPanels: 0, missingPanel: 1, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 0 } },
     { id: 'R14 面板配了档位但 §5 没这条读数 → undocumented（读数单不再是全貌）',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>500 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
@@ -1206,29 +1223,53 @@ const FIXTURES = [
           { expr: 'max(feige_v2_fixture_other)', steps: [7] },
       ]),
       expectGaps: ['feige_v2_fixture_backlog', 'feige_v2_fixture_other'],
-      expectR14: { items: 1, steppedPanels: 2, missingPanel: 0, stepDrift: 0, undocumented: 1, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 1, steppedPanels: 2, missingPanel: 0, stepDrift: 0, undocumented: 1, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 0 } },
     { id: 'R14 读数单与面板都说 900 变红，但规则是 500 才响 → redNotPaged（看板比找人更晚）',
       obs: SECTION5('`sum(feige_v2_fixture_backlog)`（>900 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
       dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [900] }]),
       expectGaps: ['feige_v2_fixture_backlog'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 1, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 1, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 0 } },
     { id: 'R14 红档那个指标根本没有规则引用 → 只提示不判红（空白指标由 R4 钉发射面）',
       obs: SECTION5('`max(feige_v2_fixture_norule)`（>500 红）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureUnrelated\n  expr: feige_v2_fixture_metric > 0\n',
       dashboard: dashStepped([{ expr: 'max(feige_v2_fixture_norule)', steps: [500] }]),
       expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_norule'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 1, titleDrift: 0, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 1, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 0 } },
     { id: 'R14 "1=已停写"这种没有颜色字的档位也要吃（真文档 §5 第四条就是这个形状）',
       obs: SECTION5('`max(feige_v2_fixture_switch)`（1=已停写）'), java: 'class T{}\n',
       alerts: '- alert: V2FixtureUnrelated\n  expr: feige_v2_fixture_metric > 0\n',
       dashboard: dashStepped([{ expr: 'max(feige_v2_fixture_switch)', steps: [1] }]),
       expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_switch'],
-      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 0 } },
     { id: 'R14 §5 只有散文（"每 60s 记录一次"）→ 一条读数都不吃，分母 0 要能被判成无效而不是通过',
       obs: SECTION5('窗口内每 60s 记录一次四个读数到 transcript.txt。'), java: 'class T{}\n',
       alerts: 'groups: []\n', dashboard: '{"panels":[]}', expectGaps: [],
-      expectR14: { items: 0, steppedPanels: 0, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0 } },
+      expectR14: { items: 0, steppedPanels: 0, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 0 } },
+    // 下面三条钉的是"分母自己换形状"这一格。committed HEAD（8c300d01）在整节从编号列表改成
+    // `-` 列表 / 表格时**静默 exit 0**，还打印出 `R14 §5 的 4/0 条编号读数全部读进`——A/B 实测见证据 §16。
+    { id: 'R14 §5 整体换成 \'-\' 无序列表：五项比较全过，只有 unshaped 会红（旧判据在这里静默放过）',
+      obs: SECTION5_SHAPE('ul', '`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
+      dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 500] }]),
+      expectGaps: ['feige_v2_fixture_backlog'],
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 0, unparsed: 0, unshaped: 1 } },
+    { id: 'R14 §5 整体换成表格行：读数一字未改，但分母从此数不到它们 → unshaped',
+      obs: SECTION5_SHAPE('table', '`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n',
+      dashboard: dashStepped([{ expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 500] }]),
+      expectGaps: ['feige_v2_fixture_backlog'],
+      expectR14: { items: 1, steppedPanels: 1, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 0, unparsed: 0, unshaped: 1 } },
+    { id: 'R14 §5 新增一条读数写成 \'-\' 项目符号（面板与规则都跟上了，只有本节这条跑形状外）→ 分母 1/2 脱钩',
+      obs: SECTION5_HALF('`sum(feige_v2_fixture_backlog)`（>100 黄、>500 红）', '`max(feige_v2_fixture_other)`（>7 红）'), java: 'class T{}\n',
+      alerts: '- alert: V2FixtureBacklog\n  expr: sum(feige_v2_fixture_backlog) > 500\n'
+          + '- alert: V2FixtureOther\n  expr: max(feige_v2_fixture_other) > 7\n',
+      dashboard: dashStepped([
+          { expr: 'sum(feige_v2_fixture_backlog)', steps: [100, 500] },
+          { expr: 'max(feige_v2_fixture_other)', steps: [7] },
+      ]),
+      expectGaps: ['feige_v2_fixture_backlog', 'feige_v2_fixture_other'],
+      expectR14: { items: 2, steppedPanels: 2, missingPanel: 0, stepDrift: 0, undocumented: 0, redNotPaged: 0, noRedRule: 0, titleDrift: 0, listItems: 1, unparsed: 0, unshaped: 1 } },
 ];
 
 /** alertmanager.yml 的最小形状：声明 declaredReceiver，路由用 usedReceiver，抑制点 alertName，子路由用 severity，webhook 指向 host。 */
@@ -1286,6 +1327,18 @@ function SECTION5(...items) {
     return '## 5. 切换窗口专用看板与判据\n\n'
         + items.map((s, i) => `${i + 1}. ${s}`).join('\n')
         + '\n\n## 6. 下一节\n';
+}
+/** §5 换形状：读数文字与 SECTION5 一字不差，只把"编号列表"换成 `-` 项目符号或表格行。
+ *  这两条夹具是 A/B 的固化——真仓在 committed HEAD 上换成这两种形状后门禁 exit 0（证据 §16）。 */
+function SECTION5_SHAPE(shape, ...items) {
+    const body = shape === 'ul'
+        ? items.map((s) => `- ${s}`)
+        : ['| 读数 | 采样 |', '| --- | --- |'].concat(items.map((s) => `| ${s} | 每 60s |`));
+    return '## 5. 切换窗口专用看板与判据\n\n' + body.join('\n') + '\n\n## 6. 下一节\n';
+}
+/** 一半在形状内、一半在外面：新增读数时忘了沿用本节口径（这是最可能真实发生的形状漂移）。 */
+function SECTION5_HALF(numbered, bulleted) {
+    return '## 5. 切换窗口专用看板与判据\n\n' + `1. ${numbered}` + '\n' + `- ${bulleted}` + '\n\n## 6. 下一节\n';
 }
 /**
  * 带阈值档的看板：每个 {expr, steps} 一个 stat 面板，steps 里的第一个是黄、最后一个是红
@@ -1581,6 +1634,7 @@ function selfTest() {
                 missingPanel: r.r14.missingPanel.length, stepDrift: r.r14.stepDrift.length,
                 undocumented: r.r14.undocumented.length, redNotPaged: r.r14.redNotPaged.length,
                 noRedRule: r.r14.noRedRule.length, titleDrift: r.r14.titleDrift.length, listItems: r.r14.listItems, unparsed: r.r14.unparsed.length,
+                unshaped: r.r14.unshaped.length,
             };
             const ok14 = JSON.stringify(got) === JSON.stringify(fx.expectR14);
             if (!ok14) failed++;
@@ -1618,9 +1672,19 @@ function selfTest() {
                 if (escaped === fx.obs) { console.log('  ✗ R14 变异（加一条散文读数）没命中——锚点形状变了'); failed++; }
                 const movedEscape = reconcile(scratchRepo({ ...fx, obs: escaped }));
                 const bitesEscape = movedEscape.r14.unparsed.length > 0;
+                // 第五发（本轮 A/B 的固化）：把那条编号读数原位改成 `-` 项目符号——五项比较全过，
+                // 只有形状判据会红。committed HEAD 在这里 exit 0，所以这条变异必须先证明旧判据不响。
+                const shaped = fx.obs.replace(NL + '1. ', NL + '- ');
+                if (shaped === fx.obs) { console.log('  ✗ R14 变异（编号行改成项目符号）没命中——夹具 §5 形状变了'); failed++; }
+                const movedShape = reconcile(scratchRepo({ ...fx, obs: shaped }));
+                const legacyBlind = movedShape.r14.missingPanel.length + movedShape.r14.stepDrift.length
+                    + movedShape.r14.undocumented.length + movedShape.r14.redNotPaged.length
+                    + movedShape.r14.titleDrift.length + movedShape.r14.unparsed.length === 0;
+                const bitesShape = movedShape.r14.unshaped.length > 0 && movedShape.r14.listItems === 0 && legacyBlind;
                 console.log(`  ${bitesTitle ? '✓' : '✗'} 变异（标题加一个哪都没出现的 4200）后应报 titleDrift：${JSON.stringify(movedTitle.r14.titleDrift)}`);
                 console.log(`  ${bitesEscape ? '✓' : '✗'} 变异（§5 多一条写进散文的编号读数）后应报 unparsed：${JSON.stringify(movedEscape.r14.unparsed)}`);
-                if (!bitesPanel || !bitesDoc || !bitesTitle || !bitesEscape) failed++;
+                console.log(`  ${bitesShape ? '✓' : '✗'} 变异（那条读数改成 '-'，分母掉到 ${movedShape.r14.listItems}/${movedShape.r14.items}）后应只有 unshaped 报：${JSON.stringify(movedShape.r14.unshaped)}`);
+                if (!bitesPanel || !bitesDoc || !bitesTitle || !bitesEscape || !bitesShape) failed++;
             }
         }
         if (fx.java.includes('feige.v2.fixture.metric')) {
@@ -1660,7 +1724,7 @@ function selfTest() {
         console.error(`--self-test 失败 ${failed} 项：门禁自己不可信，拒绝用于判定`);
         process.exit(1);
     }
-    console.log('--self-test 通过（R1–R14 各有承重样本，另有11类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名 / 改 runbook 锚点 / 改 alertname 匹配器 / 改看板档位 / 改 §5 声明的数 / 改面板标题里的比较号 / 给 §5 加一条读不进来的编号读数）');
+    console.log('--self-test 通过（R1–R14 各有承重样本，另有12类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名 / 改 runbook 锚点 / 改 alertname 匹配器 / 改看板档位 / 改 §5 声明的数 / 改面板标题里的比较号 / 给 §5 加一条读不进来的编号读数 / 把 §5 那条编号读数改成 \'-\' 项目符号）');
 }
 
 if (process.argv.includes('--self-test')) {
@@ -1739,6 +1803,7 @@ if (process.argv.includes('--self-test')) {
     for (const k of r.r14.noRedRule) console.log(`R14 提示：${k}`);
     for (const k of r.r14.titleDrift) console.error(`R14 面板标题里的阈值数与其余抄本不一致（第五处手抄）：${k}`);
     for (const k of r.r14.unparsed) console.error(`R14 §5 有一条编号读数我读不进去（分母会静默少一，判红不判跳过）：${k}`);
+    for (const k of r.r14.unshaped) console.error(`R14 §5 有一条读数落在编号列表形状外（比较照样过，但分母数不到它，加减读数从此不会让它变红）：${k}`);
     const bad = {
         R4: r.newGaps.length + r.staleBaseline.length,
         R5: r5.missing.length + r5.extra.length + (r5.noSection ? 1 : 0),
@@ -1753,7 +1818,8 @@ if (process.argv.includes('--self-test')) {
         R13: (r.r13.missing ? 1 : 0) + r.r13.danglingReceiver.length + r.r13.deadAlertName.length
             + r.r13.unknownSeverity.length,
         R14: (r.r14.items ? 0 : 1) + r.r14.missingPanel.length + r.r14.stepDrift.length
-            + r.r14.undocumented.length + r.r14.redNotPaged.length + r.r14.titleDrift.length + r.r14.unparsed.length,
+            + r.r14.undocumented.length + r.r14.redNotPaged.length + r.r14.titleDrift.length
+            + r.r14.unparsed.length + r.r14.unshaped.length,
     };
     if (Object.values(bad).some((n) => n)) {
         console.error(`按规则计的红数：${Object.entries(bad).filter(([, n]) => n).map(([k, n]) => `${k}=${n}`).join(' ')}`);
@@ -1773,7 +1839,7 @@ if (process.argv.includes('--self-test')) {
         + `；R12 ${r.r12.rules} 条规则各自的 runbook 指针路径、锚点、落点逐条走通`
         + `；R13 alertmanager 的 ${new Set(r.r13.referenced).size} 个接收器引用、`
         + `${new Set(r.r13.alertNames).size} 个 alertname 匹配器、${new Set(r.r13.severities).size} 个 severity 值全部落在规则面上`
-        + `；R14 §5 的 ${r.r14.items}/${r.r14.listItems} 条编号读数全部读进、与看板 ${r.r14.steppedPanels} 个带档位的面板逐档相等，标题里的比较号也一并核过`
+        + `；R14 §5 的 ${r.r14.items}/${r.r14.listItems} 条编号读数全部读进且都落在编号行上、与看板 ${r.r14.steppedPanels} 个带档位的面板逐档相等，标题里的比较号也一并核过`
         + `（红档与规则常数同一口径，${r.r14.noRedRule.length} 条无规则指标只提示）`);
     console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
         + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
