@@ -26,6 +26,7 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ScriptStatementFailedException;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 /**
@@ -107,10 +108,11 @@ class V2MigrationRehearsalIT {
         });
 
         List<String> base = jdbc.queryForList("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> 'flyway_schema_history'", String.class);
-        assertThat(catalog.keySet()).as("每张基表都必须登记").containsAll(base);
-        assertThat(base.stream().filter(catalog::containsKey).toList()).as("登记里不得有不存在的表").containsExactlyInAnyOrderElementsOf(base);
+        // schema_catalog 是基表但按设计不登记自身（与 flyway_schema_history 同属"登记器"）。
+        List<String> businessTables = base.stream().filter(name -> !"schema_catalog".equals(name)).toList();
+        assertThat(businessTables).as("基表集合与登记集合必须一一对应：既不缺登也不多登").containsExactlyInAnyOrderElementsOf(catalog.keySet());
 
-        for (String table : base) {
+        for (String table : businessTables) {
             CatalogRow row = catalog.get(table);
             List<String> columns = columnsByTable.getOrDefault(table, List.of());
             assertThat(columns).as("表 %s 必须真实存在且有列", table).isNotEmpty();
@@ -127,21 +129,23 @@ class V2MigrationRehearsalIT {
     @DisplayName("租户列在真库上拒绝 NULL、隔离两校数据、唯一键拒绝重复授权")
     void tenantColumnEnforcesIsolation() throws SQLException {
         runFixture("db/rehearsal/account-tenant.sql");
-        assertThatThrownBy(() -> runFixture("db/rehearsal/membership-null-tenant.sql")).as("tenant_id NOT NULL 是跨校越权的第一道闸：NULL 必须被数据库拒绝").isInstanceOf(SQLException.class);
+        // ScriptUtils 把底层 SQLException 包成 ScriptStatementFailedException；
+        // NULL tenant_id 是 1048、重复授权是 1062，根因都映射到完整性约束违规。
+        assertThatThrownBy(() -> runFixture("db/rehearsal/membership-null-tenant.sql")).as("tenant_id NOT NULL 是跨校越权的第一道闸：NULL 必须被数据库拒绝").isInstanceOf(ScriptStatementFailedException.class).hasRootCauseInstanceOf(java.sql.SQLIntegrityConstraintViolationException.class);
 
         runFixture("db/rehearsal/membership-tenant-100-a.sql");
         runFixture("db/rehearsal/membership-tenant-200.sql");
         Long tenant100Rows = jdbc.queryForObject("SELECT COUNT(*) FROM tenant_membership WHERE tenant_id = 100", Long.class);
         assertThat(tenant100Rows).as("租户过滤必须只看到本租户的授权").isEqualTo(1L);
 
-        assertThatThrownBy(() -> runFixture("db/rehearsal/membership-tenant-100-b.sql")).as("uk_membership (tenant_id, account_id, role) 必须拒绝重复授权").isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> runFixture("db/rehearsal/membership-tenant-100-b.sql")).as("uk_membership (tenant_id, account_id, role) 必须拒绝重复授权").isInstanceOf(ScriptStatementFailedException.class).hasRootCauseInstanceOf(java.sql.SQLIntegrityConstraintViolationException.class);
     }
 
     @Test
     @DisplayName("全库唯一的外键 fk_credential_account 真的在拦孤儿凭据")
     void foreignKeyRejectsOrphanCredential() throws SQLException {
         runFixture("db/rehearsal/account-credential.sql");
-        assertThatThrownBy(() -> runFixture("db/rehearsal/credential-orphan.sql")).as("凭据不得指向不存在的账号：fk_credential_account 必须拒绝").isInstanceOf(java.sql.SQLIntegrityConstraintViolationException.class);
+        assertThatThrownBy(() -> runFixture("db/rehearsal/credential-orphan.sql")).as("凭据不得指向不存在的账号：fk_credential_account 必须拒绝").isInstanceOf(ScriptStatementFailedException.class).hasRootCauseInstanceOf(java.sql.SQLIntegrityConstraintViolationException.class);
 
         runFixture("db/rehearsal/credential-valid.sql");
         Long passwordCredentials = jdbc.queryForObject("SELECT COUNT(*) FROM credential WHERE kind = 'PASSWORD'", Long.class);

@@ -134,14 +134,15 @@ class V2CutoverRehearsalIT {
     }
 
     private Flyway flyway(String database) {
-        return Flyway.configure().dataSource(jdbcUrlFor(database), MYSQL.getUsername(), MYSQL.getPassword()).locations("classpath:db/migration").table("flyway_schema_history").validateOnMigrate(true).load();
+        // 恢复库是 root 在容器内新建的，feige 用户对它没有授权；容器内 root 口令即 withPassword 的值。
+        return Flyway.configure().dataSource(jdbcUrlFor(database), "root", MYSQL.getPassword()).locations("classpath:db/migration").table("flyway_schema_history").validateOnMigrate(true).load();
     }
 
     private JdbcTemplate jdbcTemplate(String database) {
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("com.mysql.cj.jdbc.Driver");
         dataSource.setUrl(jdbcUrlFor(database));
-        dataSource.setUsername(MYSQL.getUsername());
+        dataSource.setUsername("root");
         dataSource.setPassword(MYSQL.getPassword());
         return new JdbcTemplate(dataSource);
     }

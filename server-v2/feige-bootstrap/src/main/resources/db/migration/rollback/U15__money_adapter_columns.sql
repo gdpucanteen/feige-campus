@@ -16,7 +16,7 @@ ALTER TABLE channel_statement_row
     DROP COLUMN merchant_id;
 
 ALTER TABLE payment_callback_inbox
-    DROP UNIQUE KEY uk_callback_tx_digest,
+    DROP INDEX uk_callback_tx_digest,
     DROP COLUMN note,
     DROP COLUMN raw_state,
     DROP COLUMN payload_digest,
@@ -26,11 +26,11 @@ ALTER TABLE compensation_case
     DROP COLUMN updated_at,
     DROP COLUMN trace_id,
     DROP COLUMN opened_by,
-    DROP UNIQUE KEY uk_compensation_dedupe,
+    DROP INDEX uk_compensation_dedupe,
     DROP COLUMN dedupe_key;
 
 ALTER TABLE settlement_record
-    DROP UNIQUE KEY uk_settlement_unique_key,
+    DROP INDEX uk_settlement_unique_key,
     DROP COLUMN operator_id,
     DROP COLUMN version;
 
