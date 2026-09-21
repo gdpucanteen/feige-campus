@@ -267,3 +267,27 @@ grep -o "void [a-zA-Z]*(" A.java | sed 's/void //;s/(//' | sort > a.txt   （B �
 comm -23 a.txt b.txt / comm -13 …：两边用例名的差集一眼可见。
 命名不同构的方法（casBindsExpectedStateAndVersion vs casForRiderAcceptanceBindsPredicates）
 会同时出现在两个差集里，要按"钉住的是哪条事实"复核，不能只看名字。
+
+================================================================================
+I 段：第七轮（全量补跑 + 新增 V2 迁移门禁），现场树 feige-campus-w2r7 @ e7bab05e
+================================================================================
+
+--- I1 全 reactor 单测（第五轮改动此前只跑到 money，这一步补 web/bootstrap） ---
+mvn -o test   → BUILD SUCCESS，12 个模块
+kernel 21 / contracts 7 / identity 66 / content 98 / social 26 / commerce 57 / money 65 /
+platform 151 / infrastructure 659 / web 409 / bootstrap 109   = 1668 例
+Failures 0 / Errors 0 / Skipped 0
+
+--- I2 新门禁 scripts/v2/check-v2-migrations.mjs ---
+真目录：{"migrations":28,"rollbacks":28,"latest":"V28","ignoredMigrations":0,
+        "ignoredRollbacks":0,"problems":0} → 通过，exit=0
+自证：  --self-test → 9/9 条符合预期（断言的是"命中规则集合 == 期望"，不是"退出码非 0"）
+假门禁点名：scripts/check-migration-consistency.mjs 的目录写死在 V1 的 server/feige-web，
+            对 V2 的读数 "61 migrations, latest V61" 与 server-v2（V1..V28）无关。
+
+--- I3 端到端注入（在 scratch 树对真目录做，每步还原后 git status 为空） ---
+V27 头注释插一行丢 -- 前缀（——⇒ …） → R3 点名"V27 第 28 行"，problems:1，exit=1
+挪走 rollback/U27__*.sql             → rollbacks:27，problems:1，exit=1
+挪走 V21__errand_order_paid_at.sql   → problems:2（R1 版本缺口 + R2 孤儿回滚 U21），exit=1
+全部还原                              → problems:0，通过
+（对照：第一版判据未锚定行首时对真目录报 339 条，全是 COMMENT '中文列说明' 这类合规行。）
