@@ -34,6 +34,8 @@
  *       以及 Grafana provider 的 `options.path`、数据源 `url`，都要在 `docker-v2/docker-compose.yml`
  *       里真有对应服务 / 暴露端口 / 挂载点。立项是本轮真容器负对照：glob 指到没挂载的目录时
  *       Prometheus 装载 **0 条规则**却仍答 `/-/ready` "Server is Ready."（详见 monitoringWiring 注释）。
+ *   R9  看板面板引用了空白指标 → 该面板的 `description` 必须挂 INERT 且**逐个点名**这些指标。
+ *       面板长年 No data 与"这一刻刚好没数据"在 UI 上是同一个样子，而 R6 的标记只到告警列表为止。
  *
  * 用法：
  *   node scripts/v2/check-metric-emission.mjs              # 扫仓，退出码非 0 即阻断
@@ -100,6 +102,11 @@ const walk = (dir, pred, acc = []) => {
 const read = (f) => readFileSync(f, 'utf8').replace(/\r\n?/g, '\n');
 /** 两侧同一个归一口径：点号→下划线、剥掉 registry 会补的 _total。 */
 const norm = (s) => s.replace(/\./g, '_').replace(/_total$/, '');
+/**
+ * 指标名 token：面板表达式与面板 description 必须用**同一个**识别式，否则"点不到名"是正则不一致而不是事实。
+ * 每次现取新对象：带 /g 的正则被复用时 lastIndex 会残留，`.test()` 在两次调用之间能给出不同答案。
+ */
+const metricToken = () => /\b(?:feige_v2|v2)_[a-z0-9_]+\b/g;
 
 // ---------- R1 消费面 ----------
 /**
@@ -229,6 +236,7 @@ function reconcile(repo) {
         r6: ruleInertMarks(repo, gapSet),
         r7: datasourceBinding(repo),
         r8: monitoringWiring(repo),
+        r9: panelInertMarks(repo, gapSet),
         newGaps: gaps.filter((k) => !baseline.has(k)),
         staleBaseline: [...baseline].filter((k) => !gapSet.has(k)),
     };
@@ -386,6 +394,48 @@ function ruleInertMarks(repo, gapSet) {
                 if (blanks.length && !r.inert) out.missing.push(`${who} → ${blanks.join('、')}`);
                 else if (!blanks.length && r.inert) out.stale.push(who);
             }
+        }
+    }
+    return out;
+}
+
+/**
+ * R9：看板面板引用了空白指标 → 该面板的 `description` 必须挂 INERT 且**逐个点名**这些指标。
+ * 与 R6 同源但落点不同：告警列表里"这条永不触发"写在规则旁边，值班翻得到；看板上翻不到——
+ * 面板只会长年 No data，而"No data"和"这一刻刚好没数据 / 查询超时"在 UI 上是同一个样子。
+ * 本轮实测：9 个面板 15 条查询里有 5 个面板引用了 9 个空白指标，原先没有一个面板有 description。
+ * 逐名核对而不是"面板级挂个牌子"：一个面板三条查询各引用不同空白指标时，只写一条等于漏了两条。
+ */
+function panelInertMarks(repo, gapSet) {
+    const out = { missing: [], stale: [], panels: 0, blankPanels: 0 };
+    const dashDir = join(repo, 'docker-v2/monitoring/grafana/dashboards');
+    if (!existsSync(dashDir)) return out;
+    for (const f of walk(dashDir, (p) => /\.json$/.test(p))) {
+        let d;
+        try { d = JSON.parse(read(f)); } catch { continue; }   // 语法错由 R7 的 broken 报，这里不重复报
+        const rel = f.slice(dashDir.length + 1).replace(/\\/g, '/');
+        const panels = (d.panels || []).flatMap((p) => (p.panels ? [p, ...p.panels] : [p]));
+        for (const p of panels) {
+            if (!(p.targets || []).length) continue;
+            out.panels++;
+            const names = [...(p.targets || []).map((t) => t.expr || '').join(' ')
+                .matchAll(metricToken())].map((m) => norm(m[0]));
+            const blanks = [...new Set(names.filter((k) => gapSet.has(k)))];
+            const desc = p.description || '';
+            const named = new Set([...desc.matchAll(metricToken())].map((m) => norm(m[0])));
+            const who = `${rel} · ${p.title || p.id}`;
+            if (!blanks.length) {
+                if (/INERT/.test(desc) && named.size) {
+                    out.stale.push(`${who}：标了 INERT 但它引用的指标都已有发射点（${[...named].join('、')}）`);
+                }
+                continue;
+            }
+            out.blankPanels++;
+            const uncovered = blanks.filter((k) => !named.has(k));
+            if (!/INERT/.test(desc)) out.missing.push(`${who}：引用 ${blanks.length} 个空白指标却没有 INERT 说明（${blanks.join('、')}）`);
+            else if (uncovered.length) out.missing.push(`${who}：description 没点到 ${uncovered.join('、')}`);
+            const ghost = [...named].filter((k) => !blanks.includes(k));
+            if (ghost.length) out.stale.push(`${who}：description 点了 ${ghost.join('、')}，但它不是本面板的空白指标（补了发射点或写错名）`);
         }
     }
     return out;
@@ -566,7 +616,46 @@ const FIXTURES = [
     { id: 'R8 目标用块写法、且没有 rule_files → 读不到就是分母为 0，必须红而不是静默绿', obs: '', java: 'class T{}\n',
       prom: 'scrape_configs:\n  - job_name: block\n    static_configs:\n      - targets:\n        - "backend:8082"\n',
       expectR8: E8({ denominator: 2, targets: 0 }) },
+    // R9：面板引用空白指标时 description 必须挂 INERT 并逐个点名（No data 不会自己解释自己）。
+    { id: 'R9 面板引用空白指标且没有 description → 报缺（本轮真缺陷的形状）', obs: gapRow(), java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus'), dashboard: dashBlank('sum(feige_v2_fixture_metric)', null),
+      expectGaps: ['feige_v2_fixture_metric'], expectR9: { missing: 1, stale: 0, panels: 1, blankPanels: 1 } },
+    { id: 'R9 同一条按规范写了 INERT 并点到名字 → 双向都绿', obs: gapRow(), java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus'),
+      dashboard: dashBlank('feige_v2_fixture_metric', 'INERT：feige_v2_fixture_metric 尚无发射点（owner：fixture）'),
+      expectGaps: ['feige_v2_fixture_metric'], expectR9: { missing: 0, stale: 0, panels: 1, blankPanels: 1 } },
+    { id: 'R9 逐名核对：两个空白指标只点到一个 → 另一个仍报缺',
+      obs: gapRow() + gapRow('feige_v2_fixture_other'), java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus'),
+      dashboard: dashBlank('feige_v2_fixture_metric + feige_v2_fixture_other', 'INERT：feige_v2_fixture_metric 无发射点'),
+      expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_other'],
+      expectR9: { missing: 1, stale: 0, panels: 1, blankPanels: 1 } },
+    { id: 'R9 指标其实已有发射点却还挂着 INERT 说明 → 反向红（说明会腐烂）', obs: gapRow(),
+      java: 'import io.micrometer.core.instrument.Gauge;\nGauge.builder("feige.v2.fixture.metric", o, f);\n',
+      provisioning: PROV('feige-v2-prometheus'),
+      dashboard: dashBlank('feige_v2_fixture_metric', 'INERT：feige_v2_fixture_metric 无发射点'),
+      expectGaps: [], expectR9: { missing: 0, stale: 1, panels: 1, blankPanels: 0 } },
+    { id: 'R9 点了一个不属于本面板的名字 → 也算腐烂（别的屏的账不算在这块屏上）', obs: gapRow(), java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus'),
+      dashboard: dashBlank('feige_v2_fixture_metric', 'INERT：feige_v2_fixture_metric、feige_v2_elsewhere_total 无发射点'),
+      expectGaps: ['feige_v2_fixture_metric'], expectR9: { missing: 0, stale: 1, panels: 1, blankPanels: 1 } },
 ];
+
+/** OBSERVABILITY §7 表里的一行 = 把名字放进消费面（R1），于是它成为"缺口"，R9 才有账可对。 */
+function gapRow(name) {
+    return `| \`${(name || 'feige_v2_fixture_metric')}_total\` | Gauge | — | x |\n`;
+}
+
+/** 一个面板、一条查询的看板；desc 传 null 即"值班只会看到 No data"那种坏形状。 */
+function dashBlank(expr, desc) {
+    return JSON.stringify({
+        panels: [{
+            id: 1, title: 'p', ...(desc ? { description: desc } : {}),
+            datasource: { type: 'prometheus', uid: 'feige-v2-prometheus' },
+            targets: [{ refId: 'A', expr: String(expr) }],
+        }],
+    });
+}
 
 /** R8 期望值：六类计数默认 0，只写要检出的那一类；targets/services 是分母，单独断言。 */
 function E8(over) {
@@ -727,6 +816,23 @@ function selfTest() {
                 + `（期望 ${JSON.stringify(fx.expectR8)}）`
                 + (ok8 ? '' : ` ${JSON.stringify({ badHost: r.r8.badHost, badPort: r.r8.badPort, rule: r.r8.ruleProblems, dash: r.r8.dashProblems, ds: r.r8.dsProblems, den: r.r8.denominator })}`));
         }
+        if (fx.expectR9) {
+            const got = { missing: r.r9.missing.length, stale: r.r9.stale.length, panels: r.r9.panels, blankPanels: r.r9.blankPanels };
+            const want = { missing: fx.expectR9.missing, stale: fx.expectR9.stale, panels: fx.expectR9.panels, blankPanels: fx.expectR9.blankPanels };
+            const ok9 = JSON.stringify(got) === JSON.stringify(want);
+            if (!ok9) failed++;
+            console.log(`  ${ok9 ? '✓' : '✗'} R9 面板说明 ${JSON.stringify(got)}（期望 ${JSON.stringify(want)}）`
+                + (ok9 ? '' : ` ${JSON.stringify({ missing: r.r9.missing, stale: r.r9.stale })}`));
+            if (/INERT/.test(fx.dashboard || '')) {
+                // 判别力自证：把 description 摘掉，红因必须跟着变（否则 R9 只是在数面板，不在看说明）
+                const bare = reconcile(scratchRepo({ ...fx, dashboard: fx.dashboard.replace(/,"description":"[^"]*"/, '') }));
+                const bites = want.stale > 0
+                    ? bare.r9.stale.length === 0                     // 反向样本：摘掉说明，"腐烂"这条就不该再响
+                    : bare.r9.missing.length > 0;                    // 正向样本：摘掉说明，"没说明"必须报出来
+                console.log(`  ${bites ? '✓' : '✗'} 变异（摘掉 description）后 R9 红因随之改变：missing=${bare.r9.missing.length} stale=${bare.r9.stale.length}`);
+                if (!bites) failed++;
+            }
+        }
         if (fx.java.includes('feige.v2.fixture.metric')) {
             // 判别力自证：把发射名改掉，缺口必须出现，否则这条规则是空转的绿
             const broken = scratchRepo({ ...fx, java: fx.java.replaceAll('fixture.metric', 'renamed.metric') });
@@ -764,7 +870,7 @@ function selfTest() {
         console.error(`--self-test 失败 ${failed} 项：门禁自己不可信，拒绝用于判定`);
         process.exit(1);
     }
-    console.log('--self-test 通过（R1–R8 各有承重样本，另有两类变异自证：改发射名 / 删数据源 uid 行）');
+    console.log('--self-test 通过（R1–R9 各有承重样本，另有三类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description）');
 }
 
 if (process.argv.includes('--self-test')) {
@@ -805,24 +911,32 @@ if (process.argv.includes('--self-test')) {
     for (const k of r.r8.ruleProblems) console.error(`R8 规则文件装载面断裂：${k}`);
     for (const k of r.r8.dashProblems) console.error(`R8 看板供给面断裂：${k}`);
     for (const k of r.r8.dsProblems) console.error(`R8 Grafana 数据源 url 指向不通：${k}`);
+    for (const k of r.r9.missing) console.error(`R9 面板引用了空白指标却没有逐名说明（值班只会看到 No data）：${k}`);
+    for (const k of r.r9.stale) console.error(`R9 面板 description 里的 INERT 说明已不成立，请删掉或改名：${k}`);
     if (r.r7.templated.length) {
         console.log(`R7 提示：${r.r7.templated.length} 条查询用变量引用数据源，不判定 uid（逐条列出）：`);
         for (const k of r.r7.templated) console.log(`  ${k}`);
     }
-    const r8Bad = r.r8.badHost.length + r.r8.badPort.length + r.r8.ruleProblems.length
-        + r.r8.dashProblems.length + r.r8.dsProblems.length + r.r8.denominator.length;
-    if (r.newGaps.length || r.staleBaseline.length || r5.missing.length || r5.extra.length || r5.noSection
-        || r.r6.missing.length || r.r6.stale.length
-        || r.r7.unnamed.length || r.r7.nameAsUid.length || r.r7.unknown.length || r.r7.unused.length || r.r7.broken.length
-        || r8Bad) {
-        console.error('指标发射面对账失败。缺口侧：补发射点或在 KNOWN_UNEMITTED 登记 owner；'
-            + '规则侧：补/删 `# INERT`；看板侧：把 provisioning 的 uid 与面板引用改到一致；'
+    const bad = {
+        R4: r.newGaps.length + r.staleBaseline.length,
+        R5: r5.missing.length + r5.extra.length + (r5.noSection ? 1 : 0),
+        R6: r.r6.missing.length + r.r6.stale.length,
+        R7: r.r7.unnamed.length + r.r7.nameAsUid.length + r.r7.unknown.length + r.r7.unused.length + r.r7.broken.length,
+        R8: r.r8.badHost.length + r.r8.badPort.length + r.r8.ruleProblems.length
+            + r.r8.dashProblems.length + r.r8.dsProblems.length + r.r8.denominator.length,
+        R9: r.r9.missing.length + r.r9.stale.length,
+    };
+    if (Object.values(bad).some((n) => n)) {
+        console.error(`按规则计的红数：${Object.entries(bad).filter(([, n]) => n).map(([k, n]) => `${k}=${n}`).join(' ')}`);
+        console.error('指标发射面对账失败。缺口侧：补发射点或在 KNOWN_UNEMITTED 登记 owner；规则侧：补/删 `# INERT`；'
+            + '看板侧：把 provisioning 的 uid 与面板引用改到一致、空白指标在面板 description 里逐名点名；'
             + '接线侧：把 prometheus.yml / provisioning 与 docker-compose.yml 的服务名、端口、挂载点对齐（每条报错都写了修法）。');
         process.exit(1);
     }
     console.log(`通过：缺口与基线逐名一致（${r.gaps.length} 个），告警/看板/发布门禁没有清单外的空白指标`
         + `；${r.r6.total} 条告警规则逐条核过，引用缺口的都已标 # INERT`
-        + `；看板 ${r.r7.panels} 面板 / ${r.r7.queries} 条查询引用的数据源 uid 全部显式声明（${r.r7.referenced.join('、') || '无引用'}）`);
+        + `；看板 ${r.r7.panels} 面板 / ${r.r7.queries} 条查询引用的数据源 uid 全部显式声明（${r.r7.referenced.join('、') || '无引用'}）`
+        + `；${r.r9.blankPanels}/${r.r9.panels} 个面板引用空白指标，description 已逐个点名`);
     console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
         + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
         + ` · ${r.r8.dashPaths.length} 个 provider path 挂上且有看板 · ${r.r8.dsUrls.length} 个数据源 url 指向真服务`);

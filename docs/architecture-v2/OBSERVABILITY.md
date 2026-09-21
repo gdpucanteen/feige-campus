@@ -183,7 +183,9 @@ R6 逐条核对告警规则：引用了缺口的规则必须挂 `# INERT` 注释
 R7 核对看板与 provisioning 的数据源绑定（`datasource.uid` 必须显式声明，见 `docker-v2/README.md` 第 8 节实测）。
 R8 核对监控接线：`prometheus.yml` 的抓取目标与 `rule_files`、Grafana 的 provider path 与数据源 url，
 都要与 `docker-v2/docker-compose.yml` 的服务名/端口/挂载点对得上——这类断裂在 promtool 和
-Prometheus 自己的 `/-/ready` 上**全都表现为正常**，所以只能由门禁钉）。
+Prometheus 自己的 `/-/ready` 上**全都表现为正常**，所以只能由门禁钉。
+R9 核对看板面板：引用了缺口的面板必须在 `description` 里挂 INERT 并逐个点名（反过来缺口补了发射点、
+说明还留着也红）——因为 `No data` 与"这一刻刚好没数据"在 UI 上是同一个样子。
 `--dump` 逐名打印三个集合及其出处，`--self-test` 用临时目录里的假仓自证每条规则都有牙。
 
 现读事实（HEAD 上跑该脚本可复现；文件数、面板数这类分母每次由脚本现数并打印，不抄在这里）：
@@ -229,11 +231,13 @@ Prometheus 自己的 `/-/ready` 上**全都表现为正常**，所以只能由�
   跑法与实测读数见 `docker-v2/README.md` §8。
 * 空白指标在规则旁逐条挂 `# INERT` 注释（门禁 R6 双向钉）：值班翻告警列表时，"这条永不触发"
   得写在那条规则上，而不是只写在本文的一张总表里。
-* 看板与接线也进了同一份门禁（R7/R8）：`datasource.uid` 必须显式钉住，`prometheus.yml` 的每个目标
-  主机名/端口与 `rule_files` glob 必须在 `docker-v2/docker-compose.yml` 里对得上。
+* 看板与接线也进了同一份门禁（R7/R8/R9）：`datasource.uid` 必须显式钉住，`prometheus.yml` 的每个目标
+  主机名/端口与 `rule_files` glob 必须在 `docker-v2/docker-compose.yml` 里对得上，
+  引用空白指标的面板必须在 `description` 里逐名点名。
   R7 钉的是本轮**真抓到的缺陷**（看板 9 个面板全报 "Data source not found"，已修）；
-  R8 钉的是一类**用负对照证明存在**的断裂（仓内目前接线是对的，没有现症）：
-  这两种情况**都不会让 promtool 或 Prometheus 的健康端点报错**（实测：`rule_files` 落空时进程 Ready、
+  R8 钉的是一类**用负对照证明存在**的断裂（仓内目前接线是对的，没有现症）；
+  R9 钉的是本轮**实测的第二处**：5 个面板引用 9 个空白指标，原先没有一个面板有 description。
+  前两种情况**都不会让 promtool 或 Prometheus 的健康端点报错**（实测：`rule_files` 落空时进程 Ready、
   `/api/v1/rules` 返回 0 组），而它们决定了切换窗口那块屏上到底有没有东西。读数和复现命令见 `docker-v2/README.md` §8。
 
 §3 侧同时量出**这张表自己偏大**（现读口径：把 §3 的反引号名逐个去规则/看板/k8s 门禁/发布门禁四个面里找）：

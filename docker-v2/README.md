@@ -255,6 +255,10 @@ node scripts/v2/check-metric-emission.mjs --dump     # 逐名打印发射面/缺
   以及 Grafana provider 的 `options.path`、数据源 `url`，都要与本文件的 `docker-v2/docker-compose.yml`
   对得上（服务存在、端口被 expose/ports 声明、挂载目标一致、目录里有非空文件）。
   理由见第 8 节：这些断裂在 promtool、Prometheus 自己的健康检查里**全都表现为正常**。
+* **R9 面板逐名说明**：面板表达式引用了空白指标时，该面板的 `description` 必须挂 `INERT` 并**逐个点名**这些指标
+  （反过来，指标补了发射点却还留着说明也红）。看板上的 `No data` 与"这一刻刚好没数据"在 UI 上同一个样子，
+  R6 那种写在规则旁边的标记到这里就够不着了。现读：9 个面板 15 条查询里 **5 个面板引用了 9 个空白指标**，
+  已全部补上 description（Grafana 60 秒后热加载，`/api/dashboards/uid/feige-v2-cutover` 回读到 5/9 带说明）。
 
 > 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
 > 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，
