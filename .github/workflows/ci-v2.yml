@@ -136,6 +136,7 @@ jobs:
       # --require-suffix=IT 是必需的：只跑过单测的树上 bootstrap 也有 169 例、模块名也对，
       # 光看例数会过关（本轮本地仿真真撞到这一条）。
       - name: IT 真的跑到了例数（不是 BUILD SUCCESS 的空转）
+        if: always()
         working-directory: .
         run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --min-tests=150 --since="$(cat "$RUNNER_TEMP/since.txt")"
 
