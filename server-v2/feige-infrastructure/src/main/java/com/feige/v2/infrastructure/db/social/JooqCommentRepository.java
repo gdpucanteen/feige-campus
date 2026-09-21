@@ -251,7 +251,12 @@ public final class JooqCommentRepository implements CommentRepository {
         return cipher.decryptToText(ciphertext, bodyAad(commentId));
     }
 
-    static String bodyAad(PublicId commentId) {
+    /**
+     * 评论正文密文的唯一 AAD 出口（W8-E2E-P0-4）：本类是这张列的<b>唯一写入方</b>，
+     * 库里每一行密文都带着这套 AAD；读取方（content 上下文的评论线程适配器）必须委托本出口，
+     * 否则同一列密文两套 AAD，详情页带评论必 500。
+     */
+    public static String bodyAad(PublicId commentId) {
         return "social:comment:" + commentId.value() + ":body";
     }
 
