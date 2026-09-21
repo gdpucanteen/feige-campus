@@ -77,7 +77,10 @@ const RULES = [
     },
     {
         id: 'LEGACY_BUILD_TASK',
-        pattern: /(^|[\s>/-])(cd\s+server\b|\.\/server\/|module>feige-(common|service|web)\b|apps\/admin\/src\/api\/modules)/gm,
+        // 用 (?![\w-]) 而不是 \b：\b 在 "server" 后遇到 "-" 也算边界 ⇒ `cd server-v2`（V2 自己的
+        // 构建目录）会被判成"CI 仍指向旧后端任务"。同类：`module>feige-web-v2` 也会被放过界。
+        // 由 --selftest 的干净对照抓到（2026-09-21），改前该正例是误报。
+        pattern: /(^|[\s>/-])(cd\s+server(?![\w-])|\.\/server\/|module>feige-(common|service|web)(?![\w-])|apps\/admin\/src\/api\/modules)/gm,
         message: 'CI/构建仍指向旧后端任务',
         appliesTo: (file) => file.startsWith('.github') || file === 'package.json' || file === 'pnpm-workspace.yaml'
             || file === 'turbo.json' || file.endsWith('.sh') || file.endsWith('.yml') || file.endsWith('.yaml'),
@@ -157,13 +160,113 @@ const hits = [];
 const scanned = [];
 let exempted = 0;
 
-function record(rel, ruleId, line, text) {
-    if (exempt(rel, ruleId)) {
-        exempted += 1;
-        return;
-    }
-    hits.push({ rule: ruleId, file: rel, line, text });
+/** 规则引擎（纯函数）：对"相对路径 + 文件内容"施加全部 RULES，返回未过滤的命中。 */
+function analyzeText(rel, content) {
+    const found = [];
+    content.split('\n').forEach((line, index) => {
+        if (/^\s*(\/\/|--|\*|#)\s*TODO\s*(移除|remove)/i.test(line)) {
+            return;
+        }
+        for (const rule of RULES) {
+            if (rule.appliesTo && !rule.appliesTo(rel)) {
+                continue;
+            }
+            rule.pattern.lastIndex = 0;
+            if (rule.pattern.test(line)) {
+                found.push({ rule: rule.id, file: rel, line: index + 1, text: line.trim().slice(0, 160) });
+            }
+        }
+    });
+    return found;
 }
+
+/** 命中按豁免名单分流：kept 才计入红，dropped 只计数（不静默放过）。 */
+function scan(rel, content) {
+    const raw = analyzeText(rel, content);
+    const kept = [];
+    const dropped = [];
+    for (const h of raw) {
+        (exempt(h.file, h.rule) ? dropped : kept).push(h);
+    }
+    return { kept, dropped };
+}
+
+/**
+ * --selftest：给规则引擎喂已知坏样本，断言**每条规则都能被抓到**，并配干净对照防误报。
+ *
+ * 为什么必须有：本门禁原先把 `--selftest` 当不认识的旗标（带不带输出逐字节相同、都 exit 0），
+ * 于是"有自证"这件事是假的 —— 台账 §20 就被骗过一次。规则是 9 条正则，正则腐烂
+ * （改一个字符、加一个转义）在本仓是历史 P0 来源，而这正是唯一能机器发现它的地方。
+ * 夹具是内联字符串，不落磁盘、不碰仓库树。
+ */
+const SELFTEST = process.argv.includes('--selftest');
+
+const BAD_FIXTURES = [
+    ['server-v2/demo/src/Demo.java', '@GetMapping("/v1/users/list")\n', 'V1_ROUTE'],
+    ['server-v2/demo/src/Legacy.java', 'public class V1OrderService {\n', 'V1_CLASS'],
+    ['server-v2/demo/src/Db.java', 'url: jdbc:mysql://10.0.0.1:3306/feige_campus?useSSL=false\n', 'LEGACY_DB_ONLINE'],
+    ['server-v2/demo/src/Mq.java', 'String q = "feige.payment.callback.queue";\n', 'LEGACY_QUEUE'],
+    ['server-v2/demo/src/Imp.java', 'import com.feige.web.OrderService;\n', 'LEGACY_PACKAGE_REF'],
+    ['server-v2/demo/src/Switch.java', 'feige.dual-read.enabled=true\n', 'DUAL_MODE'],
+    ['server-v2/demo/src/Op.java', 'void rollback_to_v1() { }\n', 'ROLLBACK_TO_V1'],
+    ['scripts/v2/build-demo.sh', 'cd server && ./mvnw package\n', 'LEGACY_BUILD_TASK'],
+    ['scripts/v2/build-modules.sh', 'module>feige-web\n', 'LEGACY_BUILD_TASK'],
+    ['scripts/v2/migration-x.mjs', '// V1 compatibility shim for old clients\n', 'MISSING_REMOVE_MARKER'],
+];
+
+const CLEAN_FIXTURES = [
+    ['server-v2/demo/src/Ok.java', '@GetMapping("/v2/users/list")\n', 'V1_ROUTE'],
+    ['server-v2/demo/src/V2Svc.java', 'public class V2OrderService {\n', 'V1_CLASS'],
+    ['server-v2/demo/src/OkDb.java', 'url: jdbc:mysql://10.0.0.1:3306/feige_campus_v2\n', 'LEGACY_DB_ONLINE'],
+    ['server-v2/demo/src/OkMq.java', 'String q = "feige.v2.payment.callback.queue";\n', 'LEGACY_QUEUE'],
+    ['server-v2/demo/src/OkPkg.java', 'import com.feige.v2.web.OrderService;\n', 'LEGACY_PACKAGE_REF'],
+    ['server-v2/demo/src/OkSw.java', 'feige.v2.read.enabled=true\n', 'DUAL_MODE'],
+    ['scripts/v2/build-ok.sh', 'cd server-v2 && ./mvnw package\n', 'LEGACY_BUILD_TASK'],
+    ['scripts/v2/build-modules-ok.sh', 'module>feige-web-v2\n', 'LEGACY_BUILD_TASK'],
+    ['scripts/v2/migration-ok.mjs', '// compat 兼容层，REMOVE_AFTER_CUTOVER=2026-12-31 到期删除\n', 'MISSING_REMOVE_MARKER'],
+    // 显式"TODO 移除"标注行按设计整行跳过（0A.1 的豁免形状）
+    ['server-v2/demo/src/Todo.java', '// TODO 移除 v1 依赖后删除本行\n', null],
+];
+
+function runSelftest() {
+    let fail = 0;
+    const say = (ok, msg) => { if (!ok) fail += 1; console.log(`${ok ? 'OK  ' : 'FAIL'} ${msg}`); };
+
+    // 覆盖面对账：规则表里每一条都必须有坏样本，否则加一条规则就悄悄没人验过
+    const covered = new Set(BAD_FIXTURES.map(([, , rule]) => rule));
+    const ruleIds = RULES.map((r) => r.id);
+    const missing = ruleIds.filter((id) => !covered.has(id));
+    say(missing.length === 0,
+        `每条规则都有坏样本（规则 ${ruleIds.length} 条 / 覆盖 ${covered.size} 条`
+        + (missing.length ? `，缺：${missing.join(', ')}` : '）'));
+
+    for (const [rel, content, rule] of BAD_FIXTURES) {
+        const { kept } = scan(rel, content);
+        const hit = kept.filter((h) => h.rule === rule);
+        say(hit.length > 0, `坏样本被抓到 ${rule}: ${rel}`);
+        if (hit.length === 0) console.log(`     实际 kept=[${kept.map((h) => h.rule).join(', ') || '空'}]`);
+    }
+    for (const [rel, content, rule] of CLEAN_FIXTURES) {
+        const { kept } = scan(rel, content);
+        if (rule === null) {
+            say(kept.length === 0, `干净对照不产生任何命中: ${rel}`);
+            continue;
+        }
+        const hit = kept.filter((h) => h.rule === rule);
+        say(hit.length === 0, `干净对照不误报 ${rule}: ${rel}`);
+        if (hit.length) console.log(`     误报于 line ${hit[0].line}: ${hit[0].text}`);
+    }
+    // 豁免必须是"点名放过"而不是"整条规则失效"：同一段坏文本，换了豁免路径就该从 kept 进 dropped
+    const exRel = 'scripts/v2/assert-v2-only.mjs';
+    const { kept, dropped } = scan(exRel, '@GetMapping("/v1/users/list")\n');
+    say(kept.length === 0 && dropped.length > 0,
+        `豁免按文件+规则生效（kept=${kept.length} dropped=${dropped.length}）: ${exRel}`);
+
+    console.log(fail ? `[assert-v2-only] --selftest 失败 ${fail} 项` : '[assert-v2-only] --selftest 通过');
+    process.exit(fail ? 1 : 0);
+}
+
+if (SELFTEST) runSelftest();
 
 for (const dir of scopeDirs()) {
     for (const file of walk(dir)) {
@@ -188,21 +291,9 @@ for (const dir of scopeDirs()) {
         } catch {
             continue;
         }
-        const lines = content.split('\n');
-        lines.forEach((line, index) => {
-            if (/^\s*(\/\/|--|\*|#)\s*TODO\s*(移除|remove)/i.test(line)) {
-                return;
-            }
-            for (const rule of RULES) {
-                if (rule.appliesTo && !rule.appliesTo(rel)) {
-                    continue;
-                }
-                rule.pattern.lastIndex = 0;
-                if (rule.pattern.test(line)) {
-                    record(rel, rule.id, index + 1, line.trim().slice(0, 160));
-                }
-            }
-        });
+        const { kept, dropped } = scan(rel, content);
+        exempted += dropped.length;
+        hits.push(...kept);
     }
 }
 
@@ -212,17 +303,9 @@ for (const file of ROOT_FILES) {
         continue;
     }
     const content = readFileSync(path, 'utf8');
-    content.split('\n').forEach((line, index) => {
-        for (const rule of RULES) {
-            if (rule.appliesTo && !rule.appliesTo(file)) {
-                continue;
-            }
-            rule.pattern.lastIndex = 0;
-            if (rule.pattern.test(line)) {
-                record(file, rule.id, index + 1, line.trim().slice(0, 160));
-            }
-        }
-    });
+    const { kept, dropped } = scan(file, content);
+    exempted += dropped.length;
+    hits.push(...kept);
 }
 
 const byRule = new Map();
