@@ -3221,7 +3221,8 @@ export interface components {
             /** Format: int64 */
             reportedCount?: number;
             bodyVisibleToReviewer?: boolean;
-            submittedAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 事实列是 V22 加的 content.submitted_at DATETIME(6) NULL：该列落地之前的历史行没有这个事实，所以不在 required 里（页面按「未记录」读，不是按 0 时刻读） */
+            submittedAt?: components["schemas"]["DateTimeRfc3339"];
             reviewedAt?: components["schemas"]["DateTimeRfc3339"];
         };
         AdminContentListResponse: {
@@ -3348,7 +3349,8 @@ export interface components {
             audience: "ALL" | "VERIFIED_ONLY" | "BOARD_ONLY";
             /** Format: int64 */
             version?: number;
-            publishedAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 事实列是 announcement.publish_at DATETIME(6) NULL——DRAFT（含 publishImmediately=false 那条路）没有发布时刻，所以这一格不在 required 里：写成必发等于要求服务端替一条没发生过的事出时间戳 */
+            publishedAt?: components["schemas"]["DateTimeRfc3339"];
             offlineAt?: components["schemas"]["DateTimeRfc3339"];
         };
         AnnouncementListResponse: {

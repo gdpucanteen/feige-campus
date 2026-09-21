@@ -1,0 +1,69 @@
+契约 required 且非枚举的格：62 枚（行含行内一层 $ref；分母由契约派生）
+
+=== 有保证：39 行 ===
+  Activity.id ← V2AdminReadController.java#ActivityView[0] 有保证   row.recordId().value()
+  AdminActionReceipt.auditLogId ← V2AdminModerationController.java#ActionReceipt[3] 有保证   entry.id().value()
+  AdminActionReceipt.auditLogId ← V2AdminModerationController.java#ActionReceipt[3] 有保证   entry.id().value()
+  AdminActionReceipt.auditLogId ← V2AdminOrderController.java#ActionReceipt[3] 有保证   entry.id().value()
+  AdminActionReceipt.receiptId ← V2AdminModerationController.java#ActionReceipt[0] 有保证   result.contentId().value()
+  AdminActionReceipt.receiptId ← V2AdminModerationController.java#ActionReceipt[0] 有保证   targetAccountId.value()
+  AdminActionReceipt.receiptId ← V2AdminOrderController.java#ActionReceipt[0] 有保证   body.orderId().value()
+  AdminContentRecord.collapsed ← V2AdminReadController.java#AdminContentView[9] 有保证(原生类型)   Boolean.TRUE.equals(boolField(row, "collapsed"))
+  AdminContentRecord.contentId ← V2AdminReadController.java#AdminContentView[0] 有保证   row.recordId().value()
+  AdminContentRecord.pinned ← V2AdminReadController.java#AdminContentView[8] 有保证(原生类型)   Boolean.TRUE.equals(boolField(row, "pinned"))
+  AdminContentRecord.tenantId ← V2AdminReadController.java#AdminContentView[1] 有保证   V2Wire.tenant(row.tenantId())
+  AdminOrderRecord.orderId ← V2AdminReadController.java#AdminOrderView[0] 有保证   row.recordId().value()
+  AdminOrderRecord.tenantId ← V2AdminReadController.java#AdminOrderView[2] 有保证   V2Wire.tenant(row.tenantId())
+  AdminStatsOverview.rangeDays ← V2AdminReadController.java#StatsOverviewView[3] 有保证(原生类型)   rangeDays
+  AdminStatsOverview.tenantId ← V2AdminReadController.java#StatsOverviewView[1] 有保证   V2Wire.tenant(actor.tenantId())
+  AdminUserRecord.tenantId ← V2AdminReadController.java#AdminUserView[1] 有保证   V2Wire.tenant(row.tenantId())
+  AdminUserRecord.userId ← V2AdminReadController.java#AdminUserView[0] 有保证   row.recordId().value()
+  Announcement.id ← V2AdminOperationController.java#AnnouncementView[0] 有保证   a.id().value()
+  …另 21 行
+
+=== 可空裸读：13 行 ===
+  Activity.endsAt ← V2AdminReadController.java#ActivityView[5] 可空裸读   instant(row, "endsAt")
+  Activity.startsAt ← V2AdminReadController.java#ActivityView[4] 可空裸读   instant(row, "startsAt")
+  Activity.title ← V2AdminReadController.java#ActivityView[2] 可空裸读   field(row, "title")
+  AdminContentRecord.submittedAt ← V2AdminReadController.java#AdminContentView[4] 可空裸读   instant(row, "submittedAt")
+  AdminOrderRecord.amountMinor ← V2AdminReadController.java#AdminOrderView[4] 可空裸读   longField(row, "amountMinor")
+  AdminOrderRecord.currency ← V2AdminReadController.java#AdminOrderView[5] 可空裸读   field(row, "currency")
+  Announcement.publishedAt ← V2AdminReadController.java#AnnouncementView[4] 可空裸读   instant(row, "publishedAt")
+  Announcement.title ← V2AdminReadController.java#AnnouncementView[2] 可空裸读   field(row, "title")
+  Board.name ← V2AdminReadController.java#BoardView[2] 可空裸读   field(row, "name")
+  Course.code ← V2AdminReadController.java#CourseView[2] 可空裸读   field(row, "code")
+  Course.name ← V2AdminReadController.java#CourseView[3] 可空裸读   field(row, "name")
+  PageTemplate.key ← V2AdminReadController.java#PageTemplateView[2] 可空裸读   field(row, "key")
+  Rating.targetId ← V2AdminReadController.java#RatingView[3] 可空裸读   field(row, "targetId")
+
+=== 读不懂：27 行 ===
+  AdminActionReceipt.action ← V2AdminModerationController.java#ActionReceipt[1] 读不懂   body.action().name()
+  AdminActionReceipt.action ← V2AdminModerationController.java#ActionReceipt[1] 读不懂   body.action().name()
+  AdminActionReceipt.action ← V2AdminOrderController.java#ActionReceipt[1] 读不懂   body.action().name()
+  AdminActionReceipt.occurredAt ← V2AdminModerationController.java#ActionReceipt[6] 读不懂   entry.occurredAt()
+  AdminActionReceipt.occurredAt ← V2AdminModerationController.java#ActionReceipt[6] 读不懂   entry.occurredAt()
+  AdminActionReceipt.occurredAt ← V2AdminOrderController.java#ActionReceipt[6] 读不懂   entry.occurredAt()
+  AdminOrderRecord.createdAt ← V2AdminReadController.java#AdminOrderView[6] 读不懂   row.createdAt()
+  AdminStatsOverview.generatedAt ← V2AdminReadController.java#StatsOverviewView[0] 读不懂   to
+  AdminStatsOverview.totals ← V2AdminReadController.java#StatsOverviewView[4] 读不懂   totals
+  AdminUserRecord.registeredAt ← V2AdminReadController.java#AdminUserView[7] 读不懂   row.createdAt()
+  Announcement.publishedAt ← V2AdminOperationController.java#AnnouncementView[5] 读不懂   a.publishAt()
+  Announcement.title ← V2AdminOperationController.java#AnnouncementView[2] 读不懂   a.title()
+  AuditLog.action ← V2AdminReadController.java#AuditLogView[4] 读不懂   entry.action()
+  AuditLog.occurredAt ← V2AdminReadController.java#AuditLogView[11] 读不懂   entry.occurredAt()
+  AuthorSnapshotPublic.authorId ← V2AdminReadController.java#AuthorSnapshotPublicView[0] 读不懂   accountId
+  AuthorSnapshotPublic.handle ← V2AdminReadController.java#AuthorSnapshotPublicView[1] 读不懂   snapshot.handle()
+  CourseImportReceipt.jobId ← V2AdminOrderController.java#ImportReceiptView[0] 读不懂   summary.batchKey()
+  CourseImportReceipt.totalRows ← V2AdminOrderController.java#ImportReceiptView[2] 读不懂   (long) summary.rowsSeen()
+  ExportJob.resource ← V2AdminOperationController.java#ExportJobView[1] 读不懂   body.resource().name()
+  Feedback.createdAt ← V2AdminOperationController.java#FeedbackView[5] 读不懂   t.createdAt()
+  Feedback.createdAt ← V2AdminReadController.java#FeedbackView[4] 读不懂   row.createdAt()
+  Rating.createdAt ← V2AdminModerationController.java#RatingView[8] 读不懂   rating.createdAt()
+  Rating.createdAt ← V2AdminReadController.java#RatingView[6] 读不懂   row.createdAt()
+  Rating.scoreBps ← V2AdminModerationController.java#RatingView[5] 读不懂   scoreBps(rating.score())
+  Rating.scoreBps ← V2AdminReadController.java#RatingView[4] 读不懂   scoreBps
+  SchoolAccessPolicy.updatedAt ← V2AdminVerificationController.java#AccessPolicyView[5] 读不懂   policy.updatedAt()
+  StudentVerification.submittedAt ← V2AdminVerificationController.java#VerificationView[5] 读不懂   v.submittedAt()
+
+=== 无人发：0 行 ===
+

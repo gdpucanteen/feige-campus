@@ -111,8 +111,40 @@ class V2AdminReadControllerTest {
                 fields.add(new AdminField("kind", "POST", false));
                 fields.add(new AdminField("submittedAt", "2026-03-01T08:30:00", false));
             }
-            case "/orders" -> fields.add(new AdminField("bizType", "ERRAND", false));
+            case "/orders" -> {
+                fields.add(new AdminField("bizType", "ERRAND", false));
+                fields.add(new AdminField("amountMinor", "1200", false));
+                fields.add(new AdminField("currency", "CNY", false));
+            }
             case "/feedback" -> fields.add(new AdminField("category", "BUG", false));
+            // §76 起这些格过了"到场闸"：夹具得给出该 subject 的那几枚事实列。
+            // 刻意逐 subject 各写各的，不共用一行——共用那一版（§74 之前）会把"每格各守各的值域"
+            // 测成 0 分量，这一轮不能再犯第二次。
+            case "/boards" -> {
+                fields.add(new AdminField("name", "失物招领", false));
+                fields.add(new AdminField("sortIndex", "3", false));
+            }
+            case "/announcements" -> fields.add(new AdminField("title", "系统维护公告", false));
+            case "/pages" -> {
+                fields.add(new AdminField("key", "home", false));
+                fields.add(new AdminField("version", "2", false));
+            }
+            case "/courses" -> {
+                fields.add(new AdminField("code", "CS101", false));
+                fields.add(new AdminField("name", "高等数学", false));
+                // course.credit 是 DECIMAL(4,2) NULL：读模型原样交字符串，标度由真库决定（IT 里钉）
+                fields.add(new AdminField("credit", "3.50", false));
+            }
+            case "/activities" -> {
+                fields.add(new AdminField("title", "夜跑打卡", false));
+                fields.add(new AdminField("startsAt", "2026-04-01T18:00:00", false));
+                fields.add(new AdminField("endsAt", "2026-04-01T20:00:00", false));
+            }
+            case "/ratings" -> {
+                fields.add(new AdminField("targetId", ROW_ID.value(), false));
+                // course_rating.score 是 DECIMAL(3,1) NOT NULL，读模型原样投影成字符串
+                fields.add(new AdminField("score", "4.5", false));
+            }
             default -> { }
         }
         if (fieldName != null) {
@@ -685,6 +717,182 @@ class V2AdminReadControllerTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.items[0].kind").value(kind));
         }
+    }
+
+    // ------------------------------------------------- §75：行内嵌套那一格的发射形状
+
+    /** contents 行 + 一枚 authorId：作者快照的两支都由这一条行驱动。 */
+    private static AdminRow contentRowWithAuthor(String authorId) {
+        return new AdminRow("content", ROW_ID, V2AdminEndpointHarness.TENANT_A, "PUBLISHED",
+                V2AdminEndpointHarness.T0, List.of(
+                new AdminField("kind", "POST", false),
+                new AdminField("submittedAt", "2026-03-01T08:30:00", false),
+                new AdminField("authorId", authorId, false)));
+    }
+
+    /**
+     * 账号行取不到 ⇒ <b>整块 author 缺席</b>。契约 {@code AuthorSnapshotPublic} 把 authorId/handle/
+     * verification 三格都列进 required，而身份侧只有别名 ID 这一格有事实——§75 之前这里发的是
+     * {@code author:{authorId}} 一枚空壳：响应体自己就违约，而页面按 required 建的标签表会把
+     * "身份侧没说"显示成"这一格是空的"（"没这个人"与"这个人没认证"在审核台上是两种事实）。
+     *
+     * <p>匿名内容（authorId 根本没值）走同一归宿，所以这一条钉的是两支合一的那条线。
+     */
+    @Test
+    @DisplayName("作者快照缺事实 ⇒ 整块 author 不发，而不是发一枚缺两格必填的空壳")
+    void authorSnapshotIsOmittedWholeWhenAccountIsGone() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(
+                        List.of(contentRowWithAuthor(PublicId.random().value())), null, false));
+
+        mvc.perform(get("/api/v2/admin/contents").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].kind").value("POST"))
+                .andExpect(jsonPath("$.items[0].author").doesNotExist());
+    }
+
+    /**
+     * 反面半边：账号行在 ⇒ 三格齐发，且 verification 走的是 {@code AuthorSnapshotPublic.verification}
+     * 这一枚登记格（值出自身份侧枚举，今天与契约逐格同集）。这一条与上一条合起来才把
+     * "要么整块缺席、要么整块齐"钉住——只留一条，改回发半空对象的那一手没人挡。
+     */
+    @Test
+    @DisplayName("作者快照有事实 ⇒ author 三格齐发，verification 过 AuthorSnapshotPublic 那一枚登记格")
+    void authorSnapshotCarriesEveryRequiredCellWhenAccountResolves() throws Exception {
+        PublicId authorId = PublicId.random();
+        com.feige.v2.content.port.AuthorQueryPort resolvers = new com.feige.v2.content.port.AuthorQueryPort() {
+            @Override public java.util.Optional<com.feige.v2.contracts.identity.AuthorSnapshot> findAuthor(
+                    com.feige.v2.kernel.id.PublicId id) {
+                return java.util.Optional.of(new com.feige.v2.contracts.identity.AuthorSnapshot(
+                        id, "小明", 1L, com.feige.v2.contracts.access.VerificationStatus.VERIFIED, false));
+            }
+            @Override public com.feige.v2.kernel.id.PublicId pseudonymFor(
+                    com.feige.v2.kernel.id.PublicId id, long schoolId) { return id; }
+            @Override public boolean connected(com.feige.v2.kernel.id.PublicId left,
+                    com.feige.v2.kernel.id.PublicId right) { return false; }
+        };
+        MockMvc withAuthor = V2AdminEndpointHarness.mvc(
+                new V2AdminReadController(adminQueries, adminAudit, resolvers), V2AdminEndpointHarness.tenants());
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(contentRowWithAuthor(authorId.value())), null, false));
+
+        withAuthor.perform(get("/api/v2/admin/contents").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].author.authorId").value(authorId.value()))
+                .andExpect(jsonPath("$.items[0].author.handle").value("小明"))
+                .andExpect(jsonPath("$.items[0].author.verification").value("VERIFIED"));
+    }
+
+    // ------------------------------------------------- §76：必发格的"值到场"闸
+
+    /** 同一行，但抽掉某一枚投影——模拟"列改了名 / subject 走错表 / 投影漏配"这三件事共同的结果。 */
+    private static AdminRow rowWithout(String path, String state, String column) {
+        AdminRow base = rowWith(path, state, null, null);
+        List<AdminField> kept = new java.util.ArrayList<>(base.fields());
+        kept.removeIf(f -> f.name().equals(column));
+        return new AdminRow("subject", ROW_ID, base.tenantId(), state, V2AdminEndpointHarness.T0, kept);
+    }
+
+    /**
+     * 契约写进 required 的非枚举格，投影里却没有值 ⇒ 500 并点名是哪一格、哪一行。
+     *
+     * <p>这些列在 DDL 上都是 NOT NULL（activity.start_at、course_rating.course_id、page_template.slug……），
+     * 所以读到 null 只能说明读模型自己在说谎——把 null 交给 {@code non_null} 序列化，响应体就变成
+     * "契约说必有、键却消失"，而那正是 §75 用真库 IT 抓出来的 {@code author:{authorId}} 空壳的形状。
+     * 每一格各点各的名：只断言 500 的那种用例，抽掉哪一格都是绿的（等于什么都没测）。
+     */
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0} 少一格 {1} ⇒ 500 点名 {2}")
+    @org.junit.jupiter.params.provider.MethodSource("missingRequiredFactCells")
+    void requiredCellsRefuseToEmitWithoutTheirFactColumn(String path, String state, String column, String phrase)
+            throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(rowWithout(path, state, column)), null, false));
+
+        mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(phrase)))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(ROW_ID.value())));
+    }
+
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> missingRequiredFactCells() {
+        return java.util.stream.Stream.of(
+                org.junit.jupiter.params.provider.Arguments.of("/boards", "ACTIVE", "name", "Board 的 name 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/boards", "ACTIVE", "sortIndex",
+                        "Board 的 sortIndex 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/announcements", "DRAFT", "title", "Announcement 的 title 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/pages", "PUBLISHED", "key", "PageTemplate 的 key 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/pages", "PUBLISHED", "version",
+                        "PageTemplate 的 version 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/courses", "-", "code", "Course 的 code 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/courses", "-", "name", "Course 的 name 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/activities", "OPEN", "title", "Activity 的 title 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/activities", "OPEN", "startsAt", "Activity 的 startsAt 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/activities", "OPEN", "endsAt", "Activity 的 endsAt 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/ratings", "HIDDEN", "targetId", "Rating 的 targetId 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/ratings", "HIDDEN", "score", "Rating 的 scoreBps 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/orders", "PAID", "amountMinor", "AdminOrderRecord 的 amountMinor 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/orders", "PAID", "currency", "AdminOrderRecord 的 currency 一格"));
+    }
+
+    /**
+     * 反面半边：事实列本来就 {@code NULL} 的那两格，缺席是一句合法的话——§76 把它们从契约 required 里
+     * 拿掉了，所以既不发 500，也不许将来被人"顺手"接上到场闸（接上就等于要求服务端替一条没发生过的事
+     * 出时间戳，那比空壳更糟）。
+     */
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0} 的 {1} 缺席仍是 200（该列本就可为 NULL）")
+    @org.junit.jupiter.params.provider.MethodSource("optionalTimeCells")
+    void nullableFactColumnsStaySilentInsteadOfFailingThePage(String path, String state, String column)
+            throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(rowWithout(path, state, column)), null, false));
+
+        mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0]." + column).doesNotExist());
+    }
+
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> optionalTimeCells() {
+        return java.util.stream.Stream.of(
+                org.junit.jupiter.params.provider.Arguments.of("/announcements", "DRAFT", "publishedAt"),
+                org.junit.jupiter.params.provider.Arguments.of("/contents", "PUBLISHED", "submittedAt"));
+    }
+
+    /**
+     * 折算口径钉死：契约说 {@code scoreBps = 评分×1000}（{@code maximum: 10000}），处置详情路由发的就是这个数。
+     * 列表这一度按 ×10000 折，于是同一枚契约格在两条路上差 10 倍（4.5 星 ⇒ 45000），前端
+     * {@code formatBps(x, 1000)} 把它读成 45.0 分。值域闸判得出"越界"，判不出"两路不一致"——这一条补的
+     * 就是那一格：两处必须走同一枚 {@code V2Wire.scoreBps}。
+     */
+    @Test
+    @DisplayName("GET /ratings 的 scoreBps 与处置详情同口径：4.5 星 ⇒ 4500，不是 45000")
+    void ratingListUsesTheSameScoreScaleAsTheModerationRoute() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(rowWith("/ratings", "HIDDEN", null, null)), null, false));
+
+        mvc.perform(get("/api/v2/admin/ratings").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].scoreBps").value(4500));
+    }
+
+    /**
+     * 学分是同一族的第二处漂移：契约 {@code Course.creditBps = 学分×100}（{@code maximum: 2000}），
+     * 列表这一度按 ×10000 折，3.50 学分的课在页面上读成 350.0。反面半边也钉住：那一列本可为 NULL
+     * （教务导入前常常没填），所以"没有 creditBps 这一格"是合法响应——它是可选格，不许被到场闸打死。
+     */
+    @Test
+    @DisplayName("GET /courses 的 creditBps：3.50 学分 ⇒ 350；列没填 ⇒ 整格省略而不是 500")
+    void creditBpsFollowsTheContractScaleAndStaysSilentWhenTheColumnIsEmpty() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(rowWith("/courses", "-", null, null)), null, false));
+        mvc.perform(get("/api/v2/admin/courses").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].creditBps").value(350));
+
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(rowWithout("/courses", "-", "credit")), null, false));
+        mvc.perform(get("/api/v2/admin/courses").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].creditBps").doesNotExist());
     }
 
 }

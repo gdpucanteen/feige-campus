@@ -49,7 +49,8 @@
             </template>
           </el-table-column>
           <el-table-column label="发布时间" min-width="140">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).publishedAt) }}</template>
+            <!-- 草稿没有发布时刻（事实列本就是 NULL，契约 §76 起也不再声称必发）：读成"未发布"而不是空白 -->
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).publishedAt) || '未发布' }}</template>
           </el-table-column>
           <el-table-column label="下线时间" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).offlineAt) || '未设定' }}</template>

@@ -98,15 +98,26 @@ public class V2AdminReadController {
                 Boolean.TRUE.equals(boolField(row, "collapsed")));
     }
 
-    /** 作者快照：契约 AuthorSnapshotPublic 要求 handle/verification 必填，由身份侧事实供给。 */
+    /**
+     * 作者快照：契约 {@code AuthorSnapshotPublic} 把 authorId/handle/verification 三格都写进 required，
+     * 所以这里只发"身份侧确实有这一行"的快照。账号行取不到时<b>整个 author 缺席</b>
+     * （{@code AdminContentRecord.author} 本就可选），而不是发一枚只有别名 ID 的空壳——
+     * 页面的标签表按 required 建，收到空壳会把"身份侧没说"显示成"这一格是空的"，
+     * 而"没这个人"与"这个人没认证"在审核台上是两种不同的事实。
+     *
+     * <p>verification 过出参闸而不是直接 {@code .name()}：出处是身份侧的 VerificationStatus 枚举，
+     * 今天与契约同集，但枚举加一格而契约忘改时，这一格会先在这里红，而不是悄悄发给页面。
+     */
     private AuthorSnapshotPublicView authorSnapshot(String accountId) {
         if (accountId == null) {
             return null;
         }
-        return authorQuery.findAuthor(PublicId.parse(accountId))
+        PublicId authorId = PublicId.parse(accountId);
+        return authorQuery.findAuthor(authorId)
                 .map(snapshot -> new AuthorSnapshotPublicView(accountId, snapshot.handle(),
-                        snapshot.verification().name()))
-                .orElseGet(() -> new AuthorSnapshotPublicView(accountId, null, null));
+                        AdminStateVocabulary.requireEmitted("AuthorSnapshotPublic.verification",
+                                snapshot.verification().name(), authorId)))
+                .orElse(null);
     }
 
     @GetMapping("/users")
@@ -182,7 +193,11 @@ public class V2AdminReadController {
                 AdminStateVocabulary.requireEmitted("AdminOrderRecord.bizType", field(row, "bizType"), row.recordId()),
                 V2Wire.tenant(row.tenantId()),
                 AdminStateVocabulary.requireEmitted("AdminOrderRecord.state", row.state(), row.recordId()),
-                longField(row, "amountMinor"), field(row, "currency"), row.createdAt(),
+                AdminStateVocabulary.requirePresent("AdminOrderRecord.amountMinor",
+                        longField(row, "amountMinor"), row.recordId()),
+                AdminStateVocabulary.requirePresent("AdminOrderRecord.currency",
+                        field(row, "currency"), row.recordId()),
+                row.createdAt(),
                 field(row, "buyerUserId"), field(row, "sellerUserId"), field(row, "riderUserId"));
     }
 
@@ -278,7 +293,7 @@ public class V2AdminReadController {
 
     // -------------------------------------------------------------- 类型化行视图（Task 11 第一批）
 
-    /** 契约 {@code Board}：state 由 active 位推导（表上无 state 列）。 */
+    /** 契约 {@code Board}：state 由 active 位推导（表上无 state 列），sortIndex 是 sort_order（NOT NULL）。 */
     public record BoardView(String id, String tenantId, String name, String state, Integer sortIndex) {
     }
 
@@ -293,9 +308,9 @@ public class V2AdminReadController {
 
     private BoardView boardView(AdminRow row) {
         return new BoardView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "name"),
+                AdminStateVocabulary.requirePresent("Board.name", field(row, "name"), row.recordId()),
                 AdminStateVocabulary.requireEmitted("Board.state", row.state(), row.recordId()),
-                integer(row, "sortIndex"));
+                AdminStateVocabulary.requirePresent("Board.sortIndex", integer(row, "sortIndex"), row.recordId()));
     }
 
     /** 契约 {@code Announcement}：publishedAt/offlineAt 由 publish_at/expire_at 转 UTC 时刻。 */
@@ -313,14 +328,19 @@ public class V2AdminReadController {
                 page.nextCursor(), page.hasMore());
     }
 
+    /**
+     * 契约 {@code Announcement}。publishedAt/offlineAt 由 {@code publish_at}/{@code expire_at} 转 UTC 时刻，
+     * 这两格<b>不接</b>到场闸：列本身就是 {@code NULL}（没发布过的公告没有发布时刻），§76 把它们从契约
+     * required 里拿掉，而不是替一条没发生过的事出时间戳。
+     */
     private AnnouncementView announcementView(AdminRow row) {
         return new AnnouncementView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "title"),
+                AdminStateVocabulary.requirePresent("Announcement.title", field(row, "title"), row.recordId()),
                 AdminStateVocabulary.requireEmitted("Announcement.state", row.state(), row.recordId()),
                 instant(row, "publishedAt"), instant(row, "offlineAt"));
     }
 
-    /** 契约 {@code PageTemplate}：key 即 slug（页面的稳定标识），version 是当前修订号。 */
+    /** 契约 {@code PageTemplate}：key 即 slug（页面的稳定标识），version 是当前修订号（NOT NULL）。 */
     public record PageTemplateListView(List<PageTemplateView> items, String nextCursor, boolean hasMore) {
     }
 
@@ -337,7 +357,10 @@ public class V2AdminReadController {
 
     private PageTemplateView pageView(AdminRow row) {
         return new PageTemplateView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "key"), field(row, "name"), integer(row, "version"),
+                // 读模型里 key 投影的是 page_template.slug（NOT NULL），name 投影的是 name
+                AdminStateVocabulary.requirePresent("PageTemplate.key", field(row, "key"), row.recordId()),
+                field(row, "name"),
+                AdminStateVocabulary.requirePresent("PageTemplate.version", integer(row, "version"), row.recordId()),
                 AdminStateVocabulary.requireEmitted("PageTemplate.state", row.state(), row.recordId()));
     }
 
@@ -357,13 +380,18 @@ public class V2AdminReadController {
     }
 
     private ActivityView activityView(AdminRow row) {
-        return new ActivityView(row.recordId().value(), V2Wire.tenant(row.tenantId()), field(row, "title"),
+        return new ActivityView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                AdminStateVocabulary.requirePresent("Activity.title", field(row, "title"), row.recordId()),
                 AdminStateVocabulary.requireEmitted("Activity.state", row.state(), row.recordId()),
-                instant(row, "startsAt"), instant(row, "endsAt"), integer(row, "capacity"),
+                AdminStateVocabulary.requirePresent("Activity.startsAt",
+                        instant(row, "startsAt"), row.recordId()),
+                AdminStateVocabulary.requirePresent("Activity.endsAt",
+                        instant(row, "endsAt"), row.recordId()),
+                integer(row, "capacity"),
                 longField(row, "ticketAmountMinor"), field(row, "currency"));
     }
 
-    /** 契约 {@code Course}：creditBps = credit × 10000（基点），无学分时不颁发。 */
+    /** 契约 {@code Course}：creditBps = credit × 100（口径见 V2Wire.creditBps），无学分时不颁发。 */
     public record CourseListView(List<CourseView> items, String nextCursor, boolean hasMore) {
     }
 
@@ -380,10 +408,13 @@ public class V2AdminReadController {
 
     private CourseView courseView(AdminRow row) {
         String credit = field(row, "credit");
-        Integer creditBps = credit == null ? null
-                : new java.math.BigDecimal(credit).movePointRight(4).intValueExact();
-        return new CourseView(row.recordId().value(), V2Wire.tenant(row.tenantId()), field(row, "code"),
-                field(row, "name"), creditBps);
+        // credit 列本身可为 NULL（教务导入前那一格常常是空的），所以这一格是契约里的可选格：不接到场闸，
+        // 但折算口径必须与契约同规格——原来按 ×10000 折，3.00 学分的课在页面上读成 300.0
+        Integer creditBps = credit == null ? null : V2Wire.creditBps(new java.math.BigDecimal(credit));
+        return new CourseView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                AdminStateVocabulary.requirePresent("Course.code", field(row, "code"), row.recordId()),
+                AdminStateVocabulary.requirePresent("Course.name", field(row, "name"), row.recordId()),
+                creditBps);
     }
 
     /** 契约 {@code Rating}：targetType 恒为 COURSE（course_rating 表只承载课程评分）。 */
@@ -402,11 +433,14 @@ public class V2AdminReadController {
 
     private RatingView ratingView(AdminRow row) {
         String score = field(row, "score");
-        Long scoreBps = score == null ? null
-                : new java.math.BigDecimal(score).movePointRight(4).longValueExact();
+        // 折算口径与处置详情同源（V2Wire.scoreBps＝×1000）：这一度写成 ×10000，把 4.5 星发成 45000，
+        // 越过契约的 maximum: 10000，前端 formatBps(x,1000) 就在列表页读成 45.0 分
+        Long scoreBps = score == null ? null : V2Wire.scoreBps(new java.math.BigDecimal(score));
         return new RatingView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
                 AdminStateVocabulary.requireEmitted("Rating.targetType", "COURSE", row.recordId()),
-                field(row, "targetId"), scoreBps,
+                // 读模型里这一格来自 course_rating.course_id（NOT NULL），不是 rating.target_id
+                AdminStateVocabulary.requirePresent("Rating.targetId", field(row, "targetId"), row.recordId()),
+                AdminStateVocabulary.requirePresent("Rating.scoreBps", scoreBps, row.recordId()),
                 AdminStateVocabulary.requireEmitted("Rating.state", row.state(), row.recordId()),
                 row.createdAt(), field(row, "raterUserId"));
     }

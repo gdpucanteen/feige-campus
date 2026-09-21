@@ -1,0 +1,15 @@
+编号   | 变异                                                   | 期望点名（✕=不许出现）                                         | 结果           | 备注                                      
+L0   | （对照）未变异：隔离树本身必须全绿，否则后面每条"抓到了"都不作数                    | 自承可空而必发 0 处 + 按声明体认可空的 helper 16 枚                   | 抓到           | 退出码 0                                   
+L1   | 支①：摘掉 Board.name 的到场闸，槽位退回 field(row, "name")        | PRESENT_SITE_NULLABLE + Board.name ✕EMIT_SITE_NO_GATE | 抓到           | 退出码 1                                   
+L2   | 支②：槽位换成改了名的可空 helper（pickName），按名那一支认不出              | PRESENT_SITE_NULLABLE + Board.name + pickName 声明体自己写着可能返回 null | 抓到           | 退出码 1                                   
+L3   | 支③→支②两跳：可空读法先提成一行局部变量，右侧又是改了名的 helper                | PRESENT_SITE_NULLABLE + Board.name + 它的赋值右侧 + pickName 声明体 | 抓到           | 退出码 1                                   
+L4   | 支③→支①：局部变量右侧是原 helper（证明裸标识符回看不只是给改名那一支做嫁衣）          | PRESENT_SITE_NULLABLE + Board.name + 它的赋值右侧          | 抓到           | 退出码 1                                   
+L5   | 给契约里可选的那格接到场闸（Announcement.publishedAt——§76 刚从 required 拿掉） | PRESENT_CELL_NOT_REQUIRED + Announcement.publishedAt ✕PRESENT_SITE_NULLABLE | 抓到           | 退出码 1                                   
+L6   | 反向：契约把 publishedAt 改回 required（发射点没动）⇒ 必须红在到场判据      | PRESENT_SITE_NULLABLE + Announcement.publishedAt ✕PRESENT_CELL_NOT_REQUIRED | 抓到           | 退出码 1                                   
+L7   | 摘掉"原生类型不可能发 null"的豁免（反证那 5 处判定就是它给的，不是判据空转）          | PRESENT_SITE_NULLABLE + AdminContentRecord.pinned + AdminContentRecord.collapsed | 抓到           | 退出码 1                                   
+L8   | 让按声明体认可空那一支一枚都不认（量具断线必须红，不能退化成"少几条提示"）               | PRESENT_HELPER_SCAN_EMPTY                            | 抓到           | 退出码 1                                   
+L9   | 到场闸的键拼错（Board.name → Board.nmae）：不得靠"这一类键不进登记表"躲过去   | PRESENT_CELL_NOT_REQUIRED + Board.nmae + PRESENT_SITE_NULLABLE + Board.name ✕EMIT_CALLSITE_UNREGISTERED | 抓到           | 退出码 1                                   
+L10  | 把可选格出口用在必发格上（Board.sortIndex 走 emitOrOmit）           | PRESENT_SITE_NULLABLE + Board.sortIndex ✕EMIT_MODE_WRONG | 抓到           | 退出码 1                                   
+L11  | 让第三刀一枚载体形状都配不上（证明"定位不到构造点 N 枚"会随事实动，不是写死的 0）         | 定位不到构造点 60 枚                                         | 抓到           | 退出码 0（这一条认的是读数会动，不是产红）                  
+
+抓到 12/12；锚点不成立 0；探针异常 0

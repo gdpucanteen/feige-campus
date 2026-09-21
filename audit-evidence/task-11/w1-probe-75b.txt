@@ -1,0 +1,64 @@
+契约（含行内嵌套）带枚举格的行 18 张；Java record 51 条；构造表达式 63 处
+跨文件构造 0 处 / 共 63 处
+
+
+[Activity] 枚举格 1（GET /api/v2/admin/activities, POST /api/v2/admin/activities）
+  ok ActivityView@V2AdminReadController.java:325 需要 Activity.state | 实参里过闸 Activity.state:require
+
+[AdminActionReceipt] 枚举格 1（POST /api/v2/admin/contents, POST /api/v2/admin/users, POST /api/v2/admin/orders）
+  ok ActionReceipt@V2AdminModerationController.java:89 需要 AdminActionReceipt.state | 实参里过闸 AdminActionReceipt.state:require
+  ok ActionReceipt@V2AdminModerationController.java:185 需要 AdminActionReceipt.state | 实参里过闸 AdminActionReceipt.state:require
+  ok ActionReceipt@V2AdminOrderController.java:234 需要 AdminActionReceipt.state | 实参里过闸 AdminActionReceipt.state:require
+
+[AdminContentRecord] 枚举格 2（GET /api/v2/admin/contents）
+  ok AdminContentView@V2AdminReadController.java:77 需要 AdminContentRecord.kind,AdminContentRecord.state | 实参里过闸 AdminContentRecord.kind:require,AdminContentRecord.state:require
+
+[AdminOrderRecord] 枚举格 2（GET /api/v2/admin/orders）
+  ok AdminOrderView@V2AdminReadController.java:154 需要 AdminOrderRecord.bizType,AdminOrderRecord.state | 实参里过闸 AdminOrderRecord.bizType:require,AdminOrderRecord.state:require
+
+[AdminStatsOverview] 枚举格 1（GET /api/v2/admin/stats/overview）
+  ok StatsOverviewView@V2AdminReadController.java:480 需要 AdminStatsOverview.scope | 实参里过闸 AdminStatsOverview.scope:require
+
+[AdminUserRecord] 枚举格 3（GET /api/v2/admin/users）
+  ok AdminUserView@V2AdminReadController.java:123 需要 AdminUserRecord.role,AdminUserRecord.verification,AdminUserRecord.status | 实参里过闸 AdminUserRecord.role:require,AdminUserRecord.verification:require,AdminUserRecord.status:require
+
+[Announcement] 枚举格 2（GET /api/v2/admin/announcements, POST /api/v2/admin/announcements）
+  ok AnnouncementView@V2AdminOperationController.java:231 需要 Announcement.state | 实参里过闸 Announcement.state:require
+  ok AnnouncementView@V2AdminReadController.java:282 需要 Announcement.state | 实参里过闸 Announcement.state:require
+
+[AuditLog] 枚举格 2（GET /api/v2/admin/audit-logs）
+  ok AuditLogView@V2AdminReadController.java:506 需要 AuditLog.actorRole,AuditLog.state | 实参里过闸 AuditLog.actorRole:omit,AuditLog.state:require
+
+[AuthorSnapshotPublic] 枚举格 1（GET /api/v2/admin/contents） 宿主=AdminContentRecord.author
+  ok AuthorSnapshotPublicView@V2AdminReadController.java:93 需要 AuthorSnapshotPublic.verification | 实参里过闸 AuthorSnapshotPublic.verification:require
+
+[Board] 枚举格 1（GET /api/v2/admin/boards, POST /api/v2/admin/boards）
+  ok BoardView@V2AdminReadController.java:260 需要 Board.state | 实参里过闸 Board.state:require
+
+[CourseImportReceipt] 枚举格 1（POST /api/v2/admin/courses）
+  ok ImportReceiptView@V2AdminOrderController.java:155 需要 CourseImportReceipt.state | 实参里过闸 CourseImportReceipt.state:require
+
+[ExportJob] 枚举格 1（POST /api/v2/admin/exports）
+  ok ExportJobView@V2AdminOperationController.java:151 需要 ExportJob.state | 实参里过闸 ExportJob.state:require
+
+[Feedback] 枚举格 2（GET /api/v2/admin/feedback, POST /api/v2/admin/feedback）
+  ok FeedbackView@V2AdminOperationController.java:244 需要 Feedback.category,Feedback.state | 实参里过闸 Feedback.category:omit,Feedback.state:require
+  ok FeedbackView@V2AdminReadController.java:397 需要 Feedback.category,Feedback.state | 实参里过闸 Feedback.category:omit,Feedback.state:require
+
+[PageReleaseReceipt] 枚举格 1（POST /api/v2/admin/pages）
+  ok PageReleaseView@V2AdminOperationController.java:237 需要 PageReleaseReceipt.state | 实参里过闸 PageReleaseReceipt.state:require
+
+[PageTemplate] 枚举格 1（GET /api/v2/admin/pages）
+  ok PageTemplateView@V2AdminReadController.java:304 需要 PageTemplate.state | 实参里过闸 PageTemplate.state:require
+
+[Rating] 枚举格 3（GET /api/v2/admin/ratings, POST /api/v2/admin/ratings）
+  ok RatingView@V2AdminModerationController.java:246 需要 Rating.targetType,Rating.state | 实参里过闸 Rating.targetType:require,Rating.state:require
+  ok RatingView@V2AdminReadController.java:372 需要 Rating.targetType,Rating.state | 实参里过闸 Rating.targetType:require,Rating.state:require
+
+[SchoolAccessPolicy] 枚举格 1（GET /api/v2/admin/schools/{id}/access-policy, PUT /api/v2/admin/schools/{id}/access-policy）
+  ok AccessPolicyView@V2AdminVerificationController.java:210 需要 SchoolAccessPolicy.mode | 实参里过闸 SchoolAccessPolicy.mode:require
+
+[StudentVerification] 枚举格 2（GET /api/v2/admin/verifications, POST /api/v2/admin/verifications/{id}/approve, POST /api/v2/admin/verifications/{id}/reject, POST /api/v2/admin/verifications/{id}/revoke）
+  ok VerificationView@V2AdminVerificationController.java:199 需要 StudentVerification.status,StudentVerification.verificationType | 实参里过闸 StudentVerification.status:require,StudentVerification.verificationType:omit
+
+读数面：契约行 18 / 候选发射形状 22（其中形状撞两行的 0） / 构造点 判=23 缺=0 / 定位不了发射点的行 0 / 跨文件构造 0
