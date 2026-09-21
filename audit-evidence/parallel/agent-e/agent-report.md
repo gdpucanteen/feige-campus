@@ -19,6 +19,8 @@ scope: 交付审查 §6.2 Agent E——Task 3/14/15/16/17 的数据库与切换�
 | `node scripts/v2/check-ledger-intact.mjs` | `gates-final-run.txt` |
 | `node scripts/v2/check-sql-shape.mjs` | `gates-final-run.txt` |
 | `mvn -B -ntp -Pintegration -pl feige-bootstrap test -Dtest='V2SchemaInstallIT,V2MigrationRehearsalIT,V2CutoverRehearsalIT,FlywayBaselineTest,RateLimitBucketSchemaTest' -Dsurefire.excludedGroups=`（干净 worktree @ 69dd5ee7） | `mvn-rehearsal-clean-worktree5.log`（**11/11，0 失败 0 跳过**） |
+| 同上，**在最终 HEAD `814f6cdb` 的干净 worktree 复跑**（终验） | `mvn-rehearsal-final-head.log`（**11/11，0 失败 0 跳过，BUILD SUCCESS**） |
+| `mvn -B -ntp -pl feige-bootstrap test -Dtest='FlywayBaselineTest,RateLimitBucketSchemaTest'`（默认 profile，终验 HEAD 复跑） | `mvn-baseline-final-head.log`（8/8） |
 | `mvn -B -ntp -pl feige-bootstrap test -Dtest='FlywayBaselineTest,RateLimitBucketSchemaTest'`（默认 profile） | `mvn-baseline-unit.log`（8/8） |
 | `node scripts/v2/recovery-drill.mjs` | `recovery-drill-run2.txt`（**45/45，exit 0**；`recovery-drill-run.txt` 为 Docker 中断的首跑记录，保留） |
 | `powershell -File scripts/v2/blue-green-deploy.ps1 -Environment staging -Topology compose -DryRun -Image feige-campus-v2-backend:rehearsal -ExpectedMigrationVersion 28` | `cutover-dryrun/20260922T064037Z/transcript.txt`（8/8 步 PASS） |
@@ -38,11 +40,15 @@ scope: 交付审查 §6.2 Agent E——Task 3/14/15/16/17 的数据库与切换�
 
 ## evidence（audit-evidence/parallel/agent-e/）
 
-`gates-final-run.txt`、`mvn-rehearsal-clean-worktree5.log`、`mvn-baseline-unit.log`、
+`gates-final-run.txt`、`mvn-rehearsal-clean-worktree5.log`、`mvn-rehearsal-final-head.log`
+（最终 HEAD `814f6cdb` 终验）、`mvn-baseline-unit.log`、`mvn-baseline-final-head.log`（终验）、
 `recovery-drill-run.txt`（首跑中断记录，如实保留）、`recovery-drill-run2.txt`（45/45）、
 `cutover-dryrun/20260922T064037Z/transcript.txt`、`v1-inventory-run.txt`、
 `mvn-rehearsal-run1..4.log`（三轮真实失败的中间过程，保留作为"演练也会被自己骗"的记录）、
 `precommit-bypass-rationale.txt`（预提交扫描裁定）。
+终验口径备注：终验 worktree 与首轮验证 worktree 均以 pom `testExcludes` 把
+`AdminReadModelIT` 排除出 test-compile（见 remaining §2）；schema 门禁在纯分支树复跑
+（孤儿 0/0、V1..V28 连续）。
 
 ## changed_files
 
