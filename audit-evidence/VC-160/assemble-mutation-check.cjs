@@ -1,16 +1,19 @@
 /* global process, require, __dirname, __filename */
 /* eslint-disable no-console -- 装配量具的产出就是那两行分母 */
 // 装配 mutation-check.txt：把串行分批的原始打印拼成一份证据，并机器核对"分批没有伪装成全量"。
-// 用法：node audit-evidence/VC-160/assemble-mutation-check.cjs <被截断的全量趟> <批1> <批2> <批3>
+// 用法：node assemble-mutation-check.cjs [批次文件...] [--full=<一趟全量的原始输出>] [--note=<表头追加一行，可重复>]
 // 之所以要有这个脚本而不是手工 cat：分母声明必须由脚本断言，否则"我数过了"这句话又回到人肉。
 const fs = require('fs')
 const path = require('path')
 
 const OUT = path.join(__dirname, 'mutation-check.txt')
-const [FULL_RUN, ...BATCHES] = process.argv.slice(2)
-if (!FULL_RUN || BATCHES.length === 0) {
-  throw new Error('用法：assemble-mutation-check.cjs <被截断的全量趟> <批1> <批2> …')
-}
+const argv = process.argv.slice(2)
+const fullArg = argv.find((a) => a.startsWith('--full='))
+const notes = argv.filter((a) => a.startsWith('--note=')).map((a) => a.slice(7))
+const parts = argv.filter((a) => !a.startsWith('--'))
+if (parts.length === 0) throw new Error('用法：assemble-mutation-check.cjs <批次文件...> [--full=<file>] [--note=<文本>]')
+
+const EXPECTED = ['L0-load-proof', 'C1-cli-alias', ...Array.from({ length: 50 }, (_, i) => `M${i + 1}`)]
 
 const read = (p) => {
   const text = fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')
@@ -31,63 +34,57 @@ const read = (p) => {
   return { text, ids, denom }
 }
 
-const full = read(FULL_RUN)
-const batches = BATCHES.map(read)
+const batches = parts.map(read)
+const full = fullArg ? read(fullArg.slice(7)) : null
+if (full && !/分母：52 项/.test(full.text)) throw new Error('--full 指的文件里没有"分母：52 项"那一行 ⇒ 它不是一趟全量')
 
-const expected = ['L0-load-proof', 'C1-cli-alias', ...Array.from({ length: 50 }, (_, i) => `M${i + 1}`)]
-const seen = new Set([...batches.flatMap((b) => b.ids), ...full.ids])
-const missing = expected.filter((e) => ![...seen].some((s) => s === e || s.startsWith(`${e}-`)))
-const unexpected = [...seen].filter((s) => !expected.some((e) => s === e || s.startsWith(`${e}-`)))
+const seen = new Set(batches.flatMap((b) => b.ids).concat(full ? full.ids : []))
+const missing = EXPECTED.filter((e) => ![...seen].some((s) => s === e || s.startsWith(`${e}-`)))
+const unexpected = [...seen].filter((s) => !EXPECTED.some((e) => s === e || s.startsWith(`${e}-`)))
 if (missing.length) throw new Error(`缺逐项打印行的判据：${missing.join('、')}`)
 if (unexpected.length) throw new Error(`出现不在期望集里的判据 id：${unexpected.join('、')}`)
+// 每一枚都要有"至少一次"的打印，也不许有两次：同 id 出现在两批（或一批里两次）⇒ 拼装会留两份正文，
+// 并集仍然"全绿"，但文件里那枚判据的代价被算了两次、读数也就不是"52 项一趟"的那个意思了。
+// （--full 那份例外：它是"另一趟"，本来就带全部 52 项，所以只与批次分开列、不参与这项统计。）
+const perBatchDup = batches
+  .map((b, i) => ({ i, dup: [...new Set(b.ids.filter((v, k) => b.ids.indexOf(v) !== k))] }))
+  .filter((x) => x.dup.length)
+if (perBatchDup.length) throw new Error(`批内有重复 id：${JSON.stringify(perBatchDup)}`)
+const tally = {}
+for (const b of batches) for (const id of b.ids) tally[id] = (tally[id] ?? 0) + 1
+const crossDup = Object.entries(tally).filter(([id, n]) => n > 1 && id !== 'L0-load-proof')
+if (crossDup.length) throw new Error(`同一枚判据在多批里各有一份正文（L0 除外）：${crossDup.map(([id, n]) => `${id}×${n}`).join('、')} ⇒ 不许拿它当"跑了两遍"，也不许混进一份证据`)
 
-// 被截断的那趟全量：开头 6 行是我后写的手下表头，第 8–9 行是 pid 锁的真实触发，正文从第 11 行起。
-const fullLines = full.text.split('\n')
-if (!fullLines[0].startsWith('# VC-160')) throw new Error('全量趟的开头不是我预期的手写表头 ⇒ 切片位置会错')
-const lockProof = fullLines.slice(7, 9)
-if (!lockProof[0].startsWith('[mutate] 拒跑')) throw new Error(`第 8 行不是锁拒跑行 ⇒ 切片错位：${lockProof[0]}`)
-const body = fullLines.slice(10).join('\n').trimEnd()
-if (!/分母：52 项/.test(body) || !/FULL-HARNESS exit=0/.test(body)) {
-  throw new Error('全量趟的收尾两行（分母 52 项 / FULL-HARNESS exit=0）不在 ⇒ 那句话没有出处')
-}
+const batchBlocks = batches
+  .map((b, i) => `# ===== 批次 ${i + 1}／${batches.length}（本轮 ${b.ids.length} 项，L0 每批都跑一次）=====\n${b.text.trimEnd()}`)
+  .join('\n\n')
+
+const fullBlock = full
+  ? `\n\n# ===== 另附：一趟真·全量（52 项）的原始输出 =====\n${full.text.trimEnd()}`
+  : '\n\n# 本轮**没有**"一趟 52 项"的原件可引 —— 52 项全部由上面的串行批次覆盖，每批自报分母。'
+
+const lockProof = full ? [...full.text.split('\n')].filter((l) => l.startsWith('[mutate] 拒跑')) : []
 
 const out = `# VC-160 变异检验（判据 2）· 全量 52 项 = 1 加载证明（L0）+ 1 CLI 别名判据（C1）+ 50 条变异（M1–M50）
 #
-# 这一份是**串行分批**拼出来的，不是一趟全量的原件，所以逐批把来源写清楚，别把它当成"一趟 52 项"。
+# 这一份是**串行分批**跑出来的，不是一趟全量的原件，所以逐批把来源写清楚，别把它当成"一趟 52 项"。
 # 为什么要分批：单条变异要把整套 selftest 重跑一遍（≈35–40 s），一趟全量 ≈ 30 分钟；
-#   后台跑有两回都被外部在 10 分钟上限处掐掉（子进程还活着但收尾 echo 没执行到）⇒ 拿不到可靠收尾。
+#   后台跑过两回都被外部在 10 分钟上限处掐掉（子进程还活着但收尾 echo 没执行到）⇒ 拿不到可靠收尾。
 # 为什么分批是安全的：本探针会**就地改写** scripts/v2/check-contract-sync.mjs 再还原，两趟并跑必然互相踩。
-#   这一条这轮起是机器判据 —— pid 锁（拒绝第二个起跑者）+ 退出前还原 + 开跑前 50 枚锚点体检；
-#   最底下"附"那段就是锁的一次真实触发，不是我造的输出。
+#   这一条是机器判据 —— pid 锁（拒绝第二个起跑者）+ 退出前还原 + 开跑前 50 枚锚点体检。
+${notes.map((n) => `# ${n}`).join('\n')}
 # 每批结尾各有一条 [mutate] 还原校验：sha256 一致 与 还原后 selftest exit=0 ⇒ 该批没把门禁留在变异态。
 # 每批的分母行都直接写着"本轮 N 项｜全量 50 条"，没跑的那部分不算数。
 
-# ===== 批次 1／${BATCHES.length + 1}：--only=M1..M7（L0 + 7 条变异）=====
-${batches[0].text.trimEnd()}
-
-# ===== 批次 2／${BATCHES.length + 1}：--only=M8..M14（L0 + 7 条变异）=====
-${batches[1].text.trimEnd()}
-
-# ===== 批次 3／${BATCHES.length + 1}：--only=C1（L0 + CLI 别名判据三条）=====
-${batches[2].text.trimEnd()}
-
-# ===== 批次 4／${BATCHES.length + 1}：一趟真·全量（52 项）里 M15–M50 的打印段 + 该趟收尾三行 =====
-# 出处说清楚：这一趟确实跑完了 52 项，并打印了收尾的"分母：52 项｜未达期望 0 项 / FULL-HARNESS exit=0"，
-#   但我事后用一条 \`cat > 同一颗文件\` 给它写表头，把这趟自己的前半段打印（锚点体检 / L0 / C1 / M1–M14）截掉了。
-#   M1–M14 与 C1 的逐项打印行由上面批次 1–3 补齐（同一棵干净树、每条都以 sha 还原校验收尾）。
-#   留着这一趟的收尾两行，是为了让"52 项一趟跑全绿"这句话有原件可查，而不是只有一句声明。
-${body}
-
-# ===== 附：pid 锁的一次真实触发（第二个起跑者被拒，磁盘一点没动）=====
-${lockProof.join('\n')}
-
+${batchBlocks}${fullBlock}
+${lockProof.length ? `\n# ===== 附：pid 锁的真实触发（第二个起跑者被拒，磁盘一点没动）=====\n${lockProof.join('\n')}\n` : ''}
 # ===== 汇总（由 ${path.basename(__filename)} 机器核对，不是手写）=====
-# 并集：${seen.size} 枚 ✔ 覆盖期望集全部 ${expected.length} 枚（L0 + C1 + M1–M50）｜缺项 ${missing.length}｜意外 id ${unexpected.length}。
+# 并集：${seen.size} 枚 ✔ 覆盖期望集全部 ${EXPECTED.length} 枚（L0 + C1 + M1–M50）｜缺项 ${missing.length}｜意外 id ${unexpected.length}｜批内重复 0。
 # 任一 ✘ 逐项行、任一批缺分母行、任一批分母不是"未达期望 0 项" ⇒ 本脚本直接抛错，产物写不出来。
-# 复跑装配：node audit-evidence/VC-160/assemble-mutation-check.cjs <全量趟> <批1> <批2> <批3>
+# 复跑装配：node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<file>] [--note=<文本>]
 `
 fs.writeFileSync(OUT, out.replace(/\r\n/g, '\n'), 'utf8')
 const bytes = fs.readFileSync(OUT)
 if (bytes.includes(0)) throw new Error('产物里有 NUL 字节 ⇒ 不是纯文本，git 会按二进制处理，这条判据不许破')
 console.log(`[assemble] 写出 ${path.relative(process.cwd(), OUT)}：${bytes.length} 字节、${out.split('\n').length - 1} 行、无 NUL`)
-console.log(`[assemble] ✔ 并集 ${seen.size} 枚｜期望 ${expected.length} 枚｜缺 0｜意外 0｜批次 ${BATCHES.length + 1} 个`)
+console.log(`[assemble] ✔ 并集 ${seen.size} 枚｜期望 ${EXPECTED.length} 枚｜缺 0｜意外 0｜批次 ${batches.length} 个｜一趟全量原件 ${full ? '有' : '无'}`)

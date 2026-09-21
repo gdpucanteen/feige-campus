@@ -21,14 +21,25 @@ const inFlight = execFileSync('git', ['-C', MAIN, 'status', '--porcelain'], { en
 const stab = fs.readFileSync(path.join(__dirname, 'gate-3x-stability.txt'), 'utf8')
 const segSame = (stab.match(/三段 sha 前 10 位：([0-9a-f]{10}) \/ \1 \/ \1/) || [])[1]
 const selfDenom = fs.readFileSync(path.join(__dirname, 'selftest.txt'), 'utf8').match(/\[selftest\] 分母：(\d+) 条样本.*?实跑 (\d+) 条｜未达期望 (\d+) 条/).slice(1)
-// 变异分母只认"跑满全量"那一行：分批跑的分母行长成 `+ 7 条变异｜全量 50 条`，
-// 而"只跑 C1"那批更阴 —— 它写着 `1 加载证明 + 1 CLI 别名判据 + 0 条变异｜全量 50 条`，形状与全量行只差那个 0。
-// 所以判据是"本轮变异数 == 全量变异数"，不是"匹配到的第一条"。
-const mutLines = [...fs.readFileSync(path.join(__dirname, 'mutation-check.txt'), 'utf8')
-  .matchAll(/分母：(\d+) 项（1 加载证明 \+ 1 CLI 别名判据 \+ (\d+) 条变异｜全量 (\d+) 条）/g)]
-  .map((m) => m.slice(1)).filter(([, mut, total]) => mut === total)
-if (mutLines.length !== 1) throw new Error(`变异分母行不是恰 1 条"跑满全量"的：${JSON.stringify(mutLines)}`)
-const mutDenom = mutLines[0]
+// 变异分母从产物的**逐项打印行**数出来，不从"分母：52 项"那一行读：
+// 那一句只有"一趟全量"的跑法才有，而 §二十三 起 52 项是分 6 批串跑再机器装配的（每批自报 10/10/…项）。
+// 所以这里要的是"并集里有多少枚不同的判据"，并且必须看到装配脚本那句"缺项 0｜意外 id 0"。
+const mt = fs.readFileSync(path.join(__dirname, 'mutation-check.txt'), 'utf8')
+// 逐项行的形状是 `✔ <id>｜<读数…>` —— 先按全字段取 id，再判它属于哪一类（早先用一个正则想一次做完，
+// 结果只认下 `M<数字>-…`，把 `L0-load-proof｜…` 与 `C1-cli-alias｜…` 两行漏掉了）
+const norm = (x) => {
+  const m = x.match(/^(M\d+|L0-load-proof|C1-cli-alias)(?:-|$)/)
+  return m ? m[1] : null // `M7-e-denominator-check-lost-gone` 归成 `M7`；不归一就会数出 0 枚变异
+}
+const ids = new Set(mt.split('\n')
+  .filter((l) => l.startsWith('✔ '))
+  .map((l) => norm(l.slice(2).split('｜')[0]))
+  .filter(Boolean))
+const mutantCount = [...ids].filter((x) => /^M\d+$/.test(x)).length
+if (!ids.has('L0-load-proof') || !ids.has('C1-cli-alias')) throw new Error(`加载证明/CLI 别名判据的打印行没齐：${[...ids].join(',')}`)
+if (mutantCount !== 50) throw new Error(`变异判据并集只有 ${mutantCount} 枚（要求 50 枚 M1–M50）`)
+if (!/缺项 0｜意外 id 0/.test(mt)) throw new Error('产物里没有装配脚本那句"缺项 0｜意外 id 0"的汇总 ⇒ 它不是 assemble-mutation-check.cjs 产出的')
+const mutDenom = [String(ids.size), String(mutantCount), String(mutantCount)]
 const cov = fs.readFileSync(path.join(__dirname, 'rule-coverage.txt'), 'utf8').match(/会响的判据 (\d+) 枚｜被样本点过名 (\d+) 枚｜孤儿 (\d+) 枚/)
 const declared = fs.readFileSync(path.join(__dirname, 'rule-coverage.txt'), 'utf8').match(/样本 (\d+) 条｜期望数组/)
 const coord = fs.readFileSync(path.join(__dirname, 'coordinate-check.txt'), 'utf8').match(/复核 (\d+) 处坐标：不存在 (\d+)｜锚点不唯一 (\d+)｜行号已挪 (\d+)｜按锚点取行（文里不钉号） (\d+)/).slice(1)
@@ -40,10 +51,17 @@ if (!segSame || !cov || !declared || selfDenom.length !== 3 || mutDenom.length !
 // 合并提交之后 HEAD^2 才是它 —— 两种时刻都要能刷，否则要么刷错、要么这一格只能手写（手写就是死读数的来源）。
 // 用 `git rev-parse` 而不是拼 `.git/MERGE_HEAD` 路径：本树是 linked worktree，`.git` 是个文件不是目录。
 const revParse = (ref) => {
-  try { return execFileSync('git', ['-C', LANE, 'rev-parse', '--short', ref], { encoding: 'utf8' }).trim() } catch { return null }
+  // stderr 丢掉：不在合并中时 `rev-parse MERGE_HEAD` 会打一行 `fatal: Needed a single revision`，
+  // 那是**预期分支**不是故障；留着它，下次谁来查故障会被这行假信号带偏。
+  try { return execFileSync('git', ['-C', LANE, 'rev-parse', '--short', ref], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return null }
 }
-const baseline = revParse('MERGE_HEAD') ?? revParse('HEAD^2')
-if (!baseline) throw new Error('既不在合并中、HEAD 也不是合并提交 ⇒ 基线这一格拿不到，拒跑')
+const baseline = revParse('MERGE_HEAD') ?? revParse('HEAD^2') ?? (() => {
+  // 本树尖端已经往前（不再是那笔合并提交）时，退到"最近一笔合并提交的第二父" —— 基线是"我并入的那笔主树提交"，
+  // 它与 HEAD 离多远无关；退不掉才拒跑（拿不准就留空，绝不写一个看着像的号）。
+  const merge = execFileSync('git', ['-C', LANE, 'rev-list', '--merges', '-n1', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  return merge ? revParse(`${merge}^2`) : null
+})()
+if (!baseline) throw new Error('三条取基线的路都走不通（不在合并中、HEAD 无第二父、可达历史里没有合并提交）⇒ 拒跑，不写一个看着像的号')
 const tip = sha(LANE, 'HEAD')
 const mainHead = sha(MAIN, 'HEAD')
 

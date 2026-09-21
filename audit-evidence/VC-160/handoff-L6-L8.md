@@ -197,8 +197,8 @@ node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：59 条�
 node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
 node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 52 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 50 个变异体（M1-M50）；≈30 分钟。**跑之前工作树要干净**（它就地改写被跟踪的真文件，见 exceptions 第 9 行）
 node audit-evidence/VC-160/mutate-VC-160.mjs --only=M31,M32,M45   # 分批（按 id 前缀）；`--only=C1` 单跑别名判据那一项。**同一时刻只许一趟**：它会就地改写门禁再还原，并跑会互相踩（本轮踩过一次，现在有 pid 锁拦）
-node audit-evidence/VC-160/assemble-mutation-check.cjs <全量趟> <批1> <批2> <批3>  # 把分批打印拼成 mutation-check.txt：核对"52 枚逐项打印行齐、每批分母未达期望 0、产物无 NUL"，任一不成立就抛错不写盘
-node audit-evidence/VC-160/test-assemble-negctl.cjs    # 上面那把装配量具自己的 6 条控制（N1–N5 各喂一种糊弄，N6 正向对照）
+node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<一趟全量>] [--note=<表头一行>]  # 把分批打印拼成 mutation-check.txt：核对"52 枚逐项打印行齐、每批分母未达期望 0、同一枚判据不许有两份正文、产物无 NUL"，任一不成立就抛错不写盘
+node audit-evidence/VC-160/test-assemble-negctl.cjs    # 上面那把装配量具的 9 条控制（N1–N7、N9 各喂一种糊弄，N8 正向对照）
 node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 51 枚全部有样本点名（有孤儿即 exit 1，含 3 条负向控制）
 node audit-evidence/VC-160/f-floor-probe.cjs [--old-floor]  # F 段覆盖度地板的改前/改后对照（同一把刀；本轮现跑 18/18 → 18/19，上一轮那两份 15/16 已按新分母更正）
 node audit-evidence/VC-160/tmp-scope-probe.cjs         # 门禁里两枚同名 `resolveSchema` 的作用域指纹（现跑：顶层 4／E 段两处 2）；读数在 resolve-schema-shadowing.txt
