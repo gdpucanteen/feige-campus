@@ -1,6 +1,14 @@
-本轮（C:\Users\Admin\AppData\Local\Temp\g3.txt）三段 sha 前 10 位：a72b3321be / a72b3321be / a72b3321be｜行数：43 / 43 / 43
+本轮（C:\Users\Admin\AppData\Local\Temp\g3-new.txt）三段 sha 前 10 位：e27e939239 / e27e939239 / e27e939239｜行数：48 / 48 / 48
 ✔ 模式①：三段逐字节相同
   负对照：人为改第一段一个字 → 三段立刻不同 ✔
-对上一轮（C:\Users\Admin\AppData\Local\fg-L7-campus\audit-evidence\VC-160\gate-3x.txt）：旧 43 行 → 新 43 行｜新增 0（点名 0＋声明 0｜违规 0）｜被删改旧行 0（声明 0｜违规 0）
-  ⚠ 模式②本轮零新增：它无从证明任何事（这是"没用上"，不是"通过"）
+对上一轮（C:\Users\Admin\AppData\Local\fg-L7-campus\audit-evidence\VC-160\gate-3x.txt）：旧 43 行 → 新 48 行｜新增 6（点名 0＋声明 6｜违规 0）｜被删改旧行 1（声明 1｜违规 0）
+  ⚠ 按声明放行的新增 "[check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 26 枚、有调用点 4"
+  ⚠ 按声明放行的新增 "[check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 51 条（分量集⊆行属性集）⇒ 格×构造点 33 项判定，裸发 0 项"
+  ⚠ 按声明放行的新增 "[check-contract-sync]   必发格到场：接闸 15 处、原生类型 5 处（不可能发 null）、自承可空而必发 0 处、判不了 56 处（判不了不算通过）、"
+  ⚠ 按声明放行的新增 "[check-contract-sync]   按声明体认可空的 helper 16 枚：boolField, decisionReason, domainOf, emitOr"
+  ⚠ 按声明放行的新增 "[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）"
+  ⚠ 按声明放行的新增 "[check-contract-sync]   （另有 56 条\"判不了\"提示、0 条\"登记不发但形状在场\"提示、1 条折算提示，--list-emit 展开；三条都不计入通过"
+  ⚠ 按声明放行的旧行改动 "[check-contract-sync] H 出参值域闸：契约派生 27 枚管理端响应枚举格（全部 2xx 动词、含写回执）、登记 25 枚、有调用点 25 枚、过闸 25 "
+✔ 模式②：新增 6 行全部交代过（点名 0／声明 6），旧行要么没动要么按声明放行
 坏样本自证（给末行加一串后缀当"上一轮"）：removed 1／added 1／其中非点名形状 1 ⇒ ✔ 模式②可失败
+✔ 抽查：本轮声明没有把上面那条坏样本也吞掉

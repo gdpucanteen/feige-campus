@@ -43,6 +43,13 @@ const read = (p) => {
     if (line.startsWith('[mutate] 分母：')) {
       denom.push(line)
       if (!/未达期望 0 项/.test(line)) throw new Error(`${p} 的分母行不是"未达期望 0 项"：${line}`)
+      // "全量 N 条"是探针自己写的分母 ⇒ 拿它核对这一批是不是**当前探针那一轮**的读数。
+      // 少了这一条，上一轮残留在 %TEMP% 里的批次文件也能拼出一份"89 枚全绿"的假证据。
+      const declared = line.match(/全量 (\d+) 条/)
+      if (!declared) throw new Error(`${p} 的分母行没有"全量 N 条" ⇒ 它不是分批探针的打印，不许进证据：${line}`)
+      if (Number(declared[1]) !== MUTANT_IDS.length) {
+        throw new Error(`${p} 写着"全量 ${declared[1]} 条"，探针现在是 ${MUTANT_IDS.length} 条 ⇒ 上一轮的读数，不许拼进本证据`)
+      }
     }
   }
   if (denom.length === 0) throw new Error(`${p} 没有分母行 ⇒ 它没跑到收尾，不许进证据`)

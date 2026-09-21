@@ -32,3 +32,14 @@
   先写了 tmp-depth-scan.cjs：跳过字符串/注释做括号配平，给出「行 713 深度 -1、行 1651 深度 0」⇒ 两处都像顶层，
   与 §1 的「同作用域必 SyntaxError」直接矛盾 ⇒ 是量具错不是文件错：门禁里有大量含 {} 的正则字面量，朴素配平把它们当括号数了。
   结论：这类绑到哪个定义的问题只能问运行时，不能靠文本数括号；这个一次性扫描脚本已删除，不进证据链。
+
+## 4 · 本轮（2026-09-22，第七次并入 + 15 枚孤儿补齐之后）复跑的运行时绑定指纹
+[check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[绑定探针] 模块顶层（shebang 之后第一句）resolveSchema.length = 4
+[绑定探针] E 段消费点 resolveSchema.length = 2
+[绑定探针] E 版定义所在作用域内 resolveSchema.length = 2
+[绑定探针] F 段真正消费点 resolveSchema.length = 4
+[绑定探针] F 段函数体内（紧随 F 版定义之后）resolveSchema.length = 4
+exit=0
+

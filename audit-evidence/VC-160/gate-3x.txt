@@ -39,9 +39,13 @@
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
 [check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
 [check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
-[check-contract-sync] H 出参值域闸：契约派生 27 枚管理端响应枚举格（全部 2xx 动词、含写回执）、登记 25 枚、有调用点 25 枚、过闸 25 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 26 枚、有调用点 40 枚、过闸 26 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 51 条（分量集⊆行属性集）⇒ 格×构造点 33 项判定，裸发 0 项
+[check-contract-sync]   必发格到场：接闸 15 处、原生类型 5 处（不可能发 null）、自承可空而必发 0 处、判不了 56 处（判不了不算通过）、定位不到构造点 0 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 16 枚：boolField, decisionReason, domainOf, emitOrOmit, field, instant, integer, longField, mapState, parseCursor, requireAmount, requireBizType, requireKeyword, requireState, requireVerification, toView（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 5 枚（判不了不算通过）
+[check-contract-sync]   （另有 56 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
-EXIT_1=0
 ---
 [check-contract-sync] 契约 116 个操作 / 88 条路径
 [check-contract-sync] A 前端：32 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
@@ -84,9 +88,13 @@ EXIT_1=0
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
 [check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
 [check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
-[check-contract-sync] H 出参值域闸：契约派生 27 枚管理端响应枚举格（全部 2xx 动词、含写回执）、登记 25 枚、有调用点 25 枚、过闸 25 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 26 枚、有调用点 40 枚、过闸 26 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 51 条（分量集⊆行属性集）⇒ 格×构造点 33 项判定，裸发 0 项
+[check-contract-sync]   必发格到场：接闸 15 处、原生类型 5 处（不可能发 null）、自承可空而必发 0 处、判不了 56 处（判不了不算通过）、定位不到构造点 0 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 16 枚：boolField, decisionReason, domainOf, emitOrOmit, field, instant, integer, longField, mapState, parseCursor, requireAmount, requireBizType, requireKeyword, requireState, requireVerification, toView（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 5 枚（判不了不算通过）
+[check-contract-sync]   （另有 56 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
-EXIT_2=0
 ---
 [check-contract-sync] 契约 116 个操作 / 88 条路径
 [check-contract-sync] A 前端：32 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
@@ -129,7 +137,11 @@ EXIT_2=0
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
 [check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
 [check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
-[check-contract-sync] H 出参值域闸：契约派生 27 枚管理端响应枚举格（全部 2xx 动词、含写回执）、登记 25 枚、有调用点 25 枚、过闸 25 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 26 枚、有调用点 40 枚、过闸 26 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 51 条（分量集⊆行属性集）⇒ 格×构造点 33 项判定，裸发 0 项
+[check-contract-sync]   必发格到场：接闸 15 处、原生类型 5 处（不可能发 null）、自承可空而必发 0 处、判不了 56 处（判不了不算通过）、定位不到构造点 0 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 16 枚：boolField, decisionReason, domainOf, emitOrOmit, field, instant, integer, longField, mapState, parseCursor, requireAmount, requireBizType, requireKeyword, requireState, requireVerification, toView（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 5 枚（判不了不算通过）
+[check-contract-sync]   （另有 56 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
-EXIT_3=0
 ---

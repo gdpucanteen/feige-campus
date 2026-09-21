@@ -77,7 +77,23 @@
 ✔ S77-h-mode-wrong-bites｜exit=1｜{"出口模式错":"PageTemplate.state require → omit"}｜EMIT_MODE_WRONG/PageTemplate.state/是必发格，只能过 requireEmitted
 ✔ S78-h-gap-stale-bites｜exit=1｜{"把一枚已过闸的可选格登记成\"不发\"":"key: 'GET /api/v2/admin/feedback#category',"}｜EMIT_GAP_STALE/GET /api/v2/admin/feedback#category/登记该删
 ✔ S79-h-gap-callsite-conflict-bites｜exit=1｜{"摘掉 Feedback.category 的登记":"Feedback.category","给一枚仍有调用点的格登记\"不发\"":"key: 'GET /api/v2/admin/feedback#category',"}｜EMIT_GAP_CALLSITE_CONFLICT/EMIT_CALLSITE_UNREGISTERED/Feedback.category/两侧各说一遍
-✔ S80-h-callsite-unregistered-bites｜exit=1｜{"种入调用点":"Vc160ProbeGhost.state（requireEmitted）"}｜EMIT_CALLSITE_UNREGISTERED/Vc160ProbeGhost.state/键拼错了
+✔ S80-h-callsite-unregistered-bites｜exit=1｜{"种入调用点":"Vc160ProbeGhost.state（requireEmitted，构造点内）"}｜EMIT_CALLSITE_UNREGISTERED/Vc160ProbeGhost.state/键拼错了
+✔ S81-h-shape-unparseable-record-bites｜exit=1｜{"一枚 record 的分量表读不出来":"Vc160ProbeBrokenRecordShape.java"}｜EMIT_SHAPE_UNPARSEABLE/Vc160ProbeBrokenRecordShape/分量表读不出来
+✔ S82-h-shape-unparseable-span-bites｜exit=1｜{"一处 new 的实参区间括号配不上":"Vc160ProbeBrokenEmissionSpan.java"}｜EMIT_SHAPE_UNPARSEABLE/Vc160ProbeBrokenEmissionSpan/实参区间读不出来
+✔ S83-h-row-no-shape-bites｜exit=1｜{"行的唯一载体形状失联":"AdminUserRecord ⇄ AdminUserView"}｜EMIT_ROW_NO_SHAPE/AdminUserRecord/没有任何 record 的分量集是它的子集
+✔ S84-h-shape-ambiguous-bites｜exit=1｜{"一枚只写着 state 的形状（多张行都收它）":"Vc160ProbeAmbiguousRow.java"}｜EMIT_SHAPE_AMBIGUOUS/Vc160ProbeAmbiguousRow/同时是
+✔ S85-h-site-no-gate-bites｜exit=1｜{"同一枚格一处接闸、另一处裸发":"Vc160ProbePairRow.java"}｜EMIT_SITE_NO_GATE/AdminOrderRecord.state/处发射没有过闸
+✔ S86-h-gate-not-on-shape-bites｜exit=1｜{"闸门不在发射形状上":"AdminStatsOverview.scope"}｜EMIT_GATE_NOT_ON_SHAPE/AdminStatsOverview.scope/没有一处落在这一行的发射形状上
+✔ S87-h-present-not-required-bites｜exit=1｜{"可选格被 requirePresent 判成必发":"Vc160ProbePublishedAtRow.java"}｜PRESENT_CELL_NOT_REQUIRED/Announcement.publishedAt/不在 required 清单中
+✔ S88-h-helper-scan-empty-bites｜exit=1｜{"把\"按声明体认可空\"的量具改成什么都不记":"names[.]add\\(match\\[1\\]\\)"}｜PRESENT_HELPER_SCAN_EMPTY/枚"声明体自承可空"的静态 helper 都没认出来
+✔ S89-h-present-site-nullable-bites｜exit=1｜{"Announcement.title 的槽位写成 field(row, …)":"Vc160ProbeNullableTitleRow.java"}｜PRESENT_SITE_NULLABLE/Announcement.title/自承可空的读法
+✔ S90-h-wire-file-missing-bites｜exit=1｜{"删除折算出处":"server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2Wire.java"}｜SCALE_WIRE_FILE_MISSING/SCALE_WIRE_METHOD_UNREADABLE/SCALE_CUT_INERT/折算的单一出处读不到
+✔ S91-h-wire-method-unreadable-bites｜exit=1｜{"V2Wire 方法读不出":"Course.creditBps → V2Wire.creditBpsRenamed"}｜SCALE_WIRE_METHOD_UNREADABLE/creditBpsRenamed/读不出那一枚方法的体
+✔ S92-h-multiplier-mismatch-bites｜exit=1｜{"服务端倍率漂移":"Rating.scoreBps 契约 ×1000 ⇄ V2Wire ×10000"}｜SCALE_MULTIPLIER_MISMATCH/Rating.scoreBps/movePointRight(4)/契约 description 声明 ×1000
+✔ S93-h-inline-conversion-bites｜exit=1｜{"视图内联折算":"RatingView(Rating.scoreBps) 槽位里出现 movePointRight"}｜SCALE_INLINE_CONVERSION/Rating.scoreBps/自己写着折算算术
+✔ S94-h-page-divisor-mismatch-bites｜exit=1｜{"页面除数漂移":"courses/index.vue formatBps(creditBps, 1000) vs 契约 ×100"}｜SCALE_PAGE_MISMATCH/Course.creditBps/除的是 1000
+✔ S95-h-page-scan-empty-bites｜exit=1｜{"页面折算写法改掉":"3 处 formatBps( → readScaled("}｜SCALE_PAGE_SCAN_EMPTY/SCALE_CUT_INERT/PAGE_DIVIDE 这个量具塌了/页面一侧一枚除数都没比对成功
+✔ S96-h-scale-cut-inert-server-bites｜exit=1｜{"服务端一枚都没比对成功":"scoreBps / creditBps 的方法体不再含 movePoint*"}｜SCALE_CUT_INERT/服务端一侧一枚折算都没比对成功
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：79 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 79 条｜未达期望 0 条
+[selftest] 分母：95 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 95 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出

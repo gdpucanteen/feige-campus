@@ -193,15 +193,15 @@ cd <lane 或 campus 主树>
 node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
 node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处锚点按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
-node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：79 条样本｜未达期望 0 条"（声明 80 条，S8 因现网漂移已归零不计入，不是漏跑）
+node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：95 条样本｜未达期望 0 条"（声明 96 条，S8 因现网漂移已归零不计入，不是漏跑）
 node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 72 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 70 个变异体（M1-M70）；一趟 ≈63 分钟 ⇒ 实务上分批。**跑之前工作树要干净**（它就地改写被跟踪的真文件，见 exceptions 第 9 行）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 89 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 87 个变异体（M1-M87）；一趟 ≈67 分钟 ⇒ 实务上分批。**跑之前工作树要干净**（它就地改写被跟踪的真文件，见 exceptions 第 9 行）
 node audit-evidence/VC-160/mutate-VC-160.mjs --only=M31,M32,M45   # 分批（按 id 前缀）；`--only=C1,M1,M2` 把别名判据那一趟并给首批。**同一时刻只许一趟**：它会就地改写门禁再还原，并跑会互相踩（踩过一次，现在有 pid 锁拦）
-node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<一趟全量>] [--note=<表头一行>]  # 把分批打印拼成 mutation-check.txt：期望集**从探针自己的 id 列表现派生**（并断言编号连续），核对"逐项打印行齐、每批分母未达期望 0、同一枚判据不许有两份正文、产物无 NUL"，任一不成立就抛错不写盘
-node audit-evidence/VC-160/test-assemble-negctl.cjs [批次文件...]  # 上面那把装配量具的 10 条控制（N1–N7、N9、N10 各喂一种糊弄，N8 正向对照）；不给文件名则回扫 %TEMP%/hb*.txt，**跨泳道共用 %TEMP%** ⇒ 一律显式传本轮批次
-node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 70 枚全部有样本点名（有孤儿即 exit 1，含 3 条负向控制）
-node audit-evidence/VC-160/f-floor-probe.cjs [--old-floor]  # F 段覆盖度地板的改前/改后对照（同一把刀；本轮现跑 18/18 → 18/19，上一轮那两份 15/16 已按新分母更正）
-node audit-evidence/VC-160/tmp-scope-probe.cjs         # 门禁里两枚同名 `resolveSchema` 的作用域指纹（现跑：顶层 4／E 段两处 2）；读数在 resolve-schema-shadowing.txt
+node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<一趟全量>] [--note=<表头一行>]  # 把分批打印拼成 mutation-check.txt：期望集**从探针自己的 id 列表现派生**（并断言编号连续），核对"逐项打印行齐、每批分母未达期望 0、每批自报的'全量 N 条'等于探针现在的条数（上一轮残留的批次文件据此会被拒）、同一枚判据不许有两份正文、产物无 NUL"，任一不成立就抛错不写盘
+node audit-evidence/VC-160/test-assemble-negctl.cjs [批次文件...]  # 上面那把装配量具的 11 条控制（N1–N7、N9、N10、N11 各喂一种糊弄，N8 正向对照）；不给文件名则回扫 %TEMP%/hb*.txt，**跨泳道共用 %TEMP%** ⇒ 一律显式传本轮批次（旧 glob 收来的批次现在会在读入阶段就报"不是本轮探针的读数"，不再拖到 N4 才以一种像用例坏了的形式炸）
+node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 85 枚全部有样本点名（有孤儿即 exit 1，含 3 条负向控制）
+node audit-evidence/VC-160/f-floor-probe.cjs [--old-floor]  # F 段覆盖度地板的改前/改后对照（同一把刀；本轮现跑 19/19 → 19/20，真基线 20/20；上一轮那两份 18/18→18/19 已按新分母更正）
+node audit-evidence/VC-160/tmp-scope-probe.cjs         # 门禁里两枚同名 `resolveSchema` 的作用域指纹（现跑：顶层 4／E 段两处 2／F 段两处 4）；读数在 resolve-schema-shadowing.txt
 node audit-evidence/VC-160/probe-coordinate-guard-negatives.cjs  # 3 条负向控制：钉号会报挪、不钉号仍报消失/歧义
 node audit-evidence/VC-160/probe-gate-3x-stability.cjs <本轮 gate-3x.txt> <上一轮 gate-3x.txt>  # 三段同哈希 + 与上一轮比"只许插点名行"
 node audit-evidence/VC-160/check-md-tables.cjs         # 本目录四份 md 的表格形状（裸竖线/格数/围栏奇偶）
@@ -298,3 +298,12 @@ QUERY_PARAM_UNBOUND  QUERY_PARAM_UNRESOLVABLE  QUERY_REGISTRY_MISSING  QUERY_REG
 2. **`EMIT_MODE_WRONG` 的夹具只能靠"改出口函数名"来种**（`requireEmitted` → `emitOrOmit`），因为它判的就是这两枚函数。这意味着：**将来若给 `requireEmitted` 加一个同义重载或改名，S77 的锚点会失效**（`editFixture` 命中数≠1 就抛，不会静默空转）。改名前先想这条。
 
 复现入口（都在 L7 写域里，你们只读）：`H_MUTATIONS`（`check-contract-sync.mjs` 里 `G_MUTATIONS` 之后那一段）逐条写着"摘哪一边"，`M51–M70` 逐条写着"摘了之后应该只有哪条样本塌"。
+
+## 11 · 第七次并入（`9389610e`）带进来的 15 枚也已补完，变异证据重跑到 89 项（2026-09-22）
+
+§9.3/§10 那两格之后，你们又把 H 段从一刀长成四刀（第二刀"逐发射点"、第三刀"必发格到场"、第四刀"折算口径三方对账"），`probe-rule-coverage.cjs` 当场点名 15 枚零样本判据。**同样由 L7 补齐，不必再排 L8 的期**：
+
+- 现跑 `85 枚会响｜85 枚点过名｜孤儿 0`、样本 96 条、`--selftest` 95/95/未达期望 0；**判据本体一个字没动**。
+- 变异 harness 从 72 项重跑到 **89 项（L0 + C1 + M1–M87）**：新增的 17 条反向对照是 M71–M87（15 枚里两枚各有两处 `fail` ⇒ 13 + 2×2），**M1–M70 也在新基线上整批重跑**，没有跟上一轮那 10 批拼接（上一轮跑在 `2b5fee99`，此后门禁自己改了 234 行，而期望失效样本集合是逐条精确断言）。
+- 你们那三刀把人读面改了 `6 增 1 改`（`H 出参值域闸` 那行从"27 枚派生 / 25 登记 / 25 有调用点"变成"28 / 26 / 40"，另加五行细分读数）。稳定性探针按声明放行，声明逐条打在 `gate-3x-stability.txt` 里 —— **这不是判据问题，是提醒**：以后 H 段再改打印面，`--allow-new/--allow-gone` 得有人逐条说，红是预期内的红。
+- 两处**将来会咬到你们**的形状，写在 `execution.md` §二十五：① 装配证据的批次文件现在必须自报与探针一致的"全量 N 条"，跨轮混批会被拒；② `EMIT_MODE_WRONG` 那条样本仍靠 `requireEmitted`/`emitOrOmit` 两个函数名当锚点，H 段若要改名或加重载，先想 S77。

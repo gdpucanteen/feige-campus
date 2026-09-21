@@ -33,6 +33,16 @@ const MUTANT_NUMS = [...new Set([...fs.readFileSync(HARNESS, 'utf8').replace(/\r
 const LAST_M = MUTANT_NUMS[MUTANT_NUMS.length - 1]
 if (MUTANT_NUMS.length < 50) throw new Error(`探针里只读到 ${MUTANT_NUMS.length} 条变异编号 ⇒ 派生口径不对，用例失去意义`)
 
+// 默认 glob 的 `%TEMP%/hb*.txt` 会连上一轮的批次一起收（本轮就被坑过一次：它在 N4 里以
+// "M87 不在最后一批" 的形式炸，那句话读起来像用例坏了，其实是用例喂了旧读数）。
+if (fromArgv.length === 0) {
+  const stale = B.filter((t) => Number((t.match(/全量 (\d+) 条/) ?? [])[1]) !== MUTANT_NUMS.length)
+  if (stale.length) {
+    throw new Error(`默认 glob 收来的 ${B.length} 份批次里有 ${stale.length} 份不是本轮探针的读数（探针现在 ${MUTANT_NUMS.length} 条）`
+      + ' ⇒ 把本轮批次文件按名字传进 argv，别信 %TEMP% 里的旧 hb*.txt')
+  }
+}
+
 
 const write = (name, text, derivedFrom) => {
   // 负向控制自己的"变异"必须先证明自己真的改到了字节 —— 否则它会以"判据没拦住"的形式骗人
@@ -98,6 +108,17 @@ const cases = [
     args: () => {
       const line = pickMutant(B[3])
       const p = plain(); p[4] = write('x4.txt', `${B[4]}\n${line}\n`, B[4]); return p
+    },
+  },
+  {
+    // 装配量具自己那条"批次分母对不上"的守卫也要有反向对照：把某一批的"全量 N 条"改回上一轮的数，
+    // 它必须拒绝 —— 否则 %TEMP% 里残留的旧批次能冒充本轮。
+    name: `N11-批次写着上一轮的分母（"全量 ${MUTANT_NUMS.length} 条" 改成 ${MUTANT_NUMS.length - 1}）`,
+    needle: '上一轮的读数',
+    args: () => {
+      const p = plain()
+      p[1] = write('stale.txt', B[1].replace(new RegExp(`全量 ${MUTANT_NUMS.length} 条`), `全量 ${MUTANT_NUMS.length - 1} 条`), B[1])
+      return p
     },
   },
   {
