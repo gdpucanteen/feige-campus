@@ -150,7 +150,7 @@ pnpm.cmd run type-check
 pnpm.cmd run test
 git diff --check
 
-# V2 后端（server-v2/，2026-09-21 起为唯一后端；V1 冻结在 legacy-v1/，不进 CI）
+# V2 后端（server-v2/ 是当前唯一在开发的后端；V1 冻结隔离进 legacy-v1/ 的动作为 2026-09-21 决策、尚未执行，见 §0A.3 第 3 条）
 Set-Location server-v2
 mvn -B -ntp test                                     # 全 reactor 单测
 mvn -B -ntp test -Pintegration                       # 真库/真 broker 的 IT（需要 docker）
