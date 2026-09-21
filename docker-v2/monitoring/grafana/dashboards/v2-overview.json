@@ -15,7 +15,7 @@
       "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
       "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
       "targets": [
-        { "expr": "max(feige_v2_outbox_pending_count)", "refId": "A" }
+        { "expr": "sum(feige_v2_outbox_pending_count)", "refId": "A" }
       ],
       "thresholds": {
         "mode": "absolute",

@@ -30,7 +30,7 @@ public final class EventBacklogGauges {
 
     private final EventBacklogProbe probe;
     private final MeterRegistry registry;
-    /** eventType → pending 数；Gauge 按 (queue_name, priority) 标签读取。 */
+    /** eventType → pending 数；Gauge 的身份含 event_type（队列/优先级只是属性标签，见 registerOutboxGauge）。 */
     private final Map<String, AtomicLong> outboxPending = new ConcurrentHashMap<>();
     private final AtomicLong outboxOldestSeconds = new AtomicLong();
     private final AtomicLong inboxUnprocessed = new AtomicLong();
@@ -106,9 +106,16 @@ public final class EventBacklogGauges {
         AtomicLong value = new AtomicLong();
         EventKind kind = kindOrNull(eventType);
         Gauge.builder("feige_v2_outbox_pending_count", value, AtomicLong::doubleValue)
+                // event_type 必须在标签里：队列/优先级这组标签是**多对一**的（28 个 EventKind 只落在
+                // 11 组上，money/CRITICAL 一组就挂着 7 个类型；登记表之外的类型还全挤在 unknown/unknown）。
+                // Micrometer 对"同名 + 同标签"只认第一个注册成功的 meter，后面的 register() 拿到的是既有
+                // meter，而我仍把新的 AtomicLong 存进快照容器 ⇒ 那些类型的条数写进了没人读的对象，
+                // 监控与告警永远看不见它们（而且"哪个类型可见"取决于第一次 GROUP BY 的顺序，重启都不稳定）。
+                .tag("event_type", eventType)
                 .tag("queue_name", kind == null ? "unknown" : kind.queueName())
                 .tag("priority", kind == null ? "unknown" : kind.priority().name())
-                .description("outbox_event 中 PENDING/PUBLISHING 条数（按事件类型）")
+                .description("outbox_event 中 PENDING/PUBLISHING 条数（按事件类型；队列口径用 "
+                        + "sum by (queue_name, priority) 聚合）")
                 .register(registry);
         return value;
     }
