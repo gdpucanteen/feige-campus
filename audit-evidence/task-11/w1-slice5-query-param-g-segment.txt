@@ -1,0 +1,102 @@
+W1 切片五（§72）· 门禁 G 段：查询参数绑定三向对账 · 原始读数
+取数时刻：2026-09-21T21:18:07+08:00；HEAD=22a231e6
+
+===== 1) G 段首跑（登记 topN 之前）：抓到那一条真缺口 =====
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、1 枚已登记为 filter 缺口（登记表在册 1 条 filter），分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 47 个 GET
+[check-contract-sync]   · /api/v2/admin/verifications#status —— queue() 已读
+[check-contract-sync]   · /api/v2/admin/contents#state —— contents() 已读
+[check-contract-sync]   · /api/v2/admin/contents#reviewOnly —— contents() 已读
+[check-contract-sync]   · /api/v2/admin/users#verification —— users() 已读
+[check-contract-sync]   · /api/v2/admin/users#keyword —— 登记缺口(声明未读)
+[check-contract-sync]   · /api/v2/admin/orders#bizType —— orders() 已读
+[check-contract-sync]   · /api/v2/admin/orders#state —— orders() 已读
+[check-contract-sync]   · /api/v2/admin/announcements#state —— announcements() 已读
+[check-contract-sync]   · /api/v2/admin/pages#state —— pages() 已读
+[check-contract-sync]   · /api/v2/admin/activities#state —— activities() 已读
+[check-contract-sync]   · /api/v2/admin/courses#keyword —— courses() 已读
+[check-contract-sync]   · /api/v2/admin/ratings#state —— ratings() 已读
+[check-contract-sync]   · /api/v2/admin/feedback#state —— feedback() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#actorId —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#action —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#from —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#to —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#state —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/stats/overview#rangeDays —— statsOverview() 已读
+  ✗ QUERY_PARAM_UNBOUND: GET /api/v2/admin/stats/overview#topN：statsOverview 收了它却没用（方法体里再也找不到这个标识符），管理员看到的是"筛了，没变化"。要么接进查询，要么登记成 filter 缺口
+[check-contract-sync] 失败：1 项未登记差异
+
+===== 2) 登记之后：门禁全绿（逐格判定）=====
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 47 个 GET
+[check-contract-sync]   · /api/v2/admin/verifications#status —— queue() 已读
+[check-contract-sync]   · /api/v2/admin/contents#state —— contents() 已读
+[check-contract-sync]   · /api/v2/admin/contents#reviewOnly —— contents() 已读
+[check-contract-sync]   · /api/v2/admin/users#verification —— users() 已读
+[check-contract-sync]   · /api/v2/admin/users#keyword —— 登记缺口(声明未读)
+[check-contract-sync]   · /api/v2/admin/orders#bizType —— orders() 已读
+[check-contract-sync]   · /api/v2/admin/orders#state —— orders() 已读
+[check-contract-sync]   · /api/v2/admin/announcements#state —— announcements() 已读
+[check-contract-sync]   · /api/v2/admin/pages#state —— pages() 已读
+[check-contract-sync]   · /api/v2/admin/activities#state —— activities() 已读
+[check-contract-sync]   · /api/v2/admin/courses#keyword —— courses() 已读
+[check-contract-sync]   · /api/v2/admin/ratings#state —— ratings() 已读
+[check-contract-sync]   · /api/v2/admin/feedback#state —— feedback() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#actorId —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#action —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#from —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#to —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/audit-logs#state —— auditLogs() 已读
+[check-contract-sync]   · /api/v2/admin/stats/overview#rangeDays —— statsOverview() 已读
+[check-contract-sync]   · /api/v2/admin/stats/overview#topN —— 登记缺口(声明未读)
+[check-contract-sync] G′ 非管理端 GET（**只测量、不判分**——三边里缺"能力登记表"那一边的落点）：14 条路由 / 24 枚查询参数，其中未读 1 枚、无处理器路由 0 条
+[check-contract-sync]   · /api/v2/reconciliation/runs/{date}#channel —— 收了未读
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK、B2 无处理器 4 条（上限 4）
+
+===== 3) --json 纯净性修复后的读数 =====
+problems=0  queryParams={"routes":12,"params":20,"bound":18,"registered":2,"registryFilters":2,"handlers":47}
+
+===== 4) apps/admin 全量 vitest =====
+[2m Test Files [22m [1m[32m101 passed[39m[22m[90m (101)[39m
+[2m      Tests [22m [1m[32m1588 passed[39m[22m[90m (1588)[39m
+
+===== 5) 同族门禁串行 =====
+scripts/v2/check-contract-sync.mjs           exit=0 | [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK、B2 无�
+scripts/v2/check-sql-shape.mjs               exit=0 | SQL 形状门禁通过（0 违规）
+scripts/v2/check-v2-migrations.mjs           exit=0 | [check-v2-migrations] 通过：V1..V28 连续、回滚一对一、无游离散文行
+scripts/v2/check-baseline-table.mjs          exit=0 | ✓ §2 表格 7 行 × 9 列与 2026-09-21T03:19:36Z 那份 JSON 逐格一致
+scripts/v2/check-schema-catalog.mjs          exit=0 | [check-schema-catalog] 通过：全部表分类登记且租户约束成立
+scripts/v2/assert-v2-only.mjs                exit=0 | [assert-v2-only] 通过
+scripts/check-api-types.mjs                  exit=0 | ✅ 所有 API 调用均包含泛型参数。
+scripts/check-api-route-sync.mjs             exit=0 | [S-01] ✅ API 路由对账通过，无断链（后台 + 小程序）
+scripts/v2/check-ledger-intact.mjs           exit=0 | [32m  ✓ 判据成立：判了 2 个文件，上膛的 R0/R1/R2 都没说"少了"（�
+
+===== 6) 变异自证 =====
+门禁 G 段变异自证（台账 §71）· 2026-09-21T13:05:53.479Z
+隔离树：C:/Users/Admin/.qoder-cn/tmp/wt-g71
+基线：绿（G 读数 = 18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 47 个 GET）
+
+编号 | 变异 | 期望判据 | 结果 | 备注
+G1 | 接进筛选的那一行退回 null（bizType 收了不用） | QUERY_PARAM_UNBOUND | 抓到 | 退出码 1
+G2 | 服务端把参数改名成 biz_kind，契约没跟着改 | QUERY_PARAM_NOT_DECLARED | 抓到 | 退出码 1
+G3 | 把 topN 那条登记的类别从 filter 改成 field（等于撤销逃生口） | QUERY_PARAM_UNBOUND | 抓到 | 退出码 1
+G4 | 把 topN 那条登记指向一枚服务端真在读的参数（contents#state） | QUERY_GAP_DEAD | 抓到 | 退出码 1
+G5 | 登记指向契约里根本没有的参数（users#nickname） | QUERY_GAP_STALE | 抓到 | 退出码 1
+G6 | 登记表里把 kind 挪到 key 前面（形状判据必须自证读不出来） | QUERY_REGISTRY_UNPARSEABLE | 抓到 | 退出码 1
+G7 | 枚 @RequestParam 前面插一枚注解（声明正则漏读时必须自证） | QUERY_PARAM_DECL_UNPARSEABLE | 抓到 | 退出码 1
+G8 | 路由改名，契约那侧的查询参数就此没有处理器 | QUERY_PARAM_NO_HANDLER | 抓到 | 退出码 1
+G9（合成） | 签名解析器整体失效：读不出来必须报红而不是"没有参数要判" | QUERY_HANDLER_UNPARSEABLE | 抓到 | 退出码 1
+G10 | 读数鉴别：把 state 也当成结构参数排除，分母必须真的变小 | （按读数判） | 抓到 | 退出码 0（按读数判）
+
+抓到 10/10；锚点不成立 0；探针异常 0
+结论：G 段五条判据 + 三条自证闸全部各被自己的变异抓到，基线在隔离树里独立复现
+
+===== 7) G9 单独复跑（确认 SKIP 那行原文，harness 只回捕 stdout）=====
+见 §72.7 表格 G9 行：隔离树里把 parseHandlerSignature 改成恒返回 null ⇒ exit=1、47 项 QUERY_HANDLER_UNPARSEABLE，stdout 上
+  'G 查询参数绑定：SKIP —— server-v2/feige-web 下一个 GET 处理器都没解析出来——尺子断了，不是没有参数；**不得视为通过**'
+
+===== 8) 我在飞的 numstat（提交前）=====
+3	0	apps/admin/src/v2/views/shared/capability.spec.ts
+16	2	apps/admin/src/v2/views/shared/capability.ts
+30	3	apps/admin/src/v2/views/shared/local-filter-gating.spec.ts
+413	2	scripts/v2/check-contract-sync.mjs
+
+备注：本轮**没有改任何 Java**（Java 侧零改动），因此没有重跑后端测试，本文件里也不引用任何 mvn 读数；后端侧的读数仍以 §70（提交 863f55b7）那份证据为准。

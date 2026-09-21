@@ -14,8 +14,15 @@
  *   - 后端未接线（feige-web 下没有任何 @*Mapping 的 Java 文件）→ C 侧输出 **SKIP**，
  *     绝不把"没实现"当成"已通过"；`--require-backend` 下 SKIP 直接判失败。
  *
+ * 段册（每段各管一种"三端都在却互不认账"的形状）：
+ *   B/B2 路由存在性 · C 线格式（tenantId 必须是字符串）· D 请求体分量 · E 响应体分量
+ *   F 管理端筛选**取值域**（只对有 enum 形状的参数有兴趣）· G 管理端查询参数**有没有被读**
+ *   （不看形状，只看读没读 ⇒ 一枚退回裸 string 的 state 躲得过 F 却躲不过 G，两段互为补集）
+ *
  * 用法：
  *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json]
+ *     [--list-query] [--probe-nonadmin]
+ *   --list-query      展开 G 段逐格判定；--probe-nonadmin 另附 G′ 那份"只测量不判分"的非管理端读数
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -793,6 +800,376 @@ function checkAdminStateDomains(doc) {
     derivedEnumParams: derivedEnumParams.filter((item) => item.name !== 'state').length }
 }
 
+// ==================== G 段：查询参数是否真的参与查询 ====================
+
+/**
+ * G 段管的是 F 段管不到的那一类形状：**契约声明了查询参数，服务端收下就丢**。
+ *
+ * 三边关系，缺任何一边都是一格"能传却筛不动"：
+ *   契约有参数 + 处理器读了它               ⇒ 正常
+ *   契约有参数 + 处理器没读 + 登记表点名了   ⇒ 已登记的能力缺口（页面据此退回本地筛并显示口径）
+ *   契约有参数 + 处理器没读 + 没登记         ⇒ 参数被静默丢掉，管理员看到的是"筛了，没变化"
+ * 反向两条同样要判：登记表点名了一枚契约里已经不存在的查询参数（那条登记是死的，页面的退回逻辑还挂着），
+ * 以及登记表说"服务端不参与"而处理器其实在读——§70 之前 users#verification 正是这个形状：
+ * 服务端早已能筛，登记没删，于是页面永远退回本地筛。当时只靠前端一条 vitest 按住，这里补上服务端侧。
+ *
+ * 为什么 F 段没盖住这一格：F 判的是**取值域**，只对带 enum 形状（或 $ref 到枚举）的参数有兴趣，
+ * 一枚裸 string 参数正好从它脚下滑过去；把 `state` 退回裸 string 就能同时躲开两段。
+ * 所以 G 段刻意**不看值的形状**，只看"读没读"——两段各有各的盲区，互为补集。
+ *
+ * 只判管理端（/api/v2/admin/）：三边里的第三边（能力登记表）是 apps/admin 独有的，小程序侧没有
+ * "这一格服务端不筛"的登记面。非管理端那些带查询参数的 GET 如实记为本段未覆盖，见台账 §72.7。
+ */
+const ADMIN_QUERY_SCOPE = '/api/v2/admin/'
+
+/** 分页两根不参与筛选，每条列表路由都要读它们；逐条登记只会把真缺口淹在分母里。 */
+const QUERY_STRUCTURAL_PARAMS = new Set(['cursor', 'limit'])
+
+/** `@RequestParam(...)` 的声明形状：注解（可带属性）+ 类型（可泛型/数组）+ 参数名。 */
+const REQUEST_PARAM_DECL = /@RequestParam\b(\s*\((?:[^()]|\([^()]*\))*\))?\s*([\w.$<>\[\], ?]+?)\s+(\w+)\b/g
+
+/** `#/components/parameters/Cursor` → 那个节点；不是本地 $ref 就原样返回。 */
+function refTarget(doc, node) {
+  const ref = node?.$ref
+  if (typeof ref !== 'string' || !ref.startsWith('#/')) return node ?? null
+  return ref.slice(2).split('/').reduce((acc, part) => (acc ? acc[part.replace(/~/g, '/')] : undefined), doc) ?? null
+}
+
+/**
+ * 一条操作声明的查询参数名（先把 `$ref` 落地，再按 `in: query` 取）。
+ *
+ * 之所以自己走这一步：`cursor` / `limit` 在契约里是 `$ref: '#/components/parameters/Cursor'`，
+ * 只看 `item.name` 会读到 undefined——那等于把分页两根之外的所有参数都当成"契约没声明"，
+ * 整段判据会绿得毫无内容。解析不出的参数（`in` 不是 query 之外还读不到 name）一律点名，不按"没有"处理。
+ */
+function contractQueryParamNames(doc, operation, problems, where) {
+  const names = []
+  for (const raw of operation?.parameters ?? []) {
+    const resolved = refTarget(doc, raw)
+    if (!resolved) {
+      fail(problems, 'QUERY_PARAM_UNRESOLVABLE', `${where} 的一枚参数 $ref 落不到节点：无法判断它是否参与查询`)
+      continue
+    }
+    if (typeof resolved.name !== 'string') {
+      fail(problems, 'QUERY_PARAM_UNRESOLVABLE', `${where} 的一枚参数没有 name：无法判断它是否参与查询`)
+      continue
+    }
+    if (resolved.in === 'query') names.push(resolved.name)
+  }
+  return names
+}
+
+/**
+ * 从 openIndex 处的 `(` 或 `{` 走到配对的闭合符，返回**闭合符之后**的下标；-1 表示不配对。
+ *
+ * 只数同一种括号，字符串与字符字面量整段跳过（`AuthTokensView{...}` 那类 toString 里的花括号、
+ * `'{'` 这类字符字面量都不参与计数）。
+ */
+function endOfBalanced(source, openIndex) {
+  const opener = source[openIndex]
+  if (opener !== '(' && opener !== '{') return -1
+  const closer = opener === '(' ? ')' : '}'
+  let depth = 0
+  let quote = null
+  for (let index = openIndex; index < source.length; index += 1) {
+    const char = source[index]
+    if (quote) {
+      if (char === BACKSLASH) index += 1
+      else if (char === quote) quote = null
+      continue
+    }
+    if (char === '"' || char === '\'') { quote = char; continue }
+    if (char === opener) depth += 1
+    else if (char === closer) {
+      depth -= 1
+      if (depth === 0) return index + 1
+    }
+  }
+  return -1
+}
+
+/**
+ * 从注解之后扫到方法体结束：先跳过方法级注解（连同它们的括号），再取参数表与花括号体。
+ *
+ * 读不出形状时返回 null，由调用方报成红——"签名读不出来"绝不等"这一格没有参数要判"。
+ */
+function parseHandlerSignature(source, from) {
+  let index = from
+  let quote = null
+  let paramsOpen = -1
+  let bodyOpen = -1
+  while (index < source.length) {
+    const char = source[index]
+    if (quote) {
+      if (char === BACKSLASH) index += 1
+      else if (char === quote) quote = null
+      index += 1
+      continue
+    }
+    if (char === '"' || char === '\'') { quote = char; index += 1; continue }
+    if (char === '@') {
+      let scan = index + 1
+      while (scan < source.length && /[\w.]/.test(source[scan])) scan += 1
+      while (scan < source.length && /\s/.test(source[scan])) scan += 1
+      if (source[scan] === '(') {
+        const after = endOfBalanced(source, scan)
+        if (after < 0) return null
+        index = after
+        continue
+      }
+      index = scan
+      continue
+    }
+    if (char === '(') { paramsOpen = index; break }
+    if (char === '{') { bodyOpen = index; break }
+    index += 1
+  }
+  if (paramsOpen < 0 && bodyOpen < 0) return null
+  let params = ''
+  if (bodyOpen < 0) {
+    const afterParams = endOfBalanced(source, paramsOpen)
+    if (afterParams < 0) return null
+    params = source.slice(paramsOpen + 1, afterParams - 1)
+    bodyOpen = source.indexOf('{', afterParams)
+    if (bodyOpen < 0) return null
+  }
+  const bodyEnd = endOfBalanced(source, bodyOpen)
+  if (bodyEnd < 0) return null
+  const head = source.slice(from, paramsOpen >= 0 ? paramsOpen : bodyOpen).replace(/\s+/g, ' ').trim()
+  return {
+    method: /\b(\w+)$/.exec(head)?.[1] ?? '(匿名)',
+    params,
+    body: source.slice(bodyOpen, bodyEnd),
+  }
+}
+
+/**
+ * 每个 GET 处理器的"声明了哪些查询参数、方法体里读没读"。
+ *
+ * 判"读没读"是在**剥掉注释的方法体**上按标识符找的：§70 那条 keyword 的说明注释里写着
+ * "keyword 仍不参与查询"，不剥注释就会把注释当读取，把唯一的真缺口读成绿。
+ */
+function collectQueryHandlers(problems) {
+  const handlers = new Map()
+  if (!existsSync(BACKEND_ROOT)) return handlers
+  for (const file of walkJava(BACKEND_ROOT)) {
+    const raw = readFileSync(file, 'utf8')
+    if (!new RegExp(SPRING_MAPPING).test(raw)) continue
+    const label = relative(REPO, file).split(sep).join('/')
+    const source = stripComments(raw)
+    const typeIndex = /\b(?:class|interface|record|enum)\s+[A-Za-z_]\w*/.exec(source)?.index ?? 0
+    const base = firstMappingValue(source, '@RequestMapping') ?? ''
+    for (const match of source.matchAll(new RegExp(SPRING_MAPPING, 'g'))) {
+      // 类级 @RequestMapping 只是前缀（与 B 段同一口径：类型声明之前的注解全部跳过）
+      if (match.index < typeIndex) continue
+      if (match[1].toUpperCase() !== 'GET') continue
+      const value = mappingValueAt(source, match.index + match[0].length)
+      if (value === null) continue // B 段已经报过 BACKEND_UNPARSEABLE，不在这里重复
+      const afterAnnotation = endOfBalanced(source, skipSpace(source, match.index + match[0].length))
+      const anchor = source[skipSpace(source, match.index + match[0].length)] === '(' && afterAnnotation > 0
+        ? afterAnnotation : match.index + match[0].length
+      const fullPath = joinPaths(base, value)
+      if (!fullPath.startsWith('/api/v2/')) continue
+      const signature = parseHandlerSignature(source, anchor)
+      if (!signature) {
+        fail(problems, 'QUERY_HANDLER_UNPARSEABLE',
+          `${label}: GET ${fullPath} 的方法签名或方法体读不出来——本段不能把它当作"参数都读了"`)
+        continue
+      }
+      const declared = []
+      for (const decl of signature.params.matchAll(REQUEST_PARAM_DECL)) {
+        const attributes = decl[1] ?? ''
+        const explicit = /(?:value|name)\s*=\s*"([^"]*)"/.exec(attributes)
+          ?? (/^\s*\(\s*"([^"]*)"/.exec(attributes) ?? [])
+        declared.push({
+          wire: explicit?.[1] ?? decl[3],
+          java: decl[3],
+          read: new RegExp(`\\b${decl[3]}\\b`).test(signature.body),
+        })
+      }
+      const markers = (signature.params.match(/@RequestParam\b/g) ?? []).length
+      if (markers !== declared.length) {
+        fail(problems, 'QUERY_PARAM_DECL_UNPARSEABLE',
+          `${label}#${signature.method}: 参数表里有 ${markers} 枚 @RequestParam，只解析出 ${declared.length} 条声明：`
+          + '形状外的那几枚会被当成"契约参数没人读"或"读了却没声明"，两种都是假结论')
+        continue
+      }
+      const key = `GET ${normalizePath(fullPath)}`
+      if (handlers.has(key)) {
+        fail(problems, 'QUERY_HANDLER_DUPLICATE',
+          `${key} 有两个 GET 处理器（${handlers.get(key).label}#${handlers.get(key).method} 与 ${label}#${signature.method}）：`
+          + '查询参数到底归谁读，这一段无法裁决')
+        continue
+      }
+      handlers.set(key, { label, method: signature.method, declared })
+    }
+  }
+  return handlers
+}
+
+function skipSpace(source, index) {
+  let cursor = index
+  while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1
+  return cursor
+}
+
+/**
+ * 能力登记表里 `kind: 'filter'` 的那些 `GET 路由#参数` 键——即"这一格服务端不参与查询"的点名。
+ *
+ * 只认 filter：`field`/`action` 那两类 `#` 说的是响应字段或动作码，不是查询参数，
+ * 把它们混进来会把一条合法的响应字段登记判成"契约里没有这枚参数"，逼着人删掉一条真登记。
+ * 解析不出配对（改了字段顺序、加了注释隔行）时报红并让整段跳过，绝不按"零条登记"继续判。
+ */
+function collectFilterGapRegistry(problems) {
+  const file = join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'shared', 'capability.ts')
+  if (!existsSync(file)) {
+    fail(problems, 'QUERY_REGISTRY_MISSING', `找不到能力登记表：${relative(REPO, file)}——G 段没有第三边可对账`)
+    return null
+  }
+  const source = readFileSync(file, 'utf8')
+  const pairs = [...source.matchAll(/key:\s*'([^']+)'\s*,\s*(?:\/\/[^\n]*\n\s*)*kind:\s*'(\w+)'/g)]
+    .map((match) => ({ key: match[1], kind: match[2] }))
+  const keys = (source.match(/^\s+key:\s*'/gm) ?? []).length
+  if (pairs.length !== keys) {
+    fail(problems, 'QUERY_REGISTRY_UNPARSEABLE',
+      `能力登记表有 ${keys} 条 key，只解析出 ${pairs.length} 条 key+kind 配对：G 段的第三边读不出来，不能当作通过`)
+    return null
+  }
+  const filters = new Map()
+  for (const pair of pairs) if (pair.kind === 'filter') filters.set(pair.key, pair)
+  return filters
+}
+
+function checkAdminQueryParams(doc, backendReady, measureNonAdmin) {
+  const problems = []
+  const probe = { routes: 0, params: 0, unread: [], noHandler: [] }
+  const empty = { problems, probe, routes: 0, params: 0, bound: 0, registered: 0, skipped: true, reason: '' }
+  if (!backendReady) {
+    return { ...empty, reason: '后端 Controller 未接线（B 段 SKIP），查询参数无处可判' }
+  }
+  const registry = collectFilterGapRegistry(problems)
+  const handlers = collectQueryHandlers(problems)
+  if (registry === null) return { ...empty, reason: '能力登记表读不出来' }
+  if (handlers.size === 0) {
+    return { ...empty, reason: `server-v2/feige-web 下一个 GET 处理器都没解析出来——尺子断了，不是没有参数` }
+  }
+
+  let routes = 0
+  let params = 0
+  let bound = 0
+  let registered = 0
+  const contractParams = new Map()
+  const table = []
+  for (const [route, item] of Object.entries(doc?.paths ?? {})) {
+    if (!route.startsWith(ADMIN_QUERY_SCOPE)) continue
+    const operation = item?.get
+    if (!operation) continue
+    const normalized = normalizePath(route)
+    const names = contractQueryParamNames(doc, operation, problems, `GET ${route}`).filter((name) => name !== '')
+    const filtered = names.filter((name) => !QUERY_STRUCTURAL_PARAMS.has(name))
+    // 反向那一条要拿**全量**参数表去核对：登记表的键若指向 `limit` 这类结构参数，
+    // 用剔除后的清单判会报成"契约里没有这枚参数"，把人推向删一条其实没写错的登记。
+    contractParams.set(normalized, names)
+    if (filtered.length === 0) continue
+    routes += 1
+    params += filtered.length
+    const handler = handlers.get(`GET ${normalized}`)
+    if (!handler) {
+      // 处理器整个不存在：B2 那段管"有没有实现"，这里管"参数去哪了"，两边都要出声，
+      // 否则一条没实现的路由会在 G 段留下一个没人认领的"未判分"。
+      for (const name of filtered) {
+        fail(problems, 'QUERY_PARAM_NO_HANDLER',
+          `GET ${route}#${name} 契约声明了这枚查询参数，但找不到对应的处理器，也没有登记它不参与查询`)
+      }
+      continue
+    }
+    for (const name of filtered) {
+      const key = `GET ${normalized}#${name}`
+      const found = handler.declared.find((decl) => decl.wire === name)
+      if (registry.has(key) && found?.read) {
+        fail(problems, 'QUERY_GAP_DEAD',
+          `${key} 登记着"服务端不参与筛选"，但 ${handler.label.replace(/^.*\//, '')}#${handler.method} 的方法体里真的读了它。`
+          + '条目要整条删除：留着它，页面会继续挂本地谓词并写"本地筛选"，把一条已经能筛的用例锁死（§70 的成因）')
+        registered += 1
+        continue
+      }
+      if (registry.has(key)) {
+        registered += 1
+        table.push({ route, param: name, verdict: found ? '登记缺口(声明未读)' : '登记缺口(未声明)' })
+        continue
+      }
+      if (!found) {
+        fail(problems, 'QUERY_PARAM_NOT_DECLARED',
+          `GET ${route}#${name}：处理器 ${handler.label.replace(/^.*\//, '')}#${handler.method} 的参数表里没有这一枚`
+          + `（在册的是 ${handler.declared.map((decl) => decl.wire).join(', ') || '无'}），Spring 会直接把它丢掉。`
+          + '要么接进查询，要么在 capability.ts 登记一条 filter 缺口并写明为什么不做')
+        continue
+      }
+      if (!found.read) {
+        fail(problems, 'QUERY_PARAM_UNBOUND',
+          `GET ${route}#${name}：${handler.method} 收了它却没用（方法体里再也找不到这个标识符），`
+          + '管理员看到的是"筛了，没变化"。要么接进查询，要么登记成 filter 缺口')
+        continue
+      }
+      bound += 1
+      table.push({ route, param: name, verdict: `${handler.method}() 已读` })
+    }
+  }
+
+  // 反向：登记表点名的每一格，契约里必须还真有这枚查询参数
+  for (const key of registry.keys()) {
+    const parsed = /^GET\s+(\S+)#([^#]+)$/.exec(key)
+    if (!parsed) {
+      fail(problems, 'QUERY_GAP_KEY_SHAPE',
+        `能力登记表的键 ${key} 形如 GET 路由#参数 却不是这个形状：页面的退回开关按这一约定拼键`)
+      continue
+    }
+    const normalized = normalizePath(parsed[1])
+    const declared = contractParams.get(normalized)
+    if (!declared) {
+      fail(problems, 'QUERY_GAP_STALE',
+        `${key} 登记的是筛选缺口，但契约里 GET ${parsed[1]} 已经没有这枚查询参数（路由改名或参数被撤）`)
+      continue
+    }
+    if (!declared.includes(parsed[2])) {
+      fail(problems, 'QUERY_GAP_STALE',
+        `${key} 在契约里已经没有这枚查询参数了（GET ${parsed[1]} 的查询参数是 ${declared.join(', ') || '无'}）：`
+        + '登记不删，页面的本地谓词和"本地筛选"说明就永远挂着')
+    }
+  }
+
+  // 只测量、不判分的那一半：非管理端 GET 路由同样被同一个解析器读一遍，但**不进 problems**。
+  // 为什么不顺手也闸上：三边关系在这里缺第三边——小程序侧没有"这一格服务端不筛"的登记面，
+  // 判红只能逼着人去改别人在飞的控制器。为什么不干脆不测：那样这条未决就只能靠猜。
+  // 于是留成一份可复跑的数字，出处与归属写在台账 §72.7。
+  if (measureNonAdmin) {
+    for (const [route, item] of Object.entries(doc?.paths ?? {})) {
+      if (route.startsWith(ADMIN_QUERY_SCOPE)) continue
+      const operation = item?.get
+      if (!operation) continue
+      const names = contractQueryParamNames(doc, operation, [], `GET ${route}`)
+        .filter((name) => name && !QUERY_STRUCTURAL_PARAMS.has(name))
+      if (names.length === 0) continue
+      probe.routes += 1
+      probe.params += names.length
+      const handler = handlers.get(`GET ${normalizePath(route)}`)
+      if (!handler) {
+        probe.noHandler.push(`${route}（${names.join(', ')}）`)
+        continue
+      }
+      for (const name of names) {
+        const found = handler.declared.find((decl) => decl.wire === name)
+        if (!found || !found.read) probe.unread.push(`${route}#${name} —— ${!found ? '参数表里没有' : '收了未读'}`)
+      }
+    }
+  }
+
+  return {
+    problems, routes, params, bound, registered, skipped: false, reason: '', table, probe,
+    registryFilters: registry.size, handlers: handlers.size,
+  }
+}
+
 function walkJava(dir) {
   if (!existsSync(dir)) return []
   const out = []
@@ -807,6 +1184,7 @@ function walkJava(dir) {
 async function main() {
   const requireBackend = process.argv.includes('--require-backend')
   const asJson = process.argv.includes('--json')
+  const listQuery = process.argv.includes('--list-query')
   const { doc, operations } = await loadContract()
   const contractByPath = contractIndex(operations)
   const client = collectClientSide(contractByPath)
@@ -1219,6 +1597,11 @@ function sameTemplate(left, right) {
   const domains = checkAdminStateDomains(doc)
   problems.push(...domains.problems)
 
+  // ==================== G 段：契约查询参数 ⇄ 服务端读没读 ⇄ 能力登记表 ====================
+  // F 段只看带值域的那几枚；G 段不看形状，只看"收下了有没有真去筛"。
+  const queries = checkAdminQueryParams(doc, backend.status === 'OK', process.argv.includes('--probe-nonadmin'))
+  problems.push(...queries.problems)
+
   const summary = {
     contractOperations: operations.size,
     contractPaths: contractByPath.size,
@@ -1228,6 +1611,12 @@ function sameTemplate(left, right) {
       : { status: 'OK', controllers: backend.declared.size },
     registeredContractOnly: registered,
     unregisteredDifferences: unregistered.length,
+    // G 段的读数进 JSON：将来要给它加棘轮（"bound 不得下跌"）时，读数由门禁自己产，
+    // 不劳谁把 18/20 抄进断言里——抄进去的那一天就是它变成假红的那一天（台账 §72 记的正是这件事）。
+    queryParams: queries.skipped
+      ? { status: 'SKIP', reason: queries.reason }
+      : { routes: queries.routes, params: queries.params, bound: queries.bound,
+        registered: queries.registered, registryFilters: queries.registryFilters, handlers: queries.handlers },
     b2: backend.status === 'SKIP'
       ? { status: 'SKIP' }
       : { operations: operations.size, unbacked: unbacked.length, ceiling: BACKEND_MISSING_MAXIMUM },
@@ -1254,8 +1643,30 @@ function sameTemplate(left, right) {
     console.log(`[check-contract-sync] F 管理端筛选值域：${domains.compared} 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），`
       + `分母派生自契约：${domains.derivedParams} 条带 state 参数的管理端列表路由 / ${domains.derivedEnums} 枚 Admin*State 枚举，`
       + `链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组`)
+    if (queries.skipped) {
+      console.log(`[check-contract-sync] G 查询参数绑定：SKIP —— ${queries.reason}；**不得视为通过**`)
+    } else {
+      console.log(`[check-contract-sync] G 查询参数绑定：${queries.bound}/${queries.params} 枚（${queries.routes} 条管理端 GET 路由）`
+        + `处理器真读了、${queries.registered} 枚已登记为 filter 缺口（登记表在册 ${queries.registryFilters} 条 filter），`
+        + `分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 ${queries.handlers} 个 GET`)
+      if (listQuery) {
+        for (const row of queries.table) {
+          console.log(`[check-contract-sync]   · ${row.route}#${row.param} —— ${row.verdict}`)
+        }
+      }
+      if (queries.probe.routes > 0) {
+        console.log(`[check-contract-sync] G′ 非管理端 GET（**只测量、不判分**——三边里缺"能力登记表"那一边的落点）：`
+          + `${queries.probe.routes} 条路由 / ${queries.probe.params} 枚查询参数，其中未读 ${queries.probe.unread.length} 枚`
+          + `、无处理器路由 ${queries.probe.noHandler.length} 条`)
+        for (const line of queries.probe.unread) console.log(`[check-contract-sync]   · ${line}`)
+        for (const line of queries.probe.noHandler) console.log(`[check-contract-sync]   · ${line} —— 整条路由无处理器`)
+      }
+    }
   }
 
+  // 收尾那三行人读的话：`--json` 下必须走 stderr，否则 stdout 变成"JSON + 一行散文"，
+  // 任何 `--json | 解析器` 的用法都会在 JSON 之后当场炸掉（本轮复核时实测出来的）。
+  const say = (line) => (asJson ? console.error(line) : console.log(line))
   if (problems.length > 0) {
     for (const problem of problems) console.error(`  ✗ ${problem.rule}: ${problem.detail}`)
     console.error(`[check-contract-sync] 失败：${problems.length} 项未登记差异`)
@@ -1266,10 +1677,10 @@ function sameTemplate(left, right) {
     process.exit(1)
   }
   if (backend.status === 'SKIP') {
-    console.log(`[check-contract-sync] 通过：A/B/D/E 侧无未登记差异；backend=SKIP（${backend.reason}）——`
+    say(`[check-contract-sync] 通过：A/B/D/E 侧无未登记差异；backend=SKIP（${backend.reason}）——`
       + 'B2 后端存在性本轮未对账，**不得计为通过**，Controller 接线后重跑')
   } else {
-    console.log(`[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=${backend.status}、`
+    say(`[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=${backend.status}、`
       + `B2 无处理器 ${unbacked.length} 条（上限 ${BACKEND_MISSING_MAXIMUM}）`)
   }
 }

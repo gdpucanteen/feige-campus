@@ -36,8 +36,9 @@ export interface CapabilityGap {
 const GAPS: CapabilityGap[] = [
   // C4 切片一接了公告/页面/活动/评价/反馈五条 state，切片三接了 contents(state+reviewOnly)、
   // orders(bizType+state)、courses(keyword)，并按列把六张下拉的取值域钉成契约枚举
-  // （台账 §69：那五条里四条的旧选项值根本写不进被筛的列）。
-  // 现在只剩 users 两条 —— 它需要先给 AdminUserRecord 补上认证事实（切片四）。
+  // （台账 §69：那五条里四条的旧选项值根本写不进被筛的列）。切片四（§70）给 users 的认证
+  // 补上事实源并摘掉那条登记；filter 类今天剩两条：users#keyword（决定长期留在本地筛）
+  // 与 stats/overview#topN（**还没有页面**，见下面的登记与 local-filter-gating.spec 的认领清单）。
   {
     // 台账 §41：会话吊销与版主授予/回收已装配（各落一行 operation_audit），三条登记同步摘掉。
     key: 'POST /api/v2/admin/users#RESET_CREDENTIAL',
@@ -140,6 +141,19 @@ const GAPS: CapabilityGap[] = [
       + '网关对这条是响亮拒绝（AdminFilter.hasKeyword 时直接 400），所以这一格长期留在浏览器里做',
     evidence: 'V2AdminReadController#users（AdminFilter 的 keyword 分量恒为 null）'
       + ' + JooqAdminReadGateway#filterPredicate 对未登记可搜列的拒绝分支',
+  },
+  {
+    // 台账 §72：门禁 G 段扫出来的第一条真缺口——契约声明了这枚参数，处理器收了却没有任何分量用它。
+    // 这一格**不是"还没来得及接"**：跨校明细要先有"给谁看"的口径，而本路由刻意不接收学校集合参数。
+    key: 'GET /api/v2/admin/stats/overview#topN',
+    kind: 'filter',
+    notice: 'topN 不参与查询：本路由只回本校口径（tenants 恒一行、truncated 恒 false），'
+      + '这枚"跨校明细条数上限"没有可截断的集合，传与不传返回完全一样。跨校明细必须显式走 '
+      + 'CrossTenantReadGateway（要求给定学校集合，并落 CROSS_TENANT_READ 审计），'
+      + '而"平台管理员在这条路由上该看到哪几所学校"是未决口径——所以这一格留在服务端之外，'
+      + '等到口径定了再接，届时门禁会要求删掉本条',
+    evidence: 'V2AdminReadController#statsOverview（参数表收了 topN，方法体的七个指标与 StatMetrics 里'
+      + '没有任何分量用它）+ AdminQueryService#crossTenantStats（跨校读要求显式学校集合 + 落审计）',
   },
   {
     key: 'POST /api/v2/admin/exports#PAYMENTS',

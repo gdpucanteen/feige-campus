@@ -37,6 +37,23 @@ const PAGE_GAPS: ReadonlyArray<{ dir: string; key: string; note: string }> = [
 ]
 
 /**
+ * 登记了 filter 缺口、但**根本没有页面来挂开关**的那一类（台账 §72）。
+ *
+ * 为什么允许存在：filter 类的语义是"这一枚查询参数服务端不参与查询"，与"有没有页面"是两件事。
+ * stats/overview 连页面都还没建，但契约已经声明了 topN——不给它登记，门禁 G 段就只能报红，
+ * 而红在这里的唯一出路会变成"偷偷把这枚参数从契约里删掉"，那是把未决口径抹平，不是解决。
+ *
+ * 为什么每一条都要写理由：不写理由的"没人认领"与"忘了挂开关"完全无法区分，
+ * 而后者恰恰是这条判据要抓的东西。所以这里只许登记**为什么没有页面**。
+ */
+const UNCLAIMED_FILTER_GAPS: ReadonlyArray<{ key: string; why: string }> = [
+  {
+    key: 'GET /api/v2/admin/stats/overview#topN',
+    why: '这条路由还没有页面，跨校明细的可见集口径未决 ⇒ 没有控件可挂，也不许由页面替筛',
+  },
+]
+
+/**
  * 已经服务端化的每一条筛选：[页面目录, 已摘的登记键, api 函数, 页面上的 ref, 发出去的查询参数名,
  * 一个合法值, 触发方式]。合法值一律取自契约值域，避免测试自己又编一枚。
  *
@@ -146,11 +163,21 @@ describe('本地筛选开关（登记表驱动）', () => {
     expect(capabilityGap(key), '条目还在册 = 页面会退回本地筛').toBeUndefined()
   })
 
-  it('filter 类登记必须逐条被某张页面认领（加登记却不接开关 = 一个没人负责的黑洞）', () => {
+  it('filter 类登记必须逐条被认领：要么某张页面挂着它的开关，要么写明为什么没有页面', () => {
     const registered = allCapabilityGaps().filter((gap) => gap.kind === 'filter').map((gap) => gap.key).sort()
     expect(registered, '一枚 filter 类登记都没有 = 这条判据开始空转').not.toHaveLength(0)
-    expect(registered, 'PAGE_GAPS 与登记表不一致：多出来的那条没人挂开关，少掉的那条页面会退回本地筛')
-      .toEqual(PAGE_GAPS.map((gap) => gap.key).sort())
+    const claimed = PAGE_GAPS.map((gap) => gap.key)
+    const unclaimed = UNCLAIMED_FILTER_GAPS.map((gap) => gap.key)
+    // 两份名单重叠 = "没人认领"那一格里其实有页面在挂开关，认领关系就此变成读不出来的东西
+    expect(claimed.filter((key) => unclaimed.includes(key)), '同一枚键既被页面认领又登记为"没有页面"')
+      .toEqual([])
+    expect(registered, '登记表与认领清单不一致：多出来的那条没人挂开关也没写理由，少掉的那条页面会退回本地筛')
+      .toEqual([...claimed, ...unclaimed].sort())
+    for (const gap of UNCLAIMED_FILTER_GAPS) {
+      expect(gap.why.length, `${gap.key} 没写"为什么没有页面"`).toBeGreaterThan(8)
+      // 没人认领的那一条，notice 必须自己就说清"传了也没用"——它是这条缺口唯一的对外表述
+      expect(capabilityGap(gap.key)?.notice, `${gap.key} 的文案没落在登记表里`).toBeDefined()
+    }
   })
 
   /**

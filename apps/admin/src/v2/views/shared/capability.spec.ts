@@ -91,6 +91,9 @@ describe('服务端能力登记表', () => {
     // 按掩码列 LIKE 等于把"猜完整手机号"变成一次可查询的枚举（切片四给 verification 补了事实源）。
     for (const key of [
       'GET /api/v2/admin/users#keyword',
+      // §72：门禁 G 段扫出来的第一条真缺口。它没有页面挂开关，但语义同样是"这枚参数不参与查询"，
+      // 所以照样是 filter 类（认领关系见 local-filter-gating.spec 的 UNCLAIMED_FILTER_GAPS）。
+      'GET /api/v2/admin/stats/overview#topN',
     ]) {
       expect(capabilityGap(key)?.kind, key).toBe('filter')
     }

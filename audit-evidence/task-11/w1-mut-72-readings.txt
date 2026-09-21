@@ -1,0 +1,18 @@
+门禁 G 段变异自证（台账 §71）· 2026-09-21T13:05:53.479Z
+隔离树：C:/Users/Admin/.qoder-cn/tmp/wt-g71
+基线：绿（G 读数 = 18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 47 个 GET）
+
+编号 | 变异 | 期望判据 | 结果 | 备注
+G1 | 接进筛选的那一行退回 null（bizType 收了不用） | QUERY_PARAM_UNBOUND | 抓到 | 退出码 1
+G2 | 服务端把参数改名成 biz_kind，契约没跟着改 | QUERY_PARAM_NOT_DECLARED | 抓到 | 退出码 1
+G3 | 把 topN 那条登记的类别从 filter 改成 field（等于撤销逃生口） | QUERY_PARAM_UNBOUND | 抓到 | 退出码 1
+G4 | 把 topN 那条登记指向一枚服务端真在读的参数（contents#state） | QUERY_GAP_DEAD | 抓到 | 退出码 1
+G5 | 登记指向契约里根本没有的参数（users#nickname） | QUERY_GAP_STALE | 抓到 | 退出码 1
+G6 | 登记表里把 kind 挪到 key 前面（形状判据必须自证读不出来） | QUERY_REGISTRY_UNPARSEABLE | 抓到 | 退出码 1
+G7 | 枚 @RequestParam 前面插一枚注解（声明正则漏读时必须自证） | QUERY_PARAM_DECL_UNPARSEABLE | 抓到 | 退出码 1
+G8 | 路由改名，契约那侧的查询参数就此没有处理器 | QUERY_PARAM_NO_HANDLER | 抓到 | 退出码 1
+G9（合成） | 签名解析器整体失效：读不出来必须报红而不是"没有参数要判" | QUERY_HANDLER_UNPARSEABLE | 抓到 | 退出码 1
+G10 | 读数鉴别：把 state 也当成结构参数排除，分母必须真的变小 | （按读数判） | 抓到 | 退出码 0（按读数判）
+
+抓到 10/10；锚点不成立 0；探针异常 0
+结论：G 段五条判据 + 三条自证闸全部各被自己的变异抓到，基线在隔离树里独立复现
