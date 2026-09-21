@@ -657,3 +657,75 @@ A 侧三枚（`CLIENT_UNBOUND` / `CLIENT_METHOD_MISMATCH` / `CLIENT_UNBOUND_LITE
 `probe-rule-coverage.cjs` 合并态首跑：**会响的判据 51 枚｜被样本点过名 33 枚｜孤儿 18 枚 ⇒ exit 1**，18 枚全是 G 侧（`ENUM_PARAM_*` 六枚 + `QUERY_*` 十二枚）。这就是 §十九 把"孤儿"从"只点名"升成"判红"的第一次兑现：**我没去数对方加了几枚判据，探针自己拦下了**（欠账登记在 `handoff-L6-L8.md` §9，补法与 §十八/§十九 同形：夹具变异 + 样本 + 反向对照，不动判据）。
 
 顺手读了 G 的实现，有一处与 F 当年的毛病**不**同形，记下来免得下一轮去"修一个不存在的问题"：G 的分母 `params` 是从契约**派生**的（不是清单长度），所以"删一行登记"不会把地板一起缩小 —— 那格它天生是安全的。但它也**没有** E 段那种闭合式自证（`RESPONSE_DENOMINATOR_BROKEN` 的对偶：`bound + registered` 与 `params` 谁都不闭合谁，漏一格靠的是 `QUERY_PARAM_NO_HANDLER` / `QUERY_PARAM_UNBOUND` 各自在分支里响）。要不要补一条闭合式，判据口径归 L8；我这侧只保证"18 枚判据各有样本喂"这一格不漏。
+
+## 二十一 · G 段那 18 枚补到 0 孤儿 —— 以及我自己把两样东西弄坏的两笔
+
+### 交付：18 枚零样本判据 → 20 条夹具样本（S41–S60）+ 20 枚反向对照（M31–M50）
+
+为什么要 20 条而不是 18 条：`QUERY_PARAM_UNRESOLVABLE` 与 `QUERY_GAP_STALE` 在源码里**各有两次 `fail` 调用**（悬空 $ref / 没有 name；登记的整条路由没了 / 登记的那枚参数没了）。一刀 `if (false) fail(` 只摘得掉一处，只喂一处的话另一处至死没人证明过会响 —— 于是这两枚各留两条样本、各配一把反向对照（M37/M38、M49/M50）。
+
+| 判据 | 种法（只改夹具副本） | 样本 | 反向对照 |
+|---|---|---|---|
+| `ENUM_PARAM_PAIR_STALE` | 契约里把 `users#verification` 那四行参数整个摘掉 | S41 | M31 |
+| `ENUM_PARAM_SIDE_DRIFT` | `AdminUserRecord.verification` 改抄一份**同值内联**枚举（判"同一枚"不判"同一套值"） | S42 | M32 |
+| `ENUM_PARAM_ROW_NOT_REQUIRED` | 把 `verification` 从 `AdminUserRecord.required` 里删掉 | S43 | M33 |
+| `ENUM_PARAM_DOMAIN_UNPAIRED` | 删 `ADMIN_DOMAIN_PAIRS` 里 `VerificationStatus` 那一行配对 | S44 | M34 |
+| `ENUM_PARAM_UNREGISTERED` | 给 `contents` 加一枚 `$ref → VerificationStatus` 的查询参数 | S45 | M35 |
+| `ENUM_PARAM_STALE` | `users#verification` 的 `$ref` 退回裸 `type: string` | S46 | M36 |
+| `QUERY_PARAM_UNRESOLVABLE` | ① 把 `users` 的 keyword 换成悬空 `$ref`；② 换成**没有 name** 的参数 | S47 / S60 | M37 / M38 |
+| `QUERY_PARAM_NOT_DECLARED` | 契约加一枚 `vc160Undeclared`，处理器参数表里没有它 | S48 | M46 |
+| `QUERY_PARAM_UNBOUND` | 真处理器 `V2AdminReadController#users` 方法体里 `requireVerification(verification)` → `(null)` | S49 | M47 |
+| `QUERY_GAP_DEAD` | 往 `capability.ts` 插一条 `users#verification` 的 filter 登记（服务端其实读了） | S50 | M45 |
+| `QUERY_GAP_KEY_SHAPE` | 插一条少了 `GET ` 前缀的键 | S51 | M48 |
+| `QUERY_GAP_STALE` | ① 键指向已消失的**参数**；② 键指向已消失的**路由** | S52 / S53 | M49 / M50 |
+| `QUERY_REGISTRY_MISSING` | 删掉 `capability.ts` | S54 | M42 |
+| `QUERY_REGISTRY_UNPARSEABLE` | 插一条 `kind: "filter"`（双引号：TS 合法、配对正则不认） | S55 | M43 |
+| `QUERY_HANDLER_UNPARSEABLE` | 探针 Controller：`broken(@RequestParam(required = false) String cursor {`（少右括号） | S56 | M39 |
+| `QUERY_HANDLER_DUPLICATE` | 给 `GET /api/v2/admin/contents` 种第二个处理器 | S57 | M41 |
+| `QUERY_PARAM_DECL_UNPARSEABLE` | 探针 Controller：`bare(@RequestParam)`（markers 1、declared 0） | S58 | M40 |
+| `QUERY_PARAM_NO_HANDLER` | 契约插一条带查询参数的管理端 GET 路由，后端无人实现 | S59 | M44 |
+
+几处刻意的选择：
+
+- **`QUERY_PARAM_UNBOUND` 动的是真处理器**，不是探针文件。这一格要证的正是"现网 `users` 路由上真读了 `verification` 的那行代码被摘掉之后，门禁会响"；种在探针文件里只能证明那条正则认识一种形状。锚点失效（L6 改了那行）会以"命中 0 处 = 空变异"当场停住，而不是静默通过。
+- **共犯关系写在样本名下**：S41 那一刀同时打塌 `ENUM_PARAM_STALE` 与覆盖度地板（登记失效本该在三个方向上各说一句），S46 同时打塌身份侧与派生侧 —— 所以 M32 的 `expectSamples` 里同时列 S42 与 S46。这与 M14/M16 的 `collateral` 是同一套记账：**顺带塌掉的必须写名，不许"实报比预期多"过去**。
+- 悬空 `$ref` 那一刀把 keyword 换成 `$ref`：`users` 的其余参数还在，路由不会被整段跳过 ⇒ 断言的"这一枚读不出"是逐条的，不是"这条路由没了"。
+- `ENUM_PARAM_UNREGISTERED`（S45）会让 G 段同时报 `QUERY_PARAM_NOT_DECLARED` —— F 管值域、G 管读没读，两段互为补集，这是**该响两次的形状**，写在样本注里。
+
+### 一处判据侧的改动（越过了"只补样本"那句话，理由与实测都在）
+
+§二十 我说"我这侧只保证 18 枚判据各有样本喂，不动判据代码"。开 S55 的期望时发现做不到干净：`QUERY_REGISTRY_UNPARSEABLE` 原来只报两个数字（`能力登记表有 N 条 key，只解析出 M 条配对`），样本除了钉规则 ID，**没有任何一处能指出是哪条键的形状改了的** —— 而登记表有 30 条。这就是 §九 那一族"只报计数"的最后一处，且这次数落到我自己头上（要拿它当判据的人得挨条翻）。改法与 M12/M13 同形：把 `keyNames` 与 `pairs` 按同一枚键求差，多打的第二行点名"对不上的键"。⇒ 期望从 `['QUERY_REGISTRY_UNPARSEABLE', 'vc160QuoteProbe']` 起，这一条样本真的钉在"点名"上；M43 摘掉那一枚 `fail` 时 S55 当场失效。计数口径没动（还是"配对数 ≠ 键数"就红），改的只是报告面。
+
+### 读数（本轮全套，串行跑完）
+
+门禁 `exit=0`；`--selftest` **59 条样本 / 实跑 59 / 未达期望 0**（声明 60 条，S8 按基线自动退出分母）；F 段 `19/19`、G 段 `18/20 枚`；`probe-rule-coverage.cjs`：**会响 51 枚｜点过名 51 枚｜孤儿 0｜空洞期望 0 ⇒ exit 0**，三条负向控制 N1/N2/N3 全过 ⇒ §十九 立起来的"零孤儿"硬判据从此是常态，谁再加一枚不带样本的 `fail` 就红；harness 全量 **52 项（1 加载证明 + 1 CLI 别名 + 50 条变异）未达期望 0**，还原 sha 一致、还原后 selftest `exit=0`；eslint 0 problems（门禁 + harness 两份）。代价：单条样本 ≈ 0.6 s，selftest ≈ 35 s，harness 全量 ≈ 30 min ⇒ 给 harness 加了 `--only=M31,M32,…` 分批（分母行强制写明"本轮 N 条变异｜全量 50 条"，分批不许伪装成全量），并让锚点体检**始终按全量**跑（没跑到的项也要当场确认锚点还对得上行）。
+
+### 我弄坏的两笔（都记下来，因为都是"探针自己会烂"这一族）
+
+**(1) 两趟 harness 同时在跑，磁盘上留下半截变异。** §十九 第 5 条我刚写下"harness 只许串行跑"，本轮就用后台起了第一趟、通知迟到以为它结束了，又起了第二趟。第二趟读到的 `ORIGINAL` 已经是第一趟的变异体（`backendAbsence` 里 `status: 'LOST'` → `'SKIP'` —— M1 那一刀），于是：M1 报"锚点命中 0 处"、C1 报"别名触发 exit=1"、而工作树里那枚**主判据当场变成死代码**（`else if (backend.status === 'LOST')` 永假）。发现路径恰好是本卡自己的三条样本先红：S2/S3/S5 一起报"判据 BACKEND_COVERAGE_LOST 没响"。
+修在三处：① harness 开跑前做**锚点体检**（一次列全所有对不上行的锚点，而不是跑到第 14 项才撞死）；② 加 **pid 锁**（`%TEMP%/fg-vc160-mutate.lock`）：持锁进程还活着 ⇒ 直接拒跑；锁在而进程没了 ⇒ 再比 sha，不一致就拒跑并打印"先 `git diff` 核对现场"；③ `process.on('exit')` 里先还原再销锁（异常路径也还原）。`mutate()` 的替换体也改成函数形式（`source.replace(from, () => to)`）—— 门禁文案里有 `$ref`、`${where}` 这类片段，字符串替换会把 `$&`/`` $` ``/`$'` 当成"插入匹配内容"的特殊记号。
+诚实的结论：**光把纪律写在文档里不算防住**，同一句话我第二轮就没守住；机器可查的那一格（锁）才是这一族的收口。
+
+**(2) 我自己的一次性诊断脚本删掉了整个 `scripts/v2/`。** 那支脚本原本写临时文件到 `mkdtemp` 目录、收尾 `fs.rmSync(dir, {recursive:true})`；我为了"让门禁按自身位置解析仓库根"把 `dir` 改指到仓库里的 `scripts/v2`，**收尾那行没跟着改** ⇒ 22 个跟踪文件被递归删除。恢复：`git checkout -- scripts/v2`（全部是跟踪文件，`git status` 里 `??` 只剩我 audit-evidence 下自己写的探针，无未跟踪损失），再把手工改的 245 行重新落一遍，并用 `git diff --stat` 逐行核到"+242 / −3"—— 那 3 行正是我有意替换的 registry 计数行，其余没有偷带。脚本本身已改成：目标文件已存在就拒跑、`finally` 里只删**自己写的那一个文件**且先断言文件名前缀；这一课的读数（下面那段作用域诊断）留在 `resolve-schema-shadowing.txt`。
+
+**(3) 顺带量到的一处暗礁（不是 bug，登记为例外）**：门禁里有两个 `function resolveSchema` —— 713 是 F 段用的 `(doc, refOrSchema, problems, where)`，1651 是 E 段用的 `(doc, schema, depth = 0)`，**两处都顶格写**。ESM 对同作用域重名是 SyntaxError（这轮用两份合成件实测：谁在前都报 `Identifier 'f' has already been declared`）⇒ 只可能一处占模块顶层。用 `Function.length` 当身份指纹注到五处，现跑读数：`模块顶层 4｜F 段函数体内 4｜F 段消费点 4｜E 版定义所在作用域 2｜E 段消费点 2` ⇒ F 版占顶层，E 版被包在 E 段那个外层构造里并遮蔽顶层那枚，两侧各自都对，今天没有行为缺陷。但"两个同名不同形的解析器住在同一个文件里"是改名/搬代码时的一枚雷，登记在 `exceptions.md`，归下一次动 E/F 两段的人收。
+这一支诊断本身又坏过两次，都记进 `resolve-schema-shadowing.txt`：① 上一版把注入行号写死（1758/1652/724/714），门禁每长一段就得重对一次，而且**对错了不报错，只给一个落在别人作用域里的假读数** ⇒ 改成按内容取锚点 + 命中数断言；② 它的收尾 `inject(1, 'globalThis.__p = {}')` 把 `#!/usr/bin/env node` 挤到第 2 行 —— 那不是 shebang 了，node 直接 `SyntaxError`，所以**上一版根本没跑出读数**，而文件里那句"已跑过，读数见 …"是先写结论后补证据。这一版把注入放在 shebang **之后**，并留 `KEEP=1` 让我能 `node --check` 定位注坏的行。
+还有一支失败的量具值得记：我先写了个"跳过字符串与注释数大括号"的脚本来判作用域深度，它给出 `行 713 深度 −1、行 1651 深度 0` ⇒ "两处都像顶层"，与上面那条 SyntaxError 事实直接矛盾。原因是门禁里有大量含 `{}` 的**正则字面量**，朴素配平把它们当括号数了。这条量具已删除，不进证据链；结论是"绑到哪个定义"这类问题只能问运行时，不能靠文本数括号。
+
+### 收尾：分批拼出来的变异证据，本身也要有量具（`assemble-mutation-check.cjs` + 6 条控制）
+
+`mutation-check.txt` 这一轮**不是一趟全量的原件**，而是四批串行打印拼出来的。理由写在产物表头里：单条变异要把整套 selftest 重跑（≈35–40 s），一趟 52 项 ≈ 30 分钟，而后两回被外部在 10 分钟上限处掐掉（子进程还活着，收尾 echo 没执行到）⇒ 拿不到可靠收尾。既然是拼的，"我拼对了"这句话就不能由我手写在结尾：
+
+- `assemble-mutation-check.cjs` 装配时机器核对四件事 —— 任一 `✘` 逐项行、任一批缺 `[mutate] 分母：` 行、任一批分母不是"未达期望 0 项"、并集与期望集（L0 + C1 + M1–M50）不闭合（缺项或冒出集外 id）—— 任一成立就抛错、产物写不出来；写完还断言产物里没有 NUL 字节（上一版 `mutation-check.txt` 就是被我把 `cat >` 打到一半留下 6,028 个 NUL，git 直接按二进制记账）。
+- `test-assemble-negctl.cjs` 给这把装配量具配 **6 条控制**：N1–N5 各喂一种"糊弄"（混进未达期望项 / 批次没跑到收尾 / 分母写着未达期望 1 项 / 拿分批冒充全量 / 冒出集外判据 id），N6 是**正向对照**（真四份输入必须装配成功）。做法是把装配脚本原样复制到临时目录再跑 ⇒ 真证据一个字节都不动。
+- 我自己的第一版负向控制就是空变异：`B[0].replace(/^✔ M1-/, '✘ M1-')` 少了 `m` 标志 ⇒ 锚点只在整串开头找、什么都没改，于是"没拦住"被记成了"判据不敏感"。现在每条控制写盘前都断言输入**确实变了字节**（`write(name, text, derivedFrom)`）。这同一条坑上一轮在别处也踩过一次，还是同一个形状：负向控制若不证明"我动过手"，它就只是一个恒绿的正则。
+
+出处要说全：那趟真·全量确实一趟跑完 52 项并打印了收尾两行（`分母：52 项（1 加载证明 + 1 CLI 别名判据 + 50 条变异｜全量 50 条）｜未达期望 0 项` + `FULL-HARNESS exit=0`），**但我事后用一条 `cat > 同一颗文件` 给它写表头，把那趟自己的前半段打印截掉了**。M1–M14 与 C1 的逐项行由批次 1–3 补齐（同一棵干净树、每条都以 sha 还原校验收尾）。产物里逐批标了来源，收尾两行保留原件，没有把分批伪装成一趟。
+
+全套产物按当前磁盘重跑一遍（`audit-evidence/VC-160/` 下同名文件已更新）：`--selftest` 59/59/0（32 s）；`probe-rule-coverage` 51 枚会响 / 51 枚点过名 / 孤儿 0 / 空洞期望 0，N1–N3 全过；坐标复核 40 处 不存在 0 / 不唯一 0 / 已挪 0（树 `@71ac99d6`）；`--json` `exit=0`；人读面连跑三段同 sha `ae2e160dad` 且**与并入前那份逐字节相同**（新增 0 / 被删改 0）⇒ G 段这一整轮的改动对现网报告一个字都没动；`f-floor-probe` 复跑读数是 `18/18 → 18/19`（上一轮那份写的是 15/16，差别来自 F 段并入后派生分母涨到 19 —— 地板跟着分母走正是它该有的行为，两份都现跑、不拿旧截图交差）。eslint 这轮把名下四个脚本的头部修对了（`console` 不许出现在 `/* global */` 里、未用的 `__dirname`/`module` 去掉、`finally` 里的 throw 挪到动手之前）⇒ `audit-evidence/VC-160/*.cjs` + `*.mjs` + 门禁本体一起跑是 0 problems。
+
+**还欠一条没闭**：本轮所有会就地改写门禁的探针（harness / f-floor / scope）都跑在**未提交的工作树**上。这本身就是 §二十 那两笔事故的形状 —— 出事时"还原"没有可信基线。已提交之后跑才是正解，所以这条留到下一轮的第一格：先 `git commit`，再全量跑一趟 harness，把产物落在干净基线上。
+
+`ledger-payload.json` 的 `_运行时` 也一并钉成脚本（`refresh-payload-runtime.cjs`）：那格里每个数都从**产物文件**正则取，取不全就抛错不写盘 —— 之前它是手写的，而"手写 + 每轮换数"正是台账死读数的来源。**第一版自己就差点交出去一个错数**：那条匹配变异分母的正则先命中了"只跑 C1"那批的 `1 加载证明 + 1 CLI 别名判据 + 0 条变异｜全量 50 条`，于是把分母印成 **2 项**；形状与全量行只差那个 0，肉眼扫过去完全看不出来。现在筛的是"本轮变异数 == 全量变异数"且**恰 1 条**，0 条或多条都抛。
+
+产物面还更正了一处自相矛盾：`gate-json.json` 旧文件末尾粘着一条人读的 `[check-contract-sync] 通过…` —— 那是我当时用 `2>&1` 把 stderr 一起收进了"stdout 是纯 JSON"的那份产物里（handoff §6 第 4 条正是这么声明的）。本轮分开重定向 ⇒ 现在它是 `JSON.parse` 得过的一份文件，删掉的只有那一行。

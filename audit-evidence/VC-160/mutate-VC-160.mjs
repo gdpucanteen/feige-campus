@@ -7,7 +7,8 @@
 /* global process, Buffer */
 /* eslint-disable no-console -- 探针/变异脚本的产出就是 console 里打印的分母与判定 */
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +39,56 @@ function restore() {
   if (now !== ORIGINAL_SHA) throw new Error(`还原失败：sha256 ${now} ≠ ${ORIGINAL_SHA}`)
 }
 
+/**
+ * 锁：这一支探针在跑的过程中会把**磁盘上的真文件**换成变异体 ⇒ "进程没走完"意味着留在磁盘上的
+ * 可能是一半变异。本轮就撞上了：后台那一趟被外部 kill，M1 那一刀（`status: 'LOST'` → `'SKIP'`）
+ * 就留在了工作树里，而 `git status` 只报一句 "M 该文件"，看不出"少了一枚状态词"——
+ * 最后是 selftest 的 S2/S3/S5 三条一起红才把它揪出来（三道独立的守卫各响了一次，这半边是好的）。
+ * 所以开跑前记下"我进来时长什么样"，退出时（含异常路径）先还原再销锁；
+ * 下一趟如果发现锁还在而文件又不等于那个样子 ⇒ 上一趟死在半路，当场停住让人核对，绝不接着往下量。
+ */
+const LOCK = join(tmpdir(), 'fg-vc160-mutate.lock')
+let armed = false
+const shaNow = () => createHash('sha256').update(readFileSync(TARGET)).digest('hex')
+/** 只问"这个 pid 还在不在"（信号 0 不会真发出去）。EPERM = 在，只是不归我管。 */
+function pidAlive(pid) {
+  if (typeof pid !== 'number' || !Number.isFinite(pid)) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+if (existsSync(LOCK)) {
+  let prev = null
+  try { prev = JSON.parse(readFileSync(LOCK, 'utf8')) } catch { /* 锁本身读不出，也按"有锁"处理 */ }
+  // 先问"持锁的那位还活着吗"：本轮真正的事故是**两趟探针同时在跑**（后台那趟没结束又起了前台一趟），
+  // 两边各自 restore 自己读到的 ORIGINAL，磁盘上留下的就是其中一趟的半截变异。
+  // 锚点体检与 sha 比对都拦不住这种交错，只有"同一时刻只许一个写者"拦得住。
+  if (pidAlive(prev?.pid)) {
+    console.error(`[mutate] 拒跑：另一趟探针（pid ${prev.pid}，起跑于 ${prev.startedAt ?? '?'}）正持有锁 ⇒ 本探针会就地改写磁盘上的门禁，两趟并跑必然互相踩。`)
+    console.error(`  等它跑完再跑；确认它已经死了就删掉 ${LOCK}（那之后 sha 比对会接手核对现场）。`)
+    process.exit(1)
+  }
+  if (prev?.sha !== shaNow()) {
+    console.error(`[mutate] 拒跑：上一趟探针没走完（锁 ${LOCK}），而门禁现值又不等于它进来时的样子 ⇒ 磁盘上可能留着半截变异`)
+    console.error(`  锁内 sha=${prev?.sha ?? '（锁文件读不出）'}｜现值 sha=${shaNow()}`)
+    console.error('  先人工核对 `git diff -- scripts/v2/check-contract-sync.mjs`（确认是残留就 `git checkout --` 那一格），干净后删掉锁文件再来。')
+    process.exit(1)
+  }
+  console.log('[mutate] 有遗留锁（持锁进程已不在），但门禁内容与它进来时一致 ⇒ 上一趟已还原、只是没销锁，继续')
+  rmSync(LOCK, { force: true })
+}
+writeFileSync(LOCK, JSON.stringify({ sha: ORIGINAL_SHA, pid: process.pid, startedAt: new Date().toISOString() }))
+armed = true
+process.on('exit', () => {
+  try {
+    if (armed && shaNow() !== ORIGINAL_SHA) restore()
+  } catch { /* 退出路径上不能再抛一次，抛了锁就销不掉了 */ }
+  try { rmSync(LOCK, { force: true }) } catch { /* 同上 */ }
+})
+
 function runSelftest() {
   const res = spawnSync(process.execPath, [TARGET, '--selftest'], { cwd: REPO, encoding: 'utf8' })
   const out = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.replace(/\r\n/g, '\n')
@@ -62,7 +113,9 @@ function gate(args) {
 function mutate(source, from, to) {
   const hits = source.split(from).length - 1
   if (hits !== 1) throw new Error(`变异锚点命中 ${hits} 处（要求恰好 1）：${from}`)
-  return source.replace(from, to)
+  // 替换体走**函数**而不是字符串：门禁里那些 fail 行的文案带着 `${where}`、`$ref` 这类片段，
+  // 按字符串替换时 `$&`/`$'`/`` $` `` 会被当成"插入匹配内容"的特殊记号，改出来的就不是我要的那一行。
+  return source.replace(from, () => to)
 }
 
 const LOAD_PROOF = (() => {
@@ -97,6 +150,16 @@ function lineOf(re, why) {
   const m = re.exec(ORIGINAL.toString('utf8'))
   if (!m) throw new Error(`探针失效：找不到锚点行（${why}）⇒ 这条变异会静默空操作`)
   return m[0]
+}
+
+/**
+ * 把某一枚 `fail(…)` 改成 `if (false) fail(…)`：只让这一格不再报告，循环与 `continue` 原样保留。
+ * 锚点从磁盘现取（措辞变了就重新匹配，命中 0 处直接停），同一枚规则 ID 在源码里出现两次时
+ * 用文案里那一段只有该出口才有的话把两处分开。
+ */
+function mute(re, why) {
+  const from = lineOf(re, why)
+  return { from, to: from.replace(/\bfail\(/, 'if (false) fail(') }
 }
 
 const MUTANTS = [
@@ -335,9 +398,171 @@ const MUTANTS = [
     to: "for (const key of unregistered) if (false) fail(problems, 'CONTRACT_UNCONSUMED',",
     expectSamples: ['S40-contract-unconsumed-bites'],
   },
+  // ---- F 段第二条腿（不叫 state 的枚举入参）+ G 段（查询参数三边对账）：20 枚判据各一把反向对照 ----
+  // 并进来时 18 枚规则 ID 零样本承重（handoff §9 那张清单就是探针点名点出来的）。写法与 M23~M30 一致：
+  // 只把那一枚 `fail(` 改成 `if (false) fail(`，抽掉输入（换掉循环、删掉登记）那种打法会把别的判据一起断粮。
+  {
+    id: 'M31-enum-param-pair-stale-gone',
+    why: '摘掉"登记的枚举入参在契约里已经没了"：一条空转的登记就此没人点名',
+    ...mute(/^[ \t]*fail\(problems, 'ENUM_PARAM_PAIR_STALE',/m, 'ENUM_PARAM_PAIR_STALE 的 fail 行'),
+    expectSamples: ['S41-f-enum-param-stale-bites'],
+  },
+  {
+    id: 'M32-enum-param-side-drift-gone',
+    why: '摘掉"两侧必须是同一枚枚举"（判身份不判取值）：内联抄一份同值枚举就此看不出来',
+    ...mute(/^[ \t]*fail\(problems, 'ENUM_PARAM_SIDE_DRIFT',/m, 'ENUM_PARAM_SIDE_DRIFT 的 fail 行'),
+    // S46 也钉这一枚：那一刀（退回裸 string）同时打塌身份侧与派生侧，两条判据共用一处调用点。
+    expectSamples: ['S42-f-enum-side-drift-bites', 'S46-f-enum-param-shape-lost-bites'],
+  },
+  {
+    id: 'M33-enum-param-row-not-required-gone',
+    why: '摘掉"筛选入参那一格必须恒下发"：页面为"服务端发没发"再猜一次的形状不再被拦',
+    ...mute(/^[ \t]*fail\(problems, 'ENUM_PARAM_ROW_NOT_REQUIRED',/m, 'ENUM_PARAM_ROW_NOT_REQUIRED 的 fail 行'),
+    expectSamples: ['S43-f-enum-row-not-required-bites'],
+  },
+  {
+    id: 'M34-enum-param-domain-unpaired-gone',
+    why: '摘掉"用来筛值的枚举必须有前端下拉数组"：值域链路断在第一跳也不响',
+    ...mute(/^[ \t]*fail\(problems, 'ENUM_PARAM_DOMAIN_UNPAIRED',/m, 'ENUM_PARAM_DOMAIN_UNPAIRED 的 fail 行'),
+    expectSamples: ['S44-f-enum-domain-unpaired-bites'],
+  },
+  {
+    id: 'M35-enum-param-unregistered-gone',
+    why: '摘掉"派生出的枚举入参必须登记"：新接一枚枚举筛选就是暗路',
+    ...mute(/^[ \t]*fail\(problems, 'ENUM_PARAM_UNREGISTERED',/m, 'ENUM_PARAM_UNREGISTERED 的 fail 行'),
+    expectSamples: ['S45-f-enum-param-unregistered-bites'],
+  },
+  {
+    id: 'M36-enum-param-stale-gone',
+    why: '摘掉"登记的入参在契约里已经不是枚举形状"：清单自己过期就看不见',
+    ...mute(/^[ \t]*fail\(problems, 'ENUM_PARAM_STALE',/m, 'ENUM_PARAM_STALE 的 fail 行'),
+    expectSamples: ['S46-f-enum-param-shape-lost-bites'],
+  },
+  {
+    id: 'M37-query-param-unresolvable-ref-gone',
+    why: '摘掉"$ref 落不到节点"那一处出口：读不出等于"契约没声明"，整条路由静默退出分母',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_PARAM_UNRESOLVABLE',.*落不到节点/m, 'QUERY_PARAM_UNRESOLVABLE 的 $ref 分支'),
+    expectSamples: ['S47-g-param-unresolvable-bites'],
+  },
+  {
+    id: 'M38-query-param-unresolvable-name-gone',
+    why: '摘掉同一枚判据的"没有 name"那一处出口：两次 fail 各自一条出口，一刀只摘得掉一处',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_PARAM_UNRESOLVABLE',.*没有 name/m, 'QUERY_PARAM_UNRESOLVABLE 的 name 分支'),
+    expectSamples: ['S60-g-param-nameless-bites'],
+  },
+  {
+    id: 'M39-query-handler-unparseable-gone',
+    why: '摘掉"签名读不出来"：截断/合并残留的处理器会被当成"参数都读了"',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_HANDLER_UNPARSEABLE',/m, 'QUERY_HANDLER_UNPARSEABLE 的 fail 行'),
+    expectSamples: ['S56-g-handler-unparseable-bites'],
+  },
+  {
+    id: 'M40-query-param-decl-unparseable-gone',
+    why: '摘掉"markers 与 declared 对不上账"：形状外的那枚 @RequestParam 会被读成两种相反的假结论',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_PARAM_DECL_UNPARSEABLE',/m, 'QUERY_PARAM_DECL_UNPARSEABLE 的 fail 行'),
+    expectSamples: ['S58-g-param-decl-unparseable-bites'],
+  },
+  {
+    id: 'M41-query-handler-duplicate-gone',
+    why: '摘掉"同一条 GET 两个处理器"：谁读这枚参数无法裁决时，拿其中一个当"都判过了"',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_HANDLER_DUPLICATE',/m, 'QUERY_HANDLER_DUPLICATE 的 fail 行'),
+    expectSamples: ['S57-g-handler-duplicate-bites'],
+  },
+  {
+    id: 'M42-query-registry-missing-gone',
+    why: '摘掉"能力登记表找不到"：G 段没有第三边时不许塌成"零条登记也算对账通过"',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_REGISTRY_MISSING',/m, 'QUERY_REGISTRY_MISSING 的 fail 行'),
+    expectSamples: ['S54-g-registry-missing-bites'],
+  },
+  {
+    id: 'M43-query-registry-unparseable-gone',
+    why: '摘掉"key 与 kind 配对少一条"：改个引号写法就能让整段第三边读不出来而不响',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_REGISTRY_UNPARSEABLE',/m, 'QUERY_REGISTRY_UNPARSEABLE 的 fail 行'),
+    expectSamples: ['S55-g-registry-unparseable-bites'],
+  },
+  {
+    id: 'M44-query-param-no-handler-gone',
+    why: '摘掉"有参数没处理器"：一条没实现的路由在 G 段留下无人认领的未判分',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_PARAM_NO_HANDLER',/m, 'QUERY_PARAM_NO_HANDLER 的 fail 行'),
+    expectSamples: ['S59-g-param-no-handler-bites'],
+  },
+  {
+    id: 'M45-query-gap-dead-gone',
+    why: '摘掉"登记说没读而处理器真读了"：§70 那条成因从此没人拦，页面永远退回本地筛',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_GAP_DEAD',/m, 'QUERY_GAP_DEAD 的 fail 行'),
+    expectSamples: ['S50-g-gap-dead-bites'],
+  },
+  {
+    id: 'M46-query-param-not-declared-gone',
+    why: '摘掉"参数表里没有这枚契约参数"：Spring 直接丢掉的那一类就此隐身',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_PARAM_NOT_DECLARED',/m, 'QUERY_PARAM_NOT_DECLARED 的 fail 行'),
+    expectSamples: ['S48-g-param-not-declared-bites'],
+  },
+  {
+    id: 'M47-query-param-unbound-gone',
+    why: '摘掉"收了却没用"：管理员看到"筛了，没变化"的那一格又回到只有一行注释守着',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_PARAM_UNBOUND',/m, 'QUERY_PARAM_UNBOUND 的 fail 行'),
+    expectSamples: ['S49-g-param-unbound-bites'],
+  },
+  {
+    id: 'M48-query-gap-key-shape-gone',
+    why: '摘掉"登记键形状不合约定"：拼不上键的登记永远匹配不上，却静默算一条在册',
+    ...mute(/^[ \t]*fail\(problems, 'QUERY_GAP_KEY_SHAPE',/m, 'QUERY_GAP_KEY_SHAPE 的 fail 行'),
+    expectSamples: ['S51-g-gap-key-shape-bites'],
+  },
+  {
+    id: 'M49-query-gap-stale-param-gone',
+    why: '摘掉"登记的参数在契约里已经没了"那一处出口：过期登记不删，本地谓词永远挂着',
+    // 这一枚规则 ID 在源码里是两次 `fail`，而文案各在**下一行**（`fail(` 那行不含判据文本）⇒
+    // 锚点必须把守卫行一起吃进来，才能唯一选中"参数那一侧"的那一处。
+    ...mute(/^ {4}if \(!declared\.includes\(parsed\[2\]\)\) \{\r?\n {6}fail\(problems, 'QUERY_GAP_STALE',/m,
+      'QUERY_GAP_STALE 的参数分支（守卫行 + fail 行）'),
+    expectSamples: ['S52-g-gap-stale-param-bites'],
+  },
+  {
+    id: 'M50-query-gap-stale-route-gone',
+    why: '摘掉"登记的整条路由不在契约里"那一处出口：路由改名/撤掉时这一支至死没人证明过会响',
+    ...mute(/^ {4}if \(!declared\) \{\r?\n {6}fail\(problems, 'QUERY_GAP_STALE',/m,
+      'QUERY_GAP_STALE 的路由分支（守卫行 + fail 行）'),
+    expectSamples: ['S53-g-gap-stale-route-bites'],
+  },
 ]
 
 const results = []
+/**
+ * 分批跑：`--only=M31,M32` 按 id 前缀挑着跑（一次全量 52 项 ≈ 30 分钟，超过单次命令的时限；
+ * 后台跑又被外部在 10 分钟处掐掉 —— 实测两回，第二回连 `echo` 收尾都没执行到）。
+ * `--only=C1` 是反向用法：只跑 CLI 别名判据那一项（它一次要跑三趟自证）。
+ * 分批不许伪装成全量：跑了多少项、跳没跳 C1，都直接打在分母行里。
+ */
+const ONLY = (process.argv.slice(2).find((a) => a.startsWith('--only=')) ?? '').slice(7)
+const wanted = ONLY ? ONLY.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []
+const RUN_C1 = wanted.length === 0 || wanted.includes('c1')
+const wantedMutants = wanted.filter((w) => w !== 'c1').map((w) => w.replace(/-$/, ''))
+const RUN = wantedMutants.length > 0
+  ? MUTANTS.filter((m) => wantedMutants.some((w) => m.id.toLowerCase().startsWith(`${w}-`) || m.id.toLowerCase() === w))
+  : (wanted.length > 0 ? [] : MUTANTS)
+if (wantedMutants.length > 0 && RUN.length !== wantedMutants.length) {
+  console.error(`[mutate] --only=${ONLY} 只匹配到 ${RUN.length} 项（要求 ${wantedMutants.length} 项）⇒ 有 id 拼错，拒跑（少跑一项的分母不是分母）`)
+  process.exit(1)
+}
+
+// 锚点体检：先把"磁盘上已经找不到、或命中多处"的锚点一次性列全。
+// 为什么要有这一段：并树之后锚点会挪位，而"跑到某一项才撞死"等于每修一处就要重跑一趟全量（20 分钟起）。
+// 更硬的理由是判据本身：一枚对不上行的锚点是空变异，那一项从此报"判据有效"而什么都没量——
+// 这正是本卡要杀的形状，探针自己也一样会烂。
+// 体检一律按**全量**做（不按 RUN）：分批跑的时候，没跑到的那些项的锚点同样要当场确认还对得上行。
+{
+  const src = ORIGINAL.toString('utf8')
+  const stale = MUTANTS.filter((mutant) => src.split(mutant.from).length - 1 !== 1)
+    .map((mutant) => `${mutant.id}：锚点命中 ${src.split(mutant.from).length - 1} 处（要求恰好 1）—— ${JSON.stringify(String(mutant.from).slice(0, 78))}`)
+  if (stale.length > 0) {
+    console.error('[mutate] 锚点体检失败 ⇒ 先修锚点再跑（上面这些项现在是在原地空转）：')
+    for (const line of stale) console.error(`  ✘ ${line}`)
+    process.exit(1)
+  }
+  console.log(`[mutate] 锚点体检：${MUTANTS.length} 枚变异锚点在磁盘上各命中 1 处 ✔${RUN.length === MUTANTS.length ? '' : `｜本轮按 --only=${ONLY} 只跑 ${RUN.length} 项`}`)
+}
 try {
   {
     const mutated = mutate(ORIGINAL.toString('utf8'), LOAD_PROOF.from, LOAD_PROOF.to)
@@ -353,11 +578,12 @@ try {
     console.log(`${results.at(-1).ok ? '✔' : '✘'} ${LOAD_PROOF.id}｜${results.at(-1).detail}`)
     restore()
   }
-  {
+  if (RUN_C1) {
     // CLI 别名判据（C1）：`--self-test` 必须等价触发；拼错的 flag 必须**不**触发；
     // 而且这个等价要能失败 —— 把别名从表里摘掉 ⇒ `--self-test` 立刻不触发。
     // 为什么要这一条：门禁自证接进 CI 的那一行不归我写（`.github/**` 是 L1 写域），
     // 我能负责的只有"两种拼法都能用"这件事本身成立，且它成立的原因是那行代码在。
+    // 分批跑（--only）时不重跑它：这一项自己就要跑三趟自证（≈2 分钟），且与"哪几条变异"无关。
     const triggerLine = '[selftest] 分母：'
     const aliasOn = gate(['--self-test'])
     const typo = gate(['--selftest-typo'])
@@ -374,7 +600,7 @@ try {
     results.push({ id: 'C1-cli-alias', ok: misses.length === 0 && aliasOn.exit === 0 && typo.exit === 0, detail: misses.join('；') || `别名触发 exit=${aliasOn.exit}／拼错不触发 exit=${typo.exit}／摘掉别名后不触发（三条都成立）` })
     console.log(`${results.at(-1).ok ? '✔' : '✘'} C1-cli-alias｜${results.at(-1).detail}`)
   }
-  for (const mutant of MUTANTS) {
+  for (const mutant of RUN) {
     writeWithRetry(TARGET, Buffer.from(mutate(ORIGINAL.toString('utf8'), mutant.from, mutant.to)))
     const run = runSelftest()
     const expectSkipped = mutant.expectSkipped ?? []
@@ -420,6 +646,9 @@ try {
 
 const bad = results.filter((r) => !r.ok)
 // 分母行自己也要对得上账：少跑一项（某段被中途 return/抛掉）不能悄悄报"全部达标"。
-const shape = results.length === 2 + MUTANTS.length ? '' : `｜⚠ 项数与预期不符（应为 1 加载 + 1 CLI + ${MUTANTS.length} 变异）`
-console.log(`\n[mutate] 分母：${results.length} 项（1 加载证明 + 1 CLI 别名判据 + ${MUTANTS.length} 条变异）${shape}｜未达期望 ${bad.length} 项`)
+const extras = RUN_C1 ? 2 : 1
+const shape = results.length === extras + RUN.length ? '' : `｜⚠ 项数与预期不符（应为 ${extras} 项固定 + ${RUN.length} 条变异）`
+console.log(`\n[mutate] 分母：${results.length} 项（1 加载证明`
+  + `${extras === 2 ? ' + 1 CLI 别名判据' : '，分批跑：本轮不含 CLI 别名判据'}`
+  + ` + ${RUN.length} 条变异｜全量 ${MUTANTS.length} 条）${shape}｜未达期望 ${bad.length} 项`)
 process.exit(bad.length === 0 && shape === '' ? 0 : 1)

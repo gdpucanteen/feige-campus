@@ -1,0 +1,34 @@
+# resolveSchema 重名的作用域核对（tmp-scope-probe.cjs 现跑，非手写）
+# 背景：门禁里有两处顶层看起来都叫 resolveSchema 的函数声明（F 版 (doc, refOrSchema, problems, where) 与 E 版 (doc, schema, depth=0)）。
+# 先证明两处若真在同一作用域就必然跑不起来，再读运行时绑定 —— 顺序反了就是先给结论再找证据。
+
+## 1 · 合成件：ESM 顶层重名两种顺序都直接 SyntaxError
+  file:///C:/Users/Admin/AppData/Local/Temp/dup-esm.mjs:3
+  function f(a) { return 2 }
+  ^
+  
+  SyntaxError: Identifier 'f' has already been declared
+      at compileSourceTextModule (node:internal/modules/esm/utils:346:16)
+  ---
+  file:///C:/Users/Admin/AppData/Local/Temp/dup-esm2.mjs:2
+  function f(a, b) { return 1 }
+  ^
+  
+  SyntaxError: Identifier 'f' has already been declared
+      at compileSourceTextModule (node:internal/modules/esm/utils:346:16)
+
+## 2 · 运行时绑定指纹（Function.length 当身份：F 版=4、E 版=2）
+  命令：node audit-evidence/VC-160/tmp-scope-probe.cjs（把探针注进 scripts/v2 的临时副本跑，跑完只删自己那一个文件）
+  [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  [check-contract-sync] F 管理端筛选值域：19/19 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+  [绑定探针] 模块顶层（shebang 之后第一句）resolveSchema.length = 4
+  [绑定探针] E 段消费点 resolveSchema.length = 2
+  [绑定探针] E 版定义所在作用域内 resolveSchema.length = 2
+  [绑定探针] F 段真正消费点 resolveSchema.length = 4
+  [绑定探针] F 段函数体内（紧随 F 版定义之后）resolveSchema.length = 4
+  exit=0
+
+## 3 · 一次失败的量法（记下来免得下一轮又用）
+  先写了 tmp-depth-scan.cjs：跳过字符串/注释做括号配平，给出「行 713 深度 -1、行 1651 深度 0」⇒ 两处都像顶层，
+  与 §1 的「同作用域必 SyntaxError」直接矛盾 ⇒ 是量具错不是文件错：门禁里有大量含 {} 的正则字面量，朴素配平把它们当括号数了。
+  结论：这类绑到哪个定义的问题只能问运行时，不能靠文本数括号；这个一次性扫描脚本已删除，不进证据链。

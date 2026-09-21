@@ -1,6 +1,8 @@
-本轮（C:\Users\Admin\AppData\Local\Temp\gate3x-orphans.txt）三段 sha 前 10 位：9bcb6d0be6 / 9bcb6d0be6 / 9bcb6d0be6｜行数：41 / 41 / 41
+# 复跑：node audit-evidence/VC-160/probe-gate-3x-stability.cjs <本轮 gate-3x.txt 的临时副本> <上一轮（即并入前那份 gate-3x.txt）>
+# 本轮生成器：连跑 3 次人读面，段间以 EXIT_N=0 + --- 分隔；比较对象是本轮改动前落在证据目录里的那一份。
+本轮（C:\Users\Admin\AppData\Local\Temp\gate3x-new.txt）三段 sha 前 10 位：ae2e160dad / ae2e160dad / ae2e160dad｜行数：42 / 42 / 42
 ✔ 模式①：三段逐字节相同
   负对照：人为改第一段一个字 → 三段立刻不同 ✔
-对上一轮（C:\Users\Admin\AppData\Local\fg-L7-campus\audit-evidence\VC-160\gate-3x.txt）：旧 41 行 → 新 41 行｜新增 0（点名 0＋声明 0｜违规 0）｜被删改旧行 0（声明 0｜违规 0）
+对上一轮（C:\Users\Admin\AppData\Local\Temp\gate3x-prev.txt）：旧 42 行 → 新 42 行｜新增 0（点名 0＋声明 0｜违规 0）｜被删改旧行 0（声明 0｜违规 0）
   ⚠ 模式②本轮零新增：它无从证明任何事（这是"没用上"，不是"通过"）
 坏样本自证（给末行加一串后缀当"上一轮"）：removed 1／added 1／其中非点名形状 1 ⇒ ✔ 模式②可失败

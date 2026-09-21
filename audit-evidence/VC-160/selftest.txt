@@ -38,6 +38,26 @@
 ✔ S38-backend-verb-mismatch-bites｜exit=1｜{"路径在契约里而动词不在":"VerbMismatch（基路径 /api/v2/admin/contents）"}｜BACKEND_METHOD_MISMATCH/DELETE /api/v2/admin/contents
 ✔ S39-backend-unparseable-bites｜exit=1｜{"注解解析不了":"Unparseable（基路径 /api/v2/admin/contents）"}｜BACKEND_UNPARSEABLE/Vc160ProbeUnparseableController.java
 ✔ S40-contract-unconsumed-bites｜exit=1｜{"契约多出一条无人接的操作":"GET /api/v2/vc160-probe-orphan"}｜CONTRACT_UNCONSUMED//api/v2/vc160-probe-orphan
+✔ S41-f-enum-param-stale-bites｜exit=1｜{"撤走已登记的枚举入参":"GET /api/v2/admin/users#verification"}｜ENUM_PARAM_PAIR_STALE/GET /api/v2/admin/users#verification
+✔ S42-f-enum-side-drift-bites｜exit=1｜{"响应侧不再是同一枚枚举":"AdminUserRecord.verification → 同值内联枚举"}｜ENUM_PARAM_SIDE_DRIFT/AdminUserRecord.verification/不是 $ref 到 VerificationStatus 本身
+✔ S43-f-enum-row-not-required-bites｜exit=1｜{"筛选入参所在格不再恒下发":"AdminUserRecord.required -= verification"}｜ENUM_PARAM_ROW_NOT_REQUIRED/AdminUserRecord.verification
+✔ S44-f-enum-domain-unpaired-bites｜exit=1｜{"摘掉一枚枚举与下拉的配对":"ADMIN_DOMAIN_PAIRS -= ['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN']"}｜ENUM_PARAM_DOMAIN_UNPAIRED/没有配对应的前端下拉数组
+✔ S45-f-enum-param-unregistered-bites｜exit=1｜{"新接一枚枚举筛选却没登记":"GET /api/v2/admin/contents#verification"}｜ENUM_PARAM_UNREGISTERED//api/v2/admin/contents#verification
+✔ S46-f-enum-param-shape-lost-bites｜exit=1｜{"已登记的枚举入参失去值域":"GET /api/v2/admin/users#verification → type: string"}｜ENUM_PARAM_STALE/ENUM_PARAM_SIDE_DRIFT/改名或撤参数都要同步清单
+✔ S47-g-param-unresolvable-bites｜exit=1｜{"参数$ref落不到节点":"GET /api/v2/admin/users → #/components/parameters/Vc160ProbeMissingParam"}｜QUERY_PARAM_UNRESOLVABLE/GET /api/v2/admin/users/落不到节点
+✔ S48-g-param-not-declared-bites｜exit=1｜{"参数表里没有这枚契约参数":"GET /api/v2/admin/users#vc160Undeclared"}｜QUERY_PARAM_NOT_DECLARED/vc160Undeclared/参数表里没有这一枚
+✔ S49-g-param-unbound-bites｜exit=1｜{"收了参数却不读":"V2AdminReadController#users(verification)"}｜QUERY_PARAM_UNBOUND//api/v2/admin/users#verification/收了它却没用
+✔ S50-g-gap-dead-bites｜exit=1｜{"把一枚\"处理器真读了\"的参数登记成 filter 缺口":"key: 'GET /api/v2/admin/users#verification',"}｜QUERY_GAP_DEAD/users#verification/方法体里真的读了它
+✔ S51-g-gap-key-shape-bites｜exit=1｜{"种一条形状不对的 filter 键":"key: '/api/v2/admin/users#keyword',"}｜QUERY_GAP_KEY_SHAPE/键 /api/v2/admin/users#keyword
+✔ S52-g-gap-stale-param-bites｜exit=1｜{"种一条指向已消失参数的 filter 登记":"key: 'GET /api/v2/admin/users#vc160GoneParam',"}｜QUERY_GAP_STALE/vc160GoneParam/已经没有这枚查询参数
+✔ S53-g-gap-stale-route-bites｜exit=1｜{"种一条指向已消失路由的 filter 登记":"key: 'GET /api/v2/admin/vc160-gone-route#x',"}｜QUERY_GAP_STALE/vc160-gone-route/登记的是筛选缺口
+✔ S54-g-registry-missing-bites｜exit=1｜{"删除能力登记表":"apps/admin/src/v2/views/shared/capability.ts"}｜QUERY_REGISTRY_MISSING/capability.ts/没有第三边可对账
+✔ S55-g-registry-unparseable-bites｜exit=1｜{"种一条 kind 形状读不出来的登记":"key: 'GET /api/v2/admin/users#vc160QuoteProbe',"}｜QUERY_REGISTRY_UNPARSEABLE/vc160QuoteProbe/对不上的键
+✔ S56-g-handler-unparseable-bites｜exit=1｜{"GET 处理器的签名读不出来":"BrokenSig（基路径 /api/v2/vc160-probe-sig）"}｜QUERY_HANDLER_UNPARSEABLE/Vc160ProbeBrokenSigController.java//api/v2/vc160-probe-sig/items
+✔ S57-g-handler-duplicate-bites｜exit=1｜{"给 GET /api/v2/admin/contents 种第二个处理器":"DuplicateContents（基路径 /api/v2/admin/contents）"}｜QUERY_HANDLER_DUPLICATE/GET /api/v2/admin/contents 有两个 GET 处理器
+✔ S58-g-param-decl-unparseable-bites｜exit=1｜{"一枚 @RequestParam 解析不出声明":"BareRequestParam（基路径 /api/v2/vc160-probe-decl）"}｜QUERY_PARAM_DECL_UNPARSEABLE/Vc160ProbeBareRequestParamController.java/只解析出 0 条声明
+✔ S59-g-param-no-handler-bites｜exit=1｜{"契约有参数而处理器不存在":"GET /api/v2/admin/vc160-probe-unbacked#vc160Unbacked"}｜QUERY_PARAM_NO_HANDLER//api/v2/admin/vc160-probe-unbacked
+✔ S60-g-param-nameless-bites｜exit=1｜{"参数没有name":"GET /api/v2/admin/users 的 keyword 只剩 in/schema"}｜QUERY_PARAM_UNRESOLVABLE/GET /api/v2/admin/users/没有 name
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：39 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 39 条｜未达期望 0 条
+[selftest] 分母：59 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 59 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出

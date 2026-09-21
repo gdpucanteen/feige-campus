@@ -1144,10 +1144,15 @@ function collectFilterGapRegistry(problems) {
   const source = readFileSync(file, 'utf8')
   const pairs = [...source.matchAll(/key:\s*'([^']+)'\s*,\s*(?:\/\/[^\n]*\n\s*)*kind:\s*'(\w+)'/g)]
     .map((match) => ({ key: match[1], kind: match[2] }))
-  const keys = (source.match(/^\s+key:\s*'/gm) ?? []).length
-  if (pairs.length !== keys) {
+  // 计数那一侧要拿**同一枚键**去对，否则"少解析出一条"只报两个数字：登记表有三十条，
+  // 谁也没法从"30 条 key、29 条配对"里知道是哪一条的形状改了（本卡 §九 那族"只报计数"的最后一处）。
+  const keyNames = [...source.matchAll(/^\s+key:\s*'([^']+)'/gm)].map((match) => match[1])
+  if (pairs.length !== keyNames.length) {
+    const parsed = new Set(pairs.map((pair) => pair.key))
+    const lost = keyNames.filter((name) => !parsed.has(name))
     fail(problems, 'QUERY_REGISTRY_UNPARSEABLE',
-      `能力登记表有 ${keys} 条 key，只解析出 ${pairs.length} 条 key+kind 配对：G 段的第三边读不出来，不能当作通过`)
+      `能力登记表有 ${keyNames.length} 条 key，只解析出 ${pairs.length} 条 key+kind 配对：G 段的第三边读不出来，不能当作通过。`
+      + `\n        对不上的键：${lost.join('、') || '（一条都没少，是有键重复配对了——检查 kind 的引号/字段顺序/隔行的注释）'}`)
     return null
   }
   const filters = new Map()
@@ -2214,6 +2219,21 @@ const MUTATIONS = {
  */
 const FORMAT_TS = ['apps', 'admin', 'src', 'v2', 'views', 'shared', 'format.ts']
 
+/** 契约里那枚共用认证枚举的 $ref 原文（多处锚点复用，抄错一处就变成"命中 0 处 = 空变异"）。 */
+const VERIFICATION_STATUS_REF = "{ $ref: '#/components/schemas/VerificationStatus' }"
+
+/** 一枚管理端查询参数在 openapi.yaml 里的四行原文（含行尾换行），缩进与现网一致。 */
+function enumParamYaml(nl, name, schema) {
+  return ['        - name: ' + name, '          in: query', '          required: false',
+    '          schema: ' + schema, ''].join(nl)
+}
+
+/** 能力登记表（G 段的第三边）在前端的位置。 */
+const CAPABILITY_TS = ['apps', 'admin', 'src', 'v2', 'views', 'shared', 'capability.ts']
+
+/** users 那条 GET 的处理器所在文件：G 段"收了没读"那一刀要动它。 */
+const ADMIN_READ_CONTROLLER = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'admin', 'V2AdminReadController.java')
+
 /** 在夹具里做一次"锚点唯一"的字符串替换，返回改了几样东西。 */
 function editFixture(file, from, to, label) {
   const src = readFileSync(file, 'utf8')
@@ -2257,6 +2277,15 @@ function writeProbeController(dir, name, base, methodLines, label) {
     ...methodLines.map((line) => `  ${line}`), '}', ''].join('\n')
   writeFileSync(target, source)
   return { [label]: `${name}（基路径 ${base}）` }
+}
+
+/** 往能力登记表数组头部插一条探针条目（只存在于夹具里；真文件一条没动）。 */
+function insertGapEntry(dir, entryLines, label) {
+  const file = inFixture(dir, join(REPO, ...CAPABILITY_TS))
+  if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(join(REPO, ...CAPABILITY_TS))}，种不下去`)
+  const block = ['', ...entryLines, ''].join(eolOf(file))
+  editFixture(file, 'const GAPS: CapabilityGap[] = [', `const GAPS: CapabilityGap[] = [${block}`, label)
+  return { [label]: entryLines.find((line) => line.includes('key:'))?.trim() ?? '（没找到键行）' }
 }
 
 const F_MUTATIONS = {
@@ -2362,6 +2391,194 @@ const F_MUTATIONS = {
     editFixture(f, '    AdminPageState:', '    AdminPageStateMovedAway:', '只改枚名声明、留着 $ref')
     return { 枚举声明改名而引用不动: `AdminPageState（$ref 残留 ${refs} 处）` }
   },
+  /**
+   * F 段那条**不叫 state** 的登记（`GET /api/v2/admin/users#verification`）：契约把参数撤走、
+   * 清单留着。这一刀同时打塌三格（PAIR_STALE 点名、派生侧 STALE、compared 掉到地板下），
+   * 三条都是真信号：一条登记失效本来就该在三个方向上各自说话。
+   */
+  dropUsersEnumParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, enumParamYaml(eolOf(f), 'verification', VERIFICATION_STATUS_REF), '',
+      '摘掉 GET /api/v2/admin/users#verification 的参数声明')
+    return { 撤走已登记的枚举入参: 'GET /api/v2/admin/users#verification' }
+  },
+  /**
+   * 响应侧把那枚共用枚举**内联抄一份**，取值一格不差。
+   * 为什么单独一刀：判据钉的是"同一枚"而不是"同一套值"——两份内容相同的内联枚举会各自漂移，
+   * 那正是 §62 的成因；把值改坏只能量到 DRIFT，量不到"引用身份丢了"。
+   */
+  inlineUserVerificationRow(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const tail = '        status: { type: string, enum: [ACTIVE, DISABLED, DELETED] }'
+    editFixture(f, ['        verification: { $ref: \'#/components/schemas/VerificationStatus\' }', tail].join(nl),
+      ['        verification: { type: string, enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED] }', tail].join(nl),
+      'AdminUserRecord.verification 改抄一份同值内联枚举')
+    return { 响应侧不再是同一枚枚举: 'AdminUserRecord.verification → 同值内联枚举' }
+  },
+  /** 能按它筛的那一格不再恒下发：页面就得为"服务端到底发没发"再猜一次。 */
+  dropUserVerificationRequired(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, 'required: [userId, tenantId, role, verification, status, registeredAt]',
+      'required: [userId, tenantId, role, status, registeredAt]', '把 verification 从 AdminUserRecord.required 摘掉')
+    return { 筛选入参所在格不再恒下发: 'AdminUserRecord.required -= verification' }
+  },
+  /** 一枚枚举被登记成筛选值域、却没有配套的前端下拉数组：值域链路断在最前面那一跳。 */
+  dropVerificationDomainPair(dir) {
+    const script = scriptCopyOf(dir)
+    const src = readFileSync(script, 'utf8')
+    const pattern = /^ {2}\['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN'\],\r?\n/gm
+    const hits = [...src.matchAll(pattern)].length
+    if (hits !== 1) throw new Error(`自证探针失效：ADMIN_DOMAIN_PAIRS 的 VerificationStatus 行命中 ${hits} 处（要求恰好 1）`)
+    writeFileSync(script, src.replace(pattern, () => ''))
+    return { 摘掉一枚枚举与下拉的配对: "ADMIN_DOMAIN_PAIRS -= ['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN']" }
+  },
+  /** 契约里新出现一枚带枚举值域的管理端查询参数，而清单没有它：这枚下拉从此没人对账。 */
+  addUndeclaredEnumParamToContents(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const anchor = "          schema: { $ref: '#/components/schemas/AdminContentState' }"
+    editFixture(f, anchor, anchor + nl + enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF),
+      '给 GET /api/v2/admin/contents 加一枚未登记的枚举入参')
+    return { 新接一枚枚举筛选却没登记: 'GET /api/v2/admin/contents#verification' }
+  },
+  /**
+   * 已登记的枚举入参退回裸 string。
+   * 与上面那一刀的分工：撤参数（dropUsersEnumParam）量的是"参数没了"，这一刀量的是
+   * "参数还在、值域形状没了"——后者更省事也更常发生（改一行 schema 就够），所以两条都要。
+   */
+  degradeUsersEnumParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    editFixture(f, enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF),
+      enumParamYaml(nl, 'verification', '{ type: string }'),
+      'users#verification 的 $ref 退回裸 string')
+    return { 已登记的枚举入参失去值域: 'GET /api/v2/admin/users#verification → type: string' }
+  },
+}
+
+/**
+ * G 段（契约查询参数 ⇄ 处理器读没读 ⇄ 能力登记表）是 L8 在 `d4df1f07` 一侧整段并进来的：
+ * 18 枚规则 ID 进来时一条承重样本都没有，与 §十八 的 F 段同形。补样本归 L7（自证段在本文件里）。
+ *
+ * 三边各自都能被打破，所以变异也分三处落点：契约（参数形状）、Java 处理器（读没读）、
+ * 能力登记表（登记与实现是否互相咬合）。全部只改夹具副本，且锚点必须恰好命中 1 处。
+ */
+const G_MUTATIONS = {
+  /** 参数表里一枚 $ref 落不到节点：这必须是"读不出"，不许当成"契约没声明这枚参数"。 */
+  gParamUnresolvable(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const from = enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF)
+      + enumParamYaml(nl, 'keyword', '{ type: string, maxLength: 64 }')
+    editFixture(f, from, ['        - $ref: \'#/components/parameters/Vc160ProbeMissingParam\'', ''].join(nl),
+      '把 users 的 keyword 换成一枚悬空 $ref')
+    return { 参数$ref落不到节点: 'GET /api/v2/admin/users → #/components/parameters/Vc160ProbeMissingParam' }
+  },
+  /**
+   * 同一枚判据的**另一条出口**：参数解析得出来、却没有 `name`。
+   * 为什么两条都要：`QUERY_PARAM_UNRESOLVABLE` 在源码里是两次 `fail`，一刀只摘得掉一处 ——
+   * 只喂悬空 $ref 那一格的话，"没有 name"那一处至死没人证明过它会响。
+   */
+  gParamWithoutName(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    // 锚点带上前一枚参数：`keyword` 那四行在 users 与 contents 两条路由上一模一样（命中 2 处），
+    // 而 verification 那一格全契约只有一份。
+    const from = enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF)
+      + enumParamYaml(nl, 'keyword', '{ type: string, maxLength: 64 }')
+    const to = enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF)
+      + ['        - in: query', '          required: false', '          schema: { type: string }', ''].join(nl)
+    editFixture(f, from, to, '把 users 的 keyword 改成没有 name 的查询参数')
+    return { 参数没有name: 'GET /api/v2/admin/users 的 keyword 只剩 in/schema' }
+  },
+  /** 契约声明了参数，处理器的参数表里根本没有它：Spring 收下就丢。 */
+  gParamNotDeclared(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const anchor = enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF)
+    editFixture(f, anchor, anchor + enumParamYaml(nl, 'vc160Undeclared', '{ type: string }'),
+      '给 GET /api/v2/admin/users 加一枚处理器不声明的参数')
+    return { 参数表里没有这枚契约参数: 'GET /api/v2/admin/users#vc160Undeclared' }
+  },
+  /**
+   * 收了却没用：把方法体里唯一那处引用换成字面量，标识符就此从体里消失。
+   * 为什么动真处理器而不是种一枚探针 Controller：这一格要证的正是"现网那条 users 路由上
+   * 真读了 verification 的代码，一旦被摘掉，门禁会响"——种在探针文件里只能证明正则认识一种形状。
+   */
+  gParamUnbound(dir) {
+    const file = inFixture(dir, ADMIN_READ_CONTROLLER)
+    if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(ADMIN_READ_CONTROLLER)}，种不下去`)
+    editFixture(file, 'AdminStateVocabulary.requireVerification(verification)',
+      'AdminStateVocabulary.requireVerification(null)', 'users() 的方法体不再引用 verification 这个标识符')
+    return { 收了参数却不读: 'V2AdminReadController#users(verification)' }
+  },
+  /** 登记说"服务端不参与筛选"，处理器却真读了它：条目不删，页面就永远退回本地筛。 */
+  gGapDead(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/users#verification',", "    kind: 'filter',",
+      "    notice: '自证探针：这一格服务端其实读了它。'", "    evidence: 'V2AdminReadController#users',", '  },'],
+      '把一枚"处理器真读了"的参数登记成 filter 缺口')
+  },
+  /** 登记的键少了 `GET ` 前缀：页面的退回开关按 `GET 路由#参数` 拼键，这条登记永远匹配不上。 */
+  gGapKeyShape(dir) {
+    return insertGapEntry(dir, ['  {', "    key: '/api/v2/admin/users#keyword',", "    kind: 'filter',",
+      "    notice: '自证探针：键少了方法名。'", "    evidence: '（无）',", '  },'],
+      '种一条形状不对的 filter 键')
+  },
+  /** 登记的键指向一枚契约里已经没有的查询参数（参数被撤走，登记留着）。 */
+  gGapStaleParam(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/users#vc160GoneParam',", "    kind: 'filter',",
+      "    notice: '自证探针：契约里已经没有这枚参数。'", "    evidence: '（无）',", '  },'],
+      '种一条指向已消失参数的 filter 登记')
+  },
+  /** 同上，但断在**路由**那一侧：登记的整条路由在契约里已经不存在（改名/撤路由）。 */
+  gGapStaleRoute(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/vc160-gone-route#x',", "    kind: 'filter',",
+      "    notice: '自证探针：整条路由都不在契约里。'", "    evidence: '（无）',", '  },'],
+      '种一条指向已消失路由的 filter 登记')
+  },
+  /** 能力登记表整个没了：G 段没有第三边，这必须是"读不到"，不许塌成"零条登记也算对账"。 */
+  gRegistryMissing(dir) {
+    const file = inFixture(dir, join(REPO, ...CAPABILITY_TS))
+    if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(join(REPO, ...CAPABILITY_TS))}`)
+    rmSync(file)
+    return { 删除能力登记表: rel(join(REPO, ...CAPABILITY_TS)) }
+  },
+  /** 改了 kind 的引号写法（TS 合法、正则不认）：第三边只剩一半，绝不能按"零条登记"继续判。 */
+  gRegistryUnparseable(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/users#vc160QuoteProbe',", '    kind: "filter",',
+      '    notice: \'自证探针：kind 用了双引号，key+kind 配对解析不到它。\'', "    evidence: '（无）',", '  },'],
+      '种一条 kind 形状读不出来的登记')
+  },
+  /** 方法签名的参数表少一个右括号（截断/合并残留）：读不出来必须点名，不许当作"参数都读了"。 */
+  gHandlerUnparseable(dir) {
+    return writeProbeController(dir, 'BrokenSig', '/api/v2/vc160-probe-sig',
+      ['@GetMapping("/items")', '    public String broken(@RequestParam(required = false) String cursor {',
+        '      return cursor;', '    }'], 'GET 处理器的签名读不出来')
+  },
+  /** 同一条 GET 路由两个处理器：查询参数归谁读，这一段无法裁决。 */
+  gHandlerDuplicate(dir) {
+    return writeProbeController(dir, 'DuplicateContents', '/api/v2/admin/contents',
+      ['@GetMapping', '    public String duplicated() {', '      return "vc160 probe";', '    }'],
+      '给 GET /api/v2/admin/contents 种第二个处理器')
+  },
+  /** 一枚 @RequestParam 连类型带标识符都没有：markers 与 declared 必须对不上账。 */
+  gParamDeclUnparseable(dir) {
+    return writeProbeController(dir, 'BareRequestParam', '/api/v2/vc160-probe-decl',
+      ['@GetMapping("/items")', '    public String bare(@RequestParam) {', '      return "vc160 probe";', '    }'],
+      '一枚 @RequestParam 解析不出声明')
+  },
+  /** 契约声明了一枚管理端查询参数而后端没有处理器：B2 管"实没实现"，这里管"参数去哪了"。 */
+  gParamNoHandler(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const block = ['  /api/v2/admin/vc160-probe-unbacked:', '    get:', '      operationId: adminListVc160ProbeUnbacked',
+      '      parameters:', ...enumParamYaml(nl, 'vc160Unbacked', '{ type: string }').split(nl).slice(0, -1),
+      '      responses:', "        '200':", '          description: 门禁自证探针：管理端路由、有查询参数、后端没有处理器',
+      ''].join(nl)
+    editFixture(f, `paths:${nl}`, `paths:${nl}${block}`, '插一条带查询参数而无人实现的管理端 GET 路由')
+    return { 契约有参数而处理器不存在: 'GET /api/v2/admin/vc160-probe-unbacked#vc160Unbacked' }
+  },
 }
 
 /**
@@ -2444,6 +2661,28 @@ function buildSamples(baseline) {
     { id: 'S38-backend-verb-mismatch-bites', note: '路径在契约里而动词不在（契约 GET/POST、代码 DELETE）：只比路径的写法抓不到这一格', mutate: MUTATIONS.plantBackendVerbMismatch, expect: { exit: 1, mustInclude: ['BACKEND_METHOD_MISMATCH', 'DELETE /api/v2/admin/contents'] } },
     { id: 'S39-backend-unparseable-bites', note: '注解少一个右括号（合并残留/截断）：必须说"解析不了"——退回空串会让那条路由静默从分母里消失', mutate: MUTATIONS.plantBackendUnparseable, expect: { exit: 1, mustInclude: ['BACKEND_UNPARSEABLE', 'Vc160ProbeUnparseableController.java'] } },
     { id: 'S40-contract-unconsumed-bites', note: '契约凭空多一条谁都没接的操作：既无前端调用也无登记理由（同一条也会被 B2 判"后端无处理器"，两条各管一侧，这里只钉前者）', mutate: MUTATIONS.plantOrphanContractOperation, expect: { exit: 1, mustInclude: ['CONTRACT_UNCONSUMED', '/api/v2/vc160-probe-orphan'] } },
+    // ---- F 段第二条腿：`ADMIN_ENUM_PARAM_PAIRS`（不叫 state 的枚举入参）。L8 在 d4df1f07 一侧并进来时零样本。 ----
+    { id: 'S41-f-enum-param-stale-bites', note: '已登记的枚举入参被从契约里整条撤走而清单没删：登记空转必须点名是哪条路由哪一枚参数（这一刀顺带打塌派生侧 STALE 与覆盖度地板，三条各管一个方向）', mutate: F_MUTATIONS.dropUsersEnumParam, expect: { exit: 1, mustInclude: ['ENUM_PARAM_PAIR_STALE', 'GET /api/v2/admin/users#verification'] } },
+    { id: 'S42-f-enum-side-drift-bites', note: '响应侧把共用枚举**内联抄一份**（取值一格不差）：判"同一枚"而不是"同一套值"，否则两份内联枚举各抄各的、筛得出的值读不回来', mutate: F_MUTATIONS.inlineUserVerificationRow, expect: { exit: 1, mustInclude: ['ENUM_PARAM_SIDE_DRIFT', 'AdminUserRecord.verification', '不是 $ref 到 VerificationStatus 本身'] } },
+    { id: 'S43-f-enum-row-not-required-bites', note: '能按它筛的那一格从 required 里摘掉：页面就得为"服务端到底发没发这一格"再猜一次', mutate: F_MUTATIONS.dropUserVerificationRequired, expect: { exit: 1, mustInclude: ['ENUM_PARAM_ROW_NOT_REQUIRED', 'AdminUserRecord.verification'] } },
+    { id: 'S44-f-enum-domain-unpaired-bites', note: '一枚枚举被登记成筛选值域、却没有配套的前端下拉数组（把 ADMIN_DOMAIN_PAIRS 那行删掉即复现）：链路断在最前面那一跳', mutate: F_MUTATIONS.dropVerificationDomainPair, expect: { exit: 1, mustInclude: ['ENUM_PARAM_DOMAIN_UNPAIRED', '没有配对应的前端下拉数组'] } },
+    { id: 'S45-f-enum-param-unregistered-bites', note: '契约里新出现一枚带枚举值域的管理端查询参数而清单没有它：F 段的分母要**从契约反向派生**，否则"新接一枚枚举筛选"就是暗路（同一枚参数 G 段也会报"没人读"，两段各管一侧）', mutate: F_MUTATIONS.addUndeclaredEnumParamToContents, expect: { exit: 1, mustInclude: ['ENUM_PARAM_UNREGISTERED', '/api/v2/admin/contents#verification'] } },
+    { id: 'S46-f-enum-param-shape-lost-bites', note: '已登记的枚举入参退回裸 string：参数还在、值域形状没了。派生侧（STALE）与身份侧（SIDE_DRIFT）必须**各自**发现——只钉一条等于把另一条的贡献记成一个', mutate: F_MUTATIONS.degradeUsersEnumParam, expect: { exit: 1, mustInclude: ['ENUM_PARAM_STALE', 'ENUM_PARAM_SIDE_DRIFT', '改名或撤参数都要同步清单'] } },
+    // ---- G 段：契约查询参数 ⇄ 处理器读没读 ⇄ 能力登记表（L8 在 d4df1f07 整段并进来，18 枚判据零样本） ----
+    { id: 'S47-g-param-unresolvable-bites', note: '参数表里一枚 $ref 落不到节点：这必须是"读不出"，不许当成"契约没声明这枚参数"而让整条路由从分母里消失', mutate: G_MUTATIONS.gParamUnresolvable, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNRESOLVABLE', 'GET /api/v2/admin/users', '落不到节点'] } },
+    { id: 'S48-g-param-not-declared-bites', note: '契约声明了参数而处理器的参数表里根本没有它：Spring 收下就丢，管理员看到的是"筛了，没变化"。要把在册的那几枚一起打出来', mutate: G_MUTATIONS.gParamNotDeclared, expect: { exit: 1, mustInclude: ['QUERY_PARAM_NOT_DECLARED', 'vc160Undeclared', '参数表里没有这一枚'] } },
+    { id: 'S49-g-param-unbound-bites', note: '处理器收了 verification 却把方法体里唯一那处引用换成常量：标识符从体里消失 ⇒ 必须点名是哪一个方法收了没读（动真处理器而不是种探针文件，证的正是"现网这条路由上真读了"）', mutate: G_MUTATIONS.gParamUnbound, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNBOUND', '/api/v2/admin/users#verification', '收了它却没用'] } },
+    { id: 'S50-g-gap-dead-bites', note: '登记说"服务端不参与筛选"而处理器其实真读了它（§70 的成因）：条目不删，页面会永远挂着本地谓词和"本地筛选"说明', mutate: G_MUTATIONS.gGapDead, expect: { exit: 1, mustInclude: ['QUERY_GAP_DEAD', 'users#verification', '方法体里真的读了它'] } },
+    { id: 'S51-g-gap-key-shape-bites', note: '登记键少了 `GET ` 前缀：页面按 `GET 路由#参数` 拼键，这条登记永远匹配不上——形状不合约定的键不许静默放行', mutate: G_MUTATIONS.gGapKeyShape, expect: { exit: 1, mustInclude: ['QUERY_GAP_KEY_SHAPE', '键 /api/v2/admin/users#keyword'] } },
+    { id: 'S52-g-gap-stale-param-bites', note: '登记指向一枚契约里已经没有的查询参数：不删的话页面的本地谓词永远挂着（参数那一侧断）', mutate: G_MUTATIONS.gGapStaleParam, expect: { exit: 1, mustInclude: ['QUERY_GAP_STALE', 'vc160GoneParam', '已经没有这枚查询参数'] } },
+    { id: 'S53-g-gap-stale-route-bites', note: '同上但断在**路由**那一侧：登记的整条路由不在契约里（改名/撤路由），这一支的文案与判法都不同，得单独有样本', mutate: G_MUTATIONS.gGapStaleRoute, expect: { exit: 1, mustInclude: ['QUERY_GAP_STALE', 'vc160-gone-route', '登记的是筛选缺口'] } },
+    { id: 'S54-g-registry-missing-bites', note: '能力登记表整个没了：G 段没有第三边，这必须是"读不到"，不许塌成"零条登记也算对账通过"', mutate: G_MUTATIONS.gRegistryMissing, expect: { exit: 1, mustInclude: ['QUERY_REGISTRY_MISSING', 'capability.ts', '没有第三边可对账'] } },
+    { id: 'S55-g-registry-unparseable-bites', note: 'kind 换成双引号（TS 照样合法）：key 与 kind 的配对少一条 ⇒ 必须响，且要把**对不上的那条键**点出来——只报"30 条 key、29 条配对"等于让人挨条翻登记表', mutate: G_MUTATIONS.gRegistryUnparseable, expect: { exit: 1, mustInclude: ['QUERY_REGISTRY_UNPARSEABLE', 'vc160QuoteProbe', '对不上的键'] } },
+    { id: 'S56-g-handler-unparseable-bites', note: 'GET 处理器的参数表少一个右括号（截断/合并残留）：读不出来必须点名哪个文件哪条路由，绝不等"这一格没有参数要判"', mutate: G_MUTATIONS.gHandlerUnparseable, expect: { exit: 1, mustInclude: ['QUERY_HANDLER_UNPARSEABLE', 'Vc160ProbeBrokenSigController.java', '/api/v2/vc160-probe-sig/items'] } },
+    { id: 'S57-g-handler-duplicate-bites', note: '同一条 GET 路由两个处理器：查询参数到底归谁读，这一段无法裁决 ⇒ 不许拿其中一个当"都判过了"', mutate: G_MUTATIONS.gHandlerDuplicate, expect: { exit: 1, mustInclude: ['QUERY_HANDLER_DUPLICATE', 'GET /api/v2/admin/contents 有两个 GET 处理器'] } },
+    { id: 'S58-g-param-decl-unparseable-bites', note: '一枚 @RequestParam 连类型带标识符都没有：markers 与 declared 对不上账时必须响——形状外的那几枚会被读成"没人读"或"读了却没声明"，两种都是假结论', mutate: G_MUTATIONS.gParamDeclUnparseable, expect: { exit: 1, mustInclude: ['QUERY_PARAM_DECL_UNPARSEABLE', 'Vc160ProbeBareRequestParamController.java', '只解析出 0 条声明'] } },
+    { id: 'S59-g-param-no-handler-bites', note: '契约声明了管理端查询参数而后端没有处理器：B2 管"这条路由实没实现"，这里管"参数去哪了"，缺一条就会留下一个无人认领的未判分', mutate: G_MUTATIONS.gParamNoHandler, expect: { exit: 1, mustInclude: ['QUERY_PARAM_NO_HANDLER', '/api/v2/admin/vc160-probe-unbacked'] } },
+    { id: 'S60-g-param-nameless-bites', note: '同一枚判据的另一条出口：参数解析得出来却没有 name。两条出口是源码里的两次 fail，一刀只摘得掉一处 ⇒ 各留一条样本', mutate: G_MUTATIONS.gParamWithoutName, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNRESOLVABLE', 'GET /api/v2/admin/users', '没有 name'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),

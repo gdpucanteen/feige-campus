@@ -193,11 +193,15 @@ cd <lane 或 campus 主树>
 node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
 node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处锚点按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
-node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：39 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
+node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：59 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
 node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 32 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 30 个变异体（M1-M30）
-node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 33 枚全部有样本点名（有孤儿即 exit 1，含 3 条负向控制）
-node audit-evidence/VC-160/f-floor-probe.cjs [--old-floor]  # F 段覆盖度地板的改前/改后对照（同一把刀）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 52 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 50 个变异体（M1-M50）；≈30 分钟。**跑之前工作树要干净**（它就地改写被跟踪的真文件，见 exceptions 第 9 行）
+node audit-evidence/VC-160/mutate-VC-160.mjs --only=M31,M32,M45   # 分批（按 id 前缀）；`--only=C1` 单跑别名判据那一项。**同一时刻只许一趟**：它会就地改写门禁再还原，并跑会互相踩（本轮踩过一次，现在有 pid 锁拦）
+node audit-evidence/VC-160/assemble-mutation-check.cjs <全量趟> <批1> <批2> <批3>  # 把分批打印拼成 mutation-check.txt：核对"52 枚逐项打印行齐、每批分母未达期望 0、产物无 NUL"，任一不成立就抛错不写盘
+node audit-evidence/VC-160/test-assemble-negctl.cjs    # 上面那把装配量具自己的 6 条控制（N1–N5 各喂一种糊弄，N6 正向对照）
+node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 51 枚全部有样本点名（有孤儿即 exit 1，含 3 条负向控制）
+node audit-evidence/VC-160/f-floor-probe.cjs [--old-floor]  # F 段覆盖度地板的改前/改后对照（同一把刀；本轮现跑 18/18 → 18/19，上一轮那两份 15/16 已按新分母更正）
+node audit-evidence/VC-160/tmp-scope-probe.cjs         # 门禁里两枚同名 `resolveSchema` 的作用域指纹（现跑：顶层 4／E 段两处 2）；读数在 resolve-schema-shadowing.txt
 node audit-evidence/VC-160/probe-coordinate-guard-negatives.cjs  # 3 条负向控制：钉号会报挪、不钉号仍报消失/歧义
 node audit-evidence/VC-160/probe-gate-3x-stability.cjs <本轮 gate-3x.txt> <上一轮 gate-3x.txt>  # 三段同哈希 + 与上一轮比"只许插点名行"
 node audit-evidence/VC-160/check-md-tables.cjs         # 本目录四份 md 的表格形状（裸竖线/格数/围栏奇偶）
@@ -233,15 +237,16 @@ BACKEND_BAD_PREFIX  BACKEND_METHOD_MISMATCH  BACKEND_UNDOCUMENTED  BACKEND_UNPAR
 CLIENT_METHOD_MISMATCH  CLIENT_UNBOUND  CLIENT_UNBOUND_LITERAL  CONTRACT_UNCONSUMED  RESPONSE_DENOMINATOR_BROKEN
 ```
 
-本轮逐条补到 **33 枚会响的判据全部有样本点名**（`S33`~`S40` + `M23`~`M30`；最后那一枚是 E 段的**闭合式**判据，种不出坏夹具，改钉在 `S1-pristine` 的 `mustNotInclude` 上、由既有 `M7` 反向对照打塌）。同时把探针的孤儿口径从"只点名"升成"判红" ⇒ **以后任何人往这个门禁里加一枚 `fail(…, 'NEW_RULE')` 而不带样本，`probe-rule-coverage.cjs` 就直接红**（AGENTS.md 那条"新增门禁必须内置 `--selftest`"第一次有了机器可查的读数）。
+§十九 那一轮逐条补到 **33 枚会响的判据全部有样本点名**（`S33`~`S40` + `M23`~`M30`；最后那一枚是 E 段的**闭合式**判据，种不出坏夹具，改钉在 `S1-pristine` 的 `mustNotInclude` 上、由既有 `M7` 反向对照打塌）。同时把探针的孤儿口径从"只点名"升成"判红" ⇒ **以后任何人往这个门禁里加一枚 `fail(…, 'NEW_RULE')` 而不带样本，`probe-rule-coverage.cjs` 就直接红**（AGENTS.md 那条"新增门禁必须内置 `--selftest`"第一次有了机器可查的读数）。**下一轮（§二十一）它第一次兑现就把 G 段的 18 枚点名判红，现已补到 51 枚全有样本。**
 
 给 L6/L8 的实际影响只有一条：**这两侧的判据从此会被夹具样本喂到**，你们改 Java 注解形状（`@GetMapping` 的写法、类级 `@RequestMapping` 前缀）或改 `apps/admin/src/v2/api/**` 的调用形状时，如果 `--selftest` 里某条样本红，第一嫌疑是形状真变了（路径/动词与契约不再对上），而不是判据坏了 —— 样本名会直接点出是哪一格。夹具里那枚探针 Controller 只在 `--selftest` 的临时目录里存在，不落进真树。
 
 ---
 
-## 9 · G 段（`d4df1f07` 一侧并入）：判据是真的，样本是零 —— 这笔账归 L7，不等 L8
+## 9 · G 段（`d4df1f07` 一侧并入）：判据是真的，样本曾是零 —— **这笔账 L7 已在 §二十一 做掉**
 
-`probe-rule-coverage.cjs` 在合并态首跑就把它判红了：**会响的判据 51 枚、被样本点过名 33 枚、孤儿 18 枚**，18 枚全在 G 侧：
+`probe-rule-coverage.cjs` 在合并态首跑把它判红了：**会响的判据 51 枚、被样本点过名 33 枚、孤儿 18 枚**，18 枚全在 G 侧：
+**本轮复跑：51 枚会响 / 51 枚点过名 / 孤儿 0 / 空洞期望 0 ⇒ exit 0**（`rule-coverage.txt`）。补法是 20 条夹具样本（S41–S60）+ 20 枚反向对照（M31–M50）—— 之所以是 20 不是 18：`QUERY_PARAM_UNRESOLVABLE` 与 `QUERY_GAP_STALE` 各有**两处 `fail`**（悬空 $ref／没有 name；登记的路由没了／登记的参数没了），一处一刀 ⇒ 各两条样本。逐条种法与读数见 `execution.md` §二十一。
 
 ```
 ENUM_PARAM_DOMAIN_UNPAIRED  ENUM_PARAM_PAIR_STALE  ENUM_PARAM_ROW_NOT_REQUIRED
@@ -254,10 +259,15 @@ QUERY_PARAM_UNBOUND  QUERY_PARAM_UNRESOLVABLE  QUERY_REGISTRY_MISSING  QUERY_REG
 
 （`ENUM_PARAM_*` 六枚其实长在 F 段函数里 —— 对方在 F 的收尾又加了一段"契约参数"配对，地板我按并集解了，见 `execution.md` §二十 的②。）
 
-**为什么归我**：自证段在 L7 写域里，补法与 §十八/§十九 同形（夹具变异 + 一条样本 + 一枚反向对照，不动判据代码）。**给 L8 的只有两个口径问题**，不需要你写代码：
+**为什么归我**：自证段在 L7 写域里，补法与 §十八/§十九 同形（夹具变异 + 一条样本 + 一枚反向对照）。
 
-1. `bound + registered` 与 `params` 之间没有闭合式（E 段那枚 `RESPONSE_DENOMINATOR_BROKEN` 的对偶）。今天靠 `QUERY_PARAM_NO_HANDLER` / `QUERY_PARAM_UNBOUND` 在各自分支里响 —— 如果解析器哪天真漏出一条分支，这两枚都不响，也就没人知道。要不要加一条"三边求和 = 分母"的断言由你判，我这边只保证 18 枚判据各有样本喂。
+### 9.1 · 一处**动了判据**的地方，请 L8 复核口径（说好的"不动判据代码"我破了一次）
+
+`QUERY_REGISTRY_UNPARSEABLE` 原来只报两个数字（`能力登记表有 N 条 key，只解析出 M 条配对`）。要拿它当判据的人面对的是 30 条登记 —— 少一条配对**指不出是哪条键**，那就只能挨条翻（本卡 §九 那族"只报计数不报名字"的最后一处，这次落在我要钉的样本上）。改法只动报告面：拿同一枚键求差，多打一行 `对不上的键：<key>`。计数口径一字未改（仍是"配对数 ≠ 键数 ⇒ 红、整段跳过"），S55 的期望从此钉在"点名"上（M43 摘掉那枚 `fail` 会当场让 S55 失效）。**若 L8 认为这一格该保持"只报两个数"，回滚点在 `collectFilterGapRegistry` 里那三行**，回滚则 S55 的第三条期望要一起摘。
+
+### 9.2 · 给 L8 的两个口径问题（不需要你写代码，等一个判）
+
+1. `bound + registered` 与 `params` 之间没有闭合式（E 段那枚 `RESPONSE_DENOMINATOR_BROKEN` 的对偶）。今天靠 `QUERY_PARAM_NO_HANDLER` / `QUERY_PARAM_UNBOUND` 在各自分支里响 —— 如果解析器哪天真漏出一条分支，这两枚都不响，也就没人知道。要不要加一条"三边求和 = 分母"的断言由你判；**样本侧我已经把 18 枚判据全喂上了**，缺的只是这一格"漏分支自己也看得见"的自证。
 2. `--probe-nonadmin` 那份"只测量不判分"的读数（G′）现在**不进 `--json`**（实测：`summary.queryParams` 里没有 `probe` 键），所以那份台账 §72.7 的数字只能从人读面抄。若要它可复算，加个键就行——同样是你的口径。
-
-**顺带一条给 L8 的实测**：G′（`--probe-nonadmin` 那份只测量不判分的读数）现在**不进 `--json`** —— 实测 `summary.queryParams = {routes:12, params:20, bound:18, registered:2, registryFilters:2, handlers:47}`，两种跑法（带与不带 `--probe-nonadmin`）键集合一模一样、`probe` 恒为 `null`。台账 §72.7 那份"非管理端有多少参数收了未读"因此只能从人读面抄，不能被机器复算。加一个键的事，归你判。
+   实测细节（本轮复跑，两种跑法同一结论）：`summary.queryParams = {routes:12, params:20, bound:18, registered:2, registryFilters:2, handlers:47}`，带与不带 `--probe-nonadmin` 键集合一模一样 ⇒ "量过了"这件事在机读面上看不出来。
 
