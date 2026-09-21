@@ -234,3 +234,55 @@ VC-175 尾 / C10+C11：外源指标的 PowerShell 出口、以及"时效告警�
   Invoke-WebRequest 是否真把序列落进 gateway，仍需要在起好的栈里发一次并回读
   `curl -s $PUSH_GATEWAY_URL/metrics/job/v2_backup`。本轮没有起栈（八泳道共用，见
   project 记忆"卷与 project 名是共用的 ⇒ 别 down -v"）。
+
+--------------------------------------------------------------------------------
+附录 A：那份 promtool 台本的**逐字内容**（Temp 里的原件会被清，能重建才算这条证据可用）
+--------------------------------------------------------------------------------
+落盘到任意目录（**别落进 docker-v2/monitoring/rules/**，Prometheus 按目录加载规则），
+然后用 §2 那条命令把 `-v <该目录>:/t:ro` 与 `promtool test rules /t/staleness-pair-test.yml` 跑一遍。
+期望：§2.2 那个 SUCCESS；若把 `input_series` 的 `0+0x1300` 改短到 52d 以内，②那格必须翻红
+（这条本身就是台本的判别力自证 —— 它证明"Overdue 响"不是靠序列缺失蒙出来的）。
+
+# 一次性语义取证（不进仓）：证明"序列不存在 ⇒ V2RestoreDrillOverdue 恒不响"是 Prometheus
+# 自己的求值引擎得出的结论，而不是我对 PromQL 的推理。
+#
+# ⚠️ 单位坑（实测踩到一次，别照抄任何"epoch 2000"的说法）：promtool test 的合成时钟从 **0** 起算
+#    （probe3.yml 量到 eval_time=30h 时 time() = 108000），所以"值 0 的 gauge"在测试里是"刚刚成功过"，
+#    不是"1970 年成功过"。要判超期必须把 eval_time 推到阈值之后：45 天阈值 + for: 6h ⇒ 用 52d。
+rule_files:
+  - /rules/v2-alerts.yml
+evaluation_interval: 1h
+
+tests:
+  # ① 没有任何序列（演练从没成功跑过 / Pushgateway 没配 / 脚本压根没执行）
+  - interval: 1h
+    input_series: []
+    alert_rule_test:
+      # 这一条就是"恒不响"的正面证据：序列缺失时超期告警**不 fire**，看板上一片绿
+      - eval_time: 52d
+        alertname: V2RestoreDrillOverdue
+        exp_alerts: []
+      # 新加的这一半替它把"从没跑过"说出来
+      - eval_time: 52d
+        alertname: V2RestoreDrillMetricMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "未采集到恢复演练时效指标：要么从没成功演练、要么 Pushgateway 没配（RTO 证据链为空）"
+
+  # ② 序列存在但停在 0 不动：合成时钟走到 52d ⇒ 距上次成功 = 52 天 > 45 天阈值 —— 两条告警必须正好互换
+  - interval: 1h
+    input_series:
+      - series: 'v2_restore_drill_last_success_timestamp_seconds 0+0x1300'
+    alert_rule_test:
+      - eval_time: 52d
+        alertname: V2RestoreDrillOverdue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "距上次恢复演练已超 45 天，RTO 目标失去证据支撑"
+      - eval_time: 52d
+        alertname: V2RestoreDrillMetricMissing
+        exp_alerts: []
