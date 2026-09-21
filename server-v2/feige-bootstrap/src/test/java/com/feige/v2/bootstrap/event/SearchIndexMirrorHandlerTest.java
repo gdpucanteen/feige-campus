@@ -18,6 +18,7 @@ import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.feige.v2.platform.port.SearchMirrorStore;
 import com.feige.v2.platform.search.SearchDocument;
 import com.feige.v2.platform.search.SearchPort;
+import com.feige.v2.content.domain.ContentStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -208,6 +209,24 @@ class SearchIndexMirrorHandlerTest {
         assertThat(handler.onContentPublished(envelope))
                 .isEqualTo("content-published:converged-delete:" + contentId.value());
         assertThat(port.deleted).containsExactly(contentId);
+    }
+
+    @Test
+    @DisplayName("消费侧白名单与 content 的 ContentStatus 不得漂移：每个状态都有收敛方向")
+    void everyContentStatusHasAConvergenceBranch() throws Exception {
+        // KNOWN_STATUSES 同样是跨模块镜像（bootstrap 允许认识两侧，platform 不允许）。
+        // 漂移的后果不是报错而是静默：新状态会被当成"契约漂移"整批死信，索引从此不再收敛。
+        for (ContentStatus status : ContentStatus.values()) {
+            PublicId contentId = PublicId.random();
+            mirror.put(EventConsumerTestSupport.document(contentId, TENANT));
+            DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.CONTENT_STATE_CHANGED,
+                    PublicId.random().value(), TENANT, contentId,
+                    Map.of("contentId", contentId.value(), "toStatus", status.name()));
+
+            assertThat(handler.onContentStateChanged(envelope))
+                    .as("content 侧状态 %s 在消费侧没有分支：它会整批死信", status)
+                    .startsWith("content-state-");
+        }
     }
 
     @Test
