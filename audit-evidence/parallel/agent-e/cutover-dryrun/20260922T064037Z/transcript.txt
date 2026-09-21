@@ -1,0 +1,27 @@
+﻿V2 切换证据 20260922T064037Z env=staging topology=compose dryrun=True
+[06:40:37] [INFO] 本脚本不实现蓝绿/灰度/影子流量/回切旧运行环境；失败处置只有"关闭写入口 + 按 V2 快照恢复"
+[06:40:37] [STEP] [1/8] 清单门禁（verify-deploy.ps1）
+[06:40:37] [SKIP] DryRun：不执行子脚本
+[06:40:37] [STEP] [2/8] 待切换镜像校验
+[06:40:37] [SKIP] DryRun：将校验 image=feige-campus-v2-backend:rehearsal（digest 固定优先）
+[06:40:37] [STEP] [3/8] 停写（边缘闸门关闭，读路径保持可用）
+[06:40:37] [GATE] 停写（原因：一次性切换窗口开始） topology=compose
+[06:40:37] [SKIP] DryRun：不改变闸门状态
+[06:40:37] [SKIP] DryRun：跳过闸门生效确认
+[06:40:37] [STEP] [4/8] 数据库迁移校验（只读端点）
+[06:40:37] [INFO] 本地 Flyway head = 28（期望线上到达同一版本）
+[06:40:37] [SKIP] DryRun：将 GET https://v2-api.staging.feige-campus.internal/api/v2/admin/migrations/status 并比对 head
+[06:40:37] [STEP] [5/8] V2 只读健康检查（能否开写的判据）
+[06:40:37] [SKIP] DryRun：将轮询 GET https://v2-api.staging.feige-campus.internal/api/v2/health/ready 至多 300s
+[06:40:37] [STEP] [6/8] 开写
+[06:40:37] [GATE] 开写（原因：迁移校验与只读健康检查均通过） topology=compose
+[06:40:37] [SKIP] DryRun：不改变闸门状态
+[06:40:37] [SKIP] DryRun：跳过开写确认
+[06:40:37] [STEP] [7/8] 观察窗口 120 分钟（越界或取不到判定依据即关写入口，不回切）
+[06:40:37] [SKIP] DryRun/0 分钟：跳过观察。将轮询 6 条 PromQL（见 OBSERVABILITY.md 第 4 节）
+[06:40:37] [STEP] [8/8] 收口
+[06:40:37] [INFO] 证据目录：C:\Users\Admin\Desktop\feige-campus\audit-evidence\parallel\agent-e\cutover-dryrun\20260922T064037Z
+[06:40:37] [INFO] 切换完成。后续动作：
+[06:40:37] [INFO]   - 2 小时高频巡检（资金/权限/认证/消息），随后 24 小时值守（主执行文档 0A 节第 6 条）
+[06:40:37] [INFO]   - 首个结算日跑 scripts/v2/restore-drill.ps1 的对账 SQL 子集做全量核对
+[06:40:37] [INFO]   - 旧运行环境下线与默认分支收口按 Task 16/17 执行，不在本脚本内

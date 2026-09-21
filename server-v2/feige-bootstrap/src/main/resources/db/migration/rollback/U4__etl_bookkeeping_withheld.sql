@@ -1,0 +1,4 @@
+-- Rollback for V4__etl_bookkeeping_withheld.sql
+-- 本版本按 2026-09-22 决策扣留了原 ETL 簿记 4 表（见 V4 文件头），未建任何表，
+-- 因此没有可回滚的对象。保留文件以满足"每条迁移一对一回滚"门禁
+-- （check-v2-migrations R2 / check-schema-catalog ROLLBACK_MISSING）。

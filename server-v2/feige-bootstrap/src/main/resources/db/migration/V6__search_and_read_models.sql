@@ -57,17 +57,8 @@ CREATE TABLE search_hot_word (
     KEY idx_hot_word_rank (tenant_id, bucket_date, hits)
 ) ENGINE = InnoDB COMMENT 'TENANT_OWNED：私密内容不得进入热词统计';
 
-CREATE TABLE feed_rank_bucket (
-    tenant_id             BIGINT     NOT NULL,
-    bucket                VARCHAR(24)    NOT NULL COMMENT 'HOT/NEW/FOLLOWING/BOARD',
-    bucket_key            VARCHAR(64)    NOT NULL,
-    content_id            BINARY(16)     NOT NULL,
-    score                 BIGINT         NOT NULL,
-    policy_version        BIGINT         NOT NULL,
-    refreshed_at          DATETIME(6)    NOT NULL,
-    PRIMARY KEY (tenant_id, bucket, bucket_key, content_id),
-    KEY idx_feed_score (tenant_id, bucket, bucket_key, score)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED：首页榜单读模型，key 必含 policyVersion + viewerVerificationClass';
+-- feed_rank_bucket 已移除（Agent E 孤儿表清零 2026-09-22）：feed 实际实现走游标直查 MySQL，
+-- HOT/NEW/FOLLOWING 排序桶没有任何写入方。落地热门/推荐读模型时由新迁移补回建表 + catalog。
 
 CREATE TABLE stats_counter (
     tenant_id             BIGINT     NOT NULL,
@@ -111,7 +102,6 @@ INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_col
 ('search_document_content',   'TENANT_OWNED', 'tenant_id', NULL, 0, 'searchable_text,excerpt_if_denied', 400,  NULL, 'platform', 'V6__search_and_read_models.sql'),
 ('search_index_build_run',    'GLOBAL',       NULL,        NULL, 0, NULL,                                400,  '索引构建是平台级运维记录', 'platform', 'V6__search_and_read_models.sql'),
 ('search_hot_word',           'TENANT_OWNED', 'tenant_id', NULL, 0, 'word',                              90,   NULL, 'platform', 'V6__search_and_read_models.sql'),
-('feed_rank_bucket',          'TENANT_OWNED', 'tenant_id', NULL, 0, NULL,                                30,   NULL, 'content',  'V6__search_and_read_models.sql'),
 ('stats_counter',             'TENANT_OWNED', 'tenant_id', NULL, 0, NULL,                                NULL, NULL, 'platform', 'V6__search_and_read_models.sql'),
 ('admin_export_job',          'GLOBAL',       NULL,        NULL, 0, 'filter_ciphertext,masked_columns',  400,  '平台级导出允许跨校，必须走审计与脱敏登记', 'platform', 'V6__search_and_read_models.sql'),
 ('cross_tenant_analytics_view','CROSS_TENANT_READ_MODEL', 'tenant_id', NULL, 0, NULL,                   730,  NULL, 'platform', 'V6__search_and_read_models.sql');

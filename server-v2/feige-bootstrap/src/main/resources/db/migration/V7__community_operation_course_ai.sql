@@ -12,11 +12,9 @@ CREATE TABLE board (
     PRIMARY KEY (id), UNIQUE KEY uk_board_code (tenant_id, code), KEY idx_board_active (tenant_id, active, sort_order)
 ) ENGINE = InnoDB COMMENT 'TENANT_OWNED';
 
-CREATE TABLE board_moderator (
-    tenant_id BIGINT NOT NULL, board_id BINARY(16) NOT NULL, account_id BINARY(16) NOT NULL,
-    granted_by BINARY(16) NOT NULL, granted_at DATETIME(6) NOT NULL, revoked_at DATETIME(6) NULL,
-    PRIMARY KEY (board_id, account_id), KEY idx_moderator_account (account_id, revoked_at)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED：版主权限只在本校板块内生效';
+-- board_moderator 已移除（Agent E 孤儿表清零 2026-09-22）：版主管理零实现（无
+-- BoardApplicationService，POST /api/v2/admin/boards 是 503——GAP-DISPATCH B-3），零读写方。
+-- 版主能力（Agent D 职责域）落地时由新迁移补回建表 + catalog。
 
 CREATE TABLE topic (
     id BINARY(16) NOT NULL, tenant_id BIGINT NOT NULL, name VARCHAR(64) NOT NULL, state VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
@@ -79,47 +77,12 @@ CREATE TABLE activity (
     PRIMARY KEY (id), KEY idx_activity_state (tenant_id, state, start_at)
 ) ENGINE = InnoDB COMMENT 'TENANT_OWNED';
 
-CREATE TABLE activity_signup (
-    id BINARY(16) NOT NULL, tenant_id BIGINT NOT NULL, activity_id BINARY(16) NOT NULL, account_id BINARY(16) NOT NULL,
-    state VARCHAR(24) NOT NULL COMMENT 'SIGNED/WAITLISTED/CHECKED_IN/ABSENT/CANCELLED', idempotency_key VARCHAR(128) NOT NULL,
-    payment_order_id BINARY(16) NULL, signed_at DATETIME(6) NOT NULL, checked_in_at DATETIME(6) NULL, version BIGINT NOT NULL DEFAULT 1,
-    PRIMARY KEY (id), UNIQUE KEY uk_signup_idem (idempotency_key), UNIQUE KEY uk_signup (activity_id, account_id),
-    KEY idx_signup_activity (activity_id, state)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED：报名/候补/签到事实，名额收敛靠唯一键 + CAS';
-
-CREATE TABLE lottery_draw (
-    id BINARY(16) NOT NULL, tenant_id BIGINT NOT NULL, activity_id BINARY(16) NOT NULL, round INT NOT NULL,
-    seed_hash CHAR(64) NOT NULL COMMENT '开奖前公开种子哈希，开奖后可验证', winner_json_ciphertext LONGBLOB NULL,
-    drawn_at DATETIME(6) NULL, state VARCHAR(16) NOT NULL COMMENT 'SEALED/DRAWN/VOID', version BIGINT NOT NULL DEFAULT 1,
-    PRIMARY KEY (id), UNIQUE KEY uk_lottery_round (activity_id, round)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED append-only 语义：抽奖不可原地重算';
-
-CREATE TABLE party_group (
-    id BINARY(16) NOT NULL, tenant_id BIGINT NOT NULL, activity_id BINARY(16) NULL, initiator_id BINARY(16) NOT NULL,
-    capacity INT NOT NULL, state VARCHAR(24) NOT NULL COMMENT 'FORMING/CONFIRMED/DISBANDED/EXPIRED', confirm_deadline_at DATETIME(6) NOT NULL,
-    version BIGINT NOT NULL DEFAULT 1, created_at DATETIME(6) NOT NULL,
-    PRIMARY KEY (id), KEY idx_party_state (tenant_id, state, confirm_deadline_at)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED：组局确认与过期由 worker 判定';
-
-CREATE TABLE party_member (
-    group_id BINARY(16) NOT NULL, tenant_id BIGINT NOT NULL, account_id BINARY(16) NOT NULL,
-    state VARCHAR(16) NOT NULL COMMENT 'PENDING/JOINED/LEFT/REJECTED', joined_at DATETIME(6) NOT NULL,
-    PRIMARY KEY (group_id, account_id)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED';
-
-CREATE TABLE clock_in_record (
-    id BINARY(16) NOT NULL, tenant_id BIGINT NOT NULL, account_id BINARY(16) NOT NULL, activity_id BINARY(16) NULL,
-    rule_code VARCHAR(48) NOT NULL, reward_score INT NOT NULL DEFAULT 0, idempotency_key VARCHAR(128) NOT NULL,
-    rewarded_at DATETIME(6) NULL, created_at DATETIME(6) NOT NULL,
-    PRIMARY KEY (id), UNIQUE KEY uk_clock_in (idempotency_key), KEY idx_clock_in_account (account_id, created_at)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED：打卡与积分奖励幂等';
-
-CREATE TABLE score_entry (
-    id BINARY(16) NOT NULL, tenant_id BIGINT NOT NULL, account_id BINARY(16) NOT NULL, change_amount INT NOT NULL,
-    balance_after INT NOT NULL, reason_code VARCHAR(48) NOT NULL, business_event_id VARCHAR(160) NOT NULL,
-    reversal_of BINARY(16) NULL, created_at DATETIME(6) NOT NULL,
-    PRIMARY KEY (id), UNIQUE KEY uk_score_event (business_event_id), KEY idx_score_account (account_id, created_at)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED append-only：积分也是事实，冲销用反向记录';
+-- activity_signup / lottery_draw / party_group / party_member / clock_in_record / score_entry
+-- 已移除（Agent E 孤儿表清零 2026-09-22）：活动报名、抽奖、组局、签到、积分流水在 V2 全部
+-- 零实现（无领域类、无路由，POST /api/v2/admin/activities 仍是 503——GAP-DISPATCH B-3），
+-- 6 张表自建成起零读写方。未交付功能不得先占生产 schema（交付审查 P1-3 整改步骤 2）：
+-- 功能（Agent D 职责域）落地时，由新迁移把表、catalog 登记与读写路径一起交付。
+-- activity 主表保留：主代码已有引用。
 
 CREATE TABLE course (
     id BINARY(16) NOT NULL, tenant_id BIGINT NOT NULL, code VARCHAR(48) NOT NULL, name VARCHAR(160) NOT NULL,
@@ -201,7 +164,6 @@ CREATE TABLE ai_usage_record (
 
 INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES
 ('board','TENANT_OWNED','tenant_id',NULL,0,NULL,NULL,NULL,'platform','V7__community_operation_course_ai.sql'),
-('board_moderator','TENANT_OWNED','tenant_id',NULL,0,NULL,2555,NULL,'platform','V7__community_operation_course_ai.sql'),
 ('topic','TENANT_OWNED','tenant_id',NULL,0,NULL,NULL,NULL,'content','V7__community_operation_course_ai.sql'),
 ('content_topic','TENANT_OWNED','tenant_id',NULL,0,NULL,NULL,NULL,'content','V7__community_operation_course_ai.sql'),
 ('announcement','TENANT_OWNED','tenant_id',NULL,0,'body_ciphertext',NULL,NULL,'platform','V7__community_operation_course_ai.sql'),
@@ -211,12 +173,6 @@ INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_col
 ('page_revision','TENANT_OWNED','tenant_id',NULL,1,'schema_ciphertext',2555,NULL,'platform','V7__community_operation_course_ai.sql'),
 ('page_release','TENANT_OWNED','tenant_id',NULL,0,'failure_reason',2555,NULL,'platform','V7__community_operation_course_ai.sql'),
 ('activity','TENANT_OWNED','tenant_id',NULL,0,'body_ciphertext',NULL,NULL,'platform','V7__community_operation_course_ai.sql'),
-('activity_signup','TENANT_OWNED','tenant_id',NULL,0,NULL,2555,NULL,'platform','V7__community_operation_course_ai.sql'),
-('lottery_draw','TENANT_OWNED','tenant_id',NULL,1,'winner_json_ciphertext',2555,NULL,'platform','V7__community_operation_course_ai.sql'),
-('party_group','TENANT_OWNED','tenant_id',NULL,0,NULL,730,NULL,'platform','V7__community_operation_course_ai.sql'),
-('party_member','TENANT_OWNED','tenant_id',NULL,0,NULL,730,NULL,'platform','V7__community_operation_course_ai.sql'),
-('clock_in_record','TENANT_OWNED','tenant_id',NULL,0,NULL,730,NULL,'platform','V7__community_operation_course_ai.sql'),
-('score_entry','TENANT_OWNED','tenant_id',NULL,1,NULL,2555,NULL,'money','V7__community_operation_course_ai.sql'),
 ('course','TENANT_OWNED','tenant_id',NULL,0,'external_ref_ciphertext',NULL,NULL,'platform','V7__community_operation_course_ai.sql'),
 ('course_session','TENANT_OWNED','tenant_id',NULL,0,NULL,NULL,NULL,'platform','V7__community_operation_course_ai.sql'),
 ('course_material','TENANT_OWNED','tenant_id',NULL,0,NULL,NULL,NULL,'platform','V7__community_operation_course_ai.sql'),

@@ -3,8 +3,6 @@
 -- 生产不得用本文件回滚（回滚等于让已登出的令牌复活）。
 SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS `mfa_enrollment_ticket`;
-DROP TABLE IF EXISTS `sms_verification_code`;
 DROP TABLE IF EXISTS `principal_login_state`;
-DROP TABLE IF EXISTS `session_family_revocation`;
 DROP TABLE IF EXISTS `token_revocation`;
 SET FOREIGN_KEY_CHECKS = 1;

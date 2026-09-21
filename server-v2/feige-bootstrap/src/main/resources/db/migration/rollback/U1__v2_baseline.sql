@@ -3,11 +3,9 @@
 -- 因此本文件只在"整库重建/演练环境销毁重跑"场景执行，生产禁止直接跑。
 SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS `logistics_event`;
-DROP TABLE IF EXISTS `errand_settlement_fact`;
 DROP TABLE IF EXISTS `errand_rider_profile`;
 DROP TABLE IF EXISTS `errand_order`;
 DROP TABLE IF EXISTS `arbitration_case`;
-DROP TABLE IF EXISTS `secondhand_settlement_fact`;
 DROP TABLE IF EXISTS `secondhand_order`;
 DROP TABLE IF EXISTS `secondhand_listing`;
 DROP TABLE IF EXISTS `user_profile_privacy`;

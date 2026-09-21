@@ -176,38 +176,9 @@ CREATE TABLE reconciliation_run (
     UNIQUE KEY uk_recon_run (run_date, scope)
 ) ENGINE = InnoDB COMMENT 'GLOBAL append-only：对账结果留痕';
 
-CREATE TABLE vip_subscription (
-    id                BINARY(16)   NOT NULL,
-    tenant_id         BIGINT   NOT NULL,
-    account_id        BINARY(16)   NOT NULL,
-    plan              VARCHAR(32)  NOT NULL,
-    state             VARCHAR(16)  NOT NULL COMMENT 'ACTIVE/GRACE/CANCELLED/EXPIRED/REFUNDED',
-    started_at        DATETIME(6)  NOT NULL,
-    expires_at        DATETIME(6)  NOT NULL,
-    auto_renew        TINYINT(1)   NOT NULL DEFAULT 0,
-    payment_order_id  BINARY(16)   NULL COMMENT '续费与退款归属必须指向原支付订单',
-    version           BIGINT       NOT NULL DEFAULT 1,
-    PRIMARY KEY (id),
-    KEY idx_vip_account (account_id, state)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED';
-
-CREATE TABLE entitlement_grant (
-    id                BINARY(16)   NOT NULL,
-    tenant_id         BIGINT   NOT NULL,
-    account_id        BINARY(16)   NOT NULL,
-    kind              VARCHAR(24)  NOT NULL COMMENT 'AI_TOKEN/SCORE/PRIVILEGE',
-    granted_minor     BIGINT       NOT NULL,
-    consumed_minor    BIGINT       NOT NULL DEFAULT 0,
-    business_event_id VARCHAR(160) NOT NULL,
-    source_type       VARCHAR(24)  NOT NULL,
-    source_id         BINARY(16)   NOT NULL,
-    expires_at        DATETIME(6)  NULL,
-    created_at        DATETIME(6)  NOT NULL,
-    version           BIGINT       NOT NULL DEFAULT 1,
-    PRIMARY KEY (id),
-    UNIQUE KEY uk_entitlement_event (business_event_id),
-    KEY idx_entitlement_account (account_id, kind)
-) ENGINE = InnoDB COMMENT 'AI Token 与积分发放/回收的粒度幂等键';
+-- vip_subscription / entitlement_grant 已移除（Agent E 孤儿表清零 2026-09-22）：
+-- VIP 购买与权益发放在 V2 零实现（VIP_PURCHASE 结算类型与 SCORE 科目在枚举层存在，但无任何
+-- 写入口——"买了不发权益"）。表随功能一起交付：落地 VIP 时由新迁移成对补回建表与 catalog 登记。
 
 CREATE TABLE operation_audit (
     id                BINARY(16)   NOT NULL,

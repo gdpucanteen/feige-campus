@@ -5,7 +5,6 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS `cross_tenant_analytics_view`;
 DROP TABLE IF EXISTS `admin_export_job`;
 DROP TABLE IF EXISTS `stats_counter`;
-DROP TABLE IF EXISTS `feed_rank_bucket`;
 DROP TABLE IF EXISTS `search_hot_word`;
 DROP TABLE IF EXISTS `search_index_build_run`;
 DROP TABLE IF EXISTS `search_document_content`;

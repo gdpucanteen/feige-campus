@@ -142,7 +142,9 @@ function applyMigrations(container) {
     check('迁移文件应用成功数', ok, v => v === files.length && files.length > 0, `= 目录里的 ${files.length} 个 V*.sql`);
     if (failed.length) log(`  \x1b[31m失败明细:\n${failed.map(x => '    ' + x).join('\n')}\x1b[0m`);
     const tables = Number(sqlq(container, '', `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${APP_DB}' AND table_type='BASE TABLE'`));
-    check('库内基表数', tables, v => v > 100, '>100（schema 真的建成了）');
+    // 下限 90：2026-09-22 Agent E 孤儿表清零后 schema 从 110 降到 90（见 check-schema-catalog）。
+    // 保持"宽松下限"而不是 ===：它的职责是"schema 真的建成了"，不是逐表对账（那在 schema 门禁里）。
+    check('库内基表数', tables, v => v >= 90, '>=90（2026-09-22 孤儿表清零后的下限；schema 真的建成了）');
     return tables;
 }
 

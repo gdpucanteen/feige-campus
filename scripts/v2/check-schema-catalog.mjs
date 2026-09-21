@@ -32,50 +32,26 @@ const CIPHERTEXT_SUFFIX = '_ciphertext';
  * 孤儿表门禁：迁移里 CREATE TABLE 出来的表，server-v2 的主代码里连表名字面量都不出现。
  *
  * 为什么要单独判：本门禁其余 9 条问的都是"建出来的表登记得对不对"，分母是 schema 自身。
- * 于是 `110 表 / problems=0` 会被读成"这些表所代表的能力已交付"，而实际有 20 张表没有任何
+ * 于是 `110 表 / problems=0` 会被读成"这些表所代表的能力已交付"，而实际曾有 20 张表没有任何
  * 读写方——其中 activity_signup/lottery_draw/party_group/clock_in_record/score_entry/
  * board_moderator/vip_subscription/entitlement_grant 对应的正是主文档 §5 要求、V2 还没实现的功能。
- * 表建了 = 迁移完成，不等于功能存在。
+ * 表建了 = 运迁完成，不等于功能存在。
  *
  * 判据：表名字面量（snake_case）或它的 PascalCase/camelCase 形态出现在任一非 test 的 .java 里即算有引用。
- * 2026-09-21 实测时按三种形态逐一复核过，并对四条"看着像换了落点"的单独确认了替身表真实存在
- * （settlement_record / commerce_settlement_command / token_revocation / outbox_event.replay_of 列）。
+ *
+ * 2026-09-22（Agent E 孤儿表清零）：原 20 张豁免表已全部处置——4 张冗余（settlement 事实在
+ * settlement_record + commerce_settlement_command；重放留痕在 outbox_event.replay_of 三列；
+ * 整族吊销在 token_revocation.reason=FAMILY_REPLAY）、4 张随 Task 14 作废的 ETL 簿记、
+ * 10 张未实现/未接线（activity 族 6 + board_moderator + feed_rank_bucket + vip/entitlement +
+ * job_run_history + sms_verification_code）的 CREATE TABLE 已从对应迁移中移除（未上线，
+ * 允许就地改迁移；已应用过旧迁移的环境按 runbook 整库重建）。豁免登记机制随之删除：
+ * 不再存在"登记原因即可豁免"的旁路——孤儿表没有中间态，出路只有两条：补实现（迁移+代码一起），
+ * 或删迁移。上限因此钉死为 0，任何孤儿表直接判红。
  */
 const MAIN_CODE_ROOT = join(REPO, 'server-v2');
 
-/** 登记表：每条写明"为什么没人引用"。只许降不许涨，目标见 ORPHAN_MAXIMUM 注释。 */
-const ORPHAN_EXEMPT_WITH_REASON = new Map([
-    // —— 实现换了落点，本表冗余：需 DBA 判定"删表"还是"补写入"，不得留在库里当既成事实 ——
-    ['errand_settlement_fact', '冗余：骑手结算事实落在 settlement_record + commerce_settlement_command（两表真实存在且被引用），本表零引用 → 待 DBA 定删表'],
-    ['secondhand_settlement_fact', '冗余：同上，二手结算走 settlement_record → 待 DBA 定删表'],
-    ['session_family_revocation', '冗余：Refresh Token 重放吊销落在 token_revocation（真实存在且被引用），本表零引用 → 待 DBA 定删表'],
-    ['event_replay_request', '冗余：事件重放落点是 outbox_event 的 replay_of/replayed_at/replayed_by 三列（V5:70），本表零引用 → 待 DBA 定删表'],
-    // —— 随主文档 Task 14 作废（V1 为纯演示数据，无历史 ETL；口径见 GAP-DISPATCH §A）——
-    ['historical_id_map', 'ETL作废：Task 3 要求的映射审计表；Task 14 已作废（V1 纯演示数据）⇒ 随 A-17 一并归档或删除'],
-    ['import_batch', 'ETL作废：批次表，Task 14 作废后无写入方 ⇒ 随 A-17 一并归档或删除'],
-    ['import_table_checkpoint', 'ETL作废：逐表断点表，同上'],
-    ['import_variance', 'ETL作废：差异登记表，同上'],
-    // —— 主文档 §5 要求、V2 未实现（缺的是功能不是表）：GAP-DISPATCH B-3 ——
-    ['activity_signup', '未实现：活动报名无领域类无路由，POST /api/v2/admin/activities 是 503（GAP-DISPATCH B-3）'],
-    ['board_moderator', '未实现：版主管理无 BoardApplicationService，POST /api/v2/admin/boards 是 503'],
-    ['clock_in_record', '未实现：签到/打卡在 V2 零实现（§5 活动族）'],
-    ['entitlement_grant', '未实现：权益发放无任何写入口，与 vip_subscription 同族'],
-    ['feed_rank_bucket', '未实现：feed 走游标直查 MySQL，热门/推荐排序桶无写入方（§5 板块/热门/推荐）'],
-    ['lottery_draw', '未实现：抽奖在 V2 零实现（§5 活动族）'],
-    ['party_group', '未实现：组局在 V2 零实现（§5 活动族）'],
-    ['party_member', '未实现：组局成员，同上'],
-    ['score_entry', '未实现：积分流水。SCORE 科目与 SCORE_REDEEM 结算类型都在，但除枚举/规划器外无用例驱动'],
-    ['vip_subscription', '未实现：VIP 权益。表在、VIP_PURCHASE 结算类型在，零调用方 ⇒ 买了不发权益'],
-    // —— 能力面缺口（不是表的问题，是上游没接）——
-    ['job_run_history', '未接线：Task 6 要求 durable job 历史，实现只留当前 run，本表零写入'],
-    ['sms_verification_code', '未接线：V2 无短信通道，管理员二次因子走 TOTP（AdminMfaService）；本表是短信登录的预留位'],
-]);
-
-/**
- * 棘轮上限：只许降。2026-09-21 新增本检查时实测 20 条（10 未实现 / 4 冗余 / 4 随 Task 14 作废 / 2 未接线）。
- * 目标不是"降到 0"而是各归各位：冗余与作废的删表、未实现的补功能，两条路径都会让本数字下降。
- */
-const ORPHAN_MAXIMUM = 20;
+/** 棘轮终点：0。任何孤儿表（无论是否曾登记过原因）都是阻断。 */
+const ORPHAN_MAXIMUM = 0;
 
 
 const problems = [];
@@ -391,19 +367,10 @@ const mainJavaChunks = collectMainJavaSource(MAIN_CODE_ROOT);
 const mainJavaSource = mainJavaChunks.join('\n');
 const orphanTables = findOrphanTables([...tables.keys()], mainJavaSource);
 for (const name of orphanTables) {
-    if (!ORPHAN_EXEMPT_WITH_REASON.has(name)) {
-        fail('ORPHAN_TABLE', name, '迁移建了表但主代码零引用、且未登记原因：补实现、删表，或登记进 ORPHAN_EXEMPT_WITH_REASON 写明是哪一种');
-    }
-}
-for (const name of ORPHAN_EXEMPT_WITH_REASON.keys()) {
-    if (!tables.has(name)) {
-        fail('ORPHAN_STALE', name, '孤儿表登记里的表在迁移中已不存在，请删除该登记');
-    } else if (!orphanTables.includes(name)) {
-        fail('ORPHAN_STALE', name, '主代码已引用该表，请从 ORPHAN_EXEMPT_WITH_REASON 删除并把 ORPHAN_MAXIMUM 同步改小');
-    }
+    fail('ORPHAN_TABLE', name, '迁移建了表但主代码零引用：补实现（迁移+读写路径一起交付），或从迁移中删除该表——不存在登记豁免（上限已钉死为 0）');
 }
 if (orphanTables.length > ORPHAN_MAXIMUM) {
-    fail('ORPHAN_REGRESSION', '*', `孤儿表从上限 ${ORPHAN_MAXIMUM} 涨到 ${orphanTables.length}：${orphanTables.join(', ')}`);
+    fail('ORPHAN_REGRESSION', '*', `孤儿表 ${orphanTables.length} > 上限 ${ORPHAN_MAXIMUM}：${orphanTables.join(', ')}`);
 }
 
 const summary = {
@@ -414,14 +381,6 @@ const summary = {
     orphanCeiling: ORPHAN_MAXIMUM,
     mainJavaFiles: mainJavaChunks.length,
     scanRoot: 'server-v2',
-    orphanKinds: Object.fromEntries((() => {
-        const byKind = new Map();
-        for (const name of orphanTables) {
-            const kind = (ORPHAN_EXEMPT_WITH_REASON.get(name) ?? '未登记').split('：')[0];
-            byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
-        }
-        return byKind;
-    })()),
 
     tenantOwned: [...byTable.values()].filter((e) => e.classification === 'TENANT_OWNED').length,
     global: [...byTable.values()].filter((e) => e.classification === 'GLOBAL').length,
@@ -432,13 +391,12 @@ const summary = {
 };
 
 console.log('[check-schema-catalog] ' + JSON.stringify(summary));
-const kinds = Object.entries(summary.orphanKinds).map(([kind, count]) => `${kind} ${count}`).join(' / ');
 console.log(`[check-schema-catalog] 孤儿表 ${summary.orphanTables}/${summary.orphanCeiling}`
     + `（分母：迁移建表 ${summary.tables} 张 × 主代码 ${summary.mainJavaFiles} 个 .java，扫描根 ${summary.scanRoot}，已排除 target 与 src/test）`
-    + (summary.orphanTables ? `：${kinds}` : ''));
+    + (summary.orphanTables ? `：${orphanTables.join(', ')}` : ''));
 if (process.argv.includes('--list-orphans')) {
     for (const name of orphanTables) {
-        console.log(`  · ${name} —— ${ORPHAN_EXEMPT_WITH_REASON.get(name) ?? '未登记（本条会判红）'}`);
+        console.log(`  · ${name} —— 零读写方（上限 0，本条判红）`);
     }
 }
 if (problems.length > 0) {

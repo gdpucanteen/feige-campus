@@ -1,0 +1,15 @@
+[v1-inventory] {"generatedAt":"2026-09-21T22:35:15Z","head":"9389610e32742cd28a533eaf3e7e959d7bce6eb2","v1":{"backend":{"controllers":83,"endpoints":644},"migrations":61,"background":{"scheduled":23,"rabbitListeners":5},"clients":{"miniApiModules":40,"adminApiModules":4}},"coupling":{"v2ClientFilesReferencingV1":13,"v2ClientTestFilesReferencingV1":12,"sharedQueueNames":[],"queueCounts":{"v1":7,"v2":10}},"policy":{"v1RemovalAllowed":false,"reason":"Task 16（生产一次性切换）未完成；首个结算日对账与 24 小时观察未通过前，禁止删除 V1"}}
+[v1-inventory] V1 面：83 个 Controller / 644 个端点 / 61 支迁移 / 23 个定时任务 / 5 个 MQ 消费者
+[v1-inventory] 客户端依赖：小程序 V1 API 模块 40 个，管理端 V1 API 模块 4 个；V2 目录里仍 import V1 API 的文件：运行时 13 个 + 测试 12 个
+[v1-inventory] MQ 队列：V1 声明 7，V2 声明 10，同名共享 0 （无）
+[v1-inventory] ───── V1 隔离计划（DryRun：仅打印，不执行任何动作）─────
+[v1-inventory][DryRun] 前置 A：Task 16 生产一次性切换完成，且镜像/配置版本已归档（本工具不改判定，只复述前置）
+[v1-inventory][DryRun] 前置 B：首个结算日资金对账通过——对账 SQL 由 restore-drill.ps1 的只读对账段执行，差额必须为 0
+[v1-inventory][DryRun] 前置 C：切换后 24 小时观察窗口内 Prometheus 无 P0/P1 告警，回滚按钮全程未被触发
+[v1-inventory][DryRun] 步骤 1：停 V1 写入口（边缘层摘除 V1 路由），保留只读 7 天
+[v1-inventory][DryRun] 步骤 2：确认 V1 定时任务（本轮盘点 23 个）逐个迁出/停用，ShedLock 表冻结
+[v1-inventory][DryRun] 步骤 3：确认 V1 MQ 消费者（5 个）队列排空后停消费；共享队列 0 个需逐个写明归属
+[v1-inventory][DryRun] 步骤 4：小程序/管理端旧版本能力降级提示与最低版本闸门（X-Client-Version 426）核对
+[v1-inventory][DryRun] 步骤 5：7 天只读期结束 → V1 schema 归档快照（backup-v2.sh 同构流程）→ 摘除 V1 部署单元
+[v1-inventory][DryRun] 步骤 6：归档与本次隔离的执行记录（提交号、镜像、操作者、时间线）写入交付包；删除动作仍需维护者单独批准
+[v1-inventory][DryRun] 本轮没有任何系统被改动。隔离不是本工具的执行体，是发布窗口的动作。

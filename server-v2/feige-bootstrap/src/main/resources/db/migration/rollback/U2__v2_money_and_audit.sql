@@ -6,8 +6,6 @@ DROP TABLE IF EXISTS `rate_limit_bucket`;
 DROP TABLE IF EXISTS `idempotency_record`;
 DROP TABLE IF EXISTS `security_event`;
 DROP TABLE IF EXISTS `operation_audit`;
-DROP TABLE IF EXISTS `entitlement_grant`;
-DROP TABLE IF EXISTS `vip_subscription`;
 DROP TABLE IF EXISTS `reconciliation_run`;
 DROP TABLE IF EXISTS `channel_statement_row`;
 DROP TABLE IF EXISTS `compensation_case`;

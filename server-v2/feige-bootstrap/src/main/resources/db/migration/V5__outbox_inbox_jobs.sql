@@ -122,39 +122,15 @@ CREATE TABLE durable_job (
     KEY idx_job_lease (lease_until, state)
 ) ENGINE = InnoDB COMMENT 'GLOBAL：所有外部调用与批处理的任务化入口，替代 afterCommit';
 
-CREATE TABLE job_run_history (
-    id                    BINARY(16)     NOT NULL,
-    job_id                BINARY(16)     NOT NULL,
-    runner                VARCHAR(64)    NOT NULL,
-    outcome               VARCHAR(16)    NOT NULL COMMENT 'SUCCEEDED/FAILED/TIMEOUT/RETRYING',
-    duration_ms           BIGINT         NOT NULL,
-    rows_processed        INT            NOT NULL DEFAULT 0,
-    error_class           VARCHAR(128)   NULL,
-    started_at            DATETIME(6)    NOT NULL,
-    PRIMARY KEY (id),
-    KEY idx_job_history (job_id, started_at)
-) ENGINE = InnoDB COMMENT 'GLOBAL append-only：任务失败可审计，不得静默降级';
-
-CREATE TABLE event_replay_request (
-    id                    BINARY(16)     NOT NULL,
-    scope_kind            VARCHAR(24)    NOT NULL COMMENT 'EVENT_ID/AGGREGATE/TENANT/TIME_RANGE',
-    scope_criterion       VARCHAR(512)   NOT NULL,
-    dry_run               TINYINT(1)     NOT NULL DEFAULT 1,
-    money_event           TINYINT(1)     NOT NULL DEFAULT 0 COMMENT '资金事件必须人工授权才能非 dry-run',
-    applicant_id          BINARY(16)     NOT NULL,
-    approver_id           BINARY(16)     NULL,
-    state                 VARCHAR(16)    NOT NULL COMMENT 'REQUESTED/APPROVED/RUNNING/DONE/REJECTED',
-    created_at            DATETIME(6)    NOT NULL,
-    finished_at           DATETIME(6)    NULL,
-    PRIMARY KEY (id),
-    KEY idx_replay_state (state, created_at)
-) ENGINE = InnoDB COMMENT 'GLOBAL：重放必须显式授权并留痕';
+-- job_run_history 已移除（Agent E 孤儿表清零 2026-09-22）：durable job 实现目前只保留当前 run
+-- （durable_job 自身的 updated_at/finished_at/attempt），历史表零写入方。补齐 Task 6 的
+-- durable job 历史时，由新迁移把本表连同写入路径一起交付。
+-- event_replay_request 已移除（同上）：重放授权与留痕的真实落点是 outbox_event 的
+-- replay_of / replayed_at / replayed_by 三列（见本文件 outbox_event 定义），本表零读写方。
 
 INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES
 ('outbox_event',            'GLOBAL', NULL, NULL, 0, 'payload_ciphertext',      400,  '事件按 aggregate/租户/时间范围重放，tenant_id 只做路由与筛选', 'platform', 'V5__outbox_inbox_jobs.sql'),
 ('inbox_event',             'GLOBAL', NULL, NULL, 0, 'result_summary',          2555, '消费事实必须永久可追溯，不按租户收窄',                        'platform', 'V5__outbox_inbox_jobs.sql'),
 ('payment_callback_inbox',  'GLOBAL', NULL, NULL, 1, 'raw_ciphertext,out_trade_no,transaction_id', 2555, '回调是渠道原始事实，必须跨校可查',       'money',    'V5__outbox_inbox_jobs.sql'),
 ('dead_letter_event',       'GLOBAL', NULL, NULL, 0, 'payload_ciphertext',      400,  NULL,                                                        'platform', 'V5__outbox_inbox_jobs.sql'),
-('durable_job',             'GLOBAL', NULL, NULL, 0, 'payload_ciphertext',      400,  '任务按 job_type+business_key 全局唯一',                     'platform', 'V5__outbox_inbox_jobs.sql'),
-('job_run_history',         'GLOBAL', NULL, NULL, 1, NULL,                      400,  NULL,                                                        'platform', 'V5__outbox_inbox_jobs.sql'),
-('event_replay_request',    'GLOBAL', NULL, NULL, 0, 'scope_criterion',         2555, '重放授权记录属于审计事实',                                  'platform', 'V5__outbox_inbox_jobs.sql');
+('durable_job',             'GLOBAL', NULL, NULL, 0, 'payload_ciphertext',      400,  '任务按 job_type+business_key 全局唯一',                     'platform', 'V5__outbox_inbox_jobs.sql');

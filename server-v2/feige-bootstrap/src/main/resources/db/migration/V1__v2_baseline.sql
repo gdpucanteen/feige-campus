@@ -386,19 +386,8 @@ CREATE TABLE secondhand_order (
     KEY idx_sh_order_auto (auto_receive_at)
 ) ENGINE = InnoDB COMMENT 'TENANT_OWNED：订单/支付/发货/担保/结算五个事实分离，禁止单枚举覆盖';
 
-CREATE TABLE secondhand_settlement_fact (
-    order_id          BINARY(16)   NOT NULL,
-    tenant_id         BIGINT   NOT NULL,
-    settlement_type   VARCHAR(32)  NOT NULL COMMENT 'ESCROW_RELEASE/ESCROW_REFUND',
-    business_event_id VARCHAR(160) NOT NULL COMMENT '唯一键：同一订单同一类型只成功一次',
-    amount_minor      BIGINT       NOT NULL,
-    currency          CHAR(3)      NOT NULL,
-    requested_at      DATETIME(6)  NOT NULL,
-    completed_at      DATETIME(6)  NULL,
-    PRIMARY KEY (order_id, settlement_type),
-    UNIQUE KEY uk_sh_settlement_event (business_event_id),
-    KEY idx_sh_settlement_tenant (tenant_id, requested_at)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED append-only：放款/退款事实不得覆盖';
+-- secondhand_settlement_fact 已移除（Agent E 孤儿表清零 2026-09-22）：结算事实的真实落点是
+-- settlement_record（V2）+ commerce_settlement_command（V14），本表自建成起零读写方。
 
 CREATE TABLE arbitration_case (
     id                BINARY(16)   NOT NULL,
@@ -459,19 +448,8 @@ CREATE TABLE errand_rider_profile (
     KEY idx_rider_tenant (tenant_id, qualification_level)
 ) ENGINE = InnoDB COMMENT 'TENANT_OWNED：骑手资质与接单时段；余额只在 money_ledger 里';
 
-CREATE TABLE errand_settlement_fact (
-    order_id          BINARY(16)   NOT NULL,
-    tenant_id         BIGINT   NOT NULL,
-    settlement_type   VARCHAR(32)  NOT NULL COMMENT 'RIDER_EARNING/RIDER_DEBIT',
-    business_event_id VARCHAR(160) NOT NULL,
-    amount_minor      BIGINT       NOT NULL,
-    currency          CHAR(3)      NOT NULL,
-    requested_at      DATETIME(6)  NOT NULL,
-    completed_at      DATETIME(6)  NULL,
-    PRIMARY KEY (order_id, settlement_type),
-    UNIQUE KEY uk_errand_settlement_event (business_event_id),
-    KEY idx_errand_settlement_tenant (tenant_id, requested_at)
-) ENGINE = InnoDB COMMENT 'TENANT_OWNED append-only：(order_id, settlement_type) 唯一键防重复入账';
+-- errand_settlement_fact 已移除（Agent E 孤儿表清零 2026-09-22）：同 secondhand_settlement_fact，
+-- 骑手结算事实落在 settlement_record + commerce_settlement_command，本表零读写方。
 
 CREATE TABLE logistics_event (
     id                BINARY(16)   NOT NULL,
