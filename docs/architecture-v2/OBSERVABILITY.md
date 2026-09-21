@@ -149,7 +149,19 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2BackupVolumeAlmostFull | `/backup` 剩余 < 15% | critical | 否 | RPO 5min | 落不下盘等于没有备份 |
 | V2RestoreDrillOverdue | 距上次演练 > 45 天 | warning | 否 | RTO 60/120min | RTO 只是承诺，没有演练证据即为不可信 |
 | V2InboxPayloadConflict | > 0 | critical | 是 | 事实完整性 | 同 eventId 不同 payload = 重放被篡改 |
-| V2JvmHeapHigh | 堆 > 90% for 10m | warning | 否 | RTO | GC 崩溃前兆 |
+| V2ProcessJvmHeapHigh | 堆 > 90% for 10m（`jvm_memory_used_bytes{jvm_memory_type="heap"} / jvm_memory_max_bytes{…} > 0.9`） | warning | 否 | RTO | GC 崩溃前兆 |
+| V2QuorumQueueUnacked | `rabbitmq_queue_messages_unacked{queue=~"feige\.v2\..*"} > 1000` for 5m | warning | **未定**（见下注） | — | 阈值是经验值，依据待 owner 补 |
+| V2QuorumPartitionOrDown | `rabbitmq_up == 0` for 1m | critical | **未定** | — | broker 采不到 = quorum 多数派可能已失，但"是否停写"要 owner 定 |
+| V2OutboxBatchUnhealthy | `feige_v2_outbox_batch_healthy == 0` for 5m | critical | **未定** | — | 批内出现死信即不健康；与 `V2DeadLetterOpen` 的处置关系未定 |
+| V2DeadLetterOpenBacklog | `sum(feige_v2_dlq_open_count) > 0` for 30m | warning | **未定** | — | 30 分钟这个窗长是拍的，待与补偿节奏对齐 |
+| V2DurableJobStuck | `sum(feige_v2_durable_job_state{state="RETRY"}) > 50` for 15m | warning | **未定** | — | 50 条与 15 分钟均无出处，待 owner 定 |
+
+**最后 5 行是本轮由 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
+补的只有能机械核对的部分：判据、`for`、severity 三列**逐字取自 `docker-v2/monitoring/rules/v2-alerts.yml`**；
+"是否关写入口 / 关联目标 / 为什么是这个数"三列**没有替 owner 下结论**，所以标 **未定**——
+自动门禁（`scripts/v2/lib/observe-gates.ps1` 的 6 行）里不含它们，但人工要不要为此停写是处置口径，得由 owner 定。
+门禁 R11 钉的是"表里的告警名必须在规则文件里存在"（本轮就是靠它抓到 `V2JvmHeapHigh` 这个死名字，
+真名是 `V2ProcessJvmHeapHigh`），以及"规则里有、表里没行"必须逐条打印出来——它不管这三列填了什么。
 
 ## 5. 切换窗口专用看板与判据
 
@@ -176,10 +188,83 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 ## 7. 实现待补（阻塞项，需 Java 侧）
 
-| 需要 | 位置 | 缺失后果 |
-|---|---|---|
-| `feige_v2_*` 指标注册与 MDC 字段 | `server-v2/feige-infrastructure/.../observability/`（Task 13 Java 部分） | 规则无数据；`absent()` 类告警会误报为"链路停摆" |
-| 访问策略拒绝与租户不匹配打点（含 `reason` 维度） | `ContentAccessPolicy` / `ActiveTenant` | 3.3 节命中率类告警全部失去分母 |
-| 游标解码异常计数 | 分页解码器 | 游标契约漂移不可见 |
-| WS 在线数与投递延迟聚合 | 私信/提醒 handler + Redis 路由表 | 3.4 节不可观测 |
-| actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | `server-v2/feige-bootstrap` 配置 | 三探针与 ServiceMonitor 都不成立 |
+**这一节改成机器可核对的形式**（原来那张表停在"feige-infrastructure 还没有源码"的年代，已经不对了）。
+对账脚本：`node scripts/v2/check-metric-emission.mjs`（R4 双向棘轮：清单外的新指标缺口即红；
+清单里已补上发射点的名字若还留着，也红。R5 把下面的表和 `KNOWN_UNEMITTED` 逐名互相绑定。
+R6 逐条核对告警规则：引用了缺口的规则必须挂 `# INERT` 注释，反过来标了却不缺口的要删掉。
+R7 核对看板与 provisioning 的数据源绑定（`datasource.uid` 必须显式声明，见 `docker-v2/README.md` 第 8 节实测）。
+R8 核对监控接线：`prometheus.yml` 的抓取目标与 `rule_files`、Grafana 的 provider path 与数据源 url，
+都要与 `docker-v2/docker-compose.yml` 的服务名/端口/挂载点对得上——这类断裂在 promtool 和
+Prometheus 自己的 `/-/ready` 上**全都表现为正常**，所以只能由门禁钉。
+R9 核对看板面板：引用了缺口的面板必须在 `description` 里挂 INERT 并逐个点名（反过来缺口补了发射点、
+说明还留着也红）——因为 `No data` 与"这一刻刚好没数据"在 UI 上是同一个样子。
+R10 核对阈值口径：`scripts/v2/lib/observe-gates.ps1` 每行的 `Max` 必须与引用同一指标的告警规则用的常数一致
+（本文 §3 的阈值、告警、发布门禁三处原本各写一份，只有机械配对能证明它们说的是同一件事）。
+R11 核对本文 §4 那张处置表与两份规则文件的双向点名：表里不许点规则里不存在的告警（红——本轮就是靠它抓到
+死名字 `V2JvmHeapHigh`，真名是 `V2ProcessJvmHeapHigh`）；规则会响而表里没行的逐条打印（k8s 的 `V2Gate*`
+是同一判据的门禁副本，共用已有行是合理的，所以那一档只提示不判红）。
+`--dump` 逐名打印三个集合及其出处，`--self-test` 用临时目录里的假仓自证每条规则都有牙。
+
+现读事实（HEAD 上跑该脚本可复现；文件数、面板数这类分母每次由脚本现数并打印，不抄在这里）：
+
+| 数 | 含义 |
+|---|---|
+| 42 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
+| 12 | 应用侧/脚本侧真有发射点的名字（`src/main` 里只有 3 个类碰 Micrometer，另有 Pushgateway 脚本的两个时效指标） |
+| 27 | 点名了但**没有任何发射点**的指标，逐条与 owner 记在脚本的 `KNOWN_UNEMITTED` 里 |
+
+缺口里最该先补的是**发布门禁点名的那 4 条**（`scripts/v2/lib/observe-gates.ps1` 的表）：
+账本不平、TENANT_MISMATCH 命中率（分母 `feige_v2_http_requests_total` 同样没有）、回调验签失败率、
+游标解码失败速率。切换窗口现在会**因取不到样本而按未判定阻断**（`-AllowMissingMetrics` 才降级放行），
+所以这 4 条不补，一次性切换的观察窗口实际上只能靠 outbox 与死信那 2 条撑着。
+
+缺口按面归拢，逐条点名（这张表与脚本的 `KNOWN_UNEMITTED` 由门禁 R5 双向绑死：
+任何一边增删而另一边没跟上，`check-metric-emission.mjs` 即红）：
+
+| 需要补的 | 指标（共 27 个） | 位置 | 缺失后果 |
+|---|---|---|---|
+| 账本与对账、补偿留痕 | `feige_v2_ledger_imbalance_total`、`feige_v2_ledger_entry_total`、`feige_v2_ledger_balance_negative_total`、`feige_v2_reconciliation_difference_total`、`feige_v2_compensation_case_open` | `feige-money` 账本校验与对账任务 | §4 `V2LedgerImbalance` 永不触发；发布门禁第 1 条空转 |
+| 回调接收 / 验签失败 / 未决数 | `feige_v2_payment_callback_received_total`、`feige_v2_payment_callback_signature_failure_total`、`feige_v2_payment_callback_unresolved_count` | `feige-money` 回调链路 | `V2PaymentCallbackSignatureFailure` 永不触发；看板第 6 个面板空图 |
+| 请求总量、限流拒绝、配额超限 | `feige_v2_http_requests_total`、`feige_v2_rate_limit_rejected_total`、`feige_v2_quota_exceeded_total` | `feige-web` 请求与限流层 | 第 6 节口径只有文档没有读数；TENANT_MISMATCH 那条门禁连分母都没有 |
+| 租户不匹配、内容可见性拒绝、内容读、策略缓存命中 | `feige_v2_tenant_mismatch_total`、`feige_v2_content_visibility_denied_total`、`feige_v2_content_reads_total`、`feige_v2_access_policy_cache_hit_total` | `ContentAccessPolicy` / `ActiveTenant` | 3.3 节命中率类告警全部失去分子与分母 |
+| 游标解码失败计数 | `feige_v2_cursor_decode_failure_total` | 分页解码器 | `V2CursorDecodeFailure` 与发布门禁第 6 条空转 |
+| 幂等重放命中 | `feige_v2_idempotent_replay_total` | commerce/content 幂等层 | 幂等生效只能靠日志证 |
+| `durable_job` 耗时、outbox 重试次数分布 | `feige_v2_durable_job_duration_seconds`、`feige_v2_outbox_attempts` | `platform/jobs`、`platform/event` | 3.1 节两项 Summary/Histogram 缺位 |
+| 外部调用耗时与熔断开合 | `feige_v2_external_call_duration_seconds`、`feige_v2_external_call_circuit_open` | `feige-infrastructure` 各出口 | 3.5 节不可观测 |
+| 写闸门状态 | `feige_v2_write_frozen` | `feige-bootstrap` 写闸门 | 看板第 4 个面板（切换判据之一）永远是空图 |
+| WS 在线数 / 投递 p99 / 跨实例转发 / 丢弃 | `feige_v2_ws_online_sessions`、`feige_v2_ws_delivery_p99_seconds`、`feige_v2_ws_relay_cross_instance_total`、`feige_v2_ws_delivery_dropped_total` | 私信与提醒 handler + Redis 路由表 | 3.4 节整段不可观测，两条告警永不触发 |
+| AI 计费用量 | `feige_v2_ai_usage_charged_total` | `feige-ai` | 额度与成本不可观测 |
+
+原第 7 节还挂着一条"actuator 未暴露 `health/liveness`、`health/readiness`、`prometheus`"——**这条已不成立**：
+`application.yml` 的 `management.endpoints.web.exposure.include` 是 `health,info,prometheus,metrics`，
+真进程实测可读（台账 §29.11 的浏览器读数与 §29.15 的活进程对照都取自这里），故从缺口清单里划掉。
+
+规则这一侧还补了两件此前没有的东西：
+
+* `docker-v2/monitoring/tests/v2-alerts-test.yml` —— `promtool test rules` 的单元测试，喂**假序列**，
+  不依赖 Java 发射点：本轮覆盖 24 条告警里的 8 条（含 4 条"不该响"的反向用例），其中
+  `feige_v2_ledger_imbalance_total` 正是空白清单里的一个。它的作用是把"规则写错了"和
+  "应用没发射"拆成两类能分别证伪的事实——**不是全覆盖**，其余空白指标要按同一形状继续补用例。
+  跑法与实测读数见 `docker-v2/README.md` §8。
+* 空白指标在规则旁逐条挂 `# INERT` 注释（门禁 R6 双向钉）：值班翻告警列表时，"这条永不触发"
+  得写在那条规则上，而不是只写在本文的一张总表里。
+* 看板与接线也进了同一份门禁（R7/R8/R9）：`datasource.uid` 必须显式钉住，`prometheus.yml` 的每个目标
+  主机名/端口与 `rule_files` glob 必须在 `docker-v2/docker-compose.yml` 里对得上，
+  引用空白指标的面板必须在 `description` 里逐名点名。
+  R7 钉的是本轮**真抓到的缺陷**（看板 9 个面板全报 "Data source not found"，已修）；
+  R8 钉的是一类**用负对照证明存在**的断裂（仓内目前接线是对的，没有现症）；
+  R9 钉的是本轮**实测的第二处**：5 个面板引用 9 个空白指标，原先没有一个面板有 description。
+  前两种情况**都不会让 promtool 或 Prometheus 的健康端点报错**（实测：`rule_files` 落空时进程 Ready、
+  `/api/v1/rules` 返回 0 组），而它们决定了切换窗口那块屏上到底有没有东西。读数和复现命令见 `docker-v2/README.md` §8。
+
+§3 侧同时量出**这张表自己偏大**（现读口径：把 §3 的反引号名逐个去规则/看板/k8s 门禁/发布门禁四个面里找）：
+35 行声明里只有 18 个名字真被下游点名，其余 17 个只有读数、没有任何判据。其中
+`feige_v2_inbox_unprocessed`、`feige_v2_outbox_publish_total`、`feige_v2_inbox_duplicate_total`
+**已经有发射点**，缺的是阈值——`inbox_unprocessed` 该不该有判据需要一个口径（近似值的消费滞后 ≠
+事实错乱），登记在台账 §29.17 待拍；剩下 14 个是"既不发射也没人查"，只挂在 §3 等于空头契约。
+§3 保留全量声明不删（它是命名契约），但**新增指标必须同时写清消费方**，否则只是在扩表。
+
+最后一条与本节无关但同轮抓到：`v2-alerts.yml` 里 `V2InboxPayloadConflict` 曾有同名同标签的两份副本
+（10m 在 money 组、5m 在 event-bus 组）。真进程实测 Prometheus 照样 25 条全收、`health` 全 ok，
+所以它不是"装载失败"，是**同一个 P0 被两条规则各点一次名**；而 `promtool check rules` 打印 `FAILED`
+却仍退出 0 ⇒ 接进 CI 时必须断言输出里的 `SUCCESS`，只看退出码等于接了一条不会红的门禁。已合并成一条。

@@ -19,19 +19,54 @@ public interface AdminReadGateway {
                               AdminFilter filter);
 
     /**
-     * 列表过滤条件；{@code null} 值 = 该参数不参与查询。<b>端口故意不给"无过滤"留默认重载</b>：
+     * 列表过滤条件；{@code null}/空白 值 = 该参数不参与查询。<b>端口故意不给"无过滤"留默认重载</b>：
      * 新调用方漏传过滤器应当是编译错误，而不是又一次"契约收了参数、SQL 把它丢了"——
      * 那种缺席在 C4 之前是管理端列表的常态（能力登记表里那八条 {@code filter} 登记就是它）。
      *
-     * <p>{@code state} 能否生效由网关按 subject 判定：只有该 subject 的 state 是真实列时才落进
-     * WHERE；{@code board}（由 active 位推导）与 {@code course}（表上没有该列）拿到非空 state 会
-     * <b>响亮拒绝</b>，绝不静默返回全量。列表页按"服务端筛没筛"决定要不要撤掉本地筛选，
-     * 静默忽略等于造出一个"看起来在筛"的假页面。
+     * <p>四个分量各自能否生效由网关按 subject 判定，判定的依据是<b>这一格有没有事实源</b>：
+     * <ul>
+     *   <li>{@code state}：只有该 subject 的 state 是真实列（或联合派生表里真投影出来的列）时才下推。
+     *       {@code board}（由 active 位推导）与 {@code course}（表上没有该列）拿到非空 state 会
+     *       <b>响亮拒绝</b>，绝不静默返回全量；</li>
+     *   <li>{@code keyword}：只在登记了可搜列的 subject 上生效，且搜的是明文列。
+     *       密文/掩码列（{@code detail_ciphertext}、{@code phone_hmac_index}）根本不在可搜列里——
+     *       按 HMAC 索引做前缀 LIKE 会把"猜完整手机号"变成一次可查询的枚举；</li>
+     *   <li>{@code bizType}：只有该 subject 真有一列区分业务来源时生效（{@code order} 的联合表用
+     *       {@code biz_type} 常量列）；</li>
+     *   <li>{@code reviewOnly}：只有该 subject 有"待处理队列"这个事实（{@code content} 的
+     *       {@code state = UNDER_REVIEW}）时生效，其他 subject 拿到 {@code true} 同样响亮拒绝：
+     *       收下却不过滤等于让管理员以为队列已被筛过。</li>
+     * </ul>
+     *
+     * <p>取值域由调用方（Web 边界）先把关：{@code AdminStateVocabulary} 按 subject 列出该列真能写的值，
+     * 域外的值在进 SQL 之前就成了 400。网关只保证"筛不中就是空集"，不保证"进来的值有意义"——
+     * 把编造的状态值筛成空页，和把它收下当没看见，是同一件事的两种做法。
      */
-    record AdminFilter(String state) {
+    record AdminFilter(String state, String keyword, String bizType, Boolean reviewOnly) {
 
         public static AdminFilter none() {
-            return new AdminFilter(null);
+            return new AdminFilter(null, null, null, null);
+        }
+
+        /** 只按 state 筛的简写：五条只声明了这一个参数的路由仍在用。 */
+        public AdminFilter(String state) {
+            this(state, null, null, null);
+        }
+
+        public AdminFilter {
+            reviewOnly = Boolean.TRUE.equals(reviewOnly) ? Boolean.TRUE : null;
+        }
+
+        public boolean hasState() {
+            return state != null && !state.isBlank();
+        }
+
+        public boolean hasKeyword() {
+            return keyword != null && !keyword.isBlank();
+        }
+
+        public boolean hasBizType() {
+            return bizType != null && !bizType.isBlank();
         }
     }
 

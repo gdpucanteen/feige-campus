@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
+import { ORDER_STATE_DOMAIN } from '../shared/format'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
@@ -81,25 +82,42 @@ beforeEach(() => {
 })
 
 describe('订单管理页（V2）', () => {
-  it('首屏只带契约查询参数，并声明筛选是本地筛选', async () => {
+  it('首屏只带契约查询参数；两枚下拉都已服务端化，不再有本地筛选口径', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminOrders).toHaveBeenCalledWith({ bizType: undefined, state: undefined, limit: 20 })
     expect(wrapper.vm.list.phase.value).toBe('success')
-    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
+    expect(wrapper.vm.list.localNote.value, '登记条目已摘 = 那行"服务端没筛"的说明不该还在').toBe('')
     wrapper.unmount()
   })
 
-  it('本地筛选按业务类型收敛已加载行', async () => {
+  it('换 bizType 或 state 都是重新打服务端，且值只能是契约枚举', async () => {
     mockAdminApi.listAdminOrders.mockResolvedValue(pageBody([
       row(),
       row({ orderId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', bizType: 'ERRAND', state: 'ACCEPTED' }),
     ]))
     const wrapper = await mountPage()
+    mockAdminApi.listAdminOrders.mockClear()
+
     wrapper.vm.bizTypeFilter = 'ERRAND'
     await flushPromises()
-    expect(wrapper.vm.list.rows.value.map((item: OrderRow) => item.bizType)).toEqual(['ERRAND'])
-    wrapper.vm.stateFilter = 'paid'
-    expect(wrapper.vm.list.rows.value).toHaveLength(0)
+    expect(mockAdminApi.listAdminOrders).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.listAdminOrders).toHaveBeenLastCalledWith({
+      bizType: 'ERRAND', state: undefined, limit: 20,
+    })
+    // 行数由服务端决定：本地谓词已撤，页面拿到几行就摆几行
+    expect(wrapper.vm.list.rows.value).toHaveLength(2)
+
+    mockAdminApi.listAdminOrders.mockClear()
+    wrapper.vm.stateFilter = 'ACCEPTED'
+    await flushPromises()
+    expect(mockAdminApi.listAdminOrders).toHaveBeenLastCalledWith({
+      bizType: 'ERRAND', state: 'ACCEPTED', limit: 20,
+    })
+    // 值域是大写枚举且区分大小写：小写一格都不在里面（旧输入框收 "paid" 那种随手写法，服务端会 400）
+    expect(ORDER_STATE_DOMAIN).not.toContain('paid')
+    // REFUNDING/AWAITING_ACCEPT 是 V1 遗留的编造值：退款与结算各有自己的列，不在 order_state 里
+    expect(ORDER_STATE_DOMAIN).not.toContain('REFUNDING')
+    expect(ORDER_STATE_DOMAIN).not.toContain('AWAITING_ACCEPT')
     wrapper.unmount()
   })
 

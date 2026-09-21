@@ -30,13 +30,30 @@
 ### 0A.2 一次性切换顺序（工程师逐项执行）
 
 1. 冻结 V1 写入、定时任务、MQ 生产者和管理后台写操作；记录冻结时间和数据库 GTID/binlog 位点。
-2. 导出并加密保存 V1 快照，执行 ETL 到全新的 `feige_campus_v2`；导入用户、学校、认证、内容、订单、支付、钱包、账本、审计和运营数据。
-3. 运行逐表行数、主键映射、金额汇总、账本平衡、状态分布、PII 脱敏、孤儿记录、索引和外键校验；任何差异均不得带病切换。
+2. ~~导出并加密保存 V1 快照，执行 ETL 到全新的 `feige_campus_v2`；导入用户、学校、认证、内容、订单、支付、钱包、账本、审计和运营数据。~~
+   **（2026-09-21 作废：见 §0A.3。V1 库内只有演示数据，没有要迁移的历史事实。）**
+3. ~~运行逐表行数、主键映射、金额汇总、账本平衡、状态分布、PII 脱敏、孤儿记录、索引和外键校验；任何差异均不得带病切换。~~
+   **（2026-09-21 作废：同上。Task 14 的全部判据随之作废，`scripts/v2/check-schema-catalog.mjs` 已把 ETL 四张表登记为"ETL作废"孤儿表。）**
 4. 在 staging 使用生产脱敏快照完整演练：停写、导入、回调切换、前端强更、V2 启动、核心交易、对账、故障恢复和快照恢复。
 5. 生产维护窗口内切换 DNS/API 网关、支付回调 URL、WebSocket/SSE 入口和前端发布；V2 只读健康检查通过后开放写入。
 6. 切换后执行 2 小时高频资金/权限/认证/消息巡检，随后 24 小时值守；发现异常立即关闭 V2 写入口并按 V2 快照/补偿 runbook 恢复。
 7. 验收通过后销毁 V1 运行凭据、撤销 V1 网络入口、停用 V1 容器/任务/队列消费者；旧库仅按合规期限加密归档，最终按审批销毁。
 8. 完成 Task 17 仓库收口：给切换前源码打只读审计标签，删除默认分支中的 V1 可运行实现，把 V2 目录收敛为标准目录，重写根构建、CI、部署和开发文档，并证明从全新 clone 只能构建、测试和启动 V2。
+
+### 0A.3 决策记录：无历史数据要迁（2026-09-21）
+
+决策人：技术负责人（架构负责人代签）。执行人：审计与整改各轮工程师。
+
+1. **V1 库内是演示数据，没有任何需要保留的历史事实。** 因此 0A.2 第 2~3 步、附录 B **Task 14 整段作废**，
+   第 4 步的 staging 演练不再需要"生产脱敏快照"，直接以 V2 空库 + 造的样本数据演练。
+2. **作废只影响数据面，不影响任何安全/资金/租户门禁。** Task 15 的故障注入、回调重复、退款并发、
+   跨校越权、消息重放、ES 重建、客户端强更，以及 Task 16 的支付回调切换与 24 小时值守，一条不删。
+3. **V1 代码自 2026-09-21 起冻结隔离而非删除**：切换前源码打只读审计 tag，`server/`、V1 的 `docker/`
+   与 `k8s/`、两个前端的 V1 页面族移入 `legacy-v1/` 并从 CI、构建、部署与开发文档中摘除；
+   默认命令只能构建和启动 V2。Task 17 的"删除"在该隔离被确认无引用后执行。
+   依据不变：不可逆动作要先有可逆的一步（tag + 归档），这是 Task 17 第 1 步的原意。
+4. 由此，附录 B 的执行顺序改为：`Task 0~13 完成建设 → Task 15 staging 演练（无 ETL）→ Task 16 生产一次性切换 → Task 17 收口`。
+   `historical_id_map` 等 ETL 表按第 3 条随 Task 17 一并处理，不得留在 V2 schema 里当"已交付"。
 
 ## 0. Goal
 
@@ -119,28 +136,39 @@
 ### 3.1 代码和契约门禁
 
 ```powershell
-# 根目录
+# 根目录（2026-09-21 对账：命令名以 package.json 实际存在的脚本为准）
 node scripts/check-api-route-sync.mjs
 node scripts/check-api-types.mjs
-node scripts/check-migration-consistency.mjs
-node scripts/check-pii-masking.mjs
-npm.cmd run check:generated
-npm.cmd run check:lint:strict
-npm.cmd run type-check
-npm.cmd run test
+node scripts/check-migration-consistency.mjs        # V1 的 server/ 目录
+node scripts/v2/check-v2-migrations.mjs             # V2 的 Flyway 连续性（上一条管不到 server-v2）
+node scripts/v2/check-schema-catalog.mjs            # V2 表分类 + 租户约束 + 孤儿表
+node scripts/v2/check-contract-sync.mjs             # 契约 ↔ 前端 ↔ Controller ↔ 请求/响应字段
+node scripts/v2/assert-v2-only.mjs
+pnpm.cmd run api:generate                            # 重新生成 TS 类型；生成物有漂移就在 pnpm type-check 处显形
+pnpm.cmd run lint
+pnpm.cmd run type-check
+pnpm.cmd run test
 git diff --check
 
-# 后端
-Set-Location server
-mvn -q test
-mvn -q test -Dgroups=integration
-mvn -q spotbugs:check -Pci
-mvn -q dependency-check:check
+# V2 后端（server-v2/ 是当前唯一在开发的后端；V1 冻结隔离进 legacy-v1/ 的动作为 2026-09-21 决策、尚未执行，见 §0A.3 第 3 条）
+Set-Location server-v2
+mvn -B -ntp test                                     # 全 reactor 单测
+mvn -B -ntp test -Pintegration                       # 真库/真 broker 的 IT（需要 docker）
+node ../scripts/v2/assert-surefire-ran.mjs --min-tests=1500   # 反假绿：BUILD SUCCESS + 0 例是可能同时出现的
+mvn -B -ntp spotbugs:check -Pci
 
-# 返回仓库根目录后再运行前端门禁
+# 返回仓库根目录后再跑一次 V1 侧前端门禁
 Set-Location ..
-npm.cmd run check:api-route-sync
+node scripts/check-pii-masking.mjs
 ```
+
+> 2026-09-21 勘误：本节原先写的 `npm.cmd run check:generated`、`npm.cmd run check:lint:strict`、
+> `npm.cmd run check:api-route-sync` **在 package.json 里从来不存在**，照抄必失败；上面已换成真实命令。
+> 另有两条"看着像开关其实是空转"的坑写进了命令本身：`-Pintegration` 只跑带 `@Tag("integration")`
+> 的用例（11 个模块里 10 个报 `Tests run: 0` 也能 BUILD SUCCESS），所以紧跟一条读 surefire 报告的
+> `assert-surefire-ran.mjs`；`mvn spotbugs:check -Pci` 在 `feige-platform` 的 2 条 `EI_EXPOSE_REP`
+> 归零之前拿不到后段模块读数，那条必须归零、不得用豁免清单抹掉（台账 §51.5、§64）。
+
 
 预期输出：所有门禁命令退出码为 0；路由断链、未脱敏 PII、迁移不连续、类型漂移、lint、编译、测试和 SpotBugs 均为 0。任何失败都必须记录根因、影响、修复提交和重跑输出。
 

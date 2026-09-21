@@ -345,3 +345,52 @@ feige-money 应用服务零调用入口清点（类型感知量具，576 个 mai
   public 成员 96（含嵌套 record）→ 有外部调用点 40 / 只有类内调用 21 / 内外皆零 25
   其中"人工处置面"10 条：retryRefund releaseReservation resolveCase reverseAsCompensation
     completeWithdrawal rejectWithdrawal riskFreezeAccount riskUnfreezeAccount creditTopUp(刻意) reverseSettlement
+
+--- L 段：第十轮（W2）读数，基线 .w2r10 = d0ea18a9 + 我名下 8 文件（与主树逐字节 md5sum 核过）---
+mvn -o test                                    # server-v2 全 reactor
+  BUILD SUCCESS / UNITS_EXIT=0（60 s）— 合计 1680 例 0 红 0 错
+  kernel 21 / contracts 7 / identity 66 / content 98 / social 26 / commerce 57 / money 67(66→67)
+  / platform 151 / infrastructure 660 / web 410 / bootstrap 117
+mvn -o -Pintegration test                       # 全 reactor 真库 IT
+  BUILD SUCCESS / IT_EXIT=0 — feige-bootstrap 193 例 0 红 0 错 2 skip（上一轮同一命令 192，多的那条=并发用例）
+  其余 10 个模块各 0 例：全仓 37 个 *IT.java 全在 feige-bootstrap（find 实测），不是漏跑
+  资金族逐类读 surefire XML：MoneyLedgerVerticalSliceIT 6 / MoneyJobLeaseAndTopUpIT 8
+    / MoneyTransactionAtomicityIT 3 / MoneyReadPathsIT 3 / MoneyTopUpBizChainIT 4
+    / V2MoneyE2EIT 6 / MoneyContextWiringTest 4 —— 全部 failures=0 errors=0
+mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=MoneyLedgerVerticalSliceIT
+  装配修正前红在派生重算：org.opentest4j.AssertionFailedError: [并发后余额链必须仍然完整] Expecting value
+    to be false but was true —— 消息带出真因：
+      差异原文=分录 … 使余额为负，重算出的可用=CNY 30.00、冻结=CNY 1.00、分录条数=7
+  分录方向归一 + 替身对齐后：Tests run: 6, Failures: 0, Errors: 0
+mvn -o test -pl feige-money,feige-infrastructure -am   BUILD SUCCESS（money 67 / infrastructure 660）
+mvn -o -Pci spotbugs:check -pl feige-money,feige-infrastructure -am -Dspotbugs.failOnError=false
+  读 target/spotbugsXml.xml 的 <BugInstance> 计数（18:19 报告）：money 0 / infrastructure 0
+  / kernel 0 / contracts 0 / identity 0；feige-platform 2（AiApplicationService:528 EI_EXPOSE_REP/REP2，HEAD 既有）
+node scripts/v2/check-v2-migrations.mjs   {"migrations":28,"rollbacks":28,"latest":"V28","problems":0}
+node scripts/v2/assert-v2-only.mjs        mode=v2-tree files_scanned=1040 hits=0 exempted=7
+node scripts/v2/check-sql-shape.mjs       6 文件 7 处 upsert / 1 处自引用 / 0 违规
+node scripts/v2/check-schema-catalog.mjs  tables 110 / catalogRows 109 / orphans 20（上限 20）/ problems 0
+node scripts/v2/check-contract-sync.mjs   在 .w2r10 里跑不了（pnpm 工作区的 yaml 软链只在主树）：
+    [check-contract-sync] 异常：无法解析 YAML：请先在仓库根执行 pnpm install
+    ⇒ 改在主树跑通：契约 116 操作 / 88 路径；B 后端 OK（29 Controller / 112 @*Mapping）；
+      通过：A 侧无断链、未登记差异 0、B2 无处理器 4 条（上限 4）
+
+事务边界探针（临时类 BoundaryProbeTest，用完即删；判据=inTransaction 里插一行→抛冲突→换一条连接数）
+  A 非池化 + DSL.using(ds, dialect)                → 剩 1 行（不回滚）
+  C 池化 Hikari(READ COMMITTED) + DSL.using(同上)   → 剩 1 行（池化不买账）
+  B 非池化 + ThreadLocalTransactionProvider        → 剩 0 行（回滚）
+  D 池化   + ThreadLocalTransactionProvider        → 剩 0 行（= 生产 V2JooqTransactionConfiguration:33 同构）
+  同一判据重跑一次读数一致；生产码零改动，改的是资金三处 IT 的装配（V2TestSchemas.transactionalDsl）
+
+变异（本轮四支，各跑各的还原）
+  M3 行版本推进量 +1 改 +2        → 真库用例红：expected: 2L but was: 4L
+  M5 删 allEntries 的 reverse     → 账本不变量 10 跑 3 红（index0 expected 1000 but was 3000）
+  M4 删替身分页的 reverse         → 同样 3 红 ⇒ 应用层方向与替身方向必须同时改，缺一条就露
+  （并发用例在装配修正前红、修正后绿，本身就是 §7 那条空边界的变异证据）
+
+踩坑记录（两条会复发的）
+  1) 弱装配不止"没测到回滚"，它还会**造出不存在的缺陷**：§4 那条"三笔并发冻结两笔被吞成重放"
+     就是 attempt-1 自动提交 + 重试撞自己唯一键的产物，生产形状下根本不发生。
+  2) `mvn -o test -Dtest=XxxIT` 不带 -Pintegration 会 **选中 0 例还 BUILD SUCCESS**
+     （*IT 全带 @Tag("integration")，默认 excludedGroups 把它们排除）——本轮就这么空跑过一次，
+     是靠"按类名核对"才发现的，别信总数。

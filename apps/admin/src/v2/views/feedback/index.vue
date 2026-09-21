@@ -6,10 +6,8 @@
           <span class="v2-feedback__title">反馈工单（V2）</span>
           <el-select v-model="stateFilter" class="v2-feedback__select">
             <el-option label="全部状态" value="" />
-            <el-option label="待处理" value="OPEN" />
-            <el-option label="处理中" value="IN_PROGRESS" />
-            <el-option label="已解决" value="RESOLVED" />
-            <el-option label="已驳回" value="REJECTED" />
+            <el-option v-for="value in FEEDBACK_STATE_DOMAIN" :key="value" :value="value"
+                       :label="feedbackStateText(value)" />
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
         </div>
@@ -109,13 +107,14 @@
  *    "已回复用户"——那会让管理员以为用户收到了。
  *  - `state=RESOLVED` 与 `REJECTED` 在服务端收敛到同一个 `closeFeedback`，
  *    因此本页只提供一个「结单」动作，不做"已解决/已驳回"两个看起来不同的按钮。
- * 受理只对 OPEN 工单开放；结单对 OPEN 与 IN_PROGRESS 开放（服务端终审）。
+ * 受理只对 OPEN 工单开放；结单对 OPEN 与 HANDLING 开放（服务端终审）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listFeedback, replyFeedback } from '../../api/admin'
-import { capabilityGap, capabilityNotice } from '../shared/capability'
+import { capabilityNotice } from '../shared/capability'
 import {
+  FEEDBACK_STATE_DOMAIN,
   feedbackCategoryText,
   feedbackStateTag,
   feedbackStateText,
@@ -132,16 +131,11 @@ type FeedbackState = Schemas['FeedbackReplyRequest']['state']
 const REPLY_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#reply') ?? ''
 const STATE_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#state') ?? ''
 
-const stateFilter = ref('')
-
-/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
-const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/feedback#state') !== undefined
+const stateFilter = ref<'' | Schemas['Feedback']['state']>('')
 
 const list = useCursorList<FeedbackRow, { state?: Schemas['Feedback']['state'] }>({
   fetchPage: (query) => listFeedback(query),
-  filter: () => ({ state: stateFilter.value === '' ? undefined : (stateFilter.value as Schemas['Feedback']['state']) }),
-  local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
+  filter: () => ({ state: stateFilter.value === '' ? undefined : stateFilter.value }),
 })
 
 /** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
@@ -156,7 +150,8 @@ function shortId(value: string | undefined): string {
 }
 
 function closable(row: FeedbackRow): boolean {
-  return row.state === 'OPEN' || row.state === 'IN_PROGRESS'
+  // 未受理（OPEN）与已受理（HANDLING）都能直接结单：FeedbackTicket#close 只要求不是 CLOSED
+  return row.state === 'OPEN' || row.state === 'HANDLING'
 }
 
 const dialogVisible = ref(false)
@@ -206,7 +201,6 @@ async function confirm(): Promise<void> {
 }
 
 defineExpose({
-  LOCAL_FILTER,
   list,
   stateFilter,
   dialogVisible,

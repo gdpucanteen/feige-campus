@@ -17,17 +17,23 @@
 | V1 侧 `check-api-route-sync` / `check-api-types` / `check-migration-consistency` / `check-pii-masking` | 退出码均 0（migration 读到 V61） | 同上 |
 | `docker build -f docker-v2/backend/Dockerfile` | **构建成功**，镜像 402MB；产物 `BOOT-INF/classes` 下只有 `com/feige/v2`，`com/feige/{service,web,common}` 命中 **0** | 本轮首跑（验证镜像已删除） |
 
-**结论口径**：Task 0~13 的底座是真的，门禁今天复验仍绿；主文档**没有做完**——Task 14~17 零进度，
-且 0~13 内部有一批"schema/端口已建、实现与出口未建"的半落地项（§B）。按主文档 §6 规则，当前为 **NO-GO**。
+**结论口径**：Task 0~13 的底座是真的，门禁今天复验仍绿；主文档**没有做完**——Task 15~17 零进度
+（Task 14 于同日按 §0A.3 作废），且 0~13 内部有一批"schema/端口已建、实现与出口未建"的半落地项（§B）。
+按主文档 §6 规则，当前为 **NO-GO**。
 
-## A. Task 14~17：整段未做（主文档 0A.2 的一次性切换全部未发生）
+## A. Task 14~17：一次性切换链未做（2026-09-21 更新：Task 14 已作废，链子缩短一级）
 
-计划点名的交付物逐个 `-e` 探过，**全部不存在**；`audit-evidence/` 只有 `task-0`~`task-13` 与 `w2/w7/w8`。
+> **口径变更**：技术负责人确认 **V1 库内只有演示数据，没有要迁移的历史事实**，主文档新增 §0A.3 记此决策。
+> 因此 **Task 14 整段作废**（下表 A-14 行随之作废，不再派发），A-15 的输入从"生产脱敏快照"改为
+> "V2 空库 + 造的样本数据"。作废只免数据面：故障注入、回调重复、退款并发、跨校越权、消息重放、
+> ES 重建、客户端强更、支付回调切换与 24 小时值守，**一条不删**。
+
+主文档点名的交付物逐个 `-e` 探过，除 A-14 作废外**全部不存在**；`audit-evidence/` 只有 `task-0`~`task-13` 与 `w2/w7/w8`。
 
 | # | 缺什么 | 判据（怎么算完成） | 硬前置 |
 |---|---|---|---|
-| A-14 | `scripts/v2/{export-historical-snapshot,transform-historical-snapshot,import-v2,verify-import}.ps1`、`docs/architecture-v2/DATA-MIGRATION-RUNBOOK.md`；`scripts/v2/fixtures/` 只有 `sql-shape/`，无脱敏样例数据 | `verify-import.ps1` 对**真实 V1 库**产出逐表报告：行数/主键映射/金额汇总/账本平衡/状态分布/PII/孤儿/外键，8 项差异全为 0 或有补偿工单号；`historical_id_map`(V4) 有真实写入行且 `checksum` 可回算 | 源库访问 + DBA 在场。V2 侧表已就绪（V4 + U4 回滚） |
-| A-15 | `scripts/v2/compare-read-results.mjs`、`CUTOVER-RUNBOOK.md` | staging 用生产脱敏快照走完：停写→ETL→回调切换→强更→核心交易→故障注入→快照恢复，每步留命令+输出；比较报告关键读模型/权限/账务差异 0 | staging 环境（当前不可达）+ A-14 |
+| ~~A-14~~ | ~~ETL 四脚本 + `DATA-MIGRATION-RUNBOOK.md` + `fixtures/` 脱敏样例~~ | **作废（主文档 §0A.3）**：无历史数据可迁。`historical_id_map`/`import_batch`/`import_table_checkpoint`/`import_variance` 四表已在 `check-schema-catalog.mjs` 登记为 `ETL作废` 孤儿表，随 A-17 一并删表或归档 | — |
+| A-15 | `scripts/v2/compare-read-results.mjs`、`CUTOVER-RUNBOOK.md` | staging 以 V2 空库 + 样本数据走完：停写→回调切换→强更→核心交易→故障注入→快照恢复，每步留命令+输出；比较报告关键读模型/权限/账务差异 0（无 ETL，§0A.3） | staging 环境（当前不可达） |
 | A-16 | `scripts/v2/decommission-legacy.ps1`、`DECOMMISSION-RUNBOOK.md`；`CLIENT_UPGRADE_REQUIRED` 的网关侧验收记录 | `-DryRun` 列出全部旧路由/任务/消费者/表/回调，未登记依赖 0；支付机构侧回调 URL 变更单 + 切换后旧 URL 不再进流量的读数（0A.1 禁双跑，这里是"切过去"而不是"两边收"） | 发布窗口 + 支付/客服/SRE 联合值班 |
 | A-17 | `audit-evidence/task-17/source-retirement-manifest.md`；`server-v2`→`server`、`docker-v2`→`docker`、`k8s-v2`→`k8s`、两个前端 `src/v2` 收敛；V1 可运行实现删除 | 全新 clone 后 `pnpm install --frozen-lockfile && pnpm api:generate && pnpm test && pnpm build && mvn -q clean verify` 只能构建/启动 V2；`assert-v2-only` 的扫描根不再是 `mode=v2-tree` 而是全仓且 hits=0 | A-16 完成并 24h 值守 + 首个结算日对账 |
 
@@ -129,9 +135,26 @@
 
 ## D. 派发顺序建议
 
-1. **立刻可并行**（不需要环境）：B-2 的门禁改法（先让契约门禁能看见 ws/sse）、B-3 的孤儿表检查、
-   C-1/C-3/C-6、A-14 的脚本与 fixtures（先用脱敏样例自证，真库跑留给窗口）。
-2. **需要环境/凭据**：B-1 的 12 个 adapter（每项要真后端 IT）、A-14 真库执行、A-15。
+1. **立刻可并行**（不需要环境）：B-2 的门禁改法（已做：`check-contract-sync` 新增 B2，四条逐条点名）、
+   B-3 的孤儿表检查（已做：`check-schema-catalog` 20 条分四类点名）、
+   C-1 §3.1 命令清单（已做）、C-6 矩阵逐行对账（已做）、B-4 天阙是否还接（要产品口径）。
+2. **需要环境/凭据**：B-1 的 12 个 adapter（每项要真后端 IT）、A-15。
 3. **需要产品口径**：B-4 与 B-3 的整族——先定"本期做/DEFER 带期限"，再决定 `MIGRATION-MATRIX` 怎么改。
-4. **串行硬链**：A-14 → A-15 → A-16 → A-17，不可压缩、不可并行抢跑。
+4. **串行硬链**（Task 14 作废后缩短一级）：A-15 → A-16 → A-17，不可压缩、不可并行抢跑。
 5. **资金两项优先**：C-4 的 `Idempotency-Key` 同键并发卡片、B-4 的天阙口径（影响回调 URL 切换计划）。
+
+### D.1 V1 冻结隔离（2026-09-21 决策，尚未执行）与它的工作树约束
+
+主文档 §0A.3 第 3 条定了处置方式：**tag + `legacy-v1/`，不进 CI/构建/部署；不做不可逆删除**。
+这一步**没有**在本文档成文的这一轮做掉，原因是执行环境而不是方案：当前 `codex/v2-foundation` 工作树里
+有 4 个并行会话的 30+ 个在飞文件、索引里还有 11 个别人已暂存的文件。移动 `server/`（622 个主 Java 文件）
+与两个前端的 V1 页面族属于"大批量 `git mv` + 改 CI/文档引用"，在这种树上一次失误就会连带别人的在制品
+（本轮已经实际发生一次：一次 `git commit -- <路径>` 把另一会话的台账整节提交走了，见 §67）。
+
+因此隔离动作要在**独立 worktree** 里做完并验证四件事再合回来：
+1. 先 `git tag` 打只读审计标签，记录 commit；
+2. `server/`、V1 的 `docker/`、`k8s/`、两个前端 V1 页面族 → `legacy-v1/`，且 `git mv` 后 V2 全 reactor 单测与
+   三道 V2 门禁仍绿（证明 V2 对它没有任何编译期依赖）；
+3. `ci.yml`（V1 job）停掉或改道，`ci-v2.yml` 成为唯一 CI 入口；根 `AGENTS.md`/`README.md` 只留 V2 命令；
+4. 一条新门禁断言"默认命令只能构建/启动 V2"——建议直接扩展 `assert-v2-only.mjs`：加一个 `mode=repo`，
+   在 A-17 之前只判"`server/` 之外不得有对 `com.feige.{service,web,common}` 的 import"。

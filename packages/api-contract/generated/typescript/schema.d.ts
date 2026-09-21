@@ -2019,6 +2019,51 @@ export interface components {
         /** @enum {string} */
         ContentState: "PENDING_REVIEW" | "PUBLISHED" | "FOLDED" | "REMOVED" | "DELETED";
         /**
+         * @description content.state 的全部可写值（feige-content/ContentStatus）。UNDER_REVIEW 就是送审队列（reviewOnly 的那一格）；HIDDEN=下架/折叠，ARCHIVED=归档，DRAFT 含未送审草稿
+         * @enum {string}
+         */
+        AdminContentState: "DRAFT" | "UNDER_REVIEW" | "PUBLISHED" | "HIDDEN" | "DELETED" | "ARCHIVED";
+        /**
+         * @description announcement.state 的全部可写值（platform/operation/Announcement 常量）。没有 OFFLINE 这一格：到期是 EXPIRED，主动撤回是 WITHDRAWN
+         * @enum {string}
+         */
+        AdminAnnouncementState: "DRAFT" | "PUBLISHED" | "EXPIRED" | "WITHDRAWN";
+        /**
+         * @description page_template.state 的全部可写值（platform/operation/PageModel.Template 常量）
+         * @enum {string}
+         */
+        AdminPageState: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+        /**
+         * @description activity.state 在 V7 建表时的列声明域。活动当前没有任何写入用例（POST /admin/activities 恒 503），所以这张队列在生产里必然为空；一旦活动开始落库，值域必须改挂领域枚举，否则这里就是下一个编造值域
+         * @enum {string}
+         */
+        AdminActivityState: "DRAFT" | "OPEN" | "FULL" | "CLOSED" | "CANCELLED" | "SETTLED";
+        /**
+         * @description feedback_ticket.state 的全部可写值（platform/operation/FeedbackTicket 常量）。结单只有 CLOSED 一格：服务端不把 RESOLVED/REJECTED 记成两种事实，所以这两个值也不在值域里（见能力登记表 POST /admin/feedback#state）
+         * @enum {string}
+         */
+        AdminFeedbackState: "OPEN" | "HANDLING" | "CLOSED";
+        /**
+         * @description course_rating.state 的全部可写值（platform/rating/CourseRating 常量）。评价没有待审态，也没有 REMOVED 这一格：管理员隐藏是 HIDDEN
+         * @enum {string}
+         */
+        AdminRatingState: "PUBLISHED" | "HIDDEN" | "DELETED";
+        /**
+         * @description board 表没有 state 列，这一格由 active 位推导（JooqAdminReadGateway 的 BOARD_STATE 投影）⇒ 可按值显示，不可按值筛
+         * @enum {string}
+         */
+        AdminBoardState: "ACTIVE" | "INACTIVE";
+        /**
+         * @description 两台状态机共用一列的并集：TradeOrderState ⋃ ErrandOrderState（二手 7 值在前、跑腿新增 4 值在后）。值合法但属于另一台机器时结果就是空集，这不是筛不动——要区分请同时带 bizType
+         * @enum {string}
+         */
+        AdminOrderState: "CREATED" | "RESERVED" | "PAID" | "SHIPPED" | "COMPLETED" | "CANCELLED" | "CLOSED" | "ACCEPTED" | "PICKED_UP" | "DELIVERED" | "EXPIRED";
+        /**
+         * @description 审计结论筛选的取值域，与服务端端口枚举 OperationAuditGateway.StateFilter 逐字逐序同名（Spring 直接绑它，域外值 400）。没有 FAILED 那一格：响应枚举留着它，但库里今天写不出按它筛的行——接受一个必然 0 行的取值等于替没发生过的事出具「查过了」。UNKNOWN 专指 outcome IS NULL（V28 补列之前写入的行）
+         * @enum {string}
+         */
+        AdminAuditFilterState: "APPLIED" | "DENIED" | "UNKNOWN";
+        /**
          * @description 与 ContentVisibilitySnapshot.Visibility 一一对应
          * @enum {string}
          */
@@ -3160,7 +3205,11 @@ export interface components {
             tenantId: components["schemas"]["TenantId"];
             tenantName?: string;
             kind: components["schemas"]["ContentKind"];
-            state: components["schemas"]["ContentState"];
+            state: components["schemas"]["AdminContentState"];
+            /** @description content.pinned 标志位（V1 列）。置顶不是状态：置顶行的 state 仍是 PUBLISHED/UNDER_REVIEW，所以审核台要按这一格决定给「置顶」还是「取消置顶」 */
+            pinned: boolean;
+            /** @description content.collapsed 标志位（V12 列）。举报联动折叠与管理员折叠都不改 state，同理决定给「折叠」还是「取消折叠」 */
+            collapsed: boolean;
             title?: string;
             author?: components["schemas"]["AuthorSnapshotPublic"];
             boardId?: components["schemas"]["UuidV7"];
@@ -3217,7 +3266,7 @@ export interface components {
             /** @enum {string} */
             bizType: "SECONDHAND" | "ERRAND";
             tenantId: components["schemas"]["TenantId"];
-            state: string;
+            state: components["schemas"]["AdminOrderState"];
             amountMinor: components["schemas"]["MoneyMinor"];
             refundedAmountMinor?: components["schemas"]["MoneyMinor"];
             currency: components["schemas"]["CurrencyCode"];
@@ -3264,7 +3313,7 @@ export interface components {
             description?: string;
             requiresVerification?: boolean;
             sortIndex: number;
-            state: components["schemas"]["ReleaseState"];
+            state: components["schemas"]["AdminBoardState"];
             updatedAt?: components["schemas"]["DateTimeRfc3339"];
         };
         BoardListResponse: {
@@ -3285,7 +3334,7 @@ export interface components {
             tenantId?: components["schemas"]["TenantId"];
             title: string;
             body?: string;
-            state: components["schemas"]["ReleaseState"];
+            state: components["schemas"]["AdminAnnouncementState"];
             /**
              * @default ALL
              * @enum {string}
@@ -3321,7 +3370,7 @@ export interface components {
             name?: string;
             /** Format: int64 */
             version: number;
-            state: components["schemas"]["ReleaseState"];
+            state: components["schemas"]["AdminPageState"];
             /** @description page-renderer schema 的哈希，用于校验兼容 */
             schemaFingerprint?: string;
             publishedAt?: components["schemas"]["DateTimeRfc3339"];
@@ -3368,7 +3417,7 @@ export interface components {
             title: string;
             description?: string;
             location?: string;
-            state: components["schemas"]["ReleaseState"];
+            state: components["schemas"]["AdminActivityState"];
             capacity?: number;
             /** Format: int64 */
             signedUpCount?: number;
@@ -3464,7 +3513,7 @@ export interface components {
             scoreBps: number;
             comment?: string;
             tags?: string[];
-            state: components["schemas"]["ContentState"];
+            state: components["schemas"]["AdminRatingState"];
             /** @enum {string} */
             appealState?: "NONE" | "OPEN" | "UPHeld" | "REMOVED";
             createdAt: components["schemas"]["DateTimeRfc3339"];
@@ -3487,8 +3536,7 @@ export interface components {
             /** @enum {string} */
             category?: "BUG" | "SUGGESTION" | "ABUSE" | "PAYMENT" | "OTHER";
             content?: string;
-            /** @enum {string} */
-            state: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "REJECTED";
+            state: components["schemas"]["AdminFeedbackState"];
             reply?: string;
             mediaIds?: components["schemas"]["UuidV7"][];
             createdAt: components["schemas"]["DateTimeRfc3339"];
@@ -6744,7 +6792,8 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
-                state?: components["schemas"]["ContentState"];
+                state?: components["schemas"]["AdminContentState"];
+                /** @description true = 只看待处理队列，等价于 state=UNDER_REVIEW（content.state 的那一格事实）。submittedAt 不是队列判据：它是「最近一次送审时刻」，通过审核之后仍然留着——按它筛会把整个已发布历史当成待审队列 */
                 reviewOnly?: boolean;
             };
             header: {
@@ -6876,7 +6925,7 @@ export interface operations {
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
                 bizType?: "SECONDHAND" | "ERRAND";
-                state?: string;
+                state?: components["schemas"]["AdminOrderState"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
@@ -7004,7 +7053,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
-                state?: components["schemas"]["ReleaseState"];
+                state?: components["schemas"]["AdminAnnouncementState"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
@@ -7068,7 +7117,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
-                state?: components["schemas"]["ReleaseState"];
+                state?: components["schemas"]["AdminPageState"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
@@ -7132,7 +7181,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
-                state?: components["schemas"]["ReleaseState"];
+                state?: components["schemas"]["AdminActivityState"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
@@ -7196,6 +7245,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
+                /** @description 不区分大小写地子串匹配 course.name 与 course.code（两列都是明文）；关键字里的 % 与 _ 按字面量处理，超过 64 字符 400 */
                 keyword?: string;
             };
             header: {
@@ -7260,7 +7310,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
-                state?: components["schemas"]["ContentState"];
+                state?: components["schemas"]["AdminRatingState"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
@@ -7325,7 +7375,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
-                state?: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "REJECTED";
+                state?: components["schemas"]["AdminFeedbackState"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
@@ -7394,8 +7444,7 @@ export interface operations {
                 action?: string;
                 from?: components["schemas"]["DateTimeRfc3339"];
                 to?: components["schemas"]["DateTimeRfc3339"];
-                /** @description 按门禁结论筛。APPLIED/DENIED 是 operation_audit.outcome 的两个取值；UNKNOWN 是 outcome IS NULL，也就是 V28 补列之前写入、结论不可考的那些行——它不是"匹配任何值"，更不是"匹配空集"。响应字段 AuditLog.state 另有 FAILED 一格，本系统今天不会写入它，所以不列为筛选入参：接受一个必然查出 0 行的取值，等于替库里没发生过的事出具"查过了"。 */
-                state?: "APPLIED" | "DENIED" | "UNKNOWN";
+                state?: components["schemas"]["AdminAuditFilterState"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */

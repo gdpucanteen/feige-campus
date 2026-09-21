@@ -53,14 +53,23 @@ beforeEach(() => {
     jobId: 'batch-2026-1', state: 'SUCCEEDED', totalRows: 1, importedRows: 1, failedRows: 0,
   })
   mockAdminApi.listRatings.mockResolvedValue({ items: [rating()], nextCursor: null, hasMore: false })
-  mockAdminApi.moderateRating.mockResolvedValue(rating({ state: 'REMOVED' }))
+  // 管理员隐藏裁决落在 course_rating.state 的真值 HIDDEN 上（这一列没有 REMOVED 那一格）
+  mockAdminApi.moderateRating.mockResolvedValue(rating({ state: 'HIDDEN' }))
 })
 
 describe('课程列表与导入页（V2）', () => {
-  it('首屏带 keyword 参数并声明本地筛选；学分口径由纯函数负责', async () => {
+  it('首屏带 keyword 参数；服务端已参与查询，页面不再声明本地筛选；学分口径由纯函数负责', async () => {
     const wrapper = await mountPage('./courses/index.vue')
     expect(mockAdminApi.listCourses).toHaveBeenCalledWith({ keyword: undefined, limit: 20 })
-    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
+    expect(wrapper.vm.list.localNote.value,
+            '条目已摘 = 不该再有本地筛选口径（那行字是在告诉管理员服务端没筛）').toBe('')
+    expect(wrapper.vm.LOCAL_FILTER, '本地谓词开关已随登记条目一起撤掉').toBeUndefined()
+    // 关键字是真的查询条件：填了就得带参重打服务端（回车触发，不逐字符打）
+    mockAdminApi.listCourses.mockClear()
+    wrapper.vm.keyword = '高等数学'
+    await wrapper.vm.list.reload()
+    await flushPromises()
+    expect(mockAdminApi.listCourses).toHaveBeenLastCalledWith({ keyword: '高等数学', limit: 20 })
     expect(wrapper.vm.optional(undefined)).toBe('未下发')
     // 注：createGlobalConfig 的 ElTable 桩用自己的假行渲染插槽，DOM 里永远看不到真数据，
     // 所以列内容只能在 vm 上断言（×100 学分的换算口径由 shared/format.spec.ts 直接钉）。
@@ -156,7 +165,7 @@ describe('评价申诉裁决页（V2）', () => {
     expect(mockAdminApi.moderateRating).toHaveBeenCalledWith({
       ratingId: ID, verdict: 'REMOVED', reason: '与订单事实不符，申诉成立',
     })
-    expect(mockElMessage.success).toHaveBeenCalledWith('裁决已生效：已移除')
+    expect(mockElMessage.success).toHaveBeenCalledWith('裁决已生效：已隐藏')
     wrapper.unmount()
   })
 

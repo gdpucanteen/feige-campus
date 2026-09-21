@@ -2,9 +2,11 @@ package com.feige.v2.bootstrap.config;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
+import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.infrastructure.event.JacksonEventCodec;
 import com.feige.v2.infrastructure.rabbit.RabbitAckProtocol;
 import com.feige.v2.infrastructure.rabbit.RabbitEventConsumer;
@@ -35,10 +37,14 @@ public class V2EventConsumerConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(V2EventConsumerConfiguration.class);
 
-    /** definitions.json 声明的 8 条工作队列（与 EventKind.queueName() 同源），用于点名未处理的队列。 */
-    private static final List<String> KNOWN_WORK_QUEUES = List.of(
-            "feige.v2.money.queue", "feige.v2.trade.queue", "feige.v2.notify.queue", "feige.v2.search.queue",
-            "feige.v2.cache.queue", "feige.v2.stats.queue", "feige.v2.ai.queue", "feige.v2.job.queue");
+    /**
+     * definitions.json 声明的 8 条工作队列，用于点名"有拓扑但没有业务处理器"的那几类。
+     *
+     * <p>由 {@link EventKind.Category#queueName()} 现推而不是抄一份字面清单：抄的那份会与命名
+     * 规则分家（新增分类时队列默默不在警告里，正好是最难发现的那类漏法）。
+     */
+    private static final List<String> KNOWN_WORK_QUEUES = Arrays.stream(EventKind.Category.values())
+            .map(EventKind.Category::queueName).toList();
 
     /** 解码器与发布侧同一实例口径（同一把游标签名密钥域，见 V2InfrastructureConfiguration）。 */
     @Bean

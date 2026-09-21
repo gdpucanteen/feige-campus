@@ -46,15 +46,22 @@ export const ADMIN_PATHS = {
 
 // ---------- 队列读取（游标分页） ----------
 
-export function listAdminContents(query: { cursor?: string; limit?: number; state?: string; reviewOnly?: boolean } = {}): Promise<CursorPage<Schemas['AdminContentRecord']>> {
+/**
+ * 契约声明的查询参数类型：直接把 `operations[...]` 的 query 取过来，页面就编不出一个服务端不收的值。
+ * 本切片前这七个函数各自手写 `{ state?: string }`，于是"下拉里写个 OFFLINE"在类型上完全合法，
+ * 而服务端把参数接进 SQL 之后，那个值只会把管理员带到一个筛不中的空页（台账 §69）。
+ */
+type ListQuery<O extends keyof operations> = NonNullable<operations[O]['parameters']['query']>
+
+export function listAdminContents(query: ListQuery<'adminListContents'> = {}): Promise<CursorPage<Schemas['AdminContentRecord']>> {
   return apiClient.page<Schemas['AdminContentRecord']>(ADMIN_PATHS.contents, query as QueryParams)
 }
 
-export function listAdminUsers(query: { cursor?: string; limit?: number; verification?: string; keyword?: string } = {}): Promise<CursorPage<Schemas['AdminUserRecord']>> {
+export function listAdminUsers(query: ListQuery<'adminListUsers'> = {}): Promise<CursorPage<Schemas['AdminUserRecord']>> {
   return apiClient.page<Schemas['AdminUserRecord']>(ADMIN_PATHS.users, query as QueryParams)
 }
 
-export function listAdminOrders(query: { cursor?: string; limit?: number; bizType?: 'SECONDHAND' | 'ERRAND'; state?: string } = {}): Promise<CursorPage<Schemas['AdminOrderRecord']>> {
+export function listAdminOrders(query: ListQuery<'adminListOrders'> = {}): Promise<CursorPage<Schemas['AdminOrderRecord']>> {
   return apiClient.page<Schemas['AdminOrderRecord']>(ADMIN_PATHS.orders, query as QueryParams)
 }
 
@@ -62,27 +69,27 @@ export function listBoards(query: { cursor?: string; limit?: number } = {}): Pro
   return apiClient.page<Schemas['Board']>(ADMIN_PATHS.boards, query)
 }
 
-export function listAnnouncements(query: { cursor?: string; limit?: number; state?: string } = {}): Promise<CursorPage<Schemas['Announcement']>> {
+export function listAnnouncements(query: ListQuery<'adminListAnnouncements'> = {}): Promise<CursorPage<Schemas['Announcement']>> {
   return apiClient.page<Schemas['Announcement']>(ADMIN_PATHS.announcements, query as QueryParams)
 }
 
-export function listPages(query: { cursor?: string; limit?: number; state?: string } = {}): Promise<CursorPage<Schemas['PageTemplate']>> {
+export function listPages(query: ListQuery<'adminListPages'> = {}): Promise<CursorPage<Schemas['PageTemplate']>> {
   return apiClient.page<Schemas['PageTemplate']>(ADMIN_PATHS.pages, query as QueryParams)
 }
 
-export function listActivities(query: { cursor?: string; limit?: number; state?: string } = {}): Promise<CursorPage<Schemas['Activity']>> {
+export function listActivities(query: ListQuery<'adminListActivities'> = {}): Promise<CursorPage<Schemas['Activity']>> {
   return apiClient.page<Schemas['Activity']>(ADMIN_PATHS.activities, query as QueryParams)
 }
 
-export function listCourses(query: { cursor?: string; limit?: number; keyword?: string } = {}): Promise<CursorPage<Schemas['Course']>> {
+export function listCourses(query: ListQuery<'adminListCourses'> = {}): Promise<CursorPage<Schemas['Course']>> {
   return apiClient.page<Schemas['Course']>(ADMIN_PATHS.courses, query as QueryParams)
 }
 
-export function listRatings(query: { cursor?: string; limit?: number; state?: string } = {}): Promise<CursorPage<Schemas['Rating']>> {
+export function listRatings(query: ListQuery<'adminListRatings'> = {}): Promise<CursorPage<Schemas['Rating']>> {
   return apiClient.page<Schemas['Rating']>(ADMIN_PATHS.ratings, query as QueryParams)
 }
 
-export function listFeedback(query: { cursor?: string; limit?: number; state?: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'REJECTED' } = {}): Promise<CursorPage<Schemas['Feedback']>> {
+export function listFeedback(query: ListQuery<'adminListFeedback'> = {}): Promise<CursorPage<Schemas['Feedback']>> {
   return apiClient.page<Schemas['Feedback']>(ADMIN_PATHS.feedback, query as QueryParams)
 }
 

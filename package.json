@@ -27,6 +27,7 @@
     "api:generate": "pnpm -C packages/api-contract api:generate",
     "test:contract": "pnpm -C packages/api-contract test",
     "check:contract-sync": "node scripts/v2/check-contract-sync.mjs",
+    "check:metric-emission": "node scripts/v2/check-metric-emission.mjs",
     "prepare": "husky"
   },
   "devDependencies": {

@@ -1,0 +1,188 @@
+W1 切片三（C4）：管理端筛选值域 = 那一列真能写的值，且参数真的进 SQL
+====================================================================
+日期：2026-09-21　工程师：W1　台账轮次：§69
+起点 HEAD：本轮开工时 234e3f5b（codex/v2-foundation），提交前现场重扫为 b48472f8
+
+--------------------------------------------------------------------
+0. 一句话
+--------------------------------------------------------------------
+把"筛选值域"从三处各自手敲的字符串变成一条有对账的链：
+  领域常量/列声明域 →（AdminStateVocabularyTest 反射）→ 服务端 AdminStateVocabulary
+  →（AdminStateContractVocabularyTest 读 openapi.yaml）→ 契约 Admin*State 枚举
+  →（check-contract-sync.mjs F 段 + vitest 字面量副本）→ format.ts 的 DOMAIN 数组
+  →（local-filter-gating.spec 的 option 整排相等）→ 页面渲染出的 <option>
+每一环都有一处会失败的核对，并且 16 条变异逐条点名证明它会失败。
+另把 contents(state+reviewOnly)、orders(state+bizType)、courses(keyword) 三组参数
+真正接进 SQL，撤掉对应的能力登记与本地谓词。
+
+--------------------------------------------------------------------
+1. 改动清单（按链路分层）
+--------------------------------------------------------------------
+网关侧（feige-platform 端口 + feige-infrastructure 实现）
+  · AdminReadGateway.AdminFilter：state/keyword/bizType/reviewOnly 四枚分量 + 各自 has* 判据；
+    reviewOnly 只把 TRUE 当事实（FALSE 与 null 都是"不参与查询"，不许变成 state <> 队列态）
+  · JooqAdminReadGateway：新增 Filterable 登记表（哪一列可按值筛、哪些列可 LIKE、联合表的 biz_type、
+    队列态那一格）+ filterPredicate(...)；未登记的 knob 一律响亮拒绝而不是静默忽略；
+    likeEscape(...) 转义 \\ % _；content 投影补 pinned/collapsed 两枚标志位
+
+Web 边界（feige-web/rest/admin）
+  · 新增 AdminStateVocabulary：7 个 subject 的取值域，全部写着事实源；requireState/requireBizType
+    在进 SQL 之前把域外值判 400（并把接受的清单念进错误信息）
+  · V2AdminReadController：contents/orders/coursesView 构造 AdminFilter；normalize(...) 单点收口；
+    keyword 长度上限 64（与契约 maxLength 同数）；page(...) 的 String 重载删除（歧义），
+    boards 显式传 AdminFilter.none()
+  · 契约：8 枚 Admin*State 枚举（含本轮补的 AdminAuditFilterState）+ 8 个查询参数与 8 个行 schema
+    的 state 字段重新指向各自那一列的枚举；AdminContentRecord 补 pinned/collapsed 为必填
+
+前端（apps/admin/src/v2）
+  · api/admin.ts：ListQuery<O> 让 7 个列表函数的 query 类型直接来自契约 ⇒ 传一个契约不收的键过不了 tsc
+  · format.ts：DOMAIN 数组（集中一份、类型钉住）+ 状态文案表按真实值域重写
+    （ORDER_STATE_TEXT 从 6 枚编的改成 11 枚真的；feedback 的 RESOLVED/REJECTED 收成 CLOSED）
+  · 7 张下拉的候选值改为 v-for DOMAIN；删掉 6 处 LOCAL_FILTER 死分支与本地谓词；
+    订单页补 bizType + state 两枚下拉并 watch 重查；课程页关键字改回车提交
+  · capability.ts：删 contents#state / courses#keyword / orders#bizType 三条 filter 登记；
+    新增 users#verification 的真实说法（见 §4 的自纠）
+
+门禁（scripts/v2/check-contract-sync.mjs）
+  · 新增 F 段：ADMIN_DOMAIN_PAIRS(9) + ADMIN_PARAM_PAIRS(7) + ADMIN_PARAM_SUBSET_PAIRS(1) 共 16 项对账，
+    分母派生自契约（8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举），
+    报红码：STATE_ENUM_MISSING / STATE_DOMAIN_ARRAY_MISSING / STATE_DOMAIN_DRIFT /
+    STATE_DOMAIN_SIDE_DRIFT / STATE_DOMAIN_SIDE_MISSING / STATE_PARAM_UNREGISTERED /
+    STATE_PARAM_STALE / STATE_ENUM_UNPAIRED / STATE_ENUM_PAIR_STALE / STATE_DOMAIN_COVERAGE_REGRESSION
+
+--------------------------------------------------------------------
+2. 读数（全部本轮现场跑，命令照抄可复现）
+--------------------------------------------------------------------
+真库集成测试（Testcontainers MySQL 8.4.11，V1..V28 全量迁移）
+  $ cd server-v2 && mvn -o -pl feige-bootstrap -am -Pintegration test \
+      -Dtest=AdminReadModelIT -Dsurefire.failIfNoSpecifiedTests=false
+  Tests run: 23, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS
+  本轮新增三段：
+    reviewOnlyIsTheQueueStateNotTheSubmittedStamp（租户 7421：UNDER_REVIEW/PUBLISHED/DRAFT 三行，
+      都带 submitted_at；reviewOnly=true 只回 UNDER_REVIEW 那一行 ⇒ 证明队列不是"送审时刻"；
+      再按契约旧枚举的 PENDING_REVIEW 筛 = 空集，钉住"域外值在真库上筛不出东西"）
+    orderFiltersApplyToBothSidesOfTheUnion（租户 7422：二手 PAID + 跑腿 ACCEPTED；
+      bizType=ERRAND 只剩跑腿、=SECONDHAND 只剩二手；state=PAID 只剩二手；
+      state=ACCEPTED + bizType=SECONDHAND 是空集 = 真事实而不是筛不动）
+    courseKeywordSearchesThePlaintextColumns（租户 7423：name/code 两列明文可搜；
+      「高等」「MATH-101」「math-101」都命中；「100%」只命中那一行（不转义就返回全表）；
+      「MATH_10」只命中 MATH_102（不转义 _ 会把 MATH-101 也捞到）；两端空白先 trim；
+      同一段还断言 user 带 keyword 必抛 VALIDATION_FAILED —— 掩码/HMAC 列不许被 LIKE）
+
+单测
+  $ mvn -o -pl feige-infrastructure -am test -Dtest=JooqAdminReadGatewayTest …
+    Tests run: 13, Failures: 0                     （含 6 条本轮新增的 SQL 形状/转义/拒收断言）
+  $ mvn -o -pl feige-web -am test -Dtest=V2AdminReadControllerTest,AdminStateVocabularyTest,
+      AdminStateContractVocabularyTest …
+    Tests run: 34, Failures: 0                     （21 + 8 + 5）
+  全 reactor 单测：$ mvn -o test → BUILD SUCCESS
+    $ node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2 --since=<本轮起点>
+    合计：模块 11 / 报告 242 份 / tests=1895 failures=0 errors=0 skipped=2 ✓
+
+前端
+  $ cd apps/admin && npx vitest run src/v2   → Test Files 19 passed / Tests 275 passed
+  $ npx vue-tsc --noEmit -p tsconfig.json    → exit 0
+
+门禁（CI 的 11 道一起跑，逐条 exit 码）
+  assert-v2-only                     exit=0  [assert-v2-only] 通过
+  check-schema-catalog               exit=0  全部表分类登记且租户约束成立
+  check-contract-sync --require-backend
+                                     exit=0  F 管理端筛选值域：16 项对账 / 分母派生自契约：
+                                             8 条带 state 参数的管理端列表路由 · 9 枚 Admin*State 枚举
+                                             → 通过：A 侧无断链，未登记差异 0，B2 无处理器 4 条（上限 4）
+  check-sql-shape（+ --self-test）    exit=0  0 违规；自证分母：坏 1 站点/1 自引用/1 违规
+  check-v2-migrations（+ --self-test）exit=0  V1..V28 连续、回滚一对一、0 problems；9/9 条符合预期
+  check-baseline-table               exit=0  §2 表格 7 行 × 9 列逐格一致
+  assert-surefire-ran --self-test    exit=0  自证分母：12 条场景 0 条不符
+  check-metric-emission（+ --self-test）exit=0 R8 接线 14 服务 ↔ 7 目标；R1–R11 各有承重样本
+  $ node scripts/check-api-types.mjs → ✅ 574 个文件全部带泛型参数
+  $ mvn -o -q spotbugs:check -Pci    → exit 0（本轮树上 0 条；注意 feige-platform 那 2 条
+    EI_EXPOSE_REP 的修法仍在未提交工作树里，见 W2 §68.5，所以这个 0 依赖别人的在途改动）
+
+--------------------------------------------------------------------
+3. 变异跑具（16 条，逐条点名）
+--------------------------------------------------------------------
+跑具：~/.qoder-cn/tmp/w1-mut-63b.cjs（日志 w1-mut-*.log；汇总 w1-mut-63b-summary.txt）
+三道判据：① 同一条命令在未变异树上必须绿（基线，按 cmd+cwd 缓存并打印）
+          ② 变异后必须红  ③ 红因必须点名到承重用例（expect 正则命中才算杀死）
+每条：改动前记 sha256，跑完按字节还原并复核，不匹配立即硬停。
+
+  id                              跑具              点名的红因
+  like-escape-off                 mvn infra         JooqAdminReadGatewayTest.likeMetaCharactersAreEscaped
+  review-only-ignored             mvn infra         JooqAdminReadGatewayTest.reviewOnlyIsTheQueueStatePredicate
+  biz-type-ignored                mvn infra         JooqAdminReadGatewayTest.unionDerivedColumnsAreFilterable
+  keyword-ignored                 mvn infra         JooqAdminReadGatewayTest.keywordBecomesOneOrGroupOfLikes
+  vocab-permissive                mvn web           V2AdminReadControllerTest.sliceOneRoutesRefuseValuesTheirColumnCannotHold
+                                  （expected:<400> but was:<200>）
+  vocab-drops-a-state             mvn web           AdminStateVocabularyTest.contentMatchesDomainEnum
+                                                  + AdminStateContractVocabularyTest.vocabularyMatchesContractEnums
+  vocab-registers-a-lie           mvn web           AdminStateContractVocabularyTest.registeredSubjectsMatchContractStateRoutes
+  contract-enum-shorter           门禁 F            STATE_DOMAIN_DRIFT
+  contract-param-detyped          门禁 F            STATE_DOMAIN_SIDE_MISSING
+  audit-filter-enum-drift         mvn web           AdminStateContractVocabularyTest.auditFilterStateMatchesThePortEnum
+  gate-param-pair-deleted         门禁 F            STATE_PARAM_UNREGISTERED
+  gate-domain-pair-deleted        门禁 F            STATE_ENUM_UNPAIRED
+  frontend-domain-missing-option  vitest            local-filter-gating.spec > 值域数组 = 契约上的字面量副本
+  capability-gap-reopened         vitest            local-filter-gating.spec（contents#state 那两格）
+  action-table-allows-draft       vitest            content-review/index.spec.ts > 状态 DRAFT 只给出这些动作
+  audit-domain-drops-a-value      vitest            audit-logs/index.spec.ts > 取值域只有契约那三格
+
+→ 16/16 全部被点名杀死。
+
+同一份 16/16 是在**本轮最终树**（含 §69 节号回填与字面量副本）上重跑出来的：
+逐条输出见同目录 `w1-mut-63b-summary.txt`（306 行，含 4 条基线与每条点名的红因），
+跑具本体见同目录 `w1-mut-63b.cjs`。第一次跑（15/16）的现场与修法记在 §4 第 2 条。
+
+--------------------------------------------------------------------
+4. 这一轮自己暴露出来的四个问题（都改了，不是事后修饰）
+--------------------------------------------------------------------
+(1) 假绿：变异跑具的 mvn 在仓库根跑，"Could not find the selected project in the reactor"
+    1.5 秒退出非零，被记成"6 条变异全部被杀死"。
+    修：跑具按 mutant 指定 cwd，并加"未变异必须绿"的基线判据 + 打印耗时与红因。
+
+(2) 同源断言：frontend-domain-missing-option 第一次跑活着回来。
+    PARITY 那组判据拿 format.ts 的同一枚数组做期望值 ⇒ 数组自己少一格，两边一起变短。
+    修：加一段"契约上的字面量副本"（照 openapi.yaml 手抄 10 枚），并断言副本清单与数组清单同长。
+    重跑 → 由新判据点名杀死。
+
+(3) 登记表的键集没人管：给 user 挂一枚值域（BY_SUBJECT 多一行）时，
+    所有既有对账都看不见 —— 边界会放行、网关会拒绝，管理员收到的 400 念着一个服务端不认的 subject。
+    修：新增 registeredSubjectsMatchContractStateRoutes，拿契约当裁判（带 state 参数的管理端
+    列表路由 ⇄ 登记键集，多一格少一格都红）；audit-logs 作为"另一条线"显式豁免并断言豁免不失效。
+    写这条判据的过程中还逮到自己的解析 bug：路径块边界只匹配 /api/v2/admin/，
+    于是公开路由 /api/v2/errand/orders 的 state 参数被记到 access-policy 头上（已改，注释留痕）。
+
+(4) 自己写进 capability.ts 的一句假话：users#verification 的 notice 先写成
+    "现在能算出来也真的下发了（join student_verification）"。
+    实际读码：V2AdminReadController.AdminUserView 只有 7 枚分量，网关的 user 投影没有 verification
+    ⇒ 响应行里根本没这一格，页面那枚下拉是"能选但永远筛出空集"。
+    修：notice 换成两头都没有的事实 + 出处；用户页那枚下拉整枚按住并显示理由；
+    另加一条肯定性断言（关键字框没被一起按住），免得"按住"变成整页误伤。
+
+--------------------------------------------------------------------
+5. 对 §45（C4 切片一）的更正
+--------------------------------------------------------------------
+§45 的结论"五条 state 筛选已从本地筛切成 SQL 过滤"在它自己那一轮是真的（参数确实进了 WHERE），
+但它同时把页面的候选值当既有事实接受了：本轮逐条对到列上，五条里有四条的旧选项值
+**根本写不进被筛的那一列** ——
+  activities 的 PUBLISHED/OFFLINE（列声明域是 DRAFT/OPEN/FULL/CLOSED/CANCELLED/SETTLED，没有 OFFLINE）
+  announcements 的 OFFLINE（真值是 WITHDRAWN/EXPIRED）
+  feedback 的 RESOLVED/REJECTED（服务端把两者收敛到 CLOSED 一格）
+  ratings 的 REMOVED/PENDING（真值只有 PUBLISHED/HIDDEN/DELETED）
+参数没进 SQL 时这些值靠本地谓词"蒙对"了一部分；接进 SQL 之后它们变成一个诚实的空页。
+本轮把值域按列重钉（含契约枚举与前端下拉），所以 §45 那句"已切到 SQL 过滤"要读成
+"参数进 SQL 了，值域当时没核对"。
+
+--------------------------------------------------------------------
+6. 归属与边界
+--------------------------------------------------------------------
+· 本轮只碰：server-v2/{feige-platform/port, feige-infrastructure/db/platform, feige-web/rest/admin,
+  feige-bootstrap/test/…/admin}、packages/api-contract/{openapi.yaml, generated/typescript/schema.d.ts}、
+  apps/admin/src/v2/**、scripts/v2/check-contract-sync.mjs、本文件与台账 §69。
+· 未碰别人的在途文件：feige-money（LedgerApplicationService / LedgerAccountCas / InMemoryPorts /
+  LedgerInvariantTest）、三份 money IT、V2TestSchemas、AiApplicationService、RatingApplicationService、
+  ActorRole、StudentVerificationApplicationService、security-gate.sh、check-metric-emission.mjs、
+  apps/admin/src/views/**、packages/page-renderer-schema/** —— 这些在同一条工作树里由别人改动。
+· 共享树上的全量 reactor 单测本轮读到的是绿的（1895/0/2skip）；但同一时间 money 区有他人
+  在途改动，任何人重跑如果撞在 money IT 上，先按文件归属判责，不要归到本切片。
+· 未 push。

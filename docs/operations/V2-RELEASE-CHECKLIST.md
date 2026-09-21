@@ -18,6 +18,9 @@
 
 ## 1. 代码门禁（每人提交前 + 切换前各跑一次）
 
+> 0.1 从今天起有**机器判据**，不再只靠人记：`assert-surefire-ran.mjs` 的 R6（`--max-skipped=2`）
+> 在 v2-backend-unit 与 v2-backend-integration 各判一次——细则与依据见 §2.1 第 4 条。
+
 ```bash
 cd server-v2
 mvn -o clean test                        # 全 reactor 单测
@@ -34,7 +37,7 @@ mvn -o spotbugs:check -Pci               # 静态分析 0 条
 | W8 全套（**判据面** = 脚本里 `W8_OWNED` 那 9 个类） | **49 例 / 0 失败 / 0 错误 / 2 条已申报跳过 / 退出码 0**（HEAD=`21884e6b`，隔离 worktree `../w8-cards`；台账 §56.3），判据由 `node scripts/v2/run-e2e-suite.mjs --expected-skips=2 --skip-reason="W8-E2E-P0-3（同键并发错误分类，归 W2） + W8-E2E-P0-8（无 ES 默认形态每次发布产一条死信，归 W3/W5）"` 出；基线 JSON 读数时间戳 `2026-09-21T03:19:36Z`，与 `PERFORMANCE-BASELINE.md` §2 逐格对齐（`node scripts/v2/check-baseline-table.mjs` 在主工作树上跑过 = 绿）；跳过的 2 例仍计入分母。上一轮同一集合是 48 例 / 1 条跳过，多的那 1 例就是本轮 P0-8 的复现用例本身（挂着卡片也进分母）。**同一轮的执行面是 11 类 55 例**：多的 2 类 6 例是 W1 提进 `e2e/` 的 IT，脚本跑了、按类打印了，但按归属不进 W8 的合计（归属混一次的代价见台账 §56.3）。
 **同一判据面在 HEAD=`a772a234` 复跑 = 50 例 / 0 失败 / 2 条已申报跳过 / 退出码 0**（执行面 11 类 56 例）——
 多的那 1 例是 W3 加进 `V2EventBackedE2EIT` 的 broker 侧 prefetch/并发哨兵（台账 §58），不是 W8 的用例 |
-| 同一判据面在 HEAD=`c37bb208` | **9 类 / 50 例 / 0 失败 / 0 错误 / 2 条已申报跳过**。**取数方式和上一格不同，要分清**：不是又跑一轮 `run-e2e-suite.mjs`，而是从同一天那轮全量 `-Pintegration`（pristine worktree `../w8-ci`，见 §1 第一格与证据 §F）产出的**真 surefire 报告**里按 `W8_OWNED` 现读重算；脚本顺手把手抄清单与 `run-e2e-suite.mjs` 里的事实源做双向差集（0 条才继续），逐类明细在 `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §F-4。这格证明的是"判据面在当前 HEAD 上没有回退"，**不替代** `--expected-skips=2` 那条完整判据（它还带作用域自证与基线时间戳核对） |
+| 同一判据面在 HEAD=`c37bb208` | **9 类 / 50 例 / 0 失败 / 0 错误 / 2 条已申报跳过**。**取数方式和上一格不同，要分清**：不是又跑一轮套件，而是从那轮全量 `-Pintegration`（pristine worktree `../w8-ci`，见 §1 第一格与证据 §F）产出的**真 surefire 报告**里重算，命令是 `node scripts/v2/run-e2e-suite.mjs --recount-only --reports=<那棵树的 feige-bootstrap/target/surefire-reports> --expected-skips=2 --skip-reason=<台账出处>`（它不跑 docker、不跑 mvn，还会打印"最新一份报告写于 …"，读数因此自带是哪一轮）。逐类明细与两种实现算出同一个 50 例的经过在 `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §F-4。这格证明的是"判据面在当前 HEAD 上没有回退"，**不替代** `--expected-skips=2` 那条完整判据（真跑一轮才有作用域自证与基线时间戳核对） |
 | 新卡片挂 `@Disabled` 之前，必须先证明它在今天的主代码上**红过一次** | 本轮 P0-8 的三次读数都在证据里：①首跑红在"查不到行"（我的 SQL 口径错，`inbox_event` 三列恒为 `-`，见台账 §56.1）；②改成经 `outbox_event` 认领后红在缺陷上（`expected "PROCESSED" but was "FAILED"`，现场 `result_summary=SearchUnavailableException attempts=4`）；③才挂卡片。**只有 ② 那种红才配当卡片证据**，①那种红留着写"为什么这条 SQL 必须这么写"。文件：`audit-evidence/w8/index-upsert-dead-letter-2026-09-21.txt` |
 | 修复回归是否**真的有牙**（不是被"改绿"糊过去） | 抽一条做变异检验：把评论正文读取方的 AAD 换成另一套字面量后，`V2ContentSocialE2EIT#detailWithCommentsReadsBackThroughOneAadOutlet` 在详情读上拿到 `500 INTERNAL_ERROR`，同轮其余 8 例仍绿；改回即恢复全绿。**只有"改回前会红"的回归才算收口** |
 
@@ -42,6 +45,9 @@ mvn -o spotbugs:check -Pci               # 静态分析 0 条
 扫目录扫到多少都不会把它撑大；执行面默认 = 判据面 ∪ 我三个目录现扫到的每个 `*IT`，所以别人提进来的类**照样跑、
 照样按类打印**，只是红归他们。通配写法仍然禁用：本工程每个 IT 的包名都含 `.v2.`，一放宽就分不清是谁的判据面。
 而 `-Dtest` 被 cmd 吞掉时 mvn 会跑整片 IT 却照样"每个期望类都有报告"。
+反过来那一半也补上了（本轮）：**执行面里扫到、却没产生报告的类**会单独点名打印
+（`不记我账、也不替他们遮`）——原来只有"判据面缺失"会说话，别人提进我目录的 IT 被改名、
+被 `-Dtest` 漏掉、被整类注释掉时没有任何一行会提。它**不判 fail**（归属不在我），取证见证据 §K。
 所以"我跑的是 W8 子集"必须是执行器算出来的自证（期望数、缺失数、多余数三个都印），
 不能是命令行上的一句愿望。
 
@@ -95,9 +101,9 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
 | `check-sql-shape` | v2-purity | **同 job 另立一步跑 `--self-test`** | 0 违规（当前扫到 7 处 ODKU 站点、1 处自引用列） |
 | `check-v2-migrations` | v2-purity | 同上（9/9 条符合预期） | V1..V28 连续、回滚一对一、`ignored*=0` |
 | `check-baseline-table` | v2-purity | — | 表 7 行 × 9 列与 `03:19:36Z` 那份 JSON 逐格一致 |
-| `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（7 条场景全过） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` |
+| `assert-surefire-ran` | v2-backend-unit **和** v2-backend-integration | 同上（**12 条**场景全过；其中三条是"展品"——期望**无违规**，用来展示没有对应那条判据时长什么样） | 单元：11 个模块都要有本轮报告 + `tests≥1500`（pristine 树实测 1730 例 / 213 份报告，留了 230 例余量）+ `skipped≤2`；集成：只点名 `feige-bootstrap` + **类名以 `IT` 结尾的报告 ≥30 份**（现扫 37 个 `*IT.java`）+ `tests≥150` + `skipped≤2`（今天这两个 2 都是 W8-E2E-P0-3 / P0-8 两张卡片） |
 
-三条机制，缺一条就会读错这张表：
+五条机制，缺一条就会读错这张表：
 
 1. **门禁的自证与门禁本身是两个步骤**。一次 push 同时复核"被测面没红"和"判据还有牙"；
    只留前者，恒真的守卫能骗过所有人（§0.3 的原始成因就是"接线欠着"）。
@@ -107,6 +113,19 @@ node scripts/v2/check-contract-sync.mjs   # 契约 ↔ 前端调用点 ↔ Contr
    旧参数组合（只点名模块 + 例数）在它上面**过关**。计数认不出"跑的是哪一类用例"，
    而 surefire 报告文件名带类名 ⇒ 判"IT 真跑了"就去看后缀。原委与三棵树的读数在
    `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt` §B/§C。
+
+4. **R6（跳过上限）把 §0.1 那句一票否决变成机器判据**：R2 的 `tests` 里**含 skipped**，
+   一套全挂 `@Disabled` 的套件在 R1..R5 下会一路绿到底（自证里那条"展品"场景就是这个形状：
+   12 份 IT 报告、每份 1 例且全跳过，R1/R2/R3/R5 全部过关）。两个后端作业因此都带 `--max-skipped=2`，
+   上限 2 = 今天那两张卡片。**它是棘轮**：新挂一张卡片就会撞线，撞线时要么把卡片转成真用例，
+   要么把上限与理由一起改进 §2.1——不接受"顺手加个 skip 而判据没人动"。
+5. **R7（源文件 ↔ 报告一一对应）替掉了一个手工数字**：集成作业原来靠 `--min-suffix=30` 守"IT 真跑了"，但那份数是**手抄的**——有人新加一个
+   `*IT.java` 却从来没被跑到时，份数判据既不会红也不会提醒（R5 只数有多少份报告，不数树里有几个源文件）。R7（`--require-each=IT`）把分母换成"现扫
+   `src/test/java` 下有几个 `*IT.java`"，于是这条判据**自动跟着代码走**：加一个 IT 就多要一份报告，删一个就少要一份。实测（证据 §J）：真 IT 树
+   37 个源文件 ↔ 37 份报告 = 绿；往那棵树里放一个从没跑过的 `FreshNeverRunIT.java` 立刻红并点名它，而**同一棵树在同一批参数下的 R5
+   仍然是绿的**——这条判据的自证里那条展品场景钉的就是这个差。R5 没有删：它管"跑的是不是那一类"（单测树会中），R7 管"那一类的每一个是不是都跑了"，缺一条就漏一族。
+   五条机制的原始读数（三棵树对照 + 四条红路径 + 一次 planted 源文件）都在
+   `audit-evidence/w8/ci-gate-wiring-2026-09-21.txt`。
 
 > 同时更正一条：v2-backend-integration 原来那两条
 > `mvn test -Dgroups=integration -Dsurefire.excludedGroups=` 是**结构空转**——pom 的
@@ -154,9 +173,10 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 
 | 判据 | 说明 / 本轮实测 |
 |---|---|
-| RabbitMQ 拓扑只认 `docker-v2/rabbitmq/definitions.json` | 演练重建出 16 条队列 + `feige.v2.exchange` + `feige.v2.dlx` + 16 条绑定，与原节点集合逐项一致 |
+| RabbitMQ 拓扑只认 `docker-v2/rabbitmq/definitions.json` | 演练重建出 16 条队列 + `feige.v2.exchange` + `feige.v2.dlx` + 16 条绑定，与原节点集合逐项一致。其中 8 条 DLX 绑定**必须各自带路由键且键等于目标 DLQ 名**（`feige.v2.dlx` 是 direct）：读成 `fanout` 或读到空键，就是"一条死信复制进全部 8 条 DLQ"的那个缺陷本身（台账 §66，隔离节点实测 1→8） |
 | **应用账号必须显式创建** | 实测：`definitions.json` 只有 `vhosts/exchanges/queues/bindings` 四段，**没有 `users`/`permissions`**。从事实源重建出来的节点上账号不存在，应用首连即 `ACCESS_REFUSED`。恢复手册第 4 步就是 `add_user` + `set_user_tags` + `set_permissions` |
 | 队列参数不可原地变更 | quorum / `x-single-active-consumer` / `x-delivery-limit` / DLX 任一改动都要走维护窗口删队列重建，否则 `PRECONDITION_FAILED - inequivalent arg` |
+| **交换机类型也不可原地变更，而"导入没报错"不是判据** | 实测三段：把新 definitions 直接换到旧节点上重启，日志 **0 条 error**，但 `feige.v2.dlx` 仍是 `fanout`（导入会跳过已存在的交换机，绑定只追加不替换，节点上会同时挂着 8 条空键旧绑定 + 8 条具名新绑定），一条死信仍然复制成 8 份。删交换机要走 `rabbitmqadmin delete exchange name=feige.v2.dlx`——**`rabbitmqctl` 在 3.13 没有 `delete_exchange` 子命令**。DLQ 不在删除清单里：里面的原件是重放唯一的事实源。完整窗口与核对口径见 `docker-v2/README.md` §6/§6.1 |
 | `money/trade/job` 三条队列带 SAC | 实测：对它们做 `basic.get` 返回 `405 RESOURCE_LOCKED`。消费侧只能注册真 consumer，任何"手工捞一下看看"的运维动作都不适用于这三条队列 |
 | `EVENTS_TRANSPORT` 默认 `memory` | memory 仅供本地单机（投递即成功、重启即丢）。多副本/生产必须显式 `rabbit`，否则 outbox 事件在副本重启后静默消失 |
 

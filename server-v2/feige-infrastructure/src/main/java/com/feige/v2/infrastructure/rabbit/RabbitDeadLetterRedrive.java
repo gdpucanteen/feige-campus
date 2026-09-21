@@ -20,9 +20,17 @@ import org.springframework.amqp.rabbit.connection.ConnectionFactory;
  * 会让工作队列把这条消息当"又一层死信履历"处理，且 delivery-limit 的剩余额度被历史污染。
  * 其余头原样保留——消费侧 {@code RabbitEventConsumer} 靠事件四元组 + 载荷哈希验签解码。
  *
- * <p>扫描语义：头不匹配的消息 {@code basicNack(requeue=true)} 原样放回（保持 DLQ 内顺序），
- * 最多扫描 {@code scanLimit} 条；DLQ 是 quorum 队列，requeue 会重新排队到队尾，
- * 深度超过 scanLimit 的目标消息本轮放弃（调用方回退 OPEN 后可再次授权重驱）。
+ * <p>扫描语义：头不匹配的消息 {@code basicNack(requeue=true)} 原样放回，最多扫描
+ * {@code scanLimit} 条；深度超过 scanLimit 的目标消息本轮放弃（调用方回退 OPEN 后可再次授权重驱）。
+ *
+ * <p><b>"扫得过去"这件事依赖 DLQ 是 quorum 队列</b>——quorum 上 requeue 会把消息排回队尾，
+ * 于是指针能走过无关原件；classic 队列上 requeue 回到队头，扫描会在第一条无关原件上原地打转，
+ * 耗尽 scanLimit 后返回 0，调用方把一条<b>明明有原件</b>的死信判成不可重放。
+ * 两侧都在真 broker 上量过（台账 §66）：quorum → 返回 1、classic → 返回 0，
+ * 回归用例是 {@code DeadLetterReplayIT#redriveAdvancesPastForeignOriginalsAheadOfTarget}，
+ * 它同时盯住"被看过的无关原件必须还留在 DLQ 里"。也就是说本类不校验队列类型，
+ * 拓扑那侧（{@code docker-v2/rabbitmq/definitions.json} 的 8 条 {@code *.dlq}）必须保持 quorum；
+ * 运维手工"建一条同名队列先看看"若建成 classic，症状是重放永远报 DLQ 无原件，而不是任何报错。
  *
  * <p>整个扫描在<b>非事务</b> channel 上进行——事务化 channel 上 nack(requeue=false) 的
  * 死信会被静默丢弃（§17.3 实证登记），本类只用 autoAck=false + 显式 ack/nack。

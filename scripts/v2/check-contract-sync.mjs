@@ -637,6 +637,189 @@ function scanTenantIdWireType(shape) {
   return { hits, records, files: shape.files, status: 'OK' }
 }
 
+/**
+ * F 段：管理端列表筛选的取值域三方对账。
+ *
+ * 契约枚举 →（AdminStateVocabularyTest）→ 服务端值域 →（领域常量反射）→ 领域枚举，
+ * 这一段管最后两跳：**契约枚举 ⇄ 前端下拉数组**，以及**查询参数的枚举与行 schema 的枚举是不是同一枚**。
+ *
+ * 判据全部按"点名 + 分母"写：一条对不上就报哪一条，少了一条（改了名、删了数组）也报——
+ * 否则一次重命名就能让这一段悄悄变成空转。
+ */
+const ADMIN_DOMAIN_PAIRS = [
+  ['AdminContentState', 'CONTENT_STATE_DOMAIN'],
+  ['AdminAnnouncementState', 'ANNOUNCEMENT_STATE_DOMAIN'],
+  ['AdminPageState', 'PAGE_STATE_DOMAIN'],
+  ['AdminActivityState', 'ACTIVITY_STATE_DOMAIN'],
+  ['AdminFeedbackState', 'FEEDBACK_STATE_DOMAIN'],
+  ['AdminRatingState', 'RATING_STATE_DOMAIN'],
+  ['AdminOrderState', 'ORDER_STATE_DOMAIN'],
+  ['AdminAuditFilterState', 'AUDIT_FILTER_STATE_DOMAIN'],
+]
+
+/** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
+const ENUM_WITHOUT_FRONTEND_DOMAIN = {
+  // board.state 是 active 位推导出来的展示值，那一列不是可筛事实（JooqAdminReadGateway#filterable 会拒收）
+  AdminBoardState: '板块状态可显示不可筛：它是 active 位的推导值，没有对应的列',
+}
+
+/**
+ * 筛选侧是响应侧**真子集**的路由：多出来的每一格都要点名，并写明"为什么筛不了"。
+ * 这类路由不能塞进 ADMIN_PARAM_PAIRS（那条判据是"两侧逐字逐序相等"），但也不能因为
+ * "形状不一样"就干脆不登记——那正是审计结论这一格当初漏掉的原因。
+ */
+const ADMIN_PARAM_SUBSET_PAIRS = [
+  // FAILED 只在响应枚举里：库里今天没有写入方，按它筛必然 0 行（服务端绑的是 StateFilter 三值枚举）
+  ['/api/v2/admin/audit-logs', 'AuditLog', 'AdminAuditFilterState', ['FAILED']],
+]
+
+/** 列表路由：查询参数 state 与行 schema 的 state 必须是同一枚枚举。 */
+const ADMIN_PARAM_PAIRS = [
+  ['/api/v2/admin/contents', 'AdminContentRecord', 'AdminContentState'],
+  ['/api/v2/admin/announcements', 'Announcement', 'AdminAnnouncementState'],
+  ['/api/v2/admin/pages', 'PageTemplate', 'AdminPageState'],
+  ['/api/v2/admin/activities', 'Activity', 'AdminActivityState'],
+  ['/api/v2/admin/ratings', 'Rating', 'AdminRatingState'],
+  ['/api/v2/admin/feedback', 'Feedback', 'AdminFeedbackState'],
+  ['/api/v2/admin/orders', 'AdminOrderRecord', 'AdminOrderState'],
+]
+
+function resolveSchema(doc, refOrSchema, problems, where) {
+  if (!refOrSchema) return null
+  if (Array.isArray(refOrSchema.enum)) return refOrSchema
+  const ref = refOrSchema.$ref
+  if (typeof ref !== 'string' || !ref.startsWith('#/')) return null
+  const node = ref.slice(2).split('/').reduce((acc, part) => (acc ? acc[part.replace(/~/g, '/')] : undefined), doc)
+  if (!node) fail(problems, 'STATE_DOMAIN_UNRESOLVABLE', `${where} 的 $ref 指向不存在的位置：${ref}`)
+  return node
+}
+
+function checkAdminStateDomains(doc) {
+  const problems = []
+  const schemas = doc?.components?.schemas ?? {}
+  const formatFile = join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'shared', 'format.ts')
+  if (!existsSync(formatFile)) {
+    fail(problems, 'STATE_DOMAIN_SOURCE_MISSING', `找不到前端值域文件：${relative(REPO, formatFile)}`)
+    return { problems, compared: 0, derivedParams: 0, derivedEnums: 0 }
+  }
+  const format = readFileSync(formatFile, 'utf8')
+
+  let compared = 0
+  for (const [enumName, arrayName] of ADMIN_DOMAIN_PAIRS) {
+    const declared = schemas[enumName]?.enum
+    if (!Array.isArray(declared)) {
+      fail(problems, 'STATE_ENUM_MISSING', `契约里没有 ${enumName} 或它不是枚举（F 段的分母塌了）`)
+      continue
+    }
+    const block = new RegExp(`export const ${arrayName}\\s*:[^=]*=\\s*\\[([^\\]]*)\\]`).exec(format)
+    if (!block) {
+      fail(problems, 'STATE_DOMAIN_ARRAY_MISSING',
+        `前端值域数组 ${arrayName} 不存在或形状不是"字面量数组"：下拉就没被契约钉住`)
+      continue
+    }
+    const listed = [...block[1].matchAll(/'([^']*)'/g)].map((match) => match[1])
+    if (listed.join('|') !== declared.join('|')) {
+      fail(problems, 'STATE_DOMAIN_DRIFT',
+        `${arrayName} 与契约 ${enumName} 不一致（顺序也是契约的一部分：它就是下拉的显示顺序）\n`
+        + `        契约：${declared.join(', ')}\n        前端：${listed.join(', ')}`)
+    }
+    compared += 1
+  }
+
+  for (const [path, recordName, enumName] of ADMIN_PARAM_PAIRS) {
+    const params = doc?.paths?.[path]?.get?.parameters ?? []
+    const state = params.find((param) => param?.name === 'state')
+    const paramSchema = resolveSchema(doc, state?.schema, problems, `${path}#state`)
+    const recordState = schemas[recordName]?.properties?.state
+    const recordSchema = resolveSchema(doc, recordState, problems, `${recordName}.state`)
+    for (const [label, schema] of [[`GET ${path}#state`, paramSchema], [`${recordName}.state`, recordSchema]]) {
+      if (!schema) {
+        // "解析不到"不能等同于"没得比"：把 state 参数退回裸 string 正是这一格最省事的退化方式
+        fail(problems, 'STATE_DOMAIN_SIDE_MISSING',
+          `${label} 已经没有取值域（既不是枚举也 $ref 不到枚举）：筛选侧或响应侧脱链了`)
+        continue
+      }
+      if (!Array.isArray(schema.enum) || schema.enum.join('|') !== schemas[enumName]?.enum?.join('|')) {
+        fail(problems, 'STATE_DOMAIN_SIDE_DRIFT',
+          `${label} 与 ${enumName} 不是同一套值：筛选侧与响应侧各说一套，页面就会显出一个筛不中的值`)
+      }
+    }
+    compared += 1
+  }
+  // 真子集那一类路由：两侧不许"各说一套"，但要允许响应侧多出**点名过的那几格**
+  for (const [path, recordName, enumName, extras] of ADMIN_PARAM_SUBSET_PAIRS) {
+    const params = doc?.paths?.[path]?.get?.parameters ?? []
+    const state = params.find((param) => param?.name === 'state')
+    const paramSchema = resolveSchema(doc, state?.schema, problems, `${path}#state`)
+    const recordSchema = resolveSchema(doc, schemas[recordName]?.properties?.state, problems, `${recordName}.state`)
+    const filterValues = schemas[enumName]?.enum
+    if (!Array.isArray(filterValues)) {
+      fail(problems, 'STATE_ENUM_MISSING', `契约里没有 ${enumName} 或它不是枚举（${path} 的筛选侧没有值域可对账）`)
+      continue
+    }
+    if (paramSchema && Array.isArray(paramSchema.enum) && paramSchema.enum.join('|') !== filterValues.join('|')) {
+      fail(problems, 'STATE_DOMAIN_SIDE_DRIFT',
+        `GET ${path}#state 与 ${enumName} 不是同一套值：筛选入参绕开了自己的取值域`)
+    }
+    if (recordSchema && Array.isArray(recordSchema.enum)) {
+      const missing = filterValues.filter((value) => !recordSchema.enum.includes(value))
+      if (missing.length > 0) {
+        fail(problems, 'STATE_DOMAIN_SIDE_DRIFT',
+          `${recordName}.state 少了筛选侧的 ${missing.join(', ')}：能按它筛却永远读不到那一格`)
+      }
+      const undeclared = recordSchema.enum.filter((value) => !filterValues.includes(value) && !extras.includes(value))
+      const unheld = extras.filter((value) => !recordSchema.enum.includes(value))
+      if (undeclared.length > 0 || unheld.length > 0) {
+        fail(problems, 'STATE_DOMAIN_SIDE_DRIFT',
+          `${path} 的响应侧比筛选侧多出的格子与登记不符（响应多：${undeclared.join(', ') || '无'}；`
+          + `登记已不在响应里：${unheld.join(', ') || '无'}）：多筛出来的每一格都要写明"为什么筛不了"`)
+      }
+    }
+    compared += 1
+  }
+  // 分母不能由清单自己说了算：两条清单各自从契约里**派生**一遍，派生出来却没登记的、
+  // 登记了却派生不出来的，都是事故。否则把 ADMIN_PARAM_PAIRS 删一行就能让这一段对某条路由永久空转，
+  // 而上面那条 coverage 判据（compared < 清单长度）恰恰看不见这种"自我调适"的缩小。
+  const derivedParamPaths = Object.entries(doc?.paths ?? {})
+    .filter(([path, operation]) => path.startsWith('/api/v2/admin/')
+      && (operation?.get?.parameters ?? []).some((param) => param?.name === 'state'))
+    .map(([path]) => path).sort()
+  const registeredPaths = [...ADMIN_PARAM_PAIRS.map((pair) => pair[0]),
+    ...ADMIN_PARAM_SUBSET_PAIRS.map((pair) => pair[0])].sort()
+  for (const path of derivedParamPaths) {
+    if (!registeredPaths.includes(path)) {
+      fail(problems, 'STATE_PARAM_UNREGISTERED',
+        `GET ${path} 声明了 state 查询参数却没登记进 F 段：这一段不会再对账它，清单是被人为缩小的`)
+    }
+  }
+  for (const path of registeredPaths) {
+    if (!derivedParamPaths.includes(path)) {
+      fail(problems, 'STATE_PARAM_STALE',
+        `F 段登记的 ${path} 在契约里已经没有 state 参数了：要么路由改名，要么这条筛选已经没了`)
+    }
+  }
+  // 契约里每一枚 Admin*State 都必须有对应的前端下拉数组；例外逐条写明出处，不写例外名一律算事故
+  const derivedStateEnums = Object.keys(schemas).filter((name) => /^Admin.*State$/.test(name)).sort()
+  const pairedEnums = ADMIN_DOMAIN_PAIRS.map((pair) => pair[0]).sort()
+  for (const enumName of derivedStateEnums) {
+    if (!pairedEnums.includes(enumName) && !ENUM_WITHOUT_FRONTEND_DOMAIN[enumName]) {
+      fail(problems, 'STATE_ENUM_UNPAIRED',
+        `契约枚举 ${enumName} 既没有前端下拉数组，也没登记"为什么可以没有"：新加的值域就此没人对账`)
+    }
+  }
+  for (const enumName of pairedEnums) {
+    if (!derivedStateEnums.includes(enumName)) {
+      fail(problems, 'STATE_ENUM_PAIR_STALE', `F 段登记的 ${enumName} 在契约里已经不是枚举了`)
+    }
+  }
+  // 分母：两条清单都要逐条对上，少一条就是改名/删条目级别的事故
+  if (compared < ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length) {
+    fail(problems, 'STATE_DOMAIN_COVERAGE_REGRESSION',
+      `F 段对账从 ${ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length} 降到 ${compared}：值域链路上有人改了名或删了数组`)
+  }
+  return { problems, compared, derivedParams: derivedParamPaths.length, derivedEnums: derivedStateEnums.length }
+}
+
 function walkJava(dir) {
   if (!existsSync(dir)) return []
   const out = []
@@ -1171,6 +1354,13 @@ function sameTemplate(left, right) {
     if (operations.has(key)) fail(problems, 'STALE_ALLOWLIST', `${key} 已在契约中，请从 CLIENT_ONLY_WITH_REASON 中删除`)
   }
 
+  // ==================== F 段：管理端筛选值域 ⇄ 前端下拉 ====================
+  // 链条的最后一环：领域常量 →（AdminStateVocabularyTest）→ 服务端值域 →（同类的契约对账用例）→
+  // 枚举 →（这一段）→ apps/admin 的下拉数组。少这一段，前端照样可以只列三枚而契约有六枚，
+  // 于是"有一个真值筛不出来"，而且没人会红。
+  const domains = checkAdminStateDomains(doc)
+  problems.push(...domains.problems)
+
   // verdict 三态：PASS 之外一律不许被读成"已通过"（VC-160）。SKIP 段单独点名，
   // 这样 CI 与人都能区分"比了 101 条且一致"与"一条都没比"。
   const skipped = []
@@ -1262,6 +1452,9 @@ function sameTemplate(left, right) {
     }
     console.log(`[check-contract-sync] E 响应体字段：${responses.compared > 0 ? 'OK' : 'SKIP'} —— 该比 ${responses.candidates} 条，比了 ${responses.compared} 条，${responses.unresolved} 条返回类型不是本层记录（未判分），漂移 ${responses.problems.length}/${RESPONSE_DRIFT_MAXIMUM}`)
     for (const line of responses.notJudged) console.log(`  · ${line}`)
+    console.log(`[check-contract-sync] F 管理端筛选值域：${domains.compared} 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），`
+      + `分母派生自契约：${domains.derivedParams} 条带 state 参数的管理端列表路由 / ${domains.derivedEnums} 枚 Admin*State 枚举，`
+      + `链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组`)
   }
 
   if (problems.length > 0) {

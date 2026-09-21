@@ -44,6 +44,7 @@ spec:
       rules:
         # 开写门禁：账本不平必须为 0
         - alert: V2GateLedgerImbalance
+          # INERT：feige_v2_ledger_imbalance_total 当前无发射点 ⇒ 本条结构上不可能触发（与 docker-v2 告警同源，见 OBSERVABILITY §7）
           expr: sum(increase(feige_v2_ledger_imbalance_total[5m])) > 0
           for: 0m
           labels:
@@ -60,6 +61,7 @@ spec:
             summary: "开写门禁失败：outbox 最老事件已超 5 分钟未投递"
         # 关写判据：越权命中率异常
         - alert: V2GateTenantMismatch
+          # INERT：feige_v2_tenant_mismatch_total、feige_v2_http_requests_total（分母） 当前无发射点 ⇒ 本条结构上不可能触发（与 docker-v2 告警同源，见 OBSERVABILITY §7）
           expr: |
             rate(feige_v2_tenant_mismatch_total[5m])
               / clamp_min(rate(feige_v2_http_requests_total[5m]), 1) > 0.02
@@ -70,6 +72,7 @@ spec:
             summary: "观察窗口内 TENANT_MISMATCH 命中率超 2%，需关闭 V2 写入口"
         # 观察窗口：回调验签失败率
         - alert: V2GateCallbackSignature
+          # INERT：feige_v2_payment_callback_signature_failure_total、feige_v2_payment_callback_received_total（分母） 当前无发射点 ⇒ 本条结构上不可能触发（与 docker-v2 告警同源，见 OBSERVABILITY §7）
           expr: |
             rate(feige_v2_payment_callback_signature_failure_total[5m])
               / clamp_min(rate(feige_v2_payment_callback_received_total[5m]), 1) > 0.01

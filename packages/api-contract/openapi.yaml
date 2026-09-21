@@ -2175,11 +2175,12 @@ paths:
         - name: state
           in: query
           required: false
-          schema: { $ref: '#/components/schemas/ContentState' }
+          schema: { $ref: '#/components/schemas/AdminContentState' }
         - name: reviewOnly
           in: query
           required: false
           schema: { type: boolean, default: false }
+          description: "true = 只看待处理队列，等价于 state=UNDER_REVIEW（content.state 的那一格事实）。submittedAt 不是队列判据：它是「最近一次送审时刻」，通过审核之后仍然留着——按它筛会把整个已发布历史当成待审队列"
       responses:
         '200':
           description: 内容游标分页
@@ -2280,7 +2281,7 @@ paths:
         - name: state
           in: query
           required: false
-          schema: { type: string, maxLength: 32 }
+          schema: { $ref: '#/components/schemas/AdminOrderState' }
       responses:
         '200':
           description: 订单游标分页
@@ -2370,7 +2371,7 @@ paths:
         - name: state
           in: query
           required: false
-          schema: { $ref: '#/components/schemas/ReleaseState' }
+          schema: { $ref: '#/components/schemas/AdminAnnouncementState' }
       responses:
         '200':
           description: 公告游标分页
@@ -2416,7 +2417,7 @@ paths:
         - name: state
           in: query
           required: false
-          schema: { $ref: '#/components/schemas/ReleaseState' }
+          schema: { $ref: '#/components/schemas/AdminPageState' }
       responses:
         '200':
           description: 页面游标分页
@@ -2462,7 +2463,7 @@ paths:
         - name: state
           in: query
           required: false
-          schema: { $ref: '#/components/schemas/ReleaseState' }
+          schema: { $ref: '#/components/schemas/AdminActivityState' }
       responses:
         '200':
           description: 活动游标分页
@@ -2509,6 +2510,7 @@ paths:
           in: query
           required: false
           schema: { type: string, maxLength: 64 }
+          description: "不区分大小写地子串匹配 course.name 与 course.code（两列都是明文）；关键字里的 % 与 _ 按字面量处理，超过 64 字符 400"
       responses:
         '200':
           description: 课程游标分页
@@ -2554,7 +2556,7 @@ paths:
         - name: state
           in: query
           required: false
-          schema: { $ref: '#/components/schemas/ContentState' }
+          schema: { $ref: '#/components/schemas/AdminRatingState' }
       responses:
         '200':
           description: 评价游标分页
@@ -2601,7 +2603,7 @@ paths:
         - name: state
           in: query
           required: false
-          schema: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, REJECTED] }
+          schema: { $ref: '#/components/schemas/AdminFeedbackState' }
       responses:
         '200':
           description: 反馈游标分页
@@ -2664,8 +2666,7 @@ paths:
         - name: state
           in: query
           required: false
-          schema: { type: string, enum: [APPLIED, DENIED, UNKNOWN] }
-          description: "按门禁结论筛。APPLIED/DENIED 是 operation_audit.outcome 的两个取值；UNKNOWN 是 outcome IS NULL，也就是 V28 补列之前写入、结论不可考的那些行——它不是\"匹配任何值\"，更不是\"匹配空集\"。响应字段 AuditLog.state 另有 FAILED 一格，本系统今天不会写入它，所以不列为筛选入参：接受一个必然查出 0 行的取值，等于替库里没发生过的事出具\"查过了\"。"
+          schema: { $ref: '#/components/schemas/AdminAuditFilterState' }
       responses:
         '200':
           description: 审计游标分页
@@ -3014,6 +3015,48 @@ components:
     ContentState:
       type: string
       enum: [PENDING_REVIEW, PUBLISHED, FOLDED, REMOVED, DELETED]
+    # ---------- 管理端列表的 state 取值域 ----------
+    # 每一枚都等于"被筛那一列真能写的值"（服务端事实源：feige-web AdminStateVocabulary，
+    # 逐条比对见 AdminStateVocabularyTest）。故意不复用上面的 ContentState 或下面的 ReleaseState：
+    # 那是公开读路径折叠过的词汇，与 content.state / activity.state / feedback_ticket.state
+    # 的真实取值不是一回事。域外的值进 SQL 不会报错，只会把管理员带到一个筛不中的空页上，
+    # 所以这里按列拆枚举，并由服务端在进 SQL 之前把域外值判成 400。
+    AdminContentState:
+      type: string
+      enum: [DRAFT, UNDER_REVIEW, PUBLISHED, HIDDEN, DELETED, ARCHIVED]
+      description: "content.state 的全部可写值（feige-content/ContentStatus）。UNDER_REVIEW 就是送审队列（reviewOnly 的那一格）；HIDDEN=下架/折叠，ARCHIVED=归档，DRAFT 含未送审草稿"
+    AdminAnnouncementState:
+      type: string
+      enum: [DRAFT, PUBLISHED, EXPIRED, WITHDRAWN]
+      description: "announcement.state 的全部可写值（platform/operation/Announcement 常量）。没有 OFFLINE 这一格：到期是 EXPIRED，主动撤回是 WITHDRAWN"
+    AdminPageState:
+      type: string
+      enum: [DRAFT, PUBLISHED, ARCHIVED]
+      description: "page_template.state 的全部可写值（platform/operation/PageModel.Template 常量）"
+    AdminActivityState:
+      type: string
+      enum: [DRAFT, OPEN, FULL, CLOSED, CANCELLED, SETTLED]
+      description: "activity.state 在 V7 建表时的列声明域。活动当前没有任何写入用例（POST /admin/activities 恒 503），所以这张队列在生产里必然为空；一旦活动开始落库，值域必须改挂领域枚举，否则这里就是下一个编造值域"
+    AdminFeedbackState:
+      type: string
+      enum: [OPEN, HANDLING, CLOSED]
+      description: "feedback_ticket.state 的全部可写值（platform/operation/FeedbackTicket 常量）。结单只有 CLOSED 一格：服务端不把 RESOLVED/REJECTED 记成两种事实，所以这两个值也不在值域里（见能力登记表 POST /admin/feedback#state）"
+    AdminRatingState:
+      type: string
+      enum: [PUBLISHED, HIDDEN, DELETED]
+      description: "course_rating.state 的全部可写值（platform/rating/CourseRating 常量）。评价没有待审态，也没有 REMOVED 这一格：管理员隐藏是 HIDDEN"
+    AdminBoardState:
+      type: string
+      enum: [ACTIVE, INACTIVE]
+      description: "board 表没有 state 列，这一格由 active 位推导（JooqAdminReadGateway 的 BOARD_STATE 投影）⇒ 可按值显示，不可按值筛"
+    AdminOrderState:
+      type: string
+      enum: [CREATED, RESERVED, PAID, SHIPPED, COMPLETED, CANCELLED, CLOSED, ACCEPTED, PICKED_UP, DELIVERED, EXPIRED]
+      description: "两台状态机共用一列的并集：TradeOrderState ⋃ ErrandOrderState（二手 7 值在前、跑腿新增 4 值在后）。值合法但属于另一台机器时结果就是空集，这不是筛不动——要区分请同时带 bizType"
+    AdminAuditFilterState:
+      type: string
+      enum: [APPLIED, DENIED, UNKNOWN]
+      description: "审计结论筛选的取值域，与服务端端口枚举 OperationAuditGateway.StateFilter 逐字逐序同名（Spring 直接绑它，域外值 400）。没有 FAILED 那一格：响应枚举留着它，但库里今天写不出按它筛的行——接受一个必然 0 行的取值等于替没发生过的事出具「查过了」。UNKNOWN 专指 outcome IS NULL（V28 补列之前写入的行）"
     Visibility:
       type: string
       description: 与 ContentVisibilitySnapshot.Visibility 一一对应
@@ -4321,14 +4364,16 @@ components:
     # ---------- 管理端 ----------
     AdminContentRecord:
       type: object
-      required: [contentId, tenantId, kind, state, submittedAt]
+      required: [contentId, tenantId, kind, state, submittedAt, pinned, collapsed]
       additionalProperties: false
       properties:
         contentId: { $ref: '#/components/schemas/UuidV7' }
         tenantId: { $ref: '#/components/schemas/TenantId' }
         tenantName: { type: string, maxLength: 64 }
         kind: { $ref: '#/components/schemas/ContentKind' }
-        state: { $ref: '#/components/schemas/ContentState' }
+        state: { $ref: '#/components/schemas/AdminContentState' }
+        pinned: { type: boolean, description: "content.pinned 标志位（V1 列）。置顶不是状态：置顶行的 state 仍是 PUBLISHED/UNDER_REVIEW，所以审核台要按这一格决定给「置顶」还是「取消置顶」" }
+        collapsed: { type: boolean, description: "content.collapsed 标志位（V12 列）。举报联动折叠与管理员折叠都不改 state，同理决定给「折叠」还是「取消折叠」" }
         title: { type: string, maxLength: 120 }
         author: { $ref: '#/components/schemas/AuthorSnapshotPublic' }
         boardId: { $ref: '#/components/schemas/UuidV7' }
@@ -4394,7 +4439,7 @@ components:
         orderId: { $ref: '#/components/schemas/UuidV7' }
         bizType: { type: string, enum: [SECONDHAND, ERRAND] }
         tenantId: { $ref: '#/components/schemas/TenantId' }
-        state: { type: string, maxLength: 32 }
+        state: { $ref: '#/components/schemas/AdminOrderState' }
         amountMinor: { $ref: '#/components/schemas/MoneyMinor' }
         refundedAmountMinor: { $ref: '#/components/schemas/MoneyMinor' }
         currency: { $ref: '#/components/schemas/CurrencyCode' }
@@ -4448,7 +4493,7 @@ components:
         description: { type: string, maxLength: 200 }
         requiresVerification: { type: boolean }
         sortIndex: { type: integer, minimum: 0, maximum: 10000 }
-        state: { $ref: '#/components/schemas/ReleaseState' }
+        state: { $ref: '#/components/schemas/AdminBoardState' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     BoardListResponse:
       type: object
@@ -4477,7 +4522,7 @@ components:
         tenantId: { $ref: '#/components/schemas/TenantId' }
         title: { type: string, minLength: 1, maxLength: 120 }
         body: { type: string, maxLength: 20000 }
-        state: { $ref: '#/components/schemas/ReleaseState' }
+        state: { $ref: '#/components/schemas/AdminAnnouncementState' }
         audience: { type: string, enum: [ALL, VERIFIED_ONLY, BOARD_ONLY], default: ALL }
         version: { type: integer, format: int64 }
         publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
@@ -4511,7 +4556,7 @@ components:
         key: { type: string, maxLength: 64 }
         name: { type: string, maxLength: 80 }
         version: { type: integer, format: int64 }
-        state: { $ref: '#/components/schemas/ReleaseState' }
+        state: { $ref: '#/components/schemas/AdminPageState' }
         schemaFingerprint: { type: string, maxLength: 64, description: page-renderer schema 的哈希，用于校验兼容 }
         publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
@@ -4556,7 +4601,7 @@ components:
         title: { type: string, minLength: 1, maxLength: 120 }
         description: { type: string, maxLength: 20000 }
         location: { type: string, maxLength: 200 }
-        state: { $ref: '#/components/schemas/ReleaseState' }
+        state: { $ref: '#/components/schemas/AdminActivityState' }
         capacity: { type: integer, minimum: 0, maximum: 100000 }
         signedUpCount: { type: integer, format: int64, minimum: 0 }
         ticketAmountMinor: { $ref: '#/components/schemas/MoneyMinor', description: 0 表示免费活动 }
@@ -4662,7 +4707,7 @@ components:
         scoreBps: { type: integer, minimum: 0, maximum: 10000, description: 评分×1000 的整数表示，禁止浮点 }
         comment: { type: string, maxLength: 2000 }
         tags: { type: array, maxItems: 10, items: { type: string, maxLength: 20 } }
-        state: { $ref: '#/components/schemas/ContentState' }
+        state: { $ref: '#/components/schemas/AdminRatingState' }
         appealState: { type: string, enum: [NONE, OPEN, UPHeld, REMOVED] }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     RatingListResponse:
@@ -4691,7 +4736,7 @@ components:
         submitterUserId: { $ref: '#/components/schemas/UuidV7' }
         category: { type: string, enum: [BUG, SUGGESTION, ABUSE, PAYMENT, OTHER] }
         content: { type: string, maxLength: 4000 }
-        state: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, REJECTED] }
+        state: { $ref: '#/components/schemas/AdminFeedbackState' }
         reply: { type: string, maxLength: 4000 }
         mediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }

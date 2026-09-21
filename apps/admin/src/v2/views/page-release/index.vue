@@ -6,10 +6,8 @@
           <span class="v2-pages__title">页面模板发布（V2）</span>
           <el-select v-model="stateFilter" class="v2-pages__select">
             <el-option label="全部状态" value="" />
-            <el-option label="草稿" value="DRAFT" />
-            <el-option label="已发布" value="PUBLISHED" />
-            <el-option label="已下线" value="OFFLINE" />
-            <el-option label="已回滚" value="ROLLED_BACK" />
+            <el-option v-for="value in PAGE_STATE_DOMAIN" :key="value" :value="value"
+                       :label="releaseStateText(value)" />
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
         </div>
@@ -102,8 +100,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listPages, releasePage } from '../../api/admin'
-import { capabilityGap, capabilityNotice, pageActionKey } from '../shared/capability'
-import { formatRfc3339, maskedOrDash, releaseReceiptStateText, releaseStateTag, releaseStateText } from '../shared/format'
+import { capabilityNotice, pageActionKey } from '../shared/capability'
+import { PAGE_STATE_DOMAIN, formatRfc3339, maskedOrDash, releaseReceiptStateText, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -112,16 +110,12 @@ type Schemas = components['schemas']
 type PageRow = Schemas['PageTemplate']
 type PageAction = Schemas['PageReleaseRequest']['action']
 
-const stateFilter = ref('')
+const stateFilter = ref<'' | Schemas['AdminPageState']>('')
 
-/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
-const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/pages#state') !== undefined
 
-const list = useCursorList<PageRow, { state?: string }>({
+const list = useCursorList<PageRow, { state?: Schemas['AdminPageState'] }>({
   fetchPage: (query) => listPages(query),
-  filter: () => ({ state: stateFilter.value || undefined }),
-  local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
+  filter: () => ({ state: stateFilter.value === '' ? undefined : stateFilter.value }),
 })
 
 /** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
@@ -212,7 +206,6 @@ function receiptText(receipt: Schemas['PageReleaseReceipt']): string {
 }
 
 defineExpose({
-  LOCAL_FILTER,
   list,
   stateFilter,
   dialogVisible,

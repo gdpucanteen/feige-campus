@@ -158,5 +158,74 @@ class JooqAdminReadGatewayTest {
         assertThat(db.executed()).as("拒绝发生在打库之前：一条查询都不许发出去").isEmpty();
     }
 
+    @Test
+    @DisplayName("order：联合派生表上的 state 与 biz_type 都是可筛列（切片一之前被投影身份判据挡掉）")
+    void unionDerivedColumnsAreFilterable() {
+        gateway.list(TenantScoped.self(7L, requesterId), "order", null, 10,
+                new AdminFilter("PAID", null, "ERRAND", null));
+
+        assertThat(db.wherePart()).as("两格各自一条等值谓词，且用派生表的限定名")
+                .contains("`ord`.`state` = ?").contains("`ord`.`biz_type` = ?");
+        assertThat(db.lastBindings()).contains("PAID", "ERRAND");
+    }
+
+    @Test
+    @DisplayName("course：keyword 下推成同一括号组里的两条 LIKE（多列 OR 不能被租户谓词拆开）")
+    void keywordBecomesOneOrGroupOfLikes() {
+        gateway.list(TenantScoped.self(7L, requesterId), "course", null, 10,
+                new AdminFilter(null, " 高等数学 ", null, null));
+
+        assertThat(db.wherePart()).as("两列 OR 必须包在一组里，否则 AND/OR 优先级会把租户条件吃掉")
+                .containsPattern("\\((?:false or )?`name` like \\? or `code` like \\?\\)");
+        assertThat(db.wherePart()).contains("`tenant_id` in").contains(" and (");
+        assertThat(db.lastBindings()).as("两端空白先 trim，再包 %")
+                .contains("%高等数学%").doesNotContain("% 高等数学 %");
+    }
+
+    @Test
+    @DisplayName("keyword 里的 % 与 _ 按字面量转义：搜「100%」不该退化成「任意后续」而返回全表")
+    void likeMetaCharactersAreEscaped() {
+        gateway.list(TenantScoped.self(7L, requesterId), "course", null, 10,
+                new AdminFilter(null, "100%_期末", null, null));
+
+        assertThat(db.lastBindings()).as("% 与 _ 前都要有转义符").contains("%100\\%\\_期末%");
+    }
+
+    @Test
+    @DisplayName("content：reviewOnly 就是队列态那一格（submittedAt 不是队列判据，这里不参与过滤）")
+    void reviewOnlyIsTheQueueStatePredicate() {
+        gateway.list(TenantScoped.self(7L, requesterId), "content", null, 10,
+                new AdminFilter(null, null, null, Boolean.TRUE));
+
+        assertThat(db.wherePart()).contains("`state` = ?");
+        assertThat(db.lastBindings()).as("队列 = UNDER_REVIEW，不是 PENDING_REVIEW 那个公开折叠值")
+                .contains("UNDER_REVIEW").doesNotContain("PENDING_REVIEW");
+    }
+
+    @Test
+    @DisplayName("reviewOnly=false 与 null 一样是「不参与查询」，不许变成 state <> UNDER_REVIEW")
+    void reviewOnlyFalseIsNotAFilter() {
+        gateway.list(TenantScoped.self(7L, requesterId), "content", null, 10,
+                new AdminFilter(null, null, null, Boolean.FALSE));
+
+        assertThat(db.wherePart()).as("只剩租户收窄与游标条件").doesNotContain("`state`");
+        assertThat(db.wherePart()).contains("`tenant_id` in");
+    }
+
+    @Test
+    @DisplayName("没有事实源的分量一律响亮拒绝：掩码列不许被 LIKE，非联合表不许按 bizType 筛")
+    void componentsWithoutFactSourceAreRefused() {
+        // user 的 phone 是 HMAC 索引（masked 占位，列不进 SELECT）：给它开 LIKE 等于允许"猜完整手机号"
+        assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "user", null, 10,
+                new AdminFilter(null, "138", null, null)))
+                .isInstanceOf(V2Exception.class).extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "content", null, 10,
+                new AdminFilter(null, null, "ERRAND", null)))
+                .as("content 没有区分业务来源的列").isInstanceOf(V2Exception.class);
+        assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "announcement", null, 10,
+                new AdminFilter(null, null, null, Boolean.TRUE)))
+                .as("公告没有「待处理队列」这一格事实").isInstanceOf(V2Exception.class);
+        assertThat(db.executed()).as("四条拒绝都没有打库").isEmpty();
+    }
 
 }

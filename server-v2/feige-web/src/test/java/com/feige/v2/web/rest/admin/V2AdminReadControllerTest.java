@@ -331,4 +331,140 @@ class V2AdminReadControllerTest {
                 org.mockito.ArgumentMatchers.eq(AdminReadGateway.AdminFilter.none()));
     }
 
+    // ------------------------------------------------------------- C4 切片三：参数进 SQL + 值域收口
+
+    /** 抓下服务端最后一次收到的过滤分量（同一条路由在一个用例里被打两次时读最后一次）。 */
+    private AdminReadGateway.AdminFilter capturedFilter(String subjectType) {
+        ArgumentCaptor<AdminReadGateway.AdminFilter> captor =
+                ArgumentCaptor.forClass(AdminReadGateway.AdminFilter.class);
+        org.mockito.Mockito.verify(adminQueries, org.mockito.Mockito.atLeastOnce())
+                .listWithinTenant(any(), eq(subjectType), any(), anyInt(), captor.capture());
+        List<AdminReadGateway.AdminFilter> all = captor.getAllValues();
+        org.assertj.core.api.Assertions.assertThat(all).as("%s 至少被打过一次", subjectType).isNotEmpty();
+        return all.get(all.size() - 1);
+    }
+
+    private void stubEmpty() {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(), null, false));
+    }
+
+    @Test
+    @DisplayName("GET /contents：state 与 reviewOnly 都穿进查询；reviewOnly=false 归一成「不参与」")
+    void contentsFiltersReachQuery() throws Exception {
+        stubEmpty();
+        mvc.perform(get("/api/v2/admin/contents?state=UNDER_REVIEW&reviewOnly=true")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(capturedFilter("content").state()).isEqualTo("UNDER_REVIEW");
+        org.assertj.core.api.Assertions.assertThat(capturedFilter("content").reviewOnly()).isEqualTo(Boolean.TRUE);
+
+        stubEmpty();
+        mvc.perform(get("/api/v2/admin/contents?reviewOnly=false")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(capturedFilter("content").reviewOnly())
+                .as("false 不是「筛掉队列里的那些」的反义谓词，而是不参与查询")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("GET /contents?state=PENDING_REVIEW → 400：那是公开读路径折叠出来的词，列里写不出它")
+    void contentsRefuseTheFabricatedState() throws Exception {
+        stubEmpty();
+        for (String fabricated : List.of("PENDING_REVIEW", "FOLDED", "REMOVED", "OFFLINE")) {
+            mvc.perform(get("/api/v2/admin/contents?state=" + fabricated)
+                            .header("Authorization", "Bearer admin-token"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        org.mockito.Mockito.verifyNoMoreInteractions(adminQueries);
+    }
+
+    @Test
+    @DisplayName("GET /orders：bizType 与 state 穿进查询；REFUNDING（旧输入框的示例值）与错拼业务都 400")
+    void ordersFiltersReachQueryAndRefuseForeignValues() throws Exception {
+        stubEmpty();
+        mvc.perform(get("/api/v2/admin/orders?bizType=ERRAND&state=ACCEPTED")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        AdminReadGateway.AdminFilter order = capturedFilter("order");
+        org.assertj.core.api.Assertions.assertThat(order.bizType()).isEqualTo("ERRAND");
+        org.assertj.core.api.Assertions.assertThat(order.state()).isEqualTo("ACCEPTED");
+
+        stubEmpty();
+        // REFUNDING/AWAITING_ACCEPT 属于 payment_state/settlement_state 那两列，不在 order_state 里
+        for (String bad : List.of("REFUNDING", "AWAITING_ACCEPT", "refund")) {
+            mvc.perform(get("/api/v2/admin/orders?state=" + java.net.URLEncoder.encode(bad,
+                            java.nio.charset.StandardCharsets.UTF_8))
+                            .header("Authorization", "Bearer admin-token"))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(get("/api/v2/admin/orders?bizType=CATERING").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("GET /courses?keyword 穿进查询；超过契约的 64 字符上限 400 而不是发一条没用的 LIKE")
+    void coursesKeywordReachesQueryAndLengthIsEnforced() throws Exception {
+        stubEmpty();
+        // get(String) 会把入参当 URI 模板（不解码），中文关键字要证明"原样穿进查询"必须走 URI 形式
+        mvc.perform(get(java.net.URI.create("/api/v2/admin/courses?keyword=%E9%AB%98%E7%AD%89"))
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(capturedFilter("course").keyword()).isEqualTo("高等");
+
+        stubEmpty();
+        mvc.perform(get("/api/v2/admin/courses?keyword=" + "x".repeat(65))
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("切片一那五条路由的 state：合法值 200 并穿进查询，域外值 400（旧选项里有四枚是编的）")
+    void sliceOneRoutesRefuseValuesTheirColumnCannotHold() throws Exception {
+        // 每条路由：[读主体（控制器传给网关的 subjectType）, 合法值, 本切片之前下拉里真摆着的编造值]
+        java.util.Map<String, String[]> cases = new java.util.LinkedHashMap<>();
+        cases.put("announcements", new String[] {"announcement", "EXPIRED", "OFFLINE"});
+        cases.put("pages", new String[] {"page", "ARCHIVED", "OFFLINE"});
+        cases.put("activities", new String[] {"activity", "OPEN", "PUBLISHED"});
+        cases.put("ratings", new String[] {"rating", "HIDDEN", "REMOVED"});
+        cases.put("feedback", new String[] {"feedback", "HANDLING", "RESOLVED"});
+        for (java.util.Map.Entry<String, String[]> entry : cases.entrySet()) {
+            String subject = entry.getValue()[0];
+            stubEmpty();
+            mvc.perform(get("/api/v2/admin/" + entry.getKey() + "?state=" + entry.getValue()[1])
+                            .header("Authorization", "Bearer admin-token"))
+                    .andExpect(status().isOk());
+            org.assertj.core.api.Assertions.assertThat(capturedFilter(subject).state())
+                    .as("%s 的合法值必须原样进查询", entry.getKey())
+                    .isEqualTo(entry.getValue()[1]);
+
+            stubEmpty();
+            mvc.perform(get("/api/v2/admin/" + entry.getKey() + "?state=" + entry.getValue()[2])
+                            .header("Authorization", "Bearer admin-token"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+    }
+
+    @Test
+    @DisplayName("GET /contents 的行视图带出 pinned/collapsed：折叠与置顶不是状态，页面无从判断该哪枚按钮")
+    void contentRowCarriesTheTwoFlagColumns() throws Exception {
+        AdminRow flagged = new AdminRow("content", ROW_ID, V2AdminEndpointHarness.TENANT_A, "PUBLISHED",
+                V2AdminEndpointHarness.T0, List.of(
+                new AdminField("kind", "POST", false),
+                new AdminField("title", "高等数学", false),
+                new AdminField("pinned", "true", false),
+                new AdminField("collapsed", "false", false)));
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(flagged), null, false));
+
+        mvc.perform(get("/api/v2/admin/contents").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].pinned").value(true))
+                .andExpect(jsonPath("$.items[0].collapsed").value(false));
+    }
+
 }

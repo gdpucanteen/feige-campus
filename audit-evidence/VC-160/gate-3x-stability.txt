@@ -1,7 +1,13 @@
-本轮（C:\Users\Admin\AppData\Local\fg-L7-campus\audit-evidence\VC-160\gate-3x.txt）三段 sha 前 10 位：666e4f77b1 / 666e4f77b1 / 666e4f77b1｜行数：40 / 40 / 40
+本轮（C:\Users\Admin\AppData\Local\Temp\gate3x-merge.txt）三段 sha 前 10 位：4544a84bd2 / 4544a84bd2 / 4544a84bd2｜行数：41 / 41 / 41
 ✔ 模式①：三段逐字节相同
   负对照：人为改第一段一个字 → 三段立刻不同 ✔
-对上一轮（C:\Users\Admin\AppData\Local\Temp\g3x-before-16.txt）：旧 40 行 → 新 40 行｜被删改的旧行 0｜新增 0｜新增里非点名形状 0
-  ⚠ 模式②本轮零新增：它无从证明任何事（这是"没用上"，不是"通过"）
+对上一轮（C:\Users\Admin\AppData\Local\fg-L7-campus\audit-evidence\VC-160\gate-3x.txt）：旧 40 行 → 新 41 行｜新增 3（点名 0＋声明 3｜违规 0）｜被删改旧行 2（声明 2｜违规 0）
+  ⚠ 按声明放行的新增 "  ★ apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /a"
+  ⚠ 按声明放行的新增 "[check-contract-sync] C 线格式：OK —— 44 个 Java 文件、151 个记录声明，命中 0 处"
+  ⚠ 按声明放行的新增 "[check-contract-sync] F 管理端筛选值域：16 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端"
+  ⚠ 按声明放行的旧行改动 "  ★ apps/admin/src/v2/api/admin.ts:194 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /a"
+  ⚠ 按声明放行的旧行改动 "[check-contract-sync] C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处"
+✔ 模式②：新增 3 行全部交代过（点名 0／声明 3），旧行要么没动要么按声明放行
 坏样本自证（给末行加一串后缀当"上一轮"）：removed 1／added 1／其中非点名形状 1 ⇒ ✔ 模式②可失败
-STAB_EXIT=0
+✔ 抽查：本轮声明没有把上面那条坏样本也吞掉
+STAB_EXIT=0（并入那轮的读数变化已逐条声明）

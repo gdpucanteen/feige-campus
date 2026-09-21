@@ -200,6 +200,15 @@ public class LedgerApplicationService {
         return account.deriveBalance(all);
     }
 
+    /**
+     * 一个槽位的全部分录，<b>按追加顺序（最旧在前）</b>返回。
+     *
+     * <p>为什么这里要显式倒序：{@code findEntriesByAccount} 是分页读模型，方向是"最新在前"
+     * （真库语句 {@code ORDER BY occurred_at DESC, entry_id DESC}，游标语义与之一致），
+     * 而余额链只能按追加方向重算——倒着走会把第一笔 debit 当成从 0 起扣，
+     * 于是每个有多笔分录的正常账户都会被报成"余额链断裂"（{@link #deriveBalances} 的
+     * {@code chainBroken} 就是对账差异信号）。顺序在这里归一，而不是让每个调用方各记一遍方向。
+     */
     public List<LedgerEntry> allEntries(PublicId accountId, LedgerBalanceSlot slot) {
         List<LedgerEntry> collected = new ArrayList<>();
         String cursor = null;
@@ -209,6 +218,7 @@ public class LedgerApplicationService {
             collected.addAll(page.items());
             cursor = page.nextCursor();
         } while (cursor != null);
+        java.util.Collections.reverse(collected);
         return List.copyOf(collected);
     }
 

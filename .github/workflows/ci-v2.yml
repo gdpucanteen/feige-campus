@@ -77,6 +77,34 @@ jobs:
         run: node scripts/v2/check-baseline-table.mjs
       - name: surefire 反假绿门禁自身的判别力自证
         run: node scripts/v2/assert-surefire-ran.mjs --self-test
+      - name: 指标发射面对账（点名的指标必须有发射点，引用空白指标的告警必须挂 # INERT）
+        run: node scripts/v2/check-metric-emission.mjs
+      - name: 指标对账门禁自身的判别力自证
+        run: node scripts/v2/check-metric-emission.mjs --self-test
+      # promtool check rules 遇到 duplicate rule 会打印 FAILED 却**退出码 0**（台账 §29.17 实测），
+      # 所以这条的判据是输出里得有 SUCCESS: N rules found，不能只看退出码。
+      - name: 告警规则可装载（断言输出，不断言退出码）
+        run: |
+          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
+            prom/prometheus:v2.54.0 check rules /m/rules/v2-alerts.yml | tee "$RUNNER_TEMP/rules-check.txt"
+          grep -q 'SUCCESS: ' "$RUNNER_TEMP/rules-check.txt"
+      - name: 告警表达式单测（喂假序列，与"应用有没有发射"是两件事）
+        run: |
+          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
+            prom/prometheus:v2.54.0 test rules /m/tests/v2-alerts-test.yml
+      # rule_files 的 glob 指向没挂载的目录时，promtool 与 Prometheus 都**不报错**：
+      # 实测同一份 prometheus.yml，形状 A（glob 落空）只打印一行 SUCCESS 就退出 0，
+      # 形状 B（按 compose 布局挂载）才多出 "SUCCESS: 1 rule files found / 24 rules found"。
+      # 所以判据必须打在"rule files found"这行的计数上，且要按 docker-compose.yml 的挂载布局摆文件。
+      - name: 规则装载面非空（按 compose 挂载布局跑 promtool check config）
+        run: |
+          docker run --rm \
+            -v "$PWD/docker-v2/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/docker-v2/monitoring/rules:/etc/prometheus/rules:ro" \
+            --entrypoint promtool prom/prometheus:v2.54.0 check config /etc/prometheus/prometheus.yml \
+            | tee "$RUNNER_TEMP/config-check.txt"
+          grep -qE 'SUCCESS: [1-9][0-9]* rule files found' "$RUNNER_TEMP/config-check.txt"
+          grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/config-check.txt"
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁
@@ -102,7 +130,7 @@ jobs:
       - name: 每个模块都得有本轮报告，且 failures/errors 为 0
         if: always()
         working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --since="$(cat "$RUNNER_TEMP/since.txt")"
+        run: node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
       - name: SpotBugs（ci profile）
         run: mvn -B -ntp -Pci verify -DskipTests
 
@@ -131,14 +159,17 @@ jobs:
       # 设 groups、并把 **/*IT.java 加进 includes 的那把钥匙（server-v2/pom.xml 的注释同款口径）。
       - name: 单元 + 真库 IT（Testcontainers MySQL / RabbitMQ / Redis）
         run: mvn -B -ntp -Pintegration test
-      # 真库 IT 全部集中在 feige-bootstrap（当前 37 个 *IT.java），所以这里只点名它：
-      # 既挡住"IT 一条没跑也绿"，又不因"别的模块没有 IT"这种既有形状误报。
-      # --require-suffix=IT 是必需的：只跑过单测的树上 bootstrap 也有 169 例、模块名也对，
-      # 光看例数会过关（本轮本地仿真真撞到这一条）。
+      # 真库 IT 全部集中在 feige-bootstrap，所以这里只点名它：既挡住"IT 一条没跑也绿"，
+      # 又不因"别的模块没有 IT"这种既有形状误报。
+      # 两条后缀判据各管一件事，缺一条就有对应的假绿：
+      #   R5 --require-suffix=IT —— 只跑过单测的树（bootstrap 也有 169 例、模块名也对）必须红；
+      #   R7 --require-each=IT   —— 树里每个 *IT.java 都要有一份报告，"新加一个 IT 却没跑到"
+      #                            在只数份数的 R5 下是隐形的，这条把分母换成源文件数，
+      #                            因此不需要谁去维护"--min-suffix=30"那个手工数字。
       - name: IT 真的跑到了例数（不是 BUILD SUCCESS 的空转）
         if: always()
         working-directory: .
-        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --min-tests=150 --since="$(cat "$RUNNER_TEMP/since.txt")"
+        run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
 
   v2-frontend:
     name: V2 前端契约与类型

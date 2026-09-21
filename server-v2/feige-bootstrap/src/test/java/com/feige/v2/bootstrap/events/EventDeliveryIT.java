@@ -160,11 +160,15 @@ class EventDeliveryIT {
         // 本 IT 用串行 basicGet 保证断言确定；生产容器注册的是真实 consumer，不受影响。
         admin.declareQueue(new org.springframework.amqp.core.Queue(WORK_QUEUE, true, false, false,
                 Map.of("x-queue-type", "quorum",
-                        "x-delivery-limit", 5, "x-dead-letter-exchange", DLX)));
-        admin.declareExchange(new org.springframework.amqp.core.FanoutExchange(DLX, true, false));
-        admin.declareQueue(new org.springframework.amqp.core.Queue(DLQ, true));
+                        "x-delivery-limit", 5, "x-dead-letter-exchange", DLX,
+                        "x-dead-letter-routing-key", DLQ)));
+        // direct + 具名键：形状必须与 definitions.json 一致，否则这里教的是一套、出厂是另一套
+        // （台账 §66：出厂那半曾是 fanout + 空键，一条死信被复制进全部 8 条 DLQ）。
+        admin.declareExchange(new org.springframework.amqp.core.DirectExchange(DLX, true, false));
+        admin.declareQueue(new org.springframework.amqp.core.Queue(DLQ, true, false, false,
+                Map.of("x-queue-type", "quorum")));
         admin.declareBinding(new org.springframework.amqp.core.Binding(DLQ,
-                org.springframework.amqp.core.Binding.DestinationType.QUEUE, DLX, "", null));
+                org.springframework.amqp.core.Binding.DestinationType.QUEUE, DLX, DLQ, null));
 
         rabbitTemplate = new RabbitTemplate(connectionFactory);
         publisher = new RabbitEventPublisher(rabbitTemplate, codec);

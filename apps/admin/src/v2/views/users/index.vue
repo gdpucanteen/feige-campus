@@ -5,19 +5,27 @@
         <div class="v2-users__bar">
           <span class="v2-users__title">用户管理（V2）</span>
           <el-input v-model="keyword" class="v2-users__keyword" placeholder="昵称 / 脱敏手机号 / 用户 ID" clearable />
-          <el-select v-model="verificationFilter" class="v2-users__select">
-            <el-option label="全部认证状态" value="" />
-            <el-option label="已认证" value="VERIFIED" />
-            <el-option label="待审核" value="PENDING" />
-            <el-option label="未认证" value="UNVERIFIED" />
-            <el-option label="已驳回" value="REJECTED" />
-            <el-option label="已撤销" value="REVOKED" />
+          <!-- 认证那一格两头都没有事实源（登记表 users#verification 写着出处）：
+               能选却永远筛不出东西，比按住更糟，所以整枚按住并说明。 -->
+          <el-select
+            v-model="verificationFilter"
+            class="v2-users__select"
+            :disabled="VERIFICATION_HELD"
+            :title="VERIFICATION_HELD ? VERIFICATION_NOTICE : undefined"
+          >
+            <el-option
+              v-for="item in VERIFICATION_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-users__note">{{ list.localNote.value }}</p>
+      <p v-if="VERIFICATION_HELD" class="v2-users__note">{{ VERIFICATION_NOTICE }}</p>
       <p class="v2-users__note">
         跨校可见性由服务端 viewScope 决定，本页不下发任何租户入参；列表只呈现服务端回传的 tenantId。
       </p>
@@ -146,9 +154,11 @@
  *    CAPABILITY_NOT_CONFIGURED（没有向用户投递临时凭据的通道）。那一条按钮**渲染但禁用**
  *    并给出理由——藏起来管理员会以为功能丢了，放开则每次点击都生产一条 5xx。
  *  - `durationMinutes` 服务端收下不用（BanCommand 无时长参数），所以本页不提供该输入框。
- *  - 列表的 verification/keyword 不参与服务端查询，只做本地筛选并显示筛选口径。
+ *  - keyword 不参与服务端查询，只做本地筛选并显示筛选口径（掩码列不许 LIKE，见登记表出处）。
  *  - 行内的 verification / lastActiveAt / contentCount 服务端不下发（无事实源），
  *    显示「未下发」而不是补一个"未认证"，避免把缺事实读成缺资格。
+ *    所以认证那一枚下拉**整枚按住**：以前它能选、能改，但谓词拿一个不存在的字段比，
+ *    任何取值都只能筛出空集 —— 那是比"本地筛"更糟的假可用（§70 给它事实源后自动放开）。
  * 动作请求体字段名以契约 AdminUserActionRequest 为准；幂等键由 V2 客户端生成并在重试中复用。
  */
 import { computed, onMounted, ref } from 'vue'
@@ -157,6 +167,7 @@ import { actOnUser, listAdminUsers } from '../../api/admin'
 import { me } from '../../api/auth'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
 import {
+  VERIFICATION_STATUS_DOMAIN,
   accountStatusTag,
   accountStatusText,
   actorRoleText,
@@ -180,6 +191,18 @@ const KEYWORD_GAP = 'GET /api/v2/admin/users#keyword'
 const VERIFICATION_GAP = 'GET /api/v2/admin/users#verification'
 /** 只要有一个过滤参数没落到服务端查询里，整页筛选就按"本地筛选"处理并显示口径（登记表是唯一开关）。 */
 const LOCAL_FILTER = capabilityGap(KEYWORD_GAP) !== undefined || capabilityGap(VERIFICATION_GAP) !== undefined
+/**
+ * 认证那一枚单独按住：它不是"筛得动但只在本地筛"，而是**行里根本没有这个字段**——
+ * 谓词拿 undefined 去比，任何取值都只能给出空集。登记表条目删掉（= §70 给它一列事实源）
+ * 就自动放开，与 LOCAL_FILTER 共用同一套开关，不另立一份硬编码布尔。
+ */
+const VERIFICATION_NOTICE = capabilityNotice(VERIFICATION_GAP) ?? ''
+const VERIFICATION_HELD = capabilityGap(VERIFICATION_GAP) !== undefined
+/** 候选值整排来自契约枚举（VerificationStatus 六格），文案复用行内同一张表：两处不许各说一套。 */
+const VERIFICATION_OPTIONS: ReadonlyArray<{ value: '' | Schemas['VerificationStatus']; label: string }> = [
+  { value: '', label: '全部认证状态' },
+  ...VERIFICATION_STATUS_DOMAIN.map((value) => ({ value, label: verificationStatusText(value) })),
+]
 
 /**
  * 服务端真执行、各落一行 operation_audit 的三条动作（封禁/解封是那颗状态切换按钮，不在此列）。
@@ -209,13 +232,14 @@ const UNSUPPORTED_ACTIONS: Array<{ action: UserAction; label: string; notice: st
 ]
 
 const keyword = ref('')
-const verificationFilter = ref('')
+/** 认证筛选的候选值取自契约枚举：这一格今天还是本地筛（两条 gap 在册），但值域不许随手编。 */
+const verificationFilter = ref<'' | Schemas['VerificationStatus']>('')
 
-const list = useCursorList<UserRow, { keyword?: string; verification?: string }>({
+const list = useCursorList<UserRow, { keyword?: string; verification?: Schemas['VerificationStatus'] }>({
   fetchPage: (query) => listAdminUsers(query),
   filter: () => ({
     keyword: keyword.value.trim() || undefined,
-    verification: verificationFilter.value || undefined,
+    verification: verificationFilter.value === '' ? undefined : verificationFilter.value,
   }),
   // 服务端不参与过滤（两条 gap 在册），所以命中判定在浏览器做，并把口径显示出来。
   local: LOCAL_FILTER
@@ -339,6 +363,9 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
 defineExpose({
   list,
   LOCAL_FILTER,
+  VERIFICATION_HELD,
+  VERIFICATION_NOTICE,
+  VERIFICATION_OPTIONS,
   keyword,
   verificationFilter,
   dialogVisible,

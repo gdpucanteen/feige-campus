@@ -209,3 +209,125 @@ G. 归属与遗留
   "接了但没人跑"的形状——和 §A 那两条空转命令同一族，只是原因不同。
   留这条不是免责声明，是让下一个人别把"CI 里有集成作业"当成"IT 真的在 CI 里跑"。
   核对方法（一次性）：`gh api repos/gdpucanteen/feige-campus/actions/runners --jq .total_count`。
+
+================================================================================
+H. 追加：R6（跳过上限）——同一批仿真顺手量到的另一个洞
+================================================================================
+写完 R1..R5 回头读 §0.1 那句"任何 SKIP / @Disabled / 未跑都不得计入通过"，发现这道判据**没有**
+机器实现：surefire 的 testsuite 头里 `tests` 是**含 skipped** 的，所以一套全挂卡片的套件
+在 R1(有报告)/R2(例数够)/R3(没失败)/R5(IT 后缀够) 下会一路绿到底。于是补 R6：`skipped ≤ --max-skipped`。
+
+H-1) 自证分母从 7 条涨到 9 条，其中两条是成对的"展品 + 判据"
+$ node scripts/v2/assert-surefire-ran.mjs --self-test          exit=0
+ok    R6：全挂 @Disabled 的 IT 套件，R1..R5 看不见这个洞（展品：期望无违规） → 命中 "（无）"（期望 无违规）
+ok    R6：同一棵树加 --max-skipped=2 就红 → 命中 "R6 skipped=12 > 允许的 2——这些例既没跑也没失败，而 R2 的 tests 里照样把它们算进去了（skip 计入分母但不计入通过，检查清单 §0.1）"（期望 R6）
+自证分母：9 条场景，0 条不符
+展品那条**期望无违规**不是写错：它就是"没有 R6 时长什么样"的活标本，12 份报告每份 1 例且 skipped=1，
+R1/R2/R3/R5 全部过关。留着它，是为了下一个人改判据时能看见这条判据到底在防什么。
+
+H-2) 真数据四条
+$ … --root=../w8-round5/server-v2 --min-tests=1500 --max-skipped=2 --since=2026-09-01T00:00:00Z
+  生效判据：R1 … | R3 … | R2 tests≥1500 | R4 … | R6 skipped≤2      exit=0   （实测 skipped=2）
+$ … 同一棵树上限收到 1
+  ✗ R6 skipped=2 > 允许的 1                                          exit=1   ← 红路径
+$ … --root=../w8-ci/server-v2 --only=feige-bootstrap --require-suffix=IT --min-suffix=30       --min-tests=150 --max-skipped=2 --since=2026-09-21T07:05:00Z
+  合计：模块 1 个 / 报告 37 份 / tests=188 … skipped=2 / 类名后缀 "IT" 命中 37 份
+  生效判据：R1 | R3 | R2 | R4 | R5 "IT" 后缀≥30 | R6 skipped≤2      exit=0
+$ … --max-skipped=abc                                               exit=2   （参数闸同款）
+⇒ 上限 2 的出处就是这两轮真读数：单元 2 条、IT 2 条，两条都是 W8-E2E-P0-3 / P0-8 这两张卡片。
+
+H-3) 顺带修掉本文件自己的一处说谎
+脚本头部的用法行原来写着 `node … --min-tests 1200`（空格分隔）——那正是 §B 参数闸要 exit 2 的形状，
+也就是"文档教了一条会被自己的判据拒绝的命令"。现在四行用法全部改成 `--名=值`，
+并给了 CI 里那条可直接粘贴的完整形式。这类"仪器自己的说明书和仪器的规则打架"只有通读一遍才会发现。
+
+================================================================================
+I. 更正：§F-4 那次重算当时只活在一个临时脚本里（现在它是常驻命令）
+================================================================================
+写 §F-4 时那台重算器是 `AppData\Local\Temp\w8-judged-recount.mjs`，而检查清单 §1 引用它时写的是
+"脚本顺手做双向差集"——**文档指向了一个仓库里不存在的工具**，别人照着那格根本复算不出来。
+本轮把这件事改成一条谁都能跑的命令：
+
+    node scripts/v2/run-e2e-suite.mjs --recount-only \
+        --reports=<那棵树>/server-v2/feige-bootstrap/target/surefire-reports \
+        --expected-skips=2 --skip-reason=<台账出处>
+
+I-1) 它判什么、不判什么
+不跑 docker、不跑 mvn、**不删任何文件**（跑前跑后各扫一次：37 份报告、最新 mtime 逐位相同）；
+判据面仍是 `W8_OWNED` 那份字面清单；额外打一行
+  "最新一份报告写于 2026-09-21T07:25:23.246Z"
+——重算出来的数必须带「是哪一轮」，否则三天后没人分得清它算的是这次的还是下次的。
+
+I-2) 真数据六条
+$ … --recount-only --reports=../w8-ci/… --expected-skips=2 --skip-reason="P0-3 + P0-8"
+  [3/3] 解析 surefire XML 报告（重算模式没有 [1/3] 与 [2/3]：什么都没构建）
+  …  9 类逐条打印 …
+  [run-e2e-suite] 通过：50 例全绿，2 条已申报跳过          exit=0  耗时 0s
+$ … --expected-skips=1                    → 出现未申报的跳过：skipped=2，申报值=1        exit=1
+$ … --recount-only（不给 --reports）      → 会退回主工作树 target/，可能三天前残留      exit=2
+$ … --reports=… （不带 --recount-only）   → 真跑一轮会**先删**报告目录，指别的目录=授权删别人的读数  exit=2
+⇒ 两种实现（临时脚本 / 常驻命令）在同一批报告上算出**同一个 50 例 / 9 类 / 2 条跳过**，
+   这一格因此不再依赖"某台没留下来的脚本"。
+
+I-3) 为什么没把"双向差集"留在常驻命令里
+`--recount-only` 与被核对的 `W8_OWNED` 在**同一个文件**里——自己对自己的清单做差集是恒真判据
+（[[台账 §56.3 的归属拆分]] 之外另一次同源陷阱）。临时脚本那次有价值，恰恰因为它是**手抄的第二份**；
+这种一次性的独立核对做完就该把结论留在这里，而不是把"自己比自己"固化成门禁。
+
+================================================================================
+J. R7（--require-each=IT）：把"IT 是不是每个都跑了"从手工数字换成跟着代码走
+================================================================================
+J-0) 为什么 R5 不够：`--min-suffix=30` 是我手抄的数
+R5 只数"报告有几份"。树里多出一个从没被跑到的 `*IT.java` 时，份数不变、R5 不红、
+也没有任何地方提醒"少了一个"。也就是说"IT 全跑到了"这句话可以是真的也可以是假的，
+而 CI 输出一模一样。R7 的分母改成"现扫 `src/test/java` 下有几个 `*IT.java`"。
+
+J-1) 真 IT 树（../w8-ci，HEAD=c37bb208 全量跑过）→ 绿，37↔37
+$ node scripts/v2/assert-surefire-ran.mjs --root=../w8-ci/server-v2 --only=feige-bootstrap       --require-each=IT --require-suffix=IT --min-suffix=30 --min-tests=150 --max-skipped=2       --since=2026-09-21T07:05:00Z
+  ✓ feige-bootstrap R7：现扫 *IT.java 37 个 → 有报告 37 个
+  ✓ feige-bootstrap  tests=188 failures=0 errors=0 skipped=2 (37 份报告)
+  合计：… / 类名后缀 "IT" 命中 37 份 / R7 现扫 *IT.java 37 个、缺报告 0 个      exit=0
+
+J-2) 红路径：往那棵树里放一个从没跑过的源文件 → R7 点名它，R5 仍绿
+$ echo 'class FreshNeverRunIT {}' > ../w8-ci/…/src/test/java/com/feige/v2/bootstrap/e2e/FreshNeverRunIT.java
+$ … 同一批参数 …
+  ✗ feige-bootstrap R7：现扫 *IT.java 38 个 → 有报告 37 个，缺 1 个
+  合计：… / 类名后缀 "IT" 命中 37 份 / R7 现扫 *IT.java 38 个、缺报告 1 个
+  ✗ R7 模块 feige-bootstrap 的源文件 com.feige.v2.bootstrap.e2e.FreshNeverRunIT 没有对应报告   exit=1
+⇒ 注意那行"类名后缀 IT 命中 37 份"：**R5 在这一刻是绿的**（37 ≥ 30），只有 R7 红。
+   这就是两条判据的分工，也是"手工份数下限"挡不住的那一族。
+   （那个假源文件跑完立刻删掉了：`ls` 确认 No such file；没留任何痕迹在那棵树上。）
+
+J-3) 自证分母 9 → 12 条
+$ node scripts/v2/assert-surefire-ran.mjs --self-test          exit=0
+ok    R7：源文件与报告一一对应时放行 → 命中 "（无）"（期望 无违规）
+ok    R7：新加的 IT 源文件没有报告 → 红 → 命中 "R7 模块 feige-bootstrap 的源文件 com.feige.v2.a.ThirdFreshIT 没有对应报告…"（期望 R7）
+ok    R7：同一棵树在只数份数的 R5 下是绿的（展品：要 R7 红且不得含 R5） → 命中 "R7 …"（期望 R7，且不得含 R5）
+自证分母：12 条场景，0 条不符
+第三条是这条判据的核心：它同时要求 **R7 命中** 且 **R5 不得出现** ——
+只写"R7 会红"是不够的，那可能只是 R5 一起红而已。
+
+================================================================================
+K. 执行面里"扫到了却没报告"的类：从静默变成点名（不 fail，因为归属不在我）
+================================================================================
+原来 `run-e2e-suite.mjs` 只对**判据面**（`W8_OWNED`）缺失说话。执行面是我三个目录现扫到的全部 `*IT`，
+里面有别人提进来的类——他们被改名、被 `-Dtest` 漏掉、被整类注释掉时，一行提示都没有，
+而输出仍然是一句"作用域自证：判据 9 个类（本轮执行面 11 个）全部有报告"。
+
+K-1) 绿路径：真 IT 树原样重算 → 那行根本不出现
+$ node scripts/v2/run-e2e-suite.mjs --recount-only --reports=../w8-ci/…/surefire-reports \
+      --expected-skips=2 --skip-reason=x
+  ✓ 作用域自证：判据 9 个类（本轮执行面 11 个）全部有报告
+  [run-e2e-suite] 通过：50 例全绿，2 条已申报跳过                        exit=0
+  （输出里没有"执行面里有 N 个类没产生报告"这一行——它只在真缺的时候才出现）
+
+K-2) 红路径（真缺）：把 36 份报告复制进临时目录，删掉一份**非 W8 拥有**的类再重算
+$ cp …/TEST-*.xml $TMPD/reports/ && rm $TMPD/reports/TEST-com.feige.v2.bootstrap.e2e.V2AdminExportE2EIT.xml
+$ node scripts/v2/run-e2e-suite.mjs --recount-only --reports=$TMPD/reports --expected-skips=2 --skip-reason=x
+  ✓ 作用域自证：判据 9 个类（本轮执行面 11 个）全部有报告
+  · 执行面里有 1 个类没产生报告（不记我账、也不替他们遮）：
+      com.feige.v2.bootstrap.e2e.V2AdminExportE2EIT
+  [run-e2e-suite] 通过：50 例全绿，2 条已申报跳过                        exit=0
+⇒ 两条读数合起来才是这条判据的形状：**缺的时候一定点名，不缺的时候绝不出现**（不是恒真的一行装饰），
+   且不改变退出码——W1 的类不见了该他们自己发现，不该由我的门禁替他们红，也不该继续没人说。
+   （复制件放在临时目录、原树 37 份报告一份没动。）

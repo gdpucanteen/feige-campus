@@ -6,10 +6,14 @@
           <span class="v2-orders__title">订单管理（V2）</span>
           <el-select v-model="bizTypeFilter" class="v2-orders__select">
             <el-option label="全部业务" value="" />
-            <el-option label="二手交易" value="SECONDHAND" />
-            <el-option label="跑腿" value="ERRAND" />
+            <el-option v-for="value in ORDER_BIZ_TYPE_DOMAIN" :key="value" :value="value"
+                       :label="bizTypeText(value)" />
           </el-select>
-          <el-input v-model="stateFilter" class="v2-orders__state" placeholder="状态，如 PAID / REFUNDING" clearable />
+          <el-select v-model="stateFilter" class="v2-orders__state" filterable>
+            <el-option label="全部状态" value="" />
+            <el-option v-for="value in ORDER_STATE_DOMAIN" :key="value" :value="value"
+                       :label="`${orderStateText(value)}（${value}）`" />
+          </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
         </div>
       </template>
@@ -124,14 +128,17 @@
  *    客户端只挡"明显超过订单金额"的那一类，可退余额（已退过一部分）由服务端裁决。
  *  - 跑腿的 FORCE_RELEASE_ESCROW 显式 503：骑手收入随完成动作自动投递结算命令，
  *    没有独立放款入口 —— 按钮对该类行禁用并给理由。
- *  - 列表的 bizType/state 不参与服务端查询，只做本地筛选并显示口径。
+ *  - 列表的 bizType/state 都进 SQL（联合派生表上 biz_type 是常量列、state 是两表各自 order_state 的别名）；
+ *    state 的值域是两台状态机的并集，所以选了"另一台机器"的状态就是空页——这不是筛不动，是真没有那种行。
  * 金额一律按 `*Minor` 整数处理：输入解析用 Number.isInteger 卡住，禁止浮点参与资金展示。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { actOnOrder, listAdminOrders } from '../../api/admin'
-import { capabilityGap, capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
+import { capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
 import {
+  ORDER_BIZ_TYPE_DOMAIN,
+  ORDER_STATE_DOMAIN,
   bizTypeText,
   formatMoneyMinor,
   formatRfc3339,
@@ -160,25 +167,22 @@ const ACTION_LABEL: Record<OrderAction, string> = {
 /** 契约/服务端都不接受浮点分：这条正则在输入框层面先把非整数拦掉。 */
 const INTEGER_MINOR = /^\d+$/
 
-const bizTypeFilter = ref('')
-const stateFilter = ref('')
+const bizTypeFilter = ref<'' | BizType>('')
+const stateFilter = ref<'' | Schemas['AdminOrderState']>('')
 
-/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
-const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/orders#bizType') !== undefined
-
-const list = useCursorList<OrderRow, { bizType?: BizType; state?: string }>({
+const list = useCursorList<OrderRow, { bizType?: BizType; state?: Schemas['AdminOrderState'] }>({
   fetchPage: (query) => listAdminOrders(query),
   filter: () => ({
-    bizType: bizTypeFilter.value === '' ? undefined : (bizTypeFilter.value as BizType),
-    state: stateFilter.value.trim() || undefined,
+    bizType: bizTypeFilter.value === '' ? undefined : bizTypeFilter.value,
+    state: stateFilter.value === '' ? undefined : stateFilter.value,
   }),
-  local: LOCAL_FILTER
-    ? (row, filter) =>
-        (!filter.bizType || row.bizType === filter.bizType)
-        && (!filter.state || row.state.toUpperCase().includes(filter.state.trim().toUpperCase()))
-    : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 bizType/state 过滤，只作用于已加载行）' : undefined,
 })
+
+/**
+ * 两枚下拉都进 SQL 了 ⇒ 改条件必须重新打服务端：本地谓词时代可以"就地把已加载行再过一遍"，
+ * 现在那样做只会让页面上的行与游标所属的条件不一致（下一页是在旧条件下排出来的）。
+ */
+watch([bizTypeFilter, stateFilter], () => void list.reload())
 
 function asRow(row: unknown): OrderRow {
   return row as OrderRow
@@ -296,7 +300,6 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
 }
 
 defineExpose({
-  LOCAL_FILTER,
   list,
   bizTypeFilter,
   stateFilter,

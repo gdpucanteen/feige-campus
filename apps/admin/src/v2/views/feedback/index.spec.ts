@@ -51,7 +51,8 @@ async function mountPage() {
 beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listFeedback.mockResolvedValue(pageBody([row()]))
-  mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'IN_PROGRESS' }))
+  // 受理后落在行上的真状态是 HANDLING（feedback_ticket.state 没有 IN_PROGRESS 那一格）
+  mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'HANDLING' }))
 })
 
 describe('反馈工单页（V2）', () => {
@@ -108,16 +109,18 @@ describe('反馈工单页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('结单：state=RESOLVED 走同一路由', async () => {
-    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'IN_PROGRESS' })]))
-    mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'RESOLVED' }))
+  it('结单：state=RESOLVED 走同一路由（已受理的工单也要按得动）', async () => {
+    // 以前这里种的是 IN_PROGRESS —— 那一格根本不会出现在行上，于是「结单」按钮对已受理工单永远不可点，
+    // 用例还全绿：真正的行状态 HANDLING 从没被测过。
+    mockAdminApi.listFeedback.mockResolvedValue(pageBody([row({ state: 'HANDLING' })]))
+    mockAdminApi.replyFeedback.mockResolvedValue(row({ state: 'CLOSED' }))
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'RESOLVED')
     wrapper.vm.reply = '问题已修复并复核'
     await wrapper.vm.confirm()
     await flushPromises()
     expect(mockAdminApi.replyFeedback).toHaveBeenCalledWith({ feedbackId: ID, reply: '问题已修复并复核', state: 'RESOLVED' })
-    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已解决'))
+    expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('已结单'))
     wrapper.unmount()
   })
 

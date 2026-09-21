@@ -2,6 +2,7 @@
  * V2 管理端视图共享格式化工具：金额（*Minor 整数运算）、时间截断、状态文案映射。
  * 只做展示格式化，不做任何业务裁决；全部为纯函数以便单测。
  */
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 /** el-tag 的 type 取值（含 primary：Element Plus 允许，用于"进行中"这类中性偏正的状态）。 */
 export type TagType = 'success' | 'warning' | 'info' | 'danger' | 'primary'
@@ -44,12 +45,24 @@ export function isRfc3339(value: string): boolean {
   return RFC3339.test(value)
 }
 
+/**
+ * 内容状态文案。两套词汇共用一张表：
+ *  - 公开读路径（契约 `ContentState`）把六个领域态折叠成五个（DRAFT/UNDER_REVIEW→PENDING_REVIEW，
+ *    HIDDEN/ARCHIVED→REMOVED），出处 `V2ContentController#toContractState`；
+ *  - 管理端列表（契约 `AdminContentState`）下发的是 `content.state` 原文，六个值都在。
+ * 未登记的值一律原文直出——翻译一个服务端写不出的状态，等于替它编一个事实。
+ */
 const CONTENT_STATE_TEXT: Record<string, string> = {
-  PENDING_REVIEW: '待审核',
+  DRAFT: '草稿',
+  UNDER_REVIEW: '待审核',
   PUBLISHED: '已发布',
+  HIDDEN: '已下架',
+  DELETED: '已删除',
+  ARCHIVED: '已归档',
+  // 公开读路径折叠后的词汇（小程序/详情接口走这一套）
+  PENDING_REVIEW: '待审核',
   FOLDED: '已折叠',
   REMOVED: '已移除',
-  DELETED: '已删除',
 }
 
 export function contentStateText(state: string | undefined): string {
@@ -57,11 +70,15 @@ export function contentStateText(state: string | undefined): string {
 }
 
 const CONTENT_STATE_TAG: Record<string, TagType> = {
-  PENDING_REVIEW: 'warning',
+  DRAFT: 'info',
+  UNDER_REVIEW: 'warning',
   PUBLISHED: 'success',
+  HIDDEN: 'danger',
+  DELETED: 'danger',
+  ARCHIVED: 'info',
+  PENDING_REVIEW: 'warning',
   FOLDED: 'info',
   REMOVED: 'danger',
-  DELETED: 'danger',
 }
 
 export function contentStateTag(state: string | undefined): TagType {
@@ -106,11 +123,31 @@ export function bizTypeText(bizType: string): string {
 /** 所有映射函数的入参都收成 `string | undefined`：列表行来自服务端，缺字段就是缺，
  *  不能靠调用方每个 `?? ''` 兜一遍——空值本身就是要显示成「—」的事实。 */
 
+/**
+ * "发布类"状态文案：一张表服务四张不同的列（announcement / activity / page_template / board）。
+ * 四列的真值域不一样（契约里是四枚独立枚举），所以这里取并集；关键约束是
+ * <b>只登记服务端真写得出的值</b>——`OFFLINE` 就是历史遗留的一个编造值：
+ * 公告到期写 EXPIRED、主动撤回写 WITHDRAWN，全仓没有任何一处写 OFFLINE。
+ */
 const RELEASE_STATE_TEXT: Record<string, string> = {
   DRAFT: '草稿',
   PUBLISHED: '已发布',
   OFFLINE: '已下线',
   ROLLED_BACK: '已回滚',
+  // announcement.state
+  EXPIRED: '已到期',
+  WITHDRAWN: '已撤回',
+  // activity.state（V7 列声明域；活动当前无写入用例）
+  OPEN: '进行中',
+  FULL: '已满员',
+  CLOSED: '已结束',
+  CANCELLED: '已取消',
+  SETTLED: '已结算',
+  // page_template.state
+  ARCHIVED: '已归档',
+  // board：active 位推导
+  ACTIVE: '启用',
+  INACTIVE: '停用',
 }
 
 export function releaseStateText(state: string | undefined): string {
@@ -176,56 +213,93 @@ export function contentKindText(kind: string | undefined): string {
   return kind ? CONTENT_KIND_TEXT[kind] ?? kind : '—'
 }
 
-/** 订单状态是自由字符串（两套状态机共用一列），未登记的原文直出，不做"看起来对"的翻译。 */
+/**
+ * 订单状态：两台状态机共用一列（`secondhand_order.order_state` ⋃ `errand_order.order_state`），
+ * 值域 = {@code AdminOrderState}（TradeOrderState ⋃ ErrandOrderState，二手在前）。
+ * 退款与结算<b>不在这一列</b>：它们各有自己的列（payment_state 与 settlement_state），
+ * 所以原先这里的 PAYING、AWAITING_ACCEPT、REFUND_REQUESTED、REFUNDING、REFUNDED、SETTLED
+ * 六格是 V1 遗留的编造值——
+ * 按它们筛服务端会返回空集，按它们显示会把不存在的状态说成事实。未登记的原文直出。
+ */
 const ORDER_STATE_TEXT: Record<string, string> = {
+  // 二手
   CREATED: '待支付',
-  PAYING: '支付中',
+  RESERVED: '已占单',
   PAID: '已支付',
-  AWAITING_ACCEPT: '待接单',
-  ACCEPTED: '已接单',
-  PICKED_UP: '已取货',
-  DELIVERED: '已送达',
   SHIPPED: '已发货',
   COMPLETED: '已完成',
   CANCELLED: '已取消',
   CLOSED: '已关闭',
-  REFUND_REQUESTED: '申请退款',
-  REFUNDING: '退款中',
-  REFUNDED: '已退款',
-  SETTLED: '已结算',
+  // 跑腿（PAID/COMPLETED/CANCELLED/CREATED 与二手同名）
+  ACCEPTED: '已接单',
+  PICKED_UP: '已取货',
+  DELIVERED: '已送达',
+  EXPIRED: '已超时',
 }
 
 export function orderStateText(state: string | undefined): string {
   return state ? ORDER_STATE_TEXT[state] ?? state : '—'
 }
 
+/** 颜色跟着 ORDER_STATE_TEXT 的真值域走（理由同那张表）。 */
 const ORDER_STATE_TAG: Record<string, TagType> = {
   CREATED: 'info',
-  PAYING: 'warning',
+  RESERVED: 'warning',
   PAID: 'success',
-  AWAITING_ACCEPT: 'warning',
-  ACCEPTED: 'primary',
-  PICKED_UP: 'primary',
-  DELIVERED: 'success',
   SHIPPED: 'primary',
   COMPLETED: 'success',
   CANCELLED: 'info',
   CLOSED: 'info',
-  REFUND_REQUESTED: 'warning',
-  REFUNDING: 'warning',
-  REFUNDED: 'danger',
-  SETTLED: 'success',
+  ACCEPTED: 'primary',
+  PICKED_UP: 'primary',
+  DELIVERED: 'success',
+  EXPIRED: 'danger',
 }
 
 export function orderStateTag(state: string | undefined): TagType {
   return state ? ORDER_STATE_TAG[state] ?? 'info' : 'info'
 }
 
+/**
+ * 评价状态：`course_rating.state` 只有三格（PUBLISHED/HIDDEN/DELETED，出处
+ * platform/rating/CourseRating 常量）。原先这里跟内容共用一张表并按契约的 `ContentState`
+ * 提供"待审核/已移除"，两格都是评价这台状态机里没有的——被拒的评价没有"驳回"态，管理员隐藏写的是 HIDDEN。
+ */
+const RATING_STATE_TEXT: Record<string, string> = {
+  PUBLISHED: '已发布',
+  HIDDEN: '已隐藏',
+  DELETED: '已删除',
+}
+
+export function ratingStateText(state: string | undefined): string {
+  return state ? RATING_STATE_TEXT[state] ?? state : '—'
+}
+
+const RATING_STATE_TAG: Record<string, TagType> = {
+  PUBLISHED: 'success',
+  HIDDEN: 'warning',
+  DELETED: 'danger',
+}
+
+export function ratingStateTag(state: string | undefined): TagType {
+  return state ? RATING_STATE_TAG[state] ?? 'info' : 'info'
+}
+
+/**
+ * 反馈工单状态文案。行上真能出现的只有前三格（`feedback_ticket.state` = OPEN/HANDLING/CLOSED，
+ * 出处 platform/operation/FeedbackTicket 常量）；后三格是**动作入参**的词汇
+ * （契约 `FeedbackReplyRequest.state` = IN_PROGRESS/RESOLVED/REJECTED），只在弹窗标题里用到，
+ * 绝不会出现在列表行上——服务端把 RESOLVED 与 REJECTED 收敛成同一个 CLOSED（能力登记表那条就是它）。
+ */
 const FEEDBACK_STATE_TEXT: Record<string, string> = {
   OPEN: '待处理',
+  HANDLING: '处理中',
+  CLOSED: '已结单',
+  // 下面三格是**动作入参**的词汇，且给的是它落库之后那一格的中文：受理后行上就是 HANDLING，
+  // 结单后就是 CLOSED —— 不给 RESOLVED/REJECTED 编两种说法，服务端把两者收敛成了同一个事实。
   IN_PROGRESS: '处理中',
-  RESOLVED: '已解决',
-  REJECTED: '已驳回',
+  RESOLVED: '已结单',
+  REJECTED: '已结单',
 }
 
 export function feedbackStateText(state: string | undefined): string {
@@ -234,6 +308,9 @@ export function feedbackStateText(state: string | undefined): string {
 
 const FEEDBACK_STATE_TAG: Record<string, TagType> = {
   OPEN: 'warning',
+  HANDLING: 'primary',
+  CLOSED: 'success',
+  // 下面三格是动作入参词汇，行上不会出现（见 FEEDBACK_STATE_TEXT 的说明）
   IN_PROGRESS: 'primary',
   RESOLVED: 'success',
   REJECTED: 'info',
@@ -357,3 +434,69 @@ export function formatBps(value: number | undefined, divisor: 100 | 1000): strin
 export function maskedOrDash(value: string | undefined): string {
   return value === undefined || value === '' ? '—' : value
 }
+
+/* ------------------------------------------------------------------ 列表筛选的值域 */
+
+/**
+ * 各张状态下拉的候选值，类型直接取契约生成的联合类型 ⇒ **写一个服务端写不出的状态会在
+ * `check:ts` 阶段就失败**，而不是到运行时变成一个"筛得动但永远空"的选项。
+ *
+ * 为什么不在页面里各写一份：本切片之前六条路由里有四条的选项是照着手感敲的字符串
+ * （activities 的 PUBLISHED/OFFLINE、feedback 的 RESOLVED/REJECTED、ratings 的 REMOVED、
+ * announcements 的 OFFLINE），而 state 参数接进 SQL 之后，这些值不再被本地谓词"蒙对"，
+ * 而是变成一个诚实的空页。集中一份 + 类型钉住，才有地方放那条"域外值 400"的对照断言。
+ */
+type AdminSchemas = components['schemas']
+
+export const CONTENT_STATE_DOMAIN: readonly AdminSchemas['AdminContentState'][] = [
+  'DRAFT', 'UNDER_REVIEW', 'PUBLISHED', 'HIDDEN', 'DELETED', 'ARCHIVED',
+]
+
+export const ANNOUNCEMENT_STATE_DOMAIN: readonly AdminSchemas['AdminAnnouncementState'][] = [
+  'DRAFT', 'PUBLISHED', 'EXPIRED', 'WITHDRAWN',
+]
+
+export const PAGE_STATE_DOMAIN: readonly AdminSchemas['AdminPageState'][] = [
+  'DRAFT', 'PUBLISHED', 'ARCHIVED',
+]
+
+/** 活动没有任何写入用例（`POST /admin/activities` 恒 503），这张队列在生产里必然为空。 */
+export const ACTIVITY_STATE_DOMAIN: readonly AdminSchemas['AdminActivityState'][] = [
+  'DRAFT', 'OPEN', 'FULL', 'CLOSED', 'CANCELLED', 'SETTLED',
+]
+
+export const FEEDBACK_STATE_DOMAIN: readonly AdminSchemas['AdminFeedbackState'][] = [
+  'OPEN', 'HANDLING', 'CLOSED',
+]
+
+export const RATING_STATE_DOMAIN: readonly AdminSchemas['AdminRatingState'][] = [
+  'PUBLISHED', 'HIDDEN', 'DELETED',
+]
+
+/** 两台状态机共用一列：并集，按 bizType 收窄才有意义（值合法但属于另一台机器时就是空集）。 */
+export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
+  'CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED',
+  'ACCEPTED', 'PICKED_UP', 'DELIVERED', 'EXPIRED',
+]
+
+export const ORDER_BIZ_TYPE_DOMAIN: readonly AdminSchemas['AdminOrderRecord']['bizType'][] = [
+  'SECONDHAND', 'ERRAND',
+]
+
+/**
+ * 审计结论的筛选值域：服务端把参数直接绑到端口枚举 `OperationAuditGateway.StateFilter`，
+ * 域外值是 Spring 的 400。响应枚举 `AuditLog.state` 比它多一格 FAILED（今天没有写入方），
+ * 所以这一张下拉**故意少一项**——按一个库里写不出来的值筛，等于替没发生过的事出具"查过了"。
+ */
+export const AUDIT_FILTER_STATE_DOMAIN: readonly AdminSchemas['AdminAuditFilterState'][] = [
+  'APPLIED', 'DENIED', 'UNKNOWN',
+]
+
+/**
+ * 认证状态的候选值：这一枚枚举是公开侧与管理员侧共用的事实（`VerificationStatus`），
+ * 不是管理端某一列的取值域，所以它不进 F 段的 Admin*State 对账，只由类型钉住
+ *（契约改值 ⇒ `check:ts` 红）＋用户页的 option 整排相等断言。
+ */
+export const VERIFICATION_STATUS_DOMAIN: readonly AdminSchemas['VerificationStatus'][] = [
+  'UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED',
+]

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -12,6 +13,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.StreamSupport;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.feige.v2.contracts.event.EventKind;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -265,6 +267,93 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                 .isEqualTo("not-a-sealed-payload");
         assertThat(count("SELECT COUNT(*) FROM inbox_event WHERE event_id = ?", eventId))
                 .as("畸形报文不可能建立 Inbox 事实").isZero();
+    }
+
+    /**
+     * 死信必须按分类 1:1 落到自己那条 DLQ（台账 §66）。
+     *
+     * <p>{@code feige.v2.dlx} 曾经是 {@code fanout} 且 8 条绑定的路由键全为空串——fanout 无条件
+     * 忽略路由键、把消息投给每一条绑定，本轮在隔离节点实测"1 条死信 → 8 条 DLQ 各 1 份副本"。
+     * 代价不只是存储：资金事件的原件会同时躺在搜索/统计等 7 条与它无关的队列里（重放只按
+     * 自己那条 DLQ 找，其余 7 份永远没人清），而 {@code V2DlqNotEmpty} 按 {@code feige.v2.*.dlq}
+     * 正则覆盖全部死信队列，于是同一次死信叫醒 8 次。
+     *
+     * <p>判据<b>不数队列深度</b>：同一颗 broker 里别的用例也在死信，按深度判会把别人的读数算成
+     * 自己的（§51.8 栽过的同一类坑）。改成按 event-id 逐条 DLQ 认领——8 个分类各投 1 条，
+     * 每条只允许出现在"它自己那条 DLQ"。扫描时看过的每条都用 {@code nack(requeue=true)} 放回，
+     * 所以这条用例既不销毁别人的原件，也不依赖别人的原件不在。
+     *
+     * <p>投的是"畸形报文 + TTL=1ms"：broker 到期、真容器 nack、本用例自己 nack 三条路都以同一
+     * 分类收尾，谁先到 DLX 都算。刻意不写成"该队列今天没有消费者"——那样将来给 money/ai
+     * 接上消费者，这条用例会变成一条靠时序才绿的用例。
+     */
+    @Test
+    @DisplayName("死信按分类 1:1：8 个分类各死信一次，原件只出现在自己那条 DLQ")
+    @Timeout(value = 180, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void eachDeadLetterLandsInExactlyItsOwnQueue() throws Exception {
+        Map<String, EventKind.Category> ownerOfEventId = new LinkedHashMap<>();
+        try (Connection connection = rabbitConnectionFactory.createConnection();
+             com.rabbitmq.client.Channel channel = connection.createChannel(false)) {
+            for (EventKind.Category category : EventKind.Category.values()) {
+                String eventId = java.util.UUID.randomUUID().toString();
+                channel.basicPublish("", category.queueName(),
+                        new com.rabbitmq.client.AMQP.BasicProperties.Builder()
+                                .headers(Map.of(com.feige.v2.infrastructure.rabbit.RabbitEventPublisher
+                                        .HEADER_EVENT_ID, eventId))
+                                // 队列上挂着 x-dead-letter-exchange：TTL 到期就由 broker 按队列参数投出去，
+                                // 不需要有人先消费它。投递侧的畸形报文头保证"真被消费者抢到了也只进同一条 DLQ"。
+                                .expiration("1")
+                                .deliveryMode(2)
+                                .build(),
+                        "not-a-sealed-payload".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                ownerOfEventId.put(eventId, category);
+            }
+        }
+        assertThat(ownerOfEventId).as("分母必须是 8 个分类，少一个就有分类没被判到")
+                .hasSize(EventKind.Category.values().length);
+
+        Map<String, java.util.Set<String>> queuesHolding = new LinkedHashMap<>();
+        ownerOfEventId.keySet().forEach(id -> queuesHolding.put(id, new java.util.LinkedHashSet<>()));
+        awaitUntil("8 条死信原件都要能在某条 DLQ 里被认领到（不能有一条永远不出现）",
+                () -> {
+                    scanAllDeadLetterQueues(queuesHolding);
+                    return queuesHolding.values().stream().noneMatch(java.util.Set::isEmpty);
+                },
+                "SELECT event_id, state, consumer_group FROM inbox_event ORDER BY first_seen_at DESC LIMIT 5");
+        // 全部命中之后再扫一轮：fanout 的副本是同一次路由动作产生的，理论上不会迟到，
+        // 但"只在自己那条"这条判据不能建立在"我扫的那一刻恰好没有"上。
+        scanAllDeadLetterQueues(queuesHolding);
+
+        queuesHolding.forEach((eventId, queues) -> assertThat(queues)
+                .as("原件 %s（分类 %s）出现在这些 DLQ 里；期望且只期望它自己那一条 %s",
+                        eventId, ownerOfEventId.get(eventId), ownerOfEventId.get(eventId).deadLetterQueueName())
+                .containsExactly(ownerOfEventId.get(eventId).deadLetterQueueName()));
+    }
+
+    /** 逐条 DLQ 非破坏性扫描：认领目标 event-id，看过的每条都 nack(requeue=true) 放回原队列。 */
+    private void scanAllDeadLetterQueues(Map<String, java.util.Set<String>> queuesHolding) {
+        try (Connection connection = rabbitConnectionFactory.createConnection()) {
+            com.rabbitmq.client.Channel channel = connection.createChannel(false);
+            for (EventKind.Category category : EventKind.Category.values()) {
+                String queue = category.deadLetterQueueName();
+                for (int pick = 0; pick < 40; pick++) {
+                    com.rabbitmq.client.GetResponse got = channel.basicGet(queue, false);
+                    if (got == null) {
+                        break;
+                    }
+                    String seenId = headerOf(got,
+                            com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_ID);
+                    java.util.Set<String> buckets = queuesHolding.get(seenId);
+                    if (buckets != null) {
+                        buckets.add(queue);
+                    }
+                    channel.basicNack(got.getEnvelope().getDeliveryTag(), false, true);
+                }
+            }
+            channel.close();
+        } catch (Exception ex) {
+            throw new IllegalStateException("扫描死信队列失败（判据宁可红也不要在异常上假装通过）", ex);
+        }
     }
 
     /**

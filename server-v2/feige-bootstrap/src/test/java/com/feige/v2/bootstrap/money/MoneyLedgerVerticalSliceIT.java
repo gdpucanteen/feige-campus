@@ -13,7 +13,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -83,7 +82,10 @@ class MoneyLedgerVerticalSliceIT {
         DriverManagerDataSource dataSource = V2TestSchemas.dataSource(MYSQL);
         assertThat(V2TestSchemas.migrate(dataSource)).as("迁移（含 V15）必须真的执行过").isPositive();
         jdbc = new JdbcTemplate(dataSource);
-        var dsl = DSL.using(dataSource, org.jooq.SQLDialect.MYSQL);
+        // 事务边界必须与生产同构（见 V2TestSchemas.transactionalDsl 的四种装配实测）：
+        // 原来这里写的是 DSL.using(dataSource, SQLDialect.MYSQL)，那条装配下 JooqUnitOfWork#inTransaction
+        // 根本不回滚，本类凡是"要么全成要么全无"的判据（含并发冻结用例）都是空转。
+        var dsl = V2TestSchemas.transactionalDsl(dataSource);
         TimeProvider time = TimeProvider.system();
         ledger = new JooqLedgerRepository(dsl, new CursorCodec(CURSOR_SECRET, Duration.ofMinutes(30)), time);
         wallets = new JooqWalletRepository(dsl, time);
@@ -214,6 +216,96 @@ class MoneyLedgerVerticalSliceIT {
         assertThat(rows).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("同账户双槽位的一笔转移（提现冻结那种 AVAILABLE→FROZEN）：一行只有一个 version 列，必须一条 UPDATE 落地")
+    void sameAccountTwoSlotTransferLandsOnOneRowUpdate() {
+        Setup setup = openAccounts();
+        seedWalletBalance(setup, setup.walletId(), Money.ofCnyMinor(3_000L));
+        AccountSlot available = new AccountSlot(setup.walletId(), LedgerBalanceSlot.AVAILABLE);
+        AccountSlot frozen = new AccountSlot(setup.walletId(), LedgerBalanceSlot.FROZEN);
+
+        LedgerApplicationService.PostResult posted = ledgerApp.post("it:freeze:" + setup.walletId(), TENANT,
+                freezeLegs(setup.walletId(), Money.ofCnyMinor(1_200L)), null);
+
+        assertThat(posted.appliedNow())
+                .as("冻结分录必须落地：真库里 ledger_account 一行只有一列 version，同批两条槽位各发一条带版本谓词的 UPDATE，"
+                        + "第一条把版本推走后第二条恒 0 行受影响")
+                .isTrue();
+        var balances = ledger.balancesOf(List.of(available, frozen));
+        assertThat(balances.get(available).balance()).isEqualTo(Money.ofCnyMinor(1_800L));
+        assertThat(balances.get(frozen).balance()).isEqualTo(Money.ofCnyMinor(1_200L));
+        assertThat(balances.get(frozen).checkpointVersion())
+                .as("两个槽位读的是同一行 ⇒ 检查点版本必须相同（替身以前给的是各自独立的两套号）")
+                .isEqualTo(balances.get(available).checkpointVersion());
+
+        Long rowVersion = jdbc.queryForObject("select version from ledger_account where id = ?", Long.class,
+                UuidBytes.toBytes(setup.walletId().uuid()));
+        assertThat(rowVersion)
+                .as("开户 0 → 注资 1 → 冻结 1（同一批两槽位只推一次版本）").isEqualTo(2L);
+        Integer entries = jdbc.queryForObject("select count(*) from money_ledger_entry where business_event_id = ?",
+                Integer.class, "it:freeze:" + setup.walletId());
+        assertThat(entries).as("两条分录同批落地，不是只落一条").isEqualTo(2);
+
+        LedgerAccount.DerivedBalances derived = ledgerApp.deriveBalances(setup.walletId());
+        assertThat(derived.chainBroken())
+                .as("同一账户同一槽位有两条分录（注资 credit + 冻结 debit）时，独立重算必须还能走出完整链；"
+                        + "差异原文=%s、重算可用=%s、重算冻结=%s",
+                        derived.violation(), derived.available(), derived.frozen())
+                .isFalse();
+        assertThat(derived.available()).isEqualTo(Money.ofCnyMinor(1_800L));
+        assertThat(derived.frozen()).isEqualTo(Money.ofCnyMinor(1_200L));
+    }
+
+    @Test
+    @DisplayName("同账户三笔并发冻结：每笔都必须算新事实，检查点逐笔推进，谁都不许被报成重放")
+    void concurrentFreezesOnOneAccountAllLand() throws Exception {
+        Setup setup = openAccounts();
+        seedWalletBalance(setup, setup.walletId(), Money.ofCnyMinor(3_000L));
+        AccountSlot available = new AccountSlot(setup.walletId(), LedgerBalanceSlot.AVAILABLE);
+        AccountSlot frozen = new AccountSlot(setup.walletId(), LedgerBalanceSlot.FROZEN);
+
+        // 三个线程共用同一个 ledgerApp（= 生产形态：一个 DSLContext、一个 JooqUnitOfWork Bean），
+        // 事务连接由 ThreadLocalTransactionProvider 按线程绑定，所以这里跑的是真并发而不是串行。
+        int threads = 3;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        var futures = IntStream.range(0, threads)
+                .mapToObj(index -> pool.submit(() -> {
+                    await(start);
+                    return ledgerApp.post("it:cfreeze:" + index + ":" + setup.walletId(), TENANT,
+                            freezeLegs(setup.walletId(), Money.ofCnyMinor(100L)), null).appliedNow();
+                }))
+                .toList();
+        start.countDown();
+        List<Boolean> applied = new java.util.ArrayList<>();
+        for (var future : futures) {
+            applied.add(future.get(60, TimeUnit.SECONDS));
+        }
+        pool.shutdownNow();
+
+        assertThat(applied)
+                .as("三笔并发冻结每一笔都必须是新事实：任何一笔把别人已提交的分录读成重放，就是资金事实被吞掉")
+                .containsExactly(true, true, true);
+        var balances = ledger.balancesOf(List.of(available, frozen));
+        assertThat(balances.get(frozen).balance()).isEqualTo(Money.ofCnyMinor(300L));
+        assertThat(balances.get(available).balance()).isEqualTo(Money.ofCnyMinor(2_700L));
+        Long rowVersion = jdbc.queryForObject("select version from ledger_account where id = ?", Long.class,
+                UuidBytes.toBytes(setup.walletId().uuid()));
+        assertThat(rowVersion).as("开户 0 → 注资 1 → 三笔冻结各推一次版本").isEqualTo(4L);
+        for (int index = 0; index < threads; index++) {
+            Integer rows = jdbc.queryForObject(
+                    "select count(*) from money_ledger_entry where business_event_id = ?", Integer.class,
+                    "it:cfreeze:" + index + ":" + setup.walletId());
+            assertThat(rows).as("第 " + index + " 笔恰好两条分录，没有半提交的残留").isEqualTo(2);
+        }
+        LedgerAccount.DerivedBalances derived = ledgerApp.deriveBalances(setup.walletId());
+        assertThat(derived.chainBroken())
+                .as("并发后余额链必须仍然完整；差异原文=%s，重算出的可用=%s、冻结=%s、分录条数=%d",
+                        derived.violation(), derived.available(), derived.frozen(), derived.entryCount())
+                .isFalse();
+        assertThat(derived.available()).as("独立重算与检查点必须一致（对账侧的真相就是这一份）")
+                .isEqualTo(Money.ofCnyMinor(2_700L));
+    }
     // ---------------------------------------------------------------- 工具
 
     private record Setup(PublicId walletId, PublicId cashId) {
@@ -235,6 +327,19 @@ class MoneyLedgerVerticalSliceIT {
                         LedgerBalanceSlot.AVAILABLE, amount, LedgerSourceType.TOP_UP, setup.walletId(), null),
                 new LedgerLeg(setup.walletId(), LedgerDirection.CREDIT,
                         LedgerBalanceSlot.AVAILABLE, amount, LedgerSourceType.TOP_UP, setup.walletId(), null));
+    }
+
+    /**
+     * 与 {@code WalletApplicationService#freezeLegs} 同形的两条腿：<b>同一账户</b>的
+     * AVAILABLE 减、FROZEN 增（提现冻结就是这一笔）。两腿共用一行 {@code ledger_account}，
+     * 因此它们共用那唯一的一列 {@code version}。
+     */
+    private List<LedgerLeg> freezeLegs(PublicId walletId, Money amount) {
+        return List.of(
+                new LedgerLeg(walletId, LedgerDirection.DEBIT,
+                        LedgerBalanceSlot.AVAILABLE, amount, LedgerSourceType.FREEZE, walletId, null),
+                new LedgerLeg(walletId, LedgerDirection.CREDIT,
+                        LedgerBalanceSlot.FROZEN, amount, LedgerSourceType.FREEZE, walletId, null));
     }
 
     /** 绕过用例直接给钱包注资（只在本 IT 的准备阶段使用）：走真实 post 通道保证投影一致。 */

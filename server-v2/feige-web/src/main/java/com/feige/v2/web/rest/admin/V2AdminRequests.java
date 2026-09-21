@@ -33,6 +33,19 @@ final class V2AdminRequests {
         return actor;
     }
 
+    /**
+     * 契约 {@code x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]} 的那一档：内容版主与财务运营不在此档。
+     * {@link #administrator} 按 {@code administrative()} 放行四个角色，对这一档的动作为宽。
+     */
+    static ActiveTenant schoolAdministrator(HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        if (!actor.role().schoolAdministrator()) {
+            throw ErrorCode.ACCESS_DENIED.of("该动作仅 SCHOOL_ADMIN/PLATFORM_ADMIN 可执行，当前角色: "
+                    + actor.role());
+        }
+        return actor;
+    }
+
     /** 订单/导出等资金敏感队列：契约 x-roles 不含 MODERATOR，比 {@link #administrator} 更窄。 */
     static ActiveTenant moneyOperator(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);

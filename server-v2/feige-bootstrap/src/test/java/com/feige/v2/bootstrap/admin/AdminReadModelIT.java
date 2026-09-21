@@ -833,4 +833,129 @@ class AdminReadModelIT {
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 
+    // ------------------------------------------------ C4 切片三：值域收口之后，剩下的参数真的进 SQL
+
+    @Test
+    @DisplayName("reviewOnly 落在 state 那一列上：三行都有送审时刻，队列里只有 UNDER_REVIEW 那一行")
+    void reviewOnlyIsTheQueueStateNotTheSubmittedStamp() {
+        long tenant = 7421L;
+        PublicId queued = insertFlaggedContent(tenant, "UNDER_REVIEW", false, false);
+        PublicId published = insertFlaggedContent(tenant, "PUBLISHED", true, true);
+        PublicId draft = insertFlaggedContent(tenant, "DRAFT", false, false);
+        AdminReadGateway.TenantScoped scope = AdminReadGateway.TenantScoped.self(tenant, OPERATOR);
+
+        List<AdminRow> queue = read.list(scope, "content", null, 20,
+                new AdminReadGateway.AdminFilter(null, null, null, Boolean.TRUE)).items();
+        assertThat(recordIds(queue))
+                .as("submittedAt 三行都有：按它筛会把已发布历史与草稿一起算成待审队列（前端旧谓词就是这么写的）")
+                .containsExactly(queued.value());
+
+        assertThat(recordIds(read.list(scope, "content", null, 20,
+                new AdminReadGateway.AdminFilter("PUBLISHED", null, null, null)).items()))
+                .as("单独给 state 时它照旧生效")
+                .containsExactly(published.value());
+        assertThat(recordIds(read.list(scope, "content", null, 20,
+                new AdminReadGateway.AdminFilter("PUBLISHED", null, null, Boolean.TRUE)).items()))
+                .as("state 与 reviewOnly 同时给出是 AND：两个队列条件互斥时结果就是空集，不是「哪一个都不筛」")
+                .isEmpty();
+        assertThat(recordIds(read.list(scope, "content", null, 20, AdminReadGateway.AdminFilter.none()).items()))
+                .containsExactlyInAnyOrder(queued.value(), published.value(), draft.value());
+
+        AdminRow flags = onlyRow(read.list(scope, "content", null, 20, AdminReadGateway.AdminFilter.none()).items(),
+                published);
+        assertThat(field(flags, "pinned")).as("置顶是 V1 标志位列，不下发就没法决定给 TOP 还是 UNTOP").isEqualTo("true");
+        assertThat(field(flags, "collapsed")).isEqualTo("true");
+        assertThat(field(onlyRow(read.list(scope, "content", null, 20, AdminReadGateway.AdminFilter.none()).items(),
+                queued), "collapsed")).as("未折叠的行下发 false，不是缺字段").isEqualTo("false");
+
+        // 契约旧枚举里的值在真库上必然筛不出东西——这正是 Web 边界要先把它判成 400 的理由
+        assertThat(recordIds(read.list(scope, "content", null, 20,
+                new AdminReadGateway.AdminFilter("PENDING_REVIEW", null, null, null)).items()))
+                .as("content.state 里没有 PENDING_REVIEW 那一格（它是公开读路径折叠出来的词）")
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("订单的两枚筛选真的进联合表两侧：bizType 收窄到一张表，合法但属于另一台机器的 state 是空集")
+    void orderFiltersApplyToBothSidesOfTheUnion() {
+        long tenant = 7422L;
+        PublicId secondhand = insertSecondhandOrder(tenant, PublicId.random(), PublicId.random());
+        PublicId errand = insertErrandOrder(tenant, PublicId.random(), PublicId.random());
+        AdminReadGateway.TenantScoped scope = AdminReadGateway.TenantScoped.self(tenant, OPERATOR);
+
+        assertThat(recordIds(read.list(scope, "order", null, 20, AdminReadGateway.AdminFilter.none()).items()))
+                .as("两表并成一集：不带筛选时二手与跑腿都在").containsExactlyInAnyOrder(secondhand.value(), errand.value());
+        assertThat(recordIds(read.list(scope, "order", null, 20,
+                new AdminReadGateway.AdminFilter(null, null, "ERRAND", null)).items()))
+                .containsExactly(errand.value());
+        assertThat(recordIds(read.list(scope, "order", null, 20,
+                new AdminReadGateway.AdminFilter(null, null, "SECONDHAND", null)).items()))
+                .containsExactly(secondhand.value());
+        // 夹具种的二手是 PAID、跑腿是 ACCEPTED：按 PAID 筛只剩二手那行，按 ACCEPTED 筛只剩跑腿那行
+        assertThat(recordIds(read.list(scope, "order", null, 20,
+                new AdminReadGateway.AdminFilter("PAID", null, null, null)).items()))
+                .containsExactly(secondhand.value());
+        assertThat(recordIds(read.list(scope, "order", null, 20,
+                new AdminReadGateway.AdminFilter("ACCEPTED", null, "SECONDHAND", null)).items()))
+                .as("值合法但属于另一台状态机：空集是真事实，不是筛不动")
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("课程关键字搜 name/code 两列明文，% 与 _ 按字面量，且大小写不敏感")
+    void courseKeywordSearchesThePlaintextColumns() {
+        long tenant = 7423L;
+        PublicId named = insertCourse(tenant, "MATH-101", "高等数学 A（上）");
+        PublicId literal = insertCourse(tenant, "MATH_102", "100% 通过率的课");
+        AdminReadGateway.TenantScoped scope = AdminReadGateway.TenantScoped.self(tenant, OPERATOR);
+
+        assertThat(recordIds(listCourses(scope, "高等"))).containsExactly(named.value());
+        assertThat(recordIds(listCourses(scope, "MATH-101"))).as("code 也是明文可搜列").containsExactly(named.value());
+        assertThat(recordIds(listCourses(scope, "math-101")))
+                .as("列的排序规则不分大小写：管理员手打小写也该命中（这是 MySQL 默认 collation 的事实，钉在这里）")
+                .containsExactly(named.value());
+        // 下面两条是转义的牙齿：不转义时 % 会把全表捞出来、_ 会把 MATH-101 也命中
+        assertThat(recordIds(listCourses(scope, "100%"))).containsExactly(literal.value());
+        assertThat(recordIds(listCourses(scope, "MATH_10"))).containsExactly(literal.value());
+        assertThat(recordIds(listCourses(scope, "   高等   "))).as("两端空白先 trim").containsExactly(named.value());
+        assertThat(recordIds(listCourses(scope, "不存在的关键字"))).isEmpty();
+
+        // 用户表的 phone 是 HMAC 索引（掩码列）：给它开 LIKE 等于允许把"猜一个完整手机号"变成一次查询
+        assertThatThrownBy(() -> read.list(AdminReadGateway.TenantScoped.self(tenant, OPERATOR), "user",
+                null, 20, new AdminReadGateway.AdminFilter(null, "138", null, null)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(failure -> ((V2Exception) failure).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    private static List<AdminRow> listCourses(AdminReadGateway.TenantScoped scope, String keyword) {
+        return read.list(scope, "course", null, 20,
+                new AdminReadGateway.AdminFilter(null, keyword, null, null)).items();
+    }
+
+    private static List<String> recordIds(List<AdminRow> rows) {
+        return rows.stream().map(row -> row.recordId().value()).toList();
+    }
+
+    /** 标志位列（pinned/collapsed）+ 状态可指定的内容行：三行都带 submitted_at，好让"队列≠送审时刻"可证。 */
+    private static PublicId insertFlaggedContent(long tenantId, String state, boolean pinned, boolean collapsed) {
+        PublicId id = PublicId.random();
+        jdbc.update("INSERT INTO content (id, tenant_id, author_id, kind, state, title, visibility, anonymous,"
+                + " author_verification, policy_version, reply_policy, pinned, collapsed, version, submitted_at,"
+                + " created_at, updated_at)"
+                + " VALUES (?, ?, ?, 'POST', ?, '切片三种的内容', 'SCHOOL_ONLY', 0, 'VERIFIED', 1, 'ANYONE',"
+                + " ?, ?, 1, ?, ?, ?)",
+                bytes(id), tenantId, bytes(PublicId.random()), state, pinned ? 1 : 0, collapsed ? 1 : 0,
+                utc(T0.plusSeconds(600)), utc(T0), utc(T0));
+        return id;
+    }
+
+    private static PublicId insertCourse(long tenantId, String code, String name) {
+        PublicId id = PublicId.random();
+        jdbc.update("INSERT INTO course (id, tenant_id, code, name, source, version, created_at)"
+                        + " VALUES (?, ?, ?, ?, 'MANUAL', 1, ?)",
+                bytes(id), tenantId, code, name, utc(T0));
+        return id;
+    }
+
 }

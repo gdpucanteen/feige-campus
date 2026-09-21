@@ -63,10 +63,17 @@ import com.feige.v2.money.port.WalletRepository;
  * <p>刻意复刻真库的三条硬约束，否则测试会给出虚假的安全感：
  * <ul>
  *   <li>{@code businessEventId} 唯一索引（+ 内容指纹，区分重放与冲突）；</li>
- *   <li>余额检查点 version 的条件更新（CAS 失败即 {@code OPTIMISTIC_LOCK_CONFLICT}）；</li>
+ *   <li>余额检查点 version 的条件更新（CAS 失败即 {@code OPTIMISTIC_LOCK_CONFLICT}）。
+ *       <b>版本按"账户行"记，不按槽位记</b>：真库里 {@code ledger_account} 一行同时放
+ *       {@code balance_minor} 与 {@code frozen_minor}，却只有<b>一列</b> {@code version}。
+ *       早先这里给 AVAILABLE/FROZEN 各发一套版本号，于是"同账户双槽位"的分录
+ *       （提现冻结 {@code AVAILABLE→FROZEN}）在 1600+ 例单测里全绿，而真库里它的两条 UPDATE
+ *       必然第二条 0 行受影响（见 {@code MoneyLedgerVerticalSliceIT} 的那条真库用例）。</li>
  *   <li>仓储在写入前<b>独立重算</b>余额链，不信任调用方算好的 {@code balanceAfter}。</li>
  * </ul>
- * 所有方法 {@code synchronized}，使多线程测试观察到的是数据库行锁语义而不是集合竞态。
+ * 仍与真库不同的一处，别当它不存在：真库里"风控冻结标志"的 CAS 与"检查点推进"共用同一列版本，
+ * 这里两者各自计数（本文件只有资金用例读检查点版本，没有用例同时踩两条路径）。
+ * <p>所有方法 {@code synchronized}，使多线程测试观察到的是数据库行锁语义而不是集合竞态。
  */
 public final class InMemoryPorts {
 
@@ -84,6 +91,8 @@ public final class InMemoryPorts {
         private final Map<String, List<LedgerEntry>> entriesByEvent = new LinkedHashMap<>();
         private final Map<String, String> digestByEvent = new LinkedHashMap<>();
         private final Map<AccountSlot, Checkpoint> checkpoints = new HashMap<>();
+        /** 检查点版本按账户行记（真库里那是同一列），槽位只分开余额。 */
+        private final Map<PublicId, Long> rowVersions = new HashMap<>();
         private final List<LedgerEntry> allEntries = new ArrayList<>();
 
         @Override
@@ -157,7 +166,7 @@ public final class InMemoryPorts {
             for (AccountSlot slot : slots) {
                 Checkpoint checkpoint = checkpointFor(slot);
                 if (checkpoint != null) {
-                    result.put(slot, checkpoint.snapshot(slot));
+                    result.put(slot, checkpoint.snapshot(slot, rowVersion(slot)));
                 }
             }
             return result;
@@ -175,17 +184,20 @@ public final class InMemoryPorts {
             }
             // 先在副本上重算整批分录：任一条不成立就整批失败，绝不留"半笔资金事实"。
             Map<AccountSlot, Checkpoint> staging = new LinkedHashMap<>();
+            Set<PublicId> touchedRows = new LinkedHashSet<>();
             for (LedgerEntry entry : posting.entries()) {
                 LedgerAccount account = accounts.get(entry.accountId());
                 if (account == null) {
                     throw ErrorCode.RESOURCE_NOT_FOUND.of("账本账户不存在: " + entry.accountId());
                 }
                 Checkpoint stored = requireCheckpoint(entry.slotKey());
+                long row = rowVersion(entry.slotKey());
                 Long expected = expectedVersions.get(entry.slotKey());
-                if (expected != null && stored.version != expected) {
+                if (expected != null && row != expected) {
                     throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("账本检查点版本已变化: " + entry.slotKey()
-                            + " 期望 " + expected + " 实际 " + stored.version);
+                            + " 期望 " + expected + " 实际账户行版本 " + row);
                 }
+                touchedRows.add(entry.accountId());
                 Checkpoint working = staging.computeIfAbsent(entry.slotKey(), key -> stored.copy());
                 Money recomputed = working.balance.add(entry.delta(account.nature()));
                 if (recomputed.isNegative()) {
@@ -196,11 +208,12 @@ public final class InMemoryPorts {
                             + entry.balanceAfter() + "，仓储重算为 " + recomputed);
                 }
                 working.balance = recomputed;
-                working.version++;
                 working.entryCount++;
                 working.lastEntryId = entry.entryId();
             }
             staging.forEach((key, checkpoint) -> checkpoints.put(key, checkpoint));
+            // 一行只有一列 version：同一账户在本批里被碰了几个槽位都只推进一次行版本。
+            touchedRows.forEach(accountId -> rowVersions.merge(accountId, 1L, Long::sum));
             entriesByEvent.put(posting.businessEventId(), List.copyOf(posting.entries()));
             digestByEvent.put(posting.businessEventId(), posting.digest());
             allEntries.addAll(posting.entries());
@@ -218,6 +231,10 @@ public final class InMemoryPorts {
                     matching.add(entry);
                 }
             }
+            // 分页方向必须与真库一致：JooqLedgerRepository 的这条语句是
+            // ORDER BY occurred_at DESC, entry_id DESC（最新在前）。替身以前给的是追加顺序，
+            // 于是"把分页倒回追加顺序"这件事在单测里永远测不到——见 LedgerApplicationService#allEntries。
+            java.util.Collections.reverse(matching);
             int from = 0;
             if (cursor != null) {
                 for (int index = 0; index < matching.size(); index++) {
@@ -264,7 +281,13 @@ public final class InMemoryPorts {
         }
 
         public synchronized long checkpointVersion(AccountSlot slot) {
-            return requireCheckpoint(slot).version;
+            requireCheckpoint(slot);   // 槽位不存在仍按原语义炸出来
+            return rowVersion(slot);
+        }
+
+        /** 账户行的检查点版本：同账户的 AVAILABLE 与 FROZEN 共用它（真库里那就是同一列）。 */
+        private long rowVersion(AccountSlot slot) {
+            return rowVersions.getOrDefault(slot.accountId(), 0L);
         }
 
         public synchronized List<LedgerEntry> entries() {
@@ -278,7 +301,6 @@ public final class InMemoryPorts {
 
     private static final class Checkpoint {
         private Money balance;
-        private long version;
         private long entryCount;
         private PublicId lastEntryId;
 
@@ -288,14 +310,14 @@ public final class InMemoryPorts {
 
         private Checkpoint copy() {
             Checkpoint copy = new Checkpoint(balance);
-            copy.version = version;
             copy.entryCount = entryCount;
             copy.lastEntryId = lastEntryId;
             return copy;
         }
 
-        LedgerBalance snapshot(AccountSlot slot) {
-            return new LedgerBalance(slot.accountId(), slot.slot(), balance, lastEntryId, entryCount, version);
+        /** 版本由外层按"账户行"给：一列 version 撑两个槽位，槽位自己不带版本号。 */
+        LedgerBalance snapshot(AccountSlot slot, long rowVersion) {
+            return new LedgerBalance(slot.accountId(), slot.slot(), balance, lastEntryId, entryCount, rowVersion);
         }
     }
 

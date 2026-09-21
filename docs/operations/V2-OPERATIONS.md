@@ -166,6 +166,17 @@ Hikari 显式钉 `TRANSACTION_READ_COMMITTED`。改回 MySQL 默认的 `REPEATAB
   ②`DeadLetterReplayService` 按表里的 `deadLetterId` 进，**这类原件重放不回来**，
   只能人工按 event-id 去 DLQ 捞——所以 DLQ 报警的处置单里"查一眼 dead_letter_event"必须写"两边各查一次，
   单边为空不代表另一侧干净"。
+- **一条死信只进它自己那条 DLQ**（台账 §66 修复后的口径）。`feige.v2.dlx` 出厂时是 `fanout` 且 8 条
+  绑定的路由键全为空串——fanout 无条件忽略路由键并投给每一条绑定，本轮在隔离节点实测
+  **1 条死信 → 8 条 DLQ 各 1 份副本**。修前的三份代价都归运维：①`V2DlqNotEmpty` 按
+  `feige\.v2\..*\.dlq` 正则逐队列判，同一次死信会叫醒 8 次；②资金/交易事件的原件同时躺在
+  搜索、统计等 7 条与它无关的队列里，而 `DeadLetterReplayService` 只扫自己那条 ⇒ 其余 7 份
+  没有任何代码路径会清，DLQ 只增不减；③按队列名排查会误导——在 `search.dlq` 里看到的原件
+  未必来自 search 分类。现在 `feige.v2.dlx` 是 `direct`、每条 DLQ 的绑定键就是它自己的队列名，
+  两侧由 `EventKind.Category.deadLetterQueueName()` 单点命名，并由 `V2DeadLetterTopologyTest`
+  （结构）+ `V2EventBackedE2EIT#eachDeadLetterLandsInExactlyItsOwnQueue`（真容器 1:1 读数）常驻守着。
+  ⚠️ 但**这条修复不会靠"重新导入 definitions"自动生效**：交换机类型不可原地变更，导入只追加绑定，
+  整个过程的日志是 0 条 error 而节点仍是 fanout（实测），删除与核对口径见 `docker-v2/README.md` §6/§6.1。
 - **死信有告警，缺的是成因**：`V2DlqNotEmpty`（`docker-v2/monitoring/rules/v2-alerts.yml:132`，critical、`for: 1m`）按队列名正则覆盖**全部** `feige.v2.*.dlq`（不只是资金那条 `V2DeadLetterOpen`），指标来自 rabbitmq 的 prometheus 插件（`prometheus.yml:28` 的 `feige-v2-rabbitmq`）。真进程里已量到过实例——W8 的畸形报文用例（`V2EventBackedE2EIT`）在认领自己那条之前，`feige.v2.search.dlq` 里就排着**真实事件**的原件（本轮 foreign=1）：这会叫醒人，但叫完之后为什么死信只能靠日志猜，因为 `inbox_event.result_summary` 只存异常类名（台账 §50.5-3）。切换窗口内除了看告警，还要按发布检查清单 §8 的日志哨兵查一次
   `unknown delivery tag`（该类盲区目前唯一可复核的替代判据；W8 全量套件的两次读数：
   `cf4700c9` 之前的 HEAD=`c65fe29c` 是 6 条，之后的 `7d9155b3` 是 0 条）。

@@ -6,11 +6,8 @@
           <span class="v2-content-review__title">内容审核与处置（V2）</span>
           <el-select v-model="stateFilter" class="v2-content-review__select">
             <el-option label="全部状态" value="" />
-            <el-option label="待审核" value="PENDING_REVIEW" />
-            <el-option label="已发布" value="PUBLISHED" />
-            <el-option label="已折叠" value="FOLDED" />
-            <el-option label="已移除" value="REMOVED" />
-            <el-option label="已删除" value="DELETED" />
+            <el-option v-for="value in CONTENT_STATE_DOMAIN" :key="value" :value="value"
+                       :label="contentStateText(value)" />
           </el-select>
           <el-checkbox v-model="reviewOnly">只看送审队列</el-checkbox>
           <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
@@ -38,9 +35,11 @@
           <el-table-column label="类型" width="90">
             <template #default="{ row }">{{ contentKindText(asRow(row).kind) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" width="150">
             <template #default="{ row }">
               <el-tag :type="contentStateTag(asRow(row).state)">{{ contentStateText(asRow(row).state) }}</el-tag>
+              <!-- 置顶/折叠是标志位不是状态：不显示出来的话，「折叠」与「取消折叠」两枚按钮摆在一起就是猜 -->
+              <span class="v2-content-review__flags">{{ flagText(asRow(row)) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="标题" min-width="150">
@@ -114,17 +113,22 @@
  *  - 八个动作全部有领域入口：APPROVE/REJECT → content.review 审核流水，
  *    TOP/UNTOP/FOLD/UNFOLD/DELETE/RESTORE → content.moderate 的 PIN/UNPIN/COLLAPSE/EXPAND/HIDE/UNHIDE。
  *    状态机最终裁决在服务端，本页只按当前状态**给出**合理的动作，不承诺客户端可越过它。
- *  - `state` / `reviewOnly` 不参与服务端查询 ⇒ 本地筛选并把口径显示出来。
+ *  - `state` 的值域 = 契约 `AdminContentState` 六格（= {@code content.state} 真能写的值，
+ *    出处 feige-content/ContentStatus）；`reviewOnly` 等价于 state=UNDER_REVIEW。两个参数都进 SQL，
+ *    所以本页不再有本地谓词，也不再有"本地筛选"那句口径说明。
+ *  - `pinned` / `collapsed` 是 V1/V12 的两个标志位列：折叠与置顶**不改变 state**，
+ *    所以它们既要在行上显示出来，也要决定这一行给 FOLD 还是 UNFOLD、给 TOP 还是 UNTOP。
  *  - `notifyAuthor` 无落点 ⇒ 不暴露复选框（暴露即假）。
  *  - 契约必填的 `reason` 与审计最小长度（2）在这里先把住。
  *  - 回执的 auditLogId 服务端现在会回填（W1 §27.3.3；真进程复现：APPROVE/TOP 都带审计行 ID），
  *    字段仍按可缺失处理 ⇒ 缺失时文案如实标注"未回填"。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listAdminContents, moderateContent } from '../../api/admin'
-import { capabilityGap, capabilityNotice } from '../shared/capability'
+import { capabilityNotice } from '../shared/capability'
 import {
+  CONTENT_STATE_DOMAIN,
   contentKindText,
   contentStateTag,
   contentStateText,
@@ -139,7 +143,7 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 type ContentRow = Schemas['AdminContentRecord']
 type ContentAction = Schemas['AdminContentModerationRequest']['action']
-type ContentListFilter = { state?: string; reviewOnly?: boolean }
+type ContentListFilter = { state?: Schemas['AdminContentState']; reviewOnly?: boolean }
 
 const ACTION_LABEL: Record<ContentAction, string> = {
   APPROVE: '通过',
@@ -152,22 +156,35 @@ const ACTION_LABEL: Record<ContentAction, string> = {
   RESTORE: '恢复',
 }
 
-/** 按状态给出的动作集（服务端仍是终审；这里只负责不把明显无意义的按钮摆出来）。 */
-const ACTION_BY_STATE: Record<string, readonly ContentAction[]> = {
-  PENDING_REVIEW: ['APPROVE', 'REJECT', 'DELETE'],
-  PUBLISHED: ['FOLD', 'TOP', 'UNTOP', 'DELETE'],
-  FOLDED: ['UNFOLD', 'TOP', 'DELETE'],
-  REMOVED: ['RESTORE'],
+/**
+ * 按状态给出的动作集（服务端仍是终审；这里只负责不把明显无意义的按钮摆出来）。
+ * 键合到 `AdminContentState` 上是有意为之：状态的写法一改，这里就是编译错误——
+ * 原先这张表按契约的五个公开词汇建键，而服务端下发的是六个领域原文，
+ * 于是 UNDER_REVIEW/DRAFT/HIDDEN/ARCHIVED 四种行全部落到 `?? []`，
+ * 审核台对最需要动手的那批内容（待审）一个按钮都不给。
+ *
+ * 可执行性按领域迁移表算（ContentStatus#canTransitionTo）：
+ *  - APPROVE/REJECT 走 Content#requireUnderReview ⇒ 只给 UNDER_REVIEW；
+ *  - DELETE=HIDE 只能从 UNDER_REVIEW/PUBLISHED 进 HIDDEN；RESTORE=UNHIDE 只能从 HIDDEN 回 PUBLISHED；
+ *  - DRAFT 还没进过队列、ARCHIVED/DELETED 是收起来的态 ⇒ 不放处置按钮。
+ */
+const ACTION_BY_STATE: Record<Schemas['AdminContentState'], readonly ContentAction[]> = {
+  DRAFT: [],
+  UNDER_REVIEW: ['APPROVE', 'REJECT', 'DELETE'],
+  PUBLISHED: ['DELETE'],
+  HIDDEN: ['RESTORE'],
   DELETED: [],
+  ARCHIVED: [],
 }
+
+/** 折叠/置顶在哪两态才有意义：草稿没进任何出口、已下架与终态上摆它们只是噪音（服务端不拒，但会误点）。 */
+const FLAGGABLE_STATES: readonly Schemas['AdminContentState'][] = ['UNDER_REVIEW', 'PUBLISHED']
 
 const stateFilter = ref('')
 /**
- * 登记表是唯一开关：W1 把 state/reviewOnly 接进 SQL 之后删掉那条登记，
- * 本页的本地筛选与口径说明会一起撤掉——不会留下一个"看起来在筛"的空壳。
+ * 切片三把 state/reviewOnly 接进 SQL 之后，能力登记表里那条 `GET /api/v2/admin/contents#state`
+ * 已整条删除 ⇒ 本页不再有本地谓词，也没有 `localLabel` 那句"本地筛选"的口径说明。
  */
-const CONTENT_STATE_GAP = 'GET /api/v2/admin/contents#state'
-const LOCAL_FILTER = capabilityGap(CONTENT_STATE_GAP) !== undefined
 const NOTIFY_NOTICE = capabilityNotice('POST /api/v2/admin/contents#notifyAuthor') ?? ''
 
 const reviewOnly = ref(false)
@@ -180,26 +197,32 @@ const list = useCursorList<ContentRow, ContentListFilter>({
     reviewOnly: query.reviewOnly,
   }),
   filter: () => ({
-    state: stateFilter.value || undefined,
+    state: (stateFilter.value || undefined) as Schemas['AdminContentState'] | undefined,
     reviewOnly: reviewOnly.value || undefined,
   }),
-  local: LOCAL_FILTER
-    ? (row, filter) => {
-        if (filter.state && row.state !== filter.state) return false
-        // "送审队列"= 有送审时刻或处于待审状态；submittedAt 未记录的历史行不能被判成"已送审"。
-        if (filter.reviewOnly && row.state !== 'PENDING_REVIEW' && !row.submittedAt) return false
-        return true
-      }
-    : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state/reviewOnly 过滤，只作用于已加载行）' : undefined,
 })
 
 function asRow(row: unknown): ContentRow {
   return row as ContentRow
 }
 
+/**
+ * 改筛选条件就重取：服务端筛选生效后，"沿用已加载的那几行再本地过一遍"是另一种假象——
+ * 下一页的游标是在旧条件下排出来的，拿它配新条件会跳行或重复。
+ */
+watch([stateFilter, reviewOnly], () => void list.reload())
+
 function actionsFor(row: ContentRow): readonly ContentAction[] {
-  return ACTION_BY_STATE[row.state] ?? []
+  const stateful = ACTION_BY_STATE[row.state] ?? []
+  if (!FLAGGABLE_STATES.includes(row.state)) return stateful
+  // 标志位决定给哪一枚：已折叠的行只给「取消折叠」，已置顶的行只给「取消置顶」
+  return [...stateful, row.collapsed ? 'UNFOLD' : 'FOLD', row.pinned ? 'UNTOP' : 'TOP']
+}
+
+/** 行上的标志位显示：不显示就等于让管理员从两枚按钮里猜当前是哪一枚。 */
+function flagText(row: ContentRow): string {
+  const flags = [row.pinned ? '置顶' : '', row.collapsed ? '已折叠' : ''].filter(Boolean)
+  return flags.length === 0 ? '' : ` · ${flags.join(' · ')}`
 }
 
 function buttonType(action: ContentAction): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
@@ -279,13 +302,14 @@ defineExpose({
   list,
   stateFilter,
   reviewOnly,
-  LOCAL_FILTER,
+  CONTENT_STATE_DOMAIN,
   NOTIFY_NOTICE,
   dialogVisible,
   activeRow,
   activeAction,
   reason,
   actionsFor,
+  flagText,
   buttonType,
   authorText,
   openAction,

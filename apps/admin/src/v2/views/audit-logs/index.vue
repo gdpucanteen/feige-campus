@@ -191,6 +191,7 @@ import { createExport, listAuditLogs, type AuditStateFilter } from '../../api/ad
 import { capabilityNotice } from '../shared/capability'
 import {
   actorRoleText,
+  AUDIT_FILTER_STATE_DOMAIN,
   auditStateTag,
   auditStateText,
   exportStateText,
@@ -236,11 +237,17 @@ const timeFrom = ref('')
 const timeTo = ref('')
 /** 结论筛选：取值域直接来自契约（APPLIED/DENIED/UNKNOWN），空字符串=不筛这个维度。 */
 const stateFilter = ref<'' | AuditStateFilter>('')
-const AUDIT_STATE_FILTERS: ReadonlyArray<{ value: AuditStateFilter; label: string }> = [
-  { value: 'DENIED', label: '被拒绝（门禁挡下的那些动作）' },
-  { value: 'APPLIED', label: '已执行' },
-  { value: 'UNKNOWN', label: '结论不可考（早于 V28）' },
-]
+/**
+ * 文案按值域逐格挂：`Record<AuditStateFilter, string>` 会强制每一格都有说法，
+ * 契约加一格而这里没补文案就在 `check:ts` 阶段红，而不是到页面上变成一个没有标签的裸值。
+ */
+const AUDIT_STATE_FILTER_LABELS: Record<AuditStateFilter, string> = {
+  APPLIED: '已执行',
+  DENIED: '被拒绝（门禁挡下的那些动作）',
+  UNKNOWN: '结论不可考（早于 V28）',
+}
+const AUDIT_STATE_FILTERS: ReadonlyArray<{ value: AuditStateFilter; label: string }> =
+  AUDIT_FILTER_STATE_DOMAIN.map((value) => ({ value, label: AUDIT_STATE_FILTER_LABELS[value] }))
 
 const list = useCursorList<AuditRow, Query>({
   fetchPage: (query) => listAuditLogs(query),

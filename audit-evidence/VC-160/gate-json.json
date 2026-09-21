@@ -21,7 +21,7 @@
       ],
       "descriptors": [
         {
-          "site": "apps/admin/src/v2/api/admin.ts:194 path: ADMIN_PATHS.aiMessages(conversationId)",
+          "site": "apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId)",
           "bound": true,
           "paired": false,
           "route": "/api/v2/ai/conversations/{}/messages"
@@ -72,7 +72,7 @@
       "descriptorCount": 8,
       "descriptorBlind": [
         {
-          "site": "apps/admin/src/v2/api/admin.ts:194 path: ADMIN_PATHS.aiMessages(conversationId)",
+          "site": "apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId)",
           "bound": true,
           "paired": false,
           "route": "/api/v2/ai/conversations/{}/messages"
@@ -94,8 +94,8 @@
     "shape": {
       "status": "OK",
       "root": "server-v2/feige-web/src/main/java/com/feige/v2/web",
-      "javaFiles": 43,
-      "reason": "43 个 Java 文件"
+      "javaFiles": 44,
+      "reason": "44 个 Java 文件"
     },
     "wire": {
       "status": "OK",
