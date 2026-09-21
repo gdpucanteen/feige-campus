@@ -240,7 +240,11 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                     } else {
                         foreign.add(headerOf(got,
                                 com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_TYPE)
-                                + "#" + (seenId.length() > 8 ? seenId.substring(0, 8) : seenId));
+                                + "#" + (seenId.length() > 8 ? seenId.substring(0, 8) : seenId)
+                                // 成因要由 broker 自己说，不能由读代码的人推：x-death 的 reason 分得开
+                                // "消费者 nack(requeue=false)"（会落 dead_letter_event 授权台账）与
+                                // "队列 x-delivery-limit 到数后 broker 收走"（授权台账里一行都没有）。
+                                + xDeathOf(got));
                     }
                     channel.basicAck(got.getEnvelope().getDeliveryTag(), false);
                 }
@@ -319,20 +323,30 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     @Test
     @DisplayName("ES 缺席时 search.indexUpsert 要记账跳过，不能把每次发布都推进死信队列")
     @Disabled("W8-E2E-P0-8（真库 + 真容器实测，HEAD=21884e6b 复跑仍红）：出厂默认形态（无 ES，"
-            + "feige.v2.search.enabled=false）下每一次可索引内容的发布都会产出一条死信。完整链路："
-            + "ContentApplicationService:449/:535 emitSearchUpsert（只要 content.status().indexable() 就发）"
-            + " → SearchIndexMirrorHandler#onIndexUpsert（该文件四个入口里唯一没有 portReachable() 守卫的那一个，"
-            + ":48-58；兄弟三处在 :62/:101/:114 都有） → port.indexBatch 抛 SearchUnavailableException"
-            + "（它是普通 checked Exception，既不是 V2Exception 也不是 TransportException，"
-            + "InboxConsumerTemplate#retryable 落到兜底 return true） → 判可重试 → nack(requeue=true) 原地热循环，"
-            + "attempts 涨到 feige.v2.events.inbox.max-attempts（V2PlatformConfiguration:438，缺省 5）后 DEAD："
-            + "dead_letter_event(OPEN) + 原件进 feige.v2.search.dlq → V2DlqNotEmpty(critical, for 1m) 叫醒。"
-            + "本轮实测 Inbox 现场读数：consumer_group=feige.v2.search.queue state=FAILED "
-            + "result_summary=SearchUnavailableException attempts=4（再一次即耗尽）。"
-            + "兄弟三条分支已按「镜像即真值、记账跳过并在 summary 里打 degraded 标记」收敛"
-            + "（该类注释自陈这是既定口径：无 ES 部署里可重试永远等不来 ES，只能靠 IndexBuildRun 全量重建），"
-            + "本分支缺的不是机制而是同一个守卫——修法是补守卫，不是新建一套降级。"
-            + "归属 W3/W5（事件总线 + 搜索镜像）。修好后删掉本 @Disabled，这条用例即成为常驻回归。")
+            + "feige.v2.search.enabled=false，application.yml:172）下每一次可索引内容的发布都会把它的"
+            + "search.indexUpsert 原件丢在死信路上。链路：ContentApplicationService:449/:535"
+            + "emitSearchUpsert（只要 content.status().indexable() 就发，不看 ES 在不在） →"
+            + "SearchIndexMirrorHandler#onIndexUpsert（该文件四个入口里唯一没有 portReachable() 守卫的那一个，"
+            + ":48-58；兄弟三处在 :62/:101/:114 都有） → port.indexBatch 抛"
+            + "SearchPort.SearchUnavailableException（SearchPort:48，普通 checked 异常） →"
+            + "InboxConsumerTemplate#retryable:124-132 既不是 V2Exception 也不是 TransportException，落到兜底"
+            + "return !(IllegalArgumentException||UnsupportedOperationException)=true → Result.RETRY →"
+            + "RabbitAckProtocol:35 nack(requeue=true)。"
+            + "实测两格读数，第二格推翻了我上一版卡片写的成因（那时我按代码推成『attempts 耗尽→DEAD→落台账』）："
+            + "①Inbox 行停在 state=FAILED、result_summary=SearchUnavailableException、attempts=4，再等 90 秒也不前进；"
+            + "②dead_letter_event 里一行都没有。真因在拓扑：docker-v2/rabbitmq/definitions.json 给"
+            + "feige.v2.search.queue 配了 x-delivery-limit=3，broker 到数后直接把原件投进 feige.v2.search.dlq，"
+            + "于是模板自己的预算 feige.v2.events.inbox.max-attempts（V2PlatformConfiguration:438，缺省 5）"
+            + "永远走不到，RabbitAckProtocol 类注释里『DEAD 才会两处都落』的约定在这条队列上不成立。"
+            + "代价比『多一条死信』更硬：DeadLetterReplayService#replay 是按 deadLetterId 从表里进的"
+            + "（:68 find 不到就 RESOURCE_NOT_FOUND），表里没有行就等于这类原件今天重放不回来；"
+            + "而库里那两条死信告警（V2DeadLetterOpen / feige_v2_dlq_open_count，读的都是 dead_letter_event）"
+            + "全程静默，只有 broker 侧的 V2DlqNotEmpty（v2-alerts.yml:132，critical、for 1m）会叫醒。"
+            + "两刀，第一刀就止血：①给 onIndexUpsert 补上与 :114 同款的 portReachable() 短路——口径该类注释早写完了"
+            + "（无 ES 部署里那个可重试永远等不来 ES，只会刷屏），缺的只是第四个入口没照着做；"
+            + "②broker 限额与 Inbox 预算不同源、DLQ 有原件而授权台账无行，这件事归 W3/W5 定口径"
+            + "（要么两处同源，要么让非 DEAD 路径的原件也能进台账）。主代码 W8 一行未改；"
+            + "修好后删掉本 @Disabled，这条即成为常驻回归。")
     void indexUpsertDegradesInsteadOfDeadLettering() {
         Session author = registerAndLogin(SCHOOL_A);
         Session admin = registerAndLoginAdmin(SCHOOL_A);
@@ -390,6 +404,28 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
             return new String(raw, java.nio.charset.StandardCharsets.UTF_8);
         }
         return String.valueOf(value);
+    }
+
+    /**
+     * broker 给的死信成因（{@code x-death[0]} 的 reason/count/queue）。
+     *
+     * <p>刻意**只认 Map 这一种形状并且认不出时如实报类名**：amqp-client 5.25 把 x-death 解成
+     * {@code List<Map>}（V1 的 {@code MessageProperties#getXDeathHeader} 同一口径），
+     * 但这是一条 trace 而不是判据——把"读不出来"伪装成"没有死信履历"比打印一个陌生类名恶劣得多。
+     */
+    private static String xDeathOf(com.rabbitmq.client.GetResponse response) {
+        if (response.getProps() == null || response.getProps().getHeaders() == null) {
+            return "<无 x-death>";
+        }
+        Object raw = response.getProps().getHeaders().get("x-death");
+        if (!(raw instanceof java.util.List<?> deaths) || deaths.isEmpty()) {
+            return "<无 x-death:" + raw + ">";
+        }
+        if (!(deaths.get(0) instanceof java.util.Map<?, ?> death)) {
+            return "<x-death 形状不认识:" + deaths.get(0).getClass().getName() + ">";
+        }
+        return "{reason=" + death.get("reason") + ", count=" + death.get("count")
+                + ", queue=" + death.get("queue") + "}";
     }
 
     private JsonNode readDefinitions() {

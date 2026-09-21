@@ -158,7 +158,14 @@ Hikari 显式钉 `TRANSACTION_READ_COMMITTED`。改回 MySQL 默认的 `REPEATAB
 ### 2.4 死信与重放
 
 - 死信落两处：broker 的 `feige.v2.*.dlq`（拓扑在 `docker-v2/rabbitmq/definitions.json`）
-  与库里的 `dead_letter_event`（业务侧不可重试失败）。**只查一处会漏**。
+  与库里的 `dead_letter_event`（业务侧不可重试失败）。**只查一处会漏**——而且这两处**会分手**，
+  不是"迟早都对上"：quorum 队列带 `x-delivery-limit`，到数后是 **broker** 把原件投进 DLQ 的，
+  消费者那一侧从没返回过 `DEAD` ⇒ 表里零行。真进程里已量到实例（卡片 W8-E2E-P0-8，
+  `audit-evidence/w8/index-upsert-dead-letter-2026-09-21.txt` §F）。此时
+  ①只有 broker 侧指标 `V2DlqNotEmpty` 会响（读表的两条静默）；
+  ②`DeadLetterReplayService` 按表里的 `deadLetterId` 进，**这类原件重放不回来**，
+  只能人工按 event-id 去 DLQ 捞——所以 DLQ 报警的处置单里"查一眼 dead_letter_event"必须写"两边各查一次，
+  单边为空不代表另一侧干净"。
 - **死信有告警，缺的是成因**：`V2DlqNotEmpty`（`docker-v2/monitoring/rules/v2-alerts.yml:132`，critical、`for: 1m`）按队列名正则覆盖**全部** `feige.v2.*.dlq`（不只是资金那条 `V2DeadLetterOpen`），指标来自 rabbitmq 的 prometheus 插件（`prometheus.yml:28` 的 `feige-v2-rabbitmq`）。真进程里已量到过实例——W8 的畸形报文用例（`V2EventBackedE2EIT`）在认领自己那条之前，`feige.v2.search.dlq` 里就排着**真实事件**的原件（本轮 foreign=1）：这会叫醒人，但叫完之后为什么死信只能靠日志猜，因为 `inbox_event.result_summary` 只存异常类名（台账 §50.5-3）。切换窗口内除了看告警，还要按发布检查清单 §8 的日志哨兵查一次
   `unknown delivery tag`（该类盲区目前唯一可复核的替代判据；W8 全量套件的两次读数：
   `cf4700c9` 之前的 HEAD=`c65fe29c` 是 6 条，之后的 `7d9155b3` 是 0 条）。
@@ -366,7 +373,7 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 | 事件消费闭环 | ①**已修**：`eventListenerContainers` 那组监听容器改成了 SmartLifecycle 壳（`99f9ae00`，W3），此前返 `List<…>` 不是 Lifecycle Bean，容器从未 start；②**已不再是空档**：全仓现扫没有 `eventConsumerRegistry` 这个 Bean，登记制是 `V2EventBusinessHandlerConfiguration:70-99` 里那 9 条（notify / trade×4 / search×4 / stats）——真进程读数能证明 handler 真在跑（`inbox_event.consumer_group=feige.v2.search.queue` 且 `result_summary` 是 handler 抛出的异常类名） | 卡片 W8-E2E-P0-2 的第①层已随修复摘除；第②层这句话本身过期了，照它排查会以为死信是"没接处理器"（台账 §56.5-1） |
 | ~~评论正文 AAD 两侧不一致~~ | **已修**（`76f4ac64`，W3）：读取方 `JooqCommentThreadQueryAdapter#bodyAad` 委托唯一写入方 `JooqCommentRepository#bodyAad`，同一列密文收敛成一个 AAD 出口 | 原卡片 W8-E2E-P0-4，现为常驻绿用例 `detailWithCommentsReadsBackThroughOneAadOutlet`。**变异实证**：把读取方 AAD 换成任意另一套字面量，该用例即在详情读上拿到 500 `INTERNAL_ERROR`（同轮其余 8 例仍绿）——这条判据真的咬在 AAD 一致性上 |
 | 同键并发的错误分类 | 100 路同一把 `Idempotency-Key` 充值 `{201=13, 500=87}`，异常是 MySQL 1213 死锁 | 资金不变量没坏（恰好一张单），坏在把可重试条件报成 500；卡片 W8-E2E-P0-3（归 W2 主代码） |
-| 无 ES 默认形态下每次发布都死信 | `SearchIndexMirrorHandler` 四个入口里只有 `onIndexUpsert`（`:48`）漏了 `portReachable()` 守卫，而发射侧 `ContentApplicationService:449/:535` 不看 ES 在不在：`search.indexUpsert` 抛 `SearchUnavailableException` → 被判可重试 → nack(requeue=true) 热循环到 attempts 耗尽 → `dead_letter_event(OPEN)` + 原件进 `feige.v2.search.dlq`（`V2DlqNotEmpty` critical 会叫醒） | 卡片 W8-E2E-P0-8；复现用例已常驻（`@Disabled`），**修好删卡片即转绿**。证据 `audit-evidence/w8/index-upsert-dead-letter-2026-09-21.txt`（含三次跑读数）；归 W3/W5，主代码 W8 未动 |
+| 无 ES 默认形态下每次发布都死信 | `SearchIndexMirrorHandler` 四个入口里只有 `onIndexUpsert`（`:48`）漏了 `portReachable()` 守卫，而发射侧 `ContentApplicationService:449/:535` 不看 ES 在不在：`search.indexUpsert` 抛 `SearchUnavailableException` → 被判可重试 → nack(requeue=true)；但队列上的 `x-delivery-limit: 3` 会先一步把原件收进 `feige.v2.search.dlq`，**授权台账 `dead_letter_event` 因此一行都没有**（实测 attempts 停在 4、库里 0 行） | 卡片 W8-E2E-P0-8；复现用例已常驻（`@Disabled`），**修好删卡片即转绿**。证据 `audit-evidence/w8/index-upsert-dead-letter-2026-09-21.txt`（含三次跑读数）；归 W3/W5，主代码 W8 未动 |
 | ~~通知 eventId 契约~~ | **已修**：跨用户点赞/关注的扇出现在能跑通，`notification` + `outbox_event` 各留一行，已转成常驻绿用例 | 原卡片 W8-E2E-P0-1；此前"403 未归因"是用例前提不成立（内容没批准，被状态闸门先拒） |
 | ~~详情跨租户读泄漏正文~~ | **系误报**：真 PUBLISHED 内容被跨校读时返 200 + 固定占位（`accessGranted=false`、无 `body`、`authorId`/`handle` 置空），V2 的拒绝词汇本来不是 403/404 | 原卡片 W8-E2E-P0-5；判据已按真实词汇改写并保持绿 |
 
