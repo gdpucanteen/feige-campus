@@ -103,6 +103,12 @@ ALTER TABLE idempotency_record
     ADD COLUMN request_digest_ciphertext LONGBLOB   NULL COMMENT '请求体指纹原文密文（AAD 绑 scoped_key）',
     ADD COLUMN completed_at              DATETIME(6) NULL;
 
+-- PII 登记补齐（Agent E 2026-09-22）：request_digest_ciphertext 是 *_ciphertext 密文列，
+-- 不登记进 pii_columns 脱敏门禁就会漏检。V9/V10/V12 的同款 ALTER 都带了配套 UPDATE，
+-- 唯独本迁移漏了——由"information_schema 逐列对账"的 V2MigrationRehearsalIT 抓出。
+UPDATE schema_catalog SET pii_columns = 'response_snapshot_ciphertext,request_digest_ciphertext'
+    WHERE table_name = 'idempotency_record';
+
 -- ---- 新表：钱包投影回执 --------------------------------------------------------------
 -- (account_id, business_event_id) 主键 = WalletRepository.firstTimeMutation 的幂等事实。
 CREATE TABLE wallet_projection_receipt (

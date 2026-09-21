@@ -62,3 +62,7 @@ ALTER TABLE money_ledger_entry
     DROP COLUMN slot;
 
 DELETE FROM schema_catalog WHERE table_name = 'wallet_projection_receipt';
+
+-- 幂等命令补列的回滚同步收回 PII 登记（与 V15 的 UPDATE 配对；对照 U9 的同款处理）。
+UPDATE schema_catalog SET pii_columns = 'response_snapshot_ciphertext'
+    WHERE table_name = 'idempotency_record';
