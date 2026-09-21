@@ -1,0 +1,16 @@
+编号   | 变异                                             | 期望点名                                     | 结果                     | 备注                                
+J1   | 摘掉 role 那一格的调用点（登记还在、闸却空转）                     | EMIT_CELL_NO_CALLSITE                    | 抓到                     | 退出码 1                             
+J2   | 可选格用了必发出口（一行自由文本就能打死反馈队列）                      | EMIT_MODE_WRONG + Feedback.category      | 抓到                     | 退出码 1                             
+J3   | 必发格用了可选出口（域外的 kind 会被静默省略，页面少一列而没人知道）          | EMIT_MODE_WRONG + AdminContentRecord.kind | 抓到                     | 退出码 1                             
+J4   | 登记的域值抄漏一格（导出任务的 EXPIRED 从闸门里消失）                | EMIT_DOMAIN_DRIFT + ExportJob.state      | 抓到                     | 退出码 1                             
+J5   | 登记键改名（status 那格的登记飘到一个契约里不存在的坐标上）              | EMIT_CELL_STALE + EMIT_CELL_UNREGISTERED | 抓到                     | 退出码 1                             
+J6   | 登记形状不是"键 + 常量"（内联 List.of，解析器读不出第二边）           | EMIT_REGISTRY_UNPARSEABLE + H 段不判分       | 抓到                     | 退出码 1                             
+J7   | 登记指向一个本文件里不存在的常量（悬空引用）                         | EMIT_CONST_UNRESOLVED                    | 抓到                     | 退出码 1                             
+J8   | 已接线的格又被登记成"不发"（两侧各说一遍）                         | EMIT_GAP_STALE                           | 抓到                     | 退出码 1                             
+J9   | 撤掉一条"不发"登记（契约仍声明那一格，服务端却不发也没人认领）               | EMIT_CELL_UNREGISTERED + Rating.appealState | 抓到                     | 退出码 1                             
+J10  | 调用点键拼错而登记里没有（运行时必然 500，门禁却会全绿）                 | EMIT_CALLSITE_UNREGISTERED + EMIT_CELL_NO_CALLSITE | 抓到                     | 退出码 1                             
+J11  | 响应行 schema 改成内联对象（坐标没名字，H 的分母会漏掉它）             | EMIT_SCHEMA_UNNAMED                      | 抓到                     | 退出码 1                             
+J12  | （合成）H 段的契约分母读成 0 ⇒ 必须红，而不是"零条违例"               | EMIT_CELLS_EMPTY + 不得视为通过                | 抓到                     | 退出码 1                             
+J13  | 前端 kind 抄本少一格（F 段新登记的那对判据要能抓到）                 | STATE_DOMAIN_DRIFT + ADMIN_CONTENT_KIND_DOMAIN | 抓到                     | 退出码 1                             
+
+抓到 13/13；锚点不成立 0；探针异常 0

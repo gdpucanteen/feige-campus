@@ -15,7 +15,7 @@ campus 主树  C:/Users/Admin/Desktop/feige-campus         codex/v2-foundation
 
 **本文每一处坐标都由 `node audit-evidence/VC-160/probe-handoff-coordinates.cjs` 当场复核**（40 处锚点；事实消失或锚点不唯一即 exit 1）。**钉不钉行号按"这块归谁改"分两类**：L7 自己写域里的文件（门禁脚本本体 + `apps/*/src/v2/**` + 契约 yaml，共 13 处）**只要求锚点唯一命中、不钉号**，现值当场以 `· 现值 文件:行` 打印；别人写域里的坐标（`server-v2` 的 Java、`pom.xml`、`application.yml`、V1 树那两个文件）照旧钉号 —— 那些挪动了才说明交接文真要看新位置。这条规矩是前五次"每轮刷一批行号"刷出来的：第一版写在 `6f1a61a5`，并入 `63117d2e` 后点了 **4 组漂移**，并入 `27704232` 后点第 5 组，本文全部按新值改写：
 
-1. Java 声明处 5 个行号：`PasswordChangeResult` 582→**636**、admin 的 boards handler 172/173→**246/247**、activities handler 180/181→**254/255**；
+1. Java 声明处 5 个行号：`PasswordChangeResult` 582→**636**、admin 的 boards handler 172/173→**246/247**、activities handler 180/181→**254/255**（§二十二 并入 H 段后又各挪 3 行：现值 **249/250** 与 **257/258**，探针与本文同步按新值改）；
 2. A 侧 4 个未解析点 `client.ts:437/795/800/807`→**454/819/824/831**（这一组由门禁自己点名，不钉在探针里）；
 3. `capability.ts` 四条 boards/activities 条目整体上移，且登记清单从 31 条缩到 **27 条**（别的泳道并掉了 4 条 state 类条目）；
 4. `application.yml` 端口行 73→**74**，并入 `27704232` 后再挪到 **78**；
@@ -75,8 +75,8 @@ G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读�
 |---|---|---|
 | `POST /api/v2/payments`（201 `PaymentOrder`） | `money/V2PaymentController.java:145-147`（`@ResponseStatus(CREATED)` 后 `public void`） | 认证+参数校验后抛 `CAPABILITY_NOT_CONFIGURED` = **503 / code 10008 / retryable=false** |
 | `GET /api/v2/reconciliation/runs/{date}`（200 `ReconciliationRun`） | `money/V2ReconciliationController.java:62-63` `public void` | 同上 |
-| `POST /api/v2/admin/boards`（201 `Board`） | `admin/V2AdminOperationController.java:246-247` `public void` | 同上 |
-| `POST /api/v2/admin/activities`（201 `Activity`） | 同文件 `:254-255` `public void` | 同上 |
+| `POST /api/v2/admin/boards`（201 `Board`） | `admin/V2AdminOperationController.java:249-250` `public void` | 同上 |
+| `POST /api/v2/admin/activities`（201 `Activity`） | 同文件 `:257-258` `public void` | 同上 |
 
 四条都有类注释/方法注释写明"显式拒绝而不是伪造 201"，我核到 `ErrorCode.java:27`：`CAPABILITY_NOT_CONFIGURED(10_008, 503, "该能力未在当前环境配置，请联系管理员", false)`。
 前端面：**只有 boards / activities 两条在 `apps/admin/src/v2/views/shared/capability.ts` 登记了"新建恒 503"提示**（POST 板块 `:66-71`、POST 活动 `:78-83`，被 `views/boards/index.vue`、`views/activities/index.vue` 消费）；`POST /payments` 与 `GET /reconciliation/runs/{date}` 不在这份清单里（现跑 27 条；并入 `63117d2e` 之前是 31 条，那 4 条是别的泳道并掉的 state 类条目）。
@@ -271,3 +271,15 @@ QUERY_PARAM_UNBOUND  QUERY_PARAM_UNRESOLVABLE  QUERY_REGISTRY_MISSING  QUERY_REG
 2. `--probe-nonadmin` 那份"只测量不判分"的读数（G′）现在**不进 `--json`**（实测：`summary.queryParams` 里没有 `probe` 键），所以那份台账 §72.7 的数字只能从人读面抄。若要它可复算，加个键就行——同样是你的口径。
    实测细节（本轮复跑，两种跑法同一结论）：`summary.queryParams = {routes:12, params:20, bound:18, registered:2, registryFilters:2, handlers:47}`，带与不带 `--probe-nonadmin` 键集合一模一样 ⇒ "量过了"这件事在机读面上看不出来。
 
+
+### 9.3 · 第六次并入（主树 `ba57e2c7`，H 段 + G 段反向扫）—— 覆盖度探针第二次兑现，本次点名 19 枚
+
+我把 H 段并进来之后现跑 `probe-rule-coverage.cjs`：**会响的判据 70 枚｜被样本点过名 51 枚｜孤儿 19 枚 ⇒ exit 1**。这把尺上一轮才立成硬判据（"加判据不带样本就红"），这是它第二次真兑现 —— 且本轮它同时把我自己新加的那枚也点了名。逐枚归属如下（探针那侧还顺带把每枚 ID 的 `fail` **调用点数**打出来了：同一枚 ID 挂在两个分支上，一刀只摘得掉一处，就得配两条样本、两把反向对照 —— 见 `execution.md` §二十一 的 `QUERY_PARAM_UNRESOLVABLE` / `QUERY_GAP_STALE`）：
+
+- **按"这枚 `fail` 长在哪个函数里"分**（我逐枚用行号反查过外层函数，不按 ID 前缀猜）：
+  `checkAdminEmittedDomains`（H 段，起于 1586）里 **13 枚** —— `EMIT_CALLSITE_UNREGISTERED`、`EMIT_CELLS_EMPTY`、`EMIT_CELL_NO_CALLSITE`、`EMIT_CELL_STALE`、`EMIT_CELL_UNREGISTERED`、`EMIT_CONST_UNRESOLVED`、`EMIT_DOMAIN_DRIFT`、`EMIT_GAP_CALLSITE_CONFLICT`、`EMIT_GAP_STALE`、`EMIT_MODE_WRONG`、`EMIT_REGISTRY_MISSING`、`EMIT_REGISTRY_UNPARSEABLE`、`EMIT_SCHEMA_UNNAMED`；
+  `checkAdminQueryParams`（G 段，起于 1223，这次被 L8 加了反向扫）里 **5 枚** —— `PATH_VAR_NOT_IN_TEMPLATE`、`PATH_VAR_UNBOUND`、`PATH_VAR_UNUSED`、`QUERY_PARAM_UNDOCUMENTED`、`QUERY_REVERSE_EMPTY`（前缀是 `PATH_VAR_` 但住在 G 段函数里，所以别按前缀归段）。
+- **第 19 枚是我自己造的**：并入时磁盘上出现两枚同名不同义的 `QUERY_PARAM_DECL_UNPARSEABLE`（`@RequestParam` 与 `@PathVariable` 各一处），而 harness 的变异锚点按整行匹配 ⇒ 命中 2 处、M40 直接拒跑（这正是 §二十一 新加的"锚点体检"第一次真拦下东西）。我把 `@PathVariable` 那一支**改名**成 `QUERY_PATHVAR_DECL_UNPARSEABLE`（消息一字未动、不改判据形状），并认下"我加的我喂样本"这一格欠账。
+- 谁欠的账：**18 枚归 L8**（H 段 13 + G 反向扫 5，判据是你写的、夹具形状你最清楚）、**1 枚归 L7**（那枚改名是我动的）。补法与 §十八/§十九/§二十一 同形：夹具变异 + 样本点名规则 ID + 一条反向对照，**不动判据本身**。
+- 并入侧我还做了两件事，都不改判据语义：① `PATH_VARIABLE_DECL` 字符类里的 `\[` 去掉转义（`no-useless-escape`，与 §二十 那颗 `REQUEST_PARAM_DECL` 同一形，落在我这个文件里就得由我消）；② 登记表解析失败那条消息从我方的"G 段的第三边"升到 **"G/H 段的第三边"**（对方那侧的措辞），同时保留我方"点名对不上那条键"的打印面（§9.1 那处改动不变，回滚点仍在 §9.1）。
+- 合并态读数：门禁 `exit=0`；`--selftest` **59/59/未达期望 0**（G 段那 20 条样本在 L8 扩了 `V2AdminReadController` 之后仍全部判住）；F 段 `20/20`、G 段 `18/20`、H 段 `27 枚派生 / 25 登记 / 25 有调用点 / 25 过闸 / 2 登记不发`；人读面三段同 sha `a72b3321be`，与并入前比 5 增 4 改**逐条声明放行**（其中两条 `· 显式豁免` 行的变化只是 L8 在该文件里加了 3 行导致行号漂移）。

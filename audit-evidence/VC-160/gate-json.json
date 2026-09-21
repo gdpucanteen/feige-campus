@@ -112,8 +112,8 @@
         "POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文",
         "POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）",
         "POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）",
-        "POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:246）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验",
-        "POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:254）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上"
+        "POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:249）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验",
+        "POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:257）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上"
       ]
     },
     "responses": {
@@ -133,8 +133,8 @@
       ]
     },
     "adminDomains": {
-      "compared": 19,
-      "coverageFloor": 19,
+      "compared": 20,
+      "coverageFloor": 20,
       "derivedParams": 8,
       "derivedEnums": 9
     },
@@ -153,12 +153,25 @@
       "bound": 18,
       "registered": 2,
       "registryFilters": 2,
-      "handlers": 47
+      "handlers": 112,
+      "reverseHandlers": 14,
+      "reverseDeclarations": 44,
+      "reverseUndocumented": 0,
+      "pathHandlers": 5,
+      "pathFindings": 0
     },
     "b2": {
       "operations": 116,
       "unbacked": 4,
       "ceiling": 4
+    },
+    "emissionCells": {
+      "contractCells": 27,
+      "registered": 25,
+      "callSites": 25,
+      "gated": 25,
+      "declaredAbsent": 2,
+      "fieldGaps": 10
     },
     "problems": 0
   },

@@ -28,8 +28,8 @@
   · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
   · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
   · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
-  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:246）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
-  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:254）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:249）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:257）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
   · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
   · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
@@ -37,8 +37,9 @@
   · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
   · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
-[check-contract-sync] F 管理端筛选值域：19/19 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
-[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 47 个 GET
+[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 27 枚管理端响应枚举格（全部 2xx 动词、含写回执）、登记 25 枚、有调用点 25 枚、过闸 25 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
 EXIT_1=0
 ---
@@ -72,8 +73,8 @@ EXIT_1=0
   · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
   · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
   · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
-  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:246）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
-  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:254）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:249）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:257）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
   · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
   · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
@@ -81,8 +82,9 @@ EXIT_1=0
   · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
   · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
-[check-contract-sync] F 管理端筛选值域：19/19 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
-[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 47 个 GET
+[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 27 枚管理端响应枚举格（全部 2xx 动词、含写回执）、登记 25 枚、有调用点 25 枚、过闸 25 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
 EXIT_2=0
 ---
@@ -116,8 +118,8 @@ EXIT_2=0
   · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
   · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
   · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
-  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:246）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
-  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:254）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:249）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:257）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
 [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
   · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
   · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
@@ -125,8 +127,9 @@ EXIT_2=0
   · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
   · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
-[check-contract-sync] F 管理端筛选值域：19/19 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
-[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 47 个 GET
+[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 27 枚管理端响应枚举格（全部 2xx 动词、含写回执）、登记 25 枚、有调用点 25 枚、过闸 25 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
 EXIT_3=0
 ---

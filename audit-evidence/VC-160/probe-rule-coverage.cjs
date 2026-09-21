@@ -39,7 +39,11 @@ function arraysIn(text) {
 /** 从一份门禁源码文本里量出：会响的规则 ID、被样本点名的 token、孤儿、空洞期望。 */
 function measure(text) {
   const fired = new Set()
-  for (const m of text.matchAll(/\bfail\([^,]+,\s*'([A-Z][A-Z0-9_]{3,})'/g)) fired.add(m[1])
+  const firedAt = new Map() // 规则 ID → `fail(…, 'ID'` 的**调用点数**（同一枚 ID 可能被两处分支各 fail 一次）
+  for (const m of text.matchAll(/\bfail\([^,]+,\s*'([A-Z][A-Z0-9_]{3,})'/g)) {
+    fired.add(m[1])
+    firedAt.set(m[1], (firedAt.get(m[1]) ?? 0) + 1)
+  }
   const named = new Set()
   for (const arr of arraysIn(text)) {
     for (const s of arr.matchAll(/'([^']+)'/g)) if (RULE_SHAPE.test(s[1])) named.add(s[1])
@@ -51,6 +55,7 @@ function measure(text) {
   const orphans = [...fired].filter((id) => !named.has(id)).sort()
   return {
     fired,
+    firedAt,
     named,
     orphans,
     vacuous,
@@ -85,7 +90,17 @@ else {
   console.log(`[rule-coverage] 读取树：${REPO}`)
   console.log(`[rule-coverage] 门禁 sha 前 10：${sha}（读数现取，不钉提交号）`)
   console.log(`[rule-coverage] 会响的判据 ${out.ruleIdsFired} 枚｜被样本点过名 ${out.ruleIdsNamed} 枚｜孤儿 ${real.orphans.length} 枚`)
-  for (const id of real.orphans) console.log(`  · ${id} —— 没有任何样本断言它会响/不许响`)
+  // 一处一枚 ID 有**两个 `fail` 调用点**时，一摘只摘得掉一处 ⇒ 这种 ID 至少要两条样本、两把反向对照
+  // （本轮 G 段的 QUERY_PARAM_UNRESOLVABLE / QUERY_GAP_STALE 就是这一形，见 execution.md §二十一）。
+  const orphanLines = real.orphans.map((id) => {
+    const sites = real.firedAt.get(id) ?? 0
+    return `  · ${id} —— 没有任何样本断言它会响/不许响（源码里 ${sites} 处 fail${sites > 1 ? ' ⇒ 按"每处一刀"配样本' : ''}）`
+  })
+  for (const line of orphanLines) console.log(line)
+  // 打印面自己也要有闸：这一列曾经"18 枚"配 19 行（同一枚 ID 按调用点各列一行）⇒ 数出来的和列出来的不是一回事。
+  if (orphanLines.length !== real.orphans.length || new Set(real.orphans).size !== real.orphans.length) {
+    throw new Error(`孤儿列出行数 ${orphanLines.length} ≠ 枚数 ${real.orphans.length}（或名单里有重复 ID）⇒ 打印面在骗人`)
+  }
   console.log(`[rule-coverage] 样本 ${out.samplesDeclared} 条｜期望数组 ${out.expectationArrays} 个｜空洞期望 ${real.vacuous.length} 个`)
   for (const token of real.vacuous) console.log(`  ✘ ${token} —— 出现在样本期望里，但这个名字在门禁里哪儿都不存在`)
 }

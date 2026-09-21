@@ -173,7 +173,9 @@ public class V2AdminOrderController {
         ImportSummary summary = schedule.importTerm(operator, new TermImportCommand(body.semesterCode(),
                 semesterStart, batchKey, body.rows().stream().map(CourseRow::toImportRow).toList(), false,
                 body.dryRun() != null && body.dryRun()));
-        return new ImportReceiptView(summary.batchKey(), summary.dryRun() ? "RUNNING" : "SUCCEEDED",
+        return new ImportReceiptView(summary.batchKey(),
+                AdminStateVocabulary.requireEmitted("CourseImportReceipt.state",
+                        summary.dryRun() ? "RUNNING" : "SUCCEEDED"),
                 (long) summary.rowsSeen(), (long) summary.coursesCreated() + summary.coursesUpdated(), null, null);
     }
 
@@ -253,7 +255,9 @@ public class V2AdminOrderController {
                                   String targetType, String state, String message, String outcomeSummary) {
         var entry = adminAudit.record(operator, auditAction(body), targetType, body.orderId(), body.reason(),
                 requireApprovalText(body), null, outcomeSummary, ip, traceId);
-        return new ActionReceipt(body.orderId().value(), body.action().name(), state, entry.id().value(),
+        return new ActionReceipt(body.orderId().value(), body.action().name(),
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", state, body.orderId()),
+                entry.id().value(),
                 V2Wire.tenant(operator.tenantId()), message, entry.occurredAt());
     }
 

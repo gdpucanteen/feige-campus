@@ -26,12 +26,80 @@ $p   = "C:\path\to\scripts\v2\verify-deploy.ps1"
 | `restore-drill.ps1` | 恢复演练：取快照 → 校验 sha256 → 导入**隔离库** → 账本/租户/内容只读对账 → 出报告 | 只写隔离库 |
 | `backup-v2.sh` | 全量备份 + binlog/GTID 位点 + sha256 + manifest + 跨故障域上传 + Pushgateway 时效指标 | 只读业务库，写备份卷/对象存储 |
 | `check-schema-catalog.mjs` | （Task 3 交付）解析迁移 SQL 校验 schema_catalog 登记完整性 | 否 |
-| `check-contract-sync.mjs` | 契约双向门禁：A=openapi 权威路由表 / B=前端 src/v2 实调路径 / C=后端 `@*Mapping` 三侧对账，外加 D 请求体字段、E 响应体字段分量对账与漂移棘轮 | 否 |
+| `check-contract-sync.mjs` | 契约双向门禁，逐段各管一种"三端都在却互不认账"的形状：**A** = `packages/api-contract/openapi.yaml`（唯一权威路由表）↔ 前端 `src/v2` 实调路径（断链、契约声明而无人调、字面量兜底）；**B/B2** = 后端 `@*Mapping` 存在性，分母是契约全部操作（不看前端调不调），缺口走 `BACKEND_MISSING_WITH_REASON` 登记 + 棘轮上限；**C** = `tenantId` 线格式（视图记录里出现 `long/Long tenantId` 即红，契约是十进制字符串，BIGINT 过 2^53 会在 `JSON.parse` 静失真而 MockMvc 把 101 与 "101" 判等）；**D** = 请求体分量对账；**E** = 响应体分量对账 + 漂移棘轮 `RESPONSE_DRIFT_MAXIMUM`（只许降，降了要同步改小）；**F** = 管理端筛选**取值域**三方对账（契约枚举 ⇄ `format.ts` 的下拉数组 ⇄ 行 schema，含"不叫 state 的枚举入参"与两条派生分母：带 state 参数的路由数、`Admin*State` 枚数）；**G** = 管理端查询参数**有没有被真读**（不看形状，只看读没读 ⇒ 一枚退回裸 string 的 `state` 躲得过 F 却躲不过 G，两段互为补集）——正向要求每枚契约参数要么被处理器方法体读到、要么在 `apps/admin/.../capability.ts` 登记成 `kind: 'filter'`（反向三条：登记指向契约已删的参数 = `QUERY_GAP_STALE`、登记说"不参与"而服务端其实在读 = `QUERY_GAP_DEAD`、处理器声明了契约说不出来的参数 = `QUERY_PARAM_UNDOCUMENTED`）。G 段还有三道"尺子断了不许当通过"的闸：登记表 `key+kind` 配对数 ≠ 文件里 `key:` 数 / 一个 GET 处理器都没解析出来 / 反向半个扫不到处理器（`QUERY_REVERSE_EMPTY`），任一命中都整段 SKIP 或红，**绝不把"0 条违规"当成通过**；**H** = 管理端**出参**枚举格三向对账（分母派生自契约：`/api/v2/admin/**` 全部 2xx 响应行 schema 的每一枚枚举属性，含写回执）⇄ `AdminStateVocabulary.EMITTED` 登记 ⇄ `rest/admin` 调用点 ⇄ `capability.ts` 的 `field` 缺口。出口模式不许手工挑：契约 `required` 的格只能 `requireEmitted`（域外 ⇒ 500 点名行），非 required 的格只能 `emitOrOmit`（域外 ⇒ 省略）；"登记成不发"那条退路**只对可选格开**（否则既有的请求体字段登记会被误读成响应格不发——本轮实测出来的假红就是这么切的）。另有 `EMIT_CELL_NO_CALLSITE`（登记了没接线）、`EMIT_CALLSITE_UNREGISTERED`（键拼错：运行时必 500 而门禁全绿）、`EMIT_CELL_STALE`、`EMIT_DOMAIN_DRIFT`、`EMIT_SCHEMA_UNNAMED`（响应行内联到没名字可对坐标）与两条"分母塌了必须红"（`EMIT_CELLS_EMPTY` / `EMIT_REGISTRY_UNPARSEABLE` ⇒ SKIP + **不得视为通过**） | 否 |
 | `check-sql-shape.mjs` | jOOQ 语句形状门禁：`ON DUPLICATE KEY UPDATE` 里**不限定的自引用列**（MySQL 8.0.19+ 因 jOOQ 的 `AS excluded` 行别名报 ERROR 1052，而 MockConnection 形状断言看不出）；`--self-test` 跑 fixtures 自证判别力 | 否 |
 | `check-metric-emission.mjs` | 指标名 ↔ 发射点对账门禁：把 OBSERVABILITY 正文、`docker-v2/` 告警与看板、`k8s-v2/` 的 PrometheusRule、`lib/observe-gates.ps1` 门禁表里点名的每个 `feige_v2_*`/`rabbitmq_*` 名字，逐个回扫 `server-v2` 生产码的 Micrometer 注册点与 Pushgateway 脚本。R4 双向棘轮（清单外新缺口 / 基线过期）、R5（OBSERVABILITY §7 的逐名表 ↔ 基线）、R6（引用缺口的告警规则必须挂 `# INERT`，反之必须删标记）、R7（Grafana 看板每条查询引用的 `datasource.uid` 必须在 provisioning 里显式声明——文件供给的数据源不写 uid 时 Grafana 随机发号，看板全报 "Data source not found"）、R8（`prometheus.yml` 的抓取目标主机名/端口、`rule_files` glob、Grafana 的 provider path 与数据源 url，逐条对上 `docker-v2/docker-compose.yml` 的服务与挂载——这类断裂不会让 promtool 或 `/-/ready` 报错）、R9（引用空白指标的面板必须在 `description` 里挂 INERT 并逐个点名，缺口补了发射点后说明还留着也红）、R10（本表 `lib/observe-gates.ps1` 每行的 `Max` 必须与引用同一指标的告警规则用的常数一致——挡发布和喊人必须是同一个数；配不上数的两类只提示不判红）、R11（OBSERVABILITY §4 处置表第一格的每个告警名必须在 `docker-v2/monitoring` 或 `k8s-v2` 的规则里真实存在——本轮抓到死名字 `V2JvmHeapHigh`，真名 `V2ProcessJvmHeapHigh`；反向"规则会响、表里第一格没名字"逐条打印不判红，k8s 的 `V2Gate*` 在 §4 的映射表里写明共用哪一行）、R12（每条规则的 `annotations.runbook_url` 必须走得通：路径存在、锚点解析得到（显式 `<a id>` 或标题 slug）、**落点那一节逐字点名这条规则**——此前全仓 28 条规则只有 1 条带 runbook，且那条指向文档里从来没有的 `#41-资金类`）、R13（`docker-v2/monitoring/alertmanager.yml` 的语义核对：路由引用的接收器必须声明过、匹配器点名的 `alertname` 与用的 `severity` 值必须落在规则面上——三档红；webhook 主机不在 compose 里只打印，因为 `alertbridge` 按设计不进仓，但那等于"告警不会落到任何人手上"）、R14（同一个阈值在仓里抄了四处：规则表达式、发布门禁 `Max`（R10 钉这两处）、OBSERVABILITY §5 的读数单、看板面板的 `thresholds.steps`；这一条钉后两处——§5 点名的指标必须有带档位的面板、档位数字集合与 §5 逐字相等（双向红）、§5 标"红"的数要能在引用同一指标的规则常数里找到（`> 0` 型整数允许看板用下一档 1）；该指标无规则时只提示）、外加**第五份抄本**——面板标题里的比较号必须在本面板档位 ∪ §5 同指标读数 ∪ 该指标规则常数里有出处（按面板各自配对）。`--dump` 逐名打印三个集合及出处；`--self-test` 在 `os.tmpdir()` 里造假仓自证每条规则都有牙（含"改发射名""删数据源 uid 行""摘面板 description""改门禁 Max""改处置表告警名""改 runbook 锚点""改 alertname 匹配器""改看板档位与 §5 的数""改面板标题里的比较号"九类变异自证） | 否 |
 | `extract-k8s-rules.mjs` | 把 `k8s-v2/base/service-monitor.yaml`（`PrometheusRule` CRD）里的 `spec.groups` 抬成 promtool 能直接吃的规则文件 —— CRD 整份喂给 promtool 会报 `field apiVersion not found in type rulefmt.RuleGroups`，所以 CI 那三条 promtool 判据一条都盖不到里面的 4 条 `V2Gate*`（那 4 条就是开写/关写门禁本身）。抬完回读比对告警名集合，不一致就红且不产出文件；`--self-test` 用四种形状自证判别力（正常抬升 / 没有 groups / 抬完 0 条 / spec 的兄弟键不许混进来）。CI 步骤 `k8s 门禁那 4 条规则也要过 promtool` 用它 + `grep 'SUCCESS: [1-9][0-9]* rules found'`（0 条不算通过） | 只写 `--out` 指定的临时文件 |
 | `prove-alert-delivery.mjs` | 告警投递面真跑一遍（OBSERVABILITY §8 那句"留一次真实投递证据"的**可重跑**版本）：起一个只记账的 `alertbridge` 替身容器 + 一个吃 `docker-v2/monitoring/alertmanager.yml` 原件的 `prom/alertmanager:v0.27.0`，POST 两条真标签告警后轮询收条，断言 ①配置真被装载（`/api/v2/receivers` 与文件里声明的集合相等——**不能比 `config.original` 字节**，它是补全默认值并脱敏后的再序列化，实测 `url:` 显示成 `<secret>`）②severity 分流确实落到不同 webhook 路径 ③R12 的 `runbook_url` 跟着告警走到出口 ④`inhibit_rules` 的 `equal: []` 真的会抑制所有 warning（无关 warning 变 `suppressed`，同一条 critical 不变）。三发变异实证判别力：断掉 critical 出口主机 ⇒ 4 处红；不发 runbook ⇒ 1 处红；收窄成 `equal: [alertname]` ⇒ 只有抑制那处红。仍不证明真 IM 收到（替身不带 token）与 Prometheus 侧 `external_labels`。CI `v2-purity` 末步常驻 | **是**：起停自己的 `w7-alertmanager` / `w7-alertbridge` 容器与 `w7-am-net` 网络（跑完自清并断言残留 0），不碰共享的 `feige-v2-*` 栈；`W7_AM_FILE` 可指向配置副本做变异 |
 | `lib/observe-gates.ps1` | 观察窗口门禁表（6 条 PromQL）+ 三态判据 `Resolve-V2ObservationSample`：PASS / FAIL / **NODATA**（空向量、缺 `data`、非有限数都算 NODATA，不再当作通过）；`-SelfTest` 用 8 个样本自证 | 否 |
+
+### check-contract-sync.mjs 的 F/G/H 段：值域的三条腿（进来的、没收到的、发出去的）
+
+链条是 **领域常量 → `AdminStateVocabulary` → 契约 → `format.ts` 的 DOMAIN 数组 → 页面下拉**，
+F 段钉中间三跳的值域，G 段钉"参数到底有没有参与查询"，H 段钉反方向那一跳：
+**契约在响应里承诺的每一枚枚举格，服务端发不发、发之前判不判**。日常只记四件事：
+
+```bash
+node scripts/v2/check-contract-sync.mjs --list-query      # 逐格打印判定（谁读了、谁没读、谁登记了）
+node scripts/v2/check-contract-sync.mjs --list-emit       # 逐格打印 H 段判定（谁过闸、走哪个出口、谁登记不发）
+node scripts/v2/check-contract-sync.mjs --probe-nonadmin  # 另附非管理端 GET 的"只测量不判分"读数
+node scripts/v2/check-contract-sync.mjs --json            # stdout 是纯 JSON（人读收尾行走 stderr）
+```
+
+G 段报红时只有三条出路，**没有第四条**：
+
+1. 接进查询——处理器真的把它带到网关/SQL 上；
+2. 在 `apps/admin/src/v2/views/shared/capability.ts` 登记一条 `kind: 'filter'`（键
+   `GET <路由>#<参数>`，`notice` 写清"传了会怎样 + 为什么不做"，`evidence` 写**读到的代码位置**），
+   并且这条登记必须同时被 `local-filter-gating.spec` 的 `PAGE_GAPS`（有页面挂本地开关）
+   或 `UNCLAIMED_FILTER_GAPS`（写清为什么连页面都没有）认领——两边都不写也是红；
+3. 把参数从契约里撤掉——只有当它本来就不该存在时才允许，撤完记得同步生成类型。
+
+把 `@RequestParam` 改名而契约不动（`QUERY_PARAM_NOT_DECLARED`）、或反过来在处理器里多留一枚
+契约说不出来的参数（`QUERY_PARAM_UNDOCUMENTED`），都会当场红：后者是一个未文档化的输入面，
+客户端能传、Spring 会绑，但契约、生成类型和导出口径都不知道它存在。
+
+同一趟还判**路径变量与 URI 模板**是否互相对得上（这一格完全不需要读契约——URL 按位置匹配，
+契约里变量叫什么只影响客户端标签）：模板有 `{id}` 而方法没绑（`PATH_VAR_UNBOUND`）、绑了却没任何
+分量用它（`PATH_VAR_UNUSED`）、或绑了模板里没有的名字（`PATH_VAR_NOT_IN_TEMPLATE`，真打过来是
+Spring 的 500 MissingPathVariable）。管理端今天 5 个带路径变量的处理器（approve/reject/revoke +
+access-policy 读写）全部合上，0 处不合。**为什么这一格值得判**：`POST /admin/verifications/{id}/revoke`
+里那个 id 是"撤销哪一个人的认证"，收了不用的后果是事实打在错的人身上——与查询参数不参与查询
+不是同一个量级的错。
+
+判据自身的判别力靠变异自证，跑法与逐条结果见
+`audit-evidence/task-11/w1-mut-72.cjs` / `w1-mut-72-readings.txt`（14 条变异、12 枚不同判据码，
+各配它该抓的那一枚；只在 `git worktree add --detach` 出来的隔离树里跑，
+不在共享主工作树里改写被跟踪文件——变异那几秒别人跑 `check:all` 会读到一次复现不了的红）。
+
+#### H 段：管理端出参枚举格（台账 §74）
+
+分母**派生自契约**：`/api/v2/admin/**` 全部 2xx 响应里，行 schema 的每一枚枚举属性
+（列表行与单资源行都算，写回执也算——它们复用的就是同一批行 schema）。今天 27 枚，覆盖 14 枚行 schema。
+每一枚只有两种合法去处：
+
+1. **过闸下发**——在 `AdminStateVocabulary.EMITTED` 登记值域（键是 `契约行 schema.属性名`，
+   值指向一枚有事实源的常量），并在 `rest/admin` 的发射点调用它。出口**不许手工挑**：
+   契约写进 `required` 的格只能 `requireEmitted`（域外 ⇒ 500 并点名哪一行），
+   没写进去的格只能 `emitOrOmit`（域外 ⇒ 省略这一格）。理由不对称：必发格省略等于替管理员
+   抹掉一列事实，可选格报错等于让一行历史脏数据获得打死整页的能力。
+2. **登记"根本不发"**——`capability.ts` 里一条 `kind: 'field'`（键 `GET <路由>#<属性>`）。
+   这条退路**只对可选格开**：契约既然把某一格写进 `required`，就没有一条登记表条目能按住它
+   （第一轮实测就是这条规矩把一枚假红切开的——既有的 `POST /admin/feedback#state` 说的是
+   **请求体**那枚 state，而 H 按"路由 + 属性名"去配，差点把它读成响应行 `Feedback.state` 不发）。
+
+报红的其余形状：登记了却没调用点（`EMIT_CELL_NO_CALLSITE`，闸是空的）、调用点用了登记里没有的键
+（`EMIT_CALLSITE_UNREGISTERED`，运行时必然 500 而门禁全绿）、键与契约不再对上（`EMIT_CELL_STALE`）、
+登记的域值与契约不等（`EMIT_DOMAIN_DRIFT`）、登记表形状读不出（`EMIT_REGISTRY_UNPARSEABLE` ⇒ 整段
+SKIP 并打印 **不得视为通过**）、契约分母读成 0（`EMIT_CELLS_EMPTY`，同上）、响应行 schema 内联到
+没有名字可对齐（`EMIT_SCHEMA_UNNAMED`）。
+
+值集比对只覆盖"常量是字面量 `List.of(\"A\", ...)`"的那些格；写成 `names(Xxx.values())` 或引用
+别类字符串常量的，值域由 `AdminStateVocabularyTest` 反射钉——读不懂不等于没人管，
+所以这些格仍按键与出口模式对账，只是跳过值比对。
+
+H 段判据的判别力：`audit-evidence/task-11/w1-mut-74.cjs` / `w1-mut-74-readings.txt`
+（13 条变异含 1 条合成，覆盖 11 枚不同判据码；同样只在隔离树里跑）。
 
 ### blue-green-deploy.ps1 的真实语义
 

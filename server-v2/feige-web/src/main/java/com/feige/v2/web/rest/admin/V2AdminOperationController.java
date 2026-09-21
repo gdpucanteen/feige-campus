@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.operation.AdminQueryService;
 import com.feige.v2.platform.operation.Announcement;
@@ -160,7 +161,9 @@ public class V2AdminOperationController {
                 body.columns());
         // resource 回的是**契约取值**而不是服务端主体名：客户端提交的词表与读模型的内部词表
         // 不是同一套，把后者透出去等于让客户端去依赖一个契约里没有的字符串。
-        return new ExportJobView(job.id().value(), body.resource().name(), mapState(job.state()), job.rowCount(),
+        return new ExportJobView(job.id().value(), body.resource().name(),
+                AdminStateVocabulary.requireEmitted("ExportJob.state", mapState(job.state()), job.id()),
+                job.rowCount(),
                 null, job.downloadUrlExpiresAt(), null);
     }
 
@@ -261,18 +264,22 @@ public class V2AdminOperationController {
     // ------------------------------------------------------------------ 私有
 
     private static AnnouncementView toView(Announcement a) {
-        return new AnnouncementView(a.id().value(), V2Wire.tenant(a.tenantId()), a.title(), a.body(), a.state(), a.publishAt(),
+        return new AnnouncementView(a.id().value(), V2Wire.tenant(a.tenantId()), a.title(), a.body(),
+                AdminStateVocabulary.requireEmitted("Announcement.state", a.state(), a.id()), a.publishAt(),
                 a.expireAt(), a.version());
     }
 
     private static PageReleaseView toView(com.feige.v2.platform.operation.PageModel.Release release) {
         return new PageReleaseView(release.id().value(), V2Wire.tenant(release.tenantId()), release.templateId().value(),
-                release.revision(), release.state(),
+                release.revision(),
+                AdminStateVocabulary.requireEmitted("PageReleaseReceipt.state", release.state(), release.id()),
                 release.publishedBy() == null ? null : release.publishedBy().value(), release.publishedAt());
     }
 
     private static FeedbackView toView(FeedbackTicket t) {
-        return new FeedbackView(t.id().value(), V2Wire.tenant(t.tenantId()), t.accountId().value(), t.kind(), t.state(),
+        return new FeedbackView(t.id().value(), V2Wire.tenant(t.tenantId()), t.accountId().value(),
+                AdminStateVocabulary.emitOrOmit("Feedback.category", t.kind()),
+                AdminStateVocabulary.requireEmitted("Feedback.state", t.state(), t.id()),
                 t.createdAt(), t.closedAt());
     }
 
@@ -281,8 +288,12 @@ public class V2AdminOperationController {
             case ExportJob.STATE_PENDING -> "QUEUED";
             case ExportJob.STATE_RUNNING -> "RUNNING";
             case ExportJob.STATE_DONE -> "SUCCEEDED";
+            case ExportJob.STATE_FAILED -> "FAILED";
             case ExportJob.STATE_EXPIRED -> "EXPIRED";
-            default -> state;
+            // 原来是 default -> state：库里多一个状态就直接把库里的词透到线上，
+            // 页面拿到一个契约里没有的字符串（DONE 而不是 SUCCEEDED 那一类）。缺格必须是数据事故，不是静默放行。
+            default -> throw ErrorCode.INTERNAL_ERROR.of("导出任务的 state 是契约说不出来的值 \"" + state
+                    + "\"，回执无法下发");
         };
     }
 }

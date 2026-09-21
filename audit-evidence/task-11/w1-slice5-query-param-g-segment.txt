@@ -59,7 +59,7 @@ problems=0  queryParams={"routes":12,"params":20,"bound":18,"registered":2,"regi
 [2m      Tests [22m [1m[32m1588 passed[39m[22m[90m (1588)[39m
 
 ===== 5) 同族门禁串行 =====
-scripts/v2/check-contract-sync.mjs           exit=0 | [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK、B2 无�
+scripts/v2/check-contract-sync.mjs           exit=0 | [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK、B2 无�
 scripts/v2/check-sql-shape.mjs               exit=0 | SQL 形状门禁通过（0 违规）
 scripts/v2/check-v2-migrations.mjs           exit=0 | [check-v2-migrations] 通过：V1..V28 连续、回滚一对一、无游离散文行
 scripts/v2/check-baseline-table.mjs          exit=0 | ✓ §2 表格 7 行 × 9 列与 2026-09-21T03:19:36Z 那份 JSON 逐格一致
@@ -67,7 +67,7 @@ scripts/v2/check-schema-catalog.mjs          exit=0 | [check-schema-catalog] 通
 scripts/v2/assert-v2-only.mjs                exit=0 | [assert-v2-only] 通过
 scripts/check-api-types.mjs                  exit=0 | ✅ 所有 API 调用均包含泛型参数。
 scripts/check-api-route-sync.mjs             exit=0 | [S-01] ✅ API 路由对账通过，无断链（后台 + 小程序）
-scripts/v2/check-ledger-intact.mjs           exit=0 | [32m  ✓ 判据成立：判了 2 个文件，上膛的 R0/R1/R2 都没说"少了"（�
+scripts/v2/check-ledger-intact.mjs           exit=0 | [32m  ✓ 判据成立：判了 2 个文件，上膛的 R0/R1/R2 都没说"少了"（�
 
 ===== 6) 变异自证 =====
 门禁 G 段变异自证（台账 §71）· 2026-09-21T13:05:53.479Z
@@ -100,3 +100,66 @@ G10 | 读数鉴别：把 state 也当成结构参数排除，分母必须真的�
 413	2	scripts/v2/check-contract-sync.mjs
 
 备注：本轮**没有改任何 Java**（Java 侧零改动），因此没有重跑后端测试，本文件里也不引用任何 mvn 读数；后端侧的读数仍以 §70（提交 863f55b7）那份证据为准。
+
+########## §73 追加 · 同一把尺子的反向半截 + 路径变量那一格 · 重建版 ##########
+
+----- A) 最终读数（明文）-----
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK、B2 无处理器 4 条（上限 4）
+
+----- B) 同一份读数的 JSON 形态（--json；stdout 纯净性本轮修）-----
+{"contractOperations":116,"contractPaths":88,"client":{"files":31,"calls":198,"bound":110,"unresolvedExpressions":8},"backend":{"status":"OK","controllers":112},"registeredContractOnly":6,"unregisteredDifferences":0,"queryParams":{"routes":12,"params":20,"bound":18,"registered":2,"registryFilters":2,"handlers":112,"reverseHandlers":14,"reverseDeclarations":44,"reverseUndocumented":0,"pathHandlers":5,"pathFindings":0},"b2":{"operations":116,"unbacked":4,"ceiling":4},"problems":0}
+problems 条数 = 0
+
+----- C) G′ 非管理端测量（只测量、不判分）-----
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] G′ 非管理端 GET（**只测量、不判分**——三边里缺"能力登记表"那一边的落点）：14 条路由 / 24 枚查询参数，其中未读 1 枚、无处理器路由 0 条、契约外参数 0 枚
+[check-contract-sync]   · /api/v2/reconciliation/runs/{date}#channel —— 收了未读
+
+----- D) 变异自证：14 条（§72 的 10 条 + H1/H2 + P1/P2）-----
+门禁 G 段变异自证（台账 §72）· 2026-09-21T13:45:22.039Z
+隔离树：C:/Users/Admin/.qoder-cn/tmp/wt-g73b
+基线：绿（G 读数 = 18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE））
+
+编号 | 变异 | 期望判据 | 结果 | 备注
+G1 | 接进筛选的那一行退回 null（bizType 收了不用） | QUERY_PARAM_UNBOUND | 抓到 | 退出码 1
+G2 | 服务端把参数改名成 biz_kind，契约没跟着改 | QUERY_PARAM_NOT_DECLARED | 抓到 | 退出码 1
+G3 | 把 topN 那条登记的类别从 filter 改成 field（等于撤销逃生口） | QUERY_PARAM_UNBOUND | 抓到 | 退出码 1
+G4 | 把 topN 那条登记指向一枚服务端真在读的参数（contents#state） | QUERY_GAP_DEAD | 抓到 | 退出码 1
+G5 | 登记指向契约里根本没有的参数（users#nickname） | QUERY_GAP_STALE | 抓到 | 退出码 1
+G6 | 登记表里把 kind 挪到 key 前面（形状判据必须自证读不出来） | QUERY_REGISTRY_UNPARSEABLE | 抓到 | 退出码 1
+G7 | 枚 @RequestParam 前面插一枚注解（声明正则漏读时必须自证） | QUERY_PARAM_DECL_UNPARSEABLE | 抓到 | 退出码 1
+G8 | 路由改名，契约那侧的查询参数就此没有处理器 | QUERY_PARAM_NO_HANDLER | 抓到 | 退出码 1
+G9（合成） | 签名解析器整体失效：读不出来必须报红而不是"没有参数要判" | QUERY_HANDLER_UNPARSEABLE | 抓到 | 退出码 1
+G10 | 读数鉴别：把 state 也当成结构参数排除，分母必须真的变小 | （按读数判） | 抓到 | 退出码 0（按读数判）
+H1 | 管理端处理器多声明一枚契约里没有的查询参数（未文档化的输入面） | QUERY_PARAM_UNDOCUMENTED | 抓到 | 退出码 1
+H2 | 反向判据的键前缀写错 ⇒ 它扫不到任何处理器，"0 条契约外参数"必须是红 | QUERY_REVERSE_EMPTY | 抓到 | 退出码 1
+P1 | approve 把路径变量绑成契约/模板里都没有的名字（真打过来是 500） | PATH_VAR_NOT_IN_TEMPLATE | 抓到 | 退出码 1
+P2 | revoke 仍绑着 {id} 却把它换成一个写死的目标（认证事实会打在错的人身上） | PATH_VAR_UNUSED | 抓到 | 退出码 1
+
+抓到 14/14；锚点不成立 0；探针异常 0
+结论：14 条变异各被自己那枚码抓到（其中 12 枚不同判据码），基线在隔离树里独立复现
+
+----- E) 本轮自己写坏的三处（都记下来，防下一次当事实用）-----
+1) 反向那半截的打印行最初硬编码 "（契约外参数 0 条）" —— 一句永远不会与现实矛盾的读数。
+   改成 ${queries.reverseUndocumented} 真计数；同时补 QUERY_REVERSE_EMPTY 这道闸：
+   正向判到 N 条管理端路由而反向扫到 0 个处理器 ⇒ 红，"0 条违规"不作数（H2 就是钉这一条）。
+2) 路径变量那格第一次跑报出 5 条 PATH_VAR_NOT_IN_TEMPLATE，**全是假红**：模板变量是从
+   joinPaths(base, value) 上取的，而 joinPaths 会把 {id} 统一压成 {} （那是路由对账要的形状），
+   于是模板变量恒为空集。真凶是"复用一个会归一化名字的 helper 去做按名判据"。
+   发现方式很便宜：报文自己写着"模板变量是 无"，与同一行里的 /schools/{}/access-policy 当场矛盾。
+   修法是从未归一的 `/${base}/${value}` 上取，并支持 {id:\d+} 这种带约束的写法（只取冒号前）。
+   修完现网读数：管理端带路径变量的处理器 5 个（与 grep 独立数出的 5 枚 @PathVariable 逐一对上），
+   模板与绑定不合 0 处。
+3) 一次性探针 w1-h-probe-pathvars.cjs 的 "0 不对上 / 108 处理器" 那份读数是**坏的**：它取参数表用
+   source.indexOf(")", after)，那停在注解自己的右括号上（@GetMapping("/x/{id}")**)**），于是 @PathVariable
+   恒为空集，"不对上"永远是 0。那份读数没有被写进任何结论，探针已弃用；
+   最终的路径变量判据是在门禁里用 parseHandlerSignature（与查询参数同一个解析器）实现的。
+   教训：判据"第一次跑就 0 条"时，先证明它扫到了东西——本轮是靠"报文里自己矛盾的那一句"抓到的。
+
+----- F) 我在飞的 numstat（提交前）-----
+9	5	audit-evidence/task-11/w1-mut-72-readings.txt
+44	7	audit-evidence/task-11/w1-mut-72.cjs
+42	0	audit-evidence/task-11/w1-slice5-query-param-g-segment.txt
+29	1	scripts/v2/README.md
+137	9	scripts/v2/check-contract-sync.mjs

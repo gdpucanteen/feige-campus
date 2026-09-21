@@ -8,7 +8,12 @@ import java.util.Set;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
 import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.identity.domain.AccountStatus;
+import com.feige.v2.identity.domain.VerificationType;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.platform.operation.Announcement;
 import com.feige.v2.platform.operation.FeedbackTicket;
@@ -30,6 +35,12 @@ import com.feige.v2.platform.rating.CourseRating;
  * {@code AdminStateVocabularyTest} 用反射逐条比对：领域加一个状态而这里没跟上 ⇒ 测试当场变红。
  * {@code ACTIVITY} 是唯一例外——活动没有任何写入用例（能力登记表里那条 503 就是它），
  * 所以它的域只能以 V7 建表时的列声明域为准，测试里也按这条单独说明。
+ *
+ * <p><b>本类同时管出参</b>：{@link #EMITTED} 登记了契约里每一枚枚举属性（响应行 schema 名 + 属性名），
+ * 交付层按必发/可选两种出口过闸（{@link #requireEmitted} / {@link #emitOrOmit}）。理由与入参那条对称：
+ * 入参越界是客户端写错了词，出参越界是库里那一格写着契约说不出来的值——两边都收口在同一个地方，
+ * 才有"契约 ⇄ 服务端 ⇄ 页面标签表"这条能对账的链。哪一格走哪个出口不由这里手写，
+ * 由契约的 {@code required} 决定，判据见门禁 H 段。
  */
 public final class AdminStateVocabulary {
 
@@ -152,22 +163,200 @@ public final class AdminStateVocabulary {
         return domain == null ? List.of() : domain;
     }
 
+    // -------------------------------------------------------------- 出参值域闸（每一枚枚举格）
+
     /**
      * 交付侧的同一道闸，方向反过来：入参越界是客户端写错了词（400），
      * 出参越界是<b>库里那一格写着契约写不出的值</b>（人工修数、历史导入、新状态忘了同步枚举）。
+     * 两个方向不许共用一个码，也不许在出口"顺手兜一下"——兜成一个看着合理的值，
+     * 等于替一次可能根本没发生过的事实出具证明；原样发给页面则让按契约枚举建的标签表渲染成空白。
      *
-     * <p>两个方向不许共用一个码，也不许在这里"顺手兜一下"：兜成 UNVERIFIED 等于替一次可能被撤回的
-     * 认证出具"从未提交"，兜成原样发给页面则让标签表按契约枚举建的那一侧渲染成空白——
-     * 只剩"响亮失败并点名是哪一枚账号"这一条路。
+     * <p>文案里刻意不写表名/列名：5xx 的 detail 会原样进响应体（RestErrorHandler#onDomain），
+     * 而堆栈与 code 已经由那一道记进日志——修数要看的"是哪一行哪一格"留在这里就够了。
      */
-    public static String requireEmittedVerification(String raw, com.feige.v2.kernel.id.PublicId account) {
-        if (raw == null || !VERIFICATION.contains(raw)) {
-            // 文案里刻意不写表名/列名：5xx 的 detail 会原样进响应体（RestErrorHandler#onDomain），
-            // 而堆栈与 code 已经由那一道记进日志——修数要看的"是哪一枚账号"留在这里就够了。
-            throw ErrorCode.INTERNAL_ERROR.of("账号 " + account + " 的认证状态是契约说不出来的值 \""
-                    + raw + "\"，这一页无法下发（六枚可说的值是 " + VERIFICATION + "）");
+
+    /** 出处：{@link ContentType}——{@code content.kind} 的唯一写入方是内容域聚合（逐字同名，顺序也同源）。 */
+    public static final List<String> CONTENT_KIND = names(ContentType.values());
+
+    /** 出处：{@link ActorRole}——{@code tenant_membership.role} 的唯一写入方是成员关系聚合。 */
+    public static final List<String> ROLE = names(ActorRole.values());
+
+    /** 出处：{@link AccountStatus}——{@code account.status} 的唯一写入方。 */
+    public static final List<String> ACCOUNT_STATUS = names(AccountStatus.values());
+
+    /** 出处：{@link SchoolAccessPolicyMode}——准入策略那一列的唯一写入方。 */
+    public static final List<String> ACCESS_MODE = names(SchoolAccessPolicyMode.values());
+
+    /**
+     * 出处：{@link VerificationType}——认证方式列的唯一写入方。
+     *
+     * <p>{@code V1__v2_baseline.sql} 给这一列写的注释是 {@code 'STUDENT_ID/Education_Record/OCR_MANUAL'}，
+     * 那是第三套词汇、与这里的五枚没有一对上（含大小写）。列上没有任何约束，注释也不是事实源：
+     * 按注释拼值会先在 {@code VerificationType#fromStorage} 上炸。历史导入照的是这一枚枚举，不是注释。
+     */
+    public static final List<String> VERIFICATION_TYPE = names(VerificationType.values());
+
+    /**
+     * 出处：契约 {@code Rating.targetType} 四格。评价读路径今天只出 {@code COURSE}
+     * （{@code V2AdminReadController#ratingView} 的常量），另外三格属于骑手/卖家/活动评价——
+     * 那三台评价机今天没有读用例，所以这里按契约而不是按今天的投影登记：投影补上时不必改这一行。
+     */
+    public static final List<String> RATING_TARGET_TYPE = List.of("COURSE", "RIDER", "SELLER", "ACTIVITY");
+
+    /**
+     * 出处：契约 {@code Feedback.category} 五格。这一列今天<b>没有任何值域约束</b>：
+     * {@code feedback_ticket.kind VARCHAR(32)} 的建表语句里没有声明域，写入方
+     * （{@code OperationApplicationService#submitFeedback}）只校验非空并原样 {@code trim()} 落库。
+     * 所以这五枚是"口径"而不是"事实"——登记在这里的效果是：域外的历史值不再发给页面（这一格可选，
+     * 省略是契约允许的表达），而不是让一条自由文本把整个反馈队列打成 500。
+     */
+    public static final List<String> FEEDBACK_CATEGORY = List.of("BUG", "SUGGESTION", "ABUSE", "PAYMENT", "OTHER");
+
+    /**
+     * 出处：契约 {@code AuditLog.state} 四格。{@code FAILED} 今天写不出来（库里只有 APPLIED/DENIED
+     * 与 V28 之前的 NULL→UNKNOWN），但这一格的下发判据仍按契约的四枚算——窄着登记会让将来真的
+     * 出现失败态时，闸门先于契约把那一页打死。
+     */
+    public static final List<String> AUDIT_STATE = List.of("APPLIED", "DENIED", "FAILED", "UNKNOWN");
+
+    /** 出处：{@code JooqAdminReadGateway.BOARD_STATE} 那条 CASE 的两个分支（表上没有 state 列）。 */
+    public static final List<String> BOARD_STATE = List.of("ACTIVE", "INACTIVE");
+
+    /** 出处：契约 {@code AdminStatsOverview.scope} 两格。本路由今天恒发 CURRENT_TENANT。 */
+    public static final List<String> STATS_SCOPE = List.of("CURRENT_TENANT", "PLATFORM");
+
+    /**
+     * 出处：契约 {@code AdminActionReceipt.state} 四格。今天服务端只会写 {@code APPLIED}
+     * （内容与账号处置）与结算回执那三格（{@code V2AdminOrderController#settlementReceipt} 的穷尽 switch）；
+     * {@code PENDING_APPROVAL} 留着是因为契约宣传它——双签流程真接上时不必先改闸门。
+     */
+    public static final List<String> ACTION_RECEIPT_STATE = List.of("APPLIED", "PENDING_APPROVAL", "REJECTED", "NO_OP");
+
+    /** 出处：契约 {@code CourseImportReceipt.state}。今天只会发 RUNNING/SUCCEEDED（dryRun 二分）。 */
+    public static final List<String> IMPORT_RECEIPT_STATE = List.of("RUNNING", "SUCCEEDED", "PARTIAL", "FAILED");
+
+    /** 出处：{@link PageModel.Release} 的五个状态常量（与契约 {@code PageReleaseReceipt.state} 同集）。 */
+    public static final List<String> PAGE_RELEASE_STATE = List.of(PageModel.Release.PENDING,
+            PageModel.Release.RENDERING, PageModel.Release.PUBLISHED, PageModel.Release.FAILED,
+            PageModel.Release.ROLLED_BACK);
+
+    /**
+     * 出处：契约 {@code ExportJob.state} 五格。注意这是<b>线上词汇</b>，不是列里的词汇：
+     * 库里的 {@code admin_export_job.state} 写的是 PENDING/RUNNING/DONE/EXPIRED/FAILED
+     * （{@code ExportJob.STATE_*}），由 {@code V2AdminOperationController#mapState} 翻译。
+     * 翻译表一旦漏一格，原来会走 {@code default -> state} 把库里的词直接透出去（DONE 而不是 SUCCEEDED），
+     * 页面拿到一个契约里没有的字符串——登记这一格就是为了让那种穿透当场红。
+     */
+    public static final List<String> EXPORT_JOB_STATE = List.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "EXPIRED");
+
+    /**
+     * 出参枚举格登记表：键是<b>契约里的行 schema 名 + 属性名</b>，值是那一格的可发值。
+     *
+     * <p>为什么用契约的坐标当键：这张表要能被门禁逐条对上契约——"契约声明了几枚枚举属性"就是这里的分母，
+     * 换成服务端自己的叫法就会变成两边各抄一份、谁也不知道对方删了哪一行。
+     *
+     * <p>没有登记的格只有两种合法去处：契约那一格是可选且服务端根本不发（进能力登记表的
+     * {@code field} 类，由门禁 H 段按键追问），或者契约根本没声明过这一格。"发出去但不判值域"
+     * 不在合法去处里——那正是本类要堵死的事，所以未登记的键在这里一律 500 而不是放行。
+     */
+    private static final Map<String, List<String>> EMITTED = Map.ofEntries(
+            Map.entry("AdminContentRecord.kind", CONTENT_KIND),
+            Map.entry("AdminContentRecord.state", CONTENT),
+            Map.entry("AdminUserRecord.role", ROLE),
+            Map.entry("AdminUserRecord.status", ACCOUNT_STATUS),
+            Map.entry("AdminUserRecord.verification", VERIFICATION),
+            Map.entry("AdminOrderRecord.bizType", ORDER_BIZ_TYPE),
+            Map.entry("AdminOrderRecord.state", ORDER_STATE),
+            Map.entry("Announcement.state", ANNOUNCEMENT),
+            Map.entry("PageTemplate.state", PAGE),
+            Map.entry("Activity.state", ACTIVITY),
+            Map.entry("Rating.state", RATING),
+            Map.entry("Rating.targetType", RATING_TARGET_TYPE),
+            Map.entry("Feedback.state", FEEDBACK),
+            Map.entry("Feedback.category", FEEDBACK_CATEGORY),
+            Map.entry("Board.state", BOARD_STATE),
+            Map.entry("AuditLog.actorRole", ROLE),
+            Map.entry("AuditLog.state", AUDIT_STATE),
+            Map.entry("AdminStatsOverview.scope", STATS_SCOPE),
+            Map.entry("StudentVerification.status", VERIFICATION),
+            Map.entry("StudentVerification.verificationType", VERIFICATION_TYPE),
+            Map.entry("SchoolAccessPolicy.mode", ACCESS_MODE),
+            Map.entry("AdminActionReceipt.state", ACTION_RECEIPT_STATE),
+            Map.entry("CourseImportReceipt.state", IMPORT_RECEIPT_STATE),
+            Map.entry("PageReleaseReceipt.state", PAGE_RELEASE_STATE),
+            Map.entry("ExportJob.state", EXPORT_JOB_STATE));
+
+    /**
+     * 必发格（契约 {@code required} 里的那几枚）的下发闸：域外的值当场 500 并点名是哪一行。
+     *
+     * <p>{@code null} 也算域外：契约说这一格必有，缺席与说不出是同一种失败——把 null 序列化掉
+     * 只会让页面在"没有这一格"和"这一格还没翻译"之间猜。
+     */
+    public static String requireEmitted(String cell, String raw, com.feige.v2.kernel.id.PublicId rowId) {
+        List<String> domain = domainOfEmitted(cell);
+        if (raw == null || !domain.contains(raw)) {
+            throw ErrorCode.INTERNAL_ERROR.of(cellName(cell) + "是契约说不出来的值 \"" + raw
+                    + "\"（行 " + rowId + "），这一页无法下发；可发的值是 " + domain + "）");
         }
         return raw;
+    }
+
+    /**
+     * 必发格的另一枚入口：这一格不是从某一行里读出来的，而是本次响应自己的口径
+     * （目前只有 {@code AdminStatsOverview.scope}——总览行不对应任何一条记录，没有"哪一行"可点名）。
+     */
+    public static String requireEmitted(String cell, String raw) {
+        List<String> domain = domainOfEmitted(cell);
+        if (raw == null || !domain.contains(raw)) {
+            throw ErrorCode.INTERNAL_ERROR.of(cellName(cell) + "是契约说不出来的值 \"" + raw
+                    + "\"，本次响应无法下发；可发的值是 " + domain + "）");
+        }
+        return raw;
+    }
+
+    /**
+     * 可选格（契约没写进 {@code required}）的下发闸：域外的值<b>省略</b>。
+     *
+     * <p>与必发格分开是因为契约自己就允许这两格说不一样多的话：可选格缺席是一句合法的话，
+     * 为一枚页面本来就可以不显示的字段把整页打死，等于让一处历史脏数据获得拒绝服务的能力。
+     * 省略也不是"藏起来"——库里那一格仍然是事实，导出与修数都还看得见它，这里只保证
+     * 走线上格式的那一份不越出声明过的值域。
+     */
+    public static String emitOrOmit(String cell, String raw) {
+        if (raw == null) {
+            return null;
+        }
+        return domainOfEmitted(cell).contains(raw) ? raw : null;
+    }
+
+    /** 未登记的键一律失败：拼错一枚键不等于少一道闸，那等于这一格悄悄没人管了。 */
+    private static List<String> domainOfEmitted(String cell) {
+        List<String> domain = EMITTED.get(cell);
+        if (domain == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("出参格 " + cell + " 没有登记值域：闸门只认识登记过的格");
+        }
+        return domain;
+    }
+
+    /** 错误文案里用可读的名字（{@code AdminUserRecord.role} → {@code AdminUserRecord 的 role 一格}）。 */
+    private static String cellName(String cell) {
+        int dot = cell.lastIndexOf('.');
+        return dot < 0 ? cell + " 这一格" : cell.substring(0, dot) + " 的 " + cell.substring(dot + 1) + " 一格";
+    }
+
+    /**
+     * 登记过的出参枚举格（<b>只读视图</b>，供门禁与对账用例用）。
+     *
+     * <p>暴露键集而不是值域：值域由各自的事实源钉（{@code AdminStateVocabularyTest}），
+     * 而"契约声明的每一格都有人管"这件事只能靠键集与契约对账（{@code check-contract-sync.mjs} H 段）。
+     */
+    public static Set<String> emittedCells() {
+        return EMITTED.keySet();
+    }
+
+    /** 某一格的值域（只读视图，供对账用例逐格比对契约）。 */
+    static List<String> emittedDomainOf(String cell) {
+        return EMITTED.get(cell);
     }
 
     /**

@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  ADMIN_CONTENT_KIND_DOMAIN,
   accountStatusTag,
   accountStatusText,
   actorRoleText,
@@ -87,7 +88,7 @@ describe('状态文案', () => {
     expect(accountStatusText('DISABLED')).toBe('已封禁')
     expect(accountStatusTag('ACTIVE')).toBe('success')
     expect(actorRoleText('FINANCE_OPERATOR')).toBe('资金操作员')
-    expect(contentKindText('SECONDHAND')).toBe('二手')
+    expect(contentKindText('ANNOUNCEMENT')).toBe('校方公告')
     expect(contentStateText('FOLDED')).toBe('已折叠')
     expect(verificationStatusText('REVOKED')).toBe('已撤销')
     expect(releaseStateText('ROLLED_BACK')).toBe('已回滚')
@@ -112,5 +113,27 @@ describe('状态文案', () => {
     expect(releaseStateText(undefined)).toBe('—')
     expect(contentKindText(undefined)).toBe('—')
     expect(actorRoleText('FUTURE_ROLE')).toBe('FUTURE_ROLE')
+  })
+})
+
+/**
+ * 管理端内容类型那一格（台账 §74）。
+ *
+ * 这里的清单是**照 openapi.yaml 的 AdminContentKind 手抄的第二份**，不 import 被测数组：
+ * 拿同一枚数组去断言自己，删掉一格两边一起变短，判据当场空转（§69 那轮就栽过一次）。
+ * 值域改名的两种后果各有判据：少一枚 ⇒ 这里红（页面会看到英文原文），
+ * 多一枚 ⇒ `CONTENT_KIND_TEXT` 的 Record 键型编译不过（页面会留一格永远不命中的翻译）。
+ */
+describe('管理端内容类型：契约值域 ⇄ 标签表', () => {
+  const CONTRACT_KINDS = ['POST', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'ANNOUNCEMENT', 'DRAFT']
+
+  it('ADMIN_CONTENT_KIND_DOMAIN 与契约抄本逐字逐序相等', () => {
+    expect([...ADMIN_CONTENT_KIND_DOMAIN]).toEqual(CONTRACT_KINDS)
+  })
+
+  it.each(CONTRACT_KINDS)('%s 有中文标签（不是把英文原文摆在审核台上）', (kind) => {
+    const text = contentKindText(kind)
+    expect(text, `${kind} 没有标签：陌生值直出，页面会看到英文原文`).not.toBe(kind)
+    expect(text).not.toBe('—')
   })
 })

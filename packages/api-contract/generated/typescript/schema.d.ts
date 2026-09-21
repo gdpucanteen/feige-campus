@@ -2024,6 +2024,11 @@ export interface components {
          */
         AdminContentState: "DRAFT" | "UNDER_REVIEW" | "PUBLISHED" | "HIDDEN" | "DELETED" | "ARCHIVED";
         /**
+         * @description content.kind 的全部可写值（feige-content/ContentType，逐字同序）。故意不复用上面的 ContentKind：那是公开读路径折叠过的词汇——LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 在 V2ContentController#kindOf 里并入 POST，而审核台必须看得见「这是一条草稿」「这是一条校方公告」，折叠等于替管理员抹掉条目的性质。反向也不等：ContentKind 里的 PHOTO/QUESTION/ANSWER/SECONDHAND/ERRAND 五格内容域今天发不出来（前三个未登记类型与审核口径，后两个归属交易域），拿它当管理端的值域就是一枚永远筛不中、也永远对不上的枚举位。值域本身不受 DB 约束（列是 VARCHAR(24)，全库无 CHECK/ENUM 列类型），由交付层在下发之前逐格判：域外值 500 并点名那一行
+         * @enum {string}
+         */
+        AdminContentKind: "POST" | "LOST_AND_FOUND" | "REPOST" | "POLL" | "ANNOUNCEMENT" | "DRAFT";
+        /**
          * @description announcement.state 的全部可写值（platform/operation/Announcement 常量）。没有 OFFLINE 这一格：到期是 EXPIRED，主动撤回是 WITHDRAWN
          * @enum {string}
          */
@@ -3204,7 +3209,7 @@ export interface components {
             contentId: components["schemas"]["UuidV7"];
             tenantId: components["schemas"]["TenantId"];
             tenantName?: string;
-            kind: components["schemas"]["ContentKind"];
+            kind: components["schemas"]["AdminContentKind"];
             state: components["schemas"]["AdminContentState"];
             /** @description content.pinned 标志位（V1 列）。置顶不是状态：置顶行的 state 仍是 PUBLISHED/UNDER_REVIEW，所以审核台要按这一格决定给「置顶」还是「取消置顶」 */
             pinned: boolean;

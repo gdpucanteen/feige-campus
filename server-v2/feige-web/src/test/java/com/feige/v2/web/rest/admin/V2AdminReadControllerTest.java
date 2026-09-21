@@ -48,6 +48,14 @@ class V2AdminReadControllerTest {
     private static final String[] TYPED_WITH_STATE = {"/contents", "/boards", "/announcements", "/pages",
             "/activities", "/ratings", "/feedback"};
 
+    /**
+     * 各 subject 自己的一个合法 state 值（值域见 {@link AdminStateVocabulary}，与契约逐字同名）。
+     * 这里刻意不共用一个值：共用的那一版把"每格各守各的值域"这件事测成了 0 分量。
+     */
+    private static final java.util.Map<String, String> TYPED_STATE = java.util.Map.of(
+            "/contents", "PUBLISHED", "/boards", "ACTIVE", "/announcements", "DRAFT",
+            "/pages", "PUBLISHED", "/activities", "OPEN", "/ratings", "HIDDEN", "/feedback", "HANDLING");
+
     private AdminQueryService adminQueries;
     private AdminAuditService adminAudit;
     private MockMvc mvc;
@@ -66,7 +74,53 @@ class V2AdminReadControllerTest {
                 new AdminField("nickname", "小明", false),
                 new AdminField("phone", "138****0001", true),
                 // §70 起这一格恒有值：漏了它，交付层的值域闸会直接把这一页判成 500（本轮实测）
-                new AdminField("verification", "UNVERIFIED", false)));
+                new AdminField("verification", "UNVERIFIED", false),
+                // §74 起 role 也过闸：这一格同样必须是 ActorRole 里的真值，不能再拿占位串糊过去
+                new AdminField("role", "STUDENT", false)));
+    }
+
+    /**
+     * 每条类型化路由自己的行：state 用<b>该 subject 值域里的一个真值</b>。
+     *
+     * <p>§74 之前这里是"一行喂十条路由"，state 一律写 ACTIVE——那时网关不判、交付层也不判，
+     * 于是这条判据实际上什么都没测。出参值域闸上线后那种写法会当场 500（内容页的 ACTIVE、
+     * 反馈页的 ACTIVE 都不是各自列能写的值），所以每一格各用自己的事实值。
+     */
+    private static AdminRow rowFor(String path, long tenantId) {
+        if ("/users".equals(path)) {
+            return row(tenantId);
+        }
+        return rowWith(path, TYPED_STATE.getOrDefault(path, "-"), null, null);
+    }
+
+
+
+    /**
+     * 造一条"某格域外"的行：state 槽与各 subject 的枚举字段都能单独替换，其余分量保持合法。
+     * 只换被审的那一格，才能保证红是因那一格来的，而不是别处先炸。
+     */
+    private static AdminRow rowWith(String path, String state, String fieldName, String fieldValue) {
+        List<AdminField> fields = new java.util.ArrayList<>();
+        switch (path) {
+            case "/users" -> {
+                fields.add(new AdminField("nickname", "小明", false));
+                fields.add(new AdminField("role", "STUDENT", false));
+                fields.add(new AdminField("verification", "UNVERIFIED", false));
+            }
+            case "/contents" -> {
+                fields.add(new AdminField("kind", "POST", false));
+                fields.add(new AdminField("submittedAt", "2026-03-01T08:30:00", false));
+            }
+            case "/orders" -> fields.add(new AdminField("bizType", "ERRAND", false));
+            case "/feedback" -> fields.add(new AdminField("category", "BUG", false));
+            default -> { }
+        }
+        if (fieldName != null) {
+            fields.removeIf(f -> f.name().equals(fieldName));
+            fields.add(new AdminField(fieldName, fieldValue, false));
+        }
+        return new AdminRow("subject", ROW_ID, V2AdminEndpointHarness.TENANT_A, state,
+                V2AdminEndpointHarness.T0, fields);
     }
 
 
@@ -74,10 +128,10 @@ class V2AdminReadControllerTest {
     @Test
     @DisplayName("七条类型化路由全部 200：行视图按契约字段名直出（id/name/state/sortIndex 等）")
     void typedRoutesAnswerWithContractFieldNames() throws Exception {
-        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
-                .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
-
         for (String path : TYPED_PATHS) {
+            // 每一格各用自己的合法值：一行喂十条路由的那种写法，§74 的闸一上就会全红
+            when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                    .thenReturn(new CursorPage<>(List.of(rowFor(path, V2AdminEndpointHarness.TENANT_A)), null, false));
             // 各路由的 ID 字段名随契约：users=userId、contents=contentId、其余=id
             String idField = path.equals("/users") ? "userId" : path.equals("/contents") ? "contentId" : "id";
             var result = mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
@@ -89,7 +143,9 @@ class V2AdminReadControllerTest {
             if (java.util.Arrays.asList(TYPED_WITH_STATE).contains(path)) {
                 String state = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(),
                         "$.items[0].state");
-                org.assertj.core.api.Assertions.assertThat(state).isEqualTo("ACTIVE");
+                org.assertj.core.api.Assertions.assertThat(state)
+                        .as("%s 直出的应是它那台状态机的值，不是别的 subject 的值", path)
+                        .isEqualTo(TYPED_STATE.get(path));
             }
         }
     }
@@ -522,6 +578,7 @@ class V2AdminReadControllerTest {
         AdminRow corrupt = new AdminRow("user", ROW_ID, V2AdminEndpointHarness.TENANT_A, "ACTIVE",
                 V2AdminEndpointHarness.T0, List.of(
                 new AdminField("nickname", "小明", false),
+                new AdminField("role", "STUDENT", false),
                 new AdminField("verification", "GRADUATED", false)));
         when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(corrupt), null, false));
@@ -539,9 +596,12 @@ class V2AdminReadControllerTest {
     @Test
     @DisplayName("行视图取的是名为 verification 的那一格，不是名字挨着的 role/status")
     void verificationComesFromTheFieldNamedVerification() throws Exception {
+        // §74 之后这一条比原先更硬：两格各用自己值域里的值，视图一旦接错线，
+        // 拿 MODERATOR 去填 verification（或反之）都过不了出参闸——串格不再是"能发出去但说不清"，
+        // 而是当场 500。早先那版把 VERIFIED 塞进 role 只是证明了"字段名没认错"。
         AdminRow row = new AdminRow("user", ROW_ID, V2AdminEndpointHarness.TENANT_A, "DISABLED",
                 V2AdminEndpointHarness.T0, List.of(
-                new AdminField("role", "VERIFIED", false),          // 故意把一枚契约值放在别的字段上
+                new AdminField("role", "MODERATOR", false),
                 new AdminField("verification", "REVOKED", false)));
         when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(row), null, false));
@@ -549,8 +609,82 @@ class V2AdminReadControllerTest {
         mvc.perform(get("/api/v2/admin/users").header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].verification").value("REVOKED"))
-                .andExpect(jsonPath("$.items[0].role").value("VERIFIED"))
+                .andExpect(jsonPath("$.items[0].role").value("MODERATOR"))
                 .andExpect(jsonPath("$.items[0].status").value("DISABLED"));
+    }
+
+    /**
+     * §74 出参值域闸：必发格写着契约说不出来的值 ⇒ 这一页 500 并点名是哪一行、收到的是什么值。
+     *
+     * <p>每一枚都是"另一个地方合法"的值，而不是随手编的乱码：ACTIVE 是板块/账号状态、SECONDHAND 是
+     * 公开 {@code ContentKind} 里的一格、REFUNDING/RESOLVED/OFFLINE/REMOVED 都曾在页面的旧下拉里出现过。
+     * 用它们才证明闸门认的是<b>各 subject 自己的值域</b>，而不是"看起来像个大写枚举"。
+     */
+    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> unknownRequiredValues() {
+        return java.util.stream.Stream.of(
+                // state 槽给了别的状态机的值
+                org.junit.jupiter.params.provider.Arguments.of("/contents", "ACTIVE", null, null),
+                org.junit.jupiter.params.provider.Arguments.of("/announcements", "OFFLINE", null, null),
+                org.junit.jupiter.params.provider.Arguments.of("/pages", "OFFLINE", null, null),
+                org.junit.jupiter.params.provider.Arguments.of("/activities", "PUBLISHED", null, null),
+                org.junit.jupiter.params.provider.Arguments.of("/ratings", "REMOVED", null, null),
+                org.junit.jupiter.params.provider.Arguments.of("/feedback", "RESOLVED", null, null),
+                org.junit.jupiter.params.provider.Arguments.of("/boards", "DRAFT", null, null),
+                org.junit.jupiter.params.provider.Arguments.of("/orders", "REFUNDING", null, null),
+                org.junit.jupiter.params.provider.Arguments.of("/users", "PENDING", null, null),
+                // 同一条行里别的字段越界
+                org.junit.jupiter.params.provider.Arguments.of("/contents", "PUBLISHED", "kind", "SECONDHAND"),
+                org.junit.jupiter.params.provider.Arguments.of("/users", "ACTIVE", "role", "VERIFIED"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(
+            name = "GET {0}：state={1} / 覆盖 {2}={3} 时闸门必须响")
+    @org.junit.jupiter.params.provider.MethodSource("unknownRequiredValues")
+    void requiredCellsRefuseWhatTheContractCannotSay(String path, String state, String field, String value)
+            throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(rowWith(path, state, field, value)), null, false));
+        String offending = value != null ? value : state;
+
+        mvc.perform(get("/api/v2/admin" + path).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(offending)))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(ROW_ID.value())));
+    }
+
+    /** 可选格（契约没写进 required）域外 ⇒ 省略这一格，其余字段照发。 */
+    @Test
+    @DisplayName("可选格域外只省略自己：一行自由文本不该把整个反馈队列打成 500")
+    void optionalCellIsOmittedInsteadOfFailingThePage() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(
+                        List.of(rowWith("/feedback", "OPEN", "category", "外卖太慢了")), null, false));
+
+        mvc.perform(get("/api/v2/admin/feedback").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("OPEN"))
+                .andExpect(jsonPath("$.items[0].category").doesNotExist());
+    }
+
+    /**
+     * 契约修正的正面半边：{@code content.kind} 列真写得出的三种值现在发得出去。
+     *
+     * <p>§74 之前 {@code AdminContentRecord.kind} 指的是公开 {@code ContentKind}，那八格里没有
+     * LOST_AND_FOUND/ANNOUNCEMENT/DRAFT——也就是说这三类条目在管理端列表里每一次都是违约响应。
+     * 闸门上线的第一版就会把它们打成 500（那是"闸比契约严"的假红），所以这一条同时钉住两件事：
+     * 值域对得上列的真值域，且草稿/公告/失物招领都能正常下发。
+     */
+    @Test
+    @DisplayName("列里真写得出的三种 kind 正常下发（旧契约会把它们当场打死）")
+    void adminKindDomainCoversWhatTheColumnCanHold() throws Exception {
+        for (String kind : List.of("LOST_AND_FOUND", "ANNOUNCEMENT", "DRAFT")) {
+            when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                    .thenReturn(new CursorPage<>(List.of(rowWith("/contents", "DRAFT", "kind", kind)), null, false));
+            mvc.perform(get("/api/v2/admin/contents").header("Authorization", "Bearer admin-token"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[0].kind").value(kind));
+        }
     }
 
 }

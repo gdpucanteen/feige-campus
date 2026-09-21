@@ -256,6 +256,56 @@ class AdminReadModelIT {
         assertThat(verificationColumn("VERIFIED")).doesNotContainKey(corrupt.value());
     }
 
+    /**
+     * {@code content.kind} 这一列的真值域就是 {@code ContentType} 那六格（台账 §74 的契约修正靠这条事实撑着）。
+     *
+     * <p>为什么要在真库上钉：管理端那一格的值域改成了 {@code AdminContentKind}（六格），依据是
+     * "列里没有声明域、写入方只有内容域聚合、它写的是 {@code type().name()}"。这三条里任何一条不在，
+     * 新值域就是又一枚编造的枚举。所以这里让列真的收下六格，并证明读模型把它们各归各地交上来。
+     * 列上的声明域只写在 COMMENT 里（V1 基线那行是 {@code 'POST/LOST_AND_FOUND/DRAFT/ANNOUNCEMENT'}，
+     * 四格、比领域枚举少 REPOST/POLL），MySQL 也不执行注释——注释同样不是事实源，这就是它要靠用例钉的原因。
+     */
+    @Test
+    @DisplayName("content.kind 列真收得下 ContentType 的六格，且逐格原样交上来")
+    void contentKindColumnHoldsEveryDomainEnumValue() {
+        Map<String, String> seeded = new LinkedHashMap<>();
+        for (String kind : List.of("POST", "LOST_AND_FOUND", "REPOST", "POLL", "ANNOUNCEMENT", "DRAFT")) {
+            seeded.put(insertContentWithKind(kind).value(), kind);
+        }
+
+        Map<String, String> column = contentKindColumn();
+        for (Map.Entry<String, String> entry : seeded.entrySet()) {
+            assertThat(column).as("%s 这一格读不回来 = 列收不下它，新值域就是编造", entry.getValue())
+                    .containsEntry(entry.getKey(), entry.getValue());
+        }
+        // 公开 ContentKind 里那些内容域发不出的值，列照样收得下（VARCHAR 无声明域）——
+        // 也就是说"契约按列登记"不够，必须有交付层那道闸；这一条与上面那条是一对。
+        PublicId foreign = insertContentWithKind("SECONDHAND");
+        assertThat(contentKindColumn()).as("网关不判断取值域：那是交付层（契约边界）的活")
+                .containsEntry(foreign.value(), "SECONDHAND");
+    }
+
+    private static PublicId insertContentWithKind(String kind) {
+        PublicId id = PublicId.random();
+        jdbc.update("INSERT INTO content (id, tenant_id, author_id, kind, state, title, visibility, anonymous,"
+                + " author_verification, policy_version, reply_policy, pinned, version, submitted_at,"
+                + " created_at, updated_at)"
+                + " VALUES (?, ?, ?, ?, 'PUBLISHED', ?, 'SCHOOL_ONLY', 0, 'VERIFIED', 1, 'ANYONE', 0, 1, ?, ?, ?)",
+                bytes(id), TENANT, bytes(PublicId.random()), kind, "kind 值域用例",
+                utc(T0.plusSeconds(60)), utc(T0), utc(T0));
+        return id;
+    }
+
+    private static Map<String, String> contentKindColumn() {
+        List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "content", null, 200,
+                AdminReadGateway.AdminFilter.none()).items();
+        Map<String, String> column = new LinkedHashMap<>();
+        for (AdminRow row : rows) {
+            column.put(row.recordId().value(), field(row, "kind"));
+        }
+        return column;
+    }
+
     /** 本校用户队列里 {@code accountId → verification 那一格}；{@code filterValue} 为 null 时不参与查询。 */
     private static Map<String, String> verificationColumn(String filterValue) {
         List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "user", null, 200,

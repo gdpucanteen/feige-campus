@@ -177,23 +177,93 @@ class AdminStateVocabularyTest {
     }
 
     @Test
-    @DisplayName("requireEmittedVerification：方向反过来时不许共用 400——库里的陌生值是数据事故，不是客户端写错词")
+    @DisplayName("出参闸的必发格：方向反过来时不许共用 400——库里的陌生值是数据事故，不是客户端写错词")
     void emittedValuesAreHeldToTheSameDomain() {
         com.feige.v2.kernel.id.PublicId account = com.feige.v2.kernel.id.PublicId.random();
-        assertThat(AdminStateVocabulary.requireEmittedVerification("VERIFIED", account)).isEqualTo("VERIFIED");
+        assertThat(AdminStateVocabulary.requireEmitted("AdminUserRecord.verification", "VERIFIED", account))
+                .isEqualTo("VERIFIED");
         // 六格里每一格都发得出去（UNVERIFIED 是推导兜底，也是合法下发值）
         for (String value : AdminStateVocabulary.VERIFICATION) {
-            assertThat(AdminStateVocabulary.requireEmittedVerification(value, account)).isEqualTo(value);
+            assertThat(AdminStateVocabulary.requireEmitted("AdminUserRecord.verification", value, account))
+                    .isEqualTo(value);
         }
         for (String corrupt : List.of("GRADUATED", "verified", "PENDING ", "")) {
-            assertThatThrownBy(() -> AdminStateVocabulary.requireEmittedVerification(corrupt, account))
+            assertThatThrownBy(() -> AdminStateVocabulary.requireEmitted(
+                    "AdminUserRecord.verification", corrupt, account))
                     .as("\"%s\" 不能原样发给页面（页面按契约枚举建标签表，收到陌生值只会渲染成空白）", corrupt)
                     .isInstanceOf(V2Exception.class)
                     .extracting("errorCode").isEqualTo(ErrorCode.INTERNAL_ERROR);
         }
-        assertThatThrownBy(() -> AdminStateVocabulary.requireEmittedVerification(null, account))
+        assertThatThrownBy(() -> AdminStateVocabulary.requireEmitted(
+                "AdminUserRecord.verification", null, account))
                 .as("这一格是必发项：网关没交上来同样是数据事故，不许静默补一个 UNVERIFIED")
                 .isInstanceOf(V2Exception.class).extracting("errorCode").isEqualTo(ErrorCode.INTERNAL_ERROR);
+    }
+
+    /**
+     * 出参闸的两种出口按契约的 required/optional 分道：必发格域外⇒500，可选格域外⇒省略。
+     *
+     * <p>为什么可选格不能也 500：{@code feedback_ticket.kind} 是用户自己写的类型文本（列上无声明域、
+     * 写入方只校验非空）。一枚历史值就能把整个反馈队列打成 500，等于让一行脏数据获得拒绝服务的能力，
+     * 而契约本来就说这一格可以缺席。反过来，必发格不许省略：那等于替管理员抹掉一列事实。
+     */
+    @Test
+    @DisplayName("可选格域外⇒省略（不是 500）；域内原样发；缺席就是缺席")
+    void optionalCellsOmitInsteadOfFailingThePage() {
+        assertThat(AdminStateVocabulary.emitOrOmit("Feedback.category", "BUG")).isEqualTo("BUG");
+        assertThat(AdminStateVocabulary.emitOrOmit("Feedback.category", "外卖太慢了"))
+                .as("自由文本进不了契约的五桶：省略，让页面显示「—」而不是把整页打死")
+                .isNull();
+        assertThat(AdminStateVocabulary.emitOrOmit("Feedback.category", null)).isNull();
+        assertThat(AdminStateVocabulary.emitOrOmit("AuditLog.actorRole", "NOT_A_ROLE")).isNull();
+    }
+
+    /** 键拼错不等于少一道闸：未登记的格必须自己响，而不是把值原样发出去。 */
+    @Test
+    @DisplayName("闸门只认识登记过的格：键拼错时两种出口都 500，不是放行")
+    void unknownCellFailsClosed() {
+        com.feige.v2.kernel.id.PublicId row = com.feige.v2.kernel.id.PublicId.random();
+        assertThatThrownBy(() -> AdminStateVocabulary.requireEmitted("AdminUserRecord.rolee", "STUDENT", row))
+                .isInstanceOf(V2Exception.class).extracting("errorCode").isEqualTo(ErrorCode.INTERNAL_ERROR);
+        assertThatThrownBy(() -> AdminStateVocabulary.emitOrOmit("Feedback.categoryy", "BUG"))
+                .isInstanceOf(V2Exception.class).extracting("errorCode").isEqualTo(ErrorCode.INTERNAL_ERROR);
+    }
+
+    /**
+     * 登记面本身可审计：每一枚登记都要有事实源，且值域非空、无重复。
+     *
+     * <p>契约 ⇄ 这里的键集与值集由门禁 H 段与 {@code AdminStateContractVocabularyTest} 分别从两侧对账；
+     * 这一条管的是"登记不是空壳"——一枚指向空列表的登记会让必发格永远 500、可选格永远省略，
+     * 看起来像"闸门在工作"，其实那一格已经再也发不出值了。
+     */
+    @Test
+    @DisplayName("登记的每一格都有非空值域，且各事实源逐字对上领域枚举/常量")
+    void everyRegisteredCellHasANonEmptyFactSource() {
+        assertThat(AdminStateVocabulary.emittedCells()).isNotEmpty();
+        for (String cell : AdminStateVocabulary.emittedCells()) {
+            assertThat(AdminStateVocabulary.emittedDomainOf(cell))
+                    .as("%s 的值域是空的：闸门会把这一格永远打死", cell)
+                    .isNotEmpty().doesNotContainNull().doesNotHaveDuplicates();
+        }
+        // 领域枚举一侧：加一格而这里没跟上 ⇒ 本条当场红（顺序也同源，读法与入参那批一致）
+        assertThat(AdminStateVocabulary.CONTENT_KIND).containsExactly(
+                java.util.Arrays.stream(com.feige.v2.content.domain.ContentType.values())
+                        .map(Enum::name).toArray(String[]::new));
+        assertThat(AdminStateVocabulary.ROLE).containsExactly(
+                java.util.Arrays.stream(com.feige.v2.contracts.tenant.ActorRole.values())
+                        .map(Enum::name).toArray(String[]::new));
+        assertThat(AdminStateVocabulary.ACCOUNT_STATUS).containsExactly(
+                java.util.Arrays.stream(com.feige.v2.identity.domain.AccountStatus.values())
+                        .map(Enum::name).toArray(String[]::new));
+        assertThat(AdminStateVocabulary.VERIFICATION_TYPE).containsExactly(
+                java.util.Arrays.stream(com.feige.v2.identity.domain.VerificationType.values())
+                        .map(Enum::name).toArray(String[]::new));
+        assertThat(AdminStateVocabulary.ACCESS_MODE).containsExactly(
+                java.util.Arrays.stream(com.feige.v2.contracts.access.SchoolAccessPolicyMode.values())
+                        .map(Enum::name).toArray(String[]::new));
+        // 发布单：领域侧是字符串常量而不是枚举，所以走反射那条helper
+        assertThat(AdminStateVocabulary.PAGE_RELEASE_STATE).containsExactlyInAnyOrderElementsOf(
+                stateConstants(com.feige.v2.platform.operation.PageModel.Release.class));
     }
 
     private static List<String> names(Enum<?>[] values) {

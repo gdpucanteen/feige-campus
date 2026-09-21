@@ -36,7 +36,14 @@ if (!segSame || !cov || !declared || selfDenom.length !== 3 || mutDenom.length !
   throw new Error(`分母没取全：gate3x 同哈希=${segSame}｜selftest=${selfDenom.join('/')}｜变异=${mutDenom.join('/')}｜覆盖度=${cov && cov.slice(1).join('/')}`)
 }
 
-const baseline = sha(LANE, 'HEAD^2') // 合并提交的第二父 = 我并入的那笔主树提交
+// 基线 = "我并入的那笔主树提交"：合并进行中读 MERGE_HEAD（这时 HEAD 还没动），
+// 合并提交之后 HEAD^2 才是它 —— 两种时刻都要能刷，否则要么刷错、要么这一格只能手写（手写就是死读数的来源）。
+// 用 `git rev-parse` 而不是拼 `.git/MERGE_HEAD` 路径：本树是 linked worktree，`.git` 是个文件不是目录。
+const revParse = (ref) => {
+  try { return execFileSync('git', ['-C', LANE, 'rev-parse', '--short', ref], { encoding: 'utf8' }).trim() } catch { return null }
+}
+const baseline = revParse('MERGE_HEAD') ?? revParse('HEAD^2')
+if (!baseline) throw new Error('既不在合并中、HEAD 也不是合并提交 ⇒ 基线这一格拿不到，拒跑')
 const tip = sha(LANE, 'HEAD')
 const mainHead = sha(MAIN, 'HEAD')
 
@@ -47,7 +54,7 @@ json._运行时 = {
   基线HEAD: baseline,
   主树HEAD: mainHead,
   主树在途: `主树在我并入点之后仍有别的泳道在途改动（本轮现跑 ${inFlight} 个未提交文件）—— 入账与本卡复跑都请以我这棵 lane 树为准；这一格每次都要现跑：git -C ${MAIN} status --porcelain | wc -l`,
-  末次刷新: '2026-09-22 §二十一 收尾轮（本次刷新只动 _运行时，行文本仍以 L7-入账摘要-2026-09-21.md §3 为准）',
+  末次刷新: '2026-09-22 §二十二 第六次并入（H 段）之后（本次刷新只动 _运行时，行文本仍以 L7-入账摘要-2026-09-21.md §3 为准）',
   本树尖端HEAD: tip,
   判据分母现值: `--selftest 实跑 ${selfDenom[1]} 条（声明 ${declared[1]} 条，S8 按基线自动退出分母）｜未达期望 ${selfDenom[2]} 条｜变异 harness ${mutDenom[0]} 项（1 加载证明 + 1 CLI 别名判据 + M1-M${mutDenom[1]}，全量 ${mutDenom[2]} 条变异）｜判据覆盖度 ${cov[1]} 枚会响 / ${cov[2]} 枚有样本 / 孤儿 ${cov[3]}｜坐标复核 ${coord[0]} 处（不存在 ${coord[1]}／不唯一 ${coord[2]}／已挪 ${coord[3]}／按锚点取行 ${coord[4]}）｜gate-3x 三段同哈希 ${segSame}`,
   行文本为何比这里旧: '载荷里的 8 行写于 §九 那轮，尾部数字（样本 10／变异 6）是当时读数；入账时一律以摘要 §3 的末值替换，否则台账会把死读数钉成契约',

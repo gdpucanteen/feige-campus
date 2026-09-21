@@ -1,10 +1,10 @@
-读取树：C:\Users\Admin\AppData\Local\fg-L7-campus @71ac99d6
+读取树：C:\Users\Admin\AppData\Local\fg-L7-campus @91aa0b0d
 复核 40 处坐标：不存在 0｜锚点不唯一 0｜行号已挪 0｜按锚点取行（文里不钉号） 13
-  · 现值 check-contract-sync.mjs:123 "CONTRACT_ONLY_WITH_REASON = new Map"
-  · 现值 check-contract-sync.mjs:125 "供应商回调：只能由天阙调用，前端不得调用"
-  · 现值 check-contract-sync.mjs:145 "BACKEND_MISSING_WITH_REASON = new Map(["
-  · 现值 check-contract-sync.mjs:1439 "视图记录里出现"
-  · 现值 check-contract-sync.mjs:1936 "[check-contract-sync] C 线格式："
+  · 现值 check-contract-sync.mjs:125 "CONTRACT_ONLY_WITH_REASON = new Map"
+  · 现值 check-contract-sync.mjs:127 "供应商回调：只能由天阙调用，前端不得调用"
+  · 现值 check-contract-sync.mjs:147 "BACKEND_MISSING_WITH_REASON = new Map(["
+  · 现值 check-contract-sync.mjs:1847 "视图记录里出现"
+  · 现值 check-contract-sync.mjs:2355 "[check-contract-sync] C 线格式："
   · 现值 capability.ts:69 "key: 'POST /api/v2/admin/boards'"
   · 现值 capability.ts:75 "key: 'GET /api/v2/admin/boards'"
   · 现值 capability.ts:81 "key: 'POST /api/v2/admin/activities'"
@@ -14,4 +14,4 @@
   · 现值 openapi.yaml:2125 "/api/v2/ws/chat:"
   · 现值 openapi.yaml:2140 "/api/v2/sse/remind:"
 门禁现点名 A 侧未解析 8 处：apps/admin/src/v2/api/client.ts:454 GET <this.path> , apps/admin/src/v2/api/client.ts:819 GET <path> , apps/admin/src/v2/api/client.ts:824 GET <path> , apps/admin/src/v2/api/client.ts:831 GET <path> , apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path> , apps/mini-program/src/v2/services/api/client.ts:769 GET <path> , apps/mini-program/src/v2/services/api/client.ts:773 GET <path> , apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
-对照量：capability.ts 登记 24 条；门禁样本声明 60 条（自测打印的分母会扣掉不适用者）
+对照量：capability.ts 登记 26 条；门禁样本声明 60 条（自测打印的分母会扣掉不适用者）

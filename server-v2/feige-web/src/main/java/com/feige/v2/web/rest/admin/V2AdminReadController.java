@@ -90,7 +90,9 @@ public class V2AdminReadController {
 
     private AdminContentView contentView(AdminRow row) {
         return new AdminContentView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "kind"), row.state(), instant(row, "submittedAt"), field(row, "title"),
+                AdminStateVocabulary.requireEmitted("AdminContentRecord.kind", field(row, "kind"), row.recordId()),
+                AdminStateVocabulary.requireEmitted("AdminContentRecord.state", row.state(), row.recordId()),
+                instant(row, "submittedAt"), field(row, "title"),
                 authorSnapshot(field(row, "authorId")), field(row, "boardId"),
                 Boolean.TRUE.equals(boolField(row, "pinned")),
                 Boolean.TRUE.equals(boolField(row, "collapsed")));
@@ -127,11 +129,12 @@ public class V2AdminReadController {
      * verification 来自本校最新一条认证记录（无记录 = UNVERIFIED），
      * phone 是脱敏值（掩码位在导出门禁核对）。contentCount/lastActiveAt 无事实源，省略。
      *
-     * <p>{@code verification} 过 {@link AdminStateVocabulary#requireEmittedVerification}：契约那一格
-     * 只有六枚值，而网关交上来的是列里的原始串。库里写进第六种拼法时（人工修数、历史导入、
-     * 将来某个新状态忘了同步枚举），宁可就地把这一页报错并点名是哪个账号哪一格，也不能把那个串
-     * 原样发给页面——页面的标签表按契约枚举建，收到没见过的值就渲染成空白，
-     * 那是"把一格里根本没有的东西显示成有但说不清"。
+     * <p>{@code role}/{@code verification}/{@code status} 三格都过
+     * {@link AdminStateVocabulary#requireEmitted}：契约那一行说的取值是有限几枚，而网关交上来的是
+     * 列里的原始串（role 是成员关系列、verification 是跨表推导的 coalesce、status 是账号状态列）。
+     * 库里写进契约说不出来的拼法时（人工修数、历史导入、将来某个新状态忘了同步枚举），
+     * 宁可就地把这一页报错并点名是哪个账号哪一格，也不能把那个串原样发给页面——页面的标签表
+     * 按契约枚举建，收到没见过的值就渲染成空白，那是"把一格里根本没有的东西显示成有但说不清"。
      */
     public record AdminUserListView(List<AdminUserView> items, String nextCursor, boolean hasMore) {
     }
@@ -142,9 +145,12 @@ public class V2AdminReadController {
 
     private AdminUserView userView(AdminRow row) {
         return new AdminUserView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "nickname"), field(row, "phone"), field(row, "role"),
-                AdminStateVocabulary.requireEmittedVerification(field(row, "verification"), row.recordId()),
-                row.state(), row.createdAt());
+                field(row, "nickname"), field(row, "phone"),
+                AdminStateVocabulary.requireEmitted("AdminUserRecord.role", field(row, "role"), row.recordId()),
+                AdminStateVocabulary.requireEmitted("AdminUserRecord.verification",
+                        field(row, "verification"), row.recordId()),
+                AdminStateVocabulary.requireEmitted("AdminUserRecord.status", row.state(), row.recordId()),
+                row.createdAt());
     }
 
     @GetMapping("/orders")
@@ -172,8 +178,11 @@ public class V2AdminReadController {
     }
 
     private AdminOrderView orderView(AdminRow row) {
-        return new AdminOrderView(row.recordId().value(), field(row, "bizType"), V2Wire.tenant(row.tenantId()),
-                row.state(), longField(row, "amountMinor"), field(row, "currency"), row.createdAt(),
+        return new AdminOrderView(row.recordId().value(),
+                AdminStateVocabulary.requireEmitted("AdminOrderRecord.bizType", field(row, "bizType"), row.recordId()),
+                V2Wire.tenant(row.tenantId()),
+                AdminStateVocabulary.requireEmitted("AdminOrderRecord.state", row.state(), row.recordId()),
+                longField(row, "amountMinor"), field(row, "currency"), row.createdAt(),
                 field(row, "buyerUserId"), field(row, "sellerUserId"), field(row, "riderUserId"));
     }
 
@@ -284,7 +293,9 @@ public class V2AdminReadController {
 
     private BoardView boardView(AdminRow row) {
         return new BoardView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "name"), row.state(), integer(row, "sortIndex"));
+                field(row, "name"),
+                AdminStateVocabulary.requireEmitted("Board.state", row.state(), row.recordId()),
+                integer(row, "sortIndex"));
     }
 
     /** 契约 {@code Announcement}：publishedAt/offlineAt 由 publish_at/expire_at 转 UTC 时刻。 */
@@ -304,7 +315,9 @@ public class V2AdminReadController {
 
     private AnnouncementView announcementView(AdminRow row) {
         return new AnnouncementView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "title"), row.state(), instant(row, "publishedAt"), instant(row, "offlineAt"));
+                field(row, "title"),
+                AdminStateVocabulary.requireEmitted("Announcement.state", row.state(), row.recordId()),
+                instant(row, "publishedAt"), instant(row, "offlineAt"));
     }
 
     /** 契约 {@code PageTemplate}：key 即 slug（页面的稳定标识），version 是当前修订号。 */
@@ -324,7 +337,8 @@ public class V2AdminReadController {
 
     private PageTemplateView pageView(AdminRow row) {
         return new PageTemplateView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "key"), field(row, "name"), integer(row, "version"), row.state());
+                field(row, "key"), field(row, "name"), integer(row, "version"),
+                AdminStateVocabulary.requireEmitted("PageTemplate.state", row.state(), row.recordId()));
     }
 
     /** 契约 {@code Activity}：startsAt/endsAt/capacity/ticketAmountMinor/currency 均为表上事实列。 */
@@ -344,7 +358,8 @@ public class V2AdminReadController {
 
     private ActivityView activityView(AdminRow row) {
         return new ActivityView(row.recordId().value(), V2Wire.tenant(row.tenantId()), field(row, "title"),
-                row.state(), instant(row, "startsAt"), instant(row, "endsAt"), integer(row, "capacity"),
+                AdminStateVocabulary.requireEmitted("Activity.state", row.state(), row.recordId()),
+                instant(row, "startsAt"), instant(row, "endsAt"), integer(row, "capacity"),
                 longField(row, "ticketAmountMinor"), field(row, "currency"));
     }
 
@@ -389,8 +404,11 @@ public class V2AdminReadController {
         String score = field(row, "score");
         Long scoreBps = score == null ? null
                 : new java.math.BigDecimal(score).movePointRight(4).longValueExact();
-        return new RatingView(row.recordId().value(), V2Wire.tenant(row.tenantId()), "COURSE",
-                field(row, "targetId"), scoreBps, row.state(), row.createdAt(), field(row, "raterUserId"));
+        return new RatingView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                AdminStateVocabulary.requireEmitted("Rating.targetType", "COURSE", row.recordId()),
+                field(row, "targetId"), scoreBps,
+                AdminStateVocabulary.requireEmitted("Rating.state", row.state(), row.recordId()),
+                row.createdAt(), field(row, "raterUserId"));
     }
 
     /** 契约 {@code Feedback}：content/reply 是密文列，管理列表不下发（详情走专用解密出口）。 */
@@ -409,8 +427,12 @@ public class V2AdminReadController {
     }
 
     private FeedbackView feedbackView(AdminRow row) {
-        return new FeedbackView(row.recordId().value(), V2Wire.tenant(row.tenantId()), field(row, "category"),
-                row.state(), row.createdAt(), field(row, "submitterUserId"));
+        // category 是这一批里唯一一枚"可选 + 列上没有值域"的格：库里是用户自己写的类型文本，
+        // 域外就省略而不是把整条反馈队列打成 500（口径与出处见 AdminStateVocabulary#FEEDBACK_CATEGORY）。
+        return new FeedbackView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
+                AdminStateVocabulary.emitOrOmit("Feedback.category", field(row, "category")),
+                AdminStateVocabulary.requireEmitted("Feedback.state", row.state(), row.recordId()),
+                row.createdAt(), field(row, "submitterUserId"));
     }
 
     // ------------------------------------------------------------------ 字段表访问
@@ -494,7 +516,9 @@ public class V2AdminReadController {
         StatMetrics totals = new StatMetrics(metrics.get("publishedContentCount"), metrics.get("newContentCount"),
                 metrics.get("activeUserCount"), metrics.get("newVerificationCount"), metrics.get("orderCount"),
                 metrics.get("gmvAmountMinor"), metrics.get("refundAmountMinor"), "CNY");
-        return new StatsOverviewView(to, V2Wire.tenant(actor.tenantId()), "CURRENT_TENANT", rangeDays, totals,
+        return new StatsOverviewView(to, V2Wire.tenant(actor.tenantId()),
+                AdminStateVocabulary.requireEmitted("AdminStatsOverview.scope", "CURRENT_TENANT"),
+                rangeDays, totals,
                 List.of(new TenantStat(V2Wire.tenant(actor.tenantId()), null, totals)), false);
     }
 
@@ -519,9 +543,11 @@ public class V2AdminReadController {
         // 那等于替一次可能被拒掉的动作出具"已生效"证明（前端 capability 登记过的那条就是这个坑）。
         // 动作的业务结局（结算命令幂等重放 NO_OP、资金侧 REJECTED）在 after_summary 里，不占用这一格。
         return new AuditLogView(entry.id().value(), entry.actorId().value(),
-                entry.actorRole() == null ? null : entry.actorRole().name(), V2Wire.tenant(entry.tenantId()), entry.action(),
+                AdminStateVocabulary.emitOrOmit("AuditLog.actorRole",
+                        entry.actorRole() == null ? null : entry.actorRole().name()),
+                V2Wire.tenant(entry.tenantId()), entry.action(),
                 entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(),
-                stateOf(entry), entry.reason(),
+                AdminStateVocabulary.requireEmitted("AuditLog.state", stateOf(entry), entry.id()), entry.reason(),
                 entry.ipPrefix(), entry.traceId(), entry.occurredAt());
     }
 
