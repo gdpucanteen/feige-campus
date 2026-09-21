@@ -687,4 +687,68 @@ class V2AdminReadControllerTest {
         }
     }
 
+    // ------------------------------------------------- §75：行内嵌套那一格的发射形状
+
+    /** contents 行 + 一枚 authorId：作者快照的两支都由这一条行驱动。 */
+    private static AdminRow contentRowWithAuthor(String authorId) {
+        return new AdminRow("content", ROW_ID, V2AdminEndpointHarness.TENANT_A, "PUBLISHED",
+                V2AdminEndpointHarness.T0, List.of(
+                new AdminField("kind", "POST", false),
+                new AdminField("submittedAt", "2026-03-01T08:30:00", false),
+                new AdminField("authorId", authorId, false)));
+    }
+
+    /**
+     * 账号行取不到 ⇒ <b>整块 author 缺席</b>。契约 {@code AuthorSnapshotPublic} 把 authorId/handle/
+     * verification 三格都列进 required，而身份侧只有别名 ID 这一格有事实——§75 之前这里发的是
+     * {@code author:{authorId}} 一枚空壳：响应体自己就违约，而页面按 required 建的标签表会把
+     * "身份侧没说"显示成"这一格是空的"（"没这个人"与"这个人没认证"在审核台上是两种事实）。
+     *
+     * <p>匿名内容（authorId 根本没值）走同一归宿，所以这一条钉的是两支合一的那条线。
+     */
+    @Test
+    @DisplayName("作者快照缺事实 ⇒ 整块 author 不发，而不是发一枚缺两格必填的空壳")
+    void authorSnapshotIsOmittedWholeWhenAccountIsGone() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(
+                        List.of(contentRowWithAuthor(PublicId.random().value())), null, false));
+
+        mvc.perform(get("/api/v2/admin/contents").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].kind").value("POST"))
+                .andExpect(jsonPath("$.items[0].author").doesNotExist());
+    }
+
+    /**
+     * 反面半边：账号行在 ⇒ 三格齐发，且 verification 走的是 {@code AuthorSnapshotPublic.verification}
+     * 这一枚登记格（值出自身份侧枚举，今天与契约逐格同集）。这一条与上一条合起来才把
+     * "要么整块缺席、要么整块齐"钉住——只留一条，改回发半空对象的那一手没人挡。
+     */
+    @Test
+    @DisplayName("作者快照有事实 ⇒ author 三格齐发，verification 过 AuthorSnapshotPublic 那一枚登记格")
+    void authorSnapshotCarriesEveryRequiredCellWhenAccountResolves() throws Exception {
+        PublicId authorId = PublicId.random();
+        com.feige.v2.content.port.AuthorQueryPort resolvers = new com.feige.v2.content.port.AuthorQueryPort() {
+            @Override public java.util.Optional<com.feige.v2.contracts.identity.AuthorSnapshot> findAuthor(
+                    com.feige.v2.kernel.id.PublicId id) {
+                return java.util.Optional.of(new com.feige.v2.contracts.identity.AuthorSnapshot(
+                        id, "小明", 1L, com.feige.v2.contracts.access.VerificationStatus.VERIFIED, false));
+            }
+            @Override public com.feige.v2.kernel.id.PublicId pseudonymFor(
+                    com.feige.v2.kernel.id.PublicId id, long schoolId) { return id; }
+            @Override public boolean connected(com.feige.v2.kernel.id.PublicId left,
+                    com.feige.v2.kernel.id.PublicId right) { return false; }
+        };
+        MockMvc withAuthor = V2AdminEndpointHarness.mvc(
+                new V2AdminReadController(adminQueries, adminAudit, resolvers), V2AdminEndpointHarness.tenants());
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(contentRowWithAuthor(authorId.value())), null, false));
+
+        withAuthor.perform(get("/api/v2/admin/contents").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].author.authorId").value(authorId.value()))
+                .andExpect(jsonPath("$.items[0].author.handle").value("小明"))
+                .andExpect(jsonPath("$.items[0].author.verification").value("VERIFIED"));
+    }
+
 }

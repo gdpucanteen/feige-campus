@@ -20,7 +20,11 @@
  *   （不看形状，只看读没读 ⇒ 一枚退回裸 string 的 state 躲得过 F 却躲不过 G，两段互为补集）；
  *   G 还含两条反向（契约外参数、登记表与现实的错位）与一格**路径变量 ↔ URI 模板**对账（不读契约）
  *   H 管理端**出参**枚举格：契约声明的响应值域 ⇄ 服务端值域登记 ⇄ 调用点出口 ⇄ 前端"不发"登记
- *   （G 管进来，H 管出去；H 的出口模式取契约的 required，不许由人手工挑）
+ *   （G 管进来，H 管出去；H 的出口模式取契约的 required，不许由人手工挑）。H 有两刀：
+ *     第一刀按**格**问"这一格有人判吗"，分母含行内一层 $ref（嵌在行里的子对象同样发给页面）；
+ *     第二刀按**发射点**问"每一处发它的地方都判了吗"——把契约行按"分量集⊆行属性集"反查到
+ *     Java 视图形状（类名靠不住：四枚行视图在两个控制器里重名而形状不同），再逐处 new R(...)
+ *     的实参区间查这一枚键。一处接闸 + 一处裸发在第一刀是全绿，这就是 §74.7 登记的那一格。
  *
  * 用法：
  *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json]
@@ -1339,9 +1343,55 @@ function contractEmissionDeref(doc, node) {
   return node.$ref.slice(2).split('/').reduce((acc, part) => (acc ? acc[part.replace(/~/g, '/')] : undefined), doc) ?? null
 }
 
-/** 契约面：管理端 2xx 响应行 schema 里的每一枚枚举属性。分母由这里派生，没有手抄清单。 */
+/**
+ * 契约面：管理端 2xx 响应行 schema 里的每一枚枚举属性，**含行内一层 $ref 指出去的那个子对象**。
+ *
+ * 返回两样东西，H 段的两刀各用一样：
+ *   {@code cells} —— `行.属性 → {required, enumName, values, routes}`：第一刀的分母（登记 ⇄ 出口模式 ⇄ 前端"不发"）；
+ *   {@code rows}  —— 每张行 schema 的**全量属性集**与其中的枚举行号：第二刀用它按分量集反查发射形状。
+ *
+ * 为什么第二刀要全量属性、又为什么要按名字之外的事来定位发射点：Java 视图记录只发契约声明的一部分
+ * （AdminUserRecord 声明 10 格、AdminUserView 只有 8 格——另两格无事实源），所以"这张行由哪个 record
+ * 承载"只能是**子集**关系；而类名靠不住——ActionReceipt / AnnouncementView / RatingView / FeedbackView
+ * 各在两个控制器里重名且形状不同（探针读数见 audit-evidence/task-11/w1-probe-75*.mjs）。
+ */
 function collectContractEmissionCells(doc, problems) {
   const cells = new Map()
+  const rows = new Map()
+  /** 一枚行 schema 进索引：属性全集、其中的枚举行号、出现在哪些路由上。 */
+  const noteRow = (index, name, schema, route) => {
+    const cur = index.get(name) ?? { props: new Set(), enums: new Set(), routes: new Set(), hosts: new Set() }
+    for (const prop of Object.keys(schema.properties ?? {})) {
+      cur.props.add(prop)
+      if (Array.isArray(contractEmissionDeref(doc, schema.properties[prop])?.enum)) cur.enums.add(prop)
+    }
+    cur.routes.add(route)
+    index.set(name, cur)
+    return cur
+  }
+  /** 一枚枚举属性进分母。同名格从多条路由汇进来时只补路由，不另设判据（同 §74 的理由）。 */
+  const noteCell = (rowName, prop, def, requiredList, route, via) => {
+    const target = contractEmissionDeref(doc, def)
+    if (!target || !Array.isArray(target.enum)) return
+    const key = `${rowName}.${prop}`
+    const known = cells.get(key)
+    if (known) {
+      // 行 schema 是按**名字**解引用的，所以 required 与值集只可能有一份——"两条路由对同一格
+      // 说法不同"在这里结构上就构造不出来。（能构造出来的那种分裂是响应里内联一行 schema，
+      // 那由 EMIT_SCHEMA_UNNAMED 点名。）这里只补路由，写了永远不会红的判据等于自造假覆盖。
+      known.routes.add(route)
+      if (via) known.via.add(via)
+      return
+    }
+    cells.set(key, {
+      required: requiredList.includes(prop),
+      enumName: typeof def.$ref === 'string' ? def.$ref.split('/').pop() : '(inline)',
+      values: target.enum,
+      routes: new Set([route]),
+      via: new Set(via ? [via] : []),
+      row: rowName,
+    })
+  }
   for (const [route, item] of Object.entries(doc?.paths ?? {})) {
     if (!route.startsWith(ADMIN_QUERY_SCOPE)) continue
     for (const [verb, operation] of Object.entries(item ?? {})) {
@@ -1367,31 +1417,27 @@ function collectContractEmissionCells(doc, problems) {
           continue
         }
         if (!row.properties) continue
+        const op = `${verb.toUpperCase()} ${route}`
+        noteRow(rows, rowName, row, op)
         const requiredList = Array.isArray(row.required) ? row.required : []
         for (const [prop, def] of Object.entries(row.properties)) {
-          const target = contractEmissionDeref(doc, def)
-          if (!target || !Array.isArray(target.enum)) continue
-          const key = `${rowName}.${prop}`
-          const known = cells.get(key)
-          if (known) {
-            // 同一枚格出现在多条路由上：行 schema 是按**名字**解引用的，所以 required 与值集
-            // 只可能有一份——"两条路由对同一格说法不同"在这里结构上就构造不出来。
-            // （能构造出来的那种分裂是响应里内联一行 schema，那由 EMIT_SCHEMA_UNNAMED 点名。）
-            // 这里只补路由，不另设一套判据：写了永远不会红的判据，等于给自己发一份假覆盖。
-            known.routes.add(`${verb.toUpperCase()} ${route}`)
-            continue
+          noteCell(rowName, prop, def, requiredList, op)
+          // 行内一层 $ref：嵌在行里的子对象同样发给页面，它的枚举格若不进分母，
+          // "外层每一格都过闸、内层原样透"就成了没人管的漏点（实测的第一例见台账 §75）。
+          const nestedName = typeof def.$ref === 'string' ? def.$ref.split('/').pop() : null
+          const nested = nestedName ? contractEmissionDeref(doc, def) : null
+          if (!nested?.properties || Array.isArray(nested.enum)) continue
+          const nestedIndex = noteRow(rows, nestedName, nested, op)
+          nestedIndex.hosts.add(`${rowName}.${prop}`)
+          for (const [child, childDef] of Object.entries(nested.properties)) {
+            noteCell(nestedName, child, childDef,
+              Array.isArray(nested.required) ? nested.required : [], op, `${rowName}.${prop}`)
           }
-          cells.set(key, {
-            required: requiredList.includes(prop),
-            enumName: typeof def.$ref === 'string' ? def.$ref.split('/').pop() : '(inline)',
-            values: target.enum,
-            routes: new Set([`${verb.toUpperCase()} ${route}`]),
-          })
         }
       }
     }
   }
-  return cells
+  return { cells, rows }
 }
 
 /**
@@ -1446,22 +1492,95 @@ function collectEmissionRegistry(problems) {
   return cells
 }
 
-/** 调用点面：{@code rest/admin} 下谁用哪个出口发了哪一格。 */
-function collectEmissionCallSites() {
-  const sites = new Map()
-  const note = (cell, mode, file) => {
-    if (!sites.has(cell)) sites.set(cell, new Map())
-    const byMode = sites.get(cell)
-    if (!byMode.has(mode)) byMode.set(mode, [])
-    byMode.get(mode).push(file)
+/** record 头 → 分量名列表：按**顶层逗号**切参数表，每段最后一个标识符就是分量名。读不出来返回 null。 */
+function recordComponents(header) {
+  const open = header.indexOf('(')
+  if (open < 0) return null
+  const close = endOfBalanced(header, open)
+  if (close < 0) return null
+  const parts = []
+  let buf = '', depth = 0
+  for (const char of header.slice(open + 1, close - 1)) {
+    if ('<(['.includes(char)) depth += 1
+    else if (')]>'.includes(char)) depth -= 1
+    if (char === ',' && depth === 0) { parts.push(buf); buf = '' } else buf += char
   }
+  parts.push(buf)
+  return parts.map((part) => {
+    const tokens = part.trim().split(/[\s<>,]+/).filter(Boolean)
+    return tokens.length ? tokens[tokens.length - 1] : ''
+  }).filter(Boolean)
+}
+
+/**
+ * Java 发射面（H 段第二刀的两个视图，同一次扫描产出）：
+ *
+ *   {@code shapes} —— rest/admin 下每条 record 声明的**分量名集合**。形状的身份是 `(文件, 记录名)`，
+ *     不能只按名字：ActionReceipt / AnnouncementView / RatingView / FeedbackView 各在两个控制器里
+ *     重名而形状不同，只按名字 join 会把 A 文件的构造点算到 B 文件头上（探针 II 实测）。
+ *   {@code sites}  —— 每一处 {@code new R(...)} 的实参区间里过了哪几枚闸、用的哪个出口。
+ *     内层构造表达式的区间<b>要扣掉</b>：外层 span 天然包含内层，不扣的话内层那一次的闸调用
+ *     会被算到外层头上，正是一个"看着判了其实没判"的假绿形状。
+ *
+ * 为什么只认"长在构造表达式实参里的闸"：探针实测（w1-probe-75c）rest/admin 下每一枚闸键今天都在
+ * 某一处 {@code new R(} 的实参区间里，所以这个口径不会误伤现有写法；反过来，先算好值再传进来的写法
+ * 会被判成"没接线"——门禁无法证明那枚值真进了这一次构造，把闸调用写在实参里既是最省的写法也是可判的写法。
+ */
+function collectAdminEmissionFaces(problems) {
+  const shapes = []
+  const sites = []
   for (const file of walkJava(ADMIN_REST_DIR)) {
-    const label = relative(REPO, file).split(sep).join('/')
+    const label = relative(REPO, file).split(sep).join('/').replace(/^server-v2\/feige-web\/src\/main\/java\/com\/feige\/v2\/web\/rest\/admin\//, '')
     const source = stripComments(readFileSync(file, 'utf8'))
-    for (const match of source.matchAll(/\brequireEmitted\(\s*"([^"]+)"/g)) note(match[1], 'require', label)
-    for (const match of source.matchAll(/\bemitOrOmit\(\s*"([^"]+)"/g)) note(match[1], 'omit', label)
+    for (const match of source.matchAll(/\brecord\s+([A-Z]\w*)\s*(?:<[^>]*>)?\s*\(/g)) {
+      const components = recordComponents(source.slice(match.index, match.index + 4000))
+      if (!components) {
+        fail(problems, 'EMIT_SHAPE_UNPARSEABLE',
+          `${label} 里的 record ${match[1]} 的分量表读不出来（括号配不上或超出读取窗口）：`
+          + '这一格承载不了任何对账，读不出来判红而不是跳过')
+        continue
+      }
+      shapes.push({ file: label, record: match[1], components: new Set(components) })
+    }
+    const spans = []
+    for (const match of source.matchAll(/\bnew\s+([A-Z]\w*)\s*\(/g)) {
+      const open = match.index + match[0].length - 1
+      const close = endOfBalanced(source, open)
+      if (close < 0) {
+        fail(problems, 'EMIT_SHAPE_UNPARSEABLE',
+          `${label} 里的 new ${match[1]}( 括号配不上：这一处发射的实参区间读不出来，不能当作已过闸`)
+        continue
+      }
+      spans.push({ record: match[1], open, close })
+    }
+    for (const span of spans) {
+      const nested = spans.filter((other) => other !== span
+        && other.open >= span.open && other.close <= span.close)
+      const gates = new Map()
+      for (const gate of source.slice(span.open, span.close).matchAll(/\b(requireEmitted|emitOrOmit)\(\s*"([^"]+)"/g)) {
+        const at = span.open + gate.index
+        if (nested.some((other) => at >= other.open && at < other.close)) continue
+        gates.set(gate[2], gate[1] === 'requireEmitted' ? 'require' : 'omit')
+      }
+      sites.push({ file: label, record: span.record, gates })
+    }
   }
-  return sites
+  const byCell = new Map()
+  for (const site of sites) {
+    for (const [cell, mode] of site.gates) {
+      if (!byCell.has(cell)) byCell.set(cell, new Map())
+      const modes = byCell.get(cell)
+      if (!modes.has(mode)) modes.set(mode, [])
+      modes.get(mode).push(`${site.file}#${site.record}`)
+    }
+  }
+  return { shapes, sites, byCell }
+}
+
+/** 一个 Java 形状是否承载这张契约行：分量集是行属性集的**子集**，且含其中至少一枚枚举行号。 */
+function carriersOfRow(shapes, row) {
+  return shapes.filter((shape) => [...shape.components].every((c) => row.props.has(c))
+    && [...shape.components].some((c) => row.enums.has(c)))
 }
 
 function checkAdminEmittedDomains(doc, backendReady) {
@@ -1469,7 +1588,7 @@ function checkAdminEmittedDomains(doc, backendReady) {
   if (!backendReady) {
     return { skipped: true, problems, cells: 0, reason: '后端 C 侧本轮 SKIP（feige-web 下没有 @*Mapping 处理器），出参面对账无从谈起' }
   }
-  const cells = collectContractEmissionCells(doc, problems)
+  const { cells, rows } = collectContractEmissionCells(doc, problems)
   if (cells.size === 0) {
     fail(problems, 'EMIT_CELLS_EMPTY',
       '从契约里一枚管理端枚举格都没派生出来：分母塌了，这一段从此对任何路由空转')
@@ -1482,13 +1601,16 @@ function checkAdminEmittedDomains(doc, backendReady) {
       reason: '出参登记表读不出来（见 EMIT_REGISTRY_*），H 段不判分',
     }
   }
-  const sites = collectEmissionCallSites()
+  const faces = collectAdminEmissionFaces(problems)
+  const sites = faces.byCell
   const gaps = collectCapabilityGaps(problems)
   const fieldGaps = new Set(
     gaps ? [...gaps.entries()].filter(([, kind]) => kind === 'field').map(([key]) => key) : [])
 
   let gated = 0
   let declaredAbsent = 0
+  /** 第一刀判成"登记不发"的格留给第二刀用：视图形状里若已经装了它，那条登记就是死的。 */
+  const gapCells = new Map()
   const table = []
   for (const [cell, info] of [...cells.entries()].sort()) {
     const prop = cell.slice(cell.indexOf('.') + 1)
@@ -1538,6 +1660,7 @@ function checkAdminEmittedDomains(doc, backendReady) {
     } else if (gapKey) {
       declaredAbsent += 1
       verdict = `登记不发（${gapKey}）`
+      gapCells.set(cell, gapKey)
       if (sites.has(cell)) {
         fail(problems, 'EMIT_GAP_CALLSITE_CONFLICT',
           `${cell} 登记为"不发"，却又在 rest/admin 里有 ${[...sites.get(cell).keys()].join(' + ')} 调用点：两侧各说一遍`)
@@ -1571,10 +1694,80 @@ function checkAdminEmittedDomains(doc, backendReady) {
     }
   }
 
+  // ---- H 的第二刀：**每一处发射**都要过闸，而不是"这一格有人在某处过闸"
+  // 第一刀把调用点读成"这一格有没有键"，于是同一枚格在第二个视图形状里漏接不会红：
+  // 一处接闸 + 一处裸发 = 全绿（§74.7 登记的正是这一格）。要闭上它，得把契约行反查到 Java 形状上
+  // （子集关系，理由见 collectAdminEmissionFaces 的注释），再逐处 new R(...) 的实参区间查这一枚键。
+  const shapeLabel = (shape) => `${shape.file}#${shape.record}`
+  const siteRead = new Map()
+  const gapShapeNotes = []
+  for (const [rowName, row] of [...rows.entries()].sort()) {
+    const enumProps = [...row.enums].filter((prop) => cells.has(`${rowName}.${prop}`))
+    if (!enumProps.length) continue
+    const carriers = carriersOfRow(faces.shapes, row)
+    if (!carriers.length) {
+      fail(problems, 'EMIT_ROW_NO_SHAPE',
+        `契约行 ${rowName} 声明了 ${enumProps.length} 枚枚举格（${enumProps.join(', ')}，${[...row.routes].join(', ')}），`
+        + '而 rest/admin 下没有任何 record 的分量集是它的子集：这一行的发射点定位不了，'
+        + '逐构造点的判据在它上面空转——视图换了形状（改名、换封装、改成 Map）就要把这里对上')
+      continue
+    }
+    for (const shape of carriers) {
+      const also = [...rows.keys()].filter((other) => other !== rowName
+        && carriersOfRow([shape], rows.get(other)).length > 0)
+      if (also.length > 0) {
+        fail(problems, 'EMIT_SHAPE_AMBIGUOUS',
+          `${shapeLabel(shape)} 的分量集同时是 ${rowName} 与 ${also.join(', ')} 的发射形状：`
+        + '一枚形状服务两张行时，"这一处发射的是哪一格的值"没有答案，逐点判据只能空转。'
+        + '让两侧的形状差一格（或在契约侧改属性名）再来对账——按名字猜不算对账')
+        continue
+      }
+      for (const prop of enumProps.filter((p) => shape.components.has(p))) {
+        const cell = `${rowName}.${prop}`
+        // 登记为"不发"的格：视图形状里装了它，说明那条登记要么该删要么这一格在裸发。
+        // 但分量在场不等于值到场（non_null 序列化下 null 就省略），这里比不了 ⇒ 提示而不是红。
+        if (gapCells.has(cell)) {
+          gapShapeNotes.push(`${cell} 登记不发（${gapCells.get(cell)}），而发射形状 ${shapeLabel(shape)} 里有这一枚分量：确认它是恒 null 还是该接闸`)
+          continue
+        }
+        if (!registry.has(cell)) continue // 未登记的格由 EMIT_CELL_UNREGISTERED 点名，这里不重复
+        const cur = siteRead.get(cell) ?? { total: 0, missing: [] }
+        for (const site of faces.sites) {
+          if (site.file !== shape.file || site.record !== shape.record) continue
+          cur.total += 1
+          if (!site.gates.has(cell)) cur.missing.push(shapeLabel(shape))
+        }
+        siteRead.set(cell, cur)
+      }
+    }
+  }
+  let siteTotal = 0
+  let siteMissing = 0
+  for (const [cell, read] of [...siteRead.entries()].sort()) {
+    siteTotal += read.total
+    siteMissing += read.missing.length
+    if (read.missing.length > 0) {
+      fail(problems, 'EMIT_SITE_NO_GATE',
+        `${cell} 有 ${read.missing.length}/${read.total} 处发射没有过闸（${[...new Set(read.missing)].join(', ')}）：`
+        + '同一枚格在别处接了闸不等于这一处也接了——值从这一处原样出去，页面按契约枚举建的标签表只会把它渲染成空白')
+    } else if (read.total === 0) {
+      fail(problems, 'EMIT_GATE_NOT_ON_SHAPE',
+        `${cell} 登记了值域、也有闸调用，但没有一处落在这一行的发射形状上（候选形状：`
+        + `${carriersOfRow(faces.shapes, rows.get(cell.slice(0, cell.indexOf('.')))).map(shapeLabel).join(', ')}）：`
+        + '闸门没长在这一行的构造点上，值仍原样出去')
+    }
+  }
+  for (const t of table) {
+    const read = siteRead.get(t.cell)
+    t.sites = read ? `${read.total - read.missing.length}/${read.total}` : '—'
+  }
+
   return {
     skipped: false, reason: '', problems,
     cells: cells.size, gated, declaredAbsent, registered: registry.size,
     callSites: sites.size, fieldGaps: fieldGaps.size,
+    rows: rows.size, shapes: faces.shapes.length, siteTotal, siteMissing,
+    gapShapeNotes,
     table,
   }
 }
@@ -2041,7 +2234,9 @@ function sameTemplate(left, right) {
     emissionCells: emissions.skipped
       ? { status: 'SKIP', reason: emissions.reason, contractCells: emissions.cells }
       : { contractCells: emissions.cells, registered: emissions.registered, callSites: emissions.callSites,
-        gated: emissions.gated, declaredAbsent: emissions.declaredAbsent, fieldGaps: emissions.fieldGaps },
+        gated: emissions.gated, declaredAbsent: emissions.declaredAbsent, fieldGaps: emissions.fieldGaps,
+        contractRows: emissions.rows, viewShapes: emissions.shapes,
+        emissionSites: emissions.siteTotal, sitesUngated: emissions.siteMissing },
     problems: problems.length,
   }
 
@@ -2094,12 +2289,18 @@ function sameTemplate(left, right) {
       console.log(`[check-contract-sync] H 出参值域闸：SKIP —— ${emissions.reason}；**不得视为通过**`)
     } else {
       console.log(`[check-contract-sync] H 出参值域闸：契约派生 ${emissions.cells} 枚管理端响应枚举格`
-        + `（全部 2xx 动词、含写回执）、登记 ${emissions.registered} 枚、有调用点 ${emissions.callSites} 枚、`
+        + `（全部 2xx 动词、含写回执与行内一层 $ref）、登记 ${emissions.registered} 枚、有调用点 ${emissions.callSites} 枚、`
         + `过闸 ${emissions.gated} 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、`
         + `登记"根本不发" ${emissions.declaredAbsent} 枚（前端 field 缺口在册 ${emissions.fieldGaps} 条）`)
+      // 第二刀的读数单独一行：它数的是"格 × 发射点"这一层，与上面按格算的分母不是一回事，不能混在一句话里
+      console.log(`[check-contract-sync]   逐发射点：契约行 ${emissions.rows} 张 ⇄ Java 视图形状 ${emissions.shapes} 条`
+        + `（分量集⊆行属性集）⇒ 格×构造点 ${emissions.siteTotal} 项判定，裸发 ${emissions.siteMissing} 项`)
+      for (const note of emissions.gapShapeNotes) {
+        console.log(`[check-contract-sync]   · 提示 ${note}`)
+      }
       if (listEmit) {
         for (const row of emissions.table) {
-          console.log(`[check-contract-sync]   · ${row.cell} —— ${row.verdict} [${row.routes}]`)
+          console.log(`[check-contract-sync]   · ${row.cell} —— ${row.verdict} [${row.routes}] 发射点 ${row.sites}`)
         }
       }
     }

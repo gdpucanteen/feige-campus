@@ -1,0 +1,65 @@
+H 段第二刀（逐发射点覆盖）的变异读数 —— w1-mut-75.cjs 的实际输出，非誊写
+================================================================================
+跑具：node audit-evidence/task-11/w1-mut-75.cjs C:/Users/Admin/Desktop/wt-h75
+隔离树：git worktree add --detach @ ba57e2c7（§74 那一版收口后的 HEAD）
+        + 从主工作树拷入门禁读的 10 个面（gate / openapi / format.ts / capability.ts / rest/admin 七文件）
+        + node_modules 与 packages/api-contract/node_modules 两处 junction 指回主树（只为 require('yaml')）
+
+K0 对照（未变异）
+  [check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、
+    登记 26 枚、有调用点 26 枚、过闸 26 枚、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+  [check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 51 条（分量集⊆行属性集）
+    ⇒ 格×构造点 33 项判定，裸发 0 项
+  退出码 0  ← 后面每一条"抓到了"都以这一行为前提
+
+逐条读数（期望点名 → 实际）
+  K1 两处 ActionReceipt 构造里摘掉一处闸         EMIT_SITE_NO_GATE: AdminActionReceipt.state 有 1/3 处发射没有过闸
+     ✕EMIT_CELL_NO_CALLSITE                     （V2AdminModerationController.java#ActionReceipt）；退出码 1
+                                                第一刀仍绿（键在另一处还在册）⇒ §74.7 那一格确实只有第二刀看得见
+  K2 跨文件的第二处发射摘闸（读侧公告列表）      EMIT_SITE_NO_GATE: Announcement.state 1/2（V2AdminReadController.java#AnnouncementView）
+     ✕EMIT_CELL_NO_CALLSITE                     退出码 1
+  K3 删掉 AuthorSnapshotPublic.verification 登记 EMIT_CELL_UNREGISTERED 点名这一枚格；退出码 1
+                                                ⇒ 行内一层 $ref 那一格真在分母里（§74 的 H 看不见它）
+  K4 作者快照退回裸 .name()                      EMIT_CELL_NO_CALLSITE: AuthorSnapshotPublic.verification；退出码 1
+  K5 AdminContentView 的 kind 分量改名           EMIT_ROW_NO_SHAPE: AdminContentRecord…（发射点定位不了，不判为通过）
+     ✕EMIT_CELL_UNREGISTERED                    退出码 1
+  K6 BoardView 收成 (id, state)                  EMIT_SHAPE_AMBIGUOUS: BoardView 同时是 Board/Announcement/… 的载体；退出码 1
+  K7a 把 scope 的闸调用挪进内层 new TenantStat(   EMIT_SITE_NO_GATE: AdminStatsOverview.scope 1/1；退出码 1
+                                                第一刀绿（键还在册、只是长在别人的构造上）
+  K7b K7a + 让 span 扣除失效                      同一变异不再红、退出码 0 ⇒ K7a 的红因就是"扣掉内层区间"那一行
+  K8 CourseView 的 record 头缺一个右括号          EMIT_SHAPE_UNPARSEABLE；退出码 1（读不出来判红而不是跳过）
+  K9 （合成·不编译）只改 record 声明名            EMIT_GATE_NOT_ON_SHAPE: PageTemplate.state；退出码 1
+     —— 这条证的只是"载体形状零构造点"这一支可达且点名，不是修一个真实缺陷
+
+抓到 11/11；锚点不成立 0；探针异常 0
+跑完按 sha1 复核：门禁读的 10 个面与主工作树逐字节相同（346b5e71fb / 7ddec35cbb / c351fde28f / a428194570 /
+  df4f9df58d / ffd0834447 / 4e48c774c9 / 73aa12f2bf / c8a38486bd / aca0de174b）
+
+本轮同时修掉的两处跑具缺陷（不修就会各留下一条假读数）
+  1) 同一文件上的多条变异被逐条**覆盖**写入（每次 write 都从原文重起）：K7a 的"挪进内层"实际没生效，
+     第一次跑出的"退出码 0"不是判据不敏感，而是变异没打上；K7b 的"抓到"同样是假的。
+     改成按文件累计改写，锚点唯一性也在累计后的文本上判。
+  2) K1 的分母我按"这一处形状两处构造"写成 1/2，实际同一枚格跨两个形状共 3 处（1/3）。
+     分母由门禁自己数，期望值得跟着读数走——先把 1/2 当成"判据算错了"去改门禁就是反向踩坑。
+
+探针（判据设计前的实测，读数写在同目录 w1-probe-75*.mjs / w1-probe-75b.txt）
+  探针 I  ：契约行 18 张，按"分量集与行属性集**全等**"只能定位 6 张 ⇒ 全等这条推不出映射，改用子集
+  探针 II ：子集映射下 22 个候选发射形状、形状撞两行的 0、跨文件构造 0；
+            作者快照那处读出 HOLE（AuthorSnapshotPublic.verification 两处发射都没过闸）⇒ 本轮修掉的缺陷
+  探针 III：rest/admin 下每枚闸键今天都在某一处 new R( 的实参区间里（0 枚只长在构造表达式之外）；
+            嵌套构造 1 处（new StatsOverviewView( 内含 new TenantStat() ⇒ span 扣除有对象可守
+
+真库读数（Fix 半边；Docker 29.8.0 在跑，Testcontainers MySQL 真库 + 真进程 HTTP）
+  mvn -o test -Pintegration -pl feige-bootstrap -am -Dtest=V2AdminAuthorSnapshotE2EIT
+    Tests run: 2, Failures: 0, Errors: 0, Skipped: 0  →  BUILD SUCCESS
+  反证（tmp/w1-negctl-75.cjs 把 authorSnapshot 改回 §75 之前那一版，只跑悬空那一条）：
+    Tests run: 1, Failures: 1  ← 断言打出来的正是当年发出去的那枚空壳：
+      row={... "author":{"authorId":"01a0c4c7-4fbf-7905-91fb-7918e156b1b0"} ...}
+    改完按 sha1 还原核对：df4f9df58d07（与动手前的备份一致）
+  首跑纠偏一条：悬空 author_id 我最初用 UUID.randomUUID()（v4）去种 ⇒ 页面 500 报在 PublicId.parse，
+    那是"ID 本身不合法"而不是"作者悬空"。换成 PublicId.random()（v7）后才是这一条真要测的形状。
+  content.author_id 上没有外键（全库只有 credential.account_id REFERENCES account），
+    并且 IT 里显式断言了"改走之后 account 侧 0 行"——否则下一句 author 缺席可能只是更新没生效。
+  本轮另两处读数：AdminReadModelIT 28 例全绿；全 reactor `mvn -o test` 经 assert-surefire-ran 读到
+    模块 11 / 报告 242 / tests=1935 failures=0 skipped=2（上限 2 之内）。
+

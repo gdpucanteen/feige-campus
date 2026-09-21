@@ -252,6 +252,10 @@ public final class AdminStateVocabulary {
     /**
      * 出参枚举格登记表：键是<b>契约里的行 schema 名 + 属性名</b>，值是那一格的可发值。
      *
+     * <p>行 schema 含<b>行内一层 $ref 指出去的那个子对象</b>：管理端一行里嵌着的枚举行同样发给页面，
+     * 坐标按契约的名字记（如 {@code AuthorSnapshotPublic.verification} 来自
+     * {@code AdminContentRecord.author}），否则"外层全过闸、内层原样透"就成了漏点。
+     *
      * <p>为什么用契约的坐标当键：这张表要能被门禁逐条对上契约——"契约声明了几枚枚举属性"就是这里的分母，
      * 换成服务端自己的叫法就会变成两边各抄一份、谁也不知道对方删了哪一行。
      *
@@ -262,6 +266,8 @@ public final class AdminStateVocabulary {
     private static final Map<String, List<String>> EMITTED = Map.ofEntries(
             Map.entry("AdminContentRecord.kind", CONTENT_KIND),
             Map.entry("AdminContentRecord.state", CONTENT),
+            // AdminContentRecord.author 这一枚子对象里的枚举格：契约把它列进 required，值出自身份侧枚举
+            Map.entry("AuthorSnapshotPublic.verification", VERIFICATION),
             Map.entry("AdminUserRecord.role", ROLE),
             Map.entry("AdminUserRecord.status", ACCOUNT_STATUS),
             Map.entry("AdminUserRecord.verification", VERIFICATION),

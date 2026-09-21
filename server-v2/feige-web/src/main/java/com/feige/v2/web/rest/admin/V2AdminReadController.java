@@ -98,15 +98,26 @@ public class V2AdminReadController {
                 Boolean.TRUE.equals(boolField(row, "collapsed")));
     }
 
-    /** 作者快照：契约 AuthorSnapshotPublic 要求 handle/verification 必填，由身份侧事实供给。 */
+    /**
+     * 作者快照：契约 {@code AuthorSnapshotPublic} 把 authorId/handle/verification 三格都写进 required，
+     * 所以这里只发"身份侧确实有这一行"的快照。账号行取不到时<b>整个 author 缺席</b>
+     * （{@code AdminContentRecord.author} 本就可选），而不是发一枚只有别名 ID 的空壳——
+     * 页面的标签表按 required 建，收到空壳会把"身份侧没说"显示成"这一格是空的"，
+     * 而"没这个人"与"这个人没认证"在审核台上是两种不同的事实。
+     *
+     * <p>verification 过出参闸而不是直接 {@code .name()}：出处是身份侧的 VerificationStatus 枚举，
+     * 今天与契约同集，但枚举加一格而契约忘改时，这一格会先在这里红，而不是悄悄发给页面。
+     */
     private AuthorSnapshotPublicView authorSnapshot(String accountId) {
         if (accountId == null) {
             return null;
         }
-        return authorQuery.findAuthor(PublicId.parse(accountId))
+        PublicId authorId = PublicId.parse(accountId);
+        return authorQuery.findAuthor(authorId)
                 .map(snapshot -> new AuthorSnapshotPublicView(accountId, snapshot.handle(),
-                        snapshot.verification().name()))
-                .orElseGet(() -> new AuthorSnapshotPublicView(accountId, null, null));
+                        AdminStateVocabulary.requireEmitted("AuthorSnapshotPublic.verification",
+                                snapshot.verification().name(), authorId)))
+                .orElse(null);
     }
 
     @GetMapping("/users")
