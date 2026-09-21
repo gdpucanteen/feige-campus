@@ -6,9 +6,8 @@
           <span class="v2-activities__title">活动（V2）</span>
           <el-select v-model="stateFilter" class="v2-activities__select">
             <el-option label="全部状态" value="" />
-            <el-option label="草稿" value="DRAFT" />
-            <el-option label="已发布" value="PUBLISHED" />
-            <el-option label="已下线" value="OFFLINE" />
+            <el-option v-for="value in ACTIVITY_STATE_DOMAIN" :key="value" :value="value"
+                       :label="releaseStateText(value)" />
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
           <el-tooltip :content="CREATE_NOTICE">
@@ -79,8 +78,8 @@
  */
 import { onMounted, ref, watch } from 'vue'
 import { listActivities } from '../../api/admin'
-import { capabilityGap, capabilityNotice } from '../shared/capability'
-import { formatMoneyMinor, formatRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
+import { capabilityNotice } from '../shared/capability'
+import { ACTIVITY_STATE_DOMAIN, formatMoneyMinor, formatRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
@@ -90,16 +89,12 @@ type ActivityRow = Schemas['Activity']
 const CREATE_NOTICE = capabilityNotice('POST /api/v2/admin/activities') ?? ''
 const LIST_NOTICE = capabilityNotice('GET /api/v2/admin/activities') ?? ''
 
-const stateFilter = ref('')
+const stateFilter = ref<'' | Schemas['AdminActivityState']>('')
 
-/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
-const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/activities#state') !== undefined
 
-const list = useCursorList<ActivityRow, { state?: string }>({
+const list = useCursorList<ActivityRow, { state?: Schemas['AdminActivityState'] }>({
   fetchPage: (query) => listActivities(query),
-  filter: () => ({ state: stateFilter.value || undefined }),
-  local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
+  filter: () => ({ state: stateFilter.value === '' ? undefined : stateFilter.value }),
 })
 
 /** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
@@ -119,7 +114,7 @@ function ticketText(row: ActivityRow): string {
   return row.ticketAmountMinor === 0 ? '免费' : formatMoneyMinor(row.ticketAmountMinor, row.currency)
 }
 
-defineExpose({ list, stateFilter, optional, ticketText, CREATE_NOTICE, LIST_NOTICE, LOCAL_FILTER })
+defineExpose({ list, stateFilter, optional, ticketText, CREATE_NOTICE, LIST_NOTICE })
 
 onMounted(() => {
   void list.reload()

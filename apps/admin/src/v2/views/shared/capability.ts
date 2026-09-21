@@ -34,9 +34,10 @@ export interface CapabilityGap {
 }
 
 const GAPS: CapabilityGap[] = [
-  // C4 切片一已把公告/页面/活动/评价/反馈五条 state 筛选接进 SQL（AdminReadGateway.AdminFilter），
-  // 对应条目按本文件的规矩整条删除；contents、orders、users、courses 四条还在下面，
-  // 因为它们的参数不止 state 一个（reviewOnly / bizType / verification / keyword）。
+  // C4 切片一接了公告/页面/活动/评价/反馈五条 state，切片三接了 contents(state+reviewOnly)、
+  // orders(bizType+state)、courses(keyword)，并按列把六张下拉的取值域钉成契约枚举
+  // （台账 §69：那五条里四条的旧选项值根本写不进被筛的列）。
+  // 现在只剩 users 两条 —— 它需要先给 AdminUserRecord 补上认证事实（切片四）。
   {
     // 台账 §41：会话吊销与版主授予/回收已装配（各落一行 operation_audit），三条登记同步摘掉。
     key: 'POST /api/v2/admin/users#RESET_CREDENTIAL',
@@ -132,32 +133,18 @@ const GAPS: CapabilityGap[] = [
   {
     key: 'GET /api/v2/admin/users#verification',
     kind: 'filter',
-    notice: '认证状态筛选服务端不参与查询（无事实源列），本页只做本地筛选',
-    evidence: 'V2AdminReadController#users → AdminQueryService.listWithinTenant',
+    notice: '这一格今天两头都没有：参数不参与服务端查询（AdminFilter 里没有它），'
+      + '响应行里也没有它（AdminUserView 只有 userId/tenantId/nickname/phone/role/status/registeredAt，'
+      + '网关的 user 投影没登记 verification 字段）——本地谓词拿一个不存在的字段比，'
+      + '任何取值都只能筛出空集，所以控件按住。给它一列事实源是台账 §70 的活（关联 student_verification）',
+    evidence: 'V2AdminReadController#userView（AdminUserView 里没有 verification 分量）'
+      + ' + JooqAdminReadGateway#spec("user") 的投影清单',
   },
   {
     key: 'GET /api/v2/admin/users#keyword',
     kind: 'filter',
     notice: '关键字筛选服务端不参与查询，本页只做本地筛选',
     evidence: 'V2AdminReadController#users → AdminQueryService.listWithinTenant',
-  },
-  {
-    key: 'GET /api/v2/admin/contents#state',
-    kind: 'filter',
-    notice: '内容状态/仅看待审两个参数服务端当前不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#contents → AdminQueryService.listWithinTenant',
-  },
-  {
-    key: 'GET /api/v2/admin/courses#keyword',
-    kind: 'filter',
-    notice: '课程关键字筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#courses → coursesView(不带 keyword)',
-  },
-  {
-    key: 'GET /api/v2/admin/orders#bizType',
-    kind: 'filter',
-    notice: '业务类型与订单状态两个参数服务端当前不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#orders → AdminQueryService.listWithinTenant',
   },
   {
     key: 'POST /api/v2/admin/exports#PAYMENTS',

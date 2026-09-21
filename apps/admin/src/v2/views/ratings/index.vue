@@ -6,9 +6,8 @@
           <span class="v2-ratings__title">评价申诉（V2）</span>
           <el-select v-model="stateFilter" class="v2-ratings__select">
             <el-option label="全部状态" value="" />
-            <el-option label="待审核" value="PENDING_REVIEW" />
-            <el-option label="已发布" value="PUBLISHED" />
-            <el-option label="已移除" value="REMOVED" />
+            <el-option v-for="value in RATING_STATE_DOMAIN" :key="value" :value="value"
+                       :label="ratingStateText(value)" />
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
         </div>
@@ -39,7 +38,7 @@
           </el-table-column>
           <el-table-column label="状态" width="110">
             <template #default="{ row }">
-              <el-tag :type="contentStateTag(asRow(row).state)">{{ contentStateText(asRow(row).state) }}</el-tag>
+              <el-tag :type="ratingStateTag(asRow(row).state)">{{ ratingStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column label="申诉" width="110">
@@ -70,7 +69,7 @@
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
       <p class="v2-ratings__dialog-fact">
-        评价 {{ activeRow?.id }} · 评分 {{ formatBps(activeRow?.scoreBps, 1000) }} · 当前 {{ contentStateText(activeRow?.state) }}
+        评价 {{ activeRow?.id }} · 评分 {{ formatBps(activeRow?.scoreBps, 1000) }} · 当前 {{ ratingStateText(activeRow?.state) }}
       </p>
       <el-form>
         <el-form-item label="裁决依据（必填）">
@@ -100,10 +99,11 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listRatings, moderateRating } from '../../api/admin'
-import { capabilityGap, capabilityNotice } from '../shared/capability'
+import { capabilityNotice } from '../shared/capability'
 import {
-  contentStateTag,
-  contentStateText,
+  RATING_STATE_DOMAIN,
+  ratingStateTag,
+  ratingStateText,
   formatBps,
   formatRfc3339,
   maskedOrDash,
@@ -119,16 +119,12 @@ type Verdict = Schemas['RatingModerationRequest']['verdict']
 
 const EDIT_NOTICE = capabilityNotice('POST /api/v2/admin/ratings#EDITED') ?? ''
 
-const stateFilter = ref('')
+const stateFilter = ref<'' | Schemas['AdminRatingState']>('')
 
-/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
-const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/ratings#state') !== undefined
 
-const list = useCursorList<RatingRow, { state?: string }>({
+const list = useCursorList<RatingRow, { state?: Schemas['AdminRatingState'] }>({
   fetchPage: (query) => listRatings(query),
-  filter: () => ({ state: stateFilter.value || undefined }),
-  local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
+  filter: () => ({ state: stateFilter.value === '' ? undefined : stateFilter.value }),
 })
 
 /** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
@@ -178,12 +174,11 @@ async function confirm(): Promise<void> {
   dialogVisible.value = false
   activeRow.value = null
   activeVerdict.value = null
-  ElMessage.success(`裁决已生效：${contentStateText(result.value.state)}`)
+  ElMessage.success(`裁决已生效：${ratingStateText(result.value.state)}`)
   await list.reload()
 }
 
 defineExpose({
-  LOCAL_FILTER,
   list,
   stateFilter,
   dialogVisible,

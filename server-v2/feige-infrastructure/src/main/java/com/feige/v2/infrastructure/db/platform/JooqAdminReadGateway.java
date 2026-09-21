@@ -111,6 +111,37 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
 
     private static final Map<String, SubjectSpec> SUBJECTS = buildSubjects();
 
+    /**
+     * 一个 subject 的过滤能力声明：哪一列可以按值筛、哪些明文列可以搜、有没有区分业务来源的列、
+     * "待处理队列"是哪一格。
+     *
+     * <p>为什么不塞进 {@link SubjectSpec}：可展示与可过滤是两件事。{@code board} 能把 active 位
+     * <em>显示</em>成 ACTIVE/INACTIVE，却没有一列可以<em>按值筛</em>；{@code order} 的 state 是联合
+     * 派生表里真投影出来的列，既能显示也能筛。用投影去表达过滤会重新踩回早期那个坑（给 board/activity
+     * 投影了表里根本没有的 created_at ⇒ 三条管理端路由一上真库就 500，而所有 mock 测试全绿）。
+     *
+     * <p>没有登记的 subject 走 {@link #filterable} 的默认值：只有"state 恰好是真实 {@code state} 列"
+     * 这一格可筛，keyword / bizType / reviewOnly 一律拒绝——即切片一之前那五条路由的语义。
+     */
+    private record Filterable(Field<String> stateColumn, List<Field<String>> keywordColumns,
+                              Field<String> bizTypeColumn, String reviewQueueState) {
+    }
+
+    /** 只有 order 的联合派生表有 biz_type 常量列；course 的两个明文列可搜。 */
+    private static final Map<String, Filterable> FILTERABLE = Map.of(
+            "order", new Filterable(field(name("ord", "state"), String.class), List.of(),
+                    field(name("ord", "biz_type"), String.class), null),
+            "course", new Filterable(null, List.of(F_NAME, F_CODE), null, null),
+            // content 的 state 是真实列；"只看送审队列"= state = UNDER_REVIEW（ContentStatus 的唯一队列态，
+            // 出处 feige-content/ContentStatus#submitForReview；真库复现见 AdminReadModelIT 的 reviewOnly 段）
+            "content", new Filterable(F_STATE, List.of(), null, "UNDER_REVIEW"));
+
+    private static Filterable filterable(String subjectType, SubjectSpec spec) {
+        Filterable declared = FILTERABLE.get(subjectType);
+        return declared != null ? declared : new Filterable(spec.state() == F_STATE ? F_STATE : null,
+                List.of(), null, null);
+    }
+
     /** 总览不是表名，是指标集的名字；{@link #overviewMetrics} 用它标记自己产出的行。 */
     private static final String OVERVIEW = "overview";
 
@@ -216,6 +247,10 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                 new FieldProjection(field(name("author_id"), byte[].class), "authorId", false),
                                 new FieldProjection(field(name("submitted_at"), LocalDateTime.class),
                                         "submittedAt", false),
+                                // 置顶与折叠是标志位不是状态（V1/V12 两列，Content#pin#collapse 都不动 state）：
+                                // 审核台只有拿到它们，才知道该给「折叠」还是「取消折叠」按钮
+                                new FieldProjection(field(name("pinned"), Boolean.class), "pinned", false),
+                                new FieldProjection(field(name("collapsed"), Boolean.class), "collapsed", false),
                                 new FieldProjection(field(name("board_id"), byte[].class), "boardId", false)))));
     }
 
@@ -230,7 +265,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                    AdminFilter filter) {
         SubjectSpec spec = spec(subjectType);
         List<AdminRow> fetched = fetch(scope, spec, subjectType, cursor, limit + 1,
-                statePredicate(spec, subjectType, filter));
+                filterPredicate(spec, subjectType, filter));
         boolean hasMore = fetched.size() > limit;
         List<AdminRow> items = hasMore ? fetched.subList(0, limit) : fetched;
         String nextCursor = hasMore ? items.get(items.size() - 1).recordId().value() : null;
@@ -345,21 +380,71 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     }
 
     /**
-     * state 过滤只在"这一列真的存在"时才可下推。登记表里有两种非列的 state 投影：
-     * {@code NO_STATE}（course / course_material 表上没有该列，投影的是常量 "-"）与
-     * {@code BOARD_STATE}（board 由 active 位推导）。两者都不是可按值筛的事实，
-     * 所以拿到非空 state 时抛错，而不是收下参数返回全量。
+     * 四个分量逐个下推，且<b>每一个都可能响亮拒绝</b>：subject 没有这一格的事实源时，
+     * 收下参数却不过滤会造出一个"看起来筛过"的空页——那比直接报错更糟（切片一的 state 就是这个判据，
+     * 本切片把同一判据推广到 keyword / bizType / reviewOnly）。
+     *
+     * <p>state 一格里 {@code NO_STATE}（course / course_material 表上没有该列，投影的是常量 "-"）与
+     * {@code BOARD_STATE}（board 由 active 位推导）都不是可按值筛的事实，所以拿到非空 state 时抛错，
+     * 而不是收下参数返回全量。
      */
-    private static Condition statePredicate(SubjectSpec spec, String subjectType, AdminFilter filter) {
-        String wanted = filter == null ? null : filter.state();
-        if (wanted == null || wanted.isBlank()) {
+    private static Condition filterPredicate(SubjectSpec spec, String subjectType, AdminFilter filter) {
+        if (filter == null) {
             return DSL.trueCondition();
         }
-        if (spec.state() != F_STATE) {
-            throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
-                    + " 的 state 不是真实列（推导值或占位值），不能按值过滤；要筛请先给它一列事实源");
+        Filterable capable = filterable(subjectType, spec);
+        Condition condition = DSL.trueCondition();
+        if (filter.hasState()) {
+            if (capable.stateColumn() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
+                        + " 的 state 不是真实列（推导值或占位值），不能按值过滤；要筛请先给它一列事实源");
+            }
+            condition = condition.and(capable.stateColumn().eq(filter.state().trim()));
         }
-        return F_STATE.eq(wanted.trim());
+        if (filter.hasBizType()) {
+            if (capable.bizTypeColumn() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
+                        + " 没有区分业务来源的列，不能按 bizType 过滤");
+            }
+            condition = condition.and(capable.bizTypeColumn().eq(filter.bizType().trim()));
+        }
+        if (filter.hasKeyword()) {
+            if (capable.keywordColumns().isEmpty()) {
+                throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
+                        + " 没有登记可搜的明文列，不能按 keyword 过滤（密文与掩码列不参与 LIKE）");
+            }
+            Condition like = DSL.falseCondition();
+            String pattern = "%" + likeEscape(filter.keyword().trim()) + "%";
+            for (Field<String> column : capable.keywordColumns()) {
+                like = like.or(column.like(pattern));
+            }
+            condition = condition.and(like);
+        }
+        if (Boolean.TRUE.equals(filter.reviewOnly())) {
+            if (capable.reviewQueueState() == null || capable.stateColumn() == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
+                        + " 没有\"待处理队列\"这一格事实，不能按 reviewOnly 过滤");
+            }
+            condition = condition.and(capable.stateColumn().eq(capable.reviewQueueState()));
+        }
+        return condition;
+    }
+
+    /**
+     * LIKE 的元字符必须转义：管理员搜 {@code 100%} 时不该把 {@code %} 当成"任意后续"，
+     * 否则一次本应命中一行的搜索会返回全表。反斜杠本身要先转义（MySQL 的默认 LIKE 转义符就是它，
+     * 连接未开 {@code NO_BACKSLASH_ESCAPES}——这一点由 {@code AdminReadModelIT} 在真 MySQL 上复现）。
+     */
+    static String likeEscape(String raw) {
+        StringBuilder escaped = new StringBuilder(raw.length() + 8);
+        for (int index = 0; index < raw.length(); index++) {
+            char ch = raw.charAt(index);
+            if (ch == '\\' || ch == '%' || ch == '_') {
+                escaped.append('\\');
+            }
+            escaped.append(ch);
+        }
+        return escaped.toString();
     }
 
     /** 租户收窄：非跨校时领域已保证 filter == {tenantId}；跨校是显式授权集合（端口 record 校验）。 */

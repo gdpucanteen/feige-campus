@@ -6,9 +6,8 @@
           <span class="v2-announcements__title">公告管理（V2）</span>
           <el-select v-model="stateFilter" class="v2-announcements__select">
             <el-option label="全部状态" value="" />
-            <el-option label="草稿" value="DRAFT" />
-            <el-option label="已发布" value="PUBLISHED" />
-            <el-option label="已下线" value="OFFLINE" />
+            <el-option v-for="value in ANNOUNCEMENT_STATE_DOMAIN" :key="value" :value="value"
+                       :label="releaseStateText(value)" />
           </el-select>
           <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
           <el-button type="primary" :disabled="list.busy.value" @click="openCreate">新建并发布</el-button>
@@ -116,8 +115,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createAnnouncement, listAnnouncements } from '../../api/admin'
-import { capabilityGap, capabilityNotice } from '../shared/capability'
-import { formatRfc3339, isRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
+import { capabilityNotice } from '../shared/capability'
+import { ANNOUNCEMENT_STATE_DOMAIN, formatRfc3339, isRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -130,16 +129,12 @@ const DEDUPE_NOTICE = capabilityNotice('POST /api/v2/admin/announcements#Idempot
 /** 真进程复现：服务端忽略 Idempotency-Key，所以"重复点击会不会多一条"只能由本页自己回答。 */
 const published = ref(0)
 
-const stateFilter = ref('')
+const stateFilter = ref<'' | Schemas['AdminAnnouncementState']>('')
 
-/** 登记表是唯一开关：服务端补上这条筛选后删掉登记条目，本地筛选与口径说明会一起撤掉，不会留下"看起来在筛"的空壳。 */
-const LOCAL_FILTER = capabilityGap('GET /api/v2/admin/announcements#state') !== undefined
 
-const list = useCursorList<AnnouncementRow, { state?: string }>({
+const list = useCursorList<AnnouncementRow, { state?: Schemas['AdminAnnouncementState'] }>({
   fetchPage: (query) => listAnnouncements(query),
-  filter: () => ({ state: stateFilter.value || undefined }),
-  local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
+  filter: () => ({ state: stateFilter.value === '' ? undefined : stateFilter.value }),
 })
 
 /** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
@@ -206,7 +201,6 @@ async function confirm(): Promise<void> {
 }
 
 defineExpose({
-  LOCAL_FILTER,
   list,
   stateFilter,
   dialogVisible,

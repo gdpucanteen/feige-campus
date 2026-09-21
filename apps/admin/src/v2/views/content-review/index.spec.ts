@@ -28,10 +28,13 @@ function row(overrides: Partial<ContentRow> = {}): ContentRow {
     contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
     tenantId: '101',
     kind: 'POST',
-    state: 'PENDING_REVIEW',
+    // 服务端下发的是 content.state 原文：待审那一格叫 UNDER_REVIEW，不叫契约旧枚举的 PENDING_REVIEW
+    state: 'UNDER_REVIEW',
     title: '失物招领',
     author: { authorId: '0197dddd-7bbb-7ccc-8ddd-eeeeffff00b1', handle: 'xiaoming', verification: 'VERIFIED' },
     submittedAt: '2026-09-18T02:30:00Z',
+    pinned: false,
+    collapsed: false,
     ...overrides,
   }
 }
@@ -70,29 +73,41 @@ beforeEach(() => {
 })
 
 describe('内容审核与处置页（V2）', () => {
-  it('首屏：查询参数与本地筛选口径都按服务端事实呈现', async () => {
+  it('首屏：查询参数按服务端事实发出，不再有本地筛选口径那句话', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
       state: undefined, reviewOnly: undefined, limit: 20,
     })
-    // 本地筛选与弹窗文案都由登记表驱动：W1 补齐服务端筛选后删条目，这两处会一起消失，
-    // 不会留下"看起来在筛"的空壳（users 页同一口径，见 users/index.spec.ts）。
-    expect(wrapper.vm.LOCAL_FILTER).toBe(true)
-    expect(wrapper.vm.list.localNote.value).toContain('服务端不按 state/reviewOnly 过滤')
+    // 台账 §69：state/reviewOnly 已进 SQL，登记条目整条删除 ⇒ 本地谓词与那句"服务端不筛"的说明一起撤掉。
+    expect(wrapper.vm.list.localNote.value).toBe('')
     expect(wrapper.vm.NOTIFY_NOTICE).toContain('notifyAuthor')
     wrapper.unmount()
   })
 
   it.each([
-    ['PENDING_REVIEW', ['APPROVE', 'REJECT', 'DELETE']],
-    ['PUBLISHED', ['FOLD', 'TOP', 'UNTOP', 'DELETE']],
-    ['FOLDED', ['UNFOLD', 'TOP', 'DELETE']],
-    ['REMOVED', ['RESTORE']],
-    ['DELETED', []],
-  ])('状态 %s 只给出这些动作', async (state, expected) => {
-    mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ state: state as ContentRow['state'] })]))
+    // [状态, pinned, collapsed, 期望动作]
+    ['UNDER_REVIEW', false, false, ['APPROVE', 'REJECT', 'DELETE', 'FOLD', 'TOP']],
+    ['UNDER_REVIEW', true, true, ['APPROVE', 'REJECT', 'DELETE', 'UNFOLD', 'UNTOP']],
+    ['PUBLISHED', false, false, ['DELETE', 'FOLD', 'TOP']],
+    ['PUBLISHED', false, true, ['DELETE', 'UNFOLD', 'TOP']],
+    ['HIDDEN', false, false, ['RESTORE']],
+    ['DRAFT', false, false, []],
+    ['ARCHIVED', false, false, []],
+    ['DELETED', false, false, []],
+  ])('状态 %s（置顶 %s / 折叠 %s）只给出这些动作', async (state, pinned, collapsed, expected) => {
+    mockAdminApi.listAdminContents.mockResolvedValue(pageBody([
+      row({ state: state as ContentRow['state'], pinned: pinned as boolean, collapsed: collapsed as boolean }),
+    ]))
     const wrapper = await mountPage()
     expect([...wrapper.vm.actionsFor(wrapper.vm.list.rows.value[0])]).toEqual(expected)
+    wrapper.unmount()
+  })
+
+  it('行上的标志位要显示出来：不显示就等于让管理员从两枚按钮里猜当前是哪一枚', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.flagText(row())).toBe('')
+    expect(wrapper.vm.flagText(row({ pinned: true }))).toBe(' · 置顶')
+    expect(wrapper.vm.flagText(row({ pinned: true, collapsed: true }))).toBe(' · 置顶 · 已折叠')
     wrapper.unmount()
   })
 
@@ -132,27 +147,32 @@ describe('内容审核与处置页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('本地筛选：状态与"只看送审队列"共同收敛已加载行', async () => {
+  it('换筛选就是换查询：state 与 reviewOnly 各自触发一次带参请求，且不沿用旧游标', async () => {
     mockAdminApi.listAdminContents.mockResolvedValue(pageBody([
-      row({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', state: 'PUBLISHED', submittedAt: '2026-09-17T00:00:00Z' }),
-      row({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', state: 'PUBLISHED', submittedAt: undefined as unknown as string }),
-      row({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0003', state: 'FOLDED' }),
+      row({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001', state: 'PUBLISHED' }),
+      row({ contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', state: 'UNDER_REVIEW' }),
     ]))
     const wrapper = await mountPage()
-    wrapper.vm.stateFilter = 'PUBLISHED'
+    mockAdminApi.listAdminContents.mockClear()
+
+    wrapper.vm.stateFilter = 'UNDER_REVIEW'
     await flushPromises()
+    // 一次改条件只打一次服务端：没有"本地再过一遍 + 顺手 reload"的双跳
+    expect(mockAdminApi.listAdminContents).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.listAdminContents).toHaveBeenLastCalledWith({
+      state: 'UNDER_REVIEW', reviewOnly: undefined, limit: 20,
+    })
+    // 页面拿到几行就显示几行：行数由服务端决定，不再有本地谓词把已加载行筛掉
     expect(wrapper.vm.list.rows.value).toHaveLength(2)
+
+    mockAdminApi.listAdminContents.mockClear()
     wrapper.vm.reviewOnly = true
     await flushPromises()
-    // 无送审时刻且不在待审态的那一行不算"送审队列"，不能被当成已送审
-    expect(wrapper.vm.list.rows.value.map((item: ContentRow) => item.contentId))
-      .toEqual(['0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'])
-    // 条件仍然原样发给服务端：这是"登记表是唯一开关"的另一半——服务端补上过滤后
-    // 只删登记条目就够了，页面不必再改一次查询串（当前服务端收下但不参与查询）。
-    await wrapper.vm.list.reload()
     expect(mockAdminApi.listAdminContents).toHaveBeenLastCalledWith({
-      state: 'PUBLISHED', reviewOnly: true, limit: 20,
+      state: 'UNDER_REVIEW', reviewOnly: true, limit: 20,
     })
+    expect(mockAdminApi.listAdminContents.mock.calls.at(-1)?.[0])
+      .not.toHaveProperty('cursor', '换条件还带上旧游标 = 从旧条件下排出来的位置接着翻')
     wrapper.unmount()
   })
 

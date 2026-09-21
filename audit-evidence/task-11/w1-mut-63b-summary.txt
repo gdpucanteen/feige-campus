@@ -1,0 +1,306 @@
+[基线] server-v2｜mvn -o -pl feige-infrastructure -am test -Dtes… → 绿
+
+== like-escape-off → KILLED（10.7s｜把 LIKE 元字符转义改成恒假 ⇒「100%」退化成「任意后续」）
+   点名│ [ERROR] com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest.likeMetaCharactersAreEscaped -- Time elapsed: 0.010 s <<< FAILURE!
+   点名│ at com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest.likeMetaCharactersAreEscaped(JooqAdminReadGatewayTest.java:191)
+   点名│ [ERROR]   JooqAdminReadGatewayTest.likeMetaCharactersAreEscaped:191 [% �� _ ǰ��Ҫ��ת���]
+
+== review-only-ignored → KILLED（10.3s｜reviewOnly 收下但不进 WHERE（回到"参数是摆设"））
+   点名│ [ERROR] com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest.reviewOnlyIsTheQueueStatePredicate -- Time elapsed: 0.008 s <<< FAILURE!
+   点名│ at com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest.reviewOnlyIsTheQueueStatePredicate(JooqAdminReadGatewayTest.java:200)
+   点名│ [ERROR]   JooqAdminReadGatewayTest.reviewOnlyIsTheQueueStatePredicate:200
+
+== biz-type-ignored → KILLED（10.3s｜bizType 收下但不进 WHERE）
+   点名│ [ERROR] com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest.unionDerivedColumnsAreFilterable -- Time elapsed: 0.030 s <<< FAILURE!
+   点名│ at com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest.unionDerivedColumnsAreFilterable(JooqAdminReadGatewayTest.java:168)
+   点名│ [ERROR]   JooqAdminReadGatewayTest.unionDerivedColumnsAreFilterable:168 [�������һ����ֵν�ʣ��������������޶���]
+
+== keyword-ignored → KILLED（10.3s｜keyword 收下但 LIKE 组恒真（返回全量））
+   点名│ [ERROR] com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest.keywordBecomesOneOrGroupOfLikes -- Time elapsed: 0.011 s <<< FAILURE!
+   点名│ at com.feige.v2.infrastructure.db.platform.JooqAdminReadGatewayTest.keywordBecomesOneOrGroupOfLikes(JooqAdminReadGatewayTest.java:179)
+   点名│ [ERROR]   JooqAdminReadGatewayTest.keywordBecomesOneOrGroupOfLikes:179 [���� OR �������һ������� AND/OR ���ȼ�����⻧�����Ե�]
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+[基线] server-v2｜mvn -o -pl feige-web -am test "-Dtest=V2AdminR… → 绿
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+
+== vocab-permissive → KILLED（11.1s｜Web 边界不再判域外值（域外值 → 空页而不是 400））
+   点名│ [ERROR] com.feige.v2.web.rest.admin.V2AdminReadControllerTest.sliceOneRoutesRefuseValuesTheirColumnCannotHold -- Time elapsed: 0.013 s <<< FAILURE!
+   点名│ at com.feige.v2.web.rest.admin.V2AdminReadControllerTest.sliceOneRoutesRefuseValuesTheirColumnCannotHold(V2AdminReadControllerTest.java:447)
+   点名│ [ERROR]   V2AdminReadControllerTest.sliceOneRoutesRefuseValuesTheirColumnCannotHold:447 Status expected:<400> but was:<200>
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+
+== vocab-drops-a-state → KILLED（10.9s｜服务端值域少一格（DRAFT）⇒ 领域常量 ⇄ 登记表 ⇄ 契约三处对账都要红）
+   点名│ [ERROR] com.feige.v2.web.rest.admin.AdminStateContractVocabularyTest.vocabularyMatchesContractEnums -- Time elapsed: 0.022 s <<< FAILURE!
+   点名│ at com.feige.v2.web.rest.admin.AdminStateContractVocabularyTest.vocabularyMatchesContractEnums(AdminStateContractVocabularyTest.java:72)
+   点名│ [ERROR] com.feige.v2.web.rest.admin.AdminStateVocabularyTest.contentMatchesDomainEnum -- Time elapsed: 0.003 s <<< FAILURE!
+   点名│ at com.feige.v2.web.rest.admin.AdminStateVocabularyTest.contentMatchesDomainEnum(AdminStateVocabularyTest.java:45)
+   点名│ [ERROR]   AdminStateContractVocabularyTest.vocabularyMatchesContractEnums:72 [content �ķ����ֵ������Լ AdminContentState ��һ��]
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+
+== vocab-registers-a-lie → KILLED（10.6s｜给没有 state 列的 user 登记一枚值域（登记表与网关脱钩））
+   点名│ [ERROR] com.feige.v2.web.rest.admin.AdminStateContractVocabularyTest.registeredSubjectsMatchContractStateRoutes -- Time elapsed: 0.016 s <<< FAILURE!
+   点名│ at com.feige.v2.web.rest.admin.AdminStateContractVocabularyTest.registeredSubjectsMatchContractStateRoutes(AdminStateContractVocabularyTest.java:159)
+   点名│ [ERROR]   AdminStateContractVocabularyTest.registeredSubjectsMatchContractStateRoutes:159 [��Լ�� state ɸ�� subject �� AdminStateVocabulary �ĵǼǼ���]
+[基线] C:/Users/Admin/Desktop/feige-campus｜node scripts/v2/check-contract-sync.mjs --requ… → 绿
+  ✗ STATE_DOMAIN_DRIFT: CONTENT_STATE_DOMAIN 与契约 AdminContentState 不一致（顺序也是契约的一部分：它就是下拉的显示顺序）
+        契约：DRAFT, UNDER_REVIEW, PUBLISHED, HIDDEN, DELETED
+        前端：DRAFT, UNDER_REVIEW, PUBLISHED, HIDDEN, DELETED, ARCHIVED
+[check-contract-sync] 失败：1 项未登记差异
+
+== contract-enum-shorter → KILLED（0.2s｜契约 AdminContentState 少一格（服务端有、契约没有 ⇒ 前端下拉必然少一项））
+   点名│ ✗ STATE_DOMAIN_DRIFT: CONTENT_STATE_DOMAIN 与契约 AdminContentState 不一致（顺序也是契约的一部分：它就是下拉的显示顺序）
+  ✗ STATE_DOMAIN_SIDE_MISSING: GET /api/v2/admin/pages#state 已经没有取值域（既不是枚举也 $ref 不到枚举）：筛选侧或响应侧脱链了
+[check-contract-sync] 失败：1 项未登记差异
+
+== contract-param-detyped → KILLED（0.2s｜pages#state 查询参数退回裸 string（丢掉那一列的值域））
+   点名│ ✗ STATE_DOMAIN_SIDE_MISSING: GET /api/v2/admin/pages#state 已经没有取值域（既不是枚举也 $ref 不到枚举）：筛选侧或响应侧脱链了
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+
+== audit-filter-enum-drift → KILLED（10.5s｜契约审计筛选枚举与端口枚举 StateFilter 脱钩（少一格））
+   点名│ [ERROR] com.feige.v2.web.rest.admin.AdminStateContractVocabularyTest.auditFilterStateMatchesThePortEnum -- Time elapsed: 0.106 s <<< FAILURE!
+   点名│ at com.feige.v2.web.rest.admin.AdminStateContractVocabularyTest.auditFilterStateMatchesThePortEnum(AdminStateContractVocabularyTest.java:116)
+   点名│ [ERROR]   AdminStateContractVocabularyTest.auditFilterStateMatchesThePortEnum:116 [��Լɸѡ�� ? ����˶˿�ö��]
+  ✗ STATE_PARAM_UNREGISTERED: GET /api/v2/admin/contents 声明了 state 查询参数却没登记进 F 段：这一段不会再对账它，清单是被人为缩小的
+[check-contract-sync] 失败：1 项未登记差异
+
+== gate-param-pair-deleted → KILLED（0.2s｜把 contents 从 F 段参数清单里删掉（缩小分母 = 让这一段对那条路由永久空转））
+   点名│ ✗ STATE_PARAM_UNREGISTERED: GET /api/v2/admin/contents 声明了 state 查询参数却没登记进 F 段：这一段不会再对账它，清单是被人为缩小的
+  ✗ STATE_ENUM_UNPAIRED: 契约枚举 AdminContentState 既没有前端下拉数组，也没登记"为什么可以没有"：新加的值域就此没人对账
+[check-contract-sync] 失败：1 项未登记差异
+
+== gate-domain-pair-deleted → KILLED（0.2s｜把 content 的下拉对账项删掉（同一格值域就此没人核对））
+   点名│ ✗ STATE_ENUM_UNPAIRED: 契约枚举 AdminContentState 既没有前端下拉数组，也没登记"为什么可以没有"：新加的值域就此没人对账
+[基线] apps/admin｜npx vitest run src/v2/views/shared/local-filte… → 绿
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m值域数组 = 契约上的字面量副本[2m > [22m'CONTENT_STATE_DOMAIN' 与契约 'AdminContentState' 逐字逐序相等
+[31m[1mAssertionError[22m: CONTENT_STATE_DOMAIN 与契约上的字面量不一致: expected [ 'DRAFT', 'UNDER_REVIEW', …(3) ] to deeply equal [ 'DRAFT', 'UNDER_REVIEW', …(4) ][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[2m    "DRAFT",[22m
+[2m    "UNDER_REVIEW",[22m
+[2m    "PUBLISHED",[22m
+[32m-   "HIDDEN",[39m
+[2m    "DELETED",[22m
+[2m    "ARCHIVED",[22m
+[2m  ][22m
+
+[36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m254:54[22m[39m
+    [90m252| [39m
+    [90m253| [39m  it.each(LITERALS)('$name 与契约 $contract 逐字逐序相等', ({ name, values }) =…
+    [90m254| [39m    [34mexpect[39m([[33m...[39m[33mARRAYS[39m[name]][33m,[39m [32m`[39m[36m${[39mname[36m}[39m[32m 与契约上的字面量不一致`[39m)[33m.[39m[34mtoEqual[39m(values)
+    [90m   | [39m                                                     [31m^[39m
+    [90m255| [39m  })
+    [90m256| [39m})
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+== frontend-domain-missing-option → KILLED（2.2s｜前端下拉数组少一格 ⇒ 渲染出的 <option> 与契约值域不再逐字逐序相等）
+   点名│ [31m❯[39m src/v2/views/shared/local-filter-gating.spec.ts [2m([22m[2m44 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 345[2mms[22m[39m
+   点名│ [41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m值域数组 = 契约上的字面量副本[2m > [22m'CONTENT_STATE_DOMAIN' 与契约 'AdminContentState' 逐字逐序相等
+   点名│ [36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m254:54[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 3 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/capability.spec.ts[2m > [22m服务端能力登记表[2m > [22m每条都有 key/文案/出处，且 key 不重复
+[31m[1mAssertionError[22m: GET /api/v2/admin/contents#state 缺服务端出处: expected 'mutant' to match /#[A-Za-z]+/[39m
+
+[32m- Expected:[39m 
+/#[A-Za-z]+/
+
+[31m+ Received:[39m 
+"mutant"
+
+[36m [2m❯[22m src/v2/views/shared/capability.spec.ts:[2m26:49[22m[39m
+    [90m 24| [39m      expect(gap.key, 'key 不能为空').toMatch(/^(GET|POST|PUT|PATCH|DELETE…
+    [90m 25| [39m      [34mexpect[39m(gap[33m.[39mnotice[33m.[39mlength[33m,[39m [32m`[39m[36m${[39mgap[33m.[39mkey[36m}[39m[32m 缺文案`[39m)[33m.[39m[34mtoBeGreaterThan[39m([34m8[39m)
+    [90m 26| [39m      [34mexpect[39m(gap[33m.[39mevidence[33m,[39m [32m`[39m[36m${[39mgap[33m.[39mkey[36m}[39m[32m 缺服务端出处`[39m)[33m.[39m[34mtoMatch[39m([36m/#[A-Za-z]+/[39m)
+    [90m   | [39m                                                [31m^[39m
+    [90m 27| [39m      [34mexpect[39m([[32m'action'[39m[33m,[39m [32m'field'[39m[33m,[39m [32m'filter'[39m])[33m.[39m[34mtoContain[39m(gap[33m.[39mkind)
+    [90m 28| [39m      [34mexpect[39m(seen[33m.[39m[34mhas[39m(gap[33m.[39mkey)[33m,[39m [32m`重复的 key: [39m[36m${[39mgap[33m.[39mkey[36m}[39m[32m`[39m)[33m.[39m[34mtoBe[39m([35mfalse[39m)
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/capability.spec.ts[2m > [22m服务端能力登记表[2m > [22m列表筛选缺口齐全：每个做本地筛选的页面都要有自己那条 filter 登记
+[31m[1mAssertionError[22m: GET /api/v2/admin/contents#state 服务端已参与查询，条目必须整条删除: expected { …(4) } to be undefined[39m
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+{
+  "evidence": "mutant",
+  "key": "GET /api/v2/admin/contents#state",
+  "kind": "filter",
+  "notice": "变异体：条目被加回来",
+}
+
+[36m [2m❯[22m src/v2/views/shared/capability.spec.ts:[2m104:62[22m[39m
+    [90m102| [39m      'GET /api/v2/admin/orders#bizType', 'GET /api/v2/admin/courses#k…
+    [90m103| [39m    ]) {
+    [90m104| [39m      expect(capabilityGap(key), `${key} 服务端已参与查询，条目必须整条删除`).toBeUndef…
+    [90m   | [39m                                                             [31m^[39m
+    [90m105| [39m    }
+    [90m106| [39m  })
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m本地筛选开关（登记表驱动）[2m > [22m'content-review'：登记条目已摘、本地谓词已撤
+[31m[1mAssertionError[22m: 条目还在册 = 页面会退回本地筛: expected { …(4) } to be undefined[39m
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+{
+  "evidence": "mutant",
+  "key": "GET /api/v2/admin/contents#state",
+  "kind": "filter",
+  "notice": "变异体：条目被加回来",
+}
+
+[36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m139:52[22m[39m
+    [90m137| [39m
+    [90m138| [39m  it[33m.[39m[34meach[39m([33mSERVER_FILTERED[39m)([32m'$dir：登记条目已摘、本地谓词已撤'[39m[33m,[39m ({ key }) [33m=>[39m {
+    [90m139| [39m    [34mexpect[39m([34mcapabilityGap[39m(key)[33m,[39m [32m'条目还在册 = 页面会退回本地筛'[39m)[33m.[39m[34mtoBeUndefined[39m()
+    [90m   | [39m                                                   [31m^[39m
+    [90m140| [39m  })
+    [90m141| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯[22m[39m
+
+
+== capability-gap-reopened → KILLED（2.1s｜把已接进 SQL 的 contents#state 登记条目加回来 ⇒ 页面会退回本地筛）
+   点名│ [31m❯[39m src/v2/views/shared/local-filter-gating.spec.ts [2m([22m[2m44 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 339[2mms[22m[39m
+   点名│ [41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m本地筛选开关（登记表驱动）[2m > [22m'content-review'：登记条目已摘、本地谓词已撤
+   点名│ [36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m139:52[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/content-review/index.spec.ts[2m > [22m内容审核与处置页（V2）[2m > [22m状态 DRAFT（置顶 false / 折叠 false）只给出这些动作
+[31m[1mAssertionError[22m: expected [ 'DELETE' ] to deeply equal [][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   "DELETE",[39m
+[31m+ ][39m
+
+[36m [2m❯[22m src/v2/views/content-review/index.spec.ts:[2m102:71[22m[39m
+    [90m100| [39m    ]))
+    [90m101| [39m    [35mconst[39m wrapper [33m=[39m [35mawait[39m [34mmountPage[39m()
+    [90m102| [39m    expect([...wrapper.vm.actionsFor(wrapper.vm.list.rows.value[0])]).…
+    [90m   | [39m                                                                      [31m^[39m
+    [90m103| [39m    wrapper[33m.[39m[34munmount[39m()
+    [90m104| [39m  })
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+== action-table-allows-draft → KILLED（2.2s｜审核动作表放开草稿 DELETE（该状态根本没有这一格处置））
+   点名│ [31m❯[39m src/v2/views/content-review/index.spec.ts [2m([22m[2m18 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 162[2mms[22m[39m
+   点名│ [41m[1m FAIL [22m[49m src/v2/views/content-review/index.spec.ts[2m > [22m内容审核与处置页（V2）[2m > [22m状态 DRAFT（置顶 false / 折叠 false）只给出这些动作
+   点名│ [36m [2m❯[22m src/v2/views/content-review/index.spec.ts:[2m102:71[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 2 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/audit-logs/index.spec.ts[2m > [22m审计日志页（V2）[2m > [22m结论筛选：改下拉自己重取一次（旧游标不许配新条件），取值域只有契约那三格
+[31m[1mAssertionError[22m: expected [ 'APPLIED', 'DENIED' ] to deeply equal [ 'APPLIED', 'DENIED', 'UNKNOWN' ][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[2m    "APPLIED",[22m
+[2m    "DENIED",[22m
+[32m-   "UNKNOWN",[39m
+[2m  ][22m
+
+[36m [2m❯[22m src/v2/views/audit-logs/index.spec.ts:[2m132:8[22m[39m
+    [90m130| [39m
+    [90m131| [39m    expect(wrapper.vm.AUDIT_STATE_FILTERS.map((item: { value: string }…
+    [90m132| [39m      [33m.[39m[34mtoEqual[39m([[32m'APPLIED'[39m[33m,[39m [32m'DENIED'[39m[33m,[39m [32m'UNKNOWN'[39m])
+    [90m   | [39m       [31m^[39m
+    [90m133| [39m    [90m// 光读暴露出去的数组会把死代码供成绿守卫：数组在、模板没渲染它，管理员照样看不见这一格。[39m
+    [90m134| [39m    [90m// 此刻导出弹窗是关着的（exportVisible=false），页面上唯一的 <option> 组就是这一格 → 用精确相等。[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m值域数组 = 契约上的字面量副本[2m > [22m'AUDIT_FILTER_STATE_DOMAIN' 与契约 'AdminAuditFilterState' 逐字逐序相等
+[31m[1mAssertionError[22m: AUDIT_FILTER_STATE_DOMAIN 与契约上的字面量不一致: expected [ 'APPLIED', 'DENIED' ] to deeply equal [ 'APPLIED', 'DENIED', 'UNKNOWN' ][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[2m    "APPLIED",[22m
+[2m    "DENIED",[22m
+[32m-   "UNKNOWN",[39m
+[2m  ][22m
+
+[36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m254:54[22m[39m
+    [90m252| [39m
+    [90m253| [39m  it.each(LITERALS)('$name 与契约 $contract 逐字逐序相等', ({ name, values }) =…
+    [90m254| [39m    [34mexpect[39m([[33m...[39m[33mARRAYS[39m[name]][33m,[39m [32m`[39m[36m${[39mname[36m}[39m[32m 与契约上的字面量不一致`[39m)[33m.[39m[34mtoEqual[39m(values)
+    [90m   | [39m                                                     [31m^[39m
+    [90m255| [39m  })
+    [90m256| [39m})
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+
+
+== audit-domain-drops-a-value → KILLED（2.2s｜审计结论下拉数组少一格 ⇒ 页面渲染出的选项与契约不再整排相等）
+   点名│ [31m❯[39m src/v2/views/audit-logs/index.spec.ts [2m([22m[2m14 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 141[2mms[22m[39m
+   点名│ [41m[1m FAIL [22m[49m src/v2/views/audit-logs/index.spec.ts[2m > [22m审计日志页（V2）[2m > [22m结论筛选：改下拉自己重取一次（旧游标不许配新条件），取值域只有契约那三格
+   点名│ [36m [2m❯[22m src/v2/views/audit-logs/index.spec.ts:[2m132:8[22m[39m
+
+---- 变异汇总 ----
+killed     like-escape-off
+killed     review-only-ignored
+killed     biz-type-ignored
+killed     keyword-ignored
+killed     vocab-permissive
+killed     vocab-drops-a-state
+killed     vocab-registers-a-lie
+killed     contract-enum-shorter
+killed     contract-param-detyped
+killed     audit-filter-enum-drift
+killed     gate-param-pair-deleted
+killed     gate-domain-pair-deleted
+killed     frontend-domain-missing-option
+killed     capability-gap-reopened
+killed     action-table-allows-draft
+killed     audit-domain-drops-a-value
+16 条变异全部被点名杀死

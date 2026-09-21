@@ -217,7 +217,9 @@ public class V2AdminModerationController {
     @PostMapping("/ratings")
     public RatingView moderateRating(@RequestBody @Valid RatingModerationRequest body,
                                      HttpServletRequest request) {
-        ActiveTenant admin = V2AdminRequests.administrator(request);
+        // 契约 adminModerateRating 的 x-roles 只有 SCHOOL_ADMIN/PLATFORM_ADMIN；administrator() 会
+        // 连带放行 MODERATOR 与 FINANCE_OPERATOR，这一档不能按四角色的并集判。
+        ActiveTenant admin = V2AdminRequests.schoolAdministrator(request);
         CourseRating rating = switch (body.verdict()) {
             case REMOVED -> ratings.hideRating(body.ratingId(), admin, body.reason());
             case UPHELD -> ratings.restoreRating(body.ratingId(), admin);

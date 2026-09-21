@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.AdminAuditService;
@@ -41,6 +42,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v2/admin")
 public class V2AdminReadController {
 
+    /** 契约里两条 keyword 参数（{@code /admin/courses}、{@code /admin/users}）共同的 maxLength。 */
+    private static final int KEYWORD_MAX_LENGTH = 64;
+
     private final AdminQueryService adminQueries;
     private final AdminAuditService adminAudit;
     private final com.feige.v2.content.port.AuthorQueryPort authorQuery;
@@ -60,15 +64,17 @@ public class V2AdminReadController {
                                          @RequestParam(required = false) String state,
                                          @RequestParam(required = false) Boolean reviewOnly,
                                          HttpServletRequest request) {
-        ActiveTenant actor = V2AdminRequests.administrator(request);
-        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "content", parseCursor(cursor), limit, AdminFilter.none());
+        CursorPage<AdminRow> page = page("content", cursor, limit,
+                new AdminFilter(state, null, null, reviewOnly), request);
         return new AdminContentListView(page.items().stream().map(this::contentView).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
     /**
-     * 契约 {@code AdminContentRecord}：submittedAt 是 V22 落列的送审时刻（历史行为 null，
-     * non_null 序列化省略）；authorId 是作者账号 ID。
+     * 契约 {@code AdminContentRecord}：state 是 {@code content.state} 原文（六值，见 AdminContentState）；
+     * submittedAt 是 V22 落列的送审时刻（历史行为 null，non_null 序列化省略）；authorId 是作者账号 ID；
+     * pinned/collapsed 是 V1/V12 的两个标志位列——它们不是状态，审核台只有单独拿到它们，
+     * 才知道该给「折叠」还是「取消折叠」、给「置顶」还是「取消置顶」。
      */
     public record AdminContentListView(List<AdminContentView> items, String nextCursor, boolean hasMore) {
     }
@@ -79,13 +85,15 @@ public class V2AdminReadController {
 
     public record AdminContentView(String contentId, String tenantId, String kind, String state,
                                    Instant submittedAt, String title, AuthorSnapshotPublicView author,
-                                   String boardId) {
+                                   String boardId, boolean pinned, boolean collapsed) {
     }
 
     private AdminContentView contentView(AdminRow row) {
         return new AdminContentView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
                 field(row, "kind"), row.state(), instant(row, "submittedAt"), field(row, "title"),
-                authorSnapshot(field(row, "authorId")), field(row, "boardId"));
+                authorSnapshot(field(row, "authorId")), field(row, "boardId"),
+                Boolean.TRUE.equals(boolField(row, "pinned")),
+                Boolean.TRUE.equals(boolField(row, "collapsed")));
     }
 
     /** 作者快照：契约 AuthorSnapshotPublic 要求 handle/verification 必填，由身份侧事实供给。 */
@@ -133,8 +141,8 @@ public class V2AdminReadController {
                                      @RequestParam(required = false) String bizType,
                                      @RequestParam(required = false) String state,
                                      HttpServletRequest request) {
-        ActiveTenant actor = V2AdminRequests.administrator(request);
-        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "order", parseCursor(cursor), limit, AdminFilter.none());
+        CursorPage<AdminRow> page = page("order", cursor, limit,
+                new AdminFilter(state, null, bizType, null), request);
         return new AdminOrderListView(page.items().stream().map(this::orderView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -193,7 +201,7 @@ public class V2AdminReadController {
                                   @RequestParam(defaultValue = "20") int limit,
                                   @RequestParam(required = false) String keyword,
                                   HttpServletRequest request) {
-        return coursesView("course", cursor, limit, request);
+        return coursesView("course", cursor, limit, keyword, request);
     }
 
     @GetMapping("/ratings")
@@ -213,14 +221,38 @@ public class V2AdminReadController {
     }
 
     /**
-     * 七条已类型化的路由共用：租户收窄、state 过滤与游标翻页仍走 AdminQueryService 唯一关口。
-     * {@code state} 为 null/空白时按"不参与查询"处理，不是"筛成空集"。
+     * 全部列表路由的唯一关口：先守住<b>取值域</b>（域外的状态值一律 400，见
+     * {@link AdminStateVocabulary}），再交给 {@link AdminQueryService#listWithinTenant} 做租户收窄与
+     * 游标翻页。{@code state}/{@code keyword}/{@code bizType} 为 null 或空白时按"不参与查询"处理，
+     * 不是"筛成空集"；{@code reviewOnly=false} 同样归一成药检的 null（契约默认值就是 false）。
+     *
+     * <p>为什么值域在这里而不在网关：网关只认列，不知道"管理员这次筛的值是不是拼出来的"；
+     * 而契约里那个枚举就是给这一格定的——两边各守一半，才有"域外的值当场失败"这条可测的边界。
      */
-    private CursorPage<AdminRow> page(String subjectType, String cursor, int limit, String state,
+    private CursorPage<AdminRow> page(String subjectType, String cursor, int limit, AdminFilter filter,
                                       HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
         return adminQueries.listWithinTenant(actor, subjectType, parseCursor(cursor), limit,
-                new AdminFilter(state == null || state.isBlank() ? null : state.trim()));
+                normalize(subjectType, filter));
+    }
+
+    private static AdminFilter normalize(String subjectType, AdminFilter filter) {
+        return new AdminFilter(AdminStateVocabulary.requireState(subjectType, filter.state()),
+                requireKeyword(filter.keyword()),
+                AdminStateVocabulary.requireBizType(filter.bizType()), filter.reviewOnly());
+    }
+
+    /** 契约给 keyword 定了 maxLength: 64；Spring 不校验查询参数长度，所以在这里收口成 400。 */
+    private static String requireKeyword(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String keyword = raw.trim();
+        if (keyword.length() > KEYWORD_MAX_LENGTH) {
+            throw ErrorCode.VALIDATION_FAILED.of("keyword 最长 " + KEYWORD_MAX_LENGTH + " 字符，收到 "
+                    + keyword.length());
+        }
+        return keyword;
     }
 
     // -------------------------------------------------------------- 类型化行视图（Task 11 第一批）
@@ -233,7 +265,7 @@ public class V2AdminReadController {
     }
 
     private BoardListView boardsView(String subjectType, String cursor, int limit, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, null, request);
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, AdminFilter.none(), request);
         return new BoardListView(page.items().stream().map(this::boardView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -253,7 +285,7 @@ public class V2AdminReadController {
 
     private AnnouncementListView announcementsView(String subjectType, String cursor, int limit,
                                                    String state, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, new AdminFilter(state), request);
         return new AnnouncementListView(page.items().stream().map(this::announcementView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -273,7 +305,7 @@ public class V2AdminReadController {
 
     private PageTemplateListView pagesView(String subjectType, String cursor, int limit,
                                            String state, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, new AdminFilter(state), request);
         return new PageTemplateListView(page.items().stream().map(this::pageView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -293,7 +325,7 @@ public class V2AdminReadController {
 
     private ActivityListView activitiesView(String subjectType, String cursor, int limit,
                                             String state, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, new AdminFilter(state), request);
         return new ActivityListView(page.items().stream().map(this::activityView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -311,8 +343,10 @@ public class V2AdminReadController {
     public record CourseView(String id, String tenantId, String code, String name, Integer creditBps) {
     }
 
-    private CourseListView coursesView(String subjectType, String cursor, int limit, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, null, request);
+    private CourseListView coursesView(String subjectType, String cursor, int limit, String keyword,
+                                       HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit,
+                new AdminFilter(null, keyword, null, null), request);
         return new CourseListView(page.items().stream().map(this::courseView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -334,7 +368,7 @@ public class V2AdminReadController {
     }
 
     private RatingListView ratingsView(String subjectType, String cursor, int limit, String state, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, new AdminFilter(state), request);
         return new RatingListView(page.items().stream().map(this::ratingView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -357,7 +391,7 @@ public class V2AdminReadController {
 
     private FeedbackListView feedbacksView(String subjectType, String cursor, int limit,
                                            String state, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, new AdminFilter(state), request);
         return new FeedbackListView(page.items().stream().map(this::feedbackView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -382,6 +416,12 @@ public class V2AdminReadController {
     private static Long longField(AdminRow row, String name) {
         String value = field(row, name);
         return value == null ? null : Long.valueOf(value);
+    }
+
+    /** 标志位列（TINYINT(1)）经通用字段表回来是 {@code "true"/"false"}；缺失就是"这一格没有事实"。 */
+    private static Boolean boolField(AdminRow row, String name) {
+        String value = field(row, name);
+        return value == null ? null : Boolean.valueOf(value);
     }
 
     /** 通用行的字段值是 UTC 挂钟的 LocalDateTime 字符串；契约时刻一律带 Z。 */
