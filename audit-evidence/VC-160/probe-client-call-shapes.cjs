@@ -1,12 +1,20 @@
-/* global process, require, console */
+/* global process, require, __dirname */
 /* eslint-disable no-console -- 证据探针：读数只打印给人看 */
 // 量一件事：A 段只认 apiClient.<method>(path, ...) 形态。
 // 还有多少种"把路径交给别人去 fetch"的形态散落在 apps/*/src/v2 里？
 const fs = require('fs')
 const path = require('path')
 
-const REPO = process.argv[2]
+// 默认量本脚本所在的那棵树（不带参数也能跑）；带参数则可指向别的 campus 树。
+const REPO = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'))
 const ROOTS = ['apps/admin/src/v2', 'apps/mini-program/src/v2'].map((r) => path.join(REPO, r))
+for (const r of ROOTS) {
+  if (!fs.existsSync(r)) {
+    console.error(`[probe-shapes] 失败：${REPO} 里没有 ${path.relative(REPO, r)} —— 这把量具量的是 campus 树的 V2 前端，请把它指到 campus 工作树（不是审批工作台仓）`)
+    process.exit(2)
+  }
+}
+console.log(`[probe-shapes] 读取树：${REPO}`)
 
 function walk(dir, acc = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

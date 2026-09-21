@@ -131,6 +131,13 @@ const MUTANTS = [
     to: "'OK'",
     expectSamples: ['S15-wire-drift-bites'],
   },
+  {
+    id: 'M9-descriptor-star-listing-gone',
+    why: 'A 描述符只留计数、★ 明细清空：有计数就等于"看得见"是本卡反复踩的同一个坑，S13 必须因此失效',
+    from: '    for (const item of blindDescriptors) console.log(',
+    to: '    for (const item of []) console.log(',
+    expectSamples: ['S13-blind-spots-named'],
+  },
 ]
 
 const results = []

@@ -9,6 +9,8 @@
   · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
   · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
   · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
+[check-contract-sync] A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）
+  ★ apps/admin/src/v2/api/admin.ts:191 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages（A 的绑定与 B 的覆盖判定都不含它）
 [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
 [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处
 [check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）
@@ -38,6 +40,8 @@ run1 exit=0
   · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
   · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
   · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
+[check-contract-sync] A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）
+  ★ apps/admin/src/v2/api/admin.ts:191 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages（A 的绑定与 B 的覆盖判定都不含它）
 [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
 [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处
 [check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）
@@ -67,6 +71,8 @@ run2 exit=0
   · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
   · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
   · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
+[check-contract-sync] A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）
+  ★ apps/admin/src/v2/api/admin.ts:191 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages（A 的绑定与 B 的覆盖判定都不含它）
 [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
 [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处
 [check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）

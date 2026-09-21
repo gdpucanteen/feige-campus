@@ -28,6 +28,7 @@ campus 主树  C:/Users/Admin/Desktop/feige-campus         codex/v2-foundation
 契约 116 个操作 / 88 条路径
 A 前端：32 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
 A 未解析：8 处（上限 8）
+A 描述符：8 处（上限 8；2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）
 B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
 C 线格式：OK —— 43 个 Java 文件、151 个记录声明，命中 0 处
 D 请求体字段：OK —— 52/57（144 个记录、77 个 handler）｜未对账 5 条（52+5=57）
@@ -88,10 +89,10 @@ D 段点名的 5 条未对账里，有 2 条的理由不是"豁免"而是"后端
 
 | 契约路由 | 后端 | 客户端侧现状 |
 |---|---|---|
-| `POST /api/v2/callbacks/tianque/pay` | **无映射**。`PaymentCallbackController.java:33` 挂了 `@RequestMapping("/api/v2/callbacks")`，类里只有 `:42` 一个 `@PostMapping("/wechat/pay")` | 前端不调（正确：供应商回调），登记在 `check-contract-sync.mjs:107` |
+| `POST /api/v2/callbacks/tianque/pay` | **无映射**。`PaymentCallbackController.java:33` 挂了 `@RequestMapping("/api/v2/callbacks")`，类里只有 `:42` 一个 `@PostMapping("/wechat/pay")` | 前端不调（正确：供应商回调），登记在 `check-contract-sync.mjs:114` |
 | `POST /api/v2/ai/conversations/{id}/messages` | **无映射**。`V2AiController.java:53` 根 `/api/v2/ai`，类内只有 `:69 /conversations`、`:90 /usage`（`/conversations/{id}/messages` 只存在于 **dm** 域：`V2DirectMessageController.java:141`，根 `/api/v2/dm`，不是同一条路由） | `apps/admin/src/v2/api/admin.ts:39` 有 `aiMessages(id)` 路径、`:189-195` 有 `aiMessagesRequest()` 描述符 —— **全仓无调用点**（我 grep 过 `apps/**`，只命中定义本身），所以现在不炸 |
 
-我这轮另外查出 `CONTRACT_ONLY_WITH_REASON`（`check-contract-sync.mjs:105-111`）里"登记未调用"的另 2 条也没有实现：
+我这轮另外查出 `CONTRACT_ONLY_WITH_REASON`（`check-contract-sync.mjs:112-118`）里"登记未调用"的另 2 条也没有实现：
 
 - `GET /api/v2/ws/chat`、`GET /api/v2/sse/remind`：`server-v2` 的 main 源里按**能力**查过一遍，零命中 —— `SseEmitter`、`@ServerEndpoint`、`TextWebSocketHandler`、`WebSocketHandler`、`addHandler`、`HandshakeInterceptor`、`ServerSentEvent`、`Flux<`、`TEXT_EVENT_STREAM` 全部 0 处（`feige-web/pom.xml:61` 引了 `spring-boot-starter-websocket`，但没有端点）。
 - 唯一的 `/ws/chat` 客户端在 **V1 树**：`apps/mini-program/src/composables/useChatWebSocket.ts:164` → `httpToWsUrl(BASE_URL, '/ws/chat')`，而 `BASE_URL` 缺省 `http://localhost:8082` = V1 口（V2 本机缺省 8092，见 `feige-bootstrap/.../application.yml:70-74`）。**它不是契约 `GET /api/v2/ws/chat` 的实现或消费者。**
@@ -119,22 +120,22 @@ apps/mini-program/src/v2/services/api/client.ts:436, :769, :773, :780
 
 ---
 
-## 4 · L7 自己认领的部分（不推给别人）
+## 4 · L7 自己认领的部分 —— **本轮已做掉**（原来的"看不见"现在有了读数）
 
-H-2 里 `admin.ts:189` 那条暴露了**我这把量具的**形状覆盖缺口：`extractClientCalls` 只认 `apiClient.<method>(path, …)` 与路径表两种形态，`{ path: ADMIN_PATHS.aiMessages(id) }` 这种**把路径交给别人去 fetch 的描述符形态完全不在分母里**。
+H-2 里 `admin.ts:191` 那条暴露了**我这把量具的**形状覆盖缺口：`extractClientCalls` 只认 `apiClient.<method>(path, …)` 与"`method: 'X', path: Y` 成对"两种形态，`{ path: ADMIN_PATHS.aiMessages(id) }` 这种**把路径交给别人去 fetch、且不声明动词**的描述符完全不在分母里。
 
-本轮在 `apps/*/src/v2/**`（32 个文件）实测的覆盖外形态：
+本轮在门禁里补了 `extractDescriptorSites`，现在人读输出多一行 `A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）`，并且**★ 只打真正盲的那一处**：
 
 ```
-path: 描述符 9 处 / url: 描述符 5 处 / fetch( 3 处 —— 合计 17 处
-其中落在客户端内部（类型声明、spec.path 转发、resolvePath 拼 URL）15 处 = 与 H-3 同源，属正常
-真正在业务代码里的 1 处 = apps/admin/src/v2/api/admin.ts:191（aiMessages）
-（capability.ts:76/:88 的 2 处 `fetch(` 命中是字符串里 jOOQ 的 .fetch()，不是网络调用 —— 正则假阳性，别照抄）
+★ apps/admin/src/v2/api/admin.ts:191 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages
 ```
 
-我**没有**在扩大识别形态后直接判红。理由跟下面 §5 的扫描根宽化实验是同一个口径：**能让共享分支变红的改动得是全域决定**，不是 L7 单方面抬判据。我这边下一步是把这 17 处从"看不见"变成"点名可见"（打印 + 分母闭合），红判据留给 L6/L8 清完 H-2 之后再抬 —— 这件事我自己做，不需要谁配合，只是它落在 VC-160 这张已闭卡的同一把量具上，所以在本文件登记而不是另立卡。
+⇒ 全仓写在 A/B 分母之外的请求**就这一条**，而它指向的正是 §2 里"契约声明、后端没映射"的那条路由。两件事实对上之后，L6/L8 清 §2 时顺手就能决定它的落地形状（走 `apiClient` 还是留在描述符里）。
+判据是**只许收紧的上限 + 点名**（`CLIENT_DESCRIPTOR_MAXIMUM = 8`，超了 `CLIENT_DESCRIPTOR_GROWTH` 并把超出那几处贴出来），**没有**把它并进绑定 —— 并进去会让 `CONTRACT_ONLY_WITH_REASON` 的登记当场判"过期，请删除"，而删除的前提是后端先把路由映射上。可见性归 L7，判定权留给清完后端的人。
 
-**如果谁要接着做**：锚点别写死字符串。`MUTATIONS.muteBodyNaming` 用结构正则（`/^[ \t]*skipped\.push\(`\$\{key\} —— 后端未映射该路由[^\n]*$/m`）而不是引用自身源码字面量，就是为了避免"变异脚本改到自己是第 2 处命中"这类自伤（VC-160 §九 有记录）。
+**给接手做同类改造的人留的两条坑**（都是本轮实跑撞到的，详见 `execution.md` §十一）：
+1. **锚点别写死字符串**：`MUTATIONS.muteBodyNaming` 用结构正则（`/^[ \t]*skipped\.push\(`\$\{key\} —— 后端未映射该路由[^\n]*$/m`）而不是引用自身源码字面量，否则"变异脚本改到自己"会命中 2 处（VC-160 §九 有记录）。
+2. **中间量往下传要显式传**：`paired` 判据第一版没抄进 `summary.descriptors.push({…})`，于是 `item.paired` 恒 `undefined`，输出把两处已计入调用的刷新点也说成盲区（"3 处盲区"，真值 1）。**单层计数看着完全合理时才最该怀疑** —— 这次是靠"人读行说 0 配对 vs 我手动 grep 到 `method: 'POST'`"两条口径互相咬才暴露的。
 
 ---
 
@@ -150,7 +151,7 @@ path: 描述符 9 处 / url: 描述符 5 处 / fetch( 3 处 —— 合计 17 处
 
 - 收益精确：**未判分 6→4，回收的两条正是 H-1a 的 `auth/password` 与 `auth/me`**，且这两条我人工比对过是无漂移 ⇒ 宽根不会带来新红。
 - 代价：**142 条 `TENANT_ID_WIRE_TYPE` 判红**（exit 1），按位置分账 `src/main` 137 条 / `src/test` 5 条。
-- **这 142 条不等于 142 个 bug**（拍板前必须知道）：C 段规则的口径写在 `check-contract-sync.mjs:669`——"**视图记录**里出现 `long tenantId` / `Long tenantId` 即为漂移（用 `V2Wire.tenant` 转）"，它管的是**出到响应里的形状**。宽根会把应用服务的**命令入参记录**一起纳入，而那些 `long tenantId` 本来就在域内、不过线。
+- **这 142 条不等于 142 个 bug**（拍板前必须知道）：C 段规则的口径写在 `check-contract-sync.mjs:725`（行数随后续改动漂移，按注释里的"视图记录里出现"找）——"**视图记录**里出现 `long tenantId` / `Long tenantId` 即为漂移（用 `V2Wire.tenant` 转）"，它管的是**出到响应里的形状**。宽根会把应用服务的**命令入参记录**一起纳入，而那些 `long tenantId` 本来就在域内、不过线。
   例：`server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:111`（`PlaceErrandOrder`）、`:124`（`PaymentSucceededNotice`）、`:131`（`AcceptErrand`）、`:134`、`:138`、`:142` —— 全是命令/通知入参，不是响应视图。
   ⇒ 宽根要连带决定"C 段对命令入参适不适用"，否则第一次跑就制造 142 条待解释的红。**这一层判断是 L6/L8 的领域口径，我没有替它们判。**
 - 结论：**宽根是 lane 级口径决定**（要 L6/L8 + L1 认下这 142 条的处置节奏），L7 不单方面改；本文只交读数。谁决定做，请连带决定 `--selftest` 的样本会不会因分母变化而失效（我用 `baselineReadout()` 现量、不钉死现网读数，正是为了让这一步不需要改测试）。
@@ -159,7 +160,7 @@ path: 描述符 9 处 / url: 描述符 5 处 / fetch( 3 处 —— 合计 17 处
 
 宽根读数第一版打印的是 **`C 线格式：OK，… 命中 141`** —— 状态词与命中数脱钩。现网命中 0 处时看不出来，一宽根就露馅；这正是 VC-160 修过的"零对账不许自称 OK"那枚硬币的另一面。（并入 `63117d2e` 后复跑，同一个实验的读数是 **142 处命中 / 851 文件 / 605 记录** —— 数字会随主树长，判据不变。）
 
-1. **门禁**：`scanTenantIdWireType` 的 `status` 表示"扫描跑起来了"，打印行却把它当"判定结论"用。改成状态词跟命中数挂钩（`不 OK —— …`，`check-contract-sync.mjs:1115`）。
+1. **门禁**：`scanTenantIdWireType` 的 `status` 表示"扫描跑起来了"，打印行却把它当"判定结论"用。改成状态词跟命中数挂钩（`不 OK —— …`，`check-contract-sync.mjs:1180`，按 `C 线格式：` 找）。
 2. **承重样本**：`TENANT_ID_WIRE_TYPE` 这条判据**此前一条 selftest 样本都没有** —— 现网命中 0，所以它到底会不会响，全凭代码写着。新增 `MUTATIONS.plantWireDrift`（往夹具的交付层种一条 `WireDriftProbeRecord(long tenantId, …)`）+ 样本 **S15**，期望 `exit=1` 且同时点名规则 ID 与新状态词。
    先红证据：只加样本、不修打印行时 `✘ S15-wire-drift-bites｜exit=1｜…｜输出缺 C 线格式：不 OK`（规则本身响了，打印面没改口）⇒ 修完 `分母：14 条样本｜未达期望 0 条`。
    反向对照：`mutate-VC-160.mjs` 新增 **M8**（把状态词重新只绑扫描健康度）→ 恰好 S15 失效，9/9 项通过、sha256 还原一致。
@@ -176,10 +177,11 @@ path: 描述符 9 处 / url: 描述符 5 处 / fetch( 3 处 —— 合计 17 处
 ```bash
 export PATH="/c/Users/Admin/node22/node-v22.18.0-win-x64:$PATH"   # 仓约 Node 22，本机另有 24
 cd <lane 或 campus 主树>
-node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2 的逐条点名 + 分母
+node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
+node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 39 处坐标按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
-node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：14 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 9 项 = 1 条加载证明 + 8 个变异体（M1-M8）
+node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：16 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 10 项 = 1 条加载证明 + 9 个变异体（M1-M9）
 node audit-evidence/VC-169/prove-vc169-bites.mjs       # 5 个变异体
 # H-2 的两条"无映射"用 grep 复核最快：
 grep -n "@PostMapping\|@RequestMapping" server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java

@@ -194,7 +194,7 @@
 
 ### 实现（仍只动 §3.7 点名给 L7 的那一个文件 + 本卡证据脚本）
 
-- `check-contract-sync.mjs:1115`：状态词改为跟命中数挂钩（`不 OK —— … 命中 N 处`），`SKIP` 分支与其余字面不动 ⇒ 干净树上人读输出**逐字未变**：`gate-3x.txt` 三段读数 sha 相同（`a48aeb1fbe` ×3），且整个文件与 `gate-json.json` 一起 `git diff HEAD` 为空 —— 改完代码重跑，产物一个字节都没动，这才是"只影响带病时怎么说自己"的证明。
+- `check-contract-sync.mjs:1180`（改当时为 `:1115`，§十一 加描述符段后整体下移）：状态词改为跟命中数挂钩（`不 OK —— … 命中 N 处`），`SKIP` 分支与其余字面不动 ⇒ 干净树上人读输出**逐字未变**：`gate-3x.txt` 三段读数 sha 相同（`a48aeb1fbe` ×3），且整个文件与 `gate-json.json` 一起 `git diff HEAD` 为空 —— 改完代码重跑，产物一个字节都没动，这才是"只影响带病时怎么说自己"的证明。
 - 新增 `MUTATIONS.plantWireDrift` + 样本 `S15`。种新文件而不是改现有记录：新记录不挂 handler ⇒ D 的 `52/57`、E 的 `101/107` 分母一点不动，样本只压 C 这一支（否则一条样本同时动三支，红了也不知道是谁）。
 - 探针 `probe-widen-shape-root.cjs` 自己中了同一枪（直接打印 `s.shape.status` 当判定），改成 `扫描 OK／判定 141 处命中` 两段式。写量具的人对自己写的量具也要走一遍同一条判据。
 
@@ -216,7 +216,7 @@
 
 ### 回滚与兼容
 
-- 回滚 = 撤销 `:1115` 一个三元表达式 + 删 `plantWireDrift`/`S15`/`M8`；**不改契约、不改后端、不改任何生产代码**，`--json` 键零增删（`shape.status`/`wire.status` 语义未动，仍是"扫起来了吗"——本卡明确不改名，改名会牵动 L6/L8 的 CI 解析；这条语义写进 `handoff-L6-L8.md` §5a 供读 JSON 的人）。
+- 回滚 = 撤销 C 打印那一行的一个三元表达式（当时 `:1115`，现 `:1180`）+ 删 `plantWireDrift`/`S15`/`M8`；**不改契约、不改后端、不改任何生产代码**，`--json` 键零增删（`shape.status`/`wire.status` 语义未动，仍是"扫起来了吗"——本卡明确不改名，改名会牵动 L6/L8 的 CI 解析；这条语义写进 `handoff-L6-L8.md` §5a 供读 JSON 的人）。
 - 样本分母 13 → 14（`S8` 依旧因现网漂移归零而不计入）；变异分母 8 → 9。
 
 ### 并入 `63117d2e` 之后的复跑（本轮最后一次）
@@ -228,3 +228,80 @@
 
 本轮 14 条坏样本、9 项变异，**全仓没有任何地方会跑它们**：`git grep -n selftest HEAD -- ':!audit-evidence' ':!scripts/v2/check-contract-sync.mjs'` 只有 1 处无关命中（`restore-drill.ps1:143` 的一个 SQL 断言标签）。CI（`ci-v2.yml:56`）跑的是不带 `--selftest` 的门禁本体；`.husky/pre-commit` 是 `lint-staged` + `check:bugs`，而 lint-staged 的 glob `*.{ts,vue,js}` 连 `.mjs` 都不匹配。
 ⇒ 量具的自证目前只靠"有人手动跑 + 证据文件里留着"。修法是一行 CI（`node scripts/v2/check-contract-sync.mjs --selftest`，本机 `6f1a61a5` 上 `real 0m10.191s`，代价可以忽略）或一个 `check:gate-selftest` 聚合脚本 —— 后者还能把 L6/L8 以后新增门禁的 selftest 一起收进来（本仓 `scripts/v2/*.mjs` 里今天只有这一个门禁带 `--selftest`）。**这不是我这一轮能自办的**：动 `.github/**` 会牵动 8 条泳道的合并窗口，且按 §3.7 归 L1。
+
+## 十一 · 复核轮 IV（§十 里我"认领但没做"的那条盲区，本轮做掉）
+
+§十 的 L7 自认领清单里写着：A 段只认 `apiClient.<method>(path, …)` 与 `method: 'X', path: Y` 两种形态，**描述符形态（把路径打包交给别人去 fetch）完全不在分母里**。本轮把这条从"文里认了"变成"量具有读数"。
+
+### 缺陷与判据形状
+
+新增 `extractDescriptorSites`：在 `CLIENT_ROOTS` 的每个 .ts 里找 `path:` / `url:` 带运行时表达式的对象字面量属性，用**同一套** `resolvePathExpression`（路径表 + 常量）去解，能解出契约路由的打 ★。类型位置（`path: string` 这类）用一张显式 `TYPE_NAME_VALUES` 表挡掉。
+
+- `CLIENT_DESCRIPTOR_MAXIMUM = 8`（**现跑量出来的**：我第一版写的是 9，跑出来是 8 ⇒ 改成实测值；写常量之前先跑一次是本卡的老规矩）。
+- 判据与 `CLIENT_UNRESOLVED_MAXIMUM` 同形状：涨了 `CLIENT_DESCRIPTOR_GROWTH`（消息里直接把超出那几处 `file:line 表达式` 贴出来），降了 `STALE_ALLOWLIST` 要求同步改小，`files===0` 时不给"改小"建议。
+- **不判红、不并入 `client.used`**：唯一那处解得出契约路由的盲区 `admin.ts:191` 指向的 `POST /api/v2/ai/conversations/{}/messages` 后端没映射（§九 已交 L6/L8）；一旦并入绑定，`CONTRACT_ONLY_WITH_REASON` 那条登记会当场 `STALE_ALLOWLIST` 红，而红的内容是"请把登记删掉"——那是让别人删掉一条真实存在的理由说明。可见性归我，判定权留给清完后端的人。
+
+### 点名量到的新事实（这轮真正的产出）
+
+门禁自己数出 **8 处描述符**，分三层（`gate-json.json` 的 `client.descriptors`）：
+
+| 层 | 数 | 是哪些 | 是否盲区 |
+|---|---|---|---|
+| 已配 `method: 'POST'` 的 `path:` | 2 | `admin/client.ts:634`、`mp/services/api/client.ts:596` 的 `path: REFRESH_PATH`（都在 `rawCall({ method: 'POST', path: … })` 里） | **不是** —— `extractClientCalls` 的第二种形状已经把它算成调用 |
+| 未配对、表达式解不出路由 | 5 | 三处 `path: spec.path` / `url: request.url` 转发器 + 两处 `` url: `${resolvePath(spec.path)}${buildQuery(spec.query)}` `` | 与 A 未解析的 8 处同源（传输层），不是新洞 |
+| 未配对、且解得出契约路由 | **1** | `apps/admin/src/v2/api/admin.ts:191` `path: ADMIN_PATHS.aiMessages(conversationId)` ⇒ `/api/v2/ai/conversations/{}/messages` | **是** —— 全仓就这一条请求写在 A/B 的分母之外 |
+
+★ 明细只打第三层，所以人读输出只有一行 —— 这就是"看得见"与"看得见且知道哪条要紧"的差别。
+第一层的两处值得一提：它们是**刷新 token 走 `rawCall` 而不是 `apiClient`**，靠 `method:` 字面量才被判到。⇒ 以后谁把 `method:` 那行改掉（比如抽成变量），这两处会立刻从"已配对"掉进盲区；上限锁 8 会红，但红的是**总数**，所以 ★ 行也要看着改。
+
+这把 §十 里我自己那个临时正则普查（`client-call-shapes.txt`：17 处）**对上了账**：17 = 8 处真描述符 + 6 处类型位置（`path: string` / `url: string`，本轮用 `TYPE_NAME_VALUES` 挡掉）+ 3 处 `fetch(` 命中（1 处是传输层自己的 fetch、2 处是 `capability.ts` 字符串里 jOOQ 的 `.fetch()` 假阳性）。两个口径 reconciled 之后才敢说"8"不是漏扫出来的数。
+
+### 过程中自己踩的一枪（如实记）
+
+`paired` 判定第一版**恒为 false** —— 我把 `paired` 算出来后没把它抄进 `summary.descriptors.push({…})` 的对象里，于是 `item.paired` 全是 `undefined`，输出一度显示"0 处已配 method:、3 处盲区"，把两处明明已计入调用的刷新点也说成盲区。
+发现方式不是看代码，是**两条口径互相咬**：人读行说 0 配对，而我手动 grep 同一处 `path: REFRESH_PATH` 上面两行就是 `method: 'POST',`。补上 `paired: site.paired` 后变成"2 配对 + 1 盲区"。
+**教训**：中间量算出来又要往下传的，就得显式传；`x.paired` 读一个不存在的字段在 JS 里是静默 `undefined`， falsy 值还会刚好让"盲区"这个方向看起来更严重，所以不会有人去质疑它。写这条的时候顺手把"三层拆分"的表也逼出来了 —— 单层计数（"8 处描述符 / 3 处可解析"）当时看着完全合理，错得却很明显。
+
+### 判定力（`mutation-check.txt`：分母 10 项 = 1 加载证明 + 9 条变异，未达期望 0）
+
+- `S16`（上限压到 7 ⇒ `CLIENT_DESCRIPTOR_GROWTH`）与 `S17`（抬到 9 ⇒ 要求改小）是这对鉴别力，期望值全部由 `baselineReadout()` 现场量出的 `descriptorCount` 推导。
+- `S13` 从"三处点名"改成"**四处**点名"，并把 ★ 明细里的第一条（`admin.ts:191 …`）写进 `mustInclude`；`onlyIf` 相应加 `descriptors > 0 && blindDescriptorSite` —— 一旦哪天描述符归零，这条样本自动退出分母而不是变成恒真。
+- 新增 **`M9`**：把 ★ 明细那一行的循环源换成空数组（计数行原样留着）。实跑结果 **恰好 `S13` 失效**，失效原因精确到 `输出缺 apps/admin/src/v2/api/admin.ts:191 path: ADMIN_PATHS.aiMessages(conversationId)` ⇒ 证明"有计数没有明细"在这把量具上不会被当成通过。
+- 样本分母 14 → 16（`S8` 仍不计入），变异分母 9 → 10。`--json` 里 `client.descriptorBlind` 给的就是第三层那一条。
+
+### 回滚与兼容
+
+- 回滚 = 删 `extractDescriptorSites` + `TYPE_NAME_VALUES` + `summary.descriptors` 三处填充 + 打印/判据两段 + `S16/S17` + `M9`；**未改任何生产代码、未改契约、未改后端**，也没有把任何路由并进去重集合：`summary.client.bound` 111、`summary.backend.coverage` 的 `{minimum,consumed,implemented,missing}` = `111/111/111/0`，与 HEAD 那份 `gate-json.json` 逐字段相同（现跑 `--json` 与存档 `live==stored`）。
+- `--json` 在 `summary.client` 下新增 `descriptors`、`descriptorCount`、`descriptorBlind` 三个键（`descriptorBlind` 给的就是第三层那一条）；旧键实测只增不减：HEAD 的 `files,calls,bound,unresolvedExpressions,unresolvedSites` 五个键一个没丢（`git show HEAD:…gate-json.json` 与现网逐键比对）。CI 只看退出码。
+- **新增的退出码风险要如实说**：`CLIENT_DESCRIPTOR_MAXIMUM = 8` 是现值，意味着任何人在 `apps/*/src/v2` 里新写一处 `path:` / `url:` 描述符就会红。这是有意的（本卡的方向就是"盲区只能收紧不能放宽"），但它确实是一条新红通道 —— 归 L7 自己的写域（`apps/**`），所以由我承担这个后果。
+
+## 十二 · 复核轮 V（§十一 之后门禁本体一行没动，动的是证据脚本 + 摘要里三处过期读数；两半同笔提交，因为 `execution.md` 两半都有改动，按文件拆会拆出假 hunk）
+
+提交 §十一 那批判据前顺手对全部门禁产物跑 `npx eslint`，抓到 5 个新问题（3 error / 2 warning）—— 全落在本轮新写的 3 份探针上，门禁文件 0 问题。VC-168 那行"把 `audit-evidence/**/*.mjs` 纳入 lint 入口"还悬着（根配置归 L1），所以这类回潮是我自己的责任，不是配置的锅。
+
+### 探针崩得难看（两条真实负向控制）
+
+不带参数直接跑那两份探针，出来的不是结论而是 Node 栈：
+
+```
+probe-client-call-shapes.cjs:9  TypeError [ERR_INVALID_ARG_TYPE]: The "path" argument must be of type string. Received undefined
+probe-ledger-ingest-state.cjs   Error: Command failed: git -C <lane 树> show HEAD:docs/最高质量修复执行文档-2026-09-18.md
+                                 fatal: path '…' does not exist in 'HEAD'      ← 台账在**审批仓**，不在 campus 树
+```
+
+改法：`REPO` 默认取脚本自身所在树（不带参数就能跑）；缺目录/缺文档 ⇒ `exit 2` + 一句话说清该指哪儿，别再抛栈。两条守卫各配一次实跑：
+
+- 无参数指向 lane 树：`[probe-ledger] 失败：… 的 HEAD 上没有 docs/最高质量修复执行文档-2026-09-18.md。台账在**审批工作台仓**（feige-approval）…` ⇒ exit 2
+- 把文档指到那份 585 行的《8人并行执行文档》（我这轮真数错过的那个文件）：`[probe-ledger] 失败：… 里没有 「### 附录 D-1」、「### 附录 D-2」 小节 ⇒ 这张表不是 D-1/D-2 台账，所有计数都会是 0。` ⇒ exit 2
+
+### 把钉死的对照数改成现跑
+
+`probe-ledger-ingest-state.cjs` 原来把 L1 量具某天的读数（`D-1 83｜D-2 98`）抄在自己打印行里。抄数就是一条会过期的假基线（NEW-182 那一课的镜像形状）：改成现场 `execFileSync(ledger-edit.mjs --verify-only)` 取当前值，文件不在则打印"跳过"而不是崩。
+
+同一件事把 `L7-入账摘要-2026-09-21.md` 里三处过期读数一起改了 —— 现跑是 `D-1 九格 85（含表头）/前缀 67、D-2 99`，L1 量具 `84｜99｜新卡 99｜已关闭 45｜开放 54`；**`NEW-184` 已被别的泳道占掉**（摘要上一版写的是 `NEW-184~199` 全空）⇒ 额外号从 `NEW-185` 起，摘要 §0/§1/§2 三处同步。
+
+### 门禁那半段
+
+`git diff` 干净：`scripts/v2/check-contract-sync.mjs` 的 sha256 仍是 `1146043644c93f1a…`（与 `mutation-check.txt` 的还原校验行同值），`--selftest` 16/16、变异 10 项未达期望 0、`--json` 与存档逐字段相同 ⇒ 本轮没有把任何判据偷偷改动，改的只是"读别人东西的那双手"。
+
+产物：`client-call-shapes.txt`、`coordinate-check.txt`（39 处：不存在 0／不唯一 0／已挪 0）、`ledger-ingest-check.txt`（新增）现在第一行都带读取树与 `@HEAD`；引用 `check-contract-sync.mjs` 的行号因 §十一 的 +73 行整体下移，已刷新 `:112/:114/:725/:1180` 四处并在文里标"按内容锚点找"。

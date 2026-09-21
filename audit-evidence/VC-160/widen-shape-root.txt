@@ -1,5 +1,5 @@
 宽根 gate exit=1
-还原 scripts\v2\check-contract-sync.mjs：sha256 一致 6cf53e4c6e1e05dd / 6cf53e4c6e1e05dd
+还原 scripts\v2\check-contract-sync.mjs：sha256 一致 1146043644c93f1a / 1146043644c93f1a
 C 线格式：扫描 OK／判定 142 处命中，Java 文件 851 个，记录声明 605 个
 门禁人读行：[check-contract-sync] C 线格式：不 OK —— 851 个 Java 文件、605 个记录声明，命中 142 处
 D 请求体：52/57（未点名 5 条）

@@ -12,8 +12,11 @@
  */
 const fs = require('fs')
 const path = require('path')
+const { execFileSync } = require('child_process')
 
 const REPO = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'))
+// 读数必须带上它量的是哪棵树的哪个提交：L6/L8 在公共工作树跑同一个脚本，行号会跟这里不同。
+const HEAD = execFileSync('git', ['-C', REPO, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
 
 // [文件, 文里写的行号, 那一行必须含的文本]
 const CITED = [
@@ -42,10 +45,10 @@ const CITED = [
   ['server-v2/feige-kernel/src/main/java/com/feige/v2/kernel/error/ErrorCode.java', 27, 'CAPABILITY_NOT_CONFIGURED(10_008, 503'],
   ['server-v2/feige-web/pom.xml', 61, 'spring-boot-starter-websocket'],
   ['server-v2/feige-bootstrap/src/main/resources/application.yml', 74, 'V2_SERVER_PORT:8092'],
-  ['scripts/v2/check-contract-sync.mjs', 105, 'CONTRACT_ONLY_WITH_REASON = new Map'],
-  ['scripts/v2/check-contract-sync.mjs', 107, '/api/v2/callbacks/tianque/pay'],
-  ['scripts/v2/check-contract-sync.mjs', 669, '视图记录里出现'],
-  ["scripts/v2/check-contract-sync.mjs", 1115, "[check-contract-sync] C 线格式："],
+  ['scripts/v2/check-contract-sync.mjs', 112, 'CONTRACT_ONLY_WITH_REASON = new Map'],
+  ['scripts/v2/check-contract-sync.mjs', 114, '/api/v2/callbacks/tianque/pay'],
+  ['scripts/v2/check-contract-sync.mjs', 725, '视图记录里出现'],
+  ['scripts/v2/check-contract-sync.mjs', 1180, '[check-contract-sync] C 线格式：'],
   ['apps/admin/src/v2/views/shared/capability.ts', 67, "key: 'POST /api/v2/admin/boards'"],
   ['apps/admin/src/v2/views/shared/capability.ts', 73, "key: 'GET /api/v2/admin/boards'"],
   ['apps/admin/src/v2/views/shared/capability.ts', 79, "key: 'POST /api/v2/admin/activities'"],
@@ -89,6 +92,7 @@ for (const [file, citedLine, needle] of CITED) {
 }
 
 const live = liveUnresolvedSites()
+console.log(`读取树：${REPO} @${HEAD}`)
 console.log(`复核 ${CITED.length} 处坐标：不存在 ${missing.length}｜锚点不唯一 ${ambiguous.length}｜行号已挪 ${moved.length}`)
 for (const m of missing) console.log(`  ✘ 消失 ${m}`)
 for (const a of ambiguous) console.log(`  ✘ 歧义 ${a}`)

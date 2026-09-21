@@ -101,6 +101,13 @@ const RESPONSE_DRIFT_MAXIMUM = 0
  * 数量再涨就判红。降到 0 的那天真该做两件事：把这条上限改成 0，并把点名分支留着当回归哨。
  */
 const CLIENT_UNRESOLVED_MAXIMUM = 8
+/**
+ * 描述符形态调用点（`path:` / `url:` 把路径交给别人去 fetch）的上限，只许降不许涨。
+ * 这类写法在 A 的调用抽取里天然看不见 —— 本常量存在的唯一理由就是把这层盲区变成**可追的数**：
+ * 新增一处当场判红并点名，而不是等人想起量具看不见它。
+ * 解析得出契约路由的那几处另带 ★ 明细（见 --selftest 的 S16）。
+ */
+const CLIENT_DESCRIPTOR_MAXIMUM = 8
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
@@ -366,11 +373,39 @@ function extractAllPathLiterals(source) {
   return [...source.matchAll(/(['"`])(\/api\/v2\/[^'"`]*)\1/g)].map((match) => templateToPath(match[2]))
 }
 
+/**
+ * 描述符形态的调用点：对象字面量里 `path:` / `url:` 带一个运行时表达式。
+ *
+ * `extractClientCalls` 认的是"`apiClient.get(路径)` 就地发出"和"`method: 'POST', path: X` 成对出现"两种形状。
+ * 但把"要调哪条路由"打包交给**别人**去 fetch 的写法（流式/SSE/WS 常这么写）两种都不是 ⇒
+ * 一条已经备好的请求既不进 A 的绑定、也不进 B 的覆盖判定 —— 与 VC-160 的"看不见就算绿"同族。
+ * 这里不判红、也不并进去重集合（并进去会让登记项立刻"过期"，那是 L6/L8 清完后端的动作），
+ * 只做**点名 + 只许收紧的上限**：以后谁再新增一处，当场可见并可追。
+ *
+ * 类型位置（`path: string`）不是调用，用一张显式类型名表挡掉；模板/变量则归"转发器"一类。
+ */
+const TYPE_NAME_VALUES = new Set(['string', 'number', 'boolean', 'unknown', 'never', 'any', 'RequestInfo', 'URL', 'HttpMethod'])
+
+function extractDescriptorSites(source, tables, consts) {
+  const sites = []
+  for (const match of source.matchAll(/(?:^|[{,;\n])\s*(path|url)\s*:\s*([^;\n]+?)\s*(?=[,;}]|$)/gm)) {
+    const keyOffset = match[0].search(/\b(?:path|url)\s*:/)
+    const value = match[2].trim()
+    if (!value || TYPE_NAME_VALUES.has(value)) continue
+    const target = resolvePathExpression(value, tables, consts)
+    // 前面 220 字符里有 `method: 'POST'` 这类字面量 ⇒ extractClientCalls 的第二种形状已经把它算成调用了，
+    // 这类描述符不是盲区；真正的盲区是"只有 path/url、没人声明动词"的那批（A 两种形态都看不见）。
+    const paired = /method:\s*'(GET|POST|PUT|PATCH|DELETE)'/.test(source.slice(Math.max(0, match.index - 220), match.index + match[0].indexOf('path') + 60))
+    sites.push({ index: match.index + (keyOffset < 0 ? 0 : keyOffset), key: match[1], expr: value, path: target.path, resolved: target.resolved, paired })
+  }
+  return sites
+}
+
 function collectClientSide(contractByPath) {
   const problems = []
   const used = new Set()
   const files = CLIENT_ROOTS.flatMap((root) => walk(root, (name) => name.endsWith('.ts') && !name.endsWith('.spec.ts') && !name.endsWith('.test.ts')))
-  const summary = { files: files.length, calls: 0, unresolved: 0, sites: [] }
+  const summary = { files: files.length, calls: 0, unresolved: 0, sites: [], descriptors: [] }
   if (files.length === 0) {
     fail(problems, 'CLIENT_MISSING', 'apps/*/src/v2 下没有任何客户端文件，A 侧无法对账')
     return { problems, used, summary }
@@ -406,6 +441,17 @@ function collectClientSide(contractByPath) {
       for (const key of entry.keys) {
         if (call.method === 'ANY' || key.key.startsWith(`${call.method} `)) used.add(key.key)
       }
+    }
+    for (const site of extractDescriptorSites(source, tables, consts)) {
+      const line = raw.slice(0, Math.max(site.index ?? 0, 0)).split('\n').length
+      const verified = (rawLines[line - 1] ?? '').includes(site.expr)
+      const bound = site.resolved && contractByPath.has(normalizePath(site.path))
+      summary.descriptors.push({
+        site: `${verified ? `${label}:${line}` : `${label}:<行号未证实>`} ${site.key}: ${site.expr}`,
+        bound,
+        paired: site.paired,
+        route: bound ? site.path : null,
+      })
     }
     for (const pathLiteral of extractAllPathLiterals(source)) {
       if (!contractByPath.has(normalizePath(pathLiteral))) {
@@ -628,6 +674,16 @@ async function main() {
   } else if (client.summary.files > 0 && client.summary.unresolved < CLIENT_UNRESOLVED_MAXIMUM) {
     fail(problems, 'STALE_ALLOWLIST',
       `A 侧未解析调用点已降到 ${client.summary.unresolved}，请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+
+  // 描述符形态同一形状：这类点 A 的调用抽取根本看不见，只能靠"上限 + 点名"防止盲区继续长。
+  if (client.summary.descriptors.length > CLIENT_DESCRIPTOR_MAXIMUM) {
+    const extra = client.summary.descriptors.slice(CLIENT_DESCRIPTOR_MAXIMUM).map((item) => item.site)
+    fail(problems, 'CLIENT_DESCRIPTOR_GROWTH',
+      `把路径交给别人去 fetch 的描述符从 ${CLIENT_DESCRIPTOR_MAXIMUM} 涨到 ${client.summary.descriptors.length}：新增的那几处走 apiClient（或路径表常量），否则这条请求永远不进 A/B 的对账 ⇒ ${extra.join('；')}`)
+  } else if (client.summary.files > 0 && client.summary.descriptors.length < CLIENT_DESCRIPTOR_MAXIMUM) {
+    fail(problems, 'STALE_ALLOWLIST',
+      `描述符形态调用点已降到 ${client.summary.descriptors.length}，请把 CLIENT_DESCRIPTOR_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
   }
 
   // 契约声明但客户端未调用 → 必须在 CONTRACT_ONLY_WITH_REASON 里登记理由
@@ -1075,6 +1131,8 @@ function sameTemplate(left, right) {
     client: {
       files: client.summary.files, calls: client.summary.calls, bound: client.used.size,
       unresolvedExpressions: client.summary.unresolved, unresolvedSites: client.summary.sites,
+      descriptors: client.summary.descriptors, descriptorCount: client.summary.descriptors.length,
+      descriptorBlind: client.summary.descriptors.filter((item) => !item.paired && item.bound).map((item) => ({ ...item })),
     },
     backend: { status: backend.status, reason: backend.reason, mappings: backend.declared.size, coverage },
     shape: { status: shape.status, root: rel(SHAPE_ROOT), javaFiles: shape.files, reason: shape.reason },
@@ -1099,6 +1157,13 @@ function sameTemplate(left, right) {
       console.log(`[check-contract-sync] A 未解析：${summary.client.unresolvedSites.length} 处（上限 ${CLIENT_UNRESOLVED_MAXIMUM}）—— 这些调用点解析不出路由，既没绑上也没判红：`)
       for (const site of summary.client.unresolvedSites) console.log(`  · ${site}`)
     }
+    // 描述符形态：路径被打包交给别人去 fetch，A 的调用抽取看不见 ⇒ 单独点名。
+    // ★ = 既没配 `method:` 字面量、又能解析出契约路由的那些（真正的一条请求写在分母之外）。
+    const descriptors = summary.client.descriptors ?? []
+    const blindDescriptors = descriptors.filter((item) => !item.paired && item.bound)
+    console.log(`[check-contract-sync] A 描述符：${descriptors.length} 处（上限 ${CLIENT_DESCRIPTOR_MAXIMUM}；` +
+      `其中 ${descriptors.filter((item) => item.paired).length} 处已配 method: 属调用、${blindDescriptors.length} 处是"只给路径不给动词"的盲区）`)
+    for (const item of blindDescriptors) console.log(`  ★ ${item.site} ⇒ ${item.route}（A 的绑定与 B 的覆盖判定都不含它）`)
     if (backend.status === 'OK') {
       console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.mappings} 个 @*Mapping 已比对` +
         `，前端在调的 ${coverage.consumed} 条已实现 ${coverage.implemented} 条（下限 ${coverage.minimum}）`)
@@ -1291,6 +1356,8 @@ function buildSamples(baseline) {
   const sites = baseline.client.unresolvedSites ?? []
   const notCompared = baseline.bodies.notCompared?.length ?? 0
   const notJudged = baseline.responses.notJudged ?? []
+  const descriptors = baseline.client.descriptorCount ?? 0
+  const blindDescriptorSite = (baseline.client.descriptorBlind ?? [])[0]?.site ?? ''
   const samples = [
     { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
     { id: 'S2-backend-unwired', note: `后端 @*Mapping 全摘：覆盖下限登记 ${implemented} 条却扫到 0 条`, mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
@@ -1304,9 +1371,11 @@ function buildSamples(baseline) {
     { id: 'S10-greenfield-skip', note: `覆盖下限归零 + 后端全摘 + E 棘轮留 ${drift + 1} 余量 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**建议改小 E 棘轮（留余量是让这条判据有鉴别力——棘轮为 0 时"零对账也建议改小"那种回归根本没机会说话）`, mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d), MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
     { id: 'S11-client-unresolved-growth', note: `A 侧未解析上限压到 ${unresolved - 1}（现网 ${unresolved} 处）：盲区变多必须响`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved - 1), expect: { exit: 1, mustInclude: ['CLIENT_UNRESOLVED_GROWTH'] }, onlyIf: unresolved > 0, skipReason: '现网未解析调用点已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
     { id: 'S12-client-unresolved-shrink', note: `A 侧未解析上限抬到 ${unresolved + 1}（现网 ${unresolved} 处）：棘轮留着宽余量时要被建议改小，不许当装饰`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小'] } },
-    { id: 'S13-blind-spots-named', note: '三处"只报计数"的面必须逐条点名，且行号要被当场证实过（点名为空=守卫退化）', mutate: MUTATIONS.pristine, expect: { exit: 0, mustInclude: [`A 未解析：${unresolved} 处`, sites[0] ?? '', `D 未对账：${notCompared} 条（${baseline.bodies.checked}+${notCompared}=${baseline.bodies.total}）`, notJudged[0] ?? ''], mustNotInclude: ['行号未证实', 'DENOMINATOR_BROKEN'] }, onlyIf: unresolved > 0 && sites.length === unresolved && notJudged.length === baseline.responses.unresolved, skipReason: '点名集合与计数不是一一对应（或已归零）⇒ 这条样本无从推导期望' },
+    { id: 'S13-blind-spots-named', note: '四处"只报计数"的面必须逐条点名，且行号要被当场证实过（点名为空=守卫退化）', mutate: MUTATIONS.pristine, expect: { exit: 0, mustInclude: [`A 未解析：${unresolved} 处`, sites[0] ?? '', `A 描述符：${descriptors} 处`, blindDescriptorSite, `D 未对账：${notCompared} 条（${baseline.bodies.checked}+${notCompared}=${baseline.bodies.total}）`, notJudged[0] ?? ''], mustNotInclude: ['行号未证实', 'DENOMINATOR_BROKEN'] }, onlyIf: unresolved > 0 && sites.length === unresolved && notJudged.length === baseline.responses.unresolved && descriptors > 0 && Boolean(blindDescriptorSite), skipReason: '点名集合与计数不是一一对应（或某面已归零）⇒ 这条样本无从推导期望' },
     { id: 'S14-body-naming-lost', note: '把 D 段"后端未映射⇒点名"那一行删掉：既没比上也没点名 ⇒ 分母判据必须响（否则 BODY_DENOMINATOR_BROKEN 是从没被触发过的装饰）', mutate: MUTATIONS.muteBodyNaming, expect: { exit: 1, mustInclude: ['BODY_DENOMINATOR_BROKEN'] } },
     { id: 'S15-wire-drift-bites', note: '交付层里种一条 `long tenantId` 记录：C 段判据此前零样本承重（现网命中 0），既要响、打印行也不许在带着命中时自称 OK', mutate: MUTATIONS.plantWireDrift, expect: { exit: 1, mustInclude: ['TENANT_ID_WIRE_TYPE', 'C 线格式：不 OK'] } },
+    { id: 'S16-descriptor-growth-bites', note: `描述符上限压到 ${descriptors - 1}（现网 ${descriptors} 处）：A 的调用抽取看不见的那种写法变多必须响`, mutate: MUTATIONS.retune('CLIENT_DESCRIPTOR_MAXIMUM', descriptors - 1), expect: { exit: 1, mustInclude: ['CLIENT_DESCRIPTOR_GROWTH'] }, onlyIf: descriptors > 0, skipReason: '现网已没有描述符形态调用点 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
+    { id: 'S17-descriptor-shrink-stale', note: `描述符上限抬到 ${descriptors + 1}（现网 ${descriptors} 处）：留着宽余量的棘轮要被建议改小，不许当装饰`, mutate: MUTATIONS.retune('CLIENT_DESCRIPTOR_MAXIMUM', descriptors + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '请把 CLIENT_DESCRIPTOR_MAXIMUM 同步改小'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),

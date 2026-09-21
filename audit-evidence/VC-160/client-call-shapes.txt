@@ -1,3 +1,4 @@
+[probe-shapes] 读取树：C:\Users\Admin\AppData\Local\fg-L7-campus
 --- path: 描述符: 9 处
     apps/admin/src/v2/api/admin.ts:191  path: ADMIN_PATHS.aiMessages(conversationId),
     apps/admin/src/v2/api/client.ts:594  path: string

@@ -18,6 +18,65 @@
         "apps/mini-program/src/v2/services/api/client.ts:769 GET <path>",
         "apps/mini-program/src/v2/services/api/client.ts:773 GET <path>",
         "apps/mini-program/src/v2/services/api/client.ts:780 GET <path>"
+      ],
+      "descriptors": [
+        {
+          "site": "apps/admin/src/v2/api/admin.ts:191 path: ADMIN_PATHS.aiMessages(conversationId)",
+          "bound": true,
+          "paired": false,
+          "route": "/api/v2/ai/conversations/{}/messages"
+        },
+        {
+          "site": "apps/admin/src/v2/api/client.ts:604 url: `${resolvePath(spec.path)",
+          "bound": false,
+          "paired": false,
+          "route": null
+        },
+        {
+          "site": "apps/admin/src/v2/api/client.ts:634 path: REFRESH_PATH",
+          "bound": true,
+          "paired": true,
+          "route": "/api/v2/auth/refresh"
+        },
+        {
+          "site": "apps/admin/src/v2/api/client.ts:720 path: spec.path",
+          "bound": false,
+          "paired": false,
+          "route": null
+        },
+        {
+          "site": "apps/mini-program/src/v2/services/api/client.ts:392 url: request.url",
+          "bound": false,
+          "paired": false,
+          "route": null
+        },
+        {
+          "site": "apps/mini-program/src/v2/services/api/client.ts:566 url: `${resolvePath(spec.path)",
+          "bound": false,
+          "paired": false,
+          "route": null
+        },
+        {
+          "site": "apps/mini-program/src/v2/services/api/client.ts:596 path: REFRESH_PATH",
+          "bound": true,
+          "paired": true,
+          "route": "/api/v2/auth/refresh"
+        },
+        {
+          "site": "apps/mini-program/src/v2/services/api/client.ts:679 path: spec.path",
+          "bound": false,
+          "paired": false,
+          "route": null
+        }
+      ],
+      "descriptorCount": 8,
+      "descriptorBlind": [
+        {
+          "site": "apps/admin/src/v2/api/admin.ts:191 path: ADMIN_PATHS.aiMessages(conversationId)",
+          "bound": true,
+          "paired": false,
+          "route": "/api/v2/ai/conversations/{}/messages"
+        }
       ]
     },
     "backend": {
