@@ -169,7 +169,7 @@ if [ -n "${OBJECT_STORAGE_URI}" ] && [ "${OBJECT_STORAGE_TOOL}" != "none" ]; the
                aws s3 cp "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" --only-show-errors ;;
       gsutil)  gsutil -m cp "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz"
                gsutil -m cp "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" ;;
-      *)       log "WARN: 未找到可用上传工具，备份仅落在本故障域"; TOOL="none" ;;
+      *)       log "WARN: 本镜像里没有 rclone/aws/gsutil 任一工具 ⇒ 即使配了 OBJECT_STORAGE_URI，跨故障域副本也永远不会产生（本轮不计为可用备份）。要收口得换/加带上传工具的镜像，见 docs/architecture-v2/RPO-RTO.md 的 RPO 行"; TOOL="none" ;;
     esac
     if [ "${TOOL}" != "none" ]; then
         UPLOAD_STATE="ok"

@@ -425,7 +425,11 @@ services:
     networks:
       - feige-v2-net
 
-  # ===== 备份：全量 dump + binlog 归档 + checksum（跨故障域上传由脚本处理）=====
+  # ===== 备份：全量 dump + binlog 归档 + checksum =====
+  # 跨故障域上传由 scripts/v2/backup-v2.sh 实现，但**这个镜像里没有 rclone/aws/gsutil 任一工具**
+  # （docker run --rm mysql:8.4 sh -c 'command -v rclone aws gsutil' 实测全空）⇒ 即使配上
+  # OBJECT_STORAGE_URI，那条分支也永不生效、脚本恒以 exit 3 结束（= 不计为可用备份）。
+  # 收口要先拍板：换/加带上传工具的镜像，还是承认"跨域副本未实现"（口径见 RPO-RTO.md 的 RPO 行）。
   backup:
     image: mysql:8.4
     container_name: feige-v2-backup
