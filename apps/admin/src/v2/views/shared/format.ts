@@ -198,19 +198,23 @@ export function accountStatusTag(status: string | undefined): TagType {
   return status ? ACCOUNT_STATUS_TAG[status] ?? 'info' : 'info'
 }
 
-const CONTENT_KIND_TEXT: Record<string, string> = {
+/**
+ * 键集由契约钉死：`AdminContentKind` 少一格这里就编译不过，多一格也一样（对象字面量的多余键是错）。
+ * 这一格曾经是抄公开 `ContentKind` 的八格，于是"五格永远不命中的翻译 + 三格没翻译的英文原文"同时存在。
+ */
+const CONTENT_KIND_TEXT: Record<AdminSchemas['AdminContentKind'], string> = {
   POST: '图文',
-  PHOTO: '图片',
-  QUESTION: '提问',
-  ANSWER: '回答',
-  POLL: '投票',
+  LOST_AND_FOUND: '失物招领',
   REPOST: '转发',
-  SECONDHAND: '二手',
-  ERRAND: '跑腿',
+  POLL: '投票',
+  ANNOUNCEMENT: '校方公告',
+  DRAFT: '草稿',
 }
 
 export function contentKindText(kind: string | undefined): string {
-  return kind ? CONTENT_KIND_TEXT[kind] ?? kind : '—'
+  // 仍保留"陌生值直出"：闸门在服务端管得到的是管理端那一条响应，页面拿到契约外的串
+  // 说明有一侧说谎了——这时候看见原文比看见空白更有用（空白会被读成"这一格没填"）。
+  return kind ? (CONTENT_KIND_TEXT as Record<string, string>)[kind] ?? kind : '—'
 }
 
 /**
@@ -450,6 +454,15 @@ type AdminSchemas = components['schemas']
 
 export const CONTENT_STATE_DOMAIN: readonly AdminSchemas['AdminContentState'][] = [
   'DRAFT', 'UNDER_REVIEW', 'PUBLISHED', 'HIDDEN', 'DELETED', 'ARCHIVED',
+]
+
+/**
+ * 管理端内容类型那一格的值域（不是下拉——列表路由没有 kind 参数——而是**标签表的定义域**：
+ * {@code CONTENT_KIND_TEXT} 的键集必须逐字等于它，少一格就是审核台上的一串英文原文）。
+ * 类型钉来自契约的 AdminContentKind，所以这一份抄本不会与契约各说各话。
+ */
+export const ADMIN_CONTENT_KIND_DOMAIN: readonly AdminSchemas['AdminContentKind'][] = [
+  'POST', 'LOST_AND_FOUND', 'REPOST', 'POLL', 'ANNOUNCEMENT', 'DRAFT',
 ]
 
 export const ANNOUNCEMENT_STATE_DOMAIN: readonly AdminSchemas['AdminAnnouncementState'][] = [

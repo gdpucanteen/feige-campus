@@ -200,6 +200,25 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminVerificationController#approve → StudentVerificationApplicationService.ReviewCommand'
       + '（真进程复现：请求体带 "expiresAt":"2027-06-30"，落库 expires_at = verified_at + 1 年）',
   },
+  {
+    // §74 出参对账抓出来的两格：契约声明了、服务端从来不发。与上面那条 POST#audience 是同一件事的
+    // 两侧（写侧收下不落，读侧因此没有可发的事实），这里单独占一个键是因为门禁按 GET 的坐标追问。
+    key: 'GET /api/v2/admin/announcements#audience',
+    kind: 'field',
+    notice: '公告列表不下发 audience：受众既没有落库列也没有投递落点（写侧那条 POST#audience 就是原因），'
+      + '页面因此不提供"受众"这一列——它不是一格"暂时为空的值"，而是服务端根本没有这个事实',
+    evidence: 'V2AdminReadController#announcementView（视图记录里没有 audience 分量）'
+      + ' + V2AdminOperationController#publishAnnouncement（写侧收下 audience 但不落列）',
+  },
+  {
+    key: 'GET /api/v2/admin/ratings#appealState',
+    kind: 'field',
+    notice: '评价列表不下发 appealState：课程评价这一列没有申诉事实源（OPEN/UPHELD 那套词汇属于内容举报单 '
+      + 'content_report，不是 course_rating 的列），页面不提供"申诉中/申诉成立"筛选或标签。'
+      + '注意契约里那格的历史大小写是 UPHeld（不是 UPHELD），真要接上时必须按契约拼',
+    evidence: 'V2AdminReadController#ratingsView + V2AdminModerationController#toView'
+      + '（两处视图记录都没有 appealState 分量）；对照 JooqContentReportRepository 的 OPEN→UPHELD/REJECTED（另一张表）',
+  },
 ]
 
 const BY_KEY = new Map(GAPS.map((gap) => [gap.key, gap]))

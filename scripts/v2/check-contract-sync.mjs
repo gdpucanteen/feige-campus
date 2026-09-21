@@ -19,11 +19,14 @@
  *   F 管理端筛选**取值域**（只对有 enum 形状的参数有兴趣）· G 管理端查询参数**有没有被读**
  *   （不看形状，只看读没读 ⇒ 一枚退回裸 string 的 state 躲得过 F 却躲不过 G，两段互为补集）；
  *   G 还含两条反向（契约外参数、登记表与现实的错位）与一格**路径变量 ↔ URI 模板**对账（不读契约）
+ *   H 管理端**出参**枚举格：契约声明的响应值域 ⇄ 服务端值域登记 ⇄ 调用点出口 ⇄ 前端"不发"登记
+ *   （G 管进来，H 管出去；H 的出口模式取契约的 required，不许由人手工挑）
  *
  * 用法：
  *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json]
- *     [--list-query] [--probe-nonadmin]
- *   --list-query      展开 G 段逐格判定；--probe-nonadmin 另附 G′ 那份"只测量不判分"的非管理端读数
+ *     [--list-query] [--list-emit] [--probe-nonadmin]
+ *   --list-query   展开 G 段逐格判定；--list-emit 展开 H 段逐格判定；
+ *   --probe-nonadmin 另附 G′ 那份"只测量不判分"的非管理端读数
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -557,6 +560,10 @@ const ADMIN_DOMAIN_PAIRS = [
   // 认证状态不是 Admin* 前缀的那批：它与身份侧、审核队列共用同一枚枚举。
   // 值域链路对前缀无感——下拉里的值来自契约，那契约叫什么都得钉住（§70）。
   ['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN'],
+  // 这一枚不是下拉（列表路由没有 kind 参数），是**标签表的定义域**：页面按它给中文，
+  // 少一格就是审核台上的一串英文原文。F 段的判据本来就只管"契约枚举 ⇄ 前端这一份抄本"，
+  // 抄本被用如下拉还是用作标签，由 H 段与前端各自的用例去区分。
+  ['AdminContentKind', 'ADMIN_CONTENT_KIND_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -1056,16 +1063,15 @@ function skipSpace(source, index) {
 }
 
 /**
- * 能力登记表里 `kind: 'filter'` 的那些 `GET 路由#参数` 键——即"这一格服务端不参与查询"的点名。
+ * 整张能力登记表（key → kind）。G 段只要 filter 那一族，H 段要 field 那一族（"这一格根本不发"），
+ * 所以读文件与形状自检只做一次、两侧共用——同一份脏文件不许一边读得出一边读不出。
  *
- * 只认 filter：`field`/`action` 那两类 `#` 说的是响应字段或动作码，不是查询参数，
- * 把它们混进来会把一条合法的响应字段登记判成"契约里没有这枚参数"，逼着人删掉一条真登记。
  * 解析不出配对（改了字段顺序、加了注释隔行）时报红并让整段跳过，绝不按"零条登记"继续判。
  */
-function collectFilterGapRegistry(problems) {
+function collectCapabilityGaps(problems) {
   const file = join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'shared', 'capability.ts')
   if (!existsSync(file)) {
-    fail(problems, 'QUERY_REGISTRY_MISSING', `找不到能力登记表：${relative(REPO, file)}——G 段没有第三边可对账`)
+    fail(problems, 'QUERY_REGISTRY_MISSING', `找不到能力登记表：${relative(REPO, file)}——G/H 段没有第三边可对账`)
     return null
   }
   const source = readFileSync(file, 'utf8')
@@ -1074,11 +1080,25 @@ function collectFilterGapRegistry(problems) {
   const keys = (source.match(/^\s+key:\s*'/gm) ?? []).length
   if (pairs.length !== keys) {
     fail(problems, 'QUERY_REGISTRY_UNPARSEABLE',
-      `能力登记表有 ${keys} 条 key，只解析出 ${pairs.length} 条 key+kind 配对：G 段的第三边读不出来，不能当作通过`)
+      `能力登记表有 ${keys} 条 key，只解析出 ${pairs.length} 条 key+kind 配对：G/H 段的第三边读不出来，不能当作通过`)
     return null
   }
+  const byKey = new Map()
+  for (const pair of pairs) byKey.set(pair.key, pair.kind)
+  return byKey
+}
+
+/**
+ * 能力登记表里 `kind: 'filter'` 的那些 `GET 路由#参数` 键——即"这一格服务端不参与查询"的点名。
+ *
+ * 只认 filter：`field`/`action` 那两类 `#` 说的是响应字段或动作码，不是查询参数，
+ * 把它们混进来会把一条合法的响应字段登记判成"契约里没有这枚参数"，逼着人删掉一条真登记。
+ */
+function collectFilterGapRegistry(problems) {
+  const byKey = collectCapabilityGaps(problems)
+  if (!byKey) return null
   const filters = new Map()
-  for (const pair of pairs) if (pair.kind === 'filter') filters.set(pair.key, pair)
+  for (const [key, kind] of byKey) if (kind === 'filter') filters.set(key, { key, kind })
   return filters
 }
 
@@ -1290,6 +1310,275 @@ function checkAdminQueryParams(doc, backendReady, measureNonAdmin) {
   }
 }
 
+// ==================== H 段：契约声明的出参枚举格 ⇄ 服务端登记 ⇄ 调用点 ====================
+
+/**
+ * F/G 段管"进来的值"：查询参数有没有值域、收下了有没有真去筛。H 段管**出去的值**——
+ * 契约在管理端响应里承诺的每一枚枚举属性，服务端要么过出参闸下发，要么显式登记"这一格今天不发"。
+ *
+ * | 契约声明 | 服务端登记并接线 | 出口与 required 一致 | 前端登记不发 | 结论 |
+ * | --- | --- | --- | --- | --- |
+ * | 是 | 是 | 是 | — | 正常 |
+ * | 是 | 否 | — | 是 | 已登记的"根本不发"：页面不会等到一格里没有的东西 |
+ * | 是 | 是 | 否 | — | 必发格被省略 / 可选格把整页打死 |
+ * | 是 | 否 | — | 否 | **违约面**：值原样出去（可能越界），或者这一格悄悄没人管 |
+ * | 是 | 是 | 是 | 是 | 那条登记是死的（EMIT_GAP_STALE） |
+ * | 否 | 是 | — | — | 那条登记是死的（EMIT_CELL_STALE） |
+ *
+ * 出口模式不许由人手工挑：它等于"这一格域外时页面是报错还是少一列"，
+ * 判据取契约自己的 {@code required} 列表——两侧同源于契约，才有对账可言。
+ */
+const VOCABULARY_FILE = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'admin', 'AdminStateVocabulary.java')
+const ADMIN_REST_DIR = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'admin')
+
+/** 就地解引用：$ref 落到 components.schemas，非 $ref 的节点原样返回（内联对象也算一个 schema）。 */
+function contractEmissionDeref(doc, node) {
+  if (!node || typeof node !== 'object') return null
+  if (typeof node.$ref !== 'string') return node
+  if (!node.$ref.startsWith('#/')) return null
+  return node.$ref.slice(2).split('/').reduce((acc, part) => (acc ? acc[part.replace(/~/g, '/')] : undefined), doc) ?? null
+}
+
+/** 契约面：管理端 2xx 响应行 schema 里的每一枚枚举属性。分母由这里派生，没有手抄清单。 */
+function collectContractEmissionCells(doc, problems) {
+  const cells = new Map()
+  for (const [route, item] of Object.entries(doc?.paths ?? {})) {
+    if (!route.startsWith(ADMIN_QUERY_SCOPE)) continue
+    for (const [verb, operation] of Object.entries(item ?? {})) {
+      if (!['get', 'post', 'put', 'patch', 'delete'].includes(verb) || !operation?.responses) continue
+      for (const [code, response] of Object.entries(operation.responses)) {
+        if (!/^2/.test(String(code))) continue
+        const declared = response?.content?.['application/json']?.schema
+        if (!declared) continue
+        // 这里不用 F 段那枚 resolveSchema：它只认 $ref 与内联 enum，遇到**内联对象**返回 null，
+        // 于是"响应行 schema 是内联写的"这一形状会被整段跳过——正是要抓的那种漏法。
+        const top = contractEmissionDeref(doc, declared)
+        if (!top) continue
+        // 列表响应：行 schema 在 items 的 items 里；单资源响应：顶层就是那一行
+        const rowRef = top.properties?.items?.items ?? null
+        const rowName = typeof rowRef?.$ref === 'string' ? rowRef.$ref.split('/').pop()
+          : (typeof declared.$ref === 'string' ? declared.$ref.split('/').pop() : null)
+        const row = rowRef ? contractEmissionDeref(doc, rowRef) : top
+        if (!row) continue
+        if (!rowName) {
+          fail(problems, 'EMIT_SCHEMA_UNNAMED',
+            `${verb.toUpperCase()} ${route} 的响应行 schema 是内联对象（${code}）：`
+            + '没有名字就无法与服务端登记表对上坐标，这一段的分母会漏掉它')
+          continue
+        }
+        if (!row.properties) continue
+        const requiredList = Array.isArray(row.required) ? row.required : []
+        for (const [prop, def] of Object.entries(row.properties)) {
+          const target = contractEmissionDeref(doc, def)
+          if (!target || !Array.isArray(target.enum)) continue
+          const key = `${rowName}.${prop}`
+          const known = cells.get(key)
+          if (known) {
+            // 同一枚格出现在多条路由上：行 schema 是按**名字**解引用的，所以 required 与值集
+            // 只可能有一份——"两条路由对同一格说法不同"在这里结构上就构造不出来。
+            // （能构造出来的那种分裂是响应里内联一行 schema，那由 EMIT_SCHEMA_UNNAMED 点名。）
+            // 这里只补路由，不另设一套判据：写了永远不会红的判据，等于给自己发一份假覆盖。
+            known.routes.add(`${verb.toUpperCase()} ${route}`)
+            continue
+          }
+          cells.set(key, {
+            required: requiredList.includes(prop),
+            enumName: typeof def.$ref === 'string' ? def.$ref.split('/').pop() : '(inline)',
+            values: target.enum,
+            routes: new Set([`${verb.toUpperCase()} ${route}`]),
+          })
+        }
+      }
+    }
+  }
+  return cells
+}
+
+/**
+ * Java 登记面：{@code AdminStateVocabulary.EMITTED} 的键与它指向的常量。
+ *
+ * 值集只有在"常量是字面量 List.of(\"A\", ...)"时才在这里比；写成 {@code names(Xxx.values())}
+ * 或引用别的类的字符串常量的那些，值域由 {@code AdminStateVocabularyTest} 反射钉——
+ * 这里读不懂不等于没人管，所以那些格的 values 记成 null（跳过值比对，仍比键与出口模式）。
+ */
+function collectEmissionRegistry(problems) {
+  if (!existsSync(VOCABULARY_FILE)) {
+    fail(problems, 'EMIT_REGISTRY_MISSING',
+      `找不到出参登记表：${relative(REPO, VOCABULARY_FILE)}——H 段没有第二边可对账`)
+    return null
+  }
+  const source = stripComments(readFileSync(VOCABULARY_FILE, 'utf8'))
+  const anchor = source.search(/\bMap<\s*String\s*,\s*List<\s*String\s*>\s*>\s+EMITTED\s*=/)
+  const open = anchor < 0 ? -1 : source.indexOf('(', source.indexOf('Map.ofEntries', anchor))
+  const close = open < 0 ? -1 : endOfBalanced(source, open)
+  if (close < 0) {
+    fail(problems, 'EMIT_REGISTRY_UNPARSEABLE',
+      '读不出 EMITTED = Map.ofEntries(...) 的配对括号：H 段的第二边读不出来，不能当作通过')
+    return null
+  }
+  const body = source.slice(open + 1, close - 1)
+  const entries = [...body.matchAll(/Map\.entry\(\s*"([^"]+)"\s*,\s*([A-Za-z_][\w.]*)\s*\)/g)]
+    .map((match) => ({ cell: match[1], constant: match[2] }))
+  const declared = (body.match(/Map\.entry\(\s*"/g) ?? []).length
+  if (entries.length !== declared) {
+    fail(problems, 'EMIT_REGISTRY_UNPARSEABLE',
+      `EMITTED 里有 ${declared} 条 Map.entry，只解析出 ${entries.length} 对"键+常量"：`
+      + '登记形状不认识的那几条不会参与对账，整段判为读不出来')
+    return null
+  }
+  const constants = new Map()
+  for (const match of source.matchAll(/List<\s*String\s*>\s+([A-Z_0-9]+)\s*=\s*([\s\S]*?);/g)) {
+    const initializer = match[2]
+    const literals = [...initializer.matchAll(/"([^"]*)"/g)].map((item) => item[1])
+    // 只有"清一色字符串字面量"才算读得出值集：掺了 X.CONST 那种跨类常量的交给 Java 反射那条判据
+    const crossClass = /[A-Za-z_][\w]*\.[A-Z_]/.test(initializer)
+    constants.set(match[1], literals.length > 0 && !crossClass ? literals : null)
+  }
+  const cells = new Map()
+  for (const entry of entries) {
+    const resolved = constants.has(entry.constant) ? constants.get(entry.constant) : undefined
+    cells.set(entry.cell, {
+      constant: entry.constant,
+      values: resolved ?? null,
+      unresolved: resolved === undefined,
+    })
+  }
+  return cells
+}
+
+/** 调用点面：{@code rest/admin} 下谁用哪个出口发了哪一格。 */
+function collectEmissionCallSites() {
+  const sites = new Map()
+  const note = (cell, mode, file) => {
+    if (!sites.has(cell)) sites.set(cell, new Map())
+    const byMode = sites.get(cell)
+    if (!byMode.has(mode)) byMode.set(mode, [])
+    byMode.get(mode).push(file)
+  }
+  for (const file of walkJava(ADMIN_REST_DIR)) {
+    const label = relative(REPO, file).split(sep).join('/')
+    const source = stripComments(readFileSync(file, 'utf8'))
+    for (const match of source.matchAll(/\brequireEmitted\(\s*"([^"]+)"/g)) note(match[1], 'require', label)
+    for (const match of source.matchAll(/\bemitOrOmit\(\s*"([^"]+)"/g)) note(match[1], 'omit', label)
+  }
+  return sites
+}
+
+function checkAdminEmittedDomains(doc, backendReady) {
+  const problems = []
+  if (!backendReady) {
+    return { skipped: true, problems, cells: 0, reason: '后端 C 侧本轮 SKIP（feige-web 下没有 @*Mapping 处理器），出参面对账无从谈起' }
+  }
+  const cells = collectContractEmissionCells(doc, problems)
+  if (cells.size === 0) {
+    fail(problems, 'EMIT_CELLS_EMPTY',
+      '从契约里一枚管理端枚举格都没派生出来：分母塌了，这一段从此对任何路由空转')
+    return { skipped: true, problems, cells: 0, reason: '契约侧分母为 0（见 EMIT_CELLS_EMPTY），H 段不判分' }
+  }
+  const registry = collectEmissionRegistry(problems)
+  if (!registry) {
+    return {
+      skipped: true, problems, cells: cells.size,
+      reason: '出参登记表读不出来（见 EMIT_REGISTRY_*），H 段不判分',
+    }
+  }
+  const sites = collectEmissionCallSites()
+  const gaps = collectCapabilityGaps(problems)
+  const fieldGaps = new Set(
+    gaps ? [...gaps.entries()].filter(([, kind]) => kind === 'field').map(([key]) => key) : [])
+
+  let gated = 0
+  let declaredAbsent = 0
+  const table = []
+  for (const [cell, info] of [...cells.entries()].sort()) {
+    const prop = cell.slice(cell.indexOf('.') + 1)
+    // "这一格根本不发"这条退路只对**可选格**开：契约把某一格写进 required，就等于承诺它必到，
+    // 拿一条 field 登记去按住它，等于让登记表推翻契约。
+    // 这一条本来不是"严格一点"那么好讲——首轮实测撞出来的是一枚假红：
+    // 既有的 POST /admin/feedback#state 登记说的是**请求体**那枚 state（结单原因不进事实），
+    // 而 H 按"路由 + 属性名"去配，把它读成了响应行 Feedback 的 state 一格不发。
+    // 坐标同名而两侧语义不同，只有"必发格不许登记成不发"这条规矩能把它稳稳切开。
+    const gapKey = info.required ? undefined
+      : [...info.routes].map((route) => `${route}#${prop}`).find((key) => fieldGaps.has(key))
+    const entry = registry.get(cell)
+    const modes = sites.get(cell)
+    let verdict
+    if (entry) {
+      if (!modes || modes.size === 0) {
+        fail(problems, 'EMIT_CELL_NO_CALLSITE',
+          `${cell} 登记了值域（常量 ${entry.constant}）但 rest/admin 下没有任何调用点：闸门是空的，值仍原样出去`)
+        verdict = '登记未接线'
+      } else {
+        const expected = info.required ? 'require' : 'omit'
+        const wrong = [...modes.keys()].filter((mode) => mode !== expected)
+        if (wrong.length > 0) {
+          fail(problems, 'EMIT_MODE_WRONG',
+            `${cell} 在契约里${info.required ? '是必发格，只能过 requireEmitted' : '是可选格，只能走 emitOrOmit'}，`
+            + `实际用了 ${wrong.join(' + ')}（在册出口：${[...modes.keys()].join(' + ')}）——`
+            + '必发格省略等于替管理员抹掉一列，可选格报错等于让一行脏数据打死整页')
+        }
+        if (entry.unresolved) {
+          fail(problems, 'EMIT_CONST_UNRESOLVED',
+            `${cell} 指向的常量 ${entry.constant} 在本文件里读不出定义：登记悬空，值域无从比对`)
+        } else if (entry.values && entry.values.join('|') !== info.values.join('|')) {
+          fail(problems, 'EMIT_DOMAIN_DRIFT',
+            `${cell} 的值域与契约 ${info.enumName} 不一致（顺序也是契约的一部分）\n`
+            + `        契约：${info.values.join(', ')}\n        登记：${entry.values.join(', ')}`)
+        }
+        if (wrong.length === 0) {
+          gated += 1
+          verdict = info.required ? '必发·过闸' : '可选·过闸'
+        } else verdict = '出口模式不符'
+        if (gapKey) {
+          fail(problems, 'EMIT_GAP_STALE',
+            `能力登记表还按 ${gapKey} 说"这一格不发"，但服务端已经有调用点在发它：登记该删——`
+            + '留着它，将来这一格真出问题时会先被读成"已登记的缺口"')
+        }
+      }
+    } else if (gapKey) {
+      declaredAbsent += 1
+      verdict = `登记不发（${gapKey}）`
+      if (sites.has(cell)) {
+        fail(problems, 'EMIT_GAP_CALLSITE_CONFLICT',
+          `${cell} 登记为"不发"，却又在 rest/admin 里有 ${[...sites.get(cell).keys()].join(' + ')} 调用点：两侧各说一遍`)
+      }
+    } else {
+      fail(problems, 'EMIT_CELL_UNREGISTERED',
+        `契约声明的出参枚举格 ${cell}（${info.enumName}，${[...info.routes].sort().join(', ')}）既没有登记值域，`
+        + (info.required
+          ? '也没有登记"这一格不发"——而它在契约里是必发格：要么接进出参闸，要么把这一格从 required 里拿掉再登记'
+          : '也没有登记"这一格不发"：这一格发什么都不判，页面收到契约外的值只会渲染成空白'))
+      verdict = '未登记'
+    }
+    table.push({ cell, verdict, required: info.required, routes: [...info.routes].sort().join(', ') })
+  }
+
+  for (const cell of registry.keys()) {
+    if (!cells.has(cell)) {
+      fail(problems, 'EMIT_CELL_STALE',
+        `出参登记表里的 ${cell} 在契约里已经不是管理端响应的枚举格了：改名/删格都要同步登记（留着它，`
+        + '闸门会继续为一个不存在的坐标判值域，而真那一格仍然没人管）')
+    }
+  }
+  // 调用点上的键必须登记过：没登记的键在**运行时**是 domainOfEmitted 直接 500（fail-closed），
+  // 但门禁这一侧看不见的话，一次拼写错误就能带着"全绿"上线，然后在第一次真打到那一页时炸。
+  // 这一条与 EMIT_CELL_STALE 是一对：那边管"登记了没人发"，这边管"发了没登记"。
+  for (const cell of sites.keys()) {
+    if (!registry.has(cell)) {
+      fail(problems, 'EMIT_CALLSITE_UNREGISTERED',
+        `rest/admin 里有调用点按 "${cell}" 过闸，但出参登记表里没有这一格：运行时它必然 500（闸门只认识登记过的格），`
+        + `而门禁全绿——键拼错了。登记在册的键：${[...registry.keys()].sort().join(', ')}`)
+    }
+  }
+
+  return {
+    skipped: false, reason: '', problems,
+    cells: cells.size, gated, declaredAbsent, registered: registry.size,
+    callSites: sites.size, fieldGaps: fieldGaps.size,
+    table,
+  }
+}
+
 function walkJava(dir) {
   if (!existsSync(dir)) return []
   const out = []
@@ -1305,6 +1594,7 @@ async function main() {
   const requireBackend = process.argv.includes('--require-backend')
   const asJson = process.argv.includes('--json')
   const listQuery = process.argv.includes('--list-query')
+  const listEmit = process.argv.includes('--list-emit')
   const { doc, operations } = await loadContract()
   const contractByPath = contractIndex(operations)
   const client = collectClientSide(contractByPath)
@@ -1722,6 +2012,10 @@ function sameTemplate(left, right) {
   const queries = checkAdminQueryParams(doc, backend.status === 'OK', process.argv.includes('--probe-nonadmin'))
   problems.push(...queries.problems)
 
+  // ==================== H 段：契约出参枚举格 ⇄ 服务端登记 ⇄ 调用点出口 ⇄ 前端"不发"登记 =========
+  const emissions = checkAdminEmittedDomains(doc, backend.status === 'OK')
+  problems.push(...emissions.problems)
+
   const summary = {
     contractOperations: operations.size,
     contractPaths: contractByPath.size,
@@ -1743,6 +2037,11 @@ function sameTemplate(left, right) {
     b2: backend.status === 'SKIP'
       ? { status: 'SKIP' }
       : { operations: operations.size, unbacked: unbacked.length, ceiling: BACKEND_MISSING_MAXIMUM },
+    // H 段读数同理由门禁自己产（登记/接线/省略三态各一格），将来要钉棘轮不必有人抄数字
+    emissionCells: emissions.skipped
+      ? { status: 'SKIP', reason: emissions.reason, contractCells: emissions.cells }
+      : { contractCells: emissions.cells, registered: emissions.registered, callSites: emissions.callSites,
+        gated: emissions.gated, declaredAbsent: emissions.declaredAbsent, fieldGaps: emissions.fieldGaps },
     problems: problems.length,
   }
 
@@ -1789,6 +2088,19 @@ function sameTemplate(left, right) {
           console.log(`[check-contract-sync]   · ${line} —— 契约里说不出这枚参数（只测量）`)
         }
         for (const line of queries.probe.noHandler) console.log(`[check-contract-sync]   · ${line} —— 整条路由无处理器`)
+      }
+    }
+    if (emissions.skipped) {
+      console.log(`[check-contract-sync] H 出参值域闸：SKIP —— ${emissions.reason}；**不得视为通过**`)
+    } else {
+      console.log(`[check-contract-sync] H 出参值域闸：契约派生 ${emissions.cells} 枚管理端响应枚举格`
+        + `（全部 2xx 动词、含写回执）、登记 ${emissions.registered} 枚、有调用点 ${emissions.callSites} 枚、`
+        + `过闸 ${emissions.gated} 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、`
+        + `登记"根本不发" ${emissions.declaredAbsent} 枚（前端 field 缺口在册 ${emissions.fieldGaps} 条）`)
+      if (listEmit) {
+        for (const row of emissions.table) {
+          console.log(`[check-contract-sync]   · ${row.cell} —— ${row.verdict} [${row.routes}]`)
+        }
       }
     }
   }

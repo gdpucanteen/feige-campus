@@ -94,7 +94,8 @@ public class V2AdminVerificationController {
      * {@code version} 是审核命令的乐观锁前提（契约请求体未携带，客户端必须从本视图回填），
      * 其余字段对齐契约 {@code StudentVerification}。
      */
-    public record VerificationView(String id, String status, String studentNumberMasked, String tenantId,
+    public record VerificationView(String id, String status, String studentNumberMasked, String verificationType,
+                                   String tenantId,
                                    Instant submittedAt, Instant reviewedAt, String reviewerId, String reviewNote,
                                    String rejectReason, String revokeReason, long version) {
     }
@@ -219,14 +220,20 @@ public class V2AdminVerificationController {
     }
 
     private static VerificationView toView(StudentVerification v) {
-        return new VerificationView(v.verificationId().value(), v.status().name(), v.maskedStudentNumber(),
+        return new VerificationView(v.verificationId().value(),
+                AdminStateVocabulary.requireEmitted("StudentVerification.status", v.status().name(), v.verificationId()),
+                v.maskedStudentNumber(),
+                AdminStateVocabulary.emitOrOmit("StudentVerification.verificationType",
+                        v.verificationType() == null ? null : v.verificationType().name()),
                 V2Wire.tenant(v.schoolId()), v.submittedAt(), v.reviewedAt(),
                 v.reviewerId() == null ? null : v.reviewerId().value(), v.reviewReason(), null,
                 v.revokeReason(), v.version());
     }
 
     private static AccessPolicyView toView(SchoolAccessPolicy policy) {
-        return new AccessPolicyView(V2Wire.tenant(policy.schoolId()), policy.mode().name(), policy.studentVerificationEnabled(),
+        return new AccessPolicyView(V2Wire.tenant(policy.schoolId()),
+                AdminStateVocabulary.requireEmitted("SchoolAccessPolicy.mode", policy.mode().name()),
+                policy.studentVerificationEnabled(),
                 policy.policyVersion(), policy.updatedBy() == null ? null : policy.updatedBy().value(),
                 policy.updatedAt());
     }

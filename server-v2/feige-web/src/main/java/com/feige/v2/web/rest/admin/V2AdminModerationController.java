@@ -101,7 +101,9 @@ public class V2AdminModerationController {
         var entry = adminAudit.record(actor, auditAction(body.action()), "content", result.contentId(),
                 body.reason(), null, null, contentOutcome(result), V2AdminRequests.clientIp(request),
                 TraceIdFilter.of(request));
-        return new ActionReceipt(result.contentId().value(), body.action().name(), "APPLIED", entry.id().value(),
+        return new ActionReceipt(result.contentId().value(), body.action().name(),
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", result.contentId()),
+                entry.id().value(),
                 V2Wire.tenant(actor.tenantId()),
                 result.requiresReview() ? "已提交复核队列" : null, entry.occurredAt());
     }
@@ -201,7 +203,9 @@ public class V2AdminModerationController {
                                         AdminAuditService.SensitiveAction action, HttpServletRequest request) {
         var entry = adminAudit.record(admin, action, "account", targetAccountId, body.reason(), null,
                 null, afterSummary, V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new ActionReceipt(targetAccountId.value(), body.action().name(), "APPLIED", entry.id().value(),
+        return new ActionReceipt(targetAccountId.value(), body.action().name(),
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", targetAccountId),
+                entry.id().value(),
                 V2Wire.tenant(targetTenantId), null, entry.occurredAt());
     }
 
@@ -263,8 +267,11 @@ public class V2AdminModerationController {
     }
 
     private static RatingView toView(CourseRating rating) {
-        return new RatingView(rating.id().value(), V2Wire.tenant(rating.tenantId()), "COURSE", rating.courseId().value(),
-                rating.accountId().value(), scoreBps(rating.score()), rating.comment(), rating.state(),
+        return new RatingView(rating.id().value(), V2Wire.tenant(rating.tenantId()),
+                AdminStateVocabulary.requireEmitted("Rating.targetType", "COURSE", rating.id()),
+                rating.courseId().value(),
+                rating.accountId().value(), scoreBps(rating.score()), rating.comment(),
+                AdminStateVocabulary.requireEmitted("Rating.state", rating.state(), rating.id()),
                 rating.createdAt());
     }
 

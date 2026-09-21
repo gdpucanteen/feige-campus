@@ -3025,6 +3025,10 @@ components:
       type: string
       enum: [DRAFT, UNDER_REVIEW, PUBLISHED, HIDDEN, DELETED, ARCHIVED]
       description: "content.state 的全部可写值（feige-content/ContentStatus）。UNDER_REVIEW 就是送审队列（reviewOnly 的那一格）；HIDDEN=下架/折叠，ARCHIVED=归档，DRAFT 含未送审草稿"
+    AdminContentKind:
+      type: string
+      enum: [POST, LOST_AND_FOUND, REPOST, POLL, ANNOUNCEMENT, DRAFT]
+      description: "content.kind 的全部可写值（feige-content/ContentType，逐字同序）。故意不复用上面的 ContentKind：那是公开读路径折叠过的词汇——LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 在 V2ContentController#kindOf 里并入 POST，而审核台必须看得见「这是一条草稿」「这是一条校方公告」，折叠等于替管理员抹掉条目的性质。反向也不等：ContentKind 里的 PHOTO/QUESTION/ANSWER/SECONDHAND/ERRAND 五格内容域今天发不出来（前三个未登记类型与审核口径，后两个归属交易域），拿它当管理端的值域就是一枚永远筛不中、也永远对不上的枚举位。值域本身不受 DB 约束（列是 VARCHAR(24)，全库无 CHECK/ENUM 列类型），由交付层在下发之前逐格判：域外值 500 并点名那一行"
     AdminAnnouncementState:
       type: string
       enum: [DRAFT, PUBLISHED, EXPIRED, WITHDRAWN]
@@ -4370,7 +4374,7 @@ components:
         contentId: { $ref: '#/components/schemas/UuidV7' }
         tenantId: { $ref: '#/components/schemas/TenantId' }
         tenantName: { type: string, maxLength: 64 }
-        kind: { $ref: '#/components/schemas/ContentKind' }
+        kind: { $ref: '#/components/schemas/AdminContentKind' }
         state: { $ref: '#/components/schemas/AdminContentState' }
         pinned: { type: boolean, description: "content.pinned 标志位（V1 列）。置顶不是状态：置顶行的 state 仍是 PUBLISHED/UNDER_REVIEW，所以审核台要按这一格决定给「置顶」还是「取消置顶」" }
         collapsed: { type: boolean, description: "content.collapsed 标志位（V12 列）。举报联动折叠与管理员折叠都不改 state，同理决定给「折叠」还是「取消折叠」" }
