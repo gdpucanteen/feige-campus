@@ -1,0 +1,3 @@
+旧: 1 处 → scoreBps=1000
+新: 3 处 → creditBps=100, scoreBps=1000, scoreBps=1000
+  对账：期望 creditBps=100, scoreBps=1000, scoreBps=1000 ⇒ 逐条一致

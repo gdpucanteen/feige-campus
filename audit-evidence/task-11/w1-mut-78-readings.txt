@@ -1,0 +1,20 @@
+锚点 1 次 · S1 · V2Wire.java
+锚点 1 次 · S2 · openapi.yaml
+锚点 1 次 · S3 · V2AdminReadController.java
+锚点 1 次 · S4 · index.vue
+锚点 1 次 · S5 · V2AdminReadController.java
+锚点 1 次 · S6 · openapi.yaml
+锚点 1 次 · S6 · openapi.yaml
+锚点 1 次 · S7 · check-contract-sync.mjs
+编号   | 变异                                                         | 期望点名（✕=不许出现）                                         | 结果             | 备注                                
+S0   | （对照）未变异：绿树 + 四个读数逐项对死，否则后面每条"抓到了"都不作数                      | 折算口径：服务端比对成功 2 处 + 认出 3 处其中比上契约 3 处 + 内联折算 0 处       | 抓到             | 退出码 0                             
+S1   | V2Wire.creditBps 把 ×100 写成 ×10000（§76 那个真缺陷的形状）            | SCALE_MULTIPLIER_MISMATCH + Course.creditBps + ×100  | 抓到             | 退出码 1                             
+S2   | 契约 description 把 评分×1000 改成 ×100（漂移发生在契约那一侧）               | Rating.scoreBps + SCALE_MULTIPLIER_MISMATCH + SCALE_PAGE_MISMATCH | 抓到             | 退出码 1；常驻串 Rating.scoreBps         
+S3   | 视图里不走 V2Wire，自己写 movePointRight（折算第二次被各写一遍的现场形状）           | SCALE_INLINE_CONVERSION + Course.creditBps           | 抓到             | 退出码 1                             
+S4   | 页面把 scoreBps 按 100 除（后端与契约都对，页面上仍是错数）                      | SCALE_PAGE_MISMATCH + Rating.scoreBps + 100          | 抓到             | 退出码 1；常驻串 Rating.scoreBps         
+S5   | 调用点改成一个 V2Wire 里不存在的方法名（代码编得过而量具读不动 ⇒ 量具坏）                 | SCALE_WIRE_METHOD_UNREADABLE                         | 抓到             | 退出码 1                             
+S6   | 两枚 ×N 从契约 description 里拿掉（分母塌成 0 ⇒ 必须红，不许"没东西可比"当通过）       | SCALE_CUT_INERT                                      | 抓到             | 退出码 1                             
+S7   | 是量具的量具：页面正则收窄回早期写法（[^,()]）——不许判红，但读数必须掉                    | 认出 1 处其中比上契约 1 处 ✕认出 3 处                             | 抓到             | 退出码 0                             
+
+抓到 8/8（本轮跑了 8 条，清单共 8 条）；探针异常 0；含常驻点名的 2 条
+[对照] S0 已跑，点名按"绿树里没有、变异后才有"校准

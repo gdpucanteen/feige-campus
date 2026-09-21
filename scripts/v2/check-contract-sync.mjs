@@ -20,11 +20,15 @@
  *   （不看形状，只看读没读 ⇒ 一枚退回裸 string 的 state 躲得过 F 却躲不过 G，两段互为补集）；
  *   G 还含两条反向（契约外参数、登记表与现实的错位）与一格**路径变量 ↔ URI 模板**对账（不读契约）
  *   H 管理端**出参**枚举格：契约声明的响应值域 ⇄ 服务端值域登记 ⇄ 调用点出口 ⇄ 前端"不发"登记
- *   （G 管进来，H 管出去；H 的出口模式取契约的 required，不许由人手工挑）。H 有两刀：
+ *   （G 管进来，H 管出去；H 的出口模式取契约的 required，不许由人手工挑）。H 有四刀：
  *     第一刀按**格**问"这一格有人判吗"，分母含行内一层 $ref（嵌在行里的子对象同样发给页面）；
  *     第二刀按**发射点**问"每一处发它的地方都判了吗"——把契约行按"分量集⊆行属性集"反查到
  *     Java 视图形状（类名靠不住：四枚行视图在两个控制器里重名而形状不同），再逐处 new R(...)
  *     的实参区间查这一枚键。一处接闸 + 一处裸发在第一刀是全绿，这就是 §74.7 登记的那一格。
+ *     第三刀问"必发的格带着值到场了吗"（值域与到场是两件事：§75 那枚 author 空壳发的是合法值）；
+ *     第四刀问"倍率三方说得一样吗"——契约 description 的 ×N ⇄ 发射槽位（可回看到局部变量赋值右侧）
+ *     ⇄ V2Wire 方法体的 movePointRight(k) ⇄ 页面 formatBps(格, 除数)。§76 那两枚 ×10000 就漏在
+ *     "值域判得出越界、判不出两处同不同"这一缝里，而且落在可选格上（第三刀按 required 走，不访问它）。
  *
  * 用法：
  *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json]
@@ -1334,6 +1338,8 @@ function checkAdminQueryParams(doc, backendReady, measureNonAdmin) {
  */
 const VOCABULARY_FILE = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'admin', 'AdminStateVocabulary.java')
 const ADMIN_REST_DIR = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'admin')
+/** 折算的唯一出处（§76 把两族 ×N 收进来的那个文件）；第四刀拿它的**方法体**当事实源。 */
+const WIRE_FILE = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'V2Wire.java')
 
 /** 就地解引用：$ref 落到 components.schemas，非 $ref 的节点原样返回（内联对象也算一个 schema）。 */
 function contractEmissionDeref(doc, node) {
@@ -1360,10 +1366,20 @@ function collectContractEmissionCells(doc, problems) {
   const rows = new Map()
   /** 一枚行 schema 进索引：属性全集、其中的枚举行号、出现在哪些路由上。 */
   const noteRow = (index, name, schema, route) => {
-    const cur = index.get(name) ?? { props: new Set(), enums: new Set(), req: new Set(), routes: new Set(), hosts: new Set() }
+    const cur = index.get(name) ?? {
+      props: new Set(), enums: new Set(), req: new Set(), routes: new Set(), hosts: new Set(),
+      scales: new Map(), scaledBy: new Set(),
+    }
     for (const prop of Object.keys(schema.properties ?? {})) {
+      const target = contractEmissionDeref(doc, schema.properties[prop])
       cur.props.add(prop)
-      if (Array.isArray(contractEmissionDeref(doc, schema.properties[prop])?.enum)) cur.enums.add(prop)
+      if (Array.isArray(target?.enum)) cur.enums.add(prop)
+      // 名字带倍率后缀的格：契约说了 ×N 的进第四刀分母，没说的只进"缺口"读数（不判红，见 SCALE_UNDECLARED）
+      if (SCALED_SUFFIX.test(prop)) {
+        const declared = DECLARED_SCALE.exec(String(target?.description ?? ''))
+        if (declared) cur.scales.set(prop, Number(declared[1]))
+        else cur.scaledBy.add(prop)
+      }
     }
     // 契约的 required 清单（含非枚举格）：第三刀"必发的格必须有值到场"的分母由这里派生
     for (const prop of Array.isArray(schema.required) ? schema.required : []) {
@@ -1532,6 +1548,80 @@ function splitTopLevel(text) {
  * 所以同一刀还配了 {@link nullableHelpersInFile}：按声明体判，与名字无关。两者取并集。
  */
 const NULLABLE_READ = /\b(?:field|instant|longField|integer|boolField|booleanField)\(\s*row\s*,|\?\s*null\s*:|\.orElse\(\s*null\s*\)/
+
+/**
+ * 第四刀（折算口径）的三面事实源。
+ *
+ * <p>为什么单独一刀：值域闸判得出"这一格越界没有"，判不出"服务端乘的是不是一千、页面除的是一千还是
+ * 一万"。§76 那两枚 ×10000（{@code Rating.scoreBps} 与 {@code Course.creditBps}）都是这么来的，
+ * 而且都在**可选格**上——第三刀按契约 required 走分母，压根不访问它们，所以当时只能靠手抓。
+ */
+const SCALED_SUFFIX = /(Bps|Basis|BasisPoints|Minor)$/
+const DECLARED_SCALE = /×\s*(\d{2,7})/
+const VIA_WIRE = /\bV2Wire\s*\.\s*(\w+)\s*\(/
+const MOVE_POINT = /movePoint(Right|Left)\s*\(\s*(\d+)\s*\)/
+/**
+ * 页面把线上的整数除回可读值：{@code formatBps(asRow(row).creditBps, 100)}。
+ *
+ * <p>第一个实参里允许有括号（{@code asRow(row).creditBps} 就是页面里的真写法），只不许有逗号——
+ * 一有逗号就跨到下一个实参去了。反面实测：早期写成 `[^,()]*?` 时三处只认出一处，
+ * 而"认出一处"照样过掉 inert 那枚哨兵（见 §78.3），所以通过行里把"认出几处 / 比上几处"两个数都打出来。
+ */
+const PAGE_DIVIDE = /formatBps\(\s*[^,]*?\.(\w+)\s*,\s*(\d+)\s*\)/g
+
+/**
+ * {@code V2Wire} 里每一枚折算方法实际乘了多少（{@code movePointRight(k)} ⇒ 10^k）。
+ *
+ * <p>取**方法体**而不是注释：{@code stripComments} 先过一遍，否则 javadoc 里那句
+ * "倍数写岔过一次（×10000 那条…）"会被读成这一枚方法就是 ×10000——历史上确实岔过，
+ * 但判据要问的是现在。认不出倍数的方法（{@code tenant} 那类只做字符串化）记 null，
+ * 由调用方退回"判不了"，绝不当成一致。
+ */
+function wireScaleMethods(problems) {
+  const out = new Map()
+  if (!existsSync(WIRE_FILE)) {
+    fail(problems, 'SCALE_WIRE_FILE_MISSING', `折算的单一出处读不到：${relative(REPO, WIRE_FILE)}`)
+    return out
+  }
+  const source = stripComments(readFileSync(WIRE_FILE, 'utf8'))
+  for (const match of source.matchAll(/\bstatic\s+[\w<>,.\[\]?\s]+?\s(\w+)\s*\(([^)]*)\)\s*\{/g)) {
+    const brace = match.index + match[0].length - 1
+    const end = endOfBalanced(source, brace)
+    if (end < 0) continue
+    const body = source.slice(brace + 1, end)
+    const move = MOVE_POINT.exec(body)
+    let multiplier = null
+    let moveText = ''
+    if (move) {
+      const digits = Number(move[2])
+      multiplier = move[1] === 'Right' ? 10 ** digits : 10 ** -digits
+      moveText = move[0]
+    }
+    out.set(match[1], { multiplier, moveText, body: body.replace(/\s+/g, ' ').trim().slice(0, 120) })
+  }
+  return out
+}
+
+/** 管理端页面里"除回可读值"的那些格：`格名 → [{文件, 除数}]`（同名格可能出现在多个页面）。 */
+function collectPageDivisors(problems) {
+  const out = new Map()
+  const adminRoot = CLIENT_ROOTS[0]
+  const files = walk(adminRoot, (name) => name.endsWith('.vue'))
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8')
+    for (const match of source.matchAll(PAGE_DIVIDE)) {
+      const list = out.get(match[1]) ?? []
+      list.push({ file: relative(REPO, file).split(sep).join('/'), divisor: Number(match[2]) })
+      out.set(match[1], list)
+    }
+  }
+  if (out.size === 0) {
+    fail(problems, 'SCALE_PAGE_SCAN_EMPTY',
+      `管理端页面里一枚 formatBps(格, 除数) 都没读到（扫了 ${files.length} 份 .vue）：`
+      + '要么页面改了写法、要么 PAGE_DIVIDE 这个量具塌了——两种都会让"除数与契约一致"这句变成空话')
+  }
+  return out
+}
 
 /**
  * 本文件里声明的、**声明体自己写着可能返回 null** 的静态 helper 名。
@@ -1930,6 +2020,107 @@ function checkAdminEmittedDomains(doc, backendReady) {
     }
   }
 
+  // ---- H 的第四刀：折算口径三向对账（契约 description 的 ×N ⇄ 发射槽位 ⇄ V2Wire 方法体 ⇄ 页面除数）
+  // 值域闸只问"这一格越界没有"，不问"服务端乘的是不是一千、页面除的又是一千还是一万"。§76 那两枚 ×10000
+  // 正是从这一缝里漏出去的，而且都落在**可选格**上——第三刀按契约 required 走分母，根本不访问它们。
+  const wire = wireScaleMethods(problems)
+  const pageDivisors = collectPageDivisors(problems)
+  // 页面上"除回可读值"一共认出了几处、其中比上契约的几处——两个数一起打，只报后者会把
+  // "量具认不出"读成"没有这种东西"（本轮实测：正则收窄时三处只认一处，比上的那 1 处照样过哨兵）
+  const scalePageHits = [...pageDivisors.values()].reduce((sum, list) => sum + list.length, 0)
+  let scaleJudged = 0
+  let scalePageJudged = 0
+  let scaleInline = 0
+  let scaleUndeclared = 0
+  const scaleNotes = []
+  for (const [rowName, row] of [...rows.entries()].sort()) {
+    scaleUndeclared += (row.scaledBy?.size ?? 0)
+    for (const [prop, declared] of [...(row.scales ?? new Map()).entries()].sort()) {
+      const cell = `${rowName}.${prop}`
+      let compared = 0
+      for (const shape of faces.shapes.filter((s) => [...s.names].every((c) => row.props.has(c)) && s.names.has(prop))) {
+        const slot = shape.components.findIndex((c) => c.name === prop)
+        for (const site of faces.sites) {
+          if (site.file !== shape.file || site.record !== shape.record) continue
+          if (slot < 0 || site.args.length !== shape.components.length) continue
+          const expr = site.args[slot]
+          const hoisted = nearestAssignment(faces, shape.file, site.at, expr)
+          const judged = hoisted ?? expr
+          const viaWire = VIA_WIRE.exec(judged)
+          if (!viaWire) {
+            if (MOVE_POINT.test(judged)) {
+              scaleInline += 1
+              fail(problems, 'SCALE_INLINE_CONVERSION',
+                `${cell} 在 ${shapeLabel(shape)} 的槽位上自己写着折算算术 "${judged.slice(0, 90)}"：`
+                + '折算必须收进 V2Wire 的单一出处——同一枚契约格在两条路上各乘一次时，值域闸只看得见'
+                + '"越界没有"，看不见"两处同不同"（§76 的 ×10000 就是这个形状：列表乘一万、详情乘一千）')
+            } else {
+              scaleNotes.push(`${cell} 的槽位是 "${expr.slice(0, 60)}"`
+                + (hoisted ? `（赋值右侧 "${judged.slice(0, 60)}"）` : '')
+                + `（${shapeLabel(shape)}）：既没认出 V2Wire 折算也不含 movePoint*，这一格本刀判不了，不计入通过`)
+            }
+            continue
+          }
+          const method = wire.get(viaWire[1])
+          if (!method) {
+            fail(problems, 'SCALE_WIRE_METHOD_UNREADABLE',
+              `${cell} 由 V2Wire.${viaWire[1]}() 供值，但 V2Wire.java 里读不出那一枚方法的体：`
+              + '代码编得过而量具读不动，就是量具坏了（不是这一格没问题）')
+            continue
+          }
+          if (method.multiplier === null) {
+            scaleNotes.push(`${cell} 由 V2Wire.${viaWire[1]}() 供值，而那个方法体里没有 movePoint*（原样透传）：`
+              + `契约声明的是 ×${declared} ⇒ 判不了，不计入通过`)
+            continue
+          }
+          compared += 1
+          if (method.multiplier === declared) {
+            scaleJudged += 1
+            continue
+          }
+          fail(problems, 'SCALE_MULTIPLIER_MISMATCH',
+            `${cell} 契约 description 声明 ×${declared}，而 V2Wire.${viaWire[1]}() 实际是 ${method.moveText}`
+            + `（= ${method.multiplier}；体：${method.body}）：上线口径与契约不符——`
+            + `页面按 ×${declared} 除回去会把值读偏 ${method.multiplier / declared} 倍`
+            + '（§76 那枚 4.5 星发成 45000 就是这条，只是当时没人判得出来）')
+        }
+      }
+      if (compared === 0) {
+        scaleNotes.push(`${cell} 没定位到任何"由 V2Wire 折算并比对成功"的发射点（载体形状 `
+          + `${faces.shapes.filter((s) => s.names.has(prop)).length} 条）：这一枚折算格今天没人判`)
+      }
+      // 页面那一侧：除数与契约不符时，用户在页面上看到的数就是偏的，而后端一切读数全对。
+      for (const hit of pageDivisors.get(prop) ?? []) {
+        scalePageJudged += 1
+        if (hit.divisor !== declared) {
+          fail(problems, 'SCALE_PAGE_MISMATCH',
+            `${cell} 契约声明 ×${declared}，而 ${hit.file} 里 formatBps(…, ${hit.divisor}) 除的是 ${hit.divisor}：`
+            + `页面把这一格读成 ${(declared / hit.divisor).toFixed(4)} 倍的样子——`
+            + '服务端与契约都对了也没用，这一格在页面上仍然是错的')
+        }
+      }
+    }
+  }
+  // 页面上除了一枚契约没声明倍率的格：不判红（"契约没写"不等于"页面写错"），但必须数出来——
+  // 否则"页面除数全部一致"这句话只对已经声明的那两格成立，读者会以为整面都判过了。
+  const declaredProps = new Set([...rows.values()].flatMap((r) => [...(r.scales ?? new Map()).keys()]))
+  for (const [prop, hits] of [...pageDivisors.entries()].sort()) {
+    if (declaredProps.has(prop)) continue
+    scaleNotes.push(`页面用 formatBps(<${prop}>, ${[...new Set(hits.map((h) => h.divisor))].join('/')}) 除这一格，`
+      + `而契约的 description 没写 ×N（${hits.map((h) => h.file).join(' / ')}）：本刀判不了，不计入通过`)
+  }
+  // 量具的量具：这一刀必须至少真比过服务端与页面各一枚，否则"0 项红"只是扫描塌了。
+  if (scaleJudged === 0) {
+    fail(problems, 'SCALE_CUT_INERT',
+      `服务端一侧一枚折算都没比对成功（认出 V2Wire 方法 ${wire.size} 枚、契约声明倍率的格 0 枚对上）：`
+      + '不是"口径都一致"，是判据没跑起来——先查 DECLARED_SCALE / VIA_WIRE / nearestAssignment')
+  }
+  if (scalePageJudged === 0) {
+    fail(problems, 'SCALE_CUT_INERT',
+      `页面一侧一枚除数都没比对成功（读到 formatBps 的格 ${pageDivisors.size} 枚、其中契约声明过倍率 0 枚）：`
+      + '同上，这句"0 项红"不作数')
+  }
+
   return {
     skipped: false, reason: '', problems,
     cells: cells.size, gated, declaredAbsent, registered: registry.size,
@@ -1938,6 +2129,7 @@ function checkAdminEmittedDomains(doc, backendReady) {
     gapShapeNotes,
     presentGated, presentTyped, presentBare, presentOpaque, presentUnlocated, presentNotes,
     presentViaNullableHelper, nullableHelpers: helperNames,
+    scaleJudged, scalePageJudged, scalePageHits, scaleInline, scaleUndeclared, scaleNotes,
     table,
   }
 }
@@ -2412,7 +2604,11 @@ function sameTemplate(left, right) {
         presentUnlocated: emissions.presentUnlocated,
         presentViaNullableHelper: emissions.presentViaNullableHelper,
         presentNotes: emissions.presentNotes.length,
-        nullableHelpers: emissions.nullableHelpers.length },
+        nullableHelpers: emissions.nullableHelpers.length,
+        scaleJudged: emissions.scaleJudged, scalePageJudged: emissions.scalePageJudged,
+        scalePageHits: emissions.scalePageHits,
+        scaleInline: emissions.scaleInline, scaleUndeclared: emissions.scaleUndeclared,
+        scaleNotes: emissions.scaleNotes.length },
     problems: problems.length,
   }
 
@@ -2478,6 +2674,16 @@ function sameTemplate(left, right) {
       // 认null helper 的按声明体那一支单独打印：它今天认出几枚是可数的，认出 0 枚就该红（见 PRESENT_HELPER_SCAN_EMPTY）
       console.log(`[check-contract-sync]   按声明体认可空的 helper ${emissions.nullableHelpers.length} 枚：`
         + `${emissions.nullableHelpers.join(', ')}（必发格里由它们供值 ${emissions.presentViaNullableHelper} 处）`)
+      // 第四刀数的是"倍率"这一层：服务端乘的、契约说的、页面除的三方各比对了多少，与到场与否无关
+      console.log(`[check-contract-sync]   折算口径：服务端比对成功 ${emissions.scaleJudged} 处、`
+        + `页面 formatBps 认出 ${emissions.scalePageHits} 处其中比上契约 ${emissions.scalePageJudged} 处、`
+        + `视图里内联折算 ${emissions.scaleInline} 处（必须 0）、`
+        + `名字带倍率后缀而契约未声明 ×N ${emissions.scaleUndeclared} 枚（判不了不算通过）`)
+      if (listEmit) {
+        for (const note of emissions.scaleNotes) {
+          console.log(`[check-contract-sync]   · 提示 ${note}`)
+        }
+      }
       if (listEmit) {
         for (const note of emissions.presentNotes) {
           console.log(`[check-contract-sync]   · 提示 ${note}`)
@@ -2485,9 +2691,10 @@ function sameTemplate(left, right) {
         for (const note of emissions.gapShapeNotes) {
           console.log(`[check-contract-sync]   · 提示 ${note}`)
         }
-      } else if (emissions.presentNotes.length + emissions.gapShapeNotes.length > 0) {
-        console.log(`[check-contract-sync]   （另有 ${emissions.presentNotes.length} 条"判不了"提示与 `
-          + `${emissions.gapShapeNotes.length} 条"登记不发但形状在场"提示，--list-emit 展开；两条都不计入通过）`)
+      } else if (emissions.presentNotes.length + emissions.gapShapeNotes.length + emissions.scaleNotes.length > 0) {
+        console.log(`[check-contract-sync]   （另有 ${emissions.presentNotes.length} 条"判不了"提示、`
+          + `${emissions.gapShapeNotes.length} 条"登记不发但形状在场"提示、${emissions.scaleNotes.length} 条折算提示，`
+          + '--list-emit 展开；三条都不计入通过）')
       }
       if (listEmit) {
         for (const row of emissions.table) {
