@@ -3,7 +3,9 @@
 ```text
 agent: E
 base_sha: 9389610e32742cd28a533eaf3e7e959d7bce6eb2 (codex/v2-foundation HEAD)
-head_sha: 见 §提交记录（codex/v2-agent-e 上共 4 个提交，最终 head 以 git log 为准）
+head_sha: de7272b4 之后由本报告修正提交收口（codex/v2-agent-e 共 6 个提交：
+          5a70ee06 → 70d2626f → 2e2994c3 → 69dd5ee7 → de7272b4 → 本条），
+          最终 head 以 `git log codex/v2-agent-e` 为准
 scope: 交付审查 §6.2 Agent E——Task 3/14/15/16/17 的数据库与切换链路；
        V2 Flyway、schema catalog、切换脚本、数据库运行手册（独占修改权）
 ```
