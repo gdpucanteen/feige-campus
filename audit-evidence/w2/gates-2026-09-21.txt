@@ -291,3 +291,31 @@ V27 头注释插一行丢 -- 前缀（——⇒ …） → R3 点名"V27 第 28 
 挪走 V21__errand_order_paid_at.sql   → problems:2（R1 版本缺口 + R2 孤儿回滚 U21），exit=1
 全部还原                              → problems:0，通过
 （对照：第一版判据未锚定行首时对真目录报 339 条，全是 COMMENT '中文列说明' 这类合规行。）
+
+================================================================================
+J 段：第八轮（用例调用点清点），主工作树 @ a772a234，只读测量、未跑构建
+================================================================================
+
+--- J1 命令形状（可复现） ---
+cd server-v2 && for m in consumePaymentSucceeded recordSettlementResult dueTimeouts applyTimeout returnGoods; do
+  grep -rn "$m" --include=*.java */src/main | grep -v "application/\(Trade\|Errand\)ApplicationService.java"; done
+→ 五个名字在 main 侧全部零命中（唯一一条是 SecondhandOrder:331 的 javadoc 引用 applyTimeout）。
+读法：用**裸方法名**而不是 ".method(" 去搜——跨行调用（trades\n    .applyTimeout(）会让点号形状漏判。
+
+--- J2 事件侧 ---
+grep -rn "payment.succeeded|secondhand.|errand." feige-bootstrap/src/main
+  → 只有 TradeOrderNotificationHandler（消费交易事件发通知），没有任何处理器把
+    payment.succeeded / refund.succeeded 转给 commerce。
+
+--- J3 路由面 ---
+契约 /api/v2/errand/* 共 7 条（orders、{id}/accept|pickup|deliver|complete|cancel、riders/me[/eligibility]）
+后端 @*Mapping 共 5 条动作 + 列表：逐条对齐，无 /orders/{id} 详情路由（两侧一致 ⇒ 不是断链）。
+契约 /api/v2/secondhand/orders/{id}/return 不存在 ⇒ returnGoods 既无调用方也无入口。
+
+--- J4 权限面对齐 ---
+grep -n "authorize" ErrandOrder.java SecondhandOrder.java
+  跑腿：authorizeRider(344,352) / authorizePublisherOrAdmin(365,431) / authorizeAdminOrSystem(453,463,476)
+  二手：authorizePartyOrAdmin(431,459,474,496,560,577,589) / authorizeReceipt
+  ⇒ 每个写动作两侧都有把门点，位置都在聚合里。
+
+本轮不跑 mvn / spotbugs：Java 侧零改动（只写证据与台账）。
