@@ -15,7 +15,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
-import { capabilityGap } from './capability'
+import { allCapabilityGaps, capabilityGap } from './capability'
 import {
   ACTIVITY_STATE_DOMAIN,
   ANNOUNCEMENT_STATE_DOMAIN,
@@ -30,10 +30,27 @@ import {
 } from './format'
 
 const PAGE_GAPS: ReadonlyArray<{ dir: string; key: string; note: string }> = [
-  // 两条都在册：页面只有一个 LOCAL_FILTER 开关（任一条没落到服务端就整页按本地筛算），
-  // 但每一枚键都要各自被认领 —— 摘掉任一条登记都必须同时改掉页面的谓词与口径文案。
+  // 今天只剩 users 一条，而且是"决定长期留着"的那一条（掩码列不许 LIKE）：
+  // 页面只有一个 LOCAL_FILTER 开关，但每一枚键都要各自被认领 ——
+  // 摘掉任一条登记都必须同时改掉页面的谓词与口径文案。
   { dir: 'users', key: 'GET /api/v2/admin/users#keyword', note: '不按 keyword' },
-  { dir: 'users', key: 'GET /api/v2/admin/users#verification', note: 'keyword/verification' },
+]
+
+/**
+ * 登记了 filter 缺口、但**根本没有页面来挂开关**的那一类（台账 §72）。
+ *
+ * 为什么允许存在：filter 类的语义是"这一枚查询参数服务端不参与查询"，与"有没有页面"是两件事。
+ * stats/overview 连页面都还没建，但契约已经声明了 topN——不给它登记，门禁 G 段就只能报红，
+ * 而红在这里的唯一出路会变成"偷偷把这枚参数从契约里删掉"，那是把未决口径抹平，不是解决。
+ *
+ * 为什么每一条都要写理由：不写理由的"没人认领"与"忘了挂开关"完全无法区分，
+ * 而后者恰恰是这条判据要抓的东西。所以这里只许登记**为什么没有页面**。
+ */
+const UNCLAIMED_FILTER_GAPS: ReadonlyArray<{ key: string; why: string }> = [
+  {
+    key: 'GET /api/v2/admin/stats/overview#topN',
+    why: '这条路由还没有页面，跨校明细的可见集口径未决 ⇒ 没有控件可挂，也不许由页面替筛',
+  },
 ]
 
 /**
@@ -83,6 +100,13 @@ const SERVER_FILTERED: ReadonlyArray<{
     // 课程的关键字搜的是 name/code 两列明文（掩码列不参与 LIKE），按回车才发请求
     dir: 'courses', key: 'GET /api/v2/admin/courses#keyword', api: 'listCourses',
     ref: 'keyword', param: 'keyword', value: '高等数学', watch: 'enter',
+  },
+  {
+    // 用户页的认证那一枚：§70 之前它能选、能改，但谓词拿一个行里根本不存在的字段比，
+    // 任何取值都只能筛出空集。现在这一格由服务端 coalesce 出来（六格恒有值），改值即重新打服务端。
+    // 同页的 keyword 仍在本地筛——两枚的处境不同，所以这里只钉 verification 这一枚。
+    dir: 'users', key: 'GET /api/v2/admin/users#verification', api: 'listAdminUsers',
+    ref: 'verificationFilter', param: 'verification', value: 'VERIFIED',
   },
 ]
 
@@ -139,6 +163,23 @@ describe('本地筛选开关（登记表驱动）', () => {
     expect(capabilityGap(key), '条目还在册 = 页面会退回本地筛').toBeUndefined()
   })
 
+  it('filter 类登记必须逐条被认领：要么某张页面挂着它的开关，要么写明为什么没有页面', () => {
+    const registered = allCapabilityGaps().filter((gap) => gap.kind === 'filter').map((gap) => gap.key).sort()
+    expect(registered, '一枚 filter 类登记都没有 = 这条判据开始空转').not.toHaveLength(0)
+    const claimed = PAGE_GAPS.map((gap) => gap.key)
+    const unclaimed = UNCLAIMED_FILTER_GAPS.map((gap) => gap.key)
+    // 两份名单重叠 = "没人认领"那一格里其实有页面在挂开关，认领关系就此变成读不出来的东西
+    expect(claimed.filter((key) => unclaimed.includes(key)), '同一枚键既被页面认领又登记为"没有页面"')
+      .toEqual([])
+    expect(registered, '登记表与认领清单不一致：多出来的那条没人挂开关也没写理由，少掉的那条页面会退回本地筛')
+      .toEqual([...claimed, ...unclaimed].sort())
+    for (const gap of UNCLAIMED_FILTER_GAPS) {
+      expect(gap.why.length, `${gap.key} 没写"为什么没有页面"`).toBeGreaterThan(8)
+      // 没人认领的那一条，notice 必须自己就说清"传了也没用"——它是这条缺口唯一的对外表述
+      expect(capabilityGap(gap.key)?.notice, `${gap.key} 的文案没落在登记表里`).toBeDefined()
+    }
+  })
+
   /**
    * 每一枚服务端化的筛选都要**真的重新打一次服务端**，而且带的是那枚参数。
    * 少这一条断言，把下拉接成一个纯摆设（改值不发请求）也能全绿 —— 台账 §45 就是这么被蒙过去的。
@@ -149,7 +190,9 @@ describe('本地筛选开关（登记表驱动）', () => {
     await flushPromises()
     const apiFn = mockAdminApi[api as keyof typeof mockAdminApi]
     const before = apiFn.mock.calls.length
-    expect(wrapper.vm.list.localNote.value, '不该再有本地筛选口径').toBe('')
+    // 口径文案可以还在（同一页可能有另一枚参数仍在本地筛，例如 users 的 keyword），
+    // 但**不许再提这一枚参数**：提了就是页面仍按它在浏览器里筛。
+    expect(wrapper.vm.list.localNote.value, `${param} 仍被说成本地筛选`).not.toContain(param)
 
     wrapper.vm[ref as 'stateFilter'] = value
     await flushPromises()
@@ -182,7 +225,7 @@ describe('下拉里的值 = 契约值域（台账 §69）', () => {
     { dir: 'feedback', values: ['', ...FEEDBACK_STATE_DOMAIN] },
     // 订单页有两枚下拉：业务来源 + 状态并集
     { dir: 'orders', values: ['', ...ORDER_BIZ_TYPE_DOMAIN, '', ...ORDER_STATE_DOMAIN] },
-    // 用户页那枚（按住的）下拉也照样钉值域：按住不等于可以随便写候选值
+    // 用户页那枚（§70 起走服务端筛选）下拉也照样钉值域：值域对不对与它走不走服务端是两件事
     { dir: 'users', values: ['', ...VERIFICATION_STATUS_DOMAIN] },
   ]
 
@@ -254,40 +297,58 @@ describe('值域数组 = 契约上的字面量副本', () => {
     expect([...ARRAYS[name]], `${name} 与契约上的字面量不一致`).toEqual(values)
   })
 })
+
 /**
- * 用户页的两枚筛选是这一轮里唯一还留在本地的一对，而且两枚的处境不同：
- * keyword 行里就有（昵称/掩码手机号/ID 都能比），verification 行里根本没有——
- * 所以前者照常可用、后者整枚按住。这条判据钉的就是"按住的那一枚确实按住了、没被按住的没被误按"。
+ * 用户页那两枚筛选现在分属两侧：keyword 仍在浏览器里筛（掩码列不许 LIKE，是决定留下的那条），
+ * verification 交给服务端（§70 给了它事实源）。这一组判据钉的就是"该放的放了、该留的还留着"，
+ * 尤其是**不许在浏览器里再按 verification 筛一遍**——双层筛选会把"服务端筛错了"这件事藏起来，
+ * 而那一层已经没有任何理由存在。
  */
-describe('用户页：本地筛选与"两头都没事实"的那一枚', () => {
+describe('用户页：认证走服务端筛选、关键字仍走本地', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     for (const fn of Object.values(mockAdminApi)) fn.mockResolvedValue(EMPTY_PAGE)
   })
 
-  it('认证下拉整枚禁用，并把"行里没有这一格"的口径显示出来', async () => {
+  const row = (userId: string, nickname: string, verification: string) => ({
+    userId, tenantId: '101', nickname, phone: '138****0001', role: 'STUDENT',
+    verification, status: 'ACTIVE', registeredAt: '2026-03-01T08:30:00Z',
+  })
+  const TWO_ROWS = {
+    items: [row('0197cccc-7bbb-7ccc-8ddd-eeeeffff0001', '小明', 'VERIFIED'),
+      row('0197cccc-7bbb-7ccc-8ddd-eeeeffff0002', '小红', 'PENDING')],
+    nextCursor: null, hasMore: false,
+  }
+
+  it('认证下拉已经放开：登记表里那条已摘，页面也不再宣称"这一格两头没事实"', async () => {
     const mod = await import('../users/index.vue')
     const wrapper = mount(mod.default, createGlobalConfig())
     await flushPromises()
-    expect(wrapper.vm.VERIFICATION_HELD, '登记表里 users#verification 还在册 ⇒ 控件必须按住').toBe(true)
+    expect(wrapper.vm.VERIFICATION_HELD, '页面不该再留这个开关：条目已摘').toBeUndefined()
 
-    // 桩件把 ElSelect 渲染成 <select> 且不声明 props，:disabled 走属性透传落在这个元素上
+    // 桩件把 ElSelect 渲染成 <select> 且不声明 props，:disabled 若还在就走属性透传落在这个元素上
     const selects = wrapper.findAll('select')
     expect(selects, '用户页只该有一枚下拉（认证状态）').toHaveLength(1)
-    expect(selects[0].attributes('disabled'), '能选却永远筛不出东西 = 假可用').toBeDefined()
-    const note = wrapper.text()
-    expect(note, '文案要指名这一格两头都没事实').toContain('两头都没有')
-    expect(note).toContain('任何取值都只能筛出空集')
+    expect(selects[0].attributes('disabled'), '这一格有事实源了还按住 = 页面比服务端旧').toBeUndefined()
+    expect(wrapper.text()).not.toContain('两头都没有')
     wrapper.unmount()
   })
 
-  it('关键字框没有被一起按住：那一格行里有字段，本地筛是真的筛得动的', async () => {
+  it('换认证状态会重新打服务端，但已加载的行不在浏览器里再筛一遍', async () => {
+    mockAdminApi.listAdminUsers.mockResolvedValue(TWO_ROWS)
     const mod = await import('../users/index.vue')
     const wrapper = mount(mod.default, createGlobalConfig())
     await flushPromises()
-    const input = wrapper.find('input.v2-users__keyword')
-    expect(input.exists(), '关键字框要真的渲染出来（只挂在 vm 上是死代码）').toBe(true)
-    expect(input.attributes('disabled')).toBeUndefined()
+
+    wrapper.vm.verificationFilter = 'VERIFIED'
+    await flushPromises()
+    expect(mockAdminApi.listAdminUsers).toHaveBeenLastCalledWith(expect.objectContaining({ verification: 'VERIFIED' }))
+    expect(wrapper.vm.list.rows.value).toHaveLength(2)
+
+    // 正向对照：keyword 那一条仍然真的在本地筛（把它也摘掉就等于宣称服务端参与了，而它没有）
+    wrapper.vm.keyword = '小明'
+    await flushPromises()
+    expect(wrapper.vm.list.rows.value).toHaveLength(1)
     wrapper.unmount()
   })
 })

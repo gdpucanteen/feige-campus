@@ -225,7 +225,38 @@ class JooqAdminReadGatewayTest {
         assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "announcement", null, 10,
                 new AdminFilter(null, null, null, Boolean.TRUE)))
                 .as("公告没有「待处理队列」这一格事实").isInstanceOf(V2Exception.class);
-        assertThat(db.executed()).as("四条拒绝都没有打库").isEmpty();
+        assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "content", null, 10,
+                new AdminFilter(null, null, null, null, "VERIFIED")))
+                .as("认证状态只有 user 登记了（它是 student_verification 的跨表推导值），"
+                        + "内容侧拿它过滤必须拒绝而不是当没看见")
+                .isInstanceOf(V2Exception.class).extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(db.executed()).as("每一条拒绝都发生在打库之前：一条查询都不许发出去").isEmpty();
     }
 
+    /**
+     * user 的认证状态不是 account 上的列，而是 coalesce 出来的跨表推导值。
+     *
+     * <p>三条判据各盯一种退化：绑定数 +1 盯"参数收了却不进 WHERE"；{@code 'unverified') = ?} 这段
+     * 相邻形状盯"拿一个看着像的列顶包"（换成 {@code status = ?} 就筛成账号状态了，页面上一切看着都对）；
+     * 子查询里的 {@code sv.tenant_id = account.home_school_id} 盯"跨校认证记录让本校看起来已认证"。
+     * 至于"下发的那一格确实是这条表达式"——它在真库上测（AdminReadModelIT 的 verification 段），
+     * 拿 SQL 文本相等去钉一段子查询的渲染形状，只会把 jOOQ 的每次格式化都变成假红。
+     */
+    @Test
+    @DisplayName("user：verification 进 WHERE 用的是那条 coalesce 表达式，值按绑定进去")
+    void verificationFiltersThroughTheDerivedExpression() {
+        gateway.list(TenantScoped.self(7L, requesterId), "user", null, 10, AdminFilter.none());
+        int withoutFilter = db.lastBindings().length;
+        assertThat(db.lastSql().toLowerCase(java.util.Locale.ROOT))
+                .as("不带这一格时不该出现按值比较").doesNotContain("'unverified') = ?");
+
+        gateway.list(TenantScoped.self(7L, requesterId), "user", null, 10,
+                new AdminFilter(null, null, null, null, "  VERIFIED  "));
+
+        String sql = db.lastSql().toLowerCase(java.util.Locale.ROOT);
+        assertThat(sql).as("过滤侧比较的就是那条推导表达式").contains("'unverified') = ?");
+        assertThat(sql).as("只认账号归属学校的那条记录").contains("and sv.tenant_id = account.home_school_id");
+        assertThat(db.lastBindings()).as("多出来的那一枚绑定就是值（两端空白先 trim）")
+                .hasSize(withoutFilter + 1).contains("VERIFIED").doesNotContain("  VERIFIED  ");
+    }
 }

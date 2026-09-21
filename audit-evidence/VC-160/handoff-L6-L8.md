@@ -38,7 +38,8 @@ B2 后端存在性：分母=契约 116 个操作（不看前端调不调）、�
 C 线格式：OK —— 44 个 Java 文件、151 个记录声明，命中 0 处
 D 请求体字段：OK —— 52/57（144 个记录、77 个 handler）｜未对账 5 条（52+5=57）
 E 响应体字段：OK —— 该比 107、比了 101、6 条未判分，漂移 0/0
-F 管理端筛选值域：16/16 项对账｜分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举   ← L8 在 425d216d 一侧新增，见 §8
+F 管理端筛选值域：19/19 项对账｜分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举   ← L8 在 425d216d 一侧新增，见 §8
+G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter）｜解析面 47 个 GET   ← L8 在 d4df1f07 一侧新增，见 §9
 ```
 
 关键区分：**这六条线索里没有一条是门禁判红出来的**。全部来自"把计数改成点名"之后新露出来的**不可判分面**。所以它们不是 bug 报告，是"这一段门禁看不见"的边界说明。
@@ -235,3 +236,28 @@ CLIENT_METHOD_MISMATCH  CLIENT_UNBOUND  CLIENT_UNBOUND_LITERAL  CONTRACT_UNCONSU
 本轮逐条补到 **33 枚会响的判据全部有样本点名**（`S33`~`S40` + `M23`~`M30`；最后那一枚是 E 段的**闭合式**判据，种不出坏夹具，改钉在 `S1-pristine` 的 `mustNotInclude` 上、由既有 `M7` 反向对照打塌）。同时把探针的孤儿口径从"只点名"升成"判红" ⇒ **以后任何人往这个门禁里加一枚 `fail(…, 'NEW_RULE')` 而不带样本，`probe-rule-coverage.cjs` 就直接红**（AGENTS.md 那条"新增门禁必须内置 `--selftest`"第一次有了机器可查的读数）。
 
 给 L6/L8 的实际影响只有一条：**这两侧的判据从此会被夹具样本喂到**，你们改 Java 注解形状（`@GetMapping` 的写法、类级 `@RequestMapping` 前缀）或改 `apps/admin/src/v2/api/**` 的调用形状时，如果 `--selftest` 里某条样本红，第一嫌疑是形状真变了（路径/动词与契约不再对上），而不是判据坏了 —— 样本名会直接点出是哪一格。夹具里那枚探针 Controller 只在 `--selftest` 的临时目录里存在，不落进真树。
+
+---
+
+## 9 · G 段（`d4df1f07` 一侧并入）：判据是真的，样本是零 —— 这笔账归 L7，不等 L8
+
+`probe-rule-coverage.cjs` 在合并态首跑就把它判红了：**会响的判据 51 枚、被样本点过名 33 枚、孤儿 18 枚**，18 枚全在 G 侧：
+
+```
+ENUM_PARAM_DOMAIN_UNPAIRED  ENUM_PARAM_PAIR_STALE  ENUM_PARAM_ROW_NOT_REQUIRED
+ENUM_PARAM_SIDE_DRIFT       ENUM_PARAM_STALE       ENUM_PARAM_UNREGISTERED
+QUERY_GAP_DEAD              QUERY_GAP_KEY_SHAPE    QUERY_GAP_STALE
+QUERY_HANDLER_DUPLICATE     QUERY_HANDLER_UNPARSEABLE
+QUERY_PARAM_DECL_UNPARSEABLE  QUERY_PARAM_NOT_DECLARED  QUERY_PARAM_NO_HANDLER
+QUERY_PARAM_UNBOUND  QUERY_PARAM_UNRESOLVABLE  QUERY_REGISTRY_MISSING  QUERY_REGISTRY_UNPARSEABLE
+```
+
+（`ENUM_PARAM_*` 六枚其实长在 F 段函数里 —— 对方在 F 的收尾又加了一段"契约参数"配对，地板我按并集解了，见 `execution.md` §二十 的②。）
+
+**为什么归我**：自证段在 L7 写域里，补法与 §十八/§十九 同形（夹具变异 + 一条样本 + 一枚反向对照，不动判据代码）。**给 L8 的只有两个口径问题**，不需要你写代码：
+
+1. `bound + registered` 与 `params` 之间没有闭合式（E 段那枚 `RESPONSE_DENOMINATOR_BROKEN` 的对偶）。今天靠 `QUERY_PARAM_NO_HANDLER` / `QUERY_PARAM_UNBOUND` 在各自分支里响 —— 如果解析器哪天真漏出一条分支，这两枚都不响，也就没人知道。要不要加一条"三边求和 = 分母"的断言由你判，我这边只保证 18 枚判据各有样本喂。
+2. `--probe-nonadmin` 那份"只测量不判分"的读数（G′）现在**不进 `--json`**（实测：`summary.queryParams` 里没有 `probe` 键），所以那份台账 §72.7 的数字只能从人读面抄。若要它可复算，加个键就行——同样是你的口径。
+
+**顺带一条给 L8 的实测**：G′（`--probe-nonadmin` 那份只测量不判分的读数）现在**不进 `--json`** —— 实测 `summary.queryParams = {routes:12, params:20, bound:18, registered:2, registryFilters:2, handlers:47}`，两种跑法（带与不带 `--probe-nonadmin`）键集合一模一样、`probe` 恒为 `null`。台账 §72.7 那份"非管理端有多少参数收了未读"因此只能从人读面抄，不能被机器复算。加一个键的事，归你判。
+

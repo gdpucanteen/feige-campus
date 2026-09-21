@@ -36,8 +36,9 @@ export interface CapabilityGap {
 const GAPS: CapabilityGap[] = [
   // C4 切片一接了公告/页面/活动/评价/反馈五条 state，切片三接了 contents(state+reviewOnly)、
   // orders(bizType+state)、courses(keyword)，并按列把六张下拉的取值域钉成契约枚举
-  // （台账 §69：那五条里四条的旧选项值根本写不进被筛的列）。
-  // 现在只剩 users 两条 —— 它需要先给 AdminUserRecord 补上认证事实（切片四）。
+  // （台账 §69：那五条里四条的旧选项值根本写不进被筛的列）。切片四（§70）给 users 的认证
+  // 补上事实源并摘掉那条登记；filter 类今天剩两条：users#keyword（决定长期留在本地筛）
+  // 与 stats/overview#topN（**还没有页面**，见下面的登记与 local-filter-gating.spec 的认领清单）。
   {
     // 台账 §41：会话吊销与版主授予/回收已装配（各落一行 operation_audit），三条登记同步摘掉。
     key: 'POST /api/v2/admin/users#RESET_CREDENTIAL',
@@ -131,20 +132,28 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminOperationController#publishAnnouncement',
   },
   {
-    key: 'GET /api/v2/admin/users#verification',
-    kind: 'filter',
-    notice: '这一格今天两头都没有：参数不参与服务端查询（AdminFilter 里没有它），'
-      + '响应行里也没有它（AdminUserView 只有 userId/tenantId/nickname/phone/role/status/registeredAt，'
-      + '网关的 user 投影没登记 verification 字段）——本地谓词拿一个不存在的字段比，'
-      + '任何取值都只能筛出空集，所以控件按住。给它一列事实源是台账 §70 的活（关联 student_verification）',
-    evidence: 'V2AdminReadController#userView（AdminUserView 里没有 verification 分量）'
-      + ' + JooqAdminReadGateway#spec("user") 的投影清单',
-  },
-  {
+    // verification 一条已注销（§70）：它现在是网关 user subject 登记的可筛分量
+    // （student_verification 的跨表推导值，六格恒有值），下拉走服务端筛选。
     key: 'GET /api/v2/admin/users#keyword',
     kind: 'filter',
-    notice: '关键字筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#users → AdminQueryService.listWithinTenant',
+    notice: '关键字筛选服务端不参与查询，本页只做本地筛选。这不是"还没来得及接"：账号表上手机号'
+      + '只有 HMAC 索引与脱敏值，按掩码/密文列 LIKE 会把"猜完整手机号"变成一次可查询的枚举，'
+      + '网关对这条是响亮拒绝（AdminFilter.hasKeyword 时直接 400），所以这一格长期留在浏览器里做',
+    evidence: 'V2AdminReadController#users（AdminFilter 的 keyword 分量恒为 null）'
+      + ' + JooqAdminReadGateway#filterPredicate 对未登记可搜列的拒绝分支',
+  },
+  {
+    // 台账 §72：门禁 G 段扫出来的第一条真缺口——契约声明了这枚参数，处理器收了却没有任何分量用它。
+    // 这一格**不是"还没来得及接"**：跨校明细要先有"给谁看"的口径，而本路由刻意不接收学校集合参数。
+    key: 'GET /api/v2/admin/stats/overview#topN',
+    kind: 'filter',
+    notice: 'topN 不参与查询：本路由只回本校口径（tenants 恒一行、truncated 恒 false），'
+      + '这枚"跨校明细条数上限"没有可截断的集合，传与不传返回完全一样。跨校明细必须显式走 '
+      + 'CrossTenantReadGateway（要求给定学校集合，并落 CROSS_TENANT_READ 审计），'
+      + '而"平台管理员在这条路由上该看到哪几所学校"是未决口径——所以这一格留在服务端之外，'
+      + '等到口径定了再接，届时门禁会要求删掉本条',
+    evidence: 'V2AdminReadController#statsOverview（参数表收了 topN，方法体的七个指标与 StatMetrics 里'
+      + '没有任何分量用它）+ AdminQueryService#crossTenantStats（跨校读要求显式学校集合 + 落审计）',
   },
   {
     key: 'POST /api/v2/admin/exports#PAYMENTS',

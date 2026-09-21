@@ -41,6 +41,7 @@ tests:
               queue_name: feige.v2.money.queue
               priority: high
             exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
               summary: '最老 outbox 事件已 400 秒未投递（> 核心账务 RPO 5 分钟）'
       # 批次不健康要满 for: 5m：第 3 分钟刚变 0，还在 pending
       - eval_time: 3m
@@ -52,6 +53,7 @@ tests:
           - exp_labels:
               severity: critical
             exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
               summary: 'Outbox 批次不健康（批内出现死信）已持续 5 分钟'
               description: '事件无法投递且重试预算耗尽。先查 outbox_event.last_error 与 dead_letter_event 的 error_class/error_message 定位成因。⚠️ 重放服务 DeadLetterReplayService 目前只有 Bean，没有管理端/CLI/actuator 入口（台账 §29.16，归 Task 13 交付面）——在那之前不要直接改队列或库里的状态来「归零」。'
       # 死信 OPEN 是 for: 30m，10 分钟内只该 pending
@@ -74,6 +76,7 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
               summary: 'durable_job RETRY 堆积 60 条超 15 分钟'
               description: '资金任务退避重投未收敛。按 job_type 定位出口（渠道凭据/网络/下游）后决定等待或人工介入。'
   # 真正的判别力在这条：只有 SUCCEEDED 历史量（99999 ≫ 50）时必须**不**响。
@@ -102,8 +105,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
-              runbook: 'docs/architecture-v2/OBSERVABILITY.md#41-资金类'
             exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
               summary: '账本出现不平分录（5 分钟内 5 次）'
               description: '立即关闭 V2 写入口，导出 ledger/outbox 证据；禁止直接改余额。'
       - eval_time: 11m
@@ -114,6 +117,7 @@ tests:
               money: 'yes'
               event_type: secondhand.shipped
             exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
               summary: '出现新死信（10 分钟内 5 条）'
               description: '资金/交易类死信重放必须人工授权（event_replay_request.money_event）。'
       # 合并后这条只剩 5m 窗口（重名副本已删，见规则文件里的注释）：3 分钟已有增量，for: 0m ⇒ 直接活跃
@@ -124,6 +128,7 @@ tests:
               severity: critical
               consumer_group: search-indexer
             exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
               summary: '检测到 Inbox 载荷哈希冲突（同 eventId 不同 payload_hash，4 次）'
               description: '同一事件再次投递但负载与首投不一致。立即关闭 V2 写入口并导出 inbox_event 证据、核查生产者；禁止人工补写消费结果，也不要直接改队列或库里的状态来「归零」。'
 
@@ -146,4 +151,5 @@ tests:
               severity: critical
               queue: feige.v2.search.dlq
             exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
               summary: 'feige.v2.search.dlq 有 2 条滞留死信'

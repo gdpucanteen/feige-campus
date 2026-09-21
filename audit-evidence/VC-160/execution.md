@@ -634,3 +634,26 @@ A 侧三枚（`CLIENT_UNBOUND` / `CLIENT_METHOD_MISMATCH` / `CLIENT_UNBOUND_LITE
 ### 5 · 一次自己造的坑：两个 harness 同时在跑
 
 我把新一轮 harness 在上一轮还没结束时就启了（后台任务通知迟到，我以为它已经跑完）。两者都往**同一个磁盘文件**写变异再还原，于是前者的 `finally` 可能把后者的在飞行覆盖回去。这一轮没丢东西（事后 `grep` 确认词表/样本/变异都在，且新一轮 harness 自己报了 `还原校验 sha 一致`＋还原后 selftest exit 0），但过程不可信 ⇒ 以后 harness 只允许**串行**跑，判据是"启动前 `grep -c 'if (false) fail' 必须为 0`、结束后再测一次并为 0"。写在这是为了让下一个人不必再撞一次才知道。
+
+## 二十 · 第五次并入主树（`d4df1f07`，10 笔 / 42 文件）—— 冲突还是那一个文件，这次 4 处；对方带进来整段 G 判据
+
+`git merge --no-commit --no-ff codex/v2-foundation` → **1 个文件 4 处冲突**（连续第三次落在我独占的 `scripts/v2/check-contract-sync.mjs`）。逐处解法由脚本落地并自带断言（`tmp-resolve-merge-5.cjs`：先断言"恰好 4 块 + 每块两侧各含哪几行特征"，任一不成立就整个不写文件）。
+
+| 冲突 | 我这侧 | 对方那侧 | 解法 |
+|---|---|---|---|
+| ① 用法行 | 两种自证 flag 的说明 | `--list-query` / `--probe-nonadmin` | 两侧都留（拼接） |
+| ② F 段收尾 | 覆盖度地板并入子集清单 + 返回 `coverageFloor` | 地板并入 `ADMIN_ENUM_PARAM_PAIRS` + 返回 `derivedEnumParams`，其后追加整段 G 函数 | **地板取两侧并集（四条清单求和）**，返回两侧键都留；对方的 G 函数整段原样接在后面 |
+| ③ 对账收尾 | verdict 三态 + `skippedSegments` | G 段调用 + `problems.push(…queries.problems)` | 两侧都留，**G 在 verdict 之前**（否则 G 的差异进不了三态判定）—— 与 §十七 同一条规矩 |
+| ④ 末行人读的话 | `if (!asJson) { console.log(…) }` + 结论词跟 verdict | `say(…)`（`--json` 下走 stderr）＋ SKIP 分支带 `backend.reason` | **机制取对方、内容取我方**：结论词仍跟 verdict、仍印 `shape=` 与未对账段点名，B2 未对账时把 `reason` 并进去 |
+
+解完还补了一处对方的 lint error（`REQUEST_PARAM_DECL` 字符类里的 `\[` 属 `no-useless-escape`）—— 它落在我这个文件里，留着就等于我宣称的"L7 名下脚本 0 problems"是假话；改的是一个转义字符，不改语义。
+
+### 读数（合并态全套复跑）
+
+门禁 `exit=0`；F 段 `19/19`（对方新增的 3 枚契约参数把上限与地板一起抬到 19 —— 我的并集地板跟着涨，这正是并集该有的行为）；G 段 `18/20 枚`（12 条管理端 GET 路由、2 枚登记为 filter 缺口、解析面 47 个 GET）；`--selftest` 39/39；`--json` 新键 `summary.queryParams = {routes:12, params:20, bound:18, registered:2, registryFilters:2, handlers:47}`（对方这轮直接给了 G 机读面 —— §十七/§十八 为 F 补的那一课被吸收了）；坐标复核 40 处 0/0/0；人读输出与上一轮的差异**逐条由声明放行**（新增 2 行：F 那行改数、G 那行新增；被改旧行 1 行）；eslint 0 problems。
+
+### G 段带着 18 枚零样本判据进来 —— 探针当场判红，不必再靠人记得去数
+
+`probe-rule-coverage.cjs` 合并态首跑：**会响的判据 51 枚｜被样本点过名 33 枚｜孤儿 18 枚 ⇒ exit 1**，18 枚全是 G 侧（`ENUM_PARAM_*` 六枚 + `QUERY_*` 十二枚）。这就是 §十九 把"孤儿"从"只点名"升成"判红"的第一次兑现：**我没去数对方加了几枚判据，探针自己拦下了**（欠账登记在 `handoff-L6-L8.md` §9，补法与 §十八/§十九 同形：夹具变异 + 样本 + 反向对照，不动判据）。
+
+顺手读了 G 的实现，有一处与 F 当年的毛病**不**同形，记下来免得下一轮去"修一个不存在的问题"：G 的分母 `params` 是从契约**派生**的（不是清单长度），所以"删一行登记"不会把地板一起缩小 —— 那格它天生是安全的。但它也**没有** E 段那种闭合式自证（`RESPONSE_DENOMINATOR_BROKEN` 的对偶：`bound + registered` 与 `params` 谁都不闭合谁，漏一格靠的是 `QUERY_PARAM_NO_HANDLER` / `QUERY_PARAM_UNBOUND` 各自在分支里响）。要不要补一条闭合式，判据口径归 L8；我这侧只保证"18 枚判据各有样本喂"这一格不漏。

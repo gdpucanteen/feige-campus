@@ -87,19 +87,24 @@ describe('服务端能力登记表', () => {
   it('列表筛选缺口齐全：每个做本地筛选的页面都要有自己那条 filter 登记', () => {
     // 这些键是页面 LOCAL_FILTER 开关的坐标（见 shared/local-filter-gating.spec.ts）：
     // 少一条，页面就会在没有服务端事实支撑的情况下挂着本地谓词。
-    // 只剩 users 两条——它要先给 AdminUserRecord 补上认证事实（切片四）。
+    // users 只剩 keyword 一条，而且它是**决定留下**的那种：账号表上手机号只有 HMAC 索引，
+    // 按掩码列 LIKE 等于把"猜完整手机号"变成一次可查询的枚举（切片四给 verification 补了事实源）。
     for (const key of [
-      'GET /api/v2/admin/users#keyword', 'GET /api/v2/admin/users#verification',
+      'GET /api/v2/admin/users#keyword',
+      // §72：门禁 G 段扫出来的第一条真缺口。它没有页面挂开关，但语义同样是"这枚参数不参与查询"，
+      // 所以照样是 filter 类（认领关系见 local-filter-gating.spec 的 UNCLAIMED_FILTER_GAPS）。
+      'GET /api/v2/admin/stats/overview#topN',
     ]) {
       expect(capabilityGap(key)?.kind, key).toBe('filter')
     }
     // 另一半：切片一接了五条 state，切片三又接了 contents(state+reviewOnly)、orders(bizType+state)、
-    // courses(keyword)，条目留着就等于页面还在本地筛。
+    // courses(keyword)，切片四接了 users(verification)——条目留着就等于页面还在本地筛。
     for (const key of [
       'GET /api/v2/admin/announcements#state', 'GET /api/v2/admin/pages#state',
       'GET /api/v2/admin/activities#state', 'GET /api/v2/admin/ratings#state',
       'GET /api/v2/admin/feedback#state', 'GET /api/v2/admin/contents#state',
       'GET /api/v2/admin/orders#bizType', 'GET /api/v2/admin/courses#keyword',
+      'GET /api/v2/admin/users#verification',
     ]) {
       expect(capabilityGap(key), `${key} 服务端已参与查询，条目必须整条删除`).toBeUndefined()
     }

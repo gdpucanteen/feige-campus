@@ -1,8 +1,27 @@
 [rule-coverage] 读取树：C:\Users\Admin\AppData\Local\fg-L7-campus
-[rule-coverage] 门禁 sha 前 10：5d3168bbf0（读数现取，不钉提交号）
-[rule-coverage] 会响的判据 33 枚｜被样本点过名 33 枚｜孤儿 0 枚
+[rule-coverage] 门禁 sha 前 10：90bda7cfa1（读数现取，不钉提交号）
+[rule-coverage] 会响的判据 51 枚｜被样本点过名 33 枚｜孤儿 18 枚
+  · ENUM_PARAM_DOMAIN_UNPAIRED —— 没有任何样本断言它会响/不许响
+  · ENUM_PARAM_PAIR_STALE —— 没有任何样本断言它会响/不许响
+  · ENUM_PARAM_ROW_NOT_REQUIRED —— 没有任何样本断言它会响/不许响
+  · ENUM_PARAM_SIDE_DRIFT —— 没有任何样本断言它会响/不许响
+  · ENUM_PARAM_STALE —— 没有任何样本断言它会响/不许响
+  · ENUM_PARAM_UNREGISTERED —— 没有任何样本断言它会响/不许响
+  · QUERY_GAP_DEAD —— 没有任何样本断言它会响/不许响
+  · QUERY_GAP_KEY_SHAPE —— 没有任何样本断言它会响/不许响
+  · QUERY_GAP_STALE —— 没有任何样本断言它会响/不许响
+  · QUERY_HANDLER_DUPLICATE —— 没有任何样本断言它会响/不许响
+  · QUERY_HANDLER_UNPARSEABLE —— 没有任何样本断言它会响/不许响
+  · QUERY_PARAM_DECL_UNPARSEABLE —— 没有任何样本断言它会响/不许响
+  · QUERY_PARAM_NOT_DECLARED —— 没有任何样本断言它会响/不许响
+  · QUERY_PARAM_NO_HANDLER —— 没有任何样本断言它会响/不许响
+  · QUERY_PARAM_UNBOUND —— 没有任何样本断言它会响/不许响
+  · QUERY_PARAM_UNRESOLVABLE —— 没有任何样本断言它会响/不许响
+  · QUERY_REGISTRY_MISSING —— 没有任何样本断言它会响/不许响
+  · QUERY_REGISTRY_UNPARSEABLE —— 没有任何样本断言它会响/不许响
 [rule-coverage] 样本 40 条｜期望数组 44 个｜空洞期望 0 个
-N1 摘掉一条期望（挑 BACKEND_BAD_PREFIX，被 1 个期望数组引用）：摘后残留 0｜孤儿 0 → 1 且含它 是 ⇒ ✔ 期望侧解析可失败
-N2 注入一枚无样本判据：会响的判据 33 → 34｜它进孤儿名单 是 ⇒ ✔ 判据侧解析可失败
+[rule-coverage] ✘ 18 枚判据零样本承重：要么补一条夹具变异 + 一条样本 + 一枚反向对照，要么这条判据本就该删
+N1 摘掉一条期望（挑 BACKEND_BAD_PREFIX，被 1 个期望数组引用）：摘后残留 0｜孤儿 18 → 19 且含它 是 ⇒ ✔ 期望侧解析可失败
+N2 注入一枚无样本判据：会响的判据 51 → 52｜它进孤儿名单 是 ⇒ ✔ 判据侧解析可失败
 N3 把期望里的规则 ID 打错一个字母（CLIENT_MISSING → CLIENT_MISSINGD）：空洞期望 0 → 1｜抓到 是 ⇒ ✔ 空洞期望判据可失败
-[rule-coverage] ✔ 两侧解析均可失败，且 33 枚会响的判据全部有样本点名（孤儿为 0 已是硬判据：以后加判据不带样本就红）
+[rule-coverage] ✘ 探针自身失效、有空洞期望、或有判据零样本承重 ⇒ 这份分母不许引用

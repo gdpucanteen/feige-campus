@@ -159,6 +159,114 @@ class AdminReadModelIT {
         assertThat(rows).extracting(row -> row.recordId()).contains(mine).doesNotContain(theirs, unbound);
     }
 
+    // ------------------------------------------------------- users：verification 那一格的事实源
+    //
+    // 这一格不在 account 上，是 student_verification 的跨表推导值。真库才答得了这几个问题：
+    // 那条相关子查询在这套 schema 上到底跑不跑得通（列名/表名/关联条件写错=那条路由现网 500）、
+    // 六格状态各自筛出来的是不是该筛的那些人、他校的认证记录会不会让本校看起来"已认证"、
+    // 以及最要紧的一条：**同一句里出现两次的同一条表达式，SELECT 与 WHERE 会不会挑中不同的行**。
+
+    @Test
+    @DisplayName("verification：取本校最新一条认证记录，六格状态各自可筛，从未提交折成 UNVERIFIED")
+    void verificationColumnFollowsThisSchoolsLatestRecord() {
+        PublicId neverApplied = insertAccount("从未提交认证", TENANT);
+        PublicId verified = insertAccount("认证通过", TENANT);
+        PublicId pending = insertAccount("待审核", TENANT);
+        PublicId rejected = insertAccount("认证被驳回", TENANT);
+        PublicId expired = insertAccount("认证已过期", TENANT);
+        PublicId revoked = insertAccount("已撤销", TENANT);
+        // 历史行不得被覆盖：同一账号留下 PENDING→VERIFIED 两行，读最新那条
+        insertVerification(TENANT, verified, "PENDING", T0.minusSeconds(7200));
+        insertVerification(TENANT, verified, "VERIFIED", T0.minusSeconds(3600));
+        insertVerification(TENANT, pending, "PENDING", T0.minusSeconds(1800));
+        insertVerification(TENANT, rejected, "REJECTED", T0.minusSeconds(1200));
+        insertVerification(TENANT, expired, "EXPIRED", T0.minusSeconds(900));
+        insertVerification(TENANT, revoked, "VERIFIED", T0.minusSeconds(600));
+        insertVerification(TENANT, revoked, "REVOKED", T0);
+
+        Map<String, String> column = verificationColumn(null);
+        assertThat(column).as("这一格恒有值：coalesce 兜底，从未提交不是 null 而是 UNVERIFIED")
+                .containsEntry(neverApplied.value(), "UNVERIFIED")
+                .containsEntry(verified.value(), "VERIFIED")
+                .containsEntry(pending.value(), "PENDING")
+                .containsEntry(rejected.value(), "REJECTED")
+                .containsEntry(expired.value(), "EXPIRED")
+                .containsEntry(revoked.value(), "REVOKED");
+
+        for (String value : List.of("UNVERIFIED", "PENDING", "VERIFIED", "REJECTED", "EXPIRED", "REVOKED")) {
+            Map<String, String> filtered = verificationColumn(value);
+            assertThat(filtered).as("六格状态每格都要真筛得出人（筛不中就是空页，那与收下不筛是同一种糊弄）")
+                    .isNotEmpty();
+            assertThat(filtered.values()).as("按 %s 筛回来的每一行，下发的那一格也得是 %s", value, value)
+                    .containsOnly(value);
+        }
+        assertThat(verificationColumn("VERIFIED")).containsKey(verified.value());
+        assertThat(verificationColumn("REVOKED")).containsKey(revoked.value())
+                .as("筛 REVOKED 时不许把「曾经通过认证」的那位一起带出来")
+                .doesNotContainKey(verified.value());
+        assertThat(verificationColumn("UNVERIFIED")).containsKey(neverApplied.value());
+    }
+
+    @Test
+    @DisplayName("他校的认证记录不进本校那一格：账号在本校队列里，但读作 UNVERIFIED")
+    void otherSchoolsVerificationDoesNotLeak() {
+        PublicId mine = insertAccount("只在他校认证过", TENANT);
+        insertVerification(OTHER_TENANT, mine, "VERIFIED", T0);
+
+        assertThat(verificationColumn(null)).containsEntry(mine.value(), "UNVERIFIED");
+        assertThat(verificationColumn("VERIFIED"))
+                .as("跨校记录让本校看起来已认证，是最难发现的一种串校：那一格决定放行哪些操作")
+                .doesNotContainKey(mine.value());
+    }
+
+    @Test
+    @DisplayName("同秒两条记录的平手裁决是 id 序：谁赢由 id 定、不由插入顺序定（反着放必须反着赢）")
+    void sameSecondTieIsBrokenByIdOrderNotInsertionOrder() {
+        // 两个账号的插入顺序一模一样（第一条 PENDING、第二条 VERIFIED），只有那一行的 id 先后相反。
+        // 如果赢的是"最后插进来的那条"，两枚账号会给出同一个答案——那正是这一组镜像夹具要挡住的事。
+        PublicId verifiedWins = insertAccount("同秒两条：VERIFIED 的 id 较大", TENANT);
+        insertVerification(idAtMillis(1L), TENANT, verifiedWins, "PENDING", T0);
+        insertVerification(idAtMillis(2L), TENANT, verifiedWins, "VERIFIED", T0);
+        PublicId pendingWins = insertAccount("同秒两条：VERIFIED 的 id 较小", TENANT);
+        insertVerification(idAtMillis(3L), TENANT, pendingWins, "VERIFIED", T0);
+        insertVerification(idAtMillis(4L), TENANT, pendingWins, "PENDING", T0);
+
+        assertThat(verificationColumn(null))
+                .as("同秒时赢的是 id 较大的那条，与状态本身是谁无关")
+                .containsEntry(verifiedWins.value(), "VERIFIED")
+                .containsEntry(pendingWins.value(), "PENDING");
+        // 筛与投影必须同解：这两位各只属于一格，另一格不许也把他带出来
+        assertThat(verificationColumn("VERIFIED")).containsKey(verifiedWins.value())
+                .doesNotContainKey(pendingWins.value());
+        assertThat(verificationColumn("PENDING")).containsKey(pendingWins.value())
+                .doesNotContainKey(verifiedWins.value());
+    }
+
+    @Test
+    @DisplayName("库里的陌生认证状态原样交给交付层：coalesce 不许把它折成 UNVERIFIED，也不许当没这条记录")
+    void corruptStatusIsHandedUpUnchangedRatherThanFolded() {
+        PublicId corrupt = insertAccount("认证状态是契约外拼法", TENANT);
+        insertVerification(TENANT, corrupt, "GRADUATED", T0);
+
+        assertThat(verificationColumn(null)).as("网关不判断取值域：那是交付层（契约边界）的活")
+                .containsEntry(corrupt.value(), "GRADUATED");
+        assertThat(verificationColumn("UNVERIFIED"))
+                .as("有记录但值读不懂 ≠ 没有记录：折成 UNVERIFIED 会替一次真实提交出具\"从未提交\"")
+                .doesNotContainKey(corrupt.value());
+        assertThat(verificationColumn("VERIFIED")).doesNotContainKey(corrupt.value());
+    }
+
+    /** 本校用户队列里 {@code accountId → verification 那一格}；{@code filterValue} 为 null 时不参与查询。 */
+    private static Map<String, String> verificationColumn(String filterValue) {
+        List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "user", null, 200,
+                new AdminReadGateway.AdminFilter(null, null, null, null, filterValue)).items();
+        Map<String, String> column = new LinkedHashMap<>();
+        for (AdminRow row : rows) {
+            column.put(row.recordId().value(), field(row, "verification"));
+        }
+        return column;
+    }
+
     // ------------------------------------------------------------------ contents：送审时刻
 
     @Test
@@ -711,11 +819,30 @@ class AdminReadModelIT {
     }
 
     private static void insertVerification(long tenantId, Instant appliedAt) {
+        insertVerification(tenantId, PublicId.random(), "PENDING", appliedAt);
+    }
+
+    /** 认证历史行：归属学校、账号、状态、提交时刻都可指定（那一格取"本校最新一条"）。 */
+    private static void insertVerification(long tenantId, PublicId accountId, String status, Instant appliedAt) {
+        insertVerification(PublicId.random(), tenantId, accountId, status, appliedAt);
+    }
+
+    /** 再往下抽一层：连那一行自己的 id 也指定——平手裁决（{@code id desc}）只有在这里才钉得住。 */
+    private static void insertVerification(PublicId rowId, long tenantId, PublicId accountId, String status,
+                                           Instant appliedAt) {
         jdbc.update("INSERT INTO student_verification (id, tenant_id, account_id, status, verification_type,"
                 + " verification_source, student_number_digest, student_number_hmac, applied_at, version)"
-                + " VALUES (?, ?, ?, 'PENDING', 'STUDENT_ID', 'SELF_APPLY', ?, ?, ?, 1)",
-                bytes(PublicId.random()), tenantId, bytes(PublicId.random()),
+                + " VALUES (?, ?, ?, ?, 'STUDENT_ID', 'SELF_APPLY', ?, ?, ?, 1)",
+                bytes(rowId), tenantId, bytes(accountId), status,
                 "digest".getBytes(StandardCharsets.UTF_8), uniqueTokenHash(), utc(appliedAt));
+    }
+
+    /**
+     * 创建时刻可控的一枚 id：{@code PublicId} 的前 48 位就是创建时刻，库又是 BINARY(16) 大端存储，
+     * 所以 MySQL 的 {@code ORDER BY id} 与这里的毫秒先后一致。
+     */
+    private static PublicId idAtMillis(long createdAtMillis) {
+        return PublicId.random(createdAtMillis, new java.security.SecureRandom());
     }
 
     private static void insertRefund(long tenantId, long amountMinor, String state, Instant createdAt) {

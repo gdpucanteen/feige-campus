@@ -125,6 +125,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 ## 4. 告警阈值 ↔ RPO/RTO 对应关系
 
+<a id="v2-alert-runbook"></a>
+
 "是否关写入口"列 = 该告警触发 `scripts/v2/blue-green-deploy.ps1` 观察窗口的停写动作，
 或值班按 `docs/operations` 的处置手册人工执行同一动作。
 阈值与 `docker-v2/monitoring/rules/v2-alerts.yml` 一一对应；
@@ -156,12 +158,27 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2DeadLetterOpenBacklog | `sum(feige_v2_dlq_open_count) > 0` for 30m | warning | **未定** | — | 30 分钟这个窗长是拍的，待与补偿节奏对齐 |
 | V2DurableJobStuck | `sum(feige_v2_durable_job_state{state="RETRY"}) > 50` for 15m | warning | **未定** | — | 50 条与 15 分钟均无出处，待 owner 定 |
 
-**最后 5 行是本轮由 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
+**最后 5 行是 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
 补的只有能机械核对的部分：判据、`for`、severity 三列**逐字取自 `docker-v2/monitoring/rules/v2-alerts.yml`**；
 "是否关写入口 / 关联目标 / 为什么是这个数"三列**没有替 owner 下结论**，所以标 **未定**——
 自动门禁（`scripts/v2/lib/observe-gates.ps1` 的 6 行）里不含它们，但人工要不要为此停写是处置口径，得由 owner 定。
 门禁 R11 钉的是"表里的告警名必须在规则文件里存在"（本轮就是靠它抓到 `V2JvmHeapHigh` 这个死名字，
-真名是 `V2ProcessJvmHeapHigh`），以及"规则里有、表里没行"必须逐条打印出来——它不管这三列填了什么。
+真名是 `V2ProcessJvmHeapHigh`），以及"规则里有、表里（第一格）没行"必须逐条打印出来——它不管那六列填了什么。
+
+**`k8s-v2` 的 4 条门禁副本没有自己的行，它们共用上面哪一行**（`runbook_url` 一律指本节锚点，
+所以这层映射必须写在节内、不能只留在人脑子里）：
+
+| k8s 规则 | 共用哪一行 |
+|---|---|
+| `V2GateLedgerImbalance` | `V2LedgerImbalance` |
+| `V2GateOutboxRpo` | `V2OutboxOldestAgeExceedsRPO` |
+| `V2GateTenantMismatch` | `V2TenantMismatchRate` |
+| `V2GateCallbackSignature` | `V2PaymentCallbackSignatureFailure` |
+
+两条规则门禁一起把这张表与规则文件绑成**双向可达**：R11 管"表里点的名字规则里要有"，
+R12 管"每条规则的 `annotations.runbook_url` 要指得到本节（锚点 `#v2-alert-runbook`），
+且落点那一节逐字点名这条规则"。此前全仓 28 条规则只有 1 条带 `runbook`，而那一条指向
+`#41-资金类`——本文从来没有这个小节，也就是说唯一的指针本身就是死的。
 
 ## 5. 切换窗口专用看板与判据
 
@@ -174,6 +191,14 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 窗口内每 60s 记录一次四个读数到 `audit-evidence/cutover/<时间戳>/transcript.txt`，
 与 `blue-green-deploy.ps1` 的自动采样形成互证（脚本采样 + 人工看板截图）。
+
+上面这四个数**不是只写在这里给人看的**：门禁 R14 会把它们与看板面板的阈值档、以及引用同一指标的
+告警规则常数逐一对账（改任何一侧都要同时改另一侧，否则当场判红）。识别的形状是
+`数字 + 黄/红/橙`（如 `>100 黄、>500 红`）或 `数字 = 含义`（如 `1=已停写`）；写成别的说法等于没写——
+R14 读不到就不判，但分母（几条读数 / 几个带档位的面板）每次打印，读到 0 条会被当成判定无效。
+**面板标题里那句比较号也算一份抄本**（本看板只有 `最老未投递事件（秒，>300 破核心账务 RPO）` 一处），
+R14 一并核：标题里的数必须能在"本面板自己的档位 ∪ 本节给同一指标的读数 ∪ 引用该指标的规则常数"里找到出处。
+也就是说调阈值时**五处要一起改**：规则表达式、`observe-gates.ps1` 的 `Max`、本节、面板档位、面板标题。
 
 ## 6. 分层限流的可观测口径
 
@@ -201,8 +226,24 @@ R9 核对看板面板：引用了缺口的面板必须在 `description` 里挂 I
 R10 核对阈值口径：`scripts/v2/lib/observe-gates.ps1` 每行的 `Max` 必须与引用同一指标的告警规则用的常数一致
 （本文 §3 的阈值、告警、发布门禁三处原本各写一份，只有机械配对能证明它们说的是同一件事）。
 R11 核对本文 §4 那张处置表与两份规则文件的双向点名：表里不许点规则里不存在的告警（红——本轮就是靠它抓到
-死名字 `V2JvmHeapHigh`，真名是 `V2ProcessJvmHeapHigh`）；规则会响而表里没行的逐条打印（k8s 的 `V2Gate*`
-是同一判据的门禁副本，共用已有行是合理的，所以那一档只提示不判红）。
+死名字 `V2JvmHeapHigh`，真名是 `V2ProcessJvmHeapHigh`）；规则会响而表里第一格没名字的逐条打印
+（k8s 的 `V2Gate*` 在 §4 的映射表里写明了共用哪一行，所以它们不再出现在提示里）。
+R12 核对反向那一半：每条规则的 `annotations.runbook_url`（放 `labels` 里也认）必须①存在、②路径指得到仓里的文件、
+③锚点解析得到（显式 `<a id>` 或标题 slug 两种写法都认）、④落点那一节逐字点名这条规则。
+本文的锚点是 §4 的 `#v2-alert-runbook`；此前全仓 28 条规则只有 1 条带 `runbook`，而那一条指向 `#41-资金类`——
+本文从来没有这个小节，也就是说唯一的指针本身就是死的，而 promtool / Prometheus / Alertmanager 都不会为此报错。
+R13 核对 `docker-v2/monitoring/alertmanager.yml` 的语义（三档红）：路由引用的接收器必须声明过、
+匹配器点名的 `alertname` 必须是真存在的告警、`severity` 值必须是规则里用过的——Alertmanager 只校语法不校语义，
+写错一个名字那条抑制永远不会触发而日志一行都不会有；webhook 主机不在 compose 里只打印提示（见 §8）。
+R14 核对**切换窗口那四个数的第四份抄本**：同一个阈值一共抄在四处——规则表达式、上面的发布门禁表
+（R10 钉这两处）、本节 §5 的读数单、看板面板的阈值档。R14 钉后两处：§5 点名的指标必须在看板上真有
+带档位的面板；面板档位数字集合要与 §5 逐字相等（多一档少一档都红）；§5 写"红"的那个数必须与引用同一
+指标的规则常数一致（既允许同一个数，也允许 `> 0` 型整数计数器的下一档 1）。该指标没有任何规则引用时
+只打印提示，不判红——空白指标的发射面是 R4 管的事。立项依据是实测四处**今天恰好一致**（100/500、300、1、1），
+也就是说这是把已成立的关系钉住，而不是补一个已经坏了的东西。
+R14 还顺带核**第五份抄本**：面板标题里那句"（秒，>300 破核心账务 RPO）"也是同一个数的手抄，
+标题里出现 `>N` / `≥N` 时，N 必须能在"本面板自己的档位 ∪ §5 给同一指标的读数 ∪ 引用该指标的规则常数"
+里找到出处（按面板各自配对，别的档位再像也不算数）。
 `--dump` 逐名打印三个集合及其出处，`--self-test` 用临时目录里的假仓自证每条规则都有牙。
 
 现读事实（HEAD 上跑该脚本可复现；文件数、面板数这类分母每次由脚本现数并打印，不抄在这里）：
@@ -268,3 +309,56 @@ R11 核对本文 §4 那张处置表与两份规则文件的双向点名：表�
 （10m 在 money 组、5m 在 event-bus 组）。真进程实测 Prometheus 照样 25 条全收、`health` 全 ok，
 所以它不是"装载失败"，是**同一个 P0 被两条规则各点一次名**；而 `promtool check rules` 打印 `FAILED`
 却仍退出 0 ⇒ 接进 CI 时必须断言输出里的 `SUCCESS`，只看退出码等于接了一条不会红的门禁。已合并成一条。
+
+## 8. 告警怎么到人手上（当前真实状态，别把清单当成已接通）
+
+本文前面所有"立刻通知 / 值班按处置表关写入口"的前提是：**告警真的会落到某个人手上**。这一节写清
+这条链在仓内的实现程度，因为它是最容易"看起来齐了"的一块。
+
+```
+Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
+  → Alertmanager（docker-v2/monitoring/alertmanager.yml，24+4 条规则按 severity 分流）
+    → webhook http://alertbridge:8060/dingtalk/{default,critical}
+      → IM 机器人（**这一跳不在本仓**：token 属于出口通道，放在桥接容器自己的挂载配置里）
+```
+
+现读事实（三个面，全部可复核）：
+
+| 事实 | 读数 |
+|---|---|
+| `alertbridge` 在 `docker-v2/docker-compose.yml` 的 14 个服务里吗 | **不在** ⇒ 按这份清单起栈，webhook 那一跳无处可去，告警不会落到任何人手上 |
+| `alertmanager.yml` 的语义核对 | 门禁 R13 每次跑都打印上面那条"桥接未部署"提示（不判红，因为"桥接不进 Git"是本仓声明过的形状） |
+| 结构校验 | CI 一步 `amtool check-config`（镜像与 compose 对齐 `prom/alertmanager:v0.27.0`）；实测真配置 SUCCESS/exit 0、把 `4h` 写成 `4hours` FAILED/exit 1 |
+| **路由行为**（不是"配置装载得起来"） | `node scripts/v2/prove-alert-delivery.mjs` 真起一份 alertmanager + 一个只记账的 `alertbridge` 替身，POST 两条真标签告警，11 条断言全绿（见下）；CI `v2-purity` 末步常驻跑 |
+
+**这个脚本证明了什么、没证明什么**（把线划清，别拿它当"告警已接通"）：
+
+* 证明：仓里那份配置在真 alertmanager v0.27.0 上装载并答 `/api/v2/receivers` = `["v2-critical","v2-default"]`；
+  critical 落 `/dingtalk/critical`、warning 落 `/dingtalk/default`（即 severity 分流不是写在注释里的愿望）；
+  payload 的 `receiver` 由子路由算出；R12 钉的 `runbook_url` **跟着告警走到了出口**；
+  以及下面那条 `equal: []` 抑制面——推入 `V2BackendReadinessFailing` 后，一条与后端可达性无关的
+  warning 的 `/api/v2/alerts` 状态从 `active` 变 `suppressed`（`inhibitedBy` 1 条），同一条 critical 不变。
+* 没证明：真 IM 机器人收没收到（替身 sink 只记账，容器别名恰好叫 `alertbridge`）；真链路里 Prometheus 附的
+  `external_labels`（本脚本不经 Prometheus 直投 Alertmanager）；webhook 的重试/限流行为。
+* 判别力三发实测：把 critical 的出口主机改成网络上不存在的名字 ⇒ 4 处红 + exit 1；发出的告警不带
+  `runbook_url` ⇒ 只有那一处红；把 `equal: []` 收窄成 `equal: [alertname]` ⇒ 只有抑制那一处红。
+  变异跑的是配置/脚本的**副本**（`W7_AM_FILE` 指过去），仓里原件逐字节未动。
+
+**结论与要求**：`up -d` 起来的这套栈**不能**被当作"有告警值守"。切换窗口（Task 15）之前要么部署桥接并
+留一次真实投递证据，要么改为**人工盯看板**并在
+`docs/operations/RELEASE-AND-ROLLBACK.md` 里写明由谁盯、盯哪块屏。§4 的"是否关写入口"那一列在没有人被叫醒时
+等于没有——这条不要靠"清单里有 alertmanager 服务"来放心。
+"留一次真实投递证据"现在分两半：路由/出口/抑制那一半有上面这个脚本作为**可重跑**的证据（不必再靠某人手点一次
+留截图）；剩下的只有"真 IM 那一跳"——那需要真 token 与真机器人，仍要在有出口通道的环境里跑一次，
+并把 `alertmanager` 的 `/api/v2/alerts` 读数与 IM 侧收条一并归档。
+
+另两处现读形状，写下来免得被当成"配好了"：
+
+* 抑制规则 `source_matchers: [alertname = "V2BackendReadinessFailing"]` + `target_matchers: [severity = "warning"]`
+  + `equal: []` ⇒ 后端 readiness 告警活跃期间，**所有** warning 都被抑制（`equal` 为空即不按任何标签配对）。
+  被一起抑制掉的包括 `V2RestoreDrillOverdue`、`V2DeadLetterOpenBacklog` 这类与后端可达性无关的 warning。
+  这是刻意的"别让派生指标淹掉资金信号"，但影响面比注释里那句话大，谁要收窄就往 `equal` 里加标签。
+  **影响面已实测**（不是从 `equal: []` 推的）：见上面那条脚本判据；收窄的写法也测过了——
+  `equal: [alertname]` 下那条无关 warning 保持 `active`，即"只抑制同一种告警"确实生效。
+  要不要收窄是 owner 口径（资金信号 vs 漏报 warning），本轮**没有**改配置。
+* `receivers` 只有 webhook 一种出口，没有邮件/短信兜底。

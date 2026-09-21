@@ -223,10 +223,57 @@ POST /api/ds/query ×15 条面板查询            → 15/15 路由到数据源�
 修法是把 `uid:` 显式钉在 `provisioning/datasources/datasource.yml` 里，
 并由门禁 R7 双向核对（看板引用了没声明的 uid → 红；声明了 uid 却没人引用 → 也红）。
 
+**2026-09-21 追加一次实测（R12 给 28 条规则统一加 `annotations.runbook_url` 之后）**：
+
+```
+$ docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool prom/prometheus:v2.54.0 \
+    check rules /m/rules/v2-alerts.yml                → SUCCESS: 24 rules found
+$ ... test rules /m/tests/v2-alerts-test.yml          → SUCCESS（7 个期望块全部补了同一条指针之后）
+$ ... check config /etc/prometheus/prometheus.yml     → SUCCESS: 1 rule files found / 24 rules found
+```
+
+第一条跑出 `SUCCESS` 之前先红过一轮：只改规则、没同步测试，promtool 就把 7 个 `alert_rule_test` 的
+Annotations 全报成不一致——**它对 labels / annotations 做全等比较，不是子集**。这条写进 §9 的 R12 条目里，
+因为下次加任何一个注解都会撞上同一件事。`k8s-v2/base/service-monitor.yaml` 是 `PrometheusRule` CRD，
+promtool 直接吃会报 `field apiVersion not found in type rulefmt.RuleGroups`（现读，不是遗漏：CI 那三步 promtool
+只挂本目录）。也就是说在**本轮之前**，那 4 条门禁规则没有任何 promtool/表达式级校验——现查全仓：
+只有 `scripts/v2/check-metric-emission.mjs` 会读它做对账（名字 / INERT / 指针三面），
+`k8s-v2/base/kustomization.yaml` 只负责把它交给集群装载，两者都不解析表达式文本。
+要让它们也被校验，得先把 `spec.groups` 抽出来喂 promtool。**本轮第二笔就把它接上了**：
+`node scripts/v2/extract-k8s-rules.mjs --out <临时文件>` 抬出那一段（抬完回读比对告警名集合，
+不一致就红且不出文件；`--self-test` 四种形状自证：正常抬升 / 没有 groups / 抬完 0 条 / spec 兄弟键混进来），
+CI 步骤 `k8s 门禁那 4 条规则也要过 promtool` 再喂 `promtool check rules` 并 grep
+`SUCCESS: [1-9][0-9]* rules found`。本轮实测两面：正路 **SUCCESS: 4 rules found**；
+把 `V2GateLedgerImbalance` 的括号拆掉一处 ⇒ promtool `FAILED … unclosed left parenthesis`、
+grep 判据非零（也就是这条真会拦，不是摆设）。
+
+**2026-09-21 再追加：告警投递面真跑一遍（`scripts/v2/prove-alert-delivery.mjs`）**
+
+上面那句"amtool 只校结构"留了个洞：**配置装载得起来 ≠ 告警真的会路由到出口**。本轮起真容器把它跑通：
+一个只记账的 node 替身，容器别名就叫 `alertbridge`（即 `alertmanager.yml` 里那个主机名），
++ 一个用 `--config.file` 吃本目录那份原件的 `prom/alertmanager:v0.27.0`，POST 两条真标签告警后轮询收条。
+
+```
+$ node scripts/v2/prove-alert-delivery.mjs      → 11 条断言全绿、exit 0（等到第 31s 收满 2 次 webhook）
+```
+
+证明的四件事：仓里那份配置真被装载（`/api/v2/receivers` = `["v2-critical","v2-default"]`，与文件里声明的集合逐字相等）；
+severity 分流**确实落到不同路径**（critical → `/dingtalk/critical`、warning → `/dingtalk/default`，payload 的
+`receiver` 由子路由算出）；R12 钉的 `runbook_url` 跟着告警走到了出口；以及 `OBSERVABILITY.md` §8 那句
+`equal: []` 会抑制**所有** warning 是实测而非推断（推入 `V2BackendReadinessFailing` 后一条无关 warning 变
+`state=suppressed`、`inhibitedBy` 1 条，同一条 critical 保持 `active`）。
+
+**"在跑的就是仓里那份"不能用字节比**：实测 `/api/v2/status.config.original` 是**补全默认值并脱敏**后的再序列化
+结果（1045 字节原文 → 1397 字节，且 `url:` 显示成 `<secret>`），所以那里改成比语义（接收器集合 + 抑制规则在位）。
+
+判别力三发实测（都跑副本，原件逐字节未动）：critical 的出口主机改成网络上不存在的名字 ⇒ 4 处红 + exit 1；
+发出的告警不带 `runbook_url` ⇒ 只有那一处红；`equal: []` 收窄成 `equal: [alertname]` ⇒ 只有抑制那一处红
+（顺带证明"收窄"这个写法真的能让无关 warning 保住）。CI `v2-purity` 已把这一步接成常驻判据。
+
 仍未真跑过的（不得当作已交付事实）：`up -d` 起全栈、MySQL 主从复制实际建立、quorum 队列参数被 broker
 接受、nginx 闸门行为、备份脚本产物、**看板上有真实序列的图**（本轮只证明看板能装载、
-数据源能解析、查询能路由；网络里没有后端进程，面板上是空图），以及**告警真的投递到接收端**（本机没有
-Alertmanager）。这些必须在 staging 首次演练（Task 15）中逐条补证。
+数据源能解析、查询能路由；网络里没有后端进程，面板上是空图）。**告警投递到接收端这一半本轮已经真跑过**
+（就在上面 §8 末"告警投递面真跑一遍"那一段）：仍**未**证的只剩"真 IM 机器人那一跳"（替身 sink 只记账，不带 token）。这些必须在 staging 首次演练（Task 15）中逐条补证。
 
 ## 9. 与监控文档的对应关系
 
@@ -266,10 +313,38 @@ R7 钉的是本轮真抓到的缺陷，R8 钉的是本轮用负对照证明存�
 * **R11 处置表与规则双向点名**：`OBSERVABILITY.md` §4 那张"告警 → 是否关写入口 → 关联目标"表里的每个告警名，
   必须真的存在于本目录 `rules/*.yml` 或 `k8s-v2` 的 PrometheusRule 里。**本轮实测抓到一条死引用**：
   表里写 `V2JvmHeapHigh`，规则里的真名是 `V2ProcessJvmHeapHigh`——值班照着表去找这条告警是找不到的。
-  反向（规则会响、表里没行）只打印不判红：`k8s-v2` 的 4 条 `V2Gate*` 是同一判据的门禁副本，共用 §4 已有的行是
-  正当形状；其余每轮都会逐条列出，逼着要么补行要么写下为什么不入表。本轮按此补了 5 行（quorum unacked、
+  反向（规则会响、表里第一格没名字）只打印不判红：`k8s-v2` 的 4 条 `V2Gate*` 是同一判据的门禁副本，
+  共用哪一行写在 §4 末尾那张映射表里（本轮补的）；其余每轮都会逐条列出，逼着要么补行要么写下共用哪一行。本轮按此补了 5 行（quorum unacked、
   quorum broker 采不到、outbox 批不健康、DLQ 积压、durable job 卡住），另把那条死名字改回真名，但**只填了能机械核对的三列**，
   "是否关写入口"等三列标 **未定** 留给 owner——门禁钉的是名字对得上，不是替谁下处置结论。
+* **R12 规则 → 处置表的反向指针**：本目录 `rules/*.yml` 与 `k8s-v2/base/service-monitor.yaml` 里每条告警规则
+  必须带 `annotations.runbook_url`（放 `labels` 里也认），而且①路径在仓里存在、②锚点解析得到
+  （显式 `<a id="…">` 或标题 slug）、③**落点那一节逐字点名这条规则**。立项是本轮实测：全仓 28 条规则只有 1 条带
+  `runbook`，而它指向 `OBSERVABILITY.md#41-资金类`——文档里从来没有这个小节，唯一的一条指针本身就是死的；
+  promtool 只把注解当字符串搬，`/-/ready` 更不看它。锚点用 `#v2-alert-runbook`（显式 id，不靠 CJK 标题的 slug 猜）。
+  **改 `labels`/`annotations` 必须同步 `tests/v2-alerts-test.yml`**：promtool 的 `alert_rule_test`
+  对 labels 与 annotations 都做**全等**比较（本轮实测：只给规则加 `runbook_url` 而不同步测试，
+  7 个期望块全部报 "got/exp Annotations 不一致"，CI 那步 `test rules` 直接红）。
+* **R13 Alertmanager 路由的语义核对**：本文件第 2 节那份 `monitoring/alertmanager.yml` 里
+  ①`route`/子路由 `receiver:` 引用的接收器必须在 `receivers:` 里声明过，②匹配器点名的 `alertname`
+  必须是 `rules/*.yml` 或 `k8s-v2` 里真存在的告警，③`severity` 值必须是规则里用过的值（现读 20 critical / 8 warning）。
+  三档都是**红**：Alertmanager 装载时只校语法，`alertname = "V2BackendReadinessFailing"` 少写一个字母照样起得来，
+  那条抑制从此永远不触发，日志一行都没有。④webhook 主机不在 compose 里 ⇒ **只打印**（不判红）：
+  `alertbridge` 按设计不进本仓（token 属于出口通道），但这条提示每次都要出现，因为它等于
+  **"按这份清单起栈，告警不会落到任何人手上"**——详见 `OBSERVABILITY.md` §8。
+  结构层面 CI 另有一步 `amtool check-config`（镜像 `prom/alertmanager:v0.27.0`，与 compose 对齐）；
+  实测真配置 SUCCESS/exit 0，把 `repeat_interval: 4h` 写成 `4hours` ⇒ FAILED/exit 1。
+  结构之外还有一步**行为**判据：`prove-alert-delivery.mjs` 真起 alertmanager + 替身出口，
+  断言这两条路由真的把告警送到了各自路径（读数与三发变异见 §8 末那一段）。
+* **R14 看板阈值档 ↔ §5 ↔ 规则常数**：同一个数在本仓抄了四处——`rules/v2-alerts.yml` 的表达式、
+  `scripts/v2/lib/observe-gates.ps1` 的 `Max`（R10 钉这两处）、`OBSERVABILITY.md` §5 的读数单、
+  以及本文件目录里 `grafana/dashboards/*.json` 面板的 `thresholds.steps`。R14 钉后两处：§5 点名的指标
+  必须在看板上真有带档位的面板（红）、面板档位数字集合与 §5 声明的集合逐字相等（红，双向）、
+  §5 标"红"的那个数必须能在引用同一指标的规则常数里找到（同一整数 `> n` 允许看板用下一档 n+1）；
+  该指标没有任何规则引用时只提示（`feige_v2_write_frozen` 就是这种空白指标形状）。
+  本轮实测四处今天一致（100/500、300、1、1），三发真文件变异各自判红：看板 500→450 ⇒ 1 处；
+  §5 的 300→360 ⇒ 同时报"与面板不一致"和"红档≠规则常数"两处（并顺带点名到 k8s 那份 `V2GateOutboxRpo`）；
+  §5 的指标名换成鬼名字 ⇒ 同时报"看板没这格屏"和"面板档位没有出处"两处。另两发专打**第五份抄本**：把面板标题那句比较号从 300 改成 320 ⇒ 标题判据红；改成 500（另一格面板的真实档位）⇒ 仍红，因为配对是按面板各自算的，不是这数在仓里某处出现过就算数。靶文件按字节还原并比过 sha。
 
 > 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
 > 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，

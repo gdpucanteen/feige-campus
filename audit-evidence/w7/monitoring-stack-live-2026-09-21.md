@@ -137,7 +137,7 @@ R8：cadvisor→cadvisor-old  → exit 1，R8 报"compose 里没有服务 cadvis
   且 `rabbitmq.conf` 写着 `prometheus.tcp.port = 15692`（静态一致），没有起 broker 实测抓一次。
 * `expose:` 在 compose 里是声明性的（同网络容器任何端口都可达），所以 R8 的端口判据是
   "两份文件互相对得上"，不是"网络上一定不通"。这点写进了注释，避免下一个人误读它的强度。
-* Alertmanager 投递、nginx 闸门、备份脚本产物、MySQL 主从、quorum 队列参数：仍未真跑（同 §8 末列表）。
+* Alertmanager 投递、nginx 闸门、备份脚本产物、MySQL 主从、quorum 队列参数：仍未真跑（同 §8 末列表）。**2026-09-21 后续更新：这五项里的"Alertmanager 投递"已由 §13 真跑并接成 CI 常驻判据；其余四项仍未真跑，别顺手当成都补上了。**
 * 27 个空白指标的发射点：owner 见 `KNOWN_UNEMITTED`，本轮一个都没补（那是 Java 侧的活）。
 
 清场：`w7-grafana`、`w7-prom-live`、`w7-scrape` 三个容器与网络 `w7obs` 在本轮收尾时删除；
@@ -290,3 +290,342 @@ undocumented 4（全部是 k8s 的 `V2Gate*` 门禁副本，共用 §4 已有行
 另：`census-runbook-coverage.cjs` 第一版用 `((?:[ \t]+[^\n]*\n)+)` 抓 YAML 块，
 因为 `split('\n')` 把每块最后一行的换行吃掉，误报"10 条规则缺 summary"；
 先用 `debug-summary.cjs` 现读到 24/24 都有 summary 才没去"修"一个不存在的缺陷（量具错 ≠ 被检物错）。
+
+## 11 第六块屏：告警推给人一条 IM，却没有一条路走回处置表（R12）
+
+§10 钉住了"表里的名字规则里要有"。这一节钉反向：**规则响的时候，人手上有没有一个走得通的落点**。
+
+### 11.1 现读（改动前）：28 条规则里只有 1 条带指针，而那 1 条自己是死的
+
+`census-alerting-metadata.cjs` / 直接 grep 两条读数：
+
+| 元数据 | 有多少条规则带（分母 28 = docker 24 + k8s 4） |
+|---|---|
+| `labels.severity` | 28 |
+| `annotations.summary` | 28 |
+| `annotations.description` | 7 |
+| `runbook`（放在 `labels` 里） | **1** |
+
+那唯一的一条是 `docker-v2/monitoring/rules/v2-alerts.yml:16`：
+`runbook: docs/architecture-v2/OBSERVABILITY.md#41-资金类`。
+而 OBSERVABILITY 全文的标题只有 `## 1…7` 与 `### 2.1 / 3.1…3.5`——**从来没有 4.1 这个小节**
+（§4 是一整张表）。所以"值班点告警看处置"这件事在全仓的实现程度 = 1/28，而那 1/28 点开会静默落在文档顶部
+（锚点不存在时浏览器不报错，只是不动）。promtool 不查、Prometheus 不查、Alertmanager 也只是把注解原样搬过去。
+
+### 11.2 新规则 R12：四档红因，每档修法不同
+
+```
+missing      → 规则没有 runbook / runbook_url
+brokenPath   → 指针的路径在仓里不存在
+brokenAnchor → 带 #锚点但解析不到（显式 <a id> 或标题 slug 两种都认）
+notNamed     → 落点那一节的文本里没有逐字点名这条规则
+```
+
+`notNamed` 这一档是整条判据的意义所在：只看"路径存在 + 锚点存在"，那把所有规则都指到
+`OBSERVABILITY.md#1-三条链路` 也能长年绿。落点必须点名这条告警，才逼出"每条规则在处置表里真有一行（或写明共用哪一行）"。
+
+两处实现细节是本轮当场撞出来的：
+
+1. **锚点不能靠标题 slug 猜**。CJK 标题里 `↔` `/` `.` 这类被删掉的标点会留下空档，GitHub 又不合并连续空格 ⇒
+   同一个标题能得出 `4-告警阈值--rporto-…` 与 `4-告警阈值-rporto-…` 两种写法。所以：真文档用**显式 ASCII 锚点**
+   `#v2-alert-runbook`，slug 匹配两侧都收一次 `-+`→`-`（不收就会把人从浏览器地址栏抄来的锚点判成死链——假红）。
+   两种形状在 fixtures 里各有一条承重样本 + 一条变异。
+2. **点名必须带边界**。`V2DeadLetterOpen` 是 `V2DeadLetterOpenBacklog` 的前缀，用 `includes()` 会让前者
+   "共用"后者的那行——两条规则的处置可以完全不同。fixtures 里专门放了这一条（只点后者、期望前者报 notNamed），
+   真实文件变异里也复跑同一形状（摘掉别名 `V2DlqNotEmpty` ⇒ 恰好 1 条红，`V2DeadLetterOpen` 不许顺带绿）。
+
+### 11.3 补的东西
+
+- `OBSERVABILITY.md` §4：表前一个 `<a id="v2-alert-runbook"></a>`；表后一段 **k8s 门禁副本 ↔ 共用哪一行** 的映射表
+  （4 条：`V2GateLedgerImbalance→V2LedgerImbalance`、`V2GateOutboxRpo→V2OutboxOldestAgeExceedsRPO`、
+  `V2GateTenantMismatch→V2TenantMismatchRate`、`V2GateCallbackSignature→V2PaymentCallbackSignatureFailure`）。
+  这层映射以前只在 §29.19 的一次性核对里，没写在文档里——现在它写在锚点落点内，R11 才认它"第一格有名字"。
+- 28 条规则统一加 `annotations.runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'`
+  （脚本 `add-runbook-url.cjs` 注入，不手抄；注入数与回读数都断言 28，上一版因 CRLF 注入 0 条被断言当场逮住）；
+  并把那条历史的 `labels.runbook` 迁走（1 处删除）。
+- `tests/v2-alerts-test.yml`：7 个 `exp_annotations` 块各补同一条指针。**promtool 的 `alert_rule_test`
+  对 labels 与 annotations 做全等比较**（不是子集），所以"只改规则不改测试"= CI 那步 `test rules` 直接红。
+  这是本轮最有代价的一条现场知识：下一次给规则加任何注解都会撞上同一件事。
+
+### 11.4 判别力
+
+`--self-test` 现读 **51 条 fixture / 111 行判定 / 16 行变异自证**（R12 新增 8 条 fixture：走得通、无指针、
+路径不存在、锚点解析不到、落点没点名、slug 形状走得通、前缀陷阱、扫描面为空）。真实文件变异四次
+（`round12/mutate-r12-real.cjs`，靶 = OBSERVABILITY 与 `v2-alerts.yml`）：
+
+```
+删掉 §4 的 <a id>            → exit 1，brokenAnchor 恰好 28 行（"没人引用锚点"这种假绿没有出现）
+把一条指针指向 NO-SUCH-DOC   → exit 1，brokenPath 恰好 1 行并点名 V2LedgerImbalance
+删掉一条指针                  → exit 1，missing 恰好 1 行，红因里带着文件与规则名
+摘掉处置表里的别名 V2DlqNotEmpty → exit 1，notNamed 恰好 1 行（V2DeadLetterOpen 没有顺带被算作已点名）
+还原后 sha：DOC=6b970193a3da3853 / RULES=a505e0feccdcab79，与运行前逐字节一致
+```
+
+其中后两次变异的第一版是**空转**的（`RB + '\n'` 在 CRLF 文件里匹配不到），跑具当场报"没改动任何字节"——
+这一条按老规矩记着：变异必须证明自己动了字节。
+
+另外一处期望值跟着改（不是迁就）：§10 那条"删掉一行只回落到提示"的 R11 变异，现在会让那条规则的
+落点不再点名它 ⇒ 期望从 `exit 0 + 提示 5 条` 改成 `exit 1 + 提示 1 条 + R12 红`。两条判据从两个方向钉同一件事。
+
+### 11.5 promtool 三面读数（改完之后，真容器）
+
+```
+check rules /m/rules/v2-alerts.yml          → SUCCESS: 24 rules found
+test rules  /m/tests/v2-alerts-test.yml     → SUCCESS（7 个期望块补齐之后）
+check config /etc/prometheus/prometheus.yml → SUCCESS: 1 rule files found / 24 rules found
+```
+
+k8s 那份 `service-monitor.yaml` 是 `PrometheusRule` CRD，promtool 直接吃报
+`field apiVersion not found in type rulefmt.RuleGroups`（现读）。改动之前它属于"没有任何表达式级校验"的一面：
+现查全仓只有 `check-metric-emission.mjs` 读它做对账（名字 / INERT / 指针三面），
+`k8s-v2/base/kustomization.yaml` 只负责把它交给集群装载，两者都不解析表达式文本。
+
+**本轮第二笔把这一面也接上了**：新增 `scripts/v2/extract-k8s-rules.mjs` 抬出 `spec.groups`
+（抬完回读比对告警名集合，不一致就红且不出文件；`--self-test` 四种形状全过：正常抬升 / 没有 groups /
+抬完 0 条 / `spec` 的兄弟键不许混进来），CI 步骤 `k8s 门禁那 4 条规则也要过 promtool` 用它 +
+同一条 grep 判据（0 条不算通过）。正反两面都实测：
+
+```
+$ node scripts/v2/extract-k8s-rules.mjs --out …/v2-k8s-rules.yml
+✓ 4 条告警抬进 …：V2GateLedgerImbalance V2GateOutboxRpo V2GateTenantMismatch V2GateCallbackSignature
+$ docker run --rm -v …:/r:ro --entrypoint promtool prom/prometheus:v2.54.0 check rules /r/v2-k8s-rules.yml
+  SUCCESS: 4 rules found                            → grep 'SUCCESS: [1-9][0-9]* rules found' 命中（exit 0）
+# 负对照：把 V2GateLedgerImbalance 的 increase(…) 拆掉一个括号再喂
+  FAILED: … rule 1, "V2GateLedgerImbalance": could not parse expression: 1:54: unclosed left parenthesis
+                                                  → 同一条 grep 非零 ⇒ 这一步真会拦，不是摆设
+```
+
+### 11.6 登记未做（不当作已交付）
+
+- `annotations.description` 仍只有 7/28（本轮统一了指针，没有替别人补文案——补 21 条"这条告警在说什么"
+  是要 owner 口径的，写空话比不写更糟）。
+- Alertmanager 侧 `runbook_url` 会不会真的渲染进 IM 卡片：**指针走到出口那一段已由 §13 真跑证掉**（替身 sink 收到了带 `runbook_url` 的 payload）；未证的只剩"真机器人那一跳"——本机仍没有部署 `alertbridge`，也没有真 token。
+- `docker-compose.yml` 的 `expose` 是声明式的，R8 验不了运行时可达（同 §6）。
+- 那 4 条 k8s 门禁与 docker 侧同判据规则的**形态等价**仍未做（§29.20 写清了什么不做成判据）；
+  本轮新加的 promtool 步骤只保证"两边各自语法成立"。
+
+## 12 第七块屏：告警路由那份文件，此前没有任何工具看过（R13 + amtool 接线）
+
+§11 之后回头看 `docker-v2/monitoring/alertmanager.yml`：CI 那三步是 promtool（只吃规则文件），
+门禁 R6/R8/R11/R12 分别管规则的 INERT、接线、处置表名字、规则指针——**这份路由文件本身一行都没被核过**。
+
+### 12.1 现读（改动前）
+
+| 面 | 读数 |
+|---|---|
+| `receivers:` 声明 | 2 个：`v2-default`、`v2-critical` |
+| `receiver:` 引用 | 同一批 2 个（顶层默认 + critical 子路由 + warning 子路由）⇒ 无悬空、无孤儿 |
+| 匹配器里的 `alertname` | 1 个：`V2BackendReadinessFailing`（在规则里，真的存在） |
+| 匹配器里的 `severity` | 2 个值：`critical`、`warning`；规则面现读 20 critical / 8 warning ⇒ 两个值都用得上 |
+| `webhook_configs.url` 主机 | `alertbridge` ×2 —— **不在 compose 的 14 个服务里** |
+
+最后一行不是"配置写错"，是本仓声明过的形状（token 属出口通道、不进 Git）。但它的含义从来没被写进任何文档：
+**按这份清单 `up -d` 起栈，告警不会落到任何人手上**。所以本轮把它变成两件事：
+门禁每次跑都打印那条提示（不判红），以及 `OBSERVABILITY.md` 新增 §8「告警怎么到人手上（当前真实状态）」
+——那一节还顺手记下另一处影响面比注释大的形状：抑制规则 `equal: []` ⇒ readiness 告警活跃期间
+**所有** warning 都被抑制（含 `V2RestoreDrillOverdue`、`V2DeadLetterOpenBacklog` 这类与后端可达性无关的）。
+
+### 12.2 新规则 R13：三档红 + 一档提示
+
+```
+danglingReceiver —— route/子路由引用了未声明的接收器（Alertmanager 会拒绝启动，但门禁要在无容器的本地也能红）
+deadAlertName    —— 匹配器点了规则里不存在的告警名（这条路由/抑制永远不命中，且没有任何日志）
+unknownSeverity  —— 匹配器用了规则里从未出现的 severity 值（整条子路由空转）
+unknownHost      —— webhook 主机不在 compose 里 ⇒ 只打印（§12.1 那条声明形状）
+```
+分母恒打印：文件不存在 ⇒ 红；文件在但一条 `receivers:` 都没读到 ⇒ 红（"读不到"不许长得像"路由都合法"）。
+两种故障分开（缺文件 vs 空文件），fixture 里各一条。
+
+### 12.3 判别力
+
+`--self-test` 现读 **58 条 fixture / 129 行判定 / 20 行变异自证**（R13 新增 7 条：全对得上 / 悬空接收器 /
+死 alertname / 未知 severity / 主机未部署 / 文件不存在 / receivers 读不到）。
+真实文件变异三次（`round12/mutate-r13-real.cjs`，靶 `alertmanager.yml`），每次既断言退出码也**数那一档的红行数**：
+
+```
+alertname 换成 V2BackendReadinessFailingRenamed → exit 1，deadAlertName 恰好 1 行且点名该鬼名字
+severity 换成 "paged"                            → exit 1，unknownSeverity 恰好 1 行
+receiver 换成 v2-nope                            → exit 1，danglingReceiver 恰好 1 行（顺带 orphan=1）
+还原后 sha=e80c288e2dff08b4 逐字节一致
+```
+"文件不存在"那一档不做真文件重命名（共享树里瞬时删文件会让别人的提交撞空），只由 fixture 覆盖 —— 记下来，
+免得以后有人以为这一档没验。
+
+### 12.4 amtool 两面实测 + 一条镜像事实
+
+CI 新增一步 `Alertmanager 路由配置装载不起来就别发布（amtool check-config）`。实测过程里先撞了一条环境事实：
+**`prom/prometheus:v2.54.0` 镜像里没有 `amtool`**（`exec: "amtool": executable file not found in $PATH`），
+要用 `prom/alertmanager:v0.27.0`（与 `docker-v2/docker-compose.yml` 里 alertmanager 服务的镜像同一个 tag）：
+
+```
+真配置        → Checking '/m/alertmanager.yml'  SUCCESS / Found: 1 inhibit rules, 2 receivers …   exit 0
+4h → 4hours  → FAILED: unknown unit "hours" in duration "4hours"                                  exit 1
+```
+判据仍写成 `set -o pipefail` + grep 输出里的 SUCCESS：`| tee` 会把退出码换成 tee 的，
+这与 promtool 那条"打印 FAILED 却退 0"是同一类假绿，只是原因不同。
+
+
+## 13 第八块屏：投递面从"某人手工点一次"变成"可重跑 + 常驻判据"（`prove-alert-delivery.mjs`）
+
+§8 起栈、§12 校路由结构之后，剩下的是 `OBSERVABILITY.md` §8 那句要求："切换窗口之前留一次真实投递证据"。
+那句话的形状很危险：它把一次**人工点击 + 一张截图**当成证据，截图会过期、装配会变，而 amtool 只回答
+"这份配置装载得起来"。本轮把它换成一个能重跑的脚本，并接成 CI 常驻判据。
+
+### 13.1 先纠正两条本轮自己写下的旧话
+
+- §11.6 写过"本机没有 Alertmanager"，§6 的未做清单里写着"Alertmanager 投递 … 仍未真跑"。**前一句不成立**：
+  本机有 docker，`prom/alertmanager:v0.27.0` 已在 §12 那步被拉下来跑过 amtool，缺的从来不是工具，是"有人去起一次并断言收条"。后一句本轮已换成可重跑的实证（§13.3），而 §6 那一条作为**当时的读数保留**，只在原处加了指向，不改写那一轮的结论。
+- 同一句里"投递面未证"这半条本轮已收口（见 §11.6 的改动）：指针能否走到出口=已证；真 IM 是否收到=仍未证。
+
+### 13.2 脚本做什么
+
+起两个自己的容器（`w7-alertmanager` / `w7-alertbridge`）在一张自己的网络（`w7-am-net`）上：替身是个只记账的
+node http server，**容器别名就叫 `alertbridge`**——即 `alertmanager.yml` 里那两条 webhook 的主机名；alertmanager
+用 `--config.file` 吃仓里那份原件，挂载目标逐字照 compose（`/etc/alertmanager/alertmanager.yml`）。
+然后 POST 两条真标签告警（`V2LedgerImbalance`/critical、`V2RestoreDrillOverdue`/warning），轮询替身的收条，
+11 条断言。只碰 `w7-*`，不碰共享的 `feige-v2-*` 栈；`finally` 清场并**断言残留为 0**。
+
+### 13.3 读数（干净跑，未变异）
+
+```
+✓ /-/ready 通过（v0.27.0，compose 同一 tag）
+✓ /api/v2/receivers = ["v2-critical","v2-default"]｜仓里声明的 = 同一集合
+✓ 在跑的配置里确实带着那条抑制规则
+✓ 替身桥接收到 2 次 webhook（耗时 31s）
+✓ critical → /dingtalk/critical 1 次｜warning → /dingtalk/default 1 次
+✓ payload.receiver = v2-critical
+✓ R12 那条 runbook_url 跟着告警走到了出口：docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook
+✓ 抑制之前那条 warning 的 state = active
+✓ readiness 告警活跃后…state=suppressed（inhibitedBy 1 条）
+✓ 同一条 critical 没被抑制（state=active）
+✓ 清场：残留容器 0 个、网络 0 个                                        EXIT=0
+```
+
+两条本轮新量到的形状事实（都不是推断）：
+
+1. **"在跑的就是仓里那份"不能按字节比**。`/api/v2/status.config.original` 是**补全默认值并脱敏**后的再序列化：
+   原文 1045 字节 → 接口 1397 字节，且 `url:` 值显示成 `<secret>`。所以判据写成语义比（接收器集合全等 +
+   抑制规则里的 `V2BackendReadinessFailing` 在位）。一开始按字节比，红得很像"配置不对"，其实量具错了。
+2. **`equal: []` 抑制所有 warning** 这句此前是从配置文本推的，现在是实测：无关 warning 由 `active` →
+   `suppressed` 且 `inhibitedBy` 非空，同一条 critical 不受影响（`target_matchers` 只圈 warning）。
+
+### 13.4 判别力（三发变异，全部跑副本，原件逐字节未动）
+
+脚本支持 `W7_AM_FILE` 指向配置副本，变异因此**不需要动工作树**（共享工作树里改配置文件会被别人一次 commit 带走）。
+变异脚本自带"命中数 ≠ 期望就不写出"的守卫（本轮第一次写 M3 守卫时把条件写反了——删掉那行后上下两行变相邻，
+"结构没变"的判据误报；改成数 `runbook_url: 'docs/` 出现 0 次且断言 `ann.runbook_url ===` 仍在，才是对的守卫）。
+
+| 变异 | 期望 | 实测 |
+|---|---|---|
+| M2：`v2-critical` 的 webhook 主机 → `alertbridge-absent`（复刻 §8 登记的"桥接没部署"） | 投递/路径/receiver/runbook 四处红 | **4 处 ✗，exit 1**（等到 91s 超时；warning 通道仍 1 次，说明分流判据不是整体红瞎猜） |
+| M3：发出去的告警不带 `runbook_url` | 只有那条穿线断言红 | **1 处 ✗，exit 1**，其余 10 处 ✓ |
+| M4：`equal: []` → `equal: [alertname]`（§8 里"要不要收窄"的候选写法） | 只有抑制那处红 | **1 处 ✗（state=active, inhibitedBy 0），exit 1** ⇒ 顺带证明"收窄"真能让无关 warning 保住 |
+
+### 13.5 为什么值得常驻 CI，以及一处为此做的改动
+
+固定 `sleep(38s)` 在 CI 上是一次假红源（group_wait 30s 只留 8s 余量）。改成**轮询 2s/次、上限 90s、收满 2 条即走**，
+并把耗时打进判据文本。改完两面重跑：未变异 31s 绿（比原来还快 7s），M2 烧满 91s 后同样四处红。
+CI 里作为 `v2-purity` 末步，紧接 amtool 那步：amtool 管结构、这一步管行为；镜像与 amtool 同源（不额外拉大镜像），
+成本约 35s。`node` 由该 job 的 `setup-node` 给到 22，全局 `fetch` 可用（脚本用它直投 Alertmanager API）。
+
+### 13.6 登记未做（不当作已交付）
+
+- 真 IM 那一跳：替身 sink 只记账，不带 token，也不渲染卡片。`runbook_url` 在钉钉/飞书卡片里到底长什么样，仍未证。
+- `external_labels`：本脚本不经 Prometheus 直投 Alertmanager，真链路里 stack 那一格由 Prometheus 附，未覆盖。
+- webhook 的重试/退避/限流行为未测（M2 只证明"送不到会判红"，没测 Alertmanager 侧的重试次数与 `group_interval` 语义）。
+- 这一步依赖 docker，跑在 `runs-on: ubuntu-latest` 上；本机无法证明 GitHub runner 上 `-p 127.0.0.1:19093:9093`
+  与 network alias 的行为一致（本地实测通过），首跑要盯一眼。
+- §12 那条"webhook 主机不在 compose 里 ⇒ 只打印不判红"的口径未变：本脚本证明的是"按仓里这份配置，路由行为成立"，
+  不是"出口真的部署了"。
+## 14 第九块屏：切换窗口那四个数一共抄了四处，R14 钉住最后一处（看板阈值档 ↔ §5 ↔ 规则常数）
+
+§29.20（本轮之前的第十二轮）当时是**人工**对了一次"告警 / 发布门禁 / 看板颜色档"三处阈值，
+并把"三处必须同一个数"写成了口径；R10 后来把其中两处（规则常数 ↔ `observe-gates.ps1` 的 `Max`）做成了常驻判据。
+**剩下两处一直没人钉**：`OBSERVABILITY.md` §5 那张"切换窗口读数单"（散文里写 `（>100 黄、>500 红）`），
+和看板面板里的 `thresholds.steps`。也就是说同一个数在本仓其实抄了**四**处，最后一处今天对得上纯属巧合。
+
+### 14.1 现读（改动前，四处逐个点名）
+
+```
+指标/面板                         规则常数   发布门禁 Max   §5 读数单        看板档位
+feige_v2_outbox_pending_count      >500        —            >100 黄、>500 红   100(黄)/500(红)
+feige_v2_outbox_oldest_pending…    >300        —            >300 红            300(红)
+feige_v2_ledger_imbalance_total    >0          —            ≥1 红              1(红)
+feige_v2_write_frozen              无规则      —            1=已停写           1(橙)
+```
+
+四处一致 ⇒ 本轮**没有缺陷可修**，R14 是把已经成立的关系钉住。顺带量到两件事：
+① 阈值不在 `fieldConfig` 里而在 `panel.thresholds`——第一版探针按 `fieldConfig.defaults.thresholds` 找，
+读出"九个面板全无档位"，差点把"面板没有颜色档"当成缺陷登记（假缺陷；见 §14.4 第三发）。
+② §5 第四条是 `1=已停写` 而不是"1 红"，没有颜色字 ⇒ 判据必须同时吃"数字+黄/红/橙"和"数字=含义"两种形状。
+
+### 14.2 R14 的形状
+
+四档红一档提示：`missingPanel`（§5 点名的指标看板上没有带档位的面板）、`stepDrift`（面板档位集合与 §5
+声明的集合不逐字相等，双向）、`undocumented`（面板配了档但 §5 没这条读数，含 §5 整节被删的情形）、
+`redNotPaged`（§5 标"红"的那个数在**引用同一指标**的规则常数里找不到）；
+`noRedRule` 只提示——`feige_v2_write_frozen` 是空白指标、本就无规则，发射面归 R4 管，这里判红就是越界。
+整数计数器的 `> 0` 与看板"1 变红"是同一件事，所以允许"下一档"（`n+1`）这一种规范化，别的都不许。
+分母（读到几条读数、几个带档位的面板）每次都打印，§5 只剩散文时 `items=0` 直接判红，
+不让"读到 0 条"长得像"全都对上了"。
+
+### 14.3 判别力
+
+自证：8 条 R14 fixture / 2 类变异（面板改一档、§5 改一个数），全仓 `--self-test` 现读 66 fixture / 147 判定 / 22 条变异自证。
+fixture 自己抓到一个假样本：我最初把 §5 形状写成 `（=1 已停写）`（数字在等号后），
+与真文档的 `（1=已停写）` 不符 ⇒ 该样本读到 `items: 0`，被判成 `undocumented` 而不是预期的 `noRedRule`。
+这是**fixture 把我的解析器证伪了一次**——修的是样本，同时补了一条专门吃"1=已停写"形状的样本，两个形状从此都有钉子。
+
+### 14.4 真文件三发变异（靶 = `v2-overview.json` 与 `OBSERVABILITY.md`，按字节还原并比过 sha256）
+
+| 变异 | 期望 | 实测 |
+|---|---|---|
+| M1 看板面板 #1 红档 `500 → 450`（§5 不动） | stepDrift 1 处 | `R14=1`，exit 1 ⇒ ✓ |
+| M2 §5 第二条 `（>300 红）→（>360 红）` | 同时报"与面板不一致"和"红档≠规则常数" | `R14=2`，且报错里点名到 `V2OutboxOldestAgeExceedsRPO、V2GateOutboxRpo`（docker 与 k8s 两份规则都被找到）⇒ ✓ |
+| M3 §5 第二条指标名换成鬼名字 | 同时报"看板没这格屏"与"面板档位没有出处" | `R14=2`，附带 `R4=1`（新缺口，属预期连带）⇒ ✓ |
+| 还原后复跑 | exit 0 | ✓（sha 看板 `c3ff06a535b2af69` / 文档 `227bc9384829285f`） |
+
+### 14.5 登记未做（不当作已交付）
+
+- 只覆盖**带非 base 档位**的面板。九个面板里 5 个 timeseries 一档都没配（含引用了告警常数的 #5/#7/#8）——
+  它们不判红，因为"看板要不要画参考线"是 owner 的呈现选择，不是口径漂移；谁要收窄成
+  "引用了告警指标的面板必须有红档"，先定这条口径再加判据。
+- ~~面板标题里也写着数（`最老未投递事件（秒，>300 破核心账务 RPO）`）⇒ 那是第五处抄本~~**——本文件 §14.6 已把它收进 R14**（2026-09-21 同日追加）。
+- §5 的四个数与 `v2-overview.json` 的**面板顺序/组成**没有绑定（只按指标名配对）。
+- k8s 那份 `V2Gate*` 的常数被 M2 顺带扫到过一次，但"看板 ↔ k8s 门禁"没有独立判据（R14 走的是共用规则扫描面）。
+- 看板档位改动要不要在真 Grafana 里回读：本轮没动档位（只做了内存里的变异），所以没有新的一次热加载读数可记。
+
+
+### 14.6 同日追加：第五份抄本（面板标题里的比较号）也收进 R14
+
+§14.5 原本把"标题里写着 >300"列为仍未做。它其实正是这一条判据最该管的形状——**四份抄本改齐了、
+标题没改**，值班读到的仍是那句旧话。所以当场补成 R14 的第五个判据 `titleDrift`：
+
+- 只吃带比较号的（`>N` / `≥N`），`（5m 增量，必须为 0）` 这种没有号的不算声明阈值 ⇒ 真仓现读只有 1 格命中；
+- 出处三选一：本面板自己的档位 ∪ §5 给同一指标的读数 ∪ 引用该指标的规则常数（含 `> n` 的下一档）；
+- **按面板各自配对**：不是"这个数在仓里某处出现过"就算数（M5 专门钉这一点）。
+
+真文件两发变异（靶 = `v2-overview.json` 单文件，唯一性先断言目标串只命中 1 次，写完断言字节真的变了，跑完按原字节还原并比 sha）：
+
+```
+M4 标题 300 → 320（档位/§5/规则都还是 300）  → R14=1，exit 1，报错点名三处来源各是什么值   ✓
+M5 标题 300 → 500（500 是另一格面板的真实档位）→ 仍 R14=1（证明配对是按面板算的，不是全仓扫） ✓
+还原后复跑                                    → exit 0，sha c3ff06a535b2af69 与原件一致        ✓
+```
+
+自证侧：新增 1 条 fixture（标题 >320 而档位/§5/规则都是 300 ⇒ 期望 `titleDrift: 1`），全仓 `--self-test`
+现读 **67 fixture / 149 判定 / 22 条变异自证**，主判定 exit 0。
+
+两处本轮自己的失误（都记下来，因为是同一类）：
+
+1. **生成器里的嵌套转义把 fixture 写坏了**：用 .cjs 往门禁里插样本时，字符串里的 `
+` 经两层求值变成真换行，
+   插进去的样本被劈成 5 行、门禁 `node --check` 直接 SyntaxError。修法是**别嵌套字面量**——反斜杠用
+   `String.fromCharCode(92)` 现取，且插入后立刻 `node --check`。这次靠语法检查兜住，没造成假绿。
+2. **`String.replace(a, b, c)` 的第三个参数是空的**：我用它想"替换成两行文本"，结果 c 被丢弃，
+   §5 那句话留在半个括号 `（本看板只有` 上就结束了——**字节层面确实"改了"，语义上被截断**。
+   后果最坏的形态是它不会报错。现改成：跨行插入一律走数组 `splice`，并在每次编辑后回读**整段**人眼看一遍。
+
+另外两处文档同步（三面都改了）：OBSERVABILITY §5 末尾把"调阈值时五处要一起改"逐一点名（规则 /
+`observe-gates.ps1` 的 `Max` / §5 / 面板档位 / 面板标题），§7 的 R14 条目补第五份抄本；
+`docker-v2/README.md` §9 与 `scripts/v2/README.md` 门禁行同步（变异类别八→九）。

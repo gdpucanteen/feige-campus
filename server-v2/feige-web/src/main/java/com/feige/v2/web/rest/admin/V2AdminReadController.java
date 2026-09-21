@@ -114,25 +114,37 @@ public class V2AdminReadController {
                                    @RequestParam(required = false) String keyword,
                                    HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "user", parseCursor(cursor), limit, AdminFilter.none());
+        // keyword 仍不参与查询：account 上可搜的明文列只有 display_name，而 phone 是 HMAC 掩码列，
+        // 给它开 LIKE 等于把"猜完整手机号"变成一次可查询的枚举（口径未决，见能力登记表与台账 §70）。
+        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "user", parseCursor(cursor), limit,
+                new AdminFilter(null, null, null, null, AdminStateVocabulary.requireVerification(verification)));
         return new AdminUserListView(page.items().stream().map(this::userView).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
     /**
      * 契约 {@code AdminUserRecord}：role 来自本校有效成员关系（子查询取最早授予），
-     * phone 是脱敏值（掩码位在导出门禁核对）。verification/contentCount/lastActiveAt 无事实源，省略。
+     * verification 来自本校最新一条认证记录（无记录 = UNVERIFIED），
+     * phone 是脱敏值（掩码位在导出门禁核对）。contentCount/lastActiveAt 无事实源，省略。
+     *
+     * <p>{@code verification} 过 {@link AdminStateVocabulary#requireEmittedVerification}：契约那一格
+     * 只有六枚值，而网关交上来的是列里的原始串。库里写进第六种拼法时（人工修数、历史导入、
+     * 将来某个新状态忘了同步枚举），宁可就地把这一页报错并点名是哪个账号哪一格，也不能把那个串
+     * 原样发给页面——页面的标签表按契约枚举建，收到没见过的值就渲染成空白，
+     * 那是"把一格里根本没有的东西显示成有但说不清"。
      */
     public record AdminUserListView(List<AdminUserView> items, String nextCursor, boolean hasMore) {
     }
 
     public record AdminUserView(String userId, String tenantId, String nickname, String phone, String role,
-                                String status, Instant registeredAt) {
+                                String verification, String status, Instant registeredAt) {
     }
 
     private AdminUserView userView(AdminRow row) {
         return new AdminUserView(row.recordId().value(), V2Wire.tenant(row.tenantId()),
-                field(row, "nickname"), field(row, "phone"), field(row, "role"), row.state(), row.createdAt());
+                field(row, "nickname"), field(row, "phone"), field(row, "role"),
+                AdminStateVocabulary.requireEmittedVerification(field(row, "verification"), row.recordId()),
+                row.state(), row.createdAt());
     }
 
     @GetMapping("/orders")

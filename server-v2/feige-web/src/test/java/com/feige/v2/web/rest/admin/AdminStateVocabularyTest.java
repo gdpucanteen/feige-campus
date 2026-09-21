@@ -12,6 +12,7 @@ import java.util.Set;
 
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
+import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -149,6 +150,50 @@ class AdminStateVocabularyTest {
                     .as("%s 的域外值不能通过", subject)
                     .isInstanceOf(V2Exception.class);
         }
+    }
+
+    @Test
+    @DisplayName("verification：值域 = 共用的 VerificationStatus；UNVERIFIED 是推导兜底，不是某一行写得出的值")
+    void verificationDomainIsTheSharedEnum() {
+        assertThat(AdminStateVocabulary.VERIFICATION)
+                .as("这一格与身份侧、认证队列说的是同一套词：值域必须挂在同一枚枚举上")
+                .containsExactlyInAnyOrderElementsOf(names(VerificationStatus.values()));
+        assertThat(AdminStateVocabulary.requireVerification(" VERIFIED ")).isEqualTo("VERIFIED");
+        assertThat(AdminStateVocabulary.requireVerification("   ")).as("空白 = 不过滤").isNull();
+        assertThat(AdminStateVocabulary.requireVerification(null)).isNull();
+        for (String foreign : List.of("APPROVED", "verified", "ACTIVE", "NONE")) {
+            assertThatThrownBy(() -> AdminStateVocabulary.requireVerification(foreign))
+                    .as("%s 不在这一格的取值域里（ACTIVE 是账号状态：收下它只会筛出一空页）", foreign)
+                    .isInstanceOf(V2Exception.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_FAILED);
+        }
+        // 六格 vs 五格：student_verification.status 那一列写得出的只有后五格（见 V1 建表注释），
+        // UNVERIFIED 是"这个账号在本校没有任何认证记录"时 coalesce 出来的推导值。
+        // 它是可筛的（真库 IT 证），但审核动作写不出它——把这条不对称记在这儿，
+        // 免得后来人拿列声明域去"修正"这个值域，那样 UNVERIFIED 那一档下拉就没了。
+        assertThat(AdminStateVocabulary.VERIFICATION).contains("UNVERIFIED");
+        assertThat(AdminStateVocabulary.VERIFICATION).hasSize(VerificationStatus.values().length)
+                .doesNotContain("PENDING_APPROVAL", "APPROVED");
+    }
+
+    @Test
+    @DisplayName("requireEmittedVerification：方向反过来时不许共用 400——库里的陌生值是数据事故，不是客户端写错词")
+    void emittedValuesAreHeldToTheSameDomain() {
+        com.feige.v2.kernel.id.PublicId account = com.feige.v2.kernel.id.PublicId.random();
+        assertThat(AdminStateVocabulary.requireEmittedVerification("VERIFIED", account)).isEqualTo("VERIFIED");
+        // 六格里每一格都发得出去（UNVERIFIED 是推导兜底，也是合法下发值）
+        for (String value : AdminStateVocabulary.VERIFICATION) {
+            assertThat(AdminStateVocabulary.requireEmittedVerification(value, account)).isEqualTo(value);
+        }
+        for (String corrupt : List.of("GRADUATED", "verified", "PENDING ", "")) {
+            assertThatThrownBy(() -> AdminStateVocabulary.requireEmittedVerification(corrupt, account))
+                    .as("\"%s\" 不能原样发给页面（页面按契约枚举建标签表，收到陌生值只会渲染成空白）", corrupt)
+                    .isInstanceOf(V2Exception.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.INTERNAL_ERROR);
+        }
+        assertThatThrownBy(() -> AdminStateVocabulary.requireEmittedVerification(null, account))
+                .as("这一格是必发项：网关没交上来同样是数据事故，不许静默补一个 UNVERIFIED")
+                .isInstanceOf(V2Exception.class).extracting("errorCode").isEqualTo(ErrorCode.INTERNAL_ERROR);
     }
 
     private static List<String> names(Enum<?>[] values) {

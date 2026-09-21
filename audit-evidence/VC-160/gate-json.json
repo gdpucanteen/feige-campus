@@ -133,8 +133,8 @@
       ]
     },
     "adminDomains": {
-      "compared": 16,
-      "coverageFloor": 16,
+      "compared": 19,
+      "coverageFloor": 19,
       "derivedParams": 8,
       "derivedEnums": 9
     },
@@ -147,6 +147,14 @@
       "GET /api/v2/sse/remind —— SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端；后端存在性由 B2 判，当前无实现"
     ],
     "unregisteredDifferences": 0,
+    "queryParams": {
+      "routes": 12,
+      "params": 20,
+      "bound": 18,
+      "registered": 2,
+      "registryFilters": 2,
+      "handlers": 47
+    },
     "b2": {
       "operations": 116,
       "unbacked": 4,
@@ -156,3 +164,4 @@
   },
   "problems": []
 }
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）

@@ -54,6 +54,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # fetch-depth 2：台账完整性那条要拿这一笔跟它的父提交比（默认只取 1 个提交，
+          # HEAD^ 就不存在，那条门禁会红在"读不到基线"上——那是环境的红，不是内容的红）。
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -75,6 +79,12 @@ jobs:
         run: node scripts/v2/check-v2-migrations.mjs --self-test
       - name: 性能基线表逐格核对（表是从 JSON 手抄的，手抄就要有人对着抄）
         run: node scripts/v2/check-baseline-table.mjs
+      # 台账是 8 个会话共用的追加式文件，同日两起事故都把它写坏过（一次整节被抹、一次被截成 0 字节）。
+      # 这条只判"少了什么"（行数 / 节 / 小节），不判内容改动；节号被重排不会误红。
+      - name: 追加式台账没被写坏（这一笔 vs 它的父提交）
+        run: node scripts/v2/check-ledger-intact.mjs --against=HEAD^
+      - name: 台账完整性门禁自身的判别力自证
+        run: node scripts/v2/check-ledger-intact.mjs --self-test
       - name: surefire 反假绿门禁自身的判别力自证
         run: node scripts/v2/assert-surefire-ran.mjs --self-test
       - name: 指标发射面对账（点名的指标必须有发射点，引用空白指标的告警必须挂 # INERT）
@@ -105,6 +115,38 @@ jobs:
             | tee "$RUNNER_TEMP/config-check.txt"
           grep -qE 'SUCCESS: [1-9][0-9]* rule files found' "$RUNNER_TEMP/config-check.txt"
           grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/config-check.txt"
+      # `k8s-v2/base/service-monitor.yaml` 是 PrometheusRule CRD，promtool 直接吃会报
+      # `field apiVersion not found in type rulefmt.RuleGroups` —— 上面三条 promtool 判据一条都盖不到它。
+      # 而里面那 4 条 V2Gate* 就是开写/关写门禁本身，表达式文本此前**没有任何工具解析过**（台账 §29.22）。
+      # 抽取器自带四形状 --self-test（没有 groups / 抬完 0 条 / spec 兄弟键混进来 都会红），
+      # 判据仍打在输出上：0 条不许长得像通过。
+      - name: k8s 门禁那 4 条规则也要过 promtool（先把 spec.groups 抬成规则文件）
+        run: |
+          node scripts/v2/extract-k8s-rules.mjs --self-test
+          node scripts/v2/extract-k8s-rules.mjs --out "$RUNNER_TEMP/v2-k8s-rules.yml"
+          docker run --rm -v "$RUNNER_TEMP:/r:ro" --entrypoint promtool \
+            prom/prometheus:v2.54.0 check rules /r/v2-k8s-rules.yml | tee "$RUNNER_TEMP/k8s-rules-check.txt"
+          grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/k8s-rules-check.txt"
+      # 上面三步都是 promtool —— 它只管规则文件，**告警路由那份没人看过**。
+      # amtool 校的是结构（时长单位、route/receiver 引用、模板是否存在），本机实测：
+      # 真配置 SUCCESS/exit 0；把 `repeat_interval: 4h` 改成 `4hours` ⇒ FAILED/exit 1。
+      # 与 promtool 不同，amtool 的退出码是可信的；这里仍然加 pipefail + 断言输出，
+      # 因为 `| tee` 会把退出码换成 tee 的（那是本仓已经在 promtool 上付过学费的同一类假绿）。
+      - name: Alertmanager 路由配置装载不起来就别发布（amtool check-config）
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint amtool \
+            prom/alertmanager:v0.27.0 check-config /m/alertmanager.yml | tee "$RUNNER_TEMP/am-check.txt"
+          grep -q "'/m/alertmanager.yml'  SUCCESS" "$RUNNER_TEMP/am-check.txt"
+      # amtool 只回答"这份配置装载得起来"，不回答"告警真的会路由到出口"。这一步真跑一遍：
+      # 起一个只记账的 alertbridge 替身（容器别名就叫这个主机名）+ 一个吃仓里那份配置的 alertmanager 容器，
+      # POST 两条真标签的告警，断言 critical/warning 各落到自己的 webhook 路径、R12 那条 runbook_url
+      # 跟着告警走到出口、以及 §8 那条 `equal: []` 的抑制面。
+      # 判别力本机三发实证（台账 §29.24）：把 critical 的出口主机改成网络上不存在的名字 ⇒ 4 处红 + exit 1；
+      # 发出的告警不带 runbook_url ⇒ 只有那一处红；收窄成 `equal: [alertname]` ⇒ 只有抑制那一处红。
+      # 它**不**证明真 IM 收到（替身 sink 只是记账），那条口径仍写在 OBSERVABILITY.md §8。
+      - name: 告警投递面真跑一遍（路由 / 出口路径 / 抑制面，不只是"配置装载得起来"）
+        run: node scripts/v2/prove-alert-delivery.mjs
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁

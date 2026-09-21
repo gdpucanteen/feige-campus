@@ -64,7 +64,9 @@ class V2AdminReadControllerTest {
     private static AdminRow row(long tenantId) {
         return new AdminRow("user", ROW_ID, tenantId, "ACTIVE", V2AdminEndpointHarness.T0, List.of(
                 new AdminField("nickname", "小明", false),
-                new AdminField("phone", "138****0001", true)));
+                new AdminField("phone", "138****0001", true),
+                // §70 起这一格恒有值：漏了它，交付层的值域闸会直接把这一页判成 500（本轮实测）
+                new AdminField("verification", "UNVERIFIED", false)));
     }
 
 
@@ -465,6 +467,90 @@ class V2AdminReadControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].pinned").value(true))
                 .andExpect(jsonPath("$.items[0].collapsed").value(false));
+    }
+
+    // ------------------------------------------------- C4 切片四：users 的 verification
+
+    @Test
+    @DisplayName("GET /users?verification 穿进查询；域外值 400 且一条查询都不发")
+    void usersVerificationReachesQueryAndRefusesForeignValues() throws Exception {
+        stubEmpty();
+        mvc.perform(get("/api/v2/admin/users?verification=VERIFIED")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+        AdminReadGateway.AdminFilter user = capturedFilter("user");
+        org.assertj.core.api.Assertions.assertThat(user.verification()).isEqualTo("VERIFIED");
+        org.assertj.core.api.Assertions.assertThat(user.hasVerification()).isTrue();
+
+        // APPROVED / PENDING 之类是"审核动作"的词汇；这一列的词汇只有 VerificationStatus 六格。
+        // 收下一个筛不中的值 = 给管理员一份"这学校没人认证通过"的核查结论，而真相是"没人处在这个值"。
+        int beforeRefusals = org.mockito.Mockito.mockingDetails(adminQueries).getInvocations().size();
+        for (String bad : List.of("APPROVED", "PENDING_APPROVED", "verified", "NONE", "ACTIVE")) {
+            mvc.perform(get("/api/v2/admin/users?verification=" + bad)
+                            .header("Authorization", "Bearer admin-token"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        org.assertj.core.api.Assertions.assertThat(
+                        org.mockito.Mockito.mockingDetails(adminQueries).getInvocations())
+                .as("400 全部发生在打库之前（ACTIVE 是账号状态，不是认证状态：拿它筛 verification 会筛出一空页）")
+                .hasSize(beforeRefusals);
+    }
+
+    @Test
+    @DisplayName("GET /users 的行视图带出 verification：契约已把它列为必发项，页面靠它渲染那一列")
+    void userRowCarriesTheDerivedVerification() throws Exception {
+        AdminRow derived = new AdminRow("user", ROW_ID, V2AdminEndpointHarness.TENANT_A, "ACTIVE",
+                V2AdminEndpointHarness.T0, List.of(
+                        new AdminField("nickname", "小明", false),
+                        new AdminField("phone", "138****0001", true),
+                        new AdminField("role", "STUDENT", false),
+                        // 网关下发的是那条 coalesce 子查询的结果：从未提交认证 = UNVERIFIED，不是 null
+                        new AdminField("verification", "UNVERIFIED", false)));
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(derived), null, false));
+
+        mvc.perform(get("/api/v2/admin/users").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].verification").value("UNVERIFIED"))
+                .andExpect(jsonPath("$.items[0].role").value("STUDENT"));
+    }
+
+    @Test
+    @DisplayName("库里那一格写着契约说不出的认证状态：这一页报错并点名账号，不把陌生串发给页面也不折成 UNVERIFIED")
+    void emittedVerificationOutsideTheContractFailsLoudly() throws Exception {
+        AdminRow corrupt = new AdminRow("user", ROW_ID, V2AdminEndpointHarness.TENANT_A, "ACTIVE",
+                V2AdminEndpointHarness.T0, List.of(
+                new AdminField("nickname", "小明", false),
+                new AdminField("verification", "GRADUATED", false)));
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(corrupt), null, false));
+
+        mvc.perform(get("/api/v2/admin/users").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+                // 文案要够修数用：哪一枚账号、收到了什么值；但也仅此而已（表名列名不进响应体）
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("GRADUATED")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(ROW_ID.value())))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("student_verification"))));
+    }
+
+    @Test
+    @DisplayName("行视图取的是名为 verification 的那一格，不是名字挨着的 role/status")
+    void verificationComesFromTheFieldNamedVerification() throws Exception {
+        AdminRow row = new AdminRow("user", ROW_ID, V2AdminEndpointHarness.TENANT_A, "DISABLED",
+                V2AdminEndpointHarness.T0, List.of(
+                new AdminField("role", "VERIFIED", false),          // 故意把一枚契约值放在别的字段上
+                new AdminField("verification", "REVOKED", false)));
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(row), null, false));
+
+        mvc.perform(get("/api/v2/admin/users").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].verification").value("REVOKED"))
+                .andExpect(jsonPath("$.items[0].role").value("VERIFIED"))
+                .andExpect(jsonPath("$.items[0].status").value("DISABLED"));
     }
 
 }

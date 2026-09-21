@@ -5,14 +5,9 @@
         <div class="v2-users__bar">
           <span class="v2-users__title">用户管理（V2）</span>
           <el-input v-model="keyword" class="v2-users__keyword" placeholder="昵称 / 脱敏手机号 / 用户 ID" clearable />
-          <!-- 认证那一格两头都没有事实源（登记表 users#verification 写着出处）：
-               能选却永远筛不出东西，比按住更糟，所以整枚按住并说明。 -->
-          <el-select
-            v-model="verificationFilter"
-            class="v2-users__select"
-            :disabled="VERIFICATION_HELD"
-            :title="VERIFICATION_HELD ? VERIFICATION_NOTICE : undefined"
-          >
+          <!-- 认证那一枚走服务端筛选（§70：它是 student_verification 的跨表推导值，六格恒有值）。
+               keyword 仍是本地筛，所以整页的"本地筛选"口径只剩那一条，说明文字在 list.localNote 里。 -->
+          <el-select v-model="verificationFilter" class="v2-users__select">
             <el-option
               v-for="item in VERIFICATION_OPTIONS"
               :key="item.value"
@@ -25,7 +20,6 @@
       </template>
 
       <p v-if="list.localNote.value" class="v2-users__note">{{ list.localNote.value }}</p>
-      <p v-if="VERIFICATION_HELD" class="v2-users__note">{{ VERIFICATION_NOTICE }}</p>
       <p class="v2-users__note">
         跨校可见性由服务端 viewScope 决定，本页不下发任何租户入参；列表只呈现服务端回传的 tenantId。
       </p>
@@ -54,11 +48,9 @@
             </template>
           </el-table-column>
           <el-table-column label="认证状态" width="100">
-            <!-- 契约里 verification 是可选字段：服务端无事实源时不下发，这里就显示「未下发」而不是「未认证」 -->
-            <template #default="{ row }">
-              <span v-if="asRow(row).verification">{{ verificationStatusText(asRow(row).verification) }}</span>
-              <span v-else class="v2-users__absent">未下发</span>
-            </template>
+            <!-- 这一格恒有值（契约 AdminUserRecord.verification 是必发项；网关那侧 coalesce 兜底），
+                 所以未提交认证的人显示「未认证」而不是「未下发」——两者是不同的事实。 -->
+            <template #default="{ row }">{{ verificationStatusText(asRow(row).verification) }}</template>
           </el-table-column>
           <el-table-column label="学校（租户）" min-width="100">
             <template #default="{ row }">{{ asRow(row).tenantId }}</template>
@@ -154,14 +146,15 @@
  *    CAPABILITY_NOT_CONFIGURED（没有向用户投递临时凭据的通道）。那一条按钮**渲染但禁用**
  *    并给出理由——藏起来管理员会以为功能丢了，放开则每次点击都生产一条 5xx。
  *  - `durationMinutes` 服务端收下不用（BanCommand 无时长参数），所以本页不提供该输入框。
- *  - keyword 不参与服务端查询，只做本地筛选并显示筛选口径（掩码列不许 LIKE，见登记表出处）。
- *  - 行内的 verification / lastActiveAt / contentCount 服务端不下发（无事实源），
- *    显示「未下发」而不是补一个"未认证"，避免把缺事实读成缺资格。
- *    所以认证那一枚下拉**整枚按住**：以前它能选、能改，但谓词拿一个不存在的字段比，
- *    任何取值都只能筛出空集 —— 那是比"本地筛"更糟的假可用（§70 给它事实源后自动放开）。
+ *  - keyword 不参与服务端查询（账号表上只有 HMAC 索引与脱敏值，按掩码列 LIKE 等于把"猜完整手机号"
+ *    变成一次可查询的枚举），只做本地筛选并显示筛选口径。
+ *  - 行内的 verification 服务端**恒下发**（§70：本校最新一条 student_verification 的 status，
+ *    没有记录折成 UNVERIFIED），下拉框因此走服务端筛选，改一下就重新拉一页。
+ *  - lastActiveAt / contentCount 服务端不下发（无事实源），显示「未下发」而不是补一个值，
+ *    避免把缺事实读成缺资格。
  * 动作请求体字段名以契约 AdminUserActionRequest 为准；幂等键由 V2 客户端生成并在重试中复用。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { actOnUser, listAdminUsers } from '../../api/admin'
 import { me } from '../../api/auth'
@@ -188,17 +181,13 @@ const SELF_NOTICE = capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ??
 const MFA_NOTICE = '页面上五条已装配的动作都过同一道二次因子闸（AdminMfaService.requireSecondFactor）：'
   + '管理员必须先绑定 MFA（否则 403 AUTH_MFA_REQUIRED），且同一个校验码在 30 秒窗口内只能用一次——连续两次处置需要等新码。'
 const KEYWORD_GAP = 'GET /api/v2/admin/users#keyword'
-const VERIFICATION_GAP = 'GET /api/v2/admin/users#verification'
-/** 只要有一个过滤参数没落到服务端查询里，整页筛选就按"本地筛选"处理并显示口径（登记表是唯一开关）。 */
-const LOCAL_FILTER = capabilityGap(KEYWORD_GAP) !== undefined || capabilityGap(VERIFICATION_GAP) !== undefined
+/** 只剩 keyword 这一条在册：认证筛选已经落到服务端查询串里（§70），不再需要本地谓词。 */
+const LOCAL_FILTER = capabilityGap(KEYWORD_GAP) !== undefined
 /**
- * 认证那一枚单独按住：它不是"筛得动但只在本地筛"，而是**行里根本没有这个字段**——
- * 谓词拿 undefined 去比，任何取值都只能给出空集。登记表条目删掉（= §70 给它一列事实源）
- * 就自动放开，与 LOCAL_FILTER 共用同一套开关，不另立一份硬编码布尔。
+ * 认证那一枚的候选值仍来自契约枚举（VerificationStatus 六格），文案复用行内同一张表：
+ * 两处不许各说一套。这一格现在恒有值、且按值筛走服务端，所以登记表里没有它——
+ * 拿 capabilityGap 当开关的意义就在这里：§70 之前它按住，删掉登记条目它自动放开，页面不改逻辑。
  */
-const VERIFICATION_NOTICE = capabilityNotice(VERIFICATION_GAP) ?? ''
-const VERIFICATION_HELD = capabilityGap(VERIFICATION_GAP) !== undefined
-/** 候选值整排来自契约枚举（VerificationStatus 六格），文案复用行内同一张表：两处不许各说一套。 */
 const VERIFICATION_OPTIONS: ReadonlyArray<{ value: '' | Schemas['VerificationStatus']; label: string }> = [
   { value: '', label: '全部认证状态' },
   ...VERIFICATION_STATUS_DOMAIN.map((value) => ({ value, label: verificationStatusText(value) })),
@@ -232,7 +221,7 @@ const UNSUPPORTED_ACTIONS: Array<{ action: UserAction; label: string; notice: st
 ]
 
 const keyword = ref('')
-/** 认证筛选的候选值取自契约枚举：这一格今天还是本地筛（两条 gap 在册），但值域不许随手编。 */
+/** 认证筛选的候选值取自契约枚举（VerificationStatus 六格）：值域不许随手编，即便服务端会 400。 */
 const verificationFilter = ref<'' | Schemas['VerificationStatus']>('')
 
 const list = useCursorList<UserRow, { keyword?: string; verification?: Schemas['VerificationStatus'] }>({
@@ -241,20 +230,22 @@ const list = useCursorList<UserRow, { keyword?: string; verification?: Schemas['
     keyword: keyword.value.trim() || undefined,
     verification: verificationFilter.value === '' ? undefined : verificationFilter.value,
   }),
-  // 服务端不参与过滤（两条 gap 在册），所以命中判定在浏览器做，并把口径显示出来。
+  // 只有 keyword 落在浏览器里筛（服务端不参与）；verification 已由服务端筛掉，本地再比一次
+  // 只会把"服务端筛错了"这件事藏起来，所以这里刻意不看它。
   local: LOCAL_FILTER
     ? (row, filter) => {
         const needle = (filter.keyword ?? '').toLowerCase()
-        const matchesKeyword = needle === ''
+        return needle === ''
           || (row.nickname ?? '').toLowerCase().includes(needle)
           || (row.phone ?? '').toLowerCase().includes(needle)
           || row.userId.toLowerCase().includes(needle)
-        const matchesVerification = !filter.verification || row.verification === filter.verification
-        return matchesKeyword && matchesVerification
       }
     : undefined,
-  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 keyword/verification 过滤，只作用于已加载行）' : undefined,
+  localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 keyword 过滤，只作用于已加载行）' : undefined,
 })
+
+/** 认证那一枚走服务端：换值就重新拉一页，而不是在已加载的行里挑。 */
+watch(verificationFilter, () => void list.reload())
 
 /** el-table 的插槽作用域把行标成 DefaultRow（Element Plus 不泛型化插槽），在这一处收窄。 */
 function asRow(row: unknown): UserRow {
@@ -363,8 +354,6 @@ function receiptText(receipt: Schemas['AdminActionReceipt']): string {
 defineExpose({
   list,
   LOCAL_FILTER,
-  VERIFICATION_HELD,
-  VERIFICATION_NOTICE,
   VERIFICATION_OPTIONS,
   keyword,
   verificationFilter,

@@ -98,6 +98,7 @@ node scripts/check-api-types.mjs             # API 类型契约
 node scripts/check-migration-consistency.mjs # Flyway 版本连续 + 最新迁移有 rollback/U*
 node scripts/v2/check-v2-migrations.mjs          # server-v2 的 Flyway：版本连续 + 每条 V 有 rollback/U*（上一条只看 V1 的 server/ 目录，管不到 server-v2）
 node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2   # 反假绿：须在 server-v2 的 `mvn test` 之后跑——它读 surefire 报告不读 Maven 摘要，"BUILD SUCCESS + 0 例"是可能同时出现的；skipped 有上限（skip 不计入通过）（判据与下限依据见 docs/operations/V2-RELEASE-CHECKLIST.md §2.1）
+node scripts/v2/check-ledger-intact.mjs                        # 共享追加式台账（docs/architecture-v2/HANDOFF-*、EXECUTION-STATUS）不得被写坏：只判"少了什么"（行数/节/小节），改标题与整节挪号都不红。8 个会话共用这两个文件，同日两起事故一起是整节被抹、一起是脚本截成 0 字节；CI 里 --against=HEAD^ 只覆盖最近一笔，主力是**提交前本地这一跑**
 node scripts/check-pii-masking.mjs           # PII 脱敏
 ./scripts/security-gate.sh                   # 安全门禁汇总
 ./scripts/check-env-consistency.sh           # application.yml 与 .env.example 变量一致

@@ -1,0 +1,170 @@
+================================================================================
+W1 · 切片四（台账 §70）：users 的「认证状态」——事实源、可筛、可下发，出参同闸
+日期：2026-09-21 · 分支：codex/v2-foundation · 未 push
+================================================================================
+
+0. 这一片到底交付了什么（一句话）
+--------------------------------------------------------------------------------
+`GET /api/v2/admin/users` 的 `verification` 从"两头都没事实"（参数不参与查询、行里也没有那一格）
+变成：网关按 `student_verification` 的**跨表推导值**投影并可按值筛，契约把它列为**必发**，
+交付层对**下发**的那一格也照同一道值域闸判 500，前端那枚下拉从"按住"改成"改值即重新打服务端"。
+值域链路原来只钉 `state` 那一枚，本轮推广到"任何带值域的查询参数"，并因此当场逮到一条
+我自己没想到的漏网路由（见 §4）。
+
+1. 事实源与推导规则（现读，不是照抄）
+--------------------------------------------------------------------------------
+`student_verification`（V1__v2_baseline.sql:95-118）：
+  status VARCHAR(16) NOT NULL COMMENT 'PENDING/VERIFIED/REJECTED/EXPIRED/REVOKED'  ← 列声明域五格
+  applied_at DATETIME(6) NOT NULL；uk_verification_number (tenant_id, student_number_hmac)
+  表注释：认证状态历史不得覆盖，驳回/撤销保留原记录  ← 所以"哪一条算数"必须自己回答
+`account.home_school_id BIGINT NULL`（V1:34）——认证跟着归属学校走，不是当前浏览租户。
+
+仓库里三处同类"每账号最新一条"推导（现读比对）：
+  JooqSocialActorQuery:47,51   order by sv.applied_at desc, sv.id desc   （限本校：否）
+  JooqLedgerRepository:288     order by e.occurred_at desc, e.id desc
+  JooqAuthorQueryAdapter:108   .orderBy(APPLIED_AT.desc())               （限本校：是；无平手裁决）
+本轮新增 JooqAdminReadGateway#ACCOUNT_VERIFICATION：
+  coalesce((select sv.status from student_verification sv
+            where sv.account_id = account.id
+              and sv.tenant_id = account.home_school_id
+            order by sv.applied_at desc, sv.id desc limit 1), 'UNVERIFIED')
+⇒ 六格（含 UNVERIFIED 推导值）都可筛；列里写不出 UNVERIFIED，这一格却发得出（不对称已写进用例）。
+
+2. 平手裁决：为什么 `, sv.id desc` 不是修饰
+--------------------------------------------------------------------------------
+同一枚表达式在同一条语句里求值两次（SELECT 投影 + WHERE 过滤）。MySQL 对每次求值各挑一行。
+没有全序时，同秒提交的两条记录（PENDING 后紧接 VERIFIED）会让两次求值可能不同解——
+筛出来"已认证"的人，行里写着"待审核"。
+
+G4 变异（摘掉 `, sv.id desc`）在真库上的实际红点（镜像夹具：两枚账号插入顺序相同、id 先后相反）：
+  AdminReadModelIT.sameSecondTieIsBrokenByIdOrderNotInsertionOrder:237
+    [同秒时赢的是 id 较大的那条，与状态本身是谁无关]
+    Expecting map: {... "01a0c3ac-8567-7ba7-9e44-6628016c780a"="VERIFIED"}
+    to contain entries: ["01a0c3ac-8567-…"="PENDING"]
+    but the following map entries had different values: ["01a0c3ac-8567-…"="VERIFIED" (expected "PENDING")]
+⇒ 没有平手裁决时 MySQL 挑的是"后插进来的那条"——既不是 id desc 也不是 id asc，是执行计划的偶然。
+加回后 27 条 IT 全绿；`verificationColumnFollowsThisSchoolsLatestRecord`（各条 applied_at 不同）
+对该变异**保持绿**，说明这条判据确实由镜像用例单独承担，不是重复覆盖。
+
+3. 出参也过闸：E1 报的那一条怎么落到代码上
+--------------------------------------------------------------------------------
+E1（`admin-gate-2`，其副本基线 9c3b9810）三条与本轮相关的结论，逐条现查：
+  (a) "契约 AdminUserRecord.verification 是六枚枚举，网关投影的是列里的原始串，
+       越界值会让 Jackson 抛异常并 500" —— **机制不成立**：AdminUserView 八个分量全是 String，
+       Jackson 不抛；越界值会安静地发给页面，页面标签表按契约枚举建 ⇒ 渲染成空白。
+       **洞是真的**：已补 AdminStateVocabulary#requireEmittedVerification ⇒ INTERNAL_ERROR，
+       message 点名账号与收到的值，刻意不含表名/列名（5xx 的 detail 原样进响应体）。
+  (b) "AdminFilter.none() 的 reviewOnly 缺省 FALSE ⇒ 10 条列表路由隐式加内容审核队列谓词"
+       —— **本树不成立**：AdminReadGateway:51-67 `none()` 传 null，且紧凑构造器
+       `reviewOnly = TRUE.equals(reviewOnly) ? TRUE : null` 把 FALSE 归一为"不参与查询"；
+       JooqAdminReadGatewayTest#reviewOnlyFalseIsNotAFilter 与
+       V2AdminReadControllerTest#contentsFiltersReachQuery 两面钉着（后者断 false ⇒ null）。
+  (c) "verification=EXPIRED 在网关内抛 SYSTEM_ERROR/500，白名单从未接线" —— **本树不成立**：
+       边界 requireVerification 把 400（V2AdminReadControllerTest 5 例域外值 0 查询），
+       网关只做 `eq(trim(raw))` 不解析枚举；真库 IT 六格各自筛且投影=筛选。
+⇒ 结论：别人报的三条里，一条机制说错但洞真（已修），两条在我这份树上已经是绿的（不改，只记录）。
+
+三层判据各钉一层，互不替代：
+  网关不判断取值域（原样上交）：JooqAdminReadGatewayTest + IT#corruptStatusIsHandedUpUnchanged…
+  边界对出参判 500：AdminStateVocabularyTest#emittedValuesAreHeldToTheSameDomain
+  路由上真是 500 + INTERNAL_ERROR + 文案点名值与账号、不含表名：V2AdminReadControllerTest
+      #emittedVerificationOutsideTheContractFailsLoudly
+自检效果：这道闸写完后下一刻，既有夹具 `row(tenantId)`（没有 verification 分量）直接 500，
+`typedRoutesAnswerWithContractFieldNames` 与 `tenantPredicateComesFromServerContext` 双双判红
+⇒ "从此页面/夹具必须与契约同形"不是口号，是当场红。
+
+4. 值域链路推广到"任何带值域的查询参数"（门禁 F 段）
+--------------------------------------------------------------------------------
+新增 `ADMIN_ENUM_PARAM_PAIRS` = [路由, 行 schema, 参数名, 枚举名]，四条判据：
+  参数与行字段必须是**同一枚**枚举对象（判身份，不判"两套取值相同的内联枚举"）；
+  行字段必须在 `required` 里（能筛的格必须恒读得回来）；
+  该枚举必须有前端下拉数组（ADMIN_DOMAIN_PAIRS）；
+  在册条目必须还能从契约派生出来（ENUM_PARAM_STALE）。
+新增派生分母 `ENUM_PARAM_UNREGISTERED` —— 上线第一次跑就红给我看：
+  ✗ ENUM_PARAM_UNREGISTERED: GET /api/v2/admin/verifications#status 的取值域是枚举
+    （VerificationStatus）却没登记进 F 段
+⇒ 认证队列那枚下拉比 §70 早存在，我之前不知道它也在值域链路上。补登后 F 段读数
+  16 → 20 项对账（9 枚举对 + 7 state 路由 + 1 真子集 + 2 枚举入参）。
+Java 侧：AdminStateContractVocabularyTest 两条新增（verification ⇄ 共用枚举 + required；
+  11 张行 schema 的 required ⊆ 对应 record 分量）。
+自己修掉一处判据假阴性：`enumBlocks` 原要求 `type: string` 与 `enum: [...]` 相邻，
+  而 VerificationStatus 中间夹了一行 description ⇒ 那枚枚举被**静默跳过**（读不到就当没有）。
+  改成允许夹 6 空格兄弟键、块边界仍是 4 空格；这条正是"契约核对比没核对更坏"的形状。
+
+5. 前端：从"按住"到"走服务端"，并且不许再本地筛一遍
+--------------------------------------------------------------------------------
+capability.ts：删 `GET /api/v2/admin/users#verification`；把留下的 keyword 那条改写成真话
+  （它不是"还没接"，是"决定不接"——手机号只有 HMAC 索引与脱敏值，按掩码列 LIKE 等于
+   把"猜完整手机号"变成一次可查询的枚举；网关对未登记可搜列是响亮拒绝）。
+users/index.vue：撤 `:disabled`/`:title` 与"两头都没有"说明；`watch(verificationFilter, reload)`；
+  本地谓词只看 keyword（服务端已筛的格不再在浏览器比一遍——比一遍就把"服务端筛错了"藏起来）；
+  行内那一格从「未下发」改为直出值。
+判据：SERVER_FILTERED += users 一枚（改值即带参重打服务端）；
+  新增 `filter 类登记必须逐条被某张页面认领`（登记表 kind:'filter' 键集 ⇄ PAGE_GAPS）；
+  「用户页」那组重写：下拉已放开（无 disabled 属性）+ 文案不再宣称两头没事实 +
+  换值重打但已加载行不被二次筛（两行不同状态 ⇒ rows 仍 2 行）+ keyword 正向对照（仍 1 行）；
+  capability.spec「已摘清单」+= users#verification；
+  users/index.spec 的 row() 夹具补 verification（夹具与契约同形）。
+
+6. 读数（最终树；全部现跑，不引用旧轮）
+--------------------------------------------------------------------------------
+6.1 后端
+  mvn -o test -Dspotbugs.skip=true                     → BUILD SUCCESS
+  assert-surefire-ran（聚合）                          → 11 模块 / 242 报告 / tests=1916
+                                                        failures=0 errors=0 skipped=2，R1+R3 成立
+  assert-surefire-ran --only=feige-bootstrap --require-suffix=IT --min-suffix=30
+        --require-each=IT --min-tests=150 --max-skipped=2 → feige-bootstrap 317 例 0 红（57 份报告）
+                                                        TEST-...AdminReadModelIT.xml mtime 20:11（本轮内）
+  JooqAdminReadGatewayTest                             → 14 例 0 红（本轮 +1）
+  V2AdminReadControllerTest                            → 25 例 0 红（本轮 +4）
+  AdminStateVocabularyTest                             → 10 例 0 红（本轮 +2）
+  AdminStateContractVocabularyTest                     → 7 例 0 红（本轮 +2）
+  AdminReadModelIT（真库 MySQL 8.4 Testcontainers）    → 27 例 0 红（本轮 +4）
+  mvn -o -Pci spotbugs:check -pl feige-infrastructure,feige-web,feige-platform
+        → 三模块各 BugInstance size 0，BUILD SUCCESS
+
+6.2 前端与契约
+  npx vitest run（apps/admin 全量）                    → 101 文件 / 1588 例 0 红
+  npx vue-tsc --noEmit -p tsconfig.json                → 0 错
+  openapi-typescript 再生成 schema.d.ts                → AdminUserRecord.verification 由可选变必发
+  node scripts/v2/check-contract-sync.mjs              → exit 0；F 段 20 项对账
+                                                        （9 枚举对 + 7 state 路由 + 1 真子集 + 2 枚举入参）
+
+6.3 CI v2-purity 的 node 门禁逐条 exit code
+  assert-v2-only 0 / check-schema-catalog 0 / check-contract-sync 0 / check-sql-shape 0
+  check-sql-shape --self-test 0 / check-v2-migrations 0 / check-v2-migrations --self-test 0
+  check-baseline-table 0 / assert-surefire-ran --self-test 0 / assert-surefire-ran units 0
+  assert-surefire-ran ITs 0 / check-metric-emission 0 / check-api-types 0
+  check-metric-emission --self-test 1  ← 5 项全在别人正在写的 R14（看板档位/§5/规则常数）上；
+     该文件与 docs/operations/OBSERVABILITY.md 都在他人的工作树在途改动里，本切片不代改也不背书。
+
+6.4 变异（脚本 audit-evidence/task-11/w1-mut-70.cjs，原始输出 w1-mut-70-summary.txt）
+  14 条在最终树上一次串行跑完：全部"杀死 + 逐字节还原 OK"；G5 单独补跑一条，共 15/15。
+  杀死方式与台账 §70.6 的表一致。三处脚本自身的问题（锚点命中 0 次仍记结果、
+  SFC 语法错被记成"杀死"、expect 抄了渲染前标题）与一次"变异跑与读数跑共用同一棵树"
+  造成的假红（feige-web failures=3 / feige-infrastructure errors=1，读数作废重跑），
+  都记在台账 §70.6 末尾——那四条判据错位若不修，这一轮会交出 12 条真杀死 + 3 条假杀死。
+
+6.5 一次自己造的干扰（写在这里而不是删掉）
+  后台跑 14 条变异的同一时间，我起了全 reactor 读数跑；两者共用一棵工作树，
+  聚合读数因此在被改写的源文件上红了。修法是串行重跑（本文件 §6.1 就是重跑后的数），
+  并把规矩写进台账：**变异 harness 与读数跑不许同时跑**。
+  事后残留检查：树上没有任何变异注入的痕迹（`if (false)` / `evidence: 'mutant'` /
+  `and sv.status in (` 全部 grep 无命中）。
+
+7. 所有权与未做
+--------------------------------------------------------------------------------
+本轮只动：feige-web/rest/admin（+ 其测试）、feige-platform/port/AdminReadGateway.java、
+  feige-infrastructure/db/platform/JooqAdminReadGateway.java（+ 其测试）、
+  feige-bootstrap 的 AdminReadModelIT、packages/api-contract（openapi.yaml + 再生成 TS）、
+  scripts/v2/check-contract-sync.mjs、apps/admin 的 users 页 + shared/{capability,format,
+  local-filter-gating.spec,capability.spec,users/index.spec}、台账与本证据。
+未动他人的在途文件：AiApplicationService、RatingApplicationService、ActorRole、
+  StudentVerificationApplicationService/LifecycleTest（他人正在改，本轮只在注释里引用其类名）、
+  ReactionApplicationService、CommentAccessTest、security-gate.sh、check-metric-emission.mjs、
+  scripts/v2/README.md（他人已改，故 F 段新 code 的文档同步本轮不做，见台账 §70.7）、
+  小程序全部、audit-evidence/w2|cutover|full-sweep-2026-09-21。
+未做（不当作已交付）：管理端其余枚举出参格（state/role/kind/bizType）没有 §70.3 那道闸；
+  JooqAuthorQueryAdapter 的平手裁决缺半截（内容域）；users#keyword 的"要不要按明文
+  display_name 开放搜索"属产品口径；Task 14–17 红线未动；无 V1/V2 双跑；
+  认证历史表只读不写；未 push。

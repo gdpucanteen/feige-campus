@@ -8,6 +8,7 @@ import java.util.Set;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.platform.operation.Announcement;
 import com.feige.v2.platform.operation.FeedbackTicket;
@@ -70,6 +71,17 @@ public final class AdminStateVocabulary {
     /** 出处：联合派生表里那两枚常量（{@code JooqAdminReadGateway} 的 {@code order} 登记项）。 */
     public static final List<String> ORDER_BIZ_TYPE = List.of("SECONDHAND", "ERRAND");
 
+    /**
+     * 出处：{@link VerificationStatus}——认证域的唯一词汇。
+     *
+     * <p>它不在 {@link #BY_SUBJECT} 里：那一族说的是"某个 subject 的 state 列能写哪些值"，
+     * 而 {@code users#verification} 筛的是 {@code student_verification} 的跨表推导值
+     * （最新一条提交记录的状态，无记录 = UNVERIFIED）。词汇不同源，判据就得各写一条：
+     * 由 {@code AdminStateContractVocabularyTest#verificationVocabularyIsTheSharedEnumAndRequiredOnTheRow}
+     * 与 {@code AdminStateVocabularyTest#verificationDomainIsTheSharedEnum} 一起钉住。
+     */
+    public static final List<String> VERIFICATION = names(VerificationStatus.values());
+
     /** subjectType → 该 subject 的 state 取值域；没登记的 subject 不允许接受 state 参数。 */
     private static final Map<String, List<String>> BY_SUBJECT = Map.of(
             "content", CONTENT,
@@ -102,7 +114,9 @@ public final class AdminStateVocabulary {
         return value;
     }
 
-    /** 业务来源同样按值域校验：拼错的 bizType 也只会造出一个空页。 */
+    /**
+     * 业务来源同样按值域校验：拼错的 bizType 也只会造出一个空页。
+     */
     public static String requireBizType(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -115,12 +129,45 @@ public final class AdminStateVocabulary {
     }
 
     /**
+     * 认证状态按 {@link #VERIFICATION} 校验：这一格是跨表推导值，域外的值同样只会造出一个空页，
+     * 所以与 state 一个待遇——进 SQL 之前判 400，而不是让管理员去猜"是不是这学校真没人处在这个状态"。
+     */
+    public static String requireVerification(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String value = raw.trim();
+        if (!VERIFICATION.contains(value)) {
+            throw ErrorCode.VALIDATION_FAILED.of("verification 取值只能是 " + VERIFICATION + "，收到 " + value);
+        }
+        return value;
+    }
+
+    /**
      * 某个 subject 的取值域（<b>保持声明顺序</b>：那同时是管理端下拉的显示顺序，
      * 契约 ⇄ 服务端 ⇄ 前端三处按同一顺序对账才有"逐序相等"这条断言）。
      */
     static List<String> domainOf(String subjectType) {
         List<String> domain = BY_SUBJECT.get(subjectType);
         return domain == null ? List.of() : domain;
+    }
+
+    /**
+     * 交付侧的同一道闸，方向反过来：入参越界是客户端写错了词（400），
+     * 出参越界是<b>库里那一格写着契约写不出的值</b>（人工修数、历史导入、新状态忘了同步枚举）。
+     *
+     * <p>两个方向不许共用一个码，也不许在这里"顺手兜一下"：兜成 UNVERIFIED 等于替一次可能被撤回的
+     * 认证出具"从未提交"，兜成原样发给页面则让标签表按契约枚举建的那一侧渲染成空白——
+     * 只剩"响亮失败并点名是哪一枚账号"这一条路。
+     */
+    public static String requireEmittedVerification(String raw, com.feige.v2.kernel.id.PublicId account) {
+        if (raw == null || !VERIFICATION.contains(raw)) {
+            // 文案里刻意不写表名/列名：5xx 的 detail 会原样进响应体（RestErrorHandler#onDomain），
+            // 而堆栈与 code 已经由那一道记进日志——修数要看的"是哪一枚账号"留在这里就够了。
+            throw ErrorCode.INTERNAL_ERROR.of("账号 " + account + " 的认证状态是契约说不出来的值 \""
+                    + raw + "\"，这一页无法下发（六枚可说的值是 " + VERIFICATION + "）");
+        }
+        return raw;
     }
 
     /**

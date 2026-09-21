@@ -1,0 +1,173 @@
+KILL  G1 推导表达式丢掉本校限定（跨校认证记录让本校看起来已认证）  (10.9s)
+KILL  G2 user 不再登记那一格（收下 verification 却不筛）  (10.7s)
+KILL  G3 coalesce 的兜底值改成 PENDING（把缺事实读成待审核）  (40.3s)
+KILL  G4 平手裁决被摘掉（同秒两条记录，SELECT 与 WHERE 各挑一行）  (39.1s)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+KILL  W1 控制器收下 verification 却不穿进查询（退回 AdminFilter.none()）  (10.6s)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+KILL  W2 行视图不再下发那一格（契约却把它列为必发）  (10.6s)
+KILL  W3 值域闸门放开（域外值也收下）  (7.9s)
+KILL  C1 契约把 verification 退回可选  (8.0s)
+  ✗ ENUM_PARAM_UNREGISTERED: GET /api/v2/admin/users#verification 的取值域是枚举（VerificationStatus）却没登记进 F 段：这枚下拉里的值从此没人对账
+[check-contract-sync] 失败：1 项未登记差异
+KILL  C2 门禁 F 段漏登这条枚举入参  (0.2s)
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 2 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m本地筛选开关（登记表驱动）[2m > [22m'users'：登记条目已摘、本地谓词已撤
+[31m[1mAssertionError[22m: 条目还在册 = 页面会退回本地筛: expected { …(4) } to be undefined[39m
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+{
+  "evidence": "mutant",
+  "key": "GET /api/v2/admin/users#verification",
+  "kind": "filter",
+  "notice": "变异注入：重新宣称这一格没有事实源",
+}
+
+[36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m146:52[22m[39m
+    [90m144| [39m
+    [90m145| [39m  it[33m.[39m[34meach[39m([33mSERVER_FILTERED[39m)([32m'$dir：登记条目已摘、本地谓词已撤'[39m[33m,[39m ({ key }) [33m=>[39m {
+    [90m146| [39m    [34mexpect[39m([34mcapabilityGap[39m(key)[33m,[39m [32m'条目还在册 = 页面会退回本地筛'[39m)[33m.[39m[34mtoBeUndefined[39m()
+    [90m   | [39m                                                   [31m^[39m
+    [90m147| [39m  })
+    [90m148| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m本地筛选开关（登记表驱动）[2m > [22mfilter 类登记必须逐条被某张页面认领（加登记却不接开关 = 一个没人负责的黑洞）
+[31m[1mAssertionError[22m: PAGE_GAPS 与登记表不一致：多出来的那条没人挂开关，少掉的那条页面会退回本地筛: expected [ …(2) ] to deeply equal [ 'GET /api/v2/admin/users#keyword' ][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[2m    "GET /api/v2/admin/users#keyword",[22m
+[31m+   "GET /api/v2/admin/users#verification",[39m
+[2m  ][22m
+
+[36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m153:8[22m[39m
+    [90m151| [39m    expect(registered, '一枚 filter 类登记都没有 = 这条判据开始空转').not.toHaveLength…
+    [90m152| [39m    [34mexpect[39m(registered[33m,[39m [32m'PAGE_GAPS 与登记表不一致：多出来的那条没人挂开关，少掉的那条页面会退回本地筛'[39m)
+    [90m153| [39m      [33m.[39m[34mtoEqual[39m([33mPAGE_GAPS[39m[33m.[39m[34mmap[39m((gap) [33m=>[39m gap[33m.[39mkey)[33m.[39m[34msort[39m())
+    [90m   | [39m       [31m^[39m
+    [90m154| [39m  })
+    [90m155| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+
+KILL  F1 前端把 users#verification 重新登记成缺口（登记表回退）  (2.0s)
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m用户页：认证走服务端筛选、关键字仍走本地[2m > [22m换认证状态会重新打服务端，但已加载的行不在浏览器里再筛一遍
+[31m[1mAssertionError[22m: expected [ { …(8) } ] to have a length of 2 but got 1[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 1[39m
+
+[36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m319:40[22m[39m
+    [90m317| [39m    [35mawait[39m [34mflushPromises[39m()
+    [90m318| [39m    expect(mockAdminApi.listAdminUsers).toHaveBeenLastCalledWith(expec…
+    [90m319| [39m    [34mexpect[39m(wrapper[33m.[39mvm[33m.[39mlist[33m.[39mrows[33m.[39mvalue)[33m.[39m[34mtoHaveLength[39m([34m2[39m)
+    [90m   | [39m                                       [31m^[39m
+    [90m320| [39m
+    [90m321| [39m    [90m// 正向对照：keyword 那一条仍然真的在本地筛（把它也摘掉就等于宣称服务端参与了，而它没有）[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+KILL  F2 页面在浏览器里再按 verification 筛一遍（把服务端筛错藏起来）  (2.1s)
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 2 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m本地筛选开关（登记表驱动）[2m > [22m'users'：改 'verification' 会带着它重新打服务端
+[31m[1mAssertionError[22m: 改 verification 没重新打服务端 = 那枚控件是摆设: expected 1 to be 2 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 1[39m
+
+[36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m179:69[22m[39m
+    [90m177| [39m    }
+    [90m178| [39m
+    [90m179| [39m    expect(apiFn.mock.calls.length, `改 ${param} 没重新打服务端 = 那枚控件是摆设`).to…
+    [90m   | [39m                                                                    [31m^[39m
+    [90m180| [39m    expect(apiFn).toHaveBeenLastCalledWith(expect.objectContaining({ […
+    [90m181| [39m    wrapper[33m.[39m[34munmount[39m()
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/v2/views/shared/local-filter-gating.spec.ts[2m > [22m用户页：认证走服务端筛选、关键字仍走本地[2m > [22m换认证状态会重新打服务端，但已加载的行不在浏览器里再筛一遍
+[31m[1mAssertionError[22m: expected last "spy" call to have been called with [ ObjectContaining{…} ][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[32m-   ObjectContaining {[39m
+[32m-     "verification": "VERIFIED",[39m
+[31m+   {[39m
+[31m+     "keyword": undefined,[39m
+[31m+     "limit": 20,[39m
+[31m+     "verification": undefined,[39m
+[2m    },[22m
+[2m  ][22m
+
+[36m [2m❯[22m src/v2/views/shared/local-filter-gating.spec.ts:[2m318:41[22m[39m
+    [90m316| [39m    wrapper[33m.[39mvm[33m.[39mverificationFilter [33m=[39m [32m'VERIFIED'[39m
+    [90m317| [39m    [35mawait[39m [34mflushPromises[39m()
+    [90m318| [39m    expect(mockAdminApi.listAdminUsers).toHaveBeenLastCalledWith(expec…
+    [90m   | [39m                                        [31m^[39m
+    [90m319| [39m    [34mexpect[39m(wrapper[33m.[39mvm[33m.[39mlist[33m.[39mrows[33m.[39mvalue)[33m.[39m[34mtoHaveLength[39m([34m2[39m)
+    [90m320| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+
+KILL  F3 换认证状态不发请求（下拉变摆设，台账 §45 的老坑）  (2.0s)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+KILL  E1 交付层不再核对要下发的那一格（陌生值原样发给页面）  (10.7s)
+KILL  E2 越界的存储值被静默折成 UNVERIFIED（替一次真实提交出具"从未提交"）  (8.0s)
+
+| 变异 | 结果 | 还原 | 耗时 | 依据 |
+| --- | --- | --- | --- | --- |
+| G1 推导表达式丢掉本校限定（跨校认证记录让本校看起来已认证） | 杀死 | OK | 10.9s | 按名判红：verificationFiltersThroughTheDerivedExpression |
+| G2 user 不再登记那一格（收下 verification 却不筛） | 杀死 | OK | 10.7s | 按名判红：verificationFiltersThroughTheDerivedExpression |
+| G3 coalesce 的兜底值改成 PENDING（把缺事实读成待审核） | 杀死 | OK | 40.3s | 按名判红：verificationColumnFollowsThisSchoolsLatestRecord |
+| G4 平手裁决被摘掉（同秒两条记录，SELECT 与 WHERE 各挑一行） | 杀死 | OK | 39.1s | 按名判红：sameSecondTieIsBrokenByIdOrderNotInsertionOrder |
+| W1 控制器收下 verification 却不穿进查询（退回 AdminFilter.none()） | 杀死 | OK | 10.6s | 按名判红：usersVerificationReachesQueryAndRefusesForeignValues |
+| W2 行视图不再下发那一格（契约却把它列为必发） | 杀死 | OK | 10.6s | 按名判红：userRowCarriesTheDerivedVerification |
+| W3 值域闸门放开（域外值也收下） | 杀死 | OK | 7.9s | 按名判红：verificationDomainIsTheSharedEnum |
+| C1 契约把 verification 退回可选 | 杀死 | OK | 8.0s | 按名判红：verificationVocabularyIsTheSharedEnumAndRequiredOnTheRow |
+| C2 门禁 F 段漏登这条枚举入参 | 杀死 | OK | 0.2s | 按名判红：ENUM_PARAM_UNREGISTERED |
+| F1 前端把 users#verification 重新登记成缺口（登记表回退） | 杀死 | OK | 2.0s | 按名判红：filter 类登记必须逐条被某张页面认领 |
+| F2 页面在浏览器里再按 verification 筛一遍（把服务端筛错藏起来） | 杀死 | OK | 2.1s | 按名判红：换认证状态会重新打服务端 |
+| F3 换认证状态不发请求（下拉变摆设，台账 §45 的老坑） | 杀死 | OK | 2.0s | 按名判红：没重新打服务端 = 那枚控件是摆设 |
+| E1 交付层不再核对要下发的那一格（陌生值原样发给页面） | 杀死 | OK | 10.7s | 按名判红：emittedVerificationOutsideTheContractFailsLoudly |
+| E2 越界的存储值被静默折成 UNVERIFIED（替一次真实提交出具"从未提交"） | 杀死 | OK | 8.0s | 按名判红：emittedValuesAreHeldToTheSameDomain |
+
+=== G5 单独补跑（同脚本，node w1-mut-70.cjs G5；上表 14 条之后） ===
+KILL  G5 认不出来的状态被当成"没有记录"（陌生值折成 UNVERIFIED）  (38.6s)
+| G5 认不出来的状态被当成"没有记录"（陌生值折成 UNVERIFIED） | 杀死 | OK | 38.6s | 按名判红：corruptStatusIsHandedUpUnchangedRatherThanFolded |

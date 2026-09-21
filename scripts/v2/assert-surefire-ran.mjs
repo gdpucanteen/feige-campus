@@ -30,7 +30,7 @@
  *
  * 用法（一律 `--名=值`，下面这三行就是可直接粘贴的形状）：
  *   node scripts/v2/assert-surefire-ran.mjs --self-test
- *   node scripts/v2/assert-surefire-ran.mjs --min-tests=1200 --max-skipped=2
+ *   node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2
  *   node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 \
  *       --min-tests=150 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
  *   node scripts/v2/assert-surefire-ran.mjs --root=../w8-cards/server-v2 --only=feige-bootstrap
@@ -44,6 +44,7 @@ import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, writeFile
 import { join, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
@@ -54,24 +55,42 @@ const opt = (name, dflt = null) => {
 };
 const flag = name => argv.includes(`--${name}`);
 
-// 参数形状闸：只接受 --名=值 与两个已知裸开关。本轮实测过误用的代价——`--only X --min-tests 150`
-// 这种空格写法会让判据静默退化（判据从"一个模块 + 例数下限"变成"全目录 + 无下限"），
-// 而输出照样一片绿字。宁可可笑地严格，也不 quietly 宽松。
+// 参数闸：形状（只认 --名=值 与已知裸开关）**和名字**（不认识的开关一律 exit 2）都要判。
+// 本轮实测过误用的代价——`--only X --min-tests 150` 这种空格写法会让判据静默退化（判据从"一个模块 +
+// 例数下限"变成"全目录 + 无下限"），`--min-test=1500` 这种打错字母的写法同样静默退化，而输出照样一片绿字。
+// 宁可可笑地严格，也不 quietly 宽松。
 
 
 const RED = s => `\x1b[31m${s}\x1b[0m`, GRN = s => `\x1b[32m${s}\x1b[0m`, YLW = s => `\x1b[33m${s}\x1b[0m`;
 
 {
     const KNOWN_BARE = new Set(['--self-test']);
+    // 开关**名字**也要闸：本轮实测 `--min-test=1`（少个 s）在旧守卫下静默放行、退出码 0，
+    // 而那条判据根本没上膛——检查清单里写的 1500 例下限，打错一个字母就没了。
+    const KNOWN_VALUED = ['root', 'only', 'min-tests', 'max-skipped', 'require-suffix', 'require-each', 'min-suffix', 'since'];
+    const lev = (a, b) => {
+        let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+        for (let i = 1; i <= a.length; i++) {
+            const cur = [i];
+            for (let j = 1; j <= b.length; j++)
+                cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+            prev = cur;
+        }
+        return prev[b.length];
+    };
     const bad = [];
     for (const a of argv) {
-        if (!a.startsWith('--')) bad.push(`裸值 "${a}"（本脚本不接受位置参数；值要用 --名=值 的形式）`);
-        else if (!a.includes('=') && !KNOWN_BARE.has(a)) bad.push(`未知开关 "${a}"`);
+        if (!a.startsWith('--')) { bad.push(`裸值 "${a}"（本脚本不接受位置参数；值要用 --名=值 的形式）`); continue; }
+        if (!a.includes('=')) { if (!KNOWN_BARE.has(a)) bad.push(`未知开关 "${a}"`); continue; }
+        const name = a.slice(2, a.indexOf('='));
+        if (KNOWN_VALUED.includes(name)) continue;
+        const hint = KNOWN_VALUED.filter(k => lev(k, name) <= 2).map(k => `--${k}`);
+        bad.push(`未知开关 "--${name}=${a.slice(a.indexOf('=') + 1)}"${hint.length ? `（是不是想写 ${hint.join(' 或 ')}？）` : ''}`);
     }
     if (bad.length) {
         console.error(RED(`[assert-surefire-ran] 参数不合法：
   ${bad.join(', ')}
-判据不能靠"我记得我传了"——本脚本只认 --名=值 与 --self-test。`));
+判据不能靠"我记得我传了"——本脚本只认这些：--${KNOWN_VALUED.join('=值 / --')}=值 与 --self-test。`));
         process.exit(2);
     }
 }
@@ -274,6 +293,22 @@ function selfTest() {
     scenario('R7：新加的 IT 源文件没有报告 → 红', 'R7', itTree(true), { eachSuffix: 'IT', minTests: 1 });
     scenario('R7：同一棵树在只数份数的 R5 下是绿的（展品：要 R7 红且不得含 R5）', 'R7', itTree(true),
         { eachSuffix: 'IT', suffix: 'IT', minSuffix: 2, minTests: 1 }, 'R5');
+    // ── 参数闸本身的判别力：它是"判据会不会静默失效"的最后一道，得能证明它会红。
+    const cli = (label, args, wantExit, wantText) => {
+        const r = spawnSync(process.execPath, [join(HERE, 'assert-surefire-ran.mjs'), ...args], { encoding: 'utf8' });
+        const out = (r.stdout || '') + (r.stderr || '');
+        const okExit = r.status === wantExit;
+        const okText = wantText === null || out.includes(wantText);
+        console.log(`${okExit && okText ? GRN('ok   ') : RED('FAIL ')} ${label} → exit=${r.status}（期望 ${wantExit}）· ${wantText ? `输出含 "${wantText}"=${okText}` : '不查文本'}`);
+        seen++;
+        if (!okExit || !okText) failed++;
+    };
+    cli('参数闸：打错字母的开关（--min-test 少个 s）必须 exit 2 并给出猜测',
+        ['--min-test=1500'], 2, '是不是想写 --min-tests');
+    cli('参数闸：空格写法（--min-tests 1500）必须 exit 2',
+        ['--min-tests', '1500'], 2, '参数不合法');
+    cli('参数闸：合法开关不得被闸误伤（--min-tests=1 --root=不存在）',
+        ['--min-tests=1', '--root=/no/such/dir'], 2, '目录不存在');
     rmSync(base, { recursive: true, force: true });
     console.log(`自证分母：${seen} 条场景，${failed} 条不符`);
     process.exit(failed === 0 ? 0 : 1);
@@ -343,6 +378,12 @@ if (res.totals) {
         + (eachSuffix === null ? '' : ` / R7 现扫 *${eachSuffix}.java ${res.totals.eachTotal} 个、缺报告 ${res.totals.eachMissing} 个`));
 }
 for (const p of res.problems) console.error(RED(`  ✗ ${p}`));
+if (res.problems.some(p => p.startsWith('R0 '))) {
+    // R0 是"判据根本没有对照物"（目录不存在等），与"判出来少了东西"是两种红，分开退出码，
+    // 免得排查时把"参数写错了"读成"用例没跑"。
+    console.error(RED('\n[assert-surefire-ran] 环境/用法错：判据没跑成，不算通过也不算违规。'));
+    process.exit(2);
+}
 if (res.problems.length) {
     console.error(RED('\n[assert-surefire-ran] 判据不成立——BUILD SUCCESS 不代表用例跑过了。'));
     process.exit(1);
