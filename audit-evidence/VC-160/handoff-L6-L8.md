@@ -13,7 +13,14 @@ lane 工作树  C:/Users/Admin/AppData/Local/fg-L7-campus   基线 39eb83c1（�
 campus 主树  C:/Users/Admin/Desktop/feige-campus         codex/v2-foundation
 ```
 
-**本文每一处坐标都由 `node audit-evidence/VC-160/probe-handoff-coordinates.cjs` 当场复核**（39 处"文件:行号 ⇒ 那一行必须含指定文本"，失效即 exit 1）。第一版写在 `6f1a61a5` 上，并入 `63117d2e` 后该探针立刻点掉 4 处漂移：admin 客户端 4 个未解析点从 `437/795/800/807` 挪到 `454/819/824/831`、`capability.ts` 四条 boards/activities 条目整体上移、登记清单从 31 条缩到 27 条、`application.yml` 端口行 73→74。**这就是"别照抄行号"的实跑理由**；动作者在自己树上先跑这个探针，它说什么就是什么。
+**本文每一处坐标都由 `node audit-evidence/VC-160/probe-handoff-coordinates.cjs` 当场复核**（39 处"文件:行号 ⇒ 那一行必须含指定文本"；事实消失或锚点不唯一即 exit 1，行号与文不符则报 ⚠ 提示刷新文）。第一版写在 `6f1a61a5` 上；并入 `63117d2e` 之后该探针点了 **4 组漂移**，本文已全部按新值改写：
+
+1. Java 声明处 5 个行号：`PasswordChangeResult` 582→**636**、admin 的 boards handler 172/173→**246/247**、activities handler 180/181→**254/255**；
+2. A 侧 4 个未解析点 `client.ts:437/795/800/807`→**454/819/824/831**（这一组由门禁自己点名，不钉在探针里）；
+3. `capability.ts` 四条 boards/activities 条目整体上移，且登记清单从 31 条缩到 **27 条**（别的泳道并掉了 4 条 state 类条目）；
+4. `application.yml` 端口行 73→**74**。
+
+**这就是"别照抄行号"的实跑理由**：主树每并一次，上面这些就会再挪一遍。动作者在自己树上先跑这个探针，它说什么就是什么。
 
 门禁读数（`node scripts/v2/check-contract-sync.mjs`，exit 0，problems 0）：
 

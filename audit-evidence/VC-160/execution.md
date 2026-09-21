@@ -219,6 +219,11 @@
 - 回滚 = 撤销 `:1115` 一个三元表达式 + 删 `plantWireDrift`/`S15`/`M8`；**不改契约、不改后端、不改任何生产代码**，`--json` 键零增删（`shape.status`/`wire.status` 语义未动，仍是"扫起来了吗"——本卡明确不改名，改名会牵动 L6/L8 的 CI 解析；这条语义写进 `handoff-L6-L8.md` §5a 供读 JSON 的人）。
 - 样本分母 13 → 14（`S8` 依旧因现网漂移归零而不计入）；变异分母 8 → 9。
 
+### 并入 `63117d2e` 之后的复跑（本轮最后一次）
+
+主树又前进 43 笔（带入 140 个文件，含 `openapi.yaml` 与契约生成物）。零冲突并入（`39eb83c1`）后全套复测：门禁 exit 0 且**读数一格没动**（116 操作 / A 32 文件 199 调用 绑 111 / B 111 下限 111 / C 43 文件 151 记录 / D 52/57 / E 101/107 漂移 0）、`--selftest` 14/14、变异 9/9、api-contract 38/38、小程序 131 文件 1283 用例、`vue-tsc` 0。
+**动的只有行号**：admin `client.ts` 的 4 个未解析点 `437/795/800/807` → `454/819/824/831`。⇒ 交接文里那 39 处坐标改成脚本按内容复核（`probe-handoff-coordinates.cjs`：消失或锚点不唯一 exit 1，行号挪了报 ⚠ 提示刷新文），因为"每合并一次就有一批行号作废"这件事在本轮实打实发生了三次（`5f4df8ed`、`63117d2e`，以及我自己改门禁脚本把 `:669` 之后全部下移）。宽根实验的读数也随之变成 **851 文件 / 605 记录 / 142 处命中**（原 839/601/141），已同步进 `handoff-L6-L8.md` §5。
+
 ### 一条登记给 L1 的洞（`.github/**` 与根 `package.json` 是 L1 写域，L7 不动）
 
 本轮 14 条坏样本、9 项变异，**全仓没有任何地方会跑它们**：`git grep -n selftest HEAD -- ':!audit-evidence' ':!scripts/v2/check-contract-sync.mjs'` 只有 1 处无关命中（`restore-drill.ps1:143` 的一个 SQL 断言标签）。CI（`ci-v2.yml:56`）跑的是不带 `--selftest` 的门禁本体；`.husky/pre-commit` 是 `lint-staged` + `check:bugs`，而 lint-staged 的 glob `*.{ts,vue,js}` 连 `.mjs` 都不匹配。
