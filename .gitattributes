@@ -1,0 +1,15 @@
+# 行尾策略：**只**管会被解释器/构建器逐字节读的那几类文件。
+#
+# 为什么不是 `* text=auto eol=lf`：那会一次性改动全仓所有文本文件的检出形态，
+# 别人的在途 diff 全变，属跨泳道决策（已登记为 X-13，等 L1 拍板）。
+# 这里只收"少一个 \r 就坏事"的形状，且都落在 L8 名下的交付面上：
+#   · *.sh        —— shebang 行尾带 \r 时内核找不到解释器，报 `/bin/bash^M: bad interpreter`，
+#                    于是 /docker-entrypoint-initdb.d 里的建账号脚本静默不执行
+#                    （mysql:8.4.11 本机实测；容器还会"健康"，所以没人看得见）。
+#   · Dockerfile* —— 行尾 \r 会让 `\` 续行与 RUN 参数变形，构建期才炸、静态检查看不出来。
+# 本仓 core.autocrlf=true 且原先没有 .gitattributes ⇒ 索引里是 LF、检出成 CRLF，
+# 所以这条规则必须写在仓库根，光改文件内容不改规则，下一次检出又会带回来。
+*.sh text eol=lf
+*.bash text eol=lf
+Dockerfile text eol=lf
+Dockerfile.* text eol=lf

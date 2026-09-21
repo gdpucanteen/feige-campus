@@ -1,0 +1,112 @@
+VC-175 附证：RabbitMQ 起得来、healthy、ping 通过，但一个账号都没有 ⇒ 切换判据永远 503
+================================================================================
+
+运行身份
+--------
+- 树 C:/Users/Admin/AppData/Local/Temp/fg-L8（branch qoder/L8-0921，起点 HEAD 8e0083d3）
+- Docker Engine 29.8.0 / Compose 5.5.1 / 镜像 rabbitmq:3.13-management-alpine
+- 容器 feige-v2-rabbitmq（我的项目 feige-v2，工作目录 = 本 worktree 的 docker-v2）
+- 消费方：本机真进程 `java -jar feige-campus-v2.jar`（prod profile，RABBIT_HOST=127.0.0.1 RABBIT_PORT=15672）
+- 时间 2026-09-21 07:49（首次创建）~ 08:50（修好）
+
+
+一句话结论
+----------
+`load_definitions` 一生效，broker 就**跳过默认账号播种**；仓库那份 definitions.json 刻意不含
+users/permissions（凭据不进 Git），于是 `RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS`
+等于不存在 ⇒ `rabbitmqctl list_users` 零用户 ⇒ 后端连 AMQP 被拒 ⇒ readiness 分组里的
+`rabbit` 探针 DOWN ⇒ 切换窗口第 5 步轮询的 `/api/v2/health/ready` 恒 503、永远不开写。
+当时能看到的信号全是绿的：`compose config -q` exit 0、`up -d` exit 0、
+`rabbitmq-diagnostics -q ping` 通过、`docker compose ps` = healthy。
+
+
+事实 1：播种被跳过（broker 自己的日志）
+----------------------------------------
+    08:47:21 [info] Running boot step rabbit_definitions_hashing defined by app rabbit
+    08:47:21 [info] Will not seed default virtual host and user: have definitions to load...
+    08:47:21 [info] Running boot step rabbit_management_load_definitions defined by app rabbitmq_management
+    08:47:21 [info] Applying definitions from regular file at /etc/rabbitmq/definitions.json
+
+`docker inspect` 确认容器环境里 `RABBITMQ_DEFAULT_USER=feige_v2` 与 `RABBITMQ_DEFAULT_PASS` 都在
+（后者长度 1，值不外泄）。也就是说：变量注入成功，代码路径不读它。
+
+`rabbitmqctl list_users`（修复前）：
+
+    Listing users ...
+    （空）
+
+`docker-v2/rabbitmq/definitions.json` 的键：vhosts(1) / exchanges(2) / queues(16) / bindings(16)
+—— 没有 users，也没有 permissions。队列 10 个真实存在（`list_queues` 可见 quorum + dlq），
+所以拓扑这一半是加载成功的，缺的恰好只有"没人能登录"。
+
+顺带：`rabbitmq.conf` 里写的是 `management.load_definitions`（3.7 时代的键名，3.8 起叫
+`load_definitions`）。它在这里**仍然生效**（上面日志证明定义被加载了），所以这条不是本次故障的原因，
+但它在 3.13 上属于"未定义键"，已在换目录形态时一并改回现代键名。
+
+
+事实 2：消费侧的报错与它造成的下游恒 503
+----------------------------------------
+broker 日志（后端进程发起的 AMQP 连接）：
+
+    00:38:08 [error] Error on AMQP connection (172.19.0.1:56532 -> 172.19.0.3:5672, state: starting):
+    00:38:08 [error] PLAIN login refused: user 'feige_v2' - invalid credentials
+
+后端侧（prod profile，`management.endpoint.health.show-details: never` 所以看不到组件明细）：
+
+    GET /api/v2/health/ready     → 503 {"status":"DOWN","writeFrozen":false}
+    GET /actuator/health         → 503 {"status":"DOWN","groups":["liveness","readiness"]}
+    GET /actuator/health/liveness→ 200 {"status":"UP"}          ← 进程活着，只是不能服务
+
+⇒ 定位 DOWN 的组件靠的是"逐个依赖直接探"（MySQL/Redis 都能真登录，只有 AMQP 被拒），
+   不是靠健康检查本身。这条也说明 `show-details: never` 下，值班需要一份"怎么逐个探依赖"的台本。
+
+
+事实 3：修复与回读
+------------------
+改法：拓扑与账号分成两份定义，`load_definitions` 指向目录（RabbitMQ 3.9+ 支持）。
+
+- `docker-v2/rabbitmq/rabbitmq.conf`：`load_definitions = /etc/rabbitmq/definitions.d`
+- `docker-v2/rabbitmq/render-users-definition.sh`（新）：把 `RABBITMQ_USER`/`RABBITMQ_PASSWORD`
+  渲染成 `20-users.json`；原子写（临时文件 + rename）；属主必须是 broker 的 uid；结尾回读断言。
+- compose：新增一次性服务 `mq-definitions`（复用同一镜像），broker
+  `depends_on: {mq-definitions: condition: service_completed_successfully}`；
+  仓库里的 `definitions.json` 只读绑成 `definitions.d/10-topology.json`，
+  `20-users.json` 走共享卷 `v2_rabbitmq_defs`。凭据不进 Git、不进镜像。
+
+第一次跑**红了**，而且红得正确（这条路径不静默）：
+
+    [error] BOOT FAILED
+    [error] Error during startup: {error, {failed_to_import_definitions,
+      "/etc/rabbitmq/definitions.d/20-users.json",
+      "local definition file ... does not exist or cannot be read by the node"}}
+
+原因就是我自己的渲染脚本：它以 root 写出 `0600` 的文件，而 broker 节点以 uid=100(rabbitmq) 运行。
+`docker exec feige-v2-rabbitmq id rabbitmq` → `uid=100`。⇒ 渲染器改为 chown 到
+`id -u rabbitmq`（可用 `RABBITMQ_DEFINITIONS_UID` 覆盖），并在退出前回读
+`ls -ln` 核对属主 uid；取不到 uid 就直接非零退出。
+
+修复后回读（**保留旧数据卷**，所以同时证明了"定义在每次启动都重新应用"，不只是空库那一次）：
+
+    $ docker exec feige-v2-rabbitmq sh -c 'ls -ln /etc/rabbitmq/definitions.d; rabbitmqctl list_users; rabbitmqctl list_permissions -p /'
+    -rwxrwxrwx 1 0   0 7718  10-topology.json
+    -rw------- 1 100 0  234  20-users.json
+    user tags
+    feige_v2  [management]
+    user configure write read
+    feige_v2         .*     .*
+
+    health=healthy restarts=0
+    GET /api/v2/health/ready → 200 {"status":"UP","writeFrozen":false}
+
+权限面刻意不含 `configure`：V2 应用不声明拓扑（`V2EventConsumerConfiguration` 的注释明说
+"这里不重复声明，也就不依赖 RabbitAdmin Bean"），只需要 publish/consume。
+
+
+还没验的（不写成已验）
+----------------------
+1. `tags=["management"]` 够不够登录管理 UI（没打开过 15672 页面）。生产若要给 SRE 用管理台，
+   可能还要 `monitoring` 或读 `/api/overview` 的权限。
+2. RabbitMQ 的 `prometheus` 端点（15692，`docker-v2/monitoring/prometheus.yml` 抓 `rabbitmq:15692`）
+   需不需要凭据 —— 与本轮改动无关（改前改后都是零/一个用户），但 prometheus.yml 里没有配
+   basic auth，若 3.13 默认要求凭据，那个 job 会一直是 `down`。属于监控面，登记另说。
+3. 口令轮换台本（README 第 6 节新增那段）只做了静态推演，没跑第二次 up 来验证覆盖行为。

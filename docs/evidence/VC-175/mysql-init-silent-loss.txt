@@ -1,0 +1,159 @@
+VC-175 附证：docker-v2 的 MySQL 初始化"跑起来了但其实什么都没做"
+========================================================
+
+运行身份（本文件所有数字都出自这一套，不复用别的会话）
+--------------------------------------------------------
+- 树：C:/Users/Admin/AppData/Local/Temp/fg-L8（worktree，branch qoder/L8-0921，HEAD 8e0083d3）
+- 宿主：Windows 10.0.26200 x64 / Git Bash / node v24.18.0（本文件不涉及 node）
+- Docker Engine 29.8.0（build 88096ef），Docker Compose 5.5.1
+- 镜像：feige-v2-mysql:local = sha256:577e0e1587575497f971b38b8608f710ba8df44ae27fe1d5079874c2d396b393
+  （由 docker-v2/mysql/Dockerfile 从 docker-library mysql:8.4 构建，mysqld 8.4.11）
+- 栈：docker compose -f docker-v2/docker-compose.yml --env-file <Temp/fg-v2-b3.env>
+      -f <Temp/fg-v2-b3-override.yml>（覆写只做 127.0.0.1:13306/16379/15672 端口映射）
+- 一次性凭据：Temp/fg-v2-b3.env（0600，仓库外，跑完删除）。本文件不记录任何明文口令。
+- 时间：2026-09-21 08:10 ~ 08:30（Asia/Shanghai）
+
+
+事实 1：镜像自己的权威顺序，决定了"脚本里该用什么认证"
+--------------------------------------------------------
+`docker exec feige-v2-mysql sed -n ... /usr/local/bin/docker-entrypoint.sh` 读出：
+
+- 第 2 行：`set -eo pipefail`
+- `_main()`（第 362 行起）首次启动的顺序是：
+    docker_verify_minimum_env → docker_init_database_dir（`--initialize-insecure`）
+    → docker_temp_server_start → mysql_socket_fix
+    → **docker_setup_db**（这里 `ALTER USER 'root'@'localhost' IDENTIFIED BY '$MYSQL_ROOT_PASSWORD'`）
+    → **docker_process_init_files /docker-entrypoint-initdb.d/***
+  ⇒ 跑到 initdb.d 时 root@localhost 的密码**已经设上了**（日志实证见事实 3 的第 4 行）。
+- `docker_process_sql()`（第 246 行起）：
+    `mysql --defaults-extra-file=<( _mysql_passfile ) --protocol=socket -uroot -hlocalhost --socket="${SOCKET}" --comments "$@"`
+  ⇒ 官方靠"临时服务器只听 unix socket + 密码走 defaults-extra-file"，不靠猜。
+- `docker_process_init_files()`（第 56 行起）对 `.sh`：可执行 ⇒ `"$f"`（**子进程**，看不到 entrypoint 的
+  函数），不可执行 ⇒ `. "$f"`（source，才能用 docker_process_sql）。
+  我的文件带执行位，日志里那句也是 `running ...` 而不是 `sourcing ...` ⇒ 走的是子进程分支。
+  ⇒ 结论：init 脚本必须自己把连接方式弄对，`docker_process_sql` 这个"正确答案"在这里不可用。
+
+（这一条推翻了我在 01_create_v2_users.sh 第一版注释里写的假设"脚本跑在 root 还是空密码的时刻"。
+ 顺序反过来才对——所以那一版的探测分支本身就是凭想象写的。）
+
+
+事实 2：`mysqladmin ping` 探测的是"有没有应答"，不是"认证过不过"
+--------------------------------------------------------
+在容器内实测（同一条命令里连做三次，逐条记录退出码）：
+
+| 命令 | 期望 | 实测 exit |
+|---|---|---|
+| `mysqladmin ping -u root --silent`（root 已有密码，空密码去连） | 应失败 | **0**（认证被拒仍然 0） |
+| `mysql -u root -e 'SELECT 1'`（同上） | 应失败 | 1 |
+| `MYSQL_PWD=definitely-wrong mysqladmin ping -h 127.0.0.1 -s` | 应失败 | **0** |
+| `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h 127.0.0.1 -u root -e 'SELECT 1'` | 应成功 | 0 |
+
+⇒ 我上一版脚本 `if mysqladmin ping -u root --silent; then AUTH=(-u root)` 是**恒真的探测**：
+   它永远选空密码分支。这正是本仓反复出现的"判据抓不到东西"形状，而这次是我自己写的。
+
+
+事实 3：恒真探测造成的真实失效链（第一次，08:10）
+--------------------------------------------------------
+`docker logs feige-v2-mysql`（08:10 那次创建，全新卷）：
+
+    08:10:44 [Entrypoint]: Initializing database files
+    08:10:47 [Warning] [MY-010453] root@localhost is created with an empty password !
+    08:10:49 [Entrypoint]: Temporary server started.
+    08:10:49 [Entrypoint]: Creating database feige_campus_v2
+    08:10:50 [Entrypoint]: .../docker-entrypoint-initdb.d/01_create_v2_users.sh
+    ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: NO)
+    08:10:50 [Entrypoint]: Entrypoint script for MySQL Server 8.4.11-1.el9 started.     ← 第二次进入口
+    08:10:50 [Entrypoint]: Switching to dedicated user 'mysql'
+
+`docker inspect feige-v2-mysql`：`RestartCount=1 RestartPolicy=unless-stopped ExitCode=0`
+
+链条逐环：
+1. 恒真探测选中空密码 → `mysql -u root <<EOSQL` 报 1045；
+2. 脚本 `set -e` 非零退出 → 打死 `_main`（`set -eo pipefail`）→ 容器退出；
+3. `restart: unless-stopped` 立刻拉起第二次；
+4. 第二次 datadir 已初始化 ⇒ `DATABASE_ALREADY_EXISTS=true` ⇒ **initdb.d 整段不再执行**；
+5. 于是 4 个 V2 账号永久缺失，而容器一路 `healthy`，日志里只剩一行没人看的 ERROR。
+
+当时的实测后果：
+- `SHOW DATABASES` 有 feige_campus_v2（那步是 entrypoint 自己做的），但
+  `SELECT GROUP_CONCAT(user) FROM mysql.user WHERE user LIKE 'feige_v2%'` → **NULL**；
+- 真进程后端（宿主机 → 127.0.0.1:13306）报
+  `Access denied for user 'feige_app'@'172.19.0.1' (using password: YES)`（见事实 6）。
+- `docker compose ps` 与 `up -d` 的退出码全绿。**静态检查（compose config -q、我写的
+  check-schema-catalog、契约门禁）一条都抓不到这个。**
+
+
+事实 4：修好探测之后（第二次，08:24，全新卷）
+--------------------------------------------------------
+把探测换成 `mysql -N -B -e 'SELECT 1'`（真查询），保留"先试 MYSQL_ROOT_PASSWORD、再试空密码"，
+并在结尾回读 `mysql.user` + `mysql.db` 断言。`docker volume rm feige-v2_v2_mysql_data` 后重起：
+
+    08:24:52 [Entrypoint]: .../docker-entrypoint-initdb.d/01_create_v2_users.sh
+    root 认证方式：MYSQL_ROOT_PASSWORD（entrypoint 已设过密码）
+    feige_v2_replicator created.
+    V2 账号初始化完成: feige_v2_app / feige_v2_ro / feige_v2_backup（已回读 mysql.user 与 mysql.db 确认）
+    08:24:53 [Entrypoint]: MySQL init process done. Ready for start up.
+    t=10s health=healthy
+
+独立回读（容器内以 TCP 连 127.0.0.1:3306，与后端走同一网络路径）：
+
+    mysql.user: feige_v2_app@% / feige_v2_backup@% / feige_v2_replicator@% / feige_v2_ro@%
+    mysql.db  : feige_v2_app|feige_campus_v2|Select,Insert,Update,Delete,Create 全 Y|Super_priv=N
+                feige_v2_ro |feige_campus_v2|只有 Select|Super_priv=N
+    负向 1：feige_v2_app 读 mysql.user → ERROR 1142 SELECT command denied（exit 1）
+    负向 2：feige_v2_ro 建表           → ERROR 1142 CREATE command denied（exit 1）
+    正向   ：feige_v2_app `SELECT DATABASE(),CURRENT_USER()` → feige_campus_v2 / feige_v2_app@%
+
+⇒ "最小权限"这句注释第一次有了双向证据（能做的做得成，不该做的做不成）。
+
+
+事实 5：健康检查本身原来也是恒真的（红灯证据）
+--------------------------------------------------------
+旧判据：`MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 -s >/dev/null`
+按事实 2，这条在**任何**认证状态下都 exit 0 ⇒ 健康检查只判了"端口有人听"。
+
+新判据换成应用账号的真查询后，先拿**半初始化的旧卷**做一次红灯验证
+（只 `up -d` 重建容器、不删卷 ⇒ initdb.d 不会再跑 ⇒ 账号仍然缺失）：
+
+    t=5s..90s health=starting（retries=10 还没吃满）
+    docker inspect ... .State.Health.Log 最近若干条：
+      exit=1 out=ERROR 1045 (28000): Access denied for user 'feige_v2_app'@'127.0.0.1' (using password: YES)
+
+⇒ 同一个"缺账号"的状态：旧判据 healthy，新判据逐次 exit=1。这就是把判据从"应答"换成"结果"的效果。
+
+顺带同类（redis）：`redis-cli ping` 在错密码下输出 `NOAUTH Authentication required.` 且 **exit 0**
+（实测 `redis-cli -a definitely-wrong ping` → exit 0；`env -u REDISCLI_AUTH redis-cli ping` → exit 0），
+故 healthcheck 改成 `redis-cli ping | grep -q PONG`，三条实测：
+正确密码 exit=0 / 错密码 exit=1 / 无密码 exit=1。
+
+mysql-replica 的同一条 ping 判据也换成 root 真查询；副本上刻意**不**用应用账号判据
+（副本账号要靠复制过来，而台本不自动 START REPLICA，那样判会假红）。
+
+
+事实 6：真进程第一次连库，暴露出配置里的"指向不存在的名字"
+--------------------------------------------------------
+`java -jar feige-campus-v2.jar`（prod profile，DB_HOST=127.0.0.1 DB_PORT=13306）报：
+
+    FlywaySqlException: Unable to obtain connection from database:
+    Access denied for user 'feige_app'@'172.19.0.1' (using password: YES)
+
+`feige_app` 不是打错的密码，而是 **application.yml 的缺省用户名** `${FEIGE_APP_DB_USER:feige_app}`；
+而 docker-v2（compose）与 k8s-v2（base + 两个 overlay）创建的账号一律叫 `feige_v2_app`。
+⇒ 只有"不覆盖 SPRING_DATASOURCE_USERNAME 的裸跑/裸部署"会中招，报的又是 1045，看不出是名字根本不存在。
+已把缺省改成 `feige_v2_app`（并同步把缺省 jdbc URL 的 `serverTimezone=UTC` 改成
+`Asia/Shanghai` + `allowPublicKeyRetrieval=true`：库的 default-time-zone 是 +08:00，
+全仓其余 20+ 条 jdbc URL 也都是 Asia/Shanghai，UTC 那条是孤例）。
+两条都随 jar 重新打包后由真进程复跑验证（见 b3-* 证据）。
+
+
+还没验的（不写成已验）
+--------------------------------------------------------
+1. `--profile mysql-ha` 整链（副本容器 + CHANGE REPLICATION SOURCE + START REPLICA + PITR）：
+   只做了静态与单条 SQL 可执行性验证——
+   `SELECT COUNT(*) FROM performance_schema.replication_connection_configuration WHERE HOST='mysql' AND PORT=3306`
+   在主库容器执行 exit=0 返回 0（证明列名/语句形状可用，不证明副本建得上通道）。
+   副本脚本里 `super_read_only=ON` 会不会拒绝 `CHANGE REPLICATION SOURCE`（它写的是复制元数据表），
+   没跑过就是不知道。下一步：主库带 MYSQL_REPLICATION_PASSWORD 重建卷（本次已建出 replicator 账号），
+   再起 --profile mysql-ha 实测。
+2. `docker-v2/backup/backup-loop.sh` 的 mysqldump 全链（用 feige_v2_backup 账号）未跑。
+3. ES profile（`--profile es`）与 `V2_CACHE_ENABLED=true` 的缓存拒绝路径未跑。
