@@ -233,3 +233,37 @@ M10 抽掉 feige-money 受理口的币种对齐 if
 2) 统计口径：`mvn -q` 会把 surefire 的 Tests run 行一起吞掉，只留 EXIT=0；
    要计数就别加 -q，或改读 surefire XML（本轮读 XML）。读 XML 时 <testsuite> 不是文件第一个标签，
    按 head.split('>')[0] 取属性会全解析成 0 —— "Tests run: 0" 也能 BUILD SUCCESS，是老坑的新变体。
+
+================================================================================
+H 段：第六轮复检（两份镜像仓储测试的对称性），现场树 feige-campus-w2r6 @ 基线 63117d2e
+================================================================================
+
+--- H1 反应堆（只改 feige-infrastructure/src/test） ---
+mvn -o test -pl feige-infrastructure -am → BUILD SUCCESS，逐模块（surefire 汇总行）：
+  kernel 21 / contracts 7 / identity 66 / content 98 / social 26 / commerce 57 /
+  money 65 / platform 151 / infrastructure 657      —— 全部 Failures 0 / Errors 0 / Skipped 0
+  （infrastructure 654 → 657：JooqErrandOrderRepositoryTest 7 → 10 例）
+
+--- H2 spotbugs ---
+mvn -o spotbugs:check -Pci -pl feige-infrastructure -am -Dspotbugs.failOnError=false
+  kernel / contracts / identity / content / social / commerce / money / infrastructure → BugInstance 0
+  platform → 2（HEAD 已提交的 AiApplicationService:528 EI_EXPOSE_REP/REP2，非本轮引入）
+
+--- H3 结构门禁 ---
+node scripts/v2/check-sql-shape.mjs → 7 处 upsert 站点 / 1 处自引用 / 0 违规
+
+--- H4 变异（一次跑一支，还原后重跑） ---
+M11 map() 里把 id(row.get(PENDING_REFUND_TICKET)) 换成 null
+    → 10 跑 1 红：pendingRefundTicketRoundTripsThroughTheColumn
+      "expected: 01a0c27d-4c4d-75e4-a90e-a68835eb7c08  but was: null"
+M12 findByOrderNo 丢掉 TENANT_ID.eq(tenantId)      } 同时注入的一次跑：
+M13 ACCEPTED_AT.lt(utc(to)) 改成 .le(utc(to))      } 10 跑 2 红 = findByOrderNoUsesTenantScopedUniqueKey
+                                                     + riderQuotaCountsInsideHalfOpenWindow，其余 8 条不受影响
+注入自检：grep -c "M12\|ACCEPTED_AT.le" = 2；还原用 .m11.orig/.m1213.orig 逐字节回写，
+git diff --numstat 对 src/main 归零后才继续。
+
+--- H5 一条"差集"取法（可复用） ---
+grep -o "void [a-zA-Z]*(" A.java | sed 's/void //;s/(//' | sort > a.txt   （B 同理）
+comm -23 a.txt b.txt / comm -13 …：两边用例名的差集一眼可见。
+命名不同构的方法（casBindsExpectedStateAndVersion vs casForRiderAcceptanceBindsPredicates）
+会同时出现在两个差集里，要按"钉住的是哪条事实"复核，不能只看名字。
