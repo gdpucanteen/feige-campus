@@ -317,3 +317,27 @@ $ node scripts/v2/check-schema-catalog.mjs
   是别人在飞的改动，一个都没 stage；台账 §51 一度被我插在 W3 正在生长的 §50.5 表格中间，
   已按"内容守恒"断言整体搬到文件末尾（搬前搬后逐行比对，其余内容零改动）。
 - 红线：一行主代码都没动（变异只存在于隔离树并已还原）；Task 14–17 一件没做；未 push。
+
+## 17. 2026-09-21 W8 续作轮 IV：一条复现先红在错的因上，顺带量到 Inbox 事实表记不住事件类型（明细见 HANDOFF §56）
+
+- 新卡片 **W8-E2E-P0-8**：无 ES 的出厂默认形态下，每一次可索引内容的发布都产出一条死信——
+  `SearchIndexMirrorHandler:48 onIndexUpsert` 是四个入口里唯一漏了 `portReachable()` 守卫的那一个，
+  而发射侧 `ContentApplicationService:449/:535` 根本不看 ES 在不在。主代码一行未改（跨域红线），归属 W3/W5。
+- 挂 `@Disabled` 之前先跑红，而且**红因留在证据里**：首跑红在我的 SQL 口径上
+  （`inbox_event` 按事件类型查恒 0 行），改成经 `outbox_event` 认领后才红在缺陷上
+  （`PROCESSED → FAILED`，现场 `result_summary=SearchUnavailableException attempts=4`）。
+  只有后者配当卡片证据；前者顺手钉出一张表的真实形状（下一条）。
+- `inbox_event.event_type / aggregate_type / aggregate_id` **三列恒为 `-`**（`JooqInboxRepository:75,103-105`）。
+  比它自己的注释更具体：`InboxEvent` 有那两个聚合字段且构造时强制非空，只是**没有 getter**，
+  适配器读不出来 → 数据在内存里存在过、在落库那一格掉了。后果两条：按类型查消费结论必须 JOIN outbox；
+  `feige_v2_inbox_unprocessed` 这条 Gauge 没有类型标签，运维看得到"有一堆没消费完"、看不到是哪一类。
+- **门禁的归属 hole 补上**：`run-e2e-suite.mjs` 拆成"判据面"（脚本里 `W8_OWNED` 那份字面清单，进合计、缺报告即 fail）
+  与"执行面"（判据面 ∪ 三个目录现扫，别人提进我目录的 IT 照样跑、单独打印、不记我账）。
+  本轮：判据 **9 类 49 例 / 2 条已申报跳过 / EXIT=0**，执行面 11 类 55 例（多的 2 类 6 例是 W1 的）。
+  顺带更正一条**我自己写下的错误归属**：那条"要 8 个类跑了 117 个"出自台账 §37（W8 那一轮），
+  而 §39 第 6 行把它记成了"从 §38（W1）接过来的"——§38 通篇没有这个数。已提交的原文不改，本轮记账更正（§56.3）。
+- 文档三处订正，两处是**我自己上一轮写下的假事实**：`eventConsumerRegistry()` 留空（该 Bean 全仓已不存在，
+  9 条业务 handler 在 `V2EventBusinessHandlerConfiguration:70-99` 在册，而本卡片的 `consumer_group` 读数就是"handler 真在跑"的证据）；
+  "P0-3 是 W8 套件里唯一剩下的 `@Disabled`"（现在两条）。§2.4 那条"`listener.simple.*` 没有消费方"在当前 HEAD 仍是事实，
+  但主工作树里 W1 正在把容器改由 Boot 工厂构造，所以给它加了显式**有效期**与"届时的可复核判据"，而不是提前改成未来态。
+- 边界：全仓 `-Pintegration` 本轮没重跑（175 例 / 2 条跳过是**推断**，检查清单里已标明）；红线 Task 14–17 未碰；未 push。

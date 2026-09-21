@@ -12,6 +12,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.StreamSupport;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -220,9 +221,10 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
 
         // W8 复验（HEAD=7d9155b3 首跑即红）：`feige.v2.search.dlq` 在同一个台架运行里不是只有我们
         // 这一条——更早被死信的真实事件原件（sealed 报文）会排在前面，"取第一条并判等"必然误伤，
-        // 而且它判的还不是自己那条。改成按我们显式写上的 event-id 头认领，别人的原件 ack 掉继续找。
+        // 而且它判的还不是自己那条。改成按我们显式写上的 event-id 头认领，别人的原件 ack 掉继续找，
+        // 并把它的 event-type 留下——"有别的原件"只是现象，"是哪个契约路径在被死信"才是可交接的事实。
         byte[] retrieved = null;
-        java.util.List<String> foreignIds = new java.util.ArrayList<>();
+        java.util.List<String> foreign = new java.util.ArrayList<>();
         for (int attempt = 0; attempt < 120 && retrieved == null; attempt++) {
             try (Connection connection = rabbitConnectionFactory.createConnection();
                  com.rabbitmq.client.Channel channel = connection.createChannel(false)) {
@@ -231,16 +233,14 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                     if (got == null) {
                         break;
                     }
-                    Object header = got.getProps() == null || got.getProps().getHeaders() == null ? null
-                            : got.getProps().getHeaders().get(
-                                    com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_ID);
-                    String seenId = header instanceof byte[] raw
-                            ? new String(raw, java.nio.charset.StandardCharsets.UTF_8)
-                            : String.valueOf(header);
+                    String seenId = headerOf(got,
+                            com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_ID);
                     if (eventId.equals(seenId)) {
                         retrieved = got.getBody();
                     } else {
-                        foreignIds.add(seenId);
+                        foreign.add(headerOf(got,
+                                com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_TYPE)
+                                + "#" + (seenId.length() > 8 ? seenId.substring(0, 8) : seenId));
                     }
                     channel.basicAck(got.getEnvelope().getDeliveryTag(), false);
                 }
@@ -249,10 +249,10 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                 }
             }
         }
-        if (!foreignIds.isEmpty()) {
+        if (!foreign.isEmpty()) {
             // 不拿它当判据（这条用例证的是"畸形必进 DLX"），但必须留痕：真事件被死信是另一码事。
-            System.out.println("[dlx-audit] DLQ 里另有 " + foreignIds.size() + " 条非本用例的死信原件，"
-                    + "event_id 前 8 位=" + foreignIds.stream().map(id -> id.length() > 8 ? id.substring(0, 8) : id).toList());
+            System.out.println("[dlx-audit] 在本用例那条畸形报文之前，DLQ 里排着 " + foreign.size()
+                    + " 条非本用例的死信原件（event-type#event-id 前 8 位）=" + foreign);
         }
         assertThat(new String(retrieved == null ? new byte[0] : retrieved, java.nio.charset.StandardCharsets.UTF_8))
                 .as("原件必须由真容器 nack 进 DLX。EventDeliveryIT 用 basicGet 手工驱动，量不到真容器这一格；"
@@ -264,7 +264,81 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     }
 
 
+    @Test
+    @DisplayName("ES 缺席时 search.indexUpsert 要记账跳过，不能把每次发布都推进死信队列")
+    @Disabled("W8-E2E-P0-8（真库 + 真容器实测，HEAD=21884e6b 复跑仍红）：出厂默认形态（无 ES，"
+            + "feige.v2.search.enabled=false）下每一次可索引内容的发布都会产出一条死信。完整链路："
+            + "ContentApplicationService:449/:535 emitSearchUpsert（只要 content.status().indexable() 就发）"
+            + " → SearchIndexMirrorHandler#onIndexUpsert（该文件四个入口里唯一没有 portReachable() 守卫的那一个，"
+            + ":48-58；兄弟三处在 :62/:101/:114 都有） → port.indexBatch 抛 SearchUnavailableException"
+            + "（它是普通 checked Exception，既不是 V2Exception 也不是 TransportException，"
+            + "InboxConsumerTemplate#retryable 落到兜底 return true） → 判可重试 → nack(requeue=true) 原地热循环，"
+            + "attempts 涨到 feige.v2.events.inbox.max-attempts（V2PlatformConfiguration:438，缺省 5）后 DEAD："
+            + "dead_letter_event(OPEN) + 原件进 feige.v2.search.dlq → V2DlqNotEmpty(critical, for 1m) 叫醒。"
+            + "本轮实测 Inbox 现场读数：consumer_group=feige.v2.search.queue state=FAILED "
+            + "result_summary=SearchUnavailableException attempts=4（再一次即耗尽）。"
+            + "兄弟三条分支已按「镜像即真值、记账跳过并在 summary 里打 degraded 标记」收敛"
+            + "（该类注释自陈这是既定口径：无 ES 部署里可重试永远等不来 ES，只能靠 IndexBuildRun 全量重建），"
+            + "本分支缺的不是机制而是同一个守卫——修法是补守卫，不是新建一套降级。"
+            + "归属 W3/W5（事件总线 + 搜索镜像）。修好后删掉本 @Disabled，这条用例即成为常驻回归。")
+    void indexUpsertDegradesInsteadOfDeadLettering() {
+        Session author = registerAndLogin(SCHOOL_A);
+        Session admin = registerAndLoginAdmin(SCHOOL_A);
+        String contentId = publishApprovedText(author, admin, "会触发索引镜像的内容 " + randomHex(6));
+
+        java.util.Map<String, Object> inbox = java.util.Map.of();
+        for (int second = 0; second < 60 && inbox.isEmpty(); second++) {
+            // 只能经 outbox 认领：inbox_event 的 event_type / aggregate_id 由 JooqInboxRepository
+            // .insertIfAbsent 一律写成占位 '-'（该适配器 :72-75 自陈 InboxEvent 端口不带这三列），
+            // 按事件类型直接查 Inbox 永远 0 行——这本身是一条可复核的表结构事实。
+            var rows = jdbc.queryForList("SELECT i.event_id, i.consumer_group, i.state, i.result_summary, i.attempts "
+                    + "FROM inbox_event i JOIN outbox_event o ON o.event_id = i.event_id "
+                    + "WHERE o.event_type = 'search.indexUpsert' AND o.aggregate_id = ? ORDER BY i.first_seen_at",
+                    contentId);
+            if (!rows.isEmpty()) {
+                inbox = rows.get(0);
+            } else {
+                pause(1_000);
+            }
+        }
+        if (inbox.isEmpty()) {
+            // 当场分辨"事件根本没发"与"发了但没认出来"：outbox 侧的行是独立事实。
+            throw new AssertionError("60s 内没有这条发布的 search.indexUpsert 的 Inbox 事实；outbox 侧同期行="
+                    + jdbc.queryForList("SELECT event_id, event_type, status, attempts, last_error FROM outbox_event "
+                            + "WHERE aggregate_id = ? ORDER BY created_at", contentId));
+        }
+        assertThat(String.valueOf(inbox.get("state")))
+                .as("ES 缺席是出厂默认形态（feige.v2.search.enabled=false），这条分支必须和兄弟分支一样记账跳过，"
+                        + "而不是抛 SearchUnavailableException 把原件送进 DLQ。Inbox 现场："
+                        + "consumer_group=%s result_summary=%s attempts=%s",
+                        inbox.get("consumer_group"), inbox.get("result_summary"), inbox.get("attempts"))
+                .isEqualTo("PROCESSED");
+        assertThat(String.valueOf(inbox.get("result_summary")))
+                .as("降级要留在结论里（对齐其余三条分支的 degraded 口径）；当前 attempts=%s",
+                        inbox.get("attempts"))
+                .contains("degraded");
+    }
+
+
     // ------------------------------------------------------------------ 辅助
+
+    /**
+     * 取 AMQP 头并转成字符串：短串头是 {@code String}，长串头是 {@code LongString}，
+     * 有些客户端版本会把 {@code byte[]} 直接交回来——三种形状都得认，否则"没头"和"读不出头"分不清。
+     */
+    private static String headerOf(com.rabbitmq.client.GetResponse response, String name) {
+        if (response.getProps() == null || response.getProps().getHeaders() == null) {
+            return "<无头>";
+        }
+        Object value = response.getProps().getHeaders().get(name);
+        if (value == null) {
+            return "<缺头:" + name + '>';
+        }
+        if (value instanceof byte[] raw) {
+            return new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+        }
+        return String.valueOf(value);
+    }
 
     private JsonNode readDefinitions() {
         try {
