@@ -195,7 +195,9 @@ class JooqSearchMirrorStoreTest {
 
         assertThat(db.lastSql()).startsWithIgnoringCase("insert into `search_hot_word`");
         assertThat(db.lastSql()).containsIgnoringCase("on duplicate key update");
-        assertThat(db.lastSql()).containsIgnoringCase("`hits` = (`hits` + ?)");
+        // 冲突分支里的"当前行"必须带表名限定：jOOQ 把插入值渲染成 `as excluded` 行别名后，
+        // 不限定的 `hits` 在 MySQL 8 上是歧义列（ERROR 1052），空表首条 insert 也会报。
+        assertThat(db.lastSql()).contains("`hits` = (`search_hot_word`.`hits` + ?)");
         assertThat(db.lastBindings()).contains("书包", 2L);
 
         store.blockHotWord(1L, "书包");

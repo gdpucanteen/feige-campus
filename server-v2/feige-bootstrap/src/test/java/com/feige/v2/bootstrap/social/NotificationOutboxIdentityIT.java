@@ -238,18 +238,25 @@ class NotificationOutboxIdentityIT {
     }
 
     @Test
-    @DisplayName("负对照：把业务键当信封 eventId 发，真实 outbox 就是收不下（这条解释了为什么要改）")
-    void businessKeyCannotEncodeAsOutboxPrimaryKey() {
-        DomainEventEnvelope<NotificationApplicationService.IssuedPayload> forged =
-                DomainEventEnvelope.of(EventKind.NOTIFICATION_ISSUED, "dm:not-a-uuid",
-                        PublicId.random().value(), TENANT, Instant.now(), null,
-                        new NotificationApplicationService.IssuedPayload(PEER.value(), "DIRECT_MESSAGE",
-                                PublicId.random().value(), null, "r:a:DIRECT_MESSAGE:t"));
+    @DisplayName("正/负对照：合法事件 ID 写得进 outbox，业务键连信封构造都过不去")
+    void onlyCanonicalEventIdsReachTheOutbox() {
+        // 正对照先证明"这张表真的读得到"，否则下面的"一行都没有"是空转。
+        appender.append(DomainEventEnvelope.of(EventKind.NOTIFICATION_ISSUED, PublicId.random().value(),
+                PublicId.random().value(), TENANT, Instant.now(), null,
+                new NotificationApplicationService.IssuedPayload(PEER.value(), "FOLLOW",
+                        PublicId.random().value(), null, "r:a:FOLLOW:t")));
+        assertThat(issuedEventIds()).hasSize(1);
 
-        assertThatThrownBy(() -> appender.append(forged))
+        // §34 当时它是在 append 里炸的：outbox_event.id 是 BINARY(16)，由 UuidBytes.toBytes(eventId)
+        // 编码，"dm:<msgId>" 这种串要等真实装配才抛 IllegalArgumentException → 500。
+        // 台账 §35 把形态校住挪到了 DomainEventEnvelope 构造期，这里就是第二道闸的证据。
+        assertThatThrownBy(() -> DomainEventEnvelope.of(EventKind.NOTIFICATION_ISSUED, "dm:not-a-uuid",
+                PublicId.random().value(), TENANT, Instant.now(), null,
+                new NotificationApplicationService.IssuedPayload(PEER.value(), "DIRECT_MESSAGE",
+                        PublicId.random().value(), null, "r:a:DIRECT_MESSAGE:t")))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("UUID");
-        assertThat(issuedEventIds()).as("崩在写入前，不留半行").isEmpty();
+                .hasMessageContaining("禁止从业务字段拼接");
+        assertThat(issuedEventIds()).as("非法事件连信封都构造不出来，不会多出半行").hasSize(1);
     }
 
     // ------------------------------------------------------------------ 断言辅助

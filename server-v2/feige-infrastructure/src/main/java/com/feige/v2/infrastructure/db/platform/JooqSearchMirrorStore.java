@@ -87,6 +87,15 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
     private static final Field<Long> HW_HITS = field(name("hits"), Long.class);
     private static final Field<Boolean> HW_BLOCKED = field(name("blocked"), Boolean.class);
     private static final Field<LocalDateTime> HW_UPDATED_AT = field(name("updated_at"), LocalDateTime.class);
+    /**
+     * {@code ON DUPLICATE KEY UPDATE} 分支里的"当前行"计数列，必须带表名限定。
+     *
+     * <p>jOOQ 对 MySQL 8.0.19+ 把插入值渲染成行别名（{@code values (...) AS excluded}），此时不限定的
+     * {@code hits} 同时可能是 {@code search_hot_word.hits} 与 {@code excluded.hits}，
+     * MySQL 在名称解析阶段就报 {@code ERROR 1052 Column 'hits' in field list is ambiguous}——
+     * 与是否真的发生主键冲突无关，空表上的第一条 insert 也过不去。
+     */
+    private static final Field<Long> HW_HITS_OF_ROW = field(name("search_hot_word", "hits"), Long.class);
 
     private static final Field<?>[] COLUMNS = {CONTENT_ID, TENANT_ID, AUTHOR_ID, AUTHOR_VERIFICATION,
             AUTHOR_SCHOOL_ID, POLICY_VERSION, ANONYMOUS, SEARCHABLE_TEXT, EXCERPT_IF_DENIED, BOARD_ID,
@@ -242,7 +251,7 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
                 .set(HW_BLOCKED, false)
                 .set(HW_UPDATED_AT, utc(bucketAt))
                 .onDuplicateKeyUpdate()
-                .set(HW_HITS, HW_HITS.add(delta))
+                .set(HW_HITS, HW_HITS_OF_ROW.add(delta))
                 .set(HW_UPDATED_AT, utc(bucketAt))
                 .execute();
     }

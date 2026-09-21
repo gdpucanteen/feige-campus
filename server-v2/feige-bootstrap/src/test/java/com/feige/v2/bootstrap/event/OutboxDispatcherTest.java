@@ -33,6 +33,8 @@ import org.junit.jupiter.api.Test;
 class OutboxDispatcherTest {
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
+    /** 事件 ID 必须是规范 UUID：信封构造期已拒绝 "evt-1" 这类测试串，所以这里给一个稳定的合法值。*/
+    private static final String EVT_1 = "01991306-7c39-7000-8000-0000000000e1";
 
     private FakeOutbox outbox;
     private FakeDeadLetters deadLetters;
@@ -54,28 +56,28 @@ class OutboxDispatcherTest {
     @Test
     @DisplayName("成功批次：事件经传输发出并标记 PUBLISHED")
     void publishesAndMarksPublished() {
-        outbox.append(pendingEvent("evt-1"));
+        outbox.append(pendingEvent(EVT_1));
 
         OutboxPublisher.Outcome outcome = dispatcher.dispatchDue();
 
         assertThat(outcome.claimed()).isEqualTo(1);
         assertThat(outcome.published()).isEqualTo(1);
-        assertThat(transport.sent).containsExactly("evt-1");
-        assertThat(outbox.rows.get("evt-1").state()).isEqualTo(OutboxState.PUBLISHED);
+        assertThat(transport.sent).containsExactly(EVT_1);
+        assertThat(outbox.rows.get(EVT_1).state()).isEqualTo(OutboxState.PUBLISHED);
         assertThat(deadLetters.rows).isEmpty();
     }
 
     @Test
     @DisplayName("可重试失败：按退避记账回到 FAILED，事件不丢；退避到期后下一轮发出")
     void retryableFailureKeepsEventAndRetriesLater() {
-        outbox.append(pendingEvent("evt-1"));
+        outbox.append(pendingEvent(EVT_1));
         transport.failuresRemaining = 1;
 
         OutboxPublisher.Outcome first = dispatcher.dispatchDue();
 
         assertThat(first.published()).isZero();
         assertThat(first.retried()).isEqualTo(1);
-        OutboxEvent failed = outbox.rows.get("evt-1");
+        OutboxEvent failed = outbox.rows.get(EVT_1);
         assertThat(failed.state()).isEqualTo(OutboxState.FAILED);
         assertThat(failed.nextRetryAt()).as("退避 2s 起，事件留在库里等下一轮").isAfter(T0);
         assertThat(deadLetters.rows).as("远未到死信条件").isEmpty();
@@ -84,23 +86,23 @@ class OutboxDispatcherTest {
         OutboxPublisher.Outcome second = dispatcher.dispatchDue();
 
         assertThat(second.published()).isEqualTo(1);
-        assertThat(transport.sent).containsExactly("evt-1");
-        assertThat(outbox.rows.get("evt-1").state()).isEqualTo(OutboxState.PUBLISHED);
+        assertThat(transport.sent).containsExactly(EVT_1);
+        assertThat(outbox.rows.get(EVT_1).state()).isEqualTo(OutboxState.PUBLISHED);
     }
 
     @Test
     @DisplayName("不可重试失败：立即进死信留档，不退避空转")
     void nonRetryableFailureGoesToDeadLetter() {
-        outbox.append(pendingEvent("evt-1"));
+        outbox.append(pendingEvent(EVT_1));
         transport.failuresRemaining = 1;
         transport.retryable = false;
 
         OutboxPublisher.Outcome outcome = dispatcher.dispatchDue();
 
         assertThat(outcome.dead()).isEqualTo(1);
-        assertThat(outbox.rows.get("evt-1").state()).isEqualTo(OutboxState.DEAD);
+        assertThat(outbox.rows.get(EVT_1).state()).isEqualTo(OutboxState.DEAD);
         assertThat(deadLetters.rows).hasSize(1);
-        assertThat(deadLetters.rows.get(0).eventId()).isEqualTo("evt-1");
+        assertThat(deadLetters.rows.get(0).eventId()).isEqualTo(EVT_1);
     }
 
     @Test
@@ -116,7 +118,7 @@ class OutboxDispatcherTest {
     @Test
     @DisplayName("批次级异常（存储抖动）被循环吞掉：返回空结果，调度不停摆")
     void batchExceptionIsContained() {
-        outbox.append(pendingEvent("evt-1"));
+        outbox.append(pendingEvent(EVT_1));
         transport.crash = new IllegalStateException("connection reset");
 
         OutboxPublisher.Outcome outcome = dispatcher.dispatchDue();
@@ -124,7 +126,7 @@ class OutboxDispatcherTest {
         assertThat(outcome.claimed()).isZero();
         assertThat(deadLetters.rows).isEmpty();
         // 事件仍处于被租约持有的 PUBLISHING：租约到期后按"可能已发出"接手，消费侧 Inbox 吸收重复
-        assertThat(outbox.rows.get("evt-1").state()).isEqualTo(OutboxState.PUBLISHING);
+        assertThat(outbox.rows.get(EVT_1).state()).isEqualTo(OutboxState.PUBLISHING);
 
         transport.crash = null;
         time.advance(Duration.ofSeconds(31));

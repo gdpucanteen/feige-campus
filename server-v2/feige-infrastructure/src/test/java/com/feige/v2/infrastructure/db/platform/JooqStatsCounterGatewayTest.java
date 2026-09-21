@@ -47,24 +47,30 @@ class JooqStatsCounterGatewayTest {
     }
 
     @Test
-    @DisplayName("increment：单条 INSERT .. ON DUPLICATE KEY UPDATE value = value + delta，无读改写")
+    @DisplayName("increment：单条 INSERT .. ON DUPLICATE KEY UPDATE stats_counter.value = stats_counter.value + delta，无读改写")
     void incrementIsAtomicUpsert() {
         gateway.increment(7L, "CONTENT", subjectId, "likes", 3L);
 
         assertThat(db.executed()).hasSize(1);
         String sql = db.last().normalised();
         assertThat(sql).startsWith("insert into").contains("on duplicate key update");
-        assertThat(sql).contains("`value` + ?");
+        // 冲突分支里的当前行引用必须带表名：jOOQ 渲染出 `as excluded` 行别名后，不限定的
+        // `value` 在 MySQL 8 上是歧义列（ERROR 1052），且空表首条 insert 也会报——见 §36 台账。
+        assertThat(sql).contains("`stats_counter`.`value` + ?");
+        // 建行分支只能绑定值：VALUES 列表里引用目标表的列在语义上就是错的（无行可加）。
+        assertThat(valuesPart(sql)).doesNotContain("`value`");
     }
 
     @Test
-    @DisplayName("recompute：绝对值覆盖（幂等），冲突分支显式写 value = ?")
+    @DisplayName("recompute：绝对值覆盖（幂等），两个分支都是 value = ?，不做任何列运算")
     void recomputeIsAbsoluteUpsert() {
         gateway.recompute(7L, "CONTENT", subjectId, "likes", 42L);
 
-        assertThat(db.last().normalised()).contains("on duplicate key update");
+        String sql = db.last().normalised();
+        assertThat(sql).contains("on duplicate key update");
         assertThat(db.lastBindings()).contains(42L);
-        assertThat(db.last().normalised()).doesNotContain("value + ?");
+        assertThat(sql).doesNotContain("+");
+        assertThat(valuesPart(sql)).doesNotContain("`value`");
     }
 
     @Test
@@ -105,5 +111,12 @@ class JooqStatsCounterGatewayTest {
 
         gateway.scan(7L, "CONTENT", subjectId, 10);
         assertThat(db.wherePart()).contains("`subject_id` > ?");
+    }
+
+    /** {@code values (...)} 段：建行分支只能绑定值，不能引用目标表列。 */
+    private static String valuesPart(String sql) {
+        int values = sql.indexOf(" values ");
+        int conflict = sql.indexOf(" as excluded");
+        return values < 0 ? sql : sql.substring(values, conflict < 0 ? sql.length() : conflict);
     }
 }
