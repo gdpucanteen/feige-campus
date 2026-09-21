@@ -649,6 +649,113 @@ const MUTANTS = [
     ...mute(/^[ \t]*fail\(problems, 'EMIT_GAP_CALLSITE_CONFLICT',/m, 'EMIT_GAP_CALLSITE_CONFLICT 的 fail 行'),
     expectSamples: ['S79-h-gap-callsite-conflict-bites'],
   },
+  // ===== 第七次补样本（`9389610e` 带进来的 H 段第二/三/四刀，15 枚判据 / 17 处 fail）=====
+  {
+    id: 'M71-shape-unparseable-record-gone',
+    why: '摘掉 EMIT_SHAPE_UNPARSEABLE 的**分量表**那一处出口：读不出来的 record 会被当作"这一格没有分量要判"',
+    ...mute(/^ {6}if \(!components\) \{\r?\n {8}fail\(problems, 'EMIT_SHAPE_UNPARSEABLE',/m,
+      'EMIT_SHAPE_UNPARSEABLE 的分量表分支（守卫行 + fail 行）'),
+    expectSamples: ['S81-h-shape-unparseable-record-bites'],
+  },
+  {
+    id: 'M72-shape-unparseable-span-gone',
+    why: '摘掉同一枚判据的**实参区间**那一处出口：那一处发射的槽位读不出来，却会被算成"已经过闸"',
+    ...mute(/^ {6}if \(close < 0\) \{\r?\n {8}fail\(problems, 'EMIT_SHAPE_UNPARSEABLE',/m,
+      'EMIT_SHAPE_UNPARSEABLE 的实参区间分支（守卫行 + fail 行）'),
+    expectSamples: ['S82-h-shape-unparseable-span-bites'],
+  },
+  {
+    id: 'M73-row-no-shape-gone',
+    why: '摘掉"契约行没有载体形状"：视图换形状之后，逐构造点那一句就在这一行上永远空转',
+    ...mute(/^[ \t]*fail\(problems, 'EMIT_ROW_NO_SHAPE',/m, 'EMIT_ROW_NO_SHAPE 的 fail 行'),
+    expectSamples: ['S83-h-row-no-shape-bites'],
+  },
+  {
+    id: 'M74-shape-ambiguous-gone',
+    why: '摘掉"一枚形状服务两张行"：那时"这一处发射的是哪一格的值"根本没有答案，判据却会照报通过',
+    ...mute(/^[ \t]*fail\(problems, 'EMIT_SHAPE_AMBIGUOUS',/m, 'EMIT_SHAPE_AMBIGUOUS 的 fail 行'),
+    expectSamples: ['S84-h-shape-ambiguous-bites'],
+  },
+  {
+    id: 'M75-site-no-gate-gone',
+    why: '摘掉"某一处发射没过闸"（missing>0 那一侧）：§74.7 那一格"一处接闸 + 一处裸发"从此全绿',
+    ...mute(/^[ \t]*fail\(problems, 'EMIT_SITE_NO_GATE',/m, 'EMIT_SITE_NO_GATE 的 fail 行'),
+    expectSamples: ['S85-h-site-no-gate-bites'],
+  },
+  {
+    id: 'M76-gate-not-on-shape-gone',
+    why: '摘掉"闸不长在发射形状上"（total===0 那一侧，与 M75 是同一处 if/else 的两半）：换了构造目标的闸调用会被读成已接线',
+    ...mute(/^[ \t]*fail\(problems, 'EMIT_GATE_NOT_ON_SHAPE',/m, 'EMIT_GATE_NOT_ON_SHAPE 的 fail 行'),
+    expectSamples: ['S86-h-gate-not-on-shape-bites'],
+  },
+  {
+    id: 'M77-present-cell-not-required-gone',
+    why: '摘掉"给可选格接到场闸"的反向半格：那等于替一条没发生过的事要求出值，判据不响就没人拦',
+    ...mute(/^[ \t]*fail\(problems, 'PRESENT_CELL_NOT_REQUIRED',/m, 'PRESENT_CELL_NOT_REQUIRED 的 fail 行'),
+    expectSamples: ['S87-h-present-not-required-bites'],
+  },
+  {
+    id: 'M78-helper-scan-empty-gone',
+    why: '摘掉"按声明体认可空这枚量具瞎了"的肯定性断言：量具坏掉时，"判不了"的面会悄悄长成"看起来没问题"',
+    ...mute(/^[ \t]*fail\(problems, 'PRESENT_HELPER_SCAN_EMPTY',/m, 'PRESENT_HELPER_SCAN_EMPTY 的 fail 行'),
+    expectSamples: ['S88-h-helper-scan-empty-bites'],
+  },
+  {
+    id: 'M79-present-site-nullable-gone',
+    why: '摘掉"必发格的槽位写着自承可空"：值没到场时 non_null 省掉整键、响应体自己违约（§75 那一形）',
+    ...mute(/^[ \t]*fail\(problems, 'PRESENT_SITE_NULLABLE',/m, 'PRESENT_SITE_NULLABLE 的 fail 行'),
+    expectSamples: ['S89-h-present-site-nullable-bites'],
+  },
+  {
+    id: 'M80-wire-file-missing-gone',
+    why: '摘掉"折算的单一出处读不到"：整个第三向没了却被读成"没有折算要判"',
+    ...mute(/^[ \t]*fail\(problems, 'SCALE_WIRE_FILE_MISSING',/m, 'SCALE_WIRE_FILE_MISSING 的 fail 行'),
+    expectSamples: ['S90-h-wire-file-missing-bites'],
+  },
+  {
+    id: 'M81-wire-method-unreadable-gone',
+    why: '摘掉"V2Wire 里读不出那一枚方法的体"：代码编得过而量具读不动，正是量具坏了。S90 那份夹具也会响这一条 ⇒ 两条样本一起塌',
+    ...mute(/^[ \t]*fail\(problems, 'SCALE_WIRE_METHOD_UNREADABLE',/m, 'SCALE_WIRE_METHOD_UNREADABLE 的 fail 行'),
+    expectSamples: ['S91-h-wire-method-unreadable-bites', 'S90-h-wire-file-missing-bites'],
+  },
+  {
+    id: 'M82-multiplier-mismatch-gone',
+    why: '摘掉"契约 ×N 与实际 movePointRight 不符"：§76 那枚 4.5 星发成 45000 的形状就此隐身',
+    ...mute(/^[ \t]*fail\(problems, 'SCALE_MULTIPLIER_MISMATCH',/m, 'SCALE_MULTIPLIER_MISMATCH 的 fail 行'),
+    expectSamples: ['S92-h-multiplier-mismatch-bites'],
+  },
+  {
+    id: 'M83-inline-conversion-gone',
+    why: '摘掉"视图里自己写折算算术"：两条路各乘一次时，值域闸看得见越界、看不见两处同不同',
+    ...mute(/^[ \t]*fail\(problems, 'SCALE_INLINE_CONVERSION',/m, 'SCALE_INLINE_CONVERSION 的 fail 行'),
+    expectSamples: ['S93-h-inline-conversion-bites'],
+  },
+  {
+    id: 'M84-page-divisor-mismatch-gone',
+    why: '摘掉"页面除数与契约不符"：后端全对而页面上那个数就是错的，这一格只有这条判据看得见',
+    ...mute(/^[ \t]*fail\(problems, 'SCALE_PAGE_MISMATCH',/m, 'SCALE_PAGE_MISMATCH 的 fail 行'),
+    expectSamples: ['S94-h-page-divisor-mismatch-bites'],
+  },
+  {
+    id: 'M85-page-scan-empty-gone',
+    why: '摘掉"一枚 formatBps 都没读到"：页面换了写法之后，"除数全部一致"这句就成了一条永真的空话',
+    ...mute(/^[ \t]*fail\(problems, 'SCALE_PAGE_SCAN_EMPTY',/m, 'SCALE_PAGE_SCAN_EMPTY 的 fail 行'),
+    expectSamples: ['S95-h-page-scan-empty-bites'],
+  },
+  {
+    id: 'M86-scale-inert-server-gone',
+    why: '摘掉"量具的量具"的服务端那一处：这一刀一枚都没比过时，"0 项红"与"扫描塌了"对外同形。S90 也会响这一条',
+    ...mute(/^ {2}if \(scaleJudged === 0\) \{\r?\n {4}fail\(problems, 'SCALE_CUT_INERT',/m,
+      'SCALE_CUT_INERT 的服务端分支（守卫行 + fail 行）'),
+    expectSamples: ['S96-h-scale-cut-inert-server-bites', 'S90-h-wire-file-missing-bites'],
+  },
+  {
+    id: 'M87-scale-inert-page-gone',
+    why: '摘掉同一枚判据的页面那一处（两次 fail 的第二处）：一刀只摘得掉一侧，另一侧照样响 ⇒ 各留一条样本',
+    ...mute(/^ {2}if \(scalePageJudged === 0\) \{\r?\n {4}fail\(problems, 'SCALE_CUT_INERT',/m,
+      'SCALE_CUT_INERT 的页面分支（守卫行 + fail 行）'),
+    expectSamples: ['S95-h-page-scan-empty-bites'],
+  },
 ]
 
 const results = []

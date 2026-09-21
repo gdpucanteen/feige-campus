@@ -1460,6 +1460,18 @@ const ADMIN_REST_DIR = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', '
 /** 折算的唯一出处（§76 把两族 ×N 收进来的那个文件）；第四刀拿它的**方法体**当事实源。 */
 const WIRE_FILE = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'V2Wire.java')
 
+const SCALED_SUFFIX = /(Bps|Basis|BasisPoints|Minor)$/
+const DECLARED_SCALE = /×\s*(\d{2,7})/
+const VIA_WIRE = /\bV2Wire\s*\.\s*(\w+)\s*\(/
+const MOVE_POINT = /movePoint(Right|Left)\s*\(\s*(\d+)\s*\)/
+/**
+ * 页面把线上的整数除回可读值：{@code formatBps(asRow(row).creditBps, 100)}。
+ *
+ * <p>第一个实参里允许有括号（{@code asRow(row).creditBps} 就是页面里的真写法），只不许有逗号——
+ * 一有逗号就跨到下一个实参去了。反面实测：早期写成 `[^,()]*?` 时三处只认出一处，
+ * 而"认出一处"照样过掉 inert 那枚哨兵（见 §78.3），所以通过行里把"认出几处 / 比上几处"两个数都打出来。
+ */
+const PAGE_DIVIDE = /formatBps\(\s*[^,]*?\.(\w+)\s*,\s*(\d+)\s*\)/g
 /** 就地解引用：$ref 落到 components.schemas，非 $ref 的节点原样返回（内联对象也算一个 schema）。 */
 function contractEmissionDeref(doc, node) {
   if (!node || typeof node !== 'object') return null
@@ -1631,6 +1643,7 @@ function collectEmissionRegistry(problems) {
   return cells
 }
 
+const PRIMITIVE_TYPES = new Set(['boolean', 'int', 'long', 'double', 'float', 'short', 'byte', 'char'])
 /** record 头 → 分量表（**按声明顺序**，第三刀要靠序位对齐构造实参）。读不出来返回 null。 */
 function recordComponents(header) {
   const open = header.indexOf('(')
@@ -1644,7 +1657,6 @@ function recordComponents(header) {
     return { name: tokens[tokens.length - 1], primitive: PRIMITIVE_TYPES.has(tokens[0]) }
   }).filter(Boolean)
 }
-const PRIMITIVE_TYPES = new Set(['boolean', 'int', 'long', 'double', 'float', 'short', 'byte', 'char'])
 
 /** 按顶层逗号切分（括号/方括号/花括号/尖括号内不切）——分量表与构造实参共用。 */
 function splitTopLevel(text) {
@@ -1675,18 +1687,6 @@ const NULLABLE_READ = /\b(?:field|instant|longField|integer|boolField|booleanFie
  * 一万"。§76 那两枚 ×10000（{@code Rating.scoreBps} 与 {@code Course.creditBps}）都是这么来的，
  * 而且都在**可选格**上——第三刀按契约 required 走分母，压根不访问它们，所以当时只能靠手抓。
  */
-const SCALED_SUFFIX = /(Bps|Basis|BasisPoints|Minor)$/
-const DECLARED_SCALE = /×\s*(\d{2,7})/
-const VIA_WIRE = /\bV2Wire\s*\.\s*(\w+)\s*\(/
-const MOVE_POINT = /movePoint(Right|Left)\s*\(\s*(\d+)\s*\)/
-/**
- * 页面把线上的整数除回可读值：{@code formatBps(asRow(row).creditBps, 100)}。
- *
- * <p>第一个实参里允许有括号（{@code asRow(row).creditBps} 就是页面里的真写法），只不许有逗号——
- * 一有逗号就跨到下一个实参去了。反面实测：早期写成 `[^,()]*?` 时三处只认出一处，
- * 而"认出一处"照样过掉 inert 那枚哨兵（见 §78.3），所以通过行里把"认出几处 / 比上几处"两个数都打出来。
- */
-const PAGE_DIVIDE = /formatBps\(\s*[^,]*?\.(\w+)\s*,\s*(\d+)\s*\)/g
 
 /**
  * {@code V2Wire} 里每一枚折算方法实际乘了多少（{@code movePointRight(k)} ⇒ 10^k）。
@@ -1703,7 +1703,7 @@ function wireScaleMethods(problems) {
     return out
   }
   const source = stripComments(readFileSync(WIRE_FILE, 'utf8'))
-  for (const match of source.matchAll(/\bstatic\s+[\w<>,.\[\]?\s]+?\s(\w+)\s*\(([^)]*)\)\s*\{/g)) {
+  for (const match of source.matchAll(/\bstatic\s+[\w<>,.[\]?\s]+?\s(\w+)\s*\(([^)]*)\)\s*\{/g)) {
     const brace = match.index + match[0].length - 1
     const end = endOfBalanced(source, brace)
     if (end < 0) continue
@@ -3305,6 +3305,23 @@ function editFixture(file, from, to, label) {
 }
 
 /**
+ * 改夹具里那份**门禁脚本自己**：用于"量具塌了"这一类判据 —— 它们的真触发条件是解析器读不出东西，
+ * 而那件事没法从输入文件里种出来（`muteBodyNaming` 是同一族的先例）。
+ * 锚点按正则给（不是字面量）：字面量会同时命中"被变异的那一行"与"我这个变异函数里的锚点字符串"，
+ * 于是命中数天生是 2，守卫会把自己的样本判成"锚点歧义"而停住。
+ */
+function editFixtureScript(dir, pattern, replacement, label) {
+  const script = scriptCopyOf(dir)
+  const src = readFileSync(script, 'utf8')
+  const hits = [...src.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))].length
+  if (hits !== 1) throw new Error(`自证探针失效：夹具脚本里的「${pattern.source}」命中 ${hits} 处（要求恰好 1）—— ${label}`)
+  const next = src.replace(pattern, () => replacement)
+  if (next === src) throw new Error(`自证探针失效：改夹具脚本这一步是空操作 —— ${label}`)
+  writeFileSync(script, next)
+  return { [label]: pattern.source }
+}
+
+/**
  * 夹具是 `cpSync` 出来的**字节拷贝** ⇒ 在 `core.autocrlf=true` 且没有 `.gitattributes` 的这台机器上，
  * 副本里是 CRLF。跨行锚点必须按**被改文件自己的行尾**落地（写成 `'\n'` 会在检出树上命中 0 处 = 空变异）。
  */
@@ -3404,6 +3421,27 @@ function writeAdminProbeCallsite(dir, cell, mode) {
     '    }', '}', ''].join('\n')
   writeFileSync(target, source)
   return { 种入调用点: `${cell}（${call}，构造点内）` }
+}
+
+/**
+ * 往 rest/admin 种一枚**只活在夹具里**的"发射面"文件：内容是调用方给定的行，
+ * 用途是让第二/三/四刀看见（或看不见）一枚 record / 一处 `new X(...)`，而不必去改真控制器。
+ *
+ * 为什么宁种不剪：第二刀以后，改真文件里的一处闸调用会同时挪动第一刀（有没有调用点）、
+ * 第三刀（槽位对得上吗）、第四刀（倍率从哪来）三张分母，一条样本要背上"另外两刀为什么不许响"
+ * 的举证责任。种在探针文件里，形状是我自己定的，别的行的读数一格不动。
+ *
+ * 这些文件从不参与编译（与 `writeProbeController` 同一前提），但**必须语法形状像样**：
+ * 判据读的就是括号配平与分量表，写成编译不过的碎块会让样本量到的是"解析器认得的形状"而不是缺陷。
+ */
+function writeAdminFaceProbe(dir, name, bodyLines, label) {
+  const target = inFixture(dir, join(ADMIN_REST_DIR, `Vc160Probe${name}.java`))
+  if (existsSync(target)) throw new Error(`自证探针失效：夹具里已经有 ${rel(target)}，样本不是幂等的`)
+  const source = ['package com.feige.v2.web.rest.admin;', '',
+    '/** 门禁自证探针文件：只存在于 --selftest 的夹具里，没有任何 @*Mapping。 */',
+    ...bodyLines, ''].join('\n')
+  writeFileSync(target, source)
+  return { [label]: `Vc160Probe${name}.java` }
 }
 
 const F_MUTATIONS = {
@@ -3859,6 +3897,155 @@ const H_MUTATIONS = {
       '给一枚仍有调用点的格登记"不发"')
     return { ...dropped, ...gap }
   },
+
+  // ==================== 第二刀（逐发射点）：`9389610e` 带进来时零样本 ====================
+  /** record 的分量表括号配不上（截断/合并残留）：这一格承载不了任何对账，必须判红而不是跳过。 */
+  brokenRecordShape(dir) {
+    return writeAdminFaceProbe(dir, 'BrokenRecordShape',
+      ['record Vc160ProbeBrokenRecordShape(String a,'], '一枚 record 的分量表读不出来')
+  },
+  /** `new X(` 的实参区间到文件尾都收不回来：那一处发射的槽位读不出来，不能当作"已过闸"。 */
+  brokenEmissionSpan(dir) {
+    return writeAdminFaceProbe(dir, 'BrokenEmissionSpan',
+      ['final class Vc160ProbeBrokenEmissionSpan {',
+        '    static Object build(String raw) {',
+        '        return new Vc160ProbeBrokenSpanRow(raw, (',
+        '    }', '}'], '一处 new 的实参区间括号配不上')
+  },
+  /** 契约行声明了枚举格而 rest/admin 下没有任何形状是它的子集：逐构造点那一句从此空转。 */
+  rowShapeRenamed(dir) {
+    editFixture(inFixture(dir, ADMIN_READ_CONTROLLER),
+      'public record AdminUserView(String userId, String tenantId, String nickname, String phone, String role,',
+      'public record AdminUserView(String userId, String tenantId, String nickname, String phone, String vc160Role,',
+      'AdminUserView 的 role 分量改名（视图换了形状）')
+    return { 行的唯一载体形状失联: 'AdminUserRecord ⇄ AdminUserView' }
+  },
+  /** 一枚形状同时服务两张契约行：那句"这一处发射的是哪一格的值"没有答案。 */
+  ambiguousShape(dir) {
+    return writeAdminFaceProbe(dir, 'AmbiguousRow',
+      ['record Vc160ProbeAmbiguousRow(String state) {', '}'], '一枚只写着 state 的形状（多张行都收它）')
+  },
+  /**
+   * 同一枚格在一处接了闸、另一处裸发：第一刀只看"这一格有没有键"，那种分裂全绿（§74.7）。
+   * 种一枚自带两处构造点的探针形状，而不是剪真控制器的某一处 —— 剪真处会把第一刀的"有没有调用点"
+   * 一起剪掉，样本就得同时背上 EMIT_CELL_NO_CALLSITE 的举证责任。
+   */
+  siteWithoutGate(dir) {
+    return writeAdminFaceProbe(dir, 'PairRow',
+      ['record Vc160ProbePairRow(String orderId, String state) {',
+        '    static Vc160ProbePairRow gated(String id, String raw) {',
+        '        return new Vc160ProbePairRow(id, AdminStateVocabulary.requireEmitted("AdminOrderRecord.state", raw));',
+        '    }',
+        '    static Vc160ProbePairRow bare(String id, String raw) {',
+        '        return new Vc160ProbePairRow(id, raw);',
+        '    }', '}'], '同一枚格一处接闸、另一处裸发')
+  },
+  /** 闸调用还在、却不再长在这一行的构造点上（换了构造目标）：值仍原样出去。 */
+  gateNotOnShape(dir) {
+    editFixture(inFixture(dir, ADMIN_READ_CONTROLLER),
+      'return new StatsOverviewView(to, V2Wire.tenant(actor.tenantId()),',
+      'return new StatsOverviewViewRenamed(to, V2Wire.tenant(actor.tenantId()),',
+      'stats 的构造目标改了名（record 声明留在原位）')
+    return { 闸门不在发射形状上: 'AdminStatsOverview.scope' }
+  },
+
+  // ==================== 第三刀（必发格到场）====================
+  /** 给一枚契约说"可以没有"的格接上到场闸：等于替没发生过的事要求出值（§76 那两格正是这一形）。 */
+  presentOnOptionalCell(dir) {
+    return writeAdminFaceProbe(dir, 'PublishedAtRow',
+      ['import java.time.Instant;', '',
+        'record Vc160ProbePublishedAtRow(Instant publishedAt) {',
+        '    static Vc160ProbePublishedAtRow of(Instant v) {',
+        '        return new Vc160ProbePublishedAtRow(',
+        '                AdminStateVocabulary.requirePresent("Announcement.publishedAt", v));',
+        '    }', '}'], '可选格被 requirePresent 判成必发')
+  },
+  /**
+   * "按声明体认可空"那枚量具塌了：它只对红负责，一旦认不出 helper，"判不了"的面就悄悄变绿。
+   * 只能改夹具里那份脚本 —— 现网 rest/admin 下那批 helper 是真在的，删它们会顺带动到别的判据。
+   * 锚点写成正则而不是字面量：那一行代码在本函数体里会出现第二次 —— 一次是被变异的那一行，
+   * 一次是我自己把它抄在这里当锚点。写成字面量的话命中数天生是 2，守卫会把自己的样本判成"锚点歧义"。
+   */
+  nullableHelperScanBlind(dir) {
+    return editFixtureScript(dir, /names[.]add\(match\[1\]\)/, 'void match[1]',
+      '把"按声明体认可空"的量具改成什么都不记')
+  },
+  /** 必发格的槽位上写着自承可空的读法：值没到场时 non_null 把整键省掉，响应体自己就违约。 */
+  presentSiteNullable(dir) {
+    return writeAdminFaceProbe(dir, 'NullableTitleRow',
+      ['record Vc160ProbeNullableTitleRow(String title) {',
+        '    static Vc160ProbeNullableTitleRow of(AdminRow row) {',
+        '        return new Vc160ProbeNullableTitleRow(field(row, "title"));',
+        '    }', '}'], 'Announcement.title 的槽位写成 field(row, …)')
+  },
+
+  // ==================== 第四刀（折算口径三向对账）====================
+  /** 折算的单一出处整个没了：三向只剩两向，"0 项红"不作数。 */
+  deleteWireFile(dir) {
+    const file = inFixture(dir, WIRE_FILE)
+    if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(WIRE_FILE)}，删不了`)
+    rmSync(file)
+    return { 删除折算出处: rel(WIRE_FILE) }
+  },
+  /** 发射点按名字调一枚 V2Wire 里没有的方法：代码编得过而量具读不动，那就是量具坏了。 */
+  wireMethodNameGone(dir) {
+    editFixture(inFixture(dir, join(ADMIN_REST_DIR, 'V2AdminReadController.java')),
+      'Integer creditBps = credit == null ? null : V2Wire.creditBps(',
+      'Integer creditBps = credit == null ? null : V2Wire.creditBpsRenamed(',
+      'creditBps 的供值方法在 V2Wire 里查无此名')
+    return { 'V2Wire 方法读不出': 'Course.creditBps → V2Wire.creditBpsRenamed' }
+  },
+  /** 契约说 ×1000 而 V2Wire 实际乘一万：页面按 ×1000 除回去就把值读偏十倍（§76 那一刀）。 */
+  wireMultiplierDrift(dir) {
+    editFixture(inFixture(dir, WIRE_FILE),
+      ': score.movePointRight(3).stripTrailingZeros().longValueExact();',
+      ': score.movePointRight(4).stripTrailingZeros().longValueExact();',
+      'scoreBps 的实际倍率从 ×1000 改成 ×10000')
+    return { 服务端倍率漂移: 'Rating.scoreBps 契约 ×1000 ⇄ V2Wire ×10000' }
+  },
+  /** 折算没收进单一出处、视图自己又乘一遍：值域闸看得见"越界没有"，看不见"两处同不同"。 */
+  inlineScaleConversion(dir) {
+    editFixture(inFixture(dir, join(ADMIN_REST_DIR, 'V2AdminModerationController.java')),
+      'V2Wire.scoreBps(rating.score()), rating.id()),',
+      'rating.score().movePointRight(3), rating.id()),',
+      '处置详情那处不再走 V2Wire，自己写折算算术')
+    return { 视图内联折算: 'RatingView(Rating.scoreBps) 槽位里出现 movePointRight' }
+  },
+  /** 服务端与契约都对了而页面除错数：用户在页面上看到的数就是偏的，后端一切读数全对。 */
+  pageDivisorDrift(dir) {
+    editFixture(inFixture(dir, join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'courses', 'index.vue')),
+      'formatBps(asRow(row).creditBps, 100)', 'formatBps(asRow(row).creditBps, 1000)',
+      '学分那一格的页面除数从 100 改成 1000')
+    return { 页面除数漂移: 'courses/index.vue formatBps(creditBps, 1000) vs 契约 ×100' }
+  },
+  /** 页面换了写法（`formatBps(` 一处不剩）：除数对账的量具塌了，"页面全部一致"那句就成了空话。 */
+  pageDivideSyntaxGone(dir) {
+    const targets = [join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'courses', 'index.vue'),
+      join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'ratings', 'index.vue')]
+    let touched = 0
+    for (const abs of targets) {
+      const file = inFixture(dir, abs)
+      const src = readFileSync(file, 'utf8')
+      const hits = src.split('formatBps(').length - 1
+      if (hits === 0) throw new Error(`自证探针失效：${rel(abs)} 里一处 formatBps( 都没有 ⇒ 这条样本的前提变了`)
+      writeFileSync(file, src.split('formatBps(').join('readScaled('))
+      touched += hits
+    }
+    return { 页面折算写法改掉: `${touched} 处 formatBps( → readScaled(` }
+  },
+  /**
+   * 服务端那一枚"量具的量具"：V2Wire 的方法还在、名字也对，但体里没有 movePoint*
+   * ⇒ 一枚都没比对成功。这一刀必须响，否则"0 项红"与"扫描塌了"同形。
+   */
+  wireMultiplierUnreadable(dir) {
+    const file = inFixture(dir, WIRE_FILE)
+    const src = readFileSync(file, 'utf8')
+    const next = src.replace('score.movePointRight(3)', 'score.setScale(3)')
+      .replace('credit.movePointRight(2)', 'credit.setScale(2)')
+    if (next === src) throw new Error('自证探针失效：V2Wire 里那两处 movePointRight 现读不到 ⇒ 这条样本是空操作')
+    writeFileSync(file, next)
+    return { 服务端一枚都没比对成功: 'scoreBps / creditBps 的方法体不再含 movePoint*' }
+  },
 }
 
 /**
@@ -3985,6 +4172,25 @@ function buildSamples(baseline) {
     { id: 'S78-h-gap-stale-bites', note: '一枚已过闸的可选格又被前端登记成"根本不发"：两条登记同时作数，将来真出问题会先被读成"已登记的缺口"', mutate: H_MUTATIONS.fieldGapOnGatedCell, expect: { exit: 1, mustInclude: ['EMIT_GAP_STALE', 'GET /api/v2/admin/feedback#category', '登记该删'] } },
     { id: 'S79-h-gap-callsite-conflict-bites', note: '"这一格不发"登记着、登记表里却没有它、而服务端确实在发：两侧各说一遍。这一格与 EMIT_CALLSITE_UNREGISTERED 结构上同生（同一条键既未登记又有调用点）⇒ 两条一起钉，反向对照各自摘各自那一处', mutate: H_MUTATIONS.gapConflictOnDroppedEntry, expect: { exit: 1, mustInclude: ['EMIT_GAP_CALLSITE_CONFLICT', 'EMIT_CALLSITE_UNREGISTERED', 'Feedback.category', '两侧各说一遍'] } },
     { id: 'S80-h-callsite-unregistered-bites', note: '调用点按一个登记表里没有的键过闸：运行时必然 500（闸门只认识登记过的格），而门禁如果看不见这一边，一次拼写错误就能带着"全绿"上线', mutate: H_MUTATIONS.plantUnregisteredCallsite, expect: { exit: 1, mustInclude: ['EMIT_CALLSITE_UNREGISTERED', 'Vc160ProbeGhost.state', '键拼错了'] } },
+    // ---- H 第二刀（逐发射点）：`9389610e` 整段并进来时零样本承重 ----
+    { id: 'S81-h-shape-unparseable-record-bites', note: 'record 的分量表括号配不上（截断/合并残留）：这一格承载不了任何对账，必须判红而不是"读不出来就跳过"。这是源码里两次 fail 的第一次，文案与 S82 不同 ⇒ 各留一条', mutate: H_MUTATIONS.brokenRecordShape, expect: { exit: 1, mustInclude: ['EMIT_SHAPE_UNPARSEABLE', 'Vc160ProbeBrokenRecordShape', '分量表读不出来'] } },
+    { id: 'S82-h-shape-unparseable-span-bites', note: '一处 `new X(` 的实参区间到文件尾收不回来：那一处发射的槽位读不出来，不能当作"这一处已经过闸"', mutate: H_MUTATIONS.brokenEmissionSpan, expect: { exit: 1, mustInclude: ['EMIT_SHAPE_UNPARSEABLE', 'Vc160ProbeBrokenEmissionSpan', '实参区间读不出来'] } },
+    { id: 'S83-h-row-no-shape-bites', note: '契约行声明了枚举格而 rest/admin 下没有任何形状是它的子集（视图换形状/改成 Map）：逐构造点那一句在它上面空转，必须点名是哪张行', mutate: H_MUTATIONS.rowShapeRenamed, expect: { exit: 1, mustInclude: ['EMIT_ROW_NO_SHAPE', 'AdminUserRecord', '没有任何 record 的分量集是它的子集'] } },
+    { id: 'S84-h-shape-ambiguous-bites', note: '一枚形状同时是两张契约行的载体：那句"这一处发射的是哪一格的值"没有答案，逐点判据只能空转（按名字猜等于不对账）', mutate: H_MUTATIONS.ambiguousShape, expect: { exit: 1, mustInclude: ['EMIT_SHAPE_AMBIGUOUS', 'Vc160ProbeAmbiguousRow', '同时是'] } },
+    { id: 'S85-h-site-no-gate-bites', note: '同一枚格一处接闸、另一处裸发：第一刀只看"这一格有没有键"，那种分裂全绿（§74.7 登记的那一格）。种探针形状而不是剪真控制器，免得把第一刀的调用点一起剪掉', mutate: H_MUTATIONS.siteWithoutGate, expect: { exit: 1, mustInclude: ['EMIT_SITE_NO_GATE', 'AdminOrderRecord.state', '处发射没有过闸'] } },
+    { id: 'S86-h-gate-not-on-shape-bites', note: '闸调用还在、却不再长在这一行的构造点上（换了构造目标）：值仍原样出去，而"这格有闸"两侧读数全对。与 S85 是同一枚判据的相反半格（missing>0 / total===0），一刀只摘得掉一处', mutate: H_MUTATIONS.gateNotOnShape, expect: { exit: 1, mustInclude: ['EMIT_GATE_NOT_ON_SHAPE', 'AdminStatsOverview.scope', '没有一处落在这一行的发射形状上'] } },
+    // ---- H 第三刀（必发格到场）----
+    { id: 'S87-h-present-not-required-bites', note: '给一枚契约说"可以没有"的格接上到场闸：等于把"这一格可以没有"那句话收回（§76 的 Announcement.publishedAt 正是这一形）', mutate: H_MUTATIONS.presentOnOptionalCell, expect: { exit: 1, mustInclude: ['PRESENT_CELL_NOT_REQUIRED', 'Announcement.publishedAt', '不在 required 清单中'] } },
+    { id: 'S88-h-helper-scan-empty-bites', note: '"按声明体认可空"那枚量具瞎了：它只对红负责，认不出 helper 时"判不了"的面会悄悄长成"看起来没问题"。只能改夹具里那份脚本——现网那批 helper 是真在的', mutate: H_MUTATIONS.nullableHelperScanBlind, expect: { exit: 1, mustInclude: ['PRESENT_HELPER_SCAN_EMPTY', '枚"声明体自承可空"的静态 helper 都没认出来'] } },
+    { id: 'S89-h-present-site-nullable-bites', note: '必发格的槽位上写着自承可空的读法（field(row, …)）：值没到场时 non_null 把整键省掉，响应体自己就违约（§75 那枚 author 空壳）', mutate: H_MUTATIONS.presentSiteNullable, expect: { exit: 1, mustInclude: ['PRESENT_SITE_NULLABLE', 'Announcement.title', '自承可空的读法'] } },
+    // ---- H 第四刀（折算口径三向对账）----
+    { id: 'S90-h-wire-file-missing-bites', note: '折算的单一出处整个没了：三向对账只剩两向。这条夹具必然同时打掉方法对账与服务端 inert 哨兵 ⇒ 三条 ID 一起钉，不许只报"0 项红"', mutate: H_MUTATIONS.deleteWireFile, expect: { exit: 1, mustInclude: ['SCALE_WIRE_FILE_MISSING', 'SCALE_WIRE_METHOD_UNREADABLE', 'SCALE_CUT_INERT', '折算的单一出处读不到'] } },
+    { id: 'S91-h-wire-method-unreadable-bites', note: '发射点按名字调一枚 V2Wire 里没有的方法：代码编得过而量具读不动，那就是量具坏了——必须点名是哪个方法名', mutate: H_MUTATIONS.wireMethodNameGone, expect: { exit: 1, mustInclude: ['SCALE_WIRE_METHOD_UNREADABLE', 'creditBpsRenamed', '读不出那一枚方法的体'] } },
+    { id: 'S92-h-multiplier-mismatch-bites', note: '契约说 ×1000 而 V2Wire 实际乘一万：页面按 ×1000 除回去把 4.5 星发成 45.0。值域闸判得出"越界没有"，判不出"乘的是多少"（§76 那一刀）', mutate: H_MUTATIONS.wireMultiplierDrift, expect: { exit: 1, mustInclude: ['SCALE_MULTIPLIER_MISMATCH', 'Rating.scoreBps', 'movePointRight(4)', '契约 description 声明 ×1000'] } },
+    { id: 'S93-h-inline-conversion-bites', note: '折算没收回单一出处、视图自己又乘一遍：同一枚契约格在两条路上各乘一次时，"两处同不同"没人看得见', mutate: H_MUTATIONS.inlineScaleConversion, expect: { exit: 1, mustInclude: ['SCALE_INLINE_CONVERSION', 'Rating.scoreBps', '自己写着折算算术'] } },
+    { id: 'S94-h-page-divisor-mismatch-bites', note: '服务端与契约都对了而页面除错数：这一格在页面上仍然是错的——所以要拿契约的 ×N 去比页面除数，而不是比"看着合理"', mutate: H_MUTATIONS.pageDivisorDrift, expect: { exit: 1, mustInclude: ['SCALE_PAGE_MISMATCH', 'Course.creditBps', '除的是 1000'] } },
+    { id: 'S95-h-page-scan-empty-bites', note: '页面换了写法，一枚 formatBps 都不认得：除数对账的量具塌了，"页面全部一致"那句就成了空话。这一刀必然连页面侧 inert 一起响 ⇒ 两条 ID 一起钉', mutate: H_MUTATIONS.pageDivideSyntaxGone, expect: { exit: 1, mustInclude: ['SCALE_PAGE_SCAN_EMPTY', 'SCALE_CUT_INERT', 'PAGE_DIVIDE 这个量具塌了', '页面一侧一枚除数都没比对成功'] } },
+    { id: 'S96-h-scale-cut-inert-server-bites', note: 'V2Wire 的方法还在、名字也对，但体里没有 movePoint* ⇒ 服务端一枚都没比对成功。这是"量具的量具"：它与 S95 是同一枚判据的两侧（服务端 / 页面），源码里两次 fail ⇒ 各留一条', mutate: H_MUTATIONS.wireMultiplierUnreadable, expect: { exit: 1, mustInclude: ['SCALE_CUT_INERT', '服务端一侧一枚折算都没比对成功'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),
