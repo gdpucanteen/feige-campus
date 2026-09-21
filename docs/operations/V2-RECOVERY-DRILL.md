@@ -216,9 +216,18 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 3. 校验：`list_queues` / `list_exchanges` / `list_bindings` 与 definitions.json 逐条比
    （**按三元组集合比**，不要按行数：每条队列还有一条指向默认交换机的隐式绑定，
    `list_bindings` 把它打成以 TAB 开头的行，实测按行数会数出 32 = 16+16）。
-4. 应用侧不需要重连配置（拓扑由 `definitions.json` 声明，Java 侧只声明交换机/队列参数一致性）。
-   若历史上有人手工加过队列，这一步会显式暴露成 `PRECONDITION_FAILED`——**这是好事**，按提示删重建。
+4. 应用侧不需要重连配置：拓扑**只由 `definitions.json` 声明**——主代码里零处队列/交换机声明
+   （现扫 `server-v2/*/src/main/java` 没有 `RabbitAdmin` 用法，`V2EventConsumerConfiguration:73`
+   的注释就是在说这件事；只有测试自建）。所以"手工加过一条参数不同的同名队列"**不会**被应用
+   暴露成 `PRECONDITION_FAILED`，只能靠第 3 步逐条比出来——别看错对象。
+   同一件事的硬版本：**交换机类型也不可原地变更**。把新 `definitions.json` 换到已有节点上重启，
+   导入对已存在的交换机是跳过、对绑定是追加，全程 0 条 error，节点形态却没变（台账 §66.5 实测：
+   仍是 `fanout`，一条死信照旧复制进 8 条 DLQ）。要改类型得先
+   `rabbitmqadmin delete exchange name=feige.v2.dlx`（`rabbitmqctl` 在 3.13 没有 `delete_exchange`），
+   且**不要删 `feige.v2.*.dlq`**——里面的原件是死信重放唯一的事实源。完整窗口见 `docker-v2/README.md` §6。
 5. 死信复核：`feige.v2.*.dlq` 与库里 `dead_letter_event` 两处都要看，只查一处会漏。
+   在 §66 修复之前的老节点上还要多看了一眼：那时一条死信会被复制进**全部** 8 条 DLQ，
+   按队列名判断"是哪条契约路径在死信"会读错。
 
 ## 5. 已知抖动（写下来，免得下轮误判成故障）
 

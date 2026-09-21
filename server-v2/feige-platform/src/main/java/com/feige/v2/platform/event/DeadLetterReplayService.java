@@ -70,9 +70,7 @@ public final class DeadLetterReplayService {
                 deadLetterId);
         EventKind kind = kindOf(entry.eventType());
         String queueName = kind.queueName();
-        String deadLetterQueue = queueName.endsWith(".queue")
-                ? queueName.substring(0, queueName.length() - ".queue".length()) + ".dlq"
-                : queueName + ".dlq";
+        String deadLetterQueue = kind.category().deadLetterQueueName();
 
         // 领域授权（资金/交易类必须 approverId）→ CAS 抢占 REPLAYING，防双授权并发重驱
         entry.requestReplay(time.now(), approverId);

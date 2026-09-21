@@ -154,9 +154,10 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 
 | 判据 | 说明 / 本轮实测 |
 |---|---|
-| RabbitMQ 拓扑只认 `docker-v2/rabbitmq/definitions.json` | 演练重建出 16 条队列 + `feige.v2.exchange` + `feige.v2.dlx` + 16 条绑定，与原节点集合逐项一致 |
+| RabbitMQ 拓扑只认 `docker-v2/rabbitmq/definitions.json` | 演练重建出 16 条队列 + `feige.v2.exchange` + `feige.v2.dlx` + 16 条绑定，与原节点集合逐项一致。其中 8 条 DLX 绑定**必须各自带路由键且键等于目标 DLQ 名**（`feige.v2.dlx` 是 direct）：读成 `fanout` 或读到空键，就是"一条死信复制进全部 8 条 DLQ"的那个缺陷本身（台账 §66，隔离节点实测 1→8） |
 | **应用账号必须显式创建** | 实测：`definitions.json` 只有 `vhosts/exchanges/queues/bindings` 四段，**没有 `users`/`permissions`**。从事实源重建出来的节点上账号不存在，应用首连即 `ACCESS_REFUSED`。恢复手册第 4 步就是 `add_user` + `set_user_tags` + `set_permissions` |
 | 队列参数不可原地变更 | quorum / `x-single-active-consumer` / `x-delivery-limit` / DLX 任一改动都要走维护窗口删队列重建，否则 `PRECONDITION_FAILED - inequivalent arg` |
+| **交换机类型也不可原地变更，而"导入没报错"不是判据** | 实测三段：把新 definitions 直接换到旧节点上重启，日志 **0 条 error**，但 `feige.v2.dlx` 仍是 `fanout`（导入会跳过已存在的交换机，绑定只追加不替换，节点上会同时挂着 8 条空键旧绑定 + 8 条具名新绑定），一条死信仍然复制成 8 份。删交换机要走 `rabbitmqadmin delete exchange name=feige.v2.dlx`——**`rabbitmqctl` 在 3.13 没有 `delete_exchange` 子命令**。DLQ 不在删除清单里：里面的原件是重放唯一的事实源。完整窗口与核对口径见 `docker-v2/README.md` §6/§6.1 |
 | `money/trade/job` 三条队列带 SAC | 实测：对它们做 `basic.get` 返回 `405 RESOURCE_LOCKED`。消费侧只能注册真 consumer，任何"手工捞一下看看"的运维动作都不适用于这三条队列 |
 | `EVENTS_TRANSPORT` 默认 `memory` | memory 仅供本地单机（投递即成功、重启即丢）。多副本/生产必须显式 `rabbit`，否则 outbox 事件在副本重启后静默消失 |
 

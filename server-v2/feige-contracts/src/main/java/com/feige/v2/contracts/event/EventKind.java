@@ -51,9 +51,25 @@ public enum EventKind {
     PAGE_RELEASE_REQUESTED("page.releaseRequested", 1, "page_template", "platform", Category.JOB, Priority.NORMAL),
     ANNOUNCEMENT_PUBLISHED("announcement.published", 1, "announcement", "platform", Category.NOTIFY, Priority.NORMAL);
 
-    /** 事件分类决定队列与失败策略。 */
+    /**
+     * 事件分类决定队列与失败策略。
+     *
+     * <p>命名规则放在这里而不是散在各调用点：{@code docker-v2/rabbitmq/definitions.json} 里的队列名、
+     * 死信路由键与 {@code DeadLetterReplayService} 重驱时定位的 DLQ 必须是同一个名字，
+     * 由 {@link #queueName()} / {@link #deadLetterQueueName()} 单点持有，两侧才能互相对账。
+     */
     public enum Category {
-        MONEY, TRADE, NOTIFY, SEARCH, CACHE, STATS, AI, JOB
+        MONEY, TRADE, NOTIFY, SEARCH, CACHE, STATS, AI, JOB;
+
+        /** 工作队列名：与 definitions.json 的声明同源。 */
+        public String queueName() {
+            return "feige.v2." + name().toLowerCase() + ".queue";
+        }
+
+        /** 该分类的死信队列名，同时是 definitions.json 里 DLX 绑定的路由键。 */
+        public String deadLetterQueueName() {
+            return "feige.v2." + name().toLowerCase() + ".dlq";
+        }
     }
 
     public enum Priority {
@@ -107,7 +123,7 @@ public enum EventKind {
     }
 
     public String queueName() {
-        return "feige.v2." + category.name().toLowerCase() + ".queue";
+        return category.queueName();
     }
 
     public static EventKind resolve(String eventType, int eventVersion) {

@@ -90,15 +90,40 @@ V2 队列**不设 TTL**：过期即静默丢消息，与"资金与交易事件�
 重试由 `x-delivery-limit` 触发 dead-letter，落到 DLQ 并同时写 `dead_letter_event` 表。
 
 **队列参数不可原地变更**（`x-queue-type`、`x-delivery-limit`、`x-dead-letter-exchange`、绑定都在此列）。
-变更必须走维护窗口：
+**交换机类型同样不可原地变更**，而 `rabbitmqctl` 在 3.13 里**根本没有 `delete_exchange`** 这一子命令
+（实测：`Command 'delete_exchange' not found. Did you mean 'delete_queue'?`）——删交换机要走
+`rabbitmqadmin`。变更必须走维护窗口：
 
 1. `scripts/v2/blue-green-deploy.ps1` 停写，等 `sum(feige_v2_outbox_pending_count) == 0`
    （序列按事件类型一条，必须求和判断——只看一条等于没看：money/CRITICAL 一组就挂着 7 个类型）；
 2. `docker compose -f docker-v2/docker-compose.yml exec rabbitmq rabbitmqctl list_queues name messages` 确认目标队列 `messages=0`（非 0 先按 `event_replay_request` 走人工授权重放，不得直接清空）；
 3. 改 `rabbitmq/definitions.json`（**同时**同步 EventKind 侧的 category，否则 PRECONDITION_FAILED）；
-4. `rabbitmqctl delete_queue feige.v2.money.queue`（逐队列），随后 `docker compose restart rabbitmq` 让定义重新加载；
-5. 恢复定义后立刻 `rabbitmqctl list_queues name type arguments` 核对 `quorum` 与新参数；
-6. 开写，观察 `V2DlqNotEmpty` / `V2QuorumQueueUnacked` 两个告警 30 分钟。
+4. `rabbitmqctl delete_queue feige.v2.money.queue`（逐工作队列）；只动拓扑里的**交换机**时才补一步
+   `rabbitmqadmin -u <admin> -p <pass> delete exchange name=feige.v2.dlx`。
+   **`feige.v2.*.dlq` 不在删除清单里**：DLQ 里的原件是重放唯一的事实源（`dead_letter_event` 只有载荷哈希），
+   而它们的参数本次并未变更，删掉就等于销毁不可再生的证据。本轮实测：删交换机 + 删 8 条工作队列后
+   重启导入，8 条 DLQ 里的 25 份原件一支未少。
+5. `docker compose restart rabbitmq` 让定义重新加载，随后逐项核对（**"导入成功"不等于"改到位"**，见下）：
+   `rabbitmqctl list_exchanges name type` / `list_queues name arguments` / `list_bindings`。
+6. 恢复定义后观察 `V2DlqNotEmpty` / `V2QuorumQueueUnacked` 两个告警 30 分钟。
+
+### 6.1 为什么第 5 步必须逐字核对：重载 definitions 会"零报错地什么都没改"
+
+台账 §66 在隔离节点上把这条上线路径完整彩排了一遍（三段都用真 broker 读数）：
+
+| 做法 | 导入日志 | `feige.v2.dlx` 实际类型 | 一条死信的去向 |
+| --- | --- | --- | --- |
+| 旧拓扑（fanout + 8 条空键绑定） | 正常 | fanout | **8 条 DLQ 各 1 份副本** |
+| 只在旧节点上换成新 definitions 并重启 | **0 条 error** | 仍是 fanout | 仍然 8 份 |
+| 按上面 1–5 步删交换机 + 删工作队列再导入 | 正常 | direct | 只进它自己那 1 条 |
+
+第二行就是"运维最省事的那条路"：交换机已存在时导入会跳过它，绑定则是**追加**而非替换
+（实测节点上同时挂着 8 条空键旧绑定 + 8 条具名新绑定），整个过程不报一行错。
+所以判据不能是"导入没报错"，必须是"读出来的类型/键对"，并且按第 6 步的口径真死信一条、
+确认它只出现在自己那条 DLQ 里。结构与行为两侧已各有常驻用例守着：
+`V2DeadLetterTopologyTest`（读 definitions.json 的结构门禁，含三条反面自证：改回 fanout、
+漏一个死信路由键、把某条 DLQ 退成 classic）与
+`V2EventBackedE2EIT#eachDeadLetterLandsInExactlyItsOwnQueue`（真容器 1:1 读数）。
 
 ## 7. 备份与恢复
 

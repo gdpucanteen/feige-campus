@@ -144,13 +144,21 @@ class DeadLetterReplayIT {
         connectionFactory.setUsername(RABBIT.getAdminUsername());
         connectionFactory.setPassword(RABBIT.getAdminPassword());
         var admin = new RabbitAdmin(connectionFactory);
+        // 拓扑形状与 docker-v2/rabbitmq/definitions.json 保持一致：DLX 是 direct，死信靠
+        // x-dead-letter-routing-key 命中唯一一条绑定（台账 §66：曾经这里是 fanout + 空键，
+        // 与出厂拓扑一起构成了"一条死信复制进全部 DLQ"的那半条链路）。
+        // 键写错的话这里不会静默通过：fullReplayFlow 里"DEAD 必须把原件留在 DLQ"那条断言会直接红。
         admin.declareQueue(new org.springframework.amqp.core.Queue(WORK_QUEUE, true, false, false,
                 Map.of("x-queue-type", "quorum", "x-delivery-limit", 5,
-                        "x-dead-letter-exchange", DLX)));
-        admin.declareExchange(new org.springframework.amqp.core.FanoutExchange(DLX, true, false));
-        admin.declareQueue(new org.springframework.amqp.core.Queue(DLQ, true));
+                        "x-dead-letter-exchange", DLX, "x-dead-letter-routing-key", DLQ)));
+        admin.declareExchange(new org.springframework.amqp.core.DirectExchange(DLX, true, false));
+        // DLQ 必须与出厂拓扑一样是 quorum：RabbitDeadLetterRedrive 的扫描依赖"requeue 排回队尾"，
+        // 这一点在 classic 队列上不成立（本轮实测：同一份用例把 DLQ 声明成 classic 时重驱返回 0，
+        // 队头那条无关原件被反复取回，扫描在原地耗尽 scanLimit）。见 redriveAdvancesPast... 那条用例。
+        admin.declareQueue(new org.springframework.amqp.core.Queue(DLQ, true, false, false,
+                Map.of("x-queue-type", "quorum")));
         admin.declareBinding(new org.springframework.amqp.core.Binding(DLQ,
-                org.springframework.amqp.core.Binding.DestinationType.QUEUE, DLX, "", null));
+                org.springframework.amqp.core.Binding.DestinationType.QUEUE, DLX, DLQ, null));
 
         rabbitTemplate = new RabbitTemplate(connectionFactory);
         publisher = new RabbitEventPublisher(rabbitTemplate, codec);
@@ -243,6 +251,70 @@ class DeadLetterReplayIT {
     }
 
     // ------------------------------------------------------------------ 驱动辅助
+
+    /**
+     * 队头有无关原件时，重驱仍必须把目标捞回来（台账 §66）。
+     *
+     * <p>{@link RabbitDeadLetterRedrive} 的类注释把正确性压在一句断言上："DLQ 是 quorum 队列，
+     * requeue 会重新排队到队尾"——若 requeue 回到队头，扫描会在第一条无关原件上原地打转，
+     * 扫满 scanLimit 后返回"DLQ 无原件"，于是一条明明有原件的死信被判定为不可重放。
+     * 这句断言此前<b>只有 mock 覆盖</b>：{@code RabbitDeadLetterRedriveTest} 用 Mockito 桩住
+     * {@code basicGet}，按调用顺序喂消息，永远喂不出真 broker 的 requeue 位次。
+     *
+     * <p>本用例因此在真 quorum DLQ 上先把两条无关原件排在目标前面，再走一次真实重驱。
+     * 同时盯住另一件事：扫描过程中被看过的无关原件必须还在 DLQ 里——重驱不能顺手吃掉别人的证据。
+     */
+    @Test
+    @DisplayName("DLQ 队头排着两条无关原件时仍重驱成功，且不吃掉别人的原件")
+    void redriveAdvancesPastForeignOriginalsAheadOfTarget() throws Exception {
+        String foreignOne = "00000000-0000-0000-0000-00000000fa01";
+        String foreignTwo = "00000000-0000-0000-0000-00000000fa02";
+        parkForeignOriginalInDlq(foreignOne);
+        parkForeignOriginalInDlq(foreignTwo);
+
+        // 走完真实的判死链路，让目标原件排在两条无关原件之后（顺序由 broker 决定，不由测试拼）
+        String eventId = UUID.randomUUID().toString();
+        poisonEventIds.add(eventId);
+        publish(eventId);
+        assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.RETRY);
+        assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.RETRY);
+        assertThat(getAndProcess()).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+
+        int redriven = new RabbitDeadLetterRedrive(connectionFactory).requeue(DLQ, WORK_QUEUE, eventId, 50);
+
+        assertThat(redriven)
+                .as("队头有 %d 条无关原件时，扫描必须走过去（requeue 回队尾这条断言的全部风险都在这里）", 2)
+                .isEqualTo(1);
+        assertThat(dlqEventIds()).as("无关原件要原样留在 DLQ，目标则已被重驱取走")
+                .containsExactlyInAnyOrder(foreignOne, foreignTwo);
+        assertThat(basicGet(WORK_QUEUE, 3_000))
+                .as("重驱的落点是工作队列，不是把它 ack 掉").isNotNull();
+    }
+
+    /** 往 DLQ 里放一条"别人的"死信原件：只有事件头形状是真的，载荷不参与扫描匹配。 */
+    private void parkForeignOriginalInDlq(String eventId) throws IOException {
+        com.rabbitmq.client.AMQP.BasicProperties props = new com.rabbitmq.client.AMQP.BasicProperties.Builder()
+                .deliveryMode(2)
+                .headers(Map.of("x-feige-event-id", eventId,
+                        "x-feige-event-type", EventKind.PAYMENT_SUCCEEDED.eventType()))
+                .build();
+        channel.basicPublish("", DLQ, props, "别的死信".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** 非破坏性读出 DLQ 里现有原件的 event-id（看过的每条都 nack(requeue=true) 放回）。 */
+    private Set<String> dlqEventIds() throws IOException {
+        Set<String> ids = new java.util.LinkedHashSet<>();
+        for (int pick = 0; pick < 20; pick++) {
+            com.rabbitmq.client.GetResponse got = channel.basicGet(DLQ, false);
+            if (got == null) {
+                break;
+            }
+            Object id = got.getProps().getHeaders().get("x-feige-event-id");
+            ids.add(id == null ? "<无头>" : id.toString());
+            channel.basicNack(got.getEnvelope().getDeliveryTag(), false, true);
+        }
+        return ids;
+    }
 
     private InboxConsumerTemplate.Result getAndProcess() throws IOException {
         var received = basicGet(WORK_QUEUE, 5_000);

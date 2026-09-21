@@ -17,7 +17,7 @@
     {
       "name": "feige.v2.dlx",
       "vhost": "/",
-      "type": "fanout",
+      "type": "direct",
       "durable": true,
       "auto_delete": false,
       "internal": false,
@@ -34,7 +34,8 @@
         "x-queue-type": "quorum",
         "x-single-active-consumer": true,
         "x-delivery-limit": 5,
-        "x-dead-letter-exchange": "feige.v2.dlx"
+        "x-dead-letter-exchange": "feige.v2.dlx",
+        "x-dead-letter-routing-key": "feige.v2.money.dlq"
       }
     },
     {
@@ -46,7 +47,8 @@
         "x-queue-type": "quorum",
         "x-single-active-consumer": true,
         "x-delivery-limit": 5,
-        "x-dead-letter-exchange": "feige.v2.dlx"
+        "x-dead-letter-exchange": "feige.v2.dlx",
+        "x-dead-letter-routing-key": "feige.v2.trade.dlq"
       }
     },
     {
@@ -57,7 +59,8 @@
       "arguments": {
         "x-queue-type": "quorum",
         "x-delivery-limit": 3,
-        "x-dead-letter-exchange": "feige.v2.dlx"
+        "x-dead-letter-exchange": "feige.v2.dlx",
+        "x-dead-letter-routing-key": "feige.v2.notify.dlq"
       }
     },
     {
@@ -68,7 +71,8 @@
       "arguments": {
         "x-queue-type": "quorum",
         "x-delivery-limit": 3,
-        "x-dead-letter-exchange": "feige.v2.dlx"
+        "x-dead-letter-exchange": "feige.v2.dlx",
+        "x-dead-letter-routing-key": "feige.v2.search.dlq"
       }
     },
     {
@@ -79,7 +83,8 @@
       "arguments": {
         "x-queue-type": "quorum",
         "x-delivery-limit": 3,
-        "x-dead-letter-exchange": "feige.v2.dlx"
+        "x-dead-letter-exchange": "feige.v2.dlx",
+        "x-dead-letter-routing-key": "feige.v2.cache.dlq"
       }
     },
     {
@@ -90,7 +95,8 @@
       "arguments": {
         "x-queue-type": "quorum",
         "x-delivery-limit": 3,
-        "x-dead-letter-exchange": "feige.v2.dlx"
+        "x-dead-letter-exchange": "feige.v2.dlx",
+        "x-dead-letter-routing-key": "feige.v2.stats.dlq"
       }
     },
     {
@@ -101,7 +107,8 @@
       "arguments": {
         "x-queue-type": "quorum",
         "x-delivery-limit": 3,
-        "x-dead-letter-exchange": "feige.v2.dlx"
+        "x-dead-letter-exchange": "feige.v2.dlx",
+        "x-dead-letter-routing-key": "feige.v2.ai.dlq"
       }
     },
     {
@@ -113,7 +120,8 @@
         "x-queue-type": "quorum",
         "x-single-active-consumer": true,
         "x-delivery-limit": 5,
-        "x-dead-letter-exchange": "feige.v2.dlx"
+        "x-dead-letter-exchange": "feige.v2.dlx",
+        "x-dead-letter-routing-key": "feige.v2.job.dlq"
       }
     },
     {
@@ -259,7 +267,7 @@
       "vhost": "/",
       "destination": "feige.v2.money.dlq",
       "destination_type": "queue",
-      "routing_key": "",
+      "routing_key": "feige.v2.money.dlq",
       "arguments": {}
     },
     {
@@ -267,7 +275,7 @@
       "vhost": "/",
       "destination": "feige.v2.trade.dlq",
       "destination_type": "queue",
-      "routing_key": "",
+      "routing_key": "feige.v2.trade.dlq",
       "arguments": {}
     },
     {
@@ -275,7 +283,7 @@
       "vhost": "/",
       "destination": "feige.v2.notify.dlq",
       "destination_type": "queue",
-      "routing_key": "",
+      "routing_key": "feige.v2.notify.dlq",
       "arguments": {}
     },
     {
@@ -283,7 +291,7 @@
       "vhost": "/",
       "destination": "feige.v2.search.dlq",
       "destination_type": "queue",
-      "routing_key": "",
+      "routing_key": "feige.v2.search.dlq",
       "arguments": {}
     },
     {
@@ -291,7 +299,7 @@
       "vhost": "/",
       "destination": "feige.v2.cache.dlq",
       "destination_type": "queue",
-      "routing_key": "",
+      "routing_key": "feige.v2.cache.dlq",
       "arguments": {}
     },
     {
@@ -299,7 +307,7 @@
       "vhost": "/",
       "destination": "feige.v2.stats.dlq",
       "destination_type": "queue",
-      "routing_key": "",
+      "routing_key": "feige.v2.stats.dlq",
       "arguments": {}
     },
     {
@@ -307,7 +315,7 @@
       "vhost": "/",
       "destination": "feige.v2.ai.dlq",
       "destination_type": "queue",
-      "routing_key": "",
+      "routing_key": "feige.v2.ai.dlq",
       "arguments": {}
     },
     {
@@ -315,7 +323,7 @@
       "vhost": "/",
       "destination": "feige.v2.job.dlq",
       "destination_type": "queue",
-      "routing_key": "",
+      "routing_key": "feige.v2.job.dlq",
       "arguments": {}
     }
   ]
