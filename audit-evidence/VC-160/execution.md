@@ -171,3 +171,55 @@
 - 回滚 = 撤销本轮三段 `push`/打印与三个新常量；点名与判据都不改任何生产代码、不改契约、不改后端。
 - `--json` 新增 `client.unresolvedSites`、`bodies.notCompared`、`responses.notJudged` 三个键，**旧键只增不减**；全仓两处调用方（`ci-v2.yml`、`package.json`）都不带 `--json`，无消费方受影响。
 - 人读输出多出 A/D/E 三段点名（共 19 行）。CI 里 `check:contract-sync` 只看退出码，日志变长不影响判定。
+
+## 十 · 复核轮 III（点名的三条线索复核到声明处 + C 段"带着命中自称 OK"；本轮关闭）
+
+§九 点名量出来的东西大部分落在别人写域。本轮做三件事：**逐条复核到声明处**、**把复核过程中抓到的 L7 自己的洞修掉**、**把不归我的写成可交接的条目**。
+
+### 缺陷实况（新的一条，属本卡同一族）
+
+`--json` 与 C 段打印行的状态词取自 `scanTenantIdWireType()` 的 `status` —— 它说的是"扫描跑起来了"，打印时却被当"判定结论"用。现网 `wire.hits = 0`，所以这条不一致**平时完全看不出来**；把它逼出来的是一次本为别的用途做的实验：把扫描根 `SHAPE_ROOT` 从交付层包放宽到整个 `server-v2`（探针 `probe-widen-shape-root.cjs`，改→跑→按 sha256 还原），读数打印成 **`C 线格式：OK，… 命中 141`** —— exit=1 却自称 OK。
+第二条更基础：**`TENANT_ID_WIRE_TYPE` 这条判据从立项到现在一条承重样本都没有**（14 条样本里覆盖 A/B/C 扫描根/D/E，唯独没人压它）。判据在现网命中 0 ⇒ 它会不会响全凭代码写着，属于"从没被触发过的装饰"这一类，正是 `S14` 为 `BODY_DENOMINATOR_BROKEN` 补的那条对照的漏网兄弟。
+
+### 先红
+
+只加样本 `S15-wire-drift-bites`（`MUTATIONS.plantWireDrift` 往夹具交付层种一条 `WireDriftProbeRecord(long tenantId, …)`）、**不**修打印行：
+
+```
+✘ S15-wire-drift-bites｜exit=1｜{"种入线格式漂移":"WireDriftProbeRecord(long tenantId, …)"}｜输出缺 C 线格式：不 OK
+[selftest] 分母：14 条样本｜实跑 14 条｜未达期望 1 条
+```
+
+红得很干净：`TENANT_ID_WIRE_TYPE` 那半截是过的（规则真的会响，顺手把"零样本"这个洞补掉了），失败点单独指向打印面 —— 这条红不是在测规则，是在测**打印面敢不敢在带病时说自己 OK**。
+
+### 实现（仍只动 §3.7 点名给 L7 的那一个文件 + 本卡证据脚本）
+
+- `check-contract-sync.mjs:1115`：状态词改为跟命中数挂钩（`不 OK —— … 命中 N 处`），`SKIP` 分支与其余字面不动 ⇒ 干净树上人读输出**逐字未变**：`gate-3x.txt` 三段读数 sha 相同（`a48aeb1fbe` ×3），且整个文件与 `gate-json.json` 一起 `git diff HEAD` 为空 —— 改完代码重跑，产物一个字节都没动，这才是"只影响带病时怎么说自己"的证明。
+- 新增 `MUTATIONS.plantWireDrift` + 样本 `S15`。种新文件而不是改现有记录：新记录不挂 handler ⇒ D 的 `52/57`、E 的 `101/107` 分母一点不动，样本只压 C 这一支（否则一条样本同时动三支，红了也不知道是谁）。
+- 探针 `probe-widen-shape-root.cjs` 自己中了同一枪（直接打印 `s.shape.status` 当判定），改成 `扫描 OK／判定 141 处命中` 两段式。写量具的人对自己写的量具也要走一遍同一条判据。
+
+### 判定力（`mutation-check.txt`：分母 9 项 = 1 加载证明 + 8 条变异，未达期望 0）
+
+`M8-c-status-decoupled-from-hits` 把状态词重新只绑扫描健康度 ⇒ **恰好** `S15` 失效（不是连带红），证明打印面这条断言是承重的。还原校验 `sha256` 一致、还原后 `--selftest` 仍 exit 0。
+
+### 复核到声明处的结果（这三条都不归 L7，全文见 `handoff-L6-L8.md`）
+
+- **H-1a**（E 未判分 2 条）：`PasswordChangeResult` 在 `feige-identity/.../IdentityApplicationService.java:582`、`CurrentProfile` 在同目录 `StudentVerificationApplicationService.java:384` —— 出口在扫描根内、记录在扫描根外，所以判不了。**人工比对结果**：`auth/password` 三字段与契约 `ChangePasswordResult` 的 required 逐一对上（这条就是本号段 VC-169 接的改密路由，形状目前是对的，但**没有任何机器判据为它担保**）；`auth/me` 契约 `CurrentUser` 11 属性 vs Java 9 字段，服务端从不发 `avatarUrl`/`phone`（契约侧可选，不是 required 违约），且 `userId` 契约声明 `UuidV7` 而 Java 是裸 `String`，线格式未经对账。
+- **H-1b**（E 未判分另 4 条）：四个 `public void` 不是形状漂移，是**显式 503 未装配桩**（`ErrorCode.java:27` `CAPABILITY_NOT_CONFIGURED(10_008, 503, …, retryable=false)`），注释都写着"显式拒绝而不是伪造 201"。其中 boards/activities 前端已有 `capability.ts` 提示（`:79-84`、`:91-96`），payments/reconciliation 没有。要拍板的只有"长期不做 vs 待装配"。
+- **H-2**：D 点名的 2 条"后端未映射"复核成立（`PaymentCallbackController` 类内只有 `:42 /wechat/pay` 一个 mapping；`V2AiController` 只有 `:69 /conversations`、`:90 /usage`，`/conversations/{}/messages` 只在 dm 域有同名形状、不是同一条路由）。另外登记面 `CONTRACT_ONLY_WITH_REASON` 里 `GET /ws/chat`、`GET /sse/remind` 在 `server-v2` **无任何实现**（`SseEmitter|@ServerEndpoint|TextWebSocketHandler` 零命中；唯一的 `/ws/chat` 客户端在 V1 树、打的是 8082 的 V1 口）⇒ 理由文本描述的是还不存在的东西。
+- **H-3**：A 侧 8 处未解析复核为传输层泛型转发（`url: \`${resolvePath(spec.path)}…\``），**不需要任何人接线**，写进交接文是为了让下一个人不必再查。
+
+### L7 自己认领、本轮没做的
+
+`apps/admin/src/v2/api/admin.ts:191` 的 `{ path: ADMIN_PATHS.aiMessages(id) }` 暴露出 A 段只认 `apiClient.<method>(path, …)` 与路径表两种形态，**描述符形态完全不在分母里**。实测 `apps/*/src/v2/**` 32 个文件共 17 处（`client-call-shapes.txt`），其中 15 处是客户端内部自身（与 H-3 同源）、1 处在业务代码（就是这条）、2 处是 `capability.ts` 字符串里 jOOQ 的 `.fetch()`（正则假阳性）。
+**没有扩形态后直接判红**：真接上会让 A 绑到 112 条、B 当场 `BACKEND_COVERAGE` 红，而红的是后端路由没映射（L6/L8 的活）——单方面把共享分支判红不是 L7 的权限，与扫描根宽化同一个处置口径。下一轮把 17 处从"看不见"变成"点名可见"，红判据等 H-2 清完再抬。
+
+### 回滚与兼容
+
+- 回滚 = 撤销 `:1115` 一个三元表达式 + 删 `plantWireDrift`/`S15`/`M8`；**不改契约、不改后端、不改任何生产代码**，`--json` 键零增删（`shape.status`/`wire.status` 语义未动，仍是"扫起来了吗"——本卡明确不改名，改名会牵动 L6/L8 的 CI 解析；这条语义写进 `handoff-L6-L8.md` §5a 供读 JSON 的人）。
+- 样本分母 13 → 14（`S8` 依旧因现网漂移归零而不计入）；变异分母 8 → 9。
+
+### 一条登记给 L1 的洞（`.github/**` 与根 `package.json` 是 L1 写域，L7 不动）
+
+本轮 14 条坏样本、9 项变异，**全仓没有任何地方会跑它们**：`git grep -n selftest HEAD -- ':!audit-evidence' ':!scripts/v2/check-contract-sync.mjs'` 只有 1 处无关命中（`restore-drill.ps1:143` 的一个 SQL 断言标签）。CI（`ci-v2.yml:56`）跑的是不带 `--selftest` 的门禁本体；`.husky/pre-commit` 是 `lint-staged` + `check:bugs`，而 lint-staged 的 glob `*.{ts,vue,js}` 连 `.mjs` 都不匹配。
+⇒ 量具的自证目前只靠"有人手动跑 + 证据文件里留着"。修法是一行 CI（`node scripts/v2/check-contract-sync.mjs --selftest`，本机 `6f1a61a5` 上 `real 0m10.191s`，代价可以忽略）或一个 `check:gate-selftest` 聚合脚本 —— 后者还能把 L6/L8 以后新增门禁的 selftest 一起收进来（本仓 `scripts/v2/*.mjs` 里今天只有这一个门禁带 `--selftest`）。**这不是我这一轮能自办的**：动 `.github/**` 会牵动 8 条泳道的合并窗口，且按 §3.7 归 L1。

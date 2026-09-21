@@ -16,8 +16,10 @@
 ✔ M7-e-denominator-check-lost｜selftest exit=1｜预期失效样本 S1-pristine,S13-blind-spots-named｜实报 S1-pristine,S13-blind-spots-named
       ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + verdict 期望 PASS，未打印对应结论行
       ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 DENOMINATOR_BROKEN
+✔ M8-c-status-decoupled-from-hits｜selftest exit=1｜预期失效样本 S15-wire-drift-bites｜实报 S15-wire-drift-bites
+      ✘ S15-wire-drift-bites｜exit=1｜{"种入线格式漂移":"WireDriftProbeRecord(long tenantId, …)"}｜输出缺 C 线格式：不 OK
 
-[mutate] 还原校验：sha256 一致 36810ed59c99082915e787826dd422a6b587de72169b8709ea0b970c7465fe6f
+[mutate] 还原校验：sha256 一致 6cf53e4c6e1e05dd52eba63e22519182bfe341f8f382e9b8da43fee8096c4188
 [mutate] 还原后 selftest exit=0
 
-[mutate] 分母：8 项（1 加载证明 + 7 条变异）｜未达期望 0 项
+[mutate] 分母：9 项（1 加载证明 + 8 条变异）｜未达期望 0 项

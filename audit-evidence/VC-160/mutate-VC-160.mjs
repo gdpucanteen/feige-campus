@@ -124,6 +124,13 @@ const MUTANTS = [
     to: '      candidates += 0',
     expectSamples: ['S1-pristine', 'S13-blind-spots-named'],
   },
+  {
+    id: 'M8-c-status-decoupled-from-hits',
+    why: '把 C 打印行的状态词重新只绑"扫描跑没跑起来"（现网命中 0 处时看不出问题，宽根/新代码一命中就自称 OK）',
+    from: "wire.hits.length === 0 ? 'OK' : '不 OK'",
+    to: "'OK'",
+    expectSamples: ['S15-wire-drift-bites'],
+  },
 ]
 
 const results = []

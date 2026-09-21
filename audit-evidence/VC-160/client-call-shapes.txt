@@ -1,0 +1,21 @@
+--- path: 描述符: 9 处
+    apps/admin/src/v2/api/admin.ts:191  path: ADMIN_PATHS.aiMessages(conversationId),
+    apps/admin/src/v2/api/client.ts:577  path: string
+    apps/admin/src/v2/api/client.ts:617  path: REFRESH_PATH,
+    apps/admin/src/v2/api/client.ts:665  path: string
+    apps/admin/src/v2/api/client.ts:703  path: spec.path,
+    apps/mini-program/src/v2/services/api/client.ts:555  path: string
+    apps/mini-program/src/v2/services/api/client.ts:596  path: REFRESH_PATH,
+    apps/mini-program/src/v2/services/api/client.ts:639  path: string
+    apps/mini-program/src/v2/services/api/client.ts:679  path: spec.path,
+--- url: 描述符: 5 处
+    apps/admin/src/v2/api/client.ts:153  url: string
+    apps/admin/src/v2/api/client.ts:587  url: `${resolvePath(spec.path)}${buildQuery(spec.query)}`,
+    apps/mini-program/src/v2/services/api/client.ts:158  url: string
+    apps/mini-program/src/v2/services/api/client.ts:392  url: request.url,
+    apps/mini-program/src/v2/services/api/client.ts:566  url: `${resolvePath(spec.path)}${buildQuery(spec.query)}`,
+--- fetch(: 3 处
+    apps/admin/src/v2/api/client.ts:388  const response = await fetch(request.url, {
+    apps/admin/src/v2/views/shared/capability.ts:89  evidence: 'JooqAdminReadGateway#fetch(BAD_SQL) → V2AdminReadController#boards',
+    apps/admin/src/v2/views/shared/capability.ts:101  evidence: 'JooqAdminReadGateway#fetch(BAD_SQL) → V2AdminReadController#activities',
+合计 17 处 / 扫描文件 32 个

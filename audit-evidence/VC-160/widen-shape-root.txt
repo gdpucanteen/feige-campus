@@ -1,0 +1,16 @@
+宽根 gate exit=1
+还原 scripts\v2\check-contract-sync.mjs：sha256 一致 6cf53e4c6e1e05dd / 6cf53e4c6e1e05dd
+C 线格式：扫描 OK／判定 141 处命中，Java 文件 839 个，记录声明 601 个
+D 请求体：52/57（未点名 5 条）
+E 响应体：该比 107、比了 103、未判分 4、漂移 0
+判红分布：{"TENANT_ID_WIRE_TYPE":141}
+问题总数 141；规则种别 TENANT_ID_WIRE_TYPE
+  例(TENANT_ID_WIRE_TYPE)：server-v2/feige-bootstrap/src/test/java/com/feige/v2/bootstrap/event/EventConsumerTestSupport.java:416 用 long 承载 tenantId，契约 TenantId 是字符串
+按位置分账：src/test 5 条 / src/main 136 条
+  main(TENANT_ID_WIRE_TYPE)：server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:111 用 long 承载 tenantId，契约 TenantId 是字符串
+  main(TENANT_ID_WIRE_TYPE)：server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:124 用 long 承载 tenantId，契约 TenantId 是字符串
+  main(TENANT_ID_WIRE_TYPE)：server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:131 用 long 承载 tenantId，契约 TenantId 是字符串
+  main(TENANT_ID_WIRE_TYPE)：server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:134 用 long 承载 tenantId，契约 TenantId 是字符串
+  main(TENANT_ID_WIRE_TYPE)：server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:138 用 long 承载 tenantId，契约 TenantId 是字符串
+  main(TENANT_ID_WIRE_TYPE)：server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:142 用 long 承载 tenantId，契约 TenantId 是字符串
+宽根后 E 仍未判分 4 条：POST /api/v2/payments, GET /api/v2/reconciliation/runs/{}, POST /api/v2/admin/boards, POST /api/v2/admin/activities

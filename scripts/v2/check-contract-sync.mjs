@@ -1110,7 +1110,9 @@ function sameTemplate(left, right) {
       console.log(`[check-contract-sync] B 后端：${backend.status} —— ${backend.reason}`)
       console.log(`[check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）`)
     }
-    console.log(`[check-contract-sync] C 线格式：${shape.status === 'OK' ? `OK —— ${shape.files} 个 Java 文件、${wire.records} 个记录声明` : `SKIP —— ${shape.reason}`}，命中 ${wire.hits.length} 处`)
+    // 状态词跟命中数挂钩，不跟"扫描有没有跑起来"挂钩：带着一堆命中自称 OK，
+    // 和 S10 那条"C/D/E 不许在零对账时自称 OK"是同一个病的两面（S15 就是这条的承重样本）。
+    console.log(`[check-contract-sync] C 线格式：${shape.status !== 'OK' ? `SKIP —— ${shape.reason}` : `${wire.hits.length === 0 ? 'OK' : '不 OK'} —— ${shape.files} 个 Java 文件、${wire.records} 个记录声明`}，命中 ${wire.hits.length} 处`)
     // 打印行的状态一律按"这轮到底比了多少"给，不许在零对账时自称 OK。
     console.log(`[check-contract-sync] D 请求体字段：${bodies.checked > 0 ? 'OK' : 'SKIP'} —— ${bodies.checked}/${bodies.total} 条有请求体的路由完成分量对账（${bodies.records} 个记录、${bodies.handlers} 个 handler）`)
     if (bodies.skipped.length > 0) {
@@ -1248,6 +1250,19 @@ const MUTATIONS = {
     writeFileSync(script, src.replace(pattern, (line) => `${line.match(/^[ \t]*/)[0]}void 0`))
     return { 删掉D段点名: '「后端未映射该路由」不再被点名' }
   },
+  /**
+   * 往交付层扫描根里种一条 `long tenantId` 的记录组件：C 段（`TENANT_ID_WIRE_TYPE`）此前
+   * **一条承重样本都没有** —— 现网命中 0 处，所以这条判据是否真的会响，全凭"它写在代码里"。
+   * 用新文件而不是改现有记录：新记录不挂 handler，D/E 的分母一点不动，样本只压 C 这一支。
+   */
+  plantWireDrift(dir) {
+    const root = inFixture(dir, SHAPE_ROOT)
+    if (!existsSync(root)) throw new Error(`自证探针失效：夹具里没有交付层扫描根 ${rel(SHAPE_ROOT)}，种不下去`)
+    const target = join(root, 'WireDriftProbeRecord.java')
+    if (existsSync(target)) throw new Error(`自证探针失效：夹具里已存在 ${rel(target)}，样本不是幂等的`)
+    writeFileSync(target, 'package com.feige.v2.web;\n\n/** 门禁自证用探针记录：把 tenantId 用数值承载，C 段必须抓到。 */\npublic record WireDriftProbeRecord(long tenantId, String nickname) {\n}\n')
+    return { 种入线格式漂移: 'WireDriftProbeRecord(long tenantId, …)' }
+  },
 }
 
 /**
@@ -1291,6 +1306,7 @@ function buildSamples(baseline) {
     { id: 'S12-client-unresolved-shrink', note: `A 侧未解析上限抬到 ${unresolved + 1}（现网 ${unresolved} 处）：棘轮留着宽余量时要被建议改小，不许当装饰`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小'] } },
     { id: 'S13-blind-spots-named', note: '三处"只报计数"的面必须逐条点名，且行号要被当场证实过（点名为空=守卫退化）', mutate: MUTATIONS.pristine, expect: { exit: 0, mustInclude: [`A 未解析：${unresolved} 处`, sites[0] ?? '', `D 未对账：${notCompared} 条（${baseline.bodies.checked}+${notCompared}=${baseline.bodies.total}）`, notJudged[0] ?? ''], mustNotInclude: ['行号未证实', 'DENOMINATOR_BROKEN'] }, onlyIf: unresolved > 0 && sites.length === unresolved && notJudged.length === baseline.responses.unresolved, skipReason: '点名集合与计数不是一一对应（或已归零）⇒ 这条样本无从推导期望' },
     { id: 'S14-body-naming-lost', note: '把 D 段"后端未映射⇒点名"那一行删掉：既没比上也没点名 ⇒ 分母判据必须响（否则 BODY_DENOMINATOR_BROKEN 是从没被触发过的装饰）', mutate: MUTATIONS.muteBodyNaming, expect: { exit: 1, mustInclude: ['BODY_DENOMINATOR_BROKEN'] } },
+    { id: 'S15-wire-drift-bites', note: '交付层里种一条 `long tenantId` 记录：C 段判据此前零样本承重（现网命中 0），既要响、打印行也不许在带着命中时自称 OK', mutate: MUTATIONS.plantWireDrift, expect: { exit: 1, mustInclude: ['TENANT_ID_WIRE_TYPE', 'C 线格式：不 OK'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),
