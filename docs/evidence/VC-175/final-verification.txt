@@ -170,8 +170,14 @@ CR 审计（这条是真发现，别混在上面那段里）：
 · `--profile mysql-ha` 整链：**本条已在收尾轮之后真跑掉**（同日 10:19~10:41），
   四个缺陷连同我本轮新写的一条恒假判据一起被那次演练抓到，逐项修法与复验见
   `docs/evidence/VC-175/mysql-ha-drill.txt`；该条剩下的只有 PITR 回放侧与"副本提主"台本。
-· outbox → RabbitMQ 真投递（要业务事件）；ES profile；
-  429 的多副本共享扣桶（Redis 热路径未接线）。
+· outbox → RabbitMQ 真投递（要业务事件）—— 口径写清楚，别一端概括另一端：
+  **消费侧**已实测（`EventDeliveryIT` 4/4 在真 `rabbitmq:3.13-management-alpine` 容器上跑：
+  重复投递被 Inbox 吸收、RETRY 由 broker 真重投、畸形报文进 DLX、不可重试进死信表）；
+  **生产侧**（outbox 行 → OutboxDispatcher → RabbitEventTransport → 队列）没有真跑过，
+  B-3 那次起进程用的是 `EVENTS_TRANSPORT=memory`，所以 dispatcher 根本没发网。
+  （另注：compose 里给后端的是 `SPRING_RABBITMQ_PORT: "5672"`；我在 Temp 的演练脚本里写
+  `RABBIT_PORT=15672` 是因为那份 override 把宿主 15672 映射到容器 5672，不是仓库配置错。）
+· ES profile；429 的多副本共享扣桶（Redis 热路径未接线）。
 · `backup-v2.sh` → `restore-drill.ps1` 产物链：**同日已跑穿**，五个缺陷 + 我自己一次假绿，
   见 `docs/evidence/VC-175/backup-restore-drill.txt`；该方向上剩下的只有
   "PITR 增量回放"（仓库里没有实现，`RPO-RTO.md` 自己也写明 ≤5min 达不到）与跨域上传分支。

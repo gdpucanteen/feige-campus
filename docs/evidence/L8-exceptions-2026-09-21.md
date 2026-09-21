@@ -51,8 +51,10 @@ curl -s http://127.0.0.1:8080/actuator/prometheus | grep 'errorCode="CLIENT_UPGR
    落成 `UNMAPPED` —— 闸门/限流在路由之前拿不到 handler 模板。后果：**按 route 分组的 429/426
    看不到是哪个路径被限**。本轮不改（改法要把 `RequestMappingHandlerMapping` 引进过滤器），登记为已知边界。
 
-**仍要真环境才能收口**（B-3 关掉不等于这些关了）：outbox→RabbitMQ 真投递
-（要业务事件）、k8s-v2 形态、ES profile、多副本共享扣桶
+**仍要真环境才能收口**（B-3 关掉不等于这些关了）：outbox→RabbitMQ 的**生产侧**投递
+（消费侧 4/4 已在真 broker 容器上实测：`EventDeliveryIT` 覆盖 Inbox 幂等 / RETRY 真重投 /
+DLX 死信 / 不可重试进死信表；缺的是 outbox 行 → dispatcher → `RabbitEventTransport` → 队列，
+B-3 起进程时用的是 `EVENTS_TRANSPORT=memory`）、k8s-v2 形态、ES profile、多副本共享扣桶
 （Redis 热路径未接线，当前唯一存储是 `rate_limit_bucket` 表）。B-4（staging/生产）另计。
 **本段原先还列着两条，同日已真跑并各自修掉一批缺陷**：
 `--profile mysql-ha` 整链（`docs/evidence/VC-175/mysql-ha-drill.txt`，四个缺陷，其中

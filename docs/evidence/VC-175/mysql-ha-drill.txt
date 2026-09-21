@@ -90,7 +90,9 @@ init 侧（`docker logs` 逐行）：
     feige-v2_v2_rabbitmq_defs 一并删除。
   · B-3 那三个容器（feige-v2-mysql / rabbitmq / redis）**stop 未 rm**，随时可再起来复现。
   · staging 主库的 `feige_v2_replicator` 密码本轮被轮换过（44→24 字符，为过 3056 这一关）；
-    副本已拆 ⇒ 该账号当前无消费方。密码只存在于已删除的 Temp env 里，未进仓库。
+    副本已拆 ⇒ 该账号当前无消费方。密码只在 Temp 的 0600 env（fg-v2-b3.env）里，未进仓库；
+    该 env 刻意**保留**（B-3 那三个停住的容器要用它才能原样起来 —— FEIGE_APP_PASSWORD 与
+    卷里已建的账号必须一致），本轮结束时其余演练脚本都已删除。
   · 演练期间没有对主库做任何业务写（只建/删了 vc175_repl_drill 这一张演练表）。
 
 仍未验证（别从上面推这些）
