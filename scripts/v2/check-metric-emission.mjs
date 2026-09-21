@@ -39,6 +39,8 @@
  *   R10 发布门禁表（`lib/observe-gates.ps1` 每行的 Metric/Max）挡的那个数，必须与告警规则里
  *       同一指标用的数一致。漂移的形状很具体：门禁 0.02、告警 0.05 ⇒ 窗口放行但要烂到 5% 才有人被喊；
  *       反向则是告警一直在响而门禁说自己没问题。这一对能按指标名机械配对（k8s↔docker 那两份不能，见 §29.19）。
+ *   R11 处置表（OBSERVABILITY §4）与规则文件双向点名：表里不许点不存在的告警（红）；
+ *       规则有而表里没行的，逐条打印出来（k8s 的 V2Gate* 共用已有行是合理的，所以只提示不判红）。
  *
  * 用法：
  *   node scripts/v2/check-metric-emission.mjs              # 扫仓，退出码非 0 即阻断
@@ -246,6 +248,7 @@ function reconcile(repo) {
         r8: monitoringWiring(repo),
         r9: panelInertMarks(repo, gapSet),
         r10: gateThresholdAgreement(repo),
+        r11: runbookTableBinding(repo),
         newGaps: gaps.filter((k) => !baseline.has(k)),
         staleBaseline: [...baseline].filter((k) => !gapSet.has(k)),
     };
@@ -490,6 +493,44 @@ function gateThresholdAgreement(repo) {
 }
 
 /**
+ * R11：处置表（OBSERVABILITY §4"告警阈值 ↔ RPO/RTO"）与两份规则文件**双向点名**。
+ * 为什么需要：§4 自己写着"阈值与 v2-alerts.yml 一一对应"，但那是人抄的。本轮实测两处漂移：
+ *   · 表里点 `V2JvmHeapHigh`，规则里的真名是 `V2ProcessJvmHeapHigh` ⇒ 值班照着表去找这条告警，找不到；
+ *   · 6 条会响的告警（quorum unacked / partition、outbox 批不健康、DLQ 积压、durable job 卡住、堆内存）
+ *     在表里一行都没有 ⇒ 半夜被叫起来的人没有"要不要关写入口"这一列可依。
+ * 判据分两档，因为两种情况的修法不同：
+ *   deadDoc（红）—— 文档点了规则里不存在的告警名（死引用，只能改文档或补规则）；
+ *   undocumented（提示）—— 规则有、表里没。k8s 那 4 条 `V2Gate*` 是同一判据的门禁副本，
+ *     共用 §4 已有的行是合理的，所以这一档不判红，但必须**打印出来**，不能悄悄绿过去。
+ */
+function runbookTableBinding(repo) {
+    const out = { docNames: [], ruleNames: [], deadDoc: [], undocumented: [], noSection: false };
+    const obs = read(join(repo, 'docs/architecture-v2/OBSERVABILITY.md'));
+    const at = obs.indexOf('## 4.');
+    if (at < 0) { out.noSection = true; return out; }
+    const rest = obs.slice(at);
+    const next = rest.indexOf('\n## ', 5);
+    const section = next < 0 ? rest : rest.slice(0, next);
+    for (const line of section.split('\n')) {
+        if (!/^\|/.test(line)) continue;
+        const cell = (line.match(/^\|([^|]*)\|/) || [])[1];
+        if (!cell) continue;
+        for (const m of cell.matchAll(/\bV2[A-Za-z0-9]+\b/g)) out.docNames.push(m[0]);
+    }
+    for (const dir of [join(repo, 'docker-v2/monitoring'), join(repo, 'k8s-v2')]) {
+        if (!existsSync(dir)) continue;
+        for (const f of walk(dir, (p) => /\.ya?ml$/.test(p))) {
+            for (const r of parseAlertRules(read(f))) out.ruleNames.push(r.alert);
+        }
+    }
+    const doc = new Set(out.docNames), rule = new Set(out.ruleNames);
+    if (!rule.size) { out.deadDoc.push('两份规则文件里一条告警都没读到（R11 判定无效）'); return out; }
+    out.deadDoc = [...doc].filter((n) => !rule.has(n));
+    out.undocumented = [...rule].filter((n) => !doc.has(n));
+    return out;
+}
+
+/**
  * R7：看板引用的 datasource.uid ↔ provisioning 里**显式声明**的 uid。
  * 实测（grafana/grafana:11.3.0，真容器真 API）：文件供给的数据源不写 uid 时 Grafana 随机发号
  * （当场给的是 PDC5B3943CDE588B9），而看板 15 条查询写死数据源名当 uid ⇒ 每个面板都报
@@ -713,7 +754,27 @@ const FIXTURES = [
       gates: '$gates = @()\n',
       expectGaps: ['feige_v2_fixture_metric'],
       expectR10: { rows: 0, mismatch: 0, uncovered: 0, noGateRule: 0, noRows: 1 } },
+    // R11：§4 处置表 ↔ 规则文件双向点名（本轮实测到"表里点了一个不存在的告警名"）。
+    { id: 'R11 表里的告警名在规则里都有 → 双向零差', obs: SECTION4('V2Fixture'), java: 'class T{}\n',
+      alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n',
+      expectGaps: ['feige_v2_fixture_metric'], expectR11: { deadDoc: 0, undocumented: 0, noSection: 0, doc: 1, rule: 1 } },
+    { id: 'R11 表里点了规则里不存在的告警 → 红（值班照表找不到这条）', obs: SECTION4('V2Ghost'), java: 'class T{}\n',
+      alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n',
+      expectGaps: ['feige_v2_fixture_metric'], expectR11: { deadDoc: 1, undocumented: 1, noSection: 0, doc: 1, rule: 1 } },
+    { id: 'R11 规则会响但表里没行 → 只提示不判红（k8s 门禁副本就是这种形状）', obs: SECTION4('V2Fixture'), java: 'class T{}\n',
+      alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n'
+          + '- alert: V2UndocCopy\n  expr: feige_v2_fixture_other > 0\n',
+      expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_other'],
+      expectR11: { deadDoc: 0, undocumented: 1, noSection: 0, doc: 1, rule: 2 } },
+    { id: 'R11 整节缺失 → 分母为 0，判红而不是"没有死引用"（提前返回，所以两个分母都是 0）', obs: '| V2Fixture | x |\n', java: 'class T{}\n',
+      alerts: '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n',
+      expectGaps: ['feige_v2_fixture_metric'], expectR11: { deadDoc: 0, undocumented: 0, noSection: 1, doc: 0, rule: 0 } },
 ];
+
+/** OBSERVABILITY §4 那张处置表的最小形状（第一格点名告警，其余列 R11 不看）。 */
+function SECTION4(name) {
+    return `## 4. 告警阈值 ↔ RPO/RTO 对应关系\n\n| 告警 | 判据 | severity |\n|---|---|---|\n| ${name} | \`x > 0\` | critical |\n\n## 5. 下一节\n`;
+}
 
 /** 发布门禁表的 fixture 文本（形状照抄 lib/observe-gates.ps1：Metric + Query + Max 同一行块里）。 */
 function GATE_ROWS(rows) {
@@ -939,6 +1000,28 @@ function selfTest() {
                 if (!moved.r10.mismatch.length) failed++;
             }
         }
+        if (fx.expectR11) {
+            const got = {
+                deadDoc: r.r11.deadDoc.length, undocumented: r.r11.undocumented.length,
+                noSection: r.r11.noSection ? 1 : 0,
+                doc: new Set(r.r11.docNames).size, rule: new Set(r.r11.ruleNames).size,
+            };
+            const want = {
+                deadDoc: fx.expectR11.deadDoc, undocumented: fx.expectR11.undocumented, noSection: fx.expectR11.noSection,
+                doc: fx.expectR11.doc, rule: fx.expectR11.rule,
+            };
+            const ok11 = JSON.stringify(got) === JSON.stringify(want);
+            if (!ok11) failed++;
+            console.log(`  ${ok11 ? '✓' : '✗'} R11 处置表对齐 ${JSON.stringify(got)}（期望 ${JSON.stringify(want)}）`
+                + (ok11 ? '' : ` ${JSON.stringify({ deadDoc: r.r11.deadDoc, undocumented: r.r11.undocumented })}`));
+            if (want.deadDoc === 0 && want.doc > 0 && want.rule > 0) {
+                // 判别力自证：把表里唯一那个告警名改成规则里不存在的鬼名字，这条绿必须翻红。
+                // 不做这一步的话，R11 完全可以靠"两边各读一遍、返回值恒空"伪装成通过。
+                const moved = reconcile(scratchRepo({ ...fx, obs: fx.obs.replace(/V2Fixture/g, 'V2GhostRenamed') }));
+                console.log(`  ${moved.r11.deadDoc.length ? '✓' : '✗'} 变异（改处置表告警名）后 R11 应报死引用：${JSON.stringify(moved.r11.deadDoc)}`);
+                if (!moved.r11.deadDoc.length) failed++;
+            }
+        }
         if (fx.java.includes('feige.v2.fixture.metric')) {
             // 判别力自证：把发射名改掉，缺口必须出现，否则这条规则是空转的绿
             const broken = scratchRepo({ ...fx, java: fx.java.replaceAll('fixture.metric', 'renamed.metric') });
@@ -976,7 +1059,7 @@ function selfTest() {
         console.error(`--self-test 失败 ${failed} 项：门禁自己不可信，拒绝用于判定`);
         process.exit(1);
     }
-    console.log('--self-test 通过（R1–R10 各有承重样本，另有四类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max）');
+    console.log('--self-test 通过（R1–R11 各有承重样本，另有五类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名）');
 }
 
 if (process.argv.includes('--self-test')) {
@@ -1023,6 +1106,13 @@ if (process.argv.includes('--self-test')) {
     for (const k of r.r10.mismatch) console.error(`R10 门禁与告警的阈值口径不一致：${k}`);
     for (const k of r.r10.noGateRule) console.log(`R10 提示：${k}`);
     for (const k of r.r10.uncovered) console.log(`R10 提示：${k}（挡发布用它在、但没有任何告警会因此喊人——确认这是有意的）`);
+    if (r.r11.noSection) console.error('R11 OBSERVABILITY 里没有 §4 处置表这一节，告警与处置动作无从对齐');
+    for (const k of r.r11.deadDoc) console.error(`R11 处置表点了规则里不存在的告警名（值班照表找不到这条告警）：${k}`);
+    if (r.r11.undocumented.length) {
+        console.log(`R11 提示：${r.r11.undocumented.length} 条告警在 §4 处置表里没有行（会响但没有"要不要关写入口"这一列可依）。`
+            + `其中 k8s 的 V2Gate* 是同一判据的门禁副本、共用已有行是合理的；其余请补表或说明为什么不入表：`);
+        for (const k of r.r11.undocumented) console.log(`  ${k}`);
+    }
     if (r.r7.templated.length) {
         console.log(`R7 提示：${r.r7.templated.length} 条查询用变量引用数据源，不判定 uid（逐条列出）：`);
         for (const k of r.r7.templated) console.log(`  ${k}`);
@@ -1036,6 +1126,7 @@ if (process.argv.includes('--self-test')) {
             + r.r8.dashProblems.length + r.r8.dsProblems.length + r.r8.denominator.length,
         R9: r.r9.missing.length + r.r9.stale.length,
         R10: r.r10.mismatch.length + (r.r10.noRows ? 1 : 0),
+        R11: r.r11.deadDoc.length + (r.r11.noSection ? 1 : 0),
     };
     if (Object.values(bad).some((n) => n)) {
         console.error(`按规则计的红数：${Object.entries(bad).filter(([, n]) => n).map(([k, n]) => `${k}=${n}`).join(' ')}`);
@@ -1048,7 +1139,8 @@ if (process.argv.includes('--self-test')) {
         + `；${r.r6.total} 条告警规则逐条核过，引用缺口的都已标 # INERT`
         + `；看板 ${r.r7.panels} 面板 / ${r.r7.queries} 条查询引用的数据源 uid 全部显式声明（${r.r7.referenced.join('、') || '无引用'}）`
         + `；${r.r9.blankPanels}/${r.r9.panels} 个面板引用空白指标，description 已逐个点名`
-        + `；R10 发布门禁 ${r.r10.rows.length} 行的 Max 都能在告警表达式里找到同一个数`);
+        + `；R10 发布门禁 ${r.r10.rows.length} 行的 Max 都能在告警表达式里找到同一个数`
+        + `；R11 处置表点的 ${new Set(r.r11.docNames).size} 个告警名全部存在于规则文件（${r.r11.undocumented.length} 条规则共用或未入表，见上方提示）`);
     console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
         + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
         + ` · ${r.r8.dashPaths.length} 个 provider path 挂上且有看板 · ${r.r8.dsUrls.length} 个数据源 url 指向真服务`);

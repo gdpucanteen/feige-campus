@@ -218,3 +218,75 @@ Metric 拼错    → "发布门禁表里一行 Metric/Max 都没读到（形状�
 **k8s ↔ docker 两份规则之间没有做门禁**：它们规则名对不上（`V2GateOutboxRpo` vs `V2OutboxOldestAgeExceedsRPO`），
 按名字配对只命中 1/4；按"共同指标"配对又会把"门禁阈值 ≠ 找人阈值"这种**正当差异**判成红。
 所以这一对留在上表里做一次性核对（6 处共享指标全一致），不做常驻判据。
+
+## 10 第五块屏：处置表里点的那条告警，规则里根本不存在（R11）
+
+§9 管的是"数字是不是同一个数"。这一节管的是**告警名是不是同一个名字**——
+`OBSERVABILITY.md` §4 那张表的表头自己写着"阈值与 `v2-alerts.yml` 一一对应"，而它是人抄的。
+
+### 10.1 现读到的两处漂移（改动前，同一份门禁跑 HEAD 那份文档）
+
+跑具：`C:/Users/Admin/w7-smoke/round12/read-r11-on-head-doc.cjs`（把 §4 所在的 OBSERVABILITY.md 临时换成
+`git show HEAD:` 那份再跑门禁，用完逐字节还原：HEAD 版内容 sha256 前缀 `0ac81da34325acaf`，
+还原后与工作树版 `4c05afdb717be608` 逐字节一致）。共享树这一轮在动（`d013509c` → `15a4e567` → `8ac7bde0`），
+但这三个 HEAD 上那份 OBSERVABILITY 是**同一个 git blob**（`382b74c8`，逐个 `rev-parse <c>:<path>` 量过），
+所以下面这份读数是"改动前"而不是"某一刻的中间态"。门禁（工作树版脚本 + HEAD 版文档）exit 1：
+
+```
+R11 处置表点了规则里不存在的告警名（值班照表找不到这条告警）：V2JvmHeapHigh
+R11 提示：10 条告警在 §4 处置表里没有行（会响但没有"要不要关写入口"这一列可依）：
+  V2QuorumQueueUnacked  V2QuorumPartitionOrDown  V2ProcessJvmHeapHigh  V2OutboxBatchUnhealthy
+  V2DeadLetterOpenBacklog  V2DurableJobStuck  V2GateLedgerImbalance  V2GateOutboxRpo
+  V2GateTenantMismatch  V2GateCallbackSignature
+```
+
+两条都不是"文档写漏了"这么轻：
+
+1. **死名字 `V2JvmHeapHigh`**：规则里的真名是 `V2ProcessJvmHeapHigh`。半夜收到 IM 的人照 §4 去找处置动作，
+   找到的是一行不存在的东西；反过来规则响的那条在表里查不到任何"要不要关写入口"。这类漂移**没有任何东西会报错**，
+   因为规则文件是 Prometheus 读的、表是人读的，两边没有共享标识符。
+2. **6 条会响的告警在处置表里一行都没有**（quorum unacked、quorum broker 采不到、outbox 批不健康、
+   DLQ 积压 30 分钟、durable job 卡住、堆内存）。这 6 条的 `severity`/`for:` 现读为 **2 critical + 4 warning、
+   `for:` 1m–30m**（逐条：unacked 5m/warning、partition 1m/critical、heap 10m/warning、
+   outbox batch 5m/critical、DLQ backlog 30m/warning、durable job 15m/warning），
+   也就是**切换窗口那几天真会响**的一批。
+
+### 10.2 补的东西只到"能机械核对"那一格
+
+`docs/architecture-v2/OBSERVABILITY.md` §4：改回真名，新增 5 行；每行的**判据 / `for` / severity 三列逐字取自
+`docker-v2/monitoring/rules/v2-alerts.yml`**（不是重新写一遍数），"是否关写入口 / 关联目标 / 为什么是这个数"
+三列一律写 **未定** 并在表下加注说明。自动发布门禁（`lib/observe-gates.ps1` 6 行）不含这 5 条，
+人工要不要为它们停写是 owner 的处置口径——**没有替 owner 下结论**。
+
+### 10.3 判别力（真实文件三次变异，跑具 `round12/mutate-r11-real.cjs`）
+
+```
+把 V2InboxPayloadConflict 改成 V2GhostRenamedByW7 → exit 1，红因点名这个鬼名字
+把 §4 标题改成"## 四、"（整节消失）              → exit 1，"没有 §4 处置表这一节"（分母为 0 不长得像干净）
+删掉本轮补的 V2DurableJobStuck 一行              → exit 0，提示名单从 4 条回到 5 条并点名该规则
+还原后逐字节一致：`4c05afdb717be608 → 4c05afdb717be608`（三次变异跑完后回到同一个值；
+文档补完 §7 那段 R11 说明之后又重跑了一遍，读数以重跑那次为准）
+```
+
+`--self-test` 现读 43 条 fixture（R11 四条：双向零差 / 表点鬼名字 / 规则没行 / 整节缺失），
+其中"双向零差"与"规则没行"两条各带一次变异自证（把表里的告警名换成鬼名字必翻红）——
+否则 R11 靠"两边各读一遍、返回值恒空"就能伪装成通过。
+
+### 10.4 修完之后（工作树现读，最终态）
+
+`## 68` 之后 W1 落了 `15a4e567`，本轮最终在 `15a4e567` 之上跑：消费面 42 个名字（与改动前一致，
+补进去的 5 行没有引入新指标名）、缺口 27、28 条规则全过 INERT 核对；R11 变为 deadDoc 0、
+undocumented 4（全部是 k8s 的 `V2Gate*` 门禁副本，共用 §4 已有行是正当形状，所以只提示不判红）。
+§4 表现读 **22 行 / 24 个告警名**（两行在第一格并列了别名：`V2DeadLetterOpen, V2DlqNotEmpty`、
+`V2ReplicasNotReady, V2BackendReadinessFailing`，四个名字都在规则里，所以不算漂移）。
+
+### 10.5 顺带量到的下一块屏（登记，本轮没做）
+
+现读规则元数据：28 条规则**全部**有 `severity` 与 `annotations.summary`（各 28），但
+`annotations.description` 只有 **7** 条、`runbook` 只有 **1** 条（`v2-alerts.yml:16` 指向
+`OBSERVABILITY.md#41-资金类`）。也就是说 27/28 条告警推给人一条 IM 之后，**没有任何机器可核对的指针指回处置表**——
+本轮补的那 5 行因此只有"表→规则"这一半是钉住的。下一轮值得做的是 R12：
+每条规则必须有 `runbook`，且锚点/小节里要点名这条告警（把 §4 与规则文件绑成双向可达）。
+另：`census-runbook-coverage.cjs` 第一版用 `((?:[ \t]+[^\n]*\n)+)` 抓 YAML 块，
+因为 `split('\n')` 把每块最后一行的换行吃掉，误报"10 条规则缺 summary"；
+先用 `debug-summary.cjs` 现读到 24/24 都有 summary 才没去"修"一个不存在的缺陷（量具错 ≠ 被检物错）。

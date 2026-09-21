@@ -149,7 +149,19 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2BackupVolumeAlmostFull | `/backup` 剩余 < 15% | critical | 否 | RPO 5min | 落不下盘等于没有备份 |
 | V2RestoreDrillOverdue | 距上次演练 > 45 天 | warning | 否 | RTO 60/120min | RTO 只是承诺，没有演练证据即为不可信 |
 | V2InboxPayloadConflict | > 0 | critical | 是 | 事实完整性 | 同 eventId 不同 payload = 重放被篡改 |
-| V2JvmHeapHigh | 堆 > 90% for 10m | warning | 否 | RTO | GC 崩溃前兆 |
+| V2ProcessJvmHeapHigh | 堆 > 90% for 10m（`jvm_memory_used_bytes{jvm_memory_type="heap"} / jvm_memory_max_bytes{…} > 0.9`） | warning | 否 | RTO | GC 崩溃前兆 |
+| V2QuorumQueueUnacked | `rabbitmq_queue_messages_unacked{queue=~"feige\.v2\..*"} > 1000` for 5m | warning | **未定**（见下注） | — | 阈值是经验值，依据待 owner 补 |
+| V2QuorumPartitionOrDown | `rabbitmq_up == 0` for 1m | critical | **未定** | — | broker 采不到 = quorum 多数派可能已失，但"是否停写"要 owner 定 |
+| V2OutboxBatchUnhealthy | `feige_v2_outbox_batch_healthy == 0` for 5m | critical | **未定** | — | 批内出现死信即不健康；与 `V2DeadLetterOpen` 的处置关系未定 |
+| V2DeadLetterOpenBacklog | `sum(feige_v2_dlq_open_count) > 0` for 30m | warning | **未定** | — | 30 分钟这个窗长是拍的，待与补偿节奏对齐 |
+| V2DurableJobStuck | `sum(feige_v2_durable_job_state{state="RETRY"}) > 50` for 15m | warning | **未定** | — | 50 条与 15 分钟均无出处，待 owner 定 |
+
+**最后 5 行是本轮由 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
+补的只有能机械核对的部分：判据、`for`、severity 三列**逐字取自 `docker-v2/monitoring/rules/v2-alerts.yml`**；
+"是否关写入口 / 关联目标 / 为什么是这个数"三列**没有替 owner 下结论**，所以标 **未定**——
+自动门禁（`scripts/v2/lib/observe-gates.ps1` 的 6 行）里不含它们，但人工要不要为此停写是处置口径，得由 owner 定。
+门禁 R11 钉的是"表里的告警名必须在规则文件里存在"（本轮就是靠它抓到 `V2JvmHeapHigh` 这个死名字，
+真名是 `V2ProcessJvmHeapHigh`），以及"规则里有、表里没行"必须逐条打印出来——它不管这三列填了什么。
 
 ## 5. 切换窗口专用看板与判据
 
@@ -188,6 +200,9 @@ R9 核对看板面板：引用了缺口的面板必须在 `description` 里挂 I
 说明还留着也红）——因为 `No data` 与"这一刻刚好没数据"在 UI 上是同一个样子。
 R10 核对阈值口径：`scripts/v2/lib/observe-gates.ps1` 每行的 `Max` 必须与引用同一指标的告警规则用的常数一致
 （本文 §3 的阈值、告警、发布门禁三处原本各写一份，只有机械配对能证明它们说的是同一件事）。
+R11 核对本文 §4 那张处置表与两份规则文件的双向点名：表里不许点规则里不存在的告警（红——本轮就是靠它抓到
+死名字 `V2JvmHeapHigh`，真名是 `V2ProcessJvmHeapHigh`）；规则会响而表里没行的逐条打印（k8s 的 `V2Gate*`
+是同一判据的门禁副本，共用已有行是合理的，所以那一档只提示不判红）。
 `--dump` 逐名打印三个集合及其出处，`--self-test` 用临时目录里的假仓自证每条规则都有牙。
 
 现读事实（HEAD 上跑该脚本可复现；文件数、面板数这类分母每次由脚本现数并打印，不抄在这里）：
