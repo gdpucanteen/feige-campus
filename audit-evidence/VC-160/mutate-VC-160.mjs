@@ -9,14 +9,53 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { spawnSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const TARGET = join(REPO, 'scripts', 'v2', 'check-contract-sync.mjs')
 const ORIGINAL = readFileSync(TARGET)
 const ORIGINAL_SHA = createHash('sha256').update(ORIGINAL).digest('hex')
+
+const GUARD_ONLY = process.argv.slice(2).includes('--guard-only')
+const DIRTY_OK = (process.argv.slice(2).find((a) => a.startsWith('--allow-dirty-workface')) ?? '')
+
+/**
+ * 开跑前断言"这趟会就地改写的文件，在工作树里没有未提交改动"（exceptions 第 9 行欠的那一句）。
+ * 为什么是硬闸而不是提醒：还原写回的是**我进来时读到的那份字节**。如果那份字节里本来躺着别人的
+ * 未提交改动，跑完 sha 当然一致，但那些改动从没进过任何一次判定 ⇒ 这一趟的绿描述的是
+ * "HEAD + 别人半截改动"这个只对本次成立的混合态，而它长得和普通绿一模一样。
+ * 面只取 TARGET 这一个路径：别的文件脏不影响这趟读数的可信度，把整棵树判脏只会逼人去 stash 别人的活。
+ * 豁免必须带理由并打印在分母行里 —— 静默放行是这一族缺陷的样子，不是它该有的出口。
+ */
+function assertWorkFaceClean() {
+  const rel = relative(REPO, TARGET).replace(/\\/g, '/')
+  let out
+  try {
+    out = execFileSync('git', ['status', '--porcelain', '--', rel], { cwd: REPO, encoding: 'utf8' })
+  } catch (error) {
+    console.error('[mutate] 拒跑：读不到 `git status` ⇒ "工作面干净"这个前提无法验证，不往下量')
+    console.error(`  git: ${String(error.stderr ?? error.message).trim().slice(0, 300)}`)
+    process.exit(2)
+  }
+  const lines = out.split('\n').filter(Boolean)
+  if (lines.length === 0) {
+    console.log(`[mutate] 工作面体检：${rel} 无未提交改动 ✔（"先提交再跑"从这一版起是机器判据）`)
+    return
+  }
+  const reason = DIRTY_OK.startsWith('--allow-dirty-workface=') ? DIRTY_OK.slice('--allow-dirty-workface='.length).trim() : ''
+  if (!reason) {
+    console.error(`[mutate] 拒跑：本趟会就地改写 ${rel} 再还原，而它此刻有 ${lines.length} 行未提交改动 ⇒ 绿只会描述"HEAD + 这份改动"的一次性混合态`)
+    for (const line of lines) console.error(`  ${line}`)
+    console.error(`  二选一：先把这处改动提交（"一卡一提交"本就能满足），或 \`git checkout -- ${rel}\` 丢弃它。`)
+    console.error('  确属已知例外才加 --allow-dirty-workface=<为什么>（理由会打印进分母行，别当常态用）。')
+    process.exit(2)
+  }
+  console.log(`[mutate] ⚠ 工作面体检按豁免放行：${rel} 有 ${lines.length} 行未提交改动｜理由=${JSON.stringify(reason)}`)
+  console.log('  ⇒ 本轮所有读数都建立在"HEAD + 这份未提交改动"上，别把它当合并就绪态引用。')
+}
+assertWorkFaceClean()
 
 function writeWithRetry(path, buffer, attempts = 6) {
   for (let i = 0; i < attempts; i += 1) {
@@ -88,6 +127,15 @@ process.on('exit', () => {
   } catch { /* 退出路径上不能再抛一次，抛了锁就销不掉了 */ }
   try { rmSync(LOCK, { force: true }) } catch { /* 同上 */ }
 })
+
+if (GUARD_ONLY) {
+  // 只走到这里 = 只做了"工作面体检 + 抢锁/销锁"两件事，一个变异都不跑 ⇒ 磁盘全程没被改写。
+  // 有这一档，"守卫在干净面上确实放行"这条正对照就不必拿一趟真变异去换（也不必给探针加依赖）。
+  // 放在锚点体检**之前**是有意的：体检要读门禁内容，而检出树的行尾未必等于开发树，
+  // 让一条 CRLF 噪音混进"守卫放行与否"的判据里，报出来的就不是它自己在回答了。
+  console.log(`[mutate] 分母：1 项（开跑前体检：工作面 + 锁｜本轮**不跑任何变异、不做锚点体检**，磁盘一点没动）`)
+  process.exit(0)
+}
 
 function runSelftest() {
   const res = spawnSync(process.execPath, [TARGET, '--selftest'], { cwd: REPO, encoding: 'utf8' })
