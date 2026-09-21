@@ -160,10 +160,35 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminReadController#orders → AdminQueryService.listWithinTenant',
   },
   {
-    key: 'POST /api/v2/admin/exports#resource',
+    key: 'POST /api/v2/admin/exports#PAYMENTS',
     kind: 'action',
-    notice: '契约的 resource 枚举（CONTENTS/USERS/ORDERS/AUDIT_LOGS…）与服务端登记的 subjectType 集合零交集：任何按契约提交的取值都 400，导出任务今天建不出来',
-    evidence: 'JooqAdminReadGateway#spec（真进程复现：202 只接受 content/order/announcement 等非契约值）',
+    notice: '支付流水没有管理端读主体（只有对账视图，不能按导出所需的游标分页），服务端 503',
+    evidence: 'V2AdminOperationController.ExportResource#PAYMENTS → JooqAdminReadGateway#subjectTypes',
+  },
+  {
+    key: 'POST /api/v2/admin/exports#LEDGER',
+    kind: 'action',
+    notice: '总账分录未登记为可按学校收窄的可分页主体，服务端 503',
+    evidence: 'V2AdminOperationController.ExportResource#LEDGER → JooqAdminReadGateway#subjectTypes',
+  },
+  {
+    key: 'POST /api/v2/admin/exports#VERIFICATIONS',
+    kind: 'action',
+    notice: '认证队列走 V2AdminVerificationController 的专用列表，没有接进通用导出的游标口径，服务端 503',
+    evidence: 'V2AdminOperationController.ExportResource#VERIFICATIONS',
+  },
+  {
+    key: 'POST /api/v2/admin/exports#AUDIT_LOGS',
+    kind: 'action',
+    notice: '审计行由 OperationAuditGateway 读，没有接进通用导出的游标口径，服务端 503（本页的查询/筛选不受影响）',
+    evidence: 'V2AdminOperationController.ExportResource#AUDIT_LOGS',
+  },
+  {
+    key: 'POST /api/v2/admin/exports#downloadUrl',
+    kind: 'field',
+    notice: '任务受理只回 QUEUED：服务端没有导出 worker（runExportJob 无生产调用方），契约也没有任何取件路由，'
+      + '所以 downloadUrl 今天恒为空——按"事后能取到件"理解就会等一个不会来的文件',
+    evidence: 'AdminQueryService#runExportJob（全仓仅测试调用）+ openapi.yaml 只有 POST /admin/exports',
   },
   {
     key: 'POST /api/v2/admin/announcements#Idempotency-Key',

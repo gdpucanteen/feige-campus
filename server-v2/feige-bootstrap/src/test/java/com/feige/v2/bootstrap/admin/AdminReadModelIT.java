@@ -38,6 +38,7 @@ import com.feige.v2.infrastructure.db.platform.JooqAdminReadGateway;
 import com.feige.v2.infrastructure.db.platform.JooqOperationAuditGateway;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.web.rest.admin.V2AdminOperationController;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -286,6 +287,45 @@ class AdminReadModelIT {
                     .as("列表查询在真库上跑不通：" + label).doesNotThrowAnyException();
             assertThatCode(() -> read.exportBatch(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), subject,
                     null, 10)).as("导出批次在真库上跑不通：" + label).doesNotThrowAnyException();
+        }
+    }
+
+    /**
+     * 契约的 {@code resource} 词表 ↔ 读模型 subject 词表，两头都用真事实做分母。
+     *
+     * <p>为什么打在真注册表而不是抄一份清单：导出这条路此前坏在"两套词表没人翻译"——契约写
+     * {@code USERS}，读模型只认 {@code user}，于是九个契约取值全部 400。交付层现在有一张映射表，
+     * 而映射表会不会再次失效，取决于<b>读模型今天到底登记了哪些主体</b>——那正是
+     * {@link JooqAdminReadGateway#subjectTypes()} 在说的话。所以这里让它自己回答：
+     * 五个"声称读得到"的必须逐个命中真注册表，四个"声称读不到"的必须真的不在里面。
+     * 任何人改名、删主体或新增一个可导出主体，这条用例都会立刻要求更新映射表。
+     */
+    @Test
+    @DisplayName("导出的契约取值映射必须逐个落在真注册表上：读得到的命中，读不到的确实不存在")
+    void exportResourceMappingTracksTheRealSubjectRegistry() {
+        Set<String> subjects = read.subjectTypes();
+        Map<V2AdminOperationController.ExportResource, String> mapped = Map.of(
+                V2AdminOperationController.ExportResource.CONTENTS, "content",
+                V2AdminOperationController.ExportResource.USERS, "user",
+                V2AdminOperationController.ExportResource.ORDERS, "order",
+                V2AdminOperationController.ExportResource.RATINGS, "rating",
+                V2AdminOperationController.ExportResource.FEEDBACK, "feedback");
+        mapped.forEach((resource, expectedSubject) -> {
+            assertThat(resource.requireSubjectType()).as("契约 %s 应翻成 %s", resource, expectedSubject)
+                    .isEqualTo(expectedSubject);
+            assertThat(subjects).as("映射指向的主体在真注册表里不存在：导出会在这里 400")
+                    .contains(expectedSubject);
+        });
+        for (V2AdminOperationController.ExportResource unsupported : List.of(
+                V2AdminOperationController.ExportResource.PAYMENTS,
+                V2AdminOperationController.ExportResource.LEDGER,
+                V2AdminOperationController.ExportResource.VERIFICATIONS,
+                V2AdminOperationController.ExportResource.AUDIT_LOGS)) {
+            assertThatThrownBy(unsupported::requireSubjectType)
+                    .as("这一项如果哪天接进了读模型，映射表和 503 登记要一起改")
+                    .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                    .extracting(failure -> ((com.feige.v2.kernel.error.V2Exception) failure).errorCode())
+                    .isEqualTo(ErrorCode.CAPABILITY_NOT_CONFIGURED);
         }
     }
 

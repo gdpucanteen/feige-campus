@@ -843,3 +843,98 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
   - C4 剩余四刀（courses#keyword、users#keyword+verification、orders#bizType+state、contents#state+reviewOnly）。
   - 真进程里仍未跑过的：版主被授予后其**内容权限**是否即时生效（跨模块，属 W4/W5 面）。
   - Task 14–17 一条未碰；未 push。
+
+[17] 穷尽轮 X（§54）：导出这条路由第一次按契约建得出任务——九个取值五个真能导、四个 503 点名缺哪一层
+     工作树：C:/Users/Admin/Desktop/.w1-c（HEAD=5afddb6e + 本轮 6 个文件），Docker 手动起，全程离线 -o。
+
+[17.1] 缺陷形状：两套词表之间没有翻译，而 MockMvc 恰好把它藏得最好
+  契约 ExportCreateRequest.resource = [CONTENTS, USERS, ORDERS, PAYMENTS, LEDGER, VERIFICATIONS, RATINGS,
+  FEEDBACK, AUDIT_LOGS]（openapi.yaml:4749）；管理端读模型登记的 subject 是另一套小写词
+  （JooqAdminReadGateway：board/announcement/page/activity/course/rating/feedback/order/user/content）。
+  交付层 V2AdminOperationController#createExport 把请求体那个字符串**原样**当 subjectType 往下传，
+  于是任何按契约提交的请求都在读模型那侧 400「未登记主体」。
+  为什么三层测试都没挡住：唯一的既有用例是
+    when(adminQueries.createExportJob(any(), any(), any(), any(), any())).thenReturn(预造任务)
+  —— subjectType 这一格被 any() 吞掉，连 ArgumentCaptor 都没写。这条用例是 896a19a6（管理端首批 33 条
+  路由落地）写下的，也就是说它从落地那天起就在证明一个不存在的行为，而这条路今天才第一次真跑通。
+  这条缺口一直躺在 capability.ts（"零交集，任何按契约提交的取值都 400，导出任务今天建不出来"）：
+  前端早就把它按住了，服务端一直没动。
+
+[17.2] 修法
+  - resource / format / piiMode 收型成契约枚举（越域取值在类型上就 400，不再靠下游报错兜）。
+  - 五个取值映射到真实存在的 subject；四个取值 503 并点名缺的那一层，两种缺法分开写：
+      PAYMENTS / LEDGER            = 管理端读模型里根本没有这个主体；
+      VERIFICATIONS / AUDIT_LOGS   = 数据读得到，但走各自专用列表，没接进通用导出的游标口径。
+    503 而不是 400：400 会把"服务端还没有这个能力"说成"客户端提交错了"，运营就去改一个没写错的请求。
+  - piiMode 的契约默认值（MASKED）在服务端兑现，不要求客户端必须写出来；format 仍是必填。
+  - 回执的 resource 回**契约取值**而不是内部主体名（此前回的是 job.scope()，即原样字符串）。
+  - 顺带：filterSummary 从 "from=… to=…" 改成带 resource/format/piiMode 的完整事实（此前 format 收下就丢）。
+  刻意没做的四件：不补 PAYMENTS/LEDGER 的可分页主体（money 域设计，不是我这条线的顺手活）；
+  不把 AUDIT_LOGS 硬塞进通用导出（它有自己的租户与游标口径）；不给 XLSX 单独报错（那会让人误以为
+  CSV 这条路今天真能出件）；**没有**把整条路由改成 503——那会抹掉一件真在做的事
+  （遍历行数、逐行核租户、脱敏列核对、EXPORT_CREATE 审计），缺的是产物和取件口，不是路由本身。
+
+[17.3] 顺带钉出来的两条事实
+  - 导出没有 worker：runExportJob 在全仓 main 源码里零调用方（grep 实证：只有 AdminQueryService 的
+    定义处），契约也只有 POST /admin/exports、没有任何取件路由 → 202 之后 state 恒 PENDING、
+    downloadUrl 恒空。单独登记成 exports#downloadUrl，页面文案继续只说"事后取不到件"。
+  - user 主体真实被脱敏的列只有 phone（phone_hmac_index, masked=true）；PII 核对是
+    declared ⊇ actual 的**单向**包含：漏登记 400 且不留任务行，过登记不会被拦。
+    本轮只把它钉成可读事实（E2E 断言 masked_columns 原样落库 + 漏登记那发 400 点名 phone），不改判定。
+
+[17.4] 真进程 E2E 首跑 1/3 红——红因又是我的用例（如实记）
+  V2AdminExportE2EIT.contractResourceCreatesJobOnRealDatabase：row_count expected: 2 but was: 4。
+  同一所学校被类内两个用例各自注册了账号，而 JUnit 方法顺序不保证 → "共享容器 + 精确行数"的用例
+  必须每个方法独占一所学校（改成 7311/7312/7313 三所）。
+  这与 §53.1 那颗"按 action 数审计行"是同一类缺陷的第二个变体：**分母不属于这个用例，断言就不是这个用例的**。
+  复跑：Tests run: 3, Failures: 0（与 §53 的三个用例同 JVM 共容器再跑一次，仍 6/6 绿）。
+
+[17.5] 变异（四条，各打一层）
+  先记一条读数陷阱（本轮真实踩到）：带 `-Pintegration` 时 `-Dtest=V2AdminOperationControllerTest`
+  在 feige-web 里匹配 0 个用例（该 profile 把 includes 收窄成 **/*IT.java），而 Maven 照样
+  `Tests run: 0` + BUILD SUCCESS。所以 M1/M2 的交付层读数一律另跑一次**不带** -Pintegration 的命令，
+  并核对 surefire 报告里的方法名清单——"0 个用例的绿"不是绿。
+  M1 USERS("user") → USERS("USERS")（退回"不翻译"）
+     web   V2AdminOperationControllerTest：Tests run 10 / Failures 1（captor 那条 expected: "user"）
+     IT    AdminReadModelIT：Tests run 20 / Failures 1（exportResourceMappingTracksTheRealSubjectRegistry）
+     E2E   V2AdminExportE2EIT：Tests run 3 / Failures 2（202→400；漏登记那发的 400 文案不再点名 phone）
+  M2 AUDIT_LOGS 改成"有读规格"（AUDIT_LOGS("operation_audit", null)）
+     web   Failures 1（503 那条）；IT Failures 1（"Expecting code to raise a throwable"）
+     → 证明否定那一半（"确实读不到的四个"）也有牙，不是只断言了正例
+  M3 capability.ts 把 exports#AUDIT_LOGS 的 key 改名（让前端查不到登记）
+     vitest 3 条红：页面默认按住那颗按钮的理由 / 逐项同形表 / 登记表自证
+  还原：V2AdminOperationController.java sha1=9df270568d729b1051f779f8af149ccb5a880a51 变异前后同值，
+        且与主工作区同值；capability.ts 从 pristine 副本还原，grep -c AUDIT_LOGSX = 0。
+
+[17.6] 门禁与套件
+  前六条读数取自 C:/Users/Admin/Desktop/.w1-c（停在 7d9155b3 + 本轮同步的文件）：
+    mvn -o -pl feige-web -am -Dtest=V2AdminOperationControllerTest test        → 10/10 绿
+    mvn -o -Pintegration -pl feige-bootstrap -am -Dtest=AdminReadModelIT test  → 20/20 绿（真库）
+    mvn -o -Pintegration … -Dtest=V2AdminExportE2EIT,V2AdminAccountActionsE2EIT → 6/6 绿
+  最后收口换到**干净工作树 .w1-e = main HEAD 5afddb6e + 本轮 4 个文件**（`git worktree add --detach`，
+  `git status --porcelain` 只有我这 4 个文件）重跑：
+    mvn -o test                                        → 11 模块 1655 例 / 0 失败 / 0 跳过 EXIT=0
+    mvn -o -Pintegration -Dtest="V2*E2EIT,AdminReadModelIT" → 10 个类 66 例全绿 EXIT=0
+       （含身份/内容社交/资金/事件/认证闸门/两条安全 E2E——本轮新增的 DENIED 审计行与导出任务行
+         没有打乱任何共享容器的计数）
+    mvn -o -Pci -pl feige-web,feige-bootstrap spotbugs:check → BugInstance 0 / 0，BUILD SUCCESS
+  apps/admin  npx vitest run src/v2       → 19 文件 244 例全绿（audit-logs 页 10 → 13）
+  apps/admin  npx vue-tsc --noEmit        → exit 0
+  node scripts/v2/check-contract-sync.mjs → 通过（A 无断链 / 未登记差异 0 / backend OK；
+                                            D 52/57、E 101 条完成对账——本轮没加删字段，只收窄取值域）
+  node scripts/check-api-types.mjs        → 通过（574 文件，泛型参数齐）
+  用例数以 @Test 注解与 surefire 报告双向核对：web 8 → 10，IT 19 → 20（不是 grep "@Test" 的 22——
+  那里面混着 @TestInstance；"0 个用例的绿"与"注解数≠执行数"这两个坑都在这轮出现过）。
+
+[17.7] 门禁盲区（本轮补不了，写下来）
+  check-contract-sync 的 D 段对账的是"请求体有没有这个字段"，不是"这个字段允许哪些值"。
+  这次修的正是"形状对、词表错"——形状一直是好的，所以门禁一直是绿的。这类缺口今天靠
+  枚举收型 + 三层用例钉住，仍然不在静态门禁的判定面里。
+
+[17.8] 未做（不当成已完成）
+  - 导出产物与取件路由仍不存在（需要 worker + 对象存储；V2 的 evidence 端口是拒绝式实现）。
+  - PAYMENTS/LEDGER 的可分页主体、VERIFICATIONS/AUDIT_LOGS 接进导出游标口径：四条逐条在册，
+    服务端补齐就删对应登记，前端逐项放开。
+  - 过登记（声明比实际脱敏面宽）服务端不拦，本轮未改判定，只在用例里写清了这个方向性。
+  - C4 剩余四刀、RESET_CREDENTIAL、audit-logs 的 state 筛选参数、两套 Outcome 枚举、
+    §31 三条未决口径全部不变。Task 14–17 一条未碰，未 push。

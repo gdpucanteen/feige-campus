@@ -148,18 +148,92 @@ public class V2AdminOperationController {
     public ExportJobView createExport(@RequestBody @Valid ExportCreateRequest body,
                                       HttpServletRequest request) {
         ActiveTenant operator = V2AdminRequests.moneyOperator(request);
+        // 先问"这个主体服务端读得到吗"，再挑请求体的毛病：能力不存在时回"你漏了列清单"是误导。
+        String subjectType = body.resource().requireSubjectType();
         if (body.columns() == null || body.columns().isEmpty()) {
             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED.of(
                     "导出必须登记列清单：哪些列被脱敏（masked_columns）是 PII 门禁静态校验的前提");
         }
-        ExportJob job = adminQueries.createExportJob(operator, body.resource(), body.resource(),
-                "from=" + body.from() + " to=" + body.to() + " piiMode=" + body.piiMode(), body.columns());
-        return new ExportJobView(job.id().value(), job.scope(), mapState(job.state()), job.rowCount(), null,
-                job.downloadUrlExpiresAt(), null);
+        ExportJob job = adminQueries.createExportJob(operator, subjectType, body.resource().name(),
+                "resource=" + body.resource() + " format=" + body.format()
+                        + " from=" + body.from() + " to=" + body.to() + " piiMode=" + body.piiModeOrDefault(),
+                body.columns());
+        // resource 回的是**契约取值**而不是服务端主体名：客户端提交的词表与读模型的内部词表
+        // 不是同一套，把后者透出去等于让客户端去依赖一个契约里没有的字符串。
+        return new ExportJobView(job.id().value(), body.resource().name(), mapState(job.state()), job.rowCount(),
+                null, job.downloadUrlExpiresAt(), null);
     }
 
-    public record ExportCreateRequest(@NotBlank String resource, String format, Instant from, Instant to,
-                                      List<String> columns, String piiMode) {
+    /**
+     * 导出请求：{@code resource}/{@code format}/{@code piiMode} 按契约枚举收型。
+     *
+     * <p>此前 {@code resource} 是自由字符串并被**原样**当成 subjectType 传给读模型，于是契约的九个取值
+     * 全部 400 "未登记主体"——一个完全合法的请求换来一句"你的请求不合法"。收型之后：词表由类型保证，
+     * 映射只在这里发生一处，读不到的主体按能力未配置显式拒绝（见 {@link ExportResource}）。
+     *
+     * <p>{@code format} 与 {@code piiMode} 收型但**不改变行为**：今天没有任何一种格式会真的产出文件
+     * （没有 worker、契约也没有取件路由），所以两者只作为事实记进任务的 filterSummary。
+     * 刻意不给 XLSX 单独报错——那会让人以为 CSV 这条路是通的。
+     */
+    public record ExportCreateRequest(@NotNull ExportResource resource, @NotNull ExportFormat format,
+                                      Instant from, Instant to,
+                                      List<String> columns, ExportPiiMode piiMode) {
+
+        /** 契约把 {@code piiMode} 的默认值写在 schema 里（MASKED）而不是要求客户端必填，所以在这里兑现。 */
+        public ExportPiiMode piiModeOrDefault() {
+            return piiMode == null ? ExportPiiMode.MASKED : piiMode;
+        }
+    }
+
+    public enum ExportFormat {
+        CSV, XLSX
+    }
+
+    public enum ExportPiiMode {
+        MASKED, ENCRYPTED
+    }
+
+    /**
+     * 契约 {@code ExportCreateRequest.resource} → 管理端读模型的 subjectType。
+     *
+     * <p>{@code subjectType == null} 不是"没写映射"，而是服务端确实读不到这个主体，两种缺法分开写：
+     * <ul>
+     *   <li>PAYMENTS / LEDGER：{@code JooqAdminReadGateway} 登记的主题集合里根本没有这两项
+     *       （money 域只有对账视图，不是可按游标分页的主体）；</li>
+     *   <li>VERIFICATIONS / AUDIT_LOGS：数据读得到，但走的是各自专用的队列读路径
+     *       （{@code V2AdminVerificationController} / {@code OperationAuditGateway}），
+     *       没有接进通用导出那套"按 recordId 游标翻页 + 逐行核租户"的口径。</li>
+     * </ul>
+     * 四条都回 503 {@code CAPABILITY_NOT_CONFIGURED} 并点名缺哪一层：400 会把"服务端还没有这个能力"
+     * 说成"客户端提交错了"，运营就会去改一个没写错的请求。
+     */
+    public enum ExportResource {
+        CONTENTS("content", null),
+        USERS("user", null),
+        ORDERS("order", null),
+        RATINGS("rating", null),
+        FEEDBACK("feedback", null),
+        PAYMENTS(null, "管理端读模型没有 payment 主体：只有对账视图，不能按导出所需的游标分页"),
+        LEDGER(null, "管理端读模型没有 ledger 主体：分录是 append-only 事实表，未登记为可分页主体"),
+        VERIFICATIONS(null, "认证队列走 V2AdminVerificationController 的专用列表，未接进通用导出的游标口径"),
+        AUDIT_LOGS(null, "审计行由 OperationAuditGateway 读，未接进通用导出的游标口径");
+
+        private final String subjectType;
+        private final String missingLayer;
+
+        ExportResource(String subjectType, String missingLayer) {
+            this.subjectType = subjectType;
+            this.missingLayer = missingLayer;
+        }
+
+        /** 读得到就给出 subjectType；读不到就 503，理由点名缺失的那一层。 */
+        public String requireSubjectType() {
+            if (subjectType == null) {
+                throw com.feige.v2.kernel.error.ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                        "导出 " + name() + " 今天做不到：" + missingLayer);
+            }
+            return subjectType;
+        }
     }
 
     public record ExportJobView(String jobId, String resource, String state, Long rowCount, String downloadUrl,

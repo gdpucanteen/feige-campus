@@ -56,10 +56,22 @@ describe('服务端能力登记表', () => {
     expect(isBlockedAction('POST /api/v2/admin/activities')).toBe(true)
   })
 
-  it('真进程冒烟（2026-09-20）新增的缺口都在册：两条列表 500 与导出资源零交集', () => {
+  it('真进程冒烟（2026-09-20）新增的缺口在册；导出从"整条零交集"改成逐项登记', () => {
     expect(isBlockedAction('GET /api/v2/admin/boards')).toBe(true)
     expect(isBlockedAction('GET /api/v2/admin/activities')).toBe(true)
-    expect(isBlockedAction('POST /api/v2/admin/exports#resource')).toBe(true)
+    // 四条"服务端没有读规格"的取值各自一条（AUDIT_LOGS 的文案要点名缺的那一层）
+    for (const blocked of ['PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'AUDIT_LOGS']) {
+      expect(isBlockedAction(`POST /api/v2/admin/exports#${blocked}`), blocked).toBe(true)
+    }
+    expect(capabilityNotice('POST /api/v2/admin/exports#AUDIT_LOGS') ?? '').toContain('游标')
+    // 取不到件是独立一条：它跟资源无关，说的是没有 worker、契约也没有取件路由
+    expect(capabilityNotice('POST /api/v2/admin/exports#downloadUrl') ?? '').toContain('取件')
+    // 旧的"九个取值与 subjectType 零交集"整条已失效：交付层补了词表翻译，
+    // 五个取值今天真能建任务。登记留着就会按住一个做得成的动作。
+    expect(capabilityGap('POST /api/v2/admin/exports#resource')).toBeUndefined()
+    for (const open of ['CONTENTS', 'USERS', 'ORDERS', 'RATINGS', 'FEEDBACK']) {
+      expect(capabilityGap(`POST /api/v2/admin/exports#${open}`), open).toBeUndefined()
+    }
     expect(capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? '').toContain('自己的账号')
     expect(capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? '').toContain('两条公告')
     // actorId 形状：W1 复查轮（ffe943b8）补了 parseActorId → 400 VALIDATION_FAILED，

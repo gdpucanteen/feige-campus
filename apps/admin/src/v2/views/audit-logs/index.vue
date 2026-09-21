@@ -69,11 +69,18 @@
 
     <el-dialog v-model="exportVisible" title="新建导出任务（V2）" width="560px">
       <el-alert
-        v-if="EXPORT_NOTICE"
+        v-if="exportBlocked"
         class="v2-audit__alert"
         type="error"
         :closable="false"
-        :title="EXPORT_NOTICE"
+        :title="EXPORT_BLOCK_NOTICE"
+      />
+      <el-alert
+        v-if="EXPORT_ARTIFACT_NOTICE"
+        class="v2-audit__alert"
+        type="warning"
+        :closable="false"
+        :title="EXPORT_ARTIFACT_NOTICE"
       />
       <el-alert
         class="v2-audit__alert"
@@ -84,7 +91,13 @@
       <el-form>
         <el-form-item label="资源">
           <el-select v-model="exportForm.resource" class="v2-audit__resource">
-            <el-option v-for="item in EXPORT_RESOURCES" :key="item" :label="item" :value="item" />
+            <el-option
+              v-for="item in EXPORT_RESOURCES"
+              :key="item"
+              :label="item"
+              :value="item"
+              :disabled="exportGapNotice(item) !== ''"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="列名（逗号分隔，必填）">
@@ -112,7 +125,7 @@
 
       <template #footer>
         <el-button :disabled="exportBusy" @click="exportVisible = false">关闭</el-button>
-        <el-tooltip :content="EXPORT_NOTICE" :disabled="!exportBlocked">
+        <el-tooltip :content="EXPORT_BLOCK_NOTICE" :disabled="!exportBlocked">
           <el-button type="primary" :disabled="exportBusy || exportBlocked" @click="submitExport">提交</el-button>
         </el-tooltip>
       </template>
@@ -161,8 +174,13 @@
  *  - 「结果」列当时不做任何判断依据 —— 服务端 toView 里 state 恒为字符串 APPLIED，
  *    被 MFA/自封禁/审批门禁拒掉的动作用于是也显示成"已生效"。**这一条已由 V28 + 读侧下发修掉**：
  *    现在 APPLIED/DENIED/UNKNOWN 三态各有所指，页顶说明改成解释 UNKNOWN（不可考≠已执行）；
- *  - 导出提交按钮默认禁用 —— 契约的 resource 九个取值服务端一个都不认（400 未登记 subjectType），
- *    表单留着是让管理员看见原因，不是留着让人去点一个必然失败的按钮。
+ *  - 导出资源逐项判定（2026-09-21 起）：契约的九个 resource 里五个服务端读得到
+ *    （CONTENTS/USERS/ORDERS/RATINGS/FEEDBACK），四个（PAYMENTS/LEDGER/VERIFICATIONS/AUDIT_LOGS）
+ *    服务端确实没有对应的读规格，直接 503 并点名缺哪一层。此前是九个**全部** 400——
+ *    交付层把契约取值原样当成 subjectType 传下去了。本页默认停在 AUDIT_LOGS（本行数据的导出），
+ *    那颗按钮的禁用理由说的是"这一项今天做不到"，不是"导出功能坏了"；换资源就放开。
+ *    取件那条独立登记（#downloadUrl）留着：没有 worker、契约也没有取件路由，所以 202 之后
+ *    等不到文件，文案只说"事后取不到件"，不承诺"任务完成后另行获取"。
  */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -192,8 +210,18 @@ const FILTER_NOTICE = '动作名与时间窗都由服务端参与查询（真进
 const STATE_NOTICE =
   '「结果」取 operation_audit.outcome（V28）：被拒绝＝门禁把这次动作拒了（MFA 缺失/校验码错、跨校无权、审批引用不合格）；'
   + '「结论不可考」＝该行写在补列之前，库里没留下结论，不是"已执行"。'
-const EXPORT_NOTICE = capabilityNotice('POST /api/v2/admin/exports#resource') ?? ''
-const exportBlocked = computed(() => EXPORT_NOTICE !== '')
+const EXPORT_ARTIFACT_NOTICE = capabilityNotice('POST /api/v2/admin/exports#downloadUrl') ?? ''
+/**
+ * 导出能力按**资源逐项**判定（登记 key = `POST /api/v2/admin/exports#<RESOURCE>`）。
+ *
+ * 契约九个取值里五个服务端读得到（CONTENTS/USERS/ORDERS/RATINGS/FEEDBACK），四个 503。
+ * 这里此前是一条全局登记（"九个取值与服务端词表零交集，任何按契约提交的取值都 400"）——那句话
+ * 在 2026-09-21 之前是真的，但服务端补上词表翻译之后如果还留着全局那条，就等于宣称
+ * 一个做得成的动作做不成。登记拆成逐项，页面也就跟着从"整颗按钮按住"变成"选到做不成的资源才按住"。
+ */
+function exportGapNotice(resource: ExportResource): string {
+  return capabilityNotice(`POST /api/v2/admin/exports#${resource}`) ?? ''
+}
 
 const EXPORT_RESOURCES: readonly ExportResource[] = [
   'CONTENTS', 'USERS', 'ORDERS', 'PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'RATINGS', 'FEEDBACK', 'AUDIT_LOGS',
@@ -262,6 +290,10 @@ const exportForm = ref({
   piiMode: 'MASKED' as Schemas['ExportCreateRequest']['piiMode'],
 })
 
+/** 选中项做不成时才按住：理由就是这一项自己的登记文案。 */
+const EXPORT_BLOCK_NOTICE = computed(() => exportGapNotice(exportForm.value.resource))
+const exportBlocked = computed(() => EXPORT_BLOCK_NOTICE.value !== '')
+
 function openExport(): void {
   exportVisible.value = true
 }
@@ -296,10 +328,9 @@ function prepareExport(): { ok: true; body: Schemas['ExportCreateRequest'] } | {
 
 async function submitExport(): Promise<void> {
   if (exportBusy.value) return
-  // 服务端登记的 subjectType 与契约 resource 枚举零交集（真进程复现：九个合法取值全部 400），
-  // 表单留着让管理员看见原因，但这一次提交无论如何不会成功，所以不发请求。
-  if (EXPORT_NOTICE !== '') {
-    ElMessage.warning(EXPORT_NOTICE)
+  // 选中项服务端读不到就是必然 503，不发这一次请求；换成读得到的资源即可继续（不是整颗按钮废掉）。
+  if (exportBlocked.value) {
+    ElMessage.warning(EXPORT_BLOCK_NOTICE.value)
     return
   }
   const prepared = prepareExport()
@@ -339,7 +370,9 @@ defineExpose({
   SCOPE_NOTICE,
   FILTER_NOTICE,
   STATE_NOTICE,
-  EXPORT_NOTICE,
+  EXPORT_ARTIFACT_NOTICE,
+  EXPORT_BLOCK_NOTICE,
+  exportGapNotice,
   shortId,
   queryGuard,
   runQuery,

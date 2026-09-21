@@ -1,7 +1,10 @@
 package com.feige.v2.web.rest.admin;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -119,12 +122,12 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
-    @DisplayName("POST /exports：登记脱敏列后创建导出任务，回执状态映射为 QUEUED")
+    @DisplayName("POST /exports：契约取值翻成读模型主体（USERS→user），回执带的是契约词而不是内部词表")
     void createsExportJob() throws Exception {
         when(adminQueries.createExportJob(any(), any(), any(), any(), any())).thenReturn(new ExportJob(
                 PublicId.random(), V2AdminEndpointHarness.TENANT_A, V2AdminEndpointHarness.ADMIN, "USERS",
-                "from=null to=null piiMode=MASKED", 12L, java.util.List.of("phone"), ExportJob.STATE_PENDING,
-                null, V2AdminEndpointHarness.T0, null));
+                "resource=USERS format=CSV from=null to=null piiMode=MASKED", 12L, java.util.List.of("phone"),
+                ExportJob.STATE_PENDING, null, V2AdminEndpointHarness.T0, null));
 
         mvc.perform(post("/api/v2/admin/exports")
                         .header("Authorization", "Bearer admin-token")
@@ -134,6 +137,53 @@ class V2AdminOperationControllerTest {
                 .andExpect(jsonPath("$.state").value("QUEUED"))
                 .andExpect(jsonPath("$.resource").value("USERS"))
                 .andExpect(jsonPath("$.rowCount").value(12));
+
+        ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
+        verify(adminQueries).createExportJob(any(), subject.capture(), any(), summary.capture(), any());
+        // 这一句才是本轮的正文：以前这里往下传的是 "USERS"，读模型只认 "user"，于是按契约提交必 400
+        assertThat(subject.getValue()).as("契约词表与读模型主体不是同一套，翻译只能发生在这一处")
+                .isEqualTo("user");
+        assertThat(summary.getValue()).as("format 与 piiMode 要作为事实记进任务，不能收下就丢")
+                .contains("resource=USERS").contains("format=CSV").contains("piiMode=MASKED");
+    }
+
+    @Test
+    @DisplayName("POST /exports：没有读规格的四个契约取值 503 并点名缺哪一层，且一次都不落到服务层")
+    void exportResourcesWithoutReadSpecRefuseHonestly() throws Exception {
+        for (String unsupported : java.util.List.of("PAYMENTS", "LEDGER", "VERIFICATIONS", "AUDIT_LOGS")) {
+            mvc.perform(post("/api/v2/admin/exports")
+                            .header("Authorization", "Bearer admin-token")
+                            .contentType("application/json")
+                            .content("{\"resource\":\"" + unsupported + "\",\"format\":\"CSV\","
+                                    + "\"columns\":[\"phone\"]}"))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(unsupported)));
+        }
+        verifyNoInteractions(adminQueries);
+        // 理由必须点名"缺的是哪一层"：只有能力名的文案让运营无法判断该找谁
+        assertThatThrownBy(() -> V2AdminOperationController.ExportResource.AUDIT_LOGS.requireSubjectType())
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .hasMessageContaining("游标");
+    }
+
+    @Test
+    @DisplayName("POST /exports：契约外的取值（含小写的内部主体名）400，缺列清单也 400，都不落到服务层")
+    void exportRejectsNonContractValuesAndMissingColumns() throws Exception {
+        mvc.perform(post("/api/v2/admin/exports")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"resource\":\"user\",\"format\":\"CSV\",\"columns\":[\"phone\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(post("/api/v2/admin/exports")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"resource\":\"USERS\",\"format\":\"CSV\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(adminQueries);
     }
 
     @Test
