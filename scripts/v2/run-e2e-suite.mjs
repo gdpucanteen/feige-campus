@@ -244,6 +244,13 @@ console.log(`\n  W8 判据合计：tests=${totals.tests} failures=${totals.failu
 const absent = JUDGED.filter(e => !classes.some(c => c.name === e || c.name.endsWith('.' + e)));
 if (absent.length) fail(1, `判据面里有 ${absent.length} 个类没有产生报告（改名/删类/编译被跳过？）：\n  ${absent.join('\n  ')}`);
 console.log(`  ✓ 作用域自证：判据 ${JUDGED.length} 个类（本轮执行面 ${RUN_SCOPE.length} 个）全部有报告`);
+// 执行面里"扫到了却没报告"的类：不归本门禁判（归属在他们那边），但也不许静默消失——
+// 别人提进我目录的类被改名、被 exclude、被整类注释掉时，只有这一行会说出来。
+const ranNoReport = RUN_SCOPE.filter(e => !classes.some(c => c.name === e || c.name.endsWith('.' + e)));
+if (ranNoReport.length) {
+    console.log(YLW(`  · 执行面里有 ${ranNoReport.length} 个类没产生报告（不记我账、也不替他们遮）：\n      `
+        + ranNoReport.join('\n      ')));
+}
 if (others.length) {
     const bad = others.filter(c => c.failures + c.errors > 0).length;
     console.log(YLW(`  · 我目录里另有 ${others.length} 个**非 W8 拥有**的 IT（跑了、按归属排除在合计外）`
