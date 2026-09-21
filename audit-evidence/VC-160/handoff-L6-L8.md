@@ -38,7 +38,7 @@ B2 后端存在性：分母=契约 116 个操作（不看前端调不调）、�
 C 线格式：OK —— 44 个 Java 文件、151 个记录声明，命中 0 处
 D 请求体字段：OK —— 52/57（144 个记录、77 个 handler）｜未对账 5 条（52+5=57）
 E 响应体字段：OK —— 该比 107、比了 101、6 条未判分，漂移 0/0
-F 管理端筛选值域：16 项对账｜分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举   ← L8 在 425d216d 一侧新增，见 §8
+F 管理端筛选值域：16/16 项对账｜分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举   ← L8 在 425d216d 一侧新增，见 §8
 ```
 
 关键区分：**这六条线索里没有一条是门禁判红出来的**。全部来自"把计数改成点名"之后新露出来的**不可判分面**。所以它们不是 bug 报告，是"这一段门禁看不见"的边界说明。
@@ -192,9 +192,11 @@ cd <lane 或 campus 主树>
 node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
 node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处锚点按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
-node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：20 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
+node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：31 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
 node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 15 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 13 个变异体（M1-M13）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 24 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 22 个变异体（M1-M22）
+node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 33 枚／被样本点过名 24 枚／孤儿 9 枚（含 3 条负向控制）
+node audit-evidence/VC-160/f-floor-probe.cjs [--old-floor]  # F 段覆盖度地板的改前/改后对照（同一把刀）
 node audit-evidence/VC-160/probe-coordinate-guard-negatives.cjs  # 3 条负向控制：钉号会报挪、不钉号仍报消失/歧义
 node audit-evidence/VC-160/probe-gate-3x-stability.cjs <本轮 gate-3x.txt> <上一轮 gate-3x.txt>  # 三段同哈希 + 与上一轮比"只许插点名行"
 node audit-evidence/VC-160/check-md-tables.cjs         # 本目录四份 md 的表格形状（裸竖线/格数/围栏奇偶）
@@ -209,3 +211,25 @@ grep -n "@GetMapping\|@PostMapping\|@RequestMapping" server-v2/feige-web/src/mai
 - **不改别人的写域**：`server-v2/**`、`packages/api-contract/**` 之外的 `openapi.yaml` 语义、`apps/admin` 业务页，本文只给坐标和建议。
 - **不复跑别人的门禁**：L6/L8 自测口径以各自的 `--selftest` / Java 测试为准；本文所有读数的**基线提交不钉在这里**，由坐标探针第一行 `读取树：<路径> @<sha>` 当场打印（钉了提交号，每 rebase 一次就剩下一个只描述指针、不描述事实的"读数"）。
 - **取号交给 L1**：H-1/H-2 若各自立案，号由 L1 现扫台账 D-2 取；本文不预分配号（上一轮我自己预分配的 `VC-170/171` 中途被 L8 占掉，教训已记）。
+
+---
+
+## 8 · F 段的两处（§十七 记的欠账，本轮已代改，请 L8 复核口径）
+
+| §十七 那条观察 | 现在 | 为什么归我改而不是等 L8 | 回滚 |
+|---|---|---|---|
+| F 不在 `--json` 里（人读面有那行，机器读不到 `compared`） | `summary.adminDomains = {compared, coverageFloor, derivedParams, derivedEnums}`，实测 `16/16/8/9`；旧键一个没动 | 与 §十一 之前 C/D/E 同一格状态；加键不破任何按退出码读的消费者 | 删那一个键 |
+| 覆盖度地板 `8+7=15` 而 `compared` 上限 16（差一格） | 地板改成三条清单求和 `= 16`，现网仍绿（`16/16`） | §十七 我写的"今天不可利用，所以不单方面改对方刚写下的判据"**这句错了**：实测 `f-floor-before-after.txt` —— 把子集那段循环体掏空，旧版在**现网代码**上 `exit=0` 且打印 **"F 管理端筛选值域：15/15 项对账"**。分母跟着被掏空的那一段一起缩，是本卡"自我调适分母"那一族最纯的一枚：不是"少比了不响"，是"少比了还自称比满了" | 去掉 `+ ADMIN_PARAM_SUBSET_PAIRS.length`（同时会让 M21 失去 collateral，并使 `f-floor-before-after.txt` 的"修后"那一半变成假证） |
+
+**留给 L8 的只剩口径，不是代码**：地板的语义是"三条清单的条数"，而子集那一条内部实际做**两**次比较（筛选侧对齐 + 响应侧包含），记 1 还是 2 是口径选择。两种都自洽且现网都绿（记 1 ⇒ `16/16`；记 2 ⇒ `17/17`），所以我按"记 1"落地，没替对方挑那个更紧的数。
+
+### 9 枚"会响、但零样本"的判据（`probe-rule-coverage.cjs` 现跑点名，下一批归 L7）
+
+`STATE_*` 那 12 枚本轮全部有了样本承重；剩下的 9 枚在 A/B/D/E 四侧：
+
+```
+BACKEND_BAD_PREFIX  BACKEND_METHOD_MISMATCH  BACKEND_UNDOCUMENTED  BACKEND_UNPARSEABLE
+CLIENT_METHOD_MISMATCH  CLIENT_UNBOUND  CLIENT_UNBOUND_LITERAL  CONTRACT_UNCONSUMED  RESPONSE_DENOMINATOR_BROKEN
+```
+
+它们与 F 段当初的处境同形（判据在、现网不响、零样本 ⇒ 没人知道它会不会响）。补法同样不动判据：每条一枚夹具变异 + 一条样本 + 一枚反向对照。分母以后由探针现跑给，不必再手算（这也是我做这枚探针的全部理由）。

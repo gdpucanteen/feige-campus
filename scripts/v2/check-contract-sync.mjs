@@ -700,7 +700,7 @@ function checkAdminStateDomains(doc) {
   const formatFile = join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'shared', 'format.ts')
   if (!existsSync(formatFile)) {
     fail(problems, 'STATE_DOMAIN_SOURCE_MISSING', `找不到前端值域文件：${relative(REPO, formatFile)}`)
-    return { problems, compared: 0, derivedParams: 0, derivedEnums: 0 }
+    return { problems, compared: 0, coverageFloor: 0, derivedParams: 0, derivedEnums: 0 }
   }
   const format = readFileSync(formatFile, 'utf8')
 
@@ -812,12 +812,17 @@ function checkAdminStateDomains(doc) {
       fail(problems, 'STATE_ENUM_PAIR_STALE', `F 段登记的 ${enumName} 在契约里已经不是枚举了`)
     }
   }
-  // 分母：两条清单都要逐条对上，少一条就是改名/删条目级别的事故
-  if (compared < ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length) {
+  // 分母：三条清单都要逐条对上，少一条就是改名/删条目级别的事故。
+  // 子集那一条原先不在地板里（地板 8+7=15，而 compared 实到 16）⇒ 把子集那段循环体掏空，
+  // 门禁在现网代码上照样绿（实测：`f-floor-red-before.txt`，M21 只塌一条样本、零条恒绿样本）。
+  // 地板按三条清单求和才自洽：清单**缩小**不该由地板来管（地板跟着清单一起缩，那是自我调适），
+  // 那一格由上面的派生对账管；地板管的正是"清单没变短、却没比那么多"。
+  const coverageFloor = ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length + ADMIN_PARAM_SUBSET_PAIRS.length
+  if (compared < coverageFloor) {
     fail(problems, 'STATE_DOMAIN_COVERAGE_REGRESSION',
-      `F 段对账从 ${ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length} 降到 ${compared}：值域链路上有人改了名或删了数组`)
+      `F 段对账从 ${coverageFloor} 降到 ${compared}：值域链路上有人改了名或删了数组（含子集路由那一段）`)
   }
-  return { problems, compared, derivedParams: derivedParamPaths.length, derivedEnums: derivedStateEnums.length }
+  return { problems, compared, coverageFloor, derivedParams: derivedParamPaths.length, derivedEnums: derivedStateEnums.length }
 }
 
 function walkJava(dir) {
@@ -1392,6 +1397,12 @@ function sameTemplate(left, right) {
       unresolved: responses.unresolved, drift: responses.problems.length, ratchetMaximum: RESPONSE_DRIFT_MAXIMUM,
       notJudged: responses.notJudged,
     },
+    // F 段以前只有人读面、没有机读面：`compared` 不进 --json，读日志的人就分不清
+    // "16 项全对上"和"一段都没跑"（这一段是并进来的，别的段都有 compared/candidates 这一对）。
+    adminDomains: {
+      compared: domains.compared, coverageFloor: domains.coverageFloor,
+      derivedParams: domains.derivedParams, derivedEnums: domains.derivedEnums,
+    },
     registeredContractOnly: registered.length,
     // 旧键的类型与语义都不动（有些消费者按数字读它），名单另起一个键。
     registeredContractOnlySites: registered,
@@ -1452,7 +1463,7 @@ function sameTemplate(left, right) {
     }
     console.log(`[check-contract-sync] E 响应体字段：${responses.compared > 0 ? 'OK' : 'SKIP'} —— 该比 ${responses.candidates} 条，比了 ${responses.compared} 条，${responses.unresolved} 条返回类型不是本层记录（未判分），漂移 ${responses.problems.length}/${RESPONSE_DRIFT_MAXIMUM}`)
     for (const line of responses.notJudged) console.log(`  · ${line}`)
-    console.log(`[check-contract-sync] F 管理端筛选值域：${domains.compared} 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），`
+    console.log(`[check-contract-sync] F 管理端筛选值域：${domains.compared}/${domains.coverageFloor} 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），`
       + `分母派生自契约：${domains.derivedParams} 条带 state 参数的管理端列表路由 / ${domains.derivedEnums} 枚 Admin*State 枚举，`
       + `链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组`)
   }
@@ -1650,6 +1661,138 @@ const MUTATIONS = {
 }
 
 /**
+ * F 段（管理端筛选值域 ⇄ 契约枚举 ⇄ 前端下拉）是 L8 在 `425d216d` 一侧**整段**加进我这个文件的：
+ * 12 个规则 ID，进来自一条承重样本都没有 —— 与 §十三 那次的 B2 同形（现网全绿时没人知道它们会不会响）。
+ * 下面几条各打断链路的一格，且每条都要求点到"具体哪个数组/哪条路由/哪枚枚举"，只报规则 ID 不算过。
+ *
+ * 共同约束（沿用本段既有写法）：改的是**夹具副本**；锚点必须恰好命中 1 处 ——
+ * 命中 0 处是空变异（会被当成"判据有效"蒙混），>1 处则根本不知道改了哪一行。
+ */
+const FORMAT_TS = ['apps', 'admin', 'src', 'v2', 'views', 'shared', 'format.ts']
+
+/** 在夹具里做一次"锚点唯一"的字符串替换，返回改了几样东西。 */
+function editFixture(file, from, to, label) {
+  const src = readFileSync(file, 'utf8')
+  const hits = src.split(from).length - 1
+  if (hits !== 1) throw new Error(`自证探针失效：F 段锚点在夹具里命中 ${hits} 处（要求恰好 1）—— ${label}`)
+  writeFileSync(file, src.replace(from, to))
+  return label
+}
+
+/**
+ * 夹具是 `cpSync` 出来的**字节拷贝** ⇒ 在 `core.autocrlf=true` 且没有 `.gitattributes` 的这台机器上，
+ * 副本里是 CRLF。跨行锚点必须按**被改文件自己的行尾**落地（写成 `'\n'` 会在检出树上命中 0 处 = 空变异）。
+ */
+function eolOf(file) {
+  return readFileSync(file, 'utf8').includes('\r\n') ? '\r\n' : '\n'
+}
+
+const F_MUTATIONS = {
+  /** 下拉顺序与契约枚举对调一格：F 段把顺序也算作契约的一部分（它就是显示顺序）。 */
+  swapContentDomainOrder(dir) {
+    const f = inFixture(dir, join(REPO, ...FORMAT_TS))
+    if (!existsSync(f)) throw new Error('自证探针失效：夹具里没有 format.ts')
+    editFixture(f,
+      "'DRAFT', 'UNDER_REVIEW', 'PUBLISHED', 'HIDDEN', 'DELETED', 'ARCHIVED',",
+      "'UNDER_REVIEW', 'DRAFT', 'PUBLISHED', 'HIDDEN', 'DELETED', 'ARCHIVED',",
+      'CONTENT_STATE_DOMAIN 前两格对调')
+    return { 打乱前端下拉顺序: 'CONTENT_STATE_DOMAIN' }
+  },
+  /** 把两枚下拉数组都改成"不再是 export 的字面量数组"：单条 missing 不会动覆盖度地板（差一格），两条才塌。 */
+  dropTwoDomainArrays(dir) {
+    const f = inFixture(dir, join(REPO, ...FORMAT_TS))
+    if (!existsSync(f)) throw new Error('自证探针失效：夹具里没有 format.ts')
+    editFixture(f, 'export const CONTENT_STATE_DOMAIN', 'const CONTENT_STATE_DOMAIN_MOVED_AWAY', 'CONTENT 数组改名')
+    editFixture(f, 'export const ANNOUNCEMENT_STATE_DOMAIN', 'const ANNOUNCEMENT_STATE_DOMAIN_MOVED_AWAY', 'ANNOUNCEMENT 数组改名')
+    return { 摘掉两枚下拉数组: 'CONTENT_STATE_DOMAIN + ANNOUNCEMENT_STATE_DOMAIN' }
+  },
+  /** 整份前端值域文件没了：这必须是"读不到"，不许塌成"零项对账也算过"。 */
+  deleteFormatFile(dir) {
+    const f = inFixture(dir, join(REPO, ...FORMAT_TS))
+    if (!existsSync(f)) throw new Error('自证探针失效：夹具里没有 format.ts')
+    rmSync(f)
+    return { 删除前端值域文件: rel(join(REPO, ...FORMAT_TS)) }
+  },
+  /** 给一条没登记的管理端列表路由加上 state 查询参数：F 段必须发现"清单被人为缩小"。 */
+  registerNewStateParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const src = readFileSync(f, 'utf8')
+    const anchor = 'operationId: adminListCourses'
+    if (src.split(anchor).length - 1 !== 1) throw new Error('自证探针失效：adminListCourses 锚点不唯一')
+    const at = src.indexOf(anchor)
+    const nl = eolOf(f)
+    const paramsAt = src.indexOf(`      parameters:${nl}`, at)
+    if (paramsAt < 0) throw new Error('自证探针失效：adminListCourses 之后找不到 parameters 块')
+    const inject = ['      parameters:', '        - name: state', '          in: query', '          required: false',
+      "          schema: { $ref: '#/components/schemas/AdminContentState' }", ''].join(nl)
+    writeFileSync(f, `${src.slice(0, paramsAt)}${inject}${src.slice(paramsAt + `      parameters:${nl}`.length)}`)
+    return { '新注册一条带 state 的管理端路由': 'GET /api/v2/admin/courses' }
+  },
+  /** 契约里新加一枚 Admin*State 枚举，但前端没有对应下拉、也没登记"为什么可以没有"。 */
+  addUnpairedStateEnum(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, '    AdminContentState:',
+      ['    AdminProbeState:', '      type: string', '      enum: [PROBE_A, PROBE_B]', '    AdminContentState:'].join(eolOf(f)), '插入 AdminProbeState 枚举')
+    return { 新增未配对枚举: 'AdminProbeState' }
+  },
+  /** 已登记路由把 state 查询参数摘掉：清单里那条就此空转。 */
+  dropContentStateParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const block = ['        - name: state', '          in: query', '          required: false',
+      "          schema: { $ref: '#/components/schemas/AdminContentState' }", ''].join(eolOf(f))
+    editFixture(f, block, '', '摘掉 GET /api/v2/admin/contents 的 state 参数')
+    return { '摘掉已登记路由的 state 参数': 'GET /api/v2/admin/contents' }
+  },
+  /** 筛选侧改指到另一枚枚举：筛选与响应各说一套，页面会显出一个永远筛不中的值。 */
+  repointContentStateRef(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, "          schema: { $ref: '#/components/schemas/AdminContentState' }",
+      "          schema: { $ref: '#/components/schemas/AdminAuditFilterState' }", 'contents#state 改指 AdminAuditFilterState')
+    return { 筛选侧与响应侧分家: 'GET /api/v2/admin/contents#state → AdminAuditFilterState' }
+  },
+  /** 把 state 查询参数从 $ref 退回裸 string：这是这一格最省事的退化方式，必须当场响。 */
+  degradeContentStateParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, "          schema: { $ref: '#/components/schemas/AdminContentState' }",
+      '          schema: { type: string }', 'contents#state 退回裸 string')
+    return { 筛选侧失去取值域: 'GET /api/v2/admin/contents#state' }
+  },
+  /**
+   * 契约里一枚枚举**整体改名**（声明 + 所有 $ref 一起改，所以不会留下悬空引用）。
+   * 为什么改全部而不是只改声明：只改声明会顺带触发 UNRESOLVABLE，那条判据会替这段"多抓一次"，
+   * 就等于把四张清单各自的功劳记在一个上。这里要量的是：引用侧完全自洽时，**四张清单是否各自都能独立发现**。
+   */
+  renamePageStateEnum(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const text = readFileSync(f, 'utf8')
+    const hits = text.split('AdminPageState').length - 1
+    if (hits < 2) throw new Error(`自证探针失效：契约里 AdminPageState 只出现 ${hits} 处（声明+$ref 至少两处，否则这一刀没碰到引用侧）`)
+    writeFileSync(f, text.split('AdminPageState').join('AdminPageRenamedState'))
+    return { 契约枚名整体改掉: `AdminPageState → AdminPageRenamedState（${hits} 处）` }
+  },
+  /** 子集路由的响应侧多出一格、又没登记"为什么筛不了"：ADMIN_PARAM_SUBSET_PAIRS 那条 extras 就是为它设的。 */
+  addUndeclaredAuditState(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, '          enum: [APPLIED, DENIED, FAILED, UNKNOWN]',
+      '          enum: [APPLIED, DENIED, FAILED, UNKNOWN, PROBE_EXTRA]', 'AuditLog.state 多出一格未登记的值')
+    return { 响应侧多出一格: 'AuditLog.state += PROBE_EXTRA' }
+  },
+  /**
+   * **只**给枚名加后缀（声明与所有 `$ref` 一起改）之外的另一种切法：改声明、留着引用。
+   * 为什么两条都要：整体改名那一刀（S30）里 `$ref` 全部跟得上 ⇒ `STATE_DOMAIN_UNRESOLVABLE` 根本不响，
+   * 于是"引用悬空"这一格永远没有样本喂 —— 规则覆盖率探针（`probe-rule-coverage.cjs`）第一次跑就点到它。
+   */
+  danglingPageStateRef(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const text = readFileSync(f, 'utf8')
+    const refs = text.split("/components/schemas/AdminPageState'").length - 1
+    if (refs < 1) throw new Error(`自证探针失效：契约里没有指向 AdminPageState 的 $ref（${refs} 处）⇒ 这一刀无从触发悬空`)
+    editFixture(f, '    AdminPageState:', '    AdminPageStateMovedAway:', '只改枚名声明、留着 $ref')
+    return { 枚举声明改名而引用不动: `AdminPageState（$ref 残留 ${refs} 处）` }
+  },
+}
+
+/**
  * 样本按**当轮实测基线**生成，不把现网数字钉进期望。
  * 先例：上一版把"漂移 3 / 已实现 110"写死在 S7~S9 的常量里，
  * 而别人把 `RESPONSE_DRIFT_MAXIMUM` 合法降到 0（最后三条漂移真被修掉）的那一刻，
@@ -1701,6 +1844,18 @@ function buildSamples(baseline) {
     { id: 'S19-b2-unregistered-bites', note: '把 B2 登记里的 ws/chat 整条删掉：契约仍声明、后端仍无处理器、理由没了 ⇒ CONTRACT_UNBACKED 要点名这条路由', mutate: MUTATIONS.dropB2Registration, expect: { exit: 1, mustInclude: ['CONTRACT_UNBACKED', 'GET /api/v2/ws/chat'] } },
     { id: 'S20-b2-stale-registration-bites', note: '往 B2 登记里塞一条契约中不存在的路由：STALE_ALLOWLIST 必须点名它，否则"登记了但早就不作数"没人拦', mutate: MUTATIONS.plantB2Phantom, expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '__probe-not-in-contract__'] } },
     { id: 'S21-inuse-unbacked-bites', note: '前端一旦调用一条"后端登记为无处理器"的路由：① A 侧那条免对账登记必须当场失效（两张表不许同时作数），② B 缺口那一行必须点名是哪条。判红本来就成立（量出来的，不是推测的），本轮补的是"只报计数"这半段', mutate: MUTATIONS.plantUnbackedCall, expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', 'GET /api/v2/ws/chat', 'B 缺口：前端在调而后端未实现 1 条：GET /api/v2/ws/chat'] } },
+    // ===== F 段（管理端筛选值域）的承重样本：这一段是 `425d216d` 一侧整段并进来的，进来时零样本 =====
+    { id: 'S22-f-domain-drift-bites', note: '前端下拉与契约枚举顺序不一致（顺序就是下拉的显示顺序）：必须点名哪枚数组，并把两侧取值都打出来', mutate: F_MUTATIONS.swapContentDomainOrder, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_DRIFT', 'CONTENT_STATE_DOMAIN', '契约：DRAFT, UNDER_REVIEW', '前端：UNDER_REVIEW, DRAFT'] } },
+    { id: 'S23-f-array-missing-bites', note: '两枚下拉数组都不再是导出的字面量数组：逐条点名 + 覆盖度地板必须跟着塌（单条不会撞地板——地板比上限差一格，那一条本卡另记在 handoff §8）', mutate: F_MUTATIONS.dropTwoDomainArrays, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_ARRAY_MISSING', 'CONTENT_STATE_DOMAIN', 'ANNOUNCEMENT_STATE_DOMAIN', 'STATE_DOMAIN_COVERAGE_REGRESSION'] } },
+    { id: 'S24-f-source-missing-bites', note: '整份前端值域文件被删：这必须是"读不到"，不许塌成"零项对账也算通过"', mutate: F_MUTATIONS.deleteFormatFile, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SOURCE_MISSING', 'format.ts'] } },
+    { id: 'S25-f-param-unregistered-bites', note: '契约里新出现一条带 state 的管理端列表路由而清单没登记：F 段的分母要**从契约反向派生**，否则删一行清单就能让这一段永久空转', mutate: F_MUTATIONS.registerNewStateParam, expect: { exit: 1, mustInclude: ['STATE_PARAM_UNREGISTERED', '/api/v2/admin/courses'] } },
+    { id: 'S26-f-enum-unpaired-bites', note: '契约新加一枚 Admin*State，前端没有下拉、也没登记"为什么可以没有"：必须点名这枚枚举', mutate: F_MUTATIONS.addUnpairedStateEnum, expect: { exit: 1, mustInclude: ['STATE_ENUM_UNPAIRED', 'AdminProbeState'] } },
+    { id: 'S27-f-param-stale-bites', note: '已登记的路由把 state 查询参数摘掉了：清单里那条就此空转，必须点名', mutate: F_MUTATIONS.dropContentStateParam, expect: { exit: 1, mustInclude: ['STATE_PARAM_STALE', '/api/v2/admin/contents'] } },
+    { id: 'S28-f-side-drift-bites', note: '筛选侧 $ref 改指另一枚枚举：筛选与响应各说一套，页面会显出一个永远筛不中的值', mutate: F_MUTATIONS.repointContentStateRef, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SIDE_DRIFT', 'GET /api/v2/admin/contents#state', 'AdminContentState'] } },
+    { id: 'S29-f-side-missing-bites', note: 'state 查询参数从 $ref 退回裸 string：筛选侧失去取值域，必须点名是哪条路由的哪一侧（这一格正是注释里写明的"最省事的退化方式"）', mutate: F_MUTATIONS.degradeContentStateParam, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SIDE_MISSING', 'GET /api/v2/admin/contents#state'] } },
+    { id: 'S30-f-enum-renamed-bites', note: '契约一枚枚举整体改名（声明与 $ref 同改 ⇒ 引用侧自洽）：F 段的四张清单必须**各自**发现——枚举清单、配对清单、参数配对、派生枚举', mutate: F_MUTATIONS.renamePageStateEnum, expect: { exit: 1, mustInclude: ['STATE_ENUM_MISSING', 'STATE_ENUM_PAIR_STALE', 'STATE_ENUM_UNPAIRED', 'STATE_DOMAIN_SIDE_DRIFT'] } },
+    { id: 'S31-f-subset-extra-value-bites', note: '子集路由（audit-logs）响应侧多出一格又没写进 extras：这一格能读到却永远筛不中，必须点名多出来的是哪个值', mutate: F_MUTATIONS.addUndeclaredAuditState, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SIDE_DRIFT', 'PROBE_EXTRA', '与登记不符'] } },
+    { id: 'S32-f-dangling-ref-bites', note: '枚名声明改掉、$ref 不跟着改（契约砍状态时最容易这么切）：解析不到必须点名"哪一侧的引用指向了不存在的位置"，不许退回"没得比"', mutate: F_MUTATIONS.danglingPageStateRef, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_UNRESOLVABLE', '/api/v2/admin/pages#state'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),

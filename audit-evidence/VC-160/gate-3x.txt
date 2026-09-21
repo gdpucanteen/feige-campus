@@ -37,7 +37,7 @@
   · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
   · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
-[check-contract-sync] F 管理端筛选值域：16 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] F 管理端筛选值域：16/16 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
 EXIT_1=0
 ---
@@ -80,7 +80,7 @@ EXIT_1=0
   · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
   · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
-[check-contract-sync] F 管理端筛选值域：16 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] F 管理端筛选值域：16/16 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
 EXIT_2=0
 ---
@@ -123,7 +123,7 @@ EXIT_2=0
   · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
   · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
   · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
-[check-contract-sync] F 管理端筛选值域：16 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] F 管理端筛选值域：16/16 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
 [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
 EXIT_3=0
 ---

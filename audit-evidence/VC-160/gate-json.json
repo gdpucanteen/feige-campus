@@ -132,6 +132,12 @@
         "POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）"
       ]
     },
+    "adminDomains": {
+      "compared": 16,
+      "coverageFloor": 16,
+      "derivedParams": 8,
+      "derivedEnums": 9
+    },
     "registeredContractOnly": 5,
     "registeredContractOnlySites": [
       "POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）",
@@ -150,4 +156,3 @@
   },
   "problems": []
 }
-JSON_EXIT=0

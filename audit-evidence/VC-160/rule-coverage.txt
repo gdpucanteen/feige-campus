@@ -1,0 +1,17 @@
+[rule-coverage] 读取树：C:\Users\Admin\AppData\Local\fg-L7-campus
+[rule-coverage] 门禁 sha 前 10：596732dd4c（读数现取，不钉提交号）
+[rule-coverage] 会响的判据 33 枚｜被样本点过名 24 枚｜孤儿 9 枚
+  · BACKEND_BAD_PREFIX —— 没有任何样本断言它会响/不许响
+  · BACKEND_METHOD_MISMATCH —— 没有任何样本断言它会响/不许响
+  · BACKEND_UNDOCUMENTED —— 没有任何样本断言它会响/不许响
+  · BACKEND_UNPARSEABLE —— 没有任何样本断言它会响/不许响
+  · CLIENT_METHOD_MISMATCH —— 没有任何样本断言它会响/不许响
+  · CLIENT_UNBOUND —— 没有任何样本断言它会响/不许响
+  · CLIENT_UNBOUND_LITERAL —— 没有任何样本断言它会响/不许响
+  · CONTRACT_UNCONSUMED —— 没有任何样本断言它会响/不许响
+  · RESPONSE_DENOMINATOR_BROKEN —— 没有任何样本断言它会响/不许响
+[rule-coverage] 样本 32 条｜期望数组 36 个｜空洞期望 0 个
+N1 摘掉一条期望（挑 BACKEND_COVERAGE_REGRESSION，被 1 个期望数组引用）：摘后残留 0｜孤儿 9 → 10 且含它 是 ⇒ ✔ 期望侧解析可失败
+N2 注入一枚无样本判据：会响的判据 33 → 34｜它进孤儿名单 是 ⇒ ✔ 判据侧解析可失败
+N3 把期望里的规则 ID 打错一个字母（CLIENT_MISSING → CLIENT_MISSINGD）：空洞期望 0 → 1｜抓到 是 ⇒ ✔ 空洞期望判据可失败
+[rule-coverage] ✔ 两侧解析均可失败；孤儿判据 9 枚是 backlog（只点名不判红），逐条已列出

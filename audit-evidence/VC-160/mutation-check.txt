@@ -29,9 +29,41 @@
       ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
 ✔ M13-b-gap-naming-gone｜selftest exit=1｜预期失效样本 S21-inuse-unbacked-bites｜实报 S21-inuse-unbacked-bites／跳过 S8-response-ratchet-bites
       ✘ S21-inuse-unbacked-bites｜exit=1｜{"种入前端在调而后端缺失":"apiClient.get('/api/v2/ws/chat')"}｜输出缺 B 缺口：前端在调而后端未实现 1 条：GET /api/v2/ws/chat
+✔ M14-f-domain-pair-loop-gone｜selftest exit=1｜预期失效样本 S22-f-domain-drift-bites,S23-f-array-missing-bites,S30-f-enum-renamed-bites｜实报 S1-pristine,S10-greenfield-skip,S13-blind-spots-named,S22-f-domain-drift-bites,S23-f-array-missing-bites,S30-f-enum-renamed-bites／跳过 S8-response-ratchet-bites｜顺带塌掉（已登记 collateral）S1-pristine,S10-greenfield-skip,S13-blind-spots-named
+      ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + verdict 期望 PASS，未打印对应结论行
+      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
+      ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1
+      ✘ S22-f-domain-drift-bites｜exit=1｜{"打乱前端下拉顺序":"CONTENT_STATE_DOMAIN"}｜输出缺 STATE_DOMAIN_DRIFT + 输出缺 CONTENT_STATE_DOMAIN + 输出缺 契约：DRAFT, UNDER_REVIEW + 输出缺 前端：UNDER_REVIEW, DRAFT
+      ✘ S23-f-array-missing-bites｜exit=1｜{"摘掉两枚下拉数组":"CONTENT_STATE_DOMAIN + ANNOUNCEMENT_STATE_DOMAIN"}｜输出缺 STATE_DOMAIN_ARRAY_MISSING + 输出缺 CONTENT_STATE_DOMAIN + 输出缺 ANNOUNCEMENT_STATE_DOMAIN
+      ✘ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜输出缺 STATE_ENUM_MISSING
+✔ M15-f-source-missing-guard-gone｜selftest exit=1｜预期失效样本 S24-f-source-missing-bites｜实报 S24-f-source-missing-bites／跳过 S8-response-ratchet-bites
+      ✘ S24-f-source-missing-bites｜exit=0｜{"删除前端值域文件":"apps/admin/src/v2/views/shared/format.ts"}｜退出码期望 1 实得 0 + 输出缺 STATE_DOMAIN_SOURCE_MISSING
+✔ M16-f-param-pair-loop-gone｜selftest exit=1｜预期失效样本 S28-f-side-drift-bites,S29-f-side-missing-bites,S30-f-enum-renamed-bites｜实报 S1-pristine,S10-greenfield-skip,S13-blind-spots-named,S28-f-side-drift-bites,S29-f-side-missing-bites,S30-f-enum-renamed-bites,S32-f-dangling-ref-bites／跳过 S8-response-ratchet-bites｜顺带塌掉（已登记 collateral）S1-pristine,S10-greenfield-skip,S13-blind-spots-named,S32-f-dangling-ref-bites
+      ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + verdict 期望 PASS，未打印对应结论行
+      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
+      ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1
+      ✘ S28-f-side-drift-bites｜exit=1｜{"筛选侧与响应侧分家":"GET /api/v2/admin/contents#state → AdminAuditFilterState"}｜输出缺 STATE_DOMAIN_SIDE_DRIFT + 输出缺 GET /api/v2/admin/contents#state + 输出缺 AdminContentState
+      ✘ S29-f-side-missing-bites｜exit=1｜{"筛选侧失去取值域":"GET /api/v2/admin/contents#state"}｜输出缺 STATE_DOMAIN_SIDE_MISSING + 输出缺 GET /api/v2/admin/contents#state
+      ✘ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜输出缺 STATE_DOMAIN_SIDE_DRIFT
+      ✘ S32-f-dangling-ref-bites｜exit=1｜{"枚举声明改名而引用不动":"AdminPageState（$ref 残留 2 处）"}｜输出缺 STATE_DOMAIN_UNRESOLVABLE + 输出缺 /api/v2/admin/pages#state
+✔ M17-f-derived-param-loop-gone｜selftest exit=1｜预期失效样本 S25-f-param-unregistered-bites｜实报 S25-f-param-unregistered-bites／跳过 S8-response-ratchet-bites
+      ✘ S25-f-param-unregistered-bites｜exit=0｜{"新注册一条带 state 的管理端路由":"GET /api/v2/admin/courses"}｜退出码期望 1 实得 0 + 输出缺 STATE_PARAM_UNREGISTERED + 输出缺 /api/v2/admin/courses
+✔ M18-f-registered-param-loop-gone｜selftest exit=1｜预期失效样本 S27-f-param-stale-bites｜实报 S27-f-param-stale-bites／跳过 S8-response-ratchet-bites
+      ✘ S27-f-param-stale-bites｜exit=1｜{"摘掉已登记路由的 state 参数":"GET /api/v2/admin/contents"}｜输出缺 STATE_PARAM_STALE
+✔ M19-f-derived-enum-loop-gone｜selftest exit=1｜预期失效样本 S26-f-enum-unpaired-bites,S30-f-enum-renamed-bites｜实报 S26-f-enum-unpaired-bites,S30-f-enum-renamed-bites／跳过 S8-response-ratchet-bites
+      ✘ S26-f-enum-unpaired-bites｜exit=0｜{"新增未配对枚举":"AdminProbeState"}｜退出码期望 1 实得 0 + 输出缺 STATE_ENUM_UNPAIRED + 输出缺 AdminProbeState
+      ✘ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜输出缺 STATE_ENUM_UNPAIRED
+✔ M20-f-paired-enum-loop-gone｜selftest exit=1｜预期失效样本 S30-f-enum-renamed-bites｜实报 S30-f-enum-renamed-bites／跳过 S8-response-ratchet-bites
+      ✘ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜输出缺 STATE_ENUM_PAIR_STALE
+✔ M21-f-subset-loop-gone｜selftest exit=1｜预期失效样本 S31-f-subset-extra-value-bites｜实报 S1-pristine,S10-greenfield-skip,S13-blind-spots-named,S31-f-subset-extra-value-bites／跳过 S8-response-ratchet-bites｜顺带塌掉（已登记 collateral）S1-pristine,S10-greenfield-skip,S13-blind-spots-named
+      ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + verdict 期望 PASS，未打印对应结论行
+      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
+      ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1
+      ✘ S31-f-subset-extra-value-bites｜exit=1｜{"响应侧多出一格":"AuditLog.state += PROBE_EXTRA"}｜输出缺 STATE_DOMAIN_SIDE_DRIFT + 输出缺 PROBE_EXTRA + 输出缺 与登记不符
+✔ M22-f-unresolvable-ref-guard-gone｜selftest exit=1｜预期失效样本 S32-f-dangling-ref-bites｜实报 S32-f-dangling-ref-bites／跳过 S8-response-ratchet-bites
+      ✘ S32-f-dangling-ref-bites｜exit=1｜{"枚举声明改名而引用不动":"AdminPageState（$ref 残留 2 处）"}｜输出缺 STATE_DOMAIN_UNRESOLVABLE
 
-[mutate] 还原校验：sha256 一致 94a49975d09e531e8a7db4e566dd6fcb561cfcd208d5e882b3b7d6428f5d8139
+[mutate] 还原校验：sha256 一致 596732dd4c2afe9e5b98bb7eee12041b5e183e3ed443866d8b328a8bf4dfe0d4
 [mutate] 还原后 selftest exit=0
 
-[mutate] 分母：15 项（1 加载证明 + 1 CLI 别名判据 + 13 条变异）｜未达期望 0 项
-MUTATE_EXIT=0
+[mutate] 分母：24 项（1 加载证明 + 1 CLI 别名判据 + 22 条变异）｜未达期望 0 项

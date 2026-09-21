@@ -37,8 +37,8 @@ const hasVerdict = h1.ours.some((l) => /const verdict = /.test(l))
 const hasF = h1.theirs.some((l) => /checkAdminStateDomains\(doc\)/.test(l))
 const cdeMine = h2.ours.some((l) => /C 线格式：/.test(l)) && h2.ours.some((l) => /E 响应体字段：/.test(l))
 // 对方那侧要丢掉的是"旧版 D/E 两行"（我这侧的同名行是它们的超集），剩下的整段都归 F。
-const staleDE = h2.theirs.filter((l) => /console\.log\(\`\[check-contract-sync\] [DE] /.test(l))
-const fPrintTheirs = h2.theirs.filter((l) => !/console\.log\(\`\[check-contract-sync\] [DE] /.test(l))
+const staleDE = h2.theirs.filter((l) => /console\.log\(`\[check-contract-sync\] [DE] /.test(l))
+const fPrintTheirs = h2.theirs.filter((l) => !/console\.log\(`\[check-contract-sync\] [DE] /.test(l))
 if (!hasVerdict || !hasF || !cdeMine || staleDE.length !== 2 || fPrintTheirs.length !== 3) {
   console.error(`判据不成立：verdict=${hasVerdict} F段=${hasF} CDE=${cdeMine} 旧D/E行=${staleDE.length} F打印行数=${fPrintTheirs.length} ⇒ 不动文件`)
   process.exit(1)

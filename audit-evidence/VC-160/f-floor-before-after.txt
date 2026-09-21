@@ -1,0 +1,14 @@
+# F 段覆盖度地板：同一把刀（掏空 ADMIN_PARAM_SUBSET_PAIRS 的循环体）在修前/修后各跑一次
+
+## 修前（地板只算两条清单 8+7=15，实测 compared 15）
+刀：把 ADMIN_PARAM_SUBSET_PAIRS 的循环体掏空（清单长度不变 ⇒ 地板不会跟着缩） + 地板退回旧版（只算两条清单）
+门禁 exit=0
+  [check-contract-sync] F 管理端筛选值域：15/15 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[f-floor-probe] 已还原（字节一致）
+
+## 修后（地板按三条清单求和 = 16）
+刀：把 ADMIN_PARAM_SUBSET_PAIRS 的循环体掏空（清单长度不变 ⇒ 地板不会跟着缩）
+门禁 exit=1
+  [check-contract-sync] F 管理端筛选值域：15/16 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+    ✗ STATE_DOMAIN_COVERAGE_REGRESSION: F 段对账从 16 降到 15：值域链路上有人改了名或删了数组（含子集路由那一段）
+[f-floor-probe] 已还原（字节一致）

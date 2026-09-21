@@ -88,6 +88,17 @@ const LOAD_PROOF = (() => {
   }
 })()
 
+/**
+ * 从磁盘上的门禁里现取一行做锚点。
+ * 为什么现取而不是抄在探针里：把行内容钉死，别人改个措辞就变成"命中 0 处 = 空变异"，
+ * 而空变异会被读成"判据有效"（LOAD_PROOF 那条注释说的就是这件事）。
+ */
+function lineOf(re, why) {
+  const m = re.exec(ORIGINAL.toString('utf8'))
+  if (!m) throw new Error(`探针失效：找不到锚点行（${why}）⇒ 这条变异会静默空操作`)
+  return m[0]
+}
+
 const MUTANTS = [
   {
     id: 'M1-coverage-lost-becomes-skip',
@@ -188,6 +199,82 @@ const MUTANTS = [
     to: '        console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${coverage.missing} 条`)',
     expectSamples: ['S21-inuse-unbacked-bites'],
   },
+  // ---- F 段（管理端筛选值域）：八处判据面各自一把反向对照 ----
+  // F 段是 L8 在 `425d216d` 一侧并进来的，进来时 12 枚规则 ID 零样本承重（§十七 记的欠账）。
+  // 下面每条只把**一个循环/一个守卫**改哑，断言预期样本恰好因此失效。
+  {
+    id: 'M14-f-domain-pair-loop-gone',
+    why: '把"契约枚举 ⇄ 前端下拉数组"的逐条对账循环换成空数组：DRIFT / ARRAY_MISSING 全塌',
+    from: '  for (const [enumName, arrayName] of ADMIN_DOMAIN_PAIRS) {',
+    to: '  for (const [enumName, arrayName] of []) {',
+    expectSamples: ['S22-f-domain-drift-bites', 'S23-f-array-missing-bites', 'S30-f-enum-renamed-bites'],
+    // 这一刀还会顺带打塌三条"恒真/恒绿"样本：清单循环空转 ⇒ compared 掉到覆盖度地板以下
+    // ⇒ STATE_DOMAIN_COVERAGE_REGRESSION 响。**这是好事**（地板不是装饰），但必须写明白：
+    // 不写进白名单的话，"实报比预期多"就没人看得见；写死了又不许它变少，就是给自己埋雷。
+    collateral: ['S1-pristine', 'S10-greenfield-skip', 'S13-blind-spots-named'],
+  },
+  {
+    id: 'M15-f-source-missing-guard-gone',
+    why: '摘掉"前端值域文件读不到"那条 fail：这一格退回它本卡要杀的原形——零项对账照样判通过',
+    from: lineOf(/^ {4}fail\(problems, 'STATE_DOMAIN_SOURCE_MISSING'.*$/m, 'STATE_DOMAIN_SOURCE_MISSING 的 fail 行'),
+    to: '    void problems',
+    expectSamples: ['S24-f-source-missing-bites'],
+  },
+  {
+    id: 'M16-f-param-pair-loop-gone',
+    why: '把"查询参数 state ⇄ 行 schema state 同一枚枚举"的循环换成空数组：SIDE_DRIFT / SIDE_MISSING 全塌',
+    from: '  for (const [path, recordName, enumName] of ADMIN_PARAM_PAIRS) {',
+    to: '  for (const [path, recordName, enumName] of []) {',
+    expectSamples: ['S28-f-side-drift-bites', 'S29-f-side-missing-bites', 'S30-f-enum-renamed-bites'],
+    // S32 也算顺带塌掉：`STATE_DOMAIN_UNRESOLVABLE` 是 `resolveSchema` 在这一段循环里被调用时才打的，
+    // 把循环换掉 ⇒ 那格判据连输入都没有 —— 这正是"两条样本共用一处判据"的形状，登记明白比让它悄悄多塌一条好。
+    collateral: ['S1-pristine', 'S10-greenfield-skip', 'S13-blind-spots-named', 'S32-f-dangling-ref-bites'],
+  },
+  {
+    id: 'M17-f-derived-param-loop-gone',
+    why: '把"契约里派生出的带 state 路由"这条正向对账换成空数组：清单被人为缩小就再也没人发现',
+    from: '  for (const path of derivedParamPaths) {',
+    to: '  for (const path of []) {',
+    expectSamples: ['S25-f-param-unregistered-bites'],
+  },
+  {
+    id: 'M18-f-registered-param-loop-gone',
+    why: '把反向对账（登记里还有没有作数）换成空数组：过期登记不再被点',
+    from: '  for (const path of registeredPaths) {',
+    to: '  for (const path of []) {',
+    expectSamples: ['S27-f-param-stale-bites'],
+  },
+  {
+    id: 'M19-f-derived-enum-loop-gone',
+    why: '把"契约每枚 Admin*State 都要有归属"的派生循环换成空数组：新枚举没人对账也不响',
+    from: '  for (const enumName of derivedStateEnums) {',
+    to: '  for (const enumName of []) {',
+    expectSamples: ['S26-f-enum-unpaired-bites', 'S30-f-enum-renamed-bites'],
+  },
+  {
+    id: 'M20-f-paired-enum-loop-gone',
+    why: '把"清单登记的枚举在契约里还是不是枚举"换成空数组：清单自己过期就看不见',
+    from: '  for (const enumName of pairedEnums) {',
+    to: '  for (const enumName of []) {',
+    expectSamples: ['S30-f-enum-renamed-bites'],
+  },
+  {
+    id: 'M21-f-subset-loop-gone',
+    why: '把子集路由（真子集 + 点名例外）那一整段换成空数组：响应侧多出一格没人问"为什么筛不了"',
+    from: '  for (const [path, recordName, enumName, extras] of ADMIN_PARAM_SUBSET_PAIRS) {',
+    to: '  for (const [path, recordName, enumName, extras] of []) {',
+    expectSamples: ['S31-f-subset-extra-value-bites'],
+    // 地板补上第三条清单之后，这一刀在**现网代码**上就会自己响（修前不会：见 `f-floor-before-after.txt`，
+    // 那一版打印的是"15/15 项对账"——分母跟着漏掉的这一段一起缩，正是本卡的"自我调适分母"族）。
+    collateral: ['S1-pristine', 'S10-greenfield-skip', 'S13-blind-spots-named'],
+  },
+  {
+    id: 'M22-f-unresolvable-ref-guard-gone',
+    why: '摘掉"$ref 指向不存在的位置"那一格：引用悬空就此退回"没得比"（resolveSchema 只剩 return null）',
+    from: "  if (!node) fail(problems, 'STATE_DOMAIN_UNRESOLVABLE',",
+    to: "  if (!node) return null\n  if (!node && false) fail(problems, 'STATE_DOMAIN_UNRESOLVABLE',",
+    expectSamples: ['S32-f-dangling-ref-bites'],
+  },
 ]
 
 const results = []
@@ -231,12 +318,17 @@ try {
     writeWithRetry(TARGET, Buffer.from(mutate(ORIGINAL.toString('utf8'), mutant.from, mutant.to)))
     const run = runSelftest()
     const expectSkipped = mutant.expectSkipped ?? []
+    const collateral = mutant.collateral ?? []
     const expectedHit = mutant.expectSamples.filter((s) => run.failedSamples.includes(s))
     const skippedHit = expectSkipped.filter((s) => run.skippedSamples.includes(s))
     // 意外退出分母的样本也要算问题：一条样本"悄悄不适用"和"悄悄通过"是同一种腐坏。
     const unexpectedSkip = run.skippedSamples.filter((s) => !expectSkipped.includes(s) && s !== 'S8-response-ratchet-bites')
+    // "实报比预期多"同样是问题：一条变异打到了没打算打的地方，说明它不是一枚单点反向对照，
+    // 而"它让某些样本失效"这个事实也就无法用来证明**那一条判据**承重。顺带塌掉的样本要显式登记成 collateral。
+    const unexpectedFail = run.failedSamples.filter((s) => !mutant.expectSamples.includes(s) && !collateral.includes(s))
     const ok = run.exit !== 0 && expectedHit.length === mutant.expectSamples.length
-      && skippedHit.length === expectSkipped.length && unexpectedSkip.length === 0
+      && skippedHit.length === expectSkipped.length && unexpectedSkip.length === 0 && unexpectedFail.length === 0
+    const collateralHit = collateral.filter((s) => run.failedSamples.includes(s))
     results.push({
       id: mutant.id,
       ok,
@@ -244,11 +336,16 @@ try {
       detected: run.failedSamples,
       expected: mutant.expectSamples,
       skipped: run.skippedSamples,
+      unexpectedFail,
+      unexpectedSkip,
     })
     console.log(
       `${ok ? '✔' : '✘'} ${mutant.id}｜selftest exit=${run.exit}｜预期失效样本 ${mutant.expectSamples.join(',') || '（无）'}`
       + `${expectSkipped.length ? `｜预期退出分母 ${expectSkipped.join(',')}` : ''}｜实报 ${run.failedSamples.join(',') || '（无）'}`
       + `${run.skippedSamples.length ? `／跳过 ${run.skippedSamples.join(',')}` : ''}`
+      + `${collateralHit.length ? `｜顺带塌掉（已登记 collateral）${collateralHit.join(',')}` : ''}`
+      + `${unexpectedFail.length ? `｜⚠ 未登记的失效样本 ${unexpectedFail.join(',')}` : ''}`
+      + `${unexpectedSkip.length ? `｜⚠ 未登记的退出分母 ${unexpectedSkip.join(',')}` : ''}`
     )
     for (const line of run.out.split('\n').filter((l) => l.startsWith('✘'))) console.log(`      ${line}`)
     restore()
