@@ -162,8 +162,13 @@ INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_col
         const dir = join(root, 'case');
         rmSync(dir, { recursive: true, force: true });
         cpSync(DEFAULT_MIGRATION_DIR, dir, { recursive: true });
-        const fixtureFile = join(dir, 'V99__selftest_case.sql');
-        const append = (sql) => { writeFileSync(fixtureFile, sql, { flag: 'a' }); };
+        // 夹具文件按"复制出来的下一个版本号"命名，而不是写死 V99 —— 写死会让每个用例都额外
+        // 背一条 FLYWAY_SEQUENCE（版本从 V23 跳到 V99）的噪音，看起来像判据在报别的东西。
+        const usedVersions = readdirSync(dir).filter((n) => /^V\d+__.*\.sql$/.test(n))
+            .map((n) => Number(/^V(\d+)__/.exec(n)[1]));
+        const tag = `V${Math.max(...usedVersions) + 1}`;
+        const fixtureFile = join(dir, `${tag}__selftest_case.sql`);
+        const append = (sql) => { writeFileSync(fixtureFile, sql.replaceAll('V99', tag), { flag: 'a' }); };
         const rw = {
             touched: '',
             // 把真实登记行里的 append_only 由 1 改 0：行形状取自 V3__schema_catalog.sql 的 10 列顺序

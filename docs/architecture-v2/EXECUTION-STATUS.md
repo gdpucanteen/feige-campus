@@ -844,3 +844,54 @@ Maven 3.9.16 `-o`）。§21 那句"本轮未重跑"按原样留着不涂改，�
   X-19 只在采集器与 Prometheus API 上取证，没有在生产侧验证；`feige-v2` 那三个容器停在原地，
   下一个人接手时的状态就是本节第一段写的那个状态。
 
+## 26. 2026-09-21 L8 第十轮（X-15② 收口）：三条门禁的 `--selftest` 从"空旗标"变成真自证，过程中抓出门禁自己的一处误报
+
+X-15 的 ② 是 L8 自己欠的：`assert-v2-only` / `check-schema-catalog` / `check-contract-sync`
+三条门禁**根本不解析 `--selftest`** —— 带不带这个旗标，输出逐字节相同、都 exit 0。
+"这个门禁有自证"于是是一句没有判据的话（台账 §20 就被这个形状骗过一次）。本轮把三条都补成真的。
+
+| 门禁 | 判据构成 | 断言数 | 变异自证 |
+|---|---|---|---|
+| `assert-v2-only` | 9 条规则各一个坏样本 + 干净对照 + "每条规则都必须有坏样本"的覆盖对账 + 豁免按文件生效 | 22 | 把 V1_ROUTE / LEGACY_QUEUE 的正则换成永不自匹配 → 分别 exit=1 并点名该规则 |
+| `check-schema-catalog` | 真实迁移集复制到 Temp 做对照（必须 0 违规）+ 14 类定向破坏端到端必报红并点名 | 15 | 把 TENANT_COLUMN / PII_UNDECLARED / FLYWAY_SEQUENCE 三条判据各自改成 `if (false) fail(...)`（**全量替换**，TENANT_COLUMN 有两个调用点）→ 三种腐烂各自让 selftest 报 1 项红并 exit=1 |
+| `check-contract-sync` | 三方一致对照 + 9 类破坏 + 12 个解析器钉子 | 23 | 去掉 SPRING_MAPPING 的 Delete / 改坏 normalizePath / stripComments 原样返回 → 分别报 1 / 4 / 2 项红 |
+
+合计 **60 项断言**，三条 `--selftest` 全绿；`check-gate-runtime` 里"没有真的 `--selftest`"
+这一类**从 3 条降到 0 条**（总条数仍 6，剩下的是"有 selftest 而 CI 没跑它"与"作业不装依赖"，
+都要动 `.github/workflows/**` —— 不在 L8 可写清单，属 X-15①/X-12）。
+
+- **顺带抓出门禁自己的一个真误报（这是本轮最值钱的产出）**：`LEGACY_BUILD_TASK` 的正则写的是
+  `cd\s+server\b`，而 `\b` 在 `server` 后面遇到 `-` 也算边界 ⇒ **`cd server-v2`
+  （V2 自己的构建目录）会被判成"CI 仍指向旧后端任务"**。同类问题在 `module>feige-web\b`。
+  改成 `(?![\w-])`，两个方向各留用例（`cd server` 响 / `cd server-v2` 不响）。
+  今天没炸只是因为仓里暂时没人写 `cd server-v2` —— 一旦有人写，V2-only 门禁就红在合法代码上，
+  而这种红最容易被人直接改成豁免。**是干净对照把它逼出来的**：我先写的正例失败了，
+  才去读正则发现判据本身错了。
+- **两处实现选择上的取舍，记下来免得下一个人以为可以照抄**：
+  **(a)** 没有给任何门禁加"环境变量旁路"。`check-contract-sync` 的 `loadContract` 有
+  "解析到 <100 个操作就抛错"的下限，把它做成可调等于给门禁装后门；改成给
+  `collectClientSide(roots)` / `collectBackendSide(backendRoot)` 加**参数默认值**，
+  生产路径仍读模块常量。`check-schema-catalog` 反过来确实用了 `V2_MIGRATION_DIR` 注入，
+  因为它要的是"真实迁移集"整体，只能整目录换 —— 这条写在文件注释里，不设该变量时行为不变。
+  **(b)** 断言条数**由计数器给出，不写死在结论文案里**（写死的数字每加一个用例就变谎话）。
+- **我自己在这轮里被自己的判据纠正三次**，都留下痕迹：夹具最初写成单行 `CREATE TABLE`，
+  被 `parseCreateTables` 要求的 `\n)\s*ENGINE` 形状挡在门外 ⇒ 14 类破坏里 9 类
+  "确实报红了，但点的不是预期的名"；`joinPaths` 我以为绝对值会覆盖前缀（实际是 Spring 的
+  拼接语义，实现没错、我的期望错）；`extractClientCalls` 我直接单测时忘了生产路径是先
+  `stripComments` 再调它，那样测不到真链路。**结论同一条**：断言必须是"点名该规则"，
+  只判"变红"的话夹具没进判据也能绿。这条不是修辞 —— 把 `TENANT_COLUMN` 判据改成 `if (false)` 之后，
+  整个 selftest **仍然是红的**（夹具同时触发别的规则，退出码照样非 0），
+  只有"点名该规则"这一半断言把它抓出来（`exit=1 点名=false`）。若当时写的是"必须变红"，
+  这条判据坏了都不会有人知道。
+- **回归验收（都实跑）**：三个门禁的 **bare 输出与各自 HEAD 版本逐字节相同**
+  （用 `git show HEAD:… > scripts/v2/head-*.tmp.mjs` 对跑后删除）⇒ 参数化/抽函数没有改变判据；
+  三个 `.mjs` 的索引 blob 均无 `\r`；自证夹具全部落系统 Temp 且跑完删除（复扫 0 残留）；
+  变异 harness 用后即删，没往仓库树里留文件。
+- **本轮仍未**：三条新 selftest 都还没有任何 CI 作业调用它们（①③，卡在 workflows 不可写）；
+  `check-contract-sync` 的 selftest 只覆盖到 A/B 两侧的收集器与解析器，
+  `main()` 里那四条棘轮（`CONTRACT_UNCONSUMED` / `STALE_ALLOWLIST` /
+  `BACKEND_COVERAGE_REGRESSION` / `RESPONSE_DRIFT_REGRESSION`）与 D/E 请求响应体对账
+  **没有坏样本**，原因写在文件注释里（要测得先把 100 操作下限做成可调）；
+  `check-schema-catalog` 的 23 条规则里覆盖 14 条，未覆盖的 9 条逐名写在文件头。
+
+
