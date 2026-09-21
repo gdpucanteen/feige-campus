@@ -115,7 +115,7 @@ class AdminReadModelIT {
         // 他校角色：漏掉 tenant_id 谓词就会串校
         insertMembership(account, OTHER_TENANT, "PLATFORM_ADMIN", T0.minusSeconds(86400), null);
 
-        AdminRow row = onlyRow(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "user", null, 50)
+        AdminRow row = onlyRow(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "user", null, 50, AdminReadGateway.AdminFilter.none())
                 .items(), account);
 
         assertThat(field(row, "role")).as("取最早授予的现役角色，而不是最新一次授权")
@@ -131,7 +131,7 @@ class AdminReadModelIT {
         jdbc.update("UPDATE account SET phone_hmac_index = ? WHERE id = ?",
                 "a".repeat(64), bytes(account));
 
-        AdminRow row = onlyRow(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "user", null, 50)
+        AdminRow row = onlyRow(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "user", null, 50, AdminReadGateway.AdminFilter.none())
                 .items(), account);
 
         assertThat(row.maskedFieldNames()).containsExactly("phone");
@@ -148,7 +148,7 @@ class AdminReadModelIT {
         jdbc.update("INSERT INTO account (id, home_school_id, display_name, created_at, updated_at)"
                 + " VALUES (?, NULL, '未绑校', ?, ?)", bytes(unbound), utc(T0), utc(T0));
 
-        List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "user", null, 50)
+        List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "user", null, 50, AdminReadGateway.AdminFilter.none())
                 .items();
 
         assertThat(rows).extracting(row -> row.recordId()).contains(mine).doesNotContain(theirs, unbound);
@@ -163,7 +163,7 @@ class AdminReadModelIT {
         PublicId legacy = insertContent(false);
 
         AdminRow row = onlyRow(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "content",
-                null, 50).items(), withFact);
+                null, 50, AdminReadGateway.AdminFilter.none()).items(), withFact);
         assertThat(field(row, "submittedAt"))
                 .as("通用行的时刻字段是 UTC 挂钟的 LocalDateTime 字符串（契约 DateTimeRfc3339 由交付层加 Z）")
                 .isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(600), ZoneOffset.UTC).toString());
@@ -175,7 +175,7 @@ class AdminReadModelIT {
         assertThat(field(row, "boardId")).as("无板块的行读回 null，交付层省略字段").isNull();
 
         AdminRow legacyRow = onlyRow(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "content",
-                null, 50).items(), legacy);
+                null, 50, AdminReadGateway.AdminFilter.none()).items(), legacy);
         assertThat(field(legacyRow, "submittedAt"))
                 .as("V22 之前的历史行没有送审事实：读回 null，交付层据此省略字段而不是补一个假时间")
                 .isNull();
@@ -193,7 +193,7 @@ class AdminReadModelIT {
         PublicId secondhand = insertSecondhandOrder(buyer, seller);
         PublicId errand = insertErrandOrder(rider, publisher);
 
-        List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order", null, 20)
+        List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order", null, 20, AdminReadGateway.AdminFilter.none())
                 .items();
 
         assertThat(rows).extracting(AdminRow::recordId).contains(secondhand, errand);
@@ -222,18 +222,18 @@ class AdminReadModelIT {
         insertErrandOrder(PublicId.random(), PublicId.random());
 
         CursorPage<AdminRow> page = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order",
-                null, 1);
+                null, 1, AdminReadGateway.AdminFilter.none());
         assertThat(page.items()).hasSize(1);
         assertThat(page.hasMore()).as("库里至少还有第二行：limit+1 的探查必须生效").isTrue();
         assertThat(page.nextCursor()).isEqualTo(page.items().get(0).recordId().value());
 
-        List<AdminRow> ordered = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order", null, 50)
+        List<AdminRow> ordered = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order", null, 50, AdminReadGateway.AdminFilter.none())
                 .items();
         assertThat(ordered).extracting(row -> row.recordId().value()).as("keyset 的排序方向必须与游标谓词同向")
                 .isSorted();
         PublicId earliest = ordered.get(0).recordId();
         List<AdminRow> afterCursor = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order",
-                earliest, 50).items();
+                earliest, 50, AdminReadGateway.AdminFilter.none()).items();
         assertThat(afterCursor).extracting(AdminRow::recordId).doesNotContain(earliest).contains(first, second);
     }
 
@@ -243,7 +243,7 @@ class AdminReadModelIT {
         PublicId mine = insertSecondhandOrder(PublicId.random(), PublicId.random());
         PublicId theirs = insertSecondhandOrder(OTHER_TENANT, PublicId.random(), PublicId.random());
 
-        assertThat(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order", null, 50).items())
+        assertThat(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "order", null, 50, AdminReadGateway.AdminFilter.none()).items())
                 .extracting(AdminRow::recordId).contains(mine).doesNotContain(theirs);
     }
 
@@ -251,7 +251,7 @@ class AdminReadModelIT {
     @DisplayName("未登记的 subjectType 响亮失败：不返回空页（空页看起来像\"这所学校没有数据\"）")
     void unknownSubjectFailsLoudly() {
         assertThatThrownBy(() -> read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "secrets",
-                null, 10))
+                null, 10, AdminReadGateway.AdminFilter.none()))
                 .isInstanceOf(V2Exception.class)
                 .extracting(failure -> ((V2Exception) failure).errorCode())
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -278,7 +278,7 @@ class AdminReadModelIT {
 
         for (String subject : subjects) {
             String label = subject;
-            assertThatCode(() -> read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), subject, null, 10))
+            assertThatCode(() -> read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), subject, null, 10, AdminReadGateway.AdminFilter.none()))
                     .as("列表查询在真库上跑不通：" + label).doesNotThrowAnyException();
             assertThatCode(() -> read.exportBatch(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), subject,
                     null, 10)).as("导出批次在真库上跑不通：" + label).doesNotThrowAnyException();
@@ -657,4 +657,26 @@ class AdminReadModelIT {
         ByteBuffer buffer = ByteBuffer.wrap(raw);
         return new UUID(buffer.getLong(), buffer.getLong());
     }
+    @Test
+    @DisplayName("state 过滤真下推到 SQL：同一租户里 PUBLISHED 与 DRAFT 不再互相冒充")
+    void stateFilterNarrowsOnRealDatabase() {
+        long tenant = 7411L;
+        insertContent(tenant, "PUBLISHED", T0.minusSeconds(60), null);
+        insertContent(tenant, "DRAFT", T0.minusSeconds(50), null);
+        insertContent(tenant, "UNDER_REVIEW", T0.minusSeconds(40), null);
+
+        List<AdminRow> published = read.list(AdminReadGateway.TenantScoped.self(tenant, OPERATOR), "content",
+                null, 20, new AdminReadGateway.AdminFilter("PUBLISHED")).items();
+        assertThat(published).extracting(AdminRow::state).containsExactly("PUBLISHED");
+        assertThat(read.list(AdminReadGateway.TenantScoped.self(tenant, OPERATOR), "content", null, 20,
+                AdminReadGateway.AdminFilter.none()).items()).hasSize(3);
+
+        assertThatThrownBy(() -> read.list(AdminReadGateway.TenantScoped.self(tenant, OPERATOR), "course",
+                null, 20, new AdminReadGateway.AdminFilter("PUBLISHED")))
+                .as("course 表上没有 state 列：收下参数返回全量就是一个假筛选")
+                .isInstanceOf(V2Exception.class)
+                .extracting(failure -> ((V2Exception) failure).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
 }

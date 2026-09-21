@@ -71,7 +71,7 @@ class V2AdminReadControllerTest {
     @Test
     @DisplayName("七条类型化路由全部 200：行视图按契约字段名直出（id/name/state/sortIndex 等）")
     void typedRoutesAnswerWithContractFieldNames() throws Exception {
-        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt()))
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
 
         for (String path : TYPED_PATHS) {
@@ -94,7 +94,7 @@ class V2AdminReadControllerTest {
     @Test
     @DisplayName("租户谓词来自服务端上下文：调用服务的 ActiveTenant 恒为令牌租户，路径写不进 schoolId")
     void tenantPredicateComesFromServerContext() throws Exception {
-        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt()))
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
 
         mvc.perform(get("/api/v2/admin/users?cursor=&limit=50")
@@ -102,7 +102,8 @@ class V2AdminReadControllerTest {
                 .andExpect(status().isOk());
 
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
-        org.mockito.Mockito.verify(adminQueries).listWithinTenant(actor.capture(), eq("user"), any(), eq(50));
+        org.mockito.Mockito.verify(adminQueries).listWithinTenant(actor.capture(), eq("user"), any(), eq(50),
+                eq(AdminReadGateway.AdminFilter.none()));
         org.assertj.core.api.Assertions.assertThat(actor.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
     }
 
@@ -247,4 +248,34 @@ class V2AdminReadControllerTest {
                     com.feige.v2.kernel.id.PublicId right) { return false; }
         };
     }
+    @Test
+    @DisplayName("GET /announcements?state=DRAFT：state 穿进服务层的过滤器，不再收下就丢")
+    void announcementsThreadStateIntoFilter() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(java.util.List.of(), null, false));
+
+        mvc.perform(get("/api/v2/admin/announcements?state=DRAFT")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<AdminReadGateway.AdminFilter> filter =
+                ArgumentCaptor.forClass(AdminReadGateway.AdminFilter.class);
+        org.mockito.Mockito.verify(adminQueries)
+                .listWithinTenant(any(), eq("announcement"), any(), anyInt(), filter.capture());
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().state()).isEqualTo("DRAFT");
+    }
+
+    @Test
+    @DisplayName("GET /boards（契约本来就没有 state 参数）：下的是「不参与查询」，不是替调用方猜一个")
+    void boardsPassEmptyFilter() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(java.util.List.of(), null, false));
+
+        mvc.perform(get("/api/v2/admin/boards").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        org.mockito.Mockito.verify(adminQueries).listWithinTenant(any(), eq("board"), any(), anyInt(),
+                org.mockito.ArgumentMatchers.eq(AdminReadGateway.AdminFilter.none()));
+    }
+
 }

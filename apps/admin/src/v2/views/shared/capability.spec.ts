@@ -76,11 +76,17 @@ describe('服务端能力登记表', () => {
     for (const key of [
       'GET /api/v2/admin/users#keyword', 'GET /api/v2/admin/users#verification',
       'GET /api/v2/admin/contents#state', 'GET /api/v2/admin/orders#bizType',
-      'GET /api/v2/admin/announcements#state', 'GET /api/v2/admin/pages#state',
-      'GET /api/v2/admin/activities#state', 'GET /api/v2/admin/courses#keyword',
-      'GET /api/v2/admin/ratings#state', 'GET /api/v2/admin/feedback#state',
+      'GET /api/v2/admin/courses#keyword',
     ]) {
       expect(capabilityGap(key)?.kind, key).toBe('filter')
+    }
+    // 另一半：C4 切片一已把这五条 state 筛选接进 SQL，条目留着就等于页面还在本地筛。
+    for (const key of [
+      'GET /api/v2/admin/announcements#state', 'GET /api/v2/admin/pages#state',
+      'GET /api/v2/admin/activities#state', 'GET /api/v2/admin/ratings#state',
+      'GET /api/v2/admin/feedback#state',
+    ]) {
+      expect(capabilityGap(key), `${key} 服务端已参与查询，条目必须整条删除`).toBeUndefined()
     }
   })
 

@@ -15,7 +15,25 @@ import com.feige.v2.kernel.pagination.CursorPage;
  */
 public interface AdminReadGateway {
 
-    CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit);
+    CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit,
+                              AdminFilter filter);
+
+    /**
+     * 列表过滤条件；{@code null} 值 = 该参数不参与查询。<b>端口故意不给"无过滤"留默认重载</b>：
+     * 新调用方漏传过滤器应当是编译错误，而不是又一次"契约收了参数、SQL 把它丢了"——
+     * 那种缺席在 C4 之前是管理端列表的常态（能力登记表里那八条 {@code filter} 登记就是它）。
+     *
+     * <p>{@code state} 能否生效由网关按 subject 判定：只有该 subject 的 state 是真实列时才落进
+     * WHERE；{@code board}（由 active 位推导）与 {@code course}（表上没有该列）拿到非空 state 会
+     * <b>响亮拒绝</b>，绝不静默返回全量。列表页按"服务端筛没筛"决定要不要撤掉本地筛选，
+     * 静默忽略等于造出一个"看起来在筛"的假页面。
+     */
+    record AdminFilter(String state) {
+
+        public static AdminFilter none() {
+            return new AdminFilter(null);
+        }
+    }
 
     /**
      * 已登记的 subjectType 全集。

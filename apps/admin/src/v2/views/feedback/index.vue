@@ -111,7 +111,7 @@
  *    因此本页只提供一个「结单」动作，不做"已解决/已驳回"两个看起来不同的按钮。
  * 受理只对 OPEN 工单开放；结单对 OPEN 与 IN_PROGRESS 开放（服务端终审）。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listFeedback, replyFeedback } from '../../api/admin'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
@@ -143,6 +143,9 @@ const list = useCursorList<FeedbackRow, { state?: Schemas['Feedback']['state'] }
   local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
   localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
 })
+
+/** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
+watch(stateFilter, () => void list.reload())
 
 function asRow(row: unknown): FeedbackRow {
   return row as FeedbackRow

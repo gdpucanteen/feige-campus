@@ -34,6 +34,9 @@ export interface CapabilityGap {
 }
 
 const GAPS: CapabilityGap[] = [
+  // C4 切片一已把公告/页面/活动/评价/反馈五条 state 筛选接进 SQL（AdminReadGateway.AdminFilter），
+  // 对应条目按本文件的规矩整条删除；contents、orders、users、courses 四条还在下面，
+  // 因为它们的参数不止 state 一个（reviewOnly / bizType / verification / keyword）。
   {
     // 台账 §41：会话吊销与版主授予/回收已装配（各落一行 operation_audit），三条登记同步摘掉。
     key: 'POST /api/v2/admin/users#RESET_CREDENTIAL',
@@ -145,40 +148,10 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminReadController#contents → AdminQueryService.listWithinTenant',
   },
   {
-    key: 'GET /api/v2/admin/announcements#state',
-    kind: 'filter',
-    notice: '公告状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#announcements → announcementsView(不带 state)',
-  },
-  {
-    key: 'GET /api/v2/admin/pages#state',
-    kind: 'filter',
-    notice: '页面模板状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#pages → pagesView(不带 state)',
-  },
-  {
-    key: 'GET /api/v2/admin/activities#state',
-    kind: 'filter',
-    notice: '活动状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#activities → activitiesView(不带 state)',
-  },
-  {
     key: 'GET /api/v2/admin/courses#keyword',
     kind: 'filter',
     notice: '课程关键字筛选服务端不参与查询，本页只做本地筛选',
     evidence: 'V2AdminReadController#courses → coursesView(不带 keyword)',
-  },
-  {
-    key: 'GET /api/v2/admin/ratings#state',
-    kind: 'filter',
-    notice: '评价状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#ratings → ratingsView(不带 state)',
-  },
-  {
-    key: 'GET /api/v2/admin/feedback#state',
-    kind: 'filter',
-    notice: '反馈工单状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#feedback → feedbacksView(不带 state)',
   },
   {
     key: 'GET /api/v2/admin/orders#bizType',

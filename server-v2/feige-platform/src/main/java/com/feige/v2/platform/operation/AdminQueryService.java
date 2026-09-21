@@ -62,13 +62,15 @@ public final class AdminQueryService {
      * <p>即使平台管理员调这个入口也只看到本校，要看跨校必须显式使用 {@link #crossTenantStats}。
      */
     public CursorPage<AdminReadGateway.AdminRow> listWithinTenant(ActiveTenant tenant, String subjectType,
-                                                                  PublicId cursor, int limit) {
+                                                                  PublicId cursor, int limit,
+                                                                  AdminReadGateway.AdminFilter filter) {
         Objects.requireNonNull(tenant, "tenant");
         requireSubject(subjectType);
         requirePaging(limit);
+        Objects.requireNonNull(filter, "filter");
         AdminReadGateway.TenantScoped scope = AdminReadGateway.TenantScoped.self(tenant.tenantId(),
                 tenant.actorId());
-        return read.list(scope, subjectType, cursor, limit);
+        return read.list(scope, subjectType, cursor, limit, filter);
     }
 
     /**

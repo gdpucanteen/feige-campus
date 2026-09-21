@@ -13,15 +13,22 @@ import { createGlobalConfig } from '@/test/mount-helper'
 import { capabilityGap } from './capability'
 
 const PAGE_GAPS: ReadonlyArray<{ dir: string; key: string; note: string }> = [
-  { dir: 'activities', key: 'GET /api/v2/admin/activities#state', note: '不按 state' },
-  { dir: 'announcements', key: 'GET /api/v2/admin/announcements#state', note: '不按 state' },
   { dir: 'content-review', key: 'GET /api/v2/admin/contents#state', note: '不按 state' },
   { dir: 'courses', key: 'GET /api/v2/admin/courses#keyword', note: '不按 keyword' },
-  { dir: 'feedback', key: 'GET /api/v2/admin/feedback#state', note: '不按 state' },
   { dir: 'orders', key: 'GET /api/v2/admin/orders#bizType', note: '不按 bizType/state' },
-  { dir: 'page-release', key: 'GET /api/v2/admin/pages#state', note: '不按 state' },
-  { dir: 'ratings', key: 'GET /api/v2/admin/ratings#state', note: '不按 state' },
   { dir: 'users', key: 'GET /api/v2/admin/users#keyword', note: '不按 keyword' },
+]
+
+/**
+ * C4 切片一之后反向成立的另一半：已经接进 SQL 的五条筛选，条目必须不在册、页面不得再挂本地谓词，
+ * 而且**换筛选要真的重新打服务端**——少这一条断言，把下拉框接成摆设也能全绿。
+ */
+const SERVER_FILTERED: ReadonlyArray<{ dir: string; key: string; api: string; state: string }> = [
+  { dir: 'activities', key: 'GET /api/v2/admin/activities#state', api: 'listActivities', state: 'PUBLISHED' },
+  { dir: 'announcements', key: 'GET /api/v2/admin/announcements#state', api: 'listAnnouncements', state: 'PUBLISHED' },
+  { dir: 'feedback', key: 'GET /api/v2/admin/feedback#state', api: 'listFeedback', state: 'OPEN' },
+  { dir: 'page-release', key: 'GET /api/v2/admin/pages#state', api: 'listPages', state: 'PUBLISHED' },
+  { dir: 'ratings', key: 'GET /api/v2/admin/ratings#state', api: 'listRatings', state: 'PENDING' },
 ]
 
 const mockAdminApi = {
@@ -70,6 +77,27 @@ describe('本地筛选开关（登记表驱动）', () => {
     expect(wrapper.vm.LOCAL_FILTER).toBe(true)
     expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
     expect(wrapper.vm.list.localNote.value).toContain(note)
+    wrapper.unmount()
+  })
+
+  it.each(SERVER_FILTERED)('$dir：登记条目已摘、本地谓词已撤', ({ key }) => {
+    expect(capabilityGap(key), '条目还在册 = 页面会退回本地筛').toBeUndefined()
+  })
+
+  it.each(SERVER_FILTERED)('$dir：换 state 会带着参数重新打服务端', async ({ dir, api, state }) => {
+    const mod = await import(`../${dir}/index.vue`)
+    const wrapper = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    const apiFn = mockAdminApi[api as keyof typeof mockAdminApi]
+    const calls = apiFn.mock.calls.length
+    expect(wrapper.vm.LOCAL_FILTER).toBe(false)
+    expect(wrapper.vm.list.localNote.value, '不该再有本地筛选口径').toBe('')
+
+    wrapper.vm.stateFilter = state
+    await flushPromises()
+
+    expect(apiFn.mock.calls.length, '换筛选没重新打服务端 = 下拉框是摆设').toBe(calls + 1)
+    expect(apiFn).toHaveBeenLastCalledWith(expect.objectContaining({ state }))
     wrapper.unmount()
   })
 })

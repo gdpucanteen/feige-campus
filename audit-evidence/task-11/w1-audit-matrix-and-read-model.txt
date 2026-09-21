@@ -474,3 +474,55 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
     真要提供的是"下次登录强制改密"，需要契约与产品口径。
   - 校级管理员点"授予版主"→ 403（管理角色须平台管理员签发）：权限判定，不属能力登记表，
     按钮级角色门不在本页。
+
+
+[12] 续作轮 VI（§45）：五条 state 筛选进 SQL（端口/网关/服务/交付面/页面五层一起切）
+     scratch 树 HEAD=a4dc0731 + 显式 35 文件清单
+================================================================================
+
+[12.1] AdminFilter 的形状与判定（不是名单，是结构）
+  端口：list(scope, subjectType, cursor, limit, AdminFilter filter)，**没有"无过滤"的默认重载**。
+  网关：statePredicate -> 非空 state 且 spec.state() != F_STATE 时抛 VALIDATION_FAILED；
+        否则 F_STATE.eq(wanted.trim())，挂在 tenantPredicate 之后、游标谓词之前。
+  两种非列 state 投影（这就是"为什么不能一律下推"的事实源）：
+    JooqAdminReadGateway.java:89   NO_STATE = DSL.val("-")        course / course_material 表上没这列
+    JooqAdminReadGateway.java:109  BOARD_STATE = ...               board 的 state 由 active 位推导
+  交付面：page(subjectType, cursor, limit, state, request) 统一把空白折成"不参与查询"；
+          contents / users / orders 三条本轮显式传 AdminFilter.none()（还压着第二个参数，见 §45.1）。
+
+[12.2] 新增用例与分母
+  feige-infrastructure  JooqAdminReadGatewayTest
+    + stateFilterBecomesOneEqualityPredicate          WHERE 里出现 `state` = ?，绑定是被 trim 的值
+    + stateFilterRefusesSubjectsWithoutRealStateColumn course / board 各一发，且 db.executed() 为空（拒绝在打库前）
+  feige-platform        AdminTenantScopeTest + stateFilterNeverWidensScope
+    带 ACTIVE 只回本校那行；带 REVOKED 是空集，不是"退化成全量"。
+  feige-web             V2AdminReadControllerTest
+    + announcementsThreadStateIntoFilter  ?state=DRAFT -> 服务层收到 AdminFilter("DRAFT")
+    + boardsPassEmptyFilter               契约没有该参数的路由下的是 none()，不是替调用方猜
+  feige-bootstrap       AdminReadModelIT + stateFilterNarrowsOnRealDatabase（真 MySQL 8.4）
+    种 PUBLISHED / DRAFT / UNDER_REVIEW 三行 -> state=PUBLISHED 只回 1 行、none() 回 3 行、
+    course 带筛选抛 VALIDATION_FAILED。18/18，58.88s。
+
+[12.3] 变异：撤掉页面那行 watch
+  $ python 把 announcements/index.vue 的 watch(stateFilter, () => void list.reload()) 换成注释
+  FAIL src/v2/views/shared/local-filter-gating.spec.ts > 'announcements'：换 state 会带着参数重新打服务端
+  AssertionError: 换筛选没重新打服务端 = 下拉框是摆设: expected 1 to be 2
+  还原后：Test Files 1 passed / Tests 18 passed。
+  ⇒ 这一发是本轮最需要的：**既有页面用例对"少一次 refetch"完全无感**（谓词摘了、行数也没变），
+    如果不加这条反向断言，切完的筛选就是个点了没反应的摆设，而且全绿。
+
+[12.4] 两处自伤（都红过，都是被自己的用例逮住的）
+  a) 全量 replace 把同文件里 courses 那条合法断言一起改了：
+     FAIL import-and-verdict.spec.ts > 课程列表与导入页（V2） > 首屏带 keyword 参数并声明本地筛选
+     AssertionError: expected '' to contain '本地筛选'      （courses#keyword 仍在册，本该有口径）
+     → 复原该行；此后逐文件数命中数，不写无 count 断言的 replace。
+  b) 块尾锚点 '  })\n' 匹配到 '    })' 内部，activities 用例被换掉一半、尾巴悬空：
+     Error: Transform failed with 1 error: readonly-queues.spec.ts:144:20:
+     ERROR: "await" can only be used inside an "async" function
+     → 手工删悬空段；锚点要么带 '\n' 行首，要么按括号深度数。
+
+[12.5] 门禁
+  全 reactor 1641 例 0 失败 0 错（platform 151 / infrastructure 645 / web 406 / bootstrap 103）；
+  SpotBugs 10 模块 0 条 + feige-platform 2 条（HEAD 自带的 AiApplicationService$AiUsagePage，AI 域不在名下）；
+  vitest 101 文件 1550 例、vue-tsc --noEmit 干净；
+  check-contract-sync 未登记差异 0；check-java-quotes suspects = 0。
