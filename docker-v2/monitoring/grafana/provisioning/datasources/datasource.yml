@@ -1,6 +1,11 @@
 apiVersion: 1
 datasources:
   - name: feige-v2-prometheus
+    # uid 必须显式钉住：文件供给的数据源不写 uid 时，Grafana 会**随机生成**一个
+    # （实测 11.3.0 给的是 PDC5B3943CDE588B9），而 dashboards/v2-overview.json 里 9 个面板
+    # 的 15 条查询全都写死 `datasource.uid: feige-v2-prometheus` ⇒ 全部报 "Data source not found"，
+    # 切换窗口看的是这块屏。改任何一侧都要同步：门禁 R7 逐条核对（scripts/v2/check-metric-emission.mjs）。
+    uid: feige-v2-prometheus
     type: prometheus
     access: proxy
     url: http://prometheus:9090

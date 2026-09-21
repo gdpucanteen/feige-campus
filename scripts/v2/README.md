@@ -28,7 +28,7 @@ $p   = "C:\path\to\scripts\v2\verify-deploy.ps1"
 | `check-schema-catalog.mjs` | （Task 3 交付）解析迁移 SQL 校验 schema_catalog 登记完整性 | 否 |
 | `check-contract-sync.mjs` | 契约双向门禁：A=openapi 权威路由表 / B=前端 src/v2 实调路径 / C=后端 `@*Mapping` 三侧对账，外加 D 请求体字段、E 响应体字段分量对账与漂移棘轮 | 否 |
 | `check-sql-shape.mjs` | jOOQ 语句形状门禁：`ON DUPLICATE KEY UPDATE` 里**不限定的自引用列**（MySQL 8.0.19+ 因 jOOQ 的 `AS excluded` 行别名报 ERROR 1052，而 MockConnection 形状断言看不出）；`--self-test` 跑 fixtures 自证判别力 | 否 |
-| `check-metric-emission.mjs` | 指标名 ↔ 发射点对账门禁：把 OBSERVABILITY 正文、`docker-v2/` 告警与看板、`k8s-v2/` 的 PrometheusRule、`lib/observe-gates.ps1` 门禁表里点名的每个 `feige_v2_*`/`rabbitmq_*` 名字，逐个回扫 `server-v2` 生产码的 Micrometer 注册点与 Pushgateway 脚本。R4 双向棘轮（清单外新缺口 / 基线过期）、R5（OBSERVABILITY §7 的逐名表 ↔ 基线）、R6（引用缺口的告警规则必须挂 `# INERT`，反之必须删标记）。`--dump` 逐名打印三个集合及出处；`--self-test` 在 `os.tmpdir()` 里造假仓自证每条规则都有牙 | 否 |
+| `check-metric-emission.mjs` | 指标名 ↔ 发射点对账门禁：把 OBSERVABILITY 正文、`docker-v2/` 告警与看板、`k8s-v2/` 的 PrometheusRule、`lib/observe-gates.ps1` 门禁表里点名的每个 `feige_v2_*`/`rabbitmq_*` 名字，逐个回扫 `server-v2` 生产码的 Micrometer 注册点与 Pushgateway 脚本。R4 双向棘轮（清单外新缺口 / 基线过期）、R5（OBSERVABILITY §7 的逐名表 ↔ 基线）、R6（引用缺口的告警规则必须挂 `# INERT`，反之必须删标记）、R7（Grafana 看板每条查询引用的 `datasource.uid` 必须在 provisioning 里显式声明——文件供给的数据源不写 uid 时 Grafana 随机发号，看板全报 "Data source not found"）、R8（`prometheus.yml` 的抓取目标主机名/端口、`rule_files` glob、Grafana 的 provider path 与数据源 url，逐条对上 `docker-v2/docker-compose.yml` 的服务与挂载——这类断裂不会让 promtool 或 `/-/ready` 报错）。`--dump` 逐名打印三个集合及出处；`--self-test` 在 `os.tmpdir()` 里造假仓自证每条规则都有牙（含"改发射名""删数据源 uid 行"两类变异自证） | 否 |
 | `lib/observe-gates.ps1` | 观察窗口门禁表（6 条 PromQL）+ 三态判据 `Resolve-V2ObservationSample`：PASS / FAIL / **NODATA**（空向量、缺 `data`、非有限数都算 NODATA，不再当作通过）；`-SelfTest` 用 8 个样本自证 | 否 |
 
 ### blue-green-deploy.ps1 的真实语义

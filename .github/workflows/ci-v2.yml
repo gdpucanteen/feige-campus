@@ -92,6 +92,19 @@ jobs:
         run: |
           docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
             prom/prometheus:v2.54.0 test rules /m/tests/v2-alerts-test.yml
+      # rule_files 的 glob 指向没挂载的目录时，promtool 与 Prometheus 都**不报错**：
+      # 实测同一份 prometheus.yml，形状 A（glob 落空）只打印一行 SUCCESS 就退出 0，
+      # 形状 B（按 compose 布局挂载）才多出 "SUCCESS: 1 rule files found / 24 rules found"。
+      # 所以判据必须打在"rule files found"这行的计数上，且要按 docker-compose.yml 的挂载布局摆文件。
+      - name: 规则装载面非空（按 compose 挂载布局跑 promtool check config）
+        run: |
+          docker run --rm \
+            -v "$PWD/docker-v2/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/docker-v2/monitoring/rules:/etc/prometheus/rules:ro" \
+            --entrypoint promtool prom/prometheus:v2.54.0 check config /etc/prometheus/prometheus.yml \
+            | tee "$RUNNER_TEMP/config-check.txt"
+          grep -qE 'SUCCESS: [1-9][0-9]* rule files found' "$RUNNER_TEMP/config-check.txt"
+          grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/config-check.txt"
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁

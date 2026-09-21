@@ -173,8 +173,59 @@ $ wget -qO- http://127.0.0.1:9090/api/v1/rules                # 容器内自读
 * 规则的 `for` 语义按"pending 满 N 分钟"算，`for: 1m` 的告警在第 3 分钟（样本第 2 分钟越界）就已经活跃，
   初版测试按"第 3 分钟还在 pending"写期望，被 promtool 逐条驳回。
 
+2026-09-21（同一日第二轮：把监控栈的四份文件真装进真进程）：
+
+```
+$ docker run --rm -v .../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro \
+    -v .../monitoring/rules:/etc/prometheus/rules:ro \
+    --entrypoint promtool prom/prometheus:v2.54.0 check config /etc/prometheus/prometheus.yml
+Checking /etc/prometheus/prometheus.yml
+  SUCCESS: 1 rule files found          ← 只有按 compose 的挂载布局摆文件才会有这一行
+  SUCCESS: ... is valid prometheus config file syntax
+Checking /etc/prometheus/rules/v2-alerts.yml
+  SUCCESS: 24 rules found
+
+$ # 同一份 prometheus.yml，把 rules 挂到 glob 之外的目录：
+  SUCCESS: ... is valid prometheus config file syntax        # 没有 rule files 那一行，退出码仍是 0
+$ curl -s http://127.0.0.1:39098/api/v1/rules   →  {"status":"success","data":{"groups":[]}}
+$ curl -s http://127.0.0.1:39098/-/ready        →  Prometheus Server is Ready.
+$ curl -s http://127.0.0.1:39099/api/v1/rules   →  组 7 · 规则 24 · 告警 24 · health≠ok 0 条（挂载正确的那个容器）
+```
+
+**`rule_files` 的 glob 落空时，promtool 与 Prometheus 都不报错**——装载 0 条规则的进程照样 Ready/Healthy。
+这是本轮新写门禁 R8 的直接理由：`node scripts/v2/check-metric-emission.mjs` 现在会把 glob 的目录
+与 `docker-v2/docker-compose.yml` 里 prometheus 服务的挂载点逐条对齐，并且要求挂载源里有**非空**的 `.yml`。
+
+抓取目标侧同时在孤立网络里真跑了一次（没有 feige-v2 栈，只有 prometheus 一个容器）：
+
+```
+activeTargets: 5 — feige-v2-cadvisor / feige-v2-node / feige-v2-pushgateway / feige-v2-rabbitmq / prometheus
+  前四个：dial tcp: lookup <名字> on 127.0.0.11:53: no such host（预期：网络里没有这些服务）
+  feige-v2-backend：**一个 target 都没有**——`dns_sd_configs: names: ["backend"]` 解析不出来时，
+    该 job 连 activeTarget 都不产生，只在日志里留一行 "could not resolve \"backend\""。
+```
+
+也就是说后端这个 job（整个业务指标面）如果服务名写错，`/api/v1/targets` 上**看不到任何异常目标**，
+只有日志里一行 error。R8 因此也核对 `names:` 里的每个主机名必须是 compose 里的服务名。
+
+Grafana 侧（`grafana/grafana:11.3.0`，两份 provisioning + 看板 JSON 按 compose 的挂载布局喂进去）：
+
+```
+GET /api/datasources/uid/feige-v2-prometheus   → 200（uid 就是文件里钉住的那个）
+GET /api/datasources/uid/PDC5B3943CDE588B9     → 404 {"message":"Data source not found"}   ← 负对照
+GET /api/dashboards/uid/feige-v2-cutover       → 200（provisioning/dashboards 真的把看板装进来了）
+POST /api/ds/query ×15 条面板查询            → 15/15 路由到数据源并正常解析
+```
+
+这里当场抓到一个真缺陷并修掉了：**文件供给的数据源不写 `uid:` 时 Grafana 随机发号**
+（第一次起来给的就是上面那个 `PDC5B3943CDE588B9`），而看板 9 个面板 / 15 条查询全写死
+`datasource.uid: feige-v2-prometheus` ⇒ 每个面板都是 "Data source not found"。
+修法是把 `uid:` 显式钉在 `provisioning/datasources/datasource.yml` 里，
+并由门禁 R7 双向核对（看板引用了没声明的 uid → 红；声明了 uid 却没人引用 → 也红）。
+
 仍未真跑过的（不得当作已交付事实）：`up -d` 起全栈、MySQL 主从复制实际建立、quorum 队列参数被 broker
-接受、nginx 闸门行为、备份脚本产物、Grafana 看板出图，以及**告警真的投递到接收端**（本机没有
+接受、nginx 闸门行为、备份脚本产物、**看板上有真实序列的图**（本轮只证明看板能装载、
+数据源能解析、查询能路由；网络里没有后端进程，面板上是空图），以及**告警真的投递到接收端**（本机没有
 Alertmanager）。这些必须在 staging 首次演练（Task 15）中逐条补证。
 
 ## 9. 与监控文档的对应关系
@@ -193,6 +244,17 @@ node scripts/v2/check-metric-emission.mjs --dump     # 逐名打印发射面/缺
 5 个写在 `k8s-v2/base/service-monitor.yaml` 的 4 条 `V2Gate*` 门禁里（4 条中 3 条踩空白）。空白指标查出来是空向量，`for:` 永远不满 ⇒ 那几条规则不是"暂时没响"，
 是**结构上不可能响**。因此规则旁统一挂 `# INERT` 注释（门禁 R6 双向钉：引用缺口的规则必须有标记、
 有标记却不缺口的必须删掉），缺口清单与 owner 见 OBSERVABILITY §7。
+
+同一份门禁还管**接线**（名字对得上不代表跑得起来；R7 钉的是本轮真抓到的缺陷，R8 钉的是本轮
+用负对照证明存在的断裂形状——本目录当前接线是对的，R8 现读为绿）：
+
+* **R7 数据源绑定**：本目录 `grafana/dashboards/*.json` 里每条查询引用的 `datasource.uid`，
+  必须在 `grafana/provisioning/datasources/*.yml` 里被**显式写成 `uid:`**。文件供给的数据源不写 uid 时
+  Grafana 随机发号 ⇒ 看板全灭（第 8 节有实测读数）。反向也钉：声明了 uid 却没有面板引用 → 红。
+* **R8 监控接线**：`monitoring/prometheus.yml` 的每个抓取目标主机名与端口、`rule_files` 的 glob 目录，
+  以及 Grafana provider 的 `options.path`、数据源 `url`，都要与本文件的 `docker-v2/docker-compose.yml`
+  对得上（服务存在、端口被 expose/ports 声明、挂载目标一致、目录里有非空文件）。
+  理由见第 8 节：这些断裂在 promtool、Prometheus 自己的健康检查里**全都表现为正常**。
 
 > 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
 > 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，

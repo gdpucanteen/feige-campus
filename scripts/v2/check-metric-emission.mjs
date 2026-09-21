@@ -26,6 +26,14 @@
  *       两边都是名字全集的机械比较，不做语义推断。
  *   R6  告警规则引用了缺口指标 → 该条规则内必须有 `# INERT` 注释（钉在值班真会看的地方）；
  *       引用不到缺口却留着 `# INERT` → 红。逐条判定，不是"文件里提一嘴"。
+ *   R7  Grafana 看板里每条查询引用的 `datasource.uid`，必须在 provisioning 里被**显式写成 uid**。
+ *       实测 11.3.0：文件供给的数据源不写 uid 时 Grafana 随机生成一个，看板写死"数据源名"
+ *       就会让全部 9 个面板 15 条查询报 "Data source not found"（切换窗口看的就是这块屏）。
+ *       只判定字面量 uid；变量引用（`${ds}`）不判定也不静默跳过，单独列出来给人看。
+ *   R8  监控栈两份文件互绑：`prometheus.yml` 的抓取目标主机名/端口、`rule_files` 的 glob 目录，
+ *       以及 Grafana provider 的 `options.path`、数据源 `url`，都要在 `docker-v2/docker-compose.yml`
+ *       里真有对应服务 / 暴露端口 / 挂载点。立项是本轮真容器负对照：glob 指到没挂载的目录时
+ *       Prometheus 装载 **0 条规则**却仍答 `/-/ready` "Server is Ready."（详见 monitoringWiring 注释）。
  *
  * 用法：
  *   node scripts/v2/check-metric-emission.mjs              # 扫仓，退出码非 0 即阻断
@@ -34,7 +42,7 @@
  *
  * 分母（消费面点名数 / 发射面文件数 / 基线长度）总是打印："0 缺口"在分母为 0 时没有含义。
  */
-import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -219,9 +227,145 @@ function reconcile(repo) {
     return {
         ref, em, gaps, javaCount, instrumented,
         r6: ruleInertMarks(repo, gapSet),
+        r7: datasourceBinding(repo),
+        r8: monitoringWiring(repo),
         newGaps: gaps.filter((k) => !baseline.has(k)),
         staleBaseline: [...baseline].filter((k) => !gapSet.has(k)),
     };
+}
+
+/**
+ * R8：监控栈的两份文件必须互相指得通——`prometheus.yml` 里的每个主机名、每条 `rule_files` 路径，
+ * 和 Grafana provider 的 `options.path`、数据源 `url`，都要在 `docker-v2/docker-compose.yml`
+ * 里真有对应的服务 / 暴露端口 / 挂载点。
+ * 立项依据是这一轮的真容器负对照：把 `rule_files` 的 glob 指到一个没挂载的目录，
+ * Prometheus 返回 `{"groups":[]}`（0 条规则）却仍然 `/-/ready` = "Server is Ready."、`/-/healthy` = Healthy。
+ * 也就是说"整个告警面静默为空"是健康检查看不见的，而切换窗口只看健康状态就会以为一切正常。
+ * 同类形状：provider 的 path 与 compose 挂载目标不一致 ⇒ 看板文件夹直接空；抓取目标写成
+ * 一个不存在的服务名 ⇒ 该 job 连 activeTarget 都不产生（本轮实测 `backend` 无 DNS 记录时
+ * `feige-v2-backend` 从 /api/v1/targets 里彻底消失，只有 5 个 job 报出来）。
+ */
+function monitoringWiring(repo) {
+    const out = {
+        targets: [], badHost: [], badPort: [], ruleGlobs: [], ruleProblems: [],
+        dashPaths: [], dashProblems: [], dsUrls: [], dsProblems: [], denominator: [], serviceCount: 0,
+    };
+    const composeFile = join(repo, 'docker-v2/docker-compose.yml');
+    const promFile = join(repo, 'docker-v2/monitoring/prometheus.yml');
+    if (!existsSync(composeFile) || !existsSync(promFile)) {
+        out.denominator.push('docker-v2/docker-compose.yml 或 monitoring/prometheus.yml 不存在，R8 无从核对');
+        return out;
+    }
+    const services = parseComposeServices(read(composeFile));
+    out.serviceCount = services.size;
+    // compose 解析不出服务时，逐条目标都会红成噪音——先只报"量具读不到东西"这一条
+    if (!services.size) { out.denominator.push('docker-compose.yml 里一个服务都没解析出来，R8 判定无效'); return out; }
+    const exposedPorts = (svc) => {
+        const p = services.get(svc);
+        return p ? new Set([...p.expose, ...p.containerPorts]) : new Set();
+    };
+    /** 挂载表：target（容器内路径）→ 仓内源目录（相对 docker-v2/）。 */
+    const mountsOf = (svc) => {
+        const p = services.get(svc);
+        return p ? new Map(p.mounts.map((m) => [m.target, m.source])) : new Map();
+    };
+    const checkHost = (where, hostport) => {
+        const [host, port] = splitTarget(hostport);
+        out.targets.push(`${where} → ${hostport}`);
+        if (!host || host === 'localhost' || host === '127.0.0.1') return;   // 自抓
+        if (!services.has(host)) { out.badHost.push(`${where} 的目标 ${hostport}：compose 里没有服务 ${host}`); return; }
+        if (port && !exposedPorts(host).has(port)) {
+            out.badPort.push(`${where} 的目标 ${hostport}：服务 ${host} 没有 expose/ports 这个端口（实际是 ${[...exposedPorts(host)].join('、') || '无'}）`);
+        }
+    };
+    // prometheus.yml：scrape_configs 的 static / dns_sd 目标 + alerting 的 alertmanager 目标
+    const prom = read(promFile);
+    for (const m of prom.matchAll(/^[ \t]*(?:-\s+)?(?:targets|names):[ \t]*\[([^\]]*)\]/gm)) {
+        const before = prom.slice(0, m.index);
+        const jobList = before.match(/job_name:[ \t]*(\S+)/g);
+        const where = (jobList && jobList[jobList.length - 1].replace(/.*job_name:[ \t]*/, '')) || 'alerting';
+        for (const item of m[1].split(',')) {
+            const v = item.trim().replace(/^["']|["']$/g, '');
+            if (v) checkHost(where, v);
+        }
+    }
+    if (!out.targets.length) out.denominator.push('prometheus.yml 里一条 targets/names 都没读到（只认 `targets: ["h:p"]` 这种行内写法），R8 判定无效');
+    // rule_files：glob 的目录必须是 prometheus 服务的某个挂载目标，且源目录里真有匹配的文件
+    for (const m of prom.matchAll(/^[ \t]*-[ \t]*(\/\S+\.(?:ya?ml))\b[ \t]*$/gm)) {
+        const glob = m[1], dir = glob.slice(0, glob.lastIndexOf('/')), ext = glob.slice(glob.lastIndexOf('.'));
+        out.ruleGlobs.push(glob);
+        const src = mountsOf('prometheus').get(dir);
+        if (!src) { out.ruleProblems.push(`rule_files ${glob} 的目录 ${dir} 不是 prometheus 服务的挂载目标 ⇒ 规则一条都不会装载`); continue; }
+        const abs = join(repo, 'docker-v2', src.replace(/^\.\//, ''));
+        // 空文件是"装载了但一条规则都没有"，所以按非空计数，而不是按文件存在计数
+        const n = existsSync(abs) ? walk(abs, (p) => p.endsWith(ext)).filter((p) => read(p).trim()).length : 0;
+        if (!n) out.ruleProblems.push(`rule_files ${glob}：挂载源 ${src} 里没有非空的 ${ext} 文件（装载到的是 0 条规则）`);
+    }
+    if (!out.ruleGlobs.length) out.denominator.push('prometheus.yml 里没有 rule_files 条目 ⇒ 装载的规则必为 0 条');
+    // Grafana：provider 的 options.path 必须真挂上，且目录里有看板 JSON；数据源 url 的主机必须是服务
+    const provDir = join(repo, 'docker-v2/monitoring/grafana/provisioning');
+    if (existsSync(provDir)) {
+        for (const f of walk(provDir, (p) => /\.ya?ml$/.test(p))) {
+            const text = read(f);
+            for (const m of text.matchAll(/^[ \t]+path:[ \t]*(\/\S+)[ \t]*$/gm)) {
+                out.dashPaths.push(m[1]);
+                const src = mountsOf('grafana').get(m[1]);
+                if (!src) { out.dashProblems.push(`provider ${f.slice(provDir.length + 1).replace(/\\/g, '/')} 的 path ${m[1]} 不是 grafana 服务的挂载目标 ⇒ 看板文件夹为空`); continue; }
+                const abs = join(repo, 'docker-v2', src.replace(/^\.\//, ''));
+                if (!existsSync(abs) || !walk(abs, (p) => /\.json$/.test(p)).filter((p) => read(p).trim()).length) {
+                    out.dashProblems.push(`provider path ${m[1]} 挂的是 ${src}，但该目录里没有看板 JSON ⇒ 看板文件夹为空`);
+                }
+            }
+            for (const m of text.matchAll(/^[ \t]+url:[ \t]*https?:\/\/([^/:]+)(?::([0-9]+))?/gm)) {
+                out.dsUrls.push(`${m[1]}${m[2] ? ':' + m[2] : ''}`);
+                if (m[1] === 'localhost' || m[1] === '127.0.0.1') continue;
+                if (!services.has(m[1])) { out.dsProblems.push(`Grafana 数据源 url 的主机 ${m[1]} 不是 compose 里的服务`); continue; }
+                if (m[2] && !exposedPorts(m[1]).has(m[2])) out.dsProblems.push(`Grafana 数据源 url ${m[1]}:${m[2]}：服务 ${m[1]} 没暴露该端口`);
+            }
+        }
+    }
+    return out;
+}
+
+/** `host:port` / `host` 拆开；端口保留字符串，便于与 compose 的 expose 原文比对。 */
+function splitTarget(s) {
+    const at = s.lastIndexOf(':');
+    return at < 0 ? [s, ''] : [s.slice(0, at), s.slice(at + 1)];
+}
+
+/**
+ * 只解析 R8 需要的三张表：服务名、expose/ports 的容器端口、bind 挂载的 source→target。
+ * 不引 YAML 依赖（本门禁其余部分同样是行级解析），因此也只会按"compose 里这三样怎么写"来读。
+ */
+function parseComposeServices(text) {
+    const services = new Map();
+    let top = null, svc = null, key = null;
+    for (const raw of text.split('\n')) {
+        if (!raw.trim() || /^\s*#/.test(raw)) continue;
+        const topLevel = raw.match(/^([A-Za-z0-9_.-]+):/);
+        if (topLevel) { top = topLevel[1]; svc = null; key = null; continue; }
+        if (top !== 'services') continue;
+        const svcName = raw.match(/^  ([A-Za-z0-9_.-]+):[ \t]*$/);
+        if (svcName) { svc = { expose: new Set(), containerPorts: new Set(), mounts: [] }; services.set(svcName[1], svc); key = null; continue; }
+        if (!svc) continue;
+        const k = raw.match(/^    ([A-Za-z0-9_.-]+):[ \t]*(.*)$/);
+        if (k) { key = k[1]; continue; }
+        const item = raw.match(/^      -[ \t]*(.+?)[ \t]*$/);
+        if (!item || !key) continue;
+        // 行内注释要剥掉：仓里真写着 `- "15692"   # prometheus 插件端点（见 enabled_plugins）`，
+        // 不剥就会把端口比成 "15692\"   # prometheus…" 而报假红（第一版就是这么红的）。
+        const v = item[1].replace(/(?:^|\s)#.*$/, '').trim().replace(/^["']|["']$/g, '');
+        if (key === 'expose') svc.expose.add(v.split('/')[0]);
+        else if (key === 'ports') {
+            const parts = v.split(':');
+            svc.containerPorts.add(parts[parts.length - 1].split('/')[0]);
+            if (parts.length === 1) svc.expose.add(parts[0].split('/')[0]);
+        } else if (key === 'volumes' && v.startsWith('./')) {
+            const [src, target] = v.split(':');
+            if (target) svc.mounts.push({ source: src, target });
+        }
+    }
+    return services;
 }
 
 /**
@@ -244,6 +388,68 @@ function ruleInertMarks(repo, gapSet) {
             }
         }
     }
+    return out;
+}
+
+/**
+ * R7：看板引用的 datasource.uid ↔ provisioning 里**显式声明**的 uid。
+ * 实测（grafana/grafana:11.3.0，真容器真 API）：文件供给的数据源不写 uid 时 Grafana 随机发号
+ * （当场给的是 PDC5B3943CDE588B9），而看板 15 条查询写死数据源名当 uid ⇒ 每个面板都报
+ * "Data source not found"——切换窗口看的就是这块屏。失败种类分开报，因为修法不同：
+ *   unnamed   —— provisioning 条目只有 name 没有 uid:，而看板正拿那个名字当 uid 用（改 provisioning）；
+ *   nameAsUid —— 数据源已显式声明 uid，看板却拿 name 当 uid（改看板）；
+ *   unknown   —— 看板引用的 uid 在 provisioning 里没有任何对应条目；
+ *   unused    —— 显式声明了 uid 却没有任何面板用它（改了名忘了同步看板）；
+ *   broken    —— 看板 JSON 解析失败（解析不了就无从判定，必须红，不能静默放过）。
+ * 变量引用（uid 里带美元符号）不判定，但一律列出来——静默跳过等于给下一个人留盲区。
+ */
+function datasourceBinding(repo) {
+    const out = { declared: [], referenced: [], unnamed: [], nameAsUid: [], unknown: [], unused: [], templated: [], broken: [], panels: 0, queries: 0 };
+    const strip = (s) => s.replace(/^["']|["']$/g, '');
+    const provDir = join(repo, 'docker-v2/monitoring/grafana/provisioning/datasources');
+    if (existsSync(provDir)) {
+        for (const f of walk(provDir, (p) => /\.ya?ml$/.test(p))) {
+            let cur = null;
+            for (const line of read(f).split('\n')) {
+                const named = line.match(/^[ \t]*-[ \t]+name:[ \t]*(\S+)/);
+                if (named) { cur = { name: strip(named[1]), uid: null, file: f }; out.declared.push(cur); continue; }
+                const uided = line.match(/^[ \t]+uid:[ \t]*(\S+)/);
+                if (uided && cur && !cur.uid) cur.uid = strip(uided[1]);
+            }
+        }
+    }
+    const dashDir = join(repo, 'docker-v2/monitoring/grafana/dashboards');
+    const uids = new Set();
+    if (existsSync(dashDir)) {
+        for (const f of walk(dashDir, (p) => /\.json$/.test(p))) {
+            let d;
+            try { d = JSON.parse(read(f)); } catch (e) {
+                out.broken.push(`${f.slice(dashDir.length + 1)}：${e.message}`);
+                continue;
+            }
+            const panels = (d.panels || []).flatMap((p) => (p.panels ? [p, ...p.panels] : [p]));
+            out.panels += panels.length;
+            for (const p of panels) for (const t of (p.targets || [])) {
+                out.queries++;
+                const ref = t.datasource || p.datasource;
+                const uid = typeof ref === 'string' ? ref : (ref && ref.uid);
+                if (!uid || uid === '-- Grafana --') continue;
+                if (uid.includes('$')) { out.templated.push(`${f.slice(dashDir.length + 1)} · ${p.title || '?'} → ${uid}`); continue; }
+                uids.add(uid);
+            }
+        }
+    }
+    const byUid = new Map(out.declared.filter((x) => x.uid).map((x) => [x.uid, x]));
+    const byName = new Map(out.declared.map((x) => [x.name, x]));
+    for (const uid of [...uids].sort()) {
+        out.referenced.push(uid);
+        if (byUid.has(uid)) continue;
+        const named = byName.get(uid);
+        if (!named) { out.unknown.push(uid); continue; }
+        (named.uid ? out.nameAsUid : out.unnamed).push(
+            `${uid}（provisioning 里 name: ${named.name}${named.uid ? `、uid: ${named.uid}` : '、没有 uid: ⇒ Grafana 随机发号'}）`);
+    }
+    for (const uid of [...byUid.keys()].sort()) if (!uids.has(uid)) out.unused.push(uid);
     return out;
 }
 
@@ -318,18 +524,145 @@ const FIXTURES = [
       alerts: '- alert: V2BlankA\n  # INERT：只有 A 标了\n  expr: feige_v2_fixture_metric > 0\n'
           + '- alert: V2BlankB\n  expr: rate(feige_v2_fixture_other_total[5m]) > 1\n',
       expectGaps: ['feige_v2_fixture_metric', 'feige_v2_fixture_other'], expectInertMissing: 1, expectInertStale: 0 },
+    // R7：数据源绑定。provisioning 文本与看板 JSON 都走 fixture，四类失败各一条独立样本。
+    { id: 'R7 显式 uid + 看板引用同一个 uid → 四类全绿', obs: '', java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus'), dashboard: dashOf('feige-v2-prometheus'),
+      expectR7: { unnamed: 0, nameAsUid: 0, unknown: 0, unused: 0, broken: 0, templated: 0, panels: 1, queries: 1 } },
+    { id: 'R7 provisioning 漏写 uid，看板拿 name 当 uid → 报"只有 name 没有 uid"（本轮真缺陷的形状）', obs: '', java: 'class T{}\n',
+      provisioning: PROV(null), dashboard: dashOf('feige-v2-prometheus'),
+      expectR7: { unnamed: 1, nameAsUid: 0, unknown: 0, unused: 0, broken: 0, templated: 0 } },
+    { id: 'R7 数据源已声明 uid，看板却仍写 name → 单独一类（修的是看板，不是 provisioning）', obs: '', java: 'class T{}\n',
+      provisioning: PROV('prom-uid-A'), dashboard: dashOf('feige-v2-prometheus'),
+      expectR7: { unnamed: 0, nameAsUid: 1, unknown: 0, unused: 1, broken: 0, templated: 0 } },
+    { id: 'R7 看板引用一个 provisioning 里查无此名的 uid → unknown', obs: '', java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus'), dashboard: dashOf('ghost-ds'),
+      expectR7: { unnamed: 0, nameAsUid: 0, unknown: 1, unused: 1, broken: 0, templated: 0 } },
+    { id: 'R7 看板 JSON 语法错 → 不能静默放过，红', obs: '', java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus'), dashboard: '{"panels": [',
+      expectR7: { unnamed: 0, nameAsUid: 0, unknown: 0, unused: 1, broken: 1, templated: 0, panels: 0, queries: 0 } },
+    { id: 'R7 变量引用（uid 带 $）不判定但要列出来，且不误报成 unknown', obs: '', java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus'), dashboard: dashOf('${ds}'),
+      expectR7: { unnamed: 0, nameAsUid: 0, unknown: 0, unused: 1, broken: 0, templated: 1, panels: 1, queries: 1 } },
+    // R8：prometheus.yml / provisioning ↔ compose 的服务名、端口、挂载点。
+    { id: 'R8 默认形状（目标都是真服务、规则与看板目录都挂上）→ 六类全绿且分母非 0', obs: '', java: 'class T{}\n',
+      expectR8: E8({ targets: 4, services: 6 }) },
+    { id: 'R8 抓取目标写成不存在的服务名 → badHost（该 job 连 activeTarget 都不会有）', obs: '', java: 'class T{}\n',
+      prom: PROM().replace('names: ["backend"]', 'names: ["backend-typo"]'),
+      expectR8: E8({ badHost: 1 }) },
+    { id: 'R8 目标端口没被该服务 expose → badPort（名字对、端口错同样永久 down）', obs: '', java: 'class T{}\n',
+      prom: PROM().replace('"rabbitmq:15692"', '"rabbitmq:15693"'),
+      expectR8: E8({ badPort: 1 }) },
+    { id: 'R8 rule_files 指向没挂载的目录 → 规则装载数为 0（真容器实测仍 Ready）', obs: '', java: 'class T{}\n',
+      prom: PROM().replace('/etc/prometheus/rules/*.yml', '/etc/prometheus/nowhere/*.yml'),
+      expectR8: E8({ ruleProblems: 1 }) },
+    { id: 'R8 挂载目录里的规则文件是空的 → 同样装载 0 条规则', obs: '', java: 'class T{}\n', alerts: '',
+      expectR8: E8({ ruleProblems: 1 }) },
+    { id: 'R8 Grafana provider 的 path 不是挂载目标 → 看板文件夹为空', obs: '', java: 'class T{}\n',
+      provider: PROVIDER('/var/lib/grafana/nowhere'),
+      expectR8: E8({ dashProblems: 1 }) },
+    { id: 'R8 数据源 url 的主机不是 compose 里的服务 → dsProblems', obs: '', java: 'class T{}\n',
+      provisioning: PROV('feige-v2-prometheus', 'http://prom-typo:9090'),
+      expectR8: E8({ dsProblems: 1 }) },
+    { id: 'R8 目标用块写法、且没有 rule_files → 读不到就是分母为 0，必须红而不是静默绿', obs: '', java: 'class T{}\n',
+      prom: 'scrape_configs:\n  - job_name: block\n    static_configs:\n      - targets:\n        - "backend:8082"\n',
+      expectR8: E8({ denominator: 2, targets: 0 }) },
 ];
+
+/** R8 期望值：六类计数默认 0，只写要检出的那一类；targets/services 是分母，单独断言。 */
+function E8(over) {
+    return Object.assign({ badHost: 0, badPort: 0, ruleProblems: 0, dashProblems: 0, dsProblems: 0, denominator: 0 }, over);
+}
+
+/** 一张两行数据源的 provisioning 文本；uid 传 null 即"漏写 uid"那种坏形状。 */
+function PROV(uid, url) {
+    return 'apiVersion: 1\ndatasources:\n'
+        + '  - name: feige-v2-prometheus\n    type: prometheus\n'
+        + (url ? `    url: ${url}\n` : '')
+        + (uid ? `    uid: ${uid}\n` : '');
+}
+
+/** Grafana 看板 provider 的 path 行（R8 的样本）。 */
+function PROVIDER(path) {
+    return `apiVersion: 1\nproviders:\n  - name: feige-v2\n    type: file\n    options:\n      path: ${path}\n`;
+}
+
+/** 覆盖三种目标来源的最小 prometheus.yml：dns_sd、alertmanager、static。 */
+function PROM() {
+    return 'rule_files:\n  - /etc/prometheus/rules/*.yml\n'
+        + 'alerting:\n  alertmanagers:\n    - static_configs:\n        - targets: ["alertmanager:9093"]\n'
+        + 'scrape_configs:\n  - job_name: feige-v2-backend\n    dns_sd_configs:\n      - names: ["backend"]\n'
+        + '        type: "A"\n        port: 8082\n'
+        + '  - job_name: feige-v2-rabbitmq\n    static_configs:\n      - targets: ["rabbitmq:15692"]\n'
+        + '  - job_name: self\n    static_configs:\n      - targets: ["localhost:9090"]\n';
+}
+
+/**
+ * compose 替身：形状要照抄仓内真文件的写法（带引号的端口、带行内注释的 expose、
+ * 三种挂载写法），否则 fixture 比真文件"干净"，解析器的坑就只在真仓上现形——
+ * 第一版正是在 `- "15692"   # 注释` 这行上报假红的。
+ */
+const COMPOSE = `services:
+  backend:
+    expose:
+      - "8082"
+  rabbitmq:
+    expose:
+      - "5672"
+      - "15692"   # prometheus 插件端点（见 enabled_plugins）
+  alertmanager:
+    expose:
+      - "9093"
+  prometheus:
+    expose:
+      - "9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/rules:/etc/prometheus/rules:ro
+      - v2_prometheus_data:/prometheus
+  grafana:
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+  cadvisor:
+    expose:
+      - "8080"
+`;
 
 function scratchRepo(fx) {
     // 写在系统临时目录，绝不落在被扫描的仓里（否则会污染自己的分母，也会被 assert-v2-only 当文件扫）
     const base = join(tmpdir(), 'metric-gate-selftest');
+    // 先整棵删掉再建：这份替身仓是"共享目录"，上一轮实验留下的 empty.yml 曾把 R8 的
+    // "目录里没有非空规则文件"这条判据顶掉（假绿）。断言用的树必须每次从零开始。
+    rmSync(base, { recursive: true, force: true });
     mkdirSync(join(base, 'docs/architecture-v2'), { recursive: true });
     mkdirSync(join(base, 'server-v2/feige-x/src/main/java'), { recursive: true });
     mkdirSync(join(base, 'docker-v2/monitoring/rules'), { recursive: true });
+    mkdirSync(join(base, 'docker-v2/monitoring/grafana/provisioning/datasources'), { recursive: true });
+    mkdirSync(join(base, 'docker-v2/monitoring/grafana/provisioning/dashboards'), { recursive: true });
+    mkdirSync(join(base, 'docker-v2/monitoring/grafana/dashboards'), { recursive: true });
     writeFileSync(join(base, 'docs/architecture-v2/OBSERVABILITY.md'), fx.obs);
     writeFileSync(join(base, 'server-v2/feige-x/src/main/java/Fixture.java'), fx.java);
-    writeFileSync(join(base, 'docker-v2/monitoring/rules/alerts.yml'), fx.alerts || 'groups: []\n');
+    // 用 `=== undefined` 而不是 `||`：`alerts: ''`（空规则文件）本身就是要检的坏形状
+    writeFileSync(join(base, 'docker-v2/monitoring/rules/alerts.yml'),
+        fx.alerts === undefined ? 'groups: []\n' : fx.alerts);
+    writeFileSync(join(base, 'docker-v2/docker-compose.yml'), fx.compose || COMPOSE);
+    writeFileSync(join(base, 'docker-v2/monitoring/prometheus.yml'), fx.prom || PROM());
+    writeFileSync(join(base, 'docker-v2/monitoring/grafana/provisioning/datasources/ds.yml'),
+        fx.provisioning || 'apiVersion: 1\ndatasources: []\n');
+    writeFileSync(join(base, 'docker-v2/monitoring/grafana/provisioning/dashboards/dashboards.yml'),
+        fx.provider || PROVIDER('/var/lib/grafana/dashboards'));
+    writeFileSync(join(base, 'docker-v2/monitoring/grafana/dashboards/d.json'),
+        fx.dashboard === undefined ? '{"panels":[]}\n' : fx.dashboard);
     return base;
+}
+
+/** 一张只有一个面板、一条查询的看板，数据源 uid 由参数决定（R7 的样本）。 */
+function dashOf(uid) {
+    return JSON.stringify({
+        panels: [{ title: 'p', targets: [{ refId: 'A', datasource: { type: 'prometheus', uid }, expr: 'up' }] }],
+    });
 }
 
 function selfTest() {
@@ -337,8 +670,8 @@ function selfTest() {
     for (const fx of FIXTURES) {
         const r = reconcile(scratchRepo(fx));
         const gaps = r.gaps.sort();
-        const ok = JSON.stringify(gaps) === JSON.stringify([...fx.expectGaps].sort());
-        console.log(`${ok ? '✓' : '✗'} ${fx.id}  读到缺口 ${JSON.stringify(gaps)}（期望 ${JSON.stringify(fx.expectGaps)}）`);
+        const ok = JSON.stringify(gaps) === JSON.stringify([...(fx.expectGaps || [])].sort());
+        console.log(`${ok ? '✓' : '✗'} ${fx.id}  读到缺口 ${JSON.stringify(gaps)}（期望 ${JSON.stringify(fx.expectGaps || [])}）`);
         if (!ok) failed++;
         if (fx.expectInertMissing !== undefined) {
             const got = { missing: r.r6.missing.length, stale: r.r6.stale.length };
@@ -347,6 +680,52 @@ function selfTest() {
             if (!ok6) failed++;
             console.log(`  ${ok6 ? '✓' : '✗'} R6 逐条判定 ${JSON.stringify(got)}（期望 ${JSON.stringify(want)}）`
                 + (ok6 ? '' : ` ${JSON.stringify(r.r6)}`));
+        }
+        if (fx.expectR7) {
+            const got = {
+                unnamed: r.r7.unnamed.length, nameAsUid: r.r7.nameAsUid.length, unknown: r.r7.unknown.length,
+                unused: r.r7.unused.length, broken: r.r7.broken.length, templated: r.r7.templated.length,
+            };
+            const want = {
+                unnamed: fx.expectR7.unnamed, nameAsUid: fx.expectR7.nameAsUid, unknown: fx.expectR7.unknown,
+                unused: fx.expectR7.unused, broken: fx.expectR7.broken, templated: fx.expectR7.templated,
+            };
+            let ok7 = JSON.stringify(got) === JSON.stringify(want);
+            for (const k of ['panels', 'queries']) {
+                if (fx.expectR7[k] === undefined) continue;
+                if (r.r7[k] !== fx.expectR7[k]) ok7 = false;
+                else got[k] = want[k] = r.r7[k];
+            }
+            if (!ok7) failed++;
+            console.log(`  ${ok7 ? '✓' : '✗'} R7 数据源绑定 ${JSON.stringify(got)}（期望 ${JSON.stringify(want)}）`);
+            const green = want.unnamed === 0 && want.nameAsUid === 0 && want.unknown === 0 && want.unused === 0;
+            if (green && /\n[ \t]+uid:/m.test(fx.provisioning || '')) {
+                // 判别力自证：删掉 provisioning 的 uid 行，这条绿必须翻红——否则 R7 只是空转的绿
+                const stripped = reconcile(scratchRepo({ ...fx, provisioning: fx.provisioning.replace(/\n[ \t]+uid:.*(?=\n)/, '') }));
+                const bites = stripped.r7.unnamed.length + stripped.r7.nameAsUid.length + stripped.r7.unknown.length;
+                console.log(`  ${bites ? '✓' : '✗'} 变异（删掉 uid 行）后 R7 应报出绑定断裂：`
+                    + JSON.stringify({ unnamed: stripped.r7.unnamed.length, nameAsUid: stripped.r7.nameAsUid.length, unknown: stripped.r7.unknown.length }));
+                if (!bites) failed++;
+            }
+        }
+        if (fx.expectR8) {
+            const got = {
+                badHost: r.r8.badHost.length, badPort: r.r8.badPort.length, ruleProblems: r.r8.ruleProblems.length,
+                dashProblems: r.r8.dashProblems.length, dsProblems: r.r8.dsProblems.length, denominator: r.r8.denominator.length,
+            };
+            let ok8 = JSON.stringify(got) === JSON.stringify({
+                badHost: fx.expectR8.badHost, badPort: fx.expectR8.badPort, ruleProblems: fx.expectR8.ruleProblems,
+                dashProblems: fx.expectR8.dashProblems, dsProblems: fx.expectR8.dsProblems, denominator: fx.expectR8.denominator,
+            });
+            for (const [k, from] of [['targets', 'targets'], ['services', 'serviceCount']]) {
+                if (fx.expectR8[k] === undefined) continue;
+                const v = from === 'serviceCount' ? r.r8.serviceCount : r.r8.targets.length;
+                if (v !== fx.expectR8[k]) ok8 = false;
+            }
+            if (!ok8) failed++;
+            console.log(`  ${ok8 ? '✓' : '✗'} R8 监控接线 ${JSON.stringify(got)} 分母{targets:${r.r8.targets.length},services:${r.r8.serviceCount}}`
+                + `（期望 ${JSON.stringify(fx.expectR8)}）`
+                + (ok8 ? '' : ` ${JSON.stringify({ badHost: r.r8.badHost, badPort: r.r8.badPort, rule: r.r8.ruleProblems, dash: r.r8.dashProblems, ds: r.r8.dsProblems, den: r.r8.denominator })}`));
         }
         if (fx.java.includes('feige.v2.fixture.metric')) {
             // 判别力自证：把发射名改掉，缺口必须出现，否则这条规则是空转的绿
@@ -385,7 +764,7 @@ function selfTest() {
         console.error(`--self-test 失败 ${failed} 项：门禁自己不可信，拒绝用于判定`);
         process.exit(1);
     }
-    console.log('--self-test 通过（R1–R6 各有承重样本）');
+    console.log('--self-test 通过（R1–R8 各有承重样本，另有两类变异自证：改发射名 / 删数据源 uid 行）');
 }
 
 if (process.argv.includes('--self-test')) {
@@ -395,6 +774,11 @@ if (process.argv.includes('--self-test')) {
     console.log(`消费面点名 ${r.ref.size} 个 · 发射面 ${r.em.size} 个名字（${r.javaCount} 个 src/main java 里有 ${r.instrumented} 个碰 Micrometer）`
         + ` · 基线登记 ${Object.keys(KNOWN_UNEMITTED).length} 个已知缺口 · 现读缺口 ${r.gaps.length} 个`);
     if (r.ref.size === 0) { console.error('分母为 0：消费面一个名字都没读到，判定无效'); process.exit(1); }
+    if (r.r7.queries === 0) {
+        // 看板被清空/改名时 R7 会"零引用全绿"，那和没检查一样，所以把分母本身当判定前提
+        console.error('分母为 0：docker-v2/monitoring/grafana/dashboards 下一条面板查询都没读到，R7 判定无效');
+        process.exit(1);
+    }
     if (process.argv.includes('--dump')) {
         // 逐名打印三个集合，谁接手补发射点时不必先读脚本源码
         console.log(`— 已发射（${[...r.em].filter((k) => r.ref.has(k)).length} 个被消费面点名）：`);
@@ -410,11 +794,36 @@ if (process.argv.includes('--self-test')) {
     for (const k of r5.extra) console.error(`R5 文档 §7 列了、基线里没有：${k}`);
     for (const k of r.r6.missing) console.error(`R6 规则引用了无发射点的指标却没有 # INERT 标记：${k}`);
     for (const k of r.r6.stale) console.error(`R6 标了 # INERT 但它引用的指标都已有发射点，请把标记删掉：${k}`);
+    for (const k of r.r7.unnamed) console.error(`R7 看板引用的数据源只有 name 没有 uid（Grafana 随机发号 ⇒ 面板必然 "Data source not found"）：${k}`);
+    for (const k of r.r7.nameAsUid) console.error(`R7 看板把数据源 name 当 uid 引用（该数据源已显式声明 uid，请改看板）：${k}`);
+    for (const k of r.r7.unknown) console.error(`R7 看板引用的数据源 uid 在 provisioning 里不存在：${k}`);
+    for (const k of r.r7.unused) console.error(`R7 provisioning 声明了 uid 却没有面板引用它（改名没同步看板？）：${k}`);
+    for (const k of r.r7.broken) console.error(`R7 看板 JSON 解析失败，无法核对数据源绑定：${k}`);
+    for (const k of r.r8.denominator) console.error(`R8 ${k}`);
+    for (const k of r.r8.badHost) console.error(`R8 抓取目标的主机名在 compose 里不存在：${k}`);
+    for (const k of r.r8.badPort) console.error(`R8 抓取目标的端口没有被该服务 expose/ports：${k}`);
+    for (const k of r.r8.ruleProblems) console.error(`R8 规则文件装载面断裂：${k}`);
+    for (const k of r.r8.dashProblems) console.error(`R8 看板供给面断裂：${k}`);
+    for (const k of r.r8.dsProblems) console.error(`R8 Grafana 数据源 url 指向不通：${k}`);
+    if (r.r7.templated.length) {
+        console.log(`R7 提示：${r.r7.templated.length} 条查询用变量引用数据源，不判定 uid（逐条列出）：`);
+        for (const k of r.r7.templated) console.log(`  ${k}`);
+    }
+    const r8Bad = r.r8.badHost.length + r.r8.badPort.length + r.r8.ruleProblems.length
+        + r.r8.dashProblems.length + r.r8.dsProblems.length + r.r8.denominator.length;
     if (r.newGaps.length || r.staleBaseline.length || r5.missing.length || r5.extra.length || r5.noSection
-        || r.r6.missing.length || r.r6.stale.length) {
-        console.error('指标发射面对账失败。要么补发射点，要么在 KNOWN_UNEMITTED 里登记 owner（新缺口）。');
+        || r.r6.missing.length || r.r6.stale.length
+        || r.r7.unnamed.length || r.r7.nameAsUid.length || r.r7.unknown.length || r.r7.unused.length || r.r7.broken.length
+        || r8Bad) {
+        console.error('指标发射面对账失败。缺口侧：补发射点或在 KNOWN_UNEMITTED 登记 owner；'
+            + '规则侧：补/删 `# INERT`；看板侧：把 provisioning 的 uid 与面板引用改到一致；'
+            + '接线侧：把 prometheus.yml / provisioning 与 docker-compose.yml 的服务名、端口、挂载点对齐（每条报错都写了修法）。');
         process.exit(1);
     }
     console.log(`通过：缺口与基线逐名一致（${r.gaps.length} 个），告警/看板/发布门禁没有清单外的空白指标`
-        + `；${r.r6.total} 条告警规则逐条核过，引用缺口的都已标 # INERT`);
+        + `；${r.r6.total} 条告警规则逐条核过，引用缺口的都已标 # INERT`
+        + `；看板 ${r.r7.panels} 面板 / ${r.r7.queries} 条查询引用的数据源 uid 全部显式声明（${r.r7.referenced.join('、') || '无引用'}）`);
+    console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
+        + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
+        + ` · ${r.r8.dashPaths.length} 个 provider path 挂上且有看板 · ${r.r8.dsUrls.length} 个数据源 url 指向真服务`);
 }

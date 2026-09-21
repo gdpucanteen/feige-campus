@@ -1,0 +1,141 @@
+# W7 第十一轮证据：监控栈四份文件真装进真进程（2026-09-21，基线 HEAD 0fd53063）
+
+本轮的问题不是"指标名字对不对"（第十轮已收口），而是**这四份文件装进真进程之后到底有没有东西**：
+`docker-v2/monitoring/prometheus.yml`、`rules/v2-alerts.yml`、
+`grafana/provisioning/{datasources,dashboards}/*.yml`、`grafana/dashboards/v2-overview.json`。
+理由很直白：切换窗口值班看的就是这块屏，而这块屏**可以在所有健康检查全绿的情况下什么都没有**。
+
+容器都是真的（`prom/prometheus:v2.54.0`、`grafana/grafana:11.3.0`，网络 `w7obs`），
+挂载布局按 `docker-v2/docker-compose.yml` 里 prometheus / grafana 两个服务的 `volumes:` 抄，
+因此"容器里看到的目录形状"与 compose 起栈时一致。清场见 §6。
+
+## 1 现读事实
+
+`promtool check config` 的两种形状（**同一份 prometheus.yml**，只改挂载位置）：
+
+```
+形状 B（按 compose 布局：rules 挂到 /etc/prometheus/rules）
+  Checking /etc/prometheus/prometheus.yml
+   SUCCESS: 1 rule files found
+   SUCCESS: /etc/prometheus/prometheus.yml is valid prometheus config file syntax
+  Checking /etc/prometheus/rules/v2-alerts.yml
+    SUCCESS: 24 rules found                                     exit 0
+
+形状 A（rules 挂到别处，于是 rule_files 的 glob /etc/prometheus/rules/*.yml 落空）
+  Checking /prometheus/prometheus.yml
+   SUCCESS: /prometheus/prometheus.yml is valid prometheus config file syntax
+                                                              ← 没有 "rule files found" 这一行，exit 仍是 0
+```
+
+同一时刻两个活进程的自读：
+
+| 容器 | 挂载 | `/api/v1/rules` | `/-/ready` |
+|---|---|---|---|
+| `w7-prom-live` :39099 | 形状 B | 组 7 · 规则 24 · 告警 24 · health≠ok 0 条 | Prometheus Server is Ready. |
+| `w7-scrape` :39098 | 形状 A（glob 落空） | `{"status":"success","data":{"groups":[]}}` | **Prometheus Server is Ready.** |
+
+⇒ **"整个告警面为空"不体现在任何健康信号上**。这条是 R8 与 CI 新断言的全部理由。
+
+抓取目标侧（孤立网络，只有 prometheus 一个容器，所以 4 个目标必然解析不出来——这正好是"名字写错"的形状）：
+
+```
+activeTargets: 5   dropped: 0
+  feige-v2-cadvisor    down  dial tcp: lookup cadvisor on 127.0.0.11:53: no such host
+  feige-v2-node        unknown（首轮还没跑完）
+  feige-v2-pushgateway down  同上，lookup pushgateway
+  feige-v2-rabbitmq    down  同上，lookup rabbitmq
+  prometheus           up
+  feige-v2-backend     ← 一个 target 都没有，只在日志里留一行：
+      could not resolve "backend": all servers responded with errors to at least one search domain
+```
+
+⇒ `dns_sd_configs` 的名字写错时，`/api/v1/targets` 上**连一个 down 目标都不出现**；
+后端是整个业务指标面，这个 job 静默消失意味着看板与一半告警同时失去数据，而 targets 页看着"正常"。
+
+Grafana 侧（真 API，带鉴权）：
+
+```
+GET /api/datasources/uid/feige-v2-prometheus → 200 {"id":1,"uid":"feige-v2-prometheus",...}
+GET /api/datasources/uid/PDC5B3943CDE588B9   → 404 {"message":"Data source not found"}   ← 负对照
+GET /api/dashboards/uid/feige-v2-cutover      → 200（provisioning/dashboards 确实装载了看板文件）
+看板查询逐条 POST /api/ds/query               → 面板 9 个 / 查询 15 条：打不通 0 条、PromQL 解析失败 0 条
+阳性对照（同一路径查 up）                      → status=200 · fields=2 · 值数组 10
+```
+
+"值数组 10" 这条是刻意加的阳性对照：`/api/ds/query` 在请求体缺 `intervalMs`/`maxDataPoints`/`range.raw`
+时**返回 200 但帧是空的**，我上一轮就是把它读成了"看板坏了"。有对照才能区分"路径不通"和"我传得不对"。
+
+## 2 真抓到的缺陷：数据源 uid 没钉住，看板 9 个面板全灭
+
+`provisioning/datasources/datasource.yml` 只写了 `name: feige-v2-prometheus`，没有 `uid:`。
+Grafana 文件供给的数据源在不写 uid 时**自己随机发一个号**（本容器实测发的是 `PDC5B3943CDE588B9`），
+而看板 15 条查询全部写死 `"datasource":{"type":"prometheus","uid":"feige-v2-prometheus"}`
+⇒ 每个面板都是 "Data source not found"，而 `/api/health` 一直是 Database OK。
+
+修法：把 `uid:` 显式钉在 provisioning 里，并在文件里写清"改任何一侧都要同步"。
+钉完之后 `GET /api/datasources/uid/feige-v2-prometheus` 从 404 变 200，15 条查询全部路由成功（§1 读数）。
+
+## 3 门禁新增 R7 / R8（`scripts/v2/check-metric-emission.mjs`）
+
+* **R7 数据源绑定**：看板每条查询引用的 uid ↔ provisioning 里**显式声明**的 uid。
+  四类失败分开报，因为修法不同：`unnamed`（provisioning 漏 uid：改 provisioning，就是本轮这个缺陷）、
+  `nameAsUid`（数据源有 uid 但看板拿 name 当 uid：改看板）、`unknown`（查无此名）、`unused`（声明了没人引用，防改名不同步）；
+  另加 `broken`（看板 JSON 解析失败——解析不了就无从判定，必须红）。
+  变量引用（uid 带美元符号）不判定但**逐条列出**，不静默跳过。
+* **R8 监控接线**：`prometheus.yml` 的每个 `targets:` / `names:` 主机名与端口 ↔ compose 的服务名与该服务的
+  `expose`/`ports`；`rule_files` 的 glob 目录 ↔ prometheus 服务的挂载目标，且源目录里要有**非空** `.yml`；
+  Grafana provider 的 `options.path` ↔ grafana 服务的挂载目标，且源目录里要有非空 JSON；数据源 `url` 的主机端口同理。
+  读不到目标、读不到 rule_files、compose 解析不出服务，一律进 `denominator` 判红——
+  **"0 命中"不能长得像"干净"**。
+* CI（`.github/workflows/ci-v2.yml`）加一步 `promtool check config`，按 compose 布局摆文件，
+  断言 `SUCCESS: [1-9]… rule files found` 与 `SUCCESS: [1-9]… rules found` 两行都在。
+  本地跑过正负对照：形状 B 两条判据都命中，形状 A 都不命中（⇒ 这一步自己会红）。
+* 现读（HEAD 0fd53063）：`R8 接线：14 个 compose 服务 ↔ 7 条抓取/告警目标 · 1 条 rule_files glob 有挂载且有非空文件 · 1 个 provider path 挂上且有看板 · 1 个数据源 url 指向真服务`。
+  **R8 在本仓是绿的**：接线没有现症，这条钉的是"以后改错时不会静默"。
+
+## 4 量具自证
+
+`--self-test` 现读全绿：**29 条 fixture**（R7 六条、R8 八条、R6 四条，其余是 R1–R5 的既有样本），
+共 **57 行判定**，其中 **5 行是变异自证**（4 行"改发射名必出缺口"+ 1 行"删数据源 uid 行必翻红"）。
+R5 另有 5 条不进 fixture 表的形状判定（文档表格的四种错法 + 散文不算申报）。
+
+真实文件变异（改 → 跑门禁 → 还原 → 比 sha，同一进程内完成，窗口毫秒级）：
+
+```
+R7：删掉 uid 行            → exit 1，R7 报"只有 name 没有 uid"
+R7：uid 改成别的值          → exit 1，R7 报 nameAsUid + unused 两条
+R8：rabbitmq:15692→15699   → exit 1，R8 报 badPort（并把该服务真实端口 5672、15672、15692 打出来）
+R8：rule_files 目录改 nowhere → exit 1，R8 报"规则一条都不会装载"
+R8：cadvisor→cadvisor-old  → exit 1，R8 报"compose 里没有服务 cadvisor-old"
+还原后 sha 前后一致：datasource.yml 0abe2b414f15b4bd、prometheus.yml a244d34b33c9d9a9
+```
+
+## 5 两个先假绿后假红的坑（都是当场撞的，不是推演）
+
+1. **fixture 树是共享目录，上一轮的残留文件会顶掉本轮判据**。
+   `docker-v2/monitoring/rules/` 里留着上一次实验写的 `empty.yml`（11 字节），
+   于是"目录里没有非空规则文件 → 应报 ruleProblems"这条样本被它顶成 0（假绿）。
+   修：`scratchRepo()` 先 `rmSync(base, {recursive,force})` 再建，断言用的树每次从零开始。
+2. **compose 解析器被行内注释绊倒，报的是假红**。
+   仓里真写着 `- "15692"   # prometheus 插件端点（见 enabled_plugins）`，
+   第一版把端口比成 `15692"   # prometheus…` ⇒ rabbitmq 目标判成 badPort，门禁在接线正确时红。
+   修：剥掉 `#` 之后的注释；并把这一行的**原样形状**（带引号 + 带注释 + 具名卷 + `ports:` 三种写法）
+   抄进 fixture 的 compose 替身——fixture 比真文件"干净"时，解析器的坑只在真仓上现形，本轮就是这么撞上的。
+
+另记一条环境坑（写进用户记忆）：Git-Bash 会把 `docker run` 参数里以 `/` 开头的路径
+（`--config.file=/cfg/prometheus.yml`）转换成套前缀，实测变成 `C:/Program Files/Git/cfg/...`
+并让容器直接退出。要 `MSYS_NO_PATHCONV=1` 或双斜杠。
+
+## 6 登记未做（不当作已交付）
+
+* **看板上有真实序列的图**：本轮只证明看板能装载、数据源能解析、15 条查询能路由；
+  网络里没有 feige-v2 后端，面板上必然空图。要等 staging 起全栈（Task 15）。
+* **RabbitMQ 的 15692 端点有没有真在听**：只核对到 `enabled_plugins` 含 `rabbitmq_prometheus`
+  且 `rabbitmq.conf` 写着 `prometheus.tcp.port = 15692`（静态一致），没有起 broker 实测抓一次。
+* `expose:` 在 compose 里是声明性的（同网络容器任何端口都可达），所以 R8 的端口判据是
+  "两份文件互相对得上"，不是"网络上一定不通"。这点写进了注释，避免下一个人误读它的强度。
+* Alertmanager 投递、nginx 闸门、备份脚本产物、MySQL 主从、quorum 队列参数：仍未真跑（同 §8 末列表）。
+* 27 个空白指标的发射点：owner 见 `KNOWN_UNEMITTED`，本轮一个都没补（那是 Java 侧的活）。
+
+清场：`w7-grafana`、`w7-prom-live`、`w7-scrape` 三个容器与网络 `w7obs` 在本轮收尾时删除；
+两处被变异的真文件（`datasource.yml`、`prometheus.yml`）已按 sha 证明逐字节还原。

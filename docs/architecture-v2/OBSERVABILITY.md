@@ -179,15 +179,19 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 **这一节改成机器可核对的形式**（原来那张表停在"feige-infrastructure 还没有源码"的年代，已经不对了）。
 对账脚本：`node scripts/v2/check-metric-emission.mjs`（R4 双向棘轮：清单外的新指标缺口即红；
 清单里已补上发射点的名字若还留着，也红。R5 把下面的表和 `KNOWN_UNEMITTED` 逐名互相绑定。
-R6 逐条核对告警规则：引用了缺口的规则必须挂 `# INERT` 注释，反过来标了却不缺口的要删掉）。
+R6 逐条核对告警规则：引用了缺口的规则必须挂 `# INERT` 注释，反过来标了却不缺口的要删掉。
+R7 核对看板与 provisioning 的数据源绑定（`datasource.uid` 必须显式声明，见 `docker-v2/README.md` 第 8 节实测）。
+R8 核对监控接线：`prometheus.yml` 的抓取目标与 `rule_files`、Grafana 的 provider path 与数据源 url，
+都要与 `docker-v2/docker-compose.yml` 的服务名/端口/挂载点对得上——这类断裂在 promtool 和
+Prometheus 自己的 `/-/ready` 上**全都表现为正常**，所以只能由门禁钉）。
 `--dump` 逐名打印三个集合及其出处，`--self-test` 用临时目录里的假仓自证每条规则都有牙。
 
-现读事实（HEAD 上跑该脚本可复现，分母一并打印）：
+现读事实（HEAD 上跑该脚本可复现；文件数、面板数这类分母每次由脚本现数并打印，不抄在这里）：
 
 | 数 | 含义 |
 |---|---|
 | 42 | 被消费面点名的指标名（本文 + `v2-alerts.yml` + 看板 + `k8s-v2` 的 PrometheusRule + 发布门禁表） |
-| 12 | 应用侧/脚本侧真有发射点的名字（`src/main` 里 575 个 java 中只有 3 个碰 Micrometer，另有 Pushgateway 的两个时效指标） |
+| 12 | 应用侧/脚本侧真有发射点的名字（`src/main` 里只有 3 个类碰 Micrometer，另有 Pushgateway 脚本的两个时效指标） |
 | 27 | 点名了但**没有任何发射点**的指标，逐条与 owner 记在脚本的 `KNOWN_UNEMITTED` 里 |
 
 缺口里最该先补的是**发布门禁点名的那 4 条**（`scripts/v2/lib/observe-gates.ps1` 的表）：
@@ -225,6 +229,12 @@ R6 逐条核对告警规则：引用了缺口的规则必须挂 `# INERT` 注释
   跑法与实测读数见 `docker-v2/README.md` §8。
 * 空白指标在规则旁逐条挂 `# INERT` 注释（门禁 R6 双向钉）：值班翻告警列表时，"这条永不触发"
   得写在那条规则上，而不是只写在本文的一张总表里。
+* 看板与接线也进了同一份门禁（R7/R8）：`datasource.uid` 必须显式钉住，`prometheus.yml` 的每个目标
+  主机名/端口与 `rule_files` glob 必须在 `docker-v2/docker-compose.yml` 里对得上。
+  R7 钉的是本轮**真抓到的缺陷**（看板 9 个面板全报 "Data source not found"，已修）；
+  R8 钉的是一类**用负对照证明存在**的断裂（仓内目前接线是对的，没有现症）：
+  这两种情况**都不会让 promtool 或 Prometheus 的健康端点报错**（实测：`rule_files` 落空时进程 Ready、
+  `/api/v1/rules` 返回 0 组），而它们决定了切换窗口那块屏上到底有没有东西。读数和复现命令见 `docker-v2/README.md` §8。
 
 §3 侧同时量出**这张表自己偏大**（现读口径：把 §3 的反引号名逐个去规则/看板/k8s 门禁/发布门禁四个面里找）：
 35 行声明里只有 18 个名字真被下游点名，其余 17 个只有读数、没有任何判据。其中
