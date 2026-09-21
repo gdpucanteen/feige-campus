@@ -404,3 +404,63 @@ $ docker run --rm -v …:/r:ro --entrypoint promtool prom/prometheus:v2.54.0 che
 - `docker-compose.yml` 的 `expose` 是声明式的，R8 验不了运行时可达（同 §6）。
 - 那 4 条 k8s 门禁与 docker 侧同判据规则的**形态等价**仍未做（§29.20 写清了什么不做成判据）；
   本轮新加的 promtool 步骤只保证"两边各自语法成立"。
+
+## 12 第七块屏：告警路由那份文件，此前没有任何工具看过（R13 + amtool 接线）
+
+§11 之后回头看 `docker-v2/monitoring/alertmanager.yml`：CI 那三步是 promtool（只吃规则文件），
+门禁 R6/R8/R11/R12 分别管规则的 INERT、接线、处置表名字、规则指针——**这份路由文件本身一行都没被核过**。
+
+### 12.1 现读（改动前）
+
+| 面 | 读数 |
+|---|---|
+| `receivers:` 声明 | 2 个：`v2-default`、`v2-critical` |
+| `receiver:` 引用 | 同一批 2 个（顶层默认 + critical 子路由 + warning 子路由）⇒ 无悬空、无孤儿 |
+| 匹配器里的 `alertname` | 1 个：`V2BackendReadinessFailing`（在规则里，真的存在） |
+| 匹配器里的 `severity` | 2 个值：`critical`、`warning`；规则面现读 20 critical / 8 warning ⇒ 两个值都用得上 |
+| `webhook_configs.url` 主机 | `alertbridge` ×2 —— **不在 compose 的 14 个服务里** |
+
+最后一行不是"配置写错"，是本仓声明过的形状（token 属出口通道、不进 Git）。但它的含义从来没被写进任何文档：
+**按这份清单 `up -d` 起栈，告警不会落到任何人手上**。所以本轮把它变成两件事：
+门禁每次跑都打印那条提示（不判红），以及 `OBSERVABILITY.md` 新增 §8「告警怎么到人手上（当前真实状态）」
+——那一节还顺手记下另一处影响面比注释大的形状：抑制规则 `equal: []` ⇒ readiness 告警活跃期间
+**所有** warning 都被抑制（含 `V2RestoreDrillOverdue`、`V2DeadLetterOpenBacklog` 这类与后端可达性无关的）。
+
+### 12.2 新规则 R13：三档红 + 一档提示
+
+```
+danglingReceiver —— route/子路由引用了未声明的接收器（Alertmanager 会拒绝启动，但门禁要在无容器的本地也能红）
+deadAlertName    —— 匹配器点了规则里不存在的告警名（这条路由/抑制永远不命中，且没有任何日志）
+unknownSeverity  —— 匹配器用了规则里从未出现的 severity 值（整条子路由空转）
+unknownHost      —— webhook 主机不在 compose 里 ⇒ 只打印（§12.1 那条声明形状）
+```
+分母恒打印：文件不存在 ⇒ 红；文件在但一条 `receivers:` 都没读到 ⇒ 红（"读不到"不许长得像"路由都合法"）。
+两种故障分开（缺文件 vs 空文件），fixture 里各一条。
+
+### 12.3 判别力
+
+`--self-test` 现读 **58 条 fixture / 129 行判定 / 20 行变异自证**（R13 新增 7 条：全对得上 / 悬空接收器 /
+死 alertname / 未知 severity / 主机未部署 / 文件不存在 / receivers 读不到）。
+真实文件变异三次（`round12/mutate-r13-real.cjs`，靶 `alertmanager.yml`），每次既断言退出码也**数那一档的红行数**：
+
+```
+alertname 换成 V2BackendReadinessFailingRenamed → exit 1，deadAlertName 恰好 1 行且点名该鬼名字
+severity 换成 "paged"                            → exit 1，unknownSeverity 恰好 1 行
+receiver 换成 v2-nope                            → exit 1，danglingReceiver 恰好 1 行（顺带 orphan=1）
+还原后 sha=e80c288e2dff08b4 逐字节一致
+```
+"文件不存在"那一档不做真文件重命名（共享树里瞬时删文件会让别人的提交撞空），只由 fixture 覆盖 —— 记下来，
+免得以后有人以为这一档没验。
+
+### 12.4 amtool 两面实测 + 一条镜像事实
+
+CI 新增一步 `Alertmanager 路由配置装载不起来就别发布（amtool check-config）`。实测过程里先撞了一条环境事实：
+**`prom/prometheus:v2.54.0` 镜像里没有 `amtool`**（`exec: "amtool": executable file not found in $PATH`），
+要用 `prom/alertmanager:v0.27.0`（与 `docker-v2/docker-compose.yml` 里 alertmanager 服务的镜像同一个 tag）：
+
+```
+真配置        → Checking '/m/alertmanager.yml'  SUCCESS / Found: 1 inhibit rules, 2 receivers …   exit 0
+4h → 4hours  → FAILED: unknown unit "hours" in duration "4hours"                                  exit 1
+```
+判据仍写成 `set -o pipefail` + grep 输出里的 SUCCESS：`| tee` 会把退出码换成 tee 的，
+这与 promtool 那条"打印 FAILED 却退 0"是同一类假绿，只是原因不同。

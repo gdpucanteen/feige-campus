@@ -302,6 +302,15 @@ R7 钉的是本轮真抓到的缺陷，R8 钉的是本轮用负对照证明存�
   **改 `labels`/`annotations` 必须同步 `tests/v2-alerts-test.yml`**：promtool 的 `alert_rule_test`
   对 labels 与 annotations 都做**全等**比较（本轮实测：只给规则加 `runbook_url` 而不同步测试，
   7 个期望块全部报 "got/exp Annotations 不一致"，CI 那步 `test rules` 直接红）。
+* **R13 Alertmanager 路由的语义核对**：本文件第 2 节那份 `monitoring/alertmanager.yml` 里
+  ①`route`/子路由 `receiver:` 引用的接收器必须在 `receivers:` 里声明过，②匹配器点名的 `alertname`
+  必须是 `rules/*.yml` 或 `k8s-v2` 里真存在的告警，③`severity` 值必须是规则里用过的值（现读 20 critical / 8 warning）。
+  三档都是**红**：Alertmanager 装载时只校语法，`alertname = "V2BackendReadinessFailing"` 少写一个字母照样起得来，
+  那条抑制从此永远不触发，日志一行都没有。④webhook 主机不在 compose 里 ⇒ **只打印**（不判红）：
+  `alertbridge` 按设计不进本仓（token 属于出口通道），但这条提示每次都要出现，因为它等于
+  **"按这份清单起栈，告警不会落到任何人手上"**——详见 `OBSERVABILITY.md` §8。
+  结构层面 CI 另有一步 `amtool check-config`（镜像 `prom/alertmanager:v0.27.0`，与 compose 对齐）；
+  实测真配置 SUCCESS/exit 0，把 `repeat_interval: 4h` 写成 `4hours` ⇒ FAILED/exit 1。
 
 > 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
 > 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，

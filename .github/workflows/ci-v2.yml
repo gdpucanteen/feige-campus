@@ -117,6 +117,17 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP:/r:ro" --entrypoint promtool \
             prom/prometheus:v2.54.0 check rules /r/v2-k8s-rules.yml | tee "$RUNNER_TEMP/k8s-rules-check.txt"
           grep -qE 'SUCCESS: [1-9][0-9]* rules found' "$RUNNER_TEMP/k8s-rules-check.txt"
+      # 上面三步都是 promtool —— 它只管规则文件，**告警路由那份没人看过**。
+      # amtool 校的是结构（时长单位、route/receiver 引用、模板是否存在），本机实测：
+      # 真配置 SUCCESS/exit 0；把 `repeat_interval: 4h` 改成 `4hours` ⇒ FAILED/exit 1。
+      # 与 promtool 不同，amtool 的退出码是可信的；这里仍然加 pipefail + 断言输出，
+      # 因为 `| tee` 会把退出码换成 tee 的（那是本仓已经在 promtool 上付过学费的同一类假绿）。
+      - name: Alertmanager 路由配置装载不起来就别发布（amtool check-config）
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint amtool \
+            prom/alertmanager:v0.27.0 check-config /m/alertmanager.yml | tee "$RUNNER_TEMP/am-check.txt"
+          grep -q "'/m/alertmanager.yml'  SUCCESS" "$RUNNER_TEMP/am-check.txt"
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁

@@ -44,6 +44,11 @@
  *   R12 反向指针：每条告警规则必须带一个**走得通**的 runbook 指针——路径存在、锚点解析得到、
  *       落点那一节点名了这条告警。实测立项：全仓仅有的那 1 条指针指向 `#41-资金类`，而文档里
  *       从来没有这个标题；promtool / Prometheus / Alertmanager 都把注解当字符串搬，没人检查落点。
+ *   R13 `docker-v2/monitoring/alertmanager.yml` 的语义核对：`receiver:` 引用的接收器必须声明过、
+ *       匹配器里点名的 `alertname` 必须是真存在的告警、`severity` 值必须是规则里用过的（三档红）；
+ *       webhook 主机不在 compose 里只打印（本仓 `alertbridge` 就是"桥接不进 Git"的声明形状，
+ *       但它等于告警此刻不会落到任何人手上，切换窗口得靠人盯屏）。Alertmanager 只校语法不校语义，
+ *       写错一个名字那条抑制永远不会触发而日志一行都不会有。
  *
  * 用法：
  *   node scripts/v2/check-metric-emission.mjs              # 扫仓，退出码非 0 即阻断
@@ -153,6 +158,8 @@ function parseAlertRules(text) {
         if (started) { cur = { alert: started[1], exprNames: new Set(), inert: false, from: i }; rules.push(cur); continue; }
         if (!cur) continue;
         if (/#\s*INERT\b/.test(line)) cur.inert = true;
+        const sv = line.match(/^[ \t]*severity:[ \t]*(\S+)[ \t]*$/);
+        if (sv && !cur.severity) cur.severity = sv[1].replace(/^['"]|['"]$/g, '');
         // runbook 指针放 labels 还是 annotations 都收（社区惯例是 annotations.runbook_url，
         // 但本仓已有一条放在 labels 里的历史形状，判据不该逼人来迁就我）
         const rb = line.match(/^[ \t]*(?:runbook|runbook_url):[ \t]*(.*)$/);
@@ -261,6 +268,7 @@ function reconcile(repo) {
         r10: gateThresholdAgreement(repo),
         r11: runbookTableBinding(repo),
         r12: runbookPointers(repo),
+        r13: alertmanagerRouting(repo),
         newGaps: gaps.filter((k) => !baseline.has(k)),
         staleBaseline: [...baseline].filter((k) => !gapSet.has(k)),
     };
@@ -650,6 +658,51 @@ function runbookPointers(repo) {
 }
 
 /**
+ * R13：`docker-v2/monitoring/alertmanager.yml` 里点到的名字必须真存在。
+ * 为什么要管这一份：路由与抑制用的是**字符串匹配器**，Alertmanager 装载时只校语法、不校语义——
+ * `alertname = "V2BackendReadinessFailing"` 写成别的名字照样起得来，只是那条抑制永远不会发生；
+ * `receiver:` 指到一个没声明的接收器则是启动即失败（这条 amtool 能查，CI 另有一步）。
+ * 三档红 + 一档提示：
+ *   danglingReceiver   —— 路由引用了未声明的接收器（红：语义上 amtool 也拦，但门禁要在无容器的本地也能红）；
+ *   deadAlertName      —— 匹配器点了一个规则里不存在的告警名（红：抑制/路由永远不命中，且没有任何日志）；
+ *   unknownSeverity    —— 匹配器用了规则里从未出现过的 severity 值（红：整条子路由永远空转）；
+ *   unknownHost（提示）—— webhook 指向 compose 里没有的主机名（本仓的 `alertbridge` 就是这种：
+ *                          token 属于出口通道、不进 Git，所以"桥接未部署"是**声明过的形状**，只打印不判红，
+ *                          但它意味着告警此刻不会落到任何人手上 —— 这条不许被忘掉）。
+ * 文件缺失或一条接收器都没读到 ⇒ 红（分母为 0 不长得像"路由都合法"）。
+ */
+function alertmanagerRouting(repo) {
+    const out = {
+        receivers: [], referenced: [], danglingReceiver: [], orphanReceiver: [],
+        alertNames: [], deadAlertName: [], severities: [], unknownSeverity: [],
+        webhookHosts: [], unknownHost: [], missing: false,
+    };
+    const rel = 'docker-v2/monitoring/alertmanager.yml';
+    const f = join(repo, rel);
+    if (!existsSync(f)) { out.missing = true; return out; }
+    const text = read(f);
+    for (const m of text.matchAll(/^[ \t]*-[ \t]+name:[ \t]*['"]?([A-Za-z0-9_.-]+)/gm)) out.receivers.push(m[1]);
+    for (const m of text.matchAll(/^[ \t]*receiver:[ \t]*['"]?([A-Za-z0-9_.-]+)/gm)) out.referenced.push(m[1]);
+    for (const m of text.matchAll(/\balertname\s*(?:![=~]?|[=~]?=)\s*"([^"]*)"/g)) out.alertNames.push(m[1]);
+    for (const m of text.matchAll(/\bseverity\s*(?:![=~]?|[=~]?=)\s*"([^"]*)"/g)) out.severities.push(m[1]);
+    for (const m of text.matchAll(/\burl:\s*['"]https?:\/\/([^:/'"]+)/g)) out.webhookHosts.push(m[1]);
+    const declared = new Set(out.receivers), used = new Set(out.referenced);
+    if (!declared.size) { out.danglingReceiver.push(`${rel} 里一条 receivers: 都没读到（判定无效，不当成"路由都合法"）`); return out; }
+    const rules = alertRulesWithFace(repo);
+    const ruleNames = new Set(rules.map((r) => r.alert));
+    const ruleSeverities = new Set(rules.map((r) => r.severity).filter(Boolean));
+    out.danglingReceiver = [...used].filter((n) => !declared.has(n));
+    out.orphanReceiver = [...declared].filter((n) => !used.has(n));
+    out.deadAlertName = [...new Set(out.alertNames)].filter((n) => ruleNames.size && !ruleNames.has(n));
+    out.unknownSeverity = [...new Set(out.severities)].filter((s) => ruleSeverities.size && !ruleSeverities.has(s));
+    if (!ruleNames.size) out.deadAlertName.push('规则扫描面读到 0 条告警，R13 无法核对匹配器（判定无效）');
+    const composeFile = join(repo, 'docker-v2/docker-compose.yml');
+    const services = existsSync(composeFile) ? parseComposeServices(read(composeFile)) : new Map();
+    if (services.size) out.unknownHost = [...new Set(out.webhookHosts)].filter((h) => !services.has(h));
+    return out;
+}
+
+/**
  * R7：看板引用的 datasource.uid ↔ provisioning 里**显式声明**的 uid。
  * 实测（grafana/grafana:11.3.0，真容器真 API）：文件供给的数据源不写 uid 时 Grafana 随机发号
  * （当场给的是 PDC5B3943CDE588B9），而看板 15 条查询写死数据源名当 uid ⇒ 每个面板都报
@@ -734,6 +787,10 @@ function docCoverage(obsText, baselineNames) {
 }
 
 // ---------- --self-test ----------
+// 声明在 FIXTURES 之前：数组字面量求值时就要读到它（const 不提升，写在下面会是 ReferenceError）。
+/** 一条带 severity 标签的规则（R13 要比 severity 值，光有 expr 的规则给不出分母）。 */
+const RULE_WITH_SEVERITY = '- alert: V2Fixture\n  expr: feige_v2_fixture_metric > 0\n  labels:\n    severity: critical\n';
+
 const FIXTURES = [
     { id: 'R1 指标契约文档里被反引号点名的名字进消费面', obs: '| `feige_v2_fixture_metric_total` | Gauge | — | 假指标 |\n',
       java: 'class T{}\n', expectGaps: ['feige_v2_fixture_metric'] },
@@ -922,7 +979,50 @@ const FIXTURES = [
     { id: 'R12 规则扫描面为空 → missing 里点名"判定无效"，不当成全都有指针', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
       alerts: 'groups: []\n', expectGaps: [],
       expectR12: { rules: 0, ok: 0, missing: 1, brokenPath: 0, brokenAnchor: 0, notNamed: 0 } },
+    // R13：alertmanager.yml 里的匹配器名字与 severity 必须真存在（Alertmanager 只校语法、不校语义）
+    { id: 'R13 接收器、alertname、severity、webhook 主机全对得上 → 零差', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: RULE_WITH_SEVERITY, am: AM_FIXTURE('v2-fx', 'v2-fx', 'V2Fixture', 'critical', 'alertmanager'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR13: { receivers: 1, dangling: 0, orphan: 0, dead: 0, unknownSev: 0, missing: 0, unknownHost: 0 } },
+    { id: 'R13 路由指到一个没声明的接收器 → danglingReceiver（顺带：被弃用的那个成 orphan）',
+      obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: RULE_WITH_SEVERITY, am: AM_FIXTURE('v2-fx', 'v2-page', 'V2Fixture', 'critical', 'alertmanager'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR13: { receivers: 1, dangling: 1, orphan: 1, dead: 0, unknownSev: 0, missing: 0, unknownHost: 0 } },
+    { id: 'R13 抑制规则点了不存在的告警名 → deadAlertName（这条抑制永远不会发生，且没有任何日志）',
+      obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: RULE_WITH_SEVERITY, am: AM_FIXTURE('v2-fx', 'v2-fx', 'V2GhostInhibit', 'critical', 'alertmanager'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR13: { receivers: 1, dangling: 0, orphan: 0, dead: 1, unknownSev: 0, missing: 0, unknownHost: 0 } },
+    { id: 'R13 匹配器用了规则里从未出现的 severity 值 → unknownSeverity（整条子路由永远空转）',
+      obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: RULE_WITH_SEVERITY, am: AM_FIXTURE('v2-fx', 'v2-fx', 'V2Fixture', 'page', 'alertmanager'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR13: { receivers: 1, dangling: 0, orphan: 0, dead: 0, unknownSev: 1, missing: 0, unknownHost: 0 } },
+    { id: 'R13 桥接主机不在 compose 里 → 只提示（本仓 alertbridge 就是这个形状），不判红',
+      obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: RULE_WITH_SEVERITY, am: AM_FIXTURE('v2-fx', 'v2-fx', 'V2Fixture', 'critical', 'alertbridge'),
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR13: { receivers: 1, dangling: 0, orphan: 0, dead: 0, unknownSev: 0, missing: 0, unknownHost: 1 } },
+    { id: 'R13 文件根本不存在 → missing（不是"没有坏名字"）', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
+      alerts: RULE_WITH_SEVERITY,
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR13: { receivers: 0, dangling: 0, orphan: 0, dead: 0, unknownSev: 0, missing: 1, unknownHost: 0 } },
+    { id: 'R13 文件在但一条 receivers 都没读到 → 判定无效（分母为 0 不长得像"路由都合法"）',
+      obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n', alerts: RULE_WITH_SEVERITY,
+      am: 'route:\n  receiver: v2-fx\n',
+      expectGaps: ['feige_v2_fixture_metric'],
+      expectR13: { receivers: 0, dangling: 1, orphan: 0, dead: 0, unknownSev: 0, missing: 0, unknownHost: 0 } },
 ];
+
+/** alertmanager.yml 的最小形状：声明 declaredReceiver，路由用 usedReceiver，抑制点 alertName，子路由用 severity，webhook 指向 host。 */
+function AM_FIXTURE(declaredReceiver, usedReceiver, alertName, severity, host) {
+    return `route:\n  receiver: ${usedReceiver}\n  routes:\n    - matchers:\n        - severity = "${severity}"\n`
+        + `      receiver: ${usedReceiver}\n\ninhibit_rules:\n`
+        + `  - source_matchers: [alertname = "${alertName}"]\n    target_matchers: [severity = "${severity}"]\n`
+        + `    equal: []\n\nreceivers:\n  - name: ${declaredReceiver}\n    webhook_configs:\n`
+        + `      - url: "http://${host}:8060/dingtalk/x"\n`;
+}
 
 /** 一条带 runbook 指针的告警规则（指针键、锚点、目标路径都可换，R12 的四种坏形状就靠这几个参数造）。 */
 function ruleWithRunbook(name, anchor, path) {
@@ -1045,6 +1145,8 @@ function scratchRepo(fx) {
     writeFileSync(join(base, 'docker-v2/monitoring/rules/alerts.yml'),
         fx.alerts === undefined ? 'groups: []\n' : fx.alerts);
     writeFileSync(join(base, 'docker-v2/docker-compose.yml'), fx.compose || COMPOSE);
+    // R13 的靶文件：不给 `am` 就**不建这个文件**（"文件不存在"与"文件是空的"是两种故障，别混）
+    if (fx.am !== undefined) writeFileSync(join(base, 'docker-v2/monitoring/alertmanager.yml'), fx.am);
     writeFileSync(join(base, 'docker-v2/monitoring/prometheus.yml'), fx.prom || PROM());
     writeFileSync(join(base, 'docker-v2/monitoring/grafana/provisioning/datasources/ds.yml'),
         fx.provisioning || 'apiVersion: 1\ndatasources: []\n');
@@ -1214,6 +1316,24 @@ function selfTest() {
                 if (!moved.r12.brokenAnchor.length) failed++;
             }
         }
+        if (fx.expectR13) {
+            const got = {
+                receivers: new Set(r.r13.receivers).size, dangling: r.r13.danglingReceiver.length,
+                orphan: r.r13.orphanReceiver.length, dead: r.r13.deadAlertName.length,
+                unknownSev: r.r13.unknownSeverity.length, missing: r.r13.missing ? 1 : 0,
+                unknownHost: r.r13.unknownHost.length,
+            };
+            const ok13 = JSON.stringify(got) === JSON.stringify(fx.expectR13);
+            if (!ok13) failed++;
+            console.log(`  ${ok13 ? '✓' : '✗'} R13 告警路由 ${JSON.stringify(got)}（期望 ${JSON.stringify(fx.expectR13)}）`
+                + (ok13 ? '' : ` ${JSON.stringify({ dangling: r.r13.danglingReceiver, dead: r.r13.deadAlertName, unknownSev: r.r13.unknownSeverity })}`));
+            if (fx.expectR13.dead === 0 && fx.expectR13.receivers === 1) {
+                // 判别力自证：把抑制里那个真存在的告警名换成鬼名字，必须翻成 deadAlertName
+                const moved = reconcile(scratchRepo({ ...fx, am: fx.am.replace('V2Fixture', 'V2GhostFromAmtool') }));
+                console.log(`  ${moved.r13.deadAlertName.length ? '✓' : '✗'} 变异（改 alertname 匹配器）后 R13 应报死名字：${JSON.stringify(moved.r13.deadAlertName)}`);
+                if (!moved.r13.deadAlertName.length) failed++;
+            }
+        }
         if (fx.java.includes('feige.v2.fixture.metric')) {
             // 判别力自证：把发射名改掉，缺口必须出现，否则这条规则是空转的绿
             const broken = scratchRepo({ ...fx, java: fx.java.replaceAll('fixture.metric', 'renamed.metric') });
@@ -1251,7 +1371,7 @@ function selfTest() {
         console.error(`--self-test 失败 ${failed} 项：门禁自己不可信，拒绝用于判定`);
         process.exit(1);
     }
-    console.log('--self-test 通过（R1–R12 各有承重样本，另有六类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名 / 改 runbook 锚点）');
+    console.log('--self-test 通过（R1–R13 各有承重样本，另有七类变异自证：改发射名 / 删数据源 uid 行 / 摘面板 description / 改门禁 Max / 改处置表告警名 / 改 runbook 锚点 / 改 alertname 匹配器）');
 }
 
 if (process.argv.includes('--self-test')) {
@@ -1310,6 +1430,13 @@ if (process.argv.includes('--self-test')) {
     for (const k of r.r12.brokenPath) console.error(`R12 runbook 指向不存在的文件：${k}`);
     for (const k of r.r12.brokenAnchor) console.error(`R12 runbook 锚点解析不到：${k}`);
     for (const k of r.r12.notNamed) console.error(`R12 runbook 落点没有点名这条告警（指针走得通但到不了处置）：${k}`);
+    if (r.r13.missing) console.error('R13 没有 docker-v2/monitoring/alertmanager.yml —— 告警装载了却没有任何路由');
+    for (const k of r.r13.danglingReceiver) console.error(`R13 路由引用了未声明的接收器（Alertmanager 会拒绝启动）：${k}`);
+    for (const k of r.r13.deadAlertName) console.error(`R13 匹配器点了规则里不存在的告警名（这条路由/抑制永远不命中，且没有日志）：${k}`);
+    for (const k of r.r13.unknownSeverity) console.error(`R13 匹配器用了规则里从未出现的 severity 值（整条子路由空转）：${k}`);
+    if (r.r13.orphanReceiver.length) console.log(`R13 提示：${r.r13.orphanReceiver.length} 个接收器没有任何路由指向它：${r.r13.orphanReceiver.join(' ')}`);
+    if (r.r13.unknownHost.length) console.log(`R13 提示：webhook 指向 compose 里没有的主机 ${r.r13.unknownHost.join(' ')} —— `
+        + `按本文件注释这是"桥接容器不在仓里"的声明形状，但它意味着**告警此刻不会落到任何人手上**，切换窗口要有人盯屏而不是等 IM。`);
     if (r.r7.templated.length) {
         console.log(`R7 提示：${r.r7.templated.length} 条查询用变量引用数据源，不判定 uid（逐条列出）：`);
         for (const k of r.r7.templated) console.log(`  ${k}`);
@@ -1325,6 +1452,8 @@ if (process.argv.includes('--self-test')) {
         R10: r.r10.mismatch.length + (r.r10.noRows ? 1 : 0),
         R11: r.r11.deadDoc.length + (r.r11.noSection ? 1 : 0),
         R12: r.r12.missing.length + r.r12.brokenPath.length + r.r12.brokenAnchor.length + r.r12.notNamed.length,
+        R13: (r.r13.missing ? 1 : 0) + r.r13.danglingReceiver.length + r.r13.deadAlertName.length
+            + r.r13.unknownSeverity.length,
     };
     if (Object.values(bad).some((n) => n)) {
         console.error(`按规则计的红数：${Object.entries(bad).filter(([, n]) => n).map(([k, n]) => `${k}=${n}`).join(' ')}`);
@@ -1340,7 +1469,9 @@ if (process.argv.includes('--self-test')) {
         + `；R10 发布门禁 ${r.r10.rows.length} 行的 Max 都能在告警表达式里找到同一个数`
         + `；R11 处置表点的 ${new Set(r.r11.docNames).size} 个告警名全部存在于规则文件，`
         + `${r.r11.undocumented.length ? `${r.r11.undocumented.length} 条规则未入表（见上方提示）` : `${new Set(r.r11.ruleNames).size} 条规则也都在表里（含 k8s 副本的共用映射）`}`
-        + `；R12 ${r.r12.rules} 条规则各自的 runbook 指针路径、锚点、落点逐条走通`);
+        + `；R12 ${r.r12.rules} 条规则各自的 runbook 指针路径、锚点、落点逐条走通`
+        + `；R13 alertmanager 的 ${new Set(r.r13.referenced).size} 个接收器引用、`
+        + `${new Set(r.r13.alertNames).size} 个 alertname 匹配器、${new Set(r.r13.severities).size} 个 severity 值全部落在规则面上`);
     console.log(`　R8 接线：${r.r8.serviceCount} 个 compose 服务 ↔ ${r.r8.targets.length} 条抓取/告警目标`
         + `（主机名与端口逐条对上）· ${r.r8.ruleGlobs.length} 条 rule_files glob 有挂载且有非空文件`
         + ` · ${r.r8.dashPaths.length} 个 provider path 挂上且有看板 · ${r.r8.dsUrls.length} 个数据源 url 指向真服务`);

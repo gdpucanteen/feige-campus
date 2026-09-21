@@ -224,6 +224,9 @@ R12 核对反向那一半：每条规则的 `annotations.runbook_url`（放 `lab
 ③锚点解析得到（显式 `<a id>` 或标题 slug 两种写法都认）、④落点那一节逐字点名这条规则。
 本文的锚点是 §4 的 `#v2-alert-runbook`；此前全仓 28 条规则只有 1 条带 `runbook`，而那一条指向 `#41-资金类`——
 本文从来没有这个小节，也就是说唯一的指针本身就是死的，而 promtool / Prometheus / Alertmanager 都不会为此报错。
+R13 核对 `docker-v2/monitoring/alertmanager.yml` 的语义（三档红）：路由引用的接收器必须声明过、
+匹配器点名的 `alertname` 必须是真存在的告警、`severity` 值必须是规则里用过的——Alertmanager 只校语法不校语义，
+写错一个名字那条抑制永远不会触发而日志一行都不会有；webhook 主机不在 compose 里只打印提示（见 §8）。
 `--dump` 逐名打印三个集合及其出处，`--self-test` 用临时目录里的假仓自证每条规则都有牙。
 
 现读事实（HEAD 上跑该脚本可复现；文件数、面板数这类分母每次由脚本现数并打印，不抄在这里）：
@@ -289,3 +292,36 @@ R12 核对反向那一半：每条规则的 `annotations.runbook_url`（放 `lab
 （10m 在 money 组、5m 在 event-bus 组）。真进程实测 Prometheus 照样 25 条全收、`health` 全 ok，
 所以它不是"装载失败"，是**同一个 P0 被两条规则各点一次名**；而 `promtool check rules` 打印 `FAILED`
 却仍退出 0 ⇒ 接进 CI 时必须断言输出里的 `SUCCESS`，只看退出码等于接了一条不会红的门禁。已合并成一条。
+
+## 8. 告警怎么到人手上（当前真实状态，别把清单当成已接通）
+
+本文前面所有"立刻通知 / 值班按处置表关写入口"的前提是：**告警真的会落到某个人手上**。这一节写清
+这条链在仓内的实现程度，因为它是最容易"看起来齐了"的一块。
+
+```
+Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
+  → Alertmanager（docker-v2/monitoring/alertmanager.yml，24+4 条规则按 severity 分流）
+    → webhook http://alertbridge:8060/dingtalk/{default,critical}
+      → IM 机器人（**这一跳不在本仓**：token 属于出口通道，放在桥接容器自己的挂载配置里）
+```
+
+现读事实（三个面，全部可复核）：
+
+| 事实 | 读数 |
+|---|---|
+| `alertbridge` 在 `docker-v2/docker-compose.yml` 的 14 个服务里吗 | **不在** ⇒ 按这份清单起栈，webhook 那一跳无处可去，告警不会落到任何人手上 |
+| `alertmanager.yml` 的语义核对 | 门禁 R13 每次跑都打印上面那条"桥接未部署"提示（不判红，因为"桥接不进 Git"是本仓声明过的形状） |
+| 结构校验 | CI 一步 `amtool check-config`（镜像与 compose 对齐 `prom/alertmanager:v0.27.0`）；实测真配置 SUCCESS/exit 0、把 `4h` 写成 `4hours` FAILED/exit 1 |
+
+**结论与要求**：`up -d` 起来的这套栈**不能**被当作"有告警值守"。切换窗口（Task 15）之前要么部署桥接并
+留一次真实投递证据（IM 截图 + `alertmanager` 的 `/api/v2/alerts` 读数），要么改为**人工盯看板**并在
+`docs/operations/RELEASE-AND-ROLLBACK.md` 里写明由谁盯、盯哪块屏。§4 的"是否关写入口"那一列在没有人被叫醒时
+等于没有——这条不要靠"清单里有 alertmanager 服务"来放心。
+
+另两处现读形状，写下来免得被当成"配好了"：
+
+* 抑制规则 `source_matchers: [alertname = "V2BackendReadinessFailing"]` + `target_matchers: [severity = "warning"]`
+  + `equal: []` ⇒ 后端 readiness 告警活跃期间，**所有** warning 都被抑制（`equal` 为空即不按任何标签配对）。
+  被一起抑制掉的包括 `V2RestoreDrillOverdue`、`V2DeadLetterOpenBacklog` 这类与后端可达性无关的 warning。
+  这是刻意的"别让派生指标淹掉资金信号"，但影响面比注释里那句话大，谁要收窄就往 `equal` 里加标签。
+* `receivers` 只有 webhook 一种出口，没有邮件/短信兜底。
