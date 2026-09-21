@@ -2,6 +2,7 @@ package com.feige.v2.bootstrap.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -62,10 +63,13 @@ class EventBacklogProbeIT {
     @BeforeEach
     void emptyBus() {
         jdbc.update("delete from outbox_event");
+        // durable_job 的读数按 (job_type,state) 分组，本类的断言要独占分母：
+        // 别的用例若先种过任务，这里不清就会把"恰好 5 条"变成"5 + 别人那几条"。
+        jdbc.update("delete from durable_job");
     }
 
     @Test
-    @DisplayName("outbox 积压按事件类型统计，只算 PENDING/PUBLISHING；年龄取最老一条而非任意一条")
+    @DisplayName("outbox 积压按事件类型统计，数全部未投递状态（PENDING/PUBLISHING/FAILED）；年龄取最老一条而非任意一条")
     void readsRealOutboxColumns() {
         // PK 顺序 = 最新 → 中间 → 最老：任何"取第一行"的实现都会把 3600s 误报成 60s
         insert("00000000000000000000000000000001", "w7.backlog.newest", "PENDING", 60);
@@ -139,16 +143,77 @@ class EventBacklogProbeIT {
         assertThat(probe.durableJobsByTypeAndState()).isEmpty();
     }
 
+    /**
+     * 只要一条事件还会被 worker 再抢一次，它就必须出现在两条 RPO 指标上。
+     *
+     * <p>{@code FAILED} 正是这种状态：{@code OutboxState#terminal()} 不认它是终态，而
+     * {@code OutboxRepositoryJooq#claimDue} 的谓词是 {@code status in (PENDING, FAILED)}
+     * 且 {@code next_retry_at} 已到期。修复前探针只数 PENDING/PUBLISHING，这里种的 30 分钟前的
+     * FAILED 于是完全隐形——计数里没有它，最老年龄读到那条 60 秒的 PENDING，
+     * {@code V2OutboxOldestAgeExceedsRPO}（&gt;300s）在这种真实积压上根本不会响。
+     */
+    @Test
+    @DisplayName("已到退避时间、等着被重新抢占的 FAILED 行仍算未投递")
+    void retryableFailedRowIsStillUndelivered() {
+        insert("000000000000000000000000000000c1", "w7.state.pending", "PENDING", 60);
+        insertWithRetryAt("000000000000000000000000000000c2", "w7.state.failed", "FAILED", 1800, -60);
+        insert("000000000000000000000000000000c3", "w7.state.published", "PUBLISHED", 7200);
+        insert("000000000000000000000000000000c4", "w7.state.dead", "DEAD", 7200);
+
+        assertThat(probe.outboxPendingByEventType())
+                .as("终态（PUBLISHED/DEAD）不算积压，未投递的三种状态都算")
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        "w7.state.pending", 1L, "w7.state.failed", 1L));
+        assertThat(probe.outboxOldestPendingSeconds())
+                .as("最老的未投递事件是那条 30 分钟前的 FAILED，不是 60 秒前的 PENDING")
+                .isBetween(1800L, 1860L);
+    }
+
+    /**
+     * {@code durable_job} 按 V5 的保留口径要留 400 天，SUCCEEDED 行只增不减。
+     * 没有状态谓词时这条聚合每 15 秒把全部历史 GROUP BY 一遍，报出来的还是"累计开过多少任务"，
+     * 而 OBSERVABILITY §3 写的口径是"未收敛状态分布"。
+     */
+    @Test
+    @DisplayName("durable_job 读数只含未收敛状态：SUCCEEDED 是历史，不是待办")
+    void durableJobReadsExcludeSucceededHistory() {
+        for (String state : List.of("READY", "RUNNING", "RETRY", "BLOCKED", "FAILED", "SUCCEEDED")) {
+            insertJob("w7.job.a", "bk-" + state, state);
+        }
+        insertJob("w7.job.b", "bk-only-done", "SUCCEEDED");
+
+        Map<String, Long> open = probe.durableJobsByTypeAndState();
+        assertThat(open).containsOnlyKeys("w7.job.a:READY", "w7.job.a:RUNNING", "w7.job.a:RETRY",
+                "w7.job.a:BLOCKED", "w7.job.a:FAILED");
+        assertThat(open.values()).containsOnly(1L);
+        // 谓词真的在过滤，而不是表本来就是空的
+        assertThat(jdbc.queryForObject("select count(*) from durable_job", Long.class)).isEqualTo(7L);
+    }
+
     /** ageSeconds 取自 MySQL 自己的 UTC 时钟，避免驱动时区把测试输入也一起带偏。 */
     private static void insert(String idHex, String eventType, String status, long ageSeconds) {
+        insertWithRetryAt(idHex, eventType, status, ageSeconds, 3600);
+    }
+
+    /** retryOffsetSeconds 为负 = 退避已到期（claimDue 现在就抢得到），为正 = 还在退避。 */
+    private static void insertWithRetryAt(String idHex, String eventType, String status,
+                                          long ageSeconds, long retryOffsetSeconds) {
         String uuid = UUID.randomUUID().toString();
         jdbc.update("insert into outbox_event (id,event_id,event_type,event_version,aggregate_type,"
                         + "aggregate_id,tenant_id,producer,queue_name,priority,payload_ciphertext,"
                         + "payload_hash,status,attempts,next_retry_at,created_at,version) values "
                         + "(unhex(?),?,?,?,?,?,?,?,?,'NORMAL',0x00,repeat('0',64),?,?, "
-                        + "DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 HOUR), "
+                        + "DATE_ADD(UTC_TIMESTAMP(6), INTERVAL ? SECOND), "
                         + "DATE_SUB(UTC_TIMESTAMP(6), INTERVAL ? SECOND),1)",
                 idHex, uuid, eventType, 1, "W7Backlog", uuid, 7301L, "w7-it", "feige.w7.backlog.queue",
-                status, 0, ageSeconds);
+                status, 0, retryOffsetSeconds, ageSeconds);
+    }
+
+    private static void insertJob(String jobType, String businessKey, String state) {
+        int updated = jdbc.update("insert into durable_job (id,job_type,business_key,state,run_after,"
+                        + "created_at,updated_at,version) values (unhex(?),?,?,?, "
+                        + "UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 1)",
+                UUID.randomUUID().toString().replace("-", ""), jobType, businessKey, state);
+        assertThat(updated).as("种子任务必须真的落库，否则下面的断言是空转").isEqualTo(1);
     }
 }

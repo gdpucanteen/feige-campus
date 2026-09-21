@@ -43,7 +43,7 @@ public final class EventBacklogGauges {
         this.probe = Objects.requireNonNull(probe, "probe");
         this.registry = Objects.requireNonNull(registry, "registry");
         Gauge.builder("feige_v2_outbox_oldest_pending_seconds", outboxOldestSeconds, AtomicLong::doubleValue)
-                .description("最老未投递 outbox 事件的年龄（秒），核心账务 RPO 判据")
+                .description("最老未投递（非终态）outbox 事件的年龄（秒），核心账务 RPO 判据")
                 .register(registry);
         Gauge.builder("feige_v2_inbox_unprocessed", inboxUnprocessed, AtomicLong::doubleValue)
                 .description("inbox_event 未收敛（RECEIVED/FAILED）条数")
@@ -114,8 +114,8 @@ public final class EventBacklogGauges {
                 .tag("event_type", eventType)
                 .tag("queue_name", kind == null ? "unknown" : kind.queueName())
                 .tag("priority", kind == null ? "unknown" : kind.priority().name())
-                .description("outbox_event 中 PENDING/PUBLISHING 条数（按事件类型；队列口径用 "
-                        + "sum by (queue_name, priority) 聚合）")
+                .description("outbox_event 中未投递（非终态，含会被重新抢占的 FAILED）条数；按事件类型一条，"
+                        + "队列口径用 sum by (queue_name, priority) 聚合")
                 .register(registry);
         return value;
     }
@@ -137,7 +137,7 @@ public final class EventBacklogGauges {
         Gauge.builder("feige_v2_durable_job_state", value, AtomicLong::doubleValue)
                 .tag("job_type", jobType)
                 .tag("state", state)
-                .description("durable_job 状态分布")
+                .description("durable_job 未收敛状态分布（SUCCEEDED 是历史，不进读数）")
                 .register(registry);
         return value;
     }

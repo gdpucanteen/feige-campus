@@ -66,8 +66,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 | 指标 | 类型 | labels | 含义 |
 |---|---|---|---|
-| `feige_v2_outbox_pending_count` | Gauge | `event_type`, `queue_name`, `priority` | `outbox_event` 中 `PENDING/PUBLISHING` 数量（**outbox 积压**）。序列按事件类型一条：队列/优先级是**多对一**的属性（28 个 EventKind 只落在 11 组上），把它们当身份会让同组其余类型的数字被 Micrometer 丢掉；队列口径请用 `sum by (queue_name, priority)(feige_v2_outbox_pending_count)` |
-| `feige_v2_outbox_oldest_pending_seconds` | Gauge | —（无自定义标签，全表最老一条） | 最老未投递事件的年龄；核心账务 RPO 的直接判据 |
+| `feige_v2_outbox_pending_count` | Gauge | `event_type`, `queue_name`, `priority` | `outbox_event` 中**未投递**的数量（**outbox 积压**）；口径是`OutboxState.terminal()` 为 false 的全部状态，含会被 worker 重新抢占的 `FAILED`，不含 `PUBLISHED`/`DEAD`。序列按事件类型一条：队列/优先级是**多对一**的属性（28 个 EventKind 只落在 11 组上），把它们当身份会让同组其余类型的数字被 Micrometer 丢掉；队列口径请用 `sum by (queue_name, priority)(feige_v2_outbox_pending_count)` |
+| `feige_v2_outbox_oldest_pending_seconds` | Gauge | —（无自定义标签，全表最老一条） | 最老未投递事件的年龄（"未投递"同上按非终态取）；核心账务 RPO 的直接判据。只数 PENDING/PUBLISHING 会让一条已经失败过一次、正在退避重投的事件不参与 RPO 判断 |
 | `feige_v2_outbox_batch_healthy` | Gauge | — | 最近一批 Outbox 分发是否健康（1/0，`Outcome.healthy()` 即批内死信为 0）；告警见 v2-alerts `V2OutboxBatchUnhealthy` |
 | `feige_v2_inbox_unprocessed` | Gauge | — | `inbox_event` 未收敛（RECEIVED/FAILED）条数 |
 | `feige_v2_outbox_publish_total` | Counter | `queue_name`, `outcome` | 发布尝试（`ok`/`error`） |
@@ -76,7 +76,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_dlq_open_count` | Gauge | `event_type` | `state=OPEN` 的死信数，必须人工归零 |
 | `feige_v2_inbox_duplicate_total` | Counter | `consumer_group` | 命中 `inbox_event` 主键的重复投递（幂等生效证据） |
 | `feige_v2_inbox_payload_conflict_total` | Counter | `consumer_group` | 同 `eventId` 不同 `payload_hash` —— 重放被篡改，P0 |
-| `feige_v2_durable_job_state` | Gauge | `job_type`, `state` | `READY/RUNNING/RETRY/BLOCKED` 分布 |
+| `feige_v2_durable_job_state` | Gauge | `job_type`, `state` | 未收敛状态分布；`SUCCEEDED` 是 400 天保留的历史不进读数（否则这条指标是"累计开过多少任务"），`FAILED`/`BLOCKED` 不会自愈必须可见 |
 | `feige_v2_durable_job_duration_seconds` | Histogram | `job_type` | 与 `job_run_history.duration_ms` 对齐 |
 
 ### 3.2 资金与账本

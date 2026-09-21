@@ -18,6 +18,8 @@ import org.jooq.Table;
 import org.jooq.impl.DSL;
 
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.event.OutboxState;
+import com.feige.v2.platform.jobs.DurableJob;
 import com.feige.v2.platform.port.EventBacklogProbe;
 
 import static org.jooq.impl.DSL.count;
@@ -48,6 +50,32 @@ public final class JooqEventBacklogProbe implements EventBacklogProbe {
     private static final Table<?> DEAD_LETTER = table(name("dead_letter_event"));
     private static final Table<?> DURABLE_JOB = table(name("durable_job"));
 
+    /**
+     * "未投递"的取值集合向 {@link OutboxState#terminal()} 要，不手抄字面量。
+     *
+     * <p>手抄的那份漏了 {@code FAILED}：它不是终态，而且 {@code OutboxRepositoryJooq#claimDue}
+     * 的谓词是 {@code status in (PENDING, FAILED)}——也就是说这条事件<strong>还要再投</strong>，
+     * 只是已经失败过一次。恰好是"最可能卡住"的那一类行不在读数里时，
+     * {@code feige_v2_outbox_pending_count} 少算、{@code oldest_pending_seconds} 偏小，
+     * {@code V2OutboxOldestAgeExceedsRPO}（&gt;300s）在真实积压上不会响。
+     * 新增状态时枚举自己会把它带进谓词，不需要有人记得来改这里。
+     */
+    private static final String[] UNDELIVERED_OUTBOX_STATES = java.util.Arrays.stream(OutboxState.values())
+            .filter(state -> !state.terminal())
+            .map(Enum::name)
+            .toArray(String[]::new);
+
+    /**
+     * durable_job 只有 {@code SUCCEEDED} 是"已经讲完的历史"（V5 的保留口径是 400 天），其余状态
+     * 都要留在读数里：{@code FAILED}/{@code BLOCKED} 不会被 runner 自动恢复（{@link DurableJob#due}
+     * 对这两种直接返回 false），等人处理期间它们就是待办。不带这个谓词时，这条聚合回答的是
+     * "累计开过多少任务"而不是"现在有多少待办"，而且每 15 秒对全量历史做一次 GROUP BY。
+     */
+    private static final String[] OPEN_JOB_STATES = java.util.Arrays.stream(DurableJob.State.values())
+            .filter(state -> state != DurableJob.State.SUCCEEDED)
+            .map(Enum::name)
+            .toArray(String[]::new);
+
     private final DSLContext dsl;
     private final TimeProvider time;
 
@@ -61,7 +89,7 @@ public final class JooqEventBacklogProbe implements EventBacklogProbe {
         Result<Record2<String, Integer>> rows = dsl.select(
                         field(name("event_type"), String.class), count())
                 .from(OUTBOX)
-                .where(OUTBOX_STATUS.in("PENDING", "PUBLISHING"))
+                .where(OUTBOX_STATUS.in(UNDELIVERED_OUTBOX_STATES))
                 .groupBy(field(name("event_type"), String.class))
                 .fetch();
         Map<String, Long> result = new LinkedHashMap<>();
@@ -77,7 +105,7 @@ public final class JooqEventBacklogProbe implements EventBacklogProbe {
         // 且 fetchOne() 在两条以上积压时直接抛 TooManyRowsException——正好是这条指标要服务的那种时刻。
         Result<Record1<Object>> rows = dsl.select(DSL.field("min({0})", Object.class, OUTBOX_CREATED_AT))
                 .from(OUTBOX)
-                .where(OUTBOX_STATUS.in("PENDING", "PUBLISHING"))
+                .where(OUTBOX_STATUS.in(UNDELIVERED_OUTBOX_STATES))
                 .fetch();
         Instant oldest = instantOrNull(rows.isEmpty() ? null : rows.get(0).value1());
         if (oldest == null) {
@@ -137,12 +165,12 @@ public final class JooqEventBacklogProbe implements EventBacklogProbe {
 
     @Override
     public Map<String, Long> durableJobsByTypeAndState() {
-        Result<org.jooq.Record3<String, String, Integer>> rows = dsl.select(
-                        field(name("job_type"), String.class),
-                        field(name("state"), String.class),
-                        count())
+        Field<String> typeColumn = field(name("job_type"), String.class);
+        Field<String> stateColumn = field(name("state"), String.class);
+        Result<org.jooq.Record3<String, String, Integer>> rows = dsl.select(typeColumn, stateColumn, count())
                 .from(DURABLE_JOB)
-                .groupBy(field(name("job_type"), String.class), field(name("state"), String.class))
+                .where(stateColumn.in(OPEN_JOB_STATES))
+                .groupBy(typeColumn, stateColumn)
                 .fetch();
         Map<String, Long> result = new HashMap<>();
         for (org.jooq.Record3<String, String, Integer> row : rows) {
