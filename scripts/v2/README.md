@@ -28,6 +28,8 @@ $p   = "C:\path\to\scripts\v2\verify-deploy.ps1"
 | `check-schema-catalog.mjs` | （Task 3 交付）解析迁移 SQL 校验 schema_catalog 登记完整性 | 否 |
 | `check-contract-sync.mjs` | 契约双向门禁：A=openapi 权威路由表 / B=前端 src/v2 实调路径 / C=后端 `@*Mapping` 三侧对账，外加 D 请求体字段、E 响应体字段分量对账与漂移棘轮 | 否 |
 | `check-sql-shape.mjs` | jOOQ 语句形状门禁：`ON DUPLICATE KEY UPDATE` 里**不限定的自引用列**（MySQL 8.0.19+ 因 jOOQ 的 `AS excluded` 行别名报 ERROR 1052，而 MockConnection 形状断言看不出）；`--self-test` 跑 fixtures 自证判别力 | 否 |
+| `check-metric-emission.mjs` | 指标名 ↔ 发射点对账门禁：把 OBSERVABILITY 正文、`docker-v2/` 告警与看板、`k8s-v2/` 的 PrometheusRule、`lib/observe-gates.ps1` 门禁表里点名的每个 `feige_v2_*`/`rabbitmq_*` 名字，逐个回扫 `server-v2` 生产码的 Micrometer 注册点与 Pushgateway 脚本。R4 双向棘轮（清单外新缺口 / 基线过期）、R5（OBSERVABILITY §7 的逐名表 ↔ 基线）、R6（引用缺口的告警规则必须挂 `# INERT`，反之必须删标记）。`--dump` 逐名打印三个集合及出处；`--self-test` 在 `os.tmpdir()` 里造假仓自证每条规则都有牙 | 否 |
+| `lib/observe-gates.ps1` | 观察窗口门禁表（6 条 PromQL）+ 三态判据 `Resolve-V2ObservationSample`：PASS / FAIL / **NODATA**（空向量、缺 `data`、非有限数都算 NODATA，不再当作通过）；`-SelfTest` 用 8 个样本自证 | 否 |
 
 ### blue-green-deploy.ps1 的真实语义
 
@@ -44,9 +46,19 @@ $p   = "C:\path\to\scripts\v2\verify-deploy.ps1"
 停写是否真的生效，用**写探测**判定（`POST /api/v2/__cutover_write_probe`：503=已冻结，404/405=已开放），
 不靠"我改了配置所以应该生效了"。
 
-观察窗口默认 120 分钟，按 `docs/architecture-v2/OBSERVABILITY.md` 第 4 节的 6 条 PromQL 轮询：
-账本不平、outbox 最老未投递、TENANT_MISMATCH 命中率、回调验签失败率、死信新增、游标解码失败速率；
-任一越界立即关写入口并以退出码 17 结束。
+观察窗口默认 120 分钟，按 `lib/observe-gates.ps1` 的 6 条 PromQL（对应 OBSERVABILITY.md 第 4 节）轮询：
+账本不平、outbox 最老未投递、TENANT_MISMATCH 命中率、回调验签失败率、死信新增、游标解码失败速率。
+判定是**三态**，不是"没报警就算绿"：
+
+* **FAIL**（读到样本且越界）→ 立即关写入口，退出码 17；
+* **NODATA**（空向量 / 响应缺 `data` / 值不是有限数 / HTTP 非 2xx）→ 默认**同样关写入口 + 退出码 17**，
+  因为"取不到样本"恰恰是原来最危险的一种通过：6 条里有 4 条点名的指标从来没有人发射，
+  空向量和"一切正常"在旧代码里是同一行日志。确实要带着这个已知空白继续切换，必须显式加
+  `-AllowMissingMetrics`，且该决定会作为 WARN 落进证据日志；
+* **PASS** → 继续。
+
+窗口开始前还先跑一轮**门禁自检**（同样 6 条查询，逐条打印三态）：自检里 NODATA 只报 WARN 不阻断，
+FAIL 则直接关写入口——目的是让人在停写之前就看见"哪几条门禁是空的"，而不是在窗口结束后才发现。
 
 ```powershell
 # 只做计划与门禁，不碰环境

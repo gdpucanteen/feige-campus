@@ -23,6 +23,12 @@
     只打印将要执行的动作与判据，不触碰任何环境（也不会关闭任何写入口）。
 .PARAMETER Topology
     compose（docker-v2）| k8s（k8s-v2）
+.PARAMETER AllowMissingMetrics
+    观察窗口的 6 条门禁里，取不到样本（Prometheus 不可达、或 PromQL 返回空向量＝该指标没有发射点）
+    默认按"未判定"处理：保持停写并退出 17。带上本开关才降级为 WARN 继续。
+    注意：截至本次改动，6 条里有 4 条点名的指标应用侧没有发射点
+    （对账见 scripts/v2/check-metric-emission.mjs，背景见台账 §29.17），
+    所以不带这个开关的切换会在门禁自检里就报出来——那是在告诉你"门禁是空的"，不是新故障。
 .EXAMPLE
     powershell -File scripts/v2/blue-green-deploy.ps1 -Environment staging -DryRun
 .EXAMPLE
@@ -48,7 +54,11 @@ param(
     [int] $ReadyTimeoutSeconds = 300,
     [string] $EvidenceRoot = '',
     [switch] $SkipVerify,
-    [switch] $AllowInsecureTls
+    [switch] $AllowInsecureTls,
+    # 观察窗口里"取不到样本"（Prometheus 不可达 / PromQL 返回空向量＝指标没有发射点）默认
+    # 按未判定处理：保持停写并以 17 退出。只有显式带上这个开关才降级为 WARN 放行，
+    # 且放行决定会逐条写进证据日志。不要用它掩盖 §29.17 那批缺口。
+    [switch] $AllowMissingMetrics
 )
 
 Set-StrictMode -Version 2.0
@@ -334,40 +344,52 @@ if ($DryRun) {
 }
 
 # ---------------------------------------------------------------- 7 观察窗口
-Start-Step ("观察窗口 {0} 分钟（越界即关写入口，不回切）" -f $ObserveMinutes)
-$gates = @(
-    @{ Name = '账本不平(5m 增量)'; Query = 'sum(increase(feige_v2_ledger_imbalance_total[5m]))'; Max = 0 },
-    @{ Name = 'outbox 最老未投递(秒)'; Query = 'max(feige_v2_outbox_oldest_pending_seconds)'; Max = 300 },
-    @{ Name = 'TENANT_MISMATCH 命中率'; Query = 'rate(feige_v2_tenant_mismatch_total[5m]) / clamp_min(rate(feige_v2_http_requests_total[5m]),1)'; Max = 0.02 },
-    @{ Name = '回调验签失败率'; Query = 'rate(feige_v2_payment_callback_signature_failure_total[5m]) / clamp_min(rate(feige_v2_payment_callback_received_total[5m]),1)'; Max = 0.01 },
-    @{ Name = '死信新增(10m)'; Query = 'sum(increase(feige_v2_dead_letter_total[10m]))'; Max = 0 },
-    @{ Name = '游标解码失败速率'; Query = 'sum(rate(feige_v2_cursor_decode_failure_total[5m]))'; Max = 1 }
-)
+Start-Step ("观察窗口 {0} 分钟（越界或取不到判定依据即关写入口，不回切）" -f $ObserveMinutes)
+# 门禁表与"采样 → 判定"收在 lib/observe-gates.ps1（那份自带 8 条样本的 -SelfTest）。
+. (Join-Path $PSScriptRoot 'lib/observe-gates.ps1')
+$gates = $script:V2ObservationGates
+
 if ($DryRun -or $ObserveMinutes -eq 0) {
     Write-Log ("DryRun/0 分钟：跳过观察。将轮询 {0} 条 PromQL（见 OBSERVABILITY.md 第 4 节）" -f $gates.Count) 'SKIP'
 } else {
+    # 先做一次门禁自检：哪几条现在就取不到样本。观察窗口开始前说清楚，
+    # 比窗口结束后补一句"其实那几条从来没数据"有用得多（台账 §29.17）。
+    foreach ($g in $gates) {
+        $url = $PromBaseUrl.TrimEnd('/') + '/api/v1/query?query=' + [uri]::EscapeDataString($g.Query)
+        $pre = Invoke-HttpGet -Url $url
+        $verdict = Resolve-V2ObservationSample -StatusCode $pre.Status -Body $pre.Body -Max $g.Max
+        $level = 'PASS'
+        if ($verdict.Verdict -eq 'NODATA') { $level = 'WARN' }
+        if ($verdict.Verdict -eq 'FAIL') { $level = 'FAIL' }
+        Write-Log ("门禁自检：{0}（{1}）取数结果 {2} —— {3}" -f $g.Name, $g.Metric, $verdict.Verdict, $verdict.Reason) $level
+        if ($verdict.Verdict -eq 'FAIL') {
+            Set-WriteGate -Enabled $false -Reason ("门禁自检即越界：{0}" -f $g.Name)
+            Stop-AndHold ("门禁自检越界：{0} = {1}（阈值 {2}）" -f $g.Name, $verdict.Value, $g.Max) 17
+        }
+    }
     $deadline = (Get-Date).AddMinutes($ObserveMinutes)
     $sample = 1
     while ((Get-Date) -lt $deadline) {
         foreach ($g in $gates) {
             $url = $PromBaseUrl.TrimEnd('/') + '/api/v1/query?query=' + [uri]::EscapeDataString($g.Query)
             $r = Invoke-HttpGet -Url $url
-            $value = [double]::NaN
-            if ($r.Status -eq 200) {
-                try {
-                    $j = ConvertFrom-Json $r.Body
-                    $result = $j.data.result
-                    if ($result.Count -gt 0) { $value = [double] $result[0].value[1] }
-                } catch { Write-Log ("解析失败：{0}" -f $g.Name) 'WARN' }
-            } else {
-                Write-Log ("Prometheus 不可达（HTTP {0}）：无法评估 {1}" -f $r.Status, $g.Name) 'WARN'
+            $verdict = Resolve-V2ObservationSample -StatusCode $r.Status -Body $r.Body -Max $g.Max
+            if ($verdict.Verdict -eq 'FAIL') {
+                Set-WriteGate -Enabled $false -Reason ("观察窗口越界：{0} = {1} > {2}" -f $g.Name, $verdict.Value, $g.Max)
+                Stop-AndHold ("观察窗口门禁越界：{0} = {1}（阈值 {2}）" -f $g.Name, $verdict.Value, $g.Max) 17
             }
-            if (($value -ne [double]::NaN) -and ($value -gt $g.Max)) {
-                Set-WriteGate -Enabled $false -Reason ("观察窗口越界：{0} = {1} > {2}" -f $g.Name, $value, $g.Max)
-                Stop-AndHold ("观察窗口门禁越界：{0} = {1}（阈值 {2}）" -f $g.Name, $value, $g.Max) 17
+            if ($verdict.Verdict -eq 'NODATA') {
+                # 取不到样本 ≠ 没越界。默认按"未判定"关写退出；确要放行必须显式带
+                # -AllowMissingMetrics，并且这条决定会被写进证据日志。
+                if (-not $AllowMissingMetrics) {
+                    Set-WriteGate -Enabled $false -Reason ("门禁无法判定：{0} —— {1}" -f $g.Name, $verdict.Reason)
+                    Stop-AndHold ("观察窗口门禁无法判定：{0}（{1}）。确认接受该风险请显式加 -AllowMissingMetrics。" `
+                        -f $g.Name, $verdict.Reason) 17
+                }
+                Write-Log ("门禁无法判定（已按 -AllowMissingMetrics 放行）：{0} —— {1}" -f $g.Name, $verdict.Reason) 'WARN'
             }
         }
-        Write-Log ("第 {0} 轮采样未越界" -f $sample) 'PASS'
+        Write-Log ("第 {0} 轮采样：无越界、无未判定" -f $sample) 'PASS'
         $sample = $sample + 1
         Start-Sleep -Seconds $ProbeIntervalSeconds
     }

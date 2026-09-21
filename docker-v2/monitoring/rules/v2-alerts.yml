@@ -7,6 +7,7 @@ groups:
   - name: feige-v2-money
     rules:
       - alert: V2LedgerImbalance
+        # INERT：feige_v2_ledger_imbalance_total 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         # 借贷不平计数：任何非零都属 P0，不允许自动抹平
         expr: increase(feige_v2_ledger_imbalance_total[5m]) > 0
         for: 0m
@@ -47,17 +48,8 @@ groups:
           summary: "出现新死信（10 分钟内 {{ $value }} 条）"
           description: "资金/交易类死信重放必须人工授权（event_replay_request.money_event）。"
 
-      - alert: V2InboxPayloadConflict
-        # 同一 eventId 被不同 payload 消费 = 重放被篡改或幂等键误用，属事实完整性 P0
-        expr: increase(feige_v2_inbox_payload_conflict_total[10m]) > 0
-        for: 0m
-        labels:
-          severity: critical
-        annotations:
-          summary: "inbox_event 出现同 eventId 不同 payload_hash（{{ $value }} 次）"
-          description: "立即关闭 V2 写入口并取证；禁止人工补写消费结果。"
-
       - alert: V2PaymentCallbackSignatureFailure
+        # INERT：feige_v2_payment_callback_signature_failure_total、feige_v2_payment_callback_received_total（分母） 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         # 验签失败率：>1% 说明渠道密钥轮换或证书不一致
         expr: |
           rate(feige_v2_payment_callback_signature_failure_total[5m])
@@ -71,6 +63,7 @@ groups:
   - name: feige-v2-tenant-and-access
     rules:
       - alert: V2TenantMismatchRate
+        # INERT：feige_v2_tenant_mismatch_total、feige_v2_http_requests_total（分母） 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         expr: |
           rate(feige_v2_tenant_mismatch_total[5m])
             / clamp_min(rate(feige_v2_http_requests_total[5m]), 1) > 0.02
@@ -81,6 +74,7 @@ groups:
           summary: "TENANT_MISMATCH 命中率超过 2%（跨校越权或租户上下文丢失）"
 
       - alert: V2ContentVisibilityDeniedRate
+        # INERT：feige_v2_content_visibility_denied_total、feige_v2_content_reads_total（分母） 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         expr: |
           rate(feige_v2_content_visibility_denied_total[5m])
             / clamp_min(rate(feige_v2_content_reads_total[5m]), 1) > 0.05
@@ -91,6 +85,7 @@ groups:
           summary: "CONTENT_VISIBILITY_DENIED 命中率超过 5%（策略变更或缓存未失效）"
 
       - alert: V2CursorDecodeFailure
+        # INERT：feige_v2_cursor_decode_failure_total 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         expr: rate(feige_v2_cursor_decode_failure_total[5m]) > 1
         for: 5m
         labels:
@@ -101,6 +96,7 @@ groups:
   - name: feige-v2-realtime
     rules:
       - alert: V2WsDeliveryLatencyHigh
+        # INERT：feige_v2_ws_delivery_p99_seconds 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         expr: feige_v2_ws_delivery_p99_seconds > 2
         for: 10m
         labels:
@@ -109,6 +105,7 @@ groups:
           summary: "私信投递 p99 超过 2 秒"
 
       - alert: V2WsOnlineDrop
+        # INERT：feige_v2_ws_online_sessions 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         # 在线数 5 分钟环比跌幅 > 60%：可能是路由表或跨实例广播故障
         expr: |
           feige_v2_ws_online_sessions <
@@ -234,14 +231,19 @@ groups:
           description: "事件无法投递且重试预算耗尽。先查 outbox_event.last_error 与 dead_letter_event 的 error_class/error_message 定位成因。⚠️ 重放服务 DeadLetterReplayService 目前只有 Bean，没有管理端/CLI/actuator 入口（台账 §29.16，归 Task 13 交付面）——在那之前不要直接改队列或库里的状态来「归零」。"
 
       - alert: V2InboxPayloadConflict
-        # 同 eventId 不同 payload_hash = 重放被篡改，P0（OBSERVABILITY §3 定性）
+        # 同 eventId 不同 payload_hash = 重放被篡改，P0（OBSERVABILITY §3 定性）。
+        # 这里原来有两条同名同标签的副本（另一条在 feige-v2-money 组，窗口 10m）：
+        # 实测 promtool check rules 报 "duplicate rule(s)" 但**退出码仍是 0**，而 Prometheus
+        # 照样把 25 条全装载（/api/v1/rules 读到 health 全 ok）⇒ 唯一后果是同一个 P0 事实
+        # 被两条规则各点一次名（两份告警、两次值班）。已合并到这一条：窗口取更紧的 5m，
+        # 处置口径取两份里更硬的那句。台账 §29.17。
         expr: increase(feige_v2_inbox_payload_conflict_total[5m]) > 0
         for: 0m
         labels:
           severity: critical
         annotations:
-          summary: "检测到 Inbox 载荷哈希冲突（重放被篡改）"
-          description: "同一事件再次投递但负载与首投不一致。立即冻结相关队列消费，导出 inbox_event 证据并核查生产者。"
+          summary: "检测到 Inbox 载荷哈希冲突（同 eventId 不同 payload_hash，{{ $value }} 次）"
+          description: "同一事件再次投递但负载与首投不一致。立即关闭 V2 写入口并导出 inbox_event 证据、核查生产者；禁止人工补写消费结果，也不要直接改队列或库里的状态来「归零」。"
 
       - alert: V2DeadLetterOpenBacklog
         # 死信事实行停在 OPEN 必须人工归零；30 分钟宽限给排障留窗口

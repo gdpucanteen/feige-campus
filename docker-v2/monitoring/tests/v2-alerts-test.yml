@@ -1,0 +1,149 @@
+# promtool 单元测试：告警表达式本身对不对。
+#
+# 为什么要有这份文件（台账 §29.17）：`docker-v2/monitoring/rules/v2-alerts.yml` 里 24 条规则
+# 从来没被执行侧证过——阈值多写一个 0、窗口写成 `[50m]`、标签拼错，都不会有任何东西报错，
+# 因为"应用没发射"和"表达式坏了"在值班眼里长得一样（都是不响）。这份测试把两件事分开：
+# 这里喂的是**假序列**，不依赖 Java 侧发射点，所以 27 个缺口指标也能先证明"规则这一侧是对的"。
+#
+# 跑法（本机用仓里已有的镜像，不需要起 Prometheus）：
+#   docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
+#     prom/prometheus:v2.54.0 test rules /m/tests/v2-alerts-test.yml
+# 退出码非 0 即失败（与 `check rules` 不同：那条遇到 duplicate rule 会打印 FAILED 却退出 0，实测）。
+#
+# 三条写的时候会踩的坑（本文件初版就是按错的假设写的，被 promtool 逐条驳回）：
+#   ① 用例字段是 `alert_rule_test`（单数），`alertname` 写在用例上而不是 exp_labels 里；
+#   ② exp_labels / exp_annotations 要和告警的**完整**标签集、完整注解集相等，多写或漏写都判不等，
+#      所以凡是"会响"的用例都必须把 summary/description 一起钉住（`{{ $value }}` 的插值也是被测对象）；
+#   ③ input_series 的样本要盖过 eval_time —— 序列在最后一个样本之后就没了，Gauge 变 stale，
+#      "持续 N 分钟"这类 for 条件测到的是"没数据"而不是"没越界"。
+rule_files:
+  - ../rules/v2-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ---------- 事件总线：Gauge 由应用每 15s 刷，这里给静态值 ----------
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_outbox_oldest_pending_seconds{queue_name="feige.v2.money.queue",priority="high"}'
+        values: '60 120 400 400 400 400 400 400'
+      - series: 'feige_v2_outbox_batch_healthy'
+        values: '1 1 0 0 0 0 0 0 0 0'
+      - series: 'feige_v2_dlq_open_count{event_type="payment.succeeded"}'
+        values: '0 0 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      # 400 > 300 ⇒ RPO 破了；for: 1m ⇒ 第 3 分钟已可判活跃。expr 没聚合，标签原样带出去
+      - eval_time: 3m
+        alertname: V2OutboxOldestAgeExceedsRPO
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              queue_name: feige.v2.money.queue
+              priority: high
+            exp_annotations:
+              summary: '最老 outbox 事件已 400 秒未投递（> 核心账务 RPO 5 分钟）'
+      # 批次不健康要满 for: 5m：第 3 分钟刚变 0，还在 pending
+      - eval_time: 3m
+        alertname: V2OutboxBatchUnhealthy
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: V2OutboxBatchUnhealthy
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: 'Outbox 批次不健康（批内出现死信）已持续 5 分钟'
+              description: '事件无法投递且重试预算耗尽。先查 outbox_event.last_error 与 dead_letter_event 的 error_class/error_message 定位成因。⚠️ 重放服务 DeadLetterReplayService 目前只有 Bean，没有管理端/CLI/actuator 入口（台账 §29.16，归 Task 13 交付面）——在那之前不要直接改队列或库里的状态来「归零」。'
+      # 死信 OPEN 是 for: 30m，10 分钟内只该 pending
+      - eval_time: 9m
+        alertname: V2DeadLetterOpenBacklog
+        exp_alerts: []
+
+  # ---------- durable_job：只有 RETRY 进分子，SUCCEEDED 的历史量不许算进来 ----------
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_durable_job_state{job_type="CHANNEL_REFUND",state="RETRY"}'
+        values: '60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60 60'
+      - series: 'feige_v2_durable_job_state{job_type="CHANNEL_REFUND",state="SUCCEEDED"}'
+        values: '99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999'
+    alert_rule_test:
+      # for: 15m ⇒ 第 16 分钟才活跃
+      - eval_time: 16m
+        alertname: V2DurableJobStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: 'durable_job RETRY 堆积 60 条超 15 分钟'
+              description: '资金任务退避重投未收敛。按 job_type 定位出口（渠道凭据/网络/下游）后决定等待或人工介入。'
+  # 真正的判别力在这条：只有 SUCCEEDED 历史量（99999 ≫ 50）时必须**不**响。
+  # 少了这条，把选择器写成 sum(feige_v2_durable_job_state) 也能过上一组。
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_durable_job_state{job_type="CHANNEL_REFUND",state="SUCCEEDED"}'
+        values: '99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999 99999'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: V2DurableJobStuck
+        exp_alerts: []
+
+  # ---------- Counter 类：increase() 的窗口与阈值配套 ----------
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_ledger_imbalance_total'
+        values: '0+1x12'
+      - series: 'feige_v2_dead_letter_total{event_type="secondhand.shipped"}'
+        values: '0 0 0 5 5 5 5 5 5 5 5 5'
+      - series: 'feige_v2_inbox_payload_conflict_total{consumer_group="search-indexer"}'
+        values: '0 0 4 4 4 4'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: V2LedgerImbalance
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              runbook: 'docs/architecture-v2/OBSERVABILITY.md#41-资金类'
+            exp_annotations:
+              summary: '账本出现不平分录（5 分钟内 5 次）'
+              description: '立即关闭 V2 写入口，导出 ledger/outbox 证据；禁止直接改余额。'
+      - eval_time: 11m
+        alertname: V2DeadLetterOpen
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              money: 'yes'
+              event_type: secondhand.shipped
+            exp_annotations:
+              summary: '出现新死信（10 分钟内 5 条）'
+              description: '资金/交易类死信重放必须人工授权（event_replay_request.money_event）。'
+      # 合并后这条只剩 5m 窗口（重名副本已删，见规则文件里的注释）：3 分钟已有增量，for: 0m ⇒ 直接活跃
+      - eval_time: 3m
+        alertname: V2InboxPayloadConflict
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              consumer_group: search-indexer
+            exp_annotations:
+              summary: '检测到 Inbox 载荷哈希冲突（同 eventId 不同 payload_hash，4 次）'
+              description: '同一事件再次投递但负载与首投不一致。立即关闭 V2 写入口并导出 inbox_event 证据、核查生产者；禁止人工补写消费结果，也不要直接改队列或库里的状态来「归零」。'
+
+  # ---------- 外部 exporter：rabbitmq_* 由 broker 提供，规则也要能被证伪 ----------
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{queue="feige.v2.search.dlq"}'
+        values: '0 0 2 2 2 2 2'
+      - series: 'rabbitmq_queue_messages_ready{queue="some.other.dlq"}'
+        values: '5 5 5 5 5 5 5'
+    alert_rule_test:
+      # 2m 时刚越界（pending），for: 1m ⇒ 3m 才活跃；且队列正则不许放过非 feige.v2.*.dlq
+      - eval_time: 2m
+        alertname: V2DlqNotEmpty
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: V2DlqNotEmpty
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              queue: feige.v2.search.dlq
+            exp_annotations:
+              summary: 'feige.v2.search.dlq 有 2 条滞留死信'

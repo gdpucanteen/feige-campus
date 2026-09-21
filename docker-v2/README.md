@@ -135,7 +135,9 @@ V2 队列**不设 TTL**：过期即静默丢消息，与"资金与交易事件�
 * 恢复演练：`scripts/v2/restore-drill.ps1 -Environment staging`，报告落 `audit-evidence/restore-drill/<时间戳>/`。
   演练只读源快照、只写隔离库，绝不改余额（账本事实 append-only，纠错只能靠反向分录）。
 
-## 8. 验证记录（真实执行，2026-09-18）
+## 8. 验证记录
+
+2026-09-18（清单级，本机无守护进程）：
 
 ```
 $ docker compose -f docker-v2/docker-compose.yml config -q
@@ -145,13 +147,56 @@ $ docker compose -f docker-v2/docker-compose.yml --profile es --profile mysql-ha
 EXIT=0            # 通过
 ```
 
-本机 Docker **守护进程未运行**，因此以下项属于"清单已声明但未经运行时验证"，不得当作已交付事实：
-`up -d`、MySQL 主从复制实际建立、quorum 队列参数被 broker 接受、nginx 闸门行为、
-备份脚本产物、Prometheus 抓取与告警触发。这些必须在 staging 首次演练（Task 15）中逐条补证。
+2026-09-21（守护进程可用后，监控面第一次真跑）：
+
+```
+$ docker run --rm -v "$PWD/docker-v2/monitoring/rules:/rules:ro" --entrypoint promtool \
+    prom/prometheus:v2.54.0 check rules /rules/v2-alerts.yml
+Checking /rules/v2-alerts.yml
+  SUCCESS: 24 rules found                                     # 退出码 0
+
+$ docker run --rm -v "$PWD/docker-v2/monitoring:/m:ro" --entrypoint promtool \
+    prom/prometheus:v2.54.0 test rules /m/tests/v2-alerts-test.yml
+Unit Testing:  /m/tests/v2-alerts-test.yml
+  SUCCESS                                                     # 退出码 0
+
+$ docker run -d --name w7-prom-fixed -v .../prom-fixed:/cfg:ro \
+    prom/prometheus:v2.54.0 --config.file=/cfg/prom.yml        # 装载本份规则的真进程
+$ wget -qO- http://127.0.0.1:9090/api/v1/rules                # 容器内自读
+组 7 · 规则 24 · health≠ok 0 条 · 撞身份的告警：无
+```
+
+两条读数是这次才看见的：
+
+* **`promtool check rules` 遇到 duplicate rule 会打印 `FAILED` 但退出码仍是 0** —— 把它接进 CI 时
+  必须断言输出里有 `SUCCESS`，只看退出码等于接了一条不会红的门禁。
+* 规则的 `for` 语义按"pending 满 N 分钟"算，`for: 1m` 的告警在第 3 分钟（样本第 2 分钟越界）就已经活跃，
+  初版测试按"第 3 分钟还在 pending"写期望，被 promtool 逐条驳回。
+
+仍未真跑过的（不得当作已交付事实）：`up -d` 起全栈、MySQL 主从复制实际建立、quorum 队列参数被 broker
+接受、nginx 闸门行为、备份脚本产物、Grafana 看板出图，以及**告警真的投递到接收端**（本机没有
+Alertmanager）。这些必须在 staging 首次演练（Task 15）中逐条补证。
 
 ## 9. 与监控文档的对应关系
 
-`monitoring/rules/v2-alerts.yml` 里 `feige_v2_*` 前缀的指标**尚未由应用侧产出**
-（`server-v2/feige-infrastructure` 目前无源码，属 Task 13 的 Java 部分）。
-指标名、标签、阈值的契约定义在 `docs/architecture-v2/OBSERVABILITY.md`，
-Java 侧必须按该文档的命名发布，否则规则会静默无数据（`absent()` 规则会报缺序列）。
+指标名/标签/阈值的契约定义在 `docs/architecture-v2/OBSERVABILITY.md`，规则文件必须按它命名。
+**两边对不上不会有任何东西报错**，所以有一条常驻门禁做机械对账：
+
+```
+node scripts/v2/check-metric-emission.mjs            # 退出码非 0 即阻断
+node scripts/v2/check-metric-emission.mjs --dump     # 逐名打印发射面/缺口及其出处
+```
+
+现读事实（2026-09-21）：消费面点名 42 个指标名（OBSERVABILITY 正文 + 本目录告警/看板 +
+`k8s-v2/base/service-monitor.yaml` 的 PrometheusRule + 发布门禁表），真有发射点的 12 个，
+**其余 27 个是空白指标**——其中 10 个名字写在本目录 `rules/v2-alerts.yml` 的表达式里（7 条规则）、
+5 个写在 `k8s-v2/base/service-monitor.yaml` 的 4 条 `V2Gate*` 门禁里（4 条中 3 条踩空白）。空白指标查出来是空向量，`for:` 永远不满 ⇒ 那几条规则不是"暂时没响"，
+是**结构上不可能响**。因此规则旁统一挂 `# INERT` 注释（门禁 R6 双向钉：引用缺口的规则必须有标记、
+有标记却不缺口的必须删掉），缺口清单与 owner 见 OBSERVABILITY §7。
+
+> 本节此前写的是"`feige_v2_*` 尚未由应用侧产出（`server-v2/feige-infrastructure` 目前无源码）"
+> 和"`absent()` 规则会报缺序列"，两句都已不成立：infrastructure 有源码且 3 个类在发射 Micrometer，
+> 而本目录 24 条规则里**只有 1 条** `absent()`（备份时效），空白指标并没有任何规则会替它报警。
+
+`monitoring/tests/v2-alerts-test.yml` 是规则表达式自己的单元测试（喂假序列，不依赖 Java 发射点），
+跑法见第 8 节；它把"规则写错了"和"应用没发射"分成两类能被分别证伪的事实。
