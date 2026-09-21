@@ -29,7 +29,11 @@ const PASS_MARK = '无未提交改动 ✔'
 const EXEMPT_MARK = '按豁免放行'
 const WT = path.join(os.tmpdir(), `fg-vc160-workface-${process.pid}`)
 
-const git = (args, cwd) => execFileSync('git', args, { cwd: cwd ?? REPO, encoding: 'utf8' }).trim()
+// 显式 pipe 掉 stderr：`git worktree add` 的 "Updating files: …" 进度走 stderr，
+// 而 execFileSync 默认把子进程 stderr 继承给父进程 ⇒ 那些噪声会混进证据文件。
+const git = (args, cwd) => execFileSync('git', args, {
+  cwd: cwd ?? REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+}).trim()
 const sha = (p) => createHash('sha256').update(fs.readFileSync(p)).digest('hex')
 const runGuard = (extra = []) => {
   const r = spawnSync(process.execPath, [path.join(WT, HARNESS), '--guard-only', ...extra], {
@@ -59,6 +63,7 @@ const cleanup = () => {
   if (removed) return
   removed = true
   try { git(['worktree', 'remove', '--force', WT]) } catch { fs.rmSync(WT, { recursive: true, force: true }) }
+  try { git(['worktree', 'prune']) } catch { /* 收不掉也不影响结论：目录已经没了 */ }
 }
 process.on('exit', cleanup)
 

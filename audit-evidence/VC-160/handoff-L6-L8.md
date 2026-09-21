@@ -195,7 +195,11 @@ node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处锚点按内�
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
 node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：95 条样本｜未达期望 0 条"（声明 96 条，S8 因现网漂移已归零不计入，不是漏跑）
 node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 89 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 87 个变异体（M1-M87）；一趟 ≈67 分钟 ⇒ 实务上分批。**跑之前工作树要干净**（它就地改写被跟踪的真文件，见 exceptions 第 9 行）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 89 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 87 个变异体（M1-M87）；一趟 ≈67 分钟 ⇒ 实务上分批。**从 §二十六 起它会自己拒跑**：开跑前断言门禁在工作树里没有未提交改动（`git status --porcelain -- scripts/v2/check-contract-sync.mjs` 非空即 exit 2 并点名）。确实要带脏跑：`--allow-dirty-workface=<为什么>`，理由必须写、会打印
+node audit-evidence/VC-160/mutate-VC-160.mjs --guard-only   # 只走"工作面 + 锁"两件事，一个变异都不跑、磁盘不动；用来确认守卫在放行而不是在乱拒
+node audit-evidence/VC-160/probe-workface-guard.cjs    # 上面那条守卫的五条控制（干净放行 / 脏面拒且不动文件 / 摘掉守卫后红可归因 / 豁免要理由 / 真树未动）。它自己也要求 harness 与门禁干净，未提交会先拒
+node audit-evidence/VC-160/probe-ci-node-deps.cjs      # 逐作业对账"跑 node 脚本之前有没有装过依赖"（VC-162 的判据面，读 `.github/workflows/*.yml` 不 require 任何包）；现跑 `6 个跑 node 的作业｜违例 2 个` ⇒ exit 1 是已知欠账
+node audit-evidence/VC-160/probe-ci-node-deps.cjs --self-test   # 它的五条控制（含"install 排在门禁之后仍须红"）
 node audit-evidence/VC-160/mutate-VC-160.mjs --only=M31,M32,M45   # 分批（按 id 前缀）；`--only=C1,M1,M2` 把别名判据那一趟并给首批。**同一时刻只许一趟**：它会就地改写门禁再还原，并跑会互相踩（踩过一次，现在有 pid 锁拦）
 node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<一趟全量>] [--note=<表头一行>]  # 把分批打印拼成 mutation-check.txt：期望集**从探针自己的 id 列表现派生**（并断言编号连续），核对"逐项打印行齐、每批分母未达期望 0、每批自报的'全量 N 条'等于探针现在的条数（上一轮残留的批次文件据此会被拒）、同一枚判据不许有两份正文、产物无 NUL"，任一不成立就抛错不写盘
 node audit-evidence/VC-160/test-assemble-negctl.cjs [批次文件...]  # 上面那把装配量具的 11 条控制（N1–N7、N9、N10、N11 各喂一种糊弄，N8 正向对照）；不给文件名则回扫 %TEMP%/hb*.txt，**跨泳道共用 %TEMP%** ⇒ 一律显式传本轮批次（旧 glob 收来的批次现在会在读入阶段就报"不是本轮探针的读数"，不再拖到 N4 才以一种像用例坏了的形式炸）
