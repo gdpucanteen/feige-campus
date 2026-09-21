@@ -7394,6 +7394,8 @@ export interface operations {
                 action?: string;
                 from?: components["schemas"]["DateTimeRfc3339"];
                 to?: components["schemas"]["DateTimeRfc3339"];
+                /** @description 按门禁结论筛。APPLIED/DENIED 是 operation_audit.outcome 的两个取值；UNKNOWN 是 outcome IS NULL，也就是 V28 补列之前写入、结论不可考的那些行——它不是"匹配任何值"，更不是"匹配空集"。响应字段 AuditLog.state 另有 FAILED 一格，本系统今天不会写入它，所以不列为筛选入参：接受一个必然查出 0 行的取值，等于替库里没发生过的事出具"查过了"。 */
+                state?: "APPLIED" | "DENIED" | "UNKNOWN";
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */

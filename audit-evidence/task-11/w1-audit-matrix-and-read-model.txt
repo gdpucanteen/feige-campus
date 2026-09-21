@@ -938,3 +938,128 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
   - 过登记（声明比实际脱敏面宽）服务端不拦，本轮未改判定，只在用例里写清了这个方向性。
   - C4 剩余四刀、RESET_CREDENTIAL、audit-logs 的 state 筛选参数、两套 Outcome 枚举、
     §31 三条未决口径全部不变。Task 14–17 一条未碰，未 push。
+
+[18] 穷尽轮 XII（§62）：审计「结论」从"读得回来"推进到"按值筛"——UNKNOWN 只能是 outcome is null，
+     FAILED 连选项都不给
+     工作树：C:/Users/Admin/Desktop/.w1-f（A 轮 HEAD=21884e6b、B 轮 HEAD=b1e07a82 + 本轮 9 个 Java 文件），
+     Docker 手动起，全程离线 -o。
+     前端与契约改动在主工作区取数（本轮前端 = api/admin.ts + audit-logs 页 + 该页 spec）。
+
+[18.1] 缺口形状：§52 之后那一格"能读不能筛"，而空白不等于绿灯
+  GET /api/v2/admin/audit-logs 今天已有的四个筛选项里没有任何一个能问到"结论"：
+  action 是动作码、from/to 是时间窗、actorId 是操作者。要拿"这个管理员今天被门禁挡下的动作"，
+  只能翻列表用眼睛看「结果」列的色块。§54 收尾时把 capability.ts 里 `audit-logs#state`（"服务端恒下发"）
+  那条登记撤掉了——撤登记的前提是 V28 之后 state 真的三种取值都会下发，但那一格从"假"变成"能读"之后，
+  "能不能按它查"今天仍然是无人回答的空白。本轮补的就是这一格。
+
+[18.2] 取值域与穿线
+  - openapi.yaml：/api/v2/admin/audit-logs 新增 in:query 的 state，schema.enum = [APPLIED, DENIED, UNKNOWN]，
+    description 里写白三件事：APPLIED/DENIED 是 outcome 的两个取值；UNKNOWN 是 outcome IS NULL
+    （V28 补列之前写入的行）；FAILED 不列为筛选入参，因为本系统今天不写它——接受一个必然查出 0 行的
+    取值等于替没发生过的事出具"查过了"。
+  - generated/typescript/schema.d.ts 由 openapi-typescript 再生成；本轮另做一次"生成到临时文件再逐行比"
+    的回验，diff = 0 行。
+  - 端口 OperationAuditGateway.AuditFilter：三元 → 四元 Set<StateFilter> states；保留三元便捷构造器
+    （漏传只会落成"没这个谓词"，不会落成"匹配空集"）；紧凑构造器 Set.copyOf 定型；hasStates()。
+  - SQL（JooqOperationAuditGateway.filteredBy）：取值之间 OR、收在同一组括号里，整组与其它筛选项 AND；
+    UNKNOWN → OUTCOME.isNull()；遍历走 EnumSet 固定顺序，保证同一组筛选只对应一种 SQL 字面。
+  - AdminAuditService.requireFilterShape：动作码非空那条分支重建 AuditFilter 时带 filter.states()。
+    这是全链路最容易静默丢的一格——三元构造器还在，丢参数照样编译通过，只是谓词从此不生效。
+  - V2AdminReadController：@RequestParam(required=false) StateFilter state 直接绑端口枚举，不另造 web 层
+    同义类型；FAILED / failed / SOMETHING 三种都由枚举转换送 400 VALIDATION_FAILED。
+
+[18.3] 测试替身兑现它自己写下的注释
+  V2PlatformTestFakes.FakeAudit.page 的注释是"与 jOOQ 实现同一套筛选语义：替身不筛，测试就会把
+  '参数没穿过去'读成绿灯"，但它当时只筛 action/from/to。补 states（ALLOWED→APPLIED / DENIED→DENIED /
+  null→UNKNOWN）后，AdminTenantScopeTest 里加两条对顶断言：UNKNOWN 必须空、APPLIED 必须命中。
+  这两条一起才挡住"全都不给"和"全都给"两种错法。
+
+[18.4] 前端两处"看起来没错但会骗人"的行为
+  - 页面只提供三格选项，取值域类型 AuditStateFilter 由 operations['adminListAuditLogs'] 派生
+    （页面编不出服务端不收的字符串）；列标题从「结果（服务端恒下发）」改回「结果」。
+  - 新增 watch(stateFilter, () => void runQuery())：与 activities / announcements / feedback /
+    page-release / ratings 五页对 stateFilter 的处理同形。原来改完下拉列表不动，管理员会把没重取的
+    结果读成"已按结论筛过"；而且 nextCursor 是上一次条件换回来的，接着"加载更多"就是把两批条件混成
+    一份清单。文本框（动作码 / 时间窗）不这么做——每敲一个字发一次请求是打字风暴，页顶文案仍要求点
+    「查询」；用例里的深比较不含 cursor 键，也就顺带证明了重取是从头开始。
+
+[18.5] 六条变异（每条都实际跑过，红因照抄）
+  M1 case UNKNOWN -> OUTCOME.isNull() 改成 OUTCOME.eq("UNKNOWN")
+     网关用例红：JooqOperationAuditGatewayTest.stateFilterLandsInTheWhereClause:258
+       "[V28 之前写入的行这一列根本没有值…]"
+     真库 IT 红：AdminReadModelIT.auditOutcomeIsAQueryableFactOnRealDatabase:503
+       "[state=UNKNOWN 必须等于按列直查的结果集…] expected […] but was: []"
+       —— 库里明明有一条历史行，接口报"没有"，且除这一格之外全绿，正是最难发现的那种错。
+  M2 requireFilterShape 重建时丢 filter.states()
+     平台用例红：AdminTenantScopeTest.auditQueriesRespectRole:248
+       "[UNKNOWN 只匹配结论为空的行…]"（ALLOWED 那一行被放回来了）
+     真库 IT 红：同上一例的⑤段 "[动作码 + 结论两样必须同时生效] Expected size: 1 but was: 2"
+  M3 交付层退回三元 new AuditFilter(action, from, to)
+     V2AdminReadControllerTest.auditStateFilterReachesQueryAndRejectsUnwritableValues 红（captured states 空）
+  M4 前端把 UNKNOWN 换成 FAILED
+     vitest 红：expected ['APPLIED','DENIED','FAILED'] to deeply equal ['APPLIED','DENIED','UNKNOWN']
+     同文件另 13 例仍绿（不是整体崩）。
+  M5 撤掉下拉的 watch
+     vitest 红：expected "spy" to be called 1 times, but got 0 times（改条件后一次请求都不发）。
+  M6 删掉模板里那行 <el-option v-for="item in AUDIT_STATE_FILTERS" …>
+     vitest 红：expected [] to deeply equal ['APPLIED','DENIED','UNKNOWN']；
+     而只读 wrapper.vm.AUDIT_STATE_FILTERS 的那条断言**仍然绿** —— 这就是"数据在、模板没渲染"的
+     死代码洞，前端这一例因此两层都钉（暴露出去的取值域 + DOM 里真有三格）。
+     这条变异第一次应用时锚点用了 \n 而 index.vue 是 CRLF：命中 0 次 = 什么都没改，跑出来 14/14 全绿。
+     是"改前改各取一次 sha1"发现两次同值才没被这个假红骗过去；重放时加了"锚点必须恰好命中 1 次"的断言。
+     教训：就地改文件必须当场断言命中数，改完必须用哈希证明文件真的动了 —— 否则"变异没牙"会被读成事实。
+  还原：三个 Java 文件从变异前备份逐字节写回并校验 sha1
+    JooqOperationAuditGateway aed2e8d45f / AdminAuditService 07a6caa49d / V2AdminReadController 545f7b5274；
+    index.vue 还原为 9eb7700c9b。还原后 .w1-f 与主工作区 9 个 Java 文件 sha1 全 SAME（逐个比过）。
+  一次自我纠错：网关那条 SQL 字面断言我第一版钉成 "(`outcome` = ? or …)"，而 jOOQ 从 DSL.falseCondition()
+    折叠出来是 "(false or `outcome` = ? or …)" ——实现是对的、期望是我猜的，首跑就红在自己那条断言上。
+    改成 containsPattern 允许 false 种子 + 另钉一条"与 action 之间是 AND"：钉语义，不钉折叠细节。
+
+[18.6] 判据读数（A 轮基线 21884e6b；B 轮把同一棵 .w1-f 推到 b1e07a82 重跑）
+  mvn -o test（.w1-f，全 reactor 11 模块）
+      A → 1657 例 / 0 失败 / 0 错误 / 0 跳过，BUILD SUCCESS，EXIT=0
+      B → 1665 例 / 0 / 0 / 0，BUILD SUCCESS，EXIT=0
+      分模块(A|B)：21|21 7|7 66|66 98|98 26|26 55|57 63|65 151|151 655|655 410|410 105|109
+      差值 8 例全部来自主干新提交（commerce/money/bootstrap），本轮自身 +2 = 网关 1 例 + 交付层 1 例
+  mvn -o -Pintegration test -pl feige-bootstrap -am
+      A → 37 个 IT 类、181 例 / 0 失败 / 0 错误 / 1 跳过，BUILD SUCCESS，EXIT=0，14:42 min
+      B → 同 37 类、同 181/0/0/1，BUILD SUCCESS，EXIT=0，20:55 min
+      唯一跳过 = V2ConcurrencyGuardIT.concurrentTopUpOnOneKeyIsNotDeadlocked
+      （卡片 W8-E2E-P0-3，资金侧幂等键并发死锁，非本链路）。
+      与 §54 的"66 例"不可直接比：那次是 -Dtest 挑选的子集，这次是全量。
+  定向复跑（变异期间同步取的正向读数）：
+      -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest → 10 例（M1 时 9 绿 1 红）
+      -pl feige-platform     -am -Dtest=AdminTenantScopeTest           → 15 例（M2 时 14 绿 1 红）
+      -pl feige-web          -am -Dtest=V2AdminReadControllerTest       → 15 例（M3 时 14 绿 1 红）
+      -pl feige-bootstrap    -am -Pintegration -Dtest=AdminReadModelIT  → 20 例（M1/M2 时各 19 绿 1 红）
+  apps/admin npx vitest run src/v2 → 19 文件 245 例全绿（audit-logs 页 13 → 14）
+  apps/admin npx vue-tsc --noEmit  → exit 0
+  node scripts/v2/check-contract-sync.mjs → 通过：契约 116 操作；A 侧 31 文件 198 调用点无断链、
+      未登记差异 0；backend OK（29 Controller / 112 @*Mapping）；D 52/57、E 101 条完成对账。
+  node scripts/check-api-types.mjs → 通过（574 文件）
+  node scripts/v2/check-sql-shape.mjs → 通过（ODKU 站点 7 处 / 自引用 1 处 / 0 违规）——本轮新增的是
+      WHERE 侧的 OR 组，不碰 ODKU，跑它是为了别把这条门禁读成"没跑"
+  npx openapi-typescript openapi.yaml -o 临时文件 → 与仓库内 schema.d.ts diff 0 行
+  mvn -o -Pci spotbugs:check -pl feige-platform,feige-infrastructure,feige-web,feige-bootstrap -am
+      -Dspotbugs.failOnError=false → infrastructure 0 / web 0 / bootstrap 0 / platform **2**
+      那 2 条 = EI_EXPOSE_REP + EI_EXPOSE_REP2，都在 platform/ai 的 AiApplicationService$AiUsagePage
+      （.w1-f 那份干净 HEAD 文件第 528 行就是裸 record），HEAD 既有、非本轮引入、也不在 W1 名下
+      （我的 platform 范围是 platform/operation）。此前每一轮 spotbugs 只跑 web+bootstrap，所以今天
+      才第一次照到它。主工作区该文件正带着别人未提交的修改，本轮不碰，只登记。
+
+[18.7] 门禁盲区（本轮实测过、但没补）
+  check-contract-sync 的 D/E 段只对账请求体与响应体分量，不看 query 参数：契约声明一个参数、
+  服务端根本不绑，今天不会被拦。本轮顺手实测了一遍全仓：26 个带 query 参数的契约操作、44 个参数
+  全部有绑定（含 HttpServletRequest/Map 兜底判定），当前无缺口。把这条对账正式加进门禁是下一步。
+  另一条已知盲区不变：值域（这个字段允许哪些取值）静态门禁看不见，本轮仍靠枚举收型 + 五层用例钉。
+
+[18.8] 未做（不当成已完成）
+  - state 仍是单值查询。端口侧 Set 已支持多值，但放开成 "APPLIED,DENIED" 要先定契约口径
+    （重复参数 vs CSV），且要连页面控件与用例一起换。
+  - 导出没有结论维度：POST /admin/exports 的 filterSummary 仍只有 resource/format/from/to/piiMode；
+    审计资源本身今天仍是 503（§54 已登记缺哪一层）。
+  - platform/ai 那 2 条 SpotBugs 违规只登记不修（别人的在飞文件）。
+  - C4 剩余四刀（courses#keyword、users#keyword + verification、orders#bizType + state、
+    contents#state + reviewOnly）、RESET_CREDENTIAL 强制改密链路、两套同名 Outcome 枚举、
+    导出产物与取件路由、PAYMENTS/LEDGER 可分页主体、§31 三条未决口径全部不变。
+    Task 14–17 一条未碰，未 push。

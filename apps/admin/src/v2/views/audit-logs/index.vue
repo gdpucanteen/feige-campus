@@ -8,6 +8,9 @@
           <el-input v-model="actionFilter" class="v2-audit__action" placeholder="动作名精确匹配，如 identity.login" clearable />
           <el-input v-model="timeFrom" class="v2-audit__time" placeholder="起始时刻（RFC3339，含时区）" clearable />
           <el-input v-model="timeTo" class="v2-audit__time" placeholder="截止时刻（RFC3339，含时区）" clearable />
+          <el-select v-model="stateFilter" class="v2-audit__state" placeholder="结论（全部）" clearable>
+            <el-option v-for="item in AUDIT_STATE_FILTERS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
           <el-button :disabled="list.busy.value" @click="runQuery()">查询</el-button>
           <el-button :disabled="list.busy.value" @click="openExport">新建导出任务</el-button>
         </div>
@@ -32,7 +35,7 @@
           <el-table-column label="动作" min-width="160">
             <template #default="{ row }">{{ asRow(row).action }}</template>
           </el-table-column>
-          <el-table-column label="结果（服务端恒下发）" width="130">
+          <el-table-column label="结果" width="130">
             <template #default="{ row }">
               <el-tag :type="auditStateTag(asRow(row).state)">{{ auditStateText(asRow(row).state) }}</el-tag>
             </template>
@@ -182,9 +185,9 @@
  *    取件那条独立登记（#downloadUrl）留着：没有 worker、契约也没有取件路由，所以 202 之后
  *    等不到文件，文案只说"事后取不到件"，不承诺"任务完成后另行获取"。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { createExport, listAuditLogs } from '../../api/admin'
+import { createExport, listAuditLogs, type AuditStateFilter } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
   actorRoleText,
@@ -203,13 +206,13 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 type AuditRow = Schemas['AuditLog']
 type ExportResource = Schemas['ExportCreateRequest']['resource']
-type Query = { actorId?: string; action?: string; from?: string; to?: string }
+type Query = { actorId?: string; action?: string; from?: string; to?: string; state?: AuditStateFilter }
 
 const SCOPE_NOTICE = '缺省只查询「当前登录管理员本人」的审计事实：服务端把空的 actorId 解释为本人，不是全平台。'
-const FILTER_NOTICE = '动作名与时间窗都由服务端参与查询（真进程复现：action 是精确匹配，写前缀或子串查不到任何行；时间窗按 RFC3339 比较）——改完条件要按「查询」重取一次，不是在已加载行里筛。'
+const FILTER_NOTICE = '动作名、时间窗与结论三样都由服务端参与查询（真进程复现：action 是精确匹配，写前缀或子串查不到任何行；时间窗按 RFC3339 比较）——改完条件要按「查询」重取一次，不是在已加载行里筛；结论下拉是离散选择，一改就重取，不会拿旧游标配新条件。'
 const STATE_NOTICE =
   '「结果」取 operation_audit.outcome（V28）：被拒绝＝门禁把这次动作拒了（MFA 缺失/校验码错、跨校无权、审批引用不合格）；'
-  + '「结论不可考」＝该行写在补列之前，库里没留下结论，不是"已执行"。'
+  + '「结论不可考」＝该行写在补列之前，库里没留下结论，不是"已执行"。两种都可以直接当筛选条件选（FAILED 不提供：本系统今天不写它）。'
 const EXPORT_ARTIFACT_NOTICE = capabilityNotice('POST /api/v2/admin/exports#downloadUrl') ?? ''
 /**
  * 导出能力按**资源逐项**判定（登记 key = `POST /api/v2/admin/exports#<RESOURCE>`）。
@@ -231,6 +234,13 @@ const actorId = ref('')
 const actionFilter = ref('')
 const timeFrom = ref('')
 const timeTo = ref('')
+/** 结论筛选：取值域直接来自契约（APPLIED/DENIED/UNKNOWN），空字符串=不筛这个维度。 */
+const stateFilter = ref<'' | AuditStateFilter>('')
+const AUDIT_STATE_FILTERS: ReadonlyArray<{ value: AuditStateFilter; label: string }> = [
+  { value: 'DENIED', label: '被拒绝（门禁挡下的那些动作）' },
+  { value: 'APPLIED', label: '已执行' },
+  { value: 'UNKNOWN', label: '结论不可考（早于 V28）' },
+]
 
 const list = useCursorList<AuditRow, Query>({
   fetchPage: (query) => listAuditLogs(query),
@@ -239,6 +249,7 @@ const list = useCursorList<AuditRow, Query>({
     action: actionFilter.value.trim() || undefined,
     from: timeFrom.value.trim() || undefined,
     to: timeTo.value.trim() || undefined,
+    state: stateFilter.value || undefined,
   }),
 })
 
@@ -268,6 +279,14 @@ async function runQuery(): Promise<void> {
   }
   await list.reload()
 }
+
+/*
+ * 结论下拉一改就重取：`nextCursor` 是上一次条件换回来的，带着旧游标"加载更多"会把两批
+ * 条件混成一份清单——在安全排查里这就是一份看着自洽、实际混了别的结论的行集。
+ * 文本框（动作码 / 时间窗）不这么做：每敲一个字发一次请求；下拉是离散选择，改一次查一次。
+ * 与 activities / announcements / feedback / page-release / ratings 五页对 stateFilter 的处理同形。
+ */
+watch(stateFilter, () => void runQuery())
 
 function asRow(row: unknown): AuditRow {
   return row as AuditRow
@@ -360,6 +379,8 @@ defineExpose({
   actionFilter,
   timeFrom,
   timeTo,
+  stateFilter,
+  AUDIT_STATE_FILTERS,
   exportVisible,
   jobVisible,
   exportBusy,
@@ -403,6 +424,9 @@ onMounted(() => {
 }
 .v2-audit__time {
   width: 230px;
+}
+.v2-audit__state {
+  width: 220px;
 }
 .v2-audit__resource {
   width: 200px;

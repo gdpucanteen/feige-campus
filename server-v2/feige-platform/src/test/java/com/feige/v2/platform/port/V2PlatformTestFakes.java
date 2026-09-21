@@ -872,7 +872,20 @@ public final class V2PlatformTestFakes {
                     .filter(entry -> effective.from() == null
                             || !entry.occurredAt().isBefore(effective.from()))
                     .filter(entry -> effective.to() == null || entry.occurredAt().isBefore(effective.to()))
+                    .filter(entry -> !effective.hasStates() || effective.states().contains(stateOf(entry)))
                     .limit(limit).toList(), null, false);
+        }
+
+        /** 结论列 → 筛选取值：库里没值（V28 之前那些行）就是 UNKNOWN，不是"匹配任何一格"。 */
+        private static StateFilter stateOf(OperationAuditEntry entry) {
+            Outcome outcome = entry.outcome();
+            if (outcome == null) {
+                return StateFilter.UNKNOWN;
+            }
+            return switch (outcome) {
+                case ALLOWED -> StateFilter.APPLIED;
+                case DENIED -> StateFilter.DENIED;
+            };
         }
 
         @Override
