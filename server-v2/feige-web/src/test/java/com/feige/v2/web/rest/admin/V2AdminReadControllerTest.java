@@ -29,6 +29,7 @@ import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.AdminReadGateway.AdminStatRow;
 import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
+import com.feige.v2.platform.port.OperationAuditGateway.Outcome;
 
 /**
  * 管理端读路径（12 条 GET）的交付面行为：每条路由 happy path + 未认证 401 +
@@ -71,7 +72,7 @@ class V2AdminReadControllerTest {
     @Test
     @DisplayName("七条类型化路由全部 200：行视图按契约字段名直出（id/name/state/sortIndex 等）")
     void typedRoutesAnswerWithContractFieldNames() throws Exception {
-        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt()))
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
 
         for (String path : TYPED_PATHS) {
@@ -94,7 +95,7 @@ class V2AdminReadControllerTest {
     @Test
     @DisplayName("租户谓词来自服务端上下文：调用服务的 ActiveTenant 恒为令牌租户，路径写不进 schoolId")
     void tenantPredicateComesFromServerContext() throws Exception {
-        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt()))
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
                 .thenReturn(new CursorPage<>(List.of(row(V2AdminEndpointHarness.TENANT_A)), null, false));
 
         mvc.perform(get("/api/v2/admin/users?cursor=&limit=50")
@@ -102,7 +103,8 @@ class V2AdminReadControllerTest {
                 .andExpect(status().isOk());
 
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
-        org.mockito.Mockito.verify(adminQueries).listWithinTenant(actor.capture(), eq("user"), any(), eq(50));
+        org.mockito.Mockito.verify(adminQueries).listWithinTenant(actor.capture(), eq("user"), any(), eq(50),
+                eq(AdminReadGateway.AdminFilter.none()));
         org.assertj.core.api.Assertions.assertThat(actor.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
     }
 
@@ -121,6 +123,32 @@ class V2AdminReadControllerTest {
                 .andExpect(jsonPath("$.items[0].action").value("ACCOUNT_BAN"))
                 .andExpect(jsonPath("$.items[0].ipMasked").value("10.1.2.0/24"))
                 .andExpect(jsonPath("$.items[0].tenantId").value("101"));
+    }
+
+    @Test
+    @DisplayName("GET /audit-logs 的 state 是三态下发：ALLOWED→APPLIED、DENIED→DENIED、列为 NULL→UNKNOWN")
+    void auditStateReflectsTheStoredOutcome() throws Exception {
+        // 三条只有 outcome 不同：如果交付层还像 V28 之前那样恒发 APPLIED，这三行会一模一样，
+        // 而"被门禁拒过"这件事就又在管理端消失一次（capability.ts 曾为此专门登记过一条）。
+        OperationAuditEntry allowed = entryWithOutcome(Outcome.ALLOWED);
+        OperationAuditEntry denied = entryWithOutcome(Outcome.DENIED);
+        OperationAuditEntry legacy = entryWithOutcome(null);
+        when(adminAudit.listForActor(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(List.of(allowed, denied, legacy), null, false));
+
+        mvc.perform(get("/api/v2/admin/audit-logs").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("APPLIED"))
+                .andExpect(jsonPath("$.items[1].state").value("DENIED"))
+                // 第三行是 V28 之前写入的：库里没有结论，折成 APPLIED 等于替一次可能被拒的动作出具"已执行"
+                .andExpect(jsonPath("$.items[2].state").value("UNKNOWN"));
+    }
+
+    private static OperationAuditEntry entryWithOutcome(Outcome outcome) {
+        return new OperationAuditEntry(PublicId.random(), V2AdminEndpointHarness.TENANT_A,
+                V2AdminEndpointHarness.ADMIN, com.feige.v2.contracts.tenant.ActorRole.SCHOOL_ADMIN,
+                "ACCOUNT_BAN", "account", PublicId.random(), null, null, "屡次发布违规内容", null,
+                "trace-1", "10.1.2.0/24", V2AdminEndpointHarness.T0, outcome);
     }
 
     @Test
@@ -247,4 +275,34 @@ class V2AdminReadControllerTest {
                     com.feige.v2.kernel.id.PublicId right) { return false; }
         };
     }
+    @Test
+    @DisplayName("GET /announcements?state=DRAFT：state 穿进服务层的过滤器，不再收下就丢")
+    void announcementsThreadStateIntoFilter() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(java.util.List.of(), null, false));
+
+        mvc.perform(get("/api/v2/admin/announcements?state=DRAFT")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<AdminReadGateway.AdminFilter> filter =
+                ArgumentCaptor.forClass(AdminReadGateway.AdminFilter.class);
+        org.mockito.Mockito.verify(adminQueries)
+                .listWithinTenant(any(), eq("announcement"), any(), anyInt(), filter.capture());
+        org.assertj.core.api.Assertions.assertThat(filter.getValue().state()).isEqualTo("DRAFT");
+    }
+
+    @Test
+    @DisplayName("GET /boards（契约本来就没有 state 参数）：下的是「不参与查询」，不是替调用方猜一个")
+    void boardsPassEmptyFilter() throws Exception {
+        when(adminQueries.listWithinTenant(any(), any(), any(), anyInt(), any()))
+                .thenReturn(new CursorPage<>(java.util.List.of(), null, false));
+
+        mvc.perform(get("/api/v2/admin/boards").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk());
+
+        org.mockito.Mockito.verify(adminQueries).listWithinTenant(any(), eq("board"), any(), anyInt(),
+                org.mockito.ArgumentMatchers.eq(AdminReadGateway.AdminFilter.none()));
+    }
+
 }

@@ -13,6 +13,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.port.AdminReadGateway.AdminField;
+import com.feige.v2.platform.port.AdminReadGateway.AdminFilter;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.AdminReadGateway.AdminStatRow;
 import com.feige.v2.platform.port.AdminReadGateway.TenantScoped;
@@ -62,7 +63,7 @@ class JooqAdminReadGatewayTest {
                 feedbackRow(PublicId.random()));
 
         CursorPage<AdminRow> page = gateway.list(TenantScoped.self(7L, requesterId),
-                "FEEDBACK_TICKET", null, 10);
+                "FEEDBACK_TICKET", null, 10, AdminFilter.none());
 
         assertThat(db.wherePart()).contains("`tenant_id` in").contains("`tenant_id` in (?)");
         assertThat(db.last().normalised()).doesNotContain("contact_ciphertext");
@@ -79,7 +80,7 @@ class JooqAdminReadGatewayTest {
     @DisplayName("list：未登记 subjectType 直接拒绝（不回退成任意表查询）")
     void unknownSubjectRejected() {
         assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), "SECRET_TABLE",
-                null, 10))
+                null, 10, AdminFilter.none()))
                 .isInstanceOf(V2Exception.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
@@ -126,8 +127,36 @@ class JooqAdminReadGatewayTest {
                 feedbackRow(PublicId.random()));
 
         gateway.list(new TenantScoped(7L, List.of(7L, 9L), true, requesterId), "FEEDBACK_TICKET",
-                null, 10);
+                null, 10, AdminFilter.none());
 
         assertThat(db.wherePart()).contains("`tenant_id` in (?, ?)");
     }
+    @Test
+    @DisplayName("list：state 过滤下推成一条 `state` = ? 谓词，且先被 trim")
+    void stateFilterBecomesOneEqualityPredicate() {
+        db.enqueueRows(new Field<?>[] {F_ID, F_TENANT, F_STATE, F_CREATED, F_KIND},
+                feedbackRow(PublicId.random()));
+
+        gateway.list(TenantScoped.self(7L, requesterId), "FEEDBACK_TICKET", null, 10,
+                new AdminFilter("  IN_PROGRESS  "));
+
+        assertThat(db.wherePart()).as("过滤必须进 WHERE，不是取回全量再在 Java 里筛").contains("`state` = ?");
+        assertThat(db.lastBindings()).as("两端空白不是状态值的一部分").contains("IN_PROGRESS")
+                .doesNotContain("  IN_PROGRESS  ");
+    }
+
+    @Test
+    @DisplayName("list：state 不是真实列的 subject 拒绝过滤，而不是收下参数返回全量")
+    void stateFilterRefusesSubjectsWithoutRealStateColumn() {
+        for (String subject : List.of("course", "board")) {
+            assertThatThrownBy(() -> gateway.list(TenantScoped.self(7L, requesterId), subject, null, 10,
+                    new AdminFilter("PUBLISHED")))
+                    .isInstanceOf(V2Exception.class)
+                    .extracting("errorCode")
+                    .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        }
+        assertThat(db.executed()).as("拒绝发生在打库之前：一条查询都不许发出去").isEmpty();
+    }
+
+
 }

@@ -74,7 +74,7 @@ class AdminTenantScopeTest {
     @Test
     @DisplayName("校级管理员列表被强制本校")
     void schoolAdminIsForcedToOwnTenant() {
-        CursorPage<AdminReadGateway.AdminRow> page = service.listWithinTenant(schoolTenant, "USER", null, 50);
+        CursorPage<AdminReadGateway.AdminRow> page = service.listWithinTenant(schoolTenant, "USER", null, 50, AdminReadGateway.AdminFilter.none());
 
         assertThat(page.items()).extracting(AdminReadGateway.AdminRow::recordId).containsExactly(recordA);
         AdminReadGateway.TenantScoped scope = read.receivedScopes.get(0);
@@ -324,4 +324,21 @@ class AdminTenantScopeTest {
                     null, null, "10.1.2.3", null).action()).isEqualTo(action.actionCode());
         }
     }
+    @Test
+    @DisplayName("带 state 过滤时收窄一格未变，且筛不中就是空集（不许退化成全量）")
+    void stateFilterNeverWidensScope() {
+        CursorPage<AdminReadGateway.AdminRow> active = service.listWithinTenant(schoolTenant, "USER", null, 50,
+                new AdminReadGateway.AdminFilter("ACTIVE"));
+
+        assertThat(active.items()).extracting(AdminReadGateway.AdminRow::recordId).containsExactly(recordA);
+        assertThat(read.receivedScopes.get(0).tenantFilter())
+                .as("过滤参数不能成为第二只租户旋钮").containsExactly(V2PlatformTestFakes.SCHOOL_A);
+
+        assertThat(service.listWithinTenant(schoolTenant, "USER", null, 50,
+                new AdminReadGateway.AdminFilter("REVOKED")).items())
+                .as("表里没有 REVOKED 行就该空集，返回两行才是真事故")
+                .isEmpty();
+    }
+
+
 }

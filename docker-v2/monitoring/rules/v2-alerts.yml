@@ -18,8 +18,10 @@ groups:
           description: "立即关闭 V2 写入口，导出 ledger/outbox 证据；禁止直接改余额。"
 
       - alert: V2OutboxBacklogHigh
-        # outbox 积压：PENDING/PUBLISHING 且已过 next_retry_at
-        expr: feige_v2_outbox_pending_count > 500
+        # outbox 积压：未投递（非终态）条数，不区分是否已过 next_retry_at
+        # 序列是按事件类型的（feige_v2_outbox_pending_count 含 event_type 标签），
+        # 队列口径必须在这里聚合——直接对单条序列比阈值，等于只看某一个事件类型的积压。
+        expr: sum by (queue_name, priority) (feige_v2_outbox_pending_count) > 500
         for: 5m
         labels:
           severity: critical

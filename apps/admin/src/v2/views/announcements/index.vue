@@ -113,7 +113,7 @@
  *  - 契约的 `version` 只在响应侧下发（乐观锁留给后续的编辑用例），列表行原样呈现。
  *  - 列表不返回正文（Admin 侧只按标题巡检），因此这里显示"列表不下发正文"而不是空白。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createAnnouncement, listAnnouncements } from '../../api/admin'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
@@ -141,6 +141,9 @@ const list = useCursorList<AnnouncementRow, { state?: string }>({
   local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
   localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
 })
+
+/** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
+watch(stateFilter, () => void list.reload())
 
 function asRow(row: unknown): AnnouncementRow {
   return row as AnnouncementRow

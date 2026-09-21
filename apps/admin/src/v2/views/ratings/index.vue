@@ -97,7 +97,7 @@
  *  按钮文案按服务端效果（隐藏/恢复）写，提交值按契约枚举写，两边都不猜。
  * 评分是 `scoreBps = 评分×1000` 的整数，展示走 formatBps，禁止浮点参与。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listRatings, moderateRating } from '../../api/admin'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
@@ -130,6 +130,9 @@ const list = useCursorList<RatingRow, { state?: string }>({
   local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
   localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
 })
+
+/** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
+watch(stateFilter, () => void list.reload())
 
 function asRow(row: unknown): RatingRow {
   return row as RatingRow

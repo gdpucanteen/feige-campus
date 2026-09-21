@@ -87,8 +87,11 @@
           <el-input v-model="form.note" type="textarea" :rows="3" maxlength="512" placeholder="至少 2 个字符，例如：材料清晰，学号与院校一致" />
         </el-form-item>
 
-        <el-form-item v-if="activeAction === 'APPROVE'" label="认证有效期（可选）">
+        <el-form-item v-if="showExpiresInput" label="认证有效期（可选）">
           <el-date-picker v-model="form.expiresAt" type="date" value-format="YYYY-MM-DD" placeholder="不填则由服务端按默认有效期处理" />
+        </el-form-item>
+        <el-form-item v-else-if="activeAction === 'APPROVE'" label="认证有效期">
+          <el-alert class="v2-verification-review__gap" type="info" :closable="false" :title="EXPIRES_AT_GAP?.notice" />
         </el-form-item>
 
         <el-form-item v-if="activeAction === 'REJECT'" label="驳回原因（必填）">
@@ -128,7 +131,9 @@
  *  - `expectedVersion` 必填：必须携带列表行快照里的 `version` 原值，服务端比对不一致返回
  *    409 OPTIMISTIC_LOCK_CONFLICT——本页把它与行数据绑定，行缺 version 时宁可拦下操作也不发请求
  *    （fail-closed），并发冲突时明确提示并刷新列表，绝不静默重试。
- *  - 通过（AdminReviewRequest）：note 必填（minLength 2，进审计），expiresAt/otpCode 可选；
+ *  - 通过（AdminReviewRequest）：note 必填（minLength 2，进审计），otpCode 可选；
+ *    `expiresAt` 契约有、服务端收下但**不参与裁决**（`ReviewCommand` 没有这个分量），所以本页不提供
+ *    该输入框，理由走登记表 `POST /api/v2/admin/verifications/approve#expiresAt`（W1 接上后删条目即可放开）；
  *  - 驳回（AdminRejectRequest）/撤销（AdminRevokeRequest）：reason 是封闭枚举必填，note/otpCode 可选；
  *  - otpCode 不是"可选增强"：真进程复现（2026-09-20）表明审核/驳回/撤销三条都走
  *    {@code AdminMfaService#requireSecondFactor}，管理员未绑定 MFA 直接 403 AUTH_MFA_REQUIRED，
@@ -142,6 +147,7 @@ import { ElMessage } from 'element-plus'
 import { approveVerification, listAdminVerifications, rejectVerification, revokeVerification } from '../../api/admin'
 import type { StudentVerification } from '../../api/admin'
 import { V2ApiError } from '../../api/client'
+import { capabilityGap } from '../shared/capability'
 import { formatRfc3339, verificationStatusTag, verificationStatusText } from '../shared/format'
 import { describeFailure, describeLoadFailure } from '../shared/errors'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -152,6 +158,9 @@ type RejectReason = Schemas['AdminRejectRequest']['reason']
 type RevokeReason = Schemas['AdminRevokeRequest']['reason']
 
 const OPTIMISTIC_LOCK_CONFLICT_CODE = 'OPTIMISTIC_LOCK_CONFLICT'
+
+/** 服务端当前忽略通过命令里的 expiresAt ⇒ 弹窗不给输入框，只给理由（登记表是唯一开关）。 */
+const EXPIRES_AT_GAP = capabilityGap('POST /api/v2/admin/verifications/approve#expiresAt')
 
 const REJECT_REASONS: Array<{ value: RejectReason; label: string }> = [
   { value: 'MATERIAL_UNCLEAR', label: '材料不清晰' },
@@ -227,6 +236,9 @@ const dialogTitle = computed(() => {
   if (activeAction.value === 'REVOKE') return '撤销已通过的认证'
   return ''
 })
+
+/** 只有登记缺口被摘掉（服务端真接上 expiresAt）才显示日期输入框；开关本身在登记表里。 */
+const showExpiresInput = computed(() => activeAction.value === 'APPROVE' && EXPIRES_AT_GAP === undefined)
 
 const confirmButtonText = computed(() => {
   if (activeAction.value === 'APPROVE') return '确认通过'

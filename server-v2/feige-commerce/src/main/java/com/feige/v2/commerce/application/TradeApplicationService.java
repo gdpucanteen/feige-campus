@@ -631,8 +631,11 @@ public class TradeApplicationService {
                     ? Optional.of(confirmReceiptTimeout(order, system, traceId)) : Optional.empty();
             case REFUND_AUTO_APPROVAL -> !order.shippingState().shippedOrLater() && order.refundApprovable()
                     ? Optional.of(approveRefundTimeout(order, system, traceId)) : Optional.empty();
-            case SETTLEMENT_SUBMIT -> order.settlementState() == SettlementState.SETTLEMENT_REQUESTED
-                    || order.settlementState() == SettlementState.SETTLEMENT_FAILED
+            // 退款在途时放款命令必然被领域层拒绝（毛额会两头出账）：这里必须跳过而不是抛出去，
+            // 否则调度器每个周期对同一条单记一次异常——与 REFUND_AUTO_APPROVAL 那条是同一件事的两半。
+            case SETTLEMENT_SUBMIT -> (order.settlementState() == SettlementState.SETTLEMENT_REQUESTED
+                    || order.settlementState() == SettlementState.SETTLEMENT_FAILED)
+                    && !order.refundInFlight()
                     ? Optional.of(release(order, system, traceId).order()) : Optional.empty();
         };
     }

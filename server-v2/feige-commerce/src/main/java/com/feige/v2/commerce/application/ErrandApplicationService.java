@@ -434,7 +434,8 @@ public class ErrandApplicationService {
         ErrandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "取消跑腿订单"),
                 command.approvalRef());
-        ErrandOrder cancelled = order.cancel(supervision, order.orderState(), order.version());
+        ErrandOrder cancelled = order.cancel(order.abortsIntoRefund() ? identifiers.nextPublicId() : null,
+                supervision, order.orderState(), order.version());
         commit(order, cancelled, ACTION_CANCEL, supervision, command.traceId());
         submitRemainingRefund(cancelled, supervision, command.traceId());
         return cancelled;
@@ -452,7 +453,9 @@ public class ErrandApplicationService {
         Money penalty = policy.riderBreachPenalty(order.fee());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "骑手违约回退"),
                 requireApproval(command.approvalRef()));
-        ErrandOrder expired = order.declareRiderDefault(penalty, supervision, order.orderState(), order.version());
+        ErrandOrder expired = order.declareRiderDefault(penalty,
+                order.abortsIntoRefund() ? identifiers.nextPublicId() : null, supervision, order.orderState(),
+                order.version());
         commit(order, expired, ACTION_EXPIRE, supervision, command.traceId());
         submitRemainingRefund(expired, supervision, command.traceId());
         if (penalty.isPositive()) {
@@ -476,8 +479,10 @@ public class ErrandApplicationService {
         ErrandOrder approved = order.approveRefund(new ErrandOrder.RefundTicket(command.ticketId(), command.amount(),
                 reason(command.reason(), "跑腿退款审核")), supervision, order.orderState(), order.version());
         commit(order, approved, ACTION_REFUND_APPROVE, supervision, command.traceId());
-        return submit(approved.refundCommand(command.ticketId(), command.amount(), now, command.traceId()),
-                supervision, approved, command.traceId());
+        // 命令按聚合登记的工单取，而不是按调用方这次传进来的那个：审核入口的 ticketId 来自后台，
+        // 直接用它等于让调用方自己决定"这是第几笔退款"（P0-F）。
+        return submit(approved.refundCommand(approved.pendingRefundTicket(), command.amount(), now,
+                command.traceId()), supervision, approved, command.traceId());
     }
 
     public ErrandOrder confirmRefund(RefundReceipt receipt) {
@@ -611,20 +616,26 @@ public class ErrandApplicationService {
     // ------------------------------------------------------------------ 私有
 
     private ErrandOrder expire(ErrandOrder order, Supervision system, String traceId) {
-        ErrandOrder expired = order.expire(system, order.orderState(), order.version());
+        ErrandOrder expired = order.expire(order.abortsIntoRefund() ? identifiers.nextPublicId() : null, system,
+                order.orderState(), order.version());
         commit(order, expired, ACTION_EXPIRE, system, traceId);
         submitRemainingRefund(expired, system, traceId);
         notifyBroadcast(expired, "errand.order.expired");
         return expired;
     }
 
+    /**
+     * 为聚合已登记的在途退款投递命令。原来这里每次现造一个新工单号（{@code identifiers.nextPublicId()}），
+     * 幂等键跟着变 ⇒ 同一条超时重跑一次就多投一条退款（P0-F 的跑腿侧）。
+     * 没有登记工单就不投：那笔钱要么还没被审核通过，要么本来就已经有一条命令在路上。
+     */
     private void submitRemainingRefund(ErrandOrder order, Supervision supervision, String traceId) {
+        PublicId ticketId = order.pendingRefundTicket();
         Money remaining = order.refundable();
-        if (!remaining.isPositive()) {
+        if (ticketId == null || !remaining.isPositive()) {
             return;
         }
-        submit(order.refundCommand(identifiers.nextPublicId(), remaining, time.now(), traceId), supervision, order,
-                traceId);
+        submit(order.refundCommand(ticketId, remaining, time.now(), traceId), supervision, order, traceId);
     }
 
     private SettlementSubmission submit(SettlementCommand command, Supervision supervision, ErrandOrder order,

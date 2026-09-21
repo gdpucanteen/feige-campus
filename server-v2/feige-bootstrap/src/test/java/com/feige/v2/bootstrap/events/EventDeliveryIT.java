@@ -16,7 +16,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +42,7 @@ import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.infrastructure.event.JacksonEventCodec;
 import com.feige.v2.infrastructure.rabbit.RabbitAckProtocol;
 import com.feige.v2.infrastructure.rabbit.RabbitEventConsumer;
+import com.feige.v2.infrastructure.rabbit.RabbitEventPublisher;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -86,6 +86,7 @@ class EventDeliveryIT {
 
     private static CachingConnectionFactory connectionFactory;
     private static RabbitTemplate rabbitTemplate;
+    private static RabbitEventPublisher publisher;
     private static RabbitEventConsumer consumer;
     private static InboxEventDispatcher dispatcher;
     private static JdbcTemplate jdbc;
@@ -166,6 +167,7 @@ class EventDeliveryIT {
                 org.springframework.amqp.core.Binding.DestinationType.QUEUE, DLX, "", null));
 
         rabbitTemplate = new RabbitTemplate(connectionFactory);
+        publisher = new RabbitEventPublisher(rabbitTemplate, codec);
         rabbitConnection = connectionFactory.createConnection();
     }
 
@@ -178,11 +180,12 @@ class EventDeliveryIT {
 
     @Test
     @DisplayName("重复投递只生效一次：同一 eventId 两条消息，业务处理器只执行一次")
-    void duplicateDeliveryIsAbsorbedByInbox() throws IOException {
+    void duplicateDeliveryIsAbsorbedByInbox() throws Exception {
         String eventId = UUID.randomUUID().toString();
-        Message sealed = sealForPublish(eventId, "dup-order-" + eventId);
-        rabbitTemplate.send(WORK_QUEUE, sealed);
-        rabbitTemplate.send(WORK_QUEUE, sealed);
+        // 同一个信封投两次：publisher.send 每次重新封装（AES-GCM 随机 IV → 密文不同），
+        // 所以这条用例同时钉住"去重按事件 ID，不按报文指纹"。
+        var envelope = publish(eventId, "dup-order-" + eventId);
+        publisher.send(WORK_QUEUE, envelope);
 
         var first = getAndProcess();
         var second = getAndProcess();
@@ -198,7 +201,7 @@ class EventDeliveryIT {
     @DisplayName("RETRY → nack(requeue=true) → broker 真实重投 → 处理器第二次成功")
     void retryIsRedeliveredByBroker() throws Exception {
         String eventId = UUID.randomUUID().toString();
-        rabbitTemplate.send(WORK_QUEUE, sealForPublish(eventId, "retry-order-" + eventId));
+        publish(eventId, "retry-order-" + eventId);
 
         InboxConsumerTemplate.Result first = getAndProcess();
         assertThat(first).as("注入的暂时性故障必须表现为 RETRY").isEqualTo(InboxConsumerTemplate.Result.RETRY);
@@ -252,12 +255,12 @@ class EventDeliveryIT {
 
     @Test
     @DisplayName("不可重试的业务失败 → 模板进死信表 + 原件 nack(requeue=false) 留 DLQ（W5-4 重放的事实源）")
-    void nonRetryableFailureLandsInDeadLetterTable() throws IOException {
+    void nonRetryableFailureLandsInDeadLetterTable() throws Exception {
         String eventId = UUID.randomUUID().toString();
         var envelope = new DomainEventEnvelope<>(eventId, EventKind.PAYMENT_SUCCEEDED.eventType(),
                 EventKind.PAYMENT_SUCCEEDED.eventVersion(), EventKind.PAYMENT_SUCCEEDED.aggregateType(),
                 "dead-order-" + eventId, 9801L, Instant.now(), "trace-it", "money", Map.of("boom", "true"), null);
-        rabbitTemplate.send(WORK_QUEUE, encode(envelope, eventId));
+        publisher.send(WORK_QUEUE, envelope);
 
         Received delivered = basicGet(WORK_QUEUE, 5_000);
         assertThat(delivered).isNotNull();
@@ -317,32 +320,19 @@ class EventDeliveryIT {
                 decoded.payloadHash()));
     }
 
-    private Message sealForPublish(String eventId, String aggregateSuffix) {
+    /**
+     * 投递必须走生产侧的 {@link RabbitEventPublisher}：本 IT 曾自己拼一遍 AMQP 头
+     * （{@code setHeader("occurredAt", …)}），于是"生产侧漏发必填头"这类缺陷在这里永远看不见，
+     * 而真进程里每一条事件都被消费侧判成畸形报文进 DLX（台账 §46）。
+     */
+    private DomainEventEnvelope<?> publish(String eventId, String aggregateSuffix) throws Exception {
         var payload = new MoneyEventPayloads.PaymentSucceeded(PublicId.random(), PublicId.random(),
                 PaymentChannel.WECHAT, Money.ofCnyMinor(2_500L), PublicId.random(), "CH-TX-" + eventId,
                 "payment:" + eventId + ":capture", Instant.now());
         var envelope = DomainEventEnvelope.of(EventKind.PAYMENT_SUCCEEDED, eventId,
                 aggregateSuffix, 9801L, Instant.now(), "trace-it", payload);
-        return encode(envelope, eventId);
-    }
-
-    private Message encode(DomainEventEnvelope<?> envelope, String eventId) {
-        var sealed = codec.seal(envelope);
-        MessageProperties properties = new MessageProperties();
-        properties.setMessageId(eventId);
-        properties.setHeader("x-feige-event-id", eventId);
-        properties.setHeader("x-feige-event-type", envelope.eventType());
-        properties.setHeader("x-feige-event-version", String.valueOf(envelope.eventVersion()));
-        properties.setHeader("x-feige-aggregate-type", envelope.aggregateType());
-        properties.setHeader("x-feige-aggregate-id", envelope.aggregateId());
-        properties.setHeader("x-feige-producer", envelope.producer());
-        properties.setHeader("x-feige-payload-hash", sealed.payloadHash());
-        properties.setHeader("occurredAt", envelope.occurredAt().toString());
-        return new Message(sealed.sealedPayload(), properties);
-    }
-
-    private DomainEventEnvelope<JsonNode> decode(Message message) {
-        return consumer.decode(message, WORK_QUEUE).envelope();
+        publisher.send(WORK_QUEUE, envelope);
+        return envelope;
     }
 
     private int inboxRows(String eventId) {

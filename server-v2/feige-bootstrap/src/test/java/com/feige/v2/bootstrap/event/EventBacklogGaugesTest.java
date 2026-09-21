@@ -84,4 +84,70 @@ class EventBacklogGaugesTest {
         assertThat(registry.get("feige_v2_inbox_unprocessed").gauge().value()).isEqualTo(9.0);
         assertThat(registry.find("feige_v2_outbox_pending_count").gauges()).isEmpty();
     }
+
+    @Test
+    @DisplayName("分组聚合里消失的 key 必须归零（GROUP BY 不再返回 ≠ 没有新数据）")
+    void drainedKeysResetToZero() {
+        probe.outbox = Map.of("payment.succeeded", 12L, "w7.gauges.transient", 3L);
+        probe.dead = Map.of("secondhand.shipped", 2L);
+        probe.jobs = Map.of("CHANNEL_REFUND:RETRY", 5L);
+        gauges.refresh();
+        assertThat(pendingOf("payment.succeeded")).isEqualTo(12.0);
+        assertThat(pendingOf("w7.gauges.transient")).isEqualTo(3.0);
+
+        // 那一类排空了：聚合语句不再返回它。Gauge 若停在最后一次非零读数，告警就永远下不去。
+        probe.outbox = Map.of("payment.succeeded", 12L);
+        probe.dead = Map.of();
+        probe.jobs = Map.of();
+        gauges.refresh();
+
+        assertThat(pendingOf("w7.gauges.transient")).as("已排空的类型").isZero();
+        assertThat(pendingOf("payment.succeeded")).as("仍在积压的类型不受影响").isEqualTo(12.0);
+        assertThat(registry.get("feige_v2_dlq_open_count").tag("event_type", "secondhand.shipped")
+                .gauge().value()).isZero();
+        assertThat(registry.get("feige_v2_durable_job_state")
+                .tag("job_type", "CHANNEL_REFUND").tag("state", "RETRY").gauge().value()).isZero();
+    }
+
+    /** 已知事件类型带 EventKind 的队列/优先级标签，未知类型统一 unknown/unknown。 */
+    private double pendingOf(String eventType) {
+        io.micrometer.core.instrument.Gauge gauge = registry.find("feige_v2_outbox_pending_count")
+                .tag("event_type", eventType).gauge();
+        assertThat(gauge).as("eventType=" + eventType + " 的 Gauge 应当已注册").isNotNull();
+        return gauge.value();
+    }
+
+    /**
+     * 同一条队列 + 同一优先级上挂着好几个事件类型（money/CRITICAL 这一组就有 7 个）：
+     * 每个类型都必须有自己的读数。Micrometer 对"同名 + 同标签"的 meter 只保留第一个注册成功的，
+     * 后注册的拿到的是既有 meter，我这边却把新的 AtomicLong 存进了快照容器 —— 于是后面那些类型
+     * 的数字写进了没人读的容器里，监控与告警永远看不见它们（标签越粗，被吞掉的类型越多）。
+     */
+    @Test
+    @DisplayName("同队列同优先级的多个事件类型各自都要有读数（标签身份不得相撞）")
+    void siblingEventTypesEachGetTheirOwnMeter() {
+        probe.outbox = Map.of("payment.succeeded", 12L, "refund.succeeded", 30L, "settlement.requested", 5L);
+
+        gauges.refresh();
+
+        java.util.Collection<io.micrometer.core.instrument.Gauge> group = registry.find("feige_v2_outbox_pending_count")
+                .tag("queue_name", "feige.v2.money.queue").tag("priority", "CRITICAL").gauges();
+        assertThat(group).as("三个类型应当有三条读数").hasSize(3);
+        assertThat(group.stream().mapToDouble(io.micrometer.core.instrument.Gauge::value).sum())
+                .as("三条读数之和就是这一组标签下的总积压").isEqualTo(47.0);
+        assertThat(pendingOf("payment.succeeded")).isEqualTo(12.0);
+        assertThat(pendingOf("refund.succeeded")).isEqualTo(30.0);
+        assertThat(pendingOf("settlement.requested")).isEqualTo(5.0);
+    }
+
+    @Test
+    @DisplayName("登记表之外的事件类型也不得互相顶掉（未知类型全落在 unknown 标签上）")
+    void unknownEventTypesDoNotOverwriteEachOther() {
+        probe.outbox = Map.of("w7.first.unknown", 3L, "w7.second.unknown", 8L);
+
+        gauges.refresh();
+
+        assertThat(pendingOf("w7.first.unknown")).isEqualTo(3.0);
+        assertThat(pendingOf("w7.second.unknown")).isEqualTo(8.0);
+    }
 }

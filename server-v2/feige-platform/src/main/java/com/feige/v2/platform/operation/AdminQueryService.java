@@ -62,13 +62,15 @@ public final class AdminQueryService {
      * <p>即使平台管理员调这个入口也只看到本校，要看跨校必须显式使用 {@link #crossTenantStats}。
      */
     public CursorPage<AdminReadGateway.AdminRow> listWithinTenant(ActiveTenant tenant, String subjectType,
-                                                                  PublicId cursor, int limit) {
+                                                                  PublicId cursor, int limit,
+                                                                  AdminReadGateway.AdminFilter filter) {
         Objects.requireNonNull(tenant, "tenant");
         requireSubject(subjectType);
         requirePaging(limit);
+        Objects.requireNonNull(filter, "filter");
         AdminReadGateway.TenantScoped scope = AdminReadGateway.TenantScoped.self(tenant.tenantId(),
                 tenant.actorId());
-        return read.list(scope, subjectType, cursor, limit);
+        return read.list(scope, subjectType, cursor, limit, filter);
     }
 
     /**
@@ -128,7 +130,7 @@ public final class AdminQueryService {
                 tenant.role(), AdminAuditService.SensitiveAction.CROSS_TENANT_READ.actionCode(),
                 "cross_tenant_analytics_view", null, null,
                 "schools=" + requested + " metric=" + metric + " rows=" + metrics.size(), "跨校统计读取", null,
-                null, null, time.now()));
+                null, null, time.now(), OperationAuditGateway.Outcome.ALLOWED));
         return metrics;
     }
 
@@ -183,7 +185,7 @@ public final class AdminQueryService {
                 tenant.actorId(), tenant.role(), AdminAuditService.SensitiveAction.EXPORT_CREATE.actionCode(),
                 "admin_export_job", job.id(), null,
                 "subject=" + subjectType + " rows=" + rowCount + " masked=" + declared, "导出登记", null, null,
-                null, time.now()));
+                null, time.now(), OperationAuditGateway.Outcome.ALLOWED));
         return job;
     }
 
@@ -244,7 +246,7 @@ public final class AdminQueryService {
         audit.append(new OperationAuditGateway.OperationAuditEntry(PublicId.random(), null, tenant.actorId(),
                 tenant.role(), AdminAuditService.SensitiveAction.CROSS_TENANT_READ.actionCode(),
                 "admin_read", null, null, "schools=" + distinct,
-                "平台级跨校读取: " + action, null, null, null, time.now()));
+                "平台级跨校读取: " + action, null, null, null, time.now(), OperationAuditGateway.Outcome.ALLOWED));
         return new AdminReadGateway.TenantScoped(tenant.tenantId(), distinct, true, tenant.actorId());
     }
 

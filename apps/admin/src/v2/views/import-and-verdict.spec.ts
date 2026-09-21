@@ -139,10 +139,11 @@ describe('课程列表与导入页（V2）', () => {
 })
 
 describe('评价申诉裁决页（V2）', () => {
-  it('首屏带 state 参数并声明本地筛选', async () => {
+  it('首屏带 state 参数；服务端已参与查询，页面不再声明本地筛选', async () => {
     const wrapper = await mountPage('./ratings/index.vue')
     expect(mockAdminApi.listRatings).toHaveBeenCalledWith({ state: undefined, limit: 20 })
-    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
+    expect(wrapper.vm.list.localNote.value,
+            '条目已摘 = 不该再有本地筛选口径（那行字是在告诉管理员服务端没筛）').toBe('')
     wrapper.unmount()
   })
 

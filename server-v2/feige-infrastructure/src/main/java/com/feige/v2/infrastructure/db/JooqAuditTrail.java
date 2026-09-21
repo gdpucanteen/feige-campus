@@ -26,6 +26,11 @@ import org.jooq.Table;
  *
  * <p>{@code reason} 明文入库（列宽 1024，端口契约已禁止写入口令/令牌/材料 URL），
  * 但 {@code detail} 侧一律加密：安全事件的详情常带请求头、IP、设备指纹。
+ *
+ * <p>{@code outcome}（V28）是这条映射里唯一"端口承诺了、表里曾经没有"的一格：{@code AuditFact} 一直带
+ * {@code ALLOWED/DENIED}，而 {@code operation_audit} 到 V27 为止没有这一列，于是 {@code deny} 与 {@code allow}
+ * 写进去是同一个形状。现在两个值都会真的落库——{@code AdminMfaService} 的 {@code mfa.<动作名>}
+ * 同一个码既写拒绝又写通过，靠 reason 文案分不开。
  */
 public final class JooqAuditTrail implements AuditTrailPort {
 
@@ -39,6 +44,7 @@ public final class JooqAuditTrail implements AuditTrailPort {
     private static final Field<String> ACTION = field(name("action"), String.class);
     private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
     private static final Field<String> TARGET_ID = field(name("target_id"), String.class);
+    private static final Field<String> OUTCOME = field(name("outcome"), String.class);
     private static final Field<String> REASON = field(name("reason"), String.class);
     private static final Field<String> TRACE_ID = field(name("trace_id"), String.class);
     private static final Field<LocalDateTime> OCCURRED_AT = field(name("occurred_at"), LocalDateTime.class);
@@ -72,6 +78,7 @@ public final class JooqAuditTrail implements AuditTrailPort {
                 .set(ACTION, fact.action())
                 .set(TARGET_TYPE, fact.targetType())
                 .set(TARGET_ID, truncate(fact.targetId(), 64))
+                .set(OUTCOME, fact.outcome().name())
                 .set(REASON, truncate(fact.reason(), 1024))
                 .set(TRACE_ID, truncate(fact.traceId(), 64))
                 .set(OCCURRED_AT, utc(fact.occurredAt()))

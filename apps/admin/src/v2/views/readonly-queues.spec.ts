@@ -124,16 +124,21 @@ describe('活动列表页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('本地筛选按状态收敛', async () => {
+  it('换状态是带参数重新打服务端，不是在已加载行里自己筛', async () => {
     mockAdminApi.listActivities.mockResolvedValue({
       items: [activity(), activity({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004', state: 'DRAFT' })],
       nextCursor: null,
       hasMore: false,
     })
     const wrapper = await mountPage('./activities/index.vue')
+    const before = mockAdminApi.listActivities.mock.calls.length
+
     wrapper.vm.stateFilter = 'DRAFT'
     await flushPromises()
-    expect(wrapper.vm.list.rows.value).toHaveLength(1)
+
+    expect(mockAdminApi.listActivities.mock.calls.length, '换筛选必须重新打一次服务端').toBe(before + 1)
+    expect(mockAdminApi.listActivities).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'DRAFT' }))
+    expect(wrapper.vm.list.rows.value, '页面再筛一次就会把"服务端没筛"这件事永远藏住').toHaveLength(2)
     wrapper.unmount()
   })
 })

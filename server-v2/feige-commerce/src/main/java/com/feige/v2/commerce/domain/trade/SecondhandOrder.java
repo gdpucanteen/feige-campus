@@ -322,8 +322,7 @@ public record SecondhandOrder(
      * 它精确到工单，回执落地即释放，不会把裁决之后的合法退款申请永久挡在审核通道外。
      */
     public boolean refundClaimUnderArbitration() {
-        return paymentState == PaymentState.REFUND_REQUESTED
-                && arbitrations.stream().anyMatch(c -> !c.executed());
+        return refundInFlight() && arbitrations.stream().anyMatch(c -> !c.executed());
     }
 
     /**
@@ -333,8 +332,7 @@ public record SecondhandOrder(
      * 与 {@link #approveRefund} 里的两道分开的守卫同源于同一组事实——分开写是为了给人看的错误信息更准。
      */
     public boolean refundApprovable() {
-        return paymentState == PaymentState.REFUND_REQUESTED && pendingRefundTicket == null
-                && !refundClaimUnderArbitration();
+        return refundInFlight() && pendingRefundTicket == null && !refundClaimUnderArbitration();
     }
 
     public Instant paymentDeadline(OrderTimeoutPolicy timeouts) {
@@ -356,7 +354,7 @@ public record SecondhandOrder(
     public SettlementCommand escrowReleaseCommand(PublicId sellerAccountId, Money payout, Instant at, String traceId) {
         Invariant.check(settlementState == SettlementState.SETTLEMENT_REQUESTED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "订单未进入申请放款态，不生成放款命令");
-        Invariant.check(paymentState != PaymentState.REFUND_REQUESTED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+        Invariant.check(!refundInFlight(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "退款在途不得生成放款命令：在途金额未进 refundedAmount，先放后退会两头出账");
         Invariant.check(payout != null && !payout.isNegative(), ErrorCode.VALIDATION_FAILED, "放款金额非法: " + payout);
         Invariant.check(!payout.isGreaterThan(heldBalance()), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
@@ -378,6 +376,7 @@ public record SecondhandOrder(
                 "退款命令 " + ticketId + " 与本单登记在途的退款 " + pendingRefundTicket + " 不是同一笔");
         Invariant.check(approvedAmount != null && approvedAmount.isPositive(), ErrorCode.VALIDATION_FAILED,
                 "退款命令金额非法: " + approvedAmount);
+        Invariant.checkSameCurrency(refundable(), approvedAmount, "退款命令币种与订单不一致");
         Invariant.check(!approvedAmount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
                 "退款命令金额 " + approvedAmount + " 超过可退余额 " + refundable());
         return new SettlementCommand(escrowRefundEventId(ticketId),
@@ -537,6 +536,17 @@ public record SecondhandOrder(
     }
 
     /**
+     * 这笔担保资金上是否已经压着一条退款的在途事实（含仲裁裁决退款、审核后待回执、超时自动通过）。
+     *
+     * <p>放款侧与调度侧共用这一条判据：{@link #heldBalance()} 只减**已落账**的退款，
+     * 所以退款在途时算出的放款额是毛额（P0-C）。放款命令按它拒绝，超时任务按它**干净跳过**——
+     * 只留命令侧的拒绝，调度器会每个周期对同一条单抛一次异常（见 §30 P0-G）。
+     */
+    public boolean refundInFlight() {
+        return paymentState == PaymentState.REFUND_REQUESTED;
+    }
+
+    /**
      * 取消订单：未付款直接终态；已付款同时把资金推进到待退款，绝不留悬空资金。
      *
      * @param refundTicketId 派生这笔退款时登记的工单号——**只在确实产生在途退款时才有意义**，
@@ -648,10 +658,18 @@ public record SecondhandOrder(
                 "执行仲裁必须以案号 " + caseId.value() + " 作为审批引用");
         List<ArbitrationCase> nextCases = replaceCase(target.markExecuted());
         return switch (target.ruling()) {
-            case CONTINUE_PERFORMANCE, DISMISS_CLAIM -> with(orderState,
-                    paymentState == PaymentState.REFUND_REQUESTED ? PaymentState.PAID : paymentState,
-                    shippingState, escrowState, settlementState, paidAmount, refundedAmount, payerAccountId,
-                    holdingAccountId, executor.at(), nextCases);
+            case CONTINUE_PERFORMANCE, DISMISS_CLAIM -> {
+                // 驳回/继续履行要撤掉的是"钱正在退回买家"这个标记。命令已经投出去了，
+                // 撤回标记只会让回执落地时无人认领——真撤回得先由资金侧冲正那条命令（本轮不做，见 §30 P0-G）。
+                Invariant.check(!refundInFlight() || pendingRefundTicket == null,
+                        ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                        "本单有一条在途退款命令（工单 " + pendingRefundTicket + "），"
+                                + target.ruling() + " 裁决不得撤回已投出的退款：请等该工单的回执落地后再执行");
+                yield with(orderState,
+                        paymentState == PaymentState.REFUND_REQUESTED ? PaymentState.PAID : paymentState,
+                        shippingState, escrowState, settlementState, paidAmount, refundedAmount, payerAccountId,
+                        holdingAccountId, executor.at(), nextCases);
+            }
             case REFUND_FULL -> {
                 Invariant.check(shippingState == TradeShippingState.RETURNED, ErrorCode.TRADE_ALREADY_SHIPPED,
                         "裁决全额退款需先完成退货登记（当前 " + shippingState + "）");
@@ -733,6 +751,7 @@ public record SecondhandOrder(
         Invariant.check(paymentState == PaymentState.PAID || paymentState == PaymentState.REFUNDED_PARTIAL
                         || paymentState == PaymentState.REFUND_REQUESTED,
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED, "当前付款态 " + paymentState + " 不可执行裁决退款");
+        Invariant.checkSameCurrency(refundable(), amount, "裁决退款金额币种与订单不一致");
         Invariant.check(amount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID, "裁决退款金额必须为正");
         Invariant.check(!amount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
                 "裁决退款金额 " + amount + " 超过可退余额 " + refundable());
@@ -763,6 +782,10 @@ public record SecondhandOrder(
     private void requireRefundable(Money amount) {
         Invariant.check(paymentState.refundable(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "当前付款态 " + paymentState + " 不可退款");
+        // 币种先对齐再比大小：Money 的比较要求同币种并抛 IllegalArgumentException，
+        // 而金额是调用方给的（后台"强制退款"直接拿请求体的 currency 造 Money）⇒
+        // 一个写错的币种会变成 500，而不是"这个请求不合法"。见 §55。
+        Invariant.checkSameCurrency(refundable(), amount, "退款金额币种与订单不一致");
         Invariant.check(amount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID,
                 freeGift() ? "免费送订单不存在可退资金" : "退款金额必须为正");
         Invariant.check(!amount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,

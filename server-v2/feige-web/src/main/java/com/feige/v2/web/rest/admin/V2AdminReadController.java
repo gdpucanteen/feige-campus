@@ -11,9 +11,11 @@ import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.AdminAuditService;
 import com.feige.v2.platform.operation.AdminQueryService;
 import com.feige.v2.platform.port.AdminReadGateway;
+import com.feige.v2.platform.port.AdminReadGateway.AdminFilter;
 import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
 import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
+import com.feige.v2.platform.port.OperationAuditGateway.Outcome;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -57,7 +59,7 @@ public class V2AdminReadController {
                                          @RequestParam(required = false) Boolean reviewOnly,
                                          HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "content", parseCursor(cursor), limit);
+        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "content", parseCursor(cursor), limit, AdminFilter.none());
         return new AdminContentListView(page.items().stream().map(this::contentView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -102,7 +104,7 @@ public class V2AdminReadController {
                                    @RequestParam(required = false) String keyword,
                                    HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "user", parseCursor(cursor), limit);
+        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "user", parseCursor(cursor), limit, AdminFilter.none());
         return new AdminUserListView(page.items().stream().map(this::userView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -130,7 +132,7 @@ public class V2AdminReadController {
                                      @RequestParam(required = false) String state,
                                      HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "order", parseCursor(cursor), limit);
+        CursorPage<AdminRow> page = adminQueries.listWithinTenant(actor, "order", parseCursor(cursor), limit, AdminFilter.none());
         return new AdminOrderListView(page.items().stream().map(this::orderView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -165,7 +167,7 @@ public class V2AdminReadController {
                                               @RequestParam(defaultValue = "20") int limit,
                                               @RequestParam(required = false) String state,
                                               HttpServletRequest request) {
-        return announcementsView("announcement", cursor, limit, request);
+        return announcementsView("announcement", cursor, limit, state, request);
     }
 
     @GetMapping("/pages")
@@ -173,7 +175,7 @@ public class V2AdminReadController {
                                       @RequestParam(defaultValue = "20") int limit,
                                       @RequestParam(required = false) String state,
                                       HttpServletRequest request) {
-        return pagesView("page", cursor, limit, request);
+        return pagesView("page", cursor, limit, state, request);
     }
 
     @GetMapping("/activities")
@@ -181,7 +183,7 @@ public class V2AdminReadController {
                                        @RequestParam(defaultValue = "20") int limit,
                                        @RequestParam(required = false) String state,
                                        HttpServletRequest request) {
-        return activitiesView("activity", cursor, limit, request);
+        return activitiesView("activity", cursor, limit, state, request);
     }
 
     @GetMapping("/courses")
@@ -197,7 +199,7 @@ public class V2AdminReadController {
                                   @RequestParam(defaultValue = "20") int limit,
                                   @RequestParam(required = false) String state,
                                   HttpServletRequest request) {
-        return ratingsView("rating", cursor, limit, request);
+        return ratingsView("rating", cursor, limit, state, request);
     }
 
     @GetMapping("/feedback")
@@ -205,13 +207,18 @@ public class V2AdminReadController {
                                      @RequestParam(defaultValue = "20") int limit,
                                      @RequestParam(required = false) String state,
                                      HttpServletRequest request) {
-        return feedbacksView("feedback", cursor, limit, request);
+        return feedbacksView("feedback", cursor, limit, state, request);
     }
 
-    /** 七条已类型化的路由共用：租户收窄与游标翻页仍走 AdminQueryService 唯一关口。 */
-    private CursorPage<AdminRow> page(String subjectType, String cursor, int limit, HttpServletRequest request) {
+    /**
+     * 七条已类型化的路由共用：租户收窄、state 过滤与游标翻页仍走 AdminQueryService 唯一关口。
+     * {@code state} 为 null/空白时按"不参与查询"处理，不是"筛成空集"。
+     */
+    private CursorPage<AdminRow> page(String subjectType, String cursor, int limit, String state,
+                                      HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        return adminQueries.listWithinTenant(actor, subjectType, parseCursor(cursor), limit);
+        return adminQueries.listWithinTenant(actor, subjectType, parseCursor(cursor), limit,
+                new AdminFilter(state == null || state.isBlank() ? null : state.trim()));
     }
 
     // -------------------------------------------------------------- 类型化行视图（Task 11 第一批）
@@ -224,7 +231,7 @@ public class V2AdminReadController {
     }
 
     private BoardListView boardsView(String subjectType, String cursor, int limit, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, null, request);
         return new BoardListView(page.items().stream().map(this::boardView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -243,8 +250,8 @@ public class V2AdminReadController {
     }
 
     private AnnouncementListView announcementsView(String subjectType, String cursor, int limit,
-                                                   HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+                                                   String state, HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
         return new AnnouncementListView(page.items().stream().map(this::announcementView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -263,8 +270,8 @@ public class V2AdminReadController {
     }
 
     private PageTemplateListView pagesView(String subjectType, String cursor, int limit,
-                                           HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+                                           String state, HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
         return new PageTemplateListView(page.items().stream().map(this::pageView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -283,8 +290,8 @@ public class V2AdminReadController {
     }
 
     private ActivityListView activitiesView(String subjectType, String cursor, int limit,
-                                            HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+                                            String state, HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
         return new ActivityListView(page.items().stream().map(this::activityView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -303,7 +310,7 @@ public class V2AdminReadController {
     }
 
     private CourseListView coursesView(String subjectType, String cursor, int limit, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, null, request);
         return new CourseListView(page.items().stream().map(this::courseView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -324,8 +331,8 @@ public class V2AdminReadController {
                              String state, Instant createdAt, String raterUserId) {
     }
 
-    private RatingListView ratingsView(String subjectType, String cursor, int limit, HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+    private RatingListView ratingsView(String subjectType, String cursor, int limit, String state, HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
         return new RatingListView(page.items().stream().map(this::ratingView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -347,8 +354,8 @@ public class V2AdminReadController {
     }
 
     private FeedbackListView feedbacksView(String subjectType, String cursor, int limit,
-                                           HttpServletRequest request) {
-        CursorPage<AdminRow> page = page(subjectType, cursor, limit, request);
+                                           String state, HttpServletRequest request) {
+        CursorPage<AdminRow> page = page(subjectType, cursor, limit, state, request);
         return new FeedbackListView(page.items().stream().map(this::feedbackView).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -448,16 +455,24 @@ public class V2AdminReadController {
     // ------------------------------------------------------------------ 私有
 
     private static AuditLogView toView(OperationAuditEntry entry) {
-        // state 表达的是"这次管理动作已被受理并记录在案"：operation_audit 没有 state 列，而所有写入方
-        // （AdminAuditService.record，以及 AdminQueryService/ModerationApplicationService/
-        // OperationApplicationService 三个服务里各自直接 append 的用例）都是在动作成功之后才落行，
-        // 所以这里恒为 APPLIED。动作的业务结局——结算命令幂等重放（NO_OP）、资金侧拒绝（REJECTED）——
-        // 在 after_summary 里，回执侧另有 state。"动作根本没执行"（DENIED/FAILED）不落表：
-        // 没有需要追责的事实；真要把那两种形态下发，先给表补列，不要拿 APPLIED 顶。
+        // state 是"门禁对本次动作的结论"，来自 operation_audit.outcome（V28）：
+        //   ALLOWED → APPLIED；DENIED → DENIED；列里是 NULL → UNKNOWN。
+        // NULL 只有一种含义：这行写在 V28 之前，结论不可考。**不许**把它折进 APPLIED——
+        // 那等于替一次可能被拒掉的动作出具"已生效"证明（前端 capability 登记过的那条就是这个坑）。
+        // 动作的业务结局（结算命令幂等重放 NO_OP、资金侧 REJECTED）在 after_summary 里，不占用这一格。
         return new AuditLogView(entry.id().value(), entry.actorId().value(),
                 entry.actorRole() == null ? null : entry.actorRole().name(), V2Wire.tenant(entry.tenantId()), entry.action(),
-                entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(), "APPLIED", entry.reason(),
+                entry.targetType(), entry.targetId() == null ? null : entry.targetId().value(),
+                stateOf(entry), entry.reason(),
                 entry.ipPrefix(), entry.traceId(), entry.occurredAt());
+    }
+
+    /** 三态映射收在这里：新增取值必须同时改契约 {@code AuditLog.state} 的枚举与页面文案表。 */
+    private static String stateOf(OperationAuditEntry entry) {
+        if (entry.outcome() == null) {
+            return "UNKNOWN";
+        }
+        return entry.outcome() == Outcome.DENIED ? "DENIED" : "APPLIED";
     }
 
     private static PublicId parseCursor(String raw) {

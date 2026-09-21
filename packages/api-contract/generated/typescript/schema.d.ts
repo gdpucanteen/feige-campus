@@ -3514,8 +3514,11 @@ export interface components {
             action: string;
             targetType?: string;
             targetId?: components["schemas"]["UuidV7"];
-            /** @enum {string} */
-            state: "APPLIED" | "DENIED" | "FAILED";
+            /**
+             * @description 门禁对本次动作的结论，来自 operation_audit.outcome（V28）：APPLIED=已放行并已执行， DENIED=被门禁拒绝（MFA 缺失/校验码错、跨校无权、审批引用不合格）。 UNKNOWN 专指"该行写在 V28 补列之前，结论不可考"——它不是 APPLIED 的别名， 客户端不得把 UNKNOWN 当成"已生效"展示（页面文案必须点名不可考）。 FAILED 保留给"执行了但失败"的形态，今天没有写入方。
+             * @enum {string}
+             */
+            state: "APPLIED" | "DENIED" | "FAILED" | "UNKNOWN";
             reason?: string;
             ipMasked?: string;
             traceId?: components["schemas"]["TraceId"];

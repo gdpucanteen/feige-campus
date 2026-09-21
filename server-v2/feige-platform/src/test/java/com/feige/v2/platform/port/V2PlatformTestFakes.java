@@ -1070,9 +1070,14 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
-        public CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit) {
+        public CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit,
+                                         AdminFilter filter) {
             receivedScopes.add(scope);
-            return new CursorPage<>(filter(scope, subjectType).stream().limit(limit).toList(), null, false);
+            String wanted = filter == null ? null : filter.state();
+            List<AdminRow> rows = wanted == null || wanted.isBlank() ? filter(scope, subjectType)
+                    : filter(scope, subjectType).stream()
+                            .filter(row -> wanted.trim().equals(row.state())).toList();
+            return new CursorPage<>(rows.stream().limit(limit).toList(), null, false);
         }
 
         @Override

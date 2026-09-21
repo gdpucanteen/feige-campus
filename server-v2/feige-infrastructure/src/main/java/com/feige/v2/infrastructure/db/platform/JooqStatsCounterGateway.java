@@ -30,8 +30,8 @@ import org.jooq.impl.DSL;
  * <p>表注释即规则："计数由事实表异步对账派生，禁止读改写"。本类没有一条
  * {@code SELECT value} 之后再 {@code UPDATE value=?} 的路径：
  * <ul>
- *   <li>{@link #increment}：单条原子 upsert（{@code INSERT .. ON DUPLICATE KEY UPDATE
- *       value = value + ?}），库内自增、应用层读不到中间值，不存在读改写窗口；</li>
+ *   <li>{@link #increment}：单条原子 upsert（建行分支 {@code value = ?}，冲突分支
+ *       {@code value = stats_counter.value + ?}），库内自增、应用层读不到中间值，不存在读改写窗口；</li>
  *   <li>{@link #recompute}：单条原子 upsert 覆盖为事实派生的绝对值（幂等，重复重算结果一致）。
  *       与被禁的 {@code onConflictDoNothing} 不同：upsert 显式写出冲突时的写法、不吞任何错误，
  *       列宽/非空违规照抛。</li>
@@ -47,6 +47,13 @@ public final class JooqStatsCounterGateway implements StatsCounterGateway {
     private static final Field<String> METRIC = field(name("metric"), String.class);
     private static final Field<Long> VALUE = field(name("value"), Long.class);
     private static final Field<LocalDateTime> UPDATED_AT = field(name("updated_at"), LocalDateTime.class);
+    /**
+     * {@code ON DUPLICATE KEY UPDATE} 分支里的"当前行"值，必须带表名限定：jOOQ 对 MySQL 8.0.19+
+     * 把插入值渲染成行别名（{@code values (...) AS excluded}），不限定的 {@code value} 在
+     * {@code stats_counter.value} 与 {@code excluded.value} 之间歧义，MySQL 在名称解析阶段就报
+     * {@code ERROR 1052 Column 'value' in field list is ambiguous}——空表上的第一条 insert 也过不去。
+     */
+    private static final Field<Long> VALUE_OF_ROW = field(name("stats_counter", "value"), Long.class);
 
     private static final Field<?>[] COLUMNS = {TENANT_ID, SUBJECT_TYPE, SUBJECT_ID, METRIC, VALUE, UPDATED_AT};
 
@@ -61,19 +68,21 @@ public final class JooqStatsCounterGateway implements StatsCounterGateway {
     @Override
     public void increment(long tenantId, String subjectType, PublicId subjectId, String metric, long delta) {
         upsert(tenantId, subjectType, subjectId, metric,
-                // 原子增量：在库里对旧值做加法，不经过应用层
-                VALUE.add(delta));
+                // 建行分支：无中生有就是 0 + delta，绑定 delta 本身
+                DSL.val(delta),
+                // 冲突分支：原子增量，在库里对旧值做加法，不经过应用层
+                VALUE_OF_ROW.add(delta));
     }
 
     @Override
     public void recompute(long tenantId, String subjectType, PublicId subjectId, String metric, long value) {
-        upsert(tenantId, subjectType, subjectId, metric,
-                // 绝对值覆盖：聚合修正的唯一入口，幂等
-                DSL.val(value));
+        // 绝对值覆盖：聚合修正的唯一入口，幂等；两个分支写法一致
+        Field<Long> absolute = DSL.val(value);
+        upsert(tenantId, subjectType, subjectId, metric, absolute, absolute);
     }
 
     private void upsert(long tenantId, String subjectType, PublicId subjectId, String metric,
-                        Field<Long> valueExpression) {
+                        Field<Long> initialValue, Field<Long> currentValue) {
         Objects.requireNonNull(subjectType, "subjectType");
         Objects.requireNonNull(subjectId, "subjectId");
         Objects.requireNonNull(metric, "metric");
@@ -82,11 +91,11 @@ public final class JooqStatsCounterGateway implements StatsCounterGateway {
                 .set(SUBJECT_TYPE, subjectType)
                 .set(SUBJECT_ID, bytes(subjectId))
                 .set(METRIC, metric)
-                .set(VALUE, valueExpression)
+                .set(VALUE, initialValue)
                 .set(UPDATED_AT, utc(clock.instant()))
                 .onDuplicateKeyUpdate()
                 .set(SUBJECT_TYPE, subjectType)
-                .set(VALUE, valueExpression)
+                .set(VALUE, currentValue)
                 .set(UPDATED_AT, utc(clock.instant()))
                 .execute();
     }

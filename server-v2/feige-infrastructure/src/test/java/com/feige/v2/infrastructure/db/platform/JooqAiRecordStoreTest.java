@@ -58,12 +58,13 @@ class JooqAiRecordStoreTest {
     private static final Field<String> U_FAILURE = field(name("failure_reason"), String.class);
     private static final Field<LocalDateTime> U_CREATED = field(name("created_at"), LocalDateTime.class);
     private static final Field<Long> U_VERSION = field(name("version"), Long.class);
+    private static final Field<byte[]> U_CONVERSATION = field(name("conversation_id"), byte[].class);
 
     private static final Field<?>[] MESSAGE_ROW = {M_ID, M_TENANT, M_CONVERSATION, M_ROLE, M_CONTENT,
             M_USAGE_RECORD, M_CREATED};
     private static final Field<?>[] USAGE_ROW = {U_ID, U_TENANT, U_ACCOUNT, U_PROVIDER, U_MODEL,
             U_PROMPT, U_COMPLETION, U_CHARGED, U_CURRENCY, U_STATE, U_BUSINESS_EVENT, U_FAILURE,
-            U_CREATED, U_VERSION};
+            U_CREATED, U_VERSION, U_CONVERSATION};
 
     private static final Function<String, byte[]> BYTES =
             text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
@@ -99,7 +100,8 @@ class JooqAiRecordStoreTest {
                 BYTES.apply(record.accountId().value()), record.provider(), record.model(),
                 record.promptTokens(), record.completionTokens(), record.chargedMinor(), record.currency(),
                 record.state(), record.businessEventId(), record.failureReason(),
-                LocalDateTime.ofInstant(record.createdAt(), ZoneOffset.UTC), record.version()};
+                LocalDateTime.ofInstant(record.createdAt(), ZoneOffset.UTC), record.version(),
+                record.conversationId() == null ? null : BYTES.apply(record.conversationId().value())};
     }
 
     @Test

@@ -42,7 +42,8 @@ public record ErrandOrder(
         Funds funds,
         Status status,
         Timeline timeline,
-        long version) implements StateAxes {
+        long version,
+        PublicId pendingRefundTicket) implements StateAxes {
 
     public static final String AGGREGATE_TYPE = "errand_order";
 
@@ -59,7 +60,7 @@ public record ErrandOrder(
         serviceWindowStart = Objects.requireNonNull(serviceWindowStart, "serviceWindowStart");
         serviceWindowEnd = Objects.requireNonNull(serviceWindowEnd, "serviceWindowEnd");
         checkInvariants(tenantId, riderId, requiredRiderTier, distanceMeters, serviceWindowStart, serviceWindowEnd,
-                funds, status, timeline, version);
+                funds, status, timeline, version, pendingRefundTicket);
     }
 
     /** 金额与账户事实：{@code riderEarning}/{@code riderDebitAmount} 一旦写下即为结算事实，不随政策变化。 */
@@ -172,7 +173,7 @@ public record ErrandOrder(
                 spec.serviceWindowEnd(), spec.pickUpPoint(), spec.deliverToPoint(),
                 new Funds(spec.fee(), Money.ZERO_CNY, Money.ZERO_CNY, null, null, null, null),
                 new Status(ErrandOrderState.CREATED, PaymentState.UNPAID, SettlementState.NOT_SETTLED),
-                new Timeline(spec.createdAt(), null, null, null, null, null, null), 1L);
+                new Timeline(spec.createdAt(), null, null, null, null, null, null), 1L, null);
     }
 
     public ErrandOrderState orderState() {
@@ -286,6 +287,10 @@ public record ErrandOrder(
     }
 
     public SettlementCommand refundCommand(PublicId ticketId, Money approvedAmount, Instant at, String traceId) {
+        // 出账咽喉（与二手 SecondhandOrder#escrowRefundCommand 同一条规则）：命令只认聚合登记的那张工单。
+        Invariant.check(ticketId != null && ticketId.equals(pendingRefundTicket),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "退款命令 " + ticketId + " 与本单登记在途的退款 " + pendingRefundTicket + " 不是同一笔");
         Invariant.check(approvedAmount != null && approvedAmount.isPositive(), ErrorCode.VALIDATION_FAILED,
                 "退款命令金额非法: " + approvedAmount);
         Invariant.check(!approvedAmount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
@@ -402,22 +407,41 @@ public record ErrandOrder(
         return with(orderState(), paymentState(), SettlementState.SETTLEMENT_REQUESTED, funds, riderId, actor.at());
     }
 
+    /** 中止会不会把订单推进"待退款"：调用方据此决定要不要为这笔退款登记工单。 */
+    public boolean abortsIntoRefund() {
+        return paymentState().refundable();
+    }
+
+    /**
+     * 中止派生退款时的工单归属：只有"这次中止本身把付款态推进到待退款"才需要新工单；
+     * 本来就在途的单沿用原工单（同一笔退款不该有两个身份，见 §30 P0-F）。
+     */
+    private PublicId ticketForAbort(PublicId refundTicketId) {
+        boolean bornHere = nextPaymentOnAbort() == PaymentState.REFUND_REQUESTED
+                && paymentState() != PaymentState.REFUND_REQUESTED;
+        Invariant.check(!bornHere || refundTicketId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "中止派生的在途退款必须登记工单号（命令要按它取，回执要按它对）");
+        return bornHere ? refundTicketId : pendingRefundTicket;
+    }
+
     /** 用户/管理员取消：骑手已接单后必须由管理员执行，普通用户改走违约回退流程。 */
-    public ErrandOrder cancel(Supervision actor, ErrandOrderState expectedState, long expectVersion) {
+    public ErrandOrder cancel(PublicId refundTicketId, Supervision actor, ErrandOrderState expectedState,
+                              long expectVersion) {
         requireConditional(expectedState, expectVersion, ErrandOrderState.CANCELLED, "取消订单");
         authorizePublisherOrAdmin(actor, "取消订单");
         Invariant.check(!terminal(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单已在终态 " + orderState());
         Invariant.check(!orderState().accepted() || actor.executedByAdmin(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "骑手已接单，取消需要管理员审核或走违约回退入口");
-        return with(ErrandOrderState.CANCELLED, nextPaymentOnAbort(), settlementState(), funds, riderId, actor.at());
+        return with(ErrandOrderState.CANCELLED, nextPaymentOnAbort(), settlementState(), funds, riderId, actor.at(),
+                ticketForAbort(refundTicketId));
     }
 
     /**
      * 骑手违约回退：订单过期、用户全额退款、并对骑手记一笔扣回。
      * 扣回金额同样是订单事实，重复声明违约会被拒绝。
      */
-    public ErrandOrder declareRiderDefault(Money penalty, Supervision actor, ErrandOrderState expectedState,
-                                           long expectVersion) {
+    public ErrandOrder declareRiderDefault(Money penalty, PublicId refundTicketId, Supervision actor,
+                                           ErrandOrderState expectedState, long expectVersion) {
         Invariant.check(penalty != null && penalty.isPositive(), ErrorCode.VALIDATION_FAILED,
                 "违约扣款必须为正: " + penalty);
         Invariant.check(!penalty.isGreaterThan(funds.fee()), ErrorCode.VALIDATION_FAILED,
@@ -428,15 +452,17 @@ public record ErrandOrder(
         Invariant.check(riderId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "无骑手接单，不存在违约方");
         authorizeAdminOrSystem(actor, "骑手违约回退");
         return with(ErrandOrderState.EXPIRED, nextPaymentOnAbort(), settlementState(), funds.withDebit(penalty),
-                riderId, actor.at());
+                riderId, actor.at(), ticketForAbort(refundTicketId));
     }
 
     /** 无人接单超时：资金必须退回，订单不得停留在 PAID。 */
-    public ErrandOrder expire(Supervision actor, ErrandOrderState expectedState, long expectVersion) {
+    public ErrandOrder expire(PublicId refundTicketId, Supervision actor, ErrandOrderState expectedState,
+                              long expectVersion) {
         requireConditional(expectedState, expectVersion, ErrandOrderState.EXPIRED, "订单过期");
         Invariant.check(!terminal(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单已在终态 " + orderState());
         authorizeAdminOrSystem(actor, "订单过期");
-        return with(ErrandOrderState.EXPIRED, nextPaymentOnAbort(), settlementState(), funds, riderId, actor.at());
+        return with(ErrandOrderState.EXPIRED, nextPaymentOnAbort(), settlementState(), funds, riderId, actor.at(),
+                ticketForAbort(refundTicketId));
     }
 
     /**
@@ -450,8 +476,12 @@ public record ErrandOrder(
         authorizeAdminOrSystem(actor, "退款审核");
         Invariant.check(paymentState() == PaymentState.REFUND_REQUESTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "没有待审核的退款申请（当前 " + paymentState() + "）");
+        Invariant.check(pendingRefundTicket == null || pendingRefundTicket.equals(ticket.ticketId()),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "本单已有一条在途退款命令（工单 " + pendingRefundTicket + "），换工单号审核就是第二次出账");
         requireRefundable(ticket.amount());
-        return with(orderState(), PaymentState.REFUND_REQUESTED, settlementState(), funds, riderId, actor.at());
+        return with(orderState(), PaymentState.REFUND_REQUESTED, settlementState(), funds, riderId, actor.at(),
+                ticket.ticketId());
     }
 
     /** 退款到账回执：此刻订单才落到部分/全额退款。 */
@@ -461,16 +491,23 @@ public record ErrandOrder(
         requireConditional(expectedState, expectVersion, orderState(), "退款回执");
         Invariant.check(paymentState() == PaymentState.REFUND_REQUESTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "没有等待回执的退款（当前 " + paymentState() + "）");
+        Invariant.check(pendingRefundTicket == null || pendingRefundTicket.equals(ticket.ticketId()),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "退款回执行号 " + ticket.ticketId() + " 与本单在途退款 " + pendingRefundTicket + " 不匹配");
         requireRefundable(ticket.amount());
         Money refunded = refundedAmount().add(ticket.amount());
         PaymentState nextPayment = refunded.equals(paidAmount()) ? PaymentState.REFUNDED_FULL
                 : PaymentState.REFUNDED_PARTIAL;
+        // 回执落地 ⇒ 在途命令被消费，工单号随之释放：这条单才有资格退下一笔或走结算。
         return with(orderState(), nextPayment, settlementState(),
                 funds.withAmounts(paidAmount(), refunded, funds.payerAccountId(), funds.holdingAccountId()),
-                riderId, channel.at());
+                riderId, channel.at(), null);
     }
 
     private void requireRefundable(Money amount) {
+        // 与二手同一处：金额是调用方给的，币种必须先在领域里对齐，不能让 Money 的比较抛
+        // IllegalArgumentException（那是 500，不是 400）。见 §55。
+        Invariant.checkSameCurrency(refundable(), amount, "退款金额币种与订单不一致");
         Invariant.check(amount != null && amount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID, "退款金额必须为正");
         Invariant.check(!amount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
                 "退款金额 " + amount + " 超过可退余额 " + refundable());
@@ -547,6 +584,13 @@ public record ErrandOrder(
 
     private ErrandOrder with(ErrandOrderState nextOrder, PaymentState nextPayment, SettlementState nextSettlement,
                              Funds nextFunds, PublicId nextRider, Instant at) {
+        return with(nextOrder, nextPayment, nextSettlement, nextFunds, nextRider, at, pendingRefundTicket);
+    }
+
+    /** 工单也是收敛点的一部分：退款在途标记由谁登记、由谁清除，只有这条出口能保证与付款态同步。 */
+    private ErrandOrder with(ErrandOrderState nextOrder, PaymentState nextPayment, SettlementState nextSettlement,
+                             Funds nextFunds, PublicId nextRider, Instant at,
+                             PublicId nextPendingRefundTicket) {
         Invariant.check(nextOrder == orderState() || orderState().canMoveTo(nextOrder),
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "主流程态迁移非法: " + orderState() + " → " + nextOrder);
@@ -572,7 +616,7 @@ public record ErrandOrder(
                         timeline.cancelledAt() != null ? timeline.cancelledAt()
                                 : (nextOrder == ErrandOrderState.CANCELLED || nextOrder == ErrandOrderState.EXPIRED
                                 ? at : null)),
-                version + 1);
+                version + 1, nextPendingRefundTicket);
     }
 
     /**
@@ -581,7 +625,8 @@ public record ErrandOrder(
      */
     private static void checkInvariants(long tenantId, PublicId riderId, int requiredRiderTier, int distanceMeters,
                                         Instant serviceWindowStart, Instant serviceWindowEnd, Funds funds,
-                                        Status status, Timeline timeline, long version) {
+                                        Status status, Timeline timeline, long version,
+                                        PublicId pendingRefundTicket) {
         ErrandOrderState orderState = status.orderState();
         PaymentState paymentState = status.paymentState();
         SettlementState settlementState = status.settlementState();
@@ -603,6 +648,12 @@ public record ErrandOrder(
         if (paymentState == PaymentState.UNPAID) {
             Invariant.check(funds.paidAmount().isZero() && funds.payerAccountId() == null,
                     ErrorCode.TRADE_STATE_TRANSITION_DENIED, "未付款态不得携带实付金额或付款账户");
+        }
+        if (pendingRefundTicket != null) {
+            // 与二手同一条事实（见 §30 P0-F）：退款命令已投递、回执未落时，"是哪一张工单在途"必须
+            // 记在聚合里。没有它，换工单号再审一次就是对同一笔在途资金投出第二条 ESCROW_REFUND。
+            Invariant.check(paymentState == PaymentState.REFUND_REQUESTED,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "在途退款工单必须伴随退款在途付款态");
         }
         if (paymentState.capturesFunds()) {
             Invariant.check(funds.paidAmount().isPositive() && funds.payerAccountId() != null

@@ -37,11 +37,13 @@ describe('服务端能力登记表', () => {
     expect(pageActionKey('OFFLINE')).toBe('POST /api/v2/admin/pages#OFFLINE')
   })
 
-  it('已登记的封号动作可用，未装配的四个动作禁用并给出理由', () => {
-    expect(capabilityGap(userActionKey('DISABLE'))).toBeUndefined()
-    expect(isBlockedAction(userActionKey('DISABLE'))).toBe(false)
-    expect(isBlockedAction(userActionKey('REVOKE_SESSIONS'))).toBe(true)
-    expect(capabilityNotice(userActionKey('GRANT_MODERATOR')) ?? '').toContain('版主授予')
+  it('账号动作只剩重置密码被拦：会话吊销与版主授予/回收已可用（台账 §41）', () => {
+    for (const action of ['DISABLE', 'ENABLE', 'REVOKE_SESSIONS', 'GRANT_MODERATOR', 'REVOKE_MODERATOR']) {
+      expect(isBlockedAction(userActionKey(action)), `${action} 服务端已装配，不该再按在按钮上`).toBe(false)
+    }
+    expect(isBlockedAction(userActionKey('RESET_CREDENTIAL'))).toBe(true)
+    expect(capabilityNotice(userActionKey('RESET_CREDENTIAL')) ?? '')
+      .toContain('没有向用户投递临时凭据的出站通道')
   })
 
   it('跑腿放款被禁用，二手放款不受影响', () => {
@@ -54,11 +56,22 @@ describe('服务端能力登记表', () => {
     expect(isBlockedAction('POST /api/v2/admin/activities')).toBe(true)
   })
 
-  it('真进程冒烟（2026-09-20）新增的缺口都在册：两条列表 500、导出资源零交集、审计 state 恒定', () => {
+  it('真进程冒烟（2026-09-20）新增的缺口在册；导出从"整条零交集"改成逐项登记', () => {
     expect(isBlockedAction('GET /api/v2/admin/boards')).toBe(true)
     expect(isBlockedAction('GET /api/v2/admin/activities')).toBe(true)
-    expect(isBlockedAction('POST /api/v2/admin/exports#resource')).toBe(true)
-    expect(capabilityGap('GET /api/v2/admin/audit-logs#state')?.kind).toBe('field')
+    // 四条"服务端没有读规格"的取值各自一条（AUDIT_LOGS 的文案要点名缺的那一层）
+    for (const blocked of ['PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'AUDIT_LOGS']) {
+      expect(isBlockedAction(`POST /api/v2/admin/exports#${blocked}`), blocked).toBe(true)
+    }
+    expect(capabilityNotice('POST /api/v2/admin/exports#AUDIT_LOGS') ?? '').toContain('游标')
+    // 取不到件是独立一条：它跟资源无关，说的是没有 worker、契约也没有取件路由
+    expect(capabilityNotice('POST /api/v2/admin/exports#downloadUrl') ?? '').toContain('取件')
+    // 旧的"九个取值与 subjectType 零交集"整条已失效：交付层补了词表翻译，
+    // 五个取值今天真能建任务。登记留着就会按住一个做得成的动作。
+    expect(capabilityGap('POST /api/v2/admin/exports#resource')).toBeUndefined()
+    for (const open of ['CONTENTS', 'USERS', 'ORDERS', 'RATINGS', 'FEEDBACK']) {
+      expect(capabilityGap(`POST /api/v2/admin/exports#${open}`), open).toBeUndefined()
+    }
     expect(capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? '').toContain('自己的账号')
     expect(capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? '').toContain('两条公告')
     // actorId 形状：W1 复查轮（ffe943b8）补了 parseActorId → 400 VALIDATION_FAILED，
@@ -66,6 +79,9 @@ describe('服务端能力登记表', () => {
     expect(capabilityGap('GET /api/v2/admin/audit-logs#actorId')).toBeUndefined()
     // 审计的 action/时间窗在服务端参与查询（HEAD 事实），所以它们不再是登记缺口
     expect(capabilityGap('GET /api/v2/admin/audit-logs#action')).toBeUndefined()
+    // 审计 state 恒定那条已失效：V28 给表补了 outcome，toView 按 APPLIED/DENIED/UNKNOWN 三态下发，
+    // 「结果」列重新成为判断依据。登记留着就等于宣称"这一列还是假的"。
+    expect(capabilityGap('GET /api/v2/admin/audit-logs#state')).toBeUndefined()
   })
 
   it('列表筛选缺口齐全：每个做本地筛选的页面都要有自己那条 filter 登记', () => {
@@ -74,11 +90,17 @@ describe('服务端能力登记表', () => {
     for (const key of [
       'GET /api/v2/admin/users#keyword', 'GET /api/v2/admin/users#verification',
       'GET /api/v2/admin/contents#state', 'GET /api/v2/admin/orders#bizType',
-      'GET /api/v2/admin/announcements#state', 'GET /api/v2/admin/pages#state',
-      'GET /api/v2/admin/activities#state', 'GET /api/v2/admin/courses#keyword',
-      'GET /api/v2/admin/ratings#state', 'GET /api/v2/admin/feedback#state',
+      'GET /api/v2/admin/courses#keyword',
     ]) {
       expect(capabilityGap(key)?.kind, key).toBe('filter')
+    }
+    // 另一半：C4 切片一已把这五条 state 筛选接进 SQL，条目留着就等于页面还在本地筛。
+    for (const key of [
+      'GET /api/v2/admin/announcements#state', 'GET /api/v2/admin/pages#state',
+      'GET /api/v2/admin/activities#state', 'GET /api/v2/admin/ratings#state',
+      'GET /api/v2/admin/feedback#state',
+    ]) {
+      expect(capabilityGap(key), `${key} 服务端已参与查询，条目必须整条删除`).toBeUndefined()
     }
   })
 

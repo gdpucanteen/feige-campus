@@ -91,4 +91,33 @@ class DeviceSessionQueryTest {
         assertRejected(ErrorCode.VALIDATION_FAILED, () -> harness.services.identity()
                 .getDeviceSession(harness.actorOf(alice), aliceCtx, null));
     }
+
+    /**
+     * {@code revokeAuthSession} 在契约里与查询一样只有 401/404。这条原本不是这样：它有一条
+     * "代他人吊销"的分支，而那条分支把 otpCode 写死成 null 去打二次因子闸——非管理员先被
+     * {@code isAdmin} 守卫拦掉（实测拿到 {@code ACCESS_DENIED}，消息是"SESSION_REVOCATION 属
+     * 高风险动作，非管理员不得进入二次因子判定"），管理员则缺码 {@code AUTH_MFA_REQUIRED}：
+     * 谁都过不去，两句拒绝话术都指向错误的原因，还把会话存在性泄漏给了一次误点。
+     */
+    @Test
+    @DisplayName("撤销守同一条归属口径：他人会话与不存在的会话都 404，且一条都不被撤销")
+    void revokingForeignSessionIsFourOhFourAndChangesNothing() {
+        harness.register("bob", SCHOOL_A);
+        LoginResult bob = harness.login("bob");
+
+        assertRejected(ErrorCode.RESOURCE_NOT_FOUND, () -> harness.services.identity()
+                .revokeDeviceSession(harness.actorOf(alice), aliceCtx, bob.tokens().sessionId()));
+        assertRejected(ErrorCode.RESOURCE_NOT_FOUND, () -> harness.services.identity()
+                .revokeDeviceSession(harness.actorOf(alice), aliceCtx, PublicId.random()));
+
+        assertThat(harness.sessionStore.findByAccount(bob.accountId()))
+                .as("被误点的别人会话必须原封不动")
+                .isNotEmpty()
+                .allSatisfy(session -> assertThat(session.status().usable()).isTrue());
+
+        assertThat(harness.services.identity()
+                .revokeDeviceSession(harness.actorOf(alice), aliceCtx, alice.tokens().sessionId()))
+                .as("404 只是归属判定，本人那条仍可撤销")
+                .isPositive();
+    }
 }

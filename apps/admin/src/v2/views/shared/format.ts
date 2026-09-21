@@ -259,6 +259,8 @@ const AUDIT_STATE_TEXT: Record<string, string> = {
   APPLIED: '已执行',
   DENIED: '被拒绝',
   FAILED: '执行失败',
+  // 不是"已执行"的别名：这一格只用于 V28 补列之前写入的审计行，库里没留下结论。
+  UNKNOWN: '结论不可考（早于 V28）',
 }
 
 export function auditStateText(state: string | undefined): string {
@@ -269,6 +271,8 @@ const AUDIT_STATE_TAG: Record<string, TagType> = {
   APPLIED: 'success',
   DENIED: 'warning',
   FAILED: 'danger',
+  // 刻意用中性色：不可考既不是成功也不是被拒，给个绿/黄都会把它读成结论。
+  UNKNOWN: 'info',
 }
 
 export function auditStateTag(state: string | undefined): TagType {

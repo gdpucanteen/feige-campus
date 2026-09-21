@@ -75,6 +75,18 @@
                 >{{ asRow(row).status === 'DISABLED' ? '解封' : '封禁' }}</el-button>
               </el-tooltip>
               <el-tooltip
+                v-for="action in LIVE_ACTIONS"
+                :key="action.action"
+                :content="ROLE_GATE_NOTICE"
+                :disabled="!action.platformOnly || canIssueRoles"
+              >
+                <el-button
+                  size="small"
+                  :disabled="list.busy.value || (action.platformOnly && !canIssueRoles)"
+                  @click="openAction(asRow(row), action.action)"
+                >{{ action.label }}</el-button>
+              </el-tooltip>
+              <el-tooltip
                 v-for="action in UNSUPPORTED_ACTIONS"
                 :key="action.action"
                 :content="action.notice ?? '服务端未装配'"
@@ -108,7 +120,7 @@
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" placeholder="2~500 字符，说明依据；审计事实不允许空泛措辞" />
         </el-form-item>
         <el-form-item label="MFA 校验码">
-          <el-input v-model="otpCode" maxlength="16" placeholder="封禁/解封属高风险动作：必须已绑定 MFA 并填码，否则 403 AUTH_MFA_REQUIRED" />
+          <el-input v-model="otpCode" maxlength="16" placeholder="本页五条已装配的动作都属高风险：必须已绑定 MFA 并填码，否则 403 AUTH_MFA_REQUIRED" />
         </el-form-item>
         <p class="v2-users__dialog-note">{{ MFA_NOTICE }}</p>
       </el-form>
@@ -129,10 +141,10 @@
  * V2 平行实现：用户管理（Admin 端）。
  *
  * 服务端事实（逐条读码核对，出处见 shared/capability.ts）：
- *  - 账号动作只有封禁/解封两条有领域入口；RESET_CREDENTIAL / REVOKE_SESSIONS /
- *    GRANT_MODERATOR / REVOKE_MODERATOR 一律 503 CAPABILITY_NOT_CONFIGURED。
- *    这四条按钮**渲染但禁用**并给出理由——藏起来管理员会以为功能丢了，
- *    放开则每次点击都生产一条 5xx。
+ *  - 账号动作里 DISABLE / ENABLE / REVOKE_SESSIONS / GRANT_MODERATOR / REVOKE_MODERATOR
+ *    五条服务端真执行并各落一行 operation_audit；只有 RESET_CREDENTIAL 仍 503
+ *    CAPABILITY_NOT_CONFIGURED（没有向用户投递临时凭据的通道）。那一条按钮**渲染但禁用**
+ *    并给出理由——藏起来管理员会以为功能丢了，放开则每次点击都生产一条 5xx。
  *  - `durationMinutes` 服务端收下不用（BanCommand 无时长参数），所以本页不提供该输入框。
  *  - 列表的 verification/keyword 不参与服务端查询，只做本地筛选并显示筛选口径。
  *  - 行内的 verification / lastActiveAt / contentCount 服务端不下发（无事实源），
@@ -162,18 +174,38 @@ type UserAction = Schemas['AdminUserActionRequest']['action']
 
 const SELF_NOTICE = capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? ''
 /** 真进程复现：未绑定 MFA 的管理员执行封禁 → 403 AUTH_MFA_REQUIRED；码在同一个 30 秒步内只用一次。 */
-const MFA_NOTICE = '封禁/解封是服务端的高风险动作：管理员必须先绑定 MFA（否则 403 AUTH_MFA_REQUIRED），且同一个校验码在 30 秒窗口内只能用一次——连续两次处置需要等新码。'
+const MFA_NOTICE = '页面上五条已装配的动作都过同一道二次因子闸（AdminMfaService.requireSecondFactor）：'
+  + '管理员必须先绑定 MFA（否则 403 AUTH_MFA_REQUIRED），且同一个校验码在 30 秒窗口内只能用一次——连续两次处置需要等新码。'
 const KEYWORD_GAP = 'GET /api/v2/admin/users#keyword'
 const VERIFICATION_GAP = 'GET /api/v2/admin/users#verification'
 /** 只要有一个过滤参数没落到服务端查询里，整页筛选就按"本地筛选"处理并显示口径（登记表是唯一开关）。 */
 const LOCAL_FILTER = capabilityGap(KEYWORD_GAP) !== undefined || capabilityGap(VERIFICATION_GAP) !== undefined
 
-/** 服务端显式 503 的四个动作：按钮保留 + 禁用 + 说明，理由取自能力登记表。 */
+/**
+ * 服务端真执行、各落一行 operation_audit 的三条动作（封禁/解封是那颗状态切换按钮，不在此列）。
+ *
+ * <p>`platformOnly` 只标在**授予**上：领域规则（`TenantApplicationService#grantMembership`）是
+ * "校级管理员只能授予 STUDENT，管理角色须平台管理员签发"，真进程 E2E（§53）实测校级管理员点这里
+ * 拿到的就是 403 ACCESS_DENIED。以前这句话只写在注释里、按钮照旧点得动；现在按住它并说明原因——
+ * 一个对当前角色必然失败的按钮，和 §45 那个"点了没反应的下拉框"是同一种缺陷。
+ *
+ * <p>**回收**不加这个闸：同一条 E2E 证明本校管理员回收版主是走得通的（`revokeRole` 按角色精确命中，
+ * 只有跨校和"自剪"才被挡）。把它一起按住等于替运营制造一个做不了的事——按"能不能执行"标，
+ * 不按"名字像不像提权"标。
+ */
+const LIVE_ACTIONS: Array<{ action: UserAction; label: string; platformOnly?: boolean }> = [
+  { action: 'REVOKE_SESSIONS', label: '撤销会话' },
+  { action: 'GRANT_MODERATOR', label: '授予版主', platformOnly: true },
+  { action: 'REVOKE_MODERATOR', label: '回收版主' },
+]
+
+const ROLE_GATE_NOTICE =
+  '授予管理角色只有平台管理员可执行（校级管理员执行必然 403 ACCESS_DENIED：校级只能授予 STUDENT）。'
+/** 取不到 /auth/me 时保持 false（按最小权限）：这一格的默认值必须是"按住"。 */
+const canIssueRoles = ref(false)
+
 const UNSUPPORTED_ACTIONS: Array<{ action: UserAction; label: string; notice: string | undefined }> = [
   { action: 'RESET_CREDENTIAL', label: '重置密码', notice: capabilityNotice(`POST /api/v2/admin/users#RESET_CREDENTIAL`) },
-  { action: 'REVOKE_SESSIONS', label: '撤销会话', notice: capabilityNotice(`POST /api/v2/admin/users#REVOKE_SESSIONS`) },
-  { action: 'GRANT_MODERATOR', label: '授予版主', notice: capabilityNotice(`POST /api/v2/admin/users#GRANT_MODERATOR`) },
-  { action: 'REVOKE_MODERATOR', label: '回收版主', notice: capabilityNotice(`POST /api/v2/admin/users#REVOKE_MODERATOR`) },
 ]
 
 const keyword = ref('')
@@ -321,12 +353,22 @@ defineExpose({
   receiptText,
   SELF_NOTICE,
   MFA_NOTICE,
+  LIVE_ACTIONS,
+  ROLE_GATE_NOTICE,
+  canIssueRoles,
 })
 
 onMounted(() => {
   void list.reload()
-  // 只用于把"自己那一行"的按钮按住；失败不阻塞列表（服务端本来就会拒绝对自己的处置）
-  me().then((user) => { selfId.value = user.userId }).catch(() => { selfId.value = '' })
+  // 两个用途：把"自己那一行"的按钮按住；把"只有平台管理员能做"的版主动作按住。
+  // 失败不阻塞列表，但角色闸必须退回最小心（canIssueRoles 保持 false）。
+  me().then((user) => {
+    selfId.value = user.userId
+    canIssueRoles.value = user.role === 'PLATFORM_ADMIN'
+  }).catch(() => {
+    selfId.value = ''
+    canIssueRoles.value = false
+  })
 })
 </script>
 

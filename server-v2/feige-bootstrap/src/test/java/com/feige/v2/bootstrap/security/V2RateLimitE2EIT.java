@@ -43,6 +43,12 @@ class V2RateLimitE2EIT extends V2EndToEndFixture {
                     .put("deviceId", "dev-rl").put("deviceFingerprint", "fp-rl")).status());
         }
         assertThat(statuses).as("12 次尝试里必须出现限流（档位 login=5/min），实际=%s", statuses).contains(429);
+        // 正向对照：第一次尝试不该就被限流。少了这一句，"路由本身对谁都返 429"和
+        // "桶打满后才拦"在这条用例里是同一种绿——而只有后者才是限流生效的证据。
+        assertThat(statuses.get(0)).as("首笔必须还没被拦（实际=%s）", statuses.get(0)).isNotEqualTo(429);
+        assertThat(statuses.stream().filter(s -> s == 429).count())
+                .as("限流要发生在桶打满之后，而不是从第一笔就开始（实际=%s）", statuses)
+                .isLessThan(statuses.size());
 
         Response limited = post("/api/v2/auth/login", null, newKey("rl"), body()
                 .put("identifier", phone).put("credential", "Wrong-Passw0rd-x")

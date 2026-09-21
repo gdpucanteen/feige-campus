@@ -200,8 +200,12 @@ public final class JooqCommentThreadQueryAdapter implements CommentThreadQueryPo
         return com.feige.v2.infrastructure.db.UuidBytes.toBytes(value.uuid());
     }
 
+    /**
+     * W8-E2E-P0-4：本适配器不产密文，只读唯一写入方（social 的 {@code JooqCommentRepository}）
+     * 落下的列——AAD 必须委托同一个出口，两套字面量就是"详情页带评论必 500"。
+     */
     static String bodyAad(PublicId commentId) {
-        return "comment:" + commentId.value() + ":body";
+        return com.feige.v2.infrastructure.db.social.JooqCommentRepository.bodyAad(commentId);
     }
 
     String openBody(PublicId commentId, byte[] ciphertext) {

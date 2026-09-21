@@ -2,7 +2,6 @@ package com.feige.v2.bootstrap.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
 
 import com.feige.v2.bootstrap.event.SearchIndexMirrorHandler;
 import com.feige.v2.bootstrap.event.SocialNotificationEventHandler;
@@ -24,10 +23,9 @@ import com.feige.v2.platform.search.SearchPort;
  * （index upsert/delete + content.published/stateChanged 的生命周期收敛）、统计 1 个。
  * 登记表的唯一事实源是 {@link EventKind}（队列名由 Category 推导），不手写队列字符串。
  *
- * <p><b>为什么用 {@code @Primary} 覆盖而非直接改 {@code V2EventConsumerConfiguration}</b>：
- * 该文件的登记表 Bean 与监听容器装配同文件，登记动作必须在
- * {@code registry.build(template)} 之前发生——一个独立的 {@code @Primary} 登记表 Bean
- * 让既有装配链（dispatcher → 容器只订阅 {@code handledQueues()}）原样吸收本登记。
+ * <p><b>本文件是登记表的唯一来源</b>：{@code V2EventConsumerConfiguration} 里那份"空登记表"
+ * Bean 已删除——它与本文件并存时，照着那边的注释往空表里加的一行会被静默吞掉。
+ * 容器装配链不变：dispatcher 由本登记表 {@code build(template)}，容器只订阅 {@code handledQueues()}。
  *
  * <p><b>仍不注册的（WARN 继续点名，解锁条件写明防误登记）</b>：
  * <ul>
@@ -67,9 +65,8 @@ public class V2EventBusinessHandlerConfiguration {
         return new StatsCounterEventHandler(counters);
     }
 
-    /** 业务处理器登记表：队列 × 事件类型 → 处理器，一行一条，没有的不登记。 */
+    /** 业务处理器登记表（全仓唯一一份）：队列 × 事件类型 → 处理器，一行一条，没有的不登记。 */
     @Bean
-    @Primary
     public InboxEventDispatcher.Registry businessEventConsumerRegistry(SocialNotificationEventHandler social,
                                                                 TradeOrderNotificationHandler trade,
                                                                 SearchIndexMirrorHandler searchIndex,

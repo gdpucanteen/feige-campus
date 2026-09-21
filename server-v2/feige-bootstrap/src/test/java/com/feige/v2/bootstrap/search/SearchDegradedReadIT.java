@@ -49,9 +49,14 @@ class SearchDegradedReadIT {
     private static final long TENANT = 9901L;
     private static final long OTHER_TENANT = 9902L;
     private static final long POLICY_VERSION = 3L;
+    /** 镜像文档的作者学校；策略结论必须把它放进 readableSchoolIds 才可能命中。 */
+    private static final long AUTHOR_SCHOOL = 7301L;
 
     private JooqSearchMirrorStore mirror;
     private SearchApplicationService search;
+    /** 逐条策略结论（contentId → 判定）。先建表后填结论，所以按引用共享这一张可变表。 */
+    private final java.util.Map<PublicId, com.feige.v2.contracts.access.AccessDecision> verdicts =
+            new java.util.LinkedHashMap<>();
 
     private PublicId publicContentId;
     private PublicId anonymousContentId;
@@ -66,7 +71,7 @@ class SearchDegradedReadIT {
         var dsl = DSL.using(dataSource, org.jooq.SQLDialect.MYSQL);
         mirror = new JooqSearchMirrorStore(dsl, java.time.Clock.systemUTC());
         search = new SearchApplicationService(new UnavailableSearchAdapter(), mirror,
-                new PermissiveAccess(), envelope -> "noop", clock, "search_document_content");
+                new PolicyGate(verdicts), envelope -> "noop", clock, "search_document_content");
 
         publicContentId = PublicId.random();
         anonymousContentId = PublicId.random();
@@ -75,18 +80,34 @@ class SearchDegradedReadIT {
         mirror.upsert(doc(publicContentId, TENANT, false, "校园二手市场 开学季望远镜", "校园二手市场", "PUBLISHED"));
         mirror.upsert(doc(anonymousContentId, TENANT, true, "失物招领 校园卡", "这是一条需要认证才能查看的匿名内容", "PUBLISHED"));
         mirror.upsert(doc(otherTenantContentId, OTHER_TENANT, false, "隔壁学校的帖子 不应跨租户命中", "隔壁学校", "PUBLISHED"));
+
+        // 结论按数据给，不在桩里重写判定矩阵（矩阵由 JooqContentAccessGateway 一侧覆盖）：
+        // 本 IT 要验的是"降级读召回之后，出口精修有没有把被拒条目降级成占位而不是丢掉"。
+        verdicts.put(publicContentId, com.feige.v2.contracts.access.AccessDecision.allow());
+        verdicts.put(anonymousContentId,
+                com.feige.v2.contracts.access.AccessDecision.deny(com.feige.v2.kernel.error.ErrorCode.ACCESS_DENIED));
+        verdicts.put(otherTenantContentId, com.feige.v2.contracts.access.AccessDecision.allow());
     }
 
     private SearchDocument doc(PublicId contentId, long tenantId, boolean anonymous, String text,
                                String excerpt, String state) {
         return new SearchDocument(contentId, tenantId, PublicId.random(),
-                VerificationStatus.VERIFIED, 7301L, POLICY_VERSION, anonymous, text,
+                VerificationStatus.VERIFIED, AUTHOR_SCHOOL, POLICY_VERSION, anonymous, text,
                 excerpt, null, List.of(), state, 0L, Instant.parse("2026-09-20T07:00:00Z"),
                 Instant.parse("2026-09-20T07:30:00Z"));
     }
 
+    /**
+     * "全公开"的策略结论：可读学校必须显式列出 {@code AUTHOR_SCHOOL}。
+     *
+     * <p>空集在生产里不是"不设限"而是<b>只允许无学校归属的文档</b>
+     * （{@code JooqSearchMirrorStore.query} 的 fail-closed 分支 {@code AUTHOR_SCHOOL_ID IS NULL}）。
+     * 之前这里传空集，两条"应当命中"的用例其实一直在断言一个恒空的集合，
+     * 连"跨租户永不命中"那条也是以错误的理由通过——修好后它才真的在校验租户谓词。
+     */
     private static PolicyFilter permissiveFilter() {
-        return new PolicyFilter(TENANT, POLICY_VERSION, Set.of(), false, false, false, null, null, Set.of());
+        return new PolicyFilter(TENANT, POLICY_VERSION, Set.of(AUTHOR_SCHOOL), false, false, false, null, null,
+                Set.of());
     }
 
     private ViewerAccess verifiedViewer() {
@@ -127,8 +148,47 @@ class SearchDegradedReadIT {
         assertThat(results.hits()).isEmpty();
     }
 
-    /** 全公开策略网关：搜索降级 IT 的被测对象是"降级读"本身，策略结论固定为全公开。 */
-    private static final class PermissiveAccess implements com.feige.v2.platform.port.ContentAccessGateway {
+    /**
+     * 热词在同一 (tenant, word, bucket) 上真累加——第二条语句必须走 {@code ON DUPLICATE KEY UPDATE} 分支。
+     *
+     * <p>这段形状此前在真库上必崩：jOOQ 把插入值渲染成 {@code AS excluded} 行别名后，
+     * 冲突分支里不限定的 {@code hits} 是歧义列（MySQL 8 报 ERROR 1052），
+     * 而单测只拿 MockConnection 断言 SQL 文本，把这条错语句的形状钉成了"契约"。
+     */
+    @Test
+    @DisplayName("热词累加：同词第二次检索走 ODKU 分支而不是覆盖")
+    void hotWordAccumulatesInsteadOfOverwriting() {
+        var viewer = verifiedViewer();
+        long before = hotWordHits("望远镜");
+
+        search.search(viewer, "望远镜", 20, null, SearchQuery.Sort.RELEVANCE);
+        search.search(viewer, "望远镜", 20, null, SearchQuery.Sort.RELEVANCE);
+
+        // 其它用例也会搜同一个词，所以按"增量 = 2"断言，不钉绝对值。
+        assertThat(hotWordHits("望远镜") - before).as("两次可读检索各累加 1").isEqualTo(2L);
+    }
+
+    private long hotWordHits(String word) {
+        return mirror.hotWords(TENANT, Instant.parse("2026-09-19T00:00:00Z"), 50).stream()
+                .filter(entry -> entry.word().equals(word))
+                .mapToLong(com.feige.v2.platform.port.SearchMirrorStore.HotWord::hits)
+                .sum();
+    }
+
+    /**
+     * 策略网关桩：只负责把 {@link SearchDegradedReadIT#verdicts} 里的结论交出去。
+     *
+     * <p>此前它对 {@code decideBatch} 直接抛"降级读 IT 不做批量判定"——那与生产实现相反：
+     * {@code SearchApplicationService.sanitize} 一定先召回再逐条精修，判定缺失一律按拒绝处理。
+     * 于是两条"应当命中"的用例从来没跑到断言（早前是恒空集合，修好召回范围后是这里抛异常）。
+     */
+    private static final class PolicyGate implements com.feige.v2.platform.port.ContentAccessGateway {
+
+        private final java.util.Map<PublicId, com.feige.v2.contracts.access.AccessDecision> verdicts;
+
+        PolicyGate(java.util.Map<PublicId, com.feige.v2.contracts.access.AccessDecision> verdicts) {
+            this.verdicts = verdicts;
+        }
 
         @Override
         public com.feige.v2.contracts.access.AccessDecision decide(
@@ -140,7 +200,13 @@ class SearchDegradedReadIT {
         @Override
         public java.util.Map<PublicId, com.feige.v2.contracts.access.AccessDecision> decideBatch(
                 com.feige.v2.contracts.access.ViewerAccess viewer, java.util.Collection<PublicId> contentIds) {
-            throw new IllegalStateException("降级读 IT 不做批量判定");
+            java.util.Map<PublicId, com.feige.v2.contracts.access.AccessDecision> out =
+                    new java.util.LinkedHashMap<>();
+            for (PublicId id : contentIds) {
+                // 没登记的结论返回 null 是有意的：sanitize 对缺失判定按拒绝兜底，这条路径也要有人走。
+                out.put(id, verdicts.get(id));
+            }
+            return out;
         }
 
         @Override

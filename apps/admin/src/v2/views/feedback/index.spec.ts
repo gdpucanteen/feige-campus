@@ -55,10 +55,11 @@ beforeEach(() => {
 })
 
 describe('反馈工单页（V2）', () => {
-  it('首屏带契约 state 参数并声明本地筛选', async () => {
+  it('首屏带契约 state 参数；服务端已参与查询，页面不再声明本地筛选', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listFeedback).toHaveBeenCalledWith({ state: undefined, limit: 20 })
-    expect(wrapper.vm.list.localNote.value).toContain('本地筛选')
+    expect(wrapper.vm.list.localNote.value,
+            '条目已摘 = 不该再有本地筛选口径（那行字是在告诉管理员服务端没筛）').toBe('')
     wrapper.unmount()
   })
 
@@ -135,15 +136,22 @@ describe('反馈工单页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('本地筛选按状态收敛行', async () => {
+  it('换状态是带参数重新打服务端，不是在已加载行里自己筛', async () => {
     mockAdminApi.listFeedback.mockResolvedValue(pageBody([
       row(),
       row({ id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002', state: 'IN_PROGRESS' }),
     ]))
     const wrapper = await mountPage()
+    const before = mockAdminApi.listFeedback.mock.calls.length
+
     wrapper.vm.stateFilter = 'IN_PROGRESS'
     await flushPromises()
-    expect(wrapper.vm.list.rows.value).toHaveLength(1)
+
+    expect(mockAdminApi.listFeedback.mock.calls.length, '换筛选必须重新打一次服务端').toBe(before + 1)
+    expect(mockAdminApi.listFeedback).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'IN_PROGRESS' }))
+    expect(wrapper.vm.list.rows.value,
+            '行由服务端筛；替身照样回两行时页面不许自己再筛一遍——那会掩盖"服务端根本没筛"这个事实')
+      .toHaveLength(2)
     expect(wrapper.vm.shortId(undefined)).toBe('—')
     wrapper.unmount()
   })

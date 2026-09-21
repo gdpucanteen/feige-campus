@@ -332,26 +332,71 @@ public class IdentityApplicationService {
     }
 
     /**
-     * 吊销设备会话：本人免 MFA；代他人吊销属高风险动作（可用来对管理员做拒绝服务，必须留二次因子）。
+     * 吊销设备会话：本端点<b>只服务本人</b>（契约 {@code revokeAuthSession} 只声明 401/404）。
+     *
+     * <p>原先这里有一条"代他人吊销"的分支，但它把 otpCode 写死成 {@code null} 去打
+     * {@link AdminMfaService#requireSecondFactor} —— 那里第一道守卫就是 {@code actor.isAdmin()}，
+     * 非管理员拿 {@code ACCESS_DENIED}、管理员因缺码拿 {@code AUTH_MFA_REQUIRED}，
+     * <b>两条都是 403，谁都过不去</b>：学生误点别人的会话既替攻击者确认了"这个会话 ID 存在"，
+     * 报错原因还指向一件他根本不需要做的事（绑 MFA）；而"管理员吊销，已二次确认"那句
+     * 审计文案一行都没落过库。管理端要清别人的登录态走 {@link #revokeAllSessionsOf}
+     * （契约 {@code REVOKE_SESSIONS}，带真正的 MFA 口令与审计）。
      *
      * @return 被撤销的会话数（整族）
      */
     public int revokeDeviceSession(ActiveTenant actor, RequestContext ctx, PublicId sessionId) {
         Instant now = time.now();
+        DomainGuard.requireNotNull(sessionId, ErrorCode.VALIDATION_FAILED, "设备会话标识");
         DeviceSession session = sessions.findBySessionId(sessionId)
+                .filter(candidate -> candidate.belongsTo(actor.actorId()))
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("设备会话不存在"));
-        boolean self = session.belongsTo(actor.actorId());
-        if (!self) {
-            adminMfa.requireSecondFactor(actor, ctx, HighRiskAction.SESSION_REVOCATION, null);
-            DomainGuard.requireState(actor.isAdmin(), ErrorCode.ACCESS_DENIED, "只能吊销自己的设备会话");
-            actor.requireSameTenant(session.tenantId());
-        }
-        int revoked = tokenIssuer.revokeFamily(session.familyId(), actor.actorId(),
-                self ? RevocationReason.LOGOUT : RevocationReason.ADMIN_REVOKE);
+        int revoked = tokenIssuer.revokeFamily(session.familyId(), actor.actorId(), RevocationReason.LOGOUT);
         audit.record(new AuditTrailPort.AuditFact(actor.actorId(), actor.role(), actor.tenantId(),
                 "identity.session.revoke", "device_session", sessionId.value(),
-                self ? "本人吊销" : "管理员吊销，已二次确认", now, ctx.traceId(), AuditTrailPort.Outcome.ALLOWED));
+                "本人吊销", now, ctx.traceId(), AuditTrailPort.Outcome.ALLOWED));
         return revoked;
+    }
+
+    /**
+     * 吊销某个账号的<b>全部</b>设备会话（契约 {@code POST /admin/users} 的 {@code REVOKE_SESSIONS}）。
+     *
+     * <p>与 {@link #revokeDeviceSession} 的分工是刻意的：那条按会话族吊销（一次一台设备，
+     * 对应用户自己点的"退出这台设备"），本条是"这个账号当前的登录态全清"——被盗号、设备遗失、
+     * 内部账号交接这类场景要的是后者，逐族点既慢也留不住"谁在什么时候清了谁的登录态"这条事实。
+     *
+     * <p>返回的撤销条数照旧<b>不参与判定</b>：账号本来就可能没有活跃会话，0 不是失败信号
+     * （与 {@link #banAccount} 同一口径）。结果里带上目标账号与它所在的学校，是为了让交付面的回执
+     * 写<b>目标</b>的租户——平台管理员跨校处置时，目标学校与操作者学校不相等。
+     */
+    public SessionRevocation revokeAllSessionsOf(ActiveTenant admin, RequestContext ctx,
+                                                 RevokeSessionsCommand cmd) {
+        Objects.requireNonNull(cmd, "cmd");
+        Instant now = time.now();
+        adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.SESSION_REVOCATION, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "会话吊销",
+                "identity.session.revoke_all", now);
+        int revoked = tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(),
+                RevocationReason.ADMIN_REVOKE);
+        audit.allow(admin, "identity.session.revoke_all", "account", target.accountId().value(),
+                cmd.reason() + "；撤销 " + revoked + " 条会话", now, ctx.traceId());
+        return new SessionRevocation(target.accountId(), target.tenantId(), revoked);
+    }
+
+    /** 一次会话吊销的结果：目标账号、目标所在学校、撤销条数。 */
+    public record SessionRevocation(PublicId accountId, long tenantId, int revokedSessions) {
+
+        public SessionRevocation {
+            Objects.requireNonNull(accountId, "accountId");
+        }
+    }
+
+    /** 吊销全部会话的命令：理由必填（MFA 是二次因子，不是理由的替代品）。 */
+    public record RevokeSessionsCommand(PublicId accountId, String reason, String otpCode) {
+
+        public RevokeSessionsCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "吊销会话原因");
+        }
     }
 
     /**
@@ -391,7 +436,8 @@ public class IdentityApplicationService {
     public Account banAccount(ActiveTenant admin, RequestContext ctx, BanCommand cmd) {
         Instant now = time.now();
         adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_BAN, cmd.otpCode());
-        Account target = requireBanTarget(admin, ctx, cmd.accountId(), now);
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "封禁/解封",
+                "identity.account.ban", now);
         DomainGuard.requireState(target.status() != AccountStatus.DISABLED, ErrorCode.CONFLICT,
                 "账号已处于封禁状态");
         Account banned = accounts.update(target.disable(admin.actorId(), cmd.reason(), now), target.version());
@@ -406,7 +452,8 @@ public class IdentityApplicationService {
     public Account unbanAccount(ActiveTenant admin, RequestContext ctx, UnbanCommand cmd) {
         Instant now = time.now();
         adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCOUNT_BAN, cmd.otpCode());
-        Account target = requireBanTarget(admin, ctx, cmd.accountId(), now);
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "封禁/解封",
+                "identity.account.ban", now);
         DomainGuard.requireState(target.status() == AccountStatus.DISABLED, ErrorCode.CONFLICT, "账号未被封禁");
         Account unbanned = accounts.update(target.enable(admin.actorId(), cmd.reason(), now), target.version());
         audit.allow(admin, "identity.account.unban", "account", unbanned.accountId().value(), cmd.reason(), now,
@@ -434,15 +481,22 @@ public class IdentityApplicationService {
         return deleted;
     }
 
-    private Account requireBanTarget(ActiveTenant admin, RequestContext ctx, PublicId targetAccountId, Instant now) {
+    /**
+     * 管理员代他人处置时的目标定位：三条都是本类的既有规则，只是原先把"封禁"字样写死在里面。
+     *
+     * @param verb        出现在拒绝信息里的动作名（"封禁/解封"、"会话吊销"…）
+     * @param auditAction 被拒时写进身份侧审计的动作码
+     */
+    private Account requireManagedTarget(ActiveTenant admin, RequestContext ctx, PublicId targetAccountId,
+                                         String verb, String auditAction, Instant now) {
         DomainGuard.requireNotNull(targetAccountId, ErrorCode.VALIDATION_FAILED, "目标账号");
         DomainGuard.requireState(!admin.actorId().equals(targetAccountId), ErrorCode.ACCESS_DENIED,
-                "不能对自己的账号执行封禁/解封");
+                "不能对自己的账号执行" + verb);
         Account target = accounts.findById(targetAccountId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标账号不存在"));
         if (!admin.isPlatformAdmin() && target.tenantId() != admin.tenantId()) {
-            audit.deny(admin, "identity.account.ban", "account", targetAccountId.value(),
-                    "跨校封禁需平台管理员", now, ctx.traceId());
+            audit.deny(admin, auditAction, "account", targetAccountId.value(),
+                    "跨校" + verb + "需平台管理员", now, ctx.traceId());
             throw ErrorCode.TENANT_MISMATCH.of("校级管理员只能处置本校账号");
         }
         return target;

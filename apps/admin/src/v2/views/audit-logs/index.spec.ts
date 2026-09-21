@@ -163,30 +163,75 @@ describe('审计日志页（V2）', () => {
   })
 
   /*
-   * 2026-09-20 真进程冒烟：契约 ExportCreateRequest.resource 的九个取值（CONTENTS/USERS/…/AUDIT_LOGS）
-   * 在服务端全部 400「未登记的管理端 subjectType」，只有 content/order/announcement 这类非契约值拿到 202。
-   * 所以这条提交今天被能力登记表按住：表单仍然打得开（要让管理员看见原因），但一个字节都不发。
-   * 服务端登记齐 subjectType 后删掉该条目，这条用例会重新变成"能提交"。
+   * 导出资源**逐项**判定（2026-09-21 起）。此前这里是"九个契约取值服务端全部 400"，
+   * 因为交付层把契约词表的值原样当成读模型的 subjectType 传下去了；补上翻译之后分成两拨：
+   * 五个读得到（正常提交），四个确实没有读规格（服务端 503，页面按住并点名缺哪一层）。
+   * 本页默认停在 AUDIT_LOGS（导出的是这一行数据），所以默认态就是"按住 + 看得懂的理由"，
+   * 而不是整颗按钮废掉。
    */
-  it('导出提交被能力登记表按住：可见原因、按钮禁用、不发请求', async () => {
+  it('默认资源 AUDIT_LOGS 被逐项按住：理由点名缺的那一层，且一个字节都不发', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.EXPORT_NOTICE).toContain('subjectType')
-    expect(wrapper.vm.exportBlocked).toBe(true)
-    // 全局桩把 ElAlert 渲染成空壳（title 只是入参），所以这条按 vm 断；真实组件里它是对话框顶部的红色告警。
     wrapper.vm.openExport()
     await flushPromises()
-    expect(wrapper.vm.EXPORT_NOTICE).toContain('零交集')
+    // 全局桩把 ElAlert 渲染成空壳（title 只是入参），所以按 vm 断；真实组件里它是对话框顶部的红色告警。
+    expect(wrapper.vm.exportBlocked).toBe(true)
+    expect(wrapper.vm.EXPORT_BLOCK_NOTICE).toContain('OperationAuditGateway')
     await wrapper.vm.submitExport()
     expect(mockAdminApi.createExport).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('subjectType'))
+    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('OperationAuditGateway'))
     expect(wrapper.vm.exportBusy).toBe(false)
     wrapper.unmount()
   })
 
-  it('「结果」列服务端恒下发 APPLIED：页顶必须说明它不能判断动作是否被拒', async () => {
+  it('逐项判定与交付层的映射同形：五个契约取值可提交，四个各自带着理由', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.STATE_NOTICE).toContain('恒下发 APPLIED')
-    expect(wrapper.text()).toContain('不能用它判断动作是否执行')
+    for (const blocked of ['PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'AUDIT_LOGS']) {
+      expect(wrapper.vm.exportGapNotice(blocked), blocked).not.toBe('')
+    }
+    for (const open of ['CONTENTS', 'USERS', 'ORDERS', 'RATINGS', 'FEEDBACK']) {
+      expect(wrapper.vm.exportGapNotice(open), open).toBe('')
+    }
+    wrapper.unmount()
+  })
+
+  it('换成服务端读得到的资源就放开并提交：请求体带的是契约取值，不是内部主体名', async () => {
+    mockAdminApi.createExport.mockResolvedValue(job({ resource: 'CONTENTS' }))
+    const wrapper = await mountPage()
+    wrapper.vm.openExport()
+    wrapper.vm.exportForm.resource = 'CONTENTS'
+    wrapper.vm.exportForm.columns = 'title,body,state'
+    expect(wrapper.vm.exportBlocked).toBe(false)
+    await wrapper.vm.submitExport()
+    expect(mockAdminApi.createExport).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.createExport.mock.calls[0][0]).toEqual(expect.objectContaining({
+      resource: 'CONTENTS', format: 'CSV', piiMode: 'MASKED', columns: ['title', 'body', 'state'],
+    }))
+    expect(wrapper.vm.jobVisible).toBe(true)
+    expect(wrapper.vm.job.resource).toBe('CONTENTS')
+    wrapper.unmount()
+  })
+
+  it('"事后取不到件"是独立的一条登记：它说的是没有 worker、没有取件路由，不是某个资源做不成', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.EXPORT_ARTIFACT_NOTICE).toContain('worker')
+    expect(wrapper.vm.EXPORT_ARTIFACT_NOTICE).toContain('取件')
+    wrapper.unmount()
+  })
+
+  /*
+   * V28 之前 toView 恒发 APPLIED，这一列不能当判断依据，页面只能挂"别信它"的说明；
+   * 现在三态各有所指，页顶说明改成解释 UNKNOWN（"不可考"最容易被读成"已执行"）。
+   *
+   * 这里**不**断单元格：共享 harness 的 ElTable 桩渲染的是一行固定假数据（mount-helper.ts:74），
+   * 行的 state 根本进不了 DOM——在这种桩上断"渲染出了被拒绝"只会误命中页顶说明里的同一个词。
+   * 三态映射的两条真判据分别放在：shared/format.spec.ts（auditStateText/Tag 的取值）
+   * 与交付层 V2AdminReadControllerTest（同一行数据三种 outcome 下发三个 state）。
+   */
+  it('「结果」列现在能当判断依据：页顶说明改为点名 UNKNOWN 不是结论，旧的"别信这一列"文案撤掉', async () => {
+    const wrapper = await mountPage()
+    expect(wrapper.vm.STATE_NOTICE).toContain('outcome')
+    expect(wrapper.vm.STATE_NOTICE).toContain('结论不可考')
+    expect(wrapper.text()).not.toContain('不能用它判断动作是否执行')
     wrapper.unmount()
   })
 

@@ -9,6 +9,7 @@ import {
   accountStatusTag,
   accountStatusText,
   actorRoleText,
+  auditStateTag,
   auditStateText,
   bizTypeText,
   contentKindText,
@@ -93,6 +94,11 @@ describe('状态文案', () => {
     expect(releaseReceiptStateText('RENDERING')).toBe('渲染中')
     expect(feedbackStateText('IN_PROGRESS')).toBe('处理中')
     expect(auditStateText('DENIED')).toBe('被拒绝')
+    // UNKNOWN 是"有值但不可考"（V28 之前的审计行），必须与"已执行"肉眼分得开；
+    // 直出原文会把它读成一种普通结论，所以它得有自己的文案与中性色。
+    expect(auditStateText('UNKNOWN')).toBe('结论不可考（早于 V28）')
+    expect(auditStateTag('UNKNOWN')).toBe('info')
+    expect(auditStateTag('APPLIED')).toBe('success')
     expect(exportStateText('EXPIRED')).toBe('链接已过期')
     expect(bizTypeText('ERRAND')).toBe('跑腿')
     expect(ratingAppealStateText('UPHeld')).toBe('申诉成立')

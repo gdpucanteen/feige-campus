@@ -126,3 +126,110 @@ git diff --check：本轮把证据文件里 2 处 surefire 摘录的行尾空格
    而 Tests run=0 —— 本轮第一次"IT 全绿"就是这个假绿；多类必须逗号分隔。
 2) 单模块跑（不带 -am）用的是 ~/.m2 里上一次 install 的构件：并行会话一装就把我的变异态盖掉，
    第一次 M6a 因此"绿"。改为 -am 源码直建 + 比对 .class sha 才拿到红点。
+
+================================================================================
+F 段 · 第四次复检（P0-G 二手放款超时 + P0-G' 驳回裁决 + P0-H 跑腿侧 V27）
+基线 5f4df8ed；两棵一次性 scratch 树 feige-campus-w2probe / feige-campus-w2errand
+================================================================================
+
+--- F1 单位 ---
+w2probe  mvn -o test -pl feige-commerce -am            → Tests run: 54, 全绿
+         SecondhandStateMachineTest 18 → 20（新增 2 条 P0-G 钉子）
+w2errand mvn -o test -pl feige-commerce -am            → Tests run: 53, 全绿
+         ErrandSettlementIdempotencyTest 8 → 9（新增 P0-H 钉子）
+w2errand mvn -o test -pl feige-infrastructure -am      → Tests run: 642, Failures 0, Errors 1
+         唯一红 = JooqAiRecordStoreTest.usageByBusinessEvent（V24 conversation_id，W3 名下，非本轮引入）
+         JooqErrandOrderRepositoryTest 7/7（insert 绑定 33→34、CAS 绑定 21→22、索引整体右移一格）
+         JooqSecondhandOrderRepositoryTest 12/12
+
+--- F2 真库（-Pintegration，Testcontainers + 真 Flyway） ---
+w2probe  全量 feige-bootstrap -am：Tests run: 156, Failures: 3, Errors: 0, Skipped: 5
+         其中 SecondhandArbitrationSettlementIT 7/7（新增 T7 settlementSubmitTimeoutYieldsTo…）
+w2errand 全量 feige-bootstrap -am：Tests run: 156, Failures: 3, Errors: 0, Skipped: 5
+         其中 ErrandRefundTicketIT 1/1（新建）、SecondhandArbitrationSettlementIT 6/6（该树不含 T7）
+两条树的 3 条红**同名同文件同行号**：
+  V2ContentSocialE2EIT.policyDeniedReaderGetsExcerptOnly:80   Expecting actual not to be empty
+  SearchDegradedReadIT.anonymousMaskedForUnverified:118       Expecting actual not to be empty
+  SearchDegradedReadIT.degradedHitsMirror:108                 Expecting actual not to be empty
+pristine 复现（一棵只 checkout 5f4df8ed、不含我任何改动的第三棵树 w2pristine）：
+  mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest='SearchDegradedReadIT,V2ContentSocialE2EIT'
+  → Tests run: 12, Failures: 3 —— 同样这三条、同样行号（pristine-it.log）
+  ⇒ 定性：不在 W2 名下；且此刻主工作树里这两个 IT 文件正被并行会话改着（git status 可见）。
+
+--- F3 spotbugs（mvn -o spotbugs:check -Pci） ---
+w2probe  -pl feige-commerce -am         → BUILD SUCCESS，BugInstance size is 0（含 commerce）
+w2errand -pl feige-infrastructure -am -Dspotbugs.failOnError=false
+         kernel/contracts/identity/content/social/commerce/money/infrastructure 全部 0
+         feige-platform = 2 → 不在我名下，且是 HEAD 已提交代码：
+           AiApplicationService$AiUsagePage.items()  EI_EXPOSE_REP   At AiApplicationService.java:528
+           new AiUsagePage(List, boolean)            EI_EXPOSE_REP2 同一行
+         （reactor 顺序里 platform 在 infrastructure 之前，第一次跑因此没跑到 infrastructure；
+           加 failOnError=false 只为把每个模块的判定读全，不是跳门禁。）
+
+--- F4 结构门禁（主工作树，含 V27 之后） ---
+[check-schema-catalog] {"migrations":27,"tables":110,"catalogRows":109,...,"problems":0} 通过
+[check-contract-sync]  未登记差异 0；backend=OK；E 响应体 101 条对账 / 6 条未判分 → 通过
+[assert-v2-only]       files_scanned=1023 hits=0 exempted=7 → 通过
+迁移连续性：V22…V27 与 U22…U27 一一对应
+
+--- F5 变异（本轮 5 行；细节与探针原始输出在 w2-6-fourth-round.md） ---
+M7a 抽掉 SETTLEMENT_SUBMIT 闸门的 !refundInFlight()   单位 1 红 + 真库 T7 1 红（异常原样抛出）
+M7b 抽掉驳回分支的新守卫                              单位 1 红（只判错误码会假绿：码是同一个）
+M8a 抽掉跑腿 approveRefund 的工单守卫                 单位 1 红 + 真库 ErrandRefundTicketIT:133 1 红
+M8b 抽掉跑腿 refundCommand 出账咽喉                   单位 1 红（:336 拿到 null）
+全部还原后 byte-identical 校验：ErrandOrder sha 前缀 bc329b7a5598 / TradeApplicationService 5f169f5b36e8
+
+--- F6 本轮三条自伤（都已写进 w2-6 与台账 §40） ---
+1) 同一棵 scratch 树里并发跑两个 maven → 对明明存在的类报"找不到符号/程序包不存在"（互相洗 target/classes）
+2) 变异注入脚本自己抛 TypeError 却没中止流程 → 变异没写进去、测试对着原始代码"全绿"；此后每条变异后跟一句 diff
+3) git show HEAD:f | sha1sum 与 sha1sum < f 比身份会因 core.autocrlf 假报"脏" → 比对先 tr -d ''
+
+================================================================================
+G 段：第五轮复检（币种对齐），现场树 feige-campus-w2r5b @ 基线 21884e6b
+================================================================================
+
+--- G1 单元测试（改完注释后重跑，surefire XML 汇总） ---
+feige-commerce   tests= 57 failures=0 errors=0 skipped=0
+feige-money      tests= 65 failures=0 errors=0 skipped=0
+                 TOTAL  tests=122 failures=0 errors=0
+（`mvn -o test -pl feige-commerce,feige-money -am`，EXIT=0；计数从
+  target/surefire-reports/*.xml 的 <testsuite> 属性求和，不信控制台行。）
+
+--- G2 spotbugs -Pci ---
+feige-kernel/contracts/commerce/money 各模块 BugInstance size is 0，BUILD SUCCESS
+（命令：mvn -o spotbugs:check -Pci -pl feige-commerce,feige-money -am）
+
+--- G3 真库全量集成（Testcontainers MySQL 8.4，V1..V28） ---
+mvn -o -Pintegration test -pl feige-bootstrap -am → BUILD SUCCESS
+Reactor：kernel…bootstrap 全 SUCCESS（bootstrap 14:30）
+Tests run: 181, Failures: 0, Errors: 0, Skipped: 1
+唯一跳过：V2ConcurrencyGuardIT.concurrentTopUpOnOneKeyIsNotDeadlocked（卡片 W8-E2E-P0-3，
+Idempotency-Key 100 并发重放的 SELECT … FOR UPDATE 死锁），非 W2 名下、本轮未动。
+
+--- G4 结构门禁 ---
+[check-schema-catalog] {"migrations":28,"tables":110,"catalogRows":109,"tenantOwned":78,
+                        "global":27,"userOwned":3,"readModel":1,"appendOnly":18,"problems":0} 通过
+（scratch 树内跑；本轮无新表/新列，故 catalog 无需新增登记）
+[assert-v2-only]       mode=v2-tree files_scanned=1035 hits=0 exempted=7 → 通过
+[check-contract-sync]  契约 116 操作 / 88 路径；A 侧 198 调用点、110 绑定、未登记差异 0；
+                       B 后端 29 Controller / 112 @*Mapping OK；D 52/57；E 101 对账 + 6 未判分
+                       → 通过（在主树跑：该脚本要 pnpm 依赖的 yaml 包，scratch 树没装；
+                         本轮未动 openapi.yaml / schema.d.ts / 任何 DTO，故与主树混态无关）
+
+--- G5 变异 ---
+M9  抽掉 feige-commerce 四处 Invariant.checkSameCurrency
+    → 2 例红（SecondhandStateMachineTest:817、ErrandSettlementIdempotencyTest:365），
+      异常原文 java.lang.IllegalArgumentException: 币种不一致: USD vs CNY（= 修复前的 500）
+    首跑因 -Dtest='A#m1+B#m2' 的 + 只匹配到第一个类（Tests run: 1）→ 该次不作数，逗号重跑
+M10 抽掉 feige-money 受理口的币种对齐 if
+    → RefundAdmissionTest.foreignCurrencyRefundIsRejectedAsInvalidRequest:45 红（同一 IAE 原文）；
+      同文件另一条"本币仍受理"保持绿 ⇒ 用例不是"什么都拒"
+还原：.m9.orig / .m10.orig 逐字节回写并当场 diff，随后 G1/G2/G3 全绿
+
+--- G6 本轮的取证纪律补记 ---
+1) 结论"六个 Money 构造入口里只有一个漏"里，`V2SecondhandOrderController:506` 一度被我列为
+   "仍然 500"的实例 —— 读回该 record 才发现 currency 带 @NotNull @Pattern，bean 校验先 400。
+   登记"别人名下的缺陷"必须打到字段注解，不能只看到 Money.ofMinor(请求体字段) 就下结论。
+2) 统计口径：`mvn -q` 会把 surefire 的 Tests run 行一起吞掉，只留 EXIT=0；
+   要计数就别加 -q，或改读 surefire XML（本轮读 XML）。读 XML 时 <testsuite> 不是文件第一个标签，
+   按 head.split('>')[0] 取属性会全解析成 0 —— "Tests run: 0" 也能 BUILD SUCCESS，是老坑的新变体。

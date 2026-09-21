@@ -92,7 +92,8 @@ V2 队列**不设 TTL**：过期即静默丢消息，与"资金与交易事件�
 **队列参数不可原地变更**（`x-queue-type`、`x-delivery-limit`、`x-dead-letter-exchange`、绑定都在此列）。
 变更必须走维护窗口：
 
-1. `scripts/v2/blue-green-deploy.ps1` 停写，等 `feige_v2_outbox_pending_count == 0`；
+1. `scripts/v2/blue-green-deploy.ps1` 停写，等 `sum(feige_v2_outbox_pending_count) == 0`
+   （序列按事件类型一条，必须求和判断——只看一条等于没看：money/CRITICAL 一组就挂着 7 个类型）；
 2. `docker compose -f docker-v2/docker-compose.yml exec rabbitmq rabbitmqctl list_queues name messages` 确认目标队列 `messages=0`（非 0 先按 `event_replay_request` 走人工授权重放，不得直接清空）；
 3. 改 `rabbitmq/definitions.json`（**同时**同步 EventKind 侧的 category，否则 PRECONDITION_FAILED）；
 4. `rabbitmqctl delete_queue feige.v2.money.queue`（逐队列），随后 `docker compose restart rabbitmq` 让定义重新加载；

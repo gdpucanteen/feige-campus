@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
+import { capabilityGap } from '../shared/capability'
 import type { StudentVerification } from '../../api/admin'
 
 const mockAdminApi = {
@@ -143,6 +144,32 @@ describe('学生认证审核页（V2）', () => {
       expiresAt: '2027-06-30',
       otpCode: '123456',
     })
+    wrapper.unmount()
+  })
+
+  it('expiresAt 登记为服务端不参与裁决 ⇒ 弹窗不提供日期输入框，只给理由（登记表是唯一开关）', async () => {
+    const gap = capabilityGap('POST /api/v2/admin/verifications/approve#expiresAt')
+    // ① 登记在册且是字段类缺口
+    expect(gap?.kind).toBe('field')
+    const wrapper = await mountPage()
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    // ② 页面确实读的是这一条（不是把理由写死在模板里）
+    expect(wrapper.vm.EXPIRES_AT_GAP?.notice).toBe(gap?.notice)
+    // ③ 缺口在册期间不提供日期输入框（管理员不该被允许"填一个不起作用的日期"）；
+    //    判据是页面自己暴露的渲染条件，而不是产物字符串——全局桩把弹窗内容渲染成空壳，
+    //    按 html/组件名查都测不到东西（试过：把条件写反也照样"通过"）。
+    expect(wrapper.vm.showExpiresInput).toBe(false)
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'REJECT')
+    expect(wrapper.vm.showExpiresInput).toBe(false)
+    wrapper.vm.openAction(wrapper.vm.rows[0], 'APPROVE')
+    expect(wrapper.vm.showExpiresInput).toBe(false)
+    // ④ 载荷映射留着：W1 把 expiresAt 接进 ReviewCommand 后，删掉登记条目即可放开，不必改本页代码
+    wrapper.vm.form.note = '材料清晰'
+    wrapper.vm.form.expiresAt = '2027-06-30'
+    await wrapper.vm.confirmAction()
+    await flushPromises()
+    expect(mockAdminApi.approveVerification).toHaveBeenCalledWith(expect.any(String),
+      expect.objectContaining({ expiresAt: '2027-06-30' }))
     wrapper.unmount()
   })
 

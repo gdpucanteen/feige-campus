@@ -14,7 +14,6 @@ import java.util.stream.StreamSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -180,15 +179,7 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("消费闭环缺口：容器 Bean 是 List，Spring 生命周期看不见它 → 事件永远留在 broker")
-    @Disabled("W8-E2E-P0-2（真进程实证，非推断）：V2EventConsumerConfiguration#eventListenerContainers "
-            + "返回 List<SimpleMessageListenerContainer>，容器因此不是 Lifecycle Bean——"
-            + "LifecycleBeanPostProcessor 只登记 bean instanceof Lifecycle，List 不实现该接口，容器从未 start()。"
-            + "现场：handledQueues=[trade,search,notify] 三条已登记、事件已 PUBLISHED 进 feige.v2.search.queue，"
-            + "而 context.getBeanNamesForType(SimpleMessageListenerContainer)=[]、30s 内 inbox_event 仍 0 行。"
-            + "此前无人发现是因为 events.transport 的 dev 缺省是 memory，而 EventDeliveryIT 用 basicGet 手工驱动。"
-            + "归属 W5（事件总线）：改成每队列一个 Bean，或用一个 SmartLifecycle 壳统一 start/stop。"
-            + "修好后去掉本注解即成为常驻回归。")
+    @DisplayName("消费闭环：容器 SmartLifecycle 启停 + 业务处理器登记 → 事件落 inbox 且 PROCESSED（P0-2 常驻回归）")
     @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
     void consumedEventLandsInInbox() {
         Session author = registerAndLogin(SCHOOL_A);
@@ -206,6 +197,70 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
         assertThat(String.valueOf(inbox.get("consumer_group"))).as("消费方署名不能空着").isNotBlank();
         assertThat(String.valueOf(inbox.get("state"))).as("消费结论要可复核，不能停在 RECEIVED")
                 .isEqualTo("PROCESSED");
+    }
+
+
+    @Test
+    @DisplayName("畸形报文经真容器交 DLX：原件必须落在 feige.v2.search.dlq（台账 §50.3 的 ack 模式缺口就藏在这条分支后面）")
+    @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void malformedMessageIsDeadLetteredByTheRealContainer() throws Exception {
+        // 只有事件 ID 头、其余必填头一律不给：decode 必然判畸形。这类报文永远不可能变合法，
+        // 唯一正确的处置是 nack(requeue=false) 让它进 DLX——原件必须在死信队列里取得到。
+        String eventId = java.util.UUID.randomUUID().toString();
+        byte[] body = "not-a-sealed-payload".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (Connection connection = rabbitConnectionFactory.createConnection();
+             com.rabbitmq.client.Channel channel = connection.createChannel(false)) {
+            com.rabbitmq.client.AMQP.BasicProperties headers =
+                    new com.rabbitmq.client.AMQP.BasicProperties.Builder()
+                            .headers(Map.of(com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_ID,
+                                    eventId))
+                            .build();
+            channel.basicPublish("", "feige.v2.search.queue", headers, body);
+        }
+
+        // W8 复验（HEAD=7d9155b3 首跑即红）：`feige.v2.search.dlq` 在同一个台架运行里不是只有我们
+        // 这一条——更早被死信的真实事件原件（sealed 报文）会排在前面，"取第一条并判等"必然误伤，
+        // 而且它判的还不是自己那条。改成按我们显式写上的 event-id 头认领，别人的原件 ack 掉继续找。
+        byte[] retrieved = null;
+        java.util.List<String> foreignIds = new java.util.ArrayList<>();
+        for (int attempt = 0; attempt < 120 && retrieved == null; attempt++) {
+            try (Connection connection = rabbitConnectionFactory.createConnection();
+                 com.rabbitmq.client.Channel channel = connection.createChannel(false)) {
+                for (int pick = 0; pick < 10 && retrieved == null; pick++) {
+                    com.rabbitmq.client.GetResponse got = channel.basicGet("feige.v2.search.dlq", false);
+                    if (got == null) {
+                        break;
+                    }
+                    Object header = got.getProps() == null || got.getProps().getHeaders() == null ? null
+                            : got.getProps().getHeaders().get(
+                                    com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_ID);
+                    String seenId = header instanceof byte[] raw
+                            ? new String(raw, java.nio.charset.StandardCharsets.UTF_8)
+                            : String.valueOf(header);
+                    if (eventId.equals(seenId)) {
+                        retrieved = got.getBody();
+                    } else {
+                        foreignIds.add(seenId);
+                    }
+                    channel.basicAck(got.getEnvelope().getDeliveryTag(), false);
+                }
+                if (retrieved == null) {
+                    pause(500);
+                }
+            }
+        }
+        if (!foreignIds.isEmpty()) {
+            // 不拿它当判据（这条用例证的是"畸形必进 DLX"），但必须留痕：真事件被死信是另一码事。
+            System.out.println("[dlx-audit] DLQ 里另有 " + foreignIds.size() + " 条非本用例的死信原件，"
+                    + "event_id 前 8 位=" + foreignIds.stream().map(id -> id.length() > 8 ? id.substring(0, 8) : id).toList());
+        }
+        assertThat(new String(retrieved == null ? new byte[0] : retrieved, java.nio.charset.StandardCharsets.UTF_8))
+                .as("原件必须由真容器 nack 进 DLX。EventDeliveryIT 用 basicGet 手工驱动，量不到真容器这一格；"
+                        + "而容器缺省 AUTO ack 时每条消息处理完都会被容器再 ack 一次，"
+                        + "broker 以 406 unknown delivery tag 关通道——台账 §50 实测。")
+                .isEqualTo("not-a-sealed-payload");
+        assertThat(count("SELECT COUNT(*) FROM inbox_event WHERE event_id = ?", eventId))
+                .as("畸形报文不可能建立 Inbox 事实").isZero();
     }
 
 

@@ -34,28 +34,15 @@ export interface CapabilityGap {
 }
 
 const GAPS: CapabilityGap[] = [
+  // C4 切片一已把公告/页面/活动/评价/反馈五条 state 筛选接进 SQL（AdminReadGateway.AdminFilter），
+  // 对应条目按本文件的规矩整条删除；contents、orders、users、courses 四条还在下面，
+  // 因为它们的参数不止 state 一个（reviewOnly / bizType / verification / keyword）。
   {
+    // 台账 §41：会话吊销与版主授予/回收已装配（各落一行 operation_audit），三条登记同步摘掉。
     key: 'POST /api/v2/admin/users#RESET_CREDENTIAL',
     kind: 'action',
-    notice: 'identity 只有封禁/解封入口，重置凭据用例尚未装配',
-    evidence: 'V2AdminModerationController#actOnUser',
-  },
-  {
-    key: 'POST /api/v2/admin/users#REVOKE_SESSIONS',
-    kind: 'action',
-    notice: '会话撤销需走 V2 自助端点，管理端代撤销的用例尚未装配',
-    evidence: 'V2AdminModerationController#actOnUser',
-  },
-  {
-    key: 'POST /api/v2/admin/users#GRANT_MODERATOR',
-    kind: 'action',
-    notice: '版主授予用例尚未装配（授予/回收必须落在成员关系上并落审计）',
-    evidence: 'V2AdminModerationController#actOnUser',
-  },
-  {
-    key: 'POST /api/v2/admin/users#REVOKE_MODERATOR',
-    kind: 'action',
-    notice: '版主回收用例尚未装配',
+    notice: '唯一的改密入口是本人自助 changePassword（要求当前密码）；'
+      + '服务端没有向用户投递临时凭据的出站通道，管理员设一个新密码等于造一个没人能登录的账号',
     evidence: 'V2AdminModerationController#actOnUser',
   },
   {
@@ -161,40 +148,10 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminReadController#contents → AdminQueryService.listWithinTenant',
   },
   {
-    key: 'GET /api/v2/admin/announcements#state',
-    kind: 'filter',
-    notice: '公告状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#announcements → announcementsView(不带 state)',
-  },
-  {
-    key: 'GET /api/v2/admin/pages#state',
-    kind: 'filter',
-    notice: '页面模板状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#pages → pagesView(不带 state)',
-  },
-  {
-    key: 'GET /api/v2/admin/activities#state',
-    kind: 'filter',
-    notice: '活动状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#activities → activitiesView(不带 state)',
-  },
-  {
     key: 'GET /api/v2/admin/courses#keyword',
     kind: 'filter',
     notice: '课程关键字筛选服务端不参与查询，本页只做本地筛选',
     evidence: 'V2AdminReadController#courses → coursesView(不带 keyword)',
-  },
-  {
-    key: 'GET /api/v2/admin/ratings#state',
-    kind: 'filter',
-    notice: '评价状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#ratings → ratingsView(不带 state)',
-  },
-  {
-    key: 'GET /api/v2/admin/feedback#state',
-    kind: 'filter',
-    notice: '反馈工单状态筛选服务端不参与查询，本页只做本地筛选',
-    evidence: 'V2AdminReadController#feedback → feedbacksView(不带 state)',
   },
   {
     key: 'GET /api/v2/admin/orders#bizType',
@@ -203,22 +160,49 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminReadController#orders → AdminQueryService.listWithinTenant',
   },
   {
-    key: 'GET /api/v2/admin/audit-logs#state',
-    kind: 'field',
-    notice: '「结果」列服务端恒下发 APPLIED：operation_audit 没有区分允许/拒绝的列，被拒的高风险动作也会显示成已生效，不能用它判断动作是否执行',
-    evidence: 'V2AdminReadController#toView（注释自陈 state 恒为 APPLIED）',
+    key: 'POST /api/v2/admin/exports#PAYMENTS',
+    kind: 'action',
+    notice: '支付流水没有管理端读主体（只有对账视图，不能按导出所需的游标分页），服务端 503',
+    evidence: 'V2AdminOperationController.ExportResource#PAYMENTS → JooqAdminReadGateway#subjectTypes',
   },
   {
-    key: 'POST /api/v2/admin/exports#resource',
+    key: 'POST /api/v2/admin/exports#LEDGER',
     kind: 'action',
-    notice: '契约的 resource 枚举（CONTENTS/USERS/ORDERS/AUDIT_LOGS…）与服务端登记的 subjectType 集合零交集：任何按契约提交的取值都 400，导出任务今天建不出来',
-    evidence: 'JooqAdminReadGateway#spec（真进程复现：202 只接受 content/order/announcement 等非契约值）',
+    notice: '总账分录未登记为可按学校收窄的可分页主体，服务端 503',
+    evidence: 'V2AdminOperationController.ExportResource#LEDGER → JooqAdminReadGateway#subjectTypes',
+  },
+  {
+    key: 'POST /api/v2/admin/exports#VERIFICATIONS',
+    kind: 'action',
+    notice: '认证队列走 V2AdminVerificationController 的专用列表，没有接进通用导出的游标口径，服务端 503',
+    evidence: 'V2AdminOperationController.ExportResource#VERIFICATIONS',
+  },
+  {
+    key: 'POST /api/v2/admin/exports#AUDIT_LOGS',
+    kind: 'action',
+    notice: '审计行由 OperationAuditGateway 读，没有接进通用导出的游标口径，服务端 503（本页的查询/筛选不受影响）',
+    evidence: 'V2AdminOperationController.ExportResource#AUDIT_LOGS',
+  },
+  {
+    key: 'POST /api/v2/admin/exports#downloadUrl',
+    kind: 'field',
+    notice: '任务受理只回 QUEUED：服务端没有导出 worker（runExportJob 无生产调用方），契约也没有任何取件路由，'
+      + '所以 downloadUrl 今天恒为空——按"事后能取到件"理解就会等一个不会来的文件',
+    evidence: 'AdminQueryService#runExportJob（全仓仅测试调用）+ openapi.yaml 只有 POST /admin/exports',
   },
   {
     key: 'POST /api/v2/admin/announcements#Idempotency-Key',
     kind: 'field',
     notice: '公告写操作服务端不按 Idempotency-Key 去重：同一个键提交两次会落两条公告事实，客户端的键复用在这里没有防重效果',
     evidence: 'V2AdminOperationController#publishAnnouncement（真进程复现：同键两次 201，列表两行）',
+  },
+  {
+    key: 'POST /api/v2/admin/verifications/approve#expiresAt',
+    kind: 'field',
+    notice: '管理员填的认证有效期在 Web 边界就被丢弃（ReviewCommand 只有 note/expectedVersion/otpCode 三样业务分量），'
+      + '通过一律落服务端默认有效期 ⇒ 弹窗不提供该输入框，而不是让管理员以为日期生效了',
+    evidence: 'V2AdminVerificationController#approve → StudentVerificationApplicationService.ReviewCommand'
+      + '（真进程复现：请求体带 "expiresAt":"2027-06-30"，落库 expires_at = verified_at + 1 年）',
   },
 ]
 

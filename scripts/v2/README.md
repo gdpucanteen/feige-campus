@@ -26,6 +26,8 @@ $p   = "C:\path\to\scripts\v2\verify-deploy.ps1"
 | `restore-drill.ps1` | 恢复演练：取快照 → 校验 sha256 → 导入**隔离库** → 账本/租户/内容只读对账 → 出报告 | 只写隔离库 |
 | `backup-v2.sh` | 全量备份 + binlog/GTID 位点 + sha256 + manifest + 跨故障域上传 + Pushgateway 时效指标 | 只读业务库，写备份卷/对象存储 |
 | `check-schema-catalog.mjs` | （Task 3 交付）解析迁移 SQL 校验 schema_catalog 登记完整性 | 否 |
+| `check-contract-sync.mjs` | 契约双向门禁：A=openapi 权威路由表 / B=前端 src/v2 实调路径 / C=后端 `@*Mapping` 三侧对账，外加 D 请求体字段、E 响应体字段分量对账与漂移棘轮 | 否 |
+| `check-sql-shape.mjs` | jOOQ 语句形状门禁：`ON DUPLICATE KEY UPDATE` 里**不限定的自引用列**（MySQL 8.0.19+ 因 jOOQ 的 `AS excluded` 行别名报 ERROR 1052，而 MockConnection 形状断言看不出）；`--self-test` 跑 fixtures 自证判别力 | 否 |
 
 ### blue-green-deploy.ps1 的真实语义
 

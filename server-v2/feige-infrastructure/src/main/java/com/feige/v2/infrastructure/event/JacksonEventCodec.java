@@ -1,7 +1,5 @@
 package com.feige.v2.infrastructure.event;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 
@@ -12,20 +10,22 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 /**
- * 事件信封的序列化与封装载荷编解码。
+ * 事件载荷的序列化与封存编解码。
  *
- * <p>MQ 里只允许出现信封头明文 + 密文负载：负载可能含正文/手机号/学号，明文进 MQ 等于
+ * <p>MQ 里只允许出现密文负载：负载可能含正文/手机号/学号，明文进 MQ 等于
  * 把 PII 复制到 broker 与所有消费者的日志里。{@code payloadRef} 与 {@code payloadHash}
  * 让消费端在解密失败时可以精确报告是哪一条、哪一段坏了，而不是笼统报"解析异常"。
+ *
+ * <p><b>信封字段不在这里编码。</b>一条报文带哪些信封字段，唯一的定义处是
+ * {@link com.feige.v2.infrastructure.rabbit.RabbitEventPublisher} 的 {@code HEADER_*} 常量
+ * （消费侧 {@code RabbitEventConsumer#decode} 按同一批常量读）。本类过去还另外产出一份
+ * "信封头 JSON"，而它既不上线也没人读——两份表示就是 §46 那颗 P0 的温床：读到 {@code seal()}
+ * 里那串 header 的人会以为字段已经跟着报文走了。删了。
  */
 public final class JacksonEventCodec {
-
-    private static final TypeReference<Map<String, String>> HEADER_MAP = new TypeReference<>() {
-    };
 
     private final ObjectMapper mapper;
     private final AesGcmCipher cipher;
@@ -66,30 +66,17 @@ public final class JacksonEventCodec {
         }
     }
 
-    /** 信封头明文 + 负载密文。 */
+    /**
+     * 封存一条事件：只产出密文负载 + 负载摘要。
+     *
+     * <p>这里刻意<b>不</b>携带信封字段副本——信封字段是传输头的事，见类注释。
+     */
     public SealedEvent seal(DomainEventEnvelope<?> envelope) {
         Objects.requireNonNull(envelope, "envelope");
         try {
             byte[] payload = canonicalBytes(envelope.payload());
             byte[] sealed = cipher.encrypt(payload, aad(envelope.eventId()));
-            ObjectNode header = mapper.createObjectNode();
-            header.put("eventId", envelope.eventId());
-            header.put("eventType", envelope.eventType());
-            header.put("eventVersion", envelope.eventVersion());
-            header.put("aggregateType", envelope.aggregateType());
-            header.put("aggregateId", envelope.aggregateId());
-            if (envelope.tenantId() != null) {
-                header.put("tenantId", Long.toHexString(envelope.tenantId()));
-            }
-            header.put("occurredAt", envelope.occurredAt().toString());
-            if (envelope.traceId() != null) {
-                header.put("traceId", envelope.traceId());
-            }
-            header.put("producer", envelope.producer());
-            header.put("payloadHash", AesGcmCipher.sha256Hex(payload));
-            header.put("headers", mapper.valueToTree(envelope.headers()));
-            return new SealedEvent(mapper.writeValueAsString(header), sealed,
-                    AesGcmCipher.sha256Hex(payload), envelope.kind());
+            return new SealedEvent(sealed, AesGcmCipher.sha256Hex(payload), envelope.kind());
         } catch (Exception ex) {
             throw new IllegalStateException("事件封装失败: " + envelope.eventId(), ex);
         }
@@ -102,8 +89,7 @@ public final class JacksonEventCodec {
      *
      * @throws IllegalStateException AAD 不对（换钥/串台）或哈希不一致（负载被改）
      */
-    public com.fasterxml.jackson.databind.JsonNode openPayload(byte[] sealedPayload, String eventId,
-                                                                String payloadHash) {
+    public JsonNode openPayload(byte[] sealedPayload, String eventId, String payloadHash) {
         try {
             byte[] plain = cipher.decrypt(sealedPayload, aad(eventId));
             if (!AesGcmCipher.sha256Hex(plain).equals(payloadHash)) {
@@ -115,47 +101,6 @@ public final class JacksonEventCodec {
         } catch (Exception ex) {
             throw new IllegalStateException("事件负载解封失败: " + eventId, ex);
         }
-    }
-
-    /** @param sealedPayload 由 {@link #seal} 产出的密文负载 */
-    public <T> DomainEventEnvelope<T> open(byte[] headerJson, byte[] sealedPayload, Class<T> payloadType) {
-        try {
-            JsonNode header = mapper.readTree(headerJson);
-            byte[] plain = cipher.decrypt(sealedPayload, aad(text(header, "eventId")));
-            T payload = mapper.readValue(plain, payloadType);
-            String hash = AesGcmCipher.sha256Hex(plain);
-            if (!hash.equals(text(header, "payloadHash"))) {
-                throw new IllegalStateException("事件负载哈希不一致，疑似落库后被替换");
-            }
-            Map<String, String> headers = header.has("headers")
-                    ? mapper.convertValue(header.get("headers"), HEADER_MAP) : Map.of();
-            return new DomainEventEnvelope<>(
-                    text(header, "eventId"),
-                    text(header, "eventType"),
-                    header.get("eventVersion").asInt(),
-                    text(header, "aggregateType"),
-                    text(header, "aggregateId"),
-                    header.has("tenantId") ? parseTenant(header.get("tenantId").asText()) : null,
-                    Instant.parse(text(header, "occurredAt")),
-                    header.has("traceId") ? header.get("traceId").asText() : null,
-                    text(header, "producer"),
-                    payload,
-                    headers);
-        } catch (Exception ex) {
-            throw new IllegalStateException("事件解封失败", ex);
-        }
-    }
-
-    private static Long parseTenant(String hex) {
-        return Long.parseUnsignedLong(hex, 16);
-    }
-
-    private static String text(JsonNode node, String field) {
-        JsonNode value = node.get(field);
-        if (value == null || value.isNull()) {
-            throw new IllegalStateException("事件头缺少字段: " + field);
-        }
-        return value.asText();
     }
 
     private String aad(String eventId) {
@@ -188,11 +133,7 @@ public final class JacksonEventCodec {
     public record OpenedPayload(Object value, String plaintextHash) {
     }
 
-    /** 投递给 MQ 的最小单元：明文头 + 密文负载。 */
-    public record SealedEvent(String headerJson, byte[] sealedPayload, String payloadHash, EventKind kind) {
-
-        public byte[] headerBytes() {
-            return headerJson.getBytes(StandardCharsets.UTF_8);
-        }
+    /** 投递给 MQ 的最小单元：密文负载 + 负载摘要 + 路由用的事件类别。 */
+    public record SealedEvent(byte[] sealedPayload, String payloadHash, EventKind kind) {
     }
 }

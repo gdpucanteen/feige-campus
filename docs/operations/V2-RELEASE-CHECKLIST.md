@@ -12,7 +12,7 @@
 
 | # | 判据 | 为什么是一票否决 |
 |---|---|---|
-| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 E2E 套件是 36 例里 4 例 `@Disabled`（全是 P0 卡片）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
+| 0.1 | 任何"SKIP / @Disabled / 未跑"都不得计入通过 | 本轮 W8 套件是 48 例里 1 例 `@Disabled`（只剩 P0-3 那张卡，其余四张随修复转为常驻绿）。`mvn` 会照样打 BUILD SUCCESS——绿灯的语义已经被稀释过一次，不能再让它稀释第二次 |
 | 0.2 | 备份链路必须产出**非空且可自证**的全量，且当天有一次成功恢复 | `scripts/v2/backup-v2.sh` 在本轮之前会产出 20 字节的空 gzip 并走完 sha256 + manifest（详见 §3.1）。没有可用备份的切换等于把资金事实交给运气 |
 | 0.3 | 契约/门禁脚本本身要能被证伪（有变异检验） | 本项目出现过"守卫恒真"和"仪器说谎"多次；只报绿色的门禁等于没有门禁 |
 
@@ -25,23 +25,31 @@ mvn -o -Pintegration clean test          # 真库/真 broker 的 IT（Testcontai
 mvn -o spotbugs:check -Pci               # 静态分析 0 条
 ```
 
-| 判据 | 本轮实测（2026-09-21） |
+| 判据 | 本轮实测（2026-09-21 03:19Z，HEAD=`7d9155b3`，隔离 worktree） |
 |---|---|
-| `mvn -o clean test` BUILD SUCCESS | **红**（阻断项，见 §1.1） |
-| `-Pintegration` 全绿且 skipped=0 | **红**（同上：4 例 `@Disabled` 是已登记 P0，不是失败） |
-| spotbugs 0 条 | 待执行时填 |
-| W8 E2E 子集：`mvn -o -Pintegration test -pl feige-bootstrap -Dtest='V2*E2EIT'` | **36 例 / 0 失败 / 4 skipped / BUILD SUCCESS**（隔离 worktree，HEAD=`3bc21571`） |
+| `mvn -o clean test` BUILD SUCCESS | **绿**：全 reactor 11 个模块 **1653 例 / 0 失败 / 0 错误 / 0 跳过**（kernel 21、contracts 7、identity 66、content 98、social 26、commerce 55、money 63、platform 151、infrastructure 654、web 407、bootstrap 105） |
+| `-Pintegration` 全绿且 skipped=0 | **仍不成立**：1 例 `@Disabled` 是已登记 P0 卡片（不是失败），另有本轮转常驻绿的修复回归；见下表逐类读数 |
+| spotbugs 0 条 | `mvn -o spotbugs:check -Pci` **全 reactor 跑不通**：停在 `feige-platform`（2 条 `EI_EXPOSE_REP` / `EI_EXPOSE_REP2`，都在 `AiApplicationService$AiUsagePage` 的 `List` 出入口上，W4 在飞代码，台账 §27 / §30 / §31 三处早已登记），后段模块因此拿不到读数。**W8 的读数是单模块判的**：`-pl feige-bootstrap` → `BugInstance size is 0 / Error size is 0`（本轮 HEAD=`7d9155b3` 实测）。切换前这 2 条必须归零，**不要用豁免清单把它抹掉** |
+| W8 全套（9 个 IT 类） | **48 例 / 0 失败 / 0 错误 / 1 条已申报跳过 / 退出码 0**，判据由 `node scripts/v2/run-e2e-suite.mjs --expected-skips=1 --skip-reason="HANDOFF 台账 §48 W8-E2E-P0-3（同键并发错误分类，归 W2 主代码）"` 出；基线 JSON 那份读数时间戳 `2026-09-21T02:29:08Z`（跳过的 1 例仍计入分母；上一轮同一集合是 47 例，多的那 1 例是 `cf4700c9` 加进来的畸形报文进 DLX） |
+| 修复回归是否**真的有牙**（不是被"改绿"糊过去） | 抽一条做变异检验：把评论正文读取方的 AAD 换成另一套字面量后，`V2ContentSocialE2EIT#detailWithCommentsReadsBackThroughOneAadOutlet` 在详情读上拿到 `500 INTERNAL_ERROR`，同轮其余 8 例仍绿；改回即恢复全绿。**只有"改回前会红"的回归才算收口** |
+
+上面这条**不要改用 `mvn -Dtest='V2*E2EIT'` 代替**：显式 FQCN 列表能限定执行面（本轮实测 9 个类
+→ 报告恰好 9 份，上一轮 8 个类同结论），但通配写法会宽松命中别人的类（本工程每个 IT 的包名都含 `.v2.`），
+而 `-Dtest` 被 cmd 吞掉时 mvn 会跑整片 IT 却照样"每个期望类都有报告"。
+所以"我跑的是 W8 子集"必须是执行器算出来的自证（期望数、缺失数、多余数三个都印），
+不能是命令行上的一句愿望。
 
 ### 1.1 已知阻断项（全 reactor 编译不过，切换前必须归零）
 
 | 位置 | 现象 | 归属 | 根因 |
 |---|---|---|---|
-| `feige-web/src/test/.../ai/V2AiControllerTest.java:74` | `new V2AiController()` 无参构造已不存在 → testCompile 失败 | W4（AI 交付面） | `9bff1c74` 把构造器改成要求 `AiApplicationService`，没跟着改测试 |
-| `feige-bootstrap/src/test/.../search/SearchDegradedReadIT.java:154` | `无法从静态上下文中引用非静态方法 permissiveFilter()` | W3/W4 在制品 | 同一批签名变更；主工作树已改但未提交，HEAD 仍红 |
+| `feige-web/src/test/.../ai/V2AiControllerTest.java:74` | ~~`new V2AiController()` 无参构造已不存在 → testCompile 失败~~ **已收口**：HEAD=`9090d4f2` 上该测试第 91 行已是 `new V2AiController(ai)`，与被测类唯一的 `V2AiController(AiApplicationService)` 一致（W8 本轮直接读源码复核） | W4（AI 交付面） | `9bff1c74` 把构造器改成要求 `AiApplicationService`，没跟着改测试 |
+| `feige-bootstrap/src/test/.../search/SearchDegradedReadIT.java:154` | ~~`permissiveFilter()` 静态引用~~ **已收口**：HEAD=`5f4df8ed` 上 `:88` 已是 `private static PolicyFilter permissiveFilter()`，`-am` 不再被它挡住（本轮复核） | W3/W4 在制品 | 同一批签名变更，后续提交已把 helper 改成静态 |
 
-`-am` 的 reactor 会把上游模块的 `testCompile` 一起拖进来，所以只要这两处红，**任何人的下游门禁都取不到证据**。
-W8 本轮的绕行做法是在隔离 worktree 里先 `install -Dmaven.test.skip=true` 钉上游主构件、再单模块编译自己的测试源码
-（`scripts/v2/run-e2e-suite.mjs` 把这套做法固化了下来），但这是**取证据的办法，不是放行理由**。
+机制要留着记：**只要有一处上游模块的测试源码编译不过，`-am` 就会挡住所有人的下游门禁**。
+归零之前，W8 的取证据做法是在隔离 worktree 里先 `install -Dmaven.test.skip=true` 钉上游主构件、
+再单模块编译自己的测试源码（`scripts/v2/run-e2e-suite.mjs` 把这套做法固化了下来），
+但这是**取证据的办法，不是放行理由**。
 
 ### 1.2 并行会话的环境坑（会伪装成代码问题）
 
@@ -135,6 +143,8 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 | `feige.v2.payment.wechat.*` 键名 | — | 必须与 `V2MoneyConfiguration.V2WechatPayProperties` 逐字对应：`@ConfigurationProperties` 默认忽略未知键，写错不报错、只静默拿 null |
 | `feige.v2.release.minimum-client-version` | `2.0.0` | 低于此版本的客户端拿 426 `CLIENT_UPGRADE_REQUIRED` |
 | `feige.v2.release.write-frozen` | `false` | 切换窗口冻结写入的总开关（k8s 形态的停写依赖 Java 侧闸门实现，见 `k8s-v2/README.md` 第 6 节） |
+| **（没有这个开关）** 学生认证材料存储 | — | 自助认证不是"开关没开"：`VerificationEvidencePort` 装配里唯一的实现是拒绝式类（`V2IdentityConfiguration#verificationEvidencePort`），两条自助方式都要求上传材料 → `POST /api/v2/verifications` 恒 503、审核队列恒空、**现网没有任何账号能成为 `VERIFIED`**，`VERIFIED_ONLY`/`VERIFIED_SAME_SCHOOL` 等价关闭。要开放它缺的是真实适配器（`@Primary`）+ 桶与 ACL，不是配置项（实测见运维手册 §1.7） |
+| 管理员二次因子 | 无密钥可配 | 高风险动作未绑定 TOTP 即 403 `AUTH_MFA_REQUIRED`。切换前逐个确认待用的管理账号已完成 `mfa/enroll → mfa/verify`，否则上线第一天所有审核/封禁/策略动作全红 |
 
 ## 7. 网关与客户端
 
@@ -158,6 +168,12 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 | V2InboxPayloadConflict | > 0（同 eventId 不同 payload = 重放被篡改） |
 | V2DeadLetterOpen（资金类） | 新增死信 or DLQ 非空 |
 | V2OutboxOldestAgeExceedsRPO | `feige_v2_outbox_oldest_pending_seconds > 300` |
+| 消费期日志哨兵（**没有指标**，窗口内人工查一次） | 应用日志里 `unknown delivery tag` 必须为 **0** 条。ack 模式没有任何断言能看见（台账 §50.3 已论证），这是目前唯一可复核的替代。W8 侧的两个读数：HEAD=`c65fe29c` 的 W8 全量 = 6 条；`cf4700c9`（MANUAL ack）进 HEAD 后的 `7d9155b3` 同一套全量 = **0 条** |
+
+**非资金类死信目前没有告警**：表里那条 `V2DeadLetterOpen` 只盯资金队列。本轮在事件 E2E 里量到
+`feige.v2.search.dlq` 中混着**真实事件**的原件（用例按 event-id 认领自己那条，其余计数打出；
+本轮 foreign=1，`event_id` 前 8 位 `01a0c1f8`，可拿去查 `inbox_event`）——搜索/投影镜像被死信时没人被叫醒，
+这条归 W5（事件总线），不在本轮代改。
 
 回滚的唯一处置是「保持/恢复关闭 V2 写入口」+「按经账本校验的 V2 快照恢复」：
 **不实现蓝绿、不实现影子流量、不回切旧运行环境**。差异不自动抹平，只出报告与人工后续动作（反向分录、`event_replay_request` 授权重放）。

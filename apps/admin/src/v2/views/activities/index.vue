@@ -77,7 +77,7 @@
  * 真进程冒烟（2026-09-20）补一条：`GET /api/v2/admin/activities` 自己也是必然 500
  * （投影引用 activity.created_at，schema 里没有这一列），所以本页在修好之前只会停在错误态。
  */
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { listActivities } from '../../api/admin'
 import { capabilityGap, capabilityNotice } from '../shared/capability'
 import { formatMoneyMinor, formatRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
@@ -101,6 +101,9 @@ const list = useCursorList<ActivityRow, { state?: string }>({
   local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
   localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
 })
+
+/** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
+watch(stateFilter, () => void list.reload())
 
 function asRow(row: unknown): ActivityRow {
   return row as ActivityRow

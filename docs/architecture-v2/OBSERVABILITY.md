@@ -66,8 +66,8 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 | 指标 | 类型 | labels | 含义 |
 |---|---|---|---|
-| `feige_v2_outbox_pending_count` | Gauge | `queue_name`, `priority` | `outbox_event` 中 `PENDING/PUBLISHING` 数量（**outbox 积压**） |
-| `feige_v2_outbox_oldest_pending_seconds` | Gauge | `queue_name` | 最老未投递事件的年龄；核心账务 RPO 的直接判据 |
+| `feige_v2_outbox_pending_count` | Gauge | `event_type`, `queue_name`, `priority` | `outbox_event` 中**未投递**的数量（**outbox 积压**）；口径是`OutboxState.terminal()` 为 false 的全部状态，含会被 worker 重新抢占的 `FAILED`，不含 `PUBLISHED`/`DEAD`。序列按事件类型一条：队列/优先级是**多对一**的属性（28 个 EventKind 只落在 11 组上），把它们当身份会让同组其余类型的数字被 Micrometer 丢掉；队列口径请用 `sum by (queue_name, priority)(feige_v2_outbox_pending_count)` |
+| `feige_v2_outbox_oldest_pending_seconds` | Gauge | —（无自定义标签，全表最老一条） | 最老未投递事件的年龄（"未投递"同上按非终态取）；核心账务 RPO 的直接判据。只数 PENDING/PUBLISHING 会让一条已经失败过一次、正在退避重投的事件不参与 RPO 判断 |
 | `feige_v2_outbox_batch_healthy` | Gauge | — | 最近一批 Outbox 分发是否健康（1/0，`Outcome.healthy()` 即批内死信为 0）；告警见 v2-alerts `V2OutboxBatchUnhealthy` |
 | `feige_v2_inbox_unprocessed` | Gauge | — | `inbox_event` 未收敛（RECEIVED/FAILED）条数 |
 | `feige_v2_outbox_publish_total` | Counter | `queue_name`, `outcome` | 发布尝试（`ok`/`error`） |
@@ -76,7 +76,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_dlq_open_count` | Gauge | `event_type` | `state=OPEN` 的死信数，必须人工归零 |
 | `feige_v2_inbox_duplicate_total` | Counter | `consumer_group` | 命中 `inbox_event` 主键的重复投递（幂等生效证据） |
 | `feige_v2_inbox_payload_conflict_total` | Counter | `consumer_group` | 同 `eventId` 不同 `payload_hash` —— 重放被篡改，P0 |
-| `feige_v2_durable_job_state` | Gauge | `job_type`, `state` | `READY/RUNNING/RETRY/BLOCKED` 分布 |
+| `feige_v2_durable_job_state` | Gauge | `job_type`, `state` | 未收敛状态分布；`SUCCEEDED` 是 400 天保留的历史不进读数（否则这条指标是"累计开过多少任务"），`FAILED`/`BLOCKED` 不会自愈必须可见 |
 | `feige_v2_durable_job_duration_seconds` | Histogram | `job_type` | 与 `job_run_history.duration_ms` 对齐 |
 
 ### 3.2 资金与账本
@@ -135,7 +135,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 |---|---|---|---|---|---|
 | V2LedgerImbalance | `increase(feige_v2_ledger_imbalance_total[5m]) > 0` | critical | **是** | 核心账务 RPO 5min | 任何一笔不平都是资金事实异常，不允许带病继续写 |
 | V2OutboxOldestAgeExceedsRPO | `feige_v2_outbox_oldest_pending_seconds > 300` | critical | 是（评估） | 核心账务 RPO 5min | 超过 5 分钟未投递 = 履约滞后已破 RPO 定义 |
-| V2OutboxBacklogHigh | `feige_v2_outbox_pending_count > 500` for 5m | critical | 否（先扩容/查租约） | RTO 60min | 积压本身可恢复，但要在工作日内闭环 |
+| V2OutboxBacklogHigh | `sum by (queue_name, priority)(feige_v2_outbox_pending_count) > 500` for 5m | critical | 否（先扩容/查租约） | RTO 60min | 积压本身可恢复，但要在工作日内闭环 |
 | V2DeadLetterOpen / V2DlqNotEmpty | 新增死信 or DLQ 非空 | critical | 资金类：是 | RPO 5min | 资金/交易事件不得丢；其余类可对账重建 |
 | V2PaymentCallbackSignatureFailure | 验签失败率 > 1% for 3m | critical | **是** | 核心账务 RPO/RTO | 多为密钥轮换或商户号错配，继续接回调会产生错误事实 |
 | V2TenantMismatchRate | 命中率 > 2% for 5m | critical | **是** | 隐私/租户 P0 | 越权读写的信号，宁可停写取证 |
@@ -155,7 +155,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 
 `v2-overview.json` 顶部四个面板就是切换门禁的读数：
 
-1. `feige_v2_outbox_pending_count`（>100 黄、>500 红）
+1. `sum(feige_v2_outbox_pending_count)`（>100 黄、>500 红）
 2. `feige_v2_outbox_oldest_pending_seconds`（>300 红）
 3. `feige_v2_ledger_imbalance_total` 5 分钟增量（≥1 红）
 4. `feige_v2_write_frozen`（1=已停写）

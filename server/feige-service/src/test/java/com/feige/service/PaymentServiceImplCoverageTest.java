@@ -45,6 +45,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -478,5 +479,124 @@ class PaymentServiceImplCoverageTest extends MybatisPlusTestBase {
         verify(errandOrderService).update(captor.capture());
         assertTrue(captor.getValue().getSqlSegment().contains("order_pay_number"));
         verify(secondhandService, never()).update(any(Wrapper.class));
+    }
+
+    // ==================== restoreWalletForFailedRefund (BUG-1/D3-02) ====================
+
+    private PayRecord refundRecord(String orderType, String relatedId) {
+        PayRecord record = pendingWechat("rf-001", orderType);
+        record.setUserId("u1");
+        record.setRelatedId(relatedId);
+        record.setAmount(new BigDecimal("6.00"));
+        return record;
+    }
+
+    @Test
+    @DisplayName("退款失败回补-RECHARGE: 流水粒度守卫占位后按充值入账回补")
+    void restoreWallet_recharge_addsBalanceOnce() {
+        org.springframework.data.redis.core.ValueOperations<String, String> vops =
+                mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(vops);
+        when(vops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+
+        ReflectionTestUtils.invokeMethod(svc, "restoreWalletForFailedRefund", refundRecord("RECHARGE", null),
+                new BigDecimal("2.00"), "RF-1");
+
+        verify(userWalletService).addBalance(eq("u1"), eq(new BigDecimal("2.00")), eq(1),
+                contains("rf-001"), anyString());
+    }
+
+    @Test
+    @DisplayName("退款失败回补-守卫已存在: 同一流水幂等拦截, 不二次回补")
+    void restoreWallet_guardExists_skipped() {
+        org.springframework.data.redis.core.ValueOperations<String, String> vops =
+                mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(vops);
+        when(vops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(false);
+
+        ReflectionTestUtils.invokeMethod(svc, "restoreWalletForFailedRefund", refundRecord("RECHARGE", null),
+                new BigDecimal("2.00"), "RF-1");
+
+        verify(userWalletService, never()).addBalance(any(), any(), anyInt(), any(), anyString());
+    }
+
+    @Test
+    @DisplayName("退款失败回补-AI_TOKEN: 资源点返还(×100换算), 非钱包入账")
+    void restoreWallet_aiToken_restoresTokens() {
+        com.feige.service.domain.ai.service.AITokenService aiTokenService =
+                mock(com.feige.service.domain.ai.service.AITokenService.class);
+        ReflectionTestUtils.setField(svc, "aiTokenService", aiTokenService);
+        org.springframework.data.redis.core.ValueOperations<String, String> vops =
+                mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(vops);
+        when(vops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+
+        ReflectionTestUtils.invokeMethod(svc, "restoreWalletForFailedRefund", refundRecord("AI_TOKEN", null),
+                new BigDecimal("3.00"), "RF-2");
+
+        verify(aiTokenService).refundRestoreTokens(eq("u1"), eq(300), anyString());
+        verify(userWalletService, never()).addBalance(any(), any(), anyInt(), any(), anyString());
+    }
+
+    @Test
+    @DisplayName("退款失败回补-ADMIRE: 目标用户取 relatedId(作者), changeType=3")
+    void restoreWallet_admire_targetsAuthor() {
+        org.springframework.data.redis.core.ValueOperations<String, String> vops =
+                mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(vops);
+        when(vops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+
+        ReflectionTestUtils.invokeMethod(svc, "restoreWalletForFailedRefund", refundRecord("ADMIRE", "author-9"),
+                new BigDecimal("1.50"), "RF-3");
+
+        verify(userWalletService).addBalance(eq("author-9"), eq(new BigDecimal("1.50")), eq(3),
+                contains("rf-001"), anyString());
+    }
+
+    @Test
+    @DisplayName("退款失败回补-VIP: 走会员恢复专用分支而非钱包入账(V8-R1)")
+    void restoreWallet_vip_usesVipRestore() {
+        com.feige.service.domain.user.service.VipService vipService =
+                mock(com.feige.service.domain.user.service.VipService.class);
+        when(vipService.restoreVipRevokedForRefund("019517ef-aaaa-7abc-8def-0123456789ab")).thenReturn(true);
+        ReflectionTestUtils.setField(svc, "vipService", vipService);
+        org.springframework.data.redis.core.ValueOperations<String, String> vops =
+                mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(vops);
+        when(vops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+
+        ReflectionTestUtils.invokeMethod(svc, "restoreWalletForFailedRefund", refundRecord("VIP",
+                        "019517ef-aaaa-7abc-8def-0123456789ab"), new BigDecimal("9.90"), "RF-4");
+
+        verify(vipService).restoreVipRevokedForRefund("019517ef-aaaa-7abc-8def-0123456789ab");
+        verify(userWalletService, never()).addBalance(any(), any(), anyInt(), any(), anyString());
+    }
+
+    // ==================== retryCompensations 补充分支 ====================
+
+    @Test
+    @DisplayName("补偿重试-ERRAND_FULFILL: CAS 推进成功即标记已补偿(D3-06)")
+    void retryCompensations_errandFulfill_advanced() {
+        PaymentCompensation c = comp("ERRAND_FULFILL", new BigDecimal("8.00"));
+        c.setRelatedId("err-77");
+        when(paymentCompensationService.findPending(50)).thenReturn(List.of(c));
+        when(errandOrderService.update(any(Wrapper.class))).thenReturn(true); // CAS PENDING→PAID
+
+        svc.retryCompensations();
+
+        verify(paymentCompensationService).markCompensated(1L);
+    }
+
+    @Test
+    @DisplayName("补偿重试-TRANSFER_REFUND: 提现失败退回骑手余额")
+    void retryCompensations_transferRefund_restoresRiderBalance() {
+        PaymentCompensation c = comp("TRANSFER_REFUND", new BigDecimal("6.60"));
+        when(paymentCompensationService.findPending(50)).thenReturn(List.of(c));
+
+        svc.retryCompensations();
+
+        verify(walletService).restoreRiderBalance(eq("u1"), eq(new BigDecimal("6.60")),
+                contains("o-001"));
+        verify(paymentCompensationService).markCompensated(1L);
     }
 }

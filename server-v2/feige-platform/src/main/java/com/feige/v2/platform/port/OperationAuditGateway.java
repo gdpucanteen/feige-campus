@@ -10,10 +10,17 @@ import com.feige.v2.kernel.pagination.CursorPage;
 /**
  * {@code operation_audit} 端口（V2，append-only）。
  *
- * <p>列对应：{@code id / tenant_id / actor_id / actor_role / action / target_type / target_id /
+ * <p>列对应：{@code id / tenant_id / actor_id / actor_role / action / target_type / target_id / outcome /
  * before_summary_ciphertext / after_summary_ciphertext / reason / approval_ref / trace_id /
  * ip_prefix / occurred_at}。{@code tenant_id} 可空 —— 平台级跨校操作正是以"tenant_id 为空 + 审计行"
  * 表达的，所以跨校读/导出一旦落审计就必须能在本端口查回。
+ *
+ * <p>{@code outcome}（V28）由 {@link OperationAuditEntry#outcome()} 承载，三态这样下发到契约的
+ * {@code state}：{@code ALLOWED→APPLIED}、{@code DENIED→DENIED}、列为 NULL（V28 之前写入、结论不可考）
+ * {@code →UNKNOWN}。分工要说清：<b>本端口的构造点全是"动作已生效之后"的收据</b>（所以
+ * {@link OperationAuditEntry#of} 直接给 {@link Outcome#ALLOWED}），而"门禁把这次动作拒了"是身份侧
+ * {@code AuditTrailPort.deny} 写进去的 {@code DENIED} 行——例如管理员 MFA 校验码错误那一发，
+ * 库里只有拒绝行、没有本端口的收据行。
  *
  * <p>IP 只允许 /24 前缀（{@code ip_prefix}），完整 IP 属于 PII 不得进入审计。
  */
@@ -85,27 +92,41 @@ public interface OperationAuditGateway {
             String approvalRef,
             String traceId,
             String ipPrefix,
-            Instant occurredAt) {
+            Instant occurredAt,
+            Outcome outcome) {
 
+        /**
+         * 收据式快捷构造：本端口的调用点都在动作生效之后，所以结论固定是 {@link Outcome#ALLOWED}。
+         * "被拒"不走这里——那是身份侧 {@code AuditTrailPort.deny} 写的一行 {@code DENIED}。
+         */
         public static OperationAuditEntry of(PublicId id, Long tenantId, PublicId actorId, ActorRole role,
                                              String action, String targetType, PublicId targetId, String reason,
                                              String traceId, String ipPrefix, Instant occurredAt) {
             return new OperationAuditEntry(id, tenantId, actorId, role, action, targetType, targetId,
-                    null, null, reason, null, traceId, ipPrefix, occurredAt);
+                    null, null, reason, null, traceId, ipPrefix, occurredAt, Outcome.ALLOWED);
         }
 
         public OperationAuditEntry withSummaries(String before, String after) {
             return new OperationAuditEntry(id, tenantId, actorId, actorRole, action, targetType, targetId,
-                    before, after, reason, approvalRef, traceId, ipPrefix, occurredAt);
+                    before, after, reason, approvalRef, traceId, ipPrefix, occurredAt, outcome);
         }
 
         public OperationAuditEntry withApproval(String approval) {
             return new OperationAuditEntry(id, tenantId, actorId, actorRole, action, targetType, targetId,
-                    beforeSummary, afterSummary, reason, approval, traceId, ipPrefix, occurredAt);
+                    beforeSummary, afterSummary, reason, approval, traceId, ipPrefix, occurredAt, outcome);
         }
 
         public boolean platformLevel() {
             return tenantId == null;
         }
     }
+
+    /**
+     * 门禁对本次动作的结论；落库就是 {@code operation_audit.outcome}（V28）的列值。
+     *
+     * <p>这里<b>没有</b> "UNKNOWN"：不可考不是一种结论。V28 之前写入的行读回来是 {@code null}，
+     * 由下发端显式映射成契约的 {@code state=UNKNOWN}——这样"库里不知道"与"库里知道是放行"
+     * 在任何一层都不会混。
+     */
+    enum Outcome { ALLOWED, DENIED }
 }

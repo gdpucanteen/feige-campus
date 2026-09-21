@@ -99,7 +99,7 @@
  * expectedVersion 原样回填；行缺 version 时 fail-closed 拦住操作，而不是发一次必然 400 的请求。
  * OFFLINE 显式 503（`page.offline` 无同步入口）⇒ 按钮禁用并给理由。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listPages, releasePage } from '../../api/admin'
 import { capabilityGap, capabilityNotice, pageActionKey } from '../shared/capability'
@@ -123,6 +123,9 @@ const list = useCursorList<PageRow, { state?: string }>({
   local: LOCAL_FILTER ? (row, filter) => !filter.state || row.state === filter.state : undefined,
   localLabel: LOCAL_FILTER ? '本地筛选（服务端不按 state 过滤，只作用于已加载行）' : undefined,
 })
+
+/** state 现在真的进 SQL 了：换筛选必须重新打一次服务端，否则下拉框改的是一个没人读的本地响应式值——点了没反应，比假筛选更难发现。 */
+watch(stateFilter, () => void list.reload())
 
 function asRow(row: unknown): PageRow {
   return row as PageRow

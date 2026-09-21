@@ -16,6 +16,7 @@ import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.feige.v2.platform.notification.NotificationApplicationService;
 import com.feige.v2.platform.notification.NotificationFact;
+import com.feige.v2.social.domain.Notification;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -184,6 +185,33 @@ class NotificationEventHandlersTest {
 
         assertThat(result).isEqualTo(InboxConsumerTemplate.Result.DEAD);
         assertThat(wiring.facts.rows).isEmpty();
+    }
+
+    @Test
+    @DisplayName("消费侧白名单与 social 的 NotificationAction 不得漂移：每个动作都真能消费成")
+    void everySocialActionIsConsumable() {
+        // KNOWN_ACTIONS 是 social 枚举的镜像（platform 禁止 import social，见 handler 类注释）。
+        // 镜像只能靠这种"遍历真枚举"的用例兜住：social 加一个动作而这里没跟上时，
+        // 那条动作的每一条通知都会在运行时被判成契约漂移 → 死信，而编译与既有单测全都还是绿的。
+        for (Notification.NotificationAction action : Notification.NotificationAction.values()) {
+            PublicId recipient = PublicId.random();
+            PublicId actor = PublicId.random();
+            PublicId target = PublicId.random();
+            DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                    PublicId.random().value(), TENANT, recipient, Map.of(
+                            "recipientId", recipient.value(),
+                            "action", action.name(),
+                            "targetId", target.value(),
+                            "scopedIdempotencyKey",
+                            recipient.value() + ":" + actor.value() + ":" + action.name() + ":" + target.value()));
+
+            assertThat(consume("feige.v2.notify.queue", "notification.issued",
+                    social::handleNotificationIssued, envelope))
+                    .as("social 侧动作 %s 在消费侧没有对应白名单条目：上线后这类通知会整批死信", action)
+                    .isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        }
+        assertThat(wiring.facts.rows).as("每个动作各落一条事实")
+                .hasSize(Notification.NotificationAction.values().length);
     }
 
     @Test

@@ -389,3 +389,552 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
    自证：4 行合成夹具（注释里有引号 / 带 // 的正常串 / 尾注释带引号 / 真·内嵌引号 bug）
          只有第 4 行被点名，found=1 of 4 ⇒ 有鉴别力且不误报。
    全仓改动面重跑：scanned 20 java files; suspects = 0。
+
+
+[11] 续作轮 V（§41）：账号动作三条接上真用例 + 拆掉一条永远过不去的门禁
+     scratch 树 HEAD=946a3437 + 显式 35 文件清单（同一棵树跑变异，跑完由 w1sync.sh 从主树覆盖还原）
+================================================================================
+
+[11.1] 三条动作的落点（读码核对，不是从测试倒推的）
+  REVOKE_SESSIONS   新增 IdentityApplicationService#revokeAllSessionsOf
+                    闸：requireSecondFactor(SESSION_REVOCATION) -> requireManagedTarget(不自评/存在性/同校)
+                    执行：tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(), ADMIN_REVOKE)
+                    审计：ACCOUNT_SESSIONS_REVOKE / target_type=account / after="撤销会话 N 条"
+  GRANT_MODERATOR   既有 TenantApplicationService#grantMembership（角色由交付面钉成 ActorRole.MODERATOR）
+                    审计：MODERATOR_GRANT
+  REVOKE_MODERATOR  新增 TenantApplicationService#revokeRole（按 (account, school, role) 定位）
+                    审计：MODERATOR_REVOKE
+  三条共用 V2AdminModerationController#accountReceipt：回执 tenantId = 目标账号学校。
+  AdminAuditService.SensitiveAction 31 -> 34；requiresApproval 仍是 6 个资金码，没被扩列冲淡。
+  撤销条数不参与判定（0 条活跃会话不是失败，与 banAccount 同口径）。
+
+[11.2] 变异 B：回收版主退回"随便选一条生效关系"
+  V2AdminModerationControllerTest 与 AdminAccountActionsTest 都是绿的时候，把 revokeRole 的 locator
+  换成 MembershipSelection.select(...)（= 直接复用 revokeMembership 的选行规则）：
+    [ERROR] Tests run: 5, Failures: 2 ... <<< FAILURE! -- in 管理端账号动作：整账号会话清场与按角色回收关系
+    [ERROR] AdminAccountActionsTest.revokesOnlyTheNamedRole:111  expected: MODERATOR
+    [ERROR] AdminAccountActionsTest.roleTargetedRevokeRefusesToFallback:129  Expecting code to raise a throwable.
+  ⇒ 两条同时红：拿掉版主那条被换成拿掉学生那条；"没有版主可回收"也不再 404 而是顺手回收一条。
+  还原插曲：脚本的 restore 步骤因 B_NEW 与 revokeMembership 的写法逐字相同而命中 2 处锚点、断言失败抛出
+  （脚本缺陷，不是产品缺陷）——改用 w1sync.sh 从主树覆盖，再 diff -q 两个文件确认字节相同，
+  复跑 5/5 + 22/22 全绿（surefire 报告时间戳 07:37/07:38）。教训：还原要按"文件覆盖"做，不要按"锚点回打"做。
+
+[11.3] 变异 A：回执租户写回操作者
+    [ERROR] Tests run: 22, Failures: 1 ...
+    [ERROR] V2AdminModerationControllerTest.receiptCarriesTargetTenantNotActorTenant:319
+            JSON path "$.tenantId" expected:<202> but was:<101>
+  ⇒ 平台管理员跨校处置时，回执若写操作者学校会让运营以为动作落在自己学校。
+    封禁/解封那条行为不变：HEAD 的 userReceipt 本来就用 account.tenantId()（git show 核过）。
+
+[11.4] 变异 C：把 revokeDeviceSession 还原成 HEAD 的"代他人吊销"分支
+    -- failure 1 --
+    [期望错误码 RESOURCE_NOT_FOUND，实际 ACCESS_DENIED（SESSION_REVOCATION 属高风险动作，非管理员不得进入二次因子判定）]
+    expected: RESOURCE_NOT_FOUND
+  ⇒ 这条实测修正了我自己在 javadoc 里的一处想当然：原写"缺码一律 AUTH_MFA_REQUIRED，学生拿 403"，
+    真实顺序是 requireSecondFactor 先校 isAdmin，学生拿 ACCESS_DENIED、管理员才拿 AUTH_MFA_REQUIRED。
+    两支都是 403，谁过不去这件事不变，但"谁拿到哪个码"必须按实测写。javadoc 已改成实测口径。
+    同一处旧码还写了一句永远不可能落库的审计文案"管理员吊销，已二次确认"。
+
+[11.5] 前端变异实证（主树内一次性文件，跑完删）
+  把 §41 的新断言原样打在 HEAD 版 capability.ts 上：
+    Test Files  1 failed (1) / Tests  2 failed (2)
+      isBlockedAction(userActionKey('REVOKE_SESSIONS'))  旧表 true / 断言 toBe(false) -> 红
+      expected 'identity 只有封禁/解封入口，重置凭据用例尚未装配'
+        to contain '没有向用户投递临时凭据的出站通道' -> 红
+  ⇒ 新断言对"有没有真装配"有鉴别力。跑完连同 fixture 文件一起删除（git status 已确认无残留）。
+  本轮前端实测：vitest 101 files / 1549 tests 全绿；vue-tsc --noEmit 干净（探针负对照 EXIT=2 报 TS2322）。
+
+[11.6] 门禁分母与一处必须写清的归属
+  最终基线（HEAD 840e3754 + 显式 35 文件清单，AiApplicationService 用 HEAD 自己的版本）：
+    全 reactor 单测 1634 例 0 失败 0 错 —— kernel 21 / contracts 6 / identity 66 / content 98 / social 26 /
+    commerce 55 / money 63 / platform 150 / infrastructure 642 / web 404 / bootstrap 103。
+  中途那几轮的 642/642 靠的是拷进别人未提交的 AiApplicationService.java（git diff 现在仍显示 +3 行未入库），
+    那时纯 HEAD 同一棵树的实测是：
+    [ERROR] Tests run: 642, Failures: 0, Errors: 1  —— JooqAiRecordStoreTest.usageByBusinessEvent:139
+            DataAccess SQL [... from ai_usage_record where business_event_id = ? limit ?];
+            Error while reading field: "conversation_id", at JDBC index: 15
+    拷入那 3 行之后同一条转绿。归 W2/AI 域，一条不入库。最终基线上这条已经不需要掩盖什么：
+    HEAD 自己就带修复，642/642 是纯 HEAD 的读数。
+  SpotBugs -Pci（最终基线）：10 个模块 "BugInstance size is 0"，feige-platform 2 条 ——
+    AiApplicationService$AiUsagePage EI_EXPOSE_REP / EI_EXPOSE_REP2（AiApplicationService.java:528，HEAD 自带，
+    AI 域不在 W1 名下）。07:47 那次报 "11 个模块全 0" 是被我拷进去的那份未提交文件掩盖了，不作数。
+    附带 "classes needed for analysis were missing" 三行，点名的正是本轮新增的三个嵌套 record
+    （RevokeRoleCommand / SessionRevocation / RevokeSessionsCommand）——分析类路径快照滞后，不是缺陷。
+  契约：check-contract-sync 通过，A 侧 110 条绑定 / 未登记差异 0 / backend OK（29 Controller / 112 @*Mapping）。
+  语法自伤扫描器：scanned 21 java files; suspects = 0。
+
+[11.7] 未收口
+  - 三条动作没有真进程 POST 冒烟。已覆盖的也不是零：JooqDeviceSessionRepositoryTest
+    #revokeAllForAccountIsSingleStatement 用 mock DSL 钉住了单条 UPDATE、
+    WHERE account_id = ? AND status = ?、绑定顺序（SET 首位 REVOKED）；
+    真库侧 TotpOtpAdapter + JooqMfaTicketStore 已经在三条 identity IT 里接上（IdentityVerticalSliceIT:118）。
+    缺的最后一格：bootstrap 测试里 grep otpCode 命中 0 —— 没有一条 IT 给管理员绑过 MFA 并提交过码，
+    所以高风险动作端到端一次都没走通过（POST /api/v2/auth/sessions/{id} 同样没有 IT）。
+  - RESET_CREDENTIAL 仍 503，理由已从"还没做"改成"不该按这个形状做"（见 §41.5）；
+    真要提供的是"下次登录强制改密"，需要契约与产品口径。
+  - 校级管理员点"授予版主"→ 403（管理角色须平台管理员签发）：权限判定，不属能力登记表，
+    按钮级角色门不在本页。
+
+
+[12] 续作轮 VI（§45）：五条 state 筛选进 SQL（端口/网关/服务/交付面/页面五层一起切）
+     scratch 树 HEAD=a4dc0731 + 显式 35 文件清单
+================================================================================
+
+[12.1] AdminFilter 的形状与判定（不是名单，是结构）
+  端口：list(scope, subjectType, cursor, limit, AdminFilter filter)，**没有"无过滤"的默认重载**。
+  网关：statePredicate -> 非空 state 且 spec.state() != F_STATE 时抛 VALIDATION_FAILED；
+        否则 F_STATE.eq(wanted.trim())，挂在 tenantPredicate 之后、游标谓词之前。
+  两种非列 state 投影（这就是"为什么不能一律下推"的事实源）：
+    JooqAdminReadGateway.java:89   NO_STATE = DSL.val("-")        course / course_material 表上没这列
+    JooqAdminReadGateway.java:109  BOARD_STATE = ...               board 的 state 由 active 位推导
+  交付面：page(subjectType, cursor, limit, state, request) 统一把空白折成"不参与查询"；
+          contents / users / orders 三条本轮显式传 AdminFilter.none()（还压着第二个参数，见 §45.1）。
+
+[12.2] 新增用例与分母
+  feige-infrastructure  JooqAdminReadGatewayTest
+    + stateFilterBecomesOneEqualityPredicate          WHERE 里出现 `state` = ?，绑定是被 trim 的值
+    + stateFilterRefusesSubjectsWithoutRealStateColumn course / board 各一发，且 db.executed() 为空（拒绝在打库前）
+  feige-platform        AdminTenantScopeTest + stateFilterNeverWidensScope
+    带 ACTIVE 只回本校那行；带 REVOKED 是空集，不是"退化成全量"。
+  feige-web             V2AdminReadControllerTest
+    + announcementsThreadStateIntoFilter  ?state=DRAFT -> 服务层收到 AdminFilter("DRAFT")
+    + boardsPassEmptyFilter               契约没有该参数的路由下的是 none()，不是替调用方猜
+  feige-bootstrap       AdminReadModelIT + stateFilterNarrowsOnRealDatabase（真 MySQL 8.4）
+    种 PUBLISHED / DRAFT / UNDER_REVIEW 三行 -> state=PUBLISHED 只回 1 行、none() 回 3 行、
+    course 带筛选抛 VALIDATION_FAILED。18/18，58.88s。
+
+[12.3] 变异：撤掉页面那行 watch
+  $ python 把 announcements/index.vue 的 watch(stateFilter, () => void list.reload()) 换成注释
+  FAIL src/v2/views/shared/local-filter-gating.spec.ts > 'announcements'：换 state 会带着参数重新打服务端
+  AssertionError: 换筛选没重新打服务端 = 下拉框是摆设: expected 1 to be 2
+  还原后：Test Files 1 passed / Tests 18 passed。
+  ⇒ 这一发是本轮最需要的：**既有页面用例对"少一次 refetch"完全无感**（谓词摘了、行数也没变），
+    如果不加这条反向断言，切完的筛选就是个点了没反应的摆设，而且全绿。
+
+[12.4] 两处自伤（都红过，都是被自己的用例逮住的）
+  a) 全量 replace 把同文件里 courses 那条合法断言一起改了：
+     FAIL import-and-verdict.spec.ts > 课程列表与导入页（V2） > 首屏带 keyword 参数并声明本地筛选
+     AssertionError: expected '' to contain '本地筛选'      （courses#keyword 仍在册，本该有口径）
+     → 复原该行；此后逐文件数命中数，不写无 count 断言的 replace。
+  b) 块尾锚点 '  })\n' 匹配到 '    })' 内部，activities 用例被换掉一半、尾巴悬空：
+     Error: Transform failed with 1 error: readonly-queues.spec.ts:144:20:
+     ERROR: "await" can only be used inside an "async" function
+     → 手工删悬空段；锚点要么带 '\n' 行首，要么按括号深度数。
+
+[12.5] 门禁
+  全 reactor 1641 例 0 失败 0 错（platform 151 / infrastructure 645 / web 406 / bootstrap 103）；
+  SpotBugs 10 模块 0 条 + feige-platform 2 条（HEAD 自带的 AiApplicationService$AiUsagePage，AI 域不在名下）；
+  vitest 101 文件 1550 例、vue-tsc --noEmit 干净；
+  check-contract-sync 未登记差异 0；check-java-quotes suspects = 0。
+[13] 自审轮（§47）：复核自己前六轮的全称结论——一处写反、一格新缺口、其余读数复验
+
+[13.0] 本轮改动面（3 个文件，全部无行为变化）
+  feige-platform/.../operation/AdminAuditService.java        javadoc：值域那句改成实测 + 两个后果
+  feige-infrastructure/.../platform/JooqOperationAuditGateway.java  javadoc：ACTION_SHAPE 的作用域写清
+  feige-infrastructure/src/test/.../platform/AuditTrailVocabularyTest.java  新增（2 例）
+
+[13.1] 复测 §38 那句"目录就是 operation_audit.action 的值域"
+  $ python 扫描 server-v2 主代码：点号小写字面量 && 邻近窗口含 audit.allow|deny|record(|AuditFact(|recordSystem(
+  distinct dotted codes: 22      write sites: 30      by module: {'feige-identity': 30}
+  其中 2 处是 SystemActorFact/recordSystem → security_event（IdentityApplicationService:536 identity.login、
+  StudentVerificationApplicationService:236 verification.expire）⇒ 落 operation_audit 的是 28 处 / 20 种；
+  另有 AdminMfaService 4 处 "mfa." + action.name()（HighRiskAction 共 6 值，运行期再展开）。
+  逐条 file:line 清单见本节末 [13.1-b]。
+  ⇒ 结论：那句话过头。已按"平台侧写入者的值域"改写，并补两个后果（精确匹配查不到点号行 / 提成表级闸会打断 28+4 处）。
+  自纠一处：第一版新用例把 target_type 断成 "ACCOUNT"，实际 `JooqAuditTrail` 逐字写传入值 "account"
+    [ERROR] Tests run: 2, Failures: 1 ... AuditTrailVocabularyTest.identityWritesDottedActionVerbatim:66
+    → 断言写错（不是产品 bug），改成 "account" 后 2/2 绿。
+
+[13.1-b] 22 种点号码 / 30 处写入点全清单（主代码，file:line  code）
+  AdminMfaService.java:89 mfa.enrollment.start :102 :107 mfa.enrollment.confirm(deny×2) :114 (allow) :139 mfa.revoke
+  IdentityApplicationService.java:162 identity.register :224 identity.login :248 identity.refresh.replay|revoked(三元)
+    :296 identity.logout(allow) :355 identity.session.revoke :430 identity.password.change :447 identity.account.ban
+    :459 identity.account.unban :479 identity.account.delete :523 identity.logout(deny) :536 identity.login(SystemActor)
+  StudentVerificationApplicationService.java:159 verification.apply :236 verification.expire(recordSystem)
+    :263 policy.change :280 verification.queue :309 verification.history :335 evidence.read(deny) :339 evidence.read(allow)
+  TenantApplicationService.java:187 :193 tenant.switch(deny×2) :209 tenant.switch(allow) :236 tenant.membership.grant
+    :282 tenant.membership.revoke(deny) :292 (allow)
+
+[13.2] 新用例的变异检验（.w1-c 隔离树，-pl feige-infrastructure，不带 -am 即可：变异只在本模块）
+  脚本 ~/.qoder-cn/tmp/w1-mutate-vocab.py，每条：断言锚点唯一 → 落盘 → 回读确认"旧串已消失、新串已在" → 跑 → 判定 → 内存快照还原
+  A) JooqAuditTrail `.set(ACTION, fact.action())` → `.toUpperCase()`
+     [ERROR] Tests run: 2, Failures: 1  <<< FAILURE! AuditTrailVocabularyTest.identityWritesDottedActionVerbatim   RED-AS-EXPECTED
+  B) JooqOperationAuditGateway `if (!ACTION_SHAPE.matcher(action).matches()) {` → `if (false) {`
+     [ERROR] Tests run: 2, Failures: 1  <<< FAILURE! AuditTrailVocabularyTest.platformWriterStillRejectsDottedAction  RED-AS-EXPECTED
+  SUMMARY 2 of 2；两次都只有 1 条红 ⇒ 两条断言互不牵连。
+  还原后与主树逐字节比对：
+     641833ae6bcd  JooqAuditTrail.java            SAME
+     f9cabbd257ee  JooqOperationAuditGateway.java SAME
+  负对照成立方式：脚本先断言"磁盘上现在是被变异的那份"（回读比对 old 不在 / new 在）才允许开跑，
+  避免"变异没落盘 → 对着原始代码跑绿 → 误判守卫无效"。
+
+[13.3] 新缺口的度量：端口有 outcome，表里没这列
+  $ grep -rn "audit\.deny(" --include=*.java server-v2 | grep /src/main/ | grep -v AccessDecision | wc -l
+  11        （AdminMfaService 5 / IdentityApplicationService 2 / StudentVerification 1 / TenantApplicationService 3）
+  $ sed -n '212,229p' V2__v2_money_and_audit.sql
+  列清单：id tenant_id actor_id actor_role action target_type target_id before/after_summary_ciphertext reason
+          approval_ref trace_id ip_prefix occurred_at        ← 没有 outcome
+  $ grep -n "mfa\." AdminMfaService.java   → :59 :64 :69 deny 与 :73 allow 同一个 "mfa." + action.name()
+  计数纪律：第一次 grep 出 12 处，是因为把本轮自己写进 javadoc 的那句"12 处"也算进去了 → 真值 11，已按真值写。
+
+[13.4] 复跑读数（隔离树 .w1-c = 纯 HEAD ce47bed2 + 显式 36 文件清单）
+  $ mvn -o test                                    → BUILD SUCCESS，11 模块
+    kernel 21 / contracts 7 / identity 66 / content 98 / social 26 / commerce 55 / money 63 /
+    platform 151 / infrastructure 647 / web 406 / bootstrap 103        合计 1643 例 0 失败 0 错
+  $ mvn -o spotbugs:check -Pci -Dspotbugs.failOnError=false
+    BugInstance size is 0  ×10 ；feige-platform 那条是 2（AiApplicationService$AiUsagePage EI_EXPOSE_REP/REP2，HEAD 自带）
+  $ node scripts/v2/check-schema-catalog.mjs
+    {"migrations":27,"tables":110,"catalogRows":109,"problems":0}  通过
+  $ node scripts/v2/check-contract-sync.mjs      （主树跑；本轮 diff 不含任何注解/契约输入）
+    契约 116 个操作 / 88 条路径；B 后端 OK（29 文件 112 个 @*Mapping）；D 52/57；E 101 条对账；未登记差异 0
+  $ python ~/.qoder-cn/tmp/check-java-quotes.py .    scanned 14 java files; suspects = 0
+  $ npx vitest run <7 份含 stateFilter 的 spec>      Test Files 7 passed / Tests 86 passed
+  $ grep -rn "stateFilter\.value\s*=" apps/admin/src（排除 spec） → 0 处（生产码从不程序化写它，watch 不会被自己触发）
+
+[13.5] 脏度判定（共享工作树的老噪声，这次用 git 自己的判据）
+  $ bash ~/.qoder-cn/tmp/w1crlfcheck.sh        # 逐文件 git diff --ignore-cr-at-eol --numstat
+  real=2 crlf-only=19                          # 真实内容差只有本轮那两个 main 文件；其余 19 条 ' M' 是换行符噪声
+  ⇒ 上一轮已提交的 C3/C4 全部在 HEAD 里；本轮提交面 = 3 个源文件 + 台账 + 本证据文件。
+
+[13.6] 未做（不得当成已完成）
+  - 零 SQL 改动、零真库 IT：新用例是 MockDSL 形状级，不证明 MySQL 收不收。
+  - outcome 落库（V28 + 身份侧写值 + 真库 IT + 变异）留给 C5；读侧是否暴露成契约字段属口径决定。
+  - §41.7 三条遗留（管理端动作路由真进程 POST 冒烟 / RESET_CREDENTIAL 强制改密 / 校管页按钮级角色闸）未接。
+[14] 穷尽轮 VII（§49）：V28 给 operation_audit 补 outcome 列——写侧做穿，读侧登记
+
+[14.0] 改动面（7 个文件）
+  NEW  feige-bootstrap/.../db/migration/V28__operation_audit_outcome.sql        可空列 + 语义写进 COMMENT
+  NEW  feige-bootstrap/.../db/migration/rollback/U28__operation_audit_outcome.sql 删列即退回文案时代（照 V26/V27 的体例）
+  MOD  feige-infrastructure/.../db/JooqAuditTrail.java                          OUTCOME 字段 + .set(fact.outcome().name()) + 类注释
+  MOD  feige-infrastructure/.../db/platform/JooqOperationAuditGateway.java      OUTCOME 字段 + 常量 ALLOWED；刻意不进 COLUMNS 读投影
+  MOD  feige-platform/.../port/OperationAuditGateway.java                       端口注释：这列存在但本端口不读回，为什么
+  MOD  feige-platform/.../operation/AdminAuditService.java                      ②那句从"表没这列"改成"V28 已补、读侧仍开放"
+  MOD  feige-infrastructure/src/test/.../AuditTrailVocabularyTest.java          2→3 例：翻转 outcome 断言 + 钉平台侧的 ALLOWED
+  MOD  feige-bootstrap/src/test/.../admin/AdminReadModelIT.java                 +1 真库用例（18→19）
+
+[14.1] 缺陷事实（复核 §47.3）
+  $ sed -n '4710,4723p' packages/api-contract/openapi.yaml
+    AuditLog: required: [id, actorId, action, state, occurredAt]
+              state: { type: string, enum: [APPLIED, DENIED, FAILED] }
+  $ grep -n "APPLIED" feige-web/.../V2AdminReadController.java → toView 里 state 实参是常量 "APPLIED"
+    （注释自陈："operation_audit 没有 state 列…真要把那两种形态下发，先给表补列，不要拿 APPLIED 顶"）
+  $ grep -n "audit-logs#state" -A 4 apps/admin/src/v2/views/shared/capability.ts:163
+    notice: 「被拒的高风险动作也会显示成已生效，不能用它判断动作是否执行」
+  主代码 audit.deny(...) 写入点 11 处；AdminMfaService 同一个 "mfa."+action.name() 在 :59/:64/:69 写拒、:73 写通过。
+  ⇒ 结论：下发端在说谎是**已知登记过**的；更重的在写侧——被拒这件事根本没进过库。
+
+[14.2] 迁移与两个写入者
+  ALTER TABLE operation_audit ADD COLUMN outcome VARCHAR(16) NULL COMMENT '…NULL = 本列之前写入的行，结论不可考（不回填）' AFTER target_id;
+  身份侧 JooqAuditTrail：.set(OUTCOME, fact.outcome().name())          —— 两个值都会出现
+  平台侧 JooqOperationAuditGateway：.set(OUTCOME, OUTCOME_ALLOWED)      —— 7 个 append 调用点全在动作生效后
+  不回填的理由写进迁移注释：V2–V27 的历史行里既有放行也有拒绝，事后无依据区分 ⇒ 回填=伪造审计结论（红线）。
+  刻意不加索引：三条既有索引负责取行，outcome 只是行上谓词（避免写放大与"先占位"式优化）。
+  刻意不给 OperationAuditEntry 扩字段：见 [14.5]。
+
+[14.3] 三条变异（脚本 ~/.qoder-cn/tmp/w1-mutate-outcome.py，A/B 打单元层、A/C 打真库层）
+  unit 模式（AuditTrailVocabularyTest，MockDSL）：
+    A-identity-drops-outcome        | RED-AS-EXPECTED red=identityWritesDottedActionVerbatim          restored=OK sha=fb445e8bf360
+    B-platform-writes-null          | RED-AS-EXPECTED red=platformWriterStampsAllowedExplicitly       restored=OK sha=4db82a958132
+    ⇒ 两条各打中自己那条，另一条仍绿 = 断言互不牵连。
+  it 模式（AdminReadModelIT，真 MySQL 8.4，Flyway 真跑 V28）：
+    A → [ERROR] AdminReadModelIT.auditOutcomeIsAQueryableFactOnRealDatabase:415
+        [两行必须按值区分；少绑一次 outcome 就变回 [null, null] 或 [ALLOWED, ALLOWED]]
+    C → [ERROR] AdminReadModelIT.auditOutcomeIsAQueryableFactOnRealDatabase:401
+        [可空是刻意的：历史行里既有拒绝也有放行，事后没有依据把它们分开]
+    ⇒ C 只有在真库上才看得见："加一列"与"加一列语义正确的列"的差别就在这里。
+  还原：每条都在 finally 里写回内存快照，并与**主树**字节比对（restored=OK）；不用 git checkout/restore。
+
+[14.4] 一次自伤（脚本崩在变异与还原之间，隔离树被留在变异态）
+  第一版脚本用 print() 输出中文判据 → 控制台 cp936 抛 UnicodeEncodeError，
+  崩点在"变异已落盘"之后、还原之前：
+    $ grep -c "set(OUTCOME, fact.outcome().name())" .w1-c/.../JooqAuditTrail.java
+    0            ← 真库那次跑的是被摘掉守卫的代码
+  处理：主树覆盖回写 + sha1sum 比对（bfc73f52ca10 两边 SAME），再把脚本改成
+  ①还原进 finally ②控制台只出 ASCII（.encode('ascii','replace')）③详细日志写 UTF-8 文件。
+  第二次自伤在同一个脚本：pristine 路径漏了 server-v2/ 前缀 → FileNotFoundError，
+  同样在 finally 前抛，但还原已先执行（grep 计回 1 才继续）。
+  ⇒ 判据同 [13]：负对照的**脚本**也必须被负对照；"没看到输出"不是"没留下烂摊子"。
+
+[14.5] 读侧为什么不在这一刀里（登记，不是遗忘）
+  $ grep -rc "new OperationAuditGateway.OperationAuditEntry(\|new OperationAuditEntry(" --include=*.java server-v2
+    11 处：端口 helper 3 / 网关行映射 1 / AdminQueryService 3 / ModerationApplicationService 2 /
+           OperationApplicationService 1 / AdminAuditService 1        （后两个文件不在 W1 名下）
+  $ grep -rn "OperationAuditEntry.of(" → 测试里 5 处（JooqOperationAuditGatewayTest 4 + 本轮新用例 1）
+  另外两条硬理由：
+    a) V28 之前的历史行 outcome=NULL = "不可考"，而契约 state 枚举没有"不可考"这个取值；
+       NULL→APPLIED 是继续说谎，NULL→DENIED 是捏造 ⇒ 要先定取值口径；
+    b) GET /admin/audit-logs 的查询参数只有 actorId/action/from/to（契约里 4 个），"只看被拒"还需要新参数。
+  ⇒ capability.ts:163 那条登记本轮保留，理由更新为"表里已有 outcome（V28），下发端仍恒 APPLIED"。
+
+[14.6] 门禁与全量读数（隔离树 = 纯 HEAD + 显式 39 文件清单）
+  mvn -o test                      11 模块 1644 例 0 失败 0 错  BUILD SUCCESS（unit-exit=0）
+  mvn -o -Pintegration test        真库 170 例 0 失败 5 跳过  BUILD SUCCESS（it-exit=0）
+  mvn -o spotbugs:check -Pci       10 模块 0 条 + feige-platform 2 条（AiApplicationService$AiUsagePage
+                                   EI_EXPOSE_REP/REP2，HEAD 自带，本轮新增 0 条）（spb-exit=0）
+  node scripts/v2/check-sql-shape.mjs        7 站点 / 1 自引用 / 0 违规；--self-test 三条自证成立
+  node scripts/v2/check-schema-catalog.mjs   problems=0（迁移数随并行轮前推）
+  node scripts/v2/assert-v2-only.mjs         files_scanned=1027 hits=0 exempted=7
+  node scripts/check-migration-consistency.mjs 通过（只扫 server/ 的 V1~V61，不覆盖 server-v2）
+[15] 穷尽轮 VIII（§52）：把 outcome 送到下发端——state 三态、ElTable 桩的那次假绿险些过关
+
+[15.0] 改动面（13 个文件，本轮唯一一次跨到他人名下文件，见 [15.2]）
+  Java 主代码  OperationAuditGateway(port)  record += Outcome outcome + 端口注释三态映射
+               JooqOperationAuditGateway    append 写 entry.outcome()；map() 用 parseOutcome；COLUMNS += OUTCOME
+               JooqAuditTrail               （C5 已改，本轮未动）
+               V2AdminReadController        toView 不再恒发 APPLIED，新增 stateOf(...)
+               AdminQueryService ×3 / AdminAuditService ×1 / ModerationApplicationService ×2 /
+               OperationApplicationService ×1     7 处构造点显式补 OperationAuditGateway.Outcome.ALLOWED
+  Java 测试    JooqOperationAuditGatewayTest  +2 例（三态照读 / 写侧不许漏结论）+ 夹具 ROW/rowWithOutcome 带 outcome
+               V2AdminReadControllerTest      +1 例（同一行数据三种 outcome 下发三个 state）
+               AdminReadModelIT               outcome 那条 +2 条投影读回断言（ALLOWED 与 NULL）
+  契约         openapi.yaml AuditLog.state 枚举 += UNKNOWN + description；重新生成 schema.d.ts
+  前端         capability.ts 删 audit-logs#state 登记；format.ts 加 UNKNOWN 文案/中性 tag；
+               audit-logs/index.vue 页顶说明改行；capability.spec / format.spec / index.spec 三处用例翻转
+
+[15.1] 为什么拒绝"给 record 加旧元数委托构造器"
+  委托构造器默认 ALLOWED 可以让 7 个业务构造点一行都不改，编译全绿。
+  但那是把"缺结论"降级成"默认已放行"：将来任何新增调用点忘记传 outcome，库里就多一行假 APPLIED。
+  本轮的原则一以贯之（§38/§47/§49 同一类）：**结论必须是显式事实，不能是默认值。**
+  代价如实写下来：改了 2 个不在我名下的文件（ModerationApplicationService、OperationApplicationService），
+  改前两者都是干净的已提交状态（git status 无 M），改动是每个调用点一行实参。
+
+[15.2] 批量插入用的脚本与自检
+  ~/.qoder-cn/tmp/w1-add-outcome-arg.py：括号深度配对定位 `new …OperationAuditEntry(` 的右括号，
+  从后往前插 ", OperationAuditGateway.Outcome.ALLOWED"；每条断言"该文件新增实参次数 == 站点数"，
+  已带 outcome 的站点直接 ABORT（防重复插）。结果：2+1+3+1 = 7 处，与 grep 计数一致。
+  网关的 map()/append() 从清单里排除——读侧必须带列值，写侧必须用传入值，都不能写死。
+
+[15.3] 四条变异（~/.qoder-cn/tmp/w1-mutate-c6.py；控制台只出 ASCII、还原进 finally、与主树比字节）
+  web 模式（V2AdminReadControllerTest）：
+    D-controller-always-APPLIED                     | RED-AS-EXPECTED | restored=OK sha=9efe8ae80a75
+    E-controller-folds-unknown-into-applied         | RED-AS-EXPECTED | restored=OK sha=9efe8ae80a75
+  infra 模式（JooqOperationAuditGatewayTest）：
+    F-gateway-reads-hardcoded-allowed               | RED-AS-EXPECTED | restored=OK sha=56fe4891c471
+    H-gateway-accepts-missing-outcome               | RED-AS-EXPECTED | restored=OK sha=56fe4891c471
+  第一次写脚本时锚点里的 \n 在 CRLF 工作树上必然命中 0 次（会被判"无效"而不是"测试没抓到"）——
+  脚本现在按目标文件的实际换行符改写锚点再计数。
+
+[15.4] 一次差点收进仓库的假绿（ElTable 桩不渲染真实行）
+  第一版页面用例：给 listAuditLogs 喂三行 APPLIED/DENIED/UNKNOWN，断
+    wrapper.text()).toContain('已执行') / '被拒绝' / '结论不可考（早于 V28）'
+  跑出来：前两条"过"、第三条红。真因：src/test/mount-helper.ts:74 的 ElTable 桩渲染的是一行
+  **固定假数据**（data() 里写死的 changeType/averageScore/...），列表行的 state 根本没进 DOM；
+  而"过"的那两条命中的是**页顶说明文本里的同两个字串**。
+  ⇒ 只留那两条就得到一条永久假绿：看似在测单元格，实际在测文案。
+  处理：页面层只断页顶文案（这一层真正拥有的东西），单元格映射交给 format.spec.ts
+  （auditStateText('UNKNOWN')='结论不可考（早于 V28）'、auditStateTag('UNKNOWN')='info'、
+  auditStateTag('APPLIED')='success'）与交付层用例（jsonPath 三态）。测试注释点名这个桩。
+
+[15.5] 门禁与全量读数（隔离树 = 纯 HEAD 4fa3a1c0 + 显式 39 文件清单）
+  mvn -o test                       11 模块 1647 例 0 失败 0 错  BUILD SUCCESS
+  mvn -o -Pintegration test         真库 170 例 0 失败 5 跳过  BUILD SUCCESS（it-exit=0）
+                                    AdminReadModelIT 19/19，含 auditOutcomeIsAQueryableFactOnRealDatabase
+                                    （surefire XML 里逐条核到该用例，报告时间 10:22，本轮那一次）
+  mvn -o spotbugs:check -Pci        10 模块 0 条 + feige-platform 2 条（仍只有 AiApplicationService$AiUsagePage，
+                                    本轮新增 0 条）（spb-exit=0）
+  node scripts/v2/check-contract-sync.mjs          116 操作 / A 无断链 / 未登记差异 0 / D 52 of 57 / E 101 条对账
+  openapi-typescript --check                       退出 0（YAML 与生成类型同步）
+  packages/api-contract  vitest run                34/34
+  apps/admin  vitest run src/v2                    19 文件 238 例全绿
+  apps/admin  vue-tsc --noEmit                     干净（exit 0）
+  grep 全仓：AuditLog 视图只有 admin 用（mini-program 与共享包零命中）⇒ 枚举加值不会打到小程序侧
+
+[15.6] 契约加值的理由与替代方案（这是判断，不是补全）
+  V28 之前写入的行 outcome 是 NULL = "结论不可考"。下发端只有三条路：
+    a) 折进 APPLIED —— 就是本轮要修的原始缺陷，且违反本仓口径"缺席不得返回看起来成功的结果"；
+    b) 折进 DENIED —— 捏造一次拒绝，比 a) 更糟；
+    c) 给枚举加 UNKNOWN，并在 description 写死"不是 APPLIED 的别名、客户端不得当成已生效展示"。
+  选 c)。同时页面把它渲染成中性色（'info'）而不是 success/warning —— 颜色本身也是一种断言。
+  登记项没被"悄悄消化"：capability.ts 那条之所以删，是因为服务端已经不再说谎；
+  页顶说明换了内容而不是取消，因为 UNKNOWN 仍然需要一句解释。
+
+[15.7] 未做（不得当成已完成）
+  - 没给 GET /admin/audit-logs 加 state 筛选参数（"只查被拒的"还没有路由级能力）。
+  - AuditTrailPort.Outcome 与 OperationAuditGateway.Outcome 两个同名枚举未统一（合到 kernel/contracts 要动 12 处签名）。
+  - 真进程冒烟没跑（本轮零新路由、零新 Bean；下发层的判据是 MockMvc + 真库 IT 两级）。
+
+[16] 穷尽轮 IX（§53）：C3 的账号动作族第一次跑成真进程——首跑 3/3 红，两处红是我的用例在说谎
+     工作树：C:/Users/Admin/Desktop/.w1-c（HEAD=72b6c2e4 + 本轮 4 个文件），Docker 手动起，全程离线 -o。
+
+[16.1] 首跑（红，逐条读数）
+  命令：mvn -o -Pintegration -pl feige-bootstrap -am -Dtest=V2AdminAccountActionsE2EIT \
+              -Dsurefire.failIfNoSpecifiedTests=false test
+  注：不带 -Dsurefire.failIfNoSpecifiedTests=false 时，-am 带出的上游模块会先炸
+      "No tests matching pattern … were executed"（feige-kernel），看不到真正的读数。
+  [ERROR] Tests run: 3, Failures: 3
+    a) sessionRevocationIsGatedAndEveryDenialLeavesTrace
+       allowedRows("identity.session.revoke_all") 期望 0、实得 >0
+       → 用例缺陷：整套 E2E 共用一个容器库，只按 action 计数把别的用例算进来了。
+         这条断言的形状是"证明一次拒绝同时留下已执行行"——与产品相反，而且它会绿。
+    b) successfulRevocationWritesReceiptSessionsAndAudit
+       清单里找不到 "DENIED"
+       → 用例缺陷：从头到尾没制造过一次拒绝，却要断"三态看得见"。
+    c) moderatorRoleIsGrantedAndRevokedWithAudit
+       403 {"code":"ACCESS_DENIED","number":30001,"message":"校级管理员只能授予 STUDENT 角色，
+            管理角色须平台管理员签发"}
+       → 产品事实（反提权门禁），但它当时被我读成了"平台管理员不可达"，见 16.4。
+
+[16.2] 主代码修复：权限门禁的拒绝此前一行痕都不留
+  TenantApplicationService#grantMembership 三道门禁 + revokeSelected"自剪"门禁：只 throw、不写审计；
+  同文件下方的跨校回收分支却写 audit.deny——同一份安全语义两种写法。
+  修法：三道收进 requireGrantAllowed(...)，挡下先 audit.deny("tenant.membership.grant","account",目标账号,
+        why+目标角色/学校) 再抛原契约码（TENANT_MISMATCH / ACCESS_DENIED 与判定条件一字未动，
+        requireSchool(...).requireAcceptsWrites() 位置照旧）；"自剪"分支同址补 deny。
+
+[16.3] 复跑（绿）
+  [INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
+  [INFO] BUILD SUCCESS / EXIT=0
+  surefire 报告 mtime 2026-09-21_11:43:12（读数时距 33s，非陈旧报告）
+  三条用例逐条：successfulRevocation… 30.196s / moderatorRoleGates… 2.399s / sessionRevocation… 2.005s
+  现在钉住的事实（同一动作码的两种结论按值分开）：
+    mfa.SESSION_REVOCATION|DENIED、mfa.SESSION_REVOCATION|APPLIED、
+    identity.session.revoke_all|APPLIED、ACCOUNT_SESSIONS_REVOKE|APPLIED   ← GET /admin/audit-logs 读回
+    tenant.membership.grant|DENIED（校级签发被挡）                          ← 本轮新增的可查事实
+    tenant.membership.grant|ALLOWED + MODERATOR_GRANT|ALLOWED（平台签发成功，granted_by 即其本人）
+    tenant.membership.revoke|ALLOWED + MODERATOR_REVOKE|ALLOWED（校级回收本校版主，学生关系未被连带删除）
+    identity.session.revoke_all|DENIED（他校管理员被 TENANT_MISMATCH 挡下）
+
+[16.4] 一次否定性误判的复查路径（记下来防复用）
+  误判："V2 的 HTTP 面上没有任何登录通道能产出 isPlatformAdmin() 为真的上下文"。
+  复查：按"能力"而不是按"某条注释"再查一遍 →
+    MembershipSelection#select 过滤的是 platformWide() 的**行**（哨兵学校 0）；
+    ActiveTenant#isPlatformAdmin() 判的是**当前关系的 role**。
+    TenantIsolationTest 里 harness.managedAdmin(..., ActorRole.PLATFORM_ADMIN) 走 promoteRole(校行 role)，
+    即"某校 role=PLATFORM_ADMIN、platform_wide=0"是一个可登录、门禁认账的平台管理员。
+  真事实是两条独立的：门禁=校行 role；跨校读取=viewScope 含哨兵 0（只从平台级行取）。
+  → E2E 用 promoteToPlatformAdmin（只改 role，不动 tenant_version）把 GRANT_MODERATOR 跑成 200。
+  → 开通脚本（Task 14 红线，未动）必须按"两行装配"写，否则会交付一个过得了门禁读不到跨校清单的半吊子。
+
+[16.5] 变异（三条，各打一层；全部 RED-AS-EXPECTED 且无误伤）
+  M1 主代码：requireGrantAllowed 内 audit.deny 的动作码改成 "tenant.membership.grantX"
+     → E2E 第 3 例红：[试图提权被挡下必须留痕…] expected: 1 but was: 0；**另两例仍绿**。
+     还原证明：改前 sha1=390984c75c61996e0e6de25951ebf6e98d567821 → 还原后同值，且与主工作区同值；
+     grep -c grantX = 0。（脚本先断 sha 再断锚点命中数=1，避免改错文件/改多处）
+  M2 前端：LIVE_ACTIONS 给"回收版主"重新加 platformOnly: true
+     → vitest「校级管理员…」红：「回收版主」应当可点: expected false to be true
+  M3 前端：模板 :disabled 去掉 (action.platformOnly && !canIssueRoles)
+     → vitest 两条红（校级 + /auth/me 取不到退回最小心）
+  M4（自发出现的对照）：本轮第一次改前端时我把授予/回收**一起**按住了——M2 就是那次错误的形状。
+     真进程 E2E 把它暴露出来，纯 MockMvc/单测层看不见（这条规则不在它们的替身里）。
+
+[16.6] 假绿防线：取按钮前先断"渲染出来了"
+  第一版三条角色闸用例写的是 buttonLabelled(...)?.attributes('disabled')。
+  按钮根本没渲染时该表达式同样是 undefined → toBeUndefined() 会"过"。
+  强度如实：第一版**不是**假绿（按钮确实渲染了，断言读的是真状态），但它是一颗潜伏的空转枪——
+  处置入口一旦进 v-if 或行状态判定改一次，它就会在"没有按钮"的页面上继续报绿。
+  现在 labels() 返回列表，expectClickable/expectHeldBack 先 expect(length>0，"未渲染，断言不出任何事")
+  再断状态；"按住"断言要求**每一颗**都按住，"可点"要求**至少一颗**可点。
+
+[16.7] 其余门禁与套件（同 HEAD）
+  mvn -o -pl feige-identity -am test                → Tests run: 66, Failures: 0, Errors: 0 / EXIT=0
+  mvn -o test（全 reactor，11 模块）                → 1653 例 / 0 失败 / 0 错误 / 0 跳过，BUILD SUCCESS / EXIT=0
+  apps/admin  npx vitest run src/v2                 → 19 文件 241 例全绿（[15] 时是 238，本轮 +3）
+  apps/admin  npx vitest run src/v2/views/users     → 16 例全绿（变异期间按预期红过 1 次、2 次）
+  mvn -o -Pci -pl feige-identity,feige-bootstrap spotbugs:check → BugInstance size is 0（两模块），BUILD SUCCESS
+  未跑：契约门禁（未碰 openapi.yaml、未增删路由/查询参数，漂移棘轮不动；本轮唯一下发的新取值 UNKNOWN 在 §52 已进契约）
+  会话撤销条数口径修正：由"revoked_at IS NULL AND expires_at>now"改成与 bulkRevoke 同谓词
+        （status='ACTIVE'），并加"撤销前该数 > 0"——两边都是 0 的等式等于没断言。
+
+[16.8] 未做（不当成已完成）
+  - 平台管理员开通路径无产品实现（E2E 那行是改库造的）；V2EndToEndFixture 里"刻意不用 PLATFORM_ADMIN"
+    那句注释是本轮误读的源头，但该文件多人共用，本轮不改，事实以 §53.3 为准。
+  - GET /admin/audit-logs 仍无 state 筛选参数；两套同名 Outcome 枚举仍未统一。
+  - RESET_CREDENTIAL"下次登录强制改密"仍未装配。
+  - C4 剩余四刀（courses#keyword、users#keyword+verification、orders#bizType+state、contents#state+reviewOnly）。
+  - 真进程里仍未跑过的：版主被授予后其**内容权限**是否即时生效（跨模块，属 W4/W5 面）。
+  - Task 14–17 一条未碰；未 push。
+
+[17] 穷尽轮 X（§54）：导出这条路由第一次按契约建得出任务——九个取值五个真能导、四个 503 点名缺哪一层
+     工作树：C:/Users/Admin/Desktop/.w1-c（HEAD=5afddb6e + 本轮 6 个文件），Docker 手动起，全程离线 -o。
+
+[17.1] 缺陷形状：两套词表之间没有翻译，而 MockMvc 恰好把它藏得最好
+  契约 ExportCreateRequest.resource = [CONTENTS, USERS, ORDERS, PAYMENTS, LEDGER, VERIFICATIONS, RATINGS,
+  FEEDBACK, AUDIT_LOGS]（openapi.yaml:4749）；管理端读模型登记的 subject 是另一套小写词
+  （JooqAdminReadGateway：board/announcement/page/activity/course/rating/feedback/order/user/content）。
+  交付层 V2AdminOperationController#createExport 把请求体那个字符串**原样**当 subjectType 往下传，
+  于是任何按契约提交的请求都在读模型那侧 400「未登记主体」。
+  为什么三层测试都没挡住：唯一的既有用例是
+    when(adminQueries.createExportJob(any(), any(), any(), any(), any())).thenReturn(预造任务)
+  —— subjectType 这一格被 any() 吞掉，连 ArgumentCaptor 都没写。这条用例是 896a19a6（管理端首批 33 条
+  路由落地）写下的，也就是说它从落地那天起就在证明一个不存在的行为，而这条路今天才第一次真跑通。
+  这条缺口一直躺在 capability.ts（"零交集，任何按契约提交的取值都 400，导出任务今天建不出来"）：
+  前端早就把它按住了，服务端一直没动。
+
+[17.2] 修法
+  - resource / format / piiMode 收型成契约枚举（越域取值在类型上就 400，不再靠下游报错兜）。
+  - 五个取值映射到真实存在的 subject；四个取值 503 并点名缺的那一层，两种缺法分开写：
+      PAYMENTS / LEDGER            = 管理端读模型里根本没有这个主体；
+      VERIFICATIONS / AUDIT_LOGS   = 数据读得到，但走各自专用列表，没接进通用导出的游标口径。
+    503 而不是 400：400 会把"服务端还没有这个能力"说成"客户端提交错了"，运营就去改一个没写错的请求。
+  - piiMode 的契约默认值（MASKED）在服务端兑现，不要求客户端必须写出来；format 仍是必填。
+  - 回执的 resource 回**契约取值**而不是内部主体名（此前回的是 job.scope()，即原样字符串）。
+  - 顺带：filterSummary 从 "from=… to=…" 改成带 resource/format/piiMode 的完整事实（此前 format 收下就丢）。
+  刻意没做的四件：不补 PAYMENTS/LEDGER 的可分页主体（money 域设计，不是我这条线的顺手活）；
+  不把 AUDIT_LOGS 硬塞进通用导出（它有自己的租户与游标口径）；不给 XLSX 单独报错（那会让人误以为
+  CSV 这条路今天真能出件）；**没有**把整条路由改成 503——那会抹掉一件真在做的事
+  （遍历行数、逐行核租户、脱敏列核对、EXPORT_CREATE 审计），缺的是产物和取件口，不是路由本身。
+
+[17.3] 顺带钉出来的两条事实
+  - 导出没有 worker：runExportJob 在全仓 main 源码里零调用方（grep 实证：只有 AdminQueryService 的
+    定义处），契约也只有 POST /admin/exports、没有任何取件路由 → 202 之后 state 恒 PENDING、
+    downloadUrl 恒空。单独登记成 exports#downloadUrl，页面文案继续只说"事后取不到件"。
+  - user 主体真实被脱敏的列只有 phone（phone_hmac_index, masked=true）；PII 核对是
+    declared ⊇ actual 的**单向**包含：漏登记 400 且不留任务行，过登记不会被拦。
+    本轮只把它钉成可读事实（E2E 断言 masked_columns 原样落库 + 漏登记那发 400 点名 phone），不改判定。
+
+[17.4] 真进程 E2E 首跑 1/3 红——红因又是我的用例（如实记）
+  V2AdminExportE2EIT.contractResourceCreatesJobOnRealDatabase：row_count expected: 2 but was: 4。
+  同一所学校被类内两个用例各自注册了账号，而 JUnit 方法顺序不保证 → "共享容器 + 精确行数"的用例
+  必须每个方法独占一所学校（改成 7311/7312/7313 三所）。
+  这与 §53.1 那颗"按 action 数审计行"是同一类缺陷的第二个变体：**分母不属于这个用例，断言就不是这个用例的**。
+  复跑：Tests run: 3, Failures: 0（与 §53 的三个用例同 JVM 共容器再跑一次，仍 6/6 绿）。
+
+[17.5] 变异（四条，各打一层）
+  先记一条读数陷阱（本轮真实踩到）：带 `-Pintegration` 时 `-Dtest=V2AdminOperationControllerTest`
+  在 feige-web 里匹配 0 个用例（该 profile 把 includes 收窄成 **/*IT.java），而 Maven 照样
+  `Tests run: 0` + BUILD SUCCESS。所以 M1/M2 的交付层读数一律另跑一次**不带** -Pintegration 的命令，
+  并核对 surefire 报告里的方法名清单——"0 个用例的绿"不是绿。
+  M1 USERS("user") → USERS("USERS")（退回"不翻译"）
+     web   V2AdminOperationControllerTest：Tests run 10 / Failures 1（captor 那条 expected: "user"）
+     IT    AdminReadModelIT：Tests run 20 / Failures 1（exportResourceMappingTracksTheRealSubjectRegistry）
+     E2E   V2AdminExportE2EIT：Tests run 3 / Failures 2（202→400；漏登记那发的 400 文案不再点名 phone）
+  M2 AUDIT_LOGS 改成"有读规格"（AUDIT_LOGS("operation_audit", null)）
+     web   Failures 1（503 那条）；IT Failures 1（"Expecting code to raise a throwable"）
+     → 证明否定那一半（"确实读不到的四个"）也有牙，不是只断言了正例
+  M3 capability.ts 把 exports#AUDIT_LOGS 的 key 改名（让前端查不到登记）
+     vitest 3 条红：页面默认按住那颗按钮的理由 / 逐项同形表 / 登记表自证
+  还原：V2AdminOperationController.java sha1=9df270568d729b1051f779f8af149ccb5a880a51 变异前后同值，
+        且与主工作区同值；capability.ts 从 pristine 副本还原，grep -c AUDIT_LOGSX = 0。
+
+[17.6] 门禁与套件
+  前六条读数取自 C:/Users/Admin/Desktop/.w1-c（停在 7d9155b3 + 本轮同步的文件）：
+    mvn -o -pl feige-web -am -Dtest=V2AdminOperationControllerTest test        → 10/10 绿
+    mvn -o -Pintegration -pl feige-bootstrap -am -Dtest=AdminReadModelIT test  → 20/20 绿（真库）
+    mvn -o -Pintegration … -Dtest=V2AdminExportE2EIT,V2AdminAccountActionsE2EIT → 6/6 绿
+  最后收口换到**干净工作树 .w1-e = main HEAD 5afddb6e + 本轮 4 个文件**（`git worktree add --detach`，
+  `git status --porcelain` 只有我这 4 个文件）重跑：
+    mvn -o test                                        → 11 模块 1655 例 / 0 失败 / 0 跳过 EXIT=0
+    mvn -o -Pintegration -Dtest="V2*E2EIT,AdminReadModelIT" → 10 个类 66 例全绿 EXIT=0
+       （含身份/内容社交/资金/事件/认证闸门/两条安全 E2E——本轮新增的 DENIED 审计行与导出任务行
+         没有打乱任何共享容器的计数）
+    mvn -o -Pci -pl feige-web,feige-bootstrap spotbugs:check → BugInstance 0 / 0，BUILD SUCCESS
+  apps/admin  npx vitest run src/v2       → 19 文件 244 例全绿（audit-logs 页 10 → 13）
+  apps/admin  npx vue-tsc --noEmit        → exit 0
+  node scripts/v2/check-contract-sync.mjs → 通过（A 无断链 / 未登记差异 0 / backend OK；
+                                            D 52/57、E 101 条完成对账——本轮没加删字段，只收窄取值域）
+  node scripts/check-api-types.mjs        → 通过（574 文件，泛型参数齐）
+  用例数以 @Test 注解与 surefire 报告双向核对：web 8 → 10，IT 19 → 20（不是 grep "@Test" 的 22——
+  那里面混着 @TestInstance；"0 个用例的绿"与"注解数≠执行数"这两个坑都在这轮出现过）。
+
+[17.7] 门禁盲区（本轮补不了，写下来）
+  check-contract-sync 的 D 段对账的是"请求体有没有这个字段"，不是"这个字段允许哪些值"。
+  这次修的正是"形状对、词表错"——形状一直是好的，所以门禁一直是绿的。这类缺口今天靠
+  枚举收型 + 三层用例钉住，仍然不在静态门禁的判定面里。
+
+[17.8] 未做（不当成已完成）
+  - 导出产物与取件路由仍不存在（需要 worker + 对象存储；V2 的 evidence 端口是拒绝式实现）。
+  - PAYMENTS/LEDGER 的可分页主体、VERIFICATIONS/AUDIT_LOGS 接进导出游标口径：四条逐条在册，
+    服务端补齐就删对应登记，前端逐项放开。
+  - 过登记（声明比实际脱敏面宽）服务端不拦，本轮未改判定，只在用例里写清了这个方向性。
+  - C4 剩余四刀、RESET_CREDENTIAL、audit-logs 的 state 筛选参数、两套 Outcome 枚举、
+    §31 三条未决口径全部不变。Task 14–17 一条未碰，未 push。

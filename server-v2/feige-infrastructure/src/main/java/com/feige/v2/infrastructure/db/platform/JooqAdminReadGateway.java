@@ -226,9 +226,11 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     }
 
     @Override
-    public CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit) {
+    public CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit,
+                                   AdminFilter filter) {
         SubjectSpec spec = spec(subjectType);
-        List<AdminRow> fetched = fetch(scope, spec, subjectType, cursor, limit + 1);
+        List<AdminRow> fetched = fetch(scope, spec, subjectType, cursor, limit + 1,
+                statePredicate(spec, subjectType, filter));
         boolean hasMore = fetched.size() > limit;
         List<AdminRow> items = hasMore ? fetched.subList(0, limit) : fetched;
         String nextCursor = hasMore ? items.get(items.size() - 1).recordId().value() : null;
@@ -249,7 +251,7 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
 
     @Override
     public List<AdminRow> exportBatch(TenantScoped scope, String subjectType, PublicId cursor, int limit) {
-        return fetch(scope, spec(subjectType), subjectType, cursor, limit);
+        return fetch(scope, spec(subjectType), subjectType, cursor, limit, DSL.trueCondition());
     }
 
     @Override
@@ -329,8 +331,9 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
     }
 
     private List<AdminRow> fetch(TenantScoped scope, SubjectSpec spec, String subjectType, PublicId cursor,
-                                 int limit) {
+                                 int limit, Condition extra) {
         Condition condition = tenantPredicate(scope, spec)
+                .and(extra)
                 .and(cursor == null ? DSL.trueCondition()
                         : spec.id().greaterThan(UuidBytes.toBytes(cursor.uuid())));
         return dsl.select(spec.selectColumns())
@@ -339,6 +342,24 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 .orderBy(spec.id())
                 .limit(limit)
                 .fetch(row -> mapRow(row, spec, subjectType));
+    }
+
+    /**
+     * state 过滤只在"这一列真的存在"时才可下推。登记表里有两种非列的 state 投影：
+     * {@code NO_STATE}（course / course_material 表上没有该列，投影的是常量 "-"）与
+     * {@code BOARD_STATE}（board 由 active 位推导）。两者都不是可按值筛的事实，
+     * 所以拿到非空 state 时抛错，而不是收下参数返回全量。
+     */
+    private static Condition statePredicate(SubjectSpec spec, String subjectType, AdminFilter filter) {
+        String wanted = filter == null ? null : filter.state();
+        if (wanted == null || wanted.isBlank()) {
+            return DSL.trueCondition();
+        }
+        if (spec.state() != F_STATE) {
+            throw ErrorCode.VALIDATION_FAILED.of("subject " + subjectType
+                    + " 的 state 不是真实列（推导值或占位值），不能按值过滤；要筛请先给它一列事实源");
+        }
+        return F_STATE.eq(wanted.trim());
     }
 
     /** 租户收窄：非跨校时领域已保证 filter == {tenantId}；跨校是显式授权集合（端口 record 校验）。 */

@@ -1,32 +1,42 @@
-# node scripts/v2/recovery-drill.mjs —— 原始输出归档
-# 主机: Windows 10.0.26200 / Docker Desktop 29.8.0 / node 26.4.0（脚本本身）+ JDK 21 + Maven（子进程）
-# 工作树 HEAD: 3bc21571（含并行会话已合并的 V21~V25 迁移）
-# 结论: 45 条断言全绿, 退出码 0, 耗时约 6 分钟; 期间 RabbitMQ 首启崩退 2 次均由脚本自愈重试接住
+# node scripts/v2/recovery-drill.mjs —— 原始输出归档（第四次全量复跑；替换 HEAD=ce47bed2 那一版）
+# 主机: Windows 10.0.26200 / Docker Desktop 29.8.0 / node（脚本本身）+ JDK 21 + Maven（子进程）
+# 工作树 HEAD: c65fe29c（在独立 worktree ../w8-cards 里跑，主工作树未被改写）
+# 为什么要重跑：上一版证据的"输入未变"前提又失效了——演练输入里**迁移这一类再次动了**：
+#   V28（W1 的 4fa3a1c0，给 operation_audit 补 outcome 列）落在 db/migration 下，
+#   本轮断言"迁移文件应用成功数"= 28（上一版 27）。
+#   判据本身：git log --oneline ce47bed2..c65fe29c --
+#     server-v2/feige-bootstrap/src/main/resources/db/migration scripts/v2/backup-v2.sh docker-v2/rabbitmq docker-v2/redis
+#   只点名出一个提交，且迁移目录里只新增两个文件：V28__operation_audit_outcome.sql 与其 rollback/U28__…。
+#   备份脚本、rabbitmq 拓扑、redis.conf 三类输入与上一版逐字相同。
+#   库内基表数仍是 110（V28 是加列不是加表），这一格**没有**变，别读成"结构又长了一批"。
+# 结论: 45 条断言全绿, 退出码 0; RabbitMQ 两次首启崩退（本机 .erlang.cookie eacces）由脚本自愈重试接住
+#   （日志里那两行 "! 首启未就绪…" 就是它自己记账的那两次，不是被忽略的告警）。
+# 与上一版的差异: 迁移数 27→28 由断言"迁移文件应用成功数"如实反映；其余判据未改。
+docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-Tk52s4
 
-docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-q7gJsz
-
-[36m▶ D1 建演练库并打满迁移（容器 w8dr-mysql-20260920T215654Z）[0m
+[36m▶ D1 建演练库并打满迁移（容器 w8dr-mysql-20260921T023517Z）[0m
   ✓ binlog/GTID 前置条件 = 1/ON/ROW
-  ✓ 迁移文件应用成功数 = 25
+  ✓ 迁移文件应用成功数 = 28
   ✓ 库内基表数 = 110
   ✓ 基线行数 = 5
 
 [36m▶ D1 跑 backup-v2.sh 产出全量 + PITR 锚点[0m
-  [33m! docker exec 退出码 3: [21:57:12] 备份开始：127.0.0.1:3306/feige_campus_v2 -> /tmp/backup/v2/full-20260920T215712Z.sql.gz
-[21:57:12] PITR 锚点：GTID 集 31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-181（重放时用 --exclude-gtids 取它）
-[21:57:12] 全量完成：33126 字节 / 110 张表 sha256=c2defa764ac6f9bcd0c555d68af0f9ff0ff6b7ff095ff191df6680693b6a989a
-[21:57:12] 结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份
+  [33m! docker exec 退出码 3: p/backup/v2/full-20260921T023534Z.sql.gz
+[02:35:34] PITR 锚点：GTID 集 1545b1c9-b565-11f1-849a-9e3eb64ea286:1-184（增量段从它之后开始；有 mysqlbinlog 就 --exclude-gtids 取它，
+[02:35:35]   没有则在恢复实例上 START REPLICA UNTIL SQL_AFTER_GTIDS='<事故前一刻>'——见 V2-RECOVERY-DRILL.md）
+[02:35:35] 全量完成：33369 字节 / 110 张表 sha256=53a97cab914be743a4a04fba7e98dcaac9d1f425b59344fae81c08627f431760
+[02:35:35] 结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份
 [0m
   ✓ 未上传跨故障域时的退出码 = 3
-  ✓ 全量产物字节数 = 33126
+  ✓ 全量产物字节数 = 33369
   ✓ dump 内 CREATE TABLE 条数 = 110
   ✓ dump 内 school 基线 INSERT = 1
   ✓ sha256 与产物一致 = true
-  ✓ PITR 锚点（dump 自带的 GTID 集） = 31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-181
+  ✓ PITR 锚点（dump 自带的 GTID 集） = 1545b1c9-b565-11f1-849a-9e3eb64ea286:1-184
   · 位点文件全文:
-      gtid=31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-181
-      pre_dump_binlog_file=mysql-bin.000003 pre_dump_binlog_pos=157197
-      pitr_gtid_purged=31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-181
+      gtid=1545b1c9-b565-11f1-849a-9e3eb64ea286:1-184
+      pre_dump_binlog_file=mysql-bin.000003 pre_dump_binlog_pos=158462
+      pitr_gtid_purged=1545b1c9-b565-11f1-849a-9e3eb64ea286:1-184
 
 [36m▶ D1 变异检验：让 mysqldump 失败，确认脚本不再产出"看起来完整"的备份[0m
   [33m! docker exec 退出码 4:  Warning: A partial dump from a server that has GTIDs will by default include the GTIDs of all transactions, even those that changed suppressed parts of the database. If you don't want to restore GTIDs, pass --set-gtid-purged=OFF. To make a complete dump, pass --all-databases --triggers --routines --events.  mysqldump: Got error: 1049: Unknown database 'no_such_db_w8' when selecting the database 
@@ -35,19 +45,19 @@ docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-q
   ✓ 失败轮次不留半成品产物 = 0
 
 [36m▶ D2 备份之后继续写，然后人为删库（模拟误操作/误删）[0m
-  ✓ 误删前的 GTID 集 = 31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-182
+  ✓ 误删前的 GTID 集 = 1545b1c9-b565-11f1-849a-9e3eb64ea286:1-185
   ✓ 事故行数 = 0
-  ✓ 重放集合（含增量、排除锚点与事故） = 31d97cfa-b53e-11f1-ad32-8a37371c8dee:182
-  · 锚点=31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-181
-  · 事故前一刻=31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-182
-  · 事故后=31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-183
-  · 将要重放=31d97cfa-b53e-11f1-ad32-8a37371c8dee:182
+  ✓ 重放集合（含增量、排除锚点与事故） = 1545b1c9-b565-11f1-849a-9e3eb64ea286:185
+  · 锚点=1545b1c9-b565-11f1-849a-9e3eb64ea286:1-184
+  · 事故前一刻=1545b1c9-b565-11f1-849a-9e3eb64ea286:1-185
+  · 事故后=1545b1c9-b565-11f1-849a-9e3eb64ea286:1-186
+  · 将要重放=1545b1c9-b565-11f1-849a-9e3eb64ea286:185
 
 [36m▶ D1+D2 在全新实例上恢复：全量导入 → GTID 复制追到事故前一刻[0m
   ✓ 全量导入退出码 = 0
   ✓ 恢复后行数（只到全量时刻） = 5
   ✓ dump 自带锚点已被恢复实例接受 = 1
-  · 恢复实例 gtid_executed = 31d97cfa-b53e-11f1-ad32-8a37371c8dee:1-181, 3d3e6680-b53e-11f1-92e8-622cfb91b6dc:1-5
+  · 恢复实例 gtid_executed = 1545b1c9-b565-11f1-849a-9e3eb64ea286:1-184, 20865bb8-b565-11f1-9e57-f265fdfac3fd:1-5
   · 恢复实例里的 mysqlbinlog：MISSING（缺失即为本轮改走 GTID 复制的原因）
   ✓ 镜像内 mysqlbinlog 可用性被如实登记 = true
   ✓ 源实例容器 IP（恢复实例要连的地址） = 172.17.0.4
@@ -57,7 +67,7 @@ docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-q
 [36m▶ D2 反证：不加 UNTIL 继续追平，事故会被原样重放一遍[0m
   ✓ 追平到事故后的行数（8 → 0，事故被重放） = 0
 
-[36m▶ D3 Redis：AOF 跨重启存活、RDB 按设计不存在（容器 w8dr-redis-20260920T215654Z）[0m
+[36m▶ D3 Redis：AOF 跨重启存活、RDB 按设计不存在（容器 w8dr-redis-20260921T023517Z）[0m
   ✓ 写入后的 dbsize = 52
   ✓ appendonly 开关（恢复依据） = appendonly yes 
   ✓ 重启后 dbsize（AOF 重放） = 52
@@ -66,7 +76,7 @@ docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-q
 
   ✓ 手工 FLUSHALL = ERR unknown command 'FLUSHALL', with args beginning with:
 
-[36m▶ D4 RabbitMQ：仓库 definitions.json 能否单独撑起拓扑（容器 w8dr-rabbit-a-20260920T215654Z）[0m
+[36m▶ D4 RabbitMQ：仓库 definitions.json 能否单独撑起拓扑（容器 w8dr-rabbit-a-20260921T023517Z）[0m
   [33m! 首启未就绪（本机 Docker Desktop 上偶发 .erlang.cookie eacces 崩溃），按事实重启一次再判[0m
   ✓ definitions.json 重建出的队列数 = 16
   ✓ money 队列存在（资金不被通知阻塞的前提） = true
@@ -93,4 +103,3 @@ docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-q
   ✓ 重建后 search 队列真的收到了这条消息 = 1
 
 [32m全部断言通过[0m —— 演练退出码 0
-exit=0

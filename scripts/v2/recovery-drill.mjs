@@ -13,7 +13,10 @@
  * 用法：
  *   node scripts/v2/recovery-drill.mjs                # 全跑，跑完清理容器
  *   node scripts/v2/recovery-drill.mjs --keep         # 保留容器与产物目录，便于人工接手排查
- *   node scripts/v2/recovery-drill.mjs --only=D1,D2   # 只跑指定段
+ *   node scripts/v2/recovery-drill.mjs --only=D3,D4     # 只跑指定段
+ *
+ * 注意 D1/D2 共用同一个 MySQL 段（全量与 PITR 建在同一对实例上才有可比性）：
+ * --only=D1 会把 D2 的"反证：追平到事故后"一起跑掉，这不是漏跑而是刻意合并。
  *
  * 退出码：0=全部通过；1=有断言失败；2=环境不满足（docker 不可用等）。
  */
@@ -465,8 +468,15 @@ function rabbitDrill() {
     check('补号之后新节点可以按绑定路由（重建闭环）',
         adm(C2, 'publish exchange=feige.v2.exchange routing_key=feige.v2.search.queue payload=routed-after-rebuild').includes('Message published'),
         v => v === true, '按 feige.v2.search.# 绑定投得进去');
-    sleep(1500);
-    check('重建后 search 队列真的收到了这条消息', depthOf(C2)['feige.v2.search.queue'], v => v === 1, '1');
+    // quorum 队列的 messages 统计是最终一致的，冷启动节点上 1.5s 内常常还是 0——
+    // 本文件另外两处深度判据（money 重启前后）都用了 waitFor，这里先前只 sleep 固定时长，
+    // 于是同一条演练会随机出红（实测复现：44 ✓ / 1 ✗，期望 1 实得 0）。改成等收敛再判死。
+    const converged = waitFor(() => depthOf(C2)['feige.v2.search.queue'] === 1,
+        '重建后 search 队列统计收敛', 20);
+    check('重建后 search 队列真的收到了这条消息',
+        converged ? depthOf(C2)['feige.v2.search.queue'] : `0（等 40s 仍未收敛）`,
+        v => v === 1,
+        '1 —— 若超时仍为 0，说明消息根本没按绑定路由，那才是拓扑缺陷而不是统计滞后');
     return [C1, C2];
 }
 

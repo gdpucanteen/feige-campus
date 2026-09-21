@@ -47,14 +47,28 @@ public final class AdminAuditService {
     /**
      * 敏感动作目录：管理员"代人处置"的那一类动作，取值直接成为 {@code operation_audit.action}。
      *
-     * <p>它<b>就是</b> {@code operation_audit.action} 的值域：全仓七个写入点（本类的 {@link #record}、
+     * <p><b>它是"平台侧那个写入者"的值域，不是整张表的值域</b>（§38 我把它写成"就是值域"，那句话过头了，本轮改成实测）：
+     * 同一列里还躺着第二套词汇——身份/领域侧经 {@code AuditTrailPort} → {@code JooqAuditTrail} 直插
+     * {@code operation_audit}，动作码是<b>点号小写</b>（主代码实测 22 种 / 30 处写入点，其中 2 处是
+     * {@code SystemActorFact} 走 {@code security_event}，其余 28 处与本平台目录同写一列：{@code identity.account.ban}、
+     * {@code tenant.membership.revoke}、{@code verification.queue} …），另有 {@code AdminMfaService} 拼出的
+     * {@code mfa.<高风险动作名>}（4 处，随 {@code HighRiskAction} 的 6 个取值展开）。全仓七个写入点（本类的 {@link #record}、
      * {@code AdminQueryService} 三处、{@code OperationApplicationService} 的私有 helper 六个动作、
      * {@code ModerationApplicationService} 两处）的动作码形参都是本枚举，编译器不再放行游离字符串。
      * 收口前不是这样——目录外躺着 10 个码，其中 {@code AD_SLOT_*} 的 targetType 被
      * {@code action.split("_")[0]} 切成 "AD"，跨校导出拼出过 {@code CROSS_TENANT_导出}
      * （按 action 精确匹配的审计查询查不到这种码）。另三个服务是"业务动作自带留痕"，
-     * 不走本类的审批引用/理由门槛，但<b>新增动作先在这里登记</b>，别再造一个游离码；
-     * 码的形状（大写下划线、≤64）由 {@code JooqOperationAuditGateway#requireActionCode} 在写侧守住。
+     * 不走本类的审批引用/理由门槛，但<b>管理员强动作先在这里登记</b>，别再造一个游离码；
+     * 码的形状（大写下划线、≤64）由 {@code JooqOperationAuditGateway#requireActionCode} 守住，但要说清：
+     * <b>那道闸挂在这一个写入者上，不挂在整个表上</b>——把它挪到公共路径会当场打断上面那批身份写入点
+     * （28 处静态码 + 4 处 {@code mfa.<动作名>} 动态拼接）。
+     * 两个直接后果：① {@code GET /admin/audit-logs?action=} 是精确匹配，按目录码查不到身份侧那些点号行；
+     * ② {@code AuditTrailPort.AuditFact} 带 {@code outcome}（ALLOWED/DENIED），该表到 V27 为止<b>没有这一列</b>，
+     * 主代码 11 处 {@code audit.deny(...)} 写进去的"被拒"因此与放行行结构上不可区分——
+     * {@code mfa.<动作名>} 与 {@code mfa.enrollment.confirm} 更是<b>同一个动作码既写拒绝又写通过</b>，只能靠 reason
+     * 文案读。V28 补了这列、{@code JooqAuditTrail} 写值，读侧也把它下发成契约的
+     * {@code AuditLog.state}（ALLOWED→APPLIED / DENIED→DENIED / 列为 NULL→UNKNOWN）——台账 §49 收写侧、§52 收读侧。
+     * 仍然没做的一件事：{@code /admin/audit-logs} 没有 {@code state} 筛选参数，"只查被拒的"还做不到。
      *
      * <p><b>{@code requiresApproval} 只标在资金类动作上，这是按契约定的而不是按"看着严重"定的</b>：
      * 全仓契约请求体里只有一个审批引用字段（{@code openapi.yaml} 全文 {@code approvalId} 命中 1 处、
@@ -85,6 +99,12 @@ public final class AdminAuditService {
         ACCOUNT_BAN(false),
         /** 账号解封 */
         ACCOUNT_ENABLE(false),
+        /** 管理员吊销某账号的全部设备会话 */
+        ACCOUNT_SESSIONS_REVOKE(false),
+        /** 授予版主角色 */
+        MODERATOR_GRANT(false),
+        /** 回收版主角色 */
+        MODERATOR_REVOKE(false),
         /** 学生认证审核通过 */
         VERIFICATION_APPROVE(false),
         /** 学生认证审核驳回 */
@@ -177,7 +197,7 @@ public final class AdminAuditService {
         OperationAuditGateway.OperationAuditEntry entry = new OperationAuditGateway.OperationAuditEntry(
                 PublicId.random(), auditTenantId, tenant.actorId(), tenant.role(), action.actionCode(),
                 targetType, targetId, beforeSummary, afterSummary, reason.trim(), approvalRef, traceId,
-                ipPrefix(rawIp), now);
+                ipPrefix(rawIp), now, OperationAuditGateway.Outcome.ALLOWED);
         audit.append(entry);
         return entry;
     }

@@ -314,7 +314,7 @@ public final class OperationApplicationService {
                        PublicId targetId, String before, String after, String reason) {
         audit.append(new OperationAuditGateway.OperationAuditEntry(PublicId.random(), tenant.tenantId(),
                 tenant.actorId(), tenant.role(), action.actionCode(), targetType, targetId, before, after, reason,
-                null, null, null, time.now()));
+                null, null, null, time.now(), OperationAuditGateway.Outcome.ALLOWED));
     }
 
     private static void requirePaging(int limit) {

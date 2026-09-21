@@ -13,6 +13,7 @@ import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.platform.port.OperationAuditGateway.AuditFilter;
 import com.feige.v2.platform.port.OperationAuditGateway.OperationAuditEntry;
 import org.jooq.Field;
@@ -47,9 +48,10 @@ class JooqOperationAuditGatewayTest {
     private static final Field<String> IP_PREFIX = field(name("ip_prefix"), String.class);
     private static final Field<java.time.LocalDateTime> OCCURRED_AT =
             field(name("occurred_at"), java.time.LocalDateTime.class);
+    private static final Field<String> OUTCOME = field(name("outcome"), String.class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, ACTOR_ID, ACTOR_ROLE, ACTION, TARGET_TYPE,
-            TARGET_ID, BEFORE_SUMMARY, AFTER_SUMMARY, REASON, APPROVAL_REF, TRACE_ID, IP_PREFIX,
+            TARGET_ID, OUTCOME, BEFORE_SUMMARY, AFTER_SUMMARY, REASON, APPROVAL_REF, TRACE_ID, IP_PREFIX,
             OCCURRED_AT};
 
     private static final Function<String, byte[]> BYTES =
@@ -80,10 +82,16 @@ class JooqOperationAuditGatewayTest {
     }
 
     private Object[] row(OperationAuditEntry source) {
+        return rowWithOutcome(source, source.outcome() == null ? null : source.outcome().name());
+    }
+
+    /** 允许把 outcome 那一格换成任意列值：历史行的 NULL 与"库里躺着不认识的值"都要照读。 */
+    private Object[] rowWithOutcome(OperationAuditEntry source, String rawOutcome) {
         return new Object[] {BYTES.apply(source.id().value()), source.tenantId(),
                 BYTES.apply(source.actorId().value()), source.actorRole().name(), source.action(),
                 source.targetType(),
                 source.targetId() == null ? null : source.targetId().value(),
+                rawOutcome,
                 cipher.encrypt("调整前余额 100", "operation_audit:" + source.id().value() + ":before"),
                 cipher.encrypt("调整后余额 0", "operation_audit:" + source.id().value() + ":after"),
                 source.reason(), source.approvalRef(), source.traceId(), source.ipPrefix(),
@@ -126,6 +134,36 @@ class JooqOperationAuditGatewayTest {
         assertThat(gateway.findById(entryId).orElseThrow().action())
                 .as("历史行照读：审计表不允许有「格式不合就查不出来」这种第二种缺口")
                 .isEqualTo("CROSS_TENANT_导出");
+    }
+
+    @Test
+    @DisplayName("outcome 三态照读：ALLOWED 原样、V28 之前的 NULL 保持 NULL、库里躺着不认识的值也判不可考")
+    void outcomeReadsBackAsThreeStates() {
+        db.enqueueRows(ROW, rowWithOutcome(entry(), "ALLOWED"));
+        assertThat(gateway.findById(entryId).orElseThrow().outcome())
+                .isEqualTo(OperationAuditGateway.Outcome.ALLOWED);
+
+        db.enqueueRows(ROW, rowWithOutcome(entry(), null));
+        assertThat(gateway.findById(entryId).orElseThrow().outcome())
+                .as("NULL 必须是 NULL：读成 ALLOWED 就等于替一次可能被拒的动作出具\"已执行\"")
+                .isNull();
+
+        db.enqueueRows(ROW, rowWithOutcome(entry(), "APPLIED"));
+        assertThat(gateway.findById(entryId).orElseThrow().outcome())
+                .as("不认识的值降级成\"不可考\"而不是抛错——审计表没有\"读不出来\"这个选项")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("写侧不许漏结论：outcome 为 null 的收据写不进去（缺默认值的构造点会被当场逮）")
+    void appendRejectsEntryWithoutOutcome() {
+        OperationAuditEntry noOutcome = new OperationAuditEntry(entryId, 7L, actorId, ActorRole.SCHOOL_ADMIN,
+                "FORCE_REFUND", "payment_order", PublicId.random(), null, null, "理由", null,
+                "trace-abc", "10.1.2", T0, null);
+
+        assertThatThrownBy(() -> gateway.append(noOutcome))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThat(db.executed()).as("拒绝发生在打库之前").isEmpty();
     }
 
     @Test
