@@ -9,12 +9,11 @@
 ## 0 · 运行时身份（读数只在下面这个树上成立）
 
 ```
-lane 工作树  C:/Users/Admin/AppData/Local/fg-L7-campus   基线 6f1a61a5   分支 qoder/L7-0921
-campus 主树  C:/Users/Admin/Desktop/feige-campus         75a9b38e   codex/v2-foundation
+lane 工作树  C:/Users/Admin/AppData/Local/fg-L7-campus   基线 39eb83c1（并入主树 63117d2e 之后）   分支 qoder/L7-0921
+campus 主树  C:/Users/Admin/Desktop/feige-campus         codex/v2-foundation
 ```
 
-`6f1a61a5` 是 `75a9b38e` 的祖先（`git merge-base --is-ancestor` 为真）⇒ 我复核期间主树又前进了。
-**本文所有坐标都在 `6f1a61a5` 上重新 `grep` 命中过一次**（不是引用上一轮结论）；动作者若在更新的树上做，先按 §6 的命令重跑一遍点名，别照抄行号。
+**本文每一处坐标都由 `node audit-evidence/VC-160/probe-handoff-coordinates.cjs` 当场复核**（39 处"文件:行号 ⇒ 那一行必须含指定文本"，失效即 exit 1）。第一版写在 `6f1a61a5` 上，并入 `63117d2e` 后该探针立刻点掉 4 处漂移：admin 客户端 4 个未解析点从 `437/795/800/807` 挪到 `454/819/824/831`、`capability.ts` 四条 boards/activities 条目整体上移、登记清单从 31 条缩到 27 条、`application.yml` 端口行 73→74。**这就是"别照抄行号"的实跑理由**；动作者在自己树上先跑这个探针，它说什么就是什么。
 
 门禁读数（`node scripts/v2/check-contract-sync.mjs`，exit 0，problems 0）：
 
@@ -38,7 +37,7 @@ E 响应体字段：OK —— 该比 107、比了 101、6 条未判分，漂移 
 
 | 契约路由 | Java 返回类型 | 声明位置 |
 |---|---|---|
-| `POST /api/v2/auth/password` | `IdentityApplicationService.PasswordChangeResult` | `server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/IdentityApplicationService.java:582` |
+| `POST /api/v2/auth/password` | `IdentityApplicationService.PasswordChangeResult` | `server-v2/feige-identity/src/main/java/com/feige/v2/identity/application/IdentityApplicationService.java:636` |
 | `GET /api/v2/auth/me` | `StudentVerificationApplicationService.CurrentProfile` | 同上目录 `StudentVerificationApplicationService.java:384` |
 
 出口在 `AuthController.java:291` / `:300`（`com.feige.v2.web` 包内，C/D/E 共用的 `SHAPE_ROOT` 之内），但**返回的记录类型定义在 `feige-identity` 模块**，门禁按类型名去 `SHAPE_ROOT` 找记录声明找不到，只能判"未判分"——不是判"一致"。
@@ -61,18 +60,18 @@ E 响应体字段：OK —— 该比 107、比了 101、6 条未判分，漂移 
 |---|---|---|
 | `POST /api/v2/payments`（201 `PaymentOrder`） | `money/V2PaymentController.java:145-147`（`@ResponseStatus(CREATED)` 后 `public void`） | 认证+参数校验后抛 `CAPABILITY_NOT_CONFIGURED` = **503 / code 10008 / retryable=false** |
 | `GET /api/v2/reconciliation/runs/{date}`（200 `ReconciliationRun`） | `money/V2ReconciliationController.java:62-63` `public void` | 同上 |
-| `POST /api/v2/admin/boards`（201 `Board`） | `admin/V2AdminOperationController.java:172-173` `public void` | 同上 |
-| `POST /api/v2/admin/activities`（201 `Activity`） | 同文件 `:180-181` `public void` | 同上 |
+| `POST /api/v2/admin/boards`（201 `Board`） | `admin/V2AdminOperationController.java:246-247` `public void` | 同上 |
+| `POST /api/v2/admin/activities`（201 `Activity`） | 同文件 `:254-255` `public void` | 同上 |
 
 四条都有类注释/方法注释写明"显式拒绝而不是伪造 201"，我核到 `ErrorCode.java:27`：`CAPABILITY_NOT_CONFIGURED(10_008, 503, "该能力未在当前环境配置，请联系管理员", false)`。
-前端面：**只有 boards / activities 两条在 `apps/admin/src/v2/views/shared/capability.ts` 登记了"新建恒 503"提示**（POST 板块 `:79-84`、POST 活动 `:91-96`，被 `views/boards/index.vue`、`views/activities/index.vue` 消费）；`POST /payments` 与 `GET /reconciliation/runs/{date}` 不在这 31 条清单里。
+前端面：**只有 boards / activities 两条在 `apps/admin/src/v2/views/shared/capability.ts` 登记了"新建恒 503"提示**（POST 板块 `:66-71`、POST 活动 `:78-83`，被 `views/boards/index.vue`、`views/activities/index.vue` 消费）；`POST /payments` 与 `GET /reconciliation/runs/{date}` 不在这份清单里（现跑 27 条；并入 `63117d2e` 之前是 31 条，那 4 条是别的泳道并掉的 state 类条目）。
 
 **归属**：L6（money / admin 用例装配）。
 **建议动作**：这四条里真正需要拍板的只有一件——**长期不做**还是**待装配**。
 - 待装配：现在这样就行，E 段"未判分"是工具的诚实边界，装配完返回 `*View` 记录后自动纳入对账；
 - 长期不做：契约侧应把 2xx 声明改掉（只留 5xx 语义或整条删除），否则 `components['schemas']['PaymentOrder']` 会一直作为"前端可以 expect 的成功形状"存在，而它永远不会出现。
 **为什么 L7 不动手**：改契约 = 动 `packages/api-contract/openapi.yaml` 与生成物，要连带 `packages/api-contract/tests/generated-sync.spec.ts`（VC-166 刚给它钉过 per-test 超时）和 `apps/admin` + `apps/mini-program` 两侧 typecheck；改 handler = `server-v2/**`。两块都不是 L7 写域。
-**顺带**：`capability.ts:85-90`、`:97-102` 还登记着 `GET /api/v2/admin/boards`、`GET /api/v2/admin/activities` **"在服务端必然 500"**（投影引用 `board.created_at`/`activity.created_at`，而 V1~V23 迁移里这两张表没有该列，真进程复现过）。这条比上面四条严重（500 不是 503），且**不在我这轮的点名输出里**——它的归属也是 L6/L8，此处只做交叉指引，别当成已处理。
+**顺带**：`capability.ts:72-77`、`:84-89` 还登记着 `GET /api/v2/admin/boards`、`GET /api/v2/admin/activities` **"在服务端必然 500"**（投影引用 `board.created_at`/`activity.created_at`，而 V1~V23 迁移里这两张表没有该列，真进程复现过）。这条比上面四条严重（500 不是 503），且**不在我这轮的点名输出里**——它的归属也是 L6/L8，此处只做交叉指引，别当成已处理。
 
 ---
 
@@ -88,7 +87,7 @@ D 段点名的 5 条未对账里，有 2 条的理由不是"豁免"而是"后端
 我这轮另外查出 `CONTRACT_ONLY_WITH_REASON`（`check-contract-sync.mjs:105-111`）里"登记未调用"的另 2 条也没有实现：
 
 - `GET /api/v2/ws/chat`、`GET /api/v2/sse/remind`：`server-v2` 的 main 源里按**能力**查过一遍，零命中 —— `SseEmitter`、`@ServerEndpoint`、`TextWebSocketHandler`、`WebSocketHandler`、`addHandler`、`HandshakeInterceptor`、`ServerSentEvent`、`Flux<`、`TEXT_EVENT_STREAM` 全部 0 处（`feige-web/pom.xml:61` 引了 `spring-boot-starter-websocket`，但没有端点）。
-- 唯一的 `/ws/chat` 客户端在 **V1 树**：`apps/mini-program/src/composables/useChatWebSocket.ts:164` → `httpToWsUrl(BASE_URL, '/ws/chat')`，而 `BASE_URL` 缺省 `http://localhost:8082` = V1 口（V2 本机缺省 8092，见 `feige-bootstrap/.../application.yml:70-73`）。**它不是契约 `GET /api/v2/ws/chat` 的实现或消费者。**
+- 唯一的 `/ws/chat` 客户端在 **V1 树**：`apps/mini-program/src/composables/useChatWebSocket.ts:164` → `httpToWsUrl(BASE_URL, '/ws/chat')`，而 `BASE_URL` 缺省 `http://localhost:8082` = V1 口（V2 本机缺省 8092，见 `feige-bootstrap/.../application.yml:70-74`）。**它不是契约 `GET /api/v2/ws/chat` 的实现或消费者。**
 
 ⇒ 登记项的理由文本"由 ws 通道实现使用 / 由 EventSource 使用"目前**描述的是一个还不存在的东西**。这不是假绿（门禁没说过它存在），但它是"读清单的人会当成已实现"的那种文档债。
 
@@ -101,10 +100,10 @@ D 段点名的 5 条未对账里，有 2 条的理由不是"豁免"而是"后端
 
 ## 3 · H-3｜A 段 8 处未解析：我判过了，**不需要任何人接线**
 
-8 处全部在两个传输层客户端里，形态是 `apiClient.get(this.path)` / `(path)` 这种**转发器**，静态解析不出具体路由（上限棘轮 `CLIENT_UNRESOLVED_MAXIMUM = 8` 已钉在 `check-contract-sync.mjs`，只能收紧）：
+8 处全部在两个传输层客户端里，形态是 `apiClient.get(this.path)` / `(path)` 这种**转发器**，静态解析不出具体路由（上限棘轮 `CLIENT_UNRESOLVED_MAXIMUM = 8` 已钉在 `check-contract-sync.mjs`，只能收紧）。**这 8 条由门禁当场点名**（行号随合并会挪，以下为 `39eb83c1` 上的读数）：
 
 ```
-apps/admin/src/v2/api/client.ts:437, :795, :800, :807
+apps/admin/src/v2/api/client.ts:454, :819, :824, :831
 apps/mini-program/src/v2/services/api/client.ts:436, :769, :773, :780
 ```
 
@@ -123,7 +122,7 @@ H-2 里 `admin.ts:189` 那条暴露了**我这把量具的**形状覆盖缺口�
 path: 描述符 9 处 / url: 描述符 5 处 / fetch( 3 处 —— 合计 17 处
 其中落在客户端内部（类型声明、spec.path 转发、resolvePath 拼 URL）15 处 = 与 H-3 同源，属正常
 真正在业务代码里的 1 处 = apps/admin/src/v2/api/admin.ts:191（aiMessages）
-（capability.ts:89/:101 的 2 处 `fetch(` 命中是字符串里 jOOQ 的 .fetch()，不是网络调用 —— 正则假阳性，别照抄）
+（capability.ts:76/:88 的 2 处 `fetch(` 命中是字符串里 jOOQ 的 .fetch()，不是网络调用 —— 正则假阳性，别照抄）
 ```
 
 我**没有**在扩大识别形态后直接判红。理由跟下面 §5 的扫描根宽化实验是同一个口径：**能让共享分支变红的改动得是全域决定**，不是 L7 单方面抬判据。我这边下一步是把这 17 处从"看不见"变成"点名可见"（打印 + 分母闭合），红判据留给 L6/L8 清完 H-2 之后再抬 —— 这件事我自己做，不需要谁配合，只是它落在 VC-160 这张已闭卡的同一把量具上，所以在本文件登记而不是另立卡。
@@ -138,26 +137,26 @@ path: 描述符 9 处 / url: 描述符 5 处 / fetch( 3 处 —— 合计 17 处
 
 | 段 | 现根 | 宽根 |
 |---|---|---|
-| C 线格式 | 43 文件 / 151 记录 / 命中 0 | 839 文件 / 601 记录 / **命中 141** |
+| C 线格式 | 43 文件 / 151 记录 / 命中 0 | 851 文件 / 605 记录 / **命中 142** |
 | D 请求体 | 52/57 | 52/57（未变） |
 | E 响应体 | 该比 107、比了 101、未判分 6、漂移 0 | 该比 107、**比了 103**、未判分 **4**、漂移 0 |
 
 - 收益精确：**未判分 6→4，回收的两条正是 H-1a 的 `auth/password` 与 `auth/me`**，且这两条我人工比对过是无漂移 ⇒ 宽根不会带来新红。
-- 代价：**141 条 `TENANT_ID_WIRE_TYPE` 判红**（exit 1），按位置分账 `src/main` 136 条 / `src/test` 5 条。
-- **这 141 条不等于 141 个 bug**（拍板前必须知道）：C 段规则的口径写在 `check-contract-sync.mjs:669`——"**视图记录**里出现 `long tenantId` / `Long tenantId` 即为漂移（用 `V2Wire.tenant` 转）"，它管的是**出到响应里的形状**。宽根会把应用服务的**命令入参记录**一起纳入，而那些 `long tenantId` 本来就在域内、不过线。
+- 代价：**142 条 `TENANT_ID_WIRE_TYPE` 判红**（exit 1），按位置分账 `src/main` 137 条 / `src/test` 5 条。
+- **这 142 条不等于 142 个 bug**（拍板前必须知道）：C 段规则的口径写在 `check-contract-sync.mjs:669`——"**视图记录**里出现 `long tenantId` / `Long tenantId` 即为漂移（用 `V2Wire.tenant` 转）"，它管的是**出到响应里的形状**。宽根会把应用服务的**命令入参记录**一起纳入，而那些 `long tenantId` 本来就在域内、不过线。
   例：`server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:111`（`PlaceErrandOrder`）、`:124`（`PaymentSucceededNotice`）、`:131`（`AcceptErrand`）、`:134`、`:138`、`:142` —— 全是命令/通知入参，不是响应视图。
-  ⇒ 宽根要连带决定"C 段对命令入参适不适用"，否则第一次跑就制造 141 条待解释的红。**这一层判断是 L6/L8 的领域口径，我没有替它们判。**
-- 结论：**宽根是 lane 级口径决定**（要 L6/L8 + L1 认下这 141 条的处置节奏），L7 不单方面改；本文只交读数。谁决定做，请连带决定 `--selftest` 的样本会不会因分母变化而失效（我用 `baselineReadout()` 现量、不钉死现网读数，正是为了让这一步不需要改测试）。
+  ⇒ 宽根要连带决定"C 段对命令入参适不适用"，否则第一次跑就制造 142 条待解释的红。**这一层判断是 L6/L8 的领域口径，我没有替它们判。**
+- 结论：**宽根是 lane 级口径决定**（要 L6/L8 + L1 认下这 142 条的处置节奏），L7 不单方面改；本文只交读数。谁决定做，请连带决定 `--selftest` 的样本会不会因分母变化而失效（我用 `baselineReadout()` 现量、不钉死现网读数，正是为了让这一步不需要改测试）。
 
 ### 5a 这次实验顺手抓到的两个"自称 OK"（L7 已在本轮修掉，无需谁配合）
 
-宽根读数第一版打印的是 **`C 线格式：OK，… 命中 141`** —— 状态词与命中数脱钩。现网命中 0 处时看不出来，一宽根就露馅；这正是 VC-160 修过的"零对账不许自称 OK"那枚硬币的另一面。
+宽根读数第一版打印的是 **`C 线格式：OK，… 命中 141`** —— 状态词与命中数脱钩。现网命中 0 处时看不出来，一宽根就露馅；这正是 VC-160 修过的"零对账不许自称 OK"那枚硬币的另一面。（并入 `63117d2e` 后复跑，同一个实验的读数是 **142 处命中 / 851 文件 / 605 记录** —— 数字会随主树长，判据不变。）
 
 1. **门禁**：`scanTenantIdWireType` 的 `status` 表示"扫描跑起来了"，打印行却把它当"判定结论"用。改成状态词跟命中数挂钩（`不 OK —— …`，`check-contract-sync.mjs:1115`）。
 2. **承重样本**：`TENANT_ID_WIRE_TYPE` 这条判据**此前一条 selftest 样本都没有** —— 现网命中 0，所以它到底会不会响，全凭代码写着。新增 `MUTATIONS.plantWireDrift`（往夹具的交付层种一条 `WireDriftProbeRecord(long tenantId, …)`）+ 样本 **S15**，期望 `exit=1` 且同时点名规则 ID 与新状态词。
    先红证据：只加样本、不修打印行时 `✘ S15-wire-drift-bites｜exit=1｜…｜输出缺 C 线格式：不 OK`（规则本身响了，打印面没改口）⇒ 修完 `分母：14 条样本｜未达期望 0 条`。
    反向对照：`mutate-VC-160.mjs` 新增 **M8**（把状态词重新只绑扫描健康度）→ 恰好 S15 失效，9/9 项通过、sha256 还原一致。
-3. **本探针自己**也中了同一枪（`C 线格式：${s.shape.status}` 直接打印"扫描可用"当判定）—— 已改成 `扫描 OK／判定 141 处命中` 两段式。
+3. **本探针自己**也中了同一枪（`C 线格式：${s.shape.status}` 直接打印"扫描可用"当判定）—— 已改成 `扫描 OK／判定 N 处命中` 两段式，并把门禁自己的人读行原样带出来：现在宽根下它打印的是 `C 线格式：不 OK —— 851 个 Java 文件、605 个记录声明，命中 142 处`（`widen-shape-root.txt`）。
 
 **给 JSON 消费者的一句提醒**：`summary.shape.status` / `summary.wire.status` / `bodies.status` / `responses.status` 语义都是"**这一段扫起来了吗**"，不是"这段落没落在红线上"；判定只看 `summary.verdict` 与 `problems[]`。这四个字段本轮**没有改名**（改会把 L6/L8 的 CI 解析一起牵动），所以读 JSON 的人必须知道这件事。
 

@@ -1,6 +1,6 @@
 // 一次性实验：把门禁 C/D/E 的扫描根从"交付层包"放宽到"整个 server-v2"，量出代价，然后原样还原。
 // 只在我这棵隔离树里跑；跑完 sha256 必须与动手前一致，否则报错退出（不给下一轮留半个变异体）。
-/* global process, require, __dirname, module */
+/* global process, require, __dirname */
 /* eslint-disable no-console -- 证据探针：读数只打印给人看 */
 const fs = require('fs')
 const path = require('path')
@@ -47,7 +47,10 @@ const byRule = {}
 for (const p of summary.problems) byRule[p.rule] = (byRule[p.rule] ?? 0) + 1
 // 状态词只说"这一段扫起来了吗"，不说"落没落在红线上"——后者看 hits 与 problems。
 // 打印时必须自己把两者拼起来，否则又造出一个"C 线格式：OK，命中 141"的读数（这轮在门禁自己身上刚修过一次）。
+// 门禁自己的人读行原样带出来：修打印面之后，宽根下它应当自己就说"不 OK"。
+const gateCLine = (text.match(/\[check-contract-sync\] C [^\n]*/) ?? ['(人读输出里没有 C 段行 —— 打印面变了，去核对)'])[0]
 console.log(`C 线格式：扫描 ${s.shape.status}／判定 ${s.wire.hits === 0 ? '无命中' : `${s.wire.hits} 处命中`}，Java 文件 ${s.shape.javaFiles} 个，记录声明 ${s.wire.records} 个`)
+console.log(`门禁人读行：${gateCLine}`)
 console.log(`D 请求体：${s.bodies.checked}/${s.bodies.total}（未点名 ${(s.bodies.notCompared ?? []).length} 条）`)
 console.log(`E 响应体：该比 ${s.responses.candidates}、比了 ${s.responses.compared}、未判分 ${s.responses.unresolved}、漂移 ${s.responses.drift}`)
 console.log(`判红分布：${JSON.stringify(byRule)}`)
