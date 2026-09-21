@@ -100,6 +100,12 @@ public final class Totp {
         return index == decoded.length ? decoded : java.util.Arrays.copyOf(decoded, index);
     }
 
+    /**
+     * RFC 6238 §5.1 规定的默认 OTP 哈希就是 HMAC-SHA1（与 Google/Microsoft Authenticator 等
+     * 标准验证器互通的必选项；SHA256/512 是可选扩展）。HMAC-SHA1 的构造安全性不受裸 SHA1
+     * 碰撞攻击影响——安全扫描会按"SHA1"字样报 CWE-327，此处为已评审的接受项，勿"顺手升级"：
+     * 换算法等于让所有已扫码绑定的设备集体失效。
+     */
     private static byte[] hmac(byte[] secret, byte[] data) {
         try {
             Mac mac = Mac.getInstance("HmacSHA1");
