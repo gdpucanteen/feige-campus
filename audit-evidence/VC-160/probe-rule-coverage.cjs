@@ -95,6 +95,13 @@ if (real.vacuous.length > 0) {
   console.log('[rule-coverage] ✘ 有期望钉在不存在的名字上（那条样本无从判红，却计入分母）')
   ok = false
 }
+// 孤儿判据从"只点名"升成"判红"：本轮把 33 枚全部补完之后，这一格就是零，
+// 此后任何人新增一枚 `fail(…, 'NEW_RULE')` 而不带样本，都会被这把尺子当场拦下
+// （AGENTS.md 那条"新增门禁必须内置 --selftest"从此有了一台机器可查的读数）。
+if (real.orphans.length > 0) {
+  console.log(`[rule-coverage] ✘ ${real.orphans.length} 枚判据零样本承重：要么补一条夹具变异 + 一条样本 + 一枚反向对照，要么这条判据本就该删`)
+  ok = false
+}
 
 // N1：摘掉一条真实存在的期望 ⇒ 那枚规则 ID 必须立刻变成孤儿。挑哪一枚由源码决定（不写死）。
 {
@@ -131,6 +138,6 @@ if (real.vacuous.length > 0) {
   ok = ok && caught
 }
 console.log(ok
-  ? `[rule-coverage] ✔ 两侧解析均可失败；孤儿判据 ${real.orphans.length} 枚是 backlog（只点名不判红），逐条已列出`
-  : '[rule-coverage] ✘ 探针自身失效或有空洞期望 ⇒ 这份分母不许引用')
+  ? `[rule-coverage] ✔ 两侧解析均可失败，且 ${real.fired.size} 枚会响的判据全部有样本点名（孤儿为 0 已是硬判据：以后加判据不带样本就红）`
+  : '[rule-coverage] ✘ 探针自身失效、有空洞期望、或有判据零样本承重 ⇒ 这份分母不许引用')
 process.exit(ok ? 0 : 1)

@@ -275,6 +275,66 @@ const MUTANTS = [
     to: "  if (!node) return null\n  if (!node && false) fail(problems, 'STATE_DOMAIN_UNRESOLVABLE',",
     expectSamples: ['S32-f-dangling-ref-bites'],
   },
+  // ---- A/B 侧与"契约多余"那几格：`probe-rule-coverage.cjs` 点名的 8 枚孤儿判据，各自一把反向对照 ----
+  // 统一写法是 `if (false) fail(…)` —— 只让那一格不再报告，`continue`/循环结构原样保留。
+  // 为什么不用 `of []` 那种摘循环的写法：这里要证的正是"这一枚规则 ID 会响"，把整段输入抽走
+  // 等于连别的判据一起断粮（M14/M16 的 collateral 就是那样的例子），证明力会糊掉。
+  {
+    id: 'M23-client-unbound-gone',
+    why: '摘掉"前端调了一条契约里没有的路径"：断链不再报，页面 404 才算得清',
+    from: "fail(problems, 'CLIENT_UNBOUND',",
+    to: "if (false) fail(problems, 'CLIENT_UNBOUND',",
+    expectSamples: ['S33-client-unbound-bites'],
+  },
+  {
+    id: 'M24-client-verb-mismatch-gone',
+    why: '摘掉"路径存在而动词不在契约允许集合里"：只比路径的写法就此看不见 405',
+    from: "fail(problems, 'CLIENT_METHOD_MISMATCH',",
+    to: "if (false) fail(problems, 'CLIENT_METHOD_MISMATCH',",
+    expectSamples: ['S34-client-verb-mismatch-bites'],
+  },
+  {
+    id: 'M25-client-literal-guard-gone',
+    why: '摘掉契约外路径字面量的兜底判据：抽在常量表里、没被抽成调用的 URL 就此隐身',
+    from: "fail(problems, 'CLIENT_UNBOUND_LITERAL',",
+    to: "if (false) fail(problems, 'CLIENT_UNBOUND_LITERAL',",
+    expectSamples: ['S35-client-offcontract-literal-bites'],
+  },
+  {
+    id: 'M26-backend-unparseable-gone',
+    why: '摘掉"注解解析不了"：截断/合并残留的文件会把路由静默漏出分母（与空输入同族）',
+    from: "fail(problems, 'BACKEND_UNPARSEABLE',",
+    to: "if (false) fail(problems, 'BACKEND_UNPARSEABLE',",
+    expectSamples: ['S39-backend-unparseable-bites'],
+  },
+  {
+    id: 'M27-backend-bad-prefix-gone',
+    why: '摘掉"/api/v2 前缀"这一格：写成 v1 前缀的映射不再被点名',
+    from: "fail(problems, 'BACKEND_BAD_PREFIX',",
+    to: "if (false) fail(problems, 'BACKEND_BAD_PREFIX',",
+    expectSamples: ['S36-backend-bad-prefix-bites'],
+  },
+  {
+    id: 'M28-backend-undocumented-gone',
+    why: '摘掉"后端有路由而契约没声明"：实现跑在契约前面就没人拦',
+    from: "fail(problems, 'BACKEND_UNDOCUMENTED',",
+    to: "if (false) fail(problems, 'BACKEND_UNDOCUMENTED',",
+    expectSamples: ['S37-backend-undocumented-bites'],
+  },
+  {
+    id: 'M29-backend-verb-mismatch-gone',
+    why: '摘掉"路径在契约里而动词不在"：动词维度整条轴消失，路径对上就算过',
+    from: "fail(problems, 'BACKEND_METHOD_MISMATCH',",
+    to: "if (false) fail(problems, 'BACKEND_METHOD_MISMATCH',",
+    expectSamples: ['S38-backend-verb-mismatch-bites'],
+  },
+  {
+    id: 'M30-contract-unconsumed-gone',
+    why: '摘掉"契约路由既无前端调用也未登记理由"：契约可以无限长而没人接',
+    from: "for (const key of unregistered) fail(problems, 'CONTRACT_UNCONSUMED',",
+    to: "for (const key of unregistered) if (false) fail(problems, 'CONTRACT_UNCONSUMED',",
+    expectSamples: ['S40-contract-unconsumed-bites'],
+  },
 ]
 
 const results = []

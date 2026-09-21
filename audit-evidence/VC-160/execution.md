@@ -592,7 +592,45 @@ F 段（`425d216d` 一侧整段并进来的 12 枚规则 ID）现在有 **11 条
 
 ### 7 · 判定与回滚
 
-- 现网门禁 `exit=0`、`problems=0`、F 行 `16/16`；`--selftest` 31/31、变异 24 项未达期望 0。还原校验的 sha 不抄在这里（抄一次就 rot 一次）：`mutation-check.txt` 的"还原校验"行与 `rule-coverage.txt` 的第 2 行读的是同一份磁盘文件的两个端点，两边应当逐字相同（本轮实测同为 `596732dd4c…`）。
+- 现网门禁 `exit=0`、`problems=0`、F 行 `16/16`；`--selftest` 31/31、变异 24 项未达期望 0。还原校验的 sha 不抄在这里（抄一次就 rot 一次）：`mutation-check.txt` 的"还原校验"行与 `rule-coverage.txt` 的第 2 行读的是同一份磁盘文件的两个端点，两边应当逐字相同。
 - 人读输出与上一轮的唯一差别是 F 那一行（`16` → `16/16`），已按声明放行；除此之外 `gate-3x.txt`/`gate-json.json` 的既有键与读数一格没动。
 - 回滚分三块：判据侧删 `coverageFloor` 的第三条清单 + `summary.adminDomains` 一个键；自证侧删 `F_MUTATIONS` 的 11 个成员、`S22~S32` 十一条样本、harness 的 `M14~M22` 与 `collateral` 逻辑；工具侧删 `probe-rule-coverage.cjs`/`f-floor-probe.cjs` 两份脚本与它们的 `.txt` 存档。
 - 本轮未碰生产代码、契约、后端、CI；未 push。
+
+## 十九 · 把手算的"多少判据有样本"变成硬判据：33 枚会响的判据现在全部有样本点名
+
+§十八 那枚探针第一次跑点到 9 枚孤儿（除 F 侧一枚之外全在 A/B/D/E 侧）。本轮逐条补到 **0 枚**，并把探针的孤儿口径从"只点名"升成"判红"。
+
+### 1 · 种法：往夹具里写东西，不改真文件的形状
+
+A 侧三枚（`CLIENT_UNBOUND` / `CLIENT_METHOD_MISMATCH` / `CLIENT_UNBOUND_LITERAL`）用 `appendClientProbe`，B 侧四枚（`BACKEND_BAD_PREFIX` / `BACKEND_UNDOCUMENTED` / `BACKEND_METHOD_MISMATCH` / `BACKEND_UNPARSEABLE`）用 `writeProbeController` —— 后者是**往夹具里新写一枚只在自证里存在的 Controller**（类级 `@RequestMapping` + 一枚方法注解），而不是去改真交付文件的注解。为什么：改真文件必然同时动到别格（少一条路由会撞覆盖度棘轮、B2、A 侧绑定数），一条样本就说不清是哪一格响的；新写一枚文件是唯一"只多不少"的种法。`S40` 同理，往夹具契约的 `paths:` 之后插一条孤立操作。
+
+`CLIENT_UNBOUND` 与 `CLIENT_UNBOUND_LITERAL` 分成两条样本（调用位 / 非调用位），因为 `extractClientCalls` 只认"发出去的形状"——抽在常量表里的 URL 永远不进调用集，那一格由兜底判据单独管。
+
+### 2 · 我自己写的第一版期望是假绿的：规则 ID 按子串匹配
+
+`S33` 的期望写的是 `mustInclude: ['CLIENT_UNBOUND', …]`，而 `CLIENT_UNBOUND` 是 `CLIENT_UNBOUND_LITERAL` 的**前缀** ⇒ 摘掉 `CLIENT_UNBOUND` 那一格的变异 `M23` 跑完，`selftest exit=0`、`S33` 照样 ✔（兜底那条判据把期望"顺带满足"了）。是 harness 报出来的，不是我看出来的：
+
+```
+✘ M23-client-unbound-gone｜selftest exit=0｜预期失效样本 S33…｜实报（无）
+```
+
+修法在样本判定本身：期望里的 token 若属于"本门禁会响的规则 ID 词表"（与 `probe-rule-coverage.cjs` 同口径，只取 `fail(…, 'ID'` 调用点），就按**精确集合**判（从 `  ✗ RULE: …` 行解析实际响了哪些），其余文本仍按子串判。修后逐字（`mutation-check.txt`）：
+
+```
+✘ S33-client-unbound-bites｜exit=1｜…｜判据 CLIENT_UNBOUND 没响（实响 CLIENT_UNBOUND_LITERAL）
+```
+
+⇒ 这一族又添一枚形状：**"needle 与另一枚判据的名字构成前缀关系"就会让相邻判据替它冒充承重**。§十五 记的是"needle 要包含只有声明行才有的形状"，这里是它的对偶：needle 要有只有**那一格**才有的形状，否则匹配面就是共享的。词表按源码现取，不写死规则清单（写死就变成第二份真相）。
+
+### 3 · E 段那枚闭合式判据没法从夹具种出来
+
+`RESPONSE_DENOMINATOR_BROKEN` 是"比了 + 未判分 = 该比"的闭合断言，任何夹具变异都是往某一侧**加**东西，凑不出"进了候选集却没被任何分支接住"。所以它不配一条坏样本，改钉在 `S1-pristine` 的 `mustNotInclude` 上（真实子树原样拷贝时它必须不响），承重则由既有 `M7`（把 `candidates += 1` 改成 `+= 0`）打塌。**恒绿样本也可以是承重断言处** —— 只要那条断言是"某个名字不许出现"，它就与"某个名字必须出现"一样可被变异打断。
+
+### 4 · 读数
+
+`--selftest` 分母 31 → **39 条**（`S8` 仍不计入）；变异 24 → **32 项**（1 加载 + 1 CLI 别名 + M1~M30），未达期望 0、还原 sha 与 `rule-coverage.txt` 第二行同值；`probe-rule-coverage.cjs`：**会响 33 枚／有样本 33 枚／孤儿 0／空洞期望 0／三条负向控制全部可失败**，退出码 0（现在孤儿非 0 即红）。人读输出**逐字节未变**（`gate-3x-stability.txt`：`新增 0｜被删改旧行 0`，并照例自打"⚠ 模式②本轮零新增：这是'没用上'，不是'通过'"）—— 本轮加的 12 条变异体与 8 条样本都只在自证段里。（那份存档按轮滚动，§十八 引的那一轮读数在 git 历史里，不在当前文件里 —— 这是这类"每轮覆盖同一份证据"的固有代价，读数本身都另存在 `execution.md` 正文里。）
+
+### 5 · 一次自己造的坑：两个 harness 同时在跑
+
+我把新一轮 harness 在上一轮还没结束时就启了（后台任务通知迟到，我以为它已经跑完）。两者都往**同一个磁盘文件**写变异再还原，于是前者的 `finally` 可能把后者的在飞行覆盖回去。这一轮没丢东西（事后 `grep` 确认词表/样本/变异都在，且新一轮 harness 自己报了 `还原校验 sha 一致`＋还原后 selftest exit 0），但过程不可信 ⇒ 以后 harness 只允许**串行**跑，判据是"启动前 `grep -c 'if (false) fail' 必须为 0`、结束后再测一次并为 0"。写在这是为了让下一个人不必再撞一次才知道。

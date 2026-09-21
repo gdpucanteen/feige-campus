@@ -192,10 +192,10 @@ cd <lane 或 campus 主树>
 node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
 node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处锚点按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
-node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：31 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
+node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：39 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
 node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 24 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 22 个变异体（M1-M22）
-node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 33 枚／被样本点过名 24 枚／孤儿 9 枚（含 3 条负向控制）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 32 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 30 个变异体（M1-M30）
+node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 33 枚全部有样本点名（有孤儿即 exit 1，含 3 条负向控制）
 node audit-evidence/VC-160/f-floor-probe.cjs [--old-floor]  # F 段覆盖度地板的改前/改后对照（同一把刀）
 node audit-evidence/VC-160/probe-coordinate-guard-negatives.cjs  # 3 条负向控制：钉号会报挪、不钉号仍报消失/歧义
 node audit-evidence/VC-160/probe-gate-3x-stability.cjs <本轮 gate-3x.txt> <上一轮 gate-3x.txt>  # 三段同哈希 + 与上一轮比"只许插点名行"
@@ -223,13 +223,15 @@ grep -n "@GetMapping\|@PostMapping\|@RequestMapping" server-v2/feige-web/src/mai
 
 **留给 L8 的只剩口径，不是代码**：地板的语义是"三条清单的条数"，而子集那一条内部实际做**两**次比较（筛选侧对齐 + 响应侧包含），记 1 还是 2 是口径选择。两种都自洽且现网都绿（记 1 ⇒ `16/16`；记 2 ⇒ `17/17`），所以我按"记 1"落地，没替对方挑那个更紧的数。
 
-### 9 枚"会响、但零样本"的判据（`probe-rule-coverage.cjs` 现跑点名，下一批归 L7）
+### 那 9 枚"会响、但零样本"的判据 —— 本轮已闭到 0，且从此是硬判据
 
-`STATE_*` 那 12 枚本轮全部有了样本承重；剩下的 9 枚在 A/B/D/E 四侧：
+`probe-rule-coverage.cjs` 首跑点到 9 枚（`STATE_*` 之外全在 A/B/D/E 侧）：
 
 ```
 BACKEND_BAD_PREFIX  BACKEND_METHOD_MISMATCH  BACKEND_UNDOCUMENTED  BACKEND_UNPARSEABLE
 CLIENT_METHOD_MISMATCH  CLIENT_UNBOUND  CLIENT_UNBOUND_LITERAL  CONTRACT_UNCONSUMED  RESPONSE_DENOMINATOR_BROKEN
 ```
 
-它们与 F 段当初的处境同形（判据在、现网不响、零样本 ⇒ 没人知道它会不会响）。补法同样不动判据：每条一枚夹具变异 + 一条样本 + 一枚反向对照。分母以后由探针现跑给，不必再手算（这也是我做这枚探针的全部理由）。
+本轮逐条补到 **33 枚会响的判据全部有样本点名**（`S33`~`S40` + `M23`~`M30`；最后那一枚是 E 段的**闭合式**判据，种不出坏夹具，改钉在 `S1-pristine` 的 `mustNotInclude` 上、由既有 `M7` 反向对照打塌）。同时把探针的孤儿口径从"只点名"升成"判红" ⇒ **以后任何人往这个门禁里加一枚 `fail(…, 'NEW_RULE')` 而不带样本，`probe-rule-coverage.cjs` 就直接红**（AGENTS.md 那条"新增门禁必须内置 `--selftest`"第一次有了机器可查的读数）。
+
+给 L6/L8 的实际影响只有一条：**这两侧的判据从此会被夹具样本喂到**，你们改 Java 注解形状（`@GetMapping` 的写法、类级 `@RequestMapping` 前缀）或改 `apps/admin/src/v2/api/**` 的调用形状时，如果 `--selftest` 里某条样本红，第一嫌疑是形状真变了（路径/动词与契约不再对上），而不是判据坏了 —— 样本名会直接点出是哪一格。夹具里那枚探针 Controller 只在 `--selftest` 的临时目录里存在，不落进真树。

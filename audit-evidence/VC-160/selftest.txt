@@ -30,6 +30,14 @@
 ✔ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜STATE_ENUM_MISSING/STATE_ENUM_PAIR_STALE/STATE_ENUM_UNPAIRED/STATE_DOMAIN_SIDE_DRIFT
 ✔ S31-f-subset-extra-value-bites｜exit=1｜{"响应侧多出一格":"AuditLog.state += PROBE_EXTRA"}｜STATE_DOMAIN_SIDE_DRIFT/PROBE_EXTRA/与登记不符
 ✔ S32-f-dangling-ref-bites｜exit=1｜{"枚举声明改名而引用不动":"AdminPageState（$ref 残留 2 处）"}｜STATE_DOMAIN_UNRESOLVABLE//api/v2/admin/pages#state
+✔ S33-client-unbound-bites｜exit=1｜{"种入契约外调用":"vc160ProbeUnbound"}｜CLIENT_UNBOUND//api/v2/vc160-probe-unbound
+✔ S34-client-verb-mismatch-bites｜exit=1｜{"种入动词不匹配的调用":"vc160ProbeWrongVerb"}｜CLIENT_METHOD_MISMATCH//api/v2/admin/contents
+✔ S35-client-offcontract-literal-bites｜exit=1｜{"种入契约外路径字面量（非调用位）":"VC160_PROBE_LITERAL_PATHS"}｜CLIENT_UNBOUND_LITERAL//api/v2/vc160-probe-literal
+✔ S36-backend-bad-prefix-bites｜exit=1｜{"类级前缀不是 /api/v2":"BadPrefix（基路径 /api/vc160-probe）"}｜BACKEND_BAD_PREFIX//api/vc160-probe
+✔ S37-backend-undocumented-bites｜exit=1｜{"后端有路由而契约没声明":"Undocumented（基路径 /api/v2/vc160-probe）"}｜BACKEND_UNDOCUMENTED//api/v2/vc160-probe/missing
+✔ S38-backend-verb-mismatch-bites｜exit=1｜{"路径在契约里而动词不在":"VerbMismatch（基路径 /api/v2/admin/contents）"}｜BACKEND_METHOD_MISMATCH/DELETE /api/v2/admin/contents
+✔ S39-backend-unparseable-bites｜exit=1｜{"注解解析不了":"Unparseable（基路径 /api/v2/admin/contents）"}｜BACKEND_UNPARSEABLE/Vc160ProbeUnparseableController.java
+✔ S40-contract-unconsumed-bites｜exit=1｜{"契约多出一条无人接的操作":"GET /api/v2/vc160-probe-orphan"}｜CONTRACT_UNCONSUMED//api/v2/vc160-probe-orphan
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：31 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 31 条｜未达期望 0 条
+[selftest] 分母：39 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 39 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出

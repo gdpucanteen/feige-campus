@@ -1658,6 +1658,54 @@ const MUTATIONS = {
     writeFileSync(target, src + probe)
     return { 种入前端在调而后端缺失: "apiClient.get('/api/v2/ws/chat')" }
   },
+  /** 前端调一条契约里根本没有的路径：A 侧断链。 */
+  plantClientUnbound(dir) {
+    return appendClientProbe(dir, 'vc160ProbeUnbound',
+      "() => apiClient.get('/api/v2/vc160-probe-unbound')", '种入契约外调用')
+  },
+  /** 路径存在、动词不存在（把只有 GET/POST 的路由写成 PATCH）。 */
+  plantClientVerbMismatch(dir) {
+    return appendClientProbe(dir, 'vc160ProbeWrongVerb',
+      "() => apiClient.patch('/api/v2/admin/contents')", '种入动词不匹配的调用')
+  },
+  /**
+   * 契约外路径字面量**不放在调用位**（常量表里的 URL、测试夹具都长这样）。
+   * 为什么单列一条：`extractClientCalls` 只认"发出去的形状"，抽在常量表里的路径压根不进调用集 ——
+   * 那一格由兜底判据管；两条判据各管一侧，摘掉任何一条都只塌一条样本。
+   */
+  plantOffContractLiteral(dir) {
+    return appendClientProbe(dir, 'VC160_PROBE_LITERAL_PATHS',
+      "= ['/api/v2/vc160-probe-literal']", '种入契约外路径字面量（非调用位）')
+  },
+  /** 类级前缀写成 `/api/`（v1 形状）：解析出来的路径不是 /api/v2 前缀。 */
+  plantBackendBadPrefix(dir) {
+    return writeProbeController(dir, 'BadPrefix', '/api/vc160-probe', ['@GetMapping'], '类级前缀不是 /api/v2')
+  },
+  /** 前缀对、路径成形状、契约里没声明过这条操作。 */
+  plantBackendUndocumented(dir) {
+    return writeProbeController(dir, 'Undocumented', '/api/v2/vc160-probe', ['@GetMapping("/missing")'], '后端有路由而契约没声明')
+  },
+  /** 路径在契约里而动词不在（契约只声明 GET/POST，代码给了 DELETE）。 */
+  plantBackendVerbMismatch(dir) {
+    return writeProbeController(dir, 'VerbMismatch', '/api/v2/admin/contents', ['@DeleteMapping'], '路径在契约里而动词不在')
+  },
+  /**
+   * 注解少一个右括号（合并残留 / 截断文件的形状）：`mappingValueAt` 的 null 与 '' 两条出口必须可区分 ——
+   * 退回空串等于"这条路由没有路径参数"，那条路由就此静默从分母里消失，正是 VC-160 的"看不见就算绿"。
+   */
+  plantBackendUnparseable(dir) {
+    return writeProbeController(dir, 'Unparseable', '/api/v2/admin/contents',
+      ['// 故意少一个右括号', '@GetMapping("/vc160-probe-unparseable"'], '注解解析不了')
+  },
+  /** 契约凭空多一条谁都没接的操作：既无前端调用，也没登记理由。 */
+  plantOrphanContractOperation(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const block = ['  /api/v2/vc160-probe-orphan:', '    get:', '      operationId: vc160ProbeOrphan',
+      '      responses:', "        '200':", '          description: 门禁自证探针用的孤立操作', ''].join(nl)
+    editFixture(f, `paths:${nl}`, `paths:${nl}${block}`, '在 paths 段首插一条孤立操作')
+    return { 契约多出一条无人接的操作: 'GET /api/v2/vc160-probe-orphan' }
+  },
 }
 
 /**
@@ -1685,6 +1733,34 @@ function editFixture(file, from, to, label) {
  */
 function eolOf(file) {
   return readFileSync(file, 'utf8').includes('\r\n') ? '\r\n' : '\n'
+}
+
+/** 往 A 侧文件尾部追加一条探针（幂等：夹具每轮重建，但同一轮里不许种两次）。 */
+function appendClientProbe(dir, name, tailSource, label) {
+  const target = inFixture(dir, join(REPO, 'apps', 'admin', 'src', 'v2', 'api', 'admin.ts'))
+  if (!existsSync(target)) throw new Error(`自证探针失效：夹具里没有 ${rel(target)}，种不下去`)
+  const source = readFileSync(target, 'utf8')
+  if (source.includes(name)) throw new Error(`自证探针失效：夹具里已经有 ${name}，样本不是幂等的`)
+  const nl = eolOf(target)
+  writeFileSync(target, [source, `/** 门禁自证探针：${label}。 */`, `export const ${name} = ${tailSource}`, ''].join(nl))
+  return { [label]: name }
+}
+
+/**
+ * 往交付层写一枚只在夹具里存在的 Controller：类级 `@RequestMapping` + 若干方法注解，
+ * 形状与真文件一致（"类型声明之前的注解不是一条操作"那条规矩照旧成立）。
+ * 用通配 import 是因为这几枚注解由正则扫描认出来，文件本身从不参与编译。
+ */
+function writeProbeController(dir, name, base, methodLines, label) {
+  const target = inFixture(dir, join(SHAPE_ROOT, 'vc160probe', `Vc160Probe${name}Controller.java`))
+  mkdirSync(dirname(target), { recursive: true })
+  const source = ['package com.feige.v2.web.rest.vc160probe;', '',
+    'import org.springframework.web.bind.annotation.*;', '',
+    '/** 门禁自证探针文件：只存在于 --selftest 的夹具里。 */', '@RestController',
+    `@RequestMapping("${base}")`, `class Vc160Probe${name}Controller {`,
+    ...methodLines.map((line) => `  ${line}`), '}', ''].join('\n')
+  writeFileSync(target, source)
+  return { [label]: `${name}（基路径 ${base}）` }
 }
 
 const F_MUTATIONS = {
@@ -1798,6 +1874,14 @@ const F_MUTATIONS = {
  * 而别人把 `RESPONSE_DRIFT_MAXIMUM` 合法降到 0（最后三条漂移真被修掉）的那一刻，
  * S8 就从"证明判据有效"变成"证明判据坏了"—— 一条会随交付腐烂的自证等于没有自证。
  */
+/**
+ * 本门禁"会响的规则 ID"词表：只取 `fail(<list>, 'ID'` 的调用点，与
+ * `audit-evidence/VC-160/probe-rule-coverage.cjs` 同一口径（从常量表/注释里捞会把死字符串算进来）。
+ * 样本判定要用它来区分"这条期望是一枚判据"还是"只是消息里的字符串"。
+ */
+const RULE_VOCABULARY = new Set(
+  [...readFileSync(SELF_PATH, 'utf8').matchAll(/\bfail\([^,]+,\s*'([A-Z][A-Z0-9_]{3,})'/g)].map((m) => m[1]))
+
 function baselineReadout() {
   const res = spawnSync(process.execPath, [SELF_PATH, '--json'], { cwd: REPO, encoding: 'utf8' })
   let summary
@@ -1823,7 +1907,7 @@ function buildSamples(baseline) {
   const registered = baseline.registeredContractOnlySites ?? []
   const unbacked = baseline.b2?.unbacked ?? 0
   const samples = [
-    { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
+    { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）—— 也是 E 段"比了 + 未判分 = 该比"这条闭合式唯一的断言处（它没法从夹具种出来，只能钉在恒绿样本上，由 M7 反向对照打塌）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST', 'RESPONSE_DENOMINATOR_BROKEN'] } },
     { id: 'S2-backend-unwired', note: `后端 @*Mapping 全摘：覆盖下限登记 ${implemented} 条却扫到 0 条`, mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
     { id: 'S3-unwired-with-e-slack', note: `同 S2 且把 E 棘轮放到 ${drift + 2}（现网漂移 ${drift}）：E 侧留有余量时，B 侧空输入照样必须是 LOST —— 旧版在这里判"通过"`, mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 2)(d)); return m }, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'], mustNotInclude: ['[check-contract-sync] 通过'] } },
     { id: 'S4-shape-root-moved', note: '交付层包重命名 web→rest，Controller 一条没动（旧版在此抛未捕获异常）', mutate: MUTATIONS.moveShapeRoot, expect: { exit: 1, mustInclude: ['SHAPE_SCAN_LOST', '包路径漂移'], mustNotInclude: ['异常'] } },
@@ -1856,6 +1940,14 @@ function buildSamples(baseline) {
     { id: 'S30-f-enum-renamed-bites', note: '契约一枚枚举整体改名（声明与 $ref 同改 ⇒ 引用侧自洽）：F 段的四张清单必须**各自**发现——枚举清单、配对清单、参数配对、派生枚举', mutate: F_MUTATIONS.renamePageStateEnum, expect: { exit: 1, mustInclude: ['STATE_ENUM_MISSING', 'STATE_ENUM_PAIR_STALE', 'STATE_ENUM_UNPAIRED', 'STATE_DOMAIN_SIDE_DRIFT'] } },
     { id: 'S31-f-subset-extra-value-bites', note: '子集路由（audit-logs）响应侧多出一格又没写进 extras：这一格能读到却永远筛不中，必须点名多出来的是哪个值', mutate: F_MUTATIONS.addUndeclaredAuditState, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SIDE_DRIFT', 'PROBE_EXTRA', '与登记不符'] } },
     { id: 'S32-f-dangling-ref-bites', note: '枚名声明改掉、$ref 不跟着改（契约砍状态时最容易这么切）：解析不到必须点名"哪一侧的引用指向了不存在的位置"，不许退回"没得比"', mutate: F_MUTATIONS.danglingPageStateRef, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_UNRESOLVABLE', '/api/v2/admin/pages#state'] } },
+    { id: 'S33-client-unbound-bites', note: '前端调一条契约里没有的路径：A 侧断链必须点名是哪条（同一处字面量也会被兜底判据点到，两条各管一侧）', mutate: MUTATIONS.plantClientUnbound, expect: { exit: 1, mustInclude: ['CLIENT_UNBOUND', '/api/v2/vc160-probe-unbound'] } },
+    { id: 'S34-client-verb-mismatch-bites', note: '路径存在而动词不存在（把只有 GET/POST 的路由写成 PATCH）：契约允许的动词集合要打出来', mutate: MUTATIONS.plantClientVerbMismatch, expect: { exit: 1, mustInclude: ['CLIENT_METHOD_MISMATCH', '/api/v2/admin/contents'] } },
+    { id: 'S35-client-offcontract-literal-bites', note: '契约外路径字面量不在调用位（常量表里的 URL、测试夹具）：兜底判据单独响，否则"没被抽成调用"就等于不存在', mutate: MUTATIONS.plantOffContractLiteral, expect: { exit: 1, mustInclude: ['CLIENT_UNBOUND_LITERAL', '/api/v2/vc160-probe-literal'] } },
+    { id: 'S36-backend-bad-prefix-bites', note: '类级前缀写成 /api/（v1 形状）：必须点名解析成了什么路径，否则"少了一条路由"与"扫错根"同形', mutate: MUTATIONS.plantBackendBadPrefix, expect: { exit: 1, mustInclude: ['BACKEND_BAD_PREFIX', '/api/vc160-probe'] } },
+    { id: 'S37-backend-undocumented-bites', note: '后端有条路由而契约没声明（前缀对、路径没人写过）：这就是"实现跑在契约前面"', mutate: MUTATIONS.plantBackendUndocumented, expect: { exit: 1, mustInclude: ['BACKEND_UNDOCUMENTED', '/api/v2/vc160-probe/missing'] } },
+    { id: 'S38-backend-verb-mismatch-bites', note: '路径在契约里而动词不在（契约 GET/POST、代码 DELETE）：只比路径的写法抓不到这一格', mutate: MUTATIONS.plantBackendVerbMismatch, expect: { exit: 1, mustInclude: ['BACKEND_METHOD_MISMATCH', 'DELETE /api/v2/admin/contents'] } },
+    { id: 'S39-backend-unparseable-bites', note: '注解少一个右括号（合并残留/截断）：必须说"解析不了"——退回空串会让那条路由静默从分母里消失', mutate: MUTATIONS.plantBackendUnparseable, expect: { exit: 1, mustInclude: ['BACKEND_UNPARSEABLE', 'Vc160ProbeUnparseableController.java'] } },
+    { id: 'S40-contract-unconsumed-bites', note: '契约凭空多一条谁都没接的操作：既无前端调用也无登记理由（同一条也会被 B2 判"后端无处理器"，两条各管一侧，这里只钉前者）', mutate: MUTATIONS.plantOrphanContractOperation, expect: { exit: 1, mustInclude: ['CONTRACT_UNCONSUMED', '/api/v2/vc160-probe-orphan'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),
@@ -1893,8 +1985,17 @@ function selftest(viaFlag) {
         gate = runFixture(dir, [])
         ran += 1
         if (gate.exit !== sample.expect.exit) misses.push(`退出码期望 ${sample.expect.exit} 实得 ${gate.exit}`)
+        // 期望里的**规则 ID** 按"这一枚真的响了"来判（精确集合），其余文本按子串判。
+        // 为什么必须分开：`CLIENT_UNBOUND` 是 `CLIENT_UNBOUND_LITERAL` 的前缀 —— 按子串判时，
+        // 兜底那条判据会把断链那条的期望"顺带满足"掉，于是摘掉 CLIENT_UNBOUND 的变异照样全绿
+        // （实测：M23 第一跑 selftest exit=0）。这与 §十五 那族"needle 要带只有那一格才有的形状"同源。
+        const firedRules = new Set([...gate.out.matchAll(/^\s+✗ ([A-Z][A-Z0-9_]{3,}):/gm)].map((m) => m[1]))
         for (const needle of sample.expect.mustInclude ?? []) {
-          if (!gate.out.includes(needle)) misses.push(`输出缺 ${needle}`)
+          if (RULE_VOCABULARY.has(needle)) {
+            if (!firedRules.has(needle)) {
+              misses.push(`判据 ${needle} 没响（实响 ${[...firedRules].join(', ') || '无一条'}）`)
+            }
+          } else if (!gate.out.includes(needle)) misses.push(`输出缺 ${needle}`)
         }
         for (const needle of sample.expect.mustNotInclude ?? []) {
           if (gate.out.includes(needle)) misses.push(`输出不得出现 ${needle}`)
