@@ -239,6 +239,23 @@ for (const c of mine.sort((a, b) => b.tests - a.tests)) {
 const totals = { tests: sum('tests'), failures: sum('failures'), errors: sum('errors'), skipped: sum('skipped') };
 console.log(`\n  W8 判据合计：tests=${totals.tests} failures=${totals.failures} errors=${totals.errors} skipped=${totals.skipped}`);
 
+// skipped 有两个来源：testsuite 头上的 `skipped="N"` 属性（判据读的就是它）与逐条 `<skipped/>` 子元素。
+// 只信属性、不比对子元素，等于把"跳了几条"这个数外包给 surefire 某个版本的写法——
+// 一旦某版本不写这个属性（或写成 `-1`/省略），头属性会读成 0，而申报值 0 照样放行：
+// 那是"整类 @Disabled 却没人发现"的静默通道。两个来源对不上就红，别让它替我们涂绿。
+const drift = mine.filter(c => c.skipped !== c.disabled);
+if (drift.length) {
+    fail(1, `skipped 的两个来源对不上（头属性 vs 逐条 <skipped/> 子元素）——判据不再可信：\n  `
+        + drift.map(c => `${c.name}: skipped=${c.skipped} 子元素=${c.disabled}`).join('\n  ')
+        + `\n  要么这份报告的格式变了（去对 surefire 版本），要么这条判据的读法要改；两者都不该由绿灯盖住。`);
+}
+const otherDrift = [...others, ...extras].filter(c => c.skipped !== c.disabled);
+if (otherDrift.length) {
+    console.log(YLW(`  · 非我判据面的报告里也有 ${otherDrift.length} 份两个来源不一致（不记我账，但同一批 surefire 产物，值得他们看一眼）：`
+        + otherDrift.map(c => `\n      ${c.name}: skipped=${c.skipped} 子元素=${c.disabled}`).join('')));
+}
+console.log(`  ✓ skipped 自证：判据面 ${mine.length} 份报告的头属性与逐条 <skipped/> 子元素逐份相等（合计 ${totals.skipped}）`);
+
 // 作用域自证：判据名单里每一个类都要有报告。少一个类不是"少跑一个"，而是这个类的判据
 // 从此不再被执行——类被改名、被误删、被 @Disabled 到整类，都会从这里露出来。
 const absent = JUDGED.filter(e => !classes.some(c => c.name === e || c.name.endsWith('.' + e)));

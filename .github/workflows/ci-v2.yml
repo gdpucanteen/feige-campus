@@ -54,6 +54,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # fetch-depth 2：台账完整性那条要拿这一笔跟它的父提交比（默认只取 1 个提交，
+          # HEAD^ 就不存在，那条门禁会红在"读不到基线"上——那是环境的红，不是内容的红）。
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -75,6 +79,12 @@ jobs:
         run: node scripts/v2/check-v2-migrations.mjs --self-test
       - name: 性能基线表逐格核对（表是从 JSON 手抄的，手抄就要有人对着抄）
         run: node scripts/v2/check-baseline-table.mjs
+      # 台账是 8 个会话共用的追加式文件，同日两起事故都把它写坏过（一次整节被抹、一次被截成 0 字节）。
+      # 这条只判"少了什么"（行数 / 节 / 小节），不判内容改动；节号被重排不会误红。
+      - name: 追加式台账没被写坏（这一笔 vs 它的父提交）
+        run: node scripts/v2/check-ledger-intact.mjs --against=HEAD^
+      - name: 台账完整性门禁自身的判别力自证
+        run: node scripts/v2/check-ledger-intact.mjs --self-test
       - name: surefire 反假绿门禁自身的判别力自证
         run: node scripts/v2/assert-surefire-ran.mjs --self-test
       - name: 指标发射面对账（点名的指标必须有发射点，引用空白指标的告警必须挂 # INERT）
