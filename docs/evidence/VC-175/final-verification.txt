@@ -14,7 +14,22 @@ node：v26.4.0 —— 注意与 CI 钉的 `NODE_VERSION: '22'` 不同版本；�
 容器：feige-v2-mysql:local（自建镜像，基座 mysql 8.4.11）/ rabbitmq:3.13-management-alpine /
       redis:7.4-alpine（B-3 真进程用，compose project=feige-v2）；
       IT 用 Testcontainers 拉起 mysql:8.4（每次一个临时容器）。
-日志：b3-reactor-clean.txt / b3-its.txt / b3-its-all.txt / b3-gates-final.txt（Temp 下，未入库）
+日志：b3-reactor-clean.txt / b3-its.txt / b3-its-all.txt / b3-gates-final.txt 当时在 Temp 下（未入库，
+      合计约 1.2 MB / 1 万行），收尾轮已删除。不入库的理由是这些原始日志的**结论已逐行抄进下面各节**，
+      整包塞进仓库只会让证据变噪音；删除的影响则用"给复跑命令"来补平——要核对本节任何数字，
+      照 §1/§2 标题里那两条命令原样跑一遍，比读我的日志更有说服力（两条命令已在标题行，无需台本）。
+      注：这些日志里没有凭据（收尾时按 password/secret/token/MYSQL_PWD 等词扫过，只命中
+      `executeWithoutCancellationToken` 这种栈帧名），所以删除不涉及掩码问题。
+B-3 栈的收尾状态：本轮把 feige-v2-mysql / feige-v2-redis / feige-v2-rabbitmq 三个容器 `docker stop`
+      （**只 stop，没有 down、没有删卷**）——`feige-v2_v2_rabbitmq_data` 建于 2026-09-19，早于本会话，
+      卷属于 compose project `feige-v2` 的共用面，不是我一个人的产物，所以不碰。
+      stop 前实测该实例上应用侧会话数为 0（processlist 只剩 event_scheduler 守护线程），
+      且 127.0.0.1:13306/16379/15672 无 ESTABLISHED、8192 上的真进程当时已退出，所以停它不影响别人。
+      要回来：`docker start feige-v2-mysql feige-v2-redis feige-v2-rabbitmq`。这条不是推的 —— 本轮
+      只对 redis 做过 `docker start`（没带任何 --env-file），再用容器内已有的 `REDIS_PASSWORD_CLI`
+      执行 `redis-cli -a … ping` → **PONG**，所以口令确实存在容器配置里、start 不读 env 文件
+      （跑完又把它 stop 了，回到本段所述状态）。env 的保留理由与"0600 在这台宿主上不成立"的更正，
+      一起记在 mysql-init-silent-loss.txt 的身份段。
 
 1. 干净全 reactor：`mvn -B -ntp -o clean verify -Pci`
 ------------------------------------------------------------------------------

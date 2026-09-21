@@ -90,9 +90,14 @@ init 侧（`docker logs` 逐行）：
     feige-v2_v2_rabbitmq_defs 一并删除。
   · B-3 那三个容器（feige-v2-mysql / rabbitmq / redis）**stop 未 rm**，随时可再起来复现。
   · staging 主库的 `feige_v2_replicator` 密码本轮被轮换过（44→24 字符，为过 3056 这一关）；
-    副本已拆 ⇒ 该账号当前无消费方。密码只在 Temp 的 0600 env（fg-v2-b3.env）里，未进仓库；
-    该 env 刻意**保留**（B-3 那三个停住的容器要用它才能原样起来 —— FEIGE_APP_PASSWORD 与
-    卷里已建的账号必须一致），本轮结束时其余演练脚本都已删除。
+    副本已拆 ⇒ 该账号当前无消费方。密码只在 Temp 那份 env（fg-v2-b3.env）里，未进仓库
+    （"0600"那句已在 mysql-init-silent-loss.txt 身份段更正：这台宿主上 chmod 不生效）；
+    该 env 刻意**保留**，但保留的理由要说准 —— 不是"停住的容器要靠它才起得来"：
+    凭据是建容器时就写进容器配置的，`docker start` 不读 env 文件（本轮实测：只 `docker start
+    feige-v2-redis`，用容器内的 `REDIS_PASSWORD_CLI` 去 `redis-cli -a` → PONG）。
+    真正的理由是**下一次 `docker compose up` 会重建容器并重读 --env-file**，而卷里已建的
+    `feige_v2_app` 等账号口令不会跟着变 —— env 与卷对不上时，栈会以"容器起得来、应用连不上"留着。
+    本轮结束时其余演练脚本都已删除。
   · 演练期间没有对主库做任何业务写（只建/删了 vc175_repl_drill 这一张演练表）。
 
 仍未验证（别从上面推这些）

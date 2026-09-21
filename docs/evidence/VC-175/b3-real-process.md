@@ -16,10 +16,10 @@
 | 依赖 | docker-v2 栈：MySQL 8.4.11（127.0.0.1:13306）、Redis 7.4（16379）、RabbitMQ 3.13（15672） |
 | compose 镜像 | `feige-v2-mysql@sha256:577e0e15…b393`（自建，烘 my.cnf）；`rabbitmq:3.13-management-alpine` |
 | profile | `SPRING_PROFILES_ACTIVE=prod`（不是 dev：dev 有内置弱密钥，会掩盖密钥校验） |
-| 密钥 | 一次性值，来自 Temp 里两个 0600 文件；`RSA_PRIVATE_KEY` 故意填非法值（见 §5） |
+| 密钥 | 一次性值，来自 Temp 里两个凭据文件（仓库外、未入库；**不是**"0600"——这台宿主上 chmod 不生效，理由与实测见 `mysql-init-silent-loss.txt` 身份段）；`RSA_PRIVATE_KEY` 故意填非法值（见 §5） |
 | 限流规则 | 启动参数注入：`rules[0]=/api/v2/auth/login→login`、`rules[1]=/api/v2/admin/→admin-read`（缺省 `rules: []` 不过滤任何路径） |
 | 事件传输 | `EVENTS_TRANSPORT=memory`（B-3 判的是观测面与闸门；outbox→rabbit 真投递要业务数据，未做，见 §6） |
-| 台本 | `Temp/fg-v2-b3-run.sh`、`fg-v2-b3-probe.sh`、`fg-v2-b3-writegate.sh`、`fg-v2-b3-metric-sites.sh`（一次性，不进仓库） |
+| 台本 | `Temp/fg-v2-b3-run.sh`、`fg-v2-b3-probe.sh`、`fg-v2-b3-writegate.sh`、`fg-v2-b3-metric-sites.sh`（一次性 driver，**未入库，收尾轮已随 Temp 清理删除**）。删除后本文件的可复跑依据就是 §0 这张身份表（jar 路径、profile、端口、注入的两条限流规则、事件传输）+ §2 表里逐行的请求形状与期望/实测；那四个脚本做的只是把 §0 的参数拼成一条 `java -jar` 和若干 `curl`，没有携带本文件之外的判据。 |
 | 时间 | 2026-09-21 08:33 ~ 09:15（Asia/Shanghai） |
 
 裸 `java -jar` 就能起（除 DB_HOST/DB_PORT/REDIS_*/RABBIT_* 与五个密钥外无必需参数），因为

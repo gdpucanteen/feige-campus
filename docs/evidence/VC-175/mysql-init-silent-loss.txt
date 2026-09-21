@@ -10,7 +10,31 @@ VC-175 附证：docker-v2 的 MySQL 初始化"跑起来了但其实什么都没�
   （由 docker-v2/mysql/Dockerfile 从 docker-library mysql:8.4 构建，mysqld 8.4.11）
 - 栈：docker compose -f docker-v2/docker-compose.yml --env-file <Temp/fg-v2-b3.env>
       -f <Temp/fg-v2-b3-override.yml>（覆写只做 127.0.0.1:13306/16379/15672 端口映射）
-- 一次性凭据：Temp/fg-v2-b3.env（0600，仓库外，跑完删除）。本文件不记录任何明文口令。
+- 一次性凭据：Temp/fg-v2-b3.env（仓库外，未入库）。本文件不记录任何明文口令。
+  【2026-09-21 收尾轮更正"0600"这句】原文把这份 env 写成"0600"，在**这台 Windows 宿主上不成立**：
+  `chmod 600` 不生效，改完 `stat -c %a` 仍是 644、node `fs.statSync` 报 666（该目录里连
+  `~/Desktop` 都是 755 ⇒ 这里读到的模式位不是 NTFS ACL 的真相）。所以这份凭据的实际保护是
+  "放在当前用户私有的 Temp 目录 + 从没进仓库 + 仓库门禁 `check:env-leak`/`check:creds` 扫过"，
+  **不是**模式位。以后凡在本仓文档里看到"0600"，先分清是宿主上（不成立）还是容器内（成立：
+  rabbitmq-zero-users.txt 那条就是容器内 root 渲染 0600 真把 broker 挡在 uid=100 外面）。
+  【2026-09-21 收尾轮更正处置】原文这里写的是"跑完删除"，实际**保留**了，理由是保留比删除更可复原：
+  该实例的数据卷已把这套口令写进 mysql 用户表，容器 stop 后靠 `docker start` 回来用的就是它；
+  若删掉 env 再另生成一份，卷里的口令不会跟着变，栈会以"起得来但连不上"的状态留着。
+  彻底拆栈时（`docker compose down -v` 或删卷）再连同这个文件一起删——届时它会随卷一起失效，没有留的价值。
+  重建一套全新栈的可复跑做法（不需要本轮的 env）：
+    1) 从 `docker-v2/.env.example` 复制一份到**仓库外**，把每个 `CHANGE_ME` 换成随机值
+       （别指望补一句 `chmod 600` —— 上面刚说这台宿主上不生效）。
+       长度不是随意的，两条都由该文件自己注明（且都实测过）：应用密钥类 `openssl rand -base64 48`、
+       **≥32 字节**；`MYSQL_REPLICATION_PASSWORD` 反过来 **必须 ≤32 字符**（超了会在副本 initdb.d 报 3056
+       并连带跳过整个 initdb.d —— 就是 mysql-ha-drill.txt 记的那条）。
+    2) `docker compose -p feige-v2 --env-file <那份 env> -f docker-v2/docker-compose.yml up -d mysql`
+       （全新卷才会跑 initdb.d；旧卷请先按需 `docker volume rm feige-v2_v2_mysql_data`，
+       注意该 project 的卷是全仓共用的，删之前确认没人在用）；
+    3) 判"init 真的跑了"不要看容器起没起，按本文件**事实 4** 那组独立回读逐账号断言
+       （含两条负向：`feige_v2_app` 读 mysql.user 应 1142、`feige_v2_ro` 建表应 1142）。
+  这条做法的校验范围要说清：本轮只把 1)+2) 的命令形状真跑过一次判据 —— 用一份临时生成的
+  probe env 跑 `docker compose ... config -q` → exit 0（必需项齐、插值无缺，2026-09-21 收尾轮）；
+  **没有**再真的起一遍栈（那会删共用卷），所以"照这三步起得来"是推出来的，不是实测出来的。
 - 时间：2026-09-21 08:10 ~ 08:30（Asia/Shanghai）
 
 
