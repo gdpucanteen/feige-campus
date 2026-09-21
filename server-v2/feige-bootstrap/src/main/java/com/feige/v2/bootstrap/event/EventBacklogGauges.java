@@ -53,8 +53,7 @@ public final class EventBacklogGauges {
     /** 由调度器周期调用；一组失败不影响其余组指标的刷新。 */
     public void refresh() {
         try {
-            probe.outboxPendingByEventType().forEach((eventType, count) ->
-                    outboxPending.computeIfAbsent(eventType, this::registerOutboxGauge).set(count));
+            applyByType(outboxPending, probe.outboxPendingByEventType(), this::registerOutboxGauge);
         } catch (RuntimeException ex) {
             log.error("outbox 积压探针失败，保留上次快照", ex);
         }
@@ -69,17 +68,34 @@ public final class EventBacklogGauges {
             log.error("inbox 积压探针失败，保留上次快照", ex);
         }
         try {
-            probe.deadLetterOpenByEventType().forEach((eventType, count) ->
-                    deadLetterOpen.computeIfAbsent(eventType, this::registerDeadLetterGauge).set(count));
+            applyByType(deadLetterOpen, probe.deadLetterOpenByEventType(), this::registerDeadLetterGauge);
         } catch (RuntimeException ex) {
             log.error("死信积压探针失败，保留上次快照", ex);
         }
         try {
-            probe.durableJobsByTypeAndState().forEach((key, count) ->
-                    durableJobs.computeIfAbsent(key, this::registerDurableJobGauge).set(count));
+            applyByType(durableJobs, probe.durableJobsByTypeAndState(), this::registerDurableJobGauge);
         } catch (RuntimeException ex) {
             log.error("durable_job 积压探针失败，保留上次快照", ex);
         }
+    }
+
+    /**
+     * 按 key 刷新分组型 Gauge，并把这次结果里<b>没出现</b>的 key 归零。
+     *
+     * <p>归零这一步不能省：GROUP BY 不再返回某个事件类型，意味着它的积压已经清空，而不是
+     * "没有新数据"——只 set 返回项的话，那条 Gauge 会永远停在最后一次的非零读数上。
+     * 活进程实测（2026-09-21）：outbox 排空后 {@code feige_v2_outbox_oldest_pending_seconds}
+     * 正确回到 0，而 {@code feige_v2_outbox_pending_count} 仍报 1.0，
+     * 于是"排除了没有"这件事在这条指标上永远无法被证明，告警也只能一直响。
+     */
+    private static void applyByType(Map<String, AtomicLong> live, Map<String, Long> fresh,
+                                    java.util.function.Function<String, AtomicLong> registrar) {
+        fresh.forEach((key, count) -> live.computeIfAbsent(key, registrar).set(count));
+        live.forEach((key, value) -> {
+            if (!fresh.containsKey(key)) {
+                value.set(0L);
+            }
+        });
     }
 
     Map<String, AtomicLong> snapshotOutboxPending() {

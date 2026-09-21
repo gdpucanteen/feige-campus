@@ -84,4 +84,39 @@ class EventBacklogGaugesTest {
         assertThat(registry.get("feige_v2_inbox_unprocessed").gauge().value()).isEqualTo(9.0);
         assertThat(registry.find("feige_v2_outbox_pending_count").gauges()).isEmpty();
     }
+
+    @Test
+    @DisplayName("分组聚合里消失的 key 必须归零（GROUP BY 不再返回 ≠ 没有新数据）")
+    void drainedKeysResetToZero() {
+        probe.outbox = Map.of("payment.succeeded", 12L, "w7.gauges.transient", 3L);
+        probe.dead = Map.of("secondhand.shipped", 2L);
+        probe.jobs = Map.of("CHANNEL_REFUND:RETRY", 5L);
+        gauges.refresh();
+        assertThat(pendingOf("payment.succeeded")).isEqualTo(12.0);
+        assertThat(pendingOf("w7.gauges.transient")).isEqualTo(3.0);
+
+        // 那一类排空了：聚合语句不再返回它。Gauge 若停在最后一次非零读数，告警就永远下不去。
+        probe.outbox = Map.of("payment.succeeded", 12L);
+        probe.dead = Map.of();
+        probe.jobs = Map.of();
+        gauges.refresh();
+
+        assertThat(pendingOf("w7.gauges.transient")).as("已排空的类型").isZero();
+        assertThat(pendingOf("payment.succeeded")).as("仍在积压的类型不受影响").isEqualTo(12.0);
+        assertThat(registry.get("feige_v2_dlq_open_count").tag("event_type", "secondhand.shipped")
+                .gauge().value()).isZero();
+        assertThat(registry.get("feige_v2_durable_job_state")
+                .tag("job_type", "CHANNEL_REFUND").tag("state", "RETRY").gauge().value()).isZero();
+    }
+
+    /** 已知事件类型带 EventKind 的队列/优先级标签，未知类型统一 unknown/unknown。 */
+    private double pendingOf(String eventType) {
+        boolean known = "payment.succeeded".equals(eventType);
+        io.micrometer.core.instrument.Gauge gauge = registry.find("feige_v2_outbox_pending_count")
+                .tag("queue_name", known ? "feige.v2.money.queue" : "unknown")
+                .tag("priority", known ? "CRITICAL" : "unknown")
+                .gauge();
+        assertThat(gauge).as("eventType=" + eventType + " 的 Gauge 应当已注册").isNotNull();
+        return gauge.value();
+    }
 }
