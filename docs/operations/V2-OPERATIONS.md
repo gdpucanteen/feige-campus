@@ -16,7 +16,7 @@
 | 充值下单返回 503 `CAPABILITY_NOT_CONFIGURED` | §1.3 渠道能力未接线，`durable_job` 停在 RETRY |
 | 事件"发出去了但没人收到" | §1.4 先看 `EVENTS_TRANSPORT` 是不是 `memory` |
 | 事件消费了却没进索引 | §2.4（死信**有**告警 `V2DlqNotEmpty`；先确认 `feige.v2.search.dlq` 里有没有原件，再面对"为什么"——那要日志）|
-| 改了 `spring.rabbitmq.listener.simple.*` 但 ack/预取没变 | §2.4（V2 的容器是手搓的，那几行**没有消费方**；生效点在 `V2EventConsumerConfiguration:93`）|
+| 改了 `spring.rabbitmq.listener.simple.prefetch/concurrency` 但 broker 侧读数没变 | §2.4（这两项自台账 §58 起有消费方；判据是 `rabbitmqctl list_consumers`，不是 Java 侧。`acknowledge-mode` **仍然不是开关**，生效点在 `V2EventConsumerConfiguration:104`）|
 | 副本重启后 outbox 里的行不动了 | §1.5 租约与 worker-id |
 | 管理端写操作 403 `AUTH_MFA_REQUIRED` | §1.6 那个管理员没绑 TOTP，与策略/DB/网络无关 |
 | 学生认证提交恒 503、审核队列永远空 | §1.7 对象存储未接，自助认证在现网**本就不可用** |
@@ -163,16 +163,28 @@ Hikari 显式钉 `TRANSACTION_READ_COMMITTED`。改回 MySQL 默认的 `REPEATAB
   `unknown delivery tag`（该类盲区目前唯一可复核的替代判据；W8 全量套件的两次读数：
   `cf4700c9` 之前的 HEAD=`c65fe29c` 是 6 条，之后的 `7d9155b3` 是 0 条）。
 - 重放要有授权事实：`event_replay_request`。人工把 DLQ 里的钱类消息直接推回业务队列是禁止动作。
-- ⚠️ **手动 ACK 的真相在代码里，不在这两行 yml 上**：`V2EventConsumerConfiguration:93` 的
-  `container.setAcknowledgeMode(MANUAL)`（`cf4700c9`）才是生效的那一处。
-  `application.yml` 的 `spring.rabbitmq.listener.simple.acknowledge-mode: manual` / `prefetch: 16`
-  在 V2 里**没有任何消费方**——本仓 `server-v2` 无 `@RabbitListener`、无 `@EnableRabbit`（现扫为 0），
-  容器全是手搓的，所以 Boot 那套 `listener.simple.*` 根本没人读。
-  排查 ack/预取行为时别看 yml，看那个配置类；留着这两行的害处就是"配置说了但代码没做"（台账 §50.5-1 已登记，归 W5）。
-  ⚠️ **本节的有效期**：以上判据在 HEAD=`75a9b38e` 上成立。一旦监听容器改由 Boot 的
-  `SimpleRabbitListenerContainerFactory` 构造（台账 §56.5-3 记了主工作树里正在做的这一步），
-  `listener.simple.*` 就真的有了消费方，本节要随之改写——届时判据改成
-  "broker 侧 `list_consumers` 读到的 prefetch/消费者数 == yml 配置值"，那才是可复核的版本。
+- ⚠️ **手动 ACK 的真相在代码里，不在这两行 yml 上**：`V2EventConsumerConfiguration:104`
+  （`eventConsumerContainers` 里的 `container.setAcknowledgeMode(MANUAL)`）才是生效的那一处——
+  这一项**不是可调项**：把 yml 的 `acknowledge-mode` 改成 `auto` 也没用，代码会按
+  `RabbitAckProtocol`（监听器自己 ack/nack）再钉一次 MANUAL。钉它的代价是没有别的写法：
+  AUTO 下容器会在 listener 返回后再 ack 一次，broker 以 406 `unknown delivery tag` 关通道（台账 §50.3）。
+- ✅ **`prefetch` / `concurrency` / `max-concurrency` 从台账 §58 起是真开关**：消费容器由 Spring Boot
+  自动装配的 `rabbitListenerContainerFactory` 造（`eventConsumerContainers` 的第一行），
+  所以这三行 yml 有了消费方。此前（≤`75a9b38e`）容器是 `new SimpleMessageListenerContainer(cf)` 手搓的，
+  那类构造器不读 Boot 配置，于是"改了 yml 运行时不动"，预取实际停在 250、并发停在 1。
+  **可复核判据在 broker 侧**，不在 Java 侧（Spring AMQP 对这两项没有 public getter）：
+  ```
+  docker exec feige-v2-rabbitmq rabbitmqctl list_consumers -p / queue_name prefetch_count --no-table-headers
+  ```
+  每条已登记队列应出现 `concurrency` 行、每行 prefetch 等于 yml 的值；出现 250 就是容器又被手搓了。
+  常驻哨兵：`V2EventBackedE2EIT#listenerConsumersCarryConfiguredPrefetchAndConcurrency`（真 broker 读数），
+  结构侧配套 `V2EventConsumerConfigurationTest`（工厂口径落地 + AUTO 也必须改回 MANUAL）。
+  ⚠️ 并发生效意味着同一队列上可能同时有多颗消费者：幂等由 Inbox（`insertIfAbsent` + attempts CAS）承担。
+  拓扑里声明了 `x-single-active-consumer=true` 的只有 **money / trade / job** 三条
+  （`definitions.json` 现扫，notify·search·cache·stats·ai 五条没有）——那三条一次仍只有一颗在消费，
+  多出来那颗是热备，由 broker 负责而不是由容器写死并发负责。
+  要全局退回"一队列一消费者"就把 `RABBIT_CONCURRENCY` 配成 1；
+  反过来要**改队列参数本身**（含 SAC）才需要维护窗口删队列重建，见 §4.5。
 
 ## 3. 构建与门禁（这台机器上会反复咬人的几件事）
 

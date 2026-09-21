@@ -140,7 +140,8 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 |---|---|---|
 | `feige.v2.cache.enabled` | `false` | 走拒绝式实现：详情/投影一律 503，**不是**"零缓存全量穿透 MySQL"。要么开，要么接受 503 |
 | `feige.v2.events.transport` | `memory` | 见 §4：多副本必须 `rabbit` |
-| `spring.rabbitmq.listener.simple.*`（**这不是开关**） | — | V2 里没有消费方：容器全部手搓（`server-v2` 现扫 `@RabbitListener` / `@EnableRabbit` = 0），所以 `acknowledge-mode: manual` / `prefetch: 16` 改了不生效——生效点是 `V2EventConsumerConfiguration:93` 的 `setAcknowledgeMode(MANUAL)`（`cf4700c9`）。排查 ack/预取别看 yml；这三行本身已被台账 §50.5-1 登记为「配置说了但代码没做」，归 W5 收口 |
+| `spring.rabbitmq.listener.simple.prefetch` / `concurrency` / `max-concurrency`（**这三行是开关**） | `16` / `${RABBIT_CONCURRENCY:2}` / `${RABBIT_MAX_CONCURRENCY:8}` | 自台账 §58 起有消费方：V2 的事件消费容器由 Boot 自动装配的 `rabbitListenerContainerFactory` 造（`V2EventConsumerConfiguration#eventConsumerContainers`），改了 yml 就真的改运行时。发布后复核用 broker 侧读数而不是 Java 侧（Spring AMQP 这两项没有 public getter）：`docker exec feige-v2-rabbitmq rabbitmqctl list_consumers -p / queue_name prefetch_count --no-table-headers` —— 每条已登记队列应出现 `concurrency` 行、每行 prefetch 等于 yml 值；读到 250/1 说明容器又被手搓回去了。常驻哨兵 `V2EventBackedE2EIT#listenerConsumersCarryConfiguredPrefetchAndConcurrency` |
+| `spring.rabbitmq.listener.simple.acknowledge-mode`（**这不是开关**） | — | 唯一被代码钉住的一项：`V2EventConsumerConfiguration:104` 的 `setAcknowledgeMode(MANUAL)`（`cf4700c9`）覆盖 yml，因为监听器自己按 `RabbitAckProtocol` ack/nack——AUTO 下每条消息都会被容器再 ack 一次，broker 以 406 `unknown delivery tag` 关通道。写这行 yml 只为让读配置的人看到"这里期望 manual"，改它不会改变行为（`V2EventConsumerConfigurationTest` 用"AUTO 工厂也必须改回 MANUAL"钉住这一点） |
 | `feige.v2.search.enabled` | `false` | 搜索是双条件（容器 + 此键）。只起容器不开此键 → 搜索 503 |
 | `feige.v2.ratelimit.rules` | `[]` | `enabled=true` 但规则为空 = 不过滤任何路径（只保留机制）。上线要显式配档位；配错 scope 会在首个请求上显式报错 |
 | `feige.v2.payment.wechat.enabled` | `false` | 置 true 时五项缺一即启动失败；`merchant-tenants` 与 `tenant-merchants` 两向不一致时装配期失败（`MerchantRouting`） |

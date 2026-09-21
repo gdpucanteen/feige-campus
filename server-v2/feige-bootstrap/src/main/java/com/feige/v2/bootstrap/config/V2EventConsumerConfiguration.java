@@ -3,6 +3,7 @@ package com.feige.v2.bootstrap.config;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import com.feige.v2.infrastructure.event.JacksonEventCodec;
 import com.feige.v2.infrastructure.rabbit.RabbitAckProtocol;
@@ -12,9 +13,8 @@ import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.rabbitmq.client.Channel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.amqp.rabbit.connection.ConnectionFactory;
+import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -69,29 +69,40 @@ public class V2EventConsumerConfiguration {
     }
 
     /**
-     * 手动 ACK 的消费容器：只为已登记队列各起一个容器；拓扑里 {@code x-single-active-consumer}
-     * 的约定由 definitions.json 承担，容器侧用单消费者与它对齐。队列拓扑的唯一事实源是
-     * definitions.json，这里不重复声明（也就不依赖 RabbitAdmin Bean）。
+     * 手动 ACK 的消费容器：只为已登记队列各起一颗。队列拓扑的唯一事实源是 definitions.json，
+     * 这里不重复声明（也就不依赖 RabbitAdmin Bean）。
      *
-     * <p><b>为什么是一颗 SmartLifecycle 壳而不是把容器列表暴露成 Bean</b>（W8-E2E-P0-2）：
-     * {@code @Bean List<SimpleMessageListenerContainer>} 在 Spring 眼里是"一个 List 类型的 Bean"，
-     * LifecycleBeanPostProcessor 只认 {@code instanceof Lifecycle} 的 Bean——List 里的容器
-     * 永远不会被 start()，事件留在 broker 里无人消费。壳统一 start/stop，容器不进容器表。
+     * <p><b>容器由 Spring Boot 自动装配的 {@code rabbitListenerContainerFactory} 造，而不是
+     * {@code new SimpleMessageListenerContainer(cf)}</b>：手搓那颗容器不读
+     * {@code spring.rabbitmq.listener.simple.*}——application.yml 写着 {@code prefetch: 16} 与
+     * {@code concurrency/max-concurrency = 2/8}，容器实际停在 250 与 1（台账 §50.5 登记的
+     * "整块配置对 V2 是装饰"）。走工厂之后这些口径只剩一处定义（yml），代码不再抄一份，
+     * 也就不会再出现"改了 yml 而容器口径没跟着改"。
+     *
+     * <p>被代码钉住而不是交给运维的只有一项：{@code AcknowledgeMode.MANUAL}。监听器自己
+     * ack/nack（见 {@link RabbitAckProtocol}），AUTO 下容器会在 listener 返回后再 ack 一次，
+     * broker 以 {@code PRECONDITION_FAILED - unknown delivery tag} 关通道：真进程里没有任何事件
+     * 能消费成（V2EventBackedE2EIT 在真上下文实测；两条 IT 用 basicGet 手驱动所以看不见）。
+     *
+     * <p>并发按 yml 生效（默认 2）不是放宽约束：Inbox 的 {@code insertIfAbsent} + attempts CAS
+     * 本来就按"同一事件被两个消费者抢到，只有一个 PROCESSED、另一个记 DUPLICATE"写的。
+     * 拓扑里 {@code x-single-active-consumer=true} 的只有三条（money / trade / job，
+     * definitions.json 现扫；notify·search·cache·stats·ai 五条没有）——那三条的"一次只有一颗在消费"
+     * 由 broker 负责，多出来那颗是热备；不再靠容器写死 1 去"对齐"一条本来不归它管的约束。
+     *
+     * <p>容器本身不进容器表，由 {@link #eventConsumerLifecycle} 那颗 SmartLifecycle 壳统一启停
+     * （理由见 {@link EventConsumerContainers}）。
      */
     @Bean
-    org.springframework.context.SmartLifecycle eventConsumerLifecycle(ConnectionFactory connectionFactory,
-                                                                      InboxEventDispatcher dispatcher,
-                                                                      RabbitEventConsumer consumer) {
+    EventConsumerContainers eventConsumerContainers(SimpleRabbitListenerContainerFactory listenerContainers,
+                                                    InboxEventDispatcher dispatcher,
+                                                    RabbitEventConsumer consumer) {
         List<SimpleMessageListenerContainer> containers = new ArrayList<>();
         for (String queueName : dispatcher.handledQueues()) {
-            SimpleMessageListenerContainer container = new SimpleMessageListenerContainer(connectionFactory);
+            SimpleMessageListenerContainer container = listenerContainers.createListenerContainer();
             container.setQueueNames(queueName);
-            // 监听器自己 ack/nack（见 RabbitAckProtocol），容器就必须是 MANUAL。
-            // 缺省 AUTO 时容器会在 listener 返回后再 ack 一次，broker 以
-            // PRECONDITION_FAILED - unknown delivery tag 直接关通道：真进程里没有任何事件
-            // 能消费成（V2EventBackedE2EIT 在真上下文实测，两条 IT 用 basicGet 手驱动所以看不见）。
+            // ACK 协议由监听器执行 ⇒ 容器必须 MANUAL，这一项不交给 yml 决定（理由见方法注释）。
             container.setAcknowledgeMode(org.springframework.amqp.core.AcknowledgeMode.MANUAL);
-            container.setConcurrentConsumers(1);
             container.setMessageListener(
                     (org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener) (message, channel) -> {
                 long tag = message.getMessageProperties().getDeliveryTag();
@@ -115,18 +126,32 @@ public class V2EventConsumerConfiguration {
             });
             containers.add(container);
         }
+        return new EventConsumerContainers(List.copyOf(containers));
+    }
+
+    /**
+     * 消费容器的启停壳。
+     *
+     * <p><b>为什么是一颗 SmartLifecycle 壳而不是把容器列表暴露成 Bean</b>（W8-E2E-P0-2）：
+     * {@code @Bean List<SimpleMessageListenerContainer>} 在 Spring 眼里是"一个 List 类型的 Bean"，
+     * LifecycleBeanPostProcessor 只认 {@code instanceof Lifecycle} 的 Bean——List 里的容器
+     * 永远不会被 start()，事件留在 broker 里无人消费。壳统一 start/stop，容器不进容器表。
+     */
+    @Bean
+    org.springframework.context.SmartLifecycle eventConsumerLifecycle(EventConsumerContainers containers) {
+        List<SimpleMessageListenerContainer> listenerContainers = containers.containers();
         return new org.springframework.context.SmartLifecycle() {
             private volatile boolean running;
 
             @Override
             public void start() {
-                containers.forEach(SimpleMessageListenerContainer::start);
+                listenerContainers.forEach(SimpleMessageListenerContainer::start);
                 running = true;
             }
 
             @Override
             public void stop() {
-                containers.forEach(SimpleMessageListenerContainer::stop);
+                listenerContainers.forEach(SimpleMessageListenerContainer::stop);
                 running = false;
             }
 
@@ -135,6 +160,19 @@ public class V2EventConsumerConfiguration {
                 return running;
             }
         };
+    }
+
+    /**
+     * 已建成的消费容器清单：容器本身按上面的说明不是 Bean，因此"这一轮到底订阅了哪些队列、
+     * 每颗容器的 prefetch/并发/ACK 模式是多少"必须经这个读数才看得见——
+     * 没有它，装配口径只能靠启动日志人眼复核（真进程 E2E 里那条 basicGet 手驱动的 IT
+     * 就是因为看不见容器才漏掉了 §50.3 的 AUTO ack 缺口）。
+     */
+    public record EventConsumerContainers(List<SimpleMessageListenerContainer> containers) {
+
+        public EventConsumerContainers {
+            containers = List.copyOf(Objects.requireNonNull(containers, "containers"));
+        }
     }
 
     private static void basicNackQuietly(Channel channel, long tag) {

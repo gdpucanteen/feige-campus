@@ -54,6 +54,10 @@ spring:
     password: ${RABBITMQ_PASSWORD:}
     listener:
       simple:
+        # 下面四项由 V2 事件消费容器读取（容器由自动装配的 rabbitListenerContainerFactory 造，
+        # 见 V2EventConsumerConfiguration#eventConsumerContainers；V2 没有 @RabbitListener）。
+        # 台账 §50.5 之前容器是手搓的，这一整块配了不生效——改了 yml 也不会改运行时。
+        # 唯一例外：acknowledge-mode 不是可调项，代码按 RabbitAckProtocol 强制钉成 MANUAL。
         acknowledge-mode: manual       # 资金链路必须手动 ACK，配合 Inbox 事实
         prefetch: 16
         # Boot 把这两项绑成 Integer，"2-8" 那种 Spring AMQP 的区间写法会直接把启动搞挂

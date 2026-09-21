@@ -263,6 +263,58 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
                 .as("畸形报文不可能建立 Inbox 事实").isZero();
     }
 
+    /**
+     * 运维配的 {@code spring.rabbitmq.listener.simple.*} 必须真的走到线上（台账 §50.5 的收口）。
+     *
+     * <p>判据取在 <b>broker 侧</b>而不是容器对象上：Spring AMQP 对 prefetch / 并发数没有 public
+     * getter，在 Java 侧断言只能靠反射（那就是自证）。而 {@code rabbitmqctl} 读到的是 AMQP 帧
+     * 实际协商出来的数——手搓容器（缺省 prefetch 250、并发 1）与走工厂的容器在这里必然分开。
+     *
+     * <p>只断言并发<b>下限</b>：quorum 队列空闲时 Spring AMQP 的缩放器不会把消费者加到
+     * {@code max-concurrency}，把上限写进判据会变成一条靠负载时序才绿的用例。
+     * 另注：money/trade/job 三条队列在 definitions.json 里带 {@code x-single-active-consumer=true}，
+     * broker 仍会登记 concurrency 颗消费者、只放一颗活跃 ⇒ 这里数的是"注册数"，
+     * 不是"活跃数"（要量活跃得读 {@code list_consumers} 的 active 列，那是 rabbitmq 自己的特性）。
+     */
+    @Test
+    @DisplayName("真 broker 读数：每条登记队列有 concurrency 个消费者，消费者通道的 prefetch 等于配置值")
+    @Timeout(value = 90, unit = java.util.concurrent.TimeUnit.SECONDS)
+    void listenerConsumersCarryConfiguredPrefetchAndConcurrency() {
+        var simple = context.getBean(org.springframework.boot.autoconfigure.amqp.RabbitProperties.class)
+                .getListener().getSimple();
+        assertThat(simple.getPrefetch())
+                .as("前提自证：yml 不给 prefetch 就没有对照面（容器会停在缺省 250，正是 §50.5 的读数）")
+                .isNotNull();
+        assertThat(simple.getConcurrency())
+                .as("前提自证：yml 不给 concurrency 就没有对照面").isNotNull();
+
+        var containers = context.getBean(
+                com.feige.v2.bootstrap.config.V2EventConsumerConfiguration.EventConsumerContainers.class);
+        List<String> queues = new ArrayList<>();
+        containers.containers().forEach(container -> queues.addAll(List.of(container.getQueueNames())));
+        assertThat(queues).as("登记表为空时这条断言会在空集上空转，必须先有分母").isNotEmpty();
+
+        int expectedConsumers = simple.getConcurrency();
+        int expectedPrefetch = simple.getPrefetch();
+        awaitUntil("每条队列的消费者数必须升到配置的并发下限（当前期望 " + expectedConsumers + "）",
+                () -> {
+                    Map<String, List<Integer>> byQueue = consumersByQueue();
+                    return queues.stream().allMatch(queue
+                            -> byQueue.getOrDefault(queue, List.of()).size() == expectedConsumers);
+                },
+                "SELECT event_id, state, consumer_group FROM inbox_event ORDER BY first_seen_at DESC LIMIT 5");
+        Map<String, List<Integer>> byQueue = consumersByQueue();
+        for (String queue : queues) {
+            assertThat(byQueue.getOrDefault(queue, List.of()))
+                    .as("队列 %s：消费者数=spring.rabbitmq.listener.simple.concurrency(%d)，"
+                                    + "每个消费者的 prefetch=spring.rabbitmq.listener.simple.prefetch(%d)。"
+                                    + "读到 250 就说明容器又是手搓的（不读配置），读到 1 个消费者同理——台账 §50.5",
+                            queue, expectedConsumers, expectedPrefetch)
+                    .hasSize(expectedConsumers)
+                    .containsOnly(expectedPrefetch);
+        }
+    }
+
 
     @Test
     @DisplayName("ES 缺席时 search.indexUpsert 要记账跳过，不能把每次发布都推进死信队列")
@@ -408,6 +460,41 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
             return result.getStdout().replace("\r", " ").trim();
         } catch (Exception ex) {
             return "查询失败: " + ex;
+        }
+    }
+
+    /**
+     * broker 读数：队列 → 该队列上每个消费者的 prefetch。
+     *
+     * <p>用 {@code list_consumers} 而不是 {@code list_queues ... consumers}：前者一个读数同时给出
+     * "有几颗消费者"（列表长度）与"每颗消费者的 QoS 是多少"，后者只给数量；而且 Spring AMQP 3.2
+     * 的 {@code list_channels} 根本没有 {@code consumer_prefetch} 这一列（实测报
+     * "Info key(s) consumer_prefetch are not supported"）。
+     */
+    private Map<String, List<Integer>> consumersByQueue() {
+        Map<String, List<Integer>> rows = new java.util.LinkedHashMap<>();
+        for (String line : rabbitCtl("list_consumers", "-p", "/", "queue_name", "prefetch_count")) {
+            String[] columns = line.trim().split("\\s+");
+            if (columns.length == 2 && columns[1].matches("\\d+")) {
+                rows.computeIfAbsent(columns[0], key -> new ArrayList<>()).add(Integer.parseInt(columns[1]));
+            }
+        }
+        return rows;
+    }
+
+    /** {@code rabbitmqctl <arguments> --no-table-headers} 的原始行。命令失败一律抛，绝不把"读不到"当空集。 */
+    private List<String> rabbitCtl(String... arguments) {
+        String command = "rabbitmqctl " + String.join(" ", arguments) + " --no-table-headers";
+        try {
+            var result = BROKER.execInContainer("sh", "-c", command);
+            if (result.getExitCode() != 0) {
+                throw new IllegalStateException("broker 读数失败: " + command + " -> " + result.getStderr());
+            }
+            return List.of(result.getStdout().replace("\r", "").split("\n"));
+        } catch (IllegalStateException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("broker 读数异常: " + command, ex);
         }
     }
 
