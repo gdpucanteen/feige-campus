@@ -121,6 +121,10 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/stats/overview': ['get'],
   '/api/v2/ws/chat': ['get'],
   '/api/v2/sse/remind': ['get'],
+  // 切换窗口判据：由发布台本消费（免鉴权 + 闸门豁免），不是应用客户端 API。
+  // 登记在 CONTRACT_ONLY_WITH_REASON 里说明"前端不调用"的理由。
+  '/api/v2/health/ready': ['get'],
+  '/api/v2/health/migrations': ['get'],
 }
 
 const WRITE_METHODS: HttpMethod[] = ['post', 'put', 'patch', 'delete']
@@ -132,8 +136,22 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 const EXPECTED_LIST_OPERATIONS = 30
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
-/** 不需要 bearer token 的封闭例外清单。 */
-const PUBLIC_OPERATIONS = ['authRegister', 'authLogin', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback']
+/**
+ * 切换窗口的两条只读判据（封闭豁免清单，下面三处都做了**双向**断言，不许悄悄扩表或留过期豁免）。
+ *
+ * 三条豁免同源于一个实现事实：它们在 `V2GatewayProperties.gateExemptPaths` 的默认值里
+ * （版本闸门与停写闸门都不作用于它们），而 `blue-green-deploy.ps1` 读判据用的 `Invoke-HttpGet`
+ * **一个请求头都不发**（只有写探针 `Invoke-WriteProbe` 显式带 `X-Client-Version`，见该函数注释）。
+ * 因此：
+ *  - 不要求 `X-Client-Version` —— 写进契约成 required 就是假契约，还会诱导别人把判据改成
+ *    "没带头就 426"；那正是停写窗口里最不该断的一条路（`docs/evidence/VC-175` 的 A13 变异量过这个坑）。
+ *  - 5xx 仍回视图而不是 Error 信封 —— 探测端点"状态即载荷"，发布脚本要读 `failed` / `reason` 字段，
+ *    换成信封就等于把"事实不可得"重新变成一个只能靠状态码猜的响应。
+ */
+const CUTOVER_PROBE_OPERATIONS = ['healthReady', 'healthMigrations']
+/** 不需要 bearer token 的封闭例外清单（含上面两条判据：免鉴权是它们能被发布机读到的前提）。 */
+const PUBLIC_OPERATIONS = ['authRegister', 'authLogin', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback',
+    ...CUTOVER_PROBE_OPERATIONS]
 const FORBIDDEN_PAGINATION_FIELDS = ['page', 'pageNum', 'pageSize', 'size', 'offset', 'total', 'pageToken', 'nextPageToken', 'currentPage']
 const UUID_V7_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 const ERROR_ENVELOPE_FIELDS = ['code', 'details', 'httpStatus', 'message', 'number', 'retryable', 'traceId']
@@ -302,7 +320,9 @@ describe('V2 路由表', () => {
       expect(actual.get(path), `${path} 的方法集`).toEqual([...methods].sort())
     }
     expect(operations().length).toBe(TABLE_OPERATIONS.length)
-    expect(TABLE_OPERATIONS.length).toBe(116)
+    // 116 → 118：L8 的 VC-170~175 把两条切换判据（/api/v2/health/ready、/api/v2/health/migrations）
+    // 补进契约与路由表 —— 它们是**新增声明**，不是放宽判据（两侧同时增，缺任一侧这条仍会红）。
+    expect(TABLE_OPERATIONS.length).toBe(118)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -582,21 +602,30 @@ describe('错误协议', () => {
     expect(components.sort()).toEqual([...ERROR_ENVELOPE_FIELDS].sort())
   })
 
-  it('所有 4xx/5xx 响应都通过 $ref 引用统一错误信封', () => {
+  it('所有 4xx/5xx 响应都通过 $ref 引用统一错误信封（例外只有切换判据，且必须是封闭清单）', () => {
     let checked = 0
+    const offEnvelope: string[] = []
     for (const view of operations()) {
       for (const [status, response] of responseEntries(view.operation)) {
         if (!/^[45]\d\d$/.test(status)) continue
-        checked += 1
         const label = `${view.method.toUpperCase()} ${view.path} ${status}`
         const resolved = deref(response) as Json
         expect(typeof resolved.description, `${label} 缺少 description`).toBe('string')
         const schema = schemaOfResponse(resolved, true)
         expect(schema, `${label} 必须有 application/json 错误体`).toBeDefined()
-        expect(String((schema as Json).$ref), `${label} 必须引用统一错误信封`).toBe('#/components/schemas/Error')
+        if (String((schema as Json).$ref) !== '#/components/schemas/Error') {
+          offEnvelope.push(view.operationId)
+          expect(CUTOVER_PROBE_OPERATIONS, `${label} 的 4xx/5xx 不是统一信封，也不在切换判据豁免清单里`).toContain(view.operationId)
+          continue
+        }
+        checked += 1
       }
     }
     expect(checked).toBeGreaterThanOrEqual(300)
+    // 反向断言：豁免清单里每一项都必须真的用到（判据将来改回信封，就要把名字删掉）
+    for (const id of CUTOVER_PROBE_OPERATIONS) {
+      expect(offEnvelope, `${id} 已不再返回非信封的 4xx/5xx，这条豁免该删掉`).toContain(id)
+    }
   })
 
   it('错误码目录与 server-v2 ErrorCode 双向一致', () => {
@@ -654,13 +683,23 @@ describe('错误协议', () => {
 // ==================== 客户端版本头与安全面 ====================
 
 describe('客户端版本与安全面', () => {
-  it('每个操作都要求 X-Client-Version（426 判定依据）', () => {
+  it('每个操作都要求 X-Client-Version（426 判定依据），例外只有切换判据这一封闭清单', () => {
+    const withoutHeader: string[] = []
     for (const view of operations()) {
       const header = mergedParameters(view).find((parameter) => parameter.name === 'X-Client-Version')
-      expect(header, `${view.method.toUpperCase()} ${view.path} 缺少 X-Client-Version`).toBeDefined()
+      if (!header) {
+        withoutHeader.push(view.operationId)
+        expect(CUTOVER_PROBE_OPERATIONS,
+          `${view.method.toUpperCase()} ${view.path} 缺 X-Client-Version，也不在切换判据豁免清单里`).toContain(view.operationId)
+        continue
+      }
       expect((header as Json).required).toBe(true)
       const schema = deref((header as Json).schema) as Json
       expect(schemaType(schema)).toContain('string')
+    }
+    // 反向：清单里的名字若其实带了头，说明豁免过期
+    for (const id of CUTOVER_PROBE_OPERATIONS) {
+      expect(withoutHeader, `${id} 其实声明了 X-Client-Version，这条豁免该删掉`).toContain(id)
     }
   })
 

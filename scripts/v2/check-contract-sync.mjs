@@ -80,6 +80,8 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：由 ws 通道实现使用，不走 REST 客户端'],
   ['GET /api/v2/sse/remind', 'SSE 通道：由 EventSource/fetch-stream 使用，不走 JSON 客户端'],
   ['POST /api/v2/ai/conversations/{id}/messages', 'SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定'],
+  ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
+  ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */
