@@ -304,6 +304,39 @@ class MoneyJobLeaseAndTopUpIT {
                 .as("第二次回填必须返回 false：这次执行是重复劳动").isFalse();
     }
 
+    @Test
+    @DisplayName("渠道适配器抛非领域异常：真库上 attempts 前进、第八次落 FAILED，坏行有尽头而不是每轮重领")
+    void rawChannelExceptionExhaustsBudgetInsteadOfStoppingQueue() {
+        PublicId owner = PublicId.random();
+        LedgerAccount wallet = openWallet(owner);
+        PaymentApplicationService.CreatePaymentResult poison = payments.createPayment(
+                new PaymentApplicationService.CreatePaymentCommand(TENANT, owner, wallet.accountId(),
+                        wallet.accountId(), MERCHANT, PaymentChannel.WECHAT, Money.ofCnyMinor(900L), null, null,
+                        IdempotencyKey.of("it-topup-" + UUID.randomUUID()), "trace-raw-drift"));
+        gateway.rawDriftOn = poison.paymentOrderId();
+        try {
+            worker.drain(Kind.CHANNEL_CREATE_PAYMENT, "worker-raw", 50, LEASE);
+
+            Map<String, Object> afterFirst = jobRow(Kind.CHANNEL_CREATE_PAYMENT, poison.paymentOrderId());
+            assertThat(afterFirst).containsEntry("state", "RETRY").containsEntry("attempts", 1);
+            assertThat((String) afterFirst.get("last_error")).contains("IllegalStateException")
+                    .as("last_error 要留得下异常性质：人工才判得出这是配置问题而不是渠道拒绝");
+            assertThat(orderRow(poison.paymentOrderId())).containsEntry("state", "CREATED")
+                    .as("非领域异常不等于渠道拒付：本地资金状态一律不动");
+
+            // 把预算推到只剩最后一次：本轮之后仓储自己置 FAILED，此后不再被自动领取。
+            jdbc.update("update durable_job set attempts = 7, run_after = ? where job_type = ? and business_key = ?",
+                    utc(Instant.now().minusSeconds(5)), Kind.CHANNEL_CREATE_PAYMENT.name(),
+                    Kind.CHANNEL_CREATE_PAYMENT.name() + ":" + poison.paymentOrderId());
+            worker.drain(Kind.CHANNEL_CREATE_PAYMENT, "worker-raw", 50, LEASE);
+
+            assertThat(jobRow(Kind.CHANNEL_CREATE_PAYMENT, poison.paymentOrderId())).containsEntry("state", "FAILED")
+                    .as("差异必须可见且有尽头：停在 RUNNING 的话每轮租约都被重领、attempts 永远不加，队列就此卡死");
+        } finally {
+            gateway.rawDriftOn = null;
+        }
+    }
+
     // ------------------------------------------------------------------ 造数与读回
 
     private LedgerAccount openWallet(PublicId owner) {
@@ -328,6 +361,15 @@ class MoneyJobLeaseAndTopUpIT {
                 + " from durable_job where id = ?", UuidBytes.toBytes(jobId.uuid()));
     }
 
+    /**
+     * 按 {@code (job_type, business_key)} 唯一键读任务行：{@code drain} 之后手里没有 jobId，
+     * 而 {@code last_error} 正是这一节要判据的地方。
+     */
+    private Map<String, Object> jobRow(Kind kind, PublicId subjectId) {
+        return jdbc.queryForMap("select id, state, attempts, last_error, run_after from durable_job"
+                + " where job_type = ? and business_key = ?", kind.name(), kind.name() + ":" + subjectId);
+    }
+
     private Map<String, Object> orderRow(PublicId orderId) {
         return jdbc.queryForMap("select merchant_id, state, amount_minor, currency, channel, channel_txn_id,"
                 + " version from payment_order where id = ?", UuidBytes.toBytes(orderId.uuid()));
@@ -337,11 +379,13 @@ class MoneyJobLeaseAndTopUpIT {
         return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
-    /** 真库之外的唯一替身：渠道是外部系统，这里只脚本化"受理/不可用"两种回答。 */
+    /** 真库之外的唯一替身：渠道是外部系统，这里脚本化"受理 / 不可用 / 抛非领域异常"三种回答。 */
     private static final class StubGateway implements PaymentGatewayPort {
 
         private final List<String> calls = new ArrayList<>();
         private volatile boolean unavailable;
+        /** 非 null ⇒ 该订单的下单调用抛出<b>非领域</b>异常（照 {@code WechatPayV3Crypto} 的真实形状：ISE）。 */
+        private volatile PublicId rawDriftOn;
 
         @Override
         public boolean supports(PaymentChannel channel) {
@@ -356,6 +400,9 @@ class MoneyJobLeaseAndTopUpIT {
         @Override
         public CheckoutTicket createPayment(PaymentOrder order) {
             calls.add("create:" + order.orderId());
+            if (rawDriftOn != null && rawDriftOn.equals(order.orderId())) {
+                throw new IllegalStateException("未配置微信支付平台证书公钥，无法验签");
+            }
             if (unavailable) {
                 throw new GatewayUnavailableException("渠道不可用", new IllegalStateException("down"), false);
             }

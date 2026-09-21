@@ -319,3 +319,29 @@ grep -n "authorize" ErrandOrder.java SecondhandOrder.java
   ⇒ 每个写动作两侧都有把门点，位置都在聚合里。
 
 本轮不跑 mvn / spotbugs：Java 侧零改动（只写证据与台账）。
+
+--- K 段：第九轮（W2）读数，基线 HEAD=c37bb208，跑在 .w2r9 临时工作树（HEAD + 我名下 5 文件）---
+mvn -o test                                    # server-v2 全 reactor
+  BUILD SUCCESS — 1675 例 / 0 失败 / 0 错误 / 0 跳过（12 模块汇总）
+mvn -o test -pl feige-money                     66 例全绿（本轮 +1）
+mvn -o -Pintegration test -pl feige-bootstrap -am -Dtest=MoneyJobLeaseAndTopUpIT
+  修复后：Tests run: 8, Failures: 0, Errors: 0
+  M1b（在 .w2r9 删掉新增 catch 分支）：Tests run: 8, Errors: 1
+    java.lang.IllegalStateException: 未配置微信支付平台证书公钥，无法验签
+      at MoneyJobLeaseAndTopUpIT$StubGateway.createPayment(:404)
+      at PaymentApplicationService.invokeChannelCreate(:254)
+      at MoneyDurableJobWorker.createPaymentAtChannel(:149)
+      at MoneyDurableJobWorker.decide(:140)
+      at MoneyDurableJobWorker.drain(:114)
+      at MoneyJobLeaseAndTopUpIT.rawChannelExceptionExhaustsBudgetInsteadOfStoppingQueue(:318)
+  踩坑记录：上面这条栈来自"不带 -am"的一次跑（~/.m2 里旧 feige-money 构件），
+            它意外复现了修复前行为——但作为变异证据要用带 -am 的那次，读数才是自己写的代码。
+mvn -o spotbugs:check -Pci -pl feige-money -am
+  feige-kernel BugInstance size 0 / feige-contracts 0 / feige-money 0（BUILD SUCCESS）
+node scripts/v2/check-v2-migrations.mjs
+  {"migrations":28,"rollbacks":28,"latest":"V28","problems":0}（本轮无迁移）
+
+feige-money 应用服务零调用入口清点（类型感知量具，576 个 main 文件）：
+  public 成员 96（含嵌套 record）→ 有外部调用点 40 / 只有类内调用 21 / 内外皆零 25
+  其中"人工处置面"10 条：retryRefund releaseReservation resolveCase reverseAsCompensation
+    completeWithdrawal rejectWithdrawal riskFreezeAccount riskUnfreezeAccount creditTopUp(刻意) reverseSettlement

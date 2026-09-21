@@ -34,8 +34,8 @@ import com.feige.v2.money.port.PaymentGatewayPort;
  * <p>八类任务全部有领域出口（HANDOFF §15.5.1 的四类缺口已闭合）：
  * 没有出口的类型宁可留在队列里可数，也不领进来就地标成功——"领了却什么都没做"
  * 会把一条真实的资金差异洗成 SUCCEEDED，比排队不动更危险。外部能力未配置时
- * （渠道证书缺失等），用例抛 503 → 这里转"带原因的退避重投"，预算耗尽置 FAILED，
- * 差异可见且有尽头。
+ * （缺渠道凭据 ⇒ 桩件抛 503；证书在但平台公钥没配上 ⇒ 适配器抛非领域异常），
+ * 一律转成"带原因的退避重投"，预算耗尽置 FAILED，差异可见且有尽头——见 {@link #decide}。
  */
 public final class MoneyDurableJobWorker {
 
@@ -128,18 +128,32 @@ public final class MoneyDurableJobWorker {
     }
 
     /**
-     * 一次任务执行的异常出口：领域异常一律转成"带原因的退避重投"，而不是往上抛。
+     * 一次任务执行的异常出口：任何异常都转成"带原因的退避重投"，而不是往上抛。
      *
      * <p>为什么不在这里区分"可重试/不可重试"再决定抛不抛：往上抛会让行停在 RUNNING，
      * 租约到期后被无限次接管（{@code attempts} 根本没加过），变成一个每 60 秒撞一次的死循环；
      * 记一次失败至少让预算往前走，8 次之后仓储自己置 FAILED，差异变得可见且有尽头。
      * 错误码本身的 {@code retryable} 与 {@code detail} 会留在 {@code last_error} 里供人判断性质。
+     *
+     * <p><b>为什么捕获的是 RuntimeException 而不是只抓 {@code V2Exception}</b>：渠道适配器把响应
+     * 转成领域值的那几步抛的就是非领域异常——{@code WechatPayV3Crypto.sign} 在
+     * {@code GeneralSecurityException} 上抛 {@code IllegalStateException("签名失败")}，
+     * 平台证书公钥未配置时 {@code verifyCallback} 抛 ISE（此刻 HTTP 已经发生），
+     * {@code PublicId.parse} 对非 UUID 抛 {@code IllegalArgumentException}，
+     * {@code Money} 的币种/溢出校验也抛 IAE。只抓 V2Exception 的话，一张这样的坏行会让
+     * 整个批次（默认 batch-size=20）里排在它后面的 19 张任务一起停在 RUNNING，每轮租约到期
+     * 后被同一批重领、又在同一行撞掉，资金队列就此停止前进，而 attempts 一次都没加过——
+     * 上面那句"有尽头"根本不成立。平台侧同-shaped 的 {@code DurableJobRunner#runBatch}
+     * 抓的是 {@code Exception}，这里对齐：预算必须为每张被领到的任务前进。
      */
     private Decision decide(TaskHandler handler, DurableJob job) {
         try {
             return handler.run(job);
         } catch (V2Exception ex) {
             return new Retry(ex.errorCode() + ": " + ex.detail(), policy.retryBackoff(job.attempt() + 1));
+        } catch (RuntimeException ex) {
+            return new Retry(ex.getClass().getName() + ": " + ex.getMessage(),
+                    policy.retryBackoff(job.attempt() + 1));
         }
     }
 
