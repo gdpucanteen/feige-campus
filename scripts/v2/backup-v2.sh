@@ -60,7 +60,10 @@ else
   printf 'gtid=none\n' >> "${POS_FILE}"
   log "WARN: gtid_executed 取不到或为空（GTID 未开启 / 备份账号缺权限）——本轮无法用 GTID 定位切点"
 fi
-# MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两种写法各试一次。
+# 两种写法各试一次，因为"哪条能用"是服务端版本的函数：新写法（SHOW BINARY LOG STATUS）在旧
+# 服务端上会 1064，而本机 staging 8.4.11 实测**反过来**也不认旧写法（`SHOW MASTER STATUS`
+# → ERROR 1064），只有第一条给行。真容器三种形状的实跑见
+# docs/evidence/VC-175/backup-position-silent-loss.txt §5。
 # awk 末尾的 END{exit !found} 就是上面那条判据的落地：0 行 ⇒ 这一种算失败，继续往下兜底。
 # 刻意取名 emit_binlog_pos 而不是 show_binlog_status：与另一条泳道修同一处时**同名不同体**
 # 会在合并后静默互相覆盖（POSIX sh 里后定义的赢），换个名字让冲突显式化。
@@ -72,7 +75,7 @@ if emit_binlog_pos "SHOW BINARY LOG STATUS;" >> "${POS_FILE}"; then :
 elif emit_binlog_pos "SHOW MASTER STATUS;" >> "${POS_FILE}"; then :
 else
   printf 'binlog_file=unavailable\n' >> "${POS_FILE}"
-  log "WARN: 两种 SHOW ... STATUS 都没给出行（binlog 未开 / 账号缺 REPLICATION CLIENT）——PITR 只能回到全量时刻"
+  log "WARN: 两种 SHOW ... STATUS 都没给出行（binlog 未开 / 账号缺 REPLICATION CLIENT / 这台服务端两种写法都不认）——PITR 只能回到全量时刻"
 fi
 # FLUSH BINARY LOGS 需要额外权限；无权限时跳过，不影响全量可用性（只影响 PITR 精度）
 mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -e "FLUSH BINARY LOGS;" 2>/dev/null || \

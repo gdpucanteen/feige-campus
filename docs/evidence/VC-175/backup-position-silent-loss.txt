@@ -1,6 +1,7 @@
 VC-175 尾（收尾复跑追加）· backup-v2.sh「PITR 位点段」的两个静默失效
 日期 2026-09-21 · 分支 qoder/L8-0921 · 修前读数取自 `f6ed76e9`（本卡自己的前一笔）
-运行时：Node v22.18.0（C:/Users/Admin/node22/node-v22.18.0-win-x64）＋ git-bash 的 `sh`
+运行时：Node v22.18.0（C:/Users/Admin/node22/node-v22.18.0-win-x64）＋ git-bash 的 sh(bash 5.3.15)
+＋ dash(msys2 真 dash) ＋ 容器内 bash 5.1.8 / GNU Awk 5.1.0（§5）
 
 ------------------------------------------------------------------------------
 0. 这条是怎么被找出来的（不是计划里的卡，是 X-21 那次的副产品）
@@ -46,11 +47,26 @@ binlog 查询包成函数并用 `END{exit !found}` 判"有没有真的拿到行"
  文件桩会因"命令找不到"退 127，那会被读成"查询失败"，三条用例会全部走进取不到值的分支
  ⇒ 一把永远绿的尺子。这条坑与"作业不提供依赖"同一形状。）
 
-每条用例还在 **sh 与 dash 两个解释器下各跑一次**：容器里的 `/bin/sh` 是 dash
-（`backup` 服务的镜像是 mysql:8.4 = Debian，见 `docker-v2/docker-compose.yml:429~430`），
-而开发机 git-bash 的 `sh` 是 bash 5.3 —— 只用后者测，POSIX 之外的写法（数组、`[[ ]]`、
-`$'…'`、`local`）会当场绿、上线炸。本机没有 dash 时判据会**显式打印这一半分母没覆盖**，
-不静默少一半。
+每条用例还在 **sh 与 dash 两个解释器下各跑一次**，并且**先探身份再当分母**（判据会打印
+`解释器身份 [sh] = sh|5.3.15(1)-release ⇒ bash` / `[dash] = dash|nobash ⇒ 非 bash`）：
+开发机 git-bash 的 `sh` 是 bash 5.3.15，`dash` 是 msys2 的真 dash ⇒ dash 那一半的用处是
+"把脚本约束在 POSIX 内"的可移植性护栏（数组、`[[ ]]`、`$'…'`、`local` 这类写法会当场判红）。
+
+> **这里原来写错了一句，现改：** 上一版说"容器里的 `/bin/sh` 是 dash（mysql:8.4 = Debian）"，
+> 并据此把 dash 那一半说成"线上形状"。现读备份服务自己的镜像（compose `:429~430` 里
+> `backup` 用的就是 `mysql:8.4`）：
+>
+>     $ docker run --rm mysql:8.4 sh -c 'cat /etc/os-release | head -2; readlink -f /bin/sh; bash --version | head -1; command -v dash; awk --version | head -1'
+>       NAME="Oracle Linux Server" / VERSION="9.8"
+>       /bin/sh -> /usr/bin/bash
+>       GNU bash, version 5.1.8(1)-release
+>       （`command -v dash` 无输出 ⇒ 镜像里没有 dash）
+>       GNU Awk 5.1.0, API: 3.0
+>
+> 即 **线上 `/bin/sh` 就是 bash**，"Debian ⇒ dash" 是我按"mysql 镜像一般是 Debian"猜的，
+> 没去现读。两个后果：① 上面这段 dash 论证的前提当时是假的（护栏本身仍然有效，只是理由换成
+> 可移植性）；② 真正代表线上形状的分母**不在本机**，于是补了 §5 的容器内实跑。
+> 本机没有 dash 时判据会显式打印这一半分母没覆盖，不静默少一半。
 
 $ node docs/evidence/VC-175/verify-backup-position.mjs --selftest   # 读 f6ed76e9 那份
   FAIL [sh]   空结果集（binlog 未开 / 被代理吞掉，mysql 仍 exit 0）
@@ -90,8 +106,14 @@ $ sh -n scripts/v2/backup-v2.sh   → EXIT=0（POSIX 语法检查）
 `restore-drill.ps1` 只把 `manifest.binlog_position_file` 当**文件名**用（不解析内容），
 所以 `unavailable` / `none` 这两个值不新增任何下游契约（`unavailable` 本来就在旧兜底里）。
 
+> §2/§3 两段转录是**三条用例**时跑的。做完 §5 的真容器实跑后又加了一条"真库形状"用例
+> （钉 8.4 的 `binlog.000008` 这种基名），现跑读数：
+> `--check 通过：4 条用例 × 2 个解释器（sh=bash + dash=非bash）= 8 次全部按期望落盘`；
+> `--selftest 通过：坏样本 f6ed76e9 上 ①③ 两条判红（现形状 2/4 绿，共 8 次判定）`。
+> 条数不再写死在本文件里，判据末行自己报。
+
 ------------------------------------------------------------------------------
-4. 判据写作过程中我自己踩到的两处（都改对了，留痕）
+4. 判据写作过程中我自己踩到的四处（都改对了，留痕）
 ------------------------------------------------------------------------------
 · 第一版期望把 awk 的输出写成 `\t` 分隔（`/^binlog_file=mysql-bin\.\d+\tbinlog_pos=\d+$/`），
   于是"完全正常"的那条用例被判红。awk 的 `print a, b` 用的是 **OFS（空格）**不是制表符 ⇒
@@ -100,27 +122,102 @@ $ sh -n scripts/v2/backup-v2.sh   → EXIT=0（POSIX 语法检查）
 · 桩一开始写成临时可执行文件，Windows 上执行位不落盘 ⇒ 每条用例都会以 127 落进
   "取不到"分支，三条用例在**没修的版本上也会全绿**。改成 shell 函数桩后，
   修前 2 红 1 绿、修后 3 绿 —— 一个有鉴别力的判据才成立。
+· 文件名正则第二版写成 `^binlog_file=mysql-bin\.\d+ +binlog_pos=\d+$`：`mysql-bin` 是我**照自己
+  熟悉的名字填的**，而 8.4 的 `log_bin_basename` 默认基名是 `binlog`（§5 R0 真库读到
+  `binlog.000008`）⇒ 这条判据会在真服务端假红。改成只断言"非空 + 位置是数字"
+  （`^binlog_file=\S+ +binlog_pos=\d+$`），并把真实形状加成第 4 条用例钉住。
+  变异检验：把正则收回 `mysql-bin\.` 后 `--check` 只有那条判红、其余 3 条全绿 ⇒
+  这条用例是承重件而不是"正常"用例的重复（1/4 红，EXIT=1）。
+· "mysql 镜像一般是 Debian ⇒ 线上 `/bin/sh` 是 dash"是**没现读的推断**（实测 OL9 + bash 5.1.8），
+  详见 §2 的更正块。教训形状：环境身份要 `readlink -f /bin/sh` 现读，不能按镜像名类推。
 
 ------------------------------------------------------------------------------
-5. 本轮仍未（别从上面推）
+5. 真容器实跑：把"形状是我假设的"换成真服务端产生的（R0/R1/R2 × 修前/修后）
 ------------------------------------------------------------------------------
-· **没有对真 MySQL 跑过 backup-v2.sh**。上面 6 次判定测的是"位点段在给定查询结果形状下
-  落下什么"，用 shell 函数桩驱动；真库里"`SHOW BINARY LOG STATUS` 到底返回 0 行还是报错"
-  取决于服务端配置（binlog 是否开、账号权限），本轮没有实测样本。
-  有栈时的可执行取证（挂载路径按 `docker-v2/docker-compose.yml:457~458` 与
-  `docker-v2/backup/backup-loop.sh:9` 现读：`../scripts/v2` → `/opt/v2`、`BACKUP_ROOT=/backup`）：
+§2/§3 的判定由 shell 函数桩驱动 —— 那些结果形状是**我假设的**。这一轮把同一段代码（仍按锚点
+从文件里逐字节抽出）放进**在跑的 staging MySQL 容器**执行，由真 `mysql` 客户端 + 真服务端产生
+形状。驱动件 `Temp/l8-real-shape.cjs`（一次性，不入库）。
+范围纪律：容器内只写 `/tmp`，全程只有 SELECT / SHOW —— **没有** mysqldump、**没有**
+FLUSH BINARY LOGS、没碰 `v2_backup` 卷和业务库。`backup` 容器我没有起来：它的 entrypoint 是
+循环跑整脚本（`docker-v2/backup/backup-loop.sh:9`），会在**八条泳道共用的**卷里落真产物并轮转
+binlog，那不是"读证据"的动作。
+每段先 `SELECT 1` 自证连通（`PRECHECK_OK=1`），连不上就 exit 9 —— 否则"位点为空"既可能是缺陷
+也可能是没连上。下面 6 段 `SCRIPT_EXIT` **全部是 0**（这正是缺陷的形状：坏结果不进退出码）；
+两次独立重跑逐字节一致。
 
-      # 前置：起栈并建库（见 mysql-init-silent-loss.txt 的三步；卷与 project 名八泳道共用，别 down -v）
+环境（现读，不类推）：容器 `feige-v2-mysql`，`VERSION()=8.4.11`、`@@log_bin=1`、
+`@@gtid_mode=ON`；容器内 `/bin/sh -> /usr/bin/bash` 5.1.8、`GNU Awk 5.1.0`、无 dash。
+
+── R0 现状：8.4 认 `SHOW BINARY LOG STATUS`，每一步都有行 ─────────────────────
+  修前 f6ed76e9  gtid=d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-2486
+                 binlog_file=binlog.000008 binlog_pos=198          LINES=2
+  修后 WORK      同上，一字不差                                     LINES=2
+  ⇒ 这份真库**触发不了**缺陷 A/B：binlog 开着、新语法认、每步都返回行。所以 §1 的两个缺陷在
+    staging 上是**潜在**的，不是"此刻每天都在丢"—— 这句不写清就是又一次把机制说成事实。
+  ⇒ 顺带钉死两件事：① 真文件名基是 `binlog` 而非 `mysql-bin`（⇒ §4 第三条：原判据会在真服务端
+    假红）；② file 与 pos 之间落的是**空格** ⇒ OFS 那条在真 gawk 5.1.0 上同样成立。
+
+── R1 "这台服务端不认这条写法"：第一种写法换成必然 1064 的语句，第二种保持原样 ──────
+  修前 f6ed76e9  gtid=d8c0302b-…:1-2486
+                 （没有 binlog 行，连 unavailable 标记都没有）      LINES=1
+  修后 WORK      [log] WARN: 两种 SHOW ... STATUS 都没给出行（binlog 未开 / 账号缺
+                       REPLICATION CLIENT / 这台服务端两种写法都不认）——PITR 只能回到全量时刻
+                 gtid=d8c0302b-…:1-2486
+                 binlog_file=unavailable                           LINES=2
+  ⇒ **缺陷 B 在真环境成立**：mysql rc=1 且 stdout 为空 ⇒ 管道状态是 awk 的 0 ⇒ `||` 链整个不
+    触发，第二次查询**根本没被尝试**，脚本 exit 0、位点少一行。
+  ⇒ 同一轮把回退链的性质读清楚（单条 SQL 直读，非推断）：8.4.11 上
+    `SHOW BINARY LOG STATUS` ⇒ rc=0、一行（`binlog.000008` / `198` / GTID 集合）；
+    `SHOW MASTER STATUS` ⇒ **rc=1、ERROR 1064 …near 'MASTER STATUS'**；
+    `SHOW L8_PROBE_SYNTAX_ERROR` ⇒ rc=1、ERROR 1064（R1 用的替身）。
+    即 8.4 上"第一条失败 + 第二条成功"**不会发生**（两条都不认才是它该有的结局 ⇒ WORK 落
+    `unavailable` 正确），回退那条只在更旧的服务端上才有回报（我没有那种实例，见 §6）。
+    据此改了 `scripts/v2/backup-v2.sh` 两处：注释"8.4 起 A 取代 B"→"哪条能用是服务端版本的
+    函数"，WARN 补上第三种因由（原来只列 binlog 未开 / 缺权限，会把运维往错方向支使）。
+
+── R2 "查询成功但返回 0 行"：给 GTID 查询加 `WHERE 1=0`（真客户端 exit 0、真空集）────
+  修前 f6ed76e9  binlog_file=binlog.000008 binlog_pos=198
+                 （没有任何 gtid 行）                              LINES=1
+  修后 WORK      [log] WARN: gtid_executed 取不到或为空（GTID 未开启 / 备份账号缺权限）…
+                 gtid=none
+                 binlog_file=binlog.000008 binlog_pos=198          LINES=2
+  ⇒ **缺陷 A 在真环境成立**，且不必假设客户端行为：真 mysql 对 0 行结果 exit 0 ⇒
+    `|| printf 'gtid=unavailable\n'` 整条不触发 ⇒ 文件里连标记都没有。R1 的 1064 是"语法不受
+    支持"的替身，R2 是**原形状本身**（成功 + 空集）。
+
+回写进判据的：真库读到的 `binlog.000008` / `198` / `d8c0302b-…:1-2486` 钉成第 4 条用例（否则
+"把正则放宽到 `\S+`"这个决定没人守），并把用例 3 的注释改成"这条形状在真 8.4 上不成立、
+其 8.4 对应形状由 R1 给出"。
+
+------------------------------------------------------------------------------
+6. 本轮仍未（别从上面推）
+------------------------------------------------------------------------------
+· **整脚本没跑过**：§5 跑的是位点段。`backup-v2.sh` 全流程（mysqldump → 跨故障域副本 →
+  manifest → FLUSH BINARY LOGS）仍未在真环境完整跑一次，因为要在**八泳道共用**的 `v2_backup`
+  卷里落产物、并轮转共享实例的 binlog。可执行取证（挂载路径按
+  `docker-v2/docker-compose.yml:457~458` 与 `backup-loop.sh:9` 现读：`../scripts/v2` → `/opt/v2`、
+  `BACKUP_ROOT=/backup`）：
+
+      # 前置：起栈并建库（见 mysql-init-silent-loss.txt 的三步；卷与 project 名共用，别 down -v）
       docker compose -f docker-v2/docker-compose.yml --env-file <你的 env> exec -T backup sh -c \
         'sh /opt/v2/backup-v2.sh; echo "SCRIPT_RC=$?"'
       docker compose -f docker-v2/docker-compose.yml --env-file <你的 env> exec -T backup sh -c \
         'latest=$(ls -1t /backup/v2/full-*.binlog-pos.txt | head -1); echo "FILE=$latest"; cat "$latest"'
 
-  期望与归因：
-    - binlog 开着 ⇒ 文件里出现 `binlog_file=mysql-bin.NNNNNN binlog_pos=NNN` 与一行 `gtid=<非空>`；
-    - 出现 `binlog_file=unavailable` 或 `gtid=none` ⇒ 去看同一次 stdout 里对应那行 WARN，
-      它区分得出"服务端没开 binlog / 账号缺 REPLICATION CLIENT"，两者都是**部署面要拍板**，
-      而不是可以按"备份成功"入账 —— 修前那种"文件在、内容空、exit 0"从此不可能出现。
+  期望与归因（原文这里写的是 `binlog_file=mysql-bin.NNNNNN`，按 §5 真库读数更正）：
+    - 位点正常 ⇒ `binlog_file=<非空> binlog_pos=<数字>` + 一行 `gtid=<非空>`；基名取决于
+      `log_bin_basename`，8.4 默认是 `binlog`，**不要按 `mysql-bin` 判红**；
+    - 出现 `binlog_file=unavailable` 或 `gtid=none` ⇒ 看同一次 stdout 里对应那行 WARN，三种因由
+      （binlog 未开 / 账号缺权限 / 两种写法这台服务端都不认）都是**部署面要拍板**，
+      不能按"备份成功"入账 —— 修前那种"文件在、内容空、exit 0"从此不可能出现。
+· **真 8.0 服务端样本没有**：本机在跑的两个 mysql 容器（`feige-v2-mysql`、`feige-v2-dev-mysql`）
+  都是 8.4，镜像里也没有 8.0。R1 是在 8.4 上用"必然 1064 的语句"等效复现"这条写法这台服务端
+  不认"——机制同一（客户端非零 + 管道空输入），但**不是**在真 8.0 上跑出来的。要拿到那一半：
+  另起一个**自己的**容器（独立 project 名 + 独立端口 + 独立卷），把 §5 驱动件的 CONTAINER 改掉重跑。
+· **用的是容器内 root，不是服务账号**：§5 全部以 `MYSQL_USER=root` + 容器自带
+  `MYSQL_ROOT_PASSWORD` 跑。实际备份账号 `feige_v2_backup` 的授权里**写着** `REPLICATION CLIENT`
+  （`docker-v2/mysql/primary/init/01_create_v2_users.sh:72`），但"授了"不等于"该账号下这条查询
+  真给行"——这一半要在 backup 容器起来后用它的 env 跑 §5 同款驱动。
 · W8 那侧同一处是否还有我没有对照到的差异：只逐行比过 `scripts/v2/backup-v2.sh`，
   没比 `restore-drill.ps1`（合并时仍需按 X-21 的 ①②③ 逐条判）。
 · 新判据 `verify-backup-position.mjs` **没有任何 CI 作业调用**（与 X-15①/X-12 同一件事：
