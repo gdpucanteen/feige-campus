@@ -580,3 +580,62 @@ $ node scripts/v2/check-schema-catalog.mjs
   outbox→rabbit 真投递（要业务事件）；backup 产物链；k8s-v2 形态；ES profile；429 的多副本共享扣桶。
   本轮改了 Java 生产码 2 个文件 + 测试 2 个文件，跑了 `mvn -pl feige-web -am test`（4 个类 26 例全绿）与
   重新打包；**reactor 全量 `verify -Pci` 本轮未重跑**（下一次提交前补）。**B-4（staging/生产）仍未关。**
+
+## 22. 2026-09-21 L8 第六轮（收尾复验）：§21 欠的那一条补上了，外加一次"我自己造的假红"的解剖
+
+读数与身份全在 `docs/evidence/VC-175/final-verification.txt`（树 `c32a4431`、JDK 21.0.11、
+Maven 3.9.16 `-o`）。§21 那句"本轮未重跑"按原样留着不涂改，这里记账：
+
+- **干净全 reactor** `mvn -B -ntp -o clean verify -Pci`：BUILD SUCCESS 12/12，
+  **1577 例 / 0 Failures / 0 Errors / 0 Skipped**，SpotBugs 在 11 个有源码的模块上全部
+  `BugInstance size is 0`（无豁免），01:46 min。
+- **真容器 IT** `mvn -B -ntp -o -Pintegration test -Dtest='*IT'`（CI 的第二个作业形状）：
+  BUILD SUCCESS，feige-bootstrap **63 例 / 0 失败 / 0 错误 / 1 skip**，其中
+  `V2SchemaInstallIT` 5/5 在真 mysql:8.4 容器 + Flyway 全量建库上绿。
+  唯一那条 skip 逐名点名（`CommercePartyPagingCursorIT.errandPartyPagingWalksCursorWithoutDupOrLoss`）：
+  它的 `@Disabled` 理由是**两段**的 —— "缺 `errand_order.paid_at`"那一段**已由 `V21__errand_order_paid_at.sql`
+  修掉**，当前根因是 `errand_order.rider_income_minor` 的 `NOT NULL DEFAULT 0` 与聚合契约
+  "NULL=未固化"冲突，用例注明唯一修法是迁移改 NULLable；那条迁移在主线是
+  `V25__errand_rider_income_nullable.sql`，而**我的迁移头是 V23**（主线 V28）⇒ 这条显式 skip
+  在我这一轮是成立的，合并后何时摘 `@Disabled` 归 commerce 泳道，不由我改。
+  另外 feige-web 与上游模块**没有** `*IT` 类，所以 63 例全在 bootstrap ——
+  别把这句读成"全仓 IT 都跑过了"（同一命令去掉 `-pl` 跑整仓：63/0/0/1、04:38 min，逐项相同
+  ⇒ 差值为 0 本身就是结论：真库 IT 只落在装配模块）。
+  顺带量了合并面：主线 V24~V28 五个迁移里 `CREATE TABLE` 命中 **0**（全是补列/改列），
+  所以合并不会给我的表分类门禁（`check-schema-catalog`，tables=110）添未分类新表。
+- **一次假红，形状值得所有泳道记住**：首次全 reactor 里 bootstrap 的 91 例已经全绿，
+  只有 `spring-boot:repackage` 因为**我自己为 B-3 起着的后端进程持有 jar**（Windows 不许重命名）而失败；
+  杀进程后我用 `mvn ... -rf :feige-bootstrap` 续跑，得到 **21 个 Errors**
+  （17 × `AbstractMethodError`：`InboxRepository.update` 在我树里是 `(InboxEvent, Instant)`、
+  在主线是 `(InboxEvent, int)`；4 × `evt-1` 被"eventId 必须规范 UUID"的构造期校验拒掉）。
+  三条判据证明这不是交付缺陷：① `git diff --name-only 4a34f1c6..qoder/L8-0921 --
+  server-v2/feige-bootstrap` 只有 `application.yml` 一个文件，那 4 个报错测试我从未碰过；
+  ② 主线自己那 4 个文件已与新签名自洽（其 `OutboxDispatcherTest:36` 还专门写了"信封构造期已拒绝
+  `evt-1`"的注释）；③ `-rf` 不带 `-am` 不走 reactor，上游从**共享 `~/.m2`** 取别的泳道 install 的
+  主线产物 = "我的 fork 期源码 × 主线字节码"。同一台机器的整 reactor 0 失败就是对照实验。
+  ⇒ 纪律重申（本轮又被它咬掉 15 分钟）：**`-pl X` 与 `-rf :X` 必须带 `-am`**，否则读数不属于你的树。
+- **合并就绪对账**（只读，`git merge-tree --write-tree`，不动任何工作树）：分叉点 `4a34f1c6`，
+  主线领先 56 提交 / 我领先 17；冲突**恰好 2 个** —— 台账本身 + `V2AiControllerTest.java`。
+  对合并产物树扫 `new V2GatewayProperties(`：16 处调用点只剩 1 处是 4 参，且那行正落在冲突块内
+  ⇒ 我在 `db93eb45` 加的第 5 个分量 `writeGateFile` 带来的 arity 风险是**响的**，不会静默编译失败；
+  解法一行，已写在 X-16。刻意没有为了"兼容"去加便捷构造器 ——
+  `V2GatewayProperties.java:26-27` 那条（record 两个候选构造器 ⇒ Boot 拒绝绑定整个
+  `feige.v2.release` 前缀）是本轮之前就用 `V2ReleasePropertiesBindingTest` 钉住的真实启动期约束。
+- **顺带量到一件会咬 V1 镜像构建的事**：`git status` 一度报 53 个文件脏，逐个与 blob `cmp`
+  **53/53 逐字节相同**（`core.autocrlf=true` 的 stat 假红，`git checkout --` 后归零 ⇒ 本轮绿灯的输入
+  确实等于 `c32a4431`）；但全仓**索引 blob** 里含 `\r` 的 `*.sh`/Dockerfile 是 **0 个**，而
+  **已检出的工作副本**仍有 **13 份带 CRLF**（含 `scripts/blue-green-deploy.sh`、
+  `docker/mysql/init/*.sh`、`server/Dockerfile`）—— `docker build` 拷的是工作副本，
+  那正是 VC-175 抓到的 `/bin/bash^M: bad interpreter` 静默失效形状；`.gitattributes`
+  只保下一次检出，保不了磁盘上已有的副本 ⇒ 逐泳道动作，登记 X-17。V2 交付面（`docker-v2/`、
+  `k8s-v2/`、`scripts/v2/`）实测不在名单里。
+- **node 门禁复跑的 runtime 换了**：本机 node 现为 **v26.4.0**，而 CI 钉 `NODE_VERSION: '22'`
+  （node22 便携版本轮不存在）。所以 §20/§21 里"在 CI 钉的运行时上跑过"这句话**对 2026-09-21
+  这一轮不成立**，本轮只在 v26 下复跑过 7 个脚本（都只用 `node:*` 内置模块）。
+  三条空旗标（`assert-v2-only` / `check-schema-catalog` / `check-contract-sync` 的 `--selftest`
+  输出与裸跑逐字节相同）照旧，仍归 X-15；`check-gate-runtime` 裸跑 exit=1 点名 6 条也是按设计。
+- **豁免清单鉴别力**：`node docs/evidence/VC-175/mutate-contract-exemptions.cjs` 复跑 **4/4**
+  按期望检出、探针失效/未还原 0 项，跑完工作树干净。
+- **没跑什么（照旧如实）**：B-4（staging/生产）仍未关；`--profile mysql-ha` 整链、
+  outbox→rabbit 真投递、`backup-v2.sh` 产物链、k8s-v2 形态、ES profile、多副本共享扣桶、
+  以及 CI 的 v2-purity 在 node 22 下的复跑。
