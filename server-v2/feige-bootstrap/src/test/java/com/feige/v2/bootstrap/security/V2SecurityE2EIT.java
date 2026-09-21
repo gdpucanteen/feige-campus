@@ -7,7 +7,6 @@ import java.util.UUID;
 
 import com.feige.v2.bootstrap.e2e.V2EndToEndFixture;
 import com.feige.v2.infrastructure.db.UuidBytes;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -36,34 +35,43 @@ class V2SecurityE2EIT extends V2EndToEndFixture {
     // ------------------------------------------------------------------ 越权矩阵
 
     @Test
-    @DisplayName("跨租户读：B 校学生能直读 A 校 SCHOOL_ONLY 内容正文（已登记 P0，需口径）")
-    @Disabled("W8-E2E-P0-5（真进程实测）：visibility=SCHOOL_ONLY 的动态在**详情出口**上跨租户可读。"
-            + "ContentOutletService#detail 的判定链是 load(contentId) → tenantId = content.tenantId() → "
-            + "access.canRead(viewer, content, ...)，即策略取的是**内容所属学校**的 school_access_policy；"
-            + "缺省 mode=OFF 时引擎不看\"读者与内容是否同校\"，于是 B 校学生拿 A 校内容 ID 直接 200 读到正文。"
-            + "同一条内容在 B 校列表里查不到（列表 SQL 带 tenant_id 谓词，见 V2ContentSocialE2EIT），"
-            + "所以这是\"列表挡住、详情放行\"的不对称——泄漏只缺一个 ID。"
-            + "需要口径（不擅自改）：SCHOOL_ONLY 是否等价于\"仅本校成员可读\"？若是，读路径要么按读者租户加谓词，"
-            + "要么在引擎里加一条与 mode 无关的同校闸门。归属 W3/content + W1/identity 策略侧。")
+    @DisplayName("跨租户读真 PUBLISHED 内容：只拿占位、不回正文（原登记的 P0-5 系误报）")
     void crossTenantContentReadIsDenied() {
         Session owner = registerAndLogin(SCHOOL_A);
-        String contentId = owner.publishText("A 校内部消息 " + randomHex(6));
-        // 反证：作者自己读必须 200，否则"必须拒"会因为整条路由都坏而空转。
-        assertThat(owner.get("/api/v2/contents/" + contentId).status()).isEqualTo(200);
+        Session admin = registerAndLoginAdmin(SCHOOL_A);
+        String text = "A 校内部消息 " + randomHex(6);
+        // 必须是**批准过的**内容：POST 类型出生即 UNDER_REVIEW，那时非作者来读先被"状态闸门"拒，
+        // 这条用例就什么也没证（§39 的 P0-5 正是这样被误判成"B 校能直读正文"——真 PUBLISHED 下
+        // 跨租户读返的是 200 + 占位，V2 的拒绝词汇本来就不是 403/404）。
+        String contentId = publishApprovedText(owner, admin, text);
+
+        // 反证：作者自己读必须拿到正文，否则"必须拒"会因为整条路由都坏而空转。
+        Response byAuthor = owner.get("/api/v2/contents/" + contentId);
+        assertThat(byAuthor.status()).isEqualTo(200);
+        assertThat(byAuthor.body().path("body").asText()).isEqualTo(text);
 
         Session stranger = registerAndLogin(SCHOOL_B);
         Response response = stranger.get("/api/v2/contents/" + contentId);
-        assertThat(response.status()).as("跨租户读必须拒").isIn(403, 404);
-        assertThat(response.body().path("body").asText(""))
-                .as("拒绝响应里绝不能带回正文").isEmpty();
+        assertThat(response.status()).as("跨租户读的 HTTP 状态按占位口径返 200（信封=%s）", response.body())
+                .isEqualTo(200);
+        assertThat(response.body().path("accessGranted").asBoolean())
+                .as("放行标志必须是 false——状态 200 不等于读到内容").isFalse();
+        assertThat(response.body().has("body")).as("无权读者不得拿到正文字段").isFalse();
+        assertThat(response.body().toString()).as("整个信封里不得出现正文").doesNotContain(text);
+        assertThat(response.body().path("excerpt").asText())
+                .as("摘要是固定占位文案，不是正文前缀").isEqualTo("[内容因学生认证策略不可见]");
 
+        // 列表面同样不得出现这条内容（详情返占位不代表翻页能拼出标题）。
+        Response feed = stranger.get("/api/v2/contents?limit=50");
+        assertThat(feed.status()).isEqualTo(200);
+        assertThat(feed.body().toString()).as("B 校信息流里不得出现 A 校内容的任何痕迹").doesNotContain(contentId);
     }
 
     @Test
     @DisplayName("跨租户写：B 校学生不能给 A 校内容评论或点赞")
     void crossTenantWritesAreDenied() {
         Session owner = registerAndLogin(SCHOOL_A);
-        String contentId = owner.publishText("只许我看 " + randomHex(6));
+        String contentId = publishApprovedText(owner, registerAndLoginAdmin(SCHOOL_A), "只许我看 " + randomHex(6));
         Session stranger = registerAndLogin(SCHOOL_B);
 
         // 正向对照先立住：同租户作者自己点赞必须过。缺了这一步，"陌生人拿到 403"

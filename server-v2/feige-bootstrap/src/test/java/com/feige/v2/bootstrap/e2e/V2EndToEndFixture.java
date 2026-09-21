@@ -57,7 +57,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Tag("integration")
 @Testcontainers(disabledWithoutDocker = true)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@SpringBootTest(classes = FeigeV2Application.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(classes = {FeigeV2Application.class, V2E2EObjectStorageDouble.class},
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestPropertySource(properties = {
         "feige.v2.cache.enabled=true",
         "feige.v2.events.transport=memory",
@@ -72,6 +73,14 @@ public abstract class V2EndToEndFixture {
     /** 两所学校：跨租户越权与"按校各判一次"的隐私策略都要第二个租户才有对照面。 */
     protected static final long SCHOOL_A = 7301L;
     protected static final long SCHOOL_B = 7302L;
+    /**
+     * 第三所学校，只服务"改学校策略"的用例：访问策略是**整校生效**的长期事实，
+     * 写在 A/B 上会改变同容器复用的其它台架用例看到的门槛（哪怕用例末尾改回去，
+     * policy_version 也已经推进了）。独占一所，收紧动作就不会外溢。
+     * <p>C 给二次因子用例，D 给认证闸门用例——两条用例各自收紧一次，互不依赖执行顺序。
+     */
+    protected static final long SCHOOL_C = 7303L;
+    protected static final long SCHOOL_D = 7304L;
     protected static final String PASSWORD = "Correect-Horse-9";
     protected static final String CLIENT_VERSION = "2.0.0";
     /** 商户号路由（E2E 的充值用例需要）：正向与反向必须成对，半配置会直接起不来（MerchantRouting）。 */
@@ -415,5 +424,267 @@ public abstract class V2EndToEndFixture {
         String phone = newPhone();
         register(phone, schoolId);
         return login(phone, schoolId);
+    }
+
+    /**
+     * 注册一个**本校管理员**并登录——V2 的 E2E 里拿到管理端身份的唯一真路。
+     *
+     * <p>为什么不能"签一个带 admin 角色的 JWT"：角色不是 claim 说了算，
+     * {@code TenantApplicationService#authenticate} 每次请求都回读 {@code tenant_membership}
+     * （{@code V2AuthenticationFilter} 只把 bearer 换成上下文），所以纯自签的令牌查不到成员关系。
+     * V2 也没有管理员登录入口、迁移里没有管理员种子行（只有 DDL），因此这里注册普通账号、
+     * 把那行关系就地升成 SCHOOL_ADMIN、再正常登录。
+     *
+     * <p>刻意不用 PLATFORM_ADMIN：{@code MembershipSelection#select} 会过滤 platform-wide 关系，
+     * 用它会导致登录这一步直接失败。
+     */
+    protected Session registerAndLoginAdmin(long schoolId) {
+        String phone = newPhone();
+        String accountId = register(phone, schoolId).path("accountId").asText();
+        int rows = jdbc.update("UPDATE tenant_membership SET role='SCHOOL_ADMIN' "
+                        + "WHERE account_id = ? AND tenant_id = ? AND revoked_at IS NULL",
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(accountId)), schoolId);
+        if (rows != 1) {
+            throw new IllegalStateException("升管理员未命中唯一成员关系行（rows=" + rows + "，账号=" + accountId + "）");
+        }
+        return login(phone, schoolId);
+    }
+
+    /**
+     * 用真管理端审核动作把内容推到 PUBLISHED。
+     *
+     * <p>台架此前只会造出 UNDER_REVIEW 的内容（{@code ContentType.POST.requiresReview()=true}），
+     * 于是"非作者来读"永远先被**状态**闸门拒——任何想验证**可见性/认证**闸门的用例都会因此
+     * 测到一件没发生的事（§39.3 那颗 P0-1 就是这么被误导的）。要测后者，必须先批准。
+     */
+    protected void approveAsAdmin(Session admin, String contentId, String reason) {
+        Response receipt = post("/api/v2/admin/contents", admin.accessToken, newKey("mod"),
+                body().put("contentId", contentId).put("action", "APPROVE").put("reason", reason));
+        if (receipt.status() / 100 != 2) {
+            throw new IllegalStateException("管理端审核通过失败 " + contentId + ": "
+                    + receipt.status() + " " + receipt.body());
+        }
+    }
+
+    /** 发布 + 管理端批准：造出一条**真 PUBLISHED** 的内容，让可见性/认证闸门第一次站到状态闸门之后。 */
+    protected String publishApprovedText(Session author, Session admin, String text) {
+        String contentId = author.publishText(text);
+        approveAsAdmin(admin, contentId, "E2E 台架批准");
+        return contentId;
+    }
+
+    // ------------------------------------------------------------------ 管理员二次因子（TOTP）
+
+    /**
+     * 给这个管理员会话绑上 TOTP，并返回一个"每取一次前进一个时间步"的发码器。
+     *
+     * <p>为什么每个管理端写用例都绕不开它：V2 的四类高风险动作（改学校访问策略、审认证、
+     * 强制退款、封禁账号）在业务写之前一律过 {@code AdminMfaService#requireSecondFactor}，
+     * 未绑定就是 403 {@code AUTH_MFA_REQUIRED}。此前 §39 把 P0-6 记成"台架没有管理端身份"，
+     * 真卡点是这一层而不是令牌签发。
+     *
+     * <p>发码走台架自己那 20 行 RFC 6238（{@link #totp}），<b>不</b>复用
+     * {@code infrastructure.security.Totp}：客户端拿服务端实现自证会把两边的共同缺陷一起掩盖掉。
+     */
+    protected TotpCodes bindTotp(Session admin) {
+        Response challenge = post("/api/v2/auth/mfa/enroll", admin.accessToken, newKey("mfa-enroll"),
+                body().put("method", "TOTP"));
+        if (!challenge.ok()) {
+            throw new IllegalStateException("MFA 领绑定票据失败: " + challenge.status() + " " + challenge.body());
+        }
+        TotpCodes codes = new TotpCodes(queryParam(challenge.body().path("provisioningUri").asText(), "secret"));
+        Response bound = post("/api/v2/auth/mfa/verify", admin.accessToken, newKey("mfa-confirm"),
+                body().put("method", "TOTP")
+                        .put("challengeId", challenge.body().path("challengeId").asText())
+                        .put("code", codes.next()));
+        if (!bound.ok()) {
+            throw new IllegalStateException("MFA 确认绑定失败: " + bound.status() + " " + bound.body());
+        }
+        return codes;
+    }
+
+    /**
+     * 收紧一所学校的访问策略（真管理端 PUT，因此必然过一次二次因子）。
+     *
+     * @param adminCodes 该管理员的发码器；请求体里的 {@code expectedVersion} 服务端并不采信
+     *                   （版本从库里回读后做 CAS），所以这里不传
+     */
+    protected JsonNode changeAccessPolicy(Session admin, long schoolId, String mode, String reason,
+                                          TotpCodes adminCodes) {
+        Response updated = put("/api/v2/admin/schools/" + schoolId + "/access-policy", admin.accessToken,
+                newKey("policy"), body().put("mode", mode).put("reason", reason).put("otpCode", adminCodes.next()));
+        if (!updated.ok()) {
+            throw new IllegalStateException("改学校策略失败 school=" + schoolId + " mode=" + mode + ": "
+                    + updated.status() + " " + updated.body());
+        }
+        return updated.body();
+    }
+
+    // ------------------------------------------------------------------ 学生认证（提交 + 批准）
+
+    /**
+     * 学生自助提交认证、管理员批准，全程真 HTTP。返回认证记录 ID。
+     *
+     * <p>被替身顶掉的只有对象存储那一次调用（见 {@link V2E2EObjectStorageDouble}）：
+     * 认证材料端口在当前装配里是**拒绝式**实现，所以自助提交在真环境恒 503
+     * {@code CAPABILITY_NOT_CONFIGURED}——这条事实由
+     * {@code V2EvidencePortFailClosedTest} 钉住，本方法的存在不意味着线上能自助认证。
+     */
+    protected String submitAndApproveVerification(Session student, Session admin, TotpCodes adminCodes) {
+        Response submitted = post("/api/v2/verifications", student.accessToken, newKey("ver-apply"),
+                body().put("studentNumber", "E2E" + randomHex(8).toUpperCase(java.util.Locale.ROOT))
+                        .put("verificationType", "STUDENT_CARD"));
+        if (submitted.status() != 201) {
+            throw new IllegalStateException("提交学生认证失败: " + submitted.status() + " " + submitted.body());
+        }
+        String verificationId = submitted.body().path("id").asText();
+
+        // expectedVersion 只能从管理端列表回填（契约请求体不含它，见 V2AdminVerificationController#requireVersion）
+        Response queue = get("/api/v2/admin/verifications?status=PENDING&limit=100", admin.accessToken);
+        if (!queue.ok()) {
+            throw new IllegalStateException("读审核队列失败: " + queue.status() + " " + queue.body());
+        }
+        long expectedVersion = -1L;
+        for (JsonNode item : queue.body().path("items")) {
+            if (verificationId.equals(item.path("id").asText())) {
+                expectedVersion = item.path("version").asLong(-1L);
+            }
+        }
+        if (expectedVersion < 0) {
+            throw new IllegalStateException("刚提交的认证 " + verificationId + " 不在 PENDING 队列里："
+                    + queue.body().path("items"));
+        }
+        Response approved = post("/api/v2/admin/verifications/" + verificationId + "/approve",
+                admin.accessToken, newKey("ver-approve"),
+                body().put("note", "E2E 台架批准").put("expectedVersion", expectedVersion)
+                        .put("otpCode", adminCodes.next()));
+        if (!approved.ok()) {
+            throw new IllegalStateException("批准认证失败: " + approved.status() + " " + approved.body());
+        }
+        if (!"VERIFIED".equals(approved.body().path("status").asText())) {
+            throw new IllegalStateException("批准后状态不是 VERIFIED: " + approved.body());
+        }
+        return verificationId;
+    }
+
+    // ------------------------------------------------------------------ TOTP 客户端（台架自带）
+
+    /** 一次性口令发放器：服务侧按时间步 CAS 记账，同一步的码只能用一次，所以每次取都前进一格。 */
+    protected static final class TotpCodes {
+
+        private static final long STEP_SECONDS = 30;
+        private static final long CLOCK_TOLERANCE_STEPS = 1;
+
+        private final byte[] secret;
+        private long nextStep;
+
+        TotpCodes(String base32Secret) {
+            this.secret = base32Decode(base32Secret);
+        }
+
+        /** 下一个可用码。服务侧只接受 {@code currentStep ± 1}，透支到未来就要等墙钟走过去。 */
+        String next() {
+            return codeAt(0);
+        }
+
+        /**
+         * 取"相对可用窗口偏移 {@code offset} 步"的码（offset=0 即下一个未用过的可用码）。
+         * 用来构造一个**必然无效**的口令（{@link #unusableCode()}），而不是猜一个数字撞窗口。
+         */
+        String codeAt(int offset) {
+            long current = Math.floorDiv(System.currentTimeMillis() / 1000L, STEP_SECONDS);
+            long step = Math.max(nextStep, current - CLOCK_TOLERANCE_STEPS) + offset;
+            if (offset != 0) {
+                // 只借窗口内的另两格做"负例"，不推进发放器的高水位，否则会把正例的可用步吃掉。
+                return totp(secret, step);
+            }
+            if (step > current + CLOCK_TOLERANCE_STEPS) {
+                long deadline = System.currentTimeMillis() + (STEP_SECONDS + 5) * 1000L;
+                while (Math.floorDiv(System.currentTimeMillis() / 1000L, STEP_SECONDS) < step - CLOCK_TOLERANCE_STEPS) {
+                    if (System.currentTimeMillis() > deadline) {
+                        throw new IllegalStateException("等待 TOTP 时间步 " + step + " 超时（墙钟异常？）");
+                    }
+                    try {
+                        Thread.sleep(200);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("等待 TOTP 时间步被中断", ex);
+                    }
+                }
+            }
+            nextStep = step + 1;
+            return totp(secret, step);
+        }
+
+        /**
+         * 一个确定通不过的码：偏移 +5 步落在 ±1 容差之外。
+         * 比"随手写死 000000"可靠——后者有百万分之一的概率正好撞进当前窗口，那是一条会偶发红用例。
+         */
+        String unusableCode() {
+            return codeAt(5);
+        }
+    }
+
+    /** RFC 6238 派生码（HMAC-SHA1 / 30 秒 / 6 位）：与常见认证器应用同参数，故意另写一份。 */
+    private static String totp(byte[] secret, long step) {
+        byte[] counter = new byte[8];
+        for (int i = 7; i >= 0; i--) {
+            counter[i] = (byte) (step & 0xFF);
+            step >>>= 8;
+        }
+        byte[] hash;
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA1");
+            mac.init(new javax.crypto.spec.SecretKeySpec(secret, "HmacSHA1"));
+            hash = mac.doFinal(counter);
+        } catch (java.security.GeneralSecurityException ex) {
+            throw new IllegalStateException("台架算 TOTP 失败", ex);
+        }
+        int offset = hash[hash.length - 1] & 0x0F;
+        int binary = ((hash[offset] & 0x7F) << 24) | ((hash[offset + 1] & 0xFF) << 16)
+                | ((hash[offset + 2] & 0xFF) << 8) | (hash[offset + 3] & 0xFF);
+        return String.format(java.util.Locale.ROOT, "%06d", binary % 1_000_000);
+    }
+
+    private static final String BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+    /** RFC 4648 Base32 解码（provisioning URI 里的密钥就是这形状）。 */
+    private static byte[] base32Decode(String text) {
+        if (text == null || text.isBlank()) {
+            throw new IllegalStateException("Base32 串为空，provisioning URI 形状与预期不符");
+        }
+        int buffer = 0;
+        int bits = 0;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (char c : text.trim().toUpperCase(java.util.Locale.ROOT).toCharArray()) {
+            if (c == '=') {
+                break;
+            }
+            int value = BASE32.indexOf(c);
+            if (value < 0) {
+                throw new IllegalStateException("Base32 含非法字符 " + c + "（" + text + "）");
+            }
+            buffer = (buffer << 5) | value;
+            bits += 5;
+            if (bits >= 8) {
+                out.write((buffer >>> (bits - 8)) & 0xFF);
+                bits -= 8;
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static String queryParam(String uri, String name) {
+        int start = uri.indexOf('?' + name.charAt(0));
+        int marker = uri.indexOf("?" + name + "=", start < 0 ? 0 : start);
+        if (marker < 0) {
+            marker = uri.indexOf("&" + name + "=");
+        }
+        if (marker < 0) {
+            throw new IllegalStateException("URI 里没有参数 " + name + ": " + uri);
+        }
+        int from = marker + name.length() + 2;
+        int end = uri.indexOf('&', from);
+        return end < 0 ? uri.substring(from) : uri.substring(from, end);
     }
 }

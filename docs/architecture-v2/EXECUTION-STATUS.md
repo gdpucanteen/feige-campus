@@ -265,3 +265,27 @@ $ node scripts/v2/check-schema-catalog.mjs
   本轮自己的未提交改动被 `2a8a5610`（W3）扫进他们的提交一次（共享索引风险，登记不改写别人提交）。
 - 上一轮登记的 `commentThreadRoundTrip` 红点本轮已绿（两次复跑一致），归因未做完整；§37.2 的历史读数按历史时点保留。
 - **红线未碰**：Task 14–17 一件未做；未 push；别人在途的三个测试文件一条都没进我的提交。
+
+## 15. 2026-09-21 W8 续作轮 II：台架长出管理端身份与二次因子，五张 P0 卡片一次定性（明细见 HANDOFF §48）
+
+- 上一轮那句"台架没有管理端令牌签发能力"被本轮推翻：现在 `V2EndToEndFixture` 有
+  `registerAndLoginAdmin` / `approveAsAdmin` / `publishApprovedText` / `bindTotp` /
+  `changeAccessPolicy` / `submitAndApproveVerification` 六块积木，外加一个只替对象存储那一次调用的
+  `V2E2EObjectStorageDouble`。P0-6 的真卡点是**二次因子**（未绑定就是 403），不是令牌。
+- 卡片定性：P0-6 **关闭**（新类 `V2VerifiedAuthorE2EIT` 2 例真进程绿）、P0-1 **收口转常驻绿**
+  （原判据前提不成立：内容没批准，403 来自状态闸门）、P0-5 **撤卡（假警报）**
+  （V2 的拒绝词汇是 200 + 固定占位，我的 `isIn(403,404)` 才是错的）、
+  P0-2/P0-3/P0-4 **留卡**，各补了归属与修复口径。`@Disabled` 5 → 3。
+- 又一次自我纠错：**P0-3 上一轮"测成绿可摘"是判据空转**——幂等键取在并发 lambda 里面，
+  100 路各自一把键，压根不构成同键争用。键移到外面第一次真跑就是 `{201=13, 500=87}`；
+  同时暴露资金那条用例自己也在这条缺陷上（`{201=5, 500=95}`）只是不判分布，两条现在都在。
+- 新增三条运维事实（手册 §1.6–§1.8）：`AUTH_MFA_REQUIRED`=403 而 `AUTH_MFA_INVALID`=401；
+  **自助学生认证在 HTTP 面上到不了 `VERIFIED`**（证据端口拒绝式 + 两条自助方式都要上传材料），
+  于是 `VERIFIED_ONLY` 在现网等价关闭——这条由新单测 `V2EvidencePortFailClosedTest` 钉住，
+  台架有替身不等于线上能用；`HighRiskAction.FORCED_REFUND` 只有枚举没有调用点。
+- 数字（HEAD=`ce47bed2`，隔离 worktree）：W8 全套 **9 类 / 46 例 / 0 失败 / 3 条已申报跳过 / EXIT=0**；
+  全 reactor 单测 **1642 例 / 0 失败**；`spotbugs -pl feige-bootstrap -Pci` **0 条**；
+  恢复演练**第三次全量 45 ✓**（重跑的理由是 V27 让旧证据的"输入未变"前提失效，不是结果可疑）。
+- 基线表与 JSON 的逐格核对**升级为常驻门禁脚本** `scripts/v2/check-baseline-table.mjs`，
+  并验过它真会咬：在文档未同步的那棵树上跑，它一口气报了 36 格不一致 + 表头时间戳过期。
+- **红线未碰**：一行主代码都没动（P0-2/3/4 的修复都在别人名下）；Task 14–17 一件没做；未 push。

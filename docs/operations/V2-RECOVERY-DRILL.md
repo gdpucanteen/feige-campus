@@ -1,11 +1,13 @@
 # V2 恢复演练（W8-5）—— 三条链路真跑，不写纸面步骤
 
-> 可执行版本：`node scripts/v2/recovery-drill.mjs`（HEAD=`5f4df8ed` 全量复跑：**45 条断言全绿，退出码 0**）。
+> 可执行版本：`node scripts/v2/recovery-drill.mjs`（HEAD=`ce47bed2` 第三次全量复跑：**45 条断言全绿，退出码 0**）。
 > 原始输出：[`audit-evidence/w8/recovery-drill.txt`](../../audit-evidence/w8/recovery-drill.txt)。
-> 这条"全绿"是第二次才拿到的：第一次同 HEAD 复跑是 **44 ✓ / 1 ✗**，红的那条是脚本自己的
+> 为什么又要跑一次：上一版证据的成立前提是"四类输入都没变"，而 V27 迁移落地把这条前提打破了
+> （本轮断言里"迁移文件应用成功数"= 27，上一版 26；基表数仍是 110，V27 是加列不是加表）。
+> 这条"全绿"在上一轮是第二次才拿到的：第一次同 HEAD 复跑是 **44 ✓ / 1 ✗**，红的那条是脚本自己的
 > 一条判据用固定 `sleep` 去读 quorum 统计（§5 第 2 行早就写下"要等收敛"，却没在那行落实）。
-> 改成 `waitFor` 后连跑两次（`--only=D4` + 全量）都是 45 ✓。**演练也会被自己的仪器骗**，
-> 所以复跑记录与首跑失败都留在证据文件头部，不只留那张全绿的。
+> 改成 `waitFor` 后连跑两次（`--only=D4` + 全量）都是 45 ✓，本轮第三次同样 45 ✓。
+> **演练也会被自己的仪器骗**，所以复跑记录与首跑失败都留在证据文件头部，不只留那张全绿的。
 > 本文写的是**演练证明了什么、推翻了什么**，以及真出事故时的人工步骤。
 >
 > 与既有文档的关系：`RPO-RTO.md` 定目标，`scripts/v2/backup-v2.sh` 与 `restore-drill.ps1` 是执行体，
@@ -32,7 +34,7 @@ node scripts/v2/recovery-drill.mjs --only=D4      # 只跑 RabbitMQ 拓扑重建
 
 | 段 | 断言 | 结论 |
 |---|---|---|
-| D1 MySQL 全量 | 25 个迁移全部应用、库内 110 张基表、产物 33126 字节、dump 内 `CREATE TABLE` 110 条 = 库内数、sha256 与产物一致、未上传时退 3 | **备份可用**（且能自证可用） |
+| D1 MySQL 全量 | 27 个迁移全部应用、库内 110 张基表、产物 33293 字节、dump 内 `CREATE TABLE` 110 条 = 库内数、sha256 与产物一致、未上传时退 3 | **备份可用**（且能自证可用） |
 | D1 变异检验 | 诱导 mysqldump 失败 → 退 4、`.sql.gz` 产出 0 个 | **守卫真的会咬** |
 | D2 MySQL PITR | 全量恢复到 5 行 → GTID 复制到事故前一刻 → 8 行；再放开 `UNTIL` 追平 → 退回 0 行 | **能恢复到正确时刻**，且证明了"追到最新"会重放事故 |
 | D3 Redis | 52 键 → `docker restart` → 52 键仍在、值可读回；`/data/dump.rdb` 不存在；`FLUSHALL` 报 unknown command | **恢复依据是 AOF，不是快照**（配置就是照这个写的） |
@@ -155,7 +157,9 @@ START REPLICA UNTIL SQL_AFTER_GTIDS = '<事故前一刻的 gtid_executed>';
   `v2:content:{tenant}:{policyVersion}:{viewerClass}:detail:{id}`，
   策略一改 `policy_version` 就进新 key，旧 key 靠 `ContentCacheKeyFactory` 的反查清理。
   "权限改了但有人还看到旧内容"先查这个，不要先怀疑鉴权代码。
-  （本轮 E2E 侧的对应事实：**被策略拒绝的读根本不写缓存**，见 `V2ContentSocialE2EIT`。）
+  （E2E 侧的对应事实已随 `2a8a5610` 变化：**被拒的读现在也会按 viewerClass 写占位投影**，
+  键里带的就是那位读者的类别——见 `V2VerifiedAuthorE2EIT` 逐桶核 `allowed` 标志的那段判据。
+  运维含义：清缓存不能只清"放行"的那批 key，占位投影同样要随策略版本失效。）
 
 ## 4. D4 · RabbitMQ：拓扑能重建，凭据不能
 

@@ -1,40 +1,39 @@
-# node scripts/v2/recovery-drill.mjs —— 原始输出归档（第二次全量复跑，替换 2026-09-20T21:56 那一版）
-# 主机: Windows 10.0.26200 / Docker Desktop 29.8.0 / node 26.4.0（脚本本身）+ JDK 21 + Maven（子进程）
-# 工作树 HEAD: 5f4df8ed（含 §31~§38 已合并内容；在独立 worktree 里跑，主工作树未被改写）
-# 输入未变性: 到提交时点 HEAD=946a3437 为止，git log 5f4df8ed..946a3437 -- 
-#   db/migration scripts/v2/backup-v2.sh docker-v2/rabbitmq docker-v2/redis 输出为空，
-#   即演练的四类输入（迁移/备份脚本/rabbitmq 拓扑/redis.conf）与本次跑法完全一致。
-# 结论: 45 条断言全绿, 退出码 0; RabbitMQ 首启崩退由脚本自愈重试接住
-# 复跑记录（同一份 HEAD，改脚本之前）: 44 ✓ / 1 ✗ —— "重建后 search 队列真的收到了这条消息" 期望 1 实得 0。
-#   根因是本脚本自己的一条判据用了固定 sleep(1500) 去读 quorum 队列的最终一致统计，
-#   而文件里另外两处同类判据都用 waitFor 收敛（docs/operations/V2-RECOVERY-DRILL.md §5 抖动表
-#   早就写下这条规则，却没在这行落实）。已改为 waitFor 收敛后再判，
-#   并复跑两次（--only=D4 一次、全量一次）均 45 ✓ / 0 ✗。
-docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-9IjIjc
+# node scripts/v2/recovery-drill.mjs —— 原始输出归档（第三次全量复跑；替换 HEAD=946a3437 那一版）
+# 主机: Windows 10.0.26200 / Docker Desktop 29.8.0 / node（脚本本身）+ JDK 21 + Maven（子进程）
+# 工作树 HEAD: ce47bed2（在独立 worktree ../w8-cards 里跑，主工作树未被改写）
+# 为什么要重跑：上一版证据的"输入未变"前提已失效——演练输入里**迁移这一类真的动了**：
+#   V27（并行轮 W2 的 840e3754）落在 db/migration 下，本轮断言"迁移文件应用成功数"= 27（上一版 26）。
+#   判据本身：git log 5f4df8ed..ce47bed2 -- server-v2/feige-bootstrap/src/main/resources/db/migration
+#     scripts/v2/backup-v2.sh docker-v2/rabbitmq docker-v2/redis
+#   只点名出迁移目录这一个变化；备份脚本、rabbitmq 拓扑、redis.conf 三类输入与上一版逐字相同。
+#   库内基表数仍是 110（V27 是加列不是加表），这一格**没有**变，别把它读成"结构又长了一批"。
+# 结论: 45 条断言全绿, 退出码 0; RabbitMQ 两次首启崩退（本机 .erlang.cookie eacces）由脚本自愈重试接住
+# 与上一版的差异: 迁移数 26→27 由断言"迁移文件应用成功数"如实反映；其余判据未改。
+docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-zz5zXu
 
-[36m▶ D1 建演练库并打满迁移（容器 w8dr-mysql-20260920T232312Z）[0m
+[36m▶ D1 建演练库并打满迁移（容器 w8dr-mysql-20260921T011123Z）[0m
   ✓ binlog/GTID 前置条件 = 1/ON/ROW
-  ✓ 迁移文件应用成功数 = 26
+  ✓ 迁移文件应用成功数 = 27
   ✓ 库内基表数 = 110
   ✓ 基线行数 = 5
 
 [36m▶ D1 跑 backup-v2.sh 产出全量 + PITR 锚点[0m
-  [33m! docker exec 退出码 3: p/backup/v2/full-20260920T232340Z.sql.gz
-[23:23:40] PITR 锚点：GTID 集 40556acd-b54a-11f1-943a-06cdcf63ecf3:1-182（增量段从它之后开始；有 mysqlbinlog 就 --exclude-gtids 取它，
-[23:23:40]   没有则在恢复实例上 START REPLICA UNTIL SQL_AFTER_GTIDS='<事故前一刻>'——见 V2-RECOVERY-DRILL.md）
-[23:23:40] 全量完成：33214 字节 / 110 张表 sha256=18c80e29e80df1141817bed029bb618b05d94db5b6c37c0c5431d5afd127d7be
-[23:23:40] 结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份
+  [33m! docker exec 退出码 3: p/backup/v2/full-20260921T011141Z.sql.gz
+[01:11:41] PITR 锚点：GTID 集 5ccd1087-b559-11f1-a201-420ccb7631ee:1-183（增量段从它之后开始；有 mysqlbinlog 就 --exclude-gtids 取它，
+[01:11:41]   没有则在恢复实例上 START REPLICA UNTIL SQL_AFTER_GTIDS='<事故前一刻>'——见 V2-RECOVERY-DRILL.md）
+[01:11:41] 全量完成：33293 字节 / 110 张表 sha256=8f14e5dc9c115ae587c7bcb9701a47c61d6d2fd614de7320a04553d30cd63d53
+[01:11:41] 结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份
 [0m
   ✓ 未上传跨故障域时的退出码 = 3
-  ✓ 全量产物字节数 = 33214
+  ✓ 全量产物字节数 = 33293
   ✓ dump 内 CREATE TABLE 条数 = 110
   ✓ dump 内 school 基线 INSERT = 1
   ✓ sha256 与产物一致 = true
-  ✓ PITR 锚点（dump 自带的 GTID 集） = 40556acd-b54a-11f1-943a-06cdcf63ecf3:1-182
+  ✓ PITR 锚点（dump 自带的 GTID 集） = 5ccd1087-b559-11f1-a201-420ccb7631ee:1-183
   · 位点文件全文:
-      gtid=40556acd-b54a-11f1-943a-06cdcf63ecf3:1-182
-      pre_dump_binlog_file=mysql-bin.000003 pre_dump_binlog_pos=157637
-      pitr_gtid_purged=40556acd-b54a-11f1-943a-06cdcf63ecf3:1-182
+      gtid=5ccd1087-b559-11f1-a201-420ccb7631ee:1-183
+      pre_dump_binlog_file=mysql-bin.000003 pre_dump_binlog_pos=158043
+      pitr_gtid_purged=5ccd1087-b559-11f1-a201-420ccb7631ee:1-183
 
 [36m▶ D1 变异检验：让 mysqldump 失败，确认脚本不再产出"看起来完整"的备份[0m
   [33m! docker exec 退出码 4:  Warning: A partial dump from a server that has GTIDs will by default include the GTIDs of all transactions, even those that changed suppressed parts of the database. If you don't want to restore GTIDs, pass --set-gtid-purged=OFF. To make a complete dump, pass --all-databases --triggers --routines --events.  mysqldump: Got error: 1049: Unknown database 'no_such_db_w8' when selecting the database 
@@ -43,29 +42,29 @@ docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-9
   ✓ 失败轮次不留半成品产物 = 0
 
 [36m▶ D2 备份之后继续写，然后人为删库（模拟误操作/误删）[0m
-  ✓ 误删前的 GTID 集 = 40556acd-b54a-11f1-943a-06cdcf63ecf3:1-183
+  ✓ 误删前的 GTID 集 = 5ccd1087-b559-11f1-a201-420ccb7631ee:1-184
   ✓ 事故行数 = 0
-  ✓ 重放集合（含增量、排除锚点与事故） = 40556acd-b54a-11f1-943a-06cdcf63ecf3:183
-  · 锚点=40556acd-b54a-11f1-943a-06cdcf63ecf3:1-182
-  · 事故前一刻=40556acd-b54a-11f1-943a-06cdcf63ecf3:1-183
-  · 事故后=40556acd-b54a-11f1-943a-06cdcf63ecf3:1-184
-  · 将要重放=40556acd-b54a-11f1-943a-06cdcf63ecf3:183
+  ✓ 重放集合（含增量、排除锚点与事故） = 5ccd1087-b559-11f1-a201-420ccb7631ee:184
+  · 锚点=5ccd1087-b559-11f1-a201-420ccb7631ee:1-183
+  · 事故前一刻=5ccd1087-b559-11f1-a201-420ccb7631ee:1-184
+  · 事故后=5ccd1087-b559-11f1-a201-420ccb7631ee:1-185
+  · 将要重放=5ccd1087-b559-11f1-a201-420ccb7631ee:184
 
 [36m▶ D1+D2 在全新实例上恢复：全量导入 → GTID 复制追到事故前一刻[0m
   ✓ 全量导入退出码 = 0
   ✓ 恢复后行数（只到全量时刻） = 5
   ✓ dump 自带锚点已被恢复实例接受 = 1
-  · 恢复实例 gtid_executed = 40556acd-b54a-11f1-943a-06cdcf63ecf3:1-182, 5187bae5-b54a-11f1-b40e-a2740f03b61e:1-5
+  · 恢复实例 gtid_executed = 5ccd1087-b559-11f1-a201-420ccb7631ee:1-183, 687dd88a-b559-11f1-b9f5-cac683c5d69e:1-5
   · 恢复实例里的 mysqlbinlog：MISSING（缺失即为本轮改走 GTID 复制的原因）
   ✓ 镜像内 mysqlbinlog 可用性被如实登记 = true
-  ✓ 源实例容器 IP（恢复实例要连的地址） = 172.17.0.10
+  ✓ 源实例容器 IP（恢复实例要连的地址） = 172.17.0.5
   ✓ 停在事故之前的读取状态 = true
   ✓ PITR 后的 school 主键集合 = 7301,7302,7303,7304,7305,7306,7307,7308
 
 [36m▶ D2 反证：不加 UNTIL 继续追平，事故会被原样重放一遍[0m
   ✓ 追平到事故后的行数（8 → 0，事故被重放） = 0
 
-[36m▶ D3 Redis：AOF 跨重启存活、RDB 按设计不存在（容器 w8dr-redis-20260920T232312Z）[0m
+[36m▶ D3 Redis：AOF 跨重启存活、RDB 按设计不存在（容器 w8dr-redis-20260921T011123Z）[0m
   ✓ 写入后的 dbsize = 52
   ✓ appendonly 开关（恢复依据） = appendonly yes 
   ✓ 重启后 dbsize（AOF 重放） = 52
@@ -74,7 +73,7 @@ docker 29.8.0 可用；产物目录 C:\Users\Admin\AppData\Local\Temp\w8-drill-9
 
   ✓ 手工 FLUSHALL = ERR unknown command 'FLUSHALL', with args beginning with:
 
-[36m▶ D4 RabbitMQ：仓库 definitions.json 能否单独撑起拓扑（容器 w8dr-rabbit-a-20260920T232312Z）[0m
+[36m▶ D4 RabbitMQ：仓库 definitions.json 能否单独撑起拓扑（容器 w8dr-rabbit-a-20260921T011123Z）[0m
   [33m! 首启未就绪（本机 Docker Desktop 上偶发 .erlang.cookie eacces 崩溃），按事实重启一次再判[0m
   ✓ definitions.json 重建出的队列数 = 16
   ✓ money 队列存在（资金不被通知阻塞的前提） = true

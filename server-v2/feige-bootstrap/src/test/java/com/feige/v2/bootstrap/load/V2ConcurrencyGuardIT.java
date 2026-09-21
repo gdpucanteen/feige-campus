@@ -145,22 +145,33 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("同键并发的可用性缺口：94/100 请求被 InnoDB 死锁翻成 500（已登记 P0）")
-    @Disabled("W8-E2E-P0-3（真库真进程实测，非推断）：同一把 Idempotency-Key 100 并发充值时，"
-            + "幂等判重分支的 `select … from idempotency_record where scoped_key = ? limit ? for update` "
-            + "在 100 路争用下大面积死锁——MySQLTransactionRollbackException: Deadlock found when trying "
-            + "to get lock，实测分布 {201=6, 500=94}。资金安全没坏（订单仍恰好一张，见上一条用例），"
-            + "坏在可用性与错误分类：死锁是可重试条件，应当 409/503 + retryable 让客户端重放，"
-            + "而不是 INTERNAL_ERROR(500)。§16.3 的并发用例只开到 2 线程，所以躲过了这条。"
-            + "归属 money（W2）：占有动作收敛成\"先 INSERT 撞 1062 再当前读\"的单一入口，"
-            + "并对 1213 做有界重试。修复后去掉本注解即成为常驻回归。")
+    @DisplayName("同键并发的可用性缺口：87/100 请求被 InnoDB 死锁翻成 500（已登记 P0）")
+    @Disabled("W8-E2E-P0-3（真库真进程实测，HEAD=9090d4f2 复跑仍红）：100 路共用一把 Idempotency-Key 充值时，"
+            + "幂等判重分支的 `select … from idempotency_record where scoped_key = ? … for update` 大面积死锁——"
+            + "DeadlockLoserDataAccessException（MySQL 1213），实测分布 {201=13, 500=87}。"
+            + "资金安全没坏：上一条 concurrentTopUpOnOneIdempotencyKeyCreatesOneOrder 在同一次跑里"
+            + "仍拿到\"恰好一张订单 + 同一个订单号\"而**通过**（它自己那轮分布是 {201=5, 500=95}，"
+            + "只是不判分布）——所以这两条必须都在：一条钉资金不变量，一条钉可用性。"
+            + "坏在错误分类：死锁是可重试条件，应当 409/503 + retryable 让客户端重放，而不是 INTERNAL_ERROR(500)。"
+            + "§16.3 的并发用例只开到 2 线程，所以躲过了这条。"
+            + "复检轮的自记：本卡在 598bb57f 上曾测成\"绿→可摘\"，事后发现是用例体把 newKey() 写在了 lambda 里，"
+            + "100 路各自一把键 → 根本不构成同键争用，判据空转。键必须取在并发体外。"
+            + "归属 money（W2）：占有动作收敛成\"先 INSERT 撞 1062 再当前读\"的单一入口，并对 1213 做有界重试。"
+            + "修复后去掉本注解即成为常驻回归。")
     void concurrentTopUpOnOneKeyIsNotDeadlocked() {
         Session payer = registerAndLogin(SCHOOL_A);
+        // 键必须取在 lambda 之外：写在里面就成了"100 把各异的键"，那是另一条用例
+        // （concurrentTopUpWithDistinctKeysOpensWalletOnce）的形状，测不出同键争用。
+        String sharedKey = newKey("topup-availability");
         V2LoadHarness.LoadResult result = strict.run("top-up same-key availability x100",
                 CONCURRENCY, CONCURRENCY,
-                iteration -> post("/api/v2/wallet/top-up", payer.accessToken, newKey("topup"), body()
+                iteration -> post("/api/v2/wallet/top-up", payer.accessToken, sharedKey, body()
                         .put("amountMinor", 5_100).put("currency", "CNY").put("channel", "WECHAT")).status());
-        assertThat(result.outcomes().keySet()).as("同键并发只能有 2xx 重放（分布=%s）", result.outcomes())
+
+        System.out.println("[concurrency] " + result.summary());
+        assertThat(result.outcomes().keySet())
+                .as("同键并发只能有 2xx（重放同一次结果）；出现 500 说明幂等判重在争用下漏出内部错误"
+                        + "（分布=%s）", result.outcomes())
                 .allSatisfy(code -> assertThat(code).startsWith("2"));
     }
 

@@ -60,19 +60,18 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("无权读者只拿占位，且不得污染同桶的放行读（策略型拒绝受台架能力限制，见注释）")
+    @DisplayName("无权读者只拿占位，且不得污染同桶的放行读（状态闸门这一层）")
     void deniedReaderGetsPlaceholderAndCannotPoisonAllowedRead() {
         Session author = registerAndLogin(SCHOOL_A);
         String contentId = author.publishText("仅本校可见的 E2E 内容 " + randomHex(6));
 
-        // 口径（本轮实测，别把它读成"策略闸门已验证"）：publishText 用 POST 类型，而
+        // 口径（别把它读成"策略闸门已验证"）：publishText 用 POST 类型，而
         // ContentType.POST.requiresReview()=true，新内容停在 UNDER_REVIEW（信封里
         // state=PENDING_REVIEW）。非作者来读时**状态闸门先拒**，所以这条用例证的是
-        // "被拒读者拿到占位"这条路，不是 school_access_policy 的 VERIFIED_ONLY 分支。
-        // 要把内容推到 PUBLISHED 只能走管理端审核动作，而台架没有管理端令牌签发能力——
-        // 这一面记成 W8-E2E-P0-6（策略型拒绝无法验证），不假装本用例覆盖了它。
-        jdbc.update("UPDATE school_access_policy SET mode='VERIFIED_ONLY', policy_version=policy_version+1 "
-                + "WHERE school_id=?", SCHOOL_A);
+        // "被拒读者拿到占位 + 占位不污染同桶放行读"这条路；school_access_policy 的
+        // VERIFIED_ONLY 分支由 V2VerifiedAuthorE2EIT 用真 PUBLISHED 内容覆盖（P0-6 已收口）。
+        // 这里刻意不改学校策略：占位与否由状态闸门决定，动策略只会把 policy_version 推进、
+        // 让别的台架用例的缓存键跟着漂移——而被测的那道闸一步也没多走到。
         Session unverified = registerAndLogin(SCHOOL_A);
         Response denied = unverified.get("/api/v2/contents/" + contentId);
         assertThat(denied.status()).as("被拒时请求仍成功，正文换成占位").isEqualTo(200);
@@ -101,9 +100,6 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
                 .as("作者与未认证读者同桶，两次读收敛成一条键").isEqualTo(1L);
         assertThat(keys.stream().filter(k -> !k.contains(":UNVERIFIED:")).toList())
                 .as("无权读者的投影不得出现在任何其他读者类别桶里").isEmpty();
-
-        jdbc.update("UPDATE school_access_policy SET mode='OFF', policy_version=policy_version+1 "
-                + "WHERE school_id=?", SCHOOL_A);
     }
 
     @Test
@@ -172,30 +168,40 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("关注他人当前 500：通知 eventId 违反 outbox.event_id CHAR(36)/UUIDv7 契约（已登记 P0）")
-    @Disabled("W8-E2E-P0-1：Reply/Reaction/Follow/DM 四类通知的 eventId 是拼接串（\"follow:<uuid>:<uuid>\" 等 39~75 字符），"
-            + "而 OutboxRepositoryJooq#append 用 UuidBytes.toBytes(eventId) 作 outbox.id，真进程必抛 "
-            + "\"IllegalArgumentException: UUID string too large\" → HTTP 500。"
-            + "顶层评论（eventId=comment.id()）不受影响，所以既有单测/IT 都没碰到。"
-            + "归属 feige-social（Issuance javadoc 自己写明\"稳定事件 ID（UUIDv7 字符串）\"），"
-            + "证据与调用点清单见 audit-findings/ 对应卡片与 HANDOFF §37。修复后去掉本注解即可作为回归。"
-            + "§37 复跑记录（2026-09-21，工作树含 §34 的事件身份键修复）：去掉本注解后 500 确实消失，"
-            + "但同一条 POST /api/v2/reactions 变成 403 ACCESS_DENIED——**未归因**，"
-            + "可能是策略/认证侧的在途变更，也可能是并行会话共用 ~/.m2 与 8092 端口造成的现场污染。"
-            + "归因完成前保持本注解，别把 403 读成\"已经修好\"。")
-    void followFanOutIsBlockedByOutboxEventIdContract() {
+    @DisplayName("跨用户互动的通知扇出：点赞/关注都必须成功，并在 notification 与 outbox 各留一行")
+    void crossUserInteractionFanOutReachesNotificationOutbox() {
         Session author = registerAndLogin(SCHOOL_A);
         Session reader = registerAndLogin(SCHOOL_A);
-        String contentId = author.publishText("给我点个赞 " + randomHex(6));
+        // 必须批准：未批准的 UNDER_REVIEW 内容会把互动请求挡在可见性闸门上（403 ACCESS_DENIED），
+        // 那是 §39 把本条误登记成 P0-1 的原因——403 从来不是扇出坏掉，而是压根没走到扇出。
+        String contentId = publishApprovedText(author, registerAndLoginAdmin(SCHOOL_A), "给我点个赞 " + randomHex(6));
 
-        // 别人点赞 → 作者收到通知 → 走真 outbox → 500。断言的是"应当成功"，不是当前事实。
+        long outboxBefore = jdbc.queryForObject("SELECT COUNT(*) FROM outbox_event", Long.class);
         Response liked = reader.post("/api/v2/reactions",
                 body().put("targetType", "CONTENT").put("targetId", contentId).put("kind", "LIKE"));
-        assertThat(liked.status()).as("跨用户点赞不得因为通知扇出而失败").isIn(200, 201);
+        assertThat(liked.status()).as("跨用户点赞不得因为通知扇出而失败（信封=%s）", liked.body()).isIn(200, 201);
+
+        // 只看 201 会被"悄悄不扇出"骗过去：判据打在扇出的两个落点上。
+        // 扇出的事件 ID 就是这里曾经炸掉的格子——dedupe_key 形如 actorId+action+targetId（39~75 字符），
+        // 而 outbox 的 id 列是 BINARY(16)/UUIDv7，§34 之前直接 500。
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE recipient_id = ? AND target_id = ?",
+                Integer.class,
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(author.accountId)),
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(contentId))))
+                .as("作者必须收到\"有人点赞\"这条通知").isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM outbox_event", Long.class))
+                .as("通知必须进 outbox（内存传输下由派发器消费），否则扇出只是本地幻觉")
+                .isGreaterThan(outboxBefore);
 
         Response followed = reader.post("/api/v2/follows",
                 body().put("targetUserId", author.accountId).put("follow", true));
-        assertThat(followed.status()).as("关注不得因为通知扇出而失败").isIn(200, 201);
+        assertThat(followed.status()).as("关注不得因为通知扇出而失败（信封=%s）", followed.body()).isIn(200, 201);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM follow_fact WHERE follower_id = ? AND followee_id = ? "
+                        + "AND revoked_at IS NULL",
+                Integer.class,
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(reader.accountId)),
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(author.accountId))))
+                .as("关注关系必须真的落一行").isEqualTo(1);
     }
 
     @Test
@@ -239,7 +245,7 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
 
     @Test
     @DisplayName("带评论的内容详情当前 500：评论正文 AAD 两侧不同源（已登记 P0）")
-    @Disabled("W8-E2E-P0-4（真库真进程实测）：写入侧 JooqCommentRepository#bodyAad 用 "
+    @Disabled("W8-E2E-P0-4（真库真进程实测，HEAD=9090d4f2 复跑仍红）：写入侧 JooqCommentRepository#bodyAad 用 "
             + "\"social:comment:<id>:body\"，读取侧 JooqCommentThreadQueryAdapter#bodyAad 用 "
             + "\"comment:<id>:body\" —— 同一列两套 AAD，详情读评论必然解密失败："
             + "IllegalStateException: 密文校验失败（被篡改、密钥不匹配或 AAD 不一致），"
@@ -247,6 +253,7 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
             + "评论列表走另一套适配器所以是绿的，这也是它一直没被发现的原因"
             + "（两条读路径共用同一份密文，却各用各的 AAD）。"
             + "归属 W3/content：AAD 组成收敛成一个常量出口，并补一条\"两侧同 AAD\"的真库用例。"
+            + "V2 尚未过 Task 14（无历史密文），修复时**直接统一写入侧**即可，不需要双读迁移。"
             + "修复后去掉本注解即成为常驻回归。")
     void detailWithCommentsIsBlockedByAadMismatch() {
         Session author = registerAndLogin(SCHOOL_A);

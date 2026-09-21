@@ -16,6 +16,9 @@
 | 充值下单返回 503 `CAPABILITY_NOT_CONFIGURED` | §1.3 渠道能力未接线，`durable_job` 停在 RETRY |
 | 事件"发出去了但没人收到" | §1.4 先看 `EVENTS_TRANSPORT` 是不是 `memory` |
 | 副本重启后 outbox 里的行不动了 | §1.5 租约与 worker-id |
+| 管理端写操作 403 `AUTH_MFA_REQUIRED` | §1.6 那个管理员没绑 TOTP，与策略/DB/网络无关 |
+| 学生认证提交恒 503、审核队列永远空 | §1.7 对象存储未接，自助认证在现网**本就不可用** |
+| 需要以管理员身份跑一次操作/测试，但没地方登录 | §1.8 V2 没有管理员登录入口，只能升 `tenant_membership` |
 | 后台任务把某条动作"吞了"，日志里没有 | §2.1 孤儿 `durable_job` |
 | `mvn` 报"找不到符号/程序包不存在"，源码明明在 | §3.1 共用 `~/.m2` 的构件混用 |
 | 测试"跳过了但 CI 是绿的" | §3.2 docker 没起时 Testcontainers 全跳 |
@@ -70,6 +73,48 @@ SELECT business_key, state, last_error FROM durable_job WHERE state <> 'DONE' OR
 `worker-id` 留空时启动期随机生成——**这意味着同一副本重启会换署名**，租约要等旧署名过期才接管。
 多副本部署务必显式注入 `V2_OUTBOX_WORKER_ID` / `V2_JOB_WORKER_ID` 且逐副本互异，
 否则表现为"发布后事件延迟 30s 才出去"，看起来像 broker 慢。
+
+### 1.6 管理员高风险动作：没绑二次因子就是 403，绑了但口令错是 401
+
+`HighRiskAction` 里已接线的六个动作（改学校访问策略、审认证、撤销认证、封禁/解封、
+撤销他人会话、授予角色）在业务写之前一律过 `AdminMfaService#requireSecondFactor`。
+两条实测出来的语义差别（`V2VerifiedAuthorE2EIT` 钉住）：
+
+| 现场 | 返回 | 说明 |
+|---|---|---|
+| 管理员从未绑定 MFA | `403 AUTH_MFA_REQUIRED` | 不是"降级放行"，也不留下任何写入（策略版本不推进） |
+| 已绑定但 `otpCode` 不在 ±1 时间步窗口内 | `401 AUTH_MFA_INVALID` | 语义上是"这一跳的凭证不对"。共享请求层的 `canRetryOn401` 对写请求一律不重试，所以不会把敲错口令变成静默重放；代价只是客户端白刷一次令牌 |
+| 同一个时间步的码提交两次 | 第二次 `AUTH_MFA_INVALID` | 重放保护按时间步 CAS 记账（`TotpOtpAdapter#verify`） |
+
+**运维口径**：管理端报 `AUTH_MFA_REQUIRED` 时不要去看策略、数据库或网络——那个管理员账号
+就是没绑 TOTP。绑定流程是 `POST /api/v2/auth/mfa/enroll`（拿 `provisioningUri`，里面是
+Base32 密钥，SHA1/6 位/30 秒）→  authenticator 出码 → `POST /api/v2/auth/mfa/verify`。
+`HighRiskAction.FORCED_REFUND` 目前**只有枚举没有调用点**（强制退款路由还没建）；
+接那条路由的人必须同时把 `requireSecondFactor` 接上，否则它成为第一个不过二次因子的强资金动作。
+
+### 1.7 自助学生认证在 HTTP 面上到不了 `VERIFIED`（未接对象存储）
+
+装配里 `VerificationEvidencePort` 的唯一实现是 `UnconfiguredVerificationEvidenceAdapter`
+（每条方法抛 `CAPABILITY_NOT_CONFIGURED`→503），而控制器只放行 `STUDENT_CARD` 与
+`ENROLLMENT_PROOF` 两种方式，它们都 `requiresUploadedEvidence()`。所以：
+
+- `POST /api/v2/verifications` 在任何已部署 profile 上恒 503，不是"偶尔失败"；
+- 没有 `PENDING` 记录 → `/api/v2/admin/verifications` 审核队列恒空 → 没有账号能成为 `VERIFIED`；
+- 依赖认证态的产品开关（`VERIFIED_ONLY` / `VERIFIED_SAME_SCHOOL` 策略）在现网等价于关闭。
+
+要开放自助认证，缺的不是配置项而是一个真实适配器（`@Primary` 覆盖那个 Bean）+ 桶与 ACL。
+E2E 台架为了让这条链路有真进程证据，自带了一个内存对象存储替身
+（`V2E2EObjectStorageDouble`，只替这一次外部调用），而 `V2EvidencePortFailClosedTest`
+钉住"线上装配仍是拒绝式"——两条一起看才不会读成"认证功能可用"。
+
+### 1.8 管理端身份从哪来（V2 目前没有管理员登录入口）
+
+角色不是 JWT claim 说了算：`TenantApplicationService#authenticate` 每次请求回读
+`tenant_membership`。V2 既没有管理员登录接口，迁移里也没有管理员种子行（只有 DDL），
+所以运维/台架拿到管理端身份的唯一做法是：注册普通账号 → 把那一行关系升成
+`SCHOOL_ADMIN` → 正常登录。E2E 里固化成 `V2EndToEndFixture#registerAndLoginAdmin`。
+注意别用 `PLATFORM_ADMIN`：`MembershipSelection#select` 会过滤 platform-wide 关系，
+登录后拿不到上下文。
 
 ## 2. 事实链自查（钱、事件、幂等）
 
@@ -254,7 +299,8 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 ## 5. 数据与租户边界
 
 - 多租户收窄在仓储层，不在 Controller：漏一处就是跨校读。E2E 的越权矩阵（`V2SecurityE2EIT`）
-  覆盖跨租户写、平台级路由、匿名与伪造令牌、会话劫持四类。
+  覆盖跨租户读（**真 PUBLISHED** 内容，批准过的）、跨租户写、平台级路由、匿名与伪造令牌、
+  会话劫持五类；读的那条同时断言信息流里不出现该内容的 ID。
 - 平台级读要显式授权事实：`account_tenant_membership` 缺记录时切租户被拒，
   **不要**为了让测试通过而把校验注成通过（本轮 E2E 是插入真实 membership 事实来测正向路径的）。
 - `account.phone_hmac_index` 是**死列**（无写入点）而管理端投影在读它。这类"列在、值永远是空"的
@@ -277,10 +323,13 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 |---|---|---|
 | CSP 未下发 | 响应头有 `nosniff` / `X-Frame-Options: DENY` / `Cache-Control: no-store`，**没有** `Content-Security-Policy`（实测，E2E 显式断言其不存在并留卡） | 交付面只出 JSON，不是活的执行点；纵深防御少一层 |
 | 回调 IP 白名单 | V1 的 `PaymentCallbackIpFilter` 未迁入 V2，prod 里也没有对应实现 | 回调把关只有平台证书验签；"prod 不配就阻断启动"是假事实 |
-| 通知 eventId 契约 | Reply/Reaction/Follow/DM 四类通知的 eventId 是拼接串，超 `UuidBytes` 长度 → 真进程 500 | E2E 里 `@Disabled` 的 4 张 P0 卡片之一 |
-| 评论正文 AAD 两侧不一致 | 写侧与读侧 `bodyAad` 组成不同 | 同上，卡片在台账 |
+| 事件消费闭环 | ①`eventListenerContainers` 返 `List<…>`，不是 Lifecycle Bean → 容器从未 start；②`eventConsumerRegistry()` 刻意留空 → 没有业务 handler | 两条独立阻塞，见卡片 W8-E2E-P0-2（真进程实证，`inbox_event` 30s 内 0 行） |
+| 评论正文 AAD 两侧不一致 | 写侧与读侧 `bodyAad` 组成不同 | 内容只要有评论，`GET /api/v2/contents/{id}` 就 500；卡片 W8-E2E-P0-4 |
+| 同键并发的错误分类 | 100 路同一把 `Idempotency-Key` 充值 `{201=13, 500=87}`，异常是 MySQL 1213 死锁 | 资金不变量没坏（恰好一张单），坏在把可重试条件报成 500；卡片 W8-E2E-P0-3 |
+| ~~通知 eventId 契约~~ | **已修**：跨用户点赞/关注的扇出现在能跑通，`notification` + `outbox_event` 各留一行，已转成常驻绿用例 | 原卡片 W8-E2E-P0-1；此前"403 未归因"是用例前提不成立（内容没批准，被状态闸门先拒） |
+| ~~详情跨租户读泄漏正文~~ | **系误报**：真 PUBLISHED 内容被跨校读时返 200 + 固定占位（`accessGranted=false`、无 `body`、`authorId`/`handle` 置空），V2 的拒绝词汇本来不是 403/404 | 原卡片 W8-E2E-P0-5；判据已按真实词汇改写并保持绿 |
 
-这四条都有编号卡片与调用点清单，**不要**在没读卡片前"顺手修一下"或把测试改绿。
+这几条都有编号卡片或绿用例兜着，**不要**在没读卡片前"顺手修一下"或把测试改绿。
 
 ## 8. 相关文档
 
