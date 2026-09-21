@@ -17,7 +17,8 @@
  * 段册（每段各管一种"三端都在却互不认账"的形状）：
  *   B/B2 路由存在性 · C 线格式（tenantId 必须是字符串）· D 请求体分量 · E 响应体分量
  *   F 管理端筛选**取值域**（只对有 enum 形状的参数有兴趣）· G 管理端查询参数**有没有被读**
- *   （不看形状，只看读没读 ⇒ 一枚退回裸 string 的 state 躲得过 F 却躲不过 G，两段互为补集）
+ *   （不看形状，只看读没读 ⇒ 一枚退回裸 string 的 state 躲得过 F 却躲不过 G，两段互为补集）；
+ *   G 还含两条反向（契约外参数、登记表与现实的错位）与一格**路径变量 ↔ URI 模板**对账（不读契约）
  *
  * 用法：
  *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json]
@@ -828,6 +829,9 @@ const QUERY_STRUCTURAL_PARAMS = new Set(['cursor', 'limit'])
 /** `@RequestParam(...)` 的声明形状：注解（可带属性）+ 类型（可泛型/数组）+ 参数名。 */
 const REQUEST_PARAM_DECL = /@RequestParam\b(\s*\((?:[^()]|\([^()]*\))*\))?\s*([\w.$<>\[\], ?]+?)\s+(\w+)\b/g
 
+/** `@PathVariable` 同一形状；它常见地**不带括号**（`@PathVariable String id`），那时要走第二支。 */
+const PATH_VARIABLE_DECL = /@PathVariable\b(\s*\((?:[^()]|\([^()]*\))*\))?\s*(?:final\s+)?([\w.$<>\[\], ?]+?)\s+(\w+)\b/g
+
 /** `#/components/parameters/Cursor` → 那个节点；不是本地 $ref 就原样返回。 */
 function refTarget(doc, node) {
   const ref = node?.$ref
@@ -962,7 +966,10 @@ function collectQueryHandlers(problems) {
     for (const match of source.matchAll(new RegExp(SPRING_MAPPING, 'g'))) {
       // 类级 @RequestMapping 只是前缀（与 B 段同一口径：类型声明之前的注解全部跳过）
       if (match.index < typeIndex) continue
-      if (match[1].toUpperCase() !== 'GET') continue
+      // GET 之外也要收：查询参数那半截只判 GET，而"路径模板与绑定对不对得上"与动词无关
+      // （POST /verifications/{id}/approve 漏绑 id 同样是一个真缺陷）。
+      const verb = match[1].toUpperCase()
+      if (verb === 'REQUEST') continue
       const value = mappingValueAt(source, match.index + match[0].length)
       if (value === null) continue // B 段已经报过 BACKEND_UNPARSEABLE，不在这里重复
       const afterAnnotation = endOfBalanced(source, skipSpace(source, match.index + match[0].length))
@@ -987,21 +994,56 @@ function collectQueryHandlers(problems) {
           read: new RegExp(`\\b${decl[3]}\\b`).test(signature.body),
         })
       }
+      // 路径变量单独收一份：判据不同——它不与契约的**名字**对账（URL 是按位置匹配的，
+      // 契约叫 folderId 而代码叫 id 只是客户端标签不一致），对账的是**代码自己的模板与绑定**：
+      // 模板里有 {x} 而方法没绑 x ⇒ 那个 id 被静默忽略；绑了 x 而模板里没有 ⇒ Spring 当场
+      // MissingPathVariableException（500）。两种都是真缺陷，且都不需要读契约就能判。
+      const pathVars = []
+      for (const decl of signature.params.matchAll(PATH_VARIABLE_DECL)) {
+        const attributes = decl[1] ?? ''
+        const explicit = /(?:value|name)\s*=\s*"([^"]*)"/.exec(attributes)
+          ?? (/^\s*\(\s*"([^"]*)"/.exec(attributes) ?? [])
+        pathVars.push({
+          wire: (explicit?.[1] ?? decl[3]).replace(/^\//, ''),
+          java: decl[3],
+          read: new RegExp(`\\b${decl[3]}\\b`).test(signature.body),
+        })
+      }
       const markers = (signature.params.match(/@RequestParam\b/g) ?? []).length
+      const pathMarkers = (signature.params.match(/@PathVariable\b/g) ?? []).length
+      if (pathMarkers !== pathVars.length) {
+        fail(problems, 'QUERY_PARAM_DECL_UNPARSEABLE',
+          `${label}#${signature.method}: 参数表里有 ${pathMarkers} 枚 @PathVariable，只解析出 ${pathVars.length} 条声明`)
+        continue
+      }
       if (markers !== declared.length) {
         fail(problems, 'QUERY_PARAM_DECL_UNPARSEABLE',
           `${label}#${signature.method}: 参数表里有 ${markers} 枚 @RequestParam，只解析出 ${declared.length} 条声明：`
           + '形状外的那几枚会被当成"契约参数没人读"或"读了却没声明"，两种都是假结论')
         continue
       }
-      const key = `GET ${normalizePath(fullPath)}`
+      const key = `${verb} ${normalizePath(fullPath)}`
       if (handlers.has(key)) {
         fail(problems, 'QUERY_HANDLER_DUPLICATE',
-          `${key} 有两个 GET 处理器（${handlers.get(key).label}#${handlers.get(key).method} 与 ${label}#${signature.method}）：`
+          `${key} 有两个 ${verb} 处理器（${handlers.get(key).label}#${handlers.get(key).method} 与 ${label}#${signature.method}）：`
           + '查询参数到底归谁读，这一段无法裁决')
         continue
       }
-      handlers.set(key, { label, method: signature.method, declared })
+      handlers.set(key, {
+        label,
+        method: signature.method,
+        declared,
+        pathVars,
+        // 模板变量必须从**未归一**的路径上取：joinPaths 会把 `{id}` 统一压成 `{}`（那是给路由
+        // 对账用的形状），拿它的输出找变量名会永远找到 0 个——本轮第一次跑就是这么造出 5 条假红的
+        // （报文自己写着"模板变量是 无"，和同一行里的 `/schools/{}/access-policy` 当场矛盾，才被抓出来）。
+        // 这里也别只取方法级 value：`@RequestMapping("/admin/x/{id}")` 把变量写在前缀上是合法形状。
+        templateVars: [...new Set(
+          [...`/${base}/${value}`.matchAll(/\{\s*([^{}]+?)\s*\}/g)]
+            // Spring 允许 `{id:\d+}` 这种带正则约束的写法，变量名只是冒号前那半截
+            .map((match) => match[1].split(':')[0].trim()),
+        )],
+      })
     }
   }
   return handlers
@@ -1042,7 +1084,7 @@ function collectFilterGapRegistry(problems) {
 
 function checkAdminQueryParams(doc, backendReady, measureNonAdmin) {
   const problems = []
-  const probe = { routes: 0, params: 0, unread: [], noHandler: [] }
+  const probe = { routes: 0, params: 0, unread: [], noHandler: [], undocumented: [] }
   const empty = { problems, probe, routes: 0, params: 0, bound: 0, registered: 0, skipped: true, reason: '' }
   if (!backendReady) {
     return { ...empty, reason: '后端 Controller 未接线（B 段 SKIP），查询参数无处可判' }
@@ -1051,7 +1093,7 @@ function checkAdminQueryParams(doc, backendReady, measureNonAdmin) {
   const handlers = collectQueryHandlers(problems)
   if (registry === null) return { ...empty, reason: '能力登记表读不出来' }
   if (handlers.size === 0) {
-    return { ...empty, reason: `server-v2/feige-web 下一个 GET 处理器都没解析出来——尺子断了，不是没有参数` }
+    return { ...empty, reason: 'server-v2/feige-web 下一个处理器都没解析出来——尺子断了，不是没有参数' }
   }
 
   let routes = 0
@@ -1116,6 +1158,78 @@ function checkAdminQueryParams(doc, backendReady, measureNonAdmin) {
     }
   }
 
+  // 反向第二半：**处理器收了契约说不出来的查询参数**。
+  // B 段管的是"后端声明了契约外的**路径**"，一枚契约外的 @RequestParam 从来没人管——
+  // 而它恰恰是未文档化的输入面：客户端能传、Spring 会绑、契约与生成的类型都不知道它存在，
+  // 于是这条参数既不在前端下拉里、也不在导出/审计的口径里，只在源码里活着。
+  let reverseHandlers = 0
+  let reverseDeclarations = 0
+  let reverseUndocumented = 0
+  for (const [key, handler] of handlers) {
+    if (!key.startsWith(`GET ${ADMIN_QUERY_SCOPE}`)) continue
+    const route = key.slice('GET '.length)
+    const declared = contractParams.get(route)
+    if (!declared) continue // 这条路由本身不在契约里：B 段的 BACKEND_UNDOCUMENTED 才是它的真因
+    reverseHandlers += 1
+    reverseDeclarations += handler.declared.length
+    for (const decl of handler.declared) {
+      if (declared.includes(decl.wire)) continue
+      reverseUndocumented += 1
+      fail(problems, 'QUERY_PARAM_UNDOCUMENTED',
+        `${key}：${handler.method} 声明并绑定了查询参数 "${decl.wire}"（Java 形参 ${decl.java}），`
+        + `而契约里这条路由的查询参数只有 ${declared.join(', ') || '无'}。要么补进契约（并同步生成类型），`
+        + '要么把它改名/撤掉——留在源码里的参数是一个没人审计得到的输入面')
+    }
+  }
+  // "0 条违规"只有在**确实扫过东西**时才叫通过：键前缀写错、handlers 里全是非管理端路由，
+  // 都会让这半个反向判据静默空转。所以分母自己也要有牙（正向那 12 条路由在册而这里 0 ⇒ 尺子断了）。
+  if (routes > 0 && reverseHandlers === 0) {
+    fail(problems, 'QUERY_REVERSE_EMPTY',
+      `正向判到 ${routes} 条管理端路由，反向却一个处理器都没扫到（解析面 ${handlers.size} 个处理器）：`
+      + '这一半判据在空转，"0 条契约外参数"不作数')
+  }
+
+  // 路径变量那一格：**代码自己的** URI 模板与 @PathVariable 绑定必须互相对得上。
+  // 这半截完全不需要读契约（URL 是按位置匹配的，契约里变量叫什么只影响客户端标签），
+  // 判的是两种真缺陷：模板有 {id} 而方法没绑/绑了不用 ⇒ 那个 id 被静默忽略；
+  // 绑了 {id} 而模板里没有 ⇒ Spring 解析不到占位符，当场 MissingPathVariableException（500）。
+  let pathHandlers = 0
+  let pathFindings = 0
+  for (const [key, handler] of handlers) {
+    const adminRoute = key.slice(key.indexOf(' ') + 1).startsWith(ADMIN_QUERY_SCOPE)
+    if (handler.templateVars.length === 0 && handler.pathVars.length === 0) continue
+    if (adminRoute) pathHandlers += 1
+    const bound = new Set(handler.pathVars.map((item) => item.wire))
+    for (const name of handler.templateVars) {
+      if (!adminRoute) continue
+      if (!bound.has(name)) {
+        pathFindings += 1
+        fail(problems, 'PATH_VAR_UNBOUND',
+          `${key}：URI 模板里有 "{${name}}"，但 ${handler.method} 没有绑定它`
+          + `（绑的是 ${handler.pathVars.map((item) => item.wire).join(', ') || '无'}）——`
+          + '路径里那一段被静默忽略，任何 id 都会拿到同一个结果')
+        continue
+      }
+      const item = handler.pathVars.find((candidate) => candidate.wire === name)
+      if (!item.read) {
+        pathFindings += 1
+        fail(problems, 'PATH_VAR_UNUSED',
+          `${key}：${handler.method} 绑定了 "{${name}}" 却没有任何分量用它 ——`
+          + '路径里的这个 id 收了就丢，与查询参数不参与查询是同一格缺陷')
+      }
+    }
+    for (const item of handler.pathVars) {
+      if (!adminRoute) continue
+      if (!handler.templateVars.includes(item.wire)) {
+        pathFindings += 1
+        fail(problems, 'PATH_VAR_NOT_IN_TEMPLATE',
+          `${key}：${handler.method} 绑定了 @PathVariable "${item.wire}"，但该处理器的 URI 模板里`
+          + `没有这一段（模板变量是 ${handler.templateVars.join(', ') || '无'}）——`
+          + 'Spring 解析不到占位符，这条路由真打过来是 500 MissingPathVariable')
+      }
+    }
+  }
+
   // 反向：登记表点名的每一格，契约里必须还真有这枚查询参数
   for (const key of registry.keys()) {
     const parsed = /^GET\s+(\S+)#([^#]+)$/.exec(key)
@@ -1161,11 +1275,17 @@ function checkAdminQueryParams(doc, backendReady, measureNonAdmin) {
         const found = handler.declared.find((decl) => decl.wire === name)
         if (!found || !found.read) probe.unread.push(`${route}#${name} —— ${!found ? '参数表里没有' : '收了未读'}`)
       }
+      // 同一把尺子的另一半：那边声明了而契约里说不出来的参数（同样只测量）
+      const declaredNames = contractQueryParamNames(doc, operation, [], `GET ${route}`)
+      for (const decl of handler.declared) {
+        if (!declaredNames.includes(decl.wire)) probe.undocumented.push(`${route}#${decl.wire} —— ${decl.java}`)
+      }
     }
   }
 
   return {
     problems, routes, params, bound, registered, skipped: false, reason: '', table, probe,
+    reverseHandlers, reverseDeclarations, reverseUndocumented, pathHandlers, pathFindings,
     registryFilters: registry.size, handlers: handlers.size,
   }
 }
@@ -1616,7 +1736,10 @@ function sameTemplate(left, right) {
     queryParams: queries.skipped
       ? { status: 'SKIP', reason: queries.reason }
       : { routes: queries.routes, params: queries.params, bound: queries.bound,
-        registered: queries.registered, registryFilters: queries.registryFilters, handlers: queries.handlers },
+        registered: queries.registered, registryFilters: queries.registryFilters, handlers: queries.handlers,
+        reverseHandlers: queries.reverseHandlers, reverseDeclarations: queries.reverseDeclarations,
+        reverseUndocumented: queries.reverseUndocumented,
+        pathHandlers: queries.pathHandlers, pathFindings: queries.pathFindings },
     b2: backend.status === 'SKIP'
       ? { status: 'SKIP' }
       : { operations: operations.size, unbacked: unbacked.length, ceiling: BACKEND_MISSING_MAXIMUM },
@@ -1648,7 +1771,10 @@ function sameTemplate(left, right) {
     } else {
       console.log(`[check-contract-sync] G 查询参数绑定：${queries.bound}/${queries.params} 枚（${queries.routes} 条管理端 GET 路由）`
         + `处理器真读了、${queries.registered} 枚已登记为 filter 缺口（登记表在册 ${queries.registryFilters} 条 filter），`
-        + `分母派生自契约并排除 cursor/limit 两根分页参数；处理器解析面 ${queries.handlers} 个 GET`)
+        + `反向扫 ${queries.reverseHandlers} 个处理器共 ${queries.reverseDeclarations} 枚 @RequestParam 声明`
+        + `（契约外参数 ${queries.reverseUndocumented} 条），`
+        + `分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 ${queries.pathHandlers} 个带路径变量的管理端处理器`
+        + `（模板与绑定不合 ${queries.pathFindings} 处），处理器解析面 ${queries.handlers} 个（GET/POST/PUT/PATCH/DELETE）`)
       if (listQuery) {
         for (const row of queries.table) {
           console.log(`[check-contract-sync]   · ${row.route}#${row.param} —— ${row.verdict}`)
@@ -1657,8 +1783,11 @@ function sameTemplate(left, right) {
       if (queries.probe.routes > 0) {
         console.log(`[check-contract-sync] G′ 非管理端 GET（**只测量、不判分**——三边里缺"能力登记表"那一边的落点）：`
           + `${queries.probe.routes} 条路由 / ${queries.probe.params} 枚查询参数，其中未读 ${queries.probe.unread.length} 枚`
-          + `、无处理器路由 ${queries.probe.noHandler.length} 条`)
+          + `、无处理器路由 ${queries.probe.noHandler.length} 条、契约外参数 ${queries.probe.undocumented.length} 枚`)
         for (const line of queries.probe.unread) console.log(`[check-contract-sync]   · ${line}`)
+        for (const line of queries.probe.undocumented) {
+          console.log(`[check-contract-sync]   · ${line} —— 契约里说不出这枚参数（只测量）`)
+        }
         for (const line of queries.probe.noHandler) console.log(`[check-contract-sync]   · ${line} —— 整条路由无处理器`)
       }
     }

@@ -17,6 +17,7 @@ const WT = process.argv[2] || 'C:/Users/Admin/.qoder-cn/tmp/wt-g71'
 const GATE = `${WT}/scripts/v2/check-contract-sync.mjs`
 const OUT = `${WT}/w1-mut-72-readings.txt`
 const JAVA = `${WT}/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminReadController.java`
+const VERIF = `${WT}/server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminVerificationController.java`
 const REG = `${WT}/apps/admin/src/v2/views/shared/capability.ts`
 
 const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 12)
@@ -29,14 +30,15 @@ if (!fs.existsSync(gitMarker) || !fs.statSync(gitMarker).isFile()) {
   console.error('拒绝执行：目标树的 .git 不是 worktree 文件 ⇒ 这是共享主工作树。变异检验不许在主树里改写被跟踪文件。')
   process.exit(2)
 }
-for (const file of [JAVA, REG, GATE]) {
+for (const file of [JAVA, VERIF, REG, GATE]) {
   if (!fs.existsSync(file)) {
     console.error(`拒绝执行：缺少 ${file}`)
     process.exit(2)
   }
 }
+const FILES = [JAVA, VERIF, REG, GATE]
 const clean = new Map()
-for (const file of [JAVA, REG, GATE]) clean.set(file, Buffer.from(fs.readFileSync(file)))
+for (const file of FILES) clean.set(file, Buffer.from(fs.readFileSync(file)))
 const verifyRestored = () => [...clean].filter(([file, bytes]) => !bytes.equals(Buffer.from(fs.readFileSync(file))))
 
 function runGate() {
@@ -110,6 +112,38 @@ const MUTANTS = [
     to: "const QUERY_STRUCTURAL_PARAMS = new Set(['cursor', 'limit', 'state'])",
     expectCode: null, expectText: 'G 查询参数绑定：10/12 枚（7 条管理端 GET 路由）',
   },
+  // ---- §73 加的两条：反向那半截（处理器收了契约说不出来的参数）--------------------
+  {
+    id: 'H1', name: '管理端处理器多声明一枚契约里没有的查询参数（未文档化的输入面）', file: JAVA,
+    // 锚点必须唯一：`String keyword,` 在 users() 与 courses() 里各有一处，命中 2 次的锚点
+    // 会让"变异改的是哪一行"根本不确定（keyword 那枚正是我想加参数的位置，所以换 verification 定位）。
+    from: '@RequestParam(required = false) String verification,',
+    to: '@RequestParam(required = false) String verification,\n'
+      + '                                   @RequestParam(required = false) String includeDeleted,',
+    expectCode: 'QUERY_PARAM_UNDOCUMENTED',
+    expectText: ['GET /api/v2/admin/users：', '"includeDeleted"', 'cursor, limit, verification, keyword'],
+  },
+  {
+    id: 'H2', name: '反向判据的键前缀写错 ⇒ 它扫不到任何处理器，"0 条契约外参数"必须是红', file: GATE,
+    from: "if (!key.startsWith(`GET ${ADMIN_QUERY_SCOPE}`)) continue",
+    to: "if (!key.startsWith(`GETx ${ADMIN_QUERY_SCOPE}`)) continue",
+    expectCode: 'QUERY_REVERSE_EMPTY', expectText: '这一半判据在空转',
+  },
+  // ---- §73 再加的两条：路径变量与 URI 模板的对账（不读契约，只判代码自己的形状）----
+  {
+    id: 'P1', name: 'approve 把路径变量绑成契约/模板里都没有的名字（真打过来是 500）', file: VERIF,
+    from: 'public VerificationView approve(@PathVariable String id,',
+    to: 'public VerificationView approve(@PathVariable("verificationId") String id,',
+    expectCode: 'PATH_VAR_NOT_IN_TEMPLATE', expectText: ['admin/verifications/{}/approve', '"verificationId"'],
+  },
+  {
+    id: 'P2', name: 'revoke 仍绑着 {id} 却把它换成一个写死的目标（认证事实会打在错的人身上）', file: VERIF,
+    from: 'new RevokeCommand(parseId(id), reason, requireVersion(body.expectedVersion()), body.otpCode()));',
+    to: 'new RevokeCommand(parseId(ADMIN_DEFAULT_TARGET), reason, requireVersion(body.expectedVersion()),'
+      + ' body.otpCode()));',
+    expectCode: 'PATH_VAR_UNUSED',
+    expectText: ['POST /api/v2/admin/verifications/{}/revoke', '绑定了 "{id}"'],
+  },
 ]
 
 // ---- 逐条跑 ---------------------------------------------------------------
@@ -160,14 +194,16 @@ for (const mutant of MUTANTS) {
         continue
       }
       const result = runGate()
-      const caught = mutant.expectCode === null
-        ? result.out.includes(mutant.expectText)
-        : result.out.includes(`✗ ${mutant.expectCode}`) && result.out.includes(mutant.expectText)
+      // expectText 允许是一组：一条真红要同时点名的路由、被点名的参数、以及它给出的真值域，
+      // 只要求"某处出现过参数名"的判据太松——那会被一句无关的日志满足。
+      const needles = Array.isArray(mutant.expectText) ? mutant.expectText : [mutant.expectText]
+      const caught = (mutant.expectCode === null || result.out.includes(`✗ ${mutant.expectCode}`))
+        && needles.every((needle) => result.out.includes(needle))
       record.verdict = caught ? '抓到' : '没抓到'
       record.note = caught
         ? `退出码 ${result.code}` + (mutant.expectCode ? '' : '（按读数判）')
         : `退出码 ${result.code}；期望 ${mutant.expectCode ?? mutant.expectText} 没出现：判据有洞`
-      if (!caught) problems.push(`${mutant.id} 未被抓到`)
+      if (!caught) record.missed = true
       console.log(`  ${caught ? 'OK' : '!!'} ${mutant.id} ${record.verdict} —— ${record.note}`)
     } finally {
       // 每个变异自己收自己：下一枚从干净字节出发，不留叠加态
@@ -203,7 +239,8 @@ if (residue.length > 0) lines.push(`未还原：${residue.join('；')}`)
 if (crashed > 0 || anchorBad > 0 || missed.length > 0 || residue.length > 0) {
   lines.push('结论：本轮不成立（探针异常/锚点不成立/没抓到/未还原，任一非零都不许报绿）')
 } else {
-  lines.push('结论：G 段五条判据 + 三条自证闸全部各被自己的变异抓到，基线在隔离树里独立复现')
+  lines.push(`结论：${MUTANTS.length} 条变异各被自己那枚码抓到（其中 ${new Set(MUTANTS.map((m) => m.expectCode).filter(Boolean)).size} 枚不同判据码），`
+    + '基线在隔离树里独立复现')
 }
 fs.writeFileSync(OUT, lines.join('\n') + '\n')
 console.log(lines.join('\n'))
