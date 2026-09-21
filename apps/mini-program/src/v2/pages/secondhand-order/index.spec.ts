@@ -1,7 +1,7 @@
 /**
  * V2 二手订单页用例：商品/订单加载五态、下单不可支付错误分支、退款可操作性来自服务端退款事实。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'

@@ -1,7 +1,7 @@
 /**
  * V2 内容详情页用例：受限占位（accessGranted=false）不展示正文、学生认证家族错误码、评论游标翻页。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'

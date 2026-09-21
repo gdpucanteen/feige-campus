@@ -1,7 +1,7 @@
 /**
  * V2 跑腿订单页用例：订单定位（列表游标翻页）+ 金额输入校验 + 抢单冲突错误分支。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
