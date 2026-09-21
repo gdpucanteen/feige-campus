@@ -52,8 +52,13 @@ curl -s http://127.0.0.1:8080/actuator/prometheus | grep 'errorCode="CLIENT_UPGR
    看不到是哪个路径被限**。本轮不改（改法要把 `RequestMappingHandlerMapping` 引进过滤器），登记为已知边界。
 
 **仍要真环境才能收口**（B-3 关掉不等于这些关了）：outbox→RabbitMQ 真投递
-（要业务事件）、`backup-v2.sh` 的 mysqldump/PITR 产物链、k8s-v2 形态、ES profile、多副本共享扣桶
+（要业务事件）、k8s-v2 形态、ES profile、多副本共享扣桶
 （Redis 热路径未接线，当前唯一存储是 `rate_limit_bucket` 表）。B-4（staging/生产）另计。
-**本段原先还列着 `--profile mysql-ha` 整链，已在同日真跑并修掉四个缺陷**
-（`docs/evidence/VC-175/mysql-ha-drill.txt`）—— 其中"只读护栏烘进 `[mysqld]` 会让官方镜像
-自己的设密步骤撞 1290、进而整段跳过 initdb.d"这一条，是只有真起容器才看得见的形状。
+**本段原先还列着两条，同日已真跑并各自修掉一批缺陷**：
+`--profile mysql-ha` 整链（`docs/evidence/VC-175/mysql-ha-drill.txt`，四个缺陷，其中
+"只读护栏烘进 `[mysqld]` 会让官方镜像自己的设密步骤撞 1290、进而整段跳过 initdb.d"
+只有真起容器才看得见）；`backup-v2.sh`→`restore-drill.ps1` 产物链
+（`docs/evidence/VC-175/backup-restore-drill.txt`，五个缺陷 —— 含"备份一直在产出 20 字节空 gzip
+却报告全量完成"与"15 条对账 SQL 从来没跑到过库里"）。
+这两条方向上真正剩下的只有：PITR 增量回放（仓库里 `git grep mysqlbinlog` 命中 0，
+`RPO-RTO.md` 自己也写明 ≤5min 达不到、实际 ≈15min）、跨故障域上传分支、非空账本上的对账复验。

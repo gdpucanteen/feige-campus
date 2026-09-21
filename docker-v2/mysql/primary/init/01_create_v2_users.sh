@@ -60,8 +60,17 @@ run_sql <<EOSQL
     GRANT SELECT ON feige_campus_v2.* TO 'feige_v2_ro'@'%';
 
     -- 备份账号：mysqldump 全量 + 记录 binlog 位点（PITR 依赖）
+    -- --routines/--events 的硬前置是下面这两个权限。三个坑都是 2026-09-21 真跑踩到的：
+    --   ① 拼写必须是 SHOW_ROUTINE（带下划线）。写成 `GRANT SHOW ROUTINE …` 会被 8.4 的
+    --      GRANT 解析器直接 1064（"SHOW" 在该位置被当成语句开头），而 1064 在 initdb.d 里
+    --      意味着整段建号中止 —— 就是本轮副本那个"静默不执行"的形状。
+    --   ② 这两个权限都不落在 mysql.user / mysql.db（两处都没有 Show_routine_priv 列），
+    --      SHOW_ROUTINE 落在 mysql.global_grants，所以回读要查对表。
+    --   ③ 当前 V2 库里 stored procedure/event 数量实测都是 0，"缺权限"今天不会暴露；
+    --      但应用账号有 CREATE ROUTINE 权限（V2 迁移要建存储过程），一旦有了就轮到备份静默少对象。
     CREATE USER IF NOT EXISTS 'feige_v2_backup'@'%' IDENTIFIED BY '${FEIGE_APP_PASSWORD}';
     GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, RELOAD, PROCESS, REPLICATION CLIENT ON *.* TO 'feige_v2_backup'@'%';
+    GRANT SHOW_ROUTINE, EVENT ON *.* TO 'feige_v2_backup'@'%';
 
     FLUSH PRIVILEGES;
 EOSQL
@@ -93,6 +102,19 @@ PROBLEM=$(run_sql -N -B <<EOSQL
             WHERE User = 'feige_v2_app' AND Db = 'feige_campus_v2'
               AND Select_priv = 'Y' AND Insert_priv = 'Y' AND Update_priv = 'Y'
               AND Delete_priv = 'Y' AND Create_priv = 'Y'
+        )
+        UNION ALL
+        -- 备份账号：mysqldump --routines --events 的硬前置。两项分别落在两张表 ——
+        -- EVENT 是 mysql.user 的列，SHOW_ROUTINE 在 mysql.global_grants（mysql.user/db 都没这列），
+        -- 所以各查各的；只回读"账号在不在"不够：账号在、权限缺，备份会静默产出缺对象的快照。
+        SELECT 'grants:feige_v2_backup 缺 EVENT'
+        WHERE NOT EXISTS (
+            SELECT 1 FROM mysql.user WHERE User = 'feige_v2_backup' AND Event_priv = 'Y'
+        )
+        UNION ALL
+        SELECT 'grants:feige_v2_backup 缺 SHOW_ROUTINE'
+        WHERE NOT EXISTS (
+            SELECT 1 FROM mysql.global_grants WHERE USER = 'feige_v2_backup' AND PRIV = 'SHOW_ROUTINE'
         )
     ) x
 EOSQL

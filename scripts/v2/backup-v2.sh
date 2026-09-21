@@ -61,15 +61,68 @@ mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -e "FLUSH BINARY 
   log "WARN: FLUSH BINARY LOGS 被拒绝，PITR 切点精度下降，请为备份账号补 RELOAD/REPLICATION CLIENT"
 
 # 2) 逻辑全量
-mysqldump -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" \
-  --defaults-extra-file=/dev/null \
+#
+# 三处都是 2026-09-21 第一次真跑才暴露的（此前只有静态检查，产物一直是 20 字节的空 gzip
+# 而脚本照样报"全量完成"）：
+#   ① `--defaults-extra-file` 必须是命令行**第一个**选项，放在 -h/-P/-u 之后会被当成
+#      未知变量：`mysqldump: [ERROR] unknown variable 'defaults-extra-file=/dev/null'`，
+#      于是 mysqldump 根本没连接。表达同样的意图（不吃宿主上残留的客户端配置）用 `--no-defaults`，
+#      它放在任何位置都有效。
+#   ② `set -eu` 对管道只看最后一个命令：`mysqldump … | gzip` 里 mysqldump 失败时 gzip 仍 exit 0，
+#      失败被吞。改成"先落盘、查退出码、再压缩"。
+#   ③ "退出码 0"也不等于"备份可用"：所以产物要跟活库对账（CREATE TABLE 条数 == 库里的表数），
+#      并按 sha256 文件复核一次 —— 否则"有文件"会被当成"有备份"。
+RAW_FILE="${OUT_DIR}/${BASE_NAME}.sql"
+DUMP_RC=0
+mysqldump --no-defaults \
+  -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" \
   --single-transaction --routines --triggers --events \
   --set-gtid-purged=OFF --source-data=2 --hex-blob \
-  --databases "${MYSQL_DATABASE}" 2>"${OUT_DIR}/${BASE_NAME}.dump.err" \
-  | gzip -"${GZIP_LEVEL}" > "${DUMP_FILE}"
+  --databases "${MYSQL_DATABASE}" > "${RAW_FILE}" 2>"${OUT_DIR}/${BASE_NAME}.dump.err" || DUMP_RC=$?
+  # 用 `|| DUMP_RC=$?` 而不是紧跟一行 `$?`：set -e 下失败会先把脚本带走，诊断行永远跑不到。
+if [ "${DUMP_RC}" -ne 0 ]; then
+    log "FATAL: mysqldump 失败（exit=${DUMP_RC}），stderr 前 3 行："
+    head -3 "${OUT_DIR}/${BASE_NAME}.dump.err" | sed 's/^/    /' >&2
+    rm -f "${RAW_FILE}"
+    exit 1
+fi
+
+# 与活库对账：dump 里的 CREATE TABLE 条数必须等于 information_schema 的 BASE TABLE 数。
+# 这是本脚本唯一的"内容非空且完整"判据 —— 少了它，20 字节的空 gzip 也算成功。
+TABLES_IN_DUMP=$(grep -c '^CREATE TABLE ' "${RAW_FILE}" || true)
+TABLES_IN_DB=$(mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e \
+    "SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema='${MYSQL_DATABASE}' AND table_type='BASE TABLE'") || TABLES_IN_DB="unavailable"
+if [ "${TABLES_IN_DB}" = "unavailable" ]; then
+    log "FATAL: 无法回读活库表数，对账做不了，不产出不可核对的备份" >&2
+    rm -f "${RAW_FILE}"
+    exit 1
+fi
+if [ "${TABLES_IN_DUMP}" != "${TABLES_IN_DB}" ]; then
+    log "FATAL: 备份内容与活库对不上（dump 内 CREATE TABLE=${TABLES_IN_DUMP}，库内 BASE TABLE=${TABLES_IN_DB}）" >&2
+    rm -f "${RAW_FILE}"
+    exit 1
+fi
+# stderr 里若出现权限类报错，即使退出码为 0 也要点名（--routines/--events 就属于这一类）
+if grep -qiE 'access denied|need.*privilege' "${OUT_DIR}/${BASE_NAME}.dump.err"; then
+    log "FATAL: mysqldump stderr 有权限类报错，备份内容不完整："
+    head -3 "${OUT_DIR}/${BASE_NAME}.dump.err" | sed 's/^/    /' >&2
+    rm -f "${RAW_FILE}"
+    exit 1
+fi
+
+gzip -"${GZIP_LEVEL}" < "${RAW_FILE}" > "${DUMP_FILE}"
+RAW_BYTES=$(wc -c < "${RAW_FILE}" | tr -d ' ')
+rm -f "${RAW_FILE}"
+log "全量对账通过：${TABLES_IN_DUMP}/${TABLES_IN_DB} 张表，未压缩 ${RAW_BYTES} 字节"
 
 # 3) 校验和（本地先自证完整，上传后再比对远端）
 ( cd "${OUT_DIR}" && sha256sum "$(basename "${DUMP_FILE}")" > "$(basename "${DUMP_FILE}").sha256" )
+# 写完立刻按同一份 .sha256 复核一遍：只有写、没有校验，等于把"文件存在"当成"文件可用"。
+if ! ( cd "${OUT_DIR}" && sha256sum -c "$(basename "${DUMP_FILE}").sha256" >/dev/null 2>&1 ); then
+    log "FATAL: 产物 sha256 自校验不通过（gzip 落盘不完整？）" >&2
+    exit 1
+fi
 SHA="$(awk '{print $1}' "${DUMP_FILE}.sha256")"
 BYTES="$(wc -c < "${DUMP_FILE}" | tr -d ' ')"
 log "全量完成：${BYTES} 字节 sha256=${SHA}"

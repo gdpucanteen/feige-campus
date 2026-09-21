@@ -143,7 +143,10 @@ readiness 分组里 rabbit 探针 DOWN ⇒ `/api/v2/health/ready` 恒 503 ⇒ `b
    本条**剩下没跑的**只有 PITR 的回放侧与"副本提主"的完整台本（见下第 3 条与 runbook）。
    主库侧 `feige_v2_replicator` 已实测建出（回读 4 个账号）；副本脚本的探测与回读断言现已真跑过。
 2. outbox → RabbitMQ 的真投递（要业务事件；`memory` 传输下 dispatcher 不发网）。
-3. `backup` 服务的 mysqldump/PITR 产物链（`scripts/v2/backup-v2.sh` + `feige_v2_backup` 账号权限面已实测）。
+3. ~~`backup` 服务的 mysqldump/PITR 产物链~~ —— **同日已跑穿并修掉 5 个缺陷**，见
+   `docs/evidence/VC-175/backup-restore-drill.txt`（含"备份一直产出 20 字节空 gzip 却报告全量完成"、
+   "`restore-drill.ps1` 的 15 条对账从没跑到库里"）。本条真正剩下的只有 PITR **增量回放**
+   （仓库无实现）与跨故障域上传分支。`scripts/v2/backup-v2.sh` + `feige_v2_backup` 账号权限面已实测。
 4. 429 的**多副本共享**（Redis 热路径未接线，当前唯一存储是 `rate_limit_bucket` 表；两副本并发扣桶未测）。
 5. ES profile 与 `V2_CACHE_ENABLED=true` 的缓存/穿透语义。
 6. k8s-v2 形态（本轮全部在 compose 形态；闸门文件的热通道是同一份代码，但 ConfigMap 挂载未跑）。
