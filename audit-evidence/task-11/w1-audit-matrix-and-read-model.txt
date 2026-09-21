@@ -526,3 +526,77 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
   SpotBugs 10 模块 0 条 + feige-platform 2 条（HEAD 自带的 AiApplicationService$AiUsagePage，AI 域不在名下）；
   vitest 101 文件 1550 例、vue-tsc --noEmit 干净；
   check-contract-sync 未登记差异 0；check-java-quotes suspects = 0。
+[13] 自审轮（§47）：复核自己前六轮的全称结论——一处写反、一格新缺口、其余读数复验
+
+[13.0] 本轮改动面（3 个文件，全部无行为变化）
+  feige-platform/.../operation/AdminAuditService.java        javadoc：值域那句改成实测 + 两个后果
+  feige-infrastructure/.../platform/JooqOperationAuditGateway.java  javadoc：ACTION_SHAPE 的作用域写清
+  feige-infrastructure/src/test/.../platform/AuditTrailVocabularyTest.java  新增（2 例）
+
+[13.1] 复测 §38 那句"目录就是 operation_audit.action 的值域"
+  $ python 扫描 server-v2 主代码：点号小写字面量 && 邻近窗口含 audit.allow|deny|record(|AuditFact(|recordSystem(
+  distinct dotted codes: 22      write sites: 30      by module: {'feige-identity': 30}
+  其中 2 处是 SystemActorFact/recordSystem → security_event（IdentityApplicationService:536 identity.login、
+  StudentVerificationApplicationService:236 verification.expire）⇒ 落 operation_audit 的是 28 处 / 20 种；
+  另有 AdminMfaService 4 处 "mfa." + action.name()（HighRiskAction 共 6 值，运行期再展开）。
+  逐条 file:line 清单见本节末 [13.1-b]。
+  ⇒ 结论：那句话过头。已按"平台侧写入者的值域"改写，并补两个后果（精确匹配查不到点号行 / 提成表级闸会打断 28+4 处）。
+  自纠一处：第一版新用例把 target_type 断成 "ACCOUNT"，实际 `JooqAuditTrail` 逐字写传入值 "account"
+    [ERROR] Tests run: 2, Failures: 1 ... AuditTrailVocabularyTest.identityWritesDottedActionVerbatim:66
+    → 断言写错（不是产品 bug），改成 "account" 后 2/2 绿。
+
+[13.1-b] 22 种点号码 / 30 处写入点全清单（主代码，file:line  code）
+  AdminMfaService.java:89 mfa.enrollment.start :102 :107 mfa.enrollment.confirm(deny×2) :114 (allow) :139 mfa.revoke
+  IdentityApplicationService.java:162 identity.register :224 identity.login :248 identity.refresh.replay|revoked(三元)
+    :296 identity.logout(allow) :355 identity.session.revoke :430 identity.password.change :447 identity.account.ban
+    :459 identity.account.unban :479 identity.account.delete :523 identity.logout(deny) :536 identity.login(SystemActor)
+  StudentVerificationApplicationService.java:159 verification.apply :236 verification.expire(recordSystem)
+    :263 policy.change :280 verification.queue :309 verification.history :335 evidence.read(deny) :339 evidence.read(allow)
+  TenantApplicationService.java:187 :193 tenant.switch(deny×2) :209 tenant.switch(allow) :236 tenant.membership.grant
+    :282 tenant.membership.revoke(deny) :292 (allow)
+
+[13.2] 新用例的变异检验（.w1-c 隔离树，-pl feige-infrastructure，不带 -am 即可：变异只在本模块）
+  脚本 ~/.qoder-cn/tmp/w1-mutate-vocab.py，每条：断言锚点唯一 → 落盘 → 回读确认"旧串已消失、新串已在" → 跑 → 判定 → 内存快照还原
+  A) JooqAuditTrail `.set(ACTION, fact.action())` → `.toUpperCase()`
+     [ERROR] Tests run: 2, Failures: 1  <<< FAILURE! AuditTrailVocabularyTest.identityWritesDottedActionVerbatim   RED-AS-EXPECTED
+  B) JooqOperationAuditGateway `if (!ACTION_SHAPE.matcher(action).matches()) {` → `if (false) {`
+     [ERROR] Tests run: 2, Failures: 1  <<< FAILURE! AuditTrailVocabularyTest.platformWriterStillRejectsDottedAction  RED-AS-EXPECTED
+  SUMMARY 2 of 2；两次都只有 1 条红 ⇒ 两条断言互不牵连。
+  还原后与主树逐字节比对：
+     641833ae6bcd  JooqAuditTrail.java            SAME
+     f9cabbd257ee  JooqOperationAuditGateway.java SAME
+  负对照成立方式：脚本先断言"磁盘上现在是被变异的那份"（回读比对 old 不在 / new 在）才允许开跑，
+  避免"变异没落盘 → 对着原始代码跑绿 → 误判守卫无效"。
+
+[13.3] 新缺口的度量：端口有 outcome，表里没这列
+  $ grep -rn "audit\.deny(" --include=*.java server-v2 | grep /src/main/ | grep -v AccessDecision | wc -l
+  11        （AdminMfaService 5 / IdentityApplicationService 2 / StudentVerification 1 / TenantApplicationService 3）
+  $ sed -n '212,229p' V2__v2_money_and_audit.sql
+  列清单：id tenant_id actor_id actor_role action target_type target_id before/after_summary_ciphertext reason
+          approval_ref trace_id ip_prefix occurred_at        ← 没有 outcome
+  $ grep -n "mfa\." AdminMfaService.java   → :59 :64 :69 deny 与 :73 allow 同一个 "mfa." + action.name()
+  计数纪律：第一次 grep 出 12 处，是因为把本轮自己写进 javadoc 的那句"12 处"也算进去了 → 真值 11，已按真值写。
+
+[13.4] 复跑读数（隔离树 .w1-c = 纯 HEAD ce47bed2 + 显式 36 文件清单）
+  $ mvn -o test                                    → BUILD SUCCESS，11 模块
+    kernel 21 / contracts 7 / identity 66 / content 98 / social 26 / commerce 55 / money 63 /
+    platform 151 / infrastructure 647 / web 406 / bootstrap 103        合计 1643 例 0 失败 0 错
+  $ mvn -o spotbugs:check -Pci -Dspotbugs.failOnError=false
+    BugInstance size is 0  ×10 ；feige-platform 那条是 2（AiApplicationService$AiUsagePage EI_EXPOSE_REP/REP2，HEAD 自带）
+  $ node scripts/v2/check-schema-catalog.mjs
+    {"migrations":27,"tables":110,"catalogRows":109,"problems":0}  通过
+  $ node scripts/v2/check-contract-sync.mjs      （主树跑；本轮 diff 不含任何注解/契约输入）
+    契约 116 个操作 / 88 条路径；B 后端 OK（29 文件 112 个 @*Mapping）；D 52/57；E 101 条对账；未登记差异 0
+  $ python ~/.qoder-cn/tmp/check-java-quotes.py .    scanned 14 java files; suspects = 0
+  $ npx vitest run <7 份含 stateFilter 的 spec>      Test Files 7 passed / Tests 86 passed
+  $ grep -rn "stateFilter\.value\s*=" apps/admin/src（排除 spec） → 0 处（生产码从不程序化写它，watch 不会被自己触发）
+
+[13.5] 脏度判定（共享工作树的老噪声，这次用 git 自己的判据）
+  $ bash ~/.qoder-cn/tmp/w1crlfcheck.sh        # 逐文件 git diff --ignore-cr-at-eol --numstat
+  real=2 crlf-only=19                          # 真实内容差只有本轮那两个 main 文件；其余 19 条 ' M' 是换行符噪声
+  ⇒ 上一轮已提交的 C3/C4 全部在 HEAD 里；本轮提交面 = 3 个源文件 + 台账 + 本证据文件。
+
+[13.6] 未做（不得当成已完成）
+  - 零 SQL 改动、零真库 IT：新用例是 MockDSL 形状级，不证明 MySQL 收不收。
+  - outcome 落库（V28 + 身份侧写值 + 真库 IT + 变异）留给 C5；读侧是否暴露成契约字段属口径决定。
+  - §41.7 三条遗留（管理端动作路由真进程 POST 冒烟 / RESET_CREDENTIAL 强制改密 / 校管页按钮级角色闸）未接。

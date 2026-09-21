@@ -49,7 +49,12 @@ import org.jooq.Table;
  */
 public final class JooqOperationAuditGateway implements OperationAuditGateway {
 
-    /** 大写下划线动作码，最长 64（与 {@code operation_audit.action} 列宽同源）。 */
+    /**
+     * 大写下划线动作码，最长 64（与 {@code operation_audit.action} 列宽同源）。
+     * <b>只管本写入者</b>：身份/领域侧的 {@code JooqAuditTrail} 往同一张表写点号小写动作，
+     * 那是另一套词汇（台账 §47 有实测清单：22 种码 / 30 处写入点，其中 28 处落这张表）。
+     * 不要把这道闸提成表级校验——那会当场打断那 28 处静态写入点再加 4 处 {@code mfa.<动作名>}。
+     */
     private static final Pattern ACTION_SHAPE = Pattern.compile("[A-Z][A-Z0-9_]{1,62}[0-9A-Z]");
 
     private static final Table<?> AUDIT = table(name("operation_audit"));
