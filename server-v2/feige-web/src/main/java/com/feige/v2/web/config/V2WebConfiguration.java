@@ -13,10 +13,10 @@ import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.actuate.flyway.FlywayEndpoint;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
@@ -106,16 +106,26 @@ public class V2WebConfiguration {
     }
 
     /**
-     * 迁移事实的读法收敛成一个端口，控制器才能在无进程的情况下被证明会 fail-closed。
+     * 迁移事实的读法收敛成一个端口，控制器才能在没起进程的情况下被证明会 fail-closed。
      *
-     * <p>用 {@link ObjectProvider} 而不是直接注入：{@code FlywayEndpointAutoConfiguration} 带
-     * {@code @ConditionalOnAvailableEndpoint}，只改一行配置把 flyway 端点收起来就会让这个 bean
-     * 无从注入 —— 直接依赖它等于"关掉一个 actuator 端点，整个后端起不来"。缺席改为在判据侧
-     * 上报 {@code NO_FLYWAY_ENDPOINT} 并返回 503，切换脚本照样不开写。
+     * <p>刻意**自己构造** {@link FlywayEndpoint}，不注入自动配置的那一个：
+     * {@code FlywayEndpointAutoConfiguration} 带 {@code @ConditionalOnAvailableEndpoint}，而交付清单
+     * （application.yml 与 docker-v2/k8s-v2 三处）的 {@code management.endpoints.web.exposure.include}
+     * 只有 {@code health,info,prometheus,metrics} ⇒ 那个 bean 在真进程里从来不存在，切换脚本第 4 步
+     * 轮询的判据恒 {@code 503 NO_FLYWAY_ENDPOINT}（真进程实测：docs/evidence/VC-175/b3-real-process.md）。
+     * 单测/夹具路径上端点是"可用"的，所以这条只在真起进程时才会暴露。
+     *
+     * <p>把 {@code flyway} 加进 web 暴露面也能让它存在，但 {@code /actuator/} 在
+     * {@link V2GatewayProperties} 的免鉴权公开集里 —— 那等于把整张迁移历史（版本号、描述、校验和）
+     * 挂到无凭据路径上，为了修一个内部判据而扩大公开面，不划算。
+     *
+     * <p>端点内部就是按类型取上下文里的 Flyway bean（与自动配置同一份取法）：没有 Flyway bean
+     * （如 {@code spring.flyway.enabled=false}）时是空图，判据报 {@code NO_FLYWAY_BEAN} 并 503，
+     * 依旧 fail-closed，不会退化成"available=true 但版本为空"。
      */
     @Bean
-    MigrationStatusSource migrationStatusSource(ObjectProvider<FlywayEndpoint> flyway) {
-        return new FlywayEndpointMigrationStatusSource(flyway.getIfAvailable());
+    MigrationStatusSource migrationStatusSource(ApplicationContext context) {
+        return new FlywayEndpointMigrationStatusSource(new FlywayEndpoint(context));
     }
 
     @Bean

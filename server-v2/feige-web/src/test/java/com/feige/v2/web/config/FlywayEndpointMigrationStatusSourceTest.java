@@ -125,17 +125,47 @@ class FlywayEndpointMigrationStatusSourceTest {
     }
 
     @Test
-    @DisplayName("flyway 端点整体缺席时不让后端起不来，报 NO_FLYWAY_ENDPOINT 并可判定")
-    void missingEndpointIsReportedNotFatal() {
-        MigrationStatusSource.MigrationStatus status =
-                new FlywayEndpointMigrationStatusSource(null).snapshot();
+    @DisplayName("交付清单没把 flyway 挂到 web 上时判据仍可用（真进程实测过：这条恒 503 NO_FLYWAY_ENDPOINT）")
+    void judgeSurvivesShippedExposureList(@TempDir Path workspace) throws IOException {
+        // 两件事必须在同一个用例里，否则任一侧单独改动都会把这条耦合放回去：
+        //  1) 交付清单的 management.endpoints.web.exposure.include 里**没有** flyway
+        //     （/actuator/ 是免鉴权公开路径，把迁移历史挂上去是扩大公开面）；
+        //  2) 判据不依赖自动配置的那个端点 bean —— 上下文里没有 FlywayEndpoint bean，
+        //     只有 Flyway bean，接线方法就得自己把事实读出来。
+        String shipped = Files.readString(Path.of("..", "feige-bootstrap", "src", "main", "resources", "application.yml"));
+        String include = java.util.regex.Pattern.compile("exposure:\\s*\\R\\s*include:\\s*([^\\n#]+)")
+                .matcher(shipped.replace("\r\n", "\n"))
+                .results()
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("交付清单里找不到 management.endpoints.web.exposure.include 这一行"))
+                .group(1);
+        assertThat(include).as("实际读到：" + include).doesNotContain("flyway");
 
-        assertThat(status.available())
-                .as("关掉一个 actuator 端点是只改配置就能发生的事，不该变成启动期崩溃")
-                .isFalse();
-        assertThat(status.reason())
-                .as("端点缺席与\"端点在但没有 Flyway bean\"的处置不同：前者查 exposure 配置")
-                .isEqualTo("NO_FLYWAY_ENDPOINT");
+        Flyway flyway = migratedFlyway(workspace, 2, "exposure-independent");
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(Flyway.class, () -> flyway);
+            context.refresh();
+            assertThat(context.getBeanNamesForType(FlywayEndpoint.class))
+                    .as("前置：这里必须真的没有端点 bean，否则用例测的是自动配置已经给出的东西")
+                    .isEmpty();
+
+            MigrationStatusSource.MigrationStatus status =
+                    new V2WebConfiguration().migrationStatusSource(context).snapshot();
+            assertThat(status.available()).isTrue();
+            assertThat(status.currentVersion()).isEqualTo("2");
+            assertThat(status.migrationsApplied()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    @DisplayName("构造时不给端点是编程错误，直接拒（缺席不再是一个可配置的运行时状态）")
+    void nullEndpointIsProgrammerError() {
+        // 历史上这里是一条 fail-closed 判据（NO_FLYWAY_ENDPOINT）：自动配置的端点带
+        // @ConditionalOnAvailableEndpoint，而交付清单的 exposure 不含 flyway ⇒ 真进程里判据恒 503。
+        // 现在端点由 V2WebConfiguration 现场构造（见 judgeSurvivesShippedExposureList），
+        // "没有端点"只可能是接线写错，所以按编程错误立刻炸，而不是等切换脚本读到一个 503。
+        assertThatThrownBy(() -> new FlywayEndpointMigrationStatusSource(null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @Test

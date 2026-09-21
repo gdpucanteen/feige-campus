@@ -110,12 +110,13 @@ const MUTATIONS = [
         why: '两个库只有一个到 head 时，"挑一个"就是假绿',
     },
     {
-        id: 'A7-端点缺席时抛异常',
+        id: 'A7-构造时不校验端点非空',
         file: ADAPTER,
-        from: '            return MigrationStatus.unavailable("NO_FLYWAY_ENDPOINT");',
-        to: '            throw new IllegalStateException("no flyway endpoint"); //MUT',
-        expectTest: `${ADAPTER_TEST},${WIRING_TEST}`,
-        why: '判据必须给出可判定的不可用，而不是 500 + 堆栈',
+        from: '        this.endpoint = Objects.requireNonNull(endpoint, "endpoint");',
+        to: '        this.endpoint = endpoint; //MUT',
+        expectTest: ADAPTER_TEST,
+        why: '端点由装配现场构造，"没有端点"只剩接线写错这一种可能：不校验就会变成首个请求上的 NPE/500，'
+            + '而不是启动期就炸（原先这里是 NO_FLYWAY_ENDPOINT 一条运行时判据，见 A10/A12）',
     },
     {
         id: 'A8-控制器不看available',
@@ -134,12 +135,24 @@ const MUTATIONS = [
         why: '有失败记录还回 200：跳版本继续，账目只能靠回滚修',
     },
     {
-        id: 'A10-装配拿到端点却传null',
+        id: 'A10-装配拿到上下文却传空上下文',
         file: CONFIG,
-        from: '        return new FlywayEndpointMigrationStatusSource(flyway.getIfAvailable());',
-        to: '        return new FlywayEndpointMigrationStatusSource(null); //MUT',
+        from: '        return new FlywayEndpointMigrationStatusSource(new FlywayEndpoint(context));',
+        to: '        return new FlywayEndpointMigrationStatusSource(new FlywayEndpoint( //MUT'
+            + '\n                new org.springframework.context.annotation.AnnotationConfigApplicationContext()));',
         expectTest: WIRING_TEST,
-        why: '装配只声明依赖不真的接线：本轮缺陷 A 的形状，看得到参数名看不到值',
+        why: '装配只声明依赖不真的接线：本轮缺陷 A 的形状。换一个空上下文，参数照传、'
+            + '判据却永远看不到容器里的 Flyway bean（NO_FLYWAY_BEAN 而不是 NO_APPLIED_MIGRATION）',
+    },
+    {
+        id: 'A12-用扩大 actuator 暴露面来"修"判据',
+        file: join(SERVER, 'feige-bootstrap/src/main/resources/application.yml'),
+        from: '        include: health,info,prometheus,metrics',
+        to: '        include: health,info,prometheus,metrics,flyway #MUT',
+        expectTest: ADAPTER_TEST,
+        why: '/actuator/ 在 V2GatewayProperties 的免鉴权公开集里：把 flyway 挂上 web 等于把整张迁移历史'
+            + '公开。判据不吃 exposure 这件事必须由 judgeSurvivesShippedExposureList 钉住，'
+            + '否则下一个人会沿着"加暴露"这条省事的路上公开面',
     },
     {
         id: 'A11-闸门bean丢掉闸门文件路径',

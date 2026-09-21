@@ -10,56 +10,80 @@ import com.feige.v2.web.rest.MigrationStatusSource;
 import com.feige.v2.web.security.WriteGate;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.actuate.flyway.FlywayEndpoint;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 /**
  * 迁移判据的装配形状（台账 B-1 的另一半）。
  *
- * <p>判据本身 fail-closed 还不够：如果它要求容器里必须先有 {@code FlywayEndpoint} bean，
- * 那么"把 flyway 端点从 exposure 里去掉"这一行配置改动就会让整个后端起不来 —— 而
- * {@code FlywayEndpointAutoConfiguration} 上的条件恰恰使这种缺席是合法的。
+ * <p><b>这一版是对一次真进程实测的更正。</b>原来这里两条用例断言的是"端点缺席时报
+ * {@code NO_FLYWAY_ENDPOINT} 且后端照样起得来"——听起来很 fail-closed，实际等于把
+ * "exposure 里没有 flyway" 这个交付事实钉成"判据永远 503"：单测全绿，而真起的后端进程里
+ * {@code /api/v2/health/migrations} 从来没给过 200（见 docs/evidence/VC-175/b3-real-process.md）。
+ * 装配端点 bean 是自动配置的事，它带 {@code @ConditionalOnAvailableEndpoint}，
+ * 所以正确形状是自己用上下文构造端点（{@code V2WebConfiguration#migrationStatusSource}）。
  *
- * <p>这里直接向真 bean 工厂要 {@link ObjectProvider}（Spring 注入时拿到的就是它），
- * 所以"缺席时 getIfAvailable() 返回 null"不是测试自造的假设。
+ * <p>因此本类现在断言的是**不依赖 exposure**：只要上下文里有 Flyway bean，判据就能读到事实；
+ * 没有 Flyway bean 时给 NO_FLYWAY_BEAN（依旧 503，不是"版本为空但可用"）。
  */
 class V2WebConfigurationWiringTest {
 
     @Test
-    @DisplayName("flyway 端点缺席时装配仍然成立，并给出可判定的 fail-closed 迁移源")
-    void beanSurvivesMissingFlywayEndpoint() {
-        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+    @DisplayName("上下文里没有 Flyway bean：报 NO_FLYWAY_BEAN，且不再有 NO_FLYWAY_ENDPOINT 这个码")
+    void emptyContextReportsMissingFlywayBean() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.refresh();
 
-        MigrationStatusSource source = new V2WebConfiguration()
-                .migrationStatusSource(beans.getBeanProvider(FlywayEndpoint.class));
-        MigrationStatusSource.MigrationStatus status = source.snapshot();
+            MigrationStatusSource.MigrationStatus status =
+                    new V2WebConfiguration().migrationStatusSource(context).snapshot();
 
-        assertThat(status.available())
-                .as("容器里没有 flyway 端点 ≠ 迁移已到 head")
-                .isFalse();
-        assertThat(status.reason()).isEqualTo("NO_FLYWAY_ENDPOINT");
+            assertThat(status.available())
+                    .as("没有 Flyway bean ≠ 迁移已到 head")
+                    .isFalse();
+            assertThat(status.reason())
+                    .as("端点缺席曾经是这个码；它由 exposure 决定，真进程里恒成立 ⇒ 判据恒 503")
+                    .isEqualTo("NO_FLYWAY_BEAN");
+        }
     }
 
     @Test
-    @DisplayName("端点在但端点里没有 Flyway bean：换一个原因码，两条故障不长得一样")
-    void endpointPresentWithoutFlywayBeanIsADifferentFailure() {
-        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+    @DisplayName("上下文里只有 Flyway bean（没有 FlywayEndpoint bean）就够：装配不吃 exposure")
+    void flywayBeanAloneIsEnoughWithoutExposedEndpoint(@TempDir Path workspace) throws IOException {
+        Flyway flyway = Flyway.configure()
+                .dataSource("jdbc:h2:mem:wiring-no-endpoint;DB_CLOSE_DELAY=-1", "sa", "")
+                .locations("filesystem:" + writeMigrations(workspace, 1))
+                .load();
+        assertThat(flyway.info().all())
+                .as("前置：类路径上确实铺到 1 支迁移（但没执行），否则下面的码是白来的")
+                .hasSize(1);
+
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(Flyway.class, () -> flyway);
             context.refresh();
-            beans.registerSingleton("flywayEndpoint", new FlywayEndpoint(context));
+            assertThat(context.getBeanNamesForType(FlywayEndpoint.class))
+                    .as("前置：容器里必须真的没有端点 bean —— 这正是交付清单 exposure 的样子")
+                    .isEmpty();
 
             MigrationStatusSource.MigrationStatus status =
-                    new V2WebConfiguration().migrationStatusSource(beans.getBeanProvider(FlywayEndpoint.class))
-                            .snapshot();
+                    new V2WebConfiguration().migrationStatusSource(context).snapshot();
 
-            assertThat(status.available()).isFalse();
-            assertThat(status.reason()).isEqualTo("NO_FLYWAY_BEAN");
+            assertThat(status.reason())
+                    .as("读到了 Flyway bean、但历史表是空的：处置是补跑迁移，与 NO_FLYWAY_BEAN 不同")
+                    .isEqualTo("NO_APPLIED_MIGRATION");
         }
+    }
+
+    private Path writeMigrations(Path workspace, int count) throws IOException {
+        Path dir = workspace.resolve("db");
+        Files.createDirectories(dir);
+        for (int i = 1; i <= count; i++) {
+            Files.writeString(dir.resolve("V" + i + "__one.sql"), "CREATE TABLE t_wiring_" + i + " (id INT PRIMARY KEY);");
+        }
+        return dir;
     }
 
     @Test

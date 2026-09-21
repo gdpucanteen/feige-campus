@@ -1,6 +1,7 @@
 package com.feige.v2.web.config;
 
 import java.util.List;
+import java.util.Objects;
 
 import com.feige.v2.web.rest.MigrationStatusSource;
 import org.flywaydb.core.api.MigrationState;
@@ -21,7 +22,7 @@ import org.springframework.boot.actuate.flyway.FlywayEndpoint.FlywayMigrationDes
  * 把 FAILED 算进去会让一支没跑成的迁移把 head 抬上去。
  *
  * <p>本类没有任何"读不到就算通过"的分支：拿不到可信事实时一律 {@code available=false} 并给出
- * 可区分的原因码（端点缺席 / 读历史表抛异常 / 无 Flyway bean / 多 Flyway bean / 无可信 head），
+ * 可区分的原因码（读历史表抛异常 / 无 Flyway bean / 多 Flyway bean / 无可信 head），
  * 由控制器译成 503。
  */
 public final class FlywayEndpointMigrationStatusSource implements MigrationStatusSource {
@@ -29,22 +30,16 @@ public final class FlywayEndpointMigrationStatusSource implements MigrationStatu
     private final FlywayEndpoint endpoint;
 
     /**
-     * @param endpoint 可以为 {@code null}：{@code FlywayEndpointAutoConfiguration} 带
-     *                 {@code @ConditionalOnAvailableEndpoint}，把 flyway 端点收起来是一个只改配置的
-     *                 合法操作，不该让整个后端起不来。缺席在这里是一个可上报的判据失效原因，
-     *                 而不是启动期崩溃。
+     * @param endpoint 由 {@code V2WebConfiguration} 现场构造（包住上下文里的 Flyway bean），
+     *                 不接受自动配置的那一个 —— 后者带 {@code @ConditionalOnAvailableEndpoint}，
+     *                 在交付清单的 exposure 下永远缺席。理由与实测见该 bean 方法的注释。
      */
     public FlywayEndpointMigrationStatusSource(FlywayEndpoint endpoint) {
-        this.endpoint = endpoint;
+        this.endpoint = Objects.requireNonNull(endpoint, "endpoint");
     }
 
     @Override
     public MigrationStatus snapshot() {
-        if (endpoint == null) {
-            // 与"有端点但端点里没有 Flyway bean"分开报：前者要改 management.endpoint.flyway.enabled，
-            // 后者要查 Flyway 自动配置为什么没生效。合并成一个原因，值班就得两条都试。
-            return MigrationStatus.unavailable("NO_FLYWAY_ENDPOINT");
-        }
         List<FlywayDescriptor> beans;
         try {
             beans = endpoint.flywayBeans().getContexts().values().stream()
