@@ -7,7 +7,6 @@ import java.util.Map;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -244,25 +243,36 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("带评论的内容详情当前 500：评论正文 AAD 两侧不同源（已登记 P0）")
-    @Disabled("W8-E2E-P0-4（真库真进程实测，HEAD=9090d4f2 复跑仍红）：写入侧 JooqCommentRepository#bodyAad 用 "
-            + "\"social:comment:<id>:body\"，读取侧 JooqCommentThreadQueryAdapter#bodyAad 用 "
-            + "\"comment:<id>:body\" —— 同一列两套 AAD，详情读评论必然解密失败："
-            + "IllegalStateException: 密文校验失败（被篡改、密钥不匹配或 AAD 不一致），"
-            + "对外表现为 GET /api/v2/contents/{id} 在内容**只要有评论**时返 500。"
-            + "评论列表走另一套适配器所以是绿的，这也是它一直没被发现的原因"
-            + "（两条读路径共用同一份密文，却各用各的 AAD）。"
-            + "归属 W3/content：AAD 组成收敛成一个常量出口，并补一条\"两侧同 AAD\"的真库用例。"
-            + "V2 尚未过 Task 14（无历史密文），修复时**直接统一写入侧**即可，不需要双读迁移。"
-            + "修复后去掉本注解即成为常驻回归。")
-    void detailWithCommentsIsBlockedByAadMismatch() {
+    @DisplayName("带评论的内容详情能读回来：评论正文 AAD 两侧同一个出口（P0-4 已由 W3 修复）")
+    void detailWithCommentsReadsBackThroughOneAadOutlet() {
         Session author = registerAndLogin(SCHOOL_A);
         String contentId = author.publishText("有评论就该能读 " + randomHex(6));
-        assertThat(author.post("/api/v2/contents/" + contentId + "/comments",
-                body().put("body", "一楼")).status()).isEqualTo(201);
+        String commentText = "一楼" + randomHex(6);
+        Response posted = author.post("/api/v2/contents/" + contentId + "/comments",
+                body().put("body", commentText));
+        assertThat(posted.status()).isEqualTo(201);
 
+        // 判据不能停在"详情 200"：详情线程没有素材可读时，两套 AAD 也照样 200（整条用例空转）。
+        // 所以先把"库里有一行评论密文等着被解"钉死——这张表正是详情线程适配器读取的那张。
+        assertThat(posted.body().path("state").asText())
+                .as("评论必须以线程适配器认为可见的状态出场，否则下面的 200 不指向任何解密路径").isNotBlank();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM content_comment WHERE content_id = ? "
+                        + "AND deleted_at IS NULL AND state IN ('PUBLISHED','HIDDEN')",
+                Integer.class, com.feige.v2.infrastructure.db.UuidBytes.toBytes(
+                        java.util.UUID.fromString(contentId))))
+                .as("详情线程确实有可读的评论行").isEqualTo(1);
+
+        // 这一行曾经是 W8-E2E-P0-4 卡片：唯一写入方 JooqCommentRepository#bodyAad 与读取方
+        // JooqCommentThreadQueryAdapter#bodyAad 各自组成一套 AAD，同一列密文两种 AAD，
+        // 详情页只要有评论就 500。76f4ac64（W3）让读取方委托写入方那一个出口后转为常驻回归。
         Response detail = author.get("/api/v2/contents/" + contentId);
         assertThat(detail.status()).as("作者读自己的带评论内容不得失败（信封=%s）", detail.body()).isEqualTo(200);
+
+        // 详情契约本身不下发评论（ContentView 无该字段），所以"密文真解得开原文"只能从评论列表出口看。
+        Response list = author.get("/api/v2/contents/" + contentId + "/comments?limit=20&sort=NEWEST");
+        assertThat(list.status()).isEqualTo(200);
+        assertThat(list.body().path("items").get(0).path("body").asText())
+                .as("评论正文要解回原文（而不是抛错或被丢空）").isEqualTo(commentText);
     }
 
     private static java.util.List<String> idsOf(Response page) {

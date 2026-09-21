@@ -30,7 +30,7 @@ class V2PerformanceBaselineIT extends V2EndToEndFixture {
     /** 环境口径，写进 JSON 报告：换环境测出的数字不能直接横向比。 */
     private static final String ENVIRONMENT = "closed-loop, single host, Docker Desktop (Windows) + "
             + "Testcontainers mysql:8.4 / redis:7.4-alpine, same JVM as the test harness, "
-            + "warmup=25, hikari pool=32; 不是生产容量结论";
+            + "warmup: read=25/write=0, hikari pool=32; 不是生产容量结论";
 
     private final List<V2LoadHarness.LoadResult> results = new ArrayList<>();
 

@@ -218,18 +218,41 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
             channel.basicPublish("", "feige.v2.search.queue", headers, body);
         }
 
+        // W8 复验（HEAD=7d9155b3 首跑即红）：`feige.v2.search.dlq` 在同一个台架运行里不是只有我们
+        // 这一条——更早被死信的真实事件原件（sealed 报文）会排在前面，"取第一条并判等"必然误伤，
+        // 而且它判的还不是自己那条。改成按我们显式写上的 event-id 头认领，别人的原件 ack 掉继续找。
         byte[] retrieved = null;
+        java.util.List<String> foreignIds = new java.util.ArrayList<>();
         for (int attempt = 0; attempt < 120 && retrieved == null; attempt++) {
             try (Connection connection = rabbitConnectionFactory.createConnection();
                  com.rabbitmq.client.Channel channel = connection.createChannel(false)) {
-                com.rabbitmq.client.GetResponse got = channel.basicGet("feige.v2.search.dlq", false);
-                if (got != null) {
-                    retrieved = got.getBody();
+                for (int pick = 0; pick < 10 && retrieved == null; pick++) {
+                    com.rabbitmq.client.GetResponse got = channel.basicGet("feige.v2.search.dlq", false);
+                    if (got == null) {
+                        break;
+                    }
+                    Object header = got.getProps() == null || got.getProps().getHeaders() == null ? null
+                            : got.getProps().getHeaders().get(
+                                    com.feige.v2.infrastructure.rabbit.RabbitEventPublisher.HEADER_EVENT_ID);
+                    String seenId = header instanceof byte[] raw
+                            ? new String(raw, java.nio.charset.StandardCharsets.UTF_8)
+                            : String.valueOf(header);
+                    if (eventId.equals(seenId)) {
+                        retrieved = got.getBody();
+                    } else {
+                        foreignIds.add(seenId);
+                    }
                     channel.basicAck(got.getEnvelope().getDeliveryTag(), false);
-                } else {
+                }
+                if (retrieved == null) {
                     pause(500);
                 }
             }
+        }
+        if (!foreignIds.isEmpty()) {
+            // 不拿它当判据（这条用例证的是"畸形必进 DLX"），但必须留痕：真事件被死信是另一码事。
+            System.out.println("[dlx-audit] DLQ 里另有 " + foreignIds.size() + " 条非本用例的死信原件，"
+                    + "event_id 前 8 位=" + foreignIds.stream().map(id -> id.length() > 8 ? id.substring(0, 8) : id).toList());
         }
         assertThat(new String(retrieved == null ? new byte[0] : retrieved, java.nio.charset.StandardCharsets.UTF_8))
                 .as("原件必须由真容器 nack 进 DLX。EventDeliveryIT 用 basicGet 手工驱动，量不到真容器这一格；"

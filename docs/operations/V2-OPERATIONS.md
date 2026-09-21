@@ -337,9 +337,9 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 |---|---|---|
 | CSP 未下发 | 响应头有 `nosniff` / `X-Frame-Options: DENY` / `Cache-Control: no-store`，**没有** `Content-Security-Policy`（实测，E2E 显式断言其不存在并留卡） | 交付面只出 JSON，不是活的执行点；纵深防御少一层 |
 | 回调 IP 白名单 | V1 的 `PaymentCallbackIpFilter` 未迁入 V2，prod 里也没有对应实现 | 回调把关只有平台证书验签；"prod 不配就阻断启动"是假事实 |
-| 事件消费闭环 | ①`eventListenerContainers` 返 `List<…>`，不是 Lifecycle Bean → 容器从未 start；②`eventConsumerRegistry()` 刻意留空 → 没有业务 handler | 两条独立阻塞，见卡片 W8-E2E-P0-2（真进程实证，`inbox_event` 30s 内 0 行） |
-| 评论正文 AAD 两侧不一致 | 写侧与读侧 `bodyAad` 组成不同 | 内容只要有评论，`GET /api/v2/contents/{id}` 就 500；卡片 W8-E2E-P0-4 |
-| 同键并发的错误分类 | 100 路同一把 `Idempotency-Key` 充值 `{201=13, 500=87}`，异常是 MySQL 1213 死锁 | 资金不变量没坏（恰好一张单），坏在把可重试条件报成 500；卡片 W8-E2E-P0-3 |
+| 事件消费闭环 | ①**已修**：`eventListenerContainers` 那组监听容器改成了 SmartLifecycle 壳（`99f9ae00`，W3），此前返 `List<…>` 不是 Lifecycle Bean，容器从未 start；②仍开放：`eventConsumerRegistry()` 刻意留空 → 没有业务 handler（归 Task 8/9，不是缺陷） | 卡片 W8-E2E-P0-2 的第①层已随修复摘除；第②层是设计上的空档，别把它当故障排查 |
+| ~~评论正文 AAD 两侧不一致~~ | **已修**（`76f4ac64`，W3）：读取方 `JooqCommentThreadQueryAdapter#bodyAad` 委托唯一写入方 `JooqCommentRepository#bodyAad`，同一列密文收敛成一个 AAD 出口 | 原卡片 W8-E2E-P0-4，现为常驻绿用例 `detailWithCommentsReadsBackThroughOneAadOutlet`。**变异实证**：把读取方 AAD 换成任意另一套字面量，该用例即在详情读上拿到 500 `INTERNAL_ERROR`（同轮其余 8 例仍绿）——这条判据真的咬在 AAD 一致性上 |
+| 同键并发的错误分类 | 100 路同一把 `Idempotency-Key` 充值 `{201=13, 500=87}`，异常是 MySQL 1213 死锁 | 资金不变量没坏（恰好一张单），坏在把可重试条件报成 500；卡片 W8-E2E-P0-3（W8 套件里唯一剩下的 `@Disabled`，归 W2 主代码） |
 | ~~通知 eventId 契约~~ | **已修**：跨用户点赞/关注的扇出现在能跑通，`notification` + `outbox_event` 各留一行，已转成常驻绿用例 | 原卡片 W8-E2E-P0-1；此前"403 未归因"是用例前提不成立（内容没批准，被状态闸门先拒） |
 | ~~详情跨租户读泄漏正文~~ | **系误报**：真 PUBLISHED 内容被跨校读时返 200 + 固定占位（`accessGranted=false`、无 `body`、`authorId`/`handle` 置空），V2 的拒绝词汇本来不是 403/404 | 原卡片 W8-E2E-P0-5；判据已按真实词汇改写并保持绿 |
 
