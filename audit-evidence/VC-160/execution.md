@@ -479,8 +479,32 @@ harness 分母随之从"1 加载证明 + N 变异"变成 **`14 项（1 加载证
 
 ### 8 · 判定与回滚
 
-- 门禁本体改动**只在打印面与自证段**：判据代码、四条棘轮数字、`--json` 旧键类型全未动；`--selftest` 19/19、变异 harness `14 项（1 加载 + 1 CLI 别名 + 12 条变异）未达期望 0`、还原 sha `6dedb3feb81814eb…`（= 当前门禁本体，本轮两次独立运行同哈希）。
+- 门禁本体改动**只在打印面与自证段**：判据代码、四条棘轮数字、`--json` 旧键类型全未动；`--selftest` 19/19、变异 harness `14 项（1 加载 + 1 CLI 别名 + 12 条变异）未达期望 0`、还原 sha `6dedb3feb81814eb…`（= §十五 收口那一刻的门禁本体；§十六 又动过一次，现值见那节）。
 - 唯一进入台账的"读数变化"是那 5 行点名，且由模式②机器判成"只插不改"（`旧 35 行 → 新 40 行｜被删改的旧行 0｜非点名形状 0`）。回滚 = 删点名那两行 + `registeredContractOnlySites` 键 + `SELFTEST_FLAGS` 别名，并把 S13 的期望退回四面、删掉 M12 与 C1。
 - 新脚本 6 份（`probe-gate-3x-stability.cjs`、`probe-coordinate-guard-negatives.cjs`、`check-md-tables.cjs`、`probe-md-table-negatives.cjs`、`eol-shape.cjs`、`link-minimal.cjs`），另改 `probe-handoff-coordinates.cjs`（两类钉法）与 `mutate-VC-160.mjs`（C1 ＋ 分母自校验）；`npx eslint scripts/v2/check-contract-sync.mjs audit-evidence/VC-160/` **0 problems**。
 - 跨树那一遍的现场已收：`git worktree remove --force` 之前**先 unlink `node_modules` 接点**（否则顺着接点删的是真树的依赖），拆完 `packages/api-contract/node_modules` 仍在、`worktree list` 里那棵临时树已消失。
 
+
+## 十六 · 我以为还有一处假绿，量出来是"判红早就在、只是不报名字"
+
+§十五 收尾时我列了"剩下最后一处只报计数的面"，然后翻打印面看到 `B 缺口：前端在调而后端未实现 1 条（--list-missing 展开）`，判断是：**这一族里还藏着一条真假绿** —— 前端已经调用一条后端登记为"无处理器"的路由（页面真跑起来是 404），而门禁只打一行计数。于是按本卡口径先写样本再改判据：新变异 `MUTATIONS.plantUnbackedCall`（往夹具的 `admin.ts` 末尾种 `apiClient.get('/api/v2/ws/chat')`）＋样本 **S21**，期望 `exit=1 + BACKEND_ROUTE_UNIMPLEMENTED + 点名`。
+
+第一跑就红，但红得和我写的假设不一样（`s21-red-before-naming.txt`）：
+
+```
+✘ S21-inuse-unbacked-bites｜exit=1｜{"种入前端在调而后端缺失":"apiClient.get('/api/v2/ws/chat')"}｜输出缺 BACKEND_ROUTE_UNIMPLEMENTED
+…（同一次运行的门禁输出里）
+  ✗ STALE_ALLOWLIST: GET /api/v2/ws/chat 已被前端调用，请从 CONTRACT_ONLY_WITH_REASON 中删除
+```
+
+**`exit=1` 就是这条假设的反证**：这个交点**本来就判红**，只是红在另一侧 —— A 段的反向对账（"登记成'只有供应商调'的路由被前端调了"）先把 `STALE_ALLOWLIST` 打了。而 B2 那四条"后端无处理器"的路由**同时也都在 A 段登记里**（我现跑核对过：四条逐条对），所以"前端在调一条后端缺的路由"这个状态，只要路由在 B2 表里，就必然撞 A 段那条反向规则。⇒ **我没有再加一条 `BACKEND_ROUTE_UNIMPLEMENTED`**：那会给同一个事实两个规则名、两处红，而且新规则在现网永远不比既有规则多抓一件事（按 §十四 那条课：构造不出"上一条绿、这一条红"的样本，就不该留这条）。
+
+真正剩的只有"不报名字"这半段，也就照 §十五 那族同款收法处理：
+
+- `B 缺口` 改成 `B 缺口：前端在调而后端未实现 N 条：<逐条路由>`；
+- 于是 `--list-missing` 这个 flag 失去唯一作用 ⇒ **删掉**（声明、用法行一起删，不留"仍然接受但什么都不做"的装饰参数）；
+- **S21** 的期望改成钉真正成立的那件事：`STALE_ALLOWLIST` + 点名 + `B 缺口：… 1 条：GET /api/v2/ws/chat`（样本从"证明新判据有效"改成"钉住两张表不许同时作数"这个交点）；
+- **M13**：把 `keys` 的拼接摘掉 ⇒ 恰好 S21 失效，且**退出码仍是 1**（逐字：`✘ S21…exit=1｜…｜输出缺 B 缺口：前端在调而后端未实现 1 条：GET /api/v2/ws/chat`）。这一条顺便把本卡反复用的区分讲干净：**"点名"与"判红"是两条独立的轴** —— 摘掉名字，红还在；摘掉红，名字也还在。只测其中一条的样本，抓不到另一条的腐坏。
+
+现跑：`--selftest 分母：20 条样本｜实跑 20｜未达期望 0`（21 条声明、`S8` 因现网漂移归零不计入）；`mutate 分母：15 项（1 加载 + 1 CLI 别名 + 13 条变异）｜未达期望 0`；还原 sha `593638b965d41b74…`。
+**门禁人读输出逐字节未变**（`gate-3x-stability.txt`：三段同哈希 `666e4f77b1`，与上一轮比 `新增 0`，并明确打出"⚠ 模式②本轮零新增：这是'没用上'，不是'通过'"）—— 本轮只动自证面与一条今天不会触发的打印分支。回滚 = 还原 `B 缺口` 那一行的 `keys` 拼接 + 恢复 `--list-missing`，并删 S21/M13 与 `plantUnbackedCall`。

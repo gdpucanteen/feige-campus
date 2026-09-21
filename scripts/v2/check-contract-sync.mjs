@@ -21,8 +21,8 @@
  *     `--json` 的 `summary.verdict` 与各段 `status`+分母可被 CI 直接判读。
  *
  * 用法：
- *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json] [--list-missing]
- *   node scripts/v2/check-contract-sync.mjs --selftest   # 现跑 19 条坏样本（20 条声明，S8 因现网漂移归零不计入）
+ *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json]
+ *   node scripts/v2/check-contract-sync.mjs --selftest   # 喂坏样本，断言每条都被判住（条数由自证段自己打印，不钉在这里）
  *   --self-test 是同义写法：CI 里其余 v2 门禁（check-sql-shape / check-v2-migrations / assert-surefire-ran）
  *   用的都是带连字符的 `--self-test`，接线时不必为这一个门禁改邻居的拼法。
  */
@@ -689,7 +689,6 @@ function strayMappingFiles() {
 async function main() {
   const requireBackend = process.argv.includes('--require-backend')
   const asJson = process.argv.includes('--json')
-  const listMissing = process.argv.includes('--list-missing')
   const { doc, operations } = await loadContract()
   const contractByPath = contractIndex(operations)
   const client = collectClientSide(contractByPath)
@@ -1235,8 +1234,9 @@ function sameTemplate(left, right) {
       console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.mappings} 个 @*Mapping 已比对` +
         `，前端在调的 ${coverage.consumed} 条已实现 ${coverage.implemented} 条（下限 ${coverage.minimum}）`)
       if (coverage.missing > 0) {
-        console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${coverage.missing} 条` +
-          `${listMissing ? '：' + coverage.keys.join(', ') : '（--list-missing 展开）'}`)
+        // 缺口要逐条点名，不要"（--list-missing 展开）"：这一行的存在本身就说明"前端已经在调一条后端没有的路由"，
+        // 每一分钟都值得直接看见（清单最长也就 consumed 条，不会淹没输出）。
+        console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${coverage.missing} 条：${coverage.keys.join('、')}`)
       }
     } else {
       console.log(`[check-contract-sync] B 后端：${backend.status} —— ${backend.reason}`)
@@ -1439,6 +1439,21 @@ const MUTATIONS = {
     writeFileSync(script, src.replace(pattern, (line) => `${line}  ['GET /api/v2/__probe-not-in-contract__', '自证探针：契约里没有这条路由，B2 的 STALE_ALLOWLIST 必须点名它'],\n`))
     return { 种入过期B2登记: "['GET /api/v2/__probe-not-in-contract__']" }
   },
+  /**
+   * 往 A 侧种一条"前端在调、后端没有处理器、而且**已登记为已知缺失**"的调用：
+   * `GET /api/v2/ws/chat` 契约里声明着、B2 登记着"没有 WebSocketHandler"、棘轮也因此放行 ⇒
+   * 旧版这里只打一行 `B 缺口：… N 条（--list-missing 展开）`，既不判红也不点名 ——
+   * 页面真跑起来就是一次 404。这条样本量的是"报告式绿灯"这个形状，不是数字。
+   */
+  plantUnbackedCall(dir) {
+    const target = inFixture(dir, join(REPO, 'apps', 'admin', 'src', 'v2', 'api', 'admin.ts'))
+    if (!existsSync(target)) throw new Error(`自证探针失效：夹具里没有 ${rel(target)}，种不下去`)
+    const src = readFileSync(target, 'utf8')
+    const probe = "\n/** 门禁自证探针：调用一条契约声明、后端登记为无处理器的路由。 */\nexport const vc160ProbeUnbacked = () => apiClient.get('/api/v2/ws/chat')\n"
+    if (src.includes('vc160ProbeUnbacked')) throw new Error('自证探针失效：夹具里已经有这条调用，样本不是幂等的')
+    writeFileSync(target, src + probe)
+    return { 种入前端在调而后端缺失: "apiClient.get('/api/v2/ws/chat')" }
+  },
 }
 
 /**
@@ -1492,6 +1507,7 @@ function buildSamples(baseline) {
     { id: 'S18-b2-ceiling-bites', note: `B2 棘轮压到对方注释里写明的目标值 0（现网"契约有、后端无处理器" ${unbacked} 条）：这类路由变多必须响，且响应里要点名`, mutate: MUTATIONS.retune('BACKEND_MISSING_MAXIMUM', 0), expect: { exit: 1, mustInclude: ['BACKEND_MISSING_ABOVE_RATCHET', 'GET /api/v2/ws/chat'] }, onlyIf: unbacked > 0 && (baseline.b2?.ceiling ?? 0) > 0, skipReason: '现网已无此类路由、或棘轮已被合法降到 0 ⇒ 这条样本会成为空操作（不计入分母）' },
     { id: 'S19-b2-unregistered-bites', note: '把 B2 登记里的 ws/chat 整条删掉：契约仍声明、后端仍无处理器、理由没了 ⇒ CONTRACT_UNBACKED 要点名这条路由', mutate: MUTATIONS.dropB2Registration, expect: { exit: 1, mustInclude: ['CONTRACT_UNBACKED', 'GET /api/v2/ws/chat'] } },
     { id: 'S20-b2-stale-registration-bites', note: '往 B2 登记里塞一条契约中不存在的路由：STALE_ALLOWLIST 必须点名它，否则"登记了但早就不作数"没人拦', mutate: MUTATIONS.plantB2Phantom, expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '__probe-not-in-contract__'] } },
+    { id: 'S21-inuse-unbacked-bites', note: '前端一旦调用一条"后端登记为无处理器"的路由：① A 侧那条免对账登记必须当场失效（两张表不许同时作数），② B 缺口那一行必须点名是哪条。判红本来就成立（量出来的，不是推测的），本轮补的是"只报计数"这半段', mutate: MUTATIONS.plantUnbackedCall, expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', 'GET /api/v2/ws/chat', 'B 缺口：前端在调而后端未实现 1 条：GET /api/v2/ws/chat'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),

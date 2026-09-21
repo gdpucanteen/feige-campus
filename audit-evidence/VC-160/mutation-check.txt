@@ -27,9 +27,11 @@
       ✘ S20-b2-stale-registration-bites｜exit=0｜{"种入过期B2登记":"['GET /api/v2/__probe-not-in-contract__']"}｜退出码期望 1 实得 0 + 输出缺 STALE_ALLOWLIST + 输出缺 __probe-not-in-contract__
 ✔ M12-registration-naming-gone｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named／跳过 S8-response-ratchet-bites
       ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
+✔ M13-b-gap-naming-gone｜selftest exit=1｜预期失效样本 S21-inuse-unbacked-bites｜实报 S21-inuse-unbacked-bites／跳过 S8-response-ratchet-bites
+      ✘ S21-inuse-unbacked-bites｜exit=1｜{"种入前端在调而后端缺失":"apiClient.get('/api/v2/ws/chat')"}｜输出缺 B 缺口：前端在调而后端未实现 1 条：GET /api/v2/ws/chat
 
-[mutate] 还原校验：sha256 一致 6dedb3feb81814eb3498566d0406220f79d9cce655f913eb5556f4f1b7abfd20
+[mutate] 还原校验：sha256 一致 593638b965d41b7485485aa322eaacbd1a94591b6f80c97ca4386c6b6aa8e87a
 [mutate] 还原后 selftest exit=0
 
-[mutate] 分母：14 项（1 加载证明 + 1 CLI 别名判据 + 12 条变异）｜未达期望 0 项
+[mutate] 分母：15 项（1 加载证明 + 1 CLI 别名判据 + 13 条变异）｜未达期望 0 项
 MUTATE_EXIT=0

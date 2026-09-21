@@ -18,6 +18,8 @@
 ✔ S18-b2-ceiling-bites｜exit=1｜{"BACKEND_MISSING_MAXIMUM":0}｜BACKEND_MISSING_ABOVE_RATCHET/GET /api/v2/ws/chat
 ✔ S19-b2-unregistered-bites｜exit=1｜{"删掉B2登记":"BACKEND_MISSING_WITH_REASON['GET /api/v2/ws/chat']"}｜CONTRACT_UNBACKED/GET /api/v2/ws/chat
 ✔ S20-b2-stale-registration-bites｜exit=1｜{"种入过期B2登记":"['GET /api/v2/__probe-not-in-contract__']"}｜STALE_ALLOWLIST/__probe-not-in-contract__
+✔ S21-inuse-unbacked-bites｜exit=1｜{"种入前端在调而后端缺失":"apiClient.get('/api/v2/ws/chat')"}｜STALE_ALLOWLIST/GET /api/v2/ws/chat/B 缺口：前端在调而后端未实现 1 条：GET /api/v2/ws/chat
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：19 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 19 条｜未达期望 0 条
+[selftest] 分母：20 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 20 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出
+SELFTEST_EXIT=0

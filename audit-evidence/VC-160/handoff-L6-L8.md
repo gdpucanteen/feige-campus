@@ -191,9 +191,9 @@ cd <lane 或 campus 主树>
 node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
 node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处锚点按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
-node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：19 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
+node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：20 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
 node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 14 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 12 个变异体（M1-M12）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 15 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 13 个变异体（M1-M13）
 node audit-evidence/VC-160/probe-coordinate-guard-negatives.cjs  # 3 条负向控制：钉号会报挪、不钉号仍报消失/歧义
 node audit-evidence/VC-160/probe-gate-3x-stability.cjs <本轮 gate-3x.txt> <上一轮 gate-3x.txt>  # 三段同哈希 + 与上一轮比"只许插点名行"
 node audit-evidence/VC-160/check-md-tables.cjs         # 本目录四份 md 的表格形状（裸竖线/格数/围栏奇偶）

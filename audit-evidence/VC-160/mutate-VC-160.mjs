@@ -179,6 +179,15 @@ const MUTANTS = [
     to: '    for (const line of []) console.log(',
     expectSamples: ['S13-blind-spots-named'],
   },
+  {
+    // B 缺口那一行"退化成只报计数"：判红本来就有（A 侧反向对账），要钉住的是"点名是哪条路由"这半段。
+    // 摘掉 keys 的拼接 ⇒ S21 的第三条期望必须落空。
+    id: 'M13-b-gap-naming-gone',
+    why: '`B 缺口：N 条` 不说是哪几条 ⇒ 接手的人只能自己开 --json 或重跑，等于把这行退化成告警计数',
+    from: '        console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${coverage.missing} 条：${coverage.keys.join(\'、\')}`)',
+    to: '        console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${coverage.missing} 条`)',
+    expectSamples: ['S21-inuse-unbacked-bites'],
+  },
 ]
 
 const results = []
