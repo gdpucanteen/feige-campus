@@ -29,8 +29,9 @@ import org.junit.jupiter.api.Test;
  *
  * <p>为什么值得单独立一条：将来有人读着"目录即值域"去把形状闸提成表级校验，或者把身份侧那些点号码
  * "顺手统一成大写"，都会在**运行期**打断那 28 处身份审计写入点（审计行写不进去 = 动作已经生效而留痕缺席，
- * 正是 §27/§36/§38 一直在灭的那一格）。这两条用例把边界钉死：一条证明点号码能原样落库，
- * 一条证明平台侧写入者仍然拒。
+ * 正是 §27/§36/§38 一直在灭的那一格）。三条用例把边界钉死：一条证明点号码原样落库、
+ * 一条证明平台侧写入者仍然拒、一条钉住 §47.3 那格缺口补上之后的 outcome 绑定
+ * （身份侧写 DENIED/ALLOWED 的真值，平台侧写常量 ALLOWED，NULL 只留给 V28 之前的历史行）。
  */
 @DisplayName("operation_audit 的两套动作词汇（身份侧点号 / 平台侧大写目录）")
 class AuditTrailVocabularyTest {
@@ -54,20 +55,35 @@ class AuditTrailVocabularyTest {
     }
 
     @Test
-    @DisplayName("身份侧：点号小写动作原样落库，形状闸不在这条路上（拒绝行也没有自己的格子）")
+    @DisplayName("身份侧：点号小写动作原样落库，且 outcome 真的进绑定（拒绝不再只剩文案）")
     void identityWritesDottedActionVerbatim() {
+        String targetId = PublicId.random().value();
         auditTrail.record(new AuditTrailPort.AuditFact(actorId, ActorRole.SCHOOL_ADMIN, 7L,
-                "identity.session.revoke_all", "account", PublicId.random().value(),
+                "identity.session.revoke_all", "account", targetId,
                 "跨校吊销需平台管理员", T0, "trace-1", AuditTrailPort.Outcome.DENIED));
 
         assertThat(db.lastSql()).startsWith("insert into `operation_audit`");
         assertThat(db.lastBindings())
-                .as("点号码是身份侧既有词汇，改它等于改 24 个写入点的可检索性")
+                .as("点号码是身份侧既有词汇，改它等于改那 28 处写入点的可检索性")
                 .contains("identity.session.revoke_all", "account", "SCHOOL_ADMIN");
         assertThat(db.lastBindings())
-                .as("operation_audit 没有 outcome 列（V2:212-229）：拒绝与放行只能靠 reason 文案区分。"
-                        + "这一格已在台账 §47 登记为待决口径，加列要连带契约字段与页面，别在这里顺手改")
-                .doesNotContain("DENIED");
+                .as("V28 之前端口承诺的 outcome 被整个丢掉：deny 与 allow 写进去是同一个形状。"
+                        + "这一格是 §47.3 登记的缺口，本轮补列后才有可能钉住")
+                .containsSequence("account", targetId, "DENIED", "跨校吊销需平台管理员");
+    }
+
+    @Test
+    @DisplayName("平台侧：写入者不区分放行/拒绝，但它必须显式写 ALLOWED（NULL 只留给历史行）")
+    void platformWriterStampsAllowedExplicitly() {
+        PublicId entryId = PublicId.random();
+        gateway.append(OperationAuditEntry.of(entryId, 7L, actorId,
+                ActorRole.SCHOOL_ADMIN, "ORDER_FORCE_REFUND", "errand_order", entryId,
+                "强制退款已受理", "trace-3", "10.1.2", T0));
+
+        assertThat(db.lastBindings())
+                .as("若这里变成 NULL，`outcome IS NULL` 就要同时表达\"历史行\"与\"这个写入者不记录\"，"
+                        + "任何按它做的统计都是错的")
+                .containsSequence("errand_order", entryId.value(), "ALLOWED");
     }
 
     @Test

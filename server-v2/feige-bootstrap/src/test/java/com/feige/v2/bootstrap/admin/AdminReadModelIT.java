@@ -32,6 +32,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.infrastructure.db.JooqAuditTrail;
 import com.feige.v2.infrastructure.db.platform.JooqAdminReadGateway;
 import com.feige.v2.infrastructure.db.platform.JooqOperationAuditGateway;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
@@ -90,6 +92,7 @@ class AdminReadModelIT {
     private static JdbcTemplate jdbc;
     private static AdminReadGateway read;
     private static AdminAuditService audit;
+    private static JooqAuditTrail identityAudit;
 
     @BeforeAll
     static void wire() {
@@ -100,6 +103,7 @@ class AdminReadModelIT {
         read = new JooqAdminReadGateway(dsl);
         audit = new AdminAuditService(new JooqOperationAuditGateway(dsl, new AesGcmCipher(CIPHER_KEY)),
                 TimeProvider.fixed(T0));
+        identityAudit = new JooqAuditTrail(dsl, new AesGcmCipher(CIPHER_KEY));
     }
 
     // ------------------------------------------------------------------ users：role 子查询与租户收窄
@@ -376,6 +380,60 @@ class AdminReadModelIT {
                 bytes(recorded.id())))
                 .as("理由按原文入表，审计查询要能直接读到")
                 .isEqualTo("争议判定成立需强制退款");
+    }
+
+    /**
+     * §47.3 那格缺口的真库收口证明：端口早就承诺了 {@code outcome}，但表里到 V27 为止没这一列，
+     * 于是 11 处 {@code audit.deny(...)} 写进去的"被拒"与放行行<b>在库里长得一模一样</b>。
+     * 最刺眼的是 {@code AdminMfaService}——{@code "mfa." + 动作名} 同一个码既写拒绝（校验码错）又写通过。
+     *
+     * <p>这里要证明的不是"列存在"，而是三条<em>语义</em>：① 同码的拒绝行与放行行按值分得开；
+     * ② 平台侧写入者显式写 ALLOWED（不让 NULL 长出第二种含义）；③ V28 之前的历史行仍是 NULL，
+     * 且 NULL <b>不等于</b> ALLOWED——回填任何一种值都是伪造审计结论。
+     */
+    @Test
+    @DisplayName("outcome（V28）在真库里是可查询事实：同码的拒绝与放行分得开，历史行是 NULL 而不是放行")
+    void auditOutcomeIsAQueryableFactOnRealDatabase() {
+        assertThat(jdbc.queryForObject("SELECT is_nullable FROM information_schema.columns"
+                        + " WHERE table_schema = DATABASE() AND table_name = 'operation_audit'"
+                        + " AND column_name = 'outcome'", String.class))
+                .as("可空是刻意的：历史行里既有拒绝也有放行，事后没有依据把它们分开")
+                .isEqualTo("YES");
+
+        // ② 平台侧写入者：这一行的动作已经生效，写的必须是 ALLOWED 而不是留空
+        PublicId forced = audit.record(schoolAdmin(), AdminAuditService.SensitiveAction.FORCE_REFUND,
+                "secondhand_order", PublicId.random(), "强制退款已生效", "APPROVAL-2026-0002",
+                null, null, "203.0.113.77", "trace-admin-outcome").id();
+        assertThat(outcomeOf(forced)).isEqualTo("ALLOWED");
+
+        // ① 身份侧写入者：同一个动作码写一次拒绝、一次放行——分得开才算事实，光有 reason 文案不算
+        identityAudit.record(mfaFact("MFA 校验码错误", AuditTrailPort.Outcome.DENIED));
+        identityAudit.record(mfaFact("二次因子通过", AuditTrailPort.Outcome.ALLOWED));
+        assertThat(jdbc.queryForList("SELECT outcome FROM operation_audit"
+                        + " WHERE action = 'mfa.ACCOUNT_BAN' ORDER BY outcome", String.class))
+                .as("两行必须按值区分；少绑一次 outcome 就变回 [null, null] 或 [ALLOWED, ALLOWED]")
+                .containsExactly("ALLOWED", "DENIED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM operation_audit"
+                        + " WHERE action = 'mfa.ACCOUNT_BAN' AND outcome = 'DENIED'", Integer.class))
+                .as("被拒次数从此是一个 WHERE 就能问的问题，不用 LIKE 中文文案")
+                .isEqualTo(1);
+
+        // ③ 历史行：不带 outcome 的裸插入就是 V27 之前那张表的样子，读回必须是 NULL
+        PublicId legacy = PublicId.random();
+        jdbc.update("insert into operation_audit (id, tenant_id, actor_id, actor_role, action, target_type,"
+                        + " target_id, reason, occurred_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                bytes(legacy), TENANT, bytes(OPERATOR), "SCHOOL_ADMIN", "FORCE_REFUND", "secondhand_order",
+                legacy.value(), "V27 之前写入的行", LocalDateTime.ofInstant(T0, ZoneOffset.UTC));
+        assertThat(outcomeOf(legacy)).as("NULL 只表达\"结论不可考\"，不得被读成放行").isNull();
+    }
+
+    private static String outcomeOf(PublicId id) {
+        return jdbc.queryForObject("SELECT outcome FROM operation_audit WHERE id = ?", String.class, bytes(id));
+    }
+
+    private static AuditTrailPort.AuditFact mfaFact(String reason, AuditTrailPort.Outcome outcome) {
+        return new AuditTrailPort.AuditFact(OPERATOR, ActorRole.SCHOOL_ADMIN, TENANT, "mfa.ACCOUNT_BAN",
+                "account", OPERATOR.value(), reason, T0, "trace-mfa-" + outcome.name(), outcome);
     }
 
     @Test

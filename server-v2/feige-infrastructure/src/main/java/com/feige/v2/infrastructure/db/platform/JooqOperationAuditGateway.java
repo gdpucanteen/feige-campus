@@ -65,6 +65,12 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
     private static final Field<String> ACTION = field(name("action"), String.class);
     private static final Field<String> TARGET_TYPE = field(name("target_type"), String.class);
     private static final Field<String> TARGET_ID = field(name("target_id"), String.class);
+    /**
+     * 只<b>写</b>不读：刻意没进下面的 {@code COLUMNS} 投影——端口记录 {@code OperationAuditEntry} 没有这一格，
+     * 把它读回来无处安放（台账 §49 已登记：扩那条 record 会打断 11 处 canonical 构造点（含他人名下 3 处） + 契约视图，属口径决定）。
+     */
+    private static final Field<String> OUTCOME = field(name("outcome"), String.class);
+    private static final String OUTCOME_ALLOWED = "ALLOWED";
     private static final Field<byte[]> BEFORE_SUMMARY = field(name("before_summary_ciphertext"), byte[].class);
     private static final Field<byte[]> AFTER_SUMMARY = field(name("after_summary_ciphertext"), byte[].class);
     private static final Field<String> REASON = field(name("reason"), String.class);
@@ -97,6 +103,10 @@ public final class JooqOperationAuditGateway implements OperationAuditGateway {
                 .set(TARGET_TYPE,
                         requireColumn(entry.targetType(), "target_type", "OperationAudit", entry.id()))
                 .set(TARGET_ID, entry.targetId() == null ? null : entry.targetId().value())
+                // V28 起该表有 outcome 列。本写入者的 7 个 append 调用点全在动作生效之后（门禁拒绝走
+                // AuditTrailPort.deny 那条路，到不了这里），所以它写常量而不是 NULL——NULL 只保留
+                // "本列之前的历史行，结论不可考"这一种含义。
+                .set(OUTCOME, OUTCOME_ALLOWED)
                 .set(BEFORE_SUMMARY, entry.beforeSummary() == null ? null
                         : cipher.encrypt(entry.beforeSummary(), aad(entry.id(), "before")))
                 .set(AFTER_SUMMARY, entry.afterSummary() == null ? null

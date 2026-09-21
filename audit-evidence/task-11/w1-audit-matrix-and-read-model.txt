@@ -600,3 +600,78 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
   - 零 SQL 改动、零真库 IT：新用例是 MockDSL 形状级，不证明 MySQL 收不收。
   - outcome 落库（V28 + 身份侧写值 + 真库 IT + 变异）留给 C5；读侧是否暴露成契约字段属口径决定。
   - §41.7 三条遗留（管理端动作路由真进程 POST 冒烟 / RESET_CREDENTIAL 强制改密 / 校管页按钮级角色闸）未接。
+[14] 穷尽轮 VII（§49）：V28 给 operation_audit 补 outcome 列——写侧做穿，读侧登记
+
+[14.0] 改动面（7 个文件）
+  NEW  feige-bootstrap/.../db/migration/V28__operation_audit_outcome.sql        可空列 + 语义写进 COMMENT
+  NEW  feige-bootstrap/.../db/migration/rollback/U28__operation_audit_outcome.sql 删列即退回文案时代（照 V26/V27 的体例）
+  MOD  feige-infrastructure/.../db/JooqAuditTrail.java                          OUTCOME 字段 + .set(fact.outcome().name()) + 类注释
+  MOD  feige-infrastructure/.../db/platform/JooqOperationAuditGateway.java      OUTCOME 字段 + 常量 ALLOWED；刻意不进 COLUMNS 读投影
+  MOD  feige-platform/.../port/OperationAuditGateway.java                       端口注释：这列存在但本端口不读回，为什么
+  MOD  feige-platform/.../operation/AdminAuditService.java                      ②那句从"表没这列"改成"V28 已补、读侧仍开放"
+  MOD  feige-infrastructure/src/test/.../AuditTrailVocabularyTest.java          2→3 例：翻转 outcome 断言 + 钉平台侧的 ALLOWED
+  MOD  feige-bootstrap/src/test/.../admin/AdminReadModelIT.java                 +1 真库用例（18→19）
+
+[14.1] 缺陷事实（复核 §47.3）
+  $ sed -n '4710,4723p' packages/api-contract/openapi.yaml
+    AuditLog: required: [id, actorId, action, state, occurredAt]
+              state: { type: string, enum: [APPLIED, DENIED, FAILED] }
+  $ grep -n "APPLIED" feige-web/.../V2AdminReadController.java → toView 里 state 实参是常量 "APPLIED"
+    （注释自陈："operation_audit 没有 state 列…真要把那两种形态下发，先给表补列，不要拿 APPLIED 顶"）
+  $ grep -n "audit-logs#state" -A 4 apps/admin/src/v2/views/shared/capability.ts:163
+    notice: 「被拒的高风险动作也会显示成已生效，不能用它判断动作是否执行」
+  主代码 audit.deny(...) 写入点 11 处；AdminMfaService 同一个 "mfa."+action.name() 在 :59/:64/:69 写拒、:73 写通过。
+  ⇒ 结论：下发端在说谎是**已知登记过**的；更重的在写侧——被拒这件事根本没进过库。
+
+[14.2] 迁移与两个写入者
+  ALTER TABLE operation_audit ADD COLUMN outcome VARCHAR(16) NULL COMMENT '…NULL = 本列之前写入的行，结论不可考（不回填）' AFTER target_id;
+  身份侧 JooqAuditTrail：.set(OUTCOME, fact.outcome().name())          —— 两个值都会出现
+  平台侧 JooqOperationAuditGateway：.set(OUTCOME, OUTCOME_ALLOWED)      —— 7 个 append 调用点全在动作生效后
+  不回填的理由写进迁移注释：V2–V27 的历史行里既有放行也有拒绝，事后无依据区分 ⇒ 回填=伪造审计结论（红线）。
+  刻意不加索引：三条既有索引负责取行，outcome 只是行上谓词（避免写放大与"先占位"式优化）。
+  刻意不给 OperationAuditEntry 扩字段：见 [14.5]。
+
+[14.3] 三条变异（脚本 ~/.qoder-cn/tmp/w1-mutate-outcome.py，A/B 打单元层、A/C 打真库层）
+  unit 模式（AuditTrailVocabularyTest，MockDSL）：
+    A-identity-drops-outcome        | RED-AS-EXPECTED red=identityWritesDottedActionVerbatim          restored=OK sha=fb445e8bf360
+    B-platform-writes-null          | RED-AS-EXPECTED red=platformWriterStampsAllowedExplicitly       restored=OK sha=4db82a958132
+    ⇒ 两条各打中自己那条，另一条仍绿 = 断言互不牵连。
+  it 模式（AdminReadModelIT，真 MySQL 8.4，Flyway 真跑 V28）：
+    A → [ERROR] AdminReadModelIT.auditOutcomeIsAQueryableFactOnRealDatabase:415
+        [两行必须按值区分；少绑一次 outcome 就变回 [null, null] 或 [ALLOWED, ALLOWED]]
+    C → [ERROR] AdminReadModelIT.auditOutcomeIsAQueryableFactOnRealDatabase:401
+        [可空是刻意的：历史行里既有拒绝也有放行，事后没有依据把它们分开]
+    ⇒ C 只有在真库上才看得见："加一列"与"加一列语义正确的列"的差别就在这里。
+  还原：每条都在 finally 里写回内存快照，并与**主树**字节比对（restored=OK）；不用 git checkout/restore。
+
+[14.4] 一次自伤（脚本崩在变异与还原之间，隔离树被留在变异态）
+  第一版脚本用 print() 输出中文判据 → 控制台 cp936 抛 UnicodeEncodeError，
+  崩点在"变异已落盘"之后、还原之前：
+    $ grep -c "set(OUTCOME, fact.outcome().name())" .w1-c/.../JooqAuditTrail.java
+    0            ← 真库那次跑的是被摘掉守卫的代码
+  处理：主树覆盖回写 + sha1sum 比对（bfc73f52ca10 两边 SAME），再把脚本改成
+  ①还原进 finally ②控制台只出 ASCII（.encode('ascii','replace')）③详细日志写 UTF-8 文件。
+  第二次自伤在同一个脚本：pristine 路径漏了 server-v2/ 前缀 → FileNotFoundError，
+  同样在 finally 前抛，但还原已先执行（grep 计回 1 才继续）。
+  ⇒ 判据同 [13]：负对照的**脚本**也必须被负对照；"没看到输出"不是"没留下烂摊子"。
+
+[14.5] 读侧为什么不在这一刀里（登记，不是遗忘）
+  $ grep -rc "new OperationAuditGateway.OperationAuditEntry(\|new OperationAuditEntry(" --include=*.java server-v2
+    11 处：端口 helper 3 / 网关行映射 1 / AdminQueryService 3 / ModerationApplicationService 2 /
+           OperationApplicationService 1 / AdminAuditService 1        （后两个文件不在 W1 名下）
+  $ grep -rn "OperationAuditEntry.of(" → 测试里 5 处（JooqOperationAuditGatewayTest 4 + 本轮新用例 1）
+  另外两条硬理由：
+    a) V28 之前的历史行 outcome=NULL = "不可考"，而契约 state 枚举没有"不可考"这个取值；
+       NULL→APPLIED 是继续说谎，NULL→DENIED 是捏造 ⇒ 要先定取值口径；
+    b) GET /admin/audit-logs 的查询参数只有 actorId/action/from/to（契约里 4 个），"只看被拒"还需要新参数。
+  ⇒ capability.ts:163 那条登记本轮保留，理由更新为"表里已有 outcome（V28），下发端仍恒 APPLIED"。
+
+[14.6] 门禁与全量读数（隔离树 = 纯 HEAD + 显式 39 文件清单）
+  mvn -o test                      11 模块 1644 例 0 失败 0 错  BUILD SUCCESS（unit-exit=0）
+  mvn -o -Pintegration test        真库 170 例 0 失败 5 跳过  BUILD SUCCESS（it-exit=0）
+  mvn -o spotbugs:check -Pci       10 模块 0 条 + feige-platform 2 条（AiApplicationService$AiUsagePage
+                                   EI_EXPOSE_REP/REP2，HEAD 自带，本轮新增 0 条）（spb-exit=0）
+  node scripts/v2/check-sql-shape.mjs        7 站点 / 1 自引用 / 0 违规；--self-test 三条自证成立
+  node scripts/v2/check-schema-catalog.mjs   problems=0（迁移数随并行轮前推）
+  node scripts/v2/assert-v2-only.mjs         files_scanned=1027 hits=0 exempted=7
+  node scripts/check-migration-consistency.mjs 通过（只扫 server/ 的 V1~V61，不覆盖 server-v2）

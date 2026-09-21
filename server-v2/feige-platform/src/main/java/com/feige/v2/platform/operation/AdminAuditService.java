@@ -63,10 +63,11 @@ public final class AdminAuditService {
      * <b>那道闸挂在这一个写入者上，不挂在整个表上</b>——把它挪到公共路径会当场打断上面那批身份写入点
      * （28 处静态码 + 4 处 {@code mfa.<动作名>} 动态拼接）。
      * 两个直接后果：① {@code GET /admin/audit-logs?action=} 是精确匹配，按目录码查不到身份侧那些点号行；
-     * ② {@code AuditTrailPort.AuditFact} 带 {@code outcome}（ALLOWED/DENIED），而该表<b>没有这一列</b>
-     * （V2:212-229 的列清单里就没有），主代码 11 处 {@code audit.deny(...)} 写进去的"被拒"因此与放行行
-     * 结构上不可区分——{@code mfa.<动作名>} 与 {@code mfa.enrollment.confirm} 更是<b>同一个动作码既写拒绝又写通过</b>，
-     * 只能靠 reason 文案读。要收这一格得先加列 + 契约字段，属口径决定，已在台账 §47 登记，不在这里偷偷改。
+     * ② {@code AuditTrailPort.AuditFact} 带 {@code outcome}（ALLOWED/DENIED），该表到 V27 为止<b>没有这一列</b>，
+     * 主代码 11 处 {@code audit.deny(...)} 写进去的"被拒"因此与放行行结构上不可区分——
+     * {@code mfa.<动作名>} 与 {@code mfa.enrollment.confirm} 更是<b>同一个动作码既写拒绝又写通过</b>，只能靠 reason
+     * 文案读。V28 补了这列并由 {@code JooqAuditTrail} 写值（台账 §49）；<b>读侧仍开放</b>：
+     * {@link com.feige.v2.platform.port.OperationAuditGateway} 不把它读回来，契约里也没有这个字段。
      *
      * <p><b>{@code requiresApproval} 只标在资金类动作上，这是按契约定的而不是按"看着严重"定的</b>：
      * 全仓契约请求体里只有一个审批引用字段（{@code openapi.yaml} 全文 {@code approvalId} 命中 1 处、

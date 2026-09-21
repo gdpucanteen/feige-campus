@@ -15,6 +15,12 @@ import com.feige.v2.kernel.pagination.CursorPage;
  * ip_prefix / occurred_at}。{@code tenant_id} 可空 —— 平台级跨校操作正是以"tenant_id 为空 + 审计行"
  * 表达的，所以跨校读/导出一旦落审计就必须能在本端口查回。
  *
+ * <p>表里还有一列 {@code outcome}（V28：{@code ALLOWED}/{@code DENIED}，NULL = 该列之前的历史行），
+ * 本端口<b>不</b>把它读回来：{@code OperationAuditEntry} 没有这一格，读回来无处安放。它的值由实现侧
+ * 写常量 {@code ALLOWED}——本端口的调用点全在动作生效之后，门禁拒绝走的是身份侧
+ * {@code AuditTrailPort.deny} 那条路。要把这一格交给管理端看，得先扩这条 record（会打断跨模块的构造点）
+ * 并同步契约视图，见台账 §49。
+ *
  * <p>IP 只允许 /24 前缀（{@code ip_prefix}），完整 IP 属于 PII 不得进入审计。
  */
 public interface OperationAuditGateway {
