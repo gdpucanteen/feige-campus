@@ -15,6 +15,8 @@
  *   node scripts/v2/run-e2e-suite.mjs --class=V2MoneyE2EIT              # 只跑一个类（判据面=执行面=这一个）
  *   node scripts/v2/run-e2e-suite.mjs --load-report=audit-evidence/w8/v2-load-report.json
  *   node scripts/v2/run-e2e-suite.mjs --expected-skips=1 --skip-reason="台账里那张卡片的编号"
+ *   node scripts/v2/run-e2e-suite.mjs --recount-only --reports=<某个 worktree>/server-v2/feige-bootstrap/target/surefire-reports \
+ *       --expected-skips=2      # 不跑 docker、不跑 mvn：只对**已有报告**重算判据面（文档里的读数要能被别人复算时用这条）
  *
  * 退出码：0=按判据通过；1=有用例失败/数量不符/skipped 未被显式申报；2=环境不满足。
  */
@@ -111,6 +113,19 @@ if (!Number.isInteger(EXPECTED_SKIPS) || EXPECTED_SKIPS < 0) {
 }
 const SKIP_REASON = opt('skip-reason', '');
 const LOAD_REPORT = opt('load-report', '');
+// --recount-only：只读已有报告重算判据面。它存在的理由不是省事，是**让文档里的读数能被别人复算**——
+// 文档抄一个只有某个人在某个临时脚本里算过的数，等于没抄。
+const RECOUNT = argv.includes('--recount-only');
+const REPORTS_DIR = opt('reports', null) ? resolve(REPO, opt('reports', null)) : REPORTS;
+if (RECOUNT && !opt('reports', null)) {
+    fail(2, '--recount-only 必须配 --reports=<目录>：不给目录就会退回主工作树的 target/，'
+        + '那里可能是三天前的残留，而输出看起来和刚跑完一模一样。');
+}
+if (!RECOUNT && opt('reports', null)) {
+    fail(2, '--reports= 只与 --recount-only 同时有效：真跑一轮时报告目录是 '
+        + 'feige-bootstrap/target/surefire-reports，本脚本会**先删掉它**再让 mvn 重写。'
+        + '指着一个别的目录跑真套件，等于授权删别人的读数。');
+}
 
 /**
  * Windows 上 mvn 是 `mvn.cmd`，而 Node ≥18.20 不允许不经 shell 直接 spawn .cmd
@@ -136,6 +151,9 @@ function mvn(args_, { stream = true } = {}) {
     return { code: r.status, out: (r.stdout || '') + (r.stderr || '') };
 }
 
+let startedAt = 0;
+let run = { code: 0, out: '' };
+if (!RECOUNT) {
 // ── 1. 环境前置：docker 不可用就直接判 2，绝不给"全部跳过然后绿"的机会
 console.log('[run-e2e-suite] 判据：docker 可用 · 报告是本轮新写的 · failures=0 · errors=0 · skipped 已显式申报');
 const dk = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], { encoding: 'utf8' });
@@ -144,7 +162,7 @@ if (dk.status !== 0) fail(2, `docker 守护进程没起（Testcontainers 会把�
 console.log(`  ✓ docker ${dk.stdout.trim()} 可用`);
 
 // ── 2. 清掉上一轮的报告，否则"本轮 0 例"会被旧文件读成通过
-if (existsSync(REPORTS)) rmSync(REPORTS, { recursive: true, force: true });
+if (existsSync(REPORTS_DIR)) rmSync(REPORTS_DIR, { recursive: true, force: true });
 // 负载报告同理：V2LoadHarness#appendToReport 是**追加**语义（同一次 JVM 里逐场景累加），
 // 而 --load-report 指向的是仓库里被跟踪的证据文件。不清就会把两轮 7+7 行混进同一个 JSON，
 // recordedAt 只反映最后一轮，文档表格与文件逐格对不上——一种很安静的假证据。
@@ -155,7 +173,7 @@ if (LOAD_REPORT) {
         console.log(`[run-e2e-suite] 已清空上一轮的负载报告（追加语义会让两轮数字混在一起）：${LOAD_REPORT}`);
     }
 }
-const startedAt = Date.now() - 1000;   // 留 1s 余量，避免文件系统时间粒度导致的自证失败
+startedAt = Date.now() - 1000;   // 留 1s 余量，避免文件系统时间粒度导致的自证失败
 
 // ── 3. 上游构件必须先钉住：~/.m2 被全体并行会话共用，别人 install 一次就可能报
 //        NoClassDefFoundError（实测 com/feige/v2/platform/port/RateLimitDecision）。
@@ -169,22 +187,32 @@ console.log(`\n[2/3] mvn -o -Pintegration test -pl feige-bootstrap -Dtest=${SUIT
 const itArgs = ['-Pintegration', 'test', '-pl', 'feige-bootstrap',
     `-Dtest=${SUITE}`, '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'];
 if (LOAD_REPORT) itArgs.push(`-Dv2.load.report=${resolve(REPO, LOAD_REPORT)}`);
-const run = mvn(itArgs, { stream: false });
+run = mvn(itArgs, { stream: false });
 // Maven 的中文输出在本机是 GBK，这里只取 ASCII 骨架，不拿它做判据
 const tail = run.out.split('\n').filter(l => /\b(Tests run|BUILD|ERROR)\b/.test(l)).slice(-12).join('\n');
 console.log(tail);
+}   // !RECOUNT —— 上面四步是真的跑；--recount-only 时整段跳过
 
 // ── 5. 判据全看 XML 报告
-console.log('\n[3/3] 解析 surefire XML 报告');
-if (!existsSync(REPORTS)) fail(1, `没有生成 ${REPORTS}：用例压根没跑（-Dtest=${SUITE} 打错了，还是构建阶段就失败了？）`);
-const files = readdirSync(REPORTS).filter(f => f.startsWith('TEST-') && f.endsWith('.xml'));
+console.log(RECOUNT ? '\n[3/3] 解析 surefire XML 报告（重算模式没有 [1/3] 与 [2/3]：什么都没构建）'
+    : '\n[3/3] 解析 surefire XML 报告');
+if (!existsSync(REPORTS_DIR)) fail(1, RECOUNT
+    ? `--reports 指的目录不存在：${REPORTS_DIR}`
+    : `没有生成 ${REPORTS_DIR}：用例压根没跑（-Dtest=${SUITE} 打错了，还是构建阶段就失败了？）`);
+const files = readdirSync(REPORTS_DIR).filter(f => f.startsWith('TEST-') && f.endsWith('.xml'));
 if (!files.length) fail(1, `surefire-reports 里没有 TEST-*.xml：本轮一条用例都没执行。BUILD 是否 SUCCESS 见上方 Maven 输出：\n${run.out.slice(-800)}`);
 
-const stale = files.filter(f => statSync(join(REPORTS, f)).mtimeMs < startedAt);
-if (stale.length) fail(1, `报告里有 ${stale.length} 份早于本轮开始时间（说明读到的是上一轮残留）：${stale.join(', ')}`);
+if (RECOUNT) {
+    const newest = Math.max(...files.map(f => statSync(join(REPORTS_DIR, f)).mtimeMs));
+    console.log(YLW(`[run-e2e-suite] 本轮没有跑任何东西：以下读数来自\n  ${REPORTS_DIR}`
+        + `\n  最新一份报告写于 ${new Date(newest).toISOString()}——重算出来的数必须带这个时间才讲得清是哪一轮`));
+} else {
+    const stale = files.filter(f => statSync(join(REPORTS_DIR, f)).mtimeMs < startedAt);
+    if (stale.length) fail(1, `报告里有 ${stale.length} 份早于本轮开始时间（说明读到的是上一轮残留）：${stale.join(', ')}`);
+}
 
 const classes = files.map(f => {
-    const xml = readFileSync(join(REPORTS, f), 'utf8');
+    const xml = readFileSync(join(REPORTS_DIR, f), 'utf8');
     const head = xml.match(/<testsuite\b[^>]*>/)?.[0] || '';
     const num = attr => Number((head.match(new RegExp(`${attr}="(\\d+)"`)) || [0, '0'])[1]);
     const name = (head.match(/\bname="([^"]+)"/) || [0, f])[1];
@@ -239,7 +267,7 @@ if (extras.length) {
 // 跳过面：skipped 必须被显式申报且数量吻合，否则等于把红灯涂绿
 if (totals.failures || totals.errors) {
     const detail = classes.filter(c => c.failures + c.errors > 0).map(c => c.name).join(', ');
-    fail(1, `有失败用例（failures=${totals.failures} errors=${totals.errors}），涉及：${detail}。明细见 ${REPORTS}`);
+    fail(1, `有失败用例（failures=${totals.failures} errors=${totals.errors}），涉及：${detail}。明细见 ${REPORTS_DIR}`);
 }
 if (totals.skipped !== EXPECTED_SKIPS) {
     fail(1, totals.skipped > EXPECTED_SKIPS
