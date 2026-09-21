@@ -1360,10 +1360,14 @@ function collectContractEmissionCells(doc, problems) {
   const rows = new Map()
   /** 一枚行 schema 进索引：属性全集、其中的枚举行号、出现在哪些路由上。 */
   const noteRow = (index, name, schema, route) => {
-    const cur = index.get(name) ?? { props: new Set(), enums: new Set(), routes: new Set(), hosts: new Set() }
+    const cur = index.get(name) ?? { props: new Set(), enums: new Set(), req: new Set(), routes: new Set(), hosts: new Set() }
     for (const prop of Object.keys(schema.properties ?? {})) {
       cur.props.add(prop)
       if (Array.isArray(contractEmissionDeref(doc, schema.properties[prop])?.enum)) cur.enums.add(prop)
+    }
+    // 契约的 required 清单（含非枚举格）：第三刀"必发的格必须有值到场"的分母由这里派生
+    for (const prop of Array.isArray(schema.required) ? schema.required : []) {
+      if (cur.props.has(prop)) cur.req.add(prop)
     }
     cur.routes.add(route)
     index.set(name, cur)
@@ -1492,24 +1496,60 @@ function collectEmissionRegistry(problems) {
   return cells
 }
 
-/** record 头 → 分量名列表：按**顶层逗号**切参数表，每段最后一个标识符就是分量名。读不出来返回 null。 */
+/** record 头 → 分量表（**按声明顺序**，第三刀要靠序位对齐构造实参）。读不出来返回 null。 */
 function recordComponents(header) {
   const open = header.indexOf('(')
   if (open < 0) return null
   const close = endOfBalanced(header, open)
   if (close < 0) return null
+  return splitTopLevel(header.slice(open + 1, close - 1)).map((part) => {
+    const tokens = part.trim().split(/[\s<>,]+/).filter(Boolean)
+    if (tokens.length < 2) return null
+    // 原生类型（boolean/int/long…）按定义不可能发 null，这一格不需要到场闸
+    return { name: tokens[tokens.length - 1], primitive: PRIMITIVE_TYPES.has(tokens[0]) }
+  }).filter(Boolean)
+}
+const PRIMITIVE_TYPES = new Set(['boolean', 'int', 'long', 'double', 'float', 'short', 'byte', 'char'])
+
+/** 按顶层逗号切分（括号/方括号/花括号/尖括号内不切）——分量表与构造实参共用。 */
+function splitTopLevel(text) {
   const parts = []
   let buf = '', depth = 0
-  for (const char of header.slice(open + 1, close - 1)) {
-    if ('<(['.includes(char)) depth += 1
-    else if (')]>'.includes(char)) depth -= 1
+  for (const char of text) {
+    if ('<([{'.includes(char)) depth += 1
+    else if ('>)]}'.includes(char)) depth -= 1
     if (char === ',' && depth === 0) { parts.push(buf); buf = '' } else buf += char
   }
   parts.push(buf)
-  return parts.map((part) => {
-    const tokens = part.trim().split(/[\s<>,]+/).filter(Boolean)
-    return tokens.length ? tokens[tokens.length - 1] : ''
-  }).filter(Boolean)
+  return parts.map((part) => part.trim()).filter(Boolean)
+}
+
+/**
+ * 发射点自承可空的读法：这些表达式自己写着"这里可能没有值"。
+ * 契约说必发而发射点这么写，两边只能有一个对——第三刀就是来逼这一处表态的。
+ *
+ * <p>这里按**名字**认这几枚 helper，是个可被绕过的口径（把 `field` 改叫 `maybeField` 就躲开了）。
+ * 所以同一刀还配了 {@link nullableHelpersInFile}：按声明体判，与名字无关。两者取并集。
+ */
+const NULLABLE_READ = /\b(?:field|instant|longField|integer|boolField|booleanField)\(\s*row\s*,|\?\s*null\s*:|\.orElse\(\s*null\s*\)/
+
+/**
+ * 本文件里声明的、**声明体自己写着可能返回 null** 的静态 helper 名。
+ *
+ * <p>判据只朝一个方向用：认出一枚 helper 可空，就把"必发格从它取值"判红；认不出（方法在别的模块、
+ * 或体里没有 null 字样）一律退回"判不了"的提示，绝不当成"这一格必然到场"——声明体不含 null
+ * 并不等于不返回 null（`return row.createdAt();` 就是反例），所以这一枚量具只对红负责，不对绿负责。
+ */
+function nullableHelpersInFile(source) {
+  const names = new Set()
+  for (const match of source.matchAll(/\bstatic\s+(?:final\s+)?[\w.]+(?:<[^;{]*?>)?\s+(\w+)\s*\([^;{]*\)\s*\{/g)) {
+    const open = source.indexOf('{', match.index + match[0].length - 1)
+    const close = endOfBalanced(source, open)
+    if (close < 0) continue // 读不出体就算认不出，不猜
+    const body = source.slice(open, close)
+    if (/\breturn\b[^;]*\bnull\b/.test(body) || /\?\s*null\s*:/.test(body)) names.add(match[1])
+  }
+  return names
 }
 
 /**
@@ -1521,6 +1561,7 @@ function recordComponents(header) {
  *   {@code sites}  —— 每一处 {@code new R(...)} 的实参区间里过了哪几枚闸、用的哪个出口。
  *     内层构造表达式的区间<b>要扣掉</b>：外层 span 天然包含内层，不扣的话内层那一次的闸调用
  *     会被算到外层头上，正是一个"看着判了其实没判"的假绿形状。
+ *   {@code nullableHelpers} —— 每份文件里"声明体自承可空"的静态 helper 名（第三刀的按名认法的补集）。
  *
  * 为什么只认"长在构造表达式实参里的闸"：探针实测（w1-probe-75c）rest/admin 下每一枚闸键今天都在
  * 某一处 {@code new R(} 的实参区间里，所以这个口径不会误伤现有写法；反过来，先算好值再传进来的写法
@@ -1529,9 +1570,12 @@ function recordComponents(header) {
 function collectAdminEmissionFaces(problems) {
   const shapes = []
   const sites = []
+  const nullableHelpers = new Map()
+  const sources = new Map()
   for (const file of walkJava(ADMIN_REST_DIR)) {
     const label = relative(REPO, file).split(sep).join('/').replace(/^server-v2\/feige-web\/src\/main\/java\/com\/feige\/v2\/web\/rest\/admin\//, '')
     const source = stripComments(readFileSync(file, 'utf8'))
+    nullableHelpers.set(label, nullableHelpersInFile(source))
     for (const match of source.matchAll(/\brecord\s+([A-Z]\w*)\s*(?:<[^>]*>)?\s*\(/g)) {
       const components = recordComponents(source.slice(match.index, match.index + 4000))
       if (!components) {
@@ -1540,7 +1584,12 @@ function collectAdminEmissionFaces(problems) {
           + '这一格承载不了任何对账，读不出来判红而不是跳过')
         continue
       }
-      shapes.push({ file: label, record: match[1], components: new Set(components) })
+      shapes.push({
+        file: label,
+        record: match[1],
+        components,
+        names: new Set(components.map((component) => component.name)),
+      })
     }
     const spans = []
     for (const match of source.matchAll(/\bnew\s+([A-Z]\w*)\s*\(/g)) {
@@ -1557,13 +1606,23 @@ function collectAdminEmissionFaces(problems) {
       const nested = spans.filter((other) => other !== span
         && other.open >= span.open && other.close <= span.close)
       const gates = new Map()
-      for (const gate of source.slice(span.open, span.close).matchAll(/\b(requireEmitted|emitOrOmit)\(\s*"([^"]+)"/g)) {
+      const gateText = source.slice(span.open, span.close)
+      for (const gate of gateText.matchAll(/\b(requireEmitted|requirePresent|emitOrOmit)\(\s*"([^"]+)"/g)) {
         const at = span.open + gate.index
         if (nested.some((other) => at >= other.open && at < other.close)) continue
-        gates.set(gate[2], gate[1] === 'requireEmitted' ? 'require' : 'omit')
+        gates.set(gate[2], gate[1] === 'requireEmitted' ? 'require'
+          : gate[1] === 'requirePresent' ? 'present' : 'omit')
       }
-      sites.push({ file: label, record: span.record, gates })
+      // 实参按顶层逗号切，与 record 分量表**同序**——第三刀要问的就是"这一格的槽位上写的是什么"
+      sites.push({
+        file: label,
+        record: span.record,
+        at: span.open,
+        gates,
+        args: splitTopLevel(gateText.slice(1, gateText.length - 1)),
+      })
     }
+    sources.set(label, source)
   }
   const byCell = new Map()
   for (const site of sites) {
@@ -1574,13 +1633,34 @@ function collectAdminEmissionFaces(problems) {
       modes.get(mode).push(`${site.file}#${site.record}`)
     }
   }
-  return { shapes, sites, byCell }
+  return { shapes, sites, byCell, nullableHelpers, sources }
+}
+
+/**
+ * 槽位上是一枚裸标识符时，回看它在同一文件里<b>最近一次</b>的声明赋值，取右侧表达式。
+ *
+ * <p>这一支是给第三刀补躲法的：把 {@code field(row, "x")} 提成一句
+ * {@code Long x = value == null ? null : ...;} 再传裸名字，槽位本身看着人畜无害，
+ * 实测这一格就是这么把 {@code Rating.scoreBps} 的可空读法藏过去的（§76）。
+ * 找不到赋值（形参、字段、跨方法作用域）就返回 null——照旧退回"判不了"的提示，不作数。
+ */
+function nearestAssignment(faces, file, beforeIndex, identifier) {
+  const source = faces.sources.get(file)
+  if (!source || !/^[a-z_$][\w$]*$/.test(identifier)) return null
+  let found = null
+  const pattern = new RegExp(
+    '\\b[A-Za-z_$][\\w.$]*(?:<[^;=]*?>)?(?:\\[\\])?\\s+' + identifier + '\\s*=\\s*([^;]{1,400});', 'g')
+  for (const match of source.matchAll(pattern)) {
+    if (match.index < beforeIndex) found = match[1].trim()
+    else break
+  }
+  return found
 }
 
 /** 一个 Java 形状是否承载这张契约行：分量集是行属性集的**子集**，且含其中至少一枚枚举行号。 */
 function carriersOfRow(shapes, row) {
-  return shapes.filter((shape) => [...shape.components].every((c) => row.props.has(c))
-    && [...shape.components].some((c) => row.enums.has(c)))
+  return shapes.filter((shape) => [...shape.names].every((c) => row.props.has(c))
+    && [...shape.names].some((c) => row.enums.has(c)))
 }
 
 function checkAdminEmittedDomains(doc, backendReady) {
@@ -1686,12 +1766,16 @@ function checkAdminEmittedDomains(doc, backendReady) {
   // 调用点上的键必须登记过：没登记的键在**运行时**是 domainOfEmitted 直接 500（fail-closed），
   // 但门禁这一侧看不见的话，一次拼写错误就能带着"全绿"上线，然后在第一次真打到那一页时炸。
   // 这一条与 EMIT_CELL_STALE 是一对：那边管"登记了没人发"，这边管"发了没登记"。
-  for (const cell of sites.keys()) {
-    if (!registry.has(cell)) {
-      fail(problems, 'EMIT_CALLSITE_UNREGISTERED',
-        `rest/admin 里有调用点按 "${cell}" 过闸，但出参登记表里没有这一格：运行时它必然 500（闸门只认识登记过的格），`
-        + `而门禁全绿——键拼错了。登记在册的键：${[...registry.keys()].sort().join(', ')}`)
-    }
+  //
+  // 到场闸（requirePresent）不在这一对里：它判的是"值到没到"，没有值域可登记，登记表天然不认识它，
+  // 拿登记表去卡它等于每接一处就多一枚假红。它自己的纪律在反半格（PRESENT_CELL_NOT_REQUIRED）：
+  // 键必须真是契约 required 里的格，否则就是在给一枚合法缺席的格出 500。
+  for (const [cell, modes] of sites) {
+    const domain = [...modes.keys()].filter((mode) => mode !== 'present')
+    if (domain.length === 0 || registry.has(cell)) continue
+    fail(problems, 'EMIT_CALLSITE_UNREGISTERED',
+      `rest/admin 里有调用点按 "${cell}" 过${domain.join('+')}闸，但出参登记表里没有这一格：运行时它必然 500（闸门只认识登记过的格），`
+      + `而门禁全绿——键拼错了。登记在册的键：${[...registry.keys()].sort().join(', ')}`)
   }
 
   // ---- H 的第二刀：**每一处发射**都要过闸，而不是"这一格有人在某处过闸"
@@ -1722,7 +1806,7 @@ function checkAdminEmittedDomains(doc, backendReady) {
         + '让两侧的形状差一格（或在契约侧改属性名）再来对账——按名字猜不算对账')
         continue
       }
-      for (const prop of enumProps.filter((p) => shape.components.has(p))) {
+      for (const prop of enumProps.filter((p) => shape.names.has(p))) {
         const cell = `${rowName}.${prop}`
         // 登记为"不发"的格：视图形状里装了它，说明那条登记要么该删要么这一格在裸发。
         // 但分量在场不等于值到场（non_null 序列化下 null 就省略），这里比不了 ⇒ 提示而不是红。
@@ -1762,12 +1846,98 @@ function checkAdminEmittedDomains(doc, backendReady) {
     t.sites = read ? `${read.total - read.missing.length}/${read.total}` : '—'
   }
 
+  // ---- H 的第三刀：契约 required 的**每一格**都要有值到场，不只是枚举那几格
+  // §75 修掉的那枚缺陷（author 半空）的形状是"必发格发了 null ⇒ non_null 把整键省掉"，与值域无关，
+  // 只判枚举行的 H 对它全看不见。这一刀问的是发射点自己：那一格的槽位上，写的可是一句"这里可能没有值"。
+  let presentGated = 0
+  let presentTyped = 0
+  let presentBare = 0
+  let presentOpaque = 0
+  let presentUnlocated = 0
+  let presentViaNullableHelper = 0
+  const presentNotes = []
+  // 肯定性断言：按声明体认可空的那一枚量具今天必须至少认出helper，否则"少了几枚提示"这种
+  // 退化没人看得见——正则一坏，判不了的面就悄悄变成"看起来没问题"，那正是量具最危险的失效形状。
+  const helperNames = [...new Set([...faces.nullableHelpers.values()].flatMap((set) => [...set]))].sort()
+  if (helperNames.length === 0) {
+    fail(problems, 'PRESENT_HELPER_SCAN_EMPTY',
+      'rest/admin 下一枚"声明体自承可空"的静态 helper 都没认出来：要么真的没有（那 field/instant 那批读法'
+      + '是怎么写的？），要么 nullableHelpersInFile 的解析塌了——两种都必须先看一眼，不能当作通过')
+  }
+  for (const [rowName, row] of [...rows.entries()].sort()) {
+    for (const prop of [...row.req].filter((p) => !row.enums.has(p)).sort()) {
+      const cell = `${rowName}.${prop}`
+      let sitesJudged = 0
+      const carriers = faces.shapes.filter((shape) => [...shape.names].every((c) => row.props.has(c))
+        && shape.names.has(prop))
+      for (const shape of carriers) {
+        const slot = shape.components.findIndex((c) => c.name === prop)
+        const primitive = shape.components[slot]?.primitive === true
+        for (const site of faces.sites) {
+          if (site.file !== shape.file || site.record !== shape.record) continue
+          sitesJudged += 1
+          if (site.gates.get(cell) === 'present' || site.gates.get(cell) === 'require') { presentGated += 1; continue }
+          if (primitive) { presentTyped += 1; continue } // 原生类型按定义不可能发 null
+          if (slot < 0 || site.args.length !== shape.components.length) {
+            presentOpaque += 1
+            presentNotes.push(`${cell} ⇄ ${shapeLabel(shape)} 槽位对不上（实参 ${site.args.length} 个 / 分量 ${shape.components.length} 个）：判不了，既不算通过也不算红`)
+            continue
+          }
+          const expr = site.args[slot]
+          // 裸标识符先回看它的赋值右侧：可空的读法提成一行局部变量，槽位上就只剩一个名字（§76 实测）
+          const hoisted = nearestAssignment(faces, shape.file, site.at, expr)
+          const judged = hoisted ?? expr
+          const viaHelper = [...(faces.nullableHelpers.get(shape.file) ?? [])]
+            .filter((name) => new RegExp(`\\b${name}\\s*\\(`).test(judged))
+          if (NULLABLE_READ.test(judged) || viaHelper.length > 0) {
+            presentBare += 1
+            presentViaNullableHelper += viaHelper.length
+            fail(problems, 'PRESENT_SITE_NULLABLE',
+              `${cell} 在契约里是必发格，而 ${shapeLabel(shape)} 第 ${slot + 1} 槽写的是自承可空的读法 `
+              + `"${expr}"${hoisted ? `（它的赋值右侧是 "${hoisted.slice(0, 80)}"）` : ''}`
+              + (viaHelper.length ? `（其中的 ${viaHelper.join(' / ')} 声明体自己写着可能返回 null）` : '') + '：'
+              + '值没到场时 non_null 会把这一整键省掉，响应体自己就违约（§75 那枚 author:{authorId} 空壳就是这么被真库 IT 抓出来的）。'
+              + '两条出路选一条：列本就 NOT NULL ⇒ 接 requirePresent（读到 null 是读模型在说谎）；'
+              + '列本来可为 NULL ⇒ 把这一格从契约 required 里拿掉（别替没发生过的事出值）')
+          } else {
+            presentOpaque += 1
+            presentNotes.push(`${cell} 的槽位是 "${expr.slice(0, 60)}"`
+              + (hoisted ? `（赋值右侧 "${judged.slice(0, 60)}"）` : '')
+              + `（${shapeLabel(shape)}）：这一格到场与否本刀判不了，不计入通过`)
+          }
+        }
+      }
+      // 定位不到发射链的必发格：这一刀在它上面一行都没跑。不判红（形状归属要靠猜就等于假绿），
+      // 但必须把枚数打印出来——否则"判不了 56 处"这句话会被读成"62 枚都判过了"。
+      if (sitesJudged === 0) {
+        presentUnlocated += 1
+        presentNotes.push(`${cell} 定位不到任何构造点（载体形状 ${carriers.length} 条）：这一枚必发格今天没人判`)
+      }
+    }
+  }
+  // 反向半格：requirePresent 的键必须是契约真说了 required 的格。给一枚本来可为 NULL 的格接上到场闸，
+  // 等于要求服务端替一条没发生过的事出值——§76 那两格（Announcement.publishedAt、
+  // AdminContentRecord.submittedAt）正是这条判据要挡住的方向。
+  for (const [cell, modes] of sites.entries()) {
+    if (!modes.has('present')) continue
+    const dot = cell.indexOf('.')
+    const row = rows.get(cell.slice(0, dot))
+    if (!row || !row.req.has(cell.slice(dot + 1))) {
+      fail(problems, 'PRESENT_CELL_NOT_REQUIRED',
+        `rest/admin 里按 requirePresent("${cell}") 判到场，但契约里这一格不在 required 清单中（行在册吗：`
+        + `${row ? '在册，那一格是可选的' : '这一张行根本不在管理端响应里'}）：必发是契约说的，不是服务端自己挑的——`
+        + '给可选格判到场，等于把"这一格可以没有"这句话收回')
+    }
+  }
+
   return {
     skipped: false, reason: '', problems,
     cells: cells.size, gated, declaredAbsent, registered: registry.size,
     callSites: sites.size, fieldGaps: fieldGaps.size,
     rows: rows.size, shapes: faces.shapes.length, siteTotal, siteMissing,
     gapShapeNotes,
+    presentGated, presentTyped, presentBare, presentOpaque, presentUnlocated, presentNotes,
+    presentViaNullableHelper, nullableHelpers: helperNames,
     table,
   }
 }
@@ -2236,7 +2406,13 @@ function sameTemplate(left, right) {
       : { contractCells: emissions.cells, registered: emissions.registered, callSites: emissions.callSites,
         gated: emissions.gated, declaredAbsent: emissions.declaredAbsent, fieldGaps: emissions.fieldGaps,
         contractRows: emissions.rows, viewShapes: emissions.shapes,
-        emissionSites: emissions.siteTotal, sitesUngated: emissions.siteMissing },
+        emissionSites: emissions.siteTotal, sitesUngated: emissions.siteMissing,
+        presentGated: emissions.presentGated, presentTyped: emissions.presentTyped,
+        presentBare: emissions.presentBare, presentOpaque: emissions.presentOpaque,
+        presentUnlocated: emissions.presentUnlocated,
+        presentViaNullableHelper: emissions.presentViaNullableHelper,
+        presentNotes: emissions.presentNotes.length,
+        nullableHelpers: emissions.nullableHelpers.length },
     problems: problems.length,
   }
 
@@ -2295,8 +2471,23 @@ function sameTemplate(left, right) {
       // 第二刀的读数单独一行：它数的是"格 × 发射点"这一层，与上面按格算的分母不是一回事，不能混在一句话里
       console.log(`[check-contract-sync]   逐发射点：契约行 ${emissions.rows} 张 ⇄ Java 视图形状 ${emissions.shapes} 条`
         + `（分量集⊆行属性集）⇒ 格×构造点 ${emissions.siteTotal} 项判定，裸发 ${emissions.siteMissing} 项`)
-      for (const note of emissions.gapShapeNotes) {
-        console.log(`[check-contract-sync]   · 提示 ${note}`)
+      // 第三刀问的不是"值在不在域里"而是"值到没到场"，分母换回契约的 required 清单（含非枚举格）
+      console.log(`[check-contract-sync]   必发格到场：接闸 ${emissions.presentGated} 处、原生类型 ${emissions.presentTyped} 处`
+        + `（不可能发 null）、自承可空而必发 ${emissions.presentBare} 处、判不了 ${emissions.presentOpaque} 处（判不了不算通过）`
+        + `、定位不到构造点 ${emissions.presentUnlocated} 枚（这一枚今天没人判）`)
+      // 认null helper 的按声明体那一支单独打印：它今天认出几枚是可数的，认出 0 枚就该红（见 PRESENT_HELPER_SCAN_EMPTY）
+      console.log(`[check-contract-sync]   按声明体认可空的 helper ${emissions.nullableHelpers.length} 枚：`
+        + `${emissions.nullableHelpers.join(', ')}（必发格里由它们供值 ${emissions.presentViaNullableHelper} 处）`)
+      if (listEmit) {
+        for (const note of emissions.presentNotes) {
+          console.log(`[check-contract-sync]   · 提示 ${note}`)
+        }
+        for (const note of emissions.gapShapeNotes) {
+          console.log(`[check-contract-sync]   · 提示 ${note}`)
+        }
+      } else if (emissions.presentNotes.length + emissions.gapShapeNotes.length > 0) {
+        console.log(`[check-contract-sync]   （另有 ${emissions.presentNotes.length} 条"判不了"提示与 `
+          + `${emissions.gapShapeNotes.length} 条"登记不发但形状在场"提示，--list-emit 展开；两条都不计入通过）`)
       }
       if (listEmit) {
         for (const row of emissions.table) {

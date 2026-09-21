@@ -25,4 +25,28 @@ public final class V2Wire {
     public static String tenant(Long tenantId) {
         return tenantId == null ? null : Long.toString(tenantId);
     }
+
+    /**
+     * 契约 {@code Rating.scoreBps} 的口径：评分 ×1000 的整数（4.5 → 4500），禁止浮点上线。
+     *
+     * <p>放在这里而不是各控制器各写一遍：评价列表走通用读模型、处置详情走领域对象，两条路都在发同一枚
+     * 契约格，倍数写岔过一次（×10000 那条把 4.5 星发成 45000，越过契约的 {@code maximum: 10000}，
+     * 前端 {@code formatBps(x, 1000)} 就把它显示成 45.0 分）。值域闸判得出"越界没有"，判不出"两处同不同"。
+     */
+    public static Long scoreBps(java.math.BigDecimal score) {
+        return score == null ? null
+                : score.movePointRight(3).stripTrailingZeros().longValueExact();
+    }
+
+    /**
+     * 契约 {@code Course.creditBps} 的口径：学分 ×100 的整数（3.50 → 350），禁止小数上线。
+     *
+     * <p>与 {@link #scoreBps} 同族、同一理由：列是 {@code DECIMAL(4,2) NULL}，契约写的是
+     * {@code 学分×100 / maximum: 2000}，而这一度按 ×10000 折——"基点"那个说法是交付层自造的，
+     * 契约里没有那一句话，于是 3.00 学分的课在页面上读成 300.0（前端 {@code formatBps(x, 100)}
+     * 与它的样例都是 ×100）。
+     */
+    public static Integer creditBps(java.math.BigDecimal credit) {
+        return credit == null ? null : credit.movePointRight(2).stripTrailingZeros().intValueExact();
+    }
 }

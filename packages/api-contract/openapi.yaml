@@ -4368,7 +4368,7 @@ components:
     # ---------- 管理端 ----------
     AdminContentRecord:
       type: object
-      required: [contentId, tenantId, kind, state, submittedAt, pinned, collapsed]
+      required: [contentId, tenantId, kind, state, pinned, collapsed]
       additionalProperties: false
       properties:
         contentId: { $ref: '#/components/schemas/UuidV7' }
@@ -4383,7 +4383,7 @@ components:
         boardId: { $ref: '#/components/schemas/UuidV7' }
         reportedCount: { type: integer, format: int64, minimum: 0 }
         bodyVisibleToReviewer: { type: boolean }
-        submittedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        submittedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: "事实列是 V22 加的 content.submitted_at DATETIME(6) NULL：该列落地之前的历史行没有这个事实，所以不在 required 里（页面按「未记录」读，不是按 0 时刻读）" }
         reviewedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     AdminContentListResponse:
       type: object
@@ -4523,7 +4523,7 @@ components:
         sortIndex: { type: integer, minimum: 0, maximum: 10000 }
     Announcement:
       type: object
-      required: [id, title, state, publishedAt]
+      required: [id, title, state]
       additionalProperties: false
       properties:
         id: { $ref: '#/components/schemas/UuidV7' }
@@ -4533,7 +4533,7 @@ components:
         state: { $ref: '#/components/schemas/AdminAnnouncementState' }
         audience: { type: string, enum: [ALL, VERIFIED_ONLY, BOARD_ONLY], default: ALL }
         version: { type: integer, format: int64 }
-        publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: "事实列是 announcement.publish_at DATETIME(6) NULL——DRAFT（含 publishImmediately=false 那条路）没有发布时刻，所以这一格不在 required 里：写成必发等于要求服务端替一条没发生过的事出时间戳" }
         offlineAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     AnnouncementListResponse:
       type: object

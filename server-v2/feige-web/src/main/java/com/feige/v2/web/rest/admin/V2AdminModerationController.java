@@ -270,13 +270,12 @@ public class V2AdminModerationController {
         return new RatingView(rating.id().value(), V2Wire.tenant(rating.tenantId()),
                 AdminStateVocabulary.requireEmitted("Rating.targetType", "COURSE", rating.id()),
                 rating.courseId().value(),
-                rating.accountId().value(), scoreBps(rating.score()), rating.comment(),
+                rating.accountId().value(),
+                // course_rating.score 是 NOT NULL：折算不出值只能说明领域对象没带上这一格，不能省键
+                AdminStateVocabulary.requirePresent("Rating.scoreBps",
+                        V2Wire.scoreBps(rating.score()), rating.id()),
+                rating.comment(),
                 AdminStateVocabulary.requireEmitted("Rating.state", rating.state(), rating.id()),
                 rating.createdAt());
-    }
-
-    /** 契约口径：{@code scoreBps = 评分×1000} 的整数表示（5.0 → 5000），禁止浮点。 */
-    private static Long scoreBps(BigDecimal score) {
-        return score == null ? null : score.movePointRight(3).stripTrailingZeros().longValueExact();
     }
 }

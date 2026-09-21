@@ -1135,4 +1135,62 @@ class AdminReadModelIT {
         return id;
     }
 
+    /**
+     * 评分折算的输入面：读模型交上来的 {@code score} 到底是一串什么，决定交付层 ×1000 之后是 4500
+     * 还是当场抛（{@code longValueExact} 剩着小数位就抛）。
+     *
+     * <p>为什么这一格要在真库上钉：契约说 {@code scoreBps = 评分×1000}（{@code maximum: 10000}），而列表
+     * 那条路一度按 ×10000 折（§76 追出来的口径漂移：同一枚契约格在两条路上差 10 倍）。mock 台架验得出
+     * 算法，验不出 {@code DECIMAL(3,1)} 经 JDBC 回来的<b>字符串形状</b>——而算法吃的正是那串字符。
+     */
+    @Test
+    @DisplayName("course_rating.score 经真库回来是 \"4.5\"，喂进交付层那一枚折算得 4500")
+    void ratingScoreColumnFeedsTheContractScaleExactly() {
+        PublicId ratingId = insertRating("4.5");
+
+        AdminRow row = onlyRow(read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "rating",
+                null, 200, AdminReadGateway.AdminFilter.none()).items(), ratingId);
+        assertThat(field(row, "score")).as("列上的标度原样交上来，交付层不猜").isEqualTo("4.5");
+        assertThat(com.feige.v2.web.rest.V2Wire.scoreBps(new java.math.BigDecimal(field(row, "score"))))
+                .as("契约口径：4.5 星 ⇒ 4500，列表与处置详情共用这一枚折算").isEqualTo(4500L);
+    }
+
+    /** 一行评价：{@code uk_rating(course_id, account_id)} 要求逐次换主体，score 用字符串以钉住列上标度。 */
+    private static PublicId insertRating(String score) {
+        PublicId id = PublicId.random();
+        jdbc.update("INSERT INTO course_rating (id, tenant_id, course_id, account_id, score, state, created_at,"
+                        + " version) VALUES (?, ?, ?, ?, ?, 'PUBLISHED', ?, 1)",
+                bytes(id), TENANT, bytes(PublicId.random()), bytes(PublicId.random()),
+                new java.math.BigDecimal(score), utc(T0));
+        return id;
+    }
+
+    /**
+     * 学分那一格与评分同族，而且这一枚列还可为 NULL：读模型交上来的必须是列的原样标度（{@code "3.50"}），
+     * 交付层再按契约 ×100；没填的那一行则交 null 上来，由交付层把整格省掉——那是一句合法的话。
+     */
+    @Test
+    @DisplayName("course.credit 经真库回来是 \"3.50\" ⇒ 折算 350；列没填 ⇒ 交上来就是 null 而不是 0")
+    void courseCreditColumnFeedsTheContractScaleAndAllowsSilence() {
+        PublicId filled = insertCourseWithCredit("CS-76-A", "3.50");
+        PublicId unfilled = insertCourseWithCredit("CS-76-B", null);
+
+        List<AdminRow> rows = read.list(AdminReadGateway.TenantScoped.self(TENANT, OPERATOR), "course",
+                null, 200, AdminReadGateway.AdminFilter.none()).items();
+        assertThat(field(onlyRow(rows, filled), "credit")).as("列上的标度原样交上来").isEqualTo("3.50");
+        assertThat(com.feige.v2.web.rest.V2Wire.creditBps(new java.math.BigDecimal(field(onlyRow(rows, filled), "credit"))))
+                .as("契约口径：3.50 学分 ⇒ 350（前端 formatBps(x, 100) 读成 3.5）").isEqualTo(350);
+        assertThat(field(onlyRow(rows, unfilled), "credit"))
+                .as("NULL 就是 NULL：交付层据此省略整格，而不是替没填的课出 0 学分").isNull();
+    }
+
+    private static PublicId insertCourseWithCredit(String code, String credit) {
+        PublicId id = PublicId.random();
+        jdbc.update("INSERT INTO course (id, tenant_id, code, name, credit, source, version, created_at)"
+                        + " VALUES (?, ?, ?, ?, ?, 'MANUAL', 1, ?)",
+                bytes(id), TENANT, code, "学分口径用例",
+                credit == null ? null : new java.math.BigDecimal(credit), utc(T0));
+        return id;
+    }
+
 }

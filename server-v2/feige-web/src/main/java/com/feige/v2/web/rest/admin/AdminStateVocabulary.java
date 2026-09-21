@@ -321,6 +321,28 @@ public final class AdminStateVocabulary {
     }
 
     /**
+     * 必发格的<b>到场</b>闸（与值域无关的那一格）：契约写进 {@code required} 的每一格都必须带着值出去。
+     *
+     * <p>为什么列是 {@code NOT NULL} 还要在这一格设闸：发射点写的是 {@code field(row, "x")} 这种
+     * <b>自承可空</b>的读法，而它读到 null 只有两种可能——读模型的投影没配这一列（subject 走错表、
+     * 列改了名而读名没跟上），或者这一行根本不归这条投影管。两种都是"读模型在说谎"，
+     * 都不是"这一格没有"。把 null 交给序列化只会让 {@code non_null} 整键省掉，
+     * 于是响应体自己就违约，而页面按契约建的类型读到一个 {@code undefined}
+     * （§75 那枚 {@code author:{authorId}} 空壳就是这个形状被真库 IT 抓出来的）。
+     *
+     * <p>反过来那两格（{@code Announcement.publishedAt}、{@code AdminContentRecord.submittedAt}）
+     * <b>不该</b>接这一闸：它们的事实列本来就是 {@code NULL}（没有发布时刻的 DRAFT、V22 之前的历史行），
+     * 要改的是契约的 required 清单，而不是替一条没发生过的事出时间戳。
+     */
+    public static <T> T requirePresent(String cell, T raw, com.feige.v2.kernel.id.PublicId rowId) {
+        if (raw == null) {
+            throw ErrorCode.INTERNAL_ERROR.of(cellName(cell) + "是契约声明必发的格，但读模型没有交出值（行 "
+                    + rowId + "）：投影缺这一列、subject 走错表或列改了名，都不能当成\"这一格没有\"发出去");
+        }
+        return raw;
+    }
+
+    /**
      * 可选格（契约没写进 {@code required}）的下发闸：域外的值<b>省略</b>。
      *
      * <p>与必发格分开是因为契约自己就允许这两格说不一样多的话：可选格缺席是一句合法的话，

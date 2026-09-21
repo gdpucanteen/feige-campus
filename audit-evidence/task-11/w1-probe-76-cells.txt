@@ -1,0 +1,69 @@
+# §76 分母对账：门禁第三刀访问的格清单，与独立探针算出的契约分母是否同一批格。
+# 三个读数：HEAD 契约 + 当前 Java（隔离树）= 62 枚；当前树探针 = 60 枚；当前树门禁 = 60 枚。
+# 两份 60 的清单逐格 diff 为空；62 与 60 的差集正好是本轮从 required 拿掉的那两枚谎报格。
+#
+## HEAD 契约下探针多出来的格（当前树已不在 required 里）
+- AdminContentRecord.submittedAt
+- Announcement.publishedAt
+#
+## 当前树：门禁第三刀访问的 60 枚（探针独立算出的同一批，diff 为空）
+  Activity.endsAt
+  Activity.id
+  Activity.startsAt
+  Activity.title
+  AdminActionReceipt.action
+  AdminActionReceipt.auditLogId
+  AdminActionReceipt.occurredAt
+  AdminActionReceipt.receiptId
+  AdminContentRecord.collapsed
+  AdminContentRecord.contentId
+  AdminContentRecord.pinned
+  AdminContentRecord.tenantId
+  AdminOrderRecord.amountMinor
+  AdminOrderRecord.createdAt
+  AdminOrderRecord.currency
+  AdminOrderRecord.orderId
+  AdminOrderRecord.tenantId
+  AdminStatsOverview.generatedAt
+  AdminStatsOverview.rangeDays
+  AdminStatsOverview.tenantId
+  AdminStatsOverview.totals
+  AdminUserRecord.registeredAt
+  AdminUserRecord.tenantId
+  AdminUserRecord.userId
+  Announcement.id
+  Announcement.title
+  AuditLog.action
+  AuditLog.actorId
+  AuditLog.id
+  AuditLog.occurredAt
+  AuthorSnapshotPublic.authorId
+  AuthorSnapshotPublic.handle
+  Board.id
+  Board.name
+  Board.sortIndex
+  Course.code
+  Course.id
+  Course.name
+  CourseImportReceipt.jobId
+  CourseImportReceipt.totalRows
+  ExportJob.jobId
+  ExportJob.resource
+  Feedback.createdAt
+  Feedback.id
+  PageReleaseReceipt.id
+  PageReleaseReceipt.pageId
+  PageReleaseReceipt.revision
+  PageTemplate.id
+  PageTemplate.key
+  PageTemplate.version
+  Rating.createdAt
+  Rating.id
+  Rating.scoreBps
+  Rating.targetId
+  SchoolAccessPolicy.policyVersion
+  SchoolAccessPolicy.tenantId
+  SchoolAccessPolicy.updatedAt
+  StatMetrics.currency
+  StudentVerification.id
+  StudentVerification.submittedAt

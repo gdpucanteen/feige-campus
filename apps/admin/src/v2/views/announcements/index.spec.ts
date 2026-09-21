@@ -105,7 +105,8 @@ describe('公告管理页（V2）', () => {
   })
 
   it('存为草稿：publishImmediately=false 原样发送，文案不谎称已发布', async () => {
-    mockAdminApi.createAnnouncement.mockResolvedValue(row({ state: 'DRAFT', publishedAt: undefined as unknown as string }))
+    // §76 起契约不再声称 publishedAt 必发，所以这里不必再 as unknown as string 绕过类型
+    mockAdminApi.createAnnouncement.mockResolvedValue(row({ state: 'DRAFT', publishedAt: undefined }))
     const wrapper = await mountPage()
     wrapper.vm.openCreate()
     wrapper.vm.form.title = '待文案复核的公告'
