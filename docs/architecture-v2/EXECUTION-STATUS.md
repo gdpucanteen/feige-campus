@@ -806,8 +806,12 @@ Maven 3.9.16 `-o`）。§21 那句"本轮未重跑"按原样留着不涂改，�
   全文与范围划分见 `docs/evidence/VC-175/monitoring-exporter-blind.txt`（关键的一条是：这台机器上
   V1 主栈根本没跑，所以本条主张的是机制与"仓库对 my.cnf 缺失无判据"，**不是**"生产是瞎的"）。
   处置建议两条都写在 X-19，归属监控域/L6，`docker/monitoring/**` 不在 L8 可写清单，我没动。
-- **本轮复跑**：被改的 md/txt 全部 valid UTF-8、无 BOM、U+FFFD=0；表块列数自洽
-  （判据先做变异自证：注入多一列能点名 8 行，所以这个"OK"不是恒真的）；
+- **本轮复跑**：被改的 md/txt 全部编码合格、表块列数自洽 —— 而且这两条判据本轮**进了仓库**，
+  不再是"跑完就删的一次性脚本"（这正是本轮主题本身，拿它要求我自己）：
+  `node docs/evidence/VC-175/audit-table-cells.mjs --selftest`（3 类样本：干净表 / 多一列 /
+  转义竖线不误报 —— 第三条是防"判据过窄变恒绿"的反向对照，全过）、
+  `node docs/evidence/VC-175/audit-doc-encoding.cjs --selftest`（5 类：非法 UTF-8 字节 / BOM /
+  CRLF / 缺末换行 / 干净对照，全过）。两个工具的临时样本都写到系统 Temp，不落仓库树。
   `scripts/v2/**` 那 6 条门禁逐条记 exit code（"6 条"与 `check-gate-runtime --selftest` 自报的
   "施加判据的门禁 6 个"同口径；该目录第 7 个文件 `v1-blast-radius.mjs` 是计数工具，不算门禁）——
   **4 条 exit 0**
