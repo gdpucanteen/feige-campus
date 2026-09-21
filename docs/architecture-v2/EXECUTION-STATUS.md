@@ -521,3 +521,62 @@ $ node scripts/v2/check-schema-catalog.mjs
   `mvn -o test -pl feige-web -am`（13 条变异 × 2 棵树，全部按预期转红）。**未重跑** reactor 全量、
   SpotBugs、`verify-deploy.ps1`、Testcontainers 真库 —— 上一次的全量读数（reactor 1576 tests / 0 failures、
   `BugInstance size is 0` × 11、staging 60 PASS / 0 FAIL）仍是当前有效读数。**B-3（进程级证据）与 B-4（staging/生产）本轮依然未关。**
+
+
+## 21. 2026-09-21 L8 第五轮（B-3 关闭）：V2 第一次真起进程，三个"静态全绿"的交付面缺陷当天现形
+
+前四轮都在同一棵静态树里质疑判据取数；这一轮换手段：**把 docker-v2 真起起来、把 jar 真跑起来**，
+让每条声明被真消费者读一次。读数见 `docs/evidence/VC-175/b3-real-process.md`（含运行身份）。
+
+- **进程真的起来了**：`Started FeigeV2Application in 5.123 seconds`，prod profile、真 MySQL 8.4.11 +
+  Redis 7.4 + RabbitMQ 3.13。Flyway 对全新库跑完 **23 条**，库内 `information_schema` 数到 **111 张表**，
+  `failed_rows=0`。顺带把 §1 里"字典序 head"的隐患打成实测事实：`head_by_installed_rank=23` 而
+  `MAX(version)='9'` —— A3 那条变异不是假想敌。
+- **三道闸门与两条判据逐状态验证**：426（无头 / 1.9.9 / 非法值 → 拒；`2.0.0-beta` 与 `2.0.0` 同版 → 放行）、
+  429（capacity=5 的 login 档：桶跨请求形状累计，第 4 次命中，带 `Retry-After: 11`）、
+  停写（闸门文件热改 6 个状态：false/缺失/垃圾值 → 503 WRITE_FROZEN，`true`/` TRUE\n` → 放行，
+  ready 始终 200 只翻 `writeFrozen`，回调不被停写拦）。两条判据的响应与本轮新写进契约的视图逐字段对齐。
+- **缺陷 1（MySQL）**：建账号脚本的认证探测用了 `mysqladmin ping` —— 它判"有没有应答"，认证被拒也 exit 0
+  ⇒ 恒真 ⇒ 1045 ⇒ 容器被自己打死 ⇒ `restart: unless-stopped` 拉起第二次 ⇒ 第二次不再执行 initdb.d ⇒
+  四个账号永久缺失且一路 healthy（`RestartCount=1` 是唯一物证）。改成真查询探测 + 回读
+  `mysql.user`/`mysql.db` 断言，并把"最小权限"补成双向证据（app 读 `mysql.user`、ro 建表都被 1142 拒）。
+- **缺陷 2（RabbitMQ）**：`load_definitions` 一生效 broker 就跳过默认账号播种（日志原话
+  "Will not seed default virtual host and user…"），而仓库定义刻意不含 users ⇒ 零用户 ⇒ 后端
+  `PLAIN login refused` ⇒ readiness 里 rabbit DOWN ⇒ `/api/v2/health/ready` 恒 503 ⇒ 切换第 5 步永不放行。
+  修法：拓扑与账号两份定义共置目录（`10-topology.json` 绑仓库文件、`20-users.json` 由一次性服务渲染）。
+  渲染器第一版也被自己的回读拦住（root 写 0600 而节点跑 uid=100 ⇒ BOOT FAILED）——那条失败路径是响的。
+- **缺陷 3（配置缺省值指向不存在的名字）**：`feige_app` / `feige` 两个缺省用户名、`serverTimezone=UTC`
+  这一条孤例。已对齐；`RSA_PRIVATE_KEY` 在 V2 **无任何消费方**（以非法值注入并成功签发为证）只登记，见 X-14。
+- **判据本身也被测到一处**：`/api/v2/health/migrations` 恒 503 `NO_FLYWAY_ENDPOINT` —— 装配依赖
+  自动配置的 `FlywayEndpoint`，而它带 `@ConditionalOnAvailableEndpoint`、交付清单的 exposure 不含 flyway。
+  **更糟的是既有单测把这件事钉成了契约**（`V2WebConfigurationWiringTest` 原断言"端点缺席时报
+  NO_FLYWAY_ENDPOINT 且照样起得来"，26 条相关用例全绿）。改为装配处自构端点，原因码退役，
+  新增 `judgeSurvivesShippedExposureList` 把"清单不含 flyway"与"判据仍可用"钉在一起，并配 A12 变异。
+- **契约侧**：两条切换判据进 openapi（免 token、免版本头、5xx 仍回视图），豁免清单改成**双向**断言
+  （只允许清单内偏离；清单里的名字不再偏离时也报红）。A7/A10 变异重锚 + 新增 A12，`mutate-VC-175.mjs` 14/14 被检出（探针失效/未还原 0）。
+- **新门禁 `check-gate-runtime.mjs`**（G0..G4）：把"门禁跑不跑得起来"变成机器判据。它的夹具原先不带
+  `on:`，于是解析器把 `push/pull_request/workflow_dispatch` 当成作业（真仓分母 8 vs 实际 5）而 11 条
+  坏样本用例全绿 —— 判据自己的分母失真正是它要防的事，故补"分母自检"一条；当前 14 条自证全过。真跑点名 6 条（见下条 X-15），
+  所以先不接进 `ci-v2.yml`（接上即红），豁免理由写在 `MANUAL_ONLY_WITH_REASON` 里。
+- **观测面的诚实化**：`v2-alerts.yml` 里 7 条告警引用的指标在 V2 无生产者（另 6 条只在看板里），
+  已在规则文件里**就地标注"当前不会触发"**并加文件头说明 —— 门禁 C6 早就知道（`unregisteredReferenced=13`），
+  但只有翻 OBSERVABILITY.md 第 7 节的人才看得见；值班读的是 rules 文件。
+- **更正 §20 里我自己的一处过度声明**：那一节写"`node v22.18.0` 下 8 个 node 入口全部 exit 0
+  （… `check-schema-catalog` / `assert-v2-only` / … 四条自证）"。**其中两条根本没有 `--selftest` 实现**：
+  `check-schema-catalog` 与 `assert-v2-only` 收到这个参数时被当成普通运行（实测：带不带该参数
+  **输出逐字节相同**、exit 都是 0 —— 它们只是把正常检查又跑了一遍并通过了）。所以那一句里的"自证"
+  对这两条不成立，"exit 0" 是空旗标造成的假绿 —— 与本仓 `check:gate-selftest` 要防的是同一件事，
+  而我自己的台账踩了一次。真实情况：`verify-import-parity`（16 坏样本 + 2 干净样本）、
+  `v1-blast-radius`、`check-metrics-contract`（30 项）、`check-gate-runtime`（14 项）**有**自证；
+  `check-schema-catalog`、`check-contract-sync`、`assert-v2-only` **没有**。
+  本轮把新门禁 G3 的覆盖面从 `check-*` 扩到 `check|assert|verify-*`，并把"有没有自证"的判据
+  从"字符串里出现过 `--selftest`"改成"**是否解析这个参数**"——`assert-v2-only` 那处出现是它
+  豁免清单里描述别的脚本夹具的文案，按旧写法会被判成"有自证但 CI 没跑"（错的），而且这条
+  判别差异正是上一段假绿的来源。配套加一条自证用例（夹具 GOOD_BETA 去掉 argv 解析、只留文案），
+  14 条自证全过；真跑点名 6 条（5 个文件，verify-import-parity 同时中 G2/G3），已在 X-15 归口。
+- **顺带一个会被误读成漂移的数**：`check-schema-catalog` 报 `tables=110`，而
+  `information_schema.tables` 数到 111 —— 多的那一张是 `flyway_schema_history`（不是业务表）。
+- **没跑什么（如实）**：`--profile mysql-ha` 整链（副本脚本改完没跑，replicator 账号已实测建出）；
+  outbox→rabbit 真投递（要业务事件）；backup 产物链；k8s-v2 形态；ES profile；429 的多副本共享扣桶。
+  本轮改了 Java 生产码 2 个文件 + 测试 2 个文件，跑了 `mvn -pl feige-web -am test`（4 个类 26 例全绿）与
+  重新打包；**reactor 全量 `verify -Pci` 本轮未重跑**（下一次提交前补）。**B-4（staging/生产）仍未关。**
