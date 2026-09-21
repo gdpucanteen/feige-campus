@@ -78,14 +78,18 @@ const CASES = [
     },
     {
         name: '回退（旧服务端不认新语法，第二种写法能给行；GTID 为空）',
-        // 这条的形状在真 8.4 上**不成立**：8.4 已把 `SHOW MASTER STATUS` 整个删掉（实测 1064），
-        // 所以认不了新语法的只能是 ≤8.0 的服务端；真 8.4 上"两种写法都失败"的落盘形状
-        // （binlog_file=unavailable + WARN）由 §5 的容器实跑 R1 给出，不靠这里推断。
+        // 这条形状**不是假设**：2026-09-21 在真 MySQL 8.0.21（私有容器）上实测——
+        //   `SHOW BINARY LOG STATUS` ⇒ rc=1、ERROR 1064 …near 'LOG STATUS'（这台不认）
+        //   `SHOW MASTER STATUS`     ⇒ rc=0、`binlog.000002` / `156`（这台认）
+        //   `SELECT @@global.gtid_executed` ⇒ rc=0、**一行空值**（gtid_mode=OFF）
+        // 三个值都照真库读数落进桩里。对照 §5 R1：8.4.11 上恰好相反（认新的、不认旧的），
+        // 所以"第一条失败 + 第二条成功"只在**足够旧**的库上出现；分水岭具体在哪个小版本
+        // 我没查官方变更记录，能主张的只有"8.0.21 这样、8.4.11 那样"两个实测点。
         stub: 'mysql() { case "$*" in\n'
             + "  *CONCAT*) printf 'gtid=\\n'; return 0;;\n"
             + "  *gtid_executed*) printf '\\n'; return 0;;\n"
             + "  *\"SHOW BINARY LOG STATUS;\"*) printf 'ERROR 1064\\n' >&2; return 1;;\n"
-            + "  *\"SHOW MASTER STATUS;\"*) printf 'mysql-bin.000007\\t154\\t\\t\\t\\n'; return 0;;\n"
+            + "  *\"SHOW MASTER STATUS;\"*) printf 'binlog.000002\\t156\\t\\t\\t\\n'; return 0;;\n"
             + '  *) return 0;;\n'
             + 'esac; }',
         expectGtid: 'none', expectBinlog: 'row',
