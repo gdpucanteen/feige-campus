@@ -21,8 +21,8 @@ const inFlight = execFileSync('git', ['-C', MAIN, 'status', '--porcelain'], { en
 const stab = fs.readFileSync(path.join(__dirname, 'gate-3x-stability.txt'), 'utf8')
 const segSame = (stab.match(/三段 sha 前 10 位：([0-9a-f]{10}) \/ \1 \/ \1/) || [])[1]
 const selfDenom = fs.readFileSync(path.join(__dirname, 'selftest.txt'), 'utf8').match(/\[selftest\] 分母：(\d+) 条样本.*?实跑 (\d+) 条｜未达期望 (\d+) 条/).slice(1)
-// 变异分母从产物的**逐项打印行**数出来，不从"分母：52 项"那一行读：
-// 那一句只有"一趟全量"的跑法才有，而 §二十三 起 52 项是分 6 批串跑再机器装配的（每批自报 10/10/…项）。
+// 变异分母从产物的**逐项打印行**数出来，不从"分母：N 项"那一行读：
+// 那一句只有"一趟全量"的跑法才有，而 §二十三 起全量是分多批串跑再机器装配的（每批自报 10/10/…项）。
 // 所以这里要的是"并集里有多少枚不同的判据"，并且必须看到装配脚本那句"缺项 0｜意外 id 0"。
 const mt = fs.readFileSync(path.join(__dirname, 'mutation-check.txt'), 'utf8')
 // 逐项行的形状是 `✔ <id>｜<读数…>` —— 先按全字段取 id，再判它属于哪一类（早先用一个正则想一次做完，
@@ -37,7 +37,15 @@ const ids = new Set(mt.split('\n')
   .filter(Boolean))
 const mutantCount = [...ids].filter((x) => /^M\d+$/.test(x)).length
 if (!ids.has('L0-load-proof') || !ids.has('C1-cli-alias')) throw new Error(`加载证明/CLI 别名判据的打印行没齐：${[...ids].join(',')}`)
-if (mutantCount !== 50) throw new Error(`变异判据并集只有 ${mutantCount} 枚（要求 50 枚 M1–M50）`)
+// 要求多少枚变异**从探针自己派生**（与 assemble-mutation-check.cjs 同一口径）：
+// 钉死成 50 的那一版，在探针补到 M51+ 的那一刻就把"少跑一批"读成"产物不合格"或反过来说成"齐全"。
+const HARNESS_IDS = [...new Set([...fs.readFileSync(path.join(__dirname, 'mutate-VC-160.mjs'), 'utf8')
+  .replace(/\r\n/g, '\n').matchAll(/^ {4}id: '(M\d+)-/gm)].map((m) => m[1]))]
+  .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
+if (HARNESS_IDS.length === 0) throw new Error('探针里一条 id: M.. 的声明都没读到 ⇒ 派生口径变了，先修这里')
+if (mutantCount !== HARNESS_IDS.length) {
+  throw new Error(`变异判据并集只有 ${mutantCount} 枚，而探针在册 ${HARNESS_IDS.length} 枚（M1–${HARNESS_IDS[HARNESS_IDS.length - 1]}）⇒ 有批次没进这份证据`)
+}
 if (!/缺项 0｜意外 id 0/.test(mt)) throw new Error('产物里没有装配脚本那句"缺项 0｜意外 id 0"的汇总 ⇒ 它不是 assemble-mutation-check.cjs 产出的')
 const mutDenom = [String(ids.size), String(mutantCount), String(mutantCount)]
 const cov = fs.readFileSync(path.join(__dirname, 'rule-coverage.txt'), 'utf8').match(/会响的判据 (\d+) 枚｜被样本点过名 (\d+) 枚｜孤儿 (\d+) 枚/)

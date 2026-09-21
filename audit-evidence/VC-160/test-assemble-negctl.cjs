@@ -8,13 +8,31 @@ const path = require('path')
 const { spawnSync } = require('child_process')
 
 const SRC = path.join(__dirname, 'assemble-mutation-check.cjs')
+const HARNESS = path.join(__dirname, 'mutate-VC-160.mjs')
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc160-assemble-neg-'))
 fs.copyFileSync(SRC, path.join(dir, 'assemble-mutation-check.cjs'))
+// 装配脚本现在**从探针现派生期望集** ⇒ 临时目录里没有那份探针，它连自己的分母都无从算起。
+// 这条复制也是 N10 能动刀子的前提（把 M70 改成 M700 ⇒ 编号不连续的守卫必须响）。
+fs.copyFileSync(HARNESS, path.join(dir, 'mutate-VC-160.mjs'))
 
 // 注意：node 内部的 '/tmp/…' 会解析成 C:\tmp，而 git-bash 的 /tmp 是 %TEMP% ⇒ 一律走 os.tmpdir()
-const real = (n) => fs.readFileSync(path.join(os.tmpdir(), n), 'utf8')
-const B = [1, 2, 3, 4, 5, 6].map((i) => real(`hb${i}.txt`))
+// 批次文件：argv 给了就用 argv，否则把 %TEMP% 里的 hb<数字>.txt 全收（上一版写死 6 个文件名，
+// 而批次个数随分母长；写死的那版在下一轮一开始就会以"读不到文件"的形式自毁）。
+const fromArgv = process.argv.slice(2)
+const names = fromArgv.length > 0
+  ? fromArgv
+  : fs.readdirSync(os.tmpdir()).filter((n) => /^hb\d+\.txt$/.test(n))
+    .sort((a, b) => Number(a.slice(2, -4)) - Number(b.slice(2, -4))).map((n) => path.join(os.tmpdir(), n))
+if (names.length < 2) throw new Error(`批次文件只有 ${names.length} 个（要求 ≥2，N9 的跨批重复要有两批才造得出来）⇒ 控制用例无意义`)
+const B = names.map((n) => fs.readFileSync(path.isAbsolute(n) ? n : path.join(os.tmpdir(), n), 'utf8'))
 if (B.some((t) => !t.trim())) throw new Error('批次文件读不到 ⇒ 控制用例无意义')
+
+/** 探针里现有的变异编号（与装配脚本同一口径现派生，不抄 M50 这个旧数）。 */
+const MUTANT_NUMS = [...new Set([...fs.readFileSync(HARNESS, 'utf8').replace(/\r\n/g, '\n')
+  .matchAll(/^ {4}id: '(M\d+)-/gm)].map((m) => Number(m[1].slice(1))))].sort((a, b) => a - b)
+const LAST_M = MUTANT_NUMS[MUTANT_NUMS.length - 1]
+if (MUTANT_NUMS.length < 50) throw new Error(`探针里只读到 ${MUTANT_NUMS.length} 条变异编号 ⇒ 派生口径不对，用例失去意义`)
+
 
 const write = (name, text, derivedFrom) => {
   // 负向控制自己的"变异"必须先证明自己真的改到了字节 —— 否则它会以"判据没拦住"的形式骗人
@@ -48,14 +66,22 @@ const cases = [
     args: () => { const p = plain(); p[2] = write('x2.txt', B[2].replace('未达期望 0 项', '未达期望 1 项'), B[2]); return p },
   },
   {
-    name: 'N4-并集缺 M50（拿分批冒充全量）',
+    name: `N4-并集缺 M${LAST_M}（拿分批冒充全量）`,
     needle: '缺逐项打印行',
-    args: () => { const p = plain(); p[5] = write('x5.txt', B[5].replace(/^✔ M50-[^\n]*(?:\n {6}✘ [^\n]*){1,2}/gm, ''), B[5]); return p },
+    args: () => {
+      const last = B.length - 1
+      // ✔ 行后面跟着的是"该趟 selftest 报的 ✘ 样本行"（检测到变异才会打印），条数随样本而变 ⇒ 用 `*`
+      const re = new RegExp(`^✔ M${LAST_M}-[^\\n]*(?:\\n {6}✘ [^\\n]*)*`, 'm')
+      if (!re.test(B[last])) throw new Error(`M${LAST_M} 不在最后一批里 ⇒ 分批边界变了，N4 无从下手`)
+      const p = plain()
+      p[last] = write(`x${last}.txt`, B[last].replace(re, ''), B[last])
+      return p
+    },
   },
   {
-    name: 'N5-冒出期望集外的判据 id',
+    name: `N5-冒出期望集外的判据 id（M${LAST_M + 1}）`,
     needle: '不在期望集里',
-    args: () => { const p = plain(); p[3] = write('x3.txt', `${B[3]}\n✔ M51-not-in-expected-set｜假造\n`, B[3]); return p },
+    args: () => { const p = plain(); p[3] = write('x3.txt', `${B[3]}\n✔ M${LAST_M + 1}-not-in-expected-set｜假造\n`, B[3]); return p },
   },
   {
     name: 'N6-同一枚 id 在一批里出现两次',
@@ -75,21 +101,35 @@ const cases = [
     },
   },
   {
-    name: 'N7---full 指的文件里没有"分母：52 项"',
+    name: `N7---full 指的文件里没有"分母：${MUTANT_NUMS.length + 2} 项"`,
     needle: '它不是一趟全量',
     args: () => [...plain(), '--full=' + write('notfull.txt', B[0], B[0] + 'x')],
   },
   {
-    name: 'N8-正向对照：真六批（不带 --full）必须装配成功',
+    name: `N8-正向对照：真 ${B.length} 批（不带 --full）必须装配成功`,
     needle: '',
     expectOk: true,
     args: () => plain(),
+  },
+  {
+    // 期望集现在**从探针现派生**，所以派生本身也要有反向对照：编号断一节 ⇒ 必须停，
+    // 否则"少一条变异"会被读成"分母本来就少一项"。
+    name: `N10-探针编号不连续（把 M${LAST_M} 改成 M${LAST_M}0）`,
+    needle: '变异编号不连续',
+    args: () => {
+      const hp = path.join(dir, 'mutate-VC-160.mjs')
+      const src = fs.readFileSync(hp, 'utf8')
+      write('mutate-VC-160.mjs', src.replace(new RegExp(`id: 'M${LAST_M}-`, 'g'), `id: 'M${LAST_M}0-`), src)
+      return plain()
+    },
+    after: () => fs.copyFileSync(HARNESS, path.join(dir, 'mutate-VC-160.mjs')),
   },
 ]
 
 let bad = 0
 for (const c of cases) {
   const r = spawnSync(process.execPath, [path.join(dir, 'assemble-mutation-check.cjs'), ...c.args()], { encoding: 'utf8' })
+  if (c.after) c.after()
   const msg = (r.stderr || '') + (r.stdout || '')
   const refused = c.expectOk ? r.status === 0 : r.status !== 0 && msg.includes(c.needle)
   if (!refused) bad++

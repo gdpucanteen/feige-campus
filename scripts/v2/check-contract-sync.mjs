@@ -2486,6 +2486,30 @@ function retuneConstant(dir, name, value) {
   writeFileSync(script, next)
 }
 
+/**
+ * 字符串常量的版本：把"管理端前缀"这类**写在门禁自己源码里**的尺子改坏。
+ * 与 `retuneConstant` 同一条规矩——声明必须在、改完必须真的不一样、锚点必须唯一，
+ * 否则这条样本就是一条与"永真"同形的装饰。
+ */
+function retuneString(dir, name, value) {
+  const script = scriptCopyOf(dir)
+  const src = readFileSync(script, 'utf8')
+  const anchor = new RegExp(`^const ${name} = ('[^']*')`, 'm')
+  const found = anchor.exec(src)
+  if (!found) throw new Error(`自证探针失效：夹具脚本里找不到字符串常量 ${name} 的声明行`)
+  // 数命中**不能用 split**：带捕获组的正则被 split 用时，捕获内容也会进数组，
+  // 于是"命中 1 次"读成 2 次 ⇒ 这条守卫把自己的样本判成"锚点不唯一"而停住（第一跑就是这么撞的）。
+  const hits = [...src.matchAll(new RegExp(anchor.source, 'gm'))].length
+  if (hits !== 1) {
+    throw new Error(`自证探针失效：常量 ${name} 的声明锚点在夹具脚本里命中 ${hits} 处（要求恰好 1）`)
+  }
+  if (found[1] === `'${value}'`) {
+    throw new Error(`自证探针失效：常量 ${name} 现值已是 '${value}' ⇒ 这条样本是空操作`)
+  }
+  writeFileSync(script, src.replace(anchor, () => `const ${name} = '${value}'`))
+  return { [name]: `'${found[1].slice(1, -1)}' → '${value}'` }
+}
+
 const MUTATIONS = {
   pristine: () => ({}),
   stripMappings(dir) {
@@ -2724,6 +2748,56 @@ function insertGapEntry(dir, entryLines, label) {
   const block = ['', ...entryLines, ''].join(eolOf(file))
   editFixture(file, 'const GAPS: CapabilityGap[] = [', `const GAPS: CapabilityGap[] = [${block}`, label)
   return { [label]: entryLines.find((line) => line.includes('key:'))?.trim() ?? '（没找到键行）' }
+}
+
+/**
+ * H 段的夹具锚点：登记表末条 `Map.entry("ExportJob.state", EXPORT_JOB_STATE));`。
+ * 从磁盘现取整行（含缩进）——抄死缩进的话，别人重排一次格式就把变异读成"命中 0 处 = 空操作"。
+ */
+function emittedTailLine(vocabSource) {
+  const m = /^[ \t]*Map\.entry\("ExportJob\.state", EXPORT_JOB_STATE\)\);$/m.exec(vocabSource)
+  if (!m) throw new Error('自证探针失效：夹具的出参登记表里找不到末条 ExportJob.state（锚点挪位了）')
+  return m[0]
+}
+
+/** 往 EMITTED 的 Map.ofEntries 里插一条登记（插在末条之前，`))` 仍由末条带着闭合）。 */
+function insertEmittedEntry(dir, cell, constant, label) {
+  const file = inFixture(dir, VOCABULARY_FILE)
+  const source = readFileSync(file, 'utf8')
+  const nl = eolOf(file)
+  const tail = emittedTailLine(source)
+  editFixture(file, tail, `            Map.entry("${cell}", ${constant}),${nl}${tail}`, label)
+  return { [label]: `Map.entry("${cell}", ${constant})` }
+}
+
+/** 摘掉 EMITTED 里的一条登记（连同它那一整行）。 */
+function dropEmittedEntry(dir, cell, label) {
+  const file = inFixture(dir, VOCABULARY_FILE)
+  const source = readFileSync(file, 'utf8')
+  const needle = new RegExp(`^[ \\t]*Map\\.entry\\("${cell.replace(/\./g, '\\.')}", \\w+\\),\\r?\\n`, 'm')
+  const hits = [...source.matchAll(new RegExp(needle.source, 'gm'))].length
+  if (hits !== 1) throw new Error(`自证探针失效：登记 "${cell}" 在夹具里命中 ${hits} 处（要求恰好 1）`)
+  writeFileSync(file, source.replace(needle, ''))
+  return { [label]: cell }
+}
+
+/**
+ * 往 rest/admin 里种一枚"只有 H 段的调用点扫描看得见"的探针：一个带 `requireEmitted(...)` 的普通类，
+ * **不带任何 `@*Mapping`** —— 塞进真控制器会同时改 B/C/D/E/G 的分母，而这一格要证的只是
+ * "发了却没登记的键"。夹具文件从不参与编译（与 `writeProbeController` 同一前提）。
+ */
+function writeAdminProbeCallsite(dir, cell, mode) {
+  const target = inFixture(dir, join(ADMIN_REST_DIR, 'Vc160ProbeEmissionCallsite.java'))
+  if (existsSync(target)) throw new Error(`自证探针失效：夹具里已经有 ${rel(target)}，样本不是幂等的`)
+  const call = mode === 'omit' ? 'emitOrOmit' : 'requireEmitted'
+  const source = ['package com.feige.v2.web.rest.admin;', '',
+    '/** 门禁自证探针文件：只存在于 --selftest 的夹具里，没有任何 @*Mapping。 */',
+    'final class Vc160ProbeEmissionCallsite {',
+    '    static String gate(String raw) {',
+    `        return AdminStateVocabulary.${call}("${cell}", raw, null);`,
+    '    }', '}', ''].join('\n')
+  writeFileSync(target, source)
+  return { 种入调用点: `${cell}（${call}）` }
 }
 
 const F_MUTATIONS = {
@@ -3017,6 +3091,168 @@ const G_MUTATIONS = {
     editFixture(f, `paths:${nl}`, `paths:${nl}${block}`, '插一条带查询参数而无人实现的管理端 GET 路由')
     return { 契约有参数而处理器不存在: 'GET /api/v2/admin/vc160-probe-unbacked#vc160Unbacked' }
   },
+  /**
+   * 处理器收了一枚**契约说不出来的**查询参数：B 段只按路径对账，这样的参数是一个没人审计过的输入面
+   * （客户端能传、Spring 会绑、生成的类型与前端下拉都不知道它存在）。动真处理器而不是种探针文件：
+   * 反向那一半扫的是"在册管理端路由上的声明"，种一条契约外路由会被 `contractParams` 那层直接跳过。
+   */
+  gParamUndocumented(dir) {
+    const file = inFixture(dir, ADMIN_READ_CONTROLLER)
+    const nl = eolOf(file)
+    const pad = '                                   '
+    const from = `${pad}@RequestParam(required = false) String keyword,${nl}${pad}HttpServletRequest request) {`
+    editFixture(file, from,
+      `${pad}@RequestParam(required = false) String keyword,${nl}${pad}@RequestParam(required = false) String vc160Undoc,${nl}${pad}HttpServletRequest request) {`,
+      '给 users() 加一枚契约里没有的查询参数')
+    return { 契约外查询参数: 'GET /api/v2/admin/users#vc160Undoc' }
+  },
+  /** URI 模板里有 `{id}` 而方法没绑它：那一段路径被静默忽略，任何 id 都拿到同一个结果。 */
+  gPathVarUnbound(dir) {
+    return writeProbeController(dir, 'PathVarUnbound', '/api/v2/admin/vc160-probe-pathvar-unbound',
+      ['@GetMapping("/{id}")', '    public String unbound() {', '      return "vc160 probe";', '    }'],
+      '模板里的 {id} 没有任何参数绑定它')
+  },
+  /** 绑了 `{id}` 却没有任何分量读它：路径里的这个 id 收了就丢，与"查询参数不参与查询"是同一格缺陷。 */
+  gPathVarUnused(dir) {
+    return writeProbeController(dir, 'PathVarUnused', '/api/v2/admin/vc160-probe-pathvar-unused',
+      ['@GetMapping("/{id}")', '    public String unused(@PathVariable String id) {', '      return "vc160 probe";', '    }'],
+      '绑定了 {id} 而方法体里不再引用它')
+  },
+  /** 绑了 `@PathVariable x` 而模板里没有那一段：Spring 解析不到占位符，真打过来是 500。 */
+  gPathVarNotInTemplate(dir) {
+    return writeProbeController(dir, 'PathVarStray', '/api/v2/admin/vc160-probe-pathvar-stray',
+      ['@GetMapping("/items")', '    public String stray(@PathVariable String id) {', '      return id;', '    }'],
+      '绑定了一枚模板里根本不存在的 {id}')
+  },
+  /** `@PathVariable` 连类型带标识符都没有：markers 与解析出的声明对不上账时必须响。 */
+  gPathVarDeclUnparseable(dir) {
+    return writeProbeController(dir, 'BarePathVariable', '/api/v2/vc160-probe-pathvar-decl',
+      ['@GetMapping("/items")', '    public String bare(@PathVariable) {', '      return "vc160 probe";', '    }'],
+      '一枚 @PathVariable 解析不出声明')
+  },
+  /**
+   * 反向那一半**空转**：管理端路由照旧判到（routes>0），而 handlers 里一条管理端处理器都没有 ⇒
+   * "0 条契约外参数"这个结论其实是"一条都没看"。
+   *
+   * 只摘 `rest/admin` 下的映射注解、不用 `stripMappings`：后者把全后端的注解一起摘掉，
+   * `handlers.size === 0` 会让整段在更早的地方就跳过，这条判据反而一次都跑不到。
+   */
+  gReverseEmpty(dir) {
+    let touched = 0
+    for (const file of walkJava(inFixture(dir, ADMIN_REST_DIR))) {
+      const src = readFileSync(file, 'utf8')
+      const next = src.replace(/@(Get|Post|Put|Patch|Delete|Request)Mapping\b(\([^)]*\))?/g, '')
+      if (next !== src) {
+        writeFileSync(file, next)
+        touched += 1
+      }
+    }
+    if (touched === 0) throw new Error('自证探针失效：rest/admin 下一条 @*Mapping 都没摘到 ⇒ 这条样本是空操作')
+    return { 摘除管理端映射注解: `${touched} 个文件` }
+  },
+}
+
+/**
+ * H 段（管理端出参值域闸）的夹具变异：`ba57e2c7` 一侧整段并进来时**一条承重样本都没有**。
+ *
+ * 三边各自都能单独断掉，所以每枚判据各占一刀：契约边（openapi.yaml）、登记边
+ * （AdminStateVocabulary.EMITTED）、调用点边（rest/admin 里的 requireEmitted/emitOrOmit）
+ * 加第四边"前端登记这一格不发"（capability.ts 的 field 类）。
+ * 判据本身一条没动 —— 这一段是 L8 写的，本块只补"它真的会响"的证据。
+ */
+const H_MUTATIONS = {
+  /** 200 响应 schema 从 $ref 退回内联对象：值域照旧声明着，可"行 schema 名 + 属性名"这个坐标没了 ⇒ 这一格从分母里消失。 */
+  inlineStatsResponseSchema(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, "              schema: { $ref: '#/components/schemas/AdminStatsOverview' }",
+      '              schema: { type: object, properties: { probeScope: { type: string, enum: [CURRENT_TENANT, PLATFORM] } } }',
+      '把 stats/overview 的 200 响应 schema 改成内联对象')
+    return { 响应行schema内联: 'GET /api/v2/admin/stats/overview → 无名内联对象' }
+  },
+  /** 管理端前缀写错（这一段注释里自己点名的失效方式）：契约侧一枚格都派生不出来 ⇒ 分母塌，不许读成"没有值域要判"。 */
+  bogusAdminScope(dir) {
+    return retuneString(dir, 'ADMIN_QUERY_SCOPE', '/api/v2/admin-probe-bogus/')
+  },
+  /** 出参登记表整个没了：H 段没有第二边。 */
+  deleteVocabulary(dir) {
+    const file = inFixture(dir, VOCABULARY_FILE)
+    if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(VOCABULARY_FILE)}，删不了`)
+    rmSync(file)
+    return { 删除出参登记表: rel(VOCABULARY_FILE) }
+  },
+  /** 登记表末条的 `))` 少一个右括号：`Map.ofEntries(...)` 的配对括号读不出来。 */
+  breakEmittedParens(dir) {
+    const file = inFixture(dir, VOCABULARY_FILE)
+    const tail = emittedTailLine(readFileSync(file, 'utf8'))
+    editFixture(file, tail, tail.replace(/\)\);$/, ');'), 'EMITTED 的 Map.ofEntries 少一个右括号')
+    return { 配对括号读不出: 'ExportJob.state 那行的 `))` → `)`' }
+  },
+  /** 常量被套上引号（TS/Java 都还有救，门禁的正则没救）：键与常量配不上对，登记形状不认识的那几条不许静默不参与对账。 */
+  unpairedEmittedEntry(dir) {
+    return insertEmittedEntry(dir, 'Board.state.probe', '"BOARD_STATE"', '种一条常量带引号的登记')
+  },
+  /** 登记指向一枚本文件没有定义的常量：值域无从比对，而"闸门里这一格是空的"没人看得见。 */
+  emittedConstantGone(dir) {
+    const file = inFixture(dir, VOCABULARY_FILE)
+    editFixture(file, 'Map.entry("Board.state", BOARD_STATE),', 'Map.entry("Board.state", BOARD_STATE_UNDECLARED),',
+      'Board.state 指向一枚本文件没定义的常量')
+    return { 登记常量悬空: 'Board.state → BOARD_STATE_UNDECLARED' }
+  },
+  /** 登记的可选值顺序与契约对调：顺序就是页面下拉的顺序，也是 F 段算进契约的那一格。 */
+  boardDomainReordered(dir) {
+    const file = inFixture(dir, VOCABULARY_FILE)
+    editFixture(file, 'List.of("ACTIVE", "INACTIVE")', 'List.of("INACTIVE", "ACTIVE")', 'BOARD_STATE 两格对调')
+    return { 值域顺序漂移: 'Board.state → INACTIVE, ACTIVE' }
+  },
+  /** 登记了值域而服务端再没有一处调用点：闸门是空的，值仍原样出去。摘真控制器里唯一那一处，而不是删登记。 */
+  dropPageTemplateCallsite(dir) {
+    const file = inFixture(dir, ADMIN_READ_CONTROLLER)
+    editFixture(file, 'AdminStateVocabulary.requireEmitted("PageTemplate.state", row.state(), row.recordId()));',
+      'row.state());', 'PageTemplate.state 的下发闸整个没了（登记留在原位）')
+    return { 登记未接线: 'PageTemplate.state 在 rest/admin 里再无调用点' }
+  },
+  /** 必发格走了"域外就省略"的出口：替管理员抹掉一列，而门禁如果只认"过了一个闸"就绿，这一格永远看不出。 */
+  useOmitOnRequiredCell(dir) {
+    const file = inFixture(dir, ADMIN_READ_CONTROLLER)
+    editFixture(file, 'AdminStateVocabulary.requireEmitted("PageTemplate.state"',
+      'AdminStateVocabulary.emitOrOmit("PageTemplate.state"', '必发格 PageTemplate.state 改用 emitOrOmit')
+    return { 出口模式错: 'PageTemplate.state require → omit' }
+  },
+  /** 契约新加一枚枚举出参格而登记没跟上：这一格发什么都不判（页面收到契约外的值只会渲染成空白）。 */
+  addUnregisteredEmissionCell(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    editFixture(f, '        truncated: { type: boolean }',
+      `        truncated: { type: boolean }${nl}        probeKind: { type: string, enum: [VC160_A, VC160_B] }`,
+      '给 AdminStatsOverview 加一枚没登记的枚举格')
+    return { 契约新格未登记: 'AdminStatsOverview.probeKind' }
+  },
+  /** 登记表里留着一格契约已经不是管理端枚举格了（改名/撤格）：闸门继续为一个不存在的坐标判值域。 */
+  plantStaleEmittedEntry(dir) {
+    return insertEmittedEntry(dir, 'Vc160ProbeGone.state', 'BOARD_STATE', '种一条契约里已经不存在的登记')
+  },
+  /** rest/admin 里有一处按某个键过闸而登记表没这一格：运行时必然 500，而门禁全绿。 */
+  plantUnregisteredCallsite(dir) {
+    return writeAdminProbeCallsite(dir, 'Vc160ProbeGhost.state', 'require')
+  },
+  /** 已过闸的可选格又登记成"根本不发"：两条登记同时作数，将来真出问题时先被读成"已登记的缺口"。 */
+  fieldGapOnGatedCell(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/feedback#category',", "    kind: 'field',",
+      "    notice: '自证探针：这一格其实一直在发。'", "    evidence: 'V2AdminReadController#feedbackView',", '  },'],
+      '把一枚已过闸的可选格登记成"不发"')
+  },
+  /**
+   * "登记不发"那一格其实有调用点，而登记表里又没有它：两侧各说一遍。
+   * 与 EMIT_CALLSITE_UNREGISTERED 结构上同生（同一条格既没登记、又确实有调用点）⇒
+   * 样本把两条一起点名，反向对照则各自摘各自那一处 fail。
+   */
+  gapConflictOnDroppedEntry(dir) {
+    const dropped = dropEmittedEntry(dir, 'Feedback.category', '摘掉 Feedback.category 的登记')
+    const gap = insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/feedback#category',", "    kind: 'field',",
+      "    notice: '自证探针：登记说不发，服务端却还在发。'", "    evidence: '（无）',", '  },'],
+      '给一枚仍有调用点的格登记"不发"')
+    return { ...dropped, ...gap }
+  },
 }
 
 /**
@@ -3121,6 +3357,28 @@ function buildSamples(baseline) {
     { id: 'S58-g-param-decl-unparseable-bites', note: '一枚 @RequestParam 连类型带标识符都没有：markers 与 declared 对不上账时必须响——形状外的那几枚会被读成"没人读"或"读了却没声明"，两种都是假结论', mutate: G_MUTATIONS.gParamDeclUnparseable, expect: { exit: 1, mustInclude: ['QUERY_PARAM_DECL_UNPARSEABLE', 'Vc160ProbeBareRequestParamController.java', '只解析出 0 条声明'] } },
     { id: 'S59-g-param-no-handler-bites', note: '契约声明了管理端查询参数而后端没有处理器：B2 管"这条路由实没实现"，这里管"参数去哪了"，缺一条就会留下一个无人认领的未判分', mutate: G_MUTATIONS.gParamNoHandler, expect: { exit: 1, mustInclude: ['QUERY_PARAM_NO_HANDLER', '/api/v2/admin/vc160-probe-unbacked'] } },
     { id: 'S60-g-param-nameless-bites', note: '同一枚判据的另一条出口：参数解析得出来却没有 name。两条出口是源码里的两次 fail，一刀只摘得掉一处 ⇒ 各留一条样本', mutate: G_MUTATIONS.gParamWithoutName, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNRESOLVABLE', 'GET /api/v2/admin/users', '没有 name'] } },
+    // ---- G 段反向那一半 + 路径变量（L8 在 ba57e2c7 并进来时零样本；判据一条没动，只补"它真的会响"） ----
+    { id: 'S61-g-param-undocumented-bites', note: '处理器收了一枚契约说不出来的查询参数：B 段只按路径对账，这样的参数是一个没人审计的输入面。要把 Java 形参名与契约在册的那几枚一起打出来', mutate: G_MUTATIONS.gParamUndocumented, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNDOCUMENTED', 'GET /api/v2/admin/users', 'vc160Undoc', '契约里这条路由的查询参数只有'] } },
+    { id: 'S62-g-reverse-empty-bites', note: '正向判到管理端路由而反向一个处理器都没扫到：这时"0 条契约外参数"其实是"一条都没看"，与"确实干净"同形', mutate: G_MUTATIONS.gReverseEmpty, expect: { exit: 1, mustInclude: ['QUERY_REVERSE_EMPTY', '反向却一个处理器都没扫到'] } },
+    { id: 'S63-g-path-var-unbound-bites', note: 'URI 模板里有 {id} 而方法没绑：那一段路径被静默忽略，任何 id 都拿到同一个结果。要打出"绑的是 无"，否则读不出是漏绑还是拼错名', mutate: G_MUTATIONS.gPathVarUnbound, expect: { exit: 1, mustInclude: ['PATH_VAR_UNBOUND', 'vc160-probe-pathvar-unbound', '没有绑定它', '绑的是 无'] } },
+    { id: 'S64-g-path-var-unused-bites', note: '绑了 {id} 却没有任何分量用它：与"查询参数不参与查询"是同一格缺陷，只是藏在路径里', mutate: G_MUTATIONS.gPathVarUnused, expect: { exit: 1, mustInclude: ['PATH_VAR_UNUSED', 'vc160-probe-pathvar-unused', '却没有任何分量用它'] } },
+    { id: 'S65-g-path-var-not-in-template-bites', note: '绑定了 @PathVariable 而模板里没有那一段：Spring 解析不到占位符，真打过来是 500。这一格与 S63 是反方向（那边"模板有而没绑"，这边"绑了而模板没有"），一刀只摘得掉一处', mutate: G_MUTATIONS.gPathVarNotInTemplate, expect: { exit: 1, mustInclude: ['PATH_VAR_NOT_IN_TEMPLATE', 'vc160-probe-pathvar-stray', 'URI 模板里'] } },
+    { id: 'S66-g-pathvar-decl-unparseable-bites', note: '一枚光秃秃的 @PathVariable（连类型带标识符都没有）：markers 与解析出的声明数对不上账时必须响——形状外的那几枚会被读成"没有路径变量要判"。这条判据由 L7 从 QUERY_PARAM_DECL_UNPARSEABLE 改名分出来（两个计数各管各的）', mutate: G_MUTATIONS.gPathVarDeclUnparseable, expect: { exit: 1, mustInclude: ['QUERY_PATHVAR_DECL_UNPARSEABLE', 'Vc160ProbeBarePathVariableController.java', '枚 @PathVariable，只解析出 0 条声明'] } },
+    // ---- H 段（管理端出参值域闸）：`ba57e2c7` 整段并进来时零样本承重，13 枚判据逐条补 ----
+    { id: 'S67-h-schema-unnamed-bites', note: '200 响应 schema 退回内联对象：值域照旧声明着，可"行 schema 名 + 属性名"这个坐标没了 ⇒ 这一格从分母里静默消失，必须点名是哪条路由', mutate: H_MUTATIONS.inlineStatsResponseSchema, expect: { exit: 1, mustInclude: ['EMIT_SCHEMA_UNNAMED', '/api/v2/admin/stats/overview', '没有名字就无法与服务端登记表对上坐标'] } },
+    { id: 'S68-h-cells-empty-bites', note: '管理端前缀写错（这一段注释里自己点名的失效方式）：契约侧一枚枚举格都派生不出来 ⇒ 分母塌了，不许读成"没有值域要判"', mutate: H_MUTATIONS.bogusAdminScope, expect: { exit: 1, mustInclude: ['EMIT_CELLS_EMPTY', '分母塌了'] } },
+    { id: 'S69-h-registry-missing-bites', note: '出参登记表整个没了：H 段没有第二边可对账，这必须是"读不到"，不许塌成"零格对账也算通过"', mutate: H_MUTATIONS.deleteVocabulary, expect: { exit: 1, mustInclude: ['EMIT_REGISTRY_MISSING', 'AdminStateVocabulary.java', '没有第二边可对账'] } },
+    { id: 'S70-h-registry-unparseable-parens-bites', note: '登记表末条的 `))` 少一个右括号（截断/合并残留）：Map.ofEntries 的配对括号读不出来 ⇒ 整段判"读不出来"。这是源码里两次 fail 的第一次，文案与 S71 不同，各留一条', mutate: H_MUTATIONS.breakEmittedParens, expect: { exit: 1, mustInclude: ['EMIT_REGISTRY_UNPARSEABLE', '配对括号'] } },
+    { id: 'S71-h-registry-unparseable-pair-bites', note: '常量被套上引号（形状外的登记）：键与常量配不上对时必须响，且不许按"少一条就算没登记"继续判', mutate: H_MUTATIONS.unpairedEmittedEntry, expect: { exit: 1, mustInclude: ['EMIT_REGISTRY_UNPARSEABLE', '对"键+常量"'] } },
+    { id: 'S72-h-cell-no-callsite-bites', note: '登记了值域而 rest/admin 里再没有一处调用点：闸门是空的，值仍原样出去。摘的是真控制器里唯一那一处，登记留在原位 ⇒ 量的正是"登记与接线是两件事"', mutate: H_MUTATIONS.dropPageTemplateCallsite, expect: { exit: 1, mustInclude: ['EMIT_CELL_NO_CALLSITE', 'PageTemplate.state', '闸门是空的'] } },
+    { id: 'S73-h-cell-unregistered-bites', note: '契约新加一枚枚举出参格而登记没跟上：这一格发什么都不判，页面收到契约外的值只会渲染成空白', mutate: H_MUTATIONS.addUnregisteredEmissionCell, expect: { exit: 1, mustInclude: ['EMIT_CELL_UNREGISTERED', 'AdminStatsOverview.probeKind', '既没有登记值域'] } },
+    { id: 'S74-h-cell-stale-bites', note: '登记表里留着一格契约已经不是管理端枚举格了：闸门继续为一个不存在的坐标判值域，而真那一格仍然没人管', mutate: H_MUTATIONS.plantStaleEmittedEntry, expect: { exit: 1, mustInclude: ['EMIT_CELL_STALE', 'Vc160ProbeGone.state', '已经不是管理端响应的枚举格'] } },
+    { id: 'S75-h-const-unresolved-bites', note: '登记指向一枚本文件读不出定义的常量：值域无从比对，而"这一格其实是悬空引用"在打印面上与"过闸"完全同形', mutate: H_MUTATIONS.emittedConstantGone, expect: { exit: 1, mustInclude: ['EMIT_CONST_UNRESOLVED', 'BOARD_STATE_UNDECLARED', '登记悬空'] } },
+    { id: 'S76-h-domain-drift-bites', note: '登记值集与契约枚举对调一格：顺序也是契约的一部分（它就是下拉顺序），两侧取值都要打出来', mutate: H_MUTATIONS.boardDomainReordered, expect: { exit: 1, mustInclude: ['EMIT_DOMAIN_DRIFT', 'Board.state', '契约：ACTIVE, INACTIVE', '登记：INACTIVE, ACTIVE'] } },
+    { id: 'S77-h-mode-wrong-bites', note: '必发格走成"域外就省略"：出口模式不许手工挑，它等于"这一格域外时页面是报错还是少一列"，判据取契约自己的 required', mutate: H_MUTATIONS.useOmitOnRequiredCell, expect: { exit: 1, mustInclude: ['EMIT_MODE_WRONG', 'PageTemplate.state', '是必发格，只能过 requireEmitted'] } },
+    { id: 'S78-h-gap-stale-bites', note: '一枚已过闸的可选格又被前端登记成"根本不发"：两条登记同时作数，将来真出问题会先被读成"已登记的缺口"', mutate: H_MUTATIONS.fieldGapOnGatedCell, expect: { exit: 1, mustInclude: ['EMIT_GAP_STALE', 'GET /api/v2/admin/feedback#category', '登记该删'] } },
+    { id: 'S79-h-gap-callsite-conflict-bites', note: '"这一格不发"登记着、登记表里却没有它、而服务端确实在发：两侧各说一遍。这一格与 EMIT_CALLSITE_UNREGISTERED 结构上同生（同一条键既未登记又有调用点）⇒ 两条一起钉，反向对照各自摘各自那一处', mutate: H_MUTATIONS.gapConflictOnDroppedEntry, expect: { exit: 1, mustInclude: ['EMIT_GAP_CALLSITE_CONFLICT', 'EMIT_CALLSITE_UNREGISTERED', 'Feedback.category', '两侧各说一遍'] } },
+    { id: 'S80-h-callsite-unregistered-bites', note: '调用点按一个登记表里没有的键过闸：运行时必然 500（闸门只认识登记过的格），而门禁如果看不见这一边，一次拼写错误就能带着"全绿"上线', mutate: H_MUTATIONS.plantUnregisteredCallsite, expect: { exit: 1, mustInclude: ['EMIT_CALLSITE_UNREGISTERED', 'Vc160ProbeGhost.state', '键拼错了'] } },
   ]
   return {
     samples: samples.filter((sample) => sample.onlyIf !== false),

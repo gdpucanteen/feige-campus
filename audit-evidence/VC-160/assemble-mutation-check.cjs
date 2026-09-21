@@ -7,13 +7,28 @@ const fs = require('fs')
 const path = require('path')
 
 const OUT = path.join(__dirname, 'mutation-check.txt')
+const HARNESS = path.join(__dirname, 'mutate-VC-160.mjs')
 const argv = process.argv.slice(2)
 const fullArg = argv.find((a) => a.startsWith('--full='))
 const notes = argv.filter((a) => a.startsWith('--note=')).map((a) => a.slice(7))
 const parts = argv.filter((a) => !a.startsWith('--'))
 if (parts.length === 0) throw new Error('用法：assemble-mutation-check.cjs <批次文件...> [--full=<file>] [--note=<文本>]')
 
-const EXPECTED = ['L0-load-proof', 'C1-cli-alias', ...Array.from({ length: 50 }, (_, i) => `M${i + 1}`)]
+/**
+ * 期望集**从探针自己派生**（读 `MUTANTS` 里的 `id: 'M\d+-'`），不抄在这里的常数。
+ * 为什么：上一版钉的是 `M1–M50`，补了新变异的那一刻它就变成"少跑 20 项也照样全绿"的假分母 ——
+ * 与这整张卡要杀的"合并后新增判据不带样本"是同一种腐坏。
+ */
+const harnessSrc = fs.readFileSync(HARNESS, 'utf8').replace(/\r\n/g, '\n')
+const MUTANT_IDS = [...new Set([...harnessSrc.matchAll(/^ {4}id: '(M\d+)-/gm)].map((m) => m[1]))]
+if (MUTANT_IDS.length === 0) throw new Error('期望集派生失败：探针里一条 id: M.. 的声明都没读到 ⇒ 探针形状变了，先修这里')
+const gap = Array.from({ length: MUTANT_IDS.length }, (_, i) => `M${i + 1}`)
+  .filter((id) => !MUTANT_IDS.includes(id))
+if (gap.length) throw new Error(`变异编号不连续，缺 ${gap.join('、')} ⇒ 有一项被删掉或编号跳了，分母不可信`)
+MUTANT_IDS.sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
+const EXPECTED = ['L0-load-proof', 'C1-cli-alias', ...MUTANT_IDS]
+const TOTAL = EXPECTED.length
+const LAST_M = MUTANT_IDS[MUTANT_IDS.length - 1]
 
 const read = (p) => {
   const text = fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')
@@ -36,7 +51,9 @@ const read = (p) => {
 
 const batches = parts.map(read)
 const full = fullArg ? read(fullArg.slice(7)) : null
-if (full && !/分母：52 项/.test(full.text)) throw new Error('--full 指的文件里没有"分母：52 项"那一行 ⇒ 它不是一趟全量')
+if (full && !new RegExp(`分母：${TOTAL} 项`).test(full.text)) {
+  throw new Error(`--full 指的文件里没有"分母：${TOTAL} 项"那一行 ⇒ 它不是一趟全量`)
+}
 
 const seen = new Set(batches.flatMap((b) => b.ids).concat(full ? full.ids : []))
 const missing = EXPECTED.filter((e) => ![...seen].some((s) => s === e || s.startsWith(`${e}-`)))
@@ -60,26 +77,26 @@ const batchBlocks = batches
   .join('\n\n')
 
 const fullBlock = full
-  ? `\n\n# ===== 另附：一趟真·全量（52 项）的原始输出 =====\n${full.text.trimEnd()}`
-  : '\n\n# 本轮**没有**"一趟 52 项"的原件可引 —— 52 项全部由上面的串行批次覆盖，每批自报分母。'
+  ? `\n\n# ===== 另附：一趟真·全量（${TOTAL} 项）的原始输出 =====\n${full.text.trimEnd()}`
+  : `\n\n# 本轮**没有**"一趟 ${TOTAL} 项"的原件可引 —— ${TOTAL} 项全部由上面的串行批次覆盖，每批自报分母。`
 
 const lockProof = full ? [...full.text.split('\n')].filter((l) => l.startsWith('[mutate] 拒跑')) : []
 
-const out = `# VC-160 变异检验（判据 2）· 全量 52 项 = 1 加载证明（L0）+ 1 CLI 别名判据（C1）+ 50 条变异（M1–M50）
+const out = `# VC-160 变异检验（判据 2）· 全量 ${TOTAL} 项 = 1 加载证明（L0）+ 1 CLI 别名判据（C1）+ ${MUTANT_IDS.length} 条变异（M1–${LAST_M}）
 #
-# 这一份是**串行分批**跑出来的，不是一趟全量的原件，所以逐批把来源写清楚，别把它当成"一趟 52 项"。
-# 为什么要分批：单条变异要把整套 selftest 重跑一遍（≈35–40 s），一趟全量 ≈ 30 分钟；
+# 这一份是**串行分批**跑出来的，不是一趟全量的原件，所以逐批把来源写清楚，别把它当成"一趟 ${TOTAL} 项"。
+# 为什么要分批：单条变异要把整套 selftest 重跑一遍（≈40–45 s），一趟全量 ≈ ${Math.round((TOTAL * 43) / 60)} 分钟；
 #   后台跑过两回都被外部在 10 分钟上限处掐掉（子进程还活着但收尾 echo 没执行到）⇒ 拿不到可靠收尾。
 # 为什么分批是安全的：本探针会**就地改写** scripts/v2/check-contract-sync.mjs 再还原，两趟并跑必然互相踩。
-#   这一条是机器判据 —— pid 锁（拒绝第二个起跑者）+ 退出前还原 + 开跑前 50 枚锚点体检。
+#   这一条是机器判据 —— pid 锁（拒绝第二个起跑者）+ 退出前还原 + 开跑前 ${MUTANT_IDS.length} 枚锚点体检。
 ${notes.map((n) => `# ${n}`).join('\n')}
 # 每批结尾各有一条 [mutate] 还原校验：sha256 一致 与 还原后 selftest exit=0 ⇒ 该批没把门禁留在变异态。
-# 每批的分母行都直接写着"本轮 N 项｜全量 50 条"，没跑的那部分不算数。
+# 每批的分母行都直接写着"本轮 N 项｜全量 ${MUTANT_IDS.length} 条"，没跑的那部分不算数。
 
 ${batchBlocks}${fullBlock}
 ${lockProof.length ? `\n# ===== 附：pid 锁的真实触发（第二个起跑者被拒，磁盘一点没动）=====\n${lockProof.join('\n')}\n` : ''}
 # ===== 汇总（由 ${path.basename(__filename)} 机器核对，不是手写）=====
-# 并集：${seen.size} 枚 ✔ 覆盖期望集全部 ${EXPECTED.length} 枚（L0 + C1 + M1–M50）｜缺项 ${missing.length}｜意外 id ${unexpected.length}｜批内重复 0。
+# 期望集由探针自己的 \`id: 'M..'\` 现派生（不抄常数）：并集 ${seen.size} 枚 ✔ 覆盖 ${TOTAL} 枚（L0 + C1 + M1–${LAST_M}）｜缺项 ${missing.length}｜意外 id ${unexpected.length}｜批内重复 0。
 # 任一 ✘ 逐项行、任一批缺分母行、任一批分母不是"未达期望 0 项" ⇒ 本脚本直接抛错，产物写不出来。
 # 复跑装配：node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<file>] [--note=<文本>]
 `
