@@ -121,6 +121,22 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 `hikaricp_connections_pending`、`rabbitmq_queue_messages_ready/unacked{queue=~"feige\\.v2\\..*"}`、
 `container_memory_working_set_bytes`（cAdvisor）、`node_filesystem_avail_bytes{mountpoint="/backup"}`。
 
+### 3.6 外源指标（脚本经 Pushgateway 注入，不走 Micrometer）
+
+这三条是契约里**唯一不在 `feige_v2_*` 规约内**的名字：由脚本以 Prometheus 文本格式 POST 到
+`${PUSH_GATEWAY_URL}/metrics/job/<job>/instance/<host>`，所以 `labels` 恒为 `job`/`instance`
+（Pushgateway 侧加的，脚本没有别的 label）。出口分两种语言：备份那两条在
+`scripts/v2/backup-v2.sh:203`（`printf` + `curl`），演练那条在 `scripts/v2/restore-drill.ps1:532`
+（`-f` 格式化 + `Invoke-WebRequest`）。**改名字属对外语义变更，需拍板**，不由单侧改；
+判据 C10（`check-metrics-contract.mjs`）盯"告警引用名 ⇄ 脚本发射名 ⇄ 本节登记"三者一致，
+且发射方扫描按后缀声明在 `EMITTER_SHAPES` 里（新增语言的出口要先加形状，否则 C10 是瞎的）。
+
+| 指标 | 类型 | labels | 含义 |
+|---|---|---|---|
+| `v2_backup_last_success_timestamp_seconds` | Gauge | `job`, `instance` | 最近一次备份成功的 Unix 秒。消费方是 `V2BackupAgeMetricMissing`（`absent(...)` `for: 30m`，采不到就是备份容器停摆或从未成功）与 `V2BackupStale`（`time()-max(...)>900` `for: 5m`；900 = `BACKUP_INTERVAL_SECONDS` 的默认值，见 `.env.example:83` 与 `backup-loop.sh:10`，**再叠加 `for: 5m` 才 fire**）两条告警 |
+| `v2_backup_size_bytes` | Gauge | `job`, `instance` | 最近一次备份产物的字节数。**当前没有告警或看板读它**（留着做容量趋势）；要删就连同脚本的 printf 一起删，别只删一行 |
+| `v2_restore_drill_last_success_timestamp_seconds` | Gauge | `job`, `instance` | 最近一次恢复演练 PASS 的 Unix 秒（`restore-drill.ps1` 只在 `-not $DryRun` 且 verdict=PASS 且配了 Pushgateway 时才推）。消费方只有 `V2RestoreDrillOverdue`（`> 3888000` = 45 天，`for: 6h`，warning）—— 它原先**没有 `absent()` 伴生**，于是"演练从没成功跑过"与"演练成功但推送没配"在看板上长得一样（都是不响）。C11 现在盯这条形状：时效类外源告警必须有同名的 `absent()` 伙伴 |
+
 ## 4. 告警阈值 ↔ RPO/RTO 对应关系
 
 "是否关写入口"列 = 该告警触发 `scripts/v2/blue-green-deploy.ps1` 观察窗口的停写动作，

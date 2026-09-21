@@ -1141,4 +1141,84 @@ X-21 原先记的那一条更严重**，本笔把它修掉并立了一把能失�
   以及"上传后回读比对"要不要补，都要镜像与对象存储先定；
   ② 新判据仍无 CI 作业调用（X-15①/X-12）；③ `restore-drill.ps1` 那侧仍未逐行比。
 
+## 30. 2026-09-21 L8 第十四轮（把上一轮自己交付的 C10 当别人的交付再审：它漏了 PowerShell 那一半，顺带量出一条恒不响的告警）
+
+- **发现方式不是 grep 函数名，是按"能力"再数一遍调用点**（用户级那条"否定性结论要按能力查"的纪律
+  这回用在自己交付上）：C10 第一版的发射方只扫 `scripts/v2/**.sh`。按"谁在往 Pushgateway 推名字"
+  重查 ⇒ 出口有**两种语言**，告警引用名有**两条**：`scripts/v2/restore-drill.ps1:532~533`
+  （`-f` 格式化 + `Invoke-WebRequest` 到 `/metrics/job/v2_restore_drill/…`）推的
+  `v2_restore_drill_last_success_timestamp_seconds` 被 `v2-alerts.yml:231` 的
+  `V2RestoreDrillOverdue` 引用，而第一版判据对它完全不可见。
+  ⇒ 当时如果照第一版收尾，门禁会红着说"没有发射方" —— 那是一句关于**我的扫描范围**的真话、
+  关于本仓的假话。修法只能是扩扫描面（新增按语言声明的 `EMITTER_SHAPES`），**不是**放宽判据。
+- **同轮查出的第二件事：那条告警本身是哑的**。`V2RestoreDrillOverdue` 是
+  `time() - max(X) > 3888000` 形状，而 **没有** `absent(X)` 伴生（备份那一条有：
+  `V2BackupAgeMetricMissing`）⇒ 序列不存在时 `max()` 无数据、整条表达式不成立 ⇒ **恒不响**，
+  于是"演练从没成功跑过""演练跑通但 Pushgateway 没配"与"一切正常"三者在告警面上同形。
+  这一次没有停在"我推理得出"：用 `promtool test rules`（`prom/prometheus:v2.54.0`，一次性容器）
+  四条期望两个方向量过 —— 无序列 ⇒ Overdue 不响 / MetricMissing 响；有序列且停在 52 天前
+  ⇒ Overdue 响 / MetricMissing 不响。逐字转录 + 复跑命令见 `docs/evidence/VC-175/promtool-staleness-pair.txt`。
+  据此补 `V2RestoreDrillMetricMissing`（`absent(...)`、`for: 24h`、warning）并加判据 **C11**
+  （时效类外源告警必须有**同名** absent() 伴生）。边界写进代码注释：只对**外源**那一族要求 ——
+  Micrometer 的 gauge 在新进程里本就没有序列，推广过去只会制造噪声。
+- **两处量具自己的错，都留进证据而不是只留那个 SUCCESS**：① `series: 'name 0+0x1d'` 报
+  `bad number syntax: "1"` —— `x` 后面是**步数**不是时长；② 更阴的一个：第一版台本用
+  `eval_time: 30h` + 常量 0 的序列，"Overdue 应该 fire"那格 `got:[]`，看着像产品坏了我判据错，
+  实际是**这个引擎的合成时钟从 0 起算**（直接量 `time()` @30h = `108000` 才定性）⇒ 在那儿
+  "值 0 的时间戳"意思是"刚刚成功过"。任何"unit test epoch 是 2000-01-01"的说法在这个版本都不成立。
+- **判据侧的自证**：5 个变异（M1 退回只扫 shell / M2 引用名改回整篇 YAML 扫 / M3 C11 只判"出现过
+  `absent(`" / M4 真树里把伴生改指另一条序列 / M5 真树里把发射名改一个字母）逐个翻红、
+  点名对的那条、无附带红、**逐字节还原**；`git status` 跑完只剩本轮三个文件。
+  ⚠️ 归因口径本轮纠正了一次：`--selftest` 首个不匹配就 throw，所以变异后的红因**必然**落在
+  第一个被牵连的用例上，我第一版 harness 把"点名"写成"点到我预期那条用例"⇒ 3/4 判成不合格；
+  同版里 `mustNotInclude: ['C10']` 也是错的写法（render 明细行本来就含 C10/C11 字样），只能看 `^FAIL` 行。
+- **顺带收掉的三处口径/文案**：① §3.6 第一版写"这两条…由 `backup-v2.sh` 推" —— 数是三条、
+  语言是两种，已按实测改写并补第三行登记；② 那句"`>900` 对齐 `BACKUP_INTERVAL_SECONDS` 默认 900s"
+  漏了 `for: 5m`（读起来像到 900s 就 fire），改成带 `for` 与出处行号的如实读数（`.env.example:83`、
+  `backup-loop.sh:10` 这两处确实有 900，不是我又造的一个默认值）；③ C10a 红因里"那两条告警从此恒不响"
+  写死了数量，改成"引用它的告警"；自证打印里那句"全部配了 absent()"也撤了 —— 那条**断言**我删了
+  （它和门禁本身重复、且会把"别人新加一条还没配对的告警"误报成自证失败），打印不能留着说成已断言。
+- **一处自伤（第三次踩同一条）**：把 `const emitterKinds = …` 那行删掉尾换行的 Edit 让两条语句
+  并成一行。当场 `node --check` 抓到、还原、并把后续每处 Edit 的锚点改成含完整多行上下文。
+  本轮另外还纠正过一次 Edit 副作用：新函数插在了 `parseExternalRuleNames` 的**文档注释**与函数体
+  之间，等于注释挂到了别的函数上 —— 语法查不出，是回看 diff 时发现的。
+- **验证链里翻出一个我自己的审计器与它自己文档不一致**（`docs/evidence/VC-175/audit-doc-encoding.cjs`）：
+  文件头写着"CRLF **只报数**：被 .gitattributes 钉成 LF 的那批必须为 0"，代码却是
+  `if (r.crlf) problems.push(...)` —— **任何** CRLF 都判红。后果当场可见：审本轮改动的 5 个文件时
+  `OBSERVABILITY.md` 报 `BAD -> CRLF=298`，而 `git ls-files --eol` 读出来是 `i/lf w/crlf`
+  （索引 LF、autocrlf 检出的工作树 CRLF、我这笔 `git diff --numstat` 只有 +16/−0 ⇒ **不是我转的行尾**，
+  是 X-20 那个"工作树行尾由最后写入者决定"的既登记状态）。这种红长期挂着，真信号（`.sh` 带 `\r`
+  ⇒ init 静默不执行）就会被一起淹掉。已按文档口径改成**按后缀分类**：`.sh/.bash/Dockerfile*` 判红、
+  其余只计数打印。分类判据自己也被变异钉住（M6 `isStrictLf` 恒 false / M7 计数写死 0 /
+  M8 丢掉"只计数"说明 ⇒ 三条都翻红、逐字节还原，见证据 §4.1）；同时修掉驱动件里一个真坑：
+  自证原先"每条用例跑完就删样本"，而新的分类用例要在判据里回看另一份样本 ⇒ 会 ENOENT
+  被算成用例失败，改成末尾统一删 + 崩溃单独打印原因。这笔**不并进本卡那一笔**、单独成一笔提交先落地
+  （它是 VC-175 证据目录里的工具，不属指标契约那张卡；本节 §30 把两笔一起记）。
+- **读数（两个运行时各跑一遍，exit 码逐个现取）**：`check-metrics-contract.mjs` 真仓 PASS、
+  `--selftest` **38 项**（v26.4.0 与 CI 钉的 v22.18.0 输出逐字相同）；`assert-v2-only` /
+  `check-contract-sync` / `check-schema-catalog` / `v1-blast-radius` 及其 `--selftest` 全部 0；
+  `check-gate-runtime` 仍 **exit 1 / 6 项**，逐名比对与 X-15 登记的一致、**无新增**。
+  ⚠️ 这一格差点记错：第一次我是 `out=$(node … | tail -1); code=$?` —— 管道只判最后一段，
+  于是 `check-gate-runtime` 那行读出来是"exit=0 且写着失败 6 项"的自相矛盾。改成重定向到文件
+  再取 `$?` 才是真值。**"命令成功 ≠ 判据成立"这条本轮又抓到我一次。**
+  另一个顺带的好消息：`check-gate-runtime` 的红名里**没有** `check-metrics-contract.mjs`
+  ⇒ 它的 CI 调用与 `--selftest` 调用都在 ⇒ C10/C11 是真会在线上跑的判据，不是"人跑一次"的门禁。
+- **合并就绪读数（现跑，只活到下一个提交）**：`git merge-tree --write-tree codex/v2-foundation HEAD`
+  → exit 1、**8 处冲突文件**（`merge-base=4a34f1c6`，主线已到 `0fd53063`）：`ci-v2.yml`、
+  `docker-v2/monitoring/rules/v2-alerts.yml`、`EXECUTION-STATUS.md`、`OBSERVABILITY.md`、
+  `backup-v2.sh`、`check-contract-sync.mjs`、`check-schema-catalog.mjs`、`V2AiControllerTest.java`。
+  与 §29 那次的 3 处相比又多 5 处，**是主线在动**，不是我扩了面（本轮这 4 个文件里三个都在其中）。
+  逐块判前两条必要事实：① 主线那版 `v2-alerts.yml` **仍然没有** `V2RestoreDrillMetricMissing`
+  （只有 `:192` 那条备份 absent ⇒ 本轮这条不是把别人已修的当成新缺陷交出去）；
+  ② 两个文件两侧都动过：`v2-alerts.yml` 主线 +63/−12、我这侧 +21/−0（本轮这一笔再 +13），
+  `OBSERVABILITY.md` 主线 +69/−13、我这侧 +111/−12（再 +16）⇒ 集成者按行判，别整块取任一侧。
+- **本轮仍未**：① **`promtool` 在全仓零调用点**（除本轮证据文件外 0 命中，含 `.github/workflows/**`）
+  ⇒ 规则文件从此再改，真引擎那一层没人再验；接一条 `promtool check rules` 作业与 X-15①/X-12 同一件事；
+  ② 那份台本没进仓（证据后缀限制 + 无既有台本目录），若要转常驻回归请放**新目录**
+  `docker-v2/monitoring/tests/`，**别放 `rules/`**（Prometheus 按目录加载规则，台本会被当规则读）；
+  ③ `for: 24h` 是我选的数（依据只有"比旧那条 6h 保守 + 演练节奏每月一次"两句），要改请连 §3.6 一起改；
+  ④ k8s 形态从来没有这两族的时效告警（实测 `service-monitor.yaml` 只有 4 条 `V2Gate*`），
+  它们不关写入口 ⇒ 不在 C8 对账面内，要不要带进 k8s = 待拍板（X-11 同族）；
+  ⑤ 真实 Pushgateway 上仍未发过一次并回读 `/metrics/job/v2_backup`（本轮不起共用栈）。
+
 

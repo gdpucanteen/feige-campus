@@ -1,0 +1,236 @@
+================================================================================
+VC-175 尾 / C10+C11：外源指标的 PowerShell 出口、以及"时效告警缺 absent() 伴生"
+--------------------------------------------------------------------------------
+读数身份（现取，不是回忆）：
+  树        C:/Users/Admin/AppData/Local/Temp/fg-L8  分支 qoder/L8-0921
+  commit    HEAD=dd31ef47 ；本轮三个文件是**未提交的工作树改动**
+            （git diff --numstat @ 测量时点：v2-alerts.yml +13/-0、
+             OBSERVABILITY.md +16/-0、check-metrics-contract.mjs +341/-7）
+            ⇒ 下面 §3 的"红"发生在**工作树**上，判据来源已按纪律同时核对 HEAD：
+              HEAD 版 rules 文件里 V2RestoreDrillOverdue 同样没有 absent() 伴生
+              （git show HEAD:docker-v2/monitoring/rules/v2-alerts.yml | grep -c absent → 只有
+               V2BackupAgeMetricMissing 那一条 absent），所以这条缺陷不是我的改动制造的。
+  node      默认 PATH 上的 node = v26.4.0（C:\Program Files\nodejs\node.exe）
+            CI 钉的运行时另跑一遍：C:/Users/Admin/node22/node-v22.18.0-win-x64/node.exe = v22.18.0
+            两者对本门禁的输出逐字相同（自检 38 项全过 / 真仓 PASS），exit 码同为 0
+            —— 运行时区分是 X-18 那条纪律的动作化，不是顺手一提
+  promtool  prom/prometheus:v2.54.0
+            image-id=sha256:497fe921f22fea8535fa2bcb1c193dacc6ce98c08274257b3d18a4eaae0f9647
+            created=2024-08-09T12:03:55Z（本机已有，没有拉镜像）
+  容器      全部一次性 `docker run --rm --name l8-promtool-*`，规则目录 :ro 挂载；
+            没有碰八泳道共用的 feige-v2-* 容器与卷（那 4 个在跑的容器一个都没停）
+================================================================================
+
+--------------------------------------------------------------------------------
+1. 为什么会有这一轮：C10 的第一版把自己该看的另一半漏了
+--------------------------------------------------------------------------------
+上一轮我交付了判据 C10（"告警引用名 ⇄ 脚本发射名 ⇄ 文档登记"三者一致），实现里发射方
+只扫 `scripts/v2/**.sh`。本轮复核时按"这条能力覆盖几个调用点"再查一遍（而不是只 grep
+函数名），量到：
+
+  · 告警侧引用了**两条**外源序列，不是一条：
+      docker-v2/monitoring/rules/v2-alerts.yml:222  time() - max(v2_backup_last_success_timestamp_seconds) > 900
+      docker-v2/monitoring/rules/v2-alerts.yml:231  time() - max(v2_restore_drill_last_success_timestamp_seconds) > 3888000
+  · 第二条的发射方在 **PowerShell** 里，且确实存在（不是猜的）：
+      scripts/v2/restore-drill.ps1:532  $body = ('v2_restore_drill_last_success_timestamp_seconds {0}' -f $now)
+      scripts/v2/restore-drill.ps1:533  Invoke-WebRequest -Uri ($PushGatewayUrl.TrimEnd('/') + '/metrics/job/v2_restore_drill/instance/' + $Environment)
+      （推送前置：$verdict -eq 'PASS' -and (-not $DryRun) -and PushGatewayUrl 非空 ⇒ 见 :530）
+
+⇒ 按第一版 C10 跑真仓，会得到一句红："V2RestoreDrillOverdue 引用外源指标但没有发射方"。
+  那是一句关于**我的扫描范围**的真话、关于本仓的假话。修法只能是扩扫描面（加 .ps1 形状），
+  不能是放宽判据 —— 放宽就等于把刚建立的这一族又放回盲区。
+
+另一个同轮发现：`parseExternalRuleNames` 第一版对整篇 YAML 正则扫，而
+`v2-alerts.yml:210~211` 的**注释**里就写着指标名。后果是"删掉一条告警、留着它的注释"时
+判据仍在要求一个不存在的消费者。改成复用 `parseAlertExprs`（C7/C8 共用的那份逐条解析），
+顺带拿到告警名 ⇒ 红因能点名"是哪几条告警在引用"。
+
+--------------------------------------------------------------------------------
+2. promtool 实测："恒不响"不是我对 PromQL 的推理
+--------------------------------------------------------------------------------
+判据 C11 的前提是"序列不存在时 `time() - max(X) > 阈值` 整条不成立 ⇒ 告警恒不响"。
+这句话我完全可以只写在注释里，但它是本轮**唯一的产品缺陷结论**，所以去问真引擎。
+
+一次性取证件（不进仓，见 §5 末条）：C:/Users/Admin/AppData/Local/Temp/l8-promtool/
+  staleness-pair-test.yml   probe.yml / probe2.yml / probe3.yml（排障过程，见 §2.1）
+
+2.0 语法层先过一遍（本仓此前**从来没有**用真 Prometheus 工具校验过这个规则文件）：
+
+  $ MSYS_NO_PATHCONV=1 docker run --rm --name l8-promtool-check-$$ \
+      -v "C:/Users/Admin/AppData/Local/Temp/fg-L8/docker-v2/monitoring/rules:/rules:ro" \
+      --entrypoint /bin/sh prom/prometheus:v2.54.0 -c \
+      'ls /rules; echo "=== check ==="; promtool check rules /rules/v2-alerts.yml; echo "CHECK_RC=$?"'
+
+      Checking /rules/v2-alerts.yml
+        SUCCESS: 22 rules found
+      CHECK_RC=0
+
+  另用 `require('yaml')`（由 packages/api-contract 提供，见 check-gate-runtime.mjs 的那条 G1）
+  独立解了一遍：groups=6 / rules=22 / 重名=无，且四条相关告警的字段读得出：
+      {"alert":"V2BackupAgeMetricMissing","expr":"absent(v2_backup_last_success_timestamp_seconds)","for":"30m","sev":"critical"}
+      {"alert":"V2BackupStale","expr":"time() - max(v2_backup_last_success_timestamp_seconds) > 900","for":"5m","sev":"critical"}
+      {"alert":"V2RestoreDrillOverdue","expr":"time() - max(v2_restore_drill_last_success_timestamp_seconds","for":"6h","sev":"warning"}
+      {"alert":"V2RestoreDrillMetricMissing","expr":"absent(v2_restore_drill_last_success_timestamp_seconds)","for":"24h","sev":"warning"}
+  —— 两条独立工具（promtool 与 yaml 解析器）都认这份文件，才把"我改的 YAML 是合法的"钉住。
+
+2.1 第一版台本红了两次，两次都是**我的量具**的错（如实留档，别只留那个 SUCCESS）：
+
+  (a) `series: 'name 0+0x1d'` → `2:53: parse error: bad number syntax: "1"`
+      `x` 后面要跟**步数**（整数），不是时长。改成 `0+0x1830`。
+
+  (b) 改成 `eval_time: 30h` + 常量 0 的序列后，"V2RestoreDrillOverdue 应该 fire"这一格
+      got:[]。看着像"产品没坏就是我判据错"，实际是**测试时钟从 0 起算**：
+      probe3.yml 直接量 `time()`：
+
+          - expr: time()
+            eval_time: 30h
+            exp_samples:
+              - value: 108000        →  Unit Testing: /t/probe3.yml  SUCCESS
+
+      ⇒ 在这个引擎里"值 0 的 last_success 时间戳"意味着**刚刚成功过**，不是"1970 年成功过"。
+      45 天阈值要成立就得把 eval_time 推到 45d 之后：改用 `evaluation_interval: 1h` +
+      `0+0x1300` + `eval_time: 52d`。
+      （顺手记一笔：别把任何"unit test 的 epoch 是 2000-01-01"的说法当事实 —— 这个版本不是。）
+
+2.2 修好之后的最终读数（四条期望，两个方向）：
+
+  $ MSYS_NO_PATHCONV=1 docker run --rm --name l8-promtool-final2-$$ \
+      -v ".../docker-v2/monitoring/rules:/rules:ro" -v ".../l8-promtool:/t:ro" \
+      --entrypoint /bin/sh prom/prometheus:v2.54.0 -c \
+      'promtool test rules /t/staleness-pair-test.yml; echo "TEST_RC=$?"'
+
+      Unit Testing:  /t/staleness-pair-test.yml
+        SUCCESS
+      TEST_RC=0
+
+  这四条合起来才是 C11 的根据（缺任何一条都只证了一半）：
+    ① 没有任何序列 + eval_time 52d ⇒ **V2RestoreDrillOverdue 不 fire**（exp_alerts: [] 成立）
+       ⇒ "演练从没成功跑过 / Pushgateway 没配" 在告警面上与"一切正常"完全同形；
+    ② 同样没有序列 ⇒ **V2RestoreDrillMetricMissing fire**，labels={severity="warning"}，
+       annotations 逐字匹配我写的那句 summary；
+    ③ 序列存在且停在 0（等价"上次成功是 52 天前"）⇒ **V2RestoreDrillOverdue fire**；
+    ④ 同 ③ ⇒ **V2RestoreDrillMetricMissing 不 fire**。
+  ⇒ ①/③ 与 ②/④ 正好互换：新那条只在"没序列"时响，不抢旧那条的活。
+
+--------------------------------------------------------------------------------
+3. 先红后绿（真仓链）
+--------------------------------------------------------------------------------
+按"摘掉/改坏修好的那一行 ⇒ 只有对应那条红"的规矩，红在前：
+
+  红 1（C10c 之红的延长）：把 §3.6 补第三条登记**之前**
+      FAIL C10 scripts/v2/restore-drill.ps1 向 Pushgateway 推
+      v2_restore_drill_last_success_timestamp_seconds，但 docs/architecture-v2/OBSERVABILITY.md
+      第 3 节/第 7 节里没有这个名字的一行登记 ……
+      结论：FAIL —— 1 项不一致            （这一条同时证明 C10c 认得 .ps1 出口）
+
+  红 2（C11 落地后、补告警之前）：
+      FAIL C11 告警 V2RestoreDrillOverdue 用 time()-max(v2_restore_drill_last_success_timestamp_seconds)
+      判时效，但规则文件里没有任何一条判 absent(v2_restore_drill_last_success_timestamp_seconds)：
+      序列不存在时 max() 无数据、整条表达式不成立 ⇒ 该告警恒不响，……
+      结论：FAIL —— 1 项不一致
+
+  绿（补 V2RestoreDrillMetricMissing + §3.6 三行之后），node26 与 node22 各跑一遍相同：
+      外源指标（不走 Micrometer，C10 盯这一族；发射方按 .sh + .ps1 扫）：
+        v2_backup_last_success_timestamp_seconds ← scripts/v2/backup-v2.sh
+        v2_backup_size_bytes ← scripts/v2/backup-v2.sh
+        v2_restore_drill_last_success_timestamp_seconds ← scripts/v2/restore-drill.ps1
+        v2_backup_last_success_timestamp_seconds 被 V2BackupAgeMetricMissing、V2BackupStale 引用
+        v2_restore_drill_last_success_timestamp_seconds 被 V2RestoreDrillMetricMissing、V2RestoreDrillOverdue 引用
+      判时效的外源告警 ↔ absent() 伴生（C11 盯这一对）：
+        V2BackupStale ← absent(v2_backup_last_success_timestamp_seconds) 有
+        V2RestoreDrillOverdue ← absent(v2_restore_drill_last_success_timestamp_seconds) 有
+      结论：PASS
+      --selftest → 自检 38 项全部通过（基线上轮 33 项；本轮净增 5 条：4 条"必须红"
+                   —— ps1 发射方缺失 / ps1 报文形状不再是 Prometheus 行 /
+                      缺 absent() 伴生 / absent() 配错序列；1 条"必须仍绿"
+                   —— 名字只出现在 YAML 注释里不算引用）
+
+  同轮其余门禁（真仓 + 各自 --selftest），exit 码逐个现取（不是 `… | tail` 之后那个假的 0 ——
+  管道只判最后段这件事本轮又踩一次，判据与更正见台账 §30"读数"那一条）：
+      assert-v2-only        exit=0  [assert-v2-only] 通过 / --selftest 22 项
+      check-contract-sync   exit=0  A 侧无断链，未登记差异 0；backend=OK / --selftest 23 项
+      check-schema-catalog  exit=0  全部表分类登记且租户约束成立 / --selftest 15 类
+      check-metrics-contract exit=0 PASS / --selftest 38 项
+      check-gate-runtime    exit=1  失败 6 项 = X-15 登记的那 6 项（G1 v2-purity 不装依赖 1 条 +
+                              "有 --selftest 没作业跑" 4 条 + G2 1 条），逐名比对无新增；
+                              **check-metrics-contract.mjs 不在其中** ⇒ 它的 CI 调用与
+                              selftest 调用都在 ⇒ 本轮这刀是真会在线上跑的
+      v1-blast-radius       exit=0（本轮与它无交集，只复跑确认没牵连）
+
+--------------------------------------------------------------------------------
+4. 变异自证：新增的每一刀都要能失败
+--------------------------------------------------------------------------------
+驱动件：C:/Users/Admin/AppData/Local/Temp/l8-promtool/mutation-c10-c11.mjs
+每条都是"备份字节 → 落盘变异（split/join 全局替换，且断言命中处数）→ 跑判据 → 断言翻红
+且红因点名 → finally 还原 → 逐字节核对"。只在 L8 自己的泳道树做，跑完 `git status --porcelain`
+只剩本轮那三个文件（无残留）。基线：未变异时 --selftest exit=0、真仓 exit=0（否则"翻红"无归因）。
+
+ M1 把 EMITTER_SHAPES 的 '.ps1' 换成不存在的后缀（=退回"只认 shell"）
+    → 自检 exit=1，红因点名 v2_restore_drill_last_success_timestamp_seconds 没有发射方   ✅
+ M2 把"逐条解析 expr"换成"整篇 YAML 扫"（全局命中 **2 处**：C10b 与 C11 都走这份解析）
+    → 自检 exit=1，且红因里冒出假告警名 `C10 告警 FILE` —— 正是"整篇扫"的形状指纹      ✅
+ M3 把 C11 的按名字配对换成 `absentTargets.size > 0`（只看"文件里出现过 absent("）
+    → 自检 exit=1：该红的那条用例得到"实际失败项：（无）"                                ✅
+ M4 把真树里新加的 absent() 伴生改指**另一条**序列（YAML 仍合法，只是配错对象）
+    → 真仓 exit=1，FAIL 行**只有** C11 且点名 V2RestoreDrillOverdue                       ✅
+ M5 把 backup-v2.sh 的 printf 名字改一个字母（发射方与告警从此对不上）
+    → 真仓 exit=1，两条 FAIL 全是 C10（引用侧丢发射方 + 推了未登记名），无附带别的判据     ✅
+ 五项全部"翻红 + 点名 + 无附带红 + 逐字节还原"。
+
+归因口径（这条本身就是量具纪律）：--selftest 是首个不匹配就 throw，所以 M1~M3 的红因
+必然落在**第一个被牵连的用例**上，而不是我预期挨的那条。第一版 harness 因此 3/4 不合格
+（我把 mustInclude 写成了"点到我那条用例"），改成"实际首个红因里必须出现的字串"后才对得上；
+`mustNotInclude: ['C10']` 那种写法也作废过一版 —— render 的明细行里本来就写着 C10/C11，
+只能看 `^FAIL` 行，不能看"输出里有没有这串字"。
+
+4.1 同一轮里给**另一个量具**补的分类判据（`docs/evidence/VC-175/audit-doc-encoding.cjs`）
+
+  现象：审本轮 5 个改动文件时它报 `BAD docs/architecture-v2/OBSERVABILITY.md -> CRLF=298`。
+  先查事实再定性（三条都是现跑）：
+    · `git ls-files --eol` → `i/lf  w/crlf`   —— 索引里是 LF，工作树是 autocrlf 检出的 CRLF；
+    · `git diff --numstat` → `16  0`         —— 我只加 16 行；整篇转行尾会显示 ~298/298；
+    · `.gitattributes` 只钉了 `*.sh *.bash Dockerfile*`（X-13 的既登记决定，`* text=auto eol=lf`
+      属跨泳道决策，不由我单方加）。
+  ⇒ 这条红是**量具超出自己文档口径**：文件头写"CRLF 只报数：被 .gitattributes 钉成 LF 的那批必须为 0"，
+    代码却是 `if (r.crlf) problems.push(...)`（任何 CRLF 都判红）。修法按文档口径来，不反过来改文档：
+    新增 `isStrictLf()`（与 .gitattributes 同源的后缀）+ `problemsFor()` / `notesFor()` 两个出口，
+    `.sh/.bash/Dockerfile*` 判红，其余只打印计数并说明"为什么不判红"。
+  同轮顺手修掉驱动件自己的一个真坑：`selftest()` 原先每条用例跑完就 `rmSync` 样本，而新的分类用例
+  要在判据里回看另一份（`.md`）样本 ⇒ ENOENT 会被算成"用例失败"。改成末尾统一删 + 单独打印崩溃原因。
+  复跑后的读法（`--selftest` 六类全过；真仓 7 个文件 OK，其中 `.sh` 仍在严格类里、读数是纯 LF ⇒
+  分类不是把检查关掉了）：
+      OK  scripts/v2/backup-v2.sh (utf8 round-trip 一致、无 BOM、末换行在；213 行 sha=429de0ce691a)
+      OK  docs/architecture-v2/OBSERVABILITY.md (…)   ℹ️ CRLF=298 只计数（该后缀未被 .gitattributes 钉成 LF…）
+  分类判据的变异（驱动件 Temp/mutation-encoding-auditor.cjs，同一个"备份→变异→跑→还原→逐字节核对"形状）：
+    M6 `isStrictLf` 恒返回 false（取消 .sh 的 CRLF 判红）  → --selftest exit=1，FAIL 点名"CRLF 分类…"   ✅
+    M7 CRLF 计数写死成 0（计数与判红一起瞎）                → exit=1，"CRLF 要计数"+"CRLF 分类"双条 FAIL  ✅
+    M8 `notesFor` 丢掉"只计数"字样（不判红变成静默放过）    → exit=1，FAIL 点名"CRLF 分类…"              ✅
+  ⚠️ 这三条的第一版驱动件是 `node -e` 内联写的，M6 的 `find` 被 shell 吃转义 ⇒ "变异没命中"直接退出。
+     守护语句起了作用（否则会把"没改成功"报成"变异逃过"）。改写成 Temp 里的 .cjs 文件才是对的形状。
+
+
+--------------------------------------------------------------------------------
+5. 本轮仍未（别从上面推）
+--------------------------------------------------------------------------------
+· **promtool 在整个仓里没有任何调用点**（`grep -rn "promtool" --include=*` 除本文件外 0 命中，
+  含 .github/workflows/**）。⇒ §2 那两份读数是**一次性**的：改了 v2-alerts.yml 之后没人会再跑它，
+  下一次改名/删告警仍可能只有我的正则判据看得见。要接的是一条 `promtool check rules` 作业
+  （镜像本机已有，无需构建），而 `.github/workflows/**` 不在 L8 可写清单 ⇒ 与 X-15①/X-12 同一件事。
+· **台本文件没进仓**：`staleness-pair-test.yml` 落在 Temp（一次性），因为本卡证据后缀只允许
+  .md/.txt/.json/.mjs/.cjs，而 `docs/evidence/` 之外没有既有的"监控台本"目录可放。
+  若要转常驻回归，建议放 `docker-v2/monitoring/tests/`（新目录）并由那条待接的 promtool 作业跑；
+  **别放进 `docker-v2/monitoring/rules/`** —— Prometheus 按目录加载规则，台本混进去会被当规则读。
+· **k8s 形态没有这两条告警**：实测 `k8s-v2/base/service-monitor.yaml` 只有 4 条
+  （V2GateLedgerImbalance / V2GateOutboxRpo / V2GateTenantMismatch / V2GateCallbackSignature），
+  备份/演练时效类**从来没进过**那份 PrometheusRule。这不是本轮引入的缺口，且它们都不关写入口
+  ⇒ 不在 C8 的对账面内。是否要在 k8s 形态也盯备份时效 = 待拍板（X-11 的同一族）。
+· **V2RestoreDrillMetricMissing 的 `for: 24h` 是我选的数，不是谁给的数**：
+  依据只有两条 —— ① 与旧那条 `for: 6h` 比更保守（这条是"整天没有任何数据"，误报代价高）；
+  ② 演练节奏是"每月一次"，24h 不会与正常节奏打架。要改成别的数请连着 §3.6 那句一起改。
+· **`v2_backup_size_bytes` 依旧没有任何消费者**（本轮只是把它如实登记进 §3.6 并写明"没有告警或
+  看板读它"）。C10 现在要求它有登记行，但**不要求**它有消费者 —— "推了却没人看"这一族要不要
+  也一并判红，是判据强度问题，不是本轮的欠账。
+· **真实 Pushgateway 上没跑过**：§2 是 promtool 侧的语义取证，备份/演练脚本侧那条 curl /
+  Invoke-WebRequest 是否真把序列落进 gateway，仍需要在起好的栈里发一次并回读
+  `curl -s $PUSH_GATEWAY_URL/metrics/job/v2_backup`。本轮没有起栈（八泳道共用，见
+  project 记忆"卷与 project 名是共用的 ⇒ 别 down -v"）。

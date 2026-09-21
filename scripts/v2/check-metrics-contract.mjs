@@ -25,6 +25,18 @@
  *      要点名写进 K8S_GATE_EXEMPTIONS 并带理由，且该豁免失效时同样报红
  *      （VC-177 扫出的 X-11：第 4 节有 6 行标"是"、其中一行点名两条告警 ⇒ 共 7 条，
  *       而 k8s 侧只有 4 条 —— 缺的恰好是会关写入口的那几条，却没人能发现）
+ *   C9 分层限流：nginx 每个 zone 必须与 Java 档位有如实对照（边缘比应用更紧的那一档
+ *      永远不会先触发 = "配了但看不见"；VC-179 补，此前只写在代码注释里，本行漏登记）
+ *   C10 外源指标（本仓自己经 Pushgateway 注入、不走 Micrometer 的那一族）：
+ *      告警引用的每个外源名必须有发射方、每个发射名必须进契约文档；
+ *      `EXTERNAL_METRIC_PREFIXES` 这份名单本身由 C10a 盯（声明了却没发射方 ⇒ 判据空转 ⇒ 红）
+ *      （`parseRuleNames` 只认 `feige_v2_*`，所以 `backup-v2.sh` 推的 `v2_backup_*` 原先
+ *       整个门禁都看不见 —— 与 C1/C3 同族，只是这一族的"注册"发生在 shell 里）
+ *   C11 判"距上次成功多久"的外源告警必须有**同名**的 `absent()` 伴生
+ *      （VC-175 尾实测：`V2RestoreDrillOverdue` 没有 ⇒ 序列不存在时 `max()` 无数据、
+ *       整条表达式不成立 ⇒ 恒不响，"演练从没成功跑过"与"一切正常"在看板上同形。
+ *       这一条不是推理：`promtool test rules` 在 prom/prometheus:v2.54.0 上量出来的，
+ *       逐字转录见 docs/evidence/VC-175/promtool-staleness-pair.txt）
  *
  * 用法：
  *   node scripts/v2/check-metrics-contract.mjs            # 真仓判定
@@ -45,6 +57,20 @@ const K8S_GATE = 'k8s-v2/base/service-monitor.yaml';
 const NGINX = 'docker-v2/nginx/nginx.conf';
 const POLICY = 'server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/ratelimit/RateLimitPolicy.java';
 const SOURCE_ROOT = 'server-v2';
+/**
+ * C10 的两个输入：Pushgateway 出口所在目录 + 本仓**自己负责**的外源名字前缀。
+ *
+ * 为什么要另开一条：`parseRuleNames` 只抓 `feige_v2_*`（Micrometer 那族的命名规约），
+ * 所以 `backup-v2.sh` 推给 Pushgateway 的 `v2_backup_*` 这一族**整个门禁都是瞎的**。
+ * 有前缀名单，才能既看见它、又不把 node_exporter / mysqld-exporter 这些第三方名字
+ * 误判成"本仓该负责"（那会制造一堆与契约无关的红）。
+ * 名单本身由 C10a 盯着：**声明了前缀却找不到发射方 ⇒ 判据在空转 ⇒ 报红**。
+ *
+ * `v2_restore_drill_` 是实测补进来的：出口在 `restore-drill.ps1` 而不是 shell 里，
+ * 第一版 C10 只扫 `*.sh` 时它对整个门禁不可见（见 `EMITTER_SHAPES` 注释）。
+ */
+const PUSH_DIR = 'scripts/v2';
+const EXTERNAL_METRIC_PREFIXES = ['v2_backup_', 'v2_restore_drill_'];
 
 /** 棘轮下限：只准上调。下调就等于把 C5 改成装饰。 */
 const REGISTERED_MINIMUM = 3;
@@ -57,6 +83,19 @@ const REAL_TREE_MARKED_GATE_ALERTS = 7;
 /** 真仓分层限流两侧的条数下限：读不出来时 C9 就是在空转，不能把"没有不一致"当成通过。 */
 const REAL_TREE_NGINX_ZONES = 6;
 const REAL_TREE_POLICY_SCOPES = 14;
+/** 真仓 Pushgateway 出口发射的名字条数 / 被告警规则引用的外源名字条数（同理：读不出来时 C10 在空转）。 */
+const REAL_TREE_PUSHED_METRICS = 3;
+const REAL_TREE_EXTERNAL_REFERENCED = 2;
+/** 真仓"判时效"的外源告警条数下限（读不出来时 C11 就是在空转：没有输入也就没有违规）。 */
+const REAL_TREE_STALENESS_ALERTS = 2;
+/**
+ * 真仓发射方里必须出现的**脚本语言种类数**下限（实测 `.sh` 2 条 + `.ps1` 1 条）。
+ *
+ * 这条是专门防"多语言扫描静默退回单语言"的：只断言总条数 ≥3 时，把 `.ps1` 那一路扫坏
+ * 也仍然满足（`.sh` 那两条名字还在）—— 数量判据认不出"读的是哪一类"，
+ * 所以分母要按种类给，而不是只按总数。
+ */
+const REAL_TREE_EMITTER_KINDS = 2;
 
 /**
  * C8 的已声明豁免：第 4 节标了"关写入口=是"、但 k8s 形态 `PrometheusRule` 里**故意**没有对应规则的那些。
@@ -161,7 +200,7 @@ function parseContract(docText) {
             typedRows++;
         }
     }
-    return { entries, typedRows, section3Found: section3 !== null, section7: sliceHeading(docText, '## 7.') ?? '' };
+    return { entries, typedRows, section3Found: section3 !== null, section3: section3 ?? '', section7: sliceHeading(docText, '## 7.') ?? '' };
 }
 
 function parseRuleNames(yamlText) {
@@ -243,8 +282,17 @@ function parseRatioAlerts(exprs) {
  * 缺口的归属登记过关，而登记的意义正是"谁去打这个点"。
  */
 function section7RowsFor(section7, metric) {
-    const ownRow = new RegExp(`^\\|\\s*\`${metric}\`\\s*\\|`);
-    return section7.split(/\r?\n/).filter((row) => ownRow.test(row));
+    return section7.split(/\r?\n/).filter((row) => firstCellRowIn(row, metric));
+}
+
+/**
+ * "这一节的表格里有它自己那一行"（首格就是这个反引号名字）。
+ * 同一份形状判据给第 7 节和 3.6 外源小节共用，别各写一遍正则再指望它们不漂移。
+ * 传整段文本或单行都行（判据是行首锚定的）。
+ */
+function firstCellRowIn(textOrRow, metric) {
+    const ownRow = new RegExp(`^\\|\\s*\`${metric.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\`\\s*\\|`, 'm');
+    return ownRow.test(textOrRow);
 }
 
 /**
@@ -335,9 +383,140 @@ function parseRegistrations(repo) {
     return found;
 }
 
+function walkEmitterFiles(root) {
+    const found = [];
+    const stack = [root];
+    while (stack.length > 0) {
+        const cursor = stack.pop();
+        let dirEntries;
+        try {
+            dirEntries = readdirSync(cursor, { withFileTypes: true });
+        } catch (unreadable) {
+            continue;
+        }
+        for (const entry of dirEntries) {
+            const full = join(cursor, entry.name);
+            if (entry.isDirectory()) {
+                if (entry.name !== 'target' && entry.name !== 'node_modules') stack.push(full);
+            } else if (EMITTER_SHAPES.some((s) => entry.name.endsWith(s.ext))) {
+                found.push(full);
+            }
+        }
+    }
+    return found;
+}
+
+/**
+ * Pushgateway 出口在不同脚本语言里长得不一样，所以"什么算一个发射方"必须逐语言声明，
+ * 不能只扫 `.sh` —— 实测漏报就是这条：`restore-drill.ps1:532` 推的
+ * `v2_restore_drill_last_success_timestamp_seconds` 被 `v2-alerts.yml:231` 的
+ * `V2RestoreDrillOverdue` 引用，而第一版 C10 只扫 `*.sh` ⇒ 门禁会说"没有发射方"，
+ * 那是一句关于**我的扫描范围**的假话，不是关于本仓的。
+ *
+ * 每个形状都要求"这个文件确实有这条出口"（`egress` + `pushPath` 两个记号都在）再看文本行，
+ * 否则单引号串太多（PowerShell 里 `'PASS'` 这类到处都是），误报比漏报更难查。
+ */
+const EMITTER_SHAPES = [
+    {
+        ext: '.sh',
+        egress: 'PUSH_GATEWAY_URL',
+        pushPath: '/metrics/job/',
+        // Prometheus 文本行：`名字 空格 %s`，值由 printf 代入（真物见 backup-v2.sh:203）
+        literal: /printf\s+'([^']*)'/g,
+        perLine: true,
+        metricLine: /^\s*([a-z][a-z0-9_]{3,})\s+%/,
+    },
+    {
+        ext: '.ps1',
+        egress: 'PushGatewayUrl',
+        pushPath: '/metrics/job/',
+        // PowerShell 用 -f 格式化：`'名字 {0}'`（真物见 restore-drill.ps1:532）
+        literal: /'([^']*)'/g,
+        perLine: false,
+        metricLine: /^\s*([a-z][a-z0-9_]{3,})\s+\{0\}\s*$/,
+    },
+];
+
+/** 打印用的"扫了哪些后缀"，红因与自检分母都要如实带上，否则读的人不知道空白是"没有"还是"没扫"。 */
+const EMITTER_EXTS = EMITTER_SHAPES.map((s) => s.ext).join(' + ');
+
+/**
+ * 从 `scripts/v2/**` 的发射方脚本里抽出"推给 Pushgateway 的指标名"。
+ * 只认同时满足三条的形状：① 后缀在 `EMITTER_SHAPES` 里；② 该语言声明的出口记号都在这个文件里；
+ * ③ 单引号字面量里出现 `名字 空格 占位符` 这种 Prometheus 文本行。
+ */
+function parsePushedMetrics(repo) {
+    const found = [];
+    for (const file of walkEmitterFiles(join(repo, PUSH_DIR))) {
+        const shape = EMITTER_SHAPES.find((s) => file.endsWith(s.ext));
+        if (!shape) continue;
+        const text = readFileSync(file, 'utf8');
+        if (!text.includes(shape.egress) || !text.includes(shape.pushPath)) continue;
+        for (const arg of text.matchAll(shape.literal)) {
+            for (const line of shape.perLine ? arg[1].split('\\n') : [arg[1]]) {
+                const hit = shape.metricLine.exec(line);
+                if (hit) found.push({ name: hit[1], file: relative(repo, file).split(sep).join('/') });
+            }
+        }
+    }
+    return found;
+}
+
+/** 一段表达式里出现的"本仓负责的外源名字"（前缀名单见 `EXTERNAL_METRIC_PREFIXES`）。 */
+function matchExternalNames(text) {
+    const found = new Set();
+    for (const prefix of EXTERNAL_METRIC_PREFIXES) {
+        const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        for (const match of text.matchAll(new RegExp(`\\b(${escaped}[a-z0-9_]+)\\b`, 'g'))) found.add(match[1]);
+    }
+    return [...found];
+}
+
+/**
+ * 规则文件里属于"本仓负责的外源前缀"的名字 —— `parseRuleNames` 的 feige_v2_ 抓不到它们。
+ *
+ * 从 `parseAlertExprs`（C7/C8 共用的那一份）里取，而不是对整篇 YAML 正则全文扫：
+ * 后者会把**注释**里的名字也算成"被引用"（`v2-alerts.yml:210~211` 就是注释里提的），
+ * 于是删掉一条告警、留着它的注释，C10b 照样"要求有发射方" —— 判据会盯着一件不存在的事。
+ * 顺带拿到告警名，红因能点名"是哪条告警在引用"。
+ */
+function parseExternalRuleNames(rulesText) {
+    const byName = new Map();
+    for (const { alert, body } of parseAlertExprs(rulesText)) {
+        for (const name of matchExternalNames(body)) {
+            if (!byName.has(name)) byName.set(name, new Set());
+            byName.get(name).add(alert);
+        }
+    }
+    return [...byName.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([name, alerts]) => ({ name, alerts: [...alerts].sort() }));
+}
+
+/**
+ * "判时效"形状：`time() - …(<外源名>) … 阈值`（真物有两条：V2BackupStale、V2RestoreDrillOverdue）。
+ * 只从 expr 体里认，注释不算 —— 与 `parseExternalRuleNames` 同一口径。
+ */
+function parseStalenessAlerts(rulesText) {
+    const out = [];
+    for (const { alert, body } of parseAlertExprs(rulesText)) {
+        const hit = /\btime\s*\(\s*\)\s*-\s*[a-zA-Z_]+\s*\(\s*([a-z][a-z0-9_]*)/.exec(body);
+        if (!hit) continue;
+        if (!matchExternalNames(body).includes(hit[1])) continue;
+        out.push({ alert, metric: hit[1], absentElsewhere: false });
+    }
+    const absentTargets = new Set();
+    for (const { body } of parseAlertExprs(rulesText)) {
+        for (const m of body.matchAll(/\babsent\s*\(\s*([a-z][a-z0-9_]*)\s*\)/g)) absentTargets.add(m[1]);
+    }
+    for (const staleness of out) staleness.absentElsewhere = absentTargets.has(staleness.metric);
+    return out;
+}
+
 function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS, joins = ZONE_SCOPE_JOIN) {
     const blank = (failures) => ({
         failures, covered: [], contractCount: 0, typedRows: 0, ruleCount: 0,
+        pushedNames: [], externalReferenced: [], pushedEmitters: [], staleness: [],
         registrationCount: 0, unregisteredReferenced: [], ratios: [], unparsedRatios: [],
         gateCoverage: [], markedGateCount: 0, tiering: [], zoneCount: 0, scopeCount: 0, missingInputs: failures.length,
     });
@@ -579,8 +758,54 @@ function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS, joins = ZONE_SCOPE_JOIN
                 + '：两边本来就不是一一对应，这种计数句要么如实要么删掉');
         }
     }
+    // C10：本仓自己经 Pushgateway 注入的那一族（feige_v2_ 前缀的门禁看不见它们，见常量注释）。
+    const pushed = parsePushedMetrics(repo);
+    const pushedNames = new Set(pushed.map((p) => p.name));
+    const externalReferenced = parseExternalRuleNames(rulesText);
+    const stalenessAlerts = parseStalenessAlerts(rulesText);
+    for (const prefix of EXTERNAL_METRIC_PREFIXES) {
+        if (![...pushedNames].some((n) => n.startsWith(prefix))) {
+            failures.push(`C10 EXTERNAL_METRIC_PREFIXES 声明了 ${prefix}*，但 ${PUSH_DIR}/**（扫 ${EMITTER_EXTS}）`
+                + '里没有任何脚本推这个名字：要么出口已经被删（引用它的告警从此恒不响），要么这条判据在空转 —— 两种都必须红');
+        }
+    }
+    for (const { name, alerts } of externalReferenced) {
+        if (!pushedNames.has(name)) {
+            failures.push(`C10 告警 ${alerts.join('、')} 引用外源指标 ${name}，但 ${PUSH_DIR}/**（扫 ${EMITTER_EXTS}）`
+                + '里没有它的发射方：Prometheus 侧永远匹配不到序列，而"恒不响"与"一切正常"在看板上长得一样');
+        }
+    }
+    for (const p of pushed) {
+        // 只认"登记"而不是"文档里出现过这串字"：散文/告警表里顺带提一次，改天照样会各说各话。
+        // 外源那一族进不了 `entries`（它按 feige_v2_ 反引号抓），所以第 3 节的表行是它唯一的登记面 ——
+        // §3.6 就是这一族的名字↔类型↔消费方所在的那张表。
+        const where = entries.has(p.name) ? '第 3 节契约表'
+            : (section7RowsFor(contract.section7, p.name).length > 0 ? '第 7 节'
+                : (firstCellRowIn(contract.section3, p.name) ? '第 3 节（外源小节）' : null));
+        if (where === null) {
+            failures.push(`C10 ${p.file} 向 Pushgateway 推 ${p.name}，但 ${DOC} 第 3 节/第 7 节里没有这个名字的一行登记：`
+                + '脚本与告警各改各的，没有第三处把两者钉在一起（与 C1/C3 同族，只是这一族不走 Micrometer 注册）');
+        }
+    }
+    // C11：判"距上次成功多久"的告警，必须另有一条判"这个序列根本不存在"的告警。
+    // 只对外源那一族要求：Pushgateway 的序列**只有脚本推过一次才存在**，所以"没有序列"
+    // 是一个稳定可达、且与"一切正常"在看板上同形的状态；Micrometer 的 gauge 在新进程里
+    // 本就没有序列（要到第一次采样才有），对它要求 absent() 只会制造噪声 —— 这条边界写在这里，
+    // 是为了下一个读到 C11 的人不去"顺手把它推广到 feige_v2_*"。
+    for (const stale of stalenessAlerts) {
+        if (!stale.absentElsewhere) {
+            failures.push(`C11 告警 ${stale.alert} 用 time()-max(${stale.metric}) 判时效，`
+                + `但规则文件里没有任何一条判 absent(${stale.metric})：序列不存在时 max() 无数据、`
+                + '整条表达式不成立 ⇒ 该告警恒不响，而"发射方从没成功跑过"与"一切正常"长得一模一样'
+                + '（成对写法见规则文件里 V2BackupStale ↔ V2BackupAgeMetricMissing 那一段）');
+        }
+    }
     return {
         failures,
+        pushedNames: [...pushedNames].sort(),
+        pushedEmitters: pushed,
+        externalReferenced,
+        staleness: stalenessAlerts,
         covered: [...covered.keys()].sort(),
         contractCount: entries.size,
         typedRows: contract.typedRows,
@@ -600,7 +825,20 @@ function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS, joins = ZONE_SCOPE_JOIN
 function render(report) {
     const lines = [];
     lines.push(`契约条目(文档反引号名) ${report.contractCount} 条（其中带类型 ${report.typedRows} 条）`
-        + ` / 告警引用的指标名 ${report.ruleCount} 条 / Java 注册点 ${report.registrationCount} 处`);
+        + ` / 告警引用的 Micrometer 指标名 ${report.ruleCount} 条`
+        + ` / Java 注册点 ${report.registrationCount} 处`
+        + ` / 外源(Pushgateway)发射 ${report.pushedNames.length} 条、被告警引用 ${report.externalReferenced.length} 条`);
+    if (report.pushedNames.length > 0) {
+        lines.push(`外源指标（不走 Micrometer，C10 盯这一族；发射方按 ${EMITTER_EXTS} 扫）：`);
+        for (const e of report.pushedEmitters) lines.push(`  ${e.name} ← ${e.file}`);
+        for (const ref of report.externalReferenced) {
+            lines.push(`  ${ref.name} 被 ${ref.alerts.join('、')} 引用`);
+        }
+        lines.push(`判时效的外源告警 ↔ absent() 伴生（C11 盯这一对）：`);
+        for (const stale of report.staleness) {
+            lines.push(`  ${stale.alert} ← absent(${stale.metric}) ${stale.absentElsewhere ? '有' : '没有 ⇒ 该告警恒不响'}`);
+        }
+    }
     lines.push(`已注册且命中契约 ${report.covered.length} 条（下限 ${REGISTERED_MINIMUM}）：`
         + (report.covered.length > 0 ? report.covered.join(', ') : '（无）'));
     lines.push(`被告警引用但尚未注册 ${report.unregisteredReferenced.length} 条：`
@@ -646,7 +884,10 @@ const GOOD_DOC = [
     '| 边缘 | nginx `limit_req_zone`（login 5r/m、other 30r/s） | `feige_v2_http_requests_total{status="429",layer="edge"}` | 429 |',
     '| 应用 | 令牌桶 | `feige_v2_rate_limit_rejected_total{scope}` | 429 |', '',
     '## 7. 实现待补', '', '| 指标 | 归属 | 打点位置 | 状态 |', '|---|---|---|---|',
-    '| `feige_v2_beta_total` | L8 | `Beta#handle` | 待补。消费方 V2BetaOverAlpha 的分子 |', '',
+    '| `feige_v2_beta_total` | L8 | `Beta#handle` | 待补。消费方 V2BetaOverAlpha 的分子 |',
+    '| `v2_backup_last_success_timestamp_seconds` | L8 | `scripts/v2/backup-v2.sh` → Pushgateway | 外源：不走 Micrometer |',
+    '| `v2_backup_size_bytes` | L8 | 同上 | 外源：暂无告警引用 |',
+    '| `v2_restore_drill_last_success_timestamp_seconds` | L8 | `scripts/v2/restore-drill.ps1` → Pushgateway | 外源：PowerShell 出口 |', '',
 ].join('\n');
 const GOOD_RULES = [
     '- alert: V2AlphaSeen',
@@ -661,6 +902,19 @@ const GOOD_RULES = [
     '  expr: feige_v2_delta == 1',
     '- alert: V2HostCpuHigh',
     '  expr: sum(node_cpu_seconds_total{mode="user"}) / count(node_cpu_seconds_total) > 2',
+    // 外源那一族（shell 推 Pushgateway）：引用名必须与 GOOD_PUSH_SH 的发射名逐字一致。
+    // 两条 *AgeMetricMissing/*MetricMissing 是 C11 要求的 absent() 伴生 —— 夹具必须自己成对，
+    // 否则"好样本全绿"这条用例本身就是靠 C11 漏判才绿的。
+    '- alert: V2BackupStale',
+    '  expr: time() - max(v2_backup_last_success_timestamp_seconds) > 900',
+    '- alert: V2BackupAgeMetricMissing',
+    '  expr: absent(v2_backup_last_success_timestamp_seconds)',
+    // 真仓里这条**原先没有** absent() 伴生（v2-alerts.yml 补上之前），于是"演练从没成功跑过"
+    // 与"一切正常"同形。C11 就是为这一族补的那一刀。
+    '- alert: V2RestoreDrillOverdue',
+    '  expr: time() - max(v2_restore_drill_last_success_timestamp_seconds) > 3888000',
+    '- alert: V2RestoreDrillMetricMissing',
+    '  expr: absent(v2_restore_drill_last_success_timestamp_seconds)',
 ].join('\n');
 /** k8s 形态的门禁子集：名字与 docker 侧刻意不同，只有"指标集合 + 阈值"能对齐。 */
 const GOOD_K8S = [
@@ -708,6 +962,25 @@ const GOOD_JAVA = [
     '    }',
     '}',
 ].join('\n');
+/** C10 的"发射方"夹具：形状与 backup-v2.sh:203~204 一致（printf 两个名字 %s，curl 到 /metrics/job/）。 */
+const GOOD_PUSH_SH = [
+    '#!/bin/sh',
+    'PUSH_GATEWAY_URL="${PUSH_GATEWAY_URL:-}"',
+    "printf 'v2_backup_last_success_timestamp_seconds %s\\nv2_backup_size_bytes %s\\n' 17 42 \\",
+    '  | curl -sf --data-binary @- "${PUSH_GATEWAY_URL}/metrics/job/v2_backup" || true',
+].join('\n');
+/**
+ * PowerShell 那一路的夹具，形状逐字取自 `restore-drill.ps1:532~534`：
+ * `-f` 格式化 + `Invoke-WebRequest` 到 `/metrics/job/<job>/instance/<env>`。
+ * 没有它，C10 的"扫 `.ps1`"这一路就在自检里从未被执行过 —— 那正是要防的"覆盖假象"。
+ */
+const GOOD_PUSH_PS1 = [
+    '$PushGatewayUrl = $env:PUSH_GATEWAY_URL',
+    "$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()",
+    "$body = ('v2_restore_drill_last_success_timestamp_seconds {0}' -f $now)",
+    "Invoke-WebRequest -Uri ($PushGatewayUrl.TrimEnd('/') + '/metrics/job/v2_restore_drill/instance/prod') `",
+    "    -Method Post -Body $body -ContentType 'text/plain' | Out-Null",
+].join('\n');
 
 function selftest() {
     const root = mkdtempSync(join(tmpdir(), 'metrics-contract-'));
@@ -719,13 +992,17 @@ function selftest() {
         writeFileSync(path, content, { encoding: 'utf8', mode: 0o600 });
     };
     let passed = 0;
-    const check = (label, doc, rules, java, pattern, expectCovered, k8s) => {
+    const check = (label, doc, rules, java, pattern, expectCovered, k8s, pushSh, pushPs1) => {
         put(DOC, doc);
         put(RULES, rules);
         put(javaPath, java);
         put(K8S_GATE, k8s ?? GOOD_K8S);
         put(NGINX, GOOD_NGINX);
         put(POLICY, GOOD_POLICY);
+        // C10 的发射面：夹具里也要有一个"往 Pushgateway 推名字"的脚本，否则这一族永远看不见东西。
+        // 两种语言各放一份 —— 只放 `.sh` 时"扫 .ps1"那一路在自检里从未被执行过。
+        put(join(PUSH_DIR, 'selftest-push.sh'), pushSh ?? GOOD_PUSH_SH);
+        put(join(PUSH_DIR, 'selftest-push.ps1'), pushPs1 ?? GOOD_PUSH_PS1);
         const report = analyze(root, [], GOOD_JOINS);
         if (pattern === null) {
             if (report.failures.length !== 0) {
@@ -780,6 +1057,41 @@ function selftest() {
         GOOD_DOC,
         GOOD_RULES.replace('expr: feige_v2_delta == 1',
             'expr: feige_v2_delta / 1024 > 1'), GOOD_JAVA, /C7 认不出/);
+    check('C10 告警引用的外源名没有发射方 ⇒ 红（这一族以前整个门禁都是瞎的），且红因点名是哪条告警',
+        GOOD_DOC, GOOD_RULES.replace('max(v2_backup_last_success_timestamp_seconds)',
+            'max(v2_backup_last_success_timestamp_secondz)'),
+        GOOD_JAVA, /C10 告警 V2BackupStale 引用外源指标 v2_backup_last_success_timestamp_secondz/);
+    check('C10 脚本往 Pushgateway 推一个契约文档里没有的名字 ⇒ 红（脚本与告警各改各的）',
+        GOOD_DOC, GOOD_RULES, GOOD_JAVA, /C10 .*向 Pushgateway 推/, undefined, undefined,
+        GOOD_PUSH_SH.replace('v2_backup_size_bytes', 'v2_backup_undocumented_bytes'));
+    check('C10 声明了外源前缀却没有任何发射方 ⇒ 红（名单不许悄悄变成装饰）',
+        GOOD_DOC, GOOD_RULES, GOOD_JAVA, /C10 EXTERNAL_METRIC_PREFIXES/, undefined, undefined,
+        '#!/bin/sh\nPUSH_GATEWAY_URL=""\necho nothing\n');
+    // ↓ 这两条是"扫 .ps1"那一路的承重证明。只放 `.sh` 夹具时，把 `.ps1` 扫描整段删掉
+    //   门禁也照样全绿 —— 那等于新增的多语言支持只活在注释里。
+    // 红因必须**同时点名两条消费方**（Overdue 与它的 absent() 伴生都读这条序列），
+    // 只点名一条就是判据把"谁在用"读丢了。
+    check('C10 外源出口在 PowerShell 里：拿掉 .ps1 发射方 ⇒ 红并点名两条引用方',
+        GOOD_DOC, GOOD_RULES, GOOD_JAVA,
+        /C10 告警 V2RestoreDrillMetricMissing、V2RestoreDrillOverdue 引用外源指标 v2_restore_drill_last_success_timestamp_seconds/,
+        undefined, undefined, undefined, '#!/bin/sh\necho nothing\n');
+    check('C10 .ps1 里的字符串不再是 Prometheus 文本行（值不再由 {0} 代入）⇒ 该名字失去发射方，红',
+        GOOD_DOC, GOOD_RULES, GOOD_JAVA, /C10 告警 V2RestoreDrillMetricMissing、V2RestoreDrillOverdue/,
+        undefined, undefined, undefined, GOOD_PUSH_PS1.replace("_seconds {0}'", "_seconds'"));
+    check('C10 名字只出现在 YAML 注释里 ⇒ 不算"被引用"（否则删了告警留着注释，判据就盯着一件不存在的事）',
+        GOOD_DOC, `${GOOD_RULES}\n# 曾有 v2_backup_removed_after_this_rule_was_deleted，规则已删\n`, GOOD_JAVA, null, 4);
+    check('C11 时效类外源告警没有 absent() 伴生 ⇒ 红（序列不存在时它恒不响，与"一切正常"同形）',
+        GOOD_DOC,
+        GOOD_RULES.replace(`- alert: V2RestoreDrillMetricMissing
+  expr: absent(v2_restore_drill_last_success_timestamp_seconds)`, ''),
+        GOOD_JAVA, /C11 告警 V2RestoreDrillOverdue/);
+    // 这条不是在找"少了一条告警"，是在钉"配对必须按名字"：文件里明明有 absent()，
+    // 但配对的是另一条序列 ⇒ 仍然要红。只判"文件里出现过 absent(" 的写法能过这条吗？不能。
+    check('C11 absent() 配错了序列不算配对（有伴生但伴生管的是另一条名字）⇒ 红',
+        GOOD_DOC,
+        GOOD_RULES.replace('expr: absent(v2_restore_drill_last_success_timestamp_seconds)',
+            'expr: absent(v2_backup_last_success_timestamp_seconds)'),
+        GOOD_JAVA, /C11 告警 V2RestoreDrillOverdue/);
     check('C8 文档标"关写入口"而 k8s 侧那条判据被删 ⇒ 红（该形态下这道闸根本不存在）',
         GOOD_DOC, GOOD_RULES, GOOD_JAVA, /C8/, undefined,
         GOOD_K8S.replace('> 0', '> 999'));
@@ -993,12 +1305,34 @@ function selftest() {
         throw new Error(`自证失败：C8 对账条目 ${real.gateCoverage.length} 少于标"是"的告警 ${real.markedGateCount}`
             + ' 条 —— 有标了"是"的行没进对账，等于漏判');
     }
+    if (real.pushedNames.length < REAL_TREE_PUSHED_METRICS) {
+        throw new Error(`自证失败：真仓只解析出 ${real.pushedNames.length} 条 Pushgateway 外源名，`
+            + `低于实测下限 ${REAL_TREE_PUSHED_METRICS} —— C10 此刻在空转（脚本形状变了还是出口被删了？）`);
+    }
+    if (real.externalReferenced.length < REAL_TREE_EXTERNAL_REFERENCED) {
+        throw new Error(`自证失败：真仓规则里只解析出 ${real.externalReferenced.length} 条外源引用，`
+            + `低于实测下限 ${REAL_TREE_EXTERNAL_REFERENCED} —— 要么告警改名了（那 C10b 就该红），`
+            + '要么前缀名单/规则形状变了，C10 在空转');
+    }
+    const emitterKinds = new Set(real.pushedEmitters.map((e) => e.file.slice(e.file.lastIndexOf('.'))));
+    if (emitterKinds.size < REAL_TREE_EMITTER_KINDS) {
+        throw new Error(`自证失败：真仓外源发射方只落在 ${[...emitterKinds].join('+') || '（无）'} 一种脚本里，`
+            + `低于实测的 ${REAL_TREE_EMITTER_KINDS} 种 —— 总数判据抓不到这个：`
+            + `只扫 .sh 时 ${real.pushedNames.length} 条名字照样在，但 PowerShell 那条出口整个不可见`);
+    }
+    if (real.staleness.length < REAL_TREE_STALENESS_ALERTS) {
+        throw new Error(`自证失败：真仓只解析出 ${real.staleness.length} 条"判时效"的外源告警，`
+            + `低于实测下限 ${REAL_TREE_STALENESS_ALERTS} —— C11 此刻没有输入，"零违规"是空转出来的`);
+    }
     passed++;
     console.log(`自证通过: 真仓解析 契约 ${real.contractCount} 条（带类型 ${real.typedRows}）`
         + ` / 规则引用 ${real.ruleCount} 条 / 命中契约的注册 ${real.covered.length} 条`
         + ` / 比率类告警 ${real.ratios.length} 条`
         + ` / 关写入口告警 ${real.markedGateCount} 条（k8s 承载 ${real.gateCoverage.filter((e) => e.state.startsWith('k8s')).length} 条、`
-        + `已声明豁免 ${real.gateCoverage.filter((e) => e.state.startsWith('已声明豁免')).length} 条）`);
+        + `已声明豁免 ${real.gateCoverage.filter((e) => e.state.startsWith('已声明豁免')).length} 条）`
+        + ` / 外源发射 ${real.pushedNames.length} 条（${[...emitterKinds].sort().join(' + ')}）、被告警引用 ${real.externalReferenced.length} 条`
+        + ` / 判时效的外源告警 ${real.staleness.length} 条（缺 absent() 伴生 ${real.staleness.filter((s) => !s.absentElsewhere).length} 条，`
+        + '那一部分由 C11 判红、不由这条自证断言）');
     console.log(`  分层限流：真仓 nginx ${real.zoneCount} 个 zone ↔ Java ${real.scopeCount} 个档位，逐条比对 ${real.tiering.length} 行`);
 
     rmSync(root, { recursive: true, force: true });

@@ -234,3 +234,16 @@ groups:
           severity: warning
         annotations:
           summary: "距上次恢复演练已超 45 天，RTO 目标失去证据支撑"
+
+      # 上面那条 V2RestoreDrillOverdue 只在**序列存在**时才可能成立：max() 无数据 ⇒ 整条表达式
+      # 无结果 ⇒ 恒不响。而这条序列只有演练真跑过并推成功才存在（restore-drill.ps1 的推送
+      # 前置是 verdict=PASS 且 -not $DryRun 且配了 PUSH_GATEWAY_URL），所以"从没演练过"、
+      # "演练了但推送没配"与"一切正常"三者在告警面上完全同形 —— 与 V2BackupStale /
+      # V2BackupAgeMetricMissing 同一族，判据由 check-metrics-contract.mjs 的 C11 钉住。
+      - alert: V2RestoreDrillMetricMissing
+        expr: absent(v2_restore_drill_last_success_timestamp_seconds)
+        for: 24h
+        labels:
+          severity: warning
+        annotations:
+          summary: "未采集到恢复演练时效指标：要么从没成功演练、要么 Pushgateway 没配（RTO 证据链为空）"
