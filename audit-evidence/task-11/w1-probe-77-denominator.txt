@@ -1,0 +1,14 @@
+     6 枚  /users           → AdminUserRecord  [userId, tenantId, role, verification, status, registeredAt]
+     6 枚  /contents        → AdminContentRecord  [contentId, tenantId, kind, state, pinned, collapsed]
+     7 枚  /orders          → AdminOrderRecord  [orderId, bizType, tenantId, state, amountMinor, currency, createdAt]
+     4 枚  /boards          → Board  [id, name, state, sortIndex]
+     3 枚  /announcements   → Announcement  [id, title, state]
+     4 枚  /pages           → PageTemplate  [id, key, version, state]
+     3 枚  /courses         → Course  [id, code, name]
+     5 枚  /activities      → Activity  [id, title, state, startsAt, endsAt]
+     6 枚  /ratings         → Rating  [id, targetType, targetId, scoreBps, state, createdAt]
+     3 枚  /feedback        → Feedback  [id, state, createdAt]
+     5 枚  /audit-logs      → AuditLog  [id, actorId, action, state, occurredAt]
+
+十一张行的必发格合计 = 52；读不到清单的行 = 0（必须为 0）
+[抽查] Board = id,name,state,sortIndex ⇒ 读法与 IT 同源，分母可信

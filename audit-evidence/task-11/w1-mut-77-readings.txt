@@ -1,0 +1,16 @@
+锚点 1 次 · P1 · JooqAdminReadGateway.java
+锚点 1 次 · P2 · V2AdminRequiredCellPresenceE2EIT.java
+锚点 1 次 · P3 · openapi.yaml
+锚点 1 次 · P4 · V2AdminRequiredCellPresenceE2EIT.java
+锚点 1 次 · P5 · V2AdminRequiredCellPresenceE2EIT.java
+编号   | 变异                                                       | 期望点名（✕=不许出现）                                   | 结果           | 备注                                      
+P0   | （对照）未变异：隔离树本身三例全绿，否则后面每条"抓到了"都不作数                        | Tests run: 3, Failures: 0, Errors: 0           | 抓到           | 退出码 0                                   
+P1   | 读模型把 sortIndex 这一列的别名改错（投影漏列 ⇒ 真链上取不回值）                  | /api/v2/admin/boards + sortIndex               | 抓到           | 退出码 1                                   
+P2   | 不种行级事实（列表页返回 0 行 ⇒ 判据必须拒绝，而不是"没东西可判"当通过）                 | /orders 返回 0 行                                 | 抓到           | 退出码 1                                   
+P3   | 契约里把 Board 的 required 那一行改名（分母塌了必须红，不许当成"这一行没有必发格"）      | 契约里没有 Board 的 required 清单                      | 抓到           | 退出码 1                                   
+P4   | 跑腿那一支种到隔壁学校（订单列表少一个来源 ⇒ 值层面的肯定性断言必须红）                    | ERRAND + 同时读得出两个来源                             | 抓到           | 退出码 1                                   
+P5   | 把契约读取器换回按 "\n" 切行（CRLF 检出的树上分母会整体塌掉）                     | 契约里没有 AdminUserRecord 的 required 清单 + 读法被换行符   | 抓到           | 退出码 1                                   
+
+抓到 6/6（本轮跑了 6 条，清单共 6 条）；锚点不成立 0；探针异常 0；含常驻点名的 0 条
+[对照] P0 已跑，期望点名按"绿树里没有、变异后才有"校准
+RUNNER-EXIT=0
