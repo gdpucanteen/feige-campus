@@ -236,3 +236,25 @@ FROZEN     seq=1  CREDIT   100 balance_after=100 / 200 / 300  同一时刻序
 但那条提交说明里有一句是错的，按本仓先例在这里点名，不改写已提交的历史。
 
 
+
+## 10. 收尾校验时现查到：当前 HEAD 编译不过，原因不在本轮
+
+`mvn -o -Pintegration test -pl feige-bootstrap -am` 在 `feige-web` 编译期停住：
+`V2AdminRequests.java:[42,26] 找不到符号 方法 schoolAdministrator()`。三条判据把归属钉死（都是本轮亲跑）：
+
+| 命令 | 读数 | 含义 |
+|---|---|---|
+| `git show HEAD:server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminRequests.java \| sed -n '42p'` | `if (!actor.role().schoolAdministrator()) {` | 调用方**在** HEAD 里（随 `15a4e567` 入库） |
+| `git show HEAD:server-v2/feige-contracts/src/main/java/com/feige/v2/contracts/tenant/ActorRole.java \| grep -c schoolAdministrator` | **0** | 被调方法**不在** HEAD 里 |
+| `grep -c schoolAdministrator server-v2/feige-contracts/src/main/java/com/feige/v2/contracts/tenant/ActorRole.java` | **2** | 方法躺在未提交的工作树里 |
+
+⇒ 这正是台账 §64 与 `feedback-shared-worktree-git-index` 记过的"只带走一半"：一次提交带了调用方，
+另一半还在别人手上，于是从 HEAD 单独 checkout 出来全 reactor 编译不过。
+本轮**不代改**（`ActorRole` 与那条调用都在 W1 名下，改它等于踩别人在途的工作），也不 reset 别人的提交；
+只把判据写清，等那一半落库后全 reactor 自然恢复。
+
+对我这一轮的影响要说准：同一棵 pristine 树上 `mvn -o test -pl feige-money,feige-infrastructure -am`
+仍 **BUILD SUCCESS（infrastructure 666 例 0 红）**，所以上面 §6 的资金族读数不受影响；
+受影响的是"全 reactor 与 `-am` 拖到 feige-web 之后的那些命令"。
+因此 §6 里 1680 例与 193 例两条的基线是 `d0ea18a9 + 我名下 8 文件`（那是本轮所有门禁跑的树），
+而当前 HEAD 的这条编译断点单独记在这里，两件事不混在一起讲。
