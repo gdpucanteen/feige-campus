@@ -203,4 +203,25 @@ FROZEN     seq=1  CREDIT   100 balance_after=100 / 200 / 300  同一时刻序
 （新列 + V29 + 回滚件），推导序改成 `(account_version, sequence_no)`。本轮没做的理由：
 需要一次迁移，而迁移属接线窗口；先把窗口与关法写清，不留"看起来已解决"的口径。
 
+## 9. 本轮没做的（按"下一步该谁做什么"写）
+
+1. **提现受理这条用例本身仍然没有真库 IT**。本轮补的是它的**分录形状**（同账户 AVAILABLE→FROZEN）
+   在真库里能不能落，不是 `WalletApplicationService#requestWithdrawal` 走通一遍：
+   全仓 `new WalletApplicationService(` 只有一处命中，在内存夹具 `MoneyWorld:105`，
+   真库 IT 从没构造过这个服务 ⇒ "点一次提现，订单/冻结/结算单/幂等占有要么全成要么全无"这一格今天仍是空的。
+   补法不神秘：11 个构造参数要的真身都在 money IT 里被实例化过（本轮 `grep -c` 实测：
+   `JooqWalletRepository` 5 处、`JooqLedgerRepository`/`JooqUnitOfWork`/`JooqMoneyDurableJobRepository` 各 4、
+   `JooqSettlementRepository`/`JooqIdempotentCommandRepository`/`JooqMoneyAuditTrail` 各 3），
+   缺的只是照 `MoneyTopUpBizChainIT#wireProductionComposition` 把它们拼起来。
+2. §8.4 那个同微秒推导窗口要一次迁移（分录带上"应用它时账户的行版本"）；迁移属接线窗口，本轮没动。
+3. `IdentityVerticalSliceIT` 仍是 §7 表里那个弱装配（`provider=0`），归属不在本轮，登记未代改。
+4. 内存替身与真库还差一处没对齐：风控冻结标志的 CAS 在真库共用 `ledger_account.version` 同一列，
+   替身仍分开计数——写在 `InMemoryPorts` 类注释里，没藏，但也没修。
+
+登记方式说明一句：上面这四条本应同时进台账 §68 的"还留着"小节。落笔时台账工作树里正躺着另一路
+136 行未提交的正文（`git diff --numstat HEAD -- 该文件` = `136/0`，不是我的行），
+而 `git commit --only -- <热文件>` 读的是工作树 ⇒ 那一次提交会把别人的正文挂到我的号下
+（这正是 `feedback-shared-worktree-git-index` 记过的第三次同型事故）。所以本轮只做两件事：
+§68 正文保持在 `d013509c` 里不动，这四条卡片写在这里；下一轮接手的人请把它们补进台账。
+
 
