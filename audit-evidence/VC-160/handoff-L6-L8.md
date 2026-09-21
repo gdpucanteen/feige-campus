@@ -193,13 +193,13 @@ cd <lane 或 campus 主树>
 node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
 node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处锚点按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
-node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：59 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
+node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：79 条样本｜未达期望 0 条"（声明 80 条，S8 因现网漂移已归零不计入，不是漏跑）
 node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 52 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 50 个变异体（M1-M50）；≈30 分钟。**跑之前工作树要干净**（它就地改写被跟踪的真文件，见 exceptions 第 9 行）
-node audit-evidence/VC-160/mutate-VC-160.mjs --only=M31,M32,M45   # 分批（按 id 前缀）；`--only=C1` 单跑别名判据那一项。**同一时刻只许一趟**：它会就地改写门禁再还原，并跑会互相踩（本轮踩过一次，现在有 pid 锁拦）
-node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<一趟全量>] [--note=<表头一行>]  # 把分批打印拼成 mutation-check.txt：核对"52 枚逐项打印行齐、每批分母未达期望 0、同一枚判据不许有两份正文、产物无 NUL"，任一不成立就抛错不写盘
-node audit-evidence/VC-160/test-assemble-negctl.cjs    # 上面那把装配量具的 9 条控制（N1–N7、N9 各喂一种糊弄，N8 正向对照）
-node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 51 枚全部有样本点名（有孤儿即 exit 1，含 3 条负向控制）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 72 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 70 个变异体（M1-M70）；一趟 ≈63 分钟 ⇒ 实务上分批。**跑之前工作树要干净**（它就地改写被跟踪的真文件，见 exceptions 第 9 行）
+node audit-evidence/VC-160/mutate-VC-160.mjs --only=M31,M32,M45   # 分批（按 id 前缀）；`--only=C1,M1,M2` 把别名判据那一趟并给首批。**同一时刻只许一趟**：它会就地改写门禁再还原，并跑会互相踩（踩过一次，现在有 pid 锁拦）
+node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<一趟全量>] [--note=<表头一行>]  # 把分批打印拼成 mutation-check.txt：期望集**从探针自己的 id 列表现派生**（并断言编号连续），核对"逐项打印行齐、每批分母未达期望 0、同一枚判据不许有两份正文、产物无 NUL"，任一不成立就抛错不写盘
+node audit-evidence/VC-160/test-assemble-negctl.cjs [批次文件...]  # 上面那把装配量具的 10 条控制（N1–N7、N9、N10 各喂一种糊弄，N8 正向对照）；不给文件名则回扫 %TEMP%/hb*.txt，**跨泳道共用 %TEMP%** ⇒ 一律显式传本轮批次
+node audit-evidence/VC-160/probe-rule-coverage.cjs     # 判据覆盖度分母现跑：会响的 70 枚全部有样本点名（有孤儿即 exit 1，含 3 条负向控制）
 node audit-evidence/VC-160/f-floor-probe.cjs [--old-floor]  # F 段覆盖度地板的改前/改后对照（同一把刀；本轮现跑 18/18 → 18/19，上一轮那两份 15/16 已按新分母更正）
 node audit-evidence/VC-160/tmp-scope-probe.cjs         # 门禁里两枚同名 `resolveSchema` 的作用域指纹（现跑：顶层 4／E 段两处 2）；读数在 resolve-schema-shadowing.txt
 node audit-evidence/VC-160/probe-coordinate-guard-negatives.cjs  # 3 条负向控制：钉号会报挪、不钉号仍报消失/歧义
@@ -283,3 +283,18 @@ QUERY_PARAM_UNBOUND  QUERY_PARAM_UNRESOLVABLE  QUERY_REGISTRY_MISSING  QUERY_REG
 - 谁欠的账：**18 枚归 L8**（H 段 13 + G 反向扫 5，判据是你写的、夹具形状你最清楚）、**1 枚归 L7**（那枚改名是我动的）。补法与 §十八/§十九/§二十一 同形：夹具变异 + 样本点名规则 ID + 一条反向对照，**不动判据本身**。
 - 并入侧我还做了两件事，都不改判据语义：① `PATH_VARIABLE_DECL` 字符类里的 `\[` 去掉转义（`no-useless-escape`，与 §二十 那颗 `REQUEST_PARAM_DECL` 同一形，落在我这个文件里就得由我消）；② 登记表解析失败那条消息从我方的"G 段的第三边"升到 **"G/H 段的第三边"**（对方那侧的措辞），同时保留我方"点名对不上那条键"的打印面（§9.1 那处改动不变，回滚点仍在 §9.1）。
 - 合并态读数：门禁 `exit=0`；`--selftest` **59/59/未达期望 0**（G 段那 20 条样本在 L8 扩了 `V2AdminReadController` 之后仍全部判住）；F 段 `20/20`、G 段 `18/20`、H 段 `27 枚派生 / 25 登记 / 25 有调用点 / 25 过闸 / 2 登记不发`；人读面三段同 sha `a72b3321be`，与并入前比 5 增 4 改**逐条声明放行**（其中两条 `· 显式豁免` 行的变化只是 L8 在该文件里加了 3 行导致行号漂移）。
+
+## 10 · §9.3 那 19 枚孤儿**已由 L7 全部补完**（2026-09-22）—— L8 不必再动，但有两格请你们判一下形状
+
+上一条写"18 枚归 L8、1 枚归 L7"。这格欠账我在 `2b5fee99` 一次做完了，**不用再等 L8 排期**（并行做同一件事本仓已经烧过两次）：
+
+- 现跑 `probe-rule-coverage.cjs` ⇒ **`70 枚会响｜70 枚点过名｜孤儿 0`**、样本 80 条、空洞期望 0、exit 0。上一轮是 70/51/19 ⇒ exit 1。
+- 变异检验从 50 枚升到 **70 枚（M1–M70）**，全量 72 项分 10 批跑完、逐批未达期望 0；`mutation-check.txt` 的并集行由装配脚本核对。
+- **判据本体一个字没动**。若你们后来重读 H 段觉得某条判据本来就该换个形状，那是新话，不要按"样本是谁补的"来算。
+
+要你们判的两格，都是"样本逼出来的问题"，不是缺陷：
+
+1. **`EMIT_GAP_CALLSITE_CONFLICT` 与 `EMIT_CALLSITE_UNREGISTERED` 结构上同生**：前者只在"登记说不发 + 登记表里没有这一格 + `rest/admin` 里仍有调用点"时响，而第三个条件本身就是后者的触发条件 ⇒ 任何夹具都拿不出"只响前者"的样本。我把两条一起钉进 S79（`mustInclude` 两枚 ID 都在），反向对照则各摘各的那一处 `fail`。**若你们想让它们可分**，就得给 `EMIT_GAP_CALLSITE_CONFLICT` 换一个不必同时缺登记的条件（例如"登记说不发"改为比对 `EMITTED` 里是否存在该键的非空登记）—— 那是改判据，要你们点头。
+2. **`EMIT_MODE_WRONG` 的夹具只能靠"改出口函数名"来种**（`requireEmitted` → `emitOrOmit`），因为它判的就是这两枚函数。这意味着：**将来若给 `requireEmitted` 加一个同义重载或改名，S77 的锚点会失效**（`editFixture` 命中数≠1 就抛，不会静默空转）。改名前先想这条。
+
+复现入口（都在 L7 写域里，你们只读）：`H_MUTATIONS`（`check-contract-sync.mjs` 里 `G_MUTATIONS` 之后那一段）逐条写着"摘哪一边"，`M51–M70` 逐条写着"摘了之后应该只有哪条样本塌"。

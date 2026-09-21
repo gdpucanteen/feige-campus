@@ -1,16 +1,6 @@
-# 复跑：node audit-evidence/VC-160/probe-gate-3x-stability.cjs <本轮 gate-3x.txt 的临时副本> <上一轮（并入前那份 gate-3x.txt）> --allow-new/--allow-gone 逐条声明
-# 本轮是第六次并入（主树 ba57e2c7 带进 H 段）后的读数：5 行新增 / 4 行旧行改动全部逐条交代（两条豁免行的行号漂移由 L8 在该文件里加了 3 行造成）。
 本轮（C:\Users\Admin\AppData\Local\Temp\g3.txt）三段 sha 前 10 位：a72b3321be / a72b3321be / a72b3321be｜行数：43 / 43 / 43
 ✔ 模式①：三段逐字节相同
   负对照：人为改第一段一个字 → 三段立刻不同 ✔
-对上一轮（C:\Users\Admin\AppData\Local\fg-L7-campus\audit-evidence\VC-160\gate-3x.txt）：旧 42 行 → 新 43 行｜新增 5（点名 2＋声明 3｜违规 0）｜被删改旧行 4（声明 4｜违规 0）
-  ⚠ 按声明放行的新增 "[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的"
-  ⚠ 按声明放行的新增 "[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条"
-  ⚠ 按声明放行的新增 "[check-contract-sync] H 出参值域闸：契约派生 27 枚管理端响应枚举格（全部 2xx 动词、含写回执）、登记 25 枚、有调用点 25 枚、过闸 25 "
-  ⚠ 按声明放行的旧行改动 "  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/m"
-  ⚠ 按声明放行的旧行改动 "  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/s"
-  ⚠ 按声明放行的旧行改动 "[check-contract-sync] F 管理端筛选值域：19/19 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的"
-  ⚠ 按声明放行的旧行改动 "[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条"
-✔ 模式②：新增 5 行全部交代过（点名 2／声明 3），旧行要么没动要么按声明放行
+对上一轮（C:\Users\Admin\AppData\Local\fg-L7-campus\audit-evidence\VC-160\gate-3x.txt）：旧 43 行 → 新 43 行｜新增 0（点名 0＋声明 0｜违规 0）｜被删改旧行 0（声明 0｜违规 0）
+  ⚠ 模式②本轮零新增：它无从证明任何事（这是"没用上"，不是"通过"）
 坏样本自证（给末行加一串后缀当"上一轮"）：removed 1／added 1／其中非点名形状 1 ⇒ ✔ 模式②可失败
-✔ 抽查：本轮声明没有把上面那条坏样本也吞掉

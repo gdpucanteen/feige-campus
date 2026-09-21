@@ -58,6 +58,26 @@
 ✔ S58-g-param-decl-unparseable-bites｜exit=1｜{"一枚 @RequestParam 解析不出声明":"BareRequestParam（基路径 /api/v2/vc160-probe-decl）"}｜QUERY_PARAM_DECL_UNPARSEABLE/Vc160ProbeBareRequestParamController.java/只解析出 0 条声明
 ✔ S59-g-param-no-handler-bites｜exit=1｜{"契约有参数而处理器不存在":"GET /api/v2/admin/vc160-probe-unbacked#vc160Unbacked"}｜QUERY_PARAM_NO_HANDLER//api/v2/admin/vc160-probe-unbacked
 ✔ S60-g-param-nameless-bites｜exit=1｜{"参数没有name":"GET /api/v2/admin/users 的 keyword 只剩 in/schema"}｜QUERY_PARAM_UNRESOLVABLE/GET /api/v2/admin/users/没有 name
+✔ S61-g-param-undocumented-bites｜exit=1｜{"契约外查询参数":"GET /api/v2/admin/users#vc160Undoc"}｜QUERY_PARAM_UNDOCUMENTED/GET /api/v2/admin/users/vc160Undoc/契约里这条路由的查询参数只有
+✔ S62-g-reverse-empty-bites｜exit=1｜{"摘除管理端映射注解":"5 个文件"}｜QUERY_REVERSE_EMPTY/反向却一个处理器都没扫到
+✔ S63-g-path-var-unbound-bites｜exit=1｜{"模板里的 {id} 没有任何参数绑定它":"PathVarUnbound（基路径 /api/v2/admin/vc160-probe-pathvar-unbound）"}｜PATH_VAR_UNBOUND/vc160-probe-pathvar-unbound/没有绑定它/绑的是 无
+✔ S64-g-path-var-unused-bites｜exit=1｜{"绑定了 {id} 而方法体里不再引用它":"PathVarUnused（基路径 /api/v2/admin/vc160-probe-pathvar-unused）"}｜PATH_VAR_UNUSED/vc160-probe-pathvar-unused/却没有任何分量用它
+✔ S65-g-path-var-not-in-template-bites｜exit=1｜{"绑定了一枚模板里根本不存在的 {id}":"PathVarStray（基路径 /api/v2/admin/vc160-probe-pathvar-stray）"}｜PATH_VAR_NOT_IN_TEMPLATE/vc160-probe-pathvar-stray/URI 模板里
+✔ S66-g-pathvar-decl-unparseable-bites｜exit=1｜{"一枚 @PathVariable 解析不出声明":"BarePathVariable（基路径 /api/v2/vc160-probe-pathvar-decl）"}｜QUERY_PATHVAR_DECL_UNPARSEABLE/Vc160ProbeBarePathVariableController.java/枚 @PathVariable，只解析出 0 条声明
+✔ S67-h-schema-unnamed-bites｜exit=1｜{"响应行schema内联":"GET /api/v2/admin/stats/overview → 无名内联对象"}｜EMIT_SCHEMA_UNNAMED//api/v2/admin/stats/overview/没有名字就无法与服务端登记表对上坐标
+✔ S68-h-cells-empty-bites｜exit=1｜{"ADMIN_QUERY_SCOPE":"'/api/v2/admin/' → '/api/v2/admin-probe-bogus/'"}｜EMIT_CELLS_EMPTY/分母塌了
+✔ S69-h-registry-missing-bites｜exit=1｜{"删除出参登记表":"server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/AdminStateVocabulary.java"}｜EMIT_REGISTRY_MISSING/AdminStateVocabulary.java/没有第二边可对账
+✔ S70-h-registry-unparseable-parens-bites｜exit=1｜{"配对括号读不出":"ExportJob.state 那行的 `))` → `)`"}｜EMIT_REGISTRY_UNPARSEABLE/配对括号
+✔ S71-h-registry-unparseable-pair-bites｜exit=1｜{"种一条常量带引号的登记":"Map.entry(\"Board.state.probe\", \"BOARD_STATE\")"}｜EMIT_REGISTRY_UNPARSEABLE/对"键+常量"
+✔ S72-h-cell-no-callsite-bites｜exit=1｜{"登记未接线":"PageTemplate.state 在 rest/admin 里再无调用点"}｜EMIT_CELL_NO_CALLSITE/PageTemplate.state/闸门是空的
+✔ S73-h-cell-unregistered-bites｜exit=1｜{"契约新格未登记":"AdminStatsOverview.probeKind"}｜EMIT_CELL_UNREGISTERED/AdminStatsOverview.probeKind/既没有登记值域
+✔ S74-h-cell-stale-bites｜exit=1｜{"种一条契约里已经不存在的登记":"Map.entry(\"Vc160ProbeGone.state\", BOARD_STATE)"}｜EMIT_CELL_STALE/Vc160ProbeGone.state/已经不是管理端响应的枚举格
+✔ S75-h-const-unresolved-bites｜exit=1｜{"登记常量悬空":"Board.state → BOARD_STATE_UNDECLARED"}｜EMIT_CONST_UNRESOLVED/BOARD_STATE_UNDECLARED/登记悬空
+✔ S76-h-domain-drift-bites｜exit=1｜{"值域顺序漂移":"Board.state → INACTIVE, ACTIVE"}｜EMIT_DOMAIN_DRIFT/Board.state/契约：ACTIVE, INACTIVE/登记：INACTIVE, ACTIVE
+✔ S77-h-mode-wrong-bites｜exit=1｜{"出口模式错":"PageTemplate.state require → omit"}｜EMIT_MODE_WRONG/PageTemplate.state/是必发格，只能过 requireEmitted
+✔ S78-h-gap-stale-bites｜exit=1｜{"把一枚已过闸的可选格登记成\"不发\"":"key: 'GET /api/v2/admin/feedback#category',"}｜EMIT_GAP_STALE/GET /api/v2/admin/feedback#category/登记该删
+✔ S79-h-gap-callsite-conflict-bites｜exit=1｜{"摘掉 Feedback.category 的登记":"Feedback.category","给一枚仍有调用点的格登记\"不发\"":"key: 'GET /api/v2/admin/feedback#category',"}｜EMIT_GAP_CALLSITE_CONFLICT/EMIT_CALLSITE_UNREGISTERED/Feedback.category/两侧各说一遍
+✔ S80-h-callsite-unregistered-bites｜exit=1｜{"种入调用点":"Vc160ProbeGhost.state（requireEmitted）"}｜EMIT_CALLSITE_UNREGISTERED/Vc160ProbeGhost.state/键拼错了
 － S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
-[selftest] 分母：59 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 59 条｜未达期望 0 条
+[selftest] 分母：79 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 79 条｜未达期望 0 条
 [selftest] 通过：全部坏样本均被检出
