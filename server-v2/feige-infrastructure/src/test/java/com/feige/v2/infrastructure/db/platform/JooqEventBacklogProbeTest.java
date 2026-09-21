@@ -45,22 +45,31 @@ class JooqEventBacklogProbeTest {
         assertThat(result).containsEntry("payment.succeeded", 12L);
         String sql = db.lastSql().toLowerCase();
         assertThat(sql).contains("from `outbox_event`");
-        assertThat(sql).contains(" in (?, ?)");
+        // 列名也进断言：outbox 的状态列是 status（inbox/死信/durable_job 才是 state），
+        // 写错不会让假 DSL 报错，只会让真进程每 15 秒抛一次 BadSqlGrammar。
+        assertThat(sql).contains("where `status` in (?, ?)");
         assertThat(sql).contains("group by `event_type`");
         assertThat(db.lastBindings()).contains("PENDING", "PUBLISHING");
     }
 
     @Test
-    @DisplayName("最老未投递年龄：UTC 列换算为 Instant 差值，空行返回 0")
+    @DisplayName("最老未投递年龄：min(created_at) 单行聚合，Timestamp 按瞬时值换算，空表返回 0")
     void oldestPendingSeconds() {
-        db.enqueueRows(new Field<?>[] {field(name("create_time"), java.time.LocalDateTime.class)},
-                new Object[] {java.time.LocalDateTime.ofInstant(T0.minusSeconds(90), java.time.ZoneOffset.UTC)});
+        // 真驱动给 DATETIME(6) 的是 java.sql.Timestamp；替身必须照此形状喂，
+        // 否则测的是"jOOQ 恰好愿意怎么转"而不是真库回来的那个值。
+        db.enqueueRows(new Field<?>[] {field(name("min(`created_at`)"), Object.class)},
+                new Object[] {java.sql.Timestamp.from(T0.minusSeconds(90))});
 
         assertThat(probe.outboxOldestPendingSeconds()).isEqualTo(90);
 
-        db.enqueueRows(new Field<?>[] {field(name("create_time"), java.time.LocalDateTime.class)});
+        String oldestSql = db.lastSql().toLowerCase();
+        assertThat(oldestSql).contains("from `outbox_event`");
+        assertThat(oldestSql).contains("min(`created_at`)");
+        assertThat(oldestSql).contains("where `status` in (?, ?)");
+        assertThat(oldestSql).doesNotContain("`create_time`");
+
+        db.enqueueRows(new Field<?>[] {field(name("min(`created_at`)"), Object.class)});
         assertThat(probe.outboxOldestPendingSeconds()).isZero();
-        assertThat(db.lastSql().toLowerCase()).contains("from `outbox_event`");
     }
 
     @Test
