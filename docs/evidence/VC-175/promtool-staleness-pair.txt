@@ -51,8 +51,8 @@ VC-175 尾 / C10+C11：外源指标的 PowerShell 出口、以及"时效告警�
 判据 C11 的前提是"序列不存在时 `time() - max(X) > 阈值` 整条不成立 ⇒ 告警恒不响"。
 这句话我完全可以只写在注释里，但它是本轮**唯一的产品缺陷结论**，所以去问真引擎。
 
-一次性取证件（不进仓，见 §5 末条）：C:/Users/Admin/AppData/Local/Temp/l8-promtool/
-  staleness-pair-test.yml   probe.yml / probe2.yml / probe3.yml（排障过程，见 §2.1）
+一次性取证件：`staleness-pair-test.yml` 的**逐字内容已收进本文件附录 A**（Temp 里那份可随意清），
+  排障用的 probe.yml / probe2.yml / probe3.yml 只在 Temp —— 它们的价值全在 §2.1 那两条读数里。
 
 2.0 语法层先过一遍（本仓此前**从来没有**用真 Prometheus 工具校验过这个规则文件）：
 
@@ -160,7 +160,9 @@ VC-175 尾 / C10+C11：外源指标的 PowerShell 出口、以及"时效告警�
 --------------------------------------------------------------------------------
 4. 变异自证：新增的每一刀都要能失败
 --------------------------------------------------------------------------------
-驱动件：C:/Users/Admin/AppData/Local/Temp/l8-promtool/mutation-c10-c11.mjs
+驱动件：**常驻在仓里** `docs/evidence/VC-175/mutate-c10-c11.mjs` —— 一条命令跑完五条。
+  仓库根由脚本自身位置推导（任何 worktree 都能跑）；跑前断言基线必须绿、跑后断言
+  `git diff --numstat` 与跑前一致 —— 少任一条，"翻红"就没有归因。
 每条都是"备份字节 → 落盘变异（split/join 全局替换，且断言命中处数）→ 跑判据 → 断言翻红
 且红因点名 → finally 还原 → 逐字节核对"。只在 L8 自己的泳道树做，跑完 `git status --porcelain`
 只剩本轮那三个文件（无残留）。基线：未变异时 --selftest exit=0、真仓 exit=0（否则"翻红"无归因）。
@@ -201,7 +203,8 @@ VC-175 尾 / C10+C11：外源指标的 PowerShell 出口、以及"时效告警�
   分类不是把检查关掉了）：
       OK  scripts/v2/backup-v2.sh (utf8 round-trip 一致、无 BOM、末换行在；213 行 sha=429de0ce691a)
       OK  docs/architecture-v2/OBSERVABILITY.md (…)   ℹ️ CRLF=298 只计数（该后缀未被 .gitattributes 钉成 LF…）
-  分类判据的变异（驱动件 Temp/mutation-encoding-auditor.cjs，同一个"备份→变异→跑→还原→逐字节核对"形状）：
+  分类判据的变异（驱动件同样常驻 `docs/evidence/VC-175/mutate-encoding-auditor.cjs`，
+  同一个"备份→变异→跑→还原→逐字节核对 + numstat 前后一致"形状）：
     M6 `isStrictLf` 恒返回 false（取消 .sh 的 CRLF 判红）  → --selftest exit=1，FAIL 点名"CRLF 分类…"   ✅
     M7 CRLF 计数写死成 0（计数与判红一起瞎）                → exit=1，"CRLF 要计数"+"CRLF 分类"双条 FAIL  ✅
     M8 `notesFor` 丢掉"只计数"字样（不判红变成静默放过）    → exit=1，FAIL 点名"CRLF 分类…"              ✅
@@ -212,13 +215,15 @@ VC-175 尾 / C10+C11：外源指标的 PowerShell 出口、以及"时效告警�
 --------------------------------------------------------------------------------
 5. 本轮仍未（别从上面推）
 --------------------------------------------------------------------------------
-· **promtool 在整个仓里没有任何调用点**（`grep -rn "promtool" --include=*` 除本文件外 0 命中，
-  含 .github/workflows/**）。⇒ §2 那两份读数是**一次性**的：改了 v2-alerts.yml 之后没人会再跑它，
+· **promtool 在整个仓里没有任何调用点**：现跑 `grep -rln promtool` 只命中三处 —— 本证据文件、
+  台账 §30、`check-metrics-contract.mjs` 的注释，**全是提及，没有一处执行**；
+  `.github/workflows/**` 零命中。⇒ §2 那两份读数是**一次性**的：改了 v2-alerts.yml 之后没人会再跑它，
   下一次改名/删告警仍可能只有我的正则判据看得见。要接的是一条 `promtool check rules` 作业
   （镜像本机已有，无需构建），而 `.github/workflows/**` 不在 L8 可写清单 ⇒ 与 X-15①/X-12 同一件事。
-· **台本文件没进仓**：`staleness-pair-test.yml` 落在 Temp（一次性），因为本卡证据后缀只允许
-  .md/.txt/.json/.mjs/.cjs，而 `docs/evidence/` 之外没有既有的"监控台本"目录可放。
-  若要转常驻回归，建议放 `docker-v2/monitoring/tests/`（新目录）并由那条待接的 promtool 作业跑；
+· **台本没有以"可执行文件"形态进仓，但内容不会再丢**：`.yml` 不在本卡允许的证据后缀里
+  （.md/.txt/.json/.mjs/.cjs），而 `docs/evidence/` 之外没有既有的"监控台本"目录 ⇒ 逐字内容收进
+  **附录 A**，照抄落盘即可复跑。仍欠的是"有作业跑它"（上一条）。若要转常驻回归，建议放
+  `docker-v2/monitoring/tests/`（新目录）并由那条待接的 promtool 作业跑；
   **别放进 `docker-v2/monitoring/rules/`** —— Prometheus 按目录加载规则，台本混进去会被当规则读。
 · **k8s 形态没有这两条告警**：实测 `k8s-v2/base/service-monitor.yaml` 只有 4 条
   （V2GateLedgerImbalance / V2GateOutboxRpo / V2GateTenantMismatch / V2GateCallbackSignature），
