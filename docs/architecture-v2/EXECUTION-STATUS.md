@@ -902,4 +902,75 @@ X-15 的 ② 是 L8 自己欠的：`assert-v2-only` / `check-schema-catalog` / `
   **没有坏样本**，原因写在文件注释里（要测得先把 100 操作下限做成可调）；
   `check-schema-catalog` 的 23 条规则里覆盖 14 条，未覆盖的 9 条逐名写在文件头。
 
+## 27. 2026-09-21 L8 第十一轮（收尾复跑）：把"我写的做法"和"我抄的数字"各复跑一遍，抓出三处自我推翻 + 一处容器状态失真
+
+这一子轮没有新实现，做的是同一件事的另一半：**把我前几轮写进文档的东西当别人的交付来复核**。
+三处被自己的复跑推翻（各自的更正提交在下方第 2~4 条），外加一处"交接状态已经不属于我"的实测。
+
+1. **全量复跑矩阵（Node v22.18.0，`C:\Users\Admin\node22\node-v22.18.0-win-x64\node.exe`，
+   树 = `e9a04487`，序列首尾各测一次 `git status --porcelain` 行数都是 **0**）**。
+   判绿读产物里的 `EXIT=` 标记，不信包装命令退出码；矩阵本身是 `l8-sweep.mjs` 的一次性产物（临时件，已删）。
+
+   | 入口 | 裸跑 | `--selftest`（末行原文） |
+   |---|---|---|
+   | `assert-v2-only.mjs` | 0 | 0 —— `通过：22 项断言（坏样本 10 + 干净对照 10 + 规则覆盖面对账 1 + 豁免生效面 1）` |
+   | `check-schema-catalog.mjs` | 0 | 0 —— `通过：15 类破坏全部按期望检出（对照 1 类 + 定向破坏 14 类）` |
+   | `check-contract-sync.mjs` | 0 | 0 —— `通过：23 项断言（三方一致对照 + 9 类破坏必报红 + 解析器钉子）` |
+   | `check-metrics-contract.mjs` | 0 | 0 —— `自检 30 项全部通过` |
+   | `check-gate-runtime.mjs` | **1（6 项点名，按设计）** | 0 —— `真仓解析 5 个作业 / 施加判据的门禁 6 个 / CI 调用 6 次` |
+   | `v1-blast-radius.mjs` | 0 | 0 —— `5 类计数与分母均可失败，2 条反向用例已验扫描面绑定` |
+   | `verify-import-parity.mjs` | **2（要 manifest）** | 0 —— `16 条坏样本全部判红、2 条干净样本全绿（7 类判定各有可失败的用例）` |
+   | `audit-table-cells.mjs` / `audit-doc-encoding.cjs`（本轮新增的两条文档判据） | — | 均 0：`对"多一列"敏感、对转义竖线不误报` / `五类坏样本（非法字节/BOM/CRLF/缺末换行/干净对照）全部按期望判定` |
+   | `assert-v2-only.mjs --strict` | **1**：`全仓仍有 V1 可运行实现，Task 16 完成前该模式预期为红` | — |
+
+   三条新 selftest 合计 **22 + 15 + 23 = 60 项断言**，且**每一个数字都由脚本自己的计数器打印**（见第 4 条）。
+
+2. **`a94e1515`：X-15 的 ③ 归属原先写"归该脚本作者的泳道"—— 这是一句没有指派给任何人的归属。**
+   现查 `git log --diff-filter=A -- scripts/v2/verify-import-parity.mjs` → `db93eb45 [VC-170~174]`（VC-172），
+   即我自己引入的。同时修掉两处我自己的文字缺陷：归属栏引用了一个事实格里不存在的序号"④"，
+   以及把提交标签 `[VC-170~174]` 记成了 `[VC-170~179]`。⇒ 教训已进用户级记忆：**"归 X"落笔前先跑查属命令**。
+
+3. **`499e31d6`：同一条错指令在两份文件里各活了一份，我只改了其中一份。**
+   X-17 已更正过（`rm <f> && git checkout -- <f>` 才是可用形式），但**给出那条错做法的原文出处**
+   是 `final-verification.txt` §6，它一直没人动 —— 下一个人照证据文件执行，拿到的就是
+   "exit 0、`git status` 干净、`\r` 数量分毫未动"的空操作。⇒ 更正"建议"时必须顺着引用
+   找到**第一次写下它的那一行**一起改，否则台账干净、证据仍在教人做错。
+
+4. **`e9a04487`：§26 里"条数由计数器给出、不写死在文案里"这句话，当时对 `assert-v2-only` 并不成立。**
+   它的 `say()` 只数 `fail`，结论行没有任何条数 —— 表里那个 **22 是我手工数的**。现改成 `total` 现算，
+   并做**元变异**（改判据而非改夹具）：把规则 `DUAL_MODE` 换成永不匹配串 ⇒ `--selftest` 报
+   `失败 2/22 项`、两行 FAIL 点名、exit=1；还原后 `grep -c MUTATED` = 0、bare 与 selftest 均 0。
+   ⇒ **"我没写死数字" ≠ "这个数字能被机器核对"**：结论行不给分母，文档里的分母就还是手抄的。
+
+5. **`git checkout --` 有两个相反的结果，X-17 只写了一个** ⇒ 新登记 **X-20**（含全树 eol 普查）。
+   本轮实测：干净文件上是 no-op（X-17 的成因）；**脏**文件上它会把**整个文件**按 `autocrlf=true`
+   重新落成 CRLF（`audit-table-cells.mjs`：改前 `CR=0` → 弄脏 → `git checkout --` → `CR=80`，
+   而 `git cat-file blob HEAD:<f> | cmp -` 与还原后的文件逐字节相同）。`git ls-files --eol` 普查：
+   **5653 个 `i/lf w/crlf` / 92 个 `w/lf` / 9 个 `w/mixed`**（mixed 含一个生产 Java 文件），
+   `scripts/v2/*.mjs` 7 个里 5 个工作副本是 CRLF —— 7 条门禁在 CRLF 副本上仍按上表跑，
+   因为 node/javac 都吃 CRLF；坏在"跨行锚点"和"按字节比对"那一族（§26 与本仓前三次同形）。
+   实验做完把该工具文件恢复成 LF、又按 `rm + checkout` 落回 CRLF，`git status` 全程为空。
+
+6. **Temp 一次性件清理**：删 18 个（变异 harness 4 个、夹具改写脚本 1 个、门禁对照捕获 11 个、
+   临时 pem/清单 2 个）。**删前逐个 `git grep` 查引用，只删引用数为 0 的**；
+   保留 3 个文档点名过的（`fg-v2-b3.env` / `fg-v2-b3-secrets.sh` / `fg-v2-b3-override.yml`，
+   全在仓库树之外，口令是一次性值不入仓）。
+
+7. **容器状态：我上轮"把三台停在 exited 交出去"这句话现在已经不成立了。**
+   本轮收尾实测 `feige-v2-mysql` / `-redis` / `-rabbitmq` 全部 **Up 31 分钟 (healthy)**，
+   `feige-v2-dev-mysql` / `-dev-redis` Up 11 小时，且此刻另有 `testcontainers-ryuk-*` 与三个
+   刚起 10~20 秒的一次性容器 ⇒ **别的泳道正在用这套共享 project 名的栈**。
+   所以我这次**一台都没停、卷没碰、没有 `down`**（`docs/evidence/VC-175/mysql-init-silent-loss.txt:32`
+   那条"该 project 的卷是全仓共用的，删之前确认没人在用"再次生效）。
+   含义：交接状态要现读，不要引用我上轮写的 `exited`；上一轮"只停自己起的、停前先看有没有人连着"
+   那个动作本身仍然成立，但它的**结论不跨轮次存活**。
+
+8. **本轮仍未**（别从上面任何一段推）：Java 侧这一子轮**没有重跑** —— 全仓 reactor / 真容器 IT 的
+   最近一次读数仍是 §22 那批（`docs/evidence/VC-175/final-verification.txt` §2b 与 §7，
+   `Tests run: 63, Failures: 0, Errors: 0, Skipped: 1`）；
+   三条新 `--selftest` 依旧没有任何 CI 作业调用（X-15①，卡在 `.github/workflows/**` 不可写 + X-12）；
+   `check-contract-sync` 的四条棘轮与 D/E 对账仍无坏样本（理由写在文件注释）；
+   `check-schema-catalog` 23 条规则里 9 条无坏样本（逐名写在文件头）；
+   docker-v2 栈仍**没有真起重建过**（§25 那条三步做法只跑过 `docker compose config -q`）。
+
 
