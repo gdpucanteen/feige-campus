@@ -1,0 +1,7 @@
+本轮（C:\Users\Admin\AppData\Local\fg-L7-campus\audit-evidence\VC-160\gate-3x.txt）三段 sha 前 10 位：666e4f77b1 / 666e4f77b1 / 666e4f77b1｜行数：40 / 40 / 40
+✔ 模式①：三段逐字节相同
+  负对照：人为改第一段一个字 → 三段立刻不同 ✔
+对上一轮（C:\Users\Admin\AppData\Local\Temp\g3x-head.txt）：旧 35 行 → 新 40 行｜被删改的旧行 0｜新增 5｜新增里非点名形状 0
+✔ 模式②：新增 5 行全部是点名行，既有读数一行没动
+坏样本自证（给末行加一串后缀当"上一轮"）：removed 1／added 1／其中非点名形状 1 ⇒ ✔ 模式②可失败
+STAB_EXIT=0

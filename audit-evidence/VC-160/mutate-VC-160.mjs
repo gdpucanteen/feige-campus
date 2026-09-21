@@ -52,6 +52,12 @@ function runSelftest() {
   }
 }
 
+/** 直接跑一次门禁（不跑整套自证），拿退出码与合并输出。 */
+function gate(args) {
+  const res = spawnSync(process.execPath, [TARGET, ...args], { cwd: REPO, encoding: 'utf8' })
+  return { exit: res.status ?? -1, out: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.replace(/\r\n/g, '\n') }
+}
+
 /** 一次替换都必须恰好命中 1 处：命中 0 处的"变异"是空操作，会被当成"判据有效"蒙混过去。 */
 function mutate(source, from, to) {
   const hits = source.split(from).length - 1
@@ -165,6 +171,14 @@ const MUTANTS = [
     to: '    for (const key of []) {',
     expectSamples: ['S20-b2-stale-registration-bites'],
   },
+  {
+    // §九 那族"只报计数不报名字"的最后一处面（登记未调用 N 条）：摘掉点名行，S13 必须因此失效。
+    id: 'M12-registration-naming-gone',
+    why: 'A 侧"登记未调用"只报条数、不打印每条的理由文本：理由就是登记的唯一合法性来源，看不见等于没人核',
+    from: '    for (const line of summary.registeredContractOnlySites) console.log(',
+    to: '    for (const line of []) console.log(',
+    expectSamples: ['S13-blind-spots-named'],
+  },
 ]
 
 const results = []
@@ -182,6 +196,27 @@ try {
     })
     console.log(`${results.at(-1).ok ? '✔' : '✘'} ${LOAD_PROOF.id}｜${results.at(-1).detail}`)
     restore()
+  }
+  {
+    // CLI 别名判据（C1）：`--self-test` 必须等价触发；拼错的 flag 必须**不**触发；
+    // 而且这个等价要能失败 —— 把别名从表里摘掉 ⇒ `--self-test` 立刻不触发。
+    // 为什么要这一条：门禁自证接进 CI 的那一行不归我写（`.github/**` 是 L1 写域），
+    // 我能负责的只有"两种拼法都能用"这件事本身成立，且它成立的原因是那行代码在。
+    const triggerLine = '[selftest] 分母：'
+    const aliasOn = gate(['--self-test'])
+    const typo = gate(['--selftest-typo'])
+    writeWithRetry(TARGET, Buffer.from(mutate(ORIGINAL.toString('utf8'),
+      "const SELFTEST_FLAGS = ['--selftest', '--self-test']",
+      "const SELFTEST_FLAGS = ['--selftest']")))
+    const aliasOff = gate(['--self-test'])
+    restore()
+    const misses = []
+    if (!aliasOn.out.includes(triggerLine)) misses.push(`变异前：--self-test 没触发自证（别名代码不在或坏了）`)
+    if (!aliasOn.out.includes('由 --self-test 触发')) misses.push('变异前：没打印"由哪个 flag 触发" ⇒ CI 日志读不出接线是否生效')
+    if (typo.out.includes(triggerLine)) misses.push('拼错的 --selftest-typo 也触发了自证 ⇒ 匹配面太松（子串匹配的典型腐坏）')
+    if (aliasOff.out.includes(triggerLine)) misses.push('变异后（摘掉别名）：--self-test 仍触发自证 ⇒ C1 这条判据是装饰')
+    results.push({ id: 'C1-cli-alias', ok: misses.length === 0 && aliasOn.exit === 0 && typo.exit === 0, detail: misses.join('；') || `别名触发 exit=${aliasOn.exit}／拼错不触发 exit=${typo.exit}／摘掉别名后不触发（三条都成立）` })
+    console.log(`${results.at(-1).ok ? '✔' : '✘'} C1-cli-alias｜${results.at(-1).detail}`)
   }
   for (const mutant of MUTANTS) {
     writeWithRetry(TARGET, Buffer.from(mutate(ORIGINAL.toString('utf8'), mutant.from, mutant.to)))
@@ -218,5 +253,7 @@ try {
 }
 
 const bad = results.filter((r) => !r.ok)
-console.log(`\n[mutate] 分母：${results.length} 项（1 加载证明 + ${MUTANTS.length} 条变异）｜未达期望 ${bad.length} 项`)
-process.exit(bad.length === 0 ? 0 : 1)
+// 分母行自己也要对得上账：少跑一项（某段被中途 return/抛掉）不能悄悄报"全部达标"。
+const shape = results.length === 2 + MUTANTS.length ? '' : `｜⚠ 项数与预期不符（应为 1 加载 + 1 CLI + ${MUTANTS.length} 变异）`
+console.log(`\n[mutate] 分母：${results.length} 项（1 加载证明 + 1 CLI 别名判据 + ${MUTANTS.length} 条变异）${shape}｜未达期望 ${bad.length} 项`)
+process.exit(bad.length === 0 && shape === '' ? 0 : 1)

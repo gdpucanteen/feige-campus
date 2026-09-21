@@ -1,4 +1,5 @@
 ✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ C1-cli-alias｜别名触发 exit=0／拼错不触发 exit=0／摘掉别名后不触发（三条都成立）
 ✔ M1-coverage-lost-becomes-skip｜selftest exit=1｜预期失效样本 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted｜实报 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted／跳过 S8-response-ratchet-bites
       ✘ S2-backend-unwired｜exit=0｜{"摘除带注解的文件":29}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST
       ✘ S3-unwired-with-e-slack｜exit=0｜{"摘除带注解的文件":29,"RESPONSE_DRIFT_MAXIMUM":2}｜退出码期望 1 实得 0 + 输出缺 BACKEND_COVERAGE_LOST + 输出不得出现 [check-contract-sync] 通过
@@ -21,11 +22,14 @@
 ✔ M9-descriptor-star-listing-gone｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named／跳过 S8-response-ratchet-bites
       ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 apps/admin/src/v2/api/admin.ts:194 path: ADMIN_PATHS.aiMessages(conversationId)
 ✔ M10-b2-unbacked-loop-gone｜selftest exit=1｜预期失效样本 S19-b2-unregistered-bites｜预期退出分母 S18-b2-ceiling-bites｜实报 S19-b2-unregistered-bites／跳过 S8-response-ratchet-bites,S18-b2-ceiling-bites
-      ✘ S19-b2-unregistered-bites｜exit=0｜{"删掉B2登记":"BACKEND_MISSING_WITH_REASON['GET /api/v2/ws/chat']"}｜退出码期望 1 实得 0 + 输出缺 CONTRACT_UNBACKED + 输出缺 GET /api/v2/ws/chat
+      ✘ S19-b2-unregistered-bites｜exit=0｜{"删掉B2登记":"BACKEND_MISSING_WITH_REASON['GET /api/v2/ws/chat']"}｜退出码期望 1 实得 0 + 输出缺 CONTRACT_UNBACKED
 ✔ M11-b2-stale-loop-gone｜selftest exit=1｜预期失效样本 S20-b2-stale-registration-bites｜实报 S20-b2-stale-registration-bites／跳过 S8-response-ratchet-bites
       ✘ S20-b2-stale-registration-bites｜exit=0｜{"种入过期B2登记":"['GET /api/v2/__probe-not-in-contract__']"}｜退出码期望 1 实得 0 + 输出缺 STALE_ALLOWLIST + 输出缺 __probe-not-in-contract__
+✔ M12-registration-naming-gone｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named／跳过 S8-response-ratchet-bites
+      ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
 
-[mutate] 还原校验：sha256 一致 4a966ffb8c064c4eaa3c8b31197038f9fd35b7d1566c58824264883a7ac9c50e
+[mutate] 还原校验：sha256 一致 6dedb3feb81814eb3498566d0406220f79d9cce655f913eb5556f4f1b7abfd20
 [mutate] 还原后 selftest exit=0
 
-[mutate] 分母：12 项（1 加载证明 + 11 条变异）｜未达期望 0 项
+[mutate] 分母：14 项（1 加载证明 + 1 CLI 别名判据 + 12 条变异）｜未达期望 0 项
+MUTATE_EXIT=0

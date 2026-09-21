@@ -1,0 +1,9 @@
+✔ NC1-pinned-line-drift-still-bites｜把 PasswordChangeResult 的钉死行号 636 改成 700 ⇒ 汇总里"行号已挪"必须 +1
+      复核 40 处坐标：不存在 0｜锚点不唯一 0｜行号已挪 1｜按锚点取行（文里不钉号） 13｜exit=0
+✔ NC2-unpinned-anchor-loss-still-fatal｜把 C 段口径注释的锚点原文换成不存在的串 ⇒ "不存在"必须 +1 且 exit 1（不钉号≠不判消失）
+      复核 40 处坐标：不存在 1｜锚点不唯一 0｜行号已挪 0｜按锚点取行（文里不钉号） 12｜exit=1
+✔ NC3-ambiguity-still-fatal｜把 tianque 的 needle 退回成裸路由名 ⇒ 命中两张表，"锚点不唯一"必须 +1 且 exit 1
+      复核 40 处坐标：不存在 0｜锚点不唯一 1｜行号已挪 0｜按锚点取行（文里不钉号） 12｜exit=1
+
+[probe-guards] 分母：3 条负向控制｜未达期望 0 条
+GUARDS_EXIT=0

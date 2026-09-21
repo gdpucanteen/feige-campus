@@ -1,3 +1,4 @@
+[selftest] 由 --selftest 触发（两种拼法等价：--selftest / --self-test）
 ✔ S1-pristine｜exit=0｜{}｜PASS
 ✔ S2-backend-unwired｜exit=1｜{"摘除带注解的文件":29}｜BACKEND_COVERAGE_LOST
 ✔ S3-unwired-with-e-slack｜exit=1｜{"摘除带注解的文件":29,"RESPONSE_DRIFT_MAXIMUM":2}｜BACKEND_COVERAGE_LOST
@@ -9,7 +10,7 @@
 ✔ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜E 响应体字段：SKIP/B 后端：SKIP
 ✔ S11-client-unresolved-growth｜exit=1｜{"CLIENT_UNRESOLVED_MAXIMUM":7}｜CLIENT_UNRESOLVED_GROWTH
 ✔ S12-client-unresolved-shrink｜exit=1｜{"CLIENT_UNRESOLVED_MAXIMUM":9}｜STALE_ALLOWLIST/请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小
-✔ S13-blind-spots-named｜exit=0｜{}｜A 未解析：8 处/apps/admin/src/v2/api/client.ts:454 GET <this.path>/A 描述符：8 处/apps/admin/src/v2/api/admin.ts:194 path: ADMIN_PATHS.aiMessages(conversationId)/D 未对账：5 条（52+5=57）/POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+✔ S13-blind-spots-named｜exit=0｜{}｜登记未调用 5 条/POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）/A 未解析：8 处/apps/admin/src/v2/api/client.ts:454 GET <this.path>/A 描述符：8 处/apps/admin/src/v2/api/admin.ts:194 path: ADMIN_PATHS.aiMessages(conversationId)/D 未对账：5 条（52+5=57）/POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
 ✔ S14-body-naming-lost｜exit=1｜{"删掉D段点名":"「后端未映射该路由」不再被点名"}｜BODY_DENOMINATOR_BROKEN
 ✔ S15-wire-drift-bites｜exit=1｜{"种入线格式漂移":"WireDriftProbeRecord(long tenantId, …)"}｜TENANT_ID_WIRE_TYPE/C 线格式：不 OK
 ✔ S16-descriptor-growth-bites｜exit=1｜{"CLIENT_DESCRIPTOR_MAXIMUM":7}｜CLIENT_DESCRIPTOR_GROWTH

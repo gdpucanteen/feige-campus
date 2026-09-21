@@ -20,3 +20,4 @@
     apps/admin/src/v2/views/shared/capability.ts:76  evidence: 'JooqAdminReadGateway#fetch(BAD_SQL) → V2AdminReadController#boards',
     apps/admin/src/v2/views/shared/capability.ts:88  evidence: 'JooqAdminReadGateway#fetch(BAD_SQL) → V2AdminReadController#activities',
 合计 17 处 / 扫描文件 32 个
+SHAPES_EXIT=0

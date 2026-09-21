@@ -133,6 +133,13 @@
       ]
     },
     "registeredContractOnly": 5,
+    "registeredContractOnlySites": [
+      "POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）",
+      "POST /api/v2/callbacks/tianque/pay —— 供应商回调：只能由天阙调用，前端不得调用；**但后端也没有该路由的 handler**，存在性由 B2 判（当前登记为未实现）",
+      "POST /api/v2/ai/conversations/{id}/messages —— SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定；后端存在性由 B2 判，当前无实现",
+      "GET /api/v2/ws/chat —— WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；**后端处理器另有 B2 检查，本条不是它的存在性证据**（当前无实现，见 BACKEND_MISSING_WITH_REASON）",
+      "GET /api/v2/sse/remind —— SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端；后端存在性由 B2 判，当前无实现"
+    ],
     "unregisteredDifferences": 0,
     "b2": {
       "operations": 116,
@@ -143,3 +150,4 @@
   },
   "problems": []
 }
+JSON_EXIT=0

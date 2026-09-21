@@ -13,7 +13,7 @@ lane 工作树  C:/Users/Admin/AppData/Local/fg-L7-campus   基线 = 并入主�
 campus 主树  C:/Users/Admin/Desktop/feige-campus         codex/v2-foundation
 ```
 
-**本文每一处坐标都由 `node audit-evidence/VC-160/probe-handoff-coordinates.cjs` 当场复核**（40 处"文件:行号 ⇒ 那一行必须含指定文本"；事实消失或锚点不唯一即 exit 1，行号与文不符则报 ⚠ 提示刷新文）。第一版写在 `6f1a61a5` 上；并入 `63117d2e` 之后该探针点了 **4 组漂移**，并入 `27704232` 之后又点第 5 组，本文全部按新值改写：
+**本文每一处坐标都由 `node audit-evidence/VC-160/probe-handoff-coordinates.cjs` 当场复核**（40 处锚点；事实消失或锚点不唯一即 exit 1）。**钉不钉行号按"这块归谁改"分两类**：L7 自己写域里的文件（门禁脚本本体 + `apps/*/src/v2/**` + 契约 yaml，共 13 处）**只要求锚点唯一命中、不钉号**，现值当场以 `· 现值 文件:行` 打印；别人写域里的坐标（`server-v2` 的 Java、`pom.xml`、`application.yml`、V1 树那两个文件）照旧钉号 —— 那些挪动了才说明交接文真要看新位置。这条规矩是前五次"每轮刷一批行号"刷出来的：第一版写在 `6f1a61a5`，并入 `63117d2e` 后点了 **4 组漂移**，并入 `27704232` 后点第 5 组，本文全部按新值改写：
 
 1. Java 声明处 5 个行号：`PasswordChangeResult` 582→**636**、admin 的 boards handler 172/173→**246/247**、activities handler 180/181→**254/255**；
 2. A 侧 4 个未解析点 `client.ts:437/795/800/807`→**454/819/824/831**（这一组由门禁自己点名，不钉在探针里）；
@@ -23,6 +23,8 @@ campus 主树  C:/Users/Admin/Desktop/feige-campus         codex/v2-foundation
    ⇒ 这也是本文第一次出现**锚点不唯一**：`tianque/pay` 这个 key 现在同时出现在 `CONTRACT_ONLY_WITH_REASON`（A 侧免对账）与 `BACKEND_MISSING_WITH_REASON`（L8 新增的 B2 缺实现登记）两张表里，探针的 needle 因此改成点理由文本而不是点路由名。
 
 **这就是"别照抄行号"的实跑理由**：主树每并一次，上面这些就会再挪一遍。动作者在自己树上先跑这个探针，它说什么就是什么。
+
+**还有一处"计数不报名字"本轮也收掉了**（它就是上面那张登记表本身）：A 侧免对账登记以前只报 `登记未调用 5 条`，现在每条连同**登记时写下的理由**一起逐条打印（`--json` 里新增 `summary.registeredContractOnlySites` 数组，旧的 `registeredContractOnly` 仍是数字）。⇒ 读这份交接文的人不必再去源码里翻理由；而理由里那句"存在性由 B2 判"会直接暴露"这条登记描述的是一个还不存在的东西"（§2 的四条正是这种）。
 
 门禁读数（`node scripts/v2/check-contract-sync.mjs`，exit 0，problems 0）：
 
@@ -92,13 +94,13 @@ D 段点名的 5 条未对账里，有 2 条的理由不是"豁免"而是"后端
 
 | 契约路由 | 后端 | 客户端侧现状 |
 |---|---|---|
-| `POST /api/v2/callbacks/tianque/pay` | **无映射**。`PaymentCallbackController.java:33` 挂了 `@RequestMapping("/api/v2/callbacks")`，类里只有 `:42` 一个 `@PostMapping("/wechat/pay")` | 前端不调（正确：供应商回调），登记在 `check-contract-sync.mjs:114` |
-| `POST /api/v2/ai/conversations/{id}/messages` | **无映射**。`V2AiController.java:53` 根 `/api/v2/ai`，类内只有 `:69 /conversations`、`:90 /usage`（`/conversations/{id}/messages` 只存在于 **dm** 域：`V2DirectMessageController.java:141`，根 `/api/v2/dm`，不是同一条路由） | `apps/admin/src/v2/api/admin.ts:39` 有 `aiMessages(id)` 路径、`:189-195` 有 `aiMessagesRequest()` 描述符 —— **全仓无调用点**（我 grep 过 `apps/**`，只命中定义本身），所以现在不炸 |
+| `POST /api/v2/callbacks/tianque/pay` | **无映射**。`PaymentCallbackController.java:33` 挂了 `@RequestMapping("/api/v2/callbacks")`，类里只有 `:42` 一个 `@PostMapping("/wechat/pay")` | 前端不调（正确：供应商回调），登记在 `check-contract-sync.mjs` 的 `CONTRACT_ONLY_WITH_REASON` 表里 |
+| `POST /api/v2/ai/conversations/{id}/messages` | **无映射**。`V2AiController.java:53` 根 `/api/v2/ai`，类内只有 `:69 /conversations`、`:90 /usage`（`/conversations/{id}/messages` 只存在于 **dm** 域：`V2DirectMessageController.java:141`，根 `/api/v2/dm`，不是同一条路由） | `apps/admin/src/v2/api/admin.ts:42` 有 `aiMessages(id)` 路径、`:192-198` 有 `aiMessagesRequest()` 描述符（★ 那处就在 `:194`） —— **全仓无调用点**（我 grep 过 `apps/**`，只命中定义本身），所以现在不炸 |
 
-我这轮另外查出 `CONTRACT_ONLY_WITH_REASON`（`check-contract-sync.mjs:112-118`）里"登记未调用"的另 2 条也没有实现：
+我这轮另外查出 `CONTRACT_ONLY_WITH_REASON`（`check-contract-sync.mjs` 里那张 A 侧免对账登记表）里"登记未调用"的另 2 条也没有实现：
 
 - `GET /api/v2/ws/chat`、`GET /api/v2/sse/remind`：`server-v2` 的 main 源里按**能力**查过一遍，零命中 —— `SseEmitter`、`@ServerEndpoint`、`TextWebSocketHandler`、`WebSocketHandler`、`addHandler`、`HandshakeInterceptor`、`ServerSentEvent`、`Flux<`、`TEXT_EVENT_STREAM` 全部 0 处（`feige-web/pom.xml:61` 引了 `spring-boot-starter-websocket`，但没有端点）。
-- 唯一的 `/ws/chat` 客户端在 **V1 树**：`apps/mini-program/src/composables/useChatWebSocket.ts:164` → `httpToWsUrl(BASE_URL, '/ws/chat')`，而 `BASE_URL` 缺省 `http://localhost:8082` = V1 口（V2 本机缺省 8092，见 `feige-bootstrap/.../application.yml:70-74`）。**它不是契约 `GET /api/v2/ws/chat` 的实现或消费者。**
+- 唯一的 `/ws/chat` 客户端在 **V1 树**：`apps/mini-program/src/composables/useChatWebSocket.ts:164` → `httpToWsUrl(BASE_URL, '/ws/chat')`，而 `BASE_URL` 缺省 `http://localhost:8082` = V1 口（V2 本机缺省 8092，见 `feige-bootstrap/.../application.yml:74-78`）。**它不是契约 `GET /api/v2/ws/chat` 的实现或消费者。**
 
 ⇒ 登记项的理由文本"由 ws 通道实现使用 / 由 EventSource 使用"目前**描述的是一个还不存在的东西**。这不是假绿（门禁没说过它存在），但它是"读清单的人会当成已实现"的那种文档债。
 
@@ -160,7 +162,7 @@ H-2 里 `admin.ts:191`（并入 `27704232` 后为 :194）那条暴露了**我这
 
 - 收益精确：**未判分 6→4，回收的两条正是 H-1a 的 `auth/password` 与 `auth/me`**，且这两条我人工比对过是无漂移 ⇒ 宽根不会带来新红。
 - 代价：**142 条 `TENANT_ID_WIRE_TYPE` 判红**（exit 1），按位置分账 `src/main` 137 条 / `src/test` 5 条。
-- **这 142 条不等于 142 个 bug**（拍板前必须知道）：C 段规则的口径写在 `check-contract-sync.mjs:725`（行数随后续改动漂移，按注释里的"视图记录里出现"找）——"**视图记录**里出现 `long tenantId` / `Long tenantId` 即为漂移（用 `V2Wire.tenant` 转）"，它管的是**出到响应里的形状**。宽根会把应用服务的**命令入参记录**一起纳入，而那些 `long tenantId` 本来就在域内、不过线。
+- **这 142 条不等于 142 个 bug**（拍板前必须知道）：C 段规则的口径写在 `check-contract-sync.mjs` 里 `scanTenantIdWireType` 上方那条注释（锚点"视图记录里出现"）——"**视图记录**里出现 `long tenantId` / `Long tenantId` 即为漂移（用 `V2Wire.tenant` 转）"，它管的是**出到响应里的形状**。宽根会把应用服务的**命令入参记录**一起纳入，而那些 `long tenantId` 本来就在域内、不过线。
   例：`server-v2/feige-commerce/src/main/java/com/feige/v2/commerce/application/ErrandApplicationService.java:111`（`PlaceErrandOrder`）、`:124`（`PaymentSucceededNotice`）、`:131`（`AcceptErrand`）、`:134`、`:138`、`:142` —— 全是命令/通知入参，不是响应视图。
   ⇒ 宽根要连带决定"C 段对命令入参适不适用"，否则第一次跑就制造 142 条待解释的红。**这一层判断是 L6/L8 的领域口径，我没有替它们判。**
 - 结论：**宽根是 lane 级口径决定**（要 L6/L8 + L1 认下这 142 条的处置节奏），L7 不单方面改；本文只交读数。谁决定做，请连带决定 `--selftest` 的样本会不会因分母变化而失效（我用 `baselineReadout()` 现量、不钉死现网读数，正是为了让这一步不需要改测试）。
@@ -169,7 +171,7 @@ H-2 里 `admin.ts:191`（并入 `27704232` 后为 :194）那条暴露了**我这
 
 宽根读数第一版打印的是 **`C 线格式：OK，… 命中 141`** —— 状态词与命中数脱钩。现网命中 0 处时看不出来，一宽根就露馅；这正是 VC-160 修过的"零对账不许自称 OK"那枚硬币的另一面。（并入 `63117d2e` 后复跑，同一个实验的读数是 **142 处命中 / 851 文件 / 605 记录** —— 数字会随主树长，判据不变。）
 
-1. **门禁**：`scanTenantIdWireType` 的 `status` 表示"扫描跑起来了"，打印行却把它当"判定结论"用。改成状态词跟命中数挂钩（`不 OK —— …`，`check-contract-sync.mjs:1180`，按 `C 线格式：` 找）。
+1. **门禁**：`scanTenantIdWireType` 的 `status` 表示"扫描跑起来了"，打印行却把它当"判定结论"用。改成状态词跟命中数挂钩（`不 OK —— …`，锚点 `[check-contract-sync] C 线格式：`）。
 2. **承重样本**：`TENANT_ID_WIRE_TYPE` 这条判据**此前一条 selftest 样本都没有** —— 现网命中 0，所以它到底会不会响，全凭代码写着。新增 `MUTATIONS.plantWireDrift`（往夹具的交付层种一条 `WireDriftProbeRecord(long tenantId, …)`）+ 样本 **S15**，期望 `exit=1` 且同时点名规则 ID 与新状态词。
    先红证据：只加样本、不修打印行时 `✘ S15-wire-drift-bites｜exit=1｜…｜输出缺 C 线格式：不 OK`（规则本身响了，打印面没改口）⇒ 修完 `分母：14 条样本｜未达期望 0 条`。
    反向对照：`mutate-VC-160.mjs` 新增 **M8**（把状态词重新只绑扫描健康度）→ 恰好 S15 失效，9/9 项通过、sha256 还原一致。
@@ -187,10 +189,14 @@ H-2 里 `admin.ts:191`（并入 `27704232` 后为 :194）那条暴露了**我这
 export PATH="/c/Users/Admin/node22/node-v22.18.0-win-x64:$PATH"   # 仓约 Node 22，本机另有 24
 cd <lane 或 campus 主树>
 node scripts/v2/check-contract-sync.mjs                # 人读面：含 §1/§2/§4 的逐条点名 + 分母
-node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处坐标按内容复核（先跑它，再信本文行号）
+node audit-evidence/VC-160/probe-handoff-coordinates.cjs  # 40 处锚点按内容复核（先跑它，再信本文行号）
 node scripts/v2/check-contract-sync.mjs --json         # stdout 是纯 JSON（VC-160 已修：诊断走 stderr）
 node scripts/v2/check-contract-sync.mjs --selftest     # 打印"分母：19 条样本｜未达期望 0 条"（S8 因现网漂移已归零不计入，不是漏跑）
-node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 12 项 = 1 条加载证明 + 11 个变异体（M1-M11）
+node scripts/v2/check-contract-sync.mjs --self-test    # 同上：与 CI 里邻居门禁的拼法对齐，两个 flag 等价（首行会打印是哪一个触发的）
+node audit-evidence/VC-160/mutate-VC-160.mjs           # 分母 14 项 = 1 条加载证明 + 1 条 CLI 别名判据 + 12 个变异体（M1-M12）
+node audit-evidence/VC-160/probe-coordinate-guard-negatives.cjs  # 3 条负向控制：钉号会报挪、不钉号仍报消失/歧义
+node audit-evidence/VC-160/probe-gate-3x-stability.cjs <本轮 gate-3x.txt> <上一轮 gate-3x.txt>  # 三段同哈希 + 与上一轮比"只许插点名行"
+node audit-evidence/VC-160/check-md-tables.cjs         # 本目录四份 md 的表格形状（裸竖线/格数/围栏奇偶）
 node audit-evidence/VC-169/prove-vc169-bites.mjs       # 5 个变异体
 # H-2 的两条"无映射"用 grep 复核最快：
 grep -n "@PostMapping\|@RequestMapping" server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java
@@ -200,5 +206,5 @@ grep -n "@GetMapping\|@PostMapping\|@RequestMapping" server-v2/feige-web/src/mai
 ## 7 · 交接方式（我不做的事）
 
 - **不改别人的写域**：`server-v2/**`、`packages/api-contract/**` 之外的 `openapi.yaml` 语义、`apps/admin` 业务页，本文只给坐标和建议。
-- **不复跑别人的门禁**：L6/L8 自测口径以各自的 `--selftest` / Java 测试为准；我只保证 §6 那几条命令我这把量具的读数在 `6f1a61a5` 上成立。
+- **不复跑别人的门禁**：L6/L8 自测口径以各自的 `--selftest` / Java 测试为准；本文所有读数的**基线提交不钉在这里**，由坐标探针第一行 `读取树：<路径> @<sha>` 当场打印（钉了提交号，每 rebase 一次就剩下一个只描述指针、不描述事实的"读数"）。
 - **取号交给 L1**：H-1/H-2 若各自立案，号由 L1 现扫台账 D-2 取；本文不预分配号（上一轮我自己预分配的 `VC-170/171` 中途被 L8 占掉，教训已记）。

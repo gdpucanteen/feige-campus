@@ -22,7 +22,9 @@
  *
  * 用法：
  *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json] [--list-missing]
- *   node scripts/v2/check-contract-sync.mjs --selftest   # 10 条坏样本，断言每条都被判住
+ *   node scripts/v2/check-contract-sync.mjs --selftest   # 现跑 19 条坏样本（20 条声明，S8 因现网漂移归零不计入）
+ *   --self-test 是同义写法：CI 里其余 v2 门禁（check-sql-shape / check-v2-migrations / assert-surefire-ran）
+ *   用的都是带连字符的 `--self-test`，接线时不必为这一个门禁改邻居的拼法。
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -717,12 +719,14 @@ async function main() {
   }
 
   // 契约声明但客户端未调用 → 必须在 CONTRACT_ONLY_WITH_REASON 里登记理由
+  // 登记面要**逐条点名**：只报"登记未调用 N 条"等于把"哪五条、各是谁的理由"留给下一个人重查，
+  // 与 §九 修掉的 A 未解析 / D 未对账 / E 未判分是同一族（这是最后一处只报计数的面）。
   const unregistered = []
-  let registered = 0
+  const registered = []
   for (const key of operations.keys()) {
     if (client.used.has(key)) continue
     if (CONTRACT_ONLY_WITH_REASON.has(key)) {
-      registered += 1
+      registered.push(`${key} —— ${CONTRACT_ONLY_WITH_REASON.get(key)}`)
       continue
     }
     if (CLIENT_ONLY_WITH_REASON.has(key)) continue
@@ -1199,7 +1203,9 @@ function sameTemplate(left, right) {
       unresolved: responses.unresolved, drift: responses.problems.length, ratchetMaximum: RESPONSE_DRIFT_MAXIMUM,
       notJudged: responses.notJudged,
     },
-    registeredContractOnly: registered,
+    registeredContractOnly: registered.length,
+    // 旧键的类型与语义都不动（有些消费者按数字读它），名单另起一个键。
+    registeredContractOnlySites: registered,
     unregisteredDifferences: unregistered.length,
     b2: backend.status === 'SKIP'
       ? { status: 'SKIP' }
@@ -1211,6 +1217,8 @@ function sameTemplate(left, right) {
   else {
     console.log(`[check-contract-sync] 契约 ${summary.contractOperations} 个操作 / ${summary.contractPaths} 条路径`)
     console.log(`[check-contract-sync] A 前端：${summary.client.files} 个文件、${summary.client.calls} 个调用点、绑定 ${summary.client.bound} 条契约路由、登记未调用 ${summary.registeredContractOnly} 条`)
+    // 每条登记都要带着理由打印出来：登记的唯一合法性来源就是那句理由，只报条数等于让人去源码里翻。
+    for (const line of summary.registeredContractOnlySites) console.log(`  · ${line}`)
     if (summary.client.unresolvedSites.length > 0) {
       // 只报个数等于把盲区留给下一个人：逐条点到 file:line，接手的人才知道该改哪一处。
       console.log(`[check-contract-sync] A 未解析：${summary.client.unresolvedSites.length} 处（上限 ${CLIENT_UNRESOLVED_MAXIMUM}）—— 这些调用点解析不出路由，既没绑上也没判红：`)
@@ -1461,6 +1469,7 @@ function buildSamples(baseline) {
   const notJudged = baseline.responses.notJudged ?? []
   const descriptors = baseline.client.descriptorCount ?? 0
   const blindDescriptorSite = (baseline.client.descriptorBlind ?? [])[0]?.site ?? ''
+  const registered = baseline.registeredContractOnlySites ?? []
   const unbacked = baseline.b2?.unbacked ?? 0
   const samples = [
     { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST'] } },
@@ -1475,7 +1484,7 @@ function buildSamples(baseline) {
     { id: 'S10-greenfield-skip', note: `覆盖下限归零 + 后端全摘 + E 棘轮留 ${drift + 1} 余量 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**建议改小 E 棘轮（留余量是让这条判据有鉴别力——棘轮为 0 时"零对账也建议改小"那种回归根本没机会说话）`, mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d), MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
     { id: 'S11-client-unresolved-growth', note: `A 侧未解析上限压到 ${unresolved - 1}（现网 ${unresolved} 处）：盲区变多必须响`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved - 1), expect: { exit: 1, mustInclude: ['CLIENT_UNRESOLVED_GROWTH'] }, onlyIf: unresolved > 0, skipReason: '现网未解析调用点已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
     { id: 'S12-client-unresolved-shrink', note: `A 侧未解析上限抬到 ${unresolved + 1}（现网 ${unresolved} 处）：棘轮留着宽余量时要被建议改小，不许当装饰`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小'] } },
-    { id: 'S13-blind-spots-named', note: '四处"只报计数"的面必须逐条点名，且行号要被当场证实过（点名为空=守卫退化）', mutate: MUTATIONS.pristine, expect: { exit: 0, mustInclude: [`A 未解析：${unresolved} 处`, sites[0] ?? '', `A 描述符：${descriptors} 处`, blindDescriptorSite, `D 未对账：${notCompared} 条（${baseline.bodies.checked}+${notCompared}=${baseline.bodies.total}）`, notJudged[0] ?? ''], mustNotInclude: ['行号未证实', 'DENOMINATOR_BROKEN'] }, onlyIf: unresolved > 0 && sites.length === unresolved && notJudged.length === baseline.responses.unresolved && descriptors > 0 && Boolean(blindDescriptorSite), skipReason: '点名集合与计数不是一一对应（或某面已归零）⇒ 这条样本无从推导期望' },
+    { id: 'S13-blind-spots-named', note: '五处"只报计数"的面必须逐条点名，且行号要被当场证实过（点名为空=守卫退化）', mutate: MUTATIONS.pristine, expect: { exit: 0, mustInclude: [`登记未调用 ${registered.length} 条`, registered[0] ?? '', `A 未解析：${unresolved} 处`, sites[0] ?? '', `A 描述符：${descriptors} 处`, blindDescriptorSite, `D 未对账：${notCompared} 条（${baseline.bodies.checked}+${notCompared}=${baseline.bodies.total}）`, notJudged[0] ?? ''], mustNotInclude: ['行号未证实', 'DENOMINATOR_BROKEN'] }, onlyIf: unresolved > 0 && sites.length === unresolved && notJudged.length === baseline.responses.unresolved && descriptors > 0 && Boolean(blindDescriptorSite) && registered.length === baseline.registeredContractOnly && Boolean(registered[0]), skipReason: '点名集合与计数不是一一对应（或某面已归零）⇒ 这条样本无从推导期望' },
     { id: 'S14-body-naming-lost', note: '把 D 段"后端未映射⇒点名"那一行删掉：既没比上也没点名 ⇒ 分母判据必须响（否则 BODY_DENOMINATOR_BROKEN 是从没被触发过的装饰）', mutate: MUTATIONS.muteBodyNaming, expect: { exit: 1, mustInclude: ['BODY_DENOMINATOR_BROKEN'] } },
     { id: 'S15-wire-drift-bites', note: '交付层里种一条 `long tenantId` 记录：C 段判据此前零样本承重（现网命中 0），既要响、打印行也不许在带着命中时自称 OK', mutate: MUTATIONS.plantWireDrift, expect: { exit: 1, mustInclude: ['TENANT_ID_WIRE_TYPE', 'C 线格式：不 OK'] } },
     { id: 'S16-descriptor-growth-bites', note: `描述符上限压到 ${descriptors - 1}（现网 ${descriptors} 处）：A 的调用抽取看不见的那种写法变多必须响`, mutate: MUTATIONS.retune('CLIENT_DESCRIPTOR_MAXIMUM', descriptors - 1), expect: { exit: 1, mustInclude: ['CLIENT_DESCRIPTOR_GROWTH'] }, onlyIf: descriptors > 0, skipReason: '现网已没有描述符形态调用点 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
@@ -1495,11 +1504,13 @@ function runFixture(dir, args) {
   return { exit: res.status ?? -1, out: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.replace(/\r\n/g, '\n') }
 }
 
-function selftest() {
+function selftest(viaFlag) {
   if (FIXTURE_SUBTREES.some((abs) => !existsSync(abs))) {
     console.error('[selftest] 探针失效：真实子树不全，夹具无从构建（不要拿缺输入当通过）')
     process.exit(1)
   }
+  // 打印是**谁**把自证跑起来的：CI 里两种拼法都收，接线那行到底生效了没有，得能从日志里读出来。
+  console.log(`[selftest] 由 ${viaFlag} 触发（两种拼法等价：--selftest / --self-test）`)
   const baseline = baselineReadout()
   const { samples, skipped } = buildSamples(baseline)
   const root = join(tmpdir(), `fg-contract-selftest-${process.pid}`)
@@ -1554,8 +1565,12 @@ function selftest() {
   console.log('[selftest] 通过：全部坏样本均被检出')
 }
 
-const selftestRequested = process.argv.includes('--selftest')
-if (selftestRequested) selftest()
+// 两种拼法等价（CI 里邻居门禁都用带连字符的那一种）。**必须是 argv 的一个完整元素**：
+// 若按 `argv.some(a => a.includes('selftest'))` 来判，`--selftest-typo` 这类拼错的调用也会跑自证，
+// 而调用方拿到的是"跑对了"的退出码 —— 那条负向断言在 mutate-VC-160.mjs 的 C1 里。
+const SELFTEST_FLAGS = ['--selftest', '--self-test']
+const selftestFlag = process.argv.slice(2).find((a) => SELFTEST_FLAGS.includes(a))
+if (selftestFlag) selftest(selftestFlag)
 else main().catch((error) => {
   console.error(`[check-contract-sync] 异常：${error.stack ?? error.message}`)
   process.exit(1)
