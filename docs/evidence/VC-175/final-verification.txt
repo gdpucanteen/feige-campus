@@ -169,7 +169,8 @@ verify-import-parity        2（要 manifest） 0  16 坏样本全红 + 2 干净
 CR 审计（这条是真发现，别混在上面那段里）：
 `git ls-files -- '*.sh' '*.bash' Dockerfile Dockerfile.* **/Dockerfile*` 的**索引 blob**
 含 \r 的数量 = 0（仓库存的是 LF，全仓干净）。
-但**已检出的工作副本**里仍有 13 份带 CRLF：
+但**已检出的工作副本**当时仍有 13 份带 CRLF（下面这份计数是刷之前量到的原始读数，
+收尾轮已在本树 13/13 归零，见本节末的【收尾轮更正】）：
   apps/admin/Dockerfile(42) docker/backup.sh(66) docker/elasticsearch/create_es_user.sh(45)
   docker/mysql/init/01_create_app_user.sh(24) docker/mysql/init/07_mysql_monitor_user.sh(35)
   k8s/verify-deploy.sh(135) scripts/blue-green-deploy.sh(290) scripts/blue-green-rollback.sh(210)
@@ -178,8 +179,17 @@ CR 审计（这条是真发现，别混在上面那段里）：
 括号里是 \r 个数。V2 交付面（docker-v2/、k8s-v2/、scripts/v2/）不在名单里 —— 本轮实测干净。
 为什么这仍然是事：`docker build` 拷的是工作副本，不是 blob；shebang 行尾带 \r 就是
 `/bin/bash^M: bad interpreter`，也就是我在 VC-175 抓到的同一个静默失效形状。
-`.gitattributes` 只保下一次检出，保不了已经躺在磁盘上的副本 ⇒ 每条泳道要在自己的树里
-`git checkout -- <上面 13 个路径>`（内容零变化），已登记 X-17。
+
+【收尾轮更正：本节原先那句"每条泳道要在自己树里 `git checkout -- <13 个路径>`"是错的】
+原文给的做法实测**一个都没刷掉**——命令 exit=0、`git status` 也干净，而 13 个文件的 \r 数量
+分毫未动：文件在 git 眼里是 clean 的（索引 blob 与磁盘的差异只有 eol），checkout 判定"无需重写"
+就原样留着；`git checkout-index -f` 同样不改。可用的形式是 **`rm <f> && git checkout -- <f>`**
+（先让它缺失，"按索引重建"这一步才会走 eol 转换）。
+本树按该做法刷完后的现跑验收（不是复述上面那段）：
+  for f in <这 13 个路径>; do tr -dc '\r' < "$f" | wc -c; done   → 13 行全 0，TOTAL_CR=0
+  git ls-files -- '*.sh' '*.bash' Dockerfile Dockerfile.* **/Dockerfile* 逐个同上 → 无一个 >0
+  git status --porcelain → 空（这才是"内容零变化"的证明，上面那 13 行只证明行尾）
+已同步更正 X-17（含"其余泳道各刷一次"+"把 CRLF 检查加进 lane-worktree 启动判据"两个剩余动作）。
 
 7. 整仓 IT（§2b 的那一半）
 ------------------------------------------------------------------------------
