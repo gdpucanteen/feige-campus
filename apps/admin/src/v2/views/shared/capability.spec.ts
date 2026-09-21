@@ -37,11 +37,13 @@ describe('服务端能力登记表', () => {
     expect(pageActionKey('OFFLINE')).toBe('POST /api/v2/admin/pages#OFFLINE')
   })
 
-  it('已登记的封号动作可用，未装配的四个动作禁用并给出理由', () => {
-    expect(capabilityGap(userActionKey('DISABLE'))).toBeUndefined()
-    expect(isBlockedAction(userActionKey('DISABLE'))).toBe(false)
-    expect(isBlockedAction(userActionKey('REVOKE_SESSIONS'))).toBe(true)
-    expect(capabilityNotice(userActionKey('GRANT_MODERATOR')) ?? '').toContain('版主授予')
+  it('账号动作只剩重置密码被拦：会话吊销与版主授予/回收已可用（台账 §41）', () => {
+    for (const action of ['DISABLE', 'ENABLE', 'REVOKE_SESSIONS', 'GRANT_MODERATOR', 'REVOKE_MODERATOR']) {
+      expect(isBlockedAction(userActionKey(action)), `${action} 服务端已装配，不该再按在按钮上`).toBe(false)
+    }
+    expect(isBlockedAction(userActionKey('RESET_CREDENTIAL'))).toBe(true)
+    expect(capabilityNotice(userActionKey('RESET_CREDENTIAL')) ?? '')
+      .toContain('没有向用户投递临时凭据的出站通道')
   })
 
   it('跑腿放款被禁用，二手放款不受影响', () => {

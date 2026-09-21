@@ -12,11 +12,14 @@ import com.feige.v2.content.domain.ReviewRecord.EvidenceType;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.application.IdentityApplicationService;
 import com.feige.v2.identity.application.IdentityApplicationService.BanCommand;
 import com.feige.v2.identity.application.IdentityApplicationService.UnbanCommand;
 import com.feige.v2.identity.application.RequestContext;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.identity.application.TenantApplicationService;
+import com.feige.v2.identity.domain.TenantMembership;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.operation.AdminAuditService;
@@ -59,16 +62,19 @@ public class V2AdminModerationController {
     private final IdentityApplicationService identity;
     private final RatingApplicationService ratings;
     private final StudentVerificationApplicationService profiles;
+    private final TenantApplicationService tenants;
     private final AdminAuditService adminAudit;
 
     public V2AdminModerationController(ContentApplicationService contents, IdentityApplicationService identity,
                                        RatingApplicationService ratings,
                                        StudentVerificationApplicationService profiles,
+                                       TenantApplicationService tenants,
                                        AdminAuditService adminAudit) {
         this.contents = contents;
         this.identity = identity;
         this.ratings = ratings;
         this.profiles = profiles;
+        this.tenants = tenants;
         this.adminAudit = adminAudit;
     }
 
@@ -147,9 +153,26 @@ public class V2AdminModerationController {
             case ENABLE -> userReceipt(admin, body, identity.unbanAccount(admin, ctx,
                     new UnbanCommand(body.userId(), body.reason(), body.otpCode())),
                     AdminAuditService.SensitiveAction.ACCOUNT_ENABLE, request);
-            case RESET_CREDENTIAL, REVOKE_SESSIONS, GRANT_MODERATOR, REVOKE_MODERATOR ->
-                    throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                            "账号动作 " + body.action() + " 的用例尚未装配（identity 仅有封禁/解封入口）");
+            case REVOKE_SESSIONS -> {
+                var revoked = identity.revokeAllSessionsOf(admin, ctx, new IdentityApplicationService
+                        .RevokeSessionsCommand(body.userId(), body.reason(), body.otpCode()));
+                yield accountReceipt(admin, body, revoked.accountId(), revoked.tenantId(),
+                        "撤销会话 " + revoked.revokedSessions() + " 条",
+                        AdminAuditService.SensitiveAction.ACCOUNT_SESSIONS_REVOKE, request);
+            }
+            case GRANT_MODERATOR -> roleReceipt(admin, body, tenants.grantMembership(admin, ctx,
+                    new TenantApplicationService.GrantMembershipCommand(body.userId(), admin.tenantId(),
+                            ActorRole.MODERATOR, body.reason(), body.otpCode())),
+                    AdminAuditService.SensitiveAction.MODERATOR_GRANT, request);
+            case REVOKE_MODERATOR -> roleReceipt(admin, body, tenants.revokeRole(admin, ctx,
+                    new TenantApplicationService.RevokeRoleCommand(body.userId(), admin.tenantId(),
+                            ActorRole.MODERATOR, body.reason(), body.otpCode())),
+                    AdminAuditService.SensitiveAction.MODERATOR_REVOKE, request);
+            case RESET_CREDENTIAL -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                    "重置密码在 V2 没有可用的凭据通道：唯一的改密入口 changePassword 要求 currentPassword"
+                            + "（本人自助），而面向用户的三条投递渠道（websocket/sms/push）在 "
+                            + "V2PlatformConfiguration 里全是 UnconfiguredNotificationChannelAdapter 桩——"
+                            + "给管理员一个『设成新密码却没人能知道它』的动作，等于制造一个无法登录的账号");
         };
     }
 
@@ -165,10 +188,28 @@ public class V2AdminModerationController {
     private ActionReceipt userReceipt(ActiveTenant admin, UserActionRequest body,
                                       com.feige.v2.identity.domain.Account account,
                                       AdminAuditService.SensitiveAction action, HttpServletRequest request) {
-        var entry = adminAudit.record(admin, action, "account", account.accountId(), body.reason(), null,
-                null, "status=" + account.status(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new ActionReceipt(account.accountId().value(), body.action().name(), "APPLIED", entry.id().value(),
-                V2Wire.tenant(account.tenantId()), null, entry.occurredAt());
+        return accountReceipt(admin, body, account.accountId(), account.tenantId(),
+                "status=" + account.status(), action, request);
+    }
+
+    /**
+     * 回执里的 {@code tenantId} 是<b>目标账号</b>所在的学校，不是操作者的：平台管理员跨校处置时
+     * 这两个不相等，写错那一格会让运营以为自己在自己学校做了一个动作。
+     */
+    private ActionReceipt accountReceipt(ActiveTenant admin, UserActionRequest body, PublicId targetAccountId,
+                                        long targetTenantId, String afterSummary,
+                                        AdminAuditService.SensitiveAction action, HttpServletRequest request) {
+        var entry = adminAudit.record(admin, action, "account", targetAccountId, body.reason(), null,
+                null, afterSummary, V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new ActionReceipt(targetAccountId.value(), body.action().name(), "APPLIED", entry.id().value(),
+                V2Wire.tenant(targetTenantId), null, entry.occurredAt());
+    }
+
+    private ActionReceipt roleReceipt(ActiveTenant admin, UserActionRequest body, TenantMembership membership,
+                                      AdminAuditService.SensitiveAction action, HttpServletRequest request) {
+        return accountReceipt(admin, body, membership.accountId(), membership.schoolId(),
+                "关系 " + membership.membershipId().value() + " 角色 " + membership.role()
+                        + " 状态 " + membership.status(), action, request);
     }
 
     // ------------------------------------------------------------------ 评价裁决

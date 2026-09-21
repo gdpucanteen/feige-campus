@@ -389,3 +389,88 @@ $ mvn -o test -pl feige-infrastructure -am -Dtest=JooqOperationAuditGatewayTest
    自证：4 行合成夹具（注释里有引号 / 带 // 的正常串 / 尾注释带引号 / 真·内嵌引号 bug）
          只有第 4 行被点名，found=1 of 4 ⇒ 有鉴别力且不误报。
    全仓改动面重跑：scanned 20 java files; suspects = 0。
+
+
+[11] 续作轮 V（§41）：账号动作三条接上真用例 + 拆掉一条永远过不去的门禁
+     scratch 树 HEAD=946a3437 + 显式 35 文件清单（同一棵树跑变异，跑完由 w1sync.sh 从主树覆盖还原）
+================================================================================
+
+[11.1] 三条动作的落点（读码核对，不是从测试倒推的）
+  REVOKE_SESSIONS   新增 IdentityApplicationService#revokeAllSessionsOf
+                    闸：requireSecondFactor(SESSION_REVOCATION) -> requireManagedTarget(不自评/存在性/同校)
+                    执行：tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(), ADMIN_REVOKE)
+                    审计：ACCOUNT_SESSIONS_REVOKE / target_type=account / after="撤销会话 N 条"
+  GRANT_MODERATOR   既有 TenantApplicationService#grantMembership（角色由交付面钉成 ActorRole.MODERATOR）
+                    审计：MODERATOR_GRANT
+  REVOKE_MODERATOR  新增 TenantApplicationService#revokeRole（按 (account, school, role) 定位）
+                    审计：MODERATOR_REVOKE
+  三条共用 V2AdminModerationController#accountReceipt：回执 tenantId = 目标账号学校。
+  AdminAuditService.SensitiveAction 31 -> 34；requiresApproval 仍是 6 个资金码，没被扩列冲淡。
+  撤销条数不参与判定（0 条活跃会话不是失败，与 banAccount 同口径）。
+
+[11.2] 变异 B：回收版主退回"随便选一条生效关系"
+  V2AdminModerationControllerTest 与 AdminAccountActionsTest 都是绿的时候，把 revokeRole 的 locator
+  换成 MembershipSelection.select(...)（= 直接复用 revokeMembership 的选行规则）：
+    [ERROR] Tests run: 5, Failures: 2 ... <<< FAILURE! -- in 管理端账号动作：整账号会话清场与按角色回收关系
+    [ERROR] AdminAccountActionsTest.revokesOnlyTheNamedRole:111  expected: MODERATOR
+    [ERROR] AdminAccountActionsTest.roleTargetedRevokeRefusesToFallback:129  Expecting code to raise a throwable.
+  ⇒ 两条同时红：拿掉版主那条被换成拿掉学生那条；"没有版主可回收"也不再 404 而是顺手回收一条。
+  还原插曲：脚本的 restore 步骤因 B_NEW 与 revokeMembership 的写法逐字相同而命中 2 处锚点、断言失败抛出
+  （脚本缺陷，不是产品缺陷）——改用 w1sync.sh 从主树覆盖，再 diff -q 两个文件确认字节相同，
+  复跑 5/5 + 22/22 全绿（surefire 报告时间戳 07:37/07:38）。教训：还原要按"文件覆盖"做，不要按"锚点回打"做。
+
+[11.3] 变异 A：回执租户写回操作者
+    [ERROR] Tests run: 22, Failures: 1 ...
+    [ERROR] V2AdminModerationControllerTest.receiptCarriesTargetTenantNotActorTenant:319
+            JSON path "$.tenantId" expected:<202> but was:<101>
+  ⇒ 平台管理员跨校处置时，回执若写操作者学校会让运营以为动作落在自己学校。
+    封禁/解封那条行为不变：HEAD 的 userReceipt 本来就用 account.tenantId()（git show 核过）。
+
+[11.4] 变异 C：把 revokeDeviceSession 还原成 HEAD 的"代他人吊销"分支
+    -- failure 1 --
+    [期望错误码 RESOURCE_NOT_FOUND，实际 ACCESS_DENIED（SESSION_REVOCATION 属高风险动作，非管理员不得进入二次因子判定）]
+    expected: RESOURCE_NOT_FOUND
+  ⇒ 这条实测修正了我自己在 javadoc 里的一处想当然：原写"缺码一律 AUTH_MFA_REQUIRED，学生拿 403"，
+    真实顺序是 requireSecondFactor 先校 isAdmin，学生拿 ACCESS_DENIED、管理员才拿 AUTH_MFA_REQUIRED。
+    两支都是 403，谁过不去这件事不变，但"谁拿到哪个码"必须按实测写。javadoc 已改成实测口径。
+    同一处旧码还写了一句永远不可能落库的审计文案"管理员吊销，已二次确认"。
+
+[11.5] 前端变异实证（主树内一次性文件，跑完删）
+  把 §41 的新断言原样打在 HEAD 版 capability.ts 上：
+    Test Files  1 failed (1) / Tests  2 failed (2)
+      isBlockedAction(userActionKey('REVOKE_SESSIONS'))  旧表 true / 断言 toBe(false) -> 红
+      expected 'identity 只有封禁/解封入口，重置凭据用例尚未装配'
+        to contain '没有向用户投递临时凭据的出站通道' -> 红
+  ⇒ 新断言对"有没有真装配"有鉴别力。跑完连同 fixture 文件一起删除（git status 已确认无残留）。
+  本轮前端实测：vitest 101 files / 1549 tests 全绿；vue-tsc --noEmit 干净（探针负对照 EXIT=2 报 TS2322）。
+
+[11.6] 门禁分母与一处必须写清的归属
+  最终基线（HEAD 840e3754 + 显式 35 文件清单，AiApplicationService 用 HEAD 自己的版本）：
+    全 reactor 单测 1634 例 0 失败 0 错 —— kernel 21 / contracts 6 / identity 66 / content 98 / social 26 /
+    commerce 55 / money 63 / platform 150 / infrastructure 642 / web 404 / bootstrap 103。
+  中途那几轮的 642/642 靠的是拷进别人未提交的 AiApplicationService.java（git diff 现在仍显示 +3 行未入库），
+    那时纯 HEAD 同一棵树的实测是：
+    [ERROR] Tests run: 642, Failures: 0, Errors: 1  —— JooqAiRecordStoreTest.usageByBusinessEvent:139
+            DataAccess SQL [... from ai_usage_record where business_event_id = ? limit ?];
+            Error while reading field: "conversation_id", at JDBC index: 15
+    拷入那 3 行之后同一条转绿。归 W2/AI 域，一条不入库。最终基线上这条已经不需要掩盖什么：
+    HEAD 自己就带修复，642/642 是纯 HEAD 的读数。
+  SpotBugs -Pci（最终基线）：10 个模块 "BugInstance size is 0"，feige-platform 2 条 ——
+    AiApplicationService$AiUsagePage EI_EXPOSE_REP / EI_EXPOSE_REP2（AiApplicationService.java:528，HEAD 自带，
+    AI 域不在 W1 名下）。07:47 那次报 "11 个模块全 0" 是被我拷进去的那份未提交文件掩盖了，不作数。
+    附带 "classes needed for analysis were missing" 三行，点名的正是本轮新增的三个嵌套 record
+    （RevokeRoleCommand / SessionRevocation / RevokeSessionsCommand）——分析类路径快照滞后，不是缺陷。
+  契约：check-contract-sync 通过，A 侧 110 条绑定 / 未登记差异 0 / backend OK（29 Controller / 112 @*Mapping）。
+  语法自伤扫描器：scanned 21 java files; suspects = 0。
+
+[11.7] 未收口
+  - 三条动作没有真进程 POST 冒烟。已覆盖的也不是零：JooqDeviceSessionRepositoryTest
+    #revokeAllForAccountIsSingleStatement 用 mock DSL 钉住了单条 UPDATE、
+    WHERE account_id = ? AND status = ?、绑定顺序（SET 首位 REVOKED）；
+    真库侧 TotpOtpAdapter + JooqMfaTicketStore 已经在三条 identity IT 里接上（IdentityVerticalSliceIT:118）。
+    缺的最后一格：bootstrap 测试里 grep otpCode 命中 0 —— 没有一条 IT 给管理员绑过 MFA 并提交过码，
+    所以高风险动作端到端一次都没走通过（POST /api/v2/auth/sessions/{id} 同样没有 IT）。
+  - RESET_CREDENTIAL 仍 503，理由已从"还没做"改成"不该按这个形状做"（见 §41.5）；
+    真要提供的是"下次登录强制改密"，需要契约与产品口径。
+  - 校级管理员点"授予版主"→ 403（管理角色须平台管理员签发）：权限判定，不属能力登记表，
+    按钮级角色门不在本页。

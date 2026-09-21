@@ -35,27 +35,11 @@ export interface CapabilityGap {
 
 const GAPS: CapabilityGap[] = [
   {
+    // 台账 §41：会话吊销与版主授予/回收已装配（各落一行 operation_audit），三条登记同步摘掉。
     key: 'POST /api/v2/admin/users#RESET_CREDENTIAL',
     kind: 'action',
-    notice: 'identity 只有封禁/解封入口，重置凭据用例尚未装配',
-    evidence: 'V2AdminModerationController#actOnUser',
-  },
-  {
-    key: 'POST /api/v2/admin/users#REVOKE_SESSIONS',
-    kind: 'action',
-    notice: '会话撤销需走 V2 自助端点，管理端代撤销的用例尚未装配',
-    evidence: 'V2AdminModerationController#actOnUser',
-  },
-  {
-    key: 'POST /api/v2/admin/users#GRANT_MODERATOR',
-    kind: 'action',
-    notice: '版主授予用例尚未装配（授予/回收必须落在成员关系上并落审计）',
-    evidence: 'V2AdminModerationController#actOnUser',
-  },
-  {
-    key: 'POST /api/v2/admin/users#REVOKE_MODERATOR',
-    kind: 'action',
-    notice: '版主回收用例尚未装配',
+    notice: '唯一的改密入口是本人自助 changePassword（要求当前密码）；'
+      + '服务端没有向用户投递临时凭据的出站通道，管理员设一个新密码等于造一个没人能登录的账号',
     evidence: 'V2AdminModerationController#actOnUser',
   },
   {
@@ -219,6 +203,14 @@ const GAPS: CapabilityGap[] = [
     kind: 'field',
     notice: '公告写操作服务端不按 Idempotency-Key 去重：同一个键提交两次会落两条公告事实，客户端的键复用在这里没有防重效果',
     evidence: 'V2AdminOperationController#publishAnnouncement（真进程复现：同键两次 201，列表两行）',
+  },
+  {
+    key: 'POST /api/v2/admin/verifications/approve#expiresAt',
+    kind: 'field',
+    notice: '管理员填的认证有效期在 Web 边界就被丢弃（ReviewCommand 只有 note/expectedVersion/otpCode 三样业务分量），'
+      + '通过一律落服务端默认有效期 ⇒ 弹窗不提供该输入框，而不是让管理员以为日期生效了',
+    evidence: 'V2AdminVerificationController#approve → StudentVerificationApplicationService.ReviewCommand'
+      + '（真进程复现：请求体带 "expiresAt":"2027-06-30"，落库 expires_at = verified_at + 1 年）',
   },
 ]
 

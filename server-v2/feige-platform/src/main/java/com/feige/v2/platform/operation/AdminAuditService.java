@@ -85,6 +85,12 @@ public final class AdminAuditService {
         ACCOUNT_BAN(false),
         /** 账号解封 */
         ACCOUNT_ENABLE(false),
+        /** 管理员吊销某账号的全部设备会话 */
+        ACCOUNT_SESSIONS_REVOKE(false),
+        /** 授予版主角色 */
+        MODERATOR_GRANT(false),
+        /** 回收版主角色 */
+        MODERATOR_REVOKE(false),
         /** 学生认证审核通过 */
         VERIFICATION_APPROVE(false),
         /** 学生认证审核驳回 */

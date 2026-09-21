@@ -148,11 +148,14 @@ describe('用户管理页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('服务端未装配的四个动作：拦住并给出理由，绝不发请求', async () => {
+  it('仍未装配的重置密码：拦住并给出理由，绝不发请求；已装配的三条放行进对话框', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'RESET_CREDENTIAL')
     expect(wrapper.vm.dialogVisible).toBe(false)
     expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('服务端未装配'))
+    wrapper.vm.openAction(wrapper.vm.list.rows.value[0], 'REVOKE_SESSIONS')
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    wrapper.vm.dialogVisible = false
     await wrapper.vm.confirm()
     expect(mockAdminApi.actOnUser).not.toHaveBeenCalled()
     wrapper.unmount()

@@ -1,10 +1,13 @@
 package com.feige.v2.identity.application;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -243,24 +246,51 @@ public class TenantApplicationService {
      * 关系表就是事实源。
      */
     public TenantMembership revokeMembership(ActiveTenant actor, RequestContext ctx, RevokeMembershipCommand cmd) {
+        return revokeSelected(actor, ctx, cmd.schoolId(), cmd.reason(), cmd.otpCode(),
+                () -> MembershipSelection.select(
+                        memberships.findAllByAccountAndTenant(cmd.accountId(), cmd.schoolId())),
+                "账号 " + cmd.accountId() + " 与学校 " + cmd.schoolId() + " 无关系记录");
+    }
+
+    /**
+     * 只回收<b>指定角色</b>那一条账号-学校关系（契约 {@code REVOKE_MODERATOR} 走这条）。
+     *
+     * <p>为什么不能拿 {@link #revokeMembership} 凑数：那条的目标是 {@code (account, school)} 里
+     * "生效的那一条"，而 {@link MembershipSelection} 的确定性次序把 STUDENT 排在管理角色之前——
+     * 用它做"回收版主"的结果是先把人家的<b>学生</b>关系删掉：版主身份还在，校园身份没了。
+     * 那是比目标更大的破坏面，所以这里按角色精确定位，找不到那条就 404，不动别的行。
+     */
+    public TenantMembership revokeRole(ActiveTenant actor, RequestContext ctx, RevokeRoleCommand cmd) {
+        Objects.requireNonNull(cmd.role(), "role");
+        return revokeSelected(actor, ctx, cmd.schoolId(), cmd.reason(), cmd.otpCode(),
+                () -> memberships.findAllByAccountAndTenant(cmd.accountId(), cmd.schoolId()).stream()
+                        .filter(membership -> membership.role() == cmd.role()
+                                && membership.status().grantsAccess())
+                        .min(Comparator.comparing(TenantMembership::membershipId, PublicId::compare)),
+                "账号 " + cmd.accountId() + " 在学校 " + cmd.schoolId() + " 没有生效中的 " + cmd.role() + " 关系");
+    }
+
+    /** 四条门禁（管理员 / MFA / 同校 / 不自剪）与落库动作只有一份，目标由 locator 决定。 */
+    private TenantMembership revokeSelected(ActiveTenant actor, RequestContext ctx,
+                                            long schoolId, String reason, String otpCode,
+                                            Supplier<Optional<TenantMembership>> locator,
+                                            String missingMessage) {
         Instant now = time.now();
         requireAdmin(actor);
-        adminMfa.requireSecondFactor(actor, ctx, HighRiskAction.ROLE_GRANT, cmd.otpCode());
-        if (!actor.isPlatformAdmin() && cmd.schoolId() != actor.tenantId()) {
-            audit.deny(actor, "tenant.membership.revoke", "school", String.valueOf(cmd.schoolId()),
+        adminMfa.requireSecondFactor(actor, ctx, HighRiskAction.ROLE_GRANT, otpCode);
+        if (!actor.isPlatformAdmin() && schoolId != actor.tenantId()) {
+            audit.deny(actor, "tenant.membership.revoke", "school", String.valueOf(schoolId),
                     "跨校回收关系需平台管理员", now, ctx.traceId());
             throw ErrorCode.TENANT_MISMATCH.of("只能回收当前学校的账号-学校关系");
         }
-        TenantMembership target = MembershipSelection.select(
-                        memberships.findAllByAccountAndTenant(cmd.accountId(), cmd.schoolId()))
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of(
-                        "账号 " + cmd.accountId() + " 与学校 " + cmd.schoolId() + " 无关系记录"));
+        TenantMembership target = locator.get().orElseThrow(
+                () -> ErrorCode.RESOURCE_NOT_FOUND.of(missingMessage));
         DomainGuard.requireState(!target.accountId().equals(actor.actorId()) || actor.isPlatformAdmin(),
                 ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL, "回收自己的关系需平台管理员确认");
         TenantMembership revoked = memberships.update(
-                target.changeStatus(MembershipStatus.REVOKED, actor.actorId(), cmd.reason(), now), target.version());
+                target.changeStatus(MembershipStatus.REVOKED, actor.actorId(), reason, now), target.version());
         audit.allow(actor, "tenant.membership.revoke", "tenant_membership", revoked.membershipId().value(),
-                cmd.reason(), now, ctx.traceId());
+                reason + " -> " + revoked.role(), now, ctx.traceId());
         return revoked;
     }
 
@@ -313,6 +343,20 @@ public class TenantApplicationService {
             Objects.requireNonNull(accountId, "accountId");
             Objects.requireNonNull(role, "role");
             DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "授权原因");
+        }
+    }
+
+    /** 按角色回收关系：目标由 (accountId, schoolId, role) 定位，避免把内部行 ID 当对外标识。 */
+    public record RevokeRoleCommand(PublicId accountId,
+                                    long schoolId,
+                                    ActorRole role,
+                                    String reason,
+                                    String otpCode) {
+
+        public RevokeRoleCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            Objects.requireNonNull(role, "role");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "回收原因");
         }
     }
 
