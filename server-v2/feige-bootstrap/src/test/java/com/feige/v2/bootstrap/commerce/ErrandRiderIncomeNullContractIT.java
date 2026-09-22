@@ -42,7 +42,7 @@ import com.feige.v2.testutil.V2TestSchemas;
  *       聚合重构立即抛"只有完成订单可以固化骑手收益"。</li>
  * </ul>
  *
- * <p><b>修复状态（2026-09-21）</b>：按拍板材料方案 A 落地 {@code V24__errand_rider_income_nullable.sql}
+ * <p><b>修复状态（2026-09-21）</b>：按拍板材料方案 A 落地 {@code V25__errand_rider_income_nullable.sql}
  * （列改 NULLable + 非完成态 0 值清洗），本用例两条从挂起转为常驻验收——列语义回归时它们必须红。
  * 先红实证与变异对照见 {@code audit-evidence/VC-150/red-before-fix.txt} 与 {@code mutate-check.txt}。
  *
@@ -71,7 +71,7 @@ class ErrandRiderIncomeNullContractIT {
 
     @Test
     @DisplayName("读路径验收：非完成态行省略 rider_income_minor 落 NULL，聚合以 riderEarning=null 重构"
-            + "【V24 前此用例先红：默认 0 被折成收益事实，重构抛'只有完成订单可以固化骑手收益'】")
+            + "【V25 前此用例先红：默认 0 被折成收益事实，重构抛'只有完成订单可以固化骑手收益'】")
     void nonCompleteRowMustReconstructWithUnfixedEarning() {
         PublicId id = insertNonCompleteOrderViaSql(9511L);
 
@@ -84,7 +84,7 @@ class ErrandRiderIncomeNullContractIT {
 
     @Test
     @DisplayName("写路径验收：ErrandOrder.open 的非完成单 riderEarning=null，insert 落库成功"
-            + "【V24 前此用例先红：显式写 NULL 被 NOT NULL 拒（1048）】")
+            + "【V25 前此用例先红：显式写 NULL 被 NOT NULL 拒（1048）】")
     void freshOrderWithUnfixedEarningMustPersist() {
         Instant now = Instant.now();
         ErrandOrder fresh = ErrandOrder.open(new ErrandOrder.NewErrandOrder(PublicId.random(), 9512L,

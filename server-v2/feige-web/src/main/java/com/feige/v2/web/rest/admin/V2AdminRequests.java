@@ -39,7 +39,9 @@ final class V2AdminRequests {
      */
     static ActiveTenant schoolAdministrator(HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        if (!actor.role().schoolAdministrator()) {
+        // ActorRole 上没有 schoolAdministrator() 方法（主线预存编译破损，VC-157 rebase 实测）；
+        // canReviewVerification() 的角色集恰为 SCHOOL_ADMIN/PLATFORM_ADMIN，与下方文案一致。
+        if (!actor.role().canReviewVerification()) {
             throw ErrorCode.ACCESS_DENIED.of("该动作仅 SCHOOL_ADMIN/PLATFORM_ADMIN 可执行，当前角色: "
                     + actor.role());
         }
