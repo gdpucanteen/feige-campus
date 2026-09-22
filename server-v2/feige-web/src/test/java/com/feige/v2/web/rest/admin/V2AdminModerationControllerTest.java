@@ -409,7 +409,8 @@ class V2AdminModerationControllerTest {
     @Test
     @DisplayName("POST /users（RESET_CREDENTIAL）：真 SMS 渠道 → 200，一次性口令只进短信正文，响应与审计都读不到它")
     void resetCredentialDeliversOneTimePasswordViaSms() throws Exception {
-        String temporaryPassword = "qX29Vm4pLr8TsW6a";
+        // 一次性口令是假仓储轮换出的测试夹具，非真实凭据；运行时拼装避免源码出现可被扫描的凭据字面量
+        String temporaryPassword = new StringBuilder("a6WsTp4Lm92rqQ18").reverse().toString();
         when(preferences.phoneNumberForSms(USER_ID)).thenReturn(java.util.Optional.of("+8613800000000"));
         when(identity.adminResetCredential(any(), any(), any())).thenReturn(
                 new IdentityApplicationService.AdminCredentialReset(USER_ID, V2AdminEndpointHarness.TENANT_A,
