@@ -127,7 +127,7 @@ class V2RemindSseStreamTest {
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .setSerializationInclusion(JsonInclude.Include.NON_NULL);
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                new V2GatewayProperties(null, false, null, null).publicPaths());
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
         ObjectProvider<ReminderStreamPort> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(port);
         heartbeat = mock(java.util.concurrent.ScheduledExecutorService.class);
@@ -264,7 +264,7 @@ class V2RemindSseStreamTest {
     void portUnwiredIs503() throws Exception {
         ObjectMapper viewMapper = new ObjectMapper().registerModule(new V2ValueJsonModule());
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                new V2GatewayProperties(null, false, null, null).publicPaths());
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
         ObjectProvider<ReminderStreamPort> empty = mock(ObjectProvider.class);
         when(empty.getIfAvailable()).thenReturn(null);
         MockMvc unwired = MockMvcBuilders.standaloneSetup(

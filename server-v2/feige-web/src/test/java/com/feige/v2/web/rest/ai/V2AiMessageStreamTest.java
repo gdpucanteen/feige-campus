@@ -127,7 +127,7 @@ class V2AiMessageStreamTest {
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .setSerializationInclusion(JsonInclude.Include.NON_NULL);
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                new V2GatewayProperties(null, false, null, null).publicPaths());
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
         return MockMvcBuilders.standaloneSetup(new V2AiController(ai, wallets, profiles, executor))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new StringHttpMessageConverter(StandardCharsets.UTF_8),

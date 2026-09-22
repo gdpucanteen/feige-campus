@@ -7,9 +7,21 @@
 #                    于是 /docker-entrypoint-initdb.d 里的建账号脚本静默不执行
 #                    （mysql:8.4.11 本机实测；容器还会"健康"，所以没人看得见）。
 #   · Dockerfile* —— 行尾 \r 会让 `\` 续行与 RUN 参数变形，构建期才炸、静态检查看不出来。
+#   · docker-v2/rabbitmq/*
+#                 —— 挂进 rabbitmq 容器的部署面：rabbitmq.conf 的值会带上行尾 \r
+#                    （load_definitions 指到 "definitions.json\r"，节点报
+#                    "file does not exist or cannot be read" 直接 BOOT FAILED，
+#                    rabbitmq:3.13-management-alpine 本机实测）；
+#                    enabled_plugins 是 Erlang term 文件，同样按字节读。
+#   · packages/api-contract/openapi.yaml
+#                 —— 被两套 Java 契约核对逐行正则读
+#                    （AdminStateContractVocabularyTest、V2AdminRequiredCellPresenceE2EIT），
+#                    判据是 `\n` 锚定的，\r 会让所有枚举/路由正则一枚都匹配不到。
 # 本仓 core.autocrlf=true 且原先没有 .gitattributes ⇒ 索引里是 LF、检出成 CRLF，
 # 所以这条规则必须写在仓库根，光改文件内容不改规则，下一次检出又会带回来。
 *.sh text eol=lf
 *.bash text eol=lf
 Dockerfile text eol=lf
 Dockerfile.* text eol=lf
+docker-v2/rabbitmq/* text eol=lf
+packages/api-contract/openapi.yaml text eol=lf

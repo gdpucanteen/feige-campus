@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.infrastructure.search.UnavailableSearchAdapter;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.port.SearchMirrorStore;
 import com.feige.v2.platform.search.SearchDocument;
@@ -25,10 +26,14 @@ import com.feige.v2.platform.search.SearchPort;
  *   <li>upsert：镜像有文档 → 写入读别名；镜像已没有（事件在途期间内容被删/退出索引）
  *       → 向镜像收敛执行删除，而不是报错——镜像才是真值；</li>
  *   <li>delete：直接按别名删除。</li>
- *   <li>ES 不可用（{@code available()=false}，系统一等部署形态：读侧整体降级到镜像）：
- *       记账跳过索引写（summary 带 degraded 标记）。此前的口径是原样上抛让事件可重试，
- *       但无 ES 部署里那个"可重试"永远等不来 ES，每个发布事件都会 RETRY→死信刷屏；
- *       ES 回归后的收敛性由 IndexBuildRun 全量重建承担，不靠死等。</li>
+ *   <li><b>配置上没有后端</b>（出厂 {@code UnavailableSearchAdapter}，{@code backend()=unconfigured}）：
+ *       记账跳过索引写（summary 带 degraded 标记）。那个形态里"可重试"永远等不来 ES，
+ *       每个发布事件都会 RETRY→死信刷屏；ES 接入后的收敛性由 IndexBuildRun 全量重建承担，
+ *       不靠死等。</li>
+ *   <li><b>真适配器暂时不可达</b>（ES 掉线）：照常上抛 {@code SearchUnavailableException}
+ *       让 Inbox 回队列重试——索引收敛事件绝不伪装成已收敛（{@code unavailableBackendIsRetryable}）。
+ *       此前这里用 {@code !available()} 一刀切，把"ES 掉线"也判成出厂形态记账跳过，
+ *       正是两个泳道合并时被测试当场咬住的那颗洞。</li>
  * </ul>
  *
  * <p>幂等：upsert/delete 都是幂等操作，叠加 Inbox（eventId）判重，重放安全。
@@ -47,10 +52,10 @@ public final class SearchIndexMirrorHandler {
 
     public String onIndexUpsert(DomainEventEnvelope<?> envelope) throws SearchPort.SearchUnavailableException {
         PublicId contentId = contentIdOf(envelope);
-        // 与兄弟入口同一条降级纪律（W8-E2E-P0-8 的缺口）：无 ES 出厂形态下"可重试"永远等不来 ES，
+        // 配置上没有后端（出厂降级桩）才允许"镜像即真值"地记账跳过：那个形态里重试永远等不来 ES，
         // 只会把每次发布的原件刷进 broker 死信（x-delivery-limit 到数直投 dlq，台账无行不可重放）。
-        // 镜像即真值：记账跳过索引写，ES 回归后由 IndexBuildRun 全量重建。
-        if (!portReachable()) {
+        // 真适配器掉线不走这里——照常上抛让 Inbox 回队列收敛（绝不伪装成已收敛）。
+        if (configuredWithoutBackend()) {
             return "index-upsert:degraded-mirror-only:" + contentId.value();
         }
         Optional<SearchDocument> document = mirror.find(contentId);
@@ -65,7 +70,7 @@ public final class SearchIndexMirrorHandler {
 
     public String onIndexDelete(DomainEventEnvelope<?> envelope) throws SearchPort.SearchUnavailableException {
         PublicId contentId = contentIdOf(envelope);
-        if (!portReachable()) {
+        if (configuredWithoutBackend()) {
             return "index-delete:degraded-mirror-only:" + contentId.value();
         }
         port.delete(contentId);
@@ -104,7 +109,7 @@ public final class SearchIndexMirrorHandler {
             return convergeUpsert(envelope, "content-state-published");
         }
         PublicId contentId = contentIdOf(envelope);
-        if (!portReachable()) {
+        if (configuredWithoutBackend()) {
             return "content-state-delete:degraded-mirror-only:" + contentId.value();
         }
         port.delete(contentId);
@@ -114,10 +119,10 @@ public final class SearchIndexMirrorHandler {
     private String convergeUpsert(DomainEventEnvelope<?> envelope, String action)
             throws SearchPort.SearchUnavailableException {
         PublicId contentId = contentIdOf(envelope);
-        // ES 未接入/不可用是系统显式支持的一等部署形态（ES_ENABLED=false → 读侧整体降级到镜像）：
-        // 此时索引写无从谈起，也不允许让每个发布事件都永久 RETRY→死信刷屏。镜像即真值，
-        // 记账跳过；ES 回归后由 IndexBuildRun 全量重建，不丢收敛性。
-        if (!portReachable()) {
+        // ES 未接入（出厂降级桩）是系统显式支持的一等部署形态（ES_ENABLED=false → 读侧整体降级到镜像）：
+        // 此时索引写无从谈起，也不允许让每个发布事件都永久 RETRY→死信刷屏。镜像即真值，记账跳过；
+        // ES 接入后由 IndexBuildRun 全量重建，不丢收敛性。真适配器掉线不在此列——上抛重试收敛。
+        if (configuredWithoutBackend()) {
             return action + ":degraded-mirror-only:" + contentId.value();
         }
         Optional<SearchDocument> document = mirror.find(contentId);
@@ -129,9 +134,14 @@ public final class SearchIndexMirrorHandler {
         return action + ":converged-delete:" + contentId.value();
     }
 
-    /** 端口健康位：false 即读侧降级形态，索引写按"镜像即真值"记账跳过。 */
-    private boolean portReachable() {
-        return port.available();
+    /**
+     * 只有<b>配置上没有后端</b>（出厂 {@link UnavailableSearchAdapter}，{@code backend()=unconfigured}）
+     * 才算降级形态：那个端口的重试永远等不来后端，索引事件只能按镜像记账跳过。
+     * 真适配器（{@code backend()=elasticsearch}）的 {@code available()=false} 是<b>暂时</b>状态，
+     * 必须让异常上抛、由 Inbox 回队列收敛——用它判定会把"ES 掉线"也吞成已处理。
+     */
+    private boolean configuredWithoutBackend() {
+        return UnavailableSearchAdapter.BACKEND_ID.equals(port.backend());
     }
 
     /** content 域 {@code ContentStatus} 的镜像白名单（封闭集合），外值即契约漂移。 */

@@ -25,11 +25,18 @@ import com.feige.v2.platform.search.SearchHit.Results;
  */
 public final class UnavailableSearchAdapter implements SearchPort {
 
+    /**
+     * {@link #backend()} 的唯一出厂标识："未接 ES"的机器可读形态。事件消费侧据此区分
+     * 「配置上就没有后端」（重试永远等不来，按镜像记账跳过）与「真适配器暂时不可达」
+     * （必须 RETRY 回队列收敛，绝不伪装成已收敛）——见 {@code SearchIndexMirrorHandler}。
+     */
+    public static final String BACKEND_ID = "unconfigured";
+
     private static final String MESSAGE = "未接入检索后端（Elasticsearch），读路径降级到 MySQL 镜像";
 
     @Override
     public String backend() {
-        return "unconfigured";
+        return BACKEND_ID;
     }
 
     @Override

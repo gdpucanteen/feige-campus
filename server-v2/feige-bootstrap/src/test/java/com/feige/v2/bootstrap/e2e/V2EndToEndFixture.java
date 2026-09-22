@@ -65,6 +65,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "feige.v2.events.outbox.poll-interval=3600s",
         "feige.v2.events.jobs.poll-interval=3600s",
         "spring.rabbitmq.listener.simple.auto-startup=false",
+        // 本台架按设计不依赖 broker（transport=memory，Rabbit 容器懒启动给 V2EventBackedE2EIT 专用），
+        // 但 V2EventOperationsConfiguration 无条件要一个 ConnectionFactory —— Boot 因此注册了 rabbit
+        // 健康指示器，而 application.yml 的 readiness 分组（L8 切换窗口判据）把 rabbit 列为成员，
+        // 于是"无 broker"在这里被判成 DOWN，/actuator/health/readiness 恒 503。
+        // 生产形态不受影响：真部署有 broker，rabbit 探针照常在名单里。
+        "management.endpoint.health.group.readiness.include=readinessState,db,redis",
         "logging.level.root=WARN",
         "logging.level.com.feige.v2=INFO",
 })

@@ -53,9 +53,13 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
     private static final RabbitMQContainer BROKER = new RabbitMQContainer(
             DockerImageName.parse(V2E2EContainers.RABBIT_IMAGE))
             // 与 docker-v2/docker-compose.yml 挂同样三个文件，跑部署期那条代码路径。
+            // VC-175 起 conf 的 load_definitions 是**目录**形态（/etc/rabbitmq/definitions.d，
+            // compose 里由 mq-definitions 渲染 20-users.json 进同一目录），所以拓扑事实源
+            // 也必须落进该目录——单文件路径会换来 BOOT FAILED
+            // （"load_definitions invalid, file does not exist or cannot be read by the node"）。
             .withCopyToContainer(MountableFile.forHostPath(repoFile("docker-v2/rabbitmq/rabbitmq.conf")),
                     "/etc/rabbitmq/rabbitmq.conf")
-            .withCopyToContainer(MountableFile.forHostPath(DEFINITIONS), "/etc/rabbitmq/definitions.json")
+            .withCopyToContainer(MountableFile.forHostPath(DEFINITIONS), "/etc/rabbitmq/definitions.d")
             .withCopyToContainer(MountableFile.forHostPath(repoFile("docker-v2/rabbitmq/enabled_plugins")),
                     "/etc/rabbitmq/enabled_plugins")
             // 用一个非 guest 的应用账号连：definitions.json 只含 vhosts/exchanges/queues/bindings 四段，

@@ -60,12 +60,4 @@ public record V2GatewayProperties(String minimumClientVersion,
                 ? List.of("/api/v2/callbacks/", "/api/v2/health/", "/actuator/", "/api/v2/ws/chat")
                 : List.copyOf(gateExemptPaths);
     }
-
-    /** 测试便利构造器（集成合并新增）：不启用文件闸门（writeGateFile=null），供不关心 L8 文件闸门的既有测试按 4 分量构造。 */
-    public V2GatewayProperties(String minimumClientVersion,
-                               boolean writeFrozen,
-                               List<String> publicPaths,
-                               List<String> gateExemptPaths) {
-        this(minimumClientVersion, writeFrozen, publicPaths, gateExemptPaths, null);
-    }
 }
