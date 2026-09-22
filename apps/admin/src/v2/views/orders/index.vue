@@ -3,66 +3,65 @@
     <el-card>
       <template #header>
         <div class="v2-orders__bar">
-          <span class="v2-orders__title">订单管理（V2）</span>
+          <span class="v2-orders__title">{{ t('admin.v2.orders.title') }}</span>
           <el-select v-model="bizTypeFilter" class="v2-orders__select">
-            <el-option label="全部业务" value="" />
+            <el-option :label="t('admin.v2.orders.allBiz')" value="" />
             <el-option v-for="value in ORDER_BIZ_TYPE_DOMAIN" :key="value" :value="value"
                        :label="bizTypeText(value)" />
           </el-select>
           <el-select v-model="stateFilter" class="v2-orders__state" filterable>
-            <el-option label="全部状态" value="" />
+            <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in ORDER_STATE_DOMAIN" :key="value" :value="value"
                        :label="`${orderStateText(value)}（${value}）`" />
           </el-select>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-orders__note">{{ list.localNote.value }}</p>
       <p class="v2-orders__note">
-        强制动作全部要经状态机的强制迁移入口并落审批与审计；缺审批单时服务端返回
-        409 ADMIN_ACTION_REQUIRES_APPROVAL，本页不发没有 approvalId 的强请求。
+        {{ t('admin.v2.orders.forceNote') }}
       </p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-orders__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-orders__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-orders__phase v2-orders__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校可见范围内没有订单" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.orders.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-orders__table">
-          <el-table-column label="订单号" min-width="220">
+          <el-table-column :label="t('admin.v2.orders.colOrderId')" min-width="220">
             <template #default="{ row }">{{ asRow(row).orderId }}</template>
           </el-table-column>
-          <el-table-column label="业务" width="100">
+          <el-table-column :label="t('admin.v2.orders.colBiz')" width="100">
             <template #default="{ row }">{{ bizTypeText(asRow(row).bizType) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="120">
+          <el-table-column :label="t('admin.v2.common.colState')" width="120">
             <template #default="{ row }">
               <el-tag :type="orderStateTag(asRow(row).state)">{{ orderStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="金额" width="120">
+          <el-table-column :label="t('admin.v2.orders.colAmount')" width="120">
             <template #default="{ row }">{{ formatMoneyMinor(asRow(row).amountMinor, asRow(row).currency) }}</template>
           </el-table-column>
-          <el-table-column label="已退" width="120">
+          <el-table-column :label="t('admin.v2.orders.colRefunded')" width="120">
             <template #default="{ row }">{{ refundedText(asRow(row)) }}</template>
           </el-table-column>
-          <el-table-column label="买家 / 卖家 / 骑手" min-width="150">
+          <el-table-column :label="t('admin.v2.orders.colParties')" min-width="150">
             <!-- 双表联合行的参与人天然单边为空：缺的一方显示「—」而不是补一个假账号 -->
             <template #default="{ row }">
               {{ shortId(asRow(row).buyerUserId) }} / {{ shortId(asRow(row).sellerUserId) }} / {{ shortId(asRow(row).riderUserId) }}
             </template>
           </el-table-column>
-          <el-table-column label="学校（租户）" min-width="100">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="100">
             <template #default="{ row }">{{ asRow(row).tenantId }}</template>
           </el-table-column>
-          <el-table-column label="创建时间" min-width="140">
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="330" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="330" fixed="right">
             <template #default="{ row }">
               <el-button
                 v-for="action in actions"
@@ -77,15 +76,15 @@
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-orders__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
       <p class="v2-orders__dialog-fact">
-        订单 {{ activeRow?.orderId }} · {{ bizTypeText(activeRow?.bizType ?? '') }} ·
-        {{ orderStateText(activeRow?.state) }} · 金额 {{ activeRow ? formatMoneyMinor(activeRow.amountMinor, activeRow.currency) : '—' }}
+        {{ t('admin.v2.orders.dialogOrder') }} {{ activeRow?.orderId }} · {{ bizTypeText(activeRow?.bizType ?? '') }} ·
+        {{ orderStateText(activeRow?.state) }} · {{ t('admin.v2.orders.colAmount') }} {{ activeRow ? formatMoneyMinor(activeRow.amountMinor, activeRow.currency) : '—' }}
       </p>
       <el-alert
         v-if="activeNotice"
@@ -95,23 +94,23 @@
         :title="activeNotice"
       />
       <el-form>
-        <el-form-item label="审批单 ID（必填）">
-          <el-input v-model="approvalId" placeholder="二次确认审批单（UUIDv7）；缺位服务端不执行" />
+        <el-form-item :label="t('admin.v2.orders.labelApprovalId')">
+          <el-input v-model="approvalId" :placeholder="t('admin.v2.orders.approvalPlaceholder')" />
         </el-form-item>
-        <el-form-item label="操作理由（必填，进审计）">
-          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" placeholder="2~500 字符：处置依据与凭证编号" />
+        <el-form-item :label="t('admin.v2.orders.labelReason')">
+          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.orders.reasonPlaceholder')" />
         </el-form-item>
-        <el-form-item v-if="activeAction === 'FORCE_REFUND'" label="退款金额（分，必填）">
-          <el-input v-model="amountMinor" placeholder="整数分，例如 5000 = ¥50.00" />
+        <el-form-item v-if="activeAction === 'FORCE_REFUND'" :label="t('admin.v2.orders.labelAmountMinor')">
+          <el-input v-model="amountMinor" :placeholder="t('admin.v2.orders.amountPlaceholder')" />
         </el-form-item>
       </el-form>
       <p class="v2-orders__dialog-note">
-        币种取订单本身的 currency，不由客户端改填；可退余额以服务端裁决为准（超出即 409 REFUND_EXCEEDS_PAID）。
+        {{ t('admin.v2.orders.currencyNote') }}
       </p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="confirm">确认执行</el-button>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -133,6 +132,7 @@
  * 金额一律按 `*Minor` 整数处理：输入解析用 Number.isInteger 卡住，禁止浮点参与资金展示。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { actOnOrder, listAdminOrders } from '../../api/admin'
 import { capabilityNotice, isBlockedAction, orderActionKey } from '../shared/capability'
@@ -155,6 +155,8 @@ type OrderAction = Schemas['AdminOrderActionRequest']['action']
 type BizType = Schemas['AdminOrderActionRequest']['bizType']
 
 const actions: OrderAction[] = ['FORCE_REFUND', 'FORCE_RELEASE_ESCROW', 'FORCE_COMPLETE', 'FORCE_CANCEL', 'CLOSE']
+
+const { t } = useI18n()
 
 const ACTION_LABEL: Record<OrderAction, string> = {
   FORCE_REFUND: '强制退款',

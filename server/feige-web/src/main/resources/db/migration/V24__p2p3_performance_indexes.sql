@@ -5,7 +5,9 @@
 -- 全新安装 Flyway 必失败。现原地改写为项目 V32~V37 的 information_schema 探测 +
 -- PREPARE/EXECUTE 幂等风格（索引名与列组合不变）。
 -- 列存在性核对: bbs_content.isSolved 由 V23 添加、bbs_admire.reaction_type 由 V23 添加、
--- bbs_badge(category,state) 由 V22 建表、bbs_topic(state,postCount) 由 V23 建表 — 均先于本迁移。
+-- bbs_badge(category,state) 由 V22 建表、bbs_topic(state,post_count) 由 V23 建表 — 均先于本迁移。
+-- 2026-09-21 修正: 原文写 postCount 是实体属性名而非物理列名(V23:18 为 post_count)，
+-- 全新库上本迁移恒 ERROR 1072 并阻断 V25..V61；索引名保持不变以免改动守卫键。
 
 -- P3-19: 转发帖查询 — contentType 索引
 SET @idx_exists = (SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS
@@ -66,7 +68,7 @@ DEALLOCATE PREPARE stmt;
 SET @idx_exists = (SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_topic' AND INDEX_NAME = 'idx_topic_state_postCount');
 SET @sql = IF(@idx_exists = 0,
-    'ALTER TABLE `bbs_topic` ADD INDEX `idx_topic_state_postCount` (`state`, `postCount`)',
+    'ALTER TABLE `bbs_topic` ADD INDEX `idx_topic_state_postCount` (`state`, `post_count`)',
     'SELECT ''idx_topic_state_postCount already exists'' AS info');
 PREPARE stmt FROM @sql;
 EXECUTE stmt;

@@ -231,6 +231,27 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("收藏别人的内容必须成功；点赞仍然成功")
+    void favoriteOfForeignContentSucceeds() {
+        // 回归：notifyOwner 原先先算 actionOf(FAVORITE)（那里对 FAVORITE 是抛 VALIDATION_FAILED）
+        // 再判断"要不要通知"，于是"收藏别人的内容"整笔事务回滚并对外报 400。
+        // 上面那条 favoriteFolderVisibility 用的是内容作者自己的身份，恰好走 ownerId==actor 的
+        // 早退分支，所以这个缺陷一路绿着——这里必须用**非作者**身份收藏。
+        SocialCommandContext reader = world.verifiedCommenter("favfor01");
+        FavoriteFolder folder = world.favoriteService.create(reader, "别人的清单");
+        ReactionApplicationService.Result result = world.favoriteService.favorite(reader, contentId,
+                folder.folderId());
+        assertThat(result.created()).isTrue();
+        // 收藏事实真的落库了（整笔回滚过就查不到）
+        assertThat(world.reactions.findByTargetAndActor(contentId, ReactionTargetType.CONTENT, reader.actorId(),
+                ReactionKind.FAVORITE)).isPresent();
+        // 跳过收藏通知不能顺手把该通知的动作也跳过：点赞仍要落事实
+        world.reactionService.react(reader, contentId, ReactionTargetType.CONTENT, ReactionKind.LIKE, null);
+        assertThat(world.reactions.findByTargetAndActor(contentId, ReactionTargetType.CONTENT, reader.actorId(),
+                ReactionKind.LIKE)).isPresent();
+    }
+
+    @Test
     @DisplayName("举报达到阈值自动折叠评论；内容侧折叠通过端口请求")
     void reportFoldingThreshold() {
         PublicId topLevel = world.commentService.post(world.verifiedCommenter("reportkey01"), contentId,

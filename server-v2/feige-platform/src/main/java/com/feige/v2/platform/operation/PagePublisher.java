@@ -134,6 +134,39 @@ public final class PagePublisher {
         return rollback;
     }
 
+    /**
+     * 下线页面：线上 release 标记 ROLLED_BACK + 模板转 ARCHIVED，并投递 outbox 事件让渲染 worker
+     * 回收静态产物。与发布/回滚同一套纪律：历史 release 行不覆写（只改状态列）、模板头 CAS 推进、
+     * 产物回收走事件而不是就地改文件。
+     *
+     * <p>没有线上版本的模板无"在线"可下，按状态迁移拒绝——那是对着不存在的页面按下线按钮。
+     */
+    public PageModel.Release offline(ActiveTenant tenant, PublicId templateId, long expectedTemplateVersion) {
+        Objects.requireNonNull(tenant, "tenant");
+        PageModel.Template template = loadTemplate(tenant, templateId);
+        require(template.version() == expectedTemplateVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                "模板已被并发修改，请重读");
+        if (!PageModel.Template.PUBLISHED.equals(template.state()) || template.publishedRevision() == null) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of(
+                    "模板当前无线上版本（state=" + template.state() + "），无可下线的页面");
+        }
+        PageModel.Release current = pages.publishedRelease(templateId).orElse(null);
+        if (current == null) {
+            throw ErrorCode.CONFLICT.of("模板尚无线上 release，无法下线");
+        }
+        if (!pages.updateRelease(current.rolledBack(), PageModel.Release.PUBLISHED)) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("线上 release 正被并发修改，请重读");
+        }
+        if (!pages.updateTemplate(template.archived(time.now()), template.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("模板头推进失败，请重试");
+        }
+        events.publish(DomainEventEnvelope.of(EventKind.PAGE_RELEASE_REQUESTED, PublicId.random().value(),
+                templateId.value(), template.tenantId(), time.now(), null,
+                new PageReleaseRequested(current.id().value(), templateId.value(), current.revision(),
+                        null, false, true)));
+        return current.rolledBack();
+    }
+
     /** 渲染 worker 回调：成功则移动指针，失败则记录原因（release 行状态单向迁移）。 */
     public PageModel.Release markResult(PublicId releaseId, boolean success, String failureReason) {
         PageModel.Release release = pages.release(releaseId)
@@ -203,14 +236,23 @@ public final class PagePublisher {
 
     /** {@code page.releaseRequested} 负载。 */
     public record PageReleaseRequested(String releaseId, String templateId, int revision, String schemaChecksum,
-                                       boolean rollback) {
+                                       boolean rollback, boolean offline) {
 
         public PageReleaseRequested {
             Objects.requireNonNull(releaseId, "releaseId");
-            Objects.requireNonNull(schemaChecksum, "schemaChecksum");
+            // 下线事件回收产物，没有"要渲染的 schema"可言：checksum 只在渲染语义下必填
+            if (!offline) {
+                Objects.requireNonNull(schemaChecksum, "schemaChecksum");
+            }
             if (revision < 1) {
                 throw new IllegalArgumentException("revision 从 1 开始");
             }
+        }
+
+        /** 发布/回滚事件的兼容构造：渲染语义，checksum 必填。 */
+        public PageReleaseRequested(String releaseId, String templateId, int revision, String schemaChecksum,
+                                    boolean rollback) {
+            this(releaseId, templateId, revision, schemaChecksum, rollback, false);
         }
     }
 

@@ -219,7 +219,11 @@ fi
 # 编译遗留 — 编译错误必须被拦截
 # ----------------------------------------------------------
 echo -n "🔨 [11/11] Maven 编译门禁... "
-if ! cd "$SERVER_DIR" && mvn compile -B -q -Dmaven.test.skip=true 2>/dev/null; then
+# 原写法 `if ! cd "$SERVER_DIR" && mvn compile …` 里 `!` 只作用在 `cd` 这一条 pipeline 上：
+# cd 成功 ⇒ `! cd` 为假 ⇒ `&&` 短路，Maven 根本不跑，分支恒判 PASS。
+# 实测（2026-09-21）：在编译真失败的一棵树上，本规则仍打印 ✅ PASS。
+# 用子 shell 包整条，既恢复 `!` 对整个 `cd && mvn` 的取反，也不再泄漏 cwd。
+if ! (cd "$SERVER_DIR" && mvn compile -B -q -Dmaven.test.skip=true 2>/dev/null); then
   echo -e "${RED}❌ FAIL${NC}"
   echo "   Maven 编译失败！请修复编译错误后重新提交。"
   echo "   运行 'mvn compile -B' 查看详细错误。"

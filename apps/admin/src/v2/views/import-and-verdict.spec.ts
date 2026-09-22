@@ -2,7 +2,7 @@
  * 课程导入与评价裁决两页的测试。
  *
  * 课程导入是写库动作，所以钉子全在"发出去之前先把形状校验做完"：
- * 行数组非合法 JSON 数组不许发、CSV 不给选项、试算与真导入的文案分开。
+ * 行数组非合法 JSON 数组不许发、试算与真导入的文案分开（CSV 503 已随服务端装配摘除：format 只是来源声明，线上载体恒为行数组）。
  * 评价裁决只有隐藏/恢复两条出口，改写按钮必须按住。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,6 +25,9 @@ vi.mock('../api/admin', () => mockAdminApi)
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
+
+// 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 const ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 

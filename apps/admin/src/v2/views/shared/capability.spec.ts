@@ -46,27 +46,34 @@ describe('服务端能力登记表', () => {
       .toContain('没有向用户投递临时凭据的出站通道')
   })
 
-  it('跑腿放款被禁用，二手放款不受影响', () => {
-    expect(isBlockedAction(orderActionKey('FORCE_RELEASE_ESCROW', 'ERRAND'))).toBe(true)
+  it('跑腿放款已装配（ErrandApplicationService#releaseEarning），与二手放款同样可用', () => {
+    expect(isBlockedAction(orderActionKey('FORCE_RELEASE_ESCROW', 'ERRAND'))).toBe(false)
     expect(isBlockedAction(orderActionKey('FORCE_RELEASE_ESCROW', 'SECONDHAND'))).toBe(false)
   })
 
-  it('整条路由被禁的场景（板块/活动新建）也要在表里，页面才有理由把按钮按住', () => {
-    expect(isBlockedAction('POST /api/v2/admin/boards')).toBe(true)
-    expect(isBlockedAction('POST /api/v2/admin/activities')).toBe(true)
+  it('板块/活动新建已装配（Agent D 整改）：action 登记摘除，无列字段（description/location/cover）改为 field 登记', () => {
+    expect(isBlockedAction('POST /api/v2/admin/boards')).toBe(false)
+    expect(isBlockedAction('POST /api/v2/admin/activities')).toBe(false)
+    expect(capabilityGap('POST /api/v2/admin/boards#description')?.kind).toBe('field')
+    expect(capabilityGap('POST /api/v2/admin/activities#location')?.kind).toBe('field')
+    expect(capabilityGap('POST /api/v2/admin/activities#coverMediaId')?.kind).toBe('field')
   })
 
-  it('真进程冒烟（2026-09-20）新增的缺口在册；导出从"整条零交集"改成逐项登记', () => {
-    expect(isBlockedAction('GET /api/v2/admin/boards')).toBe(true)
-    expect(isBlockedAction('GET /api/v2/admin/activities')).toBe(true)
-    // 四条"服务端没有读规格"的取值各自一条（AUDIT_LOGS 的文案要点名缺的那一层）
-    for (const blocked of ['PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'AUDIT_LOGS']) {
-      expect(isBlockedAction(`POST /api/v2/admin/exports#${blocked}`), blocked).toBe(true)
+  it('导出四主体与页面下线/课程 CSV 已装配（Agent D 整改）：action 登记整条摘除，取件路由缺口保留在册', () => {
+    // 板块/活动列表投影修复后这两条"必然 500"登记已摘
+    expect(isBlockedAction('GET /api/v2/admin/boards')).toBe(false)
+    expect(isBlockedAction('GET /api/v2/admin/activities')).toBe(false)
+    // 九个契约取值全部有读规格：PAYMENTS/LEDGER/VERIFICATIONS/AUDIT_LOGS 的 action 登记整条删除
+    for (const open of ['PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'AUDIT_LOGS']) {
+      expect(capabilityGap(`POST /api/v2/admin/exports#${open}`), open).toBeUndefined()
     }
-    expect(capabilityNotice('POST /api/v2/admin/exports#AUDIT_LOGS') ?? '').toContain('游标')
-    // 取不到件是独立一条：它跟资源无关，说的是没有 worker、契约也没有取件路由
+    // 页面下线与课程 CSV 同批装配
+    expect(capabilityGap('POST /api/v2/admin/pages#OFFLINE')).toBeUndefined()
+    expect(capabilityGap('POST /api/v2/admin/courses#CSV')).toBeUndefined()
+    // 取不到件是独立一条：worker 已装配（AdminExportJobWorker#download），但契约仍然只有
+    // POST /admin/exports 一条路由，没有任何取件路由把已完成任务的签名地址交还客户端
     expect(capabilityNotice('POST /api/v2/admin/exports#downloadUrl') ?? '').toContain('取件')
-    // 旧的"九个取值与 subjectType 零交集"整条已失效：交付层补了词表翻译，
+    // 旧的"九个取值与 subjectType 零交集"整条早已失效：交付层补了词表翻译，
     // 五个取值今天真能建任务。登记留着就会按住一个做得成的动作。
     expect(capabilityGap('POST /api/v2/admin/exports#resource')).toBeUndefined()
     for (const open of ['CONTENTS', 'USERS', 'ORDERS', 'RATINGS', 'FEEDBACK']) {

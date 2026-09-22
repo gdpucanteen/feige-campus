@@ -25,8 +25,20 @@ public enum ActorRole {
         return this == PLATFORM_ADMIN;
     }
 
-    public boolean canReviewVerification() {
+    /**
+     * 契约里标 {@code [SCHOOL_ADMIN, PLATFORM_ADMIN]} 的那一档管理动作。
+     *
+     * <p>比 {@link #administrative()} 窄一档：内容版主与财务运营不在这一档。
+     * 之所以要有这个名字——管理端路由的公共前置用的是 {@code administrative()}，而契约上
+     * 二十余条动作只授权给校管/平台管两档；缺了这个谓词，各入口只能自己抄一遍枚举，
+     * 抄漏一处就是越权（台账：撤销认证、改学校准入策略、评价裁决都曾漏抄）。
+     */
+    public boolean schoolAdministrator() {
         return this == SCHOOL_ADMIN || this == PLATFORM_ADMIN;
+    }
+
+    public boolean canReviewVerification() {
+        return schoolAdministrator();
     }
 
     public boolean canOperateMoney() {

@@ -58,6 +58,18 @@ public final class PageModel {
             return new Template(id, tenantId, slug, name, PUBLISHED, headRevision, revision, version + 1,
                     createdAt, updatedAt);
         }
+
+        /**
+         * 下线：模板转 ARCHIVED。只能从 PUBLISHED（有线上版本）出发——DRAFT 模板没有"在线"可下，
+         * ARCHIVED 是终态，没有再发布的路径（重新上线 = 新模板新发布链）。
+         */
+        public Template archived(Instant updatedAt) {
+            if (!PUBLISHED.equals(state)) {
+                throw new IllegalArgumentException("只有 PUBLISHED 模板可以下线，当前 " + state);
+            }
+            return new Template(id, tenantId, slug, name, ARCHIVED, headRevision, publishedRevision,
+                    version + 1, createdAt, updatedAt);
+        }
     }
 
     /**

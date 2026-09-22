@@ -69,6 +69,13 @@ public class AdminSchoolController {
     @PostMapping
     @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "admin-school-create")
     public CommonResult<School> create(@RequestBody School school) {
+        // 学校注册表是平台级事实：登录只签发 ROLE_ADMIN（校级管理员同样是它），类级
+        // hasAnyRole('ADMIN','SUPER_ADMIN') 对校级管理员恒真 ⇒ 他可以建/改/删**别校**记录，
+        // 包括覆写他校的 appSecret。同仓 AdminSecondhandController 的结算模式开关已有这道
+        // 平台管理员断言，这里补齐（读接口不动：校级页面要能看自己学校的档案）。
+        if (!com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "学校注册表仅平台管理员可维护");
+        }
         if (school.getSchoolName() == null || school.getSchoolName().isBlank()) {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "学校名称不能为空");
         }
@@ -89,6 +96,9 @@ public class AdminSchoolController {
     @PutMapping("/{schoolId}")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-school-update")
     public CommonResult<Void> update(@PathVariable Integer schoolId, @RequestBody School school) {
+        if (!com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "学校注册表仅平台管理员可维护");
+        }
         School existing = schoolService.getById(schoolId);
         if (existing == null) {
             return CommonResult.fail(ErrorCode.NOT_FOUND, "学校不存在");
@@ -122,6 +132,9 @@ public class AdminSchoolController {
     @DeleteMapping("/{schoolId}")
     @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "admin-school-delete")
     public CommonResult<Void> delete(@PathVariable Integer schoolId) {
+        if (!com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "学校注册表仅平台管理员可维护");
+        }
         School existing = schoolService.getById(schoolId);
         if (existing == null) {
             return CommonResult.fail(ErrorCode.NOT_FOUND, "学校不存在");

@@ -1166,5 +1166,25 @@ public final class V2PlatformTestFakes {
         public List<ExportJob> listRecent(Long tenantId, int limit) {
             return rows.values().stream().limit(limit).toList();
         }
+
+        @Override
+        public List<ExportJob> listByState(String state, int limit) {
+            return rows.values().stream()
+                    .filter(job -> job.state().equals(state))
+                    .sorted(java.util.Comparator.comparing(ExportJob::createdAt))
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
+        public List<ExportJob> listExpiredDownloads(Instant now, int limit) {
+            return rows.values().stream()
+                    .filter(job -> ExportJob.STATE_DONE.equals(job.state()))
+                    .filter(job -> job.downloadUrlExpiresAt() != null
+                            && !job.downloadUrlExpiresAt().isAfter(now))
+                    .sorted(java.util.Comparator.comparing(ExportJob::downloadUrlExpiresAt))
+                    .limit(limit)
+                    .toList();
+        }
     }
 }

@@ -3,16 +3,16 @@
     <el-card>
       <template #header>
         <div class="v2-audit__bar">
-          <span class="v2-audit__title">操作审计（V2）</span>
-          <el-input v-model="actorId" class="v2-audit__actor" placeholder="操作者账号 ID（UUIDv7），留空=只看本人" clearable />
-          <el-input v-model="actionFilter" class="v2-audit__action" placeholder="动作名精确匹配，如 identity.login" clearable />
-          <el-input v-model="timeFrom" class="v2-audit__time" placeholder="起始时刻（RFC3339，含时区）" clearable />
-          <el-input v-model="timeTo" class="v2-audit__time" placeholder="截止时刻（RFC3339，含时区）" clearable />
-          <el-select v-model="stateFilter" class="v2-audit__state" placeholder="结论（全部）" clearable>
+          <span class="v2-audit__title">{{ t('admin.v2.auditLogs.title') }}</span>
+          <el-input v-model="actorId" class="v2-audit__actor" :placeholder="t('admin.v2.auditLogs.actorPlaceholder')" clearable />
+          <el-input v-model="actionFilter" class="v2-audit__action" :placeholder="t('admin.v2.auditLogs.actionPlaceholder')" clearable />
+          <el-input v-model="timeFrom" class="v2-audit__time" :placeholder="t('admin.v2.auditLogs.fromPlaceholder')" clearable />
+          <el-input v-model="timeTo" class="v2-audit__time" :placeholder="t('admin.v2.auditLogs.toPlaceholder')" clearable />
+          <el-select v-model="stateFilter" class="v2-audit__state" :placeholder="t('admin.v2.auditLogs.statePlaceholder')" clearable>
             <el-option v-for="item in AUDIT_STATE_FILTERS" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
-          <el-button :disabled="list.busy.value" @click="runQuery()">查询</el-button>
-          <el-button :disabled="list.busy.value" @click="openExport">新建导出任务</el-button>
+          <el-button :disabled="list.busy.value" @click="runQuery()">{{ t('admin.v2.auditLogs.query') }}</el-button>
+          <el-button :disabled="list.busy.value" @click="openExport">{{ t('admin.v2.auditLogs.newExport') }}</el-button>
         </div>
       </template>
 
@@ -20,43 +20,43 @@
       <p v-if="STATE_NOTICE" class="v2-audit__note v2-audit__note--warn">{{ STATE_NOTICE }}</p>
       <p class="v2-audit__note">{{ FILTER_NOTICE }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-audit__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-audit__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-audit__phase v2-audit__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="runQuery()">重试</el-button>
+        <el-button @click="runQuery()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="没有符合条件的审计事实" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.auditLogs.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-audit__table">
-          <el-table-column label="发生时间" min-width="140">
+          <el-table-column :label="t('admin.v2.auditLogs.colOccurredAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).occurredAt) }}</template>
           </el-table-column>
-          <el-table-column label="动作" min-width="160">
+          <el-table-column :label="t('admin.v2.auditLogs.colAction')" min-width="160">
             <template #default="{ row }">{{ asRow(row).action }}</template>
           </el-table-column>
-          <el-table-column label="结果" width="130">
+          <el-table-column :label="t('admin.v2.auditLogs.colOutcome')" width="130">
             <template #default="{ row }">
               <el-tag :type="auditStateTag(asRow(row).state)">{{ auditStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作者" min-width="180">
+          <el-table-column :label="t('admin.v2.auditLogs.colActor')" min-width="180">
             <template #default="{ row }">
               {{ actorRoleText(asRow(row).actorRole) }} · {{ shortId(asRow(row).actorId) }}
             </template>
           </el-table-column>
-          <el-table-column label="对象" min-width="150">
+          <el-table-column :label="t('admin.v2.common.colTarget')" min-width="150">
             <template #default="{ row }">
               {{ asRow(row).targetType ?? '—' }} / {{ shortId(asRow(row).targetId) }}
             </template>
           </el-table-column>
-          <el-table-column label="学校（租户）" min-width="100">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="100">
             <template #default="{ row }">{{ asRow(row).tenantId ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="理由" min-width="180">
+          <el-table-column :label="t('admin.v2.auditLogs.colReason')" min-width="180">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).reason) }}</template>
           </el-table-column>
-          <el-table-column label="来源 IP（脱敏）" min-width="130">
+          <el-table-column :label="t('admin.v2.auditLogs.colIp')" min-width="130">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).ipMasked) }}</template>
           </el-table-column>
           <el-table-column label="trace" min-width="130">
@@ -65,12 +65,12 @@
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-audit__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
-    <el-dialog v-model="exportVisible" title="新建导出任务（V2）" width="560px">
+    <el-dialog v-model="exportVisible" :title="t('admin.v2.auditLogs.exportTitle')" width="560px">
       <el-alert
         v-if="exportBlocked"
         class="v2-audit__alert"
@@ -89,10 +89,10 @@
         class="v2-audit__alert"
         type="warning"
         :closable="false"
-        title="导出必须登记列清单：哪些列被脱敏是 PII 门禁静态校验的前提；缺列服务端直接 400"
+        :title="t('admin.v2.auditLogs.columnsNotice')"
       />
       <el-form>
-        <el-form-item label="资源">
+        <el-form-item :label="t('admin.v2.auditLogs.labelResource')">
           <el-select v-model="exportForm.resource" class="v2-audit__resource">
             <el-option
               v-for="item in EXPORT_RESOURCES"
@@ -103,50 +103,51 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="列名（逗号分隔，必填）">
-          <el-input v-model="exportForm.columns" placeholder="例如 occurredAt,action,actorId,reason" />
+        <el-form-item :label="t('admin.v2.auditLogs.labelColumns')">
+          <el-input v-model="exportForm.columns" :placeholder="t('admin.v2.auditLogs.columnsPlaceholder')" />
         </el-form-item>
-        <el-form-item label="时间窗起（可选，RFC3339）">
+        <el-form-item :label="t('admin.v2.auditLogs.labelFrom')">
           <el-input v-model="exportForm.from" placeholder="2026-09-01T00:00:00Z" />
         </el-form-item>
-        <el-form-item label="时间窗止（可选，RFC3339）">
+        <el-form-item :label="t('admin.v2.auditLogs.labelTo')">
           <el-input v-model="exportForm.to" placeholder="2026-09-30T00:00:00Z" />
         </el-form-item>
-        <el-form-item label="格式">
+        <el-form-item :label="t('admin.v2.auditLogs.labelFormat')">
           <el-radio-group v-model="exportForm.format">
             <el-radio-button value="CSV">CSV</el-radio-button>
             <el-radio-button value="XLSX">XLSX</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="PII 处理">
+        <el-form-item :label="t('admin.v2.auditLogs.labelPii')">
           <el-radio-group v-model="exportForm.piiMode">
-            <el-radio-button value="MASKED">脱敏</el-radio-button>
-            <el-radio-button value="ENCRYPTED">加密</el-radio-button>
+            <el-radio-button value="MASKED">{{ t('admin.v2.auditLogs.piiMasked') }}</el-radio-button>
+            <el-radio-button value="ENCRYPTED">{{ t('admin.v2.auditLogs.piiEncrypted') }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
       </el-form>
 
       <template #footer>
-        <el-button :disabled="exportBusy" @click="exportVisible = false">关闭</el-button>
+        <el-button :disabled="exportBusy" @click="exportVisible = false">{{ t('admin.v2.common.close') }}</el-button>
         <el-tooltip :content="EXPORT_BLOCK_NOTICE" :disabled="!exportBlocked">
-          <el-button type="primary" :disabled="exportBusy || exportBlocked" @click="submitExport">提交</el-button>
+          <el-button type="primary" :disabled="exportBusy || exportBlocked" @click="submitExport">{{ t('admin.v2.common.submit') }}</el-button>
         </el-tooltip>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="jobVisible" title="导出任务回执（V2）" width="520px">
+    <el-dialog v-model="jobVisible" :title="t('admin.v2.auditLogs.receiptTitle')" width="520px">
       <p class="v2-audit__dialog-fact">
-        任务 {{ job?.jobId }} · {{ job?.resource }} · {{ exportStateText(job?.state) }} ·
-        行数 {{ job?.rowCount ?? '未回填' }}
+        {{ t('admin.v2.auditLogs.receiptJob') }} {{ job?.jobId }} · {{ job?.resource }} · {{ exportStateText(job?.state) }} ·
+        {{ t('admin.v2.courses.receiptRows') }} {{ job?.rowCount ?? t('admin.v2.common.notBackfilled') }}
       </p>
       <p class="v2-audit__dialog-fact">
         <!-- 受理响应里 downloadUrl 恒为空：产物是异步生成的短时效签名地址 -->
-        下载链接：{{ job?.downloadUrl || '受理时不下发；契约里也没有任何查询/下载路由，事后取不到件' }}
-        <template v-if="job?.expiresAt"> · 有效期至 {{ formatRfc3339(job.expiresAt) }}</template>
+        {{ t('admin.v2.auditLogs.downloadLabel') }}{{ job?.downloadUrl || t('admin.v2.auditLogs.downloadUnavailable') }}
+        <template v-if="job?.expiresAt"> · {{ t('admin.v2.auditLogs.expiresAt') }} {{ formatRfc3339(job.expiresAt) }}</template>
       </p>
-      <p v-if="job?.failureReason" class="v2-audit__dialog-fact">失败原因：{{ job.failureReason }}</p>
+      <p v-if="job?.failureReason" class="v2-audit__dialog-fact">{{ t('admin.v2.auditLogs.failureReason') }}{{ job.failureReason }}</p>
       <template #footer>
-        <el-button @click="jobVisible = false">知道了</el-button>
+        <el-button :loading="pickUpBusy" @click="pickUp">{{ t('admin.v2.auditLogs.pickUp') }}</el-button>
+        <el-button @click="jobVisible = false">{{ t('admin.v2.common.acknowledge') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -169,9 +170,10 @@
  *    本地筛不再充当筛选口径。时间窗两个输入框是这一轮才接进模板的：此前只有 ref 与用例赋值，
  *    管理员在界面上根本填不进去——用例把它当"已生效的筛选"断言，属于自证式假绿。
  *  - 导出任务必须带列清单（PII 门禁静态校验的前提），缺列 400；
- *    受理响应不含 downloadUrl；真进程复现：`GET /api/v2/admin/exports/{id}` 根本不存在
- *    （404 接口不存在），契约也没有任何取件路由 —— 所以文案只说"事后取不到件"，
- *    不承诺"任务完成后另行获取"（那需要一个今天不存在的通道）。
+ *    受理响应不含 downloadUrl（产物异步生成）。**2026-09-23 起取件路由已交付**
+ *    （契约 GET /api/v2/admin/exports/{jobId}，服务端 AdminExportJobWorker#download）：
+ *    回执弹窗里「取件」按钮按 jobId 重取任务并重签短时效下载地址——URL 不落库，
+ *    每次取件都是新签名；未完成/已过期/越校由后端 404/403，前端如实转述。
  *
  * 2026-09-20 真进程冒烟改了两处：
  *  - 「结果」列当时不做任何判断依据 —— 服务端 toView 里 state 恒为字符串 APPLIED，
@@ -182,12 +184,12 @@
  *    服务端确实没有对应的读规格，直接 503 并点名缺哪一层。此前是九个**全部** 400——
  *    交付层把契约取值原样当成 subjectType 传下去了。本页默认停在 AUDIT_LOGS（本行数据的导出），
  *    那颗按钮的禁用理由说的是"这一项今天做不到"，不是"导出功能坏了"；换资源就放开。
- *    取件那条独立登记（#downloadUrl）留着：没有 worker、契约也没有取件路由，所以 202 之后
- *    等不到文件，文案只说"事后取不到件"，不承诺"任务完成后另行获取"。
+ *    取件那条独立登记（#downloadUrl）随取件路由交付一并兑现：DONE 任务点「取件」即得新签名。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { createExport, listAuditLogs, type AuditStateFilter } from '../../api/admin'
+import { createExport, getExport, listAuditLogs, type AuditStateFilter } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
 import {
   actorRoleText,
@@ -208,6 +210,8 @@ type Schemas = components['schemas']
 type AuditRow = Schemas['AuditLog']
 type ExportResource = Schemas['ExportCreateRequest']['resource']
 type Query = { actorId?: string; action?: string; from?: string; to?: string; state?: AuditStateFilter }
+
+const { t } = useI18n()
 
 const SCOPE_NOTICE = '缺省只查询「当前登录管理员本人」的审计事实：服务端把空的 actorId 解释为本人，不是全平台。'
 const FILTER_NOTICE = '动作名、时间窗与结论三样都由服务端参与查询（真进程复现：action 是精确匹配，写前缀或子串查不到任何行；时间窗按 RFC3339 比较）——改完条件要按「查询」重取一次，不是在已加载行里筛；结论下拉是离散选择，一改就重取，不会拿旧游标配新条件。'
@@ -375,6 +379,30 @@ async function submitExport(): Promise<void> {
     ElMessage.error(describeActionFailure(cause))
   } finally {
     exportBusy.value = false
+  }
+}
+
+/**
+ * 取件（GET /api/v2/admin/exports/{jobId}）：幂等重取任务并重签短时效地址。
+ * 拿到 downloadUrl 就直接打开下载；没有（未完成）则提示等待；后端 404/403 原样转述。
+ */
+const pickUpBusy = ref(false)
+async function pickUp() {
+  const current = job.value
+  if (!current?.jobId || pickUpBusy.value) return
+  pickUpBusy.value = true
+  try {
+    const refreshed = await getExport(current.jobId)
+    job.value = refreshed
+    if (refreshed.downloadUrl) {
+      window.open(refreshed.downloadUrl, '_blank', 'noopener')
+    } else {
+      ElMessage.info(t('admin.v2.auditLogs.downloadUnavailable'))
+    }
+  } catch (cause) {
+    ElMessage.error(describeActionFailure(cause))
+  } finally {
+    pickUpBusy.value = false
   }
 }
 

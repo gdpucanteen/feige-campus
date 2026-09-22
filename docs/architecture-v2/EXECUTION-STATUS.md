@@ -381,3 +381,48 @@ $ node scripts/v2/check-schema-catalog.mjs
   （注解消息文本里也出现了这个词）。但它问出了上面那格真弱点，所以按"问法对、结论错"记账。
 - 边界：主 Java 代码一行未动；没碰别人的文件；`codex/v2-foundation` 仍无 upstream、从未 push
   ⇒ 本轮 CI 接线**仍未在真 CI 上跑过一步**（本机无 `gh` CLI），推送/开 PR 等负责人批准。
+
+## 20. 2026-09-22 P0-1 整改轮（Agent A）：契约四缺口转真——天阙回调 / AI 流式回合 / WS 聊天 / SSE 提醒
+
+- `check-contract-sync` 的 `BACKEND_MISSING_WITH_REASON` 清空、`BACKEND_MISSING_MAXIMUM` 4→**0**：
+  B2 分母（契约全部 116 操作）此后零豁免，"契约有、后端没有"直接判红。本轮实测
+  `--require-backend` exit 0（证据 `audit-evidence/parallel/agent-a/gate-contract-sync-require-backend.txt`）。
+- 四条路由交付面（报告与逐条证据：`audit-evidence/parallel/agent-a/agent-report.md`）：
+  - `POST /callbacks/tianque/pay`：独立端口 `TianqueCallbackHandler` + 原始报文透传
+    （绝不解析成微信 DTO）；未装配 fail-closed 503，验签失败 400——**money 侧 TIANQUE 渠道
+    枚举值与 MD5 验签适配器仍归 Agent C/B**（remaining 明确写明，不冒充完成）。
+  - `POST /ai/conversations/{id}/messages`：复用 platform 回合状态机（startTurn/streamTurn/
+    completeTurn），业务错误赶在异步开始前保住契约状态码；Idempotency-Key 重放只回 done 不重复扣费；
+    收口恰好一次（成功/断流回补/客户端提前断开三路径）；每帧带 SSE id（`AiStreamEvent` 契约形状）。
+  - `GET /ws/chat`：握手令牌走 `Sec-WebSocket-Protocol`（缺/坏 401、非学生 403、回显子协议）；
+    每用户连接上限、网关未装配 1013 fail-closed、ping/pong、`chat.send` 以 clientMessageId
+    幂等委托 DM 服务、推送帧按 eventId 包装去重、断开按代次注销。**无 @GetMapping 是刻意的**
+    （同路径注解会抢走升级）；门禁 `collectBackendSide` 相应把 `addHandler` 注册认作后端存在性证据。
+  - `GET /sse/remind`：`ReminderStreamEvent` 成帧（id 承载 eventId）、同连接 eventId 去重、
+    `Last-Event-ID` 校验后透传端口续推、15s 心跳帧、端口关停干净收流；reminder.due 生产者与
+    durable 回放归 Agent B/E。
+- 测试先行转绿：`PaymentCallback*,V2Ai*,*WebSocket*,*Sse*,*Notification*`（feige-web）=
+  **62 例 / 0 失败 / 0 错误 / 0 skipped**；feige-web 全模块 524 例 0 失败，全 reactor 除 bootstrap 外全绿。
+- 复核轮再修三格：remind 生产构造器心跳调度器为 null（心跳永不启动，测试注入替身故未暴露）；
+  流式端点 `@Valid`/缺请求体走 advice 在 event-stream Accept 下渲染不出（改手动校验 +
+  `HttpMessageNotReadableException` 捕获，同一信封出口）；SpotBugs `EI_EXPOSE_REP2` 3 处
+  按 `v2-spotbugs-excludes.xml` 自身纪律逐条点名豁免（ws 三类 + V2RealtimeJson，台账即本条），
+  复跑 `-Pci spotbugs:check -pl feige-web` = 0 bugs。
+- 并行冲突记录（同 Agent B 的既有先例）：并行会话把本单元 `ws/ChatWebSocketProtocolTest` 与
+  `rest/realtime/V2RemindSseStreamTest` 挪入 `.wip-hold`（feige-web 测试数一度 524→413，
+  完成条件命令将找不到 *WebSocket*/*Sse* 用例）——已按先例用 Write 原样恢复正式位置并删除
+  hold 目录；恢复后 feige-web 全模块 **524 例全绿**、协议测试 **62 例全绿**。并行会话给
+  两个多构造器生产类补的 `@Autowired` 构造器消歧注解核对无误，予以保留。
+- 实现被测试与架构门禁逼出的四格真缺陷已修：流式端点 `produces=text/event-stream` 把契约错误码
+  钉死成 5xx（去掉 produces + `ErrorEnvelopeWriter` 集中直写信封）；pump 提前短路漏关供应商连接；
+  WS 连接计数器被拒绝连接多减；remind 订阅在端口同步关流时悬挂。另有 ArchUnit
+  `webLayerIsAdapterOnly` 13 处违规（新类持有 ObjectMapper）→ 新增 `web/config/V2RealtimeJson`
+  与 `web/error/ErrorEnvelopeWriter` 两个集中点，rest/ws/sse 静态扫描 0 残留。
+- 边界与阻塞（详见 agent-report remaining）：**A3 真环境证据未产生**（本机无 Docker/staging，
+  两实例与抓包证据留 staging 窗口，不用容器内测试冒充）；天阙验签、ChatSessionGateway 与
+  ReminderStreamPort 的生产装配分别归 Agent C/B/E（fail-closed 语义已就位）；两处**职责域外**阻塞：
+  bootstrap test-compile 红在他人未提交的 `V2AdminOperationController` 删了已提交 IT 引用的
+  `requireSubjectType()`，`assert-v2-only` 1 命中在他人在途的 `HttpAiGatewayAdapterTest`
+  mock 路由字面量——均已在报告 remaining 里点名归属单元。
+- 提交策略：树顶被其他单元推进、树内约 147 个未提交文件属他人在途工作，本单元**不做提交**，
+  交付文件清单在报告 `changed_files`，可由维护者在 §6.5.2 检查点提交时机械摘取。

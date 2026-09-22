@@ -22,6 +22,9 @@ vi.mock('../../api/admin', () => mockAdminApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
+// 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 
 function row(overrides: Partial<Row> = {}): Row {
@@ -164,7 +167,7 @@ describe('公告管理页（V2）', () => {
 
   it('列表不下发正文时显示「列表不下发正文」而不是空白', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('列表不下发正文')
+    expect(wrapper.text()).toContain('admin.v2.announcements.bodyAbsent') // 恒等 t() 下渲染 key；zh-CN 资源里该 key 的文案即「列表不下发正文」
     wrapper.unmount()
   })
 })

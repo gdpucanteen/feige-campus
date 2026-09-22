@@ -114,7 +114,11 @@ public final class JooqIdempotentCommandRepository implements IdempotentCommandR
             // 锁读会等对方事务结束：看到已提交的行就按重放处理，一行都没有说明对方回滚了。
             Record existing = fetchRowForUpdate(scopedKey);
             if (existing == null) {
-                throw ErrorCode.CONFLICT.of("幂等键 " + scopedKey + " 的占有方尚未提交或已回滚，请重试");
+                // 重复键与锁读之间占有行被并发清掉（过期接管/回滚）：这是可恢复的争用窗口，
+                // 按"可重试 409"返回而不是不可重试的 CONFLICT——客户端带同一把键原样重放，
+                // 会重新竞争占有并收敛到首次结果（W2-E2E-P0-3：争用不得变 500，也不得假死）。
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT
+                        .of("幂等键 " + requireKey(scopedKey) + " 的占有方尚未提交或已回滚，请重试");
             }
             String storedDigest = openDigest(scopedKey, existing);
             boolean sameRequest = sha256Hex(requestDigest).equals(existing.get(REQUEST_HASH))

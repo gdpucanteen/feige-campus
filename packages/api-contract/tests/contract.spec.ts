@@ -118,6 +118,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/feedback': ['get', 'post'],
   '/api/v2/admin/audit-logs': ['get'],
   '/api/v2/admin/exports': ['post'],
+  '/api/v2/admin/exports/{jobId}': ['get'],
   '/api/v2/admin/stats/overview': ['get'],
   '/api/v2/ws/chat': ['get'],
   '/api/v2/sse/remind': ['get'],
@@ -302,7 +303,8 @@ describe('V2 路由表', () => {
       expect(actual.get(path), `${path} 的方法集`).toEqual([...methods].sort())
     }
     expect(operations().length).toBe(TABLE_OPERATIONS.length)
-    expect(TABLE_OPERATIONS.length).toBe(116)
+    // 2026-09-23：+1 导出取件（adminGetExport）
+    expect(TABLE_OPERATIONS.length).toBe(117)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -691,7 +693,8 @@ describe('客户端版本与安全面', () => {
       for (const role of declared as string[]) expect(roles.has(role), `未知角色 ${role}`).toBe(true)
     }
     expect(adminOps).toBe(TABLE_ADMIN_COUNT)
-    expect(TABLE_ADMIN_COUNT).toBe(29)
+    // 2026-09-23：新增 GET /api/v2/admin/exports/{jobId}（导出取件，adminGetExport）
+    expect(TABLE_ADMIN_COUNT).toBe(30)
   })
 })
 

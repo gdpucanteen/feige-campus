@@ -1,0 +1,280 @@
+# 取证日志关键行（2026-09-21 全库穷尽审查轮）
+
+所有读数取自 pristine 工作树 `git worktree add --detach ../feige-audit-wt HEAD`，
+基线 commit 现取：
+
+```
+b1e07a82fb0661c4a0e1a1dc2a3995951bdad309
+```
+
+并行会话当时在主树里有 21 个未提交文件，因此**不在主树上做基线判定**；
+本轮的补丁先在主树落，再把改到的文件同步进 scratch 树跑回归。
+
+## 1. 基线（未打任何补丁）
+
+| 命令 | 读数 |
+|---|---|
+| `cd server-v2 && mvn -o test` | `BUILD SUCCESS`，12/12 模块 SUCCESS（feige-bootstrap 单模块 `Tests run: 109, Failures: 0, Errors: 0`） |
+| `cd server-v2 && mvn -o -Pintegration test` | `BUILD SUCCESS` / `IT_EXIT=0`（真库 Testcontainers，MySQL 8.4 容器逐条 IT 起） |
+| `cd server && mvn -o test` | **`BUILD FAILURE`**，`Tests run: 2749, Failures: 1, Errors: 1` |
+| `pnpm type-check`（主树，9 包） | `Tasks: 9 successful, 9 total` / `FE_EXIT=0` |
+| 18 个 `scripts/check-*.mjs`（scratch 树） | 全部 exit=0；`check-contract-sync.mjs` 在无 node_modules 的树里只能报"无法解析 YAML"，改在主树跑：契约 116 操作/88 路径，A 无断链、backend=OK、D 52/57、E 101 条零漂移 |
+
+## 2. D-01 测试夹具（V1 CI 恒红）
+
+修复前（`audit-v1-unit.log`，干净检出——`.gitignore:50` 的 `*.pem` 使夹具不存在）：
+
+```
+[ERROR] Tests run: 7, Failures: 1, ... <<< DynamicPayConfigManagerCoverageTest
+  refresh_sdkSuccessWithMockedBuilders  AssertionFailedError: expected: <Mock for JsapiService, ...> but was: <null>
+[ERROR] Tests run: 10, Errors: 1, ... <<< ServiceGapBatch1Test
+  dynamicPay_resolvePrivateKeyPath_allSources
+  java.io.FileNotFoundException: class path resource [test-wechat-key.pem] cannot be opened because it does not exist
+    at com.feige.service.config.DynamicPayConfigManager.resolvePrivateKeyPath(DynamicPayConfigManager.java:229)
+[ERROR] Tests run: 2749, Failures: 1, Errors: 1
+```
+
+中间态（在 scratch 树放一份同内容桩 pem，其余不改）——证明根因就是那一个文件：
+
+```
+Tests run: 7, Failures: 0, Errors: 0  -- DynamicPayConfigManagerCoverageTest
+Tests run: 10, Failures: 0, Errors: 0 -- ServiceGapBatch1Test
+Tests run: 17, Failures: 0, Errors: 0
+```
+
+修复后（指向被跟踪的 `test-wechat-key.txt`，scratch 树里 **不存在任何 .pem**，
+且手工从 `target/test-classes/` 删掉旧编译副本以免假绿）：
+
+```
+Tests run: 17, Failures: 0, Errors: 0
+```
+
+全量回归（`audit-v1-after.log`，含本轮 IGNORE_TABLES 修复）：
+
+```
+[INFO] Tests run: 2749, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+AFTER_V1_EXIT=0
+```
+
+## 3. D-02 租户表清单（一次性容器实测 1054）
+
+把仓库自己的 `V15__user_wallet_and_payment_compensation.sql` 前 60 行灌进一次性 `mysql:8.4`：
+
+```
+列清单（information_schema.columns，table=bbs_user_wallet）：
+  balance  create_time  frozen_balance  id  total_income  update_time  user_id
+                                                           ← 没有 school_id
+
+SELECT id FROM bbs_user_wallet WHERE user_id='u1' AND school_id = 0;
+  ERROR 1054 (42S22) at line 1: Unknown column 'school_id' in 'where clause'
+
+INSERT INTO bbs_user_wallet (user_id,balance,frozen_balance,total_income,create_time,update_time,school_id)
+  VALUES ('u1',0,0,0,NOW(),NOW(),0);
+  ERROR 1054 (42S22) at line 1: Unknown column 'school_id' in 'field list'
+```
+
+容器用 `--rm` 起、取完证据已 `docker rm -f` 回收；本机 V2 的共享容器未被写入。
+
+## 4. D-05 收藏别人的内容
+
+scratch 树 = HEAD（**未**打 notifyOwner 补丁）+ 新回归例：
+
+```
+[ERROR] Tests run: 11, Failures: 0, Errors: 1 -- in 评论与社交出口的策略一致性
+[ERROR]   CommentAccessTest.favoriteOfForeignContentSucceeds:242 ? V2 FAVORITE 不产生通知
+[INFO] BUILD FAILURE
+```
+（同类其余 10 例全绿 ⇒ 缺陷只在"用非作者身份收藏"这一条路径上暴露）
+
+打上补丁并同步进 scratch 树后：全 reactor `mvn -o test` → `BUILD SUCCESS` / `AFTER_V2_EXIT=0`。
+
+## 5. D-06 越权门禁
+
+新用例先在**已修**的 scratch 树上跑：
+
+```
+Tests run: 19, Failures: 0, Errors: 0 -- Task4 学生认证生命周期
+```
+
+再把被测文件退回 HEAD（`git checkout HEAD -- ...StudentVerificationApplicationService.java`，
+并当场 `grep -c schoolAdministrator` = **0** 确认退回生效），只跑同一测试类：
+
+```
+[ERROR] Tests run: 19, Failures: 1, Errors: 0
+[ERROR]   StudentVerificationLifecycleTest.moderatorCannotChangeAccessPolicy:341
+            expected: ACCESS_DENIED
+[INFO] BUILD FAILURE
+```
+
+⇒ 版主原先能穿过角色层（撞到 MFA 那道才停），修复后在门禁第一层就被 403。
+
+## 6. D-07 小程序客户端两条 P1
+
+新用例（1 条 409 不重发 + 2 条 401 分类）对上一轮修复做变异检验——
+把 `verdict` 钉成 `false`、把 `classifyUnauthorized` 改成恒返回 `refresh`：
+
+```
+Test Files  1 failed (1)
+     Tests  3 failed | 22 passed (25)
+```
+恰好只有新增的 3 例翻红，其余 22 例不受影响 ⇒ 断言有判别力。恢复实现后：
+
+```
+     Tests  25 passed (25)
+```
+并 `grep -rn MUTATION-PROBE apps/ packages/ server/ server-v2/` 确认桩已全部撤干净（无输出）。
+
+## 7. 本轮改动清单（文件级）
+
+```
+新增  server/feige-service/src/test/resources/test-wechat-key.txt   ← 仍需 git add
+改    server/feige-service/src/test/java/com/feige/service/{DynamicPayConfigManagerCoverageTest,ServiceGapBatch1Test}.java
+改    server/feige-web/src/main/java/com/feige/web/config/MybatisPlusConfig.java        (D-02)
+改    server-v2/feige-social/src/main/java/.../ReactionApplicationService.java          (D-05)
+改    server-v2/feige-social/src/test/java/.../CommentAccessTest.java                   (D-05 回归)
+改    server-v2/feige-contracts/src/main/java/.../ActorRole.java                        (D-06 新谓词)
+改    server-v2/feige-identity/src/main/java/.../StudentVerificationApplicationService.java (D-06 两处门禁)
+改    server-v2/feige-identity/src/test/java/.../StudentVerificationLifecycleTest.java  (D-06 回归)
+改    server-v2/feige-platform/src/main/java/.../RatingApplicationService.java          (D-06 两处租户断言)
+改    server-v2/feige-web/src/main/java/.../admin/{V2AdminRequests,V2AdminModerationController}.java (D-06)
+改    apps/mini-program/src/v2/services/api/client.ts                                   (D-07)
+改    apps/mini-program/src/v2/services/api/client.spec.ts                              (D-07 回归)
+新增  audit-evidence/full-sweep-2026-09-21/{FINDINGS.md,EVIDENCE.txt,tools/*.cjs}
+```
+
+本机那份 `test-wechat-key.pem` 已改名 `test-resources-local-only-test-wechat-key.pem.bak`
+挪出 classpath（未删除，可自行处置）。
+
+================================================================================
+第三拍原始读数（2026-09-21 15:2x–16:0x，全部在 feige-audit-wt 扫描树 + 一次性空库）
+================================================================================
+
+环境：docker `feige-v2-dev-mysql` = MySQL 8.4.11（宿主 127.0.0.1:3307）。
+一次性库三个，用完即 DROP：audit_v1_fresh（未修）/ audit_v1_fresh2（已修）/ audit_v1_boot（真 Flyway 用）。
+临时账号 feige_audit 只授权在这几个库上。V2 的 feige_campus_v2* 全程未碰。
+
+--- 1) V1 迁移链按序灌空库（mysql 首错即停 = Flyway 同语义）---------------------
+HEAD 原样：
+  ok V1__baseline.sql … ok V23__p3_reaction_solved_topic.sql
+  STOP at V24__p2p3_performance_indexes.sql
+    ERROR 1072 (42000) at line 72: Key column 'postCount' doesn't exist in table
+  （V25..V61 从未被应用）
+只改 V24（postCount→post_count）后：
+  V24patched: clean；ok V25 … ok V57
+  STOP at V58__secondhand_review_tags.sql
+    ERROR 1054 (42S22) at line 11: Unknown column 'order_buyer_review_time' in 'bbs_second_hand_order'
+V58 单独两向证明：
+  V58-as-is : ERROR 1054 (42S22) at line 11: Unknown column 'order_buyer_review_time' …
+  V58-patched(只删两个 AFTER 子句): clean
+              → information_schema 复查列真落下了：order_buyer_review_tags,order_seller_review_tags
+V24+V58 都改完：ALL 61 APPLIED CLEAN，97 张表
+真 Flyway（不是手灌）复验：boot7 之前那一次启动日志
+  "Successfully applied 61 migrations"（audit_v1_boot 空库 → 61 版本落地）
+
+--- 2) 幽灵列的实体侧证据（列名取自实体注解，不是手抄）--------------------------
+node 读 Secondhand.java 的 @TableField → 41 列；V61 真库该表 36 列；差 9 列：
+  condition_level, order_buyer_rating, order_buyer_review, order_buyer_review_time,
+  order_buyer_review_tags, order_seller_rating, order_seller_review,
+  order_seller_review_time, order_seller_review_tags
+按 MP 形状拼出来的 SELECT 打到真库：
+  ERROR 1054 (42S22) at line 1: Unknown column 'condition_level' in 'field list'
+
+--- 3) D-12：租户注入列名 vs 真实列（真 MyBatis-Plus + 真 MySQL）-----------------
+TenantColumnInjectionRealDbTest（@Tag("integration")，需 FEIGE_REALDB_URL）
+修前：Tests run: 2, Failures: 1, Errors: 1
+  ### SQL: SELECT contentId, userId, plateId, schoolId, title, contentText, … , deleted
+  ###      FROM bbs_content WHERE deleted = 0 AND school_id = 0
+  Cause: java.sql.SQLSyntaxErrorException: Unknown column 'school_id' in 'where clause'
+修后（bbs_content/bbs_plate 进 CAMEL_CASE_TENANT_TABLES）：
+  Tests run: 2, Failures: 0, Errors: 0, Skipped: 0 + BUILD SUCCESS
+真库列形态：bbs_content -> schoolId int / bbs_plate -> schoolId int（两表均无 school_id）
+对账脚本 manifests/scan-tenant-injection.cjs
+  第一版 bug：indexOf("IGNORE_TABLES") 先命中 javadoc → 抓到 CAMEL 的 Set.of → IGNORE=3、A 段虚报到 80
+  修完 + selftest 后：selftest ok: IGNORE=62 CAMEL=5
+                     分母 127 实体表 / 97 schema 表
+                     A=35(其中 31 张表全仓无 DDL) B=0 C=14
+  负对照（行级删掉我加的两项）：== B 名单缺项(1054): 2 ==  bbs_content / bbs_plate  ← 证明有判别力
+
+--- 4) D-15：security-gate.sh 规则 11 能否失败（同一棵树同一份源码，两向）--------
+先证明探针进了构建：mvn -o compile -B
+  [ERROR] …/GateCanaryBroken.java:[5,16] 不兼容的类型: java.lang.String无法转换为int
+  [INFO] BUILD FAILURE
+未修门禁：bash scripts/security-gate.sh → "🔨 [11/11] Maven 编译门禁... ✅ PASS"
+          （汇总只算了规则 10 的 PII，ERRORS=1，编译这一条根本没跑）
+修后门禁：bash scripts/security-gate.sh → "[11/11] … [ERROR] COMPILATION ERROR :
+          … GateCanaryBroken.java …" 且脚本 gate-exit=1
+探针已删除并确认目录里没有它（ls 只留 config/controller/dto/security/service/util/vo/ws）
+
+--- 5) V1 真进程启动（第六/七次尝试）：Bean 构造期环 ------------------------------
+配置侧走过的坎（都不是缺陷，逐条记录以免下次重踩）：
+  1) JwtUtils: "jwt.access-secret 未配置" ← 设计上的 fail-fast，正确行为
+  2) OssConfig: "OSS endpoint 未配置" ← 占位符是 ${OSS_ENDPOINT:}，
+     `--ALIYUN_OSS_ENDPOINT=` 不生效，要用 `--aliyun.oss.endpoint=`
+  3) caching_sha2_password + useSSL=false → "Public Key Retrieval is not allowed"
+     （yml 把 allowPublicKeyRetrieval 写死 false，只能整条覆盖 spring.datasource.url）
+真正的启动失败（HEAD 代码，两个文件 git status 干净、与工作树/扫描树三方一致）：
+  Error creating bean 'AIController' → 'AITokenServiceImpl' → 'userServiceImpl'
+    → 'scoreRecordServiceImpl' → 'userServiceImpl': Requested bean is currently in creation:
+    Is there an unresolvable circular reference or an asynchronous initialization dependency?
+成因：ScoreRecordServiceImpl 是 @RequiredArgsConstructor 构造注入 UserService，
+      UserServiceImpl:69-70 又 @Autowired(required=false) 字段注入 ScoreRecordService；
+      Boot 3.5 默认禁止循环引用，且全仓没有任何 yml/env/sh/ps1/Dockerfile 放开该开关（grep 零命中）。
+处置：UserServiceImpl 的那个字段加 @Lazy（一行），重建再启，见下一节结果。
+
+--- 6) 代理结论被我否掉/收紧的 --------------------------------------------------
+w2j-infra 报"DLX 是 fanout，一条死信复制到 8 个域"：
+  docker-v2/rabbitmq/definitions.json:18 "name": "feige.v2.dlx" → :20 "type": "direct"，
+  全文件没有 "type": "fanout" ⇒ 不成立，进排除清单。
+w2h-sql 报的 5 条 CRITICAL：V24 幽灵列 / V54 删拦截器注入列 / V13 DELETE bbs_user /
+  U13 删别人家对象 / server-v2 V9 BINARY(16) 无默认值 + 同 ALTER 建唯一键 —— 前两条本轮已实证为 P0，
+  后三条登记待复现（需要真库上的 V13/U13 数据面演练，属于要单独请示的动作）。
+w2k-v2dom（372 文件）与 w2f-admin（239 文件）都在 maxTurns=150 处断掉且没留判定日志
+  ⇒ 已按 51~76 文件重切成 4 桶，并要求"每读完一个文件立刻追加一行判定"，
+     这样断在半路也还能看出覆盖了哪些。
+
+--- 7) D-18 三条独立证据 + 我自己一条结论的收回 --------------------------------
+(a) 真进程（一次性空库，让 Flyway 自己跑）
+    boot6/7：Spring 侧 "Migrating schema … / Successfully applied 61 migrations"
+             然后 APPLICATION FAILED TO START
+             userServiceImpl → scoreRecordServiceImpl → userServiceImpl
+             "Requested bean is currently in creation"
+(b) 仓库自己的上下文测试
+    $ mvn -o test -pl feige-web -Dtest=ApiIntegrationTest -Dsurefire.excludedGroups= \
+          -Dsurefire.failIfNoSpecifiedTests=false
+      Tests run: 6, Failures: 0, Errors: 6
+      根因链：adminCommentController → commentServiceImpl → contentServiceImpl
+              → admireServiceImpl → scoreRecordServiceImpl → userServiceImpl → scoreRecordServiceImpl
+(c) 把开关放开也救不回来
+    $ java -jar … --spring.main.allow-circular-references=true
+      BeanCurrentlyInCreationException: secondhandServiceImpl has been injected into other beans
+      [secondHandChatServiceImpl] in its raw version as part of a circular reference,
+      but has eventually been wrapped
+    再挂两处 @Lazy 后（boot9）：第三处 paymentServiceImpl ⇄ clockInServiceImpl 顶上来 → 仍 FAILED
+
+CI 为什么照不出：
+    server/pom.xml:56  <surefire.excludedGroups>integration</surefire.excludedGroups>
+    feige-web 里 4 个 @SpringBootTest 全部 @Tag("integration")（ApiIntegrationTest:27 等）
+    ⇒ 默认 mvn test 从不加载上下文；
+    并且不带 -Dsurefire.excludedGroups= 时同一条命令打印的是
+        Tests run: 0, Failures: 0, Errors: 0 … BUILD SUCCESS
+    —— 我自己这一轮就先读到过一次 0，差点当成"通过"。
+
+**收回**：我之前记的"V1 `mvn -o -Pci verify` 绿"没有覆盖这条启动链，
+    正确表述是：**V1 的静态分析面(SpotBugs)绿，但整个 Spring 上下文从未在 CI 里成功启动过一次**。
+
+--- 8) 收尾核验 -----------------------------------------------------------------
+一次性资源已全部释放：
+    DROP DATABASE audit_v1_fresh / audit_v1_fresh2 / audit_v1_boot；DROP USER 'feige_audit'@'%'
+    SHOW DATABASES → 只剩 feige_campus_v2 / _w7 / _w7b + 系统库（V2 数据全程未动）
+    tasklist java.exe → 0（没有遗留进程）
+    扫描树里没有探针文件（GateCanaryBroken.java 已删）
+主工作树本轮我名下的改动面（未提交、未 push）：
+    server/feige-web/…/config/MybatisPlusConfig.java            (D-12 名单 + D-02 的 18 表)
+    server/feige-web/…/db/migration/V24__p2p3_performance_indexes.sql (D-10)
+    server/feige-web/…/db/migration/V58__secondhand_review_tags.sql   (D-11)
+    server/feige-service/…/user/service/impl/UserServiceImpl.java      (D-18 第 1 处 @Lazy)
+    server/feige-service/…/payment/service/SecondhandSettlementService.java (D-18 第 2 处 @Lazy)
+    server/feige-web/src/test/…/config/TenantColumnInjectionRealDbTest.java (新增真库门)
+    scripts/security-gate.sh                                    (D-15 规则 11)
+    audit-evidence/full-sweep-2026-09-21/{FINDINGS.md,EVIDENCE.txt}

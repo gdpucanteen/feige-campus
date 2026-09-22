@@ -184,7 +184,7 @@ class ServiceGapBatch1Test extends MybatisPlusTestBase {
     @Test
     void dynamicPay_resolvePrivateKeyPath_allSources() throws Exception {
         WeChatProperties props = new WeChatProperties();
-        props.getMch().setPrivateKeyPath("classpath:test-wechat-key.pem");
+        props.getMch().setPrivateKeyPath("classpath:test-wechat-key.txt");
         DynamicPayConfigManager mgr = new DynamicPayConfigManager(mock(PayConfigService.class), props);
         Method m = DynamicPayConfigManager.class.getDeclaredMethod("resolvePrivateKeyPath", String.class);
         m.setAccessible(true);

@@ -119,6 +119,25 @@ public class RestErrorHandler {
     private ResponseEntity<ApiErrorEnvelope> envelope(ErrorCode code, String detail, HttpServletRequest request,
                                                       Map<String, Object> extra) {
         ApiErrorEnvelope body = ApiErrorEnvelope.of(code, detail, TraceIdFilter.of(request), extra);
-        return ResponseEntity.status(HttpStatus.valueOf(code.httpStatus())).body(body);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.valueOf(code.httpStatus()));
+        Long retryAfter = retryAfterSeconds(code);
+        if (retryAfter != null) {
+            // P0-3：可重试的争用/限流类错误必须告诉客户端"等多久"，而不是让它立刻重打。
+            // 携带同一 Idempotency-Key 的重放是安全的（同键收敛到首次结果），1 秒足够覆盖
+            // 一次锁争用退避；内部错误(500)即使 retryable 也不发——"什么时候会好"没有答案。
+            response.header(org.springframework.http.HttpHeaders.RETRY_AFTER, Long.toString(retryAfter));
+        }
+        return response.body(body);
+    }
+
+    /** 可重试且语义是"等待后重试"的状态（409 争用 / 429 限流 / 503 暂不可用）才发 Retry-After。 */
+    private static Long retryAfterSeconds(ErrorCode code) {
+        if (!code.retryable()) {
+            return null;
+        }
+        return switch (code.httpStatus()) {
+            case 409, 429, 503 -> 1L;
+            default -> null;
+        };
     }
 }

@@ -47,6 +47,9 @@ import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.EventReplayService;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
 import com.feige.v2.platform.jobs.DurableJobRunner;
+import com.feige.v2.platform.operation.ActivityApplicationService;
+import com.feige.v2.platform.operation.AdminExportJobWorker;
+import com.feige.v2.platform.operation.BoardApplicationService;
 import com.feige.v2.bootstrap.event.PlatformJobDispatcher;
 import com.feige.v2.platform.media.MediaApplicationService;
 import com.feige.v2.platform.media.MediaPolicy;
@@ -248,6 +251,16 @@ public class V2PlatformConfiguration {
     }
 
     @Bean
+    com.feige.v2.platform.port.BoardRepository boardRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqBoardRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.platform.port.ActivityRepository activityRepository(DSLContext dsl, AesGcmCipher cipher) {
+        return new com.feige.v2.infrastructure.db.platform.JooqActivityRepository(dsl, cipher);
+    }
+
+    @Bean
     AiRecordStore aiRecordStore(DSLContext dsl, AesGcmCipher cipher) {
         return new JooqAiRecordStore(dsl, cipher);
     }
@@ -269,48 +282,148 @@ public class V2PlatformConfiguration {
         return new JooqSettlementGateway(settlements, settlementRecords);
     }
 
-    // ---------------------------------------------------------------- 外部系统（降级式 / 拒绝式桩）
+    // ---------------------------------------------------------------- 外部系统（真适配器 / 拒绝式桩，按能力开关严格互补）
 
     /**
-     * 检索读端口：ES 未接入时 {@code available()=false}，应用层自动降级到 MySQL 镜像，
-     * 而不是把检索功能对用户关掉。接入 ES 后（{@code --profile es} 且 {@code ES_ENABLED=true}）
-     * 由真适配器替换本 Bean。
+     * 检索读端口：{@code feige.v2.search.enabled=true} 时注册 ES 真适配器（连接/读超时、
+     * 有限重试、熔断、指标在适配器内）；开关为 false 时的降级桩使读路径落到
+     * {@code search_mirror}（MySQL），检索照常服务用户，来源标记成 MYSQL_MIRROR。
+     * 任何环境恰好一个 Bean——与缓存开关同一条严格互补纪律。
      */
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.search", name = "enabled", havingValue = "true")
+    SearchPort elasticsearchSearchPort(V2AdapterConfiguration.V2ExternalProperties props,
+                                       com.feige.v2.infrastructure.observability.AdapterMetrics metrics) {
+        V2AdapterConfiguration.V2ExternalProperties.Search search = props.search();
+        log.info("SearchPort 使用 Elasticsearch 真适配器: {}", search.uris());
+        return new com.feige.v2.infrastructure.search.ElasticsearchSearchAdapter(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(search.connectTimeout(), search.trustAll()),
+                search.uris(), search.indexPrefix(), search.username(), search.password(),
+                search.readTimeout(), metrics);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.search", name = "enabled", havingValue = "false", matchIfMissing = true)
     SearchPort searchPort() {
         log.warn("SearchPort 使用降级实现：未接入 Elasticsearch，检索读路径落到 search_mirror（MySQL）");
         return new UnavailableSearchAdapter();
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.storage", name = "enabled", havingValue = "true")
+    BlobStorageGateway s3BlobStorageGateway(V2AdapterConfiguration.V2ExternalProperties props,
+                                            TimeProvider time,
+                                            com.feige.v2.infrastructure.observability.AdapterMetrics metrics) {
+        V2AdapterConfiguration.V2ExternalProperties.Storage storage = props.storage();
+        log.info("BlobStorageGateway 使用 S3 兼容对象存储: {}", storage.endpoint());
+        return new com.feige.v2.infrastructure.storage.S3BlobStorageAdapter(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(storage.connectTimeout(), false),
+                storage.endpoint(), storage.region(), storage.bucket(),
+                storage.accessKey(), storage.secretKey(), storage.connectTimeout(), storage.readTimeout(),
+                time, metrics);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.storage", name = "enabled", havingValue = "false", matchIfMissing = true)
     BlobStorageGateway blobStorageGateway() {
         log.warn("BlobStorageGateway 使用拒绝式实现：未接入对象存储，媒体上传/签名下载一律 CAPABILITY_NOT_CONFIGURED");
         return new UnconfiguredBlobStorageAdapter();
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.virus-scan", name = "enabled", havingValue = "true")
+    VirusScanGateway clamAvVirusScanGateway(V2AdapterConfiguration.V2ExternalProperties props) {
+        V2AdapterConfiguration.V2ExternalProperties.VirusScan scan = props.virusScan();
+        log.info("VirusScanGateway 使用 ClamAV clamd: {}:{}", scan.host(), scan.port());
+        return new com.feige.v2.infrastructure.mediascan.ClamAvVirusScanAdapter(
+                scan.host(), scan.port(), scan.connectTimeout(), scan.readTimeout());
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.virus-scan", name = "enabled", havingValue = "false", matchIfMissing = true)
     VirusScanGateway virusScanGateway() {
         log.warn("VirusScanGateway 使用拒绝式实现：未接入病毒扫描，媒体在扫描环节显式失败而不是跳过");
         return new UnconfiguredVirusScanAdapter();
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.ai", name = "enabled", havingValue = "true")
+    AiGatewayPort httpAiGatewayPort(V2AdapterConfiguration.V2ExternalProperties props) {
+        V2AdapterConfiguration.V2ExternalProperties.Ai ai = props.ai();
+        log.info("AiGatewayPort 使用 OpenAI 兼容流式网关: {}", ai.baseUrl());
+        return new com.feige.v2.infrastructure.ai.HttpAiGatewayAdapter(
+                ai.baseUrl(), ai.apiKey(), ai.model(), ai.connectTimeout(), ai.readTimeout());
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.ai", name = "enabled", havingValue = "false", matchIfMissing = true)
     AiGatewayPort aiGatewayPort() {
         log.warn("AiGatewayPort 使用拒绝式实现：未接入 AI 供应商，回合以可重试故障拒绝并触发额度回补");
         return new UnconfiguredAiGatewayAdapter();
     }
 
+    /** WS 渠道经 Redis pub/sub 跨副本扇出（{@code RedisWsNotificationChannelAdapter}）。 */
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.websocket", name = "enabled", havingValue = "true")
+    NotificationChannelGateway redisWebsocketChannelGateway(
+            org.springframework.data.redis.core.StringRedisTemplate redis) {
+        return new com.feige.v2.infrastructure.notify.RedisWsNotificationChannelAdapter(redis);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.websocket", name = "enabled", havingValue = "false", matchIfMissing = true)
     NotificationChannelGateway websocketChannelGateway() {
         return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.WEBSOCKET);
     }
 
+    /** SMS 渠道真适配器：单次投递 + 韧性执行器，重试语义归 durable job（见适配器 javadoc）。 */
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.sms", name = "enabled", havingValue = "true")
+    NotificationChannelGateway smsHttpChannelAdapter(V2AdapterConfiguration.V2ExternalProperties props,
+                                                     com.feige.v2.infrastructure.observability.AdapterMetrics metrics) {
+        V2AdapterConfiguration.V2ExternalProperties.Sms sms = props.notification().sms();
+        log.info("SMS 渠道使用 HTTP 网关: {}", sms.endpoint());
+        return new com.feige.v2.infrastructure.notify.HttpNotificationChannelAdapter.Sms(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(sms.connectTimeout(), false),
+                sms.endpoint(), sms.authHeaderName(), sms.authHeaderValue(),
+                sms.connectTimeout(), sms.readTimeout(), metrics);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.sms", name = "enabled", havingValue = "false", matchIfMissing = true)
     NotificationChannelGateway smsChannelGateway() {
         return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.SMS);
     }
 
+    /** PUSH 渠道真适配器：目标设备令牌取服务端签发的 payloadToken。 */
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.push", name = "enabled", havingValue = "true")
+    NotificationChannelGateway pushHttpChannelAdapter(V2AdapterConfiguration.V2ExternalProperties props,
+                                                      com.feige.v2.infrastructure.observability.AdapterMetrics metrics) {
+        V2AdapterConfiguration.V2ExternalProperties.Push push = props.notification().push();
+        log.info("PUSH 渠道使用 HTTP 网关: {}", push.endpoint());
+        return new com.feige.v2.infrastructure.notify.HttpNotificationChannelAdapter.Push(
+                new com.feige.v2.infrastructure.http.JdkHttpTransport(push.connectTimeout(), false),
+                push.endpoint(), push.authHeaderName(), push.authHeaderValue(),
+                push.connectTimeout(), push.readTimeout(), metrics);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.notification.push", name = "enabled", havingValue = "false", matchIfMissing = true)
     NotificationChannelGateway pushChannelGateway() {
         return new UnconfiguredNotificationChannelAdapter(NotificationDelivery.Channel.PUSH);
     }
@@ -380,6 +493,39 @@ public class V2PlatformConfiguration {
                                         OperationAuditGateway audit,
                                         TimeProvider time) {
         return new AdminQueryService(read, crossTenant, exports, audit, time);
+    }
+
+    @Bean
+    BoardApplicationService boardApplicationService(com.feige.v2.platform.port.BoardRepository boards,
+                                                    OperationAuditGateway audit,
+                                                    TimeProvider time) {
+        return new BoardApplicationService(boards, audit, time);
+    }
+
+    @Bean
+    ActivityApplicationService activityApplicationService(com.feige.v2.platform.port.ActivityRepository activities,
+                                                          OperationAuditGateway audit,
+                                                          TimeProvider time) {
+        return new ActivityApplicationService(activities, audit, time);
+    }
+
+    /**
+     * 管理端导出 worker：把 admin_export_job 的 QUEUED→RUNNING→SUCCEEDED/FAILED 状态机跑完，
+     * 产物写对象存储、下载地址带 TTL；对象存储未配置（fail-closed 适配器）时任务 FAILED 并点名
+     * 原因，绝不假装成功。参数走 {@code feige.v2.admin.export.*}，缺省与
+     * {@code AdminQueryService.EXPORT_URL_TTL} 的 30 分钟口径一致。
+     */
+    @Bean
+    AdminExportJobWorker adminExportJobWorker(AdminExportJobRepository exports,
+                                              AdminReadGateway read,
+                                              BlobStorageGateway storage,
+                                              TimeProvider time,
+                                              @Value("${feige.v2.admin.export.batch-size:500}") int batchSize,
+                                              @Value("${feige.v2.admin.export.url-ttl:30m}") Duration urlTtl,
+                                              @Value("${feige.v2.admin.export.stale-after:30m}") Duration staleAfter,
+                                              @Value("${feige.v2.admin.export.max-batch-attempts:3}") int maxBatchAttempts) {
+        return new AdminExportJobWorker(exports, read, storage, time, batchSize, urlTtl, staleAfter,
+                maxBatchAttempts);
     }
 
     @Bean
@@ -473,6 +619,21 @@ public class V2PlatformConfiguration {
         return new PlatformJobDispatcher(runner, workerId, batchSize, handlers,
                 List.of(MediaApplicationService.JOB_TRANSCODE, MediaApplicationService.JOB_SCAN_RETRY,
                         NotificationApplicationService.JOB_NOTIFY_QUIET));
+    }
+
+    /**
+     * 管理端导出 worker 的调度壳：执行 QUEUED、回收陈旧 RUNNING、转存过期产物。
+     * worker-id 与平台任务同一套配置语义（多副本必须互异，留空随机兜底）。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.AdminExportJobDispatcher adminExportJobDispatcher(
+            AdminExportJobWorker worker,
+            @Value("${feige.v2.events.jobs.worker-id:}") String configuredWorkerId,
+            @Value("${feige.v2.admin.export.batch-size:500}") int batchSize) {
+        String workerId = configuredWorkerId == null || configuredWorkerId.isBlank()
+                ? "admin-export-" + java.util.UUID.randomUUID().toString().substring(0, 8)
+                : configuredWorkerId.trim();
+        return new com.feige.v2.bootstrap.event.AdminExportJobDispatcher(worker, workerId, batchSize);
     }
 
     /** 布尔结果 → 行数：重试成功与否是 handler 唯一能如实上报的事实。 */

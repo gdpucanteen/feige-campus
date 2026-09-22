@@ -1,0 +1,11 @@
+﻿V2 切换证据 20260921T155624Z env=staging topology=compose dryrun=True
+[15:56:24] [INFO] 本脚本不实现蓝绿/灰度/影子流量/回切旧运行环境；失败处置只有"关闭写入口 + 按 V2 快照恢复"
+[15:56:24] [STEP] [1/8] 清单门禁（verify-deploy.ps1）
+[15:56:24] [SKIP] DryRun：不执行子脚本
+[15:56:25] [STEP] [2/8] 待切换镜像校验
+[15:56:25] [FAIL] 门禁失败：-Image 未提供：无法确定本次切换的镜像（禁止隐式使用 latest）
+[15:56:25] [ACTION] 保持停写状态。禁止切回旧运行环境；如需回退，只能按经账本校验的 V2 快照恢复：
+[15:56:25] [ACTION]   1) 确认写入口仍关闭（本脚本已停写）
+[15:56:25] [ACTION]   2) 取最近一次 upload_state=ok 的备份：/backup/v2/manifest-*.json
+[15:56:25] [ACTION]   3) 在隔离库跑 scripts/v2/restore-drill.ps1 校验该快照，再决定切换目标
+[15:56:25] [ACTION] 证据目录：C:\Users\Admin\Desktop\feige-campus\audit-evidence\cutover\20260921T155624Z

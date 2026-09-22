@@ -23,6 +23,9 @@ vi.mock('../../api/admin', () => mockAdminApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
+// 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 function row(overrides: Partial<Row> = {}): Row {
   return {
     id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
@@ -200,32 +203,32 @@ describe('审计日志页（V2）', () => {
   })
 
   /*
-   * 导出资源**逐项**判定（2026-09-21 起）。此前这里是"九个契约取值服务端全部 400"，
-   * 因为交付层把契约词表的值原样当成读模型的 subjectType 传下去了；补上翻译之后分成两拨：
-   * 五个读得到（正常提交），四个确实没有读规格（服务端 503，页面按住并点名缺哪一层）。
-   * 本页默认停在 AUDIT_LOGS（导出的是这一行数据），所以默认态就是"按住 + 看得懂的理由"，
-   * 而不是整颗按钮废掉。
+   * 导出资源逐项判定（Agent D 整改后）。九个契约取值全部有读规格
+   * （AUDIT_LOGS→operation_audit、VERIFICATIONS→student_verification、PAYMENTS→payment_order、
+   * LEDGER→money_ledger_entry，学号/审计密文列以 masked 占位行登记）——本页默认停在
+   * AUDIT_LOGS，现在默认态就是"可直接提交"，逐条拦截的理由登记已整条摘除。
+   * 仍按不住的缺口只剩取件：worker 已装配，但契约还没有取件路由（exports#downloadUrl）。
    */
-  it('默认资源 AUDIT_LOGS 被逐项按住：理由点名缺的那一层，且一个字节都不发', async () => {
+  it('默认资源 AUDIT_LOGS 已可提交：九个取值全部有读规格，导出请求原样发出', async () => {
+    mockAdminApi.createExport.mockResolvedValue(job({ resource: 'AUDIT_LOGS' }))
     const wrapper = await mountPage()
     wrapper.vm.openExport()
     await flushPromises()
-    // 全局桩把 ElAlert 渲染成空壳（title 只是入参），所以按 vm 断；真实组件里它是对话框顶部的红色告警。
-    expect(wrapper.vm.exportBlocked).toBe(true)
-    expect(wrapper.vm.EXPORT_BLOCK_NOTICE).toContain('OperationAuditGateway')
+    expect(wrapper.vm.exportBlocked).toBe(false)
+    wrapper.vm.exportForm.columns = 'action,targetType,state'
     await wrapper.vm.submitExport()
-    expect(mockAdminApi.createExport).not.toHaveBeenCalled()
-    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('OperationAuditGateway'))
+    expect(mockAdminApi.createExport).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.createExport.mock.calls[0][0]).toEqual(expect.objectContaining({
+      resource: 'AUDIT_LOGS', format: 'CSV', piiMode: 'MASKED',
+    }))
     expect(wrapper.vm.exportBusy).toBe(false)
     wrapper.unmount()
   })
 
-  it('逐项判定与交付层的映射同形：五个契约取值可提交，四个各自带着理由', async () => {
+  it('逐项判定与交付层的映射同形：九个契约取值全部可提交', async () => {
     const wrapper = await mountPage()
-    for (const blocked of ['PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'AUDIT_LOGS']) {
-      expect(wrapper.vm.exportGapNotice(blocked), blocked).not.toBe('')
-    }
-    for (const open of ['CONTENTS', 'USERS', 'ORDERS', 'RATINGS', 'FEEDBACK']) {
+    for (const open of ['CONTENTS', 'USERS', 'ORDERS', 'RATINGS', 'FEEDBACK',
+      'PAYMENTS', 'LEDGER', 'VERIFICATIONS', 'AUDIT_LOGS']) {
       expect(wrapper.vm.exportGapNotice(open), open).toBe('')
     }
     wrapper.unmount()
@@ -277,7 +280,7 @@ describe('审计日志页（V2）', () => {
     wrapper.vm.job = job()
     wrapper.vm.jobVisible = true
     await flushPromises()
-    expect(wrapper.text()).toContain('事后取不到件')
+    expect(wrapper.text()).toContain('admin.v2.auditLogs.downloadUnavailable') // 恒等 t() 下渲染 key；zh-CN 文案保留「事后取不到件」且不承诺另行获取
     expect(wrapper.text()).not.toContain('另行获取')
     wrapper.unmount()
   })

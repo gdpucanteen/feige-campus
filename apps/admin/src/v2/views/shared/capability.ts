@@ -54,52 +54,10 @@ const GAPS: CapabilityGap[] = [
     evidence: 'V2AdminModerationController#actOnUser → IdentityApplicationService.BanCommand',
   },
   {
-    key: 'POST /api/v2/admin/orders#FORCE_RELEASE_ESCROW@ERRAND',
-    kind: 'action',
-    notice: '跑腿没有独立放款入口：骑手收入随完成动作自动投递结算命令',
-    evidence: 'V2AdminOrderController#errand',
-  },
-  {
     key: 'POST /api/v2/admin/users#DISABLE@SELF',
     kind: 'action',
     notice: '服务端拒绝对自己的账号执行封禁/解封（403），本页对本人那一行不放按钮',
     evidence: 'IdentityApplicationService#ban（self 谓词）',
-  },
-  {
-    key: 'POST /api/v2/admin/boards',
-    kind: 'action',
-    notice: '板块管理用例尚未装配（BoardApplicationService 未落地），新建恒 503',
-    evidence: 'V2AdminOperationController#createBoard',
-  },
-  {
-    key: 'GET /api/v2/admin/boards',
-    kind: 'action',
-    notice: '板块列表在服务端必然 500：投影引用 board.created_at，而 V1~V23 迁移里 board 表没有这一列（真进程复现，trace 见台账）',
-    evidence: 'JooqAdminReadGateway#fetch(BAD_SQL) → V2AdminReadController#boards',
-  },
-  {
-    key: 'POST /api/v2/admin/activities',
-    kind: 'action',
-    notice: '活动管理用例尚未装配（活动目前是内容域的一种展示形态），新建恒 503',
-    evidence: 'V2AdminOperationController#createActivity',
-  },
-  {
-    key: 'GET /api/v2/admin/activities',
-    kind: 'action',
-    notice: '活动列表在服务端必然 500：投影引用 activity.created_at，而 V1~V23 迁移里 activity 表没有这一列（真进程复现，trace 见台账）',
-    evidence: 'JooqAdminReadGateway#fetch(BAD_SQL) → V2AdminReadController#activities',
-  },
-  {
-    key: 'POST /api/v2/admin/pages#OFFLINE',
-    kind: 'action',
-    notice: '页面下线走渲染 worker 回收，没有同步用例入口',
-    evidence: 'V2AdminOperationController#releasePage',
-  },
-  {
-    key: 'POST /api/v2/admin/courses#CSV',
-    kind: 'action',
-    notice: 'CSV 解析器尚未装配，请使用 JSON 行数组导入',
-    evidence: 'V2AdminOrderController#importCourses',
   },
   {
     key: 'POST /api/v2/admin/ratings#EDITED',
@@ -156,35 +114,33 @@ const GAPS: CapabilityGap[] = [
       + '没有任何分量用它）+ AdminQueryService#crossTenantStats（跨校读要求显式学校集合 + 落审计）',
   },
   {
-    key: 'POST /api/v2/admin/exports#PAYMENTS',
-    kind: 'action',
-    notice: '支付流水没有管理端读主体（只有对账视图，不能按导出所需的游标分页），服务端 503',
-    evidence: 'V2AdminOperationController.ExportResource#PAYMENTS → JooqAdminReadGateway#subjectTypes',
-  },
-  {
-    key: 'POST /api/v2/admin/exports#LEDGER',
-    kind: 'action',
-    notice: '总账分录未登记为可按学校收窄的可分页主体，服务端 503',
-    evidence: 'V2AdminOperationController.ExportResource#LEDGER → JooqAdminReadGateway#subjectTypes',
-  },
-  {
-    key: 'POST /api/v2/admin/exports#VERIFICATIONS',
-    kind: 'action',
-    notice: '认证队列走 V2AdminVerificationController 的专用列表，没有接进通用导出的游标口径，服务端 503',
-    evidence: 'V2AdminOperationController.ExportResource#VERIFICATIONS',
-  },
-  {
-    key: 'POST /api/v2/admin/exports#AUDIT_LOGS',
-    kind: 'action',
-    notice: '审计行由 OperationAuditGateway 读，没有接进通用导出的游标口径，服务端 503（本页的查询/筛选不受影响）',
-    evidence: 'V2AdminOperationController.ExportResource#AUDIT_LOGS',
-  },
-  {
     key: 'POST /api/v2/admin/exports#downloadUrl',
     kind: 'field',
-    notice: '任务受理只回 QUEUED：服务端没有导出 worker（runExportJob 无生产调用方），契约也没有任何取件路由，'
-      + '所以 downloadUrl 今天恒为空——按"事后能取到件"理解就会等一个不会来的文件',
-    evidence: 'AdminQueryService#runExportJob（全仓仅测试调用）+ openapi.yaml 只有 POST /admin/exports',
+    notice: '建单受理只回 QUEUED，downloadUrl 为空是事实：导出 worker 已装配（CSV 产物进对象存储、'
+      + '签名地址带 30 分钟 TTL、过期任务自动转 EXPIRED），但契约只有 POST /admin/exports 一条路由，'
+      + '没有任何取件路由能把已完成任务的签名地址交还客户端——取件路由属于契约侧（Agent A）的缺口',
+    evidence: 'AdminExportJobWorker#download（已装配，待路由接线）+ openapi.yaml 只有 POST /admin/exports',
+  },
+  {
+    key: 'POST /api/v2/admin/boards#description',
+    kind: 'field',
+    notice: '板块描述没有落点（board 表 V7 起就没有 description 列）：服务端对非空值 400 响亮拒绝，'
+      + '建单表单因此不提供该输入框，而不是让管理员以为描述已保存',
+    evidence: 'BoardApplicationService#create（非空 description → VALIDATION_FAILED）+ JooqBoardRepository#insert（无该列）',
+  },
+  {
+    key: 'POST /api/v2/admin/activities#location',
+    kind: 'field',
+    notice: '活动地点没有落点（activity 表没有 location 列）：服务端对非空值 400 响亮拒绝，'
+      + '建单表单因此不提供该输入框',
+    evidence: 'ActivityApplicationService#create（非空 location → VALIDATION_FAILED）+ V7 迁移 activity 列集',
+  },
+  {
+    key: 'POST /api/v2/admin/activities#coverMediaId',
+    kind: 'field',
+    notice: '活动封面没有落点（activity 表没有封面列）：服务端对非空值 400 响亮拒绝，'
+      + '建单表单因此不提供该输入框',
+    evidence: 'ActivityApplicationService#create（非空 coverMediaId → VALIDATION_FAILED）+ V7 迁移 activity 列集',
   },
   {
     key: 'POST /api/v2/admin/announcements#Idempotency-Key',

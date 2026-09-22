@@ -178,6 +178,37 @@ class ErrandSettlementIdempotencyTest {
     }
 
     @Test
+    @DisplayName("管理员强制放款：重投同一幂等键的收益命令、重复回 DUPLICATE、未完成订单点名拒绝")
+    void adminForceReleaseReplaysEarningWithTheSameIdempotencyKey() {
+        ErrandOrder delivered = deliver(accept(paid(placed())));
+
+        // 未完成订单没有"担保可放"：放款入口拒绝并点名 FORCE_COMPLETE，不代做完成
+        assertDenied(() -> service.releaseEarning(new ErrandApplicationService.ReleaseEarning(TENANT,
+                delivered.orderId(), "AP-EARLY", "提前放款", "t"), admin),
+                ErrorCode.CONTENT_STATE_TRANSITION_DENIED);
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isZero();
+
+        service.complete(new CompleteErrand(TENANT, delivered.orderId(), "AP-COMPLETE", "人工完成", "t"), admin);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).hasSize(1);
+
+        SettlementSubmission first = service.releaseEarning(new ErrandApplicationService.ReleaseEarning(TENANT,
+                delivered.orderId(), "AP-ESCROW-1", "结算卡住，人工放款", "t"), admin);
+        SettlementSubmission replay = service.releaseEarning(new ErrandApplicationService.ReleaseEarning(TENANT,
+                delivered.orderId(), "AP-ESCROW-2", "再点一次", "t"), admin);
+
+        assertThat(first.outcome()).isEqualTo(Outcome.DUPLICATE);
+        assertThat(replay.outcome()).isEqualTo(Outcome.DUPLICATE);
+        assertThat(replay.command().businessEventId()).isEqualTo(delivered.orderId().value() + ":RIDER_EARNING");
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING))
+                .as("强制放款重放绝不产生第二笔入账").hasSize(1);
+        assertThat(audit.withAction("errand.escrow-release")).hasSize(2);
+        // 审批引用缺失在领域侧就拒绝（与其它资金强动作同一道闸）
+        assertDenied(() -> service.releaseEarning(new ErrandApplicationService.ReleaseEarning(TENANT,
+                delivered.orderId(), null, "没有审批", "t"), admin), ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL);
+        assertThat(audit.withAction("errand.escrow-release")).hasSize(2);
+    }
+
+    @Test
     @DisplayName("并发抢单只有一名骑手成功，落败方拿到 ERRAND_ALREADY_TAKEN")
     void onlyOneRiderWinsTheAcceptRace() throws Exception {
         ErrandOrder paid = paid(placed());

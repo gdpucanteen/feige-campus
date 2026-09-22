@@ -2701,6 +2701,32 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/exports/{jobId}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminGetExport
+      tags: [admin]
+      summary: 取件（重推短时效签名下载地址）
+      description: |
+        取件是幂等 GET：URL 从不落库，服务端按对象 key 与过期时刻重推新签名。
+        任务未完成、产物已过期回收或不属于当前学校一律 404；越校取件 403。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: 导出任务 ID
+          schema: { $ref: '#/components/schemas/UuidV7' }
+      responses:
+        '200':
+          description: 导出任务（含重签的下载地址）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportJob' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/admin/stats/overview:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'

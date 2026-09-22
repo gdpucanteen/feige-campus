@@ -8,7 +8,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.feige.v2.bootstrap.e2e.V2EndToEndFixture;
 import com.feige.v2.infrastructure.db.UuidBytes;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -24,6 +23,16 @@ import org.springframework.test.context.DynamicPropertySource;
  * <p>池子比默认宽（64）并把 connection-timeout 放宽到 10s：这台机器上 100 并发打 20 条连接
  * 会先撞上"拿不到连接"而不是被测语义；容量口径单独由
  * {@code V2PerformanceBaselineIT} 与基线文档负责，不混进正确性用例。
+ *
+ * <p><b>资金统一锁顺序</b>（充值/回调/退款/提现共用，完整论证见
+ * {@code MoneyLockContentionGuard} 的类注释与 {@code audit-evidence/parallel/agent-c/lock-order.md}）：
+ * <pre>
+ *   idempotency_record → 业务单/收件行（payment_order 等） → money_ledger_entry
+ *     → ledger_account 检查点 CAS（平台科目在前） → 钱包投影 → durable_job/outbox/audit
+ * </pre>
+ * 同键争用由"先 INSERT 撞 1062 再当前读"的幂等占有收敛成一张订单；残余的 MySQL 1213/1205
+ * 在 {@code MoneyLockContentionGuard} 里被有界重试吸收，预算耗尽返回可重试 409 + Retry-After——
+ * 因此本类所有充值用例都不应再看到 5xx。
  */
 @DisplayName("并发正确性：100 并发注册/发布/评论/点赞/充值幂等")
 class V2ConcurrencyGuardIT extends V2EndToEndFixture {
@@ -145,19 +154,7 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("同键并发的可用性缺口：87/100 请求被 InnoDB 死锁翻成 500（已登记 P0）")
-    @Disabled("W8-E2E-P0-3（真库真进程实测，HEAD=9090d4f2 复跑仍红）：100 路共用一把 Idempotency-Key 充值时，"
-            + "幂等判重分支的 `select … from idempotency_record where scoped_key = ? … for update` 大面积死锁——"
-            + "DeadlockLoserDataAccessException（MySQL 1213），实测分布 {201=13, 500=87}。"
-            + "资金安全没坏：上一条 concurrentTopUpOnOneIdempotencyKeyCreatesOneOrder 在同一次跑里"
-            + "仍拿到\"恰好一张订单 + 同一个订单号\"而**通过**（它自己那轮分布是 {201=5, 500=95}，"
-            + "只是不判分布）——所以这两条必须都在：一条钉资金不变量，一条钉可用性。"
-            + "坏在错误分类：死锁是可重试条件，应当 409/503 + retryable 让客户端重放，而不是 INTERNAL_ERROR(500)。"
-            + "§16.3 的并发用例只开到 2 线程，所以躲过了这条。"
-            + "复检轮的自记：本卡在 598bb57f 上曾测成\"绿→可摘\"，事后发现是用例体把 newKey() 写在了 lambda 里，"
-            + "100 路各自一把键 → 根本不构成同键争用，判据空转。键必须取在并发体外。"
-            + "归属 money（W2）：占有动作收敛成\"先 INSERT 撞 1062 再当前读\"的单一入口，并对 1213 做有界重试。"
-            + "修复后去掉本注解即成为常驻回归。")
+    @DisplayName("100 并发同一把幂等键充值：无 5xx，全部按 2xx 收敛到同一个订单号")
     void concurrentTopUpOnOneKeyIsNotDeadlocked() {
         Session payer = registerAndLogin(SCHOOL_A);
         // 键必须取在 lambda 之外：写在里面就成了"100 把各异的键"，那是另一条用例
@@ -170,8 +167,8 @@ class V2ConcurrencyGuardIT extends V2EndToEndFixture {
 
         System.out.println("[concurrency] " + result.summary());
         assertThat(result.outcomes().keySet())
-                .as("同键并发只能有 2xx（重放同一次结果）；出现 500 说明幂等判重在争用下漏出内部错误"
-                        + "（分布=%s）", result.outcomes())
+                .as("同键并发只能有 2xx（重放同一次结果）；出现 5xx 说明锁争用被翻成了内部错误或"
+                        + "重试预算被打穿（分布=%s）", result.outcomes())
                 .allSatisfy(code -> assertThat(code).startsWith("2"));
     }
 

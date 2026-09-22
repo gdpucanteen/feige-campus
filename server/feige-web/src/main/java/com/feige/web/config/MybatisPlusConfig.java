@@ -65,7 +65,13 @@ public class MybatisPlusConfig {
     private static final Set<String> CAMEL_CASE_TENANT_TABLES = Set.of(
             "bbs_inform",        // Inform @TableField("schoolId")
             "bbs_activityowner", // ActivityOwner @TableField("schoolId")
-            "bbs_userschool"     // UserSchool @TableField("schoolId")
+            "bbs_userschool",    // UserSchool @TableField("schoolId")
+            // Content/Plate @TableField("schoolId")，V42 基线建表物理列即 camelCase。
+            // 漏在这两份名单之外时，拦截器注入的 school_id 不存在，真库实测
+            // `SELECT ... FROM bbs_content WHERE deleted=0 AND school_id=0` → ERROR 1054，
+            // 即整条内容/板块链路恒失败（H2 门照不出：test-schema.sql 根本不建 bbs_content）。
+            "bbs_content",
+            "bbs_plate"
     );
 
     /**
@@ -162,6 +168,33 @@ public class MybatisPlusConfig {
             // SubscriptionCount 实体全字段无 schoolId/school_id），且当前零 Mapper/Service 调用方
             // （仅 SubscriptionCountMapper 接口声明），加入忽略清单防止注入不存在的 school_id 列
             "bbs_subscription_count",    // 订阅消息计数（user_id 维度，无 school 列）
+            // 全库穷尽审查(P0): 逐个 @TableName 实体 ↔ Flyway 建表列对过账，下列表
+            // DDL 里既无 school_id 也无 schoolId，却不在本清单内 ⇒ 拦截器对其每条 SELECT/UPDATE/
+            // DELETE 注入 `school_id = ?`、对 INSERT 追加该列，真实 MySQL 必然 ERROR 1054（Unknown column）。
+            // 此前无人发现的三个原因：拦截器注册在 feige-web，而钱包单测全在 feige-service（不加载
+            // 本配置）；pay_config 的失败被 DynamicPayConfigManager 吞掉并降级到静态 yml 配置；
+            // 带真库的 V1 集成测试同时带 @Tag("integration") 与 @EnabledIfEnvironmentVariable，默认不跑。
+            // 行级安全由归属列保证的：user_id / folder / 记录外键维度。
+            // bbs_topic / bbs_sensitive_word / bbs_vip 是"本来就无法按校隔离"——本轮只做"不再报错"，
+            // 是否要给它们加列并按校隔离，见 audit-evidence/full-sweep-2026-09-21/ 的待决口径。
+            "bbs_user_wallet",           // 用户钱包（V15 建表，uk_user_id 行级唯一；充值到账链路）
+            "bbs_user_wallet_record",    // 钱包流水（V15 建表，user_id 维度）
+            "bbs_payment_compensation",  // 支付补偿工单（V15 建表，user_id/orderNum 维度）
+            "pay_config",                // 支付配置（V2 建表，config_type 全局唯一；忽略清单里的 bbs_pay_config 是幽灵名，从未命中）
+            "task_order_applicant",      // 任务报名（V42 建表，orderId+userId 维度；忽略清单里的 bbs_task_order_applicant 是幽灵名）
+            "bbs_ai_token",              // AI 额度（user_id 维度）
+            "bbs_vip",                   // VIP 权益（user_id 维度）
+            "bbs_user_level",            // 用户等级（user_id 维度）
+            "bbs_user_address",          // 收货地址（user_id 维度）
+            "bbs_badge",                 // 徽章目录（全局字典）
+            "bbs_user_badge",            // 用户徽章（user_id 维度）
+            "bbs_focus",                 // 关注关系（userId→targetId 维度）
+            "bbs_like_record",           // 点赞事实（userId→targetId 维度）
+            "bbs_comment_like",          // 评论点赞（userId→commentId 维度）
+            "bbs_voteresult",            // 投票结果（经 contentId 关联，帖子行已有租户隔离）
+            "bbs_topic",                 // 话题（全局话题表，DDL 无学校列）
+            "bbs_topic_subscribe",       // 话题订阅（userId+topicId 维度）
+            "bbs_sensitive_word",        // 敏感词库（全局字典，无学校列）
             "flyway_schema_history"      // Flyway 迁移表
     );
 

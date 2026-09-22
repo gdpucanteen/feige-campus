@@ -3,95 +3,95 @@
     <el-card>
       <template #header>
         <div class="v2-feedback__bar">
-          <span class="v2-feedback__title">反馈工单（V2）</span>
+          <span class="v2-feedback__title">{{ t('admin.v2.feedback.title') }}</span>
           <el-select v-model="stateFilter" class="v2-feedback__select">
-            <el-option label="全部状态" value="" />
+            <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in FEEDBACK_STATE_DOMAIN" :key="value" :value="value"
                        :label="feedbackStateText(value)" />
           </el-select>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-feedback__note">{{ list.localNote.value }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-feedback__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-feedback__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-feedback__phase v2-feedback__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校没有反馈工单" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.feedback.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-feedback__table">
-          <el-table-column label="工单 ID" min-width="200">
+          <el-table-column :label="t('admin.v2.feedback.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
-          <el-table-column label="类别" width="110">
+          <el-table-column :label="t('admin.v2.feedback.colCategory')" width="110">
             <template #default="{ row }">{{ feedbackCategoryText(asRow(row).category) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="feedbackStateTag(asRow(row).state)">{{ feedbackStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="内容" min-width="180">
+          <el-table-column :label="t('admin.v2.feedback.colContent')" min-width="180">
             <template #default="{ row }">
               <span v-if="asRow(row).content">{{ asRow(row).content }}</span>
-              <span v-else class="v2-feedback__absent">管理端列表不下发正文</span>
+              <span v-else class="v2-feedback__absent">{{ t('admin.v2.feedback.contentAbsent') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="提交人" min-width="120">
+          <el-table-column :label="t('admin.v2.feedback.colSubmitter')" min-width="120">
             <template #default="{ row }">{{ shortId(asRow(row).submitterUserId) }}</template>
           </el-table-column>
-          <el-table-column label="学校（租户）" min-width="100">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="100">
             <template #default="{ row }">{{ asRow(row).tenantId }}</template>
           </el-table-column>
-          <el-table-column label="创建时间" min-width="140">
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="回复时间" min-width="140">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).repliedAt) || '未回复' }}</template>
+          <el-table-column :label="t('admin.v2.feedback.colRepliedAt')" min-width="140">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).repliedAt) || t('admin.v2.feedback.notReplied') }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="240" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="240" fixed="right">
             <template #default="{ row }">
               <el-button
                 size="small"
                 :disabled="list.busy.value || asRow(row).state !== 'OPEN'"
                 @click="openAction(asRow(row), 'IN_PROGRESS')"
-              >受理</el-button>
+              >{{ t('admin.v2.feedback.accept') }}</el-button>
               <el-button
                 size="small"
                 type="success"
                 :disabled="list.busy.value || !closable(asRow(row))"
                 @click="openAction(asRow(row), 'RESOLVED')"
-              >结单</el-button>
+              >{{ t('admin.v2.feedback.close') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-feedback__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
       <p class="v2-feedback__dialog-fact">
-        工单 {{ activeRow?.id }} · {{ feedbackCategoryText(activeRow?.category) }} ·
-        当前 {{ feedbackStateText(activeRow?.state) }} · 提交于 {{ formatRfc3339(activeRow?.createdAt) }}
+        {{ t('admin.v2.feedback.dialogTicket') }} {{ activeRow?.id }} · {{ feedbackCategoryText(activeRow?.category) }} ·
+        {{ t('admin.v2.ratings.dialogCurrent') }} {{ feedbackStateText(activeRow?.state) }} · {{ t('admin.v2.feedback.dialogSubmittedAt') }} {{ formatRfc3339(activeRow?.createdAt) }}
       </p>
       <el-alert class="v2-feedback__alert" type="warning" :closable="false" :title="REPLY_NOTICE" />
       <el-alert v-if="STATE_NOTICE" class="v2-feedback__alert" type="info" :closable="false" :title="STATE_NOTICE" />
       <el-form>
-        <el-form-item label="处置说明（必填，≤4000 字）">
-          <el-input v-model="reply" type="textarea" :rows="4" maxlength="4000" placeholder="写清依据与处置动作；当前该文本只在请求里过境，不落库、用户不可见" />
+        <el-form-item :label="t('admin.v2.feedback.labelReply')">
+          <el-input v-model="reply" type="textarea" :rows="4" maxlength="4000" :placeholder="t('admin.v2.feedback.replyPlaceholder')" />
         </el-form-item>
       </el-form>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="confirm">确认</el-button>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.feedback.confirmAction') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -110,6 +110,7 @@
  * 受理只对 OPEN 工单开放；结单对 OPEN 与 HANDLING 开放（服务端终审）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { listFeedback, replyFeedback } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
@@ -127,6 +128,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 type FeedbackRow = Schemas['Feedback']
 type FeedbackState = Schemas['FeedbackReplyRequest']['state']
+
+const { t } = useI18n()
 
 const REPLY_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#reply') ?? ''
 const STATE_NOTICE = capabilityNotice('POST /api/v2/admin/feedback#state') ?? ''

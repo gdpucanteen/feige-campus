@@ -130,8 +130,11 @@ public class V2AdminOrderController {
             case FORCE_CANCEL, CLOSE -> errandReceipt(body, operator, traceId, ip,
                     errands.cancel(new CancelErrand(tenantId, body.orderId(), requireApprovalText(body),
                             body.reason(), traceId), operator));
-            case FORCE_RELEASE_ESCROW -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                    "跑腿没有独立放款入口：骑手收入随完成动作自动投递结算命令");
+            // 跑腿担保放款：对已完成订单按聚合固化的收益金额重投骑手收益结算命令（幂等键同完成链），
+            // 重复调用回 NO_OP；未完成订单服务层按状态迁移拒绝并点名 FORCE_COMPLETE。
+            case FORCE_RELEASE_ESCROW -> settlementReceipt(body, operator, traceId, ip, "errand_order",
+                    errands.releaseEarning(new ErrandApplicationService.ReleaseEarning(tenantId, body.orderId(),
+                            requireApprovalText(body), body.reason(), traceId), operator));
         };
     }
 
@@ -149,23 +152,21 @@ public class V2AdminOrderController {
     // ------------------------------------------------------------------ 课程导入
 
     /**
-     * 课程批量导入（独立 use case）：仅接受 JSON 行数组；CSV 解析尚未装配。
+     * 课程批量导入（独立 use case）：行数组由消息转换器直接绑定成 {@link CourseRow}，
+     * 字段与约束由 Bean Validation 在同一轮校验里报出。
+     *
+     * <p>{@code format} 是<b>来源格式声明</b>，不是线上载体的分叉：契约的 {@code rows} 恒为结构化
+     * 行数组（CSV 上传由客户端解析成行再提交，见管理端课程页），JSON 与 CSV 在服务端走进同一条
+     * 导入链——历史上这里对 format=CSV 抛 503"解析器未装配"，但契约根本没有第二种载体可解析，
+     * 那格 503 拒绝的是一个服务端本就支持、客户端也被允许提交的请求。
      * {@code semesterStartDate} 契约未声明但教务周计算必需，缺省按当天——需要精确学期起点的
      * 导入方应显式携带该字段。
-     *
-     * <p>行数组由消息转换器直接绑定成 {@link CourseRow}：交付层不再手持 {@code ObjectMapper}
-     * 去解一个字符串字段——那既违反 ArchUnit 的"Controller 只做认证上下文/校验/调用/映射"，
-     * 也把整份导入原文二次转义进 JSON 字符串（4 MB 上限、错误定位差、字段拼写漂移无人管）。
-     * 现在每行的字段与约束由 Bean Validation 在同一轮校验里报出。
      */
     @PostMapping("/courses")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public ImportReceiptView importCourses(@RequestBody @Valid CourseImportRequest body,
                                            HttpServletRequest request) {
         ActiveTenant operator = V2AdminRequests.administrator(request);
-        if (body.format() == CourseFormat.CSV) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("CSV 解析器尚未装配，请使用 JSON 格式");
-        }
         LocalDate semesterStart = body.semesterStartDate() == null ? LocalDate.now() : body.semesterStartDate();
         String batchKey = body.batchKey() == null || body.batchKey().isBlank()
                 ? body.semesterCode() + "-" + semesterStart

@@ -287,3 +287,69 @@ groups:
           runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "durable_job RETRY 堆积 {{ $value }} 条超 15 分钟"
           description: "资金任务退避重投未收敛。按 job_type 定位出口（渠道凭据/网络/下游）后决定等待或人工介入。"
+
+  # ============================================================
+  # 供应商适配器韧性：指标由 feige-bootstrap 的 Micrometer 桥写出，
+  #   feige_v2_adapter_calls_total{component="elasticsearch|s3|clamav|sms|push",
+  #                                operation="...", outcome="ok|retry|fail|circuit_open"}
+  #   feige_v2_adapter_latency_seconds{component,operation}
+  #     （Micrometer timer，实际序列名为 _seconds_count/_seconds_sum/_seconds_max）
+  # 指标名即契约，改动必须同步 OBSERVABILITY.md。四条语义互斥：
+  # 熔断打开（保护机制触发）/ 绝对失败速率（失败体量）/ 失败占比（失败比例）/ 平均时延（质量劣化）。
+  # ============================================================
+  - name: feige-v2-adapter
+    rules:
+      - alert: V2AdapterCircuitOpen
+        # 任一 component/operation 的 circuit_open 计数出现增量 = 熔断器进入打开态、调用被快速失败。
+        # 熔断是按设计的保护行为，单次打开可能只是瞬时抖动 ⇒ warning 且 for 1m 做一次确认；
+        # 若与 V2AdapterFailRateHigh（critical）同时出现，按 critical 处置。
+        expr: increase(feige_v2_adapter_calls_total{outcome="circuit_open"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $labels.component }}/{{ $labels.operation }} 熔断器打开，5 分钟内出现 circuit_open 快速失败"
+          description: "供应商适配器 {{ $labels.component }} 的熔断器已打开，期间 {{ $labels.operation }} 调用被快速失败而不再真实下发。先确认是否瞬时抖动（5 分钟窗口滑过会自动消退），若持续打开或与失败速率告警同时出现，按该组件的降级预案处理。"
+
+      - alert: V2AdapterFailRateHigh
+        # 绝对失败速率（体量口径）。阈值 0.5/s 的依据：10 分钟窗口平均每秒 0.5 次失败
+        # ≈ 每 10 分钟 300 次，远超单次超时/偶发抖动的量级，说明依赖持续不可用而非个别请求问题。
+        expr: sum by (component) (rate(feige_v2_adapter_calls_total{outcome="fail"}[10m])) > 0.5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $labels.component }} 适配器失败速率超过 0.5 次/秒（10 分钟窗口）"
+          description: "供应商适配器 {{ $labels.component }} 持续失败（10 分钟窗口平均 ≥0.5 次/秒，约每 10 分钟 300 次，远超偶发抖动量级），判定为该依赖实质不可用。按 {{ $labels.component }} 的凭据/配额/网络连通性逐项排查，必要时启用降级开关。"
+
+      - alert: V2AdapterFailureRatioHigh
+        # 失败占比（比例口径），与上一条互补：低流量时段绝对速率可能不超阈，但占比能暴露整体不可用。
+        # 分母是全部 outcome（ok+retry+fail+circuit_open）；clamp_min(0.1/s ≈ 6 次/分钟) 抑制
+        # 低流量时占比虚高。阈值 20% 且持续 10 分钟：两成以上调用失败已无法用抖动解释。
+        expr: |
+          sum by (component) (rate(feige_v2_adapter_calls_total{outcome="fail"}[5m]))
+            / clamp_min(sum by (component) (rate(feige_v2_adapter_calls_total[5m])), 0.1) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $labels.component }} 适配器失败占比超过 20%（持续 10 分钟）"
+          description: "5 分钟窗口内 {{ $labels.component }} 的 fail 调用占全部调用（ok/retry/fail/circuit_open）两成以上。占比口径与绝对失败速率互补：夜间低流量下的整体不可用只有占比能发现；分母已用 clamp_min(0.1/s) 抑制低流量虚高。"
+
+      - alert: V2AdapterLatencyHigh
+        # 平均时延：timer 的 _sum/_count 按调用次数加权。阈值 5s 的依据：适配器是同步调用链上的
+        # 外部依赖（ES/S3/ClamAV/SMS/Push），正常平均时延亚秒~2s；平均 5s 意味着大量请求逼近
+        # 超时预算，继续放大会耗尽调用方线程池。分母 clamp_min(0.1/s) 防止空闲期偶发慢调用拉高均值。
+        expr: |
+          sum by (component) (rate(feige_v2_adapter_latency_seconds_sum[5m]))
+            / clamp_min(sum by (component) (rate(feige_v2_adapter_latency_seconds_count[5m])), 0.1) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "{{ $labels.component }} 适配器平均时延超过 5 秒（持续 10 分钟）"
+          description: "5 分钟窗口内 {{ $labels.component }} 的平均时延（_sum/_count 加权）超过 5 秒，正常水位为亚秒~2 秒。平均 5 秒说明大量请求逼近超时预算，会拖垮调用方线程池；先查该组件供应商侧的限流/降速公告，再评估是否调小超时或降级。"

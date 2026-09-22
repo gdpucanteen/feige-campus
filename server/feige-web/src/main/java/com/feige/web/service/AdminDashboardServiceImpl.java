@@ -81,6 +81,13 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
         stats.put("totalUsers", userService.count());
         // 总帖子数
         stats.put("totalPosts", contentService.count());
+        // 管理端"数据分析"页的三张卡在读 totalComments / todayNewUsers / totalPosts，
+        // 而这份 map 里前两个键从来不存在 ⇒ 卡片恒显示 0（前端还写成 totalContents）。
+        // 补齐口径与上面的 today* 一族一致：按 createTime 取今日半开区间。
+        stats.put("totalComments", commentService.count());
+        stats.put("todayNewUsers", userService.count(new LambdaQueryWrapper<User>()
+                .ge(User::getCreateTime, todayStart)
+                .lt(User::getCreateTime, todayEnd)));
 
         // ============ P2: 健康度指标（治理闭环可观测） ============
         // 待审核帖子数（contentState=2，含低信用先审后发与 AI 转人工）

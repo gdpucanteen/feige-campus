@@ -150,7 +150,13 @@ public final class AdminAuditService {
         /** 人工审核驳回 */
         MODERATION_REJECT(false),
         /** 人工审核升级到上一级 */
-        MODERATION_ESCALATE(false);
+        MODERATION_ESCALATE(false),
+        /** 页面模板下线（线上 release 终止 + 模板归档，产物由渲染 worker 回收） */
+        PAGE_OFFLINE(false),
+        /** 新建板块 */
+        BOARD_CREATE(false),
+        /** 新建活动 */
+        ACTIVITY_CREATE(false);
 
         private final boolean requiresApproval;
 

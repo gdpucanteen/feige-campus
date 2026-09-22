@@ -138,6 +138,7 @@ public class User implements Serializable {
 
     /** 密保答案1（V61，BCrypt 哈希存储，永不回传前端） */
     @TableField("secAnswer1")
+    @JsonIgnore  // 密保答案哈希一旦外泄即可离线爆破，而公开的 /user/following/{id} 会连带返回整个实体
     private String secAnswer1;
 
     /** 密保问题2（V61） */
@@ -146,6 +147,7 @@ public class User implements Serializable {
 
     /** 密保答案2（V61，BCrypt 哈希存储，永不回传前端） */
     @TableField("secAnswer2")
+    @JsonIgnore  // 同 secAnswer1
     private String secAnswer2;
 
     /** 用户界面语言偏好，允许值由用户控制器白名单校验。 */

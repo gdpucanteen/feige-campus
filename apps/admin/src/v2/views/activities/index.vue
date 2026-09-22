@@ -3,91 +3,113 @@
     <el-card>
       <template #header>
         <div class="v2-activities__bar">
-          <span class="v2-activities__title">活动（V2）</span>
+          <span class="v2-activities__title">{{ t('admin.v2.activities.title') }}</span>
           <el-select v-model="stateFilter" class="v2-activities__select">
-            <el-option label="全部状态" value="" />
+            <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in ACTIVITY_STATE_DOMAIN" :key="value" :value="value"
                        :label="releaseStateText(value)" />
           </el-select>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
-          <el-tooltip :content="CREATE_NOTICE">
-            <el-button type="primary" disabled>新建活动</el-button>
-          </el-tooltip>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button type="primary" :disabled="list.busy.value" @click="openCreate">{{ t('admin.v2.activities.create') }}</el-button>
         </div>
       </template>
 
-      <p class="v2-activities__note">{{ CREATE_NOTICE }}</p>
       <p v-if="list.localNote.value" class="v2-activities__note">{{ list.localNote.value }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-activities__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-activities__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-activities__phase v2-activities__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <!-- 真进程复现：这条列表路由在任何已提交 schema 上都必然 500，重试不会改变结果 -->
-        <p v-if="LIST_NOTICE" class="v2-activities__note">{{ LIST_NOTICE }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校还没有活动" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.activities.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-activities__table">
-          <el-table-column label="活动 ID" min-width="200">
+          <el-table-column :label="t('admin.v2.activities.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
-          <el-table-column label="标题" min-width="150">
+          <el-table-column :label="t('admin.v2.common.colTitle')" min-width="150">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).title) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="releaseStateTag(asRow(row).state)">{{ releaseStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="报名 / 名额" width="120">
+          <el-table-column :label="t('admin.v2.activities.colSignup')" width="120">
             <template #default="{ row }">{{ optional(asRow(row).signedUpCount) }} / {{ optional(asRow(row).capacity) }}</template>
           </el-table-column>
-          <el-table-column label="票价" width="110">
+          <el-table-column :label="t('admin.v2.activities.colTicket')" width="110">
             <template #default="{ row }">{{ ticketText(asRow(row)) }}</template>
           </el-table-column>
-          <el-table-column label="开始 / 结束" min-width="230">
+          <el-table-column :label="t('admin.v2.activities.colTimeRange')" min-width="230">
             <template #default="{ row }">
               {{ formatRfc3339(asRow(row).startsAt) }} → {{ formatRfc3339(asRow(row).endsAt) }}
             </template>
           </el-table-column>
-          <el-table-column label="地点" min-width="120">
+          <el-table-column :label="t('admin.v2.activities.colLocation')" min-width="120">
             <template #default="{ row }">{{ optional(asRow(row).location) }}</template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-activities__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
+
+    <el-dialog v-model="createVisible" :title="t('admin.v2.activities.create')" width="560px">
+      <el-form>
+        <el-form-item :label="t('admin.v2.activities.labelTitle')" required>
+          <el-input v-model="createForm.title" maxlength="120" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.activities.labelCapacity')">
+          <el-input-number v-model="createForm.capacity" :min="0" :max="100000" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.activities.labelTicket')">
+          <el-input-number v-model="createForm.ticketAmountMinor" :min="0" :step="100" />
+          <span class="v2-activities__unit">{{ t('admin.v2.activities.feeUnit') }}</span>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.activities.labelStartsAt')" required>
+          <el-date-picker v-model="createForm.startsAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ssZ" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.activities.labelEndsAt')" required>
+          <el-date-picker v-model="createForm.endsAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ssZ" />
+        </el-form-item>
+      </el-form>
+      <p class="v2-activities__hint">{{ t('admin.v2.activities.createHint') }}</p>
+      <p v-if="createError" class="v2-activities__error">{{ createError }}</p>
+
+      <template #footer>
+        <el-button :disabled="list.busy.value" @click="createVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="submitCreate">{{ t('admin.v2.activities.create') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * V2 平行实现：活动列表（Admin 端，只读）。
+ * V2 平行实现：活动列表 + 新建（Admin 端）。
  *
- * `POST /api/v2/admin/activities` 恒 503（活动管理用例未落地，登记在 shared/capability.ts）；
- * 报名/签到/开奖/结算四个动作文档里列了，但契约没有任何对应路由，也没有事实源列，
- * 所以这一页不做那四个按钮——挂上去只会产生必然失败的点击。
- * 票价 0 是"免费活动"的事实（契约注明 0 表示免费），与"未下发"分开显示。
- * 真进程冒烟（2026-09-20）补一条：`GET /api/v2/admin/activities` 自己也是必然 500
- * （投影引用 activity.created_at，schema 里没有这一列），所以本页在修好之前只会停在错误态。
+ * `POST /api/v2/admin/activities` 已装配（ActivityApplicationService）：起期在未来即 OPEN
+ * （报名型活动"建单即开报"，服务端拒绝过去的起期——没有独立的开报路由，DRAFT 是空壳）。
+ * location/coverMediaId 在 activity 表上没有列：表单不提供这两个输入框，非空值服务端 400
+ * （能力登记表各有一条 field 登记）。报名/签到/开奖/结算四个动作契约没有路由，这一页不做那四个按钮。
  */
 import { onMounted, ref, watch } from 'vue'
-import { listActivities } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
+import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
+import { createActivity, listActivities } from '../../api/admin'
 import { ACTIVITY_STATE_DOMAIN, formatMoneyMinor, formatRfc3339, maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
+import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
 type ActivityRow = Schemas['Activity']
 
-const CREATE_NOTICE = capabilityNotice('POST /api/v2/admin/activities') ?? ''
-const LIST_NOTICE = capabilityNotice('GET /api/v2/admin/activities') ?? ''
+const { t } = useI18n()
 
 const stateFilter = ref<'' | Schemas['AdminActivityState']>('')
 
@@ -114,7 +136,63 @@ function ticketText(row: ActivityRow): string {
   return row.ticketAmountMinor === 0 ? '免费' : formatMoneyMinor(row.ticketAmountMinor, row.currency)
 }
 
-defineExpose({ list, stateFilter, optional, ticketText, CREATE_NOTICE, LIST_NOTICE })
+const createVisible = ref(false)
+const createError = ref('')
+const createForm = ref({
+  title: '',
+  capacity: 0,
+  ticketAmountMinor: 0,
+  startsAt: '',
+  endsAt: '',
+})
+
+function openCreate(): void {
+  createError.value = ''
+  createForm.value = { title: '', capacity: 0, ticketAmountMinor: 0, startsAt: '', endsAt: '' }
+  createVisible.value = true
+}
+
+async function submitCreate(): Promise<void> {
+  if (list.phase.value === 'submitting') return
+  const title = createForm.value.title.trim()
+  if (title === '' || title.length > 120) {
+    createError.value = '活动标题必填且不超过 120 个字符'
+    return
+  }
+  if (createForm.value.startsAt === '' || createForm.value.endsAt === '') {
+    createError.value = '活动起止时间必填'
+    return
+  }
+  const startsAt = new Date(createForm.value.startsAt)
+  const endsAt = new Date(createForm.value.endsAt)
+  if (!(endsAt > startsAt)) {
+    createError.value = '结束时间必须晚于开始时间'
+    return
+  }
+  if (!(startsAt > new Date())) {
+    createError.value = '开始时间必须在未来：已开始的时段不能开放报名'
+    return
+  }
+  createError.value = ''
+  const body: Schemas['ActivityCreateRequest'] = {
+    title,
+    capacity: createForm.value.capacity,
+    ticketAmountMinor: createForm.value.ticketAmountMinor,
+    currency: 'CNY',
+    startsAt: startsAt.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    endsAt: endsAt.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+  }
+  const result = await list.runAction(() => createActivity(body))
+  if (!result.ok) {
+    createError.value = describeActionFailure(result.cause)
+    return
+  }
+  createVisible.value = false
+  ElMessage.success(`活动「${result.value.title}」已创建（OPEN）`)
+  await list.reload()
+}
+
+defineExpose({ list, stateFilter, optional, ticketText, openCreate, submitCreate, createVisible, createError, createForm })
 
 onMounted(() => {
   void list.reload()
@@ -138,6 +216,16 @@ onMounted(() => {
   color: #646a73;
   font-size: 12px;
 }
+.v2-activities__unit {
+  margin-left: 8px;
+  color: #646a73;
+  font-size: 12px;
+}
+.v2-activities__hint {
+  margin: 4px 0 0;
+  color: #646a73;
+  font-size: 12px;
+}
 .v2-activities__phase {
   padding: 48px 0;
   text-align: center;
@@ -150,5 +238,10 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   padding-top: 12px;
+}
+.v2-activities__error {
+  margin: 8px 0 0;
+  color: #d03050;
+  font-size: 13px;
 }
 </style>

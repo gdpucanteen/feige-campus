@@ -152,6 +152,14 @@ export function createExport(body: Schemas['ExportCreateRequest'], options?: Req
   return apiClient.post<Schemas['ExportJob']>(ADMIN_PATHS.exports, body, options)
 }
 
+/**
+ * GET /api/v2/admin/exports/{jobId}：取件即重签。
+ * 服务端按对象 key 与过期时刻重推新签名 URL（URL 不落库）；未完成/已过期/越校由后端拒绝。
+ */
+export function getExport(jobId: string, options?: RequestOptions): Promise<Schemas['ExportJob']> {
+  return apiClient.get<Schemas['ExportJob']>(`/api/v2/admin/exports/${jobId}`, undefined, options)
+}
+
 // ---------- 学生认证与访问策略 ----------
 
 export function listAdminVerifications(query: { cursor?: string; limit?: number; status?: string } = {}): Promise<CursorPage<StudentVerification>> {

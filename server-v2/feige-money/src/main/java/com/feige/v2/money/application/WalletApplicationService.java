@@ -156,6 +156,14 @@ public class WalletApplicationService {
         Instant now = time.now();
         String scopedKey = idempotencyKey.scopedTo(operatorId, "request-withdrawal");
         String digest = walletAccountId.value() + '|' + amount.currency() + ':' + amount.minor();
+        // 已完成重放的快路径：与充值下单同款（见 PaymentApplicationService）——
+        // 重试不排队等占有行锁，避免同键风暴在锁链尾部饿死到守卫预算耗尽。
+        Optional<IdempotentCommandRepository.CommandRecord> decided = idempotency.find(scopedKey);
+        if (decided.isPresent() && decided.get().completed()) {
+            decided.get().requireSameRequest(digest);
+            SettlementRecord prior = settlements.requireById(PublicId.parse(decided.get().resultRef()));
+            return new WithdrawalResult(prior.settlementId(), walletAccountId, prior.amount(), prior.state(), true);
+        }
         IdempotentCommandRepository.CommandRecord reserved =
                 idempotency.reserve(scopedKey, operatorId, digest, now);
         if (!reserved.createdThisCall()) {

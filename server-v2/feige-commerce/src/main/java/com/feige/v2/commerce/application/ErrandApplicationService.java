@@ -64,6 +64,7 @@ public class ErrandApplicationService {
     static final String ACTION_EXPIRE = "errand.expire";
     static final String ACTION_REFUND_APPROVE = "errand.refund-approve";
     static final String ACTION_REFUND_RECEIPT = "errand.refund-receipt";
+    static final String ACTION_ESCROW_RELEASE = "errand.escrow-release";
 
     private static final int MAX_SCAN_LIMIT = 200;
 
@@ -151,6 +152,11 @@ public class ErrandApplicationService {
 
     public record ApproveRefund(long tenantId, PublicId orderId, PublicId ticketId, Money amount, String approvalRef,
                                 String reason, String traceId) {
+    }
+
+    /** 管理员对已完成订单强制放款骑手收益（跑腿侧的 FORCE_RELEASE_ESCROW 用例）。 */
+    public record ReleaseEarning(long tenantId, PublicId orderId, String approvalRef, String reason,
+                                 String traceId) {
     }
 
     public record RefundReceipt(long tenantId, PublicId orderId, PublicId ticketId, Money refundedAmount,
@@ -468,6 +474,32 @@ public class ErrandApplicationService {
 
     public SettlementSubmission approveRefund(ApproveRefund command, ActiveTenant actor) {
         return unitOfWork.inTransaction(() -> approveRefundInTx(command, actor));
+    }
+
+    /**
+     * 管理员强制放款（跑腿侧 {@code FORCE_RELEASE_ESCROW}）：对已完成订单按聚合固化的收益金额
+     * 重投骑手收益结算命令，幂等键与正常完成同一条（{@code <orderId>:RIDER_EARNING}）——
+     * 资金侧唯一索引保证重复放款不产生第二条入账，重复调用回 DUPLICATE。
+     *
+     * <p>订单未完成时没有"担保可放"：骑手收入只随完成动作固化（{@code complete}），
+     * 让管理员把未完成订单放出去的正确入口是 FORCE_COMPLETE，这里按状态迁移拒绝并点名，
+     * 不做"顺手帮你完成"的越权代操作。
+     */
+    public SettlementSubmission releaseEarning(ReleaseEarning command, ActiveTenant actor) {
+        Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            if (order.orderState() != ErrandOrderState.COMPLETED) {
+                throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("跑腿订单未完成，没有可放款的担保收益: "
+                        + order.orderState() + "（强制完成请使用 FORCE_COMPLETE）");
+            }
+            Supervision supervision = supervisionFor(actor, reason(command.reason(), "跑腿担保放款"),
+                    requireApproval(command.approvalRef()));
+            SettlementSubmission submission = submitEarning(order, supervision, command.traceId());
+            // 放款重放与 DUPLICATE 同样落审计事实：管理员确实按过这次按钮
+            audit.record(StateMove.of(ACTION_ESCROW_RELEASE, order, order, supervision, command.traceId()));
+            return submission;
+        });
     }
 
     private SettlementSubmission approveRefundInTx(ApproveRefund command, ActiveTenant actor) {

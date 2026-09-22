@@ -176,6 +176,20 @@ describe('写操作重试与幂等键复用', () => {
     expect(state.sleeps).toHaveLength(0)
   })
 
+  it('服务端已作出裁决的 4xx（409 乐观锁）即便标着 retryable 也不重发', async () => {
+    // 与 admin/src/v2/api/client.spec.ts 同名用例同一口径（§29.12 P1-B）。服务端 envelope 对
+    // OPTIMISTIC_LOCK_CONFLICT 给的是 retryable=true，但"稍后再试"指的是下一次用户动作，不是
+    // 客户端自己连打三次：第 3 次可能把服务端刚拒绝的迁移偷偷做成。
+    const state = harness(() => json(409, envelope({
+      code: 'OPTIMISTIC_LOCK_CONFLICT', number: 40_003, httpStatus: 409, retryable: true, message: '订单状态已被并发改动',
+    })))
+    const { client } = makeClient(state)
+    await expect(client.post('/api/v2/errand/orders/o-1/accept', undefined))
+      .rejects.toMatchObject({ code: 'OPTIMISTIC_LOCK_CONFLICT', httpStatus: 409 })
+    expect(state.requests).toHaveLength(1)
+    expect(state.sleeps).toHaveLength(0)
+  })
+
   it('退款写操作传 skipRetry：一次失败即反馈', async () => {
     const state = harness(() => json(500, envelope({ code: 'INTERNAL_ERROR', httpStatus: 500, retryable: true })))
     const { client } = makeClient(state)
@@ -186,6 +200,28 @@ describe('写操作重试与幂等键复用', () => {
 })
 
 describe('401 单飞刷新队列', () => {
+  it('非"令牌过期"的 401（MFA 码填错）只呈现原因：不刷新、不换令牌', async () => {
+    // 与 admin 同一口径（§29.12 P1-A）。会话完好时去刷新会把 refresh token 家族轮转一遍，
+    // 再撞上第二次 401 就整条会话被清空，用户丢掉登录态而真实原因只是码填错。
+    const state = harness(() => json(401, envelope({
+      code: 'AUTH_MFA_INVALID', number: 20_006, httpStatus: 401, retryable: false, message: '校验码不正确',
+    })))
+    const { client } = makeClient(state)
+    await expect(client.post('/api/v2/verifications/v-1/approve', { otpCode: '000000' }))
+      .rejects.toMatchObject({ code: 'AUTH_MFA_INVALID', httpStatus: 401 })
+    expect(state.requests.map((request) => request.url)).not.toContain(REFRESH_URL)
+    expect(state.requests).toHaveLength(1)
+  })
+
+  it('会话已被服务端作废的 401（AUTH_TOKEN_REVOKED）不触发刷新', async () => {
+    const state = harness(() => json(401, envelope({
+      code: 'AUTH_TOKEN_REVOKED', number: 20_004, httpStatus: 401, retryable: false, message: '会话已被吊销',
+    })))
+    const { client } = makeClient(state)
+    await expect(client.get('/api/v2/wallet')).rejects.toMatchObject({ code: 'AUTH_TOKEN_REVOKED' })
+    expect(state.requests.map((request) => request.url)).not.toContain(REFRESH_URL)
+  })
+
   it('并发 401 只刷新一次，全部请求用新 token 重放且幂等键不变', async () => {
     let refreshed = false
     const state = harness((request) => {

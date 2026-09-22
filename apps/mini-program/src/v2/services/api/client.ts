@@ -85,6 +85,23 @@ export class V2ApiError extends Error {
   }
 }
 
+/** 只有"访问令牌到期"这一种 401 该刷新后重放；会话已被服务端作废的两条要就地清干净。 */
+export const SESSION_EXPIRED_CODE = 'AUTH_TOKEN_EXPIRED'
+export const SESSION_DEAD_CODES: readonly string[] = ['AUTH_TOKEN_REVOKED', 'AUTH_REFRESH_REPLAY']
+export type UnauthorizedAction = 'refresh' | 'clear' | 'surface'
+
+/**
+ * 401 分三类处置（与管理端 `apps/admin/src/v2/api/client.ts` 同一口径，两处必须一起改）。
+ * 把 {@code AUTH_MFA_INVALID}（校验码填错，会话完好）也当成"令牌过期"去刷新重放，
+ * 会让一次输错的 MFA 码顺手清掉整条 V2 会话；{@code ACCOUNT_DISABLED} 同理。
+ */
+export function classifyUnauthorized(error: Pick<V2ApiError, 'code' | 'envelope'>): UnauthorizedAction {
+  if (!error.envelope) return 'refresh'
+  if (error.code === SESSION_EXPIRED_CODE) return 'refresh'
+  if (SESSION_DEAD_CODES.includes(error.code)) return 'clear'
+  return 'surface'
+}
+
 export class ClientUpgradeRequiredError extends V2ApiError {
   readonly minimumVersion: string
 
@@ -700,7 +717,9 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
         if (response.status === 401) {
           const error = response.error ?? toError(401, response.raw)
-          if (spec.path === REFRESH_PATH || spec.options?.anonymous || refreshedOnce) {
+          const action = classifyUnauthorized(error)
+          if (action === 'surface') throw error
+          if (action === 'clear' || spec.path === REFRESH_PATH || spec.options?.anonymous || refreshedOnce) {
             tokens.clear()
             options.onUnauthorized?.(error)
             throw error
@@ -720,7 +739,12 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
           const error = response.error
           if (error.code === WRITE_FROZEN_CODE) options.onWriteFrozen?.(error)
           lastError = error
-          const mayRetry = error.retryable && !spec.options?.skipRetry && attempt < maxAttempts - 1
+          // 4xx（429 除外）是服务端对"这一条命令"作出的裁决：重发同一份请求体不会改变结论。
+          // 骑手接单撞 409 OPTIMISTIC_LOCK_CONFLICT（服务端 envelope 里 retryable=true）时盲重试，
+          // 会把一次服务端已拒绝的状态迁移在第三次上偷偷做成；带一次性 otpCode 的高危写更不能重放。
+          // 429/5xx 才是"没处理，稍后再试"，那条幂等键保证重发不会二次提交。
+          const verdict = error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 429
+          const mayRetry = error.retryable && !verdict && !spec.options?.skipRetry && attempt < maxAttempts - 1
           if (!mayRetry) throw error
           await sleep(backoff(attempt))
           continue

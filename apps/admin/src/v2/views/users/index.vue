@@ -3,10 +3,9 @@
     <el-card>
       <template #header>
         <div class="v2-users__bar">
-          <span class="v2-users__title">用户管理（V2）</span>
-          <el-input v-model="keyword" class="v2-users__keyword" placeholder="昵称 / 脱敏手机号 / 用户 ID" clearable />
-          <!-- 认证那一枚走服务端筛选（§70：它是 student_verification 的跨表推导值，六格恒有值）。
-               keyword 仍是本地筛，所以整页的"本地筛选"口径只剩那一条，说明文字在 list.localNote 里。 -->
+          <span class="v2-users__title">{{ t('admin.v2.users.title') }}</span>
+          <el-input v-model="keyword" class="v2-users__keyword" :placeholder="t('admin.v2.users.keywordPlaceholder')" clearable />
+          <!-- 认证那一枚走服务端筛选（§70：它是 student_verification 的跨表推导值，六格恒有值）。 keyword 仍是本地筛，所以整页的"本地筛选"口径只剩那一条，说明文字在 list.localNote 里。 -->
           <el-select v-model="verificationFilter" class="v2-users__select">
             <el-option
               v-for="item in VERIFICATION_OPTIONS"
@@ -15,56 +14,56 @@
               :value="item.value"
             />
           </el-select>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-users__note">{{ list.localNote.value }}</p>
       <p class="v2-users__note">
-        跨校可见性由服务端 viewScope 决定，本页不下发任何租户入参；列表只呈现服务端回传的 tenantId。
+        {{ t('admin.v2.users.viewScopeNote') }}
       </p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-users__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-users__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-users__phase v2-users__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校可见范围内没有账号" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.users.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-users__table">
-          <el-table-column label="昵称" min-width="130">
+          <el-table-column :label="t('admin.v2.users.colNickname')" min-width="130">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).nickname) }}</template>
           </el-table-column>
-          <el-table-column label="手机号（脱敏）" min-width="130">
+          <el-table-column :label="t('admin.v2.common.colPhone')" min-width="130">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).phone) }}</template>
           </el-table-column>
-          <el-table-column label="角色" width="120">
+          <el-table-column :label="t('admin.v2.common.colRole')" width="120">
             <template #default="{ row }">{{ actorRoleText(asRow(row).role) }}</template>
           </el-table-column>
-          <el-table-column label="账号状态" width="100">
+          <el-table-column :label="t('admin.v2.users.colAccountStatus')" width="100">
             <template #default="{ row }">
               <el-tag :type="accountStatusTag(asRow(row).status)">{{ accountStatusText(asRow(row).status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="认证状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colVerification')" width="100">
             <!-- 这一格恒有值（契约 AdminUserRecord.verification 是必发项；网关那侧 coalesce 兜底），
                  所以未提交认证的人显示「未认证」而不是「未下发」——两者是不同的事实。 -->
             <template #default="{ row }">{{ verificationStatusText(asRow(row).verification) }}</template>
           </el-table-column>
-          <el-table-column label="学校（租户）" min-width="100">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="100">
             <template #default="{ row }">{{ asRow(row).tenantId }}</template>
           </el-table-column>
-          <el-table-column label="注册时间" min-width="140">
+          <el-table-column :label="t('admin.v2.users.colRegisteredAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).registeredAt) }}</template>
           </el-table-column>
-          <el-table-column label="最近活跃" min-width="140">
+          <el-table-column :label="t('admin.v2.users.colLastActive')" min-width="140">
             <template #default="{ row }">
               <span v-if="asRow(row).lastActiveAt">{{ formatRfc3339(asRow(row).lastActiveAt) }}</span>
-              <span v-else class="v2-users__absent">未下发</span>
+              <span v-else class="v2-users__absent">{{ t('admin.v2.common.notIssued') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="260" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="260" fixed="right">
             <template #default="{ row }">
               <el-tooltip :content="SELF_NOTICE" :disabled="!isSelf(asRow(row))">
                 <el-button
@@ -72,7 +71,7 @@
                   :type="asRow(row).status === 'DISABLED' ? 'success' : 'danger'"
                   :disabled="list.busy.value || isSelf(asRow(row))"
                   @click="openAction(asRow(row), asRow(row).status === 'DISABLED' ? 'ENABLE' : 'DISABLE')"
-                >{{ asRow(row).status === 'DISABLED' ? '解封' : '封禁' }}</el-button>
+                >{{ asRow(row).status === 'DISABLED' ? t('admin.v2.users.enable') : t('admin.v2.users.disable') }}</el-button>
               </el-tooltip>
               <el-tooltip
                 v-for="action in LIVE_ACTIONS"
@@ -89,7 +88,7 @@
               <el-tooltip
                 v-for="action in UNSUPPORTED_ACTIONS"
                 :key="action.action"
-                :content="action.notice ?? '服务端未装配'"
+                :content="action.notice ?? t('admin.v2.users.notAssembled')"
               >
                 <el-button size="small" disabled>{{ action.label }}</el-button>
               </el-tooltip>
@@ -98,15 +97,15 @@
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-users__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
       <p class="v2-users__dialog-fact">
-        账号 {{ activeRow?.userId }} · {{ maskedOrDash(activeRow?.nickname) }} ·
-        学校 {{ activeRow?.tenantId ?? '—' }} · 当前 {{ accountStatusText(activeRow?.status) }}
+        {{ t('admin.v2.users.dialogAccount') }} {{ activeRow?.userId }} · {{ maskedOrDash(activeRow?.nickname) }} ·
+        {{ t('admin.v2.common.colTenant') }} {{ activeRow?.tenantId ?? '—' }} · {{ t('admin.v2.ratings.dialogCurrent') }} {{ accountStatusText(activeRow?.status) }}
       </p>
       <el-alert
         v-if="activeNotice"
@@ -116,21 +115,21 @@
         :title="activeNotice"
       />
       <el-form>
-        <el-form-item label="操作理由（必填，进审计）">
-          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" placeholder="2~500 字符，说明依据；审计事实不允许空泛措辞" />
+        <el-form-item :label="t('admin.v2.orders.labelReason')">
+          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.users.reasonPlaceholder')" />
         </el-form-item>
-        <el-form-item label="MFA 校验码">
-          <el-input v-model="otpCode" maxlength="16" placeholder="本页五条已装配的动作都属高风险：必须已绑定 MFA 并填码，否则 403 AUTH_MFA_REQUIRED" />
+        <el-form-item :label="t('admin.v2.users.labelOtp')">
+          <el-input v-model="otpCode" maxlength="16" :placeholder="t('admin.v2.users.otpPlaceholder')" />
         </el-form-item>
         <p class="v2-users__dialog-note">{{ MFA_NOTICE }}</p>
       </el-form>
       <p class="v2-users__dialog-note">
-        契约的「封禁时长」字段当前服务端不参与裁决，本页不显示该输入框——封禁一律按永久处理，解除用「解封」。
+        {{ t('admin.v2.users.durationNote') }}
       </p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="confirm">确认执行</el-button>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -155,6 +154,7 @@
  * 动作请求体字段名以契约 AdminUserActionRequest 为准；幂等键由 V2 客户端生成并在重试中复用。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { actOnUser, listAdminUsers } from '../../api/admin'
 import { me } from '../../api/auth'
@@ -175,6 +175,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 type UserRow = Schemas['AdminUserRecord']
 type UserAction = Schemas['AdminUserActionRequest']['action']
+
+const { t } = useI18n()
 
 const SELF_NOTICE = capabilityNotice('POST /api/v2/admin/users#DISABLE@SELF') ?? ''
 /** 真进程复现：未绑定 MFA 的管理员执行封禁 → 403 AUTH_MFA_REQUIRED；码在同一个 30 秒步内只用一次。 */

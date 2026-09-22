@@ -11,10 +11,14 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.user.entity.School;
 import com.feige.service.domain.user.service.SchoolService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.util.List;
 
@@ -36,6 +40,16 @@ class AdminSchoolControllerCoverage2Test {
         MockitoAnnotations.openMocks(this);
         TableInfoHelper.initTableInfo(new MybatisMapperBuilderAssistant(new MybatisConfiguration(), ""), School.class);
         controller = new AdminSchoolController(schoolService);
+        // 学校注册表是平台级资源（AdminSchoolController 上的 isSuperAdmin 门禁），
+        // 这里以平台管理员身份进入，好让本类的用例继续测它们各自的分支（脱敏/校验/落库）。
+        // "校级管理员必须被挡下"由 AdminSchoolControllerTest 的三条拒绝用例专门守。
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "root", "n/a", List.of(new SimpleGrantedAuthority("ROLE_SUPER_ADMIN"))));
+    }
+
+    @AfterEach
+    void clearContext() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test

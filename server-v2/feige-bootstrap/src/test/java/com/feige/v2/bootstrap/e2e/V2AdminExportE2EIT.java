@@ -25,7 +25,7 @@ import org.springframework.test.context.DynamicPropertySource;
  * 账号数随别的用例涨跌（用 {@code >=2} 就是把断言写空）。同一类内部合用一所也不行——
  * 首跑正是因此把 2 读成了 4（见 {@link #SCHOOL_ROWS} 上的注释）。
  */
-@DisplayName("E2E 管理端导出：契约取值翻成读模型主体、PII 列核对真挡、没有读规格的一项 503 且无副作用")
+@DisplayName("E2E 管理端导出：契约取值翻成读模型主体、PII 列核对真挡、九个取值全部有读规格")
 class V2AdminExportE2EIT extends V2EndToEndFixture {
 
     /**
@@ -63,7 +63,10 @@ class V2AdminExportE2EIT extends V2EndToEndFixture {
         String jobId = ok.body().path("jobId").asText();
         Map<String, Object> row = jdbc.queryForMap("SELECT scope, state, row_count, masked_columns"
                 + " FROM admin_export_job WHERE id = ?", UuidBytes.toBytes(java.util.UUID.fromString(jobId)));
-        assertThat(row.get("scope")).as("任务行的 scope 记的是契约取值").isEqualTo("USERS");
+        // scope 存网关主体名而不是契约词：worker 重跑导出时拿它直接调 exportBatch——
+        // 存契约词的任务一进执行就是"未登记主体"（词表翻译只能发生在登记这一次）；
+        // 契约词活在回执与 filter 事实串里，两边各司其职
+        assertThat(row.get("scope")).as("任务行的 scope 记的是网关主体名").isEqualTo("user");
         assertThat(row.get("state")).isEqualTo("PENDING");
         assertThat(((Number) row.get("row_count")).intValue())
                 .as("本校真实账号数就是 2：导出的行数是遍历出来的，不是拍上去的")
@@ -99,21 +102,33 @@ class V2AdminExportE2EIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("AUDIT_LOGS 没有读规格：503 点名缺哪一层、不建任务；契约外的取值在类型上就被挡（400）")
-    void resourcesWithoutReadSpecRefuseHonestlyAndVocabularyIsTyped() {
+    @DisplayName("AUDIT_LOGS 有读规格了：漏登记审计密文列被 PII 门禁 400 逐列点名、不建任务；契约外的取值在类型上就被挡")
+    void auditLogsExportRunsThePiiGateOnRealRows() {
         seedSchool(SCHOOL_VOCABULARY, "肥哥导出丙");
         Session admin = registerAndLoginAdmin(SCHOOL_VOCABULARY);
 
-        Response unsupported = post("/api/v2/admin/exports", admin.accessToken, newKey("export"),
-                exportBody("action", "occurredAt").put("resource", "AUDIT_LOGS"));
-        assertThat(unsupported.status()).as("信封=%s", unsupported.body()).isEqualTo(503);
-        assertThat(unsupported.code()).isEqualTo("CAPABILITY_NOT_CONFIGURED");
-        assertThat(unsupported.body().path("message").asText())
-                .as("要说清缺的是哪一层，而不是回一个笼统的\"不支持\"")
-                .contains("AUDIT_LOGS");
+        // audit_log 主体真实带出两个 masked 占位列（前后值摘要密文）——故意只登记明文列，
+        // PII 门禁必须在建任务前把漏登记的两列逐一点名
+        Response missing = post("/api/v2/admin/exports", admin.accessToken, newKey("export"),
+                exportBody("action", "targetType").put("resource", "AUDIT_LOGS"));
+        assertThat(missing.status()).as("信封=%s", missing.body()).isEqualTo(400);
+        assertThat(missing.code()).isEqualTo("VALIDATION_FAILED");
+        assertThat(missing.body().path("message").asText())
+                .as("理由要逐列点名实际被脱敏却没登记的字段，否则运营无从知道该补什么")
+                .contains("before_summary_ciphertext").contains("after_summary_ciphertext");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_export_job WHERE requested_by = ?",
                 Integer.class, UuidBytes.toBytes(java.util.UUID.fromString(admin.accountId))))
-                .as("503 之后不得留下半个任务").isZero();
+                .as("被拒的提交不得留下半个任务").isZero();
+
+        // 登记齐全（含 masked 占位列）之后：AUDIT_LOGS 走完 PII 门禁建出真任务——
+        // 九个契约取值全部有读规格，503 那一档随 Agent D 整改不复存在
+        Response ok = post("/api/v2/admin/exports", admin.accessToken, newKey("export"),
+                exportBody("action", "targetType", "before_summary_ciphertext", "after_summary_ciphertext")
+                        .put("resource", "AUDIT_LOGS"));
+        assertThat(ok.status()).as("信封=%s", ok.body()).isEqualTo(202);
+        assertThat(ok.body().path("resource").asText()).isEqualTo("AUDIT_LOGS");
+        assertThat(ok.body().path("state").asText()).isEqualTo("QUEUED");
+        assertThat(auditRows(admin, "EXPORT_CREATE", "ALLOWED")).isEqualTo(1);
 
         // 服务端内部主体名不是契约取值：把它提交上来必须是 400，而不是"看起来能用"
         Response internal = post("/api/v2/admin/exports", admin.accessToken, newKey("export"),

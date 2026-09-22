@@ -3,84 +3,84 @@
     <el-card>
       <template #header>
         <div class="v2-ratings__bar">
-          <span class="v2-ratings__title">评价申诉（V2）</span>
+          <span class="v2-ratings__title">{{ t('admin.v2.ratings.title') }}</span>
           <el-select v-model="stateFilter" class="v2-ratings__select">
-            <el-option label="全部状态" value="" />
+            <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in RATING_STATE_DOMAIN" :key="value" :value="value"
                        :label="ratingStateText(value)" />
           </el-select>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-ratings__note">{{ list.localNote.value }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-ratings__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-ratings__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-ratings__phase v2-ratings__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校没有待裁决评价" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.ratings.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-ratings__table">
-          <el-table-column label="评价 ID" min-width="200">
+          <el-table-column :label="t('admin.v2.ratings.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
-          <el-table-column label="对象" min-width="150">
+          <el-table-column :label="t('admin.v2.common.colTarget')" min-width="150">
             <template #default="{ row }">{{ asRow(row).targetType }} / {{ shortId(asRow(row).targetId) }}</template>
           </el-table-column>
-          <el-table-column label="评分" width="90">
+          <el-table-column :label="t('admin.v2.ratings.colScore')" width="90">
             <template #default="{ row }">{{ formatBps(asRow(row).scoreBps, 1000) }}</template>
           </el-table-column>
-          <el-table-column label="正文" min-width="160">
+          <el-table-column :label="t('admin.v2.common.colBody')" min-width="160">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).comment) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="110">
+          <el-table-column :label="t('admin.v2.common.colState')" width="110">
             <template #default="{ row }">
               <el-tag :type="ratingStateTag(asRow(row).state)">{{ ratingStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="申诉" width="110">
+          <el-table-column :label="t('admin.v2.ratings.colAppeal')" width="110">
             <template #default="{ row }">
               <span v-if="asRow(row).appealState">{{ ratingAppealStateText(asRow(row).appealState) }}</span>
-              <span v-else class="v2-ratings__absent">未下发</span>
+              <span v-else class="v2-ratings__absent">{{ t('admin.v2.common.notIssued') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="创建时间" min-width="140">
+          <el-table-column :label="t('admin.v2.common.colCreatedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="200" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="200" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" type="danger" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'REMOVED')">隐藏</el-button>
-              <el-button size="small" type="success" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'UPHELD')">恢复</el-button>
+              <el-button size="small" type="danger" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'REMOVED')">{{ t('admin.v2.ratings.hide') }}</el-button>
+              <el-button size="small" type="success" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'UPHELD')">{{ t('admin.v2.ratings.restore') }}</el-button>
               <el-tooltip :content="EDIT_NOTICE">
-                <el-button size="small" disabled>改写</el-button>
+                <el-button size="small" disabled>{{ t('admin.v2.ratings.rewrite') }}</el-button>
               </el-tooltip>
             </template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-ratings__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
       <p class="v2-ratings__dialog-fact">
-        评价 {{ activeRow?.id }} · 评分 {{ formatBps(activeRow?.scoreBps, 1000) }} · 当前 {{ ratingStateText(activeRow?.state) }}
+        {{ t('admin.v2.ratings.dialogRating') }} {{ activeRow?.id }} · {{ t('admin.v2.ratings.dialogScore') }} {{ formatBps(activeRow?.scoreBps, 1000) }} · {{ t('admin.v2.ratings.dialogCurrent') }} {{ ratingStateText(activeRow?.state) }}
       </p>
       <el-form>
-        <el-form-item label="裁决依据（必填）">
-          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" placeholder="2~500 字符：申诉材料与实际体验的核对结论" />
+        <el-form-item :label="t('admin.v2.ratings.labelReason')">
+          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.ratings.reasonPlaceholder')" />
         </el-form-item>
       </el-form>
       <p class="v2-ratings__dialog-note">{{ EDIT_NOTICE }}</p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="confirm">提交裁决</el-button>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.ratings.submitVerdict') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -97,6 +97,7 @@
  * 评分是 `scoreBps = 评分×1000` 的整数，展示走 formatBps，禁止浮点参与。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { listRatings, moderateRating } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
@@ -116,6 +117,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 type RatingRow = Schemas['Rating']
 type Verdict = Schemas['RatingModerationRequest']['verdict']
+
+const { t } = useI18n()
 
 const EDIT_NOTICE = capabilityNotice('POST /api/v2/admin/ratings#EDITED') ?? ''
 

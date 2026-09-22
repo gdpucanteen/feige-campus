@@ -193,6 +193,12 @@ public final class ReactionApplicationService {
 
     private void notifyOwner(SocialCommandContext ctx, Facts facts, ReactionKind kind, PublicId targetId,
                              ReactionTargetType targetType) {
+        if (kind == ReactionKind.FAVORITE) {
+            // 收藏不通知作者（口径见 actionOf 的注释）。这里必须**先跳过再算 action**：
+            // actionOf 对 FAVORITE 是"抛错"而不是"返回 null"，先算就会让"收藏别人的内容"
+            // 整笔事务回滚并对外报 400——收藏自己的能成、收藏别人的必失败，正是这个顺序错误。
+            return;
+        }
         if (facts.ownerId() == null || facts.ownerId().equals(ctx.actorId())) {
             return;
         }

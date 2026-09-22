@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
@@ -203,6 +204,16 @@ public class PaymentApplicationService {
         payee.requireCurrency(command.amount().currency());
 
         String scopedKey = command.idempotencyKey().scopedTo(command.userId(), "create-payment");
+        // 已完成重放的快路径（W2-E2E-P0-3）：find 是无锁快照读，命中已完成即直接重放，
+        // 不去排占有行的行锁。真库同键风暴里，重试者若重新排队，会在锁链尾部反复超时
+        // （1205/1213）直到守卫预算耗尽——快路径让每次重试都廉价退出，锁链单调排空。
+        // 未命中/未完成照常走 reserve：唯一键竞争仍是"恰好一张订单"的最终裁决。
+        Optional<IdempotentCommandRepository.CommandRecord> decided = idempotency.find(scopedKey);
+        if (decided.isPresent() && decided.get().completed()) {
+            decided.get().requireSameRequest(command.requestDigest());
+            PaymentOrder prior = orders.requireById(PublicId.parse(decided.get().resultRef()));
+            return new CreatePaymentResult(prior.orderId(), prior.state(), true, null);
+        }
         IdempotentCommandRepository.CommandRecord reserved =
                 idempotency.reserve(scopedKey, command.userId(), command.requestDigest(), now);
         if (!reserved.createdThisCall()) {

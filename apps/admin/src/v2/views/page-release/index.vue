@@ -3,85 +3,85 @@
     <el-card>
       <template #header>
         <div class="v2-pages__bar">
-          <span class="v2-pages__title">页面模板发布（V2）</span>
+          <span class="v2-pages__title">{{ t('admin.v2.pageRelease.title') }}</span>
           <el-select v-model="stateFilter" class="v2-pages__select">
-            <el-option label="全部状态" value="" />
+            <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in PAGE_STATE_DOMAIN" :key="value" :value="value"
                        :label="releaseStateText(value)" />
           </el-select>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-pages__note">{{ list.localNote.value }}</p>
       <p class="v2-pages__note">
-        发布/回滚是异步生效：202 只代表发布单受理，实际状态由 page.releaseRequested 事件驱动，
-        停在「受理中/渲染中」是正常中间态，不是失败。
+        {{ t('admin.v2.pageRelease.asyncNote') }}
       </p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-pages__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-pages__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-pages__phase v2-pages__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校没有页面模板" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.pageRelease.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-pages__table">
-          <el-table-column label="模板 ID" min-width="200">
+          <el-table-column :label="t('admin.v2.pageRelease.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
-          <el-table-column label="标识（key）" min-width="140">
+          <el-table-column :label="t('admin.v2.pageRelease.colKey')" min-width="140">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).key) }}</template>
           </el-table-column>
-          <el-table-column label="名称" min-width="120">
+          <el-table-column :label="t('admin.v2.common.colName')" min-width="120">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).name) }}</template>
           </el-table-column>
-          <el-table-column label="当前修订" width="100">
+          <el-table-column :label="t('admin.v2.pageRelease.colRevision')" width="100">
             <template #default="{ row }">v{{ asRow(row).version }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="releaseStateTag(asRow(row).state)">{{ releaseStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="发布时间" min-width="140">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).publishedAt) || '未发布' }}</template>
+          <el-table-column :label="t('admin.v2.announcements.colPublishedAt')" min-width="140">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).publishedAt) || t('admin.v2.common.notPublished') }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="230" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="230" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" type="primary" :disabled="list.busy.value" @click="openAction(asRow(row), 'PUBLISH')">发布</el-button>
-              <el-button size="small" type="warning" :disabled="list.busy.value" @click="openAction(asRow(row), 'ROLLBACK')">回滚</el-button>
-              <el-tooltip content="页面下线走渲染 worker 回收，服务端没有同步用例入口（恒 503）">
-                <el-button size="small" disabled>下线</el-button>
+              <el-button size="small" type="primary" :disabled="list.busy.value" @click="openAction(asRow(row), 'PUBLISH')">{{ t('admin.v2.pageRelease.publish') }}</el-button>
+              <el-button size="small" type="warning" :disabled="list.busy.value" @click="openAction(asRow(row), 'ROLLBACK')">{{ t('admin.v2.pageRelease.rollback') }}</el-button>
+              <el-button size="small" type="danger" :disabled="list.busy.value" @click="openAction(asRow(row), 'OFFLINE')">{{ t('admin.v2.pageRelease.offline') }}</el-button>
+              <el-tooltip :content="t('admin.v2.pageRelease.offlineNotice')">
+                <el-button size="small" disabled>{{ t('admin.v2.pageRelease.offline') }}</el-button>
               </el-tooltip>
             </template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-pages__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
       <p class="v2-pages__dialog-fact">
-        模板 {{ activeRow?.key }}（{{ activeRow?.id }}）· 当前 v{{ activeRow?.version }} ·
-        乐观锁版本由列表行原样回填，不一致服务端返回 409
+        {{ t('admin.v2.pageRelease.dialogTemplate') }} {{ activeRow?.key }}（{{ activeRow?.id }}）· {{ t('admin.v2.ratings.dialogCurrent') }} v{{ activeRow?.version }} ·
+        {{ t('admin.v2.pageRelease.dialogLockNote') }}
       </p>
       <el-form>
         <el-form-item :label="targetLabel">
-          <el-input v-model="targetVersion" placeholder="修订号（整数）" />
+          <el-input v-model="targetVersion" :placeholder="t('admin.v2.pageRelease.revisionPlaceholder')" />
         </el-form-item>
-        <el-form-item label="说明（可选，≤500 字）">
+        <el-form-item :label="t('admin.v2.pageRelease.labelReason')">
           <el-input v-model="reason" type="textarea" :rows="2" maxlength="500" />
         </el-form-item>
       </el-form>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="confirm">提交发布单</el-button>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.pageRelease.submitRelease') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -95,9 +95,12 @@
  * 但服务端 `releasePage` 两条都要求：缺 targetVersion → 400，缺 expectedVersion → 400。
  * 所以本页把两者都设为必填（比契约严、比服务端宽），并把行里的 `version` 当作
  * expectedVersion 原样回填；行缺 version 时 fail-closed 拦住操作，而不是发一次必然 400 的请求。
- * OFFLINE 显式 503（`page.offline` 无同步入口）⇒ 按钮禁用并给理由。
+ * OFFLINE 已装配（`PagePublisher#offline`）：下线的是当前线上版本，服务端只要求
+ * expectedVersion；表单把行上的 version 原样回填成目标修订（服务端对 OFFLINE 不读该分量，
+ * 请求仍合法）。下线动作落 operation_audit（PAGE_OFFLINE）。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { listPages, releasePage } from '../../api/admin'
 import { capabilityNotice, pageActionKey } from '../shared/capability'
@@ -109,6 +112,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 type PageRow = Schemas['PageTemplate']
 type PageAction = Schemas['PageReleaseRequest']['action']
+
+const { t } = useI18n()
 
 const stateFilter = ref<'' | Schemas['AdminPageState']>('')
 
@@ -131,8 +136,16 @@ const activeAction = ref<PageAction | null>(null)
 const targetVersion = ref('')
 const reason = ref('')
 
-const dialogTitle = computed(() => (activeAction.value === 'ROLLBACK' ? '回滚页面版本（V2）' : '发布页面版本（V2）'))
-const targetLabel = computed(() => (activeAction.value === 'ROLLBACK' ? '回滚到的修订号（必填）' : '要发布的修订号（必填）'))
+const dialogTitle = computed(() => {
+  if (activeAction.value === 'ROLLBACK') return '回滚页面版本（V2）'
+  if (activeAction.value === 'OFFLINE') return '下线页面（V2）'
+  return '发布页面版本（V2）'
+})
+const targetLabel = computed(() => {
+  if (activeAction.value === 'ROLLBACK') return '回滚到的修订号（必填）'
+  if (activeAction.value === 'OFFLINE') return '模板当前版本（只读回填，下线不按它选目标）'
+  return '要发布的修订号（必填）'
+})
 
 function openAction(row: PageRow, action: PageAction): void {
   const blocked = capabilityNotice(pageActionKey(action))

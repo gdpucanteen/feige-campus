@@ -153,3 +153,112 @@ tests:
             exp_annotations:
               runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
               summary: 'feige.v2.search.dlq 有 2 条滞留死信'
+
+  # ---------- 供应商适配器：outcome 计数器（熔断/失败速率） ----------
+  # sms 在 t=4 出现一次 +3 的 circuit_open 增量；clamav 全程 +40/min 持续 fail
+  # （稳态 rate≈0.53~0.67/s，前 10m 窗口欠采样被外推惩罚压到 0.47，9m 才首次越界）；
+  # s3 是对照组（ok 为主 + 偶发 fail 1/min ⇒ rate≈0.02/s，不得触发失败速率告警）。
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_adapter_calls_total{component="sms",operation="send",outcome="circuit_open"}'
+        values: '0 0 0 0 3 3 3 3 3 3 3 3 3 3 3 3'
+      - series: 'feige_v2_adapter_calls_total{component="clamav",operation="scan",outcome="fail"}'
+        values: '0 0 40 80 120 160 200 240 280 320 360 400 440 480 520 560'
+      - series: 'feige_v2_adapter_calls_total{component="s3",operation="put",outcome="ok"}'
+        values: '0+10x15'
+      - series: 'feige_v2_adapter_calls_total{component="s3",operation="put",outcome="fail"}'
+        values: '0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15'
+    alert_rule_test:
+      # 熔断：t=4 起有增量，5m 窗口内 increase>0 自 5m 持续到 7m（8m 起窗口滑过增量归零）；
+      # for: 1m ⇒ 6m 起活跃，7m 仍在响。exp_labels 是完整标签集：increase 保留 component/operation/outcome
+      - eval_time: 7m
+        alertname: V2AdapterCircuitOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: sms
+              operation: send
+              outcome: circuit_open
+            exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+              summary: 'sms/send 熔断器打开，5 分钟内出现 circuit_open 快速失败'
+              description: '供应商适配器 sms 的熔断器已打开，期间 send 调用被快速失败而不再真实下发。先确认是否瞬时抖动（5 分钟窗口滑过会自动消退），若持续打开或与失败速率告警同时出现，按该组件的降级预案处理。'
+      # 失败速率：clamav 自 9m 起持续 >0.5/s，for: 5m ⇒ 14m 起活跃（promtool 对 for 取严格大于，
+      # activeAt+for 当拍不判活跃，故 eval 落在 15m 留足余量）。
+      # exp_alerts 是全量断言 ⇒ s3（≈0.02/s）不在列表里本身就是「偶发失败不触发」的侧证
+      - eval_time: 15m
+        alertname: V2AdapterFailRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: clamav
+            exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+              summary: 'clamav 适配器失败速率超过 0.5 次/秒（10 分钟窗口）'
+              description: '供应商适配器 clamav 持续失败（10 分钟窗口平均 ≥0.5 次/秒，约每 10 分钟 300 次，远超偶发抖动量级），判定为该依赖实质不可用。按 clamav 的凭据/配额/网络连通性逐项排查，必要时启用降级开关。'
+
+  # ---------- 供应商适配器：失败占比（低流量高占比）+ timer 平均时延 ----------
+  # push 每分钟 3 fail : 7 ok ⇒ 占比恒为 0.3（分子分母同窗口同采样，外推因子相消，断言稳定）；
+  # 前段总流量 <0.1/s 被 clamp_min 垫底，占比 2m 才首越 0.2。绝对速率仅 0.05/s、
+  # 远低于 V2AdapterFailRateHigh 阈值 ⇒ 正好证明占比口径补的是绝对速率的盲区。
+  # elasticsearch timer：sum +60/min、count +6/min ⇒ 平均时延恒为 10s（前段同理被 clamp 推迟）。
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_adapter_calls_total{component="push",operation="send",outcome="fail"}'
+        values: '0+3x15'
+      - series: 'feige_v2_adapter_calls_total{component="push",operation="send",outcome="ok"}'
+        values: '0+7x15'
+      - series: 'feige_v2_adapter_latency_seconds_count{component="elasticsearch",operation="search"}'
+        values: '0+6x15'
+      - series: 'feige_v2_adapter_latency_seconds_sum{component="elasticsearch",operation="search"}'
+        values: '0+60x15'
+    alert_rule_test:
+      # 占比自 2m 起成立，for: 10m ⇒ 13m 必然活跃（对 for 取严格大于，落在 13m 留 1 拍余量）
+      - eval_time: 13m
+        alertname: V2AdapterFailureRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: push
+            exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+              summary: 'push 适配器失败占比超过 20%（持续 10 分钟）'
+              description: '5 分钟窗口内 push 的 fail 调用占全部调用（ok/retry/fail/circuit_open）两成以上。占比口径与绝对失败速率互补：夜间低流量下的整体不可用只有占比能发现；分母已用 clamp_min(0.1/s) 抑制低流量虚高。'
+      # 平均时延自 3m 起成立（>5s），for: 10m ⇒ 14m 活跃
+      - eval_time: 14m
+        alertname: V2AdapterLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: elasticsearch
+            exp_annotations:
+              runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+              summary: 'elasticsearch 适配器平均时延超过 5 秒（持续 10 分钟）'
+              description: '5 分钟窗口内 elasticsearch 的平均时延（_sum/_count 加权）超过 5 秒，正常水位为亚秒~2 秒。平均 5 秒说明大量请求逼近超时预算，会拖垮调用方线程池；先查该组件供应商侧的限流/降速公告，再评估是否调小超时或降级。'
+
+  # ---------- 供应商适配器：正常流量不得触发任何一条 ----------
+  # ok 为主 + 少量 retry（retry 不进任何分子）+ 平均时延 0.5s（sum +3/min、count +6/min）。
+  # for 最长的规则是 10m ⇒ 观察到 13m 仍须全静默。
+  - interval: 1m
+    input_series:
+      - series: 'feige_v2_adapter_calls_total{component="elasticsearch",operation="search",outcome="ok"}'
+        values: '0+10x13'
+      - series: 'feige_v2_adapter_calls_total{component="elasticsearch",operation="search",outcome="retry"}'
+        values: '0 0 0 0 1 1 1 1 1 1 1 1 1 1'
+      - series: 'feige_v2_adapter_latency_seconds_count{component="elasticsearch",operation="search"}'
+        values: '0+6x13'
+      - series: 'feige_v2_adapter_latency_seconds_sum{component="elasticsearch",operation="search"}'
+        values: '0+3x13'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: V2AdapterCircuitOpen
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: V2AdapterFailRateHigh
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: V2AdapterFailureRatioHigh
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: V2AdapterLatencyHigh
+        exp_alerts: []

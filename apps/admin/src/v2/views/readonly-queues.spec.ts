@@ -1,6 +1,7 @@
 /**
- * 板块 / 活动两页的测试：这两条写路径恒 503，所以页面只允许"读 + 按住新建"。
- * 用例钉的是：不出现可用提交入口、可选事实显示「未下发」、本地筛选有口径说明。
+ * 板块 / 活动两页的测试（Agent D 整改后）：两条写路径已装配（BoardApplicationService /
+ * ActivityApplicationService），页面提供"读 + 新建"。用例钉的是：建单表单的本地校验、
+ * 成功与失败路径、可选事实显示「未下发」、本地筛选有口径说明。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -23,15 +24,18 @@ vi.mock('../api/admin', () => mockAdminApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
+// 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 
 function board(overrides: Partial<BoardRow> = {}): BoardRow {
-  return { id: ID, tenantId: '101', name: '失物招领', sortIndex: 10, state: 'PUBLISHED', ...overrides } as BoardRow
+  return { id: ID, tenantId: '101', name: '失物招领', sortIndex: 10, state: 'ACTIVE', ...overrides } as BoardRow
 }
 
 function activity(overrides: Partial<ActivityRow> = {}): ActivityRow {
   return {
-    id: ID, tenantId: '101', title: '开学市集', state: 'PUBLISHED',
+    id: ID, tenantId: '101', title: '开学市集', state: 'OPEN',
     startsAt: '2026-09-01T01:00:00Z', endsAt: '2026-09-01T09:00:00Z', ...overrides,
   } as ActivityRow
 }
@@ -50,11 +54,10 @@ beforeEach(() => {
 })
 
 describe('板块列表页（V2）', () => {
-  it('首屏只带 cursor/limit，并显示"新建未装配"的理由', async () => {
+  it('首屏只带 cursor/limit，新建走表单而不是能力禁用', async () => {
     const wrapper = await mountPage('./boards/index.vue')
     expect(mockAdminApi.listBoards).toHaveBeenCalledWith({ limit: 20 })
-    expect(wrapper.text()).toContain('BoardApplicationService 未落地')
-    expect(wrapper.vm.CREATE_NOTICE).not.toBe('')
+    expect(wrapper.vm.CREATE_NOTICE).toBeUndefined()
     wrapper.unmount()
   })
 
@@ -88,39 +91,82 @@ describe('板块列表页（V2）', () => {
     const wrapper = await mountPage('./boards/index.vue')
     expect(wrapper.vm.list.phase.value).toBe('error')
     expect(wrapper.vm.list.errorText.value).toContain('未登记的 subjectType')
-    // 真进程复现：这条列表路由自己就必然 500（投影引用 board.created_at），重试不会改变结果
-    expect(wrapper.vm.LIST_NOTICE).toContain('board.created_at')
-    expect(wrapper.text()).toContain('必然 500')
+    wrapper.unmount()
+  })
+
+  it('建板块：slug 非法被本地校验拦下，不打服务端', async () => {
+    const wrapper = await mountPage('./boards/index.vue')
+    wrapper.vm.openCreate()
+    wrapper.vm.createForm.name = '跳蚤市场'
+    wrapper.vm.createForm.slug = 'Flea Market!'
+    await wrapper.vm.submitCreate()
+    expect(mockAdminApi.createBoard).not.toHaveBeenCalled()
+    expect(wrapper.vm.createError).toContain('slug')
+    wrapper.unmount()
+  })
+
+  it('建板块成功：契约体只带 name/slug/requiresVerification/sortIndex，成功后刷新列表', async () => {
+    mockAdminApi.createBoard.mockResolvedValue(board({ name: '跳蚤市场', slug: 'flea-market', state: 'ACTIVE' }))
+    const wrapper = await mountPage('./boards/index.vue')
+    const before = mockAdminApi.listBoards.mock.calls.length
+    wrapper.vm.openCreate()
+    wrapper.vm.createForm.name = '跳蚤市场'
+    wrapper.vm.createForm.slug = 'flea-market'
+    wrapper.vm.createForm.requiresVerification = true
+    wrapper.vm.createForm.sortIndex = 3
+    await wrapper.vm.submitCreate()
+    expect(mockAdminApi.createBoard).toHaveBeenCalledWith({
+      name: '跳蚤市场',
+      slug: 'flea-market',
+      requiresVerification: true,
+      sortIndex: 3,
+    })
+    expect(mockAdminApi.createBoard.mock.calls[0][0], 'description 无列，表单不发该字段')
+      .not.toHaveProperty('description')
+    expect(mockAdminApi.listBoards.mock.calls.length, '建单成功后重拉列表').toBe(before + 1)
+    expect(wrapper.vm.createVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('建板块重复 slug：服务端 409 通过 describeActionFailure 呈现，不假成功', async () => {
+    mockAdminApi.createBoard.mockRejectedValue(new V2ApiError({
+      code: 'CONFLICT', number: 10_003, httpStatus: 409, message: '同校下已存在同 slug 板块: flea-market',
+      traceId: 'tr-2', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage('./boards/index.vue')
+    wrapper.vm.openCreate()
+    wrapper.vm.createForm.name = '跳蚤市场'
+    wrapper.vm.createForm.slug = 'flea-market'
+    await wrapper.vm.submitCreate()
+    expect(wrapper.vm.createVisible).toBe(true)
+    expect(wrapper.vm.createError).toContain('flea-market')
     wrapper.unmount()
   })
 })
 
 describe('活动列表页（V2）', () => {
-  it('首屏带契约 state 参数并显示"新建未装配"的理由', async () => {
+  it('首屏带契约 state 参数', async () => {
     const wrapper = await mountPage('./activities/index.vue')
     expect(mockAdminApi.listActivities).toHaveBeenCalledWith({ state: undefined, limit: 20 })
-    expect(wrapper.text()).toContain('活动管理用例尚未装配')
     wrapper.unmount()
   })
 
   it('票价 0 是"免费"的事实，与「未下发」区分', async () => {
     const wrapper = await mountPage('./activities/index.vue')
-    // ElTable 桩用自己的假行渲染插槽，列内容只能在 vm 上断言
     expect(wrapper.vm.ticketText(activity({ ticketAmountMinor: 0 }))).toBe('免费')
     expect(wrapper.vm.ticketText(activity({ ticketAmountMinor: 3000, currency: 'CNY' }))).toBe('¥30.00')
     expect(wrapper.vm.ticketText(activity({ ticketAmountMinor: undefined }))).toBe('未下发')
     wrapper.unmount()
   })
 
-  it('活动列表同样必然 500：错误态要点名结构性缺陷，而不是让人反复重试', async () => {
+  it('读失败进 error 态并透出服务端码', async () => {
     mockAdminApi.listActivities.mockRejectedValueOnce(new V2ApiError({
       code: 'INTERNAL_ERROR', number: 10_004, httpStatus: 500, message: '服务内部错误',
       traceId: 'tr-7', retryable: false, details: {}, envelope: true,
     }))
     const wrapper = await mountPage('./activities/index.vue')
     expect(wrapper.vm.list.phase.value).toBe('error')
-    expect(wrapper.vm.LIST_NOTICE).toContain('activity.created_at')
-    expect(wrapper.text()).toContain('必然 500')
+    expect(wrapper.vm.list.errorText.value).toContain('服务内部错误')
     wrapper.unmount()
   })
 
@@ -139,6 +185,37 @@ describe('活动列表页（V2）', () => {
     expect(mockAdminApi.listActivities.mock.calls.length, '换筛选必须重新打一次服务端').toBe(before + 1)
     expect(mockAdminApi.listActivities).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'DRAFT' }))
     expect(wrapper.vm.list.rows.value, '页面再筛一次就会把"服务端没筛"这件事永远藏住').toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('建活动：起期在过去被本地校验拦下（服务端同样拒绝，双重防线）', async () => {
+    const wrapper = await mountPage('./activities/index.vue')
+    wrapper.vm.openCreate()
+    wrapper.vm.createForm.title = '过期活动'
+    wrapper.vm.createForm.startsAt = '2020-01-01T00:00:00Z'
+    wrapper.vm.createForm.endsAt = '2020-01-02T00:00:00Z'
+    await wrapper.vm.submitCreate()
+    expect(mockAdminApi.createActivity).not.toHaveBeenCalled()
+    expect(wrapper.vm.createError).toContain('未来')
+    wrapper.unmount()
+  })
+
+  it('建活动成功：不带 location/coverMediaId（无列），票价 0 也原样提交（免费是事实）', async () => {
+    mockAdminApi.createActivity.mockResolvedValue(activity({ title: '社团之夜', state: 'OPEN' }))
+    const wrapper = await mountPage('./activities/index.vue')
+    wrapper.vm.openCreate()
+    wrapper.vm.createForm.title = '社团之夜'
+    wrapper.vm.createForm.capacity = 100
+    wrapper.vm.createForm.ticketAmountMinor = 0
+    wrapper.vm.createForm.startsAt = '2026-10-01T12:00:00Z'
+    wrapper.vm.createForm.endsAt = '2026-10-01T18:00:00Z'
+    await wrapper.vm.submitCreate()
+    const body = mockAdminApi.createActivity.mock.calls[0][0]
+    expect(body.title).toBe('社团之夜')
+    expect(body.ticketAmountMinor).toBe(0)
+    expect(body).not.toHaveProperty('location')
+    expect(body).not.toHaveProperty('coverMediaId')
+    expect(wrapper.vm.createVisible).toBe(false)
     wrapper.unmount()
   })
 })

@@ -47,6 +47,12 @@ public final class SearchIndexMirrorHandler {
 
     public String onIndexUpsert(DomainEventEnvelope<?> envelope) throws SearchPort.SearchUnavailableException {
         PublicId contentId = contentIdOf(envelope);
+        // 与兄弟入口同一条降级纪律（W8-E2E-P0-8 的缺口）：无 ES 出厂形态下"可重试"永远等不来 ES，
+        // 只会把每次发布的原件刷进 broker 死信（x-delivery-limit 到数直投 dlq，台账无行不可重放）。
+        // 镜像即真值：记账跳过索引写，ES 回归后由 IndexBuildRun 全量重建。
+        if (!portReachable()) {
+            return "index-upsert:degraded-mirror-only:" + contentId.value();
+        }
         Optional<SearchDocument> document = mirror.find(contentId);
         if (document.isPresent()) {
             port.indexBatch(readAlias, List.of(document.get()));

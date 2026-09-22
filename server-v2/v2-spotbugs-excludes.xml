@@ -48,8 +48,18 @@
     </Match>
     <Match>
         <!-- 无状态安全过滤器与响应 DTO：字段是 Spring 单例（服务/Mapper）或 .toList() 出来的不可变清单。
-             2026-09-19 核对 web.security 两个过滤器的构造注入、web.rest.AuthController 及其 SessionListView。 -->
-        <Class name="~com\.feige\.v2\.web\.(security|rest)\..*"/>
+             2026-09-19 核对 web.security 两个过滤器的构造注入、web.rest.AuthController 及其 SessionListView。
+             2026-09-22 P0-1 实时交付面并入同一口径（ws 三个类）：握手拦截器/帧处理器/WS 注册配置与
+             rest/realtime 两个流式控制器持有的字段全部是 Spring 单例协作者
+             （DM 服务、认证服务、V2RealtimeJson、ObjectMapper），无业务可变状态；
+             V2RealtimeJson（web.config）同理，逐类点名而非通配 *.config.*。 -->
+        <Class name="~com\.feige\.v2\.web\.(security|rest|ws)\..*"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 2026-09-22：实时通道帧编解码集中点（P0-1），构造注入 Spring 容器的 ObjectMapper 单例；
+             逐类点名，理由与上条一致。 -->
+        <Class name="com.feige.v2.web.config.V2RealtimeJson"/>
         <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
     <Match>

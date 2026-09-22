@@ -3,67 +3,67 @@
     <el-card>
       <template #header>
         <div class="v2-announcements__bar">
-          <span class="v2-announcements__title">公告管理（V2）</span>
+          <span class="v2-announcements__title">{{ t('admin.v2.announcements.title') }}</span>
           <el-select v-model="stateFilter" class="v2-announcements__select">
-            <el-option label="全部状态" value="" />
+            <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in ANNOUNCEMENT_STATE_DOMAIN" :key="value" :value="value"
                        :label="releaseStateText(value)" />
           </el-select>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
-          <el-button type="primary" :disabled="list.busy.value" @click="openCreate">新建并发布</el-button>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button type="primary" :disabled="list.busy.value" @click="openCreate">{{ t('admin.v2.announcements.createAndPublish') }}</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-announcements__note">{{ list.localNote.value }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-announcements__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-announcements__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-announcements__phase v2-announcements__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校还没有公告" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.announcements.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-announcements__table">
-          <el-table-column label="公告 ID" min-width="200">
+          <el-table-column :label="t('admin.v2.announcements.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
-          <el-table-column label="标题" min-width="180">
+          <el-table-column :label="t('admin.v2.common.colTitle')" min-width="180">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).title) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="releaseStateTag(asRow(row).state)">{{ releaseStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="正文" min-width="120">
+          <el-table-column :label="t('admin.v2.common.colBody')" min-width="120">
             <template #default="{ row }">
-              <span v-if="asRow(row).body">已下发</span>
-              <span v-else class="v2-announcements__absent">列表不下发正文</span>
+              <span v-if="asRow(row).body">{{ t('admin.v2.announcements.bodyPresent') }}</span>
+              <span v-else class="v2-announcements__absent">{{ t('admin.v2.announcements.bodyAbsent') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="受众" width="100">
+          <el-table-column :label="t('admin.v2.announcements.colAudience')" width="100">
             <template #default="{ row }">
               <span v-if="asRow(row).audience">{{ asRow(row).audience }}</span>
-              <span v-else class="v2-announcements__absent">未下发</span>
+              <span v-else class="v2-announcements__absent">{{ t('admin.v2.common.notIssued') }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="发布时间" min-width="140">
+          <el-table-column :label="t('admin.v2.announcements.colPublishedAt')" min-width="140">
             <!-- 草稿没有发布时刻（事实列本就是 NULL，契约 §76 起也不再声称必发）：读成"未发布"而不是空白 -->
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).publishedAt) || '未发布' }}</template>
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).publishedAt) || t('admin.v2.common.notPublished') }}</template>
           </el-table-column>
-          <el-table-column label="下线时间" min-width="140">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).offlineAt) || '未设定' }}</template>
+          <el-table-column :label="t('admin.v2.announcements.colOfflineAt')" min-width="140">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).offlineAt) || t('admin.v2.common.notSet') }}</template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-announcements__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" title="新建公告（V2）" width="560px">
+    <el-dialog v-model="dialogVisible" :title="t('admin.v2.announcements.dialogTitle')" width="560px">
       <el-alert
         class="v2-announcements__alert"
         type="info"
@@ -77,26 +77,26 @@
         :title="DEDUPE_NOTICE"
       />
       <el-form>
-        <el-form-item label="标题（必填，≤120 字）">
+        <el-form-item :label="t('admin.v2.announcements.labelTitle')">
           <el-input v-model="form.title" maxlength="120" show-word-limit />
         </el-form-item>
-        <el-form-item label="正文（必填）">
+        <el-form-item :label="t('admin.v2.announcements.labelBody')">
           <el-input v-model="form.body" type="textarea" :rows="4" maxlength="4000" />
         </el-form-item>
-        <el-form-item label="下线时刻（可选，RFC3339 带时区）">
-          <el-input v-model="form.offlineAt" placeholder="例如 2026-10-01T16:00:00Z；留空表示不自动下线" />
+        <el-form-item :label="t('admin.v2.announcements.labelOfflineAt')">
+          <el-input v-model="form.offlineAt" :placeholder="t('admin.v2.announcements.offlinePlaceholder')" />
         </el-form-item>
-        <el-form-item label="立即发布">
+        <el-form-item :label="t('admin.v2.announcements.labelPublishNow')">
           <el-switch v-model="form.publishImmediately" />
         </el-form-item>
       </el-form>
       <p class="v2-announcements__dialog-note">
-        关掉「立即发布」只会落一条草稿事实；受众与板块定向当前没有投递落点，本页固定发送 ALL。
+        {{ t('admin.v2.announcements.dialogNote') }}
       </p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ form.publishImmediately ? '发布' : '存为草稿' }}</el-button>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ form.publishImmediately ? t('admin.v2.announcements.publish') : t('admin.v2.announcements.saveDraft') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -114,6 +114,7 @@
  *  - 列表不返回正文（Admin 侧只按标题巡检），因此这里显示"列表不下发正文"而不是空白。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { createAnnouncement, listAnnouncements } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
@@ -124,6 +125,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 
 type Schemas = components['schemas']
 type AnnouncementRow = Schemas['Announcement']
+
+const { t } = useI18n()
 
 const AUDIENCE_NOTICE = capabilityNotice('POST /api/v2/admin/announcements#audience') ?? ''
 const DEDUPE_NOTICE = capabilityNotice('POST /api/v2/admin/announcements#Idempotency-Key') ?? ''

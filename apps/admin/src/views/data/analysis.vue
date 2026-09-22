@@ -99,7 +99,25 @@ use([CanvasRenderer, BarChart, LineChart, GridComponent, TooltipComponent, Legen
 
 const loading = ref(false)
 const days = ref(7)
-const stats = reactive<Record<string, number>>({})
+/**
+ * 与 AdminDashboardServiceImpl 往 map 里 put 的键一一对应。
+ * 原来这里是 Record<string, number> —— 读一个不存在的键（曾经写的 totalContents）
+ * 在 tsc 与 vitest 两边都不报错，卡片就静默显示 0；换成具名键后打错即编译失败。
+ */
+type DashboardStats = {
+  dau: number
+  todayPosts: number
+  todayComments: number
+  todayRevenue: string
+  totalUsers: number
+  totalPosts: number
+  totalComments: number
+  todayNewUsers: number
+  pendingReviewContents: number
+  pendingInforms: number
+  manualReviewQueueDepth: number
+}
+const stats = reactive<Partial<DashboardStats>>({})
 const trend = reactive<{ dates: string[]; posts: number[]; comments: number[]; newUsers: number[] }>({
   dates: [], posts: [], comments: [], newUsers: [],
 })
@@ -128,7 +146,7 @@ const loadData = async () => {
 
 const statCards = computed(() => [
   { title: t('总用户数'), value: stats.totalUsers || 0 },
-  { title: t('总帖子数'), value: stats.totalContents || 0 },
+  { title: t('总帖子数'), value: stats.totalPosts || 0 },
   { title: t('总评论数'), value: stats.totalComments || 0 },
   { title: t('今日新增用户'), value: stats.todayNewUsers || 0 },
 ])

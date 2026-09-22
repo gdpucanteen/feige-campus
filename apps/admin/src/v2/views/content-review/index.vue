@@ -3,65 +3,64 @@
     <el-card>
       <template #header>
         <div class="v2-content-review__bar">
-          <span class="v2-content-review__title">内容审核与处置（V2）</span>
+          <span class="v2-content-review__title">{{ t('admin.v2.contentReview.title') }}</span>
           <el-select v-model="stateFilter" class="v2-content-review__select">
-            <el-option label="全部状态" value="" />
+            <el-option :label="t('admin.v2.common.allStates')" value="" />
             <el-option v-for="value in CONTENT_STATE_DOMAIN" :key="value" :value="value"
                        :label="contentStateText(value)" />
           </el-select>
-          <el-checkbox v-model="reviewOnly">只看送审队列</el-checkbox>
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
+          <el-checkbox v-model="reviewOnly">{{ t('admin.v2.contentReview.reviewOnly') }}</el-checkbox>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-content-review__note">{{ list.localNote.value }}</p>
       <p class="v2-content-review__note">
-        租户上下文取 V2 会话，本页不下发任何 schoolId；跨校可见性由服务端 viewScope 决定，
-        列表只呈现服务端回传的 tenantId / tenantName。
+        {{ t('admin.v2.contentReview.tenantNote') }}
       </p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-content-review__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-content-review__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-content-review__phase v2-content-review__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前可见范围内没有内容" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.contentReview.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-content-review__table">
-          <el-table-column label="内容 ID" min-width="200">
+          <el-table-column :label="t('admin.v2.contentReview.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).contentId }}</template>
           </el-table-column>
-          <el-table-column label="类型" width="90">
+          <el-table-column :label="t('admin.v2.contentReview.colKind')" width="90">
             <template #default="{ row }">{{ contentKindText(asRow(row).kind) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="150">
+          <el-table-column :label="t('admin.v2.common.colState')" width="150">
             <template #default="{ row }">
               <el-tag :type="contentStateTag(asRow(row).state)">{{ contentStateText(asRow(row).state) }}</el-tag>
               <!-- 置顶/折叠是标志位不是状态：不显示出来的话，「折叠」与「取消折叠」两枚按钮摆在一起就是猜 -->
               <span class="v2-content-review__flags">{{ flagText(asRow(row)) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="标题" min-width="150">
+          <el-table-column :label="t('admin.v2.common.colTitle')" min-width="150">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).title) }}</template>
           </el-table-column>
-          <el-table-column label="作者" min-width="150">
+          <el-table-column :label="t('admin.v2.contentReview.colAuthor')" min-width="150">
             <!-- 作者快照来自身份侧：handle 拿不到时显示账号 ID 前缀，不猜昵称 -->
             <template #default="{ row }">{{ authorText(asRow(row)) }}</template>
           </el-table-column>
-          <el-table-column label="认证" width="90">
+          <el-table-column :label="t('admin.v2.contentReview.colVerification')" width="90">
             <template #default="{ row }">{{ verificationStatusText(asRow(row).author?.verification) }}</template>
           </el-table-column>
-          <el-table-column label="学校（租户）" min-width="120">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="120">
             <template #default="{ row }">{{ asRow(row).tenantName ?? asRow(row).tenantId }}</template>
           </el-table-column>
-          <el-table-column label="被举报" width="80">
-            <template #default="{ row }">{{ asRow(row).reportedCount ?? '未下发' }}</template>
+          <el-table-column :label="t('admin.v2.contentReview.colReported')" width="80">
+            <template #default="{ row }">{{ asRow(row).reportedCount ?? t('admin.v2.common.notIssued') }}</template>
           </el-table-column>
-          <el-table-column label="送审时间" min-width="140">
-            <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) || '未记录' }}</template>
+          <el-table-column :label="t('admin.v2.contentReview.colSubmittedAt')" min-width="140">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) || t('admin.v2.common.notRecorded') }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="320" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="320" fixed="right">
             <template #default="{ row }">
               <el-button
                 v-for="action in actionsFor(asRow(row))"
@@ -71,35 +70,34 @@
                 :disabled="list.busy.value"
                 @click="openAction(asRow(row), action)"
               >{{ ACTION_LABEL[action] }}</el-button>
-              <span v-if="actionsFor(asRow(row)).length === 0" class="v2-content-review__noop">无可用操作</span>
+              <span v-if="actionsFor(asRow(row)).length === 0" class="v2-content-review__noop">{{ t('admin.v2.contentReview.noAction') }}</span>
             </template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-content-review__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
       <p class="v2-content-review__dialog-fact">
-        内容 {{ activeRow?.contentId }} · {{ contentStateText(activeRow?.state) }} ·
-        送审 {{ formatRfc3339(activeRow?.submittedAt) || '未记录' }}
+        {{ t('admin.v2.contentReview.dialogContent') }} {{ activeRow?.contentId }} · {{ contentStateText(activeRow?.state) }} ·
+        {{ t('admin.v2.contentReview.dialogSubmitted') }} {{ formatRfc3339(activeRow?.submittedAt) || t('admin.v2.common.notRecorded') }}
       </p>
       <el-form>
-        <el-form-item label="审核说明（必填，进审计）">
-          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" placeholder="2~500 字符：依据与取证编号" />
+        <el-form-item :label="t('admin.v2.contentReview.labelReason')">
+          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.contentReview.reasonPlaceholder')" />
         </el-form-item>
       </el-form>
       <p class="v2-content-review__dialog-note">
-        notifyAuthor {{ NOTIFY_NOTICE || '服务端已消费' }}；补齐落点后这里要换成真开关，不是留着这句话。
-        通过/拒绝会写入审核流水，其余六个动作走内容域的治理迁移。
+        notifyAuthor {{ NOTIFY_NOTICE || t('admin.v2.contentReview.notifyConsumed') }}；{{ t('admin.v2.contentReview.dialogNote') }}
       </p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="confirm">确认执行</el-button>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.contentReview.confirmAction') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -124,6 +122,7 @@
  *    字段仍按可缺失处理 ⇒ 缺失时文案如实标注"未回填"。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { listAdminContents, moderateContent } from '../../api/admin'
 import { capabilityNotice } from '../shared/capability'
@@ -144,6 +143,8 @@ type Schemas = components['schemas']
 type ContentRow = Schemas['AdminContentRecord']
 type ContentAction = Schemas['AdminContentModerationRequest']['action']
 type ContentListFilter = { state?: Schemas['AdminContentState']; reviewOnly?: boolean }
+
+const { t } = useI18n()
 
 const ACTION_LABEL: Record<ContentAction, string> = {
   APPROVE: '通过',

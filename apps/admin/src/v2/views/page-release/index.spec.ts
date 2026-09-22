@@ -22,6 +22,9 @@ vi.mock('../../api/admin', () => mockAdminApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
+// 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const PAGE_ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 
 function row(overrides: Partial<PageRow> = {}): PageRow {
@@ -139,12 +142,11 @@ describe('页面模板发布页（V2）', () => {
     wrapper.unmount()
   })
 
-  it('下线动作恒 503：理由来自能力登记表', async () => {
+  it('下线动作已装配：打开弹窗并回填当前版本（服务端只要求 expectedVersion）', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.dialogVisible).toBe(false)
     wrapper.vm.openAction(row(), 'OFFLINE')
-    expect(wrapper.vm.dialogVisible).toBe(false)
-    expect(mockElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('渲染 worker'))
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(wrapper.vm.activeAction).toBe('OFFLINE')
     wrapper.unmount()
   })
 

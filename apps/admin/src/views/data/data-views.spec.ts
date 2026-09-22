@@ -60,7 +60,7 @@ vi.mock('element-plus/es/locale/lang/ja', () => ({ default: { name: 'ja' } }))
 describe('data/analysis.vue 深度测试', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetDashboardStats.mockResolvedValue({ totalUsers: 100, totalContents: 500, totalComments: 1000, todayNewUsers: 10 })
+    mockGetDashboardStats.mockResolvedValue({ totalUsers: 100, totalPosts: 500, totalComments: 1000, todayNewUsers: 10 })
     mockGetDashboardTrend.mockResolvedValue({
       dates: ['2026-01-01', '2026-01-02'],
       posts: [5, 8],
@@ -81,7 +81,7 @@ describe('data/analysis.vue 深度测试', () => {
     expect(mockGetDashboardStats).toHaveBeenCalled()
     expect(mockGetDashboardTrend).toHaveBeenCalledWith(7)
     expect(w.vm.stats.totalUsers).toBe(100)
-    expect(w.vm.stats.totalContents).toBe(500)
+    expect(w.vm.stats.totalPosts).toBe(500)
     expect(w.vm.stats.totalComments).toBe(1000)
     expect(w.vm.stats.todayNewUsers).toBe(10)
     w.unmount()

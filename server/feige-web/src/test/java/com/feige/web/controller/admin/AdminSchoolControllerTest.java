@@ -6,12 +6,17 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.user.entity.School;
 import com.feige.service.domain.user.service.SchoolService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
 
@@ -33,6 +38,68 @@ class AdminSchoolControllerTest extends AdminTestBase {
 
     @InjectMocks
     private AdminSchoolController controller;
+
+    /**
+     * 建/改/删学校现在是**平台管理员专属**（见下面的权限档用例）。默认以平台管理员身份登录，
+     * 让上面这批既有用例继续测它们本来的分支（白名单拷贝/参数校验/不存在），
+     * 而不是被新门禁一律挡在 FORBIDDEN 上变成假绿。
+     */
+    @BeforeEach
+    void loginAsPlatformAdmin() {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "root", "n/a", List.of(new SimpleGrantedAuthority("ROLE_SUPER_ADMIN"))));
+    }
+
+    @AfterEach
+    void clearContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    // ==================== 权限档：学校注册表 ====================
+
+    /** 校级管理员同样是 ROLE_ADMIN（登录只签发这一个角色），但没有 schoolId=0 那一格。 */
+    private void loginAsSchoolAdmin() {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                "sch-admin", "n/a", List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+    }
+
+    private School forgedBody() {
+        School input = new School();
+        input.setSchoolName("冒牌校名");
+        input.setAppId("wx-hijacked");
+        input.setAppSecret("hijacked-app-secret");
+        return input;
+    }
+
+    @Test
+    @DisplayName("校级管理员不得创建学校")
+    void schoolAdminCannotCreate() {
+        loginAsSchoolAdmin();
+        CommonResult<School> result = controller.create(forgedBody());
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), result.getCode());
+        verify(schoolService, never()).save(any(School.class));
+    }
+
+    @Test
+    @DisplayName("校级管理员不得改他校——appSecret 是白名单里的客户端可写字段")
+    void schoolAdminCannotUpdateOtherSchool() {
+        loginAsSchoolAdmin();
+        CommonResult<Void> result = controller.update(9, forgedBody());
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), result.getCode());
+        // 门禁必须在读库之前：连"这所学校存不存在"都不该回答给越权调用者
+        verify(schoolService, never()).getById(anyInt());
+        verify(schoolService, never()).updateById(any(School.class));
+    }
+
+
+    @Test
+    @DisplayName("校级管理员不得删校（删一所＝整校不可用）")
+    void schoolAdminCannotDelete() {
+        loginAsSchoolAdmin();
+        CommonResult<Void> result = controller.delete(9);
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), result.getCode());
+        verify(schoolService, never()).removeById(anyInt());
+    }
 
     // ==================== list ====================
 

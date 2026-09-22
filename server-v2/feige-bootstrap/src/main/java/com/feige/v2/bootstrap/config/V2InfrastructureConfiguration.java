@@ -251,18 +251,21 @@ public class V2InfrastructureConfiguration {
 
     /**
      * 事件传输：{@code feige.v2.events.transport} 二选一。
-     * {@code memory} 仅供本地/单机（投递即视为成功，重启即丢，见 {@link InMemoryEventTransport}）；
-     * {@code rabbit} 走持久化 + mandatory 的 {@link RabbitEventPublisher}，多副本/生产必选。
+     * {@code memory} 仅供本地/单机（投递即视为成功，重启即丢，见 {@link InMemoryEventTransport}；
+     * 生产/多副本由 {@code V2ProductionCapabilityGuard} 拒绝）；
+     * {@code rabbit} 走持久化 + mandatory + publisher confirm 的 {@link RabbitEventPublisher}，
+     * 多副本/生产必选——confirm 超时/未确认按可重试失败交给 outbox 退避重投。
      * 未知取值直接让上下文刷新失败——静默落到 memory 会把生产事件悄悄吞掉。
      */
     @Bean
     EventTransport eventTransport(@Value("${feige.v2.events.transport:memory}") String transport,
+                                  @Value("${feige.v2.events.rabbit.confirm-timeout:5s}") java.time.Duration confirmTimeout,
                                   ObjectProvider<RabbitTemplate> rabbitTemplate,
                                   JacksonEventCodec codec) {
         String mode = transport == null ? "" : transport.trim().toLowerCase(Locale.ROOT);
         return switch (mode) {
             case "memory" -> new InMemoryEventTransport();
-            case "rabbit" -> new RabbitEventPublisher(rabbitTemplate.getObject(), codec);
+            case "rabbit" -> new RabbitEventPublisher(rabbitTemplate.getObject(), codec, confirmTimeout);
             default -> throw new IllegalArgumentException(
                     "feige.v2.events.transport 只支持 memory|rabbit，实际: " + transport);
         };

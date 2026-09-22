@@ -23,6 +23,9 @@ vi.mock('../../api/admin', () => mockAdminApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
+// 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 const ID = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001'
 
 function row(overrides: Partial<FeedbackRow> = {}): FeedbackRow {

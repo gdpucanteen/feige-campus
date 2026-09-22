@@ -526,6 +526,9 @@ public final class AiApplicationService {
 
     /** 用量分页（领域事实 + hasMore；cursor 编解码归交付层）。 */
     public record AiUsagePage(List<AiUsageRecord> items, boolean hasMore) {
+        public AiUsagePage {
+            items = List.copyOf(items); // EI_EXPOSE_REP: 分页事实不可变快照，调用方事后改写不得影响已下发页
+        }
     }
 
     /**

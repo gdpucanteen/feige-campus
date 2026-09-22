@@ -3,47 +3,42 @@
     <el-card>
       <template #header>
         <div class="v2-boards__bar">
-          <span class="v2-boards__title">板块（V2）</span>
-          <el-input v-model="nameFilter" class="v2-boards__name" placeholder="板块名本地过滤" clearable />
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
-          <el-tooltip :content="CREATE_NOTICE">
-            <el-button type="primary" disabled>新建板块</el-button>
-          </el-tooltip>
+          <span class="v2-boards__title">{{ t('admin.v2.boards.title') }}</span>
+          <el-input v-model="nameFilter" class="v2-boards__name" :placeholder="t('admin.v2.boards.nameFilterPlaceholder')" clearable />
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button type="primary" :disabled="list.busy.value" @click="openCreate">{{ t('admin.v2.boards.create') }}</el-button>
         </div>
       </template>
 
-      <p class="v2-boards__note">{{ CREATE_NOTICE }}</p>
       <p v-if="list.localNote.value" class="v2-boards__note">{{ list.localNote.value }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-boards__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-boards__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-boards__phase v2-boards__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <!-- 真进程复现：这条列表路由在任何已提交 schema 上都必然 500，重试不会改变结果 -->
-        <p v-if="LIST_NOTICE" class="v2-boards__note">{{ LIST_NOTICE }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校还没有板块" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.boards.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-boards__table">
-          <el-table-column label="板块 ID" min-width="200">
+          <el-table-column :label="t('admin.v2.boards.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
-          <el-table-column label="名称" min-width="140">
+          <el-table-column :label="t('admin.v2.common.colName')" min-width="140">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).name) }}</template>
           </el-table-column>
-          <el-table-column label="排序" width="90">
+          <el-table-column :label="t('admin.v2.boards.colSort')" width="90">
             <template #default="{ row }">{{ asRow(row).sortIndex }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="releaseStateTag(asRow(row).state)">{{ releaseStateText(asRow(row).state) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="学校（租户）" min-width="100">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="100">
             <template #default="{ row }">{{ asRow(row).tenantId ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="需认证 / 标识 / 说明" min-width="160">
+          <el-table-column :label="t('admin.v2.boards.colExtras')" min-width="160">
             <template #default="{ row }">
               <!-- 服务端行视图只有 id/tenantId/name/state/sortIndex：这三项没有事实源，如实显示未下发 -->
               {{ optional(asRow(row).requiresVerification) }} · {{ optional(asRow(row).slug) }} · {{ optional(asRow(row).description) }}
@@ -52,28 +47,52 @@
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-boards__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
+
+    <el-dialog v-model="createVisible" :title="t('admin.v2.boards.create')" width="520px">
+      <el-form>
+        <el-form-item :label="t('admin.v2.boards.labelName')" required>
+          <el-input v-model="createForm.name" maxlength="32" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.boards.labelSlug')" required>
+          <el-input v-model="createForm.slug" maxlength="32" placeholder="flea-market" />
+          <p class="v2-boards__hint">{{ t('admin.v2.boards.slugHint') }}</p>
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.boards.labelRequiresVerification')">
+          <el-switch v-model="createForm.requiresVerification" />
+        </el-form-item>
+        <el-form-item :label="t('admin.v2.boards.labelSortIndex')">
+          <el-input-number v-model="createForm.sortIndex" :min="0" :max="10000" />
+        </el-form-item>
+      </el-form>
+      <p class="v2-boards__hint">{{ t('admin.v2.boards.descriptionGapNote') }}</p>
+      <p v-if="createError" class="v2-boards__error">{{ createError }}</p>
+
+      <template #footer>
+        <el-button :disabled="list.busy.value" @click="createVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="submitCreate">{{ t('admin.v2.boards.create') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * V2 平行实现：板块列表（Admin 端）。
+ * V2 平行实现：板块列表 + 新建（Admin 端）。
  *
- * 只读一页是有意的：`POST /api/v2/admin/boards` 恒返回 503 CAPABILITY_NOT_CONFIGURED
- * （BoardApplicationService 未落地，出处登记在 shared/capability.ts），
- * 建了表单就等于挂一个必然失败的按钮。契约里的 slug/description/requiresVerification
- * 在管理端行视图里没有对应列，页面显示「未下发」而不是补默认值。
- *
- * 真进程冒烟（2026-09-20）补一条：`GET /api/v2/admin/boards` 自己也是必然 500
- * （投影引用 board.created_at，schema 里没有这一列），所以本页在修好之前只会停在错误态。
+ * `POST /api/v2/admin/boards` 已装配（BoardApplicationService）：slug 是唯一键 code 的来源，
+ * 重复 slug 服务端 409，表单不发 description（board 表没有这一列，服务端对非空值 400，
+ * 能力登记表 `POST /api/v2/admin/boards#description` 记录了这格缺口）。
+ * 建单落 operation_audit（BOARD_CREATE），与订单强操作同一套留痕。
  */
 import { onMounted, ref } from 'vue'
-import { listBoards } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
+import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
+import { createBoard, listBoards } from '../../api/admin'
+import { describeActionFailure } from '../shared/errors'
 import { maskedOrDash, releaseStateTag, releaseStateText } from '../shared/format'
 import { useCursorList } from '../shared/useCursorList'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -81,8 +100,7 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 type BoardRow = Schemas['Board']
 
-const CREATE_NOTICE = capabilityNotice('POST /api/v2/admin/boards') ?? ''
-const LIST_NOTICE = capabilityNotice('GET /api/v2/admin/boards') ?? ''
+const { t } = useI18n()
 
 const nameFilter = ref('')
 
@@ -101,7 +119,46 @@ function optional(value: unknown): string {
   return value === undefined || value === null || value === '' ? '未下发' : String(value)
 }
 
-defineExpose({ list, nameFilter, optional, CREATE_NOTICE, LIST_NOTICE })
+const createVisible = ref(false)
+const createError = ref('')
+const createForm = ref({ name: '', slug: '', requiresVerification: false, sortIndex: 0 })
+
+function openCreate(): void {
+  createError.value = ''
+  createForm.value = { name: '', slug: '', requiresVerification: false, sortIndex: 0 }
+  createVisible.value = true
+}
+
+async function submitCreate(): Promise<void> {
+  if (list.phase.value === 'submitting') return
+  const name = createForm.value.name.trim()
+  const slug = createForm.value.slug.trim()
+  if (name === '' || name.length > 32) {
+    createError.value = '板块名称必填且不超过 32 个字符'
+    return
+  }
+  if (!/^[a-z0-9-]{1,32}$/.test(slug)) {
+    createError.value = 'slug 只允许小写字母、数字与连字符（1~32 个字符）'
+    return
+  }
+  createError.value = ''
+  const body: Schemas['BoardCreateRequest'] = {
+    name,
+    slug,
+    requiresVerification: createForm.value.requiresVerification,
+    sortIndex: createForm.value.sortIndex,
+  }
+  const result = await list.runAction(() => createBoard(body))
+  if (!result.ok) {
+    createError.value = describeActionFailure(result.cause)
+    return
+  }
+  createVisible.value = false
+  ElMessage.success(`板块「${result.value.name}」已创建`)
+  await list.reload()
+}
+
+defineExpose({ list, nameFilter, optional, openCreate, submitCreate, createVisible, createError, createForm })
 
 onMounted(() => {
   void list.reload()
@@ -125,6 +182,11 @@ onMounted(() => {
   color: #646a73;
   font-size: 12px;
 }
+.v2-boards__hint {
+  margin: 4px 0 0;
+  color: #646a73;
+  font-size: 12px;
+}
 .v2-boards__phase {
   padding: 48px 0;
   text-align: center;
@@ -137,5 +199,10 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   padding-top: 12px;
+}
+.v2-boards__error {
+  margin: 8px 0 0;
+  color: #d03050;
+  font-size: 13px;
 }
 </style>

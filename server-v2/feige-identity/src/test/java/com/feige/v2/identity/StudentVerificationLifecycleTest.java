@@ -327,6 +327,24 @@ class StudentVerificationLifecycleTest {
     }
 
     @Test
+    @DisplayName("内容版主改不了学校准入策略：MFA 那道 isAdmin() 是四角色并集，不能当授权用")
+    void moderatorCannotChangeAccessPolicy() {
+        // 契约 adminUpdateSchoolAccessPolicy 的 x-roles 只有 SCHOOL_ADMIN/PLATFORM_ADMIN，
+        // 而原先整条链上唯一的管理员判定是 requireSecondFactor 内的 isAdmin()（=administrative()，
+        // 含 MODERATOR 与 FINANCE_OPERATOR）。这里版主**没有**绑定 MFA：缺角色门禁时他拿到的是
+        // AUTH_MFA_REQUIRED，有门禁才轮到 ACCESS_DENIED——所以这条断言专门盯着"角色判定在参数与
+        // 二次因子之前"。撤销认证走的是同一行门禁（revoke() 第一句）。
+        harness.register("mod", SCHOOL_A);
+        LoginResult plainMod = harness.login("mod");
+        harness.promoteRole(plainMod.accountId(), SCHOOL_A, ActorRole.MODERATOR);
+        LoginResult moderator = harness.login("mod"); // 提升后重登，拿带新角色的 JWT
+        assertRejected(ErrorCode.ACCESS_DENIED, () -> harness.services.verifications().changePolicy(
+                harness.authenticate(moderator).tenant(), harness.context(moderator).context(),
+                new ChangePolicyCommand(SCHOOL_A, SchoolAccessPolicyMode.VERIFIED_ONLY, true, "版主改策略",
+                        IdentityHarness.VALID_OTP)));
+    }
+
+    @Test
     @DisplayName("学号明文只在 HMAC 端口出现一次，不进事件、审计与认证记录")
     void studentNumberPlaintextNeverLeaks() {
         enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);

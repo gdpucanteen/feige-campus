@@ -3,12 +3,14 @@ package com.feige.v2.web.error;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
@@ -112,6 +114,33 @@ class RestErrorHandlerTest {
                 .andExpect(jsonPath("$.details").isEmpty());
     }
 
+    @Test
+    @DisplayName("可重试 409（锁/CAS 争用）带 Retry-After，客户端可带同一把键重放")
+    void retryableConflictCarriesRetryAfter() throws Exception {
+        mvc.perform(get("/v2-probe/thing").param("failWith", "contention"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("OPTIMISTIC_LOCK_CONFLICT"))
+                .andExpect(jsonPath("$.retryable").value(true))
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "1"));
+    }
+
+    @Test
+    @DisplayName("不可重试的 409（幂等键复用）不带 Retry-After")
+    void nonRetryableConflictHasNoRetryAfter() throws Exception {
+        mvc.perform(get("/v2-probe/thing").param("failWith", "reused"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENT_KEY_REUSED"))
+                .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
+    }
+
+    @Test
+    @DisplayName("500 即使标记 retryable 也不发 Retry-After：什么时候会好没有答案")
+    void internalErrorHasNoRetryAfter() throws Exception {
+        mvc.perform(get("/v2-probe/thing").param("failWith", "boom"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(header().doesNotExist(HttpHeaders.RETRY_AFTER));
+    }
+
     @RestController
     static final class ProbeController {
 
@@ -124,6 +153,13 @@ class RestErrorHandlerTest {
             if ("boom".equals(failWith)) {
                 // 消息里刻意放"表名 + 他校主键"，用来证明兜底不会把它带进响应体。
                 throw new IllegalStateException("ledger_entry account=01a0b8c0 tenant_id=202 余额对不上");
+            }
+            if ("contention".equals(failWith)) {
+                // P0-3：锁/CAS 争用类失败的可重试出口——死锁重试预算耗尽时资金侧抛的就是它。
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("资金事务在数据库锁争用下重试 5 次仍未成功");
+            }
+            if ("reused".equals(failWith)) {
+                throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
             }
             return ResponseEntity.ok("limit=" + limit);
         }

@@ -136,6 +136,15 @@ public class RefundApplicationService {
         }
 
         String scopedKey = command.idempotencyKey().scopedTo(command.requestedBy(), "create-refund");
+        // 已完成重放的快路径：与充值下单同款（见 PaymentApplicationService）——
+        // 重复退款/并发重试不再排队等占有行锁，锁链由此单调排空。
+        Optional<IdempotentCommandRepository.CommandRecord> decided = idempotency.find(scopedKey);
+        if (decided.isPresent() && decided.get().completed()) {
+            decided.get().requireSameRequest(command.requestDigest());
+            RefundOrder prior = refunds.requireById(PublicId.parse(decided.get().resultRef()));
+            return new RefundResult(prior.refundId(), prior.paymentOrderId(), prior.state(), prior.amount(),
+                    true, prior.compensationCaseId(), prior.channelRefundId());
+        }
         IdempotentCommandRepository.CommandRecord reserved =
                 idempotency.reserve(scopedKey, command.requestedBy(), command.requestDigest(), now);
         if (!reserved.createdThisCall()) {

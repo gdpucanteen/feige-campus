@@ -90,10 +90,26 @@ public class V2IdentityConfiguration {
     }
 
     /**
-     * 未接入对象存储时的默认实现：显式拒绝而不是静默受理。
-     * 接入真实 OSS 后用 {@code @Primary} 适配器覆盖本 Bean，并把这里删掉。
+     * 认证材料端口：对象存储已接入（{@code feige.v2.storage.enabled=true}）时注册 S3 真实现
+     * ——stage=预签名 PUT、seal=封存标记、signForRead 要求已封存且 ACL 版本随封存变化；
+     * 未接入时注册拒绝式桩（显式 503 而不是静默受理）。任何环境恰好一个 Bean。
      */
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.storage", name = "enabled", havingValue = "true")
+    VerificationEvidencePort s3VerificationEvidencePort(
+            com.feige.v2.platform.port.BlobStorageGateway blobStorageGateway) {
+        if (!(blobStorageGateway instanceof com.feige.v2.infrastructure.storage.S3BlobStorageAdapter s3)) {
+            throw new IllegalStateException(
+                    "认证材料存储依赖 S3 兼容对象存储，当前 BlobStorageGateway 是: "
+                            + blobStorageGateway.getClass().getName());
+        }
+        return new com.feige.v2.infrastructure.storage.S3VerificationEvidenceAdapter(s3);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.storage", name = "enabled", havingValue = "false", matchIfMissing = true)
     VerificationEvidencePort verificationEvidencePort() {
         return new com.feige.v2.infrastructure.storage.UnconfiguredVerificationEvidenceAdapter();
     }

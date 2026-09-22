@@ -290,6 +290,13 @@ public class SecondhandSettlementService {
         }
     }
 
+    // @Lazy: SecondhandServiceImpl 反过来字段注入本服务（settlementService），
+    // 这是一个字段期环；Boot 3.x 默认 allow-circular-references=false 时直接起不来，
+    // 而即便放开开关，SecondhandServiceImpl 会以"未增强(raw)"形态先注进
+    // SecondHandChatServiceImpl，随后才被 @Transactional 织成代理 —— Spring 判定
+    // "其他 bean 用到的不是最终版本"，仍拒绝启动（真进程实测两条错误）。
+    // 只在这一侧挂懒代理即可断环，不改变任何调用语义。
+    @org.springframework.context.annotation.Lazy
     @Autowired(required = false)
     private com.feige.service.domain.trade.service.SecondhandService secondhandServiceRef;
 

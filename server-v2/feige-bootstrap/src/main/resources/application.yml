@@ -52,6 +52,11 @@ spring:
     port: ${RABBIT_PORT:5672}
     username: ${RABBIT_USER:feige}
     password: ${RABBITMQ_PASSWORD:}
+    # publisher confirm（correlated）：RabbitEventPublisher.send 阻塞等待 broker 确认，
+    # nack/超时转可重试 TransportException 交 outbox 退避重投——"已发布"从此等于
+    # "quorum 多数副本已持久化"，不再等于"已写进 socket"。
+    publisher-confirm-type: correlated
+    publisher-returns: true
     listener:
       simple:
         # 下面四项由 V2 事件消费容器读取（容器由自动装配的 rabbitListenerContainerFactory 造，
@@ -146,6 +151,8 @@ feige:
         notify: feige.v2.notify.queue
         search: feige.v2.search.queue
         job: feige.v2.job.queue
+      rabbit:
+        confirm-timeout: ${RABBIT_CONFIRM_TIMEOUT:5s}        # 单条事件等待 broker confirm 的上限；超时=结果未知，可重试
     payment:
       # 这一组键名必须与 V2MoneyConfiguration.V2WechatPayProperties 逐字对应：
       # @ConfigurationProperties 默认忽略未知键，写错一个名字不会报错，只会静默拿到 null/false——
@@ -179,6 +186,55 @@ feige:
       password: ${ES_PASSWORD:}
       trust-all: ${HTTP_SSL_INSECURE:false}                  # 仅开发；生产必须配 trustStore
       index-prefix: feige_v2_content
+      connect-timeout: ${ES_CONNECT_TIMEOUT:2s}
+      read-timeout: ${ES_READ_TIMEOUT:5s}
+    # ===== 外部能力真适配器（Agent B / P0-2）。enabled=false 时装配拒绝式桩（fail-closed），
+    # ===== enabled=true 时必填参数缺一即启动失败；生产能力矩阵（feige.v2.capabilities）在
+    # ===== prod/staging 逐项校验，任何能力仍是桩即拒绝启动。
+    storage:
+      enabled: ${OSS_ENABLED:false}                          # S3 兼容对象存储（MinIO/AWS/阿里云 OSS 兼容端点）
+      endpoint: ${OSS_ENDPOINT:}
+      region: ${OSS_REGION:us-east-1}
+      bucket: ${OSS_BUCKET:}
+      access-key: ${OSS_ACCESS_KEY:}
+      secret-key: ${OSS_SECRET_KEY:}
+      connect-timeout: ${OSS_CONNECT_TIMEOUT:2s}
+      read-timeout: ${OSS_READ_TIMEOUT:10s}
+    virus-scan:
+      enabled: ${VIRUS_SCAN_ENABLED:false}                   # ClamAV clamd（INET 模式）
+      host: ${CLAMAV_HOST:127.0.0.1}
+      port: ${CLAMAV_PORT:3310}
+      connect-timeout: ${CLAMAV_CONNECT_TIMEOUT:2s}
+      read-timeout: ${CLAMAV_READ_TIMEOUT:30s}
+    ai:
+      enabled: ${AI_GATEWAY_ENABLED:false}                   # OpenAI 兼容 SSE 流式网关
+      base-url: ${AI_GATEWAY_BASE_URL:}
+      api-key: ${AI_GATEWAY_API_KEY:}
+      model: ${AI_GATEWAY_MODEL:}
+      connect-timeout: ${AI_GATEWAY_CONNECT_TIMEOUT:3s}
+      read-timeout: ${AI_GATEWAY_READ_TIMEOUT:60s}
+    notification:
+      sms:
+        enabled: ${SMS_ENABLED:false}                        # HTTP 短信网关（供应商端点注入）
+        endpoint: ${SMS_ENDPOINT:}
+        auth-header-name: ${SMS_AUTH_HEADER:Authorization}
+        auth-header-value: ${SMS_AUTH_TOKEN:}
+        connect-timeout: ${SMS_CONNECT_TIMEOUT:2s}
+        read-timeout: ${SMS_READ_TIMEOUT:5s}
+      push:
+        enabled: ${PUSH_ENABLED:false}                       # HTTP 推送网关（供应商端点注入）
+        endpoint: ${PUSH_ENDPOINT:}
+        auth-header-name: ${PUSH_AUTH_HEADER:Authorization}
+        auth-header-value: ${PUSH_AUTH_TOKEN:}
+        connect-timeout: ${PUSH_CONNECT_TIMEOUT:2s}
+        read-timeout: ${PUSH_READ_TIMEOUT:5s}
+      websocket:
+        enabled: ${WS_NOTIFY_ENABLED:false}                  # WS 渠道经 Redis pub/sub 跨副本扇出
+    capabilities:
+      # 生产能力矩阵：留空=按 profile 推断（prod/staging 强制）；required 留空=全部必需。
+      # 仅允许显式降档（如本地诊断），生产部署清单不得出现 FEIGE_V2_CAPABILITY_ENFORCE=false。
+      enforce: ${FEIGE_V2_CAPABILITY_ENFORCE:}
+      required: ${FEIGE_V2_REQUIRED_CAPABILITIES:}
     release:
       minimum-client-version: ${MIN_CLIENT_VERSION:2.0.0}    # 低于此版本返回 426 CLIENT_UPGRADE_REQUIRED
       write-frozen: ${V2_WRITE_FROZEN:false}                  # 切换窗口冻结写入的总开关
@@ -228,6 +284,10 @@ feige:
   v2:
     search:
       enabled: ${ES_ENABLED:true}
+    capabilities:
+      # staging 是生产切换的彩排场：能力矩阵与 transport 纪律必须与 prod 同强度
+      enforce: ${FEIGE_V2_CAPABILITY_ENFORCE:true}
+      required: ${FEIGE_V2_REQUIRED_CAPABILITIES:}
 
 ---
 spring:
@@ -241,6 +301,11 @@ feige:
     # 回调当前的把关是平台证书验签（未配置即 503，报文不进收件箱），见台账登记。
     security:
       require-mfa-for-admin: true
+    capabilities:
+      # P0-4a：生产缺少必需能力直接拒绝启动；EVENTS_TRANSPORT!=rabbit 亦同。
+      # 这两行只允许通过环境变量整体覆盖，生产部署清单不得出现 enforce=false。
+      enforce: ${FEIGE_V2_CAPABILITY_ENFORCE:true}
+      required: ${FEIGE_V2_REQUIRED_CAPABILITIES:}
 management:
   endpoint:
     health:

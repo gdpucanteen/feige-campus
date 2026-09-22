@@ -455,11 +455,11 @@ class AdminReadModelIT {
      * {@code USERS}，读模型只认 {@code user}，于是九个契约取值全部 400。交付层现在有一张映射表，
      * 而映射表会不会再次失效，取决于<b>读模型今天到底登记了哪些主体</b>——那正是
      * {@link JooqAdminReadGateway#subjectTypes()} 在说的话。所以这里让它自己回答：
-     * 五个"声称读得到"的必须逐个命中真注册表，四个"声称读不到"的必须真的不在里面。
-     * 任何人改名、删主体或新增一个可导出主体，这条用例都会立刻要求更新映射表。
+     * 九个契约取值（Agent D 整改后 PAYMENTS/LEDGER/VERIFICATIONS/AUDIT_LOGS 也已接进读模型）
+     * 必须逐个命中真注册表。任何人改名、删主体或新增一个可导出主体，这条用例都会立刻要求更新映射表。
      */
     @Test
-    @DisplayName("导出的契约取值映射必须逐个落在真注册表上：读得到的命中，读不到的确实不存在")
+    @DisplayName("导出的契约取值映射必须逐个落在真注册表上：九个取值读得到的全部命中")
     void exportResourceMappingTracksTheRealSubjectRegistry() {
         Set<String> subjects = read.subjectTypes();
         Map<V2AdminOperationController.ExportResource, String> mapped = Map.of(
@@ -467,24 +467,17 @@ class AdminReadModelIT {
                 V2AdminOperationController.ExportResource.USERS, "user",
                 V2AdminOperationController.ExportResource.ORDERS, "order",
                 V2AdminOperationController.ExportResource.RATINGS, "rating",
-                V2AdminOperationController.ExportResource.FEEDBACK, "feedback");
+                V2AdminOperationController.ExportResource.FEEDBACK, "feedback",
+                V2AdminOperationController.ExportResource.PAYMENTS, "payment",
+                V2AdminOperationController.ExportResource.LEDGER, "ledger",
+                V2AdminOperationController.ExportResource.VERIFICATIONS, "verification",
+                V2AdminOperationController.ExportResource.AUDIT_LOGS, "audit_log");
         mapped.forEach((resource, expectedSubject) -> {
-            assertThat(resource.requireSubjectType()).as("契约 %s 应翻成 %s", resource, expectedSubject)
+            assertThat(resource.subjectType()).as("契约 %s 应翻成 %s", resource, expectedSubject)
                     .isEqualTo(expectedSubject);
             assertThat(subjects).as("映射指向的主体在真注册表里不存在：导出会在这里 400")
                     .contains(expectedSubject);
         });
-        for (V2AdminOperationController.ExportResource unsupported : List.of(
-                V2AdminOperationController.ExportResource.PAYMENTS,
-                V2AdminOperationController.ExportResource.LEDGER,
-                V2AdminOperationController.ExportResource.VERIFICATIONS,
-                V2AdminOperationController.ExportResource.AUDIT_LOGS)) {
-            assertThatThrownBy(unsupported::requireSubjectType)
-                    .as("这一项如果哪天接进了读模型，映射表和 503 登记要一起改")
-                    .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
-                    .extracting(failure -> ((com.feige.v2.kernel.error.V2Exception) failure).errorCode())
-                    .isEqualTo(ErrorCode.CAPABILITY_NOT_CONFIGURED);
-        }
     }
 
     @Test

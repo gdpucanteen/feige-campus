@@ -20,6 +20,9 @@ data:
   SPRING_RABBITMQ_HOST: "rabbitmq.feige-v2-middleware.svc.cluster.local"
   SPRING_RABBITMQ_PORT: "5672"
   SPRING_RABBITMQ_USERNAME: "feige_v2"
+  # P0-4：生产/多副本事件传输必须 rabbit；memory 会被启动期能力矩阵拒绝
+  EVENTS_TRANSPORT: "rabbit"
+  RABBIT_CONFIRM_TIMEOUT: "5s"
 
   # ---- ES 双条件启用：容器/集群侧要有 ES，且这里为 true（缺一即降级到 DB 读路径）----
   ES_ENABLED: "false"

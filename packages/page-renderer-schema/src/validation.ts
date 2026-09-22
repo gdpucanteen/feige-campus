@@ -202,7 +202,10 @@ export function parsePageSchema(input: unknown): SchemaParseResult {
       issues.push({ path: `${path}.id`, code: 'invalid_block_id', message: 'block id must be a non-empty string up to 128 characters' })
     }
     const type = typeof rawBlock.type === 'string' ? rawBlock.type : ''
-    if (!(type in BLOCK_TYPES)) {
+    // 必须查自有键而不是 `in`：后者会沿原型链命中，`type:"toString"`/`"constructor"`/`"valueOf"`/
+    // `"__proto__"` 全都会被判成"已登记的块类型"放过去（实测 `('toString' in BLOCK_TYPES) === true`），
+    // 于是这份 schema 校验对下游"按 type 查组件表"的调用方承诺了一个根本不存在的注册项。
+    if (!Object.prototype.hasOwnProperty.call(BLOCK_TYPES, type)) {
       issues.push({ path: `${path}.type`, code: 'unknown_block_type', message: `block type is not registered: ${type}` })
     }
     const rawProps = rawBlock.props

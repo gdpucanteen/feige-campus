@@ -248,6 +248,9 @@ public final class RatingApplicationService {
     /** 隐藏/恢复评价（状态机：PUBLISHED ↔ HIDDEN，DELETED 为终态）。 */
     public CourseRating hideRating(PublicId ratingId, ActiveTenant tenant, String reason) {
         CourseRating current = require(ratingId);
+        // 这两个入口收得到 ActiveTenant 却一直没用它：按 id 直读意味着 A 校管理员可以隐藏 B 校的
+        // 评价并连带重算 B 校的课程聚合。同类的 handleReport 早就有这一行断言。
+        tenant.requireSameTenant(current.tenantId());
         if (!current.countsTowardAggregate()) {
             return current;
         }
@@ -261,6 +264,7 @@ public final class RatingApplicationService {
 
     public CourseRating restoreRating(PublicId ratingId, ActiveTenant tenant) {
         CourseRating current = require(ratingId);
+        tenant.requireSameTenant(current.tenantId());
         CourseRating restored = current.restored();
         if (!ratings.update(restored, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("评价并发变更: " + ratingId);

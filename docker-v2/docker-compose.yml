@@ -213,6 +213,67 @@ services:
     networks:
       - feige-v2-net
 
+  # ===== 对象存储 MinIO（profile: storage —— S3 兼容端点，OSS_* 环境变量接线）=====
+  # 内容寻址 + 签名 URL 的媒体/认证材料存储。生产可换任何 S3 兼容端点（AWS/阿里云 OSS 兼容层），
+  # 应用侧只认 feige.v2.storage.* 配置，不绑厂商 SDK。
+  minio:
+    profiles: ["storage"]
+    image: minio/minio:latest
+    container_name: feige-v2-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${OSS_ACCESS_KEY:?启用 storage profile 必须配置 OSS_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${OSS_SECRET_KEY:?启用 storage profile 必须配置 OSS_SECRET_KEY}
+    volumes:
+      - v2_minio_data:/data
+    expose:
+      - "9000"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== 病毒扫描 ClamAV（profile: antivirus —— clamd INET 模式，VIRUS_SCAN_* 接线）=====
+  # fail-closed 链路的引擎侧：扫描不可用时媒体保持隔离态，绝不跳过。
+  clamav:
+    profiles: ["antivirus"]
+    image: clamav/clamav:1.4
+    container_name: feige-v2-clamav
+    restart: unless-stopped
+    environment:
+      # 特征库自动更新（每日）；离线部署改为 CLAMAVNO_FRESHCLAM=true 并挂载离线库
+      - CLAMAV_NO_FRESHCLAM=${CLAMAV_NO_FRESHCLAM:-false}
+    volumes:
+      - v2_clamav_data:/var/lib/clamav
+    expose:
+      - "3310"
+    healthcheck:
+      # clamd 自带就绪脚本；特征库加载完成前 freshclam 阶段会持续 unhealthy
+      test: ["CMD-SHELL", "/usr/local/bin/clamdcheck.sh || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 1.5G
+          cpus: '1'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
   # ===== V2 后端（无状态；多副本由 --scale / deploy.replicas 决定）=====
   backend:
     build:
@@ -251,6 +312,10 @@ services:
       SPRING_RABBITMQ_PORT: "5672"
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-feige_v2}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      # P0-4：生产（prod profile）禁止 memory transport——V2ProductionCapabilityGuard 在
+      # 启动期强制校验，配错直接拒绝启动。多副本/资金事件必须 rabbit。
+      EVENTS_TRANSPORT: ${EVENTS_TRANSPORT:-rabbit}
+      RABBIT_CONFIRM_TIMEOUT: ${RABBIT_CONFIRM_TIMEOUT:-5s}
       # 这里刻意**不配**任何 listener 层的重试：V2 的重投预算由 broker 的 x-delivery-limit
       # （见 rabbitmq/definitions.json，工作队列 3~5 次）与 Inbox 的 attempts 各自封顶，
       # 再叠一层容器内重试只会让同一条事件在进程里空转。
@@ -265,6 +330,35 @@ services:
       ES_PASSWORD: ${ES_PASSWORD:-}
       ES_APP_PASSWORD: ${ES_APP_PASSWORD:-}
       HTTP_SSL_INSECURE: ${HTTP_SSL_INSECURE:-false}
+      # ---- 外部能力真适配器（Agent B / P0-2）。缺省关闭＝拒绝式桩（fail-closed）。
+      # ---- 生产（prod profile）由 V2ProductionCapabilityGuard 逐项校验，任何能力仍是桩即拒绝启动。
+      OSS_ENABLED: ${OSS_ENABLED:-false}
+      OSS_ENDPOINT: ${OSS_ENDPOINT:-http://minio:9000}
+      OSS_REGION: ${OSS_REGION:-us-east-1}
+      OSS_BUCKET: ${OSS_BUCKET:-feige-v2-media}
+      OSS_ACCESS_KEY: ${OSS_ACCESS_KEY:-}
+      OSS_SECRET_KEY: ${OSS_SECRET_KEY:-}
+      VIRUS_SCAN_ENABLED: ${VIRUS_SCAN_ENABLED:-false}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      CLAMAV_NO_FRESHCLAM: ${CLAMAV_NO_FRESHCLAM:-false}
+      AI_GATEWAY_ENABLED: ${AI_GATEWAY_ENABLED:-false}
+      AI_GATEWAY_BASE_URL: ${AI_GATEWAY_BASE_URL:-}
+      AI_GATEWAY_API_KEY: ${AI_GATEWAY_API_KEY:-}
+      AI_GATEWAY_MODEL: ${AI_GATEWAY_MODEL:-}
+      SMS_ENABLED: ${SMS_ENABLED:-false}
+      SMS_ENDPOINT: ${SMS_ENDPOINT:-}
+      SMS_AUTH_HEADER: ${SMS_AUTH_HEADER:-Authorization}
+      SMS_AUTH_TOKEN: ${SMS_AUTH_TOKEN:-}
+      PUSH_ENABLED: ${PUSH_ENABLED:-false}
+      PUSH_ENDPOINT: ${PUSH_ENDPOINT:-}
+      PUSH_AUTH_HEADER: ${PUSH_AUTH_HEADER:-Authorization}
+      PUSH_AUTH_TOKEN: ${PUSH_AUTH_TOKEN:-}
+      WS_NOTIFY_ENABLED: ${WS_NOTIFY_ENABLED:-true}
+      V2_CACHE_ENABLED: ${V2_CACHE_ENABLED:-false}
+      # 能力矩阵降档只允许显式注入（本地诊断）；生产部署清单不得出现 enforce=false
+      FEIGE_V2_CAPABILITY_ENFORCE: ${FEIGE_V2_CAPABILITY_ENFORCE:-}
+      FEIGE_V2_REQUIRED_CAPABILITIES: ${FEIGE_V2_REQUIRED_CAPABILITIES:-}
       # ---- 密钥（只由 Secret/KMS → 本环境变量注入，禁止写入镜像与 Git）----
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?必须配置 JWT_ACCESS_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?必须配置 JWT_REFRESH_SECRET}
@@ -550,6 +644,8 @@ volumes:
   v2_redis_data:
   v2_rabbitmq_data:
   v2_es_data:
+  v2_minio_data:
+  v2_clamav_data:
   v2_backup:
   v2_app_tmp:
   v2_prometheus_data:

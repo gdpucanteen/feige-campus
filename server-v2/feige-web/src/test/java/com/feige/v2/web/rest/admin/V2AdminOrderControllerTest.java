@@ -216,17 +216,63 @@ class V2AdminOrderControllerTest {
     }
 
     @Test
-    @DisplayName("POST /orders（ERRAND / FORCE_RELEASE_ESCROW）：无独立放款用例 → 503 而不是绕过状态机")
-    void errandEscrowReleaseRefusesHonestly() throws Exception {
+    @DisplayName("POST /orders（ERRAND / FORCE_RELEASE_ESCROW）：重投骑手收益结算命令，回执 APPLIED + 审计行")
+    void releasesErrandEarning() throws Exception {
+        when(errands.releaseEarning(any(), any())).thenReturn(submission(Outcome.ACCEPTED));
+
         mvc.perform(post("/api/v2/admin/orders")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
                         .content(orderJson("ERRAND", "FORCE_RELEASE_ESCROW", null)))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(errands);
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("APPLIED"))
+                .andExpect(jsonPath("$.message").value("结算命令 ACCEPTED"));
+
+        ArgumentCaptor<ErrandApplicationService.ReleaseEarning> command =
+                ArgumentCaptor.forClass(ErrandApplicationService.ReleaseEarning.class);
+        org.mockito.Mockito.verify(errands).releaseEarning(command.capture(), any());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().tenantId())
+                .isEqualTo(V2AdminEndpointHarness.TENANT_A);
+        org.assertj.core.api.Assertions.assertThat(command.getValue().orderId()).isEqualTo(ORDER_ID);
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.action()).isEqualTo("ESCROW_RELEASE");
+        org.assertj.core.api.Assertions.assertThat(entry.targetType()).isEqualTo("errand_order");
+        org.assertj.core.api.Assertions.assertThat(entry.approvalRef()).isEqualTo(APPROVAL_ID.value());
+    }
+
+    @Test
+    @DisplayName("POST /orders（ERRAND / FORCE_RELEASE_ESCROW）：重复放款回 NO_OP，同样落恰好一行审计")
+    void duplicateErrandReleaseIsNoOpWithAudit() throws Exception {
+        when(errands.releaseEarning(any(), any())).thenReturn(submission(Outcome.DUPLICATE));
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(orderJson("ERRAND", "FORCE_RELEASE_ESCROW", null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("NO_OP"))
+                .andExpect(jsonPath("$.auditLogId").exists());
+
+        var entry = onlyAuditRow();
+        org.assertj.core.api.Assertions.assertThat(entry.afterSummary()).isEqualTo("settlement=DUPLICATE");
+    }
+
+    @Test
+    @DisplayName("POST /orders（ERRAND / FORCE_RELEASE_ESCROW）：未完成订单 409（放款入口不代做完成）")
+    void errandReleaseOnUncompletedOrderIsDenied() throws Exception {
+        when(errands.releaseEarning(any(), any()))
+                .thenThrow(ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of(
+                        "跑腿订单未完成，没有可放款的担保收益: DELIVERED（强制完成请使用 FORCE_COMPLETE）"));
+
+        mvc.perform(post("/api/v2/admin/orders")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content(orderJson("ERRAND", "FORCE_RELEASE_ESCROW", null)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONTENT_STATE_TRANSITION_DENIED"));
         org.assertj.core.api.Assertions.assertThat(audit.appended)
-                .as("动作没有执行就不许有审计行：append-only 表没有\"作废\"这一说")
+                .as("动作没有执行就不许有审计行")
                 .isEmpty();
     }
 

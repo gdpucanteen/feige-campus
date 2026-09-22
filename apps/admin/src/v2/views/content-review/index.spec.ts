@@ -23,6 +23,9 @@ vi.mock('../../api/admin', () => mockAdminApi)
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 vi.mock('element-plus', () => ({ ElMessage: mockElMessage }))
 
+// 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 function row(overrides: Partial<ContentRow> = {}): ContentRow {
   return {
     contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
@@ -208,7 +211,7 @@ describe('内容审核与处置页（V2）', () => {
   it('送审时间未记录时显示「未记录」而不是空串', async () => {
     mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row({ submittedAt: undefined as unknown as string })]))
     const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('未记录')
+    expect(wrapper.text()).toContain('admin.v2.common.notRecorded') // 恒等 t() 下渲染 key；zh-CN 资源里该 key 的文案即「未记录」
     wrapper.unmount()
   })
 })

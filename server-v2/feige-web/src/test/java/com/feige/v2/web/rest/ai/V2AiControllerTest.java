@@ -17,12 +17,14 @@ import java.util.List;
 
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
 import com.feige.v2.identity.domain.TokenClaims;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.money.application.WalletApplicationService;
 import com.feige.v2.platform.ai.AiApplicationService;
 import com.feige.v2.platform.ai.AiConversation;
 import com.feige.v2.platform.ai.AiUsageRecord;
@@ -88,7 +90,10 @@ class V2AiControllerTest {
                 .setSerializationInclusion(JsonInclude.Include.NON_NULL);
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
                 new V2GatewayProperties(null, false, null, null).publicPaths());
-        mvc = MockMvcBuilders.standaloneSetup(new V2AiController(ai))
+        // 会话创建与用量列表两条路由不触碰钱包/认证快照，替身兜底即可
+        mvc = MockMvcBuilders.standaloneSetup(new V2AiController(ai,
+                        mock(WalletApplicationService.class),
+                        mock(StudentVerificationApplicationService.class)))
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)

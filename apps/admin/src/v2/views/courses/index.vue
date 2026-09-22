@@ -3,98 +3,97 @@
     <el-card>
       <template #header>
         <div class="v2-courses__bar">
-          <span class="v2-courses__title">课程（V2）</span>
-          <el-input v-model="keyword" class="v2-courses__keyword" placeholder="课程名/代码（回车按服务端搜）" clearable
+          <span class="v2-courses__title">{{ t('admin.v2.courses.title') }}</span>
+          <el-input v-model="keyword" class="v2-courses__keyword" :placeholder="t('admin.v2.courses.keywordPlaceholder')" clearable
                      @keyup.enter="list.reload()" />
-          <el-button :disabled="list.busy.value" @click="list.reload()">刷新</el-button>
-          <el-button type="primary" :disabled="list.busy.value" @click="openImport">批量导入</el-button>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+          <el-button type="primary" :disabled="list.busy.value" @click="openImport">{{ t('admin.v2.courses.import') }}</el-button>
         </div>
       </template>
 
       <p v-if="list.localNote.value" class="v2-courses__note">{{ list.localNote.value }}</p>
 
-      <div v-if="list.phase.value === 'loading'" class="v2-courses__phase">加载中…</div>
+      <div v-if="list.phase.value === 'loading'" class="v2-courses__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="list.phase.value === 'error'" class="v2-courses__phase v2-courses__phase--error">
         <p>{{ list.errorText.value }}</p>
-        <el-button @click="list.reload()">重试</el-button>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="list.phase.value === 'empty'" description="当前学校还没有课程" />
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.courses.empty')" />
 
       <template v-else>
         <el-table :data="list.rows.value" class="v2-courses__table">
-          <el-table-column label="课程 ID" min-width="200">
+          <el-table-column :label="t('admin.v2.courses.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
-          <el-table-column label="代码" min-width="110">
+          <el-table-column :label="t('admin.v2.courses.colCode')" min-width="110">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).code) }}</template>
           </el-table-column>
-          <el-table-column label="名称" min-width="150">
+          <el-table-column :label="t('admin.v2.common.colName')" min-width="150">
             <template #default="{ row }">{{ maskedOrDash(asRow(row).name) }}</template>
           </el-table-column>
-          <el-table-column label="学院" min-width="120">
+          <el-table-column :label="t('admin.v2.courses.colCollege')" min-width="120">
             <template #default="{ row }">{{ optional(asRow(row).college) }}</template>
           </el-table-column>
-          <el-table-column label="教师" min-width="100">
+          <el-table-column :label="t('admin.v2.courses.colTeacher')" min-width="100">
             <template #default="{ row }">{{ optional(asRow(row).teacher) }}</template>
           </el-table-column>
-          <el-table-column label="学分" width="90">
+          <el-table-column :label="t('admin.v2.courses.colCredit')" width="90">
             <template #default="{ row }">{{ formatBps(asRow(row).creditBps, 100) }}</template>
           </el-table-column>
-          <el-table-column label="学期" min-width="100">
+          <el-table-column :label="t('admin.v2.courses.colSemester')" min-width="100">
             <template #default="{ row }">{{ optional(asRow(row).semesterCode) }}</template>
           </el-table-column>
         </el-table>
 
         <div v-if="list.hasMore.value" class="v2-courses__more">
-          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">加载更多</el-button>
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
-    <el-dialog v-model="importVisible" title="课程批量导入（V2）" width="640px">
-      <el-alert class="v2-courses__alert" type="info" :closable="false" :title="CSV_NOTICE" />
+    <el-dialog v-model="importVisible" :title="t('admin.v2.courses.importTitle')" width="640px">
       <el-form>
-        <el-form-item label="学期代码（必填，≤16）">
-          <el-input v-model="importForm.semesterCode" maxlength="16" placeholder="例如 2026-2027-1" />
+        <el-form-item :label="t('admin.v2.courses.labelSemesterCode')">
+          <el-input v-model="importForm.semesterCode" maxlength="16" :placeholder="t('admin.v2.courses.semesterCodePlaceholder')" />
         </el-form-item>
-        <el-form-item label="学期起点（可选）">
-          <el-input v-model="importForm.semesterStartDate" placeholder="YYYY-MM-DD；缺省按当天算单双周" />
+        <el-form-item :label="t('admin.v2.courses.labelSemesterStart')">
+          <el-input v-model="importForm.semesterStartDate" :placeholder="t('admin.v2.courses.semesterStartPlaceholder')" />
         </el-form-item>
-        <el-form-item label="批次键（可选，≤64）">
-          <el-input v-model="importForm.batchKey" maxlength="64" placeholder="缺省为 学期代码-学期起点；重放同一批次请显式固定" />
+        <el-form-item :label="t('admin.v2.courses.labelBatchKey')">
+          <el-input v-model="importForm.batchKey" maxlength="64" :placeholder="t('admin.v2.courses.batchKeyPlaceholder')" />
         </el-form-item>
-        <el-form-item label="先试算不写库">
+        <el-form-item :label="t('admin.v2.courses.labelDryRun')">
           <el-switch v-model="importForm.dryRun" />
         </el-form-item>
-        <el-form-item label="行数组 JSON（必填）">
+        <el-form-item :label="t('admin.v2.courses.labelRowsJson')">
           <el-input
             v-model="importForm.rowsJson"
             type="textarea"
             :rows="10"
-            placeholder="[{&quot;courseCode&quot;:&quot;CS101&quot;,&quot;courseName&quot;:&quot;计算机导论&quot;,&quot;credit&quot;:3,&quot;weekday&quot;:1,&quot;startSlot&quot;:1,&quot;endSlot&quot;:2,&quot;weekParity&quot;:&quot;ALL&quot;}]"
+            :placeholder="ROWS_PLACEHOLDER"
           />
         </el-form-item>
       </el-form>
       <p v-if="importError" class="v2-courses__error">{{ importError }}</p>
 
       <template #footer>
-        <el-button :disabled="list.busy.value" @click="importVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="list.busy.value" @click="submitImport">{{ importForm.dryRun ? '试算' : '提交导入' }}</el-button>
+        <el-button :disabled="list.busy.value" @click="importVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="submitImport">{{ importForm.dryRun ? t('admin.v2.courses.dryRun') : t('admin.v2.courses.submitImport') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="receiptVisible" title="导入回执（V2）" width="520px">
+    <el-dialog v-model="receiptVisible" :title="t('admin.v2.courses.receiptTitle')" width="520px">
       <p class="v2-courses__dialog-fact">
-        批次标识 {{ receipt?.jobId ?? '—' }} · {{ importStateText(receipt?.state) }} ·
-        行数 {{ receipt?.totalRows ?? '—' }} · 落库 {{ receipt?.importedRows ?? '未回填' }} ·
-        失败 {{ receipt?.failedRows ?? '未回填' }}
+        {{ t('admin.v2.courses.receiptBatch') }} {{ receipt?.jobId ?? '—' }} · {{ importStateText(receipt?.state) }} ·
+        {{ t('admin.v2.courses.receiptRows') }} {{ receipt?.totalRows ?? '—' }} · {{ t('admin.v2.courses.receiptImported') }} {{ receipt?.importedRows ?? t('admin.v2.common.notBackfilled') }} ·
+        {{ t('admin.v2.courses.receiptFailed') }} {{ receipt?.failedRows ?? t('admin.v2.common.notBackfilled') }}
       </p>
       <p class="v2-courses__dialog-fact">
-        服务端这里的"批次标识"回填的是 batchKey（不是 UUID），错误报告地址为
-        {{ receipt?.errorReportUrl ?? '未下发' }}。
+        {{ t('admin.v2.courses.receiptBatchNote') }}
+        {{ receipt?.errorReportUrl ?? t('admin.v2.common.notIssued') }}。
       </p>
       <template #footer>
-        <el-button @click="receiptVisible = false">知道了</el-button>
+        <el-button @click="receiptVisible = false">{{ t('admin.v2.common.acknowledge') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -105,16 +104,17 @@
  * V2 平行实现：课程列表与批量导入（Admin 端）。
  *
  * 服务端事实（`V2AdminOrderController#importCourses`）：
- *  - 只有 JSON 行数组被消费，CSV 显式 503 ⇒ 格式选择器不给 CSV 选项，只把理由写出来；
+ *  - 契约的 format 只是来源格式声明，线上载体恒为结构化行数组（CSV 上传由客户端解析成行再提交），
+ *    JSON 与 CSV 服务端走进同一条导入链——原先那条"CSV 解析器 503"随 Agent D 的整改删除；
  *  - 行数组非空且 ≤2000，学期代码 ≤16，批次键 ≤64；
  *  - `semesterStartDate` 缺省按当天算单双周 ⇒ 需要精确周次的导入必须显式填，页面把这句话写出来；
  *  - `dryRun` 为真时回执 state 仍是 RUNNING（试算不写库），文案不谎称"已导入"；
  *  - 回执的 jobId 回填的是 batchKey 而不是契约声明的 UUID ⇒ 显示成"批次标识"并说明，不假装它是任务 UUID。
  */
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { importCourses, listCourses } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
 import { formatBps, importStateText, maskedOrDash } from '../shared/format'
 import { describeActionFailure } from '../shared/errors'
 import { useCursorList } from '../shared/useCursorList'
@@ -126,7 +126,13 @@ type ImportRow = Schemas['CourseImportRow']
 const WEEK_PARITY = ['ALL', 'ODD', 'EVEN']
 const MAX_ROWS = 2000
 
-const CSV_NOTICE = capabilityNotice('POST /api/v2/admin/courses#CSV') ?? ''
+const { t } = useI18n()
+
+/**
+ * 行数组示例是 JSON 载荷样例，不是 UI 文案：保持字面量，不进 i18n
+ * （vue-i18n 把 `{`/`}` 当插值语法，样例里的花括号得逐个转义，得不偿失）。
+ */
+const ROWS_PLACEHOLDER = '[{"courseCode":"CS101","courseName":"计算机导论","credit":3,"weekday":1,"startSlot":1,"endSlot":2,"weekParity":"ALL"}]'
 
 const keyword = ref('')
 
@@ -280,9 +286,6 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   padding-top: 12px;
-}
-.v2-courses__alert {
-  margin-bottom: 12px;
 }
 .v2-courses__error {
   margin: 0;

@@ -197,6 +197,11 @@ public class StudentVerificationApplicationService {
     public StudentVerification revoke(ActiveTenant admin, RequestContext ctx, RevokeCommand cmd) {
         Objects.requireNonNull(cmd, "cmd");
         Instant now = time.now();
+        // 撤销认证与审核通过同档（契约 adminRevokeVerification 只给 SCHOOL_ADMIN/PLATFORM_ADMIN）。
+        // 原先只有 requireSecondFactor 那道 isAdmin()——那是 administrative() 的四角色并集，
+        // 内容版主拿到 MFA 也能撤销任意学生的认证。
+        DomainGuard.requireState(admin.role().schoolAdministrator(), ErrorCode.ACCESS_DENIED,
+                "当前角色无撤销认证权限");
         adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.STUDENT_VERIFICATION_REVOKE, cmd.otpCode());
         StudentVerification target = requireVerification(cmd.verificationId());
         requireReviewScope(admin, target, "撤销认证");
@@ -249,6 +254,10 @@ public class StudentVerificationApplicationService {
     public SchoolAccessPolicy changePolicy(ActiveTenant admin, RequestContext ctx, ChangePolicyCommand cmd) {
         Objects.requireNonNull(cmd, "cmd");
         Instant now = time.now();
+        // 改的是整所学校的准入策略，权限档与审核认证同档（契约 adminUpdateSchoolAccessPolicy）。
+        // 先判角色再判参数：否则越权调用者能靠报文字段的对错探出服务端校验规则。
+        DomainGuard.requireState(admin.role().schoolAdministrator(), ErrorCode.ACCESS_DENIED,
+                "当前角色无改准入策略权限");
         DomainGuard.requireText(cmd.reason(), ErrorCode.VALIDATION_FAILED, "策略变更原因");
         adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCESS_POLICY_CHANGE, cmd.otpCode());
         if (!admin.isPlatformAdmin()) {

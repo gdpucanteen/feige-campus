@@ -14,7 +14,6 @@ import java.util.stream.StreamSupport;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.feige.v2.contracts.event.EventKind;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -411,31 +410,6 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
 
     @Test
     @DisplayName("ES 缺席时 search.indexUpsert 要记账跳过，不能把每次发布都推进死信队列")
-    @Disabled("W8-E2E-P0-8（真库 + 真容器实测，HEAD=21884e6b 复跑仍红）：出厂默认形态（无 ES，"
-            + "feige.v2.search.enabled=false，application.yml:172）下每一次可索引内容的发布都会把它的"
-            + "search.indexUpsert 原件丢在死信路上。链路：ContentApplicationService:449/:535"
-            + "emitSearchUpsert（只要 content.status().indexable() 就发，不看 ES 在不在） →"
-            + "SearchIndexMirrorHandler#onIndexUpsert（该文件四个入口里唯一没有 portReachable() 守卫的那一个，"
-            + ":48-58；兄弟三处在 :62/:101/:114 都有） → port.indexBatch 抛"
-            + "SearchPort.SearchUnavailableException（SearchPort:48，普通 checked 异常） →"
-            + "InboxConsumerTemplate#retryable:124-132 既不是 V2Exception 也不是 TransportException，落到兜底"
-            + "return !(IllegalArgumentException||UnsupportedOperationException)=true → Result.RETRY →"
-            + "RabbitAckProtocol:35 nack(requeue=true)。"
-            + "实测两格读数，第二格推翻了我上一版卡片写的成因（那时我按代码推成『attempts 耗尽→DEAD→落台账』）："
-            + "①Inbox 行停在 state=FAILED、result_summary=SearchUnavailableException、attempts=4，再等 90 秒也不前进；"
-            + "②dead_letter_event 里一行都没有。真因在拓扑：docker-v2/rabbitmq/definitions.json 给"
-            + "feige.v2.search.queue 配了 x-delivery-limit=3，broker 到数后直接把原件投进 feige.v2.search.dlq，"
-            + "于是模板自己的预算 feige.v2.events.inbox.max-attempts（V2PlatformConfiguration:438，缺省 5）"
-            + "永远走不到，RabbitAckProtocol 类注释里『DEAD 才会两处都落』的约定在这条队列上不成立。"
-            + "代价比『多一条死信』更硬：DeadLetterReplayService#replay 是按 deadLetterId 从表里进的"
-            + "（:68 find 不到就 RESOURCE_NOT_FOUND），表里没有行就等于这类原件今天重放不回来；"
-            + "而库里那两条死信告警（V2DeadLetterOpen / feige_v2_dlq_open_count，读的都是 dead_letter_event）"
-            + "全程静默，只有 broker 侧的 V2DlqNotEmpty（v2-alerts.yml:132，critical、for 1m）会叫醒。"
-            + "两刀，第一刀就止血：①给 onIndexUpsert 补上与 :114 同款的 portReachable() 短路——口径该类注释早写完了"
-            + "（无 ES 部署里那个可重试永远等不来 ES，只会刷屏），缺的只是第四个入口没照着做；"
-            + "②broker 限额与 Inbox 预算不同源、DLQ 有原件而授权台账无行，这件事归 W3/W5 定口径"
-            + "（要么两处同源，要么让非 DEAD 路径的原件也能进台账）。主代码 W8 一行未改；"
-            + "修好后删掉本 @Disabled，这条即成为常驻回归。")
     void indexUpsertDegradesInsteadOfDeadLettering() {
         Session author = registerAndLogin(SCHOOL_A);
         Session admin = registerAndLoginAdmin(SCHOOL_A);

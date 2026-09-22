@@ -13,6 +13,7 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -115,8 +116,12 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
     public boolean update(ExportJob job, String expectedState) {
         Objects.requireNonNull(job, "job");
         Objects.requireNonNull(expectedState, "expectedState");
-        // 无 version 列：CAS 落在期望态；tenant_id 为空的平台级任务按 IS NULL 收窄
+        // 无 version 列：CAS 落在期望态；tenant_id 为空的平台级任务按 IS NULL 收窄。
+        // filter 列随更新一起写：FAILED 把失败原因并进 filter 事实串（withFailure），不在更新里落
+        // 就等于原因只活在内存里。
         return dsl.update(EXPORT_JOB)
+                .set(FILTER, job.filterSummary() == null ? null
+                        : cipher.encrypt(job.filterSummary(), aad(job.id())))
                 .set(ROW_COUNT, job.rowCount())
                 .set(STATE, job.state())
                 .set(URL_EXPIRES_AT, utc(job.downloadUrlExpiresAt()))
@@ -125,6 +130,28 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
                 .and(job.tenantId() == null ? TENANT_ID.isNull() : TENANT_ID.eq(job.tenantId()))
                 .and(STATE.eq(expectedState))
                 .execute() == 1;
+    }
+
+    @Override
+    public List<ExportJob> listByState(String state, int limit) {
+        return dsl.select(COLUMNS)
+                .from(EXPORT_JOB)
+                .where(STATE.eq(state))
+                .orderBy(CREATED_AT.asc(), ID.asc())
+                .limit(limit)
+                .fetch(this::map);
+    }
+
+    @Override
+    public List<ExportJob> listExpiredDownloads(Instant now, int limit) {
+        return dsl.select(COLUMNS)
+                .from(EXPORT_JOB)
+                .where(STATE.eq(ExportJob.STATE_DONE))
+                .and(URL_EXPIRES_AT.isNotNull())
+                .and(URL_EXPIRES_AT.le(utc(now)))
+                .orderBy(URL_EXPIRES_AT.asc())
+                .limit(limit)
+                .fetch(this::map);
     }
 
     @Override

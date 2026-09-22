@@ -174,8 +174,10 @@ public final class AdminQueryService {
             missing.removeAll(declared);
             throw ErrorCode.VALIDATION_FAILED.of("以下字段实际被脱敏但未登记: " + missing);
         }
+        // scope 存网关主体名而不是契约词：worker 重跑时拿 scope 直接调 exportBatch，
+        // 存契约词的任务一进执行就是"未登记主体"（词表翻译只能发生在登记这一次）
         AdminExportJobRepository.ExportJob job = new AdminExportJobRepository.ExportJob(PublicId.random(),
-                tenant.tenantId(), tenant.actorId(), scopeLabel, filterSummary, rowCount,
+                tenant.tenantId(), tenant.actorId(), subjectType, filterSummary, rowCount,
                 List.copyOf(new LinkedHashSet<>(declaredMaskedColumns)),
                 AdminExportJobRepository.ExportJob.STATE_PENDING, null, time.now(), null);
         if (!exports.insert(job)) {

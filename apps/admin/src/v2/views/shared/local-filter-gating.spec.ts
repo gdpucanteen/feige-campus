@@ -129,6 +129,9 @@ const mockAdminApi = {
   listAdminUsers: vi.fn(),
   actOnUser: vi.fn(),
 }
+// 页面文案已接 vue-i18n（admin.v2.*）；测试挂载器不装真 i18n，按全仓惯例 mock 成恒等 t()
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
+
 vi.mock('../../api/admin', () => mockAdminApi)
 vi.mock('../../api/auth', () => ({ me: vi.fn(async () => ({ userId: '0197cccc-7bbb-7ccc-8ddd-eeeeffff0009' })) }))
 vi.mock('element-plus', () => ({

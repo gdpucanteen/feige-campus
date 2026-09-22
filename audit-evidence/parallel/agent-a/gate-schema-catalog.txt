@@ -1,0 +1,4 @@
+[check-schema-catalog] {"migrations":28,"tables":90,"catalogRows":89,"orphanTables":0,"orphanCeiling":0,"mainJavaFiles":609,"scanRoot":"server-v2","tenantOwned":64,"global":21,"userOwned":3,"readModel":1,"appendOnly":10,"problems":0}
+[check-schema-catalog] 孤儿表 0/0（分母：迁移建表 90 张 × 主代码 609 个 .java，扫描根 server-v2，已排除 target 与 src/test）
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+gate-exit=0

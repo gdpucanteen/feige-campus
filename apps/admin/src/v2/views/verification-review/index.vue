@@ -3,60 +3,60 @@
     <el-card>
       <template #header>
         <div class="v2-verification-review__bar">
-          <span class="v2-verification-review__title">学生认证审核（V2）</span>
+          <span class="v2-verification-review__title">{{ t('admin.v2.verification.title') }}</span>
           <el-select v-model="statusFilter" class="v2-verification-review__select" @change="reload">
-            <el-option label="待审核" value="PENDING" />
-            <el-option label="已认证" value="VERIFIED" />
-            <el-option label="已驳回" value="REJECTED" />
-            <el-option label="已过期" value="EXPIRED" />
-            <el-option label="已撤销" value="REVOKED" />
-            <el-option label="全部" value="" />
+            <el-option :label="t('admin.v2.verification.pending')" value="PENDING" />
+            <el-option :label="t('admin.v2.verification.verified')" value="VERIFIED" />
+            <el-option :label="t('admin.v2.verification.rejected')" value="REJECTED" />
+            <el-option :label="t('admin.v2.verification.expired')" value="EXPIRED" />
+            <el-option :label="t('admin.v2.verification.revoked')" value="REVOKED" />
+            <el-option :label="t('admin.v2.verification.all')" value="" />
           </el-select>
-          <el-button :disabled="phase === 'loading' || phase === 'submitting'" @click="reload">刷新</el-button>
+          <el-button :disabled="phase === 'loading' || phase === 'submitting'" @click="reload">{{ t('admin.v2.common.refresh') }}</el-button>
         </div>
       </template>
 
-      <div v-if="phase === 'loading'" class="v2-verification-review__phase">加载中…</div>
+      <div v-if="phase === 'loading'" class="v2-verification-review__phase">{{ t('admin.v2.common.loading') }}</div>
       <div v-else-if="phase === 'error'" class="v2-verification-review__phase v2-verification-review__phase--error">
         <p>{{ errorText }}</p>
-        <el-button @click="reload">重试</el-button>
+        <el-button @click="reload">{{ t('admin.v2.common.retry') }}</el-button>
       </div>
-      <el-empty v-else-if="phase === 'empty'" description="当前过滤条件下没有认证记录" />
+      <el-empty v-else-if="phase === 'empty'" :description="t('admin.v2.verification.empty')" />
 
       <template v-else>
         <el-table :data="rows" class="v2-verification-review__table">
-          <el-table-column label="学号（脱敏）" min-width="130">
+          <el-table-column :label="t('admin.v2.verification.colStudentNumber')" min-width="130">
             <template #default="{ row }">{{ asRow(row).studentNumberMasked ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="认证类型" width="110">
+          <el-table-column :label="t('admin.v2.verification.colType')" width="110">
             <template #default="{ row }">{{ verificationTypeText(asRow(row).verificationType) }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column :label="t('admin.v2.common.colState')" width="100">
             <template #default="{ row }">
               <el-tag :type="verificationStatusTag(asRow(row).status)">{{ verificationStatusText(asRow(row).status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="学校（租户）" min-width="120">
+          <el-table-column :label="t('admin.v2.common.colTenant')" min-width="120">
             <!-- 跨校可见性由服务端决定，本页不下发任何租户入参，只呈现响应里的 tenantId -->
             <template #default="{ row }">{{ asRow(row).tenantId ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="提交时间" min-width="140">
+          <el-table-column :label="t('admin.v2.verification.colSubmittedAt')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).submittedAt) }}</template>
           </el-table-column>
-          <el-table-column label="审核期限" min-width="140">
+          <el-table-column :label="t('admin.v2.verification.colDeadline')" min-width="140">
             <template #default="{ row }">{{ formatRfc3339(asRow(row).reviewDeadlineAt) || '—' }}</template>
           </el-table-column>
-          <el-table-column label="版本" width="70">
+          <el-table-column :label="t('admin.v2.verification.colVersion')" width="70">
             <template #default="{ row }">{{ asRow(row).version ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="结论/原因" min-width="150">
+          <el-table-column :label="t('admin.v2.verification.colOutcome')" min-width="150">
             <template #default="{ row }">{{ reviewOutcomeText(asRow(row)) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="210" fixed="right">
+          <el-table-column :label="t('admin.v2.common.colActions')" width="210" fixed="right">
             <template #default="{ row }">
               <template v-if="asRow(row).status === 'PENDING'">
-                <el-button size="small" type="success" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'APPROVE')">通过</el-button>
-                <el-button size="small" type="warning" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'REJECT')">驳回</el-button>
+                <el-button size="small" type="success" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'APPROVE')">{{ t('admin.v2.contentReview.approve') }}</el-button>
+                <el-button size="small" type="warning" :disabled="phase === 'submitting'" @click="openAction(asRow(row), 'REJECT')">{{ t('admin.v2.contentReview.reject') }}</el-button>
               </template>
               <el-button
                 v-else-if="asRow(row).status === 'VERIFIED'"
@@ -64,59 +64,59 @@
                 type="danger"
                 :disabled="phase === 'submitting'"
                 @click="openAction(asRow(row), 'REVOKE')"
-              >撤销</el-button>
-              <span v-else class="v2-verification-review__noop">无可用操作</span>
+              >{{ t('admin.v2.verification.revoke') }}</el-button>
+              <span v-else class="v2-verification-review__noop">{{ t('admin.v2.contentReview.noAction') }}</span>
             </template>
           </el-table-column>
         </el-table>
 
         <div v-if="hasMore" class="v2-verification-review__more">
-          <el-button :disabled="phase === 'submitting'" :loading="phase === 'submitting'" @click="loadMore">加载更多</el-button>
+          <el-button :disabled="phase === 'submitting'" :loading="phase === 'submitting'" @click="loadMore">{{ t('admin.v2.common.loadMore') }}</el-button>
         </div>
       </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="520px">
       <p class="v2-verification-review__dialog-fact">
-        学号 {{ activeRow?.studentNumberMasked ?? '—' }} · 提交于 {{ formatRfc3339(activeRow?.submittedAt) }} ·
-        乐观锁版本 v{{ activeRow?.version ?? '—' }}（提交时原样回填，版本不一致服务端返回 409）
+        {{ t('admin.v2.verification.colStudentNumber') }} {{ activeRow?.studentNumberMasked ?? '—' }} · {{ t('admin.v2.feedback.dialogSubmittedAt') }} {{ formatRfc3339(activeRow?.submittedAt) }} ·
+        {{ t('admin.v2.verification.dialogLockVersion') }} v{{ activeRow?.version ?? '—' }}（{{ t('admin.v2.verification.dialogLockNote') }}）
       </p>
 
       <el-form>
-        <el-form-item v-if="activeAction === 'APPROVE'" label="审核说明（必填，进审计）">
-          <el-input v-model="form.note" type="textarea" :rows="3" maxlength="512" placeholder="至少 2 个字符，例如：材料清晰，学号与院校一致" />
+        <el-form-item v-if="activeAction === 'APPROVE'" :label="t('admin.v2.contentReview.labelReason')">
+          <el-input v-model="form.note" type="textarea" :rows="3" maxlength="512" :placeholder="t('admin.v2.verification.notePlaceholder')" />
         </el-form-item>
 
-        <el-form-item v-if="showExpiresInput" label="认证有效期（可选）">
-          <el-date-picker v-model="form.expiresAt" type="date" value-format="YYYY-MM-DD" placeholder="不填则由服务端按默认有效期处理" />
+        <el-form-item v-if="showExpiresInput" :label="t('admin.v2.verification.labelExpiresAt')">
+          <el-date-picker v-model="form.expiresAt" type="date" value-format="YYYY-MM-DD" :placeholder="t('admin.v2.verification.expiresPlaceholder')" />
         </el-form-item>
-        <el-form-item v-else-if="activeAction === 'APPROVE'" label="认证有效期">
+        <el-form-item v-else-if="activeAction === 'APPROVE'" :label="t('admin.v2.verification.labelExpiresAt')">
           <el-alert class="v2-verification-review__gap" type="info" :closable="false" :title="EXPIRES_AT_GAP?.notice" />
         </el-form-item>
 
-        <el-form-item v-if="activeAction === 'REJECT'" label="驳回原因（必填）">
+        <el-form-item v-if="activeAction === 'REJECT'" :label="t('admin.v2.verification.labelRejectReason')">
           <el-select v-model="form.reason" class="v2-verification-review__reason">
             <el-option v-for="item in REJECT_REASONS" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
 
-        <el-form-item v-if="activeAction === 'REVOKE'" label="撤销原因（必填）">
+        <el-form-item v-if="activeAction === 'REVOKE'" :label="t('admin.v2.verification.labelRevokeReason')">
           <el-select v-model="form.reason" class="v2-verification-review__reason">
             <el-option v-for="item in REVOKE_REASONS" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
 
-        <el-form-item v-if="activeAction !== 'APPROVE'" label="补充说明（可选，进审计）">
-          <el-input v-model="form.note" type="textarea" :rows="3" maxlength="512" placeholder="补充上下文，便于追溯" />
+        <el-form-item v-if="activeAction !== 'APPROVE'" :label="t('admin.v2.verification.labelNote')">
+          <el-input v-model="form.note" type="textarea" :rows="3" maxlength="512" :placeholder="t('admin.v2.verification.noteOptionalPlaceholder')" />
         </el-form-item>
 
-        <el-form-item label="MFA 校验码">
-          <el-input v-model="form.otpCode" maxlength="16" placeholder="审核/驳回/撤销都是高风险动作：必须已绑定 MFA 并填码，否则 403 AUTH_MFA_REQUIRED" />
+        <el-form-item :label="t('admin.v2.users.labelOtp')">
+          <el-input v-model="form.otpCode" maxlength="16" :placeholder="t('admin.v2.verification.otpPlaceholder')" />
         </el-form-item>
       </el-form>
 
       <template #footer>
-        <el-button :disabled="phase === 'submitting'" @click="cancelAction">取消</el-button>
+        <el-button :disabled="phase === 'submitting'" @click="cancelAction">{{ t('admin.v2.common.cancel') }}</el-button>
         <el-button type="primary" :disabled="phase === 'submitting'" @click="confirmAction">{{ confirmButtonText }}</el-button>
       </template>
     </el-dialog>
@@ -143,6 +143,7 @@
  * 幂等键由 V2 客户端生成并在重试中复用，同一动作不会二次提交。
  */
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { approveVerification, listAdminVerifications, rejectVerification, revokeVerification } from '../../api/admin'
 import type { StudentVerification } from '../../api/admin'
@@ -158,6 +159,8 @@ type RejectReason = Schemas['AdminRejectRequest']['reason']
 type RevokeReason = Schemas['AdminRevokeRequest']['reason']
 
 const OPTIMISTIC_LOCK_CONFLICT_CODE = 'OPTIMISTIC_LOCK_CONFLICT'
+
+const { t } = useI18n()
 
 /** 服务端当前忽略通过命令里的 expiresAt ⇒ 弹窗不给输入框，只给理由（登记表是唯一开关）。 */
 const EXPIRES_AT_GAP = capabilityGap('POST /api/v2/admin/verifications/approve#expiresAt')

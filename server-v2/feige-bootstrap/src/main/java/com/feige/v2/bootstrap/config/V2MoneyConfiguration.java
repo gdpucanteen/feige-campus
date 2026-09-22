@@ -25,6 +25,7 @@ import com.feige.v2.infrastructure.db.money.JooqChannelStatementStore;
 import com.feige.v2.infrastructure.db.money.JooqCompensationCaseRepository;
 import com.feige.v2.infrastructure.db.money.JooqIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.money.JooqLedgerRepository;
+import com.feige.v2.infrastructure.db.money.MoneyLockContentionGuard;
 import com.feige.v2.infrastructure.db.money.JooqMoneyAuditTrail;
 import com.feige.v2.infrastructure.db.money.JooqMoneyDurableJobRepository;
 import com.feige.v2.infrastructure.db.money.JooqPaymentOrderRepository;
@@ -279,12 +280,16 @@ public class V2MoneyConfiguration {
      * <p>{@code unitOfWork} 注入的是 {@code V2InfrastructureConfiguration} 的
      * {@code JooqUnitOfWork}：资金的多步写（订单+任务+幂等+审计、回调收件+分录+事件）
      * 必须同提交同回滚，这里没有任何"退化成顺序写"的两参入口可走。
+     *
+     * <p>注入前统一包一层 {@link MoneyLockContentionGuard}：MySQL 1213/1205 的残余争用在
+     * 资金事务边界被有界重试吸收，重试耗尽才以可重试 409 交还客户端——同键并发的死锁
+     * 绝不能漏成 500（W2-E2E-P0-3）。只包资金上下文，其他上下文的争用语义归各自域。
      */
     @Bean
     MoneyConfiguration.MoneyServices moneyServices(MoneyConfiguration configuration,
                                                    MoneyConfiguration.PortBundle ports,
                                                    UnitOfWork unitOfWork) {
-        return configuration.compose(ports, unitOfWork);
+        return configuration.compose(ports, new MoneyLockContentionGuard(unitOfWork));
     }
 
     @Bean

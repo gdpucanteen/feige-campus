@@ -50,6 +50,18 @@ describe('page renderer schema validation', () => {
     expect(result.issues.map(issue => issue.code)).toEqual(expect.arrayContaining(['invalid_block_id', 'unknown_block_type']))
   })
 
+  it('原型链上的键不是块类型（旧实现用 `type in BLOCK_TYPES` 会放行 toString/constructor）', () => {
+    // 判别力对照：同一份用例必须同时证明"真注册项仍然通过"，否则整条断言可能是因为
+    // 校验器根本不再接受任何东西而变绿。
+    expect(parsePageSchema({ blocks: [{ id: 'b1', type: 'text', props: {} }] }).ok).toBe(true)
+
+    for (const inherited of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) {
+      const result = parsePageSchema({ blocks: [{ id: 'b1', type: inherited, props: {} }] })
+      expect(result.ok, `type=${inherited} 不该被当成已登记的块类型`).toBe(false)
+      expect(result.issues.map(issue => issue.code)).toContain('unknown_block_type')
+    }
+  })
+
   it('rejects unsafe action URLs while allowing local and trusted protocols', () => {
     expect(validateActionUrl('/pages/index/index')).toBe(true)
     expect(validateActionUrl('https://feige.com/pages/index')).toBe(true)

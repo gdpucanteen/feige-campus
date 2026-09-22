@@ -1,0 +1,312 @@
+package com.feige.v2.platform.operation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.port.AdminExportJobRepository;
+import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.port.AdminReadGateway;
+import com.feige.v2.platform.port.AdminReadGateway.AdminField;
+import com.feige.v2.platform.port.AdminReadGateway.AdminRow;
+import com.feige.v2.platform.port.BlobStorageGateway;
+import com.feige.v2.platform.port.V2PlatformTestFakes;
+
+/**
+ * 导出 worker 的状态机判据：QUEUED→RUNNING→SUCCEEDED 带签名与过期、失败落原因、
+ * 崩溃租约回收、下载过期转 EXPIRED 并删产物、多副本 CAS 只有一个赢家、masked 字段以占位进产物。
+ */
+@DisplayName("管理端导出 worker：durable 状态机")
+class AdminExportJobWorkerTest {
+
+    private static final Instant T0 = Instant.parse("2026-09-01T00:00:00Z");
+    private static final long TENANT_A = 101L;
+    private static final Duration URL_TTL = Duration.ofMinutes(30);
+
+    private V2PlatformTestFakes.FakeExportJobs jobs;
+    private PagingRead read;
+    private FakeBlob storage;
+    private MutableTime time;
+    private AdminExportJobWorker worker;
+
+    @BeforeEach
+    void setUp() {
+        jobs = new V2PlatformTestFakes.FakeExportJobs();
+        read = new PagingRead();
+        storage = new FakeBlob();
+        time = new MutableTime(T0);
+        worker = new AdminExportJobWorker(jobs, read, storage, time, 2, URL_TTL, URL_TTL, 2);
+    }
+
+    /**
+     * 按 id 推进游标的读替身：worker 的批次循环以"游标前进 + 不足一批"终止，
+     * 共享假件的 exportBatch 忽略游标，会让任何 batch==limit 的用例永远读同一批（worker 的
+     * 游标守卫会把这类数据源当场判失败）。只实现导出批次读一条路径，其余读路径本用例不走。
+     */
+    static final class PagingRead implements AdminReadGateway {
+
+        final java.util.List<AdminRow> table = new java.util.ArrayList<>();
+        /** 绕过租户过滤的注入行：只用来验证 worker 自己那道收窄集合防线。 */
+        final java.util.List<AdminRow> leaks = new java.util.ArrayList<>();
+
+        @Override
+        public java.util.List<AdminRow> exportBatch(TenantScoped scope, String subjectType,
+                                                    PublicId cursor, int limit) {
+            var merged = new java.util.ArrayList<>(table);
+            if (cursor == null) {
+                merged.addAll(leaks);
+            }
+            return merged.stream()
+                    .filter(row -> row.subjectType().equals(subjectType)
+                            || (cursor == null && leaks.contains(row)))
+                    .filter(row -> scope.contains(row.tenantId())
+                            || (cursor == null && leaks.contains(row)))
+                    .filter(row -> cursor == null || row.recordId().value().compareTo(cursor.value()) > 0)
+                    .sorted(java.util.Comparator.comparing(row -> row.recordId().value()))
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
+        public java.util.Set<String> subjectTypes() {
+            return java.util.Set.copyOf(table.stream().map(AdminRow::subjectType).toList());
+        }
+
+        @Override
+        public java.util.List<AdminStatRow> overviewMetrics(TenantScoped scope, java.time.Instant from,
+                                                            java.time.Instant to) {
+            return java.util.List.of();
+        }
+
+        @Override
+        public CursorPage<AdminRow> list(TenantScoped scope, String subjectType, PublicId cursor, int limit,
+                                         AdminFilter filter) {
+            return new CursorPage<>(java.util.List.of(), null, false);
+        }
+
+        @Override
+        public java.util.List<AdminStatRow> stats(TenantScoped scope, String subjectType,
+                                                  java.time.Instant from, java.time.Instant to) {
+            return java.util.List.of();
+        }
+    }
+
+    private ExportJob queuedJob() {
+        ExportJob job = new ExportJob(PublicId.random(), TENANT_A, PublicId.random(), "user",
+                "resource=USERS format=CSV piiMode=MASKED", 0L, List.of("phone"), ExportJob.STATE_PENDING,
+                null, T0, null);
+        jobs.insert(job);
+        return job;
+    }
+
+    private static AdminRow row(PublicId id, long tenantId, String phoneValue, boolean masked) {
+        return new AdminRow("user", id, tenantId, "ACTIVE", T0,
+                List.of(new AdminField("phone", phoneValue, masked), new AdminField("nickname", "阿肥", false)));
+    }
+
+    private String artifactOf(ExportJob job) {
+        return "admin-exports/" + TENANT_A + "/" + job.id().value() + ".csv";
+    }
+
+    @Test
+    @DisplayName("QUEUED→RUNNING→SUCCEEDED：rowCount、过期时刻、产物进对象存储且 masked 字段以占位写出")
+    void runsJobToDone() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+        read.table.add(row(PublicId.random(), TENANT_A, "138****0000", false));
+
+        AdminExportJobWorker.BatchSummary summary = worker.runDueBatch("w1", 10);
+
+        assertThat(summary.claimed()).isEqualTo(1);
+        assertThat(summary.succeeded()).isEqualTo(1);
+        assertThat(summary.failed()).isZero();
+        ExportJob done = jobs.rows.get(job.id());
+        assertThat(done.state()).isEqualTo(ExportJob.STATE_DONE);
+        assertThat(done.rowCount()).isEqualTo(2L);
+        assertThat(done.downloadUrlExpiresAt()).isEqualTo(T0.plus(URL_TTL));
+        assertThat(done.finishedAt()).isEqualTo(T0);
+        String csv = new String(storage.objects.get(artifactOf(job)), StandardCharsets.UTF_8);
+        assertThat(csv).startsWith("recordId,tenantId,state,createdAt,phone,nickname");
+        assertThat(csv).contains("[MASKED]").contains("138****0000");
+    }
+
+    @Test
+    @DisplayName("存储未配置（fail-closed）→ FAILED 终态并带失败原因，不再是假成功")
+    void storageFailureMarksFailedWithReason() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+        storage.failWrites = true;
+
+        AdminExportJobWorker.BatchSummary summary = worker.runDueBatch("w1", 10);
+
+        assertThat(summary.failed()).isEqualTo(1);
+        ExportJob failed = jobs.rows.get(job.id());
+        assertThat(failed.state()).isEqualTo(ExportJob.STATE_FAILED);
+        assertThat(failed.failureReason()).contains("对象存储");
+        assertThat(failed.downloadUrlExpiresAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("下载过期：DONE→EXPIRED（唯一可离开终态的迁移），产物同步删除")
+    void expiresDoneJobsAndDeletesArtifact() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+        worker.runDueBatch("w1", 10);
+        assertThat(storage.objects).containsKey(artifactOf(job));
+
+        time.advance(Duration.ofMinutes(31));
+        int expired = worker.expireOverdue();
+
+        assertThat(expired).isEqualTo(1);
+        assertThat(jobs.rows.get(job.id()).state()).isEqualTo(ExportJob.STATE_EXPIRED);
+        assertThat(storage.objects).doesNotContainKey(artifactOf(job));
+    }
+
+    @Test
+    @DisplayName("崩溃恢复：RUNNING 超过租约无终态 → 收回 PENDING，重跑幂等覆盖产物")
+    void reclaimsStaleRunningAndReruns() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+        // 模拟持有人崩溃：手动推进 RUNNING 后不再有下文
+        jobs.update(job.withState(ExportJob.STATE_RUNNING, null, T0, null), ExportJob.STATE_PENDING);
+
+        assertThat(worker.reclaimStale()).isZero(); // 租约内，不动
+
+        time.advance(Duration.ofMinutes(31));
+        assertThat(worker.reclaimStale()).isEqualTo(1);
+        assertThat(jobs.rows.get(job.id()).state()).isEqualTo(ExportJob.STATE_PENDING);
+
+        worker.runDueBatch("w2", 10);
+        ExportJob done = jobs.rows.get(job.id());
+        assertThat(done.state()).isEqualTo(ExportJob.STATE_DONE);
+        assertThat(done.rowCount()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("多副本竞争：同一条 PENDING 只被一个 worker 抢到（CAS 输家跳过不失败）")
+    void onlyOneWorkerWinsTheClaim() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+
+        AdminExportJobWorker.BatchSummary first = worker.runDueBatch("w1", 10);
+        AdminExportJobWorker.BatchSummary second = worker.runDueBatch("w2", 10);
+
+        assertThat(first.claimed()).isEqualTo(1);
+        assertThat(second.claimed()).isZero();
+        assertThat(jobs.rows.get(job.id()).state()).isEqualTo(ExportJob.STATE_DONE);
+    }
+
+    @Test
+    @DisplayName("取件：DONE 任务按 key+过期时刻重推签名 URL；过期后 404")
+    void downloadDerivesSignedUrlAndRefusesExpired() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+        worker.runDueBatch("w1", 10);
+
+        ActiveTenant admin = new ActiveTenant(PublicId.random(), TENANT_A, TENANT_A, ActorRole.SCHOOL_ADMIN,
+                1L, null);
+        AdminExportJobWorker.Download download = worker.download(admin, job.id());
+        assertThat(download.url()).contains("signed://").contains(job.id().value());
+        assertThat(download.expiresAt()).isEqualTo(T0.plus(URL_TTL));
+
+        time.advance(Duration.ofMinutes(31));
+        worker.expireOverdue();
+        assertThatThrownBy(() -> worker.download(admin, job.id()))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("跨租户防线：批次里出现收窄集合之外的学校 → FAILED（原因点名学校）")
+    void tenantLeakInBatchFailsTheJob() {
+        ExportJob job = queuedJob();
+        read.leaks.add(row(PublicId.random(), 202L, "[MASKED]", true));
+
+        worker.runDueBatch("w1", 10);
+
+        ExportJob failed = jobs.rows.get(job.id());
+        assertThat(failed.state()).isEqualTo(ExportJob.STATE_FAILED);
+        assertThat(failed.failureReason()).contains("202");
+    }
+
+    // ------------------------------------------------------------------ 假件
+
+    /** 记录对象存储；failWrites 模拟 fail-closed 适配器（未配置 OSS 的拒绝式实现）。 */
+    static final class FakeBlob implements BlobStorageGateway {
+
+        final Map<String, byte[]> objects = new LinkedHashMap<>();
+        boolean failWrites;
+
+        @Override
+        public void put(String objectKey, byte[] payload) {
+            if (failWrites) {
+                throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("对象存储不可用：导出产物无处落盘");
+            }
+            objects.put(objectKey, payload.clone());
+        }
+
+        @Override
+        public byte[] readPrefix(String objectKey, int maxBytes) {
+            byte[] all = objects.get(objectKey);
+            return all == null ? new byte[0]
+                    : java.util.Arrays.copyOf(all, Math.min(maxBytes, all.length));
+        }
+
+        @Override
+        public boolean exists(String objectKey) {
+            return objects.containsKey(objectKey);
+        }
+
+        @Override
+        public void delete(String objectKey) {
+            objects.remove(objectKey);
+        }
+
+        @Override
+        public SignedUrl sign(String objectKey, Instant expiresAt, String aclVersion) {
+            return new SignedUrl("signed://" + objectKey + "?acl=" + aclVersion, expiresAt, aclVersion, "sig");
+        }
+
+        @Override
+        public Optional<MediaMetadata> stat(String objectKey) {
+            byte[] all = objects.get(objectKey);
+            return all == null ? Optional.empty()
+                    : Optional.of(new MediaMetadata(all.length, "text/csv", "etag-" + objectKey));
+        }
+    }
+
+    /** 可拨动的时钟：租约/过期扫描的时间都从这里走。 */
+    static final class MutableTime implements TimeProvider {
+
+        private Instant now;
+
+        MutableTime(Instant start) {
+            this.now = start;
+        }
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public Instant now() {
+            return now;
+        }
+    }
+}

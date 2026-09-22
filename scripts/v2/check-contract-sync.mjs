@@ -71,8 +71,7 @@ const BACKEND_COVERAGE_MINIMUM = 110
  */
 const REQUEST_BODY_EXEMPTIONS = new Map([
   ['POST /api/v2/callbacks/wechat/pay', '渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文'],
-  ['POST /api/v2/admin/boards', '看板配置项由运营模板决定，服务端按 map 收下再逐键校验'],
-  ['POST /api/v2/admin/activities', '活动配置同上：结构开放，约束在校验层而不在 DTO 形状上'],
+  ['POST /api/v2/callbacks/tianque/pay', '天阙历史协议同理：MD5 签名串基于原始报文计算，绑成 TianquePayCallbackPayload 会按声明丢字段，验签结果就不再对应真实报文'],
 ])
 
 /**
@@ -100,10 +99,10 @@ const RESPONSE_DRIFT_MAXIMUM = 0
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
-  ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用；**但后端也没有该路由的 handler**，存在性由 B2 判（当前登记为未实现）'],
-  ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；**后端处理器另有 B2 检查，本条不是它的存在性证据**（当前无实现，见 BACKEND_MISSING_WITH_REASON）'],
-  ['GET /api/v2/sse/remind', 'SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端；后端存在性由 B2 判，当前无实现'],
-  ['POST /api/v2/ai/conversations/{id}/messages', 'SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定；后端存在性由 B2 判，当前无实现'],
+  ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）'],
+  ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
+  ['GET /api/v2/sse/remind', 'SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端（V2RemindStreamController 已落地）'],
+  ['POST /api/v2/ai/conversations/{id}/messages', 'SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定（V2AiController 流式回合已落地）'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */
@@ -119,24 +118,20 @@ const CLIENT_ONLY_WITH_REASON = new Map([])
  * 门禁每轮报"未登记差异 0"，实时链路却一条都没实现。
  *
  * <p>所以 B2 的分母换成**契约声明的每个操作**，与前端调用点无关。
+ *
+ * <p>当前为空（2026-09-22 P0-1 整改：天阙回调、AI 流式回合、WS 聊天、SSE 提醒四条全部落地）。
+ * 后续任何"契约先写、实现后补"的缺口都必须回到这里逐条登记并写明归属——上限是 0，
+ * 空表 + 0 上限意味着"契约有、后端没有"直接判红，不存在豁免空间。
  */
-const BACKEND_MISSING_WITH_REASON = new Map([
-  ['GET /api/v2/ws/chat',
-    'server-v2 全仓无 WebSocketHandler/握手拦截器（feige-web/pom.xml 只带了 starter 依赖）；私信实时链路 = 主文档附录 C Task P0-4，缺口与判据见 docs/architecture-v2/GAP-DISPATCH-2026-09-21.md B-2'],
-  ['GET /api/v2/sse/remind',
-    '无 SseEmitter 端点，且 reminder.due 事件除枚举声明外零发布者；同属 GAP-DISPATCH B-2'],
-  ['POST /api/v2/ai/conversations/{id}/messages',
-    'V2AiController 只有 POST /conversations 与 GET /usage，SSE 取帧未接；AI 网关本身还是 UnconfiguredAiGatewayAdapter（GAP-DISPATCH B-1）'],
-  ['POST /api/v2/callbacks/tianque/pay',
-    'PaymentCallbackController 只映射 /wechat/pay，天阙无 handler（真打过来是 404，不是 503）；渠道侧是否还接天阙属产品口径，GAP-DISPATCH B-4'],
-])
+const BACKEND_MISSING_WITH_REASON = new Map([])
 
 /**
  * B2 棘轮上限：只许降不许涨，目标 0。
- * 轨迹：4（本条检查新增当天实测：ws 升级、SSE 提醒、AI SSE 取帧、天阙回调）→ 每接一条就把
- * 登记项与本数字同时改小，STALE_ALLOWLIST 会拦住"实现了但没删登记"的那一侧。
+ * 轨迹：4（本条检查新增当天实测：ws 升级、SSE 提醒、AI SSE 取帧、天阙回调）→ **0**
+ * （P0-1 整改：4 条协议端点全部实现，登记表清空）。STALE_ALLOWLIST 会拦住
+ * "实现了但没删登记"的那一侧；任何新增缺口都必须先补登记、补完实现再归零。
  */
-const BACKEND_MISSING_MAXIMUM = 4
+const BACKEND_MISSING_MAXIMUM = 0
 
 
 function fail(list, rule, detail) {
@@ -475,6 +470,33 @@ function collectBackendSide(contractByPath) {
       }
       if (method !== 'ANY' && !entry.methods.has(method)) {
         fail(problems, 'BACKEND_METHOD_MISMATCH', `${label}: ${method} ${fullPath} 契约只声明了 ${[...entry.methods].join('/')}`)
+      }
+    }
+  }
+
+  // WebSocket 升级入口没有（也不允许有）@GetMapping：同一路径的注解映射会以更高的
+  // HandlerMapping 优先级把升级请求抢下来，升级从此握手失败。所以 ws 路径的后端存在性
+  // 只能从 WebSocketHandlerRegistry.addHandler 的注册声明里取——B2 的分母才是完整的
+  // "契约声明的每个操作"，而不是"恰好能被注解扫描看到的那部分"。
+  const WS_ADD_HANDLER = /\.addHandler\s*\(\s*[\w.]+\s*,\s*"([^"]+)"/g
+  for (const file of walkJava(BACKEND_ROOT)) {
+    const source = readFileSync(file, 'utf8')
+    if (!source.includes('WebSocketHandlerRegistry')) continue
+    const label = relative(REPO, file).split(sep).join('/')
+    for (const match of source.matchAll(WS_ADD_HANDLER)) {
+      const fullPath = match[1]
+      if (!fullPath.startsWith('/api/v2/')) {
+        fail(problems, 'BACKEND_BAD_PREFIX', `${label}: addHandler 注册为 ${fullPath}，不是 /api/v2 前缀`)
+        continue
+      }
+      declared.set(`GET ${normalizePath(fullPath)}`, label)
+      const entry = contractByPath.get(normalizePath(fullPath))
+      if (!entry) {
+        fail(problems, 'BACKEND_UNDOCUMENTED', `${label}: GET ${fullPath}（WebSocket 升级入口）未在契约中声明`)
+        continue
+      }
+      if (!entry.methods.has('GET')) {
+        fail(problems, 'BACKEND_METHOD_MISMATCH', `${label}: GET ${fullPath} 契约只声明了 ${[...entry.methods].join('/')}`)
       }
     }
   }

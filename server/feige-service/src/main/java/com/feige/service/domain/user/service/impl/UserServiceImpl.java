@@ -66,6 +66,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
 
     // P2-7: 邀请奖励发放 — 可缺省依赖（单元测试无需注入）
+    // @Lazy: ScoreRecordServiceImpl 以 @RequiredArgsConstructor 构造注入 UserService，
+    // 这里再直接取它就是一个构造期环；Boot 3.x 默认 allow-circular-references=false，
+    // 真进程启动直接 BeanCurrentlyInCreationException 起不来（仓库里没有任何地方放开该开关）。
+    // 注：本字段是 @Autowired(required=false) 字段注入，单元/切片测试路径不受影响。
+    @org.springframework.context.annotation.Lazy
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.social.service.ScoreRecordService scoreRecordService;
 

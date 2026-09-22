@@ -44,7 +44,7 @@ class DynamicPayConfigManagerCoverageTest {
         props.getMch().setId("mch1");
         props.getMch().setApiV3Key("v3key");
         props.getMch().setMchSerialNo("SERIAL1");
-        props.getMch().setPrivateKeyPath("classpath:test-wechat-key.pem");
+        props.getMch().setPrivateKeyPath("classpath:test-wechat-key.txt");
         props.getMch().setNotifyUrl("http://n");
         props.getMch().setRefundNotifyUrl("http://rn");
         props.getMch().setTransferNotifyUrl("http://tn");

@@ -2,54 +2,54 @@
   <div class="v2-login">
     <el-card class="v2-login__card">
       <template #header>
-        <span class="v2-login__title">V2 会话（管理端平行入口）</span>
+        <span class="v2-login__title">{{ t('admin.v2.login.title') }}</span>
       </template>
 
       <p class="v2-login__note">
-        V2 令牌与 V1 管理后台登录态是两套独立事实：本页只读写
-        <code>v2_access_token / v2_refresh_token</code>，不复用、不换用 V1 的
-        <code>admin_token</code>（两者签发与校验链路不同，拿 V1 令牌打 V2 接口一定 401）。
+        {{ t('admin.v2.login.note1') }}
+        <code>v2_access_token / v2_refresh_token</code>{{ t('admin.v2.login.note2') }}
+        <code>admin_token</code>{{ t('admin.v2.login.note3') }}
       </p>
 
-      <div v-if="phase === 'loading'" class="v2-login__phase">加载中…</div>
+      <div v-if="phase === 'loading'" class="v2-login__phase">{{ t('admin.v2.common.loading') }}</div>
 
       <template v-else-if="phase === 'authenticated' && user">
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="账号">{{ user.nickname }}（{{ user.userId }}）</el-descriptions-item>
-          <el-descriptions-item label="手机号（脱敏）">{{ maskedOrDash(user.phone) }}</el-descriptions-item>
-          <el-descriptions-item label="角色">{{ actorRoleText(user.role) }}</el-descriptions-item>
-          <el-descriptions-item label="认证状态">{{ verificationStatusText(user.verification) }}</el-descriptions-item>
-          <el-descriptions-item label="当前学校">
-            {{ user.tenantName ?? '—' }}（租户 {{ user.tenantId }}）
+          <el-descriptions-item :label="t('admin.v2.login.colAccount')">{{ user.nickname }}（{{ user.userId }}）</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colPhone')">{{ maskedOrDash(user.phone) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colRole')">{{ actorRoleText(user.role) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colVerification')">{{ verificationStatusText(user.verification) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('admin.v2.common.colTenant')">
+            {{ user.tenantName ?? '—' }}（{{ t('admin.v2.common.tenantShort') }} {{ user.tenantId }}）
           </el-descriptions-item>
-          <el-descriptions-item label="平台级视图">
-            {{ user.crossTenantReadOnly ? '是（跨校只读，写操作仍落当前 tenantId）' : '否' }}
+          <el-descriptions-item :label="t('admin.v2.login.colPlatformView')">
+            {{ user.crossTenantReadOnly ? t('admin.v2.login.crossTenantYes') : t('admin.v2.login.crossTenantNo') }}
           </el-descriptions-item>
         </el-descriptions>
         <p class="v2-login__hint">
-          管理端路由要求 SCHOOL_ADMIN / PLATFORM_ADMIN 等管理角色；以 STUDENT 角色登录时打管理端会返回 403。
+          {{ t('admin.v2.login.roleHint') }}
         </p>
-        <el-button type="danger" :disabled="signingOut" @click="signOut">退出当前会话</el-button>
+        <el-button type="danger" :disabled="signingOut" @click="signOut">{{ t('admin.v2.login.signOut') }}</el-button>
       </template>
 
       <el-form v-else label-width="120px">
-        <el-form-item label="手机号 / 账号">
-          <el-input v-model="identifier" placeholder="契约 AuthLoginRequest.identifier" />
+        <el-form-item :label="t('admin.v2.login.labelIdentifier')">
+          <el-input v-model="identifier" :placeholder="t('admin.v2.login.identifierPlaceholder')" />
         </el-form-item>
-        <el-form-item label="登录口令">
-          <el-input v-model="credential" type="password" show-password placeholder="明文只在本次请求里过境" />
+        <el-form-item :label="t('admin.v2.login.labelCredential')">
+          <el-input v-model="credential" type="password" show-password :placeholder="t('admin.v2.login.credentialPlaceholder')" />
         </el-form-item>
-        <el-form-item label="设备名（可选）">
-          <el-input v-model="deviceName" maxlength="64" placeholder="例如 运营工位-03" />
+        <el-form-item :label="t('admin.v2.login.labelDevice')">
+          <el-input v-model="deviceName" maxlength="64" :placeholder="t('admin.v2.login.devicePlaceholder')" />
         </el-form-item>
         <el-alert
           class="v2-login__alert"
           type="info"
           :closable="false"
-          title="设备两件套（deviceId + 指纹）由客户端生成并持久化，登录与刷新共用同一对值；漏配会让整族会话在刷新时被撤销"
+          :title="t('admin.v2.login.deviceNotice')"
         />
         <el-form-item>
-          <el-button type="primary" :disabled="phase === 'submitting'" @click="signIn">登录</el-button>
+          <el-button type="primary" :disabled="phase === 'submitting'" @click="signIn">{{ t('admin.v2.login.signIn') }}</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -70,6 +70,7 @@
  *  - `POST /auth/logout` 只撤销**当前令牌所属会话**，不接受"替别人撤销"。
  */
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { login, logout, me } from '../../api/auth'
 import { createSessionTokenStore, type AuthTokens } from '../../api/client'
@@ -77,6 +78,8 @@ import { actorRoleText, maskedOrDash, verificationStatusText } from '../shared/f
 import { describeActionFailure, describeLoadFailure } from '../shared/errors'
 
 type Phase = 'loading' | 'anonymous' | 'authenticated' | 'error' | 'submitting'
+
+const { t } = useI18n()
 
 const phase = ref<Phase>('loading')
 /** 退出是"在已登录视图里发生的动作"，不能挤占相位（模板分支会把按钮按住到看不见） */

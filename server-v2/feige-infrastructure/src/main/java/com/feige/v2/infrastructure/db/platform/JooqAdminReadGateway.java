@@ -295,7 +295,62 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                                 // 审核台只有拿到它们，才知道该给「折叠」还是「取消折叠」按钮
                                 new FieldProjection(field(name("pinned"), Boolean.class), "pinned", false),
                                 new FieldProjection(field(name("collapsed"), Boolean.class), "collapsed", false),
-                                new FieldProjection(field(name("board_id"), byte[].class), "boardId", false)))));
+                                new FieldProjection(field(name("board_id"), byte[].class), "boardId", false)))),
+                // ---- 资金 / 认证 / 审计导出主体（契约 ExportCreateRequest 剩下的四个取值）----
+                // payment_order：支付意图与渠道状态。payer 出现的是账号 id（伪标识，与 order 主体同一口径），
+                // 渠道流水号 out_trade_no 是商户侧定位键不是 PII。
+                Map.entry("payment", new SubjectSpec(table(name("payment_order")), F_ID, F_TENANT, F_STATE,
+                        F_CREATED, List.of(new FieldProjection(field(name("business_type"), String.class),
+                                        "bizType", false),
+                                new FieldProjection(field(name("amount_minor"), Long.class), "amountMinor", false),
+                                new FieldProjection(field(name("currency"), String.class), "currency", false),
+                                new FieldProjection(field(name("channel"), String.class), "channel", false),
+                                new FieldProjection(field(name("payer_id"), byte[].class), "payerUserId", false),
+                                new FieldProjection(field(name("out_trade_no"), String.class), "outTradeNo", false),
+                                new FieldProjection(field(name("paid_at"), LocalDateTime.class), "paidAt", false)))),
+                // money_ledger_entry：append-only 资金事实。tenant_id 可空（平台级账户），校级导出天然
+                // 筛不出那些行——平台账户不属于任何学校，本来就不该出现在校级导出里。
+                Map.entry("ledger", new SubjectSpec(table(name("money_ledger_entry")), F_ID, F_TENANT, NO_STATE,
+                        field(name("occurred_at"), LocalDateTime.class),
+                        List.of(new FieldProjection(field(name("business_event_id"), String.class),
+                                        "businessEventId", false),
+                                new FieldProjection(field(name("direction"), String.class), "direction", false),
+                                new FieldProjection(field(name("amount_minor"), Long.class), "amountMinor", false),
+                                new FieldProjection(field(name("currency"), String.class), "currency", false),
+                                new FieldProjection(field(name("balance_after"), Long.class), "balanceAfter",
+                                        false),
+                                new FieldProjection(field(name("source_type"), String.class), "sourceType",
+                                        false),
+                                new FieldProjection(field(name("source_id"), byte[].class), "sourceId", false)))),
+                // student_verification：学号密文与 HMAC 索引永不进 SELECT（masked 占位行登记给导出门禁），
+                // 与 FEEDBACK_TICKET 的 contact_ciphertext 同一条规则。
+                Map.entry("verification", new SubjectSpec(table(name("student_verification")), F_ID, F_TENANT,
+                        field(name("status"), String.class), field(name("applied_at"), LocalDateTime.class),
+                        List.of(new FieldProjection(field(name("account_id"), byte[].class), "accountId", false),
+                                new FieldProjection(field(name("verification_type"), String.class), "type", false),
+                                new FieldProjection(null, "student_number_digest", true),
+                                new FieldProjection(null, "student_number_hmac", true),
+                                new FieldProjection(field(name("verified_at"), LocalDateTime.class),
+                                        "verifiedAt", false),
+                                new FieldProjection(field(name("expires_at"), LocalDateTime.class),
+                                        "expiresAt", false)))),
+                // operation_audit：管理动作事实。前后值摘要与理由可能带业务文本，密文列（*_ciphertext）
+                // 不进 SELECT，理由/审批引用按管理端审计查询同口径下发；tenant_id 为空的平台级行
+                // 同样只属于平台口径，校级导出筛不出。
+                Map.entry("audit_log", new SubjectSpec(table(name("operation_audit")), F_ID, F_TENANT, NO_STATE,
+                        field(name("occurred_at"), LocalDateTime.class),
+                        List.of(new FieldProjection(field(name("action"), String.class), "action", false),
+                                new FieldProjection(field(name("actor_id"), byte[].class), "actorId", false),
+                                new FieldProjection(field(name("actor_role"), String.class), "actorRole", false),
+                                new FieldProjection(field(name("target_type"), String.class), "targetType",
+                                        false),
+                                new FieldProjection(field(name("target_id"), String.class), "targetId", false),
+                                new FieldProjection(field(name("approval_ref"), String.class), "approvalRef",
+                                        false),
+                                new FieldProjection(field(name("trace_id"), String.class), "traceId", false),
+                                new FieldProjection(field(name("ip_prefix"), String.class), "ipPrefix", false),
+                                new FieldProjection(null, "before_summary_ciphertext", true),
+                                new FieldProjection(null, "after_summary_ciphertext", true)))));
     }
 
     private final DSLContext dsl;
