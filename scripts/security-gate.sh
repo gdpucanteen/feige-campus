@@ -8,6 +8,29 @@
 # ============================================================
 set -euo pipefail
 
+# ============================================================
+# 【已退役 2026-09-23】V1 已下线，本门禁退役。
+#
+# 本脚本 11 条规则全部以 server/（V1）为目标树；维护者已拍板删除 V1
+# （server/ 已从工作树整体删除，全部历史归档在标签 v1-final-archive），
+# 门禁已无对象可查。
+# V2 安全审计由 Mimosa 深度扫描承担，最近 seal 见
+#   audit-evidence/parallel/agent-b/mimosa-scan/
+# V2 侧门禁见 scripts/v2/（接入 .github/workflows/ci-v2.yml）。
+#
+# 脚本文件保留（历史可查）：.github/workflows/ci.yml 与
+# docs/operations/RELEASE-AND-ROLLBACK.md 等处仍引用本路径，故保留此壳
+# 打退役说明并以 exit 0 退出；下方原 11 条规则不再执行。
+# ============================================================
+echo "========================================"
+echo "  肥哥校园 CI 安全门禁（V1）—— 已退役"
+echo "========================================"
+echo "V1 已下线：server/ 已整体删除（历史归档见标签 v1-final-archive）。"
+echo "本门禁退役；V2 安全审计由 Mimosa 深度扫描承担，"
+echo "最近 seal 见 audit-evidence/parallel/agent-b/mimosa-scan/。"
+echo "V2 门禁清单见 scripts/v2/（.github/workflows/ci-v2.yml）。"
+exit 0
+
 # 颜色输出
 RED='\033[0;31m'
 GREEN='\033[0;32m'

@@ -1,73 +1,19 @@
-import fs from 'node:fs'
-import path from 'node:path'
+#!/usr/bin/env node
+/**
+ * 【已退役 2026-09-23】本门禁只扫 V1 的 Flyway 链（server/feige-web/src/main/resources/db/migration）。
+ *
+ * 维护者已拍板删除 V1（server/ 目录已从工作树整体删除，历史归档在标签 v1-final-archive），
+ * V1 Flyway 不复存在，本脚本没有可校验的对象了。V2 的迁移门禁由
+ * `scripts/v2/check-v2-migrations.mjs` 承担且更严格（版本连续无重复 + 每条 V 一对一回滚 +
+ * 迁移脚本注释纪律），扫描目录为 server-v2/feige-bootstrap/src/main/resources/db/migration。
+ *
+ * 脚本本体保留（不删除）：package.json 的 `check:migrations`、AGENTS.md 与
+ * docs/operations/DATABASE-MIGRATIONS.md 等处仍引用本路径；保留一个"打说明 + exit 0"的壳，
+ * 老调用方不炸，也不会给出"看起来通过其实什么都没看"的假读数。
+ * 历史（V1 侧的版本连续/最新回滚/PayRecord V28/V31 断言等全部逻辑）见本文件在
+ * 标签 v1-final-archive 下的版本。
+ */
 
-const root = process.cwd()
-const migrationDir = path.join(root, 'server', 'feige-web', 'src', 'main', 'resources', 'db', 'migration')
-const rollbackDir = path.join(migrationDir, 'rollback')
-
-function fail(message) {
-  console.error(`Migration consistency check failed: ${message}`)
-  process.exitCode = 1
-}
-
-if (!fs.existsSync(migrationDir)) {
-  fail(`migration directory does not exist: ${migrationDir}`)
-} else {
-  const migrationFiles = fs.readdirSync(migrationDir)
-    .filter((name) => /^V\d+__.+\.sql$/i.test(name))
-  const versions = migrationFiles.map((name) => Number(name.match(/^V(\d+)/i)[1]))
-  const uniqueVersions = new Set(versions)
-
-  if (uniqueVersions.size !== versions.length) {
-    fail('duplicate Flyway migration version detected')
-  }
-
-  const maxVersion = Math.max(...versions)
-  const missing = []
-  for (let version = 1; version <= maxVersion; version += 1) {
-    if (!uniqueVersions.has(version)) missing.push(version)
-  }
-  if (missing.length > 0) {
-    fail(`missing migration versions: ${missing.join(', ')}`)
-  }
-
-  const baseline = fs.readFileSync(path.join(migrationDir, 'V1__baseline.sql'), 'utf8')
-  const payRecord = fs.readFileSync(path.join(root, 'server', 'feige-service', 'src', 'main', 'java', 'com', 'feige', 'service', 'domain', 'payment', 'entity', 'PayRecord.java'), 'utf8')
-  const transferMigration = fs.readFileSync(path.join(migrationDir, 'V28__pay_record_transfer_batch_scope.sql'), 'utf8')
-  const sevenDayMigrationPath = path.join(migrationDir, 'V31__seven_day_matching_schema.sql')
-
-  if (!baseline.includes('bbs_pay_record')) fail('baseline does not define bbs_pay_record')
-  if (!payRecord.includes('@TableField("transferBatchNum")')) fail('PayRecord is missing transferBatchNum mapping')
-  if (!transferMigration.includes('transferBatchNum')) fail('V28 does not add transferBatchNum')
-  if (fs.existsSync(sevenDayMigrationPath)) {
-    const sevenDayMigration = fs.readFileSync(sevenDayMigrationPath, 'utf8')
-    for (const table of ['bbs_seven_day_person', 'bbs_seven_day_square']) {
-      if (!sevenDayMigration.includes(`CREATE TABLE IF NOT EXISTS \`${table}\``)) {
-        fail(`V31 does not create ${table}`)
-      }
-    }
-    for (const column of ['boy_user_id', 'girl_user_id', 'batch_num']) {
-      // V38 前置修复历史语法: MySQL 8.4 不支持 `ADD COLUMN IF NOT EXISTS`（MariaDB 语法），
-      // V31 已原地改写为 information_schema 探测 + PREPARE/EXECUTE 幂等风格，
-      // 故此处匹配守卫内动态 SQL 的 `ADD COLUMN \`<col>\`` 形态
-      if (!sevenDayMigration.includes(`ADD COLUMN \`${column}\``)) {
-        fail(`V31 does not add seven-day couple column ${column}`)
-      }
-    }
-  }
-
-  const rollbackFiles = fs.existsSync(rollbackDir) ? fs.readdirSync(rollbackDir) : []
-  const rollbackVersions = new Set(
-    rollbackFiles
-      .map((name) => name.match(/^U(\d+)__/i)?.[1])
-      .filter(Boolean)
-      .map(Number),
-  )
-  if (!rollbackVersions.has(maxVersion)) {
-    fail(`latest migration V${maxVersion} has no rollback script`)
-  }
-
-  if (process.exitCode !== 1) {
-    console.log(`Migration consistency check passed: ${migrationFiles.length} migrations, latest V${maxVersion}`)
-  }
-}
+console.log('[check-migration-consistency] V1 已下线：server/ 已整体删除（历史归档见标签 v1-final-archive），本门禁退役。')
+console.log('[check-migration-consistency] V2 迁移校验由 scripts/v2/check-v2-migrations.mjs 承担（版本连续 + 一对一回滚 + 注释纪律）。')
+process.exit(0)

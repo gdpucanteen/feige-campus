@@ -86,7 +86,11 @@ function headings(text, level) {
     // 用同一个正则会把三级全判成 0 命中，而那正是本仓反复警告的"0 命中长得像干净"。
     const re = level === 2 ? /^## (\d+)\.\s+(.*)$/ : /^### (\d+\.\d+)\s+(.*)$/;
     const out = [];
-    for (const line of text.split('\n')) {
+    // 行尾先归一成 LF：Windows 上 core.autocrlf=true 会把工作树副本检成 CRLF，标题行带着 \r 结尾，
+    // 而下面的正则 `.` 不吃 \r、`$`（无 m 标志）也不认 \r 前的位置 ⇒ 一台 Windows 检出就能让
+    // 整本工作树 0 命中、基线每条都"认领不上"，在内容与 HEAD 一字未改的树上全红。
+    // 基线（git blob）恒为 LF，归一后两边同口径；R1 的 split('\n') 行数在两种行尾下本来就相等，不受影响。
+    for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
         const m = line.match(re);
         if (m) out.push({ num: m[1], title: m[2].trim() });
     }
