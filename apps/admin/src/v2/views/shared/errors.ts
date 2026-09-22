@@ -27,6 +27,8 @@ export interface PresentedError {
   text: string
   retryable: boolean
   traceId: string
+  /** 429/503 响应头 Retry-After 的建议等待秒数；null 表示服务端没给建议。 */
+  retryAfterSeconds: number | null
 }
 
 /** 需要改变 UI 行为（禁用控件、要求补字段）的码，逐一映射到 kind。 */
@@ -86,6 +88,7 @@ export function presentError(cause: unknown): PresentedError {
       text: cause.message.trim() === '' ? KIND_TEXT[kind] : cause.message,
       retryable: cause.retryable,
       traceId: cause.traceId,
+      retryAfterSeconds: cause.retryAfterSeconds,
     }
   }
   if (cause instanceof NetworkError) {
@@ -95,6 +98,7 @@ export function presentError(cause: unknown): PresentedError {
       text: `网络不可达：${cause.message}`,
       retryable: true,
       traceId: '',
+      retryAfterSeconds: null,
     }
   }
   const message = cause instanceof Error ? cause.message : ''
@@ -104,6 +108,7 @@ export function presentError(cause: unknown): PresentedError {
     text: message.trim() === '' ? KIND_TEXT.unknown : message,
     retryable: false,
     traceId: '',
+    retryAfterSeconds: null,
   }
 }
 
@@ -128,17 +133,21 @@ export function describeLoadFailure(cause: unknown): string {
  */
 export function describeActionFailure(cause: unknown): string {
   const error = presentError(cause)
+  let text: string
   if (error.kind === 'capability') {
-    return `该操作服务端未装配：${error.text}`
+    text = `该操作服务端未装配：${error.text}`
+  } else if (error.kind === 'approval') {
+    text = '强制动作需要审批单：请在弹窗内填写 approvalId 后重新提交（本次未执行）'
+  } else if (error.kind === 'conflict') {
+    text = `并发/幂等冲突：${error.text}（列表已刷新，请基于最新状态重新操作）`
+  } else if (error.kind === 'auth') {
+    text = `会话或权限问题：${error.text}`
+  } else {
+    text = describeFailure(cause)
   }
-  if (error.kind === 'approval') {
-    return '强制动作需要审批单：请在弹窗内填写 approvalId 后重新提交（本次未执行）'
+  // 服务端明确给了 Retry-After 就照实透出（限流/维护窗口），别让管理员瞎猜重试时机
+  if (error.retryAfterSeconds !== null) {
+    return `${text}（建议 ${error.retryAfterSeconds} 秒后重试）`
   }
-  if (error.kind === 'conflict') {
-    return `并发/幂等冲突：${error.text}（列表已刷新，请基于最新状态重新操作）`
-  }
-  if (error.kind === 'auth') {
-    return `会话或权限问题：${error.text}`
-  }
-  return describeFailure(cause)
+  return text
 }

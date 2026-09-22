@@ -306,6 +306,8 @@ public class V2PaymentController {
         }
         return switch (channel) {
             case WECHAT, WECHAT_FALLBACK -> PaymentChannelKind.WECHAT.name();
+            // 天阙渠道单列：契约 PaymentChannelKind 早有 TIANQUE 取值，账单展示不能把天阙单标成微信
+            case TIANQUE -> PaymentChannelKind.TIANQUE.name();
         };
     }
 

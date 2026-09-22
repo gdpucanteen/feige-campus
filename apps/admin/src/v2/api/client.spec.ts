@@ -191,6 +191,31 @@ describe('错误与重试', () => {
     expect(state.sleeps[1]).toBeGreaterThanOrEqual(state.sleeps[0])
   })
 
+  it('429/503 带Retry-After响应头时透出retryAfterSeconds，非429/503不读该头', async () => {
+    const state = harness(() => ({
+      status: 429,
+      body: JSON.stringify(errorEnvelope({ code: 'RATE_LIMITED', number: 70_001, httpStatus: 429, retryable: false })),
+      headers: { 'content-type': 'application/json', 'retry-after': '17' },
+    }))
+    const client = clientWith(state)
+    await expect(client.post('/api/v2/contents', { kind: 'POST', body: 'hi' }, { skipRetry: true }))
+      .rejects.toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: 17 })
+
+    // 没给该头：null，调用方按各自上限退避而不是瞎猜
+    const bare = harness(() => json(429, errorEnvelope({ code: 'RATE_LIMITED', number: 70_001, httpStatus: 429, retryable: false })))
+    await expect(clientWith(bare).post('/api/v2/contents', { kind: 'POST', body: 'hi' }, { skipRetry: true }))
+      .rejects.toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: null })
+
+    // 非 429/503（如 409 冲突）即便带该头也不读：建议等待秒数只属于限流/维护窗口
+    const conflict = harness(() => ({
+      status: 409,
+      body: JSON.stringify(errorEnvelope({ code: 'CONFLICT', number: 40_009, httpStatus: 409, retryable: false })),
+      headers: { 'content-type': 'application/json', 'retry-after': '17' },
+    }))
+    await expect(clientWith(conflict).post('/api/v2/contents', { kind: 'POST', body: 'hi' }, { skipRetry: true }))
+      .rejects.toMatchObject({ code: 'CONFLICT', retryAfterSeconds: null })
+  })
+
   it('服务端已作出裁决的 4xx（409 乐观锁）即便标着 retryable 也不重发：一次性 otpCode 不能被重放', async () => {
     // 真浏览器实测到的形状：审核命令带 expectedVersion + otpCode，库里版本已被并发审核员推进。
     // 服务端答 409（且 envelope 里 retryable=true），客户端若照单重试，第二次落在新的 30 秒窗口里

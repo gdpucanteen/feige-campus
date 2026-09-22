@@ -235,8 +235,12 @@ public class V2MoneyConfiguration {
     @org.springframework.context.annotation.Primary
     PaymentGatewayPort paymentGatewayPort(org.springframework.beans.factory.ObjectProvider<WechatPayGateway> wechat,
                                           org.springframework.beans.factory.ObjectProvider<TianqueChannelGateway> tianque) {
-        WechatPayGateway wechatGateway = wechat.getIfAvailable();
-        TianqueChannelGateway tianqueGateway = tianque.getIfAvailable();
+        return assemblePaymentGateway(wechat.getIfAvailable(), tianque.getIfAvailable());
+    }
+
+    /** 装配决策（包内可见供装配测试直测）：见 {@link #paymentGatewayPort} 的语义说明。 */
+    public static PaymentGatewayPort assemblePaymentGateway(WechatPayGateway wechatGateway,
+                                                     TianqueChannelGateway tianqueGateway) {
         if (wechatGateway != null && tianqueGateway != null) {
             return new ChannelRoutingPaymentGateway(Map.of(PaymentChannel.WECHAT, wechatGateway,
                     PaymentChannel.TIANQUE, tianqueGateway));
@@ -280,8 +284,12 @@ public class V2MoneyConfiguration {
     CallbackSignatureVerifier paymentCallbackSignatureVerifier(
             org.springframework.beans.factory.ObjectProvider<WechatPayV3CallbackVerifier> wechat,
             org.springframework.beans.factory.ObjectProvider<TianqueCallbackVerifier> tianque) {
-        WechatPayV3CallbackVerifier wechatVerifier = wechat.getIfAvailable();
-        TianqueCallbackVerifier tianqueVerifier = tianque.getIfAvailable();
+        return assembleCallbackVerifier(wechat.getIfAvailable(), tianque.getIfAvailable());
+    }
+
+    /** 装配决策（包内可见供装配测试直测）：见 {@link #paymentCallbackSignatureVerifier} 的语义说明。 */
+    public static CallbackSignatureVerifier assembleCallbackVerifier(WechatPayV3CallbackVerifier wechatVerifier,
+                                                              TianqueCallbackVerifier tianqueVerifier) {
         if (wechatVerifier != null && tianqueVerifier != null) {
             return new ChannelRoutingCallbackVerifier(Map.of(PaymentChannel.WECHAT, wechatVerifier,
                     PaymentChannel.TIANQUE, tianqueVerifier));

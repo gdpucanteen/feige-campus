@@ -5,7 +5,11 @@ import { describe, expect, it } from 'vitest'
 import { NetworkError, V2ApiError } from '../../api/client'
 import { describeActionFailure, describeFailure, describeLoadFailure, kindOfCode, presentError } from './errors'
 
-function envelope(code: string, message = '', overrides: Partial<{ httpStatus: number; retryable: boolean; traceId: string }> = {}): V2ApiError {
+function envelope(
+  code: string,
+  message = '',
+  overrides: Partial<{ httpStatus: number; retryable: boolean; traceId: string; retryAfterSeconds: number | null }> = {},
+): V2ApiError {
   return new V2ApiError({
     code,
     number: 10_000,
@@ -15,6 +19,7 @@ function envelope(code: string, message = '', overrides: Partial<{ httpStatus: n
     retryable: overrides.retryable ?? false,
     details: {},
     envelope: true,
+    retryAfterSeconds: overrides.retryAfterSeconds ?? null,
   })
 }
 
@@ -57,6 +62,11 @@ describe('presentError：按码分支', () => {
     expect(presentError('boom').kind).toBe('unknown')
     expect(presentError(undefined).text).toBe('请求失败，请稍后重试')
   })
+
+  it('Retry-After 建议等待秒数原样透出到 PresentedError', () => {
+    expect(presentError(envelope('RATE_LIMITED', '', { retryAfterSeconds: 30 })).retryAfterSeconds).toBe(30)
+    expect(presentError(envelope('MAINTENANCE_MODE', '', { retryAfterSeconds: null })).retryAfterSeconds).toBeNull()
+  })
 })
 
 describe('面向管理员的一句话', () => {
@@ -88,5 +98,15 @@ describe('面向管理员的一句话', () => {
   it('动作失败落到未知码时也用中性呈现（不硬编行为承诺）', () => {
     expect(describeActionFailure(envelope('STUDENT_VERIFICATION_REJECTED', '不能重复驳回', { traceId: 'tr-9' })))
       .toBe('不能重复驳回（STUDENT_VERIFICATION_REJECTED · trace tr-9）')
+  })
+
+  // Retry-After 是服务端 429/503 明确给的重试时机，照实透出；没给就不编造建议。
+  it('服务端给了 Retry-After 时缀上建议等待秒数，没给保持既有文案', () => {
+    const withAdvice = describeActionFailure(envelope('RATE_LIMITED', '请求过于频繁', { retryAfterSeconds: 30 }))
+    expect(withAdvice).toContain('请求过于频繁')
+    expect(withAdvice).toContain('（建议 30 秒后重试）')
+
+    const withoutAdvice = describeActionFailure(envelope('RATE_LIMITED', '请求过于频繁'))
+    expect(withoutAdvice).not.toContain('建议')
   })
 })

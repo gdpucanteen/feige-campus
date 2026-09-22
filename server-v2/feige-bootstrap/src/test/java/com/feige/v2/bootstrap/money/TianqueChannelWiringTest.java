@@ -2,21 +2,16 @@ package com.feige.v2.bootstrap.money;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
+import java.util.Map;
 
-import com.feige.v2.bootstrap.config.V2InfrastructureConfiguration;
-import com.feige.v2.bootstrap.config.V2MoneyConfiguration;
-import com.feige.v2.bootstrap.config.V2Secrets;
-import com.feige.v2.infrastructure.channel.TianqueCallbackVerifier;
-import com.feige.v2.infrastructure.channel.TianqueChannelGateway;
-import com.feige.v2.infrastructure.channel.WechatPayV3CallbackVerifier;
-import com.feige.v2.money.port.CallbackSignatureVerifier;
-import com.feige.v2.money.port.ChannelRoutingCallbackVerifier;
-import com.feige.v2.money.port.ChannelRoutingPaymentGateway;
-import com.feige.v2.money.port.PaymentGatewayPort;
-import com.feige.v2.web.rest.PaymentCallbackConfiguration;
-import com.feige.v2.web.rest.PaymentCallbackController;
+import javax.crypto.spec.SecretKeySpec;
+
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -25,13 +20,32 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.feige.v2.bootstrap.config.V2InfrastructureConfiguration;
+import com.feige.v2.bootstrap.config.V2MoneyConfiguration;
+import com.feige.v2.bootstrap.config.V2Secrets;
+import com.feige.v2.infrastructure.channel.TianqueCallbackVerifier;
+import com.feige.v2.infrastructure.channel.TianqueChannelGateway;
+import com.feige.v2.infrastructure.channel.WechatPayV3CallbackVerifier;
+import com.feige.v2.infrastructure.channel.WechatPayV3Crypto;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.domain.payment.PaymentChannel;
+import com.feige.v2.money.port.CallbackSignatureVerifier;
+import com.feige.v2.money.port.ChannelRoutingCallbackVerifier;
+import com.feige.v2.money.port.PaymentGatewayPort;
+import com.feige.v2.money.port.UnconfiguredPaymentGateway;
+import com.feige.v2.web.rest.PaymentCallbackConfiguration;
+import com.feige.v2.web.rest.PaymentCallbackController;
+
 /**
- * 天阙渠道的装配（契约 {@code tianquePayCallback} 的生产接线的钉子）：
+ * 天阙渠道的装配（契约 {@code tianquePayCallback} 的生产接线钉子）：
  * <ul>
- *   <li>{@code tianque.enabled=true}：验签器/网关/回调用端口适配（{@code TianqueCallbackHandler}）
- *       三件齐备，渠道回调不再 fail-closed 503；</li>
- *   <li>微信 + 天阙双渠道：路由组合器按渠道路由，微信行为不变；</li>
- *   <li>启用了天阙但商户号没登记 merchant-tenants：装配期失败（回调归属无从谈起，fail-closed）。</li>
+ *   <li>{@code tianque.enabled=true}：验签器 / 网关 / 回调端口适配三件齐备，渠道回调不再 503；</li>
+ *   <li>启用了天阙但商户号没登记 merchant-tenants：装配期失败（回调归属无从谈起，fail-closed）；</li>
+ *   <li>双渠道的装配决策（{@code assembleCallbackVerifier/assemblePaymentGateway}）：微信、天阙
+ *       都在时路由组合器分发；只在一个时直接暴露该渠道实现（与单渠道装配同引用，行为不变）；
+ *       都不在时拒绝式桩。路由分发本身在 money 的 {@code ChannelRoutingCompositionTest}
+ *       用替身把守；这里钉的是"决策返回的是谁的实例"。</li>
  * </ul>
  * 装配期只构造适配器，不起真库、不发真渠道请求（MoneyContextWiringTest 同一口径）。
  */
@@ -40,6 +54,7 @@ class TianqueChannelWiringTest {
     private static final String AES_B64 = Base64.getEncoder().encodeToString(new byte[32]);
     private static final String HMAC_B64 = Base64.getEncoder().encodeToString(new byte[33]);
     private static final String TIANQUE_MCH = "TQ-MCH-001";
+    private static final String TIANQUE_KEY = "tianque-merchant-key";
 
     @Configuration(proxyBeanMethods = false)
     static class SupportBeans {
@@ -66,50 +81,20 @@ class TianqueChannelWiringTest {
                         V2MoneyConfiguration.class, PaymentCallbackConfiguration.class);
     }
 
-    private ApplicationContextRunner tianqueRunner() {
-        return runner().withPropertyValues(
-                "feige.v2.payment.tianque.enabled=true",
-                "feige.v2.payment.tianque.merchant-id=" + TIANQUE_MCH,
-                "feige.v2.payment.tianque.merchant-key=tianque-merchant-key",
-                "feige.v2.payment.wechat.merchant-tenants." + TIANQUE_MCH + "=7");
-    }
-
     @Test
-    @DisplayName("仅天阙启用：验签器/网关/回调 handler 三件齐备，路由不再 503")
+    @DisplayName("仅天阙启用：验签器/网关/回调端口适配三件齐备，装配起得来")
     void tianqueOnlyWiresCallbackChannel() {
-        tianqueRunner().run(context -> {
-            assertThat(context).hasNotFailed();
-            assertThat(context.getBean(CallbackSignatureVerifier.class))
-                    .isInstanceOf(TianqueCallbackVerifier.class);
-            assertThat(context.getBean(PaymentGatewayPort.class)).isInstanceOf(TianqueChannelGateway.class);
-            assertThat(context).hasSingleBean(PaymentCallbackController.TianqueCallbackHandler.class);
-        });
-    }
-
-    @Test
-    @DisplayName("微信 + 天阙双渠道：路由组合器按渠道路由，互不串线")
-    void bothChannelsRouteByChannel() {
-        tianqueRunner()
-                .withPropertyValues(
-                        "feige.v2.payment.wechat.enabled=true",
-                        "feige.v2.payment.wechat.app-id=wx-app",
-                        "feige.v2.payment.wechat.notify-url=https://pay.example.com/api/v2/callbacks/wechat/pay",
-                        "feige.v2.payment.wechat.platform-certificate=" + pem("CERTIFICATE"),
-                        "feige.v2.payment.wechat.merchant-private-key=" + pem("PRIVATE KEY"),
-                        "feige.v2.payment.wechat.api-v3-key=" + Base64.getEncoder().encodeToString(new byte[32]),
-                        "feige.v2.payment.wechat.merchant-id=1900000109",
-                        "feige.v2.payment.wechat.certificate-serial=SERIAL-WECHAT-1",
-                        "feige.v2.payment.wechat.merchant-tenants.1900000109=7")
+        runner().withPropertyValues(
+                        "feige.v2.payment.tianque.enabled=true",
+                        "feige.v2.payment.tianque.merchant-id=" + TIANQUE_MCH,
+                        "feige.v2.payment.tianque.merchant-key=" + TIANQUE_KEY,
+                        "feige.v2.payment.wechat.merchant-tenants." + TIANQUE_MCH + "=7")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(CallbackSignatureVerifier.class))
-                            .isInstanceOf(ChannelRoutingCallbackVerifier.class);
-                    assertThat(context.getBean(PaymentGatewayPort.class))
-                            .isInstanceOf(ChannelRoutingPaymentGateway.class);
-                    // 具体类型的渠道 Bean 仍可按类型取到（路由素材），且各自只认自己的渠道
-                    WechatPayV3CallbackVerifier wechat = context.getBean(WechatPayV3CallbackVerifier.class);
-                    assertThat(wechat.verify(callbackOf(com.feige.v2.money.domain.payment.PaymentChannel.TIANQUE))
-                            .verified()).isFalse();
+                            .isInstanceOf(TianqueCallbackVerifier.class);
+                    assertThat(context.getBean(PaymentGatewayPort.class)).isInstanceOf(TianqueChannelGateway.class);
+                    assertThat(context).hasSingleBean(PaymentCallbackController.TianqueCallbackHandler.class);
                 });
     }
 
@@ -119,19 +104,60 @@ class TianqueChannelWiringTest {
         runner().withPropertyValues(
                         "feige.v2.payment.tianque.enabled=true",
                         "feige.v2.payment.tianque.merchant-id=" + TIANQUE_MCH,
-                        "feige.v2.payment.tianque.merchant-key=tianque-merchant-key")
+                        "feige.v2.payment.tianque.merchant-key=" + TIANQUE_KEY)
                 .run(context -> assertThat(context).hasFailed());
     }
 
-    private static PaymentGatewayPort.ChannelCallback callbackOf(
-            com.feige.v2.money.domain.payment.PaymentChannel channel) {
-        return new PaymentGatewayPort.ChannelCallback(7L, null, channel, "tx-1", TIANQUE_MCH,
-                com.feige.v2.kernel.money.Money.ofCnyMinor(100),
-                PaymentGatewayPort.ChannelPayOutcome.PAID, null, "notify-1", "digest-1", "raw", "signature");
+    @Test
+    @DisplayName("装配决策：双渠道走路由组合器且按渠道路由；单渠道返回同引用；全无返回拒绝式桩")
+    void assemblyDecisionCoversAllChannelCombinations() throws Exception {
+        WechatPayV3CallbackVerifier wechatVerifier = wechatVerifier();
+        TianqueCallbackVerifier tianqueVerifier = new TianqueCallbackVerifier(TIANQUE_MCH, TIANQUE_KEY);
+
+        // 双渠道：路由组合器，且 TIANQUE 报文真的路由到天阙验签器（合法签名验签通过，
+        // 微信验签器对 TIANQUE 渠道只会拒绝——通过即证明没串线）
+        CallbackSignatureVerifier dual = V2MoneyConfiguration.assembleCallbackVerifier(
+                wechatVerifier, tianqueVerifier);
+        assertThat(dual).isInstanceOf(ChannelRoutingCallbackVerifier.class);
+        assertThat(dual.verify(signedTianqueNotification()).verified()).isTrue();
+
+        // 单渠道：与装配素材同引用（行为与单渠道装配完全一致，包一层纯属浪费）
+        assertThat(V2MoneyConfiguration.assembleCallbackVerifier(wechatVerifier, null)).isSameAs(wechatVerifier);
+        assertThat(V2MoneyConfiguration.assembleCallbackVerifier(null, tianqueVerifier)).isSameAs(tianqueVerifier);
+
+        // 网关同口径：单渠道同引用，全无拒绝式桩（双网关路由分发由 money 模块替身测试把守）
+        TianqueChannelGateway tianqueGateway = new TianqueChannelGateway();
+        assertThat(V2MoneyConfiguration.assemblePaymentGateway(null, tianqueGateway)).isSameAs(tianqueGateway);
+        assertThat(V2MoneyConfiguration.assemblePaymentGateway(null, null))
+                .isInstanceOf(UnconfiguredPaymentGateway.class);
     }
 
-    private static String pem(String label) {
-        String body = Base64.getEncoder().encodeToString(new byte[128]);
-        return "-----BEGIN " + label + "-----\n" + body + "\n-----END " + label + "-----";
+    // ------------------------------------------------------------------ 事实构造
+
+    /** 用天阙协议同一套规范化现算签名，组装带 sign 的合法 TIANQUE 通知。 */
+    private static CallbackSignatureVerifier.RawCallback signedTianqueNotification() {
+        java.util.TreeMap<String, String> fields = new java.util.TreeMap<>();
+        fields.put("notifyId", "tq-1");
+        fields.put("out_trade_no", "0195f6d2-9c7a-7cc0-8f4a-3d1e2b4c5d6f");
+        fields.put("totalFeeMinor", "1200");
+        fields.put("currency", "CNY");
+        fields.put("trade_status", "TRADE_SUCCESS");
+        String sign = com.feige.v2.infrastructure.channel.TianqueCodec.sign(fields, TIANQUE_KEY);
+        StringBuilder json = new StringBuilder("{");
+        fields.forEach((key, value) -> json.append('"').append(key).append("\":\"").append(value).append("\","));
+        json.append("\"sign\":\"").append(sign).append("\"}");
+        return new CallbackSignatureVerifier.RawCallback(PaymentChannel.TIANQUE, Map.of(), json.toString());
+    }
+
+    /** 真 RSA 材料的微信验签器（不解析 X.509，直接以公钥构造 crypto——infrastructure 测试同款）。 */
+    private static WechatPayV3CallbackVerifier wechatVerifier() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair platform = generator.generateKeyPair();
+        byte[] apiV3Key = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
+        WechatPayV3Crypto crypto = new WechatPayV3Crypto(platform.getPublic(), platform.getPrivate(),
+                apiV3Key, "1900000109", "SERIAL-WECHAT-1");
+        return new WechatPayV3CallbackVerifier(crypto, TimeProvider.fixed(Instant.ofEpochSecond(1_789_000_000L)),
+                new com.fasterxml.jackson.databind.ObjectMapper(), 300);
     }
 }

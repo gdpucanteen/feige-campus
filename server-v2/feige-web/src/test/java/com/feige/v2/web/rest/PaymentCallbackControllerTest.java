@@ -39,7 +39,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  *
  * <p>天阙路由（契约 {@code tianquePayCallback}）是<b>独立的历史协议入口</b>：交付层只做
  * 路由与供应商应答协议，验签/翻译/Inbox 全部在 {@link PaymentCallbackController.TianqueCallbackHandler}
- * 端口实现（money/infrastructure 侧，Agent C 职责）内完成；端口未装配时 fail-closed 503，
+ * 端口实现（PaymentCallbackConfiguration 适配 → 应用服务按渠道路由 → infrastructure 的
+ * {@code TianqueCallbackVerifier}）内完成；端口未装配时 fail-closed 503，
  * 绝不把天阙报文喂给微信验签器。
  */
 @DisplayName("POST /api/v2/callbacks/{wechat,tianque}/pay")

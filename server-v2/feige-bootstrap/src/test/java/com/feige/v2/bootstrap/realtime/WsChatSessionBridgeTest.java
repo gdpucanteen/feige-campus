@@ -43,6 +43,7 @@ class WsChatSessionBridgeTest {
                 (payloadText, eventId) -> {
                     pushedTexts.add(payloadText);
                     pushedEventIds.add(eventId);
+                    return true;
                 });
 
         assertThat(generation).isGreaterThanOrEqualTo(1);
@@ -50,8 +51,8 @@ class WsChatSessionBridgeTest {
                 recipient, PublicId.random(), PublicId.random(), "你好", "evt-1"));
 
         assertThat(result.outcome()).isEqualTo(RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL);
-        // 投递是"入队即返回"，消费线程异步推给出口：断言前等队列排空（infrastructure 测试同口径）
-        assertThat(delivery.awaitDrained(recipient, 2_000)).isTrue();
+        // 投递是"入队即返回"，消费线程异步推给出口：断言前等出口收齐（消费线程异步）
+        awaitSink(pushedTexts, 1);
         assertThat(pushedTexts).containsExactly("你好");
         assertThat(pushedEventIds).containsExactly("evt-1");
     }
@@ -74,7 +75,7 @@ class WsChatSessionBridgeTest {
     @Test
     @DisplayName("令牌越过 TTL：投递诚实退回离线补发路径，不谎报在线")
     void expiredTokenDegradesToOffline() throws InterruptedException {
-        bridge.registerSession(recipient, (text, eventId) -> { });
+        bridge.registerSession(recipient, (text, eventId) -> true);
         clock.advance(Duration.ofHours(9));
 
         assertThat(delivery.deliver(receipt("令牌已过期")).outcome())
@@ -91,7 +92,7 @@ class WsChatSessionBridgeTest {
 
         assertThat(delivery.deliver(receipt("第二跳")).outcome())
                 .isEqualTo(RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL);
-        assertThat(delivery.awaitDrained(recipient, 2_000)).isTrue();
+        awaitSink(newSink, 1);
 
         assertThat(newSink).containsExactly("第二跳");
         assertThat(oldSink).isEmpty();
@@ -104,6 +105,14 @@ class WsChatSessionBridgeTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new WsChatSessionBridge(delivery, clock, Duration.ofSeconds(-1)))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** 轮询等消费线程把预期条数推进出口（awaitDrained 是 infrastructure 包私有，这里自己等）。 */
+    private static void awaitSink(List<String> sink, int expected) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 2_000;
+        while (sink.size() < expected && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5);
+        }
     }
 
     private RealtimeDeliveryPort.Receipt receipt(String text) {
