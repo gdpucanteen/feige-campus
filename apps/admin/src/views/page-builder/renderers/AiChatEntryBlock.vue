@@ -2,8 +2,8 @@
   <div :style="frameStyle">
     <div :style="iconStyle">🤖</div>
     <div style="flex:1">
-      <div style="font-size:16px;font-weight:700;color:#333">{{ data.title || 'AI助手' }}</div>
-      <div style="font-size:13px;color:#999;margin-top:2px">{{ data.desc || '智能问答，随时为你服务' }}</div>
+      <div style="font-size:16px;font-weight:700;color:#333">{{ data.title || t('admin.pageBuilder.blocks.samples.aiChatTitle') }}</div>
+      <div style="font-size:13px;color:#999;margin-top:2px">{{ data.desc || t('admin.pageBuilder.blocks.samples.aiChatDesc') }}</div>
     </div>
     <div :style="ctaStyle">
       {{ t('开始对话') }} →

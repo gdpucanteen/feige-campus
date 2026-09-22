@@ -54,7 +54,8 @@ describe('BlockRenderers 覆盖补齐', () => {
   it('图片组中缺图项应展示占位序号', () => {
     const w = render('image-group', { images: [{}, { src: 'b.png' }], layout: 'grid', columns: 2 })
     wrappers.push(w)
-    expect(w.text()).toContain('图片1')
+    // 恒等 t() 下渲染 key；ImageGroupBlock 占位文案 = blocks.image + 序号（zh-CN 文案「图片1」）
+    expect(w.text()).toContain('image1')
   })
 
   it('分割线与间距块应渲染对应样式结构', () => {

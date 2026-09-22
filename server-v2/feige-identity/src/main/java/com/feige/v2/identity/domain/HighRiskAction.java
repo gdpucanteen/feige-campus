@@ -20,6 +20,8 @@ public enum HighRiskAction {
     FORCED_REFUND,
     /** 吊销他人设备会话。 */
     SESSION_REVOCATION,
+    /** 管理员重置他人登录凭据（一次性临时密码经短信渠道投递）。 */
+    CREDENTIAL_RESET,
     /** 授予或回收跨校角色。 */
     ROLE_GRANT;
 

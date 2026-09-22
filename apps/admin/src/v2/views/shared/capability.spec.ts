@@ -91,6 +91,11 @@ describe('服务端能力登记表', () => {
     expect(capabilityGap('GET /api/v2/admin/audit-logs#state')).toBeUndefined()
   })
 
+  it('评价改写已装配（服务端 EDITED 分支成立，契约补 newComment）：action 登记摘除，改写按钮放开', () => {
+    expect(isBlockedAction('POST /api/v2/admin/ratings#EDITED')).toBe(false)
+    expect(capabilityGap('POST /api/v2/admin/ratings#EDITED')).toBeUndefined()
+  })
+
   it('列表筛选缺口齐全：每个做本地筛选的页面都要有自己那条 filter 登记', () => {
     // 这些键是页面 LOCAL_FILTER 开关的坐标（见 shared/local-filter-gating.spec.ts）：
     // 少一条，页面就会在没有服务端事实支撑的情况下挂着本地谓词。

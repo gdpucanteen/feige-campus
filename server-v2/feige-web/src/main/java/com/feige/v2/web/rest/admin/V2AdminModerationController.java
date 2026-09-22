@@ -2,6 +2,7 @@ package com.feige.v2.web.rest.admin;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 import com.feige.v2.content.application.CommandContext;
 import com.feige.v2.content.application.ContentApplicationService;
@@ -23,6 +24,9 @@ import com.feige.v2.identity.domain.TenantMembership;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.platform.operation.AdminAuditService;
+import com.feige.v2.platform.notification.NotificationDelivery;
+import com.feige.v2.platform.port.NotificationChannelGateway;
+import com.feige.v2.platform.port.NotificationPreferenceGateway;
 import com.feige.v2.platform.rating.CourseRating;
 import com.feige.v2.platform.rating.RatingApplicationService;
 import com.feige.v2.web.error.TraceIdFilter;
@@ -45,7 +49,11 @@ import org.springframework.web.bind.annotation.RestController;
  * {@code ViewerAccess.canInteract(MODERATE)} 裁决；构造 {@link CommandContext} 所需的认证状态
  * 由身份上下文的服务端快照（{@code snapshotFor}）提供，不读请求体。
  * 账号动作（封禁/解封）走 identity 的 {@code banAccount/unbanAccount}（内部有 MFA 门禁与审计）；
- * 评价裁决走 rating 的 hide/restore。三类动作都收窄在本校聚合上，跨校资源在领域层得到 404/403。
+ * {@code RESET_CREDENTIAL} 走 identity 的 {@code adminResetCredential}：一次性临时密码<b>只经 SMS
+ * 渠道投递一次</b>，SMS 渠道是否可用按<b>运行时渠道能力</b>判定（{@code externallyWired()}）——
+ * 渠道是拒绝式桩时在触碰任何状态之前先行 503 拒绝，identity 用例零调用。
+ * 评价裁决走 rating 的 hide/restore/edit：EDITED 改写正文成功后落 {@code RATING_EDIT} 审计行
+ * （原文不回显也不进审计）。三类动作都收窄在本校聚合上，跨校资源在领域层得到 404/403。
  *
  * <p><b>每条动作都要落 {@code operation_audit} 并回填 {@code auditLogId}</b>（契约
  * {@code AdminActionReceipt.auditLogId} 必填）：顺序是"领域动作成功 → 写审计行 → 出回执"。
@@ -64,17 +72,23 @@ public class V2AdminModerationController {
     private final StudentVerificationApplicationService profiles;
     private final TenantApplicationService tenants;
     private final AdminAuditService adminAudit;
+    private final List<NotificationChannelGateway> notificationChannels;
+    private final NotificationPreferenceGateway notificationPreferences;
 
     public V2AdminModerationController(ContentApplicationService contents, IdentityApplicationService identity,
                                        RatingApplicationService ratings,
                                        StudentVerificationApplicationService profiles,
                                        TenantApplicationService tenants,
+                                       List<NotificationChannelGateway> notificationChannels,
+                                       NotificationPreferenceGateway notificationPreferences,
                                        AdminAuditService adminAudit) {
         this.contents = contents;
         this.identity = identity;
         this.ratings = ratings;
         this.profiles = profiles;
         this.tenants = tenants;
+        this.notificationChannels = List.copyOf(notificationChannels);
+        this.notificationPreferences = notificationPreferences;
         this.adminAudit = adminAudit;
     }
 
@@ -170,12 +184,94 @@ public class V2AdminModerationController {
                     new TenantApplicationService.RevokeRoleCommand(body.userId(), admin.tenantId(),
                             ActorRole.MODERATOR, body.reason(), body.otpCode())),
                     AdminAuditService.SensitiveAction.MODERATOR_REVOKE, request);
-            case RESET_CREDENTIAL -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                    "重置密码在 V2 没有可用的凭据通道：唯一的改密入口 changePassword 要求 currentPassword"
-                            + "（本人自助），而面向用户的三条投递渠道（websocket/sms/push）在 "
-                            + "V2PlatformConfiguration 里全是 UnconfiguredNotificationChannelAdapter 桩——"
-                            + "给管理员一个『设成新密码却没人能知道它』的动作，等于制造一个无法登录的账号");
+            case RESET_CREDENTIAL -> resetCredentialReceipt(admin, ctx, body, request);
         };
+    }
+
+    /**
+     * 管理员重置目标账号口令：一次性临时密码只经 SMS 渠道投递一次，HTTP 响应<b>绝不回显口令</b>。
+     *
+     * <p>顺序是安全设计的一部分，不是实现细节：
+     * <ol>
+     *   <li><b>运行时按渠道能力判定</b>（{@link NotificationChannelGateway#externallyWired()}）：
+     *       SMS 渠道是拒绝式桩 → CAPABILITY_NOT_CONFIGURED，identity 用例零调用；</li>
+     *   <li><b>手机号先于任何状态变更核验</b>（偏好端口从 account 的字段级加密列解密现取）：
+     *       目标账号没绑手机号 → 400 拒绝，重置未执行——先旋转凭据再发现送不出去，
+     *       制造的就是"设成新密码却没人能知道它"的无法登录账号；</li>
+     *   <li>identity 用例（MFA 门禁 + 换写凭据 + 撤销全部会话 + 审计）成功后，
+     *       组装 {@link NotificationDelivery} <b>直接经渠道网关投递</b>：不走
+     *       {@code NotificationApplicationService}——那条路会把正文写进站内通知事实行
+     *       （等于把一次性口令落库），且渠道失败被它吞掉（"从不因渠道异常抛出"），
+     *       而本动作必须把投递失败如实上抛；</li>
+     *   <li>投递失败（任意 {@code ChannelException}）→ 重置不可回滚：审计照落（动作确实发生了），
+     *       再以 503 语义如实告知"密码已重置、旧密码作废、临时密码未送达"；
+     *       成功 → 回执 message 只带脱敏的手机尾号。</li>
+     * </ol>
+     */
+    private ActionReceipt resetCredentialReceipt(ActiveTenant admin, RequestContext ctx,
+                                                 UserActionRequest body, HttpServletRequest request) {
+        NotificationChannelGateway sms = requireWiredSmsChannel();
+        String phoneE164 = notificationPreferences.phoneNumberForSms(body.userId())
+                .orElseThrow(() -> ErrorCode.VALIDATION_FAILED.of(
+                        "目标账号未绑定手机号，一次性临时密码无法经短信投递，重置未执行"));
+        IdentityApplicationService.AdminCredentialReset reset = identity.adminResetCredential(admin, ctx,
+                new IdentityApplicationService.AdminResetCredentialCommand(body.userId(), body.reason(),
+                        body.otpCode()));
+        NotificationDelivery delivery = new NotificationDelivery(PublicId.random(), reset.tenantId(),
+                reset.accountId(), NotificationDelivery.Channel.SMS, "ADMIN_CREDENTIAL_RESET",
+                "校园账号密码重置",
+                "管理员已重置您的登录密码，一次性临时密码：" + reset.temporaryPassword()
+                        + "。该密码仅本次有效，请首次登录后立即修改。",
+                false, null, phoneE164, TraceIdFilter.of(request), reset.occurredAt());
+        try {
+            sms.deliver(delivery);
+        } catch (NotificationChannelGateway.ChannelException failure) {
+            adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_CREDENTIAL_RESET, "account",
+                    reset.accountId(), body.reason(), null, null,
+                    "凭据已重置，旧密码作废；临时密码短信投递失败（"
+                            + (failure.retryable() ? "可重试" : "不可重试") + "）",
+                    V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+            throw ErrorCode.NOTIFICATION_CHANNEL_UNAVAILABLE.of(
+                    "临时密码短信投递失败（目标尾号 " + phoneTail(phoneE164) + "）：目标账号密码已重置、"
+                            + "旧密码已作废，请稍后重新发起重置（将生成新的临时密码）");
+        }
+        var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.ACCOUNT_CREDENTIAL_RESET,
+                "account", reset.accountId(), body.reason(), null, null,
+                "临时密码已短信投递至尾号 " + phoneTail(phoneE164) + "；撤销会话 "
+                        + reset.revokedSessions() + " 条",
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return new ActionReceipt(reset.accountId().value(), body.action().name(),
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", reset.accountId()),
+                entry.id().value(),
+                V2Wire.tenant(reset.tenantId()),
+                "已重置并经短信投递至尾号 " + phoneTail(phoneE164), entry.occurredAt());
+    }
+
+    /**
+     * SMS 渠道网关的运行时能力判定：渠道没装配、或装配的是拒绝式桩
+     * （{@code externallyWired()==false}）都在触碰任何状态之前以 CAPABILITY_NOT_CONFIGURED 拒绝。
+     */
+    private NotificationChannelGateway requireWiredSmsChannel() {
+        return notificationChannels.stream()
+                .filter(gateway -> gateway.channel() == NotificationDelivery.Channel.SMS)
+                .findFirst()
+                .map(gateway -> {
+                    if (!gateway.externallyWired()) {
+                        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                                "重置凭据要求 SMS 真实渠道投递一次性临时密码；当前环境的 SMS 渠道是未配置桩"
+                                        + "（运行时按渠道能力判定），重置未执行，目标账号凭据未被改动");
+                    }
+                    return gateway;
+                })
+                .orElseThrow(() -> ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
+                        "重置凭据要求 SMS 渠道投递一次性临时密码；当前环境没有装配任何 SMS 渠道网关，"
+                                + "重置未执行，目标账号凭据未被改动"));
+    }
+
+    /** 手机号只以尾 4 位进入响应与审计：完整号码是 PII，绝不回显。 */
+    private static String phoneTail(String phoneE164) {
+        String digits = phoneE164.replaceAll("\\D", "");
+        return digits.length() <= 4 ? digits : digits.substring(digits.length() - 4);
     }
 
     public record UserActionRequest(@NotNull PublicId userId, UserAction action,
@@ -227,14 +323,32 @@ public class V2AdminModerationController {
         CourseRating rating = switch (body.verdict()) {
             case REMOVED -> ratings.hideRating(body.ratingId(), admin, body.reason());
             case UPHELD -> ratings.restoreRating(body.ratingId(), admin);
-            case EDITED -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                    "评价改写用例尚未装配（评价正文不可由管理员编辑，仅支持隐藏/恢复）");
+            case EDITED -> {
+                CourseRating edited = ratings.editCommentByAdmin(body.ratingId(), admin, body.reason(),
+                        requireNewComment(body));
+                // 审计顺序与本类其它动作一致：领域动作成功 → 写审计行。原文与改写稿都不进审计
+                // （评价正文属用户 PII），摘要只记"已改写"这一事实，检索靠动作码 RATING_EDIT。
+                adminAudit.record(admin, AdminAuditService.SensitiveAction.RATING_EDIT, "rating",
+                        body.ratingId(), body.reason(), null, null,
+                        "评价正文已由管理员改写（原文不再回显）",
+                        V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+                yield edited;
+            }
         };
         return toView(rating);
     }
 
+    /** verdict=EDITED 的必填分量：契约 description 承诺缺失/空白按 400 拒绝，本层兑现它。 */
+    private static String requireNewComment(RatingModerationRequest body) {
+        if (body.newComment() == null || body.newComment().isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("verdict=EDITED 必须携带改写后的评价正文 newComment");
+        }
+        return body.newComment().trim();
+    }
+
     public record RatingModerationRequest(@NotNull PublicId ratingId, Verdict verdict,
-                                          @NotBlank @Size(min = 2, max = 500) String reason) {
+                                          @NotBlank @Size(min = 2, max = 500) String reason,
+                                          @Size(max = 1000) String newComment) {
 
         public enum Verdict {
             UPHELD, REMOVED, EDITED

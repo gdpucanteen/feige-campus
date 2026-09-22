@@ -6,7 +6,7 @@
       📱
     </div>
     <div :style="codeStyle">
-      邀请码: {{ data.inviteCode || 'XXXXXX' }}
+      {{ t('admin.pageBuilder.blocks.samples.inviteCodeLabel') }}: {{ data.inviteCode || 'XXXXXX' }}
     </div>
   </div>
 </template>

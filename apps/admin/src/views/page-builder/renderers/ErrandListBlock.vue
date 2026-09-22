@@ -7,10 +7,10 @@
         style="background:#fff;border-radius:8px;padding:12px;box-shadow:0 1px 4px rgba(0,0,0,0.04)"
       >
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <span style="font-size:13px;color:#666">📦 跑腿订单 #{{ 1000 + i }}</span>
-          <el-tag size="small" type="warning">待接单</el-tag>
+          <span style="font-size:13px;color:#666">📦 {{ t('admin.pageBuilder.blocks.samples.errandOrderNo') }} #{{ 1000 + i }}</span>
+          <el-tag size="small" type="warning">{{ t('admin.pageBuilder.blocks.samples.errandPending') }}</el-tag>
         </div>
-        <div style="font-size:14px;margin-top:6px">代取快递 / 代买奶茶</div>
+        <div style="font-size:14px;margin-top:6px">{{ t('admin.pageBuilder.blocks.samples.errandSamples') }}</div>
         <div style="display:flex;justify-content:space-between;margin-top:8px">
           <span style="font-size:12px;color:#999">👤 {{ t('用户') }}{{ i }}</span>
           <span style="font-size:15px;color:#ff4d4f;font-weight:bold">¥{{ i * 5 + 3 }}</span>

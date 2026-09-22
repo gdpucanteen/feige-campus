@@ -9,7 +9,7 @@
         <div style="width:48px;height:48px;border-radius:12px;background:linear-gradient(135deg,#667eea,#764ba2);margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:24px">
           {{ ['🏫','📚','🎮','🍕','🏃','🎵'][i-1] }}
         </div>
-        <div style="font-size:12px;margin-top:4px;font-weight:600">板块{{ i }}</div>
+        <div style="font-size:12px;margin-top:4px;font-weight:600">{{ t('admin.pageBuilder.blocks.samples.plate') }}{{ i }}</div>
         <div v-if="data.showPostNum" style="font-size:10px;color:#999">{{ i * 123 }}帖</div>
       </div>
     </div>
@@ -20,7 +20,9 @@
 import { computed } from 'vue'
 import type { TableRecord } from '@/api'
 import { toNumber } from './shared'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const frameStyle = computed(() => ({

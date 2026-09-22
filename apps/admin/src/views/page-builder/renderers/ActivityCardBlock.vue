@@ -21,7 +21,7 @@
         <span v-if="data.location">📍 {{ data.location }}</span>
       </div>
       <div style="margin-top:8px;font-size:12px;color:var(--accent, var(--feige-primary))">
-        已报名 {{ data.joinCount || 0 }} 人
+        {{ t('admin.pageBuilder.blocks.samples.activityJoined') }} {{ data.joinCount || 0 }} {{ t('admin.pageBuilder.blocks.samples.unitPeople') }}
       </div>
     </div>
   </div>
@@ -31,7 +31,9 @@
 import { computed } from 'vue'
 import type { TableRecord } from '@/api'
 import { toNumber } from './shared'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const cardStyle = computed(() => ({

@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,6 +36,9 @@ import com.feige.v2.identity.domain.Account;
 import com.feige.v2.identity.domain.AccountStatus;
 import com.feige.v2.identity.domain.MembershipStatus;
 import com.feige.v2.identity.domain.TenantMembership;
+import com.feige.v2.platform.notification.NotificationDelivery;
+import com.feige.v2.platform.port.NotificationChannelGateway;
+import com.feige.v2.platform.port.NotificationPreferenceGateway;
 import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -61,6 +65,8 @@ class V2AdminModerationControllerTest {
     private RatingApplicationService ratings;
     private StudentVerificationApplicationService profiles;
     private TenantApplicationService tenants;
+    private NotificationPreferenceGateway preferences;
+    private List<NotificationChannelGateway> channels;
     private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
 
@@ -71,13 +77,48 @@ class V2AdminModerationControllerTest {
         ratings = mock(RatingApplicationService.class);
         profiles = mock(StudentVerificationApplicationService.class);
         tenants = mock(TenantApplicationService.class);
+        preferences = mock(NotificationPreferenceGateway.class);
+        // 默认 SMS 渠道是拒绝式桩：与生产未配置环境同形状，重置类用例按需换装配后重建 mvc。
+        channels = List.of(refusedSmsStub());
         audit = new V2AdminEndpointHarness.RecordingAudit();
         when(profiles.snapshotFor(any(), org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(V2AdminEndpointHarness.snapshot());
-        mvc = V2AdminEndpointHarness.mvc(
+        mvc = buildMvc();
+    }
+
+    private MockMvc buildMvc() {
+        return V2AdminEndpointHarness.mvc(
                 new V2AdminModerationController(contents, identity, ratings, profiles, tenants,
-                        V2AdminEndpointHarness.adminAudit(audit)),
+                        channels, preferences, V2AdminEndpointHarness.adminAudit(audit)),
                 V2AdminEndpointHarness.tenants());
+    }
+
+    /** 与生产 {@code UnconfiguredNotificationChannelAdapter} 同语义的桩：fail-closed 且自报未接真实渠道。 */
+    private static NotificationChannelGateway refusedSmsStub() {
+        return new NotificationChannelGateway() {
+            @Override
+            public NotificationDelivery.Channel channel() {
+                return NotificationDelivery.Channel.SMS;
+            }
+
+            @Override
+            public boolean externallyWired() {
+                return false;
+            }
+
+            @Override
+            public void deliver(NotificationDelivery delivery) throws NotificationChannelGateway.ChannelException {
+                throw new NotificationChannelGateway.ChannelException("SMS 渠道未配置", false);
+            }
+        };
+    }
+
+    /** 真实渠道替身：自报已接真实 provider，投递行为由各用例打桩。 */
+    private NotificationChannelGateway wiredSmsMock() {
+        NotificationChannelGateway gateway = mock(NotificationChannelGateway.class);
+        when(gateway.channel()).thenReturn(NotificationDelivery.Channel.SMS);
+        when(gateway.externallyWired()).thenReturn(true);
+        return gateway;
     }
 
     private static ContentOperationResult result() {
@@ -327,21 +368,130 @@ class V2AdminModerationControllerTest {
     }
 
     @Test
-    @DisplayName("POST /users（RESET_CREDENTIAL）：唯一的凭据入口是本人自助改密，管理员那条仍诚实 503")
-    void unsupportedUserActionsRefuseHonestly() throws Exception {
+    @DisplayName("POST /users（RESET_CREDENTIAL）：SMS 渠道是拒绝式桩 → 503 且 identity 用例零调用、审计零行")
+    void resetCredentialRefusedWhenSmsChannelIsStub() throws Exception {
         mvc.perform(post("/api/v2/admin/users")
                         .header("Authorization", "Bearer admin-token")
                         .contentType("application/json")
                         .content("{\"userId\":\"" + USER_ID.value()
-                                + "\",\"action\":\"RESET_CREDENTIAL\",\"reason\":\"管理端重置口令\"}"))
+                                + "\",\"action\":\"RESET_CREDENTIAL\",\"reason\":\"管理端重置口令\","
+                                + "\"otpCode\":\"123456\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
-                .andExpect(jsonPath("$.message").value(
-                        containsString("没有可用的凭据通道")));
+                .andExpect(jsonPath("$.message").value(containsString("运行时按渠道能力判定")))
+                .andExpect(jsonPath("$.message").value(containsString("凭据未被改动")));
         verifyNoInteractions(identity);
         assertThat(audit.appended)
                 .as("动作根本没执行，审计里不许出现这条动作")
                 .isEmpty();
+    }
+
+    @Test
+    @DisplayName("POST /users（RESET_CREDENTIAL）：目标账号没绑手机号 → 400 且在换写凭据之前拒绝")
+    void resetCredentialRefusedBeforeAnyChangeWhenNoPhone() throws Exception {
+        when(preferences.phoneNumberForSms(USER_ID)).thenReturn(java.util.Optional.empty());
+        channels = List.of(wiredSmsMock());
+        mvc = buildMvc();
+
+        mvc.perform(post("/api/v2/admin/users")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"userId\":\"" + USER_ID.value()
+                                + "\",\"action\":\"RESET_CREDENTIAL\",\"reason\":\"管理端重置口令\","
+                                + "\"otpCode\":\"123456\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.message").value(containsString("重置未执行")));
+        verifyNoInteractions(identity);
+        assertThat(audit.appended).isEmpty();
+    }
+
+    @Test
+    @DisplayName("POST /users（RESET_CREDENTIAL）：真 SMS 渠道 → 200，一次性口令只进短信正文，响应与审计都读不到它")
+    void resetCredentialDeliversOneTimePasswordViaSms() throws Exception {
+        String temporaryPassword = "qX29Vm4pLr8TsW6a";
+        when(preferences.phoneNumberForSms(USER_ID)).thenReturn(java.util.Optional.of("+8613800000000"));
+        when(identity.adminResetCredential(any(), any(), any())).thenReturn(
+                new IdentityApplicationService.AdminCredentialReset(USER_ID, V2AdminEndpointHarness.TENANT_A,
+                        PublicId.random(), 3L, temporaryPassword, 2,
+                        V2AdminEndpointHarness.T0));
+        NotificationChannelGateway sms = wiredSmsMock();
+        channels = List.of(sms);
+        mvc = buildMvc();
+
+        String responseBody = mvc.perform(post("/api/v2/admin/users")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"userId\":\"" + USER_ID.value()
+                                + "\",\"action\":\"RESET_CREDENTIAL\",\"reason\":\"被盗号紧急重置\","
+                                + "\"otpCode\":\"123456\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(USER_ID.value()))
+                .andExpect(jsonPath("$.action").value("RESET_CREDENTIAL"))
+                .andExpect(jsonPath("$.state").value("APPLIED"))
+                .andExpect(jsonPath("$.tenantId").value(String.valueOf(V2AdminEndpointHarness.TENANT_A)))
+                .andExpect(jsonPath("$.message").value(containsString("尾号 0000")))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+
+        assertThat(responseBody)
+                .as("HTTP 响应体绝不包含临时密码明文：它是短信专属的一次性材料")
+                .doesNotContain(temporaryPassword);
+
+        ArgumentCaptor<IdentityApplicationService.AdminResetCredentialCommand> command =
+                ArgumentCaptor.forClass(IdentityApplicationService.AdminResetCredentialCommand.class);
+        verify(identity).adminResetCredential(any(), any(), command.capture());
+        assertThat(command.getValue().accountId()).isEqualTo(USER_ID);
+        assertThat(command.getValue().otpCode()).as("MFA 口令必须穿到领域门禁").isEqualTo("123456");
+
+        ArgumentCaptor<NotificationDelivery> delivery = ArgumentCaptor.forClass(NotificationDelivery.class);
+        verify(sms).deliver(delivery.capture());
+        assertThat(delivery.getValue().channel()).isEqualTo(NotificationDelivery.Channel.SMS);
+        assertThat(delivery.getValue().phoneE164()).isEqualTo("+8613800000000");
+        assertThat(delivery.getValue().body())
+                .as("短信正文带一次性口令与首次登录立即改密提示")
+                .contains(temporaryPassword)
+                .contains("首次登录后立即修改");
+
+        var entry = onlyAuditRow();
+        assertThat(entry.action()).isEqualTo("ACCOUNT_CREDENTIAL_RESET");
+        assertThat(entry.targetId()).isEqualTo(USER_ID);
+        assertThat(entry.afterSummary()).contains("尾号 0000");
+        assertThat(entry.afterSummary())
+                .as("审计摘要同样不得出现口令")
+                .doesNotContain(temporaryPassword);
+    }
+
+    @Test
+    @DisplayName("POST /users（RESET_CREDENTIAL）：短信投递失败 → 503 且如实告知已重置、旧密码作废，审计照落")
+    void resetCredentialReportsHonestFailureWhenSmsDeliveryFails() throws Exception {
+        when(preferences.phoneNumberForSms(USER_ID)).thenReturn(java.util.Optional.of("+8613800000000"));
+        when(identity.adminResetCredential(any(), any(), any())).thenReturn(
+                new IdentityApplicationService.AdminCredentialReset(USER_ID, V2AdminEndpointHarness.TENANT_A,
+                        PublicId.random(), 3L, "qX29Vm4pLr8TsW6a", 2, V2AdminEndpointHarness.T0));
+        NotificationChannelGateway sms = wiredSmsMock();
+        org.mockito.Mockito.doThrow(new NotificationChannelGateway.ChannelException("网关 502", true))
+                .when(sms).deliver(any());
+        channels = List.of(sms);
+        mvc = buildMvc();
+
+        String responseBody = mvc.perform(post("/api/v2/admin/users")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"userId\":\"" + USER_ID.value()
+                                + "\",\"action\":\"RESET_CREDENTIAL\",\"reason\":\"被盗号紧急重置\","
+                                + "\"otpCode\":\"123456\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("NOTIFICATION_CHANNEL_UNAVAILABLE"))
+                .andExpect(jsonPath("$.message").value(containsString("已重置")))
+                .andExpect(jsonPath("$.message").value(containsString("旧密码已作废")))
+                .andExpect(jsonPath("$.message").value(containsString("尾号 0000")))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+
+        assertThat(responseBody).doesNotContain("qX29Vm4pLr8TsW6a");
+        assertThat(audit.appended)
+                .as("重置不可回滚：投递失败也是已发生的动作，审计必须留行")
+                .hasSize(1);
+        assertThat(audit.appended.get(0).afterSummary()).contains("凭据已重置");
     }
 
     @Test
@@ -358,6 +508,54 @@ class V2AdminModerationControllerTest {
                 .andExpect(jsonPath("$.id").value(RATING_ID.value()))
                 .andExpect(jsonPath("$.state").value("HIDDEN"))
                 .andExpect(jsonPath("$.scoreBps").value(4500));
+    }
+
+    @Test
+    @DisplayName("POST /ratings（EDITED）：改写走域用例，响应回改写后的正文，审计落 RATING_EDIT 且不带原文")
+    void editsRatingComment() throws Exception {
+        when(ratings.editCommentByAdmin(any(), any(), any(), any()))
+                .thenReturn(rating(CourseRating.PUBLISHED, "改写后的正文"));
+
+        mvc.perform(post("/api/v2/admin/ratings")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"ratingId\":\"" + RATING_ID.value()
+                                + "\",\"verdict\":\"EDITED\",\"reason\":\"正文含联系方式\","
+                                + "\"newComment\":\"改写后的正文\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(RATING_ID.value()))
+                .andExpect(jsonPath("$.comment").value("改写后的正文"))
+                .andExpect(jsonPath("$.state").value("PUBLISHED"));
+
+        ArgumentCaptor<String> newComment = ArgumentCaptor.forClass(String.class);
+        verify(ratings).editCommentByAdmin(eq(RATING_ID), any(), eq("正文含联系方式"), newComment.capture());
+        assertThat(newComment.getValue()).isEqualTo("改写后的正文");
+
+        var entry = onlyAuditRow();
+        assertThat(entry.action()).isEqualTo("RATING_EDIT");
+        assertThat(entry.targetType()).isEqualTo("rating");
+        assertThat(entry.targetId()).isEqualTo(RATING_ID);
+        assertThat(entry.reason()).isEqualTo("正文含联系方式");
+        assertThat(entry.afterSummary())
+                .as("审计只记\"已改写\"这一事实：原文与改写稿都不进审计（评价正文属用户 PII）")
+                .doesNotContain("原正文")
+                .doesNotContain("改写后的正文");
+    }
+
+    @Test
+    @DisplayName("POST /ratings（EDITED）缺 newComment → 400 VALIDATION_FAILED，域用例零调用、审计零行")
+    void editedVerdictWithoutNewCommentIsRejected() throws Exception {
+        mvc.perform(post("/api/v2/admin/ratings")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"ratingId\":\"" + RATING_ID.value()
+                                + "\",\"verdict\":\"EDITED\",\"reason\":\"改写尝试\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(ratings);
+        assertThat(audit.appended)
+                .as("动作没执行就不许有审计行")
+                .isEmpty();
     }
 
     @Test
@@ -417,8 +615,12 @@ class V2AdminModerationControllerTest {
     }
 
     private static CourseRating rating(String state) {
+        return rating(state, "讲得不错");
+    }
+
+    private static CourseRating rating(String state, String comment) {
         return new CourseRating(RATING_ID, V2AdminEndpointHarness.TENANT_A, PublicId.random(),
-                V2AdminEndpointHarness.STUDENT, new BigDecimal("4.5"), "讲得不错", state,
+                V2AdminEndpointHarness.STUDENT, new BigDecimal("4.5"), comment, state,
                 V2AdminEndpointHarness.T0, 1L);
     }
 }

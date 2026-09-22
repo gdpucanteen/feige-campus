@@ -1,8 +1,8 @@
 <template>
   <div :style="frameStyle">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <span style="font-size:16px;font-weight:600">✅ 每日签到</span>
-      <span style="font-size:13px;color:#999">连续 {{ data.continuousDays || 0 }} 天</span>
+      <span style="font-size:16px;font-weight:600">✅ {{ t('admin.pageBuilder.blocks.samples.dailyCheckIn') }}</span>
+      <span style="font-size:13px;color:#999">{{ t('admin.pageBuilder.blocks.samples.continuous') }} {{ data.continuousDays || 0 }} {{ t('admin.pageBuilder.blocks.samples.unitDay') }}</span>
     </div>
     <div style="display:flex;gap:6px;justify-content:center">
       <div

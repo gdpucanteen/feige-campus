@@ -273,6 +273,43 @@ public final class RatingApplicationService {
         return restored;
     }
 
+    /**
+     * 管理员改写评价正文（契约 verdict=EDITED）：权限档位与 {@link #hideRating} 一致
+     * （{@code schoolAdministrator}），不存在/越校分别得到 RESOURCE_NOT_FOUND / TENANT_MISMATCH。
+     *
+     * <p>与 hide/restore 的两点差别是有意的：
+     * <ol>
+     *   <li><b>只对 PUBLISHED 改写</b>：隐藏态必须先恢复（改写一个公众看不见的评价没有意义），
+     *       DELETED 是用户自删的终态；两处都以 CONFLICT 拒绝，而不是静默改成功；</li>
+     *   <li><b>不触发聚合重算</b>：{@link RatingAggregate} 只从评分派生，正文不在聚合口径里，
+     *       改写不改 score 就没有可重算的东西。</li>
+     * </ol>
+     *
+     * <p>审计动作码 {@code RATING_EDIT} 由交付层在用例成功后登记（与内容/账号动作同一顺序：
+     * 领域动作成功 → 写审计行），原文不进审计——改写依据是 PII，只记"已改写"这一事实。
+     *
+     * @return 改写后的评价事实（state 不变、version + 1）
+     */
+    public CourseRating editCommentByAdmin(PublicId ratingId, ActiveTenant tenant, String reason,
+                                           String newComment) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(reason != null && !reason.isBlank(), ErrorCode.VALIDATION_FAILED, "改写必须写明理由");
+        require(newComment != null && !newComment.isBlank(), ErrorCode.VALIDATION_FAILED,
+                "改写后的正文不能为空");
+        require(newComment.length() <= 1000, ErrorCode.VALIDATION_FAILED, "评价正文不得超过 1000 字");
+        CourseRating current = require(ratingId);
+        tenant.requireSameTenant(current.tenantId());
+        if (!current.countsTowardAggregate()) {
+            throw ErrorCode.CONFLICT.of("评价当前 " + current.state()
+                    + "，不可改写：隐藏的评价请先恢复，已删除为终态");
+        }
+        CourseRating edited = current.withEditedComment(newComment);
+        if (!ratings.update(edited, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("评价并发变更: " + ratingId);
+        }
+        return edited;
+    }
+
     public CourseRating deleteOwnRating(ActiveTenant tenant, PublicId ratingId) {
         CourseRating current = require(ratingId);
         if (!current.accountId().equals(tenant.actorId())) {

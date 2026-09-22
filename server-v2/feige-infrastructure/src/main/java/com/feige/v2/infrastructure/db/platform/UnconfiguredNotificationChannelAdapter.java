@@ -60,6 +60,15 @@ public final class UnconfiguredNotificationChannelAdapter implements Notificatio
         return channel;
     }
 
+    /**
+     * 拒绝式桩必须如实申报"没有接真实 provider"：交付面对不可回滚的一次性投递
+     * （管理员重置口令的临时密码）靠这一格在触碰任何状态之前先行拒绝。
+     */
+    @Override
+    public boolean externallyWired() {
+        return false;
+    }
+
     @Override
     public void deliver(NotificationDelivery delivery) throws ChannelException {
         throw refuse();

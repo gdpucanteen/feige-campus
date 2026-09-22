@@ -7,10 +7,10 @@
     >
       <div style="height:80px;background:linear-gradient(135deg,#667eea,#764ba2);display:flex;align-items:center;justify-content:center;font-size:28px;color:#fff">🎯</div>
       <div style="padding:12px">
-        <div style="font-size:14px;font-weight:600">活动报名 {{ i }}</div>
-        <div style="font-size:12px;color:#999;margin-top:2px">校园歌手大赛 / 社团招新 / 志愿活动</div>
+        <div style="font-size:14px;font-weight:600">{{ t('admin.pageBuilder.blocks.samples.activitySignupItem') }} {{ i }}</div>
+        <div style="font-size:12px;color:#999;margin-top:2px">{{ t('admin.pageBuilder.blocks.samples.activitySignupSamples') }}</div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
-          <span style="font-size:12px;color:var(--accent, var(--feige-primary))">已报名 {{ i * 15 }} 人</span>
+          <span style="font-size:12px;color:var(--accent, var(--feige-primary))">{{ t('admin.pageBuilder.blocks.samples.activityJoined') }} {{ i * 15 }} {{ t('admin.pageBuilder.blocks.samples.unitPeople') }}</span>
           {{ t('立即报名') }}
         </div>
       </div>

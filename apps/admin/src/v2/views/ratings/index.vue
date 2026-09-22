@@ -54,9 +54,7 @@
             <template #default="{ row }">
               <el-button size="small" type="danger" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'REMOVED')">{{ t('admin.v2.ratings.hide') }}</el-button>
               <el-button size="small" type="success" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'UPHELD')">{{ t('admin.v2.ratings.restore') }}</el-button>
-              <el-tooltip :content="EDIT_NOTICE">
-                <el-button size="small" disabled>{{ t('admin.v2.ratings.rewrite') }}</el-button>
-              </el-tooltip>
+              <el-button size="small" type="warning" :disabled="list.busy.value" @click="openVerdict(asRow(row), 'EDITED')">{{ t('admin.v2.ratings.rewrite') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -75,8 +73,12 @@
         <el-form-item :label="t('admin.v2.ratings.labelReason')">
           <el-input v-model="reason" type="textarea" :rows="3" maxlength="500" :placeholder="t('admin.v2.ratings.reasonPlaceholder')" />
         </el-form-item>
+        <el-form-item v-if="activeVerdict === 'EDITED'" :label="t('admin.v2.ratings.labelNewComment')" required>
+          <el-input v-model="newComment" type="textarea" :rows="3" maxlength="1000"
+                    :placeholder="t('admin.v2.ratings.newCommentPlaceholder')" />
+        </el-form-item>
       </el-form>
-      <p class="v2-ratings__dialog-note">{{ EDIT_NOTICE }}</p>
+      <p v-if="activeVerdict === 'EDITED'" class="v2-ratings__dialog-note">{{ t('admin.v2.ratings.editAuditNote') }}</p>
 
       <template #footer>
         <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
@@ -90,17 +92,18 @@
 /**
  * V2 平行实现：课程/骑手/卖家评价申诉裁决（Admin 端）。
  *
- * 服务端只给了两条出口（`V2AdminModerationController#moderateRating`）：
- *  REMOVED → hideRating、UPHELD → restoreRating；EDITED 显式 503（管理员不得改写评价正文），
- *  所以「改写」按钮禁用并给理由。契约的 verdict 枚举名与动作语义不完全一致，
- *  按钮文案按服务端效果（隐藏/恢复）写，提交值按契约枚举写，两边都不猜。
+ * 服务端三条出口（`V2AdminModerationController#moderateRating`）：
+ *  REMOVED → hideRating、UPHELD → restoreRating、EDITED → editCommentByAdmin
+ *  （改写正文 + RATING_EDIT 审计行，原文不再回显，隐藏态先恢复才能改写）。
+ *  契约的 verdict 枚举名与动作语义不完全一致，按钮文案按服务端效果（隐藏/恢复/改写）写，
+ *  提交值按契约枚举写，两边都不猜。EDITED 时弹窗多一个必填的「新评价正文」文本域
+ *  （契约 newComment，上限 1000 与域校验同源）。
  * 评分是 `scoreBps = 评分×1000` 的整数，展示走 formatBps，禁止浮点参与。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { listRatings, moderateRating } from '../../api/admin'
-import { capabilityNotice } from '../shared/capability'
 import {
   RATING_STATE_DOMAIN,
   ratingStateTag,
@@ -120,10 +123,7 @@ type Verdict = Schemas['RatingModerationRequest']['verdict']
 
 const { t } = useI18n()
 
-const EDIT_NOTICE = capabilityNotice('POST /api/v2/admin/ratings#EDITED') ?? ''
-
 const stateFilter = ref<'' | Schemas['AdminRatingState']>('')
-
 
 const list = useCursorList<RatingRow, { state?: Schemas['AdminRatingState'] }>({
   fetchPage: (query) => listRatings(query),
@@ -145,13 +145,20 @@ const dialogVisible = ref(false)
 const activeRow = ref<RatingRow | null>(null)
 const activeVerdict = ref<Verdict | null>(null)
 const reason = ref('')
+/** 仅 verdict=EDITED 用：改写后的评价正文（契约 newComment，1~1000 字符，服务端对空白按 400 拒绝）。 */
+const newComment = ref('')
 
-const dialogTitle = computed(() => (activeVerdict.value === 'REMOVED' ? '隐藏评价（V2）' : '恢复评价（V2）'))
+const dialogTitle = computed(() => {
+  if (activeVerdict.value === 'REMOVED') return '隐藏评价（V2）'
+  if (activeVerdict.value === 'EDITED') return t('admin.v2.ratings.dialogTitleEdit')
+  return '恢复评价（V2）'
+})
 
 function openVerdict(row: RatingRow, verdict: Verdict): void {
   activeRow.value = row
   activeVerdict.value = verdict
   reason.value = ''
+  newComment.value = ''
   dialogVisible.value = true
 }
 
@@ -169,6 +176,14 @@ async function confirm(): Promise<void> {
     return
   }
   const body: Schemas['RatingModerationRequest'] = { ratingId: row.id, verdict, reason: text }
+  if (verdict === 'EDITED') {
+    const comment = newComment.value.trim()
+    if (comment.length === 0) {
+      ElMessage.warning(t('admin.v2.ratings.newCommentRequired'))
+      return
+    }
+    body.newComment = comment
+  }
   const result = await list.runAction(() => moderateRating(body))
   if (!result.ok) {
     ElMessage.error(describeActionFailure(result.cause))
@@ -177,7 +192,9 @@ async function confirm(): Promise<void> {
   dialogVisible.value = false
   activeRow.value = null
   activeVerdict.value = null
-  ElMessage.success(`裁决已生效：${ratingStateText(result.value.state)}`)
+  ElMessage.success(verdict === 'EDITED'
+    ? t('admin.v2.ratings.editApplied')
+    : `裁决已生效：${ratingStateText(result.value.state)}`)
   await list.reload()
 }
 
@@ -188,6 +205,7 @@ defineExpose({
   activeRow,
   activeVerdict,
   reason,
+  newComment,
   shortId,
   openVerdict,
   confirm,
