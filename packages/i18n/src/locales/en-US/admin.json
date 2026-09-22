@@ -104,7 +104,8 @@
       "publicKeyMissing": "Unable to fetch the public key, please check the backend service",
       "usernameOrPhone": "Username / Phone",
       "submitLogin": "Sign In",
-      "captchaExpired": "CAPTCHA is incorrect or expired, please refresh and retry"
+      "captchaExpired": "CAPTCHA is incorrect or expired, please refresh and retry",
+      "noSecurityQuestions": "This account has no security questions. Contact an administrator to reset the password"
     },
     "data": {
       "reportTitle": "Data Report",
@@ -927,7 +928,13 @@
         "dialogCurrent": "Current",
         "labelReason": "Verdict grounds (required)",
         "reasonPlaceholder": "2–500 chars: cross-check conclusion of the appeal materials vs actual experience",
-        "submitVerdict": "Submit verdict"
+        "submitVerdict": "Submit verdict",
+        "dialogTitleEdit": "Rewrite rating (V2)",
+        "labelNewComment": "New rating text (required)",
+        "newCommentPlaceholder": "1–1000 chars: the rewritten rating text",
+        "newCommentRequired": "Please enter the new rating text",
+        "editAuditNote": "Rewriting keeps a RATING_EDIT audit record and the original text is no longer shown; restore a hidden rating before rewriting it",
+        "editApplied": "Rating text rewritten"
       },
       "users": {
         "title": "Users (V2)",

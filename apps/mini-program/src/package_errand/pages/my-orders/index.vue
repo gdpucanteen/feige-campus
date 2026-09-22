@@ -325,7 +325,8 @@ const goRatePublisher = (orderId: string) => {
 
 const formatTime = (timeStr?: string): string => {
   if (!timeStr) return ''
-  const d = new Date(timeStr)
+  // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+  const d = new Date(timeStr.replace(' ', 'T'))
   if (isNaN(d.getTime())) return ''
   const M = d.getMonth() + 1
   const D = d.getDate()

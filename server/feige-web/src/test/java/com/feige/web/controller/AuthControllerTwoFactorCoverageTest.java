@@ -139,7 +139,8 @@ class AuthControllerTwoFactorCoverageTest {
         when(valueOperations.get("admin:login:pending:pending-1")).thenReturn("admin-1");
         when(valueOperations.get("admin:totp:secret:admin-1")).thenReturn("SECRET");
         when(totpUtils.verifyCode("SECRET", "123456")).thenReturn(false);
-        when(redisTemplate.hasKey("admin:totp:backup:admin-1:123456")).thenReturn(false);
+        // 并发修复后 verifyBackupCode 以原子 DELETE 的返回值为准：false = 备用码不存在/已被消费
+        when(redisTemplate.delete("admin:totp:backup:admin-1:123456")).thenReturn(false);
 
         CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"), httpRequest);
 
@@ -153,7 +154,8 @@ class AuthControllerTwoFactorCoverageTest {
         when(valueOperations.get("admin:login:pending:pending-1")).thenReturn("admin-1");
         when(valueOperations.get("admin:totp:secret:admin-1")).thenReturn("SECRET");
         when(totpUtils.verifyCode("SECRET", "123456")).thenReturn(false);
-        when(redisTemplate.hasKey("admin:totp:backup:admin-1:123456")).thenReturn(true);
+        // 并发修复后 verifyBackupCode 以原子 DELETE 的返回值为准（不再 hasKey 探测）
+        when(redisTemplate.delete("admin:totp:backup:admin-1:123456")).thenReturn(true);
         when(userService.getById("admin-1")).thenReturn(adminUser());
         when(jwtUtils.generateAccessToken("admin-1", "admin", 7L)).thenReturn("access");
         when(jwtUtils.generateRefreshToken("admin-1")).thenReturn("refresh");

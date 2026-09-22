@@ -27,7 +27,8 @@ export const formatCountdown = (
   now: number,
   endedText = '已结束',
 ): CountdownViewModel => {
-  const end = new Date(endTime).getTime()
+  // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）；number 直通
+  const end = typeof endTime === 'number' ? endTime : new Date(endTime.replace(' ', 'T')).getTime()
   const diff = end - now
   if (!Number.isFinite(end) || diff <= 0) {
     return { days: '00', hours: '00', minutes: '00', seconds: '00', text: endedText }

@@ -610,9 +610,11 @@ public CommonResult<CaptchaService.CaptchaIssue> getAdminCaptcha() {
 
     private boolean verifyBackupCode(String userId, String code) {
         String key = TOTP_BACKUP_CODES_KEY + userId + ":" + code;
-        Boolean exists = redisTemplate.hasKey(key);
-        if (Boolean.TRUE.equals(exists)) {
-            redisTemplate.delete(key);
+        // 并发修复: 原实现 hasKey→delete 两步操作存在 TOCTOU 竞态 —
+        // 两个并发请求携带同一备用码时可同时通过 hasKey 检查，单次使用的备用码被消费两次。
+        // DELETE 本身是原子的，仅删除成功的（唯一一个）请求视为消费成功。
+        Boolean deleted = redisTemplate.delete(key);
+        if (Boolean.TRUE.equals(deleted)) {
             log.info("管理员2FA备用码使用: userId={}", userId);
             return true;
         }

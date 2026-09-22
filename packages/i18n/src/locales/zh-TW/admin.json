@@ -104,7 +104,8 @@
       "publicKeyMissing": "無法取得公鑰，請檢查後端服務",
       "usernameOrPhone": "使用者名稱/手機號",
       "submitLogin": "登 入",
-      "captchaExpired": "圖形驗證碼錯誤或已過期，請重新整理後重試"
+      "captchaExpired": "圖形驗證碼錯誤或已過期，請重新整理後重試",
+      "noSecurityQuestions": "該帳號未設定密保問題，請聯絡管理員重設密碼"
     },
     "data": {
       "reportTitle": "數據報表",
@@ -927,7 +928,13 @@
         "dialogCurrent": "當前",
         "labelReason": "裁決依據（必填）",
         "reasonPlaceholder": "2~500 字元：申訴材料與實際體驗的核對結論",
-        "submitVerdict": "提交裁決"
+        "submitVerdict": "提交裁決",
+        "dialogTitleEdit": "改寫評價（V2）",
+        "labelNewComment": "新評價正文（必填）",
+        "newCommentPlaceholder": "1~1000 字元：改寫後的評價正文",
+        "newCommentRequired": "請填寫新評價正文",
+        "editAuditNote": "改寫將保留 RATING_EDIT 稽核記錄，原文不再回顯；隱藏態評價需先恢復才能改寫",
+        "editApplied": "評價正文已改寫"
       },
       "users": {
         "title": "用戶管理（V2）",

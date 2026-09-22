@@ -449,7 +449,8 @@ const formatDate = (dateStr: string): string => {
 const formatRelativeTime = (dateStr: string): string => {
   if (!dateStr) return ''
   try {
-    const diff = Date.now() - new Date(dateStr).getTime()
+    // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+    const diff = Date.now() - new Date(dateStr.replace(' ', 'T')).getTime()
     // MP-USERHOME-04修复: NaN 检查，非法日期返回空字符串
     if (isNaN(diff)) return ''
     if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`

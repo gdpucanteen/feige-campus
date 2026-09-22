@@ -93,7 +93,8 @@ const scoreContent = (
 
   // 5. 时新性加权（72小时半衰期）
   if (content.createTime) {
-    const createTime = new Date(content.createTime).getTime()
+    // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+    const createTime = new Date(content.createTime.replace(' ', 'T')).getTime()
     // MP-RECOMMEND-03修复: 检查 NaN，非法日期跳过时新性加权
     if (!isNaN(createTime)) {
       const ageMs = Date.now() - createTime

@@ -551,7 +551,8 @@
       "publicKeyMissing": "无法获取公钥，请检查后端服务",
       "usernameOrPhone": "用户名/手机号",
       "submitLogin": "登 录",
-      "captchaExpired": "图形验证码错误或已过期，请刷新后重试"
+      "captchaExpired": "图形验证码错误或已过期，请刷新后重试",
+      "noSecurityQuestions": "该账号未设置密保问题，请联系管理员重置密码"
     },
     "data": {
       "reportTitle": "数据报表",

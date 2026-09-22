@@ -850,6 +850,24 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         }
         int cancelledCount = 0;
         for (ErrandOrder order : expiredOrders) {
+            // 在途支付竞态防御(与 SecondhandServiceImpl.releaseExpiredOrders 的 BUG-6 同源):
+            // 已被支付单认领(orderPayNumber 非空)且支付单仍为 PENDING(用户已拉起支付、尚未付款，
+            // prepay 2 小时内随时可能付款)的订单不可取消 — 否则"付款后回调未达窗口"内订单被置
+            // CANCELLED，回调 tryAdvanceErrandToPaid 仅允许 PENDING→PAID 落空，钱已扣、订单已死，
+            // 且取消侧退款路径(doRefundCancelledOrder)对 PENDING 支付单不生效 → 资金滞留需人工。
+            // 弃单由 PaymentServiceImpl.closeExpiredPendingPayments 关单并释放认领后下一轮再清理。
+            // 支付单已 PAID/REFUNDING(回调丢失的已付款单)保持原有"取消+自动原路退款"恢复路径；
+            // REFUNDED/CLOSED 等终态无在途资金，正常取消。
+            PayRecord claimedPayRecord = null;
+            if (StringUtils.hasText(order.getOrderPayNumber())) {
+                claimedPayRecord = findOrderPayRecord(order);
+                if (claimedPayRecord != null && claimedPayRecord.getPayState() != null
+                        && claimedPayRecord.getPayState() == PayState.PENDING.getCode()) {
+                    log.info("跑腿订单超时取消跳过(在途支付认领待支付，等待回调或关单释放): orderId={}, orderPayNumber={}",
+                            order.getId(), order.getOrderPayNumber());
+                    continue;
+                }
+            }
             // CAS原子更新: orderState PENDING → CANCELLED
             int affected = baseMapper.update(null,
                     new LambdaUpdateWrapper<ErrandOrder>()
@@ -862,7 +880,8 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
                 log.info("跑腿订单超时自动取消: orderId={}, createTime={}", order.getId(), order.getCreateTime());
                 // P0-2: 防御"已支付但履约回调未达"的 PENDING 单被误取消 — 存在已支付记录则自动原路退款
                 //（正常 PENDING 单无支付记录，此处零开销跳过；即便 afterCommit 退款失败也有 retryCancelledRefunds 兜底）
-                if (findOrderPayRecord(order) != null) {
+                PayRecord payRecord = claimedPayRecord != null ? claimedPayRecord : findOrderPayRecord(order);
+                if (payRecord != null) {
                     refundCancelledOrderAfterCommit(order);
                 }
             }

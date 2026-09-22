@@ -278,7 +278,8 @@ const getNotifyText = (type: number): string => {
 const formatTime = (time?: string): string => {
   if (!time) return ''
   try {
-    const date = new Date(time)
+    // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+    const date = new Date(time.replace(' ', 'T'))
     const diff = Date.now() - date.getTime()
     if (diff < 60000) return t('刚刚')
     if (diff < 3600000) return `${Math.floor(diff / 60000)}${t('分钟前')}`

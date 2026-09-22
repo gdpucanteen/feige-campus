@@ -58,14 +58,20 @@ public class CaptchaService {
 
     /**
      * 校验并一次性消费验证码（对错均删除，防爆破重放）
+     * <p>
+     * 并发修复: 原实现 GET 与 DELETE 两次独立往返 — 两个携带同一 captchaKey+code 的并发
+     * 请求可在 GET 与 DELETE 的窗口内都读到同一答案，一次破解的验证码即可并行通过 N 次
+     * 校验，"一次性消费"（防爆破重放）的既定安全语义被竞态击穿。
+     * 改用原子 GETDEL（Redis >= 6.2；本项目 Redis 7.4）：读值与删除单命令完成，
+     * 仅第一个到达的请求能取到答案，其余一律按"已消费"拒绝。
      */
     public boolean verifyAndConsume(String key, String code) {
         if (key == null || key.isBlank() || code == null || code.isBlank()) {
             return false;
         }
         String redisKey = KEY_PREFIX + key;
-        String stored = redisTemplate.opsForValue().get(redisKey);
-        redisTemplate.delete(redisKey);
+        // 原子取值并删除（无论对错都消费，防重放）
+        String stored = redisTemplate.opsForValue().getAndDelete(redisKey);
         if (stored == null) {
             return false;
         }

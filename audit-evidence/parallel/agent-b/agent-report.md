@@ -123,6 +123,11 @@ remaining:
 
 每条带 runbook_url 与中文 summary/description；`tests/v2-alerts-test.yml` 追加 3 个块 9 个断言（含"正常流量四条告警全静默"对照）。**验证：真 promtool `test rules` 退出码 0（既有 24 用例 + 新增 9 断言全过）、`check rules` 28 条规则无重复**——首次运行曾 FAILED（窗口欠采样、for 严格大于语义），修正测试数据后全绿，规则表达式语义未变。
 
+### L6/L7/L8 集成分支合并（子代理执行，§6.5 收口）
+
+- `codex/v2-integration`（worktree feige-campus-integration，基线 08ade013）：L6（18 commits，0 冲突）、L7（51 commits，0 冲突）、L8（49 commits，9 冲突全部解决）三支合并完成，commit 0e43406d / e807c17b / 21025df3；ledger/migrations/contract-sync/schema-catalog 冒烟全绿；报告 merge-report.md。
+- **合并后全量 Maven 验证暴露 L8 跨文件语义缺口**（V2GatewayProperties 字段形状、契约词表读数为空）：按 §6.5.4 留档于 merge-report 附录，待归属单元修复；主工作树交付线不受影响。
+
 ### 门禁复验补记（子代理执行，详见 gates-final.md）
 
 | 门禁 | 结果 | 说明 |

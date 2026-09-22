@@ -104,7 +104,8 @@
       "publicKeyMissing": "公開鍵を取得できません。バックエンドサービスをご確認ください",
       "usernameOrPhone": "ユーザー名 / 電話番号",
       "submitLogin": "ログイン",
-      "captchaExpired": "画像認証コードが正しくないか期限切れです。更新して再試行してください"
+      "captchaExpired": "画像認証コードが正しくないか期限切れです。更新して再試行してください",
+      "noSecurityQuestions": "このアカウントには秘密の質問が設定されていません。管理者にパスワードの再設定を依頼してください"
     },
     "data": {
       "reportTitle": "データレポート",
@@ -928,7 +929,13 @@
         "dialogCurrent": "現在",
         "labelReason": "裁決根拠（必須）",
         "reasonPlaceholder": "2〜500 文字：申立資料と実際の体験の照合結果",
-        "submitVerdict": "裁決を送信"
+        "submitVerdict": "裁決を送信",
+        "dialogTitleEdit": "レビュー改変（V2）",
+        "labelNewComment": "新しいレビュー本文（必須）",
+        "newCommentPlaceholder": "1〜1000 文字：改変後のレビュー本文",
+        "newCommentRequired": "新しいレビュー本文を入力してください",
+        "editAuditNote": "改変には RATING_EDIT 監査レコードが残り、原文は表示されません。非表示のレビューは先に復元してください",
+        "editApplied": "レビュー本文を改変しました"
       },
       "users": {
         "title": "ユーザー管理（V2）",

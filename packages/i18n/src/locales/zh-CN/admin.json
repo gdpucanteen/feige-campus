@@ -104,7 +104,8 @@
       "publicKeyMissing": "无法获取公钥，请检查后端服务",
       "usernameOrPhone": "用户名/手机号",
       "submitLogin": "登 录",
-      "captchaExpired": "图形验证码错误或已过期，请刷新后重试"
+      "captchaExpired": "图形验证码错误或已过期，请刷新后重试",
+      "noSecurityQuestions": "该账号未设置密保问题，请联系管理员重置密码"
     },
     "data": {
       "reportTitle": "数据报表",
@@ -927,7 +928,13 @@
         "dialogCurrent": "当前",
         "labelReason": "裁决依据（必填）",
         "reasonPlaceholder": "2~500 字符：申诉材料与实际体验的核对结论",
-        "submitVerdict": "提交裁决"
+        "submitVerdict": "提交裁决",
+        "dialogTitleEdit": "改写评价（V2）",
+        "labelNewComment": "新评价正文（必填）",
+        "newCommentPlaceholder": "1~1000 字符：改写后的评价正文",
+        "newCommentRequired": "请填写新评价正文",
+        "editAuditNote": "改写将保留 RATING_EDIT 审计记录，原文不再回显；隐藏态评价需先恢复才能改写",
+        "editApplied": "评价正文已改写"
       },
       "users": {
         "title": "用户管理（V2）",

@@ -561,7 +561,8 @@
       "publicKeyMissing": "公開鍵を取得できません。バックエンドサービスをご確認ください",
       "usernameOrPhone": "ユーザー名 / 電話番号",
       "submitLogin": "ログイン",
-      "captchaExpired": "画像認証コードが正しくないか期限切れです。更新して再試行してください"
+      "captchaExpired": "画像認証コードが正しくないか期限切れです。更新して再試行してください",
+      "noSecurityQuestions": "このアカウントには秘密の質問が設定されていません。管理者にパスワードの再設定を依頼してください"
     },
     "data": {
       "reportTitle": "データレポート",

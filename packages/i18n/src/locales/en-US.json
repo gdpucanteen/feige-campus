@@ -551,7 +551,8 @@
       "publicKeyMissing": "Unable to fetch the public key, please check the backend service",
       "usernameOrPhone": "Username / Phone",
       "submitLogin": "Sign In",
-      "captchaExpired": "CAPTCHA is incorrect or expired, please refresh and retry"
+      "captchaExpired": "CAPTCHA is incorrect or expired, please refresh and retry",
+      "noSecurityQuestions": "This account has no security questions. Contact an administrator to reset the password"
     },
     "data": {
       "reportTitle": "Data Report",
