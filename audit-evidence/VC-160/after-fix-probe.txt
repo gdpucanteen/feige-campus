@@ -1,0 +1,69 @@
+
+########## C0-pristine :: 真实子树原样拷贝（夹具保真度自检）
+mutation: {}
+exit=0
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 110 条已实现 110 条（下限 110）
+  | [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
+  | [check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（147 个记录、77 个 handler）
+  | [check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  | [check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK
+  | 
+
+########## C1-backend-unwired :: 后端 @*Mapping 全部摘掉（Controller 回退为零）
+mutation: {"files":43,"stripped":29}
+exit=1
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：LOST —— 后端未接线：server-v2/feige-web/src/main/java 下 43 个 Java 文件里没有 @*Mapping；但后端覆盖下限已登记 110 条 ⇒ 这是交付面整体消失（删除/扫描根漂移），不是"尚未接线"
+  | [check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）
+  | [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
+  | [check-contract-sync] D 请求体字段：SKIP —— 0/57 条有请求体的路由完成分量对账（147 个记录、0 个 handler）
+  | [check-contract-sync] E 响应体字段：SKIP —— 该比 0 条，比了 0 条，0 条返回类型不是本层记录（未判分），漂移 0/0
+  |   ✗ BACKEND_COVERAGE_LOST: 后端未接线：server-v2/feige-web/src/main/java 下 43 个 Java 文件里没有 @*Mapping；但后端覆盖下限已登记 110 条 ⇒ 这是交付面整体消失（删除/扫描根漂移），不是"尚未接线"
+  | [check-contract-sync] 失败：1 项未登记差异
+  | 
+
+########## C2-unwired-with-e-slack :: 同 C1，但把 E 棘轮在现网值上再放宽 2（E 侧留有余量时，B 侧空输入照样必须 LOST）
+mutation: {"files":43,"stripped":29,"RESPONSE_DRIFT_MAXIMUM":2}
+exit=1
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：LOST —— 后端未接线：server-v2/feige-web/src/main/java 下 43 个 Java 文件里没有 @*Mapping；但后端覆盖下限已登记 110 条 ⇒ 这是交付面整体消失（删除/扫描根漂移），不是"尚未接线"
+  | [check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）
+  | [check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
+  | [check-contract-sync] D 请求体字段：SKIP —— 0/57 条有请求体的路由完成分量对账（147 个记录、0 个 handler）
+  | [check-contract-sync] E 响应体字段：SKIP —— 该比 0 条，比了 0 条，0 条返回类型不是本层记录（未判分），漂移 0/2
+  |   ✗ BACKEND_COVERAGE_LOST: 后端未接线：server-v2/feige-web/src/main/java 下 43 个 Java 文件里没有 @*Mapping；但后端覆盖下限已登记 110 条 ⇒ 这是交付面整体消失（删除/扫描根漂移），不是"尚未接线"
+  | [check-contract-sync] 失败：1 项未登记差异
+  | 
+
+########## C3-web-package-moved :: 交付层包重命名 com.feige.v2.web → .rest（Controller 一个没动）
+mutation: {"moved":true}
+exit=1
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 110 条已实现 110 条（下限 110）
+  | [check-contract-sync] C 线格式：SKIP —— server-v2/feige-web/src/main/java/com/feige/v2/web 不存在，但扫描根之外有 29 个带 @*Mapping 的 Java 文件 ⇒ 交付层包路径漂移，C/D/E 三段本轮零对账，命中 0 处
+  | [check-contract-sync] D 请求体字段：SKIP —— 0/57 条有请求体的路由完成分量对账（0 个记录、0 个 handler）
+  | [check-contract-sync] E 响应体字段：SKIP —— 该比 0 条，比了 0 条，0 条返回类型不是本层记录（未判分），漂移 0/0
+  |   ✗ SHAPE_SCAN_LOST: 后端已扫到 112 条 @*Mapping，交付层形状对账却为空 ⇒ 判"输入丢失"而非"无差异"：server-v2/feige-web/src/main/java/com/feige/v2/web 不存在，但扫描根之外有 29 个带 @*Mapping 的 Java 文件 ⇒ 交付层包路径漂移，C/D/E 三段本轮零对账；D 比了 0/57 条请求体、E 比了 0/0 条响应体、C 解析到 0 个记录声明
+  | [check-contract-sync] 失败：1 项未登记差异
+  | 
+
+########## C4-web-package-deleted :: 交付层目录被删，其它 Java 文件仍在（扫描根蒸发）
+mutation: {"deleted":true}
+exit=1
+  | [check-contract-sync] 契约 116 个操作 / 88 条路径
+  | [check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 6 条
+  | [check-contract-sync] B 后端：LOST —— 后端未接线：server-v2/feige-web/src/main/java 下没有 Java 文件；但后端覆盖下限已登记 110 条 ⇒ 这是交付面整体消失（删除/扫描根漂移），不是"尚未接线"
+  | [check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）
+  | [check-contract-sync] C 线格式：SKIP —— server-v2/feige-web/src/main/java/com/feige/v2/web 不存在，C/D/E 三段本轮零对账，命中 0 处
+  | [check-contract-sync] D 请求体字段：SKIP —— 0/57 条有请求体的路由完成分量对账（0 个记录、0 个 handler）
+  | [check-contract-sync] E 响应体字段：SKIP —— 该比 0 条，比了 0 条，0 条返回类型不是本层记录（未判分），漂移 0/0
+  |   ✗ BACKEND_COVERAGE_LOST: 后端未接线：server-v2/feige-web/src/main/java 下没有 Java 文件；但后端覆盖下限已登记 110 条 ⇒ 这是交付面整体消失（删除/扫描根漂移），不是"尚未接线"
+  | [check-contract-sync] 失败：1 项未登记差异
+  | 
+
+[probe] 报告：..\Temp\fg-L7-vc160-probe\probe-report.json

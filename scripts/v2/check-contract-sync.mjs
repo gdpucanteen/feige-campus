@@ -11,8 +11,14 @@
  *   - 客户端调用了契约里不存在的路径/方法 = 断链 → 失败
  *   - 契约声明但前端未调用且未登记 = 失败（防止"契约写了没人用"的僵尸路由）
  *   - 后端声明了契约外的路径/方法 = 失败
- *   - 后端未接线（feige-web 下没有任何 @*Mapping 的 Java 文件）→ C 侧输出 **SKIP**，
- *     绝不把"没实现"当成"已通过"；`--require-backend` 下 SKIP 直接判失败。
+ *   - **空输入不等于零结果**（VC-160）：每段扫描都要带分母报数，且
+ *       · 覆盖下限登记 >0 却扫不到任何 @*Mapping → `BACKEND_COVERAGE_LOST` 判失败
+ *         （"把输入清空就能绕过棘轮"是此前最大的假绿通道）；
+ *       · B 侧扫到了 Controller、C/D/E 却一条都没比到 → `SHAPE_SCAN_LOST` 判失败
+ *         （交付层包路径漂移时旧版会抛未捕获异常，连结论都没有）。
+ *     只有覆盖下限登记为 0（交付面尚未起步）才允许 SKIP。
+ *   - 结论三态：`PASS` / `PASS_WITH_SKIP`（有段未对账，逐段点名）/ `FAIL`；
+ *     `--json` 的 `summary.verdict` 与各段 `status`+分母可被 CI 直接判读。
  *
  * 段册（每段各管一种"三端都在却互不认账"的形状）：
  *   B/B2 路由存在性 · C 线格式（tenantId 必须是字符串）· D 请求体分量 · E 响应体分量
@@ -32,14 +38,19 @@
  *
  * 用法：
  *   node scripts/v2/check-contract-sync.mjs [--require-backend] [--json]
+ *   node scripts/v2/check-contract-sync.mjs --selftest   # 喂坏样本，断言每条都被判住（条数由自证段自己打印，不钉在这里）
+ *   --self-test 是同义写法：CI 里其余 v2 门禁（check-sql-shape / check-v2-migrations / assert-surefire-ran）
+ *   用的都是带连字符的 `--self-test`，接线时不必为这一个门禁改邻居的拼法。
  *     [--list-query] [--list-emit] [--probe-nonadmin]
  *   --list-query   展开 G 段逐格判定；--list-emit 展开 H 段逐格判定；
  *   --probe-nonadmin 另附 G′ 那份"只测量不判分"的非管理端读数
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, relative, sep } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..')
@@ -49,6 +60,12 @@ const CLIENT_ROOTS = [
   join(REPO, 'apps', 'mini-program', 'src', 'v2'),
 ]
 const BACKEND_ROOT = join(REPO, 'server-v2', 'feige-web', 'src', 'main', 'java')
+/**
+ * 交付层扫描根：C（tenantId 线格式）/ D（请求体）/ E（响应体）三段共用的唯一入口。
+ * 只允许在这里推导一次 —— 三处各自 join 的话，包路径一动就会出现"B 侧说有序、
+ * C/D/E 一条都没比"的静默失明（VC-160 的根因形状）。
+ */
+const SHAPE_ROOT = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
 const HTTP_OPERATIONS = ['get', 'post', 'put', 'patch', 'delete']
 const METHOD_ALIASES = {
   get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', del: 'DELETE', delete: 'DELETE',
@@ -63,7 +80,8 @@ const METHOD_ALIASES = {
  */
 // 棘轮下限：只许涨不许跌。数值来自首次实测，新增实现后请一并上调。
 // 110 = 前端在调的全部路由都已落到后端（缺口首次归零，此前实测为 73/110）。
-const BACKEND_COVERAGE_MINIMUM = 110
+// 111 = VC-169 把"本人改密"接进小程序 V2 账号安全页之后的实测值（此前这条路由挂在登记表里当"契约有、页面没有"）。
+const BACKEND_COVERAGE_MINIMUM = 111
 
 /**
  * 非 record 请求体的显式豁免：key = `METHOD path`，value = 为什么服务端不把它绑成记录。
@@ -96,8 +114,22 @@ const RESPONSE_EXEMPTIONS = new Map([
  */
 const RESPONSE_DRIFT_MAXIMUM = 0
 
+/**
+ * A 侧"解析不出路由"的调用点上限（只许降不许涨）。这些点不是断链 —— 门禁看得见"这里有个调用"，
+ * 但表达式（计算键、跨文件常量、拼接）解析不成 `METHOD /path`，所以**既没绑上也没判红**。
+ * 以前只报一个数，谁也不知道是哪几处，也就没人回去把它们变成可判定；现在人读输出逐条点名，
+ * 数量再涨就判红。降到 0 的那天真该做两件事：把这条上限改成 0，并把点名分支留着当回归哨。
+ */
+const CLIENT_UNRESOLVED_MAXIMUM = 8
+/**
+ * 描述符形态调用点（`path:` / `url:` 把路径交给别人去 fetch）的上限，只许降不许涨。
+ * 这类写法在 A 的调用抽取里天然看不见 —— 本常量存在的唯一理由就是把这层盲区变成**可追的数**：
+ * 新增一处当场判红并点名，而不是等人想起量具看不见它。
+ * 解析得出契约路由的那几处另带 ★ 明细（见 --selftest 的 S16）。
+ */
+const CLIENT_DESCRIPTOR_MAXIMUM = 8
+
 const CONTRACT_ONLY_WITH_REASON = new Map([
-  ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）'],
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
@@ -179,9 +211,18 @@ function contractIndex(operations) {
 
 // ==================== 客户端侧 ====================
 
-/** 去掉块注释与行注释，避免文档注释里的示例路径被当成调用点。 */
 const BACKSLASH = String.fromCharCode(92)
 const LINE_FEED = String.fromCharCode(10)
+
+/**
+ * 去掉块注释与行注释，避免文档注释里的示例路径被当成调用点。
+ * **长度保持**：注释里的每个字符换成等长空白（换行仍是换行）。
+ * 之前是把整段注释压成一个空格 —— 那样"在剥离后文本里算出的偏移"对不回原文件，
+ * 一旦拿它去定位行号，给人的就是一个看着可信、其实指错地方的坐标。
+ */
+function blankSpan(text) {
+  return [...text].map((char) => (char === LINE_FEED ? LINE_FEED : ' ')).join('')
+}
 
 function stripComments(source) {
   let out = ''
@@ -209,13 +250,16 @@ function stripComments(source) {
     }
     if (char === '/' && next === '*') {
       const end = source.indexOf('*/', index + 2)
-      index = end < 0 ? source.length : end + 2
-      out += ' '
+      const stop = end < 0 ? source.length : end + 2
+      out += blankSpan(source.slice(index, stop))
+      index = stop
       continue
     }
     if (char === '/' && next === '/') {
       const end = source.indexOf(LINE_FEED, index)
-      index = end < 0 ? source.length : end
+      const stop = end < 0 ? source.length : end
+      out += blankSpan(source.slice(index, stop))
+      index = stop
       continue
     }
     out += char
@@ -308,10 +352,10 @@ function extractClientCalls(source, tables, consts) {
     if (verb === 'request') {
       const methodLiteral = /^'([A-Z]+)'$/.exec(args[0]?.trim() ?? '')
       const target = resolvePathExpression(args[1] ?? '', tables, consts)
-      calls.push({ method: methodLiteral ? methodLiteral[1] : 'ANY', ...target })
+      calls.push({ index: match.index, method: methodLiteral ? methodLiteral[1] : 'ANY', ...target })
       continue
     }
-    calls.push({ method: METHOD_ALIASES[verb], ...resolvePathExpression(args[0] ?? '', tables, consts) })
+    calls.push({ index: match.index, method: METHOD_ALIASES[verb], ...resolvePathExpression(args[0] ?? '', tables, consts) })
   }
   // 对象字面量式调用（内部 rawCall / 流式请求）：method: 'POST', path: REFRESH_PATH
   for (const match of source.matchAll(/method:\s*'(GET|POST|PUT|PATCH|DELETE)'/g)) {
@@ -375,26 +419,61 @@ function extractAllPathLiterals(source) {
   return [...source.matchAll(/(['"`])(\/api\/v2\/[^'"`]*)\1/g)].map((match) => templateToPath(match[2]))
 }
 
+/**
+ * 描述符形态的调用点：对象字面量里 `path:` / `url:` 带一个运行时表达式。
+ *
+ * `extractClientCalls` 认的是"`apiClient.get(路径)` 就地发出"和"`method: 'POST', path: X` 成对出现"两种形状。
+ * 但把"要调哪条路由"打包交给**别人**去 fetch 的写法（流式/SSE/WS 常这么写）两种都不是 ⇒
+ * 一条已经备好的请求既不进 A 的绑定、也不进 B 的覆盖判定 —— 与 VC-160 的"看不见就算绿"同族。
+ * 这里不判红、也不并进去重集合（并进去会让登记项立刻"过期"，那是 L6/L8 清完后端的动作），
+ * 只做**点名 + 只许收紧的上限**：以后谁再新增一处，当场可见并可追。
+ *
+ * 类型位置（`path: string`）不是调用，用一张显式类型名表挡掉；模板/变量则归"转发器"一类。
+ */
+const TYPE_NAME_VALUES = new Set(['string', 'number', 'boolean', 'unknown', 'never', 'any', 'RequestInfo', 'URL', 'HttpMethod'])
+
+function extractDescriptorSites(source, tables, consts) {
+  const sites = []
+  for (const match of source.matchAll(/(?:^|[{,;\n])\s*(path|url)\s*:\s*([^;\n]+?)\s*(?=[,;}]|$)/gm)) {
+    const keyOffset = match[0].search(/\b(?:path|url)\s*:/)
+    const value = match[2].trim()
+    if (!value || TYPE_NAME_VALUES.has(value)) continue
+    const target = resolvePathExpression(value, tables, consts)
+    // 前面 220 字符里有 `method: 'POST'` 这类字面量 ⇒ extractClientCalls 的第二种形状已经把它算成调用了，
+    // 这类描述符不是盲区；真正的盲区是"只有 path/url、没人声明动词"的那批（A 两种形态都看不见）。
+    const paired = /method:\s*'(GET|POST|PUT|PATCH|DELETE)'/.test(source.slice(Math.max(0, match.index - 220), match.index + match[0].indexOf('path') + 60))
+    sites.push({ index: match.index + (keyOffset < 0 ? 0 : keyOffset), key: match[1], expr: value, path: target.path, resolved: target.resolved, paired })
+  }
+  return sites
+}
+
 function collectClientSide(contractByPath) {
   const problems = []
   const used = new Set()
   const files = CLIENT_ROOTS.flatMap((root) => walk(root, (name) => name.endsWith('.ts') && !name.endsWith('.spec.ts') && !name.endsWith('.test.ts')))
-  const summary = { files: files.length, calls: 0, unresolved: 0 }
+  const summary = { files: files.length, calls: 0, unresolved: 0, sites: [], descriptors: [] }
   if (files.length === 0) {
     fail(problems, 'CLIENT_MISSING', 'apps/*/src/v2 下没有任何客户端文件，A 侧无法对账')
     return { problems, used, summary }
   }
   for (const file of files) {
-    const source = stripComments(readFileSync(file, 'utf8'))
+    const raw = readFileSync(file, 'utf8')
+    const source = stripComments(raw)
     const tables = extractPathTables(source)
     const consts = extractConstPaths(source)
     const label = relative(REPO, file).split(sep).join('/')
+    const rawLines = raw.split(/\r?\n/)
     for (const call of extractClientCalls(source, tables, consts)) {
       summary.calls += 1
       const normalized = normalizePath(call.path)
       const entry = contractByPath.get(normalized)
       if (!call.resolved) {
         summary.unresolved += 1
+        // 坐标来自调用点自己的偏移（stripComments 已改成等长），不再靠"搜表达式文本"猜行号。
+        // 仍然复核一次：那一行里必须真的看得见这个表达式，否则只给文件名 —— 给错行号比不给更坏。
+        const line = raw.slice(0, Math.max(call.index ?? 0, 0)).split('\n').length
+        const verified = (rawLines[line - 1] ?? '').includes(call.path)
+        summary.sites.push(`${verified ? `${label}:${line}` : `${label}:<行号未证实>`} ${call.method} <${call.path}>`)
         continue
       }
       if (!entry) {
@@ -409,6 +488,17 @@ function collectClientSide(contractByPath) {
         if (call.method === 'ANY' || key.key.startsWith(`${call.method} `)) used.add(key.key)
       }
     }
+    for (const site of extractDescriptorSites(source, tables, consts)) {
+      const line = raw.slice(0, Math.max(site.index ?? 0, 0)).split('\n').length
+      const verified = (rawLines[line - 1] ?? '').includes(site.expr)
+      const bound = site.resolved && contractByPath.has(normalizePath(site.path))
+      summary.descriptors.push({
+        site: `${verified ? `${label}:${line}` : `${label}:<行号未证实>`} ${site.key}: ${site.expr}`,
+        bound,
+        paired: site.paired,
+        route: bound ? site.path : null,
+      })
+    }
     for (const pathLiteral of extractAllPathLiterals(source)) {
       if (!contractByPath.has(normalizePath(pathLiteral))) {
         fail(problems, 'CLIENT_UNBOUND_LITERAL', `${label}: 出现契约外路径字面量 ${pathLiteral}`)
@@ -422,11 +512,30 @@ function collectClientSide(contractByPath) {
 
 const SPRING_MAPPING = '@(Get|Post|Put|Patch|Delete|Request)Mapping'
 
+/**
+ * "扫不到 Controller"有两种含义，绝不能给同一个结论（VC-160）：
+ *   - 交付面尚未起步（覆盖下限登记为 0）→ SKIP，本轮不判分；
+ *   - 下限登记过 N>0 条、现在一条都扫不到 → LOST，交付面整体消失。
+ * 此前这里无条件返回 SKIP，而 main 的覆盖棘轮写在 `if (backend.status === 'OK')`
+ * 里面 ⇒ **把输入清空就能整段绕过棘轮**。下限 110 就是 110 条真实实现，
+ * 它不存在不代表"没接线"，只代表扫描失败或 Controller 被删了。
+ */
+function backendAbsence(detail) {
+  if (BACKEND_COVERAGE_MINIMUM > 0) {
+    return {
+      status: 'LOST',
+      reason: `${detail}；但后端覆盖下限已登记 ${BACKEND_COVERAGE_MINIMUM} 条 ⇒ 这是交付面整体消失（删除/扫描根漂移），不是"尚未接线"`,
+    }
+  }
+  return { status: 'SKIP', reason: `${detail}（覆盖下限 ${BACKEND_COVERAGE_MINIMUM}，交付面尚未起步，本轮不判分）` }
+}
+
 function collectBackendSide(contractByPath) {
   const problems = []
   const declared = new Map()
   if (!existsSync(BACKEND_ROOT)) {
-    return { status: 'SKIP', reason: `后端未接线：${relative(REPO, BACKEND_ROOT)} 不存在`, problems, declared }
+    const absence = backendAbsence(`后端未接线：${rel(BACKEND_ROOT)} 不存在`)
+    return { ...absence, problems, declared }
   }
   const files = walk(BACKEND_ROOT, (name) => name.endsWith('.java'))
   const withMapping = []
@@ -435,12 +544,10 @@ function collectBackendSide(contractByPath) {
     if (new RegExp(SPRING_MAPPING).test(source)) withMapping.push({ file, source })
   }
   if (withMapping.length === 0) {
-    return {
-      status: 'SKIP',
-      reason: `后端未接线：server-v2/feige-web 下 ${files.length} 个 Java 文件里没有 @*Mapping，Controller 尚未落地`,
-      problems,
-      declared,
-    }
+    const absence = backendAbsence(files.length === 0
+      ? `后端未接线：${rel(BACKEND_ROOT)} 下没有 Java 文件`
+      : `后端未接线：${rel(BACKEND_ROOT)} 下 ${files.length} 个 Java 文件里没有 @*Mapping`)
+    return { ...absence, problems, declared }
   }
   for (const { file, source } of withMapping) {
     const label = relative(REPO, file).split(sep).join('/')
@@ -551,22 +658,24 @@ function joinPaths(base, value) {
  * 记录组件声明与构造参数是唯一能稳定成形的写法，命中即应改成 `String tenantId` +
  * `V2Wire.tenant(...)`（见 server-v2/feige-web/.../rest/V2Wire.java）。
  */
-function scanTenantIdWireType() {
-  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
+function scanTenantIdWireType(shape) {
   const hits = []
-  for (const file of walkJava(webRoot)) {
+  if (shape.status !== 'OK') return { hits, records: 0, files: 0, status: 'SKIP' }
+  let records = 0
+  for (const file of shape.paths) {
     const source = readFileSync(file, 'utf8')
     // 只看记录组件声明：方法参数里的 `long tenantId` 是服务入参/中间量，与线格式无关
     // （V2Wire.tenant(long) 自己就必须是数值形参）。
     for (const match of source.matchAll(/\brecord\s+\w+\s*(<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
+      records += 1
       const components = match[2]
       const drift = /\b(long|Long)\s+tenantId\b/.exec(components)
       if (!drift) continue
       const line = source.slice(0, match.index).split(/\r?\n/).length
-      hits.push({ file: relative(REPO, file).split(sep).join('/'), line, type: drift[1] })
+      hits.push({ file: rel(file), line, type: drift[1] })
     }
   }
-  return hits
+  return { hits, records, files: shape.files, status: 'OK' }
 }
 
 /**
@@ -653,7 +762,7 @@ function checkAdminStateDomains(doc) {
   const formatFile = join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'shared', 'format.ts')
   if (!existsSync(formatFile)) {
     fail(problems, 'STATE_DOMAIN_SOURCE_MISSING', `找不到前端值域文件：${relative(REPO, formatFile)}`)
-    return { problems, compared: 0, derivedParams: 0, derivedEnums: 0 }
+    return { problems, compared: 0, coverageFloor: 0, derivedParams: 0, derivedEnums: 0 }
   }
   const format = readFileSync(formatFile, 'utf8')
 
@@ -828,13 +937,17 @@ function checkAdminStateDomains(doc) {
         `F 段登记的 ${enumName} 在契约里已经不是一枚枚举了（改名或取值被内联进 schema）`)
     }
   }
-  // 分母：两条清单都要逐条对上，少一条就是改名/删条目级别的事故
-  const floor = ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length + ADMIN_ENUM_PARAM_PAIRS.length
-  if (compared < floor) {
+  // 分母：四条清单都要逐条对上，少一条就是改名/删条目级别的事故。
+  // 两侧各补过一格：我这边把子集路由（ADMIN_PARAM_SUBSET_PAIRS）算进来（实测见 `f-floor-before-after.txt`：
+  //   旧地板只算两条清单，掏空子集那段循环体，门禁在现网代码上仍 exit=0 且自称"15/15 项对账"），
+  //   对方那侧加了"契约参数"（ADMIN_ENUM_PARAM_PAIRS）。取并集而不是各留一边：地板少算哪一段，那一段
+  //   就能被整段掏空而不响 —— 清单缩小不该由地板管（地板跟着缩），地板管的正是"清单没短、却没比那么多"。
+  const coverageFloor = ADMIN_DOMAIN_PAIRS.length + ADMIN_PARAM_PAIRS.length + ADMIN_PARAM_SUBSET_PAIRS.length + ADMIN_ENUM_PARAM_PAIRS.length
+  if (compared < coverageFloor) {
     fail(problems, 'STATE_DOMAIN_COVERAGE_REGRESSION',
-      `F 段对账从 ${floor} 降到 ${compared}：值域链路上有人改了名或删了数组`)
+      `F 段对账从 ${coverageFloor} 降到 ${compared}：值域链路上有人改了名或删了数组（含子集路由与"契约参数"那两段）`)
   }
-  return { problems, compared, derivedParams: derivedParamPaths.length, derivedEnums: derivedStateEnums.length,
+  return { problems, compared, coverageFloor, derivedParams: derivedParamPaths.length, derivedEnums: derivedStateEnums.length,
     derivedEnumParams: derivedEnumParams.filter((item) => item.name !== 'state').length }
 }
 
@@ -864,10 +977,10 @@ const ADMIN_QUERY_SCOPE = '/api/v2/admin/'
 const QUERY_STRUCTURAL_PARAMS = new Set(['cursor', 'limit'])
 
 /** `@RequestParam(...)` 的声明形状：注解（可带属性）+ 类型（可泛型/数组）+ 参数名。 */
-const REQUEST_PARAM_DECL = /@RequestParam\b(\s*\((?:[^()]|\([^()]*\))*\))?\s*([\w.$<>\[\], ?]+?)\s+(\w+)\b/g
+const REQUEST_PARAM_DECL = /@RequestParam\b(\s*\((?:[^()]|\([^()]*\))*\))?\s*([\w.$<>[\], ?]+?)\s+(\w+)\b/g
 
 /** `@PathVariable` 同一形状；它常见地**不带括号**（`@PathVariable String id`），那时要走第二支。 */
-const PATH_VARIABLE_DECL = /@PathVariable\b(\s*\((?:[^()]|\([^()]*\))*\))?\s*(?:final\s+)?([\w.$<>\[\], ?]+?)\s+(\w+)\b/g
+const PATH_VARIABLE_DECL = /@PathVariable\b(\s*\((?:[^()]|\([^()]*\))*\))?\s*(?:final\s+)?([\w.$<>[\], ?]+?)\s+(\w+)\b/g
 
 /** `#/components/parameters/Cursor` → 那个节点；不是本地 $ref 就原样返回。 */
 function refTarget(doc, node) {
@@ -1049,7 +1162,7 @@ function collectQueryHandlers(problems) {
       const markers = (signature.params.match(/@RequestParam\b/g) ?? []).length
       const pathMarkers = (signature.params.match(/@PathVariable\b/g) ?? []).length
       if (pathMarkers !== pathVars.length) {
-        fail(problems, 'QUERY_PARAM_DECL_UNPARSEABLE',
+        fail(problems, 'QUERY_PATHVAR_DECL_UNPARSEABLE',
           `${label}#${signature.method}: 参数表里有 ${pathMarkers} 枚 @PathVariable，只解析出 ${pathVars.length} 条声明`)
         continue
       }
@@ -1107,10 +1220,15 @@ function collectCapabilityGaps(problems) {
   const source = readFileSync(file, 'utf8')
   const pairs = [...source.matchAll(/key:\s*'([^']+)'\s*,\s*(?:\/\/[^\n]*\n\s*)*kind:\s*'(\w+)'/g)]
     .map((match) => ({ key: match[1], kind: match[2] }))
-  const keys = (source.match(/^\s+key:\s*'/gm) ?? []).length
-  if (pairs.length !== keys) {
+  // 计数那一侧要拿**同一枚键**去对，否则"少解析出一条"只报两个数字：登记表有三十条，
+  // 谁也没法从"30 条 key、29 条配对"里知道是哪一条的形状改了（本卡 §九 那族"只报计数"的最后一处）。
+  const keyNames = [...source.matchAll(/^\s+key:\s*'([^']+)'/gm)].map((match) => match[1])
+  if (pairs.length !== keyNames.length) {
+    const parsed = new Set(pairs.map((pair) => pair.key))
+    const lost = keyNames.filter((name) => !parsed.has(name))
     fail(problems, 'QUERY_REGISTRY_UNPARSEABLE',
-      `能力登记表有 ${keys} 条 key，只解析出 ${pairs.length} 条 key+kind 配对：G/H 段的第三边读不出来，不能当作通过`)
+      `能力登记表有 ${keyNames.length} 条 key，只解析出 ${pairs.length} 条 key+kind 配对：G/H 段的第三边读不出来，不能当作通过。`
+      + `\n        对不上的键：${lost.join('、') || '（一条都没少，是有键重复配对了——检查 kind 的引号/字段顺序/隔行的注释）'}`)
     return null
   }
   const byKey = new Map()
@@ -1338,6 +1456,7 @@ function checkAdminQueryParams(doc, backendReady, measureNonAdmin) {
     reverseHandlers, reverseDeclarations, reverseUndocumented, pathHandlers, pathFindings,
     registryFilters: registry.size, handlers: handlers.size,
   }
+
 }
 
 // ==================== H 段：契约声明的出参枚举格 ⇄ 服务端登记 ⇄ 调用点 ====================
@@ -1363,6 +1482,18 @@ const ADMIN_REST_DIR = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', '
 /** 折算的唯一出处（§76 把两族 ×N 收进来的那个文件）；第四刀拿它的**方法体**当事实源。 */
 const WIRE_FILE = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'V2Wire.java')
 
+const SCALED_SUFFIX = /(Bps|Basis|BasisPoints|Minor)$/
+const DECLARED_SCALE = /×\s*(\d{2,7})/
+const VIA_WIRE = /\bV2Wire\s*\.\s*(\w+)\s*\(/
+const MOVE_POINT = /movePoint(Right|Left)\s*\(\s*(\d+)\s*\)/
+/**
+ * 页面把线上的整数除回可读值：{@code formatBps(asRow(row).creditBps, 100)}。
+ *
+ * <p>第一个实参里允许有括号（{@code asRow(row).creditBps} 就是页面里的真写法），只不许有逗号——
+ * 一有逗号就跨到下一个实参去了。反面实测：早期写成 `[^,()]*?` 时三处只认出一处，
+ * 而"认出一处"照样过掉 inert 那枚哨兵（见 §78.3），所以通过行里把"认出几处 / 比上几处"两个数都打出来。
+ */
+const PAGE_DIVIDE = /formatBps\(\s*[^,]*?\.(\w+)\s*,\s*(\d+)\s*\)/g
 /** 就地解引用：$ref 落到 components.schemas，非 $ref 的节点原样返回（内联对象也算一个 schema）。 */
 function contractEmissionDeref(doc, node) {
   if (!node || typeof node !== 'object') return null
@@ -1534,6 +1665,7 @@ function collectEmissionRegistry(problems) {
   return cells
 }
 
+const PRIMITIVE_TYPES = new Set(['boolean', 'int', 'long', 'double', 'float', 'short', 'byte', 'char'])
 /** record 头 → 分量表（**按声明顺序**，第三刀要靠序位对齐构造实参）。读不出来返回 null。 */
 function recordComponents(header) {
   const open = header.indexOf('(')
@@ -1547,7 +1679,6 @@ function recordComponents(header) {
     return { name: tokens[tokens.length - 1], primitive: PRIMITIVE_TYPES.has(tokens[0]) }
   }).filter(Boolean)
 }
-const PRIMITIVE_TYPES = new Set(['boolean', 'int', 'long', 'double', 'float', 'short', 'byte', 'char'])
 
 /** 按顶层逗号切分（括号/方括号/花括号/尖括号内不切）——分量表与构造实参共用。 */
 function splitTopLevel(text) {
@@ -1578,18 +1709,6 @@ const NULLABLE_READ = /\b(?:field|instant|longField|integer|boolField|booleanFie
  * 一万"。§76 那两枚 ×10000（{@code Rating.scoreBps} 与 {@code Course.creditBps}）都是这么来的，
  * 而且都在**可选格**上——第三刀按契约 required 走分母，压根不访问它们，所以当时只能靠手抓。
  */
-const SCALED_SUFFIX = /(Bps|Basis|BasisPoints|Minor)$/
-const DECLARED_SCALE = /×\s*(\d{2,7})/
-const VIA_WIRE = /\bV2Wire\s*\.\s*(\w+)\s*\(/
-const MOVE_POINT = /movePoint(Right|Left)\s*\(\s*(\d+)\s*\)/
-/**
- * 页面把线上的整数除回可读值：{@code formatBps(asRow(row).creditBps, 100)}。
- *
- * <p>第一个实参里允许有括号（{@code asRow(row).creditBps} 就是页面里的真写法），只不许有逗号——
- * 一有逗号就跨到下一个实参去了。反面实测：早期写成 `[^,()]*?` 时三处只认出一处，
- * 而"认出一处"照样过掉 inert 那枚哨兵（见 §78.3），所以通过行里把"认出几处 / 比上几处"两个数都打出来。
- */
-const PAGE_DIVIDE = /formatBps\(\s*[^,]*?\.(\w+)\s*,\s*(\d+)\s*\)/g
 
 /**
  * {@code V2Wire} 里每一枚折算方法实际乘了多少（{@code movePointRight(k)} ⇒ 10^k）。
@@ -1606,7 +1725,7 @@ function wireScaleMethods(problems) {
     return out
   }
   const source = stripComments(readFileSync(WIRE_FILE, 'utf8'))
-  for (const match of source.matchAll(/\bstatic\s+[\w<>,.\[\]?\s]+?\s(\w+)\s*\(([^)]*)\)\s*\{/g)) {
+  for (const match of source.matchAll(/\bstatic\s+[\w<>,.[\]?\s]+?\s(\w+)\s*\(([^)]*)\)\s*\{/g)) {
     const brace = match.index + match[0].length - 1
     const end = endOfBalanced(source, brace)
     if (end < 0) continue
@@ -2167,6 +2286,44 @@ function walkJava(dir) {
   return out
 }
 
+function rel(target) {
+  return relative(REPO, target).split(sep).join('/')
+}
+
+/**
+ * 交付层源集（C/D/E 三段的输入）。**空输入必须自带身份**：
+ * 三段只拿"扫到什么"去比对，拿不到"该扫到什么"，所以根目录一旦为空，
+ * 它们的输出与"全部一致"完全同形 —— 这就是 VC-160 的假绿通道。
+ * status: OK=有源可读 | SKIP=根为空（是否判失败由 main 结合 B 侧结论决定）
+ */
+function inspectShapeRoot() {
+  if (!existsSync(SHAPE_ROOT)) {
+    const strays = strayMappingFiles()
+    return {
+      status: 'SKIP',
+      files: 0,
+      reason: strays > 0
+        ? `${rel(SHAPE_ROOT)} 不存在，但扫描根之外有 ${strays} 个带 @*Mapping 的 Java 文件 ⇒ 交付层包路径漂移，C/D/E 三段本轮零对账`
+        : `${rel(SHAPE_ROOT)} 不存在，C/D/E 三段本轮零对账`,
+    }
+  }
+  const files = walkJava(SHAPE_ROOT)
+  if (files.length === 0) {
+    return { status: 'SKIP', files: 0, reason: `${rel(SHAPE_ROOT)} 存在但一个 .java 都没有，C/D/E 三段本轮零对账` }
+  }
+  return { status: 'OK', files: files.length, paths: files, reason: `${files.length} 个 Java 文件` }
+}
+
+/** 扫描根之外仍带 @*Mapping 的文件数：非 0 即说明"目录搬家"而非"没实现"。 */
+function strayMappingFiles() {
+  if (!existsSync(BACKEND_ROOT)) return 0
+  return walkJava(BACKEND_ROOT).filter((file) => {
+    const inside = relative(SHAPE_ROOT, file)
+    if (inside && !inside.startsWith('..') && !isAbsolute(inside)) return false
+    return new RegExp(SPRING_MAPPING).test(readFileSync(file, 'utf8'))
+  }).length
+}
+
 async function main() {
   const requireBackend = process.argv.includes('--require-backend')
   const asJson = process.argv.includes('--json')
@@ -2176,15 +2333,39 @@ async function main() {
   const contractByPath = contractIndex(operations)
   const client = collectClientSide(contractByPath)
   const backend = collectBackendSide(contractByPath)
+  const shape = inspectShapeRoot()
   const problems = [...client.problems, ...backend.problems]
 
+  // A 侧"看得见调用、解析不出路由"的那批点：既没绑上契约也没判红，是门禁的盲区而非成果。
+  // 和 RESPONSE_DRIFT 同一形状 —— 只许降不许涨，降了要同步把上限改小；
+  // 但**不在 files===0 时给"改小"建议**（空输入下 unresolved 天然为 0，CLIENT_MISSING 已经在那条路上判红）。
+  if (client.summary.unresolved > CLIENT_UNRESOLVED_MAXIMUM) {
+    fail(problems, 'CLIENT_UNRESOLVED_GROWTH',
+      `A 侧解析不出路由的调用点从 ${CLIENT_UNRESOLVED_MAXIMUM} 涨到 ${client.summary.unresolved}：新写的调用要走路径表/常量，或把这条改成显式登记（逐条点名见人读输出的 A 未解析段）`)
+  } else if (client.summary.files > 0 && client.summary.unresolved < CLIENT_UNRESOLVED_MAXIMUM) {
+    fail(problems, 'STALE_ALLOWLIST',
+      `A 侧未解析调用点已降到 ${client.summary.unresolved}，请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+
+  // 描述符形态同一形状：这类点 A 的调用抽取根本看不见，只能靠"上限 + 点名"防止盲区继续长。
+  if (client.summary.descriptors.length > CLIENT_DESCRIPTOR_MAXIMUM) {
+    const extra = client.summary.descriptors.slice(CLIENT_DESCRIPTOR_MAXIMUM).map((item) => item.site)
+    fail(problems, 'CLIENT_DESCRIPTOR_GROWTH',
+      `把路径交给别人去 fetch 的描述符从 ${CLIENT_DESCRIPTOR_MAXIMUM} 涨到 ${client.summary.descriptors.length}：新增的那几处走 apiClient（或路径表常量），否则这条请求永远不进 A/B 的对账 ⇒ ${extra.join('；')}`)
+  } else if (client.summary.files > 0 && client.summary.descriptors.length < CLIENT_DESCRIPTOR_MAXIMUM) {
+    fail(problems, 'STALE_ALLOWLIST',
+      `描述符形态调用点已降到 ${client.summary.descriptors.length}，请把 CLIENT_DESCRIPTOR_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+
   // 契约声明但客户端未调用 → 必须在 CONTRACT_ONLY_WITH_REASON 里登记理由
+  // 登记面要**逐条点名**：只报"登记未调用 N 条"等于把"哪五条、各是谁的理由"留给下一个人重查，
+  // 与 §九 修掉的 A 未解析 / D 未对账 / E 未判分是同一族（这是最后一处只报计数的面）。
   const unregistered = []
-  let registered = 0
+  const registered = []
   for (const key of operations.keys()) {
     if (client.used.has(key)) continue
     if (CONTRACT_ONLY_WITH_REASON.has(key)) {
-      registered += 1
+      registered.push(`${key} —— ${CONTRACT_ONLY_WITH_REASON.get(key)}`)
       continue
     }
     if (CLIENT_ONLY_WITH_REASON.has(key)) continue
@@ -2196,6 +2377,7 @@ async function main() {
   // 于是 GET /api/v2/auth/me 这种"三端里只有后端缺"的路由可以一路绿灯穿过门禁。
   // 一次性判红会暴露上百条真实缺口（V2 后端交付面本来就还没铺开），那种门禁会被立刻忽略，
   // 所以做成棘轮：已实现条数不得低于登记的下限，且每次都把缺口如实打印出来。
+  let coverage = null
   if (backend.status === 'OK') {
     const consumed = [...client.used]
     const missing = consumed.filter((key) => !declaredCovers(backend.declared, key))
@@ -2204,10 +2386,10 @@ async function main() {
       fail(problems, 'BACKEND_COVERAGE_REGRESSION',
         `后端已实现的前端在调路由从 ${BACKEND_COVERAGE_MINIMUM} 降到 ${implemented}：交付面不得收缩`)
     }
-    if (missing.length > 0) {
-      console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${missing.length} 条` +
-        `${process.argv.includes('--list-missing') ? '：' + missing.join(', ') : '（--list-missing 展开）'}`)
-    }
+    coverage = { minimum: BACKEND_COVERAGE_MINIMUM, consumed: consumed.length, implemented, missing: missing.length, keys: missing }
+  } else if (backend.status === 'LOST') {
+    fail(problems, 'BACKEND_COVERAGE_LOST', backend.reason)
+    coverage = { minimum: BACKEND_COVERAGE_MINIMUM, consumed: client.used.size, implemented: 0, missing: null, keys: [] }
   }
 
   // B2 后端存在性：分母换成契约声明的每个操作，与前端调用点无关（见 BACKEND_MISSING_WITH_REASON 注释）。
@@ -2240,27 +2422,48 @@ async function main() {
   // 路由对上了但字段类型不对，同样是断链——BIGINT 过 2^53 会在前端 JSON.parse 静失真，
   // 而 MockMvc 的 jsonPath 断言会把数值 101 与字符串 "101" 判等，所以测试也拦不住。
   // 这里按源码形态判：视图记录里出现 `long tenantId` / `Long tenantId` 即为漂移（用 V2Wire.tenant 转）。
-  const wireDrift = scanTenantIdWireType()
-  for (const hit of wireDrift) {
+  const wire = scanTenantIdWireType(shape)
+  for (const hit of wire.hits) {
     fail(problems, 'TENANT_ID_WIRE_TYPE', `${hit.file}:${hit.line} 用 ${hit.type} 承载 tenantId，契约 TenantId 是字符串`)
   }
 
   // D 请求体字段：路由对了但字段名不对，同样是断链——而且比路由断链更阴，
   // 因为 MockMvc 用例直接构造服务端 DTO，前端类型又由契约生成，两边都测不到对方。
-  const bodies = scanRequestBodyFields(doc, backend.declared)
+  const bodies = scanRequestBodyFields(doc, backend.declared, shape)
   for (const hit of bodies.problems) fail(problems, hit.rule, hit.detail)
-
+  // D 段分母自证：既然每条要么被比、要么被点名，两边加起来就必须等于该比的总数。
+  // 不闭合 ⇒ 有一处既没进 checked 也没进 skipped —— 那正是"静默出口"重新长出来的形状。
+  if (bodies.status === 'OK' && bodies.checked + bodies.skipped.length !== bodies.total) {
+    fail(problems, 'BODY_DENOMINATOR_BROKEN',
+      `D 段分母不闭合：比了 ${bodies.checked} + 点名 ${bodies.skipped.length} ≠ 该比 ${bodies.total} ⇒ 有路由既没被比也没被点名（要么补点名分支，要么它被算了两次）`)
+  }
   // E 响应体字段：请求体对上但响应少一位，客户端读到 undefined 且不报错——比断链更难发现。
   // 历史债按棘轮管：只许降不许涨，降了要同步改 RESPONSE_DRIFT_MAXIMUM。
-  const responses = scanResponseFields(doc, backend.declared)
+  const responses = scanResponseFields(doc, backend.declared, shape)
   if (responses.problems.length > RESPONSE_DRIFT_MAXIMUM) {
     fail(problems, 'RESPONSE_DRIFT_REGRESSION', `响应体字段漂移从 ${RESPONSE_DRIFT_MAXIMUM} 涨到 ${responses.problems.length}：新增/改动的视图必须与契约同名同形`)
-    for (const hit of responses.problems.slice(0, 20)) {
-      console.error(`  ✗ ${hit.rule}: ${hit.detail}`)
-    }
-    if (responses.problems.length > 20) console.error(`  … 其余 ${responses.problems.length - 20} 条同类`)
-  } else if (responses.problems.length < RESPONSE_DRIFT_MAXIMUM) {
+  } else if (responses.problems.length < RESPONSE_DRIFT_MAXIMUM && responses.compared > 0) {
     fail(problems, 'STALE_ALLOWLIST', `响应体漂移已降到 ${responses.problems.length}，请把 RESPONSE_DRIFT_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+  // E 段分母自证：进了"该比"集合的每条，要么真比了、要么被点名成未判分，两边必须闭合。
+  if (responses.status === 'OK' && responses.compared + responses.unresolved !== responses.candidates) {
+    fail(problems, 'RESPONSE_DENOMINATOR_BROKEN',
+      `E 段分母不闭合：比了 ${responses.compared} + 未判分 ${responses.unresolved} ≠ 该比 ${responses.candidates} ⇒ 有路由进了候选集却没被任何一条分支接住`)
+  }
+  // `compared === 0` 时**不许**建议抬/降棘轮：空输入下 problems 天然为 0，照原样输出
+  // "请把 RESPONSE_DRIFT_MAXIMUM 改小"会把操作者亲手推向棘轮=0 —— 那正是 VC-160 的假绿入口。
+
+  // 空输入判据（VC-160 主修）：B 侧认定后端在跑，而 C/D/E 一段都没比到 ⇒
+  // 是门禁丢了输入，不是"没有差异"。此前这条完全没人管，所以摘掉 @*Mapping
+  // 或搬走 com.feige.v2.web 都能让整条后端形状对账静默消失。
+  const shapeGaps = []
+  if (shape.status !== 'OK') shapeGaps.push(shape.reason)
+  if (backend.declared.size === 0) shapeGaps.push('B 侧 @*Mapping 解析出 0 条路由')
+  if (bodies.checked + responses.compared + responses.unresolved === 0) {
+    shapeGaps.push(`D 比了 ${bodies.checked}/${bodies.total} 条请求体、E 比了 ${responses.compared}/${responses.candidates} 条响应体、C 解析到 ${wire.records} 个记录声明`)
+  }
+  if (backend.status === 'OK' && shapeGaps.length > 0) {
+    fail(problems, 'SHAPE_SCAN_LOST', `后端已扫到 ${backend.declared.size} 条 @*Mapping，交付层形状对账却为空 ⇒ 判"输入丢失"而非"无差异"：${shapeGaps.join('；')}`)
   }
 
 /** 顶层逗号切分记录分量（容忍嵌套泛型、注解里的括号与数组）。 */
@@ -2303,9 +2506,32 @@ function componentSource(src) {
   return records
 }
 
-function scanRequestBodyFields(doc, declared) {
-  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
-  const files = walkJava(webRoot)
+/** 契约里"有 JSON 请求体"的路由索引：D 段的分母从这里来。 */
+function contractBodyIndex(doc) {
+  const index = new Map()
+  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
+    for (const method of HTTP_OPERATIONS) {
+      const op = item?.[method]
+      const schemaRef = op?.requestBody?.content?.['application/json']?.schema?.$ref
+      if (!schemaRef) continue
+      const schema = doc?.components?.schemas?.[schemaRef.split('/').pop()]
+      if (!schema) continue
+      index.set(`${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}'), {
+        schema: schemaRef.split('/').pop(),
+        required: schema.required ?? [],
+        props: Object.keys(schema.properties ?? {}),
+      })
+    }
+  }
+  return index
+}
+
+function scanRequestBodyFields(doc, declared, shape) {
+  const contractBodies = contractBodyIndex(doc)
+  if (shape.status !== 'OK') {
+    return { problems: [], checked: 0, total: contractBodies.size, skipped: [], files: 0, records: 0, handlers: 0, status: 'SKIP' }
+  }
+  const files = shape.paths
   const records = new Map()
   const byFile = new Map()
   const declaredBy = new Map()
@@ -2345,40 +2571,35 @@ function scanRequestBodyFields(doc, declared) {
     return records.get(name)
   }
 
-  const contractBodies = new Map()
-  for (const [path, item] of Object.entries(doc?.paths ?? {})) {
-    for (const method of HTTP_OPERATIONS) {
-      const op = item?.[method]
-      const schemaRef = op?.requestBody?.content?.['application/json']?.schema?.$ref
-      if (!schemaRef) continue
-      const schema = doc?.components?.schemas?.[schemaRef.split('/').pop()]
-      if (!schema) continue
-      contractBodies.set(`${method.toUpperCase()} ${path}`.replace(/\{[^}]*\}/g, '{}'), {
-        schema: schemaRef.split('/').pop(),
-        required: schema.required ?? [],
-        props: Object.keys(schema.properties ?? {}),
-      })
-    }
-  }
-
   const problems = []
   let checked = 0
+  // "57 条里比了 52 条"这句本身不告诉任何人少的是哪 5 条 —— 与 A 段同一毛病，同一修法：点名。
+  const skipped = []
   for (const [key, contract] of contractBodies) {
     const handler = handlers.find((candidate) => candidate.key === key)
     if (!handler) {
       // 后端整条路由都还没映射时，"请求体形状"无从对账——那是 B 段/覆盖率棘轮管的事，
-      // 在这里再判一次只会把同一个缺口报成两种错。
-      if (!declaredCovers(declared, key)) continue
+      // 在这里再判一次只会把同一个缺口报成两种错。但仍然要留名，否则分母是空的还是瞎的没人分得清。
+      if (!declaredCovers(declared, key)) {
+        skipped.push(`${key} —— 后端未映射该路由（归 B 段/覆盖棘轮管）`)
+        continue
+      }
       if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
         problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 已实现但没绑成记录请求体（契约 ${contract.schema}）` })
+        skipped.push(`${key} —— 已实现但没绑成记录请求体（本条已判红）`)
+        continue
       }
+      skipped.push(`${key} —— 显式豁免：${REQUEST_BODY_EXEMPTIONS.get(key)}`)
       continue
     }
     const components = resolveRecord(handler.typeName, handler.sourceFile)
     if (!components) {
       if (!REQUEST_BODY_EXEMPTIONS.has(key)) {
         problems.push({ rule: 'BODY_HANDLER_NOT_FOUND', detail: `${key} 的 @RequestBody 类型 ${handler.typeName} 不是可解析的记录（${handler.file}:${handler.line}）` })
+        skipped.push(`${key} —— @RequestBody ${handler.typeName} 不是可解析记录（${handler.file}:${handler.line}，本条已判红）`)
+        continue
       }
+      skipped.push(`${key} —— 显式豁免（@RequestBody ${handler.typeName} 不是记录，${handler.file}:${handler.line}）：${REQUEST_BODY_EXEMPTIONS.get(key)}`)
       continue
     }
     checked += 1
@@ -2408,7 +2629,7 @@ function scanRequestBodyFields(doc, declared) {
       problems.push({ rule: 'STALE_ALLOWLIST', detail: `${key} 已用记录绑定请求体，请从 REQUEST_BODY_EXEMPTIONS 删除` })
     }
   }
-  return { problems, checked, total: contractBodies.size }
+  return { problems, checked, total: contractBodies.size, skipped, files: files.length, records: records.size, handlers: handlers.length, status: 'OK' }
 }
 
 /** 解析契约响应 schema：吃掉 allOf / 数组 / $ref 包装，拿到对象本体。 */
@@ -2443,13 +2664,15 @@ function componentType(raw) {
   return (inner ? inner[1] : type).replace(/\[\]$/, '')
 }
 
-function scanResponseFields(doc, declared) {
-  const webRoot = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web')
+function scanResponseFields(doc, declared, shape) {
+  if (shape.status !== 'OK') {
+    return { problems: [], compared: 0, unresolved: 0, notJudged: [], candidates: 0, files: 0, records: 0, handlers: 0, status: 'SKIP' }
+  }
   const records = new Map()
   const byFile = new Map()
   const declaredBy = new Map()
   const handlers = new Map()
-  for (const file of walkJava(webRoot)) {
+  for (const file of shape.paths) {
     const src = readFileSync(file, 'utf8')
     const local = new Map()
     for (const match of src.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
@@ -2492,6 +2715,9 @@ function scanResponseFields(doc, declared) {
   const problems = []
   let compared = 0
   let unresolved = 0
+  // 与 D 段同因：`6 条返回类型不是本层记录`只说数量，接手的人不知道该不该管、归谁管。
+  const notJudged = []
+  let candidates = 0
   for (const [path, item] of Object.entries(doc?.paths ?? {})) {
     for (const method of HTTP_OPERATIONS) {
       const op = item?.[method]
@@ -2501,18 +2727,26 @@ function scanResponseFields(doc, declared) {
       const okEntry = Object.entries(op.responses ?? {}).find(([code]) => code.startsWith('2') && code !== '204')
       const jsonSchema = okEntry?.[1]?.content?.['application/json']?.schema
       if (!jsonSchema) continue
+      // 走到这里 = 契约有声明、后端已实现、没被豁免 —— E 段本轮**该**比这一条。
+      // 没有这个计数，"一条都该比"与"比了且零漂移"在输出上是同一个形状。
+      candidates += 1
       const handler = handlers.get(key)
       const returnType = handler?.type ?? ''
-      const rootName = (returnType ?? '').match(/([A-Za-z0-9_]+)(?:<([A-Za-z0-9_]+)>)?$/)?.[1]
+      const rootName = returnType.match(/([A-Za-z0-9_]+)(?:<([A-Za-z0-9_]+)>)?$/)?.[1]
       const rootCandidates = [rootName, returnType.match(/<([A-Za-z0-9_]+)>/)?.[1]].filter(Boolean)
       const rootRecord = rootCandidates.map((name) => resolveRecord(name, handler?.file)).find(Boolean)
       if (!rootRecord) {
         // 返回类型不是本层记录（List<String>、别的模块的视图、Map 等）：比不了，如实报数不判错。
         unresolved += 1
+        notJudged.push(`${key} —— 服务端返回类型 ${returnType || '(没找到 handler)'} 不是本层可解析的记录${handler?.file ? `（${rel(handler.file)}）` : ''}`)
         continue
       }
       const schema = resolveSchema(doc, jsonSchema)
-      if (!schema?.properties) { unresolved += 1; continue }
+      if (!schema?.properties) {
+        unresolved += 1
+        notJudged.push(`${key} —— 契约 2xx 响应里解析不出属性对象（返回类型 ${returnType}）`)
+        continue
+      }
       compared += 1
       const names = new Set(rootRecord.map((component) => component.name))
       for (const prop of schema.required ?? []) {
@@ -2546,7 +2780,7 @@ function scanResponseFields(doc, declared) {
       }
     }
   }
-  return { problems, compared, unresolved }
+  return { problems, compared, unresolved, notJudged, candidates, files: shape.files, records: records.size, handlers: handlers.size, status: 'OK' }
 }
 
 function declaredCovers(declared, key) {
@@ -2593,14 +2827,47 @@ function sameTemplate(left, right) {
   const emissions = checkAdminEmittedDomains(doc, backend.status === 'OK')
   problems.push(...emissions.problems)
 
+  // verdict 三态：PASS 之外一律不许被读成"已通过"（VC-160）。SKIP 段单独点名，
+  // 这样 CI 与人都能区分"比了 101 条且一致"与"一条都没比"。
+  const skipped = []
+  if (backend.status !== 'OK') skipped.push(`B 后端=${backend.status}`)
+  if (shape.status !== 'OK') skipped.push('C/D/E 交付层形状=SKIP')
+  if (bodies.checked === 0) skipped.push('D 请求体=0 对账')
+  if (responses.compared === 0) skipped.push('E 响应体=0 对账')
+  const verdict = problems.length > 0 ? 'FAIL' : (skipped.length > 0 ? 'PASS_WITH_SKIP' : 'PASS')
+
+
   const summary = {
+    // 每段的 status 只回答"输入可得吗"；"这轮到底比了多少"看同段的 checked/compared/candidates，
+    // 一条都没比的段会进 skippedSegments —— 三者合起来才允许判绿。
+    verdict,
+    skippedSegments: skipped,
     contractOperations: operations.size,
     contractPaths: contractByPath.size,
-    client: { files: client.summary.files, calls: client.summary.calls, bound: client.used.size, unresolvedExpressions: client.summary.unresolved },
-    backend: backend.status === 'SKIP'
-      ? { status: 'SKIP', reason: backend.reason }
-      : { status: 'OK', controllers: backend.declared.size },
-    registeredContractOnly: registered,
+    client: {
+      files: client.summary.files, calls: client.summary.calls, bound: client.used.size,
+      unresolvedExpressions: client.summary.unresolved, unresolvedSites: client.summary.sites,
+      descriptors: client.summary.descriptors, descriptorCount: client.summary.descriptors.length,
+      descriptorBlind: client.summary.descriptors.filter((item) => !item.paired && item.bound).map((item) => ({ ...item })),
+    },
+    backend: { status: backend.status, reason: backend.reason, mappings: backend.declared.size, coverage },
+    shape: { status: shape.status, root: rel(SHAPE_ROOT), javaFiles: shape.files, reason: shape.reason },
+    wire: { status: wire.status, records: wire.records, hits: wire.hits.length },
+    bodies: { status: bodies.status, checked: bodies.checked, total: bodies.total, handlers: bodies.handlers, records: bodies.records, notCompared: bodies.skipped },
+    responses: {
+      status: responses.status, compared: responses.compared, candidates: responses.candidates,
+      unresolved: responses.unresolved, drift: responses.problems.length, ratchetMaximum: RESPONSE_DRIFT_MAXIMUM,
+      notJudged: responses.notJudged,
+    },
+    // F 段以前只有人读面、没有机读面：`compared` 不进 --json，读日志的人就分不清
+    // "16 项全对上"和"一段都没跑"（这一段是并进来的，别的段都有 compared/candidates 这一对）。
+    adminDomains: {
+      compared: domains.compared, coverageFloor: domains.coverageFloor,
+      derivedParams: domains.derivedParams, derivedEnums: domains.derivedEnums,
+    },
+    registeredContractOnly: registered.length,
+    // 旧键的类型与语义都不动（有些消费者按数字读它），名单另起一个键。
+    registeredContractOnlySites: registered,
     unregisteredDifferences: unregistered.length,
     // G 段的读数进 JSON：将来要给它加棘轮（"bound 不得下跌"）时，读数由门禁自己产，
     // 不劳谁把 18/20 抄进断言里——抄进去的那一天就是它变成假红的那一天（台账 §72 记的正是这件事）。
@@ -2638,20 +2905,53 @@ function sameTemplate(left, right) {
   else {
     console.log(`[check-contract-sync] 契约 ${summary.contractOperations} 个操作 / ${summary.contractPaths} 条路径`)
     console.log(`[check-contract-sync] A 前端：${summary.client.files} 个文件、${summary.client.calls} 个调用点、绑定 ${summary.client.bound} 条契约路由、登记未调用 ${summary.registeredContractOnly} 条`)
-    if (backend.status === 'SKIP') {
-      console.log(`[check-contract-sync] B 后端：SKIP —— ${backend.reason}`)
-      console.log('[check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）')
+    // 每条登记都要带着理由打印出来：登记的唯一合法性来源就是那句理由，只报条数等于让人去源码里翻。
+    for (const line of summary.registeredContractOnlySites) console.log(`  · ${line}`)
+    if (summary.client.unresolvedSites.length > 0) {
+      // 只报个数等于把盲区留给下一个人：逐条点到 file:line，接手的人才知道该改哪一处。
+      console.log(`[check-contract-sync] A 未解析：${summary.client.unresolvedSites.length} 处（上限 ${CLIENT_UNRESOLVED_MAXIMUM}）—— 这些调用点解析不出路由，既没绑上也没判红：`)
+      for (const site of summary.client.unresolvedSites) console.log(`  · ${site}`)
+    }
+    // 描述符形态：路径被打包交给别人去 fetch，A 的调用抽取看不见 ⇒ 单独点名。
+    // ★ = 既没配 `method:` 字面量、又能解析出契约路由的那些（真正的一条请求写在分母之外）。
+    const descriptors = summary.client.descriptors ?? []
+    const blindDescriptors = descriptors.filter((item) => !item.paired && item.bound)
+    console.log(`[check-contract-sync] A 描述符：${descriptors.length} 处（上限 ${CLIENT_DESCRIPTOR_MAXIMUM}；` +
+      `其中 ${descriptors.filter((item) => item.paired).length} 处已配 method: 属调用、${blindDescriptors.length} 处是"只给路径不给动词"的盲区）`)
+    for (const item of blindDescriptors) console.log(`  ★ ${item.site} ⇒ ${item.route}（A 的绑定与 B 的覆盖判定都不含它）`)
+    if (backend.status === 'OK') {
+      console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.mappings} 个 @*Mapping 已比对` +
+        `，前端在调的 ${coverage.consumed} 条已实现 ${coverage.implemented} 条（下限 ${coverage.minimum}）`)
+      if (coverage.missing > 0) {
+        // 缺口要逐条点名，不要"（--list-missing 展开）"：这一行的存在本身就说明"前端已经在调一条后端没有的路由"，
+        // 每一分钟都值得直接看见（清单最长也就 consumed 条，不会淹没输出）。
+        console.log(`[check-contract-sync] B 缺口：前端在调而后端未实现 ${coverage.missing} 条：${coverage.keys.join('、')}`)
+      }
     } else {
-      console.log(`[check-contract-sync] B 后端：OK —— ${backend.reason}，${summary.backend.controllers} 个 @*Mapping 已比对`)
+      console.log(`[check-contract-sync] B 后端：${backend.status} —— ${backend.reason}`)
+      console.log(`[check-contract-sync] B 后端：本轮未对账，**不得视为通过**（Controller 落地后重跑本门禁）`)
+    }
+    // B2（L8 那侧新增）：分母换成"契约声明的每个操作"，与前端调不调无关 —— 它抓的正是
+    // A/B 两边都以前端调用点为分母时，"登记为不走 JSON 客户端"的路由从两端同时掉出对账那一族。
+    // 后端 SKIP 时不重复打印：末行的"未对账段：B 后端=SKIP"已经覆盖它。
+    if (backend.status === 'OK') {
       console.log(`[check-contract-sync] B2 后端存在性：分母=契约 ${summary.b2.operations} 个操作（不看前端调不调）、`
         + `无处理器 ${summary.b2.unbacked} 条、棘轮上限 ${summary.b2.ceiling}`)
-      for (const key of unbacked) {
-        console.log(`[check-contract-sync]   · ${key} —— ${BACKEND_MISSING_WITH_REASON.get(key) ?? '未登记'}`)
-      }
+      for (const key of unbacked) console.log(`  · ${key} —— ${BACKEND_MISSING_WITH_REASON.get(key) ?? '未登记'}`)
     }
-    console.log(`[check-contract-sync] D 请求体字段：${bodies.checked}/${bodies.total} 条有请求体的路由已完成分量对账`)
-    console.log(`[check-contract-sync] E 响应体字段：${responses.compared} 条完成对账，${responses.unresolved} 条返回类型不是本层记录（未判分）`)
-    console.log(`[check-contract-sync] F 管理端筛选值域：${domains.compared} 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），`
+    // 状态词跟命中数挂钩，不跟"扫描有没有跑起来"挂钩：带着一堆命中自称 OK，
+    // 和 S10 那条"C/D/E 不许在零对账时自称 OK"是同一个病的两面（S15 就是这条的承重样本）。
+    console.log(`[check-contract-sync] C 线格式：${shape.status !== 'OK' ? `SKIP —— ${shape.reason}` : `${wire.hits.length === 0 ? 'OK' : '不 OK'} —— ${shape.files} 个 Java 文件、${wire.records} 个记录声明`}，命中 ${wire.hits.length} 处`)
+    // 打印行的状态一律按"这轮到底比了多少"给，不许在零对账时自称 OK。
+    console.log(`[check-contract-sync] D 请求体字段：${bodies.checked > 0 ? 'OK' : 'SKIP'} —— ${bodies.checked}/${bodies.total} 条有请求体的路由完成分量对账（${bodies.records} 个记录、${bodies.handlers} 个 handler）`)
+    if (bodies.skipped.length > 0) {
+      // 分母自证：checked + skipped 必须正好等于 total（那条判据在 problems 段，不在这里）。
+      console.log(`[check-contract-sync] D 未对账：${bodies.skipped.length} 条（${bodies.checked}+${bodies.skipped.length}=${bodies.total}）：`)
+      for (const line of bodies.skipped) console.log(`  · ${line}`)
+    }
+    console.log(`[check-contract-sync] E 响应体字段：${responses.compared > 0 ? 'OK' : 'SKIP'} —— 该比 ${responses.candidates} 条，比了 ${responses.compared} 条，${responses.unresolved} 条返回类型不是本层记录（未判分），漂移 ${responses.problems.length}/${RESPONSE_DRIFT_MAXIMUM}`)
+    for (const line of responses.notJudged) console.log(`  · ${line}`)
+    console.log(`[check-contract-sync] F 管理端筛选值域：${domains.compared}/${domains.coverageFloor} 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），`
       + `分母派生自契约：${domains.derivedParams} 条带 state 参数的管理端列表路由 / ${domains.derivedEnums} 枚 Admin*State 枚举，`
       + `链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组`)
     if (queries.skipped) {
@@ -2734,20 +3034,1274 @@ function sameTemplate(left, right) {
     console.error(`[check-contract-sync] 失败：${problems.length} 项未登记差异`)
     process.exit(1)
   }
-  if (requireBackend && backend.status === 'SKIP') {
-    console.error('[check-contract-sync] 失败：--require-backend 指定下后端未接线不可跳过')
+  if (requireBackend && backend.status !== 'OK') {
+    console.error(`[check-contract-sync] 失败：--require-backend 指定下后端未对账（${backend.status}）不可跳过`)
     process.exit(1)
   }
-  if (backend.status === 'SKIP') {
-    say(`[check-contract-sync] 通过：A/B/D/E 侧无未登记差异；backend=SKIP（${backend.reason}）——`
-      + 'B2 后端存在性本轮未对账，**不得计为通过**，Controller 接线后重跑')
-  } else {
-    say(`[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=${backend.status}、`
-      + `B2 无处理器 ${unbacked.length} 条（上限 ${BACKEND_MISSING_MAXIMUM}）`)
+  // 机制取对方（say()：`--json` 下走 stderr，stdout 保持纯 JSON —— 与我这边的 `!asJson` 守卫是同一件事），
+  // 内容取我方（结论词跟 verdict、带 shape 与未对账段点名），并把对方那句"为什么 SKIP"并进来。
+  const b2 = backend.status === 'OK'
+    ? `B2 无处理器 ${unbacked.length} 条（上限 ${BACKEND_MISSING_MAXIMUM}）`
+    : `B2 后端存在性本轮未对账（${backend.reason || backend.status}），**不得计为通过**`
+  say(`[check-contract-sync] ${verdict === 'PASS' ? '通过' : '通过但有段未对账'}：A 侧无断链，未登记差异 0；backend=${backend.status} shape=${shape.status}、${b2}` +
+      (skipped.length > 0 ? ` ⚠️ 未对账段：${skipped.join('、')}` : '')
+      + (queries.skipped ? `；G 查询参数未对账（${queries.reason || 'SKIP'}）` : ''))
+}
+
+// ==================== 自证：坏样本（--selftest） ====================
+/*
+ * 本仓纪律：门禁脚本自己的判据腐烂是历史 P0 来源，所以每条新判据都要有"能失败"的样本。
+ * 夹具是**真实子树的拷贝**再施加变异，不是手搓入参 —— 手搓的样本只能证明"我以为的输入"，
+ * 证明不了"现网形状下这条判据会响"。
+ * 关键设计：每个夹具都拷入**本文件当前磁盘内容**并作为子进程运行，
+ * 所以改坏本文件的任何一条判据，selftest 加载的就是被改坏的那一份（变异检验因此自证）。
+ */
+
+const SELF_PATH = fileURLToPath(import.meta.url)
+const SELF_REL = relative(REPO, SELF_PATH)
+const FIXTURE_SUBTREES = [
+  CONTRACT,
+  join(REPO, 'packages', 'api-contract', 'package.json'),
+  ...CLIENT_ROOTS,
+  BACKEND_ROOT,
+]
+
+/** 真实路径 → 夹具内路径（同一相对位置）。 */
+function inFixture(dir, absPath) {
+  return join(dir, relative(REPO, absPath))
+}
+
+function scriptCopyOf(dir) {
+  return inFixture(dir, SELF_PATH)
+}
+
+function buildFixture(dir) {
+  mkdirSync(dir, { recursive: true })
+  for (const abs of FIXTURE_SUBTREES) cpSync(abs, inFixture(dir, abs), { recursive: true })
+  const script = scriptCopyOf(dir)
+  mkdirSync(dirname(script), { recursive: true })
+  cpSync(SELF_PATH, script)
+  // 契约解析要 yaml：链接真实 node_modules，失败则去引用拷贝（Linux runner 走这条）。
+  const link = inFixture(dir, join(REPO, 'packages', 'api-contract', 'node_modules'))
+  const target = realpathSync(join(REPO, 'packages', 'api-contract', 'node_modules'))
+  mkdirSync(dirname(link), { recursive: true })
+  try {
+    symlinkSync(target, link, 'junction')
+  } catch {
+    cpSync(target, link, { dereference: true, recursive: true })
   }
 }
 
-main().catch((error) => {
-  console.error(`[check-contract-sync] 异常：${error.message}`)
+/** 改夹具里那份脚本的常量：模拟"操作者照门禁的建议去动棘轮"这个真实动作。 */
+function retuneConstant(dir, name, value) {
+  const script = scriptCopyOf(dir)
+  const src = readFileSync(script, 'utf8')
+  const anchor = new RegExp(`^(const ${name} = )\\d+`, 'm')
+  // 声明必须在；但"改完还是原值"同样要停——那是一条与上一条样本完全重复的装饰样本，
+  // 静默放行会让分母虚高（本轮实测：棘轮被别的泳道合法归零后，"把它改成 0"就退化成了这种样本）。
+  if (!anchor.test(src)) throw new Error(`自证探针失效：夹具脚本里找不到常量 ${name} 的声明`)
+  const next = src.replace(anchor, `$1${value}`)
+  if (next === src) {
+    throw new Error(`自证探针失效：常量 ${name} 现值已是 ${value} ⇒ 这条样本是空操作，请改成相对现网值推导（否则分母在说谎）`)
+  }
+  writeFileSync(script, next)
+}
+
+/**
+ * 字符串常量的版本：把"管理端前缀"这类**写在门禁自己源码里**的尺子改坏。
+ * 与 `retuneConstant` 同一条规矩——声明必须在、改完必须真的不一样、锚点必须唯一，
+ * 否则这条样本就是一条与"永真"同形的装饰。
+ */
+function retuneString(dir, name, value) {
+  const script = scriptCopyOf(dir)
+  const src = readFileSync(script, 'utf8')
+  const anchor = new RegExp(`^const ${name} = ('[^']*')`, 'm')
+  const found = anchor.exec(src)
+  if (!found) throw new Error(`自证探针失效：夹具脚本里找不到字符串常量 ${name} 的声明行`)
+  // 数命中**不能用 split**：带捕获组的正则被 split 用时，捕获内容也会进数组，
+  // 于是"命中 1 次"读成 2 次 ⇒ 这条守卫把自己的样本判成"锚点不唯一"而停住（第一跑就是这么撞的）。
+  const hits = [...src.matchAll(new RegExp(anchor.source, 'gm'))].length
+  if (hits !== 1) {
+    throw new Error(`自证探针失效：常量 ${name} 的声明锚点在夹具脚本里命中 ${hits} 处（要求恰好 1）`)
+  }
+  if (found[1] === `'${value}'`) {
+    throw new Error(`自证探针失效：常量 ${name} 现值已是 '${value}' ⇒ 这条样本是空操作`)
+  }
+  writeFileSync(script, src.replace(anchor, () => `const ${name} = '${value}'`))
+  return { [name]: `'${found[1].slice(1, -1)}' → '${value}'` }
+}
+
+const MUTATIONS = {
+  pristine: () => ({}),
+  stripMappings(dir) {
+    let touched = 0
+    for (const file of walkJava(inFixture(dir, BACKEND_ROOT))) {
+      const src = readFileSync(file, 'utf8')
+      const next = src.replace(/@(Get|Post|Put|Patch|Delete|Request)Mapping\b(\([^)]*\))?/g, '')
+      if (next !== src) {
+        writeFileSync(file, next)
+        touched += 1
+      }
+    }
+    return { 摘除带注解的文件: touched }
+  },
+  moveShapeRoot(dir) {
+    const from = inFixture(dir, SHAPE_ROOT)
+    cpSync(from, join(dirname(from), 'rest'), { recursive: true })
+    rmSync(from, { recursive: true, force: true })
+    return { 交付层包改名: 'com.feige.v2.web → com.feige.v2.rest' }
+  },
+  deleteShapeRoot(dir) {
+    rmSync(inFixture(dir, SHAPE_ROOT), { recursive: true, force: true })
+    return { 删除: rel(SHAPE_ROOT) }
+  },
+  deleteClients(dir) {
+    for (const root of CLIENT_ROOTS) rmSync(inFixture(dir, root), { recursive: true, force: true })
+    return { 删除: 'apps/*/src/v2' }
+  },
+  /** 只改夹具里那份脚本的常量，并回报改了什么（日志要能自证样本施加了什么变异）。 */
+  retune(name, value) {
+    return (dir) => {
+      retuneConstant(dir, name, value)
+      return { [name]: value }
+    }
+  },
+  /**
+   * 把 D 段"后端未映射 ⇒ 点名"那一行改成空操作：这条路由既没被比、也没被点名，
+   * 分母判据必须当场响。没有这条反向对照，`BODY_DENOMINATOR_BROKEN` 就是从没被触发过的装饰判据。
+   *
+   * 锚点用"行首的 skipped.push(" 的正形状，不能直接用字符串字面量：
+   * 这段代码自己就在门禁脚本里，字面量会在"我的定义行"和"被变异的那一行"各命中一次 ——
+   * 自证探针读到 2 处当场停住（第一次实跑就是这么暴露的）。
+   */
+  muteBodyNaming(dir) {
+    const script = scriptCopyOf(dir)
+    const src = readFileSync(script, 'utf8')
+    const pattern = /^[ \t]*skipped\.push\(`\$\{key\} —— 后端未映射该路由[^\n]*$/m
+    const hits = [...src.matchAll(new RegExp(pattern.source, 'gm'))].length
+    if (hits !== 1) throw new Error(`自证探针失效：D 段点名锚点在夹具脚本里命中 ${hits} 处（要求恰好 1）`)
+    writeFileSync(script, src.replace(pattern, (line) => `${line.match(/^[ \t]*/)[0]}void 0`))
+    return { 删掉D段点名: '「后端未映射该路由」不再被点名' }
+  },
+  /**
+   * 往交付层扫描根里种一条 `long tenantId` 的记录组件：C 段（`TENANT_ID_WIRE_TYPE`）此前
+   * **一条承重样本都没有** —— 现网命中 0 处，所以这条判据是否真的会响，全凭"它写在代码里"。
+   * 用新文件而不是改现有记录：新记录不挂 handler，D/E 的分母一点不动，样本只压 C 这一支。
+   */
+  plantWireDrift(dir) {
+    const root = inFixture(dir, SHAPE_ROOT)
+    if (!existsSync(root)) throw new Error(`自证探针失效：夹具里没有交付层扫描根 ${rel(SHAPE_ROOT)}，种不下去`)
+    const target = join(root, 'WireDriftProbeRecord.java')
+    if (existsSync(target)) throw new Error(`自证探针失效：夹具里已存在 ${rel(target)}，样本不是幂等的`)
+    writeFileSync(target, 'package com.feige.v2.web;\n\n/** 门禁自证用探针记录：把 tenantId 用数值承载，C 段必须抓到。 */\npublic record WireDriftProbeRecord(long tenantId, String nickname) {\n}\n')
+    return { 种入线格式漂移: 'WireDriftProbeRecord(long tenantId, …)' }
+  },
+  /**
+   * 把 B2 登记里的 `GET /api/v2/ws/chat` 整条删掉：契约还声明着这条路由、后端依然没有任何处理器，
+   * 而"缺哪一层"的理由没了 ⇒ `CONTRACT_UNBACKED` 必须当场点名它。
+   *
+   * B2 是 L8 在 `27704232` 一侧加进我这个文件的，进来时**一条承重样本都没有**（现网四条全部已登记，
+   * 所以三条新规则一次都没被触发过）—— 与 §十 的 `TENANT_ID_WIRE_TYPE` 同形。补样本归我：自证段在 L7 写域里。
+   * 锚点必须吃"键行 + 紧随的理由行"两行（条目在源码里就是两行），且不能撞上 `CONTRACT_ONLY_WITH_REASON`
+   * 里同一条路由的单行写法。
+   */
+  dropB2Registration(dir) {
+    const script = scriptCopyOf(dir)
+    const src = readFileSync(script, 'utf8')
+    const pattern = /^[ \t]*\['GET \/api\/v2\/ws\/chat',\r?\n[ \t]*'[^\n]*\],\r?\n/gm
+    const hits = [...src.matchAll(pattern)].length
+    if (hits !== 1) throw new Error(`自证探针失效：B2 的 ws/chat 登记锚点在夹具脚本里命中 ${hits} 处（要求恰好 1）`)
+    writeFileSync(script, src.replace(pattern, ''))
+    return { 删掉B2登记: "BACKEND_MISSING_WITH_REASON['GET /api/v2/ws/chat']" }
+  },
+  /**
+   * 往 B2 登记里塞一条**契约中不存在**的路由：`STALE_ALLOWLIST` 必须点名它。
+   * 没有这条样本，"登记了但早就不作数"这一侧就没人拦 —— 棘轮只许降，可降的前提是过期条目会被抓出来。
+   */
+  plantB2Phantom(dir) {
+    const script = scriptCopyOf(dir)
+    const src = readFileSync(script, 'utf8')
+    const pattern = /^const BACKEND_MISSING_WITH_REASON = new Map\(\[\r?\n/gm
+    const hits = [...src.matchAll(pattern)].length
+    if (hits !== 1) throw new Error(`自证探针失效：BACKEND_MISSING_WITH_REASON 声明锚点命中 ${hits} 处（要求恰好 1）`)
+    writeFileSync(script, src.replace(pattern, (line) => `${line}  ['GET /api/v2/__probe-not-in-contract__', '自证探针：契约里没有这条路由，B2 的 STALE_ALLOWLIST 必须点名它'],\n`))
+    return { 种入过期B2登记: "['GET /api/v2/__probe-not-in-contract__']" }
+  },
+  /**
+   * 往 A 侧种一条"前端在调、后端没有处理器、而且**已登记为已知缺失**"的调用：
+   * `GET /api/v2/ws/chat` 契约里声明着、B2 登记着"没有 WebSocketHandler"、棘轮也因此放行 ⇒
+   * 旧版这里只打一行 `B 缺口：… N 条（--list-missing 展开）`，既不判红也不点名 ——
+   * 页面真跑起来就是一次 404。这条样本量的是"报告式绿灯"这个形状，不是数字。
+   */
+  plantUnbackedCall(dir) {
+    const target = inFixture(dir, join(REPO, 'apps', 'admin', 'src', 'v2', 'api', 'admin.ts'))
+    if (!existsSync(target)) throw new Error(`自证探针失效：夹具里没有 ${rel(target)}，种不下去`)
+    const src = readFileSync(target, 'utf8')
+    const probe = "\n/** 门禁自证探针：调用一条契约声明、后端登记为无处理器的路由。 */\nexport const vc160ProbeUnbacked = () => apiClient.get('/api/v2/ws/chat')\n"
+    if (src.includes('vc160ProbeUnbacked')) throw new Error('自证探针失效：夹具里已经有这条调用，样本不是幂等的')
+    writeFileSync(target, src + probe)
+    return { 种入前端在调而后端缺失: "apiClient.get('/api/v2/ws/chat')" }
+  },
+  /** 前端调一条契约里根本没有的路径：A 侧断链。 */
+  plantClientUnbound(dir) {
+    return appendClientProbe(dir, 'vc160ProbeUnbound',
+      "() => apiClient.get('/api/v2/vc160-probe-unbound')", '种入契约外调用')
+  },
+  /** 路径存在、动词不存在（把只有 GET/POST 的路由写成 PATCH）。 */
+  plantClientVerbMismatch(dir) {
+    return appendClientProbe(dir, 'vc160ProbeWrongVerb',
+      "() => apiClient.patch('/api/v2/admin/contents')", '种入动词不匹配的调用')
+  },
+  /**
+   * 契约外路径字面量**不放在调用位**（常量表里的 URL、测试夹具都长这样）。
+   * 为什么单列一条：`extractClientCalls` 只认"发出去的形状"，抽在常量表里的路径压根不进调用集 ——
+   * 那一格由兜底判据管；两条判据各管一侧，摘掉任何一条都只塌一条样本。
+   */
+  plantOffContractLiteral(dir) {
+    return appendClientProbe(dir, 'VC160_PROBE_LITERAL_PATHS',
+      "= ['/api/v2/vc160-probe-literal']", '种入契约外路径字面量（非调用位）')
+  },
+  /** 类级前缀写成 `/api/`（v1 形状）：解析出来的路径不是 /api/v2 前缀。 */
+  plantBackendBadPrefix(dir) {
+    return writeProbeController(dir, 'BadPrefix', '/api/vc160-probe', ['@GetMapping'], '类级前缀不是 /api/v2')
+  },
+  /** 前缀对、路径成形状、契约里没声明过这条操作。 */
+  plantBackendUndocumented(dir) {
+    return writeProbeController(dir, 'Undocumented', '/api/v2/vc160-probe', ['@GetMapping("/missing")'], '后端有路由而契约没声明')
+  },
+  /** 路径在契约里而动词不在（契约只声明 GET/POST，代码给了 DELETE）。 */
+  plantBackendVerbMismatch(dir) {
+    return writeProbeController(dir, 'VerbMismatch', '/api/v2/admin/contents', ['@DeleteMapping'], '路径在契约里而动词不在')
+  },
+  /**
+   * 注解少一个右括号（合并残留 / 截断文件的形状）：`mappingValueAt` 的 null 与 '' 两条出口必须可区分 ——
+   * 退回空串等于"这条路由没有路径参数"，那条路由就此静默从分母里消失，正是 VC-160 的"看不见就算绿"。
+   */
+  plantBackendUnparseable(dir) {
+    return writeProbeController(dir, 'Unparseable', '/api/v2/admin/contents',
+      ['// 故意少一个右括号', '@GetMapping("/vc160-probe-unparseable"'], '注解解析不了')
+  },
+  /** 契约凭空多一条谁都没接的操作：既无前端调用，也没登记理由。 */
+  plantOrphanContractOperation(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const block = ['  /api/v2/vc160-probe-orphan:', '    get:', '      operationId: vc160ProbeOrphan',
+      '      responses:', "        '200':", '          description: 门禁自证探针用的孤立操作', ''].join(nl)
+    editFixture(f, `paths:${nl}`, `paths:${nl}${block}`, '在 paths 段首插一条孤立操作')
+    return { 契约多出一条无人接的操作: 'GET /api/v2/vc160-probe-orphan' }
+  },
+}
+
+/**
+ * F 段（管理端筛选值域 ⇄ 契约枚举 ⇄ 前端下拉）是 L8 在 `425d216d` 一侧**整段**加进我这个文件的：
+ * 12 个规则 ID，进来自一条承重样本都没有 —— 与 §十三 那次的 B2 同形（现网全绿时没人知道它们会不会响）。
+ * 下面几条各打断链路的一格，且每条都要求点到"具体哪个数组/哪条路由/哪枚枚举"，只报规则 ID 不算过。
+ *
+ * 共同约束（沿用本段既有写法）：改的是**夹具副本**；锚点必须恰好命中 1 处 ——
+ * 命中 0 处是空变异（会被当成"判据有效"蒙混），>1 处则根本不知道改了哪一行。
+ */
+const FORMAT_TS = ['apps', 'admin', 'src', 'v2', 'views', 'shared', 'format.ts']
+
+/** 契约里那枚共用认证枚举的 $ref 原文（多处锚点复用，抄错一处就变成"命中 0 处 = 空变异"）。 */
+const VERIFICATION_STATUS_REF = "{ $ref: '#/components/schemas/VerificationStatus' }"
+
+/** 一枚管理端查询参数在 openapi.yaml 里的四行原文（含行尾换行），缩进与现网一致。 */
+function enumParamYaml(nl, name, schema) {
+  return ['        - name: ' + name, '          in: query', '          required: false',
+    '          schema: ' + schema, ''].join(nl)
+}
+
+/** 能力登记表（G 段的第三边）在前端的位置。 */
+const CAPABILITY_TS = ['apps', 'admin', 'src', 'v2', 'views', 'shared', 'capability.ts']
+
+/** users 那条 GET 的处理器所在文件：G 段"收了没读"那一刀要动它。 */
+const ADMIN_READ_CONTROLLER = join(BACKEND_ROOT, 'com', 'feige', 'v2', 'web', 'rest', 'admin', 'V2AdminReadController.java')
+
+/** 在夹具里做一次"锚点唯一"的字符串替换，返回改了几样东西。 */
+function editFixture(file, from, to, label) {
+  const src = readFileSync(file, 'utf8')
+  const hits = src.split(from).length - 1
+  if (hits !== 1) throw new Error(`自证探针失效：F 段锚点在夹具里命中 ${hits} 处（要求恰好 1）—— ${label}`)
+  writeFileSync(file, src.replace(from, to))
+  return label
+}
+
+/**
+ * 改夹具里那份**门禁脚本自己**：用于"量具塌了"这一类判据 —— 它们的真触发条件是解析器读不出东西，
+ * 而那件事没法从输入文件里种出来（`muteBodyNaming` 是同一族的先例）。
+ * 锚点按正则给（不是字面量）：字面量会同时命中"被变异的那一行"与"我这个变异函数里的锚点字符串"，
+ * 于是命中数天生是 2，守卫会把自己的样本判成"锚点歧义"而停住。
+ */
+function editFixtureScript(dir, pattern, replacement, label) {
+  const script = scriptCopyOf(dir)
+  const src = readFileSync(script, 'utf8')
+  const hits = [...src.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))].length
+  if (hits !== 1) throw new Error(`自证探针失效：夹具脚本里的「${pattern.source}」命中 ${hits} 处（要求恰好 1）—— ${label}`)
+  const next = src.replace(pattern, () => replacement)
+  if (next === src) throw new Error(`自证探针失效：改夹具脚本这一步是空操作 —— ${label}`)
+  writeFileSync(script, next)
+  return { [label]: pattern.source }
+}
+
+/**
+ * 夹具是 `cpSync` 出来的**字节拷贝** ⇒ 在 `core.autocrlf=true` 且没有 `.gitattributes` 的这台机器上，
+ * 副本里是 CRLF。跨行锚点必须按**被改文件自己的行尾**落地（写成 `'\n'` 会在检出树上命中 0 处 = 空变异）。
+ */
+function eolOf(file) {
+  return readFileSync(file, 'utf8').includes('\r\n') ? '\r\n' : '\n'
+}
+
+/** 往 A 侧文件尾部追加一条探针（幂等：夹具每轮重建，但同一轮里不许种两次）。 */
+function appendClientProbe(dir, name, tailSource, label) {
+  const target = inFixture(dir, join(REPO, 'apps', 'admin', 'src', 'v2', 'api', 'admin.ts'))
+  if (!existsSync(target)) throw new Error(`自证探针失效：夹具里没有 ${rel(target)}，种不下去`)
+  const source = readFileSync(target, 'utf8')
+  if (source.includes(name)) throw new Error(`自证探针失效：夹具里已经有 ${name}，样本不是幂等的`)
+  const nl = eolOf(target)
+  writeFileSync(target, [source, `/** 门禁自证探针：${label}。 */`, `export const ${name} = ${tailSource}`, ''].join(nl))
+  return { [label]: name }
+}
+
+/**
+ * 往交付层写一枚只在夹具里存在的 Controller：类级 `@RequestMapping` + 若干方法注解，
+ * 形状与真文件一致（"类型声明之前的注解不是一条操作"那条规矩照旧成立）。
+ * 用通配 import 是因为这几枚注解由正则扫描认出来，文件本身从不参与编译。
+ */
+function writeProbeController(dir, name, base, methodLines, label) {
+  const target = inFixture(dir, join(SHAPE_ROOT, 'vc160probe', `Vc160Probe${name}Controller.java`))
+  mkdirSync(dirname(target), { recursive: true })
+  const source = ['package com.feige.v2.web.rest.vc160probe;', '',
+    'import org.springframework.web.bind.annotation.*;', '',
+    '/** 门禁自证探针文件：只存在于 --selftest 的夹具里。 */', '@RestController',
+    `@RequestMapping("${base}")`, `class Vc160Probe${name}Controller {`,
+    ...methodLines.map((line) => `  ${line}`), '}', ''].join('\n')
+  writeFileSync(target, source)
+  return { [label]: `${name}（基路径 ${base}）` }
+}
+
+/** 往能力登记表数组头部插一条探针条目（只存在于夹具里；真文件一条没动）。 */
+function insertGapEntry(dir, entryLines, label) {
+  const file = inFixture(dir, join(REPO, ...CAPABILITY_TS))
+  if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(join(REPO, ...CAPABILITY_TS))}，种不下去`)
+  const block = ['', ...entryLines, ''].join(eolOf(file))
+  editFixture(file, 'const GAPS: CapabilityGap[] = [', `const GAPS: CapabilityGap[] = [${block}`, label)
+  return { [label]: entryLines.find((line) => line.includes('key:'))?.trim() ?? '（没找到键行）' }
+}
+
+/**
+ * H 段的夹具锚点：登记表末条 `Map.entry("ExportJob.state", EXPORT_JOB_STATE));`。
+ * 从磁盘现取整行（含缩进）——抄死缩进的话，别人重排一次格式就把变异读成"命中 0 处 = 空操作"。
+ */
+function emittedTailLine(vocabSource) {
+  const m = /^[ \t]*Map\.entry\("ExportJob\.state", EXPORT_JOB_STATE\)\);$/m.exec(vocabSource)
+  if (!m) throw new Error('自证探针失效：夹具的出参登记表里找不到末条 ExportJob.state（锚点挪位了）')
+  return m[0]
+}
+
+/** 往 EMITTED 的 Map.ofEntries 里插一条登记（插在末条之前，`))` 仍由末条带着闭合）。 */
+function insertEmittedEntry(dir, cell, constant, label) {
+  const file = inFixture(dir, VOCABULARY_FILE)
+  const source = readFileSync(file, 'utf8')
+  const nl = eolOf(file)
+  const tail = emittedTailLine(source)
+  editFixture(file, tail, `            Map.entry("${cell}", ${constant}),${nl}${tail}`, label)
+  return { [label]: `Map.entry("${cell}", ${constant})` }
+}
+
+/** 摘掉 EMITTED 里的一条登记（连同它那一整行）。 */
+function dropEmittedEntry(dir, cell, label) {
+  const file = inFixture(dir, VOCABULARY_FILE)
+  const source = readFileSync(file, 'utf8')
+  const needle = new RegExp(`^[ \\t]*Map\\.entry\\("${cell.replace(/\./g, '\\.')}", \\w+\\),\\r?\\n`, 'm')
+  const hits = [...source.matchAll(new RegExp(needle.source, 'gm'))].length
+  if (hits !== 1) throw new Error(`自证探针失效：登记 "${cell}" 在夹具里命中 ${hits} 处（要求恰好 1）`)
+  writeFileSync(file, source.replace(needle, ''))
+  return { [label]: cell }
+}
+
+/**
+ * 往 rest/admin 里种一枚"只有 H 段的调用点扫描看得见"的探针。
+ *
+ * 形状在 `ba57e2c7..9389610e` 这一刀之后必须跟着变：L8 把调用点从"文件里出现过 `requireEmitted("键"`"
+ * 收紧成**发射点**（`new XxxRow(...)` 的实参区间之内）才算数 —— 这正是第二刀要抓的"一处接闸 + 一处裸发"。
+ * 于是我第一版的探针（把闸门写在一个普通 `static` 方法的 `return` 上）今天**结构上就读不到了**：
+ * 样本会以"判据没响"的形式红，而那枚判据其实是好的。改成一枚自建记录 + 构造点里过闸。
+ *
+ * 记录的分量名故意取一个契约里绝不存在的（`vc160GhostCell`）：第二刀按"分量集 ⊆ 行属性集"把
+ * Java 形状反查成契约行，若我叫它 `state`，这枚假形状就会被算进真行的发射面，
+ * 顺带替 `EMIT_SITE_NO_GATE` 造出一条与本样本无关的红。
+ */
+function writeAdminProbeCallsite(dir, cell, mode) {
+  const target = inFixture(dir, join(ADMIN_REST_DIR, 'Vc160ProbeEmissionCallsite.java'))
+  if (existsSync(target)) throw new Error(`自证探针失效：夹具里已经有 ${rel(target)}，样本不是幂等的`)
+  const call = mode === 'omit' ? 'emitOrOmit' : 'requireEmitted'
+  const source = ['package com.feige.v2.web.rest.admin;', '',
+    '/** 门禁自证探针文件：只存在于 --selftest 的夹具里，没有任何 @*Mapping。 */',
+    'record Vc160ProbeGhostRow(String vc160GhostCell) {',
+    '    static Vc160ProbeGhostRow of(String raw) {',
+    `        return new Vc160ProbeGhostRow(AdminStateVocabulary.${call}("${cell}", raw));`,
+    '    }', '}', ''].join('\n')
+  writeFileSync(target, source)
+  return { 种入调用点: `${cell}（${call}，构造点内）` }
+}
+
+/**
+ * 往 rest/admin 种一枚**只活在夹具里**的"发射面"文件：内容是调用方给定的行，
+ * 用途是让第二/三/四刀看见（或看不见）一枚 record / 一处 `new X(...)`，而不必去改真控制器。
+ *
+ * 为什么宁种不剪：第二刀以后，改真文件里的一处闸调用会同时挪动第一刀（有没有调用点）、
+ * 第三刀（槽位对得上吗）、第四刀（倍率从哪来）三张分母，一条样本要背上"另外两刀为什么不许响"
+ * 的举证责任。种在探针文件里，形状是我自己定的，别的行的读数一格不动。
+ *
+ * 这些文件从不参与编译（与 `writeProbeController` 同一前提），但**必须语法形状像样**：
+ * 判据读的就是括号配平与分量表，写成编译不过的碎块会让样本量到的是"解析器认得的形状"而不是缺陷。
+ */
+function writeAdminFaceProbe(dir, name, bodyLines, label) {
+  const target = inFixture(dir, join(ADMIN_REST_DIR, `Vc160Probe${name}.java`))
+  if (existsSync(target)) throw new Error(`自证探针失效：夹具里已经有 ${rel(target)}，样本不是幂等的`)
+  const source = ['package com.feige.v2.web.rest.admin;', '',
+    '/** 门禁自证探针文件：只存在于 --selftest 的夹具里，没有任何 @*Mapping。 */',
+    ...bodyLines, ''].join('\n')
+  writeFileSync(target, source)
+  return { [label]: `Vc160Probe${name}.java` }
+}
+
+const F_MUTATIONS = {
+  /** 下拉顺序与契约枚举对调一格：F 段把顺序也算作契约的一部分（它就是显示顺序）。 */
+  swapContentDomainOrder(dir) {
+    const f = inFixture(dir, join(REPO, ...FORMAT_TS))
+    if (!existsSync(f)) throw new Error('自证探针失效：夹具里没有 format.ts')
+    editFixture(f,
+      "'DRAFT', 'UNDER_REVIEW', 'PUBLISHED', 'HIDDEN', 'DELETED', 'ARCHIVED',",
+      "'UNDER_REVIEW', 'DRAFT', 'PUBLISHED', 'HIDDEN', 'DELETED', 'ARCHIVED',",
+      'CONTENT_STATE_DOMAIN 前两格对调')
+    return { 打乱前端下拉顺序: 'CONTENT_STATE_DOMAIN' }
+  },
+  /** 把两枚下拉数组都改成"不再是 export 的字面量数组"：单条 missing 不会动覆盖度地板（差一格），两条才塌。 */
+  dropTwoDomainArrays(dir) {
+    const f = inFixture(dir, join(REPO, ...FORMAT_TS))
+    if (!existsSync(f)) throw new Error('自证探针失效：夹具里没有 format.ts')
+    editFixture(f, 'export const CONTENT_STATE_DOMAIN', 'const CONTENT_STATE_DOMAIN_MOVED_AWAY', 'CONTENT 数组改名')
+    editFixture(f, 'export const ANNOUNCEMENT_STATE_DOMAIN', 'const ANNOUNCEMENT_STATE_DOMAIN_MOVED_AWAY', 'ANNOUNCEMENT 数组改名')
+    return { 摘掉两枚下拉数组: 'CONTENT_STATE_DOMAIN + ANNOUNCEMENT_STATE_DOMAIN' }
+  },
+  /** 整份前端值域文件没了：这必须是"读不到"，不许塌成"零项对账也算过"。 */
+  deleteFormatFile(dir) {
+    const f = inFixture(dir, join(REPO, ...FORMAT_TS))
+    if (!existsSync(f)) throw new Error('自证探针失效：夹具里没有 format.ts')
+    rmSync(f)
+    return { 删除前端值域文件: rel(join(REPO, ...FORMAT_TS)) }
+  },
+  /** 给一条没登记的管理端列表路由加上 state 查询参数：F 段必须发现"清单被人为缩小"。 */
+  registerNewStateParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const src = readFileSync(f, 'utf8')
+    const anchor = 'operationId: adminListCourses'
+    if (src.split(anchor).length - 1 !== 1) throw new Error('自证探针失效：adminListCourses 锚点不唯一')
+    const at = src.indexOf(anchor)
+    const nl = eolOf(f)
+    const paramsAt = src.indexOf(`      parameters:${nl}`, at)
+    if (paramsAt < 0) throw new Error('自证探针失效：adminListCourses 之后找不到 parameters 块')
+    const inject = ['      parameters:', '        - name: state', '          in: query', '          required: false',
+      "          schema: { $ref: '#/components/schemas/AdminContentState' }", ''].join(nl)
+    writeFileSync(f, `${src.slice(0, paramsAt)}${inject}${src.slice(paramsAt + `      parameters:${nl}`.length)}`)
+    return { '新注册一条带 state 的管理端路由': 'GET /api/v2/admin/courses' }
+  },
+  /** 契约里新加一枚 Admin*State 枚举，但前端没有对应下拉、也没登记"为什么可以没有"。 */
+  addUnpairedStateEnum(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, '    AdminContentState:',
+      ['    AdminProbeState:', '      type: string', '      enum: [PROBE_A, PROBE_B]', '    AdminContentState:'].join(eolOf(f)), '插入 AdminProbeState 枚举')
+    return { 新增未配对枚举: 'AdminProbeState' }
+  },
+  /** 已登记路由把 state 查询参数摘掉：清单里那条就此空转。 */
+  dropContentStateParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const block = ['        - name: state', '          in: query', '          required: false',
+      "          schema: { $ref: '#/components/schemas/AdminContentState' }", ''].join(eolOf(f))
+    editFixture(f, block, '', '摘掉 GET /api/v2/admin/contents 的 state 参数')
+    return { '摘掉已登记路由的 state 参数': 'GET /api/v2/admin/contents' }
+  },
+  /** 筛选侧改指到另一枚枚举：筛选与响应各说一套，页面会显出一个永远筛不中的值。 */
+  repointContentStateRef(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, "          schema: { $ref: '#/components/schemas/AdminContentState' }",
+      "          schema: { $ref: '#/components/schemas/AdminAuditFilterState' }", 'contents#state 改指 AdminAuditFilterState')
+    return { 筛选侧与响应侧分家: 'GET /api/v2/admin/contents#state → AdminAuditFilterState' }
+  },
+  /** 把 state 查询参数从 $ref 退回裸 string：这是这一格最省事的退化方式，必须当场响。 */
+  degradeContentStateParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, "          schema: { $ref: '#/components/schemas/AdminContentState' }",
+      '          schema: { type: string }', 'contents#state 退回裸 string')
+    return { 筛选侧失去取值域: 'GET /api/v2/admin/contents#state' }
+  },
+  /**
+   * 契约里一枚枚举**整体改名**（声明 + 所有 $ref 一起改，所以不会留下悬空引用）。
+   * 为什么改全部而不是只改声明：只改声明会顺带触发 UNRESOLVABLE，那条判据会替这段"多抓一次"，
+   * 就等于把四张清单各自的功劳记在一个上。这里要量的是：引用侧完全自洽时，**四张清单是否各自都能独立发现**。
+   */
+  renamePageStateEnum(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const text = readFileSync(f, 'utf8')
+    const hits = text.split('AdminPageState').length - 1
+    if (hits < 2) throw new Error(`自证探针失效：契约里 AdminPageState 只出现 ${hits} 处（声明+$ref 至少两处，否则这一刀没碰到引用侧）`)
+    writeFileSync(f, text.split('AdminPageState').join('AdminPageRenamedState'))
+    return { 契约枚名整体改掉: `AdminPageState → AdminPageRenamedState（${hits} 处）` }
+  },
+  /** 子集路由的响应侧多出一格、又没登记"为什么筛不了"：ADMIN_PARAM_SUBSET_PAIRS 那条 extras 就是为它设的。 */
+  addUndeclaredAuditState(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, '          enum: [APPLIED, DENIED, FAILED, UNKNOWN]',
+      '          enum: [APPLIED, DENIED, FAILED, UNKNOWN, PROBE_EXTRA]', 'AuditLog.state 多出一格未登记的值')
+    return { 响应侧多出一格: 'AuditLog.state += PROBE_EXTRA' }
+  },
+  /**
+   * **只**给枚名加后缀（声明与所有 `$ref` 一起改）之外的另一种切法：改声明、留着引用。
+   * 为什么两条都要：整体改名那一刀（S30）里 `$ref` 全部跟得上 ⇒ `STATE_DOMAIN_UNRESOLVABLE` 根本不响，
+   * 于是"引用悬空"这一格永远没有样本喂 —— 规则覆盖率探针（`probe-rule-coverage.cjs`）第一次跑就点到它。
+   */
+  danglingPageStateRef(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const text = readFileSync(f, 'utf8')
+    const refs = text.split("/components/schemas/AdminPageState'").length - 1
+    if (refs < 1) throw new Error(`自证探针失效：契约里没有指向 AdminPageState 的 $ref（${refs} 处）⇒ 这一刀无从触发悬空`)
+    editFixture(f, '    AdminPageState:', '    AdminPageStateMovedAway:', '只改枚名声明、留着 $ref')
+    return { 枚举声明改名而引用不动: `AdminPageState（$ref 残留 ${refs} 处）` }
+  },
+  /**
+   * F 段那条**不叫 state** 的登记（`GET /api/v2/admin/users#verification`）：契约把参数撤走、
+   * 清单留着。这一刀同时打塌三格（PAIR_STALE 点名、派生侧 STALE、compared 掉到地板下），
+   * 三条都是真信号：一条登记失效本来就该在三个方向上各自说话。
+   */
+  dropUsersEnumParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, enumParamYaml(eolOf(f), 'verification', VERIFICATION_STATUS_REF), '',
+      '摘掉 GET /api/v2/admin/users#verification 的参数声明')
+    return { 撤走已登记的枚举入参: 'GET /api/v2/admin/users#verification' }
+  },
+  /**
+   * 响应侧把那枚共用枚举**内联抄一份**，取值一格不差。
+   * 为什么单独一刀：判据钉的是"同一枚"而不是"同一套值"——两份内容相同的内联枚举会各自漂移，
+   * 那正是 §62 的成因；把值改坏只能量到 DRIFT，量不到"引用身份丢了"。
+   */
+  inlineUserVerificationRow(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const tail = '        status: { type: string, enum: [ACTIVE, DISABLED, DELETED] }'
+    editFixture(f, ['        verification: { $ref: \'#/components/schemas/VerificationStatus\' }', tail].join(nl),
+      ['        verification: { type: string, enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED] }', tail].join(nl),
+      'AdminUserRecord.verification 改抄一份同值内联枚举')
+    return { 响应侧不再是同一枚枚举: 'AdminUserRecord.verification → 同值内联枚举' }
+  },
+  /** 能按它筛的那一格不再恒下发：页面就得为"服务端到底发没发"再猜一次。 */
+  dropUserVerificationRequired(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, 'required: [userId, tenantId, role, verification, status, registeredAt]',
+      'required: [userId, tenantId, role, status, registeredAt]', '把 verification 从 AdminUserRecord.required 摘掉')
+    return { 筛选入参所在格不再恒下发: 'AdminUserRecord.required -= verification' }
+  },
+  /** 一枚枚举被登记成筛选值域、却没有配套的前端下拉数组：值域链路断在最前面那一跳。 */
+  dropVerificationDomainPair(dir) {
+    const script = scriptCopyOf(dir)
+    const src = readFileSync(script, 'utf8')
+    const pattern = /^ {2}\['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN'\],\r?\n/gm
+    const hits = [...src.matchAll(pattern)].length
+    if (hits !== 1) throw new Error(`自证探针失效：ADMIN_DOMAIN_PAIRS 的 VerificationStatus 行命中 ${hits} 处（要求恰好 1）`)
+    writeFileSync(script, src.replace(pattern, () => ''))
+    return { 摘掉一枚枚举与下拉的配对: "ADMIN_DOMAIN_PAIRS -= ['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN']" }
+  },
+  /** 契约里新出现一枚带枚举值域的管理端查询参数，而清单没有它：这枚下拉从此没人对账。 */
+  addUndeclaredEnumParamToContents(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const anchor = "          schema: { $ref: '#/components/schemas/AdminContentState' }"
+    editFixture(f, anchor, anchor + nl + enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF),
+      '给 GET /api/v2/admin/contents 加一枚未登记的枚举入参')
+    return { 新接一枚枚举筛选却没登记: 'GET /api/v2/admin/contents#verification' }
+  },
+  /**
+   * 已登记的枚举入参退回裸 string。
+   * 与上面那一刀的分工：撤参数（dropUsersEnumParam）量的是"参数没了"，这一刀量的是
+   * "参数还在、值域形状没了"——后者更省事也更常发生（改一行 schema 就够），所以两条都要。
+   */
+  degradeUsersEnumParam(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    editFixture(f, enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF),
+      enumParamYaml(nl, 'verification', '{ type: string }'),
+      'users#verification 的 $ref 退回裸 string')
+    return { 已登记的枚举入参失去值域: 'GET /api/v2/admin/users#verification → type: string' }
+  },
+}
+
+/**
+ * G 段（契约查询参数 ⇄ 处理器读没读 ⇄ 能力登记表）是 L8 在 `d4df1f07` 一侧整段并进来的：
+ * 18 枚规则 ID 进来时一条承重样本都没有，与 §十八 的 F 段同形。补样本归 L7（自证段在本文件里）。
+ *
+ * 三边各自都能被打破，所以变异也分三处落点：契约（参数形状）、Java 处理器（读没读）、
+ * 能力登记表（登记与实现是否互相咬合）。全部只改夹具副本，且锚点必须恰好命中 1 处。
+ */
+const G_MUTATIONS = {
+  /** 参数表里一枚 $ref 落不到节点：这必须是"读不出"，不许当成"契约没声明这枚参数"。 */
+  gParamUnresolvable(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const from = enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF)
+      + enumParamYaml(nl, 'keyword', '{ type: string, maxLength: 64 }')
+    editFixture(f, from, ['        - $ref: \'#/components/parameters/Vc160ProbeMissingParam\'', ''].join(nl),
+      '把 users 的 keyword 换成一枚悬空 $ref')
+    return { 参数$ref落不到节点: 'GET /api/v2/admin/users → #/components/parameters/Vc160ProbeMissingParam' }
+  },
+  /**
+   * 同一枚判据的**另一条出口**：参数解析得出来、却没有 `name`。
+   * 为什么两条都要：`QUERY_PARAM_UNRESOLVABLE` 在源码里是两次 `fail`，一刀只摘得掉一处 ——
+   * 只喂悬空 $ref 那一格的话，"没有 name"那一处至死没人证明过它会响。
+   */
+  gParamWithoutName(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    // 锚点带上前一枚参数：`keyword` 那四行在 users 与 contents 两条路由上一模一样（命中 2 处），
+    // 而 verification 那一格全契约只有一份。
+    const from = enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF)
+      + enumParamYaml(nl, 'keyword', '{ type: string, maxLength: 64 }')
+    const to = enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF)
+      + ['        - in: query', '          required: false', '          schema: { type: string }', ''].join(nl)
+    editFixture(f, from, to, '把 users 的 keyword 改成没有 name 的查询参数')
+    return { 参数没有name: 'GET /api/v2/admin/users 的 keyword 只剩 in/schema' }
+  },
+  /** 契约声明了参数，处理器的参数表里根本没有它：Spring 收下就丢。 */
+  gParamNotDeclared(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const anchor = enumParamYaml(nl, 'verification', VERIFICATION_STATUS_REF)
+    editFixture(f, anchor, anchor + enumParamYaml(nl, 'vc160Undeclared', '{ type: string }'),
+      '给 GET /api/v2/admin/users 加一枚处理器不声明的参数')
+    return { 参数表里没有这枚契约参数: 'GET /api/v2/admin/users#vc160Undeclared' }
+  },
+  /**
+   * 收了却没用：把方法体里唯一那处引用换成字面量，标识符就此从体里消失。
+   * 为什么动真处理器而不是种一枚探针 Controller：这一格要证的正是"现网那条 users 路由上
+   * 真读了 verification 的代码，一旦被摘掉，门禁会响"——种在探针文件里只能证明正则认识一种形状。
+   */
+  gParamUnbound(dir) {
+    const file = inFixture(dir, ADMIN_READ_CONTROLLER)
+    if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(ADMIN_READ_CONTROLLER)}，种不下去`)
+    editFixture(file, 'AdminStateVocabulary.requireVerification(verification)',
+      'AdminStateVocabulary.requireVerification(null)', 'users() 的方法体不再引用 verification 这个标识符')
+    return { 收了参数却不读: 'V2AdminReadController#users(verification)' }
+  },
+  /** 登记说"服务端不参与筛选"，处理器却真读了它：条目不删，页面就永远退回本地筛。 */
+  gGapDead(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/users#verification',", "    kind: 'filter',",
+      "    notice: '自证探针：这一格服务端其实读了它。'", "    evidence: 'V2AdminReadController#users',", '  },'],
+      '把一枚"处理器真读了"的参数登记成 filter 缺口')
+  },
+  /** 登记的键少了 `GET ` 前缀：页面的退回开关按 `GET 路由#参数` 拼键，这条登记永远匹配不上。 */
+  gGapKeyShape(dir) {
+    return insertGapEntry(dir, ['  {', "    key: '/api/v2/admin/users#keyword',", "    kind: 'filter',",
+      "    notice: '自证探针：键少了方法名。'", "    evidence: '（无）',", '  },'],
+      '种一条形状不对的 filter 键')
+  },
+  /** 登记的键指向一枚契约里已经没有的查询参数（参数被撤走，登记留着）。 */
+  gGapStaleParam(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/users#vc160GoneParam',", "    kind: 'filter',",
+      "    notice: '自证探针：契约里已经没有这枚参数。'", "    evidence: '（无）',", '  },'],
+      '种一条指向已消失参数的 filter 登记')
+  },
+  /** 同上，但断在**路由**那一侧：登记的整条路由在契约里已经不存在（改名/撤路由）。 */
+  gGapStaleRoute(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/vc160-gone-route#x',", "    kind: 'filter',",
+      "    notice: '自证探针：整条路由都不在契约里。'", "    evidence: '（无）',", '  },'],
+      '种一条指向已消失路由的 filter 登记')
+  },
+  /** 能力登记表整个没了：G 段没有第三边，这必须是"读不到"，不许塌成"零条登记也算对账"。 */
+  gRegistryMissing(dir) {
+    const file = inFixture(dir, join(REPO, ...CAPABILITY_TS))
+    if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(join(REPO, ...CAPABILITY_TS))}`)
+    rmSync(file)
+    return { 删除能力登记表: rel(join(REPO, ...CAPABILITY_TS)) }
+  },
+  /** 改了 kind 的引号写法（TS 合法、正则不认）：第三边只剩一半，绝不能按"零条登记"继续判。 */
+  gRegistryUnparseable(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/users#vc160QuoteProbe',", '    kind: "filter",',
+      '    notice: \'自证探针：kind 用了双引号，key+kind 配对解析不到它。\'', "    evidence: '（无）',", '  },'],
+      '种一条 kind 形状读不出来的登记')
+  },
+  /** 方法签名的参数表少一个右括号（截断/合并残留）：读不出来必须点名，不许当作"参数都读了"。 */
+  gHandlerUnparseable(dir) {
+    return writeProbeController(dir, 'BrokenSig', '/api/v2/vc160-probe-sig',
+      ['@GetMapping("/items")', '    public String broken(@RequestParam(required = false) String cursor {',
+        '      return cursor;', '    }'], 'GET 处理器的签名读不出来')
+  },
+  /** 同一条 GET 路由两个处理器：查询参数归谁读，这一段无法裁决。 */
+  gHandlerDuplicate(dir) {
+    return writeProbeController(dir, 'DuplicateContents', '/api/v2/admin/contents',
+      ['@GetMapping', '    public String duplicated() {', '      return "vc160 probe";', '    }'],
+      '给 GET /api/v2/admin/contents 种第二个处理器')
+  },
+  /** 一枚 @RequestParam 连类型带标识符都没有：markers 与 declared 必须对不上账。 */
+  gParamDeclUnparseable(dir) {
+    return writeProbeController(dir, 'BareRequestParam', '/api/v2/vc160-probe-decl',
+      ['@GetMapping("/items")', '    public String bare(@RequestParam) {', '      return "vc160 probe";', '    }'],
+      '一枚 @RequestParam 解析不出声明')
+  },
+  /** 契约声明了一枚管理端查询参数而后端没有处理器：B2 管"实没实现"，这里管"参数去哪了"。 */
+  gParamNoHandler(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    const block = ['  /api/v2/admin/vc160-probe-unbacked:', '    get:', '      operationId: adminListVc160ProbeUnbacked',
+      '      parameters:', ...enumParamYaml(nl, 'vc160Unbacked', '{ type: string }').split(nl).slice(0, -1),
+      '      responses:', "        '200':", '          description: 门禁自证探针：管理端路由、有查询参数、后端没有处理器',
+      ''].join(nl)
+    editFixture(f, `paths:${nl}`, `paths:${nl}${block}`, '插一条带查询参数而无人实现的管理端 GET 路由')
+    return { 契约有参数而处理器不存在: 'GET /api/v2/admin/vc160-probe-unbacked#vc160Unbacked' }
+  },
+  /**
+   * 处理器收了一枚**契约说不出来的**查询参数：B 段只按路径对账，这样的参数是一个没人审计过的输入面
+   * （客户端能传、Spring 会绑、生成的类型与前端下拉都不知道它存在）。动真处理器而不是种探针文件：
+   * 反向那一半扫的是"在册管理端路由上的声明"，种一条契约外路由会被 `contractParams` 那层直接跳过。
+   */
+  gParamUndocumented(dir) {
+    const file = inFixture(dir, ADMIN_READ_CONTROLLER)
+    const nl = eolOf(file)
+    const pad = '                                   '
+    const from = `${pad}@RequestParam(required = false) String keyword,${nl}${pad}HttpServletRequest request) {`
+    editFixture(file, from,
+      `${pad}@RequestParam(required = false) String keyword,${nl}${pad}@RequestParam(required = false) String vc160Undoc,${nl}${pad}HttpServletRequest request) {`,
+      '给 users() 加一枚契约里没有的查询参数')
+    return { 契约外查询参数: 'GET /api/v2/admin/users#vc160Undoc' }
+  },
+  /** URI 模板里有 `{id}` 而方法没绑它：那一段路径被静默忽略，任何 id 都拿到同一个结果。 */
+  gPathVarUnbound(dir) {
+    return writeProbeController(dir, 'PathVarUnbound', '/api/v2/admin/vc160-probe-pathvar-unbound',
+      ['@GetMapping("/{id}")', '    public String unbound() {', '      return "vc160 probe";', '    }'],
+      '模板里的 {id} 没有任何参数绑定它')
+  },
+  /** 绑了 `{id}` 却没有任何分量读它：路径里的这个 id 收了就丢，与"查询参数不参与查询"是同一格缺陷。 */
+  gPathVarUnused(dir) {
+    return writeProbeController(dir, 'PathVarUnused', '/api/v2/admin/vc160-probe-pathvar-unused',
+      ['@GetMapping("/{id}")', '    public String unused(@PathVariable String id) {', '      return "vc160 probe";', '    }'],
+      '绑定了 {id} 而方法体里不再引用它')
+  },
+  /** 绑了 `@PathVariable x` 而模板里没有那一段：Spring 解析不到占位符，真打过来是 500。 */
+  gPathVarNotInTemplate(dir) {
+    return writeProbeController(dir, 'PathVarStray', '/api/v2/admin/vc160-probe-pathvar-stray',
+      ['@GetMapping("/items")', '    public String stray(@PathVariable String id) {', '      return id;', '    }'],
+      '绑定了一枚模板里根本不存在的 {id}')
+  },
+  /** `@PathVariable` 连类型带标识符都没有：markers 与解析出的声明对不上账时必须响。 */
+  gPathVarDeclUnparseable(dir) {
+    return writeProbeController(dir, 'BarePathVariable', '/api/v2/vc160-probe-pathvar-decl',
+      ['@GetMapping("/items")', '    public String bare(@PathVariable) {', '      return "vc160 probe";', '    }'],
+      '一枚 @PathVariable 解析不出声明')
+  },
+  /**
+   * 反向那一半**空转**：管理端路由照旧判到（routes>0），而 handlers 里一条管理端处理器都没有 ⇒
+   * "0 条契约外参数"这个结论其实是"一条都没看"。
+   *
+   * 只摘 `rest/admin` 下的映射注解、不用 `stripMappings`：后者把全后端的注解一起摘掉，
+   * `handlers.size === 0` 会让整段在更早的地方就跳过，这条判据反而一次都跑不到。
+   */
+  gReverseEmpty(dir) {
+    let touched = 0
+    for (const file of walkJava(inFixture(dir, ADMIN_REST_DIR))) {
+      const src = readFileSync(file, 'utf8')
+      const next = src.replace(/@(Get|Post|Put|Patch|Delete|Request)Mapping\b(\([^)]*\))?/g, '')
+      if (next !== src) {
+        writeFileSync(file, next)
+        touched += 1
+      }
+    }
+    if (touched === 0) throw new Error('自证探针失效：rest/admin 下一条 @*Mapping 都没摘到 ⇒ 这条样本是空操作')
+    return { 摘除管理端映射注解: `${touched} 个文件` }
+  },
+}
+
+/**
+ * H 段（管理端出参值域闸）的夹具变异：`ba57e2c7` 一侧整段并进来时**一条承重样本都没有**。
+ *
+ * 三边各自都能单独断掉，所以每枚判据各占一刀：契约边（openapi.yaml）、登记边
+ * （AdminStateVocabulary.EMITTED）、调用点边（rest/admin 里的 requireEmitted/emitOrOmit）
+ * 加第四边"前端登记这一格不发"（capability.ts 的 field 类）。
+ * 判据本身一条没动 —— 这一段是 L8 写的，本块只补"它真的会响"的证据。
+ */
+const H_MUTATIONS = {
+  /** 200 响应 schema 从 $ref 退回内联对象：值域照旧声明着，可"行 schema 名 + 属性名"这个坐标没了 ⇒ 这一格从分母里消失。 */
+  inlineStatsResponseSchema(dir) {
+    const f = inFixture(dir, CONTRACT)
+    editFixture(f, "              schema: { $ref: '#/components/schemas/AdminStatsOverview' }",
+      '              schema: { type: object, properties: { probeScope: { type: string, enum: [CURRENT_TENANT, PLATFORM] } } }',
+      '把 stats/overview 的 200 响应 schema 改成内联对象')
+    return { 响应行schema内联: 'GET /api/v2/admin/stats/overview → 无名内联对象' }
+  },
+  /** 管理端前缀写错（这一段注释里自己点名的失效方式）：契约侧一枚格都派生不出来 ⇒ 分母塌，不许读成"没有值域要判"。 */
+  bogusAdminScope(dir) {
+    return retuneString(dir, 'ADMIN_QUERY_SCOPE', '/api/v2/admin-probe-bogus/')
+  },
+  /** 出参登记表整个没了：H 段没有第二边。 */
+  deleteVocabulary(dir) {
+    const file = inFixture(dir, VOCABULARY_FILE)
+    if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(VOCABULARY_FILE)}，删不了`)
+    rmSync(file)
+    return { 删除出参登记表: rel(VOCABULARY_FILE) }
+  },
+  /** 登记表末条的 `))` 少一个右括号：`Map.ofEntries(...)` 的配对括号读不出来。 */
+  breakEmittedParens(dir) {
+    const file = inFixture(dir, VOCABULARY_FILE)
+    const tail = emittedTailLine(readFileSync(file, 'utf8'))
+    editFixture(file, tail, tail.replace(/\)\);$/, ');'), 'EMITTED 的 Map.ofEntries 少一个右括号')
+    return { 配对括号读不出: 'ExportJob.state 那行的 `))` → `)`' }
+  },
+  /** 常量被套上引号（TS/Java 都还有救，门禁的正则没救）：键与常量配不上对，登记形状不认识的那几条不许静默不参与对账。 */
+  unpairedEmittedEntry(dir) {
+    return insertEmittedEntry(dir, 'Board.state.probe', '"BOARD_STATE"', '种一条常量带引号的登记')
+  },
+  /** 登记指向一枚本文件没有定义的常量：值域无从比对，而"闸门里这一格是空的"没人看得见。 */
+  emittedConstantGone(dir) {
+    const file = inFixture(dir, VOCABULARY_FILE)
+    editFixture(file, 'Map.entry("Board.state", BOARD_STATE),', 'Map.entry("Board.state", BOARD_STATE_UNDECLARED),',
+      'Board.state 指向一枚本文件没定义的常量')
+    return { 登记常量悬空: 'Board.state → BOARD_STATE_UNDECLARED' }
+  },
+  /** 登记的可选值顺序与契约对调：顺序就是页面下拉的顺序，也是 F 段算进契约的那一格。 */
+  boardDomainReordered(dir) {
+    const file = inFixture(dir, VOCABULARY_FILE)
+    editFixture(file, 'List.of("ACTIVE", "INACTIVE")', 'List.of("INACTIVE", "ACTIVE")', 'BOARD_STATE 两格对调')
+    return { 值域顺序漂移: 'Board.state → INACTIVE, ACTIVE' }
+  },
+  /** 登记了值域而服务端再没有一处调用点：闸门是空的，值仍原样出去。摘真控制器里唯一那一处，而不是删登记。 */
+  dropPageTemplateCallsite(dir) {
+    const file = inFixture(dir, ADMIN_READ_CONTROLLER)
+    editFixture(file, 'AdminStateVocabulary.requireEmitted("PageTemplate.state", row.state(), row.recordId()));',
+      'row.state());', 'PageTemplate.state 的下发闸整个没了（登记留在原位）')
+    return { 登记未接线: 'PageTemplate.state 在 rest/admin 里再无调用点' }
+  },
+  /** 必发格走了"域外就省略"的出口：替管理员抹掉一列，而门禁如果只认"过了一个闸"就绿，这一格永远看不出。 */
+  useOmitOnRequiredCell(dir) {
+    const file = inFixture(dir, ADMIN_READ_CONTROLLER)
+    editFixture(file, 'AdminStateVocabulary.requireEmitted("PageTemplate.state"',
+      'AdminStateVocabulary.emitOrOmit("PageTemplate.state"', '必发格 PageTemplate.state 改用 emitOrOmit')
+    return { 出口模式错: 'PageTemplate.state require → omit' }
+  },
+  /** 契约新加一枚枚举出参格而登记没跟上：这一格发什么都不判（页面收到契约外的值只会渲染成空白）。 */
+  addUnregisteredEmissionCell(dir) {
+    const f = inFixture(dir, CONTRACT)
+    const nl = eolOf(f)
+    editFixture(f, '        truncated: { type: boolean }',
+      `        truncated: { type: boolean }${nl}        probeKind: { type: string, enum: [VC160_A, VC160_B] }`,
+      '给 AdminStatsOverview 加一枚没登记的枚举格')
+    return { 契约新格未登记: 'AdminStatsOverview.probeKind' }
+  },
+  /** 登记表里留着一格契约已经不是管理端枚举格了（改名/撤格）：闸门继续为一个不存在的坐标判值域。 */
+  plantStaleEmittedEntry(dir) {
+    return insertEmittedEntry(dir, 'Vc160ProbeGone.state', 'BOARD_STATE', '种一条契约里已经不存在的登记')
+  },
+  /** rest/admin 里有一处按某个键过闸而登记表没这一格：运行时必然 500，而门禁全绿。 */
+  plantUnregisteredCallsite(dir) {
+    return writeAdminProbeCallsite(dir, 'Vc160ProbeGhost.state', 'require')
+  },
+  /** 已过闸的可选格又登记成"根本不发"：两条登记同时作数，将来真出问题时先被读成"已登记的缺口"。 */
+  fieldGapOnGatedCell(dir) {
+    return insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/feedback#category',", "    kind: 'field',",
+      "    notice: '自证探针：这一格其实一直在发。'", "    evidence: 'V2AdminReadController#feedbackView',", '  },'],
+      '把一枚已过闸的可选格登记成"不发"')
+  },
+  /**
+   * "登记不发"那一格其实有调用点，而登记表里又没有它：两侧各说一遍。
+   * 与 EMIT_CALLSITE_UNREGISTERED 结构上同生（同一条格既没登记、又确实有调用点）⇒
+   * 样本把两条一起点名，反向对照则各自摘各自那一处 fail。
+   */
+  gapConflictOnDroppedEntry(dir) {
+    const dropped = dropEmittedEntry(dir, 'Feedback.category', '摘掉 Feedback.category 的登记')
+    const gap = insertGapEntry(dir, ['  {', "    key: 'GET /api/v2/admin/feedback#category',", "    kind: 'field',",
+      "    notice: '自证探针：登记说不发，服务端却还在发。'", "    evidence: '（无）',", '  },'],
+      '给一枚仍有调用点的格登记"不发"')
+    return { ...dropped, ...gap }
+  },
+
+  // ==================== 第二刀（逐发射点）：`9389610e` 带进来时零样本 ====================
+  /** record 的分量表括号配不上（截断/合并残留）：这一格承载不了任何对账，必须判红而不是跳过。 */
+  brokenRecordShape(dir) {
+    return writeAdminFaceProbe(dir, 'BrokenRecordShape',
+      ['record Vc160ProbeBrokenRecordShape(String a,'], '一枚 record 的分量表读不出来')
+  },
+  /** `new X(` 的实参区间到文件尾都收不回来：那一处发射的槽位读不出来，不能当作"已过闸"。 */
+  brokenEmissionSpan(dir) {
+    return writeAdminFaceProbe(dir, 'BrokenEmissionSpan',
+      ['final class Vc160ProbeBrokenEmissionSpan {',
+        '    static Object build(String raw) {',
+        '        return new Vc160ProbeBrokenSpanRow(raw, (',
+        '    }', '}'], '一处 new 的实参区间括号配不上')
+  },
+  /** 契约行声明了枚举格而 rest/admin 下没有任何形状是它的子集：逐构造点那一句从此空转。 */
+  rowShapeRenamed(dir) {
+    editFixture(inFixture(dir, ADMIN_READ_CONTROLLER),
+      'public record AdminUserView(String userId, String tenantId, String nickname, String phone, String role,',
+      'public record AdminUserView(String userId, String tenantId, String nickname, String phone, String vc160Role,',
+      'AdminUserView 的 role 分量改名（视图换了形状）')
+    return { 行的唯一载体形状失联: 'AdminUserRecord ⇄ AdminUserView' }
+  },
+  /** 一枚形状同时服务两张契约行：那句"这一处发射的是哪一格的值"没有答案。 */
+  ambiguousShape(dir) {
+    return writeAdminFaceProbe(dir, 'AmbiguousRow',
+      ['record Vc160ProbeAmbiguousRow(String state) {', '}'], '一枚只写着 state 的形状（多张行都收它）')
+  },
+  /**
+   * 同一枚格在一处接了闸、另一处裸发：第一刀只看"这一格有没有键"，那种分裂全绿（§74.7）。
+   * 种一枚自带两处构造点的探针形状，而不是剪真控制器的某一处 —— 剪真处会把第一刀的"有没有调用点"
+   * 一起剪掉，样本就得同时背上 EMIT_CELL_NO_CALLSITE 的举证责任。
+   */
+  siteWithoutGate(dir) {
+    return writeAdminFaceProbe(dir, 'PairRow',
+      ['record Vc160ProbePairRow(String orderId, String state) {',
+        '    static Vc160ProbePairRow gated(String id, String raw) {',
+        '        return new Vc160ProbePairRow(id, AdminStateVocabulary.requireEmitted("AdminOrderRecord.state", raw));',
+        '    }',
+        '    static Vc160ProbePairRow bare(String id, String raw) {',
+        '        return new Vc160ProbePairRow(id, raw);',
+        '    }', '}'], '同一枚格一处接闸、另一处裸发')
+  },
+  /** 闸调用还在、却不再长在这一行的构造点上（换了构造目标）：值仍原样出去。 */
+  gateNotOnShape(dir) {
+    editFixture(inFixture(dir, ADMIN_READ_CONTROLLER),
+      'return new StatsOverviewView(to, V2Wire.tenant(actor.tenantId()),',
+      'return new StatsOverviewViewRenamed(to, V2Wire.tenant(actor.tenantId()),',
+      'stats 的构造目标改了名（record 声明留在原位）')
+    return { 闸门不在发射形状上: 'AdminStatsOverview.scope' }
+  },
+
+  // ==================== 第三刀（必发格到场）====================
+  /** 给一枚契约说"可以没有"的格接上到场闸：等于替没发生过的事要求出值（§76 那两格正是这一形）。 */
+  presentOnOptionalCell(dir) {
+    return writeAdminFaceProbe(dir, 'PublishedAtRow',
+      ['import java.time.Instant;', '',
+        'record Vc160ProbePublishedAtRow(Instant publishedAt) {',
+        '    static Vc160ProbePublishedAtRow of(Instant v) {',
+        '        return new Vc160ProbePublishedAtRow(',
+        '                AdminStateVocabulary.requirePresent("Announcement.publishedAt", v));',
+        '    }', '}'], '可选格被 requirePresent 判成必发')
+  },
+  /**
+   * "按声明体认可空"那枚量具塌了：它只对红负责，一旦认不出 helper，"判不了"的面就悄悄变绿。
+   * 只能改夹具里那份脚本 —— 现网 rest/admin 下那批 helper 是真在的，删它们会顺带动到别的判据。
+   * 锚点写成正则而不是字面量：那一行代码在本函数体里会出现第二次 —— 一次是被变异的那一行，
+   * 一次是我自己把它抄在这里当锚点。写成字面量的话命中数天生是 2，守卫会把自己的样本判成"锚点歧义"。
+   */
+  nullableHelperScanBlind(dir) {
+    return editFixtureScript(dir, /names[.]add\(match\[1\]\)/, 'void match[1]',
+      '把"按声明体认可空"的量具改成什么都不记')
+  },
+  /** 必发格的槽位上写着自承可空的读法：值没到场时 non_null 把整键省掉，响应体自己就违约。 */
+  presentSiteNullable(dir) {
+    return writeAdminFaceProbe(dir, 'NullableTitleRow',
+      ['record Vc160ProbeNullableTitleRow(String title) {',
+        '    static Vc160ProbeNullableTitleRow of(AdminRow row) {',
+        '        return new Vc160ProbeNullableTitleRow(field(row, "title"));',
+        '    }', '}'], 'Announcement.title 的槽位写成 field(row, …)')
+  },
+
+  // ==================== 第四刀（折算口径三向对账）====================
+  /** 折算的单一出处整个没了：三向只剩两向，"0 项红"不作数。 */
+  deleteWireFile(dir) {
+    const file = inFixture(dir, WIRE_FILE)
+    if (!existsSync(file)) throw new Error(`自证探针失效：夹具里没有 ${rel(WIRE_FILE)}，删不了`)
+    rmSync(file)
+    return { 删除折算出处: rel(WIRE_FILE) }
+  },
+  /** 发射点按名字调一枚 V2Wire 里没有的方法：代码编得过而量具读不动，那就是量具坏了。 */
+  wireMethodNameGone(dir) {
+    editFixture(inFixture(dir, join(ADMIN_REST_DIR, 'V2AdminReadController.java')),
+      'Integer creditBps = credit == null ? null : V2Wire.creditBps(',
+      'Integer creditBps = credit == null ? null : V2Wire.creditBpsRenamed(',
+      'creditBps 的供值方法在 V2Wire 里查无此名')
+    return { 'V2Wire 方法读不出': 'Course.creditBps → V2Wire.creditBpsRenamed' }
+  },
+  /** 契约说 ×1000 而 V2Wire 实际乘一万：页面按 ×1000 除回去就把值读偏十倍（§76 那一刀）。 */
+  wireMultiplierDrift(dir) {
+    editFixture(inFixture(dir, WIRE_FILE),
+      ': score.movePointRight(3).stripTrailingZeros().longValueExact();',
+      ': score.movePointRight(4).stripTrailingZeros().longValueExact();',
+      'scoreBps 的实际倍率从 ×1000 改成 ×10000')
+    return { 服务端倍率漂移: 'Rating.scoreBps 契约 ×1000 ⇄ V2Wire ×10000' }
+  },
+  /** 折算没收进单一出处、视图自己又乘一遍：值域闸看得见"越界没有"，看不见"两处同不同"。 */
+  inlineScaleConversion(dir) {
+    editFixture(inFixture(dir, join(ADMIN_REST_DIR, 'V2AdminModerationController.java')),
+      'V2Wire.scoreBps(rating.score()), rating.id()),',
+      'rating.score().movePointRight(3), rating.id()),',
+      '处置详情那处不再走 V2Wire，自己写折算算术')
+    return { 视图内联折算: 'RatingView(Rating.scoreBps) 槽位里出现 movePointRight' }
+  },
+  /** 服务端与契约都对了而页面除错数：用户在页面上看到的数就是偏的，后端一切读数全对。 */
+  pageDivisorDrift(dir) {
+    editFixture(inFixture(dir, join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'courses', 'index.vue')),
+      'formatBps(asRow(row).creditBps, 100)', 'formatBps(asRow(row).creditBps, 1000)',
+      '学分那一格的页面除数从 100 改成 1000')
+    return { 页面除数漂移: 'courses/index.vue formatBps(creditBps, 1000) vs 契约 ×100' }
+  },
+  /** 页面换了写法（`formatBps(` 一处不剩）：除数对账的量具塌了，"页面全部一致"那句就成了空话。 */
+  pageDivideSyntaxGone(dir) {
+    const targets = [join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'courses', 'index.vue'),
+      join(REPO, 'apps', 'admin', 'src', 'v2', 'views', 'ratings', 'index.vue')]
+    let touched = 0
+    for (const abs of targets) {
+      const file = inFixture(dir, abs)
+      const src = readFileSync(file, 'utf8')
+      const hits = src.split('formatBps(').length - 1
+      if (hits === 0) throw new Error(`自证探针失效：${rel(abs)} 里一处 formatBps( 都没有 ⇒ 这条样本的前提变了`)
+      writeFileSync(file, src.split('formatBps(').join('readScaled('))
+      touched += hits
+    }
+    return { 页面折算写法改掉: `${touched} 处 formatBps( → readScaled(` }
+  },
+  /**
+   * 服务端那一枚"量具的量具"：V2Wire 的方法还在、名字也对，但体里没有 movePoint*
+   * ⇒ 一枚都没比对成功。这一刀必须响，否则"0 项红"与"扫描塌了"同形。
+   */
+  wireMultiplierUnreadable(dir) {
+    const file = inFixture(dir, WIRE_FILE)
+    const src = readFileSync(file, 'utf8')
+    const next = src.replace('score.movePointRight(3)', 'score.setScale(3)')
+      .replace('credit.movePointRight(2)', 'credit.setScale(2)')
+    if (next === src) throw new Error('自证探针失效：V2Wire 里那两处 movePointRight 现读不到 ⇒ 这条样本是空操作')
+    writeFileSync(file, next)
+    return { 服务端一枚都没比对成功: 'scoreBps / creditBps 的方法体不再含 movePoint*' }
+  },
+}
+
+/**
+ * 样本按**当轮实测基线**生成，不把现网数字钉进期望。
+ * 先例：上一版把"漂移 3 / 已实现 110"写死在 S7~S9 的常量里，
+ * 而别人把 `RESPONSE_DRIFT_MAXIMUM` 合法降到 0（最后三条漂移真被修掉）的那一刻，
+ * S8 就从"证明判据有效"变成"证明判据坏了"—— 一条会随交付腐烂的自证等于没有自证。
+ */
+/**
+ * 本门禁"会响的规则 ID"词表：只取 `fail(<list>, 'ID'` 的调用点，与
+ * `audit-evidence/VC-160/probe-rule-coverage.cjs` 同一口径（从常量表/注释里捞会把死字符串算进来）。
+ * 样本判定要用它来区分"这条期望是一枚判据"还是"只是消息里的字符串"。
+ */
+const RULE_VOCABULARY = new Set(
+  [...readFileSync(SELF_PATH, 'utf8').matchAll(/\bfail\([^,]+,\s*'([A-Z][A-Z0-9_]{3,})'/g)].map((m) => m[1]))
+
+function baselineReadout() {
+  const res = spawnSync(process.execPath, [SELF_PATH, '--json'], { cwd: REPO, encoding: 'utf8' })
+  let summary
+  try {
+    summary = JSON.parse(res.stdout).summary
+  } catch {
+    console.error(`[selftest] 探针失效：取不到基线读数（exit=${res.status}）⇒ 不许在没量到现网形状的情况下判自证通过`)
+    console.error(`${res.stdout ?? ''}${res.stderr ?? ''}`.slice(0, 1200))
+    process.exit(1)
+  }
+  return summary
+}
+
+function buildSamples(baseline) {
+  const drift = baseline.responses.drift
+  const implemented = baseline.backend.coverage?.implemented ?? 0
+  const unresolved = baseline.client.unresolvedExpressions ?? 0
+  const sites = baseline.client.unresolvedSites ?? []
+  const notCompared = baseline.bodies.notCompared?.length ?? 0
+  const notJudged = baseline.responses.notJudged ?? []
+  const descriptors = baseline.client.descriptorCount ?? 0
+  const blindDescriptorSite = (baseline.client.descriptorBlind ?? [])[0]?.site ?? ''
+  const registered = baseline.registeredContractOnlySites ?? []
+  const unbacked = baseline.b2?.unbacked ?? 0
+  const samples = [
+    { id: 'S1-pristine', note: '真实子树原样拷贝（夹具保真度自检）—— 也是 E 段"比了 + 未判分 = 该比"这条闭合式唯一的断言处（它没法从夹具种出来，只能钉在恒绿样本上，由 M7 反向对照打塌）', mutate: MUTATIONS.pristine, expect: { exit: 0, verdict: 'PASS', mustNotInclude: ['✗', 'SKIP', 'LOST', 'RESPONSE_DENOMINATOR_BROKEN'] } },
+    { id: 'S2-backend-unwired', note: `后端 @*Mapping 全摘：覆盖下限登记 ${implemented} 条却扫到 0 条`, mutate: MUTATIONS.stripMappings, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
+    { id: 'S3-unwired-with-e-slack', note: `同 S2 且把 E 棘轮放到 ${drift + 2}（现网漂移 ${drift}）：E 侧留有余量时，B 侧空输入照样必须是 LOST —— 旧版在这里判"通过"`, mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 2)(d)); return m }, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'], mustNotInclude: ['[check-contract-sync] 通过'] } },
+    { id: 'S4-shape-root-moved', note: '交付层包重命名 web→rest，Controller 一条没动（旧版在此抛未捕获异常）', mutate: MUTATIONS.moveShapeRoot, expect: { exit: 1, mustInclude: ['SHAPE_SCAN_LOST', '包路径漂移'], mustNotInclude: ['异常'] } },
+    { id: 'S5-shape-root-deleted', note: '交付层目录整体删除', mutate: MUTATIONS.deleteShapeRoot, expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_LOST'] } },
+    { id: 'S6-client-missing', note: 'apps/*/src/v2 被清空：A 侧无输入', mutate: MUTATIONS.deleteClients, expect: { exit: 1, mustInclude: ['CLIENT_MISSING'] } },
+    { id: 'S7-coverage-floor-bites', note: `覆盖下限抬到 ${implemented + 1}（现网已实现 ${implemented}）：棘轮仍必须响`, mutate: MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', implemented + 1), expect: { exit: 1, mustInclude: ['BACKEND_COVERAGE_REGRESSION'] } },
+    { id: 'S8-response-ratchet-bites', note: `E 棘轮压到 ${drift - 1}（现网漂移 ${drift}）：涨棘轮必须响`, mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift - 1), expect: { exit: 1, mustInclude: ['RESPONSE_DRIFT_REGRESSION'] }, onlyIf: drift > 0, skipReason: '现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
+    { id: 'S9-stale-allowlist-bites', note: `E 棘轮抬到 ${drift + 1}（现网漂移 ${drift}、比了 ${baseline.responses.compared} 条）：比过之后才许建议改小`, mutate: MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST'] } },
+    { id: 'S10-greenfield-skip', note: `覆盖下限归零 + 后端全摘 + E 棘轮留 ${drift + 1} 余量 = 交付面尚未起步：只能判 PASS_WITH_SKIP，且**不许**建议改小 E 棘轮（留余量是让这条判据有鉴别力——棘轮为 0 时"零对账也建议改小"那种回归根本没机会说话）`, mutate: (d) => { const m = MUTATIONS.stripMappings(d); Object.assign(m, MUTATIONS.retune('BACKEND_COVERAGE_MINIMUM', 0)(d), MUTATIONS.retune('RESPONSE_DRIFT_MAXIMUM', drift + 1)(d)); return m }, expect: { exit: 0, verdict: 'PASS_WITH_SKIP', mustInclude: ['E 响应体字段：SKIP', 'B 后端：SKIP'], mustNotInclude: ['STALE_ALLOWLIST', '请把 RESPONSE_DRIFT_MAXIMUM 同步改小'] } },
+    { id: 'S11-client-unresolved-growth', note: `A 侧未解析上限压到 ${unresolved - 1}（现网 ${unresolved} 处）：盲区变多必须响`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved - 1), expect: { exit: 1, mustInclude: ['CLIENT_UNRESOLVED_GROWTH'] }, onlyIf: unresolved > 0, skipReason: '现网未解析调用点已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
+    { id: 'S12-client-unresolved-shrink', note: `A 侧未解析上限抬到 ${unresolved + 1}（现网 ${unresolved} 处）：棘轮留着宽余量时要被建议改小，不许当装饰`, mutate: MUTATIONS.retune('CLIENT_UNRESOLVED_MAXIMUM', unresolved + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小'] } },
+    { id: 'S13-blind-spots-named', note: '五处"只报计数"的面必须逐条点名，且行号要被当场证实过（点名为空=守卫退化）', mutate: MUTATIONS.pristine, expect: { exit: 0, mustInclude: [`登记未调用 ${registered.length} 条`, registered[0] ?? '', `A 未解析：${unresolved} 处`, sites[0] ?? '', `A 描述符：${descriptors} 处`, blindDescriptorSite, `D 未对账：${notCompared} 条（${baseline.bodies.checked}+${notCompared}=${baseline.bodies.total}）`, notJudged[0] ?? ''], mustNotInclude: ['行号未证实', 'DENOMINATOR_BROKEN'] }, onlyIf: unresolved > 0 && sites.length === unresolved && notJudged.length === baseline.responses.unresolved && descriptors > 0 && Boolean(blindDescriptorSite) && registered.length === baseline.registeredContractOnly && Boolean(registered[0]), skipReason: '点名集合与计数不是一一对应（或某面已归零）⇒ 这条样本无从推导期望' },
+    { id: 'S14-body-naming-lost', note: '把 D 段"后端未映射⇒点名"那一行删掉：既没比上也没点名 ⇒ 分母判据必须响（否则 BODY_DENOMINATOR_BROKEN 是从没被触发过的装饰）', mutate: MUTATIONS.muteBodyNaming, expect: { exit: 1, mustInclude: ['BODY_DENOMINATOR_BROKEN'] } },
+    { id: 'S15-wire-drift-bites', note: '交付层里种一条 `long tenantId` 记录：C 段判据此前零样本承重（现网命中 0），既要响、打印行也不许在带着命中时自称 OK', mutate: MUTATIONS.plantWireDrift, expect: { exit: 1, mustInclude: ['TENANT_ID_WIRE_TYPE', 'C 线格式：不 OK'] } },
+    { id: 'S16-descriptor-growth-bites', note: `描述符上限压到 ${descriptors - 1}（现网 ${descriptors} 处）：A 的调用抽取看不见的那种写法变多必须响`, mutate: MUTATIONS.retune('CLIENT_DESCRIPTOR_MAXIMUM', descriptors - 1), expect: { exit: 1, mustInclude: ['CLIENT_DESCRIPTOR_GROWTH'] }, onlyIf: descriptors > 0, skipReason: '现网已没有描述符形态调用点 ⇒ 无法再往紧里调，这条不适用（不计入分母）' },
+    { id: 'S17-descriptor-shrink-stale', note: `描述符上限抬到 ${descriptors + 1}（现网 ${descriptors} 处）：留着宽余量的棘轮要被建议改小，不许当装饰`, mutate: MUTATIONS.retune('CLIENT_DESCRIPTOR_MAXIMUM', descriptors + 1), expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '请把 CLIENT_DESCRIPTOR_MAXIMUM 同步改小'] } },
+    { id: 'S18-b2-ceiling-bites', note: `B2 棘轮压到对方注释里写明的目标值 0（现网"契约有、后端无处理器" ${unbacked} 条）：这类路由变多必须响，且响应里要点名`, mutate: MUTATIONS.retune('BACKEND_MISSING_MAXIMUM', 0), expect: { exit: 1, mustInclude: ['BACKEND_MISSING_ABOVE_RATCHET', 'GET /api/v2/ws/chat'] }, onlyIf: unbacked > 0 && (baseline.b2?.ceiling ?? 0) > 0, skipReason: '现网已无此类路由、或棘轮已被合法降到 0 ⇒ 这条样本会成为空操作（不计入分母）' },
+    { id: 'S19-b2-unregistered-bites', note: '把 B2 登记里的 ws/chat 整条删掉：契约仍声明、后端仍无处理器、理由没了 ⇒ CONTRACT_UNBACKED 要点名这条路由', mutate: MUTATIONS.dropB2Registration, expect: { exit: 1, mustInclude: ['CONTRACT_UNBACKED', 'GET /api/v2/ws/chat'] } },
+    { id: 'S20-b2-stale-registration-bites', note: '往 B2 登记里塞一条契约中不存在的路由：STALE_ALLOWLIST 必须点名它，否则"登记了但早就不作数"没人拦', mutate: MUTATIONS.plantB2Phantom, expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', '__probe-not-in-contract__'] } },
+    { id: 'S21-inuse-unbacked-bites', note: '前端一旦调用一条"后端登记为无处理器"的路由：① A 侧那条免对账登记必须当场失效（两张表不许同时作数），② B 缺口那一行必须点名是哪条。判红本来就成立（量出来的，不是推测的），本轮补的是"只报计数"这半段', mutate: MUTATIONS.plantUnbackedCall, expect: { exit: 1, mustInclude: ['STALE_ALLOWLIST', 'GET /api/v2/ws/chat', 'B 缺口：前端在调而后端未实现 1 条：GET /api/v2/ws/chat'] } },
+    // ===== F 段（管理端筛选值域）的承重样本：这一段是 `425d216d` 一侧整段并进来的，进来时零样本 =====
+    { id: 'S22-f-domain-drift-bites', note: '前端下拉与契约枚举顺序不一致（顺序就是下拉的显示顺序）：必须点名哪枚数组，并把两侧取值都打出来', mutate: F_MUTATIONS.swapContentDomainOrder, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_DRIFT', 'CONTENT_STATE_DOMAIN', '契约：DRAFT, UNDER_REVIEW', '前端：UNDER_REVIEW, DRAFT'] } },
+    { id: 'S23-f-array-missing-bites', note: '两枚下拉数组都不再是导出的字面量数组：逐条点名 + 覆盖度地板必须跟着塌（单条不会撞地板——地板比上限差一格，那一条本卡另记在 handoff §8）', mutate: F_MUTATIONS.dropTwoDomainArrays, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_ARRAY_MISSING', 'CONTENT_STATE_DOMAIN', 'ANNOUNCEMENT_STATE_DOMAIN', 'STATE_DOMAIN_COVERAGE_REGRESSION'] } },
+    { id: 'S24-f-source-missing-bites', note: '整份前端值域文件被删：这必须是"读不到"，不许塌成"零项对账也算通过"', mutate: F_MUTATIONS.deleteFormatFile, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SOURCE_MISSING', 'format.ts'] } },
+    { id: 'S25-f-param-unregistered-bites', note: '契约里新出现一条带 state 的管理端列表路由而清单没登记：F 段的分母要**从契约反向派生**，否则删一行清单就能让这一段永久空转', mutate: F_MUTATIONS.registerNewStateParam, expect: { exit: 1, mustInclude: ['STATE_PARAM_UNREGISTERED', '/api/v2/admin/courses'] } },
+    { id: 'S26-f-enum-unpaired-bites', note: '契约新加一枚 Admin*State，前端没有下拉、也没登记"为什么可以没有"：必须点名这枚枚举', mutate: F_MUTATIONS.addUnpairedStateEnum, expect: { exit: 1, mustInclude: ['STATE_ENUM_UNPAIRED', 'AdminProbeState'] } },
+    { id: 'S27-f-param-stale-bites', note: '已登记的路由把 state 查询参数摘掉了：清单里那条就此空转，必须点名', mutate: F_MUTATIONS.dropContentStateParam, expect: { exit: 1, mustInclude: ['STATE_PARAM_STALE', '/api/v2/admin/contents'] } },
+    { id: 'S28-f-side-drift-bites', note: '筛选侧 $ref 改指另一枚枚举：筛选与响应各说一套，页面会显出一个永远筛不中的值', mutate: F_MUTATIONS.repointContentStateRef, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SIDE_DRIFT', 'GET /api/v2/admin/contents#state', 'AdminContentState'] } },
+    { id: 'S29-f-side-missing-bites', note: 'state 查询参数从 $ref 退回裸 string：筛选侧失去取值域，必须点名是哪条路由的哪一侧（这一格正是注释里写明的"最省事的退化方式"）', mutate: F_MUTATIONS.degradeContentStateParam, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SIDE_MISSING', 'GET /api/v2/admin/contents#state'] } },
+    { id: 'S30-f-enum-renamed-bites', note: '契约一枚枚举整体改名（声明与 $ref 同改 ⇒ 引用侧自洽）：F 段的四张清单必须**各自**发现——枚举清单、配对清单、参数配对、派生枚举', mutate: F_MUTATIONS.renamePageStateEnum, expect: { exit: 1, mustInclude: ['STATE_ENUM_MISSING', 'STATE_ENUM_PAIR_STALE', 'STATE_ENUM_UNPAIRED', 'STATE_DOMAIN_SIDE_DRIFT'] } },
+    { id: 'S31-f-subset-extra-value-bites', note: '子集路由（audit-logs）响应侧多出一格又没写进 extras：这一格能读到却永远筛不中，必须点名多出来的是哪个值', mutate: F_MUTATIONS.addUndeclaredAuditState, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_SIDE_DRIFT', 'PROBE_EXTRA', '与登记不符'] } },
+    { id: 'S32-f-dangling-ref-bites', note: '枚名声明改掉、$ref 不跟着改（契约砍状态时最容易这么切）：解析不到必须点名"哪一侧的引用指向了不存在的位置"，不许退回"没得比"', mutate: F_MUTATIONS.danglingPageStateRef, expect: { exit: 1, mustInclude: ['STATE_DOMAIN_UNRESOLVABLE', '/api/v2/admin/pages#state'] } },
+    { id: 'S33-client-unbound-bites', note: '前端调一条契约里没有的路径：A 侧断链必须点名是哪条（同一处字面量也会被兜底判据点到，两条各管一侧）', mutate: MUTATIONS.plantClientUnbound, expect: { exit: 1, mustInclude: ['CLIENT_UNBOUND', '/api/v2/vc160-probe-unbound'] } },
+    { id: 'S34-client-verb-mismatch-bites', note: '路径存在而动词不存在（把只有 GET/POST 的路由写成 PATCH）：契约允许的动词集合要打出来', mutate: MUTATIONS.plantClientVerbMismatch, expect: { exit: 1, mustInclude: ['CLIENT_METHOD_MISMATCH', '/api/v2/admin/contents'] } },
+    { id: 'S35-client-offcontract-literal-bites', note: '契约外路径字面量不在调用位（常量表里的 URL、测试夹具）：兜底判据单独响，否则"没被抽成调用"就等于不存在', mutate: MUTATIONS.plantOffContractLiteral, expect: { exit: 1, mustInclude: ['CLIENT_UNBOUND_LITERAL', '/api/v2/vc160-probe-literal'] } },
+    { id: 'S36-backend-bad-prefix-bites', note: '类级前缀写成 /api/（v1 形状）：必须点名解析成了什么路径，否则"少了一条路由"与"扫错根"同形', mutate: MUTATIONS.plantBackendBadPrefix, expect: { exit: 1, mustInclude: ['BACKEND_BAD_PREFIX', '/api/vc160-probe'] } },
+    { id: 'S37-backend-undocumented-bites', note: '后端有条路由而契约没声明（前缀对、路径没人写过）：这就是"实现跑在契约前面"', mutate: MUTATIONS.plantBackendUndocumented, expect: { exit: 1, mustInclude: ['BACKEND_UNDOCUMENTED', '/api/v2/vc160-probe/missing'] } },
+    { id: 'S38-backend-verb-mismatch-bites', note: '路径在契约里而动词不在（契约 GET/POST、代码 DELETE）：只比路径的写法抓不到这一格', mutate: MUTATIONS.plantBackendVerbMismatch, expect: { exit: 1, mustInclude: ['BACKEND_METHOD_MISMATCH', 'DELETE /api/v2/admin/contents'] } },
+    { id: 'S39-backend-unparseable-bites', note: '注解少一个右括号（合并残留/截断）：必须说"解析不了"——退回空串会让那条路由静默从分母里消失', mutate: MUTATIONS.plantBackendUnparseable, expect: { exit: 1, mustInclude: ['BACKEND_UNPARSEABLE', 'Vc160ProbeUnparseableController.java'] } },
+    { id: 'S40-contract-unconsumed-bites', note: '契约凭空多一条谁都没接的操作：既无前端调用也无登记理由（同一条也会被 B2 判"后端无处理器"，两条各管一侧，这里只钉前者）', mutate: MUTATIONS.plantOrphanContractOperation, expect: { exit: 1, mustInclude: ['CONTRACT_UNCONSUMED', '/api/v2/vc160-probe-orphan'] } },
+    // ---- F 段第二条腿：`ADMIN_ENUM_PARAM_PAIRS`（不叫 state 的枚举入参）。L8 在 d4df1f07 一侧并进来时零样本。 ----
+    { id: 'S41-f-enum-param-stale-bites', note: '已登记的枚举入参被从契约里整条撤走而清单没删：登记空转必须点名是哪条路由哪一枚参数（这一刀顺带打塌派生侧 STALE 与覆盖度地板，三条各管一个方向）', mutate: F_MUTATIONS.dropUsersEnumParam, expect: { exit: 1, mustInclude: ['ENUM_PARAM_PAIR_STALE', 'GET /api/v2/admin/users#verification'] } },
+    { id: 'S42-f-enum-side-drift-bites', note: '响应侧把共用枚举**内联抄一份**（取值一格不差）：判"同一枚"而不是"同一套值"，否则两份内联枚举各抄各的、筛得出的值读不回来', mutate: F_MUTATIONS.inlineUserVerificationRow, expect: { exit: 1, mustInclude: ['ENUM_PARAM_SIDE_DRIFT', 'AdminUserRecord.verification', '不是 $ref 到 VerificationStatus 本身'] } },
+    { id: 'S43-f-enum-row-not-required-bites', note: '能按它筛的那一格从 required 里摘掉：页面就得为"服务端到底发没发这一格"再猜一次', mutate: F_MUTATIONS.dropUserVerificationRequired, expect: { exit: 1, mustInclude: ['ENUM_PARAM_ROW_NOT_REQUIRED', 'AdminUserRecord.verification'] } },
+    { id: 'S44-f-enum-domain-unpaired-bites', note: '一枚枚举被登记成筛选值域、却没有配套的前端下拉数组（把 ADMIN_DOMAIN_PAIRS 那行删掉即复现）：链路断在最前面那一跳', mutate: F_MUTATIONS.dropVerificationDomainPair, expect: { exit: 1, mustInclude: ['ENUM_PARAM_DOMAIN_UNPAIRED', '没有配对应的前端下拉数组'] } },
+    { id: 'S45-f-enum-param-unregistered-bites', note: '契约里新出现一枚带枚举值域的管理端查询参数而清单没有它：F 段的分母要**从契约反向派生**，否则"新接一枚枚举筛选"就是暗路（同一枚参数 G 段也会报"没人读"，两段各管一侧）', mutate: F_MUTATIONS.addUndeclaredEnumParamToContents, expect: { exit: 1, mustInclude: ['ENUM_PARAM_UNREGISTERED', '/api/v2/admin/contents#verification'] } },
+    { id: 'S46-f-enum-param-shape-lost-bites', note: '已登记的枚举入参退回裸 string：参数还在、值域形状没了。派生侧（STALE）与身份侧（SIDE_DRIFT）必须**各自**发现——只钉一条等于把另一条的贡献记成一个', mutate: F_MUTATIONS.degradeUsersEnumParam, expect: { exit: 1, mustInclude: ['ENUM_PARAM_STALE', 'ENUM_PARAM_SIDE_DRIFT', '改名或撤参数都要同步清单'] } },
+    // ---- G 段：契约查询参数 ⇄ 处理器读没读 ⇄ 能力登记表（L8 在 d4df1f07 整段并进来，18 枚判据零样本） ----
+    { id: 'S47-g-param-unresolvable-bites', note: '参数表里一枚 $ref 落不到节点：这必须是"读不出"，不许当成"契约没声明这枚参数"而让整条路由从分母里消失', mutate: G_MUTATIONS.gParamUnresolvable, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNRESOLVABLE', 'GET /api/v2/admin/users', '落不到节点'] } },
+    { id: 'S48-g-param-not-declared-bites', note: '契约声明了参数而处理器的参数表里根本没有它：Spring 收下就丢，管理员看到的是"筛了，没变化"。要把在册的那几枚一起打出来', mutate: G_MUTATIONS.gParamNotDeclared, expect: { exit: 1, mustInclude: ['QUERY_PARAM_NOT_DECLARED', 'vc160Undeclared', '参数表里没有这一枚'] } },
+    { id: 'S49-g-param-unbound-bites', note: '处理器收了 verification 却把方法体里唯一那处引用换成常量：标识符从体里消失 ⇒ 必须点名是哪一个方法收了没读（动真处理器而不是种探针文件，证的正是"现网这条路由上真读了"）', mutate: G_MUTATIONS.gParamUnbound, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNBOUND', '/api/v2/admin/users#verification', '收了它却没用'] } },
+    { id: 'S50-g-gap-dead-bites', note: '登记说"服务端不参与筛选"而处理器其实真读了它（§70 的成因）：条目不删，页面会永远挂着本地谓词和"本地筛选"说明', mutate: G_MUTATIONS.gGapDead, expect: { exit: 1, mustInclude: ['QUERY_GAP_DEAD', 'users#verification', '方法体里真的读了它'] } },
+    { id: 'S51-g-gap-key-shape-bites', note: '登记键少了 `GET ` 前缀：页面按 `GET 路由#参数` 拼键，这条登记永远匹配不上——形状不合约定的键不许静默放行', mutate: G_MUTATIONS.gGapKeyShape, expect: { exit: 1, mustInclude: ['QUERY_GAP_KEY_SHAPE', '键 /api/v2/admin/users#keyword'] } },
+    { id: 'S52-g-gap-stale-param-bites', note: '登记指向一枚契约里已经没有的查询参数：不删的话页面的本地谓词永远挂着（参数那一侧断）', mutate: G_MUTATIONS.gGapStaleParam, expect: { exit: 1, mustInclude: ['QUERY_GAP_STALE', 'vc160GoneParam', '已经没有这枚查询参数'] } },
+    { id: 'S53-g-gap-stale-route-bites', note: '同上但断在**路由**那一侧：登记的整条路由不在契约里（改名/撤路由），这一支的文案与判法都不同，得单独有样本', mutate: G_MUTATIONS.gGapStaleRoute, expect: { exit: 1, mustInclude: ['QUERY_GAP_STALE', 'vc160-gone-route', '登记的是筛选缺口'] } },
+    { id: 'S54-g-registry-missing-bites', note: '能力登记表整个没了：G 段没有第三边，这必须是"读不到"，不许塌成"零条登记也算对账通过"', mutate: G_MUTATIONS.gRegistryMissing, expect: { exit: 1, mustInclude: ['QUERY_REGISTRY_MISSING', 'capability.ts', '没有第三边可对账'] } },
+    { id: 'S55-g-registry-unparseable-bites', note: 'kind 换成双引号（TS 照样合法）：key 与 kind 的配对少一条 ⇒ 必须响，且要把**对不上的那条键**点出来——只报"30 条 key、29 条配对"等于让人挨条翻登记表', mutate: G_MUTATIONS.gRegistryUnparseable, expect: { exit: 1, mustInclude: ['QUERY_REGISTRY_UNPARSEABLE', 'vc160QuoteProbe', '对不上的键'] } },
+    { id: 'S56-g-handler-unparseable-bites', note: 'GET 处理器的参数表少一个右括号（截断/合并残留）：读不出来必须点名哪个文件哪条路由，绝不等"这一格没有参数要判"', mutate: G_MUTATIONS.gHandlerUnparseable, expect: { exit: 1, mustInclude: ['QUERY_HANDLER_UNPARSEABLE', 'Vc160ProbeBrokenSigController.java', '/api/v2/vc160-probe-sig/items'] } },
+    { id: 'S57-g-handler-duplicate-bites', note: '同一条 GET 路由两个处理器：查询参数到底归谁读，这一段无法裁决 ⇒ 不许拿其中一个当"都判过了"', mutate: G_MUTATIONS.gHandlerDuplicate, expect: { exit: 1, mustInclude: ['QUERY_HANDLER_DUPLICATE', 'GET /api/v2/admin/contents 有两个 GET 处理器'] } },
+    { id: 'S58-g-param-decl-unparseable-bites', note: '一枚 @RequestParam 连类型带标识符都没有：markers 与 declared 对不上账时必须响——形状外的那几枚会被读成"没人读"或"读了却没声明"，两种都是假结论', mutate: G_MUTATIONS.gParamDeclUnparseable, expect: { exit: 1, mustInclude: ['QUERY_PARAM_DECL_UNPARSEABLE', 'Vc160ProbeBareRequestParamController.java', '只解析出 0 条声明'] } },
+    { id: 'S59-g-param-no-handler-bites', note: '契约声明了管理端查询参数而后端没有处理器：B2 管"这条路由实没实现"，这里管"参数去哪了"，缺一条就会留下一个无人认领的未判分', mutate: G_MUTATIONS.gParamNoHandler, expect: { exit: 1, mustInclude: ['QUERY_PARAM_NO_HANDLER', '/api/v2/admin/vc160-probe-unbacked'] } },
+    { id: 'S60-g-param-nameless-bites', note: '同一枚判据的另一条出口：参数解析得出来却没有 name。两条出口是源码里的两次 fail，一刀只摘得掉一处 ⇒ 各留一条样本', mutate: G_MUTATIONS.gParamWithoutName, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNRESOLVABLE', 'GET /api/v2/admin/users', '没有 name'] } },
+    // ---- G 段反向那一半 + 路径变量（L8 在 ba57e2c7 并进来时零样本；判据一条没动，只补"它真的会响"） ----
+    { id: 'S61-g-param-undocumented-bites', note: '处理器收了一枚契约说不出来的查询参数：B 段只按路径对账，这样的参数是一个没人审计的输入面。要把 Java 形参名与契约在册的那几枚一起打出来', mutate: G_MUTATIONS.gParamUndocumented, expect: { exit: 1, mustInclude: ['QUERY_PARAM_UNDOCUMENTED', 'GET /api/v2/admin/users', 'vc160Undoc', '契约里这条路由的查询参数只有'] } },
+    { id: 'S62-g-reverse-empty-bites', note: '正向判到管理端路由而反向一个处理器都没扫到：这时"0 条契约外参数"其实是"一条都没看"，与"确实干净"同形', mutate: G_MUTATIONS.gReverseEmpty, expect: { exit: 1, mustInclude: ['QUERY_REVERSE_EMPTY', '反向却一个处理器都没扫到'] } },
+    { id: 'S63-g-path-var-unbound-bites', note: 'URI 模板里有 {id} 而方法没绑：那一段路径被静默忽略，任何 id 都拿到同一个结果。要打出"绑的是 无"，否则读不出是漏绑还是拼错名', mutate: G_MUTATIONS.gPathVarUnbound, expect: { exit: 1, mustInclude: ['PATH_VAR_UNBOUND', 'vc160-probe-pathvar-unbound', '没有绑定它', '绑的是 无'] } },
+    { id: 'S64-g-path-var-unused-bites', note: '绑了 {id} 却没有任何分量用它：与"查询参数不参与查询"是同一格缺陷，只是藏在路径里', mutate: G_MUTATIONS.gPathVarUnused, expect: { exit: 1, mustInclude: ['PATH_VAR_UNUSED', 'vc160-probe-pathvar-unused', '却没有任何分量用它'] } },
+    { id: 'S65-g-path-var-not-in-template-bites', note: '绑定了 @PathVariable 而模板里没有那一段：Spring 解析不到占位符，真打过来是 500。这一格与 S63 是反方向（那边"模板有而没绑"，这边"绑了而模板没有"），一刀只摘得掉一处', mutate: G_MUTATIONS.gPathVarNotInTemplate, expect: { exit: 1, mustInclude: ['PATH_VAR_NOT_IN_TEMPLATE', 'vc160-probe-pathvar-stray', 'URI 模板里'] } },
+    { id: 'S66-g-pathvar-decl-unparseable-bites', note: '一枚光秃秃的 @PathVariable（连类型带标识符都没有）：markers 与解析出的声明数对不上账时必须响——形状外的那几枚会被读成"没有路径变量要判"。这条判据由 L7 从 QUERY_PARAM_DECL_UNPARSEABLE 改名分出来（两个计数各管各的）', mutate: G_MUTATIONS.gPathVarDeclUnparseable, expect: { exit: 1, mustInclude: ['QUERY_PATHVAR_DECL_UNPARSEABLE', 'Vc160ProbeBarePathVariableController.java', '枚 @PathVariable，只解析出 0 条声明'] } },
+    // ---- H 段（管理端出参值域闸）：`ba57e2c7` 整段并进来时零样本承重，13 枚判据逐条补 ----
+    { id: 'S67-h-schema-unnamed-bites', note: '200 响应 schema 退回内联对象：值域照旧声明着，可"行 schema 名 + 属性名"这个坐标没了 ⇒ 这一格从分母里静默消失，必须点名是哪条路由', mutate: H_MUTATIONS.inlineStatsResponseSchema, expect: { exit: 1, mustInclude: ['EMIT_SCHEMA_UNNAMED', '/api/v2/admin/stats/overview', '没有名字就无法与服务端登记表对上坐标'] } },
+    { id: 'S68-h-cells-empty-bites', note: '管理端前缀写错（这一段注释里自己点名的失效方式）：契约侧一枚枚举格都派生不出来 ⇒ 分母塌了，不许读成"没有值域要判"', mutate: H_MUTATIONS.bogusAdminScope, expect: { exit: 1, mustInclude: ['EMIT_CELLS_EMPTY', '分母塌了'] } },
+    { id: 'S69-h-registry-missing-bites', note: '出参登记表整个没了：H 段没有第二边可对账，这必须是"读不到"，不许塌成"零格对账也算通过"', mutate: H_MUTATIONS.deleteVocabulary, expect: { exit: 1, mustInclude: ['EMIT_REGISTRY_MISSING', 'AdminStateVocabulary.java', '没有第二边可对账'] } },
+    { id: 'S70-h-registry-unparseable-parens-bites', note: '登记表末条的 `))` 少一个右括号（截断/合并残留）：Map.ofEntries 的配对括号读不出来 ⇒ 整段判"读不出来"。这是源码里两次 fail 的第一次，文案与 S71 不同，各留一条', mutate: H_MUTATIONS.breakEmittedParens, expect: { exit: 1, mustInclude: ['EMIT_REGISTRY_UNPARSEABLE', '配对括号'] } },
+    { id: 'S71-h-registry-unparseable-pair-bites', note: '常量被套上引号（形状外的登记）：键与常量配不上对时必须响，且不许按"少一条就算没登记"继续判', mutate: H_MUTATIONS.unpairedEmittedEntry, expect: { exit: 1, mustInclude: ['EMIT_REGISTRY_UNPARSEABLE', '对"键+常量"'] } },
+    { id: 'S72-h-cell-no-callsite-bites', note: '登记了值域而 rest/admin 里再没有一处调用点：闸门是空的，值仍原样出去。摘的是真控制器里唯一那一处，登记留在原位 ⇒ 量的正是"登记与接线是两件事"', mutate: H_MUTATIONS.dropPageTemplateCallsite, expect: { exit: 1, mustInclude: ['EMIT_CELL_NO_CALLSITE', 'PageTemplate.state', '闸门是空的'] } },
+    { id: 'S73-h-cell-unregistered-bites', note: '契约新加一枚枚举出参格而登记没跟上：这一格发什么都不判，页面收到契约外的值只会渲染成空白', mutate: H_MUTATIONS.addUnregisteredEmissionCell, expect: { exit: 1, mustInclude: ['EMIT_CELL_UNREGISTERED', 'AdminStatsOverview.probeKind', '既没有登记值域'] } },
+    { id: 'S74-h-cell-stale-bites', note: '登记表里留着一格契约已经不是管理端枚举格了：闸门继续为一个不存在的坐标判值域，而真那一格仍然没人管', mutate: H_MUTATIONS.plantStaleEmittedEntry, expect: { exit: 1, mustInclude: ['EMIT_CELL_STALE', 'Vc160ProbeGone.state', '已经不是管理端响应的枚举格'] } },
+    { id: 'S75-h-const-unresolved-bites', note: '登记指向一枚本文件读不出定义的常量：值域无从比对，而"这一格其实是悬空引用"在打印面上与"过闸"完全同形', mutate: H_MUTATIONS.emittedConstantGone, expect: { exit: 1, mustInclude: ['EMIT_CONST_UNRESOLVED', 'BOARD_STATE_UNDECLARED', '登记悬空'] } },
+    { id: 'S76-h-domain-drift-bites', note: '登记值集与契约枚举对调一格：顺序也是契约的一部分（它就是下拉顺序），两侧取值都要打出来', mutate: H_MUTATIONS.boardDomainReordered, expect: { exit: 1, mustInclude: ['EMIT_DOMAIN_DRIFT', 'Board.state', '契约：ACTIVE, INACTIVE', '登记：INACTIVE, ACTIVE'] } },
+    { id: 'S77-h-mode-wrong-bites', note: '必发格走成"域外就省略"：出口模式不许手工挑，它等于"这一格域外时页面是报错还是少一列"，判据取契约自己的 required', mutate: H_MUTATIONS.useOmitOnRequiredCell, expect: { exit: 1, mustInclude: ['EMIT_MODE_WRONG', 'PageTemplate.state', '是必发格，只能过 requireEmitted'] } },
+    { id: 'S78-h-gap-stale-bites', note: '一枚已过闸的可选格又被前端登记成"根本不发"：两条登记同时作数，将来真出问题会先被读成"已登记的缺口"', mutate: H_MUTATIONS.fieldGapOnGatedCell, expect: { exit: 1, mustInclude: ['EMIT_GAP_STALE', 'GET /api/v2/admin/feedback#category', '登记该删'] } },
+    { id: 'S79-h-gap-callsite-conflict-bites', note: '"这一格不发"登记着、登记表里却没有它、而服务端确实在发：两侧各说一遍。这一格与 EMIT_CALLSITE_UNREGISTERED 结构上同生（同一条键既未登记又有调用点）⇒ 两条一起钉，反向对照各自摘各自那一处', mutate: H_MUTATIONS.gapConflictOnDroppedEntry, expect: { exit: 1, mustInclude: ['EMIT_GAP_CALLSITE_CONFLICT', 'EMIT_CALLSITE_UNREGISTERED', 'Feedback.category', '两侧各说一遍'] } },
+    { id: 'S80-h-callsite-unregistered-bites', note: '调用点按一个登记表里没有的键过闸：运行时必然 500（闸门只认识登记过的格），而门禁如果看不见这一边，一次拼写错误就能带着"全绿"上线', mutate: H_MUTATIONS.plantUnregisteredCallsite, expect: { exit: 1, mustInclude: ['EMIT_CALLSITE_UNREGISTERED', 'Vc160ProbeGhost.state', '键拼错了'] } },
+    // ---- H 第二刀（逐发射点）：`9389610e` 整段并进来时零样本承重 ----
+    { id: 'S81-h-shape-unparseable-record-bites', note: 'record 的分量表括号配不上（截断/合并残留）：这一格承载不了任何对账，必须判红而不是"读不出来就跳过"。这是源码里两次 fail 的第一次，文案与 S82 不同 ⇒ 各留一条', mutate: H_MUTATIONS.brokenRecordShape, expect: { exit: 1, mustInclude: ['EMIT_SHAPE_UNPARSEABLE', 'Vc160ProbeBrokenRecordShape', '分量表读不出来'] } },
+    { id: 'S82-h-shape-unparseable-span-bites', note: '一处 `new X(` 的实参区间到文件尾收不回来：那一处发射的槽位读不出来，不能当作"这一处已经过闸"', mutate: H_MUTATIONS.brokenEmissionSpan, expect: { exit: 1, mustInclude: ['EMIT_SHAPE_UNPARSEABLE', 'Vc160ProbeBrokenEmissionSpan', '实参区间读不出来'] } },
+    { id: 'S83-h-row-no-shape-bites', note: '契约行声明了枚举格而 rest/admin 下没有任何形状是它的子集（视图换形状/改成 Map）：逐构造点那一句在它上面空转，必须点名是哪张行', mutate: H_MUTATIONS.rowShapeRenamed, expect: { exit: 1, mustInclude: ['EMIT_ROW_NO_SHAPE', 'AdminUserRecord', '没有任何 record 的分量集是它的子集'] } },
+    { id: 'S84-h-shape-ambiguous-bites', note: '一枚形状同时是两张契约行的载体：那句"这一处发射的是哪一格的值"没有答案，逐点判据只能空转（按名字猜等于不对账）', mutate: H_MUTATIONS.ambiguousShape, expect: { exit: 1, mustInclude: ['EMIT_SHAPE_AMBIGUOUS', 'Vc160ProbeAmbiguousRow', '同时是'] } },
+    { id: 'S85-h-site-no-gate-bites', note: '同一枚格一处接闸、另一处裸发：第一刀只看"这一格有没有键"，那种分裂全绿（§74.7 登记的那一格）。种探针形状而不是剪真控制器，免得把第一刀的调用点一起剪掉', mutate: H_MUTATIONS.siteWithoutGate, expect: { exit: 1, mustInclude: ['EMIT_SITE_NO_GATE', 'AdminOrderRecord.state', '处发射没有过闸'] } },
+    { id: 'S86-h-gate-not-on-shape-bites', note: '闸调用还在、却不再长在这一行的构造点上（换了构造目标）：值仍原样出去，而"这格有闸"两侧读数全对。与 S85 是同一枚判据的相反半格（missing>0 / total===0），一刀只摘得掉一处', mutate: H_MUTATIONS.gateNotOnShape, expect: { exit: 1, mustInclude: ['EMIT_GATE_NOT_ON_SHAPE', 'AdminStatsOverview.scope', '没有一处落在这一行的发射形状上'] } },
+    // ---- H 第三刀（必发格到场）----
+    { id: 'S87-h-present-not-required-bites', note: '给一枚契约说"可以没有"的格接上到场闸：等于把"这一格可以没有"那句话收回（§76 的 Announcement.publishedAt 正是这一形）', mutate: H_MUTATIONS.presentOnOptionalCell, expect: { exit: 1, mustInclude: ['PRESENT_CELL_NOT_REQUIRED', 'Announcement.publishedAt', '不在 required 清单中'] } },
+    { id: 'S88-h-helper-scan-empty-bites', note: '"按声明体认可空"那枚量具瞎了：它只对红负责，认不出 helper 时"判不了"的面会悄悄长成"看起来没问题"。只能改夹具里那份脚本——现网那批 helper 是真在的', mutate: H_MUTATIONS.nullableHelperScanBlind, expect: { exit: 1, mustInclude: ['PRESENT_HELPER_SCAN_EMPTY', '枚"声明体自承可空"的静态 helper 都没认出来'] } },
+    { id: 'S89-h-present-site-nullable-bites', note: '必发格的槽位上写着自承可空的读法（field(row, …)）：值没到场时 non_null 把整键省掉，响应体自己就违约（§75 那枚 author 空壳）', mutate: H_MUTATIONS.presentSiteNullable, expect: { exit: 1, mustInclude: ['PRESENT_SITE_NULLABLE', 'Announcement.title', '自承可空的读法'] } },
+    // ---- H 第四刀（折算口径三向对账）----
+    { id: 'S90-h-wire-file-missing-bites', note: '折算的单一出处整个没了：三向对账只剩两向。这条夹具必然同时打掉方法对账与服务端 inert 哨兵 ⇒ 三条 ID 一起钉，不许只报"0 项红"', mutate: H_MUTATIONS.deleteWireFile, expect: { exit: 1, mustInclude: ['SCALE_WIRE_FILE_MISSING', 'SCALE_WIRE_METHOD_UNREADABLE', 'SCALE_CUT_INERT', '折算的单一出处读不到'] } },
+    { id: 'S91-h-wire-method-unreadable-bites', note: '发射点按名字调一枚 V2Wire 里没有的方法：代码编得过而量具读不动，那就是量具坏了——必须点名是哪个方法名', mutate: H_MUTATIONS.wireMethodNameGone, expect: { exit: 1, mustInclude: ['SCALE_WIRE_METHOD_UNREADABLE', 'creditBpsRenamed', '读不出那一枚方法的体'] } },
+    { id: 'S92-h-multiplier-mismatch-bites', note: '契约说 ×1000 而 V2Wire 实际乘一万：页面按 ×1000 除回去把 4.5 星发成 45.0。值域闸判得出"越界没有"，判不出"乘的是多少"（§76 那一刀）', mutate: H_MUTATIONS.wireMultiplierDrift, expect: { exit: 1, mustInclude: ['SCALE_MULTIPLIER_MISMATCH', 'Rating.scoreBps', 'movePointRight(4)', '契约 description 声明 ×1000'] } },
+    { id: 'S93-h-inline-conversion-bites', note: '折算没收回单一出处、视图自己又乘一遍：同一枚契约格在两条路上各乘一次时，"两处同不同"没人看得见', mutate: H_MUTATIONS.inlineScaleConversion, expect: { exit: 1, mustInclude: ['SCALE_INLINE_CONVERSION', 'Rating.scoreBps', '自己写着折算算术'] } },
+    { id: 'S94-h-page-divisor-mismatch-bites', note: '服务端与契约都对了而页面除错数：这一格在页面上仍然是错的——所以要拿契约的 ×N 去比页面除数，而不是比"看着合理"', mutate: H_MUTATIONS.pageDivisorDrift, expect: { exit: 1, mustInclude: ['SCALE_PAGE_MISMATCH', 'Course.creditBps', '除的是 1000'] } },
+    { id: 'S95-h-page-scan-empty-bites', note: '页面换了写法，一枚 formatBps 都不认得：除数对账的量具塌了，"页面全部一致"那句就成了空话。这一刀必然连页面侧 inert 一起响 ⇒ 两条 ID 一起钉', mutate: H_MUTATIONS.pageDivideSyntaxGone, expect: { exit: 1, mustInclude: ['SCALE_PAGE_SCAN_EMPTY', 'SCALE_CUT_INERT', 'PAGE_DIVIDE 这个量具塌了', '页面一侧一枚除数都没比对成功'] } },
+    { id: 'S96-h-scale-cut-inert-server-bites', note: 'V2Wire 的方法还在、名字也对，但体里没有 movePoint* ⇒ 服务端一枚都没比对成功。这是"量具的量具"：它与 S95 是同一枚判据的两侧（服务端 / 页面），源码里两次 fail ⇒ 各留一条', mutate: H_MUTATIONS.wireMultiplierUnreadable, expect: { exit: 1, mustInclude: ['SCALE_CUT_INERT', '服务端一侧一枚折算都没比对成功'] } },
+  ]
+  return {
+    samples: samples.filter((sample) => sample.onlyIf !== false),
+    skipped: samples.filter((sample) => sample.onlyIf === false).map((sample) => `－ ${sample.id}：${sample.skipReason}`),
+  }
+}
+
+function runFixture(dir, args) {
+  const res = spawnSync(process.execPath, [SELF_REL, ...args], { cwd: dir, encoding: 'utf8' })
+  return { exit: res.status ?? -1, out: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.replace(/\r\n/g, '\n') }
+}
+
+function selftest(viaFlag) {
+  if (FIXTURE_SUBTREES.some((abs) => !existsSync(abs))) {
+    console.error('[selftest] 探针失效：真实子树不全，夹具无从构建（不要拿缺输入当通过）')
+    process.exit(1)
+  }
+  // 打印是**谁**把自证跑起来的：CI 里两种拼法都收，接线那行到底生效了没有，得能从日志里读出来。
+  console.log(`[selftest] 由 ${viaFlag} 触发（两种拼法等价：--selftest / --self-test）`)
+  const baseline = baselineReadout()
+  const { samples, skipped } = buildSamples(baseline)
+  const root = join(tmpdir(), `fg-contract-selftest-${process.pid}`)
+  const failures = []
+  let ran = 0
+  try {
+    rmSync(root, { recursive: true, force: true })
+    for (const sample of samples) {
+      const dir = join(root, sample.id)
+      const misses = []
+      let mutation = {}
+      let gate = { exit: -1, out: '' }
+      try {
+        buildFixture(dir)
+        mutation = sample.mutate(dir) ?? {}
+        gate = runFixture(dir, [])
+        ran += 1
+        if (gate.exit !== sample.expect.exit) misses.push(`退出码期望 ${sample.expect.exit} 实得 ${gate.exit}`)
+        // 期望里的**规则 ID** 按"这一枚真的响了"来判（精确集合），其余文本按子串判。
+        // 为什么必须分开：`CLIENT_UNBOUND` 是 `CLIENT_UNBOUND_LITERAL` 的前缀 —— 按子串判时，
+        // 兜底那条判据会把断链那条的期望"顺带满足"掉，于是摘掉 CLIENT_UNBOUND 的变异照样全绿
+        // （实测：M23 第一跑 selftest exit=0）。这与 §十五 那族"needle 要带只有那一格才有的形状"同源。
+        const firedRules = new Set([...gate.out.matchAll(/^\s+✗ ([A-Z][A-Z0-9_]{3,}):/gm)].map((m) => m[1]))
+        for (const needle of sample.expect.mustInclude ?? []) {
+          if (RULE_VOCABULARY.has(needle)) {
+            if (!firedRules.has(needle)) {
+              misses.push(`判据 ${needle} 没响（实响 ${[...firedRules].join(', ') || '无一条'}）`)
+            }
+          } else if (!gate.out.includes(needle)) misses.push(`输出缺 ${needle}`)
+        }
+        for (const needle of sample.expect.mustNotInclude ?? []) {
+          if (gate.out.includes(needle)) misses.push(`输出不得出现 ${needle}`)
+        }
+        if (sample.expect.verdict) {
+          const needle = sample.expect.verdict === 'PASS' ? '[check-contract-sync] 通过：' : '[check-contract-sync] 通过但有段未对账'
+          if (!gate.out.includes(needle)) misses.push(`verdict 期望 ${sample.expect.verdict}，未打印对应结论行`)
+        }
+      } catch (error) {
+        // 单条样本自己崩了 ≠ 门禁坏了：记成"探针失效"并继续跑完，分母才可信
+        misses.push(`探针失效：${error.message}`)
+      }
+      const badge = misses.length === 0 ? '✔' : '✘'
+      console.log(`${badge} ${sample.id}｜exit=${gate.exit}｜${JSON.stringify(mutation)}｜${misses.length === 0 ? (sample.expect.mustInclude ?? []).join('/') || 'PASS' : misses.join(' + ')}`)
+      if (misses.length > 0) failures.push({ id: sample.id, note: sample.note, misses, output: gate.out })
+      rmSync(dir, { recursive: true, force: true })
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+  for (const note of skipped) console.log(note)
+  console.log(`[selftest] 分母：${samples.length} 条样本（基线：已实现 ${baseline.backend.coverage?.implemented} / 漂移 ${baseline.responses.drift} / E 比了 ${baseline.responses.compared} 条）｜实跑 ${ran} 条｜未达期望 ${failures.length} 条`)
+  if (ran !== samples.length) {
+    console.error('[selftest] 探针失效：实跑条数与样本数不一致，判绿无效')
+    process.exit(1)
+  }
+  for (const failure of failures) console.error(`[selftest] ${failure.id} 未被判住：${failure.note}\n${failure.output}`)
+  if (failures.length > 0) {
+    console.error(`[selftest] 失败：${failures.length} 条坏样本没被检出 ⇒ 新判据失效`)
+    process.exit(1)
+  }
+  console.log('[selftest] 通过：全部坏样本均被检出')
+}
+
+// 两种拼法等价（CI 里邻居门禁都用带连字符的那一种）。**必须是 argv 的一个完整元素**：
+// 若按 `argv.some(a => a.includes('selftest'))` 来判，`--selftest-typo` 这类拼错的调用也会跑自证，
+// 而调用方拿到的是"跑对了"的退出码 —— 那条负向断言在 mutate-VC-160.mjs 的 C1 里。
+const SELFTEST_FLAGS = ['--selftest', '--self-test']
+const selftestFlag = process.argv.slice(2).find((a) => SELFTEST_FLAGS.includes(a))
+if (selftestFlag) selftest(selftestFlag)
+else main().catch((error) => {
+  console.error(`[check-contract-sync] 异常：${error.stack ?? error.message}`)
   process.exit(1)
 })

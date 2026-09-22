@@ -1,0 +1,160 @@
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/AppData/Local/fg-L7-campus/apps/mini-program[39m
+
+ [32m✓[39m src/v2/password-input-shape.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 215[2mms[22m[39m
+ [32m✓[39m src/package_misc/pages/lottery/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 300[2mms[22m[39m
+ [32m✓[39m src/package_schedule/pages/add/index.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 549[2mms[22m[39m
+   [33m[2m✓[22m[39m package_schedule/add 冲突检测（添加模式）[2m > [22m同天同节次已有课程: 弹冲突确认，用户确认后仍提交 [33m 496[2mms[22m[39m
+ [32m✓[39m src/app.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 459[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter-supplement.spec.ts [2m([22m[2m19 tests[22m[2m)[22m[33m 495[2mms[22m[39m
+   [33m[2m✓[22m[39m useShareCenter 补充路径[2m > [22mconfigValue 为对象时应正确解析配置 [33m 355[2mms[22m[39m
+ [32m✓[39m src/package_errand/pages/errand-detail/index.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 410[2mms[22m[39m
+   [33m[2m✓[22m[39m errand-detail 评价返回刷新（v7-r2 M-1）[2m > [22m首次进入: useLoad 加载详情+评价，重叠的首次 show 因 loading 守卫不重复请求 [33m 402[2mms[22m[39m
+ [32m✓[39m src/package_ai/pages/ai-chat/index.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 434[2mms[22m[39m
+   [33m[2m✓[22m[39m package_ai/ai-chat P1 交互[2m > [22mP1-2: 进入页面展示资源点余额，来源 aiApi.getToken [33m 373[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/HtmlBlock.spec.ts [2m([22m[2m1 test[22m[2m)[22m[33m 399[2mms[22m[39m
+   [33m[2m✓[22m[39m HtmlBlock[2m > [22muses the shared sanitizer for html fallback content [33m 398[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/RichTextBlock.spec.ts [2m([22m[2m1 test[22m[2m)[22m[33m 648[2mms[22m[39m
+   [33m[2m✓[22m[39m RichTextBlock[2m > [22msanitizes rich text before passing it to the platform renderer [33m 647[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/ScheduleTableBlock.spec.ts [2m([22m[2m1 test[22m[2m)[22m[33m 496[2mms[22m[39m
+   [33m[2m✓[22m[39m ScheduleTableBlock[2m > [22mtreats a legacy string weekStart of zero as Sunday-first [33m 495[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/SearchBarBlock.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 426[2mms[22m[39m
+   [33m[2m✓[22m[39m SearchBarBlock[2m > [22mnavigates to the canonical search page by default [33m 421[2mms[22m[39m
+ [32m✓[39m src/v2/pages/secondhand-order/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 151[2mms[22m[39m
+ [32m✓[39m src/v2/pages/school-switch/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 159[2mms[22m[39m
+ [32m✓[39m src/v2/pages/errand-order/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 156[2mms[22m[39m
+ [32m✓[39m src/v2/pages/security/index.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 163[2mms[22m[39m
+ [32m✓[39m src/package_schedule/pages/schedule/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 250[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/ProgressBlocks.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 479[2mms[22m[39m
+   [33m[2m✓[22m[39m progress renderers[2m > [22mshows zero percent when max is zero in a progress bar [33m 438[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/RatingCardBlock.spec.ts [2m([22m[2m1 test[22m[2m)[22m[33m 479[2mms[22m[39m
+   [33m[2m✓[22m[39m RatingCardBlock[2m > [22mfalls back to the default page size for invalid legacy values [33m 478[2mms[22m[39m
+ [32m✓[39m src/components/PostCard-supplement.spec.ts [2m([22m[2m50 tests[22m[2m)[22m[32m 212[2mms[22m[39m
+ [32m✓[39m src/components/components.spec.ts [2m([22m[2m30 tests[22m[2m)[22m[33m 611[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/DynamicNumericSettings.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 877[2mms[22m[39m
+   [33m[2m✓[22m[39m dynamic renderer numeric settings[2m > [22mclamps plate grid columns to a safe positive integer [33m 653[2mms[22m[39m
+ [32m✓[39m src/v2/pages/dm-list/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 102[2mms[22m[39m
+ [32m✓[39m src/v2/pages/settings/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 74[2mms[22m[39m
+ [32m✓[39m src/package_errand/pages/my-orders/index.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 146[2mms[22m[39m
+ [32m✓[39m src/v2/pages/search/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 172[2mms[22m[39m
+ [32m✓[39m src/v2/pages/profile/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 184[2mms[22m[39m
+ [32m✓[39m src/v2/pages/content-detail/index.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 171[2mms[22m[39m
+ [32m✓[39m src/v2/pages/chat/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 174[2mms[22m[39m
+ [32m✓[39m src/utils/rsa.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 126[2mms[22m[39m
+ [32m✓[39m src/v2/pages/publish/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 152[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination-standalone.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/v2/pages/feed/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 155[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 168[2mms[22m[39m
+ [32m✓[39m src/v2/pages/auth/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 160[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 83[2mms[22m[39m
+ [32m✓[39m src/package_cross/pages/square/square.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 145[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 50[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus-supplement.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 308[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 117[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/SignCalendarBlock.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 103[2mms[22m[39m
+ [32m✓[39m src/package_cross/pages/detail/detail-share.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 123[2mms[22m[39m
+ [32m✓[39m src/composables/useRequestCancel.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 253[2mms[22m[39m
+ [32m✓[39m src/components/VotePanel.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 91[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/rsa-supplement.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/composables/useImagePreload-supplement.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 86[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/composables/useLoading.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 58[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/PartyListBlock.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 56[2mms[22m[39m
+ [32m✓[39m src/package_trade/pages/secondhand/order-console.utils.spec.ts [2m([22m[2m31 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration-supplement.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/stores/theme.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/services/api/content-supplement.spec.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/config-build-manifest.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 50[2mms[22m[39m
+ [32m✓[39m src/stores/auth.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/composables/useAnalytics.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/rsa-utils.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/client.spec.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCard.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/services/api/oss.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/pages/chat/offer.utils.spec.ts [2m([22m[2m24 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens-supplement.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/stores/theme-supplement.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts [2m([22m[2m49 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/composables/useToast.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/composables/useRecommend.spec.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts [2m([22m[2m42 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/services/api/auth-di.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/package_ai/pages/ai-chat/markdown.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/services/api/chat.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce-supplement.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand-supplement.spec.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/package_schedule/pages/schedule/today-info.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/services/api/lottery.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/package_trade/pages/secondhand/shared.spec.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/services/api/payment.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/package_cross/pages/publish/publish-form.spec.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/services/api/remind.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/services/api/taskOrder.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/countdown-ticker.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/auxiliary.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/pages/mine/mine-menu.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/remind-route.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useImageLazy.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/package_errand/pages/errand-detail/timeline.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/package_schedule/pages/add/conflict.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/services/api/comment.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/package_trade/pages/party-detail/party-join.utils.spec.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/services/api/exchange.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/clockIn.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/validate.spec.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/auth.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/index.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/core-supplement.spec.ts [2m([22m[2m29 tests[22m[2m)[22m[33m 6699[2mms[22m[39m
+   [33m[2m✓[22m[39m core.ts 补充路径[2m > [22m重试逻辑 (MP-006)[2m > [22m5xx 错误应自动重试（最多3次） [33m 1516[2mms[22m[39m
+   [33m[2m✓[22m[39m core.ts 补充路径[2m > [22m重试逻辑 (MP-006)[2m > [22m重试后成功应返回结果 [33m 513[2mms[22m[39m
+   [33m[2m✓[22m[39m core.ts 补充路径[2m > [22m重试逻辑 (MP-006)[2m > [22m非 ApiError 的网络异常应重试 [33m 1517[2mms[22m[39m
+   [33m[2m✓[22m[39m core.ts 补充路径[2m > [22m并发 401 队列[2m > [22m并发 401 刷新失败时排队请求应收到 null 并抛出 401 [33m 1531[2mms[22m[39m
+   [33m[2m✓[22m[39m core.ts 补充路径[2m > [22m并发 401 队列[2m > [22m并发 401 重试请求 statusCode >= 400 应抛出 ApiError [33m 1517[2mms[22m[39m
+ [32m✓[39m src/package_errand/pages/errand-list/filters.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/social.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/search.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/services/api/reward.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/common.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/eduSystem.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/score.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/collectFolder.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/userLevel-sensitiveWord.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/package_errand/pages/errand-detail/evidence.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/inform.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/admire.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useImagePreload.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/utils/ossImage.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/composables.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/package_misc/pages/verify/verify-upload.utils.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/pages/dynamic/renderers/ClockInCalendarBlock.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/activity-state.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/pageBuilder.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/package_trade/pages/secondhand/finance-detail.utils.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/pages/user-home/request-generation.utils.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m135 passed[39m[22m[90m (135)[39m
+[2m      Tests [22m [1m[32m1253 passed[39m[22m[90m (1253)[39m
+[2m   Start at [22m 06:00:30
+[2m   Duration [22m 9.73s[2m (transform 10.16s, setup 0ms, collect 18.94s, tests 18.84s, environment 127.56s, prepare 17.47s)[22m
+

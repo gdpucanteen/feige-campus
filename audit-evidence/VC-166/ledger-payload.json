@@ -1,0 +1,38 @@
+{
+  "_说明": "L7 第二张卡的入账载荷（8人并行执行文档 §3.3：附录 D-1/D-2 只有 L1 能写）。与 VC-160 的载荷分文件放，便于分别入账。",
+  "_运行时": {
+    "node": "v22.18.0",
+    "仓库": "feige-campus",
+    "树": "C:/Users/Admin/AppData/Local/fg-L7-campus（隔离工作树，分支 qoder/L7-0921）",
+    "基线HEAD": "234e3f5b",
+    "写域": "packages/api-contract/** —— 未碰 apps/**（VC-164 在途冲突）、未碰 scripts/v2/*（L8）、未碰任何 package.json 与 .github/**（L1）"
+  },
+  "d1Rows": [
+    {
+      "卡号": "VC-166",
+      "负责人": "L7/qoder-l7",
+      "状态": "自验过（PM签核待）",
+      "提交号": "见 qoder/L7-0921 上 test(契约生成物) 那笔",
+      "失败用例": "audit-evidence/VC-166/prove-generated-blind.mjs + probe-output.txt：注入 nickname→nickName 漂移后，老套件 contract.spec.ts 34/34 全绿（洞成立），新门禁 generated-sync.spec.ts 1 failed/2 passed（判据咬住），还原后 3/3 绿（不误伤），sha256 还原一致；prove-coverage-bites.mjs + coverage-bites-probe.txt：改掉一个契约路由键 ⇒ 红在分母用例、打印\"只覆盖 87/88\"并点名该键；prove-env-guard.mjs + env-guard-probe.txt：把 CLI 指向不存在的文件 ⇒ exit=1 且报\"环境没装好\"、未被误报成契约漂移（三条判据各自都有变异检验）",
+      "真实依赖复验": "跑仓库自带的真 CLI（node_modules/openapi-typescript/bin/cli.js，经 process.execPath）对真 openapi.yaml 生成真产物：116 操作 / 88 路径 → schema.d.ts 7468 行；分母断言为\"两侧各自覆盖契约里全部 88 条路径\"（只从契约侧数，不数生成物里的斜杠键个数）",
+      "兼容/性能证据": "execution.md §七（消费方按真实 import 点实测：全部在 apps/admin/src/v2/**，V1 零命中；与 check-contract-sync 的 yaml↔Java 段互补，本次补的是 yaml↔生成TS 这段空白；eol 归一 ⇒ Windows/Linux 同结论）",
+      "回滚提交": "删 packages/api-contract/tests/generated-sync.spec.ts + audit-evidence/VC-166/ 即回到今天状态，不留悬空引用；被这条挡住时的正确动作是 pnpm -C packages/api-contract api:generate 并把生成物一并提交，不是 it.skip",
+      "PM签名/日期": ""
+    }
+  ],
+  "d2Rows": [
+    {
+      "新卡号": "VC-166",
+      "发现来源": "L7 Task 5（OpenAPI 面）：追「api:check 为什么没人调」时实测",
+      "风险": "🔴 高：`generated/typescript/schema.d.ts` 是提交进仓库、客户端直接 import 的合约本体，而 CI 只做 `pnpm api:generate`（runner 内重生成）→ type-check → test，从不 diff 提交物；`api:check` 全仓零调用方且因缺 .gitattributes 在 Windows 上干净树也报红（实测 exit 1）。结果：契约属性改名后老 34 条用例与 tsc 全绿，客户端按过期类型编译",
+      "建议阶段": "本轮已关闭（自验过，待 PM 签核）；新增 packages/api-contract/tests/generated-sync.spec.ts，接在 CI 已跑的 pnpm test 上，未改 CI 与任何 package.json"
+    },
+    {
+      "新卡号": "VC-167",
+      "发现来源": "VC-166 同族清扫：`git ls-files | grep -E \"(generated|dist)/\"` 归并后全仓只剩两个提交进仓库的派生物根",
+      "风险": "🟡 中：`packages/i18n/dist`（**50 个提交进仓库的文件**）与 `packages/api-contract/generated` 完全同构 —— 源码改了、dist 没重生成，就是一份被 import 的过期产物，而 campus 没有任何 `check:generated` 类总门禁。主树当前那 168 个在途改动里就含 9 个 `packages/i18n/dist/**`（CRLF 噪声，见 VC-163），说明它确实在被人手改/被构建改",
+      "建议阶段": "下一轮 · 归 L5/L1（`packages/i18n` 不在 L7 写域）：先实测它的生成命令与真实 import 点，再照本卡形状加一条 eol 归一的同步断言"
+    }
+  ],
+  "_L7本轮小结": "两张卡关闭（VC-160 契约门禁空输入判据 / VC-166 生成物同步判据），两卡都已并入 campus 主树 71d741e5（分支提交 f424034c）并全套复跑；登记 8 项交 L1 入账：VC-161 门禁假绿同族 / VC-162 CI 缺 install / VC-163 缺 .gitattributes / VC-164 写域（本轮复核已放开，转为 VC-169）/ VC-165 合并冲突（已在本分支解掉）/ VC-167 i18n dist 同款漂移 / VC-168 eslint 覆盖边界 / VC-169 本人改密前端接线。Task 5 的 PaymentCallbackAdapter（server-v2 全仓 0 命中，依赖 L6 的 money 端口形状）与 P2 跨域 E2E（无 mini-program e2e 面、无真机）仍未推进，原因与前置见 audit-evidence/VC-160/exceptions.md。"
+}

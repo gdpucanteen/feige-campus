@@ -1,0 +1,147 @@
+[check-contract-sync] 契约 116 个操作 / 88 条路径
+[check-contract-sync] A 前端：32 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
+  · POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
+  · POST /api/v2/callbacks/tianque/pay —— 供应商回调：只能由天阙调用，前端不得调用；**但后端也没有该路由的 handler**，存在性由 B2 判（当前登记为未实现）
+  · POST /api/v2/ai/conversations/{id}/messages —— SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定；后端存在性由 B2 判，当前无实现
+  · GET /api/v2/ws/chat —— WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；**后端处理器另有 B2 检查，本条不是它的存在性证据**（当前无实现，见 BACKEND_MISSING_WITH_REASON）
+  · GET /api/v2/sse/remind —— SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端；后端存在性由 B2 判，当前无实现
+[check-contract-sync] A 未解析：8 处（上限 8）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/client.ts:454 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:819 GET <path>
+  · apps/admin/src/v2/api/client.ts:824 GET <path>
+  · apps/admin/src/v2/api/client.ts:831 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
+[check-contract-sync] A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）
+  ★ apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages（A 的绑定与 B 的覆盖判定都不含它）
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
+[check-contract-sync] B2 后端存在性：分母=契约 116 个操作（不看前端调不调）、无处理器 4 条、棘轮上限 4
+  · POST /api/v2/callbacks/tianque/pay —— PaymentCallbackController 只映射 /wechat/pay，天阙无 handler（真打过来是 404，不是 503）；渠道侧是否还接天阙属产品口径，GAP-DISPATCH B-4
+  · POST /api/v2/ai/conversations/{id}/messages —— V2AiController 只有 POST /conversations 与 GET /usage，SSE 取帧未接；AI 网关本身还是 UnconfiguredAiGatewayAdapter（GAP-DISPATCH B-1）
+  · GET /api/v2/ws/chat —— server-v2 全仓无 WebSocketHandler/握手拦截器（feige-web/pom.xml 只带了 starter 依赖）；私信实时链路 = 主文档附录 C Task P0-4，缺口与判据见 docs/architecture-v2/GAP-DISPATCH-2026-09-21.md B-2
+  · GET /api/v2/sse/remind —— 无 SseEmitter 端点，且 reminder.due 事件除枚举声明外零发布者；同属 GAP-DISPATCH B-2
+[check-contract-sync] C 线格式：OK —— 44 个 Java 文件、151 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）
+[check-contract-sync] D 未对账：5 条（52+5=57）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:249）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:257）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
+[check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）
+  · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
+  · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+  · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 26 枚、有调用点 40 枚、过闸 26 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 51 条（分量集⊆行属性集）⇒ 格×构造点 33 项判定，裸发 0 项
+[check-contract-sync]   必发格到场：接闸 15 处、原生类型 5 处（不可能发 null）、自承可空而必发 0 处、判不了 56 处（判不了不算通过）、定位不到构造点 0 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 16 枚：boolField, decisionReason, domainOf, emitOrOmit, field, instant, integer, longField, mapState, parseCursor, requireAmount, requireBizType, requireKeyword, requireState, requireVerification, toView（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 5 枚（判不了不算通过）
+[check-contract-sync]   （另有 56 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
+---
+[check-contract-sync] 契约 116 个操作 / 88 条路径
+[check-contract-sync] A 前端：32 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
+  · POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
+  · POST /api/v2/callbacks/tianque/pay —— 供应商回调：只能由天阙调用，前端不得调用；**但后端也没有该路由的 handler**，存在性由 B2 判（当前登记为未实现）
+  · POST /api/v2/ai/conversations/{id}/messages —— SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定；后端存在性由 B2 判，当前无实现
+  · GET /api/v2/ws/chat —— WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；**后端处理器另有 B2 检查，本条不是它的存在性证据**（当前无实现，见 BACKEND_MISSING_WITH_REASON）
+  · GET /api/v2/sse/remind —— SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端；后端存在性由 B2 判，当前无实现
+[check-contract-sync] A 未解析：8 处（上限 8）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/client.ts:454 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:819 GET <path>
+  · apps/admin/src/v2/api/client.ts:824 GET <path>
+  · apps/admin/src/v2/api/client.ts:831 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
+[check-contract-sync] A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）
+  ★ apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages（A 的绑定与 B 的覆盖判定都不含它）
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
+[check-contract-sync] B2 后端存在性：分母=契约 116 个操作（不看前端调不调）、无处理器 4 条、棘轮上限 4
+  · POST /api/v2/callbacks/tianque/pay —— PaymentCallbackController 只映射 /wechat/pay，天阙无 handler（真打过来是 404，不是 503）；渠道侧是否还接天阙属产品口径，GAP-DISPATCH B-4
+  · POST /api/v2/ai/conversations/{id}/messages —— V2AiController 只有 POST /conversations 与 GET /usage，SSE 取帧未接；AI 网关本身还是 UnconfiguredAiGatewayAdapter（GAP-DISPATCH B-1）
+  · GET /api/v2/ws/chat —— server-v2 全仓无 WebSocketHandler/握手拦截器（feige-web/pom.xml 只带了 starter 依赖）；私信实时链路 = 主文档附录 C Task P0-4，缺口与判据见 docs/architecture-v2/GAP-DISPATCH-2026-09-21.md B-2
+  · GET /api/v2/sse/remind —— 无 SseEmitter 端点，且 reminder.due 事件除枚举声明外零发布者；同属 GAP-DISPATCH B-2
+[check-contract-sync] C 线格式：OK —— 44 个 Java 文件、151 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）
+[check-contract-sync] D 未对账：5 条（52+5=57）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:249）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:257）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
+[check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）
+  · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
+  · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+  · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 26 枚、有调用点 40 枚、过闸 26 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 51 条（分量集⊆行属性集）⇒ 格×构造点 33 项判定，裸发 0 项
+[check-contract-sync]   必发格到场：接闸 15 处、原生类型 5 处（不可能发 null）、自承可空而必发 0 处、判不了 56 处（判不了不算通过）、定位不到构造点 0 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 16 枚：boolField, decisionReason, domainOf, emitOrOmit, field, instant, integer, longField, mapState, parseCursor, requireAmount, requireBizType, requireKeyword, requireState, requireVerification, toView（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 5 枚（判不了不算通过）
+[check-contract-sync]   （另有 56 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
+---
+[check-contract-sync] 契约 116 个操作 / 88 条路径
+[check-contract-sync] A 前端：32 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
+  · POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
+  · POST /api/v2/callbacks/tianque/pay —— 供应商回调：只能由天阙调用，前端不得调用；**但后端也没有该路由的 handler**，存在性由 B2 判（当前登记为未实现）
+  · POST /api/v2/ai/conversations/{id}/messages —— SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定；后端存在性由 B2 判，当前无实现
+  · GET /api/v2/ws/chat —— WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；**后端处理器另有 B2 检查，本条不是它的存在性证据**（当前无实现，见 BACKEND_MISSING_WITH_REASON）
+  · GET /api/v2/sse/remind —— SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端；后端存在性由 B2 判，当前无实现
+[check-contract-sync] A 未解析：8 处（上限 8）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/client.ts:454 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:819 GET <path>
+  · apps/admin/src/v2/api/client.ts:824 GET <path>
+  · apps/admin/src/v2/api/client.ts:831 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
+[check-contract-sync] A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是"只给路径不给动词"的盲区）
+  ★ apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages（A 的绑定与 B 的覆盖判定都不含它）
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
+[check-contract-sync] B2 后端存在性：分母=契约 116 个操作（不看前端调不调）、无处理器 4 条、棘轮上限 4
+  · POST /api/v2/callbacks/tianque/pay —— PaymentCallbackController 只映射 /wechat/pay，天阙无 handler（真打过来是 404，不是 503）；渠道侧是否还接天阙属产品口径，GAP-DISPATCH B-4
+  · POST /api/v2/ai/conversations/{id}/messages —— V2AiController 只有 POST /conversations 与 GET /usage，SSE 取帧未接；AI 网关本身还是 UnconfiguredAiGatewayAdapter（GAP-DISPATCH B-1）
+  · GET /api/v2/ws/chat —— server-v2 全仓无 WebSocketHandler/握手拦截器（feige-web/pom.xml 只带了 starter 依赖）；私信实时链路 = 主文档附录 C Task P0-4，缺口与判据见 docs/architecture-v2/GAP-DISPATCH-2026-09-21.md B-2
+  · GET /api/v2/sse/remind —— 无 SseEmitter 端点，且 reminder.due 事件除枚举声明外零发布者；同属 GAP-DISPATCH B-2
+[check-contract-sync] C 线格式：OK —— 44 个 Java 文件、151 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（144 个记录、77 个 handler）
+[check-contract-sync] D 未对账：5 条（52+5=57）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:249）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:257）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
+[check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）
+  · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
+  · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+  · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组
+[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 14 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 5 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 112 个（GET/POST/PUT/PATCH/DELETE）
+[check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 26 枚、有调用点 40 枚、过闸 26 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记"根本不发" 2 枚（前端 field 缺口在册 10 条）
+[check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 51 条（分量集⊆行属性集）⇒ 格×构造点 33 项判定，裸发 0 项
+[check-contract-sync]   必发格到场：接闸 15 处、原生类型 5 处（不可能发 null）、自承可空而必发 0 处、判不了 56 处（判不了不算通过）、定位不到构造点 0 枚（这一枚今天没人判）
+[check-contract-sync]   按声明体认可空的 helper 16 枚：boolField, decisionReason, domainOf, emitOrOmit, field, instant, integer, longField, mapState, parseCursor, requireAmount, requireBizType, requireKeyword, requireState, requireVerification, toView（必发格里由它们供值 0 处）
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 5 枚（判不了不算通过）
+[check-contract-sync]   （另有 56 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）
+---

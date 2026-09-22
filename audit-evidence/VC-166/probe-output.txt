@@ -1,0 +1,13 @@
+[probe] Node v22.18.0｜树 C:\Users\Admin\AppData\Local\fg-L7-campus｜备份 sha bb56be157bd4e39d｜门禁是否在位：是
+[probe] 已注入漂移：ProfileUpdateRequest.nickname → nickName（契约改了、提交物没重生成）
+
+⓪ 重新生成 vs 提交物：🔴 已经不一致 ⇒ 漂移真实存在
+① 老套件 contract.spec.ts：exit=0 Test Files  1 passed (1) ｜ Tests  34 passed (34)
+   ⇒ 🔴 全绿 —— 客户端正按过期类型编译，而它在 CI 里判过
+② 新门禁 generated-sync.spec.ts：exit=1 Test Files  1 failed (1) ｜ Tests  1 failed | 2 passed (3)
+   ⇒ ✔ 判住，且给出差异行号 + 修复命令
+③ openapi-typescript --check（现成工具，全仓零调用方）：exit=1
+    ✘  Generated types are not up-to-date!
+
+[probe] 还原校验：sha256 一致 ✔
+[probe] 还原后复跑新门禁：exit=0 Test Files  1 passed (1) ｜ Tests  3 passed (3) ⇒ 绿（干净树上不误伤）

@@ -1,0 +1,307 @@
+# VC-160 变异检验（判据 2）· 全量 89 项 = 1 加载证明（L0）+ 1 CLI 别名判据（C1）+ 87 条变异（M1–M87）
+#
+# 这一份是**串行分批**跑出来的，不是一趟全量的原件，所以逐批把来源写清楚，别把它当成"一趟 89 项"。
+# 为什么要分批：单条变异要把整套 selftest 重跑一遍，一趟全量要几十分钟（本轮实测速度写在下一段注里，
+#   不由本脚本估 —— 每项耗时随样本数而变，写死的秒数每一轮都会变成假读数）；
+#   后台跑过两回都被外部在 10 分钟上限处掐掉（子进程还活着但收尾 echo 没执行到）⇒ 拿不到可靠收尾。
+# 为什么分批是安全的：本探针会**就地改写** scripts/v2/check-contract-sync.mjs 再还原，两趟并跑必然互相踩。
+#   这一条是机器判据 —— pid 锁（拒绝第二个起跑者）+ 退出前还原 + 开跑前 87 枚锚点体检。
+# 基线：跑在已提交的 4487d61d（门禁 sha 前 10 1bddf3ec24）。开跑前与每批之间 `git status --porcelain` 现跑为空；跑完复核还原（sha 一致、grep -c 'if (false) fail'=0、87 枚锚点体检每批各重跑一次）。
+# 批次：C1 单独一趟 + M1–M87 分 9 批（b1…b5=M1–M50、b6=M51–M58、b7=M59–M68、b8=M69–M78、b9=M79–M87），逐批实测 72/394/401/420/429/427/353/402/380/357 秒，合计 4,035 秒 ≈ 67 分钟。
+# M71–M87 是第七次并入（facae941 → 4487d61d）带来的 17 条新反向对照（15 枚零样本判据里 EMIT_SHAPE_UNPARSEABLE、SCALE_CUT_INERT 各两处 fail ⇒ 按每处一刀配成 17）。M1–M70 本轮在同一基线上重跑，不沿用上一轮 2b5fee99 的读数 —— 那 10 批之后门禁自己又改了 234 行（样本 80→96 + 常量块搬家），而期望失效样本集合是逐条精确断言，跨基线拼接会读成假绿。
+# 每批结尾各有一条 [mutate] 还原校验：sha256 一致 与 还原后 selftest exit=0 ⇒ 该批没把门禁留在变异态。
+# 每批的分母行都直接写着"本轮 N 项｜全量 87 条"，没跑的那部分不算数。
+
+# ===== 批次 1／10（本轮 2 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=C1 只跑 0 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ C1-cli-alias｜别名触发 exit=0／拼错不触发 exit=0／摘掉别名后不触发（三条都成立）
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：2 项（1 加载证明 + 1 CLI 别名判据 + 0 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 2／10（本轮 11 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M1,M2,M3,M4,M5,M6,M7,M8,M9,M10 只跑 10 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M1-coverage-lost-becomes-skip｜selftest exit=1｜预期失效样本 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted｜实报 S2-backend-unwired,S3-unwired-with-e-slack,S5-shape-root-deleted／跳过 S8-response-ratchet-bites
+      ✘ S2-backend-unwired｜exit=0｜{"摘除带注解的文件":29}｜退出码期望 1 实得 0 + 判据 BACKEND_COVERAGE_LOST 没响（实响 无一条）
+      ✘ S3-unwired-with-e-slack｜exit=0｜{"摘除带注解的文件":29,"RESPONSE_DRIFT_MAXIMUM":2}｜退出码期望 1 实得 0 + 判据 BACKEND_COVERAGE_LOST 没响（实响 无一条） + 输出不得出现 [check-contract-sync] 通过
+      ✘ S5-shape-root-deleted｜exit=0｜{"删除":"server-v2/feige-web/src/main/java/com/feige/v2/web"}｜退出码期望 1 实得 0 + 判据 BACKEND_COVERAGE_LOST 没响（实响 无一条）
+✔ M2-shape-scan-lost-disabled｜selftest exit=1｜预期失效样本 S4-shape-root-moved｜实报 S4-shape-root-moved／跳过 S8-response-ratchet-bites
+      ✘ S4-shape-root-moved｜exit=1｜{"交付层包改名":"com.feige.v2.web → com.feige.v2.rest"}｜判据 SHAPE_SCAN_LOST 没响（实响 EMIT_REGISTRY_MISSING）
+✔ M3-empty-input-ratchet-advice｜selftest exit=1｜预期失效样本 S10-greenfield-skip｜实报 S10-greenfield-skip／跳过 S8-response-ratchet-bites
+      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + 输出不得出现 STALE_ALLOWLIST + 输出不得出现 请把 RESPONSE_DRIFT_MAXIMUM 同步改小 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
+✔ M4-zero-compare-prints-ok｜selftest exit=1｜预期失效样本 S10-greenfield-skip｜实报 S10-greenfield-skip／跳过 S8-response-ratchet-bites
+      ✘ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜输出缺 E 响应体字段：SKIP
+✔ M5-stray-diagnosis-gone｜selftest exit=1｜预期失效样本 S4-shape-root-moved｜实报 S4-shape-root-moved／跳过 S8-response-ratchet-bites
+      ✘ S4-shape-root-moved｜exit=1｜{"交付层包改名":"com.feige.v2.web → com.feige.v2.rest"}｜输出缺 包路径漂移
+✔ M6-blind-spots-stop-being-named｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named／跳过 S8-response-ratchet-bites
+      ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 apps/admin/src/v2/api/client.ts:454 GET <this.path>
+✔ M7-e-denominator-check-lost｜selftest exit=1｜预期失效样本 S1-pristine,S13-blind-spots-named｜实报 S1-pristine,S13-blind-spots-named／跳过 S8-response-ratchet-bites
+      ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + 输出不得出现 RESPONSE_DENOMINATOR_BROKEN + verdict 期望 PASS，未打印对应结论行
+      ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 DENOMINATOR_BROKEN
+✔ M8-c-status-decoupled-from-hits｜selftest exit=1｜预期失效样本 S15-wire-drift-bites｜实报 S15-wire-drift-bites／跳过 S8-response-ratchet-bites
+      ✘ S15-wire-drift-bites｜exit=1｜{"种入线格式漂移":"WireDriftProbeRecord(long tenantId, …)"}｜输出缺 C 线格式：不 OK
+✔ M9-descriptor-star-listing-gone｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named／跳过 S8-response-ratchet-bites
+      ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId)
+✔ M10-b2-unbacked-loop-gone｜selftest exit=1｜预期失效样本 S19-b2-unregistered-bites｜预期退出分母 S18-b2-ceiling-bites｜实报 S19-b2-unregistered-bites／跳过 S8-response-ratchet-bites,S18-b2-ceiling-bites
+      ✘ S19-b2-unregistered-bites｜exit=0｜{"删掉B2登记":"BACKEND_MISSING_WITH_REASON['GET /api/v2/ws/chat']"}｜退出码期望 1 实得 0 + 判据 CONTRACT_UNBACKED 没响（实响 无一条）
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：11 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 10 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 3／10（本轮 11 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M11,M12,M13,M14,M15,M16,M17,M18,M19,M20 只跑 10 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M11-b2-stale-loop-gone｜selftest exit=1｜预期失效样本 S20-b2-stale-registration-bites｜实报 S20-b2-stale-registration-bites／跳过 S8-response-ratchet-bites
+      ✘ S20-b2-stale-registration-bites｜exit=0｜{"种入过期B2登记":"['GET /api/v2/__probe-not-in-contract__']"}｜退出码期望 1 实得 0 + 判据 STALE_ALLOWLIST 没响（实响 无一条） + 输出缺 __probe-not-in-contract__
+✔ M12-registration-naming-gone｜selftest exit=1｜预期失效样本 S13-blind-spots-named｜实报 S13-blind-spots-named／跳过 S8-response-ratchet-bites
+      ✘ S13-blind-spots-named｜exit=0｜{}｜输出缺 POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）
+✔ M13-b-gap-naming-gone｜selftest exit=1｜预期失效样本 S21-inuse-unbacked-bites｜实报 S21-inuse-unbacked-bites／跳过 S8-response-ratchet-bites
+      ✘ S21-inuse-unbacked-bites｜exit=1｜{"种入前端在调而后端缺失":"apiClient.get('/api/v2/ws/chat')"}｜输出缺 B 缺口：前端在调而后端未实现 1 条：GET /api/v2/ws/chat
+✔ M14-f-domain-pair-loop-gone｜selftest exit=1｜预期失效样本 S22-f-domain-drift-bites,S23-f-array-missing-bites,S30-f-enum-renamed-bites｜实报 S1-pristine,S10-greenfield-skip,S13-blind-spots-named,S22-f-domain-drift-bites,S23-f-array-missing-bites,S30-f-enum-renamed-bites／跳过 S8-response-ratchet-bites｜顺带塌掉（已登记 collateral）S1-pristine,S10-greenfield-skip,S13-blind-spots-named
+      ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + verdict 期望 PASS，未打印对应结论行
+      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
+      ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1
+      ✘ S22-f-domain-drift-bites｜exit=1｜{"打乱前端下拉顺序":"CONTENT_STATE_DOMAIN"}｜判据 STATE_DOMAIN_DRIFT 没响（实响 STATE_DOMAIN_COVERAGE_REGRESSION） + 输出缺 CONTENT_STATE_DOMAIN + 输出缺 契约：DRAFT, UNDER_REVIEW + 输出缺 前端：UNDER_REVIEW, DRAFT
+      ✘ S23-f-array-missing-bites｜exit=1｜{"摘掉两枚下拉数组":"CONTENT_STATE_DOMAIN + ANNOUNCEMENT_STATE_DOMAIN"}｜判据 STATE_DOMAIN_ARRAY_MISSING 没响（实响 STATE_DOMAIN_COVERAGE_REGRESSION） + 输出缺 CONTENT_STATE_DOMAIN + 输出缺 ANNOUNCEMENT_STATE_DOMAIN
+      ✘ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜判据 STATE_ENUM_MISSING 没响（实响 STATE_DOMAIN_SIDE_DRIFT, STATE_ENUM_UNPAIRED, STATE_ENUM_PAIR_STALE, STATE_DOMAIN_COVERAGE_REGRESSION）
+✔ M15-f-source-missing-guard-gone｜selftest exit=1｜预期失效样本 S24-f-source-missing-bites｜实报 S24-f-source-missing-bites／跳过 S8-response-ratchet-bites
+      ✘ S24-f-source-missing-bites｜exit=0｜{"删除前端值域文件":"apps/admin/src/v2/views/shared/format.ts"}｜退出码期望 1 实得 0 + 输出缺 STATE_DOMAIN_SOURCE_MISSING
+✔ M16-f-param-pair-loop-gone｜selftest exit=1｜预期失效样本 S28-f-side-drift-bites,S29-f-side-missing-bites,S30-f-enum-renamed-bites｜实报 S1-pristine,S10-greenfield-skip,S13-blind-spots-named,S28-f-side-drift-bites,S29-f-side-missing-bites,S30-f-enum-renamed-bites,S32-f-dangling-ref-bites／跳过 S8-response-ratchet-bites｜顺带塌掉（已登记 collateral）S1-pristine,S10-greenfield-skip,S13-blind-spots-named,S32-f-dangling-ref-bites
+      ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + verdict 期望 PASS，未打印对应结论行
+      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
+      ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1
+      ✘ S28-f-side-drift-bites｜exit=1｜{"筛选侧与响应侧分家":"GET /api/v2/admin/contents#state → AdminAuditFilterState"}｜判据 STATE_DOMAIN_SIDE_DRIFT 没响（实响 STATE_DOMAIN_COVERAGE_REGRESSION） + 输出缺 GET /api/v2/admin/contents#state + 输出缺 AdminContentState
+      ✘ S29-f-side-missing-bites｜exit=1｜{"筛选侧失去取值域":"GET /api/v2/admin/contents#state"}｜判据 STATE_DOMAIN_SIDE_MISSING 没响（实响 STATE_DOMAIN_COVERAGE_REGRESSION） + 输出缺 GET /api/v2/admin/contents#state
+      ✘ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜判据 STATE_DOMAIN_SIDE_DRIFT 没响（实响 STATE_ENUM_MISSING, STATE_ENUM_UNPAIRED, STATE_ENUM_PAIR_STALE, STATE_DOMAIN_COVERAGE_REGRESSION）
+      ✘ S32-f-dangling-ref-bites｜exit=1｜{"枚举声明改名而引用不动":"AdminPageState（$ref 残留 2 处）"}｜判据 STATE_DOMAIN_UNRESOLVABLE 没响（实响 STATE_ENUM_MISSING, STATE_ENUM_PAIR_STALE, STATE_DOMAIN_COVERAGE_REGRESSION, EMIT_CELL_STALE） + 输出缺 /api/v2/admin/pages#state
+✔ M17-f-derived-param-loop-gone｜selftest exit=1｜预期失效样本 S25-f-param-unregistered-bites｜实报 S25-f-param-unregistered-bites／跳过 S8-response-ratchet-bites
+      ✘ S25-f-param-unregistered-bites｜exit=1｜{"新注册一条带 state 的管理端路由":"GET /api/v2/admin/courses"}｜判据 STATE_PARAM_UNREGISTERED 没响（实响 QUERY_PARAM_NOT_DECLARED）
+✔ M18-f-registered-param-loop-gone｜selftest exit=1｜预期失效样本 S27-f-param-stale-bites｜实报 S27-f-param-stale-bites／跳过 S8-response-ratchet-bites
+      ✘ S27-f-param-stale-bites｜exit=1｜{"摘掉已登记路由的 state 参数":"GET /api/v2/admin/contents"}｜判据 STATE_PARAM_STALE 没响（实响 STATE_DOMAIN_SIDE_MISSING, QUERY_PARAM_UNDOCUMENTED）
+✔ M19-f-derived-enum-loop-gone｜selftest exit=1｜预期失效样本 S26-f-enum-unpaired-bites,S30-f-enum-renamed-bites｜实报 S26-f-enum-unpaired-bites,S30-f-enum-renamed-bites／跳过 S8-response-ratchet-bites
+      ✘ S26-f-enum-unpaired-bites｜exit=0｜{"新增未配对枚举":"AdminProbeState"}｜退出码期望 1 实得 0 + 判据 STATE_ENUM_UNPAIRED 没响（实响 无一条） + 输出缺 AdminProbeState
+      ✘ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜判据 STATE_ENUM_UNPAIRED 没响（实响 STATE_ENUM_MISSING, STATE_DOMAIN_SIDE_DRIFT, STATE_ENUM_PAIR_STALE, STATE_DOMAIN_COVERAGE_REGRESSION）
+✔ M20-f-paired-enum-loop-gone｜selftest exit=1｜预期失效样本 S30-f-enum-renamed-bites｜实报 S30-f-enum-renamed-bites／跳过 S8-response-ratchet-bites
+      ✘ S30-f-enum-renamed-bites｜exit=1｜{"契约枚名整体改掉":"AdminPageState → AdminPageRenamedState（3 处）"}｜判据 STATE_ENUM_PAIR_STALE 没响（实响 STATE_ENUM_MISSING, STATE_DOMAIN_SIDE_DRIFT, STATE_ENUM_UNPAIRED, STATE_DOMAIN_COVERAGE_REGRESSION）
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：11 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 10 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 4／10（本轮 11 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M21,M22,M23,M24,M25,M26,M27,M28,M29,M30 只跑 10 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M21-f-subset-loop-gone｜selftest exit=1｜预期失效样本 S31-f-subset-extra-value-bites｜实报 S1-pristine,S10-greenfield-skip,S13-blind-spots-named,S31-f-subset-extra-value-bites／跳过 S8-response-ratchet-bites｜顺带塌掉（已登记 collateral）S1-pristine,S10-greenfield-skip,S13-blind-spots-named
+      ✘ S1-pristine｜exit=1｜{}｜退出码期望 0 实得 1 + 输出不得出现 ✗ + verdict 期望 PASS，未打印对应结论行
+      ✘ S10-greenfield-skip｜exit=1｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜退出码期望 0 实得 1 + verdict 期望 PASS_WITH_SKIP，未打印对应结论行
+      ✘ S13-blind-spots-named｜exit=1｜{}｜退出码期望 0 实得 1
+      ✘ S31-f-subset-extra-value-bites｜exit=1｜{"响应侧多出一格":"AuditLog.state += PROBE_EXTRA"}｜判据 STATE_DOMAIN_SIDE_DRIFT 没响（实响 STATE_DOMAIN_COVERAGE_REGRESSION, EMIT_DOMAIN_DRIFT） + 输出缺 与登记不符
+✔ M22-f-unresolvable-ref-guard-gone｜selftest exit=1｜预期失效样本 S32-f-dangling-ref-bites｜实报 S32-f-dangling-ref-bites／跳过 S8-response-ratchet-bites
+      ✘ S32-f-dangling-ref-bites｜exit=1｜{"枚举声明改名而引用不动":"AdminPageState（$ref 残留 2 处）"}｜判据 STATE_DOMAIN_UNRESOLVABLE 没响（实响 STATE_ENUM_MISSING, STATE_DOMAIN_SIDE_MISSING, STATE_ENUM_PAIR_STALE, STATE_DOMAIN_COVERAGE_REGRESSION, EMIT_CELL_STALE）
+✔ M23-client-unbound-gone｜selftest exit=1｜预期失效样本 S33-client-unbound-bites｜实报 S33-client-unbound-bites／跳过 S8-response-ratchet-bites
+      ✘ S33-client-unbound-bites｜exit=1｜{"种入契约外调用":"vc160ProbeUnbound"}｜判据 CLIENT_UNBOUND 没响（实响 CLIENT_UNBOUND_LITERAL）
+✔ M24-client-verb-mismatch-gone｜selftest exit=1｜预期失效样本 S34-client-verb-mismatch-bites｜实报 S34-client-verb-mismatch-bites／跳过 S8-response-ratchet-bites
+      ✘ S34-client-verb-mismatch-bites｜exit=0｜{"种入动词不匹配的调用":"vc160ProbeWrongVerb"}｜退出码期望 1 实得 0 + 判据 CLIENT_METHOD_MISMATCH 没响（实响 无一条） + 输出缺 /api/v2/admin/contents
+✔ M25-client-literal-guard-gone｜selftest exit=1｜预期失效样本 S35-client-offcontract-literal-bites｜实报 S35-client-offcontract-literal-bites／跳过 S8-response-ratchet-bites
+      ✘ S35-client-offcontract-literal-bites｜exit=0｜{"种入契约外路径字面量（非调用位）":"VC160_PROBE_LITERAL_PATHS"}｜退出码期望 1 实得 0 + 判据 CLIENT_UNBOUND_LITERAL 没响（实响 无一条） + 输出缺 /api/v2/vc160-probe-literal
+✔ M26-backend-unparseable-gone｜selftest exit=1｜预期失效样本 S39-backend-unparseable-bites｜实报 S39-backend-unparseable-bites／跳过 S8-response-ratchet-bites
+      ✘ S39-backend-unparseable-bites｜exit=0｜{"注解解析不了":"Unparseable（基路径 /api/v2/admin/contents）"}｜退出码期望 1 实得 0 + 判据 BACKEND_UNPARSEABLE 没响（实响 无一条） + 输出缺 Vc160ProbeUnparseableController.java
+✔ M27-backend-bad-prefix-gone｜selftest exit=1｜预期失效样本 S36-backend-bad-prefix-bites｜实报 S36-backend-bad-prefix-bites／跳过 S8-response-ratchet-bites
+      ✘ S36-backend-bad-prefix-bites｜exit=0｜{"类级前缀不是 /api/v2":"BadPrefix（基路径 /api/vc160-probe）"}｜退出码期望 1 实得 0 + 判据 BACKEND_BAD_PREFIX 没响（实响 无一条） + 输出缺 /api/vc160-probe
+✔ M28-backend-undocumented-gone｜selftest exit=1｜预期失效样本 S37-backend-undocumented-bites｜实报 S37-backend-undocumented-bites／跳过 S8-response-ratchet-bites
+      ✘ S37-backend-undocumented-bites｜exit=1｜{"后端有路由而契约没声明":"Undocumented（基路径 /api/v2/vc160-probe）"}｜判据 BACKEND_UNDOCUMENTED 没响（实响 QUERY_HANDLER_UNPARSEABLE）
+✔ M29-backend-verb-mismatch-gone｜selftest exit=1｜预期失效样本 S38-backend-verb-mismatch-bites｜实报 S38-backend-verb-mismatch-bites／跳过 S8-response-ratchet-bites
+      ✘ S38-backend-verb-mismatch-bites｜exit=1｜{"路径在契约里而动词不在":"VerbMismatch（基路径 /api/v2/admin/contents）"}｜判据 BACKEND_METHOD_MISMATCH 没响（实响 QUERY_HANDLER_UNPARSEABLE） + 输出缺 DELETE /api/v2/admin/contents
+✔ M30-contract-unconsumed-gone｜selftest exit=1｜预期失效样本 S40-contract-unconsumed-bites｜实报 S40-contract-unconsumed-bites／跳过 S8-response-ratchet-bites
+      ✘ S40-contract-unconsumed-bites｜exit=1｜{"契约多出一条无人接的操作":"GET /api/v2/vc160-probe-orphan"}｜判据 CONTRACT_UNCONSUMED 没响（实响 CONTRACT_UNBACKED, BACKEND_MISSING_ABOVE_RATCHET）
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：11 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 10 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 5／10（本轮 11 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M31,M32,M33,M34,M35,M36,M37,M38,M39,M40 只跑 10 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M31-enum-param-pair-stale-gone｜selftest exit=1｜预期失效样本 S41-f-enum-param-stale-bites｜实报 S41-f-enum-param-stale-bites／跳过 S8-response-ratchet-bites
+      ✘ S41-f-enum-param-stale-bites｜exit=1｜{"撤走已登记的枚举入参":"GET /api/v2/admin/users#verification"}｜判据 ENUM_PARAM_PAIR_STALE 没响（实响 ENUM_PARAM_STALE, STATE_DOMAIN_COVERAGE_REGRESSION, QUERY_PARAM_UNDOCUMENTED） + 输出缺 GET /api/v2/admin/users#verification
+✔ M32-enum-param-side-drift-gone｜selftest exit=1｜预期失效样本 S42-f-enum-side-drift-bites,S46-f-enum-param-shape-lost-bites｜实报 S42-f-enum-side-drift-bites,S46-f-enum-param-shape-lost-bites／跳过 S8-response-ratchet-bites
+      ✘ S42-f-enum-side-drift-bites｜exit=0｜{"响应侧不再是同一枚枚举":"AdminUserRecord.verification → 同值内联枚举"}｜退出码期望 1 实得 0 + 判据 ENUM_PARAM_SIDE_DRIFT 没响（实响 无一条） + 输出缺 AdminUserRecord.verification + 输出缺 不是 $ref 到 VerificationStatus 本身
+      ✘ S46-f-enum-param-shape-lost-bites｜exit=1｜{"已登记的枚举入参失去值域":"GET /api/v2/admin/users#verification → type: string"}｜判据 ENUM_PARAM_SIDE_DRIFT 没响（实响 ENUM_PARAM_STALE）
+✔ M33-enum-param-row-not-required-gone｜selftest exit=1｜预期失效样本 S43-f-enum-row-not-required-bites｜实报 S43-f-enum-row-not-required-bites／跳过 S8-response-ratchet-bites
+      ✘ S43-f-enum-row-not-required-bites｜exit=1｜{"筛选入参所在格不再恒下发":"AdminUserRecord.required -= verification"}｜判据 ENUM_PARAM_ROW_NOT_REQUIRED 没响（实响 EMIT_MODE_WRONG）
+✔ M34-enum-param-domain-unpaired-gone｜selftest exit=1｜预期失效样本 S44-f-enum-domain-unpaired-bites｜实报 S44-f-enum-domain-unpaired-bites／跳过 S8-response-ratchet-bites
+      ✘ S44-f-enum-domain-unpaired-bites｜exit=0｜{"摘掉一枚枚举与下拉的配对":"ADMIN_DOMAIN_PAIRS -= ['VerificationStatus', 'VERIFICATION_STATUS_DOMAIN']"}｜退出码期望 1 实得 0 + 判据 ENUM_PARAM_DOMAIN_UNPAIRED 没响（实响 无一条） + 输出缺 没有配对应的前端下拉数组
+✔ M35-enum-param-unregistered-gone｜selftest exit=1｜预期失效样本 S45-f-enum-param-unregistered-bites｜实报 S45-f-enum-param-unregistered-bites／跳过 S8-response-ratchet-bites
+      ✘ S45-f-enum-param-unregistered-bites｜exit=1｜{"新接一枚枚举筛选却没登记":"GET /api/v2/admin/contents#verification"}｜判据 ENUM_PARAM_UNREGISTERED 没响（实响 QUERY_PARAM_NOT_DECLARED）
+✔ M36-enum-param-stale-gone｜selftest exit=1｜预期失效样本 S46-f-enum-param-shape-lost-bites｜实报 S46-f-enum-param-shape-lost-bites／跳过 S8-response-ratchet-bites
+      ✘ S46-f-enum-param-shape-lost-bites｜exit=1｜{"已登记的枚举入参失去值域":"GET /api/v2/admin/users#verification → type: string"}｜判据 ENUM_PARAM_STALE 没响（实响 ENUM_PARAM_SIDE_DRIFT） + 输出缺 改名或撤参数都要同步清单
+✔ M37-query-param-unresolvable-ref-gone｜selftest exit=1｜预期失效样本 S47-g-param-unresolvable-bites｜实报 S47-g-param-unresolvable-bites／跳过 S8-response-ratchet-bites
+      ✘ S47-g-param-unresolvable-bites｜exit=1｜{"参数$ref落不到节点":"GET /api/v2/admin/users → #/components/parameters/Vc160ProbeMissingParam"}｜判据 QUERY_PARAM_UNRESOLVABLE 没响（实响 ENUM_PARAM_PAIR_STALE, ENUM_PARAM_STALE, STATE_DOMAIN_COVERAGE_REGRESSION, QUERY_PARAM_UNDOCUMENTED, QUERY_GAP_STALE） + 输出缺 落不到节点
+✔ M38-query-param-unresolvable-name-gone｜selftest exit=1｜预期失效样本 S60-g-param-nameless-bites｜实报 S60-g-param-nameless-bites／跳过 S8-response-ratchet-bites
+      ✘ S60-g-param-nameless-bites｜exit=1｜{"参数没有name":"GET /api/v2/admin/users 的 keyword 只剩 in/schema"}｜判据 QUERY_PARAM_UNRESOLVABLE 没响（实响 QUERY_PARAM_UNDOCUMENTED, QUERY_GAP_STALE） + 输出缺 没有 name
+✔ M39-query-handler-unparseable-gone｜selftest exit=1｜预期失效样本 S56-g-handler-unparseable-bites｜实报 S56-g-handler-unparseable-bites／跳过 S8-response-ratchet-bites
+      ✘ S56-g-handler-unparseable-bites｜exit=1｜{"GET 处理器的签名读不出来":"BrokenSig（基路径 /api/v2/vc160-probe-sig）"}｜判据 QUERY_HANDLER_UNPARSEABLE 没响（实响 BACKEND_UNDOCUMENTED）
+✔ M40-query-param-decl-unparseable-gone｜selftest exit=1｜预期失效样本 S58-g-param-decl-unparseable-bites｜实报 S58-g-param-decl-unparseable-bites／跳过 S8-response-ratchet-bites
+      ✘ S58-g-param-decl-unparseable-bites｜exit=1｜{"一枚 @RequestParam 解析不出声明":"BareRequestParam（基路径 /api/v2/vc160-probe-decl）"}｜判据 QUERY_PARAM_DECL_UNPARSEABLE 没响（实响 BACKEND_UNDOCUMENTED） + 输出缺 只解析出 0 条声明
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：11 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 10 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 6／10（本轮 11 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M41,M42,M43,M44,M45,M46,M47,M48,M49,M50 只跑 10 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M41-query-handler-duplicate-gone｜selftest exit=1｜预期失效样本 S57-g-handler-duplicate-bites｜实报 S57-g-handler-duplicate-bites／跳过 S8-response-ratchet-bites
+      ✘ S57-g-handler-duplicate-bites｜exit=0｜{"给 GET /api/v2/admin/contents 种第二个处理器":"DuplicateContents（基路径 /api/v2/admin/contents）"}｜退出码期望 1 实得 0 + 判据 QUERY_HANDLER_DUPLICATE 没响（实响 无一条） + 输出缺 GET /api/v2/admin/contents 有两个 GET 处理器
+✔ M42-query-registry-missing-gone｜selftest exit=1｜预期失效样本 S54-g-registry-missing-bites｜实报 S54-g-registry-missing-bites／跳过 S8-response-ratchet-bites
+      ✘ S54-g-registry-missing-bites｜exit=1｜{"删除能力登记表":"apps/admin/src/v2/views/shared/capability.ts"}｜判据 QUERY_REGISTRY_MISSING 没响（实响 EMIT_CELL_UNREGISTERED） + 输出缺 capability.ts + 输出缺 没有第三边可对账
+✔ M43-query-registry-unparseable-gone｜selftest exit=1｜预期失效样本 S55-g-registry-unparseable-bites｜实报 S55-g-registry-unparseable-bites／跳过 S8-response-ratchet-bites
+      ✘ S55-g-registry-unparseable-bites｜exit=1｜{"种一条 kind 形状读不出来的登记":"key: 'GET /api/v2/admin/users#vc160QuoteProbe',"}｜判据 QUERY_REGISTRY_UNPARSEABLE 没响（实响 EMIT_CELL_UNREGISTERED） + 输出缺 vc160QuoteProbe + 输出缺 对不上的键
+✔ M44-query-param-no-handler-gone｜selftest exit=1｜预期失效样本 S59-g-param-no-handler-bites｜实报 S59-g-param-no-handler-bites／跳过 S8-response-ratchet-bites
+      ✘ S59-g-param-no-handler-bites｜exit=1｜{"契约有参数而处理器不存在":"GET /api/v2/admin/vc160-probe-unbacked#vc160Unbacked"}｜判据 QUERY_PARAM_NO_HANDLER 没响（实响 CONTRACT_UNCONSUMED, CONTRACT_UNBACKED, BACKEND_MISSING_ABOVE_RATCHET）
+✔ M45-query-gap-dead-gone｜selftest exit=1｜预期失效样本 S50-g-gap-dead-bites｜实报 S50-g-gap-dead-bites／跳过 S8-response-ratchet-bites
+      ✘ S50-g-gap-dead-bites｜exit=0｜{"把一枚\"处理器真读了\"的参数登记成 filter 缺口":"key: 'GET /api/v2/admin/users#verification',"}｜退出码期望 1 实得 0 + 判据 QUERY_GAP_DEAD 没响（实响 无一条） + 输出缺 users#verification + 输出缺 方法体里真的读了它
+✔ M46-query-param-not-declared-gone｜selftest exit=1｜预期失效样本 S48-g-param-not-declared-bites｜实报 S48-g-param-not-declared-bites／跳过 S8-response-ratchet-bites
+      ✘ S48-g-param-not-declared-bites｜exit=0｜{"参数表里没有这枚契约参数":"GET /api/v2/admin/users#vc160Undeclared"}｜退出码期望 1 实得 0 + 判据 QUERY_PARAM_NOT_DECLARED 没响（实响 无一条） + 输出缺 vc160Undeclared + 输出缺 参数表里没有这一枚
+✔ M47-query-param-unbound-gone｜selftest exit=1｜预期失效样本 S49-g-param-unbound-bites｜实报 S49-g-param-unbound-bites／跳过 S8-response-ratchet-bites
+      ✘ S49-g-param-unbound-bites｜exit=0｜{"收了参数却不读":"V2AdminReadController#users(verification)"}｜退出码期望 1 实得 0 + 判据 QUERY_PARAM_UNBOUND 没响（实响 无一条） + 输出缺 /api/v2/admin/users#verification + 输出缺 收了它却没用
+✔ M48-query-gap-key-shape-gone｜selftest exit=1｜预期失效样本 S51-g-gap-key-shape-bites｜实报 S51-g-gap-key-shape-bites／跳过 S8-response-ratchet-bites
+      ✘ S51-g-gap-key-shape-bites｜exit=1｜{"种一条形状不对的 filter 键":"key: '/api/v2/admin/users#keyword',"}｜判据 QUERY_GAP_KEY_SHAPE 没响（实响 CLIENT_UNBOUND_LITERAL） + 输出缺 键 /api/v2/admin/users#keyword
+✔ M49-query-gap-stale-param-gone｜selftest exit=1｜预期失效样本 S52-g-gap-stale-param-bites｜实报 S52-g-gap-stale-param-bites／跳过 S8-response-ratchet-bites
+      ✘ S52-g-gap-stale-param-bites｜exit=0｜{"种一条指向已消失参数的 filter 登记":"key: 'GET /api/v2/admin/users#vc160GoneParam',"}｜退出码期望 1 实得 0 + 判据 QUERY_GAP_STALE 没响（实响 无一条） + 输出缺 vc160GoneParam + 输出缺 已经没有这枚查询参数
+✔ M50-query-gap-stale-route-gone｜selftest exit=1｜预期失效样本 S53-g-gap-stale-route-bites｜实报 S53-g-gap-stale-route-bites／跳过 S8-response-ratchet-bites
+      ✘ S53-g-gap-stale-route-bites｜exit=0｜{"种一条指向已消失路由的 filter 登记":"key: 'GET /api/v2/admin/vc160-gone-route#x',"}｜退出码期望 1 实得 0 + 判据 QUERY_GAP_STALE 没响（实响 无一条） + 输出缺 vc160-gone-route + 输出缺 登记的是筛选缺口
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：11 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 10 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 7／10（本轮 9 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M51,M52,M53,M54,M55,M56,M57,M58 只跑 8 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M51-path-var-unbound-gone｜selftest exit=1｜预期失效样本 S63-g-path-var-unbound-bites｜实报 S63-g-path-var-unbound-bites／跳过 S8-response-ratchet-bites
+      ✘ S63-g-path-var-unbound-bites｜exit=1｜{"模板里的 {id} 没有任何参数绑定它":"PathVarUnbound（基路径 /api/v2/admin/vc160-probe-pathvar-unbound）"}｜判据 PATH_VAR_UNBOUND 没响（实响 BACKEND_UNDOCUMENTED） + 输出缺 没有绑定它 + 输出缺 绑的是 无
+✔ M52-path-var-unused-gone｜selftest exit=1｜预期失效样本 S64-g-path-var-unused-bites｜实报 S64-g-path-var-unused-bites／跳过 S8-response-ratchet-bites
+      ✘ S64-g-path-var-unused-bites｜exit=1｜{"绑定了 {id} 而方法体里不再引用它":"PathVarUnused（基路径 /api/v2/admin/vc160-probe-pathvar-unused）"}｜判据 PATH_VAR_UNUSED 没响（实响 BACKEND_UNDOCUMENTED） + 输出缺 却没有任何分量用它
+✔ M53-path-var-not-in-template-gone｜selftest exit=1｜预期失效样本 S65-g-path-var-not-in-template-bites｜实报 S65-g-path-var-not-in-template-bites／跳过 S8-response-ratchet-bites
+      ✘ S65-g-path-var-not-in-template-bites｜exit=1｜{"绑定了一枚模板里根本不存在的 {id}":"PathVarStray（基路径 /api/v2/admin/vc160-probe-pathvar-stray）"}｜判据 PATH_VAR_NOT_IN_TEMPLATE 没响（实响 BACKEND_UNDOCUMENTED） + 输出缺 URI 模板里
+✔ M54-query-param-undocumented-gone｜selftest exit=1｜预期失效样本 S61-g-param-undocumented-bites｜实报 S61-g-param-undocumented-bites／跳过 S8-response-ratchet-bites
+      ✘ S61-g-param-undocumented-bites｜exit=0｜{"契约外查询参数":"GET /api/v2/admin/users#vc160Undoc"}｜退出码期望 1 实得 0 + 判据 QUERY_PARAM_UNDOCUMENTED 没响（实响 无一条） + 输出缺 GET /api/v2/admin/users + 输出缺 vc160Undoc + 输出缺 契约里这条路由的查询参数只有
+✔ M55-query-reverse-empty-gone｜selftest exit=1｜预期失效样本 S62-g-reverse-empty-bites｜实报 S62-g-reverse-empty-bites／跳过 S8-response-ratchet-bites
+      ✘ S62-g-reverse-empty-bites｜exit=1｜{"摘除管理端映射注解":"5 个文件"}｜判据 QUERY_REVERSE_EMPTY 没响（实响 BACKEND_COVERAGE_REGRESSION, CONTRACT_UNBACKED, BACKEND_MISSING_ABOVE_RATCHET, QUERY_PARAM_NO_HANDLER） + 输出缺 反向却一个处理器都没扫到
+✔ M56-pathvar-decl-unparseable-gone｜selftest exit=1｜预期失效样本 S66-g-pathvar-decl-unparseable-bites｜实报 S66-g-pathvar-decl-unparseable-bites／跳过 S8-response-ratchet-bites
+      ✘ S66-g-pathvar-decl-unparseable-bites｜exit=1｜{"一枚 @PathVariable 解析不出声明":"BarePathVariable（基路径 /api/v2/vc160-probe-pathvar-decl）"}｜判据 QUERY_PATHVAR_DECL_UNPARSEABLE 没响（实响 BACKEND_UNDOCUMENTED） + 输出缺 枚 @PathVariable，只解析出 0 条声明
+✔ M57-emit-schema-unnamed-gone｜selftest exit=1｜预期失效样本 S67-h-schema-unnamed-bites｜实报 S67-h-schema-unnamed-bites／跳过 S8-response-ratchet-bites
+      ✘ S67-h-schema-unnamed-bites｜exit=1｜{"响应行schema内联":"GET /api/v2/admin/stats/overview → 无名内联对象"}｜判据 EMIT_SCHEMA_UNNAMED 没响（实响 RESPONSE_DRIFT_REGRESSION, EMIT_CELL_STALE） + 输出缺 /api/v2/admin/stats/overview + 输出缺 没有名字就无法与服务端登记表对上坐标
+✔ M58-emit-cells-empty-gone｜selftest exit=1｜预期失效样本 S68-h-cells-empty-bites｜实报 S68-h-cells-empty-bites／跳过 S8-response-ratchet-bites
+      ✘ S68-h-cells-empty-bites｜exit=1｜{"ADMIN_QUERY_SCOPE":"'/api/v2/admin/' → '/api/v2/admin-probe-bogus/'"}｜判据 EMIT_CELLS_EMPTY 没响（实响 QUERY_GAP_STALE） + 输出缺 分母塌了
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：9 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 8 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 8／10（本轮 11 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M59,M60,M61,M62,M63,M64,M65,M66,M67,M68 只跑 10 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M59-emit-registry-missing-gone｜selftest exit=1｜预期失效样本 S69-h-registry-missing-bites｜实报 S69-h-registry-missing-bites／跳过 S8-response-ratchet-bites
+      ✘ S69-h-registry-missing-bites｜exit=0｜{"删除出参登记表":"server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/AdminStateVocabulary.java"}｜退出码期望 1 实得 0 + 判据 EMIT_REGISTRY_MISSING 没响（实响 无一条） + 输出缺 AdminStateVocabulary.java + 输出缺 没有第二边可对账
+✔ M60-emit-registry-parens-gone｜selftest exit=1｜预期失效样本 S70-h-registry-unparseable-parens-bites｜实报 S70-h-registry-unparseable-parens-bites／跳过 S8-response-ratchet-bites
+      ✘ S70-h-registry-unparseable-parens-bites｜exit=0｜{"配对括号读不出":"ExportJob.state 那行的 `))` → `)`"}｜退出码期望 1 实得 0 + 判据 EMIT_REGISTRY_UNPARSEABLE 没响（实响 无一条） + 输出缺 配对括号
+✔ M61-emit-registry-pair-gone｜selftest exit=1｜预期失效样本 S71-h-registry-unparseable-pair-bites｜实报 S71-h-registry-unparseable-pair-bites／跳过 S8-response-ratchet-bites
+      ✘ S71-h-registry-unparseable-pair-bites｜exit=0｜{"种一条常量带引号的登记":"Map.entry(\"Board.state.probe\", \"BOARD_STATE\")"}｜退出码期望 1 实得 0 + 判据 EMIT_REGISTRY_UNPARSEABLE 没响（实响 无一条） + 输出缺 对"键+常量"
+✔ M62-emit-cell-no-callsite-gone｜selftest exit=1｜预期失效样本 S72-h-cell-no-callsite-bites｜实报 S72-h-cell-no-callsite-bites／跳过 S8-response-ratchet-bites
+      ✘ S72-h-cell-no-callsite-bites｜exit=1｜{"登记未接线":"PageTemplate.state 在 rest/admin 里再无调用点"}｜判据 EMIT_CELL_NO_CALLSITE 没响（实响 EMIT_SITE_NO_GATE） + 输出缺 闸门是空的
+✔ M63-emit-cell-unregistered-gone｜selftest exit=1｜预期失效样本 S73-h-cell-unregistered-bites｜实报 S73-h-cell-unregistered-bites／跳过 S8-response-ratchet-bites
+      ✘ S73-h-cell-unregistered-bites｜exit=0｜{"契约新格未登记":"AdminStatsOverview.probeKind"}｜退出码期望 1 实得 0 + 判据 EMIT_CELL_UNREGISTERED 没响（实响 无一条） + 输出缺 AdminStatsOverview.probeKind + 输出缺 既没有登记值域
+✔ M64-emit-cell-stale-gone｜selftest exit=1｜预期失效样本 S74-h-cell-stale-bites｜实报 S74-h-cell-stale-bites／跳过 S8-response-ratchet-bites
+      ✘ S74-h-cell-stale-bites｜exit=0｜{"种一条契约里已经不存在的登记":"Map.entry(\"Vc160ProbeGone.state\", BOARD_STATE)"}｜退出码期望 1 实得 0 + 判据 EMIT_CELL_STALE 没响（实响 无一条） + 输出缺 Vc160ProbeGone.state + 输出缺 已经不是管理端响应的枚举格
+✔ M65-emit-callsite-unregistered-gone｜selftest exit=1｜预期失效样本 S79-h-gap-callsite-conflict-bites,S80-h-callsite-unregistered-bites｜实报 S79-h-gap-callsite-conflict-bites,S80-h-callsite-unregistered-bites／跳过 S8-response-ratchet-bites
+      ✘ S79-h-gap-callsite-conflict-bites｜exit=1｜{"摘掉 Feedback.category 的登记":"Feedback.category","给一枚仍有调用点的格登记\"不发\"":"key: 'GET /api/v2/admin/feedback#category',"}｜判据 EMIT_CALLSITE_UNREGISTERED 没响（实响 EMIT_GAP_CALLSITE_CONFLICT）
+      ✘ S80-h-callsite-unregistered-bites｜exit=0｜{"种入调用点":"Vc160ProbeGhost.state（requireEmitted，构造点内）"}｜退出码期望 1 实得 0 + 判据 EMIT_CALLSITE_UNREGISTERED 没响（实响 无一条） + 输出缺 Vc160ProbeGhost.state + 输出缺 键拼错了
+✔ M66-emit-const-unresolved-gone｜selftest exit=1｜预期失效样本 S75-h-const-unresolved-bites｜实报 S75-h-const-unresolved-bites／跳过 S8-response-ratchet-bites
+      ✘ S75-h-const-unresolved-bites｜exit=0｜{"登记常量悬空":"Board.state → BOARD_STATE_UNDECLARED"}｜退出码期望 1 实得 0 + 判据 EMIT_CONST_UNRESOLVED 没响（实响 无一条） + 输出缺 BOARD_STATE_UNDECLARED + 输出缺 登记悬空
+✔ M67-emit-domain-drift-gone｜selftest exit=1｜预期失效样本 S76-h-domain-drift-bites｜实报 S76-h-domain-drift-bites／跳过 S8-response-ratchet-bites
+      ✘ S76-h-domain-drift-bites｜exit=0｜{"值域顺序漂移":"Board.state → INACTIVE, ACTIVE"}｜退出码期望 1 实得 0 + 判据 EMIT_DOMAIN_DRIFT 没响（实响 无一条） + 输出缺 Board.state + 输出缺 契约：ACTIVE, INACTIVE + 输出缺 登记：INACTIVE, ACTIVE
+✔ M68-emit-mode-wrong-gone｜selftest exit=1｜预期失效样本 S77-h-mode-wrong-bites｜实报 S77-h-mode-wrong-bites／跳过 S8-response-ratchet-bites
+      ✘ S77-h-mode-wrong-bites｜exit=0｜{"出口模式错":"PageTemplate.state require → omit"}｜退出码期望 1 实得 0 + 判据 EMIT_MODE_WRONG 没响（实响 无一条） + 输出缺 PageTemplate.state + 输出缺 是必发格，只能过 requireEmitted
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：11 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 10 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 9／10（本轮 11 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M69,M70,M71,M72,M73,M74,M75,M76,M77,M78 只跑 10 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M69-emit-gap-stale-gone｜selftest exit=1｜预期失效样本 S78-h-gap-stale-bites｜实报 S78-h-gap-stale-bites／跳过 S8-response-ratchet-bites
+      ✘ S78-h-gap-stale-bites｜exit=0｜{"把一枚已过闸的可选格登记成\"不发\"":"key: 'GET /api/v2/admin/feedback#category',"}｜退出码期望 1 实得 0 + 判据 EMIT_GAP_STALE 没响（实响 无一条） + 输出缺 GET /api/v2/admin/feedback#category + 输出缺 登记该删
+✔ M70-emit-gap-callsite-conflict-gone｜selftest exit=1｜预期失效样本 S79-h-gap-callsite-conflict-bites｜实报 S79-h-gap-callsite-conflict-bites／跳过 S8-response-ratchet-bites
+      ✘ S79-h-gap-callsite-conflict-bites｜exit=1｜{"摘掉 Feedback.category 的登记":"Feedback.category","给一枚仍有调用点的格登记\"不发\"":"key: 'GET /api/v2/admin/feedback#category',"}｜判据 EMIT_GAP_CALLSITE_CONFLICT 没响（实响 EMIT_CALLSITE_UNREGISTERED） + 输出缺 两侧各说一遍
+✔ M71-shape-unparseable-record-gone｜selftest exit=1｜预期失效样本 S81-h-shape-unparseable-record-bites｜实报 S81-h-shape-unparseable-record-bites／跳过 S8-response-ratchet-bites
+      ✘ S81-h-shape-unparseable-record-bites｜exit=0｜{"一枚 record 的分量表读不出来":"Vc160ProbeBrokenRecordShape.java"}｜退出码期望 1 实得 0 + 判据 EMIT_SHAPE_UNPARSEABLE 没响（实响 无一条） + 输出缺 Vc160ProbeBrokenRecordShape + 输出缺 分量表读不出来
+✔ M72-shape-unparseable-span-gone｜selftest exit=1｜预期失效样本 S82-h-shape-unparseable-span-bites｜实报 S82-h-shape-unparseable-span-bites／跳过 S8-response-ratchet-bites
+      ✘ S82-h-shape-unparseable-span-bites｜exit=0｜{"一处 new 的实参区间括号配不上":"Vc160ProbeBrokenEmissionSpan.java"}｜退出码期望 1 实得 0 + 判据 EMIT_SHAPE_UNPARSEABLE 没响（实响 无一条） + 输出缺 Vc160ProbeBrokenEmissionSpan + 输出缺 实参区间读不出来
+✔ M73-row-no-shape-gone｜selftest exit=1｜预期失效样本 S83-h-row-no-shape-bites｜实报 S83-h-row-no-shape-bites／跳过 S8-response-ratchet-bites
+      ✘ S83-h-row-no-shape-bites｜exit=1｜{"行的唯一载体形状失联":"AdminUserRecord ⇄ AdminUserView"}｜判据 EMIT_ROW_NO_SHAPE 没响（实响 RESPONSE_DRIFT_REGRESSION） + 输出缺 AdminUserRecord + 输出缺 没有任何 record 的分量集是它的子集
+✔ M74-shape-ambiguous-gone｜selftest exit=1｜预期失效样本 S84-h-shape-ambiguous-bites｜实报 S84-h-shape-ambiguous-bites／跳过 S8-response-ratchet-bites
+      ✘ S84-h-shape-ambiguous-bites｜exit=0｜{"一枚只写着 state 的形状（多张行都收它）":"Vc160ProbeAmbiguousRow.java"}｜退出码期望 1 实得 0 + 判据 EMIT_SHAPE_AMBIGUOUS 没响（实响 无一条） + 输出缺 Vc160ProbeAmbiguousRow + 输出缺 同时是
+✔ M75-site-no-gate-gone｜selftest exit=1｜预期失效样本 S85-h-site-no-gate-bites｜实报 S85-h-site-no-gate-bites／跳过 S8-response-ratchet-bites
+      ✘ S85-h-site-no-gate-bites｜exit=0｜{"同一枚格一处接闸、另一处裸发":"Vc160ProbePairRow.java"}｜退出码期望 1 实得 0 + 判据 EMIT_SITE_NO_GATE 没响（实响 无一条） + 输出缺 AdminOrderRecord.state + 输出缺 处发射没有过闸
+✔ M76-gate-not-on-shape-gone｜selftest exit=1｜预期失效样本 S86-h-gate-not-on-shape-bites｜实报 S86-h-gate-not-on-shape-bites／跳过 S8-response-ratchet-bites
+      ✘ S86-h-gate-not-on-shape-bites｜exit=0｜{"闸门不在发射形状上":"AdminStatsOverview.scope"}｜退出码期望 1 实得 0 + 判据 EMIT_GATE_NOT_ON_SHAPE 没响（实响 无一条） + 输出缺 AdminStatsOverview.scope + 输出缺 没有一处落在这一行的发射形状上
+✔ M77-present-cell-not-required-gone｜selftest exit=1｜预期失效样本 S87-h-present-not-required-bites｜实报 S87-h-present-not-required-bites／跳过 S8-response-ratchet-bites
+      ✘ S87-h-present-not-required-bites｜exit=0｜{"可选格被 requirePresent 判成必发":"Vc160ProbePublishedAtRow.java"}｜退出码期望 1 实得 0 + 判据 PRESENT_CELL_NOT_REQUIRED 没响（实响 无一条） + 输出缺 Announcement.publishedAt + 输出缺 不在 required 清单中
+✔ M78-helper-scan-empty-gone｜selftest exit=1｜预期失效样本 S88-h-helper-scan-empty-bites｜实报 S88-h-helper-scan-empty-bites／跳过 S8-response-ratchet-bites
+      ✘ S88-h-helper-scan-empty-bites｜exit=0｜{"把\"按声明体认可空\"的量具改成什么都不记":"names[.]add\\(match\\[1\\]\\)"}｜退出码期望 1 实得 0 + 判据 PRESENT_HELPER_SCAN_EMPTY 没响（实响 无一条） + 输出缺 枚"声明体自承可空"的静态 helper 都没认出来
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：11 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 10 条变异｜全量 87 条）｜未达期望 0 项
+
+# ===== 批次 10／10（本轮 10 项，L0 每批都跑一次）=====
+[mutate] 锚点体检：87 枚变异锚点在磁盘上各命中 1 处 ✔｜本轮按 --only=M79,M80,M81,M82,M83,M84,M85,M86,M87 只跑 9 项
+✔ L0-load-proof｜exit=1，输出按新值 const RESPONSE_DRIFT_MAXIMUM = 77 变化
+✔ M79-present-site-nullable-gone｜selftest exit=1｜预期失效样本 S89-h-present-site-nullable-bites｜实报 S89-h-present-site-nullable-bites／跳过 S8-response-ratchet-bites
+      ✘ S89-h-present-site-nullable-bites｜exit=0｜{"Announcement.title 的槽位写成 field(row, …)":"Vc160ProbeNullableTitleRow.java"}｜退出码期望 1 实得 0 + 判据 PRESENT_SITE_NULLABLE 没响（实响 无一条） + 输出缺 Announcement.title + 输出缺 自承可空的读法
+✔ M80-wire-file-missing-gone｜selftest exit=1｜预期失效样本 S90-h-wire-file-missing-bites｜实报 S90-h-wire-file-missing-bites／跳过 S8-response-ratchet-bites
+      ✘ S90-h-wire-file-missing-bites｜exit=1｜{"删除折算出处":"server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2Wire.java"}｜判据 SCALE_WIRE_FILE_MISSING 没响（实响 SCALE_WIRE_METHOD_UNREADABLE, SCALE_CUT_INERT） + 输出缺 折算的单一出处读不到
+✔ M81-wire-method-unreadable-gone｜selftest exit=1｜预期失效样本 S91-h-wire-method-unreadable-bites,S90-h-wire-file-missing-bites｜实报 S90-h-wire-file-missing-bites,S91-h-wire-method-unreadable-bites／跳过 S8-response-ratchet-bites
+      ✘ S90-h-wire-file-missing-bites｜exit=1｜{"删除折算出处":"server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2Wire.java"}｜判据 SCALE_WIRE_METHOD_UNREADABLE 没响（实响 SCALE_WIRE_FILE_MISSING, SCALE_CUT_INERT）
+      ✘ S91-h-wire-method-unreadable-bites｜exit=0｜{"V2Wire 方法读不出":"Course.creditBps → V2Wire.creditBpsRenamed"}｜退出码期望 1 实得 0 + 判据 SCALE_WIRE_METHOD_UNREADABLE 没响（实响 无一条） + 输出缺 creditBpsRenamed + 输出缺 读不出那一枚方法的体
+✔ M82-multiplier-mismatch-gone｜selftest exit=1｜预期失效样本 S92-h-multiplier-mismatch-bites｜实报 S92-h-multiplier-mismatch-bites／跳过 S8-response-ratchet-bites
+      ✘ S92-h-multiplier-mismatch-bites｜exit=0｜{"服务端倍率漂移":"Rating.scoreBps 契约 ×1000 ⇄ V2Wire ×10000"}｜退出码期望 1 实得 0 + 判据 SCALE_MULTIPLIER_MISMATCH 没响（实响 无一条） + 输出缺 Rating.scoreBps + 输出缺 movePointRight(4) + 输出缺 契约 description 声明 ×1000
+✔ M83-inline-conversion-gone｜selftest exit=1｜预期失效样本 S93-h-inline-conversion-bites｜实报 S93-h-inline-conversion-bites／跳过 S8-response-ratchet-bites
+      ✘ S93-h-inline-conversion-bites｜exit=0｜{"视图内联折算":"RatingView(Rating.scoreBps) 槽位里出现 movePointRight"}｜退出码期望 1 实得 0 + 判据 SCALE_INLINE_CONVERSION 没响（实响 无一条） + 输出缺 Rating.scoreBps + 输出缺 自己写着折算算术
+✔ M84-page-divisor-mismatch-gone｜selftest exit=1｜预期失效样本 S94-h-page-divisor-mismatch-bites｜实报 S94-h-page-divisor-mismatch-bites／跳过 S8-response-ratchet-bites
+      ✘ S94-h-page-divisor-mismatch-bites｜exit=0｜{"页面除数漂移":"courses/index.vue formatBps(creditBps, 1000) vs 契约 ×100"}｜退出码期望 1 实得 0 + 判据 SCALE_PAGE_MISMATCH 没响（实响 无一条） + 输出缺 Course.creditBps + 输出缺 除的是 1000
+✔ M85-page-scan-empty-gone｜selftest exit=1｜预期失效样本 S95-h-page-scan-empty-bites｜实报 S95-h-page-scan-empty-bites／跳过 S8-response-ratchet-bites
+      ✘ S95-h-page-scan-empty-bites｜exit=1｜{"页面折算写法改掉":"3 处 formatBps( → readScaled("}｜判据 SCALE_PAGE_SCAN_EMPTY 没响（实响 SCALE_CUT_INERT） + 输出缺 PAGE_DIVIDE 这个量具塌了
+✔ M86-scale-inert-server-gone｜selftest exit=1｜预期失效样本 S96-h-scale-cut-inert-server-bites,S90-h-wire-file-missing-bites｜实报 S90-h-wire-file-missing-bites,S96-h-scale-cut-inert-server-bites／跳过 S8-response-ratchet-bites
+      ✘ S90-h-wire-file-missing-bites｜exit=1｜{"删除折算出处":"server-v2/feige-web/src/main/java/com/feige/v2/web/rest/V2Wire.java"}｜判据 SCALE_CUT_INERT 没响（实响 SCALE_WIRE_FILE_MISSING, SCALE_WIRE_METHOD_UNREADABLE）
+      ✘ S96-h-scale-cut-inert-server-bites｜exit=0｜{"服务端一枚都没比对成功":"scoreBps / creditBps 的方法体不再含 movePoint*"}｜退出码期望 1 实得 0 + 判据 SCALE_CUT_INERT 没响（实响 无一条） + 输出缺 服务端一侧一枚折算都没比对成功
+✔ M87-scale-inert-page-gone｜selftest exit=1｜预期失效样本 S95-h-page-scan-empty-bites｜实报 S95-h-page-scan-empty-bites／跳过 S8-response-ratchet-bites
+      ✘ S95-h-page-scan-empty-bites｜exit=1｜{"页面折算写法改掉":"3 处 formatBps( → readScaled("}｜判据 SCALE_CUT_INERT 没响（实响 SCALE_PAGE_SCAN_EMPTY） + 输出缺 页面一侧一枚除数都没比对成功
+
+[mutate] 还原校验：sha256 一致 1bddf3ec2462c69d3c94d7a4d3cdb15d0ab99742deff1bb7d222b9ea03d63dbb
+[mutate] 还原后 selftest exit=0
+
+[mutate] 分母：10 项（1 加载证明，分批跑：本轮不含 CLI 别名判据 + 9 条变异｜全量 87 条）｜未达期望 0 项
+
+# 本轮**没有**"一趟 89 项"的原件可引 —— 89 项全部由上面的串行批次覆盖，每批自报分母。
+
+# ===== 汇总（由 assemble-mutation-check.cjs 机器核对，不是手写）=====
+# 期望集由探针自己的 `id: 'M..'` 现派生（不抄常数）：并集 89 枚 ✔ 覆盖 89 枚（L0 + C1 + M1–M87）｜缺项 0｜意外 id 0｜批内重复 0。
+# 任一 ✘ 逐项行、任一批缺分母行、任一批分母不是"未达期望 0 项" ⇒ 本脚本直接抛错，产物写不出来。
+# 复跑装配：node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<file>] [--note=<文本>]

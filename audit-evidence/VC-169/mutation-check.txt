@@ -1,0 +1,9 @@
+✔ M1-session-kept-branch-gone｜exit=1｜currentSessionKept=false 时必须把用户送去重新登录
+✔ M2-lock-risk-hint-gone｜exit=1｜当前密码不正确：沿用服务端文案，并提示会计入登录失败预算
+✔ M3-length-cap-gone｜exit=1｜超过契约硬上限
+✔ M4-outcome-count-lost｜exit=1｜revokedOtherSessions > 0 时如实报出被退出的设备数
+✔ M5-bare-password-attribute｜exit=1｜不接受裸写属性
+[mutate] 还原 apps\mini-program\src\v2\pages\security\index.vue：sha256 一致 29fb5c187139fd33 / 29fb5c187139fd33
+[mutate] 还原 apps\mini-program\src\v2\pages\auth\index.vue：sha256 一致 7a438ef5a2bc3698 / 7a438ef5a2bc3698
+
+[mutate] 分母：5 条变异｜实跑 5｜未达期望 0

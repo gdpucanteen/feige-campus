@@ -1,0 +1,52 @@
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/AppData/Local/fg-L7-campus/apps/mini-program[39m
+
+[1m[43m DEPRECATED [49m[22m [33m'basic' reporter is deprecated and will be removed in Vitest v3.
+Remove 'basic' from 'reporters' option. To match 'basic' reporter 100%, use configuration:
+{
+  "test": {
+    "reporters": [
+      [
+        "default",
+        {
+          "summary": false
+        }
+      ]
+    ]
+  }
+}[39m
+ [32m✓[39m src/v2/password-input-shape.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/v2/services/api/client.spec.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/v2/pages/secondhand-order/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 512[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 二手订单页[2m > [22m商品加载失败 → error 态展示契约信封 message；无参数 → empty [33m 499[2mms[22m[39m
+ [32m✓[39m src/v2/pages/dm-list/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 513[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 私信会话列表[2m > [22m有会话 → success 渲染对方句柄与最后一条消息；点击进入会话详情 [33m 500[2mms[22m[39m
+ [32m✓[39m src/v2/pages/search/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 404[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 内容搜索页[2m > [22m初始即 empty（不自动搜索）；空关键词不发请求 [33m 388[2mms[22m[39m
+ [32m✓[39m src/v2/pages/school-switch/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 407[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 学校切换页[2m > [22m未登录（me 401）→ error 态，展示契约信封 message [33m 390[2mms[22m[39m
+ [32m✓[39m src/v2/pages/auth/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 518[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 登录/学生认证页[2m > [22m无 access token → onMounted 直接进 empty（登录表单态），不发起 me() [33m 503[2mms[22m[39m
+ [32m✓[39m src/v2/pages/errand-order/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 413[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 跑腿订单页[2m > [22m无订单参数 → empty 态，不查列表 [33m 396[2mms[22m[39m
+ [32m✓[39m src/v2/pages/settings/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 414[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 隐私设置页[2m > [22m加载成功回填服务端事实（含 NONE 提示文案如实渲染） [33m 399[2mms[22m[39m
+ [32m✓[39m src/v2/pages/profile/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 529[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 个人中心[2m > [22mme() 成功 → success：身份卡 + 钱包三金额 + 订单列表与业务标签 [33m 505[2mms[22m[39m
+ [32m✓[39m src/v2/pages/publish/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 531[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 发帖页[2m > [22mstorage 中有合法草稿 → 恢复并置 draftRestored，进入就绪态（loading） [33m 511[2mms[22m[39m
+ [32m✓[39m src/v2/pages/security/index.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 531[2mms[22m[39m
+   [33m[2m✓[22m[39m 提交内容[2m > [22m只提交 currentPassword / newPassword 两个字段，不带任何额外键 [33m 503[2mms[22m[39m
+ [32m✓[39m src/v2/pages/chat/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 421[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 私聊会话页[2m > [22m无会话参数 → empty 态，不请求消息列表 [33m 390[2mms[22m[39m
+ [32m✓[39m src/v2/pages/content-detail/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 536[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 内容详情页[2m > [22maccessGranted=false 占位返回 → restricted 视图 + 认证引导文案，绝不加载/展示正文评论 [33m 507[2mms[22m[39m
+ [32m✓[39m src/v2/pages/feed/index.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 540[2mms[22m[39m
+   [33m[2m✓[22m[39m v2 首页瀑布流[2m > [22m首屏成功 → success；accessGranted=false 渲染认证引导而不是正文 [33m 514[2mms[22m[39m
+
+
+[2m Test Files [22m [1m[32m15 passed[39m[22m[90m (15)[39m
+[2m      Tests [22m [1m[32m89 passed[39m[22m[90m (89)[39m
+[2m   Start at [22m 07:04:47
+[2m   Duration [22m 2.25s[2m (transform 3.14s, setup 0ms, collect 3.64s, tests 6.29s, environment 14.85s, prepare 3.22s)[22m
+

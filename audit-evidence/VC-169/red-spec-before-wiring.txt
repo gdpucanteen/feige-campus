@@ -1,0 +1,32 @@
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/AppData/Local/fg-L7-campus/apps/mini-program[39m
+
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Suites 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/pages/security/index.spec.ts[2m [ src/v2/pages/security/index.spec.ts ][22m
+[31m[1mError[22m: Failed to resolve import "./index.vue" from "src/v2/pages/security/index.spec.ts". Does the file exist?[39m
+  Plugin: [35mvite:import-analysis[39m
+  File: [36mC:/Users/Admin/AppData/Local/fg-L7-campus/apps/mini-program/src/v2/pages/security/index.spec.ts[39m:47:27
+[33m  32 |  }
+  33 |  async function mountPage() {
+  34 |    const mod = await import("./index.vue");
+     |                             ^
+  35 |    const wrapper = __vi_import_0__.mount(mod.default, { global: { config: { warnHandler: () => void 0 } } });
+  36 |    await __vi_import_0__.flushPromises();[39m
+[90m [2m❯[22m TransformPluginContext._formatLog ../../../../../Desktop/feige-campus/node_modules/.pnpm/vite@6.4.3_@types+node@22.2_04e2e3ab11550337ec2c10db13d48d9d/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:[2m42658:41[22m[39m
+[90m [2m❯[22m TransformPluginContext.error ../../../../../Desktop/feige-campus/node_modules/.pnpm/vite@6.4.3_@types+node@22.2_04e2e3ab11550337ec2c10db13d48d9d/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:[2m42655:16[22m[39m
+[90m [2m❯[22m normalizeUrl ../../../../../Desktop/feige-campus/node_modules/.pnpm/vite@6.4.3_@types+node@22.2_04e2e3ab11550337ec2c10db13d48d9d/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:[2m40634:23[22m[39m
+[90m [2m❯[22m ../../../../../Desktop/feige-campus/node_modules/.pnpm/vite@6.4.3_@types+node@22.2_04e2e3ab11550337ec2c10db13d48d9d/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:[2m40753:37[22m[39m
+[90m [2m❯[22m TransformPluginContext.transform ../../../../../Desktop/feige-campus/node_modules/.pnpm/vite@6.4.3_@types+node@22.2_04e2e3ab11550337ec2c10db13d48d9d/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:[2m40680:7[22m[39m
+[90m [2m❯[22m EnvironmentPluginContainer.transform ../../../../../Desktop/feige-campus/node_modules/.pnpm/vite@6.4.3_@types+node@22.2_04e2e3ab11550337ec2c10db13d48d9d/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:[2m42453:18[22m[39m
+[90m [2m❯[22m loadAndTransform ../../../../../Desktop/feige-campus/node_modules/.pnpm/vite@6.4.3_@types+node@22.2_04e2e3ab11550337ec2c10db13d48d9d/node_modules/vite/dist/node/chunks/dep-Dm0c1Wj2.js:[2m35845:27[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [2mno tests[22m
+[2m   Start at [22m 05:48:10
+[2m   Duration [22m 1.22s[2m (transform 9ms, setup 0ms, collect 0ms, tests 0ms, environment 749ms, prepare 134ms)[22m
+

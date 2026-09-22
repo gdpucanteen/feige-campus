@@ -1,0 +1,34 @@
+# VC-162 判据面：跑 node 脚本的 CI 作业有没有在先头装过依赖（现跑，非手写）
+# 复跑：node audit-evidence/VC-160/probe-ci-node-deps.cjs [--self-test]
+# 基线：HEAD=1a0bf941｜门禁 sha 前 10=1bddf3ec24｜取数时刻 2026-09-21T22:45Z（本轮第二份转录改在仓约的 v22.18.0 下重跑，第一份出在 v26.4.0）
+# 判据口径：裸依赖沿相对 import 闭包展开；node: 前缀与内置模块不算；install 必须在涉事步骤之前。
+#
+[vc162] 读取面：C:\Users\Admin\AppData\Local\fg-L7-campus\.github\workflows
+✘ ci-v2.yml :: v2-purity｜跑 node 脚本 16 步｜1 步要装过的依赖｜install 步=无｜本轮违例 1 步
+    · 契约同步（OpenAPI ↔ 前端 ↔ 后端注解） → scripts/v2/check-contract-sync.mjs【裸依赖：yaml】
+✘ ci-v2.yml :: evidence｜跑 node 脚本 6 步｜1 步要装过的依赖｜install 步=无｜本轮违例 1 步
+    · 收集门禁输出 → scripts/v2/check-contract-sync.mjs【裸依赖：yaml】
+✔ ci-v2.yml :: v2-backend-unit｜跑 node 脚本 1 步｜要装依赖的 0 步全部在 install 之后（本作业没有装依赖的步骤，但这些脚本只用内置模块）
+✔ ci-v2.yml :: v2-backend-integration｜跑 node 脚本 1 步｜要装依赖的 0 步全部在 install 之后（本作业没有装依赖的步骤，但这些脚本只用内置模块）
+✔ ci-v2.yml :: v2-frontend｜跑 node 脚本 1 步｜要装依赖的 0 步全部在 install 之后（install = 第 4 步）
+✔ ci.yml :: frontend-build｜跑 node 脚本 2 步｜要装依赖的 0 步全部在 install 之后（install = 第 4 步）
+[vc162] 分母：6 个跑 node 的作业｜违例（有裸依赖却没装）2 个
+
+# ===== --self-test（五条控制，S3 专打顺序）=====
+[vc162-selftest] 控制：S1 缺装依赖 / S2 补上即消 / S3 顺序反过来仍红 / S4 只用内置不算 / S5 空面不判通过
+✘ f.yml :: j-bad｜跑 node 脚本 1 步｜1 步要装过的依赖｜install 步=无｜本轮违例 1 步
+    · gate → scripts/needs-dep.mjs【裸依赖：yaml】
+  ✔ S1-缺装依赖的作业必须判违例｜拿到 1｜期望 1
+✔ f.yml :: j-bad｜跑 node 脚本 1 步｜要装依赖的 1 步全部在 install 之后（install = 第 2 步）
+  ✔ S2-同一作业补一条 install（放在门禁之前）必须转绿｜拿到 0｜期望 0
+✘ f.yml :: j-bad｜跑 node 脚本 1 步｜1 步要装过的依赖｜install 步=第 3 步｜本轮违例 1 步
+    · gate → scripts/needs-dep.mjs【裸依赖：yaml】
+  ✔ S3-install 排在门禁之后必须仍红（顺序是判据的一部分）｜拿到 1｜期望 1
+✔ f.yml :: j-ok｜跑 node 脚本 1 步｜要装依赖的 0 步全部在 install 之后（本作业没有装依赖的步骤，但这些脚本只用内置模块）
+  ✔ S4-只用内置模块的 node 步骤不算违例｜拿到 0｜期望 0
+  ✔ S5-作业面解析为空时主判据走"无从判起"分支（rows=0，不许报通过）｜拿到 0｜期望 0
+[vc162-selftest] 分母：5 条｜未达期望 0 条
+
+# 退出码现记：主判据 exit=1（两处违例是 L1 欠的那一行 install，不是探针坏了）｜--self-test exit=0
+# 出口判据：L1 给 v2-purity 与 evidence 各补一条 install、并把 evidence 里那串 `|| true` 的兜底摘掉之后，主判据应转 exit=0。
+# （这两行脚注是手写口径、不是读数；正文从 `[vc162] 读取面` 起到上一行为止都是探针原样输出。）

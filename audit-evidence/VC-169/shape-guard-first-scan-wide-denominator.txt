@@ -1,0 +1,39 @@
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/AppData/Local/fg-L7-campus/apps/mini-program[39m
+
+ [31m❯[39m src/v2/password-input-shape.spec.ts [2m([22m[2m2 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 6[2mms[22m[39m
+   [32m✓[39m 小程序端遮蔽输入的形状[2m > [22m分母：确实扫到了 input，且至少找到 3 个需要遮蔽的字段（登录 1 + 改密 2）[32m 1[2mms[22m[39m
+[31m   [31m×[31m 小程序端遮蔽输入的形状[2m > [22m每个遮蔽输入都必须绑定成布尔 true，不接受裸写属性[39m[32m 5[2mms[22m[39m
+[31m     → 裸写 password 会被编译成 password:""（布尔属性 ⇒ 不遮蔽）
+package_schedule\pages\edu-system\index.vue → <input v-model="loginForm.password" type="password" class="edu-system-page__form-input" :p: expected [ Array(1) ] to deeply equal [][39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/v2/password-input-shape.spec.ts[2m > [22m小程序端遮蔽输入的形状[2m > [22m每个遮蔽输入都必须绑定成布尔 true，不接受裸写属性
+[31m[1mAssertionError[22m: 裸写 password 会被编译成 password:""（布尔属性 ⇒ 不遮蔽）
+package_schedule\pages\edu-system\index.vue → <input v-model="loginForm.password" type="password" class="edu-system-page__form-input" :p: expected [ Array(1) ] to deeply equal [][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   "package_schedule\\pages\\edu-system\\index.vue → <input v-model=\"loginForm.password\" type=\"password\" class=\"edu-system-page__form-input\" :p",[39m
+[31m+ ][39m
+
+[36m [2m❯[22m src/v2/password-input-shape.spec.ts:[2m35:93[22m[39m
+    [90m 33| [39m      [33m.[39m[34mfilter[39m(({ tag }) [33m=>[39m [33m![39m[36m/:password\s*=\s*"true"/[39m[33m.[39m[34mtest[39m(tag))
+    [90m 34| [39m      .map(({ file, tag }) => `${file.slice(ROOT.length + 1)} → ${tag.…
+    [90m 35| [39m    expect(offenders, `裸写 password 会被编译成 password:""（布尔属性 ⇒ 不遮蔽）\n${of…
+    [90m   | [39m                                                                                            [31m^[39m
+    [90m 36| [39m  })
+    [90m 37| [39m})
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m1 passed[39m[22m[90m (2)[39m
+[2m   Start at [22m 05:56:32
+[2m   Duration [22m 696ms[2m (transform 23ms, setup 0ms, collect 37ms, tests 6ms, environment 423ms, prepare 86ms)[22m
+

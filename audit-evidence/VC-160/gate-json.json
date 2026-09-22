@@ -1,0 +1,198 @@
+{
+  "summary": {
+    "verdict": "PASS",
+    "skippedSegments": [],
+    "contractOperations": 116,
+    "contractPaths": 88,
+    "client": {
+      "files": 32,
+      "calls": 199,
+      "bound": 111,
+      "unresolvedExpressions": 8,
+      "unresolvedSites": [
+        "apps/admin/src/v2/api/client.ts:454 GET <this.path>",
+        "apps/admin/src/v2/api/client.ts:819 GET <path>",
+        "apps/admin/src/v2/api/client.ts:824 GET <path>",
+        "apps/admin/src/v2/api/client.ts:831 GET <path>",
+        "apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>",
+        "apps/mini-program/src/v2/services/api/client.ts:769 GET <path>",
+        "apps/mini-program/src/v2/services/api/client.ts:773 GET <path>",
+        "apps/mini-program/src/v2/services/api/client.ts:780 GET <path>"
+      ],
+      "descriptors": [
+        {
+          "site": "apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId)",
+          "bound": true,
+          "paired": false,
+          "route": "/api/v2/ai/conversations/{}/messages"
+        },
+        {
+          "site": "apps/admin/src/v2/api/client.ts:604 url: `${resolvePath(spec.path)",
+          "bound": false,
+          "paired": false,
+          "route": null
+        },
+        {
+          "site": "apps/admin/src/v2/api/client.ts:634 path: REFRESH_PATH",
+          "bound": true,
+          "paired": true,
+          "route": "/api/v2/auth/refresh"
+        },
+        {
+          "site": "apps/admin/src/v2/api/client.ts:720 path: spec.path",
+          "bound": false,
+          "paired": false,
+          "route": null
+        },
+        {
+          "site": "apps/mini-program/src/v2/services/api/client.ts:392 url: request.url",
+          "bound": false,
+          "paired": false,
+          "route": null
+        },
+        {
+          "site": "apps/mini-program/src/v2/services/api/client.ts:566 url: `${resolvePath(spec.path)",
+          "bound": false,
+          "paired": false,
+          "route": null
+        },
+        {
+          "site": "apps/mini-program/src/v2/services/api/client.ts:596 path: REFRESH_PATH",
+          "bound": true,
+          "paired": true,
+          "route": "/api/v2/auth/refresh"
+        },
+        {
+          "site": "apps/mini-program/src/v2/services/api/client.ts:679 path: spec.path",
+          "bound": false,
+          "paired": false,
+          "route": null
+        }
+      ],
+      "descriptorCount": 8,
+      "descriptorBlind": [
+        {
+          "site": "apps/admin/src/v2/api/admin.ts:201 path: ADMIN_PATHS.aiMessages(conversationId)",
+          "bound": true,
+          "paired": false,
+          "route": "/api/v2/ai/conversations/{}/messages"
+        }
+      ]
+    },
+    "backend": {
+      "status": "OK",
+      "reason": "29 个 Controller 文件",
+      "mappings": 112,
+      "coverage": {
+        "minimum": 111,
+        "consumed": 111,
+        "implemented": 111,
+        "missing": 0,
+        "keys": []
+      }
+    },
+    "shape": {
+      "status": "OK",
+      "root": "server-v2/feige-web/src/main/java/com/feige/v2/web",
+      "javaFiles": 44,
+      "reason": "44 个 Java 文件"
+    },
+    "wire": {
+      "status": "OK",
+      "records": 151,
+      "hits": 0
+    },
+    "bodies": {
+      "status": "OK",
+      "checked": 52,
+      "total": 57,
+      "handlers": 77,
+      "records": 144,
+      "notCompared": [
+        "POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文",
+        "POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）",
+        "POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）",
+        "POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:249）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验",
+        "POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:257）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上"
+      ]
+    },
+    "responses": {
+      "status": "OK",
+      "compared": 101,
+      "candidates": 107,
+      "unresolved": 6,
+      "drift": 0,
+      "ratchetMaximum": 0,
+      "notJudged": [
+        "POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）",
+        "GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）",
+        "POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）",
+        "GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）",
+        "POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）",
+        "POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）"
+      ]
+    },
+    "adminDomains": {
+      "compared": 20,
+      "coverageFloor": 20,
+      "derivedParams": 8,
+      "derivedEnums": 9
+    },
+    "registeredContractOnly": 5,
+    "registeredContractOnlySites": [
+      "POST /api/v2/callbacks/wechat/pay —— 供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）",
+      "POST /api/v2/callbacks/tianque/pay —— 供应商回调：只能由天阙调用，前端不得调用；**但后端也没有该路由的 handler**，存在性由 B2 判（当前登记为未实现）",
+      "POST /api/v2/ai/conversations/{id}/messages —— SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定；后端存在性由 B2 判，当前无实现",
+      "GET /api/v2/ws/chat —— WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；**后端处理器另有 B2 检查，本条不是它的存在性证据**（当前无实现，见 BACKEND_MISSING_WITH_REASON）",
+      "GET /api/v2/sse/remind —— SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端；后端存在性由 B2 判，当前无实现"
+    ],
+    "unregisteredDifferences": 0,
+    "queryParams": {
+      "routes": 12,
+      "params": 20,
+      "bound": 18,
+      "registered": 2,
+      "registryFilters": 2,
+      "handlers": 112,
+      "reverseHandlers": 14,
+      "reverseDeclarations": 44,
+      "reverseUndocumented": 0,
+      "pathHandlers": 5,
+      "pathFindings": 0
+    },
+    "b2": {
+      "operations": 116,
+      "unbacked": 4,
+      "ceiling": 4
+    },
+    "emissionCells": {
+      "contractCells": 28,
+      "registered": 26,
+      "callSites": 40,
+      "gated": 26,
+      "declaredAbsent": 2,
+      "fieldGaps": 10,
+      "contractRows": 20,
+      "viewShapes": 51,
+      "emissionSites": 33,
+      "sitesUngated": 0,
+      "presentGated": 15,
+      "presentTyped": 5,
+      "presentBare": 0,
+      "presentOpaque": 56,
+      "presentUnlocated": 0,
+      "presentViaNullableHelper": 0,
+      "presentNotes": 56,
+      "nullableHelpers": 16,
+      "scaleJudged": 2,
+      "scalePageJudged": 3,
+      "scalePageHits": 3,
+      "scaleInline": 0,
+      "scaleUndeclared": 5,
+      "scaleNotes": 1
+    },
+    "problems": 0
+  },
+  "problems": []
+}
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 4 条（上限 4）

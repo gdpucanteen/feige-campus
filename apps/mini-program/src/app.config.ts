@@ -41,6 +41,7 @@ export default defineAppConfig({
         'pages/profile/index',
         'pages/search/index',
         'pages/settings/index',
+        'pages/security/index',
       ],
     },
     {

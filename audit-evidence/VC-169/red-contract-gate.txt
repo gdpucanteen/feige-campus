@@ -1,0 +1,8 @@
+[check-contract-sync] 契约 116 个操作 / 88 条路径
+[check-contract-sync] A 前端：30 个文件、197 个调用点、绑定 110 条契约路由、登记未调用 5 条
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 110 条已实现 110 条（下限 110）
+[check-contract-sync] C 线格式：OK —— 43 个 Java 文件、154 个记录声明，命中 0 处
+[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（147 个记录、77 个 handler）
+[check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  ✗ CONTRACT_UNCONSUMED: 契约路由 POST /api/v2/auth/password 既无前端调用也未登记理由（页面接入后请保持登记一致）
+[check-contract-sync] 失败：1 项未登记差异

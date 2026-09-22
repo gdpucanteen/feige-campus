@@ -1,0 +1,49 @@
+✔ S1-pristine｜exit=0｜{}｜PASS
+✔ S2-backend-unwired｜exit=1｜{"摘除带注解的文件":29}｜BACKEND_COVERAGE_LOST
+✔ S3-unwired-with-e-slack｜exit=1｜{"摘除带注解的文件":29,"RESPONSE_DRIFT_MAXIMUM":2}｜BACKEND_COVERAGE_LOST
+✔ S4-shape-root-moved｜exit=1｜{"交付层包改名":"com.feige.v2.web → com.feige.v2.rest"}｜SHAPE_SCAN_LOST/包路径漂移
+✔ S5-shape-root-deleted｜exit=1｜{"删除":"server-v2/feige-web/src/main/java/com/feige/v2/web"}｜BACKEND_COVERAGE_LOST
+✔ S6-client-missing｜exit=1｜{"删除":"apps/*/src/v2"}｜CLIENT_MISSING
+✔ S7-coverage-floor-bites｜exit=1｜{"BACKEND_COVERAGE_MINIMUM":112}｜BACKEND_COVERAGE_REGRESSION
+✔ S9-stale-allowlist-bites｜exit=1｜{"RESPONSE_DRIFT_MAXIMUM":1}｜STALE_ALLOWLIST
+✔ S10-greenfield-skip｜exit=0｜{"摘除带注解的文件":29,"BACKEND_COVERAGE_MINIMUM":0,"RESPONSE_DRIFT_MAXIMUM":1}｜E 响应体字段：SKIP/B 后端：SKIP
+✔ S11-client-unresolved-growth｜exit=1｜{"CLIENT_UNRESOLVED_MAXIMUM":7}｜CLIENT_UNRESOLVED_GROWTH
+✔ S12-client-unresolved-shrink｜exit=1｜{"CLIENT_UNRESOLVED_MAXIMUM":9}｜STALE_ALLOWLIST/请把 CLIENT_UNRESOLVED_MAXIMUM 同步改小
+✔ S13-blind-spots-named｜exit=0｜{}｜A 未解析：8 处/apps/admin/src/v2/api/client.ts:437 GET <this.path>/D 未对账：5 条（52+5=57）/POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+✔ S14-body-naming-lost｜exit=1｜{"删掉D段点名":"「后端未映射该路由」不再被点名"}｜BODY_DENOMINATOR_BROKEN
+✘ S15-wire-drift-bites｜exit=1｜{"种入线格式漂移":"WireDriftProbeRecord(long tenantId, …)"}｜输出缺 C 线格式：不 OK
+－ S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
+[selftest] 分母：14 条样本（基线：已实现 111 / 漂移 0 / E 比了 101 条）｜实跑 14 条｜未达期望 1 条
+[selftest] S15-wire-drift-bites 未被判住：交付层里种一条 `long tenantId` 记录：C 段判据此前零样本承重（现网命中 0），既要响、打印行也不许在带着命中时自称 OK
+[check-contract-sync] 契约 116 个操作 / 88 条路径
+[check-contract-sync] A 前端：32 个文件、199 个调用点、绑定 111 条契约路由、登记未调用 5 条
+[check-contract-sync] A 未解析：8 处（上限 8）—— 这些调用点解析不出路由，既没绑上也没判红：
+  · apps/admin/src/v2/api/client.ts:437 GET <this.path>
+  · apps/admin/src/v2/api/client.ts:795 GET <path>
+  · apps/admin/src/v2/api/client.ts:800 GET <path>
+  · apps/admin/src/v2/api/client.ts:807 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:436 GET <this.path>
+  · apps/mini-program/src/v2/services/api/client.ts:769 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:773 GET <path>
+  · apps/mini-program/src/v2/services/api/client.ts:780 GET <path>
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对，前端在调的 111 条已实现 111 条（下限 111）
+[check-contract-sync] C 线格式：OK —— 44 个 Java 文件、152 个记录声明，命中 1 处
+[check-contract-sync] D 请求体字段：OK —— 52/57 条有请求体的路由完成分量对账（145 个记录、77 个 handler）
+[check-contract-sync] D 未对账：5 条（52+5=57）：
+  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:42）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文
+  · POST /api/v2/callbacks/tianque/pay —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/ai/conversations/{}/messages —— 后端未映射该路由（归 B 段/覆盖棘轮管）
+  · POST /api/v2/admin/boards —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:172）：看板配置项由运营模板决定，服务端按 map 收下再逐键校验
+  · POST /api/v2/admin/activities —— 显式豁免（@RequestBody Object 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java:180）：活动配置同上：结构开放，约束在校验层而不在 DTO 形状上
+[check-contract-sync] E 响应体字段：OK —— 该比 107 条，比了 101 条，6 条返回类型不是本层记录（未判分），漂移 0/0
+  · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）
+  · POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）
+  · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）
+  · POST /api/v2/admin/boards —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+  · POST /api/v2/admin/activities —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/admin/V2AdminOperationController.java）
+
+  ✗ TENANT_ID_WIRE_TYPE: server-v2/feige-web/src/main/java/com/feige/v2/web/WireDriftProbeRecord.java:4 用 long 承载 tenantId，契约 TenantId 是字符串
+[check-contract-sync] 失败：1 项未登记差异
+
+[selftest] 失败：1 条坏样本没被检出 ⇒ 新判据失效

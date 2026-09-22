@@ -1,0 +1,17 @@
+# VC-160 工作面守卫（"先提交再跑"）的控制用例转录，跑在 git worktree add --detach 的临时树上
+# 复跑：node audit-evidence/VC-160/probe-workface-guard.cjs（它自己要求 harness/门禁在工作树里干净，否则 exit 2）
+# 基线：HEAD=1a0bf941｜取数时刻 2026-09-21T22:45Z｜运行时 v22.18.0（同一支在 v26.4.0 下也跑过一遍，五条结论逐行相同）
+# 五条：G2 干净放行 / G1 脏面拒且不动文件 / G4 豁免必须带理由 / G3 摘掉守卫后红可归因 / G5 真树全程未动
+#
+[workface] 临时树：C:\Users\Admin\AppData\Local\Temp\fg-vc160-workface-12592 @1a0bf941（真树的 scripts/v2/check-contract-sync.mjs 一个字节都不碰）
+✔ G2-干净面必须放行｜exit=0｜含"无未提交改动 ✔"=true
+✔ G1-脏面必须拒跑且不碰文件｜exit=2｜点名拒跑=true｜被检文件字节未被改动作
+✔ G4-豁免必须带理由并打印｜裸 flag exit=2｜带理由 exit=0 且打印理由=true
+✔ G3-摘掉守卫后，脏面不再被拒（红可归因给守卫）｜摘守卫+脏面 exit=0｜不再报那句拒跑=true
+✔ G5-真树全程未被动过｜真树 scripts/v2/check-contract-sync.mjs sha一致｜git status 该路径=(空)
+
+[workface] 分母：5 条控制｜未达期望 0 条
+✔ 干净放行 / 脏面拒绝 / 红可归因 / 豁免要理由 / 真树不动，五条都成立
+
+# 退出码现记：probe-workface-guard exit=0（0 = 五条全成立）
+# 顺带一条同一形状的正跑：node audit-evidence/VC-160/mutate-VC-160.mjs --guard-only ⇒ 干净面 exit=0；把门禁随便改脏一行再跑 ⇒ exit=2 并点名那一行。

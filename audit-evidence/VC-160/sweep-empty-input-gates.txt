@@ -1,0 +1,7 @@
+[P-3 清扫] 时间戳 2026-09-20T21:32:02.176Z｜Node v22.18.0｜树 C:\Users\Admin\AppData\Local\fg-L7-campus
+[P-3 清扫] 分母：campus 的 4 个 node 门禁（scripts/v2/* + scripts/check-migration-consistency）
+{"id":"G1","脚本":"scripts/v2/assert-v2-only.mjs","归属":"L8","真树":{"exit":0,"分母读数":"1002"},"空输入":{"exit":0,"分母读数":"1"},"判据":"🔴 假绿：输入为空仍 exit 0","空输入末行":"[assert-v2-only] 通过","真树末行":"[assert-v2-only] 通过"}
+{"id":"G2","脚本":"scripts/v2/check-schema-catalog.mjs","归属":"L8","真树":{"exit":0,"分母读数":null},"空输入":{"exit":1},"判据":"✔ 会失败（缺输入即非零退出/抛错）","空输入末行":"Node.js v22.18.0","真树末行":"[check-schema-catalog] 通过：全部表分类登记且租户约束成立"}
+{"id":"G3","脚本":"scripts/check-migration-consistency.mjs","归属":"L8","真树":{"exit":0,"分母读数":null},"空输入":{"exit":1,"分母读数":null},"判据":"✔ 会失败（缺输入即非零退出/抛错）","空输入末行":"Migration consistency check failed: migration directory does not exist: C:\\Users\\Admin\\AppData\\Local\\Temp\\fg-p3-sweep-FH","真树末行":"Migration consistency check passed: 61 migrations, latest V61"}
+{"id":"G4","脚本":"scripts/v2/check-contract-sync.mjs","归属":"L7","真树":{"exit":0,"分母读数":"30"},"空输入":{"exit":1,"分母读数":null},"判据":"✔ 会失败（缺输入即非零退出/抛错）","空输入末行":"    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)","真树末行":"[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK"}
+[P-3 清扫] 命中 1 / 4：scripts/v2/assert-v2-only.mjs
