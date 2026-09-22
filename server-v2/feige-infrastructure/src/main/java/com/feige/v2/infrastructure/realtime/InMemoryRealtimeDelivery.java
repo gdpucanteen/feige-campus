@@ -60,6 +60,11 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         this(selfInstanceId, time, DEFAULT_QUEUE_CAPACITY);
     }
 
+    /** 本实例的实例标识：会话网关桥（WS 接入侧）签发路由令牌时必须带上它。 */
+    public PublicId instanceId() {
+        return selfInstanceId;
+    }
+
     public InMemoryRealtimeDelivery(PublicId selfInstanceId, TimeProvider time, int queueCapacity) {
         this.selfInstanceId = Objects.requireNonNull(selfInstanceId, "selfInstanceId");
         this.time = Objects.requireNonNull(time, "time");

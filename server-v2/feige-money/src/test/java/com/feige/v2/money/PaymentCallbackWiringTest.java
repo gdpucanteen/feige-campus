@@ -65,7 +65,7 @@ class PaymentCallbackWiringTest {
         verifier.script(order.orderId().value(), cny(1_200), PaymentGatewayPort.ChannelPayOutcome.PAID);
 
         PaymentApplicationService.CallbackResult result =
-                callbacks.handleWechatPayNotification(notificationOf(order));
+                callbacks.handlePayNotification(notificationOf(order));
 
         assertThat(result.status()).isEqualTo(PaymentApplicationService.CallbackResult.Status.PAID);
         assertThat(world.payments.requireOrder(order.orderId()).state()).isEqualTo(PaymentState.PAID);
@@ -84,7 +84,7 @@ class PaymentCallbackWiringTest {
         verifier.script(order.orderId().value(), order.amount(), PaymentGatewayPort.ChannelPayOutcome.PAID);
         verifier.rejectAll("签名与报文不一致");
 
-        assertThatThrownBy(() -> callbacks.handleWechatPayNotification(notificationOf(order)))
+        assertThatThrownBy(() -> callbacks.handlePayNotification(notificationOf(order)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.PAYMENT_CALLBACK_SIGNATURE_INVALID);
@@ -103,7 +103,7 @@ class PaymentCallbackWiringTest {
         PaymentOrder order = authorizedTopUp(1_200);
         verifier.script(order.orderId().value(), cny(1_201), PaymentGatewayPort.ChannelPayOutcome.PAID);
 
-        assertThatThrownBy(() -> callbacks.handleWechatPayNotification(notificationOf(order)))
+        assertThatThrownBy(() -> callbacks.handlePayNotification(notificationOf(order)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH);
@@ -123,8 +123,8 @@ class PaymentCallbackWiringTest {
         verifier.script(order.orderId().value(), cny(1_200), PaymentGatewayPort.ChannelPayOutcome.PAID);
         CallbackSignatureVerifier.RawCallback notification = notificationOf(order);
 
-        PaymentApplicationService.CallbackResult first = callbacks.handleWechatPayNotification(notification);
-        PaymentApplicationService.CallbackResult second = callbacks.handleWechatPayNotification(notification);
+        PaymentApplicationService.CallbackResult first = callbacks.handlePayNotification(notification);
+        PaymentApplicationService.CallbackResult second = callbacks.handlePayNotification(notification);
 
         assertThat(first.status()).isEqualTo(PaymentApplicationService.CallbackResult.Status.PAID);
         assertThat(second.status()).isEqualTo(PaymentApplicationService.CallbackResult.Status.DUPLICATE);
@@ -147,7 +147,7 @@ class PaymentCallbackWiringTest {
                         world.auditTrail, world.policy, world.merchantRouting, world.unitOfWork, world.time, world.ids),
                 Map.of("MCH-SOMEONE-ELSE", MoneyWorld.OTHER_TENANT));
 
-        assertThatThrownBy(() -> strangers.handleWechatPayNotification(notificationOf(order)))
+        assertThatThrownBy(() -> strangers.handlePayNotification(notificationOf(order)))
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.PAYMENT_CALLBACK_MERCHANT_MISMATCH);

@@ -79,25 +79,8 @@ export default defineConfig(async (merge) => {
           })
         }
       },
-      subPackages: [
-        { root: 'v2', pages: ['pages/auth/index', 'pages/school-switch/index', 'pages/content-detail/index', 'pages/publish/index', 'pages/chat/index', 'pages/secondhand-order/index', 'pages/errand-order/index', 'pages/feed/index', 'pages/dm-list/index', 'pages/profile/index', 'pages/search/index', 'pages/settings/index', 'pages/security/index'] },
-        { root: 'package_errand', pages: ['pages/errand-list/index', 'pages/errand-detail/index', 'pages/errand-publish/index', 'pages/my-orders/index', 'pages/my-center/index', 'pages/rider-apply/index', 'pages/errand-rate/index'] },
-        { root: 'package_trade', pages: ['pages/secondhand/index', 'pages/secondhand/detail', 'pages/secondhand/publish', 'pages/secondhand/my-center', 'pages/secondhand/my-orders', 'pages/secondhand/finance-detail', 'pages/secondhand/payment', 'pages/secondhand/seller', 'pages/party-list/index', 'pages/party-detail/index', 'pages/party/publish/index', 'pages/party/manage/index', 'pages/party/my-joins/index', 'pages/party/my-posts/index', 'pages/party/search/index'] },
-        { root: 'package_ai', pages: ['pages/ai-chat/index'] },
-        { root: 'package_schedule', pages: ['pages/schedule/index', 'pages/add/index', 'pages/settings/index', 'pages/edu-system/index', 'pages/time-schedule/index', 'pages/reviews/index', 'pages/review-detail/index', 'pages/review-add/index'] },
-        { root: 'package_rating', pages: ['pages/category-list/index', 'pages/object-list/index', 'pages/object-detail/index', 'pages/share-poster/index'] },
-        { root: 'package_cross', pages: ['pages/square/index', 'pages/school-list/index', 'pages/publish/index', 'pages/detail/index', 'pages/comments/index'] },
-        { root: 'package_misc', pages: ['pages/lottery/index', 'pages/reward/index', 'pages/admire/index', 'pages/report/index', 'pages/about/index', 'pages/recharge/index', 'pages/verify/index', 'pages/answer-verify/index', 'pages/hot-posts/index', 'pages/adv-detail/index', 'pages/multi-adv/index', 'pages/webview/index', 'pages/change-school/index', 'pages/group-code/index', 'pages/welfare/index', 'pages/rules/index', 'pages/maintenance/index', 'pages/plate-list/index', 'pages/plate-detail/index', 'pages/topic-detail/index', 'pages/creator-center/index', 'pages/clock-in/index', 'pages/clock-in-records/index', 'pages/exchange-center/index', 'pages/exchange-records/index', 'pages/activity-list/index', 'pages/sign-up/index', 'pages/activity-verify/index', 'pages/task-center/index', 'pages/collect-folders/index', 'pages/invite/index', 'pages/feedback/index', 'pages/seven-day/index', 'pages/address/index'] },
-      ],
-      preloadRule: {
-        // F6优化: 分包预加载策略优化
-        // 原则: 首页只预加载最核心的分包(all网络)，其他页面按需预加载(wifi)
-        // 避免一次性预加载过多分包导致流量浪费和启动卡顿
-        'pages/index/index': { network: 'all', packages: ['package_errand', 'package_trade'] },
-        'pages/message/index': { network: 'wifi', packages: ['package_ai'] },
-        // 我的页: 常用杂项+课表+wifi 下补充评分/跨校分包（UI 升级 2026-09: 全分包覆盖）
-        'pages/mine/index': { network: 'wifi', packages: ['package_misc', 'package_schedule', 'package_rating', 'package_cross'] }
-      }
+      // V2-only: 页面注册只看 src/app.config.ts（13 个 v2 主包页面），
+      // 原 subPackages/preloadRule 镜像随 V1 分包（package_*）一并删除。
     },
     h5: {
       publicPath: '/',

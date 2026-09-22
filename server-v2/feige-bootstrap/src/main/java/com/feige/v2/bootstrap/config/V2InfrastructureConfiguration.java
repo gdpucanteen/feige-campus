@@ -36,7 +36,6 @@ import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.identity.port.OtpPort;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.time.TimeProvider;
-import com.feige.v2.money.port.CallbackSignatureVerifier;
 import com.feige.v2.platform.port.DeadLetterRepository;
 import com.feige.v2.platform.port.EventTransport;
 import com.feige.v2.platform.port.OutboxRepository;
@@ -284,9 +283,10 @@ public class V2InfrastructureConfiguration {
      * {@code PaymentApplicationService} 尚无 jOOQ 仓储适配器（money 仓储 2/13），
      * 待适配器落地后由下一轮把这两个 Bean 一并装配（见 HANDOFF §1 建议步长 7）。
      */
+    /** 以具体类型声明：V2MoneyConfiguration 的多渠道路由按具体类型收集各渠道验签器。 */
     @Bean
     @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "true")
-    CallbackSignatureVerifier wechatCallbackSignatureVerifier(
+    WechatPayV3CallbackVerifier wechatCallbackSignatureVerifier(
             @Value("${feige.v2.payment.wechat.platform-certificate}") String platformCertificatePem,
             @Value("${feige.v2.payment.wechat.merchant-private-key}") String merchantPrivateKeyPem,
             @Value("${feige.v2.payment.wechat.api-v3-key}") String apiV3KeyBase64,

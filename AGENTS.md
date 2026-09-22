@@ -162,12 +162,10 @@ docker compose up -d              # 启动所有服务
 - API 层：api/
 - 视图：views/ (按功能模块划分)
 
-**apps/mini-program (小程序)**
-- Taro 4.2 + Vue3 + Pinia
-- 分包结构：package_*/ (package_ai, package_errand, package_trade 等)
-- 主包页面：pages/
-- 组件：components/
-- API 层：services/api/
+**apps/mini-program (小程序, V2-only)**
+- Taro 4.2 + Vue3（V1 页面/分包/Pinia/i18n 已随 V1 后端下线删除）
+- 无分包：全部 13 个页面在主包，路径 `src/v2/pages/<name>/index`（tabBar：feed/dm-list/profile）
+- API 层：src/v2/services/api/（自研 V2 client，只调 /api/v2/**，契约类型来自 packages/api-contract 生成物）
 
 ## 关键约定
 

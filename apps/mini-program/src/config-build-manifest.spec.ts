@@ -2,23 +2,16 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const configSource = readFileSync(
-  resolve(process.cwd(), 'config', 'index.ts'),
-  'utf8',
-)
+/**
+ * V2-only 构建清单守卫：
+ *  - app.config.ts 注册的每个页面都必须有对应源码文件；
+ *  - 源码里所有静态 `/v2/pages/...` 导航目标都必须已注册且文件存在；
+ *  - tabBar 入口必须落在注册页面集合内。
+ */
 const appConfigSource = readFileSync(
   resolve(process.cwd(), 'src', 'app.config.ts'),
   'utf8',
 )
-
-const parseSubpackages = (source: string) => {
-  const result = new Map<string, string[]>()
-  const subpackagesBlock = source.match(/subPackages:\s*\[([\s\S]*?)\r?\n[ \t]*\],\r?\n[ \t]*(?:preloadRule|window)/)?.[1] ?? ''
-  for (const match of subpackagesBlock.matchAll(/root:\s*'([^']+)'[\s\S]*?pages:\s*\[([\s\S]*?)\]/g)) {
-    result.set(match[1], [...match[2].matchAll(/'([^']+)'/g)].map((page) => page[1]))
-  }
-  return result
-}
 
 const sourceRoot = resolve(process.cwd(), 'src')
 
@@ -29,38 +22,44 @@ const collectSourceFiles = (directory: string): string[] => readdirSync(director
     return /\.(?:ts|vue)$/.test(entry.name) ? [path] : []
   })
 
-const collectStaticSubpackageTargets = () => collectSourceFiles(sourceRoot)
-  .flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/['"]\/(package_[\w-]+)\/(pages\/[\w/-]+)(?:\?[^'"]*)?['"]/g)])
-  .map((match) => ({ root: match[1], page: match[2] }))
+const registeredPages = [...appConfigSource.matchAll(/'([\w/-]+)'/g)]
+  .map((match) => match[1])
+  .filter((page) => page.startsWith('v2/pages/'))
 
-describe('mini-program build manifest', () => {
-  it('includes the published finance detail page in the trade subpackage', () => {
-    expect(configSource).toContain("'pages/secondhand/finance-detail'")
+const collectStaticNavigationTargets = () => collectSourceFiles(sourceRoot)
+  .flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/['"`]\/(v2\/pages\/[\w/-]+)(?:\?[^'"`]*)?['"`]/g)])
+  .map((match) => match[1])
+
+describe('mini-program build manifest (V2-only)', () => {
+  it('注册的每个页面都有对应源码文件', () => {
+    expect(registeredPages.length).toBeGreaterThan(0)
+    const missing = registeredPages.filter((page) => !existsSync(resolve(sourceRoot, `${page}.vue`)))
+    expect(missing).toEqual([])
   })
 
-  it('includes all published misc pages in the build manifest', () => {
-    const runtimePackages = parseSubpackages(appConfigSource)
-    const buildPackages = parseSubpackages(configSource)
-
-    for (const [root, pages] of runtimePackages) {
-      for (const page of pages) {
-        expect(buildPackages.get(root) ?? []).toContain(page)
-      }
-    }
+  it('不残留 V1 页面/分包注册', () => {
+    expect(appConfigSource).not.toMatch(/package_/)
+    expect(appConfigSource).not.toMatch(/'pages\//)
+    expect(appConfigSource).not.toMatch(/subPackages/)
   })
 
-  it('registers every static subpackage navigation target in source and both manifests', () => {
-    const runtimePackages = parseSubpackages(appConfigSource)
-    const buildPackages = parseSubpackages(configSource)
-    const issues = collectStaticSubpackageTargets().flatMap(({ root, page }) => {
-      const target = `${root}/${page}`
+  it('静态导航目标 /v2/pages/** 均已注册且文件存在', () => {
+    const issues = [...new Set(collectStaticNavigationTargets())].flatMap((target) => {
+      const page = target
       return [
-        ...(existsSync(resolve(sourceRoot, root, `${page}.vue`)) ? [] : [`${target}: source page is missing`]),
-        ...((runtimePackages.get(root) ?? []).includes(page) ? [] : [`${target}: runtime manifest entry is missing`]),
-        ...((buildPackages.get(root) ?? []).includes(page) ? [] : [`${target}: build manifest entry is missing`]),
+        ...(registeredPages.includes(page) ? [] : [`${target}: runtime manifest entry is missing`]),
+        ...(existsSync(resolve(sourceRoot, `${page}.vue`)) ? [] : [`${target}: source page is missing`]),
       ]
     })
+    expect(issues).toEqual([])
+  })
 
-    expect([...new Set(issues)]).toEqual([])
+  it('tabBar 入口均为已注册的主包页面', () => {
+    const tabBarBlock = appConfigSource.match(/tabBar:\s*\{[\s\S]*?\n {2}\},/)?.[0] ?? ''
+    const tabPages = [...tabBarBlock.matchAll(/pagePath: '([^']+)'/g)].map((match) => match[1])
+    expect(tabPages.length).toBe(3)
+    for (const page of tabPages) {
+      expect(registeredPages).toContain(page)
+    }
   })
 })

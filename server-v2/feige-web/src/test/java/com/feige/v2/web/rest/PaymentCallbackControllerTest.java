@@ -76,7 +76,7 @@ class PaymentCallbackControllerTest {
     @Test
     @DisplayName("受理成功回 200 SUCCESS 应答体，原始报文与验签头原样到达应用层")
     void acceptedCallbackAnswersProviderAck() throws Exception {
-        when(callbacks.handleWechatPayNotification(any())).thenReturn(result(
+        when(callbacks.handlePayNotification(any())).thenReturn(result(
                 PaymentApplicationService.CallbackResult.Status.PAID));
 
         mvc.perform(post("/api/v2/callbacks/wechat/pay")
@@ -94,7 +94,7 @@ class PaymentCallbackControllerTest {
 
         ArgumentCaptor<CallbackSignatureVerifier.RawCallback> captured =
                 ArgumentCaptor.forClass(CallbackSignatureVerifier.RawCallback.class);
-        verify(callbacks).handleWechatPayNotification(captured.capture());
+        verify(callbacks).handlePayNotification(captured.capture());
         CallbackSignatureVerifier.RawCallback raw = captured.getValue();
         assertThat(raw.channel()).isEqualTo(PaymentChannel.WECHAT);
         assertThat(raw.body()).isEqualTo(BODY);
@@ -106,7 +106,7 @@ class PaymentCallbackControllerTest {
     @Test
     @DisplayName("重复通知同样 200：由应用层收件箱判重，走 DUPLICATE 语义")
     void duplicateCallbackStillAnswersSuccess() throws Exception {
-        when(callbacks.handleWechatPayNotification(any())).thenReturn(result(
+        when(callbacks.handlePayNotification(any())).thenReturn(result(
                 PaymentApplicationService.CallbackResult.Status.DUPLICATE));
 
         mvc.perform(post("/api/v2/callbacks/wechat/pay")
@@ -120,7 +120,7 @@ class PaymentCallbackControllerTest {
     @Test
     @DisplayName("验签失败 400 + PAYMENT_CALLBACK_SIGNATURE_INVALID 错误信封")
     void forgedCallbackAnswers400() throws Exception {
-        when(callbacks.handleWechatPayNotification(any()))
+        when(callbacks.handlePayNotification(any()))
                 .thenThrow(ErrorCode.PAYMENT_CALLBACK_SIGNATURE_INVALID.of("签名与报文不一致"));
 
         mvc.perform(post("/api/v2/callbacks/wechat/pay")
@@ -134,7 +134,7 @@ class PaymentCallbackControllerTest {
     @Test
     @DisplayName("应用层未预期的失败按 500 透出，让供应商重试")
     void unexpectedFailureAnswers500() throws Exception {
-        when(callbacks.handleWechatPayNotification(any()))
+        when(callbacks.handlePayNotification(any()))
                 .thenThrow(new IllegalStateException("boom"));
 
         mvc.perform(post("/api/v2/callbacks/wechat/pay")

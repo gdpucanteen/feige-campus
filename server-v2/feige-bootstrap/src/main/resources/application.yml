@@ -170,6 +170,8 @@ feige:
         job: feige.v2.job.queue
       rabbit:
         confirm-timeout: ${RABBIT_CONFIRM_TIMEOUT:5s}        # 单条事件等待 broker confirm 的上限；超时=结果未知，可重试
+    realtime:
+      route-ttl: 24h                # WS 会话路由令牌 TTL：只覆盖"连接还开着、令牌先过期"的漂移，过期退回离线补发
     payment:
       # 这一组键名必须与 V2MoneyConfiguration.V2WechatPayProperties 逐字对应：
       # @ConfigurationProperties 默认忽略未知键，写错一个名字不会报错，只会静默拿到 null/false——
@@ -192,6 +194,13 @@ feige:
         # 反向把回调归属钉死到具体租户。两向不一致时装配期直接失败（见 MerchantRouting）。
         merchant-tenants: {}                       # 商户号 → 租户 ID：{ "1900000109": 101 }
         tenant-merchants: {}                       # 租户 ID → 商户号：{ "101": "1900000109" }
+      # 天阙校园（历史聚合渠道）：只有回调半区（契约 tianquePayCallback，MD5 历史协议）。
+      # enabled=true 时 merchant-id/merchant-key 缺一即启动失败；商户号必须同时登记进
+      # 上面 wechat.merchant-tenants（天阙回调报文没有商户号字段，归属取这里的配置值）。
+      tianque:
+        enabled: ${TIANQUE_PAY_ENABLED:false}
+        merchant-id: ${TIANQUE_MCH_ID:}
+        merchant-key: ${TIANQUE_MCH_KEY:}
     cache:
       # 内容读缓存（Redis）。缺省 false 走拒绝式实现：详情/投影一律 503，
       # 而不是静默退化成"零缓存全量穿透 MySQL"——见 V2ContentConfiguration.contentCachePort。

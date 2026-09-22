@@ -8,6 +8,9 @@
  */
 import type { AuthTokens, TokenStore } from './client'
 
+/** V2 会话页（登录/账号/会话管理）的路由路径；守卫、Layout 与路由表共用这一个字面量。 */
+export const V2_SESSION_PATH = '/v2/session'
+
 export const V2_ACCESS_STORAGE_KEY = 'v2_access_token'
 export const V2_REFRESH_STORAGE_KEY = 'v2_refresh_token'
 

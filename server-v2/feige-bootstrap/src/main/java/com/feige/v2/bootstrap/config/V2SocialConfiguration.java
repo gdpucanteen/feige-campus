@@ -19,6 +19,7 @@ import com.feige.v2.infrastructure.db.social.JooqSocialActorQuery;
 import com.feige.v2.infrastructure.db.social.JooqSocialContentAccessQuery;
 import com.feige.v2.infrastructure.db.social.JooqSocialIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.social.JooqUserProfilePrivacyAdapter;
+import com.feige.v2.bootstrap.realtime.WsChatSessionBridge;
 import com.feige.v2.infrastructure.realtime.InMemoryRealtimeDelivery;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
@@ -49,6 +50,7 @@ import com.feige.v2.social.port.RealtimeDeliveryPort;
 import com.feige.v2.social.port.ReportRepository;
 import com.feige.v2.social.port.SocialActorQueryPort;
 import com.feige.v2.social.port.UserProfilePrivacyPort;
+import com.feige.v2.web.ws.ChatSessionGateway;
 import org.jooq.DSLContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -185,10 +187,26 @@ public class V2SocialConfiguration {
      * 不拖住调用方线程）。实例标识每次启动随机生成——令牌属于其它实例时退回
      * {@code OFFLINE_QUEUED}，由上线补发兜底；<b>跨实例路由待 rabbit 传输轮</b>接入转发通道。
      * 实现 {@code AutoCloseable}，Spring 停机时自动收尾排空线程。
+     *
+     * <p>以具体类型声明：WS 会话桥（下行 Bean）要拿它的 {@code instanceId()} 签发路由令牌
+     * （JooqReactionRepository 同款口径——端口注入与具体注入命中同一实例）。
      */
     @Bean
-    RealtimeDeliveryPort socialRealtimeDelivery(TimeProvider time) {
+    InMemoryRealtimeDelivery socialRealtimeDelivery(TimeProvider time) {
         return new InMemoryRealtimeDelivery(PublicId.random(), time);
+    }
+
+    /**
+     * WS 会话网关桥（审计遗留项 A-3 的收口）：把 {@code ChatWebSocketHandler} 依赖的
+     * {@code ChatSessionGateway} 适配到投递适配器的 {@code registerSession/unregister}。
+     * 未装配本桥时 WS 连接以 1013 拒绝（交付层 fail-closed）；装配后
+     * {@code RealtimeDeliveryPort.deliver} 的本地半区才真正命中连接。
+     * 令牌 TTL 只覆盖"连接还开着、令牌先过期"的漂移：过期退回离线补发，重连自愈。
+     */
+    @Bean
+    ChatSessionGateway socialChatSessionGateway(InMemoryRealtimeDelivery delivery, TimeProvider time,
+                                                @Value("${feige.v2.realtime.route-ttl:24h}") Duration routeTtl) {
+        return new WsChatSessionBridge(delivery, time, routeTtl);
     }
 
     // ---------------------------------------------------------------- compose

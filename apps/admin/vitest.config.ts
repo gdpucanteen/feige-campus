@@ -22,7 +22,7 @@ export default defineConfig({
       reporter: ['text', 'json', 'html', 'lcov'],
       reportsDirectory: './coverage',
       include: ['src/**/*.{ts,vue}'],
-      exclude: ['src/**/*.spec.ts', 'src/**/*.d.ts', 'src/auto-imports.d.ts', 'src/components.d.ts', 'src/api/types.ts', 'src/views/page-builder/registry/types.ts', 'src/stores/index.ts'],
+      exclude: ['src/**/*.spec.ts', 'src/**/*.d.ts', 'src/auto-imports.d.ts', 'src/components.d.ts', 'src/stores/index.ts'],
       // 防护: 覆盖率门槛 90%（Stmts/Funcs）
       thresholds: {
         statements: 90,

@@ -490,7 +490,7 @@ class NotificationEventHandlersTest {
         assertThat(registry.registeredEventTypes("feige.v2.search.queue")).containsExactly(
                 "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged");
         assertThat(registry.registeredEventTypes("feige.v2.stats.queue")).containsExactly("stats.counterIncremented");
-        // 其余 4 条工作队列保持不注册：chat.messageRouted(实时WS半区)/reminder.due(无生产者)/
+        // 其余 4 条工作队列保持不注册：chat.messageRouted(send 已同步投递,事件消费=重复投递)/reminder.due(无生产者)/
         // announcement.published(租户扇出待决策)/ai+job+cache+money(各自 Task 领域)——WARN 继续点名
         assertThat(registry.registeredEventTypes("feige.v2.money.queue")).isEmpty();
         assertThat(registry.registeredEventTypes("feige.v2.cache.queue")).isEmpty();

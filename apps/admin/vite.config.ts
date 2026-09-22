@@ -33,10 +33,6 @@ export default defineConfig({
   server: {
     port: 3100,
     proxy: {
-      '/v1': {
-        target: 'http://localhost:8082',
-        changeOrigin: true,
-      },
       // V2 页面族的 baseUrl 是空串（src/v2/api/client.ts:486），请求打到自己身上的 /api/v2：
       // 没有这条代理时 dev 拿到的是 vite 返回的 index.html，页面只会说"加载失败"，
       // 看起来像后端坏了，其实是少这一行。目标端口可用 V2_ADMIN_PROXY_TARGET 覆盖。

@@ -48,6 +48,15 @@ public interface PaymentGatewayPort {
     RefundReceipt queryRefund(String outRefundNo);
 
     /**
+     * 渠道感知的退款查询：退款单自带渠道事实，多渠道路由（{@code ChannelRoutingPaymentGateway}）
+     * 靠它定位渠道网关。渠道网关实现方一般无需覆盖——默认退化到仅凭退款号的旧签名；
+     * 只有路由组合器必须覆盖。
+     */
+    default RefundReceipt queryRefund(RefundOrder refund) {
+        return queryRefund(refund.refundId().value());
+    }
+
+    /**
      * 关单后渠道仍收款的原路退回（{@code CHANNEL_REFUND_LATE_PAYMENT} 的出口，补偿路径）。
      *
      * <p>这条路径<b>没有本地退款单</b>：订单关单时资金从未入账，渠道退回的每一分钱都是

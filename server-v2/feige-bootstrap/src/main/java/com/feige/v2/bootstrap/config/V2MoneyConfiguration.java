@@ -17,8 +17,11 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.feige.v2.bootstrap.event.MoneyJobDispatcher;
+import com.feige.v2.infrastructure.channel.TianqueCallbackVerifier;
+import com.feige.v2.infrastructure.channel.TianqueChannelGateway;
 import com.feige.v2.infrastructure.channel.WechatPayGateway;
 import com.feige.v2.infrastructure.channel.WechatPayV3Crypto;
+import com.feige.v2.infrastructure.channel.WechatPayV3CallbackVerifier;
 import com.feige.v2.infrastructure.db.money.JooqCallbackInboxRepository;
 import com.feige.v2.infrastructure.db.money.JooqChannelStatementRepository;
 import com.feige.v2.infrastructure.db.money.JooqChannelStatementStore;
@@ -35,6 +38,7 @@ import com.feige.v2.infrastructure.db.money.JooqWalletRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.pagination.CursorCodec;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.application.LedgerApplicationService;
 import com.feige.v2.money.application.MoneyDurableJobWorker;
@@ -50,6 +54,8 @@ import com.feige.v2.money.config.MoneyPolicy;
 import com.feige.v2.money.port.AuditTrailPort;
 import com.feige.v2.money.port.CallbackInboxRepository;
 import com.feige.v2.money.port.CallbackSignatureVerifier;
+import com.feige.v2.money.port.ChannelRoutingCallbackVerifier;
+import com.feige.v2.money.port.ChannelRoutingPaymentGateway;
 import com.feige.v2.money.port.ChannelStatementStore;
 import com.feige.v2.money.port.CompensationCaseRepository;
 import com.feige.v2.money.port.DurableJobPort;
@@ -195,9 +201,13 @@ public class V2MoneyConfiguration {
      * 证书五参与 V2InfrastructureConfiguration 的验签器读同一批配置键，
      * 缺参让上下文刷新失败——渠道密钥绝不允许"缺了就跳过"的兜底。
      */
+    /**
+     * 以具体类型声明：{@link #paymentGatewayPort} 的多渠道路由要按具体类型收集各渠道网关
+     * （JooqReactionRepository 同款口径——端口注入命中路由组合器，具体注入命中本 Bean）。
+     */
     @Bean
     @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "true")
-    PaymentGatewayPort wechatPayGateway(V2WechatPayProperties props, TimeProvider time) {
+    WechatPayGateway wechatPayGateway(V2WechatPayProperties props, TimeProvider time) {
         WechatPayV3Crypto crypto = wechatCrypto(props);
         return new WechatPayGateway(crypto, WechatPayGateway.jdkTransport(props.connectTimeout()), time,
                 props.appId().trim(), props.notifyUrl().trim(), props.refundNotifyUrl(), props.baseUrl(),
@@ -205,29 +215,84 @@ public class V2MoneyConfiguration {
     }
 
     /**
-     * 未配置渠道时的默认网关：显式拒绝（CAPABILITY_NOT_CONFIGURED，503）而不是假装受理。
-     * worker 重放会在配置补齐后自愈；接真实渠道后由上面的条件 Bean 替换本实现。
+     * 天阙渠道网关：{@code feige.v2.payment.tianque.enabled=true} 时注册。
+     * 只有回调半区（历史协议通知受理 + 网关二次确认核对验签钉扎标记）；出站方法显式拒绝，
+     * 出站接入是独立交付面。同理按具体类型声明供路由收集。
      */
     @Bean
-    @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "false",
-            matchIfMissing = true)
-    PaymentGatewayPort unconfiguredPaymentGateway() {
-        log.warn("PaymentGatewayPort 使用拒绝式实现：未配置支付渠道（feige.v2.payment.wechat.enabled 未开启），"
-                + "渠道下单/查询/退款/回调确认一律返回 CAPABILITY_NOT_CONFIGURED。接入渠道后请开启配置。");
+    @ConditionalOnProperty(prefix = "feige.v2.payment.tianque", name = "enabled", havingValue = "true")
+    TianqueChannelGateway tianqueChannelGateway() {
+        return new TianqueChannelGateway();
+    }
+
+    /**
+     * 渠道路由组合器（装配期唯一对外端口）：按已启用的渠道把回调二次确认与出站调用路由到
+     * 各渠道网关。全未启用时回落拒绝式桩——与拆掉的条件 Bean（{@code unconfiguredPaymentGateway}）
+     * 同一语义，WARN 挪到这里打；只启用一个渠道时直接暴露该渠道网关，行为与单渠道装配完全一致。
+     * {@code @Primary}：端口类型注入永远命中本组合器，具体类型的渠道 Bean 只作为它的装配素材。
+     */
+    @Bean
+    @org.springframework.context.annotation.Primary
+    PaymentGatewayPort paymentGatewayPort(org.springframework.beans.factory.ObjectProvider<WechatPayGateway> wechat,
+                                          org.springframework.beans.factory.ObjectProvider<TianqueChannelGateway> tianque) {
+        WechatPayGateway wechatGateway = wechat.getIfAvailable();
+        TianqueChannelGateway tianqueGateway = tianque.getIfAvailable();
+        if (wechatGateway != null && tianqueGateway != null) {
+            return new ChannelRoutingPaymentGateway(Map.of(PaymentChannel.WECHAT, wechatGateway,
+                    PaymentChannel.TIANQUE, tianqueGateway));
+        }
+        if (wechatGateway != null) {
+            return wechatGateway;
+        }
+        if (tianqueGateway != null) {
+            return tianqueGateway;
+        }
+        log.warn("PaymentGatewayPort 使用拒绝式实现：未配置任何支付渠道（feige.v2.payment.wechat.enabled / "
+                + "feige.v2.payment.tianque.enabled 均未开启），渠道下单/查询/退款/回调确认一律返回 "
+                + "CAPABILITY_NOT_CONFIGURED。接入渠道后请开启配置。");
         return new UnconfiguredPaymentGateway();
     }
 
     /**
-     * 验签器的拒绝式占位：与 V2InfrastructureConfiguration 的真验签器
-     * （同前缀 enabled=true 条件）互补，保证任何环境下 {@code CallbackSignatureVerifier}
-     * 恰好一个 Bean——否则 PaymentCallbackApplicationService 装不出来，启动仍被卡住。
-     * 未配置环境的回调在本层以 503 拒绝，报文不进收件箱、不产生任何资金事实。
+     * 天阙回调验签器：{@code feige.v2.payment.tianque.enabled=true} 时注册。
+     * 历史协议 MD5 验签（签名基于原文，{@code TianqueCodec} 同一套规范化）；
+     * 商户号取配置值（单商户渠道），必须已登记进 merchant-tenants（装配期校验见
+     * {@link #moneyConfiguration}）。缺参让上下文刷新失败（fail-closed，无默认密钥兜底）。
+     * 微信真验签器在 V2InfrastructureConfiguration（同前缀互补条件），以具体类型声明供本类路由收集。
      */
     @Bean
-    @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "false",
-            matchIfMissing = true)
-    CallbackSignatureVerifier unconfiguredCallbackSignatureVerifier() {
-        log.warn("CallbackSignatureVerifier 使用拒绝式实现：未配置微信支付验签材料，"
+    @ConditionalOnProperty(prefix = "feige.v2.payment.tianque", name = "enabled", havingValue = "true")
+    TianqueCallbackVerifier tianqueCallbackSignatureVerifier(
+            @Value("${feige.v2.payment.tianque.merchant-id}") String merchantId,
+            @Value("${feige.v2.payment.tianque.merchant-key}") String merchantKey) {
+        return new TianqueCallbackVerifier(merchantId, merchantKey);
+    }
+
+    /**
+     * 回调验签路由（装配期唯一对外端口）：把按渠道启用的验签器交给
+     * {@link ChannelRoutingCallbackVerifier}，报文按渠道找到自己的验签器。
+     * 全未启用时回落拒绝式占位（原 {@code unconfiguredCallbackSignatureVerifier} 条件 Bean 的语义，
+     * WARN 挪到这里打）——供应商回调在本层以 503 拒绝，报文不进收件箱、不产生任何资金事实；
+     * 只启用一个渠道时直接暴露该验签器，行为与单渠道装配完全一致。
+     */
+    @Bean
+    @org.springframework.context.annotation.Primary
+    CallbackSignatureVerifier paymentCallbackSignatureVerifier(
+            org.springframework.beans.factory.ObjectProvider<WechatPayV3CallbackVerifier> wechat,
+            org.springframework.beans.factory.ObjectProvider<TianqueCallbackVerifier> tianque) {
+        WechatPayV3CallbackVerifier wechatVerifier = wechat.getIfAvailable();
+        TianqueCallbackVerifier tianqueVerifier = tianque.getIfAvailable();
+        if (wechatVerifier != null && tianqueVerifier != null) {
+            return new ChannelRoutingCallbackVerifier(Map.of(PaymentChannel.WECHAT, wechatVerifier,
+                    PaymentChannel.TIANQUE, tianqueVerifier));
+        }
+        if (wechatVerifier != null) {
+            return wechatVerifier;
+        }
+        if (tianqueVerifier != null) {
+            return tianqueVerifier;
+        }
+        log.warn("CallbackSignatureVerifier 使用拒绝式实现：未配置任何渠道的支付验签材料，"
                 + "供应商回调将收到 CAPABILITY_NOT_CONFIGURED(503) 并按供应商协议自动重试。");
         return new UnconfiguredCallbackSignatureVerifier();
     }
@@ -265,7 +330,15 @@ public class V2MoneyConfiguration {
      * 半配置的环境起不来而不是等到第一笔钱对不上才发现。
      */
     @Bean
-    MoneyConfiguration moneyConfiguration(V2WechatPayProperties props) {
+    MoneyConfiguration moneyConfiguration(V2WechatPayProperties props,
+                                          @Value("${feige.v2.payment.tianque.enabled:false}") boolean tianqueEnabled,
+                                          @Value("${feige.v2.payment.tianque.merchant-id:}") String tianqueMerchantId) {
+        if (tianqueEnabled && !props.merchantTenants()
+                .containsKey(tianqueMerchantId == null ? "" : tianqueMerchantId.trim())) {
+            throw new IllegalStateException("feige.v2.payment.tianque.enabled=true 时，商户号 "
+                    + (tianqueMerchantId == null ? "(空)" : tianqueMerchantId.trim())
+                    + " 必须登记进 feige.v2.payment.wechat.merchant-tenants 才能归属租户（fail-closed）");
+        }
         MerchantRouting routing = MerchantRouting.forWechatFamily(props.merchantTenants(), props.tenantMerchants());
         if (!routing.describe().isEmpty()) {
             log.info("微信收单商户号路由：{}", routing.describe());

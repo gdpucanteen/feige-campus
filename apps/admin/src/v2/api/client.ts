@@ -56,6 +56,11 @@ export class V2ApiError extends Error {
   readonly details: Record<string, unknown>
   /** false 表示响应体不是合法 $Error（网关 HTML、502 等），只能按状态码保守判定。 */
   readonly envelope: boolean
+  /**
+   * 服务端 429/503 响应头 Retry-After 的建议等待秒数（仅限流/维护窗口返回）。
+   * null 表示本次响应没有给出建议，调用方按各自的上限退避，不要瞎猜。
+   */
+  readonly retryAfterSeconds: number | null
 
   constructor(init: {
     code: string
@@ -66,6 +71,7 @@ export class V2ApiError extends Error {
     retryable: boolean
     details: Record<string, unknown>
     envelope: boolean
+    retryAfterSeconds?: number | null
   }) {
     super(init.message)
     this.name = 'V2ApiError'
@@ -76,6 +82,7 @@ export class V2ApiError extends Error {
     this.traceId = init.traceId
     this.details = init.details
     this.envelope = init.envelope
+    this.retryAfterSeconds = init.retryAfterSeconds ?? null
   }
 }
 
@@ -109,6 +116,7 @@ export class ClientUpgradeRequiredError extends V2ApiError {
       retryable: false,
       details: error.details,
       envelope: error.envelope,
+      retryAfterSeconds: error.retryAfterSeconds,
     })
     this.name = 'ClientUpgradeRequiredError'
     this.minimumVersion = readStringField(error.details, 'minimumVersion') ?? readStringField(error.details, 'minVersion') ?? ''
@@ -554,7 +562,18 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     return headers
   }
 
-  function toError(status: number, rawBody: string): V2ApiError {
+  /** 429/503 才读 Retry-After（HTTP 头名大小写不敏感；非整数/负数一律视为没给建议）。 */
+  function retryAfterOf(status: number, headers: Record<string, string> | undefined): number | null {
+    if (status !== 429 && status !== 503) return null
+    if (!headers) return null
+    const key = Object.keys(headers).find((name) => name.toLowerCase() === 'retry-after')
+    if (key === undefined) return null
+    const seconds = Number.parseInt(String(headers[key]).trim(), 10)
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : null
+  }
+
+  function toError(status: number, rawBody: string, headers?: Record<string, string>): V2ApiError {
+    const retryAfterSeconds = retryAfterOf(status, headers)
     let parsed: unknown = undefined
     const trimmed = rawBody.trim()
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -575,6 +594,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         retryable: envelope.retryable,
         details: isRecord(envelope.details) ? envelope.details : {},
         envelope: true,
+        retryAfterSeconds,
       })
     }
     return new V2ApiError({
@@ -586,6 +606,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       retryable: status === 429 || status >= 500,
       details: {},
       envelope: false,
+      retryAfterSeconds,
     })
   }
 
@@ -608,7 +629,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       timeoutMs: resolved.timeoutMs,
     })
     if (response.status >= 400) {
-      return { status: response.status, json: undefined, error: toError(response.status, response.body), raw: response.body }
+      return { status: response.status, json: undefined, error: toError(response.status, response.body, response.headers), raw: response.body }
     }
     const trimmed = response.body.trim()
     if (trimmed === '') return { status: response.status, json: undefined, raw: response.body }
@@ -866,6 +887,7 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
       retryable: false,
       details: isRecord(value) ? value : {},
       envelope: false,
+      retryAfterSeconds: null,
     })
   }
   const nextCursor = value.nextCursor

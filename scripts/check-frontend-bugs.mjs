@@ -19,7 +19,7 @@
  *   → 检查 CSSProperties 计算属性中 data.xxx + 'px' 是否缺少 Number() 包装
  */
 
-import { readFileSync, readdirSync, statSync } from 'fs'
+import { readFileSync, readdirSync, statSync, existsSync } from 'fs'
 import { join, extname } from 'path'
 import { fileURLToPath } from 'url'
 import { dirname } from 'path'
@@ -60,8 +60,13 @@ function readFile(path) {
 
 function checkPropTypeCoverage() {
   console.log('\n🔍 BUG-1: 检查 PropsPanel 是否覆盖所有 PropType...')
-  
+
   const registryDir = join(projectRoot, 'apps/admin/src/views/page-builder/registry')
+  if (!existsSync(registryDir)) {
+    // V2-only 收敛后 page-builder（连同 registry/PropsPanel）已删除，本检查随之空转
+    console.log('  - page-builder registry 不存在（V1 已清除），跳过')
+    return
+  }
   const typesFile = readFile(join(registryDir, 'types.ts'))
   
   // 提取 PropType 联合类型中所有类型（跨行）
@@ -222,7 +227,13 @@ function checkHardcodedChinese() {
 function checkNumberConversion() {
   console.log('\n🔍 BUG-5: 检查 CSSProperties 中缺少 Number() 转换...')
 
-  const vueFiles = walkDir(join(projectRoot, 'apps/admin/src/views/page-builder'), '.vue')
+  const pbDir = join(projectRoot, 'apps/admin/src/views/page-builder')
+  if (!existsSync(pbDir)) {
+    // V2-only 收敛后 page-builder 已删除，本检查随之空转
+    console.log('  - page-builder 目录不存在（V1 已清除），跳过')
+    return
+  }
+  const vueFiles = walkDir(pbDir, '.vue')
   // 分段计数快照（修复: 此前打印 warnings.length 累计值，把 BUG-4 的提示误记在 BUG-5 头上）
   const before = warnings.length
 

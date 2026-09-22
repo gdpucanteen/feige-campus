@@ -29,10 +29,12 @@ import com.feige.v2.platform.search.SearchPort;
  *
  * <p><b>仍不注册的（WARN 继续点名，解锁条件写明防误登记）</b>：
  * <ul>
- *   <li>{@code chat.messageRouted}：负载只有 (conversationId, messageId, outcome, textOnly)，
- *       没有收件人；且社交 send 已同步签发 DIRECT_MESSAGE 通知（notification.issued 已覆盖
- *       站内信半区），本事件的剩余价值是<b>实时 WS 投递</b>——解锁需 RealtimeDeliveryPort
- *       的 WS 适配器 + 按会话查收件人的社交侧事实端口，二者都不是事件处理器的活；</li>
+ *   <li>{@code chat.messageRouted}：<b>刻意不消费，不是缺口</b>。社交 send 在同一事务里已
+ *       同步完成 RealtimeDeliveryPort 投递（DirectMessageApplicationService#sendInTx：先投递、
+ *       后签发本事件，outcome 随负载记录投递结论），离线半区由 undelivered 位点 + 上线补发兜底；
+ *       再注册消费者等于建第二条投递路径（重复推送，且负载没有收件人与已过判定的正文，
+ *       重建正文还得复刻一遍访问判定）。WS 会话注册半区由 WsChatSessionBridge 桥接到
+ *       RealtimeDeliveryPort（审计 A-3 已收口），实时闭环不依赖本事件；</li>
  *   <li>{@code reminder.due}：仓内无生产者；</li>
  *   <li>{@code announcement.published}：租户级扇出，需要"枚举租户成员"的端口与扇出语义
  *       （逐成员落通知事实）的产品决策；</li>

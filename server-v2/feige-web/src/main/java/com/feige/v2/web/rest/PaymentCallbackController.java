@@ -54,7 +54,7 @@ public class PaymentCallbackController {
 
     @PostMapping(value = "/wechat/pay", consumes = MediaType.APPLICATION_JSON_VALUE)
     public CallbackAck wechatPay(@RequestBody String rawBody, HttpServletRequest request) {
-        PaymentApplicationService.CallbackResult result = callbacks.handleWechatPayNotification(
+        PaymentApplicationService.CallbackResult result = callbacks.handlePayNotification(
                 new CallbackSignatureVerifier.RawCallback(PaymentChannel.WECHAT,
                         collectHeaders(request), rawBody));
         return new CallbackAck("SUCCESS", result.status().name());

@@ -27,15 +27,8 @@
     "@tarojs/taro": "4.2.1",
     "@vue/babel-plugin-jsx": "^1.2.5",
     "babel-preset-taro": "4.2.1",
-    "dayjs": "1.11.21",
-    "jsencrypt": "^3.3.2",
-    "pinia": "^4.0.2",
     "vue": "^3.5.40",
-    "@feige/api-core": "workspace:*",
-    "@feige/shared-types": "workspace:*",
-    "@feige/page-renderer-schema": "workspace:*",
-    "@feige/i18n": "workspace:*",
-    "vue-i18n": "^11.4.8"
+    "@feige/api-core": "workspace:*"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",

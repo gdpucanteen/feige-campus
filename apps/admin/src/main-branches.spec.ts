@@ -1,14 +1,12 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 
-const { app, createApp, setSchoolIdProvider, initLocaleModules, syncLocaleToBackend, sentryInit, tracing, authStore } = vi.hoisted(() => ({
+const { app, createApp, initLocaleModules, syncLocaleToBackend, sentryInit, tracing } = vi.hoisted(() => ({
   app: { use: vi.fn().mockReturnThis(), mount: vi.fn().mockReturnThis() },
   createApp: vi.fn(),
-  setSchoolIdProvider: vi.fn(),
   initLocaleModules: vi.fn(),
   syncLocaleToBackend: vi.fn(),
   sentryInit: vi.fn(),
   tracing: vi.fn(() => ({ name: 'tracing' })),
-  authStore: vi.fn(),
 }))
 
 vi.mock('vue', () => ({ createApp }))
@@ -23,8 +21,6 @@ vi.mock('@feige/i18n', () => ({
 }))
 vi.mock('./App.vue', () => ({ default: { name: 'App' } }))
 vi.mock('./router', () => ({ default: { name: 'router' } }))
-vi.mock('@/api', () => ({ setSchoolIdProvider }))
-vi.mock('./stores', () => ({ useAuthStore: authStore }))
 vi.mock('./styles/index.css', () => ({}))
 
 describe('main.ts startup branches', () => {
@@ -32,28 +28,27 @@ describe('main.ts startup branches', () => {
     vi.resetModules()
     vi.clearAllMocks()
     createApp.mockReturnValue(app)
-    authStore.mockReturnValue({ schoolId: 42 })
     initLocaleModules.mockResolvedValue(undefined)
     vi.stubEnv('VITE_SENTRY_DSN', 'https://public@example.ingest.sentry.io/1')
   })
 
   afterEach(() => vi.unstubAllEnvs())
 
-  it('initializes Sentry and safely reads school id from the auth store', async () => {
+  it('initializes Sentry with the configured DSN and router tracing', async () => {
     await import('./main')
 
     expect(sentryInit).toHaveBeenCalledWith(expect.objectContaining({ dsn: 'https://public@example.ingest.sentry.io/1', environment: expect.any(String) }))
     expect(tracing).toHaveBeenCalled()
-    const provider = setSchoolIdProvider.mock.calls.at(-1)?.[0] as () => number
-    expect(provider()).toBe(42)
+    expect(app.use).toHaveBeenCalledTimes(3)
+    expect(app.mount).toHaveBeenCalledWith('#app')
   })
 
-  it('falls back to zero when the auth store cannot be accessed', async () => {
-    authStore.mockImplementationOnce(() => { throw new Error('pinia unavailable') })
+  it('skips Sentry entirely when no DSN is configured', async () => {
+    vi.stubEnv('VITE_SENTRY_DSN', '')
     await import('./main')
 
-    const provider = setSchoolIdProvider.mock.calls.at(-1)?.[0] as () => number
-    expect(provider()).toBe(0)
+    expect(sentryInit).not.toHaveBeenCalled()
+    expect(app.mount).toHaveBeenCalledWith('#app')
   })
 
   it('logs a warning when locale module initialization rejects', async () => {

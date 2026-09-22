@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "mimosa-security-scan-seal/v1",
+  "algorithm": "sha256",
+  "artifacts": {
+    "scan-manifest.json": "sha256:f07fd6348942ab2e5619239d75514c6efe2ae2a6fdd2d4c7603bb4f7ce0e585d",
+    "findings.json": "sha256:1c5eb852ec20ba93a253f2743bc0c7b3e95fa4369df938ef11c3af07eac75c50",
+    "coverage.json": "sha256:b6056def81369a83d0c90dc737a6c39610630893f0926b717745cd539be2b738"
+  },
+  "digest": "sha256:4bad482225aef7c572b8e8dd13dbf19b9a4e3f58b3c881a798d6c69f2a76b55d"
+}

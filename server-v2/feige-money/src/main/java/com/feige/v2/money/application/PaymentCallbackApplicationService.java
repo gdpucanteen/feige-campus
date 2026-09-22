@@ -10,19 +10,22 @@ import com.feige.v2.money.port.CallbackSignatureVerifier;
 import com.feige.v2.money.port.PaymentGatewayPort;
 
 /**
- * 供应商回调入口（契约 {@code POST /api/v2/callbacks/wechat/pay} 的应用层）：
+ * 供应商回调入口（契约 {@code POST /api/v2/callbacks/{wechat,tianque}/pay} 的应用层）：
  * 验签 → 商户归属 → 翻译成 {@link PaymentGatewayPort.ChannelCallback} → 复用
  * {@link PaymentApplicationService#handleCallback} 完成收件箱落事实、商户号/金额/订单
  * 一致性校验、状态机迁移、幂等入账与事件发布。
  *
  * <p>三条硬规则：
  * <ol>
- *   <li><b>验签先于一切。</b>微信验签输入（timestamp/nonce 头部）只在本层可得，因此密码学验签
- *       在 {@link CallbackSignatureVerifier} 内完成且只做一次；验签失败的报文连收件箱都不进——
- *       收件箱记录要求归属租户，而未验签报文的商户号本身不可信。这与契约描述的顺序一致
- *       （验签 → 一致性校验 → Inbox 落事实）。</li>
+ *   <li><b>验签先于一切。</b>渠道验签输入（微信的 timestamp/nonce 头部、天阙的原文报文）只在本层
+ *       可得，因此密码学验签在 {@link CallbackSignatureVerifier} 内完成且只做一次；验签失败的报文
+ *       连收件箱都不进——收件箱记录要求归属租户，而未验签报文的商户号本身不可信。这与契约描述的
+ *       顺序一致（验签 → 一致性校验 → Inbox 落事实）。多渠道时验签器是
+ *       {@code ChannelRoutingCallbackVerifier}：按 {@link RawCallback} 的渠道路由到该渠道的验签器，
+ *       微信与天阙（MD5 历史协议）绝不互相代验。</li>
  *   <li><b>商户号必须能归属到租户。</b>映射由部署配置注入（{@code merchantTenants}），
- *       未登记的商户号按 {@code PAYMENT_CALLBACK_MERCHANT_MISMATCH} 拒绝，绝不猜测归属。</li>
+ *       未登记的商户号按 {@code PAYMENT_CALLBACK_MERCHANT_MISMATCH} 拒绝，绝不猜测归属。
+ *       天阙渠道没有报文内商户号字段，验签器填配置的商户号，同样走这一张登记表。</li>
  *   <li><b>资金事实只在 handleCallback 里发生。</b>本类不做任何金额/状态判定、不发事件、
  *       不写账本——那是 {@code PaymentApplicationService} 已被 CallbackReplayTest 把住的职责，
  *       在这里重复一遍就是第二个真相。</li>
@@ -49,7 +52,7 @@ public class PaymentCallbackApplicationService {
     }
 
     /**
-     * 承接一次微信支付结果通知。
+     * 承接一次供应商支付结果通知（渠道由 {@link RawCallback} 携带，验签器按渠道路由）。
      *
      * @throws com.feige.v2.kernel.error.V2Exception 验签失败
      *         ({@code PAYMENT_CALLBACK_SIGNATURE_INVALID})、商户号未登记或与订单不符
@@ -57,7 +60,7 @@ public class PaymentCallbackApplicationService {
      *         {@code handleCallback} 拒绝（{@code PAYMENT_CALLBACK_AMOUNT_MISMATCH} /
      *         {@code PAYMENT_CALLBACK_UNKNOWN_ORDER}）。以上均未产生任何资金事实。
      */
-    public PaymentApplicationService.CallbackResult handleWechatPayNotification(
+    public PaymentApplicationService.CallbackResult handlePayNotification(
             CallbackSignatureVerifier.RawCallback raw) {
         Objects.requireNonNull(raw, "raw");
         CallbackSignatureVerifier.Translation translated = verifier.verify(raw);

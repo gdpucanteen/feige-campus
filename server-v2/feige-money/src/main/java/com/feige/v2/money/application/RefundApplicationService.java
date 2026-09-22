@@ -491,7 +491,8 @@ public class RefundApplicationService {
             // FAILED 的重投由 CHANNEL_CREATE_REFUND 驱动（submitToChannel），查询对它没有意义。
             return result(refund, true);
         }
-        PaymentGatewayPort.RefundReceipt receipt = gateway.queryRefund(refund.refundId().value());
+        // 传整张退款单：退款单自带渠道事实，多渠道路由网关据此定位渠道（单渠道网关忽略渠道）。
+        PaymentGatewayPort.RefundReceipt receipt = gateway.queryRefund(refund);
         return switch (receipt.outcome()) {
             case SUCCEEDED -> confirmSuccess(refundId, receipt.channelRefundId());
             case FAILED -> confirmFailure(refundId,

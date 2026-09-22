@@ -4,9 +4,11 @@
 
 - **框架：** Taro 4.2 + Vue3 组合式 API
 - **语言：** TypeScript (严格模式)
-- **状态管理：** Pinia 4
+- **API 层：** 自研 V2 client（Taro.request 传输，契约类型来自 `packages/api-contract` 生成物）
 - **目标平台：** 微信小程序 (weapp)、H5
 - **构建工具：** Taro CLI + Babel
+
+> V1 页面与 API 层已随 V1 后端整体下线删除，本应用为 **V2-only**：只调 `/api/v2/**`。
 
 ## 构建命令
 
@@ -22,7 +24,7 @@ pnpm dev:h5            # H5 开发模式
 pnpm build             # 微信小程序构建
 pnpm build:weapp       # 等同于 build
 pnpm build:h5          # H5 构建
-pnpm test              # 运行单元测试 (vitest)
+pnpm test              # 运行单元测试 (vitest + coverage)
 pnpm lint              # ESLint 检查并修复
 pnpm type-check        # TypeScript 类型检查
 ```
@@ -31,41 +33,25 @@ pnpm type-check        # TypeScript 类型检查
 
 ```
 src/
-├── app.ts             ← 应用入口
-├── app.config.ts      ← 全局配置 (页面路由/TabBar)
-├── pages/             ← 主包页面
-│   ├── index/         ← 首页
-│   ├── content-detail/← 内容详情
-│   ├── publish/       ← 发布内容
-│   ├── login/         ← 登录
-│   └── ...
-├── package_ai/        ← AI 分包 (AI 聊天、RAG)
-├── package_cross/     ← 跨功能分包
-├── package_errand/    ← 跑腿订单分包
-├── package_misc/      ← 杂项分包
-├── package_rating/    ← 评价分包
-├── package_schedule/  ← 课程表分包
-├── package_trade/     ← 交易分包 (二手、兑换)
-├── components/        ← 共享组件
-├── composables/       ← 组合式函数
-├── services/
-│   └── api/           ← API 调用层
-│       ├── core.ts    ← Axios 实例和拦截器
-│       ├── content.ts ← 内容相关 API
-│       └── ...
-├── stores/            ← Pinia 状态管理
-├── assets/            ← 静态资源
-└── utils/             ← 工具函数
+├── app.ts             ← 应用入口（V2-only，仅挂载根组件）
+├── app.config.ts      ← 全局配置 (页面路由/TabBar，只注册 v2/pages/**)
+├── app.vue            ← 应用外壳
+├── v2/                ← 全部页面与 API 层
+│   ├── pages/         ← 13 个主包页面（feed/dm-list/profile 为 tabBar 三入口）
+│   │   └── shared/page-utils.ts ← 五态/错误码文案/金额时间格式化
+│   └── services/api/  ← V2 client（/api/v2，401 单飞刷新、幂等键、游标分页）
+│       ├── client.ts  ← 请求核心 + token store
+│       ├── content.ts / identity.ts / money.ts / trade.ts / device.ts
+├── assets/tab/        ← tabBar 图标
+└── theme.json         ← 暗色模式主题
 ```
 
-## 分包约定
+## 页面与导航约定
 
-小程序使用分包加载，每个 `package_*/` 是一个独立分包：
-
-- 主包 (`pages/`) 控制在 2MB 以内
-- 每个分包独立按需加载
-- 新增功能优先考虑放入对应分包
-- 分包内页面路径格式：`package_xxx/pages/xxx/index`
+- 无分包：13 个页面全部在主包，路径格式 `v2/pages/<name>/index`
+- 页面间跳转使用绝对路径 `Taro.navigateTo({ url: '/v2/pages/xxx/index?...' })`
+- tabBar：feed（广场）/ dm-list（消息）/ profile（我的）
+- 新增页面必须同步注册进 `src/app.config.ts`（`src/config-build-manifest.spec.ts` 会校验注册与静态导航目标一致）
 
 ## 编码约定
 
@@ -75,86 +61,35 @@ src/
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import Taro from '@tarojs/taro'
+import { feedPager } from '../../services/api/content'
+import { errorTextOf, type PagePhase } from '../shared/page-utils'
 
-// 响应式数据
-const loading = ref(false)
-const data = ref<Item[]>([])
+// 五态：loading / empty / error / success / submitting
+const state = ref<PagePhase>('loading')
 
-// 生命周期
 onMounted(async () => {
-  await fetchData()
-})
-
-// 方法
-async function fetchData() {
-  loading.value = true
   try {
-    data.value = await contentApi.getHomeContents()
+    /* ... */
+    state.value = 'success'
   } catch (e) {
-    Taro.showToast({ title: '加载失败', icon: 'none' })
-  } finally {
-    loading.value = false
+    errorText.value = errorTextOf(e)
+    state.value = 'error'
   }
-}
+})
 </script>
-
-<template>
-  <view class="page">
-    <!-- 使用 Taro 内置组件 (view, text, image) -->
-    <view v-for="item in data" :key="item.id">
-      <text>{{ item.title }}</text>
-    </view>
-  </view>
-</template>
 ```
 
 ### API 调用
 
-```typescript
-// services/api/content.ts
-import { request } from './core'
-
-export const contentApi = {
-  getHomeContents: (schoolId: number) =>
-    request.get<Content[]>('/content/home', { params: { schoolId } }),
-
-  publishContent: (data: ContentPublishDTO) =>
-    request.post('/content/publish', data),
-}
-```
-
-- 所有 API 调用通过 `services/api/` 统一管理
-- `core.ts` 配置 axios 实例、请求/响应拦截器、JWT Token 注入
-- 错误在拦截器中统一处理
-
-### 状态管理
-
-```typescript
-// stores/user.ts
-import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
-
-export const useUserStore = defineStore('user', () => {
-  const token = ref('')
-  const userInfo = ref<UserInfo | null>(null)
-  const isLoggedIn = computed(() => !!token.value)
-
-  function login(newToken: string) {
-    token.value = newToken
-  }
-
-  return { token, userInfo, isLoggedIn, login }
-})
-```
-
-- 使用 Pinia 组合式 API (setup 函数风格)
-- Store 文件放在 `stores/` 目录
+- 全部通过 `src/v2/services/api/` 走 `/api/v2` 协议（无 V1 `CommonResult` 信封，成功响应即业务体）
+- 类型一律取自 `packages/api-contract/generated/typescript/schema`，禁止手写接口形状
+- 请求体/查询参数出现 `schoolId` 会被 client 直接拒绝（租户上下文由令牌决定）
+- 写操作自动带幂等键；401 并发只刷新一次
 
 ### 样式
 
 - 使用 rpx 单位适配不同屏幕
-- 全局样式在 `app.scss`
-- 页面样式使用 `<style scoped>`
+- 页面样式使用 `<style scoped>`，无全局设计系统依赖
 - 避免内联样式
 
 ## 测试
@@ -164,12 +99,11 @@ pnpm test              # vitest 单元测试
 ```
 
 - 测试文件：`*.spec.ts`，与源文件同目录
-- 组件渲染测试使用 `@testing-library/vue`
-- API 测试 mock `services/api/` 模块
+- 页面测试直接渲染页面组件并 mock `services/api/` 模块
 
 ## 注意事项
 
 - 小程序不支持 DOM API，使用 Taro API (Taro.getStorageSync 等)
-- 页面跳转使用 `Taro.navigateTo()` 或 `<navigator>` 组件
 - 图片使用 `<Image>` 组件，不是 `<img>`
 - 条件编译：使用 Taro 的 `process.env.TARO_ENV`
+- API 地址来自 `config/{dev,prod}.ts` 的 `defineConstants`（`process.env.TARO_APP_API`），不读 .env

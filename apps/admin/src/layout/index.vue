@@ -86,17 +86,6 @@
         </div>
         <div class="header-right">
           <LanguageSwitcher variant="dropdown" />
-          <button class="header-icon-btn">
-            <el-badge
-              :value="unreadCount || 0"
-              :max="99"
-              :hidden="!unreadCount"
-            >
-              <el-icon size="20">
-                <Bell />
-              </el-icon>
-            </el-badge>
-          </button>
           <el-dropdown @command="handleCommand">
             <div class="user-info">
               <div class="user-avatar">
@@ -152,26 +141,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { HomeFilled, Fold, Expand, Bell, ArrowDown, User, SwitchButton } from '@element-plus/icons-vue'
+import { HomeFilled, Fold, Expand, ArrowDown, User, SwitchButton } from '@element-plus/icons-vue'
 import { routes } from '@/router'
 import { ElMessage } from 'element-plus'
-import { remindApi } from '@/api'
-import { useAuthStore, useAppStore } from '@/stores'
+import { useAppStore } from '@/stores'
 import { LanguageSwitcher } from '@feige/ui'
-import { authEvents, type AuthEventDetail } from '@/utils/auth-events'
+import { createSessionTokenStore, V2_SESSION_PATH } from '@/v2/api/session'
+import { logout, me } from '@/v2/api/auth'
+import { describeActionFailure } from '@/v2/views/shared/errors'
 
 const { t } = useI18n()
 
 const route = useRoute()
 const router = useRouter()
-const authStore = useAuthStore()
 const appStore = useAppStore()
 
 const isCollapse = computed(() => appStore.sidebarCollapsed)
-const unreadCount = computed(() => appStore.unreadCount)
 
 // UX: 路由切换后主内容区滚动复位（el-main 为滚动容器，window.scrollBehavior 不生效）
 const mainRef = ref<InstanceType<typeof import('element-plus')['ElMain']>>()
@@ -179,71 +167,58 @@ watch(() => route.path, () => {
   mainRef.value?.$el?.scrollTo?.({ top: 0 })
 })
 
-// RBAC: 按角色过滤菜单
+// V2-only: 菜单直接来自路由表，不再做前端角色复判（授权由服务端 401/403 裁决）。
 const menuRoutes = computed(() => {
   return routes
     .filter(r => !r.meta?.hidden && r.path !== '/login')
-    .map(r => {
-      // 过滤子路由中无权限的项
-      if (r.children) {
-        return {
-          ...r,
-          children: r.children.filter(child => {
-            const childRoles = child.meta?.roles as string[] | undefined
-            if (!childRoles || childRoles.length === 0) return true
-            return childRoles.includes(authStore.role)
-          })
-        }
-      }
-      return r
-    })
     // 如果父路由的所有子路由都被过滤掉，隐藏整个父菜单
     .filter(r => !r.children || r.children.length > 0)
 })
 
 const activeMenu = computed(() => route.path)
 
-const adminUser = computed(() => authStore.username || t('admin.administrator'))
-const adminInitial = computed(() => authStore.adminInitial)
+const v2Tokens = createSessionTokenStore()
+const signingOut = ref(false)
+const adminName = ref('')
+
+const adminUser = computed(() => adminName.value || t('admin.administrator'))
+const adminInitial = computed(() => adminUser.value.slice(0, 1).toUpperCase())
 
 const handleCommand = (cmd: string) => {
   if (cmd === 'logout') {
-    authStore.logout()
-    ElMessage.success(t('admin.loggedOut'))
-    router.push('/login')
+    void signOut()
   } else if (cmd === 'profile') {
-    router.push('/settings/config')
+    // 账号/会话管理在 V2 会话页（登录、会话列表、换校都在那里）
+    router.push(V2_SESSION_PATH)
   }
 }
 
-// 加载未读消息数
-const handleAuthLogout = (detail: AuthEventDetail) => {
-  console.warn('认证失效:', detail.reason)
-  ElMessage.warning(t('common.loginExpired'))
-  // E1修复: 认证失效属被动登出，传 revoke=false 避免对已失效 token 再调登出接口（401 循环）
-  authStore.logout(false)
-  router.push('/login')
+/** 登出：先撤销服务端会话，本地令牌无论如何都清（留着服务端已不认的令牌只会处处 401）。 */
+const signOut = async () => {
+  signingOut.value = true
+  try {
+    await logout({ scope: 'CURRENT_SESSION' })
+    ElMessage.success(t('admin.loggedOut'))
+  } catch (cause) {
+    ElMessage.warning(`撤销会话未完成，本地令牌已清除：${describeActionFailure(cause)}`)
+  } finally {
+    v2Tokens.clear()
+    signingOut.value = false
+    router.push(V2_SESSION_PATH)
+  }
 }
-
-let unsubAuthLogout: (() => void) | null = null
 
 onMounted(async () => {
+  // 顶栏只做身份展示：拿不到 me() 不拦路（会话有效性由守卫与 401 刷新链负责）
   try {
-    const count = await remindApi.unread()
-    appStore.setUnreadCount(count)
-  } catch (err) {
-    console.error('加载未读消息数失败:', err)
-    appStore.setUnreadCount(null)
+    const user = await me({ skipCache: true })
+    adminName.value = user.nickname
+  } catch {
+    adminName.value = ''
   }
-
-  unsubAuthLogout = authEvents.on(handleAuthLogout)
-})
-
-onUnmounted(() => {
-  if (unsubAuthLogout) unsubAuthLogout()
-  // BUG-6修复: 不再调用 appStore.destroyTheme()。
+  // BUG-6修复: 不在卸载时调用 appStore.destroyTheme()。
   // 主题监听由 App.vue（根组件，只挂载一次）在 onMounted 中 initTheme 注册，
-  // 生命周期属于整个应用；而 /login 在 Layout 之外，登出会卸载 Layout，
+  // 生命周期属于整个应用；而会话页在 Layout 之外，登出会卸载 Layout，
   // 若在此销毁监听，再次登录后没有任何代码重新 initTheme，导致暗色跟随永久失效。
 })
 </script>

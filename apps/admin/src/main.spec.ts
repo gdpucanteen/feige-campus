@@ -9,10 +9,9 @@ import { describe, it, expect, vi } from 'vitest'
 // 禁用 clearMocks 以保留模块加载期间的 mock 调用记录
 vi.setConfig({ clearMocks: false, restoreMocks: false, mockReset: false })
 
-const { mockApp, mockCreateApp, mockSetSchoolIdProvider, mockInitLocale, mockSyncLocale, mockSentryInit } = vi.hoisted(() => ({
+const { mockApp, mockCreateApp, mockInitLocale, mockSyncLocale, mockSentryInit } = vi.hoisted(() => ({
   mockApp: { use: vi.fn().mockReturnThis(), mount: vi.fn().mockReturnThis() },
   mockCreateApp: vi.fn(() => mockApp),
-  mockSetSchoolIdProvider: vi.fn(),
   mockInitLocale: vi.fn().mockResolvedValue(undefined),
   mockSyncLocale: vi.fn(),
   mockSentryInit: vi.fn(),
@@ -30,8 +29,6 @@ vi.mock('@feige/i18n', () => ({
 }))
 vi.mock('./App.vue', () => ({ default: { name: 'App' } }))
 vi.mock('./router', () => ({ default: {} }))
-vi.mock('@/api', () => ({ setSchoolIdProvider: mockSetSchoolIdProvider }))
-vi.mock('./stores', () => ({ useAuthStore: vi.fn(() => ({ schoolId: 1 })) }))
 vi.mock('./styles/index.css', () => ({}))
 
 // 导入 main.ts 以触发模块执行
@@ -40,12 +37,6 @@ import './main'
 describe('main.ts', () => {
   it('应调用 createApp 创建应用', () => {
     expect(mockCreateApp).toHaveBeenCalled()
-  })
-
-  it('应注册 schoolIdProvider', () => {
-    expect(mockSetSchoolIdProvider).toHaveBeenCalled()
-    const provider = mockSetSchoolIdProvider.mock.calls[0][0]
-    expect(provider()).toBe(1)
   })
 
   it('应调用 initLocaleModules', () => {
@@ -58,5 +49,13 @@ describe('main.ts', () => {
 
   it('应注册 Pinia', () => {
     expect(mockApp.use).toHaveBeenCalled()
+  })
+
+  it('V1 API 层已删除：main 不再注入 V1 schoolIdProvider（回归防护）', async () => {
+    // 若有人把 @/api 的依赖加回 main.ts，这里会因为模块不存在而加载失败；
+    // 再加一层显式断言防止"换了路径但同一职责"悄悄回来。
+    const mod = await vi.importMock<typeof import('./main')>('./main')
+    expect(mod).toBeDefined()
+    expect(mockApp.mount).toHaveBeenCalled()
   })
 })

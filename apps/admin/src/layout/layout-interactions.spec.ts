@@ -1,24 +1,22 @@
 /**
- * Layout 交互测试
- * 覆盖 handleCommand, handleAuthLogout, onMounted/onUnmounted 逻辑
+ * Layout 交互测试（V2-only）
+ * 覆盖 handleCommand、signOut、onMounted 身份加载逻辑
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
 
-const { mockRemindApi, mockElMessage, mockRouter, mockAuthStore, mockAppStore, mockAuthEvents } = vi.hoisted(() => ({
-  mockRemindApi: { unread: vi.fn() },
-  mockElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-  mockRouter: { push: vi.fn() },
-  mockAuthStore: {
-    isLoggedIn: true,
-    role: 'admin',
-    schoolId: 1,
-    username: 'admin',
-    avatar: '',
-    adminInitial: 'A',
+const { mockV2Auth, mockV2Session, mockElMessage, mockRouter, mockAppStore } = vi.hoisted(() => ({
+  mockV2Auth: {
+    me: vi.fn(),
     logout: vi.fn(),
   },
+  mockV2Session: {
+    store: { clear: vi.fn(), saveTokens: vi.fn(), getAccessToken: vi.fn(() => null), getRefreshToken: vi.fn(() => null) },
+    V2_SESSION_PATH: '/v2/session',
+  },
+  mockElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  mockRouter: { push: vi.fn() },
   mockAppStore: {
     darkMode: false,
     toggleDarkMode: vi.fn(),
@@ -30,16 +28,16 @@ const { mockRemindApi, mockElMessage, mockRouter, mockAuthStore, mockAppStore, m
     unreadCount: 0,
     setUnreadCount: vi.fn(),
   },
-  mockAuthEvents: {
-    on: vi.fn(() => vi.fn()),
-    off: vi.fn(),
-    emit: vi.fn(),
-  },
 }))
 
-vi.mock('@/api', () => ({
-  ossApi: { uploadImage: vi.fn().mockResolvedValue('https://cdn.test/img.png') },
-  remindApi: mockRemindApi,
+vi.mock('@/v2/api/auth', () => ({
+  me: mockV2Auth.me,
+  logout: mockV2Auth.logout,
+}))
+
+vi.mock('@/v2/api/session', () => ({
+  createSessionTokenStore: () => mockV2Session.store,
+  V2_SESSION_PATH: mockV2Session.V2_SESSION_PATH,
 }))
 
 vi.mock('element-plus', () => ({
@@ -48,21 +46,19 @@ vi.mock('element-plus', () => ({
 }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: {}, query: {}, path: '/dashboard', meta: { title: '数据看板' } }),
+  useRoute: () => ({ params: {}, query: {}, path: '/v2/users', meta: { title: '用户管理(V2)' } }),
   useRouter: () => mockRouter,
 }))
 
 vi.mock('@/router', () => ({
   routes: [
-    { path: '/', children: [{ path: 'dashboard', meta: { title: '数据看板', icon: 'DataAnalysis' } }] },
-    { path: '/business', meta: { title: '业务管理', icon: 'Briefcase' }, children: [
-      { path: 'score', meta: { title: '积分管理', icon: 'Coin' } },
-      { path: 'exam', meta: { title: '题库管理', icon: 'EditPen', roles: ['admin'] } },
+    { path: '/', redirect: '/v2', meta: { hidden: true } },
+    { path: '/v2', meta: { title: '管理功能(V2)', icon: 'Connection' }, children: [
+      { path: 'session', meta: { title: '会话/登录', icon: 'Key' } },
+      { path: 'users', meta: { title: '用户管理(V2)', icon: 'UserFilled' } },
     ] },
   ],
 }))
-
-vi.mock('@/utils/auth-events', () => ({ authEvents: mockAuthEvents }))
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (s: string) => s, locale: { value: 'zh-CN' } }),
@@ -70,32 +66,19 @@ vi.mock('vue-i18n', () => ({
 
 vi.mock('@/stores', () => ({
   useAppStore: () => mockAppStore,
-  useAuthStore: () => mockAuthStore,
 }))
 
 vi.mock('@feige/ui', () => ({
   ErrorBoundary: { template: '<div class="error-boundary"><slot /></div>' },
   LanguageSwitcher: { template: '<div class="language-switcher" />' },
-  UserMenu: { template: '<div class="user-menu" />' },
-}))
-
-vi.mock('@feige/i18n', () => ({
-  default: { global: { locale: { value: 'zh-CN' } } },
-  initLocaleModules: vi.fn().mockResolvedValue(undefined),
-  syncLocaleToBackend: vi.fn(),
 }))
 
 vi.mock('@element-plus/icons-vue', () => createIconMock())
 
-vi.mock('echarts', () => ({
-  default: { init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) },
-  init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() })),
-}))
-
 describe('Layout 交互测试', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockRemindApi.unread.mockResolvedValue(5)
+    mockV2Auth.me.mockResolvedValue({ nickname: 'admin' })
   })
 
   async function mountLayout() {
@@ -105,48 +88,56 @@ describe('Layout 交互测试', () => {
     return w
   }
 
-  it('handleCommand logout 应调用 logout 并跳转', async () => {
+  it('handleCommand logout 应撤销 V2 会话、清本地令牌并回会话页', async () => {
+    mockV2Auth.logout.mockResolvedValue(undefined)
     const w = await mountLayout()
     w.vm.handleCommand('logout')
-    expect(mockAuthStore.logout).toHaveBeenCalled()
-    expect(mockElMessage.success).toHaveBeenCalled()
-    expect(mockRouter.push).toHaveBeenCalledWith('/login')
+    await flushPromises()
+    expect(mockV2Auth.logout).toHaveBeenCalledWith({ scope: 'CURRENT_SESSION' })
+    expect(mockV2Session.store.clear).toHaveBeenCalled()
+    expect(mockRouter.push).toHaveBeenCalledWith('/v2/session')
     w.unmount()
   })
 
-  it('handleCommand profile 应跳转到设置', async () => {
+  it('服务端撤销失败也必须清本地令牌并回会话页', async () => {
+    mockV2Auth.logout.mockRejectedValueOnce(new Error('network'))
+    const w = await mountLayout()
+    w.vm.handleCommand('logout')
+    await flushPromises()
+    expect(mockElMessage.warning).toHaveBeenCalled()
+    expect(mockV2Session.store.clear).toHaveBeenCalled()
+    expect(mockRouter.push).toHaveBeenCalledWith('/v2/session')
+    w.unmount()
+  })
+
+  it('handleCommand profile 应跳转到 V2 会话页', async () => {
     const w = await mountLayout()
     w.vm.handleCommand('profile')
-    expect(mockRouter.push).toHaveBeenCalledWith('/settings/config')
+    expect(mockRouter.push).toHaveBeenCalledWith('/v2/session')
     w.unmount()
   })
 
   it('handleCommand 未知命令不应执行任何操作', async () => {
     const w = await mountLayout()
     w.vm.handleCommand('unknown')
-    expect(mockAuthStore.logout).not.toHaveBeenCalled()
+    expect(mockV2Auth.logout).not.toHaveBeenCalled()
     expect(mockRouter.push).not.toHaveBeenCalled()
     w.unmount()
   })
 
-  it('onMounted 应加载未读消息数', async () => {
+  it('onMounted 应通过 me() 加载身份并展示昵称', async () => {
     const w = await mountLayout()
-    expect(mockRemindApi.unread).toHaveBeenCalled()
-    expect(mockAppStore.setUnreadCount).toHaveBeenCalledWith(5)
+    expect(mockV2Auth.me).toHaveBeenCalled()
+    expect(w.vm.adminUser).toBe('admin')
+    expect(w.vm.adminInitial).toBe('A')
     w.unmount()
   })
 
-  it('onMounted 应注册 authEvents 监听', async () => {
-    const w = await mountLayout()
-    expect(mockAuthEvents.on).toHaveBeenCalled()
-    w.unmount()
-  })
-
-  it('onMounted 未读消息加载失败应设置 null', async () => {
-    mockRemindApi.unread.mockRejectedValueOnce(new Error('fail'))
+  it('me() 失败不应拦路，只回退默认文案', async () => {
+    mockV2Auth.me.mockRejectedValueOnce(new Error('401'))
     const w = await mountLayout()
     await flushPromises()
-    expect(mockAppStore.setUnreadCount).toHaveBeenCalledWith(null)
+    expect(w.vm.adminUser).toBe('admin.administrator')
     w.unmount()
   })
 
@@ -160,19 +151,7 @@ describe('Layout 交互测试', () => {
 
   it('activeMenu 应返回当前路径', async () => {
     const w = await mountLayout()
-    expect(w.vm.activeMenu).toBe('/dashboard')
-    w.unmount()
-  })
-
-  it('adminUser 应返回用户名', async () => {
-    const w = await mountLayout()
-    expect(w.vm.adminUser).toBe('admin')
-    w.unmount()
-  })
-
-  it('adminInitial 应返回首字母', async () => {
-    const w = await mountLayout()
-    expect(w.vm.adminInitial).toBe('A')
+    expect(w.vm.activeMenu).toBe('/v2/users')
     w.unmount()
   })
 
@@ -182,34 +161,10 @@ describe('Layout 交互测试', () => {
     w.unmount()
   })
 
-  it('onUnmounted 应取消 authEvents 监听且不销毁主题监听', async () => {
+  it('卸载 Layout 不销毁主题监听（BUG-6 回归防护）', async () => {
     const w = await mountLayout()
-    const unsubSpy = vi.fn()
-    mockAuthEvents.on.mockReturnValueOnce(unsubSpy)
-    // 重新 mount 以获取新的 unsub
-    const mod = await import('./index.vue')
-    const w2 = mount(mod.default, createGlobalConfig())
+    w.unmount()
     await flushPromises()
-    w2.unmount()
-    await flushPromises()
-    // BUG-6修复: 卸载 Layout（登出跳登录页）不应销毁主题监听，
-    // 否则再次登录后系统暗色模式跟随永久失效；只应取消 authEvents 监听
     expect(mockAppStore.destroyTheme).not.toHaveBeenCalled()
-    expect(unsubSpy).toHaveBeenCalled()
-    w.unmount()
-  })
-
-  it('handleAuthLogout 应调用 logout 并跳转', async () => {
-    const w = await mountLayout()
-    const detail = { reason: 'token_expired' }
-    // handleAuthLogout 是内部方法，通过 authEvents 回调间接触发
-    const onCallback = mockAuthEvents.on.mock.calls[0]?.[0]
-    if (onCallback) {
-      onCallback(detail)
-      await flushPromises()
-      expect(mockAuthStore.logout).toHaveBeenCalled()
-      expect(mockRouter.push).toHaveBeenCalledWith('/login')
-    }
-    w.unmount()
   })
 })
