@@ -1,0 +1,20 @@
+检出: A1-失败行既计数又占head -> FlywayEndpointMigrationStatusSourceTest 转红 [Tests run: 9, Failures: 2, Errors: 0, Skipped: 0]
+检出: A2-head取最小rank -> FlywayEndpointMigrationStatusSourceTest 转红 [Tests run: 9, Failures: 2, Errors: 0, Skipped: 0]
+检出: A3-head改用版本字符串字典序 -> FlywayEndpointMigrationStatusSourceTest 转红 [Tests run: 9, Failures: 1, Errors: 0, Skipped: 0]
+检出: A4-PENDING也算已应用 -> FlywayEndpointMigrationStatusSourceTest 转红 [Tests run: 9, Failures: 2, Errors: 0, Skipped: 0]
+检出: A5-读不到历史表时放行 -> FlywayEndpointMigrationStatusSourceTest 转红 [Tests run: 9, Failures: 1, Errors: 0, Skipped: 0]
+检出: A6-多数据源时猜第一个库 -> FlywayEndpointMigrationStatusSourceTest 转红 [Tests run: 9, Failures: 1, Errors: 0, Skipped: 0]
+检出: A7-端点缺席时抛异常 -> FlywayEndpointMigrationStatusSourceTest,V2WebConfigurationWiringTest 转红 [Tests run: 13, Failures: 0, Errors: 2, Skipped: 0]
+检出: A8-控制器不看available -> V2ReadinessControllerTest 转红 [Tests run: 8, Failures: 1, Errors: 0, Skipped: 0]
+检出: A9-控制器不看failed -> V2ReadinessControllerTest 转红 [Tests run: 8, Failures: 1, Errors: 0, Skipped: 0]
+检出: A10-装配拿到端点却传null -> V2WebConfigurationWiringTest 转红 [Tests run: 4, Failures: 1, Errors: 0, Skipped: 0]
+检出: A11-闸门bean丢掉闸门文件路径 -> V2WebConfigurationWiringTest 转红 [Tests run: 4, Failures: 1, Errors: 0, Skipped: 0]
+检出: A12-公开集里删掉/api/v2/health/ -> V2HealthProbeReachabilityTest 转红 [Tests run: 4, Failures: 2, Errors: 0, Skipped: 0]
+检出: A13-豁免名单里删掉/api/v2/health/ -> V2HealthProbeReachabilityTest 转红 [Tests run: 4, Failures: 3, Errors: 0, Skipped: 0]
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\config\FlywayEndpointMigrationStatusSource.java sha256=85ab96dbdc596e70
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\rest\V2ReadinessController.java sha256=b60745016cbf056e
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\config\V2WebConfiguration.java sha256=e2631f7028ff21a7
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\config\V2GatewayProperties.java sha256=5e6a0cff8405ca35
+
+变异 13/13 条被检出，探针失效/未还原 0 项
+LF树 exit=0

@@ -89,8 +89,10 @@ class V2AiControllerTest {
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .setSerializationInclusion(JsonInclude.Include.NON_NULL);
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                new V2GatewayProperties(null, false, null, null).publicPaths());
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
         // 会话创建与用量列表两条路由不触碰钱包/认证快照，替身兜底即可
+        // （集成合并：V2GatewayProperties 第 5 分量 writeGateFile 来自 L8；控制器 3 参测试便利
+        // 构造器来自本线族的流式演进，无参构造在合并树上已不存在。）
         mvc = MockMvcBuilders.standaloneSetup(new V2AiController(ai,
                         mock(WalletApplicationService.class),
                         mock(StudentVerificationApplicationService.class)))

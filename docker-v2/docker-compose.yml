@@ -30,23 +30,34 @@ x-logging: &default-logging
 services:
   # ===== MySQL 8.4 —— V2 主库（生产目标：托管主从 / Group Replication）=====
   mysql:
-    image: mysql:8.4
+    # 用自建镜像而不是裸 mysql:8.4：只为把 my.cnf 烘进镜像并 chmod 0644（见 docker-v2/mysql/Dockerfile 的理由）
+    build:
+      context: ..
+      dockerfile: docker-v2/mysql/Dockerfile
+      args:
+        CONF_SUBDIR: docker-v2/mysql/conf.d
+    image: feige-v2-mysql:${IMAGE_TAG:-local}
     container_name: feige-v2-mysql
     restart: unless-stopped
-    command:
-      - --default-configs-path=/etc/mysql/conf.d
+    # 刻意不再传 --default-configs-path：MySQL 8.4 已**移除**该选项，传了 mysqld 会以
+    # "unknown variable … [ERROR] Aborting" 直接退出（本机真起容器实测到的，静态检查看不出来）。
+    # 官方镜像的 /etc/mysql/my.cnf 自带 !includedir /etc/mysql/conf.d，配置烘在镜像里即可生效，不需要显式指路。
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?必须配置 MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: feige_campus_v2
-      # 健康检查用 MYSQL_PWD 传密码，避免密码出现在进程列表
-      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+      # 刻意不设容器级 MYSQL_PWD：官方镜像 initdb 阶段 root@localhost 还是空密码，
+      # 而这个变量会被**所有** mysql 客户端继承（含 entrypoint 自己建库、设 root 密码、
+      # 跑 /docker-entrypoint-initdb.d 那几步）⇒ 每条都变成"带密码去连空密码账号"＝ ERROR 1045，
+      # 结果 feige_campus_v2 与四个 V2 账号全部没建，且容器重启后 initdb.d 不再执行（本机实测）。
+      # 密码只在下文 healthcheck 里就地注入（$$ 让 compose 把 ${…} 原样留给容器里的 shell）。
       # 应用账号最小权限：只对 feige_campus_v2 授权，见 mysql/primary/init/01_create_v2_users.sh
       FEIGE_APP_PASSWORD: ${FEIGE_APP_PASSWORD:?必须配置 FEIGE_APP_PASSWORD}
       REPLICATION_PASSWORD: ${MYSQL_REPLICATION_PASSWORD:-}
       TZ: Asia/Shanghai
     volumes:
       - v2_mysql_data:/var/lib/mysql
-      - ./mysql/conf.d:/etc/mysql/conf.d:ro
+      # 不再挂载 ./mysql/conf.d：世界可写的选项文件会被 mysqld 忽略（详见 mysql/Dockerfile），
+      # 配置由镜像烘进去；init 脚本仍走挂载，因为它们是被 source 的，权限不影响。
       - ./mysql/primary/init:/docker-entrypoint-initdb.d:ro
       # 慢查询日志持久化（宿主机目录需预先以 999:999 属主创建：
       #   install -d -o 999 -g 999 docker-v2/logs/mysql）
@@ -56,7 +67,18 @@ services:
     expose:
       - "3306"
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      # 三条实测结论决定了这条判据的形状（细节见 docs/evidence/VC-175/mysql-init-silent-loss.txt）：
+      #  1) `mysqladmin ping` 探测的是"服务器有没有应答"，**认证被拒时照样 exit 0**
+      #     （本机：MYSQL_PWD=definitely-wrong mysqladmin ping -h 127.0.0.1 -s → exit=0），
+      #     所以用 ping 当健康检查等于把"账本账号不存在"判成 healthy —— 换成 `mysql -e 'SELECT 1'`。
+      #  2) initdb.d 只在卷的第一次启动跑；脚本失败后 restart: unless-stopped 会拉起第二次，
+      #     第二次 datadir 已初始化 ⇒ 账号永久缺失且无人可见。用应用账号做判据，缺账号会
+      #     **每次启动都**表现为 unhealthy，而不是只有第一次有机会发现。
+      #  3) 密码只在这条命令里出现（MYSQL_PWD 前缀），不进容器环境——环境级的 MYSQL_PWD
+      #     会被 entrypoint 自己的 initdb 客户端继承并造成 ERROR 1045。
+      # 选应用账号而不是 root：一条查询同时覆盖 服务器可达 + 账号存在 + 密码正确 +
+      # 对 feige_campus_v2 有库级权限 + 库本身存在，也就是后端真正依赖的那个面。
+      test: ["CMD-SHELL", 'MYSQL_PWD="$${FEIGE_APP_PASSWORD}" mysql -h 127.0.0.1 -u feige_v2_app -N -B -e "SELECT 1" feige_campus_v2 >/dev/null']
       interval: 10s
       timeout: 5s
       retries: 10
@@ -75,15 +97,19 @@ services:
   # ===== MySQL 8.4 副本（profile: mysql-ha —— 用于主从与 PITR 演练，非生产 HA 证明）=====
   mysql-replica:
     profiles: ["mysql-ha"]
-    image: mysql:8.4
+    build:
+      context: ..
+      dockerfile: docker-v2/mysql/Dockerfile
+      args:
+        CONF_SUBDIR: docker-v2/mysql/replica/conf.d
+    image: feige-v2-mysql-replica:${IMAGE_TAG:-local}
     container_name: feige-v2-mysql-replica
     restart: unless-stopped
     command:
-      - --default-configs-path=/etc/mysql/conf.d
+      # 同主库：--default-configs-path 在 MySQL 8.4 已移除，传了会被拒绝（--skip-replica-start 是 8.4 仍支持的）
       - --skip-replica-start
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?必须配置 MYSQL_ROOT_PASSWORD}
-      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
       REPLICATION_PASSWORD: ${MYSQL_REPLICATION_PASSWORD:?启用 mysql-ha profile 必须配置 MYSQL_REPLICATION_PASSWORD}
       TZ: Asia/Shanghai
     depends_on:
@@ -91,13 +117,28 @@ services:
         condition: service_healthy
     volumes:
       - v2_mysql_replica_data:/var/lib/mysql
-      - ./mysql/replica/conf.d:/etc/mysql/conf.d:ro
+      # 同主库：配置烘进镜像，不挂 conf.d（世界可写的选项文件会被 mysqld 忽略）
       - ./mysql/replica/init:/docker-entrypoint-initdb.d:ro
       - v2_backup:/backup:ro
     expose:
       - "3306"
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      # 同主库的教训：`mysqladmin ping` 认证被拒时也 exit 0，不能当判据（本机实测见主库注释）。
+      # 这里用 root 的真查询而不是应用账号：副本的账号要靠复制从主库过来，
+      # 而本清单刻意不自动 START REPLICA（由运维在维护窗口显式启动），所以应用账号在副本上
+      # 判"unhealthy"是假红。
+      # 2026-09-21 第一次真跑 mysql-ha 抓到两处，都已改在这里：
+      #   ① 原先写 `-h 127.0.0.1`：root 只有 'localhost' 条目（没有 '%'），走 TCP 直接 1130
+      #      "Host '127.0.0.1' is not allowed to connect" ⇒ 这条 healthcheck 从写下起就没通过过。
+      #      改 --protocol=socket。
+      #   ② 原先只判 "SELECT 1" = 判"mysqld 应答"，而副本 initdb.d 被打断后 mysqld 照常应答
+      #      （见 01_configure_replication.sh 里 super_read_only 那段）⇒ 通道不存在也"健康"。
+      #      现在把"复制通道确实存在"折进判据。
+      #      坑（本轮第二次撞到同一形状）：`-e "SELECT … LIMIT 1"` 在**零行**结果时同样 exit 0，
+      #      所以直接把 mysql 的退出码当判据 = 通道不存在也绿；必须过一层 grep 让"没吐出行"变红。
+      #      密码也一并判：镜像自己的设密步骤若没跑成（本轮 ① 就是被 1290 撞掉的），root 停在空密码，
+      #      这条 healthcheck 就会一直红，而不是静默放行一个空密码实例。
+      test: ["CMD-SHELL", 'MYSQL_PWD="$${MYSQL_ROOT_PASSWORD}" mysql --protocol=socket --host=localhost -u root -N -B -e "SELECT HOST, PORT FROM performance_schema.replication_connection_configuration" | grep -q .']
       interval: 10s
       timeout: 5s
       retries: 10
@@ -130,7 +171,10 @@ services:
     expose:
       - "6379"
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli ping"]
+      # 同 mysql 的教训：`redis-cli ping` 在"服务器有应答但认证被拒"时输出 NOAUTH 且 **exit 0**
+      # （本机实测：REDISCLI_AUTH=wrong redis-cli ping → exit=0），只判退出码会把没鉴权的 redis 判成 healthy。
+      # 判 PONG 才等价于"认证通过且能服务"：正确密码 exit=0、错密码 exit=1、无密码 exit=1（三条均本机实测）。
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -148,18 +192,48 @@ services:
   #   feige.v2.money/trade/notify/search/cache/stats/ai/job.queue
   # 队列参数（x-queue-type、x-delivery-limit、DLX 绑定）不可原地变更：
   #   变更必须走维护窗口「删队列 → 重建 → 重放未消费事件」，步骤见 README.md。
+  # ===== RabbitMQ 账号定义渲染（一次性任务，broker 的前置） =====
+  # 用与 broker 同一个镜像：不引入新镜像、离线可跑，且自带 sh。
+  # 刻意复用 rabbitmq 镜像而不是 alpine：本地/内网只需已存在的那一个 image tag。
+  mq-definitions:
+    image: rabbitmq:3.13-management-alpine
+    container_name: feige-v2-mq-definitions
+    restart: "no"
+    entrypoint: ["sh", "/render/render-users-definition.sh"]
+    environment:
+      RABBITMQ_USER: ${RABBITMQ_USER:-feige_v2}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?必须配置 RABBITMQ_PASSWORD}
+      RABBITMQ_DEFINITIONS_DIR: /definitions
+      RABBITMQ_VHOST: /
+      TZ: Asia/Shanghai
+    volumes:
+      - v2_rabbitmq_defs:/definitions
+      - ./rabbitmq/render-users-definition.sh:/render/render-users-definition.sh:ro
+    networks:
+      - feige-v2-net
+
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
     container_name: feige-v2-rabbitmq
     restart: unless-stopped
+    depends_on:
+      mq-definitions:
+        condition: service_completed_successfully
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-feige_v2}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?必须配置 RABBITMQ_PASSWORD}
+      # 刻意**不**用 RABBITMQ_DEFAULT_USER/RABBITMQ_DEFAULT_PASS：只要设了 load_definitions，
+      # broker 就跳过默认账号播种（日志原话 "Will not seed default virtual host and user:
+      # have definitions to load..."），这两个变量等于不存在 —— 本机实测零用户、后端 AMQP 被拒、
+      # readiness 里的 rabbit 探针 DOWN、/api/v2/health/ready 永远 503。
+      # 账号改由下面的 mq-definitions 渲染成 definitions.d/20-users.json（详见 rabbitmq.conf）。
+      TZ: Asia/Shanghai
     volumes:
       - v2_rabbitmq_data:/var/lib/rabbitmq
+      # 定义目录：仓库那份拓扑定义只读绑进 10-topology.json（仍是拓扑的唯一事实来源），
+      # 20-users.json 由 mq-definitions 渲染进共享卷（凭据只在环境里，不落 Git）。
+      - v2_rabbitmq_defs:/etc/rabbitmq/definitions.d
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.d/10-topology.json:ro
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
-      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
     expose:
       - "5672"
       - "15672"
@@ -451,7 +525,11 @@ services:
     networks:
       - feige-v2-net
 
-  # ===== 备份：全量 dump + binlog 归档 + checksum（跨故障域上传由脚本处理）=====
+  # ===== 备份：全量 dump + binlog 归档 + checksum =====
+  # 跨故障域上传由 scripts/v2/backup-v2.sh 实现，但**这个镜像里没有 rclone/aws/gsutil 任一工具**
+  # （docker run --rm mysql:8.4 sh -c 'command -v rclone aws gsutil' 实测全空）⇒ 即使配上
+  # OBJECT_STORAGE_URI，那条分支也永不生效、脚本恒以 exit 3 结束（= 不计为可用备份）。
+  # 收口要先拍板：换/加带上传工具的镜像，还是承认"跨域副本未实现"（口径见 RPO-RTO.md 的 RPO 行）。
   backup:
     image: mysql:8.4
     container_name: feige-v2-backup
@@ -643,6 +721,8 @@ volumes:
   v2_mysql_replica_data:
   v2_redis_data:
   v2_rabbitmq_data:
+  # broker 的 load_definitions 目录：mq-definitions 写 20-users.json，broker 只读消费
+  v2_rabbitmq_defs:
   v2_es_data:
   v2_minio_data:
   v2_clamav_data:

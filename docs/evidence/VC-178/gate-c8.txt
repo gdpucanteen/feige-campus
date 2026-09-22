@@ -1,0 +1,17 @@
+契约条目(文档反引号名) 35 条（其中带类型 33 条） / 告警引用的指标名 14 条 / Java 注册点 3 处
+已注册且命中契约 3 条（下限 3）：feige_v2_http_requests_total, feige_v2_rate_limit_rejected_total, feige_v2_write_frozen
+被告警引用但尚未注册 13 条：feige_v2_content_reads_total, feige_v2_content_visibility_denied_total, feige_v2_cursor_decode_failure_total, feige_v2_dead_letter_total, feige_v2_inbox_payload_conflict_total, feige_v2_ledger_imbalance_total, feige_v2_outbox_oldest_pending_seconds, feige_v2_outbox_pending_count, feige_v2_payment_callback_received_total, feige_v2_payment_callback_signature_failure_total, feige_v2_tenant_mismatch_total, feige_v2_ws_delivery_p99_seconds, feige_v2_ws_online_sessions
+比率类告警 3 条（缺一端即恒不响）：
+  V2PaymentCallbackSignatureFailure ← 分子 feige_v2_payment_callback_signature_failure_total[第 7 节已点名 V2PaymentCallbackSignatureFailure] ÷ 分母 feige_v2_payment_callback_received_total[第 7 节已点名 V2PaymentCallbackSignatureFailure]
+  V2TenantMismatchRate ← 分子 feige_v2_tenant_mismatch_total[第 7 节已点名 V2TenantMismatchRate] ÷ 分母 feige_v2_http_requests_total[已注册]
+  V2ContentVisibilityDeniedRate ← 分子 feige_v2_content_visibility_denied_total[第 7 节已点名 V2ContentVisibilityDeniedRate] ÷ 分母 feige_v2_content_reads_total[第 7 节已点名 V2ContentVisibilityDeniedRate]
+第 4 节标"关写入口"的告警 7 条 ↔ k8s PrometheusRule 承载 7 条对账：
+  V2LedgerImbalance :: k8s 侧 = V2GateLedgerImbalance（判据 feige_v2_ledger_imbalance_total > 0）
+  V2OutboxOldestAgeExceedsRPO :: k8s 侧 = V2GateOutboxRpo（判据 feige_v2_outbox_oldest_pending_seconds > 300）
+  V2DeadLetterOpen :: 已声明豁免（同上（X-11）：第 4 节标"资金类：是"，但…）（判据 feige_v2_dead_letter_total > 0）
+  V2DlqNotEmpty :: 已声明豁免（同上（X-11）：expr 基于 rabbitm…）（判据 （无 feige_v2 指标） > 0）
+  V2PaymentCallbackSignatureFailure :: k8s 侧 = V2GateCallbackSignature（判据 feige_v2_payment_callback_received_total+feige_v2_payment_callback_signature_failure_total > 0.01）
+  V2TenantMismatchRate :: k8s 侧 = V2GateTenantMismatch（判据 feige_v2_http_requests_total+feige_v2_tenant_mismatch_total > 0.02）
+  V2InboxPayloadConflict :: 已声明豁免（2026-09-21 由 VC-177 扫出（X…）（判据 feige_v2_inbox_payload_conflict_total > 0）
+结论：PASS —— 指标契约、注册与告警引用三者一致
+EXIT=0

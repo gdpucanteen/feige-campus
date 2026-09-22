@@ -1,0 +1,13 @@
+=== C8：§4 的列取数
+表头: ["","告警","判据","severity","是否关写入口","关联目标","为什么是这个数",""]
+按表头找到"是否关写入口"的下标 = 4
+数据行数 = 17 | 用 cells[4] 判"是"的行数 = 6
+
+=== C7：§7 里"提到某指标"的行 vs 该指标自己的行
+feige_v2_http_requests_total
+   提到它的行数 = 2 | 其中它自己在首格 = 1
+   非本行： | `feige_v2_tenant_mismatch_total` | 三域各一处 | content `AccessPolicyEngine:79`、commerce `TradeAppl…
+feige_v2_content_reads_total
+   提到它的行数 = 1 | 其中它自己在首格 = 1
+feige_v2_tenant_mismatch_total
+   提到它的行数 = 1 | 其中它自己在首格 = 1

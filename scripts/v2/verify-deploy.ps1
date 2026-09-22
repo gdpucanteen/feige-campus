@@ -229,7 +229,7 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
 
     foreach ($probe in @('/actuator/health/liveness', '/actuator/health/readiness', '/api/v2/health/ready')) {
         if ($k8sText -match [regex]::Escape($probe)) {
-            Add-Check ("k8s 探针/端点 {0}" -f $probe) 'PASS' '已引用'
+            Add-Check ("k8s 探针/端点 {0}" -f $probe) 'PASS' '清单已引用（只证明引用；谁在服务它见第 6 节）'
         } else {
             Add-Check ("k8s 探针/端点 {0}" -f $probe) 'FAIL' '未引用，切换判据不完整'
         }
@@ -341,6 +341,163 @@ if ($hits.Count -eq 0) {
     Add-Check '无旧运行环境残留' 'PASS' ("扫描 {0} 个清单文件，未命中 {1} 个禁用标记" -f $scannedFiles.Count, $forbidden.Count)
 } else {
     Add-Check '无旧运行环境残留' 'FAIL' ($hits -join '; ')
+}
+
+# ---------------------------------------------------------------- 6. 切换判据的跨产物一致性
+# 本节存在的理由是一次真实的假绿：第 2 节只断言"k8s 清单里引用了这个端点"，于是
+# /api/v2/health/ready 被 blue-green 脚本轮询、被 ConfigMap 声明成切换判据，
+# 而 Java 侧从来没有任何映射 —— 清单门禁照样 52 项全 PASS。
+# 切换窗口里脚本拿到的 404 会被读成"还没就绪"，而不是"这条判据根本不存在"。
+# 停写闸门同理：它是 ConfigMap -> 挂载文件 -> 应用读文件 的三段链，任何一段没人接，
+# kubectl patch 下去就是静默无效，操作员却以为已经停写了。这里把三段链和应用侧映射一起钉住。
+
+# 6.1 清点 V2 交付层真实存在的 HTTP 映射（分母必须打印，否则 0 命中看不出是"没有"还是"没扫到"）
+$controllerCount = 0
+$routeCount = 0
+$routes = New-Object System.Collections.Generic.HashSet[string]
+foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $Root 'server-v2') -Recurse -File -Filter '*.java')) {
+    if ($f.FullName -match '\\target\\') { continue }
+    if ($f.FullName -notmatch '\\src\\main\\java\\') { continue }
+    $text = Get-TextOrDefault $f.FullName
+    if ($text -notmatch '@RestController') { continue }
+    $controllerCount = $controllerCount + 1
+    $prefix = ''
+    $classPrefix = [regex]::Match($text, '@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"')
+    if ($classPrefix.Success) { $prefix = $classPrefix.Groups[1].Value }
+    foreach ($m in [regex]::Matches($text, '@(?:Get|Post|Put|Patch|Delete)Mapping\(\s*(?:value\s*=\s*)?"([^"]*)"')) {
+        $suffix = $m.Groups[1].Value
+        if (-not $suffix.StartsWith('/')) { $suffix = '/' + $suffix }
+        [void] $routes.Add($prefix.TrimEnd('/') + $suffix)
+        $routeCount = $routeCount + 1
+    }
+}
+if ($controllerCount -eq 0 -or $routeCount -eq 0) {
+    Add-Check 'V2 路由清点' 'FAIL' ("扫到 {0} 个 @RestController / {1} 条映射，清点本身失效" -f $controllerCount, $routeCount)
+} else {
+    Add-Check 'V2 路由清点' 'PASS' ("{0} 个 @RestController / {1} 条方法级映射（分母）" -f $controllerCount, $routeCount)
+}
+
+# 6.2 切换判据端点必须真的有服务方。
+# 来源两处：发布脚本里硬编码轮询的路径 + ConfigMap 以 *_PROBE_PATH 声明的路径。
+# 刻意不做"全仓 /api/v2 字面量扫描"：那会把门禁自己的示例、注释、以及下一个待实现项一起判红，
+# 门禁因此被放宽 —— 本仓已多次踩到"判据太宽 => 被调松 => 变成装饰"。
+$gateText = Get-TextOrDefault (Join-Path $Root 'k8s-v2\base\backend-configmap.yaml')
+$cutoverProbes = @(
+    @{ Path = '/api/v2/auth/login'; Consumer = '清点正对照：解析器至少要能认出一条已知路由，否则 0 命中看不出是"没有"还是"没扫到"' }
+)
+foreach ($m in [regex]::Matches($gateText, '(?m)^\s*FEIGE_V2_([A-Z_]*?)PROBE_PATH:\s*"(/api/v2[^"]*)"')) {
+    $cutoverProbes += @{ Path = $m.Groups[2].Value; Consumer = ('ConfigMap FEIGE_V2_{0}PROBE_PATH' -f $m.Groups[1].Value) }
+}
+foreach ($m in [regex]::Matches((Get-TextOrDefault (Join-Path $Root 'scripts\v2\blue-green-deploy.ps1')), '(/api/v2/[a-z0-9_/{}-]+)')) {
+    $p = $m.Groups[1].Value
+    if ($p -ne '/api/v2/__cutover_write_probe') {
+        $cutoverProbes += @{ Path = $p; Consumer = 'blue-green-deploy.ps1 直接轮询' }
+    }
+}
+# 免鉴权覆盖面：发布脚本发的是匿名 GET（Invoke-HttpGet 不带 Authorization），
+# 判据若落在鉴权前缀下，实现出来也是 401 —— 所以"有映射"和"拿得到"要一起判。
+$publicPrefixes = @()
+$propsText = Get-TextOrDefault (Join-Path $Root 'server-v2\feige-web\src\main\java\com\feige\v2\web\config\V2GatewayProperties.java')
+$publicBlock = [regex]::Match($propsText, 'DEFAULT_PUBLIC_PATHS\s*=\s*List\.of\(([\s\S]*?)\)\s*;')
+foreach ($m in [regex]::Matches($publicBlock.Groups[1].Value, '"([^"]+)"')) { $publicPrefixes += $m.Groups[1].Value }
+if ($publicPrefixes.Count -eq 0) {
+    Add-Check 'V2 免鉴权公开集解析' 'FAIL' '解析不到 DEFAULT_PUBLIC_PATHS，下面的"判据拿得到"断言无从进行'
+}
+
+# 去重：同一个路径在脚本里出现多次（DryRun 打印 + 真实调用），只在人读的报告里留一行，
+# 否则一个缺陷会被数成五个，FAIL 计数就失去了"还差几件事"的含义。
+$probeConsumers = @{}
+foreach ($endpoint in $cutoverProbes) {
+    if (-not $probeConsumers.ContainsKey($endpoint.Path)) { $probeConsumers[$endpoint.Path] = New-Object System.Collections.ArrayList }
+    [void] $probeConsumers[$endpoint.Path].Add($endpoint.Consumer)
+}
+
+foreach ($path in ($probeConsumers.Keys | Sort-Object)) {
+    $served = $routes.Contains($path)
+    $anonymous = $false
+    foreach ($prefix in $publicPrefixes) {
+        if ($prefix.EndsWith('/')) {
+            if ($path.StartsWith($prefix)) { $anonymous = $true; break }
+        } elseif ($path -eq $prefix) {
+            $anonymous = $true; break
+        }
+    }
+    $name = ("切换判据端点 {0}" -f $path)
+    $gaps = @()
+    if (-not $served) { $gaps += ('Java 侧无映射 => 恒 404。依赖方：' + (($probeConsumers[$path] | Select-Object -Unique) -join ' / ')) }
+    if (-not $anonymous) { $gaps += '不在免鉴权公开集里 => 发布脚本的匿名 GET 必然 401' }
+    if ($gaps.Count -eq 0) {
+        Add-Check $name 'PASS' 'Java 侧有映射且匿名可达'
+    } else {
+        Add-Check $name 'FAIL' ($gaps -join '; ')
+    }
+}
+
+# 6.3 写探测路径必须【没有】映射：它的语义就是"闸门放行时落到路由层拿 404"
+if ($routes.Contains('/api/v2/__cutover_write_probe')) {
+    Add-Check '写探测路径保持无映射' 'FAIL' '探测端点被实现后，404 不再能证明"写入口已开放"'
+} else {
+    Add-Check '写探测路径保持无映射' 'PASS' '404/503 二值判据成立'
+}
+
+# 6.4 停写闸门的三段链：ConfigMap 声明 -> 挂载到该路径 -> 应用侧真的读它
+$gateEnv = [regex]::Match($gateText, '(?m)^\s*FEIGE_V2_WRITE_GATE_FILE:\s*"([^"]+)"')
+if (-not $gateEnv.Success) {
+    Add-Check '停写闸门链条完整性' 'FAIL' 'backend-configmap.yaml 未声明 FEIGE_V2_WRITE_GATE_FILE'
+} else {
+    $gatePath = $gateEnv.Groups[1].Value
+    $gateDir = ($gatePath -replace '/[^/]+$', '')
+    $gateName = ($gatePath -replace '^.*[/\\]', '')
+    $deployText = Get-TextOrDefault (Join-Path $Root 'k8s-v2\base\backend-deployment.yaml')
+    $mounted = ($deployText -match ("(?m)^\s*mountPath:\s*{0}\s*$" -f [regex]::Escape($gateDir)))
+    $itemPath = ($deployText -match ("(?m)^\s*path:\s*{0}\s*$" -f [regex]::Escape($gateName)))
+    # 应用侧消费点：环境变量名必须出现在 V2 运行描述符或代码里，否则 patch ConfigMap 静默无效
+    $consumed = ''
+    foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $Root 'server-v2') -Recurse -File |
+            Where-Object { $_.FullName -match '\\src\\main\\' -and $_.FullName -notmatch '\\target\\' -and
+                           $_.Extension -in @('.java', '.yml', '.yaml', '.properties') })) {
+        if ((Get-TextOrDefault $f.FullName) -match 'FEIGE_V2_WRITE_GATE_FILE') { $consumed = $f.FullName.Substring($Root.Length + 1); break }
+    }
+    $broken = @()
+    if (-not $mounted) { $broken += ('volume 未挂载到 ' + $gateDir) }
+    if (-not $itemPath) { $broken += ('configMap item 未映射到文件名 ' + $gateName) }
+    if ($consumed -eq '') { $broken += '应用侧无任何位置读取该变量（patch ConfigMap 不会停写）' }
+    if ($broken.Count -eq 0) {
+        Add-Check '停写闸门链条完整性' 'PASS' ("{0} <- {1}，消费点 {2}" -f $gatePath, $gateName, $consumed)
+    } else {
+        Add-Check '停写闸门链条完整性' 'FAIL' ($broken -join '; ')
+    }
+}
+
+# 6.5 写探测必须带客户端版本头：版本闸门排在停写闸门之前，缺头会先返回 426，探测永远看不到 503
+$cutoverScript = Get-TextOrDefault (Join-Path $Root 'scripts\v2\blue-green-deploy.ps1')
+$probeBody = [regex]::Match($cutoverScript, 'function Invoke-WriteProbe\s*\{([\s\S]*?)\r?\n\}')
+if (-not $probeBody.Success) {
+    Add-Check '写探测携带客户端版本头' 'FAIL' '无法在 blue-green-deploy.ps1 里定位 Invoke-WriteProbe，判据失效'
+} elseif ($probeBody.Groups[1].Value -notmatch 'X-Client-Version') {
+    Add-Check '写探测携带客户端版本头' 'FAIL' '探测不发版本头 => 版本闸门先返回 426，停写被判成"未停写"'
+} else {
+    Add-Check '写探测携带客户端版本头' 'PASS' '探测可越过版本闸门到达停写判定'
+}
+
+# 6.6 readiness 分组必须真的含依赖探针。只开 management.endpoint.health.probes.enabled 而不写
+# group.readiness.include 时，该分组只有 readinessState —— MySQL 全挂也报 UP，
+# 而 k8s 的 readinessProbe 与 /api/v2/health/ready 都把这句话当成"可以接流量/可以开写"。
+$appYml = Get-TextOrDefault (Join-Path $Root 'server-v2\feige-bootstrap\src\main\resources\application.yml')
+$readinessGroup = [regex]::Match($appYml, '(?m)^\s+readiness:\s*\r?\n\s+include:\s*(\S+)')
+if (-not $readinessGroup.Success) {
+    Add-Check 'readiness 分组覆盖面' 'FAIL' 'application.yml 未声明 group.readiness.include => 分组只含 readinessState，依赖全挂也报 UP'
+} else {
+    $included = $readinessGroup.Groups[1].Value -split ','
+    $missing = @()
+    foreach ($required in @('db', 'redis', 'rabbit')) {
+        if ($included -notcontains $required) { $missing += $required }
+    }
+    if ($missing.Count -eq 0) {
+        Add-Check 'readiness 分组覆盖面' 'PASS' ("分组含 {0} 项：{1}" -f $included.Count, ($included -join '/'))
+    } else {
+        Add-Check 'readiness 分组覆盖面' 'FAIL' ("分组漏掉依赖探针 {0}（当前：{1}）" -f ($missing -join ','), ($included -join '/'))
+    }
 }
 
 # ---------------------------------------------------------------- 汇总

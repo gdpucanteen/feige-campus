@@ -11,7 +11,9 @@ import com.feige.v2.platform.port.RateLimitDecision;
 import com.feige.v2.platform.port.RateLimitStore;
 import com.feige.v2.web.config.V2RateLimitProperties.Rule;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.observability.V2MetricsFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -38,10 +40,16 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *   <li>scope 未登记（{@link IllegalArgumentException}）→ 500 envelope：配置打错必须响，
  *       静默放行等于这条规则从未存在过，而运维以为它存在。</li>
  * </ul>
+ *
+ * <p>每一次 429 都记一条 {@code feige_v2_rate_limit_rejected_total{scope}}（OBSERVABILITY.md 第 6 节）。
+ * 只记被拒、不记放行：这一族的看法是"哪个档位在校"，分母另有 {@code feige_v2_http_requests_total}。
  */
 public final class V2RateLimitFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(V2RateLimitFilter.class);
+
+    /** Micrometer 注册名；Prometheus 侧为 {@code feige_v2_rate_limit_rejected_total}。 */
+    public static final String REJECTED = "feige.v2.rate.limit.rejected";
 
     private final RateLimitStore store;
     private final UnaryOperator<String> principalHasher;
@@ -49,15 +57,17 @@ public final class V2RateLimitFilter extends OncePerRequestFilter {
     private final List<Rule> rules;
     private final boolean enabled;
     private final TimeProvider time;
+    private final MeterRegistry registry;
 
     public V2RateLimitFilter(RateLimitStore store, UnaryOperator<String> principalHasher, ObjectMapper mapper,
-                             List<Rule> rules, boolean enabled, TimeProvider time) {
+                             List<Rule> rules, boolean enabled, TimeProvider time, MeterRegistry registry) {
         this.store = store;
         this.principalHasher = principalHasher;
         this.mapper = mapper;
         this.rules = List.copyOf(rules);
         this.enabled = enabled;
         this.time = time;
+        this.registry = registry;
     }
 
     @Override
@@ -87,7 +97,7 @@ public final class V2RateLimitFilter extends OncePerRequestFilter {
             return;
         }
         if (!decision.allowed()) {
-            reject(request, response, decision);
+            reject(request, response, rule, decision);
             return;
         }
         chain.doFilter(request, response);
@@ -117,8 +127,11 @@ public final class V2RateLimitFilter extends OncePerRequestFilter {
                 .orElse(null);
     }
 
-    private void reject(HttpServletRequest request, HttpServletResponse response, RateLimitDecision decision)
-            throws IOException {
+    private void reject(HttpServletRequest request, HttpServletResponse response, Rule rule,
+                        RateLimitDecision decision) throws IOException {
+        // scope 用规则里的原始档位名，不做归一化：目录里少一个 scope 就是配置打错，
+        // 归一化会把这个错洗成"看不见的 429"。
+        registry.counter(REJECTED, "scope", rule.scope()).increment();
         response.setStatus(ErrorCode.RATE_LIMITED.httpStatus());
         response.setHeader("Retry-After", Long.toString(decision.retryAfterSeconds()));
         respond(request, response, ErrorCode.RATE_LIMITED, null);
@@ -129,6 +142,7 @@ public final class V2RateLimitFilter extends OncePerRequestFilter {
         if (response.isCommitted()) {
             return;
         }
+        V2MetricsFilter.recordErrorCode(request, code);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
         mapper.writeValue(response.getOutputStream(), ApiErrorEnvelope.of(code, detail, TraceIdFilter.of(request)));

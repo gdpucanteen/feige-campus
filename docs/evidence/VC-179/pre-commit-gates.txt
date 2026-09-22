@@ -1,0 +1,14 @@
+# VC-179 提交前复跑（2026-09-20T22:21:44Z）
+$ node scripts/v2/check-metrics-contract.mjs
+结论：PASS —— 指标契约、注册与告警引用三者一致
+$ node scripts/v2/check-metrics-contract.mjs --selftest
+自检 26 项全部通过
+$ node scripts/v2/assert-v2-only.mjs
+[assert-v2-only] 通过
+$ node scripts/v2/check-schema-catalog.mjs
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+$ node docs/evidence/VC-176/check-citations.mjs
+引用自检 50/50 条命中（±4 行窗口）
+  PASS  60
+==========================================
+结论：PASS —— 清单层门禁通过（运行时证据仍需 staging 演练补交）。

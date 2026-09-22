@@ -1,0 +1,11 @@
+# 提交前环境实况（2026-09-21，本卡提交时实测）
+
+core.hooksPath = .husky/_
+.husky/_ 是否存在: 否
+node_modules 是否存在: 否
+
+结论：本工作树的 husky pre-commit（pnpm lint-staged + check:bugs）不会执行 ——
+不是绕过，是根本找不到钩子。因此本卡改为手工跑等价门禁，清单见 execution.md 第五节：
+  mvn -B -ntp -o verify -Pci / assert-v2-only / check-schema-catalog /
+  check-metrics-contract(+--selftest) / verify-deploy.ps1 -Environment staging / check-citations.mjs
+未手工跑的只有 check-contract-sync.mjs：它在无 node_modules 的树里无法解析 YAML（X-2）。

@@ -147,6 +147,10 @@ jobs:
       # 它**不**证明真 IM 收到（替身 sink 只是记账），那条口径仍写在 OBSERVABILITY.md §8。
       - name: 告警投递面真跑一遍（路由 / 出口路径 / 抑制面，不只是"配置装载得起来"）
         run: node scripts/v2/prove-alert-delivery.mjs
+      - name: 指标契约（告警引用 ↔ 文档契约 ↔ Java 注册）
+        run: node scripts/v2/check-metrics-contract.mjs
+      - name: 指标门禁自检（坏样本必须被检出）
+        run: node scripts/v2/check-metrics-contract.mjs --selftest
 
   v2-backend-unit:
     name: V2 后端单元与架构门禁

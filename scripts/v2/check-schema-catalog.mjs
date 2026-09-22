@@ -14,14 +14,35 @@
  *   9) created_by_migration 指向的文件里其实没有该 CREATE TABLE。
  *
  * 退出码非 0 即阻断合并。
+ *
+ * `--selftest`（2026-09-21 补，此前该旗标不被解析、带等于不带 = 空旗标，登记于 X-15②）：
+ * 把**真实迁移集**复制到 Temp，逐条做定向破坏，端到端跑本门禁并断言"退码非 0 且点名该规则"。
+ * 15 个用例 = 1 个对照（真实集必须 0 违规，否则所有破坏都无从归因）+ 14 类破坏。
+ * 门禁共有 **23 条规则，本自证覆盖 14 条**：APPEND_ONLY / CATALOG_CLASS / CATALOG_DUP /
+ * CATALOG_MISSING / CATALOG_ORPHAN / CATALOG_SOURCE / FLYWAY_SEQUENCE / MONEY_IMMUTABLE /
+ * OWNER_TEAM / PII_PHANTOM / PII_UNDECLARED / ROLLBACK_MISSING / TENANT_COLUMN / TENANT_OVERNARROW。
+ * **未覆盖的 9 条**（不假装全绿）：CATALOG_ARITY、CATALOG_SHAPE、DUP_TABLE、OWNER_COLUMN、
+ * PARSE、READ_MODEL、ROLLBACK_INCOMPLETE、TENANT_REASON、TENANT_STRICT。它们仍在门禁里生效，
+ * 只是本轮没给坏样本 —— 要补就照 runSelftest 里 add() 的形状加一条。（这两个数是脚本对账
+ * 出来的，不是手数：`grep -oE "fail\('[A-Z_]+'" | sort -u` 与 add() 的期望规则集合求差。）
+ * 夹具不落仓库树（Temp + 跑完 rmSync），因为往 server-v2 里塞 zzz_ 表会被别的门禁看见。
  */
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { readFileSync, readdirSync, existsSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const SELF = fileURLToPath(import.meta.url);
 const REPO = join(HERE, '..', '..');
-const MIGRATION_DIR = join(REPO, 'server-v2', 'feige-bootstrap', 'src', 'main', 'resources', 'db', 'migration');
+const DEFAULT_MIGRATION_DIR = join(REPO, 'server-v2', 'feige-bootstrap', 'src', 'main', 'resources', 'db', 'migration');
+/**
+ * 迁移目录可注入，只为了 `--selftest` 能把**真实迁移集**复制到 Temp 上做定向破坏：
+ * 判据端到端跑（含退出码），而不是去单测内部函数 —— 那样测不到"main 到底有没有调用这条判据"。
+ * 平时不设这个变量，行为与原来完全一致。
+ */
+const MIGRATION_DIR = process.env.V2_MIGRATION_DIR ? resolve(process.env.V2_MIGRATION_DIR) : DEFAULT_MIGRATION_DIR;
 const ROLLBACK_DIR = join(MIGRATION_DIR, 'rollback');
 const CATALOG_TABLE = 'schema_catalog';
 const CLASSIFICATIONS = new Set(['TENANT_OWNED', 'USER_OWNED', 'GLOBAL', 'CROSS_TENANT_READ_MODEL']);
@@ -53,6 +74,197 @@ const MAIN_CODE_ROOT = join(REPO, 'server-v2');
 /** 棘轮终点：0。任何孤儿表（无论是否曾登记过原因）都是阻断。 */
 const ORPHAN_MAXIMUM = 0;
 
+const SELFTEST = process.argv.includes('--selftest');
+
+function runSelftest() {
+    const CASES = [];
+    const add = (name, expectRule, mutate) => CASES.push({ name, expectRule, mutate });
+
+    // 正例：真实迁移集原样复制必须 0 违规（否则下面所有"破坏→报红"都无从归因）
+    add('对照：真实迁移集原样', null, () => {});
+    // 建了表没登记 → CATALOG_MISSING
+    add('建表未登记', 'CATALOG_MISSING', (f) => {
+        f(`CREATE TABLE zzz_unreg (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL
+) ENGINE = InnoDB;\n`);
+    });
+    // 登记了不存在的表 → CATALOG_ORPHAN
+    add('登记不存在的表', 'CATALOG_ORPHAN', (f) => {
+        f(`INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_ghost_table', 'TENANT_OWNED', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    // TENANT_OWNED 但没有 tenant_id 列 → TENANT_COLUMN
+    add('TENANT_OWNED 缺 tenant_id', 'TENANT_COLUMN', (f) => {
+        f(`CREATE TABLE zzz_toc (
+    id BIGINT PRIMARY KEY
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_toc', 'TENANT_OWNED', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    // GLOBAL 表却带 NOT NULL tenant_id → TENANT_OVERNARROW
+    add('GLOBAL 带非空 tenant_id', 'TENANT_OVERNARROW', (f) => {
+        f(`CREATE TABLE zzz_ov (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_ov', 'GLOBAL', NULL, NULL, 0, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    // 有 *_ciphertext 列但没登记进 pii_columns → PII_UNDECLARED（脱敏门禁漏检的根因）
+    add('密文列未登记', 'PII_UNDECLARED', (f) => {
+        f(`CREATE TABLE zzz_pii (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL,
+    phone_ciphertext VARBINARY(256)
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_pii', 'TENANT_OWNED', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    // 登记了表里没有的 pii 列 → PII_PHANTOM
+    add('登记不存在的密文列', 'PII_PHANTOM', (f) => {
+        f(`CREATE TABLE zzz_ph (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_ph', 'TENANT_OWNED', 'tenant_id', NULL, 0, 'no_such_ciphertext', NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    // append_only 表带 deleted_at → APPEND_ONLY（事实可被改写）
+    add('append_only 带 deleted_at', 'APPEND_ONLY', (f) => {
+        f(`CREATE TABLE zzz_ao (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL,
+    deleted_at DATETIME NULL
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_ao', 'TENANT_OWNED', 'tenant_id', NULL, 1, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    // 分类值不在四类里 → CATALOG_CLASS
+    add('分类值非法', 'CATALOG_CLASS', (f) => {
+        f(`CREATE TABLE zzz_cl (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_cl', 'SOMETHING_ELSE', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    // owner_team 不合 ^[a-z]+$ → OWNER_TEAM
+    add('owner_team 非法', 'OWNER_TEAM', (f) => {
+        f(`CREATE TABLE zzz_ot (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_ot', 'TENANT_OWNED', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'Platform-Team', 'V99__selftest_case.sql');\n`);
+    });
+    // created_by_migration 指错文件 → CATALOG_SOURCE
+    add('建表来源指错', 'CATALOG_SOURCE', (f) => {
+        f(`CREATE TABLE zzz_src (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_src', 'TENANT_OWNED', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'platform', 'V77__not_the_real_file.sql');\n`);
+    });
+    // 同一张表登记两行 → CATALOG_DUP / DUP_TABLE 之一
+    add('重复登记同一张表', 'CATALOG_DUP', (f) => {
+        f(`CREATE TABLE zzz_dup (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL
+) ENGINE = InnoDB;
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_dup', 'TENANT_OWNED', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');
+INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_column, append_only, pii_columns, retention_days, tenant_nullable_reason, owner_team, created_by_migration) VALUES ('zzz_dup', 'TENANT_OWNED', 'tenant_id', NULL, 0, NULL, NULL, NULL, 'platform', 'V99__selftest_case.sql');\n`);
+    });
+    // 破坏真实不变量：把资金表登记行的 append_only 从 1 改成 0 → MONEY_IMMUTABLE
+    add('资金表不再 append_only', 'MONEY_IMMUTABLE', (append, rw, dir) => { rw.touched = rw.mutateMoneyRow(dir); });
+    // 删掉一个 rollback 文件 → ROLLBACK_MISSING
+    add('缺 rollback 文件', 'ROLLBACK_MISSING', (append, rw, dir) => { rw.touched = rw.deleteOneRollback(dir); });
+    // 抽掉中间一个版本 → FLYWAY_SEQUENCE（版本断裂）
+    add('版本断裂', 'FLYWAY_SEQUENCE', (append, rw, dir) => { rw.touched = rw.deleteMiddleMigration(dir); });
+
+    let fail = 0;
+    let root;
+    const say = (ok, msg) => { if (!ok) fail += 1; console.log(`${ok ? 'OK  ' : 'FAIL'} ${msg}`); };
+    try {
+        root = mkdtempSync(join(tmpdir(), 'v2-schema-catalog-selftest-'));
+    } catch (e) {
+        console.error(`无法建 Temp 目录：${e.message}`);
+        process.exit(1);
+    }
+    for (const testCase of CASES) {
+        const dir = join(root, 'case');
+        rmSync(dir, { recursive: true, force: true });
+        cpSync(DEFAULT_MIGRATION_DIR, dir, { recursive: true });
+        // 夹具文件按"复制出来的下一个版本号"命名，而不是写死 V99 —— 写死会让每个用例都额外
+        // 背一条 FLYWAY_SEQUENCE（版本从 V23 跳到 V99）的噪音，看起来像判据在报别的东西。
+        const usedVersions = readdirSync(dir).filter((n) => /^V\d+__.*\.sql$/.test(n))
+            .map((n) => Number(/^V(\d+)__/.exec(n)[1]));
+        const tag = `V${Math.max(...usedVersions) + 1}`;
+        const fixtureFile = join(dir, `${tag}__selftest_case.sql`);
+        const append = (sql) => { writeFileSync(fixtureFile, sql.replaceAll('V99', tag), { flag: 'a' }); };
+        const rw = {
+            touched: '',
+            // 把真实登记行里的 append_only 由 1 改 0：行形状取自 V3__schema_catalog.sql 的 10 列顺序
+            mutateMoneyRow: (d) => {
+                const names = readdirSync(d).filter((n) => /^V\d+__.*\.sql$/.test(n));
+                for (const n of names) {
+                    const p = join(d, n);
+                    const src = readFileSync(p, 'utf8');
+                    const out = src.replace(
+                        /('money_ledger_entry',\s*'[^']*',\s*(?:'[^']*'|NULL),\s*(?:'[^']*'|NULL),\s*)1\s*,/,
+                        '$10,');
+                    if (out !== src) {
+                        if (out.includes(`'money_ledger_entry'`)) writeFileSync(p, out);
+                        return n;
+                    }
+                }
+                throw new Error('没改到 money_ledger_entry 的 append_only ⇒ 用例正则与真实行不匹配（必须响，不许静默跳过）');
+            },
+            deleteOneRollback: (d) => {
+                const rb = join(d, 'rollback');
+                const names = readdirSync(rb).filter((n) => /^U\d+__.*\.sql$/.test(n)).sort();
+                if (!names.length) throw new Error('rollback 目录里没有 U*.sql，用例失效');
+                rmSync(join(rb, names[0]));
+                return names[0];
+            },
+            deleteMiddleMigration: (d) => {
+                const names = readdirSync(d).filter((n) => /^V\d+__.*\.sql$/.test(n))
+                    .map((n) => ({ n, v: Number(n.match(/^V(\d+)__/)[1]) }))
+                    .sort((a, b) => a.v - b.v);
+                const mid = names[Math.floor(names.length / 2)];
+                rmSync(join(d, mid.n));
+                return mid.n;
+            },
+        };
+        let note = '';
+        try {
+            testCase.mutate(append, rw, dir);
+        } catch (e) {
+            say(false, `${testCase.name}: 构造夹具失败 ${e.message}`);
+            continue;
+        }
+        let code = 0;
+        let out = '';
+        try {
+            out = execFileSync(process.execPath, [SELF], {
+                encoding: 'utf8',
+                env: { ...process.env, V2_MIGRATION_DIR: dir },
+            });
+        } catch (e) {
+            code = e.status ?? 1;
+            out = `${e.stdout || ''}${e.stderr || ''}`;
+        }
+        if (testCase.expectRule === null) {
+            const ok = code === 0 && /"problems":0/.test(out);
+            say(ok, `对照：真实迁移集 0 违规（exit=${code}）`);
+            if (!ok) console.log(out.split('\n').slice(0, 4).map((l) => `       ${l}`).join('\n'));
+            continue;
+        }
+        const named = out.includes(testCase.expectRule);
+        const ok = code !== 0 && named;
+        if (rw.touched) note = ` [动了 ${rw.touched}]`;
+        say(ok, `破坏→报红 ${testCase.name}: 期望 ${testCase.expectRule} → exit=${code} 点名=${named}${note}`);
+        if (!ok) console.log(out.split('\n').filter((l) => l.includes('✗')).slice(0, 3).map((l) => `       ${l.trim()}`).join('\n') || '       （没有任何 ✗ 行 ⇒ 该破坏根本没被检出）');
+    }
+    rmSync(root, { recursive: true, force: true });
+    console.log(fail ? `[check-schema-catalog] --selftest 失败 ${fail} 项`
+        : `[check-schema-catalog] --selftest 通过：${CASES.length} 类破坏全部按期望检出（对照 1 类 + 定向破坏 ${CASES.length - 1} 类）`);
+    process.exit(fail ? 1 : 0);
+}
+
+if (SELFTEST) runSelftest();
 
 const problems = [];
 const fail = (rule, table, message) => problems.push({ rule, table, message });

@@ -45,10 +45,23 @@ export MYSQL_PWD="${MYSQL_PWD:?必须通过环境变量 MYSQL_PWD 注入备份�
 log "备份开始：${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE} -> ${DUMP_FILE}"
 
 # 1) 记录导出前位点（GTID + binlog file/pos：PITR 起点，缺失则只能回到全量时刻）
+#
+# 这两条判据**不能挂在 mysql 客户端的退出码上**：查询"成功但返回 0 行 / 返回空值"时客户端 exit 0，
+# 于是 `||` 兜底整条不触发，位点文件里连一行标记都没有 —— 而 manifest 照样写着
+# binlog_position_file 的文件名，"有这份位点文件"与"文件里什么都没有"在下游看不出区别。
+# 所以一律以"POS_FILE 里真的落下了什么"为判据：取不到就显式记 unavailable / none 并 WARN。
 POS_FILE="${OUT_DIR}/${BASE_NAME}.binlog-pos.txt"
 : > "${POS_FILE}"
-mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e \
-  "SELECT CONCAT('gtid=', @@global.gtid_executed);" >> "${POS_FILE}" 2>/dev/null || \
+GTID_SET="$(mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -N -B -e \
+  "SELECT @@global.gtid_executed;" 2>/dev/null || true)"
+if [ -n "${GTID_SET}" ] && [ "${GTID_SET}" != "NULL" ]; then
+  printf 'gtid=%s\n' "${GTID_SET}" >> "${POS_FILE}"
+else
+  printf 'gtid=none\n' >> "${POS_FILE}"
+  log "WARN: gtid_executed 取不到或为空（GTID 未开启 / 备份账号缺权限）——本轮无法用 GTID 定位切点"
+fi
+# MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两者都试一次（位点词表沿用本仓
+# V2-RECOVERY-DRILL.md 登记的 pre_dump_binlog_file/pre_dump_binlog_pos 一套，不并存第二套词表）。
   printf 'gtid=unavailable\n' >> "${POS_FILE}"
 # MySQL 8.4 起 SHOW BINARY LOG STATUS 取代 SHOW MASTER STATUS，两者都试一次。
 # 必须分两条语句试，不能写成 `mysql … | awk … || mysql … | awk …`：awk 收到空输入也算
@@ -59,7 +72,7 @@ show_binlog_status() {
 }
 show_binlog_status "SHOW BINARY LOG STATUS;" >> "${POS_FILE}" \
   || show_binlog_status "SHOW MASTER STATUS;" >> "${POS_FILE}" \
-  || printf 'pre_dump_binlog_file=unavailable\n' >> "${POS_FILE}"
+  || { printf 'pre_dump_binlog_file=unavailable\n' >> "${POS_FILE}"; log "WARN: 两种 SHOW ... STATUS 都没给出行（binlog 未开 / 账号缺 REPLICATION CLIENT / 服务端两种写法都不认）——PITR 只能回到全量时刻"; }
 # FLUSH BINARY LOGS 需要额外权限；无权限时跳过，不影响全量可用性（只影响 PITR 精度）
 mysql -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" -e "FLUSH BINARY LOGS;" 2>/dev/null || \
   log "WARN: FLUSH BINARY LOGS 被拒绝，PITR 切点精度下降，请为备份账号补 RELOAD/REPLICATION CLIENT"
@@ -99,6 +112,16 @@ if [ "${TABLES_IN_DB}" -le 0 ] || [ "${TABLES_IN_DUMP}" -ne "${TABLES_IN_DB}" ];
     exit 4
 fi
 
+# stderr 里若出现权限类报错，即使退出码为 0 也要点名（--routines/--events 就属于这一类）。
+# （与 L8 泳道对同一 P0 的修法合并：主体沿用本侧 PITR 锚点实现，此判据自 L8 移植。）
+if grep -qiE 'access denied|need.*privilege' "${OUT_DIR}/${BASE_NAME}.dump.err"; then
+    log "FATAL: mysqldump stderr 有权限类报错，备份内容不完整："
+    head -3 "${OUT_DIR}/${BASE_NAME}.dump.err" | sed 's/^/    /' >&2
+    rm -f "${RAW_DUMP}"
+    exit 4
+fi
+
+
 # PITR 锚点必须取 dump **自己**声明的坐标，不能取上面那个导出前的位点：
 # 用导出前的位点重放会把全量里已经包含的事务再算一遍，恢复必然撞主键冲突。
 # 实测 MySQL 8.4 的 mysqldump 在 --source-data=2 下**不再输出 CHANGE MASTER 行**（有无
@@ -120,12 +143,18 @@ else
     fi
 fi
 
+log "全量对账通过：${TABLES_IN_DUMP}/${TABLES_IN_DB} 张表，产物进入压缩与校验"
 gzip -"${GZIP_LEVEL}" -c "${RAW_DUMP}" > "${DUMP_FILE}" || { log "FATAL: gzip 失败"; exit 4; }
 gzip -t "${DUMP_FILE}" || { log "FATAL: 产物解压自检失败"; exit 4; }
 rm -f "${RAW_DUMP}"
 
 # 3) 校验和（本地先自证完整，上传后再比对远端）
 ( cd "${OUT_DIR}" && sha256sum "$(basename "${DUMP_FILE}")" > "$(basename "${DUMP_FILE}").sha256" )
+# 写完立刻按同一份 .sha256 复核一遍：只有写、没有校验，等于把"文件存在"当成"文件可用"。
+if ! ( cd "${OUT_DIR}" && sha256sum -c "$(basename "${DUMP_FILE}").sha256" >/dev/null 2>&1 ); then
+    log "FATAL: 产物 sha256 自校验不通过（gzip 落盘不完整？）" >&2
+    exit 1
+fi
 SHA="$(awk '{print $1}' "${DUMP_FILE}.sha256")"
 BYTES="$(wc -c < "${DUMP_FILE}" | tr -d ' ')"
 log "全量完成：${BYTES} 字节 / ${TABLES_IN_DUMP} 张表 sha256=${SHA}"
@@ -151,7 +180,7 @@ if [ -n "${OBJECT_STORAGE_URI}" ] && [ "${OBJECT_STORAGE_TOOL}" != "none" ]; the
                aws s3 cp "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" --only-show-errors ;;
       gsutil)  gsutil -m cp "${DUMP_FILE}" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz"
                gsutil -m cp "${DUMP_FILE}.sha256" "${OBJECT_STORAGE_URI%/}/${BASE_NAME}.sql.gz.sha256" ;;
-      *)       log "WARN: 未找到可用上传工具，备份仅落在本故障域"; TOOL="none" ;;
+      *)       log "WARN: 本镜像里没有 rclone/aws/gsutil 任一工具 ⇒ 即使配了 OBJECT_STORAGE_URI，跨故障域副本也永远不会产生（本轮不计为可用备份）。要收口得换/加带上传工具的镜像，见 docs/architecture-v2/RPO-RTO.md 的 RPO 行"; TOOL="none" ;;
     esac
     if [ "${TOOL}" != "none" ]; then
         UPLOAD_STATE="ok"

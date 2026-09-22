@@ -7,6 +7,7 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.RateLimitStore;
 import com.feige.v2.web.security.V2RateLimitFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.boot.autoconfigure.security.SecurityProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -29,9 +30,10 @@ public class V2RateLimitFilterConfiguration {
                                                               UnaryOperator<String> principalHasher,
                                                               V2RateLimitProperties properties,
                                                               ObjectMapper mapper,
-                                                              TimeProvider time) {
+                                                              TimeProvider time,
+                                                              MeterRegistry registry) {
         V2RateLimitFilter filter = new V2RateLimitFilter(rateLimitStore, principalHasher, mapper,
-                properties.rules(), properties.switchedOn(), time);
+                properties.rules(), properties.switchedOn(), time, registry);
         FilterRegistrationBean<V2RateLimitFilter> registration = new FilterRegistrationBean<>(filter);
         registration.setOrder(SecurityProperties.DEFAULT_FILTER_ORDER + 10);
         registration.setUrlPatterns(List.of("/api/v2/*"));

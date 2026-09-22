@@ -1,0 +1,113 @@
+VC-175 / 备份-恢复产物链真跑：一个"看起来成功"的空备份，和一条从来没跑通过的恢复路径
+==============================================================================
+
+身份：树 qoder/L8-0921 @ b7d0dd66 之后（改动落在 scripts/v2/backup-v2.sh、
+      scripts/v2/restore-drill.ps1、docker-v2/mysql/primary/init/01_create_v2_users.sh）；
+      实例 = B-3 那套 docker-v2 栈里的 feige-v2-mysql（mysql:8.4.11 自建镜像，
+      log_bin=1 / gtid_mode=ON / server_id=1，本轮实测回读）；卷 feige-v2_v2_backup；
+      时间 2026-09-21 10:47~11:24 +08:00；宿主无 mysql/mysqldump 客户端（`which mysql` 空）。
+
+为什么还要真跑：台账 §21/§22 的"没跑什么"里一直挂着"`backup-v2.sh` 的 mysqldump/PITR 产物链"。
+这次把它跑穿，一共 5 个缺陷 + 1 个我自己演练脚本的假绿，全部只有真执行才看得见。
+
+------------------------------------------------------------------------------
+缺陷 A（最严重）：备份一直在产出 20 字节的空 gzip，并且报告"全量完成"
+  第一次真跑（10:47）：
+      [02:47:52] 全量完成：20 字节 sha256=59869db3…
+      结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份        （exit 3）
+  20 字节 = 空输入的 gzip。三个原因叠在一起才让它"看着成功"：
+    A1 `--defaults-extra-file=/dev/null` 放在 `-h/-P/-u` **之后**。这个选项必须是命令行第一个，
+       否则被当成未知变量：`/backup/v2/*.dump.err` 里写着
+         mysqldump: [ERROR] unknown variable 'defaults-extra-file=/dev/null'.
+       ⇒ mysqldump 从未连上过库。（它想表达的"不吃宿主残留客户端配置"改用 `--no-defaults`，
+       放哪都有效。）
+    A2 `mysqldump … | gzip`：`set -eu` 下管道的退出码是**最后一个命令**的，gzip 永远 0
+       ⇒ mysqldump 的失败被吞，脚本继续往下写 sha256 / manifest / 报"全量完成"。
+    A3 只有"文件在不在"，没有"内容对不对"：sha256 只写不核，manifest 照出。
+  修法（三处一起做，缺一处就还是假绿）：
+    · 改成"先落盘、显式收 $?（用 `|| DUMP_RC=$?`，因为 set -e 会先带走脚本）、再压缩"；
+    · **与活库对账**：dump 里 `^CREATE TABLE ` 的条数必须等于
+      information_schema 里 BASE TABLE 数，不等就 FATAL 退出、不留不可核对的产物；
+    · 写完 .sha256 立刻 `sha256sum -c` 自复核；stderr 里出现 access denied/privilege 一律 FATAL
+      （--routines/--events 就走这条路，见缺陷 B）。
+  复跑证明（10:55）：
+      [02:55:34] 全量对账通过：111/111 张表，未压缩 173662 字节
+      [02:55:34] 全量完成：32345 字节 sha256=28d4b2e9…      → 产物 sha256 -c: OK
+      exit 3（未配对象存储 ⇒ 按定义不计为可用备份 —— 这条 fail-closed 是对的，见 F）
+
+缺陷 B：mysqldump 的 --routines/--events 没有权限前置，而权限名有两处坑
+  · `EVENT` 是 mysql.user 的列；`SHOW ROUTINE`（**带空格**）在 8.4 的 GRANT 解析器里直接
+    `ERROR 1064`（SHOW 被当成语句开头），正确拼写是 `SHOW_ROUTINE`，且它不落 mysql.user
+    也不落 mysql.db（两处都查无此列），实测落在 `mysql.global_grants`。
+    ⇒ 若照我一开始写的 `GRANT SHOW ROUTINE, EVENT ON *.*` 进 01_create_v2_users.sh，
+      那行会在 initdb.d 里 1064 → `set -e` 中止整段建号 —— 就是本轮副本那个"静默不执行"的形状。
+      这条是**我自己刚加的代码里的**，靠真执行 GRANT 才发现。
+  · 今天这个库里 stored procedure / event 数量实测都是 0，所以"缺权限"不会立刻暴露；
+    但应用账号有 CREATE ROUTINE（V2 迁移要建存储过程），一旦有了就是备份静默少对象。
+  修法：`GRANT SHOW_ROUTINE, EVENT ON *.*`（已在真库上跑通）+ 末尾回读断言按两张表分别查
+    （EVENT→mysql.user.Event_priv，SHOW_ROUTINE→mysql.global_grants.PRIV）。
+    断言 SQL 从脚本里逐字抽出来在真库上单独跑过：无 1054/1064，返回单个空行（= 无缺项）。
+
+缺陷 C：restore-drill.ps1 改写的 dump 头部是坏 SQL ⇒ 任何快照都导不进去
+  原式 `-replace 'CREATE DATABASE.*?<源库名>'`（非贪婪、不含闭合反引号），而真实 mysqldump 头部是
+    CREATE DATABASE /*!32312 IF NOT EXISTS*/ `feige_campus_v2` /*!40100 DEFAULT CHARACTER SET … */;
+  ⇒ 替换后留下一个游离反引号，导入报 `ERROR 1064 … near '`feige_campus_v2_drill`;'`（第 28 行）。
+  修法：两侧反引号都吃进模式，只换那一个 token（同时保住 /*!40100 … */ 字符集片段，
+  否则隔离库按服务器默认字符集建库，对账就不是同一份 schema）。
+
+缺陷 D：改写过程按系统 ANSI 读 dump ⇒ 中文注释全炸
+  PowerShell 5.1 的 `Get-Content` 不指定编码时按 ANSI（本机 GBK）解码，而 V2 每张表的注释都是中文。
+  实测修完 C 之后报 `ERROR 1064 … near 'HMAC-SHA256 鍗佸叚杩涘埗锛岀敤浜…'`（第 69 行）。
+  ⇒ 只要快照里有非 ASCII 注释就导不进去，而这是 V2 每个快照的形状。
+  修法：显式 UTF-8 无 BOM 的 StreamReader/StreamWriter 逐行改写（NewLine 钉成 \n），
+  改写后再自检一次"不应再有 `USE `<源库>`'"（反引号必须在模式里，否则既不匹配残留、
+  又会把改名成功的行误判成残留 —— 恒假与恒真两头）。
+
+缺陷 E：15 条对账 SQL 从来没有跑到过库里
+  `Invoke-DrillSql` 起的 mysql 命令没有 `--database`，而对账 SQL 用的是不带库名前缀的表名
+  ⇒ 15 条全部 `ERROR 1046 (3D000) No database selected`，第 4/5 步（账本借贷平衡、分录链、
+  幂等、钱包一致性、退款不超付、outbox 超期、死信、租户归属…）实际上从未执行过一次。
+  修法：命令里补 `--database=$TargetSchema`。
+
+缺陷 F（不是缺陷，是验证到的正确设计）：drill 拒绝"没跨域留存的快照"
+  只给 `-LocalSnapshotDir` 时，drill 逐份点名 `upload_state=skipped` 并
+  "没有可校验的快照 = 本次演练不成立，退出码 2（不得记为可用备份）" —— backup-v2.sh 的
+  manifest 与 restore-drill.ps1 的这道闸之间这条契约此前从没被测过，本次实测成立。
+
+------------------------------------------------------------------------------
+最终一轮读数（修完 A~E 之后）
+------------------------------------------------------------------------------
+1) 备份：`docker compose run --rm --no-deps --entrypoint /bin/sh backup /opt/v2/backup-v2.sh`
+   exit=3（按设计），全量对账 111/111，未压缩 173662 B → gzip 32345 B，sha256 自复核 OK。
+2) 手工恢复对账（不经 drill，独立库 feige_v2_restore）：
+   · 结构指纹 MD5(表名|列数|列名集合) 活库 == 恢复库 == c46f791ef6da5eef7ef2ae66a5af6386；
+   · **逐表 CHECKSUM：比对 111 张，一致 111，不一致 0**
+     （schema_catalog 907361860/907361860、flyway_schema_history 1732517609/1732517609）；
+   · 恢复库读出的租户分类分布 GLOBAL=27 / TENANT_OWNED=78 / USER_OWNED=3 / CROSS_TENANT_READ_MODEL=1。
+   （这里要记我自己一笔：第一版对账脚本用 `MD5(CONCAT_WS('#', `t`.*))` 取内容指纹，
+    该语法非法 → 两侧都失败返回 n/a，而 "n/a == n/a" 被印成 "一致 ✓" —— 是一次
+    典型的"两个失败互相判成通过"。改成 CHECKSUM TABLE 后才拿到上表那组真数。）
+3) 交付物 restore-drill.ps1 端到端（宿主无 mysql 客户端，用 `-MysqlCli` 指向一个
+   `docker exec -i -e MYSQL_PWD feige-v2-mysql mysql %*` 的临时 shim；shim 演练完已删）：
+   · `-SelfTest`：4/4 写语句被只读护栏拦下；
+   · 全量：DRILL_EXIT=0，结论 PASS，失败项 0
+     快照 sha256 OK / 可导入 OK / 15 条对账全 PASS / TENANT_OWNED tenant_id 空值 0/78。
+   **但这一轮的 PASS 是"机制通了"，不是"账本对得上"**：staging 库里账本分录总数=0（报告里
+   INFO 行就写着 0），所以那 15 条断言是在空账本上成立的。要用有数据的快照复验，
+   得先有一轮真业务写入（见下面"仍未"）。
+
+善后：隔离库 feige_campus_v2_drill 与手工恢复库 feige_v2_restore 已 DROP
+  （回读：活库 BASE TABLE=111，`%drill%/%restore%` 残留库数=0）；
+  宿主机上的 shim、快照副本、evidence 输出目录均已删除；
+  备份产物留在卷 feige-v2_v2_backup 里（两份：02:47 的空 gzip 坏样本 + 02:55 的真样本，
+  故意都留着，坏样本是 A 那一段结论的实物证据）。
+
+仍未验证（别从上面推这些）
+  · **PITR 回放**：全仓 `git grep mysqlbinlog` 命中 **0** —— 仓库里没有任何脚本做增量回放，
+    `backup-v2.sh` 只记录位点，`restore-drill.ps1` 不读位点文件（只把它写进报告）。
+    这与 `RPO-RTO.md` 第 1 行的自我结论一致："核心账务 RPO ≤5min —— **达不到**，
+    全量间隔 900s 且无 binlog 归档 ⇒ 实际 RPO ≈ 15min"。所以本条不是新缺陷，
+    但也**没有因为这次演练而变成已达成**。
+  · 跨故障域上传分支（没有桶：rclone/aws/gsutil 三条路径都没跑过，只验过"没配就 exit 3"）。
+  · 非空账本上的 15 条对账（需要真业务数据）。
+  · 备份容器镜像里没有 rclone/aws cli（RPO-RTO 已写明），本轮不重复登记。

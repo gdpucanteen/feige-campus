@@ -1,0 +1,406 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-infrastructure                                               [jar]
+[INFO] feige-web                                                          [jar]
+[INFO] feige-bootstrap                                                    [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/12]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/12]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/12]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-contracts ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 14 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 1 source file with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/12]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-identity ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 61 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 12 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/12]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-content ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 46 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-content ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 4 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/12]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-social ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 45 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-social ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 4 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/12]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-commerce ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 44 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 6 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/12]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-money ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 59 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-money ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 11 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/12]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-platform ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 91 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 14 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-platform/src/test/java/com/feige/v2/platform/notification/NotificationIdempotencyTest.java: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-platform\src\test\java\com\feige\v2\platform\notification\NotificationIdempotencyTest.java使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-platform/src/test/java/com/feige/v2/platform/notification/NotificationIdempotencyTest.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] 
+[INFO] -----------------< com.feige.v2:feige-infrastructure >------------------
+[INFO] Building feige-infrastructure 2.0.0                              [10/12]
+[INFO]   from feige-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-infrastructure\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-infrastructure ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 134 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/event/JacksonEventCodec.java: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-infrastructure\src\main\java\com\feige\v2\infrastructure\event\JacksonEventCodec.java使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/event/JacksonEventCodec.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-infrastructure\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-infrastructure ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 107 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/cache/UnconfiguredContentCacheAdapterTest.java: 某些输入文件使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/cache/UnconfiguredContentCacheAdapterTest.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqRateLimitStoreTest.java: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-infrastructure\src\test\java\com\feige\v2\infrastructure\db\JooqRateLimitStoreTest.java使用了未经检查或不安全的操作。
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-infrastructure/src/test/java/com/feige/v2/infrastructure/db/JooqRateLimitStoreTest.java: 有关详细信息, 请使用 -Xlint:unchecked 重新编译。
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-infrastructure ---
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0                                         [11/12]
+[INFO]   from feige-web\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-web ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 43 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-web ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 40 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/AuthEndpointTest.java: 某些输入文件使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-web/src/test/java/com/feige/v2/web/rest/AuthEndpointTest.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-web ---
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0                                   [12/12]
+[INFO]   from feige-bootstrap\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 46 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 20 source files with javac [debug parameters release 21] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 32 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-bootstrap\src\test\java\com\feige\v2\architecture\V2ModuleArchitectureTest.java使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+02:49:39.268 [main] INFO com.tngtech.archunit.ArchConfiguration -- Reading ArchUnit properties from file:/C:/Users/Admin/AppData/Local/Temp/fg-L8/server-v2/feige-bootstrap/target/test-classes/archunit.properties
+[INFO] Running com.feige.v2.db.V2SchemaInstallIT
+02:49:39.590 [main] INFO org.testcontainers.images.PullPolicy -- Image pull policy will be performed by: DefaultPullPolicy()
+02:49:39.595 [main] INFO org.testcontainers.utility.ImageNameSubstitutor -- Image name substitution will be performed by: DefaultImageNameSubstitutor (composite of 'ConfigurationFileImageNameSubstitutor' and 'PrefixingImageNameSubstitutor')
+02:49:39.641 [main] INFO org.testcontainers.DockerClientFactory -- Testcontainers version: 1.21.4
+02:49:39.978 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Loaded org.testcontainers.dockerclient.NpipeSocketClientProviderStrategy from ~/.testcontainers.properties, will try it first
+02:49:40.432 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Found Docker environment with local Npipe socket (npipe:////./pipe/docker_engine)
+02:49:40.434 [main] INFO org.testcontainers.DockerClientFactory -- Docker host IP address is localhost
+02:49:40.449 [main] INFO org.testcontainers.DockerClientFactory -- Connected to docker: 
+  Server Version: 29.8.0
+  API Version: 1.56
+  Operating System: Docker Desktop
+  Total Memory: 31723 MB
+  Labels: 
+    com.docker.desktop.address=npipe://\\.\pipe\docker_cli
+02:49:40.517 [main] INFO tc.testcontainers/ryuk:0.12.0 -- Creating container for image: testcontainers/ryuk:0.12.0
+02:49:40.653 [main] INFO org.testcontainers.utility.RegistryAuthLocator -- Credential helper/store (docker-credential-desktop) does not have credentials for https://index.docker.io/v1/
+02:49:40.815 [main] INFO tc.testcontainers/ryuk:0.12.0 -- Container testcontainers/ryuk:0.12.0 is starting: c531f43934a2b4e6a0b6539f66bfa1ff764de399b5a9103c0947975a349c15e7
+02:49:41.088 [main] INFO tc.testcontainers/ryuk:0.12.0 -- Container testcontainers/ryuk:0.12.0 started in PT0.5710466S
+02:49:41.095 [main] INFO org.testcontainers.utility.RyukResourceReaper -- Ryuk started - will monitor and terminate Testcontainers containers on JVM exit
+02:49:41.095 [main] INFO org.testcontainers.DockerClientFactory -- Checking the system...
+02:49:41.095 [main] INFO org.testcontainers.DockerClientFactory -- ?? Docker server version should be at least 1.6.0
+02:49:41.098 [main] INFO tc.mysql:8.4 -- Creating container for image: mysql:8.4
+02:49:41.185 [main] INFO tc.mysql:8.4 -- Container mysql:8.4 is starting: e9798d13ba76e29901f180e456e912707e022672fa5cedb576e44399300e26df
+02:49:41.334 [main] INFO tc.mysql:8.4 -- Waiting for database connection to become available at jdbc:mysql://localhost:51111/feige_campus_v2 using query 'SELECT 1'
+02:49:50.683 [main] INFO tc.mysql:8.4 -- Container mysql:8.4 started in PT9.5850023S
+02:49:50.683 [main] INFO tc.mysql:8.4 -- Container is started (JDBC URL: jdbc:mysql://localhost:51111/feige_campus_v2)
+02:49:51.356 [main] INFO org.flywaydb.core.internal.resource.ResourceNameValidator -- 23 SQL migrations were detected but not run because they did not follow the filename convention.
+02:49:51.356 [main] INFO org.flywaydb.core.internal.resource.ResourceNameValidator -- Set 'validateMigrationNaming' to true to fail fast and see a list of the invalid file names.
+02:49:51.371 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:mysql://localhost:51111/feige_campus_v2 (MySQL 8.4)
+02:49:51.431 [main] WARN org.flywaydb.core.internal.database.base.Database -- Flyway upgrade recommended: MySQL 8.4 is newer than this version of Flyway and support has not been tested. The latest supported version of MySQL is 8.1.
+02:49:51.515 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table `feige_campus_v2`.`flyway_schema_history` does not exist yet
+02:49:51.519 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 23 migrations (execution time 00:00.072s)
+02:49:51.548 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table `feige_campus_v2`.`flyway_schema_history` ...
+02:49:51.636 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema `feige_campus_v2`: << Empty Schema >>
+02:49:51.658 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "1 - v2 baseline"
+02:49:51.704 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:51.743 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:51.995 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:51.995 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:52.077 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:52.118 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:52.445 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:52.479 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:52.521 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:52.845 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "2 - v2 money and audit"
+02:49:52.885 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:53.314 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:53.547 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "3 - schema catalog"
+02:49:53.574 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:53.596 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "4 - historical id map"
+02:49:53.763 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "5 - outbox inbox jobs"
+02:49:53.889 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:54.022 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:54.022 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:54.047 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "6 - search and read models"
+02:49:54.090 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:54.182 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:54.346 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "7 - community operation course ai"
+02:49:54.392 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:54.393 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:55.264 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:55.399 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "8 - identity runtime facts"
+02:49:55.595 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "9 - identity persistence columns"
+02:49:55.892 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:56.065 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:56.089 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "10 - school domain suffix"
+02:49:56.294 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "11 - school version column"
+02:49:56.377 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "12 - content facts shares mirror"
+02:49:56.415 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:56.578 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:56.683 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "13 - social port alignment"
+02:49:56.863 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "14 - commerce state machine persistence"
+02:49:57.311 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "15 - money adapter columns"
+02:49:57.915 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.012 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "16 - platform adapter cas columns"
+02:49:58.339 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "17 - platform adapter fact columns"
+02:49:58.477 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.660 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.661 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.683 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "18 - commerce listing and rider self service"
+02:49:58.829 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.885 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "19 - profile privacy settings"
+02:49:58.921 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.921 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.921 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.921 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.921 [main] WARN org.flywaydb.core.internal.sqlscript.DefaultSqlScriptExecutor -- DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+02:49:58.948 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "20 - money job params and checkout params"
+02:49:59.119 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "21 - errand order paid at"
+02:49:59.308 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "22 - content submitted at"
+02:49:59.401 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema `feige_campus_v2` to version "23 - payment biz ref"
+02:49:59.499 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Successfully applied 23 migrations to schema `feige_campus_v2`, now at version v23 (execution time 00:07.365s)
+02:49:59.630 [main] INFO org.flywaydb.core.internal.resource.ResourceNameValidator -- 23 SQL migrations were detected but not run because they did not follow the filename convention.
+02:49:59.630 [main] INFO org.flywaydb.core.internal.resource.ResourceNameValidator -- Set 'validateMigrationNaming' to true to fail fast and see a list of the invalid file names.
+02:49:59.633 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:mysql://localhost:51111/feige_campus_v2 (MySQL 8.4)
+02:49:59.639 [main] WARN org.flywaydb.core.internal.database.base.Database -- Flyway upgrade recommended: MySQL 8.4 is newer than this version of Flyway and support has not been tested. The latest supported version of MySQL is 8.1.
+02:49:59.672 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 23 migrations (execution time 00:00.031s)
+02:49:59.680 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema `feige_campus_v2`: 23
+02:49:59.680 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Schema `feige_campus_v2` is up to date. No migration necessary.
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 20.61 s -- in com.feige.v2.db.V2SchemaInstallIT
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  0.002 s]
+[INFO] feige-kernel ....................................... SUCCESS [  0.655 s]
+[INFO] feige-contracts .................................... SUCCESS [  1.149 s]
+[INFO] feige-identity ..................................... SUCCESS [  2.017 s]
+[INFO] feige-content ...................................... SUCCESS [  1.305 s]
+[INFO] feige-social ....................................... SUCCESS [  1.217 s]
+[INFO] feige-commerce ..................................... SUCCESS [  1.648 s]
+[INFO] feige-money ........................................ SUCCESS [  1.758 s]
+[INFO] feige-platform ..................................... SUCCESS [  1.780 s]
+[INFO] feige-infrastructure ............................... SUCCESS [  4.172 s]
+[INFO] feige-web .......................................... SUCCESS [  2.224 s]
+[INFO] feige-bootstrap .................................... SUCCESS [ 24.749 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  42.987 s
+[INFO] Finished at: 2026-09-21T02:50:00+08:00
+[INFO] ------------------------------------------------------------------------
+MVN_EXIT=0

@@ -1,0 +1,74 @@
+跨行锚点 × CRLF：我自己的两个工具在"干净检出树"里红
+==================================================
+运行时与树身份
+--------------
+- 开发树（LF）：`C:/Users/Admin/AppData/Local/Temp/fg-L8` @ `15722fbe`，`node v26.4.0`
+- 干净检出树（CRLF）：`C:/Users/Admin/AppData/Local/Temp/fg-L8-verify2` @ `15722fbe`
+  （`git worktree add --detach`，未装 node_modules / 无 `.env` / 无 `.husky/_`）
+- 本仓**没有 `.gitattributes`**（`ls .gitattributes` → No such file），而 `git config core.autocrlf = true`
+  ⇒ 索引里是 LF，检出到工作树是 **CRLF**。上一轮只记了"开发树绿"，没记"检出树形状"。
+
+机制（不是被测物坏了，是工具坏了）
+--------------------------------
+两个 harness 用**带 `\n` 的字面量**去匹配被跟踪文件的内容：
+1. `docs/evidence/VC-179/verify-anti-vacuity.cjs` —— 反空转验证器，把加固逐处改回旧写法；
+2. `docs/evidence/VC-175/mutate-VC-175.mjs` 的 `A1`：`from: '                failed = true;\n                continue;'`。
+
+CRLF 树里那一行实际是 `failed = true;\r\n                continue;` ⇒ 锚点找不到。
+表现分别是：
+```
+干净树：✗ (b) … 锚点没命中 ⇒ 验证本身无效 / ✗ (c) … 锚点没命中         exit=1
+干净树：探针失效: A1-失败行既计数又占head 的锚点在 …\FlywayEndpointMigrationStatusSource.java 里找不到
+        变异 12/13 条被检出，探针失效/未还原 1 项                      exit=1
+开发树：两项都绿
+```
+两个 harness 都**报红而不是假绿**（锚点失配记为"探针失效"，不算检出）——这是上一轮定的口径在起作用，
+否则这一类会静默变成"少测一条但汇总行照旧"。
+
+修法（两处不同，因为代价不同）
+------------------------------
+- 验证器：读入时归一 `readFileSync(SRC,'utf8').replace(/\r\n/g,'\n')`。它写的是临时副本，归一无副作用。
+- 变异 harness：**不能**归一整个文件 —— 那会把每一行的行尾都改掉，"只改了那一行"这句话就变成假的，
+  而且还原要按字节比 sha256。改成按被变异文件自己的行尾落地锚点：
+```js
+function matchEol(source, snippet) {
+    const eol = source.includes('\r\n') ? '\r\n' : '\n';
+    return snippet.replace(/\n/g, eol);
+}
+```
+
+复跑（两棵树都要绿）
+--------------------
+```bash
+node docs/evidence/VC-175/mutate-VC-175.mjs            # 13/13
+node docs/evidence/VC-179/verify-anti-vacuity.cjs      # 三处加固都不是装饰
+```
+读数：开发树 `变异 13/13 条被检出，探针失效/未还原 0 项`（`mutation-full-eol-fix.txt`）；
+干净 CRLF 树同样 `13/13`、`exit=0`（`mutation-full-crlf-tree.txt`，被变异文件确为 CRLF），
+还原后两棵树的 Java 侧 `git status --porcelain -- server-v2` 皆空。
+注意两棵树里同一文件的 sha256 **本来就不同**（85ab96db… vs 9b03c4d7…）——正是 CRLF 的直接后果，
+所以 sha 只能同树内前后比，不能跨树比常量。
+
+普查（检查过、不需要改的）
+--------------------------
+两层面，都跑过：
+- **harness 面**：`docs/evidence` 下共 7 个 `.mjs/.cjs`，其中 5 个是 mutate/verify/probe harness，
+  锚点字面量合计 **42 处 `from:`**；
+- **全仓面**：对整棵树所有 `js/mjs/cjs/ts` 扫"字符串字面量里含 `\n` 且用作锚点键"的形状
+  （`(from|before|old|anchor): '…\n'`）⇒ **命中 3 处、分布在 2 个文件**，就是我上面这两份我自己的工具。
+即：其它泳道的锚点都是单行 ⇒ 没有跨泳道的同类隐患要报。
+门禁侧同样查了：`assert-v2-only.mjs` 用 `content.split('\n')`（每行留一个尾随 `\r`），
+但它 9 条规则**没有一条以 `$` 收尾**（逐条读过 `RULES`），`check-metrics-contract.mjs` 全部用 `/\r?\n/`，
+唯一的裸 `\n` 判据是 `indexOf('\n## ')` —— CRLF 里 `\r\n## ` 照样含 `\n## `，不受影响；
+这条不是推断：干净树里 `--selftest` 30 项 + 真仓分母下限（第 3 节 ≥20 条带类型行、6 zone、14 档位）**全部命中**。
+
+顺带关掉的一个缺口：CI 钉 Node 22，我此前只在 v26.4.0 上跑过
+------------------------------------------------------------
+```bash
+/c/Users/Admin/node22/node-v22.18.0-win-x64/node.exe scripts/v2/check-metrics-contract.mjs --selftest  # 30 项全过 exit=0
+… scripts/v2/check-metrics-contract.mjs / check-schema-catalog --selftest / assert-v2-only --selftest \
+  / verify-import-parity --selftest / v1-blast-radius --selftest / docs/evidence/VC-179/verify-anti-vacuity.cjs \
+  / docs/evidence/VC-176/check-citations.mjs
+```
+v22.18.0 下**八项全部 exit=0**（上列 6 条自证/门禁 + 反空转验证器 + 引用自检"50/50 条命中（±4 行窗口）"）。
+新门禁只 import `node:*`，这是它能换运行时、也能在裸树跑成立的原因。

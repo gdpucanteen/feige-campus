@@ -1989,6 +1989,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/health/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 开写判据：readiness 分组状态 + 当前是否停写
+         * @description 转译 Spring Boot 的 `readiness` 健康分组（k8s readinessProbe 用的同一套事实），
+         *     映射成 200/503 并如实下发停写闸门状态；本端点**不自建第二套判据**（DB/Redis/MQ 由分组算）。
+         *     `blue-green-deploy.ps1` 第 5 步轮询它；nginx 为其单开 `location =`，因为 `/actuator/` 在边缘是内网 allow、其余 deny。
+         *     分组缺失时按 DOWN 处理并回 `status=GROUP_MISSING`（判据不可信 ≠ 就绪）。
+         */
+        get: operations["healthReady"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/health/migrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 开写判据：线上库当前迁移版本与是否有失败记录
+         * @description 切换脚本第 4 步：把目标版本与这里的 `currentVersion` 比对，一致才允许开写。
+         *     字段名对齐 `blue-green-deploy.ps1` 已实现的解析顺序（`currentVersion | current | version | migrationsApplied`）。
+         *     拿不到可信事实时**不返回 200 + 空版本**：回 503 + 封闭原因码（`NO_FLYWAY_BEAN` 上下文里没有 Flyway bean /
+         *     `MIGRATION_INFO_FAILED` 读历史表失败，不含连接串 / `NO_APPLIED_MIGRATION` 一条都没成功应用 /
+         *     `ONLY_FAILED_MIGRATION` 唯一的应用还失败了 / `AMBIGUOUS_FLYWAY_BEANS=<n>` 多数据源，不允许"挑一个库"）。
+         *     曾经还有第六个码 `NO_FLYWAY_ENDPOINT`：装配依赖自动配置的 actuator 端点，而交付清单的 exposure
+         *     不含 flyway ⇒ 真进程里判据恒 503（单测却全绿）。2026-09-21 真进程实测后退役，见
+         *     docs/evidence/VC-175/b3-real-process.md。存在失败记录时也回 503，因为禁止跳版本、必须人工修复后重跑。
+         *     刻意不提供 `/api/v2/admin/migrations/status`：那条落在鉴权前缀下，而发布机发的是匿名 GET。
+         */
+        get: operations["healthMigrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3668,6 +3719,33 @@ export interface components {
             totals: components["schemas"]["StatMetrics"];
             tenants?: components["schemas"]["TenantStat"][];
             truncated?: boolean;
+        };
+        /**
+         * @description `status` 是 readiness 分组的原状态码（`UP` / `DOWN` / `GROUP_MISSING` 等），不做二次加工；
+         *     `writeFrozen` 是停写闸门的当前事实，与 `status` 独立 —— 就绪但仍在停写窗口内是合法组合。
+         *     刻意不含组件明细、依赖地址与闸门文件路径（免鉴权路径，响应面收窄）。
+         */
+        ReadinessView: {
+            /** @description readiness 分组状态码；`UP` 才对应 200 */
+            status: string;
+            /** @description 当前是否处于停写窗口 */
+            writeFrozen: boolean;
+        };
+        /**
+         * @description 字段名沿用发布脚本已有的解析顺序，不新造一套。`currentVersion` 取"已应用且成功"的最高
+         *     installedRank 对应版本 —— **失败行既不计数也不占 head**（Flyway 的 FAILED 行 `applied` 也是 true，
+         *     不剔掉会让 head 停在没跑成的版本上）。`reason` 只在事实不可得时非空，是原因码而非异常文本，
+         *     不含连接串等明细。
+         */
+        MigrationView: {
+            /** @description 当前 head 版本；事实不可得时为 null */
+            currentVersion: string | null;
+            /** @description 已应用且成功的条数 */
+            migrationsApplied: number;
+            /** @description 存在失败记录 ⇒ 禁止跳版本，必须人工修复后重跑 */
+            failed: boolean;
+            /** @description 事实不可得的原因码；封闭集合见 /api/v2/health/migrations 的说明 */
+            reason: string | null;
         };
     };
     responses: {
@@ -7590,6 +7668,64 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    healthReady: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 就绪（readiness=UP）；`writeFrozen` 仍可能为 true，停写与否由该字段判定，不由状态码 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessView"];
+                };
+            };
+            /** @description 未就绪或分组缺失。响应体形状与 200 相同 —— 这是探测端点，状态即载荷，不套 Error 信封 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessView"];
+                };
+            };
+        };
+    };
+    healthMigrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 迁移事实可信且无失败记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationView"];
+                };
+            };
+            /** @description 事实不可得（读不到历史表 / 多数据源）或有失败记录；`failed=true` 时禁止开写 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationView"];
+                };
+            };
         };
     };
 }

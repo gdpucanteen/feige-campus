@@ -7,6 +7,7 @@ import com.feige.v2.contracts.api.ApiErrorEnvelope;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.web.observability.V2MetricsFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -99,6 +100,7 @@ public final class V2AuthenticationFilter extends OncePerRequestFilter {
         if (response.isCommitted()) {
             return;
         }
+        V2MetricsFilter.recordErrorCode(request, code);
         int status = code.httpStatus();
         response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);

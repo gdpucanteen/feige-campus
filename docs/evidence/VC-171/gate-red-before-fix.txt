@@ -1,0 +1,71 @@
+==========================================
+  V2 部署清单校验  环境: staging
+  仓库根: C:\Users\Admin\AppData\Local\Temp\fg-L8
+==========================================
+[PASS] 路径存在 :: C:\Users\Admin\AppData\Local\Temp\fg-L8\docker-v2\docker-compose.yml
+[PASS] 路径存在 :: C:\Users\Admin\AppData\Local\Temp\fg-L8\k8s-v2\overlays\staging
+[PASS] 路径存在 :: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-contracts\src\main\java\com\feige\v2\contracts\event\EventKind.java
+[PASS] docker compose config -q :: 渲染无错误（含 es/mysql-ha profile 之外的默认集合）
+[PASS] compose 文本可用性 :: 17685 字符参与检查
+[PASS] compose 服务 backend :: 已声明
+[PASS] compose 服务 nginx :: 已声明
+[PASS] compose 服务 mysql :: 已声明
+[PASS] compose 服务 redis :: 已声明
+[PASS] compose 服务 rabbitmq :: 已声明
+[PASS] compose 服务 prometheus :: 已声明
+[PASS] compose 服务 grafana :: 已声明
+[PASS] compose 服务 cadvisor :: 已声明
+[PASS] compose 服务 node-exporter :: 已声明
+[PASS] compose 服务 backup :: 已声明
+[PASS] compose backend 健康检查 :: healthcheck 已配置
+[PASS] compose backend 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose mysql 健康检查 :: healthcheck 已配置
+[PASS] compose mysql 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose redis 健康检查 :: healthcheck 已配置
+[PASS] compose redis 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose rabbitmq 健康检查 :: healthcheck 已配置
+[PASS] compose rabbitmq 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose nginx 健康检查 :: healthcheck 已配置
+[PASS] compose nginx 资源限制 :: deploy.resources.limits 已配置
+[PASS] compose 日志滚动 :: json-file max-size/max-file 已配置
+[PASS] compose 备份卷 :: v2_backup 卷已声明
+[PASS] RabbitMQ quorum :: 队列声明含 x-queue-type=quorum
+[PASS] kubectl kustomize :: staging 渲染成功，14279 字符
+[PASS] k8s Deployment :: 已渲染
+[PASS] k8s Service :: 已渲染
+[PASS] k8s Ingress :: 已渲染
+[PASS] k8s HorizontalPodAutoscaler :: 已渲染
+[PASS] k8s PodDisruptionBudget :: 已渲染
+[PASS] k8s ConfigMap :: 已渲染
+[PASS] k8s NetworkPolicy :: 已渲染
+[PASS] k8s ServiceMonitor :: 已渲染
+[PASS] k8s Namespace :: 已渲染
+[PASS] k8s 副本数 :: 最小 replicas=2 >= 期望 2
+[PASS] k8s 探针/端点 /actuator/health/liveness :: 清单已引用（只证明引用；谁在服务它见第 6 节）
+[PASS] k8s 探针/端点 /actuator/health/readiness :: 清单已引用（只证明引用；谁在服务它见第 6 节）
+[PASS] k8s 探针/端点 /api/v2/health/ready :: 清单已引用（只证明引用；谁在服务它见第 6 节）
+[PASS] k8s Pod 安全上下文 :: non-root + 只读根文件系统
+[PASS] k8s 资源约束 :: requests/limits 均已声明
+[PASS] k8s 镜像 tag :: 镜像已钉版本
+[PASS] k8s 渲染产物不含凭据值 :: 凭据只经集群内 Secret 注入
+[PASS] k8s 非敏感占位待替换 :: 无未替换占位
+[PASS] k8s 凭据注入方式 :: 未发现明文 env 字面量
+[PASS] Secret 模板非明文 :: 所有 stringData 均为占位符
+[PASS] Secret 模板未纳入 resources :: 不会被 apply -k 误覆盖
+[PASS] 队列契约 :: EventKind 的 8 个 category 在 definitions.json 中均有 quorum 队列
+[PASS] 无旧运行环境残留 :: 扫描 36 个清单文件，未命中 7 个禁用标记
+[PASS] V2 路由清点 :: 31 个 @RestController / 96 条方法级映射（分母）
+[FAIL] 切换判据端点 /api/v2/health/ready :: blue-green-deploy.ps1 步骤5 + ConfigMap FEIGE_V2_CUTOVER_PROBE_PATH 依赖它，但 Java 侧无映射 => 判据恒 404
+[PASS] 切换判据端点 /api/v2/auth/login :: Java 侧有映射
+[PASS] 写探测路径保持无映射 :: 404/503 二值判据成立
+[FAIL] 停写闸门链条完整性 :: 应用侧无任何位置读取该变量（patch ConfigMap 不会停写）
+[FAIL] 写探测携带客户端版本头 :: 探测不发版本头 => 版本闸门先返回 426，停写被判成"未停写"
+
+==========================================
+  PASS  55
+  FAIL  3
+==========================================
+结论：FAIL —— 存在未通过项，禁止进入切换窗口。
+  - 切换判据端点 /api/v2/health/ready: blue-green-deploy.ps1 步骤5 + ConfigMap FEIGE_V2_CUTOVER_PROBE_PATH 依赖它，但 Java 侧无映射 => 判据恒 404
+  - 停写闸门链条完整性: 应用侧无任何位置读取该变量（patch ConfigMap 不会停写）
+  - 写探测携带客户端版本头: 探测不发版本头 => 版本闸门先返回 426，停写被判成"未停写"

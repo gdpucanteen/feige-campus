@@ -45,7 +45,7 @@
  *   --list-query   展开 G 段逐格判定；--list-emit 展开 H 段逐格判定；
  *   --probe-nonadmin 另附 G′ 那份"只测量不判分"的非管理端读数
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
@@ -135,6 +135,8 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
   ['GET /api/v2/sse/remind', 'SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端（V2RemindStreamController 已落地）'],
   ['POST /api/v2/ai/conversations/{id}/messages', 'SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定（V2AiController 流式回合已落地）'],
+  ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
+  ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */
@@ -447,10 +449,10 @@ function extractDescriptorSites(source, tables, consts) {
   return sites
 }
 
-function collectClientSide(contractByPath) {
+function collectClientSide(contractByPath, clientRoots = CLIENT_ROOTS) {
   const problems = []
   const used = new Set()
-  const files = CLIENT_ROOTS.flatMap((root) => walk(root, (name) => name.endsWith('.ts') && !name.endsWith('.spec.ts') && !name.endsWith('.test.ts')))
+  const files = clientRoots.flatMap((root) => walk(root, (name) => name.endsWith('.ts') && !name.endsWith('.spec.ts') && !name.endsWith('.test.ts')))
   const summary = { files: files.length, calls: 0, unresolved: 0, sites: [], descriptors: [] }
   if (files.length === 0) {
     fail(problems, 'CLIENT_MISSING', 'apps/*/src/v2 下没有任何客户端文件，A 侧无法对账')
@@ -530,14 +532,14 @@ function backendAbsence(detail) {
   return { status: 'SKIP', reason: `${detail}（覆盖下限 ${BACKEND_COVERAGE_MINIMUM}，交付面尚未起步，本轮不判分）` }
 }
 
-function collectBackendSide(contractByPath) {
+function collectBackendSide(contractByPath, backendRoot = BACKEND_ROOT) {
   const problems = []
   const declared = new Map()
-  if (!existsSync(BACKEND_ROOT)) {
-    const absence = backendAbsence(`后端未接线：${rel(BACKEND_ROOT)} 不存在`)
+  if (!existsSync(backendRoot)) {
+    const absence = backendAbsence(`后端未接线：${rel(backendRoot)} 不存在`)
     return { ...absence, problems, declared }
   }
-  const files = walk(BACKEND_ROOT, (name) => name.endsWith('.java'))
+  const files = walk(backendRoot, (name) => name.endsWith('.java'))
   const withMapping = []
   for (const file of files) {
     const source = readFileSync(file, 'utf8')
@@ -545,8 +547,8 @@ function collectBackendSide(contractByPath) {
   }
   if (withMapping.length === 0) {
     const absence = backendAbsence(files.length === 0
-      ? `后端未接线：${rel(BACKEND_ROOT)} 下没有 Java 文件`
-      : `后端未接线：${rel(BACKEND_ROOT)} 下 ${files.length} 个 Java 文件里没有 @*Mapping`)
+      ? `后端未接线：${rel(backendRoot)} 下没有 Java 文件`
+      : `后端未接线：${rel(backendRoot)} 下 ${files.length} 个 Java 文件里没有 @*Mapping`)
     return { ...absence, problems, declared }
   }
   for (const { file, source } of withMapping) {
@@ -586,7 +588,7 @@ function collectBackendSide(contractByPath) {
   // 只能从 WebSocketHandlerRegistry.addHandler 的注册声明里取——B2 的分母才是完整的
   // "契约声明的每个操作"，而不是"恰好能被注解扫描看到的那部分"。
   const WS_ADD_HANDLER = /\.addHandler\s*\(\s*[\w.]+\s*,\s*"([^"]+)"/g
-  for (const file of walkJava(BACKEND_ROOT)) {
+  for (const file of walkJava(backendRoot)) {
     const source = readFileSync(file, 'utf8')
     if (!source.includes('WebSocketHandlerRegistry')) continue
     const label = relative(REPO, file).split(sep).join('/')
@@ -2323,6 +2325,199 @@ function strayMappingFiles() {
     return new RegExp(SPRING_MAPPING).test(readFileSync(file, 'utf8'))
   }).length
 }
+
+/**
+ * --selftest（2026-09-21 补；此前该旗标不被解析，带不带输出逐字节相同 = 空旗标，登记于 X-15②）。
+ *
+ * 本门禁的路由对账全靠**手写的解析器**（stripComments / templateToPath / extractPathTables /
+ * extractConstPaths / resolvePathExpression / extractClientCalls / mappingValueAt / joinPaths），
+ * 这类代码改一个字符就静默不匹配 —— 而它一旦不匹配，门禁会从"报红"退化成"看不到断链"（假绿）。
+ * 所以自证的重点不是"能不能跑"，而是**每条规则在坏样本上确实报红、在正例上确实不报**。
+ *
+ * 做法：不引入任何环境变量开关（那等于给门禁开后门），而是走 collectClientSide /
+ * collectBackendSide 的参数注入，夹具落在系统 Temp、跑完删。
+ * 未覆盖：main() 里的三条棘轮（CONTRACT_UNCONSUMED / STALE_ALLOWLIST / BACKEND_COVERAGE_REGRESSION、
+ * RESPONSE_DRIFT_REGRESSION）与 D/E 请求响应体对账 —— 它们依赖真实契约的规模与登记清单，
+ * 要测得先把 loadContract 的 100 操作下限做成可调，那是在给门禁装旁路，本轮刻意不做。
+ */
+const SELFTEST = process.argv.includes('--selftest')
+
+function selftestOps(list) {
+  const m = new Map()
+  for (const [method, path] of list) {
+    m.set(`${method} ${path}`, { path, method, operationId: `${method.toLowerCase()}_${path}` })
+  }
+  return m
+}
+
+function selftestWrite(root, files) {
+  for (const [rel, text] of Object.entries(files)) {
+    const p = join(root, rel)
+    mkdirSync(dirname(p), { recursive: true })
+    writeFileSync(p, text, 'utf8')
+  }
+}
+
+function runSelftest() {
+  let bad = 0
+  let total = 0
+  const say = (ok, msg, extra) => {
+    total += 1
+    if (!ok) bad += 1
+    console.log(`${ok ? 'OK  ' : 'FAIL'} ${msg}${ok ? '' : (extra ? `  ← 实际：${extra}` : '')}`)
+  }
+  const rulesOf = (problems) => [...new Set(problems.map((p) => p.rule))].join(',') || '（无）'
+  const root = mkdtempSync(join(tmpdir(), 'v2-contract-sync-selftest-'))
+
+  const OPS = [['GET', '/api/v2/things'], ['POST', '/api/v2/things'], ['GET', '/api/v2/things/{id}']]
+  const idx = () => contractIndex(selftestOps(OPS))
+
+  const GOOD_CLIENT = `export const list = () => apiClient.get('/api/v2/things')
+export const create = () => apiClient.request('POST', '/api/v2/things')
+export const one = (id: string) => apiClient.get(\`/api/v2/things/\${id}\`)
+`
+  const GOOD_JAVA = `package com.feige.v2.web;
+@RestController
+@RequestMapping("/api/v2")
+public class ThingController {
+    @GetMapping("/things")
+    public String list() { return "x"; }
+    @PostMapping("/things")
+    public String create() { return "x"; }
+    @GetMapping("/things/{id}")
+    public String one() { return "x"; }
+}
+`
+  const c = (dir, text) => collectClientSide(idx(), [dir])
+  const putClient = (name, text) => {
+    const dir = join(root, `client-${name}`)
+    selftestWrite(dir, { 'api.ts': text })
+    return dir
+  }
+  const putBackend = (name, text) => {
+    const dir = join(root, `backend-${name}`)
+    selftestWrite(dir, { 'com/feige/v2/web/ThingController.java': text })
+    return dir
+  }
+
+  // 1) 正例：三方一致必须 0 问题（否则后面所有"报红"都无从归因）
+  const okDir = putClient('aligned', GOOD_CLIENT)
+  const okBackend = putBackend('aligned', GOOD_JAVA)
+  const okClient = c(okDir, GOOD_CLIENT)
+  const okBe = collectBackendSide(idx(), okBackend)
+  say(okClient.problems.length === 0, `对照：客户端与契约一致 → 0 问题`, rulesOf(okClient.problems))
+  say(okBe.problems.length === 0 && okBe.status === 'OK', `对照：后端与契约一致 → 0 问题且 status=OK`,
+      `${rulesOf(okBe.problems)} status=${okBe.status}`)
+  // 参数化路径要真的匹配上（模板 → {id} 的归一是这里最容易腐烂的地方）
+  say(okClient.used.size === 3, `对照：三条调用全部归到契约操作上（used=${okClient.used.size}/3）`)
+
+  // 2) 前端调了契约里不存在的路径
+  const ghost = c(putClient('ghost', `export const g = () => apiClient.get('/api/v2/ghost')\n`))
+  say(rulesOf(ghost.problems).includes('CLIENT_UNBOUND'), `破坏：契约外调用 → CLIENT_UNBOUND`, rulesOf(ghost.problems))
+
+  // 3) 方法不匹配（契约该路径只有 GET）
+  const wrongVerb = c(putClient('verb', `export const w = () => apiClient.post('/api/v2/things/{id}')\n`))
+  say(rulesOf(wrongVerb.problems).includes('CLIENT_METHOD_MISMATCH'),
+      `破坏：POST 打在只有 GET 的路径 → CLIENT_METHOD_MISMATCH`, rulesOf(wrongVerb.problems))
+
+  // 4) 解析不回来的调用必须计入 unresolved，而不是"看不见就当通过"
+  const dyn = c(putClient('dynamic', `export const d = (base: string) => apiClient.get(base)\n`))
+  say(dyn.summary.unresolved === 1 && dyn.summary.calls === 1,
+      `破坏不可静态判定 → 计入 unresolved（calls=${dyn.summary.calls} unresolved=${dyn.summary.unresolved}）`)
+
+  // 5) 客户端根目录为空 → 显式 CLIENT_MISSING（fail-closed）
+  mkdirSync(join(root, 'client-empty'), { recursive: true })
+  const empty = collectClientSide(idx(), [join(root, 'client-empty')])
+  say(rulesOf(empty.problems).includes('CLIENT_MISSING'), `破坏：客户端目录为空 → CLIENT_MISSING`, rulesOf(empty.problems))
+
+  // 6) 后端实现了契约里没有的路由
+  const undocumented = collectBackendSide(idx(), putBackend('undoc', `package com.feige.v2.web;
+@RestController
+@RequestMapping("/api/v2")
+public class GhostController {
+    @GetMapping("/ghost")
+    public String g() { return "x"; }
+}
+`))
+  say(rulesOf(undocumented.problems).includes('BACKEND_UNDOCUMENTED'),
+      `破坏：后端有而契约未声明 → BACKEND_UNDOCUMENTED`, rulesOf(undocumented.problems))
+
+  // 7) 后端方法不匹配
+  const verbMismatch = collectBackendSide(idx(), putBackend('verb', `package com.feige.v2.web;
+@RestController
+@RequestMapping("/api/v2")
+public class DelController {
+    @DeleteMapping("/things")
+    public String d() { return "x"; }
+}
+`))
+  say(rulesOf(verbMismatch.problems).includes('BACKEND_METHOD_MISMATCH'),
+      `破坏：契约只有 GET/POST，后端给 DELETE → BACKEND_METHOD_MISMATCH`, rulesOf(verbMismatch.problems))
+
+  // 8) 非 /api/v2 前缀
+  const badPrefix = collectBackendSide(idx(), putBackend('prefix', `package com.feige.v2.web;
+@RestController
+@RequestMapping("/api/v1")
+public class OldController {
+    @GetMapping("/things")
+    public String o() { return "x"; }
+}
+`))
+  say(rulesOf(badPrefix.problems).includes('BACKEND_BAD_PREFIX'),
+      `破坏：@RequestMapping 是 /api/v1 → BACKEND_BAD_PREFIX`, rulesOf(badPrefix.problems))
+
+  // 9) 后端根不存在 → 显式缺席，不能混成"通过"。集成口径（VC-160 反假绿）：覆盖下限已登记 >0 时
+  //    判 LOST（交付面整体消失——清空输入不再能绕过棘轮），只有下限为 0 才允许 SKIP。
+  const skipped = collectBackendSide(idx(), join(root, 'no-such-backend'))
+  say(skipped.status === 'LOST', `破坏：后端根不存在 → status=LOST（下限已登记，缺席≠未接线）`, `status=${skipped.status}`)
+
+  // 10) 纯解析函数的钉子：这些一旦腐烂，上面所有对账都会静默失真
+  say(normalizePath('/api/v2/contents/{id}') === normalizePath('/api/v2/contents/{contentId}'),
+      `单元：不同参数名的路径参数视为同形`)
+  say(normalizePath('/api/v2/things/') === '/api/v2/things', `单元：尾斜杠归一`)
+  say(normalizePath('/') === '/', `单元：根路径归一不为空串`)
+  // Spring 的语义是"类级前缀 + 方法级路径**拼接**"，不是"绝对值覆盖前缀"。
+  // 这里钉的是拼接 + 重复斜杠折叠 + 路径参数归一，写错一个就整条路由对不上号。
+  say(joinPaths('/api/v2', '/things') === '/api/v2/things', `单元：joinPaths 不重复斜杠`)
+  say(joinPaths('/api/v2/things', '/extra') === '/api/v2/things/extra',
+      `单元：joinPaths 按 Spring 语义拼接而不是覆盖`, `实际 ${joinPaths('/api/v2/things', '/extra')}`)
+  // joinPaths 自己只折叠**内部**重复斜杠，尾部斜杠是 normalizePath 负责去掉的。
+  // 单独断言"joinPaths 去尾斜杠"会是假命题（实测 '/api/v2/' + '/things/' → '/api/v2/things/'），
+  // 所以钉的是两步复合之后的结果 —— 生产路径就是这两步连着走的。
+  say(joinPaths('/api/v2//', '/things') === '/api/v2/things',
+      `单元：joinPaths 折叠内部重复斜杠`, `实际 ${joinPaths('/api/v2//', '/things')}`)
+  say(normalizePath(joinPaths('/api/v2/', '/things/')) === '/api/v2/things',
+      `单元：joinPaths + normalizePath 复合后尾斜杠与重复斜杠都不残留`,
+      `实际 ${normalizePath(joinPaths('/api/v2/', '/things/'))}`)
+  say(joinPaths('/api/v2', '/things/{id}') === '/api/v2/things/{}',
+      `单元：joinPaths 把路径参数归一成 {}`, `实际 ${joinPaths('/api/v2', '/things/{id}')}`)
+  const tpl = extractClientCalls(`apiClient.get(\`/api/v2/things/\${id}\`)`, new Map(), new Map())
+  say(tpl.length === 1 && tpl[0].resolved && tpl[0].path === '/api/v2/things/{}',
+      `单元：模板串解析成 {} 形态`, JSON.stringify(tpl[0]))
+  const viaConst = extractClientCalls(
+    `const REF = '/api/v2/things'\nexport const g = () => apiClient.get(REF)\n`, new Map(), extractConstPaths(`const REF = '/api/v2/things'\n`))
+  say(viaConst.length === 1 && viaConst[0].resolved && viaConst[0].path === '/api/v2/things',
+      `单元：常量间接引用能解析回来`, JSON.stringify(viaConst[0]))
+  // 注释剥离发生在 collectClientSide 里（它先 stripComments 再 extractClientCalls），
+  // 单测 extractClientCalls 自己时也必须走同一条链，否则测的不是生产路径。
+  const rawWithComment = `// apiClient.get('/api/v2/in-comment')\napiClient.get('/api/v2/things')`
+  const commented = extractClientCalls(stripComments(rawWithComment), new Map(), new Map())
+  say(commented.length === 1 && commented[0].path === '/api/v2/things',
+      `单元：行注释里的示例路径不算调用点`, JSON.stringify(commented))
+  // 反向钉子：如果 stripComments 腐烂成"整行删光"，真调用也会一起消失 ⇒ 门禁会假绿。
+  // 所以同时断言"剥掉注释后正调用还在"（上面那条已含），以及块注释里的调用同样不计。
+  const blockCommented = extractClientCalls(stripComments(`/*\napiClient.get('/api/v2/in-block')\n*/\napiClient.post('/api/v2/things')`), new Map(), new Map())
+  say(blockCommented.length === 1 && blockCommented[0].method === 'POST',
+      `单元：块注释里的调用不计、注释外的照计`, JSON.stringify(blockCommented))
+
+  rmSync(root, { recursive: true, force: true })
+  // 断言条数由计数器给出，不写死 —— 写死的数字每次加用例都会变谎话
+  console.log(bad ? `[check-contract-sync] --selftest 失败 ${bad}/${total} 项`
+    : `[check-contract-sync] --selftest 通过：${total} 项断言（三方一致对照 + 9 类破坏必报红 + 解析器钉子）`)
+  process.exit(bad ? 1 : 0)
+}
+
+// 自证不在顶层早跑（成功即 process.exit 会吞掉后序流程）：统一由文件尾部的 selftestFlag 派发与另一套（VC-160）一起执行。
 
 async function main() {
   const requireBackend = process.argv.includes('--require-backend')
@@ -4300,7 +4495,12 @@ function selftest(viaFlag) {
 // 而调用方拿到的是"跑对了"的退出码 —— 那条负向断言在 mutate-VC-160.mjs 的 C1 里。
 const SELFTEST_FLAGS = ['--selftest', '--self-test']
 const selftestFlag = process.argv.slice(2).find((a) => SELFTEST_FLAGS.includes(a))
-if (selftestFlag) selftest(selftestFlag)
+if (selftestFlag) {
+  // 集成合并：两套自证都保留 —— selftest()（VC-160，坏样本变异式，失败即 exit、成功则返回）
+  // 先跑；runSelftest()（L8 / X-15②，参数注入式）后跑并以其退出码收口。两种拼法对两套都生效。
+  selftest(selftestFlag)
+  runSelftest()
+}
 else main().catch((error) => {
   console.error(`[check-contract-sync] 异常：${error.stack ?? error.message}`)
   process.exit(1)

@@ -67,8 +67,9 @@ key 集合必须与该模板一致（`scripts/v2/verify-deploy.ps1` 会比对模
 | 端点 | 谁在用 | 语义 | 失败后果 |
 |---|---|---|---|
 | `/actuator/health/liveness` | kubelet livenessProbe | **只看进程自身**（死锁、线程池卡死），不含外部依赖 | 重启容器 |
-| `/actuator/health/readiness` | kubelet readinessProbe | 该副本可服务：DB/Redis/MQ 连通 + 迁移已到 head | 摘出 Service Endpoints，不重启 |
-| `/api/v2/health/ready` | `scripts/v2/blue-green-deploy.ps1` 开写门禁 + ingress 独立 path | **集群级只读健康检查**：迁移版本一致、outbox worker 心跳、账本自检、写闸门状态；无任何写副作用 | 不开写；已开写则触发关写入口评估 |
+| `/actuator/health/readiness` | kubelet readinessProbe | 该副本可服务：DB/Redis/MQ 连通（分组里就这三项 + `readinessState`，见 `application.yml` 的 `group.readiness.include`）。**不含"迁移已到 head"**——那是 `GET /api/v2/health/migrations` 单独回答的问题，Boot 没有 Flyway 健康指示器，别把两件事混成一个探针 | 摘出 Service Endpoints，不重启 |
+| `/api/v2/health/ready` | `scripts/v2/blue-green-deploy.ps1` 第 5 步开写门禁 + ingress 独立 path | 转译 Boot 的 `readiness` 分组（`readinessState/db/redis/rabbit`）+ 如实下发当前写闸门状态。**不含迁移版本、outbox 心跳、账本自检**：迁移由下一条单独判，后两者至今没有任何实现（OBSERVABILITY.md 第 7 节的 `feige_v2_outbox_*`/`feige_v2_ledger_imbalance_total` 全部标为待补/待实现） | 不开写；已开写则触发关写入口评估 |
+| `/api/v2/health/migrations` | 同上脚本第 4 步 | 迁移是否已到 head（`currentVersion` 按 `installed_rank` 取）、有无失败记录；读不到可信事实一律 503 + 原因码 | 不开写（exit 14） |
 
 liveness 不含外部依赖是刻意的：MySQL 抖动时如果 liveness 也失败，滚动会把全部副本重启掉，
 把一次依赖抖动放大成全站不可用。
@@ -108,11 +109,20 @@ kubectl -n feige-v2-prod patch configmap feige-v2-write-gate \
 
 必须如实记录的边界：
 
-1. **闸门文件的热生效有 ~1 分钟同步延迟**，切换脚本在停写后要等到探针能读到 `false` 才算生效
-   （`blue-green-deploy.ps1` 用 `/api/v2/health/ready` 返回的 `writeFrozen` 字段判定，不看文件时间）。
+1. **闸门文件的热生效有 ~1 分钟同步延迟**（kubelet 同步 ConfigMap 卷），切换脚本在停写后要确认
+   判据真的变了才算生效。确认有两条独立的读法，都要用：
+   * `POST /api/v2/__cutover_write_probe` —— 503 才是已冻结，404/405 是已开放。
+     探测**必须带 `X-Client-Version`**：交付层把版本下限排在停写之前求值，
+     缺这个头会先拿到 426，于是"已冻结"会被读成"未冻结"（`blue-green-deploy.ps1` 已按此实现，
+     线上抬高 `MIN_CLIENT_VERSION` 时用 `-MinimumClientVersion` 传进去）。
+   * `GET /api/v2/health/ready` 的 `writeFrozen` 字段 —— 与闸门过滤器读同一个 `WriteGate` 实例，
+     用于交叉核对，不能单独作为结论（它只说应用"自认为"是什么状态）。
 2. ingress-nginx **不支持按 HTTP 方法路由**，所以 k8s 形态不能用"只挡写请求"的 ingress 规则实现闸门；
-   应用侧闸门是唯一正确实现。这也是第 7 节把 Java 端点列为阻塞项的原因。
-3. 在 Java 侧闸门落地前，如果确实需要紧急冻结，可用
+   应用侧闸门是唯一正确实现。
+3. 停写判据是 **启动配置与闸门文件的并集**：`V2_WRITE_FROZEN=true` 是下限，
+   闸门文件写 `true` 也压不回去（防止 ETL 未完时被放开）。文件侧 fail-closed：
+   配了路径却读不到/内容不认识一律按停写，与 docker 形态 nginx「缺 `write-enabled` 文件即 503」同一条规则。
+4. 在闸门链路异常需要紧急冻结时，可用
    `kubectl -n feige-v2-prod scale deploy/feige-v2-backend --replicas=0` 级别的粗颗粒手段，
    但它**连读路径一起停**，只允许在"资金事实异常"时按主执行文档第 3.2 节使用。
 
@@ -141,10 +151,16 @@ V2 全部为 quorum queue，`money/trade/job` 额外 `x-single-active-consumer=t
 
 ## 9. 需要 Java 侧补齐的项（阻塞本清单真正可用）
 
-| 需要 | 用途 | 缺失时的表现 |
+| 需要 | 用途 | 状态与缺失时的表现 |
 |---|---|---|
-| `GET /api/v2/health/ready` | 开写门禁（第 4 节） | 切换脚本判定为 FAIL，不开写 |
-| `GET /api/v2/admin/migrations/status` | 迁移版本与 head 校验 | 同上 |
-| 读 `FEIGE_V2_WRITE_GATE_FILE` 并拒绝写方法（10007） | k8s 形态停写 | 停写只影响 edge（docker 形态）而 k8s 无闸门 |
-| actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | 三探针 + 指标 | readiness 404 → 副本永不 Ready |
-| `feige_v2_*` 指标（OBSERVABILITY.md 第 3 节） | 告警与观察窗口判据 | 规则无数据；`absent()` 规则报缺序列 |
+| `GET /api/v2/health/ready` | 开写门禁（第 4、6 节） | ✅ 已实现（`V2ReadinessController`，转发 Boot 的 readiness 分组）。缺失时曾表现为切换脚本第 5 步恒 404 |
+| 读 `FEIGE_V2_WRITE_GATE_FILE` 并拒绝写方法（10007） | k8s 形态停写 | ✅ 已实现（`WriteGate`，每请求重读挂载文件）。缺失时曾表现为 patch ConfigMap 静默无效 |
+| 迁移版本与 head 校验（原设计路径 `/api/v2/admin/migrations/status`） | 开写门禁第 4 步 | ✅ 已实现，但**刻意不在原路径**：`/api/v2/admin/**` 要鉴权，而发布脚本发的是匿名 GET ⇒ 实现出来必然 401。落在 `GET /api/v2/health/migrations`（`V2ReadinessController`），事实来源是 actuator 的 `FlywayEndpoint`，按 `installed_rank` 取 head；`FEIGE_V2_MIGRATION_PROBE_PATH` 已同步。拿不到可信事实（端点缺席 / 无 Flyway bean / 历史表读不出 / 多库歧义 / 只有失败记录）一律 503 并带原因码 |
+| actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | 三探针 + 指标 | ✅ 已在 `application.yml`；**并且 readiness 分组现在显式含 `db,redis,rabbit`** —— 只开 `probes.enabled` 而不在 `group.readiness.include` 里列依赖探针时，MySQL 全挂也报 UP |
+| `feige_v2_*` 指标（OBSERVABILITY.md 第 3 节） | 告警与观察窗口判据 | 🟡 部分已注册：`v2-alerts.yml` 引用 14 个指标名，Java 侧注册命中契约 **3 条**（`http_requests_total`、`rate_limit_rejected_total`、`write_frozen`；2026-09-21 由 `scripts/v2/check-metrics-contract.mjs` 实测，分母同属该脚本输出）。被告警引用但仍未注册 **13 条**，已逐名带归属登记在 OBSERVABILITY.md 第 7 节，其中 2 条（`outbox_oldest_pending_seconds`、`ws_delivery_p99_seconds`）标注为**本仓当前没有可打点的位置**，不是"忘打点"。缺它时规则无数据，`absent()` 类告警会把"没有指标"报成"链路停摆" |
+
+> 前四行以前只是"表格里写着待补"，没有任何东西会因此变红 —— 这正是它能长期存在的原因。
+> 现在 `scripts/v2/verify-deploy.ps1` 第 6 节会跨产物核对：清单引用的每个切换判据端点，
+> 必须既有 Java 映射、又在免鉴权公开集里，否则门禁直接把切换挡住。
+> 最后一行是同一个形状的第三个引用面（规则 ↔ 注册），它不归 `verify-deploy` 管，
+> 归 `scripts/v2/check-metrics-contract.mjs`：名字对不上、类型对不上、接线被拆、缺口没登记，都直接红。

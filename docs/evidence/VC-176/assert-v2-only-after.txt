@@ -1,0 +1,2 @@
+[assert-v2-only] mode=v2-tree files_scanned=981 hits=0 exempted=11
+[assert-v2-only] 通过

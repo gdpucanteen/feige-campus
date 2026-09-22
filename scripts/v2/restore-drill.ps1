@@ -117,8 +117,11 @@ function Invoke-DrillSql {
     $tmpSql = Join-Path $env:TEMP ('v2-drill-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.sql')
     Set-Content -LiteralPath $tmpSql -Value $Sql -Encoding ASCII
     try {
-        $inner = ('"{0}" --host={1} --port={2} --user={3} --batch --skip-column-names --raw < "{4}"' -f `
-                    $MysqlCli, $RestoreHost, $RestorePort, $RestoreUser, $tmpSql)
+        # --database 必须有：对账 SQL 用的是不带库名前缀的表名（schema_catalog / ledger_account …），
+        # 而演练实例上没有任何默认库 —— 2026-09-21 第一次真跑时 15 条对账全部
+        # "ERROR 1046 (3D000) No database selected"，等于第 4/5 步从来没跑过。
+        $inner = ('"{0}" --host={1} --port={2} --user={3} --database={4} --batch --skip-column-names --raw < "{5}"' -f `
+                    $MysqlCli, $RestoreHost, $RestorePort, $RestoreUser, $TargetSchema, $tmpSql)
         $out = & cmd.exe /c $inner 2>&1 | Out-String
         $code = 0
         if ($null -ne $LASTEXITCODE) { $code = $LASTEXITCODE }
@@ -305,12 +308,44 @@ if ($DryRun) {
     $outFs.Close(); $decompressed.Close(); $gz.Close()
     Write-Log ("解压完成：{0} 字节" -f (Get-Item -LiteralPath $plain).Length)
 
-    # dump 里带 `CREATE DATABASE`/`USE`，改写到隔离库后才允许导入
+    # dump 里带 `CREATE DATABASE`/`USE`，改写到隔离库后才允许导入。
+    # 这里只换"被反引号包住的库名"这一个 token，且两侧反引号都吃进模式：
+    # 2026-09-21 第一次真跑时用的是 'CREATE DATABASE.*?<库名>'（不含闭合反引号），
+    # 而真实 mysqldump 头部是
+    #   CREATE DATABASE /*!32312 IF NOT EXISTS*/ `feige_campus_v2` /*!40100 DEFAULT CHARACTER SET ... */;
+    # 非贪婪只吃到库名的**开**反引号，替换后留下一个游离的闭合反引号 ⇒ 导入报
+    #   ERROR 1064 ... near '`feige_campus_v2_drill`;'
+    # ⇒ 演练在第 3/6 步就断，任何由 backup-v2.sh 产出的快照都导不进去（RTO 不成立）。
+    # 两侧反引号都进模式，顺带保留 /*!40100 ... */ 字符集片段（丢掉它会让隔离库按服务器
+    # 默认字符集建库，对账就不再是"同一份 schema"）。
+    $srcQuoted = '`' + [regex]::Escape($manifest.database) + '`'
+    $dstQuoted = '`' + $TargetSchema + '`'
+    # 读写都必须显式按 UTF-8（且不带 BOM）：PowerShell 5.1 的 Get-Content 不指定编码时按
+    # 系统 ANSI（本机 GBK）解码，而 V2 的 schema 注释里全是中文 —— 实测改写后注释变成
+    # mojibake 并把导入炸成 "ERROR 1064 ... near 'HMAC-SHA256 鍗佸叚杩涘埗...'"（第 69 行）。
+    # 也就是说：**任何带非 ASCII 注释的快照都导不进去**，而这是 V2 每一个快照的形状。
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $renamed = $plain + '.drill'
-    Get-Content -LiteralPath $plain -ReadCount 5000 | ForEach-Object {
-        $_ -replace ('CREATE DATABASE.*?' + [regex]::Escape($manifest.database)), ('CREATE DATABASE `' + $TargetSchema + '`') `
-           -replace ('USE `' + [regex]::Escape($manifest.database) + '`'), ('USE `' + $TargetSchema + '`')
-    } | Set-Content -LiteralPath $renamed -Encoding UTF8
+    $reader = New-Object System.IO.StreamReader($plain, $utf8NoBom)
+    $writer = New-Object System.IO.StreamWriter($renamed, $false, $utf8NoBom)
+    $writer.NewLine = "`n"
+    try {
+        while ($null -ne ($line = $reader.ReadLine())) {
+            $writer.WriteLine(($line -replace $srcQuoted, $dstQuoted))
+        }
+    } finally {
+        $writer.Close(); $reader.Close()
+    }
+    # 改写后自检一次：隔离库里不该再出现指向源库的 USE。
+    # 反引号必须留在模式里：`USE `feige_campus_v2`` 与改写后的 `USE `feige_campus_v2_drill``
+    # 只差那对反引号，不带反引号的模式既不匹配残留、也会把改名成功的行误判成残留（恒假/恒真两头）。
+    $leftover = Select-String -LiteralPath $renamed -Pattern ('USE `' + [regex]::Escape($manifest.database) + '`')
+    if ($leftover) {
+        Write-Log ("改写不彻底：仍有 {0} 行指向源库 {1}，拒绝导入" -f @($leftover).Count, $manifest.database) 'FAIL'
+        Add-Result -Name 'dump 改写' -Metric 'leftover_source_refs' -Expected '0' -Actual @($leftover).Count -Note '有残留即可能把演练写进业务库'
+        Remove-Item -LiteralPath $plain, $renamed -Force -ErrorAction SilentlyContinue
+        exit 2
+    }
 
     & cmd.exe /c ('"{0}" --host={1} --port={2} --user={3} < "{4}"' -f `
         $MysqlCli, $RestoreHost, $RestorePort, $RestoreUser, $renamed) 2>&1 | Out-Null

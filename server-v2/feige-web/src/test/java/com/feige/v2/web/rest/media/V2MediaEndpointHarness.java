@@ -75,7 +75,7 @@ final class V2MediaEndpointHarness {
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .setSerializationInclusion(JsonInclude.Include.NON_NULL);
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                new V2GatewayProperties(null, false, null, null).publicPaths());
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new RestErrorHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))

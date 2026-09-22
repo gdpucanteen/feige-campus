@@ -1,0 +1,110 @@
+VC-175 / mysql-ha 主从演练：第一次真跑，一条"从来没生效过"的副本链
+==============================================================================
+
+身份：树 qoder/L8-0921（演练在 b7d0dd66 之后、本轮 mysql-ha 修复提交之前跑的，
+      改动全在 docker-v2/**，不碰 Java）；镜像 mysql:8.4.11（自建 feige-v2-mysql /
+      feige-v2-mysql-replica，conf.d 烘进镜像）；宿主 Windows + Docker Desktop（npipe）；
+      时间 2026-09-21 10:19~10:41 +08:00。
+      副本数据卷 feige-v2_v2_mysql_replica_data 演练期间**三次**删掉重建（initdb.d 只有
+      第一次启动会跑，不删卷就没法复验），演练结束后副本容器与该卷已拆除。
+
+为什么要真跑：`docker-v2/mysql/replica/init/01_configure_replication.sh` 与副本 healthcheck
+是本轮 B-3 里改的，改完只做了静态检查就登记为"未跑"。台账 §21 里那句
+"--profile mysql-ha 整链（副本脚本改完没跑，replicator 账号已实测建出）"就是这张条子。
+真跑一次的结果：**这条链上没有一个环节是按设计走通过的**，四个缺陷全部只有真容器能看见。
+
+------------------------------------------------------------------------------
+缺陷 1（根因，最严重）：把只读护栏烘进 [mysqld] 会让**镜像自己的**首启步骤崩掉
+  症状（第一次真跑，容器日志按行序）：
+      [Entrypoint]: Temporary server started.
+      ERROR 1290 (HY000) at line 1: … --super-read-only option so it cannot execute this statement
+      [Entrypoint]: Entrypoint script for MySQL Server 8.4.11-1.el9 started.   ← 1 秒后整个 entrypoint 重来
+      RestartCount=1
+  关键判据：报错出现在**我的脚本任何一行 echo 之前** ⇒ 撞墙的不是 `CHANGE REPLICATION SOURCE`，
+      而是官方镜像在临时服务器上执行的它自己那步（`ALTER USER 'root'@'localhost' …` 一类写
+      mysql 库的语句）。我最初把它当成"我的脚本被 super_read_only 拒了"，那个假设会让修复
+      方向完全走偏（我先按错的假设加了 SET GLOBAL super_read_only=OFF 再改回来）。
+  连带后果（三条全部实测）：
+      a) entrypoint 在设密/跑 init 之前退出 ⇒ **root@localhost 停在空密码**
+         （`SELECT CHAR_LENGTH(authentication_string) FROM mysql.user WHERE user='root'` → 0，
+         而主库同一查询是非 0）；
+      b) 容器重启后数据目录已非空 ⇒ **initdb.d 整体跳过** ⇒ 复制通道永远不会建
+         （`SELECT COUNT(*) FROM performance_schema.replication_connection_configuration` → 0）；
+      c) 上面两件事发生在一个"MySQL ready for connections"、`restart=unless-stopped` 的
+         健康外观里 —— 与 VC-175 主库那条"initdb.d 静默不执行"完全同一形状。
+  修法：护栏从 conf.d 拿掉，改由 init 脚本在通道建好后 `SET PERSIST super_read_only = ON`
+      （临时服务器此时已交出控制权，真实例一起来就是只读的，且写进 mysqld-auto.cnf 跨重启保留）。
+      两处注释都写了"为什么不能烘回去"，因为这是一条反直觉的、靠删掉才成立的配置。
+
+缺陷 2：副本 healthcheck 从写下起就没有通过过一次
+  原写法 `mysql -h 127.0.0.1 -u root …`：root 只有 'localhost' 条目（没有 '%'），
+  走 TCP 直接 `ERROR 1130 … Host '127.0.0.1' is not allowed to connect` ⇒ 恒红。
+  改 `--protocol=socket --host=localhost`。
+
+缺陷 3：改成 socket 之后仍然是一条判不对的判据（这一条是我本轮新写的代码里的）
+  `-e "SELECT 1 FROM performance_schema.replication_connection_configuration LIMIT 1" >/dev/null`
+  在**零行**结果时同样 exit 0 —— mysql 的退出码只说"语句执行成功"，不说"查到了东西"。
+  于是"通道不存在"与"通道存在"同色，这条判据结构上不可能变红。
+  修法：结果过一层 `grep -q .`。双向变异实测（同一条命令在容器内直接跑）：
+      有通道 → exit=0；`STOP REPLICA; RESET REPLICA ALL;` 之后 → exit=1。
+  这是本卡在"命令成功 ≠ 判据成立"上第二次撞到（第一次是主库的 mysqladmin ping）。
+
+缺陷 4：MySQL 8.4 的复制账号密码 32 字符上限只在 CHANGE 这一步判
+  `ERROR 3056 (HY000) … The password provided for the replication user exceeds the maximum
+  length of 32 characters`。同一密码在主库 `CREATE USER … IDENTIFIED BY` 是**成功**的
+  （本轮演练值 44 字符，照建），`feige_v2_replicator` 登录探测也**成功** ——
+  三个前置步骤全绿、只有最后一步拒，而拒的代价是 entrypoint 退出 + initdb.d 从此不再跑。
+  修法：副本脚本在探测之前先点名判长度（FATAL 带处置步骤），`.env.example` 写明 ≤32；
+  演练侧把 staging 的 replicator 密码轮换到 24 字符（`ALTER USER` 走 stdin，不落 argv/日志）。
+
+顺带修掉的一处文档错：脚本头原先写"3) 只启动 IO/SQL 线程" —— 与实现相反
+  （本清单刻意**不** START REPLICA，回放线程由运维在维护窗口显式拉起）。已改。
+
+------------------------------------------------------------------------------
+从零复验（删卷重建之后的完整一轮，逐项都是实测）
+------------------------------------------------------------------------------
+init 侧（`docker logs` 逐行）：
+  [Entrypoint]: running /docker-entrypoint-initdb.d/01_configure_replication.sh
+  等待主库 mysql:3306 上的复制账号 feige_v2_replicator 可登录...
+  主库就绪（第 1 次探测成功）。
+  复制通道已建立、只读护栏已持久化（两项都回读确认；尚未 START REPLICA …）
+  → State=running  health=healthy  **restarts=0**（第一次没有任何中断/重启）
+
+复制侧（`START REPLICA` 由演练显式执行）：
+  Replica_IO_Running: Yes   Replica_SQL_Running: Yes
+  Seconds_Behind_Source: 0  Last_IO_Errno: 0  Last_SQL_Errno: 0
+  Retrieved_Gtid_Set: d8c0302b-…:1-207（首见）
+  gtid_executed 主库 = d8c0302b-…:1-210；副本 = 自有 uuid:1-5 + d8c0302b-…:1-210
+      ⇒ 判"追上"用 gtid_executed 对齐，不用"线程 Yes"（Yes 只说线程活着）。
+
+数据面（不是"连上了"，是"东西真的过来了"）：
+  information_schema.tables(feige_campus_v2)  主库 111 / 副本 111（副本自己一行迁移都没跑）
+  主库 INSERT feige_campus_v2.vc175_repl_drill VALUES(1,'primary-write-<ts>')
+    → 主库回读 primary-write-1789958259
+    → 副本回读 primary-write-1789958259   ← 同一条，隔 4s
+  反向控制：副本上 INSERT → ERROR 1290（只读护栏在真实例上确实生效，不只是 @@变量好看）
+  主库 DROP TABLE 演练表 → 副本上 COUNT(*)=0（DDL 也走复制）；演练表已清，未留在库里
+
+清理与残留（如实）：
+  · 副本容器 feige-v2-mysql-replica 与卷 feige-v2_v2_mysql_replica_data 已删；
+    feige-v2_v2_rabbitmq_defs 一并删除。
+  · B-3 那三个容器（feige-v2-mysql / rabbitmq / redis）**stop 未 rm**，随时可再起来复现。
+  · staging 主库的 `feige_v2_replicator` 密码本轮被轮换过（44→24 字符，为过 3056 这一关）；
+    副本已拆 ⇒ 该账号当前无消费方。密码只在 Temp 那份 env（fg-v2-b3.env）里，未进仓库
+    （"0600"那句已在 mysql-init-silent-loss.txt 身份段更正：这台宿主上 chmod 不生效）；
+    该 env 刻意**保留**，但保留的理由要说准 —— 不是"停住的容器要靠它才起得来"：
+    凭据是建容器时就写进容器配置的，`docker start` 不读 env 文件（本轮实测：只 `docker start
+    feige-v2-redis`，用容器内的 `REDIS_PASSWORD_CLI` 去 `redis-cli -a` → PONG）。
+    真正的理由是**下一次 `docker compose up` 会重建容器并重读 --env-file**，而卷里已建的
+    `feige_v2_app` 等账号口令不会跟着变 —— env 与卷对不上时，栈会以"容器起得来、应用连不上"留着。
+    本轮结束时其余演练脚本都已删除。
+  · 演练期间没有对主库做任何业务写（只建/删了 vc175_repl_drill 这一张演练表）。
+
+仍未验证（别从上面推这些）
+  · 提升/故障切换：`STOP REPLICA; RESET REPLICA ALL` 只在 healthcheck 变异测试里用过，
+    没做过"副本提主 + 应用改指"的完整跑法（那是 runbook 的台本，需要停写窗口）。
+  · PITR 的回放侧：binlog 位置由副本读到了，但"mysqldump 全量 + binlog 追放到某个时间点"
+    仍未跑 —— 归 backup-v2.sh 产物链那一条。
+  · 主从跨故障域（本演练是同主机双容器，README 已写明不构成生产 HA）。
+  · SOURCE_SSL=1 在生产证书链上的行为（这里是镜像自签 ca.pem，日志有
+    "CA certificate ca.pem is self signed" 的常规告警）。

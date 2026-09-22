@@ -1,0 +1,3 @@
+bbs_content -> content: 源 3 行 / 目标 2 行
+money_ledger_entry: 源 2 行 / 目标 2 行
+[verify-import-parity] 七类判定全部通过（注意：这只说明所给行集一致，不代表已连库对账）

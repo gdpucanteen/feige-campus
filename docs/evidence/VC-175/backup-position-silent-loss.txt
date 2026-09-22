@@ -1,0 +1,336 @@
+VC-175 尾（收尾复跑追加）· backup-v2.sh「PITR 位点段」的两个静默失效
+日期 2026-09-21 · 分支 qoder/L8-0921 · 修前读数取自 `f6ed76e9`（本卡自己的前一笔）
+运行时：Node v22.18.0（C:/Users/Admin/node22/node-v22.18.0-win-x64）＋ git-bash 的 sh(bash 5.3.15)
+＋ dash(msys2 真 dash) ＋ 容器内 bash 5.1.8 / GNU Awk 5.1.0（§5）
+
+------------------------------------------------------------------------------
+0. 这条是怎么被找出来的（不是计划里的卡，是 X-21 那次的副产品）
+------------------------------------------------------------------------------
+登记 X-21（两条泳道各自独立修同一个"空备份"缺陷）时，为了写清"合并时逐条取哪侧"，
+把两个 tip 的 `scripts/v2/backup-v2.sh` 逐行对比了一遍。对比里看到 W8 那份把
+binlog 查询包成函数并用 `END{exit !found}` 判"有没有真的拿到行"，而我那份没有 ——
+顺着这条查下去确认：**我那份有同一个静默失效，而且比 X-21 记的那一条更严重**
+（不只丢标记，还会连带吃掉一次本可以成功的回退查询）。所以本文件不是"复述 X-21"，
+是把我自己交付面里的缺陷单独立证并修掉。
+
+------------------------------------------------------------------------------
+1. 实况：两个缺陷，都是"exit 0 + 文件存在 + 里面什么都没有"
+------------------------------------------------------------------------------
+修前那段（`f6ed76e9:scripts/v2/backup-v2.sh` 第 47~58 行）形状是：
+
+    mysql ... -e "SELECT CONCAT('gtid=', @@global.gtid_executed);" >> "$POS_FILE" 2>/dev/null \
+      || printf 'gtid=unavailable\n' >> "$POS_FILE"
+    mysql ... -e "SHOW BINARY LOG STATUS;" 2>/dev/null \
+      | awk '{print "binlog_file="$1, "binlog_pos="$2}' >> "$POS_FILE" \
+      || mysql ... -e "SHOW MASTER STATUS;" 2>/dev/null \
+      | awk '{print "binlog_file="$1, "binlog_pos="$2}' >> "$POS_FILE" \
+      || printf 'binlog_file=unavailable\n' >> "$POS_FILE"
+
+缺陷 A（判据挂在退出码上）：`mysql` 查询**成功但返回 0 行**时 exit 0，管道右侧的 `awk`
+没有输入行 ⇒ 不打印任何东西、**照常 exit 0** ⇒ 整条 `||` 兜底不触发 ⇒
+`POS_FILE` 里连一行 `binlog_file=` 都没有。GTID 那行同理。
+后果的形状与 VC-175 抓到的"initdb.d 静默不执行"、VC-176 的"指标没注册"完全同一类：
+脚本 exit 0、`manifest.json` 里 `binlog_position_file` 照样写着文件名，
+只有真去读那份位点文件（也就是**出事那天做恢复的时候**）才发现它是空的。
+
+缺陷 B（空结果把回退链打断）：服务端不认 8.4 的 `SHOW BINARY LOG STATUS` 时，
+如果第一条返回的是"空结果"而不是错误，链在第一个 `awk` 就 exit 0 停了 ——
+**第二条明明能拿到位点的 `SHOW MASTER STATUS` 根本不再被尝试**。
+所以这个缺陷不只是"标记缺失"，还会把一次可成功的路径吃掉。
+
+------------------------------------------------------------------------------
+2. 先红：三条用例打在修前的版本上（可复跑）
+------------------------------------------------------------------------------
+判据本体：`docs/evidence/VC-175/verify-backup-position.mjs`
+（被测段用锚点从源文件里**逐字节抽出**后执行，不复制实现；
+ mysql 桩是 shell **函数**而不是临时可执行文件 —— Windows 上 chmod +x 不落盘，
+ 文件桩会因"命令找不到"退 127，那会被读成"查询失败"，三条用例会全部走进取不到值的分支
+ ⇒ 一把永远绿的尺子。这条坑与"作业不提供依赖"同一形状。）
+
+每条用例还在 **sh 与 dash 两个解释器下各跑一次**，并且**先探身份再当分母**（判据会打印
+`解释器身份 [sh] = sh|5.3.15(1)-release ⇒ bash` / `[dash] = dash|nobash ⇒ 非 bash`）：
+开发机 git-bash 的 `sh` 是 bash 5.3.15，`dash` 是 msys2 的真 dash ⇒ dash 那一半的用处是
+"把脚本约束在 POSIX 内"的可移植性护栏（数组、`[[ ]]`、`$'…'`、`local` 这类写法会当场判红）。
+
+> **这里原来写错了一句，现改：** 上一版说"容器里的 `/bin/sh` 是 dash（mysql:8.4 = Debian）"，
+> 并据此把 dash 那一半说成"线上形状"。现读备份服务自己的镜像（compose `:429~430` 里
+> `backup` 用的就是 `mysql:8.4`）：
+>
+>     $ docker run --rm mysql:8.4 sh -c 'cat /etc/os-release | head -2; readlink -f /bin/sh; bash --version | head -1; command -v dash; awk --version | head -1'
+>       NAME="Oracle Linux Server" / VERSION="9.8"
+>       /bin/sh -> /usr/bin/bash
+>       GNU bash, version 5.1.8(1)-release
+>       （`command -v dash` 无输出 ⇒ 镜像里没有 dash）
+>       GNU Awk 5.1.0, API: 3.0
+>
+> 即 **线上 `/bin/sh` 就是 bash**，"Debian ⇒ dash" 是我按"mysql 镜像一般是 Debian"猜的，
+> 没去现读。两个后果：① 上面这段 dash 论证的前提当时是假的（护栏本身仍然有效，只是理由换成
+> 可移植性）；② 真正代表线上形状的分母**不在本机**，于是补了 §5 的容器内实跑。
+> 本机没有 dash 时判据会显式打印这一半分母没覆盖，不静默少一半。
+
+$ node docs/evidence/VC-175/verify-backup-position.mjs --selftest   # 读 f6ed76e9 那份
+  FAIL [sh]   空结果集（binlog 未开 / 被代理吞掉，mysql 仍 exit 0）
+              退出码=0  gtid="(没有 gtid 行)"  binlog="(没有 binlog 行)"
+  FAIL [dash] 同上（两个解释器给出同一种坏行为 ⇒ 不是 shell 方言问题，是判据本身）
+  OK   [sh][dash] 正常（8.4 新语法给一行，GTID 有值）
+              退出码=0  gtid="gtid=1111aaaa-2222:7"  binlog="binlog_file=mysql-bin.000041 binlog_pos=89123"
+  FAIL [sh][dash] 回退（旧服务端不认新语法，第二种写法能给行；GTID 为空）
+              退出码=0  gtid="gtid="  binlog="(没有 binlog 行)"
+  [verify-backup-position] --selftest 通过：坏样本 f6ed76e9 上 ①③ 两条判红（现形状 1/3 绿，共 6 次判定）
+  EXIT(selftest)=0            ← "红"是期望结果：它证明这三条用例有鉴别力，不是在描述现实现
+
+第 1 条里 `POS 全文=""`（整份位点文件为空）而**退出码是 0**，就是缺陷 A 的实物。
+第 3 条里 `gtid=`（空值被原样落下）＋ binlog 行缺失，就是缺陷 B 的实物。
+
+------------------------------------------------------------------------------
+3. 修法与绿
+------------------------------------------------------------------------------
+判据从"命令有没有失败"改成"**位点文件里真的落下了什么**"：
+  · GTID 先取裸值，由脚本判空（空 / NULL / 取不到 ⇒ 写 `gtid=none` 并 WARN），
+    不再让服务端拼字符串、也不再依赖退出码；
+  · binlog 两种写法各包一个 `emit_binlog_pos()`，awk 里 `NF{...; found=1} END{exit !found}`
+    ⇒ 0 行算失败，**继续往下一种写法**；两种都失败才写 `binlog_file=unavailable` 并 WARN。
+  · 函数刻意不叫 `show_binlog_status`（W8 那份的名字）：合并时**同名不同体**在 POSIX sh 里
+    是"后定义的静默覆盖前一个"，换个名字把冲突留在明面上（这正是 X-21 担心的那类）。
+
+$ node docs/evidence/VC-175/verify-backup-position.mjs --check        # 读工作副本
+  OK [sh] + OK [dash] × 三条用例 = 6 次全部按期望落盘
+       空结果集  → gtid="gtid=none"            binlog="binlog_file=unavailable"
+       正常      → gtid="gtid=1111aaaa-2222:7" binlog="binlog_file=mysql-bin.000041 binlog_pos=89123"
+       回退      → gtid="gtid=none"            binlog="binlog_file=mysql-bin.000007 binlog_pos=154"
+  [verify-backup-position] --check 通过：3 条用例 × 2 个解释器 = 6 次全部按期望落盘
+  EXIT(check)=0
+
+$ sh -n scripts/v2/backup-v2.sh   → EXIT=0（POSIX 语法检查）
+契约面核对：`git grep -n "binlog_file\|gtid="` 在改动前只有本脚本自己产出这些键，
+`restore-drill.ps1` 只把 `manifest.binlog_position_file` 当**文件名**用（不解析内容），
+所以 `unavailable` / `none` 这两个值不新增任何下游契约（`unavailable` 本来就在旧兜底里）。
+
+> §2/§3 两段转录是**三条用例**时跑的。做完 §5 的真容器实跑后又加了一条"真库形状"用例
+> （钉 8.4 的 `binlog.000008` 这种基名），现跑读数：
+> `--check 通过：4 条用例 × 2 个解释器（sh=bash + dash=非bash）= 8 次全部按期望落盘`；
+> `--selftest 通过：坏样本 f6ed76e9 上 ①③ 两条判红（现形状 2/4 绿，共 8 次判定）`。
+> 条数不再写死在本文件里，判据末行自己报。
+
+------------------------------------------------------------------------------
+4. 判据写作过程中我自己踩到的四处（都改对了，留痕）
+------------------------------------------------------------------------------
+· 第一版期望把 awk 的输出写成 `\t` 分隔（`/^binlog_file=mysql-bin\.\d+\tbinlog_pos=\d+$/`），
+  于是"完全正常"的那条用例被判红。awk 的 `print a, b` 用的是 **OFS（空格）**不是制表符 ⇒
+  改正则为 `+ +`（一个或多个空格）。这是"探针错、不是被测代码错"的第 N 次，
+  与 [[feedback-verify-own-audit-instrument]] 同一族。
+· 桩一开始写成临时可执行文件，Windows 上执行位不落盘 ⇒ 每条用例都会以 127 落进
+  "取不到"分支，三条用例在**没修的版本上也会全绿**。改成 shell 函数桩后，
+  修前 2 红 1 绿、修后 3 绿 —— 一个有鉴别力的判据才成立。
+· 文件名正则第二版写成 `^binlog_file=mysql-bin\.\d+ +binlog_pos=\d+$`：`mysql-bin` 是我**照自己
+  熟悉的名字填的**，而 8.4 的 `log_bin_basename` 默认基名是 `binlog`（§5 R0 真库读到
+  `binlog.000008`）⇒ 这条判据会在真服务端假红。改成只断言"非空 + 位置是数字"
+  （`^binlog_file=\S+ +binlog_pos=\d+$`），并把真实形状加成第 4 条用例钉住。
+  变异检验：把正则收回 `mysql-bin\.` 后 `--check` 只有那条判红、其余 3 条全绿 ⇒
+  这条用例是承重件而不是"正常"用例的重复（1/4 红，EXIT=1）。
+· "mysql 镜像一般是 Debian ⇒ 线上 `/bin/sh` 是 dash"是**没现读的推断**（实测 OL9 + bash 5.1.8），
+  详见 §2 的更正块。教训形状：环境身份要 `readlink -f /bin/sh` 现读，不能按镜像名类推。
+
+------------------------------------------------------------------------------
+5. 真容器实跑：把"形状是我假设的"换成真服务端产生的（R0/R1/R2 × 修前/修后）
+------------------------------------------------------------------------------
+§2/§3 的判定由 shell 函数桩驱动 —— 那些结果形状是**我假设的**。这一轮把同一段代码（仍按锚点
+从文件里逐字节抽出）放进**在跑的 staging MySQL 容器**执行，由真 `mysql` 客户端 + 真服务端产生
+形状。驱动件写在 `Temp/`（一次性、本轮结束已删；重建它只需要三步：把抽出的段拼在
+`set -eu` + `log()` 桩之后，① 把 `SHOW BINARY LOG STATUS;` 换成一句必然 1064 的语句造 R1，
+② 给 GTID 查询加 `WHERE 1=0` 造 R2，③ 每次先 `mysql -e "SELECT 1"` 自证连通）。
+范围纪律（**只声明本节这三次抽段实跑**；本轮末尾的整脚本跑另见 §6 第一条）：容器内只写 `/tmp`，
+全程只有 SELECT / SHOW —— **没有** mysqldump、**没有**
+FLUSH BINARY LOGS、没碰 `v2_backup` 卷和业务库。`backup` 那个**常驻循环**容器我没有起来（它一起来
+就按 `backup-loop.sh:9` 周期跑整脚本），会在**八条泳道共用的**卷里落真产物并轮转
+binlog，那不是"读证据"的动作。整脚本另有三轮是用一次性容器（`compose run --rm`）跑的：
+10:47 / 10:55（位点段**修前**，见 `backup-restore-drill.txt`）与本轮末尾（**修后**，见 §6 第一条）。
+本节这三次抽段实跑只取位点形状，不需要再产一份真产物。
+每段先 `SELECT 1` 自证连通（`PRECHECK_OK=1`），连不上就 exit 9 —— 否则"位点为空"既可能是缺陷
+也可能是没连上。下面 6 段 `SCRIPT_EXIT` **全部是 0**（这正是缺陷的形状：坏结果不进退出码）；
+两次独立重跑逐字节一致。
+
+环境（现读，不类推）：容器 `feige-v2-mysql`，`VERSION()=8.4.11`、`@@log_bin=1`、
+`@@gtid_mode=ON`；容器内 `/bin/sh -> /usr/bin/bash` 5.1.8、`GNU Awk 5.1.0`、无 dash。
+
+── R0 现状：8.4 认 `SHOW BINARY LOG STATUS`，每一步都有行 ─────────────────────
+  修前 f6ed76e9  gtid=d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-2486
+                 binlog_file=binlog.000008 binlog_pos=198          LINES=2
+  修后 WORK      同上，一字不差                                     LINES=2
+  ⇒ 这份真库**触发不了**缺陷 A/B：binlog 开着、新语法认、每步都返回行。所以 §1 的两个缺陷在
+    staging 上是**潜在**的，不是"此刻每天都在丢"—— 这句不写清就是又一次把机制说成事实。
+  ⇒ 顺带钉死两件事：① 真文件名基是 `binlog` 而非 `mysql-bin`（⇒ §4 第三条：原判据会在真服务端
+    假红）；② file 与 pos 之间落的是**空格** ⇒ OFS 那条在真 gawk 5.1.0 上同样成立。
+
+── R1 "这台服务端不认这条写法"：第一种写法换成必然 1064 的语句，第二种保持原样 ──────
+  修前 f6ed76e9  gtid=d8c0302b-…:1-2486
+                 （没有 binlog 行，连 unavailable 标记都没有）      LINES=1
+  修后 WORK      [log] WARN: 两种 SHOW ... STATUS 都没给出行（binlog 未开 / 账号缺
+                       REPLICATION CLIENT / 这台服务端两种写法都不认）——PITR 只能回到全量时刻
+                 gtid=d8c0302b-…:1-2486
+                 binlog_file=unavailable                           LINES=2
+  ⇒ **缺陷 B 在真环境成立**：mysql rc=1 且 stdout 为空 ⇒ 管道状态是 awk 的 0 ⇒ `||` 链整个不
+    触发，第二次查询**根本没被尝试**，脚本 exit 0、位点少一行。
+  ⇒ 同一轮把回退链的性质读清楚（单条 SQL 直读，非推断）：8.4.11 上
+    `SHOW BINARY LOG STATUS` ⇒ rc=0、一行（`binlog.000008` / `198` / GTID 集合）；
+    `SHOW MASTER STATUS` ⇒ **rc=1、ERROR 1064 …near 'MASTER STATUS'**；
+    `SHOW L8_PROBE_SYNTAX_ERROR` ⇒ rc=1、ERROR 1064（R1 用的替身）。
+    即 8.4 上"第一条失败 + 第二条成功"**不会发生**（两条都不认才是它该有的结局 ⇒ WORK 落
+    `unavailable` 正确），回退那条只在更旧的服务端上才有回报（我没有那种实例，见 §6）。
+    据此改了 `scripts/v2/backup-v2.sh` 两处：注释"8.4 起 A 取代 B"→"哪条能用是服务端版本的
+    函数"，WARN 补上第三种因由（原来只列 binlog 未开 / 缺权限，会把运维往错方向支使）。
+
+── R2 "查询成功但返回 0 行"：给 GTID 查询加 `WHERE 1=0`（真客户端 exit 0、真空集）────
+  修前 f6ed76e9  binlog_file=binlog.000008 binlog_pos=198
+                 （没有任何 gtid 行）                              LINES=1
+  修后 WORK      [log] WARN: gtid_executed 取不到或为空（GTID 未开启 / 备份账号缺权限）…
+                 gtid=none
+                 binlog_file=binlog.000008 binlog_pos=198          LINES=2
+  ⇒ **缺陷 A 在真环境成立**，且不必假设客户端行为：真 mysql 对 0 行结果 exit 0 ⇒
+    `|| printf 'gtid=unavailable\n'` 整条不触发 ⇒ 文件里连标记都没有。R1 的 1064 是"语法不受
+    支持"的替身，R2 是**原形状本身**（成功 + 空集）。
+
+回写进判据的：真库读到的 `binlog.000008` / `198` / `d8c0302b-…:1-2486` 钉成第 4 条用例（否则
+"把正则放宽到 `\S+`"这个决定没人守），并把用例 3 的注释改成"这条形状在真 8.4 上不成立、
+其 8.4 对应形状由 R1 给出"。
+
+------------------------------------------------------------------------------
+6. 本轮末尾的整脚本重跑，与仍未（别从上面推）
+------------------------------------------------------------------------------
+· **修后的整脚本：本轮末尾跑通了**（⚠️ 本条前一版写的是"**整脚本没跑过**"，那句与同目录
+  `backup-restore-drill.txt` 直接矛盾 —— 那里记着 10:47 首跑交出 20 字节空 gzip、10:55 跑到
+  111/111 对账通过。我把"本轮没跑"写成了"从没跑过"，**没去查自己早上留的证据就下了否定结论**；
+  反向的过度声明同样是错报，见台账 §29 三处里的 ③）。真正欠的是"修后重跑一次并把位点**内容**
+  记进证据"（早上那两轮跑的是位点段修前的版本，且证据里只有文件名）。现在补上了：
+
+      $ MSYS_NO_PATHCONV=1 docker compose --env-file <Temp 里的一次性 env> \
+          -f docker-v2/docker-compose.yml run --rm --no-deps \
+          -e BACKUP_ROOT=/tmp/l8-verify --entrypoint /bin/sh backup -c \
+          'sh /opt/v2/backup-v2.sh; echo "SCRIPT_RC=$?"; cat /tmp/l8-verify/v2/full-*.binlog-pos.txt'
+      [06:53:52] 备份开始：mysql:3306/feige_campus_v2 -> /tmp/l8-verify/v2/full-20260921T065352Z.sql.gz
+      [06:53:52] 全量对账通过：111/111 张表，未压缩 173662 字节
+      [06:53:52] 全量完成：32345 字节 sha256=1ed87861c3d7…        （sha256sum -c 自复核在脚本内通过）
+      [06:54:00] WARN: 推送 Pushgateway 失败，V2BackupStale 可能误报  （--no-deps 没起 pushgateway ⇒ 该走的 WARN）
+      [06:54:00] 结果：本地产物完成，但未上传跨故障域 —— 按定义不计为可用备份
+      SCRIPT_RC=3
+      gtid=d8c0302b-b552-11f1-b83e-9e7b39dcccd4:1-2486
+      binlog_file=binlog.000008 binlog_pos=198
+      WHO: user=feige_v2_backup host=mysql db=feige_campus_v2
+    · **用的就是 compose 里那个服务账号** `feige_v2_backup`（不是 root）⇒ 原来那条"只证到 root"
+      的仍未一并闭掉；`REPLICATION CLIENT` 不只是写在 `01_create_v2_users.sh:72` 里，该账号下
+      这条 SHOW 实测**真给行**。
+    · **BACKUP_ROOT 特意重定向到容器 /tmp**：产物不落**八泳道共用**的 `v2_backup` 卷。
+      只读复核：`docker run --rm -v feige-v2_v2_backup:/b:ro mysql:8.4 ls -1t /b/v2` →
+      最新仍是早上的 `manifest-20260921T025534Z.json`、共 10 个文件，**没有** 06:53 的产物。
+    · 读数 `binlog_pos=198` 与 R0 一模一样，看着可疑，查清了**不是缺陷**：`SHOW BINARY LOGS` 里
+      000008 收尾 242 字节 = 记录的 198 + 44 字节的 rotate event；早上两份真产物给出同一算式：
+      T024752 记 `binlog.000004 binlog_pos=198` 而该文件实际 242，T025534 记 `binlog.000005
+      binlog_pos=1631` 而该文件实际 1675 —— 两处差值都是同一个 44。
+      198 = 刚轮转出的新文件的初始大小 ⇒ "库里没有新写入"时每次都会读到 198，是**真值不是僵尸值**。
+    · ⚠️ **我自己越了本文件 §5 那句范围声明一次**：为了核上面那个数，用 root 在**共享实例**上
+      手动执行过一条 `FLUSH BINARY LOGS`（新增 `binlog.000010`）。只是轮转、
+      `@@binlog_expire_logs_seconds=604800` 会自行回收，但它确实是对共享状态的写，写在这里
+      而不是藏在叙述里。§5 的"只 SELECT/SHOW"声明**不覆盖**这一条。
+    · 这条命令以后还会重踩的 Windows 坑：git-bash 会把 `--entrypoint /bin/sh` 里的 `/bin/sh`
+      按 POSIX→Windows 路径转换吃掉，容器报
+      `exec: "C:/Program": stat C:/Program: no such file or directory` 而起不来 ⇒ 必须带
+      `MSYS_NO_PATHCONV=1`（或 `MSYS2_ARG_CONV_EXCL='*'`）。
+    · 读数怎么判（给以后重跑的人，也是本卡原来的期望被真库更正后的版本）：正常 ⇒
+      `binlog_file=<非空> binlog_pos=<数字>` + `gtid=<非空>`，基名由 `log_bin_basename` 决定
+      （8.4 默认 `binlog`，**别按 `mysql-bin` 判红**）；出现 `unavailable` / `none` ⇒ 看同一次
+      stdout 的 WARN，三种因由（binlog 未开 / 缺权限 / 两种写法都不认）都要**部署面拍板**，
+      不能按"备份成功"入账。`exit 3` 是"未配对象存储"的 fail-closed，不是失败。
+· ~~**真 8.0 服务端样本没有**~~ ⇒ **本条已由 §7 闭掉**（本地起了私有 8.0.21 容器，跑完即删，
+  没碰共享栈）：对面注释里"8.0 不认新语法"的形状被独立复现，且顺量出**对面那侧的 GTID 半仍静默**。
+  边界留在 §7 末（只跑位点段、小版本分水岭未查官方记录）。
+· **跨故障域上传：分支接线已用桩证通（见 §8），真端点那半仍未**。当前状态下这段还有一层
+  更靠前的阻断：**备份镜像 `mysql:8.4` 里根本没有 rclone/aws/gsutil 任一工具**
+  （`docker run --rm mysql:8.4 sh -c 'command -v rclone aws gsutil gcsutil'` 复测全空，
+  这条事实 `docs/architecture-v2/RPO-RTO.md` 的 RPO 行早就写着，不是本轮新抓的）⇒
+  `OBJECT_STORAGE_TOOL=auto` 永远解析成 `none`，**即使把 `OBJECT_STORAGE_URI` 配上也不会产生副本**。
+  本轮据此改了那行 WARN（原来只说"未找到可用上传工具"，不点名"配了也永不生效"），
+  并在 `docker-compose.yml` 那条"跨故障域上传由脚本处理"的注释上补了同一个前提。
+  仍属部署面拍板的是：换/加带上传工具的镜像，还是承认"跨域副本未实现"并同步 RPO 口径。
+· W8 那侧同一处是否还有我没有对照到的差异：只逐行比过 `scripts/v2/backup-v2.sh`，
+  没比 `restore-drill.ps1`（合并时仍需按 X-21 的 ①②③ 逐条判）。
+· 新判据 `verify-backup-position.mjs` **没有任何 CI 作业调用**（与 X-15①/X-12 同一件事：
+  `.github/workflows/**` 不在 L8 可写清单）。它现在只是"改这个脚本时人跑一次"的门禁。
+
+------------------------------------------------------------------------------
+7. 补：真 MySQL 8.0.21 上的三方对照（这一跑改掉了 X-21 两条判定的成色）
+------------------------------------------------------------------------------
+§6 原来记着"真 8.0 实例一个都没有"。为了不再靠等效复现，本地起了一个**私有**容器：
+镜像 `mysql:8.0.21`、容器名 `l8-vbp-80`、端口 `127.0.0.1:13399`、独立数据目录、随机一次性口令
+只落在 Temp 文件里 —— **没有**碰 `feige-v2` 那套共享栈的任何名字、卷或端口；取完数即 `rm -f`。
+被检的仍是锚点抽出的那段位点段，三个版本各跑一遍（"对面" = `codex/v2-foundation` 现 tip）：
+
+前提读数（单条 SQL 直读，非推断）：
+
+    SELECT VERSION(), @@log_bin, @@gtid_mode            →  8.0.21 · 1 · OFF
+    SHOW BINARY LOG STATUS;                             →  rc=1  ERROR 1064 …near 'LOG STATUS'
+    SHOW MASTER STATUS;                                 →  rc=0  binlog.000002 / 156
+    SELECT @@global.gtid_executed;                      →  rc=0  （一行**空值**）
+    SELECT CONCAT('gtid=', @@global.gtid_executed);     →  rc=0  gtid=
+    容器内 /bin/sh -> /bin/dash                          （8.0 系列镜像确实是 Debian 基座；
+                                                          生产那个 backup 镜像是 OL9 + bash，见 §2）
+
+POS_FILE 落盘（三段 `SCRIPT_EXIT` **都是 0**）：
+
+    修前  f6ed76e9（我这侧的坏样本）
+          gtid=                                       ← 空值原样落下：无标记、无 WARN
+          （没有 binlog 行）                            ← 回退查询根本没被尝试 ⇒ 缺陷 B
+    对面  codex/v2-foundation
+          gtid=                                       ← **同样静默空值**（他们那半没修）
+          pre_dump_binlog_file=binlog.000002 pre_dump_binlog_pos=156   ← 回退成功
+    修后  我这侧
+          [log] WARN: gtid_executed 取不到或为空（GTID 未开启 / 备份账号缺权限）——…
+          gtid=none
+          binlog_file=binlog.000002 binlog_pos=156                      ← 回退成功
+
+⇒ 三个结论，其中两个要回写进 X-21：
+① 对面注释里那句"实测在 8.0（不认新语法）上位点行会被静默省略"**第一次被独立复现**
+   —— 我原先只有 §5 R1 那种等效复现。方向、机制、后果三条都对得上。
+② 但 X-21 ① 那句"位点段的空结果集两侧都修好了"**只对 binlog 那一半成立**：GTID 那一半他们仍是
+   `SELECT CONCAT('gtid=', …)` 挂在退出码上 ⇒ 在 `gtid_mode=OFF` 的真库上落下 `gtid=`（空值），
+   既不 WARN 也不标 `none`，而**下游只看得到"文件里有两行"**。X-21 ③ 由此从"读代码得出的判断"
+   升级成"量出来的"，合并时那一半取我这侧不再是口径偏好。
+③ 回退链在真库里**确实救回过一次位点**（两侧的现代版本都救回了；只有修前的我这侧丢掉）——
+   这句以前只是我注释里的推理，现在有一个服务端实例撑着。
+
+这一跑的边界（别多推）：只在 8.0.21 上跑了**位点段**，没在那台上跑整脚本；
+"哪个小版本开始有 `SHOW BINARY LOG STATUS`"我没查官方变更记录，能主张的只有
+"8.0.21 不认、8.4.11 认"这两个实测点；容器跑完就删，所以这台不是留给别人复跑的实例
+（要复跑照本节口径重建一个，命令形状同 §5 那段驱动说明）。
+
+------------------------------------------------------------------------------
+8. 补：跨故障域上传那段"从来没执行过的分支"—— 用桩 rclone 证通了接线，并量出一个设计缺口
+------------------------------------------------------------------------------
+§6 记着"上传这段没有样本"。其中**一半其实不需要真端点**：在一次性 backup 容器里放一个假
+`rclone`（把文件 `cp` 到容器 `/tmp` 的"假远端"），`OBJECT_STORAGE_URI=file://…` ⇒
+证的是**分支接线**（工具探测、`UPLOAD_STATE`、manifest 字段、退出码、删除路径），
+**不是**"真能传到对象存储"。两次跑（`KEEP_LOCAL_WHEN_REMOTE_OK` 先 true 后 false）：
+
+    KEEP=true   SCRIPT_RC=0   manifest "upload_state": "ok"
+                OUT_DIR：.sql.gz + .sql.gz.sha256 + .binlog-pos.txt + .dump.err + manifest   ← 本地保留
+    KEEP=false  SCRIPT_RC=0   manifest "upload_state": "ok"
+                OUT_DIR：**没有 .sql.gz**（只剩 .sha256 / 位点 / err / manifest）             ← 删除路径生效
+    假 rclone 恰好被调 2 次，参数形状 `copyto <本地路径> file://<远端路径>`（dump 与 .sha256 各一次）
+
+顺带量到三件事（前两件是"以前只能靠推理"的）：
+① `backup-v2.sh:177` 那句 `[ "${KEEP_LOCAL_WHEN_REMOTE_OK}" = "false" ] && rm -f "${DUMP_FILE}"`
+   在 `set -e` 下**不会**把脚本带走：KEEP=true 时该 `&&` 列表整体返回 1，脚本照样走到
+   manifest 与 `exit 0`（上表第一行就是这条实测）。
+② **设计缺口，不是"缺样本"**：脚本上传成功就把 `upload_state` 写成 `ok`，**从不回读远端比对
+   sha256** —— 全文唯一的校验是落盘后的 `sha256sum -c` 自复核（`:143~146`），`.sha256` 只是作为
+   一个文件被一起传上去，没有任何东西把它与远端那份 dump 对过。⇒ 现在"跨故障域副本已就位"
+   这句话的强度只到"我调用了一次 copy 并拿到 exit 0"。要不要补"上传后回读比对"属对外语义，
+   与 X-21 ④⑤ 一起拍，不由我单方改。
+③ 上传**失败**时会怎样（我第一次把桩的 argv 写错，`cp` 非零退出 —— 那是**我的桩的错**，
+   但正好成了这条的样本）：脚本在**写 manifest 之前**中止，`rc=1`，磁盘上留下 `.sql.gz`
+   与 `.sha256` 却**没有 manifest** ⇒ 下游按 manifest 定位快照，看不见这份产物 = 失败安全；
+   孤儿文件由 `:197` 的保留期 glob 清理兜住。这个形状可以接受，记下来免得下次重新猜。
+
+⚠️ 共享面的账（本轮新增）：为取证累计触发了 **5 次 `FLUSH BINARY LOGS`**，新增
+`binlog.000009`…`binlog.000013` 五个文件（当前指针从本轮起点的 000008 推进到 000013）——
+整脚本 1 次 + 我为核位点算术**手动** 1 次 + 上传分支 3 次。每个新文件 198~242 字节，`@@binlog_expire_logs_seconds=604800` 自行回收，
+但这是对**八泳道共用实例**的写，次数一并记在这里，而不是只记"跑了一次"。

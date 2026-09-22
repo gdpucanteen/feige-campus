@@ -1,0 +1,65 @@
+运行时与树身份
+==============
+- 开发树（LF）：`C:/Users/Admin/AppData/Local/Temp/fg-L8` @ `15722fbe`，`node v26.4.0`
+- 干净检出树（CRLF）：`C:/Users/Admin/AppData/Local/Temp/fg-L8-verify2` @ `15722fbe`（`git worktree add --detach`，
+  无 node_modules / 无 .env / 无 .husky/_），`git config core.autocrlf = true`
+- 主树（有依赖）：`C:/Users/Admin/Desktop/feige-campus` @ `37585dfe`，`packages/api-contract/node_modules/yaml` 存在
+
+结论：X-2 的归因不完整
+======================
+X-2 把 `check-contract-sync.mjs` 跑不起来记成"泳道工作树没装依赖"（动作栏写的是"泳道工作树创建步骤里补一次依赖安装"）。
+本轮实测：**同一个缺失也存在于 CI 自己的 `v2-purity` 作业里**，所以它不是并行环境的人造问题，而是那条门禁
+声明了一个作业不提供的外部依赖。
+
+实测三行（原文照抄）
+==================
+```
+$ # 干净树（无 node_modules）
+$ node scripts/v2/check-contract-sync.mjs
+[check-contract-sync] 异常：无法解析 YAML：请先在仓库根执行 pnpm install（yaml 由 packages/api-contract 提供）
+exit=1
+
+$ # 主树（依赖已装）
+$ node scripts/v2/check-contract-sync.mjs
+[check-contract-sync] B 后端：OK —— 29 个 Controller 文件，112 个 @*Mapping 已比对
+[check-contract-sync] D 请求体字段：52/57 条有请求体的路由已完成分量对账
+[check-contract-sync] E 响应体字段：101 条完成对账，6 条返回类型不是本层记录（未判分）
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK
+exit=0
+```
+
+`.github/workflows/ci-v2.yml` 的 `v2-purity` 作业（第 43~60 行）只有三步：`actions/checkout@v4`、
+`actions/setup-node@v4`，然后 5 个 `run: node scripts/v2/*.mjs`。**没有 install 步**。
+对照同文件的 `v2-frontend` 作业（第 100~117 行）：那里有 `pnpm/action-setup@v4` + `cache: pnpm` +
+`pnpm install --frozen-lockfile`。⇒ `v2-purity` 的第 4 步（"契约同步"，第 55~56 行）在 CI 里必然非零退出。
+
+方向性：这一条是 **fail-closed**（红），不会造出假绿；代价是"改 `scripts/v2/**` 要先把该作业每一步跑一遍"
+这条纪律（X-1 的动作栏）在任何没装依赖的树里做不到 —— 也就是 8 条泳道里的 7 条。
+
+未观测到的部分（不假装）
+======================
+本机无 `gh`（`timeout: failed to run command 'gh'`），也没推过 `qoder/L8-0921`，
+所以**没有在真实 GitHub Actions 运行记录上看到这条红**。上面是"作业步骤 + 依赖解析路径"的结构性推论，
+加本地两棵树的实测退出码。有 `gh` 的人一句可证伪：
+`gh run list --repo gdpucanteen/feige-campus --workflow CI-V2 --limit 5`
+
+我为什么没直接改
+======================
+`scripts/v2/check-contract-sync.mjs` 按执行文档 §5 明确归 **L6（号段 VC-160~169）**；
+`.github/workflows/**` 不在任何泳道的可写清单里（兄弟仓 feige-approval 的同类文件由 L1 独占）。
+所以本轮只登记 + 给可执行改法，不跨界改别人的门禁或 CI。
+
+两个可选改法（各一处，二选一）
+============================
+(a) 把"契约同步"这一步从 `v2-purity` 挪进 `v2-frontend`（那里已经装好依赖，改动最小，
+    且 `v2-purity` 回到"只跑无外部依赖的静态门禁"这个它本来就在守的性质）；
+(b) 或给 `v2-purity` 补两步，与 `v2-frontend` 同构：
+```yaml
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - run: pnpm install --frozen-lockfile
+```
+
+顺带判据（建议并入 L6 的门禁纪律）：**门禁若 import `node_modules`，就不得挂在没有 install 步的作业里**；
+做不到就把这个依赖写在门禁开头的输出里（本条已经做到了 —— 它点名要 `pnpm install`，这是它没有静默假绿的原因）。

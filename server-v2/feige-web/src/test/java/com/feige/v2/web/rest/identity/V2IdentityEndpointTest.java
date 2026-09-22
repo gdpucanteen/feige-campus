@@ -88,7 +88,7 @@ class V2IdentityEndpointTest {
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
-                new V2GatewayProperties(null, false, null, null).publicPaths());
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
         mvc = MockMvcBuilders
                 .standaloneSetup(new V2VerificationController(verifications), new V2MfaController(mfa))
                 .setControllerAdvice(new RestErrorHandler())

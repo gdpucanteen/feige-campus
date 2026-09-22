@@ -1,0 +1,42 @@
+{
+  "_comment": "Task 14 逐表校验器的可执行样例：一份「对账通过」的夹具。源库到位后按同样形状导出行集即可；本文件不是 ETL 证据。",
+  "tables": [
+    {
+      "name": "bbs_content -> content",
+      "primaryKeyColumn": "id",
+      "source": [
+        { "id": "c1", "state": "PUBLISHED", "authorId": "u1" },
+        { "id": "c2", "state": "PUBLISHED", "authorId": "u1" },
+        { "id": "c3", "state": "DELETED", "authorId": "u2" }
+      ],
+      "target": [
+        { "id": "n1", "state": "PUBLISHED", "authorId": "a1" },
+        { "id": "n2", "state": "PUBLISHED", "authorId": "a1" }
+      ],
+      "skippedSourceIds": ["c3"],
+      "idMap": { "c1": "n1", "c2": "n2" },
+      "statusColumn": ["state"],
+      "statusMap": {
+        "state=PUBLISHED": "state=PUBLISHED",
+        "state=DRAFT": "state=DRAFT"
+      },
+      "foreignKeys": [{ "column": "authorId", "parentTable": "account" }],
+      "parentRows": { "account": [{ "id": "a1" }] }
+    },
+    {
+      "name": "money_ledger_entry",
+      "primaryKeyColumn": "id",
+      "ledger": true,
+      "amountColumn": ["amountMinor"],
+      "source": [
+        { "id": "l1", "direction": "CREDIT", "amountMinor": 1200, "currency": "CNY" },
+        { "id": "l2", "direction": "DEBIT", "amountMinor": 1200, "currency": "CNY" }
+      ],
+      "target": [
+        { "id": "l1", "accountId": "acct-1", "direction": "CREDIT", "amountMinor": 1200, "currency": "CNY", "balanceAfter": 1200, "occurredAt": "2026-09-01T00:00:00Z" },
+        { "id": "l2", "accountId": "acct-1", "direction": "DEBIT", "amountMinor": 1200, "currency": "CNY", "balanceAfter": 0, "occurredAt": "2026-09-02T00:00:00Z" }
+      ],
+      "idMap": { "l1": "l1", "l2": "l2" }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+检出: G6-门禁 C7 比率判据整体停用 [自证通过 8 项]
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\scripts\v2\check-metrics-contract.mjs sha256=ea4a2d7b06384f0e
+
+变异 1/1 条被检出（B 系列=注册鉴别力，G 系列=门禁自证），探针失效/未还原 0 项
+--
+检出: G7-门禁 C7 认不出的形状被硬读成比率 [自证通过 9 项]
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\scripts\v2\check-metrics-contract.mjs sha256=ea4a2d7b06384f0e
+
+变异 1/1 条被检出（B 系列=注册鉴别力，G 系列=门禁自证），探针失效/未还原 0 项
+EXIT=0

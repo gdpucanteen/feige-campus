@@ -52,7 +52,8 @@ data:
   # 返回 503 + ErrorCode 10007 WRITE_FROZEN）。读路径不受影响。
   FEIGE_V2_WRITE_GATE_FILE: "/etc/feige/v2/gate/enabled"
   FEIGE_V2_CUTOVER_PROBE_PATH: "/api/v2/health/ready"
-  FEIGE_V2_MIGRATION_PROBE_PATH: "/api/v2/admin/migrations/status"
+  # 迁移判据必须落在 /api/v2/health/ 下：/api/v2/admin/ 前缀要鉴权，而发布脚本发的是匿名 GET。
+  FEIGE_V2_MIGRATION_PROBE_PATH: "/api/v2/health/migrations"
 ---
 # 闸门内容的当前期望值由这个 ConfigMap 的 key 决定（mounted as file，kubelet 自动同步）。
 apiVersion: v1

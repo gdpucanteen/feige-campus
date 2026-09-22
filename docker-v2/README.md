@@ -125,6 +125,23 @@ V2 队列**不设 TTL**：过期即静默丢消息，与"资金与交易事件�
 漏一个死信路由键、把某条 DLQ 退成 classic）与
 `V2EventBackedE2EIT#eachDeadLetterLandsInExactlyItsOwnQueue`（真容器 1:1 读数）。
 
+**账号（用户与权限）与拓扑是两份定义**：`load_definitions` 指向的是目录
+`/etc/rabbitmq/definitions.d`（见 `rabbitmq/rabbitmq.conf` 的理由说明）——
+
+* `10-topology.json` ＝ 仓库里的 `rabbitmq/definitions.json`（只读绑定，拓扑唯一事实来源）；
+* `20-users.json` ＝ `mq-definitions` 服务用 `RABBITMQ_USER`/`RABBITMQ_PASSWORD` 在 broker 启动前渲染，
+  落在共享卷 `v2_rabbitmq_defs`，**不进 Git、不进镜像**。
+
+口令轮换（改 `.env` 之后必须两步都做，缺第二步等于没换）：
+
+```bash
+docker compose -f docker-v2/docker-compose.yml --env-file docker-v2/.env up -d --force-recreate mq-definitions
+docker compose -f docker-v2/docker-compose.yml restart rabbitmq backend
+# 回读（三项都要看到才算换成功）：
+docker compose -f docker-v2/docker-compose.yml exec rabbitmq rabbitmqctl list_users
+docker compose -f docker-v2/docker-compose.yml exec rabbitmq rabbitmqctl list_permissions -p /
+```
+
 ## 7. 备份与恢复
 
 * 备份：`backup` 服务每 `BACKUP_INTERVAL_SECONDS`（默认 900s）跑一次 `scripts/v2/backup-v2.sh`，

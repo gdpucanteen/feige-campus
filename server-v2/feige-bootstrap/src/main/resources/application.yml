@@ -13,8 +13,15 @@ spring:
     virtual:
       enabled: true          # Java 21 虚拟线程：WS/SSE 与 Outbox worker 共用平台线程池时避免饥饿
   datasource:
-    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/feige_campus_v2?useSSL=true&serverTimezone=UTC&characterEncoding=utf8&rewriteBatchedStatements=true
-    username: ${FEIGE_APP_DB_USER:feige_app}
+    # 缺省 URL 与三个部署面（docker-v2 / k8s base / k8s overlays）逐字一致：
+    # serverTimezone 必须是 Asia/Shanghai —— 库的 default-time-zone 是 +08:00（docker-v2/mysql/conf.d/my.cnf），
+    # 而这里写 UTC 会把 DATETIME 读写整体错开 8 小时（凌晨窗口的账本与游标分页最先中招）。
+    # 全仓其余 20+ 条 jdbc URL 也都是 Asia/Shanghai，UTC 这一条是孤例。
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/feige_campus_v2?useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8&rewriteBatchedStatements=true
+    # 默认值取 docker-v2 与 k8s 两处实际创建的那个账号名。写 feige_app 时本地裸跑
+    # （只给 DB_HOST/DB_PORT，不覆盖 URL/用户名）会连到一个仓库里任何脚本都不创建的账号上，
+    # 失败信息只有 1045，看不出是配置在指一个不存在的名字。
+    username: ${FEIGE_APP_DB_USER:feige_v2_app}
     password: ${FEIGE_APP_PASSWORD:}
     hikari:
       maximum-pool-size: ${DB_POOL_MAX:20}
@@ -50,7 +57,10 @@ spring:
   rabbitmq:
     host: ${RABBIT_HOST:127.0.0.1}
     port: ${RABBIT_PORT:5672}
-    username: ${RABBIT_USER:feige}
+    # 缺省名与 docker-v2/k8s-v2 实际创建的账号一致（compose 侧用 SPRING_RABBITMQ_USERNAME 覆盖，
+    # 键名还不同：这里是 RABBIT_USER，清单里是 RABBITMQ_USER）。裸跑时若沿用 feige，
+    # 报错只会是"PLAIN login refused: user 'feige'"，看不出这个名字根本没人创建。
+    username: ${RABBIT_USER:feige_v2}
     password: ${RABBITMQ_PASSWORD:}
     # publisher confirm（correlated）：RabbitEventPublisher.send 阻塞等待 broker 确认，
     # nack/超时转可重试 TransportException 交 outbox 退避重投——"已发布"从此等于
@@ -99,6 +109,13 @@ management:
       probes:
         enabled: true          # /actuator/health/liveness + /readiness，K8s 与切换窗口都依赖
       show-details: never
+      group:
+        # readiness 必须显式列出依赖探针：只开 probes 而不写 include 时，该分组只含 readinessState，
+        # 于是 /api/v2/health/ready（以及 k8s 的 readinessProbe）在 MySQL/Redis/Rabbit 全挂时照样报 UP，
+        # 而切换脚本把这条判据当成"可以开写"。分组名与实际注册的指示器同名：db / redis / rabbit。
+        # 加列在这里 = 新增依赖探针时的唯一落点；verify-deploy.ps1 会检查 db 是否仍在名单里。
+        readiness:
+          include: readinessState,db,redis,rabbit
   metrics:
     tags:
       application: ${spring.application.name}
@@ -237,7 +254,11 @@ feige:
       required: ${FEIGE_V2_REQUIRED_CAPABILITIES:}
     release:
       minimum-client-version: ${MIN_CLIENT_VERSION:2.0.0}    # 低于此版本返回 426 CLIENT_UPGRADE_REQUIRED
-      write-frozen: ${V2_WRITE_FROZEN:false}                  # 切换窗口冻结写入的总开关
+      write-frozen: ${V2_WRITE_FROZEN:false}                  # 启动即停写下限（compose / 灾备演练用）
+      # k8s 形态的停写闸门文件：ConfigMap feige-v2-write-gate 以 volume 挂载，kubelet 热同步、不重启 Pod。
+      # 留空 = 不看文件（compose 形态由 nginx 的边缘闸门负责）。配了路径就以它为准，读不到按停写处理。
+      # 缺这一行时 patch ConfigMap 完全静默 —— 见 docs/evidence/VC-171/execution.md 的三段链。
+      write-gate-file: ${FEIGE_V2_WRITE_GATE_FILE:}
 
 springdoc:
   api-docs:

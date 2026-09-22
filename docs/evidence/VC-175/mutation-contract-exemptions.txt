@@ -1,0 +1,8 @@
+检出: P1 改 operationId 把操作挪出封闭清单 ⇒ 正向判据必须红
+检出: P2a 判据其实声明了 X-Client-Version ⇒ 过期豁免必须红
+检出: P2b 判据的 503 改回统一信封 ⇒ 过期豁免必须红
+检出: P3 把 public 登记删掉 ⇒ bearer 那条必须红
+已还原: packages/api-contract/openapi.yaml
+已还原: packages/api-contract/tests/contract.spec.ts
+
+豁免清单鉴别力 4/4 条按期望检出，探针失效/未还原 0 项

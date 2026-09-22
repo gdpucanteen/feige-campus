@@ -1,0 +1,4 @@
+检出: M1-闸门读不到时放行 -> WriteGateTest 转红 [Tests run: 6, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.324 s <<< FAILURE! -- in com.feige.v2.web.security.WriteGateTest]
+已还原: C:\Users\Admin\AppData\Local\Temp\fg-L8\server-v2\feige-web\src\main\java\com\feige\v2\web\security\WriteGate.java sha256=fd4622971d653862
+
+变异 1/1 条被检出，探针失效/未还原 0 项

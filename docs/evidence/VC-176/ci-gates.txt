@@ -1,0 +1,13 @@
+[assert-v2-only] mode=v2-tree files_scanned=981 hits=4 exempted=7
+  V1_ROUTE: 4
+  ✗ V1_ROUTE scripts/v2/v1-blast-radius.mjs:165  '@GetMapping("/v1/content/list")\n@PostMapping("/v1/content/publish")\n');
+  ✗ V1_ROUTE scripts/v2/v1-blast-radius.mjs:167  '@RequestMapping("/v1/ai")\n');
+  ✗ V1_ROUTE scripts/v2/v1-blast-radius.mjs:168  put(root, 'apps/mini-program/src/api/content.ts', "request('/v1/content/list')\n");
+  ✗ V1_ROUTE scripts/v2/v1-blast-radius.mjs:169  put(root, 'apps/admin/src/api/legacy.ts', "http.get('/v1/admin/users')\n");
+[assert-v2-only] 失败：V2 交付面被污染，禁止合并
+assert-v2-only EXIT=1
+[check-schema-catalog] {"migrations":23,"tables":110,"catalogRows":109,"tenantOwned":78,"global":27,"userOwned":3,"readModel":1,"appendOnly":18,"problems":0}
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+check-schema-catalog EXIT=0
+[check-contract-sync] 异常：无法解析 YAML：请先在仓库根执行 pnpm install（yaml 由 packages/api-contract 提供）
+check-contract-sync EXIT=1
