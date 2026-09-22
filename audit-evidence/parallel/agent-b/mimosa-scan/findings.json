@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "mimosa-security-scan-findings/v1",
+  "scanId": "scan-2026-09-22T19-21-03.653Z-b4d5d0dc77f4",
+  "verdictEffect": "none",
+  "findings": [
+    {
+      "findingId": "finding:a106cccb7f0d78f58fa1218a",
+      "occurrenceId": "occurrence:b2fbe368009b0d89f25599ee",
+      "identity": {
+        "publicClass": "weak-crypto",
+        "anchor": "sha256:d98ebabe374c45aa6a39ba461a45c8ec3f622032a106cccb7f0d78f58fa1218a",
+        "instance": "sha256:2cd20a2f7d29511724ce3e1b8096f7545b776872b2fbe368009b0d89f25599ee"
+      },
+      "kind": "static",
+      "severity": "high",
+      "title": "弱加密算法",
+      "message": "MD5 等弱哈希存在实用碰撞攻击，不能提供可靠完整性保护",
+      "cwe": [
+        "CWE-328"
+      ],
+      "advisory": false,
+      "evidenceState": "static-finding",
+      "verdictEffect": "none",
+      "location": {
+        "path": "server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/channel/TianqueCodec.java",
+        "line": 168,
+        "endLine": 168
+      },
+      "proofGaps": []
+    },
+    {
+      "findingId": "finding:9caa1f0ebab868d1dfe8dd82",
+      "occurrenceId": "occurrence:4dd4ecc56d9b1d637bad1804",
+      "identity": {
+        "publicClass": "weak-crypto",
+        "anchor": "sha256:ace4fdcb2321ac5cdc477ffcb701dbdd021e29269caa1f0ebab868d1dfe8dd82",
+        "instance": "sha256:42aae9144808797c6c5ceb7aafd56ef8e82753554dd4ecc56d9b1d637bad1804"
+      },
+      "kind": "static",
+      "severity": "high",
+      "title": "弱加密算法",
+      "message": "用了已被攻破的弱算法（MD5/SHA1/DES/ECB），保护无效",
+      "cwe": [
+        "CWE-327"
+      ],
+      "advisory": false,
+      "evidenceState": "static-finding",
+      "verdictEffect": "none",
+      "location": {
+        "path": "server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/security/Totp.java",
+        "line": 111,
+        "endLine": 111
+      },
+      "proofGaps": []
+    }
+  ],
+  "totals": {
+    "high": 2,
+    "medium": 0,
+    "low": 0,
+    "info": 0,
+    "businessLogic": 0
+  }
+}

@@ -63,12 +63,12 @@
         <div style="display:flex;gap:16px;margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.15)">
           <div v-if="data.showHumidity" style="display:flex;flex-direction:column;align-items:center;flex:1">
             <span style="font-size:20px">💧</span>
-            <span style="font-size:11px;color:rgba(255,255,255,0.7);margin-top:2px">湿度</span>
+            <span style="font-size:11px;color:rgba(255,255,255,0.7);margin-top:2px">{{ t('admin.pageBuilder.blocks.samples.humidity') }}</span>
             <span style="font-size:14px;color:#fff;font-weight:600">{{ data.humidity }}</span>
           </div>
           <div v-if="data.showWind" style="display:flex;flex-direction:column;align-items:center;flex:1">
             <span style="font-size:20px">🌬️</span>
-            <span style="font-size:11px;color:rgba(255,255,255,0.7);margin-top:2px">风力</span>
+            <span style="font-size:11px;color:rgba(255,255,255,0.7);margin-top:2px">{{ t('admin.pageBuilder.blocks.samples.windForce') }}</span>
             <span style="font-size:14px;color:#fff;font-weight:600">{{ data.windSpeed }}</span>
           </div>
         </div>
@@ -82,7 +82,9 @@ import { computed } from 'vue'
 import type { TableRecord } from '@/api'
 import { computeWeatherStyle } from '@feige/page-renderer-schema'
 import { toNumber } from './shared'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const weatherStyle = computed(() => computeWeatherStyle(props.data, 'admin'))

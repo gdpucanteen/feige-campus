@@ -164,7 +164,8 @@ const loadMore = () => {
 
 const formatDate = (dateStr: string) => {
   if (!dateStr) return '无截止时间'
-  const d = new Date(dateStr)
+  // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+  const d = new Date(dateStr.replace(' ', 'T'))
   return `${d.getMonth() + 1}月${d.getDate()}日`
 }
 

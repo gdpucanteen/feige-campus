@@ -3144,7 +3144,8 @@ components:
         PAYMENT_CALLBACK_SIGNATURE_INVALID, PAYMENT_CALLBACK_AMOUNT_MISMATCH,
         PAYMENT_CALLBACK_MERCHANT_MISMATCH, PAYMENT_CALLBACK_UNKNOWN_ORDER,
         PAYMENT_STATE_TRANSITION_DENIED, REFUND_EXCEEDS_PAID, REFUND_ALREADY_FINAL,
-        WITHDRAW_INSUFFICIENT_BALANCE, LEDGER_IMBALANCE, LEDGER_ENTRY_DUPLICATE,
+        WITHDRAW_INSUFFICIENT_BALANCE, NOTIFICATION_CHANNEL_UNAVAILABLE,
+        LEDGER_IMBALANCE, LEDGER_ENTRY_DUPLICATE,
         LEDGER_INSUFFICIENT_BALANCE, LEDGER_ACCOUNT_FROZEN, SETTLEMENT_ALREADY_DONE,
         SETTLEMENT_NOT_ELIGIBLE, RECONCILIATION_DIFFERENCE, TRADE_STATE_TRANSITION_DENIED,
         TRADE_ALREADY_SHIPPED, TRADE_ALREADY_COMPLETED, TRADE_ESCROW_NOT_RELEASED,
@@ -4760,6 +4761,14 @@ components:
         ratingId: { $ref: '#/components/schemas/UuidV7' }
         verdict: { type: string, enum: [UPHELD, REMOVED, EDITED] }
         reason: { type: string, minLength: 2, maxLength: 500 }
+        newComment:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: >-
+            改写后的评价正文：仅 verdict=EDITED 时必填（缺失或空白服务端按 400 拒绝）；
+            改写走管理审计（动作码 RATING_EDIT），原文不再回显、也不落审计。
+            上限 1000 与评价域提交校验同源（course_rating.comment 为密文列，域层按字符数约束）。
     Feedback:
       type: object
       required: [id, state, createdAt]
@@ -4934,6 +4943,7 @@ x-error-catalog:
   - { code: REFUND_EXCEEDS_PAID, number: 50008, httpStatus: 409, retryable: false, message: 退款金额超过可退余额 }
   - { code: REFUND_ALREADY_FINAL, number: 50009, httpStatus: 409, retryable: false, message: 退款已到达终态 }
   - { code: WITHDRAW_INSUFFICIENT_BALANCE, number: 50010, httpStatus: 409, retryable: false, message: 可提现余额不足 }
+  - { code: NOTIFICATION_CHANNEL_UNAVAILABLE, number: 50011, httpStatus: 503, retryable: true, message: 通知渠道暂不可用 }
   - { code: LEDGER_IMBALANCE, number: 55001, httpStatus: 500, retryable: false, message: 账本借贷不平 }
   - { code: LEDGER_ENTRY_DUPLICATE, number: 55002, httpStatus: 409, retryable: false, message: 账本分录重复提交 }
   - { code: LEDGER_INSUFFICIENT_BALANCE, number: 55003, httpStatus: 409, retryable: false, message: 账户余额不足 }

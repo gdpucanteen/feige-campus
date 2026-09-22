@@ -1,5 +1,6 @@
 package com.feige.v2.identity.application;
 
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,6 +53,9 @@ import com.feige.v2.kernel.time.TimeProvider;
  * </ol>
  */
 public class IdentityApplicationService {
+
+    /** 临时密码的随机源：SecureRandom 线程安全，可被并发的管理端重置共享。 */
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final AccountRepository accounts;
     private final CredentialRepository credentials;
@@ -396,6 +400,115 @@ public class IdentityApplicationService {
         public RevokeSessionsCommand {
             Objects.requireNonNull(accountId, "accountId");
             DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "吊销会话原因");
+        }
+    }
+
+    /**
+     * 管理员重置目标账号的登录凭据（契约 {@code POST /admin/users} 的 {@code RESET_CREDENTIAL}）。
+     *
+     * <p>与 {@link #changePassword} 的分工是刻意的：那条要求 {@code currentPassword}（本人自助），
+     * 本条服务"用户被锁在账号外面"的场景——管理员过 MFA 二次因子后，由服务端生成一次性临时密码
+     * 替换旧凭据。三条不变量：
+     * <ol>
+     *   <li><b>临时密码只在返回值里出现一次</b>：调用方（交付层）负责经 SMS 渠道投递一次，
+     *       本类绝不把它写进审计、日志或事件（{@link #audit} 的 reason 只记事实与撤销条数）；</li>
+     *   <li><b>重置不可回滚</b>：旧 {@code passwordDigest} 被覆盖、{@code passwordVersion} 递增
+     *       （存量 access 令牌下次校验即失效）、全部设备会话按 {@link RevocationReason#PASSWORD_ROTATED}
+     *       撤销——调用方投递失败也只能重新发起一次重置，不存在"恢复旧密码"的路径；</li>
+     *   <li><b>临时密码满足与自助改密同一条策略</b>：生成后过 {@link #requireAcceptablePassword}
+     *       （长度边界、含字母与数字、不等于登录名），落库前经 {@link PasswordHasher} 做 BCrypt。</li>
+     * </ol>
+     *
+     * <p>权限与目标定位复用 {@link #requireManagedTarget}：同校管理员可处置本校账号，跨校只放行
+     * 平台管理员；目标不存在 404、对自己下手 403、跨校越权 403（并落 DENIED 审计）。
+     *
+     * @return 携带一次性临时密码的结果；交付层投递完成后即丢弃，不得持久化
+     */
+    public AdminCredentialReset adminResetCredential(ActiveTenant admin, RequestContext ctx,
+                                                     AdminResetCredentialCommand cmd) {
+        Instant now = time.now();
+        adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.CREDENTIAL_RESET, cmd.otpCode());
+        Account target = requireManagedTarget(admin, ctx, cmd.accountId(), "凭据重置",
+                "identity.credential.admin_reset", now);
+        Credential credential = credentials.findByAccountId(target.accountId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标账号缺少登录凭据"));
+        String temporaryPassword = TemporaryPasswords.generate(RANDOM);
+        requireAcceptablePassword(temporaryPassword, credential.identifier());
+        Credential rotated = credentials.update(
+                credential.rotatePassword(hasher.hash(temporaryPassword), admin.actorId(), now),
+                credential.version());
+        // 全部设备会话（不分族）一起撤销：旧 refresh 即使未过期也不再可用；存量 access 令牌由
+        // passwordVersion 递增在下次校验时判死，双保险缺一不可。
+        int revokedSessions = tokenIssuer.revokeAllForAccount(target.accountId(), admin.actorId(),
+                RevocationReason.PASSWORD_ROTATED);
+        audit.allow(admin, "identity.credential.admin_reset", "credential", credential.credentialId().value(),
+                cmd.reason() + "；临时密码已生成（只经短信投递一次，不入审计），撤销会话 " + revokedSessions + " 条",
+                now, ctx.traceId());
+        return new AdminCredentialReset(target.accountId(), target.tenantId(), rotated.credentialId(),
+                rotated.passwordVersion(), temporaryPassword, revokedSessions, now);
+    }
+
+    /** 一次凭据重置的结果：交付层用它组装短信并出回执，临时密码绝不进 HTTP 响应体。 */
+    public record AdminCredentialReset(PublicId accountId,
+                                       long tenantId,
+                                       PublicId credentialId,
+                                       long passwordVersion,
+                                       String temporaryPassword,
+                                       int revokedSessions,
+                                       Instant occurredAt) {
+
+        public AdminCredentialReset {
+            Objects.requireNonNull(accountId, "accountId");
+            Objects.requireNonNull(temporaryPassword, "temporaryPassword");
+        }
+
+        @Override
+        public String toString() {
+            // 临时密码只允许经构造它的调用方流向短信正文：toString 被日志聚合读到时必须是掩码。
+            return "AdminCredentialReset{accountId=" + accountId + ", tenantId=" + tenantId
+                    + ", credentialId=" + credentialId + ", passwordVersion=" + passwordVersion
+                    + ", temporaryPassword=<one-time, withheld>, revokedSessions=" + revokedSessions
+                    + ", occurredAt=" + occurredAt + '}';
+        }
+    }
+
+    /** 重置凭据的命令：理由必填（MFA 是二次因子，不是理由的替代品），与 {@link BanCommand} 同一口径。 */
+    public record AdminResetCredentialCommand(PublicId accountId, String reason, String otpCode) {
+
+        public AdminResetCredentialCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "重置凭据原因");
+        }
+    }
+
+    /** 一次性临时密码生成器：SecureRandom、16 字符、必含大小写与数字（62 字母表 ≈ 95 bit 熵）。 */
+    private static final class TemporaryPasswords {
+
+        private static final String UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        private static final String LOWER = "abcdefghijklmnopqrstuvwxyz";
+        private static final String DIGITS = "0123456789";
+        private static final String ALL = UPPER + LOWER + DIGITS;
+        private static final int LENGTH = 16;
+
+        private TemporaryPasswords() {
+        }
+
+        /** 先保证每类至少一位，其余从全字母表取，最后 Fisher–Yates 洗掉"前三位的类别固定"这一模式。 */
+        static String generate(SecureRandom random) {
+            char[] chosen = new char[LENGTH];
+            chosen[0] = UPPER.charAt(random.nextInt(UPPER.length()));
+            chosen[1] = LOWER.charAt(random.nextInt(LOWER.length()));
+            chosen[2] = DIGITS.charAt(random.nextInt(DIGITS.length()));
+            for (int i = 3; i < LENGTH; i++) {
+                chosen[i] = ALL.charAt(random.nextInt(ALL.length()));
+            }
+            for (int i = LENGTH - 1; i > 0; i--) {
+                int swap = random.nextInt(i + 1);
+                char exchanged = chosen[i];
+                chosen[i] = chosen[swap];
+                chosen[swap] = exchanged;
+            }
+            return new String(chosen);
         }
     }
 

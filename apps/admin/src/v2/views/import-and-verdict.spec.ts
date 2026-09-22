@@ -3,7 +3,7 @@
  *
  * 课程导入是写库动作，所以钉子全在"发出去之前先把形状校验做完"：
  * 行数组非合法 JSON 数组不许发、试算与真导入的文案分开（CSV 503 已随服务端装配摘除：format 只是来源声明，线上载体恒为行数组）。
- * 评价裁决只有隐藏/恢复两条出口，改写按钮必须按住。
+ * 评价裁决三条出口：隐藏/恢复/改写（EDITED 必带 newComment，空正文不发请求）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -180,6 +180,26 @@ describe('评价申诉裁决页（V2）', () => {
     expect(mockAdminApi.moderateRating).not.toHaveBeenCalled()
     expect(mockElMessage.warning).toHaveBeenCalledWith('裁决依据至少 2 个字符（进审计）')
     expect(wrapper.vm.list.phase.value).not.toBe('submitting')
+    wrapper.unmount()
+  })
+
+  it('改写裁决：verdict=EDITED 必带 newComment（trim 后非空才发请求），回执走改写文案', async () => {
+    const wrapper = await mountPage('./ratings/index.vue')
+    wrapper.vm.openVerdict(wrapper.vm.list.rows.value[0], 'EDITED')
+    wrapper.vm.reason = '正文含联系方式，按申诉改写'
+    wrapper.vm.newComment = '   '
+    await wrapper.vm.confirm()
+    expect(mockAdminApi.moderateRating).not.toHaveBeenCalled()
+    expect(wrapper.vm.list.phase.value).not.toBe('submitting')
+
+    mockElMessage.warning.mockClear()
+    wrapper.vm.newComment = '  改写后的正文  '
+    await wrapper.vm.confirm()
+    await flushPromises()
+    expect(mockAdminApi.moderateRating).toHaveBeenCalledWith({
+      ratingId: ID, verdict: 'EDITED', reason: '正文含联系方式，按申诉改写', newComment: '改写后的正文',
+    })
+    expect(wrapper.vm.dialogVisible).toBe(false)
     wrapper.unmount()
   })
 

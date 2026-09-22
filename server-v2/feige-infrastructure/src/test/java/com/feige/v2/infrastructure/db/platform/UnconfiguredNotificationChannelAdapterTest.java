@@ -46,11 +46,14 @@ class UnconfiguredNotificationChannelAdapterTest {
     }
 
     @Test
-    @DisplayName("deliverAll 同样 fail-closed；channel() 回报注册渠道")
+    @DisplayName("deliverAll 同样 fail-closed；channel() 回报注册渠道；externallyWired() 如实自报未接真实渠道")
     void deliverAllAndChannelReporting() {
         assertThat(adapter.channel()).isEqualTo(NotificationDelivery.Channel.PUSH);
         assertThatThrownBy(() -> adapter.deliverAll(java.util.List.of(delivery())))
                 .isInstanceOf(NotificationChannelGateway.ChannelException.class);
+        assertThat(adapter.externallyWired())
+                .as("交付面对不可回滚的一次性投递（重置凭据）靠这一格在触碰状态前先行拒绝，桩必须自报 false")
+                .isFalse();
     }
 
     @Test

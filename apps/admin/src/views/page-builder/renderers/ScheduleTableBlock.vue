@@ -1,7 +1,7 @@
 <template>
   <div :style="frameStyle">
     <div style="display:grid;grid-template-columns:40px repeat(5,1fr);gap:2px;font-size:11px">
-      <div style="background:#f5f5f5;padding:6px 0;text-align:center;font-weight:600">节次</div>
+      <div style="background:#f5f5f5;padding:6px 0;text-align:center;font-weight:600">{{ t('admin.pageBuilder.blocks.samples.schedulePeriod') }}</div>
       <div
         v-for="day in ['一','二','三','四','五']"
         :key="day"
@@ -20,7 +20,9 @@
 import { computed } from 'vue'
 import type { TableRecord } from '@/api'
 import { toNumber } from './shared'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const frameStyle = computed(() => ({

@@ -15,7 +15,7 @@
         <span
           v-if="data.showScore"
           style="font-size:12px;color:#999"
-        >积分: 1000</span>
+        >{{ t('admin.pageBuilder.blocks.points') }}: 1000</span>
         <span
           v-if="data.showLevel"
           style="font-size:12px;color:var(--accent, var(--feige-primary))"

@@ -60,12 +60,6 @@ const GAPS: CapabilityGap[] = [
     evidence: 'IdentityApplicationService#ban（self 谓词）',
   },
   {
-    key: 'POST /api/v2/admin/ratings#EDITED',
-    kind: 'action',
-    notice: '评价正文不可由管理员改写，仅支持隐藏/恢复',
-    evidence: 'V2AdminModerationController#moderateRating',
-  },
-  {
     key: 'POST /api/v2/admin/contents#notifyAuthor',
     kind: 'field',
     notice: 'notifyAuthor 服务端收下但不参与裁决（内容处置不据此发通知），一律按契约缺省 true 发送',

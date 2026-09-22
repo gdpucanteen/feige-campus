@@ -72,7 +72,10 @@ public class DynamicPayConfigManager {
         String mchSerialNo;
         String privateKeyContent;
 
-        if (dbConfig != null && dbConfig.getEnabled() == 1
+        // enabled 列可空(INT DEFAULT 0，无 NOT NULL)，getEnabled()==1 自动拆箱在 NULL 行上抛 NPE —
+        // refresh() 在 @PostConstruct 阶段执行，一条 enabled=NULL 的配置即可阻断应用启动
+        // (与 PayConfigServiceImpl.getActivePayWay 的同类修复同口径)
+        if (dbConfig != null && Integer.valueOf(1).equals(dbConfig.getEnabled())
                 && dbConfig.getMchId() != null && !dbConfig.getMchId().isEmpty()
                 && dbConfig.getApiV3Key() != null && !dbConfig.getApiV3Key().isEmpty()) {
             // 使用数据库配置
@@ -181,7 +184,7 @@ public class DynamicPayConfigManager {
         } catch (Exception e) {
             log.warn("读取随行付配置失败，暂不启用随行付: {}", e.getMessage());
         }
-        if (tianqueConfig != null && tianqueConfig.getEnabled() == 1
+        if (tianqueConfig != null && Integer.valueOf(1).equals(tianqueConfig.getEnabled())
                 && tianqueConfig.getTianqueMerchantKey() != null
                 && !tianqueConfig.getTianqueMerchantKey().isEmpty()) {
             log.info("随行付配置已加载");

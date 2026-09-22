@@ -77,6 +77,19 @@ public record CourseRating(
                 version + 1);
     }
 
+    /**
+     * 管理员改写正文（契约 verdict=EDITED）：只允许对 PUBLISHED 的评价改写——
+     * 隐藏态先恢复再改写，DELETED 是用户自删的终态，改写等于替用户重新发言。
+     * 版本随写递增，与 hide/restore 同一台乐观锁。
+     */
+    public CourseRating withEditedComment(String newComment) {
+        if (!PUBLISHED.equals(state)) {
+            throw new IllegalStateException("只有 PUBLISHED 的评价可以改写正文，当前 " + state);
+        }
+        return new CourseRating(id, tenantId, courseId, accountId, score, newComment, PUBLISHED, createdAt,
+                version + 1);
+    }
+
     public CourseRating deleted() {
         return new CourseRating(id, tenantId, courseId, accountId, score, comment, DELETED, createdAt,
                 version + 1);

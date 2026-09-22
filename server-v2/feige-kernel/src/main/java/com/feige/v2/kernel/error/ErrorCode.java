@@ -74,6 +74,15 @@ public enum ErrorCode {
     PAYMENT_CALLBACK_MERCHANT_MISMATCH(50_005, 400, "支付回调商户号不匹配", false),
     PAYMENT_CALLBACK_UNKNOWN_ORDER(50_006, 400, "支付回调订单不存在", false),
     PAYMENT_STATE_TRANSITION_DENIED(50_007, 409, "支付状态迁移非法", false),
+    /**
+     * 通知渠道已配置但本次投递失败（网络故障/供应商 5xx/熔断打开）。
+     *
+     * <p>与 {@link #CAPABILITY_NOT_CONFIGURED} 的分工：后者是"渠道根本没接"（动作在触碰状态前
+     * 被拒绝），本码是"渠道接着、这次没送出去"——对不可回滚的动作（如管理员重置口令后临时密码
+     * 投递失败），副作用已经发生，必须把"已生效但未送达"如实告诉调用方。retryable=true：
+     * 稍后重新发起（会生成新的一次性材料）是有意义的动作。
+     */
+    NOTIFICATION_CHANNEL_UNAVAILABLE(50_011, 503, "通知渠道暂不可用", true),
     REFUND_EXCEEDS_PAID(50_008, 409, "退款金额超过可退余额", false),
     REFUND_ALREADY_FINAL(50_009, 409, "退款已到达终态", false),
     WITHDRAW_INSUFFICIENT_BALANCE(50_010, 409, "可提现余额不足", false),

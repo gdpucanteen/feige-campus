@@ -516,7 +516,8 @@ const handleLongPress = (msg: ChatMessage & { _recalled?: boolean }) => {
 // AF1: 消息撤回
 const handleRecall = async (msg: ChatMessage & { _recalled?: boolean }) => {
   // 检查时间限制（2分钟内可撤回）
-  const msgTime = new Date(msg.createTime).getTime()
+  // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+  const msgTime = new Date(String(msg.createTime).replace(' ', 'T')).getTime()
   if (Date.now() - msgTime > 120000) {
     Taro.showToast({ title: t('超过2分钟无法撤回'), icon: 'none' })
     return
@@ -892,15 +893,17 @@ const shouldShowTime = (index: number): boolean => {
   if (index === 0) return true
   const prev = messageList.value[index - 1]
   const curr = messageList.value[index]
-  const prevTime = new Date(prev.createTime).getTime()
-  const currTime = new Date(curr.createTime).getTime()
+  // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+  const prevTime = new Date(String(prev.createTime).replace(' ', 'T')).getTime()
+  const currTime = new Date(String(curr.createTime).replace(' ', 'T')).getTime()
   return currTime - prevTime > 5 * 60 * 1000
 }
 
 /** 格式化时间显示 */
 const formatTime = (timeStr: string): string => {
   if (!timeStr) return ''
-  const old = new Date(timeStr)
+  // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+  const old = new Date(timeStr.replace(' ', 'T'))
   if (isNaN(old.getTime())) return ''
   const now = new Date()
   const h = old.getHours()

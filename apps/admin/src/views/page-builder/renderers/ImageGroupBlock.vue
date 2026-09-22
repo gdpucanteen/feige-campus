@@ -19,7 +19,7 @@
           v-else
           style="display:flex;align-items:center;justify-content:center;height:100%;color:#ccc;font-size:12px"
         >
-          图片{{ i+1 }}
+          {{ t('admin.pageBuilder.blocks.image') }}{{ i+1 }}
         </div>
       </div>
     </div>
@@ -48,6 +48,9 @@ import { computed } from 'vue'
 import type { TableRecord } from '@/api'
 import { computeImageGroupGridStyle } from '@feige/page-renderer-schema'
 import { toNumber, parseJson } from './shared'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 

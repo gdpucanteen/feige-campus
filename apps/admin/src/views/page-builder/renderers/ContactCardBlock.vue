@@ -25,7 +25,7 @@
     </div>
     <div v-if="data.showCallButton" style="margin-top:16px">
       <button style="width:100%;padding:10px;border:none;border-radius:8px;background:rgba(255,255,255,0.2);color:#fff;font-size:14px;font-weight:600;cursor:pointer;backdrop-filter:blur(4px)">
-        📞 拨打电话
+        📞 {{ t('admin.pageBuilder.blocks.samples.callPhone') }}
       </button>
     </div>
   </div>
@@ -35,7 +35,9 @@
 import { computed } from 'vue'
 import type { TableRecord } from '@/api'
 import { toNumber } from './shared'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const cardStyle = computed(() => ({

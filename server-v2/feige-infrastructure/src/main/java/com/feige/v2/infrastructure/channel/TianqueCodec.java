@@ -86,6 +86,10 @@ public final class TianqueCodec {
     /**
      * V1 协议签名：key 字典序 {@code k=v&} 连接 + {@code key=merchantKey}，MD5 大写十六进制。
      * 空值参数不参与；对返回的请求体 Map 重算必须得到相同结果（签名输入不含 sign 自身）。
+     *
+     * <p><b>MD5 为天阙渠道协议强制</b>（V1 规范的 sign 算法，不是本系统的加密选型）——
+     * 安全扫描按 CWE-327/328 报弱哈希属协议受限的已评审接受项，勿"顺手升级"：
+     * 换算法等于让全部天阙商户验签失败；升级须由渠道方发版并双方同步切换。
      */
     public static String sign(Map<String, String> params, String merchantKey) {
         Objects.requireNonNull(merchantKey, "merchantKey");

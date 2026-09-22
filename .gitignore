@@ -111,3 +111,4 @@ i18n-check.cjs
 .env.development
 .env.production
 .mvn-settings-local.xml
+apps/admin/tsconfig.tsbuildinfo

@@ -8,10 +8,10 @@
       >
         <div style="height:90px;background:#f5f5f5;display:flex;align-items:center;justify-content:center;font-size:24px">📦</div>
         <div style="padding:8px">
-          <div style="font-size:13px;font-weight:600">二手商品 {{ i }}</div>
+          <div style="font-size:13px;font-weight:600">{{ t('admin.pageBuilder.blocks.samples.secondhandItem') }} {{ i }}</div>
           <div style="display:flex;justify-content:space-between;margin-top:4px">
             <span style="font-size:14px;color:#ff4d4f;font-weight:bold">¥{{ i * 29 }}</span>
-            <span style="font-size:11px;color:#999">卖家{{ i }}</span>
+            <span style="font-size:11px;color:#999">{{ t('admin.pageBuilder.blocks.samples.seller') }}{{ i }}</span>
           </div>
         </div>
       </div>
@@ -23,7 +23,9 @@
 import { computed } from 'vue'
 import type { TableRecord } from '@/api'
 import { toNumber } from './shared'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const gridStyle = computed(() => ({

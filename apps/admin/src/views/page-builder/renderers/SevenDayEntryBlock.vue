@@ -1,8 +1,8 @@
 <template>
   <div :style="frameStyle">
     <div style="font-size:48px;margin-bottom:8px">💕</div>
-    <div style="font-size:18px;font-weight:700;color:#333">{{ data.title || '七日情侣' }}</div>
-    <div style="font-size:13px;color:#999;margin-top:4px">{{ data.desc || '匹配你的专属缘分' }}</div>
+    <div style="font-size:18px;font-weight:700;color:#333">{{ data.title || t('admin.pageBuilder.blocks.samples.sevenDayTitle') }}</div>
+    <div style="font-size:13px;color:#999;margin-top:4px">{{ data.desc || t('admin.pageBuilder.blocks.samples.sevenDayDesc') }}</div>
     <div :style="ctaStyle">
       {{ t('立即匹配') }} →
     </div>

@@ -101,6 +101,8 @@ public final class AdminAuditService {
         ACCOUNT_ENABLE(false),
         /** 管理员吊销某账号的全部设备会话 */
         ACCOUNT_SESSIONS_REVOKE(false),
+        /** 管理员重置账号登录凭据（一次性临时密码经短信投递，响应不含口令） */
+        ACCOUNT_CREDENTIAL_RESET(false),
         /** 授予版主角色 */
         MODERATOR_GRANT(false),
         /** 回收版主角色 */
@@ -151,6 +153,8 @@ public final class AdminAuditService {
         MODERATION_REJECT(false),
         /** 人工审核升级到上一级 */
         MODERATION_ESCALATE(false),
+        /** 管理员改写评价正文（verdict=EDITED；审计只记"已改写"，原文与改写稿都不落审计——PII） */
+        RATING_EDIT(false),
         /** 页面模板下线（线上 release 终止 + 模板归档，产物由渲染 worker 回收） */
         PAGE_OFFLINE(false),
         /** 新建板块 */

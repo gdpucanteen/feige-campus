@@ -173,6 +173,23 @@ export async function initLocaleModules(): Promise<void> {
 // ============ I18N-003: 登录时同步语言偏好到后端 ============
 
 /**
+ * Mini 端 feige-auth 存储中的 accessToken/refreshToken 是 hex 编码后的混淆值
+ * （apps/mini-program/src/stores/auth.ts encodeToken）。此处与
+ * services/api/auth-di.ts 的 _decodeHex 保持同一实现，恢复原始 token。
+ */
+function decodeHexToken(encoded: string): string {
+  try {
+    let result = ''
+    for (let i = 0; i < encoded.length; i += 2) {
+      result += String.fromCharCode(parseInt(encoded.slice(i, i + 2), 16))
+    }
+    return result
+  } catch {
+    return encoded
+  }
+}
+
+/**
  * 将语言偏好同步到后端 user 配置
  * 在登录成功后或切换语言时调用
  */
@@ -195,7 +212,10 @@ export async function syncLocaleToBackend(locale: string): Promise<void> {
         const authData = Taro.getStorageSync('feige-auth')
         if (authData) {
           const parsed = JSON.parse(authData)
-          token = parsed.accessToken
+          // Bug修复: 存储层持久化的是 hex 编码后的 token（见 apps/mini-program/src/stores/auth.ts
+          // 的 encodeToken F8 编码层，services/api/auth-di.ts 降级读取同样先 _decodeHex），
+          // 直接把编码值放进 Authorization 会得到 401，语言偏好因此从未同步成功。
+          token = parsed.accessToken ? decodeHexToken(parsed.accessToken) : null
         }
         // 使用 Taro 编译时注入的环境变量获取 BASE_URL，不直接依赖 core.ts
         baseUrl = process.env.TARO_APP_API || ''

@@ -15,7 +15,7 @@
       <el-tag
         size="small"
         type="success"
-      >已发布</el-tag>
+      >{{ t('admin.pageBuilder.statePublished') }}</el-tag>
       <span class="pb-preview__spacer" />
       <el-radio-group
         :model-value="canvasWidth"

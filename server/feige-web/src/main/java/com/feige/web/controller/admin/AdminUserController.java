@@ -81,7 +81,10 @@ public class AdminUserController {
                         com.feige.common.result.ErrorCode.FORBIDDEN, "无权操作其他学校的用户");
             }
         }
-        int prevState = user.getUserState();
+        // 收尾14同款防御: userState 为 Integer 且 bbs_user.userState 列可空（DEFAULT 0），
+        // DB 存 NULL 时拆箱抛 NPE（500），封禁/解封操作被中断 — 与 AuthController 的 userState
+        // 判空口径一致：null 视为 0(正常)
+        int prevState = user.getUserState() != null ? user.getUserState() : 0;
         // 修复: 使用原子UPDATE只更新目标字段，避免read-modify-write并发覆盖
         userService.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
                 .eq(User::getUserId, userId)

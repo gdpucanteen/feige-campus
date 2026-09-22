@@ -265,6 +265,89 @@ class RatingAndQuestionBankTest {
                 .isEqualTo(ErrorCode.ACCESS_DENIED);
     }
 
+    // ------------------------------------------------------------------ 管理员改写（verdict=EDITED）
+
+    @Test
+    @DisplayName("管理员改写正文：PUBLISHED 可改，state 不变、version 递增，聚合不因正文波动")
+    void adminEditsCommentOfPublishedRating() {
+        service.submitRating(student(authorOne), courseId, new BigDecimal("4.0"), "旧正文（含手机号）");
+        PublicId ratingId = ratings.rows.get(0).rating().id();
+        long countBefore = stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
+                RatingApplicationService.METRIC_RATING_COUNT);
+
+        CourseRating edited = service.editCommentByAdmin(ratingId, admin, "正文含联系方式，按申诉改写",
+                "改写后的正文");
+
+        assertThat(edited.comment()).isEqualTo("改写后的正文");
+        assertThat(edited.state()).as("改写不改状态：还是 PUBLISHED").isEqualTo(CourseRating.PUBLISHED);
+        assertThat(edited.version()).isEqualTo(2L);
+        assertThat(ratings.rows.get(0).rating().comment()).isEqualTo("改写后的正文");
+        // 聚合只从评分派生：改写不动 score，读模型就没有可重算的东西
+        assertThat(stats.value(V2PlatformTestFakes.SCHOOL_A, "COURSE", courseId,
+                RatingApplicationService.METRIC_RATING_COUNT)).isEqualTo(countBefore);
+    }
+
+    @Test
+    @DisplayName("越校改写被拒（TENANT_MISMATCH），原文不动")
+    void crossSchoolEditIsDenied() {
+        service.submitRating(student(authorOne), courseId, new BigDecimal("4.0"), "他校评价");
+        PublicId ratingId = ratings.rows.get(0).rating().id();
+        ActiveTenant otherSchoolAdmin = new ActiveTenant(V2PlatformTestFakes.id(), V2PlatformTestFakes.SCHOOL_B,
+                V2PlatformTestFakes.SCHOOL_B, ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+
+        assertThatThrownBy(() -> service.editCommentByAdmin(ratingId, otherSchoolAdmin, "跨校改写", "新正文"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+        assertThat(ratings.rows.get(0).rating().comment()).isEqualTo("他校评价");
+    }
+
+    @Test
+    @DisplayName("不存在的评价 → RESOURCE_NOT_FOUND")
+    void editingMissingRatingIsNotFound() {
+        assertThatThrownBy(() -> service.editCommentByAdmin(V2PlatformTestFakes.id(), admin, "改写", "新正文"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("隐藏态不可改写（CONFLICT：先恢复再改写）；已删除是终态同样拒绝")
+    void editingHiddenOrDeletedRatingIsConflict() {
+        service.submitRating(student(authorOne), courseId, new BigDecimal("4.0"), "待改写");
+        PublicId ratingId = ratings.rows.get(0).rating().id();
+
+        service.hideRating(ratingId, admin, "先隐藏");
+        assertThatThrownBy(() -> service.editCommentByAdmin(ratingId, admin, "隐藏态改写", "新正文"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        service.restoreRating(ratingId, admin);
+        service.deleteOwnRating(student(authorOne), ratingId);
+        assertThatThrownBy(() -> service.editCommentByAdmin(ratingId, admin, "删除态改写", "新正文"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("newComment 缺失/空白 → VALIDATION_FAILED，写库零调用")
+    void editingWithBlankCommentIsRejected() {
+        service.submitRating(student(authorOne), courseId, new BigDecimal("4.0"), "原正文");
+        PublicId ratingId = ratings.rows.get(0).rating().id();
+
+        assertThatThrownBy(() -> service.editCommentByAdmin(ratingId, admin, "改写", "   "))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThatThrownBy(() -> service.editCommentByAdmin(ratingId, admin, "改写", null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(ratings.rows.get(0).rating().comment()).isEqualTo("原正文");
+    }
+
     // ------------------------------------------------------------------ 题库
 
     @Test

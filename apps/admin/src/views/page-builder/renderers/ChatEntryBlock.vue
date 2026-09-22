@@ -5,10 +5,10 @@
     </div>
     <div style="flex:1">
       <div style="display:flex;justify-content:space-between;align-items:center">
-        <span style="font-size:14px;font-weight:600">私信</span>
+        <span style="font-size:14px;font-weight:600">{{ t('admin.pageBuilder.blocks.samples.chatTitle') }}</span>
         <el-badge v-if="data.unreadCount" :value="data.unreadCount" type="danger" />
       </div>
-      <div style="font-size:12px;color:#999;margin-top:2px">{{ data.previewText || '暂无新消息' }}</div>
+      <div style="font-size:12px;color:#999;margin-top:2px">{{ data.previewText || t('admin.pageBuilder.blocks.samples.chatNoMessage') }}</div>
     </div>
   </div>
 </template>
@@ -17,7 +17,9 @@
 import { computed } from 'vue'
 import type { TableRecord } from '@/api'
 import { toNumber } from './shared'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const frameStyle = computed(() => ({

@@ -155,7 +155,8 @@ const lastMessageText = (item: { messageType?: number; messageContent?: string }
 
 const formatTime = (timeStr: string): string => {
   if (!timeStr) return ''
-  const old = new Date(timeStr)
+  // iOS Date 解析需要 T 分隔（兼容后端 "yyyy-MM-dd HH:mm:ss" 格式）
+  const old = new Date(timeStr.replace(' ', 'T'))
   if (isNaN(old.getTime())) return ''
   const now = new Date()
   const h = old.getHours()
