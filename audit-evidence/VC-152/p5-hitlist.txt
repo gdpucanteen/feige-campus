@@ -1,0 +1,85 @@
+[P-5] 运行时间戳: 2026-09-20T19:55:40.452Z
+[P-5] 分母: *Repository.java 55 个 / dsl.update( 调用点 69 处
+[P-5] 带守卫（版本/状态/余额链/attempts 锚）: 44 处
+[P-5] FOR UPDATE / SKIP LOCKED 落点 5 处:
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqIdempotentCommandRepository.java:135
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqIdempotentCommandRepository.java:193
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepository.java:42
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepository.java:203
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqDurableJobRepository.java:38
+[P-5] 无显式守卫的 UPDATE 命中 25 处（逐条定性，命中≠缺陷）:
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqIdempotentCommandRepository.java:113
+     SET: dsl.update(CLAIMS) ⏎                 .set(RESULT_ID, UuidBytes.toBytes(resultId.uuid())) ⏎                 .set(COMPLETED_AT, utc(completedAt))
+     WHERE: .where(SCOPED_KEY.eq(requireKey(scopedKey)))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqReservationRepository.java:139
+     SET: dsl.update(RESERVATIONS) ⏎                 .set(STATE, STATE_RELEASED) ⏎                 .set(RELEASED_AT, utc(now))
+     WHERE: .where(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))                 .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))                 .and(STATE.eq(STATE_ACTIVE))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/commerce/JooqReservationRepository.java:172
+     SET: dsl.update(RESERVATIONS) ⏎                 .set(STATE, STATE_CONSUMED) ⏎                 .set(UPDATED_AT, utc(time.now()))
+     WHERE: .where(LISTING_ID.eq(UuidBytes.toBytes(listingId.uuid())))                 .and(ORDER_ID.eq(UuidBytes.toBytes(orderId.uuid())))                 .and(STATE.eq(STATE_ACTIVE))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/content/JooqContentIdempotentCommandRepository.java:112
+     SET: dsl.update(RECORD) ⏎                 .set(SNAPSHOT, cipher.encrypt(resultRef, aad(key))) ⏎                 .where(SCOPED_KEY.eq(key))
+     WHERE: .where(SCOPED_KEY.eq(key))                 .and(SNAPSHOT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/content/JooqShareGrantRepository.java:113
+     SET: dsl.update(GRANT) ⏎                 .set(REVOKED_AT, utc(revoked.revokedAt())) ⏎                 .where(GRANT_ID.eq(bytes(grantId)))
+     WHERE: .where(GRANT_ID.eq(bytes(grantId)))                 .and(REVOKED_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/content/JooqShareGrantRepository.java:130
+     SET: dsl.update(GRANT) ⏎                 .set(REVOKED_AT, utc(time.now())) ⏎                 .where(CONTENT_ID.eq(bytes(contentId)))
+     WHERE: .where(CONTENT_ID.eq(bytes(contentId)))                 .and(REVOKED_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/identity/JooqCredentialRepository.java:226
+     SET: dsl.update(CREDENTIAL) ⏎                 .set(LAST_USED_AT, utc(usedAt)) ⏎                 .where(ID.eq(UuidBytes.toBytes(credentialId.uuid())))
+     WHERE: .where(ID.eq(UuidBytes.toBytes(credentialId.uuid())))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/JooqDeadLetterRepository.java:98
+     SET: dsl.update(DEAD_LETTER) ⏎                 .set(STATE, entry.state().name()) ⏎                 .set(REPLAYED_AT, entry.replayedAt() == null ? null : utc(entry.replayedAt()));
+     WHERE: .where(ID.eq(rowId(entry.id()))                         .and(STATE.eq(stateForVersion(expectedVersion).name())))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqCallbackInboxRepository.java:162
+     SET: dsl.update(INBOX) ⏎                 .set(PROCESS_STATE, processState(inbox.disposition())) ⏎                 .set(NOTE, truncate(inbox.note(), 256))
+     WHERE: .where(ID.eq(UuidBytes.toBytes(inbox.receiptId().uuid())))                 // 只有仍是 PENDING（RECEIVED）的收件能被判定：并发回调只有一方写结论。                 .and(PROCESS_STATE.eq(processState(CallbackInbox.Disposition.PENDING)))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqIdempotentCommandRepository.java:167
+     SET: dsl.update(RECORD) ⏎                 .set(SNAPSHOT, cipher.encrypt(resultRef, aad(scopedKey, "result"))) ⏎                 .set(COMPLETED_AT, utc(now))
+     WHERE: .where(SCOPED_KEY.eq(scopedKey))                 .and(COMPLETED_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepository.java:147
+     SET: dsl.update(JOB) ⏎                 .set(STATE, "SUCCEEDED") ⏎                 .set(FINISHED_AT, utc(finishedAt))
+     WHERE: .where(ID.eq(UuidBytes.toBytes(jobId.uuid())))                 .and(JOB_TYPE.in(MONEY_JOB_TYPES))                 .and(STATE.in(OPEN_STATES))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/money/JooqMoneyDurableJobRepository.java:218
+     SET: dsl.update(JOB) ⏎                     .set(STATE, "RUNNING") ⏎                     .set(LEASE_OWNER, workerId)
+     WHERE: .where(ID.eq(row.get(ID)))                     .and(claimableState(now))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqAdminExportJobRepository.java:119
+     SET: dsl.update(EXPORT_JOB) ⏎                 .set(ROW_COUNT, job.rowCount()) ⏎                 .set(STATE, job.state())
+     WHERE: .where(ID.eq(bytes(job.id())))                 .and(job.tenantId() == null ? TENANT_ID.isNull() : TENANT_ID.eq(job.tenantId()))                 .and(STATE.eq(expectedState))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqInboxRepository.java:127
+     SET: dsl.update(INBOX) ⏎                 .set(STATE, event.state().name()) ⏎                 .set(PROCESSED_AT, utc(event.processedAt()))
+     WHERE: .where(EVENT_ID.eq(event.eventId()))                 .and(CONSUMER_GROUP.eq(event.consumerGroup()))                 // 幂等事实只进不退：PROCESSED 行永不被改写。                 .and(STATE.ne(InboxEvent.State.PROCESSED.name()))                 // 乐观锁锚是 attempts 而不是 first_seen_at：插入时间戳出自仓储的 clock，                 // 模板手里的 now 是更早取的——拿它做 CAS 永远失配（EventDeliveryIT 实证），                 // 结果是 PROCESSED 永远写不进去、每次重投都重跑处
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqPageTemplateRepository.java:269
+     SET: dsl.update(RELEASE) ⏎                 .set(P_STATE, release.state()) ⏎                 .set(P_PUBLISHED_AT, utc(release.publishedAt()))
+     WHERE: .where(P_ID.eq(bytes(release.id())))                 .and(P_TENANT.eq(release.tenantId()))                 .and(P_STATE.eq(expectedState))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqPageTemplateRepository.java:324
+     SET: dsl.update(RELEASE) ⏎                 .set(P_STATE, PageModel.Release.ROLLED_BACK) ⏎                 .where(P_ID.eq(bytes(supersededReleaseId)))
+     WHERE: .where(P_ID.eq(bytes(supersededReleaseId)))                 .and(P_STATE.eq(PageModel.Release.PUBLISHED))
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/platform/JooqScheduleRepository.java:252
+     SET: dsl.update(SESSION) ⏎                 .set(S_SUPERSEDED_AT, utc(at)) ⏎                 .where(S_TENANT.eq(tenantId))
+     WHERE: .where(S_TENANT.eq(tenantId))                 .and(S_TERM.eq(termCode))                 .and(S_SUPERSEDED_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqDirectMessageRepository.java:215
+     SET: dsl.update(MESSAGE) ⏎                 .set(READ_AT, utc(readAt)) ⏎                 .where(CONVERSATION_ID.eq(bytes(conversationId)))
+     WHERE: .where(CONVERSATION_ID.eq(bytes(conversationId)))                 .and(SENDER_ID.ne(bytes(readerId)))                 .and(READ_AT.isNull())                 .and(RECALLED_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqFollowRepository.java:100
+     SET: dsl.update(FOLLOW) ⏎                 .set(REVOKED_AT, (LocalDateTime) null) ⏎                 .where(FOLLOWER_ID.eq(bytes(fact.followerId())))
+     WHERE: .where(FOLLOWER_ID.eq(bytes(fact.followerId())))                 .and(FOLLOWEE_ID.eq(bytes(fact.followeeId())))                 .and(REVOKED_AT.isNotNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqFollowRepository.java:128
+     SET: dsl.update(FOLLOW) ⏎                 .set(REVOKED_AT, utc(updated.revokedAt())) ⏎                 .where(FOLLOWER_ID.eq(bytes(updated.followerId())))
+     WHERE: .where(FOLLOWER_ID.eq(bytes(updated.followerId())))                 .and(FOLLOWEE_ID.eq(bytes(updated.followeeId())))                 .and(REVOKED_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqNotificationRepository.java:173
+     SET: dsl.update(NOTIFICATION) ⏎                 .set(READ_AT, utc(read.readAt())) ⏎                 .where(ID.eq(bytes(notificationId)))
+     WHERE: .where(ID.eq(bytes(notificationId)))                 .and(READ_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqNotificationRepository.java:191
+     SET: dsl.update(NOTIFICATION) ⏎                 .set(READ_AT, utc(readAt)) ⏎                 .where(RECIPIENT_ID.eq(bytes(recipientId)))
+     WHERE: .where(RECIPIENT_ID.eq(bytes(recipientId)))                 .and(TENANT_ID.eq(tenantId))                 .and(READ_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqReactionRepository.java:120
+     SET: dsl.update(REACTION) ⏎                 .set(REVOKED_AT, (LocalDateTime) null) ⏎                 .where(ACCOUNT_ID.eq(bytes(reaction.actorId())))
+     WHERE: .where(ACCOUNT_ID.eq(bytes(reaction.actorId())))                 .and(TARGET_TYPE.eq(reaction.targetType().name()))                 .and(TARGET_ID.eq(bytes(reaction.targetId())))                 .and(KIND.eq(reaction.kind().name()))                 .and(REVOKED_AT.isNotNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqReactionRepository.java:202
+     SET: dsl.update(REACTION) ⏎                 .set(REVOKED_AT, utc(revoked.revokedAt())) ⏎                 .where(ACCOUNT_ID.eq(bytes(actorId)))
+     WHERE: .where(ACCOUNT_ID.eq(bytes(actorId)))                 .and(TARGET_TYPE.eq(targetType.name()))                 .and(TARGET_ID.eq(bytes(targetId)))                 .and(KIND.eq(kind.name()))                 .and(REVOKED_AT.isNull())
+   - server-v2/feige-infrastructure/src/main/java/com/feige/v2/infrastructure/db/social/JooqSocialIdempotentCommandRepository.java:118
+     SET: dsl.update(RECORD) ⏎                 .set(SNAPSHOT, cipher.encrypt(resultRef, aad(key))) ⏎                 .where(SCOPED_KEY.eq(key))
+     WHERE: .where(SCOPED_KEY.eq(key))                 .and(SNAPSHOT.isNull())

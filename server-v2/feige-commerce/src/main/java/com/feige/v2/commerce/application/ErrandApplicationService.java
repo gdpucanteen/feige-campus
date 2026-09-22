@@ -317,8 +317,12 @@ public class ErrandApplicationService {
                 actor.actorId(), order.orderId(), order.campusId(), order.tenantId(), order.requiredRiderTier(),
                 order.distanceMeters(), order.serviceWindowStart(), order.serviceWindowEnd(), now,
                 command.acceptedCountToday()));
-        Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手接单", now);
-        ErrandOrder accepted = order.accept(new ErrandOrder.RiderAcceptance(actor.actorId(), now), eligibility,
+        // 接单时刻必须在资质凭证评估之后取证：凭证窗断言 paidAt ≤ evaluatedAt ≤ at——
+        // 若先取 now 再评估，evaluatedAt 必然晚于 at，真实时钟下接单 100% 被拒（VC-157 实证；
+        // 单测的冻结时钟让两者恒等，掩盖了此序）。
+        Instant at = time.now();
+        Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手接单", at);
+        ErrandOrder accepted = order.accept(new ErrandOrder.RiderAcceptance(actor.actorId(), at), eligibility,
                 rider, order.orderState(), order.version());
         if (!orders.compareAndSet(accepted, ErrandOrderState.PAID, order.version())) {
             // CAS 失败：重新读取，若已被他人抢走就给出准确语义，否则按并发冲突让调用方重试。

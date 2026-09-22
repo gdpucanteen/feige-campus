@@ -1,0 +1,23 @@
+# VC-154 先红实证（red-before-fix）2026-09-21 04:2x +08:00
+# 场景：全量单测（mvn -o -B -ntp clean test，11 模块 reactor）下的负载条件
+# 运行时：Maven 3.9.16 / Java 21.0.11；树 fg-L6-campus（qoder/L6-0921）
+# 结论：ConcurrentRefundTest.concurrentIdenticalSettlementSettlesOnce:164
+#       [恰好一次真实资金移动] 翻红 —— 复现了 §10/§23.5-4 记录的"预存在 flaky"。
+#       单跑 5×5 全绿（见 VC-152 sweep）但全量负载下翻红 ⇒ "单跑稳定"结论被本次运行证伪，
+#       触发 VC-154 的根因分析：MoneyWorld.unitOfWork=Passthrough 无法建模事务隔离与回滚，
+#       并发线程可读到彼此未提交的中间态（REQUESTED 未 SETTLED 的在途结算单）。
+# 以下为 surefire 报告摘录：
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   ConcurrentRefundTest.concurrentIdenticalSettlementSettlesOnce:164 [ǡ��һ����ʵ�ʽ��ƶ�] 
+expected: 1L
+ but was: 0L
+[INFO] 
+[ERROR] Tests run: 62, Failures: 1, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  0.106 s]
+[INFO] feige-kernel ....................................... SUCCESS [  2.579 s]

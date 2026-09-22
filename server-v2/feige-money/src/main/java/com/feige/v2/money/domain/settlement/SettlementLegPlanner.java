@@ -166,9 +166,18 @@ public final class SettlementLegPlanner {
             case VIP_PURCHASE -> new Contra(platform.requireVip(), true);
             case VIP_REFUND -> new Contra(platform.requireVip(), false);
             // 额度购买失败：当场收入冲回（额度侧回补走同科目池，见上面的 quota 分支）。
-            case AI_TOKEN_REFUND -> new Contra(platform.requireRevenue(), false);
+            // AI_TOKEN_REFUND 由 AI 上下文以 payee-only 形态投递（payer=null，payee=用户钱包），
+            // 同 RIDER_EARNING 的翻转约定：声明 increase，payee 分支取 opposite 后即 revenue 出账
+            // （DEBIT）。声明为 decrease 时 payee 分支会生成同向 CREDIT，退款必 LEDGER_IMBALANCE
+            // （与 VC-157 的 RIDER_EARNING 同族，真库/计划器单测双重实证）。
+            case AI_TOKEN_REFUND -> new Contra(platform.requireRevenue(), true);
             // 跑腿与活动资金先挂在担保户，履约完成后再结算出去。
-            case RIDER_EARNING -> new Contra(platform.requireEscrow(), false);
+            // RIDER_EARNING 由交易域以 payee-only 形态投递（payer=null，payee=骑手结算账户），
+            // payee 分支取 opposite 后即 escrow 出账（DEBIT）；声明为 increase 是约定：
+            // 该声明的方向按"payer 侧应用"登记，payee 分支翻转使用。
+            // 真库实证（VC-157）：声明为 false 时 payee 分支对 escrow 生成同向 CREDIT，
+            // DEBIT 0/CREDIT 双倍收益，骑手收益结算必平不了。
+            case RIDER_EARNING -> new Contra(platform.requireEscrow(), true);
             case RIDER_DEBIT -> new Contra(platform.requireEscrow(), true);
             case ACTIVITY_FEE -> new Contra(platform.requireEscrow(), true);
             case ACTIVITY_REFUND -> new Contra(platform.requireEscrow(), false);
