@@ -200,6 +200,7 @@ node audit-evidence/VC-160/mutate-VC-160.mjs --guard-only   # 只走"工作面 +
 node audit-evidence/VC-160/probe-workface-guard.cjs    # 上面那条守卫的五条控制（干净放行 / 脏面拒且不动文件 / 摘掉守卫后红可归因 / 豁免要理由 / 真树未动）。它自己也要求 harness 与门禁干净，未提交会先拒
 node audit-evidence/VC-160/probe-ci-node-deps.cjs      # 逐作业对账"跑 node 脚本之前有没有装过依赖"（VC-162 的判据面，读 `.github/workflows/*.yml` 不 require 任何包）；现跑 `6 个跑 node 的作业｜违例 2 个` ⇒ exit 1 是已知欠账
 node audit-evidence/VC-160/probe-ci-node-deps.cjs --self-test   # 它的五条控制（含"install 排在门禁之后仍须红"）
+node audit-evidence/VC-160/probe-evidence-continuity.cjs # **改过 harness 或门禁之后必跑**：它回答"上一批变异读数还描述得动磁盘上这一版吗"。四面（基线号与门禁 sha 都从证据文件头部现读）：门禁零改动 / 变异表逐字节相同 / 切片自证 / 实跑首末两条变异并与证据逐字比 ⇒ ≈2 分钟、现跑 5 条全 ✔ exit 0。`--skip-rerun` 只跑静态三面，分母行写着"实跑 3 面，F4 未跑"并**返回 exit 1** —— 主动降级不是通过
 node audit-evidence/VC-160/mutate-VC-160.mjs --only=M31,M32,M45   # 分批（按 id 前缀）；`--only=C1,M1,M2` 把别名判据那一趟并给首批。**同一时刻只许一趟**：它会就地改写门禁再还原，并跑会互相踩（踩过一次，现在有 pid 锁拦）
 node audit-evidence/VC-160/assemble-mutation-check.cjs <批次文件...> [--full=<一趟全量>] [--note=<表头一行>]  # 把分批打印拼成 mutation-check.txt：期望集**从探针自己的 id 列表现派生**（并断言编号连续），核对"逐项打印行齐、每批分母未达期望 0、每批自报的'全量 N 条'等于探针现在的条数（上一轮残留的批次文件据此会被拒）、同一枚判据不许有两份正文、产物无 NUL"，任一不成立就抛错不写盘
 node audit-evidence/VC-160/test-assemble-negctl.cjs [批次文件...]  # 上面那把装配量具的 11 条控制（N1–N7、N9、N10、N11 各喂一种糊弄，N8 正向对照）；不给文件名则回扫 %TEMP%/hb*.txt，**跨泳道共用 %TEMP%** ⇒ 一律显式传本轮批次（旧 glob 收来的批次现在会在读入阶段就报"不是本轮探针的读数"，不再拖到 N4 才以一种像用例坏了的形式炸）
@@ -311,3 +312,13 @@ QUERY_PARAM_UNBOUND  QUERY_PARAM_UNRESOLVABLE  QUERY_REGISTRY_MISSING  QUERY_REG
 - 变异 harness 从 72 项重跑到 **89 项（L0 + C1 + M1–M87）**：新增的 17 条反向对照是 M71–M87（15 枚里两枚各有两处 `fail` ⇒ 13 + 2×2），**M1–M70 也在新基线上整批重跑**，没有跟上一轮那 10 批拼接（上一轮跑在 `2b5fee99`，此后门禁自己改了 234 行，而期望失效样本集合是逐条精确断言）。
 - 你们那三刀把人读面改了 `6 增 1 改`（`H 出参值域闸` 那行从"27 枚派生 / 25 登记 / 25 有调用点"变成"28 / 26 / 40"，另加五行细分读数）。稳定性探针按声明放行，声明逐条打在 `gate-3x-stability.txt` 里 —— **这不是判据问题，是提醒**：以后 H 段再改打印面，`--allow-new/--allow-gone` 得有人逐条说，红是预期内的红。
 - 两处**将来会咬到你们**的形状，写在 `execution.md` §二十五：① 装配证据的批次文件现在必须自报与探针一致的"全量 N 条"，跨轮混批会被拒；② `EMIT_MODE_WRONG` 那条样本仍靠 `requireEmitted`/`emitOrOmit` 两个函数名当锚点，H 段若要改名或加重载，先想 S77。
+## 12 · 又补了一支"证据保质期"判据：改过 harness 或门禁之后请跑它（2026-09-22，§二十七）
+
+第 9 行那枚守卫管的是"开跑前工作树干净"，管不到另一头：**旧证据今天还描述不描述得动磁盘上这一版**。
+本轮撞见的正是这一格 —— 89 项读数跑在 `4487d61d`，之后 `1a0bf941` 改的恰好是**跑变异的 harness 自己**。
+新探针 `probe-evidence-continuity.cjs`（≈2 分钟）四面：门禁零改动（基线号与门禁 sha **从证据文件头部现读**）/ 变异表在两棵 HEAD 之间逐字节相同 /
+切片自证（改表内首条或末条的一个字符都必须让它变红，否则 F2 是恒真断言）/ 端到端实跑证据里的**第一条与最后一条**变异，逐项行与证据**逐字**比。
+
+对你们的要求只有一句：**并进来新判据、或改了 `H_MUTATIONS`/`G_MUTATIONS` 那两段的正文之后，跑一遍它。**
+它现跑 5 条全 ✔、exit 0（读数 `evidence-continuity.txt`，v22 与 v26 两份输出逐字节相同）。如实两条：中间 85 条没被实跑，
+靠"整张表逐字节相同"兜住（表内任一条被改即红）；以及这一支**也没有地方会自动跑** —— 目前三支配据（第 7 行那支、§十九 那把覆盖度尺、这一支）都是同一个欠法。
