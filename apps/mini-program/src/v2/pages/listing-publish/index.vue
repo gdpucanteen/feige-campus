@@ -148,11 +148,12 @@ function pickAndUploadImages(): void {
   if (uploadingImage.value) return
   const remaining = IMAGE_MAX_COUNT - imagePaths.value.length
   if (remaining <= 0) return
-  Taro.chooseImage({
+  Taro.chooseMedia({
     count: remaining,
+    mediaType: ['image'],
     sizeType: ['compressed'],
     success: (result) => {
-      void uploadImages(result.tempFilePaths as string[])
+      void uploadImages(result.tempFiles.map((file) => file.tempFilePath))
     },
     fail: () => {
       imageError.value = '未选择图片'

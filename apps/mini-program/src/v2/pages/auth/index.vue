@@ -198,8 +198,8 @@ async function chooseAndUploadMaterial(): Promise<void> {
 
   let filePath = ''
   try {
-    const chosen = await Taro.chooseImage({ count: 1 })
-    filePath = chosen.tempFilePaths?.[0] ?? ''
+    const chosen = await Taro.chooseMedia({ count: 1, mediaType: ['image'] })
+    filePath = chosen.tempFiles?.[0]?.tempFilePath ?? ''
   } catch {
     return // 用户取消选图：不是失败，保持当前状态
   }

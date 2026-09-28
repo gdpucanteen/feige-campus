@@ -14,7 +14,7 @@ const { taro, identity, mediaApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
-    chooseImage: vi.fn(),
+    chooseMedia: vi.fn(),
   },
   identity: {
     IDENTITY_PATHS: { me: '/api/v2/auth/me' },
@@ -186,7 +186,7 @@ describe('v2 登录/学生认证页', () => {
 
   it('选图直传成功 → putBytesToUploadUrl 用原 uploadUrl + 字节 + MIME 调用，状态变 done 并播报在审', async () => {
     const bytes = new TextEncoder().encode('student-card').buffer as ArrayBuffer
-    taro.chooseImage.mockResolvedValue({ tempFilePaths: ['wxfile://tmp/card.png'] })
+    taro.chooseMedia.mockResolvedValue({ tempFiles: [{ tempFilePath: 'wxfile://tmp/card.png' }] })
     mediaApi.readFileBytes.mockResolvedValue(bytes)
     mediaApi.putBytesToUploadUrl.mockResolvedValue(undefined)
     const wrapper = await mountPage()
@@ -203,7 +203,7 @@ describe('v2 登录/学生认证页', () => {
 
     await vm.chooseAndUploadMaterial()
     await flushPromises()
-    expect(taro.chooseImage).toHaveBeenCalledWith({ count: 1 })
+    expect(taro.chooseMedia).toHaveBeenCalledWith({ count: 1, mediaType: ['image'] })
     expect(mediaApi.readFileBytes).toHaveBeenCalledWith('wxfile://tmp/card.png')
     expect(mediaApi.putBytesToUploadUrl).toHaveBeenCalledWith('https://oss.example.com/verification-put', bytes, 'image/png')
     expect(vm.materialState).toBe('done')
@@ -212,7 +212,7 @@ describe('v2 登录/学生认证页', () => {
   })
 
   it('直传 403（槽位失效）→ failed 态 + 诚实文案（不伪装成功），不播报"材料已上传"', async () => {
-    taro.chooseImage.mockResolvedValue({ tempFilePaths: ['wxfile://tmp/card.png'] })
+    taro.chooseMedia.mockResolvedValue({ tempFiles: [{ tempFilePath: 'wxfile://tmp/card.png' }] })
     mediaApi.readFileBytes.mockResolvedValue(new ArrayBuffer(4))
     mediaApi.putBytesToUploadUrl.mockRejectedValue(new Error('直传失败（HTTP 403），请重试'))
     const wrapper = await mountPage()
@@ -238,7 +238,7 @@ describe('v2 登录/学生认证页', () => {
   })
 
   it('用户取消选图 → 不算失败，状态保持 idle', async () => {
-    taro.chooseImage.mockRejectedValue({ errMsg: 'chooseImage:fail cancel' })
+    taro.chooseMedia.mockRejectedValue({ errMsg: 'chooseMedia:fail cancel' })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       verification: Record<string, unknown> | null
@@ -354,7 +354,7 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
       uploadUrl: 'https://oss.example.com/reissued-2',
       uploadExpiresAt: '2999-01-01T00:00:00Z',
     })
-    taro.chooseImage.mockResolvedValue({ tempFilePaths: ['wxfile://tmp/card.png'] })
+    taro.chooseMedia.mockResolvedValue({ tempFiles: [{ tempFilePath: 'wxfile://tmp/card.png' }] })
     mediaApi.readFileBytes.mockResolvedValue(new ArrayBuffer(4))
     mediaApi.putBytesToUploadUrl.mockResolvedValue(undefined)
     const wrapper = await mountPage()

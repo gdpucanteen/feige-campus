@@ -17,7 +17,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     showModal: vi.fn(),
     navigateTo: vi.fn(),
     navigateBack: vi.fn(),
-    chooseImage: vi.fn(),
+    chooseMedia: vi.fn(),
   },
   trade: {
     TRADE_PATHS: {

@@ -1,6 +1,6 @@
 /**
  * V2 发帖页用例：草稿保留/恢复闭环 + 学生认证家族错误文案 + 本地校验 +
- * 图片类型真实上传（chooseImage → uploadMediaFile(CONTENT_IMAGE) → mediaIds 进 createContent）。
+ * 图片类型真实上传（chooseMedia → uploadMediaFile(CONTENT_IMAGE) → mediaIds 进 createContent）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -15,7 +15,7 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
-    chooseImage: vi.fn(),
+    chooseMedia: vi.fn(),
   },
   contentApi: { createContent: vi.fn() },
   mediaApi: { uploadMediaFile: vi.fn() },
@@ -166,8 +166,8 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     vm.selectKind('PHOTO')
     await wrapper.vm.$nextTick()
 
-    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
-      success({ tempFilePaths: ['tmp://a.jpg', 'tmp://b.png'] })
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://a.jpg' }, { tempFilePath: 'tmp://b.png' }] })
     })
     mediaApi.uploadMediaFile
       .mockResolvedValueOnce({ id: 'md-1' })
@@ -194,8 +194,8 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     const vm = wrapper.vm as unknown as PublishVm
     vm.selectKind('PHOTO')
 
-    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
-      success({ tempFilePaths: ['tmp://bad.jpg'] })
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://bad.jpg' }] })
     })
     mediaApi.uploadMediaFile.mockRejectedValue(new Error('直传失败（HTTP 500），请重试'))
     vm.choosePublishImages()
@@ -226,7 +226,7 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     wrapper.unmount()
   })
 
-  it('仍在上传时发布被拦截；契约上限 9 张（chooseImage count 收敛，超限不再入列）', async () => {
+  it('仍在上传时发布被拦截；契约上限 9 张（chooseMedia count 收敛，超限不再入列）', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm
     vm.selectKind('PHOTO')
@@ -235,8 +235,8 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     // 挂起上传：uploadMediaFile 不 resolve
     let resolveUpload: (value: { id: string }) => void = () => undefined
     mediaApi.uploadMediaFile.mockImplementation(() => new Promise((resolve) => { resolveUpload = resolve }))
-    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
-      success({ tempFilePaths: ['tmp://slow.jpg'] })
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://slow.jpg' }] })
     })
     vm.choosePublishImages()
     await flushPromises()
@@ -254,8 +254,8 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
   })
 
   it('非图片类型（POST/QUESTION）不出现媒体区，发布不带 mediaIds；切走 PHOTO 即清空未发布图片', async () => {
-    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
-      success({ tempFilePaths: ['tmp://c.jpg'] })
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://c.jpg' }] })
     })
     mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-3' })
     const wrapper = await mountPage()

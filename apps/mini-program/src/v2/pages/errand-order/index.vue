@@ -111,7 +111,7 @@
  *  - 接单广场 = GET /errand/orders/open（本校 OPEN 待接单池，游标分页，items 复用 ErrandOrder）：
  *    任何登录用户可读，但本页复用骑手 tab 的资格闸门（未入驻先去入驻）；
  *  - 骑手 tab 先查骑手资格（/errand/riders/me/eligibility），未入驻/未通过时如实给出去入驻入口；
- *  - 送达凭证 proofMediaIds 必须来自真实上传（chooseImage → /media 直传 → complete），不接受手填 mediaId；
+ *  - 送达凭证 proofMediaIds 必须来自真实上传（chooseMedia → /media 直传 → complete），不接受手填 mediaId；
  *  - 角色与动作可操作性全部来自服务端返回的订单状态（state），客户端不做本地裁决；
  *  - 抢单并发由服务端 CAS 裁决，ERRAND_ALREADY_TAKEN 等稳定码有专门文案；广场接单成功后
  *    把该单从广场移除并提示切到"我接的"查看。
@@ -502,11 +502,12 @@ async function handleCancel(target: ErrandOrder): Promise<void> {
 /** 选图后立即走 /media 三步直传，拿真实 mediaId；失败如实反馈，绝不进入手填兜底。 */
 function handleChooseProof(target: ErrandOrder): void {
   const existing = proofIdsByOrder.value[target.id] ?? []
-  Taro.chooseImage({
+  Taro.chooseMedia({
     count: Math.max(1, PROOF_MAX_COUNT - existing.length),
+    mediaType: ['image'],
     sizeType: ['compressed'],
     success: (result) => {
-      void uploadProofs(target, result.tempFilePaths as string[])
+      void uploadProofs(target, result.tempFiles.map((file) => file.tempFilePath))
     },
     fail: () => setCardFeedback(target.id, false, '未选择图片'),
   })

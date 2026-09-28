@@ -17,7 +17,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     showModal: vi.fn(),
     navigateTo: vi.fn(),
     navigateBack: vi.fn(),
-    chooseImage: vi.fn(),
+    chooseMedia: vi.fn(),
   },
   trade: {
     TRADE_PATHS: { listings: '/api/v2/secondhand/listings' },
@@ -116,8 +116,8 @@ describe('v2 发布二手商品页', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as LpVm
 
-    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
-      success({ tempFilePaths: ['tmp://a.jpg'] })
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://a.jpg' }] })
     })
     vm.pickAndUploadImages()
     await flushPromises()

@@ -17,7 +17,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     showModal: vi.fn(),
     navigateTo: vi.fn(),
     navigateBack: vi.fn(),
-    chooseImage: vi.fn(),
+    chooseMedia: vi.fn(),
   },
   trade: {
     TRADE_PATHS: { errandOrders: '/api/v2/errand/orders' },
@@ -296,7 +296,7 @@ describe('v2 跑腿订单页 · 动作', () => {
     wrapper.unmount()
   })
 
-  it('送达凭证必须真实上传：chooseImage → uploadMediaFile(ERRAND_PROOF) → proofMediaIds；未上传不许送达', async () => {
+  it('送达凭证必须真实上传：chooseMedia → uploadMediaFile(ERRAND_PROOF) → proofMediaIds；未上传不许送达', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility())
     trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-r2', state: 'PICKED_UP' })]))
     mediaApi.uploadMediaFile
@@ -313,8 +313,8 @@ describe('v2 跑腿订单页 · 动作', () => {
     expect(trade.deliverErrandOrder).not.toHaveBeenCalled()
     expect(vm.feedback).toBe('请先上传送达凭证')
 
-    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
-      success({ tempFilePaths: ['tmp://p1.jpg', 'tmp://p2.png'] })
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://p1.jpg' }, { tempFilePath: 'tmp://p2.png' }] })
     })
     vm.handleChooseProof(target)
     await flushPromises()

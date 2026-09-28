@@ -240,11 +240,12 @@ async function load(): Promise<void> {
 
 function pickDoc(type: DocType): void {
   if (uploadingDocType.value !== '') return
-  Taro.chooseImage({
+  Taro.chooseMedia({
     count: 1,
+    mediaType: ['image'],
     sizeType: ['compressed'],
     success: (result) => {
-      const filePath = (result.tempFilePaths as string[])[0]
+      const filePath = result.tempFiles[0]?.tempFilePath
       if (filePath) void uploadDoc(type, filePath)
     },
     fail: () => {

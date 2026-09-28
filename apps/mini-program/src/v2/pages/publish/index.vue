@@ -187,11 +187,12 @@ function choosePublishImages(): void {
   if (mediaUploading.value) return
   const remaining = MAX_MEDIA_COUNT - mediaItems.value.length
   if (remaining <= 0) return
-  Taro.chooseImage({
+  Taro.chooseMedia({
     count: remaining,
+    mediaType: ['image'],
     sizeType: ['compressed'],
     success: (result) => {
-      void uploadImages(result.tempFilePaths as string[])
+      void uploadImages(result.tempFiles.map((file) => file.tempFilePath))
     },
     fail: () => {
       // 用户取消选图：不是失败，不打断表单
