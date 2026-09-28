@@ -1,8 +1,17 @@
 # V2 小程序（Taro weapp/H5）修复执行文档
 
-> ## 执行状态（2026-09-29 06:00 四轮更新：拍板执行完毕，终检全绿）
+> ## 执行状态（2026-09-29 06:20 五轮更新：T2.9 落地，已提交并合并 main）
 >
-> **终检快照（四轮末）**：type-check ✅ / lint ✅ / **34 文件 268 用例全过（含覆盖率阈值）** ✅ / weapp ✅ / H5 ✅ + index.html ✅
+> **T4.8 迁移盘点（下一窗口直接开工用）**：chooseImage 实际有 **5 个调用页**（auth:201 promise 风格 `await Taro.chooseImage({count:1})`；listing-publish:151 / errand-order:505 / rider-onboarding:243 / publish 多处为 callback 风格 `success(res => res.tempFilePaths)`）。迁移要点：① 改 `Taro.chooseMedia({count, mediaType:['image']})`，取 `res.tempFiles.map(f=>f.tempFilePath)`；② 取消检测文案 `chooseImage:fail cancel` → `chooseMedia:fail cancel`；③ spec 面约 20 处（auth 6、publish 的两处 mockImplementation、errand/rider/listing 各自 mock+断言）需同步换 chooseMedia mock 形状；④ 5 页必须同一窗口一次迁完，避免混用两套选图 API。
+>
+> **终检快照（五轮末）**：type-check ✅ / lint ✅ / **34 文件 268 用例全过（含覆盖率阈值）** ✅ / weapp ✅ / H5 ✅ + index.html ✅
+>
+> **五轮新增**：**T2.9 已完成**——secondhand-order 发货/仲裁表单与 errand-order 取件码全部改为按订单 id 的响应式 Map（`shipFormOf/arbFormOf/pickupFormOf`，返回响应式对象以支持 v-model），多卡互串问题消除；两页 spec 类型与用例同步改造，26 用例全绿。已提交 `c92a491a` 并快进 main。
+>
+> **提交记录**：`fea94e63`（基线，569 文件，两工作流全部成果）→ `ccc2020d`（扫描器误报修复）→ `c92a491a`（T2.9）。全部在本地 `codex/errand-v4-fulfillment` 分支，main 已快进到同位；**未推送远端**。
+>
+> **仍开放（全部有书面拍板）**：T6.1 分包 / T6.2 协议下沉 / T6.4 拆大页（另立专项）；T2.12 / T4.8 / T6.9（缓办，方案在正文）；T3.2 telemetry / T4.1 appid / 批次 7（物理外部项）。
+
 >
 > **四轮新增完成（含拍板落地）**：
 > - **T4.6** chat 底部输入栏 safe-area 补底（`env/constant(safe-area-inset-bottom)` 双写回退）

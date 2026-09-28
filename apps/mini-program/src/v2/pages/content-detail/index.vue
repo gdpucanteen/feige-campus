@@ -50,6 +50,7 @@
               class="v2-detail__media-image"
               :src="media.url"
               mode="aspectFill"
+              lazy-load
               @error="onMediaError(index)"
             />
             <view v-else class="v2-detail__media-placeholder">
