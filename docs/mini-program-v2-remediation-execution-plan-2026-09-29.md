@@ -1,6 +1,10 @@
 # V2 小程序（Taro weapp/H5）修复执行文档
 
-> ## 执行状态（2026-09-29 06:20 五轮更新：T2.9 落地，已提交并合并 main）
+> ## 执行状态（2026-09-29 06:40 六轮更新：T4.8 迁移完成）
+>
+> **T4.8 已完成**：5 页（auth/listing-publish/rider-onboarding/errand-order/publish）选图 API 全部迁移 `chooseImage → chooseMedia({mediaType:['image']})`，spec mock 形状与断言同步，47 用例全绿；终检 268 用例 + 双端构建全绿。提交 `151a2394`，main 已快进。
+>
+> **剩余开放项**（不变）：T6.1/T6.2/T6.4（另立专项）、T2.12/T6.9（缓办）、T3.2/T4.1/批次 7（物理外部）、T3.5 内容层、T5.4/T5.6。
 >
 > **T4.8 迁移盘点（下一窗口直接开工用）**：chooseImage 实际有 **5 个调用页**（auth:201 promise 风格 `await Taro.chooseImage({count:1})`；listing-publish:151 / errand-order:505 / rider-onboarding:243 / publish 多处为 callback 风格 `success(res => res.tempFilePaths)`）。迁移要点：① 改 `Taro.chooseMedia({count, mediaType:['image']})`，取 `res.tempFiles.map(f=>f.tempFilePath)`；② 取消检测文案 `chooseImage:fail cancel` → `chooseMedia:fail cancel`；③ spec 面约 20 处（auth 6、publish 的两处 mockImplementation、errand/rider/listing 各自 mock+断言）需同步换 chooseMedia mock 形状；④ 5 页必须同一窗口一次迁完，避免混用两套选图 API。
 >
