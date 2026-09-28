@@ -29,8 +29,9 @@
         <button class="v2-profile__settings-btn" @tap="goSecurity">账号安全</button>
       </view>
 
-      <!-- 钱包卡：未开户（404）是合法状态，如实展示而不是当错误 -->
-      <view class="v2-profile__card">
+      <!-- 钱包卡：未开户（404）是合法状态，如实展示而不是当错误；
+           "公开钱包入口"隐私开关关闭时不渲染该卡（读取失败按开处理：这是本人视角，读不到设置不应隐藏自己的钱包） -->
+      <view v-if="walletEntryVisible" class="v2-profile__card">
         <view class="v2-profile__card-head">
           <text class="v2-profile__card-title">钱包</text>
           <text v-if="walletError" class="v2-profile__card-error">{{ walletError }}</text>
@@ -75,6 +76,16 @@
         </view>
         <view v-else-if="!paymentsError" class="v2-profile__muted">暂无订单</view>
       </view>
+
+      <!-- 功能入口：每个入口指向的消费端页面由对应功能提供；入口存在而页面缺失视为缺陷 -->
+      <view class="v2-profile__card v2-profile__menu">
+        <view class="v2-profile__menu-row" @tap="go('/v2/pages/notifications/index')"><text class="v2-profile__menu-label">通知中心</text><text class="v2-profile__menu-arrow">›</text></view>
+        <view class="v2-profile__menu-row" @tap="go('/v2/pages/campus/index')"><text class="v2-profile__menu-label">校园公告 · 活动</text><text class="v2-profile__menu-arrow">›</text></view>
+        <view class="v2-profile__menu-row" @tap="go('/v2/pages/favorites/index')"><text class="v2-profile__menu-label">我的收藏</text><text class="v2-profile__menu-arrow">›</text></view>
+        <view class="v2-profile__menu-row" @tap="go('/v2/pages/listing-publish/index')"><text class="v2-profile__menu-label">发布二手</text><text class="v2-profile__menu-arrow">›</text></view>
+        <view class="v2-profile__menu-row" @tap="go('/v2/pages/rider-onboarding/index')"><text class="v2-profile__menu-label">骑手入驻</text><text class="v2-profile__menu-arrow">›</text></view>
+        <view class="v2-profile__menu-row" @tap="go('/v2/pages/feedback/index')"><text class="v2-profile__menu-label">提交反馈</text><text class="v2-profile__menu-arrow">›</text></view>
+      </view>
     </view>
   </view>
 </template>
@@ -87,10 +98,10 @@
  * 钱包 404（未开户）与认证 404（未提交）都是合法业务状态，不渲染为错误。
  */
 import { computed, onMounted, ref } from 'vue'
-import Taro from '@tarojs/taro'
+import Taro, { useDidShow } from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { getWallet, listPayments, type PaymentOrder, type WalletAccount } from '../../services/api/money'
-import { me, myVerification } from '../../services/api/identity'
+import { me, myVerification, getProfilePrivacy } from '../../services/api/identity'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { errorTextOf, formatMoney, type PagePhase } from '../shared/page-utils'
 
@@ -112,6 +123,7 @@ const verification = ref<StudentVerification | null>(null)
 const verificationAbsent = ref(false)
 const wallet = ref<WalletAccount | null>(null)
 const walletError = ref('')
+const walletEntryVisible = ref(true)
 const payments = ref<PaymentOrder[]>([])
 const paymentsError = ref('')
 
@@ -152,15 +164,27 @@ function goSecurity(): void {
   Taro.navigateTo({ url: '/v2/pages/security/index' })
 }
 
+function go(url: string): void {
+  if (url) Taro.navigateTo({ url })
+}
+
 async function loadSections(): Promise<void> {
   walletError.value = ''
   paymentsError.value = ''
   const results = await Promise.allSettled([
     getWallet(),
     listPayments({ limit: 5 }),
+    getProfilePrivacy(),
   ])
   const walletResult = results[0]
   const paymentsResult = results[1]
+  const privacyResult = results[2]
+  if (privacyResult.status === 'fulfilled') {
+    // 隐私开关消费点：showWalletEntry=false 时不渲染钱包卡（此前只写不读，开关无效果）
+    walletEntryVisible.value = privacyResult.value.showWalletEntry !== false
+  } else {
+    walletEntryVisible.value = true
+  }
   if (walletResult.status === 'fulfilled') {
     wallet.value = walletResult.value
   } else {
@@ -189,16 +213,21 @@ async function loadVerification(): Promise<void> {
   }
 }
 
-async function load(): Promise<void> {
-  state.value = 'loading'
-  errorText.value = ''
+async function load(options?: { silent?: boolean }): Promise<void> {
+  const silent = options?.silent === true
+  if (!silent) {
+    state.value = 'loading'
+    errorText.value = ''
+  }
   try {
     user.value = await me()
     await Promise.allSettled([loadVerification(), loadSections()])
     state.value = 'success'
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '个人信息加载失败')
-    state.value = 'error'
+    if (!silent) {
+      errorText.value = errorTextOf(cause, '个人信息加载失败')
+      state.value = 'error'
+    }
   }
 }
 
@@ -210,16 +239,23 @@ defineExpose({
   verificationLabel,
   wallet,
   walletError,
+  walletEntryVisible,
   payments,
   paymentsError,
   bizLabel,
   load,
   goSettings,
   goSecurity,
+  go,
 })
 
 onMounted(() => {
   void load()
+})
+
+// tab 页切回静默刷新：认证完成/钱包变动后回到"我的"立即看到新事实，不闪整页 loading
+useDidShow(() => {
+  if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
 })
 </script>
 
@@ -307,6 +343,18 @@ onMounted(() => {
   &__order-amount { font-weight: 600; }
   &__order-state { margin-left: auto; color: #86909c; font-size: 24rpx; }
   &__muted { font-size: 24rpx; color: #c9cdd4; }
+  &__menu { padding: 8rpx 24rpx; gap: 0; }
+  &__menu-row {
+    display: flex;
+    align-items: center;
+    gap: 16rpx;
+    padding: 24rpx 0;
+    border-bottom: 2rpx solid #f2f3f5;
+    &:last-child { border-bottom: none; }
+    &:active { opacity: 0.7; }
+  }
+  &__menu-label { flex: 1; font-size: 28rpx; color: #1d2129; }
+  &__menu-arrow { color: #c9cdd4; font-size: 32rpx; }
   &__retry { margin: 16rpx 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
 }
 </style>

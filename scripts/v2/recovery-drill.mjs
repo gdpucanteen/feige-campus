@@ -21,10 +21,11 @@
  * 退出码：0=全部通过；1=有断言失败；2=环境不满足（docker 不可用等）。
  */
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateRecoveryEvidence } from './recovery-evidence.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MIGRATIONS = join(REPO, 'server-v2', 'feige-bootstrap', 'src', 'main', 'resources', 'db', 'migration');
@@ -35,6 +36,9 @@ const args = process.argv.slice(2);
 const KEEP = args.includes('--keep');
 const ONLY = (args.find(a => a.startsWith('--only=')) || '').replace('--only=', '').split(',').filter(Boolean);
 const RUN = s => !ONLY.length || ONLY.includes(s);
+const evidenceArgIndex = args.findIndex(a => a === '--evidence-dir');
+const requestedEvidenceDir = (args.find(a => a.startsWith('--evidence-dir=')) || '').replace('--evidence-dir=', '')
+    || (evidenceArgIndex >= 0 ? args[evidenceArgIndex + 1] || '' : '');
 
 const MYSQL_IMAGE = 'mysql:8.4';
 const REDIS_IMAGE = 'redis:7.4-alpine';
@@ -48,13 +52,38 @@ const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, 'Z')
 const P = n => `w8dr-${n}-${stamp}`;
 const WORK = mkdtempSync(join(tmpdir(), 'w8-drill-'));
 
+const startedAt = new Date().toISOString();
+const evidenceDir = resolve(requestedEvidenceDir || process.env.V2_RECOVERY_EVIDENCE_DIR || join(REPO, 'audit-evidence', 'recovery', stamp));
+mkdirSync(evidenceDir, { recursive: true });
+const commandLog = join(evidenceDir, 'commands.log');
+const manifestFile = join(evidenceDir, 'manifest.json');
+writeFileSync(commandLog, `started_at=${startedAt}\n`, 'utf8');
+const evidence = {
+    schema_version: 1,
+    kind: 'recovery-drill',
+    run_id: stamp,
+    started_at: startedAt,
+    ended_at: null,
+    classification: 'RUNNING',
+    verified: false,
+    dry_run: false,
+    requested_segments: ONLY.length ? ONLY : ['D1', 'D2', 'D3', 'D4'],
+    external_dependencies: ['docker daemon', MYSQL_IMAGE, REDIS_IMAGE, RABBIT_IMAGE],
+    failures: [],
+    remediation: [],
+};
+writeFileSync(manifestFile, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
+
 let failures = 0;
-const log = (m) => console.log(m);
+let assertionCount = 0;
+const log = (m) => { console.log(m); appendFileSync(commandLog, String(m).replace(/\x1b\[[0-9;]*m/g, '') + '\n', 'utf8'); };
 const step = (m) => console.log(`\n\x1b[36m▶ ${m}\x1b[0m`);
 function check(label, actual, predicate, expected) {
+    assertionCount++;
     const ok = predicate(actual);
     if (ok) { log(`  ✓ ${label} = ${fmt(actual)}`); }
     else { failures++; log(`  \x1b[31m✗ ${label}\n     实测: ${fmt(actual)}\n     期望: ${expected}\x1b[0m`); }
+    if (!ok) evidence.failures.push({ label, actual: fmt(actual), expected });
     return ok;
 }
 const fmt = v => typeof v === 'string' && v.length > 220 ? v.slice(0, 220) + '…' : String(v);
@@ -509,23 +538,27 @@ function startRabbit(name) {
 
 // ───────────────────────────────────────────────────────────── 主体
 
+class ExternalDependencyError extends Error {
+    constructor(message) { super(message); this.name = 'ExternalDependencyError'; this.externalDependency = true; }
+}
+
 function preflight() {
     const v = docker(['version', '--format', '{{.Server.Version}}']);
     if (v.code !== 0) {
         log(`\x1b[31m环境不满足：docker 守护进程不可用（${v.out.trim().slice(0, 200)}）。演练必须起真容器，不能用替身。\x1b[0m`);
-        process.exit(2);
+        throw new ExternalDependencyError('docker daemon unavailable');
     }
     log(`docker ${v.out.trim()} 可用；产物目录 ${WORK}`);
     for (const p of [[MIGRATIONS, '迁移目录'], [join(RABBIT_DIR, 'definitions.json'), 'rabbitmq 拓扑事实源'],
     [REDIS_CONF, 'redis.conf'], [join(REPO, 'scripts/v2/backup-v2.sh'), 'backup-v2.sh']]) {
-        if (!existsSync(p[0])) { log(`\x1b[31m缺少 ${p[1]}: ${p[0]}\x1b[0m`); process.exit(2); }
+        if (!existsSync(p[0])) { log(`\x1b[31m缺少 ${p[1]}: ${p[0]}\x1b[0m`); throw new ExternalDependencyError(`missing ${p[1]}`); }
     }
     for (const img of [MYSQL_IMAGE, REDIS_IMAGE, RABBIT_IMAGE]) {
         if (docker(['image', 'inspect', img], { allowFail: true }).code !== 0) {
             log(`  拉取镜像 ${img}…`);
             if (docker(['pull', img], { allowFail: true }).code !== 0) {
                 log(`\x1b[31m镜像 ${img} 既不在本地也拉不下来 —— 演练拒绝降级为"纸面步骤"。\x1b[0m`);
-                process.exit(2);
+                throw new ExternalDependencyError(`image unavailable: ${img}`);
             }
         }
     }
@@ -543,14 +576,45 @@ function cleanup() {
     rmSync(WORK, { recursive: true, force: true });
 }
 
-preflight();
+let exitCode = 1;
 try {
+    preflight();
     if (RUN('D1') || RUN('D2')) mysqlDrills();
     if (RUN('D3')) redisDrill();
     if (RUN('D4')) rabbitDrill();
+    evidence.classification = failures === 0 ? 'VERIFIED' : 'FAILED';
+    evidence.verified = evidence.classification === 'VERIFIED';
+    exitCode = evidence.verified ? 0 : 1;
+} catch (error) {
+    evidence.classification = error?.externalDependency ? 'BLOCKED_EXTERNAL_DEPENDENCY' : 'FAILED';
+    evidence.verified = false;
+    evidence.failures.push({ label: evidence.classification, actual: String(error?.message || error), expected: 'all drill dependencies available' });
+    evidence.remediation.push(error?.externalDependency ? 'Provide the required Docker daemon/images and rerun the drill.' : 'Inspect commands.log and remediate the failed assertion before rerunning.');
+    log(`\x1b[31m${evidence.classification}: ${error?.message || error}\x1b[0m`);
+    exitCode = error?.externalDependency ? 2 : 1;
 } finally {
     cleanup();
+    evidence.ended_at = new Date().toISOString();
+    evidence.assertion_count = assertionCount;
+    evidence.failure_count = failures;
+    evidence.duration_ms = Date.parse(evidence.ended_at) - Date.parse(evidence.started_at);
+    evidence.rto_ms = evidence.duration_ms;
+    evidence.rpo_seconds = null;
+    const validation = validateRecoveryEvidence(evidence);
+    evidence.validation = validation;
+    if (!validation.valid && evidence.classification === 'VERIFIED') {
+        evidence.classification = 'FAILED';
+        evidence.verified = false;
+        evidence.failures.push({ label: 'evidence-manifest', actual: validation.errors.join('; '), expected: 'complete recovery evidence schema' });
+        exitCode = 1;
+    }
+    writeFileSync(manifestFile, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
 }
 
-log(`\n${failures === 0 ? '\x1b[32m全部断言通过\x1b[0m' : `\x1b[31m${failures} 条断言失败\x1b[0m`} —— 演练退出码 ${failures === 0 ? 0 : 1}`);
-process.exit(failures === 0 ? 0 : 1);
+const finalLabel = evidence.classification === 'VERIFIED'
+    ? '\x1b[32m全部断言通过\x1b[0m'
+    : evidence.classification === 'BLOCKED_EXTERNAL_DEPENDENCY'
+        ? '\x1b[33m外部依赖阻断，未完成演练\x1b[0m'
+        : `\x1b[31m${failures} 条断言失败\x1b[0m`;
+log(`\n${finalLabel} —— 演练退出码 ${exitCode}`);
+process.exit(exitCode);

@@ -34,6 +34,7 @@ public record MediaObject(
         long version) {
 
     public static final String PENDING = "PENDING";
+    public static final String PENDING_UPLOAD = "PENDING_UPLOAD";
     public static final String APPROVED = "APPROVED";
     public static final String REJECTED = "REJECTED";
 
@@ -51,6 +52,22 @@ public record MediaObject(
                                     MediaType sniffed, long byteSize, String sha256, Instant createdAt) {
         return new MediaObject(id, tenantId, ownerId, objectKey, sniffed.mime(), byteSize, sha256,
                 sniffed.mime(), PENDING, false, null, createdAt, null, 1L);
+    }
+
+    public static MediaObject pendingUpload(PublicId id, long tenantId, PublicId ownerId, String objectKey,
+                                             MediaType declaredType, long byteSize, String sha256, Instant createdAt) {
+        return new MediaObject(id, tenantId, ownerId, objectKey, declaredType.mime(), byteSize, sha256,
+                declaredType.mime(), PENDING_UPLOAD, true, null, createdAt, null, 1L);
+    }
+
+    public MediaObject uploadedForScan(MediaType sniffed) {
+        return new MediaObject(id, tenantId, ownerId, objectKey, sniffed.mime(), byteSize, sha256,
+                sniffed.mime(), PENDING, true, retentionUntil, createdAt, deletedAt, version + 1);
+    }
+
+    public MediaObject uploadedClean(MediaType sniffed) {
+        return new MediaObject(id, tenantId, ownerId, objectKey, sniffed.mime(), byteSize, sha256,
+                sniffed.mime(), PENDING, false, retentionUntil, createdAt, deletedAt, version + 1);
     }
 
     /** 可对外分发：已审核通过、未隔离、未删除。 */

@@ -34,9 +34,8 @@ import org.jooq.Table;
  *
  * <p>两条硬约束的落点：
  * <ul>
- *   <li><b>状态迁移 CAS-on-state</b>：表没有 version 列，{@link #update} 写成
- *       {@code UPDATE .. SET state=? WHERE id=? AND tenant_id?.. AND state=?（期望态）}，
- *       两个 worker 抢同一个导出任务时后到者影响行数为 0；</li>
+ *   <li><b>状态迁移 CAS</b>：按任务、租户与期望状态更新，RUNNING 还须匹配本次领取的
+ *       lease_token，避免租约回收后的旧 worker 越过新 worker；</li>
  *   <li><b>{@code tenant_id} 可空 = 平台级跨校导出</b>：{@link #update} 对空租户任务按
  *       {@code tenant_id IS NULL} 收窄；{@link #listRecent} 显式区分
  *       "本校任务"（tenant_id = ?）与"平台级任务"（tenant_id IS NULL）两种端口入参。</li>
@@ -61,9 +60,13 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
             field(name("download_url_expires_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> FINISHED_AT = field(name("finished_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> RUNNING_AT = field(name("running_at"), LocalDateTime.class);
+    private static final Field<String> LEASE_TOKEN = field(name("lease_token"), String.class);
+    private static final Field<String> ARTIFACT_KEY = field(name("artifact_key"), String.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, REQUESTED_BY, SCOPE, FILTER, ROW_COUNT,
-            MASKED_COLUMNS, STATE, URL_EXPIRES_AT, CREATED_AT, FINISHED_AT};
+            MASKED_COLUMNS, STATE, URL_EXPIRES_AT, CREATED_AT, FINISHED_AT, RUNNING_AT,
+            LEASE_TOKEN, ARTIFACT_KEY};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -91,6 +94,9 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
                     .set(URL_EXPIRES_AT, utc(job.downloadUrlExpiresAt()))
                     .set(CREATED_AT, utc(requireColumn(job.createdAt(), "created_at", "ExportJob", job.id())))
                     .set(FINISHED_AT, utc(job.finishedAt()))
+                    .set(RUNNING_AT, utc(job.runningAt()))
+                    .set(LEASE_TOKEN, job.leaseToken())
+                    .set(ARTIFACT_KEY, job.artifactKey())
                     .execute();
         } catch (RuntimeException ex) {
             if (!isDuplicateKey(ex)) {
@@ -116,7 +122,7 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
     public boolean update(ExportJob job, String expectedState) {
         Objects.requireNonNull(job, "job");
         Objects.requireNonNull(expectedState, "expectedState");
-        // 无 version 列：CAS 落在期望态；tenant_id 为空的平台级任务按 IS NULL 收窄。
+        // RUNNING must also match its unique lease: state-only CAS permits RUNNING->PENDING->RUNNING ABA.
         // filter 列随更新一起写：FAILED 把失败原因并进 filter 事实串（withFailure），不在更新里落
         // 就等于原因只活在内存里。
         return dsl.update(EXPORT_JOB)
@@ -126,9 +132,15 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
                 .set(STATE, job.state())
                 .set(URL_EXPIRES_AT, utc(job.downloadUrlExpiresAt()))
                 .set(FINISHED_AT, utc(job.finishedAt()))
+                .set(RUNNING_AT, utc(job.runningAt()))
+                .set(LEASE_TOKEN, job.leaseToken())
+                .set(ARTIFACT_KEY, job.artifactKey())
                 .where(ID.eq(bytes(job.id())))
                 .and(job.tenantId() == null ? TENANT_ID.isNull() : TENANT_ID.eq(job.tenantId()))
                 .and(STATE.eq(expectedState))
+                .and(ExportJob.STATE_RUNNING.equals(expectedState)
+                        ? (job.leaseToken() == null ? LEASE_TOKEN.isNull() : LEASE_TOKEN.eq(job.leaseToken()))
+                        : org.jooq.impl.DSL.trueCondition())
                 .execute() == 1;
     }
 
@@ -180,7 +192,10 @@ public final class JooqAdminExportJobRepository implements AdminExportJobReposit
                 requireColumn(row.get(STATE), "state", "ExportJob", jobId),
                 instant(row.get(URL_EXPIRES_AT)),
                 requireInstant(row.get(CREATED_AT), "created_at", "ExportJob", jobId),
-                instant(row.get(FINISHED_AT)));
+                instant(row.get(FINISHED_AT)),
+                instant(row.get(RUNNING_AT)),
+                row.get(LEASE_TOKEN),
+                row.get(ARTIFACT_KEY));
     }
 
     private static List<String> splitMasked(String csv, PublicId jobId) {

@@ -247,3 +247,33 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 - 证据归档：脚本原始输出 → `audit-evidence/w8/recovery-drill.txt`（含主机、镜像、HEAD 三要素）。
   **只贴结论不贴输出的归档不算证据。**
 - 修改判据时必须同时改脚本与本文件；本文件里每一段引用输出都能在归档里对上号。
+# Evidence classification
+
+Each invocation writes a timestamped `manifest.json` and `commands.log` under
+`audit-evidence/recovery/<UTC timestamp>/` (override with
+`--evidence-dir=...` or `V2_RECOVERY_EVIDENCE_DIR`). `classification=VERIFIED`
+is emitted only after the real Docker-backed assertions complete. Missing Docker,
+images, or other required external services are recorded as
+`BLOCKED_EXTERNAL_DEPENDENCY`; assertion failures are `FAILED`. A manifest with
+`verified=false` must never be used as production recovery evidence.
+
+## 7. Closure gate integration
+
+The release aggregator invokes the real-container drill as one of its required
+gates:
+
+```text
+node scripts/v2/run-closure-gates.mjs --json
+```
+
+Run the drill directly when investigating one segment:
+
+```text
+node scripts/v2/recovery-drill.mjs --only=D1,D2,D3,D4 --evidence-dir audit-evidence/recovery/<run-id>
+```
+
+Exit `0` is emitted only for `classification=VERIFIED`. Exit `1` means an
+assertion failed. Exit `2` and `classification=BLOCKED_EXTERNAL_DEPENDENCY` mean
+the Docker daemon or required images are unavailable; the final line explicitly
+says that the drill was not completed. The manifest and `commands.log` are still
+written so the missing dependency and rerun command are auditable.

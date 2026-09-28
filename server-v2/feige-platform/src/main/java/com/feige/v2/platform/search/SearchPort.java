@@ -24,6 +24,15 @@ public interface SearchPort {
     /** 可用性探测：不可用时应用层降级到 MySQL 镜像，而不是报错给用户。 */
     boolean available();
 
+    /**
+     * Lightweight reachability probe used by durable index event consumers.
+     * Implementations may cache the probe; the default keeps existing adapters
+     * source compatible while making the retry guard explicit at the port.
+     */
+    default boolean portReachable() {
+        return available();
+    }
+
     /** 建索引（含 mapping/template）；已存在则幂等返回。 */
     void ensureIndex(String indexName, int mappingVersion) throws SearchUnavailableException;
 

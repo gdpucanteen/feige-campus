@@ -453,6 +453,17 @@ public final class ContentFixtures {
         public final List<String> signedFor = new CopyOnWriteArrayList<>();
 
         @Override
+        public List<MediaRef> requireAttachableImages(long tenantId, PublicId actorId, List<PublicId> mediaIds) {
+            if (mediaIds == null || mediaIds.isEmpty()) {
+                return List.of();
+            }
+            return mediaIds.stream()
+                    .map(mediaId -> new MediaRef(new MediaRef.PublicMediaId(mediaId.value()), MediaRef.Kind.IMAGE,
+                            1L, null))
+                    .toList();
+        }
+
+        @Override
         public void requireUsable(long tenantId, PublicId actorId, List<MediaRef> refs) {
             refs.forEach(ref -> {
                 if (ref.sizeBytes() <= 0) {

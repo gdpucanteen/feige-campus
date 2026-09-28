@@ -171,6 +171,36 @@ class CallbackReplayTest {
 
     @Test
     @DisplayName("渠道确认失败的回调只置 FAILED，不留资金事实")
+    void outOfOrderFailureAfterPaidDoesNotReverseOrPostAgain() {
+        PaymentOrder order = authorizedTopUp(1_200);
+        PaymentApplicationService.CallbackResult paid = world.payments.handleCallback(paidCallbackOf(order));
+
+        assertThat(paid.status()).isEqualTo(PaymentApplicationService.CallbackResult.Status.PAID);
+        assertThat(world.payments.requireOrder(order.orderId()).state()).isEqualTo(PaymentState.PAID);
+        assertThat(world.available(order.walletAccountId())).isEqualTo(cny(1_200));
+        assertThat(world.ledgerStore.entries())
+                .filteredOn(entry -> entry.sourceType() == LedgerSourceType.TOP_UP).hasSize(1);
+
+        PaymentOrder latest = world.payments.requireOrder(order.orderId());
+        PaymentGatewayPort.ChannelCallback staleFailure = world.callback(latest, latest.channelTransactionId(),
+                PaymentGatewayPort.ChannelPayOutcome.FAILED, latest.amount(), MERCHANT, true);
+
+        PaymentApplicationService.CallbackResult outOfOrder = world.payments.handleCallback(staleFailure);
+
+        assertThat(outOfOrder.status()).isEqualTo(PaymentApplicationService.CallbackResult.Status.COMPENSATED);
+        assertThat(world.payments.requireOrder(order.orderId()).state()).isEqualTo(PaymentState.PAID);
+        assertThat(world.available(order.walletAccountId())).isEqualTo(cny(1_200));
+        assertThat(world.ledgerStore.entries())
+                .filteredOn(entry -> entry.sourceType() == LedgerSourceType.TOP_UP).hasSize(1);
+        assertThat(world.events.of(EventKind.PAYMENT_SUCCEEDED)).hasSize(1);
+        assertThat(world.caseStore.findBySubject(CompensationKind.GATEWAY_RESULT_UNKNOWN,
+                order.orderId())).hasSize(1);
+        assertThat(world.inboxStore.all()).hasSize(2);
+        assertThat(world.inboxStore.all().get(1).disposition())
+                .isEqualTo(CallbackInbox.Disposition.COMPENSATED);
+    }
+
+    @Test
     void failedCallbackKeepsLedgerEmpty() {
         PaymentOrder order = authorizedTopUp(900);
         PaymentGatewayPort.ChannelCallback failed = world.callback(order, order.channelTransactionId(),

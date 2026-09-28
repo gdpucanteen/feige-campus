@@ -58,6 +58,7 @@ public final class SearchIndexMirrorHandler {
         if (configuredWithoutBackend()) {
             return "index-upsert:degraded-mirror-only:" + contentId.value();
         }
+        ensurePortReachable();
         Optional<SearchDocument> document = mirror.find(contentId);
         if (document.isPresent()) {
             port.indexBatch(readAlias, List.of(document.get()));
@@ -73,6 +74,7 @@ public final class SearchIndexMirrorHandler {
         if (configuredWithoutBackend()) {
             return "index-delete:degraded-mirror-only:" + contentId.value();
         }
+        ensurePortReachable();
         port.delete(contentId);
         return "index-delete:" + contentId.value();
     }
@@ -112,6 +114,7 @@ public final class SearchIndexMirrorHandler {
         if (configuredWithoutBackend()) {
             return "content-state-delete:degraded-mirror-only:" + contentId.value();
         }
+        ensurePortReachable();
         port.delete(contentId);
         return "content-state-delete:" + toStatus + ":" + contentId.value();
     }
@@ -125,6 +128,7 @@ public final class SearchIndexMirrorHandler {
         if (configuredWithoutBackend()) {
             return action + ":degraded-mirror-only:" + contentId.value();
         }
+        ensurePortReachable();
         Optional<SearchDocument> document = mirror.find(contentId);
         if (document.isPresent()) {
             port.indexBatch(readAlias, List.of(document.get()));
@@ -142,6 +146,13 @@ public final class SearchIndexMirrorHandler {
      */
     private boolean configuredWithoutBackend() {
         return UnavailableSearchAdapter.BACKEND_ID.equals(port.backend());
+    }
+
+    private void ensurePortReachable() throws SearchPort.SearchUnavailableException {
+        if (!port.portReachable()) {
+            throw new SearchPort.SearchUnavailableException(
+                    "search index port is temporarily unreachable", true);
+        }
     }
 
     /** content 域 {@code ContentStatus} 的镜像白名单（封闭集合），外值即契约漂移。 */

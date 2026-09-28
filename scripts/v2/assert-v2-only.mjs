@@ -24,9 +24,12 @@ const STRICT = process.argv.includes('--strict');
 
 const V2_SCOPE = [
     'server-v2',
-    join('apps', 'admin', 'src', 'v2'),
-    join('apps', 'mini-program', 'src', 'v2'),
+    join('apps', 'admin', 'src'),
+    join('apps', 'admin', 'docker'),
+    join('apps', 'mini-program', 'src'),
     join('packages', 'api-contract'),
+    join('packages', 'i18n', 'src'),
+    join('packages', 'ui', 'src'),
     join('scripts', 'v2'),
     'docker-v2',
     'k8s-v2',
@@ -44,6 +47,11 @@ const RULES = [
         id: 'V1_ROUTE',
         pattern: /["'`(]\/v1\/[a-z0-9_/-]+/gi,
         message: '出现 /v1 业务路由',
+    },
+    {
+        id: 'V1_COMPOSED_REQUEST',
+        pattern: /\b(?:fetch|axios|request)\s*\(\s*`[^`]*\/v1\//gi,
+        message: '运行时通过模板字符串拼接 V1 请求',
     },
     {
         id: 'V1_CLASS',
@@ -203,6 +211,7 @@ const SELFTEST = process.argv.includes('--selftest');
 
 const BAD_FIXTURES = [
     ['server-v2/demo/src/Demo.java', '@GetMapping("/v1/users/list")\n', 'V1_ROUTE'],
+    ['packages/i18n/src/index.ts', 'await fetch(`${baseUrl}/v1/user/locale`)\n', 'V1_COMPOSED_REQUEST'],
     ['server-v2/demo/src/Legacy.java', 'public class V1OrderService {\n', 'V1_CLASS'],
     ['server-v2/demo/src/Db.java', 'url: jdbc:mysql://10.0.0.1:3306/feige_campus?useSSL=false\n', 'LEGACY_DB_ONLINE'],
     ['server-v2/demo/src/Mq.java', 'String q = "feige.payment.callback.queue";\n', 'LEGACY_QUEUE'],
@@ -216,6 +225,7 @@ const BAD_FIXTURES = [
 
 const CLEAN_FIXTURES = [
     ['server-v2/demo/src/Ok.java', '@GetMapping("/v2/users/list")\n', 'V1_ROUTE'],
+    ['packages/i18n/src/index.ts', 'await fetch(`${baseUrl}/api/v2/users/me`)\n', 'V1_COMPOSED_REQUEST'],
     ['server-v2/demo/src/V2Svc.java', 'public class V2OrderService {\n', 'V1_CLASS'],
     ['server-v2/demo/src/OkDb.java', 'url: jdbc:mysql://10.0.0.1:3306/feige_campus_v2\n', 'LEGACY_DB_ONLINE'],
     ['server-v2/demo/src/OkMq.java', 'String q = "feige.v2.payment.callback.queue";\n', 'LEGACY_QUEUE'],
@@ -236,6 +246,9 @@ function runSelftest() {
     // 覆盖面对账：规则表里每一条都必须有坏样本，否则加一条规则就悄悄没人验过
     const covered = new Set(BAD_FIXTURES.map(([, , rule]) => rule));
     const ruleIds = RULES.map((r) => r.id);
+    say(['apps/admin/src', 'apps/admin/docker', 'apps/mini-program/src', 'packages/i18n/src', 'packages/ui/src']
+        .every((path) => V2_SCOPE.some((entry) => entry.replace(/\\/g, '/') === path)),
+        '运行时源码、容器代理和共享客户端均属于 V2 扫描范围');
     const missing = ruleIds.filter((id) => !covered.has(id));
     say(missing.length === 0,
         `每条规则都有坏样本（规则 ${ruleIds.length} 条 / 覆盖 ${covered.size} 条`
@@ -283,7 +296,7 @@ for (const dir of scopeDirs()) {
             // 决策文档与审计清单里的"禁止性文字"允许存在
             continue;
         }
-        if (rel.startsWith('server/') || rel.startsWith('apps/admin/src/api/') || rel.startsWith('apps/mini-program/src/')
+        if (rel.startsWith('server/') || rel.startsWith('apps/admin/src/api/')
             || rel.startsWith('scripts/') && !rel.startsWith('scripts/v2/') || rel.startsWith('k8s/') || rel.startsWith('docker/')) {
             if (!STRICT) {
                 continue;

@@ -346,9 +346,9 @@ R7 钉的是本轮真抓到的缺陷，R8 钉的是本轮用负对照证明存�
   ①`route`/子路由 `receiver:` 引用的接收器必须在 `receivers:` 里声明过，②匹配器点名的 `alertname`
   必须是 `rules/*.yml` 或 `k8s-v2` 里真存在的告警，③`severity` 值必须是规则里用过的值（现读 20 critical / 8 warning）。
   三档都是**红**：Alertmanager 装载时只校语法，`alertname = "V2BackendReadinessFailing"` 少写一个字母照样起得来，
-  那条抑制从此永远不触发，日志一行都没有。④webhook 主机不在 compose 里 ⇒ **只打印**（不判红）：
-  `alertbridge` 按设计不进本仓（token 属于出口通道），但这条提示每次都要出现，因为它等于
-  **"按这份清单起栈，告警不会落到任何人手上"**——详见 `OBSERVABILITY.md` §8。
+  那条抑制从此永远不触发，日志一行都没有。④webhook 主机必须在 compose 里：当前由仓内
+  `alertbridge` 服务承接 `/dingtalk/default` 与 `/dingtalk/critical`，bridge 缺少真实配置时 readiness=503，
+  Alertmanager 不启动；真实钉钉机器人收件仍必须在 staging 用真实凭据验收——详见 `OBSERVABILITY.md` §8。
   结构层面 CI 另有一步 `amtool check-config`（镜像 `prom/alertmanager:v0.27.0`，与 compose 对齐）；
   实测真配置 SUCCESS/exit 0，把 `repeat_interval: 4h` 写成 `4hours` ⇒ FAILED/exit 1。
   结构之外还有一步**行为**判据：`prove-alert-delivery.mjs` 真起 alertmanager + 替身出口，

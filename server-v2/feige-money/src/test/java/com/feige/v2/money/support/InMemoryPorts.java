@@ -551,12 +551,14 @@ public final class InMemoryPorts {
         @Override
         public synchronized CursorPage<SettlementRecord> findWithdrawalsByPayerAccount(long tenantId,
                                                                                      PublicId payerAccountId,
-                                                                                     String cursor, int pageSize) {
+                                                                                     String cursor, int pageSize,
+                                                                                     Set<SettlementRecord.State> states) {
             PublicId after = cursor == null || cursor.isBlank() ? null : PublicId.parse(cursor);
             List<SettlementRecord> newestFirst = byId.values().stream()
                     .filter(record -> record.tenantId() == tenantId)
                     .filter(record -> Objects.equals(record.payerAccountId(), payerAccountId))
                     .filter(record -> record.kind() == SettlementCommand.SettlementKind.WITHDRAWAL)
+                    .filter(record -> states.isEmpty() || states.contains(record.state()))
                     .sorted(Comparator.comparing(SettlementRecord::settlementId,
                             PublicId::compare).reversed())
                     .filter(record -> after == null || PublicId.compare(record.settlementId(), after) < 0)

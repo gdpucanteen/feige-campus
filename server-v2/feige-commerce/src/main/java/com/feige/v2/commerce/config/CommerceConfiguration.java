@@ -46,6 +46,13 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  */
 public record CommerceConfiguration(CommercePolicy policy) {
 
+    /**
+     * 骑手条款版本的缺省值（部署可用 {@code feige.v2.errand.rider-terms-version} 覆盖）。
+     * 换条款 = 换版本号：submit 的 {@code acceptedTermsVersion} 与 eligibility 下发的
+     * {@code riderTermsVersion} 都以它为唯一基准。
+     */
+    public static final String DEFAULT_RIDER_TERMS_VERSION = "rider-terms-2026-09";
+
     public CommerceConfiguration {
         Objects.requireNonNull(policy, "policy");
     }
@@ -70,6 +77,14 @@ public record CommerceConfiguration(CommercePolicy policy) {
      *                   生产装配必须给 JooqUnitOfWork，内存测试台给 passthrough。
      */
     public CommerceServices compose(PortBundle ports, UnitOfWork unitOfWork) {
+        return compose(ports, unitOfWork, DEFAULT_RIDER_TERMS_VERSION);
+    }
+
+    /**
+     * 带骑手条款版本的组装。版本由部署配置给出（bootstrap 装配 {@code feige.v2.errand.rider-terms-version}），
+     * 既是 eligibility 下发的 {@code riderTermsVersion}，也是 submit 校验的基准，两处必须同源。
+     */
+    public CommerceServices compose(PortBundle ports, UnitOfWork unitOfWork, String riderTermsVersion) {
         Objects.requireNonNull(ports, "ports");
         Objects.requireNonNull(unitOfWork, "unitOfWork");
         TradeApplicationService trades = new TradeApplicationService(ports.secondhandOrders(),
@@ -85,7 +100,7 @@ public record CommerceConfiguration(CommercePolicy policy) {
         SecondhandListingApplicationService listings = new SecondhandListingApplicationService(
                 ports.secondhandListings(), ports.idempotency(), ports.identifiers(), ports.time());
         RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),
-                ports.riderEligibility(), ports.errandOrders(), ports.time());
+                ports.riderEligibility(), ports.errandOrders(), ports.time(), riderTermsVersion);
         return new CommerceServices(trades, errands, listings, riders);
     }
 

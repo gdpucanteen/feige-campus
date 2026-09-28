@@ -5,6 +5,7 @@ import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKe
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.instant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.pageOf;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireColumn;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireInstant;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.utc;
@@ -21,8 +22,10 @@ import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.Activity;
 import com.feige.v2.platform.port.ActivityRepository;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
@@ -114,6 +117,27 @@ public final class JooqActivityRepository implements ActivityRepository {
                 .and(field(name("state"), String.class).ne("CANCELLED"))
                 .fetchOne(0, Number.class);
         return count == null ? 0L : count.longValue();
+    }
+
+    @Override
+    public CursorPage<Activity> listVisible(long tenantId, PublicId cursor, int limit) {
+        // 可见集合固定在适配器里而不是交给调用方传参：把"活动对不对用户可见"做成请求参数，
+        // 等于让某次漏传条件的查询把 DRAFT/CANCELLED 推到客户端（与二手 browse 同一口径）。
+        Condition condition = keyset(cursor)
+                .and(TENANT_ID.eq(tenantId))
+                .and(STATE.in(java.util.List.of(Activity.STATE_OPEN, Activity.STATE_FULL,
+                        Activity.STATE_CLOSED, Activity.STATE_SETTLED)));
+        java.util.List<Activity> fetched = dsl.select(COLUMNS)
+                .from(ACTIVITY)
+                .where(condition)
+                .orderBy(ID)
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, activity -> activity.id().value());
+    }
+
+    private Condition keyset(PublicId cursor) {
+        return cursor == null ? org.jooq.impl.DSL.trueCondition() : ID.greaterThan(bytes(cursor));
     }
 
     private Activity map(Record row) {

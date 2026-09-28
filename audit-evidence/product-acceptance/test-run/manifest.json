@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "product-acceptance-evidence.v2",
+  "generatedAt": "2026-09-25T22:26:52.189Z",
+  "runId": "20260925222652",
+  "baseUrlProvided": false,
+  "fixtureProvided": false,
+  "fixturePath": null,
+  "status": "BLOCKED_EXTERNAL",
+  "classification": "BLOCKED_EXTERNAL_DEPENDENCY",
+  "verified": false,
+  "production_proof": false,
+  "fixture_status": "MISSING",
+  "failures": [],
+  "blockers": [
+    "V2_BASE_URL/--base-url and an authenticated product acceptance fixture are required"
+  ],
+  "manual": [
+    "WeChat developer tools: login, student verification, content, media, DM, payment, refund, notification, weak-network retry",
+    "iOS WeChat: foreground/background recovery, duplicate taps, payment callback wait, WebSocket reconnect",
+    "Android WeChat: low-end memory pressure, media upload, weak-network retry, notification compensation",
+    "WeChat version matrix: supported minimum and latest iOS/Android versions",
+    "Admin role matrix: platform admin, school admin, auditor, finance, operations",
+    "Duplicate commands: order, refund, withdrawal, publishing, and moderation each executed twice",
+    "Locale/time zone: simplified Chinese, traditional Chinese, English, and cross-day order/notification display",
+    "Background recovery: unread sync, multi-device consistency, message compensation, order state recovery"
+  ]
+}

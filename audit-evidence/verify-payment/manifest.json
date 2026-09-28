@@ -1,0 +1,547 @@
+{
+  "schemaVersion": "payment-sandbox-evidence.v1",
+  "runId": "20260925223110",
+  "startedAt": "2026-09-25T22:31:10.753Z",
+  "finishedAt": "2026-09-25T22:31:10.754Z",
+  "mode": "fixture",
+  "environment": "sandbox",
+  "externalDependency": {
+    "baseUrlProvided": false,
+    "credentialMarkerProvided": false,
+    "certificateSerialProvided": false,
+    "certificateRotationMetadataProvided": false,
+    "status": "UNVERIFIED_EXTERNAL_DEPENDENCY",
+    "reason": "Fixture mode uses local deterministic substitutes; no provider, network, or ledger is verified."
+  },
+  "scenarios": [
+    {
+      "name": "create",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "exact_minor_unit_amount",
+          "expected": 1200,
+          "actual": 1200,
+          "passed": true
+        },
+        {
+          "name": "idempotency_key_present",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.753Z",
+          "scenario": "create",
+          "operation": "POST /api/v2/wallet/top-up",
+          "mode": "fixture",
+          "externalVerified": false,
+          "status": 201,
+          "idempotencyKey": "payment-sandbox-create-idempotency",
+          "request": {
+            "bizType": "WALLET_TOP_UP",
+            "bizId": "fixture-business-id",
+            "amountMinor": 1200,
+            "currency": "CNY",
+            "channel": "WECHAT"
+          },
+          "response": {
+            "status": "AUTHORIZED",
+            "amountMinor": 1200,
+            "currency": "CNY"
+          }
+        }
+      ]
+    },
+    {
+      "name": "signature",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "forged_signature_rejected",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.753Z",
+          "scenario": "signature",
+          "operation": "POST /api/v2/callbacks/wechat/pay",
+          "mode": "fixture",
+          "externalVerified": false,
+          "status": 400,
+          "check": "forged signature rejected",
+          "signature": "[REDACTED]"
+        }
+      ]
+    },
+    {
+      "name": "ip",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "callback_source_ip_rejected",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.753Z",
+          "scenario": "ip",
+          "operation": "POST /api/v2/callbacks/wechat/pay",
+          "mode": "fixture",
+          "externalVerified": false,
+          "status": 403,
+          "sourceIp": "203.0.113.99",
+          "check": "callback source outside allow-list rejected"
+        }
+      ]
+    },
+    {
+      "name": "replay",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "single_ledger_posting",
+          "passed": true
+        },
+        {
+          "name": "duplicate_rejected",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.754Z",
+          "scenario": "replay",
+          "operation": "callback_delivery_classification",
+          "mode": "fixture",
+          "externalVerified": false,
+          "callbacks": [
+            {
+              "notifyId": "fixture-n-1",
+              "payloadDigest": "fixture-d-1",
+              "outcome": "PAID",
+              "amountMinor": 1200,
+              "disposition": "ACCEPTED",
+              "ledgerPosted": true,
+              "deliveryIndex": 0
+            },
+            {
+              "notifyId": "fixture-n-1",
+              "payloadDigest": "fixture-d-1",
+              "outcome": "PAID",
+              "amountMinor": 1200,
+              "disposition": "DUPLICATE",
+              "ledgerPosted": false,
+              "deliveryIndex": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "out-of-order",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "single_ledger_posting",
+          "passed": true
+        },
+        {
+          "name": "out_of_order_not_reversed",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.754Z",
+          "scenario": "out-of-order",
+          "operation": "callback_delivery_classification",
+          "mode": "fixture",
+          "externalVerified": false,
+          "callbacks": [
+            {
+              "notifyId": "fixture-n-2",
+              "sequence": 2,
+              "payloadDigest": "fixture-d-2",
+              "outcome": "PAID",
+              "amountMinor": 1200,
+              "disposition": "ACCEPTED",
+              "ledgerPosted": true,
+              "deliveryIndex": 0
+            },
+            {
+              "notifyId": "fixture-n-1",
+              "sequence": 1,
+              "payloadDigest": "fixture-d-1",
+              "outcome": "PENDING",
+              "amountMinor": 1200,
+              "disposition": "OUT_OF_ORDER",
+              "ledgerPosted": false,
+              "deliveryIndex": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "timeout",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "timeout_does_not_post_ledger",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.754Z",
+          "scenario": "timeout",
+          "operation": "payment_timeout_query_then_close",
+          "mode": "fixture",
+          "externalVerified": false,
+          "query": {
+            "status": "PENDING"
+          },
+          "close": {
+            "status": "CLOSED"
+          },
+          "ledgerEntries": 0
+        }
+      ]
+    },
+    {
+      "name": "refund",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "exact_minor_unit_amount",
+          "expected": 1200,
+          "actual": 1200,
+          "passed": true
+        },
+        {
+          "name": "refund_replay_one_refund_order",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.754Z",
+          "scenario": "refund",
+          "operation": "POST /api/v2/payments/{id}/refund",
+          "mode": "fixture",
+          "externalVerified": false,
+          "status": 202,
+          "idempotencyKey": "payment-sandbox-refund-idempotency",
+          "response": {
+            "status": "REQUESTED",
+            "refundAmountMinor": 1200
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdrawal",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "disabled_capability_does_not_freeze_balance",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.754Z",
+          "scenario": "withdrawal",
+          "operation": "POST /api/v2/withdrawals",
+          "mode": "fixture",
+          "externalVerified": false,
+          "status": 503,
+          "error": "CAPABILITY_NOT_CONFIGURED",
+          "note": "Withdrawal channel is deliberately disabled until external payout acceptance."
+        }
+      ]
+    },
+    {
+      "name": "reconciliation",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "four_way_reconciliation_clean",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.754Z",
+          "scenario": "reconciliation",
+          "operation": "GET /api/v2/reconciliation/runs/{date}",
+          "mode": "fixture",
+          "externalVerified": false,
+          "status": 200,
+          "response": {
+            "clean": true,
+            "differenceCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "compensation",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "late_payment_opens_compensation_without_double_post",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.754Z",
+          "scenario": "compensation",
+          "operation": "late_paid_after_timeout_compensation",
+          "mode": "fixture",
+          "externalVerified": false,
+          "status": "COMPENSATED",
+          "ledgerEntries": 0,
+          "compensationCase": "OPEN",
+          "durableJob": "CHANNEL_REFUND_LATE_PAYMENT"
+        }
+      ]
+    },
+    {
+      "name": "dlq",
+      "status": "PASS_FIXTURE_ONLY",
+      "passed": true,
+      "externalVerified": false,
+      "productionReady": false,
+      "assertions": [
+        {
+          "name": "dlq_replay_is_idempotent",
+          "passed": true
+        }
+      ],
+      "evidence": [
+        {
+          "timestamp": "2026-09-25T22:31:10.754Z",
+          "scenario": "dlq",
+          "operation": "durable_job_retry_and_dlq_replay",
+          "mode": "fixture",
+          "externalVerified": false,
+          "attempts": 3,
+          "terminal": "DLQ",
+          "replay": {
+            "accepted": true,
+            "ledgerPostings": 1
+          }
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "timestamp": "2026-09-25T22:31:10.753Z",
+      "scenario": "create",
+      "operation": "POST /api/v2/wallet/top-up",
+      "mode": "fixture",
+      "externalVerified": false,
+      "status": 201,
+      "idempotencyKey": "payment-sandbox-create-idempotency",
+      "request": {
+        "bizType": "WALLET_TOP_UP",
+        "bizId": "fixture-business-id",
+        "amountMinor": 1200,
+        "currency": "CNY",
+        "channel": "WECHAT"
+      },
+      "response": {
+        "status": "AUTHORIZED",
+        "amountMinor": 1200,
+        "currency": "CNY"
+      }
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.753Z",
+      "scenario": "signature",
+      "operation": "POST /api/v2/callbacks/wechat/pay",
+      "mode": "fixture",
+      "externalVerified": false,
+      "status": 400,
+      "check": "forged signature rejected",
+      "signature": "[REDACTED]"
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.753Z",
+      "scenario": "ip",
+      "operation": "POST /api/v2/callbacks/wechat/pay",
+      "mode": "fixture",
+      "externalVerified": false,
+      "status": 403,
+      "sourceIp": "203.0.113.99",
+      "check": "callback source outside allow-list rejected"
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.754Z",
+      "scenario": "replay",
+      "operation": "callback_delivery_classification",
+      "mode": "fixture",
+      "externalVerified": false,
+      "callbacks": [
+        {
+          "notifyId": "fixture-n-1",
+          "payloadDigest": "fixture-d-1",
+          "outcome": "PAID",
+          "amountMinor": 1200,
+          "disposition": "ACCEPTED",
+          "ledgerPosted": true,
+          "deliveryIndex": 0
+        },
+        {
+          "notifyId": "fixture-n-1",
+          "payloadDigest": "fixture-d-1",
+          "outcome": "PAID",
+          "amountMinor": 1200,
+          "disposition": "DUPLICATE",
+          "ledgerPosted": false,
+          "deliveryIndex": 1
+        }
+      ]
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.754Z",
+      "scenario": "out-of-order",
+      "operation": "callback_delivery_classification",
+      "mode": "fixture",
+      "externalVerified": false,
+      "callbacks": [
+        {
+          "notifyId": "fixture-n-2",
+          "sequence": 2,
+          "payloadDigest": "fixture-d-2",
+          "outcome": "PAID",
+          "amountMinor": 1200,
+          "disposition": "ACCEPTED",
+          "ledgerPosted": true,
+          "deliveryIndex": 0
+        },
+        {
+          "notifyId": "fixture-n-1",
+          "sequence": 1,
+          "payloadDigest": "fixture-d-1",
+          "outcome": "PENDING",
+          "amountMinor": 1200,
+          "disposition": "OUT_OF_ORDER",
+          "ledgerPosted": false,
+          "deliveryIndex": 1
+        }
+      ]
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.754Z",
+      "scenario": "timeout",
+      "operation": "payment_timeout_query_then_close",
+      "mode": "fixture",
+      "externalVerified": false,
+      "query": {
+        "status": "PENDING"
+      },
+      "close": {
+        "status": "CLOSED"
+      },
+      "ledgerEntries": 0
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.754Z",
+      "scenario": "refund",
+      "operation": "POST /api/v2/payments/{id}/refund",
+      "mode": "fixture",
+      "externalVerified": false,
+      "status": 202,
+      "idempotencyKey": "payment-sandbox-refund-idempotency",
+      "response": {
+        "status": "REQUESTED",
+        "refundAmountMinor": 1200
+      }
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.754Z",
+      "scenario": "withdrawal",
+      "operation": "POST /api/v2/withdrawals",
+      "mode": "fixture",
+      "externalVerified": false,
+      "status": 503,
+      "error": "CAPABILITY_NOT_CONFIGURED",
+      "note": "Withdrawal channel is deliberately disabled until external payout acceptance."
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.754Z",
+      "scenario": "reconciliation",
+      "operation": "GET /api/v2/reconciliation/runs/{date}",
+      "mode": "fixture",
+      "externalVerified": false,
+      "status": 200,
+      "response": {
+        "clean": true,
+        "differenceCount": 0
+      }
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.754Z",
+      "scenario": "compensation",
+      "operation": "late_paid_after_timeout_compensation",
+      "mode": "fixture",
+      "externalVerified": false,
+      "status": "COMPENSATED",
+      "ledgerEntries": 0,
+      "compensationCase": "OPEN",
+      "durableJob": "CHANNEL_REFUND_LATE_PAYMENT"
+    },
+    {
+      "timestamp": "2026-09-25T22:31:10.754Z",
+      "scenario": "dlq",
+      "operation": "durable_job_retry_and_dlq_replay",
+      "mode": "fixture",
+      "externalVerified": false,
+      "attempts": 3,
+      "terminal": "DLQ",
+      "replay": {
+        "accepted": true,
+        "ledgerPostings": 1
+      }
+    }
+  ],
+  "status": "PASS_FIXTURE_ONLY",
+  "productionReady": false
+}

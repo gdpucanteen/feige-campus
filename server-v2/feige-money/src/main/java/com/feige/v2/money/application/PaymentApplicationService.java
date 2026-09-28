@@ -455,6 +455,16 @@ public class PaymentApplicationService {
         return order;
     }
 
+    /** Public self-service read; tenant-only reads remain available for trusted internal workflows. */
+    public PaymentOrder findForOwner(long tenantId, PublicId userId, PublicId paymentOrderId) {
+        Objects.requireNonNull(userId, "userId");
+        PaymentOrder order = findForTenant(tenantId, paymentOrderId);
+        if (!order.userId().equals(userId)) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + paymentOrderId);
+        }
+        return order;
+    }
+
     /**
      * 我发起的支付订单（{@code GET /payments}）。按用户 + 租户过滤，游标由仓储用
      * {@code CursorCodec} 签发，客户端只回传不解析。

@@ -20,6 +20,7 @@ import com.feige.v2.platform.operation.PageModel;
 import com.feige.v2.platform.operation.PagePublisher;
 import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,6 +33,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -148,20 +150,92 @@ public class V2AdminOperationController {
                                   String publishedBy, Instant publishedAt) {
     }
 
+    // ------------------------------------------------------------------ 页面草稿
+
+    /** 页面 schema 的 REST 层上限：契约 {@code maxLength} 同值（262144 字节）；领域的硬上限是 512KB。 */
+    private static final int MAX_PAGE_SCHEMA_BYTES = 256 * 1024;
+
+    /**
+     * 新建页面草稿（契约 {@code POST /api/v2/admin/pages/drafts}，201 + {@code PageDraft}）。
+     *
+     * <p>slug 同校唯一：重复 409（与板块建单同口径），并发创建由表上的唯一键兜底。
+     * 响应里的 {@code revision=1} 不是装饰值——它就是发布动作
+     * （{@code POST /api/v2/admin/pages}，{@code action=PUBLISH}）的 {@code targetVersion}
+     * 可以直接指向的第一格：草稿修订号与发布版本号是同一条线。
+     */
+    @PostMapping("/pages/drafts")
+    @ResponseStatus(HttpStatus.CREATED)
+    public PageDraftView createPageDraft(@RequestBody @Valid PageDraftCreateRequest body,
+                                         HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotencyKey(request);
+        requireSchemaWithinLimit(body.schema());
+        PagePublisher.DraftSnapshot snapshot = pages.createDraft(admin, body.slug(), body.name(), body.schema());
+        return toDraftView(snapshot, "DRAFT");
+    }
+
+    /**
+     * 追加草稿修订（契约 {@code PUT /api/v2/admin/pages/{pageId}/drafts}）。
+     *
+     * <p>{@code expectedVersion} 是模板头的乐观锁版本（来自上一次草稿读/写响应的 {@code version}）：
+     * 不一致 409 提示重读。修订 append-only、线性递增，响应的 {@code revision} 就是下一次
+     * PUBLISH 的 {@code targetVersion} 候选。
+     */
+    @PutMapping("/pages/{pageId}/drafts")
+    public PageDraftView appendPageDraft(@PathVariable String pageId, @RequestBody @Valid PageDraftAppendRequest body,
+                                         HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotencyKey(request);
+        if (body.expectedVersion() == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("追加草稿必须携带模板乐观锁版本 expectedVersion");
+        }
+        requireSchemaWithinLimit(body.schema());
+        PagePublisher.DraftSnapshot snapshot = pages.appendDraft(admin, requireId(pageId), body.schema(),
+                body.expectedVersion());
+        return toDraftView(snapshot, "DRAFT");
+    }
+
+    /**
+     * 当前 head 草稿（契约 {@code GET /api/v2/admin/pages/{pageId}/drafts}）。没有草稿修订 404。
+     */
+    @GetMapping("/pages/{pageId}/drafts")
+    public PageDraftView getPageDraft(@PathVariable String pageId, HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        PagePublisher.DraftSnapshot snapshot = pages.headDraft(admin, requireId(pageId));
+        return toDraftView(snapshot, "DRAFT");
+    }
+
+    public record PageDraftCreateRequest(@NotBlank @Size(max = 64) String slug,
+                                         @Size(max = 120) String name,
+                                         @NotBlank String schema) {
+    }
+
+    public record PageDraftAppendRequest(@NotBlank String schema,
+                                         @NotNull Long expectedVersion) {
+    }
+
+    /**
+     * 契约 {@code PageDraft}：{@code schema} 只在 GET（与创建/追加的回执不回显大字段，
+     * 响应体因此保持小而稳定）；{@code version} 是模板头乐观锁，写回执必带。
+     */
+    public record PageDraftView(String pageId, int revision, String state, String schema, Long version,
+                                Instant updatedAt) {
+    }
+
     // ------------------------------------------------------------------ 反馈
 
     /**
      * 反馈处置：受理（IN_PROGRESS）与结单（RESOLVED/REJECTED）走运营服务。
-     * 契约的 {@code reply} 文本当前没有落点（FeedbackTicket 无回复列），不静默吞掉——
-     * 暂以处理动作为准，回执的 reply 字段保持为空，待反馈回复用例落地后补。
+     * V36 起契约的 {@code reply} 有落点（feedback_ticket.reply_ciphertext）：随受理/结单动作
+     * 一并落库并在回执回显；空白回复按"只处置不回复"处理，不产生"回复了空字符串"的假事实。
      */
     @PostMapping("/feedback")
     public FeedbackView replyFeedback(@RequestBody @Valid FeedbackReplyRequest body,
                                       HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         FeedbackTicket ticket = switch (body.state() == null ? FeedbackState.IN_PROGRESS : body.state()) {
-            case IN_PROGRESS -> operations.startHandlingFeedback(admin, body.feedbackId());
-            case RESOLVED, REJECTED -> operations.closeFeedback(admin, body.feedbackId());
+            case IN_PROGRESS -> operations.startHandlingFeedback(admin, body.feedbackId(), body.reply());
+            case RESOLVED, REJECTED -> operations.closeFeedback(admin, body.feedbackId(), body.reply());
         };
         return toView(ticket);
     }
@@ -175,7 +249,7 @@ public class V2AdminOperationController {
     }
 
     public record FeedbackView(String id, String tenantId, String submitterUserId, String category, String state,
-                               Instant createdAt, Instant repliedAt) {
+                               Instant createdAt, String reply, Instant repliedAt) {
     }
 
     // ------------------------------------------------------------------ 导出
@@ -345,6 +419,39 @@ public class V2AdminOperationController {
 
     // ------------------------------------------------------------------ 私有
 
+    private static void requireSchemaWithinLimit(String schema) {
+        if (schema != null && schema.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PAGE_SCHEMA_BYTES) {
+            throw ErrorCode.VALIDATION_FAILED.of("页面 schema 超过 256KB 上限");
+        }
+    }
+
+    private static PageDraftView toDraftView(PagePublisher.DraftSnapshot snapshot, String state) {
+        PageModel.Template template = snapshot.template();
+        PageModel.Revision revision = snapshot.revision();
+        return new PageDraftView(template.id().value(), revision.revision(),
+                AdminStateVocabulary.requireEmitted("PageDraft.state", state, template.id()),
+                revision.schema(), template.version(), revision.createdAt());
+    }
+
+    private static PublicId requireId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+
+    /**
+     * 草稿两条写路由的幂等键前置（契约 {@code Idempotency-Key} 为 required）：
+     * 追加修订尤其不是幂等动作——一次超时重试没有键的约束就会变成两个修订。
+     * 缺头 400 让客户端显式带上重试意识，而不是收下之后既不去重也不告知。
+     */
+    private static void requireIdempotencyKey(HttpServletRequest request) {
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("页面草稿写操作必须携带 Idempotency-Key 头");
+        }
+    }
+
     private static AnnouncementView toView(Announcement a) {
         return new AnnouncementView(a.id().value(), V2Wire.tenant(a.tenantId()), a.title(), a.body(),
                 AdminStateVocabulary.requireEmitted("Announcement.state", a.state(), a.id()), a.publishAt(),
@@ -359,10 +466,12 @@ public class V2AdminOperationController {
     }
 
     private static FeedbackView toView(FeedbackTicket t) {
+        // repliedAt 是 V36 落列的"最近一次回复时刻"：从未回复的工单没有这一格的事实
+        // （non_null 序列化省略），不再拿结单时刻冒充回复时刻。
         return new FeedbackView(t.id().value(), V2Wire.tenant(t.tenantId()), t.accountId().value(),
                 AdminStateVocabulary.emitOrOmit("Feedback.category", t.kind()),
                 AdminStateVocabulary.requireEmitted("Feedback.state", t.state(), t.id()),
-                t.createdAt(), t.closedAt());
+                t.createdAt(), t.reply(), t.repliedAt());
     }
 
     private static String mapState(String state) {

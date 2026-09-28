@@ -14,7 +14,8 @@ import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.SearchIndexPort;
 import com.feige.v2.infrastructure.cache.UnconfiguredContentCacheAdapter;
 import com.feige.v2.infrastructure.event.OutboxAppenders;
-import com.feige.v2.infrastructure.search.UnconfiguredSearchIndexAdapter;
+import com.feige.v2.infrastructure.search.MySqlMirrorSearchIndexAdapter;
+import com.feige.v2.platform.port.SearchMirrorStore;
 import com.feige.v2.infrastructure.storage.UnconfiguredMediaAccessAdapter;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -54,6 +55,11 @@ class ContentContextWiringTest {
             // 装配期只构造适配器，不触库；替身满足构造参数即可
             return org.mockito.Mockito.mock(org.jooq.DSLContext.class);
         }
+
+        @Bean
+        SearchMirrorStore searchMirrorStore() {
+            return org.mockito.Mockito.mock(SearchMirrorStore.class);
+        }
     }
 
     private ApplicationContextRunner runner() {
@@ -92,13 +98,13 @@ class ContentContextWiringTest {
     }
 
     @Test
-    @DisplayName("fail-closed 桩类型正确：缓存/检索/媒体访问在未配置 Redis/ES/OSS 时落到拒绝式实现")
+    @DisplayName("未启用 ES 时内容搜索走带策略的 MySQL 镜像，缓存与媒体仍拒绝未配置能力")
     void failClosedStubsAreRegistered() {
         runner().run(context -> {
             assertThat(context.getBean(ContentCachePort.class))
                     .isInstanceOf(UnconfiguredContentCacheAdapter.class);
             assertThat(context.getBean(SearchIndexPort.class))
-                    .isInstanceOf(UnconfiguredSearchIndexAdapter.class);
+                    .isInstanceOf(MySqlMirrorSearchIndexAdapter.class);
             assertThat(context.getBean(MediaAccessPort.class))
                     .isInstanceOf(UnconfiguredMediaAccessAdapter.class);
         });
@@ -115,11 +121,6 @@ class ContentContextWiringTest {
                     .isEqualTo(ErrorCode.CAPABILITY_NOT_CONFIGURED);
             MediaAccessPort media = context.getBean(MediaAccessPort.class);
             assertThatThrownBy(() -> media.requireUsable(1L, null, java.util.List.of()))
-                    .isInstanceOf(V2Exception.class)
-                    .extracting(ex -> ((V2Exception) ex).errorCode())
-                    .isEqualTo(ErrorCode.CAPABILITY_NOT_CONFIGURED);
-            SearchIndexPort search = context.getBean(SearchIndexPort.class);
-            assertThatThrownBy(() -> search.search(null, null))
                     .isInstanceOf(V2Exception.class)
                     .extracting(ex -> ((V2Exception) ex).errorCode())
                     .isEqualTo(ErrorCode.CAPABILITY_NOT_CONFIGURED);

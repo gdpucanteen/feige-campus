@@ -39,6 +39,18 @@ public interface AiRecordStore {
 
     void appendMessage(AiMessage message);
 
+    /**
+     * Finds the assistant message durably associated with one usage record.
+     *
+     * <p>The lookup is deliberately keyed by the usage record rather than by a
+     * caller-generated message id.  This closes the crash window between the
+     * assistant insert and the usage-record link CAS: a retry can recover the
+     * already persisted answer instead of charging or generating it again.
+     */
+    default Optional<AiMessage> messageByUsageRecordId(PublicId usageRecordId) {
+        return Optional.empty();
+    }
+
     List<AiMessage> messagesOf(PublicId conversationId, int limit);
 
     /** RAG 引用落库：同一条 message + content 只允许一条。 */
@@ -58,6 +70,15 @@ public interface AiRecordStore {
      */
     List<AiUsageRecord> usagesOfAccount(PublicId accountId, PublicId conversationId,
                                         Instant createdBefore, PublicId beforeId, int limit);
+
+    /**
+     * Returns usage facts whose durable activity lease has expired and which still need recovery.
+     * Implementations backed by a durable store must override this method; the empty default keeps
+     * in-memory adapters fail-closed until they explicitly opt into recovery.
+     */
+    default List<AiUsageRecord> staleUsages(Instant cutoff, int limit) {
+        return List.of();
+    }
 
     /** V24: 批量取会话（用量视图回显 scene 用，避免 N+1 逐条回查）。 */
     List<AiConversation> conversationsOf(Collection<PublicId> conversationIds);

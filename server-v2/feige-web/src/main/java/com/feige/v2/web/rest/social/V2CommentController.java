@@ -192,7 +192,7 @@ public class V2CommentController {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
         return new ViewerAccess(actor.actorId(), actor.role(), actor.tenantId(), snapshot.status(),
-                snapshot.verificationSchoolId(), snapshot.policyVersion());
+                snapshot.verificationSchoolId(), snapshot.policyVersion(), actor.viewScope());
     }
 
     private static CommentView toView(CommentApplicationService.CommentView row, VerificationStatus authorVerification) {

@@ -79,8 +79,11 @@ final class V2MoneyEndpointHarness {
         when(tenants.authenticate("student-token")).thenReturn(
                 new AuthenticatedRequest(student(TENANT_A), claims(STUDENT, TENANT_A, ActorRole.STUDENT)));
         when(tenants.authenticate("other-token")).thenReturn(
-                new AuthenticatedRequest(student(TENANT_B), claims(OTHER_SCHOOL_STUDENT, TENANT_B,
+                new AuthenticatedRequest(student(TENANT_B, OTHER_SCHOOL_STUDENT), claims(OTHER_SCHOOL_STUDENT, TENANT_B,
                         ActorRole.STUDENT)));
+        when(tenants.authenticate("same-school-other-token")).thenReturn(
+                new AuthenticatedRequest(student(TENANT_A, OTHER_SCHOOL_STUDENT), claims(OTHER_SCHOOL_STUDENT,
+                        TENANT_A, ActorRole.STUDENT)));
         when(tenants.authenticate("stale-token"))
                 .thenThrow(ErrorCode.AUTH_TOKEN_REVOKED.of("访问令牌已被撤销"));
         return tenants;
@@ -102,7 +105,11 @@ final class V2MoneyEndpointHarness {
     }
 
     static ActiveTenant student(long tenantId) {
-        return new ActiveTenant(STUDENT, tenantId, tenantId, ActorRole.STUDENT, 1L, null);
+        return student(tenantId, STUDENT);
+    }
+
+    static ActiveTenant student(long tenantId, PublicId actorId) {
+        return new ActiveTenant(actorId, tenantId, tenantId, ActorRole.STUDENT, 1L, null);
     }
 
     static TokenClaims claims(PublicId actor, long tenantId, ActorRole role) {

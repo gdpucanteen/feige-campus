@@ -14,6 +14,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
@@ -57,15 +58,23 @@ public class LedgerApplicationService {
     private final TimeProvider time;
     private final MoneyPolicy policy;
     private final UnitOfWork unitOfWork;
+    private final V2Metrics metrics;
 
     public LedgerApplicationService(LedgerRepository ledger, WalletRepository wallets, MoneyIdGenerator ids,
                                     TimeProvider time, MoneyPolicy policy, UnitOfWork unitOfWork) {
+        this(ledger, wallets, ids, time, policy, unitOfWork, V2Metrics.noop());
+    }
+
+    public LedgerApplicationService(LedgerRepository ledger, WalletRepository wallets, MoneyIdGenerator ids,
+                                    TimeProvider time, MoneyPolicy policy, UnitOfWork unitOfWork,
+                                    V2Metrics metrics) {
         this.ledger = Objects.requireNonNull(ledger, "ledger");
         this.wallets = Objects.requireNonNull(wallets, "wallets");
         this.ids = Objects.requireNonNull(ids, "ids");
         this.time = Objects.requireNonNull(time, "time");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     /**
@@ -253,6 +262,7 @@ public class LedgerApplicationService {
             wallets.save(updated, expectedVersion);
             if (!updated.equals(wallets.require(accountId))) {
                 // 投影与账本必须同步落地；不一致说明实现方事务边界有问题，宁可失败也不留差额。
+                metrics.ledgerImbalance();
                 throw ErrorCode.LEDGER_IMBALANCE
                         .of("钱包投影与账本分录不同步: " + accountId + " 业务事件 " + businessEventId);
             }

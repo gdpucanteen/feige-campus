@@ -9,7 +9,15 @@
 
     <view v-else-if="state === 'empty'" class="v2-dm-list__phase">暂无私信会话</view>
 
-    <view v-else class="v2-dm-list__list">
+    <view v-else class="v2-dm-list__content">
+      <view class="v2-dm-list__header">
+        <view>
+          <text class="v2-dm-list__eyebrow">INBOX</text>
+          <text class="v2-dm-list__title">私信</text>
+        </view>
+        <text class="v2-dm-list__hint">点按会话继续聊天</text>
+      </view>
+      <view class="v2-dm-list__list">
       <view
         v-for="conversation in conversations"
         :key="conversation.id"
@@ -35,6 +43,8 @@
         </view>
       </view>
 
+      </view>
+
       <view v-if="loadingMore" class="v2-dm-list__more">加载中…</view>
       <view v-else-if="moreError" class="v2-dm-list__more v2-dm-list__more--error">{{ moreError }}</view>
       <view v-else-if="hasMore" class="v2-dm-list__more" @tap="loadMore">加载更多</view>
@@ -50,7 +60,7 @@
  * 游标分页走 client pager 封装；超过一页时提供显式"加载更多"。
  */
 import { onMounted, ref } from 'vue'
-import Taro from '@tarojs/taro'
+import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro'
 import { listDmConversationsPager } from '../../services/api/content'
 import type { DmConversation } from '../../services/api/content'
 import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
@@ -78,9 +88,12 @@ function openChat(conversationId: string): void {
   Taro.navigateTo({ url: `/v2/pages/chat/index?id=${conversationId}` })
 }
 
-async function load(): Promise<void> {
-  state.value = 'loading'
-  errorText.value = ''
+async function load(options?: { silent?: boolean }): Promise<void> {
+  const silent = options?.silent === true
+  if (!silent) {
+    state.value = 'loading'
+    errorText.value = ''
+  }
   moreError.value = ''
   pager = listDmConversationsPager({ limit: 50 })
   try {
@@ -89,8 +102,10 @@ async function load(): Promise<void> {
     hasMore.value = page?.hasMore ?? false
     state.value = conversations.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '会话加载失败')
-    state.value = 'error'
+    if (!silent) {
+      errorText.value = errorTextOf(cause, '会话加载失败')
+      state.value = 'error'
+    }
   }
 }
 
@@ -130,54 +145,99 @@ defineExpose({
 onMounted(() => {
   void load()
 })
+
+// tab 页切回静默刷新：从 chat 返回后未读/最新会话立即可见，不闪整页 loading
+useDidShow(() => {
+  if (state.value === 'success' || state.value === 'empty') void load({ silent: true })
+})
+
+// 下拉刷新：整页重拉并收起下拉动画
+usePullDownRefresh(() => {
+  void load().finally(() => {
+    void Taro.stopPullDownRefresh()
+  })
+})
 </script>
 
 <style lang="scss">
 .v2-dm-list {
   min-height: 100vh;
-  background: #f5f6fa;
+  background: var(--feige-bg, #fff);
+  color: var(--feige-text, #0a0a0a);
 
-  &__phase { padding: 160rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
-  &__list { background: #fff; }
+  &__phase {
+    padding: 160rpx 40rpx;
+    text-align: center;
+    color: var(--feige-text-secondary, #6f6f76);
+    font-size: 28rpx;
+    &--error { color: #d92d4b; }
+  }
+  &__content { padding: 28rpx 24rpx 48rpx; }
+  &__header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20rpx;
+    padding: 20rpx 8rpx 32rpx;
+  }
+  &__eyebrow {
+    display: block;
+    color: var(--feige-text-tertiary, #8f8f96);
+    font-size: 20rpx;
+    font-weight: 700;
+    letter-spacing: 3rpx;
+  }
+  &__title {
+    display: block;
+    margin-top: 8rpx;
+    color: var(--feige-text, #0a0a0a);
+    font-size: 56rpx;
+    line-height: 1.05;
+    font-weight: 700;
+    letter-spacing: -1rpx;
+  }
+  &__hint {
+    max-width: 230rpx;
+    color: var(--feige-text-tertiary, #8f8f96);
+    font-size: 22rpx;
+    line-height: 1.45;
+    text-align: right;
+  }
+  &__list {
+    overflow: hidden;
+    background: var(--feige-surface, #fff);
+    border: 1rpx solid var(--feige-border, #e9e9ed);
+    border-radius: 28rpx;
+  }
   &__item {
     display: flex;
     gap: 20rpx;
-    padding: 24rpx;
-    border-bottom: 2rpx solid #f2f3f5;
+    padding: 28rpx 24rpx;
+    border-bottom: 1rpx solid var(--feige-border, #e9e9ed);
+    transition: background-color 160ms ease;
+    &:last-child { border-bottom: 0; }
+    &:active { background: var(--feige-bg-muted, #f6f6f7); }
   }
   &__avatar {
     width: 88rpx;
     height: 88rpx;
     border-radius: 50%;
-    background: #eef0ff;
-    color: #4f46e5;
-    font-size: 32rpx;
-    font-weight: 600;
+    background: var(--feige-text, #0a0a0a);
+    color: var(--feige-surface, #fff);
+    font-size: 30rpx;
+    font-weight: 700;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
   }
-  &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
-  &__row { display: flex; align-items: center; gap: 16rpx; }
-  &__peer { font-size: 30rpx; color: #1d2129; font-weight: 600; }
-  &__time { margin-left: auto; font-size: 22rpx; color: #c9cdd4; }
-  &__preview {
-    flex: 1;
-    font-size: 26rpx;
-    color: #86909c;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  &__unread {
-    background: #f53f3f;
-    color: #fff;
-    font-size: 20rpx;
-    border-radius: 20rpx;
-    padding: 2rpx 12rpx;
-    flex-shrink: 0;
-  }
-  &__more { text-align: center; color: #86909c; font-size: 24rpx; padding: 24rpx 0; }
+  &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
+  &__row { display: flex; align-items: center; gap: 16rpx; min-width: 0; }
+  &__peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 30rpx; color: var(--feige-text, #0a0a0a); font-weight: 700; }
+  &__time { margin-left: auto; flex-shrink: 0; font-size: 22rpx; color: var(--feige-text-tertiary, #8f8f96); }
+  &__preview { flex: 1; min-width: 0; font-size: 26rpx; color: var(--feige-text-secondary, #6f6f76); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  &__unread { min-width: 32rpx; background: var(--feige-accent, #0a0a0a); color: var(--feige-accent-contrast, #fff); font-size: 20rpx; line-height: 32rpx; text-align: center; border-radius: 20rpx; padding: 0 8rpx; flex-shrink: 0; }
+  &__more { text-align: center; color: var(--feige-text-secondary, #6f6f76); font-size: 24rpx; padding: 28rpx 0; }
+  &__more--error { color: #d92d4b; }
 }
 </style>

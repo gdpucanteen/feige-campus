@@ -36,6 +36,15 @@ export function errorTextOf(error: unknown, fallback = '请求失败，请稍后
 }
 
 /**
+ * 诊断信息：用户报障时复制给客服的定位码（服务端按 traceId 检索请求日志）。
+ * 文案本身保持用户可读（errorTextOf），traceId 单独取、单独展示，两者不混写。
+ * 非契约错误或无 traceId 如实返回空串，不得编造。
+ */
+export function diagnosticOf(error: unknown): string {
+  return error instanceof V2ApiError && error.traceId ? error.traceId : ''
+}
+
+/**
  * 金额展示：`*Minor` 整数（分）→ 字符串。只做整数运算，禁止浮点参与金额。
  * 负数（如账本冲正）保留符号。
  */
@@ -46,10 +55,17 @@ export function formatMoney(amountMinor: number, currency = 'CNY'): string {
   return `${sign}${symbol}${Math.floor(abs / 100)}.${(abs % 100).toString().padStart(2, '0')}`
 }
 
-/** RFC3339 → `YYYY-MM-DD HH:mm`（本地展示截断，不做时区换算承诺）。 */
+/**
+ * RFC3339（UTC / 带时区偏移）→ 本地时区 `YYYY-MM-DD HH:mm`。
+ * 契约时间统一为带时区的 date-time，必须换算到用户本地时区而不是截断字符串
+ * （直接截断会让东八区用户看到慢 8 小时的时间）。无法解析的输入如实返回空串。
+ */
 export function formatDateTime(value: string | undefined): string {
   if (!value) return ''
-  return value.slice(0, 16).replace('T', ' ')
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return ''
+  const pad = (part: number): string => part.toString().padStart(2, '0')
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
 }
 
 /**

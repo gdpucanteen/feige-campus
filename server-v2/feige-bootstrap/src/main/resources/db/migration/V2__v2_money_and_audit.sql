@@ -161,21 +161,6 @@ CREATE TABLE channel_statement_row (
     UNIQUE KEY uk_statement_row (channel, statement_date, out_trade_no)
 ) ENGINE = InnoDB COMMENT 'GLOBAL：每日渠道账单导入，对账第四方';
 
-CREATE TABLE reconciliation_run (
-    id                BINARY(16)   NOT NULL,
-    run_date          DATE         NOT NULL,
-    scope             VARCHAR(64)  NOT NULL,
-    checked_count     BIGINT       NOT NULL DEFAULT 0,
-    diff_count        BIGINT       NOT NULL DEFAULT 0,
-    ledger_sum_minor  BIGINT       NULL,
-    channel_sum_minor BIGINT       NULL,
-    state             VARCHAR(16)  NOT NULL COMMENT 'RUNNING/SUCCEEDED/FAILED_WITH_DIFF',
-    started_at        DATETIME(6)  NOT NULL,
-    finished_at       DATETIME(6)  NULL,
-    PRIMARY KEY (id),
-    UNIQUE KEY uk_recon_run (run_date, scope)
-) ENGINE = InnoDB COMMENT 'GLOBAL append-only：对账结果留痕';
-
 -- vip_subscription / entitlement_grant 已移除（Agent E 孤儿表清零 2026-09-22）：
 -- VIP 购买与权益发放在 V2 零实现（VIP_PURCHASE 结算类型与 SCORE 科目在枚举层存在，但无任何
 -- 写入口——"买了不发权益"）。表随功能一起交付：落地 VIP 时由新迁移成对补回建表与 catalog 登记。

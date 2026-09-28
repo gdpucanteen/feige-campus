@@ -57,7 +57,7 @@ class RiderSelfServiceGuardTest {
     private final CommerceFakes.Riders eligibility = new CommerceFakes.Riders(2, 5_000);
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
     private final RiderApplicationService service = new RiderApplicationService(profiles, documents, eligibility,
-            orders, time);
+            orders, time, "terms-2026-v1");
 
     private final PublicId rider = PublicId.random();
 

@@ -22,10 +22,11 @@ const { taro, moneyApi, identityApi } = vi.hoisted(() => ({
   identityApi: {
     me: vi.fn(),
     myVerification: vi.fn(),
+    getProfilePrivacy: vi.fn(),
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: vi.fn() }))
 vi.mock('../../services/api/money', () => moneyApi)
 vi.mock('../../services/api/identity', () => identityApi)
 
@@ -67,6 +68,7 @@ beforeEach(() => {
     tenantId: '101', tenantName: '测试大学',
   })
   identityApi.myVerification.mockResolvedValue({ id: 'v-1', status: 'PENDING', submittedAt: '2026-09-19T08:00:00Z' })
+  identityApi.getProfilePrivacy.mockResolvedValue({ showWalletEntry: true, directMessagePolicy: 'EVERYONE' })
   moneyApi.getWallet.mockResolvedValue(wallet())
   moneyApi.listPayments.mockResolvedValue({
     items: [
@@ -149,5 +151,38 @@ describe('v2 个人中心', () => {
     const empty = await mountPage()
     expect(empty.text()).toContain('暂无订单')
     empty.unmount()
+  })
+
+  it('隐私开关 showWalletEntry=false → 不渲染钱包卡；读取失败按开处理（本人视角 fail-open）', async () => {
+    identityApi.getProfilePrivacy.mockResolvedValueOnce({ showWalletEntry: false })
+    const hidden = await mountPage()
+    const hiddenVm = hidden.vm as unknown as { walletEntryVisible: boolean; walletError: string }
+    expect(hiddenVm.walletEntryVisible).toBe(false)
+    expect(hiddenVm.walletError).toBe('')
+    expect(hidden.text()).not.toContain('担保中')
+    hidden.unmount()
+
+    identityApi.getProfilePrivacy.mockRejectedValueOnce(new NetworkError('断网'))
+    const fallback = await mountPage()
+    expect((fallback.vm as unknown as { walletEntryVisible: boolean }).walletEntryVisible).toBe(true)
+    fallback.unmount()
+  })
+
+  it('功能入口：通知/校园/收藏/发布二手/骑手入驻/反馈 六个入口都可跳转', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { go: (url: string) => void }
+    vm.go('/v2/pages/notifications/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/notifications/index' })
+    vm.go('/v2/pages/campus/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/campus/index' })
+    vm.go('/v2/pages/favorites/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/favorites/index' })
+    vm.go('/v2/pages/listing-publish/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/listing-publish/index' })
+    vm.go('/v2/pages/rider-onboarding/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/rider-onboarding/index' })
+    vm.go('/v2/pages/feedback/index')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/feedback/index' })
+    wrapper.unmount()
   })
 })

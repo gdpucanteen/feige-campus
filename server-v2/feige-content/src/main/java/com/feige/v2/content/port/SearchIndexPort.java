@@ -22,6 +22,20 @@ public interface SearchIndexPort {
     /** @return 命中的内容 ID（按相关性排序），调用方仍需逐条过策略做最终脱敏 */
     List<PublicId> search(Query query, SearchPolicyFilter filter);
 
+    /** Cursor-aware variant used by the HTTP content search path. Existing adapters may keep implementing search(). */
+    default SearchPage searchPage(Query query, SearchPolicyFilter filter) {
+        List<PublicId> ids = search(query, filter);
+        String next = ids.size() >= query.limit() && !ids.isEmpty()
+                ? ids.get(ids.size() - 1).value() : null;
+        return new SearchPage(ids, next, next != null);
+    }
+
+    record SearchPage(List<PublicId> contentIds, String nextCursor, boolean hasMore) {
+        public SearchPage {
+            contentIds = List.copyOf(contentIds == null ? List.of() : contentIds);
+        }
+    }
+
     /** @param keyword 已在入口做长度与控制字符校验；不得拼接进查询字符串字面量 */
     record Query(long tenantId, String keyword, PublicId boardId, String cursor, int limit) {
 

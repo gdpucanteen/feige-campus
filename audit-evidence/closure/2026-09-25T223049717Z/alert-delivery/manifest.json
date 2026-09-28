@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "alert-delivery-proof",
+  "run_id": "20260925T223052Z",
+  "started_at": "2026-09-25T22:30:52.155Z",
+  "ended_at": "2026-09-25T22:30:52.689Z",
+  "classification": "BLOCKED_EXTERNAL_DEPENDENCY",
+  "verified": false,
+  "production_proof": false,
+  "local_sink": {
+    "kind": "container",
+    "name": "w7-alertbridge",
+    "production": false
+  },
+  "external_delivery": {
+    "classification": "BLOCKED_EXTERNAL_DEPENDENCY",
+    "verified": false,
+    "reason": "The proof uses a local sink and does not contact real IM/SMS/email endpoints."
+  },
+  "assertions": [],
+  "blockers": [
+    "Docker daemon unavailable: Command failed: docker version --format {{.Server.Version}}\nfailed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.\n"
+  ]
+}

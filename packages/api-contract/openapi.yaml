@@ -39,7 +39,7 @@ tags:
   - { name: social, description: 评论、表态、收藏、关注、私聊、通知、隐私 }
   - { name: trade, description: 二手与跑腿状态机 }
   - { name: money, description: 钱包、账本、支付、退款、提现、对账与供应商回调 }
-  - { name: platform, description: 搜索、媒体、AI 与实时通道 }
+  - { name: platform, description: 搜索、媒体、AI、校园运营信息（公告/活动/板块/反馈）与实时通道 }
   - { name: cutover, description: 切换窗口判据（只读健康与迁移事实），由发布台本消费、不走应用客户端 }
   - { name: admin, description: 管理端读取与运营动作 }
 security:
@@ -61,7 +61,7 @@ x-protocol-rules:
 x-interpretation-notes:
   - "路由表中 `GET/DELETE /api/v2/auth/sessions[/{id}]` 解释为 GET /sessions、GET /sessions/{id}、DELETE /sessions/{id}。"
   - "`POST/DELETE /api/v2/reactions[/{id}]` 解释为 POST /reactions + DELETE /reactions/{id}。"
-  - "`POST/GET /api/v2/payments[/{id}]` 解释为 POST /payments、GET /payments、GET /payments/{id}（提现、二手订单、跑腿同形）。"
+  - "`GET /api/v2/payments[/{id}]` 解释为 GET /payments、GET /payments/{id}（提现、二手订单、跑腿同形）。"
   - "`GET/PUT /api/v2/errand/riders/me[/eligibility]` 解释为两个路径各支持 GET 与 PUT。"
   - "无请求体的状态迁移动作（如 /errand/orders/{id}/complete）不声明 requestBody，但仍必须携带 Idempotency-Key。"
 
@@ -377,6 +377,31 @@ paths:
               schema: { $ref: '#/components/schemas/StudentVerification' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/verifications/{id}/evidence-upload-url:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    post:
+      operationId: reissueVerificationEvidenceUploadUrl
+      tags: [verification]
+      summary: 重签认证材料上传位（仅本人、仅 PENDING）
+      description: |
+        提交认证返回的一次性 uploadUrl 过期或丢失后的补传入口：仅本人的 PENDING（待审核）认证可以重签，
+        非本人/他校同答 404，非 PENDING 返回 409，该认证类型无材料槽位返回 409。
+        重签不改变认证状态，材料引用（evidenceRef）不变，旧 URL 到预签名过期时刻自然失效。
+        对象存储未装配（feige.v2.storage.enabled=false）时返回 503 CAPABILITY_NOT_CONFIGURED。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 新的上传位
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationEvidenceUploadUrl' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v2/admin/verifications:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -546,7 +571,7 @@ paths:
         - name: kind
           in: query
           required: false
-          schema: { $ref: '#/components/schemas/ContentKind' }
+          schema: { $ref: '#/components/schemas/ContentFilterKind' }
       responses:
         '200':
           description: 内容游标分页
@@ -892,6 +917,23 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
       - $ref: '#/components/parameters/FolderIdPath'
+    get:
+      operationId: listFavoriteItems
+      tags: [social]
+      x-list: true
+      summary: 收藏夹条目列表（仅本人的收藏夹）
+      description: 只能列出本人的收藏夹；他人（含 PUBLIC 夹）与不存在的 folderId 同答 404——收藏行为是隐私，403 会确认存在性。目标内容已删除或读者失去可读性的条目不占位，items 可少于 limit。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 收藏事实游标分页（形状同 FavoriteItem）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FavoriteItemListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       operationId: addFavoriteItem
       tags: [social]
@@ -1175,6 +1217,29 @@ paths:
   /api/v2/secondhand/listings:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listSecondhandListings
+      tags: [trade]
+      x-list: true
+      summary: 校内在售二手商品列表
+      description: 只返回本校 ON_SALE 且未软删的商品；keyword 按标题不区分大小写子串匹配（% 与 _ 按字面量处理，超过 64 字符 400）。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: keyword
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+          description: 按标题（明文列）模糊匹配；描述是密文列，不参与 LIKE
+      responses:
+        '200':
+          description: 商品游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandListingListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       operationId: createSecondhandListing
       tags: [trade]
@@ -1403,31 +1468,37 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
-  /api/v2/errand/orders:
+  /api/v2/secondhand/orders/{id}/pay:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
     post:
-      operationId: createErrandOrder
+      operationId: paySecondhandOrder
       tags: [trade]
-      summary: 发布跑腿订单
-      x-roles: [STUDENT]
+      summary: 买家为待支付订单发起支付（建支付意图，不入账）
+      description: |
+        仅买方、仅 AWAITING_PAYMENT：镜像钱包充值的支付意图模式创建 payment_order
+        （金额 = 订单应付的服务端权威价，bizType=SECONDHAND，bizId=订单号，入账账户 = 平台担保户），
+        响应是契约 PaymentOrder 视图（status 通常为 PAYING）；钱是否到账由渠道回调与
+        PAYMENT_SUCCEEDED 事件链决定，本动作不推进订单状态。同一 Idempotency-Key 重放返回首次支付单。
+        支付渠道未装配（该租户未登记商户号）时 503 CAPABILITY_NOT_CONFIGURED，fail-closed 绝不伪装成功。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ErrandOrderCreateRequest' }
       responses:
         '201':
-          description: 跑腿订单
+          description: 支付意图
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrandOrder' }
+              schema: { $ref: '#/components/schemas/PaymentOrder' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v2/errand/orders:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
     get:
       operationId: listErrandOrders
       tags: [trade]
@@ -1445,6 +1516,29 @@ paths:
           in: query
           required: false
           schema: { $ref: '#/components/schemas/ErrandOrderState' }
+      responses:
+        '200':
+          description: 订单游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandOrderListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v2/errand/orders/open:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listOpenErrandOrders
+      tags: [trade]
+      x-list: true
+      summary: 骑手接单广场（本校待接单池）
+      description: |
+        本校 state=OPEN（已支付且尚无骑手）的跑腿订单池，游标分页，items 复用 ErrandOrder 视图。
+        任何登录用户可读：接单资格（骑手资质/时段/配额）在 accept 时裁决，广场只负责发现。
+        隐私口径：视图不含收件人联系字段（V2 订单聚合无 contactPhone/serviceType 事实），
+        未接单时 rider 整体缺席。待支付/已被抢/已过期的订单不出现在池里（过期由超时任务迁移）。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
       responses:
         '200':
           description: 订单游标分页
@@ -1712,28 +1806,6 @@ paths:
   /api/v2/payments:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
-    post:
-      operationId: createPayment
-      tags: [money]
-      summary: 创建支付订单（VIP/AI Token/积分兑换/活动报名/赞赏等统一入口）
-      x-roles: [STUDENT]
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/PaymentCreateRequest' }
-      responses:
-        '201':
-          description: 支付订单
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PaymentOrder' }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
     get:
       operationId: listPayments
       tags: [money]
@@ -1762,6 +1834,7 @@ paths:
       operationId: getPayment
       tags: [money]
       summary: 支付订单详情
+      description: 仅订单归属人可读取；同校其他用户、跨校及不存在均返回 404。
       responses:
         '200':
           description: 支付订单
@@ -1779,6 +1852,7 @@ paths:
       operationId: createRefund
       tags: [money]
       summary: 发起退款
+      description: 公开退款申请仅限原支付订单归属人；同校其他用户、跨校及不存在均返回 404。
       x-roles: [STUDENT, SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1806,6 +1880,7 @@ paths:
       operationId: getRefund
       tags: [money]
       summary: 退款单详情
+      description: 仅原支付订单归属人可读取；同校其他用户、跨校及不存在均返回 404。
       responses:
         '200':
           description: 退款单
@@ -1818,28 +1893,6 @@ paths:
   /api/v2/withdrawals:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
-    post:
-      operationId: createWithdrawal
-      tags: [money]
-      summary: 发起提现
-      x-roles: [STUDENT]
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/WithdrawalCreateRequest' }
-      responses:
-        '201':
-          description: 提现单
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/WithdrawalOrder' }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
     get:
       operationId: listWithdrawals
       tags: [money]
@@ -1874,35 +1927,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WithdrawalOrder' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-  /api/v2/reconciliation/runs/{date}:
-    parameters:
-      - $ref: '#/components/parameters/ClientVersion'
-      - $ref: '#/components/parameters/RunDatePath'
-    get:
-      operationId: getReconciliationRun
-      tags: [money]
-      summary: 指定业务日的渠道对账结果
-      description: 只读聚合结果，不返回账本事实；差异条目数受 topN 限制，超出走差异工单查询。
-      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
-      parameters:
-        - name: channel
-          in: query
-          required: false
-          schema: { $ref: '#/components/schemas/PaymentChannel' }
-        - name: topN
-          in: query
-          required: false
-          description: 返回的差异条目上限（聚合读模型，非分页集合）
-          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
-      responses:
-        '200':
-          description: 对账结果
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ReconciliationRun' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1981,18 +2005,6 @@ paths:
           required: true
           description: 关键词
           schema: { type: string, minLength: 1, maxLength: 64 }
-        - name: kind
-          in: query
-          required: false
-          schema: { $ref: '#/components/schemas/ContentKind' }
-        - name: from
-          in: query
-          required: false
-          schema: { $ref: '#/components/schemas/DateTimeRfc3339' }
-        - name: to
-          in: query
-          required: false
-          schema: { $ref: '#/components/schemas/DateTimeRfc3339' }
       responses:
         '200':
           description: 命中的内容（已按策略过滤）
@@ -2025,7 +2037,32 @@ paths:
               schema: { $ref: '#/components/schemas/Media' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v2/media/{id}/complete:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/MediaIdPath'
+    post:
+      operationId: completeMediaUpload
+      tags: [platform]
+      summary: 完成媒体直传并触发服务端复核
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 媒体复核结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Media' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v2/media/{id}/download-url:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -2050,7 +2087,8 @@ paths:
       operationId: createAiConversation
       tags: [platform]
       summary: 创建 AI 会话
-      x-roles: [STUDENT]
+      description: V36 起任意已登录角色可建会话（与管理端 AI 工作台、发消息端点的角色口径一致；服务端本就未按角色收口）。
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -2080,7 +2118,10 @@ paths:
         `Accept: text/event-stream` 时按流返回 `ai.chunk`/`ai.done`/`ai.error` 事件；
         断线重连用同一 `Idempotency-Key` 复用首次生成结果，避免重复计费 token。
         RAG 只能读取已授权内容，token 消耗与失败回补走 ai.usageCharged / ai.usageRefunded。
-      x-roles: [STUDENT]
+        角色口径（V36 起）：任意已登录角色可发消息（管理端 AI 工作台同用本路由）；
+        非学生角色未通过学生认证时 RAG 检索范围自动收窄为空，引用自然降级为空集，
+        纯对话不受影响；`contextTargetType=CONTENT/COURSE` 仍 503（绑定收窄通道未实现）。
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -2122,6 +2163,100 @@ paths:
               schema: { $ref: '#/components/schemas/AiUsageListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+  # ==================== 校园运营信息（用户侧只读）与反馈 ====================
+  # 管理端 /api/v2/admin/{announcements,activities,boards} 的用户读出口：租户一律取自 access token，
+  # 响应不含请求方不可见的状态（公告只出 PUBLISHED、活动不出 DRAFT/CANCELLED、板块只出 ACTIVE）。
+  /api/v2/announcements:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listAnnouncements
+      tags: [platform]
+      x-list: true
+      summary: 本校已发布公告列表
+      description: 只返回 PUBLISHED 且在有效期内的公告（publish_at ≤ now < expire_at）；schoolId 由服务端从登录态解析，不接受请求参数。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 公告游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserAnnouncementListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/activities:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listActivities
+      tags: [platform]
+      x-list: true
+      summary: 本校活动列表
+      description: 返回可见状态集合（OPEN/FULL/CLOSED/SETTLED）；DRAFT 与 CANCELLED 不出现在用户侧。状态集合固定在服务端，不作为请求参数。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 活动游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserActivityListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/boards:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listBoards
+      tags: [platform]
+      x-list: true
+      summary: 本校板块列表
+      description: 只返回 ACTIVE 板块（INACTIVE 不进客户端导航）；description 在 board 表没有列，响应不携带该字段。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 板块游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BoardListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/feedback:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: submitFeedback
+      tags: [platform]
+      summary: 提交用户反馈工单
+      description: |
+        登录用户提交反馈；工单归属（tenant/account）取自签名态。弱网双击靠 Idempotency-Key 去重：
+        同键重放返回首次那条工单，不新建。`subject` 当前在工单表没有落点，非空值 400
+        （与 admin/boards 的 description 同一口径：响亮拒绝，不静默吞）。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedbackCreateRequest' }
+      responses:
+        '201':
+          description: 工单受理回执（刚提交的工单没有 reply/repliedAt 可回）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feedback' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   # ==================== 实时 realtime ====================
   /api/v2/ws/chat:
     parameters:
@@ -2138,28 +2273,6 @@ paths:
         '101': { description: 升级完成，进入 ws 帧通道 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-  /api/v2/sse/remind:
-    parameters:
-      - $ref: '#/components/parameters/ClientVersion'
-    get:
-      operationId: openRemindStream
-      tags: [platform]
-      summary: 提醒 SSE 通道
-      description: 事件体为 reminder.due；`Last-Event-ID` 用于断线续推，服务端按 eventId 去重。
-      parameters:
-        - name: Last-Event-ID
-          in: header
-          required: false
-          description: 客户端已消费的最后事件 ID
-          schema: { $ref: '#/components/schemas/UuidV7' }
-      responses:
-        '200':
-          description: SSE 事件流
-          content:
-            text/event-stream:
-              schema: { $ref: '#/components/schemas/ReminderStreamEvent' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-
   # ==================== 管理端 admin ====================
   /api/v2/admin/contents:
     parameters:
@@ -2448,6 +2561,82 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/pages/drafts:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: adminCreatePageDraft
+      tags: [admin]
+      summary: 新建页面草稿（模板 + 第 1 个修订）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: |
+        slug 同校唯一：重复 409。创建返回 revision=1、state=DRAFT 的草稿；该修订号即可直接作为
+        POST /api/v2/admin/pages（action=PUBLISH）的 targetVersion 发布。schema 上限 256KB（400）。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PageDraftCreateRequest' }
+      responses:
+        '201':
+          description: 草稿（revision=1）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDraft' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/pages/{pageId}/drafts:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: pageId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    get:
+      operationId: adminGetPageDraft
+      tags: [admin]
+      summary: 读取当前 head 草稿
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: 返回最新草稿修订及其内容；没有任何草稿修订时 404。响应的 version 是模板头乐观锁，追加草稿时作为 expectedVersion 回填。
+      responses:
+        '200':
+          description: 当前 head 草稿
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDraft' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      operationId: adminAppendPageDraft
+      tags: [admin]
+      summary: 追加草稿修订（乐观锁）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      description: |
+        revision = headRevision + 1（append-only、线性递增）。expectedVersion 不一致返回 409 提示重读；
+        返回的 revision 即下一次 PUBLISH 的 targetVersion 候选。schema 上限 256KB（400）。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PageDraftAppendRequest' }
+      responses:
+        '200':
+          description: 新的草稿修订
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDraft' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/activities:
     parameters:
@@ -2943,16 +3132,6 @@ components:
       required: true
       description: 媒体 ID
       schema: { $ref: '#/components/schemas/UuidV7' }
-    RunDatePath:
-      name: date
-      in: path
-      required: true
-      description: 业务日（YYYY-MM-DD，Asia/Shanghai 业务日切）
-      schema:
-        type: string
-        format: date
-        pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-
   responses:
     ValidationError:
       description: 参数校验失败（VALIDATION_FAILED）或幂等键不合规
@@ -3025,7 +3204,9 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     ServiceUnavailable:
       description: |
-        维护中或切换窗口冻结写入（MAINTENANCE_MODE、WRITE_FROZEN、PAYMENT_GATEWAY_UNAVAILABLE）。
+        维护中、能力未装配或切换窗口冻结写入（MAINTENANCE_MODE、CAPABILITY_NOT_CONFIGURED、
+        WRITE_FROZEN、PAYMENT_GATEWAY_UNAVAILABLE）。CAPABILITY_NOT_CONFIGURED 不可自动重试，
+        需完成能力装配并通过验收后才能重新提交请求。
         `WRITE_FROZEN` 只作用于写操作：`GET/HEAD/OPTIONS` 与供应商回调路径豁免（回调是渠道对既成事实的通知，
         拒收会让已付的钱找不到归属），因此客户端读请求不会遇到 503+WRITE_FROZEN，收到即说明豁免配置有误。
       headers:
@@ -3093,6 +3274,10 @@ components:
     ContentKind:
       type: string
       enum: [POST, PHOTO, QUESTION, ANSWER, POLL, REPOST, SECONDHAND, ERRAND]
+    ContentFilterKind:
+      type: string
+      enum: [POST, LOST_AND_FOUND, REPOST, POLL, ANNOUNCEMENT, DRAFT]
+      description: 内容列表按领域 ContentType 过滤的白名单。
     ContentState:
       type: string
       enum: [PENDING_REVIEW, PUBLISHED, FOLDED, REMOVED, DELETED]
@@ -3160,7 +3345,7 @@ components:
       enum: [REQUESTED, PROCESSING, SUCCEEDED, FAILED, FINAL]
     WithdrawalStatus:
       type: string
-      enum: [REQUESTED, APPROVED, PAID, REJECTED, FAILED]
+      enum: [REQUESTED, PAID, FAILED]
     SecondhandOrderState:
       type: string
       enum: [CREATED, AWAITING_PAYMENT, PAID, SHIPPED, CONFIRMED, REFUND_REQUESTED, REFUNDED, COMPLETED, CLOSED]
@@ -3444,6 +3629,14 @@ components:
         uploadUrl: { type: string, maxLength: 2048, description: 仅"新建且需要材料"时出现：一次性上传槽，过期即失效 }
         uploadExpiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         replayed: { type: boolean, description: true 表示这是同一 Idempotency-Key 的重放，未产生新申请 }
+    VerificationEvidenceUploadUrl:
+      type: object
+      required: [uploadUrl, uploadExpiresAt]
+      additionalProperties: false
+      description: 重签后的认证材料上传位；URL 短时效，过期后可再次调用本接口重签
+      properties:
+        uploadUrl: { type: string, maxLength: 2048, description: 直传地址（预签名 PUT），短时效 }
+        uploadExpiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     StudentVerificationListResponse:
       type: object
       x-list: true
@@ -3570,8 +3763,14 @@ components:
         boardId: { $ref: '#/components/schemas/UuidV7' }
         title: { type: string, maxLength: 120 }
         body: { type: string, minLength: 1, maxLength: 20000 }
-        mediaIds: { type: array, maxItems: 18, items: { $ref: '#/components/schemas/UuidV7' } }
-        pollOptions: { type: array, maxItems: 10, items: { type: string, maxLength: 64 } }
+        mediaIds:
+          type: array
+          maxItems: 9
+          items: { $ref: '#/components/schemas/UuidV7' }
+          description: |
+            附带媒体（用途固定 purpose=CONTENT_IMAGE，仅图片）。每个 ID 必须满足：存在、归属当前作者、
+            状态 AVAILABLE（审核通过、未隔离、未删除）；任一不成立（含引用他人或不存在媒体、重复引用、
+            超过 9 个）返回 400。发布后按入参顺序作为内容图片，读侧经同一策略闸门签发。
         visibility: { $ref: '#/components/schemas/Visibility' }
         anonymous: { type: boolean, default: false }
     ContentUpdateRequest:
@@ -3582,8 +3781,11 @@ components:
       properties:
         body: { type: string, minLength: 1, maxLength: 20000 }
         title: { type: string, maxLength: 120 }
-        visibility: { $ref: '#/components/schemas/Visibility' }
-        state: { type: string, enum: [PUBLISHED, FOLDED] }
+        mediaIds:
+          type: array
+          maxItems: 9
+          items: { $ref: '#/components/schemas/UuidV7' }
+          description: 缺席 = 保留原媒体；空数组 = 显式清空；非空 = 整体替换（校验口径同 ContentCreateRequest.mediaIds）
         expectedVersion: { type: integer, format: int64, description: 乐观锁版本 }
     ContentRepostRequest:
       type: object
@@ -3600,7 +3802,6 @@ components:
       properties:
         reason: { type: string, enum: [PORN, VIOLENCE, POLITICAL, ADVERTISEMENT, HARASSMENT, PRIVACY_LEAK, FRAUD, OTHER] }
         detail: { type: string, maxLength: 1000 }
-        evidenceMediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
     ReportReceipt:
       type: object
       required: [reportId, status]
@@ -3709,6 +3910,14 @@ components:
         targetType: { type: string, enum: [CONTENT, COMMENT, LISTING, COURSE] }
         targetId: { $ref: '#/components/schemas/UuidV7' }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    FavoriteItemListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/FavoriteItem' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
     FavoriteItemCreateRequest:
       type: object
       required: [targetType, targetId]
@@ -3784,13 +3993,10 @@ components:
       properties:
         id: { $ref: '#/components/schemas/UuidV7' }
         conversationId: { $ref: '#/components/schemas/UuidV7' }
-        clientMessageId: { type: string, maxLength: 64, description: 客户端生成的去重 ID }
-        kind: { type: string, enum: [TEXT, IMAGE, AUDIO, SYSTEM, CARD] }
+        kind: { type: string, enum: [TEXT, CARD] }
         body: { type: string, maxLength: 4000 }
-        mediaId: { $ref: '#/components/schemas/UuidV7' }
         senderUserId: { $ref: '#/components/schemas/UuidV7' }
         recalled: { type: boolean }
-        readAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         sentAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     DmMessageListResponse:
       type: object
@@ -3806,10 +4012,9 @@ components:
       additionalProperties: false
       properties:
         clientMessageId: { $ref: '#/components/schemas/UuidV7' }
-        kind: { type: string, enum: [TEXT, IMAGE, AUDIO, CARD] }
+        kind: { type: string, enum: [TEXT, CARD] }
         body: { type: string, maxLength: 4000 }
-        mediaId: { $ref: '#/components/schemas/UuidV7' }
-        cardType: { type: string, enum: [CONTENT, LISTING, ORDER] }
+        cardType: { type: string, enum: [CONTENT] }
         cardId: { $ref: '#/components/schemas/UuidV7' }
     DmReadReceipt:
       type: object
@@ -3901,6 +4106,14 @@ components:
         viewCount: { type: integer, format: int64, minimum: 0 }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    SecondhandListingListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SecondhandListing' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
     SecondhandOrderCreateRequest:
       type: object
       required: [listingId, amountMinor, currency]
@@ -3972,20 +4185,6 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SecondhandOrder' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
-    ErrandOrderCreateRequest:
-      type: object
-      required: [serviceType, pickupLocation, dropoffLocation, rewardAmountMinor, currency]
-      additionalProperties: false
-      properties:
-        serviceType: { type: string, enum: [PICKUP_PACKAGE, DELIVER_PACKAGE, BUY_ERRAND, QUEUE, OTHER] }
-        pickupLocation: { type: string, minLength: 2, maxLength: 200 }
-        dropoffLocation: { type: string, minLength: 2, maxLength: 200 }
-        contactPhone: { $ref: '#/components/schemas/MaskedPhone' }
-        itemDescription: { type: string, maxLength: 1000 }
-        rewardAmountMinor: { $ref: '#/components/schemas/MoneyMinor' }
-        currency: { $ref: '#/components/schemas/CurrencyCode' }
-        expectedWindowStart: { $ref: '#/components/schemas/DateTimeRfc3339' }
-        expectedWindowEnd: { $ref: '#/components/schemas/DateTimeRfc3339' }
     ErrandPickupRequest:
       type: object
       required: [pickupCode]
@@ -4074,6 +4273,10 @@ components:
         requiredDocuments: { type: array, maxItems: 10, items: { type: string, enum: [STUDENT_CARD, ID_CARD, HEALTH_CODE, VEHICLE_LICENSE] } }
         submittedDocuments: { type: array, maxItems: 10, items: { type: string, enum: [STUDENT_CARD, ID_CARD, HEALTH_CODE, VEHICLE_LICENSE] } }
         acceptedTermsVersion: { type: string, maxLength: 32 }
+        riderTermsVersion:
+          type: string
+          maxLength: 32
+          description: 平台当前骑手条款版本（配置 feige.v2.errand.rider-terms-version）。submitMyRiderEligibility 的 acceptedTermsVersion 必须等于本字段，否则 400。
         evaluatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     RiderEligibilitySubmitRequest:
       type: object
@@ -4091,7 +4294,7 @@ components:
             properties:
               type: { type: string, enum: [STUDENT_CARD, ID_CARD, HEALTH_CODE, VEHICLE_LICENSE] }
               mediaId: { $ref: '#/components/schemas/UuidV7' }
-        acceptedTermsVersion: { type: string, maxLength: 32 }
+        acceptedTermsVersion: { type: string, maxLength: 32, description: 必须等于 GET /errand/riders/me/eligibility 响应中的 riderTermsVersion，不一致返回 400 }
 
     # ---------- 资金 ----------
     WalletAccount:
@@ -4156,17 +4359,6 @@ components:
         hasMore: { $ref: '#/components/schemas/HasMore' }
         balanceSnapshotMinor: { $ref: '#/components/schemas/MoneyMinor' }
         currency: { $ref: '#/components/schemas/CurrencyCode' }
-    PaymentCreateRequest:
-      type: object
-      required: [bizType, bizId, amountMinor, currency, channel]
-      additionalProperties: false
-      properties:
-        bizType: { type: string, enum: [WALLET_TOP_UP, VIP, AI_TOKEN, SCORE_REDEEM, TIP, ERRAND, SECONDHAND, ACTIVITY] }
-        bizId: { $ref: '#/components/schemas/UuidV7' }
-        amountMinor: { $ref: '#/components/schemas/MoneyMinor' }
-        currency: { $ref: '#/components/schemas/CurrencyCode' }
-        channel: { $ref: '#/components/schemas/PaymentChannel' }
-        clientBackUrl: { type: string, maxLength: 512 }
     PaymentOrder:
       type: object
       required: [id, bizType, bizId, amountMinor, currency, channel, status, createdAt]
@@ -4220,15 +4412,6 @@ components:
         settledAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
-    WithdrawalCreateRequest:
-      type: object
-      required: [amountMinor, currency, channel]
-      additionalProperties: false
-      properties:
-        amountMinor: { $ref: '#/components/schemas/MoneyMinor' }
-        currency: { $ref: '#/components/schemas/CurrencyCode' }
-        channel: { type: string, enum: [WECHANGE_BANK, WECHAT_CHANGE, CAMPUS_CARD] }
-        accountRef: { type: string, maxLength: 64, description: 收款账户引用（不是明文账号） }
     WithdrawalOrder:
       type: object
       required: [id, amountMinor, currency, status, createdAt]
@@ -4253,35 +4436,6 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/WithdrawalOrder' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
-    ReconciliationDifference:
-      type: object
-      required: [kind, businessEventId, differenceAmountMinor, currency]
-      additionalProperties: false
-      properties:
-        kind: { type: string, enum: [CHANNEL_ONLY, LOCAL_ONLY, AMOUNT_MISMATCH, STATE_MISMATCH, DUPLICATE] }
-        businessEventId: { type: string, maxLength: 128 }
-        channelTradeNo: { type: string, maxLength: 128 }
-        paymentId: { $ref: '#/components/schemas/UuidV7' }
-        differenceAmountMinor: { $ref: '#/components/schemas/MoneyMinor' }
-        currency: { $ref: '#/components/schemas/CurrencyCode' }
-        compensationTicketId: { $ref: '#/components/schemas/UuidV7' }
-    ReconciliationRun:
-      type: object
-      required: [businessDate, channel, state, checkedCount, differenceCount, channelTotalAmountMinor, localTotalAmountMinor, currency]
-      additionalProperties: false
-      properties:
-        businessDate: { $ref: '#/components/schemas/DateOnly' }
-        channel: { $ref: '#/components/schemas/PaymentChannel' }
-        state: { type: string, enum: [RUNNING, BALANCED, DIFFERENCE, FAILED] }
-        checkedCount: { type: integer, format: int64, minimum: 0 }
-        differenceCount: { type: integer, format: int64, minimum: 0 }
-        channelTotalAmountMinor: { $ref: '#/components/schemas/MoneyMinor' }
-        localTotalAmountMinor: { $ref: '#/components/schemas/MoneyMinor' }
-        differenceAmountMinor: { $ref: '#/components/schemas/MoneyMinor' }
-        currency: { $ref: '#/components/schemas/CurrencyCode' }
-        differences: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/ReconciliationDifference' } }
-        differencesTruncated: { type: boolean }
-        finishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     WechatPayCallbackResource:
       type: object
       description: 微信 APIv3 加密资源体；明文只在适配器内出现，禁止写入日志与响应
@@ -4432,21 +4586,6 @@ components:
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
         quotaRemaining: { type: integer, format: int64, minimum: 0 }
-    ReminderStreamEvent:
-      type: object
-      required: [type, eventId, occurredAt]
-      additionalProperties: false
-      properties:
-        type: { type: string, enum: [reminder.due, reminder.cancelled, heartbeat] }
-        eventId: { $ref: '#/components/schemas/UuidV7' }
-        occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
-        reminderId: { $ref: '#/components/schemas/UuidV7' }
-        sourceType: { type: string, enum: [CLASS_SCHEDULE, ERRAND_DEADLINE, TRADE_DEADLINE, ACTIVITY, CUSTOM] }
-        sourceId: { $ref: '#/components/schemas/UuidV7' }
-        title: { type: string, maxLength: 120 }
-        body: { type: string, maxLength: 500 }
-        dueAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
-
     # ---------- 管理端 ----------
     AdminContentRecord:
       type: object
@@ -4658,6 +4797,36 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/PageTemplate' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    PageDraftCreateRequest:
+      type: object
+      required: [slug, schema]
+      additionalProperties: false
+      properties:
+        slug: { type: string, minLength: 1, maxLength: 64, description: 页面路径标识，同校唯一（重复 409） }
+        name: { type: string, maxLength: 120 }
+        schema: { type: string, minLength: 1, maxLength: 262144, description: 页面 JSON schema 文本，上限 256KB }
+    PageDraftAppendRequest:
+      type: object
+      required: [schema, expectedVersion]
+      additionalProperties: false
+      properties:
+        schema: { type: string, minLength: 1, maxLength: 262144, description: 页面 JSON schema 文本，上限 256KB }
+        expectedVersion: { type: integer, format: int64, description: 模板头乐观锁版本（来自上次草稿读/写响应），不一致返回 409 }
+    PageDraft:
+      type: object
+      required: [pageId, revision, state]
+      additionalProperties: false
+      description: |
+        页面草稿。revision 线性递增（append-only），可直接作为 POST /api/v2/admin/pages
+        （action=PUBLISH）的 targetVersion——草稿修订号与发布版本号是同一条线。
+        schema 仅在 GET 与创建/追加回执中出现；version 是模板头乐观锁。
+      properties:
+        pageId: { $ref: '#/components/schemas/UuidV7' }
+        revision: { type: integer, description: 草稿修订号，从 1 开始线性递增 }
+        state: { type: string, enum: [DRAFT], description: 草稿状态（发布后的事实见 page_release / PageReleaseReceipt） }
+        schema: { type: string, maxLength: 262144 }
+        version: { type: integer, format: int64, description: 模板头乐观锁版本，追加草稿时作为 expectedVersion 回填 }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     PageReleaseReceipt:
       type: object
       required: [id, pageId, revision, state]
@@ -4855,6 +5024,59 @@ components:
         feedbackId: { $ref: '#/components/schemas/UuidV7' }
         reply: { type: string, minLength: 1, maxLength: 4000 }
         state: { type: string, enum: [IN_PROGRESS, RESOLVED, REJECTED] }
+    FeedbackCreateRequest:
+      type: object
+      required: [category, body]
+      additionalProperties: false
+      properties:
+        category: { type: string, enum: [BUG, SUGGESTION, ABUSE, PAYMENT, OTHER], description: 与 feedback_ticket.kind 词表同源 }
+        subject: { type: string, maxLength: 64, description: "当前在工单表没有落点，非空值 400（响亮拒绝，不静默吞）" }
+        body: { type: string, minLength: 1, maxLength: 4000 }
+    UserAnnouncement:
+      type: object
+      required: [id, title, state, createdAt]
+      additionalProperties: false
+      description: 用户侧公告（只出 PUBLISHED 且在有效期内；管理端形状见 Announcement）
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        tenantId: { $ref: '#/components/schemas/TenantId' }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 20000 }
+        state: { $ref: '#/components/schemas/AdminAnnouncementState' }
+        publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    UserAnnouncementListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/UserAnnouncement' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    UserActivity:
+      type: object
+      required: [id, title, state, startsAt, endsAt]
+      additionalProperties: false
+      description: 用户侧活动（不出 DRAFT/CANCELLED；管理端形状见 Activity）
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        tenantId: { $ref: '#/components/schemas/TenantId' }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, maxLength: 20000 }
+        state: { $ref: '#/components/schemas/AdminActivityState' }
+        capacity: { type: integer, minimum: 0, maximum: 100000 }
+        ticketAmountMinor: { $ref: '#/components/schemas/MoneyMinor', description: 0 表示免费活动 }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        startsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        endsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    UserActivityListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/UserActivity' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
     AuditLog:
       type: object
       required: [id, actorId, action, state, occurredAt]

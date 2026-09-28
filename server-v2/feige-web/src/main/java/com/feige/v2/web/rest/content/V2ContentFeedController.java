@@ -58,8 +58,7 @@ public class V2ContentFeedController {
      * <p>{@code tab} 的 {@code RECOMMEND} 与 {@code SCHOOL} 由同一个作用域实现
      * （{@code ContentListQuery.Scope.FEED} = 本校信息流）：候选生成里没有任何个性化端口参与，
      * 把两个标签翻成同一份按时间倒序的本校内容是当前事实，如实写在注释里而不是在交付层假装排序不同。
-     * {@code FOLLOWING} 需要"按关注关系取候选"的作用域，内容域没有它，因此显式 503，
-     * 而不是静默返回全校内容冒充关注流。
+     * {@code FOLLOWING} 按当前租户内的有效关注关系取候选，并复用同一套游标分页与可见性策略。
      */
     @GetMapping("/feed")
     public ContentPage listFeed(@RequestParam(required = false) String cursor,
@@ -68,7 +67,8 @@ public class V2ContentFeedController {
                                 HttpServletRequest request) {
         ViewerAccess viewer = viewer(request);
         if (tab == FeedTab.FOLLOWING) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("关注流未装配：内容列表没有按关注关系取候选的作用域");
+            return V2ContentController.pageOf(contents.followingFeed(viewer, viewer.activeTenantId(),
+                    viewer.actorId(), blankToNull(cursor), limit));
         }
         return V2ContentController.pageOf(contents.feed(viewer, viewer.activeTenantId(), blankToNull(cursor), limit));
     }
@@ -92,26 +92,19 @@ public class V2ContentFeedController {
     /**
      * 内容搜索（契约 {@code GET /api/v2/search/contents}）。
      *
-     * <p>检索作用域只带租户、关键词、板块与游标：{@code q} 缺失按 400（契约 required），
-     * 超过 64 码点由 {@link SearchIndexPort.Query} 的构造期校验按 400。
-     * 契约的 {@code kind}/{@code from}/{@code to} 三个筛选条件在该 Query 里没有对应字段
-     * （类型谓词与时间范围都在索引侧），静默忽略等于返回比用户所求更大的集合，所以显式 503。
+     * <p>检索作用域只带租户、关键词、游标和页大小：{@code q} 缺失按 400（契约 required），
+     * 超过 64 码点由 {@link SearchIndexPort.Query} 的构造期校验按 400。此前暴露的
+     * {@code kind}/{@code from}/{@code to} 筛选条件已从公开契约移除，因为当前索引和 SQL
+     * 镜像没有持久化这些维度；需要这些维度时必须提供完整实现的专用接口。
      */
     @GetMapping("/search/contents")
     public ContentPage searchContents(@RequestParam(required = false) String q,
                                       @RequestParam(required = false) String cursor,
-                                      @RequestParam(defaultValue = "20") int limit,
-                                      @RequestParam(required = false) String kind,
-                                      @RequestParam(required = false) String from,
-                                      @RequestParam(required = false) String to,
-                                      HttpServletRequest request) {
+                                       @RequestParam(defaultValue = "20") int limit,
+                                       HttpServletRequest request) {
         ViewerAccess viewer = viewer(request);
         if (q == null || q.isBlank()) {
             throw ErrorCode.VALIDATION_FAILED.of("q 必填：内容检索不接受空关键词");
-        }
-        if (notBlank(kind) || notBlank(from) || notBlank(to)) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("检索的 kind/from/to 筛选未装配："
-                    + "SearchIndexPort.Query 只承载关键词与板块");
         }
         return V2ContentController.pageOf(outlets.search(viewer, new SearchIndexPort.Query(
                 viewer.activeTenantId(), q, null, blankToNull(cursor), limit)));
@@ -132,7 +125,7 @@ public class V2ContentFeedController {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
         return new ViewerAccess(actor.actorId(), actor.role(), actor.tenantId(), snapshot.status(),
-                snapshot.verificationSchoolId(), snapshot.policyVersion());
+                snapshot.verificationSchoolId(), snapshot.policyVersion(), actor.viewScope());
     }
 
     private static PublicId requireId(String raw) {

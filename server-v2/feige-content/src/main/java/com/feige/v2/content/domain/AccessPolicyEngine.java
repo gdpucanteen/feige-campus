@@ -107,10 +107,7 @@ public final class AccessPolicyEngine {
     }
 
     private boolean inReviewScope(ViewerAccess viewer, ContentVisibilitySnapshot snapshot) {
-        if (viewer.role() != null && viewer.role().platformWide()) {
-            return true;
-        }
-        return viewer.administrative() && viewer.activeTenantId() == snapshot.contentSchoolId();
+        return viewer.reviewScopeAllowed(snapshot.contentSchoolId());
     }
 
     private AccessDecision allow(ContentVisibilitySnapshot snapshot) {

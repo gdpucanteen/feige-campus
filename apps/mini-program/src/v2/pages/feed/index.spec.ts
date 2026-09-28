@@ -1,10 +1,11 @@
 /**
- * V2 首页瀑布流用例：三 Tab 切换、游标加载更多、访问策略占位（accessGranted=false）、五态。
+ * V2 首页瀑布流用例：三 Tab 切换、游标加载更多、访问策略占位（accessGranted=false）、五态、
+ * 点赞真调 react/removeReaction（乐观更新 + 失败回滚）、作者跳用户主页、评论图标进详情、卡片首图。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { NetworkError } from '../../services/api/client'
+import { NetworkError, V2ApiError } from '../../services/api/client'
 
 const { taro, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -15,13 +16,24 @@ const { taro, contentApi } = vi.hoisted(() => ({
     showToast: vi.fn(),
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
+    useDidShow: vi.fn(),
+    usePullDownRefresh: vi.fn(),
+    stopPullDownRefresh: vi.fn(() => Promise.resolve()),
   },
   contentApi: {
     feedPager: vi.fn(),
+    getMediaDownloadUrl: vi.fn(),
+    react: vi.fn(),
+    removeReaction: vi.fn(),
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
+vi.mock('@tarojs/taro', () => ({
+  default: { ...taro, stopPullDownRefresh: taro.stopPullDownRefresh },
+  useReachBottom: taro.useReachBottom,
+  useDidShow: taro.useDidShow,
+  usePullDownRefresh: taro.usePullDownRefresh,
+}))
 vi.mock('../../services/api/content', () => contentApi)
 
 function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): {
@@ -40,7 +52,7 @@ function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): {
 function content(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id,
-    kind: 'TEXT',
+    kind: 'POST',
     state: 'PUBLISHED',
     visibility: 'SCHOOL',
     boardName: '闲置',
@@ -196,5 +208,101 @@ describe('v2 首页瀑布流', () => {
     await switchPromise
     expect(vm.items.map((item) => item.id)).toEqual(['c-new'])
     wrapper.unmount()
+  })
+
+  it('点赞：乐观 +1 并真调 react(CONTENT/LIKE)；失败回滚计数并 toast 服务端文案', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.react.mockResolvedValueOnce({ id: 'r-1', targetType: 'CONTENT', targetId: 'c-1', kind: 'LIKE', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { reactionCount?: number } }>
+      likedReactionIds: Map<string, string>
+      toggleLike: (item: { id: string }) => Promise<void>
+    }
+    await vm.toggleLike(vm.items[0])
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'c-1', kind: 'LIKE' })
+    expect(vm.items[0].stats?.reactionCount).toBe(2)
+    expect(vm.likedReactionIds.get('c-1')).toBe('r-1')
+    wrapper.unmount()
+
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.react.mockRejectedValueOnce(new V2ApiError({
+      code: 'REACTION_DUPLICATE', number: 10_409, httpStatus: 409,
+      message: '已赞过', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const failing = await mountPage()
+    const failingVm = failing.vm as unknown as {
+      items: Array<{ id: string; stats?: { reactionCount?: number } }>
+      toggleLike: (item: { id: string }) => Promise<void>
+    }
+    await failingVm.toggleLike(failingVm.items[0])
+    expect(failingVm.items[0].stats?.reactionCount).toBe(1)
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '已赞过', icon: 'none' })
+    failing.unmount()
+  })
+
+  it('已赞（会话内）再点 → removeReaction(reactionId) 取消赞，计数 -1', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.react.mockResolvedValue({ id: 'r-9', targetType: 'CONTENT', targetId: 'c-1', kind: 'LIKE', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.removeReaction.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { reactionCount?: number } }>
+      likedReactionIds: Map<string, string>
+      likedOf: (item: { id: string }) => boolean
+      toggleLike: (item: { id: string }) => Promise<void>
+    }
+    await vm.toggleLike(vm.items[0])
+    expect(vm.likedOf(vm.items[0])).toBe(true)
+    await vm.toggleLike(vm.items[0])
+    expect(contentApi.removeReaction).toHaveBeenCalledWith('r-9')
+    expect(vm.items[0].stats?.reactionCount).toBe(1)
+    expect(vm.likedOf(vm.items[0])).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('作者可点进用户主页；匿名作者不可跳转', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1'), content('c-2', { author: { authorId: 'alias-1', handle: '匿名同学', anonymous: true } })], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; author?: { authorId?: string; anonymous?: boolean } }>
+      canOpenAuthor: (item: { author?: { authorId?: string; anonymous?: boolean } }) => boolean
+      openAuthor: (item: { author?: { authorId?: string; anonymous?: boolean } }) => void
+    }
+    vm.openAuthor(vm.items[0])
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=u-1' })
+    expect(vm.canOpenAuthor(vm.items[1])).toBe(false)
+    vm.openAuthor(vm.items[1])
+    expect(taro.navigateTo).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('评论图标点击 → 进内容详情页', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { openDetail: (id: string) => void }
+    vm.openDetail('c-1')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-1' })
+    wrapper.unmount()
+  })
+
+  it('卡片带 mediaIds → 首图经 getMediaDownloadUrl 换链接渲染；无媒体不渲染', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { mediaIds: ['m-1'] }), content('c-2')], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrl.mockResolvedValue({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('m-1')
+    expect(wrapper.find('.v2-feed__cover').attributes('src')).toBe('https://cdn.example.com/m-1?sig=1')
+    wrapper.unmount()
+
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-3')], hasMore: false }]))
+    const noMedia = await mountPage()
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(1)
+    expect(noMedia.find('.v2-feed__cover').exists()).toBe(false)
+    noMedia.unmount()
   })
 })

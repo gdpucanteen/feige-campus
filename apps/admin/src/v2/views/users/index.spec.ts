@@ -89,7 +89,7 @@ beforeEach(() => {
 describe('用户管理页（V2）', () => {
   it('首屏：只带契约声明的查询参数，limit 走客户端缺省', async () => {
     const wrapper = await mountPage()
-    expect(mockAdminApi.listAdminUsers).toHaveBeenCalledWith({ keyword: undefined, verification: undefined, limit: 20 })
+    expect(mockAdminApi.listAdminUsers).toHaveBeenCalledWith({ verification: undefined, limit: 20 })
     expect(wrapper.vm.list.phase.value).toBe('success')
     expect(wrapper.vm.list.rows.value).toHaveLength(1)
     wrapper.unmount()
@@ -206,7 +206,7 @@ describe('用户管理页（V2）', () => {
     const wrapper = await mountPage()
     expect(wrapper.vm.list.hasMore.value).toBe(true)
     await wrapper.vm.list.loadMore()
-    expect(mockAdminApi.listAdminUsers).toHaveBeenLastCalledWith({ keyword: undefined, verification: undefined, limit: 20, cursor: 'cursor-1' })
+    expect(mockAdminApi.listAdminUsers).toHaveBeenLastCalledWith({ verification: undefined, limit: 20, cursor: 'cursor-1' })
     expect(wrapper.vm.list.rows.value).toHaveLength(2)
     wrapper.unmount()
   })

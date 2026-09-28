@@ -7,9 +7,40 @@
 // 判据是**逐格相等**，不是"数量级差不多"：P50 抄错一位也是抄错。
 // 已知边界：只判 §2 那七行（§4 的 100 并发读数来自 surefire stdout，不在这份 JSON 里）。
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const REPO = new URL('../../', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
-const [docArg, jsonArg] = process.argv.slice(2);
+const SELFTEST = process.argv.includes('--selftest') || process.argv.includes('--self-test');
+const [docArg, jsonArg] = process.argv.slice(2).filter((arg) => !['--selftest', '--self-test'].includes(arg));
+
+function runSelftest() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-baseline-selftest-'));
+    const docFixture = path.join(root, 'baseline.md');
+    const jsonFixture = path.join(root, 'report.json');
+    const sourceDoc = fs.readFileSync(REPO + 'docs/architecture-v2/PERFORMANCE-BASELINE.md', 'utf8');
+    const sourceJson = fs.readFileSync(REPO + 'audit-evidence/w8/v2-load-report.json', 'utf8');
+    fs.writeFileSync(docFixture, sourceDoc);
+    fs.writeFileSync(jsonFixture, sourceJson);
+    const run = () => spawnSync(process.execPath, [fileURLToPath(import.meta.url), docFixture, jsonFixture], { encoding: 'utf8' });
+    const clean = run();
+    let failed = clean.status !== 0 ? 1 : 0;
+    const tampered = sourceDoc.replace('recordedAt = ', 'recordedAt = 1999-01-01T00:00:00Z # ');
+    fs.writeFileSync(docFixture, tampered);
+    const broken = run();
+    if (broken.status === 0) failed += 1;
+    fs.rmSync(root, { recursive: true, force: true });
+    if (failed) {
+        console.error(`[check-baseline-table] --selftest failed: clean=${clean.status} tampered=${broken.status}`);
+        process.exit(1);
+    }
+    console.log('[check-baseline-table] --selftest passed: clean input accepted and tampered input rejected');
+    process.exit(0);
+}
+
+if (SELFTEST) runSelftest();
 const docPath = docArg ?? REPO + 'docs/architecture-v2/PERFORMANCE-BASELINE.md';
 const jsonPath = jsonArg ?? REPO + 'audit-evidence/w8/v2-load-report.json';
 const doc = fs.readFileSync(docPath, 'utf8').replace(/\r\n/g, '\n');

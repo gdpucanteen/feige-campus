@@ -39,20 +39,29 @@ public abstract class HttpNotificationChannelAdapter implements NotificationChan
     private final Duration connectTimeout;
     private final Duration readTimeout;
 
-    protected HttpNotificationChannelAdapter(HttpTransport transport, String endpoint, String authHeaderName,
+    private record Configuration(ResilientHttp http, String endpoint, Map<String, String> authHeaders,
+                                 Duration connectTimeout, Duration readTimeout) {
+    }
+
+    protected HttpNotificationChannelAdapter(String componentName, HttpTransport transport, String endpoint,
+                                             String authHeaderName,
                                              String authHeaderValue, Duration connectTimeout,
                                              Duration readTimeout, AdapterMetrics metrics) {
-        this.http = new ResilientHttp(Objects.requireNonNull(transport, "transport"), component(),
+        ResilientHttp http = new ResilientHttp(Objects.requireNonNull(transport, "transport"), componentName,
                 metrics == null ? AdapterMetrics.noop() : metrics);
         String trimmed = Objects.requireNonNull(endpoint, "endpoint").trim();
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException(component() + " 通知端点不能为空");
         }
-        this.endpoint = trimmed;
-        this.authHeaders = authHeaderName == null || authHeaderName.isBlank() ? Map.of()
+        Map<String, String> authHeaders = authHeaderName == null || authHeaderName.isBlank() ? Map.of()
                 : Map.of(authHeaderName.trim(), authHeaderValue == null ? "" : authHeaderValue.trim());
-        this.connectTimeout = Objects.requireNonNull(connectTimeout, "connectTimeout");
-        this.readTimeout = Objects.requireNonNull(readTimeout, "readTimeout");
+        Duration checkedConnectTimeout = Objects.requireNonNull(connectTimeout, "connectTimeout");
+        Duration checkedReadTimeout = Objects.requireNonNull(readTimeout, "readTimeout");
+        this.http = http;
+        this.endpoint = trimmed;
+        this.authHeaders = authHeaders;
+        this.connectTimeout = checkedConnectTimeout;
+        this.readTimeout = checkedReadTimeout;
     }
 
     /** 组件名：韧性执行器与指标维度（sms / push）。 */
@@ -107,7 +116,7 @@ public abstract class HttpNotificationChannelAdapter implements NotificationChan
 
         public Sms(HttpTransport transport, String endpoint, String authHeaderName, String authHeaderValue,
                    Duration connectTimeout, Duration readTimeout, AdapterMetrics metrics) {
-            super(transport, endpoint, authHeaderName, authHeaderValue, connectTimeout, readTimeout, metrics);
+            super("sms", transport, endpoint, authHeaderName, authHeaderValue, connectTimeout, readTimeout, metrics);
         }
 
         @Override
@@ -138,7 +147,7 @@ public abstract class HttpNotificationChannelAdapter implements NotificationChan
 
         public Push(HttpTransport transport, String endpoint, String authHeaderName, String authHeaderValue,
                     Duration connectTimeout, Duration readTimeout, AdapterMetrics metrics) {
-            super(transport, endpoint, authHeaderName, authHeaderValue, connectTimeout, readTimeout, metrics);
+            super("push", transport, endpoint, authHeaderName, authHeaderValue, connectTimeout, readTimeout, metrics);
         }
 
         @Override

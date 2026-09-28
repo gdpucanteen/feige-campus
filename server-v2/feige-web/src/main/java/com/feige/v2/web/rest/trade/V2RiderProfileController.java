@@ -144,7 +144,7 @@ public class V2RiderProfileController {
     /** 契约 {@code RiderEligibility} 的可交付子集（缺席字段见类注释）。 */
     public record RiderEligibilityView(boolean eligible, List<ErrorCode> denialCodes, List<String> reasons,
                                        List<String> submittedDocuments, String acceptedTermsVersion,
-                                       Instant evaluatedAt) {
+                                       String riderTermsVersion, Instant evaluatedAt) {
     }
 
     // ------------------------------------------------------------------ 映射
@@ -161,7 +161,7 @@ public class V2RiderProfileController {
                 eligibility.reasons().isEmpty() ? null : eligibility.reasons(),
                 eligibility.submittedDocuments().isEmpty() ? null
                         : eligibility.submittedDocuments().stream().map(RiderDocument.Type::name).toList(),
-                eligibility.acceptedTermsVersion(), eligibility.evaluatedAt());
+                eligibility.acceptedTermsVersion(), eligibility.riderTermsVersion(), eligibility.evaluatedAt());
     }
 
     /**

@@ -2,6 +2,7 @@ package com.feige.v2.web.rest.content;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
@@ -19,6 +20,7 @@ import com.feige.v2.content.application.ContentOutletService;
 import com.feige.v2.content.application.OutletProjection;
 import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
@@ -31,6 +33,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -85,12 +88,14 @@ public class V2ContentController {
     private final ContentApplicationService contents;
     private final ContentOutletService outlets;
     private final StudentVerificationApplicationService profiles;
+    private final MediaAccessPort mediaAccess;
 
     public V2ContentController(ContentApplicationService contents, ContentOutletService outlets,
-                               StudentVerificationApplicationService profiles) {
+                               StudentVerificationApplicationService profiles, MediaAccessPort mediaAccess) {
         this.contents = Objects.requireNonNull(contents, "contents");
         this.outlets = Objects.requireNonNull(outlets, "outlets");
         this.profiles = Objects.requireNonNull(profiles, "profiles");
+        this.mediaAccess = Objects.requireNonNull(mediaAccess, "mediaAccess");
     }
 
     // ------------------------------------------------------------------ 列表
@@ -116,7 +121,6 @@ public class V2ContentController {
                                     HttpServletRequest request) {
         // 先建读者上下文：未认证一律 401，能力缺口的 503 不允许变成匿名请求的探测面。
         ViewerAccess viewer = viewer(request);
-        requireNoKindFilter(kind);
         boolean hasAuthor = notBlank(authorId);
         boolean hasBoard = notBlank(boardId);
         if (hasAuthor && hasBoard) {
@@ -124,16 +128,21 @@ public class V2ContentController {
         }
         long tenantId = viewer.activeTenantId();
         String pageCursor = blankToNull(cursor);
+        ContentType type = parseFilterKind(kind);
         if (hasAuthor) {
-            return pageOf(contents.profileFeed(viewer, tenantId, requireId(authorId), pageCursor, limit));
+            return pageOf(type == null
+                    ? contents.profileFeed(viewer, tenantId, requireId(authorId), pageCursor, limit)
+                    : contents.profileFeed(viewer, tenantId, requireId(authorId), pageCursor, limit, type));
         }
         if (hasBoard) {
             // 板块作用域在 application 层没有入口，只能直接构造查询条件；includePinned 与 feed/authorHome 同口径。
             // 这条路径也不经过 clampPageSize，因此 limit 只受契约 1~100 与 ContentListQuery 构造期校验约束。
             return pageOf(outlets.list(viewer, new ContentListQuery(ContentListQuery.Scope.BOARD, tenantId,
-                    null, requireId(boardId), null, pageCursor, limit, true)));
+                    null, requireId(boardId), null, pageCursor, limit, true, type)));
         }
-        return pageOf(contents.feed(viewer, tenantId, pageCursor, limit));
+        return pageOf(type == null
+                ? contents.feed(viewer, tenantId, pageCursor, limit)
+                : contents.feed(viewer, tenantId, pageCursor, limit, type));
     }
 
     // ------------------------------------------------------------------ 详情
@@ -153,14 +162,21 @@ public class V2ContentController {
 
     // ------------------------------------------------------------------ 写
 
+    /**
+     * 发布（契约 {@code POST /api/v2/contents}）。
+     *
+     * <p>{@code mediaIds} 的解析在交付层完成（ID → {@link MediaRef} 事实）：存在、归属作者、
+     * 可用态（审核通过、未隔离、未删除）、仅图片、上限 9 张——任何一项不成立都是 400。
+     * 解析出的引用再随命令进入领域，{@code ContentApplicationService.publish} 内部的
+     * {@code requireUsable} 以同一端口复核（两层各司其职：交付层管契约形状，领域管写入纪律）。
+     */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ContentView createContent(@RequestBody @Valid ContentCreateRequest body, HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
-        requireNoMediaFacts(body.mediaIds());
-        requireNoPollOptions(body.pollOptions());
         ContentOperationResult posted = contents.publish(ctx, new ContentCommands.Publish(
-                typeOf(body.kind()), body.boardId(), body.title(), List.of(), body.body(), List.of(),
+                typeOf(body.kind()), body.boardId(), body.title(), List.of(), body.body(),
+                attachableMedia(ctx, body.mediaIds()),
                 domainVisibility(body.visibility()), Boolean.TRUE.equals(body.anonymous()), null));
         return readBack(ctx, posted);
     }
@@ -169,34 +185,34 @@ public class V2ContentController {
      * 局部修改（契约 {@code PATCH /api/v2/contents/{id}}）。
      *
      * <p>领域编辑命令只接受"正文/标题/媒体/话题"四项，且 {@code null} 一律是"这一项不改写"：
-     * 可见性与状态不在其中——{@code visibility} 在发布时冻结进快照（改它等于改写历史口径），
-     * {@code state} 只能由审核与管理动作迁移（见 {@code POST /api/v2/admin/contents}），
-     * 所以两者一旦出现在请求体里就显式 503，而不是收下后静默丢弃。
+     * 可见性与状态不在编辑命令的形状里——{@code visibility} 在发布时冻结进快照（改它等于改写
+     * 历史口径），{@code state} 只能由审核与管理动作迁移（见 {@code POST /api/v2/admin/contents}）；
+     * 契约的 {@code ContentUpdateRequest} 干脆没有这两个字段，请求体里出现即被
+     * {@code fail-on-unknown-properties} 挡成 400，不存在"收下后静默丢弃"的路径。
      *
-     * <p>清空标题要显式传空串（领域把空白归一为 null），传 {@code null} 或不传都是保留原标题。
+     * <p>{@code mediaIds} 三态语义在此显式分派：<b>缺席（null）= 保留原媒体</b>——命令携带
+     * {@code null}，领域不动媒体；空数组 = 显式清空——命令携带空表；非空 = 整体替换为这一批
+     * （过 {@link #attachableMedia} 的归属/可用态/图片/上限校验）。缺席若也被映射成空表，
+     * 一次只想改标题的 PATCH 就会把配图静默抹掉。
+     * 想清空标题要显式传空串（领域把空白归一为 null），传 {@code null} 或不传都是保留原标题。
      *
-     * <p>契约必填的 {@code expectedVersion} 被接受但<b>不参与判定</b>：详情出口不披露
-     * {@code lockVersion}，客户端回传的版本号在服务端没有可比对的权威副本；并发写保护由
-     * 领域自身的 CAS（{@code ContentRepository.update(content, expectedLock)}）承担，
-     * 冲突仍以 409 {@code OPTIMISTIC_LOCK_CONFLICT} 上报。
+     * <p>客户端回传详情中的 {@code version} 作为 {@code expectedVersion}，领域事务在写入前
+     * 比对内容修订号；数据库的 lockVersion CAS 仍防止比对后的并发写入。两种冲突均返回 409。
      */
     @PatchMapping("/{id}")
     public ContentView updateContent(@PathVariable String id, @RequestBody @Valid ContentUpdateRequest body,
                                      HttpServletRequest request) {
         CommandContext ctx = commandContext(request);
-        if (body.visibility() != null) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("可见性不可在编辑路径修改：它在发布时冻结进可见性快照");
-        }
-        if (body.state() != null) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("内容状态只能由审核/管理动作迁移，编辑用例不改状态");
-        }
-        if (body.body() == null && body.title() == null) {
-            // 两项都缺省就等于一次空写：领域会把"不改写"如实执行，但 revision 仍会推进，
+        if (body.body() == null && body.title() == null && body.mediaIds() == null) {
+            // 三项都缺省就等于一次空写：领域会把"不改写"如实执行，但 revision 仍会推进，
             // 一次误发的 PATCH 不该让内容多一个版本并重投索引事件。
-            throw ErrorCode.VALIDATION_FAILED.of("body 与 title 至少给一项：编辑用例只改写正文与标题");
+            throw ErrorCode.VALIDATION_FAILED.of("body、title、mediaIds 至少给一项：编辑用例只改写正文、标题与媒体");
         }
+        // 缺席 = 不改写（领域约定 null）；只有请求真的带来 mediaIds 才解析成媒体事实（含空数组清空）。
+        List<MediaRef> media = body.mediaIds() == null ? null : attachableMedia(ctx, body.mediaIds());
         ContentOperationResult edited = contents.edit(ctx, requireId(id),
-                new ContentCommands.Edit(body.body(), null, null, body.title()));
+                new ContentCommands.Edit(body.body(), media, null, body.title()),
+                body.expectedVersion());
         return readBack(ctx, edited);
     }
 
@@ -230,23 +246,24 @@ public class V2ContentController {
 
     // ------------------------------------------------------------------ 契约形状（请求）
 
-    /** 契约 {@code ContentCreateRequest}；未声明字段由 {@code fail-on-unknown-properties} 拒成 400。 */
+    /**
+     * 契约 {@code ContentCreateRequest}；未声明字段由 {@code fail-on-unknown-properties} 拒成 400。
+     * {@code mediaIds} 上限 9（与契约 description 同口径），语义见 {@link #createContent}。
+     */
     public record ContentCreateRequest(@NotNull ContentKind kind, PublicId boardId,
                                        @Size(max = 120) String title,
                                        @NotBlank @Size(max = 20_000) String body,
-                                       @Size(max = 18) List<PublicId> mediaIds,
-                                       @Size(max = 10) List<@Size(max = 64) String> pollOptions,
+                                       @Size(max = 9) List<PublicId> mediaIds,
                                        Visibility visibility, Boolean anonymous) {
     }
 
-    /** 契约 {@code ContentUpdateRequest}（{@code expectedVersion} 必填，处理口径见 {@link #updateContent}）。 */
+    /**
+     * 契约 {@code ContentUpdateRequest}（{@code expectedVersion} 必填，处理口径见 {@link #updateContent}）。
+     * {@code mediaIds} 缺席 = 保留原媒体，空数组 = 清空，非空 = 整体替换。
+     */
     public record ContentUpdateRequest(@Size(max = 20_000) String body, @Size(max = 120) String title,
-                                       Visibility visibility, State state, @NotNull Long expectedVersion) {
-
-        /** 契约 {@code ContentUpdateRequest.state} 的取值集合。 */
-        public enum State {
-            PUBLISHED, FOLDED
-        }
+                                       @Size(max = 9) List<PublicId> mediaIds,
+                                       @NotNull @Positive Long expectedVersion) {
     }
 
     /** 契约 {@code ContentRepostRequest}。 */
@@ -256,7 +273,7 @@ public class V2ContentController {
 
     /** 契约 {@code ContentKind}。 */
     public enum ContentKind {
-        POST, PHOTO, QUESTION, ANSWER, POLL, REPOST, SECONDHAND, ERRAND
+        POST, POLL, REPOST
     }
 
     /** 契约 {@code Visibility}。 */
@@ -330,6 +347,20 @@ public class V2ContentController {
     // ------------------------------------------------------------------ 私有
 
     /**
+     * 契约 {@code mediaIds} → 领域 {@link MediaRef} 事实。缺席/空 = 不携带媒体（空表不触碰端口，
+     * 文字帖不因"环境没接对象存储"而 503）；非空时由 {@link MediaAccessPort#requireAttachableImages}
+     * 按存储事实逐条校验（存在、归属、可用、图片、上限），不过即 400。媒体能力未装配
+     * （{@code feige.v2.storage.enabled=false}）时端口显式 503——收下来丢弃会让用户以为图已上传，
+     * 审核看到的却是无图内容。
+     */
+    private List<MediaRef> attachableMedia(CommandContext ctx, List<PublicId> mediaIds) {
+        if (mediaIds == null || mediaIds.isEmpty()) {
+            return List.of();
+        }
+        return mediaAccess.requireAttachableImages(ctx.tenantId(), ctx.actorId(), mediaIds);
+    }
+
+    /**
      * 写命令上下文：认证状态与认证学校取身份上下文的服务端快照（不读请求体），
      * 幂等键取契约要求的 {@code Idempotency-Key} 头。
      *
@@ -358,7 +389,7 @@ public class V2ContentController {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
         return new ViewerAccess(actor.actorId(), actor.role(), actor.tenantId(), snapshot.status(),
-                snapshot.verificationSchoolId(), snapshot.policyVersion());
+                snapshot.verificationSchoolId(), snapshot.policyVersion(), actor.viewScope());
     }
 
     /**
@@ -408,9 +439,6 @@ public class V2ContentController {
             case POST -> ContentType.POST;
             case POLL -> ContentType.POLL;
             case REPOST -> ContentType.REPOST;
-            case PHOTO, QUESTION, ANSWER, SECONDHAND, ERRAND -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                    "内容类型 " + kind + " 在内容域没有对应类型：SECONDHAND/ERRAND 归属交易域，"
-                            + "PHOTO/QUESTION/ANSWER 尚未登记类型与审核口径");
         };
     }
 
@@ -443,31 +471,9 @@ public class V2ContentController {
     }
 
     /**
-     * 契约只允许客户端提交媒体 ID，而内容域的 {@code MediaRef} 是一条<b>事实</b>：
-     * 类型（IMAGE/VIDEO/AUDIO/FILE）、字节数、音视频时长缺一不可（构造期不变式）。
-     * 这三项由媒体上下文签发，V2 没有任何出口能在写入时把它们递进内容域，
-     * 因此非空 {@code mediaIds} 只能显式失败——收下来丢弃会让用户以为图已上传，
-     * 审核看到的却是无图内容。
+     * 契约只允许客户端提交媒体 ID，媒体事实（类型、字节数）由媒体端口按存储解析（见
+     * {@link #attachableMedia}）——内容域的 {@code MediaRef} 是一条事实而不是自由字符串。
      */
-    private static void requireNoMediaFacts(List<PublicId> mediaIds) {
-        if (mediaIds != null && !mediaIds.isEmpty()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("内容配图未装配：契约只提交媒体 ID，"
-                    + "而内容域的媒体引用要求类型/字节数/时长三项事实，需先接通媒体上下文");
-        }
-    }
-
-    private static void requireNoPollOptions(List<String> pollOptions) {
-        if (pollOptions != null && !pollOptions.isEmpty()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("投票选项未装配：内容聚合不持有选项与投票事实");
-        }
-    }
-
-    private static void requireNoKindFilter(String kind) {
-        if (notBlank(kind)) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("按内容类型筛选未装配：内容列表查询没有类型谓词");
-        }
-    }
-
     private static PublicId requireId(String raw) {
         if (!PublicId.isValid(raw)) {
             throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
@@ -481,6 +487,17 @@ public class V2ContentController {
 
     private static String blankToNull(String raw) {
         return notBlank(raw) ? raw : null;
+    }
+
+    private static ContentType parseFilterKind(String raw) {
+        if (!notBlank(raw)) {
+            return null;
+        }
+        try {
+            return ContentType.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("kind 不是受支持的内容类型: " + raw);
+        }
     }
 
     private static String text(PublicId id) {

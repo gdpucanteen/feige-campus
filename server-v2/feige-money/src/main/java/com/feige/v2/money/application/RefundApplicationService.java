@@ -121,14 +121,23 @@ public class RefundApplicationService {
         Objects.requireNonNull(command, "command");
         // 退款受理是"待退科目分录 + 退款单 + 订单已退金额 + 幂等记录 + 事件 + 审计"的多步写：
         // 少落任何一件，钱都可能在待退科目里悬空，而这条链路上没有任何自动收敛入口。
-        return unitOfWork.inTransaction(() -> initiateRefundInTx(command));
+        return unitOfWork.inTransaction(() -> initiateRefundInTx(command, false));
     }
 
-    private RefundResult initiateRefundInTx(InitiateRefundCommand command) {
+    /** Self-service refund: enforce ownership in the transaction before reserving funds or an idempotency key. */
+    public RefundResult initiateRefundForOwner(InitiateRefundCommand command) {
+        Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> initiateRefundInTx(command, true));
+    }
+
+    private RefundResult initiateRefundInTx(InitiateRefundCommand command, boolean requireOwner) {
         Instant now = time.now();
         PaymentOrder order = orders.requireById(command.paymentOrderId());
         if (order.tenantId() != command.tenantId()) {
             throw ErrorCode.TENANT_MISMATCH.of("退款请求的租户与支付订单不一致");
+        }
+        if (requireOwner && !order.userId().equals(command.requestedBy())) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + command.paymentOrderId());
         }
         if (!order.state().holdsFunds()) {
             throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED
@@ -396,6 +405,17 @@ public class RefundApplicationService {
         Objects.requireNonNull(refundId, "refundId");
         RefundOrder refund = refunds.requireById(refundId);
         if (refund.tenantId() != tenantId) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("退款单不存在: " + refundId);
+        }
+        return refund;
+    }
+
+    /** Refund ownership follows the originating payment, not the caller of an internal refund workflow. */
+    public RefundOrder findForOwner(long tenantId, PublicId userId, PublicId refundId) {
+        Objects.requireNonNull(userId, "userId");
+        RefundOrder refund = findForTenant(tenantId, refundId);
+        PaymentOrder order = orders.requireById(refund.paymentOrderId());
+        if (order.tenantId() != tenantId || !order.userId().equals(userId)) {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("退款单不存在: " + refundId);
         }
         return refund;

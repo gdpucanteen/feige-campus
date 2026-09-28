@@ -1,0 +1,7 @@
+﻿timestamp_utc=2026-09-27T112251263Z
+commit_sha=c861bf337ee49808b359355dfd02ad9d56b1f74b
+unit_tests=2018 tests, 0 failures, 0 errors, 0 skipped
+integration=100 tests, 0 failures, 38 errors, 62 skipped; Docker daemon unavailable
+ci_verify=BUILD SUCCESS
+docker_info=daemon unavailable
+root_pnpm=FAIL due to @feige/i18n Turbo TS5033

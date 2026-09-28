@@ -47,7 +47,7 @@
       "id": 3,
       "type": "stat",
       "title": "账本不平计数（5m 增量，必须为 0）",
-      "description": "INERT：feige_v2_ledger_imbalance_total 尚无发射点（owner：money 账本校验计数器），补上之前这块长年 No data——它不是\"账本平了\"。",
+      "description": "账本不平计数的 5 分钟增量；任何非零都表示借贷校验失败，必须立即停止 V2 写入口并按 runbook 导出证据。",
       "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
       "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
       "targets": [
@@ -65,7 +65,7 @@
       "id": 4,
       "type": "stat",
       "title": "写入口闸门（0=开写 1=停写）",
-      "description": "INERT：feige_v2_write_frozen 尚无发射点（owner：platform 闸门自身暴露当前状态），所以这里读不到\"停写/开写\"的真实状态。",
+      "description": "feige_v2_write_frozen 当前由写闸门真实发射：0=开写，1=停写。",
       "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
       "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
       "targets": [
@@ -83,7 +83,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "越权与可见性拒绝速率",
-      "description": "INERT：feige_v2_tenant_mismatch_total、feige_v2_content_visibility_denied_total、feige_v2_cursor_decode_failure_total 均无发射点（owner：identity/租户闸门、content/可见性、web/游标编解码），速率曲线在补发射点之前恒为空。",
+      "description": "跨租户拒绝、内容可见性拒绝和游标解码失败速率；曲线升高时按租户隔离与内容可见性 runbook 排查。",
       "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
       "targets": [
@@ -96,7 +96,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "支付回调：接收 / 验签失败",
-      "description": "INERT：feige_v2_payment_callback_received_total 与 feige_v2_payment_callback_signature_failure_total 无发射点（owner：money/回调），回调量与验签失败率这块屏看不到，只能看日志。",
+      "description": "支付回调接收量与验签失败量；验签失败率超过规则阈值时冻结支付写入并核对渠道密钥。",
       "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
       "targets": [
@@ -119,7 +119,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "WebSocket：在线会话与投递 p99",
-      "description": "INERT：feige_v2_ws_online_sessions 与 feige_v2_ws_delivery_p99_seconds 无发射点（owner：chat/WebSocket），在线数与投递 p99 暂无数据。",
+      "description": "WebSocket 在线会话数与投递 p99 延迟；在线数骤降或 p99 超阈值时检查实例路由和跨实例投递。",
       "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
       "targets": [

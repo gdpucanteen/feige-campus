@@ -43,6 +43,7 @@ import com.feige.v2.money.port.SettlementRepository;
 import com.feige.v2.platform.ai.AiApplicationService;
 import com.feige.v2.platform.ai.AiChargePolicy;
 import com.feige.v2.platform.ai.AiGatewayPort;
+import com.feige.v2.bootstrap.event.AiRecoveryDispatcher;
 import com.feige.v2.platform.event.EventBusMetrics;
 import com.feige.v2.platform.event.EventReplayService;
 import com.feige.v2.platform.event.InboxConsumerTemplate;
@@ -567,6 +568,15 @@ public class V2PlatformConfiguration {
                                               TimeProvider time) {
         return new AiApplicationService(store, gateway, settlement, search, access, events, time,
                 AiChargePolicy.defaults());
+    }
+
+    @Bean
+    AiRecoveryDispatcher aiRecoveryDispatcher(AiApplicationService service,
+                                              TimeProvider time,
+                                              @Value("${feige.v2.ai.recovery.stale-after:10m}") Duration staleAfter,
+                                              @Value("${feige.v2.ai.recovery.batch-size:100}") int batchSize,
+                                              @Value("${feige.v2.ai.recovery.worker-id:}") String workerId) {
+        return new AiRecoveryDispatcher(service, time, staleAfter, batchSize, workerId);
     }
 
     // ---------------------------------------------------------------- 事件与任务基础设施

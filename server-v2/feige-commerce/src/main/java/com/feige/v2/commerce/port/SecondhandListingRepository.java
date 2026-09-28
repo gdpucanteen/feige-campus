@@ -54,6 +54,9 @@ public interface SecondhandListingRepository {
      *
      * <p>状态过滤固定在端口里而不是交给调用方传参：把"能不能被别人看到"交给请求参数，
      * 就等于让任一次漏传过滤条件的查询把下架/草稿商品推到前台。
+     *
+     * @param keyword 标题模糊匹配（不区分大小写子串，% 与 _ 按字面量处理）；null/空白 = 不过滤
      */
-    CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String cursor, int pageSize);
+    CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String keyword, String cursor,
+                                                            int pageSize);
 }

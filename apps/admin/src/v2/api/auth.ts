@@ -22,12 +22,15 @@ export type AuthLogoutInput = Schemas['AuthLogoutRequest']
 export type MfaEnrollInput = Schemas['MfaEnrollRequest']
 export type MfaVerifyInput = Schemas['MfaVerifyRequest']
 export type SchoolSwitchInput = Schemas['SchoolSwitchRequest']
+export type ChangePasswordInput = Schemas['ChangePasswordRequest']
+export type ChangePasswordResult = Schemas['ChangePasswordResult']
 
 export const AUTH_PATHS = {
   register: '/api/v2/auth/register',
   login: '/api/v2/auth/login',
   refresh: '/api/v2/auth/refresh',
   logout: '/api/v2/auth/logout',
+  password: '/api/v2/auth/password',
   mfaEnroll: '/api/v2/auth/mfa/enroll',
   mfaVerify: '/api/v2/auth/mfa/verify',
   sessions: '/api/v2/auth/sessions',
@@ -52,6 +55,15 @@ export function login(input: AuthLoginInput, options?: RequestOptions): Promise<
 
 export function logout(input: AuthLogoutInput, options?: RequestOptions): Promise<void> {
   return apiClient.post<void>(AUTH_PATHS.logout, input, options)
+}
+
+/**
+ * 修改本人口令（POST /api/v2/auth/password，契约 operationId authChangePassword）。
+ * 服务端校验 currentPassword 后重设：passwordVersion +1 让旧 access 令牌立即失效，当前会话默认保留。
+ * 改密是交互敏感的高危写：失败（含 409 失败计数锁定）必须立刻反馈给表单，不做退避重试。
+ */
+export function changePassword(input: ChangePasswordInput, options?: RequestOptions): Promise<ChangePasswordResult> {
+  return apiClient.post<ChangePasswordResult>(AUTH_PATHS.password, input, { skipRetry: true, ...options })
 }
 
 export function enrollMfa(input: MfaEnrollInput, options?: RequestOptions): Promise<MfaEnrollChallenge> {

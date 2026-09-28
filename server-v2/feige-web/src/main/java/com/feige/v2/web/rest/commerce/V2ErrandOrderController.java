@@ -32,18 +32,16 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
-import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 跑腿订单的交付面（契约 {@code createErrandOrder} / {@code listErrandOrders} /
+ * 跑腿订单的交付面（契约 {@code listErrandOrders} /
  * {@code acceptErrandOrder} / {@code pickupErrandOrder} / {@code deliverErrandOrder} /
  * {@code completeErrandOrder} / {@code cancelErrandOrder}）。
  *
@@ -85,7 +83,7 @@ import org.springframework.web.bind.annotation.RestController;
  *       与 {@code logistics_event} 当前都无写入口（见交付报告）。</li>
  * </ul>
  *
- * <p><b>{@code POST /api/v2/errand/orders} 当前显式 503</b>：见 {@link #createErrandOrder}。
+ * <p>跑腿创建订单不在当前 V2 正式产品范围内；此控制器只暴露已有订单的查询与履约状态迁移。
  */
 @RestController
 @RequestMapping("/api/v2/errand/orders")
@@ -98,41 +96,6 @@ public class V2ErrandOrderController {
                                    com.feige.v2.content.port.AuthorQueryPort authors) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.authors = Objects.requireNonNull(authors, "authors");
-    }
-
-    // ------------------------------------------------------------------ 下单
-
-    /**
-     * 发布跑腿订单（契约 {@code POST /api/v2/errand/orders}）——<b>能力缺位，显式 503</b>。
-     *
-     * <p>接线后要做的调用是
-     * {@code errands.placeOrder(new PlaceErrandOrder(actor.tenantId(), campusId, 1, distanceMeters,
-     * windowStart, windowEnd, pickupLocation, dropoffLocation, Money.ofMinor(rewardAmountMinor, currency),
-     * traceId), actor, key)}，缺的是三项服务端事实：
-     * <ul>
-     *   <li>{@code campusId}：V14 给 {@code errand_order} 加了 {@code campus_id NOT NULL}，聚合也要求非空，
-     *       但 V2 <b>没有校园目录</b>（{@code school} 就是租户，库里没有 campus 表），契约
-     *       {@code ErrandOrderCreateRequest} 也不传校园。随机造一个 UUID 会把"这单属于哪个校区"变成
-     *       一个每次都不同的假标识，而骑手资质核验恰恰要复核它；</li>
-     *   <li>{@code distanceMeters}：V2 没有地理编码出口，取/送两点只是自由文本；传 0 等于把
-     *       "配送距离超出骑手可承接范围"这条判定永久关闭；</li>
-     *   <li>{@code requiredRiderTier} 与服务时段：契约两个窗口时间都是可选的，聚合却要求
-     *       {@code serviceWindowEnd >= serviceWindowStart} 且非空——替用户承诺一个服务时段，
-     *       等于让平台替下单人宣布"这个点我必须有人送"。</li>
-     * </ul>
-     * 这三项都需要 schema 与聚合先动（V18 那批骑手自服务迁移同样没有引入校园目录），不是交付层能补的洞，
-     * 所以宁可 503。
-     */
-    @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public ErrandOrderView createErrandOrder(@RequestBody @Valid ErrandOrderCreateRequest body,
-                                             HttpServletRequest request) {
-        // 认证前置：值在这里用不上，但这一行缺席就等于让未登录请求也先拿到"能力未配置"
-        V2Requests.tenant(request);
-        requireIdempotencyKey(request);
-        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("跑腿下单未装配：订单聚合要求校园 ID、配送距离与"
-                + "服务时段三项服务端事实（当前币种 " + body.currency() + "），而 V2 既无校园目录也无测距出口，"
-                + "契约也不传这三项");
     }
 
     // ------------------------------------------------------------------ 列表
@@ -153,6 +116,26 @@ public class V2ErrandOrderController {
         requireNoStateFilter(state);
         CursorPage<ErrandOrder> page = errands.listMine(actor,
                 new ListErrands(partyRole(role), requireCursor(cursor), limit));
+        return new ErrandOrderPage(page.items().stream().map(this::viewOf).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 骑手接单广场（契约 {@code GET /api/v2/errand/orders/open}）：本校 {@code OPEN}（域内 PAID 且
+     * 尚无骑手）的订单池，任何登录用户可读——接单资格仍在 {@code accept} 时裁决，广场只负责发现。
+     *
+     * <p><b>隐私口径</b>：复用 {@link #viewOf} 的既有事实边界，本路由没有额外的收件人字段可脱敏——
+     * 订单上只有取送地点（骑手决策必需的公开事实）与发布者公开快照；契约里的
+     * {@code contactPhone}/{@code serviceType} 在 V2 聚合里就没有对应列（见类注释的词汇差清单），
+     * 收件人隐私根本没有进入订单事实，因此不存在"要剥而没剥"的字段。骑手未接单时
+     * {@code rider} 整个缺席，抢单竞态里也不会提前披露其他骑手。
+     */
+    @GetMapping("/open")
+    public ErrandOrderPage listOpenOrders(@RequestParam(required = false) String cursor,
+                                          @RequestParam(defaultValue = "20") int limit,
+                                          HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        CursorPage<ErrandOrder> page = errands.openPool(actor, requireCursor(cursor), limit);
         return new ErrandOrderPage(page.items().stream().map(this::viewOf).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -235,22 +218,6 @@ public class V2ErrandOrderController {
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）
-
-    /** 契约 {@code ErrandOrderCreateRequest}。 */
-    public record ErrandOrderCreateRequest(@NotNull ServiceType serviceType,
-                                           @NotBlank @Size(min = 2, max = 200) String pickupLocation,
-                                           @NotBlank @Size(min = 2, max = 200) String dropoffLocation,
-                                           @Pattern(regexp = "^[+0-9*\\-]{6,20}$") String contactPhone,
-                                           @Size(max = 1000) String itemDescription,
-                                           @NotNull @PositiveOrZero Long rewardAmountMinor,
-                                           @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
-                                           Instant expectedWindowStart, Instant expectedWindowEnd) {
-
-        /** 契约 {@code ErrandOrderCreateRequest.serviceType}。 */
-        public enum ServiceType {
-            PICKUP_PACKAGE, DELIVER_PACKAGE, BUY_ERRAND, QUEUE, OTHER
-        }
-    }
 
     /** 契约 {@code ErrandPickupRequest}。 */
     public record ErrandPickupRequest(@NotBlank @Pattern(regexp = "^[0-9A-Za-z]{4,12}$") String pickupCode,

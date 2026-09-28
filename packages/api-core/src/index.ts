@@ -184,6 +184,6 @@ export function canRetryOn401(method: string, url: string): boolean {
   // 写请求不重试
   if (isWriteRequest(method)) return false
   // 认证相关接口不重试
-  if (url.includes('/v1/auth/')) return false
+  if (url.includes('/v2/auth/')) return false
   return true
 }

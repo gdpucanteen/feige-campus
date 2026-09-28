@@ -2,11 +2,11 @@ package com.feige.v2.web.rest.money;
 
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.CNY;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.ORDER;
+import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.OTHER_SCHOOL_STUDENT;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.REFUND;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.STUDENT;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.TENANT_A;
 import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.TENANT_B;
-import static com.feige.v2.web.rest.money.V2MoneyEndpointHarness.WALLET;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -43,7 +43,7 @@ import org.springframework.test.web.servlet.MockMvc;
  *
  * <p>重点盯两件事：
  * <ul>
- *   <li><b>越权与不存在同答 404</b>：所有跨租户读取都停在 {@code findForTenant} 上，
+ *   <li><b>越权与不存在同答 404</b>：公开读取都停在 {@code findForOwner} 上，
  *       控制器不得改走 {@code requireOrder} 之类不收敛租户的入口（有 {@code never()} 把关）；</li>
  *   <li><b>线上字段类型</b>：{@code tenantId} 是十进制字符串（{@code "101"}），ID 是 UUID 字符串；
  *       契约必填但领域没有事实的 {@code bizType} / {@code bizId} / {@code paidAmountMinor} /
@@ -136,7 +136,7 @@ class V2PaymentControllerTest {
     @Test
     @DisplayName("GET /payments/{id}：读的是本租户那一份订单")
     void readsPaymentDetail() throws Exception {
-        when(payments.findForTenant(TENANT_A, ORDER))
+        when(payments.findForOwner(TENANT_A, STUDENT, ORDER))
                 .thenReturn(V2MoneyEndpointHarness.order(TENANT_A, PaymentState.PAID, 2_500L, 0L));
 
         mvc.perform(get("/api/v2/payments/" + ORDER.value()).header("Authorization", "Bearer student-token"))
@@ -147,17 +147,29 @@ class V2PaymentControllerTest {
     }
 
     @Test
+    @DisplayName("GET /payments/{id} 同校其他学生不得读取订单")
+    void sameSchoolOtherStudentCannotReadPayment() throws Exception {
+        when(payments.findForOwner(TENANT_A, OTHER_SCHOOL_STUDENT, ORDER))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + ORDER));
+
+        mvc.perform(get("/api/v2/payments/" + ORDER.value())
+                        .header("Authorization", "Bearer same-school-other-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
     @DisplayName("GET /payments/{id} 他校订单：只按当前租户查，跨租户与不存在同答 404")
     void foreignOrderLooksMissing() throws Exception {
-        when(payments.findForTenant(eq(TENANT_B), any()))
+        when(payments.findForOwner(eq(TENANT_B), eq(OTHER_SCHOOL_STUDENT), any()))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + ORDER));
 
         mvc.perform(get("/api/v2/payments/" + ORDER.value()).header("Authorization", "Bearer other-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
-        // 收敛必须发生在用例里：控制器不得改用不收敛租户的 requireOrder。
-        verify(payments).findForTenant(TENANT_B, ORDER);
+        // 收敛必须发生在用例里：控制器不得改用不收敛归属的 requireOrder。
+        verify(payments).findForOwner(TENANT_B, OTHER_SCHOOL_STUDENT, ORDER);
         verify(payments, never()).requireOrder(any());
     }
 
@@ -179,84 +191,16 @@ class V2PaymentControllerTest {
         verifyNoInteractions(payments, refunds);
     }
 
-    // ------------------------------------------------------------------ POST /api/v2/payments
-
-    @Test
-    @DisplayName("POST /payments 诚实 503：入账账户没有按业务类型解析的用例出口、bizType/bizId 无落点")
-    void createPaymentFailsHonestly() throws Exception {
-        mvc.perform(post("/api/v2/payments")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "pay-20260301-a1b2c3")
-                        .contentType("application/json")
-                        .content(vipPaymentBody()))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("入账账户")));
-
-        mvc.perform(post("/api/v2/payments")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "pay-20260301-d4e5f6")
-                        .contentType("application/json")
-                        .content("{\"bizType\":\"WALLET_TOP_UP\",\"bizId\":\"" + ORDER.value()
-                                + "\",\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\"}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("wallet/top-up")));
-
-        verify(payments, never()).createPayment(any());
-    }
-
-    @Test
-    @DisplayName("POST /payments：缺幂等键 400、契约外字段 400、缺必填 400")
-    void createPaymentGuardsPrecedeTheCapabilityGap() throws Exception {
-        mvc.perform(post("/api/v2/payments")
-                        .header("Authorization", "Bearer student-token")
-                        .contentType("application/json").content(vipPaymentBody()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-
-        mvc.perform(post("/api/v2/payments")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "pay-20260301-g7h8i9")
-                        .contentType("application/json")
-                        .content("{\"bizType\":\"VIP\",\"bizId\":\"" + ORDER.value()
-                                + "\",\"amountMinor\":5000,\"currency\":\"CNY\",\"channel\":\"WECHAT\","
-                                + "\"payeeAccountId\":\"" + WALLET.value() + "\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-
-        mvc.perform(post("/api/v2/payments")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", "pay-20260301-j1k2l3")
-                        .contentType("application/json")
-                        .content("{\"bizType\":\"VIP\",\"amountMinor\":5000,\"currency\":\"CNY\","
-                                + "\"channel\":\"WECHAT\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-
-        verifyNoInteractions(payments, refunds);
-    }
-
-    @Test
-    @DisplayName("POST /payments 未认证 401")
-    void createPaymentRequiresAuthentication() throws Exception {
-        mvc.perform(post("/api/v2/payments")
-                        .header("Idempotency-Key", "pay-20260301-m4n5o6")
-                        .contentType("application/json").content(vipPaymentBody()))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
-        verifyNoInteractions(payments, refunds);
-    }
-
     // ------------------------------------------------------------------ POST /api/v2/payments/{id}/refund
 
     @Test
     @DisplayName("POST /payments/{id}/refund 202：入账资金来源交给领域回退到订单入账账户，响应回读退款单")
     void createsRefund() throws Exception {
-        when(payments.findForTenant(TENANT_A, ORDER))
+        when(payments.findForOwner(TENANT_A, STUDENT, ORDER))
                 .thenReturn(V2MoneyEndpointHarness.order(TENANT_A, PaymentState.PAID, 6_000L, 0L));
-        when(refunds.initiateRefund(any())).thenReturn(new RefundApplicationService.RefundResult(REFUND, ORDER,
+        when(refunds.initiateRefundForOwner(any())).thenReturn(new RefundApplicationService.RefundResult(REFUND, ORDER,
                 RefundState.REQUESTED, V2MoneyEndpointHarness.cny(1_000L), false, null, null));
-        when(refunds.findForTenant(TENANT_A, REFUND))
+        when(refunds.findForOwner(TENANT_A, STUDENT, REFUND))
                 .thenReturn(V2MoneyEndpointHarness.refund(TENANT_A, RefundState.REQUESTED, 1_000L));
 
         mvc.perform(post("/api/v2/payments/" + ORDER.value() + "/refund")
@@ -281,7 +225,7 @@ class V2PaymentControllerTest {
 
         ArgumentCaptor<RefundApplicationService.InitiateRefundCommand> cmd =
                 ArgumentCaptor.forClass(RefundApplicationService.InitiateRefundCommand.class);
-        verify(refunds).initiateRefund(cmd.capture());
+        verify(refunds).initiateRefundForOwner(cmd.capture());
         assertThat(cmd.getValue().tenantId()).isEqualTo(TENANT_A);
         assertThat(cmd.getValue().paymentOrderId()).isEqualTo(ORDER);
         assertThat(cmd.getValue().requestedBy()).isEqualTo(STUDENT);
@@ -296,7 +240,7 @@ class V2PaymentControllerTest {
     @Test
     @DisplayName("POST /payments/{id}/refund 他校订单：停在 404，退款用例根本不被调用")
     void foreignOrderCannotBeRefunded() throws Exception {
-        when(payments.findForTenant(eq(TENANT_B), any()))
+        when(payments.findForOwner(eq(TENANT_B), eq(OTHER_SCHOOL_STUDENT), any()))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + ORDER));
 
         mvc.perform(post("/api/v2/payments/" + ORDER.value() + "/refund")
@@ -307,6 +251,22 @@ class V2PaymentControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
+        verifyNoInteractions(refunds);
+    }
+
+    @Test
+    @DisplayName("POST /payments/{id}/refund 同校其他学生不得发起退款")
+    void sameSchoolOtherStudentCannotRefund() throws Exception {
+        when(payments.findForOwner(TENANT_A, OTHER_SCHOOL_STUDENT, ORDER))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("支付订单不存在: " + ORDER));
+
+        mvc.perform(post("/api/v2/payments/" + ORDER.value() + "/refund")
+                        .header("Authorization", "Bearer same-school-other-token")
+                        .header("Idempotency-Key", "refund-20260301-same-school")
+                        .contentType("application/json")
+                        .content("{\"refundAmountMinor\":1000,\"currency\":\"CNY\",\"reason\":\"七天无理由\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
         verifyNoInteractions(refunds);
     }
 
@@ -357,7 +317,7 @@ class V2PaymentControllerTest {
     @Test
     @DisplayName("GET /refunds/{id}：成功态退款单出渠道退款号")
     void readsRefund() throws Exception {
-        when(refunds.findForTenant(TENANT_A, REFUND))
+        when(refunds.findForOwner(TENANT_A, STUDENT, REFUND))
                 .thenReturn(V2MoneyEndpointHarness.refund(TENANT_A, RefundState.SUCCEEDED, 1_000L));
 
         mvc.perform(get("/api/v2/refunds/" + REFUND.value()).header("Authorization", "Bearer student-token"))
@@ -369,16 +329,28 @@ class V2PaymentControllerTest {
     }
 
     @Test
+    @DisplayName("GET /refunds/{id} 同校其他学生不得读取退款单")
+    void sameSchoolOtherStudentCannotReadRefund() throws Exception {
+        when(refunds.findForOwner(TENANT_A, OTHER_SCHOOL_STUDENT, REFUND))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("退款单不存在: " + REFUND));
+
+        mvc.perform(get("/api/v2/refunds/" + REFUND.value())
+                        .header("Authorization", "Bearer same-school-other-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
     @DisplayName("GET /refunds/{id} 他校退款单：404，且不读订单侧不收敛租户的入口")
     void foreignRefundLooksMissing() throws Exception {
-        when(refunds.findForTenant(eq(TENANT_B), any()))
+        when(refunds.findForOwner(eq(TENANT_B), eq(OTHER_SCHOOL_STUDENT), any()))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("退款单不存在: " + REFUND));
 
         mvc.perform(get("/api/v2/refunds/" + REFUND.value()).header("Authorization", "Bearer other-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
-        verify(refunds).findForTenant(TENANT_B, REFUND);
+        verify(refunds).findForOwner(TENANT_B, OTHER_SCHOOL_STUDENT, REFUND);
         verify(refunds, never()).requireRefund(any());
     }
 
@@ -393,8 +365,4 @@ class V2PaymentControllerTest {
 
     // ------------------------------------------------------------------ 造数
 
-    private static String vipPaymentBody() {
-        return "{\"bizType\":\"VIP\",\"bizId\":\"" + ORDER.value() + "\",\"amountMinor\":5000,"
-                + "\"currency\":\"CNY\",\"channel\":\"WECHAT\"}";
-    }
 }

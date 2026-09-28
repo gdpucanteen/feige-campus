@@ -34,6 +34,16 @@ public interface BlobStorageGateway {
 
     Optional<MediaMetadata> stat(String objectKey);
 
+    /** 生成一次性 PUT 凭据。实现必须把 objectKey 和过期时间纳入签名。 */
+    default SignedUrl signPut(String objectKey, Instant expiresAt) {
+        throw new StorageCapabilityException("对象存储未提供上传签名能力");
+    }
+
+    /** 读取已上传对象的完整内容，用于完成阶段的哈希与病毒校验。调用方必须传入策略上限。 */
+    default byte[] readAll(String objectKey, long maxBytes) {
+        throw new StorageCapabilityException("对象存储未提供对象读取能力");
+    }
+
     /** 签名读取凭据。 */
     record SignedUrl(String url, Instant expiresAt, String aclVersion, String signature) {
         public boolean expiredAt(Instant now) {
@@ -47,6 +57,12 @@ public interface BlobStorageGateway {
     /** key 冲突（内容寻址不允许覆盖）。 */
     class StorageConflictException extends RuntimeException {
         public StorageConflictException(String message) {
+            super(message);
+        }
+    }
+
+    class StorageCapabilityException extends RuntimeException {
+        public StorageCapabilityException(String message) {
             super(message);
         }
     }

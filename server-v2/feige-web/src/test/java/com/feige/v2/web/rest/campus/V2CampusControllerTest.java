@@ -1,0 +1,325 @@
+package com.feige.v2.web.rest.campus;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Instant;
+import java.util.List;
+
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.identity.application.TenantApplicationService;
+import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
+import com.feige.v2.identity.domain.TokenClaims;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.operation.Activity;
+import com.feige.v2.platform.operation.ActivityApplicationService;
+import com.feige.v2.platform.operation.Announcement;
+import com.feige.v2.platform.operation.Board;
+import com.feige.v2.platform.operation.BoardApplicationService;
+import com.feige.v2.platform.operation.FeedbackTicket;
+import com.feige.v2.platform.operation.OperationApplicationService;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.web.config.V2GatewayProperties;
+import com.feige.v2.web.config.V2ValueJsonModule;
+import com.feige.v2.web.error.RestErrorHandler;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2AuthenticationFilter;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+/**
+ * 校园公共信息用户侧交付面（契约 {@code listAnnouncements} / {@code listActivities} /
+ * {@code listBoards} / {@code submitFeedback}）。
+ *
+ * <p>最值钱的三条断言：<b>租户只来自签名态</b>（schoolId 参数进不了任何查询）、
+ * <b>响应就是契约形状</b>（non_null 序列化下没有"编出来的字段"）、
+ * <b>写路径必须有幂等键</b>（feedback 缺键 400，重放由服务层唯一键仲裁）。
+ */
+@DisplayName("校园信息用户侧交付面（公告/活动/板块只读 + 反馈提交）")
+class V2CampusControllerTest {
+
+    private static final PublicId ACCOUNT = PublicId.random();
+    private static final long TENANT = 101L;
+    private static final long OTHER_TENANT = 202L;
+    private static final Instant T0 = Instant.parse("2026-09-19T08:00:00Z");
+
+    private OperationApplicationService operations;
+    private ActivityApplicationService activities;
+    private BoardApplicationService boards;
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        operations = mock(OperationApplicationService.class);
+        activities = mock(ActivityApplicationService.class);
+        boards = mock(BoardApplicationService.class);
+        TenantApplicationService tenants = mock(TenantApplicationService.class);
+        when(tenants.authenticate("student-token")).thenReturn(new AuthenticatedRequest(
+                new ActiveTenant(ACCOUNT, TENANT, TENANT, ActorRole.STUDENT, 1L, null),
+                new TokenClaims("token-1", ACCOUNT, PublicId.random(), TENANT, 1L, TENANT, ActorRole.STUDENT,
+                        T0, T0.plusSeconds(900))));
+        when(tenants.authenticate("other-school-token")).thenReturn(new AuthenticatedRequest(
+                new ActiveTenant(ACCOUNT, OTHER_TENANT, OTHER_TENANT, ActorRole.STUDENT, 1L, null),
+                new TokenClaims("token-2", ACCOUNT, PublicId.random(), OTHER_TENANT, 1L, OTHER_TENANT,
+                        ActorRole.STUDENT, T0, T0.plusSeconds(900))));
+        StudentVerificationApplicationService profiles = mock(StudentVerificationApplicationService.class);
+        // 读者快照（公告读路径用它判同校）：平台侧真实口径由 identity 侧用例负责，这里给一个未认证快照
+        when(profiles.snapshotFor(any(PublicId.class), org.mockito.ArgumentMatchers.anyLong())).thenReturn(
+                new StudentVerificationApplicationService.VerificationSnapshot(
+                        ACCOUNT, TENANT, com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, null,
+                        com.feige.v2.contracts.access.SchoolAccessPolicyMode.OFF, 7L, null));
+
+        ObjectMapper viewMapper = new ObjectMapper()
+                .registerModule(new V2ValueJsonModule())
+                .registerModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .setSerializationInclusion(JsonInclude.Include.NON_NULL);
+        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
+                new V2GatewayProperties(null, false, null, null, null).publicPaths());
+        mvc = MockMvcBuilders.standaloneSetup(new V2CampusController(operations, activities, boards, profiles))
+                .setControllerAdvice(new RestErrorHandler())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
+                .addFilters(new TraceIdFilter(), authentication)
+                .build();
+    }
+
+    // ------------------------------------------------------------------ 公告
+
+    @Test
+    @DisplayName("GET /announcements：200 契约形状（id/title/body/state/publishedAt/createdAt）")
+    void announcementsReturnContractShape() throws Exception {
+        Announcement published = new Announcement(PublicId.random(), TENANT, "期中周调整", "请同学们注意",
+                Announcement.PUBLISHED, T0.minusSeconds(3600), null, 7L, ACCOUNT, 2L, T0);
+        when(operations.liveAnnouncements(any(), eq(TENANT), isNull(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(published), null, false));
+
+        mvc.perform(get("/api/v2/announcements").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(published.id().value()))
+                .andExpect(jsonPath("$.items[0].tenantId").value("101"))
+                .andExpect(jsonPath("$.items[0].title").value("期中周调整"))
+                .andExpect(jsonPath("$.items[0].body").value("请同学们注意"))
+                .andExpect(jsonPath("$.items[0].state").value("PUBLISHED"))
+                .andExpect(jsonPath("$.items[0].publishedAt").value("2026-09-19T07:00:00Z"))
+                .andExpect(jsonPath("$.items[0].createdAt").value("2026-09-19T08:00:00Z"))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist())
+                .andExpect(jsonPath("$.hasMore").value(false));
+    }
+
+    @Test
+    @DisplayName("租户取自签名态：他校令牌查到的是他校的队列，请求参数里的 schoolId 进不了查询")
+    void announcementTenantComesFromToken() throws Exception {
+        when(operations.liveAnnouncements(any(), eq(OTHER_TENANT), isNull(), eq(20)))
+                .thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/announcements")
+                        .header("Authorization", "Bearer other-school-token")
+                        .param("schoolId", "101"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        ArgumentCaptor<Long> school = ArgumentCaptor.forClass(Long.class);
+        verify(operations).liveAnnouncements(any(), school.capture(), isNull(), eq(20));
+        assertThat(school.getValue()).as("schoolId 请求参数不参与判定").isEqualTo(OTHER_TENANT);
+    }
+
+    @Test
+    @DisplayName("cursor/limit 原样进服务；拼错的游标 400")
+    void announcementPagingShape() throws Exception {
+        when(operations.liveAnnouncements(any(), eq(TENANT), any(), eq(5))).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/announcements")
+                        .header("Authorization", "Bearer student-token")
+                        .param("cursor", PublicId.random().value())
+                        .param("limit", "5"))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v2/announcements")
+                        .header("Authorization", "Bearer student-token")
+                        .param("cursor", "not-a-uuid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("未登录 401：公告列表不成为匿名探测面")
+    void announcementsRequireAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/announcements"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(operations);
+    }
+
+    // ------------------------------------------------------------------ 活动
+
+    @Test
+    @DisplayName("GET /activities：200 契约形状；visibleActivities 的租户谓词来自签名态")
+    void activitiesReturnContractShape() throws Exception {
+        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", "本周五晚", 50, 0,
+                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        when(activities.visibleActivities(eq(TENANT), isNull(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(open), open.id().value(), true));
+
+        mvc.perform(get("/api/v2/activities").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(open.id().value()))
+                .andExpect(jsonPath("$.items[0].title").value("校园歌手大赛"))
+                .andExpect(jsonPath("$.items[0].state").value("OPEN"))
+                .andExpect(jsonPath("$.items[0].capacity").value(50))
+                .andExpect(jsonPath("$.items[0].ticketAmountMinor").value(0))
+                .andExpect(jsonPath("$.items[0].currency").value("CNY"))
+                .andExpect(jsonPath("$.items[0].startsAt").exists())
+                .andExpect(jsonPath("$.items[0].endsAt").exists())
+                .andExpect(jsonPath("$.signedUpCount").doesNotExist())
+                .andExpect(jsonPath("$.nextCursor").value(open.id().value()))
+                .andExpect(jsonPath("$.hasMore").value(true));
+    }
+
+    @Test
+    @DisplayName("未登录 401 由认证过滤器兜住；limit 校验在应用服务边界（见平台侧用例）")
+    void activitiesValidateRequest() throws Exception {
+        mvc.perform(get("/api/v2/activities"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(activities);
+    }
+
+    // ------------------------------------------------------------------ 板块
+
+    @Test
+    @DisplayName("GET /boards：200 契约形状（slug→code 映射），description 没有事实源所以不出现")
+    void boardsReturnContractShape() throws Exception {
+        Board board = Board.create(PublicId.random(), TENANT, "secondhand", "二手闲置", false, 3, null);
+        when(boards.activeBoards(eq(TENANT), isNull(), eq(20)))
+                .thenReturn(new CursorPage<>(List.of(board), null, false));
+
+        mvc.perform(get("/api/v2/boards").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(board.id().value()))
+                .andExpect(jsonPath("$.items[0].name").value("二手闲置"))
+                .andExpect(jsonPath("$.items[0].slug").value("secondhand"))
+                .andExpect(jsonPath("$.items[0].state").value("ACTIVE"))
+                .andExpect(jsonPath("$.items[0].sortIndex").value(3))
+                .andExpect(jsonPath("$.items[0].description").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("未登录 401：板块列表同样要登录")
+    void boardsRequireAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/boards"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(boards);
+    }
+
+    // ------------------------------------------------------------------ 反馈
+
+    @Test
+    @DisplayName("POST /feedback：201 回执 {id,state,createdAt}，category/body 收型后进服务")
+    void feedbackSubmitReturnsReceipt() throws Exception {
+        FeedbackTicket ticket = FeedbackTicket.open(PublicId.random(), TENANT, ACCOUNT, "BUG", "页面白屏",
+                null, T0);
+        when(operations.submitFeedback(any(), eq("BUG"), eq("页面白屏"), any())).thenReturn(ticket);
+
+        mvc.perform(post("/api/v2/feedback")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "feedback-20260919-01")
+                        .contentType("application/json")
+                        .content("{\"category\":\"BUG\",\"body\":\"页面白屏\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(ticket.id().value()))
+                .andExpect(jsonPath("$.state").value("OPEN"))
+                .andExpect(jsonPath("$.createdAt").value("2026-09-19T08:00:00Z"));
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(operations).submitFeedback(actor.capture(), eq("BUG"), eq("页面白屏"), any());
+        assertThat(actor.getValue().tenantId()).as("工单归属取自签名态").isEqualTo(TENANT);
+        assertThat(actor.getValue().actorId()).isEqualTo(ACCOUNT);
+    }
+
+    @Test
+    @DisplayName("缺 Idempotency-Key 400：弱网双击不能变成两张工单，服务不被调用")
+    void feedbackRequiresIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/feedback")
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content("{\"category\":\"BUG\",\"body\":\"页面白屏\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(operations, never()).submitFeedback(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("契约外取值收紧：未知 category、空 body、超长 body 都是 400")
+    void feedbackValidatesContractShape() throws Exception {
+        mvc.perform(post("/api/v2/feedback")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "feedback-20260919-01")
+                        .contentType("application/json")
+                        .content("{\"category\":\"COMPLIMENT\",\"body\":\"页面白屏\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v2/feedback")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "feedback-20260919-01")
+                        .contentType("application/json")
+                        .content("{\"category\":\"BUG\",\"body\":\"  \"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v2/feedback")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "feedback-20260919-01")
+                        .contentType("application/json")
+                        .content("{\"category\":\"BUG\",\"body\":\"" + "长".repeat(4001) + "\"}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(operations);
+    }
+
+    @Test
+    @DisplayName("subject 在工单表没有落点：非空值 400 响亮拒绝，不静默吞")
+    void feedbackSubjectWithoutBackingColumnIsRejected() throws Exception {
+        mvc.perform(post("/api/v2/feedback")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "feedback-20260919-01")
+                        .contentType("application/json")
+                        .content("{\"category\":\"BUG\",\"subject\":\"白屏\",\"body\":\"页面白屏\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(operations, never()).submitFeedback(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("未登录 401：反馈提交不收匿名工单")
+    void feedbackRequiresAuthentication() throws Exception {
+        mvc.perform(post("/api/v2/feedback")
+                        .header("Idempotency-Key", "feedback-20260919-01")
+                        .contentType("application/json")
+                        .content("{\"category\":\"BUG\",\"body\":\"页面白屏\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(operations);
+    }
+}

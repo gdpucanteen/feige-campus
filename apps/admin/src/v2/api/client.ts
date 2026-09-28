@@ -20,6 +20,7 @@
 import { LruCache } from '@feige/api-core'
 import { defaultDeviceIdentity, type DeviceIdentity } from './device'
 import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+import { FORBIDDEN_TENANT_FIELDS } from '../../../../../packages/api-contract/src/index'
 
 export type V2ErrorEnvelope = components['schemas']['Error']
 export type ErrorCode = components['schemas']['ErrorCode']
@@ -249,6 +250,7 @@ export interface V2Client {
   pager<T>(path: string, query?: QueryParams, options?: RequestOptions): CursorPager<T>
   collectPages<T>(path: string, query?: QueryParams, maxPages?: number): Promise<T[]>
   currentIdempotencyKey(): string | undefined
+  currentAccessToken(): string | null
   clearCache(scope?: string): void
   cacheScope(): string
 }
@@ -355,10 +357,12 @@ function buildQuery(query?: QueryParams): string {
   return pairs.length > 0 ? `?${pairs.join('&')}` : ''
 }
 
-/** 规则 4 的客户端侧兜底：任何 schoolId 出现在请求面里都直接失败，逼调用方改设计。 */
+/** 规则 4 的客户端侧兜底：契约禁用租户字段（schoolId/school_id/targetSchoolId）出现在请求面里都直接失败。 */
+const FORBIDDEN_TENANT_KEYS: readonly string[] = FORBIDDEN_TENANT_FIELDS.map((field) => field.toLowerCase())
+
 export function assertNoTenantField(query: QueryParams | undefined, body: unknown): void {
   for (const key of Object.keys(query ?? {})) {
-    if (key.toLowerCase() === 'schoolid') throw new Error(`V2 请求不得携带 schoolId 查询参数（${key}）：租户上下文由 access token 决定`)
+    if (FORBIDDEN_TENANT_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求不得携带租户字段查询参数（${key}）：租户上下文由 access token 决定`)
   }
   const walk = (node: unknown, seen: Set<unknown>, trail: string): void => {
     if (Array.isArray(node)) {
@@ -368,7 +372,7 @@ export function assertNoTenantField(query: QueryParams | undefined, body: unknow
     if (!isRecord(node) || seen.has(node)) return
     seen.add(node)
     for (const [key, value] of Object.entries(node)) {
-      if (key.toLowerCase() === 'schoolid') throw new Error(`V2 请求体不得携带 schoolId（${trail}.${key}）：租户上下文由 access token 决定`)
+      if (FORBIDDEN_TENANT_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求体不得携带租户字段（${trail}.${key}）：租户上下文由 access token 决定`)
       walk(value, seen, `${trail}.${key}`)
     }
   }
@@ -682,9 +686,10 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         }
         tokens.saveTokens(rotated)
         return rotated.accessToken
-      } catch {
-        tokens.clear()
-        return null
+      } catch (cause) {
+        // 与小程序端同一口径（两处必须一起改）：传输层失败（弱网/超时）是"这次没刷成"，
+        // 不是"会话已死"。保留令牌把 NetworkError 浮出；清会话只发生在服务端明确裁决的分支。
+        throw cause instanceof NetworkError ? cause : new NetworkError('刷新请求失败', cause)
       }
     })().finally(() => {
       refreshInFlight = null
@@ -853,6 +858,9 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     },
     currentIdempotencyKey() {
       return lastIdempotencyKey
+    },
+    currentAccessToken() {
+      return tokens.getAccessToken()
     },
     clearCache(target?: string) {
       if (target) invalidateScope(target)

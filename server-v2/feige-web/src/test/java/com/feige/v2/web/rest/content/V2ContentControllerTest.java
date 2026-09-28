@@ -35,9 +35,12 @@ import com.feige.v2.content.application.ContentCommands;
 import com.feige.v2.content.application.ContentOperationResult;
 import com.feige.v2.content.application.ContentOutletService;
 import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 
@@ -69,6 +72,7 @@ class V2ContentControllerTest {
     private ContentApplicationService contents;
     private ContentOutletService outlets;
     private StudentVerificationApplicationService profiles;
+    private MediaAccessPort mediaAccess;
     private MockMvc mvc;
 
     @BeforeEach
@@ -76,9 +80,10 @@ class V2ContentControllerTest {
         contents = mock(ContentApplicationService.class);
         outlets = mock(ContentOutletService.class);
         profiles = mock(StudentVerificationApplicationService.class);
+        mediaAccess = mock(MediaAccessPort.class);
         when(profiles.snapshotFor(any(), anyLong())).thenReturn(snapshot());
         mvc = V2ContentEndpointHarness.mvc(
-                new V2ContentController(contents, outlets, profiles), V2ContentEndpointHarness.tenants());
+                new V2ContentController(contents, outlets, profiles, mediaAccess), V2ContentEndpointHarness.tenants());
     }
 
     private static ContentOperationResult result(ContentStatus status) {
@@ -139,13 +144,27 @@ class V2ContentControllerTest {
     }
 
     @Test
-    @DisplayName("GET /contents?kind：内容列表没有类型谓词 → 503，不静默返回未筛选结果")
-    void kindFilterFailsHonestly() throws Exception {
+    @DisplayName("GET /contents?kind：按内容类型过滤 feed")
+    void kindQueryFiltersFeed() throws Exception {
+        when(contents.feed(any(), anyLong(), any(), anyInt())).thenReturn(CursorPage.empty());
+        when(contents.feed(any(), anyLong(), any(), anyInt(), any(ContentType.class))).thenReturn(CursorPage.empty());
         mvc.perform(get("/api/v2/contents")
                         .header("Authorization", "Bearer student-token")
                         .param("kind", "POST"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        verify(contents).feed(any(), eq(TENANT_A), isNull(), eq(20), eq(ContentType.POST));
+        verifyNoInteractions(outlets);
+    }
+
+    @Test
+    @DisplayName("GET /contents?kind：未知类型返回 400")
+    void invalidKindIsRejected() throws Exception {
+        mvc.perform(get("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .param("kind", "QUESTION"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(contents, outlets);
     }
 
@@ -273,16 +292,131 @@ class V2ContentControllerTest {
     }
 
     @Test
-    @DisplayName("POST /contents 带 mediaIds：内容域需要类型/字节数/时长三项事实，显式 503")
-    void publishWithMediaFailsHonestly() throws Exception {
+    @DisplayName("POST /contents 带 mediaIds：交付层解析成 MediaRef 事实进命令，回读响应携带 mediaIds")
+    void publishWithMediaResolvesFacts() throws Exception {
+        when(contents.publish(any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(),
+                realAuthor(), List.of(V2ContentEndpointHarness.signedMedia()), ContentStatus.PUBLISHED));
+        when(mediaAccess.requireAttachableImages(anyLong(), any(), eq(List.of(MEDIA))))
+                .thenReturn(List.of(new MediaRef(new MediaRef.PublicMediaId(MEDIA.value()), MediaRef.Kind.IMAGE,
+                        2048L, null)));
+
         mvc.perform(post("/api/v2/contents")
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", "publish-20260301-m3d4i5")
                         .contentType("application/json")
                         .content("{\"kind\":\"POST\",\"body\":\"带图\",\"mediaIds\":[\"" + MEDIA.value() + "\"]}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.mediaIds[0]").value(MEDIA.value()));
+
+        ArgumentCaptor<ContentCommands.Publish> cmd = ArgumentCaptor.forClass(ContentCommands.Publish.class);
+        verify(contents).publish(any(), cmd.capture());
+        assertThat(cmd.getValue().media()).hasSize(1);
+        assertThat(cmd.getValue().media().get(0).mediaId().value()).isEqualTo(MEDIA.value());
+        assertThat(cmd.getValue().media().get(0).kind()).isEqualTo(MediaRef.Kind.IMAGE);
+        assertThat(cmd.getValue().media().get(0).sizeBytes()).isEqualTo(2048L);
+        // 租户取服务端上下文，归属判定面不由请求体决定
+        verify(mediaAccess).requireAttachableImages(eq(TENANT_A), any(), eq(List.of(MEDIA)));
+    }
+
+    @Test
+    @DisplayName("POST /contents 引用他人的/不可用的媒体 → 400：媒体端口按存储事实逐条校验")
+    void publishWithForeignMediaIs400() throws Exception {
+        when(mediaAccess.requireAttachableImages(anyLong(), any(), any()))
+                .thenThrow(ErrorCode.VALIDATION_FAILED.of("媒体不属于当前用户: " + MEDIA.value()));
+
+        mvc.perform(post("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "publish-20260301-m3d4i6")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"body\":\"借图\",\"mediaIds\":[\"" + MEDIA.value() + "\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(contents);
+    }
+
+    @Test
+    @DisplayName("POST /contents 超过 9 个媒体 → 400：上限由契约与交付层双重钳制")
+    void publishWithTooManyMediaIs400() throws Exception {
+        String ids = java.util.stream.IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> "\"" + PublicId.random().value() + "\"")
+                .reduce((a, b) -> a + "," + b).orElseThrow();
+
+        mvc.perform(post("/api/v2/contents")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "publish-20260301-m3d4i7")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"POST\",\"body\":\"九图之上\",\"mediaIds\":[" + ids + "]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(mediaAccess);
+    }
+
+    @Test
+    @DisplayName("PATCH /contents/{id} mediaIds 缺席=保留原媒体，空数组=显式清空")
+    void editMediaSemantics() throws Exception {
+        when(contents.edit(any(), any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(),
+                realAuthor(), List.of(), ContentStatus.PUBLISHED));
+
+        // 空数组 → Edit 携带空表（领域按“清空”处理），而不是 null（“不改写”）。
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-20260301-c1e2a3")
+                        .contentType("application/json")
+                        .content("{\"expectedVersion\":1,\"mediaIds\":[]}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<ContentCommands.Edit> edit = ArgumentCaptor.forClass(ContentCommands.Edit.class);
+        verify(contents).edit(any(), any(), edit.capture(), any());
+        assertThat(edit.getValue().media()).isNotNull().isEmpty();
+        verifyNoInteractions(mediaAccess);
+    }
+
+    @Test
+    @DisplayName("PATCH /contents/{id} mediaIds 缺席 → Edit.media()==null（领域按“不改写”保留原媒体），绝不映射成空表")
+    void editWithoutMediaIdsKeepsOriginalMedia() throws Exception {
+        when(contents.edit(any(), any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(),
+                realAuthor(), List.of(), ContentStatus.PUBLISHED));
+
+        // 只改标题的 PATCH：mediaIds 缺席必须以 null 进命令——若被映射成空表，
+        // 领域会把“保留”执行成“清空”，一次改标题就抹掉整组配图。
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-20260301-d2e3f4")
+                        .contentType("application/json")
+                        .content("{\"expectedVersion\":1,\"title\":\"新标题\"}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<ContentCommands.Edit> edit = ArgumentCaptor.forClass(ContentCommands.Edit.class);
+        verify(contents).edit(any(), any(), edit.capture(), any());
+        assertThat(edit.getValue().media()).isNull();
+        assertThat(edit.getValue().title()).isEqualTo("新标题");
+        verifyNoInteractions(mediaAccess);
+    }
+
+    @Test
+    @DisplayName("PATCH /contents/{id} 带非空 mediaIds → 交付层解析成 MediaRef 事实进命令")
+    void editWithMediaIdsResolvesFacts() throws Exception {
+        when(contents.edit(any(), any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
+        when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(),
+                realAuthor(), List.of(), ContentStatus.PUBLISHED));
+        when(mediaAccess.requireAttachableImages(anyLong(), any(), eq(List.of(MEDIA))))
+                .thenReturn(List.of(new MediaRef(new MediaRef.PublicMediaId(MEDIA.value()), MediaRef.Kind.IMAGE,
+                        1024L, null)));
+
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-20260301-e3f4a5")
+                        .contentType("application/json")
+                        .content("{\"expectedVersion\":1,\"mediaIds\":[\"" + MEDIA.value() + "\"]}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<ContentCommands.Edit> edit = ArgumentCaptor.forClass(ContentCommands.Edit.class);
+        verify(contents).edit(any(), any(), edit.capture(), any());
+        assertThat(edit.getValue().media()).hasSize(1);
+        verify(mediaAccess).requireAttachableImages(anyLong(), any(), eq(List.of(MEDIA)));
     }
 
     @Test
@@ -315,7 +449,7 @@ class V2ContentControllerTest {
     @Test
     @DisplayName("PATCH /contents/{id}：正文改写后按同一读者快照回读详情")
     void editsContent() throws Exception {
-        when(contents.edit(any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
+        when(contents.edit(any(), any(), any(), anyLong())).thenReturn(result(ContentStatus.PUBLISHED));
         when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor()));
 
         mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
@@ -328,7 +462,7 @@ class V2ContentControllerTest {
                 .andExpect(jsonPath("$.body").value(BODY_TEXT));
 
         ArgumentCaptor<ContentCommands.Edit> cmd = ArgumentCaptor.forClass(ContentCommands.Edit.class);
-        verify(contents).edit(any(), eq(CONTENT), cmd.capture());
+        verify(contents).edit(any(), eq(CONTENT), cmd.capture(), eq(1L));
         assertThat(cmd.getValue().body()).isEqualTo("改过的正文");
         assertThat(cmd.getValue().media()).isNull();
     }
@@ -341,8 +475,8 @@ class V2ContentControllerTest {
                         .header("Idempotency-Key", "edit-20260301-d3l4e5")
                         .contentType("application/json")
                         .content("{\"body\":\"正文\",\"state\":\"FOLDED\",\"expectedVersion\":1}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
         mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
                         .header("Authorization", "Bearer student-token")
@@ -363,6 +497,18 @@ class V2ContentControllerTest {
                         .content("{\"body\":\"正文\",\"expectedVersion\":1}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(contents);
+    }
+
+    @Test
+    void editRejectsNonPositiveExpectedVersion() throws Exception {
+        mvc.perform(patch("/api/v2/contents/" + CONTENT.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", "edit-version-zero-01")
+                        .contentType("application/json")
+                        .content("{\"body\":\"updated\",\"expectedVersion\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(contents);
     }
 
@@ -498,7 +644,7 @@ class V2ContentControllerTest {
     @Test
     @DisplayName("PATCH /contents/{id} 只改标题 → 200：body 以 null 进命令（不改写），标题进命令")
     void patchTitleOnlyKeepsBody() throws Exception {
-        when(contents.edit(any(), any(), any())).thenReturn(result(ContentStatus.PUBLISHED));
+        when(contents.edit(any(), any(), any(), anyLong())).thenReturn(result(ContentStatus.PUBLISHED));
         when(outlets.detailForReceipt(any(), any())).thenReturn(detail(CONTENT, allowedDetailProjection(), realAuthor(),
                 List.of(), ContentStatus.PUBLISHED, "改名后的标题"));
 
@@ -511,7 +657,7 @@ class V2ContentControllerTest {
                 .andExpect(jsonPath("$.title").value("改名后的标题"));
 
         ArgumentCaptor<ContentCommands.Edit> cmd = ArgumentCaptor.forClass(ContentCommands.Edit.class);
-        verify(contents).edit(any(), eq(CONTENT), cmd.capture());
+        verify(contents).edit(any(), eq(CONTENT), cmd.capture(), eq(1L));
         assertThat(cmd.getValue().title()).isEqualTo("改名后的标题");
         assertThat(cmd.getValue().body()).isNull();
     }

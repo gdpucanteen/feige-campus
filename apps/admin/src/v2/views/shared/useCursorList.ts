@@ -95,7 +95,12 @@ export function useCursorList<T, F>(options: CursorListOptions<T, F>): CursorLis
 
   function restorePhaseAfterLoad(page: CursorPage<T>): void {
     hasMore.value = page.hasMore && page.nextCursor !== null
-    phase.value = rows.value.length === 0 ? 'empty' : 'success'
+    // Local filtering can hide every row from the current page while the
+    // server still has more pages. Keep the success branch so the load-more
+    // control remains reachable and a later page can produce a match.
+    phase.value = rows.value.length === 0 && !(loaded.value.length > 0 && hasMore.value)
+      ? 'empty'
+      : 'success'
   }
 
   async function reload(): Promise<void> {

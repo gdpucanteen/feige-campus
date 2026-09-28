@@ -36,14 +36,14 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 支付订单与退款交付面（契约 {@code listPayments} / {@code createPayment} / {@code getPayment} /
+ * 支付订单与退款交付面（契约 {@code listPayments} / {@code getPayment} /
  * {@code createRefund} / {@code getRefund}）。
  *
- * <p>租户归属一律由用例承担：详情走 {@link PaymentApplicationService#findForTenant} 与
- * {@link RefundApplicationService#findForTenant}，列表走 {@code listForUser(租户, 当前用户)}。
- * 跨租户的 ID 与不存在的 ID 同答 404——403 等于替别人确认"这个订单号在另一所学校存在"，
- * 支付订单号就会变成一条跨校枚举信道。退款写路径先做一次 {@code findForTenant} 读，
- * 再进 {@code initiateRefund}（它自己抛的是 403 {@code TENANT_MISMATCH}），
+ * <p>公开详情由用例按租户和订单归属人收敛：详情走 {@link PaymentApplicationService#findForOwner} 与
+ * {@link RefundApplicationService#findForOwner}，列表走 {@code listForUser(租户, 当前用户)}。
+ * 他人（含同校）的 ID 与不存在的 ID 同答 404——403 等于替别人确认"这个订单号存在"，
+ * 支付订单号就会变成枚举信道。退款写路径先做一次 {@code findForOwner} 读，
+ * 再进 {@code initiateRefundForOwner}（事务内再次核对归属），
  * 为的是让越权尝试停在"不存在"这一档。
  *
  * <p><b>领域没有的契约字段一律省略</b>（{@code default-property-inclusion: non_null}）：
@@ -112,49 +112,12 @@ public class V2PaymentController {
     /**
      * 支付订单详情（契约 {@code GET /api/v2/payments/{id}}）。
      *
-     * <p>只能按 {@code findForTenant} 读：他校的订单号与不存在的订单号同样 404。
-     * 契约只允许订单归属人读取这一点也不由本类判定——用例按租户收窄，交付层不复制判定。
+     * <p>只能按 {@code findForOwner} 读：同校他人、他校与不存在的订单号同样 404。
      */
     @GetMapping("/payments/{id}")
     public PaymentView getPayment(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        return viewOf(payments.findForTenant(actor.tenantId(), requireId(id)));
-    }
-
-    /**
-     * 创建支付订单（契约 {@code POST /api/v2/payments}，201 + {@code PaymentOrder}）。
-     *
-     * <p><b>本路由仍然只能诚实失败（503）</b>，缺两件领域事实，都在用例侧：
-     * <ol>
-     *   <li><b>入账账户</b>：{@code CreatePaymentCommand.payeeAccountId} 决定这笔钱最终落在钱包、担保户
-     *       还是平台收入科目，这是"按业务类型选收款账户"的业务规则，属 money/commerce 的用例职责；
-     *       交付层按 {@code bizType} 自己挑科目等于把资金路由写进适配器。
-     *       需要补的用例：{@code PaymentApplicationService} 增加"按业务主体解析入账账户"的入口。</li>
-     *   <li><b>{@code bizType} / {@code bizId}</b>：支付聚合不持有业务主体，收下即丢失（响应里也没有
-     *       这两项事实可回显）。{@code payment_order} 从 V15 起就有 {@code business_type}/{@code business_id}
-     *       两列（当时为"V2 不承载业务关联"改成可空），缺的是聚合字段与适配器映射，不必再来一次迁移。</li>
-     * </ol>
-     *
-     * <p>商户号曾经也是这里的阻塞项，现在由 {@code PaymentApplicationService#merchantIdOf} 解析
-     * （见 {@code MerchantRouting}），因此不再是缺口；{@code WALLET_TOP_UP} 也不该走本路由——
-     * 它有明确的入账账户（申请人自己的钱包），已由 {@code POST /api/v2/wallet/top-up} 承接。
-     *
-     * <p>缺 {@code Idempotency-Key} 的 400 排在前面：契约把 400 列在本操作上，
-     * 而 {@code CreatePaymentCommand} 对幂等键做非空校验（重放与二次执行只能靠它区分）。
-     */
-    @PostMapping("/payments")
-    @ResponseStatus(HttpStatus.CREATED)
-    public void createPayment(@RequestBody @Valid PaymentCreateRequest body, HttpServletRequest request) {
-        V2Requests.tenant(request);
-        V2WalletController.requireIdempotencyKey(request, "支付订单");
-        requireNoDestinationHint(body.clientBackUrl());
-        if (body.bizType() == PaymentBizType.WALLET_TOP_UP) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("充值类支付请走 POST /api/v2/wallet/top-up："
-                    + "统一入口不持有业务主体，无法区分充值的入账账户");
-        }
-        throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("创建支付订单未装配：money 没有按 bizType 解析入账账户的用例出口，"
-                + "而 payeeAccountId 决定这笔钱落在钱包、担保户还是平台收入科目；"
-                + "bizType/bizId 也尚未进入支付聚合，收下即丢失");
+        return viewOf(payments.findForOwner(actor.tenantId(), actor.actorId(), requireId(id)));
     }
 
     // ------------------------------------------------------------------ 退款
@@ -181,41 +144,28 @@ public class V2PaymentController {
         V2WalletController.requireIdempotencyKey(request, "退款");
         requireNoOperatorNote(body.operatorNote());
         PublicId paymentOrderId = requireId(id);
-        // 越权尝试停在 404：initiateRefund 自己抛的是 403 TENANT_MISMATCH（会确认订单存在于他校）。
-        payments.findForTenant(actor.tenantId(), paymentOrderId);
-        RefundApplicationService.RefundResult accepted = refunds.initiateRefund(
+        // 提前拒绝越权，资金事务内的 initiateRefundForOwner 再校验一次，防止绕开 HTTP 预查。
+        payments.findForOwner(actor.tenantId(), actor.actorId(), paymentOrderId);
+        RefundApplicationService.RefundResult accepted = refunds.initiateRefundForOwner(
                 new RefundApplicationService.InitiateRefundCommand(actor.tenantId(), paymentOrderId, actor.actorId(),
                         null, Money.ofMinor(body.refundAmountMinor(), body.currency()), body.reason(),
                         V2Requests.idempotencyKey(request), TraceIdFilter.of(request)));
-        return refundViewOf(refunds.findForTenant(actor.tenantId(), accepted.refundId()));
+        return refundViewOf(refunds.findForOwner(actor.tenantId(), actor.actorId(), accepted.refundId()));
     }
 
     /**
      * 退款单详情（契约 {@code GET /api/v2/refunds/{id}}）。
      *
-     * <p>{@code refundsOfOrder} 不做租户收敛（它按订单查，供内部编排使用），因此对外读取只走
-     * {@link RefundApplicationService#findForTenant}。
+     * <p>{@code refundsOfOrder} 不做归属收敛（它按订单查，供内部编排使用），因此对外读取只走
+     * {@link RefundApplicationService#findForOwner}。
      */
     @GetMapping("/refunds/{id}")
     public RefundView getRefund(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        return refundViewOf(refunds.findForTenant(actor.tenantId(), requireId(id)));
+        return refundViewOf(refunds.findForOwner(actor.tenantId(), actor.actorId(), requireId(id)));
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）
-
-    /** 契约 {@code PaymentCreateRequest}。 */
-    public record PaymentCreateRequest(@NotNull PaymentBizType bizType, @NotNull PublicId bizId,
-                                       @NotNull Long amountMinor,
-                                       @NotNull @Pattern(regexp = "^[A-Z]{3}$") String currency,
-                                       @NotNull PaymentChannelKind channel,
-                                       @Size(max = 512) String clientBackUrl) {
-    }
-
-    /** 契约 {@code PaymentCreateRequest.bizType} 与 {@code PaymentOrder.bizType} 的取值集合。 */
-    public enum PaymentBizType {
-        WALLET_TOP_UP, VIP, AI_TOKEN, SCORE_REDEEM, TIP, ERRAND, SECONDHAND, ACTIVITY
-    }
 
     /** 契约 {@code PaymentChannel}。 */
     public enum PaymentChannelKind {
@@ -253,7 +203,8 @@ public class V2PaymentController {
 
     // ------------------------------------------------------------------ 映射
 
-    static PaymentView viewOf(PaymentOrder order) {
+    /** 二手订单支付等跨包交付面复用同一份 PaymentOrder→契约映射，线上形状只有一份真相。 */
+    public static PaymentView viewOf(PaymentOrder order) {
         // 收银台参数只在 AUTHORIZED 之后存在；空 Map 归一为 null（non_null 序列化省略字段）。
         Map<String, String> gatewayParams = order.checkoutParams().isEmpty() ? null : order.checkoutParams();
         return new PaymentView(order.orderId().value(), order.bizType(), order.bizId() == null ? null
@@ -275,8 +226,7 @@ public class V2PaymentController {
      * <p>{@code CREATED} 与 {@code AUTHORIZED} 都落 {@code PAYING}（契约口径见类注释），
      * 退款的两个终态直接对应契约的 {@code PARTIAL_REFUNDED} / {@code REFUNDED}。
      */
-    static String statusOf(PaymentState state) {
-        if (state == null) {
+    public static String statusOf(PaymentState state) {        if (state == null) {
             return null;
         }
         return switch (state) {

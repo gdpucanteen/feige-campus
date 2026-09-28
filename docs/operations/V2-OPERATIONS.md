@@ -1,8 +1,7 @@
 # V2 运维手册（W8-7）—— 按症状查，不按模块查
 
 > 适用对象：`server-v2` 这套 V2 应用（`feige-campus-v2`，端口 8092，库 `feige_campus_v2`）。
-> **V1 的运维事项仍见 [KNOWN-ISSUES-AND-OPS.md](./KNOWN-ISSUES-AND-OPS.md)**，两份手册不共用结论：
-> V1 有 `PaymentCallbackIpFilter`、有 MyBatis-Plus、有蓝绿脚本；V2 一样都没有。
+> **当前事实只适用于 V2。** [`KNOWN-ISSUES-AND-OPS.md`](./KNOWN-ISSUES-AND-OPS.md) 是旧应用历史归档，不是 V2 运维依据。V2 没有旧应用的兼容路由、旧持久层或蓝绿回切路径；发布和恢复分别以 `V2-RELEASE-CHECKLIST.md`、`V2-RECOVERY-DRILL.md`、`docker-v2/` 和 `k8s-v2/` 为准。
 >
 > 每条都写"为什么会这样 + 怎么一步确认"，不写"应该重启试试"。
 > 标注「实测」的条目是 W8 在 2026-09-21 的真容器/真进程上跑出来的，不是从代码推的。
@@ -398,4 +397,4 @@ rabbitmqctl set_permissions -p / "$RABBIT_USER" ".*" ".*" ".*"
 - [../architecture-v2/RPO-RTO.md](../architecture-v2/RPO-RTO.md) — 恢复目标与依据
 - [../architecture-v2/CONFIGURATION.md](../architecture-v2/CONFIGURATION.md) — 配置项事实源
 - [../architecture-v2/PERFORMANCE-BASELINE.md](../architecture-v2/PERFORMANCE-BASELINE.md) — 性能基线与口径
-- [RELEASE-AND-ROLLBACK.md](./RELEASE-AND-ROLLBACK.md) / [DATABASE-MIGRATIONS.md](./DATABASE-MIGRATIONS.md) — **V1** 手册
+- [RELEASE-AND-ROLLBACK.md](./RELEASE-AND-ROLLBACK.md) / [DATABASE-MIGRATIONS.md](./DATABASE-MIGRATIONS.md) — 旧应用历史归档，不适用于 V2

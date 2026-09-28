@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.social.domain.RealtimeRouteToken;
 import com.feige.v2.social.port.RealtimeDeliveryPort;
@@ -51,13 +52,14 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
     private final PublicId selfInstanceId;
     private final TimeProvider time;
     private final int queueCapacity;
+    private final V2Metrics metrics;
 
     private final ConcurrentHashMap<String, RealtimeRouteToken> routes = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
     private final AtomicLong threadSequence = new AtomicLong();
 
     public InMemoryRealtimeDelivery(PublicId selfInstanceId, TimeProvider time) {
-        this(selfInstanceId, time, DEFAULT_QUEUE_CAPACITY);
+        this(selfInstanceId, time, DEFAULT_QUEUE_CAPACITY, V2Metrics.noop());
     }
 
     /** 本实例的实例标识：会话网关桥（WS 接入侧）签发路由令牌时必须带上它。 */
@@ -66,12 +68,18 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
     }
 
     public InMemoryRealtimeDelivery(PublicId selfInstanceId, TimeProvider time, int queueCapacity) {
+        this(selfInstanceId, time, queueCapacity, V2Metrics.noop());
+    }
+
+    public InMemoryRealtimeDelivery(PublicId selfInstanceId, TimeProvider time, int queueCapacity,
+                                    V2Metrics metrics) {
         this.selfInstanceId = Objects.requireNonNull(selfInstanceId, "selfInstanceId");
         this.time = Objects.requireNonNull(time, "time");
         if (queueCapacity < 1) {
             throw new IllegalArgumentException("会话队列容量必须 >= 1");
         }
         this.queueCapacity = queueCapacity;
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     // ------------------------------------------------------------------ 端口
@@ -154,6 +162,7 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         session.start();
         sessions.put(key(token.recipientId()), session);
         routes.put(key(token.recipientId()), token);
+        metrics.wsOnlineSessions(sessions.size());
     }
 
     /** 断开清理：会话与路由一起摘除；令牌不匹配说明是陈旧连接的迟暮注销，忽略。 */
@@ -165,12 +174,14 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         routes.remove(key(recipientId), session.token());
         sessions.remove(key(recipientId), session);
         session.close();
+        metrics.wsOnlineSessions(sessions.size());
     }
 
     private void closeSession(PublicId recipientId) {
         Session existing = sessions.remove(key(recipientId));
         if (existing != null) {
             existing.close();
+            metrics.wsOnlineSessions(sessions.size());
         }
     }
 
@@ -181,6 +192,7 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         }
         sessions.clear();
         routes.clear();
+        metrics.wsOnlineSessions(0);
     }
 
     /** 供装配层健康检查/测试：当前活跃的本地会话数。 */
@@ -204,7 +216,7 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
 
         private final RealtimeRouteToken token;
         private final SessionSink sink;
-        private final BlockingQueue<Payload> queue;
+        private final BlockingQueue<QueuedPayload> queue;
         private final Thread worker;
 
         private Session(RealtimeRouteToken token, SessionSink sink, int capacity, long sequence) {
@@ -220,7 +232,7 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         }
 
         boolean offer(Payload payload) {
-            return queue.offer(payload);
+            return queue.offer(new QueuedPayload(payload, time.now()));
         }
 
         void close() {
@@ -235,8 +247,9 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
         private void drain() {
             try {
                 while (!Thread.currentThread().isInterrupted()) {
-                    Payload payload = queue.take();
-                    sink.push(payload);
+                    QueuedPayload queued = queue.take();
+                    sink.push(queued.payload());
+                    metrics.wsDelivery("realtime", java.time.Duration.between(queued.enqueuedAt(), time.now()));
                 }
             } catch (InterruptedException closed) {
                 Thread.currentThread().interrupt();
@@ -247,6 +260,8 @@ public final class InMemoryRealtimeDelivery implements RealtimeDeliveryPort, Aut
             return token;
         }
     }
+
+    private record QueuedPayload(Payload payload, java.time.Instant enqueuedAt) { }
 
     /** 供测试观察队列堆积：仅供同包测试与诊断使用。 */
     int pendingFor(PublicId recipientId) {

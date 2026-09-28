@@ -6,6 +6,7 @@ import java.util.Objects;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.platform.port.ActivityRepository;
@@ -24,6 +25,8 @@ import com.feige.v2.platform.port.OperationAuditGateway;
  * 非空值在这里响亮拒绝（400），不静默吞。
  */
 public class ActivityApplicationService {
+
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final ActivityRepository activities;
     private final OperationAuditGateway audit;
@@ -97,6 +100,19 @@ public class ActivityApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("活动不存在: " + id));
         tenant.requireSameTenant(activity.tenantId());
         return activity;
+    }
+
+    /**
+     * 用户侧活动列表（契约 {@code GET /api/v2/activities}）：租户内的可见状态集合
+     * （OPEN/FULL/CLOSED/SETTLED），DRAFT/CANCELLED 永远不出现在客户端。
+     * schoolId 取服务端签发的租户，请求参数里没有它的位置。
+     */
+    public CursorPage<Activity> visibleActivities(long tenantId, PublicId cursor, int limit) {
+        require(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "租户缺失");
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页大小必须在 1~" + MAX_PAGE_SIZE);
+        }
+        return activities.listVisible(tenantId, cursor, limit);
     }
 
     private static void requireAdmin(ActiveTenant tenant, String action) {

@@ -142,7 +142,7 @@ class V2NotificationControllerTest {
 
     @Test
     @DisplayName("GET /notifications：契约里没有归属类目的动作 → 503，不塞进 SYSTEM 蒙过去")
-    void unmappableActionRefusesHonestly() throws Exception {
+    void reportActionMapsToSystemCategory() throws Exception {
         when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
                 .thenReturn(new CursorPage<>(List.of(new NotificationView(V2MessagingEndpointHarness.NOTIFICATION,
                         NotificationAction.REPORT, true, null, "收到新的举报", null, null, false,
@@ -150,8 +150,9 @@ class V2NotificationControllerTest {
         when(notifications.unreadCount(any(), anyLong())).thenReturn(1L);
 
         mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].category").value("SYSTEM"))
+                .andExpect(jsonPath("$.items[0].title").value("收到新的举报"));
     }
 
     @Test

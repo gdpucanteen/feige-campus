@@ -13,11 +13,18 @@ import com.feige.v2.kernel.id.PublicId;
  * @param cursor   不透明游标（由 {@code CursorCodec} 签发），禁止 offset
  */
 public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, PublicId boardId,
-                               PublicId topicId, String cursor, int limit, boolean includePinned) {
+                               PublicId topicId, String cursor, int limit, boolean includePinned,
+                               ContentType kind) {
+
+    public ContentListQuery(Scope scope, long tenantId, PublicId authorId, PublicId boardId,
+                            PublicId topicId, String cursor, int limit, boolean includePinned) {
+        this(scope, tenantId, authorId, boardId, topicId, cursor, limit, includePinned, null);
+    }
 
     public enum Scope {
         /** 学校信息流。 */
         FEED,
+        FOLLOWING,
         /** 用户主页列表：必须按 canList 过滤后再返回。 */
         AUTHOR_HOME,
         BOARD,
@@ -39,6 +46,9 @@ public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, Pu
         if (scope == Scope.AUTHOR_HOME && authorId == null) {
             throw ErrorCode.VALIDATION_FAILED.of("用户主页列表必须指定作者");
         }
+        if (scope == Scope.FOLLOWING && authorId == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("following scope requires viewer");
+        }
         if (scope == Scope.BOARD && boardId == null) {
             throw ErrorCode.VALIDATION_FAILED.of("板块列表必须指定板块");
         }
@@ -51,8 +61,22 @@ public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, Pu
         return new ContentListQuery(Scope.AUTHOR_HOME, tenantId, authorId, null, null, cursor, limit, true);
     }
 
+    public static ContentListQuery authorHome(long tenantId, PublicId authorId, String cursor, int limit,
+                                              ContentType kind) {
+        return new ContentListQuery(Scope.AUTHOR_HOME, tenantId, authorId, null, null, cursor, limit, true, kind);
+    }
+
     public static ContentListQuery feed(long tenantId, String cursor, int limit) {
         return new ContentListQuery(Scope.FEED, tenantId, null, null, null, cursor, limit, true);
+    }
+
+    public static ContentListQuery feed(long tenantId, String cursor, int limit, ContentType kind) {
+        return new ContentListQuery(Scope.FEED, tenantId, null, null, null, cursor, limit, true, kind);
+    }
+
+    public static ContentListQuery following(long tenantId, PublicId viewerId, String cursor, int limit) {
+        return new ContentListQuery(Scope.FOLLOWING, tenantId,
+                java.util.Objects.requireNonNull(viewerId, "viewerId"), null, null, cursor, limit, true);
     }
 
     public static ContentListQuery reviewQueue(long tenantId, String cursor, int limit) {

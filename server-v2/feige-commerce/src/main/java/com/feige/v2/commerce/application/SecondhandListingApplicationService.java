@@ -169,15 +169,17 @@ public class SecondhandListingApplicationService {
     }
 
     /**
-     * 校内浏览：只返回本校 {@code ON_SALE} 商品。
+     * 校内浏览：只返回本校 {@code ON_SALE} 商品，可按标题模糊过滤（不区分大小写，% 与 _
+     * 按字面量处理；超过契约 64 码点由调用方先行 400）。
      *
      * <p>没有"跨校浏览"入口，也没有 {@code includeRemoved} 之类的开关：商品的可见范围就是
      * 它的租户加上它自己的状态，两者都不是请求方可表达的参数。
      */
-    public CursorPage<SecondhandListing> browse(ActiveTenant actor, ListingPage page) {
+    public CursorPage<SecondhandListing> browse(ActiveTenant actor, String keyword, ListingPage page) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(page, "page");
-        return listings.findPageByTenantForBrowse(actor.tenantId(), page.cursor(), page.limit());
+        return listings.findPageByTenantForBrowse(actor.tenantId(),
+                keyword == null || keyword.isBlank() ? null : keyword, page.cursor(), page.limit());
     }
 
     /**

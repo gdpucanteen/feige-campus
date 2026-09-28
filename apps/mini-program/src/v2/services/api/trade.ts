@@ -10,6 +10,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 export type SecondhandListing = Schemas['SecondhandListing']
 export type SecondhandOrder = Schemas['SecondhandOrder']
+/** 支付意图视图：POST /secondhand/orders/{id}/pay 返回 PaymentOrder（契约无独立 Payment schema）。 */
+export type PaymentOrder = Schemas['PaymentOrder']
 export type ErrandOrder = Schemas['ErrandOrder']
 export type RiderProfile = Schemas['RiderProfile']
 export type RiderEligibility = Schemas['RiderEligibility']
@@ -23,8 +25,12 @@ export const TRADE_PATHS = {
   confirm: (id: string) => `/api/v2/secondhand/orders/${id}/confirm`,
   orderRefund: (id: string) => `/api/v2/secondhand/orders/${id}/refund`,
   orderComplete: (id: string) => `/api/v2/secondhand/orders/${id}/complete`,
+  secondhandOrderPay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   arbitration: (id: string) => `/api/v2/secondhand/orders/${id}/arbitration`,
+  pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   errandOrders: '/api/v2/errand/orders',
+  openErrandOrders: '/api/v2/errand/orders/open',
+  errandOpenOrders: '/api/v2/errand/orders/open',
   errandAccept: (id: string) => `/api/v2/errand/orders/${id}/accept`,
   errandPickup: (id: string) => `/api/v2/errand/orders/${id}/pickup`,
   errandDeliver: (id: string) => `/api/v2/errand/orders/${id}/deliver`,
@@ -36,11 +42,24 @@ export const TRADE_PATHS = {
 
 // ---------- 二手 ----------
 
-export function listSecondhandOrders(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: string } = {}): Promise<CursorPage<SecondhandOrder>> {
+/**
+ * 校内在售商品列表（服务端按 token 租户过滤本校，只回 ON_SALE 且未软删）。
+ * 契约类型是 SecondhandListing（无独立 Listing schema），响应为 SecondhandListingListResponse 游标分页；
+ * keyword 按标题子串匹配，超过 64 字符服务端 400。
+ */
+export function listListings(query: { cursor?: string; limit?: number; keyword?: string } = {}): Promise<CursorPage<SecondhandListing>> {
+  return apiClient.page<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
+}
+
+export function listingsPager(query: { cursor?: string; limit?: number; keyword?: string } = {}): CursorPager<SecondhandListing> {
+  return apiClient.pager<SecondhandListing>(TRADE_PATHS.listings, query as QueryParams)
+}
+
+export function listSecondhandOrders(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: Schemas['SecondhandOrderState'] } = {}): Promise<CursorPage<SecondhandOrder>> {
   return apiClient.page<SecondhandOrder>(TRADE_PATHS.secondhandOrders, query as QueryParams)
 }
 
-export function secondhandOrdersPager(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: string } = {}): CursorPager<SecondhandOrder> {
+export function secondhandOrdersPager(query: { cursor?: string; limit?: number; role?: 'BUYER' | 'SELLER'; state?: Schemas['SecondhandOrderState'] } = {}): CursorPager<SecondhandOrder> {
   return apiClient.pager<SecondhandOrder>(TRADE_PATHS.secondhandOrders, query as QueryParams)
 }
 
@@ -55,6 +74,15 @@ export function getListing(listingId: string, options?: RequestOptions): Promise
 export function createSecondhandOrder(body: Schemas['SecondhandOrderCreateRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
   // 下单是资金相关写操作：不允许静默重试换新 key，失败即反馈给用户
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.secondhandOrders, body, { skipRetry: true, ...options })
+}
+
+/**
+ * 买家为 AWAITING_PAYMENT 订单创建支付意图（POST /secondhand/orders/{id}/pay，契约 201 = PaymentOrder）。
+ * 支付渠道未装配时服务端 503 CAPABILITY_NOT_CONFIGURED（fail-closed，绝不伪装成功）；
+ * Idempotency-Key 必填且不允许静默重试换新 key——重复发起由服务端按 key 去重。
+ */
+export function paySecondhandOrder(orderId: string, options?: RequestOptions): Promise<PaymentOrder> {
+  return apiClient.post<PaymentOrder>(TRADE_PATHS.secondhandOrderPay(orderId), undefined, { skipRetry: true, ...options })
 }
 
 export function getSecondhandOrder(orderId: string, options?: RequestOptions): Promise<SecondhandOrder> {
@@ -83,16 +111,24 @@ export function openSecondhandArbitration(orderId: string, body: Schemas['Arbitr
 
 // ---------- 跑腿 ----------
 
-export function errandOrdersPager(query: { cursor?: string; limit?: number; role?: 'PUBLISHER' | 'RIDER'; state?: string } = {}): CursorPager<ErrandOrder> {
+export function errandOrdersPager(query: { cursor?: string; limit?: number; role?: 'PUBLISHER' | 'RIDER'; state?: Schemas['ErrandOrderState'] } = {}): CursorPager<ErrandOrder> {
   return apiClient.pager<ErrandOrder>(TRADE_PATHS.errandOrders, query as QueryParams)
 }
 
-export function listErrandOrders(query: { cursor?: string; limit?: number; role?: 'PUBLISHER' | 'RIDER'; state?: string } = {}): Promise<CursorPage<ErrandOrder>> {
+export function listErrandOrders(query: { cursor?: string; limit?: number; role?: 'PUBLISHER' | 'RIDER'; state?: Schemas['ErrandOrderState'] } = {}): Promise<CursorPage<ErrandOrder>> {
   return apiClient.page<ErrandOrder>(TRADE_PATHS.errandOrders, query as QueryParams)
 }
 
-export function createErrandOrder(body: Schemas['ErrandOrderCreateRequest'], options?: RequestOptions): Promise<ErrandOrder> {
-  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandOrders, body, { skipRetry: true, ...options })
+/**
+ * 骑手接单广场（GET /errand/orders/open）：本校 state=OPEN（已支付且尚无骑手）的待接单池，
+ * 游标分页，items 复用 ErrandOrder 视图；任何登录用户可读，接单资格在 accept 时裁决。
+ */
+export function listOpenErrandOrders(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<ErrandOrder>> {
+  return apiClient.page<ErrandOrder>(TRADE_PATHS.errandOpenOrders, query as QueryParams)
+}
+
+export function openErrandOrdersPager(query: { cursor?: string; limit?: number } = {}): CursorPager<ErrandOrder> {
+  return apiClient.pager<ErrandOrder>(TRADE_PATHS.errandOpenOrders, query as QueryParams)
 }
 
 /** 抢单：并发下单由服务端 CAS 裁决，客户端只按同一幂等键重试可重试错误。 */

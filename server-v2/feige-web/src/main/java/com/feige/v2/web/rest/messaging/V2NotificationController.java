@@ -108,9 +108,8 @@ public class V2NotificationController {
      * 领域动作 → 契约类目，是 {@code NotificationApplicationService#actionsOfCategory} 的反向口径
      * （REACTION 是赞/收藏/转发三个计数动作的归档类目）。
      *
-     * <p>REPORT 与 MENTION 在契约的九段类目里没有归属：当前社交域从不签发这两类通知，所以走到这里
-     * 说明事实表里出现了口径之外的行。宁可 503 显式失败，也不把它们塞进 SYSTEM 或 COMMENT——
-     * 归类一旦写错，客户端的"只看未读评论"这类过滤就永久失真。
+     * <p>REPORT 与 MENTION 属于系统类通知：契约没有单独类目，统一归入 SYSTEM，
+     * 保证已落库的通知不会因为历史动作值导致整个列表返回 503。
      */
     private static NotificationCategory categoryOf(NotificationAction action) {
         return switch (action) {
@@ -120,8 +119,7 @@ public class V2NotificationController {
             case FOLLOW -> NotificationCategory.FOLLOW;
             case DIRECT_MESSAGE -> NotificationCategory.DM;
             case SYSTEM -> NotificationCategory.SYSTEM;
-            case REPORT, MENTION -> throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of(
-                    "通知动作 " + action + " 在契约 NotificationCategory 中没有归属类目");
+            case REPORT, MENTION -> NotificationCategory.SYSTEM;
         };
     }
 

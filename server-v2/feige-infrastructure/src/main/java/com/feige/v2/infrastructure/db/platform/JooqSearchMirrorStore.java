@@ -205,18 +205,44 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
         if (!filter.deniedStates().isEmpty()) {
             condition = condition.and(STATE.notIn(filter.deniedStates()));
         }
-        if (filter.sameSchoolOnly()) {
-            condition = condition.and(AUTHOR_SCHOOL_ID.eq(filter.readerVerificationSchoolId()));
-        }
-        if (filter.readableSchoolIds().isEmpty()) {
-            // 空集 = 只命中不受学校范围限制的文档（无学校范围的公开内容）
-            condition = condition.and(AUTHOR_SCHOOL_ID.isNull());
+        if (query.contentGate() != null) {
+            // Content search's author_school_id is a gate marker, not the platform's readableSchoolIds.
+            // Stale mirror rows are suppressed until re-indexed after a policy change.
+            SearchMirrorStore.ContentGate gate = query.contentGate();
+            condition = condition.and(POLICY_VERSION.eq(gate.policyVersion()));
+            if (gate.excludeGated()) {
+                condition = condition.and(AUTHOR_SCHOOL_ID.isNull());
+            } else if (gate.requiredVerificationSchoolId() != null) {
+                condition = condition.and(AUTHOR_SCHOOL_ID.isNull()
+                        .or(AUTHOR_SCHOOL_ID.eq(gate.requiredVerificationSchoolId())));
+            }
         } else {
-            condition = condition.and(AUTHOR_SCHOOL_ID.isNull()
-                    .or(AUTHOR_SCHOOL_ID.in(filter.readableSchoolIds())));
+            if (filter.sameSchoolOnly()) {
+                condition = condition.and(AUTHOR_SCHOOL_ID.eq(filter.readerVerificationSchoolId()));
+            }
+            if (filter.readableSchoolIds().isEmpty()) {
+                condition = condition.and(AUTHOR_SCHOOL_ID.isNull());
+            } else {
+                condition = condition.and(AUTHOR_SCHOOL_ID.isNull()
+                        .or(AUTHOR_SCHOOL_ID.in(filter.readableSchoolIds())));
+            }
+            if (filter.verifiedOnly()) {
+                condition = condition.and(AUTHOR_VERIFICATION.eq(VerificationStatus.VERIFIED.name()));
+            }
         }
-        if (filter.verifiedOnly()) {
-            condition = condition.and(AUTHOR_VERIFICATION.eq(VerificationStatus.VERIFIED.name()));
+        if (query.boardId() != null) {
+            condition = condition.and(BOARD_ID.eq(bytes(query.boardId())));
+        }
+        if (query.cursor() != null && !query.cursor().isBlank()) {
+            SearchMirrorStore.SearchCursor cursor = SearchMirrorStore.SearchCursor.parse(query.cursor()).orElseThrow();
+            if (cursor.engagementScore() == null) {
+                // Older ID-only cursors only work for score=0 content; do not assume an arbitrary score.
+                condition = condition.and(ENGAGEMENT_SCORE.eq(0L)).and(CONTENT_ID.lt(bytes(cursor.contentId())));
+            } else {
+                condition = condition.and(ENGAGEMENT_SCORE.lt(cursor.engagementScore())
+                        .or(ENGAGEMENT_SCORE.eq(cursor.engagementScore())
+                                .and(CONTENT_ID.lt(bytes(cursor.contentId())))));
+            }
         }
         if (query.keyword() != null && !query.keyword().isBlank()) {
             condition = condition.and(SEARCHABLE_TEXT.like(likeContains(query.keyword().trim())));

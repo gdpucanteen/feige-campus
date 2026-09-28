@@ -5,6 +5,8 @@
  * 并且不能把 202 受理显示成"页面已经生效"。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
@@ -65,6 +67,16 @@ beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listPages.mockResolvedValue(pageBody([row()]))
   mockAdminApi.releasePage.mockResolvedValue(receipt())
+})
+
+it('renders one enabled offline action per page row', async () => {
+  const wrapper = await mountPage()
+  const offlineButtons = wrapper.findAll('button').filter((button) => button.text() === 'admin.v2.pageRelease.offline')
+  expect(offlineButtons.length).toBeGreaterThan(0)
+  expect(offlineButtons.every((button) => button.attributes('disabled') === undefined)).toBe(true)
+  const source = readFileSync(resolve(process.cwd(), 'src/v2/views/page-release/index.vue'), 'utf8')
+  expect(source.match(/@click="openAction\(asRow\(row\), 'OFFLINE'\)"/g)).toHaveLength(1)
+  wrapper.unmount()
 })
 
 describe('页面模板发布页（V2）', () => {

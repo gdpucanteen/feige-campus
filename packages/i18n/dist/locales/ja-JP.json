@@ -1132,6 +1132,26 @@
         "reportActionReject": "却下",
         "@review": "needs-native-review",
         "v2": {
+            "ai": {
+                "title": "AI アシスタント",
+                "newConversation": "新しい会話",
+                "empty": "メッセージはありません",
+                "user": "あなた",
+                "assistant": "AI アシスタント",
+                "stopped": "生成を停止しました",
+                "streaming": "生成中",
+                "placeholder": "質問を入力",
+                "rag": "ナレッジベースを使用",
+                "retry": "再試行",
+                "stop": "生成を停止",
+                "send": "送信",
+                "capability": "AI サービスは設定されていません",
+                "auth": "ログインの有効期限が切れました。再ログインしてください",
+                "access": "AI サービスへのアクセス権がありません",
+                "rate": "リクエストが多すぎます。後でもう一度お試しください",
+                "failed": "生成に失敗しました。再試行してください",
+                "network": "接続が切れました。再試行してください"
+            },
             "common": {
                 "refresh": "更新",
                 "loading": "読み込み中…",
@@ -1387,12 +1407,12 @@
                 "labelReason": "裁決根拠（必須）",
                 "reasonPlaceholder": "2〜500 文字：申立資料と実際の体験の照合結果",
                 "submitVerdict": "裁決を送信",
-                "dialogTitleEdit": "評価本文の書き換え（V2）",
-                "labelNewComment": "新しい評価本文（必須）",
-                "newCommentPlaceholder": "1〜1000 文字：申立資料に照らした適正な表現",
-                "newCommentRequired": "書き換え後の評価本文を入力してください（1〜1000 文字）",
-                "editAuditNote": "書き換えは管理監査に記録されます（アクションコード RATING_EDIT、元の本文は保存されません）。送信後、元の本文は表示されません",
-                "editApplied": "評価本文を書き換えました（元の本文は表示されません）"
+                "dialogTitleEdit": "レビュー改変（V2）",
+                "labelNewComment": "新しいレビュー本文（必須）",
+                "newCommentPlaceholder": "1〜1000 文字：改変後のレビュー本文",
+                "newCommentRequired": "新しいレビュー本文を入力してください",
+                "editAuditNote": "改変には RATING_EDIT 監査レコードが残り、原文は表示されません。非表示のレビューは先に復元してください",
+                "editApplied": "レビュー本文を改変しました"
             },
             "users": {
                 "title": "ユーザー管理（V2）",

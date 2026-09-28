@@ -11,9 +11,10 @@ import com.feige.v2.infrastructure.notify.RedisWsNotificationChannelAdapter;
 import com.feige.v2.infrastructure.observability.AdapterMetrics;
 import com.feige.v2.infrastructure.search.ElasticsearchSearchAdapter;
 import com.feige.v2.infrastructure.storage.S3BlobStorageAdapter;
+import com.feige.v2.bootstrap.observability.MicrometerV2Metrics;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.NotificationChannelGateway;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -59,6 +60,12 @@ public class V2AdapterConfiguration {
             registry.timer("feige_v2_adapter_latency_seconds",
                     "component", component, "operation", operation).record(java.time.Duration.ofMillis(latencyMs));
         };
+    }
+
+    @Bean
+    V2Metrics v2Metrics(ObjectProvider<MeterRegistry> meterRegistries) {
+        MeterRegistry registry = meterRegistries.getIfAvailable();
+        return registry == null ? V2Metrics.noop() : new MicrometerV2Metrics(registry);
     }
 
     // ---------------------------------------------------------------- 配置绑定

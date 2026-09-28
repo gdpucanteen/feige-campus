@@ -328,6 +328,10 @@ public final class V2PlatformTestFakes {
         public final Map<PublicId, AiUsageRecord> usages = new LinkedHashMap<>();
         public final List<AiMessage> messages = new ArrayList<>();
         public final List<AiCitation> citations = new ArrayList<>();
+        public boolean failNextMessageLinkUpdate;
+        /** Test-only fault injection: fail before the Nth citation append (1-based). */
+        public int failCitationAppendAt = -1;
+        public int citationAppendCalls;
 
         @Override
         public Optional<AiConversation> conversation(PublicId conversationId) {
@@ -378,13 +382,35 @@ public final class V2PlatformTestFakes {
         }
 
         @Override
+        public Optional<AiMessage> messageByUsageRecordId(PublicId usageRecordId) {
+            return messages.stream()
+                    .filter(row -> usageRecordId.equals(row.usageRecordId()))
+                    .findFirst();
+        }
+
+        @Override
         public boolean updateUsage(AiUsageRecord record, long expectedVersion) {
+            if (failNextMessageLinkUpdate && record.messageId() != null) {
+                failNextMessageLinkUpdate = false;
+                throw new IllegalStateException("simulated crash after assistant message append");
+            }
             AiUsageRecord current = usages.get(record.id());
             if (current == null || current.version() != expectedVersion) {
                 return false;
             }
             usages.put(record.id(), record);
             return true;
+        }
+
+        @Override
+        public List<AiUsageRecord> staleUsages(Instant cutoff, int limit) {
+            return usages.values().stream()
+                    .filter(row -> row.messageId() == null)
+                    .filter(row -> row.lastActivityAt().isBefore(cutoff))
+                    .filter(row -> row.pendingCharge() || row.charged() || row.refundPending())
+                    .sorted(Comparator.comparing(AiUsageRecord::lastActivityAt))
+                    .limit(limit)
+                    .toList();
         }
 
         @Override
@@ -399,6 +425,10 @@ public final class V2PlatformTestFakes {
 
         @Override
         public boolean appendCitation(AiCitation citation) {
+            citationAppendCalls++;
+            if (failCitationAppendAt > 0 && citationAppendCalls == failCitationAppendAt) {
+                throw new IllegalStateException("simulated citation append failure");
+            }
             boolean duplicate = citations.stream().anyMatch(row ->
                     row.messageId().equals(citation.messageId())
                             && row.contentId().equals(citation.contentId()));
@@ -1155,7 +1185,9 @@ public final class V2PlatformTestFakes {
         @Override
         public boolean update(ExportJob job, String expectedState) {
             ExportJob current = rows.get(job.id());
-            if (current == null || !current.state().equals(expectedState)) {
+            if (current == null || !current.state().equals(expectedState)
+                    || (ExportJob.STATE_RUNNING.equals(expectedState)
+                    && !java.util.Objects.equals(current.leaseToken(), job.leaseToken()))) {
                 return false;
             }
             rows.put(job.id(), job);

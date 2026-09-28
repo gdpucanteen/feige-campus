@@ -133,6 +133,23 @@ class SearchIndexMirrorHandlerTest {
     }
 
     @Test
+    @DisplayName("索引端口不可达时先短路，避免调用写入并进入可重试队列")
+    void unreachablePortIsGuardedBeforeWrite() {
+        PublicId contentId = PublicId.random();
+        mirror.put(EventConsumerTestSupport.document(contentId, TENANT));
+        port.reachable = false;
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.SEARCH_INDEX_UPSERT,
+                PublicId.random().value(), TENANT, contentId, Map.of("contentId", contentId.value()));
+
+        InboxConsumerTemplate.Result result = consume("search.indexUpsert", handler::onIndexUpsert, envelope);
+
+        assertThat(result).isEqualTo(InboxConsumerTemplate.Result.RETRY);
+        assertThat(port.indexed).isEmpty();
+        assertThat(port.deleted).isEmpty();
+        assertThat(deadLetters.rows).isEmpty();
+    }
+
+    @Test
     @DisplayName("处理器可重入：同一 upsert 事件消费两次，索引内仍只有一份文档")
     void upsertIsIdempotentOnReentry() throws Exception {
         PublicId contentId = PublicId.random();

@@ -10,8 +10,7 @@
     "compileHotReLoad": false,
     "postcss": false,
     "minified": false,
-    "bigPackageSizeSupport": true,
-    "skylineRenderEnable": true
+    "bigPackageSizeSupport": true
   },
   "compileType": "miniprogram",
   "simulatorType": "wechat",

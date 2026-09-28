@@ -1121,6 +1121,26 @@
     "reportActionApprove": "通过",
     "reportActionReject": "驳回",
     "v2": {
+      "ai": {
+        "title": "AI 助手",
+        "newConversation": "新建会话",
+        "empty": "暂无消息",
+        "user": "我",
+        "assistant": "AI 助手",
+        "stopped": "生成已停止",
+        "streaming": "正在生成",
+        "placeholder": "输入问题",
+        "rag": "使用知识库",
+        "retry": "重试",
+        "stop": "停止生成",
+        "send": "发送",
+        "capability": "AI 服务尚未配置",
+        "auth": "登录已失效，请重新登录",
+        "access": "没有访问 AI 服务的权限",
+        "rate": "请求过于频繁，请稍后重试",
+        "failed": "生成失败，请重试",
+        "network": "网络连接中断，请重试"
+      },
       "common": {
         "refresh": "刷新",
         "loading": "加载中…",
@@ -1376,12 +1396,12 @@
         "labelReason": "裁决依据（必填）",
         "reasonPlaceholder": "2~500 字符：申诉材料与实际体验的核对结论",
         "submitVerdict": "提交裁决",
-        "dialogTitleEdit": "改写评价正文（V2）",
+        "dialogTitleEdit": "改写评价（V2）",
         "labelNewComment": "新评价正文（必填）",
-        "newCommentPlaceholder": "1~1000 字符：按申诉材料核对后的合规表述",
-        "newCommentRequired": "请填写改写后的评价正文（1~1000 字符）",
-        "editAuditNote": "改写进入管理审计（动作码 RATING_EDIT，不记录原文）；提交后原文不再回显",
-        "editApplied": "评价正文已改写（原文不再回显）"
+        "newCommentPlaceholder": "1~1000 字符：改写后的评价正文",
+        "newCommentRequired": "请填写新评价正文",
+        "editAuditNote": "改写将保留 RATING_EDIT 审计记录，原文不再回显；隐藏态评价需先恢复才能改写",
+        "editApplied": "评价正文已改写"
       },
       "users": {
         "title": "用户管理（V2）",

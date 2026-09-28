@@ -350,6 +350,7 @@ final class EventConsumerTestSupport {
         final List<SearchDocument> indexed = new ArrayList<>();
         final List<PublicId> deleted = new ArrayList<>();
         SearchPort.SearchUnavailableException failure;
+        boolean reachable = true;
 
         @Override
         public String backend() {
@@ -358,7 +359,7 @@ final class EventConsumerTestSupport {
 
         @Override
         public boolean available() {
-            return failure == null;
+            return reachable && failure == null;
         }
 
         @Override

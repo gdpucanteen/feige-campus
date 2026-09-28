@@ -1,5 +1,33 @@
 # scripts/v2 —— V2 发布与灾备脚本（Task 13）
 
+## Payment sandbox acceptance harness
+
+Run the payment acceptance harness only against an explicitly supplied sandbox or
+staging endpoint. It writes `manifest.json` and redacted `evidence.json` under
+the requested evidence directory:
+
+```powershell
+node scripts/v2/payment-sandbox-harness.mjs --base-url $env:FEIGE_PAYMENT_SANDBOX_URL `
+  --scenario all --environment sandbox --evidence-dir audit-evidence/payment/<timestamp>
+```
+
+HTTP mode requires a non-placeholder value in `FEIGE_PAYMENT_SANDBOX_TOKEN`,
+`PAYMENT_SANDBOX_CREDENTIAL`, `WECHAT_PAY_API_V3_KEY`, or
+`TIANQUE_SANDBOX_TOKEN`. Signature checks also require certificate metadata:
+`FEIGE_PAYMENT_SANDBOX_CERT_SERIAL` plus either
+`FEIGE_PAYMENT_SANDBOX_CERT_ROTATED_AT` or
+`FEIGE_PAYMENT_SANDBOX_PREVIOUS_CERT_SERIAL`. Secrets and callback payload
+material are redacted before evidence is written.
+
+Use `--fixture` for deterministic local ordering/idempotency checks. Fixture
+results are always labelled `PASS_FIXTURE_ONLY`, set `externalVerified=false`
+and `productionReady=false`; they are not provider, network, ledger, or
+production evidence. Missing endpoint or real credential markers returns exit
+code `2` with `UNVERIFIED_EXTERNAL_DEPENDENCY`. A failed external assertion
+returns exit code `1`; successful HTTP runs use `PASS_EXTERNAL` and only a
+production-targeted run with all required external evidence can set
+`productionReady=true`.
+
 本目录只放 **Task 13 范围**（观测、限流、配置、发布平台）的脚本。
 Task 14/15 的 `export-historical-snapshot.ps1`、`transform-historical-snapshot.ps1`、
 `import-v2.ps1`、`verify-import.ps1`、`compare-read-results.mjs` 不在本次交付内。
@@ -221,7 +249,7 @@ powershell -File scripts/v2/restore-drill.ps1 -SelfTest   # 4/4 条写语句必�
 | `powershell -NoProfile -Command "[PSParser]::Tokenize(...restore-drill.ps1...)"` | errors=0 |
 | `Language.Parser::ParseFile` 三个脚本 | ParserErrors=0（比 Tokenize 更严） |
 | `powershell -File scripts/v2/verify-deploy.ps1 -Environment staging` | **PASS**，52 项通过，退出码 0 |
-| `powershell -File scripts/v2/verify-deploy.ps1 -Environment production` | **PASS**，51 通过 + 1 SKIP（REPLACE_ME 占位待替换），退出码 0 |
+| `powershell -File scripts/v2/verify-deploy.ps1 -Environment production` | **FAIL（预期）**：缺少真实生产凭据或仍含占位符时 fail-closed；替换全部凭据、代理范围和支付回调 CIDR 后才允许退出码 0 |
 | `powershell -File scripts/v2/blue-green-deploy.ps1 -Environment staging -DryRun` | 8 步全打印，退出码 0 |
 | `powershell -File scripts/v2/restore-drill.ps1 -Environment staging -DryRun` | 15 条对账 SQL 只读自检通过，退出码 0 |
 | `powershell -File scripts/v2/restore-drill.ps1 -SelfTest` | 4/4 写语句被拒绝，退出码 0 |
@@ -230,3 +258,58 @@ powershell -File scripts/v2/restore-drill.ps1 -SelfTest   # 4/4 条写语句必�
 **未验证项（不得当作已交付事实）**：`blue-green-deploy.ps1` 与 `restore-drill.ps1` 的**真实切换/恢复路径**
 需要可用环境（nginx/后端端点/隔离 MySQL 实例/对象存储凭据）。本机 Docker 守护进程未运行、
 无 MySQL 演练实例、V2 健康检查端点尚未实现，因此三条链路必须在 Task 15 的 staging 全量演练中补齐证据。
+
+## V2 closure gates (current contract)
+
+Run the aggregate gate from the repository root:
+
+```text
+node scripts/v2/run-closure-gates.mjs --json
+```
+
+Exit status `0` means every configured gate passed. Status `1` is a repository or
+runtime failure and blocks release. Status `2` is `BLOCKED_EXTERNAL`: the gate
+requires a real external dependency that is not available on the runner. A
+blocked gate is not a pass and must remain in the release evidence.
+
+The aggregate gate currently covers strict production configuration, contract and
+metric checks, alert delivery, payment sandbox acceptance, Docker-backed recovery,
+and product acceptance. It writes `closure-summary.json` below
+`audit-evidence/closure/<UTC timestamp>/`.
+
+The alert proof deliberately returns exit `2` after a successful local routing
+check because its `alertbridge` is a recording sink, not a real IM/SMS/email
+provider. Recovery manifests include `rto_ms`, `rpo_seconds`, and a validation
+object; missing fields, stale snapshots, or a PITR target that was not reached
+are hard evidence failures. A dry run or missing Docker dependency remains
+`BLOCKED_EXTERNAL_DEPENDENCY` and cannot be promoted to `VERIFIED`.
+
+### Payment acceptance
+
+```text
+node scripts/v2/payment-sandbox-harness.mjs --fixture
+node scripts/v2/payment-sandbox-harness.mjs --base-url https://<sandbox-host> --scenario all --environment sandbox
+```
+
+Fixture mode is a deterministic local substitute and is explicitly marked
+`PASS_FIXTURE_ONLY`; it never proves a provider, callback signature, ledger, or
+settlement. HTTP mode requires `V2_PAYMENT_BASE_URL` (through the aggregate gate),
+a non-placeholder credential (`FEIGE_PAYMENT_SANDBOX_TOKEN` or an explicitly
+selected credential variable), and a provider callback fixture for replay tests.
+Evidence is redacted before writing `manifest.json` and `evidence.json`.
+
+### Product acceptance
+
+`product-acceptance.mjs` checks the machine-verifiable search, messaging, tenant
+scope, and student-verification invariants. Device, weak-network, OS/version,
+permission-matrix, timezone, and language cases remain an explicit manual matrix.
+Without an authenticated staging fixture the result is `BLOCKED_EXTERNAL`, never
+a product pass.
+
+### Production configuration
+
+`verify-deploy.ps1 -Environment production` is fail-closed. It rejects missing or
+placeholder secrets, `TRUSTED_PROXY_PREFIXES`, and
+`PAYMENT_CALLBACK_IP_WHITELIST`. The example Secret manifests may retain template
+placeholders; the production process environment must receive real values from
+KMS/ExternalSecret before the command can pass.

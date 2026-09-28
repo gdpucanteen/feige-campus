@@ -22,7 +22,8 @@ public record SearchPolicyFilter(long tenantId, long policyVersion, boolean excl
         if (!mode.enabled()) {
             return new SearchPolicyFilter(policy.tenantId(), policy.policyVersion(), false, null, true);
         }
-        Long requiredSchool = mode == SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL ? policy.tenantId() : null;
+        Long requiredSchool = mode == SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL && viewer.verified()
+                ? viewer.verificationSchoolId() : null;
         return new SearchPolicyFilter(policy.tenantId(), policy.policyVersion(),
                 !satisfiesGate(viewer, mode, policy.tenantId()), requiredSchool, true);
     }

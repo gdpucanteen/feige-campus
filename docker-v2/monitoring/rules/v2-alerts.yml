@@ -14,10 +14,7 @@ groups:
   - name: feige-v2-money
     rules:
       - alert: V2LedgerImbalance
-        # INERT：feige_v2_ledger_imbalance_total 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         # 借贷不平计数：任何非零都属 P0，不允许自动抹平
-        # producer 未实现：feige_v2_ledger_imbalance_total —— 进程侧还没有这个 meter（OBSERVABILITY.md 第 7 节登记），
-        # 本条规则在 Prometheus 里永远匹配不到序列，**当前不会触发**。
         expr: increase(feige_v2_ledger_imbalance_total[5m]) > 0
         for: 0m
         labels:
@@ -67,7 +64,6 @@ groups:
           description: "资金/交易类死信重放必须人工授权（event_replay_request.money_event）。"
 
       - alert: V2PaymentCallbackSignatureFailure
-        # INERT：feige_v2_payment_callback_signature_failure_total、feige_v2_payment_callback_received_total（分母） 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         # 验签失败率：>1% 说明渠道密钥轮换或证书不一致
         expr: |
           rate(feige_v2_payment_callback_signature_failure_total[5m])
@@ -82,7 +78,6 @@ groups:
   - name: feige-v2-tenant-and-access
     rules:
       - alert: V2TenantMismatchRate
-        # INERT：feige_v2_tenant_mismatch_total、feige_v2_http_requests_total（分母） 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         expr: |
           rate(feige_v2_tenant_mismatch_total[5m])
             / clamp_min(rate(feige_v2_http_requests_total[5m]), 1) > 0.02
@@ -94,7 +89,6 @@ groups:
           summary: "TENANT_MISMATCH 命中率超过 2%（跨校越权或租户上下文丢失）"
 
       - alert: V2ContentVisibilityDeniedRate
-        # INERT：feige_v2_content_visibility_denied_total、feige_v2_content_reads_total（分母） 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         expr: |
           rate(feige_v2_content_visibility_denied_total[5m])
             / clamp_min(rate(feige_v2_content_reads_total[5m]), 1) > 0.05
@@ -104,11 +98,7 @@ groups:
         annotations:
           runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "CONTENT_VISIBILITY_DENIED 命中率超过 5%（策略变更或缓存未失效）"
-# producer 未实现： —— 进程侧还没有这个 meter（OBSERVABILITY.md 第 7 节登记），
-# 本条规则在 Prometheus 里永远匹配不到序列，**当前不会触发**。
-
       - alert: V2CursorDecodeFailure
-        # INERT：feige_v2_cursor_decode_failure_total 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         expr: rate(feige_v2_cursor_decode_failure_total[5m]) > 1
         for: 5m
         labels:
@@ -120,7 +110,6 @@ groups:
   - name: feige-v2-realtime
     rules:
       - alert: V2WsDeliveryLatencyHigh
-        # INERT：feige_v2_ws_delivery_p99_seconds 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         expr: feige_v2_ws_delivery_p99_seconds > 2
         for: 10m
         labels:
@@ -130,7 +119,6 @@ groups:
           summary: "私信投递 p99 超过 2 秒"
 
       - alert: V2WsOnlineDrop
-        # INERT：feige_v2_ws_online_sessions 当前无发射点 ⇒ 本条结构上不可能触发（不是「没发生」，是「没数据」）；补上发射点后删掉本标记。清单见 OBSERVABILITY §7
         # 在线数 5 分钟环比跌幅 > 60%：可能是路由表或跨实例广播故障
         expr: |
           feige_v2_ws_online_sessions <
@@ -260,6 +248,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "未采集到恢复演练时效指标：要么从没成功演练、要么 Pushgateway 没配（RTO 证据链为空）"
 
   # ============================================================

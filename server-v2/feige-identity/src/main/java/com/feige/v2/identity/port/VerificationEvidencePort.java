@@ -21,6 +21,16 @@ public interface VerificationEvidencePort {
     /** 申请一次性上传位；返回的 {@code uploadUrl} 只允许存在 {@code uploadWindow} 时长。 */
     StagedEvidence stage(PublicId actorId, long schoolId, VerificationType type, Instant now, Duration uploadWindow);
 
+    /**
+     * 为<b>已存在</b>的材料引用重签上传位（PENDING 认证的"补传"入口）。
+     *
+     * <p>与 {@link #stage} 的区别：不生成新引用——认证记录落库时已经固定了 {@code evidenceRef}，
+     * 重签必须指向同一对象，否则审核侧读到的还是旧引用。旧的上传 URL 不召回：预签名本身
+     * 有过期时刻，到点自然失效；新旧 URL 并存期内两者写同一个对象 key，后传覆盖先传，
+     * 封存标记（{@code seal}，申请时已写）不受影响，读取侧的 ACL 判定不变。
+     */
+    SignedEvidenceUrl reissueUpload(String evidenceRef, PublicId actorId, Instant now, Duration uploadWindow);
+
     /** 封存：认证记录落库后调用，之后对象不可覆盖，防止"审核通过后再换图"。 */
     void seal(String evidenceRef, PublicId sealedBy, Instant now);
 

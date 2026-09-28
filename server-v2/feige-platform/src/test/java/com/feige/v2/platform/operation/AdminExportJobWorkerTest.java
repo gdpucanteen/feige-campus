@@ -122,7 +122,7 @@ class AdminExportJobWorkerTest {
     }
 
     private String artifactOf(ExportJob job) {
-        return "admin-exports/" + TENANT_A + "/" + job.id().value() + ".csv";
+        return jobs.rows.get(job.id()).artifactKey();
     }
 
     @Test
@@ -142,6 +142,7 @@ class AdminExportJobWorkerTest {
         assertThat(done.rowCount()).isEqualTo(2L);
         assertThat(done.downloadUrlExpiresAt()).isEqualTo(T0.plus(URL_TTL));
         assertThat(done.finishedAt()).isEqualTo(T0);
+        assertThat(done.artifactKey()).isNotBlank();
         String csv = new String(storage.objects.get(artifactOf(job)), StandardCharsets.UTF_8);
         assertThat(csv).startsWith("recordId,tenantId,state,createdAt,phone,nickname");
         assertThat(csv).contains("[MASKED]").contains("138****0000");
@@ -180,7 +181,7 @@ class AdminExportJobWorkerTest {
     }
 
     @Test
-    @DisplayName("崩溃恢复：RUNNING 超过租约无终态 → 收回 PENDING，重跑幂等覆盖产物")
+    @DisplayName("崩溃恢复：RUNNING 超过租约无终态 → 收回 PENDING，新租约独立产物")
     void reclaimsStaleRunningAndReruns() {
         ExportJob job = queuedJob();
         read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
@@ -200,6 +201,23 @@ class AdminExportJobWorkerTest {
     }
 
     @Test
+    @DisplayName("回收使用运行租约时间而非创建时间：老任务刚被抢占时不得立即回收")
+    void doesNotReclaimOldJobImmediatelyAfterClaim() {
+        ExportJob old = new ExportJob(PublicId.random(), TENANT_A, PublicId.random(), "user",
+                "resource=USERS format=CSV piiMode=MASKED", 0L, List.of("phone"),
+                ExportJob.STATE_PENDING, null, T0.minus(Duration.ofDays(2)), null);
+        jobs.insert(old);
+
+        ExportJob running = old.withState(ExportJob.STATE_RUNNING, null, T0, null);
+        assertThat(running.runningAt()).isEqualTo(T0);
+        jobs.update(running, ExportJob.STATE_PENDING);
+
+        assertThat(worker.reclaimStale()).isZero();
+        time.advance(Duration.ofMinutes(31));
+        assertThat(worker.reclaimStale()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("多副本竞争：同一条 PENDING 只被一个 worker 抢到（CAS 输家跳过不失败）")
     void onlyOneWorkerWinsTheClaim() {
         ExportJob job = queuedJob();
@@ -211,6 +229,91 @@ class AdminExportJobWorkerTest {
         assertThat(first.claimed()).isEqualTo(1);
         assertThat(second.claimed()).isZero();
         assertThat(jobs.rows.get(job.id()).state()).isEqualTo(ExportJob.STATE_DONE);
+    }
+
+    @Test
+    @DisplayName("旧租约恢复后不能提交或删除新租约已完成的导出文件")
+    void reclaimedWorkerCannotOverwriteOrDeleteNewArtifact() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+        storage.afterFirstWrite = () -> {
+            time.advance(Duration.ofMinutes(31));
+            assertThat(worker.reclaimStale()).isEqualTo(1);
+            assertThat(worker.runDueBatch("w2", 1).succeeded()).isEqualTo(1);
+        };
+
+        worker.runDueBatch("w1", 1);
+
+        ExportJob done = jobs.rows.get(job.id());
+        assertThat(done.state()).isEqualTo(ExportJob.STATE_DONE);
+        ActiveTenant admin = new ActiveTenant(PublicId.random(), TENANT_A, TENANT_A,
+                ActorRole.SCHOOL_ADMIN, 1L, null);
+        String signedKey = worker.download(admin, job.id()).url().split("\\?", 2)[0].substring(9);
+        assertThat(storage.objects).containsKey(signedKey);
+        assertThat(new String(storage.objects.get(signedKey), StandardCharsets.UTF_8)).contains("[MASKED]");
+    }
+
+    @Test
+    @DisplayName("RUNNING→PENDING→RUNNING 后旧租约不可越过新租约的 CAS")
+    void staleRunningAttemptCannotCompleteNewRunningLease() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+        storage.afterFirstWrite = () -> {
+            String oldToken = jobs.rows.get(job.id()).leaseToken();
+            time.advance(Duration.ofMinutes(31));
+            assertThat(worker.reclaimStale()).isEqualTo(1);
+            ExportJob pending = jobs.rows.get(job.id());
+            ExportJob next = pending.withState(ExportJob.STATE_RUNNING, null, time.now(), null);
+            assertThat(jobs.update(next, ExportJob.STATE_PENDING)).isTrue();
+            assertThat(next.leaseToken()).isNotEqualTo(oldToken);
+        };
+
+        worker.runDueBatch("w1", 1);
+
+        ExportJob current = jobs.rows.get(job.id());
+        assertThat(current.state()).isEqualTo(ExportJob.STATE_RUNNING);
+        assertThat(current.failureReason()).isNull();
+        assertThat(storage.objects).isEmpty();
+    }
+
+    @Test
+    void preMigrationDoneJobStillSignsLegacyArtifactKey() {
+        ExportJob job = queuedJob();
+        ExportJob legacy = new ExportJob(job.id(), job.tenantId(), job.requestedBy(), job.scope(),
+                job.filterSummary(), 1L, job.maskedColumns(), ExportJob.STATE_DONE,
+                T0.plus(URL_TTL), T0, T0);
+        jobs.rows.put(job.id(), legacy);
+        ActiveTenant admin = new ActiveTenant(PublicId.random(), TENANT_A, TENANT_A,
+                ActorRole.SCHOOL_ADMIN, 1L, null);
+
+        assertThat(worker.download(admin, job.id()).url())
+                .contains("admin-exports/" + TENANT_A + "/" + job.id().value() + ".csv");
+    }
+
+    @Test
+    void schoolAdminCannotDownloadLegacyPlatformExport() {
+        ExportJob job = new ExportJob(PublicId.random(), null, PublicId.random(), "user",
+                "resource=USERS format=CSV piiMode=MASKED", 1L, List.of("phone"),
+                ExportJob.STATE_DONE, T0.plus(URL_TTL), T0, T0);
+        jobs.insert(job);
+        ActiveTenant schoolAdmin = new ActiveTenant(PublicId.random(), TENANT_A, TENANT_A,
+                ActorRole.SCHOOL_ADMIN, 1L, null);
+
+        assertThatThrownBy(() -> worker.download(schoolAdmin, job.id()))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .extracting(error -> ((com.feige.v2.kernel.error.V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        ActiveTenant platformWithoutScope = new ActiveTenant(PublicId.random(), ActiveTenant.PLATFORM_SCOPE,
+                null, ActorRole.PLATFORM_ADMIN, 1L, java.util.Set.of());
+        assertThatThrownBy(() -> worker.download(platformWithoutScope, job.id()))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .extracting(error -> ((com.feige.v2.kernel.error.V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        ActiveTenant platformAdmin = new ActiveTenant(PublicId.random(), ActiveTenant.PLATFORM_SCOPE,
+                null, ActorRole.PLATFORM_ADMIN, 1L, java.util.Set.of(ActiveTenant.PLATFORM_SCOPE));
+        assertThat(worker.download(platformAdmin, job.id()).url()).contains(job.id().value());
     }
 
     @Test
@@ -233,6 +336,22 @@ class AdminExportJobWorkerTest {
     }
 
     @Test
+    @DisplayName("平台角色没有 PLATFORM_SCOPE 时不能下载其他学校的导出")
+    void platformAdminWithoutPlatformScopeCannotDownloadOtherTenantExport() {
+        ExportJob job = queuedJob();
+        read.table.add(row(PublicId.random(), TENANT_A, "[MASKED]", true));
+        worker.runDueBatch("w1", 10);
+
+        ActiveTenant platformWithoutScope = new ActiveTenant(PublicId.random(), ActiveTenant.PLATFORM_SCOPE,
+                null, ActorRole.PLATFORM_ADMIN, 1L, java.util.Set.of());
+
+        assertThatThrownBy(() -> worker.download(platformWithoutScope, job.id()))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .extracting(error -> ((com.feige.v2.kernel.error.V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
     @DisplayName("跨租户防线：批次里出现收窄集合之外的学校 → FAILED（原因点名学校）")
     void tenantLeakInBatchFailsTheJob() {
         ExportJob job = queuedJob();
@@ -252,13 +371,22 @@ class AdminExportJobWorkerTest {
 
         final Map<String, byte[]> objects = new LinkedHashMap<>();
         boolean failWrites;
+        Runnable afterFirstWrite;
 
         @Override
         public void put(String objectKey, byte[] payload) {
             if (failWrites) {
                 throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("对象存储不可用：导出产物无处落盘");
             }
+            if (objects.containsKey(objectKey)) {
+                throw new StorageConflictException("export artifact already exists: " + objectKey);
+            }
             objects.put(objectKey, payload.clone());
+            Runnable callback = afterFirstWrite;
+            afterFirstWrite = null;
+            if (callback != null) {
+                callback.run();
+            }
         }
 
         @Override

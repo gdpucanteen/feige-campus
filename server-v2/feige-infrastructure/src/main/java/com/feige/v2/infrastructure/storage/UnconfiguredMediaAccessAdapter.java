@@ -38,6 +38,11 @@ public final class UnconfiguredMediaAccessAdapter implements MediaAccessPort {
     }
 
     @Override
+    public List<MediaRef> requireAttachableImages(long tenantId, PublicId actorId, List<PublicId> mediaIds) {
+        throw refuse("requireAttachableImages");
+    }
+
+    @Override
     public void requireUsable(long tenantId, PublicId actorId, List<MediaRef> refs) {
         throw refuse("requireUsable");
     }

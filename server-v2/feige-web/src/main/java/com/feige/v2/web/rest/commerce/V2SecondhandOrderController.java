@@ -27,6 +27,13 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.money.application.LedgerApplicationService;
+import com.feige.v2.money.application.PaymentApplicationService;
+import com.feige.v2.money.application.WalletApplicationService;
+import com.feige.v2.money.domain.ledger.AccountNature;
+import com.feige.v2.money.domain.ledger.LedgerAccount;
+import com.feige.v2.money.domain.ledger.LedgerAccountType;
+import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -99,12 +106,20 @@ public class V2SecondhandOrderController {
     private final TradeApplicationService trades;
     private final SecondhandListingApplicationService listings;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
+    private final PaymentApplicationService payments;
+    private final WalletApplicationService wallets;
+    private final LedgerApplicationService ledger;
 
     public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings,
-                                       com.feige.v2.content.port.AuthorQueryPort authors) {
+                                       com.feige.v2.content.port.AuthorQueryPort authors,
+                                       PaymentApplicationService payments, WalletApplicationService wallets,
+                                       LedgerApplicationService ledger) {
         this.trades = Objects.requireNonNull(trades, "trades");
         this.listings = Objects.requireNonNull(listings, "listings");
         this.authors = Objects.requireNonNull(authors, "authors");
+        this.payments = Objects.requireNonNull(payments, "payments");
+        this.wallets = Objects.requireNonNull(wallets, "wallets");
+        this.ledger = Objects.requireNonNull(ledger, "ledger");
     }
 
     // ------------------------------------------------------------------ 下单
@@ -286,6 +301,64 @@ public class V2SecondhandOrderController {
         return viewOf(filed);
     }
 
+    // ------------------------------------------------------------------ 支付编排
+
+    /**
+     * 买家发起支付（契约 {@code POST /api/v2/secondhand/orders/{id}/pay}，201 + 契约
+     * {@code PaymentOrder} 视图）。
+     *
+     * <p>修的缺口：订单停在 {@code AWAITING_PAYMENT}（域内 RESERVED）后没有任何客户端可走的
+     * 支付入口。本路由镜像钱包充值（{@code POST /wallet/top-up}）的<b>支付意图</b>模式：
+     * 建的是 {@code payment_order}（金额 = 订单应付的服务端权威价，{@code bizType=SECONDHAND}、
+     * {@code bizId=订单号}，入账账户 = 平台担保户），<b>不是入账</b>——钱有没有真收到由渠道回调
+     * 与 {@code PAYMENT_SUCCEEDED} 事件链决定，本路由绝不推进订单状态、绝不伪装成功。
+     *
+     * <p>守卫顺序（与充值同口径）：401 → 400（缺 {@code Idempotency-Key}）→ 404/403
+     * （{@code findForActor}：跨校 404，非当事人 403）→ 403（管理员/卖家读得到订单但支付意图
+     * 只能由买方发起）→ 409（非待支付）→ <b>503</b>（渠道未装配）。503 刻意放在任何写之前：
+     * {@code payments.merchantIdOf} 解析不出收单主体时（{@code feige.v2.payment.wechat.*} 未配置，
+     * 即本环境没有任何支付渠道），既不开钱包户也不建支付单——反过来先写再失败，会留下一批
+     * 永远等不到渠道的假单。这与钱包充值的 TIANQUE 未装配 503 同一条 fail-closed 口径。
+     *
+     * <p>担保户按"缺才开"解析（与 {@code openWalletAccount} 同一纪律）：首单前该租户可能还没有
+     * PLATFORM_ESCROW 账户，币种不符或缺失时现开 LIABILITY 账户——capture 落账（贷担保户）
+     * 与后续放款都依赖它存在，让租户首单自我完备比"要求预置脚本跑过"可靠。
+     *
+     * <p>幂等：同一把 {@code Idempotency-Key} 重放返回首次那笔支付单的真实状态
+     * （{@code createPayment} 的摘要含 bizType/bizId，换业务对象的键复用会被识别为
+     * {@code IDEMPOTENT_KEY_REUSED}）。两个<b>不同</b>键在状态翻转窗口内的并发支付不受本路由
+     * 拦截——渠道回调侧的订单状态 CAS 只会放行一笔，第二笔以 CLOSED 收场，资金不会双收；
+     * 要在入口处就拦住需要订单域提供"支付中"的占位事实，当前聚合没有该状态。
+     */
+    @PostMapping("/{id}/pay")
+    @ResponseStatus(HttpStatus.CREATED)
+    public com.feige.v2.web.rest.money.V2PaymentController.PaymentView paySecondhandOrder(
+            @PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        SecondhandOrder order = trades.findForActor(actor, orderId);
+        if (!order.buyerId().equals(actor.actorId())) {
+            throw ErrorCode.ACCESS_DENIED.of("支付意图只能由买方发起");
+        }
+        if (order.orderState() != TradeOrderState.RESERVED) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("订单当前不可支付: "
+                    + stateOf(order) + "（仅待支付的订单可以发起）");
+        }
+        String merchantId = payments.merchantIdOf(actor.tenantId(), PaymentChannel.WECHAT);
+        Money amount = order.price();
+        LedgerAccount wallet = wallets.findWalletAccount(actor.tenantId(), actor.actorId())
+                .orElseGet(() -> wallets.openWalletAccount(actor.tenantId(), actor.actorId(), amount.currency()));
+        LedgerAccount escrow = escrowAccountOf(actor.tenantId(), amount.currency());
+        PaymentApplicationService.CreatePaymentResult created = payments.createPayment(
+                new PaymentApplicationService.CreatePaymentCommand(actor.tenantId(), actor.actorId(),
+                        wallet.accountId(), escrow.accountId(), merchantId, PaymentChannel.WECHAT, amount,
+                        com.feige.v2.contracts.money.PaymentBizType.SECONDHAND.name(), orderId, key,
+                        TraceIdFilter.of(request)));
+        return com.feige.v2.web.rest.money.V2PaymentController.viewOf(
+                payments.findForTenant(actor.tenantId(), created.paymentOrderId()));
+    }
+
     // ------------------------------------------------------------------ 契约形状（请求）
 
     /** 契约 {@code SecondhandOrderCreateRequest}；未声明字段由 {@code fail-on-unknown-properties} 拒成 400。 */
@@ -433,6 +506,14 @@ public class V2SecondhandOrderController {
     }
 
     // ------------------------------------------------------------------ 私有
+
+    /** 平台担保户按"缺才开"解析，币种必须与订单应付一致（见 {@link #paySecondhandOrder}）。 */
+    private LedgerAccount escrowAccountOf(long tenantId, String currency) {
+        return ledger.findPlatformAccount(tenantId, LedgerAccountType.PLATFORM_ESCROW, AccountNature.LIABILITY)
+                .filter(account -> currency.equals(account.currency()))
+                .orElseGet(() -> ledger.openAccount(LedgerAccount.openPlatformAccount(PublicId.random(), tenantId,
+                        LedgerAccountType.PLATFORM_ESCROW, AccountNature.LIABILITY, currency)));
+    }
 
     /** 契约 {@code role} 只有两个取值；其它值判 400 而不是退回默认视角——静默换视角会返回错集。 */
     private static PartyRole partyRole(String raw) {

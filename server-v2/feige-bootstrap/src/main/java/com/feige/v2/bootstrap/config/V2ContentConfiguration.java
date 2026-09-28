@@ -28,13 +28,16 @@ import com.feige.v2.infrastructure.db.content.JooqContentIdempotentCommandReposi
 import com.feige.v2.infrastructure.db.content.JooqContentNotificationMirrorAdapter;
 import com.feige.v2.infrastructure.db.content.JooqContentRepository;
 import com.feige.v2.infrastructure.db.content.JooqShareGrantRepository;
-import com.feige.v2.infrastructure.search.UnconfiguredSearchIndexAdapter;
+import com.feige.v2.infrastructure.search.MySqlMirrorSearchIndexAdapter;
+import com.feige.v2.platform.port.SearchMirrorStore;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.infrastructure.security.HmacIndexer;
 import com.feige.v2.infrastructure.storage.UnconfiguredMediaAccessAdapter;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.observability.V2Metrics;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -140,21 +143,40 @@ public class V2ContentConfiguration {
     }
 
     /**
-     * 未接 Elasticsearch 时的拒绝式检索：search 显式抛错而不是返回空列表
-     * （空列表会把"没配置"伪装成"搜不到"）。接 ES 后用 {@code @Primary} 适配器覆盖本 Bean。
+     * 内容检索的召回端口：ES 未接入（{@code ES_ENABLED=false}，一等部署形态）时读侧显式降级到
+     * MySQL 镜像（{@code search_document_content} 是事实源，写路径先镜像后索引事件），由
+     * {@link MySqlMirrorSearchIndexAdapter} 复用平台侧带策略过滤的镜像 SQL 召回——绝不返回
+     * 空列表把"没配置"伪装成"搜不到"。ES 接入后由 ES 侧 {@code SearchPort} 承担召回，
+     * 镜像退为重建事实源（IndexBuildRun 全量重建）。
      */
     @Bean
-    SearchIndexPort searchIndexPort() {
-        return new UnconfiguredSearchIndexAdapter();
+    SearchIndexPort searchIndexPort(SearchMirrorStore mirror) {
+        return new MySqlMirrorSearchIndexAdapter(mirror);
     }
 
     /**
-     * 媒体上下文（Task 10）与对象存储都未接入时的拒绝式媒体访问：
-     * requireUsable/signFor 显式抛错，杜绝"携带从未验收过的媒体引用发布"。
-     * 接媒体上下文 + OSS 后用 {@code @Primary} 适配器覆盖本 Bean。
+     * 媒体访问的真实实现：{@code feige.v2.storage.enabled=true} 时生效。只读 {@code media_object}
+     * 的持久化事实（归属/可用态/图片 MIME），不需要对象存储连通性——能用它的前提是媒体上传链路
+     * 已通（同一开关），否则库里根本没有 APPROVED 行可挂载。
      */
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.storage", name = "enabled", havingValue = "true")
+    MediaAccessPort jooqMediaAccessPort(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.storage.JooqMediaAccessAdapter(dsl);
+    }
+
+    /**
+     * 媒体上下文与对象存储都未接入时（{@code feige.v2.storage.enabled=false}，缺省）的拒绝式媒体访问：
+     * requireAttachableImages/requireUsable/signFor 显式抛错，杜绝"携带从未验收过的媒体引用发布"。
+     * 文字帖不受影响——内容侧对空媒体表不触碰该端口。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+            prefix = "feige.v2.storage", name = "enabled", havingValue = "false", matchIfMissing = true)
     MediaAccessPort mediaAccessPort() {
+        log.warn("MediaAccessPort 使用拒绝式实现：feige.v2.storage.enabled 未开启，"
+                + "内容携带媒体一律 CAPABILITY_NOT_CONFIGURED(503)。接了对象存储请打开该开关。");
         return new UnconfiguredMediaAccessAdapter();
     }
 
@@ -191,8 +213,10 @@ public class V2ContentConfiguration {
     @Bean
     ContentConfiguration.ContentServices contentServices(ContentPolicyConfiguration settings,
                                                          ContentConfiguration.PortBundle ports,
-                                                         UnitOfWork unitOfWork) {
-        return ContentConfiguration.compose(settings, ports, unitOfWork);
+                                                         UnitOfWork unitOfWork,
+                                                         ObjectProvider<V2Metrics> metrics) {
+        return ContentConfiguration.compose(settings, ports, unitOfWork,
+                metrics.getIfAvailable(V2Metrics::noop));
     }
 
     @Bean

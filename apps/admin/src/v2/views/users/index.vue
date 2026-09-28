@@ -226,17 +226,16 @@ const keyword = ref('')
 /** 认证筛选的候选值取自契约枚举（VerificationStatus 六格）：值域不许随手编，即便服务端会 400。 */
 const verificationFilter = ref<'' | Schemas['VerificationStatus']>('')
 
-const list = useCursorList<UserRow, { keyword?: string; verification?: Schemas['VerificationStatus'] }>({
+const list = useCursorList<UserRow, { verification?: Schemas['VerificationStatus'] }>({
   fetchPage: (query) => listAdminUsers(query),
   filter: () => ({
-    keyword: keyword.value.trim() || undefined,
     verification: verificationFilter.value === '' ? undefined : verificationFilter.value,
   }),
   // 只有 keyword 落在浏览器里筛（服务端不参与）；verification 已由服务端筛掉，本地再比一次
   // 只会把"服务端筛错了"这件事藏起来，所以这里刻意不看它。
   local: LOCAL_FILTER
     ? (row, filter) => {
-        const needle = (filter.keyword ?? '').toLowerCase()
+        const needle = keyword.value.trim().toLowerCase()
         return needle === ''
           || (row.nickname ?? '').toLowerCase().includes(needle)
           || (row.phone ?? '').toLowerCase().includes(needle)

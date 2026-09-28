@@ -46,14 +46,23 @@ public final class V2ProductionCapabilityGuard implements SmartInitializingSingl
          */
         public static Settings of(String enforceText, String requiredText,
                                   String activeProfiles, String transport) {
+            List<String> profiles = Arrays.stream((activeProfiles == null ? "" : activeProfiles).split(","))
+                    .map(profile -> profile.trim().toLowerCase(Locale.ROOT))
+                    .filter(profile -> !profile.isEmpty()).toList();
+            boolean protectedProfile = profiles.contains("prod") || profiles.contains("staging");
             boolean enforce;
             if (enforceText == null || enforceText.isBlank()) {
-                List<String> profiles = Arrays.stream((activeProfiles == null ? "" : activeProfiles).split(","))
-                        .map(profile -> profile.trim().toLowerCase(Locale.ROOT))
-                        .filter(profile -> !profile.isEmpty()).toList();
-                enforce = profiles.contains("prod") || profiles.contains("staging");
+                enforce = protectedProfile;
             } else {
-                enforce = Boolean.parseBoolean(enforceText.trim());
+                String normalized = enforceText.trim().toLowerCase(Locale.ROOT);
+                if (!normalized.equals("true") && !normalized.equals("false")) {
+                    throw new IllegalArgumentException("feige.v2.capabilities.enforce must be true or false");
+                }
+                enforce = Boolean.parseBoolean(normalized);
+                if (protectedProfile && !enforce) {
+                    throw new IllegalStateException(
+                            "feige.v2.capabilities.enforce=false is forbidden for prod/staging profiles");
+                }
             }
             Set<String> required = requiredText == null || requiredText.isBlank()
                     ? Set.of() // 空集由调用方解释为"全部登记项"

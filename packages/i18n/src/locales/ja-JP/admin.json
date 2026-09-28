@@ -675,6 +675,26 @@
     "reportActionReject": "却下",
     "@review": "needs-native-review",
     "v2": {
+      "ai": {
+        "title": "AI アシスタント",
+        "newConversation": "新しい会話",
+        "empty": "メッセージはありません",
+        "user": "あなた",
+        "assistant": "AI アシスタント",
+        "stopped": "生成を停止しました",
+        "streaming": "生成中",
+        "placeholder": "質問を入力",
+        "rag": "ナレッジベースを使用",
+        "retry": "再試行",
+        "stop": "生成を停止",
+        "send": "送信",
+        "capability": "AI サービスは設定されていません",
+        "auth": "ログインの有効期限が切れました。再ログインしてください",
+        "access": "AI サービスへのアクセス権がありません",
+        "rate": "リクエストが多すぎます。後でもう一度お試しください",
+        "failed": "生成に失敗しました。再試行してください",
+        "network": "接続が切れました。再試行してください"
+      },
       "common": {
         "refresh": "更新",
         "loading": "読み込み中…",

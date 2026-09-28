@@ -26,13 +26,13 @@ import com.feige.v2.platform.port.BlobStorageGateway;
  *   DONE →（下载地址过期扫描）→ EXPIRED（唯一允许离开终态的迁移，产物同步删除）
  * </pre>
  * <ul>
- *   <li><b>租约</b>：表上没有 owner/lease 列，占有即 CAS（{@code update(job, PENDING)}）——
+ *   <li><b>租约</b>：领取生成唯一 lease_token，RUNNING 的迁移同时按状态和 token 做 CAS——
  *       多副本只有一个 worker 能把 PENDING 推进 RUNNING；RUNNING 中的行超过 {@code staleAfter}
- *       仍无终态，视为持有人已死，收回来重排（重跑幂等：同 key 覆盖产物 + 终态 CAS 只有一个赢）。</li>
+ *       仍无终态，视为持有人已死，收回来重排；旧持有人不能提交或删除新产物。</li>
  *   <li><b>重试</b>：批次读取的瞬时故障在本次持有内做有限重试（{@code maxBatchAttempts}），
  *       耗尽即 FAILED 终态并落原因——导出是可重发起的读路径，不做无限重试循环，
  *       失败任务留在终态让人看得见，比静默重排队更可审计。</li>
- *   <li><b>文件存储</b>：产物写 {@link BlobStorageGateway}（key = {@code admin-exports/<tenant>/<job>.csv}），
+ *   <li><b>文件存储</b>：每次领取使用独立 key，DONE 的实际产物 key 落库供下载和过期回收，
  *       下载地址由网关签名（{@code sign(key, expiresAt, acl)}），过期时刻落在
  *       {@code download_url_expires_at}——URL 本身不入库：签名可由 key+过期时刻随时重推，
  *       库里存签名反而制造第二份会过期的事实。对象存储未配置（fail-closed 适配器）时任务
@@ -71,26 +71,49 @@ public class AdminExportJobWorker {
     private final Duration staleAfter;
     private final int maxBatchAttempts;
 
+    private record Configuration(AdminExportJobRepository jobs, AdminReadGateway read,
+                                 BlobStorageGateway storage, TimeProvider time,
+                                 int batchSize, Duration urlTtl, Duration staleAfter,
+                                 int maxBatchAttempts) {
+    }
+
     public AdminExportJobWorker(AdminExportJobRepository jobs, AdminReadGateway read, BlobStorageGateway storage,
                                 TimeProvider time, int batchSize, Duration urlTtl, Duration staleAfter,
                                 int maxBatchAttempts) {
-        this.jobs = Objects.requireNonNull(jobs, "jobs");
-        this.read = Objects.requireNonNull(read, "read");
-        this.storage = Objects.requireNonNull(storage, "storage");
-        this.time = Objects.requireNonNull(time, "time");
+        this(validate(jobs, read, storage, time, batchSize, urlTtl, staleAfter, maxBatchAttempts));
+    }
+
+    private AdminExportJobWorker(Configuration configuration) {
+        this.jobs = configuration.jobs();
+        this.read = configuration.read();
+        this.storage = configuration.storage();
+        this.time = configuration.time();
+        this.batchSize = configuration.batchSize();
+        this.urlTtl = configuration.urlTtl();
+        this.staleAfter = configuration.staleAfter();
+        this.maxBatchAttempts = configuration.maxBatchAttempts();
+    }
+
+    private static Configuration validate(AdminExportJobRepository jobs, AdminReadGateway read,
+                                          BlobStorageGateway storage, TimeProvider time, int batchSize,
+                                          Duration urlTtl, Duration staleAfter, int maxBatchAttempts) {
+        Objects.requireNonNull(jobs, "jobs");
+        Objects.requireNonNull(read, "read");
+        Objects.requireNonNull(storage, "storage");
+        Objects.requireNonNull(time, "time");
+        Objects.requireNonNull(urlTtl, "urlTtl");
+        Objects.requireNonNull(staleAfter, "staleAfter");
         if (batchSize < 1 || batchSize > AdminQueryService.EXPORT_BATCH_SIZE) {
             throw new IllegalArgumentException("导出批次必须落在 1~" + AdminQueryService.EXPORT_BATCH_SIZE);
         }
-        this.batchSize = batchSize;
         if (urlTtl.isNegative() || urlTtl.isZero() || staleAfter.isNegative() || staleAfter.isZero()) {
             throw new IllegalArgumentException("下载 TTL 与陈旧租约阈值必须为正");
         }
-        this.urlTtl = urlTtl;
-        this.staleAfter = staleAfter;
         if (maxBatchAttempts < 1) {
             throw new IllegalArgumentException("批次重试次数必须 >= 1");
         }
-        this.maxBatchAttempts = maxBatchAttempts;
+
+        return new Configuration(jobs, read, storage, time, batchSize, urlTtl, staleAfter, maxBatchAttempts);
     }
 
     // ---------------------------------------------------------------- 执行
@@ -161,12 +184,10 @@ public class AdminExportJobWorker {
             cursor = next;
         }
         String key = objectKey(running);
-        if (storage.exists(key)) {
-            storage.delete(key); // 重跑（租约回收后）幂等：内容寻址键不允许覆盖，先清旧产物
-        }
         storage.put(key, String.join("\r\n", rows).getBytes(StandardCharsets.UTF_8));
         AdminExportJobRepository.ExportJob done = running.withState(
-                AdminExportJobRepository.ExportJob.STATE_DONE, total, time.now(), time.now().plus(urlTtl));
+                AdminExportJobRepository.ExportJob.STATE_DONE, total, time.now(), time.now().plus(urlTtl))
+                .withArtifactKey(key);
         if (!jobs.update(done, AdminExportJobRepository.ExportJob.STATE_RUNNING)) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("导出任务被并发迁移（租约被回收或重复执行）");
         }
@@ -214,7 +235,10 @@ public class AdminExportJobWorker {
         int requeued = 0;
         for (AdminExportJobRepository.ExportJob stale : jobs.listByState(
                 AdminExportJobRepository.ExportJob.STATE_RUNNING, Integer.MAX_VALUE)) {
-            if (stale.createdAt().isAfter(threshold)) {
+            // created_at is queue age, not ownership age. Reclaim only after the
+            // explicit RUNNING lease has exceeded the stale threshold.
+            Instant leaseStartedAt = stale.runningAt();
+            if (leaseStartedAt == null || leaseStartedAt.isAfter(threshold)) {
                 continue;
             }
             AdminExportJobRepository.ExportJob requeuedJob = stale.withState(
@@ -247,7 +271,9 @@ public class AdminExportJobWorker {
         Objects.requireNonNull(tenant, "tenant");
         AdminExportJobRepository.ExportJob job = jobs.findById(jobId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("导出任务不存在: " + jobId));
-        if (job.tenantId() != null && job.tenantId() != tenant.tenantId() && !tenant.isPlatformAdmin()) {
+        if (job.tenantId() == null
+                ? !(tenant.isPlatformAdmin() && tenant.viewScope().contains(ActiveTenant.PLATFORM_SCOPE))
+                : !tenant.viewScopeAllowed(job.tenantId())) {
             throw ErrorCode.TENANT_MISMATCH.of("导出任务不属于当前学校");
         }
         if (!AdminExportJobRepository.ExportJob.STATE_DONE.equals(job.state())) {
@@ -265,8 +291,13 @@ public class AdminExportJobWorker {
     // ---------------------------------------------------------------- 私有
 
     private static String objectKey(AdminExportJobRepository.ExportJob job) {
-        return "admin-exports/" + (job.tenantId() == null ? "platform" : job.tenantId()) + "/"
-                + job.id().value() + ".csv";
+        String base = "admin-exports/" + (job.tenantId() == null ? "platform" : job.tenantId()) + "/"
+                + job.id().value();
+        if (job.artifactKey() != null) {
+            return job.artifactKey();
+        }
+        // Existing DONE rows predate the artifact_key column and retain their original key.
+        return job.leaseToken() == null ? base + ".csv" : base + "/" + job.leaseToken() + ".csv";
     }
 
     private static List<String> headerOf(List<AdminReadGateway.AdminRow> batch) {

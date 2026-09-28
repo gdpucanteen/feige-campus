@@ -100,7 +100,7 @@ class V2WalletControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
-        verify(wallets).walletOf(eq(TENANT_B), eq(STUDENT));
+        verify(wallets).walletOf(eq(TENANT_B), eq(V2MoneyEndpointHarness.OTHER_SCHOOL_STUDENT));
         verify(wallets, never()).walletInTenant(anyLong(), any());
     }
 

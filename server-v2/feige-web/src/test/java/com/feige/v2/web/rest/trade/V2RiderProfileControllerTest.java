@@ -175,7 +175,8 @@ class V2RiderProfileControllerTest {
     void eligibilityShape() throws Exception {
         when(riders.myEligibility(any())).thenReturn(new EligibilityView(false,
                 RiderEligibility.Decision.RIDER_INACTIVE, List.of("RIDER_INACTIVE：档案待审批"),
-                List.of(RiderDocument.Type.STUDENT_CARD), "terms-2026-v1", V2TradeEndpointHarness.T0));
+                List.of(RiderDocument.Type.STUDENT_CARD), "terms-2026-v1", "terms-2026-v1",
+                V2TradeEndpointHarness.T0));
 
         mvc.perform(get("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token"))
                 .andExpect(status().isOk())
@@ -183,9 +184,23 @@ class V2RiderProfileControllerTest {
                 .andExpect(jsonPath("$.reasons[0]").value("RIDER_INACTIVE：档案待审批"))
                 .andExpect(jsonPath("$.submittedDocuments[0]").value("STUDENT_CARD"))
                 .andExpect(jsonPath("$.acceptedTermsVersion").value("terms-2026-v1"))
+                .andExpect(jsonPath("$.riderTermsVersion").value("terms-2026-v1"))
                 .andExpect(jsonPath("$.evaluatedAt").value(V2TradeEndpointHarness.ISO_T0))
                 .andExpect(jsonPath("$.denialCodes[0]").value("ACCOUNT_NOT_ACTIVE"))
                 .andExpect(jsonPath("$.requiredDocuments").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /errand/riders/me/eligibility：平台当前条款版本 riderTermsVersion 恒下发（端上据此渲染待同意条款），从未提交时 acceptedTermsVersion 缺席")
+    void eligibilityEmitsRiderTermsVersion() throws Exception {
+        when(riders.myEligibility(any())).thenReturn(new EligibilityView(true, RiderEligibility.Decision.ELIGIBLE,
+                List.of(), List.of(), null, "terms-2027-v3", V2TradeEndpointHarness.T0));
+
+        mvc.perform(get("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eligible").value(true))
+                .andExpect(jsonPath("$.riderTermsVersion").value("terms-2027-v3"))
+                .andExpect(jsonPath("$.acceptedTermsVersion").doesNotExist());
     }
 
     /**
@@ -207,7 +222,8 @@ class V2RiderProfileControllerTest {
     void denialCodesAreMappedFromDomainDecision(RiderEligibility.Decision decision, String expectedCode)
             throws Exception {
         when(riders.myEligibility(any())).thenReturn(new EligibilityView(false, decision,
-                List.of("当日已接单 5 单，达到配额 5"), List.of(), null, V2TradeEndpointHarness.T0));
+                List.of("当日已接单 5 单，达到配额 5"), List.of(), null, "terms-2026-v1",
+                V2TradeEndpointHarness.T0));
 
         mvc.perform(get("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token"))
                 .andExpect(status().isOk())
@@ -221,7 +237,7 @@ class V2RiderProfileControllerTest {
     @DisplayName("可接单时 denialCodes 与 submittedDocuments 整个键缺席，不给空数组")
     void eligibleResponseOmitsDenialCodes() throws Exception {
         when(riders.myEligibility(any())).thenReturn(new EligibilityView(true, RiderEligibility.Decision.ELIGIBLE,
-                List.of(), List.of(), null, V2TradeEndpointHarness.T0));
+                List.of(), List.of(), null, "terms-2026-v1", V2TradeEndpointHarness.T0));
 
         mvc.perform(get("/api/v2/errand/riders/me/eligibility").header("Authorization", "Bearer rider-token"))
                 .andExpect(status().isOk())
@@ -236,7 +252,8 @@ class V2RiderProfileControllerTest {
     void submitDocumentsMapsToUseCase() throws Exception {
         when(riders.submitDocuments(any(), any())).thenReturn(new EligibilityView(false,
                 RiderEligibility.Decision.RIDER_INACTIVE, List.of("RIDER_INACTIVE：档案待审批"),
-                List.of(RiderDocument.Type.ID_CARD), "terms-2026-v1", V2TradeEndpointHarness.T0));
+                List.of(RiderDocument.Type.ID_CARD), "terms-2026-v1", "terms-2026-v1",
+                V2TradeEndpointHarness.T0));
 
         mvc.perform(put("/api/v2/errand/riders/me/eligibility")
                         .header("Authorization", "Bearer rider-token")

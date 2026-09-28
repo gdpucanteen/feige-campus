@@ -1,0 +1,66 @@
+{
+  "generatedAt": "2026-09-25T22:30:14.912Z",
+  "repository": "feige-campus-v2",
+  "evidenceDir": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-evidence\\closure\\2026-09-25T223012048Z",
+  "status": "FAIL",
+  "classification": "FAILED",
+  "verified": false,
+  "production_proof": false,
+  "exitCode": 1,
+  "failures": [
+    "strict-config"
+  ],
+  "blockers": [
+    "alert-delivery",
+    "payment-sandbox",
+    "recovery-drill",
+    "product-acceptance"
+  ],
+  "results": [
+    {
+      "name": "strict-config",
+      "status": "FAIL",
+      "exitCode": 1,
+      "evidenceDir": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-evidence\\closure\\2026-09-25T223012048Z\\strict-config",
+      "detail": "CHAT_API_V3_KEY, WECHAT_MCH_SERIAL_NO, TIANQUE_MERCHANT_KEY, PAYMENT_CALLBACK_URL, PAYMENT_CALLBACK_REFUND_URL, PAYMENT_CALLBACK_TRANSFER_URL, PAYMENT_CALLBACK_IP_WHITELIST, TRUSTED_PROXY_PREFIXES, GRAFANA_ADMIN_PASSWORD, OBJECT_STORAGE_URI, OBJECT_STORAGE_ACCESS_KEY, OBJECT_STORAGE_SECRET_KEY\n[SKIP] docker compose config -q :: 本机无 docker CLI 或被 -SkipDocker 关闭，改用静态检查\n[PASS] compose 文本可用性 :: 27950 字符参与检查\n[PASS] compose 服务 backend :: 已声明\n[PASS] compose 服务 nginx :: 已声明\n[PASS] compose 服务 mysql :: 已声明\n[PASS] compose 服务 redis :: 已声明\n[PASS] compose 服务 rabbitmq :: 已声明\n[PASS] compose 服务 prometheus :: 已声明\n[PASS] compose 服务 grafana :: 已声明\n[PASS] compose 服务 cadvisor :: 已声明\n[PASS] compose 服务 node-exporter :: 已声明\n[PASS] compose 服务 backup :: 已声明\n[PASS] compose backend 健康检查 :: healthcheck 已配置\n[PASS] compose backend 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose mysql 健康检查 :: healthcheck 已配置\n[PASS] compose mysql 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose redis 健康检查 :: healthcheck 已配置\n[PASS] compose redis 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose rabbitmq 健康检查 :: healthcheck 已配置\n[PASS] compose rabbitmq 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose nginx 健康检查 :: healthcheck 已配置\n[PASS] compose nginx 资源限制 :: deploy.resources.limits 已配置\n[PASS] compose 日志滚动 :: json-file max-size/max-file 已配置\n[PASS] compose 备份卷 :: v2_backup 卷已声明\n[PASS] RabbitMQ quorum :: 队列声明含 x-queue-type=quorum\n[SKIP] kubectl kustomize :: 本机无 kubectl 或被 -SkipKubectl 关闭，改用静态检查\n[PASS] k8s Deployment :: 已渲染\n[PASS] k8s Service :: 已渲染\n[PASS] k8s Ingress :: 已渲染\n[PASS] k8s HorizontalPodAutoscaler :: 已渲染\n[PASS] k8s PodDisruptionBudget :: 已渲染\n[PASS] k8s ConfigMap :: 已渲染\n[PASS] k8s NetworkPolicy :: 已渲染\n[PASS] k8s ServiceMonitor :: 已渲染\n[PASS] k8s Namespace :: 已渲染\n[PASS] k8s 副本数 :: 最小 replicas=4 >= 期望 4\n[PASS] k8s 探针/端点 /actuator/health/liveness :: 清单已引用（只证明引用；谁在服务它见第 6 节）\n[PASS] k8s 探针/端点 /actuator/health/readiness :: 清单已引用（只证明引用；谁在服务它见第 6 节）\n[PASS] k8s 探针/端点 /api/v2/health/ready :: 清单已引用（只证明引用；谁在服务它见第 6 节）\n[PASS] k8s Pod 安全上下文 :: non-root + 只读根文件系统\n[PASS] k8s 资源约束 :: requests/limits 均已声明\n[PASS] k8s 镜像 tag :: 镜像已钉版本\n[PASS] k8s 渲染产物不含凭据值 :: 凭据只经集群内 Secret 注入\n[FAIL] k8s 非敏感占位待替换 :: 2 处生产占位符（TRUSTED_PROXY_PREFIXES / PAYMENT_CALLBACK_IP_WHITELIST / Secret-KMS 等）必须在部署前替换\n[FAIL] 生产可信代理范围 :: TRUSTED_PROXY_PREFIXES 缺失或仍为占位符\n[FAIL] 生产支付回调 CIDR :: PAYMENT_CALLBACK_IP_WHITELIST 缺失或仍为占位符\n[PASS] k8s 凭据注入方式 :: 未发现明文 env 字面量\n[PASS] Secret 模板非明文 :: 所有 stringData 均为占位符\n[PASS] Secret 模板未纳入 resources :: 不会被 apply -k 误覆盖\n[PASS] 队列契约 :: EventKind 的 8 个 category 在 definitions.json 中均有 quorum 队列\n[PASS] 无旧运行环境残留 :: 扫描 38 个清单文件，未命中 7 个禁用标记\n[PASS] V2 路由清点 :: 32 个 @RestController / 102 条方法级映射（分母）\n[PASS] 切换判据端点 /api/v2/auth/login :: Java 侧有映射且匿名可达\n[PASS] 切换判据端点 /api/v2/health/migrations :: Java 侧有映射且匿名可达\n[PASS] 切换判据端点 /api/v2/health/ready :: Java 侧有映射且匿名可达\n[PASS] 写探测路径保持无映射 :: 404/503 二值判据成立\n[PASS] 停写闸门链条完整性 :: /etc/feige/v2/gate/enabled <- enabled，消费点 server-v2\\feige-bootstrap\\src\\main\\resources\\application.yml\n[PASS] 写探测携带客户端版本头 :: 探测可越过版本闸门到达停写判定\n[PASS] readiness 分组覆盖面 :: 分组含 4 项：readinessState/db/redis/rabbit\n\n==========================================\n  PASS  57\n  FAIL  4\n  SKIP  2\n==========================================\n结论：FAIL —— 存在未通过项，禁止进入切换窗口。\n  - 生产环境变量注入: 缺失或仍为占位符: MYSQL_ROOT_PASSWORD, FEIGE_APP_PASSWORD, REDIS_PASSWORD, RABBITMQ_PASSWORD, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, PHONE_HMAC_SECRET, RSA_PRIVATE_KEY, SCHOOL_ENCRYPT_AES_KEY, WECHAT_APP_ID, WECHAT_APP_SECRET, WECHAT_MCH_ID, WECHAT_API_V3_KEY, WECHAT_MCH_SERIAL_NO, TIANQUE_MERCHANT_KEY, PAYMENT_CALLBACK_URL, PAYMENT_CALLBACK_REFUND_URL, PAYMENT_CALLBACK_TRANSFER_URL, PAYMENT_CALLBACK_IP_WHITELIST, TRUSTED_PROXY_PREFIXES, GRAFANA_ADMIN_PASSWORD, OBJECT_STORAGE_URI, OBJECT_STORAGE_ACCESS_KEY, OBJECT_STORAGE_SECRET_KEY\n  - k8s 非敏感占位待替换: 2 处生产占位符（TRUSTED_PROXY_PREFIXES / PAYMENT_CALLBACK_IP_WHITELIST / Secret-KMS 等）必须在部署前替换\n  - 生产可信代理范围: TRUSTED_PROXY_PREFIXES 缺失或仍为占位符\n  - 生产支付回调 CIDR: PAYMENT_CALLBACK_IP_WHITELIST 缺失或仍为占位符"
+    },
+    {
+      "name": "contract-sync",
+      "status": "PASS",
+      "exitCode": 0,
+      "evidenceDir": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-evidence\\closure\\2026-09-25T223012048Z\\contract-sync",
+      "detail": "段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）\n  · GET /api/v2/sse/remind —— SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端（V2RemindStreamController 已落地）\n  · GET /api/v2/health/ready —— 切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）\n  · GET /api/v2/health/migrations —— 切换窗口的\"线上库到没到 head\"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）\n[check-contract-sync] A 未解析：8 处（上限 8）—— 这些调用点解析不出路由，既没绑上也没判红：\n  · apps/admin/src/v2/api/client.ts:463 GET <this.path>\n  · apps/admin/src/v2/api/client.ts:841 GET <path>\n  · apps/admin/src/v2/api/client.ts:846 GET <path>\n  · apps/admin/src/v2/api/client.ts:853 GET <path>\n  · apps/mini-program/src/v2/services/api/client.ts:453 GET <this.path>\n  · apps/mini-program/src/v2/services/api/client.ts:793 GET <path>\n  · apps/mini-program/src/v2/services/api/client.ts:797 GET <path>\n  · apps/mini-program/src/v2/services/api/client.ts:804 GET <path>\n[check-contract-sync] A 描述符：8 处（上限 8；其中 2 处已配 method: 属调用、1 处是\"只给路径不给动词\"的盲区）\n  ★ apps/admin/src/v2/api/admin.ts:231 path: ADMIN_PATHS.aiMessages(conversationId) ⇒ /api/v2/ai/conversations/{}/messages（A 的绑定与 B 的覆盖判定都不含它）\n[check-contract-sync] B 后端：OK —— 32 个 Controller 文件，120 个 @*Mapping 已比对，前端在调的 113 条已实现 113 条（下限 111）\n[check-contract-sync] B2 后端存在性：分母=契约 120 个操作（不看前端调不调）、无处理器 0 条、棘轮上限 0\n[check-contract-sync] C 线格式：OK —— 58 个 Java 文件、160 个记录声明，命中 0 处\n[check-contract-sync] D 请求体字段：OK —— 55/57 条有请求体的路由完成分量对账（151 个记录、79 个 handler）\n[check-contract-sync] D 未对账：2 条（55+2=57）：\n  · POST /api/v2/callbacks/wechat/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:55）：渠道回调要拿原始字节验签，绑成 DTO 会按声明丢字段，验签结果就不再对应真实报文\n  · POST /api/v2/callbacks/tianque/pay —— 显式豁免（@RequestBody String 不是记录，server-v2/feige-web/src/main/java/com/feige/v2/web/rest/PaymentCallbackController.java:67）：天阙历史协议同理：MD5 签名串基于原始报文计算，绑成 TianquePayCallbackPayload 会按声明丢字段，验签结果就不再对应真实报文\n[check-contract-sync] E 响应体字段：OK —— 该比 112 条，比了 108 条，4 条返回类型不是本层记录（未判分），漂移 0/0\n  · POST /api/v2/auth/password —— 服务端返回类型 PasswordChangeResult 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）\n  · GET /api/v2/auth/me —— 服务端返回类型 StudentVerificationApplicationService.CurrentProfile 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/AuthController.java）\n  · POST /api/v2/payments —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2PaymentController.java）\n  · GET /api/v2/reconciliation/runs/{} —— 服务端返回类型 void 不是本层可解析的记录（server-v2/feige-web/src/main/java/com/feige/v2/web/rest/money/V2ReconciliationController.java）\n[check-contract-sync] F 管理端筛选值域：20/20 项对账（契约枚举 ⇄ 前端下拉 ⇄ 行 schema），分母派生自契约：8 条带 state 参数的管理端列表路由 / 9 枚 Admin*State 枚举，链条是 领域常量 → AdminStateVocabulary → 契约 → format.ts 的 DOMAIN 数组\n[check-contract-sync] G 查询参数绑定：18/20 枚（12 条管理端 GET 路由）处理器真读了、2 枚已登记为 filter 缺口（登记表在册 2 条 filter），反向扫 15 个处理器共 44 枚 @RequestParam 声明（契约外参数 0 条），分母派生自契约并排除 cursor/limit 两根分页参数；反向还扫了 6 个带路径变量的管理端处理器（模板与绑定不合 0 处），处理器解析面 119 个（GET/POST/PUT/PATCH/DELETE）\n[check-contract-sync] H 出参值域闸：契约派生 28 枚管理端响应枚举格（全部 2xx 动词、含写回执与行内一层 $ref）、登记 26 枚、有调用点 40 枚、过闸 26 枚（必发⇒域外 500 / 可选⇒域外省略，出口由契约 required 决定）、登记\"根本不发\" 2 枚（前端 field 缺口在册 13 条）\n[check-contract-sync]   逐发射点：契约行 20 张 ⇄ Java 视图形状 55 条（分量集⊆行属性集）⇒ 格×构造点 37 项判定，裸发 0 项\n[check-contract-sync]   必发格到场：接闸 15 处、原生类型 5 处（不可能发 null）、自承可空而必发 0 处、判不了 69 处（判不了不算通过）、定位不到构造点 0 枚（这一枚今天没人判）\n[check-contract-sync]   按声明体认可空的 helper 16 枚：boolField, decisionReason, domainOf, emitOrOmit, field, instant, integer, longField, mapState, parseCursor, requireAmount, requireBizType, requireKeyword, requireState, requireVerification, toView（必发格里由它们供值 0 处）\n[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 5 枚（判不了不算通过）\n[check-contract-sync]   （另有 69 条\"判不了\"提示、0 条\"登记不发但形状在场\"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）\n[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 0 条（上限 0）"
+    },
+    {
+      "name": "metric-emission",
+      "status": "PASS",
+      "exitCode": 0,
+      "evidenceDir": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-evidence\\closure\\2026-09-25T223012048Z\\metric-emission",
+      "detail": "消费面点名 53 个 · 发射面 28 个名字（625 个 src/main java 里有 9 个碰 Micrometer） · 基线登记 31 个已知缺口 · 现读缺口 22 个\n通过：缺口与基线逐名一致（22 个），告警/看板/发布门禁没有清单外的空白指标；33 条告警规则逐条核过，引用缺口的都已标 # INERT；看板 9 面板 / 15 条查询引用的数据源 uid 全部显式声明（feige-v2-prometheus）；0/9 个面板引用空白指标，description 已逐个点名；R10 发布门禁 6 行的 Max 都能在告警表达式里找到同一个数；R11 处置表点的 33 个告警名全部存在于规则文件，33 条规则也都在表里（含 k8s 副本的共用映射）；R12 33 条规则各自的 runbook 指针路径、锚点、落点逐条走通；R13 alertmanager 的 2 个接收器引用、1 个 alertname 匹配器、2 个 severity 值全部落在规则面上；R14 §5 的 4/4 条编号读数全部读进且都落在编号行上、与看板 4 个带档位的面板逐档相等，标题里的比较号也一并核过（红档与规则常数同一口径，0 条无规则指标只提示）\n　R8 接线：18 个 compose 服务 ↔ 7 条抓取/告警目标（主机名与端口逐条对上）· 1 条 rule_files glob 有挂载且有非空文件 · 1 个 provider path 挂上且有看板 · 1 个数据源 url 指向真服务"
+    },
+    {
+      "name": "alert-delivery",
+      "status": "BLOCKED_EXTERNAL",
+      "exitCode": 2,
+      "evidenceDir": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-evidence\\closure\\2026-09-25T223012048Z\\alert-delivery",
+      "detail": "WARNING: Error loading config file: open C:\\Users\\Admin\\.docker\\config.json: Access is denied.\nfailed to connect to the docker API at npipe:////./pipe/docker_engine; check if the path is correct and if the daemon is running: open //./pipe/docker_engine: The system cannot find the file specified.\nBLOCKED_EXTERNAL_DEPENDENCY: Docker daemon unavailable (Command failed: docker version --format {{.Server.Version}}\nWARNING: Error loading config file: open C:\\Users\\Admin\\.docker\\config.json: Access is denied.\nfailed to connect to the docker API at npipe:////./pipe/docker_engine; check if the path is correct and if the daemon is running: open //./pipe/docker_engine: The system cannot find the file specified.\n)"
+    },
+    {
+      "name": "payment-sandbox",
+      "status": "BLOCKED_EXTERNAL",
+      "detail": "missing environment: V2_PAYMENT_BASE_URL"
+    },
+    {
+      "name": "recovery-drill",
+      "status": "BLOCKED_EXTERNAL",
+      "exitCode": 2,
+      "evidenceDir": "C:\\Users\\Admin\\Desktop\\feige-campus\\audit-evidence\\closure\\2026-09-25T223012048Z\\recovery-drill",
+      "detail": "\u001b[33m! docker version 退出码 1: \nWARNING: Error loading config file: open C:\\Users\\Admin\\.docker\\config.json: Access is denied.\nfailed to connect to the docker API at npipe:////./pipe/docker_engine; check if the path is correct and if the daemon is running: open //./pipe/docker_engine: The system cannot find the file specified.\n\u001b[0m\n\u001b[31m环境不满足：docker 守护进程不可用（）。演练必须起真容器，不能用替身。\u001b[0m\n\u001b[31mBLOCKED_EXTERNAL_DEPENDENCY: docker daemon unavailable\u001b[0m\n\n\u001b[33m外部依赖阻断，未完成演练\u001b[0m —— 演练退出码 2"
+    },
+    {
+      "name": "product-acceptance",
+      "status": "BLOCKED_EXTERNAL",
+      "detail": "missing environment: V2_BASE_URL"
+    }
+  ]
+}

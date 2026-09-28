@@ -253,6 +253,85 @@ class V2IdentityEndpointTest {
                 .andExpect(jsonPath("$.code").value("STUDENT_VERIFICATION_DUPLICATE"));
     }
 
+    // ------------------------------------------------------------------ 材料上传位重签
+
+    @Test
+    @DisplayName("POST /{id}/evidence-upload-url：重签返回新的上传位与过期时刻，不改动认证状态")
+    void reissuesEvidenceUploadUrl() throws Exception {
+        when(verifications.reissueEvidenceUpload(any(), any(), any())).thenReturn(new ApplicationReceipt(
+                VERIFICATION, VerificationStatus.PENDING, T0.plusSeconds(86_400),
+                "https://upload.test/reissued?sig=2", T0.plusSeconds(1_800), false));
+
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploadUrl").value("https://upload.test/reissued?sig=2"))
+                .andExpect(jsonPath("$.uploadExpiresAt").value("2026-03-01T00:30:00Z"));
+
+        ArgumentCaptor<PublicId> id = ArgumentCaptor.forClass(PublicId.class);
+        verify(verifications).reissueEvidenceUpload(any(), any(), id.capture());
+        org.assertj.core.api.Assertions.assertThat(id.getValue()).isEqualTo(VERIFICATION);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/evidence-upload-url：非本人/他校 404、非 PENDING 409、无材料槽 409，判定留在领域")
+    void reissueGuardsStayInTheDomain() throws Exception {
+        // 重复打桩用 doThrow（when(mock.call()) 会先真实调一次桩方法，命中上一条 thenThrow）。
+        org.mockito.Mockito.doThrow(ErrorCode.RESOURCE_NOT_FOUND.of("学生认证记录不存在"))
+                .when(verifications).reissueEvidenceUpload(any(), any(), any());
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+        org.mockito.Mockito.doThrow(ErrorCode.CONFLICT.of("只有待审核（PENDING）的认证可以重签上传位"))
+                .when(verifications).reissueEvidenceUpload(any(), any(), any());
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+        org.mockito.Mockito.doThrow(ErrorCode.CONFLICT.of("该认证类型不携带上传材料，没有可重签的上传位"))
+                .when(verifications).reissueEvidenceUpload(any(), any(), any());
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
+    @Test
+    @DisplayName("POST /{id}/evidence-upload-url：对象存储未装配按既定口径 503，绝不发空 URL 顶替")
+    void reissueWithoutStorageIsFailClosed() throws Exception {
+        when(verifications.reissueEvidenceUpload(any(), any(), any()))
+                .thenThrow(ErrorCode.CAPABILITY_NOT_CONFIGURED.of("学生认证材料需要对象存储"));
+
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
+                .andExpect(jsonPath("$.uploadUrl").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("POST /{id}/evidence-upload-url：未认证 401，请求不进领域")
+    void reissueRequiresAuthentication() throws Exception {
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url", VERIFICATION.value()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        verifyNoInteractions(verifications);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/evidence-upload-url：路径 ID 非 UUIDv7 → 400，不进领域")
+    void reissueRejectsMalformedId() throws Exception {
+        mvc.perform(post("/api/v2/verifications/{id}/evidence-upload-url",
+                        "00000000-0000-0000-0000-000000000000")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(verifications);
+    }
+
     private static com.feige.v2.identity.domain.TokenClaims claims(ActorRole role) {
         return new com.feige.v2.identity.domain.TokenClaims("token-1", ACCOUNT, PublicId.random(), TENANT, 1L,
                 TENANT, role, T0, T0.plusSeconds(900));

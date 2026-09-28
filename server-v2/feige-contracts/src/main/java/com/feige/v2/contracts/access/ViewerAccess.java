@@ -1,6 +1,9 @@
 package com.feige.v2.contracts.access;
 
+import java.util.Set;
+
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.id.PublicId;
 
 /**
@@ -15,11 +18,27 @@ public record ViewerAccess(
         long activeTenantId,
         VerificationStatus verification,
         Long verificationSchoolId,
-        long policyVersion) {
+        long policyVersion,
+        Set<Long> viewScope) {
+
+    public ViewerAccess {
+        viewScope = viewScope == null ? Set.of() : Set.copyOf(viewScope);
+    }
+
+    public ViewerAccess(PublicId actorId, ActorRole role, long activeTenantId,
+                        VerificationStatus verification, Long verificationSchoolId, long policyVersion) {
+        this(actorId, role, activeTenantId, verification, verificationSchoolId, policyVersion, Set.of());
+    }
 
     public static ViewerAccess anonymous(long activeTenantId, long policyVersion) {
         return new ViewerAccess(null, ActorRole.ANONYMOUS, activeTenantId,
                 VerificationStatus.UNVERIFIED, null, policyVersion);
+    }
+
+    public boolean reviewScopeAllowed(long contentSchoolId) {
+        return administrative() && (activeTenantId == contentSchoolId
+                || viewScope.contains(contentSchoolId)
+                || (role.platformWide() && viewScope.contains(ActiveTenant.PLATFORM_SCOPE)));
     }
 
     public boolean anonymous() {

@@ -58,8 +58,9 @@ const V2_API_NAMES = vi.hoisted(() => ({
     'listBoards', 'listAnnouncements', 'createAnnouncement', 'listPages', 'releasePage',
     'listActivities', 'listCourses', 'importCourses', 'listRatings', 'moderateRating',
     'listFeedback', 'replyFeedback', 'listAuditLogs', 'createExport', 'statsOverview',
+    'getAccessPolicy', 'updateAccessPolicy',
   ],
-  auth: ['login', 'logout', 'me'],
+  auth: ['login', 'logout', 'me', 'changePassword', 'enrollMfa', 'verifyMfa', 'listSessions', 'getSession', 'revokeSession'],
 }))
 
 function v2Module(names: string[]) {
@@ -158,7 +159,7 @@ describe('路由视图挂载冒烟', () => {
   })
 
   it('路由引用的视图数量与 V2 页面族规模一致（无孤儿路由）', () => {
-    // /v2 家族 13 个子页面 + 404 兜底 = 14 个视图引用（防止路由表被误删大面积回退）
+    // /v2 家族 16 个子页面 + 404 兜底 = 17 个视图引用（防止路由表被误删大面积回退）
     expect(componentPaths.length).toBeGreaterThanOrEqual(14)
     // 解析出的每个路由视图都必须能定位到文件（双保险，与静态断言互为冗余）
     for (const key of routeViewKeys) expect(viewModules[key]).toBeTruthy()

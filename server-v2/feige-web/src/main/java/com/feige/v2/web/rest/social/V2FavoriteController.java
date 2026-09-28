@@ -9,6 +9,7 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.application.FavoriteApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.domain.FavoriteFolder;
@@ -83,6 +84,25 @@ public class V2FavoriteController {
     }
 
     /**
+     * 收藏夹条目分页（契约 {@code GET /api/v2/favorites/folders/{id}/items}）。
+     *
+     * <p>只能列自己的收藏夹：他人（哪怕 PUBLIC）与不存在的 ID 同答 404，判定在
+     * {@link FavoriteApplicationService#items} 里（存在性与所有权都是隐私，不用 403 去确认前者）。
+     * 过滤掉的条目（目标内容已删除/读者失去可读性）不占位，返回条数可以少于 {@code limit}。
+     */
+    @GetMapping("/folders/{id}/items")
+    public FavoriteItemListResponse listFavoriteItems(@PathVariable String id,
+                                                      @RequestParam(required = false) String cursor,
+                                                      @RequestParam(defaultValue = "20") int limit,
+                                                      HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        CursorPage<FavoriteApplicationService.FavoriteItemView> page =
+                favorites.items(viewer(actor), requireId(id), blankToNull(cursor), limit);
+        return new FavoriteItemListResponse(page.items().stream()
+                .map(V2FavoriteController::toItemView).toList(), page.nextCursor(), page.hasMore());
+    }
+
+    /**
      * 收藏到指定文件夹（契约 {@code FavoriteItemCreateRequest.targetType} 允许 CONTENT / COMMENT /
      * LISTING / COURSE）。
      *
@@ -114,6 +134,10 @@ public class V2FavoriteController {
     public record FolderListView(List<FolderView> items, String nextCursor, boolean hasMore) {
     }
 
+    /** 契约 {@code FavoriteItemListResponse}（条目列表游标分页）。 */
+    public record FavoriteItemListResponse(List<FavoriteItemView> items, String nextCursor, boolean hasMore) {
+    }
+
     /**
      * 契约 {@code FavoriteFolder}：{@code id/name/itemCount/createdAt}。
      *
@@ -135,6 +159,16 @@ public class V2FavoriteController {
     }
 
     // ------------------------------------------------------------------ 私有
+
+    /** 应用服务条目视图（带 {@code created} 重放标志）→ 契约 {@code FavoriteItem}：列表没有重放语义，丢弃该位。 */
+    private static FavoriteItemView toItemView(FavoriteApplicationService.FavoriteItemView item) {
+        return new FavoriteItemView(item.favoriteItemId().value(), item.folderId().value(),
+                item.targetType().name(), item.targetId().value(), item.createdAt());
+    }
+
+    private static String blankToNull(String raw) {
+        return raw == null || raw.isBlank() ? null : raw;
+    }
 
     private static ReactionTargetType targetType(ItemTargetType declared) {
         return switch (declared) {
@@ -169,7 +203,7 @@ public class V2FavoriteController {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
         return new ViewerAccess(actor.actorId(), actor.role(), actor.tenantId(), snapshot.status(),
-                snapshot.verificationSchoolId(), snapshot.policyVersion());
+                snapshot.verificationSchoolId(), snapshot.policyVersion(), actor.viewScope());
     }
 
     private static PublicId requireId(String raw) {

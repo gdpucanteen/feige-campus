@@ -44,6 +44,10 @@
         <java-jwt.version>4.5.2</java-jwt.version>
         <resilience4j.version>2.3.0</resilience4j.version>
         <archunit.version>1.4.1</archunit.version>
+        <!-- OWASP Dependency-Check is intentionally pinned: a moving scanner version
+             changes the vulnerability database/schema and makes release evidence
+             non-reproducible. Update this together with the release checklist. -->
+        <dependency-check.version>10.0.4</dependency-check.version>
         <spotbugs.excludeFilterFile>${maven.multiModuleProjectDirectory}/v2-spotbugs-excludes.xml</spotbugs.excludeFilterFile>
     </properties>
 
@@ -158,6 +162,32 @@
                         <threshold>Medium</threshold>
                     </configuration>
                 </plugin>
+                <plugin>
+                    <groupId>org.owasp</groupId>
+                    <artifactId>dependency-check-maven</artifactId>
+                    <version>${dependency-check.version}</version>
+                    <configuration>
+                        <!-- The aggregate goal runs once for the whole reactor. -->
+                        <failBuildOnCVSS>7.0</failBuildOnCVSS>
+                        <failOnError>true</failOnError>
+                        <!-- OSS Index currently rejects anonymous requests with HTTP 401.
+                             NVD remains the authoritative release gate; an unavailable
+                             optional analyzer must not turn a report into a false green. -->
+                        <ossindexAnalyzerEnabled>false</ossindexAnalyzerEnabled>
+                        <!-- Keep the scan reproducible. Any accepted false positive is
+                             reviewed in the checked-in, package-scoped suppression file. -->
+                        <hostedSuppressionsEnabled>false</hostedSuppressionsEnabled>
+                        <suppressionFiles>
+                            <suppressionFile>${maven.multiModuleProjectDirectory}/dependency-check-suppressions.xml</suppressionFile>
+                        </suppressionFiles>
+                        <outputDirectory>${project.build.directory}/dependency-check</outputDirectory>
+                        <formats>
+                            <format>HTML</format>
+                            <format>JSON</format>
+                            <format>SARIF</format>
+                        </formats>
+                    </configuration>
+                </plugin>
             </plugins>
         </pluginManagement>
         <plugins>
@@ -227,6 +257,27 @@
                                 <phase>verify</phase>
                                 <goals>
                                     <goal>check</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <id>security</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.owasp</groupId>
+                        <artifactId>dependency-check-maven</artifactId>
+                        <inherited>false</inherited>
+                        <executions>
+                            <execution>
+                                <id>dependency-check-aggregate</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>aggregate</goal>
                                 </goals>
                             </execution>
                         </executions>

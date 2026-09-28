@@ -1121,6 +1121,26 @@
     "reportActionApprove": "通過",
     "reportActionReject": "駁回",
     "v2": {
+      "ai": {
+        "title": "AI 助理",
+        "newConversation": "新增對話",
+        "empty": "尚無訊息",
+        "user": "我",
+        "assistant": "AI 助理",
+        "stopped": "已停止生成",
+        "streaming": "正在生成",
+        "placeholder": "輸入問題",
+        "rag": "使用知識庫",
+        "retry": "重試",
+        "stop": "停止生成",
+        "send": "傳送",
+        "capability": "AI 服務尚未設定",
+        "auth": "登入已失效，請重新登入",
+        "access": "沒有使用 AI 服務的權限",
+        "rate": "請求過於頻繁，請稍後再試",
+        "failed": "生成失敗，請重試",
+        "network": "網路連線中斷，請重試"
+      },
       "common": {
         "refresh": "重新整理",
         "loading": "載入中…",
@@ -1376,12 +1396,12 @@
         "labelReason": "裁決依據（必填）",
         "reasonPlaceholder": "2~500 字元：申訴材料與實際體驗的核對結論",
         "submitVerdict": "提交裁決",
-        "dialogTitleEdit": "改寫評價正文（V2）",
+        "dialogTitleEdit": "改寫評價（V2）",
         "labelNewComment": "新評價正文（必填）",
-        "newCommentPlaceholder": "1~1000 字元：按申訴材料核對後的合規表述",
-        "newCommentRequired": "請填寫改寫後的評價正文（1~1000 字元）",
-        "editAuditNote": "改寫進入管理稽核（動作碼 RATING_EDIT，不記錄原文）；提交後原文不再顯示",
-        "editApplied": "評價正文已改寫（原文不再顯示）"
+        "newCommentPlaceholder": "1~1000 字元：改寫後的評價正文",
+        "newCommentRequired": "請填寫新評價正文",
+        "editAuditNote": "改寫將保留 RATING_EDIT 稽核記錄，原文不再回顯；隱藏態評價需先恢復才能改寫",
+        "editApplied": "評價正文已改寫"
       },
       "users": {
         "title": "用戶管理（V2）",

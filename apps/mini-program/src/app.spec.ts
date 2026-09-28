@@ -1,41 +1,59 @@
-/**
- * app.ts 应用入口测试（V2-only）
- * 覆盖: createApp 挂载根组件并导出应用实例
- */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { mockApp } = vi.hoisted(() => ({
+const { mockApp, mockTaro, mockApiClient } = vi.hoisted(() => ({
   mockApp: {
     use: vi.fn(),
     component: null as unknown,
+    config: {} as { errorHandler?: unknown },
+  },
+  mockTaro: {
+    getStorageSync: vi.fn(),
+    setStorageSync: vi.fn(),
+    reLaunch: vi.fn(() => Promise.resolve()),
+    onError: vi.fn(),
+    onUnhandledRejection: vi.fn(),
+    onPageNotFound: vi.fn(),
+  },
+  mockApiClient: {
+    onUnauthorized: vi.fn(),
+    onClientUpgrade: vi.fn(),
+    onWriteFrozen: vi.fn(),
   },
 }))
 
-vi.mock('vue', () => ({
-  createApp: (component: unknown) => {
-    mockApp.component = component
-    return mockApp
-  },
-}))
+vi.mock('vue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue')>()
+  return { ...actual, createApp: (component: unknown) => { mockApp.component = component; return mockApp } }
+})
 vi.mock('./app.vue', () => ({ default: { name: 'App' } }))
+vi.mock('@tarojs/taro', () => ({ default: mockTaro }))
+vi.mock('./v2/services/api/client', () => ({ apiClient: mockApiClient }))
 
-describe('app.ts 应用入口（V2-only）', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    vi.resetModules()
-  })
+describe('app entry', () => {
+  beforeEach(() => { vi.clearAllMocks(); vi.resetModules() })
 
-  it('应以 app.vue 为根组件创建应用并导出实例', async () => {
+  it('creates the app with app.vue as the root component', async () => {
     const app = await import('./app')
     expect(mockApp.component).toEqual({ name: 'App' })
     expect(app.default).toBe(mockApp)
   })
 
-  it('V1 入口依赖（pinia/i18n/敏感词库）不应再被引用', async () => {
+  it('does not install V1-only plugins', async () => {
     await import('./app')
-    // 新入口只 import vue 与 app.vue：若上述模块被重新引入，
-    // 它们不在 mock 表中会以真实模块加载，这里通过断言 use 未被调用
-    // （V1 会 app.use(pinia)/app.use(i18n)）兜底守护入口面。
     expect(mockApp.use).not.toHaveBeenCalled()
+  })
+
+  it('全局接线：401 统一送回登录页；错误捕获与 404 兜底全部注册', async () => {
+    await import('./app')
+    expect(mockApiClient.onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(mockTaro.onError).toHaveBeenCalledTimes(1)
+    expect(mockTaro.onUnhandledRejection).toHaveBeenCalledTimes(1)
+    expect(mockTaro.onPageNotFound).toHaveBeenCalledTimes(1)
+    expect(typeof mockApp.config.errorHandler).toBe('function')
+
+    // 会话死亡 → reLaunch 登录页（任意页面 401 不再死胡同）
+    const unauthorizedHandler = mockApiClient.onUnauthorized.mock.calls[0]?.[0] as () => void
+    unauthorizedHandler()
+    expect(mockTaro.reLaunch).toHaveBeenCalledWith({ url: '/v2/pages/auth/index' })
   })
 })

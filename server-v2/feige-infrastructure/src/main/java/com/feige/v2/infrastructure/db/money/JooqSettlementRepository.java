@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.infrastructure.db.UuidBytes;
@@ -116,14 +117,19 @@ public final class JooqSettlementRepository implements SettlementRepository {
 
     @Override
     public CursorPage<SettlementRecord> findWithdrawalsByPayerAccount(long tenantId, PublicId payerAccountId,
-                                                                     String cursor, int pageSize) {
+                                                                     String cursor, int pageSize,
+                                                                     Set<SettlementRecord.State> states) {
         Objects.requireNonNull(payerAccountId, "payerAccountId");
+        Objects.requireNonNull(states, "states");
         if (pageSize < 1) {
             throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须为正");
         }
         Condition condition = TENANT.eq(tenantId)
                 .and(PAYER_ACCOUNT_ID.eq(bytes(payerAccountId)))
                 .and(KIND.eq(SettlementCommand.SettlementKind.WITHDRAWAL.name()));
+        if (!states.isEmpty()) {
+            condition = condition.and(STATE.in(states.stream().map(Enum::name).toList()));
+        }
         if (cursor != null && !cursor.isBlank()) {
             // 游标负载是上一页最后一条的结算单号：签名 + TTL 与支付订单列表同一套防线。
             PublicId cursorId = PublicId.parse(decodeCursor(cursors, cursor, time.now()));

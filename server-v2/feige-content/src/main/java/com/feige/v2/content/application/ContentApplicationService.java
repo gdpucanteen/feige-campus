@@ -25,6 +25,7 @@ import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ReviewRecord;
 import com.feige.v2.content.domain.SchoolAccessPolicy;
+import com.feige.v2.content.domain.SearchableContent;
 import com.feige.v2.content.domain.ShareGrant;
 import com.feige.v2.content.port.AccessPolicyRepository;
 import com.feige.v2.content.port.AuthorQueryPort;
@@ -197,10 +198,16 @@ public final class ContentApplicationService {
     // ------------------------------------------------------------------ 编辑 / 删除
 
     public ContentOperationResult edit(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd) {
-        return unitOfWork.inTransaction(() -> editInTx(ctx, contentId, cmd));
+        return edit(ctx, contentId, cmd, null);
     }
 
-    private ContentOperationResult editInTx(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd) {
+    public ContentOperationResult edit(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd,
+                                       Long expectedRevision) {
+        return unitOfWork.inTransaction(() -> editInTx(ctx, contentId, cmd, expectedRevision));
+    }
+
+    private ContentOperationResult editInTx(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd,
+                                             Long expectedRevision) {
         // 幂等动作名带上内容 ID：同一幂等键改投别的内容必须被识别为键复用。
         String action = "content.edit:" + contentId.value();
         String scope = ctx.scopedIdempotencyKey(action);
@@ -214,6 +221,9 @@ public final class ContentApplicationService {
             ctx.tenant().requireSameTenant(content.tenantId());
             ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
             requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.EDIT), "只有作者可编辑");
+            if (expectedRevision != null && content.revision() != expectedRevision) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("内容已更新，请刷新后重新编辑");
+            }
             if (cmd.media() != null) {
                 requireUsable(content.tenantId(), ctx.actorId(), cmd.media());
             }
@@ -360,8 +370,31 @@ public final class ContentApplicationService {
                 Objects.requireNonNull(authorId, "authorId"), cursor, settings.clampPageSize(limit)));
     }
 
+    public CursorPage<ContentListItem> profileFeed(ViewerAccess viewer, long tenantId, PublicId authorId,
+                                                   String cursor, int limit, ContentType kind) {
+        return outlets.list(viewer, ContentListQuery.authorHome(tenantId,
+                Objects.requireNonNull(authorId, "authorId"), cursor, settings.clampPageSize(limit), kind));
+    }
+
     public CursorPage<ContentListItem> feed(ViewerAccess viewer, long tenantId, String cursor, int limit) {
         return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.clampPageSize(limit)));
+    }
+
+    public CursorPage<ContentListItem> feed(ViewerAccess viewer, long tenantId, String cursor, int limit,
+                                            ContentType kind) {
+        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.clampPageSize(limit), kind));
+    }
+
+    public CursorPage<ContentListItem> followingFeed(ViewerAccess viewer, long tenantId, PublicId viewerId,
+                                                     String cursor, int limit) {
+        if (!viewer.actorId().equals(viewerId)) {
+            throw ErrorCode.ACCESS_DENIED.of("following feed actor mismatch");
+        }
+        if (viewer.activeTenantId() != tenantId) {
+            throw ErrorCode.TENANT_MISMATCH.of("following feed tenant mismatch");
+        }
+        return outlets.list(viewer, ContentListQuery.following(tenantId, viewerId, cursor,
+                settings.clampPageSize(limit)));
     }
 
     /** 审核队列：必须带审计理由；非管理员拿到空页（候选被 canList 整条丢弃）。 */
@@ -588,10 +621,16 @@ public final class ContentApplicationService {
     }
 
     private void emitSearchUpsert(Content content, String traceId) {
-        emit(EventKind.SEARCH_INDEX_UPSERT, content, outlets.indexDocument(content.id()), traceId);
+        // 先落镜像（检索事实源，与业务同事务），再投递索引收敛事件；事件负载复用同一份文档，
+        // 不再二次加载。此前只发事件、无人写镜像，ES 未接入的部署形态里搜索永远 200+空列表。
+        SearchableContent document = outlets.indexDocument(content.id());
+        outlets.indexMirrorUpsert(document);
+        emit(EventKind.SEARCH_INDEX_UPSERT, content, document, traceId);
     }
 
     private void emitSearchDelete(Content content, String traceId) {
+        // 与 upsert 对称：镜像先摘除（召回侧立刻不可见），再投递收敛事件。
+        outlets.indexMirrorDelete(content.id());
         emit(EventKind.SEARCH_INDEX_DELETE, content, new IndexDeletePayload(content.id().value(), content.tenantId(),
                 currentPolicy(content.tenantId()).policyVersion()), traceId);
     }

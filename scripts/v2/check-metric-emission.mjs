@@ -46,8 +46,8 @@
  *       从来没有这个标题；promtool / Prometheus / Alertmanager 都把注解当字符串搬，没人检查落点。
  *   R13 `docker-v2/monitoring/alertmanager.yml` 的语义核对：`receiver:` 引用的接收器必须声明过、
  *       匹配器里点名的 `alertname` 必须是真存在的告警、`severity` 值必须是规则里用过的（三档红）；
- *       webhook 主机不在 compose 里只打印（本仓 `alertbridge` 就是"桥接不进 Git"的声明形状，
- *       但它等于告警此刻不会落到任何人手上，切换窗口得靠人盯屏）。Alertmanager 只校语法不校语义，
+ *       webhook 主机必须是 compose 中声明的服务（未知主机只打印提示，便于 fixture 覆盖外部出口）。
+ *       Alertmanager 只校语法不校语义，
  *       写错一个名字那条抑制永远不会触发而日志一行都不会有。
  *   R14 切换窗口同一个数抄了五处：规则表达式、`lib/observe-gates.ps1`（R10 钉这两处）、
  *       OBSERVABILITY §5 的读数单、看板面板的阈值档、面板标题里那句比较号。这一条钉后三处：§5 点名的
@@ -81,8 +81,6 @@ const KNOWN_UNEMITTED = {
     feige_v2_payment_callback_signature_failure_total: 'money/回调（告警 + 看板在用）',
     feige_v2_payment_callback_unresolved_count: 'money/回调',
     feige_v2_tenant_mismatch_total: 'identity/租户闸门（告警 + 发布门禁在用）',
-    feige_v2_http_requests_total: 'web 层请求计数（发布门禁拿它当分母）',
-    feige_v2_rate_limit_rejected_total: 'web 层',
     feige_v2_quota_exceeded_total: 'platform',
     feige_v2_content_reads_total: 'content（告警在用）',
     feige_v2_content_visibility_denied_total: 'content（告警 + 看板在用）',
@@ -93,13 +91,23 @@ const KNOWN_UNEMITTED = {
     feige_v2_outbox_attempts: 'platform/event（Summary 分位数）',
     feige_v2_external_call_duration_seconds: 'infrastructure 出口',
     feige_v2_external_call_circuit_open: 'infrastructure 出口',
-    feige_v2_write_frozen: 'bootstrap 写闸门（看板 panel 4 在用）',
     feige_v2_ws_online_sessions: 'social/ws（告警 + 看板在用）',
     feige_v2_ws_delivery_p99_seconds: 'social/ws（告警 + 看板在用）',
     feige_v2_ws_relay_cross_instance_total: 'social/ws',
     feige_v2_ws_delivery_dropped_total: 'social/ws',
     feige_v2_ai_usage_charged_total: 'ai',
 };
+
+// External/script-owned names are explicitly tracked, but are not Java/Micrometer emissions.
+Object.assign(KNOWN_UNEMITTED, {
+    v2_backup_size_bytes: 'backup script capacity fact; no alert/dashboard consumer',
+    v2_login_limit: 'nginx edge limit zone; observed by nginx/exporter',
+    v2_sms_limit: 'nginx edge limit zone; observed by nginx/exporter',
+    v2_pay_limit: 'nginx edge limit zone; observed by nginx/exporter',
+    v2_cb_limit: 'nginx edge limit zone; observed by nginx/exporter',
+    v2_admin_limit: 'nginx edge limit zone; observed by nginx/exporter',
+    v2_api_limit: 'nginx edge limit zone; observed by nginx/exporter',
+});
 
 /** 由中间件 / 外部 exporter 提供，不该由本仓 Java 发射的名字。 */
 const EXTERNAL = /^(rabbitmq_|up$|prometheus_|process_|jvm_|http_server_|hikaricp_)/;
@@ -261,9 +269,12 @@ function emittedNames(repo) {
 function reconcile(repo) {
     const ref = referencedNames(repo);
     const { names: em, javaCount, instrumented } = emittedNames(repo);
-    const gaps = [...ref.keys()].filter((k) => !em.has(k) && !EXTERNAL.test(k));
+    // A Micrometer Timer exposes _sum/_count as derived series of its base name.
+    const hasEmission = (metric) => em.has(metric)
+        || (/_sum$|_count$/.test(metric) && em.has(metric.replace(/_(sum|count)$/, '')));
+    const gaps = [...ref.keys()].filter((k) => !hasEmission(k) && !EXTERNAL.test(k));
     const gapSet = new Set(gaps);
-    const baseline = new Set(Object.keys(KNOWN_UNEMITTED).map(norm));
+    const baseline = new Set(Object.keys(KNOWN_UNEMITTED).map(norm).filter((k) => !hasEmission(k)));
     return {
         ref, em, gaps, javaCount, instrumented,
         r6: ruleInertMarks(repo, gapSet),
@@ -836,9 +847,8 @@ function runbookPointers(repo) {
  *   danglingReceiver   —— 路由引用了未声明的接收器（红：语义上 amtool 也拦，但门禁要在无容器的本地也能红）；
  *   deadAlertName      —— 匹配器点了一个规则里不存在的告警名（红：抑制/路由永远不命中，且没有任何日志）；
  *   unknownSeverity    —— 匹配器用了规则里从未出现过的 severity 值（红：整条子路由永远空转）；
- *   unknownHost（提示）—— webhook 指向 compose 里没有的主机名（本仓的 `alertbridge` 就是这种：
- *                          token 属于出口通道、不进 Git，所以"桥接未部署"是**声明过的形状**，只打印不判红，
- *                          但它意味着告警此刻不会落到任何人手上 —— 这条不许被忘掉）。
+ *   unknownHost（提示）—— webhook 指向 compose 里没有的主机名；生产配置应使用仓内
+ *                          `alertbridge` 服务，真实外部凭据仍通过环境变量注入。
  * 文件缺失或一条接收器都没读到 ⇒ 红（分母为 0 不长得像"路由都合法"）。
  */
 function alertmanagerRouting(repo) {
@@ -945,8 +955,19 @@ function docCoverage(obsText, baselineNames) {
     if (at < 0) return { missing: [...new Set(baselineNames.map(norm))], extra: [], listed: [], noSection: true };
     const rest = obsText.slice(at);
     const next = rest.indexOf('\n## ', 5);
-    const section = (next < 0 ? rest : rest.slice(0, next)).split('\n').filter((l) => /^\|/.test(l)).join('\n');
-    const listed = new Set([...section.matchAll(/`(feige_v2_[a-z0-9_]+)`/g)].map((m) => norm(m[1])));
+    const rows = (next < 0 ? rest : rest.slice(0, next)).split('\n')
+        .filter((l) => /^\|/.test(l));
+    // §7 keeps resolved rows as an audit trail, with the status column changed
+    // to "已注册". They still matter to C6, but must not remain in the
+    // un-emitted baseline used by R5.
+    const section = rows.filter((line) => {
+        const cells = line.split('|').map((cell) => cell.trim());
+        return !cells.some((cell) => /已注册/.test(cell));
+    }).join('\n');
+    // §7 also owns script/edge facts such as `v2_backup_size_bytes` and `v2_login_limit`.
+    // Keep the namespace filter explicit so prose identifiers (for example a DB account
+    // named feige_v2_replicator) are still excluded while both metric families are bound.
+    const listed = new Set([...section.matchAll(/`((?:feige_v2_|v2_)[a-z0-9_]+)`/g)].map((m) => norm(m[1])));
     const base = new Set(baselineNames.map(norm));
     return {
         missing: [...base].filter((k) => !listed.has(k)),
@@ -1169,9 +1190,9 @@ const FIXTURES = [
       alerts: RULE_WITH_SEVERITY, am: AM_FIXTURE('v2-fx', 'v2-fx', 'V2Fixture', 'page', 'alertmanager'),
       expectGaps: ['feige_v2_fixture_metric'],
       expectR13: { receivers: 1, dangling: 0, orphan: 0, dead: 0, unknownSev: 1, missing: 0, unknownHost: 0 } },
-    { id: 'R13 桥接主机不在 compose 里 → 只提示（本仓 alertbridge 就是这个形状），不判红',
+    { id: 'R13 webhook 主机不在 compose 里 → 只提示，保留外部出口配置的可诊断性',
       obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
-      alerts: RULE_WITH_SEVERITY, am: AM_FIXTURE('v2-fx', 'v2-fx', 'V2Fixture', 'critical', 'alertbridge'),
+      alerts: RULE_WITH_SEVERITY, am: AM_FIXTURE('v2-fx', 'v2-fx', 'V2Fixture', 'critical', 'missing-webhook'),
       expectGaps: ['feige_v2_fixture_metric'],
       expectR13: { receivers: 1, dangling: 0, orphan: 0, dead: 0, unknownSev: 0, missing: 0, unknownHost: 1 } },
     { id: 'R13 文件根本不存在 → missing（不是"没有坏名字"）', obs: RUNBOOK_DOC('V2Fixture'), java: 'class T{}\n',
@@ -1711,6 +1732,9 @@ function selfTest() {
         { id: 'R5 §7 散文里反引号点到的名字不算申报缺口（只吃表格行）',
           doc: `## 7. x\n\n| a | ${'`feige_v2_a_total`'} | b |\n\n散文提到 \`feige_v2_ghost_total\` 只是叙述。\n\n## 8. y\n`,
           base: ['feige_v2_a_total'], expectMissing: [], expectExtra: [] },
+        { id: 'R5 外部 v2_* 指标也必须逐名绑定',
+          doc: listed(['v2_backup_size_bytes', 'v2_login_limit']),
+          base: ['v2_backup_size_bytes', 'v2_login_limit'], expectMissing: [], expectExtra: [] },
     ];
     for (const c of cases) {
         const r5 = docCoverage(c.doc, c.base);
@@ -1789,7 +1813,7 @@ if (process.argv.includes('--self-test')) {
     for (const k of r.r13.unknownSeverity) console.error(`R13 匹配器用了规则里从未出现的 severity 值（整条子路由空转）：${k}`);
     if (r.r13.orphanReceiver.length) console.log(`R13 提示：${r.r13.orphanReceiver.length} 个接收器没有任何路由指向它：${r.r13.orphanReceiver.join(' ')}`);
     if (r.r13.unknownHost.length) console.log(`R13 提示：webhook 指向 compose 里没有的主机 ${r.r13.unknownHost.join(' ')} —— `
-        + `按本文件注释这是"桥接容器不在仓里"的声明形状，但它意味着**告警此刻不会落到任何人手上**，切换窗口要有人盯屏而不是等 IM。`);
+        + `生产配置应使用 compose 内的 alertbridge；外部 IM 凭据必须通过环境变量注入并在 staging 实测。`);
     if (r.r7.templated.length) {
         console.log(`R7 提示：${r.r7.templated.length} 条查询用变量引用数据源，不判定 uid（逐条列出）：`);
         for (const k of r.r7.templated) console.log(`  ${k}`);

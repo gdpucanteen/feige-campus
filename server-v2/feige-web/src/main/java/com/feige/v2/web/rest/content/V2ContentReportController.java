@@ -43,8 +43,8 @@ import org.springframework.web.bind.annotation.RestController;
  * 同名可直落的有 HARASSMENT/PRIVACY_LEAK/FRAUD/OTHER；ADVERTISEMENT 落 {@code SPAM}；
  * PORN/VIOLENCE/POLITICAL 落 {@code SPAM} 之外的 {@code ILLEGAL}（领域把"违法违规"收成一条）。
  * 回执状态同样按词汇表翻译（领域 PENDING/FOLDED/UPHELD/REJECTED → 契约
- * RECEIVED/IN_REVIEW/RESOLVED/DISMISSED）。<b>契约的 {@code evidenceMediaIds} 承载不了</b>：
- * {@code file} 没有证据参数，举报聚合也没有证据列，非空即 503。
+ * RECEIVED/IN_REVIEW/RESOLVED/DISMISSED）。举报请求只承载当前领域可落库的 reason/detail；
+ * 证据媒体待独立媒体关联闭环完成后再进入正式契约。
  */
 @RestController
 @RequestMapping("/api/v2/contents")
@@ -69,7 +69,6 @@ public class V2ContentReportController {
         if (key == null) {
             throw ErrorCode.VALIDATION_FAILED.of("举报必须携带 Idempotency-Key 头");
         }
-        requireNoEvidence(body.evidenceMediaIds());
         PublicId contentId = requireId(id);
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
@@ -89,8 +88,7 @@ public class V2ContentReportController {
      * {@link Report} 抛 400 {@code VALIDATION_FAILED}——两处都是 400，不在交付层预先裁剪。
      */
     public record ReportCreateRequest(@NotNull ReportReason reason,
-                                      @Size(max = 1_000) String detail,
-                                      @Size(max = 9) List<PublicId> evidenceMediaIds) {
+                                      @Size(max = 1_000) String detail) {
     }
 
     /** 契约 {@code ReportReceipt}：只回领域给出的三项，折叠位与举报人数不外泄（见类注释）。 */
@@ -128,13 +126,6 @@ public class V2ContentReportController {
             case UPHELD -> "RESOLVED";
             case REJECTED -> "DISMISSED";
         };
-    }
-
-    private static void requireNoEvidence(List<PublicId> evidenceMediaIds) {
-        if (evidenceMediaIds != null && !evidenceMediaIds.isEmpty()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("举报证据材料未装配：举报用例没有证据参数，"
-                    + "聚合也不持有证据列");
-        }
     }
 
     private static PublicId requireId(String raw) {

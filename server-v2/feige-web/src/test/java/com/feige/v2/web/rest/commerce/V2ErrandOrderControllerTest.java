@@ -60,51 +60,6 @@ class V2ErrandOrderControllerTest {
                 V2CommerceEndpointHarness.tenants());
     }
 
-    // ------------------------------------------------------------------ 下单（能力缺位）
-
-    @Test
-    @DisplayName("POST /errand/orders：校园/距离/服务时段三项无服务端事实 ⇒ 503，不编一个 campusId 落库")
-    void createErrandOrderRefusesUntilCampusAndDistanceExist() throws Exception {
-        mvc.perform(post("/api/v2/errand/orders")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
-                        .contentType("application/json")
-                        .content(createJson()))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(errands);
-    }
-
-    @Test
-    @DisplayName("POST /errand/orders：缺 Idempotency-Key ⇒ 400；未认证 ⇒ 401；两个 503 都不许顶在前面")
-    void createErrandOrderGuardsAuthenticationAndKey() throws Exception {
-        mvc.perform(post("/api/v2/errand/orders")
-                        .header("Authorization", "Bearer student-token")
-                        .contentType("application/json")
-                        .content(createJson()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        mvc.perform(post("/api/v2/errand/orders")
-                        .contentType("application/json")
-                        .content(createJson()))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
-        verifyNoInteractions(errands);
-    }
-
-    @Test
-    @DisplayName("POST /errand/orders：契约必填项缺一即 400（rewardAmountMinor/pickupLocation 等）")
-    void createErrandOrderValidatesContractShape() throws Exception {
-        mvc.perform(post("/api/v2/errand/orders")
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
-                        .contentType("application/json")
-                        .content("{\"serviceType\":\"QUEUE\",\"pickupLocation\":\"东门\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        verifyNoInteractions(errands);
-    }
-
     // ------------------------------------------------------------------ 列表
 
     @Test
@@ -175,6 +130,65 @@ class V2ErrandOrderControllerTest {
         mvc.perform(get("/api/v2/errand/orders")
                         .header("Authorization", "Bearer student-token")
                         .param("limit", "500"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(errands);
+    }
+
+    // ------------------------------------------------------------------ 接单广场
+
+    @Test
+    @DisplayName("GET /errand/orders/open：本校 OPEN 池游标分页，租户/游标/limit 原样进用例")
+    void listsOpenPoolForOwnSchool() throws Exception {
+        when(errands.openPool(any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(new CursorPage<>(List.of(V2CommerceEndpointHarness.publishedErrand()), null, false));
+
+        mvc.perform(get("/api/v2/errand/orders/open")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(jsonPath("$.items[0].state").value("OPEN"))
+                .andExpect(jsonPath("$.items[0].publisher.authorId")
+                        .value(V2CommerceEndpointHarness.STUDENT.value()))
+                .andExpect(jsonPath("$.items[0].rider").doesNotExist())
+                .andExpect(jsonPath("$.items[0].pickupCode").doesNotExist())
+                .andExpect(jsonPath("$.nextCursor").doesNotExist())
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(errands).openPool(actor.capture(), org.mockito.ArgumentMatchers.eq((String) null),
+                org.mockito.ArgumentMatchers.eq(20));
+        assertThat(actor.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+        assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
+    }
+
+    @Test
+    @DisplayName("GET /errand/orders/open：跨校事实不进池——租户只能来自令牌，不接 schoolId 参数")
+    void openPoolIsScopedToTokenTenant() throws Exception {
+        when(errands.openPool(any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(new CursorPage<>(List.of(), null, false));
+
+        // schoolId 即便出现在查询串里也不是过滤器：仓储谓词只认令牌租户，参数被原样忽略。
+        mvc.perform(get("/api/v2/errand/orders/open")
+                        .header("Authorization", "Bearer student-token")
+                        .param("schoolId", String.valueOf(V2CommerceEndpointHarness.TENANT_B))
+                        .param("cursor", V2CommerceEndpointHarness.ORDER.value())
+                        .param("limit", "50"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(errands).openPool(actor.capture(), org.mockito.ArgumentMatchers.eq(V2CommerceEndpointHarness.ORDER.value()),
+                org.mockito.ArgumentMatchers.eq(50));
+        assertThat(actor.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("GET /errand/orders/open：拼错的游标 400，不静默当作首页")
+    void openPoolRejectsMalformedCursor() throws Exception {
+        mvc.perform(get("/api/v2/errand/orders/open")
+                        .header("Authorization", "Bearer student-token")
+                        .param("cursor", "not-a-uuid"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(errands);
@@ -415,6 +429,7 @@ class V2ErrandOrderControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         mvc.perform(get("/api/v2/errand/orders")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v2/errand/orders/open")).andExpect(status().isUnauthorized());
         verifyNoInteractions(errands);
     }
 
@@ -429,12 +444,6 @@ class V2ErrandOrderControllerTest {
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].state").value("CANCELLED"));
-    }
-
-    private static String createJson() {
-        return "{\"serviceType\":\"PICKUP_PACKAGE\",\"pickupLocation\":\"一号宿舍楼\",\"dropoffLocation\":\"图书馆\","
-                + "\"rewardAmountMinor\":2000,\"currency\":\"CNY\",\"itemDescription\":\"两本书\","
-                + "\"expectedWindowStart\":\"2026-03-01T08:00:00Z\",\"expectedWindowEnd\":\"2026-03-01T10:00:00Z\"}";
     }
 
     private static com.feige.v2.content.port.AuthorQueryPort authors() {

@@ -33,20 +33,16 @@ export function topUp(body: Schemas['TopUpRequest'], options?: RequestOptions): 
   return apiClient.post<Schemas['TopUpResult']>(MONEY_PATHS.topUp, body, options)
 }
 
-export function ledgerPager(query: { cursor?: string; limit?: number; category?: string } = {}): CursorPager<LedgerEntry> {
+export function ledgerPager(query: { cursor?: string; limit?: number; category?: Schemas['LedgerCategory'] } = {}): CursorPager<LedgerEntry> {
   return apiClient.pager<LedgerEntry>(MONEY_PATHS.ledger, query as QueryParams)
 }
 
-export function listLedger(query: { cursor?: string; limit?: number; category?: string } = {}): Promise<CursorPage<LedgerEntry>> {
+export function listLedger(query: { cursor?: string; limit?: number; category?: Schemas['LedgerCategory'] } = {}): Promise<CursorPage<LedgerEntry>> {
   return apiClient.page<LedgerEntry>(MONEY_PATHS.ledger, query as QueryParams)
 }
 
-export function listPayments(query: { cursor?: string; limit?: number; status?: string } = {}): Promise<CursorPage<PaymentOrder>> {
+export function listPayments(query: { cursor?: string; limit?: number; status?: Schemas['PaymentStatus'] } = {}): Promise<CursorPage<PaymentOrder>> {
   return apiClient.page<PaymentOrder>(MONEY_PATHS.payments, query as QueryParams)
-}
-
-export function createPayment(body: Schemas['PaymentCreateRequest'], options?: RequestOptions): Promise<PaymentOrder> {
-  return apiClient.post<PaymentOrder>(MONEY_PATHS.payments, body, options)
 }
 
 export function getPayment(paymentId: string, options?: RequestOptions): Promise<PaymentOrder> {
@@ -61,12 +57,8 @@ export function getRefund(refundId: string, options?: RequestOptions): Promise<R
   return apiClient.get<RefundOrder>(MONEY_PATHS.refundDetail(refundId), undefined, options)
 }
 
-export function listWithdrawals(query: { cursor?: string; limit?: number; status?: string } = {}): Promise<CursorPage<WithdrawalOrder>> {
+export function listWithdrawals(query: { cursor?: string; limit?: number; status?: Schemas['WithdrawalStatus'] } = {}): Promise<CursorPage<WithdrawalOrder>> {
   return apiClient.page<WithdrawalOrder>(MONEY_PATHS.withdrawals, query as QueryParams)
-}
-
-export function createWithdrawal(body: Schemas['WithdrawalCreateRequest'], options?: RequestOptions): Promise<WithdrawalOrder> {
-  return apiClient.post<WithdrawalOrder>(MONEY_PATHS.withdrawals, body, { skipRetry: true, ...options })
 }
 
 export function getWithdrawal(withdrawalId: string, options?: RequestOptions): Promise<WithdrawalOrder> {

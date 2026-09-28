@@ -239,6 +239,11 @@ feige:
       model: ${AI_GATEWAY_MODEL:}
       connect-timeout: ${AI_GATEWAY_CONNECT_TIMEOUT:3s}
       read-timeout: ${AI_GATEWAY_READ_TIMEOUT:60s}
+      recovery:
+        poll-interval: ${V2_AI_RECOVERY_POLL_INTERVAL:30s}
+        stale-after: ${V2_AI_RECOVERY_STALE_AFTER:10m}
+        batch-size: ${V2_AI_RECOVERY_BATCH_SIZE:100}
+        worker-id: ${V2_AI_RECOVERY_WORKER_ID:}
     notification:
       sms:
         enabled: ${SMS_ENABLED:false}                        # HTTP 短信网关（供应商端点注入）

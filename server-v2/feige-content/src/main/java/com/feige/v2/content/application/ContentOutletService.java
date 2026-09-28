@@ -33,6 +33,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 
 /**
@@ -59,6 +60,7 @@ public final class ContentOutletService {
     private final AuthorQueryPort authors;
     private final ContentPolicyConfiguration settings;
     private final TimeProvider time;
+    private final V2Metrics metrics;
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
@@ -66,6 +68,16 @@ public final class ContentOutletService {
                                 SearchIndexPort searchIndex, ShareGrantRepository shareGrants,
                                 ContentFactRepository facts, AuthorQueryPort authors,
                                 ContentPolicyConfiguration settings, TimeProvider time) {
+        this(contents, access, keys, cache, commentThread, media, searchIndex, shareGrants, facts, authors,
+                settings, time, V2Metrics.noop());
+    }
+
+    public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
+                                ContentCacheKeyFactory keys, ContentCachePort cache,
+                                CommentThreadQueryPort commentThread, MediaAccessPort media,
+                                SearchIndexPort searchIndex, ShareGrantRepository shareGrants,
+                                ContentFactRepository facts, AuthorQueryPort authors,
+                                ContentPolicyConfiguration settings, TimeProvider time, V2Metrics metrics) {
         this.contents = Objects.requireNonNull(contents, "contents");
         this.access = Objects.requireNonNull(access, "access");
         this.keys = Objects.requireNonNull(keys, "keys");
@@ -78,6 +90,7 @@ public final class ContentOutletService {
         this.authors = Objects.requireNonNull(authors, "authors");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     // ------------------------------------------------------------------ 出口 1：详情
@@ -129,6 +142,7 @@ public final class ContentOutletService {
             return assemble(content, decision, denied, AuthorPresentation.undisclosed(), CommentPage.EMPTY,
                     List.of(), cacheKey, policyVersion, false);
         }
+        metrics.contentRead("detail");
 
         AuthorPresentation author = projectionAuthor(content, decision).orElse(null);
         if (useCache) {
@@ -176,6 +190,7 @@ public final class ContentOutletService {
         long policyVersion = access.policyOf(query.tenantId()).policyVersion();
         List<ContentListItem> items = new ArrayList<>(listAccess.allowed().size());
         for (Content content : listAccess.allowed()) {
+            metrics.contentRead("feed");
             AccessDecision decision = listAccess.decisionOf(content.id());
             AuthorPresentation author = access.presentation(content.visibility(), decision,
                     realHandleOf(content, decision));
@@ -193,7 +208,8 @@ public final class ContentOutletService {
     /** 检索链路：先带 policy filter 召回，再逐条判定，最后只输出允许条目的摘要。 */
     public CursorPage<ContentListItem> search(ViewerAccess viewer, SearchIndexPort.Query query) {
         SearchPolicyFilter filter = SearchPolicyFilter.forViewer(viewer, access.policyOf(query.tenantId()));
-        List<PublicId> ids = searchIndex.search(query, filter);
+        SearchIndexPort.SearchPage searchPage = searchIndex.searchPage(query, filter);
+        List<PublicId> ids = searchPage.contentIds();
         if (ids.isEmpty()) {
             return CursorPage.empty();
         }
@@ -206,6 +222,7 @@ public final class ContentOutletService {
                 recordDenial(viewer, content);
                 continue;
             }
+            metrics.contentRead("search");
             AuthorPresentation author = access.presentation(content.visibility(), decision,
                     realHandleOf(content, decision));
             items.add(new ContentListItem(content.id(), content.type(), content.status(),
@@ -214,7 +231,7 @@ public final class ContentOutletService {
                     author, content.redactedTitle(decision), content.boardId(), content.createdAt(),
                     content.publishedAt(), content.pinned(), policyVersion, content.visibility().visibility()));
         }
-        return CursorPage.of(List.copyOf(items), null);
+        return new CursorPage<>(List.copyOf(items), searchPage.nextCursor(), searchPage.hasMore());
     }
 
     public OutletProjection searchSummary(ViewerAccess viewer, PublicId contentId) {
@@ -248,6 +265,21 @@ public final class ContentOutletService {
                 content.topicIds().stream().map(PublicId::value).toList(), time.now(), content.publishedAt());
     }
 
+    /**
+     * 镜像落库：把索引文档写入检索事实源（{@code search_document_content}）。
+     *
+     * <p>"先写镜像，再投递索引收敛事件"是写路径的既定顺序——镜像写失败必须让业务写失败
+     * （事实缺失会让重建漏文档）；ES 收敛由消费方从镜像现取，事件在途异常由 catch-up 兜底。
+     */
+    public void indexMirrorUpsert(SearchableContent document) {
+        searchIndex.upsert(Objects.requireNonNull(document, "document"));
+    }
+
+    /** 镜像摘除：内容删除/退出索引时同步摘掉检索事实源，召回侧立刻不可见。 */
+    public void indexMirrorDelete(PublicId contentId) {
+        searchIndex.delete(Objects.requireNonNull(contentId, "contentId"));
+    }
+
     // ------------------------------------------------------------------ 出口 4：分享视图
 
     /**
@@ -278,6 +310,7 @@ public final class ContentOutletService {
             recordDenial(viewer, content);
             return List.of();
         }
+        metrics.contentRead("comment");
         return loadComments(content, decision, policyVersion, cursor).views();
     }
 
@@ -438,6 +471,7 @@ public final class ContentOutletService {
     }
 
     private void recordDenial(ViewerAccess viewer, Content content) {
+        metrics.contentVisibilityDenied();
         if (viewer.anonymous()) {
             return;
         }

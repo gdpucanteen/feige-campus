@@ -20,6 +20,7 @@ import com.feige.v2.content.port.NotificationMirrorPort;
 import com.feige.v2.content.port.SearchIndexPort;
 import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 
 /**
@@ -53,6 +54,11 @@ public final class ContentConfiguration {
      */
     public static ContentServices compose(ContentPolicyConfiguration settings, PortBundle ports,
                                           UnitOfWork unitOfWork) {
+        return compose(settings, ports, unitOfWork, V2Metrics.noop());
+    }
+
+    public static ContentServices compose(ContentPolicyConfiguration settings, PortBundle ports,
+                                          UnitOfWork unitOfWork, V2Metrics metrics) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(ports, "ports");
         ContentCacheKeyFactory keys = new ContentCacheKeyFactory();
@@ -60,7 +66,7 @@ public final class ContentConfiguration {
                 new AccessPolicyEngine(), ports.time());
         ContentOutletService outlets = new ContentOutletService(ports.contents(), access, keys, ports.cache(),
                 ports.commentThreads(), ports.media(), ports.searchIndex(), ports.shareGrants(), ports.facts(),
-                ports.authors(), settings, ports.time());
+                ports.authors(), settings, ports.time(), metrics);
         ContentApplicationService contents = new ContentApplicationService(ports.contents(), ports.authors(),
                 ports.media(), ports.idempotency(), ports.events(), ports.notifications(), ports.shareGrants(),
                 ports.policies(), access, keys, ports.cache(), outlets, settings, ports.time(), unitOfWork);

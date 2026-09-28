@@ -65,6 +65,69 @@ public final class PagePublisher {
         return revision;
     }
 
+    // ------------------------------------------------------------------ 草稿用例（REST /admin/pages/drafts）
+
+    /**
+     * 草稿快照：模板头（{@code version} 是乐观锁、{@code headRevision} 是最新草稿修订号）
+     * 与当前 head 修订（{@code revision} 在"还没有任何草稿"时为 null）。
+     */
+    public record DraftSnapshot(PageModel.Template template, PageModel.Revision revision) {
+    }
+
+    /**
+     * 新建页面草稿：slug 同校唯一（冲突 409），模板与第 1 个修订一并落库（{@code revision=1}）。
+     *
+     * <p>两步写没有工作单元包裹（与 {@link #publish} 同一装配形态），中间失败的窗口由
+     * 两条唯一键兜住：slug 冲突让重试拿到 409 而不是半个页面；{@code (template_id, revision)}
+     * 冲突让"模板已建、修订没落"的重试在 {@link #submitRevision} 处显式冲突——
+     * 修订号 append-only，不存在把半成品悄悄补完的路径。
+     */
+    public DraftSnapshot createDraft(ActiveTenant tenant, String slug, String name, String schema) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(schema != null && !schema.isBlank(), ErrorCode.VALIDATION_FAILED, "页面 schema 不能为空");
+        require(schema.length() <= 512 * 1024, ErrorCode.VALIDATION_FAILED, "页面 schema 超过 512KB");
+        require(slug != null && !slug.isBlank(), ErrorCode.VALIDATION_FAILED, "页面 slug 不能为空");
+        if (pages.findBySlug(tenant.tenantId(), slug).isPresent()) {
+            throw ErrorCode.CONFLICT.of("页面 slug 已存在: " + slug);
+        }
+        PageModel.Template template = PageModel.Template.create(PublicId.random(), tenant.tenantId(), slug,
+                name == null || name.isBlank() ? slug : name, time.now());
+        if (!pages.insertTemplate(template)) {
+            // 预检与插入之间的并发创建：唯一键兜底，语义与预检相同。
+            throw ErrorCode.CONFLICT.of("页面 slug 已存在: " + slug);
+        }
+        PageModel.Revision revision = submitRevision(tenant, template.id(), schema, template.version());
+        return new DraftSnapshot(pages.template(template.id()).orElse(template), revision);
+    }
+
+    /**
+     * 追加草稿修订（{@code headRevision + 1}，线性递增由 {@link PageModel.Template#withHeadRevision}
+     * 与 append-only 的 {@code page_revision} 共同保证）：{@code expectedVersion} 是模板头乐观锁，
+     * 不一致 409 提示重读。修订号即发布动作（{@code POST /admin/pages} 的 PUBLISH）
+     * {@code targetVersion} 的合法取值——草稿与发布因此共享同一条版本线。
+     */
+    public DraftSnapshot appendDraft(ActiveTenant tenant, PublicId pageId, String schema, long expectedVersion) {
+        PageModel.Revision revision = submitRevision(tenant, pageId, schema, expectedVersion);
+        PageModel.Template template = pages.template(pageId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面模板不存在: " + pageId));
+        return new DraftSnapshot(template, revision);
+    }
+
+    /**
+     * 当前 head 草稿。没有任何修订（{@code headRevision=0}，本发布器没有这样的写入路径，
+     * 但历史数据可能存在）按"无草稿"404——GET 的语义是"取草稿"，不是"取模板元数据"。
+     */
+    public DraftSnapshot headDraft(ActiveTenant tenant, PublicId pageId) {
+        PageModel.Template template = loadTemplate(tenant, pageId);
+        if (template.headRevision() < 1) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("页面 " + pageId.value() + " 还没有草稿修订");
+        }
+        PageModel.Revision head = pages.revision(pageId, template.headRevision())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面 " + pageId.value() + " 的 head 修订 "
+                        + template.headRevision() + " 不存在（修订被外部改写？）"));
+        return new DraftSnapshot(template, head);
+    }
+
     /**
      * 发布指定修订：先落 PENDING release，再投递 outbox 事件。
      *

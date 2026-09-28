@@ -56,11 +56,6 @@ SocialOperationSettings settings, TimeProvider time,
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
-    /** 条目视图：{@code summary} 一定是按读者脱敏后的文本。 */
-    public record FolderItem(PublicId contentId, String summary, PublicId exposedAuthorId, boolean gated,
-                             java.time.Instant addedAt) {
-    }
-
     public record FolderView(PublicId folderId, String name, FavoriteFolder.Visibility visibility, int itemCount,
                              java.time.Instant createdAt) {
     }
@@ -160,19 +155,27 @@ SocialOperationSettings settings, TimeProvider time,
     }
 
     /**
-     * 收藏夹条目分页。
+     * 收藏夹条目分页（契约 {@code GET /api/v2/favorites/folders/{id}/items}）。
      *
-     * <p>无权读取的条目不会占位显示：一个"某同学收藏了 3 条内容"的清单，
-     * 即便每条都是占位文案，也已经泄露了作者与数量。
+     * <p><b>只列本人的收藏夹</b>：他人（哪怕 PUBLIC）与不存在的收藏夹同答 404——403 会替探针确认
+     * "这个收藏夹 ID 存在"，收藏行为本身是隐私，存在性一样是。原实现的
+     * {@code readableBy}（PUBLIC 对所有人放行）是给"公开收藏夹分享页"预备的语义，而 V2 契约
+     * 根本没有那条路由，留着它只会让条目清单变成一个可被枚举的目录页。
+     *
+     * <p>无权读取（已删除/被策略挡住）的条目不占位也不计数解释：返回条数可以少于 {@code limit}。
+     * 条目形状是契约 {@code FavoriteItem}（收藏事实本身），不再携带按读者解析的摘要文本。
      */
-    public CursorPage<FolderItem> items(ViewerAccess viewer, PublicId folderId, String cursor, int limit) {
+    public CursorPage<FavoriteItemView> items(ViewerAccess viewer, PublicId folderId, String cursor, int limit) {
+        if (viewer.anonymous()) {
+            throw new V2Exception(ErrorCode.TENANT_CONTEXT_MISSING, "未登录不能查看收藏夹条目");
+        }
         FavoriteFolder folder = load(folderId);
-        if (!folder.readableBy(viewer.actorId())) {
-            throw new V2Exception(ErrorCode.ACCESS_DENIED, "收藏夹不公开");
+        if (!folder.ownerId().equals(viewer.actorId())) {
+            throw new V2Exception(ErrorCode.RESOURCE_NOT_FOUND, "收藏夹不存在");
         }
         CursorPage<Reaction> page = reactions.pageOfFolder(folderId, folder.ownerId(), cursor,
                 settings.clamp(limit, 100));
-        List<FolderItem> items = new ArrayList<>();
+        List<FavoriteItemView> items = new ArrayList<>();
         for (Reaction reaction : page.items()) {
             if (!folderOwnerCanRead(viewer, reaction.targetId())) {
                 continue;
@@ -181,8 +184,8 @@ SocialOperationSettings settings, TimeProvider time,
             if (summary.gated() || summary.deleted()) {
                 continue;
             }
-            items.add(new FolderItem(reaction.targetId(), summary.text(), summary.exposedAuthorId(),
-                    summary.gated(), reaction.createdAt()));
+            items.add(new FavoriteItemView(reaction.reactionId(), folderId, reaction.targetType(),
+                    reaction.targetId(), reaction.createdAt(), true));
         }
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }

@@ -40,6 +40,10 @@ vi.mock('@/v2/views/courses/index.vue', () => ({ default: { name: 'V2Courses' } 
 vi.mock('@/v2/views/boards/index.vue', () => ({ default: { name: 'V2Boards' } }))
 vi.mock('@/v2/views/activities/index.vue', () => ({ default: { name: 'V2Activities' } }))
 vi.mock('@/v2/views/audit-logs/index.vue', () => ({ default: { name: 'V2AuditLogs' } }))
+vi.mock('@/v2/views/ai/index.vue', () => ({ default: { name: 'V2Ai' } }))
+vi.mock('@/v2/views/dashboard/index.vue', () => ({ default: { name: 'V2Dashboard' } }))
+vi.mock('@/v2/views/access-policy/index.vue', () => ({ default: { name: 'V2AccessPolicy' } }))
+vi.mock('@/v2/views/security/index.vue', () => ({ default: { name: 'V2Security' } }))
 
 import { routes, default as router } from './index'
 
@@ -62,13 +66,13 @@ describe('router (V2-only)', () => {
     expect(root!.redirect).toBe('/v2')
   })
 
-  it('应包含 /v2 路由及其全部 13 个子页面', () => {
+  it('应包含 /v2 路由及其全部子页面', () => {
     const v2 = routes.find(r => r.path === '/v2')
     expect(v2).toBeDefined()
     expect(v2!.redirect).toBe('/v2/session')
     const childPaths = v2!.children!.map(c => c.path)
-    for (const p of ['session', 'users', 'contents', 'orders', 'verifications', 'pages',
-      'announcements', 'feedback', 'ratings', 'courses', 'boards', 'activities', 'audit-logs']) {
+    for (const p of ['session', 'dashboard', 'security', 'users', 'contents', 'orders', 'verifications', 'pages',
+      'announcements', 'feedback', 'ratings', 'courses', 'boards', 'activities', 'audit-logs', 'ai', 'access-policy']) {
       expect(childPaths).toContain(p)
     }
   })

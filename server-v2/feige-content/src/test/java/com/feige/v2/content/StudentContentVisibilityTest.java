@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import com.feige.v2.contracts.access.AccessDecision;
@@ -14,12 +15,17 @@ import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.content.application.CommandContext;
 import com.feige.v2.content.application.ContentCacheKeyFactory.ViewerClass;
 import com.feige.v2.content.application.ContentCommands;
+import com.feige.v2.content.application.ContentApplicationService;
 import com.feige.v2.content.application.ContentDetailView;
 import com.feige.v2.content.application.ContentListItem;
 import com.feige.v2.content.application.OutletProjection;
 import com.feige.v2.content.domain.AccessPurpose;
+import com.feige.v2.content.domain.ContentInteractionAction;
 import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.domain.ShareGrant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -310,6 +316,61 @@ class StudentContentVisibilityTest {
         assertThat(view.body().allowed()).isFalse();
         assertThat(view.body().denial()).isEqualTo(ErrorCode.STUDENT_VERIFICATION_REQUIRED);
         assertThat(view.body().text()).isEqualTo(AccessDecision.MASKED_EXCERPT);
+    }
+
+    @Test
+    @DisplayName("无跨校授权的平台管理员不能审核读取或管理异校内容")
+    void platformRoleAloneDoesNotGrantCrossSchoolModeration() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL);
+        PublicId contentId = world.publishVerifiedAuthorPost(AUTHOR, false,
+                ContentVisibilitySnapshot.Visibility.PUBLIC);
+        ViewerAccess unscopePlatformAdmin = ContentFixtures.viewer(PLATFORM_ADMIN, ActorRole.PLATFORM_ADMIN,
+                ContentFixtures.SCHOOL_B, VerificationStatus.UNVERIFIED, null);
+        var content = world.contents.findById(contentId).orElseThrow();
+
+        assertThat(world.outlets.detail(unscopePlatformAdmin, contentId, AccessPurpose.ADMIN_REVIEW,
+                "跨校审核请求").body().allowed()).isFalse();
+        assertThat(world.accessPolicy.canInteract(unscopePlatformAdmin, content,
+                ContentInteractionAction.MODERATE).allowed()).isFalse();
+    }
+
+    @Test
+    @DisplayName("未授权审核请求不得借审核意图读取异校未发布草稿")
+    void unauthorizedReviewCannotReadDraft() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        world.authors.register(AUTHOR, "草稿作者", ContentFixtures.SCHOOL_A, VerificationStatus.UNVERIFIED);
+        PublicId draft = world.service.publish(new ContentFixtures.CommandFixture(AUTHOR, ActorRole.STUDENT,
+                ContentFixtures.SCHOOL_A, VerificationStatus.UNVERIFIED, null, "draftscope01").context(),
+                new ContentCommands.Publish(ContentType.POST, PublicId.parse(ContentFixtures.BOARD_ID), null,
+                        List.of(), SECRET_TEXT, List.of(), ContentVisibilitySnapshot.Visibility.PUBLIC, false,
+                        null)).contentId();
+        ViewerAccess unauthorized = ContentFixtures.viewer(PLATFORM_ADMIN, ActorRole.PLATFORM_ADMIN,
+                ContentFixtures.SCHOOL_B, VerificationStatus.UNVERIFIED, null);
+
+        assertThat(world.outlets.detail(unauthorized, draft, AccessPurpose.ADMIN_REVIEW,
+                "跨校审核请求").body().allowed()).isFalse();
+    }
+
+    @Test
+    @DisplayName("显式跨校授权的平台管理员可以审核与管理异校内容")
+    void explicitlyScopedPlatformAdminCanModerate() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL);
+        PublicId contentId = world.publishVerifiedAuthorPost(AUTHOR, false,
+                ContentVisibilitySnapshot.Visibility.PUBLIC);
+        ActiveTenant tenant = new ActiveTenant(PLATFORM_ADMIN, ContentFixtures.SCHOOL_B,
+                ContentFixtures.SCHOOL_B, ActorRole.PLATFORM_ADMIN, 1L,
+                Set.of(ActiveTenant.PLATFORM_SCOPE));
+        CommandContext command = new CommandContext(tenant, VerificationStatus.UNVERIFIED, null,
+                IdempotencyKey.of("moderatescope01"), "trace-1");
+        ViewerAccess viewer = command.viewerAccess(1L);
+
+        assertThat(world.outlets.detail(viewer, contentId, AccessPurpose.ADMIN_REVIEW,
+                "跨校审核请求").body().allowed()).isTrue();
+        assertThat(world.service.moderate(command, contentId, ContentApplicationService.Moderation.PIN,
+                "显式授权跨校置顶").contentId()).isEqualTo(contentId);
     }
 
     @Test

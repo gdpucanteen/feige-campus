@@ -72,7 +72,7 @@ describe('服务端能力登记表', () => {
     expect(capabilityGap('POST /api/v2/admin/courses#CSV')).toBeUndefined()
     // 取不到件是独立一条：worker 已装配（AdminExportJobWorker#download），但契约仍然只有
     // POST /admin/exports 一条路由，没有任何取件路由把已完成任务的签名地址交还客户端
-    expect(capabilityNotice('POST /api/v2/admin/exports#downloadUrl') ?? '').toContain('取件')
+    expect(capabilityGap('POST /api/v2/admin/exports#downloadUrl')).toBeUndefined()
     // 旧的"九个取值与 subjectType 零交集"整条早已失效：交付层补了词表翻译，
     // 五个取值今天真能建任务。登记留着就会按住一个做得成的动作。
     expect(capabilityGap('POST /api/v2/admin/exports#resource')).toBeUndefined()

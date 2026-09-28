@@ -15,6 +15,7 @@ const { taro, identity } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    reLaunch: vi.fn(() => Promise.resolve()),
   },
   identity: {
     me: vi.fn(),

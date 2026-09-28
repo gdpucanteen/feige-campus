@@ -56,22 +56,27 @@
  * 幂等：每条消息生成 clientMessageId（UUIDv7），发送失败重试复用同一 ID，服务端按 ID 去重。
  */
 import { computed, onMounted, ref } from 'vue'
-import Taro from '@tarojs/taro'
+import Taro, { usePullDownRefresh } from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { dmMessagesPager, markDmMessageRead, recallDmMessage, sendDmMessage } from '../../services/api/content'
 import type { DmMessage } from '../../services/api/content'
 import { me } from '../../services/api/identity'
 import { errorTextOf, uuidV7, type PagePhase } from '../shared/page-utils'
 
+// The V2 wire contract carries read state in DmReadReceipt. Keep this optional
+// local field only for older cached responses and fixture compatibility.
+type LocalDmMessage = DmMessage & { readAt?: string }
+
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
 const sendError = ref('')
-const messages = ref<DmMessage[]>([])
+const messages = ref<LocalDmMessage[]>([])
 const draft = ref('')
 const sendingId = ref('')
 const selfUserId = ref('')
 const hasEarlier = ref(false)
 const loadingEarlier = ref(false)
+const readMessageIds = new Set<string>()
 
 let pager: ReturnType<typeof dmMessagesPager> | null = null
 
@@ -80,7 +85,7 @@ const conversationId = computed(() => {
   return params?.id ?? ''
 })
 
-function isSelf(message: DmMessage): boolean {
+function isSelf(message: LocalDmMessage): boolean {
   return message.senderUserId === selfUserId.value
 }
 
@@ -134,19 +139,26 @@ async function loadEarlier(): Promise<void> {
  * 否则会话列表的未读角标永不消失。不阻塞主流程，失败静默（下次进入重试）。
  */
 async function markPeerMessagesRead(): Promise<void> {
-  const unread = messages.value.filter((message) => !isSelf(message) && !message.recalled && !message.readAt)
+  const unread = messages.value.filter((message) => (
+    !isSelf(message)
+    && !message.recalled
+    && !readMessageIds.has(message.id)
+    && !message.readAt
+  ))
   if (unread.length === 0) return
   const results = await Promise.allSettled(unread.map((message) => markDmMessageRead(message.id)))
   results.forEach((result, index) => {
     if (result.status === 'fulfilled') {
-      const target = messages.value.find((message) => message.id === unread[index].id)
-      if (target) target.readAt = new Date().toISOString()
+      const messageId = unread[index].id
+      readMessageIds.add(messageId)
+      const target = messages.value.find((message) => message.id === messageId)
+      if (target) target.readAt = result.value.readAt
     }
   })
 }
 
 /** 撤回自己的消息：长按 → 确认 → 服务端撤回（对端按 state 渲染已撤回气泡）。 */
-async function onRecall(message: DmMessage): Promise<void> {
+async function onRecall(message: LocalDmMessage): Promise<void> {
   if (message.recalled || !isSelf(message) || state.value === 'submitting') return
   const confirmed = await Taro.showModal({ title: '撤回消息', content: '确定撤回这条消息吗？' })
   if (!confirmed.confirm) return
@@ -177,6 +189,10 @@ async function handleSend(): Promise<void> {
     sendingId.value = ''
     state.value = 'success'
   } catch (cause) {
+    // 失败保留 sendingId 供原样重试（服务端按 ID 幂等去重）；但用户若已改了内容，
+    // 这条草稿就是"另一条消息"，必须换新 ID——否则弱网下首次发送实际已到达时，
+    // 改写后的第二条会被服务端按旧 ID 去重吞掉。
+    if (draft.value.trim() !== body) sendingId.value = ''
     // 私信准入拒绝的稳定码是 ACCESS_DENIED（§13.3：拒绝统一此码且不回带策略名）
     sendError.value = cause instanceof V2ApiError && cause.code === 'ACCESS_DENIED'
       ? '对方设置了私信权限，无法发送'
@@ -205,6 +221,13 @@ defineExpose({
 
 onMounted(() => {
   void load()
+})
+
+// 下拉刷新：兑现页面横幅"下拉刷新最新消息"的承诺（此前横幅是虚假文案）
+usePullDownRefresh(() => {
+  void load().finally(() => {
+    void Taro.stopPullDownRefresh()
+  })
 })
 </script>
 
@@ -239,7 +262,13 @@ onMounted(() => {
     font-size: 24rpx;
     padding: 8rpx 0;
   }
-  &__composer { display: flex; gap: 16rpx; padding: 24rpx; background: #fff; }
+  // 底部输入区固定贴底：全面屏被 Home Indicator 遮挡，用安全区补底（不支持 env 的旧环境回退原值）
+  &__composer {
+    display: flex; gap: 16rpx; background: #fff;
+    padding: 24rpx;
+    padding-bottom: calc(24rpx + constant(safe-area-inset-bottom));
+    padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
+  }
   &__input {
     flex: 1; height: 76rpx; padding: 0 24rpx;
     border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;

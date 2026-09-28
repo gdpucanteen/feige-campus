@@ -38,6 +38,11 @@ public final class UnconfiguredVerificationEvidenceAdapter implements Verificati
     }
 
     @Override
+    public SignedEvidenceUrl reissueUpload(String evidenceRef, PublicId actorId, Instant now, Duration uploadWindow) {
+        throw refuse("reissueUpload");
+    }
+
+    @Override
     public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
         throw refuse("seal");
     }

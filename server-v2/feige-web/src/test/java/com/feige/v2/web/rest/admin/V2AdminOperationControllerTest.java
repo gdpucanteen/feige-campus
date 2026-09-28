@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -124,11 +125,16 @@ class V2AdminOperationControllerTest {
     }
 
     @Test
-    @DisplayName("POST /feedback（IN_PROGRESS）：受理反馈工单，租户谓词来自服务端上下文")
+    @DisplayName("POST /feedback（IN_PROGRESS）：受理反馈工单，reply 随动作落库并在回执回显")
     void handlesFeedback() throws Exception {
+        // 复现测试（V36 之前）：reply 被 @NotBlank 校验后直接丢弃，回执里永远没有 reply。
+        // 现在受理动作必须把 reply 带进服务并原样回显。
         FeedbackTicket ticket = FeedbackTicket.open(FEEDBACK_ID, V2AdminEndpointHarness.TENANT_A,
-                V2AdminEndpointHarness.STUDENT, "BUG", "小程序无法登录", null, V2AdminEndpointHarness.T0);
-        when(operations.startHandlingFeedback(any(), any())).thenReturn(ticket);
+                V2AdminEndpointHarness.STUDENT, "BUG", "小程序无法登录", null, V2AdminEndpointHarness.T0)
+                .startHandling(V2AdminEndpointHarness.ADMIN, V2AdminEndpointHarness.T0.plusSeconds(60),
+                        "已复现，排期修复");
+        when(operations.startHandlingFeedback(any(), any(), org.mockito.ArgumentMatchers.eq("已复现，排期修复")))
+                .thenReturn(ticket);
 
         mvc.perform(post("/api/v2/admin/feedback")
                         .header("Authorization", "Bearer admin-token")
@@ -137,7 +143,9 @@ class V2AdminOperationControllerTest {
                                 + "\",\"reply\":\"已复现，排期修复\",\"state\":\"IN_PROGRESS\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(FEEDBACK_ID.value()))
-                .andExpect(jsonPath("$.state").value("OPEN"));
+                .andExpect(jsonPath("$.state").value("HANDLING"))
+                .andExpect(jsonPath("$.reply").value("已复现，排期修复"))
+                .andExpect(jsonPath("$.repliedAt").value("2026-03-01T00:01:00Z"));
     }
 
     @Test
@@ -416,7 +424,7 @@ class V2AdminOperationControllerTest {
     @Test
     @DisplayName("跨租户拒绝：处置他校反馈工单 → 服务内 requireSameTenant 抛 TENANT_MISMATCH 403")
     void crossTenantFeedbackIsDenied() throws Exception {
-        when(operations.startHandlingFeedback(any(), any()))
+        when(operations.startHandlingFeedback(any(), any(), any()))
                 .thenThrow(ErrorCode.TENANT_MISMATCH.of("反馈工单不属于当前学校"));
 
         mvc.perform(post("/api/v2/admin/feedback")
@@ -437,6 +445,164 @@ class V2AdminOperationControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
         verifyNoInteractions(operations);
+    }
+
+    // ------------------------------------------------------------------ 页面草稿
+
+    private static final String DRAFT_SCHEMA = "home-draft-schema-v1";
+
+    /** 草稿快照替身：模板头 version 随 revision 一起推进（与 withHeadRevision 的真实推进一致）。 */
+    private static PagePublisher.DraftSnapshot draftSnapshot(int revision) {
+        com.feige.v2.platform.operation.PageModel.Template template =
+                com.feige.v2.platform.operation.PageModel.Template.create(TEMPLATE_ID,
+                        V2AdminEndpointHarness.TENANT_A, "home", "首页", V2AdminEndpointHarness.T0);
+        for (int i = 1; i < revision; i++) {
+            template = template.withHeadRevision(i, V2AdminEndpointHarness.T0);
+        }
+        com.feige.v2.platform.operation.PageModel.Revision head =
+                new com.feige.v2.platform.operation.PageModel.Revision(PublicId.random(),
+                        V2AdminEndpointHarness.TENANT_A, TEMPLATE_ID, revision, DRAFT_SCHEMA, "checksum-" + revision,
+                        V2AdminEndpointHarness.ADMIN, V2AdminEndpointHarness.T0);
+        return new PagePublisher.DraftSnapshot(template, head);
+    }
+
+    @Test
+    @DisplayName("POST /pages/drafts：模板 + 第 1 个修订一并落库，返回 revision=1 的 DRAFT")
+    void createsPageDraft() throws Exception {
+        when(pages.createDraft(any(), any(), any(), any())).thenReturn(draftSnapshot(1));
+
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-20260301-a1b2c3d4")
+                        .contentType("application/json")
+                        .content("{\"slug\":\"home\",\"name\":\"首页\",\"schema\":\"" + DRAFT_SCHEMA + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()))
+                .andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.state").value("DRAFT"))
+                .andExpect(jsonPath("$.schema").value(DRAFT_SCHEMA))
+                .andExpect(jsonPath("$.version").value(1));
+
+        ArgumentCaptor<ActiveTenant> admin = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(pages).createDraft(admin.capture(), eq("home"), eq("首页"), eq(DRAFT_SCHEMA));
+        assertThat(admin.getValue().tenantId()).isEqualTo(V2AdminEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("POST /pages/drafts：slug 同校唯一，重复 409")
+    void duplicateDraftSlugConflicts() throws Exception {
+        when(pages.createDraft(any(), any(), any(), any()))
+                .thenThrow(ErrorCode.CONFLICT.of("页面 slug 已存在: home"));
+
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-20260301-a1b2c3d4")
+                        .contentType("application/json")
+                        .content("{\"slug\":\"home\",\"schema\":\"" + DRAFT_SCHEMA + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
+    @Test
+    @DisplayName("POST/PUT drafts：schema 超过 256KB 在交付层 400，不进领域")
+    void oversizeSchemaIsRejected() throws Exception {
+        String oversize = "\"" + "x".repeat(256 * 1024 + 1) + "\"";
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-20260301-a1b2c3d4")
+                        .contentType("application/json")
+                        .content("{\"slug\":\"big\",\"schema\":" + oversize + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(put("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-20260301-a1b2c3d4")
+                        .contentType("application/json")
+                        .content("{\"schema\":" + oversize + ",\"expectedVersion\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(pages);
+    }
+
+    @Test
+    @DisplayName("POST/PUT drafts：契约 required 的 Idempotency-Key 缺失一律 400，写请求不进领域")
+    void draftWritesRequireIdempotencyKey() throws Exception {
+        mvc.perform(post("/api/v2/admin/pages/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"slug\":\"home\",\"schema\":\"" + DRAFT_SCHEMA + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(put("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"schema\":\"" + DRAFT_SCHEMA + "\",\"expectedVersion\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(pages);
+    }
+
+    @Test
+    @DisplayName("PUT /pages/{pageId}/drafts：expectedVersion 过乐观锁进用例，返回下一格修订号")
+    void appendsPageDraftRevision() throws Exception {
+        when(pages.appendDraft(any(), any(), any(), org.mockito.ArgumentMatchers.eq(1L)))
+                .thenReturn(draftSnapshot(2));
+
+        mvc.perform(put("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-20260301-b2c3d4e5")
+                        .contentType("application/json")
+                        .content("{\"schema\":\"" + DRAFT_SCHEMA + "\",\"expectedVersion\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pageId").value(TEMPLATE_ID.value()))
+                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.state").value("DRAFT"));
+
+        ArgumentCaptor<PublicId> pageId = ArgumentCaptor.forClass(PublicId.class);
+        verify(pages).appendDraft(any(), pageId.capture(), eq(DRAFT_SCHEMA), eq(1L));
+        assertThat(pageId.getValue()).isEqualTo(TEMPLATE_ID);
+    }
+
+    @Test
+    @DisplayName("PUT /pages/{pageId}/drafts：缺 expectedVersion 400（乐观锁版本是追加的必填事实）")
+    void appendWithoutExpectedVersionIsRejected() throws Exception {
+        mvc.perform(put("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "draft-20260301-b2c3d4e5")
+                        .contentType("application/json")
+                        .content("{\"schema\":\"" + DRAFT_SCHEMA + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(pages);
+    }
+
+    @Test
+    @DisplayName("GET /pages/{pageId}/drafts：读 head 草稿；没有修订 404")
+    void readsHeadDraft() throws Exception {
+        when(pages.headDraft(any(), any())).thenReturn(draftSnapshot(2));
+        mvc.perform(get("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.schema").value(DRAFT_SCHEMA));
+
+        when(pages.headDraft(any(), any()))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("页面还没有草稿修订"));
+        mvc.perform(get("/api/v2/admin/pages/{pageId}/drafts", TEMPLATE_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("GET /pages/{pageId}/drafts：路径 ID 非 UUIDv7 → 400，不进领域")
+    void draftRejectsMalformedPageId() throws Exception {
+        mvc.perform(get("/api/v2/admin/pages/{pageId}/drafts", "00000000-0000-0000-0000-000000000000")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(pages);
     }
 
     // ------------------------------------------------------------------ 假仓储
@@ -460,6 +626,12 @@ class V2AdminOperationControllerTest {
         public java.util.Optional<com.feige.v2.platform.operation.Board> findByCode(long tenantId, String code) {
             return java.util.Optional.ofNullable(byCode.get(tenantId + "/" + code));
         }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<com.feige.v2.platform.operation.Board> listActive(
+                long tenantId, PublicId cursor, int limit) {
+            throw new UnsupportedOperationException("管理端写路径用例不消费用户侧列表");
+        }
     }
 
     /** 活动仓储替身：只保留插入与计数。 */
@@ -482,6 +654,12 @@ class V2AdminOperationControllerTest {
         @Override
         public long countSignedUp(PublicId activityId) {
             return 0L;
+        }
+
+        @Override
+        public com.feige.v2.kernel.pagination.CursorPage<com.feige.v2.platform.operation.Activity> listVisible(
+                long tenantId, PublicId cursor, int limit) {
+            throw new UnsupportedOperationException("管理端写路径用例不消费用户侧列表");
         }
     }
 }

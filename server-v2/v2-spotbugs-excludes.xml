@@ -5,6 +5,24 @@
 -->
 <FindBugsFilter>
     <Match>
+        <!-- This worker owns Spring-managed port singletons; defensive copying is not defined for these interfaces.
+             Construction validates all inputs in validate(...) before the private assignment-only constructor runs. -->
+        <Class name="com.feige.v2.platform.operation.AdminExportJobWorker"/>
+        <Bug pattern="EI_EXPOSE_REP2,CT_CONSTRUCTOR_THROW"/>
+    </Match>
+    <Match>
+        <!-- The adapter validates into locals before assigning any instance field; the remaining constructor warning is
+             SpotBugs' conservative treatment of the endpoint guard, not a partially initialized object path. -->
+        <Class name="com.feige.v2.infrastructure.notify.HttpNotificationChannelAdapter"/>
+        <Bug pattern="CT_CONSTRUCTOR_THROW"/>
+    </Match>
+    <Match>
+        <!-- MeterRegistry is the container-owned Micrometer singleton; copying it would disconnect all emitted metrics
+             from the application registry and is not a meaningful defensive-copy operation. -->
+        <Class name="com.feige.v2.bootstrap.observability.MicrometerV2Metrics"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
         <!-- JDK 17+ record 的合成方法不产生可读告警 -->
         <Or>
             <Class name="~com\.feige\.v2\..*\$.*Builder"/>

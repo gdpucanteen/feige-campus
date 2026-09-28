@@ -97,6 +97,74 @@ class MediaApplicationTest {
     }
 
     @Test
+    @DisplayName("直传登记只签发绑定预期对象 key 的 PUT 地址")
+    void prepareUploadSignsBoundPutUrl() {
+        String checksum = MediaApplicationService.sha256Hex(jpeg(18));
+
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        27L, checksum));
+
+        assertThat(prepared.mediaId()).isNotNull();
+        assertThat(prepared.uploadUrl().url()).contains(repository.rows.get(prepared.mediaId()).objectKey());
+        assertThat(prepared.uploadUrl().expiresAt()).isAfter(clock.now());
+        assertThat(prepared.expectedSha256()).isEqualTo(checksum);
+        assertThat(repository.rows).containsKey(prepared.mediaId());
+        assertThat(repository.rows.get(prepared.mediaId()).moderationState())
+                .isEqualTo(MediaObject.PENDING_UPLOAD);
+    }
+
+    @Test
+    @DisplayName("直传完成前对象不存在时拒绝，不能把未上传媒体变成可发布记录")
+    void completeUploadRequiresObjectInStorage() {
+        String checksum = MediaApplicationService.sha256Hex(jpeg(18));
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        27L, checksum));
+
+        assertThatThrownBy(() -> service.completeUpload(tenant, prepared.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("直传完成以真实字节校验并解除隔离")
+    void completeUploadVerifiesAndReleasesCleanObject() {
+        byte[] payload = jpeg(18);
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        payload.length, MediaApplicationService.sha256Hex(payload)));
+        String objectKey = repository.rows.get(prepared.mediaId()).objectKey();
+        storage.blobs.put(objectKey, payload.clone());
+
+        MediaApplicationService.MediaUploadReceipt receipt = service.completeUpload(tenant, prepared.mediaId());
+
+        assertThat(receipt.distributable()).isFalse();
+        assertThat(receipt.quarantined()).isFalse();
+        assertThat(receipt.moderationState()).isEqualTo(MediaObject.PENDING);
+        assertThat(repository.rows.get(prepared.mediaId()).quarantine()).isFalse();
+    }
+
+    @Test
+    @DisplayName("直传完成哈希不一致时拒绝并保持隔离")
+    void completeUploadRejectsChecksumMismatch() {
+        byte[] declared = jpeg(18);
+        byte[] uploaded = jpeg(18, 9);
+        MediaApplicationService.UploadPreparation prepared = service.prepareUpload(tenant,
+                new MediaApplicationService.MediaUploadPreparation(owner, "photo.jpg", "image/jpeg",
+                        declared.length, MediaApplicationService.sha256Hex(declared)));
+        storage.blobs.put(repository.rows.get(prepared.mediaId()).objectKey(), uploaded);
+
+        assertThatThrownBy(() -> service.completeUpload(tenant, prepared.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.MEDIA_REJECTED);
+        assertThat(repository.rows.get(prepared.mediaId()).quarantine()).isTrue();
+        assertThat(repository.rows.get(prepared.mediaId()).moderationState()).isEqualTo(MediaObject.REJECTED);
+    }
+
+    @Test
     @DisplayName("伪装扩展名被魔数拦下：MEDIA_REJECTED")
     void rejectsDisguisedExecutable() {
         assertThatThrownBy(() -> upload(disguisedExecutable(), "avatar.jpg", "image/jpeg"))
@@ -184,6 +252,20 @@ class MediaApplicationTest {
     }
 
     @Test
+    @DisplayName("上传者必须是当前安全租户操作者，不能冒用其他账号")
+    void rejectsUploadForDifferentOwner() {
+        PublicId forgedOwner = V2PlatformTestFakes.id();
+        assertThatThrownBy(() -> service.upload(tenant,
+                new MediaApplicationService.MediaUploadCommand(forgedOwner, "a.jpg", "image/jpeg",
+                        jpeg(4), "t")))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(storage.blobs).isEmpty();
+        assertThat(repository.rows).isEmpty();
+    }
+
+    @Test
     @DisplayName("病毒扫描：命中即隔离并拒绝；引擎不可用按未完成处理，不放行")
     void virusScanGate() {
         scanner.verdict = com.feige.v2.platform.port.VirusScanGateway.Verdict.INFECTED;
@@ -237,6 +319,22 @@ class MediaApplicationTest {
                 .isInstanceOf(V2Exception.class)
                 .extracting(error -> ((V2Exception) error).errorCode())
                 .isEqualTo(ErrorCode.CONTENT_DELETED);
+    }
+
+    @Test
+    @DisplayName("签名下载在应用服务层拒绝跨租户读取")
+    void signedUrlRejectsForeignTenantAtServiceBoundary() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(12), "foreign.jpg", "image/jpeg");
+        service.applyModerationResult(receipt.mediaId(), true);
+        ViewerAccess foreignTenantViewer = new ViewerAccess(owner, ActorRole.STUDENT,
+                V2PlatformTestFakes.SCHOOL_B, com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
+                V2PlatformTestFakes.SCHOOL_B, 7L);
+
+        assertThatThrownBy(() -> service.issueDownloadUrl(receipt.mediaId(), foreignTenantViewer))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+        assertThat(storage.issued).isEmpty();
     }
 
     @Test
@@ -308,6 +406,23 @@ class MediaApplicationTest {
         assertThat(repository.rows).isEmpty();
         MediaApplicationService.MediaUploadReceipt afterPurge = upload(payload, "four.jpg", "image/jpeg");
         assertThat(afterPurge.reused()).as("回收期过后可以重新登记").isFalse();
+    }
+
+    @Test
+    @DisplayName("不同用户上传相同字节不能复用前一位用户的媒体 ID")
+    void dedupeDoesNotDiscloseOtherOwnersMedia() {
+        byte[] payload = jpeg(18);
+        MediaApplicationService.MediaUploadReceipt first = upload(payload, "original.jpg", "image/jpeg");
+        ActiveTenant secondUser = new ActiveTenant(otherOwner, V2PlatformTestFakes.SCHOOL_A,
+                V2PlatformTestFakes.SCHOOL_A, ActorRole.STUDENT, 1L, java.util.Set.of());
+
+        assertThatThrownBy(() -> service.upload(secondUser,
+                new MediaApplicationService.MediaUploadCommand(otherOwner, "copy.jpg", "image/jpeg",
+                        payload, "t")))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+        assertThat(repository.rows).containsOnlyKeys(first.mediaId());
     }
 
     @Test
@@ -453,6 +568,26 @@ class MediaApplicationTest {
             byte[] payload = blobs.get(objectKey);
             return payload == null ? Optional.empty()
                     : Optional.of(new MediaMetadata(payload.length, "application/octet-stream", "etag"));
+        }
+
+        @Override
+        public SignedUrl signPut(String objectKey, Instant expiresAt) {
+            SignedUrl url = new SignedUrl("https://cdn/upload/" + objectKey + "?e=" + expiresAt.getEpochSecond(),
+                    expiresAt, "", "sig-put");
+            issued.add(url);
+            return url;
+        }
+
+        @Override
+        public byte[] readAll(String objectKey, long maxBytes) {
+            byte[] payload = blobs.get(objectKey);
+            if (payload == null) {
+                return new byte[0];
+            }
+            if (payload.length > maxBytes) {
+                throw new IllegalStateException("too large");
+            }
+            return payload.clone();
         }
     }
 

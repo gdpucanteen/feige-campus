@@ -25,8 +25,9 @@ test('P0 gate runs every required check and passes when all checks pass', () => 
 
   assert.equal(result.exitCode, 0)
   assert.deepEqual(calls, DEFAULT_GATES.map((gate) => gate.name))
-  assert.deepEqual(DEFAULT_GATES.at(-1).args.slice(2), ['-pl', 'feige-web', '-am', '-DskipTests', 'compile'])
+  assert.deepEqual(DEFAULT_GATES.at(-1).args.slice(2), ['-pl', 'feige-bootstrap', '-am', '-DskipTests', 'compile'])
   assert.equal(DEFAULT_GATES.at(-1).args[0], '-s')
+  assert.match(DEFAULT_GATES.at(-1).cwd, /server-v2(?:[\\/]|$)/)
   for (const gate of DEFAULT_GATES) {
     assert.ok(logger.lines.some((line) => line.includes(gate.name)), `missing output for ${gate.name}`)
   }

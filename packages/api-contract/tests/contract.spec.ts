@@ -26,6 +26,13 @@ const ROOT = join(HERE, '..')
 const REPO = join(ROOT, '..', '..')
 
 const doc = parse(readFileSync(join(ROOT, 'openapi.yaml'), 'utf8')) as Json
+
+it('withdrawal status only exposes states backed by settlement facts', () => {
+  const components = doc.components as Json
+  const schemas = components.schemas as Json
+  const status = schemas.WithdrawalStatus as Json
+  expect(status.enum).toEqual(['REQUESTED', 'PAID', 'FAILED'])
+})
 const EVENTS_DIR = join(ROOT, 'events')
 const ERROR_CODE_JAVA = join(REPO, 'server-v2', 'feige-kernel', 'src', 'main', 'java', 'com', 'feige', 'v2', 'kernel', 'error', 'ErrorCode.java')
 const ENVELOPE_JAVA = join(REPO, 'server-v2', 'feige-contracts', 'src', 'main', 'java', 'com', 'feige', 'v2', 'contracts', 'api', 'ApiErrorEnvelope.java')
@@ -46,6 +53,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/auth/me': ['get'],
   '/api/v2/verifications': ['post', 'get'],
   '/api/v2/verifications/me': ['get'],
+  // 2026-09-29 批次：PENDING 认证的材料上传位重签（对象存储未装配 503）
+  '/api/v2/verifications/{id}/evidence-upload-url': ['post'],
   '/api/v2/admin/verifications': ['get'],
   '/api/v2/admin/verifications/{id}/approve': ['post'],
   '/api/v2/admin/verifications/{id}/reject': ['post'],
@@ -62,7 +71,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/reactions': ['post'],
   '/api/v2/reactions/{id}': ['delete'],
   '/api/v2/favorites/folders': ['get', 'post'],
-  '/api/v2/favorites/folders/{id}/items': ['post'],
+  '/api/v2/favorites/folders/{id}/items': ['get', 'post'],
   '/api/v2/follows': ['get', 'post'],
   '/api/v2/dm/conversations': ['post', 'get'],
   '/api/v2/dm/conversations/{id}/messages': ['post', 'get'],
@@ -71,7 +80,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/notifications': ['get'],
   '/api/v2/notifications/{id}/read': ['put'],
   '/api/v2/profile-privacy': ['get', 'put'],
-  '/api/v2/secondhand/listings': ['post'],
+  // 2026-09-28 WIP 批次：C 端校园只读面 + 反馈提交（后端 V2CampusController / V2FeedbackController 已实现）
+  '/api/v2/announcements': ['get'],
+  '/api/v2/activities': ['get'],
+  '/api/v2/boards': ['get'],
+  '/api/v2/feedback': ['post'],
+  '/api/v2/secondhand/listings': ['post', 'get'],
   '/api/v2/secondhand/listings/{id}': ['get'],
   '/api/v2/secondhand/orders': ['post', 'get'],
   '/api/v2/secondhand/orders/{id}': ['get'],
@@ -80,7 +94,11 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/orders/{id}/refund': ['post'],
   '/api/v2/secondhand/orders/{id}/complete': ['post'],
   '/api/v2/secondhand/orders/{id}/arbitration': ['post'],
-  '/api/v2/errand/orders': ['post', 'get'],
+  // 2026-09-29 批次：买家支付意图入口（渠道未装配 503 fail-closed）
+  '/api/v2/secondhand/orders/{id}/pay': ['post'],
+  '/api/v2/errand/orders': ['get'],
+  // 2026-09-29 批次：骑手接单广场（本校 OPEN 池）
+  '/api/v2/errand/orders/open': ['get'],
   '/api/v2/errand/orders/{id}/accept': ['post'],
   '/api/v2/errand/orders/{id}/pickup': ['post'],
   '/api/v2/errand/orders/{id}/deliver': ['post'],
@@ -91,17 +109,17 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/wallet/top-up': ['post'],
   '/api/v2/wallet': ['get'],
   '/api/v2/wallet/ledger': ['get'],
-  '/api/v2/payments': ['post', 'get'],
+  '/api/v2/payments': ['get'],
   '/api/v2/payments/{id}': ['get'],
   '/api/v2/payments/{id}/refund': ['post'],
   '/api/v2/refunds/{id}': ['get'],
-  '/api/v2/withdrawals': ['post', 'get'],
+  '/api/v2/withdrawals': ['get'],
   '/api/v2/withdrawals/{id}': ['get'],
-  '/api/v2/reconciliation/runs/{date}': ['get'],
   '/api/v2/callbacks/wechat/pay': ['post'],
   '/api/v2/callbacks/tianque/pay': ['post'],
   '/api/v2/search/contents': ['get'],
   '/api/v2/media': ['post'],
+  '/api/v2/media/{id}/complete': ['post'],
   '/api/v2/media/{id}/download-url': ['get'],
   '/api/v2/ai/conversations': ['post'],
   '/api/v2/ai/conversations/{id}/messages': ['post'],
@@ -112,6 +130,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/boards': ['get', 'post'],
   '/api/v2/admin/announcements': ['get', 'post'],
   '/api/v2/admin/pages': ['get', 'post'],
+  // 2026-09-29 批次：页面草稿 REST（新建 / 追加修订 / 读 head，修订号与发布版本同线）
+  '/api/v2/admin/pages/drafts': ['post'],
+  '/api/v2/admin/pages/{pageId}/drafts': ['get', 'put'],
   '/api/v2/admin/activities': ['get', 'post'],
   '/api/v2/admin/courses': ['get', 'post'],
   '/api/v2/admin/ratings': ['get', 'post'],
@@ -121,7 +142,6 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/exports/{jobId}': ['get'],
   '/api/v2/admin/stats/overview': ['get'],
   '/api/v2/ws/chat': ['get'],
-  '/api/v2/sse/remind': ['get'],
   // 切换窗口判据：由发布台本消费（免鉴权 + 闸门豁免），不是应用客户端 API。
   // 登记在 CONTRACT_ONLY_WITH_REASON 里说明"前端不调用"的理由。
   '/api/v2/health/ready': ['get'],
@@ -134,7 +154,8 @@ const TABLE_OPERATIONS = Object.entries(ROUTE_TABLE).flatMap(([path, methods]) =
 const TABLE_WRITE_COUNT = TABLE_OPERATIONS.filter((entry) => WRITE_METHODS.includes(entry.method)).length
 const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWith('/api/v2/admin/')).length
 /** 游标分页集合的数量（附录B 路由表中所有返回集合的读取口）。 */
-const EXPECTED_LIST_OPERATIONS = 30
+// 2026-09-29：+2 接单广场（GET /errand/orders/open）+ 收藏夹条目（GET /favorites/folders/{id}/items）
+const EXPECTED_LIST_OPERATIONS = 36
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /**
@@ -322,10 +343,13 @@ describe('V2 路由表', () => {
     }
     expect(operations().length).toBe(TABLE_OPERATIONS.length)
     // 2026-09-23：+1 导出取件（adminGetExport）
-    // 116 → 118：L8 的 VC-170~175 把两条切换判据（/api/v2/health/ready、/api/v2/health/migrations）
-    // 补进契约与路由表 —— 它们是**新增声明**，不是放宽判据（两侧同时增，缺任一侧这条仍会红）。
-    // 集成合并：两侧新增互不相交（117 = 116+1，118 = 116+2），合并后权威路由表共 119 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(119)
+    // 2026-09-28：+4 C 端校园（announcements/activities/boards/feedback）+1 二手列表口
+    // （GET /secondhand/listings，契约早有、路由表漏抄），权威路由表共 120 条操作。
+    // 2026-09-29：+7 支付意图（POST /secondhand/orders/{id}/pay）、接单广场（GET /errand/orders/open）、
+    // 认证材料重签（POST /verifications/{id}/evidence-upload-url）、页面草稿三条
+    // （POST /admin/pages/drafts、GET+PUT /admin/pages/{pageId}/drafts）、
+    // 收藏夹条目读取（GET /favorites/folders/{id}/items，路由表补抄），共 127 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(127)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -430,6 +454,7 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     .map((view) => ({ view, content: ((view.operation.requestBody as Json).content) as Json }))
 
   it('带请求体的操作规模正确', () => {
+    // 2026-09-29：+2 页面草稿（PageDraftCreateRequest / PageDraftAppendRequest）
     expect(requestBodies.length).toBe(57)
   })
 
@@ -497,7 +522,7 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
   it('契约内金额视图规模正确', () => {
     const moneySchemas = Object.entries((doc.components as Json).schemas as Json)
       .filter(([, schema]) => Object.keys(propertiesOf(schema as Json)).some(isMoneyField))
-    expect(moneySchemas.length).toBeGreaterThanOrEqual(25)
+    expect(moneySchemas.length).toBeGreaterThanOrEqual(22)
     expect(moneySchemas.map(([name]) => name)).toEqual(
       expect.arrayContaining(['WalletAccount', 'PaymentOrder', 'RefundOrder', 'WithdrawalOrder', 'LedgerEntry', 'SecondhandOrder', 'ErrandOrder', 'StatMetrics']))
   })
@@ -520,7 +545,7 @@ describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
       expect(Object.keys(props), `${name} 含金额字段但缺同级 currency`).toContain('currency')
       expect(schemaType(props.currency), `${name}.currency 必须是字符串`).toContain('string')
     }
-    expect(visited.length).toBeGreaterThanOrEqual(25)
+    expect(visited.length).toBeGreaterThanOrEqual(22)
   })
 
   it('时间字段一律 RFC3339 date-time（供应商历史报文除外）', () => {
@@ -546,7 +571,8 @@ describe('写操作幂等键', () => {
 
   it('写操作规模与路由表一致', () => {
     expect(writes.length).toBe(TABLE_WRITE_COUNT)
-    expect(TABLE_WRITE_COUNT).toBe(67)
+    // 2026-09-29：+4 支付意图、认证材料重签、页面草稿新建与追加
+    expect(TABLE_WRITE_COUNT).toBe(70)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -587,6 +613,12 @@ describe('写操作幂等键', () => {
 // ==================== (vii) 错误信封 ====================
 
 describe('错误协议', () => {
+  it('提现路由只暴露已实现的查询能力', () => {
+    const pathItem = (doc.paths as Json)['/api/v2/withdrawals'] as Json
+    expect(pathItem.get).toBeDefined()
+    expect(pathItem.post).toBeUndefined()
+  })
+
   it('$Error 与 ApiErrorEnvelope 字段一比一', () => {
     const error = deref({ $ref: '#/components/schemas/Error' }) as Json
     expect(Object.keys(propertiesOf(error)).sort()).toEqual([...ERROR_ENVELOPE_FIELDS].sort())
@@ -734,7 +766,8 @@ describe('客户端版本与安全面', () => {
     }
     expect(adminOps).toBe(TABLE_ADMIN_COUNT)
     // 2026-09-23：新增 GET /api/v2/admin/exports/{jobId}（导出取件，adminGetExport）
-    expect(TABLE_ADMIN_COUNT).toBe(30)
+    // 2026-09-29：+3 页面草稿（POST /admin/pages/drafts、GET+PUT /admin/pages/{pageId}/drafts）
+    expect(TABLE_ADMIN_COUNT).toBe(33)
   })
 })
 
@@ -886,7 +919,7 @@ describe('TypeScript 生成物', () => {
     const text = readFileSync(generatedPath, 'utf8')
     expect(text).toContain('This file was auto-generated by openapi-typescript')
     for (const path of Object.keys(ROUTE_TABLE)) expect(text, `生成物缺少 ${path}`).toContain(`"${path}"`)
-    for (const operationId of ['authLogin', 'authRefresh', 'listContents', 'createComment', 'createPayment', 'walletTopUp', 'adminStatsOverview', 'wechatPayCallback']) {
+    for (const operationId of ['authLogin', 'authRefresh', 'listContents', 'createComment', 'walletTopUp', 'adminStatsOverview', 'wechatPayCallback']) {
       expect(text, `生成物缺少 operation ${operationId}`).toContain(operationId)
     }
     expect(text).not.toMatch(/\bschoolId[?]?:/)

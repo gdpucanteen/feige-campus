@@ -127,7 +127,7 @@ public class V2FollowController {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
         return new ViewerAccess(actor.actorId(), actor.role(), actor.tenantId(), snapshot.status(),
-                snapshot.verificationSchoolId(), snapshot.policyVersion());
+                snapshot.verificationSchoolId(), snapshot.policyVersion(), actor.viewScope());
     }
 
     private static FollowView toView(FollowApplicationService.FollowEntry entry) {

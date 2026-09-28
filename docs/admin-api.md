@@ -1,5 +1,7 @@
 # 管理端接口清单
 
+> **历史归档（V2-only）**：本文描述旧应用的 `/v1/admin/**` 接口，不代表当前管理端 API。V2 唯一契约以 [`../packages/api-contract/openapi.yaml`](../packages/api-contract/openapi.yaml) 为准；禁止将本文中的旧路由用于新代码、测试或发布检查。
+
 > 适用版本：以当前工作树为准（2026-09-14 编写，2026-09-16 增补：话题运营 AdminTopicController、版主任免 AdminPlateModeratorController、用户官方标识与信用分相关说明；历史基线为 `9a4a04d`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 25 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 6 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
 >
 > 相关文档：[发布与回滚手册](./operations/RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./operations/KNOWN-ISSUES-AND-OPS.md) · [审计报告索引](./README.md)

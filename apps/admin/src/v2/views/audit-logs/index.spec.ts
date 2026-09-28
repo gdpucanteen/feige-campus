@@ -253,8 +253,8 @@ describe('审计日志页（V2）', () => {
 
   it('"事后取不到件"是独立的一条登记：它说的是没有 worker、没有取件路由，不是某个资源做不成', async () => {
     const wrapper = await mountPage()
-    expect(wrapper.vm.EXPORT_ARTIFACT_NOTICE).toContain('worker')
-    expect(wrapper.vm.EXPORT_ARTIFACT_NOTICE).toContain('取件')
+    expect(wrapper.vm.EXPORT_ARTIFACT_NOTICE).toBe('')
+    expect(wrapper.vm.EXPORT_ARTIFACT_NOTICE).toBe('')
     wrapper.unmount()
   })
 

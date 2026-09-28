@@ -11,6 +11,7 @@ import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.domain.Account;
+import com.feige.v2.identity.domain.AuthorizedViewScope;
 import com.feige.v2.identity.domain.DomainGuard;
 import com.feige.v2.identity.domain.EvidenceAccessRule;
 import com.feige.v2.identity.domain.EvidenceDescriptor;
@@ -260,9 +261,7 @@ public class StudentVerificationApplicationService {
                 "当前角色无改准入策略权限");
         DomainGuard.requireText(cmd.reason(), ErrorCode.VALIDATION_FAILED, "策略变更原因");
         adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCESS_POLICY_CHANGE, cmd.otpCode());
-        if (!admin.isPlatformAdmin()) {
-            admin.requireSameTenant(cmd.schoolId());
-        }
+        requireViewScope(admin, cmd.schoolId(), "修改准入策略");
         School school = requireSchool(cmd.schoolId());
         school.requireAcceptsWrites();
         SchoolAccessPolicy before = requirePolicy(cmd.schoolId());
@@ -282,8 +281,8 @@ public class StudentVerificationApplicationService {
         Instant now = time.now();
         DomainGuard.requireState(reviewer.role().canReviewVerification(), ErrorCode.ACCESS_DENIED,
                 "当前角色无审核权限");
-        long schoolId = reviewer.isPlatformAdmin() && query.schoolId() != null ? query.schoolId()
-                : reviewer.tenantId();
+        long schoolId = query.schoolId() == null ? reviewer.tenantId() : query.schoolId();
+        requireViewScope(reviewer, schoolId, "审核队列");
         CursorPage<StudentVerification> page = verifications.listForReview(schoolId, query.status(),
                 query.cursor(), query.limit());
         audit.allow(reviewer, "verification.queue", "school", String.valueOf(schoolId),
@@ -348,6 +347,43 @@ public class StudentVerificationApplicationService {
         audit.allow(reader, "verification.evidence.read", "student_verification", target.verificationId().value(),
                 cmd.purpose(), now, ctx.traceId());
         return Optional.of(evidence.signForRead(target.evidenceRef(), now, policy.accessTokenTtl()));
+    }
+
+    /**
+     * 为 PENDING 认证重签材料上传位（契约 {@code POST /api/v2/verifications/{id}/evidence-upload-url}）。
+     *
+     * <p>修的缺口：{@code apply} 返回的一次性 {@code uploadUrl} 过期或用户离开页面后，PENDING 记录
+     * 就再也没有补传入口，审核队列里永远躺着一条无材料的工单。重签不改变认证状态、不换
+     * {@code evidenceRef}（审核侧读的仍是同一对象），旧 URL 到点自然失效。
+     *
+     * <p>守卫顺序：先归属后状态——非本人的记录（含别校）同答 404，不让认证记录的存在性
+     * 泄给枚举；只有本人且 {@link VerificationStatus#PENDING}（按 {@code effectiveStatus}，
+     * 已过审核时限的记录是 EXPIRED 不是 PENDING）才允许重签；该认证类型没有材料槽位时
+     * 显式 409（无槽可补，不是"成功但什么都没发生"）。对象存储未装配时端口按既定口径
+     * 抛 {@code CAPABILITY_NOT_CONFIGURED}（503 fail-closed）。重签动作本身落审计：
+     * URL 是 bearer 凭证，谁在何时重签过必须可追溯。
+     */
+    public ApplicationReceipt reissueEvidenceUpload(ActiveTenant actor, RequestContext ctx,
+                                                    PublicId verificationId) {
+        Objects.requireNonNull(actor, "actor");
+        Instant now = time.now();
+        StudentVerification target = requireVerification(verificationId);
+        if (!target.ownedBy(actor.actorId()) || target.schoolId() != actor.tenantId()) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("学生认证记录不存在");
+        }
+        VerificationStatus effective = target.effectiveStatus(now);
+        if (effective != VerificationStatus.PENDING) {
+            throw ErrorCode.CONFLICT.of("认证记录当前状态为 " + effective + "，只有待审核（PENDING）的认证可以重签上传位");
+        }
+        if (target.evidenceRef() == null) {
+            throw ErrorCode.CONFLICT.of("该认证类型不携带上传材料，没有可重签的上传位");
+        }
+        VerificationEvidencePort.SignedEvidenceUrl reissued = evidence.reissueUpload(target.evidenceRef(),
+                actor.actorId(), now, policy.evidenceUploadWindow());
+        audit.allow(actor, "verification.evidence.reissue-upload", "student_verification",
+                target.verificationId().value(), target.verificationType().name(), now, ctx.traceId());
+        return new ApplicationReceipt(target.verificationId(), effective, target.reviewDeadlineAt(),
+                reissued.url(), reissued.expiresAt(), false);
     }
 
     /** 认证状态快照：内容/搜索上下文按此组装 {@code ViewerAccess}，不读认证记录本身。 */
@@ -456,8 +492,17 @@ public class StudentVerificationApplicationService {
     }
 
     private void requireReviewScope(ActiveTenant reviewer, StudentVerification target, String action) {
-        if (!reviewer.isPlatformAdmin() && target.schoolId() != reviewer.tenantId()) {
-            throw ErrorCode.TENANT_MISMATCH.of("跨校" + action + "需平台管理员");
+        requireViewScope(reviewer, target.schoolId(), action);
+    }
+
+    private static void requireViewScope(ActiveTenant actor, long schoolId, String action) {
+        try {
+            AuthorizedViewScope.fromActiveTenant(actor).resolve(java.util.Set.of(schoolId));
+        } catch (com.feige.v2.kernel.error.V2Exception denied) {
+            if (denied.errorCode() == ErrorCode.VALIDATION_FAILED) {
+                throw denied;
+            }
+            throw ErrorCode.TENANT_MISMATCH.of(action + " outside authorized view scope: school=" + schoolId);
         }
     }
 

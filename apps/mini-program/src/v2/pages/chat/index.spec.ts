@@ -26,7 +26,10 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({
+  default: { ...taro, stopPullDownRefresh: vi.fn(() => Promise.resolve()) },
+  usePullDownRefresh: vi.fn(),
+}))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
 

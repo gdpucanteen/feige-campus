@@ -1,9 +1,18 @@
 package com.feige.v2.platform.ai;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 
 import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.ViewerAccess;
@@ -13,6 +22,7 @@ import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -98,23 +108,79 @@ public final class AiApplicationService {
         }
 
         String chargeKey = chargeBusinessEventId(tenant.actorId(), command.turnKey);
-        var replayed = store.usageByBusinessEventId(chargeKey);
-        if (replayed.isPresent()) {
-            // 同一 turnKey 重放：复用既有计量事实，绝不重复扣
-            return AiTurnSession.replayed(replayed.get(), conversation.id(), viewer, conversation.tenantId());
+        String fingerprint = requestFingerprint(command);
+        AiUsageRecord existing = store.usageByBusinessEventId(chargeKey).orElse(null);
+        if (existing != null) {
+            requireSameClaim(existing, conversation, command, fingerprint);
+            if (existing.chargeRejected()) {
+                throw ErrorCode.AI_TOKEN_INSUFFICIENT.of("AI 额度不足或账户异常");
+            }
+            if (existing.charged() && existing.messageId() == null) {
+                existing = recoverAssistantMessageLink(existing, conversation.tenantId(), conversation.id());
+                if (existing.messageId() == null) {
+                    throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI 回合尚未完成，请用同一幂等键重试");
+                }
+            }
+            if (!existing.pendingCharge()) {
+                if (existing.charged()) {
+                    // Re-run only the read-only, policy-filtered lookup so an
+                    // interrupted citation write can be repaired on replay.
+                    RagResult replayRag = retrieveContext(viewer, conversation, command);
+                    return AiTurnSession.replayed(existing, conversation.id(), viewer,
+                            conversation.tenantId(), replayRag.readableHits());
+                }
+                return AiTurnSession.replayed(existing, conversation.id(), viewer, conversation.tenantId());
+            }
         }
 
         RagResult rag = retrieveContext(viewer, conversation, command);
-        PublicId usageId = PublicId.random();
-        Money estimate = chargePolicy.estimate();
+        if (existing == null) {
+            AiUsageRecord claim = AiUsageRecord.pendingCharge(PublicId.random(), conversation.tenantId(),
+                    tenant.actorId(), gateway.provider(), command.model, chargePolicy.estimate(),
+                    conversation.id(), chargeKey, time.now(), command.walletAccountId, fingerprint);
+            try {
+                if (store.insertUsage(claim)) {
+                    existing = claim;
+                }
+            } catch (V2Exception ex) {
+                if (ex.errorCode() != ErrorCode.CONFLICT) {
+                    throw ex;
+                }
+                // The unique business-event key, not the initial read, arbitrates concurrent requests.
+            }
+            if (existing == null) {
+                existing = store.usageByBusinessEventId(chargeKey)
+                        .orElseThrow(() -> ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI 回合认领冲突，请重试"));
+                requireSameClaim(existing, conversation, command, fingerprint);
+                if (!existing.pendingCharge()) {
+                    throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI 回合认领已被另一请求处理，请重试");
+                }
+            }
+        }
+        PublicId usageId = existing.id();
+        Money estimate = existing.chargedAmount();
         SettlementGateway.SettlementReceipt receipt = settle(new SettlementCommand(chargeKey,
                 SettlementCommand.SettlementKind.AI_TOKEN_PURCHASE, usageId, AGGREGATE_TYPE,
                 conversation.tenantId(), command.walletAccountId(), null, estimate, time.now(), command.traceId()));
+        requireChargeReceipt(receipt, chargeKey, usageId, estimate);
         if (receipt.status() == SettlementGateway.Status.REJECTED) {
+            if (!store.updateUsage(existing.markedChargeRejected(), existing.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI 扣费拒绝状态更新冲突");
+            }
             throw ErrorCode.AI_TOKEN_INSUFFICIENT.of("AI 额度不足或账户异常");
         }
-        store.insertUsage(AiUsageRecord.charged(usageId, conversation.tenantId(), tenant.actorId(),
-                gateway.provider(), command.model, estimate, conversation.id(), chargeKey, time.now()));
+        if (receipt.status() == SettlementGateway.Status.DUPLICATE) {
+            receipt = settlement.findByBusinessEventId(chargeKey)
+                    .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("AI 重复扣费缺少可核验账本事实: " + chargeKey));
+            requireChargeReceipt(receipt, chargeKey, usageId, estimate);
+        }
+        if (receipt.status() != SettlementGateway.Status.APPLIED) {
+            throw ErrorCode.INTERNAL_ERROR.of("AI 扣费回执未确认: " + chargeKey);
+        }
+        AiUsageRecord charged = existing.markedCharged();
+        if (!store.updateUsage(charged, existing.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI 回合扣费确认并发冲突，请用同一幂等键重试");
+        }
 
         AiGatewayPort.Turn turn;
         try {
@@ -143,6 +209,7 @@ public final class AiApplicationService {
         if (session.settled() || session.replayed()) {
             return List.of();
         }
+        heartbeat(session);
         session.markStreaming();
         List<AiGatewayPort.StreamChunk> delivered = new ArrayList<>();
         try {
@@ -183,8 +250,11 @@ public final class AiApplicationService {
             return new AiTurnOutcome(current, session.accumulatedText(), List.of(), AiTurnOutcome.Status.REFUNDED);
         }
         if (session.replayed()) {
-            // 幂等重放：既有事实是什么状态就返回什么，绝不重复找差或回补
-            return new AiTurnOutcome(current, "", List.of(), AiTurnOutcome.Status.REPLAYED);
+            // 幂等重放：既有事实是什么状态就返回什么，绝不重复扣费或回补。
+            if (current.refunded()) {
+                return new AiTurnOutcome(current, "", List.of(), AiTurnOutcome.Status.REFUNDED);
+            }
+            return replayedOutcome(current, session);
         }
         if (current.refunded()) {
             return new AiTurnOutcome(current, session.accumulatedText(), List.of(), AiTurnOutcome.Status.REPLAYED);
@@ -201,22 +271,110 @@ public final class AiApplicationService {
         if (!store.updateUsage(withTokens, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI 计量事实并发变更: " + current.id());
         }
-        reconcile(withTokens, usage, session.walletAccountId());
+        AiUsageRecord reconciled = reconcile(withTokens, usage, session.walletAccountId());
+        if (reconciled.refunded()) {
+            return new AiTurnOutcome(reconciled, session.accumulatedText(), List.of(),
+                    AiTurnOutcome.Status.REFUNDED);
+        }
 
-        PublicId assistantMessageId = PublicId.random();
-        store.appendMessage(new AiMessage(assistantMessageId, withTokens.tenantId(), session.conversationId(),
-                AiMessage.ROLE_ASSISTANT, session.accumulatedText(), withTokens.id(), time.now()));
+        PublicId assistantMessageId = reconciled.messageId();
+        if (assistantMessageId == null) {
+            Optional<AiMessage> durable = store.messageByUsageRecordId(reconciled.id());
+            if (durable.isPresent()) {
+                validateAssistantMessage(durable.get(), reconciled.tenantId(), session.conversationId(),
+                        reconciled.id());
+                assistantMessageId = durable.get().id();
+            } else {
+                assistantMessageId = PublicId.random();
+                AiMessage candidate = new AiMessage(assistantMessageId, reconciled.tenantId(),
+                        session.conversationId(), AiMessage.ROLE_ASSISTANT, session.accumulatedText(),
+                        reconciled.id(), time.now());
+                try {
+                    store.appendMessage(candidate);
+                } catch (V2Exception ex) {
+                    if (ex.errorCode() != ErrorCode.CONFLICT) {
+                        throw ex;
+                    }
+                    // A unique usage-record conflict means another completion won the insert race.
+                    // Re-read and validate that row; unrelated conflicts must still fail closed.
+                    AiMessage raced = store.messageByUsageRecordId(reconciled.id())
+                            .orElseThrow(() -> ex);
+                    validateAssistantMessage(raced, reconciled.tenantId(), session.conversationId(),
+                            reconciled.id());
+                    assistantMessageId = raced.id();
+                }
+            }
+        }
         // V24: assistant 消息落库后回填 message_id（契约 AiUsageRecord.messageId）
-        AiUsageRecord withMessage = withTokens.withMessage(assistantMessageId);
-        store.updateUsage(withMessage, withTokens.version());
+        AiUsageRecord withMessage = reconciled;
+        if (reconciled.messageId() == null) {
+            withMessage = reconciled.withMessage(assistantMessageId);
+            if (!store.updateUsage(withMessage, reconciled.version())) {
+                AiUsageRecord raced = recoverAssistantMessageLink(reconciled, session.tenantId(),
+                        session.conversationId());
+                if (raced.messageId() == null) {
+                    throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of(
+                            "AI usage message link changed concurrently: " + reconciled.id());
+                }
+                withMessage = raced;
+                assistantMessageId = raced.messageId();
+            }
+        }
         List<AiCitation> saved = saveCitations(session, assistantMessageId);
         AiUsageRecord finalRecord = store.usage(withMessage.id()).orElse(withMessage);
-        events.publish(DomainEventEnvelope.of(EventKind.AI_USAGE_CHARGED, PublicId.random().value(),
-                finalRecord.id().value(), finalRecord.tenantId(), time.now(), null,
-                new AiUsageFact(finalRecord.id().value(), finalRecord.businessEventId(), usage.promptTokens(),
-                        usage.completionTokens(), finalRecord.chargedMinor(), finalRecord.currency(),
-                        saved.size())));
+        publishCharged(finalRecord, usage, saved.size());
         return new AiTurnOutcome(finalRecord, session.accumulatedText(), saved, AiTurnOutcome.Status.SUCCEEDED);
+    }
+
+    private void publishCharged(AiUsageRecord record, AiGatewayPort.Usage usage, int citationCount) {
+        events.publish(DomainEventEnvelope.of(EventKind.AI_USAGE_CHARGED,
+                stableEventId(EventKind.AI_USAGE_CHARGED, record.id()),
+                record.id().value(), record.tenantId(), time.now(), null,
+                new AiUsageFact(record.id().value(), record.businessEventId(), usage.promptTokens(),
+                        usage.completionTokens(), record.chargedMinor(), record.currency(), citationCount)));
+    }
+
+    private AiTurnOutcome replayedOutcome(AiUsageRecord current, AiTurnSession session) {
+        AiMessage message = store.messageByUsageRecordId(current.id())
+                .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of(
+                        "AI usage 已完成但 assistant 消息丢失: " + current.id()));
+        validateAssistantMessage(message, current.tenantId(), session.conversationId(), current.id());
+        if (!session.ragHits().isEmpty()) {
+            saveCitations(session, message.id());
+        }
+        List<AiCitation> citations = store.citationsOf(List.of(message.id()));
+        publishCharged(current, new AiGatewayPort.Usage(current.promptTokens(), current.completionTokens()),
+                citations.size());
+        return new AiTurnOutcome(current, message.content(), citations, AiTurnOutcome.Status.REPLAYED);
+    }
+
+    private AiUsageRecord recoverAssistantMessageLink(AiUsageRecord usage, long tenantId,
+                                                       PublicId conversationId) {
+        Optional<AiMessage> message = store.messageByUsageRecordId(usage.id());
+        if (message.isEmpty()) {
+            return usage;
+        }
+        validateAssistantMessage(message.get(), tenantId, conversationId, usage.id());
+        AiUsageRecord linked = usage.withMessage(message.get().id());
+        if (store.updateUsage(linked, usage.version())) {
+            return linked;
+        }
+        return store.usage(usage.id()).orElse(usage);
+    }
+
+    private static void validateAssistantMessage(AiMessage message, long tenantId,
+                                                  PublicId conversationId, PublicId usageId) {
+        if (message.tenantId() != tenantId
+                || !conversationId.equals(message.conversationId())
+                || !AiMessage.ROLE_ASSISTANT.equals(message.role())
+                || !usageId.equals(message.usageRecordId())) {
+            throw ErrorCode.INTERNAL_ERROR.of("AI assistant 消息归属不一致: " + message.id());
+        }
+    }
+
+    private static String stableEventId(EventKind kind, PublicId usageId) {
+        return UUID.nameUUIDFromBytes(("feige:v2:ai:" + kind.name() + ":" + usageId.value())
+                .getBytes(StandardCharsets.UTF_8)).toString();
     }
 
     /** 显式失败：幂等回补；重复调用只回补一次。 */
@@ -240,6 +398,78 @@ public final class AiApplicationService {
             closeQuietly(session);
         }
         return completeTurn(session);
+    }
+
+    /**
+     * Reclaims AI usage facts left behind by a crashed request or a lost settlement response.
+     * Every candidate is first claimed with the usage version CAS. The settlement ledger is the
+     * source of truth for an uncertain purchase; without an applied ledger fact no refund is made.
+     */
+    public RecoveryResult recoverStale(Instant now, Duration staleAfter, int limit) {
+        Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(staleAfter, "staleAfter");
+        if (staleAfter.isNegative() || staleAfter.isZero() || limit <= 0) {
+            return new RecoveryResult(0, 0, 0, 0, 0);
+        }
+        List<AiUsageRecord> candidates = store.staleUsages(now.minus(staleAfter), Math.min(limit, 1_000));
+        int scanned = 0;
+        int claimed = 0;
+        int refunded = 0;
+        int rejected = 0;
+        int pendingLedgerUnknown = 0;
+        for (AiUsageRecord candidate : candidates) {
+            scanned++;
+            AiUsageRecord current = store.usage(candidate.id()).orElse(null);
+            if (current == null || current.messageId() != null
+                    || !(current.pendingCharge() || current.charged() || current.refundPending())
+                    || !current.lastActivityAt().isBefore(now.minus(staleAfter))) {
+                continue;
+            }
+            AiUsageRecord claim = current.withActivityAt(now);
+            if (!store.updateUsage(claim, current.version())) {
+                continue;
+            }
+            claimed++;
+            current = store.usage(claim.id()).orElse(claim);
+
+            if (current.pendingCharge()) {
+                var receipt = settlement.findByBusinessEventId(current.businessEventId());
+                if (receipt.isEmpty()) {
+                    pendingLedgerUnknown++;
+                    continue;
+                }
+                SettlementGateway.SettlementReceipt fact = receipt.get();
+                if (fact.status() == SettlementGateway.Status.REJECTED) {
+                    AiUsageRecord rejectedRecord = current.markedChargeRejected();
+                    if (store.updateUsage(rejectedRecord, current.version())) {
+                        rejected++;
+                    }
+                    continue;
+                }
+                if (fact.status() != SettlementGateway.Status.APPLIED) {
+                    pendingLedgerUnknown++;
+                    continue;
+                }
+                requireChargeReceipt(fact, current.businessEventId(), current.id(), current.chargedAmount());
+                AiUsageRecord charged = current.markedCharged();
+                if (!store.updateUsage(charged, current.version())) {
+                    continue;
+                }
+                current = charged;
+            }
+
+            if ((current.charged() || current.refundPending()) && current.messageId() == null) {
+                AiUsageRecord result = refund(current.id(), current.walletAccountId(), "stale_ai_turn_recovery");
+                if (result.refunded()) {
+                    refunded++;
+                }
+            }
+        }
+        return new RecoveryResult(scanned, claimed, refunded, rejected, pendingLedgerUnknown);
+    }
+
+    public record RecoveryResult(int scanned, int claimed, int refunded, int rejected,
+                                 int pendingLedgerUnknown) {
     }
 
     /**
@@ -272,6 +502,21 @@ public final class AiApplicationService {
     }
 
     // ------------------------------------------------------------------ 内部
+
+    private void heartbeat(AiTurnSession session) {
+        AiUsageRecord current = store.usage(session.usage().id()).orElse(null);
+        if (current == null || !current.charged() || current.messageId() != null) {
+            return;
+        }
+        Instant now = time.now();
+        if (!now.isAfter(current.lastActivityAt())) {
+            return;
+        }
+        AiUsageRecord heartbeat = current.withActivityAt(now);
+        if (!store.updateUsage(heartbeat, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI 回合租约已被恢复任务认领: " + current.id());
+        }
+    }
 
     private void closeQuietly(AiTurnSession session) {
         try {
@@ -307,40 +552,74 @@ public final class AiApplicationService {
     }
 
     private List<AiCitation> saveCitations(AiTurnSession session, PublicId messageId) {
-        List<AiCitation> saved = new ArrayList<>();
         long policyVersion = access.policyFilterFor(session.viewer()).policyVersion();
+        java.util.Set<PublicId> existingContentIds = store.citationsOf(List.of(messageId)).stream()
+                .map(AiCitation::contentId)
+                .collect(java.util.stream.Collectors.toSet());
         for (SearchHit hit : session.ragHits()) {
+            if (!existingContentIds.add(hit.contentId())) {
+                continue;
+            }
             AiCitation citation = new AiCitation(PublicId.random(), session.tenantId(), messageId,
                     hit.contentId(), policyVersion, hit.snippet(), time.now());
-            if (store.appendCitation(citation)) {
-                saved.add(citation);
+            try {
+                store.appendCitation(citation);
+            } catch (V2Exception ex) {
+                if (ex.errorCode() != ErrorCode.CONFLICT) {
+                    throw ex;
+                }
+                // A retry may race with the original citation insert. The durable
+                // (message_id, content_id) uniqueness rule makes this idempotent.
             }
         }
-        return List.copyOf(saved);
+        return store.citationsOf(List.of(messageId));
     }
 
     /** 实际用量与预估的差额调整：正数补扣、负数退回，两把独立幂等键。 */
-    private void reconcile(AiUsageRecord current, AiGatewayPort.Usage usage, PublicId walletAccountId) {
+    private AiUsageRecord reconcile(AiUsageRecord current, AiGatewayPort.Usage usage, PublicId walletAccountId) {
         long delta = chargePolicy.deltaMinor(current.chargedAmount(), usage.promptTokens(),
                 usage.completionTokens());
         if (delta == 0) {
-            return;
+            return current;
+        }
+        PublicId persistedWallet = current.walletAccountId();
+        if (persistedWallet == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("AI 找差缺少原始钱包归属，拒绝变更账本: " + current.id());
+        }
+        if (walletAccountId != null && !persistedWallet.equals(walletAccountId)) {
+            throw ErrorCode.CONFLICT.of("AI 找差钱包与原始扣费钱包不一致: " + current.id());
         }
         if (delta < 0) {
-            settle(new SettlementCommand(current.reconciliationBusinessEventId(),
+            SettlementCommand refundCommand = new SettlementCommand(current.reconciliationBusinessEventId(),
                     SettlementCommand.SettlementKind.AI_TOKEN_REFUND, current.id(), AGGREGATE_TYPE,
-                    current.tenantId(), null, walletAccountId, Money.ofMinor(-delta, current.currency()),
-                    time.now(), null));
-            store.updateUsage(current.withCharged(Money.ofMinor(current.chargedMinor() + delta,
-                    current.currency())), current.version());
-            return;
+                    current.tenantId(), null, persistedWallet, Money.ofMinor(-delta, current.currency()),
+                    time.now(), null);
+            SettlementGateway.SettlementReceipt refund = verifySettlementReceipt(settle(refundCommand),
+                    refundCommand);
+            requireAppliedOrDuplicate(refund, refundCommand.businessEventId(), "AI 找差退款");
+            AiUsageRecord adjusted = current.withCharged(Money.ofMinor(current.chargedMinor() + delta,
+                    current.currency()));
+            if (!store.updateUsage(adjusted, current.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI usage charge changed concurrently: " + current.id());
+            }
+            return adjusted;
         }
-        settle(new SettlementCommand(current.overageBusinessEventId(),
+        SettlementCommand overageCommand = new SettlementCommand(current.overageBusinessEventId(),
                 SettlementCommand.SettlementKind.AI_TOKEN_PURCHASE, current.id(), AGGREGATE_TYPE,
-                current.tenantId(), walletAccountId, null, Money.ofMinor(delta, current.currency()),
-                time.now(), null));
-        store.updateUsage(current.withCharged(Money.ofMinor(current.chargedMinor() + delta, current.currency())),
-                current.version());
+                current.tenantId(), persistedWallet, null, Money.ofMinor(delta, current.currency()),
+                time.now(), null);
+        SettlementGateway.SettlementReceipt overage = verifySettlementReceipt(settle(overageCommand),
+                overageCommand);
+        if (overage.status() == SettlementGateway.Status.REJECTED) {
+            return refund(current.id(), walletAccountId, "overage_insufficient_balance");
+        }
+        requireAppliedOrDuplicate(overage, overageCommand.businessEventId(), "AI 超额扣费");
+        AiUsageRecord adjusted = current.withCharged(Money.ofMinor(current.chargedMinor() + delta,
+                current.currency()));
+        if (!store.updateUsage(adjusted, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("AI usage charge changed concurrently: " + current.id());
+        }
+        return adjusted;
     }
 
     private AiUsageRecord refund(PublicId usageId, PublicId walletAccountId, String reason) {
@@ -357,17 +636,25 @@ public final class AiApplicationService {
             AiUsageRecord raced = store.usage(usageId).orElse(pending);
             return raced.refunded() ? raced : refund(usageId, walletAccountId, reason);
         }
-        if (pending.chargedMinor() > 0 && walletAccountId != null) {
-            settle(new SettlementCommand(pending.refundBusinessEventId(),
+        if (pending.chargedMinor() > 0) {
+            PublicId persistedWallet = pending.walletAccountId();
+            if (persistedWallet == null) {
+                throw ErrorCode.INTERNAL_ERROR.of("AI 回补缺少原始钱包归属，拒绝完成回补: " + usageId);
+            }
+            SettlementCommand refundCommand = new SettlementCommand(pending.refundBusinessEventId(),
                     SettlementCommand.SettlementKind.AI_TOKEN_REFUND, pending.id(), AGGREGATE_TYPE,
-                    pending.tenantId(), null, walletAccountId,
-                    Money.ofMinor(pending.chargedMinor(), pending.currency()), time.now(), null));
+                    pending.tenantId(), null, persistedWallet,
+                    Money.ofMinor(pending.chargedMinor(), pending.currency()), time.now(), null);
+            SettlementGateway.SettlementReceipt receipt = verifySettlementReceipt(settle(refundCommand),
+                    refundCommand);
+            requireAppliedOrDuplicate(receipt, refundCommand.businessEventId(), "AI 回补");
         }
         AiUsageRecord refunded = pending.markedRefunded(reason);
         if (!store.updateUsage(refunded, pending.version())) {
             return store.usage(usageId).orElse(refunded);
         }
-        events.publish(DomainEventEnvelope.of(EventKind.AI_USAGE_REFUNDED, PublicId.random().value(),
+        events.publish(DomainEventEnvelope.of(EventKind.AI_USAGE_REFUNDED,
+                stableEventId(EventKind.AI_USAGE_REFUNDED, refunded.id()),
                 refunded.id().value(), refunded.tenantId(), time.now(), null,
                 new AiRefundFact(refunded.id().value(), refunded.refundBusinessEventId(),
                         refunded.chargedMinor(), refunded.currency(), reason)));
@@ -382,9 +669,79 @@ public final class AiApplicationService {
         return receipt;
     }
 
+    /**
+     * Validates the immutable identity of a settlement response. A DUPLICATE response is
+     * re-read from the ledger so a transport adapter cannot claim idempotent success without
+     * a durable canonical fact.
+     */
+    private SettlementGateway.SettlementReceipt verifySettlementReceipt(
+            SettlementGateway.SettlementReceipt receipt, SettlementCommand command) {
+        if (receipt == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("结算回执为空: " + command.businessEventId());
+        }
+        SettlementGateway.SettlementReceipt verified = receipt;
+        if (receipt.status() == SettlementGateway.Status.DUPLICATE) {
+            verified = settlement.findByBusinessEventId(command.businessEventId())
+                    .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of(
+                            "重复结算缺少账本事实: " + command.businessEventId()));
+        }
+        if (!command.businessEventId().equals(verified.businessEventId())
+                || command.kind() != verified.kind()
+                || !command.aggregateId().equals(verified.aggregateId())
+                || command.amount().minor() != verified.amountMinor()
+                || !command.amount().currency().equals(verified.currency())) {
+            throw ErrorCode.INTERNAL_ERROR.of("结算回执与命令事实不一致: " + command.businessEventId());
+        }
+        return verified;
+    }
+
+    private static void requireAppliedOrDuplicate(SettlementGateway.SettlementReceipt receipt,
+                                                   String businessEventId, String operation) {
+        if (receipt.status() != SettlementGateway.Status.APPLIED
+                && receipt.status() != SettlementGateway.Status.DUPLICATE) {
+            throw ErrorCode.INTERNAL_ERROR.of(operation + "未成功: " + businessEventId);
+        }
+    }
+
+    private static void requireChargeReceipt(SettlementGateway.SettlementReceipt receipt,
+                                             String chargeKey, PublicId usageId, Money estimate) {
+        if (!chargeKey.equals(receipt.businessEventId()) || !usageId.equals(receipt.aggregateId())
+                || receipt.kind() != SettlementCommand.SettlementKind.AI_TOKEN_PURCHASE
+                || receipt.amountMinor() != estimate.minor() || !estimate.currency().equals(receipt.currency())) {
+            throw ErrorCode.INTERNAL_ERROR.of("AI 扣费回执与回合认领事实不一致: " + chargeKey);
+        }
+    }
+
     /** 扣费幂等键：actor + turnKey，重放同键。 */
     static String chargeBusinessEventId(PublicId actorId, String turnKey) {
         return new IdempotencyKey(turnKey).scopedTo(actorId, "AI_TURN") + ":CHARGE";
+    }
+
+    private static void requireSameClaim(AiUsageRecord claim, AiConversation conversation,
+                                         AiTurnCommand command, String fingerprint) {
+        if (claim.tenantId() != conversation.tenantId()
+                || !conversation.id().equals(claim.conversationId())
+                || !command.walletAccountId.equals(claim.walletAccountId())
+                || !fingerprint.equals(claim.requestFingerprint())) {
+            throw ErrorCode.CONFLICT.of("AI 回合幂等键已用于不同的请求或扣费钱包");
+        }
+    }
+
+    private static String requestFingerprint(AiTurnCommand command) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String part : List.of(command.conversationId.value(), command.walletAccountId.value(),
+                    command.model, command.prompt, Integer.toString(command.maxTokens),
+                    Boolean.toString(command.ragEnabled), command.ragKeyword == null ? "" : command.ragKeyword,
+                    Integer.toString(command.ragLimit))) {
+                byte[] encoded = part.getBytes(StandardCharsets.UTF_8);
+                digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(encoded.length).array());
+                digest.update(encoded);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     private static void validate(AiTurnCommand command) {

@@ -86,10 +86,16 @@ public final class JooqContentRepository implements ContentRepository {
     private static final Table<?> CONTENT = table(name("content"));
     private static final Table<?> CONTENT_TOPIC = table(name("content_topic"));
     private static final Table<?> CONTENT_MEDIA = table(name("content_media"));
+    private static final Table<?> FOLLOW_FACT = table(name("follow_fact"));
 
     private static final Field<byte[]> ID = field(name("content", "id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("content", "tenant_id"), Long.class);
     private static final Field<byte[]> AUTHOR_ID = field(name("content", "author_id"), byte[].class);
+    private static final Field<Long> FOLLOW_TENANT_ID = field(name("follow_fact", "tenant_id"), Long.class);
+    private static final Field<byte[]> FOLLOWER_ID = field(name("follow_fact", "follower_id"), byte[].class);
+    private static final Field<byte[]> FOLLOWEE_ID = field(name("follow_fact", "followee_id"), byte[].class);
+    private static final Field<LocalDateTime> FOLLOW_REVOKED_AT =
+            field(name("follow_fact", "revoked_at"), LocalDateTime.class);
     private static final Field<String> KIND = field(name("content", "kind"), String.class);
     private static final Field<String> STATE = field(name("content", "state"), String.class);
     private static final Field<byte[]> BOARD_ID = field(name("content", "board_id"), byte[].class);
@@ -352,11 +358,19 @@ public final class JooqContentRepository implements ContentRepository {
             // 仓储先过滤状态会让作者主页"我的全部内容"凭空少行。
             case REVIEW_QUEUE -> conditions.add(STATE.eq(ContentStatus.UNDER_REVIEW.name()));
             case AUTHOR_HOME -> conditions.add(AUTHOR_ID.eq(bytes(Objects.requireNonNull(query.authorId()))));
+            case FOLLOWING -> conditions.add(org.jooq.impl.DSL.exists(selectOne().from(FOLLOW_FACT)
+                    .where(FOLLOW_TENANT_ID.eq(query.tenantId()))
+                    .and(FOLLOWER_ID.eq(bytes(Objects.requireNonNull(query.authorId()))))
+                    .and(FOLLOWEE_ID.eq(AUTHOR_ID))
+                    .and(FOLLOW_REVOKED_AT.isNull())));
             case BOARD -> conditions.add(BOARD_ID.eq(bytes(Objects.requireNonNull(query.boardId()))));
             case TOPIC -> conditions.add(org.jooq.impl.DSL.exists(selectOne().from(CONTENT_TOPIC)
                     .where(TOPIC_LINK_CONTENT.eq(ID))
                     .and(TOPIC_LINK_TOPIC.eq(bytes(Objects.requireNonNull(query.topicId()))))));
             case FEED -> { /* 学校信息流：仅租户收窄，逐条策略判定在应用层 */ }
+        }
+        if (query.kind() != null) {
+            conditions.add(KIND.eq(query.kind().name()));
         }
         if (query.cursor() != null) {
             conditions.add(ID.lt(bytes(decodeCursor(query.cursor()))));

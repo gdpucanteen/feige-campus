@@ -57,14 +57,18 @@ class JooqAiRecordStoreTest {
     private static final Field<String> U_BUSINESS_EVENT = field(name("business_event_id"), String.class);
     private static final Field<String> U_FAILURE = field(name("failure_reason"), String.class);
     private static final Field<LocalDateTime> U_CREATED = field(name("created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> U_ACTIVITY = field(name("last_activity_at"), LocalDateTime.class);
     private static final Field<Long> U_VERSION = field(name("version"), Long.class);
     private static final Field<byte[]> U_CONVERSATION = field(name("conversation_id"), byte[].class);
+    private static final Field<byte[]> U_MESSAGE = field(name("message_id"), byte[].class);
+    private static final Field<byte[]> U_WALLET = field(name("wallet_account_id"), byte[].class);
+    private static final Field<String> U_REQUEST_FINGERPRINT = field(name("request_fingerprint"), String.class);
 
     private static final Field<?>[] MESSAGE_ROW = {M_ID, M_TENANT, M_CONVERSATION, M_ROLE, M_CONTENT,
             M_USAGE_RECORD, M_CREATED};
     private static final Field<?>[] USAGE_ROW = {U_ID, U_TENANT, U_ACCOUNT, U_PROVIDER, U_MODEL,
             U_PROMPT, U_COMPLETION, U_CHARGED, U_CURRENCY, U_STATE, U_BUSINESS_EVENT, U_FAILURE,
-            U_CREATED, U_VERSION, U_CONVERSATION};
+            U_CREATED, U_ACTIVITY, U_VERSION, U_CONVERSATION, U_MESSAGE, U_WALLET, U_REQUEST_FINGERPRINT};
 
     private static final Function<String, byte[]> BYTES =
             text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
@@ -100,8 +104,12 @@ class JooqAiRecordStoreTest {
                 BYTES.apply(record.accountId().value()), record.provider(), record.model(),
                 record.promptTokens(), record.completionTokens(), record.chargedMinor(), record.currency(),
                 record.state(), record.businessEventId(), record.failureReason(),
-                LocalDateTime.ofInstant(record.createdAt(), ZoneOffset.UTC), record.version(),
-                record.conversationId() == null ? null : BYTES.apply(record.conversationId().value())};
+                LocalDateTime.ofInstant(record.createdAt(), ZoneOffset.UTC),
+                LocalDateTime.ofInstant(record.lastActivityAt(), ZoneOffset.UTC), record.version(),
+                record.conversationId() == null ? null : BYTES.apply(record.conversationId().value()),
+                record.messageId() == null ? null : BYTES.apply(record.messageId().value()),
+                record.walletAccountId() == null ? null : BYTES.apply(record.walletAccountId().value()),
+                record.requestFingerprint()};
     }
 
     @Test
@@ -143,6 +151,43 @@ class JooqAiRecordStoreTest {
     }
 
     @Test
+    void staleUsagesFiltersByLeaseAndMissingAssistantMessage() {
+        db.enqueueRows(USAGE_ROW, usageRow(charged()));
+        assertThat(store.staleUsages(T0.plusSeconds(60), 10)).hasSize(1);
+        assertThat(db.wherePart()).contains("`state` in (?, ?, ?)")
+                .contains("`message_id` is null")
+                .contains("`last_activity_at` < ?");
+    }
+
+    @Test
+    void pendingClaimBindsWalletAndRequestAcrossPersistence() {
+        PublicId walletId = PublicId.random();
+        String fingerprint = "a".repeat(64);
+        AiUsageRecord claim = AiUsageRecord.pendingCharge(usageId, 7L, accountId, "openai", "gpt-4o-mini",
+                Money.ofCnyMinor(4), conversationId, "claim-1", T0, walletId, fingerprint);
+        assertThat(store.insertUsage(claim)).isTrue();
+        assertThat(db.lastBindings()).contains(BYTES.apply(walletId.value()), fingerprint);
+        db.enqueueRows(USAGE_ROW, usageRow(claim));
+        assertThat(store.usageByBusinessEventId("claim-1")).get()
+                .satisfies(saved -> {
+                    assertThat(saved.walletAccountId()).isEqualTo(walletId);
+                    assertThat(saved.requestFingerprint()).isEqualTo(fingerprint);
+                });
+    }
+
+    @Test
+    void assistantMessageIdIsPersistedAndReturnedForReplay() {
+        AiUsageRecord completed = charged().withTokens(1, 2).withMessage(messageId);
+        assertThat(store.updateUsage(completed, 2L)).isTrue();
+        assertThat(db.setPart()).contains("`message_id` = ?");
+        assertThat(db.lastBindings()).contains(BYTES.apply(messageId.value()));
+
+        db.enqueueRows(USAGE_ROW, usageRow(completed));
+        assertThat(store.usageByBusinessEventId("turn-1")).get()
+                .extracting(AiUsageRecord::messageId).isEqualTo(messageId);
+    }
+
+    @Test
     @DisplayName("appendMessage + messagesOf：内容密文 AAD 绑消息 id，解回明文")
     void messageRoundTrip() {
         AiMessage message = new AiMessage(messageId, 7L, conversationId, "assistant", "回答正文",
@@ -162,6 +207,32 @@ class JooqAiRecordStoreTest {
 
     @Test
     @DisplayName("appendCitation：同 message+content 重复 = CONFLICT；citationsOf 空集合不落 SQL")
+    void messageByUsageRecordIdFindsOnlyAssistantMessage() {
+        AiMessage message = new AiMessage(messageId, 7L, conversationId, AiMessage.ROLE_ASSISTANT,
+                "answer", usageId, T0);
+        db.enqueueRows(MESSAGE_ROW, new Object[] {BYTES.apply(message.id().value()), 7L,
+                BYTES.apply(conversationId.value()), AiMessage.ROLE_ASSISTANT,
+                cipher.encrypt(message.content(), "ai_message:" + message.id().value() + ":content"),
+                BYTES.apply(usageId.value()), LocalDateTime.ofInstant(T0, ZoneOffset.UTC)});
+
+        assertThat(store.messageByUsageRecordId(usageId)).contains(message);
+        assertThat(db.wherePart()).contains("`usage_record_id` = ?")
+                .contains("`role` = ?");
+    }
+
+    @Test
+    void appendMessageDuplicateUsageRecordIsReportedAsConflict() {
+        AiMessage message = new AiMessage(messageId, 7L, conversationId, AiMessage.ROLE_ASSISTANT,
+                "answer", usageId, T0);
+        db.enqueueDuplicateKey("uk_ai_message_usage_record");
+
+        assertThatThrownBy(() -> store.appendMessage(message))
+                .isInstanceOf(V2Exception.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
     void citationDuplicate() {
         AiCitation citation = new AiCitation(PublicId.random(), 7L, messageId, PublicId.random(), 3L,
                 "引用片段", T0);

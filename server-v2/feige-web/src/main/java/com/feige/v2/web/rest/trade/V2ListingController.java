@@ -11,6 +11,7 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,11 +26,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 二手商品的交付面（契约 {@code createSecondhandListing} / {@code getSecondhandListing}）。
+ * 二手商品的交付面（契约 {@code createSecondhandListing} / {@code getSecondhandListing} /
+ * {@code listSecondhandListings}）。
  *
  * <p>本类只做四件事：取服务端签发的租户与身份、把契约字段绑成 DTO、调用
  * {@link SecondhandListingApplicationService}、把领域对象翻成契约形状。可见性判定、幂等重放、
@@ -88,6 +91,43 @@ public class V2ListingController {
     @GetMapping("/{id}")
     public ListingView getListing(@PathVariable String id, HttpServletRequest request) {
         return viewOf(listings.detail(V2Requests.tenant(request), requireId(id)));
+    }
+
+    /** keyword 查询参数与契约 {@code /admin/courses} 的 keyword 同一上限。 */
+    private static final int KEYWORD_MAX_LENGTH = 64;
+
+    /**
+     * 校内在售商品列表（契约 {@code GET /api/v2/secondhand/listings}）。
+     *
+     * <p>候选只由领域给出：本校 + {@code ON_SALE}（{@code browse}），可见范围不是请求参数；
+     * {@code keyword} 按标题模糊匹配（不区分大小写，% 与 _ 按字面量处理，超过 64 码点 400）。
+     * 游标是商品 ID（UUIDv7），与全域游标分页同口径。
+     */
+    @GetMapping
+    public ListingPageView listListings(@RequestParam(required = false) String cursor,
+                                        @RequestParam(defaultValue = "20") int limit,
+                                        @RequestParam(required = false) String keyword,
+                                        HttpServletRequest request) {
+        if (keyword != null && keyword.strip().length() > KEYWORD_MAX_LENGTH) {
+            throw ErrorCode.VALIDATION_FAILED.of("keyword 最长 " + KEYWORD_MAX_LENGTH + " 字符，收到 "
+                    + keyword.strip().length());
+        }
+        // 游标是资源 ID：拼错的游标 400，不让脏值透进领域深处炸成 500
+        if (cursor != null && !cursor.isBlank() && !PublicId.isValid(cursor)) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
+        }
+        CursorPage<SecondhandListing> page = listings.browse(V2Requests.tenant(request), keyword,
+                new SecondhandListingApplicationService.ListingPage(blankToNull(cursor), limit));
+        return new ListingPageView(page.items().stream().map(this::viewOf).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /** 契约 {@code SecondhandListingListResponse}（游标三件套），items 复用 {@link ListingView}。 */
+    public record ListingPageView(List<ListingView> items, String nextCursor, boolean hasMore) {
+    }
+
+    private static String blankToNull(String raw) {
+        return raw == null || raw.isBlank() ? null : raw;
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）

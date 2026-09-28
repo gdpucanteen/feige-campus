@@ -80,6 +80,33 @@ describe('v2 内容搜索页', () => {
     wrapper.unmount()
   })
 
+  it('点作者 → 用户主页；匿名作者不可跳转', async () => {
+    contentApi.searchContents.mockResolvedValue({
+      items: [
+        result('c-1'),
+        result('c-2', { author: { authorId: 'alias-1', handle: '匿名同学', anonymous: true } }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      handleSearch: () => Promise<void>
+      items: Array<{ id: string; author?: { authorId?: string; anonymous?: boolean } }>
+      canOpenAuthor: (item: { author?: { authorId?: string; anonymous?: boolean } }) => boolean
+      openAuthor: (item: { author?: { authorId?: string; anonymous?: boolean } }) => void
+    }
+    vm.query = '关键词'
+    await vm.handleSearch()
+    vm.openAuthor(vm.items[0])
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=u-1' })
+    expect(vm.canOpenAuthor(vm.items[1])).toBe(false)
+    vm.openAuthor(vm.items[1])
+    expect(taro.navigateTo).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('无结果 → empty 与"没有找到"文案；命中策略占位 → 认证引导而非正文', async () => {
     contentApi.searchContents.mockResolvedValueOnce({ items: [], nextCursor: null, hasMore: false })
     const empty = await mountPage()

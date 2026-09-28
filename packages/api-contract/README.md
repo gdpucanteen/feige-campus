@@ -44,7 +44,7 @@ node scripts/v2/check-contract-sync.mjs      # A 前端 / B 后端 双向对账�
   它不会发这个头。两操作标了 `security: []`、`x-idempotency-source: provider-notification`、`x-provider-verification`，
   幂等键由回调适配器从供应商通知 ID 派生。测试里它们是唯一被允许的推导例外（`DERIVED_IDEMPOTENCY_OPERATIONS`）。
 - **路由表歧义已一次性展开**：见 `openapi.yaml` 顶部 `x-interpretation-notes`
-  （`GET/DELETE …/sessions[/{id}]`、`POST/DELETE /reactions[/{id}]`、`POST/GET /payments[/{id}]`、
+  （`GET/DELETE …/sessions[/{id}]`、`POST/DELETE /reactions[/{id}]`、`GET /payments[/{id}]`、
   `/errand/riders/me[/eligibility]`、无请求体的状态迁移动作仍需幂等键）。
 
 ## 事件 schema 与 EventKind 对齐

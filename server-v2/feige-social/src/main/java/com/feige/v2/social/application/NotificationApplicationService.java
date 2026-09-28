@@ -170,7 +170,8 @@ public final class NotificationApplicationService {
                     Notification.NotificationAction.COLLECT, Notification.NotificationAction.REPOST);
             case "FOLLOW" -> java.util.Set.of(Notification.NotificationAction.FOLLOW);
             case "DM" -> java.util.Set.of(Notification.NotificationAction.DIRECT_MESSAGE);
-            case "SYSTEM" -> java.util.Set.of(Notification.NotificationAction.SYSTEM);
+            case "SYSTEM" -> java.util.Set.of(Notification.NotificationAction.SYSTEM,
+                    Notification.NotificationAction.REPORT, Notification.NotificationAction.MENTION);
             case "TRADE", "VERIFICATION", "REMINDER" -> java.util.Set.of();
             default -> throw ErrorCode.VALIDATION_FAILED.of("未知通知类目: " + category);
         };

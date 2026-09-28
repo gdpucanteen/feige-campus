@@ -28,7 +28,7 @@ inhibit_rules:
 receivers:
   - name: v2-default
     webhook_configs:
-      # 集群内告警桥接（把 Prometheus 格式转成 IM 机器人格式），默认未部署时静默丢弃
+      # 集群内告警桥接（把 Prometheus 格式转成 IM 机器人格式）；bridge 不健康时阻止 Alertmanager 启动
       - url: "http://alertbridge:8060/dingtalk/default"
         send_resolved: true
   - name: v2-critical

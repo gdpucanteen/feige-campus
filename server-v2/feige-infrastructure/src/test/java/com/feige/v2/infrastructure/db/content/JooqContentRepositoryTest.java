@@ -31,6 +31,7 @@ import com.feige.v2.content.domain.Content;
 import com.feige.v2.content.domain.ContentListQuery;
 import com.feige.v2.content.domain.ContentRecord;
 import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentType;
 import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -228,6 +229,30 @@ class JooqContentRepositoryTest {
     }
 
     @Test
+    @DisplayName("FOLLOWING scope：按租户、关注者、有效关注关系筛选，并保持 keyset 游标")
+    void followingScopeUsesTenantScopedActiveFollowExists() {
+        db.enqueueRows(ROW, publishedRow(world, 7L, 3L), publishedRow(world, 8L, 4L));
+        PublicId viewerId = PublicId.random();
+        String cursor = ContentValues.encodeCursor(PublicId.random());
+
+        CursorPage<Content> page = repository.list(ContentListQuery.following(TENANT, viewerId, cursor, 1));
+
+        assertThat(db.sqlAt(0)).containsIgnoringCase("exists")
+                .containsIgnoringCase("follow_fact")
+                .containsIgnoringCase("order by")
+                .doesNotContainIgnoringCase("offset");
+        assertThat(db.wherePartAt(0)).contains("`tenant_id` = ?")
+                .contains("`follower_id` = ?")
+                .contains("`followee_id` = `content`.`author_id`")
+                .contains("`revoked_at` is null")
+                .contains("`id` < ?");
+        assertThat(db.bindingsAt(0)).contains(TENANT);
+        assertThat(ContentRows.bindingsContainId(db.bindingsAt(0), viewerId)).isTrue();
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.hasMore()).isTrue();
+    }
+
+    @Test
     @DisplayName("游标续页：谓词 id < ?；伪造游标在解码处直接拒绝，进不了 SQL")
     void cursorKeysetAndRejection() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
@@ -243,6 +268,17 @@ class JooqContentRepositoryTest {
                 .encodeToString("not-a-uuid".getBytes(StandardCharsets.US_ASCII));
         assertRejected(ErrorCode.VALIDATION_FAILED, "游标",
                 () -> repository.list(ContentListQuery.feed(TENANT, forged, 10)));
+    }
+
+    @Test
+    @DisplayName("内容类型筛选：在租户谓词旁追加 kind，并保留 keyset 游标")
+    void kindFilterUsesTenantScopedPredicate() {
+        db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
+
+        repository.list(ContentListQuery.feed(TENANT, null, 10, ContentType.POLL));
+
+        assertThat(db.wherePartAt(0)).contains("`tenant_id` = ?").contains("`kind` = ?");
+        assertThat(db.bindingsAt(0)).contains(TENANT, "POLL");
     }
 
     @Test

@@ -39,10 +39,9 @@ import org.jooq.Table;
  *       （见 OutboxRepositoryJooq 的教训注释）。</li>
  * </ol>
  *
- * <p>已知形状差（端口/域缺口，已登记移交清单）：{@link InboxEvent} 没有聚合信息的读取入口，
- * {@code insertIfAbsent} 无法回填 {@code event_type / aggregate_type / aggregate_id}（三列 NOT NULL），
- * 登记时以 {@code '-'} 占位；事件在 inbox 事实中可由 payload_hash 定位，聚合链路以 outbox 为准。
- * 读取投影跳过 {@code event_type}，聚合两列按占位读回。若端口后续补充字段，此处随行调整。
+ * <p>事件类型和聚合字段是 Inbox 的一等事实：{@link InboxEvent} 提供完整 getter，登记和读取都必须
+ * 保留真实值，不能用占位符掩盖事件归属。聚合链路仍可通过 outbox 交叉核对，但不再依赖 outbox
+ * 才能恢复 Inbox 的事件身份。
  */
 public final class JooqInboxRepository implements InboxRepository {
 
@@ -59,20 +58,11 @@ public final class JooqInboxRepository implements InboxRepository {
     private static final Field<Integer> ATTEMPTS = field(name("attempts"), Integer.class);
     private static final Field<String> RESULT_SUMMARY = field(name("result_summary"), String.class);
 
-    /** 显式投影：不含 event_type（领域对象不携带）与 first_seen_at（仅作 CAS 载体，不出聚合）。 */
-    private static final Field<?>[] COLUMNS = {EVENT_ID, CONSUMER_GROUP, PAYLOAD_HASH, AGGREGATE_TYPE,
+    /** 显式投影：保留事件/聚合字段；first_seen_at 仅作 CAS 载体，不出领域聚合。 */
+    private static final Field<?>[] COLUMNS = {EVENT_ID, CONSUMER_GROUP, EVENT_TYPE, PAYLOAD_HASH, AGGREGATE_TYPE,
             AGGREGATE_ID, STATE, ATTEMPTS, PROCESSED_AT, RESULT_SUMMARY};
 
     private static final int SUMMARY_MAX = 512;
-
-    /**
-     * {@code event_type / aggregate_type / aggregate_id} 在 V5 都是 NOT NULL，但
-     * {@link InboxEvent} 没有它们的读取入口（字段私有且无 getter），端口
-     * {@code insertIfAbsent(InboxEvent)} 只能拿到 eventId/consumerGroup/payloadHash。
-     * 登记时以 {@code '-'} 占位（列约束满足，聚合链路以 outbox 与事件负载为准）；
-     * 这是端口/域的形状缺口，见适配器组移交清单，端口补字段后此处随行调整。
-     */
-    static final String UNKNOWN = "-";
 
     private final DSLContext dsl;
     private final Clock clock;
@@ -100,9 +90,9 @@ public final class JooqInboxRepository implements InboxRepository {
             dsl.insertInto(INBOX)
                     .set(EVENT_ID, event.eventId())
                     .set(CONSUMER_GROUP, event.consumerGroup())
-                    .set(EVENT_TYPE, UNKNOWN)
-                    .set(AGGREGATE_TYPE, UNKNOWN)
-                    .set(AGGREGATE_ID, UNKNOWN)
+                    .set(EVENT_TYPE, event.eventType())
+                    .set(AGGREGATE_TYPE, event.aggregateType())
+                    .set(AGGREGATE_ID, event.aggregateId())
                     .set(PAYLOAD_HASH, event.payloadHash())
                     .set(STATE, event.state().name())
                     .set(FIRST_SEEN_AT, utc(clock.instant()))
@@ -163,6 +153,7 @@ public final class JooqInboxRepository implements InboxRepository {
         int attempts = requireColumn(row.get(ATTEMPTS), "attempts", "InboxEvent", eventId);
         // PROCESSED 只能经由 markProcessed 达成（构造器不可达的终态），回放同一路径恢复 processed_at 与摘要。
         InboxEvent event = new InboxEvent(eventId, group,
+                requireColumn(row.get(EVENT_TYPE), "event_type", "InboxEvent", eventId),
                 requireColumn(row.get(PAYLOAD_HASH), "payload_hash", "InboxEvent", eventId),
                 requireColumn(row.get(AGGREGATE_TYPE), "aggregate_type", "InboxEvent", eventId),
                 requireColumn(row.get(AGGREGATE_ID), "aggregate_id", "InboxEvent", eventId),

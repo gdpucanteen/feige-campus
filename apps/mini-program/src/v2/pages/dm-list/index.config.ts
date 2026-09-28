@@ -1,4 +1,4 @@
 export default definePageConfig({
   navigationBarTitleText: '消息',
-  enablePullDownRefresh: false,
+  enablePullDownRefresh: true,
 })

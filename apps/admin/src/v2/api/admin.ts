@@ -4,7 +4,7 @@
  * 管理端一律走 `/api/v2/admin/**`：跨校可见性由服务端 viewScope 决定，
  * 本模块不接受任何租户入参（`schoolId` 会被客户端直接拒绝），跨校明细只以响应的 `tenantId` 呈现。
  */
-import { apiClient, type CursorPage, type QueryParams, type RequestOptions } from './client'
+import { apiClient, generateIdempotencyKey, type CursorPage, type QueryParams, type RequestOptions, V2ApiError } from './client'
 import type { components, operations } from '../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
@@ -24,6 +24,8 @@ export const ADMIN_PATHS = {
   boards: '/api/v2/admin/boards',
   announcements: '/api/v2/admin/announcements',
   pages: '/api/v2/admin/pages',
+  pageDrafts: '/api/v2/admin/pages/drafts',
+  pageDraft: (pageId: string) => `/api/v2/admin/pages/${pageId}/drafts`,
   activities: '/api/v2/admin/activities',
   courses: '/api/v2/admin/courses',
   ratings: '/api/v2/admin/ratings',
@@ -42,6 +44,7 @@ export const ADMIN_PATHS = {
   aiMessages: (id: string) => `/api/v2/ai/conversations/${id}/messages`,
   aiUsage: '/api/v2/ai/usage',
   myVerifications: '/api/v2/verifications',
+  mediaComplete: (id: string) => `/api/v2/media/${id}/complete`,
 } as const
 
 // ---------- 队列读取（游标分页） ----------
@@ -75,6 +78,18 @@ export function listAnnouncements(query: ListQuery<'adminListAnnouncements'> = {
 
 export function listPages(query: ListQuery<'adminListPages'> = {}): Promise<CursorPage<Schemas['PageTemplate']>> {
   return apiClient.page<Schemas['PageTemplate']>(ADMIN_PATHS.pages, query as QueryParams)
+}
+
+export function createPageDraft(body: Schemas['PageDraftCreateRequest'], options?: RequestOptions): Promise<Schemas['PageDraft']> {
+  return apiClient.post<Schemas['PageDraft']>(ADMIN_PATHS.pageDrafts, body, options)
+}
+
+export function getPageDraft(pageId: string, options?: RequestOptions): Promise<Schemas['PageDraft']> {
+  return apiClient.get<Schemas['PageDraft']>(ADMIN_PATHS.pageDraft(pageId), undefined, options)
+}
+
+export function appendPageDraft(pageId: string, body: Schemas['PageDraftAppendRequest'], options?: RequestOptions): Promise<Schemas['PageDraft']> {
+  return apiClient.put<Schemas['PageDraft']>(ADMIN_PATHS.pageDraft(pageId), body, options)
 }
 
 export function listActivities(query: ListQuery<'adminListActivities'> = {}): Promise<CursorPage<Schemas['Activity']>> {
@@ -192,6 +207,10 @@ export function createMedia(body: Schemas['MediaCreateRequest'], options?: Reque
   return apiClient.post<Schemas['Media']>(ADMIN_PATHS.media, body, options)
 }
 
+export function completeMediaUpload(mediaId: string, options?: RequestOptions): Promise<Schemas['Media']> {
+  return apiClient.post<Schemas['Media']>(ADMIN_PATHS.mediaComplete(mediaId), undefined, options)
+}
+
 export function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
   return apiClient.get<Schemas['MediaDownloadUrl']>(ADMIN_PATHS.mediaDownloadUrl(mediaId), undefined, options)
 }
@@ -204,11 +223,180 @@ export function createAiConversation(body: Schemas['AiConversationCreateRequest'
  * SSE 端点不走 JSON 客户端：页面用 fetch/EventSource 直连，
  * 但必须带同一套头（X-Client-Version + Bearer + Idempotency-Key），断线重连复用同一 key 避免重复计费。
  */
-export function aiMessagesRequest(conversationId: string, body: Schemas['AiMessageRequest']): { path: string; body: Schemas['AiMessageRequest']; headers: Record<string, string> } {
+export interface AiMessagesRequestOptions {
+  idempotencyKey?: string
+  lastEventId?: string
+  accessToken?: string | null
+  clientVersion?: string
+}
+
+export function aiMessagesRequest(conversationId: string, body: Schemas['AiMessageRequest'], options: AiMessagesRequestOptions = {}): { method: 'POST'; path: string; body: Schemas['AiMessageRequest']; headers: Record<string, string> } {
+  const idempotencyKey = options.idempotencyKey ?? apiClient.currentIdempotencyKey() ?? generateIdempotencyKey()
+  const accessToken = options.accessToken === undefined ? apiClient.currentAccessToken() : options.accessToken
+  const headers: Record<string, string> = {
+    Accept: 'text/event-stream',
+    'Content-Type': 'application/json',
+    'X-Client-Version': options.clientVersion ?? apiClient.options.clientVersion,
+    'Idempotency-Key': idempotencyKey,
+  }
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+  if (options.lastEventId) headers['Last-Event-ID'] = options.lastEventId
   return {
+    method: 'POST',
     path: ADMIN_PATHS.aiMessages(conversationId),
     body,
-    headers: { Accept: 'text/event-stream', 'Idempotency-Key': apiClient.currentIdempotencyKey() ?? '' },
+    headers,
+  }
+}
+
+export type AiSseEvent = Schemas['AiStreamEvent']
+
+/** Parse complete SSE frames. Data lines are joined without a separator so JSON split across lines remains valid. */
+export function parseAiSse(input: string): AiSseEvent[] {
+  const events: AiSseEvent[] = []
+  for (const frame of input.split(/\r?\n\r?\n/)) {
+    if (!frame.trim()) continue
+    let eventType = ''
+    let eventId = ''
+    const data: string[] = []
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith(':')) continue
+      const separator = line.indexOf(':')
+      const field = separator < 0 ? line : line.slice(0, separator)
+      const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '')
+      if (field === 'event') eventType = value
+      else if (field === 'id') eventId = value
+      else if (field === 'data') data.push(value)
+    }
+    if (!data.length) continue
+    try {
+      const payload = JSON.parse(data.join('')) as AiSseEvent
+      events.push({ ...payload, type: payload.type ?? eventType, eventId: payload.eventId ?? eventId })
+    } catch {
+      // Ignore incomplete frames; the streaming reader retries with the buffered data.
+    }
+  }
+  return events
+}
+
+export interface StreamAiMessageOptions extends AiMessagesRequestOptions {
+  signal?: AbortSignal
+  maxReconnects?: number
+  reconnectDelayMs?: number
+  timeoutMs?: number
+  onEvent?: (event: AiSseEvent) => void
+}
+
+export interface StreamAiMessageResult {
+  events: AiSseEvent[]
+  lastEventId?: string
+}
+
+export async function streamAiMessage(
+  conversationId: string,
+  body: Schemas['AiMessageRequest'],
+  options: StreamAiMessageOptions = {},
+): Promise<StreamAiMessageResult> {
+  const idempotencyKey = options.idempotencyKey ?? generateIdempotencyKey()
+  const maxReconnects = options.maxReconnects ?? 1
+  let reconnects = 0
+  let lastEventId = options.lastEventId
+  const events: AiSseEvent[] = []
+  const seen = new Set<string>()
+  const controller = new AbortController()
+  let timedOut = false
+  const abort = () => controller.abort()
+  options.signal?.addEventListener('abort', abort, { once: true })
+  if (options.signal?.aborted) abort()
+  const timeout = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, options.timeoutMs ?? 120_000)
+
+  const accept = (event: AiSseEvent) => {
+    if (event.eventId && seen.has(event.eventId)) return
+    if (event.eventId) {
+      seen.add(event.eventId)
+      lastEventId = event.eventId
+    }
+    events.push(event)
+    options.onEvent?.(event)
+  }
+
+  try {
+    while (true) {
+    const request = aiMessagesRequest(conversationId, body, {
+      ...options,
+      idempotencyKey,
+      lastEventId,
+    })
+    try {
+      const response = await fetch(`${apiClient.options.baseUrl}${request.path}`, {
+        method: request.method,
+        headers: request.headers,
+        body: JSON.stringify(request.body),
+        signal: controller.signal,
+      })
+      if (!response.ok) {
+        const raw = await response.text()
+        let parsed: Record<string, unknown> = {}
+        try { parsed = JSON.parse(raw) as Record<string, unknown> } catch { /* use status fallback */ }
+        throw new V2ApiError({
+          code: typeof parsed.code === 'string' ? parsed.code : response.status === 429 ? 'RATE_LIMITED' : 'INTERNAL_ERROR',
+          number: typeof parsed.number === 'number' ? parsed.number : 0,
+          httpStatus: response.status,
+          message: typeof parsed.message === 'string' ? parsed.message : `AI SSE request failed (${response.status})`,
+          traceId: typeof parsed.traceId === 'string' ? parsed.traceId : '',
+          retryable: response.status === 429 || response.status >= 500,
+          details: typeof parsed.details === 'object' && parsed.details !== null ? parsed.details as Record<string, unknown> : {},
+          envelope: Object.keys(parsed).length > 0,
+        })
+      }
+      if (!response.body) throw new TypeError('AI SSE response has no body')
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let terminal = false
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        buffer += decoder.decode(chunk.value, { stream: true })
+        let boundary: RegExpExecArray | null
+        while ((boundary = /\r?\n\r?\n/.exec(buffer)) !== null) {
+          const complete = buffer.slice(0, boundary.index + boundary[0].length)
+          buffer = buffer.slice(boundary.index + boundary[0].length)
+          for (const event of parseAiSse(complete)) {
+            accept(event)
+            if (event.type === 'ai.done' || event.type === 'ai.error') terminal = true
+          }
+          if (terminal) {
+            await reader.cancel()
+            return { events, lastEventId }
+          }
+        }
+      }
+      buffer += decoder.decode()
+      for (const event of parseAiSse(buffer)) {
+        accept(event)
+        if (event.type === 'ai.done' || event.type === 'ai.error') terminal = true
+      }
+      if (terminal) return { events, lastEventId }
+    } catch (error) {
+      if (timedOut) throw new DOMException('AI stream timed out', 'TimeoutError')
+      if (options.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error
+      if (error instanceof V2ApiError) throw error
+      if (reconnects >= maxReconnects) throw error
+      reconnects += 1
+      if (options.reconnectDelayMs) await new Promise((resolve) => setTimeout(resolve, options.reconnectDelayMs))
+      continue
+    }
+    if (reconnects >= maxReconnects) throw new TypeError('AI stream ended without a terminal event')
+    reconnects += 1
+    if (options.reconnectDelayMs) await new Promise((resolve) => setTimeout(resolve, options.reconnectDelayMs))
+  }
+  } finally {
+    clearTimeout(timeout)
+    options.signal?.removeEventListener('abort', abort)
   }
 }
 

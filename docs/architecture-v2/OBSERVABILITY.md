@@ -116,6 +116,10 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_external_call_duration_seconds` | Histogram | `provider`(wechat/tianque/sms/oss/ai), `outcome` | 外部依赖 |
 | `feige_v2_external_call_circuit_open` | Gauge | `provider` | 熔断状态（Resilience4j） |
 | `feige_v2_ai_usage_charged_total` | Counter | `outcome`(CHARGED/REFUNDED) | AI 扣费与失败退款配对，识别只扣不退 |
+| `feige_v2_adapter_calls_total` | Counter | `component`, `operation`, `outcome` | 外部能力适配器调用结果（`ok`/`fail`/`retry`/`circuit_open`）；直接注册为 Prometheus 名称，禁止再拼接 `_total` |
+| `feige_v2_adapter_latency_seconds` | Timer | `component`, `operation` | 外部能力适配器调用耗时；Prometheus 同时暴露 `_count`、`_sum`（告警按平均耗时 `sum / count`） |
+| `feige_v2_adapter_latency_seconds_count` | Timer | `component`, `operation` | `feige_v2_adapter_latency_seconds` 的 Timer 派生计数序列 |
+| `feige_v2_adapter_latency_seconds_sum` | Timer | `component`, `operation` | `feige_v2_adapter_latency_seconds` 的 Timer 派生耗时总和序列 |
 
 ### 3.5 运行时（框架自带，无需新增）
 
@@ -171,6 +175,7 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2BackupAgeMetricMissing | `absent(v2_backup_last_success_timestamp_seconds)` | critical | 否 | 同上 | 备份容器挂掉会静默失去 RPO 保障 |
 | V2BackupVolumeAlmostFull | `/backup` 剩余 < 15% | critical | 否 | RPO 5min | 落不下盘等于没有备份 |
 | V2RestoreDrillOverdue | 距上次演练 > 45 天 | warning | 否 | RTO 60/120min | RTO 只是承诺，没有演练证据即为不可信 |
+| V2RestoreDrillMetricMissing | `absent(v2_restore_drill_last_success_timestamp_seconds)` for 24h | warning | 否 | RTO 60/120min | 没有时效序列就无法证明恢复演练成功或及时上报，必须先恢复演练与 Pushgateway 证据链 |
 | V2InboxPayloadConflict | > 0 | critical | 是 | 事实完整性 | 同 eventId 不同 payload = 重放被篡改 |
 | V2ProcessJvmHeapHigh | 堆 > 90% for 10m（`jvm_memory_used_bytes{jvm_memory_type="heap"} / jvm_memory_max_bytes{…} > 0.9`） | warning | 否 | RTO | GC 崩溃前兆 |
 | V2QuorumQueueUnacked | `rabbitmq_queue_messages_unacked{queue=~"feige\.v2\..*"} > 1000` for 5m | warning | **未定**（见下注） | — | 阈值是经验值，依据待 owner 补 |
@@ -178,6 +183,10 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | V2OutboxBatchUnhealthy | `feige_v2_outbox_batch_healthy == 0` for 5m | critical | **未定** | — | 批内出现死信即不健康；与 `V2DeadLetterOpen` 的处置关系未定 |
 | V2DeadLetterOpenBacklog | `sum(feige_v2_dlq_open_count) > 0` for 30m | warning | **未定** | — | 30 分钟这个窗长是拍的，待与补偿节奏对齐 |
 | V2DurableJobStuck | `sum(feige_v2_durable_job_state{state="RETRY"}) > 50` for 15m | warning | **未定** | — | 50 条与 15 分钟均无出处，待 owner 定 |
+| V2AdapterCircuitOpen | `increase(feige_v2_adapter_calls_total{outcome="circuit_open"}[5m]) > 0` for 1m | warning | 否 | 外部依赖韧性 | 熔断是保护动作；先确认是否短暂抖动，再按组件降级预案处理 |
+| V2AdapterFailRateHigh | `sum by (component)(rate(feige_v2_adapter_calls_total{outcome="fail"}[10m])) > 0.5` for 5m | critical | 否（先隔离/降级） | 外部依赖可用性 | 适配器持续失败说明供应商或凭据链路不可用，先隔离故障组件，避免扩大影响 |
+| V2AdapterFailureRatioHigh | 失败调用占全部调用 > 20% for 10m | warning | 否 | 外部依赖可用性 | 低流量场景用失败占比发现整体不可用，按组件检查网络、凭据和配额 |
+| V2AdapterLatencyHigh | 平均适配器时延 > 5s for 10m | warning | 否 | 外部依赖 RTO | 外部调用逼近超时预算，先查供应商限流/降速并评估降级 |
 
 **最后 5 行是 W7 补的**（此前它们会响、会进 IM，却在处置表里一行都没有）。
 补的只有能机械核对的部分：判据、`for`、severity 三列**逐字取自 `docker-v2/monitoring/rules/v2-alerts.yml`**；
@@ -195,6 +204,16 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `V2GateOutboxRpo` | `V2OutboxOldestAgeExceedsRPO` |
 | `V2GateTenantMismatch` | `V2TenantMismatchRate` |
 | `V2GateCallbackSignature` | `V2PaymentCallbackSignatureFailure` |
+
+### 4.1 新增告警逐条处置
+
+以下五条告警必须按名称在值班记录中建单，不能只依赖指标名称猜测处置：
+
+* `V2RestoreDrillMetricMissing`：确认恢复演练是否实际执行、是否为非 DryRun、Pushgateway 地址与认证是否配置；补齐一次 PASS 证据后再关闭告警。
+* `V2AdapterCircuitOpen`：按 `component`/`operation` 定位熔断实例，先观察 5 分钟窗口是否自动恢复；持续打开时启用对应降级开关并记录供应商状态。
+* `V2AdapterFailRateHigh`：按组件导出失败样本、凭据/配额/网络证据；先隔离或降级故障组件，确认恢复后再解除告警。
+* `V2AdapterFailureRatioHigh`：核对全部 outcome 的分母是否稳定，排除低流量假象后按组件执行失败率处置，不得把单次重试当作成功。
+* `V2AdapterLatencyHigh`：检查适配器 `_sum/_count` 平均时延、供应商限流与线程池占用，必要时收紧超时或切换降级路径。
 
 两条规则门禁一起把这张表与规则文件绑成**双向可达**：R11 管"表里点的名字规则里要有"，
 R12 管"每条规则的 `annotations.runbook_url` 要指得到本节（锚点 `#v2-alert-runbook`），
@@ -281,7 +300,8 @@ R12 核对反向那一半：每条规则的 `annotations.runbook_url`（放 `lab
 本文从来没有这个小节，也就是说唯一的指针本身就是死的，而 promtool / Prometheus / Alertmanager 都不会为此报错。
 R13 核对 `docker-v2/monitoring/alertmanager.yml` 的语义（三档红）：路由引用的接收器必须声明过、
 匹配器点名的 `alertname` 必须是真存在的告警、`severity` 值必须是规则里用过的——Alertmanager 只校语法不校语义，
-写错一个名字那条抑制永远不会触发而日志一行都不会有；webhook 主机不在 compose 里只打印提示（见 §8）。
+写错一个名字那条抑制永远不会触发而日志一行都不会有；当前 webhook 主机为 compose 内的 `alertbridge`，缺少真实配置时
+bridge readiness=503 并阻止 Alertmanager 启动，真实 IM 仍需 staging 验收（见 §8）。
 R14 核对**切换窗口那四个数的第四份抄本**：同一个阈值一共抄在四处——规则表达式、上面的发布门禁表
 （R10 钉这两处）、本节 §5 的读数单、看板面板的阈值档。R14 钉后两处：§5 点名的指标必须在看板上真有
 带档位的面板；面板档位数字集合要与 §5 逐字相等（多一档少一档都红）；§5 写"红"的那个数必须与引用同一
@@ -322,15 +342,21 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 |---|---|---|---|
 | 账本与对账、补偿留痕 | `feige_v2_ledger_imbalance_total`、`feige_v2_ledger_entry_total`、`feige_v2_ledger_balance_negative_total`、`feige_v2_reconciliation_difference_total`、`feige_v2_compensation_case_open` | `feige-money` 账本校验与对账任务 | §4 `V2LedgerImbalance` 永不触发；发布门禁第 1 条空转 |
 | 回调接收 / 验签失败 / 未决数 | `feige_v2_payment_callback_received_total`、`feige_v2_payment_callback_signature_failure_total`、`feige_v2_payment_callback_unresolved_count` | `feige-money` 回调链路 | `V2PaymentCallbackSignatureFailure` 永不触发；看板第 6 个面板空图 |
-| 请求总量、限流拒绝、配额超限 | `feige_v2_http_requests_total`、`feige_v2_rate_limit_rejected_total`、`feige_v2_quota_exceeded_total` | `feige-web` 请求与限流层 | 第 6 节口径只有文档没有读数；TENANT_MISMATCH 那条门禁连分母都没有 |
+| 配额超限 | `feige_v2_quota_exceeded_total` | `feige-web` 请求与限流层 | 第 6 节口径只有文档没有读数 |
 | 租户不匹配、内容可见性拒绝、内容读、策略缓存命中 | `feige_v2_tenant_mismatch_total`、`feige_v2_content_visibility_denied_total`、`feige_v2_content_reads_total`、`feige_v2_access_policy_cache_hit_total` | `ContentAccessPolicy` / `ActiveTenant` | 3.3 节命中率类告警全部失去分子与分母 |
 | 游标解码失败计数 | `feige_v2_cursor_decode_failure_total` | 分页解码器 | `V2CursorDecodeFailure` 与发布门禁第 6 条空转 |
 | 幂等重放命中 | `feige_v2_idempotent_replay_total` | commerce/content 幂等层 | 幂等生效只能靠日志证 |
 | `durable_job` 耗时、outbox 重试次数分布 | `feige_v2_durable_job_duration_seconds`、`feige_v2_outbox_attempts` | `platform/jobs`、`platform/event` | 3.1 节两项 Summary/Histogram 缺位 |
 | 外部调用耗时与熔断开合 | `feige_v2_external_call_duration_seconds`、`feige_v2_external_call_circuit_open` | `feige-infrastructure` 各出口 | 3.5 节不可观测 |
-| 写闸门状态 | `feige_v2_write_frozen` | `feige-bootstrap` 写闸门 | 看板第 4 个面板（切换判据之一）永远是空图 |
 | WS 在线数 / 投递 p99 / 跨实例转发 / 丢弃 | `feige_v2_ws_online_sessions`、`feige_v2_ws_delivery_p99_seconds`、`feige_v2_ws_relay_cross_instance_total`、`feige_v2_ws_delivery_dropped_total` | 私信与提醒 handler + Redis 路由表 | 3.4 节整段不可观测，两条告警永不触发 |
 | AI 计费用量 | `feige_v2_ai_usage_charged_total` | `feige-ai` | 额度与成本不可观测 |
+| 外部备份容量事实 | `v2_backup_size_bytes` | backup Pushgateway | 当前无告警或看板消费者；作为容量趋势事实保留，非 Java/Micrometer 发射点 |
+| 边缘限流 zone | `v2_login_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
+| 边缘限流 zone | `v2_sms_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
+| 边缘限流 zone | `v2_pay_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
+| 边缘限流 zone | `v2_cb_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
+| 边缘限流 zone | `v2_admin_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
+| 边缘限流 zone | `v2_api_limit` | nginx zone / exporter | zone 名称由 nginx/exporter 观测，非 Java/Micrometer 发射点 |
 
 原第 7 节还挂着一条"actuator 未暴露 `health/liveness`、`health/readiness`、`prometheus`"——**这条已不成立**：
 `application.yml` 的 `management.endpoints.web.exposure.include` 是 `health,info,prometheus,metrics`，
@@ -366,6 +392,22 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 所以它不是"装载失败"，是**同一个 P0 被两条规则各点一次名**；而 `promtool check rules` 打印 `FAILED`
 却仍退出 0 ⇒ 接进 CI 时必须断言输出里的 `SUCCESS`，只看退出码等于接了一条不会红的门禁。已合并成一条。
 
+### 7.1 告警引用缺口逐名登记
+
+以下条目是当前告警已经引用、但 Java 尚未注册的指标。每一行必须保留 owner、状态和消费告警，
+直到实际发射点接入后再把状态改为 `✅ 已注册` 并由门禁复核；不能只在分类说明里写一个总数。
+
+| 指标 | owner | 状态 | 消费告警/用途 |
+|---|---|---|---|
+| `feige_v2_payment_callback_received_total` | feige-web | 待补 | `V2PaymentCallbackSignatureFailure` 分母 |
+| `feige_v2_payment_callback_signature_failure_total` | feige-money | 待补 | `V2PaymentCallbackSignatureFailure` 分子 |
+| `feige_v2_tenant_mismatch_total` | feige-web | 待补 | `V2TenantMismatchRate` 分子 |
+| `feige_v2_content_visibility_denied_total` | feige-content | 待补 | `V2ContentVisibilityDeniedRate` 分子 |
+| `feige_v2_content_reads_total` | feige-content | 待补 | `V2ContentVisibilityDeniedRate` 分母 |
+| `feige_v2_dead_letter_total` | feige-infrastructure | 已注册 | `V2DeadLetterOpen`；死信新增计数，按 `source_table`/`event_type` 分组 |
+| `feige_v2_inbox_payload_conflict_total` | feige-platform | 已注册 | `V2InboxPayloadConflict`；同一 `eventId` 出现不同 `payload_hash` |
+| `feige_v2_outbox_batch_healthy` | feige-platform | 已注册 | `V2OutboxBatchUnhealthy`；最近 Outbox 批次健康状态（1/0） |
+
 
 > 并行轮（L8，2026-09-21）另从 `check-metrics-contract.mjs` 的 C6 视角对同一批缺口做了逐名归属
 > （打点位置/待补/待实现三态），整节保留在本文 §9——两节是同一事实的两个门禁视角，
@@ -378,17 +420,17 @@ committed HEAD 读出 `items=4 / listItems=0` 还 `exit 0`：五种比较全部�
 
 ```
 Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
-  → Alertmanager（docker-v2/monitoring/alertmanager.yml，24+4 条规则按 severity 分流）
-    → webhook http://alertbridge:8060/dingtalk/{default,critical}
-      → IM 机器人（**这一跳不在本仓**：token 属于出口通道，放在桥接容器自己的挂载配置里）
+  → Alertmanager（docker-v2/monitoring/alertmanager.yml，按 severity 分流）
+    → alertbridge:8060/dingtalk/{default,critical}（docker-v2 内网服务）
+      → 钉钉机器人（URL/签名密钥通过 ALERT_DINGTALK_* 注入，不写入仓库）
 ```
 
 现读事实（三个面，全部可复核）：
 
 | 事实 | 读数 |
 |---|---|
-| `alertbridge` 在 `docker-v2/docker-compose.yml` 的 14 个服务里吗 | **不在** ⇒ 按这份清单起栈，webhook 那一跳无处可去，告警不会落到任何人手上 |
-| `alertmanager.yml` 的语义核对 | 门禁 R13 每次跑都打印上面那条"桥接未部署"提示（不判红，因为"桥接不进 Git"是本仓声明过的形状） |
+| `alertbridge` 在 `docker-v2/docker-compose.yml` 的服务里吗 | **在**，并通过 `depends_on: condition: service_healthy` 保护 Alertmanager 启动 |
+| 缺少真实 webhook 时 | bridge `/ready` 返回 503，Alertmanager 不启动；部署明确失败，不允许静默丢告警 |
 | 结构校验 | CI 一步 `amtool check-config`（镜像与 compose 对齐 `prom/alertmanager:v0.27.0`）；实测真配置 SUCCESS/exit 0、把 `4h` 写成 `4hours` FAILED/exit 1 |
 | **路由行为**（不是"配置装载得起来"） | `node scripts/v2/prove-alert-delivery.mjs` 真起一份 alertmanager + 一个只记账的 `alertbridge` 替身，POST 两条真标签告警，11 条断言全绿（见下）；CI `v2-purity` 末步常驻跑 |
 
@@ -399,14 +441,15 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
   payload 的 `receiver` 由子路由算出；R12 钉的 `runbook_url` **跟着告警走到了出口**；
   以及下面那条 `equal: []` 抑制面——推入 `V2BackendReadinessFailing` 后，一条与后端可达性无关的
   warning 的 `/api/v2/alerts` 状态从 `active` 变 `suppressed`（`inhibitedBy` 1 条），同一条 critical 不变。
-* 没证明：真 IM 机器人收没收到（替身 sink 只记账，容器别名恰好叫 `alertbridge`）；真链路里 Prometheus 附的
-  `external_labels`（本脚本不经 Prometheus 直投 Alertmanager）；webhook 的重试/限流行为。
+* 仍需 staging 证明：真 IM 机器人收没收到（需要真实 token/密钥）；本仓单测覆盖 bridge 的签名、重试、失败恢复和并发上限，
+  但不替代真实出口验收。真链路里 Prometheus 附的 `external_labels`（本脚本不经 Prometheus 直投 Alertmanager）也需 staging 复验。
 * 判别力三发实测：把 critical 的出口主机改成网络上不存在的名字 ⇒ 4 处红 + exit 1；发出的告警不带
   `runbook_url` ⇒ 只有那一处红；把 `equal: []` 收窄成 `equal: [alertname]` ⇒ 只有抑制那一处红。
   变异跑的是配置/脚本的**副本**（`W7_AM_FILE` 指过去），仓里原件逐字节未动。
 
-**结论与要求**：`up -d` 起来的这套栈**不能**被当作"有告警值守"。切换窗口（Task 15）之前要么部署桥接并
-留一次真实投递证据，要么改为**人工盯看板**并在
+**结论与要求**：仓内 `alertbridge` 已实现并接入 Compose，但 `up -d` 起来的这套栈仍**不能**单凭静态配置被当作
+"有告警值守"。切换窗口（Task 15）之前必须在 staging 注入真实钉钉凭据并留一次真实投递证据；若暂不接入真实 IM，
+则改为**人工盯看板**并在
 `docs/operations/RELEASE-AND-ROLLBACK.md` 里写明由谁盯、盯哪块屏。§4 的"是否关写入口"那一列在没有人被叫醒时
 等于没有——这条不要靠"清单里有 alertmanager 服务"来放心。
 "留一次真实投递证据"现在分两半：路由/出口/抑制那一半有上面这个脚本作为**可重跑**的证据（不必再靠某人手点一次
@@ -439,15 +482,16 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
 
 | 指标 | 模块 | 打点位置（现有类#方法:行） | 状态 |
 |---|---|---|---|
-| `feige_v2_outbox_pending_count` | feige-infrastructure | `OutboxRepositoryJooq#countByState:165` 出数、`OutboxDispatcher#dispatchDue:54` 发布 | 待补：现有 `countByState` 没有按 `queue_name` 分组，label 需要新 SQL |
-| `feige_v2_outbox_oldest_pending_seconds` | feige-infrastructure | 最近的是 `OutboxRepositoryJooq#findForReplay:153`（已按 `CREATED_AT asc` 排序） | **待实现**：没有任何查询取最老未投递事件的年龄 |
+| `feige_v2_outbox_pending_count` | feige-infrastructure | `EventBacklogGauges#outboxPendingCount`；`OutboxRepositoryJooq#countPendingByQueue:165` | ✅ 已注册；按 `queue_name`/`priority` 分组统计非终态 Outbox |
+| `feige_v2_outbox_oldest_pending_seconds` | feige-infrastructure | `EventBacklogGauges#outboxOldestPendingSeconds`；`OutboxRepositoryJooq#oldestPendingCreatedAt:153` | ✅ 已注册；按最老非终态事件计算年龄 |
+| `feige_v2_outbox_batch_healthy` | feige-platform | `MicrometerEventBusMetrics#outboxBatchHealthy`；`OutboxPublisher#publishBatch` | ✅ 已注册；最近批次无死信为 1，否则为 0 |
 | `feige_v2_outbox_publish_total` | feige-platform | `OutboxPublisher#publishBatch`：`transport.send(event.queueName(), ...)` 在 `:54`，失败 catch 在 `:55` | 待补：`queue_name` 只在 `:54` 这一行有意义，`publishBatch` 返回的 `Outcome`(`:98`) 只有 claimed/published/retried/dead/lost 五个总数，带不出队列维度 |
 | `feige_v2_outbox_attempts` | feige-infrastructure | `outbox_event.attempts` 列存在（`V5__outbox_inbox_jobs.sql:24`），读写在 `OutboxRepositoryJooq:135`/`:190` | 待补 |
-| `feige_v2_dead_letter_total` | feige-infrastructure | `JooqDeadLetterRepository#append:64`（`SOURCE_TABLE:38`、`EVENT_TYPE:40` 都是它的列） | 待补：一个点覆盖 OUTBOX/INBOX；MQ 侧目前由 Rabbit DLX 兜（`V2EventConsumerConfiguration:32`），**Java 里没有 MQ 死信 producer** |
+| `feige_v2_dead_letter_total` | feige-infrastructure | `MicrometerEventBusMetrics#deadLetter`；`JooqDeadLetterRepository#append:64`（`SOURCE_TABLE:38`、`EVENT_TYPE:40` 都是它的列） | ✅ 已注册；OUTBOX/INBOX 事件进入死信时计数，MQ 侧仍由 Rabbit DLX 承担 |
 | `feige_v2_dlq_open_count` | feige-infrastructure | `JooqDeadLetterRepository#findOpen:87` | **待实现**：该方法带 limit 且返回行，没有 `COUNT`、没有按 `event_type` 分组 |
 | `feige_v2_inbox_duplicate_total` | feige-platform | `InboxConsumerTemplate:77-79`（`insertIfAbsent` 返回 false 就是主键重复投递） | 待补 |
-| `feige_v2_inbox_payload_conflict_total` | feige-platform | `InboxEvent#assertSamePayload:82`（唯一调用点 `InboxConsumerTemplate:62`） | 待补：P0，"同 eventId 不同 payload" |
-| `feige_v2_durable_job_state` | feige-platform | `DurableJobRunner#runBatch:65`（分支 `:81`/`:85`/`:89`/`:92`） | 待补 |
+| `feige_v2_inbox_payload_conflict_total` | feige-platform | `MicrometerEventBusMetrics#inboxPayloadConflict`；`InboxEvent#assertSamePayload:82`（唯一调用点 `InboxConsumerTemplate:62`） | ✅ 已注册；P0 同 eventId 不同 payload_hash |
+| `feige_v2_durable_job_state` | feige-platform | `EventBacklogGauges#durableJobState`；`DurableJobRunner#runBatch:65`（分支 `:81`/`:85`/`:89`/`:92`） | ✅ 已注册；按 `job_type`/`state` 发布未收敛状态 |
 | `feige_v2_durable_job_duration_seconds` | feige-platform | 无 | **待实现**：没有任何地方计算单个任务的起止差（`:66` 与 `:81` 是两次独立 `time.now()`） |
 
 ### 9.2 资金与账本（3.2）
@@ -508,3 +552,12 @@ Prometheus（docker-v2/monitoring/prometheus.yml 的 alerting 段）
 | actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | `server-v2/feige-bootstrap` 配置 | ✅ 已在；`readiness` 分组显式含 `db,redis,rabbit` |
 | Gauge 类指标需要一个周期发布者 | 三个 `@Scheduled` 全在 `feige-bootstrap/.../bootstrap/event/`：`OutboxDispatcher#dispatchDue:54`、`MoneyJobDispatcher#drainDueJobs:102`、`PlatformJobDispatcher#drainDueJobs:64`（全仓无 `@Cron`） | 待补：7.1/7.2/7.4 里所有 Gauge 都落在这三处之一，别各起一个 |
 
+## Alert proof evidence
+
+`node scripts/v2/prove-alert-delivery.mjs` writes a timestamped
+`audit-evidence/alerts/<UTC timestamp>/manifest.json`. The Docker-backed
+Alertmanager and local `alertbridge` assertions are recorded as
+`local_classification=VERIFIED` when they pass, but the manifest remains
+`classification=BLOCKED_EXTERNAL_DEPENDENCY`, `verified=false`, and
+`production_proof=false` until a real IM/SMS/email endpoint is exercised with
+production credentials. A local sink is never production delivery evidence.

@@ -69,6 +69,7 @@ public final class ContentCacheKeyFactory {
         Objects.requireNonNull(query, "query");
         String dimension = switch (query.scope()) {
             case FEED -> "feed";
+            case FOLLOWING -> "following:" + requireContentId(query.authorId()).value();
             case AUTHOR_HOME -> "author:" + requireContentId(exposedAuthorId).value();
             case BOARD -> "board:" + query.boardId().value();
             case TOPIC -> "topic:" + query.topicId().value();

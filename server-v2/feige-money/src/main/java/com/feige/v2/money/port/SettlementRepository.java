@@ -2,6 +2,7 @@ package com.feige.v2.money.port;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -35,8 +36,14 @@ public interface SettlementRepository {
      *
      * @param cursor 上一页游标（{@code CursorCodec} 签发），{@code null} 表示第一页
      */
+    default CursorPage<SettlementRecord> findWithdrawalsByPayerAccount(long tenantId, PublicId payerAccountId,
+                                                                       String cursor, int pageSize) {
+        return findWithdrawalsByPayerAccount(tenantId, payerAccountId, cursor, pageSize, Set.of());
+    }
+
+    /** 状态谓词必须先于 limit 执行，空集合表示不筛选。 */
     CursorPage<SettlementRecord> findWithdrawalsByPayerAccount(long tenantId, PublicId payerAccountId, String cursor,
-                                                              int pageSize);
+                                                               int pageSize, Set<SettlementRecord.State> states);
 
     Optional<SettlementRecord> findById(PublicId settlementId);
 

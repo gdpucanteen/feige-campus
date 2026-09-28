@@ -151,7 +151,7 @@ class CommerceV18AdaptersIT {
                 .containsExactlyInAnyOrder(onSale1.listingId().value(), onSale2.listingId().value(),
                         sold.listingId().value());
 
-        var browsePage = listings.findPageByTenantForBrowse(tenant, null, 10);
+        var browsePage = listings.findPageByTenantForBrowse(tenant, null, null, 10);
         assertThat(ids(browsePage)).as("浏览页只放本校在售商品：已售/他人软删前的下架态/他校都不进")
                 .containsExactlyInAnyOrder(onSale1.listingId().value(), onSale2.listingId().value(),
                         othersOnSale.listingId().value());
@@ -159,10 +159,10 @@ class CommerceV18AdaptersIT {
         assertThat(listings.findById(removed.listingId())).as("软删商品连 findById 都不可见").isEmpty();
 
         // 浏览页同样走游标：limit=2 翻两页不重不漏（本校在售恰 3 件）。
-        var page1 = listings.findPageByTenantForBrowse(tenant, null, 2);
+        var page1 = listings.findPageByTenantForBrowse(tenant, null, null, 2);
         assertThat(page1.items()).hasSize(2);
         assertThat(page1.hasMore()).isTrue();
-        var page2 = listings.findPageByTenantForBrowse(tenant, page1.nextCursor(), 2);
+        var page2 = listings.findPageByTenantForBrowse(tenant, null, page1.nextCursor(), 2);
         assertThat(page2.hasMore()).isFalse();
         assertThat(ids(page1).size() + ids(page2).size()).isEqualTo(3);
     }

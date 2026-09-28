@@ -4,16 +4,19 @@ import static com.feige.v2.infrastructure.db.platform.PlatformValues.bytes;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.duplicateKeyDetail;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.id;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.platform.PlatformValues.pageOf;
 import static com.feige.v2.infrastructure.db.platform.PlatformValues.requireColumn;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.Board;
 import com.feige.v2.platform.port.BoardRepository;
 import org.jooq.Condition;
@@ -88,6 +91,22 @@ public final class JooqBoardRepository implements BoardRepository {
     @Override
     public Optional<Board> findByCode(long tenantId, String code) {
         return fetch(TENANT_ID.eq(tenantId).and(CODE.eq(code)));
+    }
+
+    @Override
+    public CursorPage<Board> listActive(long tenantId, PublicId cursor, int limit) {
+        Condition condition = keyset(cursor).and(TENANT_ID.eq(tenantId)).and(ACTIVE.eq(true));
+        List<Board> fetched = dsl.select(COLUMNS)
+                .from(BOARD)
+                .where(condition)
+                .orderBy(ID)
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, board -> board.id().value());
+    }
+
+    private Condition keyset(PublicId cursor) {
+        return cursor == null ? org.jooq.impl.DSL.trueCondition() : ID.greaterThan(bytes(cursor));
     }
 
     private Optional<Board> fetch(Condition condition) {

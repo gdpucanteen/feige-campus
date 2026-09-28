@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Set;
 
 import org.jooq.Field;
 import org.jooq.SQLDialect;
@@ -145,6 +146,22 @@ class JooqSettlementRepositoryTest {
                 V2Exception.class);
 
         assertThat(thrown.errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("提现状态筛选：状态进入数据库 WHERE，失败和红冲共用同一个游标分页")
+    void withdrawalStatusIsFilteredBeforePaging() {
+        PublicId payer = PublicId.random();
+        db.enqueueRows(COLUMNS, withdrawalRow(PublicId.random(), payer));
+
+        repository.findWithdrawalsByPayerAccount(TENANT, payer, null, 2,
+                Set.of(SettlementRecord.State.FAILED, SettlementRecord.State.REVERSED));
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?", "`payer_account_id` = ?", "`kind` = ?",
+                "`state` in (?, ?)");
+        assertThat(db.lastBindings()).contains(TENANT, UuidBytes.toBytes(payer.uuid()), "WITHDRAWAL",
+                "FAILED", "REVERSED");
+        assertThat(db.lastSql()).containsIgnoringCase("order by `settlement_record`.`id` desc");
     }
 
     private SettlementRecord newRecord() {

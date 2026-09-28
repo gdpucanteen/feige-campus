@@ -586,6 +586,19 @@ public class ErrandApplicationService {
     }
 
     /**
+     * 骑手接单广场（{@code GET /errand/orders/open}）：本校 {@code PAID 且无骑手} 的订单池。
+     *
+     * <p>任何登录用户可读：接单资格（骑手资质、时段、配额）只在 {@code accept} 时裁决，
+     * 广场只负责"发现"，提前按资质过滤会让"还未建档的骑手"永远看不到自己能接的单。
+     * 谓词三条件（租户 + PAID + 无骑手）在仓储层进 {@code WHERE}，本类不做事后过滤——
+     * 事后过滤等于先把别人的订单读出来再丢掉。
+     */
+    public CursorPage<ErrandOrder> openPool(ActiveTenant actor, String cursor, int limit) {
+        Objects.requireNonNull(actor, "actor");
+        return orders.findOpenPool(actor.tenantId(), cursor, ListErrands.pageSize(limit));
+    }
+
+    /**
      * 跑腿订单列表查询：角色视角 + 游标 + 页大小（契约 {@code limit} 为 1~100）。
      *
      * <p>{@code GET /errand/riders/me/eligibility} 不在本类：那条读的是"我这个骑手"而不是"我的订单"，
@@ -598,9 +611,15 @@ public class ErrandApplicationService {
 
         public ListErrands {
             Objects.requireNonNull(role, "role");
+            pageSize(limit);
+        }
+
+        /** 接单广场等不经角色的读用例复用同一页大小口径（契约 {@code limit} 为 1~100）。 */
+        static int pageSize(int limit) {
             if (limit < 1 || limit > MAX_PUBLIC_PAGE_SIZE) {
                 throw ErrorCode.VALIDATION_FAILED.of("分页尺寸必须落在 1~" + MAX_PUBLIC_PAGE_SIZE + "，收到 " + limit);
             }
+            return limit;
         }
     }
 

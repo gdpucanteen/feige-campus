@@ -145,7 +145,7 @@ if (hasErrors) {
     console.log()
   }
   console.log('请为所有 request() 调用添加具体的泛型类型参数。')
-  console.log('示例: const data = await request<UserProfile>({ url: "/v1/user/profile" })')
+  console.log('示例: const data = await request<UserProfile>({ url: "/api/v2/auth/me" })')
   process.exit(1)
 } else {
   console.log('✅ 所有 API 调用均包含泛型参数。')

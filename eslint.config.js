@@ -187,18 +187,6 @@ export default tseslint.config(
         'vue/block-order': 'off',
       },
   },
-  {
-    files: [
-      'apps/mini-program/src/composables/useChatWebSocket.ts',
-      'apps/mini-program/src/composables/useNetworkStatus.ts',
-    ],
-    rules: {
-      // These composables intentionally use mutually recursive closures
-      // (connect -> disconnect -> reconnect); declaration order is safe once
-      // the returned API is invoked after setup completes.
-      'no-use-before-define': 'off',
-    },
-  },
   // Test stubs intentionally colocate several lightweight components and use
   // broad values to model third-party UI contracts.
   {

@@ -21,6 +21,35 @@ import com.feige.v2.platform.search.SearchDocument;
  */
 public interface SearchMirrorStore {
 
+    record SearchCursor(Long engagementScore, PublicId contentId) {
+        public SearchCursor {
+            if (contentId == null) {
+                throw new IllegalArgumentException("search cursor contentId is required");
+            }
+        }
+
+        public String encode() {
+            return (engagementScore == null ? "" : engagementScore) + ":" + contentId.value();
+        }
+
+        public static Optional<SearchCursor> parse(String raw) {
+            if (raw == null || raw.isBlank()) {
+                return Optional.empty();
+            }
+            String value = raw.trim();
+            int separator = value.indexOf(':');
+            try {
+                if (separator > 0) {
+                    return Optional.of(new SearchCursor(Long.parseLong(value.substring(0, separator)),
+                            PublicId.parse(value.substring(separator + 1))));
+                }
+                return Optional.of(new SearchCursor(null, PublicId.parse(value)));
+            } catch (RuntimeException ex) {
+                throw new IllegalArgumentException("invalid search cursor", ex);
+            }
+        }
+    }
+
     /** 镜像写入：策略字段（author_verification / policy_version / excerpt_if_denied）必须随行固化。 */
     void upsert(SearchDocument document);
 
@@ -50,7 +79,16 @@ public interface SearchMirrorStore {
     }
 
     /** 带策略条件的镜像查询：条件与 ES 查询完全同构。 */
-    record PolicyFilteredQuery(PolicyFilter filter, String keyword, int limit) {
+    /** Content search uses the same mirror but has a separate gate from platform/AI school scoping. */
+    record ContentGate(boolean excludeGated, Long requiredVerificationSchoolId, long policyVersion) {
+    }
+
+    record PolicyFilteredQuery(PolicyFilter filter, String keyword, PublicId boardId, String cursor,
+                               int limit, ContentGate contentGate) {
+        public PolicyFilteredQuery(PolicyFilter filter, String keyword, int limit) {
+            this(filter, keyword, null, null, limit, null);
+        }
+
         public PolicyFilteredQuery {
             if (filter == null) {
                 throw new IllegalArgumentException("降级检索必须携带策略条件，禁止无条件全量读取");

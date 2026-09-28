@@ -37,19 +37,20 @@ const PAGE_GAPS: ReadonlyArray<{ dir: string; key: string; note: string }> = [
 ]
 
 /**
- * 登记了 filter 缺口、但**根本没有页面来挂开关**的那一类（台账 §72）。
+ * 登记了 filter 缺口、但**没有页面来挂开关**的那一类（台账 §72）。
  *
  * 为什么允许存在：filter 类的语义是"这一枚查询参数服务端不参与查询"，与"有没有页面"是两件事。
- * stats/overview 连页面都还没建，但契约已经声明了 topN——不给它登记，门禁 G 段就只能报红，
- * 而红在这里的唯一出路会变成"偷偷把这枚参数从契约里删掉"，那是把未决口径抹平，不是解决。
+ * stats/overview 的数据看板页（dashboard）已建并消费 totals/tenants，但 topN 这枚参数本身
+ * 服务端不消费——不给它登记，门禁 G 段就只能报红，而红在这里的唯一出路会变成"偷偷把这枚参数
+ * 从契约里删掉"，那是把未决口径抹平，不是解决。
  *
  * 为什么每一条都要写理由：不写理由的"没人认领"与"忘了挂开关"完全无法区分，
- * 而后者恰恰是这条判据要抓的东西。所以这里只许登记**为什么没有页面**。
+ * 而后者恰恰是这条判据要抓的东西。所以这里只许登记**为什么没有控件**。
  */
 const UNCLAIMED_FILTER_GAPS: ReadonlyArray<{ key: string; why: string }> = [
   {
     key: 'GET /api/v2/admin/stats/overview#topN',
-    why: '这条路由还没有页面，跨校明细的可见集口径未决 ⇒ 没有控件可挂，也不许由页面替筛',
+    why: '看板页（dashboard）已消费 totals/tenants，但这枚参数服务端不参与查询、跨校集合口径未决 ⇒ 没有控件可挂，也不许由页面替筛',
   },
 ]
 

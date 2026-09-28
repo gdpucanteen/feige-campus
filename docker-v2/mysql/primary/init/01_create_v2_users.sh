@@ -52,6 +52,9 @@ run_sql <<EOSQL
     CREATE USER IF NOT EXISTS 'feige_v2_app'@'%' IDENTIFIED BY '${FEIGE_APP_PASSWORD}';
     GRANT SELECT, INSERT, UPDATE, DELETE ON feige_campus_v2.* TO 'feige_v2_app'@'%';
     GRANT CREATE, ALTER, DROP, INDEX, REFERENCES ON feige_campus_v2.* TO 'feige_v2_app'@'%';
+    -- CREATE 不含 CREATE TEMPORARY TABLES（MySQL 里是独立库级权限）：V24/V34/V35 等
+    -- 迁移用临时表中转去重，缺这条会以 ERROR 1044"对库无权限"炸出来（2026-09-28 本机首启实测）。
+    GRANT CREATE TEMPORARY TABLES ON feige_campus_v2.* TO 'feige_v2_app'@'%';
     -- V2 迁移在独立库上从空库建 full schema，需要建存储过程/事件的能力（不授予 SUPER/FILE）
     GRANT CREATE ROUTINE, ALTER ROUTINE, EXECUTE ON feige_campus_v2.* TO 'feige_v2_app'@'%';
 

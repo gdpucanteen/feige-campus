@@ -53,11 +53,11 @@ public record SocialCommandContext(ActiveTenant tenant, VerificationStatus verif
     /** 读取派生快照：评论可见性、通知渲染、私信投递前判定都用它。 */
     public ViewerAccess viewerAccess() {
         return new ViewerAccess(tenant.actorId(), tenant.role(), tenant.tenantId(), verification,
-                verificationSchoolId, policyVersion);
+                verificationSchoolId, policyVersion, tenant.viewScope());
     }
 
     public ViewerAccess viewerAccess(long version) {
         return new ViewerAccess(tenant.actorId(), tenant.role(), tenant.tenantId(), verification,
-                verificationSchoolId, version);
+                verificationSchoolId, version, tenant.viewScope());
     }
 }

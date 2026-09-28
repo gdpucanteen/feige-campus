@@ -146,8 +146,19 @@ const KIND_BY_TYPE_WORD = {
 /** Micrometer 注册名 → Prometheus 暴露名候选。真导出器那条规则由单测钉住（见 VC-176 证据第四节）。 */
 function expositionCandidates(name, kind) {
     const base = name.replace(/[.:]/g, '_');
-    if (kind === 'counter') return [`${base}_total`, base];
-    if (kind === 'timer') return [`${base}_seconds`, `${base}_count`, `${base}_sum`, `${base}_bucket`, base];
+    if (kind === 'counter') {
+        // Java may pass a normal Micrometer name ("feige.v2.foo") or an
+        // already Prometheus-shaped name ("feige_v2_foo_total").  Never
+        // invent _total_total for the latter form.
+        return base.endsWith('_total') ? [base] : [`${base}_total`, base];
+    }
+    if (kind === 'timer') {
+        // A Timer is exposed as the base seconds series plus count/sum/bucket
+        // derivatives.  Keep the supplied suffix when code registered the
+        // Prometheus-shaped name directly.
+        const seconds = base.endsWith('_seconds') ? base : `${base}_seconds`;
+        return [seconds, `${seconds}_count`, `${seconds}_sum`, `${seconds}_bucket`, base];
+    }
     if (kind === 'summary') return [base, `${base}_count`, `${base}_sum`];
     return [base];
 }
@@ -363,20 +374,34 @@ function parseRegistrations(repo) {
     const found = [];
     for (const file of walkJavaFiles(join(repo, SOURCE_ROOT))) {
         const text = readFileSync(file, 'utf8');
-        if (!/feige\.v2\.[a-z]/.test(text)) continue;
+        if (!/(?:feige\.v2\.|feige_v2_)[a-z]/.test(text)) continue;
         const constants = new Map();
-        for (const match of text.matchAll(/String\s+([A-Z][A-Z0-9_]*)\s*=\s*"(feige\.v2\.[a-z0-9_.]+)"/g)) {
+        for (const match of text.matchAll(/String\s+([A-Z][A-Z0-9_]*)\s*=\s*"((?:feige\.v2\.|feige_v2_)[a-z0-9_.]+)"/g)) {
             constants.set(match[1], match[2]);
         }
         const record = (kind, token) => {
             if (!token) return;
-            const name = constants.get(token) ?? (token.startsWith('feige.v2.') ? token : null);
+            const name = constants.get(token)
+                ?? (token.startsWith('feige.v2.') || token.startsWith('feige_v2_') ? token : null);
             if (name) found.push({ name, kind, file: relative(repo, file).split(sep).join('/') });
         };
         for (const match of text.matchAll(/(?:\.|\b)(counter|timer|summary)\(\s*(?:"([^"]+)"|([A-Z][A-Z0-9_]*))/g)) {
             record(match[1], match[2] || match[3]);
         }
+        // Micrometer's fluent builders are equivalent registration points. Keep
+        // them in the same contract scan as registry.counter/timer/summary so
+        // builder-based metrics cannot be mistaken for unregistered gaps.
+        for (const match of text.matchAll(/\b(Counter|Timer|DistributionSummary)\.builder\(\s*(?:"([^"]+)"|([A-Z][A-Z0-9_]*))/g)) {
+            const kind = match[1] === 'Counter' ? 'counter'
+                : (match[1] === 'Timer' ? 'timer' : 'summary');
+            record(kind, match[2] || match[3]);
+        }
         for (const match of text.matchAll(/Gauge\.builder\(\s*(?:"([^"]+)"|([A-Z][A-Z0-9_]*))/g)) {
+            record('gauge', match[1] || match[2]);
+        }
+        // MeterRegistry.gauge(name, stateObject) is the other common Gauge
+        // registration form; it must be treated like Gauge.builder(name, ...).
+        for (const match of text.matchAll(/(?:\.|\b)gauge\(\s*(?:"([^"]+)"|([A-Z][A-Z0-9_]*))/g)) {
             record('gauge', match[1] || match[2]);
         }
     }
@@ -577,18 +602,20 @@ function analyze(repo, exemptions = K8S_GATE_EXEMPTIONS, joins = ZONE_SCOPE_JOIN
     const covered = new Map();
     for (const registration of registrations) {
         const candidates = expositionCandidates(registration.name, registration.kind);
-        const hit = candidates.find((candidate) => entries.has(candidate));
-        if (!hit) {
+        const hits = candidates.filter((candidate) => entries.has(candidate));
+        if (hits.length === 0) {
             failures.push(`C3 ${registration.file} 注册了 ${registration.name}（暴露名 ${candidates[0]}）`
                 + '，它不在 OBSERVABILITY.md 的契约里：名字写错时指标照常有数据，告警照永远不响');
             continue;
         }
-        const declared = entries.get(hit).type;
-        if (declared && KIND_BY_TYPE_WORD[declared] && KIND_BY_TYPE_WORD[declared] !== registration.kind) {
-            failures.push(`C4 ${hit} 文档声明 ${declared}，${registration.file} 注册的是 ${registration.kind}`
-                + '：rate()/increase() 在非 Counter 仪表上语义不同，阈值会静默换含义');
+        for (const hit of hits) {
+            const declared = entries.get(hit).type;
+            if (declared && KIND_BY_TYPE_WORD[declared] && KIND_BY_TYPE_WORD[declared] !== registration.kind) {
+                failures.push(`C4 ${hit} 文档声明 ${declared}，${registration.file} 注册的是 ${registration.kind}`
+                    + '：rate()/increase() 在非 Counter 仪表上语义不同，阈值会静默换含义');
+            }
+            if (!covered.has(hit)) covered.set(hit, registration);
         }
-        if (!covered.has(hit)) covered.set(hit, registration);
     }
     if (covered.size < REGISTERED_MINIMUM) {
         failures.push(`C5 命中契约的注册 ${covered.size} 条 < 下限 ${REGISTERED_MINIMUM} 条`

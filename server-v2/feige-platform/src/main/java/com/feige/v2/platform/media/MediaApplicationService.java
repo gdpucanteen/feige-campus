@@ -82,6 +82,9 @@ public final class MediaApplicationService {
         byte[] payload = command.payload();
         require(payload.length > 0, ErrorCode.VALIDATION_FAILED, "上传内容为空");
         require(command.ownerId() != null, ErrorCode.VALIDATION_FAILED, "上传者缺失");
+        if (tenant.actorId() == null || !tenant.actorId().equals(command.ownerId())) {
+            throw ErrorCode.ACCESS_DENIED.of("上传者必须是当前登录操作者");
+        }
         require(command.declaredFileName() != null && !command.declaredFileName().isBlank()
                         && command.declaredFileName().length() <= 255,
                 ErrorCode.VALIDATION_FAILED, "文件名缺失或超长");
@@ -112,6 +115,10 @@ public final class MediaApplicationService {
             if (hit.tenantId() != tenantId) {
                 // 内容寻址跨租户命中：既不能把他人 key 暴露出去，也不能计入本校配额
                 throw ErrorCode.MEDIA_REJECTED.of("相同内容已在平台其它租户登记，本次上传不予复用");
+            }
+            if (!hit.ownerId().equals(command.ownerId())) {
+                // 不把同校其他用户的媒体 ID 当作幂等结果泄露给当前用户。
+                throw ErrorCode.CONFLICT.of("相同内容已由其他用户登记，不能复用其媒体记录");
             }
             if (hit.deleted()) {
                 if (!hit.reclaimableAt(time.now())) {
@@ -161,6 +168,144 @@ public final class MediaApplicationService {
             schedule(JOB_TRANSCODE, mediaId.value(), Duration.ZERO);
         }
         return MediaUploadReceipt.accepted(object, requiresReview);
+    }
+
+    /** 受理直传：先登记隔离的媒体行，再签发只允许写入该对象 key 的 PUT 凭据。 */
+    public UploadPreparation prepareUpload(ActiveTenant tenant, MediaUploadPreparation command) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(command != null, ErrorCode.VALIDATION_FAILED, "上传登记命令缺失");
+        require(command.ownerId() != null, ErrorCode.VALIDATION_FAILED, "上传者缺失");
+        if (tenant.actorId() == null || !tenant.actorId().equals(command.ownerId())) {
+            throw ErrorCode.ACCESS_DENIED.of("上传者必须是当前登录操作者");
+        }
+        require(command.fileName() != null && !command.fileName().isBlank() && command.fileName().length() <= 255,
+                ErrorCode.VALIDATION_FAILED, "文件名缺失或超长");
+        String checksum = command.checksumSha256();
+        if (checksum == null || !checksum.matches("[0-9a-f]{64}")) {
+            throw ErrorCode.VALIDATION_FAILED.of("checksumSha256 必须是 64 位小写十六进制");
+        }
+        MediaType declared = MediaType.byMime(command.mimeType());
+        if (declared == null || !policy.typeAllowed(declared)) {
+            throw ErrorCode.MEDIA_REJECTED.of("MIME 不在媒体白名单内: " + command.mimeType());
+        }
+        require(command.sizeBytes() > 0 && command.sizeBytes() <= policy.effectiveLimitFor(declared),
+                ErrorCode.MEDIA_REJECTED, "媒体大小超过类型上限");
+        long tenantId = tenant.tenantId();
+        String objectKey = objectKeyOf(tenantId, checksum, declared);
+        Optional<MediaObject> existing = media.findByObjectKey(objectKey);
+        if (existing.isPresent()) {
+            MediaObject hit = existing.get();
+            if (hit.tenantId() != tenantId) {
+                throw ErrorCode.MEDIA_REJECTED.of("相同内容已登记在其他租户");
+            }
+            if (!hit.ownerId().equals(command.ownerId())) {
+                throw ErrorCode.CONFLICT.of("相同内容已由其他用户登记");
+            }
+            if (hit.deleted()) {
+                throw ErrorCode.CONFLICT.of("媒体处于回收期，暂不能复用");
+            }
+            if (MediaObject.PENDING_UPLOAD.equals(hit.moderationState())) {
+                return issueUploadPreparation(hit);
+            }
+            return new UploadPreparation(hit.id(), hit.mimeType(), hit.byteSize(), hit.sha256(), null,
+                    hit.moderationState(), hit.quarantine());
+        }
+        enforceQuota(tenantId, command.ownerId(), command.sizeBytes());
+        PublicId mediaId = PublicId.random();
+        MediaObject pending = MediaObject.pendingUpload(mediaId, tenantId, command.ownerId(), objectKey, declared,
+                command.sizeBytes(), checksum, time.now());
+        UploadPreparation prepared = issueUploadPreparation(pending);
+        if (!media.insert(pending)) {
+            return media.findByObjectKey(objectKey).map(this::preparationForExisting)
+                    .orElseThrow(() -> ErrorCode.CONFLICT.of("媒体登记冲突，请重试"));
+        }
+        return prepared;
+    }
+
+    /** 上传完成回调：以对象存储中的真实字节为准，完成哈希、魔数和病毒扫描校验。 */
+    public MediaUploadReceipt completeUpload(ActiveTenant tenant, PublicId mediaId) {
+        Objects.requireNonNull(tenant, "tenant");
+        MediaObject object = require(mediaId);
+        tenant.requireSameTenant(object.tenantId());
+        if (!tenant.actorId().equals(object.ownerId())) {
+            throw ErrorCode.ACCESS_DENIED.of("只有媒体所有者可以完成上传");
+        }
+        if (!MediaObject.PENDING_UPLOAD.equals(object.moderationState())) {
+            return MediaUploadReceipt.reused(object);
+        }
+        Optional<BlobStorageGateway.MediaMetadata> metadata = storage.stat(object.objectKey());
+        if (metadata.isEmpty()) {
+            throw ErrorCode.CONFLICT.of("对象尚未上传完成");
+        }
+        if (metadata.get().byteSize() != object.byteSize()) {
+            rejectPendingUpload(object, "对象大小与登记值不一致");
+        }
+        byte[] payload;
+        try {
+            payload = storage.readAll(object.objectKey(), object.byteSize());
+        } catch (BlobStorageGateway.StorageCapabilityException ex) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("对象存储未提供完成校验能力");
+        }
+        if (payload.length != object.byteSize() || !object.sha256().equals(sha256Hex(payload))) {
+            rejectPendingUpload(object, "对象 SHA-256 与登记值不一致");
+        }
+        MediaType sniffed = MediaTypeSniffer.sniff(prefixOf(payload)).orElse(null);
+        if (sniffed == null) {
+            rejectPendingUpload(object, "无法识别对象魔数");
+        }
+        if (!object.mimeType().equals(sniffed.mime()) || !policy.typeAllowed(sniffed)) {
+            rejectPendingUpload(object, "对象 MIME 与登记值不一致");
+        }
+        VirusScanGateway.Verdict verdict = scanQuietly(object.id(), payload);
+        if (verdict == VirusScanGateway.Verdict.INFECTED) {
+            rejectPendingUpload(object, "病毒扫描未通过");
+        }
+        if (verdict != VirusScanGateway.Verdict.CLEAN) {
+            MediaObject pendingScan = object.uploadedForScan(sniffed);
+            if (!media.update(pendingScan, object.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体完成上传时发生并发冲突");
+            }
+            schedule(JOB_SCAN_RETRY, mediaId.value(), Duration.ofMinutes(2));
+            return MediaUploadReceipt.pendingScan(pendingScan);
+        }
+        MediaObject completed = object.uploadedClean(sniffed);
+        if (!media.update(completed, object.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体完成上传时发生并发冲突");
+        }
+        boolean requiresReview = policy.needsModeration(sniffed);
+        if (requiresReview) {
+            submitForModeration(completed, sniffed, time.now());
+        }
+        if (sniffed.needsTranscode()) {
+            schedule(JOB_TRANSCODE, mediaId.value(), Duration.ZERO);
+        }
+        return MediaUploadReceipt.accepted(completed, requiresReview);
+    }
+
+    private UploadPreparation issueUploadPreparation(MediaObject pending) {
+        try {
+            BlobStorageGateway.SignedUrl signed = storage.signPut(pending.objectKey(),
+                    time.now().plus(policy.signedUrlTtl()));
+            return new UploadPreparation(pending.id(), pending.mimeType(), pending.byteSize(), pending.sha256(),
+                    signed, pending.moderationState(), pending.quarantine());
+        } catch (BlobStorageGateway.StorageCapabilityException ex) {
+            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("对象存储未装配上传签名能力");
+        }
+    }
+
+    private UploadPreparation preparationForExisting(MediaObject object) {
+        return MediaObject.PENDING_UPLOAD.equals(object.moderationState())
+                ? issueUploadPreparation(object)
+                : new UploadPreparation(object.id(), object.mimeType(), object.byteSize(), object.sha256(), null,
+                        object.moderationState(), object.quarantine());
+    }
+
+    private void rejectPendingUpload(MediaObject object, String detail) {
+        MediaObject rejected = object.rejected();
+        if (!media.update(rejected, object.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体拒绝时发生并发冲突");
+        }
+        throw ErrorCode.MEDIA_REJECTED.of(detail);
     }
 
     /**
@@ -227,6 +372,9 @@ public final class MediaApplicationService {
     public BlobStorageGateway.SignedUrl issueDownloadUrl(PublicId mediaId, ViewerAccess viewer) {
         Objects.requireNonNull(viewer, "viewer");
         MediaObject object = require(mediaId);
+        if (viewer.activeTenantId() != object.tenantId()) {
+            throw ErrorCode.TENANT_MISMATCH.of("媒体不属于当前活动租户: " + mediaId);
+        }
         if (object.deleted()) {
             throw ErrorCode.CONTENT_DELETED.of("媒体已进入回收流程: " + mediaId);
         }
@@ -405,6 +553,14 @@ public final class MediaApplicationService {
         public byte[] payload() {
             return payload.clone();
         }
+    }
+
+    public record MediaUploadPreparation(PublicId ownerId, String fileName, String mimeType, long sizeBytes,
+                                         String checksumSha256) {
+    }
+
+    public record UploadPreparation(PublicId mediaId, String mimeType, long sizeBytes, String expectedSha256,
+                                    BlobStorageGateway.SignedUrl uploadUrl, String state, boolean quarantined) {
     }
 
     /**

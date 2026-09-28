@@ -100,14 +100,38 @@ class V2ContentFeedControllerTest {
     }
 
     @Test
-    @DisplayName("GET /feed?tab=FOLLOWING：内容域没有按关注关系取候选的作用域 → 503")
-    void followingTabFailsHonestly() throws Exception {
+    @DisplayName("GET /feed?tab=FOLLOWING：按当前租户的关注关系查询并保持游标")
+    void followingTabUsesTenantScopedCursorFeed() throws Exception {
+        when(contents.followingFeed(any(), eq(TENANT_A), any(), eq("CURSOR_FIRST"), eq(5)))
+                .thenReturn(new CursorPage<>(List.of(item(CONTENT, ContentType.POST, ContentStatus.PUBLISHED,
+                        realAuthor())), "CURSOR_NEXT", true));
+
+        mvc.perform(get("/api/v2/feed")
+                        .header("Authorization", "Bearer student-token")
+                        .param("tab", "FOLLOWING")
+                        .param("cursor", "CURSOR_FIRST")
+                        .param("limit", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(CONTENT.value()))
+                .andExpect(jsonPath("$.nextCursor").value("CURSOR_NEXT"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+        verify(contents).followingFeed(any(), eq(TENANT_A), any(), eq("CURSOR_FIRST"), eq(5));
+    }
+
+    @Test
+    @DisplayName("GET /feed?tab=FOLLOWING：没有关注内容时返回空页而不是 503")
+    void followingTabReturnsEmptyPageWhenNoFollowedContent() throws Exception {
+        when(contents.followingFeed(any(), eq(TENANT_A), any(), isNull(), eq(20)))
+                .thenReturn(CursorPage.empty());
+
         mvc.perform(get("/api/v2/feed")
                         .header("Authorization", "Bearer student-token")
                         .param("tab", "FOLLOWING"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(contents, outlets);
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.hasMore").value(false))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+        verify(contents).followingFeed(any(), eq(TENANT_A), any(), isNull(), eq(20));
     }
 
     @Test
@@ -187,18 +211,12 @@ class V2ContentFeedControllerTest {
     }
 
     @Test
-    @DisplayName("GET /search/contents：q 缺失 400、kind/from/to 无法兑现 503")
+    @DisplayName("GET /search/contents：q 缺失 400")
     void searchGuardsParameters() throws Exception {
         mvc.perform(get("/api/v2/search/contents").header("Authorization", "Bearer student-token"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
-        mvc.perform(get("/api/v2/search/contents")
-                        .header("Authorization", "Bearer student-token")
-                        .param("q", "关键词")
-                        .param("from", "2026-01-01T00:00:00Z"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
         verifyNoInteractions(outlets);
     }
 

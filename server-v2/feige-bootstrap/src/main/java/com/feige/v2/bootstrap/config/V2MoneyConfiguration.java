@@ -40,6 +40,7 @@ import com.feige.v2.kernel.pagination.CursorCodec;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.money.application.LedgerApplicationService;
 import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.application.PaymentApplicationService;
@@ -72,6 +73,7 @@ import com.feige.v2.money.port.WalletRepository;
 import org.jooq.DSLContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -369,8 +371,10 @@ public class V2MoneyConfiguration {
     @Bean
     MoneyConfiguration.MoneyServices moneyServices(MoneyConfiguration configuration,
                                                    MoneyConfiguration.PortBundle ports,
-                                                   UnitOfWork unitOfWork) {
-        return configuration.compose(ports, new MoneyLockContentionGuard(unitOfWork));
+                                                   UnitOfWork unitOfWork,
+                                                   ObjectProvider<V2Metrics> metrics) {
+        return configuration.compose(ports, new MoneyLockContentionGuard(unitOfWork),
+                metrics.getIfAvailable(V2Metrics::noop));
     }
 
     @Bean

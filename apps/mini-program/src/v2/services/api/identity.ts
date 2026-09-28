@@ -12,6 +12,8 @@ export type AuthTokens = Schemas['AuthTokens']
 export type AuthRegistrationResult = Schemas['AuthRegistrationResult']
 export type CurrentUser = Schemas['CurrentUser']
 export type StudentVerification = Schemas['StudentVerification']
+/** 重签后的一次性认证材料上传位（URL 短时效，过期后可再次重签）。 */
+export type VerificationEvidenceUploadUrl = Schemas['VerificationEvidenceUploadUrl']
 export type ProfilePrivacy = Schemas['ProfilePrivacy']
 
 /**
@@ -34,6 +36,7 @@ export const IDENTITY_PATHS = {
   me: '/api/v2/auth/me',
   verifications: '/api/v2/verifications',
   myVerification: '/api/v2/verifications/me',
+  verificationEvidenceUploadUrl: (id: string) => `/api/v2/verifications/${id}/evidence-upload-url`,
   profilePrivacy: '/api/v2/profile-privacy',
 } as const
 
@@ -99,12 +102,25 @@ export function submitVerification(body: Schemas['StudentVerificationSubmitReque
   return apiClient.post<StudentVerification>(IDENTITY_PATHS.verifications, body, options)
 }
 
-export function listMyVerifications(query: { cursor?: string; limit?: number; status?: string } = {}): Promise<CursorPage<StudentVerification>> {
+export function listMyVerifications(query: { cursor?: string; limit?: number; status?: Schemas['VerificationStatus'] } = {}): Promise<CursorPage<StudentVerification>> {
   return apiClient.page<StudentVerification>(IDENTITY_PATHS.verifications, query)
 }
 
 export function myVerification(options?: RequestOptions): Promise<StudentVerification> {
   return apiClient.get<StudentVerification>(IDENTITY_PATHS.myVerification, undefined, options)
+}
+
+/**
+ * 重签本人 PENDING 认证的一次性材料上传槽（POST /verifications/{id}/evidence-upload-url）。
+ * GET /verifications/me 拿不到 uploadUrl，提交响应里那次机会一旦错过/过期，重签是唯一入口；
+ * 对象存储未装配时服务端 503 CAPABILITY_NOT_CONFIGURED（fail-closed），调用方如实提示。
+ */
+export function reissueVerificationEvidenceUploadUrl(verificationId: string, options?: RequestOptions): Promise<VerificationEvidenceUploadUrl> {
+  return apiClient.post<VerificationEvidenceUploadUrl>(
+    IDENTITY_PATHS.verificationEvidenceUploadUrl(verificationId),
+    undefined,
+    { skipRetry: true, ...options },
+  )
 }
 
 export function getProfilePrivacy(options?: RequestOptions): Promise<ProfilePrivacy> {

@@ -40,16 +40,18 @@ class JooqFeedbackTicketRepositoryTest {
     private static final Field<String> KIND = field(name("kind"), String.class);
     private static final Field<byte[]> DETAIL = field(name("detail_ciphertext"), byte[].class);
     private static final Field<byte[]> CONTACT = field(name("contact_ciphertext"), byte[].class);
+    private static final Field<byte[]> REPLY = field(name("reply_ciphertext"), byte[].class);
+    private static final Field<LocalDateTime> REPLIED_AT = field(name("replied_at"), LocalDateTime.class);
     private static final Field<String> STATE = field(name("state"), String.class);
     private static final Field<byte[]> HANDLER_ID = field(name("handler_id"), byte[].class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
-    private static final Field<?>[] FULL_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT,
-            STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
-    private static final Field<?>[] LIST_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL,
-            STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+    private static final Field<?>[] FULL_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT, REPLY,
+            REPLIED_AT, STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+    private static final Field<?>[] LIST_ROW = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, REPLY,
+            REPLIED_AT, STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
 
     private static final Function<String, byte[]> BYTES =
             text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
@@ -93,16 +95,24 @@ class JooqFeedbackTicketRepositoryTest {
         return new Object[] {BYTES.apply(ticket.id().value()), ticket.tenantId(),
                 BYTES.apply(ticket.accountId().value()), ticket.kind(),
                 cipher.encrypt(ticket.detail(), detailAad()),
-                cipher.encrypt(ticket.contact(), contactAad()),
+                ticket.contact() == null ? null : cipher.encrypt(ticket.contact(), contactAad()),
+                ticket.reply() == null ? null : cipher.encrypt(ticket.reply(), replyAad()),
+                ticket.repliedAt() == null ? null : LocalDateTime.ofInstant(ticket.repliedAt(), ZoneOffset.UTC),
                 ticket.state(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
     }
 
-    /** 列表投影没有 contact 列，行值必须按 LIST_COLUMNS 的 10 列序提供。 */
+    /** 列表投影没有 contact 列，行值必须按 LIST_COLUMNS 的 12 列序提供。 */
     private Object[] listRow(FeedbackTicket ticket) {
         return new Object[] {BYTES.apply(ticket.id().value()), ticket.tenantId(),
                 BYTES.apply(ticket.accountId().value()), ticket.kind(),
                 cipher.encrypt(ticket.detail(), detailAad()),
+                ticket.reply() == null ? null : cipher.encrypt(ticket.reply(), replyAad()),
+                ticket.repliedAt() == null ? null : LocalDateTime.ofInstant(ticket.repliedAt(), ZoneOffset.UTC),
                 ticket.state(), BYTES.apply(handlerId.value()), UTC_T0, null, ticket.version()};
+    }
+
+    private String replyAad() {
+        return "feedback_ticket:" + ticketId.value() + ":reply";
     }
 
     @Test
@@ -177,5 +187,51 @@ class JooqFeedbackTicketRepositoryTest {
 
         assertThat(db.wherePart()).contains("`account_id` = ?").contains("`id` > ?");
         assertThat(db.last().normalised()).doesNotContain("contact_ciphertext");
+    }
+
+    @Test
+    @DisplayName("V36 回复落库：findById/listByState 都解得回 reply 密文；从未回复的行 reply 为 null")
+    void replyRoundTripsThroughCiphertext() {
+        FeedbackTicket replied = open().startHandling(handlerId, T0.plusSeconds(60), "已复现，排期修复");
+
+        db.enqueueRows(FULL_ROW, fullRow(replied));
+        FeedbackTicket loaded = repository.findById(ticketId).orElseThrow();
+        assertThat(loaded.reply()).isEqualTo("已复现，排期修复");
+        assertThat(loaded.repliedAt()).isEqualTo(T0.plusSeconds(60));
+
+        db.enqueueRows(LIST_ROW, listRow(replied));
+        FeedbackTicket listed = repository.listByState(100L, "HANDLING", null, 5).items().get(0);
+        assertThat(listed.reply()).as("reply 是要回显给用户的事实，列表投影选它").isEqualTo("已复现，排期修复");
+
+        db.enqueueRows(FULL_ROW, fullRow(open()));
+        assertThat(repository.findById(ticketId).orElseThrow().reply())
+                .as("OPEN 且从未回复的工单没有这一格事实")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("V36 提交幂等：uk_feedback_idem 冲突按重放返回既有工单；PRIMARY 冲突仍抛 CONFLICT")
+    void insertIdempotentReplaysExistingTicketOnUniqueKey() {
+        assertThat(repository.insertIdempotent(open(), accountId + ":feedback.submit:key-0001")).isEmpty();
+        assertThat(db.lastSql()).startsWith("insert into");
+        assertThat(db.lastBindings()).contains(accountId + ":feedback.submit:key-0001");
+
+        // 同键重放：INSERT 撞 uk_feedback_idem → 重查既有行并返回
+        db.enqueueDuplicateKey("uk_feedback_idem");
+        db.enqueueRows(FULL_ROW, fullRow(open()));
+        FeedbackTicket replayed = repository
+                .insertIdempotent(open(), accountId + ":feedback.submit:key-0001").orElseThrow();
+        assertThat(replayed.id()).isEqualTo(ticketId);
+        assertThat(db.wherePart()).contains("`idempotency_key` = ?");
+
+        // PRIMARY 冲突不是"已存在"的业务语义，照抛 CONFLICT
+        db.enqueueDuplicateKey("PRIMARY");
+        assertThatThrownBy(() -> repository.insertIdempotent(open(), "other-key-0001"))
+                .isInstanceOf(V2Exception.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        // 无幂等键退化为普通写入
+        assertThat(repository.insertIdempotent(open(), null)).isEmpty();
     }
 }

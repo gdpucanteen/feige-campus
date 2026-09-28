@@ -3,6 +3,7 @@ package com.feige.v2.platform.port;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import com.feige.v2.kernel.id.PublicId;
 
@@ -16,10 +17,8 @@ import com.feige.v2.kernel.id.PublicId;
  * {@code filter_ciphertext} 的事实串里——历史上 scope 存过契约词，worker 一开跑就是
  * "未登记主体"，两套词表必须在登记处翻好，不能把翻译欠给执行时。
  *
- * <p>本表**没有** version 列，因此状态迁移用 CAS-on-state：
- * {@link #update(ExportJob, String)} 的实现必须写成
- * {@code UPDATE ... SET state=? WHERE id=? AND state=?（期望态）}，
- * 否则两个 worker 会把同一个导出任务跑两遍。
+ * <p>状态迁移用 CAS-on-state；RUNNING 迁移还须比较独立租约 token，防止回收重领后
+ * RUNNING → PENDING → RUNNING 的 ABA 问题。
  *
  * <p>{@code tenant_id} 可为空 —— 平台级跨校导出正是如此登记，但必须同时落 operation_audit；
  * {@code masked_columns} 非空是导出生成的前置条件（PII 门禁据此校验）。
@@ -30,7 +29,7 @@ public interface AdminExportJobRepository {
 
     Optional<ExportJob> findById(PublicId id);
 
-    /** @return false 表示当前状态已不是 {@code expectedState}（被其它 worker 抢走） */
+    /** @return false 表示状态或 RUNNING 租约不再匹配（被其它 worker 抢走） */
     boolean update(ExportJob job, String expectedState);
 
     List<ExportJob> listRecent(Long tenantId, int limit);
@@ -38,8 +37,8 @@ public interface AdminExportJobRepository {
     /**
      * 按状态取队列（created_at 升序，先来先服务）：worker 的领单入口。
      *
-     * <p>PENDING 是排队（{@link ExportJob#STATE_PENDING}），RUNNING 配合 {@code createdBefore}
-     * 是"租约过期的陈旧行"（worker 在 RUNNING 中途崩溃时没有终态可走，只能按时间收回来重跑）。
+     * <p>PENDING 是排队（{@link ExportJob#STATE_PENDING}），RUNNING 配合 {@code runningAt}
+     * 检查租约超时（worker 在 RUNNING 中途崩溃时收回来重跑）。
      */
     List<ExportJob> listByState(String state, int limit);
 
@@ -58,7 +57,10 @@ public interface AdminExportJobRepository {
             String state,
             Instant downloadUrlExpiresAt,
             Instant createdAt,
-            Instant finishedAt) {
+            Instant finishedAt,
+            Instant runningAt,
+            String leaseToken,
+            String artifactKey) {
 
         public static final String STATE_PENDING = "PENDING";
         public static final String STATE_RUNNING = "RUNNING";
@@ -80,6 +82,25 @@ public interface AdminExportJobRepository {
             }
         }
 
+        /**
+         * Compatibility constructor for callers that only persisted the original V6 columns.
+         * New RUNNING jobs must be created through {@link #withState(String, Long, Instant, Instant)}
+         * so that the lease start is recorded explicitly.
+         */
+        public ExportJob(PublicId id, Long tenantId, PublicId requestedBy, String scope,
+                         String filterSummary, Long rowCount, List<String> maskedColumns, String state,
+                         Instant downloadUrlExpiresAt, Instant createdAt, Instant finishedAt) {
+            this(id, tenantId, requestedBy, scope, filterSummary, rowCount, maskedColumns, state,
+                    downloadUrlExpiresAt, createdAt, finishedAt, null, null, null);
+        }
+
+        public ExportJob(PublicId id, Long tenantId, PublicId requestedBy, String scope,
+                         String filterSummary, Long rowCount, List<String> maskedColumns, String state,
+                         Instant downloadUrlExpiresAt, Instant createdAt, Instant finishedAt, Instant runningAt) {
+            this(id, tenantId, requestedBy, scope, filterSummary, rowCount, maskedColumns, state,
+                    downloadUrlExpiresAt, createdAt, finishedAt, runningAt, null, null);
+        }
+
         public boolean finished() {
             return STATE_DONE.equals(state) || STATE_FAILED.equals(state) || STATE_EXPIRED.equals(state);
         }
@@ -98,9 +119,21 @@ public interface AdminExportJobRepository {
                 throw new IllegalArgumentException("DONE 必须带下载链接过期时间");
             }
             Instant stamp = STATE_DONE.equals(next) || STATE_FAILED.equals(next) ? timestamp : finishedAt;
+            Instant leaseStartedAt = STATE_RUNNING.equals(next) ? timestamp
+                    : STATE_PENDING.equals(next) ? null : runningAt;
             return new ExportJob(id, tenantId, requestedBy, scope, filterSummary,
                     rows == null ? rowCount : rows, maskedColumns, next,
-                    STATE_DONE.equals(next) ? urlExpiresAt : downloadUrlExpiresAt, createdAt, stamp);
+                    STATE_DONE.equals(next) ? urlExpiresAt : downloadUrlExpiresAt, createdAt, stamp,
+                    leaseStartedAt, STATE_RUNNING.equals(next) ? UUID.randomUUID().toString() : leaseToken,
+                    artifactKey);
+        }
+
+        public ExportJob withArtifactKey(String key) {
+            if (!STATE_DONE.equals(state) || key == null || key.isBlank()) {
+                throw new IllegalArgumentException("Only a completed export can reference a nonempty artifact key");
+            }
+            return new ExportJob(id, tenantId, requestedBy, scope, filterSummary, rowCount, maskedColumns,
+                    state, downloadUrlExpiresAt, createdAt, finishedAt, runningAt, leaseToken, key);
         }
 
         /**
@@ -116,7 +149,8 @@ public interface AdminExportJobRepository {
                     + FAILURE_MARK + trimmed;
             ExportJob failed = withState(STATE_FAILED, null, at, null);
             return new ExportJob(id, tenantId, requestedBy, scope, summary, rowCount, maskedColumns,
-                    failed.state(), failed.downloadUrlExpiresAt(), createdAt, failed.finishedAt());
+                    failed.state(), failed.downloadUrlExpiresAt(), createdAt, failed.finishedAt(),
+                    failed.runningAt(), failed.leaseToken(), failed.artifactKey());
         }
 
         /**
@@ -129,7 +163,7 @@ public interface AdminExportJobRepository {
                 throw new IllegalStateException("只有 DONE 任务会下载过期，当前 " + state);
             }
             return new ExportJob(id, tenantId, requestedBy, scope, filterSummary, rowCount, maskedColumns,
-                    STATE_EXPIRED, downloadUrlExpiresAt, createdAt, at);
+                    STATE_EXPIRED, downloadUrlExpiresAt, createdAt, at, null, leaseToken, artifactKey);
         }
 
         /** 终态失败的原因（{@link #FAILURE_MARK} 之后的部分）；没有标记返回 null。 */

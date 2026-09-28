@@ -17,6 +17,7 @@ import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.application.IdentityApplicationService.LoginResult;
 import com.feige.v2.identity.application.RequestContext;
 import com.feige.v2.identity.application.StudentVerificationApplicationService.ApplicationReceipt;
@@ -407,6 +408,40 @@ class StudentVerificationLifecycleTest {
                         PublicId.parse(firstPage.nextCursor()), 2));
         assertThat(secondPage.items()).hasSize(1);
         assertThat(secondPage.hasMore()).isFalse();
+    }
+
+    @Test
+    @DisplayName("平台角色没有 PLATFORM_SCOPE 时不能跨校读取认证队列")
+    void platformRoleWithoutPlatformScopeCannotReadOtherSchoolQueue() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        apply(STUDENT_NUMBER);
+        ActiveTenant platformWithoutScope = new ActiveTenant(dean.tenant().actorId(), SCHOOL_A,
+                SCHOOL_A, ActorRole.PLATFORM_ADMIN, dean.tenant().tenantVersion(),
+                java.util.Set.of(SCHOOL_A));
+
+        assertRejected(ErrorCode.TENANT_MISMATCH, () -> harness.services.verifications().reviewQueue(
+                platformWithoutScope, harness.trace("platform-no-scope"),
+                new ReviewQueueQuery(VerificationStatus.PENDING, SCHOOL_B, null, 20)));
+    }
+
+    @Test
+    @DisplayName("证据读取同样必须落在显式 viewScope，平台哨兵才允许跨校")
+    void evidenceReadRequiresExplicitViewScope() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        ActiveTenant platformWithoutScope = new ActiveTenant(dean.tenant().actorId(), SCHOOL_B,
+                SCHOOL_A, ActorRole.PLATFORM_ADMIN, dean.tenant().tenantVersion(),
+                java.util.Set.of(SCHOOL_A));
+        assertThat(harness.services.verifications().openEvidence(platformWithoutScope,
+                harness.trace("evidence-no-scope"),
+                new EvidenceQueryCommand(receipt.verificationId(), "跨校审查"))).isEmpty();
+
+        ActiveTenant platformWithScope = new ActiveTenant(dean.tenant().actorId(), SCHOOL_B,
+                SCHOOL_A, ActorRole.PLATFORM_ADMIN, dean.tenant().tenantVersion(),
+                java.util.Set.of(ActiveTenant.PLATFORM_SCOPE));
+        assertThat(harness.services.verifications().openEvidence(platformWithScope,
+                harness.trace("evidence-platform-scope"),
+                new EvidenceQueryCommand(receipt.verificationId(), "平台审查"))).isPresent();
     }
 
     @Test

@@ -62,7 +62,6 @@ INSERT INTO schema_catalog (table_name, classification, tenant_column, owner_col
 ('settlement_record',             'GLOBAL',        NULL,          NULL,             0, NULL,                                          2555, '结算记录跨账户/跨校，tenant_id 只做审计归属', 'money', 'V2__v2_money_and_audit.sql'),
 ('compensation_case',             'GLOBAL',        NULL,          NULL,             0, 'detail_ciphertext',                           2555, '补偿工单可为平台级账户差异', 'money', 'V2__v2_money_and_audit.sql'),
 ('channel_statement_row',         'GLOBAL',        NULL,          NULL,             0, 'out_trade_no,channel_txn_id',                 2555, NULL, 'money', 'V2__v2_money_and_audit.sql'),
-('reconciliation_run',            'GLOBAL',        NULL,          NULL,             1, NULL,                                          2555, NULL, 'money', 'V2__v2_money_and_audit.sql'),
 ('operation_audit',               'GLOBAL',        NULL,          NULL,             1, 'before_summary_ciphertext,after_summary_ciphertext', 2555, '平台级操作无租户；tenant_id 只做审计归属', 'platform', 'V2__v2_money_and_audit.sql'),
 ('security_event',                'GLOBAL',        NULL,          NULL,             1, 'detail_ciphertext',                           730,  '跨租户安全事件（如伪造 schoolId）必须能落库', 'platform', 'V2__v2_money_and_audit.sql'),
 ('idempotency_record',            'GLOBAL',        NULL,          NULL,             0, 'response_snapshot_ciphertext',                400,  NULL, 'platform', 'V2__v2_money_and_audit.sql'),

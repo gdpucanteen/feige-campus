@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 肥哥校园 **V2** 请求核心 — 小程序端（Taro 环境 / Taro.request 传输）
  *
  * 与 `apps/admin/src/v2/api/client.ts` 是同一套 V2 协议实现，只有运行环境差异：
@@ -17,6 +17,7 @@
  */
 import Taro from '@tarojs/taro'
 import { LruCache } from '@feige/api-core'
+import { FORBIDDEN_TENANT_FIELDS } from '../../../../../../packages/api-contract/src/index'
 import { defaultDeviceIdentity, type DeviceIdentity } from './device'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
@@ -27,6 +28,11 @@ export type CursorPage<T> = {
   items: T[]
   nextCursor: string | null
   hasMore: boolean
+  /**
+   * 信封级附帽数字（当前唯一来源：GET /notifications 的 unreadCount）。
+   * normalizePage 只透传"确实是有限非负数字"的值；契约没给就不存在该字段，页面不得假装有。
+   */
+  unreadCount?: number
 }
 
 export const API_V2_PREFIX = '/api/v2'
@@ -44,12 +50,15 @@ const DEFAULT_BASE_BACKOFF_MS = 400
 const MAX_BACKOFF_MS = 8_000
 const NO_CACHE_FRAGMENTS = ['/notifications', '/dm/', '/comments', '/replies', '/wallet/ledger', '/verifications/me']
 
-// MP-001 同源规则：V2 的 API 地址由 defineConstants 注入，生产缺省值直接拒绝启动。
+// MP-001 同源规则：weapp 生产必须显式注入 API 地址（缺配置当场拒绝启动）；
+// H5 生产默认 ''（同源部署，/api/v2 由部署侧 nginx 反代），显式注入了地址则照用；
+// dev 兜底本机后端（AGENTS.md 规定 8092）。
 const injectedBaseUrl = process.env.TARO_APP_API
-if (!injectedBaseUrl && process.env.NODE_ENV === 'production') {
-  throw new Error('[v2/api] 生产环境必须在 config/prod.ts 的 defineConstants 中配置 process.env.TARO_APP_API')
+const IS_H5 = process.env.TARO_ENV === 'h5'
+if (!IS_H5 && !injectedBaseUrl && process.env.NODE_ENV === 'production') {
+  throw new Error('[v2/api] 生产环境必须在 config 的 defineConstants 中配置 process.env.TARO_APP_API')
 }
-export const V2_BASE_URL = injectedBaseUrl || 'http://localhost:8082'
+export const V2_BASE_URL = injectedBaseUrl || (IS_H5 ? '' : 'http://localhost:8092')
 const INJECTED_CLIENT_VERSION = process.env.TARO_APP_CLIENT_VERSION
 
 // ==================== 错误类型 ====================
@@ -240,6 +249,10 @@ export interface V2Client {
   currentIdempotencyKey(): string | undefined
   clearCache(scope?: string): void
   cacheScope(): string
+  /** 应用入口注册全局回调：会话死亡统一送回登录页，强更/写冻结集中提示。 */
+  onUnauthorized(handler: (error: V2ApiError | NetworkError) => void): void
+  onClientUpgrade(handler: (error: ClientUpgradeRequiredError) => void): void
+  onWriteFrozen(handler: (error: V2ApiError) => void): void
 }
 
 // ==================== 工具 ====================
@@ -330,9 +343,13 @@ function buildQuery(query?: QueryParams): string {
 }
 
 /** 规则 4 的客户端侧兜底：请求面出现 schoolId 直接失败。 */
+// 租户禁用字段的唯一来源是契约常量（含 school_id/targetSchoolId 等变体），
+// 不再客户端手抄只拦 schoolid 的弱化版。
+const FORBIDDEN_TENANT_KEYS: readonly string[] = FORBIDDEN_TENANT_FIELDS.map((field) => field.toLowerCase())
+
 export function assertNoTenantField(query: QueryParams | undefined, body: unknown): void {
   for (const key of Object.keys(query ?? {})) {
-    if (key.toLowerCase() === 'schoolid') throw new Error(`V2 请求不得携带 schoolId 查询参数（${key}）：租户上下文由 access token 决定`)
+    if (FORBIDDEN_TENANT_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求不得携带租户字段查询参数（${key}）：租户上下文由 access token 决定`)
   }
   const walk = (node: unknown, seen: Set<unknown>, trail: string): void => {
     if (Array.isArray(node)) {
@@ -342,7 +359,7 @@ export function assertNoTenantField(query: QueryParams | undefined, body: unknow
     if (!isRecord(node) || seen.has(node)) return
     seen.add(node)
     for (const [key, value] of Object.entries(node)) {
-      if (key.toLowerCase() === 'schoolid') throw new Error(`V2 请求体不得携带 schoolId（${trail}.${key}）：租户上下文由 access token 决定`)
+      if (FORBIDDEN_TENANT_KEYS.includes(key.toLowerCase())) throw new Error(`V2 请求体不得携带租户字段（${trail}.${key}）：租户上下文由 access token 决定`)
       walk(value, seen, `${trail}.${key}`)
     }
   }
@@ -487,6 +504,10 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
   const pending = new Map<string, Promise<unknown>>()
   let refreshInFlight: Promise<string | null> | null = null
   let lastIdempotencyKey: string | undefined
+  // 全局回调槽：默认客户端在应用入口（app.ts）注册，页面不再各自处理 401 死胡同/强更。
+  let unauthorizedHandler = options.onUnauthorized
+  let clientUpgradeHandler = options.onClientUpgrade
+  let writeFrozenHandler = options.onWriteFrozen
 
   function remember(scope: string, key: string): void {
     let set = scopeKeys.get(scope)
@@ -636,9 +657,12 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
         }
         tokens.saveTokens(rotated)
         return rotated.accessToken
-      } catch {
-        tokens.clear()
-        return null
+      } catch (cause) {
+        // 走到这里只剩传输层失败（弱网/超时/响应不是 JSON）：这是"这一次没刷成"，
+        // 不是"会话已死"。保留令牌把 NetworkError 浮出让用户重试；清会话只发生在
+        // 服务端明确裁决的分支（上方 tokenType/字段校验与 401 分类），否则地铁里
+        // 一次刷新超时就会把用户静默登出。
+        throw cause instanceof NetworkError ? cause : new NetworkError('刷新请求失败', cause)
       }
     })().finally(() => {
       refreshInFlight = null
@@ -711,7 +735,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
         if (response.status === 426) {
           const upgrade = new ClientUpgradeRequiredError(response.error ?? toError(426, response.raw))
-          options.onClientUpgrade?.(upgrade)
+          clientUpgradeHandler?.(upgrade)
           throw upgrade
         }
 
@@ -721,12 +745,12 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
           if (action === 'surface') throw error
           if (action === 'clear' || spec.path === REFRESH_PATH || spec.options?.anonymous || refreshedOnce) {
             tokens.clear()
-            options.onUnauthorized?.(error)
+            unauthorizedHandler?.(error)
             throw error
           }
           const next = await refreshOnce()
           if (!next) {
-            options.onUnauthorized?.(error)
+            unauthorizedHandler?.(error)
             throw error
           }
           refreshedOnce = true
@@ -737,7 +761,7 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
 
         if (response.error) {
           const error = response.error
-          if (error.code === WRITE_FROZEN_CODE) options.onWriteFrozen?.(error)
+          if (error.code === WRITE_FROZEN_CODE) writeFrozenHandler?.(error)
           lastError = error
           // 4xx（429 除外）是服务端对"这一条命令"作出的裁决：重发同一份请求体不会改变结论。
           // 骑手接单撞 409 OPTIMISTIC_LOCK_CONFLICT（服务端 envelope 里 retryable=true）时盲重试，
@@ -806,6 +830,15 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     currentIdempotencyKey() {
       return lastIdempotencyKey
     },
+    onUnauthorized(handler: (error: V2ApiError | NetworkError) => void) {
+      unauthorizedHandler = handler
+    },
+    onClientUpgrade(handler: (error: ClientUpgradeRequiredError) => void) {
+      clientUpgradeHandler = handler
+    },
+    onWriteFrozen(handler: (error: V2ApiError) => void) {
+      writeFrozenHandler = handler
+    },
     clearCache(target?: string) {
       if (target) invalidateScope(target)
       else {
@@ -841,12 +874,18 @@ export function normalizePage<T>(value: unknown): CursorPage<T> {
     })
   }
   const nextCursor = value.nextCursor
-  return {
+  const unreadCount = value.unreadCount
+  const page: CursorPage<T> = {
     items: value.items as T[],
     nextCursor: typeof nextCursor === 'string' ? nextCursor : null,
     hasMore: readBooleanField(value, 'hasMore') ?? false,
   }
+  if (typeof unreadCount === 'number' && Number.isFinite(unreadCount) && unreadCount >= 0) {
+    page.unreadCount = unreadCount
+  }
+  return page
 }
 
 /** 页面直接 import 的默认客户端；测试与特殊环境用 createV2Client 注入依赖。 */
 export const apiClient = createV2Client()
+

@@ -16,6 +16,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.AdminReadGateway;
+import com.feige.v2.platform.port.AdminExportJobRepository;
 import com.feige.v2.platform.port.OperationAuditGateway;
 import com.feige.v2.platform.port.V2PlatformTestFakes;
 import org.junit.jupiter.api.BeforeEach;
@@ -187,23 +188,48 @@ class AdminTenantScopeTest {
     }
 
     @Test
-    @DisplayName("导出状态机单向，且并发执行被 CAS-on-state 挡下")
+    @DisplayName("导出执行统一由 durable worker 负责，查询服务不再执行单批导出")
     void exportStateMachineIsOneWayAndCasGuarded() {
         var job = service.createExportJob(schoolTenant, "USER", "user-export", null, List.of("phone"));
-        var running = service.runExportJob(schoolTenant, job.id());
-        assertThat(running.state()).isEqualTo("DONE");
-        assertThat(running.downloadUrlExpiresAt()).isAfter(T0);
-        assertThat(running.finishedAt()).isNotNull();
+        assertThatThrownBy(() -> service.runExportJob(schoolTenant, job.id()))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("worker");
+
+        var running = job.withState(AdminExportJobRepository.ExportJob.STATE_RUNNING, null, T0, null);
+        var done = running.withState(AdminExportJobRepository.ExportJob.STATE_DONE, 0L, T0,
+                T0.plusSeconds(60));
 
         // 已终态：不能再迁移，也不能被再次执行
-        assertThatThrownBy(() -> running.withState("RUNNING", null, T0, null))
+        assertThatThrownBy(() -> done.withState("RUNNING", null, T0, null))
                 .isInstanceOf(IllegalStateException.class);
-        assertThat(service.runExportJob(schoolTenant, job.id()).state()).isEqualTo("DONE");
+        assertThatThrownBy(() -> service.runExportJob(schoolTenant, job.id()))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("worker");
         var conflicting = new com.feige.v2.platform.port.AdminExportJobRepository.ExportJob(job.id(),
                 job.tenantId(), job.requestedBy(), job.scope(), job.filterSummary(), 99L, job.maskedColumns(),
                 "DONE", T0.plusSeconds(60), job.createdAt(), T0.plusSeconds(10));
         assertThat(exports.update(conflicting, "RUNNING"))
                 .as("期望态不匹配 -> CAS 失败").isFalse();
+    }
+
+    @Test
+    void legacyPlatformExportStatusRequiresPlatformScope() {
+        var job = new AdminExportJobRepository.ExportJob(V2PlatformTestFakes.id(), null, platformAdmin,
+                "USER", null, 1L, List.of("phone"), AdminExportJobRepository.ExportJob.STATE_DONE,
+                T0.plusSeconds(60), T0, T0);
+        exports.insert(job);
+        ActiveTenant platformWithoutScope = new ActiveTenant(platformAdmin, ActiveTenant.PLATFORM_SCOPE, null,
+                ActorRole.PLATFORM_ADMIN, 1L, java.util.Set.of());
+
+        assertThatThrownBy(() -> service.runExportJob(schoolTenant, job.id()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+        assertThatThrownBy(() -> service.runExportJob(platformWithoutScope, job.id()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+        assertThat(service.runExportJob(platformTenant, job.id())).isEqualTo(job);
     }
 
     @Test

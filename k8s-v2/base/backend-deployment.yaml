@@ -61,7 +61,8 @@ spec:
               app.kubernetes.io/name: feige-v2-backend
       containers:
         - name: backend
-          image: feige-v2-backend:latest
+          # Keep the base manifest immutable; overlays replace this release tag.
+          image: feige-v2-backend:v2.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

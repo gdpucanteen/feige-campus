@@ -116,3 +116,12 @@ export {
   computeFloatButtonStyle,
 } from './styles'
 export type { StyleObject } from './styles'
+
+
+export {
+  PREVIEW_CHANNEL_NAME,
+  canUsePreviewChannel,
+  createPreviewChannel,
+  isPreviewDocumentMessage,
+} from './preview-channel'
+export type { PreviewDocumentMessage, PreviewTheme } from './preview-channel'

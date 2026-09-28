@@ -20,20 +20,53 @@ export interface DeviceIdentity {
   deviceFingerprint(): string
 }
 
-/** 32 位十六进制；只用于"同一台设备每次都算出同一个值"，不承担密码学强度。 */
-function fnv1aHex(input: string): string {
-  let h = 0xcbf29ce484222325n
+/** 32×32 → 64 位乘法（16 位肢解）：全部落在 Number 精度内，不依赖 BigInt。 */
+function mul32(a: number, b: number): { hi: number; lo: number } {
+  const aHi = a >>> 16
+  const aLo = a & 0xffff
+  const bHi = b >>> 16
+  const bLo = b & 0xffff
+  const ll = aLo * bLo
+  const lh = aLo * bHi
+  const hl = aHi * bLo
+  const mid = (ll >>> 16) + (lh & 0xffff) + (hl & 0xffff)
+  return {
+    lo: (((mid & 0xffff) << 16) | (ll & 0xffff)) >>> 0,
+    hi: ((lh >>> 16) + (hl >>> 16) + (mid >>> 16)) >>> 0,
+  }
+}
+
+/**
+ * 32 位十六进制；只用于"同一台设备每次都算出同一个值"，不承担密码学强度。
+ * 与旧 BigInt 实现输出逐字节一致（等价性由 device.spec 的 BigInt 参考实现钉死）——
+ * 指纹值变化会让服务端 sameDevice 判定失败，撤销全部存量会话。弃用 BigInt 字面量：
+ * 老移动内核把 `0x...n` 当语法错误，解析期就整块崩掉。
+ */
+export function fnv1aHex(input: string): string {
+  let hHi = 0xcbf29ce4
+  let hLo = 0x84222325 // FNV-1a 64 位偏移基 0xcbf29ce484222325
   for (let i = 0; i < input.length; i += 1) {
-    h ^= BigInt(input.charCodeAt(i))
-    h = (h * 0x100000001b3n) & 0xffffffffffffffffn
+    hLo = (hLo ^ input.charCodeAt(i)) >>> 0
+    const ll = mul32(hLo, 0x000001b3) // 素数 0x100000001b3 的低 32 位
+    // (lo*mHi + hi*mLo) mod 2^32 加上低乘积的进位，即高半区；imul 取各自低 32 位即可
+    hHi = (Math.imul(hLo, 0x00000100) + Math.imul(hHi, 0x000001b3) + ll.hi) >>> 0
+    hLo = ll.lo
+  }
+  let gHi = 0x9e3779b9
+  let gLo = 0x7f4a7c15 // 第二遍初值 0x9e3779b97f4a7c15
+  for (let i = input.length - 1; i >= 0; i -= 1) {
+    gLo = (gLo ^ (input.charCodeAt(i) + 0x2f)) >>> 0
+    const ll = mul32(gLo, 0x000001b3)
+    gHi = (Math.imul(gLo, 0x00000100) + Math.imul(gHi, 0x000001b3) + ll.hi) >>> 0
+    gLo = ll.lo
   }
   // 两遍不同初值拼成 32 位，避免单遍 64 位截断让相近机型撞同一个指纹。
-  let g = 0x9e3779b97f4a7c15n
-  for (let i = input.length - 1; i >= 0; i -= 1) {
-    g ^= BigInt(input.charCodeAt(i) + 0x2f)
-    g = (g * 0x100000001b3n) & 0xffffffffffffffffn
-  }
-  return h.toString(16).padStart(16, '0') + g.toString(16).padStart(16, '0')
+  return (
+    hHi.toString(16).padStart(8, '0')
+    + hLo.toString(16).padStart(8, '0')
+    + gHi.toString(16).padStart(8, '0')
+    + gLo.toString(16).padStart(8, '0')
+  )
 }
 
 function randomHex(): string {

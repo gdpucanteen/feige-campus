@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   ClientUpgradeRequiredError,
+  NetworkError,
   V2ApiError,
   createMemoryTokenStore,
   createTaroTokenStore,
@@ -126,12 +127,16 @@ describe('协议头与请求面', () => {
     expect(state.requests).toHaveLength(0)
   })
 
-  it('请求体或参数带 schoolId 直接拒绝', async () => {
+  it('请求体或参数带租户禁用字段（schoolId/school_id/targetSchoolId 变体）直接拒绝', async () => {
     const state = harness(() => json(200, {}))
     const { client } = makeClient(state)
-    await expect(client.post('/api/v2/errand/orders', { rewardAmountMinor: 100, currency: 'CNY', schoolId: 3 }))
+    await expect(client.post('/api/v2/contents', { body: 'draft', schoolId: 3 }))
       .rejects.toThrow(/schoolId/)
     await expect(client.get('/api/v2/feed', { schoolId: 3 })).rejects.toThrow(/schoolId/)
+    // 变体字段（契约 FORBIDDEN_TENANT_FIELDS）此前可穿透客户端兜底直发服务端
+    await expect(client.get('/api/v2/feed', { school_id: 3 })).rejects.toThrow(/school_id/)
+    await expect(client.post('/api/v2/contents', { body: 'draft', targetSchoolId: 3 }))
+      .rejects.toThrow(/targetSchoolId/)
     expect(state.requests).toHaveLength(0)
   })
 
@@ -161,7 +166,7 @@ describe('写操作重试与幂等键复用', () => {
       sleep: async (ms) => { state.sleeps.push(ms) },
       onWriteFrozen,
     })
-    await client.post('/api/v2/errand/orders', { rewardAmountMinor: 500, currency: 'CNY' })
+    await client.post('/api/v2/contents', { kind: 'POST', body: 'hi' })
     expect(state.requests).toHaveLength(2)
     expect(new Set(state.requests.map((request) => header(request, 'Idempotency-Key'))).size).toBe(1)
     expect(onWriteFrozen).toHaveBeenCalledTimes(1)
@@ -282,6 +287,28 @@ describe('401 单飞刷新队列', () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
     expect(state.requests.filter((request) => request.url.endsWith('/api/v2/wallet'))).toHaveLength(1)
   })
+
+  it('刷新请求传输层失败（弱网/超时）不清会话：NetworkError 上抛、令牌原样保留、不回调 onUnauthorized', async () => {
+    // 服务端明确裁决（上方用例的 401 信封）才会杀死会话；电梯/地铁里一次刷新超时
+    // 曾经也走同一个 catch 把 refresh token 清掉，用户被静默登出——本用例钉死该回归。
+    const onUnauthorized = vi.fn()
+    const state = harness((request) => {
+      if (request.url === REFRESH_URL) throw new Error('request:fail timeout')
+      return json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))
+    })
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'still-valid-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+      onUnauthorized,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toBeInstanceOf(NetworkError)
+    expect(tokens.getAccessToken()).toBe(jwt('tenant-a'))
+    expect(tokens.getRefreshToken()).toBe('still-valid-refresh-token')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
 })
 
 describe('426 强更', () => {
@@ -381,6 +408,14 @@ describe('游标分页', () => {
 
   it('缺 items 的响应判为契约违约', () => {
     expect(() => normalizePage({ hasMore: true })).toThrow(V2ApiError)
+  })
+
+  it('信封级 unreadCount：合法数字透传，非法/缺失不造字段', () => {
+    expect(normalizePage({ items: [], hasMore: false, unreadCount: 7 }).unreadCount).toBe(7)
+    expect(normalizePage({ items: [], hasMore: false, unreadCount: 0 }).unreadCount).toBe(0)
+    expect(normalizePage({ items: [], hasMore: false, unreadCount: -1 }).unreadCount).toBeUndefined()
+    expect(normalizePage({ items: [], hasMore: false, unreadCount: 'many' }).unreadCount).toBeUndefined()
+    expect(normalizePage({ items: [], hasMore: false }).unreadCount).toBeUndefined()
   })
 
   it('listFeed 走游标接口且不出现 page/pageNum/size', async () => {

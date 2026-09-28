@@ -15,6 +15,19 @@ import com.feige.v2.kernel.id.PublicId;
 public interface MediaAccessPort {
 
     /**
+     * 把契约提交的媒体 ID 解析为内容域媒体引用（发布/编辑携带媒体的入口）。
+     *
+     * <p>逐条校验，任一不过即 {@code VALIDATION_FAILED}（400）：
+     * 媒体不存在、不属于 {@code actorId}、未处于可用态（未删除、未隔离、审核已通过）、
+     * 不是图片（内容媒体按契约用途固定为 {@code purpose=CONTENT_IMAGE}）；同一批里
+     * 重复引用同样拒绝。返回引用按入参顺序排列——顺序就是客户端声明的排版顺序。
+     *
+     * <p>失败码刻意用 400 而不是 404：媒体 ID 是调用方当次请求体的一部分，
+     * "引用了不存在的资源"是请求自身的缺陷。
+     */
+    List<MediaRef> requireAttachableImages(long tenantId, PublicId actorId, List<PublicId> mediaIds);
+
+    /**
      * 校验媒体可用并占用配额。
      *
      * @throws com.feige.v2.kernel.error.V2Exception {@code MEDIA_REJECTED} 类型/魔数/归属不符；

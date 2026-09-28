@@ -273,3 +273,34 @@ node scripts/v2/restore-drill.ps1 -SelfTest     # 恢复脚本的只读护栏自
 | 测试 | §0.1 skipped=0 + §2 全门禁 + 性能基线不劣化 | | |
 
 > 带条件通过必须把条件写进 `HANDOFF` 台账的未收口表，不能只写在签核格子里。
+
+## 11. Current closure gate (2026-09-26)
+
+The repository has a single command for the remaining high-risk closure work:
+
+```text
+node scripts/v2/run-closure-gates.mjs --json
+```
+
+The result is intentionally three-valued:
+
+| Status | Meaning | Release decision |
+|---|---|---|
+| `PASS` / exit `0` | All configured checks completed successfully | May proceed only with the other checklist approvals |
+| `FAIL` / exit `1` | A repository or runtime assertion failed | Block release and remediate |
+| `BLOCKED_EXTERNAL` / exit `2` | A real dependency, credential, staging endpoint, or Docker-backed environment is unavailable | Block release; do not convert to pass |
+
+The gate writes a timestamped `closure-summary.json` under
+`audit-evidence/closure/`. The current local run is expected to remain blocked:
+production credentials and callback CIDRs are not injected, Docker is unavailable,
+and no authenticated staging base URL is configured. This is evidence of the
+release blocker, not evidence of production readiness.
+
+The payment harness (`scripts/v2/payment-sandbox-harness.mjs`) and product
+acceptance harness (`scripts/v2/product-acceptance.mjs`) deliberately separate
+fixture-only checks from external acceptance. A fixture result cannot satisfy the
+WeChat callback, refund, withdrawal, reconciliation, notification, or real-device
+acceptance rows in this checklist. The Docker-backed recovery and alert harnesses
+likewise report `BLOCKED_EXTERNAL` until their real environment is available;
+their timestamped manifests are retained under `audit-evidence/recovery/` and
+`audit-evidence/alerts/`.

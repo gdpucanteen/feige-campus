@@ -2,9 +2,35 @@ import path from 'path'
 import { defineConfig } from '@tarojs/cli'
 import devConfig from './dev'
 import prodConfig from './prod'
-
-// P1-2修复: 从 package.json 读取版本号，编译时注入
+import { mergeTaroConfig } from './merge-taro-config'
 import pkg from '../package.json'
+
+/** webpack-chain 中本工程实际用到的最小结构面（避免 any，同时不引入 webpack-chain 类型依赖）。 */
+type MiniCssPluginStub = {
+  tap: (fn: (args: Record<string, unknown>[]) => Record<string, unknown>[]) => void
+}
+type WebpackChainStub = {
+  merge: (config: Record<string, unknown>) => void
+  plugins: { get: (name: string) => MiniCssPluginStub | undefined }
+}
+
+// 编译期单一来源：Taro CLI 在加载本配置前已设置 TARO_ENV / NODE_ENV。
+const isWeapp = process.env.TARO_ENV === 'weapp'
+const isDev = process.env.NODE_ENV === 'development'
+
+/**
+ * API 地址解析（唯一来源，dev/prod 不再各自硬编码、也不再覆盖环境变量）：
+ * - 显式提供 `TARO_APP_API` 时一律照用（staging/灰度切环境的正规通道）；
+ * - weapp dev 默认本机后端（AGENTS.md 规定 8092）；weapp prod 默认线上 API；
+ * - h5 默认空串 = 同源部署：`/api/v2` 由部署侧 nginx 反代到后端（后端 cors.disable()，
+ *   跨域直连必然被浏览器拦），本地 `pnpm dev:h5` 走下方 devServer.proxy，同样同源。
+ */
+const envApi = process.env.TARO_APP_API?.trim()
+const apiBaseConstant = envApi
+  ? JSON.stringify(envApi)
+  : isDev
+    ? (isWeapp ? '"http://localhost:8092"' : '""')
+    : (isWeapp ? '"https://api.feige-campus.com"' : '""')
 
 export default defineConfig(async (merge) => {
   const baseConfig = {
@@ -13,41 +39,44 @@ export default defineConfig(async (merge) => {
     designWidth: 750,
     deviceRatio: { 640: 2.34 / 2, 750: 1, 828: 1.81 / 2 },
     sourceRoot: 'src',
+    sass: { resource: ['src/app.scss'] },
     outputRoot: 'dist',
     plugins: ['@tarojs/plugin-html'],
     defineConstants: {
       'process.env.APP_VERSION': JSON.stringify(pkg.version),
+      'process.env.TARO_APP_API': apiBaseConstant,
+      // 版本闸门唯一来源：包版本即客户端版本（X-Client-Version 不再恒为写死的 2.0.0）。
+      'process.env.TARO_APP_CLIENT_VERSION': JSON.stringify(pkg.version),
     },
     copy: {
       patterns: [
+        // 注意：Taro copy 的 `to` 相对项目根（不是 dist）——这两份落在 app 根供 DevTools
+        // 打开用，属构建再生成物（已 gitignore），源件在 src/ 下维护。
         { from: 'src/project.config.json', to: 'project.config.json' },
         { from: 'src/theme.json', to: 'theme.json' },
+        // tabBar 图标 H5 端 404 的修复在部署侧（mini-h5.conf 把 /assets/tab/ alias 到
+        // webpack 实际产出目录），这里不再 copy——app 根的副本对 H5 不可达。
       ],
-      options: {}
+      options: {},
     },
     framework: 'vue3',
     compiler: 'webpack5',
-    cache: { enable: false },
+    // 构建缓存：webpack5 持久化缓存显著加速 watch/重复构建（产物与关闭时一致）
+    cache: { enable: true },
     mini: {
       postcss: {
         pxtransform: { enable: true, config: {} },
         cssModules: { enable: false, config: {} },
       },
-      renderer: 'skyline',
       lazyCodeLoading: 'requiredComponents',
-      // P0-3修复: 确保 workspace 包被 Babel 正确转译，避免 import type 语法导致构建失败
       compile: {
         exclude: [],
-        // Workspace packages resolve to TypeScript source during local builds.
-        // Include all package sources so type-only exports are stripped by Babel.
         include: [
-          (filename: string) => /[\\/]packages[\\/][^\\/]+[\\/]src[\\/]/.test(filename)
-            || /[\\/]node_modules[\\/]@feige[\\/][^\\/]+[\\/]src[\\/]/.test(filename),
+          path.resolve(__dirname, '..', '..', '..', 'packages'),
+          path.resolve(__dirname, '..', 'node_modules', '@feige'),
         ],
       },
-      // P2修复: 添加splitChunks优化，防止主包超过2MB限制
-      // P0-3修复: compile.exclude=[] 确保workspace包不被排除出编译
-      webpackChain(chain: { merge: (config: Record<string, unknown>) => void; plugins: { get: (name: string) => { tap: (fn: (args: Record<string, unknown>[]) => Record<string, unknown>[]) => void } | undefined } }) {
+      webpackChain(chain: WebpackChainStub) {
         chain.merge({
           optimization: {
             splitChunks: {
@@ -55,50 +84,42 @@ export default defineConfig(async (merge) => {
               maxInitialRequests: Infinity,
               minSize: 20000,
               cacheGroups: {
-                common: {
-                  name: 'common',
-                  minChunks: 2,
-                  priority: 1,
-                },
-                vendors: {
-                  name: 'vendors',
-                  test: /[\\/]node_modules[\\/]/,
-                  priority: 10,
-                },
+                common: { name: 'common', minChunks: 2, priority: 1 },
+                vendors: { name: 'vendors', test: /[\\/]node_modules[\\/]/, priority: 10 },
               },
             },
           },
         })
-        // 修复: CSS 顺序冲突视为 warning 而非 error，避免构建失败
-        // 多页面共用组件的 CSS 加载顺序不一致是正常现象
-        const miniCssExtractPlugin = chain.plugins.get('miniCssExtractPlugin') || chain.plugins.get('miniCssExtract')
-        if (miniCssExtractPlugin) {
-          miniCssExtractPlugin.tap((args: Record<string, unknown>[]) => {
-            if (args[0]) (args[0] as Record<string, unknown>).ignoreOrder = true
-            return args
-          })
-        }
+        const cssPlugin = chain.plugins.get('miniCssExtractPlugin') || chain.plugins.get('miniCssExtract')
+        cssPlugin?.tap((args) => {
+          if (args[0]) args[0].ignoreOrder = true
+          return args
+        })
       },
-      // V2-only: 页面注册只看 src/app.config.ts（13 个 v2 主包页面），
-      // 原 subPackages/preloadRule 镜像随 V1 分包（package_*）一并删除。
     },
     h5: {
       publicPath: '/',
       staticDirectory: 'static',
       router: { mode: 'browser' },
-      // 与 mini.compile.include 对齐: workspace 包以 TS 源码形式被消费，
-      // H5 侧同样需要 Babel 转译（此前缺失导致 build:h5 直接解析 .ts 源码失败）
       compile: {
         include: [
-          (filename: string) => /[\\/]packages[\\/][^\\/]+[\\/]src[\\/]/.test(filename)
-            || /[\\/]node_modules[\\/]@feige[\\/][^\\/]+[\\/]src[\\/]/.test(filename),
+          path.resolve(__dirname, '..', '..', '..', 'packages'),
+          path.resolve(__dirname, '..', 'node_modules', '@feige'),
         ],
       },
+      // 本地 H5 联调与同源部署同构：请求打到 dev server，由 proxy 转发到本机后端。
+      // （若 Taro 版本透传 devServer 配置有变，退路是 TARO_APP_API=http://localhost:8092，
+      // 但那要求后端开 CORS——当前 cors.disable()，所以 proxy 是唯一不碰后端的通道。）
+      ...(isDev
+        ? { devServer: { proxy: { '/api/v2': { target: 'http://localhost:8092', changeOrigin: true } } } }
+        : {}),
     },
     alias: {
       '@': path.resolve(__dirname, '..', 'src'),
-    }
+      '@feige/api-core': path.resolve(__dirname, '..', '..', '..', 'packages', 'api-core', 'src', 'index.ts'),
+      '@feige/page-renderer-schema': path.resolve(__dirname, '..', '..', '..', 'packages', 'page-renderer-schema', 'src', 'index.ts'),
+    },
   }
-  if (process.env.NODE_ENV === 'development') return merge({}, baseConfig, devConfig)
-  return merge({}, baseConfig, prodConfig)
+  const environmentConfig = isDev ? devConfig : prodConfig
+  return mergeTaroConfig(merge, baseConfig, environmentConfig)
 })

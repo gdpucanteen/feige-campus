@@ -160,6 +160,21 @@ public final class S3BlobStorageAdapter implements BlobStorageGateway {
                 response.header("etag")));
     }
 
+    @Override
+    public byte[] readAll(String objectKey, long maxBytes) {
+        if (maxBytes < 1 || maxBytes > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("readAll maxBytes 必须在 1..Integer.MAX_VALUE 范围内");
+        }
+        S3Request request = signedRequest("GET", objectKey, Map.of(), Map.of(), null);
+        HttpTransport.Response response = http.call("s3-read-all", request.transportRequest(), retryPolicy());
+        requireStatus(response, 200, 0, objectKey, "读取");
+        byte[] body = response.body() == null ? new byte[0] : response.body();
+        if (body.length > maxBytes) {
+            throw new IllegalStateException("对象超过读取上限: " + objectKey);
+        }
+        return body;
+    }
+
     // ---------------------------------------------------------------- 扩展：桶管理与认证材料上传位
 
     /**

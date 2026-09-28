@@ -5,6 +5,7 @@ import java.util.Objects;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.BoardRepository;
 import com.feige.v2.platform.port.OperationAuditGateway;
@@ -14,12 +15,15 @@ import com.feige.v2.platform.port.OperationAuditGateway;
  *
  * <p>建板块 = 租户内唯一 {@code code}（slug）的一次写入，落一行
  * {@code operation_audit}（BOARD_CREATE）——板块是全校可见的分区结构，谁在什么时候开了哪个区
- * 必须可追溯。列表读路径走 {@code AdminReadGateway} 的 board 主体，本类不做读。
+ * 必须可追溯。管理端列表读路径走 {@code AdminReadGateway} 的 board 主体；用户侧只读列表
+ * （契约 {@code GET /api/v2/boards}）由 {@link #activeBoards} 提供，只出 active 板块。
  *
  * <p>契约请求体的 {@code description} 在 board 表上没有列：非空值在这里响亮拒绝
  * （400），不是收下就丢——那会让管理员以为描述已生效。
  */
 public class BoardApplicationService {
+
+    private static final int MAX_PAGE_SIZE = 100;
 
     private final BoardRepository boards;
     private final OperationAuditGateway audit;
@@ -34,6 +38,13 @@ public class BoardApplicationService {
     /** 建单命令：字段与契约 {@code BoardCreateRequest} 一一对应。 */
     public record CreateBoard(String name, String slug, String description, boolean requiresVerification,
                               Integer sortIndex) {
+    }
+
+    /** 用户侧板块列表：schoolId 取服务端签发的租户，请求参数里没有它的位置。 */
+    public CursorPage<Board> activeBoards(long tenantId, PublicId cursor, int limit) {
+        require(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "租户缺失");
+        requirePaging(limit);
+        return boards.listActive(tenantId, cursor, limit);
     }
 
     public Board create(ActiveTenant tenant, CreateBoard command) {
@@ -88,6 +99,12 @@ public class BoardApplicationService {
     private static void require(boolean condition, ErrorCode code, String detail) {
         if (!condition) {
             throw code.of(detail);
+        }
+    }
+
+    private static void requirePaging(int limit) {
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页大小必须在 1~" + MAX_PAGE_SIZE);
         }
     }
 }

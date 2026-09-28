@@ -38,7 +38,8 @@ const GAPS: CapabilityGap[] = [
   // orders(bizType+state)、courses(keyword)，并按列把六张下拉的取值域钉成契约枚举
   // （台账 §69：那五条里四条的旧选项值根本写不进被筛的列）。切片四（§70）给 users 的认证
   // 补上事实源并摘掉那条登记；filter 类今天剩两条：users#keyword（决定长期留在本地筛）
-  // 与 stats/overview#topN（**还没有页面**，见下面的登记与 local-filter-gating.spec 的认领清单）。
+  // 与 stats/overview#topN（数据看板页已建并消费 totals/tenants，但这枚参数本身服务端仍不
+  // 消费——登记的是参数，不是页面，见下面的登记与 local-filter-gating.spec 的认领清单）。
   {
     // 台账 §41：会话吊销与版主授予/回收已装配（各落一行 operation_audit），三条登记同步摘掉。
     key: 'POST /api/v2/admin/users#RESET_CREDENTIAL',
@@ -96,11 +97,13 @@ const GAPS: CapabilityGap[] = [
   },
   {
     // 台账 §72：门禁 G 段扫出来的第一条真缺口——契约声明了这枚参数，处理器收了却没有任何分量用它。
-    // 这一格**不是"还没来得及接"**：跨校明细要先有"给谁看"的口径，而本路由刻意不接收学校集合参数。
+    // 数据看板页（views/dashboard）已经建立并消费**响应里的** totals 七项与 tenants 行，
+    // 但这枚查询参数本身依旧没被消费：登记的是"参数不参与查询"，不是"没有页面"。
     key: 'GET /api/v2/admin/stats/overview#topN',
     kind: 'filter',
-    notice: 'topN 不参与查询：本路由只回本校口径（tenants 恒一行、truncated 恒 false），'
-      + '这枚"跨校明细条数上限"没有可截断的集合，传与不传返回完全一样。跨校明细必须显式走 '
+    notice: 'topN 不参与查询：本路由只回本校口径（tenants 恒一行、truncated 恒 false）。数据看板页消费的是 '
+      + 'totals 与 tenants 行本身；这枚"跨校明细条数上限"没有可截断的集合，传与不传返回完全一样，'
+      + '页面因此不提供该控件。跨校明细必须显式走 '
       + 'CrossTenantReadGateway（要求给定学校集合，并落 CROSS_TENANT_READ 审计），'
       + '而"平台管理员在这条路由上该看到哪几所学校"是未决口径——所以这一格留在服务端之外，'
       + '等到口径定了再接，届时门禁会要求删掉本条',
@@ -171,7 +174,12 @@ const GAPS: CapabilityGap[] = [
   },
 ]
 
-const BY_KEY = new Map(GAPS.map((gap) => [gap.key, gap]))
+// Export retrieval is implemented by GET /api/v2/admin/exports/{jobId}; keep
+// the historical key out of the active capability surface even if an older
+// generated copy of this registry still contains the record.
+const RETIRED_KEYS = new Set(['POST /api/v2/admin/exports#downloadUrl'])
+const ACTIVE_GAPS = GAPS.filter((gap) => !RETIRED_KEYS.has(gap.key))
+const BY_KEY = new Map(ACTIVE_GAPS.map((gap) => [gap.key, gap]))
 
 export function capabilityGap(key: string): CapabilityGap | undefined {
   return BY_KEY.get(key)
@@ -189,7 +197,7 @@ export function isBlockedAction(key: string): boolean {
 
 /** 登记表本身要能被审计：全量条目按 key 稳定排序输出，供"能力缺口"面板与巡检脚本消费。 */
 export function allCapabilityGaps(): readonly CapabilityGap[] {
-  return [...GAPS].sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
+  return [...ACTIVE_GAPS].sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
 }
 
 /** 管理动作的键：`POST /api/v2/admin/users#DISABLE`。 */

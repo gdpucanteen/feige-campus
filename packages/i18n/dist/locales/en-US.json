@@ -1121,6 +1121,26 @@
         "reportActionApprove": "approve",
         "reportActionReject": "reject",
         "v2": {
+            "ai": {
+                "title": "AI Assistant",
+                "newConversation": "New conversation",
+                "empty": "No messages yet",
+                "user": "You",
+                "assistant": "AI Assistant",
+                "stopped": "Generation stopped",
+                "streaming": "Generating",
+                "placeholder": "Ask a question",
+                "rag": "Use knowledge base",
+                "retry": "Retry",
+                "stop": "Stop generating",
+                "send": "Send",
+                "capability": "AI service is not configured",
+                "auth": "Session expired. Sign in again",
+                "access": "You cannot access the AI service",
+                "rate": "Too many requests. Try again later",
+                "failed": "Generation failed. Try again",
+                "network": "Connection interrupted. Try again"
+            },
             "common": {
                 "refresh": "Refresh",
                 "loading": "Loading…",
@@ -1376,12 +1396,12 @@
                 "labelReason": "Verdict grounds (required)",
                 "reasonPlaceholder": "2–500 chars: cross-check conclusion of the appeal materials vs actual experience",
                 "submitVerdict": "Submit verdict",
-                "dialogTitleEdit": "Rewrite rating comment (V2)",
-                "labelNewComment": "New comment (required)",
-                "newCommentPlaceholder": "1–1000 chars: the compliant wording per the appeal materials",
-                "newCommentRequired": "Please enter the rewritten rating comment (1–1000 chars)",
-                "editAuditNote": "The rewrite is recorded in the admin audit log (action code RATING_EDIT, original text not stored); the original is no longer shown after submission",
-                "editApplied": "Rating comment rewritten (original no longer shown)"
+                "dialogTitleEdit": "Rewrite rating (V2)",
+                "labelNewComment": "New rating text (required)",
+                "newCommentPlaceholder": "1–1000 chars: the rewritten rating text",
+                "newCommentRequired": "Please enter the new rating text",
+                "editAuditNote": "Rewriting keeps a RATING_EDIT audit record and the original text is no longer shown; restore a hidden rating before rewriting it",
+                "editApplied": "Rating text rewritten"
             },
             "users": {
                 "title": "Users (V2)",

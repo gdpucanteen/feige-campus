@@ -197,22 +197,22 @@ describe('URL 参数构建', () => {
 
 describe('401 重试安全策略', () => {
   it('GET 请求可以安全重试', () => {
-    expect(canRetryOn401('GET', '/v1/content/home')).toBe(true)
+    expect(canRetryOn401('GET', '/v2/content/home')).toBe(true)
   })
 
   it('POST 请求不可安全重试', () => {
-    expect(canRetryOn401('POST', '/v1/content/publish')).toBe(false)
+    expect(canRetryOn401('POST', '/v2/content/publish')).toBe(false)
   })
 
   it('PUT 请求不可安全重试', () => {
-    expect(canRetryOn401('PUT', '/v1/user/profile')).toBe(false)
+    expect(canRetryOn401('PUT', '/v2/user/profile')).toBe(false)
   })
 
   it('DELETE 请求不可安全重试', () => {
-    expect(canRetryOn401('DELETE', '/v1/content/123')).toBe(false)
+    expect(canRetryOn401('DELETE', '/v2/content/123')).toBe(false)
   })
 
   it('认证接口不可重试', () => {
-    expect(canRetryOn401('GET', '/v1/auth/refresh')).toBe(false)
+    expect(canRetryOn401('GET', '/v2/auth/refresh')).toBe(false)
   })
 })

@@ -128,4 +128,51 @@ class OperationAuditTrailTest {
             assertThat(entry.afterSummary()).isEqualTo(Announcement.PUBLISHED);
         });
     }
+
+    @Test
+    @DisplayName("V36 reply 落库：受理/结单携带的回复文本留在工单事实里，空白回复不产生假事实")
+    void feedbackReplyIsPersistedOnTheTicket() {
+        service.startHandlingFeedback(admin, ticketId, "已复现，排期修复");
+        assertThat(ticketValue.reply()).as("V36 之前 reply 被丢弃，工单上没有这一格").isEqualTo("已复现，排期修复");
+        assertThat(ticketValue.repliedAt()).isEqualTo(T0);
+        assertThat(ticketValue.state()).isEqualTo(FeedbackTicket.HANDLING);
+
+        service.closeFeedback(admin, ticketId, "已修复，请升级到新版本");
+        assertThat(ticketValue.reply()).isEqualTo("已修复，请升级到新版本");
+        assertThat(ticketValue.closedAt()).isEqualTo(T0);
+
+        // 结单不写回复：保留受理阶段已写下的答复，而不是抹掉
+        ticketValue = FeedbackTicket.open(ticketId, SCHOOL, PublicId.random(), "BUG", "再次闪退", null, T0);
+        service.startHandlingFeedback(admin, ticketId, "先看日志");
+        service.closeFeedback(admin, ticketId, "  ");
+        assertThat(ticketValue.reply()).isEqualTo("先看日志");
+        assertThat(ticketValue.repliedAt()).isEqualTo(T0);
+    }
+
+    @Test
+    @DisplayName("V36 提交幂等：同键重放返回既有工单（insertIdempotent 的既有返回值），不新建第二条")
+    void submitFeedbackReplaysExistingTicketOnSameIdempotencyKey() {
+        FeedbackTicket existing = FeedbackTicket.open(ticketId, SCHOOL, admin.actorId(), "BUG", "第一次提交",
+                null, T0);
+        String scopedKey = admin.actorId() + ":feedback.submit:feedback-20260921-01";
+        when(feedback.insertIdempotent(any(FeedbackTicket.class), any())).thenReturn(Optional.of(existing));
+
+        FeedbackTicket replayed = service.submitFeedback(admin, "BUG", "第二次提交", scopedKey);
+
+        assertThat(replayed.id()).as("同键重放必须返回首次那条，而不是新工单").isEqualTo(ticketId);
+    }
+
+    @Test
+    @DisplayName("submitFeedback：工单归属与提交者都来自服务端上下文")
+    void submitFeedbackScopesTicketToSignedTenantAndActor() {
+        when(feedback.insertIdempotent(any(FeedbackTicket.class), any())).thenReturn(Optional.empty());
+
+        FeedbackTicket submitted = service.submitFeedback(admin, "SUGGESTION", "希望增加夜间模式",
+                admin.actorId() + ":feedback.submit:key-0002");
+
+        assertThat(submitted.tenantId()).isEqualTo(SCHOOL);
+        assertThat(submitted.accountId()).isEqualTo(admin.actorId());
+        assertThat(submitted.kind()).isEqualTo("SUGGESTION");
+        assertThat(submitted.state()).isEqualTo(FeedbackTicket.OPEN);
+    }
 }

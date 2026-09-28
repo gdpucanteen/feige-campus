@@ -16,9 +16,11 @@ import java.util.List;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -207,6 +209,75 @@ class V2ListingControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         mvc.perform(get("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+    }
+
+    @Test
+    @DisplayName("GET /secondhand/listings：CursorPage<Listing> 形状，items 与详情同一视图")
+    void listReturnsCursorPageOfListing() throws Exception {
+        when(listings.browse(any(), org.mockito.ArgumentMatchers.isNull(), any()))
+                .thenReturn(new CursorPage<>(List.of(listing(SecondhandListing.State.ON_SALE, List.of())),
+                        V2TradeEndpointHarness.LISTING.value(), true));
+
+        mvc.perform(get("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray())
+                .andExpect(jsonPath("$.items[0].id").value(V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.items[0].title").value("九成新高数教材"))
+                .andExpect(jsonPath("$.items[0].state").value("ON_SALE"))
+                .andExpect(jsonPath("$.items[0].tenantId").value("101"))
+                .andExpect(jsonPath("$.nextCursor").value(V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.hasMore").value(true));
+    }
+
+    @Test
+    @DisplayName("keyword/cursor/limit 原样进服务；租户取自签名态，不接受任何 schoolId 参数")
+    void listPassesQueryThroughAndScopesTenantFromToken() throws Exception {
+        when(listings.browse(any(), any(), any())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .param("keyword", "高数")
+                        .param("cursor", V2TradeEndpointHarness.MEDIA.value())
+                        .param("limit", "5")
+                        .param("schoolId", "202"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(listings).browse(actor.capture(), org.mockito.ArgumentMatchers.eq("高数"),
+                org.mockito.ArgumentMatchers.argThat(
+                        (SecondhandListingApplicationService.ListingPage page) ->
+                                V2TradeEndpointHarness.MEDIA.value().equals(page.cursor()) && page.limit() == 5));
+        assertThat(actor.getValue().tenantId())
+                .as("schoolId 参数进不了查询：作用域只来自服务端签发的租户")
+                .isEqualTo(V2TradeEndpointHarness.TENANT);
+    }
+
+    @Test
+    @DisplayName("keyword 超过 64 字符 400；拼错的游标 400（VALIDATION_FAILED 而不是 500）")
+    void listValidatesKeywordAndCursor() throws Exception {
+        mvc.perform(get("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .param("keyword", "长".repeat(65)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        mvc.perform(get("/api/v2/secondhand/listings")
+                        .header("Authorization", "Bearer seller-token")
+                        .param("cursor", "not-a-uuid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(listings, never()).browse(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("列表也要求登录：匿名 401")
+    void listRequiresAuthentication() throws Exception {
+        mvc.perform(get("/api/v2/secondhand/listings"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
     }

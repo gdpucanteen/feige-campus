@@ -1,0 +1,74 @@
+/**
+ * V2 校园运营信息（公告/活动/板块，用户侧只读）与反馈接口（小程序端）。
+ * 契约事实（packages/api-contract/openapi.yaml，2026-09 核对）：
+ *  - GET /api/v2/announcements → UserAnnouncementListResponse（只出 PUBLISHED 且在有效期内；
+ *    UserAnnouncement.publishedAt 可选——没发布过时刻的条目页面要如实回退展示 createdAt）。
+ *  - GET /api/v2/activities → UserActivityListResponse（用户侧不出 DRAFT/CANCELLED；
+ *    注意 UserActivity 不带 location/signedUpCount，那是管理端 Activity 的形状）。
+ *  - GET /api/v2/boards → BoardListResponse（只出 ACTIVE；契约注明 description 在 board 表没有列，
+ *    响应当前不携带该字段——页面按 optional 字段如实处理，渲染不到就空着）。
+ *  - POST /api/v2/feedback → 201 Feedback；FeedbackCreateRequest 只有 category（必填枚举）+
+ *    subject（maxLength 64，但服务端对非空值 400 响亮拒绝）+ body（minLength 1 / maxLength 4000），
+ *    调用方必须自己决定不发 subject，服务端不会静默吞。
+ * 三个列表的租户一律取自 access token，不接受也不允许 schoolId 请求参数（client 兜底拒绝）。
+ * 列表一律走 `pager/page` 游标封装；写操作由 client 自动携带并复用 Idempotency-Key。
+ */
+import { apiClient, type CursorPage, type CursorPager, type RequestOptions } from './client'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+export type UserAnnouncement = Schemas['UserAnnouncement']
+export type UserActivity = Schemas['UserActivity']
+export type Board = Schemas['Board']
+export type Feedback = Schemas['Feedback']
+export type FeedbackCreateRequest = Schemas['FeedbackCreateRequest']
+/** 反馈分类枚举，来源：schema FeedbackCreateRequest.category（BUG/SUGGESTION/ABUSE/PAYMENT/OTHER）。 */
+export type FeedbackCategory = FeedbackCreateRequest['category']
+
+export const CAMPUS_PATHS = {
+  announcements: '/api/v2/announcements',
+  activities: '/api/v2/activities',
+  boards: '/api/v2/boards',
+  feedback: '/api/v2/feedback',
+} as const
+
+// ---------- 公告（本校已发布） ----------
+
+export function announcementsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<UserAnnouncement> {
+  return apiClient.pager<UserAnnouncement>(CAMPUS_PATHS.announcements, query)
+}
+
+export function listAnnouncements(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<UserAnnouncement>> {
+  return apiClient.page<UserAnnouncement>(CAMPUS_PATHS.announcements, query)
+}
+
+// ---------- 活动（本校可见状态集合，服务端固定，不作为请求参数） ----------
+
+export function activitiesPager(query: { cursor?: string; limit?: number } = {}): CursorPager<UserActivity> {
+  return apiClient.pager<UserActivity>(CAMPUS_PATHS.activities, query)
+}
+
+export function listActivities(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<UserActivity>> {
+  return apiClient.page<UserActivity>(CAMPUS_PATHS.activities, query)
+}
+
+// ---------- 板块（本校 ACTIVE） ----------
+
+export function boardsPager(query: { cursor?: string; limit?: number } = {}): CursorPager<Board> {
+  return apiClient.pager<Board>(CAMPUS_PATHS.boards, query)
+}
+
+export function listBoards(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Board>> {
+  return apiClient.page<Board>(CAMPUS_PATHS.boards, query)
+}
+
+// ---------- 反馈 ----------
+
+/**
+ * 提交反馈工单：工单归属（tenant/account）取自签名态；弱网双击由 client 的
+ * Idempotency-Key（同键复用）去重，服务端同键重放返回首次那条工单。
+ * 响应 201 Feedback（刚提交的工单没有 reply/repliedAt）。
+ */
+export function submitFeedback(body: FeedbackCreateRequest, options?: RequestOptions): Promise<Feedback> {
+  return apiClient.post<Feedback>(CAMPUS_PATHS.feedback, body, options)
+}

@@ -44,9 +44,13 @@ class JooqAdminExportJobRepositoryTest {
             field(name("download_url_expires_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> FINISHED_AT = field(name("finished_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> RUNNING_AT = field(name("running_at"), LocalDateTime.class);
+    private static final Field<String> LEASE_TOKEN = field(name("lease_token"), String.class);
+    private static final Field<String> ARTIFACT_KEY = field(name("artifact_key"), String.class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, REQUESTED_BY, SCOPE, FILTER, ROW_COUNT,
-            MASKED_COLUMNS, STATE, URL_EXPIRES_AT, CREATED_AT, FINISHED_AT};
+            MASKED_COLUMNS, STATE, URL_EXPIRES_AT, CREATED_AT, FINISHED_AT, RUNNING_AT,
+            LEASE_TOKEN, ARTIFACT_KEY};
 
     private static final Function<String, byte[]> BYTES =
             text -> text == null ? null : com.feige.v2.infrastructure.db.UuidBytes.toBytes(text);
@@ -79,7 +83,10 @@ class JooqAdminExportJobRepositoryTest {
                         : LocalDateTime.ofInstant(job.downloadUrlExpiresAt(), ZoneOffset.UTC),
                 LocalDateTime.ofInstant(job.createdAt(), ZoneOffset.UTC),
                 job.finishedAt() == null ? null
-                        : LocalDateTime.ofInstant(job.finishedAt(), ZoneOffset.UTC)};
+                        : LocalDateTime.ofInstant(job.finishedAt(), ZoneOffset.UTC),
+                job.runningAt() == null ? null
+                        : LocalDateTime.ofInstant(job.runningAt(), ZoneOffset.UTC),
+                job.leaseToken(), job.artifactKey()};
     }
 
     @Test
@@ -89,15 +96,32 @@ class JooqAdminExportJobRepositoryTest {
 
         assertThat(repository.update(running, ExportJob.STATE_PENDING)).isTrue();
         assertThat(db.setPart()).contains("`state` = ?").contains("`row_count` = ?")
-                .contains("`finished_at` = ?");
+                .contains("`finished_at` = ?").contains("`running_at` = ?");
         assertThat(db.wherePart()).contains("`id` = ?").contains("`tenant_id` = ?")
                 .contains("`state` = ?");
         assertThat(db.lastBindings()).contains("PENDING", "RUNNING");
+        assertThat(running.leaseToken()).isNotBlank();
 
         db.enqueueUpdateCount(0);
         assertThat(repository.update(running, ExportJob.STATE_PENDING))
                 .as("两个 worker 抢同一任务时后到者拿 false")
                 .isFalse();
+    }
+
+    @Test
+    void runningTransitionsFenceOnLeaseTokenAndPersistWinningArtifact() {
+        ExportJob running = pendingJob().withState(ExportJob.STATE_RUNNING, null, T0, null);
+        ExportJob done = running.withState(ExportJob.STATE_DONE, 2L, T0, T0.plusSeconds(60))
+                .withArtifactKey("admin-exports/7/attempt.csv");
+
+        assertThat(repository.update(done, ExportJob.STATE_RUNNING)).isTrue();
+        assertThat(db.wherePart()).contains("`lease_token` = ?");
+        assertThat(db.setPart()).contains("`artifact_key` = ?");
+        assertThat(db.lastBindings()).contains(running.leaseToken(), done.artifactKey());
+
+        db.enqueueRows(ROW, row(done));
+        assertThat(repository.findById(done.id()).orElseThrow().artifactKey())
+                .isEqualTo(done.artifactKey());
     }
 
     @Test
@@ -145,5 +169,6 @@ class JooqAdminExportJobRepositoryTest {
         assertThat(loaded.state()).isEqualTo("PENDING");
         assertThat(loaded.maskedColumns()).containsExactly("contact_ciphertext");
         assertThat(loaded.finished()).isFalse();
+        assertThat(loaded.runningAt()).isNull();
     }
 }

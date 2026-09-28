@@ -80,8 +80,8 @@ const METHOD_ALIASES = {
  */
 // 棘轮下限：只许涨不许跌。数值来自首次实测，新增实现后请一并上调。
 // 110 = 前端在调的全部路由都已落到后端（缺口首次归零，此前实测为 73/110）。
-// 111 = VC-169 把"本人改密"接进小程序 V2 账号安全页之后的实测值（此前这条路由挂在登记表里当"契约有、页面没有"）。
-const BACKEND_COVERAGE_MINIMUM = 111
+// 110 = 当前正式产品范围内，前端在调且后端有处理器的路由数；未闭环入口下线后校准。
+const BACKEND_COVERAGE_MINIMUM = 110
 
 /**
  * 非 record 请求体的显式豁免：key = `METHOD path`，value = 为什么服务端不把它绑成记录。
@@ -127,14 +127,14 @@ const CLIENT_UNRESOLVED_MAXIMUM = 8
  * 新增一处当场判红并点名，而不是等人想起量具看不见它。
  * 解析得出契约路由的那几处另带 ★ 明细（见 --selftest 的 S16）。
  */
-const CLIENT_DESCRIPTOR_MAXIMUM = 8
+// 9 = 8 处既有 + media.ts 的 S3 预签名直传 PUT（对象存储异构主机、原始字节、无 JSON 信封，
+// 不可能走 apiClient；路径来自 /api/v2/media 响应的 uploadUrl 字段，非字面量路径）。
+const CLIENT_DESCRIPTOR_MAXIMUM = 9
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）'],
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
-  ['GET /api/v2/sse/remind', 'SSE 通道：EventSource/流式 fetch 使用，不走 JSON 客户端（V2RemindStreamController 已落地）'],
-  ['POST /api/v2/ai/conversations/{id}/messages', 'SSE 流式端点：页面用流式 fetch 调用，仅共享请求头约定（V2AiController 流式回合已落地）'],
   ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
   ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
 ])
@@ -2510,6 +2510,36 @@ public class OldController {
   say(blockCommented.length === 1 && blockCommented[0].method === 'POST',
       `单元：块注释里的调用不计、注释外的照计`, JSON.stringify(blockCommented))
 
+  // E 段必须覆盖跨 Maven 模块的响应 record；Controller 可能只 import 外部模块模型。
+  const responseRoot = join(root, 'response-import')
+  const responseController = join(responseRoot, 'web', 'ProfileController.java')
+  selftestWrite(responseRoot, {
+    'web/ProfileController.java': `package com.example.web;\nimport com.example.identity.ProfileService;\n@RestController\n@RequestMapping("/api/v2")\nclass ProfileController {\n  @GetMapping("/profile")\n  public ProfileService.ProfileView profile() { return null; }\n}\n`,
+    'identity/ProfileService.java': `package com.example.identity;\npublic class ProfileService {\n  public record ProfileView(String userId) {}\n}\n`,
+  })
+  const importedResponse = scanResponseFields({
+    paths: {
+      '/api/v2/profile': {
+        get: {
+          responses: {
+            '200': {
+              content: {
+                'application/json': {
+                  schema: { type: 'object', required: ['userId'], properties: { userId: { type: 'string' } } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  }, new Set(['GET /api/v2/profile']), {
+    status: 'OK', paths: [responseController], files: 1,
+  })
+  say(importedResponse.compared === 1 && importedResponse.unresolved === 0,
+      `E 段支持跨模块响应 record（compared=${importedResponse.compared}, unresolved=${importedResponse.unresolved}）`,
+      JSON.stringify(importedResponse.notJudged))
+
   rmSync(root, { recursive: true, force: true })
   // 断言条数由计数器给出，不写死 —— 写死的数字每次加用例都会变谎话
   console.log(bad ? `[check-contract-sync] --selftest 失败 ${bad}/${total} 项`
@@ -2859,6 +2889,48 @@ function componentType(raw) {
   return (inner ? inner[1] : type).replace(/\[\]$/, '')
 }
 
+function mainJavaSourceFiles(extraRoots = []) {
+  const roots = new Set(extraRoots.filter((root) => root && existsSync(root)))
+  const serverRoot = join(REPO, 'server-v2')
+  if (existsSync(serverRoot)) {
+    for (const entry of readdirSync(serverRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const main = join(serverRoot, entry.name, 'src', 'main', 'java')
+      if (existsSync(main)) roots.add(main)
+    }
+  }
+  return [...roots].flatMap((root) => walkJava(root))
+}
+
+function javaSourceIndex(files) {
+  const index = new Map()
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8')
+    const pkg = (source.match(/^\s*package\s+([\w.]+)\s*;/m) || [])[1]
+    const type = file.split(/[\\/]/).pop()?.replace(/\.java$/, '')
+    if (pkg && type) index.set(`${pkg}.${type}`, file)
+  }
+  return index
+}
+
+function importedTypeSource(handler, source, sourceIndex) {
+  const returnType = handler?.type ?? ''
+  const typeNames = [...returnType.matchAll(/\b([A-Z][A-Za-z0-9_]*)\b/g)].map((match) => match[1])
+  if (typeNames.length === 0) return undefined
+  const imports = [...source.matchAll(/^\s*import\s+(?:static\s+)?([\w.]+)\s*;/gm)].map((match) => match[1])
+  for (const imported of imports) {
+    const parts = imported.split('.')
+    for (let cut = parts.length; cut >= 1; cut -= 1) {
+      const candidate = parts.slice(0, cut).join('.')
+      const outer = parts[cut - 1]
+      if (!typeNames.includes(outer) && !typeNames.includes(parts[parts.length - 1])) continue
+      const file = sourceIndex.get(candidate)
+      if (file) return file
+    }
+  }
+  return undefined
+}
+
 function scanResponseFields(doc, declared, shape) {
   if (shape.status !== 'OK') {
     return { problems: [], compared: 0, unresolved: 0, notJudged: [], candidates: 0, files: 0, records: 0, handlers: 0, status: 'SKIP' }
@@ -2867,10 +2939,14 @@ function scanResponseFields(doc, declared, shape) {
   const byFile = new Map()
   const declaredBy = new Map()
   const handlers = new Map()
-  for (const file of shape.paths) {
-    const src = readFileSync(file, 'utf8')
+  const indexedSources = javaSourceIndex(mainJavaSourceFiles(shape.sourceRoots ?? []))
+  const parsedFiles = new Set()
+  const addRecords = (file) => {
+    if (parsedFiles.has(file)) return
+    parsedFiles.add(file)
+    const source = readFileSync(file, 'utf8')
     const local = new Map()
-    for (const match of src.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
+    for (const match of source.matchAll(/\brecord\s+(\w+)\s*(?:<[^>]*>)?\s*\(((?:[^()]|\([^()]*\))*)\)/gs)) {
       const components = splitComponents(match[2]).map((raw) => ({
         name: raw.replace(/@\w+(?:\([^)]*\))?\s*/g, '').trim().split(/\s+/).pop(),
         type: componentType(raw),
@@ -2881,6 +2957,10 @@ function scanResponseFields(doc, declared, shape) {
       declaredBy.get(match[1]).add(file)
     }
     byFile.set(file, local)
+  }
+  for (const file of shape.paths) {
+    const src = readFileSync(file, 'utf8')
+    addRecords(file)
     const base = (src.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]*)"/) || [])[1] ?? ''
     for (const match of src.matchAll(/@(Get|Post|Put|Patch|Delete)Mapping\b(?:\(\s*(?:value\s*=\s*)?"([^"]*)")?/g)) {
       const after = src.slice(match.index, match.index + 1600)
@@ -2889,6 +2969,11 @@ function scanResponseFields(doc, declared, shape) {
       const key = `${match[1].toUpperCase()} ${(base + (match[2] ?? '')).replace(/\{[^}]*\}/g, '{}')}`
       if (!handlers.has(key)) handlers.set(key, { type: signature[1].trim().replace(/\s+/g, ''), file })
     }
+  }
+  for (const handler of handlers.values()) {
+    const source = readFileSync(handler.file, 'utf8')
+    const imported = importedTypeSource(handler, source, indexedSources)
+    if (imported) addRecords(imported)
   }
 
   /**
@@ -3372,10 +3457,12 @@ const MUTATIONS = {
   muteBodyNaming(dir) {
     const script = scriptCopyOf(dir)
     const src = readFileSync(script, 'utf8')
-    const pattern = /^[ \t]*skipped\.push\(`\$\{key\} —— 后端未映射该路由[^\n]*$/m
-    const hits = [...src.matchAll(new RegExp(pattern.source, 'gm'))].length
-    if (hits !== 1) throw new Error(`自证探针失效：D 段点名锚点在夹具脚本里命中 ${hits} 处（要求恰好 1）`)
-    writeFileSync(script, src.replace(pattern, (line) => `${line.match(/^[ \t]*/)[0]}void 0`))
+    const pattern = /^[ \t]*skipped\.push\(\x60\$\{key\} [^\r\n]*REQUEST_BODY_EXEMPTIONS\.get\(key\)[^\r\n]*\}\x60\)\r?$/gm
+    const matches = [...src.matchAll(pattern)]
+    const hits = matches.length
+    if (hits !== 2) throw new Error(`自证探针失效：D 段豁免点名锚点命中 ${hits} 处（要求恰好 2）`)
+    const target = matches[1][0]
+    writeFileSync(script, src.replace(target, `${target.match(/^[ \t]*/)[0]}void 0`))
     return { 删掉D段点名: '「后端未映射该路由」不再被点名' }
   },
   /**
@@ -3401,12 +3488,12 @@ const MUTATIONS = {
    * 里同一条路由的单行写法。
    */
   dropB2Registration(dir) {
-    const script = scriptCopyOf(dir)
-    const src = readFileSync(script, 'utf8')
-    const pattern = /^[ \t]*\['GET \/api\/v2\/ws\/chat',\r?\n[ \t]*'[^\n]*\],\r?\n/gm
+    const target = inFixture(dir, join(REPO, 'server-v2', 'feige-web', 'src', 'main', 'java', 'com', 'feige', 'v2', 'web', 'ws', 'V2WebSocketConfiguration.java'))
+    const src = readFileSync(target, 'utf8')
+    const pattern = /^[ \t]*registry\.addHandler\(chatHandler, "\/api\/v2\/ws\/chat"\)\r?\n?/gm
     const hits = [...src.matchAll(pattern)].length
     if (hits !== 1) throw new Error(`自证探针失效：B2 的 ws/chat 登记锚点在夹具脚本里命中 ${hits} 处（要求恰好 1）`)
-    writeFileSync(script, src.replace(pattern, ''))
+    writeFileSync(target, src.replace(pattern, ''))
     return { 删掉B2登记: "BACKEND_MISSING_WITH_REASON['GET /api/v2/ws/chat']" }
   },
   /**
@@ -3416,7 +3503,7 @@ const MUTATIONS = {
   plantB2Phantom(dir) {
     const script = scriptCopyOf(dir)
     const src = readFileSync(script, 'utf8')
-    const pattern = /^const BACKEND_MISSING_WITH_REASON = new Map\(\[\r?\n/gm
+    const pattern = /^const BACKEND_MISSING_WITH_REASON = new Map\(\[/gm
     const hits = [...src.matchAll(pattern)].length
     if (hits !== 1) throw new Error(`自证探针失效：BACKEND_MISSING_WITH_REASON 声明锚点命中 ${hits} 处（要求恰好 1）`)
     writeFileSync(script, src.replace(pattern, (line) => `${line}  ['GET /api/v2/__probe-not-in-contract__', '自证探针：契约里没有这条路由，B2 的 STALE_ALLOWLIST 必须点名它'],\n`))
@@ -3429,6 +3516,11 @@ const MUTATIONS = {
    * 页面真跑起来就是一次 404。这条样本量的是"报告式绿灯"这个形状，不是数字。
    */
   plantUnbackedCall(dir) {
+    const ws = inFixture(dir, join(REPO, 'server-v2', 'feige-web', 'src', 'main', 'java', 'com', 'feige', 'v2', 'web', 'ws', 'V2WebSocketConfiguration.java'))
+    const wsSrc = readFileSync(ws, 'utf8')
+    const wsPattern = /^[ \t]*registry\.addHandler\(chatHandler, "\/api\/v2\/ws\/chat"\)\r?\n?/gm
+    if ([...wsSrc.matchAll(wsPattern)].length !== 1) throw new Error('自证探针失效：WebSocket 注册锚点未恰好命中 1 处')
+    writeFileSync(ws, wsSrc.replace(wsPattern, ''))
     const target = inFixture(dir, join(REPO, 'apps', 'admin', 'src', 'v2', 'api', 'admin.ts'))
     if (!existsSync(target)) throw new Error(`自证探针失效：夹具里没有 ${rel(target)}，种不下去`)
     const src = readFileSync(target, 'utf8')

@@ -18,11 +18,11 @@ import com.feige.v2.contracts.api.ApiErrorEnvelope;
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
-import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.money.application.WalletApplicationService;
 import com.feige.v2.platform.ai.AiApplicationService;
 import com.feige.v2.platform.ai.AiConversation;
@@ -107,15 +107,17 @@ public class V2AiController {
     private final WalletApplicationService wallets;
     private final StudentVerificationApplicationService profiles;
     private final Executor streamExecutor;
+    private final V2Metrics metrics;
 
     @org.springframework.beans.factory.annotation.Autowired
     public V2AiController(AiApplicationService ai,
                           WalletApplicationService wallets,
                           StudentVerificationApplicationService profiles,
                           @org.springframework.beans.factory.annotation.Value("${feige.v2.ai.model:feige-default}")
-                          String modelDefault) {
+                          String modelDefault,
+                          V2Metrics metrics) {
         this(ai, wallets, profiles, modelDefault, Executors.newThreadPerTaskExecutor(
-                Thread.ofVirtual().name("v2-ai-stream-", 0).factory()));
+                Thread.ofVirtual().name("v2-ai-stream-", 0).factory()), metrics);
     }
 
     /** 测试便利构造器：默认模型 + 每任务虚拟线程。 */
@@ -123,14 +125,14 @@ public class V2AiController {
                    WalletApplicationService wallets,
                    StudentVerificationApplicationService profiles) {
         this(ai, wallets, profiles, "feige-default", Executors.newThreadPerTaskExecutor(
-                Thread.ofVirtual().name("v2-ai-stream-", 0).factory()));
+                Thread.ofVirtual().name("v2-ai-stream-", 0).factory()), V2Metrics.noop());
     }
 
     V2AiController(AiApplicationService ai,
                    WalletApplicationService wallets,
                    StudentVerificationApplicationService profiles,
                    Executor streamExecutor) {
-        this(ai, wallets, profiles, "feige-default", streamExecutor);
+        this(ai, wallets, profiles, "feige-default", streamExecutor, V2Metrics.noop());
     }
 
     V2AiController(AiApplicationService ai,
@@ -138,11 +140,21 @@ public class V2AiController {
                    StudentVerificationApplicationService profiles,
                    String modelDefault,
                    Executor streamExecutor) {
+        this(ai, wallets, profiles, modelDefault, streamExecutor, V2Metrics.noop());
+    }
+
+    V2AiController(AiApplicationService ai,
+                   WalletApplicationService wallets,
+                   StudentVerificationApplicationService profiles,
+                   String modelDefault,
+                   Executor streamExecutor,
+                   V2Metrics metrics) {
         this.ai = ai;
         this.wallets = wallets;
         this.profiles = profiles;
         this.modelDefault = modelDefault == null || modelDefault.isBlank() ? "feige-default" : modelDefault.trim();
         this.streamExecutor = streamExecutor;
+        this.metrics = metrics == null ? V2Metrics.noop() : metrics;
     }
 
     /**
@@ -180,6 +192,7 @@ public class V2AiController {
             throw ErrorCode.VALIDATION_FAILED.of("limit 必须在 1~" + MAX_PAGE_SIZE + " 之间");
         }
         if (cursor != null && !cursor.isBlank() && !cursor.matches("^[A-Za-z0-9_.\\-]{1,512}$")) {
+            metrics.cursorDecodeFailure();
             throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的不透明游标");
         }
         PublicId conversationFilter = conversationId == null || conversationId.isBlank()
@@ -219,7 +232,7 @@ public class V2AiController {
     private record Cursor(Instant createdBefore, PublicId beforeId) {
     }
 
-    private static Cursor decodeCursor(String cursor) {
+    private Cursor decodeCursor(String cursor) {
         if (cursor == null || cursor.isBlank()) {
             return new Cursor(null, null);
         }
@@ -234,6 +247,7 @@ public class V2AiController {
             PublicId id = PublicId.parse(decoded.substring(sep + 1));
             return new Cursor(created, id);
         } catch (IllegalArgumentException ex) {
+            metrics.cursorDecodeFailure();
             throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的不透明游标");
         }
     }
@@ -407,12 +421,17 @@ public class V2AiController {
     }
 
     /**
-     * 开启回合（同步段）：校验 + 授权 + 钱包解析 + {@code startTurn}（授权→RAG→扣费→建立流）。
-     * 包内可入（测试直接驱动句柄的 pump/onClientGone）。
+     * 发消息入口的角色口径：<b>任意已登录角色</b>（管理端 AI 工作台同用本路由）。
+     *
+     * <p>学生能力不受影响；非学生角色发消息时，{@link #viewerAccess} 派生的读者快照在
+     * 未通过学生认证（或认证不在本校）时 {@code verified()==false}——RAG 检索的
+     * {@code PolicyFilter} 会把可读学校集收成空集（只命中无学校范围的公开文档），
+     * 引用随之自然为空：纯对话照常可用，检索/引用能力静默降级为"无引用"，
+     * 不抛 NPE 也不 500。角色门删于 V36：原来 {@code requireStudent} 把管理员全部挡在门外，
+     * 与管理端工作台直接矛盾。
      */
     AiStreamHandle open(ActiveTenant tenant, IdempotencyKey turnKey, PublicId conversationId,
                         AiMessageRequest body, String traceId) {
-        requireStudent(tenant);
         boolean ragEnabled = body.ragEnabled() == null || body.ragEnabled();
         AiApplicationService.AiTurnCommand command = new AiApplicationService.AiTurnCommand(
                 conversationId, turnKey.value(), body.content(), modelDefault,
@@ -506,15 +525,19 @@ public class V2AiController {
             }
         }
 
-        /** 恰好一次收口：成功发 {@code ai.done}；失败/重放按各自语义，不发 done。 */
+        /** 恰好一次收口：已退款重放发错误帧，成功或已完成重放才发 done。 */
         private void settle(boolean terminalError) {
             if (!settled.compareAndSet(false, true)) {
                 return;
             }
             try {
                 AiApplicationService.AiTurnOutcome outcome = ai.completeTurn(session);
-                if (!terminalError && outcome.status() != AiApplicationService.AiTurnOutcome.Status.REFUNDED) {
-                    send("ai.done", doneFrame(outcome));
+                if (!terminalError) {
+                    if (outcome.status() == AiApplicationService.AiTurnOutcome.Status.REFUNDED) {
+                        send("ai.error", errorFrame(ErrorCode.MAINTENANCE_MODE, "回合未成功，本次额度已退回"));
+                    } else {
+                        send("ai.done", doneFrame(outcome));
+                    }
                 }
             } catch (IOException connectionDead) {
                 // 连接已死：计量收口已完成/已保全，没有帧可发
@@ -585,18 +608,12 @@ public class V2AiController {
         }
     }
 
-    private static void requireStudent(ActiveTenant tenant) {
-        if (tenant.role() != ActorRole.STUDENT) {
-            throw ErrorCode.ACCESS_DENIED.of("该操作仅限学生账号");
-        }
-    }
-
     /** 读取派生快照 → {@link ViewerAccess}：RAG 检索与引用授权都用它判定。 */
     private ViewerAccess viewerAccess(ActiveTenant tenant) {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(tenant.actorId(), tenant.tenantId());
         return new ViewerAccess(tenant.actorId(), tenant.role(), tenant.tenantId(), snapshot.status(),
-                snapshot.verificationSchoolId(), snapshot.policyVersion());
+                snapshot.verificationSchoolId(), snapshot.policyVersion(), tenant.viewScope());
     }
 
     /** RAG 检索词从提问派生，按契约搜索参数的长度上限截断。 */

@@ -55,6 +55,14 @@ public final class AdminStateVocabulary {
     public static final List<String> PAGE = List.of(PageModel.Template.DRAFT, PageModel.Template.PUBLISHED,
             PageModel.Template.ARCHIVED);
 
+    /**
+     * 出处：契约 {@code PageDraft.state} 的封闭枚举（只有 DRAFT 一格）。REST 草稿路由
+     * （{@code /admin/pages/drafts} 与 {@code /admin/pages/{pageId}/drafts}）的
+     * {@code toDraftView} 恒发 DRAFT——发布后的状态事实走 {@code PageReleaseReceipt.state}，
+     * 不在这一格的值域里。
+     */
+    public static final List<String> PAGE_DRAFT_STATE = List.of(PageModel.Template.DRAFT);
+
     /** 出处：{@link FeedbackTicket} 的公开状态常量。 */
     public static final List<String> FEEDBACK = List.of(FeedbackTicket.OPEN, FeedbackTicket.HANDLING,
             FeedbackTicket.CLOSED);
@@ -290,6 +298,7 @@ public final class AdminStateVocabulary {
             Map.entry("AdminActionReceipt.state", ACTION_RECEIPT_STATE),
             Map.entry("CourseImportReceipt.state", IMPORT_RECEIPT_STATE),
             Map.entry("PageReleaseReceipt.state", PAGE_RELEASE_STATE),
+            Map.entry("PageDraft.state", PAGE_DRAFT_STATE),
             Map.entry("ExportJob.state", EXPORT_JOB_STATE));
 
     /**

@@ -15,7 +15,9 @@ on:
     paths:
       - 'server-v2/**'
       - 'apps/admin/src/v2/**'
-      - 'apps/mini-program/src/v2/**'
+      # 小程序整包纳入：vitest.config / tsconfig / config / src 根（app.ts 等）的改动
+      # 以前完全绕过 CI，"还能不能编译出 weapp/h5"没有任何门禁看守。
+      - 'apps/mini-program/**'
       - 'packages/api-contract/**'
       - 'scripts/v2/**'
       - 'docker-v2/**'
@@ -28,7 +30,7 @@ on:
   pull_request:
     paths:
       - 'server-v2/**'
-      - 'apps/**/src/v2/**'
+      - 'apps/**'
       - 'packages/api-contract/**'
       - 'scripts/v2/**'
       - 'docker-v2/**'
@@ -61,12 +63,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install V2 gate dependencies
+        run: pnpm install --frozen-lockfile
       - name: V2 交付面不得出现 V1 实现痕迹
         run: node scripts/v2/assert-v2-only.mjs
+      - name: V2-only gate self-test
+        run: node scripts/v2/assert-v2-only.mjs --selftest
       - name: Schema Catalog 与租户分类
         run: node scripts/v2/check-schema-catalog.mjs
+      - name: Schema catalog gate self-test
+        run: node scripts/v2/check-schema-catalog.mjs --selftest
       - name: 契约同步（OpenAPI ↔ 前端 ↔ 后端注解）
         run: node scripts/v2/check-contract-sync.mjs
+      - name: Contract sync gate self-test
+        run: node scripts/v2/check-contract-sync.mjs --selftest
       # 下面每条都带一次 --self-test：门禁自己有没有牙，要在 CI 里被复核，
       # 而不是靠某个人在某一轮里手动跑过一次（台账 §43/§59 两条的原始成因就是"接线欠着"）。
       - name: SQL 形状（ODKU 自引用列在真库上必崩，单测全绿也拦不住）
@@ -79,6 +92,8 @@ jobs:
         run: node scripts/v2/check-v2-migrations.mjs --self-test
       - name: 性能基线表逐格核对（表是从 JSON 手抄的，手抄就要有人对着抄）
         run: node scripts/v2/check-baseline-table.mjs
+      - name: Performance baseline gate self-test
+        run: node scripts/v2/check-baseline-table.mjs --selftest
       # 台账是 8 个会话共用的追加式文件，同日两起事故都把它写坏过（一次整节被抹、一次被截成 0 字节）。
       # 这条只判"少了什么"（行数 / 节 / 小节），不判内容改动；节号被重排不会误红。
       - name: 追加式台账没被写坏（这一笔 vs 它的父提交）
@@ -87,6 +102,8 @@ jobs:
         run: node scripts/v2/check-ledger-intact.mjs --self-test
       - name: surefire 反假绿门禁自身的判别力自证
         run: node scripts/v2/assert-surefire-ran.mjs --self-test
+      - name: Import parity gate self-test
+        run: node scripts/v2/verify-import-parity.mjs --selftest
       - name: 指标发射面对账（点名的指标必须有发射点，引用空白指标的告警必须挂 # INERT）
         run: node scripts/v2/check-metric-emission.mjs
       - name: 指标对账门禁自身的判别力自证
@@ -217,6 +234,45 @@ jobs:
         working-directory: .
         run: node scripts/v2/assert-surefire-ran.mjs --only=feige-bootstrap --require-suffix=IT --min-suffix=30 --require-each=IT --min-tests=150 --max-skipped=2 --since="$(cat "$RUNNER_TEMP/since.txt")"
 
+  v2-dependency-check:
+    name: V2 OWASP Dependency-Check
+    runs-on: ubuntu-latest
+    needs: v2-backend-unit
+    defaults:
+      run:
+        working-directory: server-v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Cache OWASP vulnerability database
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: dependency-check-${{ runner.os }}-${{ hashFiles('server-v2/pom.xml') }}
+          restore-keys: |
+            dependency-check-${{ runner.os }}-
+      - name: Scan all V2 reactor dependencies
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if [ -n "${NVD_API_KEY:-}" ]; then
+            mvn -B -ntp -Psecurity -DskipTests -DnvdApiKey="$NVD_API_KEY" verify
+          else
+            mvn -B -ntp -Psecurity -DskipTests verify
+          fi
+      - name: Upload dependency reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-dependency-check-report
+          path: server-v2/target/dependency-check
+          if-no-files-found: error
+          retention-days: 90
+
   v2-frontend:
     name: V2 前端契约与类型
     runs-on: ubuntu-latest
@@ -233,6 +289,14 @@ jobs:
       - run: pnpm api:generate
       - run: pnpm type-check
       - run: pnpm test
+      - name: 小程序 lint（warning 归零门禁）
+        run: pnpm --filter @feige/mini-program exec eslint . --max-warnings=0
+      - name: 小程序 weapp 构建（产物可编译门禁）
+        run: pnpm --filter @feige/mini-program build:weapp
+      - name: 小程序 H5 构建（产物必须含 index.html）
+        run: |
+          pnpm --filter @feige/mini-program build:h5
+          test -f apps/mini-program/dist/index.html || { echo "::error::H5 产物缺少 index.html（src/index.html 模板缺失或未被消费）"; exit 1; }
       - name: 变更不得落在旧 API 层
         run: node scripts/v2/assert-v2-only.mjs
 

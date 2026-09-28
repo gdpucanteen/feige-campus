@@ -21,16 +21,66 @@
  * 只碰自己起的 `w7-am-*` 容器与网络，不碰共享的 `feige-v2-*` 栈。
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { classifyAlertDeliveryExit } from './alert-delivery-classification.mjs';
 
 const AM_FILE = process.env.W7_AM_FILE
     || new URL('../../docker-v2/monitoring/alertmanager.yml', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
 const NET = 'w7-am-net', SINK = 'w7-alertbridge', AM = 'w7-alertmanager', PORT = 19093;
 const BASE = `http://127.0.0.1:${PORT}`;
-const sh = (...a) => execFileSync('docker', a, { encoding: 'utf8' });
+const startedAt = new Date().toISOString();
+const stamp = startedAt.replace(/[-:]/g, '').replace(/\..+/, 'Z').slice(0, 15) + 'Z';
+const evidenceDir = resolve(process.env.V2_ALERT_EVIDENCE_DIR || process.env.W7_EVIDENCE_DIR || join(new URL('../..', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'), 'audit-evidence', 'alerts', stamp));
+mkdirSync(evidenceDir, { recursive: true });
+const evidenceFile = join(evidenceDir, 'manifest.json');
+const evidence = {
+    schema_version: 1,
+    kind: 'alert-delivery-proof',
+    run_id: stamp,
+    started_at: startedAt,
+    ended_at: null,
+    classification: 'RUNNING',
+    verified: false,
+    production_proof: false,
+    local_sink: { kind: 'container', name: SINK, production: false },
+    external_delivery: { classification: 'BLOCKED_EXTERNAL_DEPENDENCY', verified: false, reason: 'The proof uses a local sink and does not contact real IM/SMS/email endpoints.' },
+    assertions: [],
+    blockers: [],
+};
+const writeEvidence = () => writeFileSync(evidenceFile, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
+writeEvidence();
+// A missing daemon/image is an external blocker, not an alert-rule failure.
+// Preserve that distinction for the closure aggregator while leaving assertion
+// failures (for example a wrong route or payload) as ordinary exit code 1.
+const sh = (...a) => {
+    try {
+        return execFileSync('docker', a, { encoding: 'utf8' });
+    } catch (error) {
+        error.externalDependency = true;
+        throw error;
+    }
+};
 // 清场时的失败是**预期内的**（容器/网络本来就不在），但 execFileSync 失败会把子进程 stderr 打到我们的 stderr 上
 // —— 那样一次全绿的跑法开头会挂着两行 "Error response from daemon"，看起来像出事。这里显式吞掉。
 const shQuiet = (...a) => execFileSync('docker', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+process.on('uncaughtException', (error) => {
+    if (error?.externalDependency) {
+        evidence.classification = 'BLOCKED_EXTERNAL_DEPENDENCY';
+        evidence.blockers.push(String(error.message || error));
+        evidence.ended_at = new Date().toISOString();
+        writeEvidence();
+        console.error(`BLOCKED_EXTERNAL_DEPENDENCY: ${error.message}`);
+        process.exitCode = 2;
+        return;
+    }
+    evidence.classification = 'FAILED';
+    evidence.blockers.push(String(error?.message || error));
+    evidence.ended_at = new Date().toISOString();
+    writeEvidence();
+    console.error(error?.stack || error);
+    process.exitCode = 1;
+});
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function cleanup() {
@@ -38,11 +88,22 @@ function cleanup() {
     try { shQuiet('network', 'rm', NET); } catch (e) { }
 }
 cleanup();
+try {
+    sh('version', '--format', '{{.Server.Version}}');
+} catch (error) {
+    evidence.classification = 'BLOCKED_EXTERNAL_DEPENDENCY';
+    evidence.blockers.push(`Docker daemon unavailable: ${error.message}`);
+    evidence.ended_at = new Date().toISOString();
+    writeEvidence();
+    console.error(`BLOCKED_EXTERNAL_DEPENDENCY: Docker daemon unavailable (${error.message})`);
+    process.exitCode = 2;
+    process.exit(2);
+}
 sh('network', 'create', NET);
 
 // sink：只记账的替身桥接。容器别名就叫 alertbridge —— 这正是 alertmanager.yml 里那个主机名。
 const SINK_SRC = `
-const http = require('http'), fs = require('fs');
+const http = require('node:http'), fs = require('node:fs');
 const hits = [];
 http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => b += c);
@@ -63,7 +124,11 @@ sh('run', '-d', '--name', AM, '--network', NET,
     'prom/alertmanager:v0.27.0', '--config.file=/etc/alertmanager/alertmanager.yml', '--log.level=info');
 
 let ok = true;
-const say = (pass, msg) => { console.log(`${pass ? '✓' : '✗'} ${msg}`); if (!pass) ok = false };
+const say = (pass, msg) => {
+    console.log(`${pass ? '✓' : '✗'} ${msg}`);
+    evidence.assertions.push({ status: pass ? 'PASS' : 'FAIL', message: String(msg).replace(/https?:\/\/[^\s]+/g, '[REDACTED_URL]') });
+    if (!pass) ok = false;
+};
 const json = async (path) => (await fetch(BASE + path)).json();
 const postAlert = async (a) => {
     const r = await fetch(`${BASE}/api/v2/alerts`, {
@@ -155,4 +220,11 @@ try {
     const nets = sh('network', 'ls', '--format', '{{.Name}}').trim().split('\n').filter((n) => n === NET);
     say(!left.length && !nets.length, `清场：残留容器 ${left.length || 0} 个、网络 ${nets.length || 0} 个`);
 }
-process.exit(ok ? 0 : 1);
+evidence.local_classification = ok ? 'VERIFIED' : 'FAILED';
+evidence.classification = 'BLOCKED_EXTERNAL_DEPENDENCY';
+evidence.verified = false;
+evidence.ended_at = new Date().toISOString();
+evidence.duration_ms = Date.parse(evidence.ended_at) - Date.parse(evidence.started_at);
+evidence.blockers.push('Local alertbridge sink cannot prove production IM/SMS/email receipt.');
+writeEvidence();
+process.exit(classifyAlertDeliveryExit({ assertionsPassed: ok, externalVerified: false }));

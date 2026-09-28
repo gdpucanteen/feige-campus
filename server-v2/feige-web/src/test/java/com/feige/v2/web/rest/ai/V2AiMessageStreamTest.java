@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.concurrent.Executor;
 
 import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -234,6 +235,22 @@ class V2AiMessageStreamTest {
     }
 
     @Test
+    @DisplayName("已退款回合重放返回错误帧，绝不返回误导性的完成帧")
+    void replayedRefundDoesNotReportSuccess() throws Exception {
+        AiTurnSession replayed = mock(AiTurnSession.class);
+        when(replayed.replayed()).thenReturn(true);
+        when(ai.startTurn(any(), any(), any(AiApplicationService.AiTurnCommand.class))).thenReturn(replayed);
+        when(ai.completeTurn(replayed)).thenReturn(new AiApplicationService.AiTurnOutcome(
+                mock(AiUsageRecord.class), "", List.of(), AiApplicationService.AiTurnOutcome.Status.REFUNDED));
+
+        String body = bodyOf(postMessage(mvc, "text/event-stream"));
+
+        assertThat(body).contains("event:ai.error");
+        assertThat(body).doesNotContain("event:ai.done");
+        verify(ai, never()).streamTurn(any(), anyInt());
+    }
+
+    @Test
     @DisplayName("流中失败：ai.error 帧（应用层已自动回补），不再有 done")
     void midStreamFailureEmitsErrorFrame() throws Exception {
         AiTurnSession session = mock(AiTurnSession.class);
@@ -351,17 +368,69 @@ class V2AiMessageStreamTest {
     }
 
     @Test
-    @DisplayName("非学生角色 403：契约 x-roles=[STUDENT]")
-    void nonStudentRoleIs403() throws Exception {
+    @DisplayName("非法 JSON 在方法调用前失败时仍返回 400 JSON 信封")
+    void invalidJsonIs400EnvelopeForSseAccept() throws Exception {
         mvc.perform(post("/api/v2/ai/conversations/{id}/messages", CONVERSATION_ID)
-                        .header("Authorization", "Bearer admin-token")
+                        .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", TURN_KEY)
                         .accept("text/event-stream")
                         .contentType("application/json")
-                        .content("{\"clientMessageId\":\"" + PublicId.random().value() + "\",\"content\":\"q\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
-        verifyNoInteractions(ai);
+                        .content("{invalid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith("application/json"))
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(ai, wallets);
+    }
+
+    @Test
+    @DisplayName("角色门 V36 起放开：管理员可发消息（管理端 AI 工作台），流式回合照常收口")
+    void nonStudentRoleCanSendMessage() throws Exception {
+        AiTurnSession session = stubHappyTurn();
+
+        MvcResult started = mvc.perform(
+                        post("/api/v2/ai/conversations/{id}/messages", CONVERSATION_ID)
+                                .header("Authorization", "Bearer admin-token")
+                                .header("Idempotency-Key", TURN_KEY)
+                                .accept("text/event-stream")
+                                .contentType("application/json")
+                                .content("{\"clientMessageId\":\"" + PublicId.random().value()
+                                        + "\",\"content\":\"q\",\"ragEnabled\":true}"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        String body = bodyOf(mvc.perform(asyncDispatch(started))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("text/event-stream"))
+                .andReturn());
+
+        assertThat(body).contains("event:ai.chunk").contains("event:ai.done");
+        verify(ai).startTurn(any(ActiveTenant.class), any(), any(AiApplicationService.AiTurnCommand.class));
+        verify(ai).completeTurn(session);
+    }
+
+    @Test
+    @DisplayName("非学生角色 + 未认证快照：viewerAccess 照常传入（verified=false），RAG/引用由策略层自然降级，不抛角色 403")
+    void nonStudentWithUnverifiedSnapshotStillOpensTurn() {
+        when(profiles.snapshotFor(eq(STUDENT), eq(TENANT))).thenReturn(
+                new StudentVerificationApplicationService.VerificationSnapshot(
+                        STUDENT, TENANT, VerificationStatus.UNVERIFIED, null, SchoolAccessPolicyMode.OFF, 7L, null));
+        AiTurnSession session = mock(AiTurnSession.class);
+        when(session.replayed()).thenReturn(false);
+        when(ai.startTurn(any(), any(), any(AiApplicationService.AiTurnCommand.class))).thenReturn(session);
+
+        V2AiController controller = new V2AiController(ai, wallets, profiles, DIRECT);
+        ActiveTenant adminTenant = new ActiveTenant(STUDENT, TENANT, TENANT, ActorRole.SCHOOL_ADMIN, 1L, null);
+        V2AiController.AiMessageRequest body = new V2AiController.AiMessageRequest(
+                PublicId.random(), "q", true, null);
+        // 放开前这里抛 ACCESS_DENIED"该操作仅限学生账号"；放开后未认证快照不再被角色门拦截，
+        // 检索词照常下发——RAG 命中为空由 PolicyFilter 的可读学校空集决定，不在交付层伪装
+        V2AiController.AiStreamHandle handle = controller.open(adminTenant,
+                IdempotencyKey.of(TURN_KEY), CONVERSATION_ID, body, "trace-x");
+
+        ArgumentCaptor<ViewerAccess> viewer = ArgumentCaptor.forClass(ViewerAccess.class);
+        verify(ai).startTurn(any(ActiveTenant.class), viewer.capture(),
+                any(AiApplicationService.AiTurnCommand.class));
+        assertThat(viewer.getValue().verified()).isFalse();
+        assertThat(handle).isNotNull();
     }
 
     @Test

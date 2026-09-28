@@ -1,6 +1,7 @@
 package com.feige.v2.bootstrap.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Set;
 
@@ -146,8 +147,11 @@ class V2ProductionCapabilityGuardTest {
     @Test
     @DisplayName("Settings.of：显式 enforce 压过 profile 推断；required 解析去空白")
     void settingsParsing() {
-        var enforced = V2ProductionCapabilityGuard.Settings.of("false", " a , b ", "prod", "rabbit");
-        assertThat(enforced.enforce()).isFalse();
+        assertThatThrownBy(() -> V2ProductionCapabilityGuard.Settings.of("false", " a , b ", "prod", "rabbit"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("prod");
+        var enforced = V2ProductionCapabilityGuard.Settings.of("true", " a , b ", "prod", "rabbit");
+        assertThat(enforced.enforce()).isTrue();
         assertThat(enforced.required()).isEqualTo(Set.of("a", "b"));
         var inferred = V2ProductionCapabilityGuard.Settings.of("", "", "dev,staging", "memory");
         assertThat(inferred.enforce()).isTrue();

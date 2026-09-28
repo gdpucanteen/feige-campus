@@ -176,8 +176,29 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     }
 
     @Override
-    public CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String cursor, int pageSize) {
-        return scan(TENANT_ID.eq(tenantId).and(STATE.eq(SecondhandListing.State.ON_SALE.name())), cursor, pageSize);
+    public CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String keyword, String cursor,
+                                                                   int pageSize) {
+        Condition predicate = TENANT_ID.eq(tenantId)
+                .and(STATE.eq(SecondhandListing.State.ON_SALE.name()));
+        // keyword 只搜标题明文列：描述是密文列，密文不参与 LIKE（与 admin 读模型同一口径）。
+        // % 与 _ 按字面量转义，反斜杠先转义（MySQL 默认 LIKE 转义符）——搜"7折(50%)"不该变成全表。
+        if (keyword != null && !keyword.isBlank()) {
+            predicate = predicate.and(TITLE.likeIgnoreCase("%" + likeEscape(keyword.trim()) + "%"));
+        }
+        return scan(predicate, cursor, pageSize);
+    }
+
+    /** LIKE 元字符转义：反斜杠、%、_ 三个都按字面量匹配（与 JooqAdminReadGateway.likeEscape 同口径）。 */
+    private static String likeEscape(String raw) {
+        StringBuilder escaped = new StringBuilder(raw.length() + 8);
+        for (int index = 0; index < raw.length(); index++) {
+            char ch = raw.charAt(index);
+            if (ch == '\\' || ch == '%' || ch == '_') {
+                escaped.append('\\');
+            }
+            escaped.append(ch);
+        }
+        return escaped.toString();
     }
 
     // ------------------------------------------------------------------ 内部

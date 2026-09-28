@@ -211,23 +211,35 @@ class CommentAccessTest {
     }
 
     @Test
-    @DisplayName("收藏夹：私有列表不对外，公开列表仍逐条过内容策略")
+    @DisplayName("收藏夹条目只对本人可列：他人（哪怕 PUBLIC）与不存在同答 404，公开列表仍逐条过内容策略")
     void favoriteFolderVisibility() {
         SocialCommandContext owner = world.owner("folderkey01");
         FavoriteFolder folder = world.favoriteService.create(owner, "我的清单");
         world.favoriteService.favorite(world.owner("favkey0001"), contentId, folder.folderId());
 
+        // 他人（未认证读者）404：403 会替探针确认"这个收藏夹 ID 存在"，收藏行为本身是隐私。
         assertThatThrownBy(() -> world.favoriteService.items(world.unverifiedViewer(), folder.folderId(), null, 20))
                 .isInstanceOf(V2Exception.class)
                 .extracting(ex -> ((V2Exception) ex).errorCode())
-                .isEqualTo(ErrorCode.ACCESS_DENIED);
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
 
-        FavoriteFolder opened = world.favoriteService.changeVisibility(owner, folder.folderId(),
-                FavoriteFolder.Visibility.PUBLIC);
-        assertThat(opened.visibility()).isEqualTo(FavoriteFolder.Visibility.PUBLIC);
-        // 公开收藏夹对未认证读者仍然是空的：每条内容都要单独过闸门。
-        assertThat(world.favoriteService.items(world.unverifiedViewer(), folder.folderId(), null, 20).items())
-                .isEmpty();
+        world.favoriteService.changeVisibility(owner, folder.folderId(), FavoriteFolder.Visibility.PUBLIC);
+        // PUBLIC 也不放行他人：条目列表没有"公开分享页"这条路由，可见性开关不改变 404 语义。
+        assertThatThrownBy(() -> world.favoriteService.items(world.unverifiedViewer(), folder.folderId(), null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+
+        // 本人可列自己的夹（PRIVATE 或 PUBLIC 都一样）。
+        assertThat(world.favoriteService.items(
+                world.ownerViewer(), folder.folderId(), null, 20).items()).hasSize(1);
+
+        // 不存在的收藏夹同答 404。（用合法随机 UUID：id(tail) 只接受 8 位十六进制尾巴，
+        // 语义上这里要的是"格式合法但不可能存在的收藏夹"。）
+        assertThatThrownBy(() -> world.favoriteService.items(world.ownerViewer(), PublicId.random(), null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
     }
 
     @Test

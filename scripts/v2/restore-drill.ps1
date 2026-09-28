@@ -66,10 +66,33 @@ $evidenceDir = Join-Path $EvidenceRoot $stamp
 $logFile = Join-Path $evidenceDir 'steps.log'
 $tsvFile = Join-Path $evidenceDir 'reconcile.tsv'
 $reportFile = Join-Path $evidenceDir 'report.md'
+$manifestFile = Join-Path $evidenceDir 'manifest.json'
+$startedAt = [DateTimeOffset]::UtcNow
 
 $script:Results = New-Object System.Collections.ArrayList
 $script:Failed = 0
 $script:ImportExitCode = 'n/a'
+$script:PushGatewayDelivered = $false
+$script:ExternalBlockers = New-Object System.Collections.ArrayList
+
+New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
+$initialEvidence = [ordered]@{
+    schema_version = 1
+    kind = 'restore-drill'
+    run_id = $stamp
+    started_at = $startedAt.ToString('o')
+    ended_at = $null
+    classification = 'RUNNING'
+    verified = $false
+    dry_run = [bool]$DryRun
+    production_proof = $false
+    environment = $Environment
+    target_schema = $TargetSchema
+    external_dependencies = @('snapshot/object storage', 'isolated MySQL instance', 'Pushgateway')
+    blockers = @()
+    remediation = @()
+}
+$initialEvidence | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestFile -Encoding UTF8
 
 function Write-Log {
     param([string] $Message, [string] $Level = 'INFO')
@@ -526,17 +549,51 @@ $report += '- 对象存储侧的生命周期/不可变保留策略需由托管�
 Set-Content -LiteralPath $reportFile -Value ($report -join "`r`n") -Encoding UTF8
 Write-Log ("报告：{0}" -f $reportFile)
 
+if ($DryRun) {
+    [void] $script:ExternalBlockers.Add('DRY_RUN_NOT_PRODUCTION_PROOF')
+}
+
 if ($verdict -eq 'PASS' -and (-not $DryRun) -and (-not [string]::IsNullOrWhiteSpace($PushGatewayUrl))) {
     try {
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $body = ('v2_restore_drill_last_success_timestamp_seconds {0}' -f $now)
         Invoke-WebRequest -Uri ($PushGatewayUrl.TrimEnd('/') + '/metrics/job/v2_restore_drill/instance/' + $Environment) `
             -Method Post -Body $body -ContentType 'text/plain' -TimeoutSec 10 -UseBasicParsing | Out-Null
+        $script:PushGatewayDelivered = $true
         Write-Log '已推送演练时效指标（供 V2RestoreDrillOverdue 告警）' 'PASS'
     } catch {
         Write-Log ("推送 Pushgateway 失败：{0}" -f $_.Exception.Message) 'WARN'
+        [void] $script:ExternalBlockers.Add('PUSHGATEWAY_UNAVAILABLE')
     }
 }
+
+$classification = 'VERIFIED'
+if ($failCount -gt 0) { $classification = 'FAILED' }
+if ($DryRun) { $classification = 'BLOCKED_EXTERNAL_DEPENDENCY' }
+$endedAt = [DateTimeOffset]::UtcNow
+$evidence = [ordered]@{
+    schema_version = 1
+    kind = 'restore-drill'
+    run_id = $stamp
+    started_at = $startedAt.ToString('o')
+    ended_at = $endedAt.ToString('o')
+    duration_ms = [math]::Max(0, ($endedAt - $startedAt).TotalMilliseconds)
+    classification = $classification
+    verified = ($classification -eq 'VERIFIED')
+    dry_run = [bool]$DryRun
+    production_proof = $false
+    environment = $Environment
+    target_schema = $TargetSchema
+    snapshot = if ($null -ne $manifest) { [ordered]@{ dump_file = $manifest.dump_file; sha256 = $manifest.sha256; size_bytes = $manifest.size_bytes; upload_state = $manifest.upload_state } } else { $null }
+    verdict = $verdict
+    failed_checks = $failCount
+    checks = $script:Results
+    blockers = @($script:ExternalBlockers)
+    remediation = if ($classification -eq 'VERIFIED') { @() } else { @('Rerun with a real snapshot, isolated database, and required external services; do not treat dry-run output as production evidence.') }
+    external_delivery = [ordered]@{ pushgateway_configured = (-not [string]::IsNullOrWhiteSpace($PushGatewayUrl)); pushgateway_delivered = [bool]$script:PushGatewayDelivered }
+}
+$evidence | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifestFile -Encoding UTF8
+Write-Log ("证据清单：{0} classification={1} verified={2}" -f $manifestFile, $classification, ($classification -eq 'VERIFIED'))
 
 Write-Host ''
 Write-Host ("结论：{0} —— 失败项 {1} 个；证据目录 {2}" -f $verdict, $failCount, $evidenceDir)

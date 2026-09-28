@@ -421,9 +421,8 @@ class V2EventBackedE2EIT extends V2EndToEndFixture {
 
         java.util.Map<String, Object> inbox = java.util.Map.of();
         for (int second = 0; second < 60 && inbox.isEmpty(); second++) {
-            // 只能经 outbox 认领：inbox_event 的 event_type / aggregate_id 由 JooqInboxRepository
-            // .insertIfAbsent 一律写成占位 '-'（该适配器 :72-75 自陈 InboxEvent 端口不带这三列），
-            // 按事件类型直接查 Inbox 永远 0 行——这本身是一条可复核的表结构事实。
+            // 只能经 outbox 认领：Inbox 现在保留真实 event_type / aggregate_id，
+            // 这里仍通过 outbox 交叉约束事件来源，避免把同一 contentId 的其他事件误认成目标事件。
             var rows = jdbc.queryForList("SELECT i.event_id, i.consumer_group, i.state, i.result_summary, i.attempts "
                     + "FROM inbox_event i JOIN outbox_event o ON o.event_id = i.event_id "
                     + "WHERE o.event_type = 'search.indexUpsert' AND o.aggregate_id = ? ORDER BY i.first_seen_at",

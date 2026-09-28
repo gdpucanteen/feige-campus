@@ -104,7 +104,7 @@ class SecondhandListingLifecycleTest {
         listings.put(foreign);
         listings.put(removed);
 
-        CursorPage<SecondhandListing> browsable = service.browse(sellerTenant(), new ListingPage(null, 20));
+        CursorPage<SecondhandListing> browsable = service.browse(sellerTenant(), null, new ListingPage(null, 20));
         assertThat(browsable.items()).extracting(SecondhandListing::listingId).containsExactly(mine.listingId());
 
         CursorPage<SecondhandListing> own = service.myListings(sellerTenant(), new ListingPage(null, 20));
@@ -184,7 +184,7 @@ class SecondhandListingLifecycleTest {
     void commandGuardsAreUpFront() {
         assertDenied(() -> service.publish(sellerTenant(), command("无幂等键的商品"), null),
                 ErrorCode.VALIDATION_FAILED);
-        assertDenied(() -> service.browse(sellerTenant(), new ListingPage(null, 0)), ErrorCode.VALIDATION_FAILED);
+        assertDenied(() -> service.browse(sellerTenant(), null, new ListingPage(null, 0)), ErrorCode.VALIDATION_FAILED);
         assertDenied(() -> service.myListings(sellerTenant(), new ListingPage(null, 101)),
                 ErrorCode.VALIDATION_FAILED);
     }

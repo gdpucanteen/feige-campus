@@ -201,8 +201,7 @@ class V2DirectMessageControllerTest {
                         + "/messages").header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", SEND_KEY).contentType("application/json")
                         .content("{\"clientMessageId\":\"" + V2MessagingEndpointHarness.MESSAGE.value()
-                                + "\",\"kind\":\"IMAGE\",\"body\":\"[图片]\",\"mediaId\":\""
-                                + V2MessagingEndpointHarness.CONTENT.value() + "\"}"))
+                                + "\",\"kind\":\"IMAGE\",\"body\":\"[图片]\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
         verifyNoInteractions(messages);

@@ -1,4 +1,6 @@
-# 发布与回滚手册
+# 发布与回滚手册（历史归档）
+
+> **退役声明（V2-only）**：本文描述的是旧应用的 Compose 蓝绿 / Kubernetes 双轨道发布链路，已不再适用于当前代码。不要执行本文中的旧脚本、旧 Compose 文件、旧 Kubernetes 清单或旧后端命令，也不要把本文的“当前生产默认”理解为 V2 状态。V2 的唯一上线依据是 [`V2-RELEASE-CHECKLIST.md`](./V2-RELEASE-CHECKLIST.md)、[`V2-OPERATIONS.md`](./V2-OPERATIONS.md)、[`V2-RECOVERY-DRILL.md`](./V2-RECOVERY-DRILL.md)、`docker-v2/`、`k8s-v2/` 和 `scripts/v2/`。
 
 > 适用版本：以当前工作树为准（2026-09-09 编写）。本手册所有参数均直接取自 `scripts/blue-green-deploy.sh`、`scripts/blue-green-rollback.sh`、`k8s/verify-deploy.sh`、`.github/workflows/cd.yml`、`.github/workflows/cd-k8s.yml`，修改脚本时请同步更新本文。
 >

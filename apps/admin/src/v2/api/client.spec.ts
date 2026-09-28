@@ -155,7 +155,9 @@ describe('请求面与协议头', () => {
     const state = harness(() => json(200, {}))
     const client = clientWith(state)
     await expect(client.post('/api/v2/contents', { body: 'x', schoolId: 7 })).rejects.toThrow(/schoolId/)
-    await expect(client.post('/api/v2/contents', { nested: { SCHOOLID: 1 } })).rejects.toThrow(/schoolId/)
+    // 嵌套键探测是大小写不敏感的（SCHOOLID 同样是租户字段伪装），报错文案如实回显原始键名，
+    // 断言用不区分大小写匹配，钉住"消息必须点名被拒字段"这件事本身。
+    await expect(client.post('/api/v2/contents', { nested: { SCHOOLID: 1 } })).rejects.toThrow(/schoolId/i)
     await expect(client.get('/api/v2/feed', { schoolId: 7 })).rejects.toThrow(/schoolId/)
     expect(state.requests).toHaveLength(0)
   })
@@ -242,7 +244,7 @@ describe('错误与重试', () => {
   it('非 retryable 错误只发一次', async () => {
     const state = harness(() => json(409, errorEnvelope({ code: 'CONFLICT', number: 10_003, httpStatus: 409, retryable: false, message: '资源状态冲突' })))
     const client = clientWith(state)
-    await expect(client.post('/api/v2/payments', { amountMinor: 100 })).rejects.toMatchObject({
+    await expect(client.post('/api/v2/wallet/top-up', { amountMinor: 100, currency: 'CNY' })).rejects.toMatchObject({
       code: 'CONFLICT',
       number: 10_003,
       httpStatus: 409,
@@ -325,7 +327,7 @@ describe('401 单飞刷新队列', () => {
     const [a, b, c] = await Promise.all([
       client.post<{ ok: boolean }>('/api/v2/dm/conversations', { peerUserId: 'u-2' }, { skipCache: true }),
       client.post<{ ok: boolean }>('/api/v2/contents', { kind: 'POST', body: 'x' }, { skipCache: true }),
-      client.post<{ ok: boolean }>('/api/v2/payments', { amountMinor: 10, currency: 'CNY' }, { skipCache: true }),
+      client.post<{ ok: boolean }>('/api/v2/wallet/top-up', { amountMinor: 10, currency: 'CNY' }, { skipCache: true }),
     ])
     const refreshCalls = state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))
     expect(refreshCalls).toHaveLength(1)
@@ -334,7 +336,7 @@ describe('401 单飞刷新队列', () => {
     expect(tokens.getAccessToken()).toContain('sig-b')
     expect(tokens.getRefreshToken()).toBe('refresh-2-abcdef')
     // 每个写请求：首次 401 + 重放一次 = 2 次传输，且幂等键不变
-    for (const path of ['/api/v2/dm/conversations', '/api/v2/contents', '/api/v2/payments']) {
+    for (const path of ['/api/v2/dm/conversations', '/api/v2/contents', '/api/v2/wallet/top-up']) {
       const calls = state.requests.filter((request) => request.url.startsWith(`http://api.test${path}`))
       expect(calls).toHaveLength(2)
       expect(new Set(calls.map((request) => headerOf(request, 'Idempotency-Key'))).size).toBe(1)

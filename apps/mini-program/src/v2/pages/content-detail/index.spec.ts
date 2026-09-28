@@ -1,35 +1,57 @@
 /**
- * V2 内容详情页用例：受限占位（accessGranted=false）不展示正文、学生认证家族错误码、评论游标翻页。
+ * V2 内容详情页用例：受限占位（accessGranted=false）不展示正文、学生认证家族错误码、评论游标翻页、
+ * 互动栏（点赞/收藏/转发/举报）、评论发表与楼中楼回复、作者区（主页/关注/私信）、本人编辑（409）与删除、媒体渲染。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, contentApi } = vi.hoisted(() => ({
+const { taro, identity, contentApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
+    showModal: vi.fn(),
+    showActionSheet: vi.fn(),
+    pageScrollTo: vi.fn(),
     navigateTo: vi.fn(),
+    navigateBack: vi.fn(),
+    redirectTo: vi.fn(),
+    switchTab: vi.fn(),
   },
+  identity: { me: vi.fn() },
   contentApi: {
     CONTENT_PATHS: { collection: '/api/v2/contents' },
     getContent: vi.fn(),
+    getMediaDownloadUrl: vi.fn(),
     listComments: vi.fn(),
+    react: vi.fn(),
+    createComment: vi.fn(),
+    replyToComment: vi.fn(),
+    reportContent: vi.fn(),
+    listFavoriteFolders: vi.fn(),
+    createFavoriteFolder: vi.fn(),
+    addFavoriteItem: vi.fn(),
+    repostContent: vi.fn(),
+    updateContent: vi.fn(),
+    deleteContent: vi.fn(),
+    setFollow: vi.fn(),
+    createDmConversation: vi.fn(),
   },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
 
-function apiError(code: string, message: string): V2ApiError {
+function apiError(code: string, message: string, httpStatus = 403): V2ApiError {
   return new V2ApiError({
     code,
     number: 10_004,
-    httpStatus: 403,
+    httpStatus,
     message,
     traceId: 'trace-detail-1',
     retryable: false,
@@ -47,11 +69,13 @@ function content(overrides: Record<string, unknown> = {}): Record<string, unknow
     title: '标题',
     body: '正文内容',
     accessGranted: true,
+    version: 3,
     author: {
       authorId: 'a-1',
       handle: '同学A',
       verification: 'VERIFIED',
     },
+    stats: { reactionCount: 2, commentCount: 1, repostCount: 0 },
     createdAt: '2026-09-19T08:00:00Z',
     ...overrides,
   }
@@ -67,6 +91,10 @@ function comment(id: string, body: string): Record<string, unknown> {
   }
 }
 
+function emptyComments(): { items: never[]; nextCursor: null; hasMore: boolean } {
+  return { items: [], nextCursor: null, hasMore: false }
+}
+
 async function mountPage(): Promise<VueWrapper<unknown>> {
   const mod = await import('./index.vue')
   const wrapper = mount(mod.default, {
@@ -80,6 +108,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1' } } })
   taro.getStorageSync.mockReturnValue('')
+  identity.me.mockResolvedValue({ userId: 'self-1', nickname: '本人' })
+  contentApi.listComments.mockResolvedValue(emptyComments())
 })
 
 describe('v2 内容详情页', () => {
@@ -114,11 +144,7 @@ describe('v2 内容详情页', () => {
   })
 
   it('标题行只随真实标题出现：无标题内容不再顶一行「（无标题）」占位', async () => {
-    // 服务端此前从不发 title（该列一直空），这一行恒显示占位；本轮服务端补齐后，
-    // "没有标题"是常态（文字动态本来可以不带标题），不该再被渲染成一条叫「（无标题）」的标题。
-    taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'ct-1' } } })
     contentApi.getContent.mockResolvedValue(content({ title: undefined }))
-    contentApi.listComments.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
     const withoutTitle = await mountPage()
     expect((withoutTitle.vm as unknown as { state: string }).state).toBe('success')
     expect(withoutTitle.find('.v2-detail__title').exists()).toBe(false)
@@ -159,6 +185,292 @@ describe('v2 内容详情页', () => {
     expect(vm.comments.map((item) => item.id)).toEqual(['cm-1', 'cm-2'])
     expect(vm.hasMoreComments).toBe(false)
     expect(contentApi.listComments).toHaveBeenLastCalledWith('ct-1', { limit: 20, cursor: 'cur-2' })
+    wrapper.unmount()
+  })
+
+  it('点赞：react 收到 CONTENT/LIKE，计数以服务端 totalCounter 为准', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockResolvedValue({ id: 'r-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 9, createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { likeContent: () => Promise<void>; content: { stats?: { reactionCount?: number } } | null }
+    await vm.likeContent()
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE' })
+    expect(vm.content?.stats?.reactionCount).toBe(9)
+    wrapper.unmount()
+  })
+
+  it('点赞失败 → toast 展示服务端文案，计数不变', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockRejectedValue(apiError('REACTION_DUPLICATE', '已赞过', 409))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { likeContent: () => Promise<void>; content: { stats?: { reactionCount?: number } } | null }
+    await vm.likeContent()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '已赞过', icon: 'none' })
+    expect(vm.content?.stats?.reactionCount).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('发表一级评论：createComment({body, anonymous:false}) 后刷新评论列表并累加计数', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.createComment.mockResolvedValue({ id: 'cm-new', contentId: 'ct-1', body: '新评论', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      commentDraft: string
+      commentSubmitting: boolean
+      commentError: string
+      comments: { id: string }[]
+      content: { stats?: { commentCount?: number } } | null
+      submitComment: () => Promise<void>
+    }
+    vm.commentDraft = '  新评论  '
+    await vm.submitComment()
+    expect(contentApi.createComment).toHaveBeenCalledWith('ct-1', { body: '新评论', anonymous: false })
+    expect(vm.commentDraft).toBe('')
+    expect(vm.commentError).toBe('')
+    expect(vm.content?.stats?.commentCount).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('回复评论：replyToComment 收到楼中楼目标，成功后收起输入并刷新', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '第一条')], nextCursor: null, hasMore: false })
+    contentApi.replyToComment.mockResolvedValue({ id: 'cm-reply', contentId: 'ct-1', parentId: 'cm-1', body: '回复内容', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      replyTarget: { commentId: string } | null
+      replyDraft: string
+      replyError: string
+      beginReply: (comment: { id: string; author?: { handle?: string } }) => void
+      submitReply: () => Promise<void>
+    }
+    vm.beginReply(vm.comments[0])
+    expect(vm.replyTarget?.commentId).toBe('cm-1')
+    vm.replyDraft = '回复内容'
+    await vm.submitReply()
+    expect(contentApi.replyToComment).toHaveBeenCalledWith('cm-1', { body: '回复内容', anonymous: false })
+    expect(vm.replyTarget).toBeNull()
+    expect(vm.replyError).toBe('')
+    wrapper.unmount()
+  })
+
+  it('收藏：无收藏夹时先建「默认收藏」再以 targetType=CONTENT 加条目', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listFavoriteFolders.mockResolvedValue({ items: [], nextCursor: null, hasMore: false })
+    contentApi.createFavoriteFolder.mockResolvedValue({ id: 'folder-1', name: '默认收藏', isDefault: true, itemCount: 0, createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.addFavoriteItem.mockResolvedValue({ id: 'fi-1', folderId: 'folder-1', targetType: 'CONTENT', targetId: 'ct-1', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { favoriteContent: () => Promise<void> }
+    await vm.favoriteContent()
+    expect(contentApi.createFavoriteFolder).toHaveBeenCalledWith({ name: '默认收藏' })
+    expect(contentApi.addFavoriteItem).toHaveBeenCalledWith('folder-1', { targetType: 'CONTENT', targetId: 'ct-1' })
+    wrapper.unmount()
+  })
+
+  it('收藏：已有收藏夹直接加入，不再新建', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listFavoriteFolders.mockResolvedValue({
+      items: [{ id: 'folder-0', name: '默认收藏', itemCount: 3, createdAt: '2026-09-01T08:00:00Z' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.addFavoriteItem.mockResolvedValue({ id: 'fi-2', folderId: 'folder-0', targetType: 'CONTENT', targetId: 'ct-1', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { favoriteContent: () => Promise<void> }
+    await vm.favoriteContent()
+    expect(contentApi.createFavoriteFolder).not.toHaveBeenCalled()
+    expect(contentApi.addFavoriteItem).toHaveBeenCalledWith('folder-0', { targetType: 'CONTENT', targetId: 'ct-1' })
+    wrapper.unmount()
+  })
+
+  it('举报：选原因（契约枚举）+ 二次确认后 reportContent', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 0 })
+    taro.showModal.mockResolvedValue({ confirm: true })
+    contentApi.reportContent.mockResolvedValue({ reportId: 'rp-1', status: 'RECEIVED', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { reportFlow: () => Promise<void> }
+    await vm.reportFlow()
+    expect(contentApi.reportContent).toHaveBeenCalledWith('ct-1', { reason: 'PORN' })
+    wrapper.unmount()
+  })
+
+  it('举报取消选择 → 不发请求；拒绝确认 → 不发请求', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    taro.showActionSheet.mockRejectedValue({ errMsg: 'showActionSheet:fail cancel' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { reportFlow: () => Promise<void> }
+    await vm.reportFlow()
+    expect(contentApi.reportContent).not.toHaveBeenCalled()
+
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 2 })
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.reportFlow()
+    expect(contentApi.reportContent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('转发：二次确认后 repostContent 按根内容转发，成功跳新内容', async () => {
+    contentApi.getContent.mockResolvedValue(content({ repostRoot: 'root-1' }))
+    taro.showModal.mockResolvedValue({ confirm: true })
+    contentApi.repostContent.mockResolvedValue(content({ id: 'ct-new', kind: 'REPOST', repostOf: 'ct-1' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { repostFlow: () => Promise<void> }
+    await vm.repostFlow()
+    expect(contentApi.repostContent).toHaveBeenCalledWith('ct-1', { rootContentId: 'root-1' })
+    // navigateTo（而非 redirectTo）：保留被转发的原内容页，返回键不跳过浏览上下文
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-new' })
+    wrapper.unmount()
+  })
+
+  it('作者区：点作者进用户主页；关注按 setFollow 返回的 FollowState 切换文案', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.setFollow
+      .mockResolvedValueOnce({ targetUserId: 'a-1', following: true, followedAt: '2026-09-20T08:00:00Z' })
+      .mockResolvedValueOnce({ targetUserId: 'a-1', following: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openAuthorProfile: () => void
+      toggleFollow: () => Promise<void>
+      following: boolean
+      showAuthorActions: boolean
+    }
+    expect(vm.showAuthorActions).toBe(true)
+    vm.openAuthorProfile()
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=a-1' })
+
+    await vm.toggleFollow()
+    expect(contentApi.setFollow).toHaveBeenLastCalledWith({ targetUserId: 'a-1', follow: true })
+    expect(vm.following).toBe(true)
+    await vm.toggleFollow()
+    expect(contentApi.setFollow).toHaveBeenLastCalledWith({ targetUserId: 'a-1', follow: false })
+    expect(vm.following).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('私信：createDmConversation(source=CONTENT) 成功后进会话页（?id=会话ID）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.createDmConversation.mockResolvedValue({ id: 'conv-9', peerUserId: 'a-1', lastMessageAt: '2026-09-20T08:00:00Z', unreadCount: 0 })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { startDm: () => Promise<void> }
+    await vm.startDm()
+    expect(contentApi.createDmConversation).toHaveBeenCalledWith({ peerUserId: 'a-1', source: 'CONTENT' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=conv-9' })
+    wrapper.unmount()
+  })
+
+  it('本人内容：作者===me().userId → 不显示关注/私信，显示编辑/删除', async () => {
+    identity.me.mockResolvedValue({ userId: 'a-1', nickname: '本人' })
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { isSelfContent: boolean; showAuthorActions: boolean }
+    expect(vm.isSelfContent).toBe(true)
+    expect(vm.showAuthorActions).toBe(false)
+    expect(wrapper.text()).toContain('编辑')
+    expect(wrapper.text()).toContain('删除')
+    expect(wrapper.text()).not.toContain('私信')
+    wrapper.unmount()
+  })
+
+  it('匿名作者：authorId 是稳定别名，不提供主页/关注/私信入口', async () => {
+    contentApi.getContent.mockResolvedValue(content({
+      author: { authorId: 'alias-1', handle: '匿名同学', verification: 'UNVERIFIED', anonymous: true },
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { authorInteractable: boolean; showAuthorActions: boolean; openAuthorProfile: () => void }
+    expect(vm.authorInteractable).toBe(false)
+    expect(vm.showAuthorActions).toBe(false)
+    vm.openAuthorProfile()
+    expect(taro.navigateTo).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('编辑：updateContent 带 expectedVersion 保存；409 → 「内容已被修改，请刷新后重试」', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openEditor: () => void
+      editTitle: string
+      editBody: string
+      editError: string
+      editConflict: boolean
+      editorVisible: boolean
+      saveEdit: () => Promise<void>
+      refreshAfterConflict: () => Promise<void>
+      content: { title?: string; body?: string } | null
+    }
+    vm.openEditor()
+    expect(vm.editorVisible).toBe(true)
+    expect(vm.editTitle).toBe('标题')
+    vm.editBody = '改过的正文'
+    contentApi.updateContent.mockResolvedValue(content({ body: '改过的正文', version: 4 }))
+    await vm.saveEdit()
+    expect(contentApi.updateContent).toHaveBeenCalledWith('ct-1', { body: '改过的正文', title: '标题', expectedVersion: 3 })
+    expect(vm.editorVisible).toBe(false)
+
+    vm.openEditor()
+    vm.editBody = '再改一次'
+    contentApi.updateContent.mockRejectedValue(apiError('OPTIMISTIC_LOCK_CONFLICT', 'conflict', 409))
+    await vm.saveEdit()
+    expect(vm.editError).toBe('内容已被修改，请刷新后重试')
+    expect(vm.editConflict).toBe(true)
+
+    // 冲突后的"刷新内容"：重新拉取服务端当前版本并关闭编辑器
+    contentApi.getContent.mockResolvedValue(content({ body: '服务端最新正文', version: 5 }))
+    contentApi.listComments.mockResolvedValue(emptyComments())
+    await vm.refreshAfterConflict()
+    await flushPromises()
+    expect(vm.editorVisible).toBe(false)
+    expect(vm.editConflict).toBe(false)
+    expect((wrapper.vm as unknown as { content: { version?: number } | null }).content?.version).toBe(5)
+    wrapper.unmount()
+  })
+
+  it('删除：二次确认后 deleteContent 并返回上一页', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    taro.showModal.mockResolvedValue({ confirm: true })
+    taro.navigateBack.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { confirmDelete: () => Promise<void> }
+    await vm.confirmDelete()
+    expect(contentApi.deleteContent).toHaveBeenCalledWith('ct-1')
+    expect(taro.navigateBack).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('删除取消确认 → 不发删除请求', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    taro.showModal.mockResolvedValue({ confirm: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { confirmDelete: () => Promise<void> }
+    await vm.confirmDelete()
+    expect(contentApi.deleteContent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('媒体：mediaIds 逐个换下载链接渲染；失败的那张置为占位', async () => {
+    contentApi.getContent.mockResolvedValue(content({ mediaIds: ['m-1', 'm-2'] }))
+    contentApi.getMediaDownloadUrl
+      .mockResolvedValueOnce({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', expiresAt: '2026-09-20T09:00:00Z' })
+      .mockRejectedValueOnce(apiError('MEDIA_NOT_FOUND', '不存在', 404))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mediaViews: Array<{ mediaId: string; url: string; failed: boolean }>
+      onMediaError: (index: number) => void
+    }
+    await flushPromises()
+    expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(2)
+    expect(vm.mediaViews[0]).toMatchObject({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1?sig=1', failed: false })
+    expect(vm.mediaViews[1]).toMatchObject({ mediaId: 'm-2', url: '', failed: true })
+    expect(wrapper.find('.v2-detail__media-image').attributes('src')).toBe('https://cdn.example.com/m-1?sig=1')
+    wrapper.unmount()
+  })
+
+  it('无媒体的内容不渲染媒体区', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-detail__media').exists()).toBe(false)
+    expect(contentApi.getMediaDownloadUrl).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

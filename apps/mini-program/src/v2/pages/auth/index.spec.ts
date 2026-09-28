@@ -6,7 +6,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, identity } = vi.hoisted(() => ({
+const { taro, identity, mediaApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -14,6 +14,7 @@ const { taro, identity } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    chooseImage: vi.fn(),
   },
   identity: {
     IDENTITY_PATHS: { me: '/api/v2/auth/me' },
@@ -22,11 +23,18 @@ const { taro, identity } = vi.hoisted(() => ({
     me: vi.fn(),
     myVerification: vi.fn(),
     submitVerification: vi.fn(),
+    reissueVerificationEvidenceUploadUrl: vi.fn(),
+  },
+  mediaApi: {
+    readFileBytes: vi.fn(),
+    putBytesToUploadUrl: vi.fn(),
+    guessMimeType: vi.fn((path: string) => (path.endsWith('.png') ? 'image/png' : 'application/octet-stream')),
   },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/identity', () => identity)
+vi.mock('../../services/api/media', () => mediaApi)
 
 const TOKENS = {
   accessToken: 'access-1',
@@ -36,11 +44,11 @@ const TOKENS = {
   tenantId: 't-1',
 }
 
-function apiError(code: string, message: string): V2ApiError {
+function apiError(code: string, message: string, httpStatus = 403): V2ApiError {
   return new V2ApiError({
     code,
     number: 10_004,
-    httpStatus: 403,
+    httpStatus,
     message,
     traceId: 'trace-auth-1',
     retryable: false,
@@ -128,6 +136,233 @@ describe('v2 登录/学生认证页', () => {
     await flushPromises()
     expect(vm.verifyOk).toBe(false)
     expect(vm.verifyFeedback).toBe('已存在待审核/已通过的认证，请勿重复提交')
+    wrapper.unmount()
+  })
+
+  it('受理响应带 uploadUrl → 出现"选择并上传"入口；不带 → 在审文案 + 重签入口兜底', async () => {
+    // 上传入口在已登录分支里：先让页面进入 success 态
+    taro.getStorageSync.mockReturnValue('access-1')
+    identity.me.mockResolvedValue({
+      userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: 't-1',
+    })
+    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      verifyForm: { studentNumber: string }
+      handleVerify: () => Promise<void>
+      pendingUploadUrl: string
+      verifyFeedback: string
+      verification: Record<string, unknown> | null
+    }
+    vm.verifyForm.studentNumber = '20260001'
+
+    // 不带 uploadUrl：PENDING 无槽位 → 没有直传入口，但给出"重新获取上传链接"兜底
+    identity.submitVerification.mockResolvedValue({ id: 'v-1', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z' })
+    await vm.handleVerify()
+    await flushPromises()
+    expect(vm.verifyFeedback).toBe('已提交，等待学校审核')
+    expect(vm.pendingUploadUrl).toBe('')
+    expect(wrapper.text()).not.toContain('选择图片并上传')
+    expect(wrapper.text()).toContain('重新获取上传链接')
+
+    // 带 uploadUrl：出现上传入口与有效期提示（有效期必须是未来时间，过期会转入重签入口）
+    identity.submitVerification.mockResolvedValue({
+      id: 'v-2', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      uploadUrl: 'https://oss.example.com/verification-put',
+      uploadExpiresAt: '2999-01-01T09:00:00Z',
+    })
+    await vm.handleVerify()
+    await flushPromises()
+    expect(vm.pendingUploadUrl).toBe('https://oss.example.com/verification-put')
+    expect(vm.verifyFeedback).toContain('上传证明材料')
+    expect(wrapper.text()).toContain('选择图片并上传')
+    expect(wrapper.text()).toContain('有效期至')
+    wrapper.unmount()
+  })
+
+  it('选图直传成功 → putBytesToUploadUrl 用原 uploadUrl + 字节 + MIME 调用，状态变 done 并播报在审', async () => {
+    const bytes = new TextEncoder().encode('student-card').buffer as ArrayBuffer
+    taro.chooseImage.mockResolvedValue({ tempFilePaths: ['wxfile://tmp/card.png'] })
+    mediaApi.readFileBytes.mockResolvedValue(bytes)
+    mediaApi.putBytesToUploadUrl.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      verification: Record<string, unknown> | null
+      chooseAndUploadMaterial: () => Promise<void>
+      materialState: string
+      verifyFeedback: string
+    }
+    vm.verification = {
+      id: 'v-3', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      uploadUrl: 'https://oss.example.com/verification-put',
+    }
+
+    await vm.chooseAndUploadMaterial()
+    await flushPromises()
+    expect(taro.chooseImage).toHaveBeenCalledWith({ count: 1 })
+    expect(mediaApi.readFileBytes).toHaveBeenCalledWith('wxfile://tmp/card.png')
+    expect(mediaApi.putBytesToUploadUrl).toHaveBeenCalledWith('https://oss.example.com/verification-put', bytes, 'image/png')
+    expect(vm.materialState).toBe('done')
+    expect(vm.verifyFeedback).toBe('材料已上传，等待学校审核')
+    wrapper.unmount()
+  })
+
+  it('直传 403（槽位失效）→ failed 态 + 诚实文案（不伪装成功），不播报"材料已上传"', async () => {
+    taro.chooseImage.mockResolvedValue({ tempFilePaths: ['wxfile://tmp/card.png'] })
+    mediaApi.readFileBytes.mockResolvedValue(new ArrayBuffer(4))
+    mediaApi.putBytesToUploadUrl.mockRejectedValue(new Error('直传失败（HTTP 403），请重试'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      verification: Record<string, unknown> | null
+      chooseAndUploadMaterial: () => Promise<void>
+      materialState: string
+      materialError: string
+      verifyFeedback: string
+    }
+    vm.verification = {
+      id: 'v-4', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      uploadUrl: 'https://oss.example.com/verification-put',
+    }
+
+    await vm.chooseAndUploadMaterial()
+    await flushPromises()
+    expect(vm.materialState).toBe('failed')
+    expect(vm.materialError).toContain('失效')
+    expect(vm.materialError).toContain('403')
+    expect(vm.verifyFeedback).not.toBe('材料已上传，等待学校审核')
+    wrapper.unmount()
+  })
+
+  it('用户取消选图 → 不算失败，状态保持 idle', async () => {
+    taro.chooseImage.mockRejectedValue({ errMsg: 'chooseImage:fail cancel' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      verification: Record<string, unknown> | null
+      chooseAndUploadMaterial: () => Promise<void>
+      materialState: string
+      materialError: string
+    }
+    vm.verification = {
+      id: 'v-5', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      uploadUrl: 'https://oss.example.com/verification-put',
+    }
+
+    await vm.chooseAndUploadMaterial()
+    await flushPromises()
+    expect(vm.materialState).toBe('idle')
+    expect(vm.materialError).toBe('')
+    expect(mediaApi.putBytesToUploadUrl).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('v2 登录/学生认证页 · 上传槽重签', () => {
+  interface ReissueVm {
+    verification: Record<string, unknown> | null
+    pendingUploadUrl: string
+    slotExpired: boolean
+    slotUsable: boolean
+    showMaterialCard: boolean
+    reissuing: boolean
+    reissueError: string
+    handleReissueUploadUrl: () => Promise<void>
+    chooseAndUploadMaterial: () => Promise<void>
+    materialState: string
+  }
+
+  /** 重签入口只在已登录 success 态渲染：先给页面一个已登录会话。 */
+  function stubLoggedInSession(): void {
+    taro.getStorageSync.mockReturnValue('access-1')
+    identity.me.mockResolvedValue({
+      userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: 't-1',
+    })
+    identity.myVerification.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '未认证'))
+  }
+
+  it('PENDING 无槽位 → 重签成功 → 新 uploadUrl 就位并复用直传卡片流程', async () => {
+    stubLoggedInSession()
+    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({
+      uploadUrl: 'https://oss.example.com/reissued-put',
+      uploadExpiresAt: '2026-09-29T10:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReissueVm
+    vm.verification = { id: 'v-6', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z' }
+    await flushPromises()
+    expect(vm.showMaterialCard).toBe(true)
+    expect(vm.slotUsable).toBe(false)
+    expect(wrapper.text()).toContain('重新获取上传链接')
+
+    await vm.handleReissueUploadUrl()
+    await flushPromises()
+    expect(identity.reissueVerificationEvidenceUploadUrl).toHaveBeenCalledWith('v-6', expect.anything())
+    expect(vm.pendingUploadUrl).toBe('https://oss.example.com/reissued-put')
+    expect(vm.slotUsable).toBe(true)
+    expect(vm.reissueError).toBe('')
+    expect(wrapper.text()).toContain('选择图片并上传')
+    wrapper.unmount()
+  })
+
+  it('重签 503（对象存储未装配）→ errorTextOf 服务端文案如实展示，不伪装拿到槽位', async () => {
+    stubLoggedInSession()
+    identity.reissueVerificationEvidenceUploadUrl.mockRejectedValue(apiError('CAPABILITY_NOT_CONFIGURED', '对象存储未装配', 503))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReissueVm
+    vm.verification = { id: 'v-7', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z' }
+    await flushPromises()
+
+    await vm.handleReissueUploadUrl()
+    await flushPromises()
+    expect(vm.reissueError).toBe('对象存储未装配')
+    expect(vm.pendingUploadUrl).toBe('')
+    expect(vm.slotUsable).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('uploadExpiresAt 已过 → slotExpired 判真、直传入口收起；重签后恢复', async () => {
+    stubLoggedInSession()
+    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({
+      uploadUrl: 'https://oss.example.com/fresh-put',
+      uploadExpiresAt: '2999-01-01T00:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReissueVm
+    vm.verification = {
+      id: 'v-8', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z',
+      uploadUrl: 'https://oss.example.com/stale-put',
+      uploadExpiresAt: '2020-01-01T00:00:00Z',
+    }
+    await flushPromises()
+    expect(vm.slotExpired).toBe(true)
+    expect(vm.slotUsable).toBe(false)
+    expect(wrapper.text()).toContain('已过期')
+
+    await vm.handleReissueUploadUrl()
+    await flushPromises()
+    expect(vm.slotExpired).toBe(false)
+    expect(vm.pendingUploadUrl).toBe('https://oss.example.com/fresh-put')
+    wrapper.unmount()
+  })
+
+  it('重签成功后选图直传走新 uploadUrl（复用原上传卡片流程）', async () => {
+    stubLoggedInSession()
+    identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({
+      uploadUrl: 'https://oss.example.com/reissued-2',
+      uploadExpiresAt: '2999-01-01T00:00:00Z',
+    })
+    taro.chooseImage.mockResolvedValue({ tempFilePaths: ['wxfile://tmp/card.png'] })
+    mediaApi.readFileBytes.mockResolvedValue(new ArrayBuffer(4))
+    mediaApi.putBytesToUploadUrl.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ReissueVm
+    vm.verification = { id: 'v-9', status: 'PENDING', submittedAt: '2026-09-28T00:00:00Z' }
+    await flushPromises()
+
+    await vm.handleReissueUploadUrl()
+    await vm.chooseAndUploadMaterial()
+    await flushPromises()
+    expect(mediaApi.putBytesToUploadUrl).toHaveBeenCalledWith('https://oss.example.com/reissued-2', expect.anything(), 'image/png')
+    expect(vm.materialState).toBe('done')
     wrapper.unmount()
   })
 })

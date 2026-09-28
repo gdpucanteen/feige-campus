@@ -268,6 +268,14 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
         return scan(TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid()))), cursor, pageSize);
     }
 
+    /** 接单广场谓词：本校 + 已支付（PAID）+ 尚无骑手。租户必须在谓词里，跨校订单绝不下发。 */
+    @Override
+    public CursorPage<ErrandOrder> findOpenPool(long tenantId, String cursor, int pageSize) {
+        return scan(TENANT_ID.eq(tenantId)
+                .and(ORDER_STATE.eq(ErrandOrderState.PAID.name()))
+                .and(RIDER_ID.isNull()), cursor, pageSize);
+    }
+
     @Override
     public CursorPage<ErrandOrder> findPaidUnacceptedBefore(Instant paidBefore, String cursor, int limit) {
         return scan(ORDER_STATE.eq(ErrandOrderState.PAID.name())

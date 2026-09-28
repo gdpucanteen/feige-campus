@@ -1,4 +1,6 @@
-# 数据库迁移说明
+# 数据库迁移说明（历史归档）
+
+> **退役声明（V2-only）**：本文记录的是旧应用的迁移目录和配置，已不再适用于当前 V2 数据库。V2 迁移唯一事实源是 `server-v2/feige-bootstrap/src/main/resources/db/migration/`，版本连续性和 rollback 配对由 `node scripts/v2/check-v2-migrations.mjs` 校验。本文仅供历史审计，不得作为上线或回滚指令。
 
 > 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-16 同步，Flyway 迁移为 **V1 ~ V51** + `V_sharding_001`）。本文所有表述均取自 `server/feige-web/src/main/resources/db/migration/` 下迁移脚本本体与 `application.yml` / `application-sharding.yml` / `ShardingFlywayConfig.java`，新增迁移后请同步更新本文清单。
 >

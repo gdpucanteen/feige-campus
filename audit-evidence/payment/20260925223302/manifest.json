@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "payment-sandbox-evidence.v1",
+  "runId": "20260925223302",
+  "startedAt": "2026-09-25T22:33:02.618Z",
+  "finishedAt": "2026-09-25T22:33:02.618Z",
+  "mode": "http",
+  "environment": "sandbox",
+  "externalDependency": {
+    "baseUrlProvided": false,
+    "credentialMarkerProvided": false,
+    "certificateSerialProvided": false,
+    "certificateRotationMetadataProvided": false,
+    "status": "UNVERIFIED_EXTERNAL_DEPENDENCY",
+    "reason": "Missing base URL and real credential marker"
+  },
+  "scenarios": [],
+  "evidence": [],
+  "status": "UNVERIFIED_EXTERNAL_DEPENDENCY",
+  "productionReady": false
+}

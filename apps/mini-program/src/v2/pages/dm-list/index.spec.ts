@@ -18,7 +18,11 @@ const { taro, contentApi } = vi.hoisted(() => ({
   contentApi: { listDmConversationsPager: vi.fn() },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({
+  default: { ...taro, stopPullDownRefresh: vi.fn(() => Promise.resolve()) },
+  useDidShow: vi.fn(),
+  usePullDownRefresh: vi.fn(),
+}))
 vi.mock('../../services/api/content', () => contentApi)
 
 function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): { next: ReturnType<typeof vi.fn> } {

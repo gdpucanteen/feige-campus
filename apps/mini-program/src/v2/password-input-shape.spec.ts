@@ -1,7 +1,7 @@
 /**
  * 遮蔽输入的形状守卫（VC-169 顺带实测出来的缺陷）。
  *
- * 为什么要有这条：`<input password>`（裸写属性）经 Vue 编译会变成 `password:""`，
+ * 为什么要有这条：裸写 password 属性经 Vue 编译会得到空串绑定，
  * 而 Taro 的小程序模板把它绑成 `password="{{xs.b(i.p12,!1)}}"` —— `xs.b` 只对 undefined 兜底，
  * 空串原样透传 ⇒ 组件拿到的是 `""` 而不是 `true`，遮不遮蔽被交给了微信的布尔属性转换，产物本身不担保。
  * 实测两态产物：裸写时 `dist/v2/pages/auth/index.js` 里是 `password:""`，写成 `:password="true"` 后是 `password:!0`

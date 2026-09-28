@@ -420,6 +420,10 @@ services:
       AI_GATEWAY_BASE_URL: ${AI_GATEWAY_BASE_URL:-}
       AI_GATEWAY_API_KEY: ${AI_GATEWAY_API_KEY:-}
       AI_GATEWAY_MODEL: ${AI_GATEWAY_MODEL:-}
+      V2_AI_RECOVERY_POLL_INTERVAL: ${V2_AI_RECOVERY_POLL_INTERVAL:-30s}
+      V2_AI_RECOVERY_STALE_AFTER: ${V2_AI_RECOVERY_STALE_AFTER:-10m}
+      V2_AI_RECOVERY_BATCH_SIZE: ${V2_AI_RECOVERY_BATCH_SIZE:-100}
+      V2_AI_RECOVERY_WORKER_ID: ${V2_AI_RECOVERY_WORKER_ID:-}
       SMS_ENABLED: ${SMS_ENABLED:-false}
       SMS_ENDPOINT: ${SMS_ENDPOINT:-}
       SMS_AUTH_HEADER: ${SMS_AUTH_HEADER:-Authorization}
@@ -502,10 +506,15 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      # V2 小程序 H5 静态站点（conf.d/mini-h5.conf）：8080 独立 server + 同源 API 回环代理
+      - "8080:8080"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/includes:/etc/nginx/v2:ro
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      # H5 产物：build:h5 后挂载进 H5 站点根（mini-h5.conf）。weapp/h5 共用 outputRoot=dist，
+      # 部署脚本必须保证最后一次构建是 build:h5（CI 门禁断言 index.html 存在）。
+      - ../apps/mini-program/dist:/usr/share/nginx/html/mini:ro
       # 闸门目录必须可写：停写/开写由 scripts/v2/blue-green-deploy.ps1 删除或创建文件完成
       - ./nginx/gate:/etc/nginx/gate
       - ./nginx/ssl:/etc/nginx/ssl:ro
@@ -629,10 +638,42 @@ services:
       - '--log.level=info'
     volumes:
       - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    depends_on:
+      alertbridge:
+        condition: service_healthy
+      prometheus:
+        condition: service_started
     expose:
       - "9093"
-    depends_on:
-      - prometheus
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== Alertbridge：告警到钉钉的受控内网出口 =====
+  # 未配置真实 webhook 时保持 unhealthy，并阻止 Alertmanager 启动，禁止静默丢告警。
+  alertbridge:
+    build:
+      context: ./alertbridge
+    container_name: feige-v2-alertbridge
+    restart: unless-stopped
+    environment:
+      ALERT_DINGTALK_ENABLED: ${ALERT_DINGTALK_ENABLED:-false}
+      ALERT_DINGTALK_WEBHOOK_URL: ${ALERT_DINGTALK_WEBHOOK_URL:-}
+      ALERT_DINGTALK_SECRET: ${ALERT_DINGTALK_SECRET:-}
+      ALERTBRIDGE_PORT: "8060"
+    expose:
+      - "8060"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8060/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.25'
     logging: *default-logging
     networks:
       - feige-v2-net

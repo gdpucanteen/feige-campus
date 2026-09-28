@@ -33,21 +33,21 @@ import org.jooq.Record;
 import org.jooq.Table;
 
 /**
- * {@code feedback_ticket} 的 jOOQ 仓储（V7）。
+ * {@code feedback_ticket} 的 jOOQ 仓储（V7；V36 补 reply/replied_at/idempotency_key 三列）。
  *
- * <p>两条契约的落点：
+ * <p>三条契约的落点：
  * <ul>
  *   <li><b>联系方式是密文列</b>（{@code contact_ciphertext}，AAD 绑
  *       {@code feedback_ticket:&lt;id&gt;:contact}）：{@link #findById} 承载受理/结单这类显式
  *       处理动作，返回完整事实；{@link #listByState} / {@link #listMine} 是列表路径，按端口
  *       契约"列表接口不得回传联系方式"，读取时**不选** {@code contact_ciphertext} 列
- *       （与题库 listStems 不选答案列同一手法）——SQL 层拿不到才叫拿不到，取出后再抹不是。</li>
+ *       （与题库 listStems 不选答案列同一手法）——SQL 层拿不到才叫拿不到，取出后再抹不是。
+ *       {@code reply_ciphertext} 同为密文列，但它是<b>要回显给用户的事实</b>，列表投影选它；</li>
  *   <li><b>状态机推进是 CAS</b>：{@code WHERE id=? AND tenant_id=? AND version=?} 查影响行数，
  *       两名管理员同时受理同一单时后提交者拿到 {@code false} 必须重读。</li>
+ *   <li><b>提交幂等走唯一键</b>：{@code uk_feedback_idem (tenant_id, account_id, idempotency_key)}
+ *       冲突 = 同键重放，按"已存在"返回既有工单；PRIMARY 冲突仍是调用方 bug，照抛 CONFLICT。</li>
  * </ul>
- *
- * <p>主键冲突（反馈 id 被复用）不是"已存在"的业务语义，照抛 CONFLICT；
- * {@code insert} 的 {@code boolean} 只表达"本次真正写入"。
  */
 public final class JooqFeedbackTicketRepository implements FeedbackTicketRepository {
 
@@ -55,20 +55,26 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
     private static final Field<byte[]> ID = field(name("id"), byte[].class);
     private static final Field<Long> TENANT_ID = field(name("tenant_id"), Long.class);
     private static final Field<byte[]> ACCOUNT_ID = field(name("account_id"), byte[].class);
+    private static final Field<String> IDEMPOTENCY_KEY = field(name("idempotency_key"), String.class);
     private static final Field<String> KIND = field(name("kind"), String.class);
     private static final Field<byte[]> DETAIL = field(name("detail_ciphertext"), byte[].class);
     private static final Field<byte[]> CONTACT = field(name("contact_ciphertext"), byte[].class);
+    private static final Field<byte[]> REPLY = field(name("reply_ciphertext"), byte[].class);
+    private static final Field<LocalDateTime> REPLIED_AT = field(name("replied_at"), LocalDateTime.class);
     private static final Field<String> STATE = field(name("state"), String.class);
     private static final Field<byte[]> HANDLER_ID = field(name("handler_id"), byte[].class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CLOSED_AT = field(name("closed_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("version"), Long.class);
 
-    private static final Field<?>[] FULL_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT,
-            STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
-    /** 列表投影：不含 contact_ciphertext（端口契约：列表不回传联系方式）。 */
-    private static final Field<?>[] LIST_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL,
-            STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+    private static final Field<?>[] FULL_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, CONTACT, REPLY,
+            REPLIED_AT, STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
+    /**
+     * 列表投影：不含 contact_ciphertext（端口契约：列表不回传联系方式）；
+     * reply 是回显事实，与 detail 同样进投影。
+     */
+    private static final Field<?>[] LIST_COLUMNS = {ID, TENANT_ID, ACCOUNT_ID, KIND, DETAIL, REPLY,
+            REPLIED_AT, STATE, HANDLER_ID, CREATED_AT, CLOSED_AT, VERSION};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -90,6 +96,9 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                     .set(DETAIL, cipher.encrypt(ticket.detail(), aad(ticket.id(), "detail")))
                     .set(CONTACT, ticket.contact() == null ? null
                             : cipher.encrypt(ticket.contact(), aad(ticket.id(), "contact")))
+                    .set(REPLY, ticket.reply() == null ? null
+                            : cipher.encrypt(ticket.reply(), aad(ticket.id(), "reply")))
+                    .set(REPLIED_AT, utc(ticket.repliedAt()))
                     .set(STATE, ticket.state())
                     .set(HANDLER_ID, bytes(ticket.handlerId()))
                     .set(CREATED_AT, utc(ticket.createdAt()))
@@ -104,6 +113,61 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
             throw ErrorCode.CONFLICT.of("反馈工单 id 冲突: " + duplicateKeyDetail(ex));
         }
         return true;
+    }
+
+    @Override
+    public java.util.Optional<FeedbackTicket> insertIdempotent(FeedbackTicket ticket, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            insert(ticket);
+            return java.util.Optional.empty();
+        }
+        Objects.requireNonNull(ticket.accountId(), "幂等提交必须携带提交者账号");
+        try {
+            dsl.insertInto(TICKET)
+                    .set(ID, bytes(ticket.id()))
+                    .set(TENANT_ID, ticket.tenantId())
+                    .set(ACCOUNT_ID, bytes(ticket.accountId()))
+                    .set(IDEMPOTENCY_KEY, idempotencyKey)
+                    .set(KIND, ticket.kind())
+                    .set(DETAIL, cipher.encrypt(ticket.detail(), aad(ticket.id(), "detail")))
+                    .set(CONTACT, ticket.contact() == null ? null
+                            : cipher.encrypt(ticket.contact(), aad(ticket.id(), "contact")))
+                    .set(REPLY, ticket.reply() == null ? null
+                            : cipher.encrypt(ticket.reply(), aad(ticket.id(), "reply")))
+                    .set(REPLIED_AT, utc(ticket.repliedAt()))
+                    .set(STATE, ticket.state())
+                    .set(HANDLER_ID, bytes(ticket.handlerId()))
+                    .set(CREATED_AT, utc(ticket.createdAt()))
+                    .set(CLOSED_AT, utc(ticket.closedAt()))
+                    .set(VERSION, ticket.version())
+                    .execute();
+            return java.util.Optional.empty();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            String detail = duplicateKeyDetail(ex);
+            // uk_feedback_idem 冲突 = 同键重放：返回既有工单，让上层"重放返回首次结果"。
+            // PRIMARY 冲突仍是 id 被复用的调用方 bug，不翻译成"已存在"。
+            if (detail != null && detail.contains("uk_feedback_idem")) {
+                return findIdempotent(ticket.tenantId(), ticket.accountId(), idempotencyKey);
+            }
+            throw ErrorCode.CONFLICT.of("反馈工单 id 冲突: " + detail);
+        }
+    }
+
+    private java.util.Optional<FeedbackTicket> findIdempotent(long tenantId, PublicId accountId,
+                                                              String idempotencyKey) {
+        return dsl.select(FULL_COLUMNS)
+                .from(TICKET)
+                .where(TENANT_ID.eq(tenantId))
+                .and(ACCOUNT_ID.eq(bytes(accountId)))
+                .and(IDEMPOTENCY_KEY.eq(idempotencyKey))
+                .orderBy(ID)
+                .limit(1)
+                .fetch(row -> map(row, true))
+                .stream()
+                .findFirst();
     }
 
     @Override
@@ -126,6 +190,9 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                 .set(STATE, ticket.state())
                 .set(HANDLER_ID, bytes(ticket.handlerId()))
                 .set(CLOSED_AT, utc(ticket.closedAt()))
+                .set(REPLY, ticket.reply() == null ? null
+                        : cipher.encrypt(ticket.reply(), aad(ticket.id(), "reply")))
+                .set(REPLIED_AT, utc(ticket.repliedAt()))
                 .set(VERSION, ticket.version())
                 .where(ID.eq(bytes(ticket.id())))
                 .and(TENANT_ID.eq(ticket.tenantId()))
@@ -171,6 +238,10 @@ public final class JooqFeedbackTicketRepository implements FeedbackTicketReposit
                         ? new String(cipher.decrypt(row.get(CONTACT), aad(ticketId, "contact")),
                                 StandardCharsets.UTF_8)
                         : null,
+                row.get(REPLY) == null ? null
+                        : new String(cipher.decrypt(row.get(REPLY), aad(ticketId, "reply")),
+                                StandardCharsets.UTF_8),
+                instant(row.get(REPLIED_AT)),
                 requireColumn(row.get(STATE), "state", "FeedbackTicket", ticketId),
                 id(row.get(HANDLER_ID)),
                 requireInstant(row.get(CREATED_AT), "created_at", "FeedbackTicket", ticketId),

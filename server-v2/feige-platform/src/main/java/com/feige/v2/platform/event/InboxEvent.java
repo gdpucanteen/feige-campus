@@ -23,6 +23,7 @@ public final class InboxEvent {
 
     private final String eventId;
     private final String consumerGroup;
+    private final String eventType;
     private final String payloadHash;
     private final String aggregateType;
     private final String aggregateId;
@@ -31,10 +32,11 @@ public final class InboxEvent {
     private Instant processedAt;
     private String resultSummary;
 
-    public InboxEvent(String eventId, String consumerGroup, String payloadHash,
+    public InboxEvent(String eventId, String consumerGroup, String eventType, String payloadHash,
                       String aggregateType, String aggregateId, State state, int attempts) {
         this.eventId = Objects.requireNonNull(eventId, "eventId");
         this.consumerGroup = Objects.requireNonNull(consumerGroup, "consumerGroup");
+        this.eventType = Objects.requireNonNull(eventType, "eventType");
         this.payloadHash = Objects.requireNonNull(payloadHash, "payloadHash");
         this.aggregateType = Objects.requireNonNull(aggregateType, "aggregateType");
         this.aggregateId = Objects.requireNonNull(aggregateId, "aggregateId");
@@ -42,9 +44,10 @@ public final class InboxEvent {
         this.attempts = attempts;
     }
 
-    public static InboxEvent received(String eventId, String consumerGroup, String payloadHash,
+    public static InboxEvent received(String eventId, String consumerGroup, String eventType, String payloadHash,
                                       String aggregateType, String aggregateId) {
-        return new InboxEvent(eventId, consumerGroup, payloadHash, aggregateType, aggregateId, State.RECEIVED, 0);
+        return new InboxEvent(eventId, consumerGroup, eventType, payloadHash, aggregateType, aggregateId,
+                State.RECEIVED, 0);
     }
 
     public String eventId() {
@@ -53,6 +56,18 @@ public final class InboxEvent {
 
     public String consumerGroup() {
         return consumerGroup;
+    }
+
+    public String eventType() {
+        return eventType;
+    }
+
+    public String aggregateType() {
+        return aggregateType;
+    }
+
+    public String aggregateId() {
+        return aggregateId;
     }
 
     public String payloadHash() {

@@ -124,6 +124,12 @@ final class V2MediaEndpointHarness {
                 null, 1L);
     }
 
+    static MediaObject pendingUpload() {
+        return new MediaObject(MEDIA, TENANT_A, STUDENT, "t" + TENANT_A + "/ab/cd/abcd.0123456789.jpg",
+                "image/jpeg", 2048L, SHA256, "image/jpeg", MediaObject.PENDING_UPLOAD, true, null, STAMPED,
+                null, 1L);
+    }
+
     /** 存储侧凭据：aclVersion 与 signature 都不属于契约形状，测试要确认它们没被顺手带出去。 */
     static BlobStorageGateway.SignedUrl signedUrl() {
         return new BlobStorageGateway.SignedUrl(SIGNED_URL, URL_EXPIRES, "acl-v1", "sig-abcdef");

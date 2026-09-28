@@ -27,7 +27,7 @@
     </view>
 
     <view v-else class="v2-search__list">
-      <text class="v2-search__summary">共 {{ items.length }} 条结果</text>
+      <text class="v2-search__summary">本页 {{ items.length }} 条结果（上拉加载更多）</text>
       <view
         v-for="item in items"
         :key="item.id"
@@ -36,7 +36,12 @@
       >
         <view class="v2-search__card-meta">
           <text class="v2-search__board">{{ item.boardName || '广场' }}</text>
-          <text v-if="item.author?.handle" class="v2-search__author">@{{ item.author.handle }}</text>
+          <text
+            v-if="item.author?.handle"
+            class="v2-search__author"
+            :class="{ 'v2-search__author--link': canOpenAuthor(item) }"
+            @tap.stop="openAuthor(item)"
+          >@{{ item.author.handle }}</text>
         </view>
         <text v-if="item.title" class="v2-search__title">{{ item.title }}</text>
         <text class="v2-search__body">{{ bodyOf(item) }}</text>
@@ -75,6 +80,16 @@ function openDetail(contentId: string): void {
   Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${contentId}` })
 }
 
+// 匿名/脱敏作者的 authorId 是稳定别名 ID，不代表真实用户，不给用户主页跳转
+function canOpenAuthor(item: Content): boolean {
+  return Boolean(item.author && !item.author.anonymous && !item.author.masked && item.author.authorId)
+}
+
+function openAuthor(item: Content): void {
+  if (!canOpenAuthor(item)) return
+  Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${item.author?.authorId ?? ''}` })
+}
+
 async function handleSearch(): Promise<void> {
   const keyword = query.value.trim() || lastQuery.value
   if (!keyword || state.value === 'loading') return
@@ -100,6 +115,9 @@ defineExpose({
   items,
   handleSearch,
   bodyOf,
+  openDetail,
+  canOpenAuthor,
+  openAuthor,
 })
 
 onMounted(() => {
@@ -156,6 +174,7 @@ onMounted(() => {
   }
   &__board { color: #4f46e5; }
   &__author { color: #4e5969; }
+  &__author--link { color: #4f46e5; text-decoration: underline; text-underline-offset: 4rpx; }
   &__title { font-size: 30rpx; font-weight: 600; color: #1d2129; }
   &__body {
     font-size: 26rpx;

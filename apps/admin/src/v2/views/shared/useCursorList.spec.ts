@@ -104,6 +104,28 @@ describe('useCursorList', () => {
     expect(list.localNote.value).toBe('本地筛选：状态（已加载 2 行，命中 2 行）')
   })
 
+  it('本地筛选首屏无命中但服务端仍有下一页时，保留加载更多入口并可命中后续页面', async () => {
+    const stateFilter = ref('MATCH')
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce(page([{ id: 'a', state: 'OTHER' }], 'cursor-1'))
+      .mockResolvedValueOnce(page([{ id: 'b', state: 'MATCH' }]))
+    const list = useCursorList<Row, { state: string }>({
+      fetchPage,
+      filter: () => ({ state: stateFilter.value }),
+      local: (row, filter) => row.state === filter.state,
+      localLabel: '本地筛选：状态',
+    })
+
+    await list.reload()
+    expect(list.rows.value).toEqual([])
+    expect(list.phase.value).toBe('success')
+    expect(list.hasMore.value).toBe(true)
+
+    await list.loadMore()
+    expect(list.rows.value.map((row) => row.id)).toEqual(['b'])
+    expect(list.phase.value).toBe('success')
+  })
+
   it('没有说明就不允许启用本地筛选：构造期直接拦下', () => {
     expect(() => useCursorList<Row, Record<string, never>>({
       fetchPage: async () => page([]),

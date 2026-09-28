@@ -174,25 +174,25 @@ public final class ContentAccessPolicy {
         ContentStatus status = content.status();
         if (status.deleted()) {
             // 审核视角仍可追溯已删内容；用户侧统一按" gone"处理。
-            return purpose == AccessPurpose.ADMIN_REVIEW
+            return purpose == AccessPurpose.ADMIN_REVIEW && viewer.reviewScopeAllowed(content.tenantId())
                     ? Optional.empty()
                     : Optional.of(AccessDecision.deny(ErrorCode.CONTENT_DELETED));
         }
         if (status.published()) {
             return Optional.empty();
         }
-        if (purpose == AccessPurpose.ADMIN_REVIEW || requestIsAuthor(viewer, content)) {
+        if ((purpose == AccessPurpose.ADMIN_REVIEW && viewer.reviewScopeAllowed(content.tenantId()))
+                || requestIsAuthor(viewer, content)) {
             return Optional.empty();
         }
         return Optional.of(AccessDecision.deny(ErrorCode.CONTENT_VISIBILITY_DENIED));
     }
 
     private AccessDecision moderationDecision(ViewerAccess viewer, Content content) {
-        boolean platformWide = viewer.role() != null && viewer.role().platformWide();
         if (!viewer.administrative()) {
             return AccessDecision.deny(ErrorCode.ACCESS_DENIED);
         }
-        if (platformWide || viewer.activeTenantId() == content.tenantId()) {
+        if (viewer.reviewScopeAllowed(content.tenantId())) {
             return AccessDecision.allow();
         }
         return AccessDecision.deny(ErrorCode.TENANT_MISMATCH);

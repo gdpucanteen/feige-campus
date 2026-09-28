@@ -220,11 +220,14 @@ public final class CommerceFakes {
         }
 
         @Override
-        public synchronized CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String cursor,
-                                                                                   int pageSize) {
+        public synchronized CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String keyword,
+                                                                                   String cursor, int pageSize) {
             return page(store.values().stream()
                     .filter(listing -> listing.tenantId() == tenantId)
                     .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE)
+                    .filter(listing -> keyword == null || keyword.isBlank()
+                            || listing.title().toLowerCase(java.util.Locale.ROOT)
+                                    .contains(keyword.trim().toLowerCase(java.util.Locale.ROOT)))
                     .toList(), SecondhandListing::listingId, cursor, pageSize);
         }
 
@@ -449,6 +452,15 @@ public final class CommerceFakes {
                             ? partyId.equals(order.publisherId()) : partyId.equals(order.riderId()))
                     .toList();
             return page(mine, ErrandOrder::orderId, cursor, pageSize);
+        }
+
+        /** 与 jOOQ 侧同谓词：本校 + PAID + 尚无骑手。 */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findOpenPool(long tenantId, String cursor, int pageSize) {
+            return page(store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> order.orderState() == ErrandOrderState.PAID && order.riderId() == null)
+                    .toList(), ErrandOrder::orderId, cursor, pageSize);
         }
 
         public synchronized List<ErrandOrder> all() {

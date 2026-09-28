@@ -28,6 +28,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WORKFLOW = '.github/workflows/ci-v2.yml';
 const GATE_DIR = 'scripts/v2';
 const INSTALL_STEPS = /\b(pnpm|npm|yarn)\s+(--\S+\s+)*(install|ci|frozen-lockfile)\b/;
+const SELFTEST_FLAG = /--self(?:test|-test)\b/;
 /** 只对这些前缀的文件施加"必须被调用 / 必须自证"的判据；其余（台本、一次性探针）不在此列。 */
 const GATE_PATTERN = /^(check|assert|verify)-[a-z0-9-]*\.mjs$/;
 // 覆盖面必须与 GATE_PATTERN 同宽：只要求 check-* 时，`assert-v2-only` 这种同样挂在 CI 里的
@@ -192,7 +193,7 @@ function analyze(repo = REPO) {
     // G2：门禁不得成为孤儿；G3：check-* 必须自带 --selftest 且 CI 真的跑一次
     const allScripts = new Set([...invoked.values()].flatMap((job) => job.scripts.map((call) => call.file)));
     const selftestRuns = new Map([...invoked.values()].flatMap((job) => job.scripts
-        .filter((call) => /--selftest/.test(call.args))
+        .filter((call) => SELFTEST_FLAG.test(call.args))
         .map((call) => [call.file, true])));
     let gatesChecked = 0;
     for (const name of gateFiles) {
@@ -208,7 +209,7 @@ function analyze(repo = REPO) {
         // 本轮实测 `assert-v2-only.mjs` 全文只有一处 `--selftest`，那是它豁免清单里描述**别的脚本**
         // 夹具的文案。按旧写法会被判成"有自证但 CI 没跑"，而真跑 `--selftest` 时它只是把正常检查
         // 又跑一遍（输出逐字节相同、exit 0）—— 空旗标假绿，正是本门禁要防的形状。
-        const hasSelftest = /(?:argv|args|flags|options).{0,80}--selftest/.test(source);
+        const hasSelftest = /(?:process\.argv|\bargv\b|\bargs\b|\bflags\b|\boptions\b)[\s\S]{0,160}--self(?:test|-test)\b/.test(source);
         if (SELFTEST_REQUIRED_PATTERN.test(name)) {
             if (!hasSelftest) problems.push(`G3 ${rel} 是门禁（check/assert/verify 前缀）却没有真的 --selftest：它不解析这个参数，带上等于不带（本仓历史 P0：门禁自己的解析腐烂 + 空旗标假绿）`);
             else if (!selftestRuns.has(rel)) problems.push(`G3 ${rel} 有 --selftest，但没有任何 CI 作业跑它`);

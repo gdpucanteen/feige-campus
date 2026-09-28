@@ -17,6 +17,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.money.application.PaymentApplicationService;
 import com.feige.v2.money.application.PaymentCallbackApplicationService;
 import com.feige.v2.money.domain.ledger.LedgerSourceType;
@@ -95,6 +96,29 @@ class PaymentCallbackWiringTest {
         assertThat(world.events.of(EventKind.PAYMENT_SUCCEEDED)).isEmpty();
         assertThat(world.inboxStore.all()).as("未验签报文无法归属租户，收件箱不收").isEmpty();
         assertThat(gatewayStub.verifyCalls).isZero();
+    }
+
+    @Test
+    @DisplayName("支付回调观测指标：收到、验签失败与租户不匹配分别计数")
+    void callbackMetricsTrackBoundaryOutcomes() {
+        CountingMetrics metrics = new CountingMetrics();
+        PaymentOrder order = authorizedTopUp(1_200);
+        verifier.script(order.orderId().value(), order.amount(), PaymentGatewayPort.ChannelPayOutcome.PAID);
+        verifier.rejectAll("bad signature");
+        PaymentCallbackApplicationService instrumented = new PaymentCallbackApplicationService(verifier,
+                world.payments, Map.of(MERCHANT, TENANT), metrics);
+
+        assertThatThrownBy(() -> instrumented.handlePayNotification(notificationOf(order)))
+                .isInstanceOf(V2Exception.class);
+        assertThat(metrics.received).isEqualTo(1);
+        assertThat(metrics.signatureFailures).isEqualTo(1);
+
+        PaymentCallbackApplicationService unknownMerchant = new PaymentCallbackApplicationService(verifier,
+                world.payments, Map.of("other", MoneyWorld.OTHER_TENANT), metrics);
+        verifier.acceptAll();
+        assertThatThrownBy(() -> unknownMerchant.handlePayNotification(notificationOf(order)))
+                .isInstanceOf(V2Exception.class);
+        assertThat(metrics.tenantMismatches).isEqualTo(1);
     }
 
     @Test
@@ -195,6 +219,10 @@ class PaymentCallbackWiringTest {
             this.failure = failure;
         }
 
+        void acceptAll() {
+            this.accept = true;
+        }
+
         @Override
         public Translation verify(RawCallback callback) {
             if (!accept) {
@@ -206,6 +234,22 @@ class PaymentCallbackWiringTest {
             return new Translation(true, PINNED_SERIAL, null, notificationId, "digest-" + notificationId,
                     MERCHANT, outTradeNo, outTradeNo, paidAmount, outcome);
         }
+    }
+
+    private static final class CountingMetrics implements V2Metrics {
+        int received;
+        int signatureFailures;
+        int tenantMismatches;
+
+        @Override public void paymentCallbackReceived(String channel) { received++; }
+        @Override public void paymentCallbackSignatureFailure(String channel) { signatureFailures++; }
+        @Override public void tenantMismatch() { tenantMismatches++; }
+        @Override public void contentRead(String surface) { }
+        @Override public void contentVisibilityDenied() { }
+        @Override public void cursorDecodeFailure() { }
+        @Override public void ledgerImbalance() { }
+        @Override public void wsDelivery(String kind, java.time.Duration latency) { }
+        @Override public void wsOnlineSessions(int count) { }
     }
 
     /**

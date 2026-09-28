@@ -28,10 +28,7 @@ public final class EvidenceAccessRule {
             return evidence.sealed()
                     && evidence.verificationStatus() == com.feige.v2.contracts.access.VerificationStatus.PENDING;
         }
-        if (reader.platformWide()) {
-            return true;
-        }
-        return reader.role().canReviewVerification() && evidence.schoolId() == reader.activeTenantId();
+        return reader.role().canReviewVerification() && reader.viewScopeAllowed(evidence.schoolId());
     }
 
     private static boolean isSubject(EvidenceReader reader, EvidenceDescriptor evidence) {

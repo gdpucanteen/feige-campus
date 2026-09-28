@@ -12,6 +12,7 @@ import com.feige.v2.identity.domain.StudentNumber;
 import com.feige.v2.identity.domain.VerificationSource;
 import com.feige.v2.identity.domain.VerificationType;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
@@ -21,6 +22,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -97,6 +99,34 @@ public class V2VerificationController {
                 .orElseGet(() -> new VerificationView(null, VerificationStatus.UNVERIFIED.name(), null, null,
                         V2Wire.tenant(actor.tenantId()), null, null, null, null, null, null, null, null, null,
                         null));
+    }
+
+    /**
+     * 重签材料上传位（契约 {@code POST /api/v2/verifications/{id}/evidence-upload-url}）。
+     *
+     * <p>修"submit 返回的一次性 uploadUrl 离开页面即永久丢失、过期无法补传"的缺口：
+     * 仅本人、仅 PENDING（含按 effectiveStatus 判定的守卫，见应用服务），重签不改变认证状态。
+     * 对象存储未装配（{@code feige.v2.storage.enabled=false}）时按既定口径 503
+     * {@code CAPABILITY_NOT_CONFIGURED}——绝不用一个假装成功的空 URL 顶替。
+     */
+    @PostMapping("/{id}/evidence-upload-url")
+    public VerificationUploadUrlView reissueEvidenceUploadUrl(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        ApplicationReceipt receipt = verifications.reissueEvidenceUpload(actor, V2Requests.context(request),
+                requireId(id));
+        return new VerificationUploadUrlView(receipt.uploadUrl(),
+                receipt.uploadExpiresAt() == null ? null : receipt.uploadExpiresAt().toString());
+    }
+
+    /** 契约 {@code VerificationEvidenceUploadUrl}：重签后的上传位。 */
+    public record VerificationUploadUrlView(String uploadUrl, String uploadExpiresAt) {
+    }
+
+    private static PublicId requireId(String raw) {
+        if (!com.feige.v2.kernel.id.PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return com.feige.v2.kernel.id.PublicId.parse(raw);
     }
 
     public record SubmitRequest(@NotNull @Size(min = 4, max = 32) String studentNumber,

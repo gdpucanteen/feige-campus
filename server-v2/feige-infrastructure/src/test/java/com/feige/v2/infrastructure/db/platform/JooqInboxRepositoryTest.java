@@ -31,6 +31,7 @@ class JooqInboxRepositoryTest {
 
     private static final Field<String> EVENT_ID = field(name("event_id"), String.class);
     private static final Field<String> CONSUMER_GROUP = field(name("consumer_group"), String.class);
+    private static final Field<String> EVENT_TYPE = field(name("event_type"), String.class);
     private static final Field<String> PAYLOAD_HASH = field(name("payload_hash"), String.class);
     private static final Field<String> AGGREGATE_TYPE = field(name("aggregate_type"), String.class);
     private static final Field<String> AGGREGATE_ID = field(name("aggregate_id"), String.class);
@@ -40,7 +41,7 @@ class JooqInboxRepositoryTest {
     private static final Field<String> RESULT_SUMMARY = field(name("result_summary"), String.class);
 
     /** 仓储投影里的列顺序。 */
-    private static final Field<?>[] ROW = {EVENT_ID, CONSUMER_GROUP, PAYLOAD_HASH, AGGREGATE_TYPE,
+    private static final Field<?>[] ROW = {EVENT_ID, CONSUMER_GROUP, EVENT_TYPE, PAYLOAD_HASH, AGGREGATE_TYPE,
             AGGREGATE_ID, STATE, ATTEMPTS, PROCESSED_AT, RESULT_SUMMARY};
 
     private RecordingDatabase db;
@@ -53,7 +54,7 @@ class JooqInboxRepositoryTest {
     }
 
     private static InboxEvent received() {
-        return InboxEvent.received("evt-1", "notify", "hash-1".repeat(4), "payment", "order-1");
+        return InboxEvent.received("evt-1", "notify", "PAYMENT_CREATED", "hash-1".repeat(4), "payment", "order-1");
     }
 
     @Test
@@ -62,7 +63,7 @@ class JooqInboxRepositoryTest {
         assertThat(repository.insertIfAbsent(received())).isTrue();
         assertThat(db.lastSql()).startsWithIgnoringCase("insert into `inbox_event`");
         assertThat(db.lastBindings()).as("聚合三列以 '-' 占位（域无读取入口）")
-                .startsWith("evt-1", "notify", "-", "-", "-");
+                .startsWith("evt-1", "notify", "PAYMENT_CREATED", "payment", "order-1");
         assertThat(db.lastBindings()).contains("hash-1hash-1hash-1hash-1", "RECEIVED");
 
         db.enqueueDuplicateKey("PRIMARY");
@@ -79,7 +80,7 @@ class JooqInboxRepositoryTest {
     @Test
     @DisplayName("find 用显式类型化投影，PROCESSED 行回放 markProcessed 恢复 processed_at 与摘要")
     void findRestoresProcessedState() {
-        db.enqueueRows(ROW, new Object[] {"evt-1", "notify", "hash-1hash-1hash-1hash-1", "payment", "order-1",
+        db.enqueueRows(ROW, new Object[] {"evt-1", "notify", "PAYMENT_CREATED", "hash-1hash-1hash-1hash-1", "payment", "order-1",
                 "PROCESSED", 2, UTC_T0.plusSeconds(5), "applied to order-1"});
 
         Optional<InboxEvent> loaded = repository.find("evt-1", "notify");
@@ -96,7 +97,7 @@ class JooqInboxRepositoryTest {
     @Test
     @DisplayName("FAILED 行按行内 attempts 恢复；无行返回 empty")
     void findFailedKeepsAttempts() {
-        db.enqueueRows(ROW, new Object[] {"evt-1", "notify", "hash-1hash-1hash-1hash-1", "payment", "order-1",
+        db.enqueueRows(ROW, new Object[] {"evt-1", "notify", "PAYMENT_CREATED", "hash-1hash-1hash-1hash-1", "payment", "order-1",
                 "FAILED", 3, null, "IllegalStateException"});
         assertThat(repository.find("evt-1", "notify").orElseThrow().attempts()).isEqualTo(3);
 

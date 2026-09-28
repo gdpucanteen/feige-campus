@@ -52,6 +52,18 @@ import com.feige.v2.kernel.time.TimeProvider;
  */
 public class RiderApplicationService {
 
+    /**
+     * 平台当前骑手条款版本。来源：部署配置 {@code feige.v2.errand.rider-terms-version}（bootstrap 装配，
+     * 缺省 {@link CommerceConfiguration#DEFAULT_RIDER_TERMS_VERSION}）。
+     *
+     * <p>它同时是两件事的唯一真相：{@code GET /errand/riders/me/eligibility} 响应里的
+     * {@code riderTermsVersion}（端上据此渲染"要同意的条款"），与 {@code submitDocuments}
+     * 对 {@code acceptedTermsVersion} 的相等性校验基准。把校验基准放在这里而不是客户端常量，
+     * 是因为"客户端自带的版本号"正是本用例要修的缺口：服务端换了条款、端上没跟上时，
+     * 提交必须在服务端被 400 挡下，而不是被静默接受。
+     */
+    private final String riderTermsVersion;
+
     private final RiderProfileRepository profiles;
     private final RiderDocumentRepository documents;
     private final RiderEligibilityPort eligibility;
@@ -60,12 +72,14 @@ public class RiderApplicationService {
 
     public RiderApplicationService(RiderProfileRepository profiles, RiderDocumentRepository documents,
                                    RiderEligibilityPort eligibility, ErrandOrderRepository orders,
-                                   TimeProvider time) {
+                                   TimeProvider time, String riderTermsVersion) {
         this.profiles = Objects.requireNonNull(profiles, "profiles");
         this.documents = Objects.requireNonNull(documents, "documents");
         this.eligibility = Objects.requireNonNull(eligibility, "eligibility");
         this.orders = Objects.requireNonNull(orders, "orders");
         this.time = Objects.requireNonNull(time, "time");
+        this.riderTermsVersion = Invariant.requireText(riderTermsVersion, ErrorCode.INTERNAL_ERROR,
+                "骑手条款版本未配置（feige.v2.errand.rider-terms-version）");
     }
 
     // ------------------------------------------------------------------ 命令与视图
@@ -132,7 +146,7 @@ public class RiderApplicationService {
     /** 契约 {@code RiderEligibility} 的可交付子集。 */
     public record EligibilityView(boolean eligible, RiderEligibility.Decision decision, List<String> reasons,
                                   List<RiderDocument.Type> submittedDocuments, String acceptedTermsVersion,
-                                  Instant evaluatedAt) {
+                                  String riderTermsVersion, Instant evaluatedAt) {
 
         public EligibilityView {
             reasons = List.copyOf(reasons == null ? List.of() : reasons);
@@ -152,6 +166,10 @@ public class RiderApplicationService {
     /**
      * 我现在的接单资格：判定来自 {@link RiderEligibilityPort}（与接单路径同一实现、同一判据顺序），
      * 材料清单与条款版本来自本用例。缺档案行不报错，见类注释。
+     *
+     * <p>{@code riderTermsVersion} 是平台当前条款版本（{@link #riderTermsVersion}），
+     * 与 {@code acceptedTermsVersion}（骑手本人已接受的版本，可能为 null = 尚未接受）是两个事实；
+     * 契约要求提交值必须等于前者。
      */
     public EligibilityView myEligibility(ActiveTenant actor) {
         Objects.requireNonNull(actor, "actor");
@@ -159,7 +177,8 @@ public class RiderApplicationService {
         return eligibilityOf(standingOf(actor, now),
                 documents.findByRider(actor.tenantId(), actor.actorId()),
                 profiles.findByRider(actor.tenantId(), actor.actorId())
-                        .map(profile -> profile.selfService().acceptedTermsVersion()).orElse(null));
+                        .map(profile -> profile.selfService().acceptedTermsVersion()).orElse(null),
+                riderTermsVersion);
     }
 
     // ------------------------------------------------------------------ 写
@@ -200,6 +219,12 @@ public class RiderApplicationService {
     /**
      * 提交/更新资质材料并接受条款。
      *
+     * <p><b>条款版本必须等于平台当前版本</b>（{@link #riderTermsVersion}，由
+     * {@code GET /errand/riders/me/eligibility} 的 {@code riderTermsVersion} 下发）：
+     * 不符即 400。曾几何时版本号只能用客户端常量，服务端无从校验——端上拿着旧条款
+     * 也能"接受成功"，骑手与平台对"同意了什么"各执一词。落库值与展示值同源后，
+     * 这条相等性才有裁判。
+     *
      * <p>先落条款版本（骑手的本人意思表示，必须与档案行同生共死），再逐份落材料：
      * 反过来会出现"材料已入库但条款没记住"的状态——那比"条款记了、材料还没齐"更难解释。
      * 单份材料写失败会抛出 {@code OPTIMISTIC_LOCK_CONFLICT}，此时前面已写的材料保持已写，
@@ -209,6 +234,11 @@ public class RiderApplicationService {
     public EligibilityView submitDocuments(ActiveTenant actor, SubmitDocuments command) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(command, "command");
+        if (!command.acceptedTermsVersion().equals(riderTermsVersion)) {
+            throw ErrorCode.VALIDATION_FAILED.of("acceptedTermsVersion 必须等于当前条款版本 "
+                    + riderTermsVersion + "（见 GET /api/v2/errand/riders/me/eligibility 的 riderTermsVersion），"
+                    + "收到 " + command.acceptedTermsVersion());
+        }
         Instant now = time.now();
         acceptTermsAndEnsureRow(actor, command.acceptedTermsVersion(), now);
         for (DocumentSubmission submission : command.documents()) {
@@ -343,11 +373,12 @@ public class RiderApplicationService {
                 selfService.updatedAt());
     }
 
-    private EligibilityView eligibilityOf(RiderStanding standing, List<RiderDocument> docs, String termsVersion) {
+    private EligibilityView eligibilityOf(RiderStanding standing, List<RiderDocument> docs, String termsVersion,
+                                          String currentTermsVersion) {
         List<RiderDocument.Type> submitted = docs.stream().filter(RiderDocument::submitted).map(RiderDocument::type)
                 .toList();
         List<String> reasons = standing.eligible() ? List.of() : List.of(standing.describe());
         return new EligibilityView(standing.eligible(), standing.decision(), reasons, submitted, termsVersion,
-                standing.evaluatedAt());
+                currentTermsVersion, standing.evaluatedAt());
     }
 }

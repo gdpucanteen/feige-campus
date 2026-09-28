@@ -3,6 +3,7 @@ package com.feige.v2.platform.port;
 import java.util.Optional;
 
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.operation.Board;
 
 /**
@@ -19,4 +20,10 @@ public interface BoardRepository {
     Optional<Board> findById(PublicId id);
 
     Optional<Board> findByCode(long tenantId, String code);
+
+    /**
+     * 用户侧板块列表：租户内 {@code active=1} 的板块（INACTIVE 板块不进客户端导航），
+     * 按 ID 升序游标翻页，与全域游标分页同口径。
+     */
+    CursorPage<Board> listActive(long tenantId, PublicId cursor, int limit);
 }

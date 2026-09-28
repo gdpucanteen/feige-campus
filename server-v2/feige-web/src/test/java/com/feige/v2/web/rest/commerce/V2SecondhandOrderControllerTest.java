@@ -33,6 +33,7 @@ import com.feige.v2.commerce.port.SecondhandOrderRepository.PartyRole;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,13 +59,20 @@ class V2SecondhandOrderControllerTest {
 
     private TradeApplicationService trades;
     private SecondhandListingApplicationService listings;
+    private com.feige.v2.money.application.PaymentApplicationService payments;
+    private com.feige.v2.money.application.WalletApplicationService wallets;
+    private com.feige.v2.money.application.LedgerApplicationService ledger;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         trades = mock(TradeApplicationService.class);
         listings = mock(SecondhandListingApplicationService.class);
-        mvc = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors()),
+        payments = mock(com.feige.v2.money.application.PaymentApplicationService.class);
+        wallets = mock(com.feige.v2.money.application.WalletApplicationService.class);
+        ledger = mock(com.feige.v2.money.application.LedgerApplicationService.class);
+        mvc = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors(),
+                        payments, wallets, ledger),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -601,7 +609,7 @@ class V2SecondhandOrderControllerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ship", "confirm", "refund", "complete", "arbitration"})
+    @ValueSource(strings = {"ship", "confirm", "refund", "complete", "arbitration", "pay"})
     @DisplayName("五个动作路由：缺 Idempotency-Key 一律 400（幂等键是重放与二次执行的唯一区分）")
     void everyActionRouteRequiresIdempotencyKey(String action) throws Exception {
         String body = switch (action) {
@@ -622,7 +630,7 @@ class V2SecondhandOrderControllerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ship", "confirm", "refund", "complete", "arbitration"})
+    @ValueSource(strings = {"ship", "confirm", "refund", "complete", "arbitration", "pay"})
     @DisplayName("五个动作路由 + 列表 + 详情：未认证一律 401")
     void everyRouteRequiresAuthentication(String action) throws Exception {
         mvc.perform(post("/api/v2/secondhand/orders/{id}/" + action, V2CommerceEndpointHarness.ORDER.value())
@@ -745,4 +753,144 @@ class V2SecondhandOrderControllerTest {
                     com.feige.v2.kernel.id.PublicId right) { return false; }
         };
     }
+
+    // ------------------------------------------------------------------ 支付意图
+
+    private static final PublicId PAYMENT_ORDER = PublicId.random();
+    private static final PublicId ESCROW_ACCOUNT = PublicId.random();
+    private static final PublicId WALLET_ACCOUNT = PublicId.random();
+
+    /** 待支付订单替身：RESERVED（契约 AWAITING_PAYMENT）、买家视角。 */
+    private static SecondhandOrder awaitingPaymentOrder(PublicId buyerId, PublicId sellerId) {
+        return V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.RESERVED, PaymentState.UNPAID,
+                TradeEscrowState.NONE, buyerId, sellerId, Money.ZERO_CNY, List.of());
+    }
+
+    /** 支付意图替身：CREATED（契约 PAYING），bizType=SECONDHAND、bizId=订单号。 */
+    private static com.feige.v2.money.domain.payment.PaymentOrder payingIntent() {
+        return com.feige.v2.money.domain.payment.PaymentOrder.restore(PAYMENT_ORDER,
+                V2CommerceEndpointHarness.TENANT_A, V2CommerceEndpointHarness.STUDENT, WALLET_ACCOUNT,
+                ESCROW_ACCOUNT, "M-2026", com.feige.v2.money.domain.payment.PaymentChannel.WECHAT,
+                V2CommerceEndpointHarness.PRICE,
+                com.feige.v2.money.domain.payment.PaymentState.CREATED, Money.ZERO_CNY,
+                null, null, "trace-1", V2CommerceEndpointHarness.T0,
+                V2CommerceEndpointHarness.T0.plusSeconds(1_800), null, V2CommerceEndpointHarness.T0, 1L,
+                null, "SECONDHAND", V2CommerceEndpointHarness.ORDER);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/pay：买方为待支付订单建支付意图——金额取服务端订单价，入账是平台担保户，201 回 PaymentOrder")
+    void payCreatesEscrowBoundPaymentIntent() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(
+                awaitingPaymentOrder(V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.COUNTERPARTY));
+        when(payments.merchantIdOf(org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn("M-2026");
+        when(wallets.findWalletAccount(org.mockito.ArgumentMatchers.anyLong(), any()))
+                .thenReturn(java.util.Optional.empty());
+        when(wallets.openWalletAccount(org.mockito.ArgumentMatchers.anyLong(), any(), any()))
+                .thenReturn(com.feige.v2.money.domain.ledger.LedgerAccount.open(WALLET_ACCOUNT,
+                        V2CommerceEndpointHarness.TENANT_A,
+                        com.feige.v2.money.domain.ledger.LedgerAccountType.USER_WALLET,
+                        V2CommerceEndpointHarness.STUDENT, "CNY"));
+        when(ledger.findPlatformAccount(org.mockito.ArgumentMatchers.anyLong(), any(), any()))
+                .thenReturn(java.util.Optional.empty());
+        when(ledger.openAccount(any())).thenReturn(
+                com.feige.v2.money.domain.ledger.LedgerAccount.openPlatformAccount(ESCROW_ACCOUNT,
+                        V2CommerceEndpointHarness.TENANT_A,
+                        com.feige.v2.money.domain.ledger.LedgerAccountType.PLATFORM_ESCROW,
+                        com.feige.v2.money.domain.ledger.AccountNature.LIABILITY, "CNY"));
+        when(payments.createPayment(any())).thenReturn(
+                new com.feige.v2.money.application.PaymentApplicationService.CreatePaymentResult(
+                        PAYMENT_ORDER, com.feige.v2.money.domain.payment.PaymentState.CREATED, false, null));
+        when(payments.findForTenant(org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn(payingIntent());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(PAYMENT_ORDER.value()))
+                .andExpect(jsonPath("$.bizType").value("SECONDHAND"))
+                .andExpect(jsonPath("$.bizId").value(V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(jsonPath("$.amountMinor").value(12_800))
+                .andExpect(jsonPath("$.status").value("PAYING"));
+
+        ArgumentCaptor<com.feige.v2.money.application.PaymentApplicationService.CreatePaymentCommand> command =
+                ArgumentCaptor.forClass(
+                        com.feige.v2.money.application.PaymentApplicationService.CreatePaymentCommand.class);
+        verify(payments).createPayment(command.capture());
+        assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+        assertThat(command.getValue().userId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
+        assertThat(command.getValue().payeeAccountId()).isEqualTo(ESCROW_ACCOUNT);
+        assertThat(command.getValue().amount()).isEqualTo(V2CommerceEndpointHarness.PRICE);
+        assertThat(command.getValue().bizType()).isEqualTo("SECONDHAND");
+        assertThat(command.getValue().bizId()).isEqualTo(V2CommerceEndpointHarness.ORDER);
+        assertThat(command.getValue().idempotencyKey().value())
+                .isEqualTo(V2CommerceEndpointHarness.IDEMPOTENCY_KEY);
+        assertThat(command.getValue().channel())
+                .isEqualTo(com.feige.v2.money.domain.payment.PaymentChannel.WECHAT);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/pay：渠道未装配（无商户号）503 fail-closed——钱包与担保户都不许先开")
+    void payWithoutMerchantFailsClosedBeforeAnyWrite() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(
+                awaitingPaymentOrder(V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.COUNTERPARTY));
+        when(payments.merchantIdOf(org.mockito.ArgumentMatchers.anyLong(), any()))
+                .thenThrow(ErrorCode.CAPABILITY_NOT_CONFIGURED.of("租户 101 在 WECHAT 渠道上没有登记收单商户号"));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+
+        // merchantIdOf 本身就是一次 payments 查询（fail-closed 的探针）；要钉住的是探针失败后
+        // 绝不落任何写：不开钱包户、不开担保户、不建支付单。
+        verify(payments, never()).createPayment(any());
+        verify(payments, never()).findForTenant(org.mockito.ArgumentMatchers.anyLong(), any());
+        verifyNoInteractions(wallets, ledger);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/pay：卖方/管理员读得到订单也不能发起支付——意图只归买方，403")
+    void payRejectsNonBuyerParty() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(
+                awaitingPaymentOrder(V2CommerceEndpointHarness.COUNTERPARTY, V2CommerceEndpointHarness.STUDENT));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
+        verifyNoInteractions(payments, wallets, ledger);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/pay：非待支付订单 409，不重复下单给渠道")
+    void payRejectsOrderNotAwaitingPayment() throws Exception {
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONTENT_STATE_TRANSITION_DENIED"));
+
+        verifyNoInteractions(payments, wallets, ledger);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/pay：他校订单 404（存在性不泄露），非当事人进不来")
+    void payForeignOrderIsNotFound() throws Exception {
+        when(trades.findForActor(any(), any())).thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("订单不存在"));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+
+        verifyNoInteractions(payments, wallets, ledger);
+    }
 }
+

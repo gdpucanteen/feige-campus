@@ -171,8 +171,7 @@ public class V2DirectMessageController {
      * 把它当第二把锁需要领域先落这个事实；交付层单方面写会造出"看着双保险、实际只有幂等头生效"的假象。
      */
     public record DmMessageSendRequest(@NotNull PublicId clientMessageId, @NotNull MessageKind kind,
-                                       @Size(max = 4000) String body, PublicId mediaId, CardType cardType,
-                                       PublicId cardId) {
+                                       @Size(max = 4000) String body, CardType cardType, PublicId cardId) {
     }
 
     /** 契约 {@code DmMessageSendRequest.kind} 的取值域。 */

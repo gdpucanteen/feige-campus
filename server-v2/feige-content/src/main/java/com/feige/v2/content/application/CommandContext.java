@@ -53,6 +53,6 @@ public record CommandContext(ActiveTenant tenant, VerificationStatus verificatio
     /** 派生读取快照：命令执行后若需回读，必须走同一策略而不是跳过判定。 */
     public ViewerAccess viewerAccess(long policyVersion) {
         return new ViewerAccess(tenant.actorId(), tenant.role(), tenant.tenantId(),
-                verification, verificationSchoolId, policyVersion);
+                verification, verificationSchoolId, policyVersion, tenant.viewScope());
     }
 }

@@ -1,0 +1,222 @@
+/**
+ * V2 通知中心用例：列表渲染（未读标识/分类中文标签/时间）、点未读条目走
+ * markNotificationRead 后本地置已读并扣减未读数、"只看未读"走服务端 unreadOnly 参数、
+ * 游标加载更多、空/错态。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { V2ApiError } from '../../services/api/client'
+import { formatDateTime } from '../shared/page-utils'
+
+const { taro, contentApi } = vi.hoisted(() => ({
+  taro: {
+    getCurrentInstance: vi.fn(),
+    getStorageSync: vi.fn(),
+    setStorageSync: vi.fn(),
+    removeStorageSync: vi.fn(),
+    showToast: vi.fn(),
+    navigateTo: vi.fn(),
+    useReachBottom: vi.fn(),
+  },
+  contentApi: {
+    listNotifications: vi.fn(),
+    markNotificationRead: vi.fn(),
+  },
+}))
+
+vi.mock('@tarojs/taro', () => ({
+  default: { ...taro, stopPullDownRefresh: vi.fn(() => Promise.resolve()) },
+  useReachBottom: taro.useReachBottom,
+  usePullDownRefresh: vi.fn(),
+}))
+vi.mock('../../services/api/content', () => contentApi)
+
+function notification(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    category: 'COMMENT',
+    title: `通知 ${id}`,
+    read: false,
+    createdAt: '2026-09-28T08:00:00Z',
+    ...overrides,
+  }
+}
+
+function page(items: unknown[], hasMore = false, nextCursor: string | null = null, unreadCount?: number) {
+  return unreadCount === undefined
+    ? { items, hasMore, nextCursor }
+    : { items, hasMore, nextCursor, unreadCount }
+}
+
+async function mountPage(): Promise<VueWrapper<unknown>> {
+  const mod = await import('./index.vue')
+  const wrapper = mount(mod.default, {
+    global: { config: { warnHandler: () => undefined } },
+  })
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  taro.getStorageSync.mockReturnValue('')
+})
+
+describe('v2 通知中心', () => {
+  it('渲染列表：未读标识/分类中文标签/时间；unreadCount 按已加载条目统计', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-1'),
+      notification('n-2', { read: true, category: 'TRADE', body: '订单已发货' }),
+    ]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { state: string; unreadCount: number; categoryLabel: (category: string) => string }
+    expect(vm.state).toBe('success')
+    expect(vm.unreadCount).toBe(1)
+    expect(wrapper.text()).toContain('通知 n-1')
+    expect(wrapper.text()).toContain('订单已发货')
+    expect(wrapper.text()).toContain('评论')
+    expect(wrapper.text()).toContain('交易')
+    expect(wrapper.text()).toContain('未读 1 条（已加载范围）')
+    expect(wrapper.text()).toContain(formatDateTime('2026-09-28T08:00:00Z'))
+    expect(vm.categoryLabel('DM')).toBe('私信')
+    wrapper.unmount()
+  })
+
+  it('信封带 unreadCount → 以服务端口径为准（全量未读，去掉"已加载范围"标注），标记已读后扣减', async () => {
+    contentApi.listNotifications.mockResolvedValue(page([notification('n-1')], false, null, 4))
+    contentApi.markNotificationRead.mockResolvedValueOnce(notification('n-1', { read: true }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      unreadCount: number
+      serverUnreadCount: number | null
+      items: Array<{ id: string; read: boolean }>
+      markRead: (item: { id: string; read: boolean }) => Promise<void>
+    }
+    expect(vm.serverUnreadCount).toBe(4)
+    expect(vm.unreadCount).toBe(4)
+    expect(wrapper.text()).toContain('未读 4 条')
+    expect(wrapper.text()).not.toContain('（已加载范围）')
+
+    await vm.markRead(vm.items[0])
+    expect(vm.serverUnreadCount).toBe(3)
+    wrapper.unmount()
+  })
+
+  it('信封 unreadCount 非法（负数/字符串）→ 不采用，退回已加载条目本地统计口径', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce({
+      items: [notification('n-1')],
+      hasMore: false,
+      nextCursor: null,
+      unreadCount: 'many',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { serverUnreadCount: number | null; unreadCount: number }
+    expect(vm.serverUnreadCount).toBeNull()
+    expect(vm.unreadCount).toBe(1)
+    expect(wrapper.text()).toContain('（已加载范围）')
+    wrapper.unmount()
+  })
+
+  it('点击未读条目 → markNotificationRead(id) 成功后本地置已读并扣减未读数；已读条目点击不发请求', async () => {
+    contentApi.listNotifications.mockResolvedValue(page([notification('n-1'), notification('n-2', { read: true })]))
+    contentApi.markNotificationRead.mockResolvedValueOnce(notification('n-1', { read: true }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; read: boolean }>
+      unreadCount: number
+      markRead: (item: { id: string; read: boolean }) => Promise<void>
+    }
+    await vm.markRead(vm.items[0])
+    expect(contentApi.markNotificationRead).toHaveBeenCalledTimes(1)
+    expect(contentApi.markNotificationRead).toHaveBeenCalledWith('n-1')
+    expect(vm.items[0].read).toBe(true)
+    expect(vm.unreadCount).toBe(0)
+
+    // 已读条目：不发请求
+    await vm.markRead(vm.items[1])
+    expect(contentApi.markNotificationRead).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('标记已读失败：toast 服务端文案，条目保持未读', async () => {
+    contentApi.listNotifications.mockResolvedValue(page([notification('n-1')]))
+    contentApi.markNotificationRead.mockRejectedValueOnce(new V2ApiError({
+      code: 'NOTIFICATION_FORBIDDEN', number: 10_403, httpStatus: 403,
+      message: '不能操作他人通知', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { items: Array<{ id: string; read: boolean }>; markRead: (item: { id: string; read: boolean }) => Promise<void> }
+    await vm.markRead(vm.items[0])
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '不能操作他人通知', icon: 'none' })
+    expect(vm.items[0].read).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('"只看未读"走服务端 unreadOnly 参数并重载；过滤结果为空时如实给空态文案', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1', { read: true })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { unreadOnly: boolean; toggleUnreadOnly: () => Promise<void>; state: string }
+
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-9')]))
+    await vm.toggleUnreadOnly()
+    expect(vm.unreadOnly).toBe(true)
+    expect(contentApi.listNotifications).toHaveBeenLastCalledWith({ limit: 20, unreadOnly: true })
+    expect(vm.state).toBe('success')
+
+    contentApi.listNotifications.mockResolvedValueOnce(page([]))
+    await vm.toggleUnreadOnly()
+    expect(vm.unreadOnly).toBe(false)
+    expect(contentApi.listNotifications).toHaveBeenLastCalledWith({ limit: 20 })
+    wrapper.unmount()
+
+    contentApi.listNotifications.mockResolvedValue(page([]))
+    const filtered = await mountPage()
+    const filteredVm = filtered.vm as unknown as { toggleUnreadOnly: () => Promise<void>; state: string }
+    await filteredVm.toggleUnreadOnly()
+    await flushPromises()
+    expect(filteredVm.state).toBe('empty')
+    expect(filtered.text()).toContain('没有未读通知了')
+    filtered.unmount()
+  })
+
+  it('游标加载更多：hasMore 时追加第二页；到底后不再请求', async () => {
+    contentApi.listNotifications
+      .mockResolvedValueOnce(page([notification('n-1')], true, 'cur-2'))
+      .mockResolvedValueOnce(page([notification('n-2')], false, null))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { items: Array<{ id: string }>; hasMore: boolean; loadMore: () => Promise<void> }
+    expect(vm.hasMore).toBe(true)
+
+    await vm.loadMore()
+    expect(contentApi.listNotifications).toHaveBeenLastCalledWith({ limit: 20, cursor: 'cur-2' })
+    expect(vm.items.map((item) => item.id)).toEqual(['n-1', 'n-2'])
+    expect(vm.hasMore).toBe(false)
+
+    await vm.loadMore()
+    expect(contentApi.listNotifications).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('空态与错误态：加载失败渲染服务端文案并可重试', async () => {
+    contentApi.listNotifications.mockResolvedValueOnce(page([]))
+    const empty = await mountPage()
+    expect((empty.vm as unknown as { state: string }).state).toBe('empty')
+    expect(empty.text()).toContain('暂无通知')
+    empty.unmount()
+
+    contentApi.listNotifications.mockRejectedValueOnce(new V2ApiError({
+      code: 'AUTH_TOKEN_EXPIRED', number: 10_401, httpStatus: 401,
+      message: '登录已过期', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const failed = await mountPage()
+    const failedVm = failed.vm as unknown as { state: string; errorText: string; load: () => Promise<void> }
+    expect(failedVm.state).toBe('error')
+    expect(failedVm.errorText).toBe('登录已过期')
+
+    contentApi.listNotifications.mockResolvedValueOnce(page([notification('n-1')]))
+    await failedVm.load()
+    expect((failed.vm as unknown as { state: string }).state).toBe('success')
+    failed.unmount()
+  })
+})

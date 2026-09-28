@@ -52,6 +52,16 @@ public interface ErrandOrderRepository {
     CursorPage<ErrandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
                                             int pageSize);
 
+    /**
+     * 骑手接单广场：本校 {@code order_state = PAID 且 rider_id IS NULL} 的订单池，按 ID 升序游标翻页
+     * （域内 {@code PAID} 即"已支付、尚无人接单"，契约展示为 {@code OPEN}）。
+     *
+     * <p>与 {@link #findPaidUnacceptedBefore} 的区别：那是超时扫描（不带租户、按 {@code paid_at} 截止），
+     * 这是面向骑手的实时池——租户必须在谓词里（跨校订单绝不下发），时间维度的过期由
+     * ACCEPTANCE_TIMEOUT 任务负责，池里出现即将过期的订单是事实而不是缺陷。
+     */
+    CursorPage<ErrandOrder> findOpenPool(long tenantId, String cursor, int pageSize);
+
     /** 列表的角色视角：同一条订单在下单人与骑手两侧的时间线不同。 */
     enum PartyRole {
         PUBLISHER, RIDER

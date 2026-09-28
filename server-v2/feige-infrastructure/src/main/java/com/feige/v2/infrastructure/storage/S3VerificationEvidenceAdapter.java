@@ -52,6 +52,25 @@ public final class S3VerificationEvidenceAdapter implements VerificationEvidence
         return new StagedEvidence(evidenceRef, upload.url(), expiresAt);
     }
 
+    /**
+     * 为既有引用重签上传位：指向<b>同一个</b>对象 key（认证记录落库时已固定 {@code evidenceRef}，
+     * 换新引用会让审核侧读到旧对象），过期时刻顺延一个上传窗口。旧 URL 不召回——预签名自带过期，
+     * 并存期内写的是同一 key；已排程清除的材料拒绝重签（重签不能成为绕过清除的通道）。
+     */
+    @Override
+    public SignedEvidenceUrl reissueUpload(String evidenceRef, PublicId actorId, Instant now, Duration uploadWindow) {
+        requireRef(evidenceRef);
+        if (uploadWindow == null || uploadWindow.isZero() || uploadWindow.isNegative()) {
+            throw new IllegalArgumentException("上传窗口必须为正");
+        }
+        if (storage.exists(purgeMarkerOf(evidenceRef))) {
+            throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝重签上传 URL: " + evidenceRef);
+        }
+        Instant expiresAt = now.plus(uploadWindow);
+        BlobStorageGateway.SignedUrl upload = storage.signPut(evidenceRef, expiresAt);
+        return new SignedEvidenceUrl(evidenceRef, upload.url(), expiresAt);
+    }
+
     @Override
     public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
         requireRef(evidenceRef);

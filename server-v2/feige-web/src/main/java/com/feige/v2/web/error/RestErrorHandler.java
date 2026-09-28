@@ -8,6 +8,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.web.observability.V2MetricsFilter;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -59,10 +60,12 @@ public class RestErrorHandler {
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<ApiErrorEnvelope> onUnreadable(HttpMessageNotReadableException ex,
-                                                         HttpServletRequest request) {
-        // 不回显原始 body：请求体里可能有口令。
-        return envelope(ErrorCode.VALIDATION_FAILED, "请求体格式非法", request, Map.of());
+    public void onUnreadable(HttpMessageNotReadableException ex, HttpServletRequest request,
+                             HttpServletResponse response) {
+        // 解析异常发生在 Controller 入口前；SSE 客户端只接受 event-stream，不能再经内容协商输出 JSON。
+        V2MetricsFilter.recordErrorCode(request, ErrorCode.VALIDATION_FAILED);
+        ErrorEnvelopeWriter.write(response, ErrorCode.VALIDATION_FAILED, "请求体格式非法",
+                TraceIdFilter.of(request));
     }
 
     /**

@@ -17,6 +17,7 @@ import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.port.PolicyFilter;
 import com.feige.v2.platform.port.SearchMirrorStore.HotWord;
 import com.feige.v2.platform.port.SearchMirrorStore.PolicyFilteredQuery;
+import com.feige.v2.platform.port.SearchMirrorStore.ContentGate;
 import com.feige.v2.platform.search.SearchDocument;
 import org.jooq.Field;
 import org.jooq.SQLDialect;
@@ -154,6 +155,46 @@ class JooqSearchMirrorStoreTest {
 
         assertThat(db.wherePart()).contains("`author_school_id` = ?");
         assertThat(db.lastBindings()).contains(77L);
+    }
+
+    @Test
+    void contentQueryKeepsPublicResultsWhileExcludingGatedForUnverifiedReaders() {
+        PolicyFilter filter = new PolicyFilter(1L, 3L, Set.of(), false, false, false, null,
+                null, Set.of("HIDDEN"));
+        store.query(new PolicyFilteredQuery(filter, "x", null, null, 5, new ContentGate(true, null, 3L)));
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?", "`policy_version` = ?",
+                "`author_school_id` is null", "`state` not in (?)");
+        assertThat(db.wherePart()).doesNotContain("`author_verification` = ?");
+        assertThat(db.lastBindings()).contains(1L, 3L);
+    }
+
+    @Test
+    void contentQueryIncludesPublicAndSameSchoolGatedWithoutWideningTenant() {
+        PolicyFilter filter = new PolicyFilter(1L, 3L, Set.of(), false, true, false, null,
+                null, Set.of());
+        store.query(new PolicyFilteredQuery(filter, "x", null, null, 5, new ContentGate(false, 77L, 3L)));
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?", "`author_school_id` is null",
+                "`author_school_id` = ?");
+        assertThat(db.lastBindings()).contains(1L, 77L);
+    }
+
+    @Test
+    void contentQueryAllowsVerifiedOnlyAcrossSchoolsAndAppliesBoardAndKeyset() {
+        PolicyFilter filter = new PolicyFilter(1L, 3L, Set.of(), false, true, false, null,
+                null, Set.of());
+        PublicId board = PublicId.random();
+        PublicId cursor = PublicId.random();
+        store.query(new PolicyFilteredQuery(filter, "x", board, "12:" + cursor.value(), 5,
+                new ContentGate(false, null, 3L)));
+
+        assertThat(db.wherePart()).contains("`tenant_id` = ?", "`policy_version` = ?", "`board_id` = ?",
+                "`engagement_score` < ?", "`content_id` < ?");
+        assertThat(db.wherePart()).doesNotContain("`author_school_id` is null",
+                "`author_verification` = ?");
+        assertThat(db.lastBindings()).contains(BYTES.apply(board), BYTES.apply(cursor));
+        assertThat(db.lastSql()).contains("order by `engagement_score` desc, `content_id` desc");
     }
 
     @Test

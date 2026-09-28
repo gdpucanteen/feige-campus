@@ -209,6 +209,25 @@ public final class OperationApplicationService {
 
     // ------------------------------------------------------------------ 反馈
 
+    /**
+     * 用户侧提交反馈（契约 {@code POST /api/v2/feedback}）。
+     *
+     * <p>幂等键由交付层按"操作者 + 动作 + 键值"收窄后传入：同一键的重放返回首次那条工单，
+     * 不产生第二条（弱网双击不变成两个工单）。工单表不存原始幂等键对象，只存收窄后的键串
+     * （{@code uk_feedback_idem}），重放判定由唯一键仲裁而不是先读后写。
+     */
+    public FeedbackTicket submitFeedback(ActiveTenant tenant, String kind, String detail, String idempotencyKey) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(kind != null && !kind.isBlank(), ErrorCode.VALIDATION_FAILED, "反馈类型缺失");
+        require(detail != null && !detail.isBlank(), ErrorCode.VALIDATION_FAILED, "反馈内容缺失");
+        require(detail.length() <= 4000, ErrorCode.VALIDATION_FAILED, "反馈内容超过 4000 字符");
+        FeedbackTicket ticket = FeedbackTicket.open(PublicId.random(), tenant.tenantId(), tenant.actorId(),
+                kind.trim(), detail.trim(), null, time.now());
+        return feedback.insertIdempotent(ticket, idempotencyKey == null || idempotencyKey.isBlank()
+                ? null : idempotencyKey).orElse(ticket);
+    }
+
+    /** 兼容旧签名：无幂等诉求的内部提交路径。 */
     public FeedbackTicket submitFeedback(long tenantId, PublicId accountId, String kind, String detail,
                                          String contact) {
         require(tenantId > 0, ErrorCode.VALIDATION_FAILED, "租户缺失");
@@ -232,10 +251,14 @@ public final class OperationApplicationService {
                 page.nextCursor(), page.hasMore());
     }
 
-    public FeedbackTicket startHandlingFeedback(ActiveTenant tenant, PublicId id) {
+    /**
+     * 受理反馈（OPEN → HANDLING），可选携带回复文本落库（V36 起契约的 reply 有落点）。
+     * 空白回复按"只受理"处理，不产生"回复了空字符串"的假事实。
+     */
+    public FeedbackTicket startHandlingFeedback(ActiveTenant tenant, PublicId id, String reply) {
         requireAdmin(tenant, "受理反馈");
         FeedbackTicket current = loadFeedback(tenant, id);
-        FeedbackTicket handling = current.startHandling(tenant.actorId(), time.now());
+        FeedbackTicket handling = current.startHandling(tenant.actorId(), time.now(), reply);
         if (!feedback.update(handling, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
         }
@@ -243,15 +266,26 @@ public final class OperationApplicationService {
         return handling;
     }
 
-    public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id) {
+    public FeedbackTicket startHandlingFeedback(ActiveTenant tenant, PublicId id) {
+        return startHandlingFeedback(tenant, id, null);
+    }
+
+    /**
+     * 结单反馈（HANDLING → CLOSED），可选补充回复文本。空白回复保留受理阶段已写下的答复。
+     */
+    public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id, String reply) {
         requireAdmin(tenant, "结单反馈");
         FeedbackTicket current = loadFeedback(tenant, id);
-        FeedbackTicket closed = current.close(tenant.actorId(), time.now());
+        FeedbackTicket closed = current.close(tenant.actorId(), time.now(), reply);
         if (!feedback.update(closed, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
         }
         audit(AdminAuditService.SensitiveAction.FEEDBACK_CLOSE, "feedback_ticket", tenant, closed.id(), current.state(), closed.state(), null);
         return closed;
+    }
+
+    public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id) {
+        return closeFeedback(tenant, id, null);
     }
 
     public Optional<FeedbackTicket> feedbackOf(ActiveTenant tenant, PublicId id) {

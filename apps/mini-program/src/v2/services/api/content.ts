@@ -7,7 +7,13 @@ import { apiClient, type CursorPage, type CursorPager, type QueryParams, type Re
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
 type Schemas = components['schemas']
+
+/** 路径段编码：UUID/ID 中的保留字符不得改变请求的目标端点。 */
+function seg(value: string): string {
+  return encodeURIComponent(value)
+}
 export type Content = Schemas['Content']
+export type ContentFilterKind = Schemas['ContentFilterKind']
 export type Comment = Schemas['Comment']
 export type DmMessage = Schemas['DmMessage']
 export type DmConversation = Schemas['DmConversation']
@@ -15,27 +21,30 @@ export type Notification = Schemas['Notification']
 
 export const CONTENT_PATHS = {
   collection: '/api/v2/contents',
-  item: (id: string) => `/api/v2/contents/${id}`,
-  repost: (id: string) => `/api/v2/contents/${id}/repost`,
-  reports: (id: string) => `/api/v2/contents/${id}/reports`,
-  comments: (id: string) => `/api/v2/contents/${id}/comments`,
-  replies: (id: string) => `/api/v2/comments/${id}/replies`,
+  // 路径段一律编码：id 可能来自分享卡片/扫码构造的路由参数，裸拼 `..` 或分隔符
+  // 会让请求漂到同前缀下的别的端点（仍带合法 token）。encode 一次在客户端兜死。
+  item: (id: string) => `/api/v2/contents/${seg(id)}`,
+  repost: (id: string) => `/api/v2/contents/${seg(id)}/repost`,
+  reports: (id: string) => `/api/v2/contents/${seg(id)}/reports`,
+  comments: (id: string) => `/api/v2/contents/${seg(id)}/comments`,
+  replies: (id: string) => `/api/v2/comments/${seg(id)}/replies`,
   feed: '/api/v2/feed',
-  userContents: (id: string) => `/api/v2/users/${id}/contents`,
+  userContents: (id: string) => `/api/v2/users/${seg(id)}/contents`,
   searchContents: '/api/v2/search/contents',
   reactions: '/api/v2/reactions',
-  reaction: (id: string) => `/api/v2/reactions/${id}`,
+  reaction: (id: string) => `/api/v2/reactions/${seg(id)}`,
   favoriteFolders: '/api/v2/favorites/folders',
-  favoriteItems: (id: string) => `/api/v2/favorites/folders/${id}/items`,
+  favoriteItems: (id: string) => `/api/v2/favorites/folders/${seg(id)}/items`,
   follows: '/api/v2/follows',
   dmConversations: '/api/v2/dm/conversations',
-  dmMessages: (id: string) => `/api/v2/dm/conversations/${id}/messages`,
-  dmRecall: (id: string) => `/api/v2/dm/messages/${id}/recall`,
-  dmRead: (id: string) => `/api/v2/dm/messages/${id}/read`,
+  dmMessages: (id: string) => `/api/v2/dm/conversations/${seg(id)}/messages`,
+  dmRecall: (id: string) => `/api/v2/dm/messages/${seg(id)}/recall`,
+  dmRead: (id: string) => `/api/v2/dm/messages/${seg(id)}/read`,
   notifications: '/api/v2/notifications',
-  notificationRead: (id: string) => `/api/v2/notifications/${id}/read`,
+  notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
   media: '/api/v2/media',
-  mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
+  mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
+  mediaDownloadUrl: (id: string) => `/api/v2/media/${seg(id)}/download-url`,
 } as const
 
 // ---------- 内容 ----------
@@ -48,7 +57,7 @@ export function listFeed(query: { cursor?: string; limit?: number; tab?: 'RECOMM
   return apiClient.page<Content>(CONTENT_PATHS.feed, query as QueryParams)
 }
 
-export function listContents(query: { cursor?: string; limit?: number; boardId?: string; authorId?: string; kind?: string } = {}): Promise<CursorPage<Content>> {
+export function listContents(query: { cursor?: string; limit?: number; boardId?: string; authorId?: string; kind?: ContentFilterKind } = {}): Promise<CursorPage<Content>> {
   return apiClient.page<Content>(CONTENT_PATHS.collection, query as QueryParams)
 }
 
@@ -80,7 +89,7 @@ export function userContentsPager(userId: string, query: { cursor?: string; limi
   return apiClient.pager<Content>(CONTENT_PATHS.userContents(userId), query)
 }
 
-export function searchContents(query: { q: string; cursor?: string; limit?: number; kind?: string }): Promise<CursorPage<Content>> {
+export function searchContents(query: { q: string; cursor?: string; limit?: number }): Promise<CursorPage<Content>> {
   return apiClient.page<Content>(CONTENT_PATHS.searchContents, query as QueryParams)
 }
 
@@ -114,6 +123,14 @@ export function listFavoriteFolders(query: { cursor?: string; limit?: number } =
 
 export function createFavoriteFolder(body: Schemas['FavoriteFolderCreateRequest'], options?: RequestOptions): Promise<Schemas['FavoriteFolder']> {
   return apiClient.post<Schemas['FavoriteFolder']>(CONTENT_PATHS.favoriteFolders, body, options)
+}
+
+/**
+ * 收藏夹内条目列表（GET /favorites/folders/{folderId}/items，仅自己的夹）：
+ * 游标分页，item 形状 = FavoriteItem（targetType/targetId/createdAt，无目标摘要字段）。
+ */
+export function listFavoriteItems(folderId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['FavoriteItem']>> {
+  return apiClient.page<Schemas['FavoriteItem']>(CONTENT_PATHS.favoriteItems(folderId), query)
 }
 
 export function addFavoriteItem(folderId: string, body: Schemas['FavoriteItemCreateRequest'], options?: RequestOptions): Promise<Schemas['FavoriteItem']> {
@@ -178,6 +195,10 @@ export function markNotificationRead(notificationId: string, options?: RequestOp
 
 export function createMedia(body: Schemas['MediaCreateRequest'], options?: RequestOptions): Promise<Schemas['Media']> {
   return apiClient.post<Schemas['Media']>(CONTENT_PATHS.media, body, { longRunning: true, ...options })
+}
+
+export function completeMediaUpload(mediaId: string, options?: RequestOptions): Promise<Schemas['Media']> {
+  return apiClient.post<Schemas['Media']>(CONTENT_PATHS.mediaComplete(mediaId), undefined, { longRunning: true, ...options })
 }
 
 export function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {

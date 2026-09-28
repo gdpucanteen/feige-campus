@@ -1,0 +1,119 @@
+﻿timestamp_utc=2026-09-27T12:25:06.6170966Z
+commit_sha=c861bf337ee49808b359355dfd02ad9d56b1f74b
+docker_info=Client:
+ Version:    29.8.0
+ Context:    desktop-linux
+ Debug Mode: false
+ Plugins:
+  agent: Docker AI Agent Runner (Docker Inc.)
+    Version:  v1.136.0
+    Path:     C:\Program Files\Docker\cli-plugins\docker-agent.exe
+  ai: Docker AI Agent - Ask Gordon (Docker Inc.)
+    Version:  v1.31.0
+    Path:     C:\Program Files\Docker\cli-plugins\docker-ai.exe
+  buildx: Docker Buildx (Docker Inc.)
+    Version:  v0.37.0
+    Path:     C:\Program Files\Docker\cli-plugins\docker-buildx.exe
+  compose: Docker Compose (Docker Inc.)
+    Version:  v5.5.1
+    Path:     C:\Program Files\Docker\cli-plugins\docker-compose.exe
+  debug: Get a shell into any image or container (Docker Inc.)
+    Version:  0.0.47
+    Path:     C:\Program Files\Docker\cli-plugins\docker-debug.exe
+  desktop: Docker Desktop commands (Docker Inc.)
+    Version:  v0.4.4
+    Path:     C:\Program Files\Docker\cli-plugins\docker-desktop.exe
+  dhi: CLI for managing Docker Hardened Images (Docker Inc.)
+    Version:  v0.0.7
+    Path:     C:\Program Files\Docker\cli-plugins\docker-dhi.exe
+  extension: Manages Docker extensions (Docker Inc.)
+    Version:  v0.2.31
+    Path:     C:\Program Files\Docker\cli-plugins\docker-extension.exe
+  init: Creates Docker-related starter files for your project (Docker Inc.)
+    Version:  v1.4.0
+    Path:     C:\Program Files\Docker\cli-plugins\docker-init.exe
+  mcp: Docker MCP Plugin (Docker Inc.)
+    Version:  v0.43.3
+    Path:     C:\Program Files\Docker\cli-plugins\docker-mcp.exe
+  model: Docker Model Runner (Docker Inc.)
+    Version:  v1.2.6
+    Path:     C:\Program Files\Docker\cli-plugins\docker-model.exe
+  offload: Docker Offload (Docker Inc.)
+    Version:  v0.6.17
+    Path:     C:\Program Files\Docker\cli-plugins\docker-offload.exe
+  pass: Docker Pass Secrets Manager Plugin (beta) (Docker Inc.)
+    Version:  v0.2.2
+    Path:     C:\Program Files\Docker\cli-plugins\docker-pass.exe
+  sandbox: "docker sandbox" is deprecated, use Docker Sandboxes instead (Docker Inc.)
+    Version:  v0.13.0
+    Path:     C:\Program Files\Docker\cli-plugins\docker-sandbox.exe
+  scout: Docker Scout (Docker Inc.)
+    Version:  v1.24.0
+    Path:     C:\Program Files\Docker\cli-plugins\docker-scout.exe
+
+Server:
+docker.exe : failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is cor
+rect and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
+At line:2 char:228
++ ...  = (git rev-parse HEAD).Trim(); $docker = (& docker info 2>&1 | Out-S ...
++                                                ~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (failed to conne...file specified.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+turbo_i18n_build=pnpm.cmd : • turbo 2.10.7
+At line:2 char:272
++ ... ; $turbo = (& 'C:\Users\Admin\AppData\Roaming\npm\pnpm.cmd' exec turb ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (• turbo 2.10.7:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+   • Packages in scope: @feige/i18n
+   • Running build in 1 packages
+   • Remote caching disabled
+
+@feige/i18n:build: cache bypass, force executing 661f8b3c0b3fc89e
+@feige/i18n:build: 
+@feige/i18n:build: > @feige/i18n@1.0.0 build C:\Users\Admin\Desktop\feige-campus\packages\i18n
+@feige/i18n:build: > tsc --project tsconfig.json
+@feige/i18n:build: 
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.d.ts': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\index.d.ts'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\index.js'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/en-US.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\en-US.json'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/en-US/admin.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\en-US\admin.json'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/ja-JP.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\ja-JP.json'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/ja-JP/admin.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\ja-JP\admin.json'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-CN.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\zh-CN.json'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-CN/admin.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\zh-CN\admin.json'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-TW.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\zh-TW.json'.
+@feige/i18n:build: error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-TW/admin.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\zh-TW\admin.json'.
+@feige/i18n:build:  ELIFECYCLE  Command failed with exit code 2.
+@feige/i18n#build:  ERROR  command (C:\Users\Admin\Desktop\feige-campus\packages\i18n) C:\Users\Admin\AppData\Local\pnp
+m\.tools\pnpm\10.0.0\bin\pnpm.CMD run build exited (2)
+
+ Tasks:    0 successful, 1 total
+Cached:    0 cached, 1 total
+  Time:    1.499s 
+Failed:    @feige/i18n#build
+
+ ERROR  run failed: command  exited (2)
+
+direct_i18n_build=
+> @feige/i18n@1.0.0 build C:\Users\Admin\Desktop\feige-campus\packages\i18n
+> tsc --project tsconfig.json
+
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.d.ts': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\index.d.ts'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\index.js'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/en-US.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\en-US.json'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/en-US/admin.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\en-US\admin.json'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/ja-JP.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\ja-JP.json'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/ja-JP/admin.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\ja-JP\admin.json'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-CN.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\zh-CN.json'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-CN/admin.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\zh-CN\admin.json'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-TW.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\zh-TW.json'.
+error TS5033: Could not write file 'C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-TW/admin.json': UNKNOWN: unknown error, open 'C:\Users\Admin\Desktop\feige-campus\packages\i18n\dist\locales\zh-TW\admin.json'.
+C:\Users\Admin\Desktop\feige-campus\packages\i18n:
+ ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @feige/i18n@1.0.0 build: `tsc --project tsconfig.json`
+Exit status 2
+

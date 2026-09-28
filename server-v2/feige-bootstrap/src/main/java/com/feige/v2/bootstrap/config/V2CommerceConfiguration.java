@@ -184,8 +184,11 @@ public class V2CommerceConfiguration {
     @Bean
     CommerceConfiguration.CommerceServices commerceServices(CommerceConfiguration configuration,
                                                             CommerceConfiguration.PortBundle ports,
-                                                            UnitOfWork unitOfWork) {
-        return configuration.compose(ports, unitOfWork);
+                                                            UnitOfWork unitOfWork,
+                                                            @Value("${feige.v2.errand.rider-terms-version:"
+                                                                    + CommerceConfiguration.DEFAULT_RIDER_TERMS_VERSION
+                                                                    + "}") String riderTermsVersion) {
+        return configuration.compose(ports, unitOfWork, riderTermsVersion);
     }
 
     @Bean

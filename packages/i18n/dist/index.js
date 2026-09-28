@@ -152,85 +152,9 @@ export async function initLocaleModules() {
         await loadAllModules('zh-CN');
     }
 }
-// ============ I18N-003: 登录时同步语言偏好到后端 ============
-/**
- * Mini 端 feige-auth 存储中的 accessToken/refreshToken 是 hex 编码后的混淆值
- * （apps/mini-program/src/stores/auth.ts encodeToken）。此处与
- * services/api/auth-di.ts 的 _decodeHex 保持同一实现，恢复原始 token。
- */
-function decodeHexToken(encoded) {
-    try {
-        let result = '';
-        for (let i = 0; i < encoded.length; i += 2) {
-            result += String.fromCharCode(parseInt(encoded.slice(i, i + 2), 16));
-        }
-        return result;
-    }
-    catch {
-        return encoded;
-    }
-}
-/**
- * 将语言偏好同步到后端 user 配置
- * 在登录成功后或切换语言时调用
- */
-export async function syncLocaleToBackend(locale) {
-    try {
-        // 尝试从 localStorage / Taro Storage 获取 token 和 baseUrl
-        let token = null;
-        let baseUrl = '';
-        if (typeof localStorage !== 'undefined') {
-            // Web/Admin 环境
-            token = localStorage.getItem('admin_token') || sessionStorage.getItem('admin_token');
-            // I18N-003: 使用环境变量获取 API 基地址，不依赖应用内部模块
-            baseUrl = import.meta?.env?.VITE_API_BASE || '';
-        }
-        else {
-            // Taro 小程序环境
-            try {
-                // eslint-disable-next-line @typescript-eslint/no-require-imports
-                const Taro = require('@tarojs/taro');
-                const authData = Taro.getStorageSync('feige-auth');
-                if (authData) {
-                    const parsed = JSON.parse(authData);
-                    // Bug修复: 存储层持久化的是 hex 编码后的 token（见 apps/mini-program/src/stores/auth.ts
-                    // 的 encodeToken F8 编码层，services/api/auth-di.ts 降级读取同样先 _decodeHex），
-                    // 直接把编码值放进 Authorization 会得到 401，语言偏好因此从未同步成功。
-                    token = parsed.accessToken ? decodeHexToken(parsed.accessToken) : null;
-                }
-                // 使用 Taro 编译时注入的环境变量获取 BASE_URL，不直接依赖 core.ts
-                baseUrl = process.env.TARO_APP_API || '';
-            }
-            catch {
-                // 非 Taro 环境
-            }
-        }
-        if (!token)
-            return;
-        // PKG-I18N-01注释: 此处使用 fetch 而非应用层 API client 是设计决策：
-        // i18n 包是独立的共享包，不应依赖应用层的 core.ts/api 模块（避免循环依赖）。
-        // 通过环境变量获取 baseUrl + 从 Storage 获取 token，自行构建请求。
-        // 添加超时保护（5秒），防止网络问题阻塞主流程
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
-        await fetch(`${baseUrl}/v1/user/locale`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`,
-                'Accept-Language': locale,
-            },
-            body: JSON.stringify({ locale }),
-            signal: controller.signal,
-        }).catch(() => {
-            // 后端可能未实现此接口，静默失败
-        }).finally(() => {
-            clearTimeout(timeoutId);
-        });
-    }
-    catch {
-        // 同步失败不影响主流程
-    }
+/** V2 当前没有语言偏好写入接口；保留异步兼容钩子但不发起网络请求。 */
+export async function syncLocaleToBackend(_locale) {
+    return Promise.resolve();
 }
 /**
  * 组合式模式（legacy:false）下 global.locale 是响应式引用，
@@ -260,13 +184,11 @@ export function getCurrentLocaleLabel() {
 }
 /**
  * 切换语言
- * I18N-003: 切换时同步语言偏好到后端
+ * V2 未提供语言偏好接口，当前仅在客户端本地保存。
  */
 export async function changeLocale(locale) {
     localeRef().value = locale;
     setStoredLocale(locale);
-    // I18N-003: 同步语言偏好到后端
-    syncLocaleToBackend(locale);
     // I18N-002: 按需加载该 locale 的全部模块
     await loadAllModules(locale);
 }

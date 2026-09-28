@@ -813,3 +813,125 @@ node scripts/check-pii-masking.mjs
 4. 只有所有 P0/P1 关闭、skipped=0、真实 E2E/故障注入/回滚通过，且工作树干净，才允许把结论改为 GO。
 
 本节结论：**当前仍为 NO-GO，工程师“已完成”的说法未被证据证实。**
+
+## 11. 2026-09-24 当前复验记录
+
+本节是对本轮工作树的新增复验记录，不覆盖前文历史事实。复验对象为当前 `main` 工作树，所有通过项均已在本轮重新执行命令确认。
+
+### 11.1 本轮已完成并复验通过
+
+- V2 content、money、social 三个配置上下文已通过 `ObjectProvider<V2Metrics>` 获取指标 Bean；缺失时使用 `V2Metrics.noop()`，避免测试/精简上下文因强依赖启动失败。
+- 仓内 `docker-v2/alertbridge` 已实现钉钉 webhook、HMAC-SHA256 签名、HTTPS 校验、重试、并发限制、JSON 大小限制和 readiness 失败保护；`node --test docker-v2/alertbridge/server.test.mjs` 为 8/8 通过。
+- `docker-v2/docker-compose.yml` 已接入 alertbridge，Alertmanager 依赖其健康状态；监控规则、Grafana 面板和 K8s ServiceMonitor 已清理过期 `INERT`/旧说明。
+- `node scripts/v2/check-metric-emission.mjs` 通过：53 个消费指标、28 个发射指标、22 个登记缺口、33 条告警规则，R8/R10/R11/R12/R13/R14 均通过。
+- `node scripts/v2/check-metrics-contract.mjs` 通过：26 个注册指标，告警引用但未注册为 0。
+- `node scripts/v2/check-v2-migrations.mjs` 通过：V1~V29 连续，29/29 迁移具有 rollback。
+- `node scripts/v2/check-ledger-intact.mjs`、`node scripts/check-api-route-sync.mjs`、`node scripts/check-api-types.mjs`、`node scripts/check-migration-consistency.mjs`、`node scripts/check-pii-masking.mjs` 均通过；API 路由门禁显示 119 个操作、91 条路径，B2 后端缺失处理器为 0。
+- `node scripts/v2/assert-v2-only.mjs` 通过：扫描 1210 个文件，命中 0，豁免 19 个。
+- `node scripts/v2/check-gate-runtime.mjs` 通过：18 个门禁文件、12 个施加判据，CI 运行时覆盖其调用的门禁。
+- `node scripts/v2/check-baseline-table.mjs` 通过：表格 7 行×9 列与基线 JSON 逐格一致。
+- `node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2` 通过：11 个模块、284 份报告，共 2205 tests，failures=0，errors=0，skipped=0。
+- `cd server-v2; mvn -B -ntp -pl feige-bootstrap -am test` 通过，reactor 各模块为 `SUCCESS`，最终 `BUILD SUCCESS`；反假绿脚本同时确认所有要求模块都有本轮 surefire 报告。
+- `npm.cmd exec -- turbo test --force` 通过：8 个前端包全部实际执行，管理端 28 个文件/397 tests、小程序 17 个文件/98 tests，其他共享包测试也全部通过。
+- `npm.cmd exec -- turbo type-check --force` 通过：9 个 type-check/build 任务全部成功；此前 `npm.cmd run build` 的管理端和小程序生产构建也成功。
+
+### 11.2 本轮未完成或无法验收
+
+- `node scripts/v2/prove-alert-delivery.mjs` 未通过，失败原因是当前环境 Docker daemon 不可用（Docker engine named pipe 不存在/不可连接），不是告警业务断言失败。Alertmanager、alertbridge、RabbitMQ、数据库和真实网络投递因此尚未完成 Docker-backed 验收。
+- 尚未取得真实 staging 的 MySQL、Redis、RabbitMQ、Elasticsearch、对象存储、病毒扫描、AI、通知、支付和学生认证材料存储证据；不能把单元测试或能力登记视为生产闭环。
+- 尚未完成真实钉钉机器人签名、HTTPS 证书链、限流/重试、故障注入、恢复和回滚演练。
+- 前文列出的固定 503 业务能力、真实依赖 E2E、分支逐项集成和干净提交闭环，不能由静态门禁自动关闭，仍须按第 10 节逐项验收。
+- 工作树仍有大量未提交修改和新增文件；本轮没有执行提交、分支合并或清理操作，也没有把构建产物、临时目录和疑似测试凭据纳入交付。
+
+### 11.3 当前判定
+
+代码级门禁、静态契约和 V2 后端单元测试已达到本轮记录的通过标准；真实依赖、外部供应商、Docker-backed E2E、staging 切换/回滚和未关闭的 P0/P1 仍缺证据。因此本轮最终判定保持：
+
+> **NO-GO：不得上线，不得执行生产一次性切换。**
+
+在 Docker daemon 可用且具备 staging 凭据后，必须重新运行告警投递证明、完整 E2E、故障注入、恢复/回滚演练和所有 P0/P1 的逐项验收；只有证据归档、工作树清洁、分支集成完成后，才允许重新评估 GO/NO-GO。
+
+### 11.4 对第 10.3 节历史缺口的源码复核
+
+第 10.3 节是 2026-09-22 的历史快照，不能机械照搬为当前未修复清单。本轮逐项读码确认以下五项在当前工作树已有实现，但真实依赖验收仍另算：
+
+| 历史项目 | 当前工作树证据 | 仍需验收 |
+|---|---|---|
+| Inbox 事件/聚合字段占位 | `InboxEvent` 现含 `eventType/aggregateType/aggregateId` getter，`JooqInboxRepository.insertIfAbsent` 写入真实字段；旧注释已在本轮修正。 | 真库 insert/read-back、DLQ/审计关联。 |
+| ES 未配置降级与被禁用 E2E | `SearchIndexMirrorHandler` 的 upsert/delete 均以 `configuredWithoutBackend()` 区分未配置与真实 ES 暂时掉线；`V2EventBackedE2EIT#indexUpsertDegradesInsteadOfDeadLettering` 已有 `@Test` 且无 `@Disabled`。 | Docker-backed E2E 以及真实 ES 掉线/重试/DLQ。 |
+| 管理端导出取件 | `V2AdminOperationController` 已有 `GET /exports/{jobId}`，调用 `AdminExportJobWorker#download`；OpenAPI 已有对应路径。 | 真库任务状态、租户隔离、对象存储签名 URL 与下载 E2E。 |
+| 学生认证跨校授权 | `StudentVerificationApplicationService` 审核/撤销路径调用 `viewScopeAllowed`；`EvidenceAccessRule` 读取证明材料也调用它，`EvidenceReader` 对平台管理员要求显式平台范围。 | 带真实授权数据的跨校反向集成测试和审计。 |
+| 管理端本地关键词分页 | `useCursorList.restorePhaseAfterLoad` 在本地首屏无命中且服务端仍有下一页时保持 success，使“加载更多”可达；对应回归测试本轮随管理端 397 个测试通过。 | 服务端关键词能力仍未落地；当前仍仅筛已加载行，须维持 UI 明示口径。 |
+
+因此这五项标记为“代码已有修复/待真实验收”，而不是“当前代码仍缺实现”。第 10.4 节固定 503 能力与外部系统验收并未因上述更正而关闭，最终判定仍为 NO-GO。
+
+## 12. 2026-09-24 提现风险隔离与复验增量
+
+本节只记录当前工作树的新增事实；第 2、10 节是历史快照，其早期统计与本节不同时以带日期的本轮命令输出为准。**总体仍为 NO-GO；提现功能未交付。**
+
+### 12.1 当前保护范围
+
+- `POST /api/v2/withdrawals` 目前在进入 `WalletApplicationService.requestWithdrawal` 前返回 `503 CAPABILITY_NOT_CONFIGURED`。不会创建新的 `PENDING` 提现单，也不会冻结新的余额。有效性检查（身份、幂等键、请求格式）仍可能先返回对应的 4xx。
+- `GET /api/v2/withdrawals` 和 `GET /api/v2/withdrawals/{id}` 保留历史读取；详情收敛到当前租户及钱包所有人，不能用同校其他人的单号取数。
+- `packages/api-contract/openapi.yaml` 将创建操作标注为 `x-implementation-status: disabled`，写明 503 和禁用原因；生成的 TypeScript schema 已同步。客户端不能将 503 自动重试为一笔新的资金申请。
+- 管理端及小程序的 `createWithdrawal` 封装现在均强制 `skipRetry: true`，调用方传入 `skipRetry: false` 也不能重新打开自动退避重试；已有回归用例分别锁定此行为。手动再次点击/第三方客户端重发仍须由服务端拒绝，不能只依赖客户端约束。
+- 这只是防止继续新增冻结资金的临时安全措施，**不是**真实出款、拒付、解冻、审核或对账功能的实现。OpenAPI 保留了未来启用时的 201 形状，不能将其解读为当前可用。
+
+### 12.2 存量 `PENDING` 提现单必须逐笔处置（P0）
+
+关闭写入口不改变此前可能已落库的 `settlement_record(kind=WITHDRAWAL, state=PENDING)` 或 `wallet_account.frozen_minor`。在任何生产切换或重新开放申请之前，必须由有资金操作权限的人员按以下顺序办理，并在受控审计系统留存证据：
+
+1. 在目标环境的**只读快照**中盘点提现单，按 `tenant_id`、`id`、`payer_account_id`、`amount_minor`、`currency`、`state`、`requested_at` 建台账；同时关联幂等记录、冻结分录、钱包余额及既有补偿单。不要仅凭当前代码推断生产中不存在存量单。
+2. 对每笔单核查支付渠道或银行的真实出款事实、外部流水号、到账结果及潜在的在途回调；没有可核实的出款凭证，不得直接调用 `completeWithdrawal`。已经出款但账本未结的单先核清渠道金额和收款人，再经双人复核补记；不得重复打款。
+3. 确认未出款且可撤销时，走有审计和幂等保护的拒绝/解冻流程；确认已经出款时，走经验证的结算流程；事实不清、金额不符或状态冲突时建立补偿案件并暂停自动处置。严禁通过手工改 `state` 或直接改 `frozen_minor` 代替账本双式分录。
+4. 对每笔处理记录前后钱包可用/冻结余额、账本分录、结算状态、渠道凭证、执行人、复核人、时间及 trace ID；复跑资金总账与渠道对账，确保无重复出款、无悬挂冻结、无负余额。未完成的单继续纳入每日异常告警并明确负责人。
+5. 新提现链路必须先具备受控的收款目标、渠道请求和回执、幂等出款、失败解冻、超时查询、重复回调保护、账本及渠道四方对账、隐私和权限保护；通过真实支付沙箱与故障注入后，方可修改该接口的禁用状态和 503 契约，并补客户端状态及端到端回归。
+
+### 12.3 本轮命令与结论边界
+
+| 命令或证据 | 本轮结果 | 边界 |
+|---|---|---|
+| `cd packages/api-contract; npm.cmd test` | 2 个文件、38/38 测试通过，退出码 0；包括提现禁用/503 契约及生成物同步 | 静态契约，不证明真实出款 |
+| `git diff --check` | 退出码 0；输出仅有 Git 关于 LF/CRLF 的转换警告 | 不检查未跟踪文件，也不证明功能完成 |
+| `node scripts/v2/check-contract-sync.mjs` | 退出码 0；119 个操作、91 条路径，B2 无处理器 0 | 仍有 8 处未解析调用、2 个参数 filter 缺口、4 条响应类型未判和 69 处响应必填发射点无法判定；不得称为全契约零盲区 |
+| `cd server-v2; mvn test -DskipITs -q` 与 Surefire 报告复核 | 本轮此前执行为 1979 tests、0 failures、0 errors、0 skipped | 不包含需要 Docker/外部服务的 IT；与 §11 的历史 2205 数不是同一命令/批次，不可混加或替代 |
+| `turbo test --force`、`turbo type-check --force`、`turbo build --force` | 本轮此前执行，均退出码 0 | 只证明本地前端包门禁；不包含微信真机及 staging E2E |
+| Admin `vitest run src/v2/api/money.spec.ts src/v2/api/client.spec.ts`；Mini `vitest run src/v2/services/api/money.spec.ts src/v2/services/api/client.spec.ts` | 新增测试先各自因 `skipRetry: false` 按预期失败；修复后管理端 36/36、小程序 26/26，通过 | 定向验证调用端不自动重试提现；不证明网关、资金链路或真机体验 |
+| Admin、Mini 分别执行 `npm.cmd run type-check` | 两端退出码均为 0 | 仅为本次增量的前端类型检查 |
+| `npm.cmd exec -- turbo test --force` | 8 个包实际执行、8/8 通过；管理端 29 个文件/398 tests（新增 1 条） | 单元/组件测试，不包含真实供应商及部署验收 |
+| `npm.cmd exec -- turbo type-check --force` | 9 个任务实际执行、9/9 通过 | 类型检查不覆盖运行时及生产环境 |
+
+Docker daemon 当前不可连接；支付/通知/AI/对象存储等供应商沙箱、真库与 MQ 端到端、告警投递、staging 切换和回滚均无本轮通过证据。工作树已有大量未提交改动，本轮未执行提交、合并、清理或生产操作。上述代码级通过项不能证明“全部功能正常、没有 bug、行业领先”，保持 **NO-GO**。
+
+## 13. 2026-09-24 管理端导出并发隔离增量
+
+- 根因：原实现仅按状态 CAS；旧 RUNNING 租约被回收后，任务可经历 RUNNING→PENDING→RUNNING，旧 worker 仍可能提交 DONE/FAILED。所有轮次还共用 `<tenant>/<job>.csv`，旧 worker 的失败清理可能删除新 worker 已完成的文件。确定性交错回归先按预期失败（新 DONE 文件被删），修复后通过。
+- 另发现历史 `tenant_id IS NULL` 的 DONE 平台级任务在下载时绕过租户判断：学校管理员能取得签名链接，回归先按预期失败；现要求平台管理员角色同时持有 `PLATFORM_SCOPE`，学校管理员与无该 scope 的平台角色均拒绝。历史平台级任务仍须按真实数据盘点和审计。
+- V30 新增 `lease_token`、`artifact_key`。每次领取生成独立 UUID；RUNNING 的完成/失败/回收须同时匹配状态与租约；每次尝试写独立文件键，只有获胜的 DONE 把实际键落库，下载与过期回收读取该键。旧 DONE 行无 `artifact_key` 时仍按迁移前的键签名，保护既有下载。
+- 上线前必须在真库执行 V29→V30 升级和回滚演练，对旧 DONE 行、旧 RUNNING 行、新旧 worker 交错、对象存储真实签名/删除做集成验证；发布时先停旧导出 worker 并等待在途执行结束，再迁移与启动新版。U30 只有在新版任务都过期、无新版 worker 运行后才可执行，否则新版 DONE 行会丢失产物定位字段。
+- 租约过期后旧 worker 进程彻底崩溃，或文件写出后进程在 CAS 前崩溃，仍可能留下无数据库引用的独立文件。上线前须配置并验证仅针对 `admin-exports/` 的生命周期清理/对账扫描，保留时间须覆盖最大下载有效期、重试与审计窗口；不能盲删数据库仍引用的 DONE 文件。此项未获真实对象存储验收证据，保持 **NO-GO**。
+- 本轮回归先看到旧实现删除新产物的断言失败，修复后定向 worker/仓储测试通过；另覆盖旧租约恢复时新租约仍处于 RUNNING 的 ABA、旧 DONE 文件键回退读取。`cd server-v2; mvn test -DskipITs -q` 退出码 0，Surefire 统计 11 个模块共 1983 tests、0 失败/错误/跳过；`node scripts/v2/check-v2-migrations.mjs` 确认 V1~V30 连续且 30/30 rollback，门禁自测 9/9；改动文件 `git diff --check` 退出码 0。以上均不是 MySQL/S3 实测：`docker info` 仍因 Docker Desktop Linux Engine named pipe 不存在而失败，故尚未运行 Docker-backed 迁移和并发 E2E。
+
+## 14. 2026-09-24 导出状态查询权限与本轮复验
+
+- `AdminQueryService.runExportJob` 虽无生产调用方，仍是公开服务方法；历史平台级导出任务的 `tenant_id IS NULL` 曾绕过权限判断并将 DONE 任务返回给学校管理员。新增 `legacyPlatformExportStatusRequiresPlatformScope` 回归，先观察到“期望抛错、实际返回任务”的失败，再要求平台角色同时持有 `PLATFORM_SCOPE`；学校管理员和缺少该 scope 的平台角色均不能读取历史任务。该路径的判断与 `AdminExportJobWorker.download` 一致，后者已有独立回归。保留服务方法的既有语义，其余行为不变。
+- 修复后运行 `cd server-v2; mvn -q test`，退出码 0；`node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2` 复核 11 个模块、1985 tests、0 failures、0 errors、0 skipped。此命令未启用 `-Pintegration`；不能将其计为真实 MySQL/MQ/对象存储 E2E。
+- 前端执行 `pnpm exec turbo test --force`（8/8 任务，缓存命中 0）、`pnpm exec turbo type-check --force`（9/9，缓存命中 0）、`pnpm build`（3/3）、`pnpm exec turbo lint --force`（5/5），均退出码 0。执行环境的 `pnpm` 命令未在 PATH 中解析，通过已安装的 `pnpm.cmd` 绝对路径执行；lint 脚本部分含 `--fix`，运行前后 `git status --short` 的文件集合未变化。`pnpm build` 的 i18n 子任务命中缓存，不应称所有构建任务均重跑。
+- `node scripts/p0-gate.mjs` 四项通过；`assert-v2-only --strict` 扫描 2527 文件、命中 0；V2 迁移 30/30；路由/契约、API 类型、指标契约和 CI 运行时检查均退出码 0。契约门禁仍容许 8 处动态调用点及 69 处必填响应发射点无法静态判定；门禁通过并不等于接口字段全面验收。
+- `docker info` 当前失败：Docker Desktop Linux Engine 的 named pipe 不存在。Testcontainers、告警实际投递、真实迁移与回滚、对象存储导出并发和 staging 演练均未通过本轮验收。生产 Controller 仍含按状态筛选、媒体直传、部分内容类型、跑腿下单、提现出款、业务日对账等固定 `CAPABILITY_NOT_CONFIGURED` 路径；必须按第 10.4 节逐项实现并验证或从契约与 UI 同步移除。总体保持 **NO-GO**，不得将单元门禁等同于全部功能交付。
+
+## 15. 2026-09-25 历史提现状态筛选与全量测试复验
+
+- 历史提现列表的 `status=REQUESTED/PAID/FAILED` 现在分别映射到结算记录的 `PENDING/SETTLED/(FAILED, REVERSED)`。查询在数据库的 `tenant_id + payer_account_id + kind=WITHDRAWAL` 限制内先按状态过滤，再按结算单 ID 游标分页；没有钱包的用户仍返回空页。详情继续校验本人钱包归属。`APPROVED/REJECTED` 没有对应的审核领域事实，已从 OpenAPI 的 `WithdrawalStatus` 和生成类型中移除；旧取值现在返回 400，不能假装返回正确的筛选结果。
+- 定向回归先观察到旧代码对 `status=PAID` 返回 503；修改后覆盖 PAID/FAILED 的接口映射、FAILED/REVERSED 的 SQL 谓词，以及失败记录之间穿插待处理记录时的跨页结果。`POST /api/v2/withdrawals` 仍然拒绝写入并返回 503；该筛选改动**不代表**出款能力已交付或可以重新开放申请。
+- 管理端和小程序的 `listWithdrawals` 参数已改为引用生成的 `WithdrawalStatus`，不再允许调用端以任意字符串编译通过。两端各有独立 `.typecheck.ts` 断言签名与生成契约完全相同；改动前均观察到期望的类型错误，改动后 `npm.cmd run type-check` 均退出码 0。曾尝试放在 `.d.ts` 中，但 `skipLibCheck` 使负向变异错误地通过，已撤回该无效形式；小程序断言移至被类型检查覆盖的 `config/` 目录，避免误计入运行时覆盖率，移位后再次用负向变异证实会失败。
+- `cd server-v2; mvn -q test` 本轮退出码 0；随后 `node scripts/v2/assert-surefire-ran.mjs --min-tests=1500 --max-skipped=2` 从 11 个模块的 234 份 Surefire 报告统计 1988 tests、0 failures、0 errors、0 skipped。此前定向 Java 测试与 API 契约测试 39/39 通过，契约生成物同步和 `git diff --check` 通过。这些都是代码级验证，本轮没有启用需要真实依赖的 integration profile。
+- `node scripts/v2/check-contract-sync.mjs` 本轮退出码 0，确认契约 119 个操作、91 条路径、后端无缺处理器；但仍有 8 个动态客户端调用点未解析、管理端 `filter` 查询参数缺口 2 项、响应类型未判 4 条以及必填出参发射点无法判定 69 处。8 个未解析点目前均在两端 `client.ts` 的泛型分页封装内；不能把此门禁的通过解释为所有调用和字段已获全量验收。
+- 上线阻断维持原判：Docker-backed E2E、真库迁移/回滚、真实对象存储、支付及通知供应商沙箱、告警实际投递、staging 切换/回滚和存量 `PENDING` 提现逐笔处置仍缺目标环境证据；其他固定 503 能力未逐项关闭。保持 **NO-GO**，不得执行生产切换。
+
+## 16. 2026-09-25 AI 扣费认领与并发恢复复验
+
+- 原因：先扣账本、后插入 `ai_usage_record` 的旧路径在数据库写入失败或结算回执丢失时，会出现真实扣费与用量事实失联；单靠 `business_event_id` 唯一键无法防止这种顺序错误。新增测试先复现该失败，然后调整为先持久化 `PENDING_CHARGE` 认领，再以认领 ID/幂等键调用结算，只有账本确认 `APPLIED` 且认领 CAS 成功才打开模型流。并发测试通过闩锁固定请求交错，证实同键两请求只产生一次账本扣费、一个成功回合及一条助手消息，另一请求返回冲突。
+- V32 增加认领使用的 `wallet_account_id` 和 SHA-256 `request_fingerprint`，存储适配器写入并读回，两者在重试前比对；钱包、提问、模型及 RAG 参数等改变会拒绝复用原扣费结果。历史行没有原请求指纹，不能安全推断其付款钱包，因此旧行用同键重试会拒绝（上线迁移需明确告知客户端以新键重试，并对历史未完成扣费逐笔对账）。余额不足的认领改为 `CHARGE_REJECTED` 终态，同键加款不会意外重新发起旧扣款，新回合须使用新键。V32 回滚会删除这两个字段及新认领的恢复依据，只允许停写并完成对账后执行。
+- 本轮 `mvn -q test` 退出码 0；随后 Surefire 反假绿门禁从 11 模块、234 份报告统计 2007 tests、0 failures、0 errors、0 skipped。通过本机 `C:\Users\Admin\AppData\Roaming\npm\pnpm.cmd` 执行的 `turbo test --force`（8/8）、`turbo type-check --force`（9/9）和 `turbo build --force`（3/3）均退出码 0、缓存命中 0；普通 `turbo` 命令因当前会话 PATH 找不到 pnpm 而无法启动。`check-v2-migrations` 验证 V1..V32 连续、32/32 回滚；`node scripts/p0-gate.mjs` 四项通过；`check-ledger-intact`、`check-contract-sync`、`git diff --check` 退出码均为 0。契约门禁仍容忍 8 处动态调用未解析和 69 处必填出参无法判定。
+- **仍为 NO-GO**：`docker info` 无法连接 Docker Desktop Linux Engine，V32 真 MySQL/Flyway 升级与回滚、真实并发账本、容器 E2E 均未验收；`CHARGED` 但没有 `message_id` 的进程崩溃回合缺少超时追踪与自动回补，`completeTurn` 的多表写入/事件发布缺真实事务集成验证。上线前须实现可持久恢复的回合租约与逾期对账（按认领键查账本实况，确认没有活跃流后退款或补全，保留人工审计），以真库故障注入验证扣费成功后进程退出、消息落库中断、退款回执丢失和多实例竞争；同时完成前节列出的真实供应商、staging 与固定 503 验收。不能以本轮单元测试代替上线验收。

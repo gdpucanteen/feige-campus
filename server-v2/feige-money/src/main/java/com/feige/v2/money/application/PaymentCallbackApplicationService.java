@@ -5,6 +5,7 @@ import java.util.Objects;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.money.domain.payment.PaymentChannel;
 import com.feige.v2.money.port.CallbackSignatureVerifier;
 import com.feige.v2.money.port.PaymentGatewayPort;
@@ -39,6 +40,7 @@ public class PaymentCallbackApplicationService {
     private final CallbackSignatureVerifier verifier;
     private final PaymentApplicationService payments;
     private final Map<String, Long> merchantTenants;
+    private final V2Metrics metrics;
 
     /**
      * @param merchantTenants 商户号 → 租户 ID 的钉扎映射；key 必须是去空白后的商户号
@@ -46,9 +48,17 @@ public class PaymentCallbackApplicationService {
     public PaymentCallbackApplicationService(CallbackSignatureVerifier verifier,
                                              PaymentApplicationService payments,
                                              Map<String, Long> merchantTenants) {
+        this(verifier, payments, merchantTenants, V2Metrics.noop());
+    }
+
+    public PaymentCallbackApplicationService(CallbackSignatureVerifier verifier,
+                                             PaymentApplicationService payments,
+                                             Map<String, Long> merchantTenants,
+                                             V2Metrics metrics) {
         this.verifier = Objects.requireNonNull(verifier, "verifier");
         this.payments = Objects.requireNonNull(payments, "payments");
         this.merchantTenants = Map.copyOf(Objects.requireNonNull(merchantTenants, "merchantTenants"));
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     /**
@@ -63,12 +73,15 @@ public class PaymentCallbackApplicationService {
     public PaymentApplicationService.CallbackResult handlePayNotification(
             CallbackSignatureVerifier.RawCallback raw) {
         Objects.requireNonNull(raw, "raw");
+        metrics.paymentCallbackReceived(raw.channel().name());
         CallbackSignatureVerifier.Translation translated = verifier.verify(raw);
         if (!translated.verified()) {
+            metrics.paymentCallbackSignatureFailure(raw.channel().name());
             throw ErrorCode.PAYMENT_CALLBACK_SIGNATURE_INVALID.of(translated.failureReason());
         }
         Long tenantId = merchantTenants.get(translated.merchantId());
         if (tenantId == null) {
+            metrics.tenantMismatch();
             // 收不到可归属的租户，只能拒收：绝不能按“某个默认租户”入账。
             throw ErrorCode.PAYMENT_CALLBACK_MERCHANT_MISMATCH.of("未登记的商户号，无法归属租户");
         }

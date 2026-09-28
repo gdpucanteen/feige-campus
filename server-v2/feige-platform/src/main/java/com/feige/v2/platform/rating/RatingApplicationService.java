@@ -294,16 +294,20 @@ public final class RatingApplicationService {
                                            String newComment) {
         Objects.requireNonNull(tenant, "tenant");
         require(reason != null && !reason.isBlank(), ErrorCode.VALIDATION_FAILED, "改写必须写明理由");
-        require(newComment != null && !newComment.isBlank(), ErrorCode.VALIDATION_FAILED,
-                "改写后的正文不能为空");
-        require(newComment.length() <= 1000, ErrorCode.VALIDATION_FAILED, "评价正文不得超过 1000 字");
+        if (newComment == null || newComment.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("改写后的正文不能为空");
+        }
+        String validatedComment = newComment;
+        if (validatedComment.length() > 1000) {
+            throw ErrorCode.VALIDATION_FAILED.of("评价正文不得超过 1000 字");
+        }
         CourseRating current = require(ratingId);
         tenant.requireSameTenant(current.tenantId());
         if (!current.countsTowardAggregate()) {
             throw ErrorCode.CONFLICT.of("评价当前 " + current.state()
                     + "，不可改写：隐藏的评价请先恢复，已删除为终态");
         }
-        CourseRating edited = current.withEditedComment(newComment);
+        CourseRating edited = current.withEditedComment(validatedComment);
         if (!ratings.update(edited, current.version())) {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("评价并发变更: " + ratingId);
         }

@@ -59,6 +59,14 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# === 本地临时目录（i18n 脚本输出等） ===
+.tmp-i18n-*/
+
+# === Taro 构建再生成的 app 根产物（源件在 src/，copy 'to' 相对项目根） ===
+apps/mini-program/project.config.json
+apps/mini-program/theme.json
+apps/mini-program/assets/
+
 # === Build ===
 build/
 **/build/

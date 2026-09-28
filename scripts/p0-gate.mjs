@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url'
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url))
 const projectRoot = join(scriptDirectory, '..')
-const serverRoot = join(projectRoot, 'server')
+// V2-only repository: the legacy server/ tree is intentionally absent.
+const serverRoot = join(projectRoot, 'server-v2')
 
 const node = process.execPath
 const maven = process.platform === 'win32' ? 'mvn.cmd' : 'mvn'
@@ -47,7 +48,7 @@ export const DEFAULT_GATES = [
   {
     name: 'Maven compile',
     command: maven,
-    args: ['-s', join(projectRoot, '.mvn-settings-local.xml'), '-pl', 'feige-web', '-am', '-DskipTests', 'compile'],
+    args: ['-s', join(projectRoot, '.mvn-settings-local.xml'), '-pl', 'feige-bootstrap', '-am', '-DskipTests', 'compile'],
     cwd: serverRoot,
   },
 ]

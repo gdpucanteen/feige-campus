@@ -76,6 +76,9 @@ async function handleSwitch(): Promise<void> {
     currentUser.value = await me()
     state.value = 'success'
     Taro.showToast({ title: '已切换学校', icon: 'success' })
+    // 常驻 tab 页（feed/dm-list/profile）的数据还停留在旧租户：reLaunch 重置页面栈，
+    // 让三个 tab 重新挂载拉新校数据，避免返回后短暂展示跨租户内容。
+    void Taro.reLaunch({ url: '/v2/pages/feed/index' }).catch(() => undefined)
   } catch (cause) {
     switchOk.value = false
     feedback.value = cause instanceof V2ApiError

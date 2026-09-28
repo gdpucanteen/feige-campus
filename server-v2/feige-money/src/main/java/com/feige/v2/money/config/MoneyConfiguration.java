@@ -28,6 +28,7 @@ import com.feige.v2.money.port.ReconciliationPort;
 import com.feige.v2.money.port.RefundOrderRepository;
 import com.feige.v2.money.port.SettlementRepository;
 import com.feige.v2.money.port.WalletRepository;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 
@@ -86,11 +87,16 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
      * {@code UnitOfWork.passthrough()} 只属于内存测试台。
      */
     public MoneyServices compose(PortBundle ports, UnitOfWork unitOfWork) {
+        return compose(ports, unitOfWork, V2Metrics.noop());
+    }
+
+    public MoneyServices compose(PortBundle ports, UnitOfWork unitOfWork, V2Metrics metrics) {
         Objects.requireNonNull(ports, "ports");
         Objects.requireNonNull(unitOfWork, "unitOfWork");
+        Objects.requireNonNull(metrics, "metrics");
         MoneyIdGenerator ids = new MoneyIdGenerator(ports.time(), new SecureRandom());
         LedgerApplicationService ledger = new LedgerApplicationService(ports.ledger(), ports.wallets(), ids,
-                ports.time(), policy, unitOfWork);
+                ports.time(), policy, unitOfWork, metrics);
         SettlementApplicationService settlements = new SettlementApplicationService(ports.settlements(), ledger,
                 ports.events(), ports.audit(), unitOfWork, ports.time(), ids);
         WalletApplicationService wallets = new WalletApplicationService(ledger, ports.ledger(), ports.wallets(),
@@ -109,7 +115,7 @@ public record MoneyConfiguration(MoneyPolicy policy, Map<String, Long> merchantT
                 ports.statements(), ports.orders(), ports.jobs(), ports.audit(), policy, unitOfWork, ports.time(),
                 ids);
         PaymentCallbackApplicationService callbacks = new PaymentCallbackApplicationService(ports.verifier(),
-                payments, merchantTenants);
+                payments, merchantTenants, metrics);
         return new MoneyServices(ledger, payments, refunds, wallets, settlements, reconciliations, callbacks,
                 statements);
     }

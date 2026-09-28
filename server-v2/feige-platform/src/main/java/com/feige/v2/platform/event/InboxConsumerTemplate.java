@@ -92,7 +92,7 @@ public final class InboxConsumerTemplate {
             attemptsAtLoad = event.attempts();
         } else {
             attemptsAtLoad = 0;
-            event = InboxEvent.received(envelope.eventId(), consumerGroup, payloadHash,
+            event = InboxEvent.received(envelope.eventId(), consumerGroup, envelope.eventType(), payloadHash,
                     envelope.aggregateType(), envelope.aggregateId());
             if (!inbox.insertIfAbsent(event)) {
                 // 并发投递：另一个消费者已登记，本条按重复处理

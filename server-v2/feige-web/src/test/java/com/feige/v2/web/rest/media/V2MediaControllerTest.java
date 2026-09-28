@@ -16,6 +16,7 @@ import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.platform.media.MediaApplicationService;
+import com.feige.v2.platform.media.MediaObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -132,16 +133,53 @@ class V2MediaControllerTest {
 
     @Test
     @DisplayName("登记媒体：合法契约请求也诚实 503，且不回一个假的 uploadUrl")
-    void createMediaRefusesHonestly() throws Exception {
+    void createMediaReturnsUploadSlot() throws Exception {
+        when(media.prepareUpload(any(), any())).thenReturn(new MediaApplicationService.UploadPreparation(
+                V2MediaEndpointHarness.MEDIA, "image/jpeg", 2048L, V2MediaEndpointHarness.SHA256,
+                V2MediaEndpointHarness.signedUrl(), MediaObject.PENDING_UPLOAD, true));
+        when(media.require(V2MediaEndpointHarness.MEDIA)).thenReturn(V2MediaEndpointHarness.pendingUpload());
+
         mvc.perform(post("/api/v2/media").header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", "media-20260301-0001").contentType("application/json")
                         .content(V2MediaEndpointHarness.validCreateBody()))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"))
-                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(V2MediaEndpointHarness.MEDIA.value()))
+                .andExpect(jsonPath("$.state").value("PENDING_UPLOAD"))
+                .andExpect(jsonPath("$.uploadUrl").value(V2MediaEndpointHarness.SIGNED_URL))
+                .andExpect(jsonPath("$.uploadExpiresAt").value(V2MediaEndpointHarness.ISO_URL_EXPIRES))
+                .andExpect(jsonPath("$.aclVersion").doesNotExist())
+                .andExpect(jsonPath("$.signature").doesNotExist());
+
+        verify(media).prepareUpload(any(), any());
+        verify(media).require(V2MediaEndpointHarness.MEDIA);
+    }
+
+    @Test
+    @DisplayName("完成媒体上传：服务层复核对象后返回媒体状态")
+    void completeMediaReturnsVerifiedState() throws Exception {
+        when(media.require(V2MediaEndpointHarness.MEDIA)).thenReturn(V2MediaEndpointHarness.mediaObject(
+                V2MediaEndpointHarness.TENANT_A));
+
+        mvc.perform(post("/api/v2/media/{id}/complete", V2MediaEndpointHarness.MEDIA.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2MediaEndpointHarness.MEDIA.value()))
+                .andExpect(jsonPath("$.state").value("AVAILABLE"))
+                .andExpect(jsonPath("$.moderationVerdict").value("PASS"))
                 .andExpect(jsonPath("$.uploadUrl").doesNotExist());
 
-        verify(media, never()).require(any());
+        verify(media).completeUpload(any(), eq(V2MediaEndpointHarness.MEDIA));
+    }
+
+    @Test
+    @DisplayName("完成媒体上传：非法媒体 ID 在进入服务层前返回 400")
+    void completeMediaRejectsMalformedId() throws Exception {
+        mvc.perform(post("/api/v2/media/{id}/complete", "not-a-uuid")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verify(media, never()).completeUpload(any(), any());
     }
 
     @Test

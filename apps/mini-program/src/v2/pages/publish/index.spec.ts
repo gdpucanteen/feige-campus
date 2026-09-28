@@ -1,12 +1,13 @@
 /**
- * V2 发帖页用例：草稿保留/恢复闭环 + 学生认证家族错误文案 + 本地校验。
+ * V2 发帖页用例：草稿保留/恢复闭环 + 学生认证家族错误文案 + 本地校验 +
+ * 图片类型真实上传（chooseImage → uploadMediaFile(CONTENT_IMAGE) → mediaIds 进 createContent）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
 
-const { taro, contentApi } = vi.hoisted(() => ({
+const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -14,12 +15,15 @@ const { taro, contentApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    chooseImage: vi.fn(),
   },
   contentApi: { createContent: vi.fn() },
+  mediaApi: { uploadMediaFile: vi.fn() },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/content', () => contentApi)
+vi.mock('../../services/api/media', () => mediaApi)
 
 const DRAFT_KEY = 'v2_publish_draft_v2'
 
@@ -45,6 +49,14 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
   return wrapper
 }
 
+interface PublishMediaItem {
+  key: string
+  filePath: string
+  status: 'uploading' | 'done' | 'failed'
+  mediaId?: string
+  errorText?: string
+}
+
 interface PublishVm {
   state: string
   errorText: string
@@ -52,7 +64,15 @@ interface PublishVm {
   draftRestored: boolean
   form: { kind: string; title: string; body: string; anonymous: boolean }
   published: { id: string } | null
+  mediaItems: PublishMediaItem[]
+  mediaUploading: boolean
+  MAX_MEDIA_COUNT: number
+  choosePublishImages: () => void
+  retryMediaItem: (key: string) => Promise<void>
+  removeMediaItem: (key: string) => void
+  selectKind: (kind: string) => void
   handlePublish: () => Promise<void>
+  restoreDraft: () => void
 }
 
 beforeEach(() => {
@@ -135,6 +155,127 @@ describe('v2 发帖页', () => {
     vm.form.kind = 'QUESTION'
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.v2-publish__input').attributes('maxlength')).toBe('120')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发帖页 · 图片类型真实上传', () => {
+  it('PHOTO 类型选图 → 逐张 uploadMediaFile(purpose=CONTENT_IMAGE)，成功收集 mediaId 并随 createContent 提交', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.selectKind('PHOTO')
+    await wrapper.vm.$nextTick()
+
+    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
+      success({ tempFilePaths: ['tmp://a.jpg', 'tmp://b.png'] })
+    })
+    mediaApi.uploadMediaFile
+      .mockResolvedValueOnce({ id: 'md-1' })
+      .mockResolvedValueOnce({ id: 'md-2' })
+    vm.choosePublishImages()
+    await flushPromises()
+
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledTimes(2)
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledWith({ filePath: 'tmp://a.jpg', purpose: 'CONTENT_IMAGE' })
+    expect(vm.mediaItems.map((item) => item.status)).toEqual(['done', 'done'])
+    expect(vm.mediaItems.map((item) => item.mediaId)).toEqual(['md-1', 'md-2'])
+
+    vm.form.body = '带图正文'
+    contentApi.createContent.mockResolvedValue({ id: 'ct-photo', kind: 'PHOTO', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    expect(contentApi.createContent.mock.calls[0][0]).toMatchObject({ kind: 'PHOTO', mediaIds: ['md-1', 'md-2'] })
+    wrapper.unmount()
+  })
+
+  it('上传失败 → failed + 如实错误，发布被本地拦截；重试成功后放行，仍失败可移除后发布', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.selectKind('PHOTO')
+
+    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
+      success({ tempFilePaths: ['tmp://bad.jpg'] })
+    })
+    mediaApi.uploadMediaFile.mockRejectedValue(new Error('直传失败（HTTP 500），请重试'))
+    vm.choosePublishImages()
+    await flushPromises()
+    expect(vm.mediaItems[0]?.status).toBe('failed')
+    // 普通 Error（非契约信封）走 errorTextOf 保守兜底文案
+    expect(vm.mediaItems[0]?.errorText).toBe('图片上传失败，请重试')
+
+    vm.form.body = '图片类型正文'
+    await vm.handlePublish()
+    expect(vm.state).toBe('empty')
+    expect(vm.validationText).toBe('有图片未上传成功，请重试或移除后再发布')
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+
+    // 重试成功 → 放行发布
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-fix' })
+    await vm.retryMediaItem(vm.mediaItems[0]?.key ?? '')
+    await flushPromises()
+    expect(vm.mediaItems[0]?.status).toBe('done')
+
+    // 再验证"移除后发布不带 mediaIds"：清空成功图后按纯文字发
+    vm.removeMediaItem(vm.mediaItems[0]?.key ?? '')
+    contentApi.createContent.mockResolvedValue({ id: 'ct-text', kind: 'PHOTO', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    expect(contentApi.createContent.mock.calls[0][0]).not.toHaveProperty('mediaIds')
+    wrapper.unmount()
+  })
+
+  it('仍在上传时发布被拦截；契约上限 9 张（chooseImage count 收敛，超限不再入列）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.selectKind('PHOTO')
+    expect(vm.MAX_MEDIA_COUNT).toBe(9)
+
+    // 挂起上传：uploadMediaFile 不 resolve
+    let resolveUpload: (value: { id: string }) => void = () => undefined
+    mediaApi.uploadMediaFile.mockImplementation(() => new Promise((resolve) => { resolveUpload = resolve }))
+    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
+      success({ tempFilePaths: ['tmp://slow.jpg'] })
+    })
+    vm.choosePublishImages()
+    await flushPromises()
+    expect(vm.mediaUploading).toBe(true)
+
+    vm.form.body = '上传中就要发'
+    await vm.handlePublish()
+    expect(vm.validationText).toBe('图片上传中，请稍候再发布')
+    expect(contentApi.createContent).not.toHaveBeenCalled()
+
+    resolveUpload({ id: 'md-slow' })
+    await flushPromises()
+    expect(vm.mediaUploading).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('非图片类型（POST/QUESTION）不出现媒体区，发布不带 mediaIds；切走 PHOTO 即清空未发布图片', async () => {
+    taro.chooseImage.mockImplementation(({ success }: { success: (result: { tempFilePaths: string[] }) => void }) => {
+      success({ tempFilePaths: ['tmp://c.jpg'] })
+    })
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-3' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+
+    vm.selectKind('PHOTO')
+    vm.choosePublishImages()
+    await flushPromises()
+    expect(vm.mediaItems).toHaveLength(1)
+
+    vm.selectKind('POST')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.v2-publish__media').exists()).toBe(false)
+    expect(vm.mediaItems).toHaveLength(0)
+
+    vm.form.body = '纯文字'
+    contentApi.createContent.mockResolvedValue({ id: 'ct-post', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-28T08:00:00Z' })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(contentApi.createContent.mock.calls[0][0]).not.toHaveProperty('mediaIds')
     wrapper.unmount()
   })
 })

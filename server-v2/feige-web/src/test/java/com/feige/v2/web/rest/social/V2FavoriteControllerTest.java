@@ -2,6 +2,7 @@ package com.feige.v2.web.rest.social;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -27,6 +28,7 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.social.application.FavoriteApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
 import com.feige.v2.social.domain.FavoriteFolder;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.domain.ReactionTargetType;
 
 /**
@@ -250,6 +252,9 @@ class V2FavoriteControllerTest {
                         .content("{\"targetType\":\"CONTENT\",\"targetId\":\"" + TARGET_ID.value() + "\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+        mvc.perform(get("/api/v2/favorites/folders/{id}/items", FOLDER_ID.value()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         verifyNoInteractions(favorites);
     }
 
@@ -278,6 +283,81 @@ class V2FavoriteControllerTest {
                         .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
                         .content("{\"targetType\":\"CONTENT\",\"targetId\":\"" + TARGET_ID.value() + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(favorites);
+    }
+
+    // ------------------------------------------------------------------ GET 条目列表
+
+    @Test
+    @DisplayName("GET /folders/{id}/items：条目游标分页（items/nextCursor/hasMore），游标与 limit 原样进用例")
+    void listsFolderItems() throws Exception {
+        when(favorites.items(any(), any(), any(), anyInt())).thenReturn(new CursorPage<>(
+                List.of(new FavoriteApplicationService.FavoriteItemView(ITEM_ID, FOLDER_ID,
+                        ReactionTargetType.CONTENT, TARGET_ID, V2SocialEndpointHarness.T0, false),
+                        new FavoriteApplicationService.FavoriteItemView(PublicId.random(), FOLDER_ID,
+                                ReactionTargetType.COMMENT, PublicId.random(),
+                                V2SocialEndpointHarness.T0.plusSeconds(60), false)),
+                null, false));
+
+        mvc.perform(get("/api/v2/favorites/folders/{id}/items", FOLDER_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(ITEM_ID.value()))
+                .andExpect(jsonPath("$.items[0].id").isString())
+                .andExpect(jsonPath("$.items[0].folderId").value(FOLDER_ID.value()))
+                .andExpect(jsonPath("$.items[0].targetType").value("CONTENT"))
+                .andExpect(jsonPath("$.items[0].targetId").value(TARGET_ID.value()))
+                .andExpect(jsonPath("$.items[0].createdAt").value("2026-03-01T00:00:00Z"))
+                .andExpect(jsonPath("$.items[1].targetType").value("COMMENT"))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist())
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ViewerAccess> viewer = ArgumentCaptor.forClass(ViewerAccess.class);
+        verify(favorites).items(viewer.capture(), org.mockito.ArgumentMatchers.eq(FOLDER_ID),
+                org.mockito.ArgumentMatchers.eq((String) null), org.mockito.ArgumentMatchers.eq(20));
+        assertThat(viewer.getValue().actorId()).isEqualTo(V2SocialEndpointHarness.STUDENT);
+        assertThat(viewer.getValue().activeTenantId()).isEqualTo(V2SocialEndpointHarness.TENANT_A);
+    }
+
+    @Test
+    @DisplayName("GET /folders/{id}/items：翻页游标继续传给用例，hasMore=true 带出 nextCursor")
+    void listsFolderItemsWithCursor() throws Exception {
+        when(favorites.items(any(), any(), any(), anyInt())).thenReturn(new CursorPage<>(
+                List.of(new FavoriteApplicationService.FavoriteItemView(ITEM_ID, FOLDER_ID,
+                        ReactionTargetType.CONTENT, TARGET_ID, V2SocialEndpointHarness.T0, false)),
+                ITEM_ID.value(), true));
+
+        mvc.perform(get("/api/v2/favorites/folders/{id}/items", FOLDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .param("cursor", ITEM_ID.value()).param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.nextCursor").value(ITEM_ID.value()))
+                .andExpect(jsonPath("$.hasMore").value(true));
+
+        verify(favorites).items(any(), any(), org.mockito.ArgumentMatchers.eq(ITEM_ID.value()),
+                org.mockito.ArgumentMatchers.eq(1));
+    }
+
+    @Test
+    @DisplayName("GET /folders/{id}/items：他人（含不存在）的夹子按领域口径 404，不确认存在性")
+    void foreignFolderItemsAreNotFound() throws Exception {
+        when(favorites.items(any(), any(), any(), anyInt()))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("收藏夹不存在"));
+
+        mvc.perform(get("/api/v2/favorites/folders/{id}/items", FOLDER_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("GET /folders/{id}/items：路径 ID 非 UUIDv7 → 400，不进领域")
+    void itemsRejectMalformedFolderId() throws Exception {
+        mvc.perform(get("/api/v2/favorites/folders/{id}/items", "00000000-0000-0000-0000-000000000000")
+                        .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(favorites);

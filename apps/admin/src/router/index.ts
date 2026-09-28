@@ -35,6 +35,18 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '会话/登录', icon: 'Key' },
       },
       {
+        path: 'dashboard',
+        name: 'V2Dashboard',
+        component: () => import('@/v2/views/dashboard/index.vue'),
+        meta: { title: '数据看板(V2)', icon: 'DataAnalysis' },
+      },
+      {
+        path: 'security',
+        name: 'V2Security',
+        component: () => import('@/v2/views/security/index.vue'),
+        meta: { title: '账号安全(V2)', icon: 'Lock' },
+      },
+      {
         path: 'users',
         name: 'V2Users',
         component: () => import('@/v2/views/users/index.vue'),
@@ -63,6 +75,18 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2Pages',
         component: () => import('@/v2/views/page-release/index.vue'),
         meta: { title: '页面发布(V2)', icon: 'Files' },
+      },
+      {
+        path: 'editor',
+        name: 'V2PageEditor',
+        component: () => import('@/v2/views/page-editor/index.vue'),
+        meta: { title: 'Page Editor (V2)', icon: 'EditPen' },
+      },
+      {
+        path: 'ai',
+        name: 'V2Ai',
+        component: () => import('@/v2/views/ai/index.vue'),
+        meta: { title: 'AI (V2)', icon: 'MagicStick' },
       },
       {
         path: 'announcements',
@@ -105,6 +129,12 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2AuditLogs',
         component: () => import('@/v2/views/audit-logs/index.vue'),
         meta: { title: '操作审计(V2)', icon: 'Tickets' },
+      },
+      {
+        path: 'access-policy',
+        name: 'V2AccessPolicy',
+        component: () => import('@/v2/views/access-policy/index.vue'),
+        meta: { title: '访问策略(V2)', icon: 'OfficeBuilding' },
       },
     ],
   },

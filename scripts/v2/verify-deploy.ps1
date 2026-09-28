@@ -13,6 +13,9 @@
     强制跳过 docker compose config（离线或本机无 docker CLI 时）
 .PARAMETER SkipKubectl
     强制跳过 kubectl kustomize
+.PARAMETER Strict
+    对生产配置启用 fail-closed 校验。production 环境默认启用；任何未替换占位符、
+    空回调 CIDR 或空可信代理范围都会失败。
 .EXAMPLE
     powershell -File scripts/v2/verify-deploy.ps1 -Environment staging
 #>
@@ -22,7 +25,8 @@ param(
     [string] $Environment = 'staging',
     [string] $Root = '',
     [switch] $SkipDocker,
-    [switch] $SkipKubectl
+    [switch] $SkipKubectl,
+    [switch] $Strict
 )
 
 Set-StrictMode -Version 2.0
@@ -35,6 +39,10 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
     # 脚本位于 scripts/v2/，仓库根 = 上两级
     $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 }
+
+# 生产环境不能以默认值运行。保留开关是为了让 CI 对 staging 的静态检查可以
+# 单独复用脚本，但 production 永远自动进入严格模式。
+if ($Environment -eq 'production') { $Strict = $true }
 
 $composeFile = Join-Path $Root 'docker-v2\docker-compose.yml'
 $k8sOverlay  = Join-Path $Root ('k8s-v2\overlays\' + $Environment)
@@ -81,6 +89,33 @@ function Get-TextOrDefault {
     return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
 }
 
+function Test-ProductionEnvironmentValues {
+    if (-not $Strict) { return }
+    # 这些值由 KMS/ExternalSecret 注入进进程环境；示例文件和 Compose 默认值
+    # 不能作为生产凭据。保留最小但完整的启动阻断集合，渠道开关本身仍由应用配置校验。
+    $required = @(
+        'MYSQL_ROOT_PASSWORD', 'FEIGE_APP_PASSWORD', 'REDIS_PASSWORD', 'RABBITMQ_PASSWORD',
+        'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'PHONE_HMAC_SECRET', 'RSA_PRIVATE_KEY',
+        'SCHOOL_ENCRYPT_AES_KEY', 'WECHAT_APP_ID', 'WECHAT_APP_SECRET', 'WECHAT_MCH_ID',
+        'WECHAT_API_V3_KEY', 'WECHAT_MCH_SERIAL_NO', 'TIANQUE_MERCHANT_KEY',
+        'PAYMENT_CALLBACK_URL', 'PAYMENT_CALLBACK_REFUND_URL', 'PAYMENT_CALLBACK_TRANSFER_URL',
+        'PAYMENT_CALLBACK_IP_WHITELIST', 'TRUSTED_PROXY_PREFIXES', 'GRAFANA_ADMIN_PASSWORD',
+        'OBJECT_STORAGE_URI', 'OBJECT_STORAGE_ACCESS_KEY', 'OBJECT_STORAGE_SECRET_KEY'
+    )
+    $missing = @()
+    foreach ($name in $required) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ([string]::IsNullOrWhiteSpace($value) -or $value -match '^(REPLACE_ME|CHANGE_ME|__FROM_KMS__)') {
+            $missing += $name
+        }
+    }
+    if ($missing.Count -eq 0) {
+        Add-Check '生产环境变量注入' 'PASS' ("{0} 个必需值已由进程环境注入" -f $required.Count)
+    } else {
+        Add-Check '生产环境变量注入' 'FAIL' ("缺失或仍为占位符: {0}" -f ($missing -join ', '))
+    }
+}
+
 Write-Host '=========================================='
 Write-Host ("  V2 部署清单校验  环境: {0}" -f $Environment)
 Write-Host ("  仓库根: {0}" -f $Root)
@@ -98,6 +133,8 @@ if ($script:Failed -gt 0) {
     Write-Host '关键路径缺失，终止后续校验。'
     exit 1
 }
+
+Test-ProductionEnvironmentValues
 
 # ---------------------------------------------------------------- 1. compose 渲染
 $composeText = ''
@@ -185,6 +222,7 @@ if ($composeText -match 'x-single-active-consumer' -or (Get-TextOrDefault (Join-
 
 # ---------------------------------------------------------------- 2. k8s 渲染
 $k8sText = ''
+$staticOverlayText = ''
 if (-not $SkipKubectl -and (Test-CommandExists 'kubectl')) {
     $render = Invoke-Capture 'kubectl' @('kustomize', $k8sOverlay)
     if ($render.Code -eq 0) {
@@ -195,10 +233,17 @@ if (-not $SkipKubectl -and (Test-CommandExists 'kubectl')) {
     }
 } else {
     Add-Check 'kubectl kustomize' 'SKIP' '本机无 kubectl 或被 -SkipKubectl 关闭，改用静态检查'
-    # 静态兜底只拼接会被真正 apply 的清单：secret 模板不在 resources 里，不能参与渲染结果检查
-    foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $Root 'k8s-v2') -Recurse -Include '*.yaml','*.yml' -File)) {
+    # 静态兜底只拼接当前环境真正会被 apply 的清单（base + selected overlay）。
+    # 不能把 staging/production 两套 overlay 混在一起，否则副本数、镜像和配置
+    # 会互相污染，离线门禁就不再代表目标环境。
+    $staticManifestDirs = @((Join-Path $Root 'k8s-v2\base'), $k8sOverlay)
+    foreach ($dir in $staticManifestDirs) {
+      foreach ($f in (Get-ChildItem -LiteralPath $dir -Recurse -Include '*.yaml','*.yml' -File)) {
         if ($f.Name -match 'secret') { continue }
-        $k8sText += (Get-TextOrDefault $f.FullName) + "`r`n"
+        $fileText = (Get-TextOrDefault $f.FullName)
+        $k8sText += $fileText + "`r`n"
+        if ($dir -eq $k8sOverlay) { $staticOverlayText += $fileText + "`r`n" }
+      }
     }
 }
 
@@ -215,7 +260,12 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
     # 副本数：必须 >1（单副本不满足"无状态多副本部署"）
     $expectedReplicas = 2
     if ($Environment -eq 'production') { $expectedReplicas = 4 }
-    $replicaMatches = [regex]::Matches($k8sText, '(?m)^\s+replicas:\s*(\d+)')
+    # In static mode, overlay patches are the authoritative value after Kustomize's
+    # merge; using the minimum across base + patch would falsely reject production
+    # because base intentionally carries a lower development-safe default.
+    $replicaSource = $k8sText
+    if (-not [string]::IsNullOrWhiteSpace($staticOverlayText)) { $replicaSource = $staticOverlayText }
+    $replicaMatches = [regex]::Matches($replicaSource, '(?m)^\s+replicas:\s*(\d+)')
     $minReplicas = 0
     foreach ($m in $replicaMatches) {
         $v = [int] $m.Groups[1].Value
@@ -258,11 +308,31 @@ if (-not [string]::IsNullOrWhiteSpace($k8sText)) {
     } else {
         Add-Check 'k8s 渲染产物不含凭据值' 'PASS' '凭据只经集群内 Secret 注入'
     }
-    $unreplaced = [regex]::Matches($k8sText, 'REPLACE_ME_[A-Z_]+')
+    $unreplaced = [regex]::Matches($k8sText, '(?:REPLACE_ME_[A-Z_]+|CHANGE_ME|__FROM_KMS__)')
     if ($unreplaced.Count -gt 0) {
-        Add-Check 'k8s 非敏感占位待替换' 'SKIP' ("{0} 处 REPLACE_ME_*（TRUSTED_PROXY_PREFIXES / PAYMENT_CALLBACK_IP_WHITELIST 等）部署前必须按环境改掉" -f $unreplaced.Count)
+        $placeholderStatus = if ($Strict) { 'FAIL' } else { 'SKIP' }
+        Add-Check 'k8s 非敏感占位待替换' $placeholderStatus ("{0} 处生产占位符（TRUSTED_PROXY_PREFIXES / PAYMENT_CALLBACK_IP_WHITELIST / Secret-KMS 等）必须在部署前替换" -f $unreplaced.Count)
     } else {
         Add-Check 'k8s 非敏感占位待替换' 'PASS' '无未替换占位'
+    }
+    if ($Strict) {
+        # 离线模式下 overlay 是最终值的权威来源；不能读到 base 的默认值后
+        # 把 production overlay 里的占位符误判成已配置。
+        $effectiveConfigText = if (-not [string]::IsNullOrWhiteSpace($staticOverlayText)) { $staticOverlayText } else { $k8sText }
+        $proxyValues = @([regex]::Matches($effectiveConfigText, '(?m)^\s*TRUSTED_PROXY_PREFIXES:\s*["'']?([^"'']*)') | ForEach-Object { $_.Groups[1].Value.Trim() })
+        $callbackValues = @([regex]::Matches($effectiveConfigText, '(?m)^\s*PAYMENT_CALLBACK_IP_WHITELIST:\s*["'']?([^"'']*)') | ForEach-Object { $_.Groups[1].Value.Trim() })
+        $proxyValue = if ($proxyValues.Count -gt 0) { $proxyValues[-1] } else { '' }
+        $callbackValue = if ($callbackValues.Count -gt 0) { $callbackValues[-1] } else { '' }
+        if ([string]::IsNullOrWhiteSpace($proxyValue) -or $proxyValue -match '^(REPLACE_ME|CHANGE_ME|__FROM_KMS__)') {
+            Add-Check '生产可信代理范围' 'FAIL' 'TRUSTED_PROXY_PREFIXES 缺失或仍为占位符'
+        } else {
+            Add-Check '生产可信代理范围' 'PASS' 'TRUSTED_PROXY_PREFIXES 已注入'
+        }
+        if ([string]::IsNullOrWhiteSpace($callbackValue) -or $callbackValue -match '^(REPLACE_ME|CHANGE_ME|__FROM_KMS__)') {
+            Add-Check '生产支付回调 CIDR' 'FAIL' 'PAYMENT_CALLBACK_IP_WHITELIST 缺失或仍为占位符'
+        } else {
+            Add-Check '生产支付回调 CIDR' 'PASS' 'PAYMENT_CALLBACK_IP_WHITELIST 已注入'
+        }
     }
     # env 里不得出现 name: *PASSWORD|SECRET|KEY|TOKEN|DSN + value: 的字面量
     $literalEnv = [regex]::Matches($k8sText, "(?mi)^\s*-\s*name:\s*[A-Z0-9_]*(PASSWORD|SECRET|KEY|TOKEN|DSN)\s*\r?\n\s*value:")
@@ -301,8 +371,15 @@ if ([string]::IsNullOrWhiteSpace($secretText)) {
 
 # ---------------------------------------------------------------- 4. 队列契约（EventKind <-> definitions.json）
 $categoryText = Get-TextOrDefault $eventKind
-if ($categoryText -match 'public enum Category\s*\{\s*([A-Z, \r\n\t]+?)\}') {
-    $categories = ($matches[1] -split '[,\s]+' | Where-Object { $_ -match '^[A-Z]+$' } | ForEach-Object { $_.ToLowerInvariant() })
+# Enum constants may be comma-separated with a trailing semicolon and comments between
+# entries. Parse the body first, strip comments, then extract identifier-shaped constants.
+if ($categoryText -match '(?s)public\s+enum\s+Category\s*\{(.*?)\}') {
+    $categoryBody = $matches[1]
+    $categoryBody = [regex]::Replace($categoryBody, '(?s)/\*.*?\*/', '')
+    $categoryBody = [regex]::Replace($categoryBody, '(?m)//.*$', '')
+    $constantList = ($categoryBody -split ';', 2)[0]
+    $categories = @([regex]::Matches($constantList, '\b[A-Z][A-Z0-9_]*\b') |
+        ForEach-Object { $_.Value.ToLowerInvariant() } | Select-Object -Unique)
     $definitions = Get-TextOrDefault (Join-Path $Root 'docker-v2\rabbitmq\definitions.json')
     $missing = @()
     foreach ($c in $categories) {
@@ -331,8 +408,14 @@ foreach ($dir in @((Join-Path $Root 'docker-v2'), (Join-Path $Root 'k8s-v2'))) {
 $hits = @()
 foreach ($f in $scannedFiles) {
     $text = Get-TextOrDefault $f.FullName
+    # Comments are documentation, not deployed values. Prometheus's documented
+    # /api/v1/* endpoints must not be confused with retired application routes.
+    $scanText = (($text -split "`r?`n") | ForEach-Object {
+        if ($_ -match '^\s*#') { return '' }
+        return ($_ -replace '\s+#.*$', '')
+    }) -join "`n"
     foreach ($token in $forbidden) {
-        if ($text -match [regex]::Escape($token)) {
+        if ($scanText -match [regex]::Escape($token)) {
             $hits += ("{0} :: {1}" -f $f.FullName.Substring($Root.Length + 1), $token)
         }
     }

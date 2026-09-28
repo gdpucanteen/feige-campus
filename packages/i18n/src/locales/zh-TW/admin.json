@@ -674,6 +674,26 @@
     "reportActionApprove": "通過",
     "reportActionReject": "駁回",
     "v2": {
+      "ai": {
+        "title": "AI 助理",
+        "newConversation": "新增對話",
+        "empty": "尚無訊息",
+        "user": "我",
+        "assistant": "AI 助理",
+        "stopped": "已停止生成",
+        "streaming": "正在生成",
+        "placeholder": "輸入問題",
+        "rag": "使用知識庫",
+        "retry": "重試",
+        "stop": "停止生成",
+        "send": "傳送",
+        "capability": "AI 服務尚未設定",
+        "auth": "登入已失效，請重新登入",
+        "access": "沒有使用 AI 服務的權限",
+        "rate": "請求過於頻繁，請稍後再試",
+        "failed": "生成失敗，請重試",
+        "network": "網路連線中斷，請重試"
+      },
       "common": {
         "refresh": "重新整理",
         "loading": "載入中…",

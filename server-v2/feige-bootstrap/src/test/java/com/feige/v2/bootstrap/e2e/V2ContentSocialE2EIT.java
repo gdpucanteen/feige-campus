@@ -232,14 +232,48 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     }
 
     @Test
-    @DisplayName("检索当前诚实降级：ES 未接入即显式 503，绝不返回空列表冒充\"搜不到\"")
-    void searchIsHonestAboutMissingEngine() {
-        Session session = registerAndLogin(SCHOOL_A);
-        Response response = session.get("/api/v2/search/contents?q=" + randomHex(4));
-        assertThat(response.status()).as("平台侧 search_mirror 尚未接入交付层，见 HANDOFF §17.3 与 W8 登记")
-                .isEqualTo(503);
-        assertThat(response.code()).isEqualTo("CAPABILITY_NOT_CONFIGURED");
-        assertThat(response.body().path("retryable").asBoolean()).isFalse();
+    @DisplayName("检索读侧降级：ES 未接入时召回必须落到 MySQL 镜像——审核通过的内容要能被搜到，绝不空列表冒充\"搜不到\"")
+    void searchFallsBackToMySqlMirrorWhenEngineAbsent() {
+        Session author = registerAndLogin(SCHOOL_A);
+        Session admin = registerAndLoginAdmin(SCHOOL_A);
+        String keyword = randomHex(6);
+        // POST 类型必须过审才 PUBLISHED/可索引：走完整"发布→管理员批准"链，
+        // 与线上一致；直接拿 UNDER_REVIEW 的帖子搜不到是契约内正确行为，不是缺陷。
+        String contentId = publishApprovedText(author, admin, "镜像检索可达性探测 " + keyword);
+
+        // 镜像行由 search.indexUpsert 事件消费落库（本台架 transport=memory），事件在途时按
+        // deadline 轮询收敛；底线与旧"显式 503"断言同一来源——平台侧 search_mirror 未接入交付层
+        // 时这里会以 200+空列表说谎（HANDOFF §17.3 的 W8 缺口），现在镜像已接线，就必须召回。
+        long deadline = System.currentTimeMillis() + 5_000L;
+        Response hit = null;
+        while (System.currentTimeMillis() < deadline) {
+            Response page = author.get("/api/v2/search/contents?q=" + keyword);
+            assertThat(page.status())
+                    .as("镜像检索是一等部署形态：ES 未配置读侧显式降级到 MySQL 镜像，契约就是 200")
+                    .isEqualTo(200);
+            if (page.body().path("items").size() > 0) {
+                hit = page;
+                break;
+            }
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("镜像检索轮询被中断", interrupted);
+            }
+        }
+        if (hit == null) {
+            Integer mirrorRows = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM search_document_content WHERE content_id = ?",
+                    Integer.class, com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(contentId)));
+            Integer outboxEvents = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM outbox_event WHERE aggregate_id = ? AND event_type = 'search.indexUpsert'",
+                    Integer.class, contentId);
+            throw new IllegalStateException("镜像检索 5s 内未召回刚发布的内容：mirror 行数=" + mirrorRows
+                    + "，outbox search.indexUpsert 事件数=" + outboxEvents
+                    + "（两者皆 0=写路径 emitSearchUpsert 根本没执行；mirror=0 而 outbox>0=写入被吞/落到别处）");
+        }
+        assertThat(hit.body().path("items").get(0).path("id").asText()).isEqualTo(contentId);
     }
 
     @Test

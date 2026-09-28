@@ -274,6 +274,17 @@ public class WalletApplicationService {
         return record;
     }
 
+    /** 用户可见的提现详情必须同时属于本租户及本人的钱包账户。 */
+    public SettlementRecord findWithdrawalForOwner(long tenantId, PublicId ownerId, PublicId withdrawalId) {
+        Objects.requireNonNull(ownerId, "ownerId");
+        SettlementRecord record = findWithdrawalForTenant(tenantId, withdrawalId);
+        PublicId accountId = findWalletAccount(tenantId, ownerId).map(LedgerAccount::accountId).orElse(null);
+        if (!record.payerAccountId().equals(accountId)) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("提现单不存在: " + withdrawalId);
+        }
+        return record;
+    }
+
     /**
      * {@code GET /withdrawals}：我的提现单（游标翻页）。
      *
@@ -283,13 +294,19 @@ public class WalletApplicationService {
      */
     public CursorPage<SettlementRecord> listWithdrawals(long tenantId, PublicId ownerId, String cursor,
                                                         int pageSize) {
+        return listWithdrawals(tenantId, ownerId, cursor, pageSize, Set.of());
+    }
+
+    public CursorPage<SettlementRecord> listWithdrawals(long tenantId, PublicId ownerId, String cursor,
+                                                        int pageSize, Set<SettlementRecord.State> states) {
         Objects.requireNonNull(ownerId, "ownerId");
+        Objects.requireNonNull(states, "states");
         int size = MoneyPage.requireSize(pageSize, "提现单");
         PublicId walletAccountId = findWalletAccount(tenantId, ownerId).map(LedgerAccount::accountId).orElse(null);
         if (walletAccountId == null) {
             return CursorPage.empty();
         }
-        return settlements.findWithdrawalsByPayerAccount(tenantId, walletAccountId, cursor, size);
+        return settlements.findWithdrawalsByPayerAccount(tenantId, walletAccountId, cursor, size, states);
     }
 
     /**

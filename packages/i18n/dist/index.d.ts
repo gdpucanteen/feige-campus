@@ -18,11 +18,8 @@ export declare function loadAllModules(locale: AppLocale): Promise<void>;
  * 加载当前 locale 的全部模块（初始化时调用）
  */
 export declare function initLocaleModules(): Promise<void>;
-/**
- * 将语言偏好同步到后端 user 配置
- * 在登录成功后或切换语言时调用
- */
-export declare function syncLocaleToBackend(locale: string): Promise<void>;
+/** V2 当前没有语言偏好写入接口；保留异步兼容钩子但不发起网络请求。 */
+export declare function syncLocaleToBackend(_locale: string): Promise<void>;
 /**
  * 获取当前语言标签
  */
@@ -33,7 +30,7 @@ export declare function getCurrentLocale(): string;
 export declare function getCurrentLocaleLabel(): string;
 /**
  * 切换语言
- * I18N-003: 切换时同步语言偏好到后端
+ * V2 未提供语言偏好接口，当前仅在客户端本地保存。
  */
 export declare function changeLocale(locale: AppLocale): Promise<void>;
 /**

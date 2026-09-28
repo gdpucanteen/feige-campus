@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "product-acceptance-evidence.v1",
+  "status": "BLOCKED_EXTERNAL",
+  "failures": [],
+  "manual": [
+    "WeChat developer tools: login, student verification, content publish, media upload, private messages, payment, refund, notifications, weak-network retry",
+    "iOS WeChat: foreground/background recovery, repeated taps, payment callback waiting, WebSocket reconnect",
+    "Android WeChat: low-end memory pressure, image upload, weak-network retry, notification compensation",
+    "WeChat version matrix: supported minimum and latest iOS/Android versions",
+    "Admin permission matrix: platform admin, school admin, reviewer, finance, operations",
+    "Repeated taps and idempotency: order, refund, withdrawal, publish, review actions each submitted twice",
+    "Timezone/language matrix: simplified Chinese, traditional Chinese, English, cross-day order and notification display",
+    "Background recovery and offline mode: read state, multi-device sync, message compensation, order status recovery"
+  ],
+  "generatedAt": "2026-09-25T22:35:18.919Z",
+  "verified": false,
+  "production_proof": false,
+  "productionReady": false,
+  "blockers": [
+    "authenticated real-device provenance and out-of-band attestation are required"
+  ]
+}

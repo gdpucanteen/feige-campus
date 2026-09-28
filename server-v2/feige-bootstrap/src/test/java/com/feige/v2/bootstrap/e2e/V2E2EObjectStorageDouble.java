@@ -57,6 +57,19 @@ public class V2E2EObjectStorageDouble {
         }
 
         @Override
+        public SignedEvidenceUrl reissueUpload(String evidenceRef, PublicId actorId, Instant now,
+                                               Duration uploadWindow) {
+            if (uploadWindow == null || uploadWindow.isZero() || uploadWindow.isNegative()) {
+                throw ErrorCode.VALIDATION_FAILED.of("上传窗口必须为正（策略配置漂移？）");
+            }
+            if (!stagedUntil.containsKey(evidenceRef)) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("未 stage 过的材料引用: " + evidenceRef);
+            }
+            return new SignedEvidenceUrl(evidenceRef, "https://e2e.invalid/upload/" + evidenceRef,
+                    now.plus(uploadWindow));
+        }
+
+        @Override
         public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
             // 封存只在窗口内成立一次：越界说明调用顺序被改坏，而不是"存储没配"。
             if (!stagedUntil.containsKey(evidenceRef)) {

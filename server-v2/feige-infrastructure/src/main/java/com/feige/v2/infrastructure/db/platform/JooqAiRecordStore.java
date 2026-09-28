@@ -97,11 +97,14 @@ public final class JooqAiRecordStore implements AiRecordStore {
     private static final Field<String> U_BUSINESS_EVENT = field(name("business_event_id"), String.class);
     private static final Field<String> U_FAILURE = field(name("failure_reason"), String.class);
     private static final Field<LocalDateTime> U_CREATED = field(name("created_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> U_ACTIVITY = field(name("last_activity_at"), LocalDateTime.class);
     private static final Field<Long> U_VERSION = field(name("version"), Long.class);
     // V24: 用量归属会话
     private static final Field<byte[]> U_CONVERSATION = field(name("conversation_id"), byte[].class);
     // V24: 用量关联的消息（updateUsage CAS 写路径引用；W5 补声明的缺失行）
     private static final Field<byte[]> U_MESSAGE = field(name("message_id"), byte[].class);
+    private static final Field<byte[]> U_WALLET = field(name("wallet_account_id"), byte[].class);
+    private static final Field<String> U_REQUEST_FINGERPRINT = field(name("request_fingerprint"), String.class);
 
     private static final Field<?>[] CONVERSATION_COLUMNS = {C_ID, C_TENANT, C_ACCOUNT, C_TITLE,
             C_SCHOOL_CONTEXT, C_STATE, C_CREATED, C_VERSION, C_SCENE, C_CTX_TYPE, C_CTX_ID};
@@ -111,7 +114,7 @@ public final class JooqAiRecordStore implements AiRecordStore {
             Q_POLICY_VERSION, Q_EXCERPT, Q_CREATED};
     private static final Field<?>[] USAGE_COLUMNS = {U_ID, U_TENANT, U_ACCOUNT, U_PROVIDER, U_MODEL,
             U_PROMPT, U_COMPLETION, U_CHARGED, U_CURRENCY, U_STATE, U_BUSINESS_EVENT, U_FAILURE,
-            U_CREATED, U_VERSION, U_CONVERSATION};
+            U_CREATED, U_ACTIVITY, U_VERSION, U_CONVERSATION, U_MESSAGE, U_WALLET, U_REQUEST_FINGERPRINT};
 
     private static final String UK_AI_USAGE_EVENT = "uk_ai_usage_event";
     private static final int FAILURE_REASON_MAX = 512;
@@ -217,6 +220,7 @@ public final class JooqAiRecordStore implements AiRecordStore {
                 .set(U_FAILURE, record.failureReason() == null ? null
                         : PlatformValues.truncate(record.failureReason(), FAILURE_REASON_MAX))
                 .set(U_MESSAGE, bytes(record.messageId()))
+                .set(U_ACTIVITY, utc(record.lastActivityAt()))
                 .set(U_VERSION, record.version())
                 .where(U_ID.eq(bytes(record.id())))
                 .and(U_TENANT.eq(record.tenantId()))
@@ -229,16 +233,39 @@ public final class JooqAiRecordStore implements AiRecordStore {
     @Override
     public void appendMessage(AiMessage message) {
         Objects.requireNonNull(message, "message");
-        dsl.insertInto(MESSAGE)
-                .set(M_ID, bytes(message.id()))
-                .set(M_TENANT, message.tenantId())
-                .set(M_CONVERSATION, bytes(message.conversationId()))
-                .set(M_ROLE, message.role())
-                .set(M_CONTENT, cipher.encrypt(message.content(), contentAad(message.id())))
-                .set(M_USAGE_RECORD, bytes(message.usageRecordId()))
-                .set(M_CREATED, utc(requireColumn(message.createdAt(), "created_at",
-                        "AiMessage", message.id())))
-                .execute();
+        try {
+            dsl.insertInto(MESSAGE)
+                    .set(M_ID, bytes(message.id()))
+                    .set(M_TENANT, message.tenantId())
+                    .set(M_CONVERSATION, bytes(message.conversationId()))
+                    .set(M_ROLE, message.role())
+                    .set(M_CONTENT, cipher.encrypt(message.content(), contentAad(message.id())))
+                    .set(M_USAGE_RECORD, bytes(message.usageRecordId()))
+                    .set(M_CREATED, utc(requireColumn(message.createdAt(), "created_at",
+                            "AiMessage", message.id())))
+                    .execute();
+        } catch (RuntimeException ex) {
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            // uk_ai_message_usage_record arbitrates concurrent completion of one charged usage.
+            // The application layer then reads the canonical assistant row and retries the link CAS.
+            throw ErrorCode.CONFLICT.of("AI assistant message duplicate: " + duplicateKeyDetail(ex));
+        }
+    }
+
+    @Override
+    public Optional<AiMessage> messageByUsageRecordId(PublicId usageRecordId) {
+        Objects.requireNonNull(usageRecordId, "usageRecordId");
+        return dsl.select(MESSAGE_COLUMNS)
+                .from(MESSAGE)
+                .where(M_USAGE_RECORD.eq(bytes(usageRecordId)))
+                .and(M_ROLE.eq(AiMessage.ROLE_ASSISTANT))
+                .orderBy(M_CREATED.asc(), M_ID.asc())
+                .limit(1)
+                .fetch(this::mapMessage)
+                .stream()
+                .findFirst();
     }
 
     @Override
@@ -306,8 +333,12 @@ public final class JooqAiRecordStore implements AiRecordStore {
                 .set(U_FAILURE, record.failureReason() == null ? null
                         : PlatformValues.truncate(record.failureReason(), FAILURE_REASON_MAX))
                 .set(U_CREATED, utc(record.createdAt()))
+                .set(U_ACTIVITY, utc(record.lastActivityAt()))
                 .set(U_VERSION, record.version())
-                .set(U_CONVERSATION, bytes(record.conversationId()));
+                .set(U_CONVERSATION, bytes(record.conversationId()))
+                .set(U_MESSAGE, bytes(record.messageId()))
+                .set(U_WALLET, bytes(record.walletAccountId()))
+                .set(U_REQUEST_FINGERPRINT, record.requestFingerprint());
     }
 
     private AiConversation mapConversation(Record row) {
@@ -365,9 +396,12 @@ public final class JooqAiRecordStore implements AiRecordStore {
                 requireColumn(row.get(U_BUSINESS_EVENT), "business_event_id", "AiUsageRecord", usageId),
                 row.get(U_FAILURE),
                 requireInstant(row.get(U_CREATED), "created_at", "AiUsageRecord", usageId),
+                requireInstant(row.get(U_ACTIVITY), "last_activity_at", "AiUsageRecord", usageId),
                 requireColumn(row.get(U_VERSION), "version", "AiUsageRecord", usageId),
                 id(row.get(U_CONVERSATION)),
-                null);
+                id(row.get(U_MESSAGE)),
+                id(row.get(U_WALLET)),
+                row.get(U_REQUEST_FINGERPRINT));
     }
 
     /** V24: 按账号列用量（keyset 分页 + 可选会话过滤）。 */
@@ -388,6 +422,22 @@ public final class JooqAiRecordStore implements AiRecordStore {
                 .where(condition)
                 .orderBy(U_CREATED.desc(), U_ID.desc())
                 .limit(limit)
+                .fetch(this::mapUsage);
+    }
+
+    @Override
+    public List<AiUsageRecord> staleUsages(java.time.Instant cutoff, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        return dsl.select(USAGE_COLUMNS)
+                .from(USAGE)
+                .where(U_STATE.in(AiUsageRecord.PENDING_CHARGE, AiUsageRecord.CHARGED,
+                                AiUsageRecord.REFUND_PENDING))
+                .and(U_MESSAGE.isNull())
+                .and(U_ACTIVITY.lt(utc(cutoff)))
+                .orderBy(U_ACTIVITY.asc(), U_ID.asc())
+                .limit(Math.min(limit, 1_000))
                 .fetch(this::mapUsage);
     }
 

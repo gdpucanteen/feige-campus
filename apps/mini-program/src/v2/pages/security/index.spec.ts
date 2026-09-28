@@ -16,10 +16,13 @@ import { V2ApiError } from '../../services/api/client'
 const { identityApi, taro } = vi.hoisted(() => ({
   identityApi: {
     changePassword: vi.fn(),
+    listSessions: vi.fn(),
+    revokeSession: vi.fn(),
   },
   taro: {
     getCurrentInstance: vi.fn(() => ({ router: { params: {} } })),
     redirectTo: vi.fn(),
+    showModal: vi.fn(),
     showToast: vi.fn(),
     getStorageSync: vi.fn(),
     setStorageSync: vi.fn(),
@@ -63,8 +66,20 @@ async function fill(wrapper: VueWrapper<unknown>, current: string, next: string)
 
 beforeEach(() => {
   identityApi.changePassword.mockReset()
+  identityApi.listSessions.mockReset()
+  identityApi.revokeSession.mockReset()
   taro.redirectTo.mockReset()
+  taro.showModal.mockReset()
+  // 页面 onMounted 就会拉会话列表：默认给空列表，改密用例不关心它
+  identityApi.listSessions.mockResolvedValue({ items: [], hasMore: false })
 })
+
+function sessionOf(overrides: Partial<Record<string, unknown>>): Record<string, unknown> {
+  return {
+    id: 'sess-1', deviceName: 'iPhone 15', status: 'ACTIVE', current: false,
+    createdAt: '2026-09-28T08:00:00Z', ...overrides,
+  }
+}
 
 describe('提交内容', () => {
   it('只提交 currentPassword / newPassword 两个字段，不带任何额外键', async () => {
@@ -166,5 +181,108 @@ describe('失败口径', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('super-secret-current')
     expect(wrapper.text()).not.toContain('super-secret-new')
+  })
+})
+
+describe('登录设备会话', () => {
+  it('onMounted 拉取会话列表并渲染：设备名/状态/登录时间/当前设备标记', async () => {
+    identityApi.listSessions.mockResolvedValue({
+      items: [
+        sessionOf({ id: 'sess-cur', deviceName: 'iPhone 15', current: true }),
+        sessionOf({ id: 'sess-old', deviceName: '', status: 'REVOKED', createdAt: '2026-09-01T08:00:00Z' }),
+      ],
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = expose(wrapper)
+    expect(vm.sessionsState).toBe('ready')
+    expect(vm.sessions).toHaveLength(2)
+    const text = wrapper.text()
+    expect(text).toContain('iPhone 15')
+    expect(text).toContain('当前设备')
+    expect(text).toContain('未命名设备')
+    expect(text).toContain('已退出')
+    expect(text).toContain('2026-09-01 08:00')
+    // 已撤销的行不再提供"退出该设备"
+    const revokeButtons = wrapper.findAll('.v2-security__session-revoke')
+    expect(revokeButtons).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('列表为空 → 如实展示空态；列表失败 → error 态 + 重试入口，改密表单不受影响', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain('暂无设备会话记录')
+    wrapper.unmount()
+
+    identityApi.listSessions.mockRejectedValue(apiError('NETWORK', 0, '会话接口不可用'))
+    const failed = await mountPage()
+    await flushPromises()
+    const vm = expose(failed)
+    expect(vm.sessionsState).toBe('error')
+    expect(String(vm.sessionsError).length).toBeGreaterThan(0)
+    // 改密卡片照常可用
+    expect(vm.canSubmit).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('退出其它设备：二次确认后 revokeSession，成功后刷新列表', async () => {
+    identityApi.listSessions
+      .mockResolvedValueOnce({ items: [sessionOf({ id: 'sess-1' })], hasMore: false })
+      .mockResolvedValueOnce({ items: [], hasMore: false })
+    identityApi.revokeSession.mockResolvedValue(undefined)
+    taro.showModal.mockResolvedValue({ confirm: true })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = expose(wrapper)
+
+    await vm.confirmRevoke(vm.sessions[0])
+    await flushPromises()
+    expect(identityApi.revokeSession).toHaveBeenCalledWith('sess-1')
+    expect(vm.sessions).toHaveLength(0)
+    expect(vm.revokingId).toBe('')
+    expect(String(vm.sessionActionError)).toBe('')
+    expect(taro.redirectTo).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('退出当前设备：本地令牌清空、缓存失效并送回登录页', async () => {
+    identityApi.listSessions.mockResolvedValue({
+      items: [sessionOf({ id: 'sess-cur', current: true })],
+      hasMore: false,
+    })
+    identityApi.revokeSession.mockResolvedValue(undefined)
+    taro.showModal.mockResolvedValue({ confirm: true })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = expose(wrapper)
+
+    await vm.confirmRevoke(vm.sessions[0])
+    await flushPromises()
+    expect(identityApi.revokeSession).toHaveBeenCalledWith('sess-cur')
+    // createTaroTokenStore.clear() → 清 storage
+    expect(taro.removeStorageSync).toHaveBeenCalled()
+    expect(taro.redirectTo).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining('pages/auth/index') }))
+    wrapper.unmount()
+  })
+
+  it('取消确认 → 不发撤销请求；撤销失败 → 如实报错且不刷新成假象', async () => {
+    identityApi.listSessions.mockResolvedValue({ items: [sessionOf({ id: 'sess-1' })], hasMore: false })
+    const wrapper = await mountPage()
+    await flushPromises()
+    const vm = expose(wrapper)
+
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.confirmRevoke(vm.sessions[0])
+    await flushPromises()
+    expect(identityApi.revokeSession).not.toHaveBeenCalled()
+
+    taro.showModal.mockResolvedValue({ confirm: true })
+    identityApi.revokeSession.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', 404, '设备会话不存在'))
+    await vm.confirmRevoke(vm.sessions[0])
+    await flushPromises()
+    expect(String(vm.sessionActionError)).toContain('设备会话不存在')
+    wrapper.unmount()
   })
 })

@@ -55,6 +55,20 @@ class TenantScopedReadTest {
     }
 
     @Test
+    @DisplayName("公开支付详情：同校其他用户与不存在同答 404")
+    void paymentDetailRequiresOwner() {
+        PublicId wallet = fundedWallet(owner, 5_000);
+        PaymentOrder order = world.paidTopUp(owner, wallet, 5_000);
+
+        assertThat(world.payments.findForOwner(TENANT, owner, order.orderId()).orderId())
+                .isEqualTo(order.orderId());
+        assertCode(ErrorCode.RESOURCE_NOT_FOUND,
+                () -> world.payments.findForOwner(TENANT, otherUser, order.orderId()));
+        assertCode(ErrorCode.RESOURCE_NOT_FOUND,
+                () -> world.payments.findForOwner(OTHER_TENANT, owner, order.orderId()));
+    }
+
+    @Test
     @DisplayName("支付列表：只看得到自己在本校的订单，新→旧翻页不漏不重")
     void paymentListPagesWithinOneUserAndTenant() {
         PublicId wallet = world.userWallet(TENANT, owner).accountId();
@@ -105,6 +119,36 @@ class TenantScopedReadTest {
     }
 
     @Test
+    @DisplayName("公开退款详情：归属来自原支付订单，同校其他用户也只能得到 404")
+    void refundDetailRequiresPaymentOwner() {
+        PublicId wallet = fundedWallet(owner, 6_000);
+        PaymentOrder paid = world.paidTopUp(owner, wallet, 6_000);
+        PublicId refundId = world.refunds.initiateRefund(new RefundApplicationService.InitiateRefundCommand(TENANT,
+                paid.orderId(), owner, null, cny(1_000), "无理由", world.nextKey("refund-owner"), null)).refundId();
+
+        assertThat(world.refunds.findForOwner(TENANT, owner, refundId).refundId()).isEqualTo(refundId);
+        assertCode(ErrorCode.RESOURCE_NOT_FOUND,
+                () -> world.refunds.findForOwner(TENANT, otherUser, refundId));
+        assertCode(ErrorCode.RESOURCE_NOT_FOUND,
+                () -> world.refunds.findForOwner(OTHER_TENANT, owner, refundId));
+    }
+
+    @Test
+    @DisplayName("公开退款申请：同校他人订单不能扣款，也不能占用幂等键")
+    void refundAdmissionRequiresPaymentOwner() {
+        PublicId wallet = fundedWallet(owner, 6_000);
+        PaymentOrder paid = world.paidTopUp(owner, wallet, 6_000);
+        var key = world.nextKey("refund-other-user");
+
+        assertCode(ErrorCode.RESOURCE_NOT_FOUND,
+                () -> world.refunds.initiateRefundForOwner(new RefundApplicationService.InitiateRefundCommand(TENANT,
+                        paid.orderId(), otherUser, null, cny(1_000), "无理由", key, null)));
+        assertThat(world.refundStore.findByPaymentOrder(paid.orderId())).isEmpty();
+        assertThat(world.refunds.initiateRefundForOwner(new RefundApplicationService.InitiateRefundCommand(TENANT,
+                paid.orderId(), owner, null, cny(1_000), "无理由", key, null)).refundId()).isNotNull();
+    }
+
+    @Test
     @DisplayName("提现详情：跨租户 404，拿别的结算类型来查提现同样 404")
     void withdrawalDetailChecksTenantAndKind() {
         PublicId wallet = fundedWallet(owner, 4_000);
@@ -122,6 +166,23 @@ class TenantScopedReadTest {
                 () -> world.settlements.findForTenant(OTHER_TENANT, notAWithdrawal.settlementId()));
         assertThat(world.settlements.findForTenant(TENANT, notAWithdrawal.settlementId()).kind())
                 .isEqualTo(SettlementCommand.SettlementKind.ESCROW_RELEASE);
+    }
+
+    @Test
+    @DisplayName("提现详情：同校其他用户也必须得到 404，包括对方尚未开钱包时")
+    void withdrawalDetailChecksOwnerWithinTenant() {
+        PublicId wallet = fundedWallet(owner, 4_000);
+        PublicId withdrawalId = withdraw(wallet, 1_500);
+        world.userWallet(TENANT, otherUser);
+
+        assertThat(world.wallet.findWithdrawalForOwner(TENANT, owner, withdrawalId).settlementId())
+                .isEqualTo(withdrawalId);
+        assertCode(ErrorCode.RESOURCE_NOT_FOUND,
+                () -> world.wallet.findWithdrawalForOwner(TENANT, otherUser, withdrawalId));
+        assertCode(ErrorCode.RESOURCE_NOT_FOUND,
+                () -> world.wallet.findWithdrawalForOwner(TENANT, PublicId.random(), withdrawalId));
+        assertCode(ErrorCode.RESOURCE_NOT_FOUND,
+                () -> world.wallet.findWithdrawalForOwner(OTHER_TENANT, owner, withdrawalId));
     }
 
     @Test
@@ -147,6 +208,33 @@ class TenantScopedReadTest {
                 .isEqualTo(SettlementCommand.SettlementKind.WITHDRAWAL));
         // 未开钱包的用户没有提现可查，也不该被误指向别人的账户。
         assertThat(world.wallet.listWithdrawals(TENANT, PublicId.random(), null, 10).items()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("提现状态先筛后分页：最新待出款不挤掉更早的失败单，翻页仍按本人钱包收敛")
+    void withdrawalStatusFilterPaginatesMatchingRecords() {
+        PublicId wallet = fundedWallet(owner, 9_000);
+        PublicId failedOlder = withdraw(wallet, 1_000);
+        world.wallet.rejectWithdrawal(failedOlder, "未完成出款", owner);
+        withdraw(wallet, 1_000);
+        PublicId failedNewer = withdraw(wallet, 1_000);
+        world.wallet.rejectWithdrawal(failedNewer, "未完成出款", owner);
+        withdraw(wallet, 1_000);
+        List<PublicId> failedByIdDescending = newestFirst(List.of(failedOlder, failedNewer));
+
+        CursorPage<SettlementRecord> first = world.wallet.listWithdrawals(TENANT, owner, null, 1,
+                Set.of(SettlementRecord.State.FAILED, SettlementRecord.State.REVERSED));
+        assertThat(first.items()).extracting(SettlementRecord::settlementId)
+                .containsExactly(failedByIdDescending.get(0));
+        assertThat(first.hasMore()).isTrue();
+
+        CursorPage<SettlementRecord> second = world.wallet.listWithdrawals(TENANT, owner, first.nextCursor(), 1,
+                Set.of(SettlementRecord.State.FAILED, SettlementRecord.State.REVERSED));
+        assertThat(second.items()).extracting(SettlementRecord::settlementId)
+                .containsExactly(failedByIdDescending.get(1));
+        assertThat(second.hasMore()).isFalse();
+        assertThat(world.wallet.listWithdrawals(TENANT, otherUser, null, 10,
+                Set.of(SettlementRecord.State.FAILED)).items()).isEmpty();
     }
 
     @Test

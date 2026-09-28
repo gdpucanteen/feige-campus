@@ -36,7 +36,7 @@ public final class AdminQueryService {
 
     public static final int MAX_PAGE_SIZE = 200;
     public static final int EXPORT_BATCH_SIZE = 500;
-    private static final Duration EXPORT_URL_TTL = Duration.ofMinutes(30);
+
 
     private final AdminReadGateway read;
     private final CrossTenantReadGateway crossTenant;
@@ -196,27 +196,15 @@ public final class AdminQueryService {
         Objects.requireNonNull(tenant, "tenant");
         AdminExportJobRepository.ExportJob job = exports.findById(jobId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("导出任务不存在: " + jobId));
-        if (job.tenantId() != null && job.tenantId() != tenant.tenantId() && !tenant.isPlatformAdmin()) {
+        if (job.tenantId() == null
+                ? !(tenant.isPlatformAdmin() && tenant.viewScope().contains(ActiveTenant.PLATFORM_SCOPE))
+                : !tenant.viewScopeAllowed(job.tenantId())) {
             throw ErrorCode.TENANT_MISMATCH.of("导出任务不属于当前学校");
         }
         if (job.finished()) {
             return job;
         }
-        AdminExportJobRepository.ExportJob running = job.withState(
-                AdminExportJobRepository.ExportJob.STATE_RUNNING, null, time.now(), null);
-        if (!exports.update(running, AdminExportJobRepository.ExportJob.STATE_PENDING)) {
-            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("导出任务并发执行");
-        }
-        List<AdminReadGateway.AdminRow> rows = read.exportBatch(
-                AdminReadGateway.TenantScoped.self(job.tenantId() == null ? tenant.tenantId() : job.tenantId(),
-                        tenant.actorId()), job.scope(), null, EXPORT_BATCH_SIZE);
-        AdminExportJobRepository.ExportJob done = running.withState(
-                AdminExportJobRepository.ExportJob.STATE_DONE, (long) rows.size(), time.now(),
-                time.now().plus(EXPORT_URL_TTL));
-        if (!exports.update(done, AdminExportJobRepository.ExportJob.STATE_RUNNING)) {
-            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("导出任务状态并发变更");
-        }
-        return done;
+        throw ErrorCode.CONFLICT.of("export job execution must be delegated to the durable worker");
     }
 
     /**

@@ -43,6 +43,27 @@ class ContentLifecycleTest {
     }
 
     @Test
+    @DisplayName("关注流：空关注结果返回正常空页，并校验租户与调用者身份")
+    void followingFeedValidatesContextAndReturnsEmptyPage() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        ViewerAccess viewer = ContentFixtures.viewer(AUTHOR, ActorRole.STUDENT, ContentFixtures.SCHOOL_A,
+                VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A);
+
+        assertThat(world.service.followingFeed(viewer, ContentFixtures.SCHOOL_A, AUTHOR, null, 20).items())
+                .isEmpty();
+        assertThatThrownBy(() -> world.service.followingFeed(viewer, ContentFixtures.SCHOOL_A,
+                PublicId.random(), null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThatThrownBy(() -> world.service.followingFeed(viewer, ContentFixtures.SCHOOL_B, AUTHOR, null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
     @DisplayName("草稿对任何非作者出口都不可见，但作者自己可继续编辑")
     void draftNeverLeaks() {
         ContentFixtures.World world = new ContentFixtures.World();
@@ -202,6 +223,31 @@ class ContentLifecycleTest {
         world.approve(contentId);
         assertThat(world.outlets.detail(STRANGER, contentId).body().text()).isEqualTo("编辑后的正文");
         assertThat(world.search.docs.get(contentId.value()).excerpt()).isEqualTo("编辑后的正文");
+    }
+
+    @Test
+    void editRejectsStaleClientRevisionBeforeWriting() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        long currentRevision = world.contents.findById(contentId).orElseThrow().revision();
+        world.service.edit(writer().context(), contentId,
+                new ContentCommands.Edit("newer body", null, null, null), currentRevision);
+        world.events.published.clear();
+
+        ContentFixtures.CommandFixture staleWriter = new ContentFixtures.CommandFixture(AUTHOR, ActorRole.STUDENT,
+                ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "stale-edit-01");
+
+        assertThatThrownBy(() -> world.service.edit(staleWriter.context(), contentId,
+                new ContentCommands.Edit("stale write", null, null, null), currentRevision))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(world.contents.findById(contentId).orElseThrow().revision()).isEqualTo(currentRevision + 1);
+        assertThat(world.contents.findById(contentId).orElseThrow().persistedBodyForStorage()).isEqualTo("newer body");
+        assertThat(world.events.published).isEmpty();
     }
 
     @Test

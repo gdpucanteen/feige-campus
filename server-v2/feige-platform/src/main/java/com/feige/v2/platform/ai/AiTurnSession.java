@@ -61,7 +61,18 @@ public final class AiTurnSession {
     /** 幂等重放命中的会话：不再打开供应商连接，也不重复落引用。 */
     static AiTurnSession replayed(AiUsageRecord usage, PublicId conversationId, ViewerAccess viewer,
                                  long tenantId) {
-        return new AiTurnSession(usage, null, List.of(), conversationId, null, viewer, tenantId,
+        return replayed(usage, conversationId, viewer, tenantId, List.of());
+    }
+
+    /**
+     * Replayed turns may carry a fresh, policy-filtered RAG candidate list solely
+     * to repair a citation write that was interrupted after the answer committed.
+     * The provider is never opened again and the candidate list is never sent to
+     * the model.
+     */
+    static AiTurnSession replayed(AiUsageRecord usage, PublicId conversationId, ViewerAccess viewer,
+                                 long tenantId, List<SearchHit> ragHits) {
+        return new AiTurnSession(usage, null, ragHits, conversationId, null, viewer, tenantId,
                 usage.createdAt());
     }
 

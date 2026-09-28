@@ -49,6 +49,7 @@ import { spawnSync } from 'node:child_process';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
 const argv = process.argv.slice(2);
+const SELFTEST = argv.includes('--self-test') || argv.includes('--selftest');
 const opt = (name, dflt = null) => {
     const hit = argv.find(a => a.startsWith(`--${name}=`));
     return hit ? hit.slice(name.length + 3) : dflt;
@@ -64,7 +65,7 @@ const flag = name => argv.includes(`--${name}`);
 const RED = s => `\x1b[31m${s}\x1b[0m`, GRN = s => `\x1b[32m${s}\x1b[0m`, YLW = s => `\x1b[33m${s}\x1b[0m`;
 
 {
-    const KNOWN_BARE = new Set(['--self-test']);
+    const KNOWN_BARE = new Set(['--self-test', '--selftest']);
     // 开关**名字**也要闸：本轮实测 `--min-test=1`（少个 s）在旧守卫下静默放行、退出码 0，
     // 而那条判据根本没上膛——检查清单里写的 1500 例下限，打错一个字母就没了。
     const KNOWN_VALUED = ['root', 'only', 'min-tests', 'max-skipped', 'require-suffix', 'require-each', 'min-suffix', 'since'];
@@ -314,7 +315,7 @@ function selfTest() {
     process.exit(failed === 0 ? 0 : 1);
 }
 
-if (flag('self-test')) selfTest();
+if (SELFTEST) selfTest();
 
 const root = opt('root') ? resolve(REPO, opt('root')) : join(REPO, 'server-v2');
 const onlyRaw = opt('only');

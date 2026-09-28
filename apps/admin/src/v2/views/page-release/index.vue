@@ -52,9 +52,6 @@
               <el-button size="small" type="primary" :disabled="list.busy.value" @click="openAction(asRow(row), 'PUBLISH')">{{ t('admin.v2.pageRelease.publish') }}</el-button>
               <el-button size="small" type="warning" :disabled="list.busy.value" @click="openAction(asRow(row), 'ROLLBACK')">{{ t('admin.v2.pageRelease.rollback') }}</el-button>
               <el-button size="small" type="danger" :disabled="list.busy.value" @click="openAction(asRow(row), 'OFFLINE')">{{ t('admin.v2.pageRelease.offline') }}</el-button>
-              <el-tooltip :content="t('admin.v2.pageRelease.offlineNotice')">
-                <el-button size="small" disabled>{{ t('admin.v2.pageRelease.offline') }}</el-button>
-              </el-tooltip>
             </template>
           </el-table-column>
         </el-table>

@@ -25,6 +25,7 @@ import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.social.application.CommentApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
@@ -52,6 +53,7 @@ import com.feige.v2.social.port.SocialActorQueryPort;
 import com.feige.v2.social.port.UserProfilePrivacyPort;
 import com.feige.v2.web.ws.ChatSessionGateway;
 import org.jooq.DSLContext;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -192,8 +194,9 @@ public class V2SocialConfiguration {
      * （JooqReactionRepository 同款口径——端口注入与具体注入命中同一实例）。
      */
     @Bean
-    InMemoryRealtimeDelivery socialRealtimeDelivery(TimeProvider time) {
-        return new InMemoryRealtimeDelivery(PublicId.random(), time);
+    InMemoryRealtimeDelivery socialRealtimeDelivery(TimeProvider time, ObjectProvider<V2Metrics> metrics) {
+        return new InMemoryRealtimeDelivery(PublicId.random(), time,
+                128, metrics.getIfAvailable(V2Metrics::noop));
     }
 
     /**

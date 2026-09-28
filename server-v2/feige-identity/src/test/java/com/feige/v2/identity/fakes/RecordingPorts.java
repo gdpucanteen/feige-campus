@@ -115,6 +115,16 @@ public final class RecordingPorts {
         }
 
         @Override
+        public SignedEvidenceUrl reissueUpload(String evidenceRef, PublicId actorId, Instant now,
+                                               Duration uploadWindow) {
+            if (purged.containsKey(evidenceRef)) {
+                throw ErrorCode.ACCESS_DENIED.of("材料已排程清除，拒绝重签上传 URL");
+            }
+            return new SignedEvidenceUrl(evidenceRef, "https://upload.test/" + evidenceRef + "?sig=reissued",
+                    now.plus(uploadWindow));
+        }
+
+        @Override
         public void seal(String evidenceRef, PublicId sealedBy, Instant now) {
             if (sealed.putIfAbsent(evidenceRef, sealedBy.value()) != null) {
                 throw ErrorCode.CONFLICT.of("材料已被封存，不可重复封存或替换");

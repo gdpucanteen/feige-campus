@@ -18,8 +18,40 @@
           :key="kind.value"
           class="v2-publish__kind"
           :class="{ 'v2-publish__kind--active': form.kind === kind.value }"
-          @tap="form.kind = kind.value"
+          @tap="selectKind(kind.value)"
         >{{ kind.label }}</text>
+      </view>
+
+      <!--
+        图片类型：契约 ContentCreateRequest.mediaIds 已开放（maxItems 9，用途固定
+        purpose=CONTENT_IMAGE）。选图 → 逐张 /media 三步直传拿真实 mediaId，
+        提交时随 createContent 请求体带上；失败可重试/移除，绝不伪造 mediaId。
+      -->
+      <view v-if="form.kind === 'PHOTO'" class="v2-publish__media">
+        <view v-for="item in mediaItems" :key="item.key" class="v2-publish__media-item">
+          <text class="v2-publish__media-name">{{ fileName(item.filePath) }}</text>
+          <text :class="item.status === 'failed' ? 'v2-publish__error' : 'v2-publish__hint'">
+            {{ item.status === 'uploading' ? '上传中…' : item.status === 'done' ? '已上传' : `上传失败：${item.errorText}` }}
+          </text>
+          <view class="v2-publish__media-actions">
+            <text
+              v-if="item.status === 'failed'"
+              class="v2-publish__media-btn"
+              @tap="retryMediaItem(item.key)"
+            >重试</text>
+            <text
+              v-if="item.status !== 'uploading'"
+              class="v2-publish__media-btn v2-publish__media-btn--danger"
+              @tap="removeMediaItem(item.key)"
+            >移除</text>
+          </view>
+        </view>
+        <button
+          v-if="mediaItems.length < MAX_MEDIA_COUNT"
+          class="v2-publish__option-btn"
+          :disabled="mediaUploading"
+          @tap="choosePublishImages"
+        >添加图片（{{ mediaItems.length }}/{{ MAX_MEDIA_COUNT }}）</button>
       </view>
 
       <input
@@ -57,11 +89,17 @@
  * V2 平行实现：发帖。
  * 草稿策略：表单每次变更即落 Taro storage（key 固定），发布成功才清除；
  * 发布失败（含组件重建/切后台被杀）重新进入时恢复草稿，正文不丢。
+ * "图片"类型：契约 ContentCreateRequest.mediaIds（maxItems 9，purpose 固定 CONTENT_IMAGE）
+ * 承接媒体——选图后逐张走 /media 三步直传（uploadMediaFile），成功收集 mediaId，
+ * 提交时放进 createContent 请求体；上传失败/仍在上传的图片不允许混进发布结果，
+ * 必须重试或移除，避免"以为图发了其实没发"。图片附件不落草稿（小程序临时路径
+ * 不保证跨进程存活），恢复草稿只还原文本。
  */
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import { createContent } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
+import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
 
@@ -69,6 +107,18 @@ type ContentKind = components['schemas']['ContentKind']
 type ContentCreateInput = components['schemas']['ContentCreateRequest']
 
 const DRAFT_KEY = 'v2_publish_draft_v2'
+
+/** 契约上限：ContentCreateRequest.mediaIds maxItems=9。 */
+const MAX_MEDIA_COUNT = 9
+
+/** 单张待发布图片的本地状态：上传中 / 已上传（有真实 mediaId）/ 失败（可重试或移除）。 */
+type PublishMediaItem = {
+  key: string
+  filePath: string
+  status: 'uploading' | 'done' | 'failed'
+  mediaId?: string
+  errorText?: string
+}
 
 const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
   { value: 'POST', label: '帖子' },
@@ -87,11 +137,27 @@ const form = ref<{ kind: ContentKind; title: string; body: string; anonymous: bo
   body: '',
   anonymous: false,
 })
+const mediaItems = ref<PublishMediaItem[]>([])
+let mediaKeySeq = 0
+
+const mediaUploading = computed(() => mediaItems.value.some((item) => item.status === 'uploading'))
+
+function fileName(path: string): string {
+  const slash = path.lastIndexOf('/')
+  return slash >= 0 ? path.slice(slash + 1) : path
+}
 
 watch(form, () => {
   if (state.value === 'success') return
   Taro.setStorageSync(DRAFT_KEY, JSON.stringify(form.value))
 }, { deep: true })
+
+function selectKind(kind: ContentKind): void {
+  if (form.value.kind === kind) return
+  form.value.kind = kind
+  // 媒体仅随图片类型提交：切换类型即放弃未发布的图片，不让它被静默丢弃进别的类型
+  if (kind !== 'PHOTO') mediaItems.value = []
+}
 
 function restoreDraft(): void {
   try {
@@ -111,10 +177,69 @@ function restoreDraft(): void {
     // 草稿损坏时按空草稿处理，绝不阻塞发帖
     Taro.removeStorageSync(DRAFT_KEY)
   }
+  // 图片附件不落草稿：临时文件跨进程不保证存活，恢复后一律从空列表开始
+  mediaItems.value = []
 }
+
+// ---------- 图片上传（CONTENT_IMAGE → mediaIds） ----------
+
+function choosePublishImages(): void {
+  if (mediaUploading.value) return
+  const remaining = MAX_MEDIA_COUNT - mediaItems.value.length
+  if (remaining <= 0) return
+  Taro.chooseImage({
+    count: remaining,
+    sizeType: ['compressed'],
+    success: (result) => {
+      void uploadImages(result.tempFilePaths as string[])
+    },
+    fail: () => {
+      // 用户取消选图：不是失败，不打断表单
+    },
+  })
+}
+
+async function uploadImages(filePaths: string[]): Promise<void> {
+  for (const filePath of filePaths) {
+    if (mediaItems.value.length >= MAX_MEDIA_COUNT) return
+    const key = `m-${Date.now()}-${mediaKeySeq += 1}`
+    mediaItems.value = [...mediaItems.value, { key, filePath, status: 'uploading' }]
+    await uploadOne(key, filePath)
+  }
+}
+
+async function uploadOne(key: string, filePath: string): Promise<void> {
+  updateItem(key, { status: 'uploading', errorText: undefined })
+  try {
+    const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
+    updateItem(key, { status: 'done', mediaId: media.id, errorText: undefined })
+  } catch (cause) {
+    updateItem(key, { status: 'failed', errorText: errorTextOf(cause, '图片上传失败，请重试') })
+  }
+}
+
+function updateItem(key: string, patch: Partial<PublishMediaItem>): void {
+  mediaItems.value = mediaItems.value.map((item) => (item.key === key ? { ...item, ...patch } : item))
+}
+
+function retryMediaItem(key: string): void {
+  const item = mediaItems.value.find((entry) => entry.key === key)
+  if (!item || item.status === 'uploading') return
+  void uploadOne(item.key, item.filePath)
+}
+
+function removeMediaItem(key: string): void {
+  mediaItems.value = mediaItems.value.filter((item) => item.key !== key)
+}
+
+// ---------- 发布 ----------
 
 function validate(): string {
   if (!form.value.body.trim()) return '正文不能为空'
+  if (form.value.kind === 'PHOTO') {
+    if (mediaUploading.value) return '图片上传中，请稍候再发布'
+    if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
+  }
   return ''
 }
 
@@ -134,6 +259,10 @@ async function handlePublish(): Promise<void> {
       anonymous: form.value.anonymous,
     }
     if (form.value.title.trim().length > 0) payload.title = form.value.title.trim()
+    const mediaIds = mediaItems.value
+      .filter((item) => item.status === 'done' && item.mediaId)
+      .map((item) => item.mediaId as string)
+    if (form.value.kind === 'PHOTO' && mediaIds.length > 0) payload.mediaIds = mediaIds
     published.value = await createContent(payload, { skipRetry: true })
     // 发布成功才算草稿使命完成；失败一律保留
     Taro.removeStorageSync(DRAFT_KEY)
@@ -150,6 +279,7 @@ function retryPublish(): void {
 
 function resetForAnother(): void {
   form.value = { kind: 'POST', title: '', body: '', anonymous: false }
+  mediaItems.value = []
   draftRestored.value = false
   published.value = null
   state.value = 'empty'
@@ -162,8 +292,15 @@ defineExpose({
   draftRestored,
   form,
   published,
+  mediaItems,
+  mediaUploading,
+  MAX_MEDIA_COUNT,
+  choosePublishImages,
+  retryMediaItem,
+  removeMediaItem,
   handlePublish,
   restoreDraft,
+  selectKind,
   DRAFT_KEY,
 })
 
@@ -190,6 +327,20 @@ onMounted(() => {
     padding: 8rpx 28rpx; border-radius: 999rpx; background: #fff;
     border: 2rpx solid #e5e6eb; font-size: 26rpx; color: #4e5969;
     &--active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+  }
+  &__media { display: flex; flex-direction: column; gap: 16rpx; }
+  &__media-item {
+    background: #fff; border: 2rpx solid #e5e6eb; border-radius: 12rpx;
+    padding: 16rpx 24rpx; display: flex; flex-direction: column; gap: 8rpx;
+  }
+  &__media-name { font-size: 26rpx; color: #1f2329; }
+  &__media-actions { display: flex; gap: 24rpx; }
+  &__media-btn { font-size: 24rpx; color: #4f46e5;
+    &--danger { color: #d03050; } }
+  &__option-btn {
+    height: 76rpx; line-height: 76rpx; background: #fff; color: #4f46e5;
+    border: 2rpx solid #4f46e5; border-radius: 12rpx; font-size: 26rpx;
+    &[disabled] { opacity: 0.5; }
   }
   &__input {
     height: 84rpx; padding: 0 24rpx; background: #fff;

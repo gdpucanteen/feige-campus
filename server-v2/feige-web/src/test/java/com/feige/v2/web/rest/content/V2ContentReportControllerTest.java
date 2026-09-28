@@ -117,7 +117,7 @@ class V2ContentReportControllerTest {
     }
 
     @Test
-    @DisplayName("POST /contents/{id}/reports 带证据材料：举报用例没有证据参数 → 503")
+    @DisplayName("POST /contents/{id}/reports 带证据材料：未支持的证据参数 → 400")
     void evidenceFailsHonestly() throws Exception {
         mvc.perform(post("/api/v2/contents/" + CONTENT.value() + "/reports")
                         .header("Authorization", "Bearer student-token")
@@ -125,8 +125,8 @@ class V2ContentReportControllerTest {
                         .contentType("application/json")
                         .content("{\"reason\":\"OTHER\",\"evidenceMediaIds\":[\""
                                 + V2ContentEndpointHarness.MEDIA.value() + "\"]}"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verifyNoInteractions(reports);
     }
 
