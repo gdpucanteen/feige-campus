@@ -99,17 +99,17 @@
                 v-for="mode in DELIVERY_MODES"
                 :key="mode.value"
                 class="v2-sh-order__option"
-                :class="{ 'v2-sh-order__option--active': shipMode === mode.value }"
-                @tap="shipMode = mode.value"
+                :class="{ 'v2-sh-order__option--active': shipFormOf(order.id).mode === mode.value }"
+                @tap="shipFormOf(order.id).mode = mode.value"
               >{{ mode.label }}</text>
             </view>
             <input
-              v-if="shipMode === 'EXPRESS'"
-              v-model="trackingNo"
+              v-if="shipFormOf(order.id).mode === 'EXPRESS'"
+              v-model="shipFormOf(order.id).trackingNo"
               class="v2-sh-order__input"
               placeholder="运单号（快递必填）"
             />
-            <input v-model="shipNote" class="v2-sh-order__input" placeholder="发货留言（选填）" />
+            <input v-model="shipFormOf(order.id).note" class="v2-sh-order__input" placeholder="发货留言（选填）" />
             <button class="v2-sh-order__primary" :disabled="pendingOrderId !== ''" @tap="handleShip(order)">
               {{ pendingOrderId === order.id ? '处理中…' : '确认发货' }}
             </button>
@@ -130,11 +130,11 @@
                 v-for="claim in CLAIM_TYPES"
                 :key="claim.value"
                 class="v2-sh-order__option"
-                :class="{ 'v2-sh-order__option--active': arbClaimType === claim.value }"
-                @tap="arbClaimType = claim.value"
+                :class="{ 'v2-sh-order__option--active': arbFormOf(order.id).claimType === claim.value }"
+                @tap="arbFormOf(order.id).claimType = claim.value"
               >{{ claim.label }}</text>
             </view>
-            <input v-model="arbDescription" class="v2-sh-order__input" placeholder="仲裁说明（必填）" />
+            <input v-model="arbFormOf(order.id).description" class="v2-sh-order__input" placeholder="仲裁说明（必填）" />
             <button class="v2-sh-order__ghost" :disabled="pendingOrderId !== ''" @tap="handleArbitration(order)">
               {{ pendingOrderId === order.id ? '处理中…' : '发起仲裁' }}
             </button>
@@ -224,7 +224,7 @@
  *  - 契约无"买家取消未支付订单"端点，未支付订单的退出路径是等待超时关单（服务端责任）；
  *  - 动作可操作性全部来自服务端返回的订单状态（state/escrowReleased/refundId），客户端不做本地裁决。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import {
@@ -337,11 +337,19 @@ const remark = ref('')
 
 // 动作表单状态（同一时刻只操作一张卡片）
 const pendingOrderId = ref('')
-const shipMode = ref<'CAMPUS_PICKUP' | 'EXPRESS' | 'IN_PERSON'>('CAMPUS_PICKUP')
-const trackingNo = ref('')
-const shipNote = ref('')
-const arbClaimType = ref<'REFUND_FOR_ME' | 'REFUND_FOR_SELLER' | 'SPLIT' | 'COMPENSATION'>('REFUND_FOR_ME')
-const arbDescription = ref('')
+/** 每张订单卡独立的发货/仲裁表单：页面级单例会让两张 PAID 卡互相串写输入。 */
+interface ShipFormState { mode: 'CAMPUS_PICKUP' | 'EXPRESS' | 'IN_PERSON'; trackingNo: string; note: string }
+interface ArbFormState { claimType: 'REFUND_FOR_ME' | 'REFUND_FOR_SELLER' | 'SPLIT' | 'COMPENSATION'; description: string }
+const shipForms = reactive<Record<string, ShipFormState>>({})
+const arbForms = reactive<Record<string, ArbFormState>>({})
+function shipFormOf(orderId: string): ShipFormState {
+  if (!shipForms[orderId]) shipForms[orderId] = { mode: 'CAMPUS_PICKUP', trackingNo: '', note: '' }
+  return shipForms[orderId]
+}
+function arbFormOf(orderId: string): ArbFormState {
+  if (!arbForms[orderId]) arbForms[orderId] = { claimType: 'REFUND_FOR_ME', description: '' }
+  return arbForms[orderId]
+}
 
 const routerParams = (): Record<string, string | undefined> =>
   (Taro.getCurrentInstance?.().router?.params ?? {}) as Record<string, string | undefined>
@@ -630,21 +638,21 @@ async function handleRefund(order: SecondhandOrder): Promise<void> {
 
 async function handleShip(order: SecondhandOrder): Promise<void> {
   if (pendingOrderId.value !== '') return
+  const form = shipFormOf(order.id)
   // 契约只约束 EXPRESS 需要运单号（trackingNo 可选字段，业务上快递必填）
-  if (shipMode.value === 'EXPRESS' && !trackingNo.value.trim()) {
+  if (form.mode === 'EXPRESS' && !form.trackingNo.trim()) {
     setCardFeedback(order.id, false, '快递发货必须填写运单号')
     return
   }
   pendingOrderId.value = order.id
   try {
-    const trimmedNote = shipNote.value.trim()
+    const trimmedNote = form.note.trim()
     replaceOrder(await shipSecondhandOrder(order.id, {
-      deliveryMode: shipMode.value,
-      ...(shipMode.value === 'EXPRESS' ? { trackingNo: trackingNo.value.trim() } : {}),
+      deliveryMode: form.mode,
+      ...(form.mode === 'EXPRESS' ? { trackingNo: form.trackingNo.trim() } : {}),
       ...(trimmedNote ? { note: trimmedNote } : {}),
     }, { skipRetry: true }))
-    trackingNo.value = ''
-    shipNote.value = ''
+    shipForms[order.id] = { mode: 'CAMPUS_PICKUP', trackingNo: '', note: '' }
     setCardFeedback(order.id, true, '已发货')
   } catch (cause) {
     setCardFeedback(order.id, false, cause instanceof V2ApiError && cause.code === 'TRADE_ALREADY_SHIPPED'
@@ -675,7 +683,8 @@ async function handleComplete(order: SecondhandOrder): Promise<void> {
 
 async function handleArbitration(order: SecondhandOrder): Promise<void> {
   if (pendingOrderId.value !== '') return
-  if (!arbDescription.value.trim()) {
+  const form = arbFormOf(order.id)
+  if (!form.description.trim()) {
     setCardFeedback(order.id, false, '请填写仲裁说明')
     return
   }
@@ -684,10 +693,10 @@ async function handleArbitration(order: SecondhandOrder): Promise<void> {
   pendingOrderId.value = order.id
   try {
     replaceOrder(await openSecondhandArbitration(order.id, {
-      claimType: arbClaimType.value,
-      description: arbDescription.value.trim(),
+      claimType: form.claimType,
+      description: form.description.trim(),
     }, { skipRetry: true }))
-    arbDescription.value = ''
+    arbForms[order.id] = { claimType: 'REFUND_FOR_ME', description: '' }
     setCardFeedback(order.id, true, '仲裁申请已受理')
   } catch (cause) {
     setCardFeedback(order.id, false, errorTextOf(cause, '仲裁发起失败，请稍后重试'))
@@ -719,10 +728,8 @@ defineExpose({
   remark,
   listingParam,
   visibleOrders,
-  shipMode,
-  trackingNo,
-  arbClaimType,
-  arbDescription,
+  shipFormOf,
+  arbFormOf,
   pendingOrderId,
   STATE_LABELS,
   CONDITION_LABELS,

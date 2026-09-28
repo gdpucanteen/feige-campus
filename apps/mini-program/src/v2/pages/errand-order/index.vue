@@ -53,8 +53,8 @@
 
           <!-- 骑手：ACCEPTED → 取件（取件码必填） -->
           <view v-if="roleFor() === 'RIDER' && item.state === 'ACCEPTED'" class="v2-errand__actions">
-            <input v-model="pickupCode" class="v2-errand__input" placeholder="取件码" />
-            <button class="v2-errand__primary" :disabled="pendingOrderId !== '' || !pickupCode.trim()" @tap="handlePickup(item)">
+            <input v-model="pickupFormOf(item.id).code" class="v2-errand__input" placeholder="取件码" />
+            <button class="v2-errand__primary" :disabled="pendingOrderId !== '' || !pickupFormOf(item.id).code.trim()" @tap="handlePickup(item)">
               {{ pendingOrderId === item.id ? '处理中…' : '确认取件' }}
             </button>
           </view>
@@ -116,7 +116,7 @@
  *  - 抢单并发由服务端 CAS 裁决，ERRAND_ALREADY_TAKEN 等稳定码有专门文案；广场接单成功后
  *    把该单从广场移除并提示切到"我接的"查看。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
@@ -194,7 +194,13 @@ const riderGateReasons = ref<string[]>([])
 // 详情模式（?id=）：契约没有单个跑腿订单 GET，按 id 从列表游标翻页定位
 const order = ref<ErrandOrder | null>(null)
 
-const pickupCode = ref('')
+/** 每张 ACCEPTED 卡独立的取件码表单：共享单例会在多张卡之间互相串写输入。
+ *  返回响应式对象（而非原语）以支持模板内 `v-model="pickupFormOf(id).code"`。 */
+const pickupForms = reactive<Record<string, { code: string }>>({})
+function pickupFormOf(orderId: string): { code: string } {
+  if (!pickupForms[orderId]) pickupForms[orderId] = { code: '' }
+  return pickupForms[orderId]
+}
 const proofIdsByOrder = ref<Record<string, string[]>>({})
 const proofPreviewsByOrder = ref<Record<string, string[]>>({})
 const proofUploadingOrderId = ref('')
@@ -470,10 +476,11 @@ function handleAccept(target: ErrandOrder): Promise<void> {
 }
 
 function handlePickup(target: ErrandOrder): Promise<void> {
-  if (!pickupCode.value.trim()) return Promise.resolve()
+  const form = pickupFormOf(target.id)
+  if (!form.code.trim()) return Promise.resolve()
   return runAction(
     target,
-    () => pickupErrandOrder(target.id, { pickupCode: pickupCode.value.trim() }, { skipRetry: true }),
+    () => pickupErrandOrder(target.id, { pickupCode: form.code.trim() }, { skipRetry: true }),
     '取件成功',
     '取件失败，请核对取件码',
   )
@@ -582,7 +589,7 @@ defineExpose({
   cursor,
   more,
   moreError,
-  pickupCode,
+  pickupFormOf,
   proofIdsByOrder,
   proofPreviewsByOrder,
   pendingOrderId,

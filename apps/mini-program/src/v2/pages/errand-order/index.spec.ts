@@ -103,7 +103,7 @@ type ErrandVm = {
   riderGate: string
   riderGateReasons: string[]
   proofIdsByOrder: Record<string, string[]>
-  pickupCode: string
+  pickupFormOf: (orderId: string) => { code: string }
   publisherCanCancel: (order: Record<string, unknown>) => boolean
   switchTab: (tab: string) => Promise<void>
   goRiderOnboarding: () => void
@@ -288,7 +288,7 @@ describe('v2 跑腿订单页 · 动作', () => {
     await vm.handlePickup(target)
     expect(trade.pickupErrandOrder).not.toHaveBeenCalled()
 
-    vm.pickupCode = '8899'
+    vm.pickupFormOf('eo-r1').code = '8899'
     trade.pickupErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-r1', state: 'PICKED_UP' }))
     await vm.handlePickup(target)
     await flushPromises()

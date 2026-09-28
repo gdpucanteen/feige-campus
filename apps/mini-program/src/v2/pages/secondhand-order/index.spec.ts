@@ -122,9 +122,8 @@ type ShVm = {
   activeOrder: Record<string, unknown> | null
   paymentOrder: Record<string, unknown> | null
   listingParam: string
-  shipMode: string
-  trackingNo: string
-  arbDescription: string
+  shipFormOf: (orderId: string) => { mode: string; trackingNo: string; note: string }
+  arbFormOf: (orderId: string) => { claimType: string; description: string }
   canRequestRefund: (order: Record<string, unknown>) => boolean
   canOpenArbitration: (order: Record<string, unknown>) => boolean
   switchTab: (tab: string) => Promise<void>
@@ -309,14 +308,15 @@ describe('v2 二手交易页 · 列表浏览', () => {
     await flushPromises()
     expect(vm.visibleOrders).toHaveLength(1)
 
-    vm.shipMode = 'EXPRESS'
-    vm.trackingNo = ''
+    const shipForm = vm.shipFormOf('so-paid')
+    shipForm.mode = 'EXPRESS'
+    shipForm.trackingNo = ''
     await vm.handleShip(vm.visibleOrders[0] ?? {})
     expect(trade.shipSecondhandOrder).not.toHaveBeenCalled()
     expect(vm.actionOk).toBe(false)
     expect(vm.feedback).toBe('快递发货必须填写运单号')
 
-    vm.trackingNo = 'SF123'
+    shipForm.trackingNo = 'SF123'
     await vm.handleShip(vm.visibleOrders[0] ?? {})
     await flushPromises()
     expect(trade.shipSecondhandOrder).toHaveBeenCalledWith('so-paid', expect.objectContaining({
@@ -350,11 +350,11 @@ describe('v2 二手交易页 · 列表浏览', () => {
     expect(trade.completeSecondhandOrder).toHaveBeenCalledWith('so-escrow', expect.anything())
     expect(vm.activeTab).toBe('SELLER')
 
-    vm.arbDescription = ''
+    vm.arbFormOf('so-dispute').description = ''
     await vm.handleArbitration(vm.visibleOrders[1] ?? {})
     expect(trade.openSecondhandArbitration).not.toHaveBeenCalled()
 
-    vm.arbDescription = '商品已完好送达，买家恶意退款'
+    vm.arbFormOf('so-dispute').description = '商品已完好送达，买家恶意退款'
     await vm.handleArbitration(vm.visibleOrders[1] ?? {})
     await flushPromises()
     expect(trade.openSecondhandArbitration).toHaveBeenCalledWith('so-dispute', expect.objectContaining({
