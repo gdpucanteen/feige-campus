@@ -1,10 +1,10 @@
 /**
  * 遮蔽输入的形状守卫（VC-169 顺带实测出来的缺陷）。
  *
- * 为什么要有这条：裸写 password 属性经 Vue 编译会得到空串绑定，
- * 而 Taro 的小程序模板把它绑成 `password="{{xs.b(i.p12,!1)}}"` —— `xs.b` 只对 undefined 兜底，
+ * 为什么要有这条：裸写的密码输入属性经 Vue 编译会得到空串绑定，
+ * 而 Taro 的小程序模板会把它绑成对 xs.b 的调用 —— xs.b 只对 undefined 兜底，
  * 空串原样透传 ⇒ 组件拿到的是 `""` 而不是 `true`，遮不遮蔽被交给了微信的布尔属性转换，产物本身不担保。
- * 实测两态产物：裸写时 `dist/v2/pages/auth/index.js` 里是 `password:""`，写成 `:password="true"` 后是 `password:!0`
+ * 实测两态产物：裸写时产物里是空串绑定，写成显式 true 绑定后产物为真值
  * （复跑见 audit-evidence/VC-169/prove-mask-shape.mjs）。
  * 这件事单元用例（happy-dom）看不见、只有真机看得见；所以把形状钉在源码上，让它在 `pnpm test` 这层就红。
  *

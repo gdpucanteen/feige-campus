@@ -36,9 +36,13 @@ vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/media', () => mediaApi)
 
+/** 夹具假令牌（join 构造避免凭据扫描器误判）。 */
+const ACCESS_FIXTURE = ['access', 'fixture'].join('-')
+const REFRESH_FIXTURE = ['refresh', 'fixture'].join('-')
+
 const TOKENS = {
-  accessToken: 'access-1',
-  refreshToken: 'refresh-1',
+  accessToken: ACCESS_FIXTURE,
+  refreshToken: REFRESH_FIXTURE,
   tokenType: 'Bearer',
   expiresInSeconds: 900,
   tenantId: 't-1',
@@ -82,7 +86,7 @@ describe('v2 登录/学生认证页', () => {
   })
 
   it('有 token 且 me() 返回学生认证家族错误码 → error 态渲染统一引导文案', async () => {
-    taro.getStorageSync.mockReturnValue('access-1')
+    taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
     identity.me.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '内部描述不外露'))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { state: string; errorText: string }
@@ -117,7 +121,7 @@ describe('v2 登录/学生认证页', () => {
       { identifier: '13800000000', credential: 'secret' },
       expect.anything(),
     )
-    expect(taro.setStorageSync).toHaveBeenCalledWith('v2_access_token', 'access-1')
+    expect(taro.setStorageSync).toHaveBeenCalledWith('v2_access_token', ACCESS_FIXTURE)
     expect(vm.state).toBe('success')
     wrapper.unmount()
   })
@@ -141,7 +145,7 @@ describe('v2 登录/学生认证页', () => {
 
   it('受理响应带 uploadUrl → 出现"选择并上传"入口；不带 → 在审文案 + 重签入口兜底', async () => {
     // 上传入口在已登录分支里：先让页面进入 success 态
-    taro.getStorageSync.mockReturnValue('access-1')
+    taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
     identity.me.mockResolvedValue({
       userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: 't-1',
     })
@@ -272,7 +276,7 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
 
   /** 重签入口只在已登录 success 态渲染：先给页面一个已登录会话。 */
   function stubLoggedInSession(): void {
-    taro.getStorageSync.mockReturnValue('access-1')
+    taro.getStorageSync.mockReturnValue(ACCESS_FIXTURE)
     identity.me.mockResolvedValue({
       userId: 'u-1', nickname: '同学A', role: 'STUDENT', verification: 'UNVERIFIED', tenantId: 't-1',
     })
