@@ -20,8 +20,17 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason;
+import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
+import com.feige.v2.commerce.domain.errand.ErrandCompletionMethod;
+import com.feige.v2.commerce.domain.errand.ErrandDisputeStatus;
+import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceStage;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.errand.ErrandRiskLevel;
 import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.commerce.domain.support.SettlementState;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
@@ -45,13 +54,15 @@ import org.jooq.Table;
  * 两个骑手同时接单时只有一个 UPDATE 能命中，输家由应用层翻译成 {@code OPTIMISTIC_LOCK_CONFLICT}。
  * 聚合构造器还会复核"接单态必须有骑手"，所以任何绕开谓词的写入都造不出双骑手订单。
  *
- * <p>列映射的既定事实：{@code service_type} 在 V2 聚合里没有对应字段（V1 的配送类型分类未进入
- * 状态机），插入写常量 {@code OTHER}；{@code pickup_code}/{@code accept_deadline_at}/{@code due_at}/
- * {@code platform_fee_minor} 聚合同样不建模，写路径不碰（NULL/默认值）。
+ * <p>V4 事实分工：完成事实的<b>权威行</b>在 {@code errand_completion_fact}（append-only，
+ * 读路径 LEFT JOIN 取回）；{@code errand_order} 上的 {@code completion_method}/{@code completion_backfilled}
+ * 只是列表筛选用投影，与事实表在同一事务内写入。履约策略快照、争议镜像、自动完结截止、
+ * 阻断原因、风险与关闭原因是聚合自身事实，直接落订单行并随 CAS 一起更新。
  */
 public final class JooqErrandOrderRepository implements ErrandOrderRepository {
 
     private static final Table<?> ORDERS = table(name("errand_order"));
+    private static final Table<?> COMPLETIONS = table(name("errand_completion_fact"));
     private static final int ORDER_NO_WIDTH = 64;
     private static final int POINT_WIDTH = 255;
 
@@ -114,6 +125,68 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     private static final Field<byte[]> PENDING_REFUND_TICKET =
             field(name("errand_order", "pending_refund_ticket"), byte[].class);
 
+    // ---------------------------------------------------------------- V4 履约列
+    private static final Field<Integer> POLICY_VERSION =
+            field(name("errand_order", "policy_version"), Integer.class);
+    private static final Field<String> PICKUP_REQ = field(name("errand_order", "pickup_evidence_req"), String.class);
+    private static final Field<Integer> PICKUP_MIN = field(name("errand_order", "pickup_evidence_min"), Integer.class);
+    private static final Field<Integer> PICKUP_MAX = field(name("errand_order", "pickup_evidence_max"), Integer.class);
+    private static final Field<String> DELIVERY_REQ =
+            field(name("errand_order", "delivery_evidence_req"), String.class);
+    private static final Field<Integer> DELIVERY_MIN =
+            field(name("errand_order", "delivery_evidence_min"), Integer.class);
+    private static final Field<Integer> DELIVERY_MAX =
+            field(name("errand_order", "delivery_evidence_max"), Integer.class);
+    private static final Field<Integer> PHONE_MINUTES =
+            field(name("errand_order", "phone_visible_minutes"), Integer.class);
+    private static final Field<Integer> AUTO_HOURS =
+            field(name("errand_order", "auto_complete_hours"), Integer.class);
+    private static final Field<Integer> RECEIPT_MAX =
+            field(name("errand_order", "receipt_code_max_attempts"), Integer.class);
+    private static final Field<Integer> EVIDENCE_RETENTION =
+            field(name("errand_order", "evidence_retention_days"), Integer.class);
+    private static final Field<Integer> POST_SALE_DAYS =
+            field(name("errand_order", "post_sale_window_days"), Integer.class);
+    private static final Field<Boolean> RISK_EXEMPT = field(name("errand_order", "risk_exempt"), Boolean.class);
+    private static final Field<java.time.LocalDateTime> AUTO_DEADLINE =
+            field(name("errand_order", "auto_complete_deadline_at"), java.time.LocalDateTime.class);
+    private static final Field<String> BLOCK_REASON =
+            field(name("errand_order", "auto_completion_block_reason"), String.class);
+    private static final Field<String> RISK_LEVEL = field(name("errand_order", "risk_level"), String.class);
+    private static final Field<String> CLOSE_KIND = field(name("errand_order", "close_kind"), String.class);
+    private static final Field<String> COMPLETION_METHOD_MIRROR =
+            field(name("errand_order", "completion_method"), String.class);
+    private static final Field<Boolean> COMPLETION_BACKFILLED =
+            field(name("errand_order", "completion_backfilled"), Boolean.class);
+    private static final Field<String> DISPUTE_STATUS =
+            field(name("errand_order", "dispute_status"), String.class);
+    private static final Field<String> DISPUTE_KIND = field(name("errand_order", "dispute_kind"), String.class);
+    private static final Field<java.time.LocalDateTime> DISPUTE_OPENED_AT =
+            field(name("errand_order", "dispute_opened_at"), java.time.LocalDateTime.class);
+    private static final Field<byte[]> DISPUTE_OPENED_BY =
+            field(name("errand_order", "dispute_opened_by"), byte[].class);
+    private static final Field<String> DISPUTE_CATEGORY =
+            field(name("errand_order", "dispute_category"), String.class);
+    private static final Field<java.time.LocalDateTime> DISPUTE_RESOLVED_AT =
+            field(name("errand_order", "dispute_resolved_at"), java.time.LocalDateTime.class);
+
+    // 完成事实权威行（append-only）
+    private static final Field<String> FACT_METHOD = field(name("errand_completion_fact", "method"), String.class);
+    private static final Field<byte[]> FACT_OPERATOR =
+            field(name("errand_completion_fact", "operator_id"), byte[].class);
+    private static final Field<String> FACT_OPERATOR_KIND =
+            field(name("errand_completion_fact", "operator_kind"), String.class);
+    private static final Field<java.time.LocalDateTime> FACT_AT =
+            field(name("errand_completion_fact", "completed_at"), java.time.LocalDateTime.class);
+    private static final Field<Long> FACT_ORDER_VERSION =
+            field(name("errand_completion_fact", "order_version"), Long.class);
+    private static final Field<String> FACT_SUMMARY =
+            field(name("errand_completion_fact", "evidence_summary"), String.class);
+    private static final Field<String> FACT_JOB_ID =
+            field(name("errand_completion_fact", "job_id"), String.class);
+    private static final Field<Boolean> FACT_BACKFILLED =
+            field(name("errand_completion_fact", "backfilled"), Boolean.class);
+
     /** 显式类型化投影，列顺序即 map() 的读取顺序。 */
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, ORDER_NO, PUBLISHER_ID, RIDER_ID, CAMPUS_ID,
             REQUIRED_TIER, DISTANCE_METERS, WINDOW_START, WINDOW_END, PICKUP_POINT, DELIVER_TO_POINT,
@@ -121,7 +194,15 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
             RIDER_INCOME_MINOR, RIDER_DEBIT_MINOR,
             ORDER_STATE, PAYMENT_STATE, SETTLEMENT_STATE,
             PAID_AT, ACCEPTED_AT, PICKED_UP_AT, DELIVERED_AT, COMPLETED_AT, CANCELLED_AT,
-            CREATED_AT, UPDATED_AT, VERSION, PENDING_REFUND_TICKET};
+            CREATED_AT, UPDATED_AT, VERSION, PENDING_REFUND_TICKET,
+            POLICY_VERSION, PICKUP_REQ, PICKUP_MIN, PICKUP_MAX, DELIVERY_REQ, DELIVERY_MIN, DELIVERY_MAX,
+            PHONE_MINUTES, AUTO_HOURS, RECEIPT_MAX, EVIDENCE_RETENTION, POST_SALE_DAYS, RISK_EXEMPT,
+            AUTO_DEADLINE, BLOCK_REASON, RISK_LEVEL, CLOSE_KIND,
+            COMPLETION_METHOD_MIRROR, COMPLETION_BACKFILLED,
+            DISPUTE_STATUS, DISPUTE_KIND, DISPUTE_OPENED_AT, DISPUTE_OPENED_BY, DISPUTE_CATEGORY,
+            DISPUTE_RESOLVED_AT,
+            FACT_METHOD, FACT_OPERATOR, FACT_OPERATOR_KIND, FACT_AT, FACT_ORDER_VERSION, FACT_SUMMARY,
+            FACT_JOB_ID, FACT_BACKFILLED};
 
     private final DSLContext dsl;
 
@@ -178,6 +259,28 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                     .set(UPDATED_AT, utc(order.createdAt()))
                     .set(PENDING_REFUND_TICKET, bytes(order.pendingRefundTicket()))
                     .set(VERSION, order.version())
+                    .set(POLICY_VERSION, order.policy().policyVersion())
+                    .set(PICKUP_REQ, order.policy().evidenceFor(ErrandEvidenceStage.PICKUP).requirement().name())
+                    .set(PICKUP_MIN, order.policy().evidenceFor(ErrandEvidenceStage.PICKUP).minCount())
+                    .set(PICKUP_MAX, order.policy().evidenceFor(ErrandEvidenceStage.PICKUP).maxCount())
+                    .set(DELIVERY_REQ, order.policy().evidenceFor(ErrandEvidenceStage.DELIVERY).requirement().name())
+                    .set(DELIVERY_MIN, order.policy().evidenceFor(ErrandEvidenceStage.DELIVERY).minCount())
+                    .set(DELIVERY_MAX, order.policy().evidenceFor(ErrandEvidenceStage.DELIVERY).maxCount())
+                    .set(PHONE_MINUTES, order.policy().phoneVisibleMinutes())
+                    .set(AUTO_HOURS, order.policy().autoCompleteHours())
+                    .set(RECEIPT_MAX, order.policy().receiptCodeMaxAttempts())
+                    .set(EVIDENCE_RETENTION, order.policy().evidenceRetentionDays())
+                    .set(POST_SALE_DAYS, order.policy().postSaleWindowDays())
+                    .set(RISK_EXEMPT, order.policy().riskExempt())
+                    .set(AUTO_DEADLINE, utc(order.autoCompleteDeadlineAt()))
+                    .set(BLOCK_REASON, order.blockReason().name())
+                    .set(RISK_LEVEL, order.riskLevel().name())
+                    .set(CLOSE_KIND, order.closeKind() == null ? null : order.closeKind().name())
+                    .set(DISPUTE_STATUS, order.dispute().status().name())
+                    .set(DISPUTE_KIND, disputeKindOf(order))
+                    .set(DISPUTE_OPENED_AT, utc(order.dispute().openedAt()))
+                    .set(DISPUTE_OPENED_BY, bytes(order.dispute().openedBy()))
+                    .set(DISPUTE_CATEGORY, order.dispute().category())
                     .execute();
         } catch (RuntimeException ex) {
             // 正常 INSERT + 只按数据库判定的唯一键冲突分类；其余错误原样上抛（铁律：禁 INSERT IGNORE）。
@@ -213,10 +316,43 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .set(PENDING_REFUND_TICKET, bytes(next.pendingRefundTicket()))
                 .set(UPDATED_AT, utc(latestFact(next)))
                 .set(VERSION, expectVersion + 1)
+                .set(AUTO_DEADLINE, utc(next.autoCompleteDeadlineAt()))
+                .set(BLOCK_REASON, next.blockReason().name())
+                .set(RISK_LEVEL, next.riskLevel().name())
+                .set(CLOSE_KIND, next.closeKind() == null ? null : next.closeKind().name())
+                .set(COMPLETION_METHOD_MIRROR,
+                        next.completion() == null ? null : next.completion().method().name())
+                .set(COMPLETION_BACKFILLED,
+                        next.completion() != null && next.completion().backfilled())
+                .set(DISPUTE_STATUS, next.dispute().status().name())
+                .set(DISPUTE_KIND, disputeKindOf(next))
+                .set(DISPUTE_OPENED_AT, utc(next.dispute().openedAt()))
+                .set(DISPUTE_OPENED_BY, bytes(next.dispute().openedBy()))
+                .set(DISPUTE_CATEGORY, next.dispute().category())
+                .set(DISPUTE_RESOLVED_AT, utc(next.dispute().resolvedAt()))
                 .where(ID.eq(UuidBytes.toBytes(next.orderId().uuid())))
                 .and(ORDER_STATE.eq(expectedState.name()))
                 .and(VERSION.eq(expectVersion))
                 .execute();
+        if (affected > 0 && next.completion() != null) {
+            // 完成事实权威行：同一事务内写入（调用方负责事务边界）；重放时 PK 冲突即已完成，
+            // 以 DUPLICATE 语义上抛由应用层幂等处理，绝不静默吞掉。
+            dsl.insertInto(COMPLETIONS)
+                    .set(field(name("errand_completion_fact", "order_id"), byte[].class),
+                            UuidBytes.toBytes(next.orderId().uuid()))
+                    .set(field(name("errand_completion_fact", "tenant_id"), Long.class), next.tenantId())
+                    .set(FACT_METHOD, next.completion().method().name())
+                    .set(FACT_OPERATOR, UuidBytes.toBytes(next.completion().operatorId().uuid()))
+                    .set(FACT_OPERATOR_KIND, next.completion().operatorKind())
+                    .set(FACT_AT, utc(next.completion().at()))
+                    .set(FACT_ORDER_VERSION, next.completion().orderVersion())
+                    .set(FACT_SUMMARY, next.completion().evidenceSummary())
+                    .set(FACT_JOB_ID, next.completion().jobId())
+                    .set(FACT_BACKFILLED, next.completion().backfilled())
+                    .set(field(name("errand_completion_fact", "created_at"), java.time.LocalDateTime.class),
+                            utc(next.completion().at()))
+                    .execute();
+        }
         return affected > 0;
     }
 
@@ -286,26 +422,31 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
 
     @Override
     public CursorPage<ErrandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit) {
-        return scan(ORDER_STATE.eq(ErrandOrderState.CREATED.name())
+        return scan(ORDER_STATE.eq(ErrandOrderState.UNPAID.name())
                 .and(CREATED_AT.le(utc(createdBefore))), cursor, limit);
     }
 
     @Override
-    public CursorPage<ErrandOrder> findDeliveredBefore(Instant deliveredBefore, String cursor, int limit) {
-        return scan(ORDER_STATE.eq(ErrandOrderState.DELIVERED.name())
-                .and(DELIVERED_AT.isNotNull())
-                .and(DELIVERED_AT.le(utc(deliveredBefore))), cursor, limit);
+    public CursorPage<ErrandOrder> findAwaitingConfirmationBefore(Instant deadlineBefore, String cursor, int limit) {
+        return scan(ORDER_STATE.eq(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name())
+                .and(AUTO_DEADLINE.isNotNull())
+                .and(AUTO_DEADLINE.le(utc(deadlineBefore))), cursor, limit);
     }
 
     @Override
     public CursorPage<ErrandOrder> findAwaitingSettlementBefore(Instant requestedBefore, String cursor, int limit) {
-        return scan(ORDER_STATE.eq(ErrandOrderState.COMPLETED.name())
+        return scan(ORDER_STATE.in(completedStates())
                 .and(SETTLEMENT_STATE.ne(SettlementState.SETTLED.name()))
                 .and(COMPLETED_AT.isNotNull())
                 .and(COMPLETED_AT.le(utc(requestedBefore))), cursor, limit);
     }
 
-    // ------------------------------------------------------------------ 内部
+    private static String[] completedStates() {
+        return new String[] {ErrandOrderState.COMPLETED_MANUAL.name(), ErrandOrderState.COMPLETED_AUTO.name(),
+                ErrandOrderState.COMPLETED_ADMIN.name()};
+    }
+
+    // ---------------------------------------------------------------- 内部
 
     private CursorPage<ErrandOrder> scan(Condition predicate, String cursor, int limit) {
         Condition condition = cursor == null || cursor.isBlank()
@@ -313,6 +454,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 : predicate.and(ID.gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
         List<ErrandOrder> fetched = dsl.select(COLUMNS)
                 .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
+                        .eq(ID))
                 .where(condition)
                 .orderBy(ID)
                 .limit(limit + 1)
@@ -323,6 +466,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     private Optional<ErrandOrder> fetchOne(Condition condition) {
         return dsl.select(COLUMNS)
                 .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
+                        .eq(ID))
                 .where(condition)
                 .limit(1)
                 .fetch(this::map)
@@ -360,6 +505,7 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                                 orderId)),
                         SettlementState.valueOf(requireColumn(row.get(SETTLEMENT_STATE), "settlement_state",
                                 "跑腿订单", orderId))),
+                fulfillment(row, orderId),
                 new ErrandOrder.Timeline(
                         requireInstant(row.get(CREATED_AT), "created_at", "跑腿订单", orderId),
                         instant(row.get(PAID_AT)),
@@ -370,6 +516,66 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                         instant(row.get(CANCELLED_AT))),
                 requireColumn(row.get(VERSION), "version", "跑腿订单", orderId),
                 id(row.get(PENDING_REFUND_TICKET)));
+    }
+
+    /** V4 履约事实束：策略快照 + 完成事实（权威行）+ 争议镜像 + 门槛事实。 */
+    private ErrandOrder.Fulfillment fulfillment(Record row, PublicId orderId) {
+        ErrandFulfillmentPolicy policy = new ErrandFulfillmentPolicy(
+                requireColumn(row.get(POLICY_VERSION), "policy_version", "跑腿订单", orderId),
+                new ErrandEvidencePolicy(
+                        ErrandEvidenceRequirement.valueOf(requireColumn(row.get(PICKUP_REQ),
+                                "pickup_evidence_req", "跑腿订单", orderId)),
+                        requireColumn(row.get(PICKUP_MIN), "pickup_evidence_min", "跑腿订单", orderId),
+                        requireColumn(row.get(PICKUP_MAX), "pickup_evidence_max", "跑腿订单", orderId)),
+                new ErrandEvidencePolicy(
+                        ErrandEvidenceRequirement.valueOf(requireColumn(row.get(DELIVERY_REQ),
+                                "delivery_evidence_req", "跑腿订单", orderId)),
+                        requireColumn(row.get(DELIVERY_MIN), "delivery_evidence_min", "跑腿订单", orderId),
+                        requireColumn(row.get(DELIVERY_MAX), "delivery_evidence_max", "跑腿订单", orderId)),
+                requireColumn(row.get(PHONE_MINUTES), "phone_visible_minutes", "跑腿订单", orderId),
+                requireColumn(row.get(AUTO_HOURS), "auto_complete_hours", "跑腿订单", orderId),
+                requireColumn(row.get(RECEIPT_MAX), "receipt_code_max_attempts", "跑腿订单", orderId),
+                requireColumn(row.get(EVIDENCE_RETENTION), "evidence_retention_days", "跑腿订单", orderId),
+                requireColumn(row.get(POST_SALE_DAYS), "post_sale_window_days", "跑腿订单", orderId),
+                Boolean.TRUE.equals(row.get(RISK_EXEMPT)));
+        ErrandOrder.CompletionFact completion = row.get(FACT_METHOD) == null ? null
+                : new ErrandOrder.CompletionFact(
+                        ErrandCompletionMethod.valueOf(row.get(FACT_METHOD)),
+                        requireColumn(id(row.get(FACT_OPERATOR)), "completion.operator_id", "跑腿订单", orderId),
+                        requireColumn(row.get(FACT_OPERATOR_KIND), "completion.operator_kind", "跑腿订单", orderId),
+                        requireInstant(row.get(FACT_AT), "completion.completed_at", "跑腿订单", orderId),
+                        requireColumn(row.get(FACT_ORDER_VERSION), "completion.order_version", "跑腿订单", orderId),
+                        row.get(FACT_SUMMARY),
+                        row.get(FACT_JOB_ID),
+                        Boolean.TRUE.equals(row.get(FACT_BACKFILLED)));
+        ErrandOrder.Dispute dispute = row.get(DISPUTE_STATUS) == null
+                || ErrandDisputeStatus.NONE.name().equals(row.get(DISPUTE_STATUS))
+                ? ErrandOrder.Dispute.none()
+                : new ErrandOrder.Dispute(
+                        ErrandDisputeStatus.valueOf(row.get(DISPUTE_STATUS)),
+                        row.get(DISPUTE_CATEGORY),
+                        null,
+                        id(row.get(DISPUTE_OPENED_BY)),
+                        instant(row.get(DISPUTE_OPENED_AT)),
+                        instant(row.get(DISPUTE_RESOLVED_AT)),
+                        null);
+        return new ErrandOrder.Fulfillment(
+                policy,
+                completion,
+                dispute,
+                instant(row.get(AUTO_DEADLINE)),
+                row.get(BLOCK_REASON) == null ? ErrandAutoCompletionBlockReason.NONE
+                        : ErrandAutoCompletionBlockReason.valueOf(row.get(BLOCK_REASON)),
+                row.get(RISK_LEVEL) == null ? ErrandRiskLevel.LOW : ErrandRiskLevel.valueOf(row.get(RISK_LEVEL)),
+                row.get(CLOSE_KIND) == null ? null : ErrandCloseKind.valueOf(row.get(CLOSE_KIND)));
+    }
+
+    private static String disputeKindOf(ErrandOrder order) {
+        if (order.dispute().status() == ErrandDisputeStatus.NONE) {
+            return null;
+        }
+        return order.orderState() == ErrandOrderState.POST_COMPLETION_DISPUTE ? "POST_SALE"
+                : "AWAITING_CONFIRMATION";
     }
 
     private static Money money(Record row, Field<Long> minor, Field<String> currency, PublicId orderId) {
@@ -388,7 +594,8 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
     static Instant latestFact(ErrandOrder order) {
         Instant latest = order.createdAt();
         for (Instant candidate : new Instant[] {order.paidAt(), order.acceptedAt(), order.pickedUpAt(),
-                order.deliveredAt(), order.completedAt(), order.cancelledAt()}) {
+                order.deliveredAt(), order.completedAt(), order.cancelledAt(), order.dispute().openedAt(),
+                order.autoCompleteDeadlineAt()}) {
             if (candidate != null && candidate.isAfter(latest)) {
                 latest = candidate;
             }

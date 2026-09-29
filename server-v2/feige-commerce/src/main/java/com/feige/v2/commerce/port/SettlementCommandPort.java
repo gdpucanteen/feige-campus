@@ -1,5 +1,7 @@
 package com.feige.v2.commerce.port;
 
+import java.util.List;
+
 import com.feige.v2.contracts.money.SettlementCommand;
 
 /**
@@ -14,6 +16,19 @@ import com.feige.v2.contracts.money.SettlementCommand;
 public interface SettlementCommandPort {
 
     Outcome submit(SettlementCommand command);
+
+    /**
+     * 领取待处理命令（PENDING，按请求时间先进先出），供资金侧 worker 轮询。
+     * 这是读取而不是抢占式租约：并发消费的重复执行由资金侧 {@code businessEventId}
+     * 唯一索引（幂等重放）与 {@link #markApplied} 的条件更新（终态裁决）共同收敛。
+     */
+    List<SettlementCommand> claimPending(int batch);
+
+    /** 命令已被资金侧成功应用：PENDING→APPLIED 条件更新，0 行=已被并发处理，返回 false。 */
+    boolean markApplied(String businessEventId);
+
+    /** 命令被资金侧可判定拒绝：PENDING→REJECTED 并落拒绝原因，交易侧据此把订单退回可重试态。 */
+    boolean markRejected(String businessEventId, String reason);
 
     enum Outcome {
         /** 命令已被资金上下文受理，账本分录由其异步落地。 */

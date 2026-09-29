@@ -74,6 +74,8 @@ public final class JooqReservationRepository implements ReservationRepository {
 
     private static final Field<byte[]> STOCK_LISTING_ID = field(name("secondhand_listing_stock", "listing_id"),
             byte[].class);
+    private static final Field<Long> STOCK_TENANT_ID = field(name("secondhand_listing_stock", "tenant_id"),
+            Long.class);
     private static final Field<Integer> AVAILABLE = field(name("secondhand_listing_stock", "available"),
             Integer.class);
     private static final Field<Long> STOCK_VERSION = field(name("secondhand_listing_stock", "version"), Long.class);
@@ -95,6 +97,26 @@ public final class JooqReservationRepository implements ReservationRepository {
         if (reservationTtl.isNegative() || reservationTtl.isZero()) {
             throw ErrorCode.VALIDATION_FAILED.of("预约 TTL 必须为正: " + reservationTtl);
         }
+    }
+
+    @Override
+    public void ensureStock(PublicId listingId, long tenantId, int available) {
+        Objects.requireNonNull(listingId, "listingId");
+        if (tenantId <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("库存行租户非法: " + tenantId);
+        }
+        if (available <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("库存初值必须为正（单件模型）: " + available);
+        }
+        // ON DUPLICATE KEY IGNORE：发布重放与崩溃自愈补种都安全——绝不改写已被并发扣减的余量。
+        dsl.insertInto(STOCK)
+                .set(STOCK_LISTING_ID, UuidBytes.toBytes(listingId.uuid()))
+                .set(STOCK_TENANT_ID, tenantId)
+                .set(AVAILABLE, available)
+                .set(STOCK_VERSION, 0L)
+                .set(STOCK_UPDATED_AT, utc(time.now()))
+                .onDuplicateKeyIgnore()
+                .execute();
     }
 
     @Override

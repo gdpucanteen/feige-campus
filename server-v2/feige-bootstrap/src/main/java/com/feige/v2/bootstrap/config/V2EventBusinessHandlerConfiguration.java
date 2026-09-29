@@ -7,6 +7,10 @@ import com.feige.v2.bootstrap.event.SearchIndexMirrorHandler;
 import com.feige.v2.bootstrap.event.SocialNotificationEventHandler;
 import com.feige.v2.bootstrap.event.StatsCounterEventHandler;
 import com.feige.v2.bootstrap.event.TradeOrderNotificationHandler;
+import com.feige.v2.bootstrap.event.TradePaymentEventHandler;
+import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService;
+import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.platform.event.InboxEventDispatcher;
 import com.feige.v2.platform.notification.NotificationApplicationService;
@@ -18,8 +22,9 @@ import com.feige.v2.platform.search.SearchPort;
 /**
  * 事件消费侧业务处理器登记（HANDOFF §17.3 第一批 + §24 W5 第二批）。
  *
- * <p>登记<b>负载事实足以支撑消费</b>的 10 个 (队列, 事件类型) 组合：
- * 通知类 5 个（{@code notification.issued}、二手/跑腿订单状态 4 个）、搜索镜像 4 个
+ * <p>登记<b>负载事实足以支撑消费</b>的 11 个 (队列, 事件类型) 组合：
+ * 资金 1 个（{@code payment.succeeded} → 交易域支付消费）、通知类 5 个
+ * （{@code notification.issued}、二手/跑腿订单状态 4 个）、搜索镜像 4 个
  * （index upsert/delete + content.published/stateChanged 的生命周期收敛）、统计 1 个。
  * 登记表的唯一事实源是 {@link EventKind}（队列名由 Category 推导），不手写队列字符串。
  *
@@ -55,6 +60,18 @@ public class V2EventBusinessHandlerConfiguration {
         return new TradeOrderNotificationHandler(notifications);
     }
 
+    /**
+     * 支付成功 → 交易域消费（feige.v2.money.queue 的 payment.succeeded）。
+     * 在此注册之前该事件只有生产者没有消费者——渠道扣款成功后订单永远停在待支付。
+     */
+    @Bean
+    public TradePaymentEventHandler tradePaymentEventHandler(PaymentQueryPort payments,
+                                                             TradeApplicationService trades,
+                                                             ErrandApplicationService errands) {
+        return new TradePaymentEventHandler(payments, trades::consumePaymentSucceeded,
+                errands::consumePaymentSucceeded);
+    }
+
     @Bean
     public SearchIndexMirrorHandler searchIndexMirrorHandler(SearchMirrorStore mirror, SearchPort port,
                                                       SearchApplicationService search) {
@@ -71,12 +88,16 @@ public class V2EventBusinessHandlerConfiguration {
     @Bean
     public InboxEventDispatcher.Registry businessEventConsumerRegistry(SocialNotificationEventHandler social,
                                                                 TradeOrderNotificationHandler trade,
+                                                                TradePaymentEventHandler payment,
                                                                 SearchIndexMirrorHandler searchIndex,
                                                                 StatsCounterEventHandler stats) {
         InboxEventDispatcher.Registry registry = new InboxEventDispatcher.Registry();
         // ---- feige.v2.notify.queue：社交动作 → 站内通知 ----
         registry.register(EventKind.NOTIFICATION_ISSUED.queueName(), EventKind.NOTIFICATION_ISSUED.eventType(),
                 social::handleNotificationIssued);
+        // ---- feige.v2.money.queue：渠道扣款成功 → 交易域推进到已付款 ----
+        registry.register(EventKind.PAYMENT_SUCCEEDED.queueName(), EventKind.PAYMENT_SUCCEEDED.eventType(),
+                payment::onPaymentSucceeded);
         // ---- feige.v2.trade.queue：订单状态 → 相关方通知 ----
         registry.register(EventKind.SECONDHAND_SHIPPED.queueName(), EventKind.SECONDHAND_SHIPPED.eventType(),
                 trade::onSecondhandShipped);

@@ -1,7 +1,10 @@
 package com.feige.v2.infrastructure.db.commerce;
 
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.bytes;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.truncate;
 import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
 import static org.jooq.impl.DSL.field;
@@ -9,6 +12,7 @@ import static org.jooq.impl.DSL.name;
 import static org.jooq.impl.DSL.table;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -16,6 +20,8 @@ import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -83,6 +89,9 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
     private static final Field<java.time.LocalDateTime> UPDATED_AT =
             field(name("commerce_settlement_command", "updated_at"), java.time.LocalDateTime.class);
 
+    private static final Field<?>[] COMMAND_COLUMNS = {BUSINESS_EVENT_ID, TENANT_ID, KIND, AGGREGATE_TYPE,
+            AGGREGATE_ID, PAYER_ACCOUNT, PAYEE_ACCOUNT, AMOUNT_MINOR, CURRENCY, STATE, TRACE_ID, REQUESTED_AT};
+
     private static final int EVENT_ID_WIDTH = 160;
     private static final int REASON_WIDTH = 256;
     private static final int TRACE_WIDTH = 64;
@@ -148,5 +157,76 @@ public final class JooqSettlementCommandQueue implements SettlementCommandPort {
                 .and(STATE.eq(STATE_REJECTED))
                 .execute();
         return reset == 1 ? Outcome.ACCEPTED : Outcome.DUPLICATE;
+    }
+
+    @Override
+    public List<SettlementCommand> claimPending(int batch) {
+        if (batch < 1) {
+            throw ErrorCode.VALIDATION_FAILED.of("结算命令领取批量必须 >= 1: " + batch);
+        }
+        List<org.jooq.Record> rows = dsl.select(COMMAND_COLUMNS)
+                .from(COMMANDS)
+                .where(STATE.eq(STATE_PENDING))
+                .orderBy(REQUESTED_AT, BUSINESS_EVENT_ID)
+                .limit(batch)
+                .fetch();
+        return rows.stream().map(JooqSettlementCommandQueue::map).toList();
+    }
+
+    @Override
+    public boolean markApplied(String businessEventId) {
+        Objects.requireNonNull(businessEventId, "businessEventId");
+        int affected = dsl.update(COMMANDS)
+                .set(STATE, STATE_APPLIED)
+                .set(APPLIED_AT, utc(time.now()))
+                .set(UPDATED_AT, utc(time.now()))
+                .where(BUSINESS_EVENT_ID.eq(businessEventId))
+                .and(STATE.eq(STATE_PENDING))
+                .execute();
+        return affected > 0;
+    }
+
+    @Override
+    public boolean markRejected(String businessEventId, String reason) {
+        Objects.requireNonNull(businessEventId, "businessEventId");
+        int affected = dsl.update(COMMANDS)
+                .set(STATE, STATE_REJECTED)
+                .set(REJECT_REASON, truncate(reason, REASON_WIDTH))
+                .set(UPDATED_AT, utc(time.now()))
+                .where(BUSINESS_EVENT_ID.eq(businessEventId))
+                .and(STATE.eq(STATE_PENDING))
+                .execute();
+        return affected > 0;
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    /** 行 → 命令重建：字段落库时已过宽度/形状校验，缺关键列按数据损坏显式拒绝。 */
+    private static SettlementCommand map(org.jooq.Record row) {
+        String businessEventId = requireColumn(row.get(BUSINESS_EVENT_ID), "business_event_id",
+                "结算命令", null);
+        SettlementCommand.SettlementKind kind = SettlementCommand.SettlementKind.valueOf(
+                requireColumn(row.get(KIND), "kind", "结算命令", businessEventId));
+        Long tenantId = requireColumn(row.get(TENANT_ID), "tenant_id", "结算命令", businessEventId);
+        java.time.LocalDateTime requestedAt = requireColumn(row.get(REQUESTED_AT), "requested_at",
+                "结算命令", businessEventId);
+        String currency = requireColumn(row.get(CURRENCY), "currency", "结算命令", businessEventId);
+        return new SettlementCommand(
+                businessEventId,
+                kind,
+                id(requireColumn(row.get(AGGREGATE_ID), "aggregate_id", "结算命令", businessEventId)),
+                requireColumn(row.get(AGGREGATE_TYPE), "aggregate_type", "结算命令", businessEventId),
+                tenantId,
+                nullableId(row.get(PAYER_ACCOUNT)),
+                nullableId(row.get(PAYEE_ACCOUNT)),
+                Money.ofMinor(requireColumn(row.get(AMOUNT_MINOR), "amount_minor", "结算命令", businessEventId),
+                        currency),
+                requireInstant(requestedAt, "requested_at", "结算命令", businessEventId),
+                row.get(TRACE_ID));
+    }
+
+    /** RIDER_EARNING 无付款方：payer_account_id 合法为 NULL，读回按 null 透传给命令构造校验。 */
+    private static PublicId nullableId(byte[] value) {
+        return value == null ? null : id(value);
     }
 }

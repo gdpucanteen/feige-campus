@@ -282,6 +282,93 @@ class V2ListingControllerTest {
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
     }
 
+    @Test
+    @DisplayName("GET /secondhand/listings/mine：我发布的含终态，items 与详情同一视图，卖家/租户取自签名态")
+    void myListingsReturnsCursorPageIncludingTerminalStates() throws Exception {
+        when(listings.myListings(any(), any()))
+                .thenReturn(new CursorPage<>(List.of(listing(SecondhandListing.State.REMOVED, List.of())),
+                        null, false));
+
+        mvc.perform(get("/api/v2/secondhand/listings/mine")
+                        .header("Authorization", "Bearer seller-token")
+                        .param("limit", "50"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.items[0].state").value("REMOVED"))
+                .andExpect(jsonPath("$.hasMore").value(false));
+
+        ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
+        verify(listings).myListings(actor.capture(),
+                org.mockito.ArgumentMatchers.argThat((SecondhandListingApplicationService.ListingPage page) ->
+                        page.limit() == 50 && page.cursor() == null));
+        assertThat(actor.getValue().tenantId()).isEqualTo(V2TradeEndpointHarness.TENANT);
+    }
+
+    @Test
+    @DisplayName("GET mine：拼错的游标 400；匿名 401")
+    void myListingsValidatesCursorAndAuthenticates() throws Exception {
+        mvc.perform(get("/api/v2/secondhand/listings/mine")
+                        .header("Authorization", "Bearer seller-token")
+                        .param("cursor", "not-a-uuid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(listings, never()).myListings(any(), any());
+
+        mvc.perform(get("/api/v2/secondhand/listings/mine"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
+    }
+
+    @Test
+    @DisplayName("POST /secondhand/listings/{id}/remove：200 + state=REMOVED，命令取签名态且不带审批引用")
+    void removeReturnsDelistedListing() throws Exception {
+        when(listings.remove(any(), any())).thenReturn(listing(SecondhandListing.State.REMOVED, List.of()));
+
+        mvc.perform(post("/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/remove")
+                        .header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-remove-0001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2TradeEndpointHarness.LISTING.value()))
+                .andExpect(jsonPath("$.state").value("REMOVED"));
+
+        ArgumentCaptor<SecondhandListingApplicationService.RemoveListing> captor =
+                ArgumentCaptor.forClass(SecondhandListingApplicationService.RemoveListing.class);
+        verify(listings).remove(any(), captor.capture());
+        assertThat(captor.getValue().listingId()).isEqualTo(V2TradeEndpointHarness.LISTING);
+        assertThat(captor.getValue().tenantId()).isEqualTo(V2TradeEndpointHarness.TENANT);
+        assertThat(captor.getValue().approvalRef())
+                .as("学生自助下架不走审批引用：管理员违规下架归交易域管理面")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("POST remove：缺 Idempotency-Key 400；非法路径 ID 400；领域冲突/越权原样透传")
+    void removeGuardsAreUpFront() throws Exception {
+        String removePath = "/api/v2/secondhand/listings/" + V2TradeEndpointHarness.LISTING.value() + "/remove";
+
+        mvc.perform(post(removePath).header("Authorization", "Bearer seller-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(post(removePath).header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-remove-0002"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(listings, never()).remove(any(), any());
+
+        when(listings.remove(any(), any()))
+                .thenThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("下架条件更新失败"));
+        mvc.perform(post(removePath).header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-remove-0003"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("OPTIMISTIC_LOCK_CONFLICT"));
+
+        when(listings.remove(any(), any())).thenThrow(ErrorCode.ACCESS_DENIED.of("只能下架自己的商品"));
+        mvc.perform(post(removePath).header("Authorization", "Bearer seller-token")
+                        .header("Idempotency-Key", "listing-remove-0004"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private static String minimalBody() {

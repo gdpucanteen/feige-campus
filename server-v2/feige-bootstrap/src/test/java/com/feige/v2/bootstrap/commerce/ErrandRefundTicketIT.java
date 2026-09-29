@@ -3,7 +3,6 @@ package com.feige.v2.bootstrap.commerce;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -36,19 +35,6 @@ import com.feige.v2.commerce.domain.support.PaymentState;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
-import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
-import com.feige.v2.infrastructure.db.commerce.JooqErrandOrderRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
-import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
-import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
-import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -100,14 +86,8 @@ class ErrandRefundTicketIT {
         TimeProvider time = TimeProvider.system();
         var cipher = new AesGcmCipher(CIPHER_KEY);
         errands = CommerceConfiguration.productionDefaults(PublicId.random()).compose(
-                new CommerceConfiguration.PortBundle(new JooqSecondhandOrderRepository(dsl, cipher),
-                        new JooqSecondhandListingRepository(dsl, cipher), new JooqErrandOrderRepository(dsl),
-                        new JooqReservationRepository(dsl, time, Duration.ofMinutes(15)),
-                        new JooqSettlementCommandQueue(dsl, time), new JooqPaymentQuery(dsl),
-                        new JooqRiderEligibility(dsl, time, 10_000, 5), new JooqRiderProfileRepository(dsl),
-                        new JooqRiderDocumentRepository(dsl), new JooqCommerceNotifier(dsl, cipher),
-                        new JooqIdempotentCommandRepository(dsl), event -> {
-                        }, new JooqStateMoveAudit(dsl), new JooqOrderNumberAllocator(dsl, time), time),
+                V4CommercePortBundles.full(dsl, cipher, time, event -> {
+                }),
                 new JooqUnitOfWork(dsl)).errands();
         escrowAccount = seedAccount("PLATFORM_ESCROW", PublicId.random());
     }
@@ -119,8 +99,9 @@ class ErrandRefundTicketIT {
         PublicId payer = seedAccount("USER_WALLET", publisher);
         PublicId order = seedPaidErrand(publisher, payer);
 
-        ErrandOrder cancelled = errands.cancel(new CancelErrand(TENANT, order, null, "临时不寄了", "trace-cancel"),
-                party(publisher));
+        ErrandOrder cancelled = errands.cancel(new CancelErrand(TENANT, order,
+                com.feige.v2.commerce.domain.errand.ErrandCloseKind.USER_CANCEL, null, "临时不寄了",
+                "trace-cancel"), party(publisher));
         PublicId ticket = cancelled.pendingRefundTicket();
         assertThat(cancelled.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
         assertThat(ticket).as("退款在取消这一步出生，必须带回一张登记过的工单").isNotNull();

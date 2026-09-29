@@ -2,6 +2,8 @@ package com.feige.v2.bootstrap.config;
 
 import java.time.Duration;
 
+import com.feige.v2.bootstrap.event.CommerceSettlementWorker;
+import com.feige.v2.bootstrap.event.CommerceTimeoutDispatcher;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.RiderApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
@@ -9,12 +11,20 @@ import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.config.CommerceConfiguration;
 import com.feige.v2.commerce.config.CommercePolicy;
 import com.feige.v2.commerce.port.AuditTrailPort;
+import com.feige.v2.commerce.port.ContactDirectoryPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
+import com.feige.v2.commerce.port.ErrandDisputeRepository;
+import com.feige.v2.commerce.port.ErrandEvidenceMediaPort;
+import com.feige.v2.commerce.port.ErrandEvidenceRepository;
+import com.feige.v2.commerce.port.ErrandLocationRepository;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.ErrandPhoneWindowRepository;
+import com.feige.v2.commerce.port.ErrandReceiptCodeRepository;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
+import com.feige.v2.commerce.port.ReceiptCodeCodec;
 import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
@@ -22,8 +32,17 @@ import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
+import com.feige.v2.infrastructure.db.commerce.AesGcmReceiptDisplayCipher;
+import com.feige.v2.infrastructure.db.commerce.BcryptReceiptCodeCodec;
 import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
+import com.feige.v2.infrastructure.db.commerce.JooqContactDirectory;
+import com.feige.v2.infrastructure.db.commerce.JooqErrandDisputeRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqErrandEvidenceMedia;
+import com.feige.v2.infrastructure.db.commerce.JooqErrandEvidenceRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqErrandLocationRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqErrandOrderRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqErrandPhoneWindowRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqErrandReceiptCodeRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
 import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
@@ -76,6 +95,58 @@ public class V2CommerceConfiguration {
     @Bean
     ErrandOrderRepository commerceErrandOrderRepository(DSLContext dsl) {
         return new JooqErrandOrderRepository(dsl);
+    }
+
+    /** 跑腿阶段证据（V37）：归属/策略校验在应用服务，这里只管隔离与落库。 */
+    @Bean
+    ErrandEvidenceRepository commerceErrandEvidenceRepository(DSLContext dsl) {
+        return new JooqErrandEvidenceRepository(dsl);
+    }
+
+    /** 证据媒体资格判定直读 media_object：交易域不复制审核/隔离规则。 */
+    @Bean
+    ErrandEvidenceMediaPort commerceErrandEvidenceMedia(DSLContext dsl) {
+        return new JooqErrandEvidenceMedia(dsl);
+    }
+
+    /** 定位轨迹：updated_at 需要时钟（业务事实取自轨迹自身）。 */
+    @Bean
+    ErrandLocationRepository commerceErrandLocationRepository(DSLContext dsl, TimeProvider time) {
+        return new JooqErrandLocationRepository(dsl, time);
+    }
+
+    @Bean
+    ErrandReceiptCodeRepository commerceErrandReceiptCodeRepository(DSLContext dsl) {
+        return new JooqErrandReceiptCodeRepository(dsl);
+    }
+
+    /** 四位码搜索空间小，必须口令哈希（BCrypt）而不是裸摘要；强度用 Spring Security 缺省。 */
+    @Bean
+    ReceiptCodeCodec commerceReceiptCodeCodec() {
+        return new BcryptReceiptCodeCodec();
+    }
+
+    /** 展示密文 AAD 绑订单；实现直接就是 PortBundle 声明的 ErrandReceiptServiceCipher。 */
+    @Bean
+    CommerceConfiguration.PortBundle.ErrandReceiptServiceCipher commerceReceiptDisplayCipher(
+            AesGcmCipher cipher) {
+        return new AesGcmReceiptDisplayCipher(cipher);
+    }
+
+    @Bean
+    ErrandDisputeRepository commerceErrandDisputeRepository(DSLContext dsl) {
+        return new JooqErrandDisputeRepository(dsl);
+    }
+
+    @Bean
+    ErrandPhoneWindowRepository commerceErrandPhoneWindowRepository(DSLContext dsl) {
+        return new JooqErrandPhoneWindowRepository(dsl);
+    }
+
+    /** 联系方式目录（手机号解密/脱敏）：跑腿联系方式窗口与后续 IM 能力的唯一号码出口。 */
+    @Bean
+    ContactDirectoryPort commerceContactDirectory(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqContactDirectory(dsl, cipher);
     }
 
     @Bean
@@ -140,6 +211,14 @@ public class V2CommerceConfiguration {
     CommerceConfiguration.PortBundle commercePorts(SecondhandOrderRepository secondhandOrders,
                                                    SecondhandListingRepository secondhandListings,
                                                    ErrandOrderRepository errandOrders,
+                                                   ErrandEvidenceRepository errandEvidence,
+                                                   ErrandEvidenceMediaPort errandEvidenceMedia,
+                                                   ErrandLocationRepository errandLocations,
+                                                   ErrandReceiptCodeRepository errandReceiptCodes,
+                                                   ReceiptCodeCodec receiptCodeCodec,
+                                                   CommerceConfiguration.PortBundle.ErrandReceiptServiceCipher receiptDisplayCipher,
+                                                   ErrandDisputeRepository errandDisputes,
+                                                   ErrandPhoneWindowRepository errandPhoneWindows,
                                                    ReservationRepository reservations,
                                                    SettlementCommandPort settlements,
                                                    PaymentQueryPort payments,
@@ -153,9 +232,11 @@ public class V2CommerceConfiguration {
                                                    OrderNumberGenerator identifiers,
                                                    TimeProvider time) {
         // events 由 V2InfrastructureConfiguration 的 commerceEvents（OutboxAppenders.ForCommerce）提供。
-        return new CommerceConfiguration.PortBundle(secondhandOrders, secondhandListings, errandOrders, reservations,
-                settlements, payments, riderEligibility, riderProfiles, riderDocuments, notifications, idempotency,
-                events, audit, identifiers, time);
+        return new CommerceConfiguration.PortBundle(secondhandOrders, secondhandListings, errandOrders,
+                errandEvidence, errandEvidenceMedia, errandLocations, errandReceiptCodes, receiptCodeCodec,
+                receiptDisplayCipher, errandDisputes, errandPhoneWindows,
+                reservations, settlements, payments, riderEligibility, riderProfiles, riderDocuments,
+                notifications, idempotency, events, audit, identifiers, time);
     }
 
     /**
@@ -210,5 +291,36 @@ public class V2CommerceConfiguration {
     @Bean
     RiderApplicationService riderApplicationService(CommerceConfiguration.CommerceServices services) {
         return services.riders();
+    }
+
+    /**
+     * 超时任务调度器：把 {@code dueTimeouts/applyTimeout} 接进 {@code @EnableScheduling} 的调度循环。
+     * 在此之前超时用例没有生产调用方——未付款单永不关单、库存永不释放、退款永不自动审核。
+     */
+    @Bean
+    CommerceTimeoutDispatcher commerceTimeoutDispatcher(TradeApplicationService trades,
+                                                        ErrandApplicationService errands,
+                                                        @Value("${feige.v2.commerce.timeout.batch-size:50}")
+                                                        int batchSize) {
+        return new CommerceTimeoutDispatcher(CommerceTimeoutDispatcher.TradeTimeouts.of(trades),
+                CommerceTimeoutDispatcher.ErrandTimeouts.of(errands), batchSize);
+    }
+
+    /**
+     * 结算命令 worker：轮询 {@code commerce_settlement_command} → 资金域出账 → 回执推进订单。
+     * 在此之前命令队列只有写入方——放款/退款命令永远 PENDING，担保资金卡死在平台户。
+     * {@link com.feige.v2.platform.port.SettlementGateway} 由 V2PlatformConfiguration 装配，
+     * 是 platform→money 的唯一跨上下文结算通道。
+     */
+    @Bean
+    CommerceSettlementWorker commerceSettlementWorker(SettlementCommandPort settlements,
+                                                      com.feige.v2.platform.port.SettlementGateway settlementGateway,
+                                                      TradeApplicationService trades,
+                                                      ErrandApplicationService errands,
+                                                      @Value("${feige.v2.commerce.settlement.batch-size:20}")
+                                                      int batchSize) {
+        return new CommerceSettlementWorker(settlements, settlementGateway,
+                CommerceSettlementWorker.SecondhandSettlementReceipts.of(trades),
+                CommerceSettlementWorker.ErrandSettlementReceipts.of(errands), batchSize);
     }
 }

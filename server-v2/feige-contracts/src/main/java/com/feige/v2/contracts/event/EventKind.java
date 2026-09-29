@@ -28,6 +28,16 @@ public enum EventKind {
     ERRAND_ACCEPTED("errand.accepted", 1, "errand_order", "commerce", Category.TRADE, Priority.HIGH),
     ERRAND_DELIVERED("errand.delivered", 1, "errand_order", "commerce", Category.TRADE, Priority.HIGH),
     ERRAND_SETTLEMENT_DUE("errand.settlementDue", 1, "errand_order", "commerce", Category.TRADE, Priority.HIGH),
+    ERRAND_AUTO_COMPLETED("errand.autoCompleted", 1, "errand_order", "commerce", Category.TRADE, Priority.HIGH),
+    ERRAND_AUTO_COMPLETION_BLOCKED("errand.autoCompletionBlocked", 1, "errand_order", "commerce", Category.TRADE,
+            Priority.HIGH),
+    ERRAND_DISPUTE_OPENED("errand.disputeOpened", 1, "errand_order", "commerce", Category.TRADE, Priority.HIGH),
+    ERRAND_RECEIPT_CODE_LOCKED("errand.receiptCodeLocked", 1, "errand_order", "commerce", Category.TRADE,
+            Priority.NORMAL),
+    ERRAND_EVIDENCE_REJECTED("errand.evidenceRejected", 1, "errand_evidence", "commerce", Category.TRADE,
+            Priority.NORMAL),
+    ERRAND_LOCATION_STALE("errand.locationStale", 1, "errand_location_track", "commerce", Category.TRADE,
+            Priority.NORMAL),
 
     // ---- 内容 / 访问策略 ----
     CONTENT_PUBLISHED("content.published", 1, "content", "content", Category.SEARCH, Priority.NORMAL),

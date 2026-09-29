@@ -1,0 +1,260 @@
+package com.feige.v2.commerce.application;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Objects;
+
+import com.feige.v2.commerce.domain.errand.ErrandLocationStatus;
+import com.feige.v2.commerce.domain.errand.ErrandLocationTrack;
+import com.feige.v2.commerce.domain.errand.ErrandLocationTrack.Point;
+import com.feige.v2.commerce.domain.errand.ErrandOrder;
+import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.port.ErrandLocationRepository;
+import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
+
+/**
+ * 定位服务：接单同意 + 首点校验、履约期持续上报、异常状态与保留期匿名化。
+ *
+ * <p>服务端强制门槛：未同意不能接单（{@code buildConsentForAccept} 产出的同意事实随接单进入
+ * 同一事务）；没有通过校验的首点就没有同意事实。精度超限、时间窗漂移、跳点、送达后的实时上报
+ * 都被真实拒绝或标记，不伪装成功。对外只发摘要（坐标按展示精度取整），不向无关方暴露精确坐标。
+ */
+public class ErrandLocationService {
+
+    static final String ACTION_LOCATION_REPORT = "errand.location.report";
+
+    private final ErrandOrderRepository orders;
+    private final ErrandLocationRepository locations;
+    private final com.feige.v2.commerce.port.IdempotentCommandRepository idempotency;
+    private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
+    private final LocationThresholds thresholds;
+
+    public ErrandLocationService(ErrandOrderRepository orders,
+                                 ErrandLocationRepository locations,
+                                 com.feige.v2.commerce.port.IdempotentCommandRepository idempotency,
+                                 TimeProvider time,
+                                 UnitOfWork unitOfWork,
+                                 LocationThresholds thresholds) {
+        this.orders = Objects.requireNonNull(orders, "orders");
+        this.locations = Objects.requireNonNull(locations, "locations");
+        this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
+        this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.thresholds = Objects.requireNonNull(thresholds, "thresholds");
+    }
+
+    /**
+     * 定位阈值（租户级配置的代码投影；词表与冻结基线一致）。
+     *
+     * @param maxAccuracyMeters  精度上限（超过视为不可信上报）
+     * @param staleAfter         过期阈值（超过没有新有效点标记 STALE）
+     * @param jumpMeters         相邻有效点距离超过该值标记 JUMP_DETECTED（不推进末点）
+     * @param capturedAtMaxSkew  设备时钟允许漂移
+     * @param retentionDays      履约结束后坐标保留天数（到期匿名化）
+     * @param displayDecimals    对外展示的小数位（3 位约 110m 精度摘要）
+     */
+    public record LocationThresholds(int maxAccuracyMeters, Duration staleAfter, int jumpMeters,
+                                     Duration capturedAtMaxSkew, int retentionDays, int displayDecimals) {
+
+        public LocationThresholds {
+            Objects.requireNonNull(staleAfter, "staleAfter");
+            Objects.requireNonNull(capturedAtMaxSkew, "capturedAtMaxSkew");
+            if (maxAccuracyMeters < 10 || maxAccuracyMeters > 1000) {
+                throw ErrorCode.VALIDATION_FAILED.of("定位精度上限非法: " + maxAccuracyMeters);
+            }
+            if (jumpMeters < 50 || jumpMeters > 1000) {
+                throw ErrorCode.VALIDATION_FAILED.of("跳点阈值非法: " + jumpMeters);
+            }
+            if (retentionDays < 1 || retentionDays > 30) {
+                throw ErrorCode.VALIDATION_FAILED.of("定位保留天数必须落在 1–30: " + retentionDays);
+            }
+        }
+
+        public static LocationThresholds defaults() {
+            return new LocationThresholds(100, Duration.ofMinutes(3), 150, Duration.ofMinutes(5), 7, 3);
+        }
+    }
+
+    /** 用户可见的定位摘要：取整坐标 + 状态 + 时刻；精确坐标永不出端口。 */
+    public record LocationSummary(String status, String anomalyReason, Double displayLatitude,
+                                  Double displayLongitude, Instant lastReportAt, Instant firstCapturedAt,
+                                  Instant retentionExpiresAt, boolean consented) {
+    }
+
+    /**
+     * 构建接单用的同意事实：校验首点（精度/时钟窗），不落库——落库发生在接单事务内
+     * （{@link #persistConsent}）。校验失败抛 60_007/60_016 族错误。
+     */
+    public ErrandOrder.LocationConsent buildConsentForAccept(long tenantId, PublicId orderId, int consentVersion,
+                                                             String consentTextVersion, double latitude,
+                                                             double longitude, int accuracyMeters,
+                                                             Instant capturedAt) {
+        Invariant.check(consentVersion >= 1, ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED, "缺少定位同意版本");
+        Invariant.requireText(consentTextVersion, ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED,
+                "缺少定位同意文本版本");
+        Point point = validatePoint(latitude, longitude, accuracyMeters, capturedAt);
+        return new ErrandOrder.LocationConsent(consentVersion, consentTextVersion, time.now(), point.latitude(),
+                point.longitude(), point.accuracyMeters(), point.capturedAt());
+    }
+
+    /** 接单事务内调用：同意 + 首点落库（轨迹表 PK order_id，重复接单重放不重复写）。 */
+    public void persistConsent(long tenantId, PublicId orderId, PublicId riderId,
+                               ErrandOrder.LocationConsent consent) {
+        if (locations.find(tenantId, orderId).isPresent()) {
+            return;
+        }
+        Instant retention = time.now().plusSeconds(Duration.ofDays(thresholds.retentionDays()).toSeconds());
+        ErrandLocationTrack track = ErrandLocationTrack.begin(orderId, tenantId, riderId,
+                consent.consentVersion(), consent.consentTextVersion(), consent.consentedAt(),
+                new Point(consent.latitude(), consent.longitude(), consent.accuracyMeters(), consent.capturedAt()),
+                retention);
+        locations.insert(track);
+    }
+
+    /**
+     * 履约期定位上报：幂等键 providerEventId 吸收重复；只接受接单骑手本人、只在接受采集的
+     * 状态（ACCEPTED/PICKED_UP）接受；跳点不推进末点只标异常；网络不可用按骑手端声明落状态。
+     */
+    public ErrandLocationTrack recordLocation(long tenantId, PublicId orderId, PublicId reporterId,
+                                              double latitude, double longitude, int accuracyMeters,
+                                              Instant capturedAt, String providerEventId,
+                                              boolean networkUnavailable) {
+        Invariant.requireText(providerEventId, ErrorCode.VALIDATION_FAILED, "定位上报缺少 providerEventId");
+        String scopedKey = ACTION_LOCATION_REPORT + ":" + orderId.value() + ":" + providerEventId;
+        if (idempotency.lookup(scopedKey).isPresent()) {
+            return locations.find(tenantId, orderId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("定位轨迹不存在: " + orderId));
+        }
+        Invariant.check(idempotency.tryClaim(new com.feige.v2.commerce.port.IdempotentCommandRepository.Claim(
+                        scopedKey, reporterId, tenantId, ACTION_LOCATION_REPORT, orderId, time.now(), null)),
+                com.feige.v2.kernel.error.ErrorCode.EVENT_ALREADY_CONSUMED, "定位上报正在被处理");
+
+        ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + orderId));
+        Invariant.check(order.riderId() != null && order.riderId().equals(reporterId), ErrorCode.ACCESS_DENIED,
+                "只有接单骑手可以上报本单位置");
+        Invariant.check(order.orderState() == ErrandOrderState.ACCEPTED
+                        || order.orderState() == ErrandOrderState.PICKED_UP,
+                ErrorCode.ERRAND_LOCATION_REJECTED, "订单不在实时采集阶段（已停止定位）");
+
+        ErrandLocationTrack track = locations.find(tenantId, orderId)
+                .orElseThrow(() -> ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED.of("骑手未完成定位同意与首点"));
+        Instant now = time.now();
+        if (networkUnavailable) {
+            ErrandLocationTrack marked = track.withStatus(ErrandLocationStatus.NETWORK_UNAVAILABLE,
+                    "RIDER_OFFLINE", track.version() + 1);
+            locations.compareAndSet(marked, track.version());
+            idempotency.complete(scopedKey, orderId, now);
+            return marked;
+        }
+        Point point = validatePoint(latitude, longitude, accuracyMeters, capturedAt);
+        ErrandLocationTrack next;
+        if (track.lastPoint() != null
+                && point.distanceMetersTo(track.lastPoint()) > thresholds.jumpMeters()) {
+            next = track.withStatus(ErrandLocationStatus.JUMP_DETECTED, "JUMP_" + order.orderNo(),
+                    track.version() + 1);
+        } else {
+            next = track.withPoint(point, ErrandLocationStatus.ACTIVE, null, track.version() + 1);
+        }
+        Invariant.check(locations.compareAndSet(next, track.version()), ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                "定位轨迹已被并发上报修改，请重试");
+        idempotency.complete(scopedKey, orderId, now);
+        return next;
+    }
+
+    /** 送达后停止实时采集：保留最后有效点与更新时间，状态 STOPPED。 */
+    public void stopTracking(long tenantId, PublicId orderId) {
+        locations.find(tenantId, orderId).ifPresent(track -> {
+            if (track.status() == ErrandLocationStatus.STOPPED) {
+                return;
+            }
+            locations.compareAndSet(
+                    track.withStatus(ErrandLocationStatus.STOPPED, null, track.version() + 1), track.version());
+        });
+    }
+
+    /** 过期标记：供超时扫描调用；无轨迹或已停止则跳过。 */
+    public void markStale(long tenantId, PublicId orderId) {
+        locations.find(tenantId, orderId).ifPresent(track -> {
+            if (track.status() != ErrandLocationStatus.ACTIVE) {
+                return;
+            }
+            if (track.lastReportAt() == null
+                    || !time.now().isBefore(track.lastReportAt().plus(thresholds.staleAfter()))) {
+                locations.compareAndSet(
+                        track.withStatus(ErrandLocationStatus.STALE, "NO_REPORT", track.version() + 1),
+                        track.version());
+            }
+        });
+    }
+
+    /** 摘要：参与方或管理员；坐标按展示精度取整，精确坐标不出服务端。 */
+    public LocationSummary summary(long tenantId, PublicId orderId, ActiveTenant viewer) {
+        ErrandOrder order = orders.findByIdInTenant(orderId, tenantId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("跑腿订单不存在: " + orderId));
+        boolean participant = order.publisherId().equals(viewer.actorId())
+                || (order.riderId() != null && order.riderId().equals(viewer.actorId()));
+        Invariant.check(participant || viewer.role().administrative(), ErrorCode.ACCESS_DENIED,
+                "只有订单参与方可以查看定位摘要");
+        return locations.find(tenantId, orderId)
+                .map(track -> new LocationSummary(track.status().name(), track.anomalyReason(),
+                        display(track.lastPoint()), displayLng(track.lastPoint()), track.lastReportAt(),
+                        track.firstPoint() == null ? null : track.firstPoint().capturedAt(),
+                        track.retentionExpiresAt(), true))
+                .orElseGet(() -> new LocationSummary(ErrandLocationStatus.CONSENT_REQUIRED.name(), null,
+                        null, null, null, null, null, false));
+    }
+
+    /** 保留到期匿名化（清理任务）：坐标删除、状态事实保留。 */
+    public void anonymizeExpired() {
+        com.feige.v2.kernel.pagination.CursorPage<ErrandLocationTrack> page =
+                locations.findExpiredBefore(time.now(), null, 100);
+        for (ErrandLocationTrack track : page.items()) {
+            locations.compareAndSet(track.anonymized(track.version() + 1), track.version());
+        }
+    }
+
+    /** 过期扫描（STALE 标记）：供超时调度调用。 */
+    public void markStaleSweep() {
+        com.feige.v2.kernel.pagination.CursorPage<ErrandLocationTrack> page =
+                locations.findStaleBefore(time.now().minus(thresholds.staleAfter()), null, 100);
+        for (ErrandLocationTrack track : page.items()) {
+            locations.compareAndSet(
+                    track.withStatus(ErrandLocationStatus.STALE, "NO_REPORT", track.version() + 1),
+                    track.version());
+        }
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private Point validatePoint(double latitude, double longitude, int accuracyMeters, Instant capturedAt) {
+        Objects.requireNonNull(capturedAt, "capturedAt");
+        Invariant.check(accuracyMeters <= thresholds.maxAccuracyMeters(), ErrorCode.ERRAND_LOCATION_REJECTED,
+                "定位精度 " + accuracyMeters + "m 超过上限 " + thresholds.maxAccuracyMeters() + "m，拒绝可信采信");
+        Instant now = time.now();
+        Invariant.check(!capturedAt.isAfter(now.plus(thresholds.capturedAtMaxSkew()))
+                        && !capturedAt.isBefore(now.minus(thresholds.capturedAtMaxSkew())),
+                ErrorCode.ERRAND_LOCATION_REJECTED, "定位时刻与服务端时间偏差超限，疑似设备时间作弊");
+        return new Point(latitude, longitude, accuracyMeters, capturedAt);
+    }
+
+    private static Double display(Point point) {
+        return point == null ? null : round(point.latitude(), 3);
+    }
+
+    private static Double displayLng(Point point) {
+        return point == null ? null : round(point.longitude(), 3);
+    }
+
+    private static double round(double value, int decimals) {
+        double factor = Math.pow(10, decimals);
+        return Math.round(value * factor) / factor;
+    }
+}

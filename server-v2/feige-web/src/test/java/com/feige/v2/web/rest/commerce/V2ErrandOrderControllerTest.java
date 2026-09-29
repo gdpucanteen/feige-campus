@@ -2,6 +2,9 @@ package com.feige.v2.web.rest.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -12,15 +15,21 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.ErrandApplicationService.AdminComplete;
 import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
-import com.feige.v2.commerce.application.ErrandApplicationService.CompleteErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.CompletionResult;
 import com.feige.v2.commerce.application.ErrandApplicationService.ListErrands;
+import com.feige.v2.commerce.application.ErrandApplicationService.OpenDispute;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
+import com.feige.v2.commerce.application.ErrandEvidenceService;
+import com.feige.v2.commerce.application.ErrandEvidenceService.EvidenceSubmission;
+import com.feige.v2.commerce.application.ErrandLocationService;
+import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.application.SettlementSubmission;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
@@ -41,22 +50,32 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * 跑腿订单交付面行为：每条路由 happy path + 未认证 401 + 一条并发/隔离用例
- * （抢单 CAS 冲突 ⇒ 领域 409；缺 Idempotency-Key ⇒ 400；接单计数由服务端算 ⇒ 客户端无入口）。
+ * 跑腿订单交付面行为（V4）：每条路由 happy path + 未认证 401 + 一条并发/隔离用例
+ * （抢单 CAS 冲突 ⇒ 领域 409；缺 Idempotency-Key ⇒ 400；接单携带定位同意 ⇒ 客户端无法绕过）。
+ *
+ * <p>V4 路由面：{@code /receipt-code}（收货码完成，用户"确认完成"入口移除）、{@code /dispute}
+ * （待确认期异议 / 售后期争议）、{@code /cancel}（USER_CANCEL）。
  */
-@DisplayName("跑腿订单交付面（下单/列表/接单/取货/送达/完成/取消）")
+@DisplayName("跑腿订单交付面 V4（列表/接单/取送/收货码完成/异议/取消）")
 class V2ErrandOrderControllerTest {
 
     private static final PublicId MEDIA_ONE = PublicId.random();
     private static final PublicId MEDIA_TWO = PublicId.random();
 
     private ErrandApplicationService errands;
+    private ErrandEvidenceService evidence;
+    private ErrandLocationService locations;
+    private ErrandReceiptCodeService receiptCodes;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         errands = mock(ErrandApplicationService.class);
-        mvc = V2CommerceEndpointHarness.mvc(new V2ErrandOrderController(errands, authors()),
+        evidence = mock(ErrandEvidenceService.class);
+        locations = mock(ErrandLocationService.class);
+        receiptCodes = mock(ErrandReceiptCodeService.class);
+        mvc = V2CommerceEndpointHarness.mvc(
+                new V2ErrandOrderController(errands, evidence, locations, receiptCodes, authors()),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -72,7 +91,7 @@ class V2ErrandOrderControllerTest {
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(V2CommerceEndpointHarness.ORDER.value()))
-                .andExpect(jsonPath("$.items[0].state").value("OPEN"))
+                .andExpect(jsonPath("$.items[0].state").value("PAID"))
                 .andExpect(jsonPath("$.items[0].publisher.authorId").value(V2CommerceEndpointHarness.STUDENT.value()))
                 .andExpect(jsonPath("$.items[0].rider").doesNotExist())
                 .andExpect(jsonPath("$.items[0].serviceType").doesNotExist())
@@ -115,13 +134,15 @@ class V2ErrandOrderControllerTest {
     }
 
     @Test
-    @DisplayName("GET /errand/orders：state 过滤与非法 role/游标分别 503 与 400，绝不静默返回错集")
+    @DisplayName("GET /errand/orders：V4 状态是单值词表（不再有独立 DELIVERED 词需要 503），非法 role/游标仍 400")
     void listGuardsParameters() throws Exception {
+        when(errands.listMine(any(), any())).thenReturn(new CursorPage<>(List.of(), null, false));
+        // state 过滤在 V4 是服务端单值词表的能力，不再是"能力未配置"的 503 路径
         mvc.perform(get("/api/v2/errand/orders")
                         .header("Authorization", "Bearer student-token")
-                        .param("state", "DELIVERED"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+                        .param("state", "DELIVERED_AWAITING_CONFIRMATION"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
         mvc.perform(get("/api/v2/errand/orders")
                         .header("Authorization", "Bearer student-token")
                         .param("role", "ADMIN"))
@@ -132,13 +153,12 @@ class V2ErrandOrderControllerTest {
                         .param("limit", "500"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        verifyNoInteractions(errands);
     }
 
     // ------------------------------------------------------------------ 接单广场
 
     @Test
-    @DisplayName("GET /errand/orders/open：本校 OPEN 池游标分页，租户/游标/limit 原样进用例")
+    @DisplayName("GET /errand/orders/open：本校 PAID 池游标分页，租户/游标/limit 原样进用例")
     void listsOpenPoolForOwnSchool() throws Exception {
         when(errands.openPool(any(), any(), org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(new CursorPage<>(List.of(V2CommerceEndpointHarness.publishedErrand()), null, false));
@@ -147,7 +167,7 @@ class V2ErrandOrderControllerTest {
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(V2CommerceEndpointHarness.ORDER.value()))
-                .andExpect(jsonPath("$.items[0].state").value("OPEN"))
+                .andExpect(jsonPath("$.items[0].state").value("PAID"))
                 .andExpect(jsonPath("$.items[0].publisher.authorId")
                         .value(V2CommerceEndpointHarness.STUDENT.value()))
                 .andExpect(jsonPath("$.items[0].rider").doesNotExist())
@@ -197,35 +217,61 @@ class V2ErrandOrderControllerTest {
     // ------------------------------------------------------------------ 骑手接单
 
     @Test
-    @DisplayName("POST /{id}/accept：无请求体也走服务端计数入口，客户端没有 acceptedCountToday 的注入面")
-    void acceptIsCountedServerSide() throws Exception {
-        when(errands.acceptOwnOrder(any(), any(), any()))
+    @DisplayName("POST /{id}/accept：定位同意 + 首点进领域，服务端计数入口（客户端没有 acceptedCountToday 注入面）")
+    void acceptCarriesLocationConsent() throws Exception {
+        ErrandOrder.LocationConsent consent = new ErrandOrder.LocationConsent(1, "rider-terms-2026-09",
+                Instant.parse("2026-03-01T00:09:00Z"), 30.6586D, 104.0634D, 20,
+                Instant.parse("2026-03-01T00:09:00Z"));
+        when(locations.buildConsentForAccept(anyLong(), any(), anyInt(), any(), anyDouble(), anyDouble(),
+                anyInt(), any())).thenReturn(consent);
+        when(errands.acceptOwnOrder(any(), eq(consent), any(), any()))
                 .thenReturn(V2CommerceEndpointHarness.acceptedErrand());
 
         mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("""
+                                {"consentVersion":1,"consentTextVersion":"rider-terms-2026-09",
+                                 "latitude":30.6586,"longitude":104.0634,"accuracyMeters":20,
+                                 "capturedAt":"2026-03-01T00:09:00Z"}""")
+                )
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(V2CommerceEndpointHarness.ORDER.value()))
                 .andExpect(jsonPath("$.state").value("ACCEPTED"))
                 .andExpect(jsonPath("$.riderEarningAmountMinor").doesNotExist());
 
         ArgumentCaptor<ActiveTenant> actor = ArgumentCaptor.forClass(ActiveTenant.class);
-        verify(errands).acceptOwnOrder(eq(V2CommerceEndpointHarness.ORDER), actor.capture(), any());
+        verify(errands).acceptOwnOrder(eq(V2CommerceEndpointHarness.ORDER), eq(consent), actor.capture(), any());
         // 骑手身份只来自 token：客户端无法在 accept 里指一个"配额还没用满"的他人 ID
         assertThat(actor.getValue().actorId()).isEqualTo(V2CommerceEndpointHarness.STUDENT);
         assertThat(actor.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
     }
 
     @Test
+    @DisplayName("POST /{id}/accept：缺定位同意字段的请求体 400（定位门槛在请求校验层就拦住）")
+    void acceptRequiresConsentFields() throws Exception {
+        mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"latitude\":30.6586}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(errands);
+    }
+
+    @Test
     @DisplayName("POST /{id}/accept：并发抢单落败方拿到 409 ERRAND_ALREADY_TAKEN（CAS 只放一个胜出者）")
     void losingTheAcceptRaceIsConflict() throws Exception {
-        when(errands.acceptOwnOrder(any(), any(), any()))
+        when(errands.acceptOwnOrder(any(), any(), any(), any()))
                 .thenThrow(ErrorCode.ERRAND_ALREADY_TAKEN.of("订单已被其他骑手抢先接单"));
 
         mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(acceptBody()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ERRAND_ALREADY_TAKEN"));
     }
@@ -233,25 +279,31 @@ class V2ErrandOrderControllerTest {
     @Test
     @DisplayName("POST /{id}/accept：资质不符 403、未认证 401、缺幂等键 400")
     void acceptGuards() throws Exception {
-        when(errands.acceptOwnOrder(any(), any(), any()))
+        when(errands.acceptOwnOrder(any(), any(), any(), any()))
                 .thenThrow(ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE.of("当日已接单量达到配额"));
         mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content(acceptBody()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ERRAND_RIDER_NOT_ELIGIBLE"));
         mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
-                        .header("Authorization", "Bearer student-token"))
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json")
+                        .content(acceptBody()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value()))
+        mvc.perform(post("/api/v2/errand/orders/{id}/accept", V2CommerceEndpointHarness.ORDER.value())
+                        .contentType("application/json")
+                        .content(acceptBody()))
                 .andExpect(status().isUnauthorized());
     }
 
     // ------------------------------------------------------------------ 取货与送达
 
     @Test
-    @DisplayName("POST /{id}/pickup：取货码即凭证引用传给领域；weightKg 无字段可存因此不下发")
+    @DisplayName("POST /{id}/pickup：证据随动作提交，凭证引用 = 媒体 ID 串传给领域")
     void riderPicksUp() throws Exception {
         when(errands.markPickedUp(any(), any())).thenReturn(V2CommerceEndpointHarness.acceptedErrand());
 
@@ -259,44 +311,44 @@ class V2ErrandOrderControllerTest {
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
-                        .content("{\"pickupCode\":\"8421\",\"weightKg\":3}"))
+                        .content(stageBody())
+                )
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pickupCode").doesNotExist());
 
+        ArgumentCaptor<EvidenceSubmission> submitted = ArgumentCaptor.forClass(EvidenceSubmission.class);
+        verify(evidence).submit(submitted.capture(), any(), any());
+        assertThat(submitted.getValue().stage().name()).isEqualTo("PICKUP");
+        assertThat(submitted.getValue().mediaIds()).containsExactly(MEDIA_ONE, MEDIA_TWO);
+
         ArgumentCaptor<RecordPickup> command = ArgumentCaptor.forClass(RecordPickup.class);
         verify(errands).markPickedUp(command.capture(), any());
-        assertThat(command.getValue().evidenceReference()).isEqualTo("8421");
+        assertThat(command.getValue().evidenceReference())
+                .isEqualTo(MEDIA_ONE.value() + "," + MEDIA_TWO.value());
         assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
     }
 
     @Test
-    @DisplayName("POST /{id}/pickup：取货码格式非法 400、缺幂等键 400、他人订单由领域判 403")
+    @DisplayName("POST /{id}/pickup：缺幂等键 400、他人订单由领域判 403")
     void pickupGuards() throws Exception {
         when(errands.markPickedUp(any(), any())).thenThrow(ErrorCode.ACCESS_DENIED.of("取货只能由接单骑手执行"));
         mvc.perform(post("/api/v2/errand/orders/{id}/pickup", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
-                        .content("{\"pickupCode\":\"ab\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        mvc.perform(post("/api/v2/errand/orders/{id}/pickup", V2CommerceEndpointHarness.ORDER.value())
-                        .header("Authorization", "Bearer student-token")
-                        .contentType("application/json")
-                        .content("{\"pickupCode\":\"8421\"}"))
+                        .content(stageBody()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         mvc.perform(post("/api/v2/errand/orders/{id}/pickup", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
-                        .content("{\"pickupCode\":\"8421\"}"))
+                        .content(stageBody()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
     @Test
-    @DisplayName("POST /{id}/deliver：凭证媒体 ID 组成引用串，note 原样进领域")
+    @DisplayName("POST /{id}/deliver：送达证据 + note 原样进领域")
     void riderDelivers() throws Exception {
         when(errands.markDelivered(any(), any())).thenReturn(V2CommerceEndpointHarness.acceptedErrand());
 
@@ -304,8 +356,9 @@ class V2ErrandOrderControllerTest {
                         .header("Authorization", "Bearer student-token")
                         .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
                         .contentType("application/json")
-                        .content("{\"proofMediaIds\":[\"" + MEDIA_ONE.value() + "\",\"" + MEDIA_TWO.value()
-                                + "\"],\"note\":\"放在门口\"}"))
+                        .content("{\"evidence\":{\"mediaIds\":[\"" + MEDIA_ONE.value() + "\",\""
+                                + MEDIA_TWO.value() + "\"],"
+                                + "\"capturedAt\":\"2026-03-01T00:20:00Z\"},\"note\":\"放在门口\"}"))
                 .andExpect(status().isOk());
 
         ArgumentCaptor<RecordDelivery> command = ArgumentCaptor.forClass(RecordDelivery.class);
@@ -314,61 +367,100 @@ class V2ErrandOrderControllerTest {
         assertThat(command.getValue().note()).isEqualTo("放在门口");
     }
 
-    @Test
-    @DisplayName("POST /{id}/deliver：proofMediaIds 是必填且至少一项（空数组由契约判 400）")
-    void deliveryRequiresProof() throws Exception {
-        mvc.perform(post("/api/v2/errand/orders/{id}/deliver", V2CommerceEndpointHarness.ORDER.value())
-                        .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
-                        .contentType("application/json")
-                        .content("{\"proofMediaIds\":[]}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        verifyNoInteractions(errands);
-    }
-
-    // ------------------------------------------------------------------ 完成与取消
+    // ------------------------------------------------------------------ 收货码完成（V4 替代用户确认）
 
     @Test
-    @DisplayName("POST /{id}/complete：完成并投递骑手收益命令，响应取 CompletionResult 里的订单")
-    void completeReturnsOrderNotSubmission() throws Exception {
-        ErrandOrder completed = V2CommerceEndpointHarness.errandOrder(ErrandOrderState.COMPLETED,
+    @DisplayName("POST /{id}/receipt-code：完成并投递骑手收益命令，响应取 CompletionResult 里的订单")
+    void receiptCodeCompletesOrder() throws Exception {
+        ErrandOrder completed = V2CommerceEndpointHarness.errandOrder(ErrandOrderState.COMPLETED_MANUAL,
                 V2CommerceEndpointHarness.COUNTERPARTY, V2CommerceEndpointHarness.RIDER,
                 V2CommerceEndpointHarness.T0.plusSeconds(600));
         when(completed.riderEarning()).thenReturn(Money.ofCnyMinor(1_940L));
         CompletionResult result = new CompletionResult(completed,
                 new SettlementSubmission(mock(SettlementCommand.class), Outcome.ACCEPTED));
-        when(errands.complete(any(), any())).thenReturn(result);
+        when(errands.finishReceiptCodeCompletion(anyLong(), any(), any(), any(), any(), any()))
+                .thenReturn(result);
 
-        mvc.perform(post("/api/v2/errand/orders/{id}/complete", V2CommerceEndpointHarness.ORDER.value())
+        mvc.perform(post("/api/v2/errand/orders/{id}/receipt-code", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"code\":\"4321\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.state").value("COMPLETED"))
+                .andExpect(jsonPath("$.state").value("COMPLETED_MANUAL"))
                 .andExpect(jsonPath("$.riderEarningAmountMinor").value(1_940))
                 .andExpect(jsonPath("$.settlementId").doesNotExist());
 
-        ArgumentCaptor<CompleteErrand> command = ArgumentCaptor.forClass(CompleteErrand.class);
-        verify(errands).complete(command.capture(), any());
-        assertThat(command.getValue().approvalRef()).isNull();
-        assertThat(command.getValue().tenantId()).isEqualTo(V2CommerceEndpointHarness.TENANT_A);
+        verify(errands).finishReceiptCodeCompletion(eq(V2CommerceEndpointHarness.TENANT_A),
+                eq(V2CommerceEndpointHarness.ORDER), eq("4321"), any(), any(), any());
     }
 
     @Test
-    @DisplayName("POST /{id}/complete：重复完成 ⇒ 409 TRADE_ALREADY_COMPLETED（资金侧由幂等键兜住，但语义仍报冲突）")
-    void duplicateCompleteIsConflict() throws Exception {
-        when(errands.complete(any(), any()))
-                .thenThrow(ErrorCode.TRADE_ALREADY_COMPLETED.of("重复完成被拒绝：结算命令已生成"));
-
-        mvc.perform(post("/api/v2/errand/orders/{id}/complete", V2CommerceEndpointHarness.ORDER.value())
+    @DisplayName("POST /{id}/receipt-code：错误码 422 带剩余次数语义、锁定 429")
+    void receiptCodeGuards() throws Exception {
+        // doThrow 而不是 when(...).thenThrow：重打桩时 when() 会再调用一次 mock，
+        // 上一个"抛异常"桩会把异常直接抛进测试（Mockito 的经典坑）。
+        org.mockito.Mockito.doThrow(ErrorCode.ERRAND_RECEIPT_CODE_INVALID.of("收货码不正确，剩余次数 2"))
+                .when(errands).finishReceiptCodeCompletion(anyLong(), any(), any(), any(), any(), any());
+        mvc.perform(post("/api/v2/errand/orders/{id}/receipt-code", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
-                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("TRADE_ALREADY_COMPLETED"));
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"code\":\"9999\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("ERRAND_RECEIPT_CODE_INVALID"));
+
+        org.mockito.Mockito.doThrow(ErrorCode.ERRAND_RECEIPT_CODE_LOCKED.of("收货码已锁定，请联系客服"))
+                .when(errands).finishReceiptCodeCompletion(anyLong(), any(), any(), any(), any(), any());
+        mvc.perform(post("/api/v2/errand/orders/{id}/receipt-code", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"code\":\"9999\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("ERRAND_RECEIPT_CODE_LOCKED"));
+    }
+
+    // ------------------------------------------------------------------ 异议与取消
+
+    @Test
+    @DisplayName("POST /{id}/dispute：待确认期走异议、已完成走售后期争议（路由按状态分派）")
+    void disputeRoutesByState() throws Exception {
+        ErrandOrder awaiting = V2CommerceEndpointHarness.errandOrder(
+                ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION, V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.RIDER, V2CommerceEndpointHarness.T0.plusSeconds(600));
+        ErrandOrder disputed = disputedOf(ErrandOrderState.DISPUTED);
+        ErrandOrder completed = V2CommerceEndpointHarness.errandOrder(ErrandOrderState.COMPLETED_AUTO,
+                V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.RIDER, null);
+        ErrandOrder postDisputed = disputedOf(ErrandOrderState.POST_COMPLETION_DISPUTE);
+        // 替身先造好再打桩：when() 进行中造 mock 会把两次 Mockito 会话混成一次（UnfinishedStubbing）
+        when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(awaiting, completed);
+        when(errands.openDispute(any(), any())).thenReturn(disputed);
+        when(errands.openPostCompletionDispute(any(), any())).thenReturn(postDisputed);
+
+        mvc.perform(post("/api/v2/errand/orders/{id}/dispute", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"category\":\"NOT_DELIVERED\",\"description\":\"没收到货\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("DISPUTED"));
+
+        verify(errands).openDispute(any(OpenDispute.class), any());
+
+        mvc.perform(post("/api/v2/errand/orders/{id}/dispute", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY)
+                        .contentType("application/json")
+                        .content("{\"category\":\"DAMAGED\",\"description\":\"商品破损\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("POST_COMPLETION_DISPUTE"));
+
+        verify(errands).openPostCompletionDispute(any(OpenDispute.class), any());
     }
 
     @Test
-    @DisplayName("POST /{id}/cancel：取消原因与备注合成一句主张文本，落到领域自己的当事人判定")
+    @DisplayName("POST /{id}/cancel：取消原因与备注合成一句主张文本，closeKind 固定 USER_CANCEL")
     void cancelPublisherOrder() throws Exception {
         when(errands.cancel(any(), any())).thenReturn(V2CommerceEndpointHarness.errandOrder(
                 ErrandOrderState.CANCELLED, V2CommerceEndpointHarness.STUDENT, null, null));
@@ -384,6 +476,7 @@ class V2ErrandOrderControllerTest {
         ArgumentCaptor<CancelErrand> command = ArgumentCaptor.forClass(CancelErrand.class);
         verify(errands).cancel(command.capture(), any());
         assertThat(command.getValue().reason()).isEqualTo("WRONG_INFO：地址写错了");
+        assertThat(command.getValue().closeKind()).isEqualTo(com.feige.v2.commerce.domain.errand.ErrandCloseKind.USER_CANCEL);
     }
 
     @Test
@@ -402,10 +495,10 @@ class V2ErrandOrderControllerTest {
     }
 
     @Test
-    @DisplayName("POST /{id}/cancel：骑手已接单后用户自己取消 ⇒ 409（领域要求走违约回退入口）")
+    @DisplayName("POST /{id}/cancel：骑手已接单后用户自己取消 ⇒ 409（领域要求走异议/违约回退入口）")
     void cancelAfterAcceptanceIsDenied() throws Exception {
         when(errands.cancel(any(), any()))
-                .thenThrow(ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("骑手已接单，取消需要管理员审核"));
+                .thenThrow(ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("骑手已接单，用户取消需走客服/管理员入口"));
 
         mvc.perform(post("/api/v2/errand/orders/{id}/cancel", V2CommerceEndpointHarness.ORDER.value())
                         .header("Authorization", "Bearer student-token")
@@ -419,13 +512,12 @@ class V2ErrandOrderControllerTest {
     // ------------------------------------------------------------------ 跨路由共性
 
     @ParameterizedTest
-    @ValueSource(strings = {"accept", "pickup", "deliver", "complete", "cancel"})
-    @DisplayName("五个动作路由：未认证一律 401，请求不进入 Controller")
+    @ValueSource(strings = {"accept", "pickup", "deliver", "receipt-code", "dispute", "cancel"})
+    @DisplayName("动作路由：未认证一律 401，请求不进入 Controller")
     void everyRouteRequiresAuthentication(String action) throws Exception {
         mvc.perform(post("/api/v2/errand/orders/{id}/" + action, V2CommerceEndpointHarness.ORDER.value())
                         .contentType("application/json")
-                        .content("{\"pickupCode\":\"8421\",\"proofMediaIds\":[\"" + MEDIA_ONE.value()
-                                + "\"],\"reason\":\"OTHER\"}"))
+                        .content(acceptBody()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         mvc.perform(get("/api/v2/errand/orders")).andExpect(status().isUnauthorized());
@@ -434,16 +526,40 @@ class V2ErrandOrderControllerTest {
     }
 
     @Test
-    @DisplayName("EXPIRED（无人接单超时/骑手违约回退）在契约枚举里没有位，按中止终态并入 CANCELLED")
+    @DisplayName("超时关闭在 V4 是 CANCELLED + close_kind 事实，不再有独立 EXPIRED 词")
     void expiredOrderProjectsAsCancelled() throws Exception {
-        when(errands.listMine(any(), any())).thenReturn(new CursorPage<>(
-                List.of(V2CommerceEndpointHarness.errandOrder(ErrandOrderState.EXPIRED,
-                        V2CommerceEndpointHarness.STUDENT, null, null)), null, false));
+        ErrandOrder cancelled = V2CommerceEndpointHarness.errandOrder(ErrandOrderState.CANCELLED,
+                V2CommerceEndpointHarness.STUDENT, null, null);
+        when(cancelled.closeKind())
+                .thenReturn(com.feige.v2.commerce.domain.errand.ErrandCloseKind.EXPIRED_NO_RIDER);
+        when(errands.listMine(any(), any())).thenReturn(new CursorPage<>(List.of(cancelled), null, false));
 
         mvc.perform(get("/api/v2/errand/orders")
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].state").value("CANCELLED"));
+                .andExpect(jsonPath("$.items[0].state").value("CANCELLED"))
+                .andExpect(jsonPath("$.items[0].closeKind").value("EXPIRED_NO_RIDER"));
+    }
+
+    // ------------------------------------------------------------------ 夹具
+
+    private static String acceptBody() {
+        return """
+                {"consentVersion":1,"consentTextVersion":"rider-terms-2026-09",
+                 "latitude":30.6586,"longitude":104.0634,"accuracyMeters":20,
+                 "capturedAt":"2026-03-01T00:09:00Z"}""";
+    }
+
+    private static String stageBody() {
+        return "{\"evidence\":{\"mediaIds\":[\"" + MEDIA_ONE.value() + "\",\"" + MEDIA_TWO.value()
+                + "\"],\"capturedAt\":\"2026-03-01T00:15:00Z\"},\"note\":\"已取货\"}";
+    }
+
+    private static ErrandOrder disputedOf(ErrandOrderState state) {
+        ErrandOrder disputed = V2CommerceEndpointHarness.errandOrder(state,
+                V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.RIDER, null);
+        when(disputed.dispute()).thenReturn(ErrandOrder.Dispute.none());
+        return disputed;
     }
 
     private static com.feige.v2.content.port.AuthorQueryPort authors() {

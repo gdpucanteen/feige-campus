@@ -475,24 +475,27 @@ class NotificationEventHandlersTest {
     }
 
     @Test
-    @DisplayName("登记表只登记确有处理器支撑的 10 个 (队列, 事件类型)")
+    @DisplayName("登记表只登记确有处理器支撑的 11 个 (队列, 事件类型)")
     void registryRegistersExactlyTheImplementedPairs() {
         StatsCounterEventHandler stats = new StatsCounterEventHandler(
                 new EventConsumerTestSupport.FakeStatsCounters());
+        TradePaymentEventHandler payment = new TradePaymentEventHandler(new TradePaymentEventHandlerTest.FakePaymentQuery(),
+                notice -> null, notice -> null);
         InboxEventDispatcher.Registry registry = new com.feige.v2.bootstrap.config.V2EventBusinessHandlerConfiguration()
-                .businessEventConsumerRegistry(social, trade, new SearchIndexMirrorHandler(
+                .businessEventConsumerRegistry(social, trade, payment, new SearchIndexMirrorHandler(
                         new EventConsumerTestSupport.FakeMirror(), new EventConsumerTestSupport.FakeSearchPort(),
                         "alias"), stats);
 
         assertThat(registry.registeredEventTypes("feige.v2.notify.queue")).containsExactly("notification.issued");
+        assertThat(registry.registeredEventTypes("feige.v2.money.queue")).containsExactly("payment.succeeded");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
                 "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted");
         assertThat(registry.registeredEventTypes("feige.v2.search.queue")).containsExactly(
                 "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged");
         assertThat(registry.registeredEventTypes("feige.v2.stats.queue")).containsExactly("stats.counterIncremented");
-        // 其余 4 条工作队列保持不注册：chat.messageRouted(send 已同步投递,事件消费=重复投递)/reminder.due(无生产者)/
-        // announcement.published(租户扇出待决策)/ai+job+cache+money(各自 Task 领域)——WARN 继续点名
-        assertThat(registry.registeredEventTypes("feige.v2.money.queue")).isEmpty();
+        // 其余 3 条工作队列保持不注册：chat.messageRouted(send 已同步投递,事件消费=重复投递)/reminder.due(无生产者)/
+        // announcement.published(租户扇出待决策)——WARN 继续点名；ai+job+cache 各自 Task 领域；
+        // money 队列只接 payment.succeeded（payment.failed/refund.*/settlement.* 归资金 worker 领域，未接）
         assertThat(registry.registeredEventTypes("feige.v2.cache.queue")).isEmpty();
         assertThat(registry.registeredEventTypes("feige.v2.ai.queue")).isEmpty();
         assertThat(registry.registeredEventTypes("feige.v2.job.queue")).isEmpty();

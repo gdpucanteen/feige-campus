@@ -13,7 +13,13 @@ import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandApplicationService.ListErrands;
 import com.feige.v2.commerce.application.ErrandApplicationService.PaymentSucceededNotice;
 import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrder;
+import com.feige.v2.commerce.application.ErrandEvidenceService;
+import com.feige.v2.commerce.application.ErrandLocationService;
+import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.config.CommercePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
@@ -46,6 +52,9 @@ import org.junit.jupiter.api.Test;
  * 并让配额判定本身（而不是一句 assertEquals）去拒绝第 N+1 单——送错的数如果是 0，第三单就会成功，
  * 测试立刻红。
  *
+ * <p>V4：接单必须携带定位同意 + 首点（{@code LocationConsent}），本测试用合法同意事实过门槛，
+ * 配额语义与同意门槛互不干扰。
+ *
  * <p>日窗口口径见 {@link RiderServiceDay} 的类注释：与骑手可服务时段同用 UTC，要改本地时区两处必须一起改。
  */
 @DisplayName("跑腿：当日接单量只能由服务端算，列表只能翻自己的单")
@@ -56,6 +65,11 @@ class ErrandRiderQuotaServerSideTest {
     private static final Instant T0 = Instant.parse("2026-03-01T10:00:00Z");
     private static final Money FEE = Money.ofCnyMinor(2_000L);
     private static final int DAILY_QUOTA = 2;
+    /** 与状态机测试同参数的合法 V4 策略快照（本测试只走到接单，证据策略不被触发）。 */
+    private static final ErrandFulfillmentPolicy V4_POLICY = new ErrandFulfillmentPolicy(1,
+            new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
+            new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
+            30, 48, 5, 180, 7, false);
 
     private final TimeProvider.MutableTimeProvider time = TimeProvider.mutable(T0);
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
@@ -67,6 +81,7 @@ class ErrandRiderQuotaServerSideTest {
     private final CommerceFakes.Events events = new CommerceFakes.Events();
     private final CommerceFakes.Audit audit = new CommerceFakes.Audit();
     private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
+    private final CommerceFakes.ErrandLocations locations = new CommerceFakes.ErrandLocations();
 
     private final PublicId publisherA = PublicId.random();
     private final PublicId publisherB = PublicId.random();
@@ -81,7 +96,15 @@ class ErrandRiderQuotaServerSideTest {
 
     private final ErrandApplicationService service = new ErrandApplicationService(orders, settlements, payments,
             riders, notifications, idempotency, events, audit, identifiers, time, policy,
-            UnitOfWork.passthrough());
+            UnitOfWork.passthrough(),
+            new ErrandEvidenceService(orders, new CommerceFakes.ErrandEvidence(), new CommerceFakes.EvidenceMedia(),
+                    idempotency, identifiers, time, UnitOfWork.passthrough()),
+            new ErrandLocationService(orders, locations, idempotency, time, UnitOfWork.passthrough(),
+                    ErrandLocationService.LocationThresholds.defaults()),
+            new ErrandReceiptCodeService(orders, new CommerceFakes.ErrandReceiptCodes(),
+                    new CommerceFakes.ReceiptCodes(), idempotency, time, UnitOfWork.passthrough(),
+                    new CommerceFakes.DisplayCipher()),
+            new CommerceFakes.ErrandDisputes(), new CommerceFakes.ErrandPhoneWindows());
 
     private int sequence;
 
@@ -92,12 +115,12 @@ class ErrandRiderQuotaServerSideTest {
         ErrandOrder second = paid(placed(TENANT_A, publisherA));
         ErrandOrder third = paid(placed(TENANT_A, publisherA));
 
-        service.acceptOwnOrder(first.orderId(), actor(rider, TENANT_A), "accept-1");
-        service.acceptOwnOrder(second.orderId(), actor(rider, TENANT_A), "accept-2");
+        service.acceptOwnOrder(first.orderId(), consent(), actor(rider, TENANT_A), "accept-1");
+        service.acceptOwnOrder(second.orderId(), consent(), actor(rider, TENANT_A), "accept-2");
 
         assertThat(riders.requests).extracting(RiderEligibilityPort.Request::acceptedCountToday)
                 .containsExactly(0, 1);
-        assertDenied(() -> service.acceptOwnOrder(third.orderId(), actor(rider, TENANT_A), "accept-3"),
+        assertDenied(() -> service.acceptOwnOrder(third.orderId(), consent(), actor(rider, TENANT_A), "accept-3"),
                 ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
         assertThat(riders.requests).hasSize(DAILY_QUOTA + 1);
         assertThat(riders.requests.get(DAILY_QUOTA).acceptedCountToday()).isEqualTo(DAILY_QUOTA);
@@ -112,8 +135,8 @@ class ErrandRiderQuotaServerSideTest {
         ErrandOrder inA = paid(placed(TENANT_A, publisherA));
         ErrandOrder inB = paid(placed(TENANT_B, publisherB));
 
-        service.acceptOwnOrder(inA.orderId(), actor(rider, TENANT_A), "a-1");
-        service.acceptOwnOrder(inB.orderId(), actor(rider, TENANT_B), "b-1");
+        service.acceptOwnOrder(inA.orderId(), consent(), actor(rider, TENANT_A), "a-1");
+        service.acceptOwnOrder(inB.orderId(), consent(), actor(rider, TENANT_B), "b-1");
 
         assertThat(riders.requests).extracting(RiderEligibilityPort.Request::acceptedCountToday)
                 .containsExactly(0, 0);
@@ -126,12 +149,12 @@ class ErrandRiderQuotaServerSideTest {
     @DisplayName("昨日接的单不占今日配额：跨过 UTC 零点后计数从 0 重新开始")
     void quotaResetsOnNextUtcDay() {
         ErrandOrder today = paid(placed(TENANT_A, publisherA));
-        service.acceptOwnOrder(today.orderId(), actor(rider, TENANT_A), "day-1");
+        service.acceptOwnOrder(today.orderId(), consent(), actor(rider, TENANT_A), "day-1");
         assertThat(riders.requests.get(0).acceptedCountToday()).isZero();
 
         time.advance(Duration.ofDays(1));
         ErrandOrder tomorrow = paid(placed(TENANT_A, publisherA));
-        service.acceptOwnOrder(tomorrow.orderId(), actor(rider, TENANT_A), "day-2");
+        service.acceptOwnOrder(tomorrow.orderId(), consent(), actor(rider, TENANT_A), "day-2");
 
         assertThat(riders.requests.get(1).acceptedCountToday()).isZero();
         assertThat(riders.requests.get(1).serviceAt()).isEqualTo(T0.plus(Duration.ofDays(1)));
@@ -153,7 +176,7 @@ class ErrandRiderQuotaServerSideTest {
         ErrandOrder mine = paid(placed(TENANT_A, publisherA));
         paid(placed(TENANT_A, publisherB));
         ErrandOrder foreign = paid(placed(TENANT_B, publisherB));
-        service.acceptOwnOrder(mine.orderId(), actor(rider, TENANT_A), "accept-mine");
+        service.acceptOwnOrder(mine.orderId(), consent(), actor(rider, TENANT_A), "accept-mine");
 
         assertThat(pageOf(actor(publisherA, TENANT_A), PartyRole.PUBLISHER).items())
                 .extracting(ErrandOrder::orderId).containsExactly(mine.orderId());
@@ -179,10 +202,16 @@ class ErrandRiderQuotaServerSideTest {
         return service.listMine(actor, new ListErrands(role, null, 20));
     }
 
+    /** 定位同意 + 首点（V4 接单门槛）：同意时刻与时钟同源，精度在 100m 阈值内。 */
+    private ErrandOrder.LocationConsent consent() {
+        Instant at = time.now();
+        return new ErrandOrder.LocationConsent(1, "rider-terms-2026-09", at, 30.658601D, 104.063361D, 20, at);
+    }
+
     private ErrandOrder placed(long tenantId, PublicId publisherId) {
         Instant now = time.now();
         return service.placeOrder(new PlaceErrandOrder(tenantId, campus, 1, 800, now.minus(Duration.ofHours(1)),
-                now.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆", FEE, "place"),
+                now.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆", FEE, V4_POLICY, "place"),
                 actor(publisherId, tenantId), key());
     }
 

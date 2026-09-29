@@ -15,6 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.feige.v2.commerce.port.PaymentQueryPort;
+import com.feige.v2.contracts.money.PaymentBizType;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -33,6 +34,7 @@ class JooqPaymentQueryTest {
             field(name("id"), byte[].class),
             field(name("tenant_id"), Long.class),
             field(name("business_id"), byte[].class),
+            field(name("biz_type"), String.class),
             field(name("amount_minor"), Long.class),
             field(name("currency"), String.class),
             field(name("state"), String.class),
@@ -68,6 +70,7 @@ class JooqPaymentQueryTest {
         assertThat(facts.get().holdingAccountId()).isEqualTo(escrowId);
         assertThat(facts.get().succeededAt()).isEqualTo(T0);
         assertThat(facts.get().channelReference()).isEqualTo("wx-txn-1");
+        assertThat(facts.get().bizType()).as("事件消费路由依赖 biz_type 随事实下发").isEqualTo(PaymentBizType.SECONDHAND);
         // 钱包账户按 (kind, owner, currency) 唯一键取，担保池按租户取。
         assertThat(db.executed().get(1).wherePart()).contains("`kind` = ?").contains("`owner_id` = ?")
                 .contains("`currency` = ?");
@@ -121,7 +124,7 @@ class JooqPaymentQueryTest {
 
     private static Object[] paymentRow(PublicId paymentId, PublicId orderId, PublicId payerId, String state) {
         return new Object[] {UuidBytes.toBytes(paymentId.uuid()), 1001L, UuidBytes.toBytes(orderId.uuid()),
-                5000L, "CNY", state, UuidBytes.toBytes(payerId.uuid()), "wx-txn-1",
-                "CREATED".equals(state) ? null : LocalDateTime.ofInstant(T0, ZoneOffset.UTC)};
+                PaymentBizType.SECONDHAND.name(), 5000L, "CNY", state, UuidBytes.toBytes(payerId.uuid()),
+                "wx-txn-1", "CREATED".equals(state) ? null : LocalDateTime.ofInstant(T0, ZoneOffset.UTC)};
     }
 }

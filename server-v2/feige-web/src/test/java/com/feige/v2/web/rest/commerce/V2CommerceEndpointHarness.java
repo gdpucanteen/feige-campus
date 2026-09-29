@@ -223,6 +223,11 @@ final class V2CommerceEndpointHarness {
                 "riderEarning", null,
                 "pickUpPoint", "一号宿舍楼",
                 "deliverToPoint", "图书馆",
+                // V4 视图映射读的履约事实束：阻断原因/风险/争议缺省即"无"
+                "blockReason", com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason.NONE,
+                "riskLevel", com.feige.v2.commerce.domain.errand.ErrandRiskLevel.LOW,
+                "dispute", com.feige.v2.commerce.domain.errand.ErrandOrder.Dispute.none(),
+                "autoCompleteDeadlineAt", T0.plusSeconds(172_800),
                 "serviceWindowStart", T0,
                 "serviceWindowEnd", T0.plusSeconds(7_200),
                 "version", 2L,

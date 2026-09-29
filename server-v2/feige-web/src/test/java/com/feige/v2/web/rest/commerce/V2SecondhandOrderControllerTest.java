@@ -892,5 +892,70 @@ class V2SecondhandOrderControllerTest {
 
         verifyNoInteractions(payments, wallets, ledger);
     }
+
+    @Test
+    @DisplayName("POST /{id}/cancel：未支付本人订单 → 200 且投影为 CLOSED，命令只带签名态事实")
+    void cancelUnpaidOrderReturnsClosedProjection() throws Exception {
+        SecondhandOrder unpaid = V2CommerceEndpointHarness.secondhandOrder(TradeOrderState.RESERVED,
+                PaymentState.UNPAID, TradeEscrowState.NONE, V2CommerceEndpointHarness.STUDENT,
+                V2CommerceEndpointHarness.COUNTERPARTY, Money.ZERO_CNY, List.of());
+        when(trades.findForActor(any(), any())).thenReturn(unpaid);
+        when(trades.cancel(any(), any())).thenReturn(V2CommerceEndpointHarness.secondhandOrder(
+                TradeOrderState.CANCELLED, PaymentState.UNPAID, TradeEscrowState.NONE,
+                V2CommerceEndpointHarness.STUDENT, V2CommerceEndpointHarness.COUNTERPARTY,
+                Money.ZERO_CNY, List.of()));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/cancel", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(jsonPath("$.state").value("CLOSED"));
+
+        ArgumentCaptor<TradeApplicationService.CancelOrder> captor =
+                ArgumentCaptor.forClass(TradeApplicationService.CancelOrder.class);
+        verify(trades).cancel(captor.capture(), any());
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().orderId()).isEqualTo(V2CommerceEndpointHarness.ORDER);
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().approvalRef())
+                .as("买家自助取消不走审批引用：管理员强制取消归 /admin/orders#FORCE_CANCEL")
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("POST /{id}/cancel：非买家 403；已支付订单 409（退出路径是退款），两路都不产生取消动作")
+    void cancelGuardsRejectWrongPartyAndPaidOrders() throws Exception {
+        // 非买家：findForActor 对当事人放行（mock 不裁角色），取消只认买家本人
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/cancel", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer other-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
+        // 已支付订单：退出路径是退款，取消一律 409
+        when(trades.findForActor(any(), any())).thenReturn(V2CommerceEndpointHarness.paidOrder());
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/cancel", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+        verify(trades, never()).cancel(any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /{id}/cancel：缺 Idempotency-Key 400；非法路径 ID 400；领域不接脏调用")
+    void cancelGuardsAreUpFront() throws Exception {
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/cancel", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        mvc.perform(post("/api/v2/secondhand/orders/{id}/cancel", "zzz-not-a-uuid")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verify(trades, never()).cancel(any(), any());
+    }
 }
 

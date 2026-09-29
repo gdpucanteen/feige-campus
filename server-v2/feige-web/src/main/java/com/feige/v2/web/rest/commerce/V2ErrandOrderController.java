@@ -4,23 +4,29 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.ErrandApplicationService.AdminComplete;
 import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
-import com.feige.v2.commerce.application.ErrandApplicationService.CompleteErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.CompletionResult;
 import com.feige.v2.commerce.application.ErrandApplicationService.ListErrands;
+import com.feige.v2.commerce.application.ErrandApplicationService.OpenDispute;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery;
 import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
+import com.feige.v2.commerce.application.ErrandEvidenceService;
+import com.feige.v2.commerce.application.ErrandEvidenceService.EvidenceSubmission;
+import com.feige.v2.commerce.application.ErrandLocationService;
+import com.feige.v2.commerce.application.ErrandReceiptCodeService;
+import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceStage;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.port.ErrandOrderRepository.PartyRole;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
-import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
@@ -28,9 +34,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -41,71 +47,48 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 跑腿订单的交付面（契约 {@code listErrandOrders} /
- * {@code acceptErrandOrder} / {@code pickupErrandOrder} / {@code deliverErrandOrder} /
- * {@code completeErrandOrder} / {@code cancelErrandOrder}）。
+ * 跑腿订单的交付面（V4 履约）。
  *
- * <p>与二手同一分工：本类只负责"已验签的租户与身份 + 契约字段绑成命令 + 调用
- * {@link ErrandApplicationService} + 三轴事实翻成契约单值 {@code state}"。谁能取货、谁能送达、
- * 抢单的唯一胜出者、骑手收益何时入账，全部留在状态机与资质核验里——{@code authorizeRider}
- * 与 {@code authorizePublisherOrAdmin} 是唯一判定点，这里再写一份只会两边不一致。
+ * <p>交付层只做四件事：已验签的租户与身份、契约字段绑成命令、调用应用服务、聚合事实翻成契约视图。
+ * 谁能接单（资质+定位同意+首点）、谁能取货/送达（证据快照）、谁能完成（收货码/到期/管理员），全部
+ * 留在状态机与各应用服务里。V4 词汇：{@code state} 直接使用 11 值词表，不再做三轴派生折叠。
  *
- * <h2>动作路由调的是哪个用例</h2>
+ * <h2>V4 动作路由</h2>
  * <ul>
- *   <li>{@code /accept} → {@link ErrandApplicationService#acceptOwnOrder}：契约的 accept <b>没有请求体</b>，
- *       而 {@code AcceptErrand.acceptedCountToday} 是资质配额的输入且明确禁止客户端自报
- *       （V1 就是靠请求体里的计数把每日上限刷穿的）。所以交付层不碰这个数，由服务端按
- *       {@code errand_order.accepted_at} 事实统计后填入；</li>
- *   <li>{@code /pickup}、{@code /deliver} → {@code markPickedUp} / {@code markDelivered}；</li>
- *   <li>{@code /complete} → {@link ErrandApplicationService#complete}：它返回
- *       {@code CompletionResult(order, submission)}，契约要的是订单，因此取 {@code order()}。
- *       骑手收益命令的投递结果不在订单视图里（契约无此字段），资金进度由后续
- *       {@code settlementState} 的迁移反映；</li>
- *   <li>{@code /cancel} → {@link ErrandApplicationService#cancel}。契约的 {@code x-roles} 允许管理员，
- *       而管理员动作在领域里必须带审批引用（{@code requireApproval}）——交付层没有 approvalRef 可传
- *       （契约 {@code OrderCancelRequest} 无此字段），于是管理员在这条路由上会拿到
- *       409 {@code ADMIN_ACTION_REQUIRES_APPROVAL}：这是契约自身的缺口，强操作请走
- *       {@code POST /api/v2/admin/orders}（带 approvalId）。这里不做"替管理员补一个引用"的事，
- *       那等于把二次确认变成服务端自签。</li>
+ *   <li>{@code /accept} → 携带定位同意（版本+文本版本+首点）；未同意/无有效首点 422；</li>
+ *   <li>{@code /location} → 履约期定位上报（幂等键 providerEventId）；</li>
+ *   <li>{@code /pickup}/{@code /deliver} → 阶段证据随动作提交（按订单快照策略校验）；</li>
+ *   <li>{@code /receipt-code} → 骑手提交四位收货码完成（{@code COMPLETED_MANUAL}）；发布者查看走
+ *       {@code GET /receipt-code}；V4 起"用户确认完成"入口移除（自动完结/收货码/管理员三种方式）；</li>
+ *   <li>{@code /dispute} → 待确认期异议（阻断自动完结）或售后期争议（不改写完成事实）；</li>
+ *   <li>{@code /cancel} → 仅发布者（未接单）与超时入口；管理员取消走 {@code POST /api/v2/admin/orders}。</li>
  * </ul>
- *
- * <h2>契约与领域的词汇差（省略而不是编造）</h2>
- * 应用配置 {@code non_null}，以下字段因领域无对应事实而不下发：
- * <ul>
- *   <li>{@code serviceType}：V2 聚合不承载 V1 的配送类型分类（{@code JooqErrandOrderRepository}
- *       落库时也按既定口径写常量 {@code OTHER}）；请求里的 {@code serviceType} 因此<b>无处可存</b>，
- *       {@code itemDescription} 与 {@code contactPhone} 同理——恢复它们需要先补列与聚合字段；</li>
- *   <li>{@code paymentId}：订单只固化实付金额与付款/持有账户，渠道支付号不是订单事实；</li>
- *   <li>{@code settlementId}：结算幂等键 {@code <orderId>:RIDER_EARNING} 不是 UUID，
- *       契约该字段是 {@code UuidV7}，不换算；</li>
- *   <li>{@code pickupCode} 与 {@code proofMediaIds}：{@code DeliveryProof}/{@code ShipmentProof} 的凭证引用
- *       只用于"必须已登记凭证"的校验，落到订单上的只有时刻——{@code errand_order.pickup_code}
- *       与 {@code logistics_event} 当前都无写入口（见交付报告）。</li>
- * </ul>
- *
- * <p>跑腿创建订单不在当前 V2 正式产品范围内；此控制器只暴露已有订单的查询与履约状态迁移。
  */
 @RestController
 @RequestMapping("/api/v2/errand/orders")
 public class V2ErrandOrderController {
 
     private final ErrandApplicationService errands;
+    private final ErrandEvidenceService evidence;
+    private final ErrandLocationService locations;
+    private final ErrandReceiptCodeService receiptCodes;
     private final com.feige.v2.content.port.AuthorQueryPort authors;
 
     public V2ErrandOrderController(ErrandApplicationService errands,
+                                   ErrandEvidenceService evidence,
+                                   ErrandLocationService locations,
+                                   ErrandReceiptCodeService receiptCodes,
                                    com.feige.v2.content.port.AuthorQueryPort authors) {
         this.errands = Objects.requireNonNull(errands, "errands");
+        this.evidence = Objects.requireNonNull(evidence, "evidence");
+        this.locations = Objects.requireNonNull(locations, "locations");
+        this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
         this.authors = Objects.requireNonNull(authors, "authors");
     }
 
     // ------------------------------------------------------------------ 列表
 
-    /**
-     * 我发布的 / 我接的（契约 {@code GET /api/v2/errand/orders}）。
-     *
-     * <p>与二手列表同一谓词口径：租户 + 当事人两把锁同时进 {@code WHERE}，参数只能选视角。
-     * {@code state} 过滤同二手一样无法兑现（契约状态是三轴的展示派生值）→ 显式 503。
-     */
+    /** 我发布的 / 我接的。V4 起状态是单值词表，{@code state} 过滤在仓储谓词层兑现。 */
     @GetMapping
     public ErrandOrderPage listErrandOrders(@RequestParam(required = false) String cursor,
                                             @RequestParam(defaultValue = "20") int limit,
@@ -113,23 +96,13 @@ public class V2ErrandOrderController {
                                             @RequestParam(required = false) String state,
                                             HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        requireNoStateFilter(state);
         CursorPage<ErrandOrder> page = errands.listMine(actor,
                 new ListErrands(partyRole(role), requireCursor(cursor), limit));
         return new ErrandOrderPage(page.items().stream().map(this::viewOf).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
-    /**
-     * 骑手接单广场（契约 {@code GET /api/v2/errand/orders/open}）：本校 {@code OPEN}（域内 PAID 且
-     * 尚无骑手）的订单池，任何登录用户可读——接单资格仍在 {@code accept} 时裁决，广场只负责发现。
-     *
-     * <p><b>隐私口径</b>：复用 {@link #viewOf} 的既有事实边界，本路由没有额外的收件人字段可脱敏——
-     * 订单上只有取送地点（骑手决策必需的公开事实）与发布者公开快照；契约里的
-     * {@code contactPhone}/{@code serviceType} 在 V2 聚合里就没有对应列（见类注释的词汇差清单），
-     * 收件人隐私根本没有进入订单事实，因此不存在"要剥而没剥"的字段。骑手未接单时
-     * {@code rider} 整个缺席，抢单竞态里也不会提前披露其他骑手。
-     */
+    /** 骑手接单广场：本校 {@code PAID 且无骑手} 的订单池。 */
     @GetMapping("/open")
     public ErrandOrderPage listOpenOrders(@RequestParam(required = false) String cursor,
                                           @RequestParam(defaultValue = "20") int limit,
@@ -140,93 +113,143 @@ public class V2ErrandOrderController {
                 page.nextCursor(), page.hasMore());
     }
 
-    // ------------------------------------------------------------------ 骑手履约与收尾
-
-    /**
-     * 骑手接单（契约 {@code POST /api/v2/errand/orders/{id}/accept}）。
-     *
-     * <p>并发抢单由领域的条件更新（{@code order_state = PAID AND version = ?}）决出唯一胜出者，
-     * 落败方拿到 409 {@code ERRAND_ALREADY_TAKEN}；资质不符是 403 {@code ERRAND_RIDER_NOT_ELIGIBLE}。
-     * 本类不预判"这单还有没有人接"。
-     */
-    @PostMapping("/{id}/accept")
-    public ErrandOrderView acceptErrandOrder(@PathVariable String id, HttpServletRequest request) {
+    /** 单订单详情（参与方/管理员）；详情时间线、证据、定位摘要由各子资源端点提供。 */
+    @GetMapping("/{id}")
+    public ErrandOrderView getErrandOrder(@PathVariable String id, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        requireIdempotencyKey(request);
-        return viewOf(errands.acceptOwnOrder(requireId(id), actor, TraceIdFilter.of(request)));
+        return viewOf(errands.findForParticipant(actor.tenantId(), requireId(id), actor));
     }
 
-    /**
-     * 骑手取货（契约 {@code POST /api/v2/errand/orders/{id}/pickup}）。
-     *
-     * <p>契约的 {@code pickupCode}（取货码）是这一动作的<b>唯一凭证</b>，因此作为领域的
-     * {@code evidenceReference} 传下去——领域要求"必须登记凭证引用"，取货码正是它的语义。
-     * {@code weightKg} 无对应字段（重量只在纠纷受理时由人工复核），不下发也不落库。
-     */
-    @PostMapping("/{id}/pickup")
-    public ErrandOrderView pickupErrandOrder(@PathVariable String id, @RequestBody @Valid ErrandPickupRequest body,
+    // ------------------------------------------------------------------ 骑手履约
+
+    /** 骑手接单：携带定位同意与首点；并发抢单由条件更新裁决（409 ERRAND_ALREADY_TAKEN）。 */
+    @PostMapping("/{id}/accept")
+    public ErrandOrderView acceptErrandOrder(@PathVariable String id, @RequestBody @Valid AcceptRequest body,
                                              HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request);
-        ErrandOrder pickedUp = errands.markPickedUp(new RecordPickup(actor.tenantId(), requireId(id),
-                body.pickupCode(), null, TraceIdFilter.of(request)), actor);
-        return viewOf(pickedUp);
+        var consent = locations.buildConsentForAccept(actor.tenantId(), requireId(id), body.consentVersion(),
+                body.consentTextVersion(), body.latitude(), body.longitude(), body.accuracyMeters(),
+                body.capturedAt());
+        return viewOf(errands.acceptOwnOrder(requireId(id), consent, actor, TraceIdFilter.of(request)));
     }
 
-    /**
-     * 骑手送达（契约 {@code POST /api/v2/errand/orders/{id}/deliver}）。
-     *
-     * <p>契约要求至少一张凭证图，领域要求凭证引用非空：这里把媒体 ID 原样组成引用串传下去
-     * （引用本体留在媒体上下文，交易域只留指针）。<b>注意</b>：聚合当前只保留"已送达 + 送达时刻"，
-     * 引用串不会作为订单事实落库，因此 GET 回来的视图里没有 {@code proofMediaIds}——
-     * 凭证要能被事后追查，需要 {@code logistics_event} 或仲裁举证的写入口（见交付报告）。
-     */
+    /** 履约期定位上报：幂等键为 providerEventId（请求体），重复上报幂等返回当前轨迹。 */
+    @PostMapping("/{id}/location")
+    public LocationReportView reportLocation(@PathVariable String id,
+                                             @RequestBody @Valid LocationReportRequest body,
+                                             HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        var track = locations.recordLocation(actor.tenantId(), requireId(id), actor.actorId(), body.latitude(),
+                body.longitude(), body.accuracyMeters(), body.capturedAt(), body.providerEventId(),
+                Boolean.TRUE.equals(body.networkUnavailable()));
+        return new LocationReportView(track.status().name(), track.anomalyReason(),
+                track.lastPoint() == null ? null : track.lastPoint().capturedAt(), Instant.now());
+    }
+
+    /** 骑手取货：阶段证据随动作提交（REQUIRED 缺照片 422；DISABLED 上传 422）。 */
+    @PostMapping("/{id}/pickup")
+    public ErrandOrderView pickupErrandOrder(@PathVariable String id, @RequestBody @Valid StageEvidenceRequest body,
+                                             HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        String traceId = TraceIdFilter.of(request);
+        submitEvidence(actor, orderId, ErrandEvidenceStage.PICKUP, body, key, traceId);
+        return viewOf(errands.markPickedUp(new RecordPickup(actor.tenantId(), orderId,
+                evidenceReference(body.evidence() == null ? null : body.evidence().mediaIds()), body.note(),
+                traceId), actor));
+    }
+
+    /** 骑手送达：送达证据门禁 → 待确认（生成收货码、停止实时定位、计算自动完结截止）。 */
     @PostMapping("/{id}/deliver")
-    public ErrandOrderView deliverErrandOrder(@PathVariable String id, @RequestBody @Valid ErrandDeliverRequest body,
+    public ErrandOrderView deliverErrandOrder(@PathVariable String id, @RequestBody @Valid StageEvidenceRequest body,
                                               HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        requireIdempotencyKey(request);
-        ErrandOrder delivered = errands.markDelivered(new RecordDelivery(actor.tenantId(), requireId(id),
-                evidenceReference(body.proofMediaIds()), body.note(), TraceIdFilter.of(request)), actor);
-        return viewOf(delivered);
+        IdempotencyKey key = requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        String traceId = TraceIdFilter.of(request);
+        submitEvidence(actor, orderId, ErrandEvidenceStage.DELIVERY, body, key, traceId);
+        return viewOf(errands.markDelivered(new RecordDelivery(actor.tenantId(), orderId,
+                evidenceReference(body.evidence() == null ? null : body.evidence().mediaIds()), body.note(),
+                traceId), actor));
     }
 
-    /**
-     * 完成订单（契约 {@code POST /api/v2/errand/orders/{id}/complete}）。
-     *
-     * <p>{@link ErrandApplicationService#complete} 一步做两件事：把订单落到完成态并固化骑手收益金额，
-     * 然后投递 {@code RIDER_EARNING} 结算命令；重复点击只重投同一幂等键，不会出第二笔钱。
-     */
-    @PostMapping("/{id}/complete")
-    public ErrandOrderView completeErrandOrder(@PathVariable String id, HttpServletRequest request) {
+    /** 骑手提交四位收货码完成订单（COMPLETED_MANUAL）；错误 422 + 剩余次数，锁定 429。 */
+    @PostMapping("/{id}/receipt-code")
+    public ErrandOrderView submitReceiptCode(@PathVariable String id,
+                                             @RequestBody @Valid ReceiptCodeRequest body,
+                                             HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        requireIdempotencyKey(request);
-        CompletionResult result = errands.complete(new CompleteErrand(actor.tenantId(), requireId(id), null, null,
-                TraceIdFilter.of(request)), actor);
+        IdempotencyKey key = requireIdempotencyKey(request);
+        CompletionResult result = errands.finishReceiptCodeCompletion(actor.tenantId(), requireId(id), body.code(),
+                actor, key, TraceIdFilter.of(request));
         return viewOf(result.order());
     }
 
-    /** 取消订单（契约 {@code POST /api/v2/errand/orders/{id}/cancel}）；管理员触发的口径见类注释。 */
+    /** 用户异议：待确认期阻断自动完结；完成后走售后期争议（不改写完成事实）。 */
+    @PostMapping("/{id}/dispute")
+    public ErrandOrderView openDispute(@PathVariable String id, @RequestBody @Valid DisputeRequest body,
+                                       HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        ErrandOrder order = errands.findForParticipant(actor.tenantId(), requireId(id), actor);
+        ErrandOrder disputed = order.orderState().awaitingConfirmation()
+                ? errands.openDispute(new OpenDispute(actor.tenantId(), order.orderId(), body.category(),
+                body.description(), TraceIdFilter.of(request)), actor)
+                : errands.openPostCompletionDispute(new OpenDispute(actor.tenantId(), order.orderId(),
+                body.category(), body.description(), TraceIdFilter.of(request)), actor);
+        return viewOf(disputed);
+    }
+
+    /** 取消订单（发布者未接单）；接单后的取消/违约回退走客服与管理员入口。 */
     @PostMapping("/{id}/cancel")
     public ErrandOrderView cancelErrandOrder(@PathVariable String id, @RequestBody @Valid OrderCancelRequest body,
                                              HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
         requireIdempotencyKey(request);
-        ErrandOrder cancelled = errands.cancel(new CancelErrand(actor.tenantId(), requireId(id), null,
-                cancelReason(body), TraceIdFilter.of(request)), actor);
+        ErrandOrder cancelled = errands.cancel(new CancelErrand(actor.tenantId(), requireId(id),
+                ErrandCloseKind.USER_CANCEL, null, cancelReason(body), TraceIdFilter.of(request)), actor);
         return viewOf(cancelled);
     }
 
     // ------------------------------------------------------------------ 契约形状（请求）
 
-    /** 契约 {@code ErrandPickupRequest}。 */
-    public record ErrandPickupRequest(@NotBlank @Pattern(regexp = "^[0-9A-Za-z]{4,12}$") String pickupCode,
-                                      @PositiveOrZero @Max(200) Integer weightKg) {
+    /** 契约 {@code ErrandAcceptRequest}：定位同意 + 首点。 */
+    public record AcceptRequest(
+            @NotNull Integer consentVersion,
+            @NotBlank @Size(max = 32) String consentTextVersion,
+            @NotNull Double latitude,
+            @NotNull Double longitude,
+            @NotNull Integer accuracyMeters,
+            @NotNull Instant capturedAt) {
     }
 
-    /** 契约 {@code ErrandDeliverRequest}。 */
-    public record ErrandDeliverRequest(@NotNull @Size(min = 1, max = 9) List<PublicId> proofMediaIds,
-                                       @Size(max = 200) String note) {
+    /** 契约 {@code ErrandLocationReportRequest}。 */
+    public record LocationReportRequest(
+            @NotNull Double latitude,
+            @NotNull Double longitude,
+            @NotNull Integer accuracyMeters,
+            @NotNull Instant capturedAt,
+            @NotBlank @Size(max = 64) String providerEventId,
+            Boolean networkUnavailable) {
+    }
+
+    /** 契约 {@code ErrandStageEvidenceRequest}：阶段证据（媒体 ID + 拍摄时刻）。 */
+    public record StageEvidenceRequest(EvidencePayload evidence, @Size(max = 200) String note) {
+
+        public record EvidencePayload(@NotEmpty @Size(max = 9) List<PublicId> mediaIds, Instant capturedAt) {
+        }
+    }
+
+    /** 契约 {@code ErrandReceiptCodeRequest}：四位数字（校验在服务端，格式不泄露存在性）。 */
+    public record ReceiptCodeRequest(@NotBlank @Size(max = 8) String code) {
+    }
+
+    /** 契约 {@code ErrandDisputeRequest}。 */
+    public record DisputeRequest(@NotBlank @Size(max = 32) String category,
+                                 @NotBlank @Size(max = 500) String description) {
     }
 
     /** 契约 {@code OrderCancelRequest}。 */
@@ -245,29 +268,26 @@ public class V2ErrandOrderController {
     }
 
     /**
-     * 契约 {@code ErrandOrder}。
-     *
-     * <p>{@code state} 是三轴（订单/付款/结算）的展示派生值，映射见 {@link #stateOf}；
-     * {@code rider} 在未接单时整个省略（契约该字段可选），不下发一个 {@code authorId} 为空的壳。
+     * 契约 {@code ErrandOrder}（V4）。{@code state} 直接是 11 值词表；{@code rider} 未接单时整个省略。
      */
     public record ErrandOrderView(PublicId id, PartyView publisher, PartyView rider, String serviceType,
-                                  State state, String pickupLocation, String dropoffLocation, Long rewardAmountMinor,
-                                  Long riderEarningAmountMinor, String currency, PublicId paymentId,
-                                  PublicId settlementId, String pickupCode, List<PublicId> proofMediaIds,
+                                  ErrandOrderState state, String pickupLocation, String dropoffLocation,
+                                  Long rewardAmountMinor, Long riderEarningAmountMinor, String currency,
+                                  Instant autoCompleteDeadlineAt, String autoCompletionBlockReason,
+                                  String riskLevel, String closeKind, String disputeStatus,
                                   Instant expectedWindowStart, Instant expectedWindowEnd, Long version,
-                                  Instant createdAt, Instant acceptedAt, Instant deliveredAt, Instant completedAt,
-                                  Instant cancelledAt) {
-
-        /** 契约 {@code ErrandOrderState}。 */
-        public enum State {
-            CREATED, AWAITING_PAYMENT, PAID, OPEN, ACCEPTED, PICKED_UP, DELIVERED, COMPLETED, CANCELLED
-        }
+                                  Instant createdAt, Instant acceptedAt, Instant pickedUpAt, Instant deliveredAt,
+                                  Instant completedAt, Instant cancelledAt, Instant serverNow) {
     }
 
-    /** 契约 {@code AuthorSnapshotPublic} 的可用子集：只有 {@code authorId}（理由见二手侧同一注释）。 */
+    /** 契约 {@code ErrandLocationReportResponse}。 */
+    public record LocationReportView(String status, String anomalyReason, Instant lastPointCapturedAt,
+                                     Instant serverNow) {
+    }
+
+    /** 契约 {@code AuthorSnapshotPublic} 的可用子集。 */
     public record PartyView(PublicId authorId, String handle, String verification) {
 
-        /** 契约 {@code AuthorSnapshotPublic} 要求 handle/verification 必填：由身份侧作者快照供给真实事实。 */
         public static PartyView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId accountId) {
             return authors.findAuthor(accountId)
                     .map(snapshot -> new PartyView(accountId, snapshot.handle(), snapshot.verification().name()))
@@ -278,46 +298,35 @@ public class V2ErrandOrderController {
     // ------------------------------------------------------------------ 映射
 
     ErrandOrderView viewOf(ErrandOrder order) {
-        Money fee = order.fee();
         return new ErrandOrderView(order.orderId(), PartyView.of(authors, order.publisherId()),
-                order.riderId() == null ? null : PartyView.of(authors, order.riderId()), null, stateOf(order),
-                order.pickUpPoint(), order.deliverToPoint(), fee.minor(),
-                order.riderEarning() == null ? null : order.riderEarning().minor(), fee.currency(),
-                null, null, null, null, order.serviceWindowStart(), order.serviceWindowEnd(), order.version(),
-                order.createdAt(), order.acceptedAt(), order.deliveredAt(), order.completedAt(),
-                order.cancelledAt());
-    }
-
-    /**
-     * 订单主流程态 → 契约单值态。两处词汇差按"少披露而非错披露"折叠：
-     * <ul>
-     *   <li>域内 {@code CREATED}（已开单待支付）→ 契约 {@code AWAITING_PAYMENT}：付款轴为 {@code UNPAID}
-     *       是唯一形态，契约的 {@code CREATED} 位因此空置（V2 开单即落库，没有"未提交"的中间态）；</li>
-     *   <li>域内 {@code PAID}（已支付、尚无人接单）→ 契约 {@code OPEN}（待接单），
-     *       契约的 {@code PAID} 位在跑腿侧空置；</li>
-     *   <li>域内 {@code EXPIRED}（无人接单超时/骑手违约回退）→ 契约 {@code CANCELLED}：两者都是
-     *       "中止且资金已进退款"的终态，契约缺 {@code EXPIRED} 位，页面因此无法区分二者。</li>
-     * </ul>
-     */
-    static ErrandOrderView.State stateOf(ErrandOrder order) {
-        ErrandOrderState state = order.orderState();
-        return switch (state) {
-            case CREATED -> ErrandOrderView.State.AWAITING_PAYMENT;
-            case PAID -> ErrandOrderView.State.OPEN;
-            case ACCEPTED -> ErrandOrderView.State.ACCEPTED;
-            case PICKED_UP -> ErrandOrderView.State.PICKED_UP;
-            case DELIVERED -> ErrandOrderView.State.DELIVERED;
-            case COMPLETED -> ErrandOrderView.State.COMPLETED;
-            case CANCELLED, EXPIRED -> ErrandOrderView.State.CANCELLED;
-        };
+                order.riderId() == null ? null : PartyView.of(authors, order.riderId()), null,
+                order.orderState(), order.pickUpPoint(), order.deliverToPoint(), order.fee().minor(),
+                order.riderEarning() == null ? null : order.riderEarning().minor(), order.fee().currency(),
+                order.autoCompleteDeadlineAt(), order.blockReason().name(), order.riskLevel().name(),
+                order.closeKind() == null ? null : order.closeKind().name(), order.dispute().status().name(),
+                order.serviceWindowStart(), order.serviceWindowEnd(), order.version(), order.createdAt(),
+                order.acceptedAt(), order.pickedUpAt(), order.deliveredAt(), order.completedAt(),
+                order.cancelledAt(), java.time.Instant.now());
     }
 
     // ------------------------------------------------------------------ 私有
 
-    /** 凭证引用串：契约把送达凭证定义为媒体 ID 数组，领域只要一个非空引用（本体在媒体上下文）。 */
-    private static String evidenceReference(List<PublicId> proofMediaIds) {
-        return proofMediaIds == null ? null
-                : proofMediaIds.stream().map(PublicId::value).collect(Collectors.joining(","));
+    private void submitEvidence(ActiveTenant actor, PublicId orderId, ErrandEvidenceStage stage,
+                                StageEvidenceRequest body, IdempotencyKey key, String traceId) {
+        if (body.evidence() == null || body.evidence().mediaIds() == null || body.evidence().mediaIds().isEmpty()) {
+            // 无媒体提交交给策略评估拒绝（REQUIRED 阶段 422）；OPTIONAL/DISABLED 阶段放行到迁移门槛
+            return;
+        }
+        evidence.submit(new EvidenceSubmission(actor.tenantId(), orderId, stage, body.evidence().mediaIds(),
+                body.evidence().capturedAt(), traceId), actor, key);
+    }
+
+    private static String evidenceReference(List<PublicId> mediaIds) {
+        if (mediaIds == null || mediaIds.isEmpty()) {
+            return "no-evidence";
+        }
+        return mediaIds.stream().map(PublicId::value)
+                .collect(java.util.stream.Collectors.joining(","));
     }
 
     private static String cancelReason(OrderCancelRequest body) {
@@ -334,7 +343,6 @@ public class V2ErrandOrderController {
         }
     }
 
-    /** 游标对外不透明，但当前形态就是"上一页最后一条订单的 UUIDv7"；先判形状免得解析抛 500。 */
     private static String requireCursor(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -345,18 +353,12 @@ public class V2ErrandOrderController {
         return raw;
     }
 
-    private static void requireIdempotencyKey(HttpServletRequest request) {
+    private static IdempotencyKey requireIdempotencyKey(HttpServletRequest request) {
         IdempotencyKey key = V2Requests.idempotencyKey(request);
         if (key == null) {
             throw ErrorCode.VALIDATION_FAILED.of("跑腿订单写操作必须携带 Idempotency-Key 头");
         }
-    }
-
-    private static void requireNoStateFilter(String state) {
-        if (state != null && !state.isBlank()) {
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("按状态筛选跑腿订单未装配：契约的 state 是订单/付款/结算"
-                    + "三轴的展示派生值，订单仓储没有对应谓词列，静默忽略会返回错集");
-        }
+        return key;
     }
 
     private static PublicId requireId(String raw) {

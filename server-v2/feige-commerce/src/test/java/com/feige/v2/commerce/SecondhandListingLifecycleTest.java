@@ -20,6 +20,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.State;
 import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -49,10 +50,11 @@ class SecondhandListingLifecycleTest {
 
     private final TimeProvider.MutableTimeProvider time = TimeProvider.mutable(T0);
     private final CommerceFakes.SecondhandListings listings = new CommerceFakes.SecondhandListings();
+    private final CommerceFakes.Reservations reservations = new CommerceFakes.Reservations();
     private final CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
     private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
     private final SecondhandListingApplicationService service = new SecondhandListingApplicationService(listings,
-            idempotency, identifiers, time);
+            reservations, idempotency, identifiers, time);
 
     private final PublicId seller = PublicId.random();
     private final PublicId stranger = PublicId.random();
@@ -82,6 +84,36 @@ class SecondhandListingLifecycleTest {
 
         assertThat(replay.listingId()).isEqualTo(first.listingId());
         assertThat(listings.all()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("发布落库存行初值（单件=1）；重放自愈只补缺行，不改写并发扣减后的余量")
+    void publishSeedsSingleUnitStockRowIdempotently() {
+        SecondhandListing published = publish(sellerTenant(), "库存行由发布落初值", PRICE);
+
+        assertThat(reservations.available(published.listingId()))
+                .as("发布后立即可被预占，而不是 QUOTA_EXCEEDED")
+                .isEqualTo(1);
+
+        // 重放 + 再发布各自补种：幂等语义保证余量不被叠加回 2。
+        service.publish(sellerTenant(), command("折叠自行车 九成新"), IdempotencyKey.of("publish-key-replay"));
+        service.publish(sellerTenant(), command("折叠自行车 九成新"), IdempotencyKey.of("publish-key-replay"));
+        assertThat(reservations.available(published.listingId()))
+                .as("重放发布不得把库存行加回去")
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("发布落了库存行的商品可直接预占并转 RESERVED（发布→下单闭环）")
+    void publishedListingCanBeReservedWithoutManualSeed() {
+        CommerceFakes.Reservations isolated = new CommerceFakes.Reservations();
+        SecondhandListingApplicationService fresh = new SecondhandListingApplicationService(listings, isolated,
+                idempotency, identifiers, time);
+        SecondhandListing published = fresh.publish(sellerTenant(), command("无需手工种库存行的商品"),
+                IdempotencyKey.of("publish-key-no-seed"));
+
+        assertThat(isolated.hold(new ReservationRepository.Ticket(published.listingId(), PublicId.random(),
+                TENANT, 1, "hold-after-publish"))).as("缺行=售罄的断链已闭合").isPresent();
     }
 
     @Test

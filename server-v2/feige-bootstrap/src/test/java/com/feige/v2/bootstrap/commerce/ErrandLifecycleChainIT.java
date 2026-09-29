@@ -29,18 +29,6 @@ import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
-import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
-import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
-import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
-import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
-import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
 import com.feige.v2.infrastructure.db.money.JooqLedgerRepository;
 import com.feige.v2.infrastructure.db.money.JooqPaymentOrderRepository;
 import com.feige.v2.infrastructure.db.money.JooqSettlementRepository;
@@ -104,6 +92,13 @@ class ErrandLifecycleChainIT {
     private static final byte[] CIPHER_KEY = "errand-lifecycle-it-key-01234567".getBytes();
     private static final byte[] CURSOR_SECRET = "errand-lifecycle-it-cursor-0123456".getBytes();
 
+    /** 与 {@code ErrandOrderStateMachineTest} 同参数的合法快照；证据 DISABLED（IT 无真实媒体事实）。 */
+    private static final com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy V4_POLICY =
+            new com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy(1,
+                    com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy.disabled(),
+                    com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy.disabled(),
+                    30, 48, 5, 180, 7, false);
+
     private static JdbcTemplate jdbc;
     private static ErrandApplicationService errands;
     private static PaymentApplicationService moneyPayments;
@@ -157,22 +152,8 @@ class ErrandLifecycleChainIT {
                 ledger, events, new JooqMoneyAuditTrail(dsl, cipher), unitOfWork, time, ids);
 
         var configuration = CommerceConfiguration.productionDefaults(PublicId.random());
-        var services = configuration.compose(new CommerceConfiguration.PortBundle(
-                new JooqSecondhandOrderRepository(dsl, cipher),
-                new JooqSecondhandListingRepository(dsl, cipher),
-                new com.feige.v2.infrastructure.db.commerce.JooqErrandOrderRepository(dsl),
-                new JooqReservationRepository(dsl, time, Duration.ofMinutes(15)),
-                new JooqSettlementCommandQueue(dsl, time),
-                new JooqPaymentQuery(dsl),
-                new JooqRiderEligibility(dsl, time, 10_000, 5),
-                new JooqRiderProfileRepository(dsl),
-                new JooqRiderDocumentRepository(dsl),
-                new JooqCommerceNotifier(dsl, cipher),
-                new JooqIdempotentCommandRepository(dsl),
-                commerceEvents,
-                new JooqStateMoveAudit(dsl),
-                new JooqOrderNumberAllocator(dsl, time),
-                time), unitOfWork);
+        var services = configuration.compose(
+                V4CommercePortBundles.full(dsl, cipher, time, commerceEvents), unitOfWork);
         errands = services.errands();
     }
 
@@ -184,6 +165,7 @@ class ErrandLifecycleChainIT {
         PublicId rider = PublicId.random();
         ActiveTenant publisherActor = actor(publisher, ActorRole.STUDENT);
         ActiveTenant riderActor = actor(rider, ActorRole.STUDENT);
+        ActiveTenant adminActor = actor(PublicId.random(), ActorRole.SCHOOL_ADMIN);
         LedgerAccount publisherWallet = openWallet(tenant, publisher);
         LedgerAccount riderWallet = openWallet(tenant, rider);
         LedgerAccount escrow = openPlatformEscrow(tenant);
@@ -191,12 +173,14 @@ class ErrandLifecycleChainIT {
         seedRiderProfile(tenant, rider);
 
         // ① 下单：跑腿单从此可以在真库上诞生（V24 之前 insert 写 NULL 即死）。
+        // V4 起开单必须冻结履约策略快照；本 IT 走收货码/管理员完成路径，证据策略整体 DISABLED
+        // （媒体上下文在 IT 里没有真实上传事实可挂）。
         Instant now = Instant.now();
         ErrandOrder placed = errands.placeOrder(new ErrandApplicationService.PlaceErrandOrder(tenant,
                 PublicId.random(), 1, 800, now.minusSeconds(60), now.plusSeconds(3_600),
-                "一号宿舍楼", "图书馆", FEE, "trace-it"), publisherActor,
+                "一号宿舍楼", "图书馆", FEE, V4_POLICY, "trace-it"), publisherActor,
                 IdempotencyKey.of("it-elp-" + UUID.randomUUID()));
-        assertThat(placed.orderState().name()).isEqualTo("CREATED");
+        assertThat(placed.orderState().name()).isEqualTo("UNPAID");
 
         // ② 渠道支付（biz 归属=这张跑腿单）：money 捕获后 escrow 持有全额。
         PaymentApplicationService.CreatePaymentResult payment = moneyPayments.createPayment(
@@ -213,24 +197,27 @@ class ErrandLifecycleChainIT {
                 "sig-elp-valid"));
         assertThat(balance(escrow.accountId())).as("支付捕获后 escrow 持有全额").isEqualTo(FEE);
 
-        // ③ 交易域消费支付成功通知 → ④ 骑手接单/取货/送达。
+        // ③ 交易域消费支付成功通知 → ④ 骑手接单（V4 强制定位同意 + 首点）/取货/送达。
         ErrandOrder paid = errands.consumePaymentSucceeded(new ErrandApplicationService.PaymentSucceededNotice(
                 tenant, placed.orderId(), payment.paymentOrderId(), FEE, "payment-msg-1", "t"));
         assertThat(paid.paymentState().name()).isEqualTo("PAID");
+        Instant acceptAt = Instant.now();
+        ErrandOrder.LocationConsent consent = new ErrandOrder.LocationConsent(1, "rider-consent-it",
+                acceptAt, 30.658601D, 104.063361D, 20, acceptAt);
         ErrandOrder accepted = errands.accept(new ErrandApplicationService.AcceptErrand(tenant,
-                placed.orderId(), 0, "t"), riderActor);
+                placed.orderId(), 0, consent, "t"), riderActor);
         assertThat(accepted.orderState().name()).isEqualTo("ACCEPTED");
         errands.markPickedUp(new ErrandApplicationService.RecordPickup(tenant, placed.orderId(),
                 "PICKUP-1", null, "t"), riderActor);
         ErrandOrder delivered = errands.markDelivered(new ErrandApplicationService.RecordDelivery(tenant,
                 placed.orderId(), "DELIVERY-1", null, "t"), riderActor);
-        assertThat(delivered.orderState().name()).isEqualTo("DELIVERED");
+        assertThat(delivered.orderState().name()).isEqualTo("DELIVERED_AWAITING_CONFIRMATION");
 
-        // ⑤ 完成固化收益：发布人确认，产出 RIDER_EARNING 命令入队。
-        ErrandApplicationService.CompletionResult completion = errands.complete(
-                new ErrandApplicationService.CompleteErrand(tenant, placed.orderId(), null, "用户确认完成", "t"),
-                publisherActor);
-        assertThat(completion.order().orderState().name()).isEqualTo("COMPLETED");
+        // ⑤ 完成固化收益：管理员人工完结（V4 起用户"确认完成"入口移除），产出 RIDER_EARNING 命令入队。
+        ErrandApplicationService.CompletionResult completion = errands.adminComplete(
+                new ErrandApplicationService.AdminComplete(tenant, placed.orderId(), true, "AP-IT-COMPLETE",
+                        "IT 管理员人工完结", "t"), adminActor);
+        assertThat(completion.order().orderState().name()).isEqualTo("COMPLETED_ADMIN");
         assertThat(completion.submission().outcome()).as("收益命令被资金上下文受理入队")
                 .isEqualTo(Outcome.ACCEPTED);
         SettlementCommand earning = completion.submission().command();
@@ -251,9 +238,9 @@ class ErrandLifecycleChainIT {
                 tenant, placed.orderId(), earning.businessEventId(), true, "结算回执", "t"));
         assertThat(settled.settlementState()).isEqualTo(SettlementState.SETTLED);
 
-        ErrandApplicationService.CompletionResult replay = errands.complete(
-                new ErrandApplicationService.CompleteErrand(tenant, placed.orderId(), null, "重复确认", "t"),
-                publisherActor);
+        ErrandApplicationService.CompletionResult replay = errands.adminComplete(
+                new ErrandApplicationService.AdminComplete(tenant, placed.orderId(), true, "AP-IT-REPLAY",
+                        "重复完结（重放同一条命令）", "t"), adminActor);
         assertThat(replay.submission().command().businessEventId()).isEqualTo(earning.businessEventId());
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM commerce_settlement_command WHERE business_event_id = ?", Integer.class,

@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import com.feige.v2.commerce.port.PaymentQueryPort;
+import com.feige.v2.contracts.money.PaymentBizType;
 import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
@@ -50,6 +51,7 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
     // V23 起业务归属列是 biz_type/biz_id（money 侧 JooqPaymentOrderRepository 只写这一对）；
     // 旧的 business_id 列 V15 起可空、money 永不写——读它必得 NULL（VC-156 链路 IT 实证）。
     private static final Field<byte[]> BUSINESS_ID = field(name("payment_order", "biz_id"), byte[].class);
+    private static final Field<String> BIZ_TYPE = field(name("payment_order", "biz_type"), String.class);
     private static final Field<Long> AMOUNT_MINOR = field(name("payment_order", "amount_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("payment_order", "currency"), String.class);
     private static final Field<String> STATE = field(name("payment_order", "state"), String.class);
@@ -67,8 +69,8 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
     private static final Field<Long> ACCOUNT_TENANT_ID =
             field(name("ledger_account", "tenant_id"), Long.class);
 
-    private static final Field<?>[] PAYMENT_COLUMNS = {PAYMENT_ID, TENANT_ID, BUSINESS_ID, AMOUNT_MINOR, CURRENCY,
-            STATE, PAYER_ID, CHANNEL_TXN_ID, PAID_AT};
+    private static final Field<?>[] PAYMENT_COLUMNS = {PAYMENT_ID, TENANT_ID, BUSINESS_ID, BIZ_TYPE, AMOUNT_MINOR,
+            CURRENCY, STATE, PAYER_ID, CHANNEL_TXN_ID, PAID_AT};
 
     private final DSLContext dsl;
 
@@ -103,7 +105,8 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
                 walletAccountOf(payerId, currency, tenantId),
                 escrowAccountOf(tenantId, currency),
                 requireInstant(paidAt, "paid_at", "支付订单", paymentId),
-                row.get(CHANNEL_TXN_ID)));
+                row.get(CHANNEL_TXN_ID),
+                bizTypeOf(row.get(BIZ_TYPE))));
     }
 
     @Override
@@ -113,6 +116,21 @@ public final class JooqPaymentQuery implements PaymentQueryPort {
     }
 
     // ------------------------------------------------------------------ 内部
+
+    /**
+     * 未知/历史空值按 null 呈现而不是抛错：{@code findPayment} 是复核路径，路由方（事件消费）
+     * 必须显式处理 default 分支；这里炸掉会让任何一笔非交易支付拖死整个复核入口。
+     */
+    private static PaymentBizType bizTypeOf(String stored) {
+        if (stored == null || stored.isBlank()) {
+            return null;
+        }
+        try {
+            return PaymentBizType.valueOf(stored);
+        } catch (IllegalArgumentException unknown) {
+            return null;
+        }
+    }
 
     private PublicId walletAccountOf(PublicId ownerId, String currency, long tenantId) {
         List<byte[]> found = dsl.select(ACCOUNT_ID)

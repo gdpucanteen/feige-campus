@@ -73,8 +73,8 @@ public interface ErrandOrderRepository {
     /** 未付款超时扫描。 */
     CursorPage<ErrandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor, int limit);
 
-    /** 送达后用户未确认、需到期强制完成的扫描。 */
-    CursorPage<ErrandOrder> findDeliveredBefore(Instant deliveredBefore, String cursor, int limit);
+    /** 送达后用户未确认、需到期自动完结资格评估的扫描（按服务端截止时间）。 */
+    CursorPage<ErrandOrder> findAwaitingConfirmationBefore(Instant deadlineBefore, String cursor, int limit);
 
     /** 结算命令已生成但未收到回执、或回执丢失的恢复扫描。 */
     CursorPage<ErrandOrder> findAwaitingSettlementBefore(Instant requestedBefore, String cursor, int limit);

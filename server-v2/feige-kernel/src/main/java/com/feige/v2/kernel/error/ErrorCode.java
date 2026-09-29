@@ -103,6 +103,18 @@ public enum ErrorCode {
     TRADE_ESCROW_NOT_RELEASED(60_004, 409, "担保资金未放款", false),
     ERRAND_RIDER_NOT_ELIGIBLE(60_005, 403, "骑手资质不符合该订单", false),
     ERRAND_ALREADY_TAKEN(60_006, 409, "订单已被接单", false),
+    ERRAND_LOCATION_CONSENT_REQUIRED(60_007, 422, "接单前必须同意定位采集", false),
+    ERRAND_LOCATION_FIRST_POINT_REQUIRED(60_008, 422, "接单必须携带首次有效定位", false),
+    ERRAND_AUTO_COMPLETION_BLOCKED(60_009, 409, "自动完结被阻断，已进入救援队列", false),
+    ERRAND_POST_SALE_WINDOW_CLOSED(60_010, 409, "售后期已结束，请走客服/仲裁路径", false),
+    ERRAND_RECEIPT_CODE_INVALID(60_011, 422, "收货码不正确", false),
+    ERRAND_RECEIPT_CODE_LOCKED(60_012, 429, "收货码错误次数已达上限，已锁定", false),
+    ERRAND_RECEIPT_CODE_NOT_CONFIGURED(60_013, 409, "该订单没有可核验的收货码，请走管理员救援", false),
+    ERRAND_EVIDENCE_POLICY_VIOLATED(60_014, 422, "证据不符合订单策略要求", false),
+    ERRAND_EVIDENCE_NOT_OWNED(60_015, 403, "证据媒体不属于提交人或其他订单", false),
+    ERRAND_LOCATION_REJECTED(60_016, 422, "定位上报未通过校验", false),
+    ERRAND_CONTACT_WINDOW_CLOSED(60_017, 403, "手机号展示窗口已关闭", false),
+    ERRAND_DISPUTE_ALREADY_OPEN(60_018, 409, "异议已打开，请等待裁决", false),
 
     // ---- 内容策略与审核 (65xxx) ----
     CONTENT_STATE_TRANSITION_DENIED(65_001, 409, "内容状态迁移非法", false),

@@ -8,8 +8,15 @@ import java.util.Optional;
 import java.util.function.Function;
 
 import com.feige.v2.commerce.config.CommercePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason;
+import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
+import com.feige.v2.commerce.domain.errand.ErrandCompletionMethod;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceStage;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
+import com.feige.v2.commerce.domain.errand.ErrandLocationStatus;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.errand.ErrandRiskLevel;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderServiceDay;
 import com.feige.v2.commerce.domain.support.Invariant;
@@ -20,7 +27,11 @@ import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.port.AuditTrailPort;
 import com.feige.v2.commerce.port.DomainEventPublisher;
+import com.feige.v2.commerce.port.ErrandDisputeRepository;
+import com.feige.v2.commerce.port.ErrandLocationRepository;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.ErrandPhoneWindowRepository;
+import com.feige.v2.commerce.port.ErrandReceiptCodeRepository;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
@@ -40,14 +51,14 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
- * 跑腿应用服务：骑手履约 + 结算命令投递。
+ * 跑腿应用服务（V4）：接单（定位同意门槛）→ 证据化取货/送达 → 收货码/自动完结/管理员三种完成 →
+ * 异议与售后 → 结算命令投递。
  *
- * <p>骑手收益的资金出口只有一个——{@link SettlementCommandPort}。本类不出现任何"给骑手加钱"的语义：
- * 完成动作只固化收益金额并投递命令，是否入账由资金上下文的账本事实回答，回执再驱动
- * {@code settlementState}。因此重复完成、补偿重放、管理员重复操作最多产生同一条命令。
+ * <p>骑手收益的资金出口只有一个——{@link SettlementCommandPort}。三种完成方式都固化收益金额并
+ * 投递同一条幂等键命令（{@code <orderId>:RIDER_EARNING}），重复完成、补偿重放、管理员重复操作
+ * 最多产生同一条命令。完成事实（{@code errand_completion_fact}）在同一事务内写入且不可改写。
  *
- * <p>接单是并发最密集的动作：先复核骑手资质凭证，再由条件更新（{@code order_state = PAID AND version = ?}）
- * 决出唯一胜出者；落败方重新读到的订单已带骑手，翻译为 {@link ErrorCode#ERRAND_ALREADY_TAKEN}。
+ * <p>接单是并发最密集的动作：先复核骑手资质凭证与定位同意+首点，再由条件更新决定唯一胜出者。
  */
 public class ErrandApplicationService {
 
@@ -65,6 +76,11 @@ public class ErrandApplicationService {
     static final String ACTION_REFUND_APPROVE = "errand.refund-approve";
     static final String ACTION_REFUND_RECEIPT = "errand.refund-receipt";
     static final String ACTION_ESCROW_RELEASE = "errand.escrow-release";
+    static final String ACTION_DISPUTE_OPEN = "errand.dispute-open";
+    static final String ACTION_DISPUTE_RESOLVE = "errand.dispute-resolve";
+    static final String ACTION_ADMIN_COMPLETE = "errand.admin-complete";
+    static final String ACTION_AUTO_COMPLETE = "errand.auto-complete";
+    static final String ACTION_RISK_MARK = "errand.risk-mark";
 
     private static final int MAX_SCAN_LIMIT = 200;
 
@@ -80,7 +96,13 @@ public class ErrandApplicationService {
     private final TimeProvider time;
     private final CommercePolicy policy;
     private final UnitOfWork unitOfWork;
+    private final ErrandEvidenceService evidenceService;
+    private final ErrandLocationService locationService;
+    private final ErrandReceiptCodeService receiptCodes;
+    private final ErrandDisputeRepository disputes;
+    private final ErrandPhoneWindowRepository phoneWindows;
 
+    @SuppressWarnings("parameter-number")
     public ErrandApplicationService(ErrandOrderRepository orders,
                                     SettlementCommandPort settlements,
                                     PaymentQueryPort payments,
@@ -92,7 +114,12 @@ public class ErrandApplicationService {
                                     OrderNumberGenerator identifiers,
                                     TimeProvider time,
                                     CommercePolicy policy,
-                                    UnitOfWork unitOfWork) {
+                                    UnitOfWork unitOfWork,
+                                    ErrandEvidenceService evidenceService,
+                                    ErrandLocationService locationService,
+                                    ErrandReceiptCodeService receiptCodes,
+                                    ErrandDisputeRepository disputes,
+                                    ErrandPhoneWindowRepository phoneWindows) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
         this.payments = Objects.requireNonNull(payments, "payments");
@@ -105,6 +132,11 @@ public class ErrandApplicationService {
         this.time = Objects.requireNonNull(time, "time");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.evidenceService = Objects.requireNonNull(evidenceService, "evidenceService");
+        this.locationService = Objects.requireNonNull(locationService, "locationService");
+        this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
+        this.disputes = Objects.requireNonNull(disputes, "disputes");
+        this.phoneWindows = Objects.requireNonNull(phoneWindows, "phoneWindows");
     }
 
     // ------------------------------------------------------------------ 命令入参
@@ -119,7 +151,13 @@ public class ErrandApplicationService {
             String pickUpPoint,
             String deliverToPoint,
             Money fee,
+            ErrandFulfillmentPolicy fulfillmentPolicy,
             String traceId) {
+
+        public PlaceErrandOrder {
+            fulfillmentPolicy = Objects.requireNonNull(fulfillmentPolicy,
+                    "fulfillmentPolicy：开单必须冻结履约策略快照");
+        }
     }
 
     public record PaymentSucceededNotice(long tenantId, PublicId orderId, PublicId paymentId, Money paidAmount,
@@ -129,7 +167,8 @@ public class ErrandApplicationService {
     /**
      * @param acceptedCountToday 由读模型提供，进入资质核验参与配额判断，不接受客户端自称"我才接了三单"
      */
-    public record AcceptErrand(long tenantId, PublicId orderId, int acceptedCountToday, String traceId) {
+    public record AcceptErrand(long tenantId, PublicId orderId, int acceptedCountToday,
+                               ErrandOrder.LocationConsent locationConsent, String traceId) {
     }
 
     public record RecordPickup(long tenantId, PublicId orderId, String evidenceReference, String note,
@@ -140,10 +179,8 @@ public class ErrandApplicationService {
                                  String traceId) {
     }
 
-    public record CompleteErrand(long tenantId, PublicId orderId, String approvalRef, String reason, String traceId) {
-    }
-
-    public record CancelErrand(long tenantId, PublicId orderId, String approvalRef, String reason, String traceId) {
+    public record CancelErrand(long tenantId, PublicId orderId, ErrandCloseKind closeKind, String approvalRef,
+                               String reason, String traceId) {
     }
 
     public record DeclareRiderDefault(long tenantId, PublicId orderId, String approvalRef, String reason,
@@ -167,6 +204,26 @@ public class ErrandApplicationService {
                                     String reason, String traceId) {
     }
 
+    /** 收货码完成入口：{@link #finishReceiptCodeCompletion}（原码只在该方法的核验参数中出现）。 */
+    public record CompleteByReceiptCode(long tenantId, PublicId orderId, String traceId) {
+    }
+
+    public record OpenDispute(long tenantId, PublicId orderId, String category, String description,
+                              String traceId) {
+    }
+
+    public record ResolveDispute(long tenantId, PublicId orderId, boolean upholdUser, String resolutionNote,
+                                 String approvalRef, String reason, String traceId) {
+    }
+
+    public record AdminComplete(long tenantId, PublicId orderId, boolean capabilityOk, String approvalRef,
+                                String reason, String traceId) {
+    }
+
+    public record MarkRisk(long tenantId, PublicId orderId, ErrandRiskLevel risk, String approvalRef,
+                           String reason, String traceId) {
+    }
+
     public record ScanQuery(String cursor, int limit) {
 
         public ScanQuery {
@@ -181,8 +238,8 @@ public class ErrandApplicationService {
         PAYMENT_TIMEOUT,
         /** 无人接单超时：过期并退款。 */
         ACCEPTANCE_TIMEOUT,
-        /** 送达后用户未确认：到期强制完成并结算。 */
-        DELIVERED_AUTO_COMPLETE,
+        /** 送达后用户未确认：到期做自动完结资格评估（合格自动完结，否则写阻断原因）。 */
+        CONFIRMATION_TIMEOUT,
         /** 结算命令已生成但未收到回执：按同一幂等键重投。 */
         SETTLEMENT_SUBMIT
     }
@@ -205,6 +262,12 @@ public class ErrandApplicationService {
 
     public record SettlementRequestedPayload(String businessEventId, String kind, PublicId orderId,
                                              long amountMinor) {
+    }
+
+    public record DisputePayload(PublicId orderId, PublicId openedBy, String category, boolean postSale) {
+    }
+
+    public record AutoCompletionBlockedPayload(PublicId orderId, String blockReason, String jobId) {
     }
 
     // ------------------------------------------------------------------ 下单与支付
@@ -240,7 +303,7 @@ public class ErrandApplicationService {
                 identifiers.nextOrderNo(command.tenantId(), OrderNumberGenerator.Channel.ERRAND, now),
                 actor.actorId(), command.campusId(), command.requiredRiderTier(), command.distanceMeters(),
                 command.serviceWindowStart(), command.serviceWindowEnd(), command.pickUpPoint(),
-                command.deliverToPoint(), command.fee(), now));
+                command.deliverToPoint(), command.fee(), command.fulfillmentPolicy(), now));
         Supervision publisher = Supervision.byParty(actor.actorId(), actor.role(), "用户下单跑腿", now);
         if (!orders.insert(created)) {
             ErrandOrder concurrent = load(command.tenantId(), orderId);
@@ -298,12 +361,12 @@ public class ErrandApplicationService {
 
     // ------------------------------------------------------------------ 骑手履约
 
-    /** 骑手抢单：资质复核 + 条件更新，只有一名骑手能成功。 */
+    /** 骑手抢单：资质复核 + 定位同意/首点门槛 + 条件更新，只有一名骑手能成功。 */
     public ErrandOrder accept(AcceptErrand command, ActiveTenant actor) {
         return unitOfWork.inTransaction(() -> acceptInTx(command, actor));
     }
 
-    /** 接单整链（资质复核 + 条件更新 + 审计 + 事件 + 通知）一个工作单元。 */
+    /** 接单整链（资质复核 + 同意落库 + 条件更新 + 审计 + 事件 + 通知）一个工作单元。 */
     private ErrandOrder acceptInTx(AcceptErrand command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         ErrandOrder order = load(command.tenantId(), command.orderId());
@@ -318,12 +381,14 @@ public class ErrandApplicationService {
                 order.distanceMeters(), order.serviceWindowStart(), order.serviceWindowEnd(), now,
                 command.acceptedCountToday()));
         // 接单时刻必须在资质凭证评估之后取证：凭证窗断言 paidAt ≤ evaluatedAt ≤ at——
-        // 若先取 now 再评估，evaluatedAt 必然晚于 at，真实时钟下接单 100% 被拒（VC-157 实证；
-        // 单测的冻结时钟让两者恒等，掩盖了此序）。
+        // 若先取 now 再评估，evaluatedAt 必然晚于 at，真实时钟下接单 100% 被拒（VC-157 实证）。
         Instant at = time.now();
         Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手接单", at);
         ErrandOrder accepted = order.accept(new ErrandOrder.RiderAcceptance(actor.actorId(), at), eligibility,
-                rider, order.orderState(), order.version());
+                command.locationConsent(), rider, order.orderState(), order.version());
+        // 定位同意 + 首点在同一事务落轨迹表（重复接单重放幂等跳过）
+        locationService.persistConsent(order.tenantId(), order.orderId(), actor.actorId(),
+                command.locationConsent());
         if (!orders.compareAndSet(accepted, ErrandOrderState.PAID, order.version())) {
             // CAS 失败：重新读取，若已被他人抢走就给出准确语义，否则按并发冲突让调用方重试。
             ErrandOrder current = load(order.tenantId(), order.orderId());
@@ -343,58 +408,313 @@ public class ErrandApplicationService {
 
     public ErrandOrder markPickedUp(RecordPickup command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
-        ErrandOrder order = load(command.tenantId(), command.orderId());
-        Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手取货", time.now());
-        ErrandOrder pickedUp = order.markPickedUp(new ErrandOrder.DeliveryProof(command.evidenceReference(),
-                command.note(), time.now()), rider, order.orderState(), order.version());
-        commit(order, pickedUp, ACTION_PICKED_UP, rider, command.traceId());
-        notify(order.publisherId(), pickedUp, "errand.order.picked-up");
-        return pickedUp;
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            Invariant.check(evidenceService.evaluate(command.tenantId(), command.orderId(),
+                    ErrandEvidenceStage.PICKUP).transitionMayContinue(), ErrorCode.ERRAND_EVIDENCE_POLICY_VIOLATED,
+                    "取货证据未满足订单快照策略，不能推进");
+            Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手取货", time.now());
+            ErrandOrder pickedUp = order.markPickedUp(new ErrandOrder.DeliveryProof(command.evidenceReference(),
+                    command.note(), time.now()), rider, order.orderState(), order.version());
+            commit(order, pickedUp, ACTION_PICKED_UP, rider, command.traceId());
+            notify(order.publisherId(), pickedUp, "errand.order.picked-up");
+            return pickedUp;
+        });
     }
 
     public ErrandOrder markDelivered(RecordDelivery command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
-        ErrandOrder order = load(command.tenantId(), command.orderId());
-        Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手送达", time.now());
-        ErrandOrder delivered = order.markDelivered(new ErrandOrder.DeliveryProof(command.evidenceReference(),
-                command.note(), time.now()), rider, order.orderState(), order.version());
-        commit(order, delivered, ACTION_DELIVERED, rider, command.traceId());
-        publish(EventKind.ERRAND_DELIVERED, delivered, command.traceId(),
-                new DeliveredPayload(delivered.orderId(), delivered.riderId(), command.evidenceReference()));
-        notify(order.publisherId(), delivered, "errand.order.delivered");
-        return delivered;
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            var evaluation = evidenceService.evaluate(command.tenantId(), command.orderId(),
+                    ErrandEvidenceStage.DELIVERY);
+            Invariant.check(evaluation.transitionMayContinue(), ErrorCode.ERRAND_EVIDENCE_POLICY_VIOLATED,
+                    "送达证据未满足订单快照策略（缺失 " + evaluation.missingCount() + " 张），不能送达");
+            Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手送达", time.now());
+            ErrandOrder delivered = order.markDelivered(new ErrandOrder.DeliveryProof(command.evidenceReference(),
+                    command.note(), time.now()), rider, order.orderState(), order.version());
+            commit(order, delivered, ACTION_DELIVERED, rider, command.traceId());
+            // 送达即生成收货码（同事务）；实时定位采集停止（保留末点）；通知双方
+            receiptCodes.generateFor(delivered);
+            locationService.stopTracking(delivered.tenantId(), delivered.orderId());
+            publish(EventKind.ERRAND_DELIVERED, delivered, command.traceId(),
+                    new DeliveredPayload(delivered.orderId(), delivered.riderId(), command.evidenceReference()));
+            notify(order.publisherId(), delivered, "errand.order.delivered");
+            return delivered;
+        });
     }
 
+    // ------------------------------------------------------------------ 完成（三种方式，事实不可变）
+
     /**
-     * 完成订单并投递骑手收益结算命令。
-     *
-     * <p>已完成订单的重复调用不推进状态，只按订单上固化的收益金额与幂等键重建同一条命令，
-     * 由资金上下文唯一索引判重；因此进程在"状态已改、命令未投递"处崩溃也可安全恢复。
+     * 完成 + 结算的内部入口：完成迁移必须经由三种完成方式之一
+     * （{@link #finishReceiptCodeCompletion} / {@link #adminComplete} / {@link #attemptAutoCompletion}），
+     * 结算投递分两步，中间崩溃由 {@link TimeoutKind#SETTLEMENT_SUBMIT} 按同一幂等键重投。
      */
-    public CompletionResult complete(CompleteErrand command, ActiveTenant actor) {
+    private CompletionResult settleCompleted(ErrandOrder completed, Supervision supervision, String traceId) {
+        publish(EventKind.ERRAND_SETTLEMENT_DUE, completed, traceId,
+                new SettlementDuePayload(completed.orderId(), completed.riderId(),
+                        completed.riderEarning().minor()));
+        return new CompletionResult(completed, submitEarning(completed, supervision, traceId));
+    }
+
+    /** 收货码完成的核心编排（由收货码用例在核验通过后调用；command 携带原码仅供本方法核验）。 */
+    public CompletionResult finishReceiptCodeCompletion(long tenantId, PublicId orderId, String code,
+                                                        ActiveTenant actor, IdempotencyKey idempotencyKey,
+                                                        String traceId) {
         return unitOfWork.inTransaction(() -> {
-            Objects.requireNonNull(command, "command");
+            ErrandOrder order = load(tenantId, orderId);
+            if (order.orderState().completed()) {
+                Supervision replay = Supervision.byParty(actor.actorId(), actor.role(), "收货码完成重放", time.now());
+                return new CompletionResult(order, submitEarning(order, replay, traceId));
+            }
+            ErrandReceiptCodeService.Verification verification = receiptCodes.verify(tenantId, orderId, code,
+                    actor.actorId(), idempotencyKey);
+            Invariant.check(verification.outcome() == ErrandReceiptCodeService.Verification.Outcome.VERIFIED,
+                    verification.outcome() == ErrandReceiptCodeService.Verification.Outcome.LOCKED
+                            ? ErrorCode.ERRAND_RECEIPT_CODE_LOCKED : ErrorCode.ERRAND_RECEIPT_CODE_INVALID,
+                    verification.outcome() == ErrandReceiptCodeService.Verification.Outcome.LOCKED
+                            ? "收货码已锁定，请联系客服" : "收货码不正确，剩余次数 " + verification.remainingAttempts());
+            Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手收货码完成", time.now());
+            ErrandOrder completed = order.completeByReceiptCode(rider, true, policy.riderEarning(order.fee()),
+                    evidenceSummary(tenantId, orderId), order.orderState(), order.version());
+            commit(order, completed, ACTION_COMPLETE, rider, traceId);
+            onCompleted(completed, traceId);
+            return settleCompleted(completed, rider, traceId);
+        });
+    }
+
+    /** 管理员人工完结（capability + 审批引用 + 原因强制）。 */
+    public CompletionResult adminComplete(AdminComplete command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> {
             ErrandOrder order = load(command.tenantId(), command.orderId());
-            Supervision supervision = supervisionFor(actor, reason(command.reason(), "用户确认完成"),
+            if (order.orderState().completed()) {
+                Supervision replay = supervisionFor(actor, reason(command.reason(), "管理员人工完结重放"),
+                        command.approvalRef());
+                return new CompletionResult(order, submitEarning(order, replay, command.traceId()));
+            }
+            Supervision admin = supervisionFor(actor, reason(command.reason(), "管理员人工完结"),
                     command.approvalRef());
-            return completeInternal(order, supervision, command.traceId());
+            ErrandOrder completed = order.completeByAdmin(admin, command.capabilityOk(),
+                    policy.riderEarning(order.fee()), evidenceSummary(command.tenantId(), command.orderId()),
+                    order.orderState(), order.version());
+            commit(order, completed, ACTION_ADMIN_COMPLETE, admin, command.traceId());
+            onCompleted(completed, command.traceId());
+            return settleCompleted(completed, admin, command.traceId());
         });
     }
 
     /**
-     * 完成 + 结算的内部入口：状态迁移与命令投递分两步，中间崩溃由
-     * {@link TimeoutKind#SETTLEMENT_SUBMIT} 按同一幂等键重投。
+     * 系统自动完结：到期扫描入口。资格在执行时按当前事实重估（不依赖创建时的缓存）；
+     * 任一条件失败写明确阻断原因并进入救援队列，成功的写 {@code SYSTEM_AUTO_CONFIRM} 完成事实。
      */
-    private CompletionResult completeInternal(ErrandOrder order, Supervision supervision, String traceId) {
-        if (order.orderState() == ErrandOrderState.COMPLETED) {
-            return new CompletionResult(order, submitEarning(order, supervision, traceId));
+    public Optional<ErrandOrder> attemptAutoCompletion(TimeoutTask task, String traceId) {
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(task.tenantId(), task.orderId());
+            if (!order.orderState().awaitingConfirmation()) {
+                return Optional.empty();
+            }
+            Instant now = time.now();
+            boolean deadlineDue = order.autoCompleteDeadlineAt() != null
+                    && !now.isBefore(order.autoCompleteDeadlineAt());
+            var evidenceEvaluation = evidenceService.evaluate(order.tenantId(), order.orderId(),
+                    ErrandEvidenceStage.PICKUP).transitionMayContinue()
+                    && evidenceService.evaluate(order.tenantId(), order.orderId(),
+                    ErrandEvidenceStage.DELIVERY).transitionMayContinue();
+            boolean locationHealthy = locationHealthy(order);
+            boolean disputeOpen = order.dispute().status().open();
+            boolean refundInFlight = order.paymentState() == PaymentState.REFUND_REQUESTED;
+            if (deadlineDue && evidenceEvaluation && locationHealthy && !disputeOpen && !refundInFlight
+                    && (!order.riskLevel().blocksAutoCompletion() || order.policy().riskExempt()
+                    && order.riskLevel() != ErrandRiskLevel.CRITICAL)) {
+                return Optional.of(autoComplete(order, traceId));
+            }
+            ErrandAutoCompletionBlockReason reason = evaluateBlockReason(deadlineDue, disputeOpen,
+                    evidenceEvaluation, locationHealthy, refundInFlight, order);
+            if (reason != ErrandAutoCompletionBlockReason.NONE
+                    && reason != order.blockReason()) {
+                Supervision system = Supervision.bySystem(policy.systemOperatorId(),
+                        "auto-complete blocked: " + reason.name(), task.kind().name() + ":" + order.orderId(),
+                        now);
+                ErrandOrder blocked = order.recordBlockReason(reason, system, order.orderState(), order.version());
+                commit(order, blocked, ACTION_AUTO_COMPLETE, system, traceId);
+                publish(EventKind.ERRAND_AUTO_COMPLETION_BLOCKED, blocked, traceId,
+                        new AutoCompletionBlockedPayload(order.orderId(), reason.name(), null));
+                notify(order.publisherId(), blocked, "errand.auto-completion.blocked");
+                return Optional.of(blocked);
+            }
+            return Optional.empty();
+        });
+    }
+
+    private ErrandOrder autoComplete(ErrandOrder order, String traceId) {
+        String jobId = "auto-" + order.orderId().value();
+        Supervision system = Supervision.bySystem(policy.systemOperatorId(),
+                "自动完结：待确认到期且无阻断", jobId, time.now());
+        ErrandOrder completed = order.completeBySystem(system, jobId,
+                evidenceSummary(order.tenantId(), order.orderId()), policy.riderEarning(order.fee()),
+                true, order.dispute().status().open(), true, locationHealthy(order),
+                order.paymentState() == PaymentState.REFUND_REQUESTED, order.orderState(), order.version());
+        commit(order, completed, ACTION_AUTO_COMPLETE, system, traceId);
+        onCompleted(completed, traceId);
+        // 与收货码/管理员完成同一条出口：立即投递收益命令（幂等键唯一），
+        // 投递前崩溃由 SETTLEMENT_SUBMIT 超时按同一键重投，不会双入账。
+        settleCompleted(completed, system, traceId);
+        publish(EventKind.ERRAND_AUTO_COMPLETED, completed, traceId,
+                new AutoCompletionBlockedPayload(completed.orderId(), "NONE", jobId));
+        notify(order.publisherId(), completed, "errand.auto-completed");
+        notify(completed.riderId(), completed, "errand.auto-completed");
+        return completed;
+    }
+
+    private static ErrandAutoCompletionBlockReason evaluateBlockReason(boolean deadlineDue, boolean disputeOpen,
+                                                                       boolean evidenceOk, boolean locationOk,
+                                                                       boolean refundInFlight, ErrandOrder order) {
+        if (!deadlineDue) {
+            return ErrandAutoCompletionBlockReason.NONE;
         }
-        ErrandOrder completed = order.complete(policy.riderEarning(order.fee()), supervision, order.orderState(),
-                order.version());
-        commit(order, completed, ACTION_COMPLETE, supervision, traceId);
-        publish(EventKind.ERRAND_SETTLEMENT_DUE, completed, traceId,
-                new SettlementDuePayload(completed.orderId(), completed.riderId(), completed.riderEarning().minor()));
-        return new CompletionResult(completed, submitEarning(completed, supervision, traceId));
+        if (disputeOpen) {
+            return ErrandAutoCompletionBlockReason.USER_DISPUTE;
+        }
+        if (refundInFlight) {
+            return ErrandAutoCompletionBlockReason.REFUND_PENDING;
+        }
+        if (!evidenceOk) {
+            return ErrandAutoCompletionBlockReason.EVIDENCE_INCOMPLETE;
+        }
+        if (!locationOk) {
+            return ErrandAutoCompletionBlockReason.LOCATION_ANOMALY;
+        }
+        if (order.riskLevel().blocksAutoCompletion()) {
+            return ErrandAutoCompletionBlockReason.HIGH_RISK;
+        }
+        return ErrandAutoCompletionBlockReason.NONE;
+    }
+
+    private boolean locationHealthy(ErrandOrder order) {
+        var summary = locationService.summary(order.tenantId(), order.orderId(), systemViewer(order.tenantId()));
+        if (summary.status() == null) {
+            return true;
+        }
+        return switch (ErrandLocationStatus.valueOf(summary.status())) {
+            case ACTIVE, STOPPED, CONSENT_REQUIRED -> true;
+            case STALE, JUMP_DETECTED, NETWORK_UNAVAILABLE -> false;
+        };
+    }
+
+    private ActiveTenant systemViewer(long tenantId) {
+        return new ActiveTenant(policy.systemOperatorId(), tenantId, tenantId,
+                com.feige.v2.contracts.tenant.ActorRole.FINANCE_OPERATOR, 1L, java.util.Set.of());
+    }
+
+    private String evidenceSummary(long tenantId, PublicId orderId) {
+        int pickup = evidenceService.evaluate(tenantId, orderId, ErrandEvidenceStage.PICKUP).acceptedCount();
+        int delivery = evidenceService.evaluate(tenantId, orderId, ErrandEvidenceStage.DELIVERY).acceptedCount();
+        return "pickup=" + pickup + ",delivery=" + delivery;
+    }
+
+    /** 完成后联动：手机号展示窗口落库（按快照分钟数）。 */
+    private void onCompleted(ErrandOrder completed, String traceId) {
+        ErrandFulfillmentPolicy snapshot = completed.policy();
+        phoneWindows.upsert(new ErrandPhoneWindowRepository.Window(completed.orderId(), completed.tenantId(),
+                "PARTICIPANTS", completed.completedAt(),
+                completed.completedAt().plusSeconds(snapshot.phoneVisibleMinutes() * 60L), null, 1L));
+    }
+
+    // ------------------------------------------------------------------ 异议与售后
+
+    /** 用户异议（待确认期）：打开即阻断自动完结；后台配置不能覆盖。 */
+    public ErrandOrder openDispute(OpenDispute command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            Supervision publisher = Supervision.byParty(actor.actorId(), actor.role(), "用户异议", time.now());
+            ErrandOrder disputed = order.openDispute(command.category(), command.description(), publisher,
+                    order.orderState(), order.version());
+            commit(order, disputed, ACTION_DISPUTE_OPEN, publisher, command.traceId());
+            disputes.insert(disputed.dispute(), order.orderId(), order.tenantId(), "AWAITING_CONFIRMATION");
+            publish(EventKind.ERRAND_DISPUTE_OPENED, disputed, command.traceId(),
+                    new DisputePayload(order.orderId(), actor.actorId(), command.category(), false));
+            notify(order.riderId(), disputed, "errand.dispute.opened");
+            return disputed;
+        });
+    }
+
+    /** 售后期争议（完成后）：不改写完成事实。 */
+    public ErrandOrder openPostCompletionDispute(OpenDispute command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            Supervision publisher = Supervision.byParty(actor.actorId(), actor.role(), "售后争议", time.now());
+            ErrandOrder disputed = order.openPostCompletionDispute(command.category(), command.description(),
+                    publisher, order.orderState(), order.version());
+            commit(order, disputed, ACTION_DISPUTE_OPEN, publisher, command.traceId());
+            disputes.insert(disputed.dispute(), order.orderId(), order.tenantId(), "POST_SALE");
+            publish(EventKind.ERRAND_DISPUTE_OPENED, disputed, command.traceId(),
+                    new DisputePayload(order.orderId(), actor.actorId(), command.category(), true));
+            return disputed;
+        });
+    }
+
+    /** 裁决待确认期异议：回到待确认，自动完结截止不变。 */
+    public ErrandOrder resolveDispute(ResolveDispute command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            Supervision admin = supervisionFor(actor, reason(command.reason(), "异议裁决"),
+                    command.approvalRef());
+            ErrandOrder resolved = order.resolveDispute(command.upholdUser(), command.resolutionNote(), admin,
+                    order.orderState(), order.version());
+            commit(order, resolved, ACTION_DISPUTE_RESOLVE, admin, command.traceId());
+            Invariant.check(disputes.update(resolved.dispute(), order.orderId(), order.tenantId(),
+                            "AWAITING_CONFIRMATION", admin.operatorId()),
+                    ErrorCode.CONFLICT, "争议已被并发裁决");
+            return resolved;
+        });
+    }
+
+    /** 裁决售后期争议：还原到原完成态，完成方式不可改写。 */
+    public ErrandOrder resolvePostCompletionDispute(ResolveDispute command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            Supervision admin = supervisionFor(actor, reason(command.reason(), "售后裁决"),
+                    command.approvalRef());
+            ErrandOrder restored = order.resolvePostCompletionDispute(command.upholdUser(),
+                    command.resolutionNote(), admin, order.orderState(), order.version());
+            commit(order, restored, ACTION_DISPUTE_RESOLVE, admin, command.traceId());
+            Invariant.check(disputes.update(restored.dispute(), order.orderId(), order.tenantId(),
+                            "POST_SALE", admin.operatorId()),
+                    ErrorCode.CONFLICT, "售后争议已被并发裁决");
+            return restored;
+        });
+    }
+
+    /** 管理员登记风险等级（原因+审批走审计）；中高风险直接阻断自动完结。 */
+    public ErrandOrder markRisk(MarkRisk command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> {
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            Supervision admin = supervisionFor(actor, reason(command.reason(), "风险等级调整"),
+                    command.approvalRef());
+            ErrandOrder marked = order.markRisk(command.risk(), admin, order.orderState(), order.version());
+            commit(order, marked, ACTION_RISK_MARK, admin, command.traceId());
+            return marked;
+        });
+    }
+
+    // ------------------------------------------------------------------ 结算
+
+    public ErrandOrder recordSettlementResult(SettlementReceipt receipt) {
+        Objects.requireNonNull(receipt, "receipt");
+        return unitOfWork.inTransaction(() -> recordSettlementResultInTx(receipt));
+    }
+
+    private ErrandOrder recordSettlementResultInTx(SettlementReceipt receipt) {
+        ErrandOrder order = load(receipt.tenantId(), receipt.orderId());
+        Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
+                reason(receipt.reason(), "结算回执"), receipt.businessEventId(), time.now());
+        ErrandOrder next = receipt.success()
+                ? order.confirmSettlement(receipt.businessEventId(), channel, order.orderState(), order.version())
+                : order.failSettlement(receipt.businessEventId(), channel, order.orderState(), order.version());
+        commit(order, next, ACTION_SETTLEMENT_RECEIPT, channel, receipt.traceId());
+        notify(next.riderId(), next, receipt.success() ? "errand.settlement.done" : "errand.settlement.failed");
+        return next;
     }
 
     /** 结算命令投递（幂等键 {@code <orderId>:RIDER_EARNING}）。资金上下文拒绝时立刻退回可重试态。 */
@@ -415,23 +735,6 @@ public class ErrandApplicationService {
         return new SettlementSubmission(command, outcome);
     }
 
-    public ErrandOrder recordSettlementResult(SettlementReceipt receipt) {
-        Objects.requireNonNull(receipt, "receipt");
-        return unitOfWork.inTransaction(() -> recordSettlementResultInTx(receipt));
-    }
-
-    private ErrandOrder recordSettlementResultInTx(SettlementReceipt receipt) {
-        ErrandOrder order = load(receipt.tenantId(), receipt.orderId());
-        Supervision channel = Supervision.bySystem(policy.systemOperatorId(),
-                reason(receipt.reason(), "结算回执"), receipt.businessEventId(), time.now());
-        ErrandOrder next = receipt.success()
-                ? order.confirmSettlement(receipt.businessEventId(), channel, order.orderState(), order.version())
-                : order.failSettlement(receipt.businessEventId(), channel, order.orderState(), order.version());
-        commit(order, next, ACTION_SETTLEMENT_RECEIPT, channel, receipt.traceId());
-        notify(next.riderId(), next, receipt.success() ? "errand.settlement.done" : "errand.settlement.failed");
-        return next;
-    }
-
     // ------------------------------------------------------------------ 取消 / 违约回退 / 退款
 
     public ErrandOrder cancel(CancelErrand command, ActiveTenant actor) {
@@ -444,7 +747,8 @@ public class ErrandApplicationService {
         ErrandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "取消跑腿订单"),
                 command.approvalRef());
-        ErrandOrder cancelled = order.cancel(order.abortsIntoRefund() ? identifiers.nextPublicId() : null,
+        ErrandOrder cancelled = order.cancel(command.closeKind(),
+                order.abortsIntoRefund() ? identifiers.nextPublicId() : null,
                 supervision, order.orderState(), order.version());
         commit(order, cancelled, ACTION_CANCEL, supervision, command.traceId());
         submitRemainingRefund(cancelled, supervision, command.traceId());
@@ -482,20 +786,15 @@ public class ErrandApplicationService {
 
     /**
      * 管理员强制放款（跑腿侧 {@code FORCE_RELEASE_ESCROW}）：对已完成订单按聚合固化的收益金额
-     * 重投骑手收益结算命令，幂等键与正常完成同一条（{@code <orderId>:RIDER_EARNING}）——
-     * 资金侧唯一索引保证重复放款不产生第二条入账，重复调用回 DUPLICATE。
-     *
-     * <p>订单未完成时没有"担保可放"：骑手收入只随完成动作固化（{@code complete}），
-     * 让管理员把未完成订单放出去的正确入口是 FORCE_COMPLETE，这里按状态迁移拒绝并点名，
-     * 不做"顺手帮你完成"的越权代操作。
+     * 重投骑手收益结算命令，幂等键与正常完成同一条（{@code <orderId>:RIDER_EARNING}）。
      */
     public SettlementSubmission releaseEarning(ReleaseEarning command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         return unitOfWork.inTransaction(() -> {
             ErrandOrder order = load(command.tenantId(), command.orderId());
-            if (order.orderState() != ErrandOrderState.COMPLETED) {
+            if (!order.orderState().completed()) {
                 throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("跑腿订单未完成，没有可放款的担保收益: "
-                        + order.orderState() + "（强制完成请使用 FORCE_COMPLETE）");
+                        + order.orderState() + "（强制完成请使用管理员人工完结）");
             }
             Supervision supervision = supervisionFor(actor, reason(command.reason(), "跑腿担保放款"),
                     requireApproval(command.approvalRef()));
@@ -515,8 +814,7 @@ public class ErrandApplicationService {
         ErrandOrder approved = order.approveRefund(new ErrandOrder.RefundTicket(command.ticketId(), command.amount(),
                 reason(command.reason(), "跑腿退款审核")), supervision, order.orderState(), order.version());
         commit(order, approved, ACTION_REFUND_APPROVE, supervision, command.traceId());
-        // 命令按聚合登记的工单取，而不是按调用方这次传进来的那个：审核入口的 ticketId 来自后台，
-        // 直接用它等于让调用方自己决定"这是第几笔退款"（P0-F）。
+        // 命令按聚合登记的工单取，而不是按调用方这次传进来的那个（P0-F）。
         return submit(approved.refundCommand(approved.pendingRefundTicket(), command.amount(), now,
                 command.traceId()), supervision, approved, command.traceId());
     }
@@ -551,48 +849,40 @@ public class ErrandApplicationService {
     }
 
     /**
-     * 骑手以本人身份抢单：{@code AcceptErrand.acceptedCountToday} <b>由本方法从订单事实算出</b>。
-     *
-     * <p>{@link AcceptErrand} 的注释就写着"不接受客户端自称我才接了三单"，V1 正是靠请求体里的计数
-     * 绕开配额。交付层要能少写一处判定就少一处能写错的地方，所以配额计数放在这里而不是 Controller：
-     * 日窗口由 {@link RiderServiceDay} 给出（口径与其类注释一致），计数走
-     * {@link ErrandOrderRepository#countAcceptedBetween}，租户与骑手两个条件都取自服务端签发的
-     * {@link ActiveTenant}，客户端无法覆盖任何一个。
-     *
-     * <p>判定本身（资质、CAS、时段）仍然全部留在 {@link #accept} 与聚合里，本方法不复制任何规则。
+     * 骑手以本人身份抢单：{@code AcceptErrand.acceptedCountToday} <b>由本方法从订单事实算出</b>，
+     * 定位同意与首点由调用方（控制器）从请求绑定后传入。
      */
-    public ErrandOrder acceptOwnOrder(PublicId orderId, ActiveTenant actor, String traceId) {
+    public ErrandOrder acceptOwnOrder(PublicId orderId, ErrandOrder.LocationConsent consent, ActiveTenant actor,
+                                      String traceId) {
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(actor, "actor");
         Instant now = time.now();
         RiderServiceDay day = RiderServiceDay.containing(now);
         int acceptedToday = orders.countAcceptedBetween(actor.tenantId(), actor.actorId(), day.from(), day.to());
-        return accept(new AcceptErrand(actor.tenantId(), orderId, acceptedToday, traceId), actor);
+        return accept(new AcceptErrand(actor.tenantId(), orderId, acceptedToday, consent, traceId), actor);
     }
 
     // ------------------------------------------------------------------ 只读用例
 
-    /**
-     * {@code GET /errand/orders}：我发布的 / 我接的。
-     *
-     * <p>租户与当事人一律取自服务端签发的 {@link ActiveTenant}，请求参数里没有任何字段能指到别人名下；
-     * 契约的 {@code state} 过滤在端口层就没有谓词位置（见 {@link ErrandOrderRepository#findPageByParty}），
-     * 交付层遇到该参数只能显式失败，不能静默忽略。
-     */
+    /** 参与方读取单个订单（发布者/骑手本人；管理员也可读）。跨校/非参与方一律拒绝。 */
+    public ErrandOrder findForParticipant(long tenantId, PublicId orderId, ActiveTenant viewer) {
+        ErrandOrder order = load(tenantId, orderId);
+        boolean participant = order.publisherId().equals(viewer.actorId())
+                || (order.riderId() != null && order.riderId().equals(viewer.actorId()));
+        Invariant.check(participant || viewer.role().administrative(), ErrorCode.ACCESS_DENIED,
+                "只有订单参与方可以读取该订单");
+        return order;
+    }
+
+    /** {@code GET /errand/orders}：我发布的 / 我接的（V4 状态为单值词表，支持服务端过滤）。 */
     public CursorPage<ErrandOrder> listMine(ActiveTenant actor, ListErrands query) {
         Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(query, "query");
-        return orders.findPageByParty(query.role(), actor.tenantId(), actor.actorId(), query.cursor(), query.limit());
+        return orders.findPageByParty(query.role(), actor.tenantId(), actor.actorId(), query.cursor(),
+                query.limit());
     }
 
-    /**
-     * 骑手接单广场（{@code GET /errand/orders/open}）：本校 {@code PAID 且无骑手} 的订单池。
-     *
-     * <p>任何登录用户可读：接单资格（骑手资质、时段、配额）只在 {@code accept} 时裁决，
-     * 广场只负责"发现"，提前按资质过滤会让"还未建档的骑手"永远看不到自己能接的单。
-     * 谓词三条件（租户 + PAID + 无骑手）在仓储层进 {@code WHERE}，本类不做事后过滤——
-     * 事后过滤等于先把别人的订单读出来再丢掉。
-     */
+    /** 骑手接单广场（{@code GET /errand/orders/open}）：本校 {@code PAID 且无骑手} 的订单池。 */
     public CursorPage<ErrandOrder> openPool(ActiveTenant actor, String cursor, int limit) {
         Objects.requireNonNull(actor, "actor");
         return orders.findOpenPool(actor.tenantId(), cursor, ListErrands.pageSize(limit));
@@ -600,10 +890,6 @@ public class ErrandApplicationService {
 
     /**
      * 跑腿订单列表查询：角色视角 + 游标 + 页大小（契约 {@code limit} 为 1~100）。
-     *
-     * <p>{@code GET /errand/riders/me/eligibility} 不在本类：那条读的是"我这个骑手"而不是"我的订单"，
-     * 已由 {@code RiderApplicationService.myEligibility} 承担，两处口径（当日已接单量）同走
-     * {@link RiderServiceDay} 与 {@link ErrandOrderRepository#countAcceptedBetween}。
      */
     public record ListErrands(ErrandOrderRepository.PartyRole role, String cursor, int limit) {
 
@@ -636,9 +922,8 @@ public class ErrandApplicationService {
             case ACCEPTANCE_TIMEOUT -> toTasks(orders.findPaidUnacceptedBefore(
                     now.minus(timeouts.riderAcceptanceWindow()), query.cursor(), query.limit()), kind,
                     order -> order.acceptanceDeadline(timeouts));
-            case DELIVERED_AUTO_COMPLETE -> toTasks(orders.findDeliveredBefore(
-                    now.minus(timeouts.autoConfirmAfterShipment()), query.cursor(), query.limit()), kind,
-                    order -> timeouts.autoConfirmDeadline(order.deliveredAt()));
+            case CONFIRMATION_TIMEOUT -> toTasks(orders.findAwaitingConfirmationBefore(now, query.cursor(),
+                    query.limit()), kind, ErrandOrder::autoCompleteDeadlineAt);
             case SETTLEMENT_SUBMIT -> toTasks(orders.findAwaitingSettlementBefore(
                     now.minus(policy.settlementRetryDelay()), query.cursor(), query.limit()), kind,
                     order -> order.completedAt() == null ? null
@@ -648,41 +933,64 @@ public class ErrandApplicationService {
 
     public Optional<ErrandOrder> applyTimeout(TimeoutTask task, String traceId) {
         Objects.requireNonNull(task, "task");
-        ErrandOrder order = load(task.tenantId(), task.orderId());
-        Supervision system = Supervision.bySystem(policy.systemOperatorId(),
-                "timeout:" + task.kind().name(), task.kind().name() + ":" + order.orderId().value(), time.now());
-        OrderTimeoutPolicy timeouts = policy.timeouts();
         return switch (task.kind()) {
-            case PAYMENT_TIMEOUT -> order.orderState() == ErrandOrderState.CREATED
-                    && timeouts.paymentExpired(order.createdAt(), time)
-                    ? Optional.of(expire(order, system, traceId)) : Optional.empty();
-            case ACCEPTANCE_TIMEOUT -> order.orderState() == ErrandOrderState.PAID && order.riderId() == null
-                    && timeouts.acceptanceExpired(order.paidAt(), time)
-                    ? Optional.of(expire(order, system, traceId)) : Optional.empty();
-            case DELIVERED_AUTO_COMPLETE -> order.orderState() == ErrandOrderState.DELIVERED
-                    && timeouts.autoConfirmDue(order.deliveredAt(), time)
-                    ? Optional.of(completeInternal(order, system, traceId).order()) : Optional.empty();
-            case SETTLEMENT_SUBMIT -> order.orderState() == ErrandOrderState.COMPLETED
-                    && order.settlementState() != SettlementState.SETTLED
-                    ? Optional.of(replaySettlement(order, system, traceId)) : Optional.empty();
+            case PAYMENT_TIMEOUT -> unitOfWork.inTransaction(() -> {
+                ErrandOrder order = load(task.tenantId(), task.orderId());
+                OrderTimeoutPolicy timeouts = policy.timeouts();
+                if (order.orderState() != ErrandOrderState.UNPAID
+                        || !timeouts.paymentExpired(order.createdAt(), time)) {
+                    return Optional.empty();
+                }
+                Supervision system = systemSupervision(task);
+                ErrandOrder expired = order.expire(ErrandCloseKind.EXPIRED_NO_PAYMENT,
+                        order.abortsIntoRefund() ? identifiers.nextPublicId() : null, system,
+                        order.orderState(), order.version());
+                commit(order, expired, ACTION_EXPIRE, system, traceId);
+                submitRemainingRefund(expired, system, traceId);
+                notifyBroadcast(expired, "errand.order.expired");
+                return Optional.of(expired);
+            });
+            case ACCEPTANCE_TIMEOUT -> unitOfWork.inTransaction(() -> {
+                ErrandOrder order = load(task.tenantId(), task.orderId());
+                OrderTimeoutPolicy timeouts = policy.timeouts();
+                if (order.orderState() != ErrandOrderState.PAID || order.riderId() != null
+                        || !timeouts.acceptanceExpired(order.paidAt(), time)) {
+                    return Optional.empty();
+                }
+                Supervision system = systemSupervision(task);
+                ErrandOrder expired = order.expire(ErrandCloseKind.EXPIRED_NO_RIDER,
+                        order.abortsIntoRefund() ? identifiers.nextPublicId() : null, system,
+                        order.orderState(), order.version());
+                commit(order, expired, ACTION_EXPIRE, system, traceId);
+                submitRemainingRefund(expired, system, traceId);
+                notifyBroadcast(expired, "errand.order.expired");
+                return Optional.of(expired);
+            });
+            case CONFIRMATION_TIMEOUT -> attemptAutoCompletion(task, traceId);
+            case SETTLEMENT_SUBMIT -> unitOfWork.inTransaction(() -> {
+                ErrandOrder order = load(task.tenantId(), task.orderId());
+                if (!order.orderState().completed() || order.settlementState() == SettlementState.SETTLED) {
+                    return Optional.empty();
+                }
+                return Optional.of(replaySettlement(order, systemSupervision(task), traceId));
+            });
         };
     }
 
     // ------------------------------------------------------------------ 私有
 
-    private ErrandOrder expire(ErrandOrder order, Supervision system, String traceId) {
-        ErrandOrder expired = order.expire(order.abortsIntoRefund() ? identifiers.nextPublicId() : null, system,
-                order.orderState(), order.version());
-        commit(order, expired, ACTION_EXPIRE, system, traceId);
-        submitRemainingRefund(expired, system, traceId);
-        notifyBroadcast(expired, "errand.order.expired");
-        return expired;
+    private Supervision systemSupervision(TimeoutTask task) {
+        return Supervision.bySystem(policy.systemOperatorId(),
+                "timeout:" + task.kind().name(), task.kind().name() + ":" + orderKey(task), time.now());
+    }
+
+    private static String orderKey(TimeoutTask task) {
+        return task.orderId().value();
     }
 
     /**
-     * 为聚合已登记的在途退款投递命令。原来这里每次现造一个新工单号（{@code identifiers.nextPublicId()}），
-     * 幂等键跟着变 ⇒ 同一条超时重跑一次就多投一条退款（P0-F 的跑腿侧）。
-     * 没有登记工单就不投：那笔钱要么还没被审核通过，要么本来就已经有一条命令在路上。
+     * 为聚合已登记的在途退款投递命令。没有登记工单就不投：那笔钱要么还没被审核通过，
+     * 要么本来就已经有一条命令在路上。
      */
     private void submitRemainingRefund(ErrandOrder order, Supervision supervision, String traceId) {
         PublicId ticketId = order.pendingRefundTicket();
@@ -709,9 +1017,8 @@ public class ErrandApplicationService {
     }
 
     /**
-     * 入账前再次核验骑手资质：V1 只在接单时校验一次，被封禁的骑手可以靠历史消息补偿把收益刷进去。
-     * 这里只拦"骑手身份已不成立"（停用/封禁/校园变更），拒绝后订单保持
-     * {@code SETTLEMENT_REQUESTED}，由超时任务持续重投，等待人工复核，钱不会静默丢失。
+     * 入账前再次核验骑手资质：被封禁的骑手不能靠历史消息补偿把收益刷进去。
+     * 拒绝后订单保持 {@code SETTLEMENT_REQUESTED}，由超时任务持续重投，等待人工复核。
      */
     private void revalidateRiderBeforeSettlement(ErrandOrder order) {
         Instant serviceAt = order.completedAt() == null ? time.now() : order.completedAt();

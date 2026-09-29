@@ -17,14 +17,17 @@ import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 
 /**
- * 跑腿订单聚合。
+ * 跑腿订单聚合（V4 履约）。
  *
  * <p>骑手收益一律通过 {@link SettlementCommand} 投递给资金上下文入账，本聚合从不表达"骑手余额增加了"
  * 这类事实；能留下的只有结算意图（{@code settlementState}）与幂等键。这样"重复完成""补偿重放"
  * "管理员重复操作"最多产生同一条命令，不会产生第二笔钱。
  *
- * <p>与二手一致：所有迁移都要求 {@code expectedState + expectVersion}（条件 + version CAS），
- * 状态轴合法性只在 {@link #with} 一处收敛。
+ * <p>V4 不变量：完成事实（{@link CompletionFact}）一经写入不可改写——手动/自动/管理员三种完成方式
+ * 永久可区分，售后争议只增争议事实不改完成事实。履约策略（{@link ErrandFulfillmentPolicy}）在
+ * 开单时冻结，历史订单不随后台配置变化。所有迁移都要求 {@code expectedState + expectVersion}
+ * （条件 + version CAS），状态轴合法性只在 {@link #with} 一处收敛，转不转得过由
+ * {@link ErrandFulfillmentTransitionPolicy} 的纯函数判定回答。
  */
 public record ErrandOrder(
         PublicId orderId,
@@ -41,6 +44,7 @@ public record ErrandOrder(
         String deliverToPoint,
         Funds funds,
         Status status,
+        Fulfillment fulfillment,
         Timeline timeline,
         long version,
         PublicId pendingRefundTicket) implements StateAxes {
@@ -56,11 +60,12 @@ public record ErrandOrder(
         deliverToPoint = Invariant.requireText(deliverToPoint, ErrorCode.VALIDATION_FAILED, "送达点不能为空");
         funds = Objects.requireNonNull(funds, "funds");
         status = Objects.requireNonNull(status, "status");
+        fulfillment = Objects.requireNonNull(fulfillment, "fulfillment");
         timeline = Objects.requireNonNull(timeline, "timeline");
         serviceWindowStart = Objects.requireNonNull(serviceWindowStart, "serviceWindowStart");
         serviceWindowEnd = Objects.requireNonNull(serviceWindowEnd, "serviceWindowEnd");
-        checkInvariants(tenantId, riderId, requiredRiderTier, distanceMeters, serviceWindowStart, serviceWindowEnd,
-                funds, status, timeline, version, pendingRefundTicket);
+        checkInvariants(tenantId, riderId, requiredRiderTier, distanceMeters, serviceWindowStart,
+                serviceWindowEnd, funds, status, fulfillment, timeline, version, pendingRefundTicket);
     }
 
     /** 金额与账户事实：{@code riderEarning}/{@code riderDebitAmount} 一旦写下即为结算事实，不随政策变化。 */
@@ -96,6 +101,112 @@ public record ErrandOrder(
         }
     }
 
+    /**
+     * V4 履约事实束：策略快照、完成事实、争议、自动完结门槛与风险、关闭原因。
+     *
+     * @param completion            完成事实；未完成为 null，写入后不可变
+     * @param dispute               争议事实；无争议为 status=NONE 的空记录
+     * @param autoCompleteDeadlineAt 送达时按快照计算的服务端截止时间；未送达为 null
+     * @param blockReason           最近一次自动完结资格评估的阻断原因
+     * @param risk                  风险等级（LOW 默认；豁免结果在快照里）
+     * @param closeKind             关闭原因；仅 CANCELLED 非空
+     */
+    public record Fulfillment(
+            ErrandFulfillmentPolicy policy,
+            CompletionFact completion,
+            Dispute dispute,
+            Instant autoCompleteDeadlineAt,
+            ErrandAutoCompletionBlockReason blockReason,
+            ErrandRiskLevel risk,
+            ErrandCloseKind closeKind) {
+
+        public Fulfillment {
+            policy = Objects.requireNonNull(policy, "policy");
+            blockReason = blockReason == null ? ErrandAutoCompletionBlockReason.NONE : blockReason;
+            risk = risk == null ? ErrandRiskLevel.LOW : risk;
+            dispute = dispute == null ? Dispute.none() : dispute;
+        }
+
+        public static Fulfillment fresh(ErrandFulfillmentPolicy policy) {
+            return new Fulfillment(policy, null, Dispute.none(), null,
+                    ErrandAutoCompletionBlockReason.NONE, ErrandRiskLevel.LOW, null);
+        }
+
+        Fulfillment withCompletion(CompletionFact fact) {
+            return new Fulfillment(policy, fact, dispute, autoCompleteDeadlineAt,
+                    ErrandAutoCompletionBlockReason.NONE, risk, closeKind);
+        }
+
+        Fulfillment withDispute(Dispute next) {
+            return new Fulfillment(policy, completion, next, autoCompleteDeadlineAt, blockReason, risk,
+                    closeKind);
+        }
+
+        Fulfillment withDeadline(Instant deadline) {
+            return new Fulfillment(policy, completion, dispute, deadline,
+                    ErrandAutoCompletionBlockReason.NONE, risk, closeKind);
+        }
+
+        Fulfillment withBlockReason(ErrandAutoCompletionBlockReason reason) {
+            return new Fulfillment(policy, completion, dispute, autoCompleteDeadlineAt, reason, risk,
+                    closeKind);
+        }
+
+        Fulfillment withRisk(ErrandRiskLevel next) {
+            return new Fulfillment(policy, completion, dispute, autoCompleteDeadlineAt, blockReason, next,
+                    closeKind);
+        }
+
+        Fulfillment withCloseKind(ErrandCloseKind kind) {
+            return new Fulfillment(policy, completion, dispute, autoCompleteDeadlineAt, blockReason, risk,
+                    kind);
+        }
+    }
+
+    /**
+     * 完成事实：一个订单只有一条；写入后不改写。
+     *
+     * @param operatorKind   操作者类型（RIDER/SYSTEM/ADMIN，词表与 ActorKind 一致）
+     * @param evidenceSummary 前置证据摘要（阶段证据计数/定位状态），不含敏感原文
+     * @param jobId          自动完结 job 标识（仅 SYSTEM_AUTO_CONFIRM）
+     * @param backfilled     V37 存量迁移回填标记（原始方式不可考时 true，供后台队列核查）
+     */
+    public record CompletionFact(ErrandCompletionMethod method, PublicId operatorId, String operatorKind,
+                                 Instant at, long orderVersion, String evidenceSummary, String jobId,
+                                 boolean backfilled) {
+
+        public CompletionFact {
+            method = Objects.requireNonNull(method, "method");
+            operatorId = Objects.requireNonNull(operatorId, "operatorId");
+            operatorKind = Invariant.requireText(operatorKind, ErrorCode.VALIDATION_FAILED,
+                    "完成事实缺少操作者类型");
+            at = Objects.requireNonNull(at, "at");
+        }
+    }
+
+    /** 用户异议/售后争议事实。 */
+    public record Dispute(ErrandDisputeStatus status, String category, String description,
+                          PublicId openedBy, Instant openedAt, Instant resolvedAt, String resolution) {
+
+        public Dispute {
+            status = status == null ? ErrandDisputeStatus.NONE : status;
+        }
+
+        public static Dispute none() {
+            return new Dispute(ErrandDisputeStatus.NONE, null, null, null, null, null, null);
+        }
+
+        Dispute resolved(String resolutionNote, Instant at) {
+            return new Dispute(ErrandDisputeStatus.RESOLVED, category, description, openedBy, openedAt, at,
+                    resolutionNote);
+        }
+
+        Dispute rejected(String resolutionNote, Instant at) {
+            return new Dispute(ErrandDisputeStatus.REJECTED, category, description, openedBy, openedAt, at,
+                    resolutionNote);
+        }
+    }
+
     public record Timeline(Instant createdAt, Instant paidAt, Instant acceptedAt, Instant pickedUpAt,
                            Instant deliveredAt, Instant completedAt, Instant cancelledAt) {
     }
@@ -113,6 +224,7 @@ public record ErrandOrder(
             String pickUpPoint,
             String deliverToPoint,
             Money fee,
+            ErrandFulfillmentPolicy policy,
             Instant createdAt) {
     }
 
@@ -136,7 +248,22 @@ public record ErrandOrder(
         }
     }
 
-    /** 取货/送达凭证：照片等证据留在媒体上下文，这里只保存引用，防止凭证被当事件顺带删除。 */
+    /**
+     * 定位同意 + 首次有效点事实：由定位服务在事务内校验坐标后传入；
+     * 没有首点的同意不足以接单（强制定位是接单前置门槛）。
+     */
+    public record LocationConsent(int consentVersion, String consentTextVersion, Instant consentedAt,
+                                  double latitude, double longitude, int accuracyMeters, Instant capturedAt) {
+
+        public LocationConsent {
+            Invariant.check(consentVersion >= 1, ErrorCode.VALIDATION_FAILED, "定位同意版本非法");
+            Invariant.requireText(consentTextVersion, ErrorCode.VALIDATION_FAILED, "定位同意文本版本不能为空");
+            consentedAt = Objects.requireNonNull(consentedAt, "consentedAt");
+            capturedAt = Objects.requireNonNull(capturedAt, "capturedAt");
+        }
+    }
+
+    /** 取货/送达凭证：照片本体留在媒体与证据上下文，这里只保存摘要引用，防止凭证被当事件顺带删除。 */
     public record DeliveryProof(String evidenceReference, String note, Instant at) {
 
         public DeliveryProof {
@@ -168,11 +295,13 @@ public record ErrandOrder(
                 "骑手资质等级下限非法: " + spec.requiredRiderTier());
         Invariant.check(!spec.serviceWindowEnd().isBefore(spec.serviceWindowStart()), ErrorCode.VALIDATION_FAILED,
                 "服务时段结束早于开始");
+        Objects.requireNonNull(spec.policy(), "policy：开单必须冻结履约策略快照");
         return new ErrandOrder(spec.orderId(), spec.tenantId(), spec.orderNo(), spec.publisherId(), null,
                 spec.campusId(), spec.requiredRiderTier(), spec.distanceMeters(), spec.serviceWindowStart(),
                 spec.serviceWindowEnd(), spec.pickUpPoint(), spec.deliverToPoint(),
                 new Funds(spec.fee(), Money.ZERO_CNY, Money.ZERO_CNY, null, null, null, null),
-                new Status(ErrandOrderState.CREATED, PaymentState.UNPAID, SettlementState.NOT_SETTLED),
+                new Status(ErrandOrderState.UNPAID, PaymentState.UNPAID, SettlementState.NOT_SETTLED),
+                Fulfillment.fresh(spec.policy()),
                 new Timeline(spec.createdAt(), null, null, null, null, null, null), 1L, null);
     }
 
@@ -186,6 +315,34 @@ public record ErrandOrder(
 
     public SettlementState settlementState() {
         return status.settlementState();
+    }
+
+    public ErrandFulfillmentPolicy policy() {
+        return fulfillment.policy();
+    }
+
+    public CompletionFact completion() {
+        return fulfillment.completion();
+    }
+
+    public Dispute dispute() {
+        return fulfillment.dispute();
+    }
+
+    public Instant autoCompleteDeadlineAt() {
+        return fulfillment.autoCompleteDeadlineAt();
+    }
+
+    public ErrandAutoCompletionBlockReason blockReason() {
+        return fulfillment.blockReason();
+    }
+
+    public ErrandRiskLevel riskLevel() {
+        return fulfillment.risk();
+    }
+
+    public ErrandCloseKind closeKind() {
+        return fulfillment.closeKind();
     }
 
     public Money fee() {
@@ -262,6 +419,14 @@ public record ErrandOrder(
         return timeline.paidAt() == null ? null : timeouts.acceptanceDeadline(timeline.paidAt());
     }
 
+    /** 售后期截止：完成时刻 + 快照天数（无售后期为 null）。 */
+    public Instant postSaleDeadline() {
+        if (timeline.completedAt() == null || fulfillment.policy().postSaleWindowDays() <= 0) {
+            return null;
+        }
+        return timeline.completedAt().plusSeconds(fulfillment.policy().postSaleWindowDays() * 86400L);
+    }
+
     /**
      * 骑手收益命令。金额与幂等键都取自订单上已固化的事实，因此进程在投递前后崩溃都可原样重放，
      * 资金上下文以 {@code businessEventId} 唯一索引保证只有一笔入账。
@@ -315,17 +480,25 @@ public record ErrandOrder(
         return with(ErrandOrderState.PAID, PaymentState.PAID, settlementState(),
                 funds.withAmounts(confirmation.paidAmount(), refundedAmount(), confirmation.payerAccountId(),
                         confirmation.holdingAccountId()),
-                riderId, confirmation.at());
+                fulfillment, riderId, confirmation.at());
     }
 
     /**
      * 抢单：只有"尚无人接单"且版本未变才能成功，并发下由条件更新保证唯一胜出者。
-     * 资质凭证（校园/时段/距离/等级/账号可用性）在此复核，不接受调用方口头声明。
+     * 资质凭证（校园/时段/距离/等级/账号可用性）在此复核，不接受调用方口头声明；
+     * 定位同意与首次有效点是接单前置门槛——没有有效首点的同意不足以进入履约（V4 强制定位）。
      */
-    public ErrandOrder accept(RiderAcceptance acceptance, RiderEligibility eligibility, Supervision actor,
+    public ErrandOrder accept(RiderAcceptance acceptance, RiderEligibility eligibility,
+                              ErrandOrder.LocationConsent consent, Supervision actor,
                               ErrandOrderState expectedState, long expectVersion) {
         Objects.requireNonNull(acceptance, "acceptance");
         Invariant.check(eligibility != null, ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE, "缺少骑手资质核验结果");
+        Invariant.check(consent != null, ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED,
+                "接单前必须同意定位采集");
+        Invariant.check(!acceptance.at().isBefore(consent.consentedAt()),
+                ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED, "定位同意时刻晚于接单时刻");
+        Invariant.check(consent.capturedAt() != null, ErrorCode.ERRAND_LOCATION_FIRST_POINT_REQUIRED,
+                "接单必须携带首次有效定位");
         if (riderId != null || orderState() != ErrandOrderState.PAID) {
             throw ErrorCode.ERRAND_ALREADY_TAKEN.of("订单已派给骑手或被其他骑手抢先接单");
         }
@@ -333,8 +506,8 @@ public record ErrandOrder(
         Invariant.check(paymentState() == PaymentState.PAID, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "未支付订单不可接单");
         authorizeRiderEligibility(acceptance.riderId(), eligibility, acceptance.at(), actor);
-        return with(ErrandOrderState.ACCEPTED, paymentState(), settlementState(), funds, acceptance.riderId(),
-                acceptance.at());
+        return with(ErrandOrderState.ACCEPTED, paymentState(), settlementState(), funds, fulfillment,
+                acceptance.riderId(), acceptance.at());
     }
 
     public ErrandOrder markPickedUp(DeliveryProof proof, Supervision actor, ErrandOrderState expectedState,
@@ -342,27 +515,107 @@ public record ErrandOrder(
         Objects.requireNonNull(proof, "proof");
         requireConditional(expectedState, expectVersion, ErrandOrderState.PICKED_UP, "取货");
         authorizeRider(actor, "取货");
-        return with(ErrandOrderState.PICKED_UP, paymentState(), settlementState(), funds, riderId, proof.at());
-    }
-
-    public ErrandOrder markDelivered(DeliveryProof proof, Supervision actor, ErrandOrderState expectedState,
-                                     long expectVersion) {
-        Objects.requireNonNull(proof, "proof");
-        requireConditional(expectedState, expectVersion, ErrandOrderState.DELIVERED, "送达");
-        authorizeRider(actor, "送达");
-        return with(ErrandOrderState.DELIVERED, paymentState(), settlementState(), funds, riderId, proof.at());
+        return with(ErrandOrderState.PICKED_UP, paymentState(), settlementState(), funds, fulfillment,
+                riderId, proof.at());
     }
 
     /**
-     * 用户确认完成（或管理员/系统到期强制完成）：固化骑手收益金额并进入待结算。
-     * 收益金额在此刻成为订单事实，之后重放或补偿都不会因政策变化算出第二笔不同的钱。
+     * 送达：进入待确认，按快照计算自动完结截止时间。
+     * 证据策略已在应用服务按快照核验；这里固化"待确认 + 截止时间"事实。
      */
-    public ErrandOrder complete(Money netEarning, Supervision actor, ErrandOrderState expectedState,
-                               long expectVersion) {
-        requireConditional(expectedState, expectVersion, ErrandOrderState.COMPLETED, "完成订单");
-        Invariant.check(orderState() != ErrandOrderState.COMPLETED, ErrorCode.TRADE_ALREADY_COMPLETED,
-                "重复完成被拒绝：结算命令已生成");
-        authorizePublisherOrAdmin(actor, "完成订单");
+    public ErrandOrder markDelivered(DeliveryProof proof, Supervision actor, ErrandOrderState expectedState,
+                                     long expectVersion) {
+        Objects.requireNonNull(proof, "proof");
+        requireConditional(expectedState, expectVersion, ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION,
+                "送达");
+        authorizeRider(actor, "送达");
+        Instant deadline = proof.at().plusSeconds(fulfillment.policy().autoCompleteHours() * 3600L);
+        return with(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION, paymentState(), settlementState(),
+                funds, fulfillment.withDeadline(deadline), riderId, proof.at());
+    }
+
+    /**
+     * 骑手收货码完成：{@code verified=true} 由收货码服务的 constant-time 比对给出，
+     * 聚合不接触原码。完成事实在本方法内写入，方法不可再改。
+     */
+    public ErrandOrder completeByReceiptCode(Supervision actor, boolean verified, Money netEarning,
+                                             String evidenceSummary, ErrandOrderState expectedState,
+                                             long expectVersion) {
+        requireConditional(expectedState, expectVersion,
+                ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION, "收货码完成");
+        authorizeRider(actor, "收货码完成");
+        ErrandFulfillmentTransitionPolicy.TransitionDecision decision = ErrandFulfillmentTransitionPolicy
+                .evaluate(ErrandFulfillmentTransitionPolicy.TransitionContext.builder()
+                        .from(orderState()).to(ErrandCompletionMethod.RIDER_RECEIPT_CODE.completionState())
+                        .actor(ErrandFulfillmentTransitionPolicy.ActorKind.RIDER)
+                        .intendedMethod(ErrandCompletionMethod.RIDER_RECEIPT_CODE)
+                        .receiptCodeVerified(verified)
+                        .disputeOpen(fulfillment.dispute().status().open())
+                        .riskLevel(fulfillment.risk())
+                        .serverNow(actor.at())
+                        .build());
+        Invariant.check(decision.allowed(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "收货码完成被拒绝: " + decision.reasonCode());
+        return finishCompletion(decision.completionMethod(), actor, "RIDER", netEarning, evidenceSummary,
+                null, false);
+    }
+
+    /** 系统自动完结：资格判定上下文由应用服务按当前事实构建，策略裁决后写不可变完成事实。 */
+    public ErrandOrder completeBySystem(Supervision system, String jobId, String evaluationSummary,
+                                        Money netEarning, boolean deadlineDue, boolean disputeOpen,
+                                        boolean evidenceSatisfied, boolean locationHealthy,
+                                        boolean refundInFlight, ErrandOrderState expectedState,
+                                        long expectVersion) {
+        requireConditional(expectedState, expectVersion,
+                ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION, "自动完结");
+        Invariant.check(system.executedByAdmin(), ErrorCode.ACCESS_DENIED, "自动完结只能由系统执行者触发");
+        ErrandFulfillmentTransitionPolicy.TransitionDecision decision = ErrandFulfillmentTransitionPolicy
+                .evaluate(ErrandFulfillmentTransitionPolicy.TransitionContext.builder()
+                        .from(orderState()).to(ErrandCompletionMethod.SYSTEM_AUTO_CONFIRM.completionState())
+                        .actor(ErrandFulfillmentTransitionPolicy.ActorKind.SYSTEM)
+                        .intendedMethod(ErrandCompletionMethod.SYSTEM_AUTO_CONFIRM)
+                        .deadlineDue(deadlineDue)
+                        .disputeOpen(disputeOpen)
+                        .evidenceSatisfied(evidenceSatisfied)
+                        .locationHealthy(locationHealthy)
+                        .refundInFlight(refundInFlight)
+                        .riskLevel(fulfillment.risk())
+                        .riskExempt(fulfillment.policy().riskExempt())
+                        .serverNow(system.at())
+                        .build());
+        Invariant.check(decision.allowed(), ErrorCode.ERRAND_AUTO_COMPLETION_BLOCKED,
+                "自动完结被阻断: " + decision.reasonCode());
+        return finishCompletion(decision.completionMethod(), system, "SYSTEM", netEarning,
+                evaluationSummary, jobId, false);
+    }
+
+    /** 管理员人工完结：capability 校验在应用服务；原因与审批引用由 {@link Supervision} 强制。 */
+    public ErrandOrder completeByAdmin(Supervision admin, boolean capabilityOk, Money netEarning,
+                                       String evidenceSummary, ErrandOrderState expectedState,
+                                       long expectVersion) {
+        requireConditional(expectedState, expectVersion,
+                ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION, "管理员人工完结");
+        Invariant.check(admin.executedByAdmin(), ErrorCode.ACCESS_DENIED, "人工完结只能由管理员执行");
+        ErrandFulfillmentTransitionPolicy.TransitionDecision decision = ErrandFulfillmentTransitionPolicy
+                .evaluate(ErrandFulfillmentTransitionPolicy.TransitionContext.builder()
+                        .from(orderState()).to(ErrandCompletionMethod.ADMIN_MANUAL.completionState())
+                        .actor(ErrandFulfillmentTransitionPolicy.ActorKind.ADMIN)
+                        .intendedMethod(ErrandCompletionMethod.ADMIN_MANUAL)
+                        .adminCapabilityOk(capabilityOk)
+                        .adminReason(admin.reason())
+                        .disputeOpen(fulfillment.dispute().status().open())
+                        .riskLevel(fulfillment.risk())
+                        .serverNow(admin.at())
+                        .build());
+        Invariant.check(decision.allowed(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "人工完结被拒绝: " + decision.reasonCode());
+        return finishCompletion(decision.completionMethod(), admin, "ADMIN", netEarning, evidenceSummary,
+                null, false);
+    }
+
+    private ErrandOrder finishCompletion(ErrandCompletionMethod method, Supervision actor, String operatorKind,
+                                         Money netEarning, String evidenceSummary, String jobId,
+                                         boolean backfilled) {
         Invariant.check(paymentState() == PaymentState.PAID, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "未支付订单不能完成");
         Invariant.check(riderId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "无骑手履约，不能结算收益");
@@ -372,8 +625,120 @@ public record ErrandOrder(
                 "骑手收益 " + netEarning + " 超过订单金额 " + funds.fee());
         Invariant.check(settlementState().canMoveTo(SettlementState.SETTLEMENT_REQUESTED),
                 ErrorCode.SETTLEMENT_ALREADY_DONE, "结算态 " + settlementState() + " 不可再次发起");
-        return with(ErrandOrderState.COMPLETED, paymentState(), SettlementState.SETTLEMENT_REQUESTED,
-                funds.withEarning(netEarning), riderId, actor.at());
+        Invariant.check(fulfillment.completion() == null, ErrorCode.TRADE_ALREADY_COMPLETED,
+                "完成事实已存在，不可重复完成");
+        CompletionFact fact = new CompletionFact(method, actor.operatorId(), operatorKind, actor.at(),
+                version + 1, evidenceSummary, jobId, backfilled);
+        return with(method.completionState(), paymentState(), SettlementState.SETTLEMENT_REQUESTED,
+                funds.withEarning(netEarning), fulfillment.withCompletion(fact), riderId, actor.at());
+    }
+
+    /**
+     * 用户异议（送达待确认期间）：立即阻断自动完结；一次打开，重复提交幂等返回当前状态。
+     */
+    public ErrandOrder openDispute(String category, String description, Supervision actor,
+                                   ErrandOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, ErrandOrderState.DISPUTED, "用户异议");
+        Invariant.check(actor.operatorId().equals(publisherId), ErrorCode.ACCESS_DENIED,
+                "只有下单用户可以提出异议");
+        Invariant.check(fulfillment.dispute().status() != ErrandDisputeStatus.OPEN,
+                ErrorCode.CONFLICT, "异议已打开，请等待裁决");
+        Dispute dispute = new Dispute(ErrandDisputeStatus.OPEN, category, description, actor.operatorId(),
+                actor.at(), null, null);
+        return with(ErrandOrderState.DISPUTED, paymentState(), settlementState(), funds,
+                fulfillment.withDispute(dispute), riderId, actor.at());
+    }
+
+    /**
+     * 售后期争议（完成后）：不改写完成事实，只把订单推进 POST_COMPLETION_DISPUTE；
+     * 窗口以完成时刻 + 快照天数计算，过期拒绝普通争议（走客服/仲裁路径）。
+     */
+    public ErrandOrder openPostCompletionDispute(String category, String description, Supervision actor,
+                                                 ErrandOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, ErrandOrderState.POST_COMPLETION_DISPUTE,
+                "售后争议");
+        Invariant.check(actor.operatorId().equals(publisherId), ErrorCode.ACCESS_DENIED,
+                "只有下单用户可以发起售后争议");
+        Invariant.check(fulfillment.completion() != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "没有完成事实，不存在售后争议");
+        Instant deadline = postSaleDeadline();
+        Invariant.check(deadline == null || !actor.at().isAfter(deadline),
+                ErrorCode.ERRAND_POST_SALE_WINDOW_CLOSED, "售后期已结束，请走客服/仲裁路径");
+        Invariant.check(fulfillment.dispute().status() != ErrandDisputeStatus.OPEN, ErrorCode.CONFLICT,
+                "售后争议已打开，请等待裁决");
+        Dispute dispute = new Dispute(ErrandDisputeStatus.OPEN, category, description, actor.operatorId(),
+                actor.at(), null, null);
+        return with(ErrandOrderState.POST_COMPLETION_DISPUTE, paymentState(), settlementState(), funds,
+                fulfillment.withDispute(dispute), riderId, actor.at());
+    }
+
+    /** 裁决待确认期异议：回到待确认（自动完结截止时间保持不变），争议事实保留结论。 */
+    public ErrandOrder resolveDispute(boolean upholdUser, String resolutionNote, Supervision actor,
+                                      ErrandOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION,
+                "异议裁决");
+        Invariant.check(actor.executedByAdmin() || actor.role().administrative(),
+                ErrorCode.ACCESS_DENIED, "异议只能由客服/管理员裁决");
+        Invariant.check(fulfillment.dispute().status() == ErrandDisputeStatus.OPEN,
+                ErrorCode.CONFLICT, "没有打开中的异议");
+        Dispute resolved = upholdUser ? fulfillment.dispute().resolved(resolutionNote, actor.at())
+                : fulfillment.dispute().rejected(resolutionNote, actor.at());
+        return with(ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION, paymentState(), settlementState(),
+                funds, fulfillment.withDispute(resolved), riderId, actor.at());
+    }
+
+    /**
+     * 裁决售后期争议：还原到原完成态（完成方式不可改写），资金事实走退款/赔付通道另行处理。
+     */
+    public ErrandOrder resolvePostCompletionDispute(boolean upholdUser, String resolutionNote,
+                                                    Supervision actor, ErrandOrderState expectedState,
+                                                    long expectVersion) {
+        requireConditional(expectedState, expectVersion,
+                fulfillment.completion().method().completionState(), "售后裁决");
+        Invariant.check(actor.executedByAdmin(), ErrorCode.ACCESS_DENIED, "售后争议只能由管理员裁决");
+        Invariant.check(orderState() == ErrandOrderState.POST_COMPLETION_DISPUTE,
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单不在售后期争议态");
+        ErrandFulfillmentTransitionPolicy.TransitionDecision decision = ErrandFulfillmentTransitionPolicy
+                .evaluate(ErrandFulfillmentTransitionPolicy.TransitionContext.builder()
+                        .from(orderState())
+                        .to(fulfillment.completion().method().completionState())
+                        .actor(ErrandFulfillmentTransitionPolicy.ActorKind.ADMIN)
+                        .recordedMethod(fulfillment.completion().method())
+                        .intendedMethod(fulfillment.completion().method())
+                        .adminCapabilityOk(true)
+                        .adminReason(actor.reason())
+                        .riskLevel(fulfillment.risk())
+                        .serverNow(actor.at())
+                        .build());
+        Invariant.check(decision.allowed(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "售后裁决被拒绝: " + decision.reasonCode());
+        Dispute resolved = upholdUser ? fulfillment.dispute().resolved(resolutionNote, actor.at())
+                : fulfillment.dispute().rejected(resolutionNote, actor.at());
+        return with(decision.to(), paymentState(), settlementState(), funds,
+                fulfillment.withDispute(resolved), riderId, actor.at());
+    }
+
+    /** 持久化最近一次自动完结资格评估结论（不改状态；扫描器以此更新救援队列）。 */
+    public ErrandOrder recordBlockReason(ErrandAutoCompletionBlockReason reason, Supervision system,
+                                         ErrandOrderState expectedState, long expectVersion) {
+        Objects.requireNonNull(system, "system");
+        Invariant.check(orderState() == expectedState && version == expectVersion,
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "阻断原因写入时订单已被并发修改");
+        Invariant.check(orderState().awaitingConfirmation() || orderState() == ErrandOrderState.DISPUTED,
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "只有待确认中的订单才有资格评估");
+        return with(orderState(), paymentState(), settlementState(), funds,
+                fulfillment.withBlockReason(reason), riderId, system.at());
+    }
+
+    /** 管理员登记/调整风险等级（原因走审计）；中高风险直接阻断自动完结。 */
+    public ErrandOrder markRisk(ErrandRiskLevel risk, Supervision admin, ErrandOrderState expectedState,
+                                long expectVersion) {
+        Objects.requireNonNull(risk, "risk");
+        Invariant.check(admin.executedByAdmin(), ErrorCode.ACCESS_DENIED, "风险等级只能由管理员调整");
+        Invariant.check(orderState() == expectedState && version == expectVersion,
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "风险调整时订单已被并发修改");
+        return with(orderState(), paymentState(), settlementState(), funds, fulfillment.withRisk(risk),
+                riderId, admin.at());
     }
 
     /** 放款/入账回执：同一幂等键只允许一次成功。 */
@@ -385,7 +750,8 @@ public record ErrandOrder(
                 "骑手收益已入账，回执为重放");
         Invariant.check(settlementState() == SettlementState.SETTLEMENT_REQUESTED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "结算态 " + settlementState() + " 不可标记为已入账");
-        return with(orderState(), paymentState(), SettlementState.SETTLED, funds, riderId, channel.at());
+        return with(orderState(), paymentState(), SettlementState.SETTLED, funds, fulfillment, riderId,
+                channel.at());
     }
 
     public ErrandOrder failSettlement(String businessEventId, Supervision channel, ErrandOrderState expectedState,
@@ -394,7 +760,8 @@ public record ErrandOrder(
         requireMatchingEventId(businessEventId);
         Invariant.check(!settlementState().alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE,
                 "骑手收益已入账，失败回执为重放");
-        return with(orderState(), paymentState(), SettlementState.SETTLEMENT_FAILED, funds, riderId, channel.at());
+        return with(orderState(), paymentState(), SettlementState.SETTLEMENT_FAILED, funds, fulfillment,
+                riderId, channel.at());
     }
 
     /** 结算失败后重试：幂等键与金额均来自订单事实，可安全重放。 */
@@ -404,7 +771,8 @@ public record ErrandOrder(
                 "骑手收益已入账，无需重试");
         Invariant.check(settlementState() == SettlementState.SETTLEMENT_FAILED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "结算态 " + settlementState() + " 不可重试");
-        return with(orderState(), paymentState(), SettlementState.SETTLEMENT_REQUESTED, funds, riderId, actor.at());
+        return with(orderState(), paymentState(), SettlementState.SETTLEMENT_REQUESTED, funds, fulfillment,
+                riderId, actor.at());
     }
 
     /** 中止会不会把订单推进"待退款"：调用方据此决定要不要为这笔退款登记工单。 */
@@ -424,16 +792,27 @@ public record ErrandOrder(
         return bornHere ? refundTicketId : pendingRefundTicket;
     }
 
-    /** 用户/管理员取消：骑手已接单后必须由管理员执行，普通用户改走违约回退流程。 */
-    public ErrandOrder cancel(PublicId refundTicketId, Supervision actor, ErrandOrderState expectedState,
-                              long expectVersion) {
+    /** 用户/管理员取消：骑手已接单后用户不能直接取消（走异议/客服），管理员与超时入口见 {@link #expire}。 */
+    public ErrandOrder cancel(ErrandCloseKind closeKind, PublicId refundTicketId, Supervision actor,
+                              ErrandOrderState expectedState, long expectVersion) {
         requireConditional(expectedState, expectVersion, ErrandOrderState.CANCELLED, "取消订单");
-        authorizePublisherOrAdmin(actor, "取消订单");
+        Invariant.check(closeKind != null, ErrorCode.VALIDATION_FAILED, "取消必须登记关闭原因");
         Invariant.check(!terminal(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单已在终态 " + orderState());
-        Invariant.check(!orderState().accepted() || actor.executedByAdmin(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
-                "骑手已接单，取消需要管理员审核或走违约回退入口");
-        return with(ErrandOrderState.CANCELLED, nextPaymentOnAbort(), settlementState(), funds, riderId, actor.at(),
-                ticketForAbort(refundTicketId));
+        switch (closeKind) {
+            case USER_CANCEL -> {
+                Invariant.check(actor.operatorId().equals(publisherId), ErrorCode.ACCESS_DENIED,
+                        "用户取消只能由下单用户执行");
+                Invariant.check(!orderState().accepted(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                        "骑手已接单，用户取消需走客服/管理员入口");
+            }
+            case ADMIN_CANCEL -> Invariant.check(actor.executedByAdmin(), ErrorCode.ACCESS_DENIED,
+                    "管理员取消需要管理员身份");
+            case EXPIRED_NO_PAYMENT, EXPIRED_NO_RIDER, RIDER_DEFAULT ->
+                    Invariant.check(actor.executedByAdmin(), ErrorCode.ACCESS_DENIED,
+                            closeKind + " 只能由管理员或系统超时入口执行");
+        }
+        return with(ErrandOrderState.CANCELLED, nextPaymentOnAbort(), settlementState(), funds,
+                fulfillment.withCloseKind(closeKind), riderId, actor.at(), ticketForAbort(refundTicketId));
     }
 
     /**
@@ -446,23 +825,27 @@ public record ErrandOrder(
                 "违约扣款必须为正: " + penalty);
         Invariant.check(!penalty.isGreaterThan(funds.fee()), ErrorCode.VALIDATION_FAILED,
                 "违约扣款不得超过订单金额");
-        requireConditional(expectedState, expectVersion, ErrandOrderState.EXPIRED, "骑手违约回退");
+        requireConditional(expectedState, expectVersion, ErrandOrderState.CANCELLED, "骑手违约回退");
         Invariant.check(orderState().inFulfilment(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "违约回退只能作用于进行中的订单（当前 " + orderState() + "）");
         Invariant.check(riderId != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "无骑手接单，不存在违约方");
         authorizeAdminOrSystem(actor, "骑手违约回退");
-        return with(ErrandOrderState.EXPIRED, nextPaymentOnAbort(), settlementState(), funds.withDebit(penalty),
+        return with(ErrandOrderState.CANCELLED, nextPaymentOnAbort(), settlementState(),
+                funds.withDebit(penalty), fulfillment.withCloseKind(ErrandCloseKind.RIDER_DEFAULT),
                 riderId, actor.at(), ticketForAbort(refundTicketId));
     }
 
-    /** 无人接单超时：资金必须退回，订单不得停留在 PAID。 */
-    public ErrandOrder expire(PublicId refundTicketId, Supervision actor, ErrandOrderState expectedState,
-                              long expectVersion) {
-        requireConditional(expectedState, expectVersion, ErrandOrderState.EXPIRED, "订单过期");
+    /** 超时关闭：未付款过期 / 无人接单过期，资金必须退回，订单不得停留在中间态。 */
+    public ErrandOrder expire(ErrandCloseKind closeKind, PublicId refundTicketId, Supervision actor,
+                              ErrandOrderState expectedState, long expectVersion) {
+        Invariant.check(closeKind == ErrandCloseKind.EXPIRED_NO_PAYMENT
+                        || closeKind == ErrandCloseKind.EXPIRED_NO_RIDER,
+                ErrorCode.VALIDATION_FAILED, "过期关闭原因非法: " + closeKind);
+        requireConditional(expectedState, expectVersion, ErrandOrderState.CANCELLED, "订单过期");
         Invariant.check(!terminal(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单已在终态 " + orderState());
         authorizeAdminOrSystem(actor, "订单过期");
-        return with(ErrandOrderState.EXPIRED, nextPaymentOnAbort(), settlementState(), funds, riderId, actor.at(),
-                ticketForAbort(refundTicketId));
+        return with(ErrandOrderState.CANCELLED, nextPaymentOnAbort(), settlementState(), funds,
+                fulfillment.withCloseKind(closeKind), riderId, actor.at(), ticketForAbort(refundTicketId));
     }
 
     /**
@@ -480,8 +863,8 @@ public record ErrandOrder(
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                 "本单已有一条在途退款命令（工单 " + pendingRefundTicket + "），换工单号审核就是第二次出账");
         requireRefundable(ticket.amount());
-        return with(orderState(), PaymentState.REFUND_REQUESTED, settlementState(), funds, riderId, actor.at(),
-                ticket.ticketId());
+        return with(orderState(), PaymentState.REFUND_REQUESTED, settlementState(), funds, fulfillment,
+                riderId, actor.at(), ticket.ticketId());
     }
 
     /** 退款到账回执：此刻订单才落到部分/全额退款。 */
@@ -501,7 +884,7 @@ public record ErrandOrder(
         // 回执落地 ⇒ 在途命令被消费，工单号随之释放：这条单才有资格退下一笔或走结算。
         return with(orderState(), nextPayment, settlementState(),
                 funds.withAmounts(paidAmount(), refunded, funds.payerAccountId(), funds.holdingAccountId()),
-                riderId, channel.at(), null);
+                fulfillment, riderId, channel.at(), null);
     }
 
     private void requireRefundable(Money amount) {
@@ -550,12 +933,6 @@ public record ErrandOrder(
                 action + " 只能由接单骑手或管理员执行");
     }
 
-    private void authorizePublisherOrAdmin(Supervision actor, String action) {
-        Objects.requireNonNull(actor, "actor");
-        Invariant.check(actor.operatorId().equals(publisherId) || actor.executedByAdmin(), ErrorCode.ACCESS_DENIED,
-                action + " 只能由下单用户或管理员执行");
-    }
-
     /** 违约回退、过期、退款审核都不允许由当事人（用户/骑手）自己触发。 */
     private void authorizeAdminOrSystem(Supervision actor, String action) {
         Objects.requireNonNull(actor, "actor");
@@ -583,13 +960,14 @@ public record ErrandOrder(
     }
 
     private ErrandOrder with(ErrandOrderState nextOrder, PaymentState nextPayment, SettlementState nextSettlement,
-                             Funds nextFunds, PublicId nextRider, Instant at) {
-        return with(nextOrder, nextPayment, nextSettlement, nextFunds, nextRider, at, pendingRefundTicket);
+                             Funds nextFunds, Fulfillment nextFulfillment, PublicId nextRider, Instant at) {
+        return with(nextOrder, nextPayment, nextSettlement, nextFunds, nextFulfillment, nextRider, at,
+                pendingRefundTicket);
     }
 
     /** 工单也是收敛点的一部分：退款在途标记由谁登记、由谁清除，只有这条出口能保证与付款态同步。 */
     private ErrandOrder with(ErrandOrderState nextOrder, PaymentState nextPayment, SettlementState nextSettlement,
-                             Funds nextFunds, PublicId nextRider, Instant at,
+                             Funds nextFunds, Fulfillment nextFulfillment, PublicId nextRider, Instant at,
                              PublicId nextPendingRefundTicket) {
         Invariant.check(nextOrder == orderState() || orderState().canMoveTo(nextOrder),
                 ErrorCode.TRADE_STATE_TRANSITION_DENIED,
@@ -599,9 +977,14 @@ public record ErrandOrder(
         Invariant.check(nextSettlement == settlementState() || settlementState().canMoveTo(nextSettlement),
                 ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                 "结算态迁移非法: " + settlementState() + " → " + nextSettlement);
+        Invariant.check(nextFulfillment.completion() == null
+                        || fulfillment.completion() == null
+                        || nextFulfillment.completion().equals(fulfillment.completion()),
+                ErrorCode.TRADE_ALREADY_COMPLETED, "完成事实不可改写");
         return new ErrandOrder(orderId, tenantId, orderNo, publisherId, nextRider, campusId, requiredRiderTier,
                 distanceMeters, serviceWindowStart, serviceWindowEnd, pickUpPoint, deliverToPoint, nextFunds,
                 new Status(nextOrder, nextPayment, nextSettlement),
+                nextFulfillment,
                 new Timeline(timeline.createdAt(),
                         timeline.paidAt() != null ? timeline.paidAt()
                                 : (nextPayment == PaymentState.PAID ? at : null),
@@ -610,12 +993,11 @@ public record ErrandOrder(
                         timeline.pickedUpAt() != null ? timeline.pickedUpAt()
                                 : (nextOrder == ErrandOrderState.PICKED_UP ? at : null),
                         timeline.deliveredAt() != null ? timeline.deliveredAt()
-                                : (nextOrder == ErrandOrderState.DELIVERED ? at : null),
+                                : (nextOrder == ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION ? at : null),
                         timeline.completedAt() != null ? timeline.completedAt()
-                                : (nextOrder == ErrandOrderState.COMPLETED ? at : null),
+                                : (nextOrder.completed() ? at : null),
                         timeline.cancelledAt() != null ? timeline.cancelledAt()
-                                : (nextOrder == ErrandOrderState.CANCELLED || nextOrder == ErrandOrderState.EXPIRED
-                                ? at : null)),
+                                : (nextOrder == ErrandOrderState.CANCELLED ? at : null)),
                 version + 1, nextPendingRefundTicket);
     }
 
@@ -623,10 +1005,10 @@ public record ErrandOrder(
      * 状态组合不变量：只能在构造参数上跑——记录的紧凑构造器执行完才给字段赋值，
      * 若在构造器内调用实例方法读字段，拿到的永远是 0/null。
      */
-    private static void checkInvariants(long tenantId, PublicId riderId, int requiredRiderTier, int distanceMeters,
-                                        Instant serviceWindowStart, Instant serviceWindowEnd, Funds funds,
-                                        Status status, Timeline timeline, long version,
-                                        PublicId pendingRefundTicket) {
+    private static void checkInvariants(long tenantId, PublicId riderId, int requiredRiderTier,
+                                        int distanceMeters, Instant serviceWindowStart, Instant serviceWindowEnd,
+                                        Funds funds, Status status, Fulfillment fulfillment, Timeline timeline,
+                                        long version, PublicId pendingRefundTicket) {
         ErrandOrderState orderState = status.orderState();
         PaymentState paymentState = status.paymentState();
         SettlementState settlementState = status.settlementState();
@@ -664,32 +1046,62 @@ public record ErrandOrder(
             Invariant.check(riderId != null && timeline.acceptedAt() != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                     "接单态必须已有骑手与接单时间");
         }
-        if (orderState == ErrandOrderState.PICKED_UP || orderState == ErrandOrderState.DELIVERED
-                || orderState == ErrandOrderState.COMPLETED) {
+        if (orderState == ErrandOrderState.PICKED_UP || orderState.awaitingConfirmation()
+                || orderState.completed() || orderState == ErrandOrderState.POST_COMPLETION_DISPUTE) {
             Invariant.check(timeline.pickedUpAt() != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "取货态缺少取货时间");
         }
-        if (orderState == ErrandOrderState.DELIVERED || orderState == ErrandOrderState.COMPLETED) {
+        if (orderState.awaitingConfirmation() || orderState.completed()
+                || orderState == ErrandOrderState.DISPUTED
+                || orderState == ErrandOrderState.POST_COMPLETION_DISPUTE) {
             Invariant.check(timeline.deliveredAt() != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "送达态缺少送达时间");
         }
-        if (orderState == ErrandOrderState.COMPLETED) {
+        if (orderState.awaitingConfirmation()) {
+            Invariant.check(fulfillment.autoCompleteDeadlineAt() != null,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "待确认态缺少自动完结截止时间");
+        }
+        if (orderState.completed() || orderState == ErrandOrderState.POST_COMPLETION_DISPUTE) {
             Invariant.check(timeline.completedAt() != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "完成态缺少完成时间");
             Invariant.check(funds.riderEarning() != null && funds.riderEarning().isPositive(),
                     ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "完成态必须已固化正的骑手收益");
             Invariant.check(settlementState != SettlementState.NOT_SETTLED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
                     "完成态必须已进入结算流程");
+            Invariant.check(fulfillment.completion() != null, ErrorCode.TRADE_ALREADY_COMPLETED,
+                    "完成态缺少完成事实");
+        }
+        if (fulfillment.completion() != null) {
+            Invariant.check(fulfillment.completion().method().completionState() == orderState
+                            || orderState == ErrandOrderState.POST_COMPLETION_DISPUTE,
+                    ErrorCode.TRADE_ALREADY_COMPLETED, "完成事实与完成态不匹配");
+            Invariant.check(fulfillment.completion().orderVersion() >= 1,
+                    ErrorCode.VALIDATION_FAILED, "完成事实订单版本非法");
+            if (fulfillment.completion().method() == ErrandCompletionMethod.SYSTEM_AUTO_CONFIRM) {
+                Invariant.check(fulfillment.completion().jobId() != null,
+                        ErrorCode.VALIDATION_FAILED, "自动完结事实缺少 job 标识");
+            }
+        }
+        if (orderState == ErrandOrderState.DISPUTED) {
+            Invariant.check(fulfillment.dispute().status() == ErrandDisputeStatus.OPEN,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "争议态必须有打开中的异议");
+        }
+        if (orderState == ErrandOrderState.CANCELLED) {
+            Invariant.check(fulfillment.closeKind() != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "取消态缺少关闭原因");
+        } else {
+            Invariant.check(fulfillment.closeKind() == null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "只有取消态携带关闭原因");
         }
         if (settlementState == SettlementState.SETTLED) {
-            Invariant.check(orderState == ErrandOrderState.COMPLETED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
-                    "骑手收益已入账但订单未完成");
+            Invariant.check(orderState.completed() || orderState == ErrandOrderState.POST_COMPLETION_DISPUTE,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "骑手收益已入账但订单未完成");
         }
-        if (funds.riderEarning() != null && orderState != ErrandOrderState.COMPLETED) {
+        if (funds.riderEarning() != null && !orderState.completed()
+                && orderState != ErrandOrderState.POST_COMPLETION_DISPUTE) {
             throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("只有完成订单可以固化骑手收益");
         }
-        if (funds.riderDebitAmount() != null
-                && orderState != ErrandOrderState.CANCELLED && orderState != ErrandOrderState.EXPIRED) {
-            throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("违约扣款只能出现在中止订单上");
+        if (funds.riderDebitAmount() != null && orderState != ErrandOrderState.CANCELLED) {
+            throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of("违约扣款只能出现在取消订单上");
         }
-        if (orderState == ErrandOrderState.CANCELLED || orderState == ErrandOrderState.EXPIRED) {
+        if (orderState == ErrandOrderState.CANCELLED) {
             Invariant.check(timeline.cancelledAt() != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
                     "中止态缺少取消/过期时间");
             if (funds.paidAmount().isPositive()) {

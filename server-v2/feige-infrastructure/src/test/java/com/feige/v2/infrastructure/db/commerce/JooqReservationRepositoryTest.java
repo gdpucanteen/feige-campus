@@ -156,6 +156,26 @@ class JooqReservationRepositoryTest {
     }
 
     @Test
+    @DisplayName("ensureStock：INSERT IGNORE 落初值，重放/自愈不改写已有余量")
+    void ensureStockInsertsIdempotently() {
+        repository.ensureStock(listing(), 1001L, 1);
+
+        assertThat(db.statementCount()).isEqualTo(1);
+        assertThat(db.executed().get(0).normalised())
+                .startsWith("insert ignore into `secondhand_listing_stock`")
+                .as("唯一键冲突即忽略：发布重放不得叠加余量")
+                .contains("insert ignore");
+        assertThat(Arrays.asList(db.executed().get(0).bindings())).contains(1, 1001L, 0L);
+    }
+
+    @Test
+    @DisplayName("ensureStock 参数守卫：非正租户或非正初值在入口拒绝")
+    void ensureStockRejectsInvalidInput() {
+        assertRejected(ErrorCode.VALIDATION_FAILED, "租户", () -> repository.ensureStock(listing(), 0L, 1));
+        assertRejected(ErrorCode.VALIDATION_FAILED, "初值", () -> repository.ensureStock(listing(), 1001L, 0));
+    }
+
+    @Test
     @DisplayName("TTL 必须为正：非正时长在构造期拒绝")
     void rejectsNonPositiveTtl() {
         assertThatExceptionOfType(com.feige.v2.kernel.error.V2Exception.class)

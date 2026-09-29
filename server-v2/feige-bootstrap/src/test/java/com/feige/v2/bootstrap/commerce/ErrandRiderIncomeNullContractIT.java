@@ -87,10 +87,16 @@ class ErrandRiderIncomeNullContractIT {
             + "【V25 前此用例先红：显式写 NULL 被 NOT NULL 拒（1048）】")
     void freshOrderWithUnfixedEarningMustPersist() {
         Instant now = Instant.now();
+        // V4 起开单必须冻结履约策略快照（证据 DISABLED：本 IT 不涉及媒体事实）。
+        com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy policy =
+                new com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy(1,
+                        com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy.disabled(),
+                        com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy.disabled(),
+                        30, 48, 5, 180, 7, false);
         ErrandOrder fresh = ErrandOrder.open(new ErrandOrder.NewErrandOrder(PublicId.random(), 9512L,
                 "VC150-W-" + UUID.randomUUID(), PublicId.random(), PublicId.random(), 1, 800,
                 now.minusSeconds(60), now.plusSeconds(3600), "一号宿舍楼", "图书馆",
-                Money.ofMinor(1200, "CNY"), now));
+                Money.ofMinor(1200, "CNY"), policy, now));
 
         boolean persisted = errands.insert(fresh);
 
@@ -136,7 +142,10 @@ class ErrandRiderIncomeNullContractIT {
         return id;
     }
 
-    /** 对照行：COMPLETED + 正收益 + 结算已请求，满足聚合全部完成态不变量。 */
+    /**
+     * 对照行（V4 词表）：COMPLETED_MANUAL + 正收益 + 结算已请求 + 完成事实行，
+     * 满足聚合全部完成态不变量（V37 起完成事实的权威行在 errand_completion_fact，读路径 LEFT JOIN 取回）。
+     */
     private PublicId insertCompletedOrderViaSql(long tenantId) {
         PublicId id = PublicId.random();
         Instant now = Instant.now();
@@ -145,14 +154,20 @@ class ErrandRiderIncomeNullContractIT {
                 + " service_type, fee_minor, paid_minor, payer_account_id, holding_account_id, currency,"
                 + " rider_income_minor, platform_fee_minor, pickup_point, deliver_to_point,"
                 + " order_state, payment_state, settlement_state, paid_at, accepted_at, picked_up_at,"
-                + " delivered_at, completed_at, version, created_at, updated_at)"
+                + " delivered_at, completed_at, completion_method, version, created_at, updated_at)"
                 + " VALUES (?, ?, 'VC150-C', ?, ?, ?, 1, 800, ?, ?, 'DELIVERY', 1200, 1200, ?, ?, 'CNY',"
-                + " 1000, 200, 'A1', 'B2', 'COMPLETED', 'PAID', 'SETTLEMENT_REQUESTED', ?, ?, ?, ?, ?, 1, ?, ?)",
+                + " 1000, 200, 'A1', 'B2', 'COMPLETED_MANUAL', 'PAID', 'SETTLEMENT_REQUESTED',"
+                + " ?, ?, ?, ?, ?, 'RIDER_RECEIPT_CODE', 1, ?, ?)",
                 bytes(id), tenantId, bytes(PublicId.random()), bytes(PublicId.random()), bytes(PublicId.random()),
                 utc(now.minusSeconds(3600)), utc(now.plusSeconds(3600)),
                 bytes(PublicId.random()), bytes(PublicId.random()),
                 utc(now.minusSeconds(3500)), utc(now.minusSeconds(3400)), utc(now.minusSeconds(3300)),
                 utc(now.minusSeconds(3200)), utc(now.minusSeconds(3100)), utc(now), utc(now));
+        jdbc.update("INSERT INTO errand_completion_fact (order_id, tenant_id, method, operator_id,"
+                        + " operator_kind, completed_at, order_version, backfilled, created_at)"
+                        + " VALUES (?, ?, 'RIDER_RECEIPT_CODE', ?, 'RIDER', ?, 1, 0, ?)",
+                bytes(id), tenantId, bytes(PublicId.random()),
+                utc(now.minusSeconds(3100)), utc(now.minusSeconds(3100)));
         return id;
     }
 

@@ -19,6 +19,13 @@ public interface ReservationRepository {
     /** 幂等预占：同一 (商品, 订单) 重复调用返回首次预约结果；库存不足时返回空。 */
     Optional<Reservation> hold(Ticket ticket);
 
+    /**
+     * 发布时初始化库存行（V2 单件模型，available 即发布入参）：缺行在 {@link #hold}
+     * 与"库存不足"同样返回空，因此发布链路必须落初值。幂等：已有行原样保留，
+     * 重放发布/自愈补种都不得改写并发扣减后的余量。
+     */
+    void ensureStock(PublicId listingId, long tenantId, int available);
+
     /** 归还预约（取消、超时、订单关闭）。 */
     boolean release(PublicId listingId, PublicId orderId, String reason);
 

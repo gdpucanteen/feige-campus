@@ -7,8 +7,8 @@ import java.util.List;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandApplicationService.ApproveRefund;
 import com.feige.v2.commerce.application.ErrandApplicationService.CancelErrand;
-import com.feige.v2.commerce.application.ErrandApplicationService.CompleteErrand;
 import com.feige.v2.commerce.application.ErrandApplicationService.CompletionResult;
+import com.feige.v2.commerce.domain.errand.ErrandCloseKind;
 import com.feige.v2.commerce.application.SettlementSubmission;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
@@ -123,13 +123,14 @@ public class V2AdminOrderController {
                     errands.approveRefund(new ApproveRefund(tenantId, body.orderId(), requireApproval(body),
                             requireAmount(body), requireApprovalText(body), body.reason(), traceId), operator));
             case FORCE_COMPLETE -> {
-                CompletionResult result = errands.complete(new CompleteErrand(tenantId, body.orderId(),
-                        requireApprovalText(body), body.reason(), traceId), operator);
+                CompletionResult result = errands.adminComplete(new ErrandApplicationService.AdminComplete(
+                        tenantId, body.orderId(), true, requireApprovalText(body), requireApprovalText(body),
+                        traceId), operator);
                 yield settlementReceipt(body, operator, traceId, ip, "errand_order", result.submission());
             }
             case FORCE_CANCEL, CLOSE -> errandReceipt(body, operator, traceId, ip,
-                    errands.cancel(new CancelErrand(tenantId, body.orderId(), requireApprovalText(body),
-                            body.reason(), traceId), operator));
+                    errands.cancel(new CancelErrand(tenantId, body.orderId(), ErrandCloseKind.ADMIN_CANCEL,
+                            requireApprovalText(body), body.reason(), traceId), operator));
             // 跑腿担保放款：对已完成订单按聚合固化的收益金额重投骑手收益结算命令（幂等键同完成链），
             // 重复调用回 NO_OP；未完成订单服务层按状态迁移拒绝并点名 FORCE_COMPLETE。
             case FORCE_RELEASE_ESCROW -> settlementReceipt(body, operator, traceId, ip, "errand_order",

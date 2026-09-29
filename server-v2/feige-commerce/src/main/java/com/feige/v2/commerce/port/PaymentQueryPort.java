@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.feige.v2.contracts.money.PaymentBizType;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
@@ -21,6 +22,11 @@ public interface PaymentQueryPort {
     /** 用户在该租户下的结算账户；不存在时抛 {@link ErrorCode#RESOURCE_NOT_FOUND}，不得静默返回 null。 */
     PublicId settlementAccountOf(long tenantId, PublicId userId);
 
+    /**
+     * @param bizType 支付的业务归属（V23 起随 {@code biz_type} 列写入，事件消费据此路由到二手/跑腿）。
+     *                允许为 null：V23 之前的历史行或未来新增的未知类型按 null 呈现，
+     *                消费方必须显式处理 default 分支，而不是让复核路径炸掉。
+     */
     record PaymentFacts(
             PublicId paymentId,
             PublicId orderId,
@@ -29,7 +35,8 @@ public interface PaymentQueryPort {
             PublicId payerAccountId,
             PublicId holdingAccountId,
             Instant succeededAt,
-            String channelReference) {
+            String channelReference,
+            PaymentBizType bizType) {
 
         public PaymentFacts {
             paymentId = Objects.requireNonNull(paymentId, "paymentId");

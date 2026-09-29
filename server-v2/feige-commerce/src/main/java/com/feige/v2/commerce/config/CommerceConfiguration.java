@@ -4,6 +4,9 @@ import java.time.Duration;
 import java.util.Objects;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.ErrandEvidenceService;
+import com.feige.v2.commerce.application.ErrandLocationService;
+import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.application.RiderApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
@@ -91,14 +94,26 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.reservations(), ports.settlements(), ports.payments(), ports.notifications(),
                 ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy,
                 unitOfWork);
+        ErrandEvidenceService evidenceService = new ErrandEvidenceService(ports.errandOrders(),
+                ports.errandEvidence(), ports.errandEvidenceMedia(), ports.idempotency(), ports.identifiers(),
+                ports.time(), unitOfWork);
+        ErrandLocationService locationService = new ErrandLocationService(ports.errandOrders(),
+                ports.errandLocations(), ports.idempotency(), ports.time(), unitOfWork,
+                ErrandLocationService.LocationThresholds.defaults());
+        ErrandReceiptCodeService receiptCodes = new ErrandReceiptCodeService(ports.errandOrders(),
+                ports.errandReceiptCodes(), ports.receiptCodeCodec(), ports.idempotency(), ports.time(),
+                unitOfWork, ports.receiptDisplayCipher());
         ErrandApplicationService errands = new ErrandApplicationService(ports.errandOrders(),
                 ports.settlements(), ports.payments(), ports.riderEligibility(), ports.notifications(),
                 ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy,
-                unitOfWork);
+                unitOfWork, evidenceService, locationService, receiptCodes, ports.errandDisputes(),
+                ports.errandPhoneWindows());
         // 商品与骑手自助是"同一批事实的第二批入口"：商品发布要复用同一套幂等表与发号器，
         // 否则两条入口各自 claim 同一把 Idempotency-Key，重试就会造出两条在架商品/两次建档。
+        // 库存行初值也由发布落（ensureStock 幂等），否则预占侧缺行等同售罄，所有下单必失败。
         SecondhandListingApplicationService listings = new SecondhandListingApplicationService(
-                ports.secondhandListings(), ports.idempotency(), ports.identifiers(), ports.time());
+                ports.secondhandListings(), ports.reservations(), ports.idempotency(), ports.identifiers(),
+                ports.time());
         RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),
                 ports.riderEligibility(), ports.errandOrders(), ports.time(), riderTermsVersion);
         return new CommerceServices(trades, errands, listings, riders);
@@ -108,6 +123,14 @@ public record CommerceConfiguration(CommercePolicy policy) {
     public record PortBundle(SecondhandOrderRepository secondhandOrders,
                              SecondhandListingRepository secondhandListings,
                              ErrandOrderRepository errandOrders,
+                             com.feige.v2.commerce.port.ErrandEvidenceRepository errandEvidence,
+                             com.feige.v2.commerce.port.ErrandEvidenceMediaPort errandEvidenceMedia,
+                             com.feige.v2.commerce.port.ErrandLocationRepository errandLocations,
+                             com.feige.v2.commerce.port.ErrandReceiptCodeRepository errandReceiptCodes,
+                             com.feige.v2.commerce.port.ReceiptCodeCodec receiptCodeCodec,
+                             ErrandReceiptServiceCipher receiptDisplayCipher,
+                             com.feige.v2.commerce.port.ErrandDisputeRepository errandDisputes,
+                             com.feige.v2.commerce.port.ErrandPhoneWindowRepository errandPhoneWindows,
                              ReservationRepository reservations,
                              SettlementCommandPort settlements,
                              PaymentQueryPort payments,
@@ -121,10 +144,23 @@ public record CommerceConfiguration(CommercePolicy policy) {
                              OrderNumberGenerator identifiers,
                              TimeProvider time) {
 
+        /** 收货码展示密文端口的应用侧别名（实现由基础设施用 AesGcmCipher 提供）。 */
+        public interface ErrandReceiptServiceCipher extends
+                com.feige.v2.commerce.application.ErrandReceiptCodeService.DisplayCipher {
+        }
+
         public PortBundle {
             Objects.requireNonNull(secondhandOrders, "secondhandOrders");
             Objects.requireNonNull(secondhandListings, "secondhandListings");
             Objects.requireNonNull(errandOrders, "errandOrders");
+            Objects.requireNonNull(errandEvidence, "errandEvidence");
+            Objects.requireNonNull(errandEvidenceMedia, "errandEvidenceMedia");
+            Objects.requireNonNull(errandLocations, "errandLocations");
+            Objects.requireNonNull(errandReceiptCodes, "errandReceiptCodes");
+            Objects.requireNonNull(receiptCodeCodec, "receiptCodeCodec");
+            Objects.requireNonNull(receiptDisplayCipher, "receiptDisplayCipher");
+            Objects.requireNonNull(errandDisputes, "errandDisputes");
+            Objects.requireNonNull(errandPhoneWindows, "errandPhoneWindows");
             Objects.requireNonNull(reservations, "reservations");
             Objects.requireNonNull(settlements, "settlements");
             Objects.requireNonNull(payments, "payments");

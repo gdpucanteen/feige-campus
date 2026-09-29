@@ -74,7 +74,7 @@ public class V2ListingController {
     @ResponseStatus(HttpStatus.CREATED)
     public ListingView createListing(@RequestBody @Valid ListingCreateRequest body, HttpServletRequest request) {
         ActiveTenant actor = V2Requests.tenant(request);
-        IdempotencyKey key = requireIdempotencyKey(request);
+        IdempotencyKey key = requireIdempotencyKey(request, "发布二手商品");
         SecondhandListing published = listings.publish(actor, new SecondhandListingApplicationService.PublishListing(
                 actor.tenantId(), body.title(), body.description(), conditionOf(body.conditionLevel()),
                 moneyOf(body.priceAmountMinor(), body.currency()), body.category(), mediaIdsOf(body.mediaIds()),
@@ -124,6 +124,42 @@ public class V2ListingController {
 
     /** 契约 {@code SecondhandListingListResponse}（游标三件套），items 复用 {@link ListingView}。 */
     public record ListingPageView(List<ListingView> items, String nextCursor, boolean hasMore) {
+    }
+
+    /**
+     * 我发布的商品列表（契约 {@code GET /api/v2/secondhand/listings/mine}）。
+     *
+     * <p>卖家视角含终态（REMOVED/SOLD）："我发过的所有东西"是卖家自己的事实，管理在售与追溯
+     * 历史都需要全量；租户 + 卖家两个条件同时进 WHERE（都在领域侧），跨校与越权没有请求方可表达的参数。
+     */
+    @GetMapping("/mine")
+    public ListingPageView listMyListings(@RequestParam(required = false) String cursor,
+                                          @RequestParam(defaultValue = "20") int limit,
+                                          HttpServletRequest request) {
+        // 游标是资源 ID：拼错的游标 400，不让脏值透进领域深处炸成 500
+        if (cursor != null && !cursor.isBlank() && !PublicId.isValid(cursor)) {
+            throw ErrorCode.VALIDATION_FAILED.of("游标必须是合法的资源 ID");
+        }
+        CursorPage<SecondhandListing> page = listings.myListings(V2Requests.tenant(request),
+                new SecondhandListingApplicationService.ListingPage(blankToNull(cursor), limit));
+        return new ListingPageView(page.items().stream().map(this::viewOf).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 卖家下架自己的商品（契约 {@code POST /api/v2/secondhand/listings/{id}/remove}，200）。
+     *
+     * <p>幂等键必填：与发布同一口径，弱网重试不得变成一次"下架+复活"的竞态请求序列；
+     * 领域层显式拒绝重复下架（终态不可复活）→ 409，不是静默成功。他人商品 403；
+     * 管理员违规下架属于交易域管理面（强制审批引用），不经本端点。
+     */
+    @PostMapping("/{id}/remove")
+    public ListingView removeListing(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request, "下架二手商品");
+        SecondhandListing removed = listings.remove(actor, new SecondhandListingApplicationService.RemoveListing(
+                actor.tenantId(), requireId(id), null));
+        return viewOf(removed);
     }
 
     private static String blankToNull(String raw) {
@@ -191,10 +227,10 @@ public class V2ListingController {
     // ------------------------------------------------------------------ 私有
 
     /** 写操作的幂等键前置：缺席即 400，绝不允许 null 一路进到领域深处才炸成不可定位的 500。 */
-    private static IdempotencyKey requireIdempotencyKey(HttpServletRequest request) {
+    private static IdempotencyKey requireIdempotencyKey(HttpServletRequest request, String action) {
         IdempotencyKey key = V2Requests.idempotencyKey(request);
         if (key == null) {
-            throw ErrorCode.VALIDATION_FAILED.of("发布二手商品必须携带 Idempotency-Key 头");
+            throw ErrorCode.VALIDATION_FAILED.of(action + "必须携带 Idempotency-Key 头");
         }
         return key;
     }

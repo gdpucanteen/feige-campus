@@ -200,11 +200,11 @@ class V2AdminOrderControllerTest {
     }
 
     @Test
-    @DisplayName("POST /orders（ERRAND / FORCE_COMPLETE）：完成并投递骑手收入结算命令")
+    @DisplayName("POST /orders（ERRAND / FORCE_COMPLETE）：管理员人工完结并投递骑手收入结算命令")
     void completesErrandOrder() throws Exception {
         ErrandApplicationService.CompletionResult result = new ErrandApplicationService.CompletionResult(
                 errandOrder(), submission(Outcome.ACCEPTED));
-        when(errands.complete(any(), any())).thenReturn(result);
+        when(errands.adminComplete(any(), any())).thenReturn(result);
 
         mvc.perform(post("/api/v2/admin/orders")
                         .header("Authorization", "Bearer admin-token")
@@ -213,6 +213,14 @@ class V2AdminOrderControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("APPLIED"))
                 .andExpect(jsonPath("$.message").value("结算命令 ACCEPTED"));
+
+        ArgumentCaptor<ErrandApplicationService.AdminComplete> command =
+                ArgumentCaptor.forClass(ErrandApplicationService.AdminComplete.class);
+        org.mockito.Mockito.verify(errands).adminComplete(command.capture(), any());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().tenantId())
+                .isEqualTo(V2AdminEndpointHarness.TENANT_A);
+        org.assertj.core.api.Assertions.assertThat(command.getValue().orderId()).isEqualTo(ORDER_ID);
+        org.assertj.core.api.Assertions.assertThat(command.getValue().capabilityOk()).isTrue();
     }
 
     @Test
@@ -376,7 +384,8 @@ class V2AdminOrderControllerTest {
         ErrandOrder order = mock(ErrandOrder.class);
         when(order.orderId()).thenReturn(ORDER_ID);
         when(order.tenantId()).thenReturn(V2AdminEndpointHarness.TENANT_A);
-        when(order.status()).thenReturn(new ErrandOrder.Status(ErrandOrderState.DELIVERED, PaymentState.PAID,
+        when(order.status()).thenReturn(new ErrandOrder.Status(
+                ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION, PaymentState.PAID,
                 SettlementState.NOT_SETTLED));
         return order;
     }

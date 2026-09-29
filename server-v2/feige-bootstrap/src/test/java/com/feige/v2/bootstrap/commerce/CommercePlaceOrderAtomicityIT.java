@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.security.SecureRandom;
-import java.time.Duration;
 import java.util.Set;
 
 import org.jooq.SQLDialect;
@@ -23,14 +22,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
-import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
-import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
-import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
-import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
-import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -86,23 +77,8 @@ class CommercePlaceOrderAtomicityIT {
         var cipher = new AesGcmCipher(CIPHER_KEY);
         var unitOfWork = new JooqUnitOfWork(dsl);
         var configuration = CommerceConfiguration.productionDefaults(PublicId.random());
-        trades = configuration.compose(new CommerceConfiguration.PortBundle(
-                new JooqSecondhandOrderRepository(dsl, cipher),
-                new com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository(dsl, cipher),
-                new com.feige.v2.infrastructure.db.commerce.JooqErrandOrderRepository(dsl),
-                new JooqReservationRepository(dsl, time, Duration.ofMinutes(15)),
-                new JooqSettlementCommandQueue(dsl, time),
-                new JooqPaymentQuery(dsl),
-                new com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility(dsl, time, 10_000, 5),
-                new com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository(dsl),
-                new com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository(dsl),
-                new JooqCommerceNotifier(dsl, cipher),
-                new JooqIdempotentCommandRepository(dsl),
-                event -> {
-                },
-                new JooqStateMoveAudit(dsl),
-                new JooqOrderNumberAllocator(dsl, time),
-                time), unitOfWork).trades();
+        trades = configuration.compose(V4CommercePortBundles.full(dsl, cipher, time, event -> {
+        }), unitOfWork).trades();
     }
 
     private ActiveTenant actor(PublicId actorId) {

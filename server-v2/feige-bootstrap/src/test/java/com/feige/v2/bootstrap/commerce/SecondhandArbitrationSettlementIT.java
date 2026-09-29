@@ -49,19 +49,6 @@ import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
-import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
-import com.feige.v2.infrastructure.db.commerce.JooqErrandOrderRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
-import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
-import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility;
-import com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
-import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -117,14 +104,8 @@ class SecondhandArbitrationSettlementIT {
         TimeProvider time = TimeProvider.system();
         var cipher = new AesGcmCipher(CIPHER_KEY);
         trades = CommerceConfiguration.productionDefaults(PublicId.random()).compose(
-                new CommerceConfiguration.PortBundle(new JooqSecondhandOrderRepository(dsl, cipher),
-                        new JooqSecondhandListingRepository(dsl, cipher), new JooqErrandOrderRepository(dsl),
-                        new JooqReservationRepository(dsl, time, Duration.ofMinutes(15)),
-                        new JooqSettlementCommandQueue(dsl, time), new JooqPaymentQuery(dsl),
-                        new JooqRiderEligibility(dsl, time, 10_000, 5), new JooqRiderProfileRepository(dsl),
-                        new JooqRiderDocumentRepository(dsl), new JooqCommerceNotifier(dsl, cipher),
-                        new JooqIdempotentCommandRepository(dsl), event -> {
-                        }, new JooqStateMoveAudit(dsl), new JooqOrderNumberAllocator(dsl, time), time),
+                V4CommercePortBundles.full(dsl, cipher, time, event -> {
+                }),
                 new JooqUnitOfWork(dsl)).trades();
         // 租户级担保持有账户：生产由资金侧开户（JooqPaymentQuery#escrowAccountOf 要求每租户恰好一行），
         // 这里直接种一行，订单的 holding_account_id 指向它——种成卖家钱包会让"钱在平台手上"这个事实失真。

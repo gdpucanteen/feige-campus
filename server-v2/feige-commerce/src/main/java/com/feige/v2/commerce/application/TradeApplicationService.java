@@ -49,7 +49,8 @@ import com.feige.v2.kernel.tx.UnitOfWork;
  *       重放返回首次结果而不是二次执行；</li>
  *   <li>资金只通过 {@link SettlementCommandPort} 投递命令、只通过 {@link PaymentQueryPort} 复核事实，
  *       本类不存在任何"改余额"的代码路径；</li>
- *   <li>每次迁移都产出 {@link StateMove} 审计并与 CAS 更新、事件 Outbox 同事务（由适配器保证）；</li>
+ *   <li>每次迁移都产出 {@link StateMove} 审计并与 CAS 更新、事件 Outbox 同事务——全部写用例的
+ *       方法体整体包在 {@link UnitOfWork} 里（{@code *InTx} 私有方法），只有入参校验留在边界外；</li>
  *   <li>超时不起线程：只按游标返回待处理任务，由 platform 调度器逐条回调 {@link #applyTimeout}。</li>
  * </ul>
  */
@@ -347,6 +348,11 @@ public class TradeApplicationService {
 
     public SecondhandOrder ship(ShipOrder command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> shipInTx(command, actor));
+    }
+
+    /** 发货整链（CAS + 审计 + Outbox 事件 + 通知）一个工作单元。 */
+    private SecondhandOrder shipInTx(ShipOrder command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, "卖家发货", command.approvalRef());
         SecondhandOrder shipped = order.markShipped(new SecondhandOrder.ShipmentProof(command.carrierCode(),
@@ -361,6 +367,11 @@ public class TradeApplicationService {
     /** 买家确认收货；管理员强制确认走同一入口，但必须带审批引用。 */
     public SecondhandOrder confirmReceipt(ConfirmReceipt command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> confirmReceiptInTx(command, actor));
+    }
+
+    /** 确认收货整链（CAS + 审计 + Outbox 事件 + 通知）一个工作单元。 */
+    private SecondhandOrder confirmReceiptInTx(ConfirmReceipt command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "买家确认收货"),
                 command.approvalRef());
@@ -375,6 +386,11 @@ public class TradeApplicationService {
 
     public SecondhandOrder returnGoods(ReturnGoods command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> returnGoodsInTx(command, actor));
+    }
+
+    /** 退货登记整链（CAS + 审计）一个工作单元。 */
+    private SecondhandOrder returnGoodsInTx(ReturnGoods command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, "卖家确认收到退货", command.approvalRef());
         SecondhandOrder returned = order.markReturned(supervision, order.orderState(), order.version());
@@ -386,6 +402,11 @@ public class TradeApplicationService {
 
     public SecondhandOrder requestRefund(RequestRefund command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> requestRefundInTx(command, actor));
+    }
+
+    /** 退款申请整链（CAS + 审计 + 通知）一个工作单元。 */
+    private SecondhandOrder requestRefundInTx(RequestRefund command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "买家申请退款"),
                 command.approvalRef());
@@ -403,6 +424,11 @@ public class TradeApplicationService {
      */
     public SettlementSubmission approveRefund(ApproveRefund command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> approveRefundInTx(command, actor));
+    }
+
+    /** 退款审核整链（CAS + 审计 + 命令投递 + Outbox 事件 + 通知）一个工作单元。 */
+    private SettlementSubmission approveRefundInTx(ApproveRefund command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Instant now = time.now();
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "退款审核通过"),
@@ -421,6 +447,11 @@ public class TradeApplicationService {
     public SecondhandOrder confirmRefund(RefundReceipt receipt) {
         Objects.requireNonNull(receipt, "receipt");
         Invariant.requireText(receipt.messageId(), ErrorCode.VALIDATION_FAILED, "退款回执缺少 messageId");
+        return unitOfWork.inTransaction(() -> confirmRefundInTx(receipt));
+    }
+
+    /** 退款回执整链（幂等占有 + CAS + 审计 + Outbox 事件 + 通知）一个工作单元。 */
+    private SecondhandOrder confirmRefundInTx(RefundReceipt receipt) {
         SecondhandOrder order = load(receipt.tenantId(), receipt.orderId());
         if (order.paymentState() != PaymentState.REFUND_REQUESTED) {
             return order;
@@ -450,6 +481,11 @@ public class TradeApplicationService {
 
     public SecondhandOrder fileArbitration(FileArbitration command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> fileArbitrationInTx(command, actor));
+    }
+
+    /** 立案整链（仲裁案密文 upsert + CAS + 审计 + 通知）一个工作单元。 */
+    private SecondhandOrder fileArbitrationInTx(FileArbitration command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Instant now = time.now();
         Supervision supervision = supervisionFor(actor, "发起仲裁", null);
@@ -463,6 +499,11 @@ public class TradeApplicationService {
 
     public SecondhandOrder submitArbitrationEvidence(SubmitArbitrationEvidence command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> submitArbitrationEvidenceInTx(command, actor));
+    }
+
+    /** 举证整链（仲裁案密文 upsert + CAS + 审计）一个工作单元。 */
+    private SecondhandOrder submitArbitrationEvidenceInTx(SubmitArbitrationEvidence command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         ArbitrationCase target = requireCase(order, command.caseId());
         Instant now = time.now();
@@ -478,6 +519,11 @@ public class TradeApplicationService {
     public SecondhandOrder ruleArbitration(RuleArbitration command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         Invariant.check(actor.role().administrative(), ErrorCode.ACCESS_DENIED, "仲裁裁决需要管理员身份");
+        return unitOfWork.inTransaction(() -> ruleArbitrationInTx(command, actor));
+    }
+
+    /** 裁决整链（仲裁案密文 upsert + CAS + 审计 + 双方通知）一个工作单元。 */
+    private SecondhandOrder ruleArbitrationInTx(RuleArbitration command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision arbitrator = new Supervision(actor.actorId(), actor.role(),
                 reason(command.reason(), "仲裁裁决"), requireApproval(command.approvalRef()), time.now());
@@ -492,6 +538,11 @@ public class TradeApplicationService {
     public Optional<SettlementSubmission> executeArbitration(ExecuteArbitration command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         Invariant.check(actor.role().administrative(), ErrorCode.ACCESS_DENIED, "执行仲裁裁决需要管理员身份");
+        return unitOfWork.inTransaction(() -> executeArbitrationInTx(command, actor));
+    }
+
+    /** 执行裁决整链（CAS + 审计 + 双方通知 + 退款命令投递）一个工作单元。 */
+    private Optional<SettlementSubmission> executeArbitrationInTx(ExecuteArbitration command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         ArbitrationCase target = requireCase(order, command.caseId());
         Money ruledAmount = target.refundAmount() == null ? Money.ZERO_CNY : target.refundAmount();
@@ -551,6 +602,11 @@ public class TradeApplicationService {
 
     public SecondhandOrder cancel(CancelOrder command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> cancelInTx(command, actor));
+    }
+
+    /** 取消整链（CAS + 审计 + 库存归还 + 在途退款命令投递）一个工作单元。 */
+    private SecondhandOrder cancelInTx(CancelOrder command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "取消订单"), command.approvalRef());
         SecondhandOrder cancelled = order.cancel(order.cancelsIntoRefund() ? identifiers.nextPublicId() : null,
@@ -563,6 +619,11 @@ public class TradeApplicationService {
 
     public SecondhandOrder close(CloseOrder command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> closeInTx(command, actor));
+    }
+
+    /** 关闭整链（CAS + 审计 + 库存归还）一个工作单元。 */
+    private SecondhandOrder closeInTx(CloseOrder command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "关闭未成交订单"),
                 command.approvalRef());
@@ -575,6 +636,11 @@ public class TradeApplicationService {
     /** 卖家降价：改价事实单独产出，供降价提醒与后续争议追溯。 */
     public RepriceResult reprice(Reprice command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
+        return unitOfWork.inTransaction(() -> repriceInTx(command, actor));
+    }
+
+    /** 改价整链（CAS + 审计 + 降价通知）一个工作单元。 */
+    private RepriceResult repriceInTx(Reprice command, ActiveTenant actor) {
         SecondhandOrder order = load(command.tenantId(), command.orderId());
         Instant now = time.now();
         Supervision supervision = supervisionFor(actor, "卖家降价", null);
@@ -616,6 +682,14 @@ public class TradeApplicationService {
     /** 单个超时任务的处理入口；条件已不满足（被人工推进）时返回空，调度器据此跳过。 */
     public Optional<SecondhandOrder> applyTimeout(TimeoutTask task, String traceId) {
         Objects.requireNonNull(task, "task");
+        return unitOfWork.inTransaction(() -> applyTimeoutInTx(task, traceId));
+    }
+
+    /**
+     * 超时处理整链（条件复核 + CAS + 审计 + 库存/退款/放款侧写）一个工作单元：
+     * 人工推进过则干净跳过，绝不把调度器的迟到处理覆盖到新状态上。
+     */
+    private Optional<SecondhandOrder> applyTimeoutInTx(TimeoutTask task, String traceId) {
         SecondhandOrder order = load(task.tenantId(), task.orderId());
         Supervision system = Supervision.bySystem(policy.systemOperatorId(),
                 "timeout:" + task.kind().name(), task.kind().name() + ":" + order.orderId().value(), time.now());

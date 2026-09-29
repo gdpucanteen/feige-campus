@@ -17,6 +17,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
@@ -36,11 +39,12 @@ import static org.jooq.impl.DSL.name;
  * {@link JooqErrandOrderRepository} 的 SQL 与映射断言。
  *
  * <p>重点：并发抢单的 CAS 谓词（两个骑手同时 UPDATE，只有一个能命中）、
- * {@code rider_id IS NULL} 的无人接单扫描、以及聚合里没有的 V1 列（service_type）写常量。
+ * {@code rider_id IS NULL} 的无人接单扫描、V4 履约快照列随 insert 整组落库、
+ * 以及聚合里没有的 V1 列（service_type）写常量。
  */
 class JooqErrandOrderRepositoryTest {
 
-    /** 与仓储投影一致的显式列清单。 */
+    /** 与仓储投影一致的显式列清单（V4：33 基础列 + 25 履约列 + 8 完成事实列 = 66）。 */
     private static final Field<?>[] ROW = {
             field(name("id"), byte[].class),
             field(name("tenant_id"), Long.class),
@@ -74,18 +78,57 @@ class JooqErrandOrderRepositoryTest {
             field(name("created_at"), LocalDateTime.class),
             field(name("updated_at"), LocalDateTime.class),
             field(name("version"), Long.class),
-            field(name("pending_refund_ticket"), byte[].class)};
+            field(name("pending_refund_ticket"), byte[].class),
+            field(name("policy_version"), Integer.class),
+            field(name("pickup_evidence_req"), String.class),
+            field(name("pickup_evidence_min"), Integer.class),
+            field(name("pickup_evidence_max"), Integer.class),
+            field(name("delivery_evidence_req"), String.class),
+            field(name("delivery_evidence_min"), Integer.class),
+            field(name("delivery_evidence_max"), Integer.class),
+            field(name("phone_visible_minutes"), Integer.class),
+            field(name("auto_complete_hours"), Integer.class),
+            field(name("receipt_code_max_attempts"), Integer.class),
+            field(name("evidence_retention_days"), Integer.class),
+            field(name("post_sale_window_days"), Integer.class),
+            field(name("risk_exempt"), Boolean.class),
+            field(name("auto_complete_deadline_at"), LocalDateTime.class),
+            field(name("auto_completion_block_reason"), String.class),
+            field(name("risk_level"), String.class),
+            field(name("close_kind"), String.class),
+            field(name("completion_method"), String.class),
+            field(name("completion_backfilled"), Boolean.class),
+            field(name("dispute_status"), String.class),
+            field(name("dispute_kind"), String.class),
+            field(name("dispute_opened_at"), LocalDateTime.class),
+            field(name("dispute_opened_by"), byte[].class),
+            field(name("dispute_category"), String.class),
+            field(name("dispute_resolved_at"), LocalDateTime.class),
+            field(name("fact_method"), String.class),
+            field(name("fact_operator_id"), byte[].class),
+            field(name("fact_operator_kind"), String.class),
+            field(name("fact_completed_at"), LocalDateTime.class),
+            field(name("fact_order_version"), Long.class),
+            field(name("fact_evidence_summary"), String.class),
+            field(name("fact_job_id"), String.class),
+            field(name("fact_backfilled"), Boolean.class)};
 
     private static final byte[] KEY_32 = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
     private static final PublicId CAMPUS = PublicId.random();
 
+    /** 与状态机测试同参数的合法 V4 策略快照。 */
+    private static final ErrandFulfillmentPolicy V4_POLICY = new ErrandFulfillmentPolicy(1,
+            new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
+            new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
+            30, 48, 5, 180, 7, false);
+
     private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
     private final JooqErrandOrderRepository repository = new JooqErrandOrderRepository(db.dsl());
 
     @Test
-    @DisplayName("insert 绑定开单事实：订单号/校园/服务窗/取送点，service_type 写 OTHER，version=1")
+    @DisplayName("insert 绑定开单事实：订单号/校园/服务窗/取送点 + V4 策略快照，service_type 写 OTHER，version=1")
     void insertBindsEveryAggregateFact() {
         ErrandOrder order = newOrder(PublicId.random());
 
@@ -94,9 +137,10 @@ class JooqErrandOrderRepositoryTest {
         String sql = db.lastSql().toLowerCase(Locale.ROOT);
         assertThat(sql).startsWith("insert into `errand_order`");
         assertThat(sql).contains("`order_no`").contains("`campus_id`").contains("`service_window_start`")
-                .contains("`deliver_to_point`").contains("`rider_debit_minor`");
+                .contains("`deliver_to_point`").contains("`rider_debit_minor`")
+                .contains("`policy_version`").contains("`auto_complete_hours`");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(34);
+        assertThat(bindings).hasSize(56);
         assertThat(bindings[1]).isEqualTo(1001L);
         assertThat(bindings[2]).isEqualTo("ER-1001-20260919-00000001");
         assertThat(bindings[5]).isEqualTo(UuidBytes.toBytes(CAMPUS.uuid()));
@@ -104,12 +148,19 @@ class JooqErrandOrderRepositoryTest {
         assertThat(bindings[7]).isEqualTo(800);
         assertThat(bindings[12]).isEqualTo("OTHER");
         assertThat(bindings[13]).isEqualTo(300L);
-        assertThat(bindings[21]).isEqualTo("CREATED");
+        assertThat(bindings[21]).isEqualTo("UNPAID");
         assertThat(bindings[22]).isEqualTo("UNPAID");
         assertThat(bindings[23]).isEqualTo("NOT_SETTLED");
         assertThat((byte[]) bindings[32]).as("开单没有在途退款命令，工单列必须留 NULL 而不是零值字节")
                 .isNull();
         assertThat(bindings[33]).isEqualTo(1L);
+        assertThat(bindings[34]).isEqualTo(1);
+        assertThat(bindings[35]).isEqualTo("REQUIRED");
+        assertThat(bindings[42]).isEqualTo(48);
+        assertThat(bindings[46]).isEqualTo(false);
+        assertThat(bindings[49]).isEqualTo("LOW");
+        assertThat(bindings[50]).as("非取消态不带关闭原因").isNull();
+        assertThat(bindings[51]).isEqualTo("NONE");
     }
 
     @Test
@@ -130,6 +181,7 @@ class JooqErrandOrderRepositoryTest {
         PublicId riderId = PublicId.random();
         ErrandOrder accepted = paid.accept(new ErrandOrder.RiderAcceptance(riderId, T0.plusSeconds(90)),
                 eligibility(paid, riderId),
+                consent(T0.plusSeconds(90)),
                 Supervision.byParty(riderId, ActorRole.STUDENT, "抢单", T0.plusSeconds(90)),
                 ErrandOrderState.PAID, paid.version());
         db.enqueueUpdateCount(1);
@@ -140,16 +192,16 @@ class JooqErrandOrderRepositoryTest {
                 .contains("`accepted_at` = ?");
         assertThat(db.wherePart()).contains("`id` = ?").contains("`order_state` = ?").contains("`version` = ?");
         Object[] bindings = db.lastBindings();
-        assertThat(bindings).hasSize(22);
+        assertThat(bindings).hasSize(34);
         assertThat((byte[]) bindings[0]).isEqualTo(UuidBytes.toBytes(riderId.uuid()));
         assertThat(bindings[7]).isEqualTo("ACCEPTED");
         assertThat(bindings[11]).isEqualTo(LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC));
         assertThat((byte[]) bindings[16]).as("CAS 必须把在途退款工单整列重写，否则重启后在途事实丢失")
                 .isNull();
         assertThat(bindings[18]).isEqualTo(3L);
-        assertThat((byte[]) bindings[19]).isEqualTo(UuidBytes.toBytes(paid.orderId().uuid()));
-        assertThat(bindings[20]).isEqualTo("PAID");
-        assertThat(bindings[21]).isEqualTo(paid.version());
+        assertThat((byte[]) bindings[31]).isEqualTo(UuidBytes.toBytes(paid.orderId().uuid()));
+        assertThat(bindings[32]).isEqualTo("PAID");
+        assertThat(bindings[33]).isEqualTo(paid.version());
 
         db.enqueueUpdateCount(0);
         assertThat(repository.compareAndSet(accepted, ErrandOrderState.PAID, paid.version()))
@@ -158,7 +210,7 @@ class JooqErrandOrderRepositoryTest {
     }
 
     @Test
-    @DisplayName("findById 还原接单态聚合：骑手、金额账户与三轴状态都要对得上")
+    @DisplayName("findById 还原接单态聚合：骑手、金额账户、三轴状态与 V4 履约快照都要对得上")
     void findByIdMapsRowBack() {
         PublicId orderId = PublicId.random();
         PublicId riderId = PublicId.random();
@@ -177,6 +229,11 @@ class JooqErrandOrderRepositoryTest {
         assertThat(loaded.acceptedAt()).isEqualTo(T0.plusSeconds(90));
         assertThat(loaded.riderEarning()).isNull();
         assertThat(loaded.refundable()).isEqualTo(Money.ofCnyMinor(300));
+        // V4 策略快照整组读回
+        assertThat(loaded.policy()).isEqualTo(V4_POLICY);
+        assertThat(loaded.blockReason()).isEqualTo(com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason.NONE);
+        assertThat(loaded.riskLevel()).isEqualTo(com.feige.v2.commerce.domain.errand.ErrandRiskLevel.LOW);
+        assertThat(loaded.dispute().status()).isEqualTo(com.feige.v2.commerce.domain.errand.ErrandDisputeStatus.NONE);
     }
 
     @Test
@@ -188,7 +245,8 @@ class JooqErrandOrderRepositoryTest {
         row[20] = "CANCELLED";                                // order_state
         row[21] = "REFUND_REQUESTED";                         // payment_state（工单只在这个态下合法）
         row[28] = LocalDateTime.ofInstant(T0.plusSeconds(100), ZoneOffset.UTC);  // cancelled_at（终止态必填）
-        row[32] = UuidBytes.toBytes(ticket.uuid());           // pending_refund_ticket（投影最后一列）
+        row[32] = UuidBytes.toBytes(ticket.uuid());           // pending_refund_ticket（投影最后一列基础段）
+        row[49] = "USER_CANCEL";                              // close_kind（取消态必填）
         db.enqueueRows(ROW, row);
 
         ErrandOrder loaded = repository.findById(orderId).orElseThrow();
@@ -270,21 +328,24 @@ class JooqErrandOrderRepositoryTest {
     }
 
     @Test
-    @DisplayName("其余扫描各自锁定自己的谓词：未付款、已送达待完成、已完成未入账")
+    @DisplayName("其余扫描各自锁定自己的谓词：未付款、送达待确认到期、完成未入账（V4 三完成态）")
     void otherScansLockTheirOwnPredicates() {
         repository.findAwaitingPaymentBefore(T0, null, 5);
         assertThat(db.wherePart()).contains("`order_state` = ?").contains("`created_at` <= ?");
-        assertThat(Arrays.asList(db.lastBindings())).contains("CREATED");
+        assertThat(Arrays.asList(db.lastBindings())).contains("UNPAID");
 
-        repository.findDeliveredBefore(T0, null, 5);
-        assertThat(db.wherePart()).contains("`order_state` = ?").contains("`delivered_at` is not null")
-                .contains("`delivered_at` <= ?");
-        assertThat(Arrays.asList(db.lastBindings())).contains("DELIVERED");
+        repository.findAwaitingConfirmationBefore(T0, null, 5);
+        assertThat(db.wherePart()).contains("`order_state` = ?")
+                .contains("`auto_complete_deadline_at` is not null")
+                .contains("`auto_complete_deadline_at` <= ?");
+        assertThat(Arrays.asList(db.lastBindings()))
+                .contains("DELIVERED_AWAITING_CONFIRMATION");
 
         repository.findAwaitingSettlementBefore(T0, null, 5);
-        assertThat(db.wherePart()).contains("`order_state` = ?").contains("`settlement_state` <> ?")
+        assertThat(db.wherePart()).contains("`order_state` in").contains("`settlement_state` <> ?")
                 .contains("`completed_at` <= ?");
-        assertThat(Arrays.asList(db.lastBindings())).contains("COMPLETED", "SETTLED");
+        assertThat(Arrays.asList(db.lastBindings())).contains(
+                "COMPLETED_MANUAL", "COMPLETED_AUTO", "COMPLETED_ADMIN", "SETTLED");
     }
 
     // ------------------------------------------------------------------ 造数
@@ -292,7 +353,7 @@ class JooqErrandOrderRepositoryTest {
     private static ErrandOrder newOrder(PublicId orderId) {
         return ErrandOrder.open(new ErrandOrder.NewErrandOrder(orderId, 1001L, "ER-1001-20260919-00000001",
                 PublicId.random(), CAMPUS, 1, 800, T0, T0.plusSeconds(7200), "东门菜鸟驿站", "17 号楼 502",
-                Money.ofCnyMinor(300), T0));
+                Money.ofCnyMinor(300), V4_POLICY, T0));
     }
 
     private static ErrandOrder paidOrder() {
@@ -301,7 +362,11 @@ class JooqErrandOrderRepositoryTest {
                 T0.plusSeconds(60));
         return created.confirmPayment(new ErrandOrder.PaymentConfirmation(PublicId.random(),
                 Money.ofCnyMinor(300), PublicId.random(), PublicId.random(), T0.plusSeconds(60)), channel,
-                ErrandOrderState.CREATED, created.version());
+                ErrandOrderState.UNPAID, created.version());
+    }
+
+    private static ErrandOrder.LocationConsent consent(Instant at) {
+        return new ErrandOrder.LocationConsent(1, "rider-terms-2026-09", at, 30.6586D, 104.0634D, 20, at);
     }
 
     private static RiderEligibility eligibility(ErrandOrder order, PublicId riderId) {
@@ -311,31 +376,112 @@ class JooqErrandOrderRepositoryTest {
     }
 
     private static Object[] acceptedRow(PublicId orderId, PublicId riderId, PublicId payer, PublicId holding) {
-        return new Object[] {UuidBytes.toBytes(orderId.uuid()), 1001L, "ER-1001-20260919-00000001",
-                UuidBytes.toBytes(PublicId.random().uuid()), UuidBytes.toBytes(riderId.uuid()),
-                UuidBytes.toBytes(CAMPUS.uuid()), 1, 800,
-                UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(7200), ZoneOffset.UTC),
-                "东门菜鸟驿站", "17 号楼 502", 300L, "CNY", 300L, 0L,
-                UuidBytes.toBytes(payer.uuid()), UuidBytes.toBytes(holding.uuid()),
-                null, null,
-                "ACCEPTED", "PAID", "NOT_SETTLED",
-                LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC),
-                LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC),
-                null, null, null, null,
-                UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC), 3L, null};
+        Object[] row = new Object[ROW.length];
+        row[0] = UuidBytes.toBytes(orderId.uuid());
+        row[1] = 1001L;
+        row[2] = "ER-1001-20260919-00000001";
+        row[3] = UuidBytes.toBytes(PublicId.random().uuid());
+        row[4] = UuidBytes.toBytes(riderId.uuid());
+        row[5] = UuidBytes.toBytes(CAMPUS.uuid());
+        row[6] = 1;
+        row[7] = 800;
+        row[8] = UTC_T0;
+        row[9] = LocalDateTime.ofInstant(T0.plusSeconds(7200), ZoneOffset.UTC);
+        row[10] = "东门菜鸟驿站";
+        row[11] = "17 号楼 502";
+        row[12] = 300L;
+        row[13] = "CNY";
+        row[14] = 300L;
+        row[15] = 0L;
+        row[16] = UuidBytes.toBytes(payer.uuid());
+        row[17] = UuidBytes.toBytes(holding.uuid());
+        row[18] = null;
+        row[19] = null;
+        row[20] = "ACCEPTED";
+        row[21] = "PAID";
+        row[22] = "NOT_SETTLED";
+        row[23] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
+        row[24] = LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC);
+        row[25] = null;
+        row[26] = null;
+        row[27] = null;
+        row[28] = null;
+        row[29] = UTC_T0;
+        row[30] = LocalDateTime.ofInstant(T0.plusSeconds(90), ZoneOffset.UTC);
+        row[31] = 3L;
+        row[32] = null;
+        fillV4Defaults(row);
+        return row;
     }
 
     private static Object[] paidUnacceptedRow(PublicId orderId) {
-        return new Object[] {UuidBytes.toBytes(orderId.uuid()), 1001L, "ER-1001-" + orderId.value().substring(0, 8),
-                UuidBytes.toBytes(PublicId.random().uuid()), null,
-                UuidBytes.toBytes(CAMPUS.uuid()), 1, 800,
-                UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(7200), ZoneOffset.UTC),
-                "东门菜鸟驿站", "17 号楼 502", 300L, "CNY", 300L, 0L,
-                UuidBytes.toBytes(PublicId.random().uuid()), UuidBytes.toBytes(PublicId.random().uuid()),
-                null, null,
-                "PAID", "PAID", "NOT_SETTLED",
-                LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC),
-                null, null, null, null, null,
-                UTC_T0, LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC), 2L, null};
+        Object[] row = new Object[ROW.length];
+        row[0] = UuidBytes.toBytes(orderId.uuid());
+        row[1] = 1001L;
+        row[2] = "ER-1001-" + orderId.value().substring(0, 8);
+        row[3] = UuidBytes.toBytes(PublicId.random().uuid());
+        row[4] = null;
+        row[5] = UuidBytes.toBytes(CAMPUS.uuid());
+        row[6] = 1;
+        row[7] = 800;
+        row[8] = UTC_T0;
+        row[9] = LocalDateTime.ofInstant(T0.plusSeconds(7200), ZoneOffset.UTC);
+        row[10] = "东门菜鸟驿站";
+        row[11] = "17 号楼 502";
+        row[12] = 300L;
+        row[13] = "CNY";
+        row[14] = 300L;
+        row[15] = 0L;
+        row[16] = UuidBytes.toBytes(PublicId.random().uuid());
+        row[17] = UuidBytes.toBytes(PublicId.random().uuid());
+        row[18] = null;
+        row[19] = null;
+        row[20] = "PAID";
+        row[21] = "PAID";
+        row[22] = "NOT_SETTLED";
+        row[23] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
+        row[24] = null;
+        row[25] = null;
+        row[26] = null;
+        row[27] = null;
+        row[28] = null;
+        row[29] = UTC_T0;
+        row[30] = LocalDateTime.ofInstant(T0.plusSeconds(60), ZoneOffset.UTC);
+        row[31] = 2L;
+        row[32] = null;
+        fillV4Defaults(row);
+        return row;
+    }
+
+    /** V4 履约列的缺省形状：策略快照 + 无完成事实 + 无争议。 */
+    private static void fillV4Defaults(Object[] row) {
+        row[33] = V4_POLICY.policyVersion();
+        row[34] = "REQUIRED";
+        row[35] = 1;
+        row[36] = 3;
+        row[37] = "REQUIRED";
+        row[38] = 1;
+        row[39] = 3;
+        row[40] = 30;
+        row[41] = 48;
+        row[42] = 5;
+        row[43] = 180;
+        row[44] = 7;
+        row[45] = false;
+        row[46] = null;
+        row[47] = "NONE";
+        row[48] = "LOW";
+        row[49] = null;
+        row[50] = null;
+        row[51] = false;
+        row[52] = "NONE";
+        row[53] = null;
+        row[54] = null;
+        row[55] = null;
+        row[56] = null;
+        row[57] = null;
+        for (int index = 58; index < ROW.length; index++) {
+            row[index] = null;
+        }
     }
 }

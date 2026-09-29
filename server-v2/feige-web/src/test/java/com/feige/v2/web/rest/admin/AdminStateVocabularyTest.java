@@ -65,11 +65,14 @@ class AdminStateVocabularyTest {
         Set<String> union = new LinkedHashSet<>(names(TradeOrderState.values()));
         union.addAll(names(ErrandOrderState.values()));
         assertThat(AdminStateVocabulary.ORDER_STATE).containsExactlyInAnyOrderElementsOf(union);
-        // 两台共有 CREATED/PAID/COMPLETED/CANCELLED 四格：值域里出现两次就是清单没去重，
-        // 那会把同一个状态在下拉里摆两遍，也会让契约枚举与这份清单对不上。
-        assertThat(union).as("并集已去重（7 + 8 − 4 个共有态）").hasSize(11);
-        // 只有跑腿有的四格：最容易在"照二手抄清单"时被漏掉
-        assertThat(AdminStateVocabulary.ORDER_STATE).contains("ACCEPTED", "PICKED_UP", "DELIVERED", "EXPIRED");
+        // V4 起两台只有 PAID/CANCELLED 两格同名（跑腿 CREATED→UNPAID、COMPLETED 拆三、
+        // DELIVERED→DELIVERED_AWAITING_CONFIRMATION、EXPIRED 折叠进 CANCELLED）：
+        // 值域里出现两次就是清单没去重，也会让契约枚举与这份清单对不上。
+        assertThat(union).as("并集已去重（7 + 11 − 2 个共有态）").hasSize(16);
+        // 只有跑腿有的格：最容易在"照二手抄清单"时被漏掉
+        assertThat(AdminStateVocabulary.ORDER_STATE).contains("UNPAID", "ACCEPTED", "PICKED_UP",
+                "DELIVERED_AWAITING_CONFIRMATION", "COMPLETED_MANUAL", "COMPLETED_AUTO", "COMPLETED_ADMIN",
+                "DISPUTED", "POST_COMPLETION_DISPUTE");
         // 只有二手有的三格
         assertThat(AdminStateVocabulary.ORDER_STATE).contains("RESERVED", "SHIPPED", "CLOSED");
     }

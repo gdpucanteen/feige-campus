@@ -7,6 +7,7 @@ import java.util.Objects;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService.CancelOrder;
 import com.feige.v2.commerce.application.TradeApplicationService.ConfirmReceipt;
 import com.feige.v2.commerce.application.TradeApplicationService.FileArbitration;
 import com.feige.v2.commerce.application.TradeApplicationService.ListOrders;
@@ -230,6 +231,32 @@ public class V2SecondhandOrderController {
         SecondhandOrder received = trades.confirmReceipt(new ConfirmReceipt(actor.tenantId(), requireId(id), null,
                 null, TraceIdFilter.of(request)), actor);
         return viewOf(received);
+    }
+
+    /**
+     * 买家取消未支付订单（契约 {@code POST /api/v2/secondhand/orders/{id}/cancel}）。
+     *
+     * <p>仅限<b>本人买家</b>且未支付（{@code awaitingPayment} 含 CREATED/RESERVED 语义）：
+     * 已支付订单的退出路径是退款流程，对它调用取消一律 409，绝不顺手生成退款工单；
+     * 卖家与管理员没有本端点（管理员强制取消走 {@code /admin/orders#FORCE_CANCEL}）。
+     * 读-检-取消之间被并发支付的竞态由取消的期望态 CAS 收口：迁移失败对外是 409。
+     * 取消在同一工作单元内释放库存预占，未付款订单不再无限期占住商品。
+     */
+    @PostMapping("/{id}/cancel")
+    public SecondhandOrderView cancelSecondhandOrder(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant actor = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        PublicId orderId = requireId(id);
+        SecondhandOrder order = trades.findForActor(actor, orderId);
+        if (!order.buyerId().equals(actor.actorId())) {
+            throw ErrorCode.ACCESS_DENIED.of("只有买家能取消订单");
+        }
+        if (!order.orderState().awaitingPayment()) {
+            throw ErrorCode.CONFLICT.of("已支付订单不能取消，请走退款流程: " + order.orderState());
+        }
+        SecondhandOrder cancelled = trades.cancel(new CancelOrder(actor.tenantId(), orderId, null,
+                "买家取消未支付订单", TraceIdFilter.of(request)), actor);
+        return viewOf(cancelled);
     }
 
     /**

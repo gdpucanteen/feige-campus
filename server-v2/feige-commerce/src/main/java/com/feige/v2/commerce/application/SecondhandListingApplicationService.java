@@ -9,6 +9,7 @@ import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
+import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
@@ -44,17 +45,26 @@ public class SecondhandListingApplicationService {
 
     static final String ACTION_PUBLISH = "secondhand.listing-publish";
 
+    /**
+     * V2 单件模型：一张商品只有一个可售件（下单数量固定 1，见订单控制器），发布即落
+     * {@code available=1} 的库存行——缺行在预占侧与"库存不足"同义，发布不落初值等于全部订单必失败。
+     */
+    private static final int SINGLE_UNIT_STOCK = 1;
+
     private static final int MAX_PUBLIC_PAGE_SIZE = 100;
 
     private final SecondhandListingRepository listings;
+    private final ReservationRepository reservations;
     private final IdempotentCommandRepository idempotency;
     private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
 
     public SecondhandListingApplicationService(SecondhandListingRepository listings,
+                                               ReservationRepository reservations,
                                                IdempotentCommandRepository idempotency,
                                                OrderNumberGenerator identifiers, TimeProvider time) {
         this.listings = Objects.requireNonNull(listings, "listings");
+        this.reservations = Objects.requireNonNull(reservations, "reservations");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.time = Objects.requireNonNull(time, "time");
@@ -111,6 +121,8 @@ public class SecondhandListingApplicationService {
                 // 他校的同一幂等键不算重放，也不能把对方商品的存在性透出去：判不存在，而不是 403。
                 throw notFound(existing.get().resultId());
             }
+            // 重放路径同样补种库存行：历史数据里"有商品无库存行"的断链由发布重放自愈。
+            reservations.ensureStock(existing.get().resultId(), actor.tenantId(), SINGLE_UNIT_STOCK);
             return load(existing.get().resultId(), actor.tenantId());
         }
         PublicId listingId = identifiers.nextPublicId();
@@ -126,9 +138,11 @@ public class SecondhandListingApplicationService {
         if (!listings.insert(published)) {
             // 主键撞车只可能是同一次发布被另一个实例抢先落库（ID 由幂等记录预生成），直接返回既有事实。
             SecondhandListing concurrent = load(published.listingId(), command.tenantId());
+            reservations.ensureStock(concurrent.listingId(), command.tenantId(), SINGLE_UNIT_STOCK);
             idempotency.complete(scopedKey, concurrent.listingId(), time.now());
             return concurrent;
         }
+        reservations.ensureStock(published.listingId(), command.tenantId(), SINGLE_UNIT_STOCK);
         idempotency.complete(scopedKey, published.listingId(), time.now());
         return published;
     }

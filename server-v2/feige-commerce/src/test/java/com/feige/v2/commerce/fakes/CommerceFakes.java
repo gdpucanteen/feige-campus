@@ -418,25 +418,28 @@ public final class CommerceFakes {
         public synchronized CursorPage<ErrandOrder> findAwaitingPaymentBefore(Instant createdBefore, String cursor,
                                                                              int limit) {
             return page(store.values().stream()
-                    .filter(order -> order.orderState() == ErrandOrderState.CREATED)
+                    .filter(order -> order.orderState() == ErrandOrderState.UNPAID)
                     .filter(order -> !order.createdAt().isAfter(createdBefore))
                     .toList(), ErrandOrder::orderId, cursor, limit);
         }
 
+        /** 与 jOOQ 侧同谓词：待确认 + 服务端截止时间到期，按截止时间扫描（V4 CONFIRMATION_TIMEOUT）。 */
         @Override
-        public synchronized CursorPage<ErrandOrder> findDeliveredBefore(Instant deliveredBefore, String cursor,
-                                                                       int limit) {
+        public synchronized CursorPage<ErrandOrder> findAwaitingConfirmationBefore(Instant deadlineBefore,
+                                                                                   String cursor, int limit) {
             return page(store.values().stream()
-                    .filter(order -> order.orderState() == ErrandOrderState.DELIVERED)
-                    .filter(order -> order.deliveredAt() != null && !order.deliveredAt().isAfter(deliveredBefore))
+                    .filter(order -> order.orderState() == ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION)
+                    .filter(order -> order.autoCompleteDeadlineAt() != null
+                            && !order.autoCompleteDeadlineAt().isAfter(deadlineBefore))
                     .toList(), ErrandOrder::orderId, cursor, limit);
         }
 
+        /** 与 jOOQ 侧同谓词：完成态（三值）且结算未入账，按完成时间扫描（SETTLEMENT_SUBMIT 重投）。 */
         @Override
         public synchronized CursorPage<ErrandOrder> findAwaitingSettlementBefore(Instant requestedBefore, String cursor,
                                                                                 int limit) {
             return page(store.values().stream()
-                    .filter(order -> order.orderState() == ErrandOrderState.COMPLETED
+                    .filter(order -> order.orderState().completed()
                             && order.settlementState() != SettlementState.SETTLED)
                     .filter(order -> order.completedAt() != null && !order.completedAt().isAfter(requestedBefore))
                     .toList(), ErrandOrder::orderId, cursor, limit);
@@ -477,6 +480,12 @@ public final class CommerceFakes {
 
         public synchronized void stock(PublicId listingId, int quantity) {
             available.merge(listingId, quantity, Integer::sum);
+        }
+
+        /** 与 jOOQ 侧同语义：已有行原样保留，重放发布不得叠加余量。 */
+        @Override
+        public synchronized void ensureStock(PublicId listingId, long tenantId, int quantity) {
+            available.putIfAbsent(listingId, quantity);
         }
 
         @Override
@@ -537,6 +546,7 @@ public final class CommerceFakes {
         private final Map<String, SettlementCommand> accepted = new ConcurrentHashMap<>();
         private final List<SettlementCommand> submissions = Collections.synchronizedList(new ArrayList<>());
         private final Set<String> rejected = ConcurrentHashMap.newKeySet();
+        private final Map<String, String> queueStates = new ConcurrentHashMap<>();
 
         public void reject(String businessEventId) {
             rejected.add(businessEventId);
@@ -553,8 +563,35 @@ public final class CommerceFakes {
             if (rejected.contains(command.businessEventId())) {
                 return Outcome.REJECTED;
             }
-            return accepted.putIfAbsent(command.businessEventId(), command) == null
-                    ? Outcome.ACCEPTED : Outcome.DUPLICATE;
+            if (accepted.putIfAbsent(command.businessEventId(), command) == null) {
+                queueStates.put(command.businessEventId(), "PENDING");
+                return Outcome.ACCEPTED;
+            }
+            return Outcome.DUPLICATE;
+        }
+
+        @Override
+        public synchronized List<SettlementCommand> claimPending(int batch) {
+            return accepted.values().stream()
+                    .filter(command -> "PENDING".equals(queueStates.get(command.businessEventId())))
+                    .sorted(Comparator.comparing(SettlementCommand::requestedAt)
+                            .thenComparing(SettlementCommand::businessEventId))
+                    .limit(batch)
+                    .toList();
+        }
+
+        @Override
+        public synchronized boolean markApplied(String businessEventId) {
+            return queueStates.replace(businessEventId, "PENDING", "APPLIED");
+        }
+
+        @Override
+        public synchronized boolean markRejected(String businessEventId, String reason) {
+            return queueStates.replace(businessEventId, "PENDING", "REJECTED");
+        }
+
+        public String queueState(String businessEventId) {
+            return queueStates.get(businessEventId);
         }
 
         public List<SettlementCommand> submissions() {
@@ -582,8 +619,16 @@ public final class CommerceFakes {
 
         public PaymentFacts recordPayment(PublicId paymentId, PublicId orderId, long tenantId, Money amount,
                                           PublicId payerAccountId, PublicId holdingAccountId, Instant at) {
+            // 旧签名兼容入口：既有测试都是二手交易链路，默认 SECONDHAND。
+            return recordPayment(paymentId, orderId, tenantId, amount, payerAccountId, holdingAccountId, at,
+                    com.feige.v2.contracts.money.PaymentBizType.SECONDHAND);
+        }
+
+        public PaymentFacts recordPayment(PublicId paymentId, PublicId orderId, long tenantId, Money amount,
+                                          PublicId payerAccountId, PublicId holdingAccountId, Instant at,
+                                          com.feige.v2.contracts.money.PaymentBizType bizType) {
             PaymentFacts recorded = new PaymentFacts(paymentId, orderId, tenantId, amount, payerAccountId,
-                    holdingAccountId, at, "wx-" + paymentId.value());
+                    holdingAccountId, at, "wx-" + paymentId.value(), bizType);
             facts.put(paymentId, recorded);
             return recorded;
         }
@@ -752,6 +797,409 @@ public final class CommerceFakes {
         @Override
         public synchronized PublicId nextPublicId() {
             return PublicId.random(BASE_MILLIS + ++sequence, new SecureRandom());
+        }
+    }
+
+    /**
+     * 证据媒体事实：可编程的 {@link ErrandEvidenceMediaPort} 替身。
+     *
+     * <p>测试用 {@link #publish} 登记媒体事实（同租户/上传人/审核通过/未删除/未隔离逐项可配），
+     * 未登记的媒体在 {@code requireUsableEvidence} 一律 {@code MEDIA_REJECTED}——
+     * 与真实 media_object 直读同语义：读不到行就是"媒体不存在或不属于当前租户"。
+     */
+    public static final class EvidenceMedia implements com.feige.v2.commerce.port.ErrandEvidenceMediaPort {
+
+        private record Row(long tenantId, PublicId ownerId, String sha256, boolean moderationApproved,
+                           boolean deleted) {
+        }
+
+        private final Map<PublicId, Row> store = new ConcurrentHashMap<>();
+
+        /** 测试夹具：登记一条可用的媒体事实（审核通过、未删除、未隔离）。 */
+        public synchronized void publish(long tenantId, PublicId mediaId, PublicId ownerId, String sha256) {
+            store.put(mediaId, new Row(tenantId, ownerId, sha256, true, false));
+        }
+
+        /** 测试夹具：登记一条任意形状的媒体事实（可注入"未审核/已删除"等拒绝路径）。 */
+        public synchronized void publish(long tenantId, PublicId mediaId, PublicId ownerId, String sha256,
+                                         boolean moderationApproved, boolean deleted) {
+            store.put(mediaId, new Row(tenantId, ownerId, sha256, moderationApproved, deleted));
+        }
+
+        @Override
+        public synchronized MediaFacts requireUsableEvidence(long tenantId, PublicId mediaId, PublicId uploaderId) {
+            Row row = store.get(mediaId);
+            if (row == null || row.tenantId() != tenantId) {
+                throw ErrorCode.MEDIA_REJECTED.of("媒体对象不存在或不属于当前租户: " + mediaId.value());
+            }
+            if (!row.ownerId().equals(uploaderId) || !row.moderationApproved() || row.deleted()) {
+                throw ErrorCode.MEDIA_REJECTED.of("媒体不能作为跑腿证据: " + mediaId.value());
+            }
+            return new MediaFacts(mediaId, row.ownerId(), row.sha256(), true, false);
+        }
+
+        @Override
+        public synchronized Optional<MediaFacts> findFacts(long tenantId, PublicId mediaId) {
+            Row row = store.get(mediaId);
+            if (row == null || row.tenantId() != tenantId) {
+                return Optional.empty();
+            }
+            return Optional.of(new MediaFacts(mediaId, row.ownerId(), row.sha256(), row.moderationApproved(),
+                    row.deleted()));
+        }
+    }
+
+    /** 阶段证据仓储：语义对齐 jOOQ 侧——租户隔离、(order,media) 唯一、全表判媒体复用。 */
+    public static final class ErrandEvidence implements com.feige.v2.commerce.port.ErrandEvidenceRepository {
+
+        private final Map<PublicId, com.feige.v2.commerce.domain.errand.ErrandEvidence> store =
+                new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized boolean insert(com.feige.v2.commerce.domain.errand.ErrandEvidence evidence) {
+            return store.putIfAbsent(evidence.id(), evidence) == null;
+        }
+
+        @Override
+        public synchronized com.feige.v2.commerce.domain.errand.ErrandEvidence update(
+                com.feige.v2.commerce.domain.errand.ErrandEvidence evidence) {
+            store.put(evidence.id(), evidence);
+            return evidence;
+        }
+
+        @Override
+        public synchronized Optional<com.feige.v2.commerce.domain.errand.ErrandEvidence> findById(long tenantId,
+                                                                                                  PublicId evidenceId) {
+            return Optional.ofNullable(store.get(evidenceId))
+                    .filter(evidence -> evidence.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized Optional<com.feige.v2.commerce.domain.errand.ErrandEvidence> findByMedia(long tenantId,
+                                                                                                     PublicId orderId,
+                                                                                                     PublicId mediaId) {
+            return store.values().stream()
+                    .filter(evidence -> evidence.tenantId() == tenantId && evidence.orderId().equals(orderId)
+                            && evidence.mediaId().equals(mediaId))
+                    .findFirst();
+        }
+
+        /** 与 jOOQ 同口径：全表判（跨订单/跨租户复用都算已复用）。 */
+        @Override
+        public synchronized boolean existsForMedia(PublicId mediaId) {
+            return store.values().stream().anyMatch(evidence -> evidence.mediaId().equals(mediaId));
+        }
+
+        @Override
+        public synchronized List<com.feige.v2.commerce.domain.errand.ErrandEvidence> findByOrder(long tenantId,
+                                                                                                  PublicId orderId,
+                com.feige.v2.commerce.domain.errand.ErrandEvidenceStage stage) {
+            return store.values().stream()
+                    .filter(evidence -> evidence.tenantId() == tenantId && evidence.orderId().equals(orderId))
+                    .filter(evidence -> stage == null || evidence.stage() == stage)
+                    .sorted(Comparator.comparing(
+                            com.feige.v2.commerce.domain.errand.ErrandEvidence::id, BY_ID))
+                    .toList();
+        }
+
+        @Override
+        public synchronized int countAccepted(long tenantId, PublicId orderId,
+                com.feige.v2.commerce.domain.errand.ErrandEvidenceStage stage) {
+            return (int) findByOrder(tenantId, orderId, stage).stream()
+                    .filter(evidence -> evidence.status()
+                            == com.feige.v2.commerce.domain.errand.ErrandEvidenceStatus.ACCEPTED)
+                    .count();
+        }
+
+        @Override
+        public synchronized CursorPage<com.feige.v2.commerce.domain.errand.ErrandEvidence> scanByReviewStatus(
+                long tenantId, com.feige.v2.commerce.domain.errand.ErrandEvidenceStage stage, String reviewStatus,
+                String cursor, int limit) {
+            List<com.feige.v2.commerce.domain.errand.ErrandEvidence> matched = store.values().stream()
+                    .filter(evidence -> evidence.tenantId() == tenantId && evidence.stage() == stage
+                            && evidence.status().name().equals(reviewStatus))
+                    .sorted(Comparator.comparing(
+                            com.feige.v2.commerce.domain.errand.ErrandEvidence::id, BY_ID))
+                    .toList();
+            return page(matched,
+                    com.feige.v2.commerce.domain.errand.ErrandEvidence::id, cursor, limit);
+        }
+
+        public synchronized List<com.feige.v2.commerce.domain.errand.ErrandEvidence> all() {
+            return store.values().stream()
+                    .sorted(Comparator.comparing(
+                            com.feige.v2.commerce.domain.errand.ErrandEvidence::id, BY_ID))
+                    .toList();
+        }
+    }
+
+    /** 定位轨迹仓储：一单一行（PK order_id），写入全走 version CAS，与 jOOQ 侧同语义。 */
+    public static final class ErrandLocations implements com.feige.v2.commerce.port.ErrandLocationRepository {
+
+        private final Map<PublicId, com.feige.v2.commerce.domain.errand.ErrandLocationTrack> store =
+                new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized boolean insert(com.feige.v2.commerce.domain.errand.ErrandLocationTrack track) {
+            return store.putIfAbsent(track.orderId(), track) == null;
+        }
+
+        @Override
+        public synchronized boolean compareAndSet(com.feige.v2.commerce.domain.errand.ErrandLocationTrack next,
+                                                  long expectVersion) {
+            com.feige.v2.commerce.domain.errand.ErrandLocationTrack current = store.get(next.orderId());
+            if (current == null || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(next.orderId(), next);
+            return true;
+        }
+
+        @Override
+        public synchronized Optional<com.feige.v2.commerce.domain.errand.ErrandLocationTrack> find(long tenantId,
+                                                                                                   PublicId orderId) {
+            return Optional.ofNullable(store.get(orderId))
+                    .filter(track -> track.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized CursorPage<com.feige.v2.commerce.domain.errand.ErrandLocationTrack> findExpiredBefore(
+                Instant threshold, String cursor, int limit) {
+            return page(store.values().stream()
+                    .filter(track -> track.firstPoint() != null
+                            && !track.retentionExpiresAt().isAfter(threshold))
+                    .toList(), com.feige.v2.commerce.domain.errand.ErrandLocationTrack::orderId, cursor, limit);
+        }
+
+        @Override
+        public synchronized CursorPage<com.feige.v2.commerce.domain.errand.ErrandLocationTrack> findStaleBefore(
+                Instant lastReportBefore, String cursor, int limit) {
+            return page(store.values().stream()
+                    .filter(track -> track.status()
+                            == com.feige.v2.commerce.domain.errand.ErrandLocationStatus.ACTIVE)
+                    .filter(track -> track.lastReportAt() != null
+                            && !track.lastReportAt().isAfter(lastReportBefore))
+                    .toList(), com.feige.v2.commerce.domain.errand.ErrandLocationTrack::orderId, cursor, limit);
+        }
+
+        /** 匿名化：只清坐标（首末点置 null），状态事实保留；CAS 防覆盖并发推进。 */
+        @Override
+        public synchronized boolean eraseCoordinates(long tenantId, PublicId orderId, long expectVersion) {
+            com.feige.v2.commerce.domain.errand.ErrandLocationTrack current = store.get(orderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(orderId, new com.feige.v2.commerce.domain.errand.ErrandLocationTrack(orderId,
+                    current.tenantId(), current.riderId(), current.consentVersion(),
+                    current.consentTextVersion(), current.consentedAt(), null, null, current.status(),
+                    current.anomalyReason(), current.lastReportAt(), current.retentionExpiresAt(),
+                    expectVersion + 1));
+            return true;
+        }
+    }
+
+    /** 收货码仓储：一单一行，错误计数/重置全走条件更新（attempts+version 同时命中才推进）。 */
+    public static final class ErrandReceiptCodes
+            implements com.feige.v2.commerce.port.ErrandReceiptCodeRepository {
+
+        private final Map<PublicId, ReceiptCode> store = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized boolean insert(ReceiptCode code) {
+            return store.putIfAbsent(code.orderId(), code) == null;
+        }
+
+        @Override
+        public synchronized Optional<ReceiptCode> find(long tenantId, PublicId orderId) {
+            return Optional.ofNullable(store.get(orderId)).filter(code -> code.tenantId() == tenantId);
+        }
+
+        @Override
+        public synchronized boolean exists(long tenantId, PublicId orderId) {
+            return find(tenantId, orderId).isPresent();
+        }
+
+        @Override
+        public synchronized boolean recordFailedAttempt(long tenantId, PublicId orderId, int expectedAttempts,
+                                                        Instant at, Instant lockedUntil, long expectVersion) {
+            ReceiptCode current = store.get(orderId);
+            if (current == null || current.tenantId() != tenantId
+                    || current.attempts() != expectedAttempts || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(orderId, new ReceiptCode(orderId, tenantId, current.hash(), current.saltVersion(),
+                    current.displayCiphertext(), current.maxAttempts(), expectedAttempts + 1, lockedUntil,
+                    current.resetCount(), at, current.generatedAt(), expectVersion + 1));
+            return true;
+        }
+
+        @Override
+        public synchronized boolean markVerified(long tenantId, PublicId orderId, int expectedAttempts, Instant at,
+                                                 long expectVersion) {
+            ReceiptCode current = store.get(orderId);
+            if (current == null || current.tenantId() != tenantId
+                    || current.attempts() != expectedAttempts || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(orderId, new ReceiptCode(orderId, tenantId, current.hash(), current.saltVersion(),
+                    current.displayCiphertext(), current.maxAttempts(), current.attempts(),
+                    current.lockedUntil(), current.resetCount(), at, current.generatedAt(),
+                    expectVersion + 1));
+            return true;
+        }
+
+        @Override
+        public synchronized boolean reset(long tenantId, PublicId orderId, String nextHash, String saltVersion,
+                                          int maxAttempts, Instant at, long expectVersion) {
+            ReceiptCode current = store.get(orderId);
+            if (current == null || current.tenantId() != tenantId || current.version() != expectVersion) {
+                return false;
+            }
+            store.put(orderId, new ReceiptCode(orderId, tenantId, nextHash, saltVersion,
+                    current.displayCiphertext(), maxAttempts, 0, null, current.resetCount() + 1, null, at,
+                    expectVersion + 1));
+            return true;
+        }
+
+        public synchronized Optional<ReceiptCode> peek(PublicId orderId) {
+            return Optional.ofNullable(store.get(orderId));
+        }
+    }
+
+    /** 争议/售后明细仓储：(orderId, kind) 唯一一行，裁决更新走 version CAS。 */
+    public static final class ErrandDisputes implements com.feige.v2.commerce.port.ErrandDisputeRepository {
+
+        private record Row(com.feige.v2.commerce.domain.errand.ErrandOrder.Dispute dispute, long tenantId,
+                           PublicId orderId, String kind, PublicId resolvedBy, long version) {
+        }
+
+        private final Map<String, Row> store = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized boolean insert(com.feige.v2.commerce.domain.errand.ErrandOrder.Dispute dispute,
+                                           PublicId orderId, long tenantId, String kind) {
+            return store.putIfAbsent(key(orderId, kind),
+                    new Row(dispute, tenantId, orderId, kind, null, 1L)) == null;
+        }
+
+        @Override
+        public synchronized boolean update(com.feige.v2.commerce.domain.errand.ErrandOrder.Dispute dispute,
+                                           PublicId orderId, long tenantId, String kind, PublicId resolvedBy) {
+            // 与生产适配器同一互斥条件：只有打开中的争议可被裁决，并发裁决只有一个命中。
+            Row current = store.get(key(orderId, kind));
+            if (current == null || current.tenantId() != tenantId
+                    || current.dispute().status() != com.feige.v2.commerce.domain.errand.ErrandDisputeStatus.OPEN) {
+                return false;
+            }
+            store.put(key(orderId, kind), new Row(dispute, tenantId, orderId, kind, resolvedBy,
+                    current.version() + 1));
+            return true;
+        }
+
+        @Override
+        public synchronized Optional<com.feige.v2.commerce.domain.errand.ErrandOrder.Dispute> find(long tenantId,
+                                                                                                   PublicId orderId,
+                                                                                                   String kind) {
+            Row row = store.get(key(orderId, kind));
+            return row == null || row.tenantId() != tenantId
+                    ? Optional.empty() : Optional.of(row.dispute());
+        }
+
+        @Override
+        public synchronized Optional<DisputeDetail> findDetail(long tenantId, PublicId orderId, String kind) {
+            Row row = store.get(key(orderId, kind));
+            if (row == null || row.tenantId() != tenantId) {
+                return Optional.empty();
+            }
+            return Optional.of(new DisputeDetail(row.dispute(), row.kind(), row.resolvedBy()));
+        }
+
+        public synchronized int size() {
+            return store.size();
+        }
+
+        private static String key(PublicId orderId, String kind) {
+            return orderId.value() + '/' + kind;
+        }
+    }
+
+    /** 手机号展示窗口仓储：upsert 语义与 jOOQ 侧一致——已有行原样保留（首窗不因重放被推后）。 */
+    public static final class ErrandPhoneWindows
+            implements com.feige.v2.commerce.port.ErrandPhoneWindowRepository {
+
+        private final Map<PublicId, Window> store = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized boolean upsert(Window window) {
+            return store.putIfAbsent(window.orderId(), window) == null;
+        }
+
+        @Override
+        public synchronized Optional<Window> find(long tenantId, PublicId orderId) {
+            return Optional.ofNullable(store.get(orderId)).filter(window -> window.tenantId() == tenantId);
+        }
+    }
+
+    /**
+     * 收货码编解码替身：generate 恒定 "4321"（断言可写死），hash 用可逆标记
+     * {@code hash:<code>}，matches 只比对前缀——比 BCrypt 快三个数量级，且能直接构造
+     * "错误码计数与锁定"路径（喂一个确定不匹配的四位码即可）。
+     */
+    public static final class ReceiptCodes implements com.feige.v2.commerce.port.ReceiptCodeCodec {
+
+        private final String deterministic;
+
+        public ReceiptCodes() {
+            this("4321");
+        }
+
+        public ReceiptCodes(String deterministic) {
+            this.deterministic = deterministic;
+        }
+
+        @Override
+        public String generate() {
+            return deterministic;
+        }
+
+        @Override
+        public String hash(String plainCode) {
+            return "hash:" + plainCode;
+        }
+
+        @Override
+        public boolean matches(String plainCode, String hash) {
+            return com.feige.v2.commerce.port.ReceiptCodeCodec.isWellFormed(plainCode)
+                    && ("hash:" + plainCode).equals(hash);
+        }
+
+        @Override
+        public String saltVersion() {
+            return "fake-bcrypt-1";
+        }
+    }
+
+    /**
+     * 展示密文替身：{@code enc:<明文>} 的可逆标记（UTF-8 字节落 ReceiptCode.displayCiphertext）。
+     * 真实实现是 AES-GCM + AAD 绑订单；替身只服务"发布者能看到原码、他人看不到"的行为断言。
+     */
+    public static final class DisplayCipher implements
+            com.feige.v2.commerce.application.ErrandReceiptCodeService.DisplayCipher {
+
+        private static final String PREFIX = "enc:";
+
+        @Override
+        public byte[] encrypt(PublicId orderId, String plain) {
+            return (PREFIX + plain).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public Optional<String> decrypt(PublicId orderId, byte[] ciphertext) {
+            if (ciphertext == null) {
+                return Optional.empty();
+            }
+            String text = new String(ciphertext, java.nio.charset.StandardCharsets.UTF_8);
+            return text.startsWith(PREFIX) ? Optional.of(text.substring(PREFIX.length())) : Optional.empty();
         }
     }
 

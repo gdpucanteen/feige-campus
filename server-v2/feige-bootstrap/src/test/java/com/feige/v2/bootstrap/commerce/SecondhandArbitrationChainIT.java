@@ -28,15 +28,6 @@ import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.infrastructure.db.JooqUnitOfWork;
-import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
-import com.feige.v2.infrastructure.db.commerce.JooqIdempotentCommandRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqOrderNumberAllocator;
-import com.feige.v2.infrastructure.db.commerce.JooqPaymentQuery;
-import com.feige.v2.infrastructure.db.commerce.JooqReservationRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
-import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
-import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
 import com.feige.v2.infrastructure.db.money.JooqLedgerRepository;
 import com.feige.v2.infrastructure.db.money.JooqWalletRepository;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
@@ -157,22 +148,8 @@ class SecondhandArbitrationChainIT {
 
         // commerce 侧：与生产同构的 PortBundle 装配（照 CommercePlaceOrderAtomicityIT）。
         var configuration = CommerceConfiguration.productionDefaults(PublicId.random());
-        trades = configuration.compose(new CommerceConfiguration.PortBundle(
-                new JooqSecondhandOrderRepository(dsl, cipher),
-                new JooqSecondhandListingRepository(dsl, cipher),
-                new com.feige.v2.infrastructure.db.commerce.JooqErrandOrderRepository(dsl),
-                new JooqReservationRepository(dsl, time, Duration.ofMinutes(15)),
-                new JooqSettlementCommandQueue(dsl, time),
-                new JooqPaymentQuery(dsl),
-                new com.feige.v2.infrastructure.db.commerce.JooqRiderEligibility(dsl, time, 10_000, 5),
-                new com.feige.v2.infrastructure.db.commerce.JooqRiderProfileRepository(dsl),
-                new com.feige.v2.infrastructure.db.commerce.JooqRiderDocumentRepository(dsl),
-                new JooqCommerceNotifier(dsl, cipher),
-                new JooqIdempotentCommandRepository(dsl),
-                commerceEvents,
-                new JooqStateMoveAudit(dsl),
-                new JooqOrderNumberAllocator(dsl, time),
-                time), unitOfWork).trades();
+        trades = configuration.compose(V4CommercePortBundles.full(dsl, cipher, time, commerceEvents),
+                unitOfWork).trades();
     }
 
     @Test

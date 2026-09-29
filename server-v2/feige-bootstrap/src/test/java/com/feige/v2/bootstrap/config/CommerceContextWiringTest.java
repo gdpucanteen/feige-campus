@@ -74,6 +74,12 @@ class CommerceContextWiringTest {
             // 装配期只构造适配器，不触库；替身满足构造参数即可
             return org.mockito.Mockito.mock(org.jooq.DSLContext.class);
         }
+
+        /** commerceSettlementWorker 依赖 platform 的资金结算端口；装配测试不起 money 侧，替身即可。 */
+        @Bean
+        com.feige.v2.platform.port.SettlementGateway settlementGateway() {
+            return org.mockito.Mockito.mock(com.feige.v2.platform.port.SettlementGateway.class);
+        }
     }
 
     private ApplicationContextRunner runner() {

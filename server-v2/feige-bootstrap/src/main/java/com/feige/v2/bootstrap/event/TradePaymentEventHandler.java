@@ -1,0 +1,85 @@
+package com.feige.v2.bootstrap.event;
+
+import java.util.Objects;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.TradeApplicationService;
+import com.feige.v2.commerce.domain.errand.ErrandOrder;
+import com.feige.v2.commerce.domain.trade.SecondhandOrder;
+import com.feige.v2.commerce.port.PaymentQueryPort;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.money.PaymentBizType;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+
+/**
+ * payment.succeeded（feige.v2.money.queue）→ 交易域支付消费：二手/跑腿订单推进到已付款。
+ *
+ * <p>在此之前 {@code PAYMENT_SUCCEEDED} 只有生产者（money 侧渠道回调落账后发 Outbox），
+ * 没有任何消费者——渠道扣款成功后订单永远停在 AWAITING_PAYMENT，无法发货。
+ *
+ * <p>事实来源纪律（与 {@code TradeApplicationService#consumePaymentSucceeded} 的双层复核一致）：
+ * <ul>
+ *   <li>事件负载只携带<b>支付订单号</b>（{@code MoneyEventPayloads.PaymentSucceeded.paymentOrderId}），
+ *       业务订单号不在负载里——路由必须回查 {@code payment_order.biz_type/biz_id}（V23 起），
+ *       不得从负载猜；</li>
+ *   <li>回查不到已到账事实：money 侧是同事务 Outbox，消费时行必然可见，查不到即登记表与
+ *       生产者漂移——按坏负载进死信，不吞不无限重试；</li>
+ *   <li>{@code bizType} 非 SECONDHAND/ERRAND（充值/VIP/AI 等资金域自有业务，以及历史 null）→
+ *       与交易域无关，如实跳过，不制造死信；</li>
+ *   <li>交易域内部再做一轮事实复核（金额/订单/租户），本类只做路由，不复制任何校验规则。</li>
+ * </ul>
+ *
+ * <p>幂等：Inbox（eventId）+ 交易域 {@code secondhand.payment-consumed:<messageId>} 幂等占有，
+ * 重放安全。依赖走 {@link SecondhandPaymentConsumer}/{@link ErrandPaymentConsumer} 两个窄端口，
+ * 装配处用方法引用接线，编排可在纯单测里驱动。
+ */
+public final class TradePaymentEventHandler {
+
+    private final PaymentQueryPort payments;
+    private final SecondhandPaymentConsumer secondhand;
+    private final ErrandPaymentConsumer errands;
+
+    /** 二手侧消费入口的结构子集（签名与 {@code TradeApplicationService#consumePaymentSucceeded} 一致）。 */
+    public interface SecondhandPaymentConsumer {
+
+        SecondhandOrder consumePaymentSucceeded(TradeApplicationService.PaymentSucceededNotice notice);
+    }
+
+    /** 跑腿侧消费入口的结构子集（签名与 {@code ErrandApplicationService#consumePaymentSucceeded} 一致）。 */
+    public interface ErrandPaymentConsumer {
+
+        ErrandOrder consumePaymentSucceeded(ErrandApplicationService.PaymentSucceededNotice notice);
+    }
+
+    public TradePaymentEventHandler(PaymentQueryPort payments, SecondhandPaymentConsumer secondhand,
+                                    ErrandPaymentConsumer errands) {
+        this.payments = Objects.requireNonNull(payments, "payments");
+        this.secondhand = Objects.requireNonNull(secondhand, "secondhand");
+        this.errands = Objects.requireNonNull(errands, "errands");
+    }
+
+    /** 注册到 feige.v2.money.queue 的 payment.succeeded 处理器。 */
+    public String onPaymentSucceeded(DomainEventEnvelope<?> envelope) {
+        JsonNode payload = EventPayloads.payloadOf(envelope);
+        PublicId paymentOrderId = EventPayloads.requirePublicId(payload, "paymentOrderId");
+        PaymentQueryPort.PaymentFacts facts = payments.findPayment(paymentOrderId)
+                .orElseThrow(() -> ErrorCode.VALIDATION_FAILED.of(
+                        "支付成功事件没有对应的已到账支付事实: " + paymentOrderId + "@" + envelope.eventId()));
+        PaymentBizType bizType = facts.bizType();
+        if (bizType == PaymentBizType.SECONDHAND) {
+            secondhand.consumePaymentSucceeded(new TradeApplicationService.PaymentSucceededNotice(
+                    facts.tenantId(), facts.orderId(), facts.paymentId(), facts.paidAmount(),
+                    envelope.eventId(), envelope.traceId()));
+            return "payment.succeeded:consumed:SECONDHAND:" + facts.orderId();
+        }
+        if (bizType == PaymentBizType.ERRAND) {
+            errands.consumePaymentSucceeded(new ErrandApplicationService.PaymentSucceededNotice(
+                    facts.tenantId(), facts.orderId(), facts.paymentId(), facts.paidAmount(),
+                    envelope.eventId(), envelope.traceId()));
+            return "payment.succeeded:consumed:ERRAND:" + facts.orderId();
+        }
+        return "payment.succeeded:skipped:" + (bizType == null ? "BIZ_TYPE_UNKNOWN" : bizType.name());
+    }
+}
