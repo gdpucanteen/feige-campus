@@ -611,13 +611,13 @@ public class V2AdminErrandController {
 
     /** 申诉台账：status? 词表收窄（缺省全部），提交时间升序。 */
     @GetMapping("/risk-appeals")
-    public List<AdminErrandRiskAppealRow> listErrandRiskAppeals(
+    public ErrandRiskAppealListResponse listErrandRiskAppeals(
             @RequestParam(required = false) String status, HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
-        return slaTasks.listAppeals(actor.tenantId(),
-                        optionalEnum("status", status,
-                                com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus.class))
-                .stream().map(V2AdminErrandController::appealRowOf).toList();
+        return new ErrandRiskAppealListResponse(slaTasks.listAppeals(actor.tenantId(),
+                optionalEnum("status", status,
+                        com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus.class))
+                .stream().map(V2AdminErrandController::appealRowOf).toList());
     }
 
     /** 裁决：UPHELD=维持高风险 / OVERTURNED=误判翻案；结论即审计理由，并发裁决单胜。 */
@@ -678,6 +678,10 @@ public class V2AdminErrandController {
     }
 
     /** 契约 {@code AdminErrandRiskAppealRow}。 */
+    /** 契约 {@code ErrandRiskAppealListResponse}：有界清单信封（≤200，非游标）。 */
+    public record ErrandRiskAppealListResponse(java.util.List<AdminErrandRiskAppealRow> items) {
+    }
+
     public record AdminErrandRiskAppealRow(java.util.UUID id, java.util.UUID orderId,
                                        java.util.UUID appealedBy, String reason, String status,
                                        String resolution, java.util.UUID resolvedBy, Instant resolvedAt,

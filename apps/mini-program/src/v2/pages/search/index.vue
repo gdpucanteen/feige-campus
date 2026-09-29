@@ -24,6 +24,20 @@
 
     <view v-else-if="state === 'empty'" class="v2-search__phase">
       {{ searched ? '没有找到相关内容' : '输入关键词搜索内容' }}
+      <view v-if="!searched && history.length > 0" class="v2-search__history">
+        <view class="v2-search__history-head">
+          <text class="v2-search__history-title">搜索历史</text>
+          <text class="v2-search__history-clear" @tap="clearHistory">清空</text>
+        </view>
+        <view class="v2-search__history-chips">
+          <text
+            v-for="word in history"
+            :key="word"
+            class="v2-search__chip"
+            @tap="searchFromHistory(word)"
+          >{{ word }}</text>
+        </view>
+      </view>
     </view>
 
     <view v-else class="v2-search__list">
@@ -70,6 +84,44 @@ const lastQuery = ref('')
 const searched = ref(false)
 const items = ref<Content[]>([])
 
+// ---------- 搜索历史（本地最近 10 条，纯客户端无需契约） ----------
+const HISTORY_KEY = 'v2_search_history'
+const history = ref<string[]>(readHistory())
+
+function readHistory(): string[] {
+  try {
+    const raw = Taro.getStorageSync(HISTORY_KEY)
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((word) => typeof word === 'string' && word.trim()).slice(0, 10) : []
+  } catch {
+    return []
+  }
+}
+
+function saveHistory(keyword: string): void {
+  const next = [keyword, ...history.value.filter((word) => word !== keyword)].slice(0, 10)
+  history.value = next
+  try {
+    Taro.setStorageSync(HISTORY_KEY, JSON.stringify(next))
+  } catch {
+    // 存储不可用静默：历史是增强功能，不是关键数据
+  }
+}
+
+function clearHistory(): void {
+  history.value = []
+  try {
+    Taro.removeStorageSync(HISTORY_KEY)
+  } catch {
+    // 同上：静默
+  }
+}
+
+function searchFromHistory(word: string): void {
+  query.value = word
+  void handleSearch()
+}
+
 function bodyOf(item: Content): string {
   if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
   return item.excerpt || item.body || ''
@@ -100,6 +152,7 @@ async function handleSearch(): Promise<void> {
     const page = await searchContents({ q: keyword, limit: 20 })
     items.value = page.items
     searched.value = true
+    saveHistory(keyword)
     state.value = page.items.length === 0 ? 'empty' : 'success'
   } catch (cause) {
     errorText.value = errorTextOf(cause, '搜索失败，请稍后重试')
@@ -113,6 +166,8 @@ defineExpose({
   query,
   searched,
   items,
+  history,
+  clearHistory,
   handleSearch,
   bodyOf,
   openDetail,
@@ -185,5 +240,14 @@ onMounted(() => {
     overflow: hidden;
   }
   &__retry { margin: 16rpx 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
+  &__history { padding: 24rpx; display: flex; flex-direction: column; gap: 16rpx; }
+  &__history-head { display: flex; justify-content: space-between; align-items: center; }
+  &__history-title { font-size: 26rpx; font-weight: 600; color: #1d2129; }
+  &__history-clear { font-size: 24rpx; color: #86909c; }
+  &__history-chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
+  &__chip {
+    padding: 10rpx 24rpx; background: #fff; border-radius: 28rpx;
+    font-size: 24rpx; color: #4e5969;
+  }
 }
 </style>

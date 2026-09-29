@@ -13,7 +13,9 @@ export default defineAppConfig({
     'v2/pages/feed/index',
     'v2/pages/dm-list/index',
     'v2/pages/profile/index',
-    'v2/pages/editor-preview/index',
+    // editor-preview 是 H5 专用预览页（weapp 端只渲染"请在 H5 打开"占位死页，白占主包体积）：
+    // weapp 构建时条件剔除，h5 保留（T-D18）。
+    ...(process.env.TARO_ENV === 'weapp' ? [] : ['v2/pages/editor-preview/index']),
     // → 认证与学校上下文 →
     'v2/pages/auth/index',
     'v2/pages/school-switch/index',

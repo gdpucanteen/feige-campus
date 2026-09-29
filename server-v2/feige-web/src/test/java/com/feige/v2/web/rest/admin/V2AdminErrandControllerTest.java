@@ -500,8 +500,8 @@ class V2AdminErrandControllerTest {
                         .header("Authorization", "Bearer admin-token")
                         .param("status", "PENDING"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].id").value(filed.id().value()));
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(filed.id().value()));
 
         mvc.perform(post("/api/v2/admin/errand/risk-appeals/{id}/resolve", filed.id().value())
                         .header("Authorization", "Bearer admin-token")
@@ -533,14 +533,14 @@ class V2AdminErrandControllerTest {
                         .header("Authorization", "Bearer admin-token")
                         .param("status", "UPHELD"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].status").value("UPHELD"))
-                .andExpect(jsonPath("$[0].resolution").value("证据链完整，维持高风险"));
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].status").value("UPHELD"))
+                .andExpect(jsonPath("$.items[0].resolution").value("证据链完整，维持高风险"));
         mvc.perform(get("/api/v2/admin/errand/risk-appeals")
                         .header("Authorization", "Bearer admin-token")
                         .param("status", "OVERTURNED"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$.items.length()").value(0));
         mvc.perform(get("/api/v2/admin/errand/risk-appeals")
                         .header("Authorization", "Bearer admin-token")
                         .param("status", "NOT_A_STATUS"))
