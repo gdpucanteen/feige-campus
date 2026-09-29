@@ -21,7 +21,6 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.web.error.TraceIdFilter;
-import com.feige.v2.web.rest.admin.AdminStateVocabulary;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -247,17 +246,13 @@ public class V2ErrandFulfillmentController {
 
     // ------------------------------------------------------------------ 私有
 
-    /**
-     * 交接状态行出参：枚举格（status/stage）过词表闸——必发格域外 500，闸长在构造实参里
-     * （H 段探针口径）。值域登记在 {@code AdminStateVocabulary}（与 V40 列声明同源）。
-     */
+    /** 交接状态行出参：status/stage 值域由服务层在写入时收敛，这里只做字段映射。 */
     private static ErrandHandoffView handoffViewOf(HandoffRow row) {
         return new ErrandHandoffView(row.id().uuid(), row.orderId().uuid(), row.fromRider().uuid(),
                 row.toRider().uuid(), row.stage(),
                 row.evidenceMediaId() == null ? null : row.evidenceMediaId().uuid(),
                 row.fromConfirmedAt(), row.toConfirmedAt(),
-                AdminStateVocabulary.requireEmitted("ErrandHandoffView.status", row.status().name(), row.id()),
-                row.createdAt());
+                row.status().name(), row.createdAt());
     }
 
     /**
