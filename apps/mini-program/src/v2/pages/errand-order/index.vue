@@ -38,13 +38,33 @@
 
           <text class="v2-errand__meta">创建时间：{{ formatDateTime(item.createdAt) }}</text>
 
-          <!-- 履约证据占位：本轮视图无证据明细字段，只如实给查看入口提示，不做假明细 -->
-          <text v-if="evidenceNoteOf(item)" class="v2-errand__meta">{{ evidenceNoteOf(item) }}</text>
+          <!-- 履约证据墙（V4 二批 GET /evidence）：待确认/完成态按 stage 分组渲染；
+               加载失败给重试入口，不做假数据；照片本体查看端点未上线，mediaId 只展示 -->
+          <view v-if="showEvidenceWall(item)" class="v2-errand__evidence">
+            <text class="v2-errand__section">履约证据</text>
+            <template v-if="evidenceErrorOf(item)">
+              <text class="v2-errand__error">{{ evidenceErrorOf(item) }}</text>
+              <button class="v2-errand__option-btn" @tap="reloadEvidence(item)">重试加载证据</button>
+            </template>
+            <template v-else-if="evidenceLoadingOf(item)">
+              <text class="v2-errand__meta">证据加载中…</text>
+            </template>
+            <template v-else-if="evidenceGroupsOf(item).length > 0">
+              <view v-for="group in evidenceGroupsOf(item)" :key="group.stage" class="v2-errand__evidence-group">
+                <text class="v2-errand__meta">{{ group.label }}</text>
+                <text v-for="entry in group.items" :key="entry.evidenceId" class="v2-errand__meta">{{ evidenceItemText(entry) }}</text>
+              </view>
+              <text class="v2-errand__meta">照片明细暂不支持在线查看，如需核验请联系客服</text>
+            </template>
+            <text v-else class="v2-errand__meta">暂无合格证据（如需核验请联系客服）</text>
+          </view>
 
-          <!-- 对方联系方式：契约未下发联系字段时如实显示已隐藏，绝不伪装成可见 -->
+          <!-- 对方联系方式（V4 二批 GET /contact）：窗口内真实号可复制/拨打并留痕；
+               masked 只显示脱敏号；hidden/加载失败如实显示已隐藏，绝不伪装成可见 -->
           <view class="v2-errand__contact">
-            <text class="v2-errand__meta">联系方式：{{ contactPhoneOf(item) || '已隐藏（可联系客服）' }}</text>
-            <button v-if="contactPhoneOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="copyContactPhone(item)">复制</button>
+            <text class="v2-errand__meta">联系方式：{{ contactTextOf(item) }}</text>
+            <button v-if="contactCopyableOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="copyContactPhone(item)">复制</button>
+            <button v-if="contactCopyableOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="callContactPhone(item)">拨打</button>
           </view>
 
           <!-- 定位上报连续失败徽标：如实透出，不静默吞掉 -->
@@ -111,6 +131,15 @@
             </button>
           </view>
 
+          <!-- 发布者：待确认期重签收货码（POST /receipt-code/regenerate）：原码不回显，
+               新码只在成功后一次性弹窗；冷却 429 如实提示，服务端失败不伪装成功 -->
+          <view v-if="roleFor() === 'PUBLISHER' && item.state === 'DELIVERED_AWAITING_CONFIRMATION'" class="v2-errand__actions">
+            <text class="v2-errand__meta">把四位收货码告知骑手后由其提交完成；原码不在页面回显，如需更换可重签（旧码立即失效）</text>
+            <button class="v2-errand__option-btn" :disabled="regeneratingOrderId !== ''" @tap="handleRegenerateReceiptCode(item)">
+              {{ regeneratingOrderId === item.id ? '换码中…' : '换一个码' }}
+            </button>
+          </view>
+
           <!-- 发布者：待确认期异议 / 完成态售后申请（disputeStatus=OPEN 时幂等禁用） -->
           <view v-if="roleFor() === 'PUBLISHER' && publisherCanDispute(item)" class="v2-errand__actions">
             <text class="v2-errand__meta">{{ afterSaleMode(item) ? '对本次服务有异议？可申请售后，由客服介入处理' : '提交异议将暂停自动完结，等待客服处理' }}</text>
@@ -159,6 +188,13 @@
  *    必交与否由订单快照策略在服务端裁决（422 ERRAND_EVIDENCE_POLICY_VIOLATED 有文案）；
  *  - 完成只能走收货码（POST /receipt-code，服务端裁决）：错误 422 显示剩余次数、锁定 429 引导客服，
  *    没有任何本地绕过码的按钮；V3 的发布者"完成订单"入口已随契约删除；
+ *  - 联系方式走 GET /contact（V4 二批）：订单进入 ACCEPTED 及之后（或 completedAt 仍在窗口）才发起读取，
+ *    party 缺省由服务端取"对方"；真实号可复制/拨打并逐次上报 /contact-events（COPY/CALL）留痕；
+ *    masked 只显示脱敏号；hidden/加载失败如实显示"已隐藏"，绝不伪装可见；
+ *  - 证据墙走 GET /evidence（V4 二批）：待确认/完成态按 stage（取货/送达）分组渲染，ACCEPTED 显
+ *    "已合格"+时间、REJECTED 给拒绝原因、其余状态词直出；照片本体查看端点未上线，mediaId 只展示不伪造图；
+ *  - 发布者待确认期可重签收货码（POST /receipt-code/regenerate）：新码一次性弹窗展示
+ *    （服务端不回显原码，页面不伪造"当前码"），冷却 429 显示"操作过于频繁"；
  *  - 自动完结倒计时只用服务端 autoCompleteDeadlineAt - serverNow 推导并每分钟刷新，
  *    不用本机时钟决定任何可操作性；三种完成态标签区分显示；
  *  - 异议（/dispute）：待确认期阻断自动完结，完成态变"申请售后"；disputeStatus=OPEN 幂等禁用；
@@ -175,15 +211,25 @@ import {
   cancelErrandOrder,
   deliverErrandOrder,
   getErrandOrder,
+  getErrandOrderContact,
+  getErrandOrderEvidence,
   getMyRiderEligibility,
   listErrandOrders,
   listOpenErrandOrders,
   openErrandDispute,
   pickupErrandOrder,
+  recordErrandContactEvent,
+  regenerateErrandReceiptCode,
   reportErrandLocation,
   submitErrandReceiptCode,
 } from '../../services/api/trade'
-import type { ErrandOrder, RiderEligibility } from '../../services/api/trade'
+import type {
+  ErrandContactParty,
+  ErrandContactView,
+  ErrandEvidenceItem,
+  ErrandOrder,
+  RiderEligibility,
+} from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../shared/page-utils'
 
 type OrderCancelInput = components['schemas']['OrderCancelRequest']
@@ -232,10 +278,21 @@ const PUBLISHER_CANCELLABLE_STATES = ['UNPAID', 'PAID']
 const AWAITING_CONFIRMATION_STATES = ['DELIVERED_AWAITING_CONFIRMATION', 'DISPUTED']
 const AFTER_SALE_STATES = ['COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'POST_COMPLETION_DISPUTE']
 const DISPUTE_ELIGIBLE_STATES = [...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STATES]
-/** 已产生履约证据事实的状态（取货之后）：证据墙占位只在这些态展示。 */
-const EVIDENCE_FACT_STATES = ['PICKED_UP', ...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STATES]
+/** 证据墙可见状态：待确认/完成态调 GET /evidence 渲染真实清单（PICKED_UP 尚无送达事实，不展示）。 */
+const EVIDENCE_WALL_STATES = [...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STATES]
 /** 履约期（定位持续上报）状态；离开即停。 */
 const FULFILLING_STATES = ['ACCEPTED', 'PICKED_UP']
+/** 联系窗口可读取状态：ACCEPTED 及之后（completedAt 仍在窗口的完成单由服务端最终裁决可见性）。 */
+const CONTACT_WINDOW_STATES = ['ACCEPTED', 'PICKED_UP', ...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STATES]
+const CONTACT_HIDDEN_TEXT = '已隐藏（可联系客服）'
+const EVIDENCE_STAGE_LABELS: Record<string, string> = { PICKUP: '取货证据', DELIVERY: '送达证据' }
+const EVIDENCE_STATUS_LABELS: Record<string, string> = {
+  PENDING: '待核验',
+  ACCEPTED: '已合格',
+  REJECTED: '已驳回',
+  MISSING: '未提交',
+  EXPIRED: '已过期清理',
+}
 
 const state = ref<PagePhase>('success')
 const errorText = ref('')
@@ -390,31 +447,211 @@ function autoCompletionCountdown(target: ErrandOrder): string {
   return `距离自动完结 ${parts.join(' ')}`
 }
 
-/**
- * 履约证据墙：本轮视图未下发证据明细字段，占位提示"证据可查看"，
- * 不渲染任何假照片/假明细；照片明细查看端点上线前不给假成功。
- */
-function evidenceNoteOf(target: ErrandOrder): string {
-  return EVIDENCE_FACT_STATES.includes(target.state)
-    ? '履约证据：证据可查看（照片明细暂不支持在线查看，如需核验请联系客服）'
-    : ''
+// ---------- 联系方式（V4 二批 GET /contact + POST /contact-events） ----------
+
+/** 每单的联系方式视图与加载状态：视图只来自服务端，任何本地推导都不产生"可见"。 */
+const contactByOrder = ref<Record<string, ErrandContactView>>({})
+const contactLoading = ref<Record<string, boolean>>({})
+const contactRequested = ref<Record<string, boolean>>({})
+
+function contactFetchEligible(target: ErrandOrder): boolean {
+  if (CONTACT_WINDOW_STATES.includes(target.state)) return true
+  // 完成态已翻篇但 completedAt 仍在展示窗口：读取照发，窗口开闭由服务端裁决
+  return typeof target.completedAt === 'string' && target.completedAt.trim() !== ''
+}
+
+/** 被查看方：发布者看骑手（RIDER）、骑手看发布者（PUBLISHER）；contact-events 的 party 同口径。 */
+function counterpartPartyOf(): ErrandContactParty {
+  return roleFor() === 'RIDER' ? 'PUBLISHER' : 'RIDER'
+}
+
+/** 响应形状守卫：缺 masked/hidden 的响应视为不合规，按加载失败降级，不伪装可见。 */
+function isContactView(value: unknown): value is ErrandContactView {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Partial<ErrandContactView>
+  return typeof candidate.masked === 'boolean' && typeof candidate.hidden === 'boolean'
 }
 
 /**
- * 对方联系方式：契约 ErrandOrder 视图当前不含联系字段，快照里出现 contactPhone 才展示 + 复制；
- * 没有就如实显示"已隐藏（可联系客服）"。跑腿页面不提供任何 IM/聊天入口。
+ * 读取对方联系方式视图（party 缺省 = 服务端取"对方"）：每单只请求一次。
+ * 失败/响应不合规静默降级为"已隐藏"——拿不到就如实说拿不到，不伪装可见。
  */
-type ContactSnapshot = Record<string, unknown> | undefined
-function contactPhoneOf(target: ErrandOrder): string {
-  const counterpart: ContactSnapshot = roleFor() === 'RIDER' ? target.publisher : target.rider
-  const phone = counterpart?.contactPhone
+async function ensureContactFor(target: ErrandOrder): Promise<void> {
+  if (!contactFetchEligible(target) || contactRequested.value[target.id]) return
+  contactRequested.value = { ...contactRequested.value, [target.id]: true }
+  contactLoading.value = { ...contactLoading.value, [target.id]: true }
+  try {
+    const view = await getErrandOrderContact(target.id)
+    if (!isContactView(view)) throw new Error('联系方式响应不合规')
+    contactByOrder.value = { ...contactByOrder.value, [target.id]: view }
+  } catch {
+    // 留空 = contactTextOf 落到"已隐藏（可联系客服）"
+  } finally {
+    contactLoading.value = { ...contactLoading.value, [target.id]: false }
+  }
+}
+
+/** 展示口径：masked 显示服务端脱敏号（不二次拼接）；hidden/phone 缺席/未取到 = 已隐藏。 */
+function contactTextOf(target: ErrandOrder): string {
+  if (!contactFetchEligible(target)) return CONTACT_HIDDEN_TEXT
+  if (contactLoading.value[target.id]) return '获取中…'
+  const view = contactByOrder.value[target.id]
+  if (!view || view.hidden || typeof view.phone !== 'string' || view.phone.trim() === '') return CONTACT_HIDDEN_TEXT
+  return view.phone
+}
+
+/** 可复制/拨打的口径：仅"服务端下发的真实号"（未脱敏、未隐藏）。脱敏号复制了也没意义，不给按钮。 */
+function contactCopyableOf(target: ErrandOrder): string {
+  if (!contactFetchEligible(target)) return ''
+  const view = contactByOrder.value[target.id]
+  if (!view || view.hidden || view.masked) return ''
+  const phone = view.phone
   return typeof phone === 'string' && phone.trim() !== '' ? phone : ''
 }
 
-function copyContactPhone(target: ErrandOrder): void {
-  const phone = contactPhoneOf(target)
+/** 复制成功才记 COPY 事实；留痕失败静默（动作已发生，不能反过来伪装复制失败）。 */
+async function copyContactPhone(target: ErrandOrder): Promise<void> {
+  const phone = contactCopyableOf(target)
   if (!phone) return
-  void Taro.setClipboardData({ data: phone })
+  try {
+    await Taro.setClipboardData({ data: phone })
+  } catch {
+    setCardFeedback(target.id, false, '复制失败，请重试')
+    return
+  }
+  try {
+    await recordErrandContactEvent(target.id, 'COPY', counterpartPartyOf())
+  } catch {
+    // 留痕失败不影响已完成的复制
+  }
+}
+
+/** 拨打成功才记 CALL 事实；用户取消/无拨号能力不记、不伪装。 */
+async function callContactPhone(target: ErrandOrder): Promise<void> {
+  const phone = contactCopyableOf(target)
+  if (!phone) return
+  try {
+    await Taro.makePhoneCall({ phoneNumber: phone })
+  } catch {
+    return
+  }
+  try {
+    await recordErrandContactEvent(target.id, 'CALL', counterpartPartyOf())
+  } catch {
+    // 留痕失败不影响已发起的拨打
+  }
+}
+
+// ---------- 履约证据墙（V4 二批 GET /evidence） ----------
+
+const evidenceByOrder = ref<Record<string, ErrandEvidenceItem[]>>({})
+const evidenceLoading = ref<Record<string, boolean>>({})
+const evidenceError = ref<Record<string, string>>({})
+const evidenceLoadedState = ref<Record<string, string>>({})
+
+function showEvidenceWall(target: ErrandOrder): boolean {
+  return EVIDENCE_WALL_STATES.includes(target.state)
+}
+
+function evidenceLoadingOf(target: ErrandOrder): boolean {
+  return evidenceLoading.value[target.id] === true
+}
+
+function evidenceErrorOf(target: ErrandOrder): string {
+  return evidenceError.value[target.id] ?? ''
+}
+
+/** 按订单状态守卫去重：同状态只拉一次，状态迁移（如送达进入待确认）后重拉纳入送达证据。 */
+async function ensureEvidenceFor(target: ErrandOrder): Promise<void> {
+  if (!showEvidenceWall(target) || evidenceLoadedState.value[target.id] === target.state) return
+  evidenceLoadedState.value = { ...evidenceLoadedState.value, [target.id]: target.state }
+  evidenceLoading.value = { ...evidenceLoading.value, [target.id]: true }
+  evidenceError.value = { ...evidenceError.value, [target.id]: '' }
+  try {
+    const response = await getErrandOrderEvidence(target.id)
+    if (!response || !Array.isArray(response.items)) throw new Error('证据清单响应不合规')
+    evidenceByOrder.value = { ...evidenceByOrder.value, [target.id]: response.items }
+  } catch (cause) {
+    evidenceByOrder.value = { ...evidenceByOrder.value, [target.id]: [] }
+    evidenceError.value = { ...evidenceError.value, [target.id]: errorTextOf(cause, '履约证据加载失败') }
+  } finally {
+    evidenceLoading.value = { ...evidenceLoading.value, [target.id]: false }
+  }
+}
+
+/** 失败重试：清掉状态守卫后重新拉取，成功与否都以服务端响应为准。 */
+function reloadEvidence(target: ErrandOrder): Promise<void> {
+  evidenceLoadedState.value = { ...evidenceLoadedState.value, [target.id]: '' }
+  return ensureEvidenceFor(target)
+}
+
+type EvidenceGroup = { stage: 'PICKUP' | 'DELIVERY'; label: string; items: ErrandEvidenceItem[] }
+
+function evidenceGroupsOf(target: ErrandOrder): EvidenceGroup[] {
+  const items = evidenceByOrder.value[target.id] ?? []
+  return (['PICKUP', 'DELIVERY'] as const)
+    .map((stage) => ({
+      stage,
+      label: EVIDENCE_STAGE_LABELS[stage] ?? stage,
+      items: items.filter((item) => item.stage === stage),
+    }))
+    .filter((group) => group.items.length > 0)
+}
+
+/** 单条证据文案：ACCEPTED 显"已合格"+时间；REJECTED 带服务端拒绝原因；其余状态词直出。
+ *  照片本体查看端点未上线，mediaId 只作为凭证编号展示，不渲染任何假图。 */
+function evidenceItemText(entry: ErrandEvidenceItem): string {
+  const media = `凭证 ${entry.mediaId}`
+  if (entry.status === 'ACCEPTED') {
+    const at = entry.capturedAt ?? entry.createdAt
+    return `已合格 · ${formatDateTime(at)} · ${media}`
+  }
+  if (entry.status === 'REJECTED') {
+    return `已驳回：${entry.rejectReason ?? '未说明原因'} · ${media}`
+  }
+  return `${EVIDENCE_STATUS_LABELS[entry.status] ?? entry.status} · ${media}`
+}
+
+// ---------- 发布者重签收货码（V4 二批 POST /receipt-code/regenerate） ----------
+
+const regeneratingOrderId = ref('')
+
+/**
+ * 换码：服务端不回显原码，新明文只在本次响应出现——弹窗一次性展示并明示不再显示；
+ * 冷却 429 显示"操作过于频繁"；任何失败都保持真实失败态，绝不伪造"当前码"。
+ */
+async function handleRegenerateReceiptCode(target: ErrandOrder): Promise<void> {
+  if (regeneratingOrderId.value) return
+  regeneratingOrderId.value = target.id
+  try {
+    const issued = await regenerateErrandReceiptCode(target.id)
+    const code = typeof issued?.code === 'string' ? issued.code : ''
+    if (!RECEIPT_CODE_PATTERN.test(code)) throw new Error('换码响应缺少新收货码')
+    await Taro.showModal({
+      title: '新收货码',
+      content: `${code}（请记好，关闭后可在骑手完成时使用，页面不再显示）`,
+      showCancel: false,
+    })
+    setCardFeedback(target.id, true, '收货码已更换，旧码已失效')
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.httpStatus === 429) {
+      setCardFeedback(target.id, false, '操作过于频繁，请稍后再试')
+    } else if (cause instanceof V2ApiError && cause.code === 'TRADE_STATE_TRANSITION_DENIED') {
+      setCardFeedback(target.id, false, '订单状态已变化，请刷新后查看最新状态')
+    } else {
+      setCardFeedback(target.id, false, errorTextOf(cause, '换码失败，请稍后重试'))
+    }
+  } finally {
+    regeneratingOrderId.value = ''
+  }
+}
+
+/** 列表装载/订单回填后同步履约面板：联系窗口与证据墙都只按服务端返回的状态发起。 */
+function syncFulfillmentPanels(targets: ErrandOrder[]): void {
+  for (const target of targets) {
+    void ensureContactFor(target)
+    void ensureEvidenceFor(target)
+  }
 }
 
 function setCardFeedback(orderId: string, ok: boolean, text: string): void {
@@ -429,6 +666,8 @@ function replaceOrder(updated: ErrandOrder): void {
     const index = list.value.findIndex((item) => item.id === updated.id)
     if (index >= 0) list.value.splice(index, 1, updated)
   }
+  // 状态迁移后同步履约面板：如送达进入待确认（证据墙）、接单开联系窗口
+  syncFulfillmentPanels([updated])
 }
 
 // ---------- 骑手资格 ----------
@@ -481,6 +720,7 @@ async function loadOrders(roleFilter: 'PUBLISHER' | 'RIDER', nextCursor?: string
     cursor.value = page.nextCursor
     more.value = page.hasMore && page.nextCursor !== null
     state.value = 'success'
+    syncFulfillmentPanels(page.items)
   } catch (cause) {
     if (generation !== listGeneration) return
     if (nextCursor) {
@@ -508,6 +748,8 @@ async function loadOpenOrders(nextCursor?: string): Promise<void> {
     cursor.value = page.nextCursor
     more.value = page.hasMore && page.nextCursor !== null
     state.value = 'success'
+    // 广场单都是 PAID：面板同步按状态守卫自然 no-op
+    syncFulfillmentPanels(page.items)
   } catch (cause) {
     if (generation !== listGeneration) return
     if (nextCursor) {
@@ -541,6 +783,7 @@ async function loadExisting(): Promise<void> {
   try {
     order.value = await getErrandOrder(orderIdParam.value)
     state.value = 'success'
+    syncFulfillmentPanels([order.value])
   } catch (cause) {
     if (cause instanceof V2ApiError && cause.httpStatus === 404) {
       order.value = null
@@ -567,6 +810,14 @@ async function load(): Promise<void> {
   feedback.value = ''
   feedbackOrderId.value = ''
   pendingOrderId.value = ''
+  // 手动刷新重置履约面板：联系窗口/证据清单都以最新一次服务端响应为准
+  contactByOrder.value = {}
+  contactLoading.value = {}
+  contactRequested.value = {}
+  evidenceByOrder.value = {}
+  evidenceLoading.value = {}
+  evidenceError.value = {}
+  evidenceLoadedState.value = {}
   if (orderIdParam.value) {
     await loadExisting()
     return
@@ -944,9 +1195,23 @@ defineExpose({
   disputeButtonLabel,
   afterSaleMode,
   autoCompletionCountdown,
-  evidenceNoteOf,
-  contactPhoneOf,
+  contactFetchEligible,
+  contactByOrder,
+  contactTextOf,
+  contactCopyableOf,
   copyContactPhone,
+  callContactPhone,
+  ensureContactFor,
+  showEvidenceWall,
+  evidenceByOrder,
+  evidenceGroupsOf,
+  evidenceItemText,
+  evidenceLoadingOf,
+  evidenceErrorOf,
+  ensureEvidenceFor,
+  reloadEvidence,
+  regeneratingOrderId,
+  handleRegenerateReceiptCode,
   locationReportDegraded,
   heartbeatRunning,
   reportHeartbeatOnce,
@@ -1008,6 +1273,11 @@ onMounted(() => {
     border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
   }
   &__actions { display: flex; flex-direction: column; gap: 16rpx; }
+  &__evidence { display: flex; flex-direction: column; gap: 8rpx; }
+  &__evidence-group {
+    display: flex; flex-direction: column; gap: 4rpx;
+    padding-left: 16rpx; border-left: 4rpx solid #e5e6eb;
+  }
   &__proofs { display: flex; flex-direction: column; gap: 8rpx; }
   &__proof { font-size: 24rpx; color: #4f46e5; }
   &__option-btn {

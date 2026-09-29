@@ -115,20 +115,20 @@ class CommerceFakesErrandAdminQueryTest {
                 ErrandAutoCompletionBlockReason.NONE));
 
         CursorPage<ErrandOrder> pending = orders.findAdminPage(TENANT,
-                new AdminFilter(null, null, null, null, null, true, T0), null, 10);
+                new AdminFilter(null,null,null,null,true,T0), null, 10);
         assertThat(pending.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("due-soon"));
 
         CursorPage<ErrandOrder> openDisputes = orders.findAdminPage(TENANT,
-                new AdminFilter(null, null, null, null, true, null, T0), null, 10);
+                new AdminFilter(null,null,null,true,null,T0), null, 10);
         assertThat(openDisputes.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("disputed"));
 
         CursorPage<ErrandOrder> byState = orders.findAdminPage(TENANT,
-                new AdminFilter(ErrandOrderState.COMPLETED_AUTO.name(), null, null, null, null, null, T0),
+                new AdminFilter(ErrandOrderState.COMPLETED_AUTO.name(), null, null, null, null, T0),
                 null, 10);
         assertThat(byState.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("completed"));
 
         CursorPage<ErrandOrder> blockedOnly = orders.findAdminPage(TENANT,
-                new AdminFilter(null, null, ErrandAutoCompletionBlockReason.USER_DISPUTE.name(), null, null,
+                new AdminFilter(null,ErrandAutoCompletionBlockReason.USER_DISPUTE.name(), null, null,
                         null, T0), null, 10);
         assertThat(blockedOnly.items()).extracting(ErrandOrder::orderId).containsExactly(idOf("disputed"));
     }

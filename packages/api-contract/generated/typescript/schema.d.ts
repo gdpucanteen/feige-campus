@@ -1493,6 +1493,8 @@ export interface paths {
          *     hidden=true 表示窗口关闭或策略隐藏（此时 phone 必然缺席）。visibleUntil 是展示窗口截止时刻，
          *     hasPhone 描述订单聚合里是否存在手机号事实（与当前可见性无关）。serverNow 是客户端时钟对齐基准。
          *     复制/拨打事实由 POST /contact-events 单独留痕，本接口不产生任何副作用，故不带幂等键。
+         *     party 省略 = 取"调用方的对方"（发布者看骑手、骑手看发布者）；管理员必须显式指定 party，
+         *     但即便指定也会因参与方校验 403——管理员的敏感查看走 POST /api/v2/admin/errand/orders/{id}/contact。
          *     非参与方 403，订单不存在 404。
          */
         get: operations["getErrandOrderContact"];
@@ -2350,7 +2352,7 @@ export interface paths {
          * 自动完结被阻断的救援队列
          * @description V4 第二批：autoCompletionBlockReason 非 NONE（自动完结被挂起）的订单队列，按阻断原因筛选；
          *     行视图与分页信封同 /admin/errand/orders（复用 AdminErrandOrderPage）。
-         *     reason 缺省 = 全部阻断中的订单；NONE 不是有效的入队状态，按它筛必然空页。
+         *     blockReason 缺省 = 全部阻断中的订单；NONE 不是有效的入队状态，按它筛必然空页。
          */
         get: operations["listErrandRescueQueue"];
         put?: never;
@@ -7546,7 +7548,10 @@ export interface operations {
     };
     getErrandOrderContact: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 要查看哪一方的联系方式；省略时由服务端按调用方角色取对方 */
+                party?: "RIDER" | "PUBLISHER";
+            };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
                 "X-Client-Version": components["parameters"]["ClientVersion"];
@@ -8706,8 +8711,6 @@ export interface operations {
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
                 state?: components["schemas"]["AdminOrderState"];
-                /** @description 完成方式筛选 */
-                completionMethod?: components["schemas"]["ErrandCompletionMethod"];
                 /** @description 自动完结阻断原因筛选；NONE=当前无阻断 */
                 blockReason?: components["schemas"]["ErrandAutoCompletionBlockReason"];
                 riskLevel?: components["schemas"]["ErrandRiskLevel"];
@@ -8848,8 +8851,8 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description 单页条数 */
                 limit?: components["parameters"]["Limit"];
-                /** @description 阻断原因筛选（词表同 ErrandAutoCompletionBlockReason） */
-                reason?: components["schemas"]["ErrandAutoCompletionBlockReason"];
+                /** @description 阻断原因筛选（与行视图 AdminErrandOrderRow.blockReason 同一枚枚举） */
+                blockReason?: components["schemas"]["ErrandAutoCompletionBlockReason"];
             };
             header: {
                 /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */

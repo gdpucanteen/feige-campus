@@ -522,3 +522,219 @@ export const AUDIT_FILTER_STATE_DOMAIN: readonly AdminSchemas['AdminAuditFilterS
 export const VERIFICATION_STATUS_DOMAIN: readonly AdminSchemas['VerificationStatus'][] = [
   'UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED',
 ]
+
+/* ------------------------------------------------------------------ 跑腿工作台（V4 第二批） */
+
+/** 跑腿这台状态机的真值域（契约 `ErrandOrderState`，逐字同序）：AdminOrderState 的真子集，
+ *  工作台的下拉只提供跑腿写得出的值——照抄两台机器的并集会让"选了另一台机器的状态"
+ *  变成一个诚实的空页，不如一开始就不提供那个选项。 */
+export const ERRAND_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
+  'UNPAID', 'PAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',
+  'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'CANCELLED', 'DISPUTED',
+  'POST_COMPLETION_DISPUTE',
+]
+
+export const ERRAND_COMPLETION_METHOD_DOMAIN: readonly AdminSchemas['ErrandCompletionMethod'][] = [
+  'RIDER_RECEIPT_CODE', 'SYSTEM_AUTO_CONFIRM', 'ADMIN_MANUAL',
+]
+
+export const ERRAND_BLOCK_REASON_DOMAIN: readonly AdminSchemas['ErrandAutoCompletionBlockReason'][] = [
+  'NONE', 'HIGH_RISK', 'EVIDENCE_INCOMPLETE', 'LOCATION_ANOMALY', 'USER_DISPUTE', 'REFUND_PENDING',
+  'ARBITRATION_PENDING', 'LOST_OR_DAMAGED', 'RESPONSIBILITY_UNRESOLVED', 'CONTACT_FAILURE', 'MANUAL_HOLD',
+]
+
+export const ERRAND_RISK_LEVEL_DOMAIN: readonly AdminSchemas['ErrandRiskLevel'][] = [
+  'LOW', 'MEDIUM', 'HIGH', 'CRITICAL',
+]
+
+/**
+ * 完成方式的文案直接取契约描述里的中文（RIDER_RECEIPT_CODE 骑手提交收货码完成；
+ * SYSTEM_AUTO_CONFIRM 到期自动完结；ADMIN_MANUAL 管理员人工完结）。
+ * 三种完成可区分是硬要求：完成态一分为三后，"怎么完成的"本身就是处置事实。
+ */
+const ERRAND_COMPLETION_METHOD_TEXT: Record<string, string> = {
+  RIDER_RECEIPT_CODE: '骑手收货码完成',
+  SYSTEM_AUTO_CONFIRM: '系统自动完结',
+  ADMIN_MANUAL: '管理员人工完结',
+}
+
+export function completionMethodText(method: string | undefined): string {
+  return method ? ERRAND_COMPLETION_METHOD_TEXT[method] ?? method : '—'
+}
+
+/** 三种完成各给一色：骑手码（人证）绿、系统自动（时钟裁）蓝、人工（人裁）黄。 */
+const ERRAND_COMPLETION_METHOD_TAG: Record<string, TagType> = {
+  RIDER_RECEIPT_CODE: 'success',
+  SYSTEM_AUTO_CONFIRM: 'primary',
+  ADMIN_MANUAL: 'warning',
+}
+
+export function completionMethodTag(method: string | undefined): TagType {
+  return method ? ERRAND_COMPLETION_METHOD_TAG[method] ?? 'info' : 'info'
+}
+
+const ERRAND_BLOCK_REASON_TEXT: Record<string, string> = {
+  NONE: '无阻断',
+  HIGH_RISK: '高风险',
+  EVIDENCE_INCOMPLETE: '证据不全',
+  LOCATION_ANOMALY: '轨迹异常',
+  USER_DISPUTE: '用户争议',
+  REFUND_PENDING: '退款待处理',
+  ARBITRATION_PENDING: '仲裁待处理',
+  LOST_OR_DAMAGED: '货损待处理',
+  RESPONSIBILITY_UNRESOLVED: '责任未定',
+  CONTACT_FAILURE: '联系失败',
+  MANUAL_HOLD: '人工搁置',
+}
+
+export function blockReasonText(reason: string | undefined): string {
+  return reason ? ERRAND_BLOCK_REASON_TEXT[reason] ?? reason : '—'
+}
+
+/** NONE 之外一律标红：非 NONE 就在救援队列里，这是工作台的"要人管"信号，不给中间色。 */
+export function blockReasonTag(reason: string | undefined): TagType {
+  return reason === 'NONE' ? 'info' : 'danger'
+}
+
+const ERRAND_RISK_LEVEL_TEXT: Record<string, string> = {
+  LOW: '低风险',
+  MEDIUM: '中风险',
+  HIGH: '高风险',
+  CRITICAL: '严重风险',
+}
+
+export function riskLevelText(level: string | undefined): string {
+  return level ? ERRAND_RISK_LEVEL_TEXT[level] ?? level : '—'
+}
+
+const ERRAND_RISK_LEVEL_TAG: Record<string, TagType> = {
+  LOW: 'success',
+  MEDIUM: 'warning',
+  HIGH: 'danger',
+  CRITICAL: 'danger',
+}
+
+export function riskLevelTag(level: string | undefined): TagType {
+  return level ? ERRAND_RISK_LEVEL_TAG[level] ?? 'info' : 'info'
+}
+
+/**
+ * 争议状态：OPEN 阻断自动完结（契约注明）。RESOLVED/REJECTED 是裁决的两个出口，
+ * 文案只说"裁了、结果方向"，不替服务端编"谁赢"——支持/驳回是同一事实的两种说法，
+ * 具体结论看详情里的 resolution 原文。
+ */
+const ERRAND_DISPUTE_STATUS_TEXT: Record<string, string> = {
+  NONE: '无争议',
+  OPEN: '争议中',
+  RESOLVED: '争议已裁决',
+  REJECTED: '异议已驳回',
+}
+
+export function disputeStatusText(status: string | undefined): string {
+  return status ? ERRAND_DISPUTE_STATUS_TEXT[status] ?? status : '—'
+}
+
+export function disputeStatusTag(status: string | undefined): TagType {
+  if (status === 'OPEN') return 'danger'
+  if (status === 'RESOLVED' || status === 'REJECTED') return 'info'
+  return 'info'
+}
+
+/** 关单方式（closeKind，仅 CANCELLED 态携带）：随事实出现，缺省不补。 */
+const ERRAND_CLOSE_KIND_TEXT: Record<string, string> = {
+  USER_CANCEL: '用户取消',
+  ADMIN_CANCEL: '管理员取消',
+  EXPIRED_NO_PAYMENT: '超时未支付',
+  EXPIRED_NO_RIDER: '超时无人接单',
+  RIDER_DEFAULT: '骑手违约',
+}
+
+export function closeKindText(kind: string | undefined): string {
+  return kind ? ERRAND_CLOSE_KIND_TEXT[kind] ?? kind : '—'
+}
+
+const ERRAND_EVIDENCE_STAGE_TEXT: Record<string, string> = {
+  PICKUP: '取货阶段',
+  DELIVERY: '送达阶段',
+}
+
+export function evidenceStageText(stage: string | undefined): string {
+  return stage ? ERRAND_EVIDENCE_STAGE_TEXT[stage] ?? stage : '—'
+}
+
+/** 阶段证据状态（契约 ErrandEvidenceStatus，逐字同序）：MISSING 是"策略要求但从未提交"，不是"还没传"。 */
+const ERRAND_EVIDENCE_STATUS_TEXT: Record<string, string> = {
+  PENDING: '待核验',
+  ACCEPTED: '合格',
+  REJECTED: '已驳回',
+  MISSING: '未提交',
+  EXPIRED: '已过保留期',
+}
+
+export function evidenceStatusText(status: string | undefined): string {
+  return status ? ERRAND_EVIDENCE_STATUS_TEXT[status] ?? status : '—'
+}
+
+const ERRAND_EVIDENCE_STATUS_TAG: Record<string, TagType> = {
+  PENDING: 'warning',
+  ACCEPTED: 'success',
+  REJECTED: 'danger',
+  MISSING: 'danger',
+  EXPIRED: 'info',
+}
+
+export function evidenceStatusTag(status: string | undefined): TagType {
+  return status ? ERRAND_EVIDENCE_STATUS_TAG[status] ?? 'info' : 'info'
+}
+
+/** 轨迹状态（契约 ErrandLocationStatus）：异常态必须透出，不给"正常"色。 */
+const ERRAND_LOCATION_STATUS_TEXT: Record<string, string> = {
+  CONSENT_REQUIRED: '未同意定位',
+  ACTIVE: '正常',
+  STALE: '长期未更新',
+  JUMP_DETECTED: '跳点异常',
+  NETWORK_UNAVAILABLE: '网络不可用',
+  STOPPED: '已停止上报',
+}
+
+export function locationStatusText(status: string | undefined): string {
+  return status ? ERRAND_LOCATION_STATUS_TEXT[status] ?? status : '—'
+}
+
+export function locationStatusTag(status: string | undefined): TagType {
+  if (status === 'ACTIVE') return 'success'
+  if (status === 'CONSENT_REQUIRED' || status === 'STOPPED') return 'info'
+  return 'danger'
+}
+
+/**
+ * 倒计时/队列年龄：`*At` 与当前时刻的差。列表行与详情都**没有** serverTime 字段，
+ * 所以"现在"只能取浏览器时钟——文案明确标注仅供参考，不做倒计时精度的承诺。
+ * 负差（已过期）如实说"已到期/已超时"，不藏。
+ */
+export function remainingText(deadline: string | undefined, now: number = Date.now()): string {
+  if (!deadline) return '—'
+  const millis = Date.parse(deadline) - now
+  if (!Number.isFinite(millis)) return '—'
+  if (millis <= 0) return '已到期'
+  return durationText(millis)
+}
+
+/** 队列年龄：从 createdAt（或任一起点）到现在过了多久。 */
+export function elapsedText(since: string | undefined, now: number = Date.now()): string {
+  if (!since) return '—'
+  const millis = now - Date.parse(since)
+  if (!Number.isFinite(millis) || millis < 0) return '—'
+  return durationText(millis)
+}
+
+function durationText(millis: number): string {
+  const totalMinutes = Math.floor(millis / 60_000)
+  const days = Math.floor(totalMinutes / 1_440)
+  const hours = Math.floor((totalMinutes % 1_440) / 60)
+  const minutes = totalMinutes % 60
+  if (days > 0) return `${days}天${hours}小时`
+  if (hours > 0) return `${hours}小时${minutes}分`
+  if (minutes > 0) return `${minutes}分钟`
+  return '不足1分钟'
+}

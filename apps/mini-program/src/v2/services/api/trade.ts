@@ -15,6 +15,16 @@ export type PaymentOrder = Schemas['PaymentOrder']
 export type ErrandOrder = Schemas['ErrandOrder']
 export type RiderProfile = Schemas['RiderProfile']
 export type RiderEligibility = Schemas['RiderEligibility']
+/** 联系方式视图（V4 二批）：phone 缺席=不可见；masked=服务端已脱敏；hidden=窗口关闭或策略隐藏。 */
+export type ErrandContactView = Schemas['ErrandContactView']
+export type ErrandContactParty = Schemas['ErrandContactParty']
+export type ErrandContactAction = Schemas['ErrandContactAction']
+export type ErrandContactEventReceipt = Schemas['ErrandContactEventReceipt']
+/** 阶段证据（V4 二批）：参与方仅返回 ACCEPTED；照片本体查看端点未上线，mediaId 只作展示。 */
+export type ErrandEvidenceItem = Schemas['ErrandEvidenceItem']
+export type ErrandEvidenceListResponse = Schemas['ErrandEvidenceListResponse']
+/** 收货码签发回执（V4 二批）：新明文仅下单用户本人可见且只在响应出现一次。 */
+export type ErrandReceiptCodeIssued = Schemas['ErrandReceiptCodeIssued']
 
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
@@ -39,6 +49,10 @@ export const TRADE_PATHS = {
   errandPickup: (id: string) => `/api/v2/errand/orders/${id}/pickup`,
   errandDeliver: (id: string) => `/api/v2/errand/orders/${id}/deliver`,
   errandReceiptCode: (id: string) => `/api/v2/errand/orders/${id}/receipt-code`,
+  errandReceiptCodeRegenerate: (id: string) => `/api/v2/errand/orders/${id}/receipt-code/regenerate`,
+  errandContact: (id: string) => `/api/v2/errand/orders/${id}/contact`,
+  errandContactEvents: (id: string) => `/api/v2/errand/orders/${id}/contact-events`,
+  errandEvidence: (id: string) => `/api/v2/errand/orders/${id}/evidence`,
   errandDispute: (id: string) => `/api/v2/errand/orders/${id}/dispute`,
   errandCancel: (id: string) => `/api/v2/errand/orders/${id}/cancel`,
   riderProfile: '/api/v2/errand/riders/me',
@@ -267,6 +281,45 @@ export type ErrandDisputeInput = { orderId: string; category: string; descriptio
 export function openErrandDispute(payload: ErrandDisputeInput, options?: RequestOptions): Promise<ErrandOrder> {
   const { orderId, ...body } = payload
   return apiClient.post<ErrandOrder>(TRADE_PATHS.errandDispute(orderId), body satisfies Schemas['ErrandDisputeRequest'],
+    { skipRetry: true, ...options })
+}
+
+// ---------- 跑腿（V4 第二批：联系窗口 / 证据墙 / 收货码重签） ----------
+
+/**
+ * 读取订单联系方式视图（GET /errand/orders/{id}/contact，只读无副作用）。
+ * phone 缺席 = 当前不可见（窗口未开/已关闭/事实缺失）；masked=true 是服务端脱敏口径，
+ * 前端不得二次拼接或尝试还原；hidden=true 时 phone 必然缺席；hasPhone 只描述事实存在与否。
+ * party 缺省时服务端取"对方"（发布者看骑手、骑手看发布者）；非参与方 403、订单不存在 404。
+ */
+export function getErrandOrderContact(orderId: string, party?: ErrandContactParty, options?: RequestOptions): Promise<ErrandContactView> {
+  return apiClient.get<ErrandContactView>(TRADE_PATHS.errandContact(orderId), party ? { party } : undefined, options)
+}
+
+/**
+ * 上报联系方式使用事件（POST /errand/orders/{id}/contact-events）：COPY=复制、CALL=拨打，
+ * 只记录事实、不改订单状态。Idempotency-Key 由客户端自动生成，且写动作不允许静默重试换新 key。
+ */
+export function recordErrandContactEvent(orderId: string, action: ErrandContactAction, party: ErrandContactParty, options?: RequestOptions): Promise<ErrandContactEventReceipt> {
+  return apiClient.post<ErrandContactEventReceipt>(TRADE_PATHS.errandContactEvents(orderId),
+    { action, party } satisfies Schemas['ErrandContactEventRequest'], { skipRetry: true, ...options })
+}
+
+/**
+ * 读取订单阶段证据清单（GET /errand/orders/{id}/evidence）：参与方仅返回合格（ACCEPTED）证据，
+ * 按单聚合天然有界、不分页。照片本体查看端点未上线，mediaId 只作展示凭据，不得伪造图片。
+ */
+export function getErrandOrderEvidence(orderId: string, options?: RequestOptions): Promise<ErrandEvidenceListResponse> {
+  return apiClient.get<ErrandEvidenceListResponse>(TRADE_PATHS.errandEvidence(orderId), undefined, options)
+}
+
+/**
+ * 发布者重签四位收货码（POST /errand/orders/{id}/receipt-code/regenerate，无请求体）：
+ * 仅发布者、仅 DELIVERED_AWAITING_CONFIRMATION 态（否则 409）；冷却期内 429 RATE_LIMITED。
+ * 新明文只在本次响应出现一次（服务端不回显原码），旧码立即失效。不允许静默重试换新 key。
+ */
+export function regenerateErrandReceiptCode(orderId: string, options?: RequestOptions): Promise<ErrandReceiptCodeIssued> {
+  return apiClient.post<ErrandReceiptCodeIssued>(TRADE_PATHS.errandReceiptCodeRegenerate(orderId), undefined,
     { skipRetry: true, ...options })
 }
 

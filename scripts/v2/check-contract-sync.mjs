@@ -705,6 +705,9 @@ const ADMIN_DOMAIN_PAIRS = [
   // 少一格就是审核台上的一串英文原文。F 段的判据本来就只管"契约枚举 ⇄ 前端这一份抄本"，
   // 抄本被用如下拉还是用作标签，由 H 段与前端各自的用例去区分。
   ['AdminContentKind', 'ADMIN_CONTENT_KIND_DOMAIN'],
+  // 跑腿工作台（V4 第二批）的筛选值域抄本
+  ['ErrandAutoCompletionBlockReason', 'ERRAND_BLOCK_REASON_DOMAIN'],
+  ['ErrandRiskLevel', 'ERRAND_RISK_LEVEL_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -732,6 +735,8 @@ const ADMIN_PARAM_PAIRS = [
   ['/api/v2/admin/ratings', 'Rating', 'AdminRatingState'],
   ['/api/v2/admin/feedback', 'Feedback', 'AdminFeedbackState'],
   ['/api/v2/admin/orders', 'AdminOrderRecord', 'AdminOrderState'],
+  // 跑腿工作台（V4 第二批）：state 筛选与 AdminOrderRecord 共用 AdminOrderState 并集
+  ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'AdminOrderState'],
 ]
 
 /**
@@ -746,6 +751,12 @@ const ADMIN_ENUM_PARAM_PAIRS = [
   // 认证队列那枚下拉比 users 早存在（参数叫 status，行里也叫 status）：
   // 这条判据一上线就把它也拽进对账，说明"值域链路"本来就该覆盖它，不是为 §70 特设的。
   ['/api/v2/admin/verifications', 'StudentVerification', 'status', 'VerificationStatus'],
+  // 跑腿工作台（V4 第二批）：blockReason/riskLevel 两枚 + 救援队列的阻断原因（同名同枚）。
+  // completionMethod 不设筛选——完成方式与 state 一一对应（COMPLETED_MANUAL/AUTO/ADMIN），
+  // 多一枚冗余筛选只会让"按方式筛"与"按态筛"各说一套。
+  ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'blockReason', 'ErrandAutoCompletionBlockReason'],
+  ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'riskLevel', 'ErrandRiskLevel'],
+  ['/api/v2/admin/errand/rescue-queue', 'AdminErrandOrderRow', 'blockReason', 'ErrandAutoCompletionBlockReason'],
 ]
 
 function resolveSchema(doc, refOrSchema, problems, where) {

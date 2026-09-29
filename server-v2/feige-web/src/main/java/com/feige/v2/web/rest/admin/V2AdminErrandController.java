@@ -87,7 +87,6 @@ public class V2AdminErrandController {
     /** 后台跑腿订单筛选列表：租户谓词必进 SQL，词表外的筛选值当场 400。 */
     @GetMapping("/orders")
     public AdminErrandOrderPage listAdminErrandOrders(@RequestParam(required = false) String state,
-                                                      @RequestParam(required = false) String completionMethod,
                                                       @RequestParam(required = false) String blockReason,
                                                       @RequestParam(required = false) String riskLevel,
                                                       @RequestParam(required = false) Boolean disputeOpen,
@@ -100,7 +99,6 @@ public class V2AdminErrandController {
         // 本轮口径：平台管理员也不跨校——租户谓词只取当前安全租户，viewScope 不参与（见类注释）。
         CursorPage<ErrandOrder> page = errands.adminPage(actor.tenantId(),
                 new AdminListFilter(requireEnum("state", state, ErrandOrderState.class),
-                        requireEnum("completionMethod", completionMethod, ErrandCompletionMethod.class),
                         requireEnum("blockReason", blockReason, ErrandAutoCompletionBlockReason.class),
                         requireEnum("riskLevel", riskLevel, ErrandRiskLevel.class),
                         disputeOpen, pendingConfirmation, time.now()),
@@ -111,14 +109,15 @@ public class V2AdminErrandController {
 
     /** 救援队列：本校被阻断自动完结的订单，按自动完结截止升序（NULL 最后），复用列表行形状。 */
     @GetMapping("/rescue-queue")
-    public AdminErrandOrderPage listErrandRescueQueue(@RequestParam(required = false) String reason,
+    public AdminErrandOrderPage listErrandRescueQueue(@RequestParam(required = false) String blockReason,
                                                       @RequestParam(required = false) String cursor,
                                                       @RequestParam(defaultValue = "20") int limit,
                                                       HttpServletRequest request) {
         ActiveTenant actor = V2AdminRequests.administrator(request);
         requirePageSize(limit);
         CursorPage<ErrandOrder> page = errands.rescueQueue(actor.tenantId(),
-                requireEnum("reason", reason, ErrandAutoCompletionBlockReason.class), cursor, limit);
+                requireEnum("blockReason", blockReason, ErrandAutoCompletionBlockReason.class), cursor,
+                limit);
         return new AdminErrandOrderPage(page.items().stream().map(V2AdminErrandController::rowOf).toList(),
                 page.nextCursor(), page.hasMore());
     }
@@ -196,7 +195,9 @@ public class V2AdminErrandController {
         var entry = adminAudit.record(admin, AdminAuditService.SensitiveAction.RECEIPT_CODE_RESET,
                 "errand_order", orderId, body.reason(), approvalRef, null, "receiptCode=RESET",
                 V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new ResetReceipt(orderId.value(), "RECEIPT_CODE_RESET", "APPLIED", entry.id().value(),
+        return new ResetReceipt(orderId.value(), "RECEIPT_CODE_RESET",
+                AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", orderId),
+                entry.id().value(),
                 V2Wire.tenant(tenantId), "收货码已重置，新码仅下单用户可见", entry.occurredAt());
     }
 
@@ -276,12 +277,25 @@ public class V2AdminErrandController {
     // ------------------------------------------------------------------ 映射
 
     private static AdminErrandOrderRow rowOf(ErrandOrder order) {
-        return new AdminErrandOrderRow(order.orderId().uuid(), order.orderNo(), order.orderState().name(),
-                completionMethodOf(order), order.blockReason().name(), order.riskLevel().name(),
-                order.dispute().status().name(), order.autoCompleteDeadlineAt(), order.deliveredAt(),
+        // 出参枚举格全部过词表闸：必发格域外 500、可选格域外省略（AdminStateVocabulary H 段口径）。
+        // 闸调用必须长在构造实参里——先算后传的写法门禁无法证明值真进了这一次构造（探针 w1-probe-75c 口径）。
+        return new AdminErrandOrderRow(order.orderId().uuid(), order.orderNo(),
+                AdminStateVocabulary.requireEmitted("AdminErrandOrderRow.state",
+                        order.orderState().name(), order.orderId()),
+                AdminStateVocabulary.emitOrOmit("AdminErrandOrderRow.completionMethod",
+                        completionMethodOf(order)),
+                AdminStateVocabulary.requireEmitted("AdminErrandOrderRow.blockReason",
+                        order.blockReason().name(), order.orderId()),
+                AdminStateVocabulary.requireEmitted("AdminErrandOrderRow.riskLevel",
+                        order.riskLevel().name(), order.orderId()),
+                AdminStateVocabulary.requireEmitted("AdminErrandOrderRow.disputeStatus",
+                        order.dispute().status().name(), order.orderId()),
+                order.autoCompleteDeadlineAt(), order.deliveredAt(),
                 order.completedAt(), order.publisherId().uuid(),
                 order.riderId() == null ? null : order.riderId().uuid(), order.fee().minor(),
-                order.fee().currency(), order.closeKind() == null ? null : order.closeKind().name(),
+                order.fee().currency(),
+                AdminStateVocabulary.emitOrOmit("AdminErrandOrderRow.closeKind",
+                        order.closeKind() == null ? null : order.closeKind().name()),
                 order.createdAt(), order.version());
     }
 

@@ -65,6 +65,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '订单管理(V2)', icon: 'ShoppingCart' },
       },
       {
+        path: 'errand',
+        name: 'V2Errand',
+        component: () => import('@/v2/views/errand/index.vue'),
+        meta: { title: '跑腿工作台(V2)', icon: 'Van' },
+      },
+      {
         path: 'verifications',
         name: 'V2Verifications',
         component: () => import('@/v2/views/verification-review/index.vue'),

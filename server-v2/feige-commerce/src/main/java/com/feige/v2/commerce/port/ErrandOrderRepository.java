@@ -104,7 +104,7 @@ public interface ErrandOrderRepository {
      * @param pendingConfirmation true 时只取 24 小时内到期自动完结的待确认单；false/null 不筛选
      * @param now                 服务端当前时刻（{@code pendingConfirmation} 的"24 小时内"基准）
      */
-    record AdminFilter(String state, String completionMethod, String blockReason, String riskLevel,
+    record AdminFilter(String state, String blockReason, String riskLevel,
                        Boolean disputeOpen, Boolean pendingConfirmation, Instant now) {
     }
 }

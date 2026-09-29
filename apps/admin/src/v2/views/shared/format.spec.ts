@@ -7,14 +7,27 @@
 import { describe, expect, it } from 'vitest'
 import {
   ADMIN_CONTENT_KIND_DOMAIN,
+  ERRAND_BLOCK_REASON_DOMAIN,
+  ERRAND_COMPLETION_METHOD_DOMAIN,
+  ERRAND_RISK_LEVEL_DOMAIN,
+  ERRAND_STATE_DOMAIN,
   accountStatusTag,
   accountStatusText,
   actorRoleText,
   auditStateTag,
   auditStateText,
   bizTypeText,
+  blockReasonTag,
+  blockReasonText,
+  closeKindText,
+  completionMethodTag,
+  completionMethodText,
   contentKindText,
   contentStateText,
+  disputeStatusText,
+  elapsedText,
+  evidenceStageText,
+  evidenceStatusText,
   exportStateText,
   feedbackStateText,
   formatBps,
@@ -22,11 +35,15 @@ import {
   formatRfc3339,
   isRfc3339,
   isUuidV7,
+  locationStatusTag,
+  locationStatusText,
   maskedOrDash,
   orderStateText,
   ratingAppealStateText,
   releaseReceiptStateText,
   releaseStateText,
+  remainingText,
+  riskLevelText,
   verificationStatusText,
 } from './format'
 
@@ -135,5 +152,114 @@ describe('管理端内容类型：契约值域 ⇄ 标签表', () => {
     const text = contentKindText(kind)
     expect(text, `${kind} 没有标签：陌生值直出，页面会看到英文原文`).not.toBe(kind)
     expect(text).not.toBe('—')
+  })
+})
+
+/**
+ * 跑腿工作台（V4 第二批）的值域与倒计时口径。
+ *
+ * 与上面 AdminContentKind 同一条纪律：契约清单手抄第二份，不拿被测数组自证。
+ * 跑腿状态下拉是 AdminOrderState 的真子集（照契约 ErrandOrderState 抄）——
+ * 二手机器的状态不进这张下拉，选了它只会得到一个诚实的空页。
+ */
+describe('跑腿工作台：契约值域 ⇄ 文案/标签', () => {
+  // 照 openapi.yaml 的 ErrandOrderState 逐字逐序手抄（V3 的 CREATED/DELIVERED/EXPIRED 等派生词已废止）
+  const CONTRACT_ERRAND_STATES = [
+    'UNPAID', 'PAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',
+    'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'CANCELLED', 'DISPUTED',
+    'POST_COMPLETION_DISPUTE',
+  ]
+  const CONTRACT_COMPLETION_METHODS = ['RIDER_RECEIPT_CODE', 'SYSTEM_AUTO_CONFIRM', 'ADMIN_MANUAL']
+  const CONTRACT_BLOCK_REASONS = [
+    'NONE', 'HIGH_RISK', 'EVIDENCE_INCOMPLETE', 'LOCATION_ANOMALY', 'USER_DISPUTE', 'REFUND_PENDING',
+    'ARBITRATION_PENDING', 'LOST_OR_DAMAGED', 'RESPONSIBILITY_UNRESOLVED', 'CONTACT_FAILURE', 'MANUAL_HOLD',
+  ]
+  const CONTRACT_RISK_LEVELS = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+
+  it('四张值域数组与契约抄本逐字逐序相等', () => {
+    expect([...ERRAND_STATE_DOMAIN]).toEqual(CONTRACT_ERRAND_STATES)
+    expect([...ERRAND_COMPLETION_METHOD_DOMAIN]).toEqual(CONTRACT_COMPLETION_METHODS)
+    expect([...ERRAND_BLOCK_REASON_DOMAIN]).toEqual(CONTRACT_BLOCK_REASONS)
+    expect([...ERRAND_RISK_LEVEL_DOMAIN]).toEqual(CONTRACT_RISK_LEVELS)
+  })
+
+  it('跑腿子集必须是 AdminOrderState 的真子集（新状态进契约时这里先红）', () => {
+    const FULL_ORDER_STATES = [
+      'CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED',
+      'UNPAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',
+      'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'DISPUTED', 'POST_COMPLETION_DISPUTE',
+    ]
+    for (const state of CONTRACT_ERRAND_STATES) {
+      expect(FULL_ORDER_STATES, `${state} 应在 AdminOrderState 并集里`).toContain(state)
+    }
+  })
+
+  it('三种完成方式可区分（标签色 + 中文都不同）', () => {
+    expect(completionMethodText('RIDER_RECEIPT_CODE')).toBe('骑手收货码完成')
+    expect(completionMethodText('SYSTEM_AUTO_CONFIRM')).toBe('系统自动完结')
+    expect(completionMethodText('ADMIN_MANUAL')).toBe('管理员人工完结')
+    expect(new Set([
+      completionMethodTag('RIDER_RECEIPT_CODE'),
+      completionMethodTag('SYSTEM_AUTO_CONFIRM'),
+      completionMethodTag('ADMIN_MANUAL'),
+    ]).size).toBe(3)
+    expect(completionMethodText(undefined)).toBe('—')
+    expect(completionMethodTag(undefined)).toBe('info')
+  })
+
+  it('阻断原因 NONE 之外一律标红；十一格全有中文', () => {
+    expect(blockReasonTag('NONE')).toBe('info')
+    for (const reason of CONTRACT_BLOCK_REASONS.filter((value) => value !== 'NONE')) {
+      expect(blockReasonTag(reason), `${reason} 应标红`).toBe('danger')
+      expect(blockReasonText(reason)).not.toBe(reason)
+    }
+    expect(blockReasonText('NONE')).toBe('无阻断')
+  })
+
+  it('风险等级、争议、关单方式、证据与轨迹的文案映射', () => {
+    expect(riskLevelText('CRITICAL')).toBe('严重风险')
+    expect(disputeStatusText('OPEN')).toBe('争议中')
+    expect(disputeStatusText('REJECTED')).toBe('异议已驳回')
+    expect(closeKindText('EXPIRED_NO_RIDER')).toBe('超时无人接单')
+    expect(evidenceStageText('PICKUP')).toBe('取货阶段')
+    expect(evidenceStatusText('MISSING')).toBe('未提交')
+    expect(locationStatusText('JUMP_DETECTED')).toBe('跳点异常')
+    expect(locationStatusTag('ACTIVE')).toBe('success')
+    expect(locationStatusTag('CONSENT_REQUIRED')).toBe('info')
+    expect(locationStatusTag('STALE')).toBe('danger')
+  })
+
+  it('未知值直出原文、缺失值给破折号，不替服务端编词', () => {
+    expect(blockReasonText('FUTURE_REASON')).toBe('FUTURE_REASON')
+    expect(riskLevelText(undefined)).toBe('—')
+    expect(disputeStatusText(undefined)).toBe('—')
+    expect(closeKindText(undefined)).toBe('—')
+    expect(evidenceStatusText(undefined)).toBe('—')
+    expect(locationStatusText(undefined)).toBe('—')
+  })
+})
+
+describe('跑腿倒计时/队列年龄（浏览器时钟，纯函数口径）', () => {
+  const NOW = Date.parse('2026-09-20T02:30:00Z')
+
+  it('剩余时间：按天/小时/分钟折算，过期如实说已到期', () => {
+    expect(remainingText('2026-09-20T02:30:59Z', NOW)).toBe('不足1分钟')
+    expect(remainingText('2026-09-20T02:31:00Z', NOW)).toBe('1分钟')
+    expect(remainingText('2026-09-20T03:29:00Z', NOW)).toBe('59分钟')
+    expect(remainingText('2026-09-20T05:30:00Z', NOW)).toBe('3小时0分')
+    expect(remainingText('2026-09-21T08:45:00Z', NOW)).toBe('1天6小时')
+    expect(remainingText('2026-09-20T02:30:00Z', NOW)).toBe('已到期')
+    expect(remainingText('2026-09-19T02:30:00Z', NOW)).toBe('已到期')
+  })
+
+  it('已等待：负差（未来时刻的脏数据）不给负数文案', () => {
+    expect(elapsedText('2026-09-20T02:00:00Z', NOW)).toBe('30分钟')
+    expect(elapsedText('2026-09-23T02:30:00Z', NOW)).toBe('—')
+    expect(elapsedText('not-a-time', NOW)).toBe('—')
+  })
+
+  it('缺省入参一律「—」，不把缺事实渲染成 0', () => {
+    expect(remainingText(undefined, NOW)).toBe('—')
+    expect(elapsedText(undefined, NOW)).toBe('—')
   })
 })

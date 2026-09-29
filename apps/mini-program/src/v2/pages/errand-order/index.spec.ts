@@ -2,6 +2,8 @@
  * V2 跑腿订单页用例（履约 V4 契约）：列表模式（我发布的/我接的/接单广场）、骑手资格闸门、
  * 11 值状态标签、服务端时间基准的自动完结倒计时、定位同意接单（拒绝授权不发请求）、
  * 履约期定位上报心跳、阶段证据取件/送达、四位收货码完成、发布者异议/售后幂等，
+ * V4 二批的联系窗口（/contact 视图 + /contact-events 留痕）、证据墙（/evidence 按 stage 分组）、
+ * 发布者重签收货码（一次性弹窗 + 429 冷却文案），
  * 以及"无完成订单按钮、无 IM 入口"的契约边界与 ?id= 详情。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,6 +24,7 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     chooseMedia: vi.fn(),
     getLocation: vi.fn(),
     setClipboardData: vi.fn(),
+    makePhoneCall: vi.fn(),
     useDidShow: vi.fn(),
     useDidHide: vi.fn(),
     useUnload: vi.fn(),
@@ -35,11 +38,15 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     cancelErrandOrder: vi.fn(),
     deliverErrandOrder: vi.fn(),
     getErrandOrder: vi.fn(),
+    getErrandOrderContact: vi.fn(),
+    getErrandOrderEvidence: vi.fn(),
     getMyRiderEligibility: vi.fn(),
     listErrandOrders: vi.fn(),
     listOpenErrandOrders: vi.fn(),
     openErrandDispute: vi.fn(),
     pickupErrandOrder: vi.fn(),
+    recordErrandContactEvent: vi.fn(),
+    regenerateErrandReceiptCode: vi.fn(),
     reportErrandLocation: vi.fn(),
     submitErrandReceiptCode: vi.fn(),
   },
@@ -84,6 +91,31 @@ function eligibility(overrides: Record<string, unknown> = {}): Record<string, un
   return { eligible: true, evaluatedAt: '2026-09-19T08:00:00Z', ...overrides }
 }
 
+/** ErrandContactView（V4 二批）：默认 hidden（窗口关闭口径），按用例覆写。 */
+function contactView(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    orderId: 'eo-1',
+    party: 'RIDER',
+    masked: false,
+    hidden: true,
+    hasPhone: false,
+    serverNow: '2026-09-19T08:00:00Z',
+    ...overrides,
+  }
+}
+
+function evidenceItem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    evidenceId: 'ev-1',
+    stage: 'PICKUP',
+    mediaId: 'md-1',
+    status: 'ACCEPTED',
+    capturedAt: '2026-09-19T08:30:00Z',
+    createdAt: '2026-09-19T08:30:01Z',
+    ...overrides,
+  }
+}
+
 function page(items: Record<string, unknown>[], extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { items, nextCursor: null, hasMore: false, ...extra }
 }
@@ -124,9 +156,22 @@ type ErrandVm = {
   disputeBlocked: (order: Record<string, unknown>) => boolean
   disputeButtonLabel: (order: Record<string, unknown>) => string
   autoCompletionCountdown: (order: Record<string, unknown>) => string
-  evidenceNoteOf: (order: Record<string, unknown>) => string
-  contactPhoneOf: (order: Record<string, unknown>) => string
-  copyContactPhone: (order: Record<string, unknown>) => void
+  contactFetchEligible: (order: Record<string, unknown>) => boolean
+  contactByOrder: Record<string, Record<string, unknown>>
+  contactTextOf: (order: Record<string, unknown>) => string
+  contactCopyableOf: (order: Record<string, unknown>) => string
+  copyContactPhone: (order: Record<string, unknown>) => Promise<void>
+  callContactPhone: (order: Record<string, unknown>) => Promise<void>
+  ensureContactFor: (order: Record<string, unknown>) => Promise<void>
+  showEvidenceWall: (order: Record<string, unknown>) => boolean
+  evidenceByOrder: Record<string, Record<string, unknown>[]>
+  evidenceGroupsOf: (order: Record<string, unknown>) => { stage: string; label: string; items: Record<string, unknown>[] }[]
+  evidenceItemText: (entry: Record<string, unknown>) => string
+  evidenceLoadingOf: (order: Record<string, unknown>) => boolean
+  evidenceErrorOf: (order: Record<string, unknown>) => string
+  reloadEvidence: (order: Record<string, unknown>) => Promise<void>
+  regeneratingOrderId: string
+  handleRegenerateReceiptCode: (order: Record<string, unknown>) => Promise<void>
   locationReportDegraded: (order: Record<string, unknown>) => boolean
   heartbeatRunning: (orderId: string) => boolean
   reportHeartbeatOnce: (order: Record<string, unknown>) => Promise<void>
@@ -153,6 +198,11 @@ beforeEach(() => {
   taro.getLocation.mockResolvedValue({ latitude: 30.5, longitude: 114.4, accuracy: 20 })
   trade.listErrandOrders.mockResolvedValue(page([]))
   trade.reportErrandLocation.mockResolvedValue({ status: 'ACTIVE', serverNow: '2026-09-19T08:00:01Z' })
+  // V4 二批面板默认口径：联系窗口默认 hidden、证据清单默认空，命中这些用例再覆写
+  trade.getErrandOrderContact.mockResolvedValue(contactView())
+  trade.recordErrandContactEvent.mockResolvedValue({ orderId: 'eo-1', action: 'COPY', occurredAt: '2026-09-19T08:00:01Z' })
+  trade.getErrandOrderEvidence.mockResolvedValue({ items: [], serverNow: '2026-09-19T08:00:00Z' })
+  trade.regenerateErrandReceiptCode.mockResolvedValue({ code: '2468', serverNow: '2026-09-19T08:00:01Z' })
 })
 
 describe('v2 跑腿订单页 · 列表模式', () => {
@@ -757,28 +807,18 @@ describe('v2 跑腿订单页 · 发布者：异议/售后 + 契约边界', () =>
     wrapper.unmount()
   })
 
-  it('联系方式：契约未下发联系字段 → 显示"已隐藏（可联系客服）"；出现 contactPhone 才展示+可复制', async () => {
+  it('联系方式改走 V4 二批 /contact 视图，不再读快照 contactPhone（详见专属 describe）', async () => {
     const { wrapper, vm } = await mountPublisherWith([
-      errandOrder({ id: 'eo-ct1', state: 'ACCEPTED', rider: { authorId: 'r-1', handle: '骑手小张', verification: 'VERIFIED' } }),
-      errandOrder({
-        id: 'eo-ct2',
-        state: 'ACCEPTED',
-        rider: { authorId: 'r-2', handle: '骑手小李', verification: 'VERIFIED', contactPhone: '13800001234' },
-      }),
+      errandOrder({ id: 'eo-ct2', state: 'ACCEPTED', rider: { authorId: 'r-2', handle: '骑手小李', verification: 'VERIFIED', contactPhone: '13800001234' } }),
     ])
-    const text = wrapper.text()
-    expect(text).toContain('已隐藏（可联系客服）')
-    expect(text).toContain('13800001234')
-    expect(vm.contactPhoneOf(vm.visibleOrders[0] ?? {})).toBe('')
-    expect(vm.contactPhoneOf(vm.visibleOrders[1] ?? {})).toBe('13800001234')
-
-    vm.copyContactPhone(vm.visibleOrders[1] ?? {})
-    expect(taro.setClipboardData).toHaveBeenCalledWith({ data: '13800001234' })
-    // 隐藏态不给复制按钮（无码可复制，不做假成功）
-    vm.copyContactPhone(vm.visibleOrders[0] ?? {})
-    expect(taro.setClipboardData).toHaveBeenCalledTimes(1)
+    // 快照里即使带 contactPhone 也不再作为展示来源：视图只来自 GET /contact
+    await vm.ensureContactFor(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(trade.getErrandOrderContact).toHaveBeenCalledWith('eo-ct2')
+    expect(vm.contactTextOf(vm.visibleOrders[0] ?? {})).toBe('已隐藏（可联系客服）')
+    expect(wrapper.text()).not.toContain('13800001234')
     // 跑腿页面不引入任何 IM 入口
-    expect(text).not.toContain('聊天')
+    expect(wrapper.text()).not.toContain('聊天')
     wrapper.unmount()
   })
 
@@ -798,6 +838,264 @@ describe('v2 跑腿订单页 · 发布者：异议/售后 + 契约边界', () =>
     expect(trade.cancelErrandOrder).toHaveBeenCalledWith('eo-cancel', { reason: 'PUBLISHER_CANCEL' })
     expect(vm.feedback).toBe('订单已取消')
     wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · 联系方式（V4 二批 /contact + /contact-events）', () => {
+  async function mountWithOrder(orderOverrides: Record<string, unknown> = {}, contact?: Record<string, unknown>): Promise<{ wrapper: VueWrapper<unknown>; vm: ErrandVm }> {
+    // contact 缺省时不动 mock：失败降级用例需要保留调用方预设的 mockRejectedValue
+    if (contact) trade.getErrandOrderContact.mockResolvedValue(contact)
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-ct', state: 'ACCEPTED', ...orderOverrides })]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    return { wrapper, vm: wrapper.vm as unknown as ErrandVm }
+  }
+
+  it('hidden=true → 显示"已隐藏（可联系客服）"且不渲染复制/拨打按钮，绝不伪装可见', async () => {
+    const { wrapper, vm } = await mountWithOrder({ id: 'eo-h1' }, contactView({ orderId: 'eo-h1', party: 'RIDER', hidden: true, hasPhone: true }))
+    const target = vm.visibleOrders[0] ?? {}
+    expect(trade.getErrandOrderContact).toHaveBeenCalledWith('eo-h1')
+    expect(vm.contactTextOf(target)).toBe('已隐藏（可联系客服）')
+    expect(vm.contactCopyableOf(target)).toBe('')
+    expect(wrapper.text()).toContain('已隐藏（可联系客服）')
+    expect(wrapper.findAll('button').filter((button) => button.text() === '复制')).toHaveLength(0)
+    expect(wrapper.findAll('button').filter((button) => button.text() === '拨打')).toHaveLength(0)
+    // 隐藏态下复制/拨打都短路，不产生剪贴板与事件留痕
+    await vm.copyContactPhone(target)
+    await vm.callContactPhone(target)
+    expect(taro.setClipboardData).not.toHaveBeenCalled()
+    expect(taro.makePhoneCall).not.toHaveBeenCalled()
+    expect(trade.recordErrandContactEvent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('masked=true → 只显示服务端脱敏号，不给复制/拨打（前端不得二次拼接或还原）', async () => {
+    const { wrapper, vm } = await mountWithOrder({ id: 'eo-m1' }, contactView({ orderId: 'eo-m1', masked: true, hidden: false, phone: '138****1234', hasPhone: true }))
+    const target = vm.visibleOrders[0] ?? {}
+    expect(vm.contactTextOf(target)).toBe('138****1234')
+    expect(vm.contactCopyableOf(target)).toBe('')
+    expect(wrapper.text()).toContain('138****1234')
+    expect(wrapper.findAll('button').filter((button) => button.text() === '复制')).toHaveLength(0)
+
+    await vm.copyContactPhone(target)
+    expect(taro.setClipboardData).not.toHaveBeenCalled()
+    expect(trade.recordErrandContactEvent).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('窗口内真实号 → 显示+复制；复制成功后调 recordErrandContactEvent(COPY, party=被查看方)', async () => {
+    taro.setClipboardData.mockResolvedValue(undefined)
+    const { wrapper, vm } = await mountWithOrder({ id: 'eo-v1' }, contactView({
+      orderId: 'eo-v1',
+      party: 'RIDER',
+      masked: false,
+      hidden: false,
+      phone: '13800001234',
+      hasPhone: true,
+      visibleUntil: '2026-09-19T12:00:00Z',
+    }))
+    const target = vm.visibleOrders[0] ?? {}
+    expect(vm.contactTextOf(target)).toBe('13800001234')
+    expect(vm.contactCopyableOf(target)).toBe('13800001234')
+    expect(wrapper.findAll('button').filter((button) => button.text() === '复制')).toHaveLength(1)
+
+    await vm.copyContactPhone(target)
+    await flushPromises()
+    expect(taro.setClipboardData).toHaveBeenCalledWith({ data: '13800001234' })
+    expect(trade.recordErrandContactEvent).toHaveBeenCalledWith('eo-v1', 'COPY', 'RIDER')
+
+    // 拨打入口对称：makePhoneCall 成功后记 CALL 事实
+    taro.makePhoneCall.mockResolvedValue(undefined)
+    await vm.callContactPhone(target)
+    await flushPromises()
+    expect(taro.makePhoneCall).toHaveBeenCalledWith({ phoneNumber: '13800001234' })
+    expect(trade.recordErrandContactEvent).toHaveBeenCalledWith('eo-v1', 'CALL', 'RIDER')
+    wrapper.unmount()
+  })
+
+  it('骑手对称拉发布者联系方式，party=PUBLISHER', async () => {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.getErrandOrderContact.mockResolvedValue(contactView({ orderId: 'eo-rp', party: 'PUBLISHER', hidden: false, phone: '13900005678', hasPhone: true }))
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-rp', state: 'PICKED_UP' })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+    expect(trade.getErrandOrderContact).toHaveBeenCalledWith('eo-rp')
+    expect(vm.contactTextOf(vm.visibleOrders[0] ?? {})).toBe('13900005678')
+    taro.setClipboardData.mockResolvedValue(undefined)
+    await vm.copyContactPhone(vm.visibleOrders[0] ?? {})
+    expect(trade.recordErrandContactEvent).toHaveBeenCalledWith('eo-rp', 'COPY', 'PUBLISHER')
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+
+  it('窗口未开（PAID 未接单）→ 不发 /contact 请求，直接显示已隐藏', async () => {
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-ct0', state: 'PAID' })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await flushPromises()
+    expect(vm.contactFetchEligible(vm.visibleOrders[0] ?? {})).toBe(false)
+    expect(trade.getErrandOrderContact).not.toHaveBeenCalledWith('eo-ct0')
+    expect(vm.contactTextOf(vm.visibleOrders[0] ?? {})).toBe('已隐藏（可联系客服）')
+    expect(wrapper.text()).toContain('已隐藏（可联系客服）')
+    wrapper.unmount()
+  })
+
+  it('加载失败/响应不合规 → 静默降级为"已隐藏"，不伪装可见', async () => {
+    trade.getErrandOrderContact.mockRejectedValue(new Error('network down'))
+    const { wrapper, vm } = await mountWithOrder({ id: 'eo-f1' })
+    expect(vm.contactTextOf(vm.visibleOrders[0] ?? {})).toBe('已隐藏（可联系客服）')
+    expect(wrapper.text()).toContain('已隐藏（可联系客服）')
+    expect(wrapper.findAll('button').filter((button) => button.text() === '复制')).toHaveLength(0)
+
+    trade.getErrandOrderContact.mockResolvedValue(undefined)
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-f2', state: 'ACCEPTED' })]))
+    const second = await mountPage()
+    const vm2 = second.vm as unknown as ErrandVm
+    await flushPromises()
+    expect(vm2.contactTextOf(vm2.visibleOrders[0] ?? {})).toBe('已隐藏（可联系客服）')
+    second.unmount()
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · 履约证据墙（V4 二批 /evidence）', () => {
+  function mountWallWith(items: Record<string, unknown>[], orderId = 'eo-ev'): Promise<{ wrapper: VueWrapper<unknown>; vm: ErrandVm }> {
+    return mountWithEvidence(orderId, { items, serverNow: '2026-09-19T09:30:00Z' })
+  }
+
+  async function mountWithEvidence(orderId: string, response: Record<string, unknown> | Error): Promise<{ wrapper: VueWrapper<unknown>; vm: ErrandVm }> {
+    if (response instanceof Error) trade.getErrandOrderEvidence.mockRejectedValue(response)
+    else trade.getErrandOrderEvidence.mockResolvedValue(response)
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: orderId, state: 'DELIVERED_AWAITING_CONFIRMATION' })]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    return { wrapper, vm: wrapper.vm as unknown as ErrandVm }
+  }
+
+  it('按 stage 分组渲染（取货/送达）：ACCEPTED 显"已合格"+时间，REJECTED 显拒绝原因', async () => {
+    const { wrapper, vm } = await mountWallWith([
+      evidenceItem({ evidenceId: 'ev-p1', stage: 'PICKUP', mediaId: 'md-p1', status: 'ACCEPTED' }),
+      evidenceItem({ evidenceId: 'ev-d1', stage: 'DELIVERY', mediaId: 'md-d1', status: 'ACCEPTED', capturedAt: '2026-09-19T09:00:00Z' }),
+      evidenceItem({ evidenceId: 'ev-d2', stage: 'DELIVERY', mediaId: 'md-d2', status: 'REJECTED', rejectReason: '照片模糊，无法辨认包裹', capturedAt: undefined }),
+    ])
+    const target = vm.visibleOrders[0] ?? {}
+    expect(trade.getErrandOrderEvidence).toHaveBeenCalledWith('eo-ev')
+    const groups = vm.evidenceGroupsOf(target)
+    expect(groups.map((group) => group.stage)).toEqual(['PICKUP', 'DELIVERY'])
+    expect(groups[0]?.items).toHaveLength(1)
+    expect(groups[1]?.items).toHaveLength(2)
+    expect(vm.evidenceItemText(groups[0]?.items[0] ?? {})).toContain('已合格')
+    expect(vm.evidenceItemText(groups[0]?.items[0] ?? {})).toContain('凭证 md-p1')
+    const rejected = groups[1]?.items.find((entry) => entry.status === 'REJECTED')
+    expect(vm.evidenceItemText(rejected ?? {})).toBe('已驳回：照片模糊，无法辨认包裹 · 凭证 md-d2')
+    const text = wrapper.text()
+    expect(text).toContain('履约证据')
+    expect(text).toContain('取货证据')
+    expect(text).toContain('送达证据')
+    expect(text).toContain('已合格')
+    expect(text).toContain('已驳回：照片模糊，无法辨认包裹')
+    // mediaId 只作为凭证编号展示；照片本体端点未上线，不伪造图片
+    expect(text).toContain('凭证 md-d1')
+    expect(text).toContain('照片明细暂不支持在线查看')
+    wrapper.unmount()
+  })
+
+  it('其他状态显示状态词直出；清单为空显示"暂无合格证据"', async () => {
+    const { wrapper, vm } = await mountWallWith([
+      evidenceItem({ evidenceId: 'ev-p9', stage: 'PICKUP', mediaId: 'md-p9', status: 'PENDING', capturedAt: undefined }),
+    ])
+    expect(vm.evidenceItemText({ stage: 'PICKUP', mediaId: 'md-p9', status: 'PENDING', createdAt: '2026-09-19T08:30:01Z' })).toContain('待核验')
+    expect(wrapper.text()).toContain('待核验')
+
+    const empty = await mountWallWith([], 'eo-ev-empty')
+    expect(empty.wrapper.text()).toContain('暂无合格证据（如需核验请联系客服）')
+    empty.wrapper.unmount()
+    wrapper.unmount()
+  })
+
+  it('加载失败 → 显示真实失败文案 + 重试入口；重试成功后渲染清单，不做假数据', async () => {
+    const { wrapper, vm } = await mountWithEvidence('eo-ev-err', new Error('boom'))
+    const target = vm.visibleOrders[0] ?? {}
+    expect(vm.evidenceErrorOf(target)).toBe('履约证据加载失败')
+    expect(wrapper.text()).toContain('履约证据加载失败')
+    expect(wrapper.findAll('button').filter((button) => button.text() === '重试加载证据')).toHaveLength(1)
+
+    trade.getErrandOrderEvidence.mockResolvedValue({
+      items: [evidenceItem({ evidenceId: 'ev-ok', stage: 'PICKUP', mediaId: 'md-ok', status: 'ACCEPTED' })],
+      serverNow: '2026-09-19T09:30:00Z',
+    })
+    await vm.reloadEvidence(target)
+    await flushPromises()
+    expect(trade.getErrandOrderEvidence).toHaveBeenCalledTimes(2)
+    expect(vm.evidenceErrorOf(target)).toBe('')
+    expect(vm.evidenceGroupsOf(target)).toHaveLength(1)
+    expect(wrapper.text()).toContain('凭证 md-ok')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · 发布者重签收货码（V4 二批 regenerate）', () => {
+  async function mountAwaitingPublisher(orderId = 'eo-rg'): Promise<{ wrapper: VueWrapper<unknown>; vm: ErrandVm }> {
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: orderId, state: 'DELIVERED_AWAITING_CONFIRMATION' })]))
+    const wrapper = await mountPage()
+    await flushPromises()
+    return { wrapper, vm: wrapper.vm as unknown as ErrandVm }
+  }
+
+  it('发布者待确认态渲染"换一个码"；成功 → 新码一次性弹窗（明示不再显示），不伪造"当前码"', async () => {
+    const { wrapper, vm } = await mountAwaitingPublisher()
+    expect(wrapper.findAll('button').filter((button) => button.text() === '换一个码')).toHaveLength(1)
+    // 页面没有"当前码"展示路径：不回显原码，只提供换码 + 一次性弹窗
+    expect(wrapper.text()).not.toContain('当前码')
+
+    await vm.handleRegenerateReceiptCode(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(trade.regenerateErrandReceiptCode).toHaveBeenCalledWith('eo-rg')
+    expect(taro.showModal).toHaveBeenCalledWith(expect.objectContaining({
+      title: '新收货码',
+      content: expect.stringContaining('2468'),
+      showCancel: false,
+    }))
+    const content = (taro.showModal.mock.calls[0]?.[0] as { content: string }).content
+    expect(content).toContain('请记好，关闭后可在骑手完成时使用')
+    expect(vm.feedback).toBe('收货码已更换，旧码已失效')
+    expect(vm.regeneratingOrderId).toBe('')
+    wrapper.unmount()
+  })
+
+  it('429 冷却 → 显示"操作过于频繁，请稍后再试"，不弹新码', async () => {
+    const { wrapper, vm } = await mountAwaitingPublisher()
+    trade.regenerateErrandReceiptCode.mockRejectedValue(apiError('RATE_LIMITED', '收货码重生成过于频繁，请稍后再试', 429))
+    await vm.handleRegenerateReceiptCode(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.actionOk).toBe(false)
+    expect(vm.feedback).toBe('操作过于频繁，请稍后再试')
+    expect(wrapper.text()).toContain('操作过于频繁，请稍后再试')
+    expect(taro.showModal).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('响应缺新码/其他失败 → 真实失败态；骑手待确认态不出现换码入口', async () => {
+    const { wrapper, vm } = await mountAwaitingPublisher()
+    trade.regenerateErrandReceiptCode.mockResolvedValue({ serverNow: '2026-09-19T08:00:01Z' })
+    await vm.handleRegenerateReceiptCode(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.actionOk).toBe(false)
+    expect(vm.feedback).toBe('换码失败，请稍后重试')
+    expect(taro.showModal).not.toHaveBeenCalled()
+    wrapper.unmount()
+
+    // 骑手视角同状态：只有提交收货码入口，没有换码按钮
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-rg-r', state: 'DELIVERED_AWAITING_CONFIRMATION' })]))
+    const riderPage = await mountPage()
+    const riderVm = riderPage.vm as unknown as ErrandVm
+    await riderVm.switchTab('RIDER')
+    await flushPromises()
+    expect(riderPage.findAll('button').filter((button) => button.text() === '换一个码')).toHaveLength(0)
+    riderPage.unmount()
   })
 })
 

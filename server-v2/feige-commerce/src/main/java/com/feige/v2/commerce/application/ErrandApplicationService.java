@@ -920,11 +920,11 @@ public class ErrandApplicationService {
     }
 
     /** 后台筛选条件（词表 {@code name()}，{@code null} 即不参与谓词）。 */
-    public record AdminListFilter(String state, String completionMethod, String blockReason, String riskLevel,
+    public record AdminListFilter(String state, String blockReason, String riskLevel,
                                   Boolean disputeOpen, Boolean pendingConfirmation, Instant now) {
 
         private ErrandOrderRepository.AdminFilter toPort() {
-            return new ErrandOrderRepository.AdminFilter(state, completionMethod, blockReason, riskLevel,
+            return new ErrandOrderRepository.AdminFilter(state, blockReason, riskLevel,
                     disputeOpen, pendingConfirmation, now);
         }
     }

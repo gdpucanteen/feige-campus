@@ -38,6 +38,11 @@ export const ADMIN_PATHS = {
   verificationReject: (id: string) => `/api/v2/admin/verifications/${id}/reject`,
   verificationRevoke: (id: string) => `/api/v2/admin/verifications/${id}/revoke`,
   accessPolicy: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy`,
+  errandOrders: '/api/v2/admin/errand/orders',
+  errandOrder: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}`,
+  errandReceiptReset: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/receipt-code/reset`,
+  errandContact: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/contact`,
+  errandRescueQueue: '/api/v2/admin/errand/rescue-queue',
   media: '/api/v2/media',
   mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
   aiConversations: '/api/v2/ai/conversations',
@@ -66,6 +71,44 @@ export function listAdminUsers(query: ListQuery<'adminListUsers'> = {}): Promise
 
 export function listAdminOrders(query: ListQuery<'adminListOrders'> = {}): Promise<CursorPage<Schemas['AdminOrderRecord']>> {
   return apiClient.page<Schemas['AdminOrderRecord']>(ADMIN_PATHS.orders, query as QueryParams)
+}
+
+// ---------- 跑腿工作台（V4 第二批：/api/v2/admin/errand/**） ----------
+
+/**
+ * 契约 {@code AdminErrandOrderRow}：跑腿列表与救援队列共用的行视图。
+ * 证据/争议/轨迹/窗口/收货码防护五段事实只在 {@link getAdminErrandOrder} 的详情里下发。
+ */
+export type AdminErrandOrderRow = Schemas['AdminErrandOrderRow']
+export type AdminErrandOrderDetail = Schemas['AdminErrandOrderDetail']
+/** 敏感查看联系方式回执：phone 缺席 = 事实缺失或策略隐藏，不得伪装成"查到了"。 */
+export type AdminErrandContactView = Schemas['AdminErrandContactView']
+
+export function listAdminErrandOrders(query: ListQuery<'listAdminErrandOrders'> = {}): Promise<CursorPage<AdminErrandOrderRow>> {
+  return apiClient.page<AdminErrandOrderRow>(ADMIN_PATHS.errandOrders, query as QueryParams)
+}
+
+/** 单单处置详情（行事实 + 证据全量 + 争议/轨迹/窗口/收货码计数）。敏感事实不做缓存，每次进抽屉都重取。 */
+export function getAdminErrandOrder(orderId: string, options?: RequestOptions): Promise<AdminErrandOrderDetail> {
+  return apiClient.get<AdminErrandOrderDetail>(ADMIN_PATHS.errandOrder(orderId), undefined, { skipCache: true, ...options })
+}
+
+/**
+ * 重置收货码：服务端强制审批引用（缺位 409 ADMIN_ACTION_REQUIRES_APPROVAL），本模块不静默重试。
+ * 回执只有"已重置"事实——新旧码值服务端从不下发给管理端。
+ */
+export function resetErrandReceiptCode(orderId: string, body: Schemas['AdminErrandReceiptResetRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.errandReceiptReset(orderId), body, { skipRetry: true, ...options })
+}
+
+/** 敏感查看联系方式：手机号只出现在本次响应体；auditLogId 是这次查看的审计凭据，页面必须展示。 */
+export function viewAdminErrandContact(orderId: string, body: Schemas['AdminErrandContactViewRequest'], options?: RequestOptions): Promise<AdminErrandContactView> {
+  return apiClient.post<AdminErrandContactView>(ADMIN_PATHS.errandContact(orderId), body, { skipRetry: true, ...options })
+}
+
+/** 救援队列：本校被阻断自动完结的订单（blockReason 与行视图同一枚枚举，词表外 400）。 */
+export function listErrandRescueQueue(query: ListQuery<'listErrandRescueQueue'> = {}): Promise<CursorPage<AdminErrandOrderRow>> {
+  return apiClient.page<AdminErrandOrderRow>(ADMIN_PATHS.errandRescueQueue, query as QueryParams)
 }
 
 export function listBoards(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['Board']>> {

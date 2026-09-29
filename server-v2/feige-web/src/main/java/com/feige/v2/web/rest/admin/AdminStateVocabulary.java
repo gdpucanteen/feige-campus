@@ -257,6 +257,25 @@ public final class AdminStateVocabulary {
      */
     public static final List<String> EXPORT_JOB_STATE = List.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "EXPIRED");
 
+    /** 出处：契约 {@code ErrandAutoCompletionBlockReason} 十一格（逐字同序）。 */
+    public static final List<String> ERRAND_BLOCK_REASON = List.of("NONE", "HIGH_RISK", "EVIDENCE_INCOMPLETE",
+            "LOCATION_ANOMALY", "USER_DISPUTE", "REFUND_PENDING", "ARBITRATION_PENDING", "LOST_OR_DAMAGED",
+            "RESPONSIBILITY_UNRESOLVED", "CONTACT_FAILURE", "MANUAL_HOLD");
+
+    /** 出处：契约 {@code ErrandRiskLevel} 四格。 */
+    public static final List<String> ERRAND_RISK = List.of("LOW", "MEDIUM", "HIGH", "CRITICAL");
+
+    /** 出处：契约 {@code ErrandCompletionMethod} 三格。 */
+    public static final List<String> ERRAND_COMPLETION = List.of("RIDER_RECEIPT_CODE", "SYSTEM_AUTO_CONFIRM",
+            "ADMIN_MANUAL");
+
+    /** 出处：契约 {@code ErrandDisputeStatus} 四格。 */
+    public static final List<String> ERRAND_DISPUTE = List.of("NONE", "OPEN", "RESOLVED", "REJECTED");
+
+    /** 出处：契约 {@code AdminErrandOrderRow.closeKind} 行内五格（原 EXPIRED 折叠事实）。 */
+    public static final List<String> ERRAND_CLOSE_KIND = List.of("USER_CANCEL", "ADMIN_CANCEL",
+            "EXPIRED_NO_PAYMENT", "EXPIRED_NO_RIDER", "RIDER_DEFAULT");
+
     /**
      * 出参枚举格登记表：键是<b>契约里的行 schema 名 + 属性名</b>，值是那一格的可发值。
      *
@@ -299,6 +318,14 @@ public final class AdminStateVocabulary {
             Map.entry("CourseImportReceipt.state", IMPORT_RECEIPT_STATE),
             Map.entry("PageReleaseReceipt.state", PAGE_RELEASE_STATE),
             Map.entry("PageDraft.state", PAGE_DRAFT_STATE),
+            // 跑腿工作台（V4 第二批）：行视图六枚 + 救援队列复用同一行形状
+            // （ExportJob.state 保持登记表末条且以 `));` 收口——自证探针 S70/S71/S74 以它为锚点）
+            Map.entry("AdminErrandOrderRow.state", ORDER_STATE),
+            Map.entry("AdminErrandOrderRow.blockReason", ERRAND_BLOCK_REASON),
+            Map.entry("AdminErrandOrderRow.riskLevel", ERRAND_RISK),
+            Map.entry("AdminErrandOrderRow.disputeStatus", ERRAND_DISPUTE),
+            Map.entry("AdminErrandOrderRow.completionMethod", ERRAND_COMPLETION),
+            Map.entry("AdminErrandOrderRow.closeKind", ERRAND_CLOSE_KIND),
             Map.entry("ExportJob.state", EXPORT_JOB_STATE));
 
     /**

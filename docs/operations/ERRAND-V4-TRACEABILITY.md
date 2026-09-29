@@ -6,18 +6,25 @@
 
 | 编号 | 需求 | 状态/词表 | 存储 | API | 用户端 | 后台 | 测试 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| E01 | 真实手机号 | 快照 phone_visible_minutes；窗口=完成后 N 分钟 | `errand_phone_window`；号码在 `account.phone_ciphertext` | GET /orders/{id}/contact（拟）；后台敏感端点（拟） | 联系卡片（拟） | 敏感查看+原因+审计（拟） | ErrandContactService 单测（拟）+ 租户隔离测试 | 开发完成；窗口/审计单测待随后台端点补齐 |
+| E01 | 真实手机号 | 快照 phone_visible_minutes；窗口=完成后 N 分钟 | `errand_phone_window`；号码在 `account.phone_ciphertext` | GET /orders/{id}/contact + POST contact-events（COPY/CALL 审计）+ 后台 POST /admin/errand/orders/{id}/contact（原因必填+审计回执） | 联系卡片：真实号/脱敏/已隐藏三态+复制/拨打留痕 | 工作台敏感查看弹窗（auditLogId 回显） | V2ErrandFulfillmentControllerTest + V2AdminErrandControllerTest | 已验证（web 测试绿；contract-sync 绿） |
 | E02 | 跑腿禁用站内 IM | 全链路无 conversation 字段 | — | errand 契约无 IM 字段 | 页面无 IM 入口（保持） | — | 回归：errand 契约 grep 无 conversation/thread | 已验证（契约层）；运行时回归随 e2e |
 | E03 | 强制定位 | consent_version/text_version；Status 六值 | `errand_location_track`（首点/末点/状态/保留期） | accept 携带同意+首点；POST /{id}/location | 骑手端授权+上报（拟） | 定位摘要筛选（拟） | ErrandLocationService + ErrandV4FulfillmentFlowTest | 开发完成（服务端强制门槛）；真机待验证 |
-| E04 | 取货照片 | ErrandEvidencePolicy(REQUIRED/OPTIONAL/DISABLED) 快照 | `errand_evidence`（一行一媒体，hash/审核/归属） | /pickup 携带 evidence | 骑手拍照上传（拟） | 证据墙（拟） | ErrandEvidenceService + flow 测试 | 已验证（服务层+真库 IT；真实媒体 provider 待 staging） |
+| E04 | 取货照片 | ErrandEvidencePolicy(REQUIRED/OPTIONAL/DISABLED) 快照 | `errand_evidence`（一行一媒体，hash/审核/归属） | /pickup、/deliver 携带 evidence；GET /orders/{id}/evidence | 骑手拍照上传；用户证据墙按阶段分组（合格/拒绝原因） | 详情证据墙（全状态+uploadedBy） | ErrandEvidenceService + flow + controller 测试 | 已验证（服务层+真库 IT；真实媒体 provider 待 staging） |
 | E05 | 送达照片 | 同上 DELIVERY 阶段 | 同上 | /deliver 门禁 | 同上 | 同上 | 同上 | 已验证（真库 IT：BCrypt/AES-GCM 往返、锁定与幂等） |
 | E06 | 四位收货码 | 3–10 次上限快照；BCrypt+字段级密文 | `errand_receipt_code`（hash+ciphertext，pii 登记） | POST /{id}/receipt-code；发布者查看/重生成（拟端点） | 收货码输入（拟） | 重置/人工核验（拟，永不可读原码） | 收货码单测（错误计数/锁定/幂等/格式） | 已验证（真库 IT：BCrypt/AES-GCM 往返、锁定与幂等） |
-| E07 | 48h 自动完结 | autoCompleteHours 快照 1–720；11 值阻断词表 | auto_complete_deadline_at + block_reason 列；完成事实 `errand_completion_fact` | 列表字段下发 | 倒计时+标签（拟） | 阻断队列/筛选（拟） | 状态机测试 + attemptAutoCompletion 测试 | 已验证（真库 IT：生命周期链/自动完结/收货码在 MySQL 8.4 全绿） |
+| E07 | 48h 自动完结 | autoCompleteHours 快照 1–720；11 值阻断词表 | auto_complete_deadline_at + block_reason 列；完成事实 `errand_completion_fact` | 列表字段下发；GET /admin/errand/rescue-queue（阻断队列，复合游标） | 倒计时+标签 | 工作台双页签+六枚筛选（出参过词表闸） | 状态机 + flow + controller + fakes 游标测试 | 已验证（真库 IT + controller 测试 + contract-sync H 闸） |
 | E08 | 后台高度可控 | 配置范围表已冻结（BASELINE §1） | （拟 `errand_config` 版本化配置） | （拟 admin config API） | — | （拟 settings 页） | 校验依赖规则测试（拟） | 未实现——本期以快照列+迁移默认值落地，配置中心列为下一步 |
 | E09 | 用户档案跳转 | — | account/认证事实（既有） | （拟 admin profile API） | — | （拟档案抽屉） | 权限/脱敏测试（拟） | 未实现——依赖后台端点排期 |
 | E10 | V2 兼容与重构 | 词表 11 值全栈一致 | V37/U37 状态迁移+审计回溯 | /complete 删除、pickup/deliver 直改、新增 3 端点 | 同步迁移 | 同步迁移 | contract.spec/generate-sync/迁移门禁 | 本轮改造完成；契约门禁随代理 B 落地 |
 | E11 | 真实依赖 | — | — | — | — | — | — | 待工程师验证（Compose staging、通知/媒体/定位 provider、队列重启） |
 | E12 | 生产可用 | — | — | — | — | — | — | 待工程师验证（恢复演练、灰度、事故演练、签字） |
+
+## 第二批补充（本轮"继续"阶段交付）
+
+- 后台跑腿工作台 `/v2/errand`：订单列表（五枚服务端筛选）+ 救援队列 + 详情抽屉（证据墙/争议/定位摘要/手机号窗口/收货码计数）+ 重置收货码（审批+审计）+ 敏感查看联系方式（原因+审计回执）。admin 测试 468 绿，errand 视图覆盖率 98.65%。
+- completionMethod 不设独立筛选——它与 state 一一对应（COMPLETED_MANUAL/AUTO/ADMIN），这是契约评审后的简化决策。
+- 契约 +9 路径/16 schema，check-contract-sync 全绿且 --selftest 93/93（新增 F 段登记 + AdminStateVocabulary 6 枚出参闸 + 控制器实参内联过闸）。
+- 仍属明确的未交付：配置中心（E08 版本化草稿/发布/回滚）、用户档案投影（E09）、campus zone/交接（6.1）。
 
 ## 本轮已运行的验证命令（当轮证据在 audit-evidence/errand-v4/）
 

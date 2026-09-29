@@ -1,0 +1,5 @@
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 0 条（上限 0）
+✔ S68-h-cells-empty-bites｜exit=1｜{"ADMIN_QUERY_SCOPE":"'/api/v2/admin/' → '/api/v2/admin-probe-bogus/'"}｜EMIT_CELLS_EMPTY/分母塌了
+－ S8-response-ratchet-bites：现网漂移已归零 ⇒ 无法再往紧里调，这条不适用（不计入分母）
+－ S18-b2-ceiling-bites：现网已无此类路由、或棘轮已被合法降到 0 ⇒ 这条样本会成为空操作（不计入分母）
+[selftest] 分母：93 条样本（基线：已实现 137 / 漂移 0 / E 比了 135 条）｜实跑 93 条｜未达期望 0 条

@@ -1879,7 +1879,15 @@ paths:
         hidden=true 表示窗口关闭或策略隐藏（此时 phone 必然缺席）。visibleUntil 是展示窗口截止时刻，
         hasPhone 描述订单聚合里是否存在手机号事实（与当前可见性无关）。serverNow 是客户端时钟对齐基准。
         复制/拨打事实由 POST /contact-events 单独留痕，本接口不产生任何副作用，故不带幂等键。
+        party 省略 = 取"调用方的对方"（发布者看骑手、骑手看发布者）；管理员必须显式指定 party，
+        但即便指定也会因参与方校验 403——管理员的敏感查看走 POST /api/v2/admin/errand/orders/{id}/contact。
         非参与方 403，订单不存在 404。
+      parameters:
+        - name: party
+          in: query
+          required: false
+          schema: { type: string, enum: [RIDER, PUBLISHER] }
+          description: 要查看哪一方的联系方式；省略时由服务端按调用方角色取对方
       responses:
         '200':
           description: 联系方式视图
@@ -2747,11 +2755,6 @@ paths:
           in: query
           required: false
           schema: { $ref: '#/components/schemas/AdminOrderState' }
-        - name: completionMethod
-          in: query
-          required: false
-          description: 完成方式筛选
-          schema: { $ref: '#/components/schemas/ErrandCompletionMethod' }
         - name: blockReason
           in: query
           required: false
@@ -2873,15 +2876,15 @@ paths:
       description: |
         V4 第二批：autoCompletionBlockReason 非 NONE（自动完结被挂起）的订单队列，按阻断原因筛选；
         行视图与分页信封同 /admin/errand/orders（复用 AdminErrandOrderPage）。
-        reason 缺省 = 全部阻断中的订单；NONE 不是有效的入队状态，按它筛必然空页。
+        blockReason 缺省 = 全部阻断中的订单；NONE 不是有效的入队状态，按它筛必然空页。
       x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
-        - name: reason
+        - name: blockReason
           in: query
           required: false
-          description: 阻断原因筛选（词表同 ErrandAutoCompletionBlockReason）
+          description: 阻断原因筛选（与行视图 AdminErrandOrderRow.blockReason 同一枚枚举）
           schema: { $ref: '#/components/schemas/ErrandAutoCompletionBlockReason' }
       responses:
         '200':

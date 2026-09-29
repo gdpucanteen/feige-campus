@@ -474,8 +474,6 @@ public final class CommerceFakes {
             List<ErrandOrder> matched = store.values().stream()
                     .filter(order -> order.tenantId() == tenantId)
                     .filter(order -> filter.state() == null || filter.state().equals(order.orderState().name()))
-                    .filter(order -> filter.completionMethod() == null || order.completion() != null
-                            && filter.completionMethod().equals(order.completion().method().name()))
                     .filter(order -> filter.blockReason() == null
                             || filter.blockReason().equals(order.blockReason().name()))
                     .filter(order -> filter.riskLevel() == null

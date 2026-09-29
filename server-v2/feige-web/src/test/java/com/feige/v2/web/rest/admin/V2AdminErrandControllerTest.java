@@ -140,7 +140,7 @@ class V2AdminErrandControllerTest {
 
         mvc.perform(get("/api/v2/admin/errand/rescue-queue")
                         .header("Authorization", "Bearer admin-token")
-                        .param("reason", "USER_DISPUTE"))
+                        .param("blockReason", "USER_DISPUTE"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(ORDER_ID.value()))
                 .andExpect(jsonPath("$.hasMore").value(false));

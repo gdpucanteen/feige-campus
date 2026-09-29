@@ -59,6 +59,9 @@ const V2_API_NAMES = vi.hoisted(() => ({
     'listActivities', 'listCourses', 'importCourses', 'listRatings', 'moderateRating',
     'listFeedback', 'replyFeedback', 'listAuditLogs', 'createExport', 'statsOverview',
     'getAccessPolicy', 'updateAccessPolicy',
+    // 跑腿工作台（V4 第二批）：列表/详情/救援队列 + 两个敏感动作
+    'listAdminErrandOrders', 'getAdminErrandOrder', 'resetErrandReceiptCode', 'viewAdminErrandContact',
+    'listErrandRescueQueue',
   ],
   auth: ['login', 'logout', 'me', 'changePassword', 'enrollMfa', 'verifyMfa', 'listSessions', 'getSession', 'revokeSession'],
 }))

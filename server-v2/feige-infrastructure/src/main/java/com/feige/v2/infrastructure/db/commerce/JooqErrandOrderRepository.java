@@ -446,8 +446,9 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
 
     /**
      * 后台筛选列表：租户谓词永远第一个进 {@code WHERE}（平台管理员也不跨校——本轮口径），
-     * 其余条件按"给了才拼"逐项追加；{@code completionMethod} 走镜像列（权威在完成事实表，
-     * 镜像列就是为列表筛选而存在的投影）。非法词表值由交付层在进 SQL 前拒绝，这里只做等值匹配。
+     * 其余条件按"给了才拼"逐项追加。completionMethod 不设筛选——它与 state 一一对应
+     * （COMPLETED_MANUAL/AUTO/ADMIN），多一枚冗余筛选只会让两个入口各说一套。
+     * 非法词表值由交付层在进 SQL 前拒绝，这里只做等值匹配。
      */
     @Override
     public CursorPage<ErrandOrder> findAdminPage(long tenantId, ErrandOrderRepository.AdminFilter filter,
@@ -456,9 +457,6 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
         Condition predicate = TENANT_ID.eq(tenantId);
         if (filter.state() != null) {
             predicate = predicate.and(ORDER_STATE.eq(filter.state()));
-        }
-        if (filter.completionMethod() != null) {
-            predicate = predicate.and(COMPLETION_METHOD_MIRROR.eq(filter.completionMethod()));
         }
         if (filter.blockReason() != null) {
             predicate = predicate.and(BLOCK_REASON.eq(filter.blockReason()));
