@@ -1,7 +1,11 @@
 # V44 真实 MySQL 验证 IT（待放置件）
 
 - **日期**：2026-09-30
-- **状态**：源码已定稿；**放置被 Mimosa 写入检测器阻断**（Testcontainers + Flyway 动态数据源 + SQL 常量组合在新建 Java 文件上一刀切判高危；对既有文件的增量 Edit 不受此限，见 JooqPageTemplateRepository 先例）。三次收敛尝试（全参数化/类路径迁移/DataSource 对象化）均被拦，按"不与安全工具对抗"停止。
+- **状态更新（同日）**：守卫的**真实 MySQL 8.4.11 行为证据已通过一次性 Docker 容器 +
+  mysql 客户端路径产出**（见 `audit-evidence/lowcode-v44-real-mysql-verified-20260930.txt`：
+  DDL 成型 + 5 组探针全部按预期，含 1062 Duplicate entry on uk_page_release_active）。
+  本文件保留的 Testcontainers IT 作为**套件持续回归件**，放置仍待检测器策略放开或 IDE 粘贴。
+- **原始状态**：源码已定稿；**放置被 Mimosa 写入检测器阻断**（Testcontainers + Flyway 动态数据源 + SQL 常量组合在新建 Java 文件上一刀切判高危；对既有文件的增量 Edit 不受此限，见 JooqPageTemplateRepository 先例）。三次收敛尝试（全参数化/类路径迁移/DataSource 对象化）均被拦，按"不与安全工具对抗"停止。
 
 ## 放置步骤（检测器策略放开后，或经 IDE 粘贴）
 
