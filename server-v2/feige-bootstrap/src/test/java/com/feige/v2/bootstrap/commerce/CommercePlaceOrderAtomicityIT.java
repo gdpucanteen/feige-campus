@@ -41,8 +41,8 @@ import com.feige.v2.testutil.V2TestSchemas;
  * 已经各自提交，抛异常留下的是"孤儿订单 + 被占死的幂等键"；接上之后，回滚把本轮抹平，
  * 同一把幂等键可以安全重试。
  *
- * <p>对照组：库存充足时同一链路必须全部落库——证明断言查的表与键是真实参与写入的，
- * 不是"本来就查不到"。
+ * <p>对照组：发布（真实 {@code publish} 链路，自带库存行）→ 下单全部落库 → 单件售罄——
+ * 证明断言查的表与键是真实参与写入的，不是"本来就查不到"；发布→库存→下单的闭环也由此在真库上成立。
  */
 @Tag("integration")
 @Testcontainers
@@ -58,6 +58,7 @@ class CommercePlaceOrderAtomicityIT {
 
     private static JdbcTemplate jdbc;
     private static TradeApplicationService trades;
+    private static com.feige.v2.commerce.application.SecondhandListingApplicationService listings;
 
     @BeforeAll
     static void wireAgainstRealDatabase() {
@@ -77,8 +78,10 @@ class CommercePlaceOrderAtomicityIT {
         var cipher = new AesGcmCipher(CIPHER_KEY);
         var unitOfWork = new JooqUnitOfWork(dsl);
         var configuration = CommerceConfiguration.productionDefaults(PublicId.random());
-        trades = configuration.compose(V4CommercePortBundles.full(dsl, cipher, time, event -> {
-        }), unitOfWork).trades();
+        var services = configuration.compose(V4CommercePortBundles.full(dsl, cipher, time, event -> {
+        }), unitOfWork);
+        trades = services.trades();
+        listings = services.listings();
     }
 
     private ActiveTenant actor(PublicId actorId) {
@@ -111,18 +114,27 @@ class CommercePlaceOrderAtomicityIT {
     }
 
     @Test
-    @DisplayName("对照组：库存充足时同一链路全部落库（证明上面的断言查的是真实参与写入的表）")
+    @DisplayName("对照组：发布落库存行 → 下单全部落库 → 单件售罄（发布→下单真库闭环，不再手工种行）")
     void successfulPlaceOrderPersistsEverything() {
         PublicId buyer = PublicId.random();
         PublicId seller = PublicId.random();
-        PublicId listingId = PublicId.random();
-        // 种库存行：预占条件更新 UPDATE available = available - ? WHERE available >= ? 由此行承接。
-        jdbc.update("INSERT INTO secondhand_listing_stock (listing_id, tenant_id, available, version, updated_at) "
-                        + "VALUES (UNHEX(REPLACE(?, '-', '')), ?, 5, 1, NOW(6))",
-                listingId.value(), TENANT);
+        Money price = Money.ofCnyMinor(1_000L);
+
+        // 发布即落库存行（available=1，发布链路自身职责），不再手工 INSERT 遮蔽这一步。
+        var published = listings.publish(actor(seller),
+                new com.feige.v2.commerce.application.SecondhandListingApplicationService.PublishListing(
+                        TENANT, "真库发布闭环商品", "发布→下单→售罄全程走真实链路",
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.GOOD,
+                        price, null, java.util.List.of(),
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY),
+                IdempotencyKey.of("it-publish-" + seller.value().substring(0, 8)));
+        PublicId listingId = published.listingId();
+        assertThat(jdbc.queryForObject(
+                "SELECT available FROM secondhand_listing_stock WHERE listing_id = UNHEX(REPLACE(?, '-', ''))",
+                Integer.class, listingId.value())).as("发布后立即可售").isEqualTo(1);
 
         var placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
-                        TENANT, listingId, seller, buyer, "正常商品", Money.ofCnyMinor(1_000L), 1, "trace-it"),
+                        TENANT, listingId, seller, buyer, published.title(), price, 1, "trace-it"),
                 actor(buyer), IdempotencyKey.of("it-success-" + listingId.value().substring(0, 8)));
 
         assertThat(placed.orderState().name()).isEqualTo("RESERVED");
@@ -130,5 +142,17 @@ class CommercePlaceOrderAtomicityIT {
         assertThat(orderRows).as("成功路径：订单真实落库").isEqualTo(1);
         Integer claimRows = jdbc.queryForObject("SELECT COUNT(*) FROM commerce_command_claim", Integer.class);
         assertThat(claimRows).as("成功路径：幂等占有保留（重放返回首次结果）").isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT available FROM secondhand_listing_stock WHERE listing_id = UNHEX(REPLACE(?, '-', ''))",
+                Integer.class, listingId.value())).as("预占扣减真实发生：单件归零").isZero();
+
+        // 单件模型：库存归零后第二个买家必须 QUOTA_EXCEEDED——真库售罄路径。
+        PublicId lateBuyer = PublicId.random();
+        assertThatThrownBy(() -> trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
+                        TENANT, listingId, seller, lateBuyer, published.title(), price, 1, "trace-it"),
+                actor(lateBuyer), IdempotencyKey.of("it-soldout-" + listingId.value().substring(0, 8))))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.QUOTA_EXCEEDED);
     }
 }

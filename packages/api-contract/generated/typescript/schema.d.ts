@@ -2206,6 +2206,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/users/{id}/errand-profile": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 用户跑腿档案（查看即审计）
+         * @description V4 第三批：管理端处置/客服视角的单用户跑腿档案——脱敏联系方式、绑定状态、骑手资质快照、
+         *     跑腿统计与最近订单行（复用 AdminErrandOrderRow）。每次调用都写 ERRAND_PROFILE_VIEW 审计，
+         *     auditedAt 即本次查看的审计时刻；真实号码不在本响应，窗口外敏感查看走
+         *     POST /admin/errand/orders/{id}/contact。reason 写明业务理由并进入审计。
+         *     rider 省略 = 非骑手或无骑手档案；handle 省略 = 无作者快照。
+         */
+        get: operations["getAdminUserErrandProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/orders": {
         parameters: {
             query?: never;
@@ -2357,6 +2387,109 @@ export interface paths {
         get: operations["listErrandRescueQueue"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/config": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 跑腿履约配置中心看板（当前生效 + 草稿 + 历史）
+         * @description V4 第三批：一次读出配置中心全量事实——published 当前生效版本（尚无任何发布时省略）、
+         *     drafts 待发布草稿全集、history 历史版本档案。固定字段集合、天然有界，不做游标分页
+         *     （与 ErrandEvidenceListResponse 同因，豁免封闭登记于契约测试）。
+         */
+        get: operations["getErrandConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/config/drafts": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 新建履约配置草稿（依赖校验前移到保存时）
+         * @description V4 第三批：以全部履约开关（ErrandFulfillmentConfigPayload，与 changeReason 同层平铺）
+         *     创建 DRAFT 草稿（version 恒 0，发布时才占用版本号）。依赖违规（如证据下限大于上限等
+         *     开关间策略依赖）在保存时即 422，不允许带病草稿进入发布队列。同幂等键重放返回首次草稿。
+         */
+        post: operations["createErrandConfigDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/config/drafts/{id}/publish": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 草稿 ID */
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发布配置草稿（审批单二次确认）
+         * @description V4 第三批：把指定 DRAFT 草稿发布为新的生效版本（响应 status=PUBLISHED、携带新版本号），
+         *     原生效行随即转 SUPERSEDED。草稿不存在 404；草稿已发布或与并发发布/回滚冲突 409。
+         *     approvalId 是二次确认审批单。
+         */
+        post: operations["publishErrandConfig"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/config/rollback": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 回滚到历史版本（以历史 payload 发布新版本）
+         * @description V4 第三批：回滚即以 toVersion 指向的历史 payload 发布一个全新版本（响应携带新版本号），
+         *     不覆盖、不改写任何旧行；history 只增不减，可再次回滚到同一版本产生另一条新版本。
+         *     approvalId 是二次确认审批单；toVersion 不存在 404。
+         */
+        post: operations["rollbackErrandConfig"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4406,6 +4539,177 @@ export interface components {
             hidden: boolean;
             auditLogId: components["schemas"]["UuidV7"];
             occurredAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /**
+         * @description 管理端用户跑腿档案（V4 第三批）。tenantId 是服务端按当前安全租户解析出的口径标签
+         *     （只读输出；租户上下文仍只能来自 access token，绝不接受请求传入，见契约测试封闭豁免）。
+         *     maskedPhone 为服务端脱敏产出，前端不得二次拼接；真实号码不在本响应（走
+         *     POST /admin/errand/orders/{id}/contact）。
+         */
+        AdminErrandUserProfile: {
+            userId: components["schemas"]["UuidV7"];
+            /** @description 作者句柄；缺席 = 无作者快照 */
+            handle?: string;
+            /** @description 当前安全租户（学校）ID，服务端解析口径 */
+            tenantId: components["schemas"]["TenantId"];
+            /** @description 服务端脱敏手机号；前端不得二次拼接 */
+            maskedPhone?: components["schemas"]["MaskedPhone"];
+            /** @description 该账号是否已绑定手机号 */
+            phoneBound: boolean;
+            /** @description 骑手资质快照；整个对象省略 = 非骑手或无骑手档案。 */
+            rider?: {
+                /**
+                 * @description 骑手状态（与 RiderProfile.state 同一词表，逐字同序）
+                 * @enum {string}
+                 */
+                state: "NONE" | "PENDING" | "ACTIVE" | "SUSPENDED";
+                /**
+                 * @description 资质等级；无资质事实时省略
+                 * @enum {string}
+                 */
+                qualificationLevel?: "BASIC" | "VERIFIED" | "PRO";
+                /** @description 封禁截止时刻；仅 SUSPENDED 且有期限时携带 */
+                suspendedUntil?: components["schemas"]["DateTimeRfc3339"];
+            };
+            /** @description 跑腿统计（累计口径）。 */
+            errandStats: {
+                /** @description 累计发布的跑腿订单数 */
+                publishedCount: number;
+                /** @description 累计被骑手接单的订单数 */
+                riddenCount: number;
+                /** @description 作为发布者完成的订单数 */
+                completedAsPublisher: number;
+                /** @description 作为骑手完成的订单数 */
+                completedAsRider: number;
+                /** @description 该用户发起过的争议数 */
+                disputesOpened: number;
+            };
+            /** @description 最近订单行（复用管理端行视图 AdminErrandOrderRow，最多 5 条） */
+            recentOrders: components["schemas"]["AdminErrandOrderRow"][];
+            /** @description 本次查看的审计时刻 */
+            auditedAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /**
+         * @description 跑腿履约配置开关全集（V4 第三批），整存整取：不支持局部更新，草稿/版本一律携带完整 payload。
+         *     证据组语义：REQUIRED=按 min/max 强制张数；OPTIONAL=允许自愿提交；DISABLED=关闭该阶段证据。
+         */
+        ErrandFulfillmentConfigPayload: {
+            /**
+             * @description 取件证据要求
+             * @enum {string}
+             */
+            pickupEvidenceReq: "REQUIRED" | "OPTIONAL" | "DISABLED";
+            /** @description 取件证据最少张数 */
+            pickupEvidenceMin: number;
+            /** @description 取件证据最多张数 */
+            pickupEvidenceMax: number;
+            /**
+             * @description 送达证据要求
+             * @enum {string}
+             */
+            deliveryEvidenceReq: "REQUIRED" | "OPTIONAL" | "DISABLED";
+            /** @description 送达证据最少张数 */
+            deliveryEvidenceMin: number;
+            /** @description 送达证据最多张数 */
+            deliveryEvidenceMax: number;
+            /** @description 联系方式展示窗口时长（分钟）；0 = 不开窗 */
+            phoneVisibleMinutes: number;
+            /** @description 自动完结等待时长（小时） */
+            autoCompleteHours: number;
+            /** @description 收货码允许的最大失败核验次数 */
+            receiptCodeMaxAttempts: number;
+            /** @description 证据保留期（天） */
+            evidenceRetentionDays: number;
+            /** @description 售后争议窗口（天）；0 = 无售后期 */
+            postSaleWindowDays: number;
+            /** @description 是否豁免风控增强校验 */
+            riskExempt: boolean;
+        };
+        /**
+         * @description 履约配置版本视图（V4 第三批）。version 对 PUBLISHED/SUPERSEDED 行是发布版本号（从 1 递增），
+         *     DRAFT 行恒 0（发布时才占用版本号）。
+         */
+        ErrandFulfillmentConfigView: {
+            id: components["schemas"]["UuidV7"];
+            /** @description 发布版本号；DRAFT 行恒 0 */
+            version: number;
+            /**
+             * @description 行状态（逐字同序）：待发布 / 当前生效 / 已被新版本取代
+             * @enum {string}
+             */
+            status: "DRAFT" | "PUBLISHED" | "SUPERSEDED";
+            payload: components["schemas"]["ErrandFulfillmentConfigPayload"];
+            /** @description 变更/回滚理由（创建与回滚时必填，进入审计） */
+            changeReason?: string;
+            createdBy: components["schemas"]["UuidV7"];
+            /** @description 审批人；DRAFT 或未走审批时省略 */
+            approvedBy?: components["schemas"]["UuidV7"];
+            /** @description payload 的服务端摘要 */
+            checksum?: string;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 发布时刻；DRAFT 行省略 */
+            publishedAt?: components["schemas"]["DateTimeRfc3339"];
+        };
+        /**
+         * @description 配置中心看板（V4 第三批）。固定字段集合、非游标列表：drafts 是待发布草稿全集、history 是
+         *     历史版本档案，条数天然有界、不翻页（与 ErrandEvidenceListResponse 同因，封闭豁免登记于契约测试）。
+         */
+        ErrandConfigBoard: {
+            /** @description 当前生效版本；尚无任何发布时省略 */
+            published?: components["schemas"]["ErrandFulfillmentConfigView"];
+            /** @description 待发布草稿全集 */
+            drafts: components["schemas"]["ErrandFulfillmentConfigView"][];
+            /** @description 历史版本档案（含已被取代的版本） */
+            history: components["schemas"]["ErrandFulfillmentConfigView"][];
+        };
+        /**
+         * @description 新建履约配置草稿请求（V4 第三批）：payload 的全部开关字段与 changeReason 同层平铺、不嵌套包装。
+         *     十二个开关字段的取值域与依赖规则与 ErrandFulfillmentConfigPayload 逐字一致——两处必须同步改。
+         */
+        ErrandConfigDraftRequest: {
+            /**
+             * @description 取件证据要求
+             * @enum {string}
+             */
+            pickupEvidenceReq: "REQUIRED" | "OPTIONAL" | "DISABLED";
+            pickupEvidenceMin: number;
+            pickupEvidenceMax: number;
+            /**
+             * @description 送达证据要求
+             * @enum {string}
+             */
+            deliveryEvidenceReq: "REQUIRED" | "OPTIONAL" | "DISABLED";
+            deliveryEvidenceMin: number;
+            deliveryEvidenceMax: number;
+            /** @description 完成后手机号展示窗口（分钟） */
+            phoneVisibleMinutes: number;
+            /** @description 待确认自动完结时长（小时） */
+            autoCompleteHours: number;
+            /** @description 收货码错误上限 */
+            receiptCodeMaxAttempts: number;
+            /** @description 证据保留天数（≥售后窗口） */
+            evidenceRetentionDays: number;
+            /** @description 售后窗口天数 */
+            postSaleWindowDays: number;
+            /** @description 风险豁免（CRITICAL 仍不可自动完结） */
+            riskExempt: boolean;
+            /** @description 变更理由（审计必填） */
+            changeReason: string;
+        };
+        /** @description 发布配置草稿请求（V4 第三批）；approvalId 是二次确认审批单。 */
+        ErrandConfigPublishRequest: {
+            approvalId: components["schemas"]["UuidV7"];
+        };
+        /**
+         * @description 配置回滚请求（V4 第三批）：回滚 = 以 toVersion 指向的历史 payload 发布新版本、不覆盖旧行；
+         *     changeReason 写明回滚动机进入审计。
+         */
+        ErrandConfigRollbackRequest: {
+            /** @description 回滚目标历史版本号 */
+            toVersion: number;
+            /** @description 回滚理由（审计必填） */
+            changeReason: string;
+            approvalId: components["schemas"]["UuidV7"];
         };
         Board: {
             id: components["schemas"]["UuidV7"];
@@ -8637,6 +8941,38 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    getAdminUserErrandProfile: {
+        parameters: {
+            query: {
+                /** @description 查看理由（审计必填，与 AdminAuditService 最小理由长度一致） */
+                reason: string;
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户跑腿档案 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrandUserProfile"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     adminListOrders: {
         parameters: {
             query?: {
@@ -8874,6 +9210,136 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getErrandConfig: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 配置中心看板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandConfigBoard"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createErrandConfigDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandConfigDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description 新建草稿（status=DRAFT，version=0） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandFulfillmentConfigView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    publishErrandConfig: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 草稿 ID */
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandConfigPublishRequest"];
+            };
+        };
+        responses: {
+            /** @description 发布结果（status=PUBLISHED） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandFulfillmentConfigView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    rollbackErrandConfig: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandConfigRollbackRequest"];
+            };
+        };
+        responses: {
+            /** @description 回滚结果（新版本，status=PUBLISHED） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandFulfillmentConfigView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     adminListBoards: {

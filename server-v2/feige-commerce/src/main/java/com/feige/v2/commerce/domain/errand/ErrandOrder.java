@@ -499,6 +499,10 @@ public record ErrandOrder(
                 ErrorCode.ERRAND_LOCATION_CONSENT_REQUIRED, "定位同意时刻晚于接单时刻");
         Invariant.check(consent.capturedAt() != null, ErrorCode.ERRAND_LOCATION_FIRST_POINT_REQUIRED,
                 "接单必须携带首次有效定位");
+        // 自买自送拦截（V4 反作弊第一不变量）：接单人 = 发布人的订单是同一账号左右手刷单，
+        // 会凭空制造"完成 + 收益"事实，必须在聚合入口拒绝，而不是留给风控事后追认。
+        Invariant.check(!acceptance.riderId().equals(publisherId), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
+                "不能承接自己发布的跑腿订单");
         if (riderId != null || orderState() != ErrandOrderState.PAID) {
             throw ErrorCode.ERRAND_ALREADY_TAKEN.of("订单已派给骑手或被其他骑手抢先接单");
         }

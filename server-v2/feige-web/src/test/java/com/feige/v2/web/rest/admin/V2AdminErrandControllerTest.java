@@ -69,6 +69,8 @@ class V2AdminErrandControllerTest {
     private V2AdminEndpointHarness.RecordingAudit audit;
     private MockMvc mvc;
 
+    private InMemoryErrandConfigStore configStore;
+
     @BeforeEach
     void setUp() {
         errands = mock(ErrandApplicationService.class);
@@ -77,8 +79,13 @@ class V2AdminErrandControllerTest {
         contacts = mock(ErrandContactService.class);
         receiptCodes = mock(ErrandReceiptCodeService.class);
         audit = new V2AdminEndpointHarness.RecordingAudit();
+        configStore = new InMemoryErrandConfigStore();
+        com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs =
+                new com.feige.v2.commerce.application.ErrandFulfillmentConfigService(
+                        configStore, TimeProvider.fixed(V2AdminEndpointHarness.T0),
+                        com.feige.v2.kernel.tx.UnitOfWork.passthrough());
         mvc = V2AdminEndpointHarness.mvc(new V2AdminErrandController(errands, evidence, locations, contacts,
-                receiptCodes, V2AdminEndpointHarness.adminAudit(audit),
+                receiptCodes, configs, V2AdminEndpointHarness.adminAudit(audit),
                 TimeProvider.fixed(V2AdminEndpointHarness.T0)), V2AdminEndpointHarness.tenants());
     }
 
@@ -297,6 +304,78 @@ class V2AdminErrandControllerTest {
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(errands);
+    }
+
+    // ------------------------------------------------------------------ 配置中心（E08）
+
+    @Test
+    @DisplayName("POST /config/drafts → 201；非法 payload（DISABLED 带最少张数）→ 422")
+    void configDraftValidation() throws Exception {
+        String valid = """
+                {"pickupEvidenceReq":"REQUIRED","pickupEvidenceMin":1,"pickupEvidenceMax":3,
+                 "deliveryEvidenceReq":"REQUIRED","deliveryEvidenceMin":1,"deliveryEvidenceMax":3,
+                 "phoneVisibleMinutes":30,"autoCompleteHours":48,"receiptCodeMaxAttempts":5,
+                 "evidenceRetentionDays":180,"postSaleWindowDays":7,"riskExempt":false,
+                 "changeReason":"初版配置"}""";
+        mvc.perform(post("/api/v2/admin/errand/config/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000aa")
+                        .contentType("application/json").content(valid))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.version").value(0))
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+
+        mvc.perform(post("/api/v2/admin/errand/config/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000ab")
+                        .contentType("application/json").content(valid
+                                .replace("\"pickupEvidenceReq\":\"REQUIRED\",\"pickupEvidenceMin\":1",
+                                        "\"pickupEvidenceReq\":\"DISABLED\",\"pickupEvidenceMin\":1")))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    @DisplayName("发布走审批+审计；看板返回 published/drafts/history 三段")
+    void configPublishAndBoard() throws Exception {
+        String draft = """
+                {"pickupEvidenceReq":"REQUIRED","pickupEvidenceMin":1,"pickupEvidenceMax":3,
+                 "deliveryEvidenceReq":"REQUIRED","deliveryEvidenceMin":1,"deliveryEvidenceMax":3,
+                 "phoneVisibleMinutes":30,"autoCompleteHours":48,"receiptCodeMaxAttempts":5,
+                 "evidenceRetentionDays":180,"postSaleWindowDays":7,"riskExempt":false,
+                 "changeReason":"v1 配置"}""";
+        mvc.perform(post("/api/v2/admin/errand/config/drafts")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000ac")
+                        .contentType("application/json").content(draft))
+                .andExpect(status().isCreated());
+        // 看板：drafts 有 1 条，published 为 null
+        mvc.perform(get("/api/v2/admin/errand/config")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.published").doesNotExist())
+                .andExpect(jsonPath("$.drafts.length()").value(1));
+
+        mvc.perform(post("/api/v2/admin/errand/config/drafts/"
+                        + draftIdOfFirstStoreEntry() + "/publish")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "018f0000-0000-7000-8000-0000000000ad")
+                        .contentType("application/json")
+                        .content("{\"approvalId\":\"018f0000-0000-7000-8000-0000000000ae\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.status").value("PUBLISHED"));
+
+        mvc.perform(get("/api/v2/admin/errand/config")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.published.version").value(1))
+                .andExpect(jsonPath("$.drafts.length()").value(0))
+                .andExpect(jsonPath("$.history.length()").value(1));
+    }
+
+    /** 从测试内存 store 里取刚才落下的草稿 id（MockMvc 响应也带 id，但直接读 store 更直接）。 */
+    private String draftIdOfFirstStoreEntry() {
+        return configStore.idOfFirst();
     }
 
     // ------------------------------------------------------------------ 夹具

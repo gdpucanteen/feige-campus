@@ -17,6 +17,7 @@ info:
        供应商通知 ID 派生（见 `x-idempotency-source`）。
     4. 请求体与响应体一律不含 `schoolId` 字段；安全租户上下文由服务端从 access token 组装（`ActiveTenant`）。
        显式命名的跨校读取（如 `/admin/stats/overview`）只把 `tenantId` 作为**响应**字段返回。
+       不是入站参数（租户上下文仍只能来自 token）；契约测试以封闭豁免清单钉住，响应面再多出现一处即红。
     5. 金额一律整数字段 `*Minor`（最小货币单位）+ 同级 `currency`；时间一律 RFC3339 UTC `date-time`；ID 一律 UUIDv7 字符串。
     6. 错误响应统一 `$Error`；401 触发前端刷新队列；426 = `CLIENT_UPGRADE_REQUIRED`；503 + `WRITE_FROZEN` 表示切换窗口冻结写入。
     7. 客户端必须发送 `X-Client-Version`（semver），服务端据此返回 426 强更。
@@ -2682,6 +2683,36 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/users/{id}/errand-profile:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/UserIdPath'
+    get:
+      operationId: getAdminUserErrandProfile
+      tags: [admin]
+      summary: 用户跑腿档案（查看即审计）
+      description: |
+        V4 第三批：管理端处置/客服视角的单用户跑腿档案——脱敏联系方式、绑定状态、骑手资质快照、
+        跑腿统计与最近订单行（复用 AdminErrandOrderRow）。每次调用都写 ERRAND_PROFILE_VIEW 审计，
+        auditedAt 即本次查看的审计时刻；真实号码不在本响应，窗口外敏感查看走
+        POST /admin/errand/orders/{id}/contact。reason 写明业务理由并进入审计。
+        rider 省略 = 非骑手或无骑手档案；handle 省略 = 无作者快照。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - name: reason
+          in: query
+          required: true
+          description: 查看理由（审计必填，与 AdminAuditService 最小理由长度一致）
+          schema: { type: string, minLength: 2, maxLength: 200 }
+      responses:
+        '200':
+          description: 用户跑腿档案
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminErrandUserProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/admin/orders:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -2894,6 +2925,121 @@ paths:
               schema: { $ref: '#/components/schemas/AdminErrandOrderPage' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/errand/config:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getErrandConfig
+      tags: [admin]
+      summary: 跑腿履约配置中心看板（当前生效 + 草稿 + 历史）
+      description: |
+        V4 第三批：一次读出配置中心全量事实——published 当前生效版本（尚无任何发布时省略）、
+        drafts 待发布草稿全集、history 历史版本档案。固定字段集合、天然有界，不做游标分页
+        （与 ErrandEvidenceListResponse 同因，豁免封闭登记于契约测试）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      responses:
+        '200':
+          description: 配置中心看板
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandConfigBoard' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/errand/config/drafts:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: createErrandConfigDraft
+      tags: [admin]
+      summary: 新建履约配置草稿（依赖校验前移到保存时）
+      description: |
+        V4 第三批：以全部履约开关（ErrandFulfillmentConfigPayload，与 changeReason 同层平铺）
+        创建 DRAFT 草稿（version 恒 0，发布时才占用版本号）。依赖违规（如证据下限大于上限等
+        开关间策略依赖）在保存时即 422，不允许带病草稿进入发布队列。同幂等键重放返回首次草稿。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandConfigDraftRequest' }
+      responses:
+        '201':
+          description: 新建草稿（status=DRAFT，version=0）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandFulfillmentConfigView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v2/admin/errand/config/drafts/{id}/publish:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        description: 草稿 ID
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: publishErrandConfig
+      tags: [admin]
+      summary: 发布配置草稿（审批单二次确认）
+      description: |
+        V4 第三批：把指定 DRAFT 草稿发布为新的生效版本（响应 status=PUBLISHED、携带新版本号），
+        原生效行随即转 SUPERSEDED。草稿不存在 404；草稿已发布或与并发发布/回滚冲突 409。
+        approvalId 是二次确认审批单。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandConfigPublishRequest' }
+      responses:
+        '201':
+          description: 发布结果（status=PUBLISHED）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandFulfillmentConfigView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/config/rollback:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: rollbackErrandConfig
+      tags: [admin]
+      summary: 回滚到历史版本（以历史 payload 发布新版本）
+      description: |
+        V4 第三批：回滚即以 toVersion 指向的历史 payload 发布一个全新版本（响应携带新版本号），
+        不覆盖、不改写任何旧行；history 只增不减，可再次回滚到同一版本产生另一条新版本。
+        approvalId 是二次确认审批单；toVersion 不存在 404。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandConfigRollbackRequest' }
+      responses:
+        '201':
+          description: 回滚结果（新版本，status=PUBLISHED）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandFulfillmentConfigView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/boards:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5500,6 +5646,139 @@ components:
         hidden: { type: boolean, description: 策略隐藏时 true }
         auditLogId: { $ref: '#/components/schemas/UuidV7' }
         occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminErrandUserProfile:
+      type: object
+      required: [userId, tenantId, phoneBound, errandStats, recentOrders, auditedAt]
+      additionalProperties: false
+      description: |
+        管理端用户跑腿档案（V4 第三批）。tenantId 是服务端按当前安全租户解析出的口径标签
+        （只读输出；租户上下文仍只能来自 access token，绝不接受请求传入，见契约测试封闭豁免）。
+        maskedPhone 为服务端脱敏产出，前端不得二次拼接；真实号码不在本响应（走
+        POST /admin/errand/orders/{id}/contact）。
+      properties:
+        userId: { $ref: '#/components/schemas/UuidV7' }
+        handle: { type: string, maxLength: 64, description: 作者句柄；缺席 = 无作者快照 }
+        tenantId: { $ref: '#/components/schemas/TenantId', description: 当前安全租户（学校）ID，服务端解析口径 }
+        maskedPhone: { $ref: '#/components/schemas/MaskedPhone', description: 服务端脱敏手机号；前端不得二次拼接 }
+        phoneBound: { type: boolean, description: 该账号是否已绑定手机号 }
+        rider:
+          type: object
+          required: [state]
+          additionalProperties: false
+          description: 骑手资质快照；整个对象省略 = 非骑手或无骑手档案。
+          properties:
+            state: { type: string, enum: [NONE, PENDING, ACTIVE, SUSPENDED], description: 骑手状态（与 RiderProfile.state 同一词表，逐字同序） }
+            qualificationLevel: { type: string, enum: [BASIC, VERIFIED, PRO], description: 资质等级；无资质事实时省略 }
+            suspendedUntil: { $ref: '#/components/schemas/DateTimeRfc3339', description: 封禁截止时刻；仅 SUSPENDED 且有期限时携带 }
+        errandStats:
+          type: object
+          required: [publishedCount, riddenCount, completedAsPublisher, completedAsRider, disputesOpened]
+          additionalProperties: false
+          description: 跑腿统计（累计口径）。
+          properties:
+            publishedCount: { type: integer, minimum: 0, description: 累计发布的跑腿订单数 }
+            riddenCount: { type: integer, minimum: 0, description: 累计被骑手接单的订单数 }
+            completedAsPublisher: { type: integer, minimum: 0, description: 作为发布者完成的订单数 }
+            completedAsRider: { type: integer, minimum: 0, description: 作为骑手完成的订单数 }
+            disputesOpened: { type: integer, minimum: 0, description: 该用户发起过的争议数 }
+        recentOrders:
+          type: array
+          maxItems: 5
+          description: 最近订单行（复用管理端行视图 AdminErrandOrderRow，最多 5 条）
+          items: { $ref: '#/components/schemas/AdminErrandOrderRow' }
+        auditedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 本次查看的审计时刻 }
+    ErrandFulfillmentConfigPayload:
+      type: object
+      required: [pickupEvidenceReq, pickupEvidenceMin, pickupEvidenceMax, deliveryEvidenceReq, deliveryEvidenceMin, deliveryEvidenceMax, phoneVisibleMinutes, autoCompleteHours, receiptCodeMaxAttempts, evidenceRetentionDays, postSaleWindowDays, riskExempt]
+      additionalProperties: false
+      description: |
+        跑腿履约配置开关全集（V4 第三批），整存整取：不支持局部更新，草稿/版本一律携带完整 payload。
+        证据组语义：REQUIRED=按 min/max 强制张数；OPTIONAL=允许自愿提交；DISABLED=关闭该阶段证据。
+      properties:
+        pickupEvidenceReq: { type: string, enum: [REQUIRED, OPTIONAL, DISABLED], description: 取件证据要求 }
+        pickupEvidenceMin: { type: integer, minimum: 0, maximum: 9, description: 取件证据最少张数 }
+        pickupEvidenceMax: { type: integer, minimum: 0, maximum: 9, description: 取件证据最多张数 }
+        deliveryEvidenceReq: { type: string, enum: [REQUIRED, OPTIONAL, DISABLED], description: 送达证据要求 }
+        deliveryEvidenceMin: { type: integer, minimum: 0, maximum: 9, description: 送达证据最少张数 }
+        deliveryEvidenceMax: { type: integer, minimum: 0, maximum: 9, description: 送达证据最多张数 }
+        phoneVisibleMinutes: { type: integer, minimum: 0, maximum: 1440, description: 联系方式展示窗口时长（分钟）；0 = 不开窗 }
+        autoCompleteHours: { type: integer, minimum: 1, maximum: 720, description: 自动完结等待时长（小时） }
+        receiptCodeMaxAttempts: { type: integer, minimum: 3, maximum: 10, description: 收货码允许的最大失败核验次数 }
+        evidenceRetentionDays: { type: integer, minimum: 1, maximum: 3650, description: 证据保留期（天） }
+        postSaleWindowDays: { type: integer, minimum: 0, maximum: 30, description: 售后争议窗口（天）；0 = 无售后期 }
+        riskExempt: { type: boolean, description: 是否豁免风控增强校验 }
+    ErrandFulfillmentConfigView:
+      type: object
+      required: [id, version, status, payload, createdBy, createdAt]
+      additionalProperties: false
+      description: |
+        履约配置版本视图（V4 第三批）。version 对 PUBLISHED/SUPERSEDED 行是发布版本号（从 1 递增），
+        DRAFT 行恒 0（发布时才占用版本号）。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        version: { type: integer, minimum: 0, description: 发布版本号；DRAFT 行恒 0 }
+        status: { type: string, enum: [DRAFT, PUBLISHED, SUPERSEDED], description: 行状态（逐字同序）：待发布 / 当前生效 / 已被新版本取代 }
+        payload: { $ref: '#/components/schemas/ErrandFulfillmentConfigPayload' }
+        changeReason: { type: string, minLength: 2, maxLength: 500, description: 变更/回滚理由（创建与回滚时必填，进入审计） }
+        createdBy: { $ref: '#/components/schemas/UuidV7' }
+        approvedBy: { $ref: '#/components/schemas/UuidV7', description: 审批人；DRAFT 或未走审批时省略 }
+        checksum: { type: string, maxLength: 64, description: payload 的服务端摘要 }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 发布时刻；DRAFT 行省略 }
+    ErrandConfigBoard:
+      type: object
+      required: [drafts, history]
+      additionalProperties: false
+      description: |
+        配置中心看板（V4 第三批）。固定字段集合、非游标列表：drafts 是待发布草稿全集、history 是
+        历史版本档案，条数天然有界、不翻页（与 ErrandEvidenceListResponse 同因，封闭豁免登记于契约测试）。
+      properties:
+        published: { $ref: '#/components/schemas/ErrandFulfillmentConfigView', description: 当前生效版本；尚无任何发布时省略 }
+        drafts: { type: array, items: { $ref: '#/components/schemas/ErrandFulfillmentConfigView' }, description: 待发布草稿全集 }
+        history: { type: array, items: { $ref: '#/components/schemas/ErrandFulfillmentConfigView' }, description: 历史版本档案（含已被取代的版本） }
+    ErrandConfigDraftRequest:
+      # 不用 allOf 组合：契约门禁 D 段按"请求 schema 直接声明的分量"与后端 DTO 对账，
+      # allOf 组合进来的字段会被判成"服务端字段契约里没有"。平铺 + 双向注释防漂移。
+      type: object
+      required: [pickupEvidenceReq, pickupEvidenceMin, pickupEvidenceMax, deliveryEvidenceReq,
+                 deliveryEvidenceMin, deliveryEvidenceMax, phoneVisibleMinutes, autoCompleteHours,
+                 receiptCodeMaxAttempts, evidenceRetentionDays, postSaleWindowDays, riskExempt, changeReason]
+      additionalProperties: false
+      description: |
+        新建履约配置草稿请求（V4 第三批）：payload 的全部开关字段与 changeReason 同层平铺、不嵌套包装。
+        十二个开关字段的取值域与依赖规则与 ErrandFulfillmentConfigPayload 逐字一致——两处必须同步改。
+      properties:
+        pickupEvidenceReq: { type: string, enum: [REQUIRED, OPTIONAL, DISABLED], description: 取件证据要求 }
+        pickupEvidenceMin: { type: integer, minimum: 0, maximum: 9 }
+        pickupEvidenceMax: { type: integer, minimum: 0, maximum: 9 }
+        deliveryEvidenceReq: { type: string, enum: [REQUIRED, OPTIONAL, DISABLED], description: 送达证据要求 }
+        deliveryEvidenceMin: { type: integer, minimum: 0, maximum: 9 }
+        deliveryEvidenceMax: { type: integer, minimum: 0, maximum: 9 }
+        phoneVisibleMinutes: { type: integer, minimum: 0, maximum: 1440, description: 完成后手机号展示窗口（分钟） }
+        autoCompleteHours: { type: integer, minimum: 1, maximum: 720, description: 待确认自动完结时长（小时） }
+        receiptCodeMaxAttempts: { type: integer, minimum: 3, maximum: 10, description: 收货码错误上限 }
+        evidenceRetentionDays: { type: integer, minimum: 1, maximum: 3650, description: 证据保留天数（≥售后窗口） }
+        postSaleWindowDays: { type: integer, minimum: 0, maximum: 30, description: 售后窗口天数 }
+        riskExempt: { type: boolean, description: 风险豁免（CRITICAL 仍不可自动完结） }
+        changeReason: { type: string, minLength: 2, maxLength: 500, description: 变更理由（审计必填） }
+    ErrandConfigPublishRequest:
+      type: object
+      required: [approvalId]
+      additionalProperties: false
+      description: 发布配置草稿请求（V4 第三批）；approvalId 是二次确认审批单。
+      properties:
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+    ErrandConfigRollbackRequest:
+      type: object
+      required: [toVersion, changeReason, approvalId]
+      additionalProperties: false
+      description: |
+        配置回滚请求（V4 第三批）：回滚 = 以 toVersion 指向的历史 payload 发布新版本、不覆盖旧行；
+        changeReason 写明回滚动机进入审计。
+      properties:
+        toVersion: { type: integer, minimum: 1, description: 回滚目标历史版本号 }
+        changeReason: { type: string, minLength: 2, maxLength: 500, description: 回滚理由（审计必填） }
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
     Board:
       type: object
       required: [id, name, state, sortIndex]

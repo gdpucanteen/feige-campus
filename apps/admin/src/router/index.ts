@@ -71,6 +71,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '跑腿工作台(V2)', icon: 'Van' },
       },
       {
+        path: 'errand-settings',
+        name: 'V2ErrandSettings',
+        component: () => import('@/v2/views/errand/settings.vue'),
+        meta: { title: '跑腿配置中心(V2)', icon: 'Setting' },
+      },
+      {
         path: 'verifications',
         name: 'V2Verifications',
         component: () => import('@/v2/views/verification-review/index.vue'),
@@ -148,7 +154,7 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/:pathMatch(.*)*',
     name: 'NotFound',
-    component: () => import('@/views/error/404.vue'),
+    component: () => import('@/v2/views/error/404.vue'),
     meta: { title: '页面不存在', hidden: true },
   },
 ]

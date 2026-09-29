@@ -104,7 +104,8 @@ class ErrandRiderQuotaServerSideTest {
             new ErrandReceiptCodeService(orders, new CommerceFakes.ErrandReceiptCodes(),
                     new CommerceFakes.ReceiptCodes(), idempotency, time, UnitOfWork.passthrough(),
                     new CommerceFakes.DisplayCipher()),
-            new CommerceFakes.ErrandDisputes(), new CommerceFakes.ErrandPhoneWindows());
+            new CommerceFakes.ErrandDisputes(), new CommerceFakes.ErrandPhoneWindows(),
+            new CommerceFakes.RiderProfiles());
 
     private int sequence;
 

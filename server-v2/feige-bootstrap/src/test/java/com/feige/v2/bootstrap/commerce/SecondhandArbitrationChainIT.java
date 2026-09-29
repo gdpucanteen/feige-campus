@@ -92,6 +92,7 @@ class SecondhandArbitrationChainIT {
 
     private static JdbcTemplate jdbc;
     private static TradeApplicationService trades;
+    private static com.feige.v2.commerce.application.SecondhandListingApplicationService listings;
     private static PaymentApplicationService moneyPayments;
     private static SettlementApplicationService moneySettlements;
     private static JooqLedgerRepository ledgerStore;
@@ -148,8 +149,10 @@ class SecondhandArbitrationChainIT {
 
         // commerce 侧：与生产同构的 PortBundle 装配（照 CommercePlaceOrderAtomicityIT）。
         var configuration = CommerceConfiguration.productionDefaults(PublicId.random());
-        trades = configuration.compose(V4CommercePortBundles.full(dsl, cipher, time, commerceEvents),
-                unitOfWork).trades();
+        var services = configuration.compose(V4CommercePortBundles.full(dsl, cipher, time, commerceEvents),
+                unitOfWork);
+        trades = services.trades();
+        listings = services.listings();
     }
 
     @Test
@@ -158,7 +161,6 @@ class SecondhandArbitrationChainIT {
         long tenant = TENANT;
         PublicId buyer = PublicId.random();
         PublicId seller = PublicId.random();
-        PublicId listingId = PublicId.random();
         ActiveTenant buyerActor = actor(buyer, ActorRole.STUDENT);
         ActiveTenant sellerActor = actor(seller, ActorRole.STUDENT);
         ActiveTenant adminActor = actor(PublicId.random(), ActorRole.SCHOOL_ADMIN);
@@ -172,9 +174,8 @@ class SecondhandArbitrationChainIT {
         ledgerStore.openAccount(LedgerAccount.openPlatformAccount(ids.next(), tenant,
                 LedgerAccountType.USER_WALLET, com.feige.v2.money.domain.ledger.AccountNature.ASSET, "CNY"));
 
-        // ① 二手下单（种库存行承接预占条件更新）。
-        jdbc.update("INSERT INTO secondhand_listing_stock (listing_id, tenant_id, available, version, updated_at) "
-                + "VALUES (UNHEX(REPLACE(?, '-', '')), ?, 5, 1, NOW(6))", listingId.value(), tenant);
+        // ① 二手下单：商品走真实发布链路（库存行由发布落初值，不再手工 INSERT 遮蔽发布→库存→下单闭环）。
+        PublicId listingId = publishSingleUnit(sellerActor, tenant, "九成新材料", PRICE, "it-chain-pub-");
         SecondhandOrder placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
                         tenant, listingId, seller, buyer, "九成新材料", PRICE, 1, "trace-chain"),
                 buyerActor, IdempotencyKey.of("it-chain-" + listingId.value().substring(0, 8)));
@@ -258,7 +259,6 @@ class SecondhandArbitrationChainIT {
         long tenant = 9502L;
         PublicId buyer = PublicId.random();
         PublicId seller = PublicId.random();
-        PublicId listingId = PublicId.random();
         ActiveTenant buyerActor = actor(buyer, ActorRole.STUDENT, tenant);
         ActiveTenant sellerActor = actor(seller, ActorRole.STUDENT, tenant);
         ActiveTenant adminActor = actor(PublicId.random(), ActorRole.SCHOOL_ADMIN, tenant);
@@ -267,8 +267,8 @@ class SecondhandArbitrationChainIT {
         LedgerAccount escrow = openPlatformEscrow(tenant);
         openPlatformCash(tenant);
 
-        jdbc.update("INSERT INTO secondhand_listing_stock (listing_id, tenant_id, available, version, updated_at) "
-                + "VALUES (UNHEX(REPLACE(?, '-', '')), ?, 5, 1, NOW(6))", listingId.value(), tenant);
+        // 商品走真实发布链路：库存行由发布落初值，listingId 不再随机预生成。
+        PublicId listingId = publishSingleUnit(sellerActor, tenant, "强制完成商品", PRICE, "it-force-pub-");
         SecondhandOrder placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
                         tenant, listingId, seller, buyer, "强制完成商品", PRICE, 1, "trace-force"),
                 buyerActor, IdempotencyKey.of("it-force-" + listingId.value().substring(0, 8)));
@@ -325,6 +325,22 @@ class SecondhandArbitrationChainIT {
 
     private ActiveTenant actor(PublicId actorId, ActorRole role, long tenant) {
         return new ActiveTenant(actorId, tenant, tenant, role, 1L, Set.of());
+    }
+
+    /**
+     * 发布单件在售商品：库存行由发布链路落初值（{@code publish} 内部 {@code ensureStock}），
+     * 全链用例因此真库覆盖"发布→库存→下单"，不再手工 INSERT 遮蔽发布侧。
+     */
+    private com.feige.v2.commerce.domain.trade.SecondhandListing publishSingleUnit(
+            ActiveTenant sellerActor, long tenant, String title, Money price, String keyPrefix) {
+        return listings.publish(sellerActor,
+                new com.feige.v2.commerce.application.SecondhandListingApplicationService.PublishListing(
+                        tenant, title, "IT 全链夹具商品",
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.GOOD,
+                        price, null, java.util.List.of(),
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY),
+                com.feige.v2.contracts.idempotency.IdempotencyKey.of(keyPrefix
+                        + sellerActor.actorId().value().substring(0, 8)));
     }
 
     private LedgerAccount openWallet(long tenant, PublicId owner) {

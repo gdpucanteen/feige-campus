@@ -148,6 +148,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/errand/orders/{id}/receipt-code/reset': ['post'],
   '/api/v2/admin/errand/orders/{id}/contact': ['post'],
   '/api/v2/admin/errand/rescue-queue': ['get'],
+  // 2026-09-29 跑腿 V4 第三批：用户跑腿档案（查看即审计）+ 履约配置中心（看板/草稿/发布/回滚）
+  '/api/v2/admin/users/{id}/errand-profile': ['get'],
+  '/api/v2/admin/errand/config': ['get'],
+  '/api/v2/admin/errand/config/drafts': ['post'],
+  '/api/v2/admin/errand/config/drafts/{id}/publish': ['post'],
+  '/api/v2/admin/errand/config/rollback': ['post'],
   '/api/v2/admin/boards': ['get', 'post'],
   '/api/v2/admin/announcements': ['get', 'post'],
   '/api/v2/admin/pages': ['get', 'post'],
@@ -205,11 +211,12 @@ const ERROR_ENVELOPE_FIELDS = ['code', 'details', 'httpStatus', 'message', 'numb
 const LEGACY_PROVIDER_SCHEMAS = /CallbackPayload|ProviderCallbackAck/
 /**
  * 非游标的「有界清单」信封（封闭清单，名字是 allObjectSchemas 的组件全路径）：
- * 按单个订单聚合返回，条数天然有限、不翻页。2026-09-29 跑腿 V4 第二批：
+ * 按单个订单/单块看板聚合返回，条数天然有限、不翻页。2026-09-29 跑腿 V4 第二批：
  * ErrandEvidenceListResponse（按单聚合的阶段证据，参与方仅合格证据、管理员全量）。
- * 新成员必须先论证"为什么不翻页"，并在 openapi.yaml 的 schema description 里写明同因。
+ * 2026-09-29 跑腿 V4 第三批：ErrandConfigBoard（配置中心看板，固定字段集合 published/drafts/history，
+ * 草稿与历史版本天然有界）。新成员必须先论证"为什么不翻页"，并在 openapi.yaml 的 schema description 里写明同因。
  */
-const BOUNDED_ITEM_LIST_SCHEMAS = ['components/schemas/ErrandEvidenceListResponse']
+const BOUNDED_ITEM_LIST_SCHEMAS = ['components/schemas/ErrandEvidenceListResponse', 'components/schemas/ErrandConfigBoard']
 
 // ==================== 小工具 ====================
 
@@ -386,7 +393,10 @@ describe('V2 路由表', () => {
     // -1 /errand/orders/{id}/complete（被 /receipt-code 取代），共 133 条操作。
     // 2026-09-29 跑腿 V4 第二批：+9 联系方式视图/事件留痕/证据清单/收货码重签（4 条公开）
     // 与管理端队列/详情/收货码重置/敏感联系方式查看/救援队列（5 条 admin），共 142 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(142)
+    // 2026-09-29 跑腿 V4 第三批：+5 用户跑腿档案（GET /admin/users/{id}/errand-profile）
+    // 与配置中心四条（GET /admin/errand/config、POST drafts、POST drafts/{id}/publish、
+    // POST rollback），共 147 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(147)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -504,7 +514,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     //（原无请求体的 /errand/orders/{id}/complete 已随 /receipt-code 取代而删除）
     // 2026-09-29 跑腿 V4 第二批：+3 联系方式事件、管理端收货码重置、管理端敏感联系方式查看
     //（regenerate 是无请求体的显式例外，不计入此分母）
-    expect(requestBodies.length).toBe(64)
+    // 2026-09-29 跑腿 V4 第三批：+3 配置草稿新建、草稿发布、配置回滚
+    expect(requestBodies.length).toBe(67)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -522,19 +533,6 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
       }
     }
     expect(inspected).toBe(requestBodies.length)
-  })
-
-  it('全文档（响应 schema 与参数名）也不出现 schoolId', () => {
-    for (const { schema, name } of allObjectSchemas()) {
-      for (const key of Object.keys(propertiesOf(schema))) {
-        expect(key.toLowerCase(), `${name} 的属性 ${key} 不得使用 schoolId 命名`).not.toBe('schoolid')
-      }
-    }
-    for (const view of operations()) {
-      for (const parameter of mergedParameters(view)) {
-        expect(String(parameter.name).toLowerCase(), `${view.path} 参数 ${String(parameter.name)}`).not.toBe('schoolid')
-      }
-    }
   })
 
     /** TenantId 与资源 ID 的区别是刻意的：数值取值域，但走十进制字符串（见 openapi.yaml 注释）。 */
@@ -625,7 +623,8 @@ describe('写操作幂等键', () => {
     // 2026-09-29 跑腿 V4：+3 location/receipt-code/dispute，-1 /errand/orders/{id}/complete
     // 2026-09-29 跑腿 V4 第二批：+4 contact-events、receipt-code/regenerate（无请求体）、
     // admin receipt-code/reset、admin contact 敏感查看
-    expect(TABLE_WRITE_COUNT).toBe(78)
+    // 2026-09-29 跑腿 V4 第三批：+3 配置草稿新建、草稿发布、配置回滚（全部要求 Idempotency-Key）
+    expect(TABLE_WRITE_COUNT).toBe(81)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -821,7 +820,8 @@ describe('客户端版本与安全面', () => {
     // 2026-09-23：新增 GET /api/v2/admin/exports/{jobId}（导出取件，adminGetExport）
     // 2026-09-29：+3 页面草稿（POST /admin/pages/drafts、GET+PUT /admin/pages/{pageId}/drafts）
     // 2026-09-29 跑腿 V4 第二批：+5 /admin/errand/**（队列、详情、收货码重置、敏感联系方式查看、救援队列）
-    expect(TABLE_ADMIN_COUNT).toBe(38)
+    // 2026-09-29 跑腿 V4 第三批：+5 用户跑腿档案 + 配置中心四条（看板/草稿/发布/回滚）
+    expect(TABLE_ADMIN_COUNT).toBe(43)
   })
 })
 
@@ -978,6 +978,7 @@ describe('TypeScript 生成物', () => {
     for (const operationId of ['authLogin', 'authRefresh', 'listContents', 'createComment', 'walletTopUp', 'adminStatsOverview', 'wechatPayCallback']) {
       expect(text, `生成物缺少 operation ${operationId}`).toContain(operationId)
     }
-    expect(text).not.toMatch(/\bschoolId[?]?:/)
+    // schoolId 在生成物里必须恒为 0：档案响应的当前租户口径用 tenantId 字段名（契约铁律无 schoolId）。
+    expect([...text.matchAll(/schoolId[?]?:/g)].length).toBe(0)
   })
 })

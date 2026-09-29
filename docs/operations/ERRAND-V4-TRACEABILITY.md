@@ -24,7 +24,8 @@
 - 后台跑腿工作台 `/v2/errand`：订单列表（五枚服务端筛选）+ 救援队列 + 详情抽屉（证据墙/争议/定位摘要/手机号窗口/收货码计数）+ 重置收货码（审批+审计）+ 敏感查看联系方式（原因+审计回执）。admin 测试 468 绿，errand 视图覆盖率 98.65%。
 - completionMethod 不设独立筛选——它与 state 一一对应（COMPLETED_MANUAL/AUTO/ADMIN），这是契约评审后的简化决策。
 - 契约 +9 路径/16 schema，check-contract-sync 全绿且 --selftest 93/93（新增 F 段登记 + AdminStateVocabulary 6 枚出参闸 + 控制器实参内联过闸）。
-- 仍属明确的未交付：配置中心（E08 版本化草稿/发布/回滚）、用户档案投影（E09）、campus zone/交接（6.1）。
+- 第三批（本轮"继续"第二阶段交付）：E09 用户档案（GET /admin/users/{id}/errand-profile，reason 必填 + ERRAND_PROFILE_VIEW 审计 + 脱敏号 + 五项计数 + 最近 5 单，工作台详情抽屉一键跳转）与 E08 配置中心（V38 迁移 errand_fulfillment_config 版本链 + 草稿/发布/回滚服务 + /admin/errand/config 四端点 + 设置页 `/v2/errand-settings`）。发布生成新版本不覆盖历史行，回滚 = 以历史 payload 发布新版本；payload 依赖规则经 ErrandFulfillmentPolicy 构造校验兜底（违规 422 ERRAND_EVIDENCE_POLICY_VIOLATED）。
+- 仍属明确的未交付：campus zone/交接（6.1）。
 
 ## 本轮已运行的验证命令（当轮证据在 audit-evidence/errand-v4/）
 

@@ -39,6 +39,11 @@ export const ADMIN_PATHS = {
   verificationRevoke: (id: string) => `/api/v2/admin/verifications/${id}/revoke`,
   accessPolicy: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy`,
   errandOrders: '/api/v2/admin/errand/orders',
+  errandConfig: '/api/v2/admin/errand/config',
+  errandConfigDrafts: '/api/v2/admin/errand/config/drafts',
+  errandConfigPublish: (draftId: string) => `/api/v2/admin/errand/config/drafts/${draftId}/publish`,
+  errandConfigRollback: '/api/v2/admin/errand/config/rollback',
+  errandUserProfile: (userId: string) => `/api/v2/admin/users/${userId}/errand-profile`,
   errandOrder: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}`,
   errandReceiptReset: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/receipt-code/reset`,
   errandContact: (orderId: string) => `/api/v2/admin/errand/orders/${orderId}/contact`,
@@ -109,6 +114,42 @@ export function viewAdminErrandContact(orderId: string, body: Schemas['AdminErra
 /** 救援队列：本校被阻断自动完结的订单（blockReason 与行视图同一枚枚举，词表外 400）。 */
 export function listErrandRescueQueue(query: ListQuery<'listErrandRescueQueue'> = {}): Promise<CursorPage<AdminErrandOrderRow>> {
   return apiClient.page<AdminErrandOrderRow>(ADMIN_PATHS.errandRescueQueue, query as QueryParams)
+}
+
+// ---------- 跑腿 V4 第三批：用户档案（E09）与配置中心（E08） ----------
+
+/** 用户跑腿档案：敏感读取（reason 必填），每次都落 ERRAND_PROFILE_VIEW 审计；只含脱敏号。 */
+export function getAdminUserErrandProfile(userId: string, query: ListQuery<'getAdminUserErrandProfile'>,
+                                          options?: RequestOptions): Promise<Schemas['AdminErrandUserProfile']> {
+  return apiClient.get<Schemas['AdminErrandUserProfile']>(ADMIN_PATHS.errandUserProfile(userId),
+    query as QueryParams, { skipCache: true, ...options })
+}
+
+/** 配置看板：当前发布 + 草稿 + 版本历史（有界集合，非游标分页）。 */
+export function getErrandConfig(options?: RequestOptions): Promise<Schemas['ErrandConfigBoard']> {
+  return apiClient.get<Schemas['ErrandConfigBoard']>(ADMIN_PATHS.errandConfig, undefined,
+    { skipCache: true, ...options })
+}
+
+/** 新建配置草稿：payload 依赖违规 422 ERRAND_EVIDENCE_POLICY_VIOLATED，页面据此提示改配置。 */
+export function createErrandConfigDraft(body: Schemas['ErrandConfigDraftRequest'],
+                                        options?: RequestOptions): Promise<Schemas['ErrandFulfillmentConfigView']> {
+  return apiClient.post<Schemas['ErrandFulfillmentConfigView']>(ADMIN_PATHS.errandConfigDrafts, body,
+    { skipRetry: true, ...options })
+}
+
+/** 发布草稿：分配新版本号；approvalId 必填（409 ADMIN_ACTION_REQUIRES_APPROVAL）。 */
+export function publishErrandConfig(draftId: string, body: Schemas['ErrandConfigPublishRequest'],
+                                    options?: RequestOptions): Promise<Schemas['ErrandFulfillmentConfigView']> {
+  return apiClient.post<Schemas['ErrandFulfillmentConfigView']>(ADMIN_PATHS.errandConfigPublish(draftId), body,
+    { skipRetry: true, ...options })
+}
+
+/** 回滚 = 以历史 payload 发布新版本；不改写历史行。 */
+export function rollbackErrandConfig(body: Schemas['ErrandConfigRollbackRequest'],
+                                     options?: RequestOptions): Promise<Schemas['ErrandFulfillmentConfigView']> {
+  return apiClient.post<Schemas['ErrandFulfillmentConfigView']>(ADMIN_PATHS.errandConfigRollback, body,
+    { skipRetry: true, ...options })
 }
 
 export function listBoards(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['Board']>> {

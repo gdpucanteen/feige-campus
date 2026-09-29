@@ -113,7 +113,7 @@ class ErrandV4FulfillmentFlowTest {
     private final ErrandApplicationService service = new ErrandApplicationService(orders, settlements, payments,
             riders, notifications, idempotency, events, audit, identifiers, time, policy,
             UnitOfWork.passthrough(), evidenceService, locationService, receiptCodeService, disputes,
-            phoneWindows);
+            phoneWindows, new CommerceFakes.RiderProfiles());
 
     private final ActiveTenant publisher = tenant(publisherId, ActorRole.STUDENT);
     private final ActiveTenant rider = tenant(riderId, ActorRole.STUDENT);

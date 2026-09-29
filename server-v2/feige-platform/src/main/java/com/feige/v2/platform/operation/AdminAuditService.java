@@ -164,7 +164,13 @@ public final class AdminAuditService {
         /** 管理员敏感查看跑腿订单联系方式（真实手机号；理由必填，响应不含收货码） */
         ERRAND_CONTACT_VIEW(false),
         /** 管理员重置跑腿收货码（旧码作废，新明文只经发布者端点可见） */
-        RECEIPT_CODE_RESET(true);
+        RECEIPT_CODE_RESET(true),
+        /** 管理员敏感查看用户跑腿档案（用户维度的骑手状态/订单计数/最近订单聚合；理由必填） */
+        ERRAND_PROFILE_VIEW(false),
+        /** 管理员发布跑腿履约配置版本（DRAFT→PUBLISHED，旧版本置 SUPERSEDED；审批引用必带） */
+        CONFIG_PUBLISH(true),
+        /** 管理员回滚跑腿履约配置到历史版本（回滚即新发布，不覆盖旧行；审批引用必带） */
+        CONFIG_ROLLBACK(true);
 
         private final boolean requiresApproval;
 

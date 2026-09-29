@@ -65,6 +65,20 @@ public class ErrandContactService {
         return contactFor(order, targetAccountId);
     }
 
+    /**
+     * 用户档案投影（E09）的联系方式半区：只有脱敏号与绑定事实。
+     * 真实号码不经此路径——档案投影不需要它，少一条出口就少一处泄漏面。
+     */
+    public ProfileContact profileContact(long tenantId, PublicId accountId) {
+        Objects.requireNonNull(accountId, "accountId");
+        boolean bound = directory.hasPhone(tenantId, accountId);
+        return new ProfileContact(bound ? directory.maskedPhone(tenantId, accountId).orElse(null) : null, bound);
+    }
+
+    /** 档案联系方式投影：{@code phoneBound=true} 且 {@code maskedPhone=null} 表示绑定过但脱敏不可用。 */
+    public record ProfileContact(String maskedPhone, boolean phoneBound) {
+    }
+
     private ContactView contactFor(ErrandOrder order, PublicId targetAccountId) {
         Instant now = time.now();
         boolean inWindow = windowOpen(order, now);

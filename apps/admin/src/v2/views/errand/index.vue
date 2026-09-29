@@ -142,8 +142,16 @@
           </el-descriptions-item>
           <el-descriptions-item label="争议状态">{{ disputeStatusText(detail.disputeStatus) }}</el-descriptions-item>
           <el-descriptions-item label="赏金">{{ formatMoneyMinor(detail.rewardAmountMinor, detail.currency) }}</el-descriptions-item>
-          <el-descriptions-item label="发布者">{{ detail.publisherId }}</el-descriptions-item>
-          <el-descriptions-item label="骑手">{{ detail.riderId ?? '—（未接单）' }}</el-descriptions-item>
+          <el-descriptions-item label="发布者">
+            {{ detail.publisherId }}
+            <el-button size="small" text type="primary"
+                       @click="openProfile('publisher')">档案</el-button>
+          </el-descriptions-item>
+          <el-descriptions-item label="骑手">
+            {{ detail.riderId ?? '—（未接单）' }}
+            <el-button v-if="detail.riderId" size="small" text type="primary"
+                       @click="openProfile('rider')">档案</el-button>
+          </el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ formatRfc3339(detail.createdAt) }}</el-descriptions-item>
           <el-descriptions-item label="送达时间">{{ formatRfc3339(detail.deliveredAt) || '—' }}</el-descriptions-item>
           <el-descriptions-item label="完成时间">{{ formatRfc3339(detail.completedAt) || '—' }}</el-descriptions-item>
@@ -242,6 +250,29 @@
           <span v-if="submitting" class="v2-errand__note">提交中…（动作进行期间整页按住，防止同一幂等键点两次）</span>
         </div>
       </template>
+    <!-- 用户跑腿档案（E09）：敏感读取（reason 必填进审计），只含脱敏号 -->
+    <el-dialog v-model="profileVisible" title="用户跑腿档案" width="520px" append-to-body>
+      <div v-if="profileLoading">加载中…</div>
+      <div v-else-if="profileError" class="v2-errand__phase v2-errand-config__error">{{ profileError }}</div>
+      <template v-else-if="profile">
+        <el-descriptions :column="2" border>
+          <el-descriptions-item label="用户">{{ profile.userId }}</el-descriptions-item>
+          <el-descriptions-item label="句柄">{{ profile.handle ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="手机号">{{ profile.maskedPhone ?? '未绑定' }}</el-descriptions-item>
+          <el-descriptions-item label="骑手">{{ profile.rider ? profile.rider.state : '非骑手' }}</el-descriptions-item>
+          <el-descriptions-item label="发布过">{{ profile.errandStats.publishedCount }} 单</el-descriptions-item>
+          <el-descriptions-item label="接过">{{ profile.errandStats.riddenCount }} 单</el-descriptions-item>
+          <el-descriptions-item label="完成（发布）">{{ profile.errandStats.completedAsPublisher }}</el-descriptions-item>
+          <el-descriptions-item label="完成（接单）">{{ profile.errandStats.completedAsRider }}</el-descriptions-item>
+          <el-descriptions-item label="发起争议">{{ profile.errandStats.disputesOpened }}</el-descriptions-item>
+          <el-descriptions-item label="审计时刻">{{ profile.auditedAt }}</el-descriptions-item>
+        </el-descriptions>
+        <p class="v2-errand__note">真实号码不出现在档案里；敏感查看联系方式请使用上方专用入口（逐次审计）。</p>
+      </template>
+      <template #footer>
+        <el-button @click="profileVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
     </el-drawer>
 
     <el-dialog v-model="resetDialogVisible" title="重置收货码（敏感写操作）" width="520px">
@@ -320,6 +351,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getAdminErrandOrder,
+  getAdminUserErrandProfile,
   listAdminErrandOrders,
   listErrandRescueQueue,
   resetErrandReceiptCode,
@@ -539,6 +571,32 @@ const contactReason = ref('')
 const contactApprovalId = ref('')
 const contactResult = shallowRef<AdminErrandContactView | null>(null)
 
+// ------------------------------------------------------------------ 用户档案（E09）
+const profileVisible = ref(false)
+const profileLoading = ref(false)
+const profileError = ref('')
+const profile = shallowRef<Schemas['AdminErrandUserProfile'] | null>(null)
+
+async function openProfile(party: 'publisher' | 'rider'): Promise<void> {
+  const order = detail.value
+  if (!order) return
+  const userId = party === 'rider' ? order.riderId : order.publisherId
+  if (!userId) return
+  // 理由模板化：服务端还会把它写进 ERRAND_PROFILE_VIEW 审计（2~200 字）
+  const reason = `处置订单 ${order.orderNo} 时查看${party === 'rider' ? '骑手' : '发布者'}档案`
+  profileVisible.value = true
+  profileLoading.value = true
+  profileError.value = ''
+  profile.value = null
+  try {
+    profile.value = await getAdminUserErrandProfile(userId, { reason })
+  } catch (error) {
+    profileError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    profileLoading.value = false
+  }
+}
+
 function openContact(): void {
   contactParty.value = 'publisher'
   contactReason.value = ''
@@ -621,6 +679,7 @@ async function reloadDetailQuietly(): Promise<void> {
 }
 
 defineExpose({
+  openProfile, profileVisible, profileLoading, profileError, profile,
   orders,
   queue,
   activeTab,

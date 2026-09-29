@@ -29,15 +29,20 @@ import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -63,6 +68,7 @@ public class V2AdminErrandController {
     private final ErrandLocationService locations;
     private final ErrandContactService contacts;
     private final ErrandReceiptCodeService receiptCodes;
+    private final com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs;
     private final AdminAuditService adminAudit;
     private final TimeProvider time;
 
@@ -71,6 +77,7 @@ public class V2AdminErrandController {
                                    ErrandLocationService locations,
                                    ErrandContactService contacts,
                                    ErrandReceiptCodeService receiptCodes,
+                                   com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs,
                                    AdminAuditService adminAudit,
                                    TimeProvider time) {
         this.errands = Objects.requireNonNull(errands, "errands");
@@ -78,6 +85,7 @@ public class V2AdminErrandController {
         this.locations = Objects.requireNonNull(locations, "locations");
         this.contacts = Objects.requireNonNull(contacts, "contacts");
         this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
+        this.configs = Objects.requireNonNull(configs, "configs");
         this.adminAudit = Objects.requireNonNull(adminAudit, "adminAudit");
         this.time = Objects.requireNonNull(time, "time");
     }
@@ -276,7 +284,8 @@ public class V2AdminErrandController {
 
     // ------------------------------------------------------------------ 映射
 
-    private static AdminErrandOrderRow rowOf(ErrandOrder order) {
+    /** 行投影（列表/救援队列/用户档案投影共用）；包内可见供档案控制器复用同一套出参闸。 */
+    static AdminErrandOrderRow rowOf(ErrandOrder order) {
         // 出参枚举格全部过词表闸：必发格域外 500、可选格域外省略（AdminStateVocabulary H 段口径）。
         // 闸调用必须长在构造实参里——先算后传的写法门禁无法证明值真进了这一次构造（探针 w1-probe-75c 口径）。
         return new AdminErrandOrderRow(order.orderId().uuid(), order.orderNo(),
@@ -371,5 +380,143 @@ public class V2AdminErrandController {
                     "重置收货码必须携带审批单 approvalId，二次确认缺位不得执行");
         }
         return approvalId.value();
+    }
+    // ------------------------------------------------------------------ 配置中心（E08）
+
+    /** 契约 {@code ErrandFulfillmentConfigView}（payload 十二格平铺自 {@code ConfigPayload}）。 */
+    public record ErrandFulfillmentConfigView(java.util.UUID id, int version, String status, ErrandFulfillmentConfigPayload payload,
+                                   String changeReason, java.util.UUID createdBy, java.util.UUID approvedBy,
+                                   String checksum, Instant createdAt, Instant publishedAt) {
+    }
+
+    /** 契约 {@code ErrandFulfillmentConfigPayload}。 */
+    public record ErrandFulfillmentConfigPayload(String pickupEvidenceReq, int pickupEvidenceMin, int pickupEvidenceMax,
+                                    String deliveryEvidenceReq, int deliveryEvidenceMin, int deliveryEvidenceMax,
+                                    int phoneVisibleMinutes, int autoCompleteHours, int receiptCodeMaxAttempts,
+                                    int evidenceRetentionDays, int postSaleWindowDays, boolean riskExempt) {
+    }
+
+    /** 契约 {@code ErrandConfigBoard}：有界集合（当前发布 + 草稿 + 历史），不是游标分页。 */
+    public record ErrandConfigBoard(ErrandFulfillmentConfigView published, List<ErrandFulfillmentConfigView> drafts,
+                                    List<ErrandFulfillmentConfigView> history) {
+    }
+
+    /** 配置看板：当前发布 + 草稿 + 版本历史（最近 50）。 */
+    @GetMapping("/config")
+    public ErrandConfigBoard getErrandConfig(HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        long tenantId = admin.tenantId();
+        return new ErrandConfigBoard(configs.published(tenantId).map(V2AdminErrandController::configViewOf)
+                .orElse(null),
+                configs.drafts(tenantId).stream().map(V2AdminErrandController::configViewOf).toList(),
+                configs.history(tenantId).stream().map(V2AdminErrandController::configViewOf).toList());
+    }
+
+    /** 新建配置草稿：payload 依赖规则由服务层经 ErrandFulfillmentPolicy 构造校验兜底（422）。 */
+    @PostMapping("/config/drafts")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ErrandFulfillmentConfigView createErrandConfigDraft(@RequestBody @Valid ErrandConfigDraftRequest body,
+                                                    HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        var view = configs.draft(admin.tenantId(), payloadOf(body), body.changeReason().trim(), admin.actorId(),
+                TraceIdFilter.of(request));
+        return configViewOf(view);
+    }
+
+    /** 发布草稿：分配新版本号；旧发布行退位 SUPERSEDED；CONFIG_PUBLISH 审计。 */
+    @PostMapping("/config/drafts/{id}/publish")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ErrandFulfillmentConfigView publishErrandConfig(@PathVariable String id,
+                                                @RequestBody @Valid ErrandConfigPublishRequest body,
+                                                HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        PublicId draftId = requireId(id);
+        var view = configs.publish(admin.tenantId(), draftId, admin.actorId(), TraceIdFilter.of(request));
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_PUBLISH, "errand_fulfillment_config",
+                draftId, "发布履约配置 v" + view.version(), body.approvalId().value(), null,
+                "checksum=" + view.checksum(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return configViewOf(view);
+    }
+
+    /** 回滚 = 以历史 payload 发布新版本（不改写旧行）；CONFIG_ROLLBACK 审计。 */
+    @PostMapping("/config/rollback")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ErrandFulfillmentConfigView rollbackErrandConfig(@RequestBody @Valid ErrandConfigRollbackRequest body,
+                                                 HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        requireIdempotency(request);
+        var view = configs.rollback(admin.tenantId(), body.toVersion(), body.changeReason().trim(),
+                admin.actorId(), TraceIdFilter.of(request));
+        adminAudit.record(admin, AdminAuditService.SensitiveAction.CONFIG_ROLLBACK,
+                "errand_fulfillment_config", view.id(),
+                "回滚到 v" + body.toVersion() + "，发布为 v" + view.version(), body.approvalId().value(), null,
+                "checksum=" + view.checksum(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return configViewOf(view);
+    }
+
+    /** 契约 {@code ErrandConfigDraftRequest}（payload + changeReason 同层）。 */
+    public record ErrandConfigDraftRequest(
+            @NotBlank @Pattern(regexp = "REQUIRED|OPTIONAL|DISABLED") String pickupEvidenceReq,
+            @NotNull @Min(0) @Max(9) Integer pickupEvidenceMin,
+            @NotNull @Min(0) @Max(9) Integer pickupEvidenceMax,
+            @NotBlank @Pattern(regexp = "REQUIRED|OPTIONAL|DISABLED") String deliveryEvidenceReq,
+            @NotNull @Min(0) @Max(9) Integer deliveryEvidenceMin,
+            @NotNull @Min(0) @Max(9) Integer deliveryEvidenceMax,
+            @NotNull @Min(0) @Max(1440) Integer phoneVisibleMinutes,
+            @NotNull @Min(1) @Max(720) Integer autoCompleteHours,
+            @NotNull @Min(3) @Max(10) Integer receiptCodeMaxAttempts,
+            @NotNull @Min(1) @Max(3650) Integer evidenceRetentionDays,
+            @NotNull @Min(0) @Max(30) Integer postSaleWindowDays,
+            @NotNull Boolean riskExempt,
+            @NotBlank @Size(min = 2, max = 500) String changeReason) {
+    }
+
+    /** 契约 {@code ErrandConfigPublishRequest}。 */
+    public record ErrandConfigPublishRequest(@NotNull PublicId approvalId) {
+    }
+
+    /** 契约 {@code ErrandConfigRollbackRequest}。 */
+    public record ErrandConfigRollbackRequest(@NotNull @Min(1) Integer toVersion,
+                                              @NotBlank @Size(min = 2, max = 500) String changeReason,
+                                              @NotNull PublicId approvalId) {
+    }
+
+    private static com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigPayload payloadOf(
+            ErrandConfigDraftRequest body) {
+        return new com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigPayload(
+                body.pickupEvidenceReq(), body.pickupEvidenceMin(), body.pickupEvidenceMax(),
+                body.deliveryEvidenceReq(), body.deliveryEvidenceMin(), body.deliveryEvidenceMax(),
+                body.phoneVisibleMinutes(), body.autoCompleteHours(), body.receiptCodeMaxAttempts(),
+                body.evidenceRetentionDays(), body.postSaleWindowDays(), body.riskExempt());
+    }
+
+    private static ErrandFulfillmentConfigView configViewOf(
+            com.feige.v2.commerce.application.ErrandFulfillmentConfigService.ConfigView view) {
+        var payload = view.payload();
+        // 出参枚举格过词表闸（必发格域外 500）；闸长在构造实参里（H 段探针口径）。
+        return new ErrandFulfillmentConfigView(view.id().uuid(), view.version(),
+                AdminStateVocabulary.requireEmitted("ErrandFulfillmentConfigView.status", view.status().name(),
+                        view.id()),
+                new ErrandFulfillmentConfigPayload(
+                        AdminStateVocabulary.requireEmitted("ErrandFulfillmentConfigPayload.pickupEvidenceReq",
+                                payload.pickupEvidenceReq(), view.id()),
+                        payload.pickupEvidenceMin(), payload.pickupEvidenceMax(),
+                        AdminStateVocabulary.requireEmitted("ErrandFulfillmentConfigPayload.deliveryEvidenceReq",
+                                payload.deliveryEvidenceReq(), view.id()),
+                        payload.deliveryEvidenceMin(), payload.deliveryEvidenceMax(),
+                        payload.phoneVisibleMinutes(), payload.autoCompleteHours(),
+                        payload.receiptCodeMaxAttempts(), payload.evidenceRetentionDays(),
+                        payload.postSaleWindowDays(), payload.riskExempt()),
+                view.changeReason(), view.createdBy().uuid(),
+                view.approvedBy() == null ? null : view.approvedBy().uuid(), view.checksum(), view.createdAt(),
+                view.publishedAt());
+    }
+
+    private static void requireIdempotency(HttpServletRequest request) {
+        if (V2Requests.idempotencyKey(request) == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("配置写操作必须携带 Idempotency-Key 头");
+        }
     }
 }

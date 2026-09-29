@@ -265,6 +265,12 @@ public final class AdminStateVocabulary {
     /** 出处：契约 {@code ErrandRiskLevel} 四格。 */
     public static final List<String> ERRAND_RISK = List.of("LOW", "MEDIUM", "HIGH", "CRITICAL");
 
+    /** 出处：契约 {@code ErrandFulfillmentConfigView.status} 三格（配置版本链状态）。 */
+    public static final List<String> CONFIG_STATUS = List.of("DRAFT", "PUBLISHED", "SUPERSEDED");
+
+    /** 出处：契约 {@code ErrandFulfillmentConfigPayload} 证据策略三格（与领域 ErrandEvidenceRequirement 同序）。 */
+    public static final List<String> EVIDENCE_REQUIREMENT = List.of("REQUIRED", "OPTIONAL", "DISABLED");
+
     /** 出处：契约 {@code ErrandCompletionMethod} 三格。 */
     public static final List<String> ERRAND_COMPLETION = List.of("RIDER_RECEIPT_CODE", "SYSTEM_AUTO_CONFIRM",
             "ADMIN_MANUAL");
@@ -326,6 +332,10 @@ public final class AdminStateVocabulary {
             Map.entry("AdminErrandOrderRow.disputeStatus", ERRAND_DISPUTE),
             Map.entry("AdminErrandOrderRow.completionMethod", ERRAND_COMPLETION),
             Map.entry("AdminErrandOrderRow.closeKind", ERRAND_CLOSE_KIND),
+            // 配置中心（E08）：行视图 status 与 payload 两个策略枚举格
+            Map.entry("ErrandFulfillmentConfigView.status", CONFIG_STATUS),
+            Map.entry("ErrandFulfillmentConfigPayload.pickupEvidenceReq", EVIDENCE_REQUIREMENT),
+            Map.entry("ErrandFulfillmentConfigPayload.deliveryEvidenceReq", EVIDENCE_REQUIREMENT),
             Map.entry("ExportJob.state", EXPORT_JOB_STATE));
 
     /**

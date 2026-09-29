@@ -107,7 +107,7 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.settlements(), ports.payments(), ports.riderEligibility(), ports.notifications(),
                 ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy,
                 unitOfWork, evidenceService, locationService, receiptCodes, ports.errandDisputes(),
-                ports.errandPhoneWindows());
+                ports.errandPhoneWindows(), ports.riderProfiles());
         // 商品与骑手自助是"同一批事实的第二批入口"：商品发布要复用同一套幂等表与发号器，
         // 否则两条入口各自 claim 同一把 Idempotency-Key，重试就会造出两条在架商品/两次建档。
         // 库存行初值也由发布落（ensureStock 幂等），否则预占侧缺行等同售罄，所有下单必失败。

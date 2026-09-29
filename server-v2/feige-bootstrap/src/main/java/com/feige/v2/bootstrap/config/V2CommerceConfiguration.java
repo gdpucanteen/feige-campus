@@ -37,6 +37,7 @@ import com.feige.v2.infrastructure.db.commerce.BcryptReceiptCodeCodec;
 import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
 import com.feige.v2.infrastructure.db.commerce.JooqContactDirectory;
 import com.feige.v2.infrastructure.db.commerce.JooqErrandDisputeRepository;
+import com.feige.v2.infrastructure.db.commerce.JooqErrandFulfillmentConfigRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqErrandEvidenceMedia;
 import com.feige.v2.infrastructure.db.commerce.JooqErrandEvidenceRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqErrandLocationRepository;
@@ -141,6 +142,13 @@ public class V2CommerceConfiguration {
     @Bean
     ErrandPhoneWindowRepository commerceErrandPhoneWindowRepository(DSLContext dsl) {
         return new JooqErrandPhoneWindowRepository(dsl);
+    }
+
+    /** 配置版本链仓储（E08）：发布不覆盖历史行，回滚 = 以历史 payload 发布新版本。 */
+    @Bean
+    com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository commerceErrandFulfillmentConfigRepository(
+            DSLContext dsl) {
+        return new JooqErrandFulfillmentConfigRepository(dsl);
     }
 
     /** 联系方式目录（手机号解密/脱敏）：跑腿联系方式窗口与后续 IM 能力的唯一号码出口。 */
@@ -310,6 +318,14 @@ public class V2CommerceConfiguration {
     com.feige.v2.commerce.application.ErrandContactService errandContactService(
             ErrandOrderRepository errandOrders, ContactDirectoryPort contactDirectory, TimeProvider time) {
         return new com.feige.v2.commerce.application.ErrandContactService(errandOrders, contactDirectory, time);
+    }
+
+    /** 配置中心服务（E08）：草稿/发布/回滚版本链；payload 规则经 ErrandFulfillmentPolicy 构造校验兜底。 */
+    @Bean
+    com.feige.v2.commerce.application.ErrandFulfillmentConfigService errandFulfillmentConfigService(
+            com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository configs, TimeProvider time,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+        return new com.feige.v2.commerce.application.ErrandFulfillmentConfigService(configs, time, unitOfWork);
     }
 
     @Bean

@@ -1,0 +1,1 @@
+mvn -Pintegration test (after V38): 244 tests, 0 failures/errors

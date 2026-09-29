@@ -1,0 +1,2 @@
+[check-v2-migrations] 通过：V1..V38 连续、回滚一对一、无游离散文行
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立

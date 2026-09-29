@@ -128,6 +128,21 @@ public final class JooqErrandDisputeRepository implements ErrandDisputeRepositor
                 .map(row -> new DisputeDetail(row.dispute(), row.kind(), row.resolvedBy()));
     }
 
+    /** 用户档案投影（E09）：租户 + opened_by 两个条件同时进 WHERE 的一次 count。 */
+    @Override
+    public int countOpenedBy(long tenantId, PublicId openedBy) {
+        Objects.requireNonNull(openedBy, "openedBy");
+        Integer counted = dsl.selectCount()
+                .from(DISPUTE)
+                .where(TENANT_ID.eq(tenantId))
+                .and(OPENED_BY.eq(UuidBytes.toBytes(openedBy.uuid())))
+                .fetchOne(0, Integer.class);
+        if (counted == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("用户争议发起数统计未返回结果");
+        }
+        return counted;
+    }
+
     // ---------------------------------------------------------------- 内部
 
     private Optional<DetailRow> fetchDetail(long tenantId, PublicId orderId, String kind) {

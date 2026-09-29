@@ -115,7 +115,8 @@ vi.mock('vue-router', () => ({
 // ── 4. 静态断言：路由表完整性 ──────────────────────────────────
 describe('路由表静态完整性', () => {
   it('每个路由组件文件都存在于视图目录', () => {
-    const viewModules = import.meta.glob('/src/views/**/*.vue')
+    // V2-only：v1 的 /src/views 已清除，路由全部指向 /src/v2/views
+    const viewModules = import.meta.glob('/src/v2/views/**/*.vue')
     const layoutKey = '/src/layout/index.vue'
     const missing: string[] = []
     for (const p of componentPaths) {
@@ -145,7 +146,8 @@ describe('路由表静态完整性', () => {
 // ── 5. 全视图动态导入 + 真实挂载 ───────────────────────────────
 describe('路由视图挂载冒烟', () => {
   // 视图目录全部模块（layout 用静态 import 单测）
-  const viewModules = import.meta.glob('/src/views/**/*.vue')
+  // V2-only：v1 的 /src/views 已清除，路由全部指向 /src/v2/views
+  const viewModules = import.meta.glob('/src/v2/views/**/*.vue')
 
   const toFsKey = (p: string) => p.replace(/^@\//, '/src/')
   const routeViewKeys = componentPaths.map(toFsKey).filter(k => k in viewModules)
@@ -171,8 +173,9 @@ describe('路由视图挂载冒烟', () => {
   })
 
   it('路由引用的视图数量与视图目录实际参与路由的数量一致（无孤儿路由）', () => {
-    // 路由引用数应 ≥ 50（防止路由表被误删大面积回退）
-    expect(componentPaths.length).toBeGreaterThanOrEqual(50)
+    // V2-only：v1 的 50+ 条路由已随 V1 清除收敛为 20 条（19 个 v2 视图 + 404 兜底）；
+    // 地板钉在 20——防止路由表被误删大面积回退，同时不把 v1 的旧规模当判据
+    expect(componentPaths.length).toBeGreaterThanOrEqual(20)
     // 解析出的每个路由视图都必须能定位到文件（双保险，与静态断言互为冗余）
     for (const key of routeViewKeys) expect(viewModules[key]).toBeTruthy()
   })

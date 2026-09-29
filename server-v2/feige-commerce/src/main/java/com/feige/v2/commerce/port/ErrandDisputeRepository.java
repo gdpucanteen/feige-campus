@@ -26,6 +26,14 @@ public interface ErrandDisputeRepository {
     /** 详情投影（含描述与结论文本）：聚合镜像不带文本，后台详情从这里读。 */
     Optional<DisputeDetail> findDetail(long tenantId, PublicId orderId, String kind);
 
+    /**
+     * 用户档案投影（E09）：该用户在本校发起过的争议/售后条数（含已结）。
+     * 租户 + {@code opened_by} 两把锁同时进 {@code WHERE}；"发起过几次争议"是档案事实，
+     * 不按状态收窄——结掉的历史也是这个用户履约画像的一部分。
+     */
+    int countOpenedBy(long tenantId, PublicId openedBy);
+
+
     record DisputeDetail(ErrandOrder.Dispute dispute, String kind, PublicId resolvedBy) {
     }
 }

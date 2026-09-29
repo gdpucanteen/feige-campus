@@ -17,6 +17,8 @@ import com.feige.v2.commerce.domain.errand.ErrandLocationStatus;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.ErrandRiskLevel;
+import com.feige.v2.commerce.domain.errand.RiderProfile;
+import com.feige.v2.commerce.domain.errand.RiderQualification;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.errand.RiderServiceDay;
 import com.feige.v2.commerce.domain.support.Invariant;
@@ -37,6 +39,7 @@ import com.feige.v2.commerce.port.NotificationPort;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
 import com.feige.v2.commerce.port.PaymentQueryPort;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
@@ -105,6 +108,7 @@ public class ErrandApplicationService {
     private final ErrandReceiptCodeService receiptCodes;
     private final ErrandDisputeRepository disputes;
     private final ErrandPhoneWindowRepository phoneWindows;
+    private final RiderProfileRepository riderProfiles;
 
     @SuppressWarnings("parameter-number")
     public ErrandApplicationService(ErrandOrderRepository orders,
@@ -123,7 +127,8 @@ public class ErrandApplicationService {
                                     ErrandLocationService locationService,
                                     ErrandReceiptCodeService receiptCodes,
                                     ErrandDisputeRepository disputes,
-                                    ErrandPhoneWindowRepository phoneWindows) {
+                                    ErrandPhoneWindowRepository phoneWindows,
+                                    RiderProfileRepository riderProfiles) {
         this.orders = Objects.requireNonNull(orders, "orders");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
         this.payments = Objects.requireNonNull(payments, "payments");
@@ -141,6 +146,7 @@ public class ErrandApplicationService {
         this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
         this.disputes = Objects.requireNonNull(disputes, "disputes");
         this.phoneWindows = Objects.requireNonNull(phoneWindows, "phoneWindows");
+        this.riderProfiles = Objects.requireNonNull(riderProfiles, "riderProfiles");
     }
 
     // ------------------------------------------------------------------ 命令入参
@@ -917,6 +923,52 @@ public class ErrandApplicationService {
     /** 收货码计数事实：哈希/盐版本/展示密文在投影上不存在，交付层想泄漏也拿不到。 */
     public Optional<ErrandReceiptCodeService.ReceiptStatus> receiptStatus(long tenantId, PublicId orderId) {
         return receiptCodes.statusForAdmin(tenantId, orderId);
+    }
+
+    // ------------------------------------------------------------------ 用户档案投影（E09 读用例）
+
+    /**
+     * 管理员查看用户的跑腿档案聚合投影：骑手档案切片 + 五项订单计数 + 最近参与的订单。
+     * 调用方（交付层）负责 capability、理由与 {@code operation_audit} 一行；本用例只负责把
+     * 租户谓词收进每一次仓储读取。真实手机号不经此投影（联系方式半区走
+     * {@link ErrandContactService#profileContact}，那里只有脱敏号与绑定事实）。
+     *
+     * <p>账号是否存在于身份上下文本用例不判定：档案投影对不存在的账号就是全零事实
+     * （这也是刻意的——不为管理员查询提供"账号存在性"的探测口）。
+     */
+    public ErrandUserProfile userProfile(long tenantId, PublicId userId) {
+        Objects.requireNonNull(userId, "userId");
+        RiderProfile profile = riderProfiles.findByRider(tenantId, userId).orElse(null);
+        RiderSummary rider = profile == null ? null : new RiderSummary(profile.stateAt(time.now()),
+                profile.qualification().level(), profile.qualification().suspendedUntil());
+        return new ErrandUserProfile(userId, rider,
+                new UserErrandStats(
+                        orders.countByParty(tenantId, userId, ErrandOrderRepository.PartyRole.PUBLISHER),
+                        orders.countByParty(tenantId, userId, ErrandOrderRepository.PartyRole.RIDER),
+                        orders.countCompletedByParty(tenantId, userId,
+                                ErrandOrderRepository.PartyRole.PUBLISHER),
+                        orders.countCompletedByParty(tenantId, userId,
+                                ErrandOrderRepository.PartyRole.RIDER),
+                        disputes.countOpenedBy(tenantId, userId)),
+                orders.findRecentByParty(tenantId, userId, RECENT_ORDER_LIMIT));
+    }
+
+    /** 档案投影固定取最近 5 单（契约 maxItems 5 的服务端口径）。 */
+    public static final int RECENT_ORDER_LIMIT = 5;
+
+    /** 骑手档案切片：无档案行时交付层下发 {@code rider=null}，不伪造 {@code NONE} 行。 */
+    public record RiderSummary(RiderProfile.State state, RiderQualification.Level qualificationLevel,
+                               java.time.Instant suspendedUntil) {
+    }
+
+    /** 五项订单计数：发布/接单两视角的总量与完成量 + 发起的争议数。 */
+    public record UserErrandStats(int publishedCount, int riddenCount, int completedAsPublisher,
+                                  int completedAsRider, int disputesOpened) {
+    }
+
+    /** 用户跑腿档案聚合投影（最近订单保留领域形状，出参闸在交付层 {@code rowOf}）。 */
+    public record ErrandUserProfile(PublicId userId, RiderSummary rider, UserErrandStats errandStats,
+                                    List<ErrandOrder> recentOrders) {
     }
 
     /** 后台筛选条件（词表 {@code name()}，{@code null} 即不参与谓词）。 */

@@ -545,6 +545,40 @@ public final class CommerceFakes {
                     + "|" + order.orderId().value();
         }
 
+        /** 与 jOOQ 侧同谓词：租户 + 当事人（任一侧）两把锁，ID 倒序取前 limit 条。 */
+        @Override
+        public synchronized java.util.List<ErrandOrder> findRecentByParty(long tenantId, PublicId partyId,
+                                                                          int limit) {
+            return store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> partyId.equals(order.publisherId())
+                            || (order.riderId() != null && partyId.equals(order.riderId())))
+                    .sorted(Comparator.comparing(ErrandOrder::orderId, BY_ID).reversed())
+                    .limit(limit)
+                    .toList();
+        }
+
+        /** 与 jOOQ 侧同谓词：租户 + 当事人（角色选列）的一次 count。 */
+        @Override
+        public synchronized int countByParty(long tenantId, PublicId partyId, PartyRole role) {
+            return (int) store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> role == PartyRole.PUBLISHER
+                            ? partyId.equals(order.publisherId()) : partyId.equals(order.riderId()))
+                    .count();
+        }
+
+        /** 与 jOOQ 侧同谓词：总数那一组再叠加三种完成态。 */
+        @Override
+        public synchronized int countCompletedByParty(long tenantId, PublicId partyId, PartyRole role) {
+            return (int) store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> role == PartyRole.PUBLISHER
+                            ? partyId.equals(order.publisherId()) : partyId.equals(order.riderId()))
+                    .filter(order -> order.orderState().completed())
+                    .count();
+        }
+
         public synchronized List<ErrandOrder> all() {
             return store.values().stream().sorted(Comparator.comparing(ErrandOrder::orderId, BY_ID)).toList();
         }
@@ -1191,6 +1225,15 @@ public final class CommerceFakes {
                 return Optional.empty();
             }
             return Optional.of(new DisputeDetail(row.dispute(), row.kind(), row.resolvedBy()));
+        }
+
+        /** 与 jOOQ 侧同谓词：租户 + opened_by 的一次 count（含已结）。 */
+        @Override
+        public synchronized int countOpenedBy(long tenantId, PublicId openedBy) {
+            return (int) store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId)
+                    .filter(row -> openedBy.equals(row.dispute().openedBy()))
+                    .count();
         }
 
         public synchronized int size() {

@@ -538,6 +538,53 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 + "|" + order.orderId().value();
     }
 
+    // ---------------------------------------------------------------- 用户档案投影（E09）
+
+    /** 当事人订单总数：租户 + 角色（requester/rider）两把锁同时进 WHERE 的一次 count。 */
+    @Override
+    public int countByParty(long tenantId, PublicId partyId, PartyRole role) {
+        return countParty(tenantId, partyId, role, false);
+    }
+
+    /** 当事人已完成订单数：同一谓词组再叠加三种完成态（IN 一组，一次 SQL）。 */
+    @Override
+    public int countCompletedByParty(long tenantId, PublicId partyId, PartyRole role) {
+        return countParty(tenantId, partyId, role, true);
+    }
+
+    private int countParty(long tenantId, PublicId partyId, PartyRole role, boolean completedOnly) {
+        Objects.requireNonNull(partyId, "partyId");
+        Field<byte[]> party = role == PartyRole.PUBLISHER ? PUBLISHER_ID : RIDER_ID;
+        Condition predicate = TENANT_ID.eq(tenantId).and(party.eq(UuidBytes.toBytes(partyId.uuid())));
+        if (completedOnly) {
+            predicate = predicate.and(ORDER_STATE.in(completedStates()));
+        }
+        Integer counted = dsl.selectCount()
+                .from(ORDERS)
+                .where(predicate)
+                .fetchOne(0, Integer.class);
+        if (counted == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("用户跑腿订单计数统计未返回结果");
+        }
+        return counted;
+    }
+
+    /** 最近参与订单：租户 + 任一侧当事人，按 ID 倒序取前 limit 条（不需要事实表 join 的行也照读）。 */
+    @Override
+    public List<ErrandOrder> findRecentByParty(long tenantId, PublicId partyId, int limit) {
+        Objects.requireNonNull(partyId, "partyId");
+        byte[] partyBytes = UuidBytes.toBytes(partyId.uuid());
+        return dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
+                        .eq(ID))
+                .where(TENANT_ID.eq(tenantId)
+                        .and(PUBLISHER_ID.eq(partyBytes).or(RIDER_ID.eq(partyBytes))))
+                .orderBy(ID.desc())
+                .limit(limit)
+                .fetch(this::map);
+    }
+
     private static String[] completedStates() {
         return new String[] {ErrandOrderState.COMPLETED_MANUAL.name(), ErrandOrderState.COMPLETED_AUTO.name(),
                 ErrandOrderState.COMPLETED_ADMIN.name()};

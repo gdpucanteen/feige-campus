@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.port;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
@@ -96,6 +97,26 @@ public interface ErrandOrderRepository {
      * 不用纯 ID 游标：那会与截止时间排序错位，翻页静默漏单——救援队列漏单等于漏掉一单卡死的资金。
      */
     CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason, String cursor, int limit);
+
+    /**
+     * 用户档案投影（E09）：该当事人在本校的跑腿订单总数（不限状态）。
+     * 租户 + 当事人两个条件同时进 {@code WHERE}，缺一不可——与 {@link #findPageByParty} 同一把锁。
+     */
+    int countByParty(long tenantId, PublicId partyId, PartyRole role);
+
+    /**
+     * 用户档案投影（E09）：该当事人在本校<b>已完成</b>的跑腿订单数（三种完成态都算完成）。
+     * "完成"是三值词表而不是单值等值，所以与 {@link #countByParty} 分开成专用计数，
+     * 谓词组一次成型，不在调用方循环三次状态。
+     */
+    int countCompletedByParty(long tenantId, PublicId partyId, PartyRole role);
+
+    /**
+     * 用户档案投影（E09）：该当事人在本校最近参与的订单（发布或接单任一侧），按 ID 倒序取前
+     * {@code limit} 条（UUIDv7 即创建序，倒序即最新）。租户谓词必进 {@code WHERE}。
+     */
+    List<ErrandOrder> findRecentByParty(long tenantId, PublicId partyId, int limit);
+
 
     /**
      * 后台列表筛选条件；每个字符串字段取领域词表的 {@code name()}，{@code null} 即不参与谓词。
