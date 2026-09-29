@@ -1,0 +1,122 @@
+<template>
+  <view class="lowcode-page">
+    <view v-if="status === 'loading'" class="lowcode-page__state">加载中…</view>
+
+    <view v-else-if="status === 'fallback-safe'" class="lowcode-page__state lowcode-page__state--fallback">
+      <text>页面暂时无法加载，请稍后重试</text>
+    </view>
+
+    <template v-else>
+      <view v-if="status === 'fallback-stale'" class="lowcode-page__stale">
+        新版本加载失败，当前展示最近一次有效版本
+      </view>
+      <view v-if="dataErrors.length > 0" class="lowcode-page__data-errors">
+        <text v-for="error in dataErrors" :key="error" class="lowcode-page__data-error">{{ error }}</text>
+      </view>
+
+      <view
+        v-for="region in regions"
+        :key="region.id"
+        class="lowcode-page__region"
+        :style="regionStyle(region.layout)"
+      >
+        <lowcode-node
+          v-for="bound in region.nodes"
+          :key="bound.node.id"
+          :node="bound.node"
+          :theme="theme"
+          :resolve-asset="resolveAsset"
+          @action="onAction"
+          @render-issue="onRenderIssue"
+        />
+      </view>
+    </template>
+  </view>
+</template>
+
+<script setup lang="ts">
+/**
+ * 低代码页面运行时宿主（阶段六，双端同构）。
+ *
+ * 路由：/v2/pages/lowcode/index?pageKey=home
+ * 职责只有三件：取 pageKey、按生命周期刷新（§7.4 启动/回前台/进入页面）、
+ * 把组合式产出的区域/节点/错误交给渲染层。业务逻辑全部在
+ * src/v2/lowcode/render/use-lowcode-page（可测）。
+ */
+import { useDidShow, useRouter } from '@tarojs/taro'
+import LowcodeNode from '../../lowcode/render/LowcodeNode.vue'
+import { regionStyle } from '../../lowcode/render/region-style'
+import { taroActionPlatform, taroDataSourceTransport, taroRuntimeTransport } from '../../lowcode/render/transports'
+import { useLowcodePage } from '../../lowcode/render/use-lowcode-page'
+
+const route = useRouter()
+const pageKey = String(route.params.pageKey ?? 'home')
+
+const page = useLowcodePage(pageKey, {
+  transport: taroRuntimeTransport(),
+  dataTransport: taroDataSourceTransport(),
+  platform: taroActionPlatform(),
+  routeContext: route.params as Record<string, string>,
+})
+
+const { status, theme, regions, dataErrors } = page
+
+// 对象存储 assetId → URL 的解析器未接线（阶段六登记项）：图片按组件声明的失败占位渲染
+function resolveAsset(): string {
+  return ''
+}
+
+function onAction(payload: { actionId: string }): void {
+  page.runAction(payload.actionId)
+}
+
+function onRenderIssue(issue: { kind: string; message: string }): void {
+  page.reportRenderIssue(issue)
+}
+
+useDidShow(() => {
+  void page.refresh()
+})
+</script>
+
+<style>
+.lowcode-page {
+  min-height: 100vh;
+  padding: 24rpx;
+  background: #f5f6fa;
+  box-sizing: border-box;
+}
+.lowcode-page__state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40vh;
+  color: #909399;
+  font-size: 28rpx;
+}
+.lowcode-page__state--fallback {
+  flex-direction: column;
+}
+.lowcode-page__stale {
+  padding: 12rpx 16rpx;
+  border-radius: 8rpx;
+  background: #fdf6ec;
+  color: #b88230;
+  font-size: 24rpx;
+  margin-bottom: 16rpx;
+}
+.lowcode-page__data-errors {
+  padding: 12rpx 16rpx;
+  border-radius: 8rpx;
+  background: #fef0f0;
+  color: #c45656;
+  font-size: 24rpx;
+  margin-bottom: 16rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.lowcode-page__region {
+  width: 100%;
+}
+</style>

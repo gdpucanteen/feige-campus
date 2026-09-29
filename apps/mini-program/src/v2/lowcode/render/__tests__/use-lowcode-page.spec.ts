@@ -1,0 +1,187 @@
+/**
+ * useLowcodePage 组合式测试（阶段六，工程手册 §8）。
+ * 全部依赖注入 fake：钉住加载状态机、数据绑定 overlay、失败可见、动作分发、上下文参数。
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { instantiateTemplate } from '../../../../../../../packages/api-contract/src/lowcode/templates'
+import { createDataSourceFetcher } from '../../data/data-source-fetcher'
+import { createActionRunner, type ActionPlatform } from '../../action/action-executor'
+import type { RuntimeTransport } from '../../runtime/runtime-page-store'
+import { regionStyle } from '../region-style'
+import { resolveThemeTokens } from '../theme'
+import { useLowcodePage, type LowcodePageDeps } from '../use-lowcode-page'
+
+function runtimeResponse(pageKey: string, templateKey: string, releaseId: string) {
+  const schema = instantiateTemplate(templateKey, { pageKey })
+  return { pageKey, releaseId, revision: 1, schema: JSON.stringify(schema), publishedAt: '2026-09-30T00:00:00Z' }
+}
+
+function fakePlatform(): ActionPlatform & Record<string, ReturnType<typeof vi.fn>> {
+  return {
+    navigateTo: vi.fn(),
+    currentPath: vi.fn(() => '/v2/pages/lowcode/index'),
+    navigateToLogin: vi.fn(),
+    isAuthenticated: vi.fn(() => true),
+    showModal: vi.fn(async () => true),
+    setClipboard: vi.fn(),
+    callPhone: vi.fn(),
+    openExternal: vi.fn(),
+    sharePage: vi.fn(),
+    track: vi.fn(),
+    toast: vi.fn(),
+  } as ActionPlatform & Record<string, ReturnType<typeof vi.fn>>
+}
+
+function buildDeps(overrides: {
+  runtime?: RuntimeTransport
+  dataGet?: (path: string, query?: Record<string, string | number | undefined>) => Promise<unknown>
+  platform?: ActionPlatform
+  routeContext?: Record<string, string>
+}): LowcodePageDeps {
+  const runtime = overrides.runtime ?? {
+    getRuntimePage: async (pageKey: string) => runtimeResponse(pageKey, 'campus-home-v1', 'rel_home_1'),
+  }
+  const dataGet = overrides.dataGet ?? (async (_path?: string, _query?: Record<string, string | number | undefined>) => ({ items: [], nextCursor: null, hasMore: false }))
+  return {
+    transport: runtime,
+    dataTransport: { get: (path, query) => dataGet(path, query) },
+    platform: overrides.platform ?? fakePlatform(),
+    routeContext: overrides.routeContext,
+  }
+}
+
+describe('useLowcodePage', () => {
+  it('加载成功：区域/节点就绪，数据绑定把白名单投影写入目标节点 props', async () => {
+    const dataGet = vi.fn(async (_path?: string, _query?: Record<string, string | number | undefined>) => ({
+      items: [
+        { id: 'a1', title: '迎新晚会', state: 'OPEN', endsAt: '2026-10-01T18:00:00+08:00', tenantId: 't1', seller: { nickname: 'x' } },
+      ],
+      nextCursor: null, hasMore: false,
+    }))
+    const page = useLowcodePage('home', buildDeps({ dataGet: (path, query) => dataGet(path, query) }))
+
+    await page.refresh()
+
+    expect(page.status.value).toBe('loaded')
+    expect(page.releaseId.value).toBe('rel_home_1')
+    expect(page.regions.value.length).toBe(5)
+    const listRegion = page.regions.value.find((r) => r.id === 'list-region')!
+    const listNode = listRegion.nodes.find((n) => n.node.id === 'activity-list')!
+    const props = listNode.node.props as Record<string, unknown>
+    expect(Array.isArray(props.items)).toBe(true)
+    const firstItem = (props.items as Record<string, unknown>[])[0]
+    expect(firstItem.title).toBe('迎新晚会')
+    expect(firstItem.seller).toBeUndefined()
+    expect(page.dataErrors.value).toEqual([])
+  })
+
+  it('数据源失败：错误可见、目标节点保留 schema props', async () => {
+    const page = useLowcodePage('home', buildDeps({
+      dataGet: async () => { throw new Error('network down') },
+    }))
+    await page.refresh()
+
+    expect(page.status.value).toBe('loaded')
+    expect(page.dataErrors.value[0]).toContain('ds-activity-list')
+    expect(page.dataErrors.value[0]).toContain('network down')
+    const listRegion = page.regions.value.find((r) => r.id === 'list-region')!
+    const listNode = listRegion.nodes.find((n) => n.node.id === 'activity-list')!
+    expect((listNode.node.props as Record<string, unknown>).items).toBeUndefined()
+  })
+
+  it('详情上下文：routeContext.activityId 进入取数路径；缺失则数据错误可见', async () => {
+    const dataGet = vi.fn(async (_path?: string, _query?: Record<string, string | number | undefined>) => ({ id: 'act-123', title: 'x', endsAt: '2026-10-01T18:00:00+08:00' }))
+    const page = useLowcodePage('activity-detail', buildDeps({
+      dataGet: (path, query) => dataGet(path, query),
+      runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'activity-detail-v1', 'rel_act_1') },
+      routeContext: { activityId: 'act-2026-freshman' },
+    }))
+    await page.refresh()
+    expect(dataGet).toHaveBeenCalledWith('/api/v2/activities/act-2026-freshman', expect.anything())
+    const countdown = page.regions.value.flatMap((r) => r.nodes).find((n) => n.node.id === 'activity-countdown')!
+    expect((countdown.node.props as Record<string, unknown>).endsAt).toBe('2026-10-01T18:00:00+08:00')
+
+    const missing = useLowcodePage('activity-detail', buildDeps({
+      runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'activity-detail-v1', 'rel_act_1') },
+    }))
+    await missing.refresh()
+    expect(missing.dataErrors.value.join('\n')).toContain('缺少合法上下文参数 activityId')
+  })
+
+  it('首载失败：安全兜底，无区域；再次成功恢复', async () => {
+    let healthy = false
+    const page = useLowcodePage('home', buildDeps({
+      runtime: {
+        getRuntimePage: async (pageKey) => {
+          if (!healthy) throw new Error('offline')
+          return runtimeResponse(pageKey, 'campus-home-v1', 'rel_ok')
+        },
+      },
+    }))
+    await page.refresh()
+    expect(page.status.value).toBe('fallback-safe')
+    expect(page.regions.value).toEqual([])
+
+    healthy = true
+    await page.refresh()
+    expect(page.status.value).toBe('loaded')
+    expect(page.regions.value.length).toBeGreaterThan(0)
+  })
+
+  it('新版本内容非法：回退旧版本渲染（fallback-stale）', async () => {
+    const responses: Record<string, { pageKey: string; releaseId: string; revision: number; schema: string; publishedAt: string }> = {}
+    responses.home = runtimeResponse('home', 'campus-home-v1', 'rel_1')
+    const page = useLowcodePage('home', buildDeps({
+      runtime: { getRuntimePage: async (pageKey) => responses[pageKey] },
+    }))
+    await page.refresh()
+
+    const tampered = JSON.parse(responses.home.schema) as Record<string, unknown>
+    tampered.actions = [{ id: 'evil', actionType: 'invoke-api', config: {} }]
+    responses.home = { ...responses.home, releaseId: 'rel_2', schema: JSON.stringify(tampered) }
+    await page.refresh()
+
+    expect(page.status.value).toBe('fallback-stale')
+    expect(page.releaseId.value).toBe('rel_1')
+    expect(page.renderIssues.value.join('\n')).toContain('ACTION_TYPE_FORBIDDEN')
+    expect(page.regions.value.length).toBeGreaterThan(0)
+  })
+
+  it('动作分发：schema 中的 track-event 动作经执行器送达平台', async () => {
+    const platform = fakePlatform()
+    const page = useLowcodePage('activity-detail', buildDeps({
+      platform,
+      runtime: { getRuntimePage: async (pageKey) => runtimeResponse(pageKey, 'activity-detail-v1', 'rel_act_1') },
+    }))
+    await page.refresh()
+
+    const result = page.runAction('track-signup')
+    expect(result?.ok).toBe(true)
+    expect(platform.track).toHaveBeenCalledWith('activity.signup.tap', {})
+  })
+
+  it('渲染问题上报进入 renderIssues', async () => {
+    const page = useLowcodePage('home', buildDeps({}))
+    page.reportRenderIssue({ kind: 'unknown-type', message: '暂不支持的组件' })
+    expect(page.renderIssues.value.join('\n')).toContain('unknown-type')
+  })
+
+  it('regionStyle：stack/row/grid 的 flex 映射与 gap 单位', () => {
+    expect(regionStyle({ type: 'stack', gap: { value: 12, unit: 'rpx' } })).toMatchObject({ 'flex-direction': 'column', gap: '12rpx' })
+    expect(regionStyle({ type: 'row', gap: { value: 50, unit: 'percent' } })).toMatchObject({ 'flex-direction': 'row', 'flex-wrap': 'wrap', gap: '50%' })
+    expect(regionStyle({ type: 'grid' })).toMatchObject({ 'flex-wrap': 'wrap' })
+  })
+
+  it('主题解析：未登记主题回退默认主题', () => {
+    expect(resolveThemeTokens('theme-campus-default-v1').primary).toBe('#1677ff')
+    expect(resolveThemeTokens('theme-unknown').primary).toBe('#1677ff')
+  })
+
+  it('fetcher 独立冒烟（与页面组合式解耦的传输契约）', async () => {
+    const fetcher = createDataSourceFetcher({ get: async () => ({ items: [{ id: 'a' }], hasMore: true, nextCursor: 'c' }) })
+    const result = await fetcher.fetch('ds-activity-list')
+    expect(result.items[0]).toEqual({ id: 'a' })
+    expect(result.hasMore).toBe(true)
+    expect(createActionRunner).toBeTypeOf('function')
+  })
+})

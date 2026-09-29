@@ -30,6 +30,8 @@ export default defineAppConfig({
     'v2/pages/notifications/index',
     'v2/pages/user-profile/index',
     'v2/pages/favorites/index',
+    // → 低代码运行时（阶段六）：?pageKey=home 等按 pageKey 渲染当前 PUBLISHED 版本 →
+    'v2/pages/lowcode/index',
     // → 账号 →
     'v2/pages/settings/index',
     'v2/pages/security/index',
@@ -37,6 +39,7 @@ export default defineAppConfig({
   ],
   // T-D1 分包：交易四页（低频高价值路径）独立分包，主包留给高频 tab 与内容页。
   // 路由前缀 /v2/pages-trade/**，跳转方已全部同步；tab 三页必须留在主包（微信约束）。
+  // 2026-09-30 二手闲置 V2 批次：+membership（会员购买与信用分展示）。
   subPackages: [
     {
       root: 'v2/pages-trade',
@@ -45,6 +48,7 @@ export default defineAppConfig({
         'errand-order/index',
         'listing-publish/index',
         'rider-onboarding/index',
+        'membership/index',
       ],
     },
   ],

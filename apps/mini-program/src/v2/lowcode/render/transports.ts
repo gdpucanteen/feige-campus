@@ -1,0 +1,98 @@
+/**
+ * 低代码运行时的 Taro 平台适配器（阶段六，双端共用）。
+ * weapp/H5 的能力差异全部收敛在这里：动作执行器与取数器只依赖注入接口。
+ */
+import Taro from '@tarojs/taro'
+import type { ActionPlatform } from '../action/action-executor'
+import type { DataSourceTransport } from '../data/data-source-fetcher'
+import type { RuntimeTransport } from '../runtime/runtime-page-store'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type LowcodeRuntimePage = components['schemas']['LowcodeRuntimePage']
+
+/** 运行时页面拉取：走 V2 client（带鉴权/租户隔离/401 刷新）。 */
+export function taroRuntimeTransport(): RuntimeTransport {
+  return {
+    async getRuntimePage(pageKey: string): Promise<LowcodeRuntimePage> {
+      const { fetchLowcodeRuntimePage } = await import('../../services/api/lowcode')
+      return fetchLowcodeRuntimePage(pageKey)
+    },
+  }
+}
+
+/** 数据源取数传输：仅允许 GET，路径由取数器按注册表构造。 */
+export function taroDataSourceTransport(): DataSourceTransport {
+  return {
+    get(path: string, query?: Record<string, string | number | undefined>) {
+      return import('../../services/api/client').then(({ apiClient }) => apiClient.get<unknown>(path, query))
+    },
+  }
+}
+
+function currentPath(): string {
+  const pages = Taro.getCurrentPages()
+  const current = pages[pages.length - 1]
+  return current ? '/' + current.route : ''
+}
+
+/** 动作执行器的 Taro 实现。 */
+export function taroActionPlatform(): ActionPlatform {
+  return {
+    navigateTo(path: string) {
+      Taro.navigateTo({ url: path }).catch(() => {
+        Taro.showToast({ title: '页面打开失败', icon: 'none' })
+      })
+    },
+    currentPath,
+    navigateToLogin() {
+      // 登录成功后的回跳由既有 auth 页流程决定；用户返回后重按动作即可继续
+      // （运行时页面 onShow 会重新检查登录态）。
+      Taro.navigateTo({ url: '/v2/pages/auth/index' }).catch(() => {
+        Taro.showToast({ title: '请先登录', icon: 'none' })
+      })
+    },
+    isAuthenticated() {
+      try {
+        return Taro.getStorageSync('v2_access_token') !== ''
+      } catch {
+        return false
+      }
+    },
+    async showModal(title: string, content: string) {
+      const res = await Taro.showModal({ title, content })
+      return res.confirm === true
+    },
+    setClipboard(text: string) {
+      Taro.setClipboardData({ data: text }).catch(() => {
+        Taro.showToast({ title: '复制失败', icon: 'none' })
+      })
+    },
+    callPhone(phoneNumber: string) {
+      Taro.makePhoneCall({ phoneNumber }).catch(() => {
+        Taro.showToast({ title: '拨号失败', icon: 'none' })
+      })
+    },
+    openExternal(url: string) {
+      // weapp 无法打开外部网页：降级为复制链接（如实提示，不伪装打开成功）
+      Taro.setClipboardData({ data: url })
+        .then(() => Taro.showToast({ title: '链接已复制，请在浏览器打开', icon: 'none' }))
+        .catch(() => Taro.showToast({ title: '链接复制失败', icon: 'none' }))
+    },
+    sharePage(title: string) {
+      Taro.showToast({ title: `请使用右上角菜单分享「${title}」`, icon: 'none' })
+    },
+    track(eventKey: string, params?: Record<string, string>) {
+      // 观测通道：weapp 上报 API 可用时上报，否则落 warn（阶段六观测接线点；
+      // console 仅允许 warn/error —— 见 eslint no-console 配置）
+      const reporter = (Taro as unknown as { reportEvent?: (event: string, data: unknown) => void }).reportEvent
+      if (typeof reporter === 'function') {
+        reporter.call(Taro, eventKey, params ?? {})
+      } else {
+        console.warn('[lowcode.track]', eventKey, params ?? {})
+      }
+    },
+    toast(message: string) {
+      Taro.showToast({ title: message, icon: 'none' })
+    },
+  }
+}
