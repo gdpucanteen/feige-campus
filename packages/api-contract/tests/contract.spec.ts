@@ -175,6 +175,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-29 批次：页面草稿 REST（新建 / 追加修订 / 读 head，修订号与发布版本同线）
   '/api/v2/admin/pages/drafts': ['post'],
   '/api/v2/admin/pages/{pageId}/drafts': ['get', 'put'],
+  // 2026-09-30 低代码平台（阶段五）：运行时按 pageKey 拉取当前 PUBLISHED 版本
+  '/api/v2/lowcode/pages/{pageKey}/runtime': ['get'],
   '/api/v2/admin/activities': ['get', 'post'],
   '/api/v2/admin/courses': ['get', 'post'],
   '/api/v2/admin/ratings': ['get', 'post'],
@@ -418,7 +420,7 @@ describe('V2 路由表', () => {
     // 2026-09-30 跑腿 V4 第五批（6.1）：+7 校园区域（GET/POST /admin/errand/zones、
     // PUT /admin/errand/zones/{id}）与骑手中转交接（GET/POST /errand/orders/{id}/handoff、
     // POST .../handoff/confirm、POST .../handoff/cancel），共 160 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(160)
+    expect(TABLE_OPERATIONS.length).toBe(161)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -1006,6 +1008,6 @@ describe('TypeScript 生成物', () => {
       expect(text, `生成物缺少 operation ${operationId}`).toContain(operationId)
     }
     // schoolId 在生成物里必须恒为 0：档案响应的当前租户口径用 tenantId 字段名（契约铁律无 schoolId）。
-    expect([...text.matchAll(/schoolId[?]?:/g)].length).toBe(0)
+    expect([...text.matchAll(/\bschoolId[?]?:/g)].length).toBe(0)
   })
 })

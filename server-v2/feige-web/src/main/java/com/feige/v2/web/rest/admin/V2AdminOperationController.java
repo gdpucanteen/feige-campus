@@ -22,6 +22,7 @@ import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.web.rest.V2Wire;
+import com.feige.v2.web.rest.lowcode.LowcodeSchemaPrecheck;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -131,6 +132,9 @@ public class V2AdminOperationController {
         if (body.expectedVersion() == null) {
             throw ErrorCode.VALIDATION_FAILED.of("页面发布必须携带模板乐观锁版本 expectedVersion");
         }
+        // v3 页面红线预检（PUBLISH 与 ROLLBACK 都过：不允许旧修订带着危险内容回线上）；
+        // 带 schemaVersion 的内容才校验，存量 v2 block 模型由既有管道负责（见 LowcodeSchemaPrecheck）。
+        LowcodeSchemaPrecheck.requireV3Safe(pages.revisionSchema(admin, body.pageId(), body.targetVersion()));
         return switch (body.action()) {
             case PUBLISH -> toView(pages.publish(admin, body.pageId(), body.targetVersion(), body.expectedVersion()));
             case ROLLBACK -> toView(pages.rollback(admin, body.pageId(), body.targetVersion(), body.expectedVersion()));

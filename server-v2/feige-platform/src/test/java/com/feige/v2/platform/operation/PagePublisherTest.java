@@ -55,6 +55,58 @@ class PagePublisherTest {
         return publisher.submitRevision(tenant, templateId, schema, pages.template(templateId).orElseThrow().version());
     }
 
+    /** 推进发布并模拟渲染 worker 回填终态为 PUBLISHED。 */
+    private PageModel.Release publishAndFinalize(String schema) {
+        PageModel.Revision revision = submit(schema);
+        PageModel.Release pending = publisher.publish(tenant, templateId, revision.revision(),
+                pages.template(templateId).orElseThrow().version());
+        pages.updateRelease(pending.published(T0.plusSeconds(60)), pending.state());
+        return pending;
+    }
+
+    @Test
+    @DisplayName("运行时读取：按 pageKey 取回当前 PUBLISHED 版本")
+    void runtimePageResolvesPublishedRelease() {
+        PageModel.Release release = publishAndFinalize("{\"schemaVersion\":\"3.0\",\"pageKey\":\"home\"}");
+
+        PagePublisher.RuntimePage view = publisher.publishedRuntimePage(tenant, "freshman-guide");
+        assertThat(view.pageKey()).isEqualTo("freshman-guide");
+        assertThat(view.releaseId()).isEqualTo(release.id().value());
+        assertThat(view.revision()).isEqualTo(1);
+        assertThat(view.schema()).contains("3.0");
+        assertThat(view.publishedAt()).isEqualTo(T0.plusSeconds(60));
+    }
+
+    @Test
+    @DisplayName("运行时读取：没有 PUBLISHED 版本按 404，不用草稿冒充线上")
+    void runtimePageWithoutPublishedReleaseIs404() {
+        submit("{\"blocks\":[]}");
+        assertThatThrownBy(() -> publisher.publishedRuntimePage(tenant, "freshman-guide"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    @Test
+    @DisplayName("运行时读取：跨租户 pageKey 被拒绝")
+    void runtimePageCrossTenantDenied() {
+        publishAndFinalize("{\"schemaVersion\":\"3.0\"}");
+        ActiveTenant outsider = new ActiveTenant(V2PlatformTestFakes.id(),
+                V2PlatformTestFakes.SCHOOL_B, V2PlatformTestFakes.SCHOOL_B, ActorRole.SCHOOL_ADMIN, 1L,
+                java.util.Set.of());
+        assertThatThrownBy(() -> publisher.publishedRuntimePage(outsider, "freshman-guide"))
+                .isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("revisionSchema：发布前预检可取回指定修订文本；缺失按 404")
+    void revisionSchemaServesPrecheck() {
+        PageModel.Revision revision = submit("{\"schemaVersion\":\"3.0\",\"pageKey\":\"home\"}");
+        assertThat(publisher.revisionSchema(tenant, templateId, revision.revision())).contains("3.0");
+        assertThatThrownBy(() -> publisher.revisionSchema(tenant, templateId, 99))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
     @Test
     @DisplayName("修订线性追加；同一修订号不可覆写")
     void revisionsAppendLinearly() {

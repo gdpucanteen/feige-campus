@@ -3929,6 +3929,30 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+
+  # ==================== 低代码运行时 ====================
+  /api/v2/lowcode/pages/{pageKey}/runtime:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: lowcodeRuntimePage
+      tags: [platform]
+      summary: 低代码页面运行时拉取（当前 PUBLISHED 版本）
+      description: |
+        H5/小程序渲染运行时按 pageKey 拉取当前线上发布版本（releaseId + schema 文本）。
+        scope 由服务端身份上下文决定，不接受任何租户入参。没有已发布版本 404，
+        端侧按「最近一次已验证有效版本 → 安全兜底」降级。实时更新口径：发布后
+        下一次请求/页面进入可见（秒级到分钟级），不承诺已打开页面无刷新重绘。
+      responses:
+        '200':
+          description: 当前线上发布版本的不可变快照
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LowcodeRuntimePage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   # ==================== 切换窗口判据 cutover ====================
   # 这两条是**发布台本**消费的只读判据，不是应用客户端 API：免鉴权、且在 `V2GatewayProperties`
   # 的 `gateExemptPaths` 里（默认值同时含 `/api/v2/health/`），因此**不会**遇到 401 / 426 / 503+WRITE_FROZEN。
@@ -6677,6 +6701,20 @@ components:
         compatibility: { $ref: '#/components/schemas/LowcodeCompatibility' }
         fallback: { $ref: '#/components/schemas/LowcodeFallback' }
         releaseMeta: { $ref: '#/components/schemas/LowcodeReleaseMeta' }
+    LowcodeRuntimePage:
+      type: object
+      required: [pageKey, releaseId, revision, schema, publishedAt]
+      additionalProperties: false
+      description: |
+        低代码运行时页面快照：当前 PUBLISHED release 指向修订的解密文本。
+        schema 可能是 v3（schemaVersion=3.0）或存量 v2 block 模型——端侧按
+        schemaVersion 判定解析器，未知版本走 fallback 并上报，不静默渲染。
+      properties:
+        pageKey: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        releaseId: { type: string, description: 发布单 ID（page_release 主键），端侧缓存键与换版判据 }
+        revision: { type: integer, minimum: 1, description: 指向的修订号（append-only 版本线） }
+        schema: { type: string, maxLength: 524288, description: 页面 Schema JSON 文本（服务端解密后；v3 ≤256KB） }
+        publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     Activity:
       type: object
       required: [id, title, state, startsAt, endsAt]

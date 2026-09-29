@@ -270,6 +270,41 @@ public final class PagePublisher {
         return pages.releaseHistory(templateId, limit);
     }
 
+    // ------------------------------------------------------------------ 运行时读取（REST /lowcode/pages/{pageKey}/runtime）
+
+    /**
+     * 低代码/H5 渲染运行时的线上页面视图：当前 PUBLISHED release 指向修订的不可变快照
+     * （schema 为仓储层解密后的文本）。没有线上版本按 404——运行时据此走安全兜底，
+     * 不能用草稿或历史版本冒充线上。
+     */
+    public record RuntimePage(String pageKey, String releaseId, int revision, String schema, Instant publishedAt) {
+    }
+
+    /** 按 pageKey 读取线上发布版本；跨租户访问被拒绝。 */
+    public RuntimePage publishedRuntimePage(ActiveTenant tenant, String pageKey) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(pageKey != null && !pageKey.isBlank(), ErrorCode.VALIDATION_FAILED, "pageKey 不能为空");
+        PageModel.Template template = pages.findBySlug(tenant.tenantId(), pageKey)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面不存在: " + pageKey));
+        tenant.requireSameTenant(template.tenantId());
+        PageModel.Release release = pages.publishedRelease(template.id())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面没有已发布版本: " + pageKey));
+        PageModel.Revision revision = pages.revision(template.id(), release.revision())
+                .orElseThrow(() -> ErrorCode.INTERNAL_ERROR.of("已发布修订缺失: template=" + template.id().value()
+                        + " revision=" + release.revision()));
+        return new RuntimePage(template.slug(), release.id().value(), release.revision(), revision.schema(),
+                release.publishedAt());
+    }
+
+    /** 读取指定修订的 schema 文本（发布/回滚前 v3 红线预检的输入）；跨租户访问被拒绝。 */
+    public String revisionSchema(ActiveTenant tenant, PublicId templateId, int revision) {
+        PageModel.Template template = loadTemplate(tenant, templateId);
+        PageModel.Revision historical = pages.revision(templateId, revision)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标修订不存在: " + revision));
+        tenant.requireSameTenant(historical.tenantId());
+        return historical.schema();
+    }
+
     private PageModel.Template loadTemplate(ActiveTenant tenant, PublicId templateId) {
         PageModel.Template template = pages.template(templateId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面模板不存在: " + templateId));

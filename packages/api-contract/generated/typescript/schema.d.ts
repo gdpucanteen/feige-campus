@@ -3084,6 +3084,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/lowcode/pages/{pageKey}/runtime": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 低代码页面运行时拉取（当前 PUBLISHED 版本）
+         * @description H5/小程序渲染运行时按 pageKey 拉取当前线上发布版本（releaseId + schema 文本）。
+         *     scope 由服务端身份上下文决定，不接受任何租户入参。没有已发布版本 404，
+         *     端侧按「最近一次已验证有效版本 → 安全兜底」降级。实时更新口径：发布后
+         *     下一次请求/页面进入可见（秒级到分钟级），不承诺已打开页面无刷新重绘。
+         */
+        get: operations["lowcodeRuntimePage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/health/ready": {
         parameters: {
             query?: never;
@@ -5488,6 +5514,21 @@ export interface components {
             compatibility: components["schemas"]["LowcodeCompatibility"];
             fallback: components["schemas"]["LowcodeFallback"];
             releaseMeta?: components["schemas"]["LowcodeReleaseMeta"];
+        };
+        /**
+         * @description 低代码运行时页面快照：当前 PUBLISHED release 指向修订的解密文本。
+         *     schema 可能是 v3（schemaVersion=3.0）或存量 v2 block 模型——端侧按
+         *     schemaVersion 判定解析器，未知版本走 fallback 并上报，不静默渲染。
+         */
+        LowcodeRuntimePage: {
+            pageKey: string;
+            /** @description 发布单 ID（page_release 主键），端侧缓存键与换版判据 */
+            releaseId: string;
+            /** @description 指向的修订号（append-only 版本线） */
+            revision: number;
+            /** @description 页面 Schema JSON 文本（服务端解密后；v3 ≤256KB） */
+            schema: string;
+            publishedAt: components["schemas"]["DateTimeRfc3339"];
         };
         Activity: {
             id: components["schemas"]["UuidV7"];
@@ -11100,6 +11141,33 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    lowcodeRuntimePage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前线上发布版本的不可变快照 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LowcodeRuntimePage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     healthReady: {
