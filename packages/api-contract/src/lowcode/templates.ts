@@ -1,0 +1,346 @@
+/**
+ * 低代码页面模板资产（阶段三，工程手册 §5.2）。
+ *
+ * - 新建页面必须从模板实例化，不允许创建空白且不可控的未知结构；
+ * - 模板是版本化快照：instantiateTemplate 深拷贝，模板后续演进不隐式改变已建页面；
+ * - validateLowcodeTemplates 保证每个模板既过 Page Schema v3 校验、又过注册表交叉校验，
+ *   因此从模板实例化出来的页面天然"发布可校验"。
+ */
+import type { components } from '../../generated/typescript/schema'
+import { checkSchemaAgainstRegistry } from './component-registry'
+import { validateLowcodePageSchema, type LowcodeSchemaIssue } from './page-schema-v3'
+
+type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
+
+export interface LowcodePageTemplate {
+  templateKey: string
+  displayName: string
+  description: string
+  /** 模板快照（冻结的 Page Schema v3）。 */
+  schema: LowcodePageSchemaV3
+}
+
+export interface LowcodeTemplateInstantiateOptions {
+  pageKey?: string
+  title?: string
+  routeH5?: string
+  routeMiniProgram?: string
+}
+
+const THEME_CAMPUS = 'theme-campus-default-v1'
+
+const CAMPUS_HOME_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'home',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '校园首页',
+    route: { h5: '/home', miniProgram: '/v2/pages/home/index' },
+    templateKey: 'campus-home-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'header-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        {
+          id: 'home-title', componentType: 'text', componentVersion: '1.0.0',
+          props: { content: '飞鸽校园', lines: 1 },
+          style: { fontSize: 40, fontWeight: 'bold', color: 'token:primary', margin: { value: 24, unit: 'rpx' } },
+          events: [], visibleWhen: null,
+        },
+        { id: 'home-lead', componentType: 'text', componentVersion: '1.0.0', props: { content: '二手 · 跑腿 · 活动，校园生活一站搞定', lines: 1 }, style: { color: 'token:text-secondary', fontSize: 24 }, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'banner-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        {
+          id: 'home-banner', componentType: 'swiper-banner', componentVersion: '1.0.0',
+          props: {
+            autoplay: true, intervalMs: 4000, height: 300,
+            slides: [
+              { assetId: 'asset_home_banner_1', alt: '校园活动' },
+              { assetId: 'asset_home_banner_2', alt: '社团招新' },
+            ],
+          },
+          style: { height: 300, borderRadius: 16 },
+          events: [{ event: 'tap', actionId: 'go-activity' }], visibleWhen: null,
+        },
+      ],
+    },
+    {
+      id: 'quick-entry-region',
+      layout: { type: 'row', gap: { value: 16, unit: 'rpx' }, columns: undefined },
+      nodes: [
+        { id: 'entry-activity', componentType: 'button', componentVersion: '1.0.0', props: { label: '活动广场', size: 'medium', tone: 'primary' }, style: {}, events: [{ event: 'tap', actionId: 'go-activity' }], visibleWhen: null },
+        { id: 'entry-announcement', componentType: 'button', componentVersion: '1.0.0', props: { label: '校园公告', size: 'medium', tone: 'secondary' }, style: {}, events: [{ event: 'tap', actionId: 'go-campus' }], visibleWhen: null },
+        { id: 'entry-share', componentType: 'button', componentVersion: '1.0.0', props: { label: '分享平台', size: 'medium', tone: 'ghost' }, style: {}, events: [{ event: 'tap', actionId: 'share-home' }], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'list-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'list-heading', componentType: 'text', componentVersion: '1.0.0', props: { content: '最新活动', lines: 1 }, style: { fontSize: 32, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        {
+          id: 'activity-list', componentType: 'data-list', componentVersion: '1.0.0',
+          props: { itemLayout: 'card', showDivider: true }, style: {}, events: [{ event: 'tap', actionId: 'go-activity' }], visibleWhen: null,
+        },
+      ],
+    },
+    {
+      id: 'footer-region',
+      layout: { type: 'row', gap: { value: 16, unit: 'rpx' }, columns: undefined },
+      nodes: [
+        { id: 'footer-call', componentType: 'button', componentVersion: '1.0.0', props: { label: '联系客服', size: 'small', tone: 'ghost' }, style: {}, events: [{ event: 'tap', actionId: 'call-service' }], visibleWhen: null },
+        { id: 'footer-publish', componentType: 'button', componentVersion: '1.0.0', props: { label: '我要发布', size: 'small', tone: 'secondary' }, style: {}, events: [{ event: 'tap', actionId: 'native-publish' }], visibleWhen: null },
+      ],
+    },
+  ],
+  actions: [
+    { id: 'go-activity', actionType: 'navigate', config: { target: 'internal-page', pageKey: 'activity-detail', params: { from: { type: 'literal', value: 'home' } } } },
+    { id: 'go-campus', actionType: 'navigate', config: { target: 'h5-route', route: '/campus' } },
+    { id: 'share-home', actionType: 'share', config: { title: '飞鸽校园' } },
+    { id: 'call-service', actionType: 'call-phone', config: { phoneNumber: '0755-1234567' } },
+    { id: 'native-publish', actionType: 'native-business-action', config: { nativeActionKey: 'content:post:create' } },
+  ],
+  dataBindings: [
+    { sourceId: 'ds-activity-list', targetNodeId: 'activity-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
+  ],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '页面暂时无法加载' },
+  releaseMeta: { createdBy: 'template:campus-home-v1', createdAt: '2026-09-30T00:00:00Z' },
+}
+
+const ACTIVITY_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'activity-detail',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '活动详情',
+    route: { h5: '/activity', miniProgram: '/v2/pages/activity-detail/index' },
+    templateKey: 'activity-detail-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'cover-region',
+      layout: { type: 'stack' },
+      nodes: [
+        {
+          id: 'activity-cover', componentType: 'image', componentVersion: '1.0.0',
+          props: { asset: { assetId: 'asset_activity_cover', alt: '活动封面' }, fit: 'cover', lazy: false },
+          style: { height: 360, borderRadius: 16 }, events: [], visibleWhen: null,
+        },
+      ],
+    },
+    {
+      id: 'title-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        { id: 'activity-title', componentType: 'text', componentVersion: '1.0.0', props: { content: '活动标题（点击编辑）', lines: 2 }, style: { fontSize: 36, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        { id: 'activity-badge', componentType: 'badge', componentVersion: '1.0.0', props: { text: '报名中', tone: 'primary' }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'time-region',
+      layout: { type: 'stack', gap: { value: 8, unit: 'rpx' } },
+      nodes: [
+        { id: 'activity-time', componentType: 'text', componentVersion: '1.0.0', props: { content: '时间：2026-10-01 09:00 - 18:00', lines: 1 }, style: { color: 'token:text-secondary' }, events: [], visibleWhen: null },
+        {
+          id: 'activity-countdown', componentType: 'activity-countdown', componentVersion: '1.0.0',
+          props: { endsAt: '2026-10-01T18:00:00+08:00', prefixText: '距报名截止' },
+          style: { color: 'token:warning' }, events: [], visibleWhen: null,
+        },
+      ],
+    },
+    {
+      id: 'content-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'activity-content', componentType: 'rich-text', componentVersion: '1.0.0', props: { markdown: '## 活动介绍\n（在此编辑活动详情，支持受限 Markdown，不允许原始 HTML）' }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'signup-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        {
+          id: 'activity-gate', componentType: 'login-gate', componentVersion: '1.0.0',
+          props: { hint: '登录后即可报名', gateActionKey: 'auth:login:start' },
+          style: {}, events: [{ event: 'tap', actionId: 'login-continue' }], visibleWhen: null,
+        },
+        {
+          id: 'activity-signup', componentType: 'signup-entry', componentVersion: '1.0.0',
+          props: { label: '立即报名', signupActionKey: 'activity:signup:join', requireVerified: true },
+          style: { height: 88, borderRadius: 16 }, events: [{ event: 'tap', actionId: 'track-signup' }], visibleWhen: null,
+        },
+      ],
+    },
+    {
+      id: 'recommend-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'recommend-heading', componentType: 'text', componentVersion: '1.0.0', props: { content: '猜你喜欢', lines: 1 }, style: { fontSize: 32, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        { id: 'recommend-list', componentType: 'data-list', componentVersion: '1.0.0', props: { itemLayout: 'plain', showDivider: true }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+  ],
+  actions: [
+    { id: 'login-continue', actionType: 'login-gate', config: { continueActionId: 'track-signup' } },
+    { id: 'track-signup', actionType: 'track-event', config: { eventKey: 'activity.signup.tap' } },
+  ],
+  dataBindings: [
+    { sourceId: 'ds-activity-detail', targetNodeId: 'activity-countdown', fieldMapping: [{ from: 'endsAt', to: 'props.endsAt' }] },
+    { sourceId: 'ds-activity-list', targetNodeId: 'recommend-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
+  ],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '活动详情暂时无法加载' },
+  releaseMeta: { createdBy: 'template:activity-detail-v1', createdAt: '2026-09-30T00:00:00Z' },
+}
+
+const PRODUCT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
+  schemaVersion: '3.0',
+  pageKey: 'product-detail',
+  target: ['h5', 'mini-program'],
+  pageMeta: {
+    title: '商品详情',
+    route: { h5: '/product', miniProgram: '/v2/pages/product-detail/index' },
+    templateKey: 'product-detail-v1',
+  },
+  themeRef: THEME_CAMPUS,
+  regions: [
+    {
+      id: 'gallery-region',
+      layout: { type: 'stack' },
+      nodes: [
+        {
+          id: 'product-gallery-node', componentType: 'product-gallery', componentVersion: '1.0.0',
+          props: { showThumbs: true, autoplay: false },
+          style: { height: 480 }, events: [], visibleWhen: null,
+        },
+      ],
+    },
+    {
+      id: 'title-region',
+      layout: { type: 'stack', gap: { value: 12, unit: 'rpx' } },
+      nodes: [
+        {
+          id: 'product-info-node', componentType: 'product-info', componentVersion: '1.0.0',
+          props: { title: '商品标题（点击编辑）', sellingPoints: ['成色 95 新', '校内当面交易'], showSellingPoints: true, titleLines: 2 },
+          style: {}, events: [], visibleWhen: null,
+        },
+        { id: 'price-note', componentType: 'text', componentVersion: '1.0.0', props: { content: '价格与优惠以结算页为准', lines: 1 }, style: { fontSize: 22, color: 'token:text-secondary' }, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'promise-region',
+      layout: { type: 'row', gap: { value: 8, unit: 'rpx' }, columns: undefined },
+      nodes: [
+        { id: 'promise-refund', componentType: 'badge', componentVersion: '1.0.0', props: { text: '7天可退', tone: 'success' }, style: {}, events: [], visibleWhen: null },
+        { id: 'promise-verify', componentType: 'badge', componentVersion: '1.0.0', props: { text: '学生认证', tone: 'primary' }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'detail-region',
+      layout: { type: 'stack' },
+      nodes: [
+        { id: 'product-detail-content', componentType: 'rich-text', componentVersion: '1.0.0', props: { markdown: '## 商品详情\n（在此编辑商品描述，支持受限 Markdown）' }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'recommend-region',
+      layout: { type: 'stack', gap: { value: 16, unit: 'rpx' } },
+      nodes: [
+        { id: 'recommend-heading', componentType: 'text', componentVersion: '1.0.0', props: { content: '看了又看', lines: 1 }, style: { fontSize: 32, fontWeight: 'bold' }, events: [], visibleWhen: null },
+        { id: 'recommend-list', componentType: 'data-list', componentVersion: '1.0.0', props: { itemLayout: 'card', showDivider: false }, style: {}, events: [], visibleWhen: null },
+      ],
+    },
+    {
+      id: 'purchase-region',
+      layout: { type: 'stack' },
+      nodes: [
+        {
+          id: 'purchase-entry', componentType: 'product-purchase-entry', componentVersion: '1.0.0',
+          props: { purchaseActionKey: 'trade:secondhand:order-create', label: '立即购买' },
+          style: { height: 88, borderRadius: 16 }, events: [{ event: 'tap', actionId: 'track-purchase' }], visibleWhen: null,
+        },
+      ],
+    },
+  ],
+  actions: [
+    { id: 'track-purchase', actionType: 'track-event', config: { eventKey: 'product.purchase.tap' } },
+    { id: 'share-product', actionType: 'share', config: { title: '校园好物' } },
+  ],
+  dataBindings: [
+    { sourceId: 'ds-product-summary', targetNodeId: 'product-gallery-node', fieldMapping: [{ from: 'images', to: 'props.images' }] },
+    { sourceId: 'ds-product-summary', targetNodeId: 'product-info-node', fieldMapping: [{ from: 'title', to: 'props.title' }, { from: 'sellingPoints', to: 'props.sellingPoints' }] },
+    { sourceId: 'ds-product-list', targetNodeId: 'recommend-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
+  ],
+  compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
+  fallback: { mode: 'page-safe-fallback', message: '商品详情暂时无法加载' },
+  releaseMeta: { createdBy: 'template:product-detail-v1', createdAt: '2026-09-30T00:00:00Z' },
+}
+
+export const LOWCODE_TEMPLATES: readonly LowcodePageTemplate[] = [
+  {
+    templateKey: 'campus-home-v1',
+    displayName: '校园首页',
+    description: '头部、Banner、快捷入口、活动列表、底部操作',
+    schema: CAMPUS_HOME_SCHEMA,
+  },
+  {
+    templateKey: 'activity-detail-v1',
+    displayName: '活动详情',
+    description: '封面、标题、时间与倒计时、富文本、报名入口、推荐',
+    schema: ACTIVITY_DETAIL_SCHEMA,
+  },
+  {
+    templateKey: 'product-detail-v1',
+    displayName: '商品详情',
+    description: '图集、标题与卖点、服务承诺、详情、推荐、原生购买入口',
+    schema: PRODUCT_DETAIL_SCHEMA,
+  },
+]
+
+export class LowcodeTemplateNotFoundError extends Error {
+  constructor(templateKey: string) {
+    super(`模板 "${templateKey}" 未登记`)
+    this.name = 'LowcodeTemplateNotFoundError'
+  }
+}
+
+/**
+ * 从模板实例化页面快照：深拷贝（互不影响），并按 overrides 改写 pageKey/标题/路由。
+ */
+export function instantiateTemplate(templateKey: string, overrides: LowcodeTemplateInstantiateOptions = {}): LowcodePageSchemaV3 {
+  const template = LOWCODE_TEMPLATES.find((t) => t.templateKey === templateKey)
+  if (!template) throw new LowcodeTemplateNotFoundError(templateKey)
+  const schema = JSON.parse(JSON.stringify(template.schema)) as LowcodePageSchemaV3
+  if (overrides.pageKey !== undefined) schema.pageKey = overrides.pageKey
+  if (overrides.title !== undefined) schema.pageMeta.title = overrides.title
+  if (overrides.routeH5 !== undefined) {
+    if (schema.pageMeta.route) schema.pageMeta.route.h5 = overrides.routeH5
+  }
+  if (overrides.routeMiniProgram !== undefined) {
+    if (schema.pageMeta.route) schema.pageMeta.route.miniProgram = overrides.routeMiniProgram
+  }
+  return schema
+}
+
+/** 模板集自检：每个模板都必须过 Schema 校验与注册表交叉校验（测试与 CI 使用）。 */
+export function validateLowcodeTemplates(): Record<string, LowcodeSchemaIssue[]> {
+  const report: Record<string, LowcodeSchemaIssue[]> = {}
+  for (const template of LOWCODE_TEMPLATES) {
+    const issues: LowcodeSchemaIssue[] = []
+    const schemaResult = validateLowcodePageSchema(template.schema)
+    if (!schemaResult.ok) issues.push(...schemaResult.issues)
+    const { blocking } = checkSchemaAgainstRegistry(template.schema)
+    issues.push(...blocking)
+    report[template.templateKey] = issues
+  }
+  return report
+}

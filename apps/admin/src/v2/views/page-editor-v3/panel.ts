@@ -1,0 +1,108 @@
+/**
+ * 低代码编辑器面板派生（阶段三）——全部由组件注册表驱动，不允许页面内另写组件清单。
+ * 纯函数：便于单测与未来编辑器/运行时复用。
+ */
+import {
+  LOWCODE_COMPONENTS,
+  type LowcodeComponentManifest,
+  type LowcodeJsonSchemaNode,
+  type LowcodeTarget,
+} from '../../../../../../packages/api-contract/src/lowcode/component-registry'
+
+export interface ComponentPanelItem {
+  componentType: string
+  displayName: string
+  componentVersion: string
+  orchestration: 'free' | 'controlled'
+  securityClass: string
+  supportedTargets: LowcodeTarget[]
+}
+
+export interface ComponentPanelGroup {
+  category: string
+  label: string
+  items: ComponentPanelItem[]
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  basic: '基础展示',
+  layout: '布局',
+  data: '数据',
+  business: '业务（受控）',
+}
+
+const CATEGORY_ORDER = ['basic', 'layout', 'data', 'business'] as const
+
+/** 按目标端过滤后的组件面板分组；未支持当前端的组件不出现（不允许渲染不可用项）。 */
+export function componentPanelGroups(targets: readonly LowcodeTarget[] = ['h5', 'mini-program']): ComponentPanelGroup[] {
+  const grouped = new Map<string, ComponentPanelItem[]>()
+  for (const manifest of LOWCODE_COMPONENTS) {
+    if (!manifest.supportedTargets.some((t) => targets.includes(t))) continue
+    const item: ComponentPanelItem = {
+      componentType: manifest.componentType,
+      displayName: manifest.displayName,
+      componentVersion: manifest.componentVersion,
+      orchestration: manifest.orchestration,
+      securityClass: manifest.securityClass,
+      supportedTargets: [...manifest.supportedTargets],
+    }
+    const list = grouped.get(manifest.category) ?? []
+    list.push(item)
+    grouped.set(manifest.category, list)
+  }
+  return CATEGORY_ORDER.filter((c) => grouped.has(c)).map((category) => ({
+    category,
+    label: CATEGORY_LABELS[category] ?? category,
+    items: grouped.get(category)!,
+  }))
+}
+
+export interface PropFieldDescriptor {
+  key: string
+  type: 'string' | 'number' | 'boolean' | 'array' | 'object'
+  required: boolean
+  minLength?: number
+  maxLength?: number
+  minimum?: number
+  maximum?: number
+  enumValues?: Array<string | number>
+}
+
+function descriptorFromSchema(key: string, schema: LowcodeJsonSchemaNode, required: boolean): PropFieldDescriptor {
+  return {
+    key,
+    type: schema.type ?? 'string',
+    required,
+    minLength: schema.minLength,
+    maxLength: schema.maxLength,
+    minimum: schema.minimum,
+    maximum: schema.maximum,
+    enumValues: schema.enum ? [...schema.enum] : undefined,
+  }
+}
+
+/** 从 manifest propsSchema 派生属性面板字段描述（编辑器不做协议外的硬编码表单）。 */
+export function propFieldDescriptors(manifest: LowcodeComponentManifest): PropFieldDescriptor[] {
+  const properties = manifest.propsSchema.properties ?? {}
+  const required = new Set(manifest.propsSchema.required ?? [])
+  return Object.entries(properties).map(([key, schema]) => descriptorFromSchema(key, schema, required.has(key)))
+}
+
+/** 必填 props 的默认值：插入节点即带骨架，校验面板引导运营补齐内容。 */
+export function defaultPropsFor(manifest: LowcodeComponentManifest): Record<string, unknown> {
+  const defaults: Record<string, unknown> = {}
+  for (const field of propFieldDescriptors(manifest)) {
+    if (!field.required) continue
+    if (field.type === 'string') defaults[field.key] = ''
+    else if (field.type === 'number') defaults[field.key] = field.minimum ?? 0
+    else if (field.type === 'boolean') defaults[field.key] = false
+    else if (field.type === 'array') defaults[field.key] = []
+    else defaults[field.key] = {}
+  }
+  return defaults
+}
+
+/** 组件允许的样式字段（styleSchema 白名单）。 */
+export function styleFieldKeys(manifest: LowcodeComponentManifest): string[] {
+  return Object.keys(manifest.styleSchema.properties ?? {})
+}

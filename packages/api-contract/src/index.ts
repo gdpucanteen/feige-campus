@@ -35,3 +35,4 @@ export const UNAUTHORIZED_ERROR_CODES: ReadonlySet<string> = new Set([
 export type { components, operations, paths } from '../generated/typescript/schema'
 export * from './lowcode/page-schema-v3'
 export * from './lowcode/component-registry'
+export * from './lowcode/templates'

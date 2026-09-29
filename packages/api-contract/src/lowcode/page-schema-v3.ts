@@ -375,14 +375,7 @@ function checkAction(
     }
   }
   if (actionType === 'login-gate') {
-    const continueId = config.continueActionId
-    if (typeof continueId === 'string') {
-      if (!actionIds.has(continueId)) {
-        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.continueActionId`, `引用的动作 "${continueId}" 不存在`)
-      } else if (actionTypeById.get(continueId) === 'login-gate') {
-        ok = fail(issues, 'ACTION_CONFIG_INVALID', `${p}.config.continueActionId`, 'login-gate 不允许链接到另一个 login-gate')
-      }
-    }
+    // continueActionId 的存在性与禁链检查在 actions 收集完成后统一执行（允许前向引用）
   }
   if (actionType === 'call-phone') {
     if (typeof config.phoneNumber === 'string' && !PHONE_RE.test(config.phoneNumber)) {
@@ -558,6 +551,23 @@ export function validateLowcodePageSchema(input: unknown): LowcodeSchemaValidati
         fail(issues, 'ACTION_CONFIG_INVALID', 'actions', `actions 最多 ${LOWCODE_SCHEMA_LIMITS.MAX_ACTIONS} 个`)
       }
       root.actions.forEach((action, i) => checkAction(action, i, actionIds, actionTypeById, 'actions', issues))
+      // login-gate 引用完整性在全部动作收集完成后统一执行（允许前向引用）
+      root.actions.forEach((action, i) => {
+        if (!isPlainObject(action) || action.actionType !== 'login-gate') return
+        const config = action.config
+        if (!isPlainObject(config)) return
+        const continueId = config.continueActionId
+        const p = `actions[${i}].config.continueActionId`
+        if (typeof continueId !== 'string' || continueId.length === 0) {
+          fail(issues, 'ACTION_CONFIG_INVALID', p, 'login-gate 动作必须提供合法 continueActionId')
+          return
+        }
+        if (!actionIds.has(continueId)) {
+          fail(issues, 'ACTION_CONFIG_INVALID', p, `引用的动作 "${continueId}" 不存在`)
+        } else if (actionTypeById.get(continueId) === 'login-gate') {
+          fail(issues, 'ACTION_CONFIG_INVALID', p, 'login-gate 不允许链接到另一个 login-gate')
+        }
+      })
     }
   }
 

@@ -208,6 +208,11 @@ const enumOf = (...values: (string | number)[]): LowcodeJsonSchemaNode => ({ typ
 const obj = (properties: Record<string, LowcodeJsonSchemaNode>, maxProperties = 16): LowcodeJsonSchemaNode => ({
   type: 'object', additionalProperties: false, maxProperties, properties,
 })
+/** 数据负载对象（数据绑定写入的 DTO 分片）：键开放但数量受限，供 fieldMapping 写入面使用。 */
+const looseObj = (maxProperties = 32): LowcodeJsonSchemaNode => ({ type: 'object', maxProperties })
+const strArray = (maxItems: number, minLength = 0, maxLength = 200): LowcodeJsonSchemaNode => ({
+  type: 'array', maxItems, items: { type: 'string', minLength, maxLength },
+})
 
 export function validateComponentRegistry(manifests: readonly LowcodeComponentManifest[]): LowcodeSchemaIssue[] {
   const issues: LowcodeSchemaIssue[] = []
@@ -470,6 +475,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
     orchestration: 'free', securityClass: 'data',
     propsSchema: propsSchemaOf({
       itemLayout: enumOf('plain', 'card'), showDivider: bool,
+      items: { type: 'array', maxItems: 50, items: looseObj(32) },
     }),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }],
     dataBindingSchema: { fieldMappingTargets: ['props.items'], states: DATA_STATES, pagination: 'cursor' },
@@ -479,7 +485,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
   {
     componentType: 'data-card', componentVersion: '1.0.0', displayName: '数据卡片', category: 'data',
     orchestration: 'free', securityClass: 'data',
-    propsSchema: propsSchemaOf({ padded: bool }),
+    propsSchema: propsSchemaOf({ padded: bool, data: looseObj(32) }),
     styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }],
     dataBindingSchema: { fieldMappingTargets: ['props.data'], states: DATA_STATES },
     capabilities: [...INTERACTIVE, 'states'], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
@@ -512,7 +518,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
   {
     componentType: 'load-more', componentVersion: '1.0.0', displayName: '加载更多', category: 'data',
     orchestration: 'free', securityClass: 'data',
-    propsSchema: propsSchemaOf({ text: str(0, 20), exhaustedText: str(0, 20) }),
+    propsSchema: propsSchemaOf({ text: str(0, 20), exhaustedText: str(0, 20), state: str(0, 20) }),
     styleSchema: styleAllowing('height', 'margin', 'color', 'fontSize'), eventSchema: [{ event: 'tap' }],
     dataBindingSchema: { fieldMappingTargets: ['props.state'], states: ['loading'] },
     capabilities: [...INTERACTIVE], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
@@ -532,7 +538,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
   {
     componentType: 'activity-countdown', componentVersion: '1.0.0', displayName: '活动倒计时', category: 'business',
     orchestration: 'controlled', securityClass: 'business',
-    propsSchema: propsSchemaOf({ endsWithinMs: num(0, 31_536_000_000) }),
+    propsSchema: propsSchemaOf({ endsAt: str(1, 64), prefixText: str(0, 20) }, ['endsAt']),
     styleSchema: styleAllowing('color', 'fontSize', 'margin'), eventSchema: [], capabilities: [...STATIC],
     dataBindingSchema: { fieldMappingTargets: ['props.endsAt'], states: ['loading', 'error'] },
     supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
@@ -551,7 +557,10 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
   {
     componentType: 'product-info', componentVersion: '1.0.0', displayName: '商品信息', category: 'business',
     orchestration: 'controlled', securityClass: 'business',
-    propsSchema: propsSchemaOf({ showSellingPoints: bool, titleLines: num(1, 3) }),
+    propsSchema: propsSchemaOf({
+      title: str(1, 120), sellingPoints: strArray(6, 1, 60),
+      showSellingPoints: bool, titleLines: num(1, 3),
+    }, ['title']),
     styleSchema: BASIC_STYLE, eventSchema: [],
     dataBindingSchema: { fieldMappingTargets: ['props.title', 'props.sellingPoints'], states: DATA_STATES },
     capabilities: [...STATIC, 'states'], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
@@ -560,7 +569,10 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
   {
     componentType: 'product-gallery', componentVersion: '1.0.0', displayName: '商品图集', category: 'business',
     orchestration: 'controlled', securityClass: 'business',
-    propsSchema: propsSchemaOf({ showThumbs: bool, autoplay: bool }),
+    propsSchema: propsSchemaOf({
+      showThumbs: bool, autoplay: bool,
+      images: { type: 'array', maxItems: 9, items: obj({ assetId: str(1, 64), alt: str(0, 120) }, 4) },
+    }),
     styleSchema: styleAllowing('height', 'margin', 'borderRadius'),
     dataBindingSchema: { fieldMappingTargets: ['props.images'], states: DATA_STATES },
     eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE, 'states'],
@@ -590,7 +602,7 @@ export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
   {
     componentType: 'native-order-status', componentVersion: '1.0.0', displayName: '原生订单状态', category: 'business',
     orchestration: 'controlled', securityClass: 'business',
-    propsSchema: propsSchemaOf({ showTimeline: bool }),
+    propsSchema: propsSchemaOf({ showTimeline: bool, statusLabel: str(0, 60), timeline: { type: 'array', maxItems: 10, items: looseObj(8) } }),
     styleSchema: BASIC_STYLE, eventSchema: [],
     dataBindingSchema: { fieldMappingTargets: ['props.statusLabel', 'props.timeline'], states: ['loading', 'error'] },
     capabilities: [...STATIC, 'states'], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',

@@ -95,6 +95,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: 'Page Editor (V2)', icon: 'EditPen' },
       },
       {
+        path: 'editor-v3',
+        name: 'V2PageEditorV3',
+        component: () => import('@/v2/views/page-editor-v3/index.vue'),
+        meta: { title: '低代码页面编辑器(V3)', icon: 'MagicStick' },
+      },
+      {
         path: 'ai',
         name: 'V2Ai',
         component: () => import('@/v2/views/ai/index.vue'),
