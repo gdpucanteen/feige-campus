@@ -316,6 +316,47 @@ describe('401 单飞刷新队列', () => {
   })
 })
 
+describe('T2.12 临期主动刷新', () => {
+  it('距过期不足 30s → 请求前先单飞刷新，正式请求携带新令牌', async () => {
+    const NEAR_REFRESH_FIXTURE = ['refresh', 'near', 'expiry', 'fixture'].join('-')
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: NEAR_REFRESH_FIXTURE })
+    tokens.saveTokens({ accessToken: jwt('tenant-a'), refreshToken: NEAR_REFRESH_FIXTURE, tokenType: 'Bearer', expiresInSeconds: 5 })
+    let refreshed = false
+    const state = harness((request) => {
+      if (request.url === REFRESH_URL) {
+        refreshed = true
+        return json(200, { accessToken: jwt('tenant-a', 'b'), refreshToken: REFRESH_ROTATED_FIXTURE, tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-a' })
+      }
+      return json(200, { accountId: 'w-1', currency: 'CNY', availableAmountMinor: 0, frozenAmountMinor: 0, state: 'ACTIVE', updatedAt: '2026-01-01T00:00:00Z' })
+    })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+      sleep: async () => { await Promise.resolve() },
+    })
+    await client.get('/api/v2/wallet')
+    expect(refreshed).toBe(true)
+    expect(state.requests[0].url).toBe(REFRESH_URL)
+    expect(header(state.requests[1], 'Authorization')).toBe(`Bearer ${jwt('tenant-a', 'b')}`)
+  })
+
+  it('未临期 / 无过期信息 → 不主动刷新', async () => {
+    const state = harness(() => json(200, { accountId: 'w-1', currency: 'CNY', availableAmountMinor: 0, frozenAmountMinor: 0, state: 'ACTIVE', updatedAt: '2026-01-01T00:00:00Z' }))
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'r' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+    })
+    await client.get('/api/v2/wallet')
+    expect(state.requests.map((request) => request.url)).not.toContain(REFRESH_URL)
+    expect(state.requests).toHaveLength(1)
+  })
+})
+
 describe('426 强更', () => {
   it('CLIENT_UPGRADE_REQUIRED 不刷新不重试，抛出强更错误', async () => {
     const onClientUpgrade = vi.fn()

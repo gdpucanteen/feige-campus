@@ -48,6 +48,8 @@ const UPLOAD_TIMEOUT_MS = 60_000
 const DEFAULT_MAX_RETRIES = 2
 const DEFAULT_BASE_BACKOFF_MS = 400
 const MAX_BACKOFF_MS = 8_000
+/** T2.12：距过期不足该窗口时，请求前先主动刷新（避免撞 401 才换新）。 */
+const PROACTIVE_REFRESH_WINDOW_MS = 30_000
 const NO_CACHE_FRAGMENTS = ['/notifications', '/dm/', '/comments', '/replies', '/wallet/ledger', '/verifications/me']
 
 // MP-001 同源规则：weapp 生产必须显式注入 API 地址（缺配置当场拒绝启动）；
@@ -178,6 +180,8 @@ export interface TokenStore {
   getRefreshToken(): string | null
   saveTokens(tokens: AuthTokens): void
   clear(): void
+  /** 可选：access 令牌的过期时刻（epoch ms）。提供后客户端可在临期时主动刷新（T2.12）。 */
+  getAccessExpiresAt?(): number | null
 }
 
 export interface TransportRequest {
@@ -370,6 +374,7 @@ export function assertNoTenantField(query: QueryParams | undefined, body: unknow
 
 const ACCESS_KEY = 'v2_access_token'
 const REFRESH_KEY = 'v2_refresh_token'
+const EXPIRY_KEY = 'v2_token_expires_at'
 
 export function createTaroTokenStore(): TokenStore {
   return {
@@ -384,18 +389,30 @@ export function createTaroTokenStore(): TokenStore {
     saveTokens(tokens: AuthTokens) {
       Taro.setStorageSync(ACCESS_KEY, tokens.accessToken)
       Taro.setStorageSync(REFRESH_KEY, tokens.refreshToken)
+      // 记录过期时刻供临期主动刷新（T2.12）；服务端没给有效期就不写（无提前刷新，401 兜底仍在）
+      if (typeof tokens.expiresInSeconds === 'number' && tokens.expiresInSeconds > 0) {
+        Taro.setStorageSync(EXPIRY_KEY, Date.now() + tokens.expiresInSeconds * 1000)
+      } else {
+        Taro.removeStorageSync(EXPIRY_KEY)
+      }
+    },
+    getAccessExpiresAt() {
+      const value = Taro.getStorageSync(EXPIRY_KEY)
+      return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
     },
     clear() {
       Taro.removeStorageSync(ACCESS_KEY)
       Taro.removeStorageSync(REFRESH_KEY)
+      Taro.removeStorageSync(EXPIRY_KEY)
     },
   }
 }
 
 export function createMemoryTokenStore(initial?: { access?: string | null; refresh?: string | null }): TokenStore {
-  const store: { access: string | null; refresh: string | null } = {
+  const store: { access: string | null; refresh: string | null; expiresAt: number | null } = {
     access: initial?.access ?? null,
     refresh: initial?.refresh ?? null,
+    expiresAt: null,
   }
   return {
     getAccessToken: () => store.access,
@@ -403,10 +420,15 @@ export function createMemoryTokenStore(initial?: { access?: string | null; refre
     saveTokens(tokens: AuthTokens) {
       store.access = tokens.accessToken
       store.refresh = tokens.refreshToken
+      store.expiresAt = typeof tokens.expiresInSeconds === 'number' && tokens.expiresInSeconds > 0
+        ? Date.now() + tokens.expiresInSeconds * 1000
+        : null
     },
+    getAccessExpiresAt: () => store.expiresAt,
     clear() {
       store.access = null
       store.refresh = null
+      store.expiresAt = null
     },
   }
 }
@@ -670,6 +692,15 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
     return refreshInFlight
   }
 
+  /** 临期主动刷新（T2.12）：距过期不足窗口且持有 refresh token 时，请求前先单飞换新。
+   *  尽力而为——刷新失败（含弱网）静默放过，不打断本次请求；401 单飞兜底仍在。 */
+  async function refreshIfExpiringSoon(): Promise<void> {
+    const expiresAt = tokens.getAccessExpiresAt?.() ?? null
+    if (expiresAt === null || Date.now() < expiresAt - PROACTIVE_REFRESH_WINDOW_MS) return
+    if (!tokens.getRefreshToken()) return
+    await refreshOnce().catch(() => undefined)
+  }
+
   function backoff(attempt: number): number {
     const capped = Math.min(resolved.baseBackoffMs * 2 ** attempt, MAX_BACKOFF_MS)
     return Math.round(capped / 2 + Math.random() * (capped / 2))
@@ -690,7 +721,12 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
       throw new Error(`Idempotency-Key 必须匹配 [A-Za-z0-9_-]{8,64}，收到 "${idempotencyKey}"`)
     }
     if (isWrite) lastIdempotencyKey = idempotencyKey
-    const initialAccess = spec.options?.anonymous ? null : tokens.getAccessToken()
+    let initialAccess = spec.options?.anonymous ? null : tokens.getAccessToken()
+    // T2.12 临期主动刷新：换新发生在 scope/缓存键计算之前，后续请求自然按新令牌取值
+    if (initialAccess !== null) {
+      await refreshIfExpiringSoon()
+      initialAccess = tokens.getAccessToken() ?? initialAccess
+    }
     const cacheable = spec.method === 'GET' && !spec.options?.skipCache
     const currentScope = scope()
     const cacheKey = `${currentScope}|${spec.method}|${resolvePath(spec.path)}${buildQuery(spec.query)}`
