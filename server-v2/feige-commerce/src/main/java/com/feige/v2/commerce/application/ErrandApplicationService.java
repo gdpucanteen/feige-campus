@@ -386,9 +386,6 @@ public class ErrandApplicationService {
         Supervision rider = Supervision.byParty(actor.actorId(), actor.role(), "骑手接单", at);
         ErrandOrder accepted = order.accept(new ErrandOrder.RiderAcceptance(actor.actorId(), at), eligibility,
                 command.locationConsent(), rider, order.orderState(), order.version());
-        // 定位同意 + 首点在同一事务落轨迹表（重复接单重放幂等跳过）
-        locationService.persistConsent(order.tenantId(), order.orderId(), actor.actorId(),
-                command.locationConsent());
         if (!orders.compareAndSet(accepted, ErrandOrderState.PAID, order.version())) {
             // CAS 失败：重新读取，若已被他人抢走就给出准确语义，否则按并发冲突让调用方重试。
             ErrandOrder current = load(order.tenantId(), order.orderId());
@@ -398,6 +395,11 @@ public class ErrandApplicationService {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("接单条件更新失败，请重试: " + current.orderState()
                     + "/v" + current.version());
         }
+        // 定位同意 + 首点在同一事务落轨迹表——必须在 CAS 胜出之后：
+        // 轨迹行 PK 是 order_id，先落库会让落败骑手的同意占住它，胜出骑手的同意反而被
+        // "已存在"短路跳过，接单门槛的事实就记错了人。
+        locationService.persistConsent(order.tenantId(), order.orderId(), actor.actorId(),
+                command.locationConsent());
         audit.record(StateMove.of(ACTION_ACCEPT, order, accepted, rider, command.traceId()));
         publish(EventKind.ERRAND_ACCEPTED, accepted, command.traceId(),
                 new AcceptedPayload(accepted.orderId(), accepted.riderId(), accepted.publisherId(),

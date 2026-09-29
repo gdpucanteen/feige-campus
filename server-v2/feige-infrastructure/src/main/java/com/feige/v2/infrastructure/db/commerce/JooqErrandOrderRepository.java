@@ -334,9 +334,12 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .and(ORDER_STATE.eq(expectedState.name()))
                 .and(VERSION.eq(expectVersion))
                 .execute();
-        if (affected > 0 && next.completion() != null) {
-            // 完成事实权威行：同一事务内写入（调用方负责事务边界）；重放时 PK 冲突即已完成，
-            // 以 DUPLICATE 语义上抛由应用层幂等处理，绝不静默吞掉。
+        if (affected > 0 && next.completion() != null
+                && next.completion().orderVersion() == next.version()) {
+            // 完成事实权威行：只在"本次 CAS 正是完成迁移"时写入——事实里冻结的 orderVersion
+            // 等于完成后的订单版本；完成之后的任何 CAS（结算回执/失败重试/风险调整）都带着
+            // 更高的版本，重入这里绝不能再插一次，否则 PK 冲突（ErrandLifecycleChainIT 实证）。
+            // CAS 与本插入共用同一事务，"状态已改、事实缺失"的崩溃窗口不存在。
             dsl.insertInto(COMPLETIONS)
                     .set(field(name("errand_completion_fact", "order_id"), byte[].class),
                             UuidBytes.toBytes(next.orderId().uuid()))

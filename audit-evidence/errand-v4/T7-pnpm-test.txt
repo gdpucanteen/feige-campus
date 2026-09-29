@@ -1,0 +1,441 @@
+
+> feige-campus@1.0.0 test C:\Users\Admin\Desktop\feige-campus
+> turbo test
+
+• turbo 2.10.7
+
+   • Packages in scope: @feige/admin, @feige/api-contract, @feige/api-core, @feige/i18n, @feige/mini-program, @feige/page-renderer-schema, @feige/shared-types, @feige/ui
+   • Running test in 8 packages
+   • Remote caching disabled
+
+@feige/api-contract:test: cache hit, replaying logs bb71d2f2672d8264
+@feige/api-contract:test: 
+@feige/api-contract:test: > @feige/api-contract@2.0.0 test C:\Users\Admin\Desktop\feige-campus\packages\api-contract
+@feige/api-contract:test: > vitest run
+@feige/api-contract:test: 
+@feige/api-contract:test: 
+@feige/api-contract:test: [1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/Desktop/feige-campus/packages/api-contract[39m
+@feige/api-contract:test: 
+@feige/api-contract:test:  [32m✓[39m tests/contract.spec.ts [2m([22m[2m36 tests[22m[2m)[22m[33m 371[2mms[22m[39m
+@feige/api-contract:test:  [32m✓[39m tests/generated-sync.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 1474[2mms[22m[39m
+@feige/api-contract:test:    [33m[2m✓[22m[39m 契约生成物 ↔ openapi.yaml 同步（VC-166）[2m > [22m分母齐备：两侧都覆盖契约路由全集（否则"一致"是空的） [33m 1470[2mms[22m[39m
+@feige/api-contract:test: 
+@feige/api-contract:test: [2m Test Files [22m [1m[32m2 passed[39m[22m[90m (2)[39m
+@feige/api-contract:test: [2m      Tests [22m [1m[32m39 passed[39m[22m[90m (39)[39m
+@feige/api-contract:test: [2m   Start at [22m 08:04:12
+@feige/api-contract:test: [2m   Duration [22m 1.75s[2m (transform 193ms, setup 0ms, collect 432ms, tests 1.85s, environment 0ms, prepare 195ms)[22m
+@feige/api-contract:test: 
+@feige/api-core:test: cache hit, replaying logs e0269e605ce8701d
+@feige/api-core:test: 
+@feige/api-core:test: > @feige/api-core@1.0.0 test C:\Users\Admin\Desktop\feige-campus\packages\api-core
+@feige/api-core:test: > vitest run --coverage
+@feige/api-core:test: 
+@feige/api-core:test: 
+@feige/api-core:test: [1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/Desktop/feige-campus/packages/api-core[39m
+@feige/api-core:test:       [2mCoverage enabled with [22m[33mv8[39m
+@feige/api-core:test: 
+@feige/api-core:test:  [32m✓[39m src/index.spec.ts [2m([22m[2m31 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+@feige/api-core:test: 
+@feige/api-core:test: [2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+@feige/api-core:test: [2m      Tests [22m [1m[32m31 passed[39m[22m[90m (31)[39m
+@feige/api-core:test: [2m   Start at [22m 08:04:13
+@feige/api-core:test: [2m   Duration [22m 1.37s[2m (transform 152ms, setup 0ms, collect 201ms, tests 17ms, environment 735ms, prepare 142ms)[22m
+@feige/api-core:test: 
+@feige/api-core:test: [34m % [39m[2mCoverage report from [22m[33mv8[39m
+@feige/api-core:test: ----------|---------|----------|---------|---------|-------------------
+@feige/api-core:test: File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+@feige/api-core:test: ----------|---------|----------|---------|---------|-------------------
+@feige/api-core:test: All files |   98.96 |    89.36 |     100 |   98.96 |                   
+@feige/api-core:test:  index.ts |   98.96 |    89.36 |     100 |   98.96 | 66                
+@feige/api-core:test: ----------|---------|----------|---------|---------|-------------------
+@feige/i18n:build: cache hit, replaying logs 1cc67ec2f75f570b
+@feige/i18n:build: 
+@feige/i18n:build: > @feige/i18n@1.0.0 build C:\Users\Admin\Desktop\feige-campus\packages\i18n
+@feige/i18n:build: > tsc --project tsconfig.json
+@feige/i18n:build: 
+@feige/page-renderer-schema:test: cache hit, replaying logs 350cc5ece917be1f
+@feige/shared-types:test: cache hit, replaying logs da89f2af8d65574f
+@feige/page-renderer-schema:test: 
+@feige/page-renderer-schema:test: > @feige/page-renderer-schema@1.0.0 test C:\Users\Admin\Desktop\feige-campus\packages\page-renderer-schema
+@feige/page-renderer-schema:test: > vitest run --coverage
+@feige/page-renderer-schema:test: 
+@feige/page-renderer-schema:test: 
+@feige/page-renderer-schema:test: [1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/Desktop/feige-campus/packages/page-renderer-schema[39m
+@feige/page-renderer-schema:test:       [2mCoverage enabled with [22m[33mv8[39m
+@feige/page-renderer-schema:test: 
+@feige/page-renderer-schema:test:  [32m✓[39m src/preview-channel.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+@feige/page-renderer-schema:test:  [32m✓[39m src/validation.spec.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+@feige/page-renderer-schema:test:  [32m✓[39m src/styles.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+@feige/page-renderer-schema:test:  [32m✓[39m src/styles-consistency.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+@feige/page-renderer-schema:test:  [32m✓[39m src/index.spec.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+@feige/shared-types:test: 
+@feige/shared-types:test: > @feige/shared-types@1.0.0 test C:\Users\Admin\Desktop\feige-campus\packages\shared-types
+@feige/shared-types:test: > vitest run --coverage
+@feige/shared-types:test: 
+@feige/page-renderer-schema:test: 
+@feige/page-renderer-schema:test: [2m Test Files [22m [1m[32m5 passed[39m[22m[90m (5)[39m
+@feige/page-renderer-schema:test: [2m      Tests [22m [1m[32m80 passed[39m[22m[90m (80)[39m
+@feige/shared-types:test: 
+@feige/shared-types:test:  RUN  v3.2.7 C:/Users/Admin/Desktop/feige-campus/packages/shared-types
+@feige/page-renderer-schema:test: [2m   Start at [22m 08:04:12
+@feige/page-renderer-schema:test: [2m   Duration [22m 1.00s[2m (transform 1.41s, setup 0ms, collect 1.68s, tests 31ms, environment 1ms, prepare 1.07s)[22m
+@feige/shared-types:test:       Coverage enabled with v8
+@feige/shared-types:test: 
+@feige/shared-types:test:  ✓ src/index.spec.ts (11 tests) 3ms
+@feige/page-renderer-schema:test: 
+@feige/page-renderer-schema:test: [34m % [39m[2mCoverage report from [22m[33mv8[39m
+@feige/shared-types:test: 
+@feige/shared-types:test:  Test Files  1 passed (1)
+@feige/shared-types:test:       Tests  11 passed (11)
+@feige/shared-types:test:    Start at  16:33:12
+@feige/shared-types:test:    Duration  372ms (transform 39ms, setup 0ms, collect 44ms, tests 3ms, environment 0ms, prepare 139ms)
+@feige/shared-types:test: 
+@feige/shared-types:test:  % Coverage report from v8
+@feige/page-renderer-schema:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/page-renderer-schema:test: File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+@feige/shared-types:test: ----------|---------|----------|---------|---------|-------------------
+@feige/page-renderer-schema:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/shared-types:test: File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+@feige/shared-types:test: ----------|---------|----------|---------|---------|-------------------
+@feige/shared-types:test: All files |     100 |      100 |     100 |     100 |                   
+@feige/page-renderer-schema:test: All files          |   97.13 |    91.79 |   96.55 |   97.13 |                   
+@feige/page-renderer-schema:test:  defaults.ts       |     100 |      100 |     100 |     100 |                   
+@feige/shared-types:test:  index.ts |     100 |      100 |     100 |     100 |                   
+@feige/shared-types:test: ----------|---------|----------|---------|---------|-------------------
+@feige/page-renderer-schema:test:  index.ts          |     100 |      100 |     100 |     100 |                   
+@feige/page-renderer-schema:test:  ...iew-channel.ts |   78.94 |    95.65 |   66.66 |   78.94 | 23-26,52-53,56-57 
+@feige/page-renderer-schema:test:  styles.ts         |   97.44 |    87.71 |     100 |   97.44 | 228-231,257-260   
+@feige/page-renderer-schema:test:  types.ts          |       0 |        0 |       0 |       0 |                   
+@feige/page-renderer-schema:test:  units.ts          |     100 |      100 |     100 |     100 |                   
+@feige/page-renderer-schema:test:  validation.ts     |   94.71 |    93.75 |     100 |   94.71 | ...31-232,295-301 
+@feige/page-renderer-schema:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/ui:test: cache hit, replaying logs 62d39b71d79c60fa
+@feige/ui:test: 
+@feige/ui:test: > @feige/ui@1.0.0 test C:\Users\Admin\Desktop\feige-campus\packages\ui
+@feige/ui:test: > vitest run --coverage
+@feige/ui:test: 
+@feige/ui:test: 
+@feige/ui:test: [1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/Desktop/feige-campus/packages/ui[39m
+@feige/ui:test:       [2mCoverage enabled with [22m[33mv8[39m
+@feige/ui:test: 
+@feige/ui:test:  [32m✓[39m src/index.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+@feige/ui:test: 
+@feige/ui:test: [2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+@feige/ui:test: [2m      Tests [22m [1m[32m10 passed[39m[22m[90m (10)[39m
+@feige/ui:test: [2m   Start at [22m 08:04:13
+@feige/ui:test: [2m   Duration [22m 2.08s[2m (transform 755ms, setup 0ms, collect 853ms, tests 23ms, environment 742ms, prepare 99ms)[22m
+@feige/ui:test: 
+@feige/ui:test: [34m % [39m[2mCoverage report from [22m[33mv8[39m
+@feige/ui:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/ui:test: File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+@feige/ui:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/ui:test: All files          |     100 |      100 |     100 |     100 |                   
+@feige/ui:test:  EmptyState.vue    |     100 |      100 |     100 |     100 |                   
+@feige/ui:test:  ErrorBoundary.vue |     100 |      100 |     100 |     100 |                   
+@feige/ui:test:  ...geSwitcher.vue |     100 |      100 |     100 |     100 |                   
+@feige/ui:test:  LoadingButton.vue |     100 |      100 |     100 |     100 |                   
+@feige/ui:test:  Skeleton.vue      |     100 |      100 |     100 |     100 |                   
+@feige/ui:test:  index.ts          |     100 |      100 |     100 |     100 |                   
+@feige/ui:test:  types.ts          |       0 |        0 |       0 |       0 |                   
+@feige/ui:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/mini-program:test: cache hit, replaying logs 2232ea2e2b74c93e
+@feige/mini-program:test: 
+@feige/mini-program:test: > @feige/mini-program@2.0.0 test C:\Users\Admin\Desktop\feige-campus\apps\mini-program
+@feige/mini-program:test: > vitest run --coverage
+@feige/mini-program:test: 
+@feige/mini-program:test: 
+@feige/mini-program:test: [1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/Desktop/feige-campus/apps/mini-program[39m
+@feige/mini-program:test:       [2mCoverage enabled with [22m[33mv8[39m
+@feige/mini-program:test: 
+@feige/mini-program:test:  [32m✓[39m src/app.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 1033[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m app entry[2m > [22mcreates the app with app.vue as the root component [33m 963[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/services/api/client.spec.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/favorites/index.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 883[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 我的收藏 · 收藏夹[2m > [22m渲染收藏夹列表：名称/条数/默认标记；hasMore 置位可加载第二页 [33m 850[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/school-switch/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 886[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 学校切换页[2m > [22m未登录（me 401）→ error 态，展示契约信封 message [33m 875[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/chat/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 897[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 私聊会话页[2m > [22m无会话参数 → empty 态，不请求消息列表 [33m 855[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/user-profile/index.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 883[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 用户主页[2m > [22muserContentsPager 首页渲染；作者资料取与参数一致的作者快照；点击内容进详情 [33m 855[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/campus/index.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 682[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 校园公告 · 活动[2m > [22m默认公告 Tab：渲染标题/正文/发布时间；publishedAt 缺失时如实显示创建时间并标注 [33m 653[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/listing-publish/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 914[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 发布二手商品页[2m > [22m元→minor 整数化：两位小数内精确换算，非法输入拒绝 [33m 880[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/notifications/index.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 696[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 通知中心[2m > [22m渲染列表：未读标识/分类中文标签/时间；unreadCount 按已加载条目统计 [33m 651[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/feedback/index.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 701[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 意见反馈[2m > [22m渲染五个分类选项（中文标签 + 枚举值）与字数计数 [33m 656[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/profile/index.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 895[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 个人中心[2m > [22mme() 成功 → success：身份卡 + 钱包三金额 + 订单列表与业务标签 [33m 848[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/settings/index.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 910[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 隐私设置页[2m > [22m加载成功回填服务端事实（含 NONE 提示文案如实渲染） [33m 879[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/search/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 941[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 内容搜索页[2m > [22m初始即 empty（不自动搜索）；空关键词不发请求 [33m 883[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/security/index.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 914[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m 提交内容[2m > [22m只提交 currentPassword / newPassword 两个字段，不带任何额外键 [33m 848[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/publish/index.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 922[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 发帖页[2m > [22mstorage 中有合法草稿 → 恢复并置 draftRestored，进入就绪态（loading） [33m 850[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/auth/index.spec.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 944[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 登录/学生认证页[2m > [22m无 access token → onMounted 直接进 empty（登录表单态），不发起 me() [33m 857[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/rider-onboarding/index.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 941[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 骑手入驻页 · 未入驻[2m > [22m档案 404 → 展示入驻表单；资格查询失败单独如实提示，不阻断表单 [33m 882[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/feed/index.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 955[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 首页瀑布流[2m > [22m首屏成功 → success；accessGranted=false 渲染认证引导而不是正文 [33m 873[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/secondhand-order/index.spec.ts [2m([22m[2m25 tests[22m[2m)[22m[33m 1069[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 二手交易页 · 下单视图（?listingId=/?id= 直达）[2m > [22m商品加载失败 → error 态展示契约信封 message；商品与订单均 404 → empty（商品不存在或已下架） [33m 857[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/errand-order/index.spec.ts [2m([22m[2m32 tests[22m[2m)[22m[33m 1148[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 跑腿订单页 · 列表模式[2m > [22m默认"我发布的"：无 ?id= 也加载列表（role=PUBLISHER），不再依赖 ?id= [33m 894[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/dm-list/index.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 362[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 私信会话列表[2m > [22m有会话 → success 渲染对方句柄与最后一条消息；点击进入会话详情 [33m 347[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/editor-preview/BlockRenderer.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 96[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/content-detail/index.spec.ts [2m([22m[2m22 tests[22m[2m)[22m[33m 778[2mms[22m[39m
+@feige/mini-program:test:    [33m[2m✓[22m[39m v2 内容详情页[2m > [22maccessGranted=false 占位返回 → restricted 视图 + 认证引导文案，绝不加载/展示正文评论 [33m 644[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/services/api/media.upload.spec.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/shared/page-utils.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/config-build-manifest.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/services/api/identity-trade.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/password-input-shape.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/services/api/content.media.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/shared/crash-buffer.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/pages/editor-preview/renderer.spec.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/config-merge.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/services/api/campus.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+@feige/mini-program:test:  [32m✓[39m src/v2/services/api/device.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+@feige/mini-program:test: 
+@feige/mini-program:test: [2m Test Files [22m [1m[32m34 passed[39m[22m[90m (34)[39m
+@feige/mini-program:test: [2m      Tests [22m [1m[32m299 passed[39m[22m[90m (299)[39m
+@feige/mini-program:test: [2m   Start at [22m 08:04:13
+@feige/mini-program:test: [2m   Duration [22m 5.14s[2m (transform 23.48s, setup 0ms, collect 23.20s, tests 18.52s, environment 27.07s, prepare 7.19s)[22m
+@feige/mini-program:test: 
+@feige/mini-program:test: [34m % [39m[2mCoverage report from [22m[33mv8[39m
+@feige/mini-program:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/mini-program:test: File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+@feige/mini-program:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/mini-program:test: All files          |   90.55 |    80.23 |   59.78 |   90.55 |                   
+@feige/mini-program:test:  src               |   60.71 |      100 |       0 |   60.71 |                   
+@feige/mini-program:test:   app.ts           |   60.71 |      100 |       0 |   60.71 | ...24,26-29,33-34 
+@feige/mini-program:test:  src/v2            |       0 |      100 |     100 |       0 |                   
+@feige/mini-program:test:   ...aro-config.ts |       0 |      100 |     100 |       0 | 5                 
+@feige/mini-program:test:  src/v2/pages/auth |   92.55 |    79.61 |      75 |   92.55 |                   
+@feige/mini-program:test:   index.vue        |   92.55 |    79.61 |      75 |   92.55 | ...86,311,317-331 
+@feige/mini-program:test:  ...2/pages/campus |   99.45 |    78.57 |      90 |   99.45 |                   
+@feige/mini-program:test:   index.vue        |   99.45 |    78.57 |      90 |   99.45 | 201               
+@feige/mini-program:test:  src/v2/pages/chat |   94.08 |    84.48 |   85.71 |   94.08 |                   
+@feige/mini-program:test:   index.vue        |   94.08 |    84.48 |   85.71 |   94.08 | ...70-171,228-230 
+@feige/mini-program:test:  ...content-detail |   93.93 |    66.23 |   76.92 |   93.93 |                   
+@feige/mini-program:test:   index.vue        |   93.93 |    66.23 |   76.92 |   93.93 | ...55,582,588-590 
+@feige/mini-program:test:  .../pages/dm-list |   94.57 |     77.5 |   83.33 |   94.57 |                   
+@feige/mini-program:test:   index.vue        |   94.57 |     77.5 |   83.33 |   94.57 | ...21,151,156-158 
+@feige/mini-program:test:  ...editor-preview |    63.7 |    81.66 |     100 |    63.7 |                   
+@feige/mini-program:test:   ...kRenderer.vue |   93.14 |    82.56 |     100 |   93.14 | ...31,205-213,221 
+@feige/mini-program:test:   index.vue        |       0 |      100 |     100 |       0 | 2-110             
+@feige/mini-program:test:   renderer.ts      |     100 |       70 |     100 |     100 | 28,33             
+@feige/mini-program:test:  ...s/errand-order |   93.44 |    86.11 |   79.36 |   93.44 |                   
+@feige/mini-program:test:   index.vue        |   93.44 |    86.11 |   79.36 |   93.44 | ...47,893,897-898 
+@feige/mini-program:test:  ...ages/favorites |   98.97 |    82.69 |      75 |   98.97 |                   
+@feige/mini-program:test:   index.vue        |   98.97 |    82.69 |      75 |   98.97 | 136,174           
+@feige/mini-program:test:  src/v2/pages/feed |   93.38 |       80 |   63.15 |   93.38 |                   
+@feige/mini-program:test:   index.vue        |   93.38 |       80 |   63.15 |   93.38 | 91-95,155,160-162 
+@feige/mini-program:test:  ...pages/feedback |     100 |       95 |      75 |     100 |                   
+@feige/mini-program:test:   index.vue        |     100 |       95 |      75 |     100 | 102               
+@feige/mini-program:test:  ...isting-publish |      98 |    85.24 |      70 |      98 |                   
+@feige/mini-program:test:   index.vue        |      98 |    85.24 |      70 |      98 | 159-160,217-218   
+@feige/mini-program:test:  .../notifications |   97.46 |     86.2 |   85.71 |   97.46 |                   
+@feige/mini-program:test:   index.vue        |   97.46 |     86.2 |   85.71 |   97.46 | 141,192-194       
+@feige/mini-program:test:  .../pages/profile |   98.63 |    75.47 |   57.14 |   98.63 |                   
+@feige/mini-program:test:   index.vue        |   98.63 |    75.47 |   57.14 |   98.63 | 145-146,258       
+@feige/mini-program:test:  .../pages/publish |   95.43 |    88.63 |    61.9 |   95.43 |                   
+@feige/mini-program:test:   index.vue        |   95.43 |    88.63 |    61.9 |   95.43 | 199,277-287       
+@feige/mini-program:test:  ...der-onboarding |   90.85 |    76.69 |   58.33 |   90.85 |                   
+@feige/mini-program:test:   index.vue        |   90.85 |    76.69 |   58.33 |   90.85 | ...24-327,334-335 
+@feige/mini-program:test:  .../school-switch |    98.8 |       75 |     100 |    98.8 |                   
+@feige/mini-program:test:   index.vue        |    98.8 |       75 |     100 |    98.8 | 87                
+@feige/mini-program:test:  ...2/pages/search |     100 |    84.37 |   83.33 |     100 |                   
+@feige/mini-program:test:   index.vue        |     100 |    84.37 |   83.33 |     100 | 38-44,75,79,90    
+@feige/mini-program:test:  ...condhand-order |   90.35 |    74.84 |   53.12 |   90.35 |                   
+@feige/mini-program:test:   index.vue        |   90.35 |    74.84 |   53.12 |   90.35 | ...1167,1171-1173 
+@feige/mini-program:test:  ...pages/security |     100 |    93.75 |   85.71 |     100 |                   
+@feige/mini-program:test:   index.vue        |     100 |    93.75 |   85.71 |     100 | 131,154-157,197   
+@feige/mini-program:test:  ...pages/settings |   98.08 |    71.87 |   42.85 |   98.08 |                   
+@feige/mini-program:test:   index.vue        |   98.08 |    71.87 |   42.85 |   98.08 | 142-144           
+@feige/mini-program:test:  ...2/pages/shared |     100 |    96.77 |     100 |     100 |                   
+@feige/mini-program:test:   page-utils.ts    |     100 |    96.77 |     100 |     100 | 31                
+@feige/mini-program:test:  ...s/user-profile |   96.25 |    74.28 |    87.5 |   96.25 |                   
+@feige/mini-program:test:   index.vue        |   96.25 |    74.28 |    87.5 |   96.25 | ...25,162,180,193 
+@feige/mini-program:test:  ...2/services/api |   80.01 |    80.81 |   42.03 |   80.01 |                   
+@feige/mini-program:test:   campus.ts        |     100 |      100 |     100 |     100 |                   
+@feige/mini-program:test:   client.ts        |   92.06 |    80.75 |   84.61 |   92.06 | ...40-841,850-851 
+@feige/mini-program:test:   content.ts       |   53.73 |      100 |      14 |   53.73 | ...93-194,205-206 
+@feige/mini-program:test:   device.ts        |   88.65 |    68.18 |      90 |   88.65 | 80-85,131-135     
+@feige/mini-program:test:   identity.ts      |   58.75 |      100 |   16.66 |   58.75 | ...28-129,132-133 
+@feige/mini-program:test:   media.ts         |   97.47 |    75.75 |   88.88 |   97.47 | 106-108           
+@feige/mini-program:test:   money.ts         |   57.14 |      100 |   14.28 |   57.14 | ...58,61-62,65-66 
+@feige/mini-program:test:   trade.ts         |   45.94 |      100 |    7.54 |   45.94 | ...89-290,293-294 
+@feige/mini-program:test:  src/v2/shared     |   92.15 |    66.66 |     100 |   92.15 |                   
+@feige/mini-program:test:   crash-buffer.ts  |     100 |      100 |     100 |     100 |                   
+@feige/mini-program:test:   theme.ts         |   89.18 |       50 |     100 |   89.18 | 12-13,20,36       
+@feige/mini-program:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/admin:test: cache hit, replaying logs 77cb5757672f38d0
+@feige/admin:test: 
+@feige/admin:test: > @feige/admin@2.0.0 test C:\Users\Admin\Desktop\feige-campus\apps\admin
+@feige/admin:test: > vitest run --coverage
+@feige/admin:test: 
+@feige/admin:test: 
+@feige/admin:test: [1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/Desktop/feige-campus/apps/admin[39m
+@feige/admin:test:       [2mCoverage enabled with [22m[33mv8[39m
+@feige/admin:test: 
+@feige/admin:test:  [32m✓[39m src/test/mount-helper.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 28[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/main-branches.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 90[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/page-editor/composables/useEditorTheme.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/api/client.spec.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/api/admin.ai.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/layout/layout-interactions.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 371[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/ai/index.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 188[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/page-release/index.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 433[2mms[22m[39m
+@feige/admin:test:    [33m[2m✓[22m[39m renders one enabled offline action per page row [33m 300[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/feedback/index.spec.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 447[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/announcements/index.spec.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 458[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/audit-logs/index.spec.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 475[2mms[22m[39m
+@feige/admin:test:    [33m[2m✓[22m[39m 审计日志页（V2）[2m > [22m缺省五个过滤维度都不发，并把"只查本人"的口径显示出来 [33m 313[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/content-review/index.spec.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 482[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/layout/layout-views.spec.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 581[2mms[22m[39m
+@feige/admin:test:    [33m[2m✓[22m[39m App.vue 组件挂载测试[2m > [22mApp 应成功挂载 [33m 368[2mms[22m[39m
+@feige/admin:test: [90mstderr[2m | src/utils/frontend-helpers.spec.ts[2m > [22m[2mfrontend-helpers 工具函数[2m > [22m[2msafeCall[2m > [22m[2m失败时返回 fallback 且可关闭 toast
+@feige/admin:test: [22m[39m操作失败: Error: boom
+@feige/admin:test:     at __vi_import_0__.safeCall.fallback [90m(C:\Users\Admin\Desktop\feige-campus\apps\admin\[39msrc\utils\frontend-helpers.spec.ts:269:49[90m)[39m
+@feige/admin:test:     at Module.safeCall [90m(C:\Users\Admin\Desktop\feige-campus\apps\admin\[39msrc\utils\frontend-helpers.ts:21:18[90m)[39m
+@feige/admin:test:     at [90mC:\Users\Admin\Desktop\feige-campus\apps\admin\[39msrc\utils\frontend-helpers.spec.ts:269:20
+@feige/admin:test:     at file:///C:/Users/Admin/Desktop/feige-campus/node_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:155:11
+@feige/admin:test:     at file:///C:/Users/Admin/Desktop/feige-campus/node_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:752:26
+@feige/admin:test:     at file:///C:/Users/Admin/Desktop/feige-campus/node_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1897:20
+@feige/admin:test:     at new Promise (<anonymous>)
+@feige/admin:test:     at runWithTimeout (file:///C:/Users/Admin/Desktop/feige-campus/node_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1863:10)
+@feige/admin:test:     at runTest (file:///C:/Users/Admin/Desktop/feige-campus/node_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:1574:12)
+@feige/admin:test: [90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+@feige/admin:test: 
+@feige/admin:test: [90mstderr[2m | src/utils/frontend-helpers.spec.ts[2m > [22m[2mfrontend-helpers 工具函数[2m > [22m[2mconfirmDelete[2m > [22m[2m删除失败时返回 false 并提示错误
+@feige/admin:test: [22m[39m删除失败: Error: failed
+@feige/admin:test:     at [90mC:\Users\Admin\Desktop\feige-campus\apps\admin\[39msrc\utils\frontend-helpers.spec.ts:294:65
+@feige/admin:test:     at Module.confirmDelete [90m(C:\Users\Admin\Desktop\feige-campus\apps\admin\[39msrc\utils\frontend-helpers.ts:215:11[90m)[39m
+@feige/admin:test: [90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+@feige/admin:test:     at [90mC:\Users\Admin\Desktop\feige-campus\apps\admin\[39msrc\utils\frontend-helpers.spec.ts:294:7
+@feige/admin:test:     at file:///C:/Users/Admin/Desktop/feige-campus/node_modules/[4m.pnpm[24m/@vitest+runner@3.2.7/node_modules/[4m@vitest/runner[24m/dist/chunk-hooks.js:752:20
+@feige/admin:test: 
+@feige/admin:test:  [32m✓[39m src/v2/views/import-and-verdict.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[33m 578[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/users/index.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[33m 585[2mms[22m[39m
+@feige/admin:test:    [33m[2m✓[22m[39m 用户管理页（V2）[2m > [22m首屏：只带契约声明的查询参数，limit 走客户端缺省 [33m 301[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/verification-review/index.spec.ts [2m([22m[2m18 tests[22m[2m)[22m[33m 629[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/page-editor/composables/usePageEditor.spec.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/login/index.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 109[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/shared/local-filter-gating.spec.ts [2m([22m[2m45 tests[22m[2m)[22m[33m 748[2mms[22m[39m
+@feige/admin:test:    [33m[2m✓[22m[39m 本地筛选开关（登记表驱动）[2m > [22m'users'：LOCAL_FILTER 为真并给出与服务端事实一致的说明 [33m 300[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/orders/index.spec.ts [2m([22m[2m16 tests[22m[2m)[22m[33m 617[2mms[22m[39m
+@feige/admin:test:    [33m[2m✓[22m[39m 订单管理页（V2）[2m > [22m首屏只带契约查询参数；两枚下拉都已服务端化，不再有本地筛选口径 [33m 311[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/stores/app.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/readonly-queues.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 604[2mms[22m[39m
+@feige/admin:test:    [33m[2m✓[22m[39m 板块列表页（V2）[2m > [22m首屏只带 cursor/limit，新建走表单而不是能力禁用 [33m 330[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/shared/capability.spec.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/shared/style-order.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/main.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/page-editor/types.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/router/index.spec.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/shared/format.spec.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/shared/useCursorList.spec.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/shared/errors.spec.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/api/contract-shape.spec.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/views/page-editor/preview-sync.spec.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/v2/api/admin.media.spec.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+@feige/admin:test:  [32m✓[39m src/utils/frontend-helpers.spec.ts [2m([22m[2m33 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+@feige/admin:test: [90mstderr[2m | src/router/routes-smoke.spec.ts[2m > [22m[2m路由视图挂载冒烟[2m > [22m[2m/src/v2/views/page-editor/index.vue 可导入且可挂载
+@feige/admin:test: [22m[39m[Vue warn]: Failed to resolve component: el-drawer
+@feige/admin:test: If this is a native custom element, make sure to exclude it from component resolution via compilerOptions.isCustomElement. 
+@feige/admin:test:   at <Index ref="VTU_COMPONENT" > 
+@feige/admin:test:   at <VTUROOT>
+@feige/admin:test: 
+@feige/admin:test:  [32m✓[39m src/router/routes-smoke.spec.ts [2m([22m[2m27 tests[22m[2m)[22m[33m 3003[2mms[22m[39m
+@feige/admin:test:    [33m[2m✓[22m[39m 路由视图挂载冒烟[2m > [22m/src/v2/views/login/index.vue 可导入且可挂载 [33m 2535[2mms[22m[39m
+@feige/admin:test: 
+@feige/admin:test: [2m Test Files [22m [1m[32m35 passed[39m[22m[90m (35)[39m
+@feige/admin:test: [2m      Tests [22m [1m[32m440 passed[39m[22m[90m (440)[39m
+@feige/admin:test: [2m   Start at [22m 08:04:13
+@feige/admin:test: [2m   Duration [22m 5.77s[2m (transform 11.92s, setup 556ms, collect 14.31s, tests 10.58s, environment 29.46s, prepare 7.74s)[22m
+@feige/admin:test: 
+@feige/admin:test: [34m % [39m[2mCoverage report from [22m[33mv8[39m
+@feige/admin:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/admin:test: File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+@feige/admin:test: -------------------|---------|----------|---------|---------|-------------------
+@feige/admin:test: All files          |   89.92 |    81.33 |   54.16 |   89.92 |                   
+@feige/admin:test:  src               |   96.72 |    83.33 |       0 |   96.72 |                   
+@feige/admin:test:   App.vue          |   93.93 |    66.66 |       0 |   93.93 | 44-45             
+@feige/admin:test:   main.ts          |     100 |      100 |     100 |     100 |                   
+@feige/admin:test:  src/layout        |   95.02 |    89.28 |      75 |   95.02 |                   
+@feige/admin:test:   index.vue        |   95.02 |    89.28 |      75 |   95.02 | 39-45,51,82,167   
+@feige/admin:test:  src/router        |     100 |      100 |       0 |     100 |                   
+@feige/admin:test:   index.ts         |     100 |      100 |       0 |     100 |                   
+@feige/admin:test:  src/stores        |   92.68 |    79.16 |    87.5 |   92.68 |                   
+@feige/admin:test:   app.ts           |   92.68 |    79.16 |    87.5 |   92.68 | 44,46,59-62       
+@feige/admin:test:  src/test          |     100 |      100 |   53.84 |     100 |                   
+@feige/admin:test:   mount-helper.ts  |     100 |      100 |   53.84 |     100 |                   
+@feige/admin:test:  src/utils         |   90.44 |    95.45 |   91.66 |   90.44 |                   
+@feige/admin:test:   ...nd-helpers.ts |   90.44 |    95.45 |   91.66 |   90.44 | 26-30,146-153     
+@feige/admin:test:  src/v2/api        |   81.04 |    82.01 |    60.9 |   81.04 |                   
+@feige/admin:test:   admin.ts         |   73.28 |    67.44 |   13.72 |   73.28 | ...80-382,404-405 
+@feige/admin:test:   auth.ts          |       0 |      100 |     100 |       0 | 7-99              
+@feige/admin:test:   client.ts        |   90.85 |    86.73 |   91.93 |   90.85 | ...60-861,866-871 
+@feige/admin:test:   device.ts        |   86.84 |    77.77 |    90.9 |   86.84 | ...38,44,51,95-99 
+@feige/admin:test:   session.ts       |   80.55 |    77.77 |      75 |   80.55 | 22-23,37-38,55-57 
+@feige/admin:test:  .../access-policy |      59 |     37.5 |       0 |      59 |                   
+@feige/admin:test:   index.vue        |      59 |     37.5 |       0 |      59 | ...00,202-204,206 
+@feige/admin:test:  ...ews/activities |    92.4 |    80.43 |   41.17 |    92.4 |                   
+@feige/admin:test:   index.vue        |    92.4 |    80.43 |   41.17 |    92.4 | ...69-171,187-189 
+@feige/admin:test:  src/v2/views/ai   |   86.36 |    80.68 |      75 |   86.36 |                   
+@feige/admin:test:   index.vue        |   86.36 |    80.68 |      75 |   86.36 | ...90-195,207-217 
+@feige/admin:test:  .../announcements |   98.26 |    86.66 |      40 |   98.26 |                   
+@feige/admin:test:   index.vue        |   98.26 |    86.66 |      40 |   98.26 | 21-23             
+@feige/admin:test:  ...ews/audit-logs |   91.13 |    89.61 |   37.03 |   91.13 |                   
+@feige/admin:test:   index.vue        |   91.13 |    89.61 |   37.03 |   91.13 | ...70,379,390-407 
+@feige/admin:test:  ...2/views/boards |   97.67 |    89.47 |   43.75 |   97.67 |                   
+@feige/admin:test:   index.vue        |   97.67 |    89.47 |   43.75 |   97.67 | 137-139           
+@feige/admin:test:  ...content-review |    94.8 |    87.32 |   52.94 |    94.8 |                   
+@feige/admin:test:   index.vue        |    94.8 |    87.32 |   52.94 |    94.8 | ...29-234,272-274 
+@feige/admin:test:  .../views/courses |    97.1 |    82.71 |   38.88 |    97.1 |                   
+@feige/admin:test:   index.vue        |    97.1 |    82.71 |   38.88 |    97.1 | 18-20,231-233     
+@feige/admin:test:  ...iews/dashboard |   91.42 |    62.22 |    92.3 |   91.42 |                   
+@feige/admin:test:   index.vue        |   91.42 |    62.22 |    92.3 |   91.42 | ...,52-55,185-188 
+@feige/admin:test:  ...views/feedback |    96.4 |    82.35 |   46.66 |    96.4 |                   
+@feige/admin:test:   index.vue        |    96.4 |    82.35 |   46.66 |    96.4 | 20-22,189-191     
+@feige/admin:test:  ...v2/views/login |     100 |    94.59 |   57.14 |     100 |                   
+@feige/admin:test:   index.vue        |     100 |    94.59 |   57.14 |     100 | 23-26             
+@feige/admin:test:  ...2/views/orders |   95.93 |    83.54 |      50 |   95.93 |                   
+@feige/admin:test:   index.vue        |   95.93 |    83.54 |      50 |   95.93 | ...,91-94,224-226 
+@feige/admin:test:  ...ws/page-editor |   93.11 |    72.25 |   34.42 |   93.11 |                   
+@feige/admin:test:   index.vue        |   88.51 |       67 |   13.63 |   88.51 | ...33-236,243-256 
+@feige/admin:test:   preview-sync.ts  |     100 |      100 |   66.66 |     100 |                   
+@feige/admin:test:   types.ts         |   98.28 |    80.76 |   92.85 |   98.28 | 186-188           
+@feige/admin:test:  ...or/composables |    80.9 |     60.9 |   86.04 |    80.9 |                   
+@feige/admin:test:   ...ditorTheme.ts |   93.33 |    70.96 |     100 |   93.33 | 19-20,55,74,82    
+@feige/admin:test:   usePageEditor.ts |   78.64 |    57.84 |   82.35 |   78.64 | ...11-421,432-433 
+@feige/admin:test:  ...s/page-release |   96.75 |    85.93 |   41.17 |   96.75 |                   
+@feige/admin:test:   index.vue        |   96.75 |    85.93 |   41.17 |   96.75 | 23-25,150-152     
+@feige/admin:test:  .../views/ratings |   96.31 |    88.46 |    37.5 |   96.31 |                   
+@feige/admin:test:   index.vue        |   96.31 |    88.46 |    37.5 |   96.31 | 20-22,175-177     
+@feige/admin:test:  ...views/security |   63.27 |    84.61 |      10 |   63.27 |                   
+@feige/admin:test:   index.vue        |   63.27 |    84.61 |      10 |   63.27 | ...68-320,333-368 
+@feige/admin:test:  ...2/views/shared |    99.4 |    86.24 |   96.07 |    99.4 |                   
+@feige/admin:test:   capability.ts    |     100 |    94.11 |     100 |     100 | 200               
+@feige/admin:test:   errors.ts        |      98 |      100 |   83.33 |      98 | 79-80             
+@feige/admin:test:   format.ts        |   99.41 |       77 |   96.77 |   99.41 | 403-404           
+@feige/admin:test:   useCursorList.ts |     100 |    95.23 |     100 |     100 | 137,151           
+@feige/admin:test:  ...v2/views/users |   97.16 |    82.14 |   44.44 |   97.16 |                   
+@feige/admin:test:   index.vue        |   97.16 |    82.14 |   44.44 |   97.16 | ...15,244,318-320 
+@feige/admin:test:  ...ication-review |    92.2 |    80.18 |   52.38 |    92.2 |                   
+@feige/admin:test:   index.vue        |    92.2 |    80.18 |   52.38 |    92.2 | ...49-351,361-363 
+@feige/admin:test:  src/views/error   |     100 |      100 |       0 |     100 |                   
+@feige/admin:test:   404.vue          |     100 |      100 |       0 |     100 |                   
+@feige/admin:test: -------------------|---------|----------|---------|---------|-------------------
+
+ Tasks:    8 successful, 8 total
+Cached:    8 cached, 8 total
+  Time:    602ms >>> FULL TURBO
+

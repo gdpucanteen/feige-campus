@@ -282,6 +282,25 @@ public class V2CommerceConfiguration {
         return services.errands();
     }
 
+    /** 履约子服务从同一 compose 出口取，保证与 ErrandApplicationService 共享同一批端口实例。 */
+    @Bean
+    com.feige.v2.commerce.application.ErrandEvidenceService errandEvidenceService(
+            CommerceConfiguration.CommerceServices services) {
+        return services.evidence();
+    }
+
+    @Bean
+    com.feige.v2.commerce.application.ErrandLocationService errandLocationService(
+            CommerceConfiguration.CommerceServices services) {
+        return services.location();
+    }
+
+    @Bean
+    com.feige.v2.commerce.application.ErrandReceiptCodeService errandReceiptCodeService(
+            CommerceConfiguration.CommerceServices services) {
+        return services.receiptCodes();
+    }
+
     @Bean
     SecondhandListingApplicationService secondhandListingApplicationService(
             CommerceConfiguration.CommerceServices services) {

@@ -116,7 +116,8 @@ public record CommerceConfiguration(CommercePolicy policy) {
                 ports.time());
         RiderApplicationService riders = new RiderApplicationService(ports.riderProfiles(), ports.riderDocuments(),
                 ports.riderEligibility(), ports.errandOrders(), ports.time(), riderTermsVersion);
-        return new CommerceServices(trades, errands, listings, riders);
+        return new CommerceServices(trades, errands, evidenceService, locationService, receiptCodes,
+                listings, riders);
     }
 
     /** 端口清单：由基础设施层（feige-infrastructure/db/commerce）提供实现。 */
@@ -179,12 +180,18 @@ public record CommerceConfiguration(CommercePolicy policy) {
     /** 用例入口：交付层只允许依赖本记录，不得自行 new 应用服务。 */
     public record CommerceServices(TradeApplicationService trades,
                                    ErrandApplicationService errands,
+                                   ErrandEvidenceService evidence,
+                                   ErrandLocationService location,
+                                   ErrandReceiptCodeService receiptCodes,
                                    SecondhandListingApplicationService listings,
                                    RiderApplicationService riders) {
 
         public CommerceServices {
             Objects.requireNonNull(trades, "trades");
             Objects.requireNonNull(errands, "errands");
+            Objects.requireNonNull(evidence, "evidence");
+            Objects.requireNonNull(location, "location");
+            Objects.requireNonNull(receiptCodes, "receiptCodes");
             Objects.requireNonNull(listings, "listings");
             Objects.requireNonNull(riders, "riders");
         }

@@ -1,0 +1,264 @@
+
+> feige-campus@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus
+> turbo type-check
+
+• turbo 2.10.7
+
+   • Packages in scope: @feige/admin, @feige/api-contract, @feige/api-core, @feige/i18n, @feige/mini-program, @feige/page-renderer-schema, @feige/shared-types, @feige/ui
+   • Running type-check in 8 packages
+   • Remote caching disabled
+
+@feige/api-contract:type-check: cache hit, replaying logs 91cf83d72fd79a61
+@feige/api-contract:type-check: 
+@feige/api-contract:type-check: > @feige/api-contract@2.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\api-contract
+@feige/api-contract:type-check: > tsc --noEmit
+@feige/api-contract:type-check: 
+@feige/shared-types:type-check: cache hit, replaying logs ad36e0fbb70ddd8c
+@feige/shared-types:type-check: 
+@feige/shared-types:type-check: > @feige/shared-types@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\shared-types
+@feige/shared-types:type-check: > tsc --noEmit
+@feige/shared-types:type-check: 
+@feige/api-core:type-check: cache hit, replaying logs 979c796b350a3fbc
+@feige/api-core:type-check: 
+@feige/api-core:type-check: > @feige/api-core@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\api-core
+@feige/api-core:type-check: > tsc --noEmit
+@feige/api-core:type-check: 
+@feige/i18n:build: cache hit, replaying logs 1cc67ec2f75f570b
+@feige/i18n:build: 
+@feige/i18n:build: > @feige/i18n@1.0.0 build C:\Users\Admin\Desktop\feige-campus\packages\i18n
+@feige/i18n:build: > tsc --project tsconfig.json
+@feige/i18n:build: 
+@feige/page-renderer-schema:type-check: cache hit, replaying logs d1decd03b5de1d43
+@feige/page-renderer-schema:type-check: 
+@feige/page-renderer-schema:type-check: > @feige/page-renderer-schema@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\page-renderer-schema
+@feige/page-renderer-schema:type-check: > tsc --noEmit
+@feige/page-renderer-schema:type-check: 
+@feige/i18n:type-check: cache hit, replaying logs 11fecb9b668150a9
+@feige/i18n:type-check: 
+@feige/i18n:type-check: > @feige/i18n@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\i18n
+@feige/i18n:type-check: > vue-tsc --noEmit
+@feige/i18n:type-check: 
+@feige/ui:type-check: cache hit, replaying logs 546bb581a0086d8a
+@feige/ui:type-check: 
+@feige/ui:type-check: > @feige/ui@1.0.0 type-check C:\Users\Admin\Desktop\feige-campus\packages\ui
+@feige/ui:type-check: > vue-tsc --noEmit
+@feige/ui:type-check: 
+@feige/mini-program:build: cache hit, replaying logs 4f5d0c1e6fa6a66e
+@feige/mini-program:build: 
+@feige/mini-program:build: > @feige/mini-program@2.0.0 build C:\Users\Admin\Desktop\feige-campus\apps\mini-program
+@feige/mini-program:build: > taro build --type weapp
+@feige/mini-program:build: 
+@feige/mini-program:build: 👽 Taro v4.2.1
+@feige/mini-program:build: 
+@feige/mini-program:build: 
+@feige/mini-program:build: ● Webpack █████████████████████████  (0%)  
+@feige/mini-program:build:  
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ setup (2%)  
+@feige/mini-program:build:  run
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (11%) 1/46 entries 45/46 dependen
+@feige/mini-program:build: cies 1/45 modules 0 active 
+@feige/mini-program:build:  
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (50%) 22/46 entries 819/824 depen
+@feige/mini-program:build: dencies 239/315 modules 2 active 
+@feige/mini-program:build:  taro-loader › taro-loader › src\v2\pages\errand-order\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (58%)  
+@feige/mini-program:build:  ..._sass@1.1_0aaf452f2b82628ea00a489f84b19fc1\node_modules\sass-loader\dist\c
+@feige/mini-program:build: js.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (61%) 42/46 entries 853/857 depen
+@feige/mini-program:build: dencies 304/323 modules 6 active 
+@feige/mini-program:build:  ...lve-url-loader › sass-loader › vue-loader › src\v2\pages\errand-order\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (61%) 42/46 entries 857/857 depen
+@feige/mini-program:build: dencies 304/324 modules 7 active 
+@feige/mini-program:build:  babel-loader › src\v2\services\api\trade.ts
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (60%) 42/46 entries 863/863 depen
+@feige/mini-program:build: dencies 304/328 modules 9 active 
+@feige/mini-program:build:  ...@7.29.7\node_modules\@babel\runtime\helpers\esm\objectWithoutPropertiesLoo
+@feige/mini-program:build: se.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (78%)  
+@feige/mini-program:build:  chunk modules optimization
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%)  
+@feige/mini-program:build:  asset processing
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%) asset processing 
+@feige/mini-program:build:  CssMinimizerPlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%) asset processing 
+@feige/mini-program:build:  RealContentHashPlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ✔ Webpack
+@feige/mini-program:build:   Compiled successfully in 1.88s
+@feige/mini-program:build: 
+@feige/admin:build: cache hit, replaying logs 39469b13c91cb00d
+@feige/admin:build: 
+@feige/admin:build: > @feige/admin@2.0.0 build C:\Users\Admin\Desktop\feige-campus\apps\admin
+@feige/admin:build: > vue-tsc -b && vite build
+@feige/admin:build: 
+@feige/mini-program:type-check: cache hit, replaying logs 6fb9a5a8f74fb177
+@feige/admin:build: [36mvite v6.4.3 [32mbuilding for production...[36m[39m
+@feige/admin:build: transforming...
+@feige/admin:build: [32m✓[39m 2003 modules transformed.
+@feige/admin:build: rendering chunks...
+@feige/admin:build: computing gzip size...
+@feige/admin:build: [2mdist/[22m[32mindex.html                        [39m[1m[2m  0.48 kB[22m[1m[22m[2m │ gzip:  0.34 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-CH6mXh4h.css         [39m[1m[2m  0.40 kB[22m[1m[22m[2m │ gzip:  0.20 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-EJ3LsITd.css         [39m[1m[2m  0.56 kB[22m[1m[22m[2m │ gzip:  0.25 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-BRgf2bqF.css         [39m[1m[2m  0.63 kB[22m[1m[22m[2m │ gzip:  0.26 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-BUtfG0Tw.css         [39m[1m[2m  0.65 kB[22m[1m[22m[2m │ gzip:  0.27 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-Bom4hWRE.css         [39m[1m[2m  0.67 kB[22m[1m[22m[2m │ gzip:  0.26 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-htXKSf5w.css         [39m[1m[2m  0.70 kB[22m[1m[22m[2m │ gzip:  0.28 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-HshTf2CR.css         [39m[1m[2m  0.71 kB[22m[1m[22m[2m │ gzip:  0.27 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-CtkJYEA5.css         [39m[1m[2m  0.72 kB[22m[1m[22m[2m │ gzip:  0.28 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-BghaUYPe.css         [39m[1m[2m  0.75 kB[22m[1m[22m[2m │ gzip:  0.28 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-CuVRyPBm.css         [39m[1m[2m  0.75 kB[22m[1m[22m[2m │ gzip:  0.28 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-C52NVcvG.css         [39m[1m[2m  0.79 kB[22m[1m[22m[2m │ gzip:  0.28 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-BAwX9Dlc.css         [39m[1m[2m  0.80 kB[22m[1m[22m[2m │ gzip:  0.30 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-CCiM88tv.css         [39m[1m[2m  0.81 kB[22m[1m[22m[2m │ gzip:  0.30 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-C76EK9ch.css         [39m[1m[2m  0.85 kB[22m[1m[22m[2m │ gzip:  0.31 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-DvH8-DGr.css         [39m[1m[2m  1.02 kB[22m[1m[22m[2m │ gzip:  0.38 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-CKhfkimk.css         [39m[1m[2m  1.06 kB[22m[1m[22m[2m │ gzip:  0.37 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/404-B1GJ5zZd.css           [39m[1m[2m  1.43 kB[22m[1m[22m[2m │ gzip:  0.56 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-GX6vzGbd.css         [39m[1m[2m  1.58 kB[22m[1m[22m[2m │ gzip:  0.56 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-DUaGoZB9.css         [39m[1m[2m  5.88 kB[22m[1m[22m[2m │ gzip:  1.16 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-gMcjMo0V.css         [39m[1m[2m 28.06 kB[22m[1m[22m[2m │ gzip:  5.28 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-CUO6RU7-.css         [39m[1m[2m377.13 kB[22m[1m[22m[2m │ gzip: 51.90 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/typescript-Bp3YSIOJ.js     [39m[1m[2m  0.03 kB[22m[1m[22m[2m │ gzip:  0.05 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/refs-D6FW0B1r.js           [39m[1m[2m  0.06 kB[22m[1m[22m[2m │ gzip:  0.08 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/validator-DAUT2slt.js      [39m[1m[2m  0.09 kB[22m[1m[22m[2m │ gzip:  0.10 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/course-CsPfFiQW.js         [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:  0.18 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/course-Dlhs0C8R.js         [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:  0.18 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/ai-evPhEr4J.js             [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:  0.19 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/ai-o4_O4cJ8.js             [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:  0.19 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/ai-Dc9OdypL.js             [39m[1m[2m  0.19 kB[22m[1m[22m[2m │ gzip:  0.15 kB[22m
+@feige/mini-program:type-check: 
+@feige/mini-program:type-check: > @feige/mini-program@2.0.0 type-check C:\Users\Admin\Desktop\feige-campus\apps\mini-program
+@feige/admin:build: [2mdist/[22m[36massets/course-BSyCLgZ6.js         [39m[1m[2m  0.19 kB[22m[1m[22m[2m │ gzip:  0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/course-BvkqYLEe.js         [39m[1m[2m  0.26 kB[22m[1m[22m[2m │ gzip:  0.23 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/ai-C_7Qzrqf.js             [39m[1m[2m  0.27 kB[22m[1m[22m[2m │ gzip:  0.25 kB[22m
+@feige/mini-program:type-check: > vue-tsc --noEmit
+@feige/mini-program:type-check: 
+@feige/admin:build: [2mdist/[22m[36massets/validation-7Srn_z-e.js     [39m[1m[2m  0.31 kB[22m[1m[22m[2m │ gzip:  0.23 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/validation-rcwKyXnK.js     [39m[1m[2m  0.31 kB[22m[1m[22m[2m │ gzip:  0.23 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/validation-BM-8qZER.js     [39m[1m[2m  0.31 kB[22m[1m[22m[2m │ gzip:  0.19 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/validation-Bw6hqDFn.js     [39m[1m[2m  0.45 kB[22m[1m[22m[2m │ gzip:  0.30 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/trade-ZrCkf8xM.js          [39m[1m[2m  0.54 kB[22m[1m[22m[2m │ gzip:  0.34 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/trade-C7anXTey.js          [39m[1m[2m  0.55 kB[22m[1m[22m[2m │ gzip:  0.43 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/trade-DHAaHb8S.js          [39m[1m[2m  0.55 kB[22m[1m[22m[2m │ gzip:  0.43 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DisDPArv.js          [39m[1m[2m  0.61 kB[22m[1m[22m[2m │ gzip:  0.38 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/trade-BfQ_0ZnV.js          [39m[1m[2m  0.63 kB[22m[1m[22m[2m │ gzip:  0.47 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/errand-ntxMxPxv.js         [39m[1m[2m  0.76 kB[22m[1m[22m[2m │ gzip:  0.37 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/errand-D5klIjyt.js         [39m[1m[2m  0.78 kB[22m[1m[22m[2m │ gzip:  0.48 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/errand-YOq3cOZ2.js         [39m[1m[2m  0.78 kB[22m[1m[22m[2m │ gzip:  0.48 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/404-BoVuw-1a.js            [39m[1m[2m  0.81 kB[22m[1m[22m[2m │ gzip:  0.55 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/vnode-BicurPoz.js          [39m[1m[2m  0.82 kB[22m[1m[22m[2m │ gzip:  0.47 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/event-CXoFoqrE.js          [39m[1m[2m  0.95 kB[22m[1m[22m[2m │ gzip:  0.58 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/errand-Ce1_X9yQ.js         [39m[1m[2m  0.96 kB[22m[1m[22m[2m │ gzip:  0.57 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-BKMQHMGe.js          [39m[1m[2m  0.97 kB[22m[1m[22m[2m │ gzip:  0.54 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/auth-CMXV4o_C.js           [39m[1m[2m  0.98 kB[22m[1m[22m[2m │ gzip:  0.42 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/debounce-yFPT71lm.js       [39m[1m[2m  1.06 kB[22m[1m[22m[2m │ gzip:  0.57 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CyVs2Q4V.js          [39m[1m[2m  1.11 kB[22m[1m[22m[2m │ gzip:  0.57 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/user-CnqCBkt7.js           [39m[1m[2m  1.35 kB[22m[1m[22m[2m │ gzip:  0.83 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/user-BJjNV9E-.js           [39m[1m[2m  1.36 kB[22m[1m[22m[2m │ gzip:  0.83 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/user-DsQkO835.js           [39m[1m[2m  1.38 kB[22m[1m[22m[2m │ gzip:  0.64 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/content-Cj9NGBFa.js        [39m[1m[2m  1.57 kB[22m[1m[22m[2m │ gzip:  0.70 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/content-BQXYLax3.js        [39m[1m[2m  1.62 kB[22m[1m[22m[2m │ gzip:  0.92 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/content-oYwG-sNy.js        [39m[1m[2m  1.62 kB[22m[1m[22m[2m │ gzip:  0.92 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/user-UrRZaPMj.js           [39m[1m[2m  1.66 kB[22m[1m[22m[2m │ gzip:  0.92 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/useCursorList-D_SL_hFm.js  [39m[1m[2m  1.74 kB[22m[1m[22m[2m │ gzip:  0.90 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/content-Dfc6pVql.js        [39m[1m[2m  1.90 kB[22m[1m[22m[2m │ gzip:  1.02 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CUCVjJ9e.js          [39m[1m[2m  2.02 kB[22m[1m[22m[2m │ gzip:  0.93 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-Dw1Y4LM-.js          [39m[1m[2m  2.04 kB[22m[1m[22m[2m │ gzip:  0.97 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-B_DaKA5D.js          [39m[1m[2m  2.07 kB[22m[1m[22m[2m │ gzip:  1.04 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/errors-DlPfSEW0.js         [39m[1m[2m  2.59 kB[22m[1m[22m[2m │ gzip:  1.49 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/scroll-BWMoB7dd.js         [39m[1m[2m  2.84 kB[22m[1m[22m[2m │ gzip:  1.37 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/payment-DiFw2S2c.js        [39m[1m[2m  2.84 kB[22m[1m[22m[2m │ gzip:  1.47 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/payment-C8aEom_r.js        [39m[1m[2m  2.84 kB[22m[1m[22m[2m │ gzip:  1.47 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/social-HUbW73fE.js         [39m[1m[2m  2.90 kB[22m[1m[22m[2m │ gzip:  1.18 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/social-BPBchiI6.js         [39m[1m[2m  2.91 kB[22m[1m[22m[2m │ gzip:  1.50 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/social-DwdpEf7w.js         [39m[1m[2m  2.91 kB[22m[1m[22m[2m │ gzip:  1.51 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/payment-DYQyVMys.js        [39m[1m[2m  2.93 kB[22m[1m[22m[2m │ gzip:  1.20 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CJWf-qw_.js          [39m[1m[2m  3.07 kB[22m[1m[22m[2m │ gzip:  1.43 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/social-Ce30ROJ-.js         [39m[1m[2m  3.22 kB[22m[1m[22m[2m │ gzip:  1.61 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/payment-BtAw0W8y.js        [39m[1m[2m  3.55 kB[22m[1m[22m[2m │ gzip:  1.63 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CjARTSrB.js          [39m[1m[2m  4.50 kB[22m[1m[22m[2m │ gzip:  1.63 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CuDXb2b8.js          [39m[1m[2m  4.84 kB[22m[1m[22m[2m │ gzip:  1.91 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-Dsr6HsNd.js          [39m[1m[2m  4.96 kB[22m[1m[22m[2m │ gzip:  1.94 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-BP-0VOxt.js          [39m[1m[2m  5.20 kB[22m[1m[22m[2m │ gzip:  1.80 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-B89xKYFB.js          [39m[1m[2m  5.57 kB[22m[1m[22m[2m │ gzip:  2.28 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CBXLHPi6.js          [39m[1m[2m  5.72 kB[22m[1m[22m[2m │ gzip:  2.05 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/format-BKIgJfQh.js         [39m[1m[2m  5.89 kB[22m[1m[22m[2m │ gzip:  2.48 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-tcaG1epZ.js          [39m[1m[2m  6.19 kB[22m[1m[22m[2m │ gzip:  2.59 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/admin-DZDqxIhR.js          [39m[1m[2m  6.27 kB[22m[1m[22m[2m │ gzip:  2.34 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CAdYUNH3.js          [39m[1m[2m  6.55 kB[22m[1m[22m[2m │ gzip:  2.25 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CEupnGsH.js          [39m[1m[2m  6.63 kB[22m[1m[22m[2m │ gzip:  2.63 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DuOZcqRI.js          [39m[1m[2m  6.73 kB[22m[1m[22m[2m │ gzip:  2.44 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/capability-l1bJcYvD.js     [39m[1m[2m  7.32 kB[22m[1m[22m[2m │ gzip:  3.45 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-Bx6brUMD.js          [39m[1m[2m  7.46 kB[22m[1m[22m[2m │ gzip:  2.98 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-1FNBjYzY.js          [39m[1m[2m  7.57 kB[22m[1m[22m[2m │ gzip:  2.84 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-BgnpkNgg.js          [39m[1m[2m  7.66 kB[22m[1m[22m[2m │ gzip:  2.74 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-WCUP7tCi.js          [39m[1m[2m  7.70 kB[22m[1m[22m[2m │ gzip:  3.34 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-BC3yf9lC.js          [39m[1m[2m  7.86 kB[22m[1m[22m[2m │ gzip:  2.73 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CuwaEFhK.js          [39m[1m[2m  7.92 kB[22m[1m[22m[2m │ gzip:  3.24 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DRft1tTg.js          [39m[1m[2m  8.10 kB[22m[1m[22m[2m │ gzip:  3.15 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DSxNXYf7.js          [39m[1m[2m  8.30 kB[22m[1m[22m[2m │ gzip:  2.99 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-BBuseMR7.js          [39m[1m[2m  9.00 kB[22m[1m[22m[2m │ gzip:  3.47 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-BD1w6CaA.js          [39m[1m[2m  9.06 kB[22m[1m[22m[2m │ gzip:  3.55 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-b-WjDmbT.js          [39m[1m[2m  9.31 kB[22m[1m[22m[2m │ gzip:  3.22 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-taIpvKXL.js          [39m[1m[2m  9.70 kB[22m[1m[22m[2m │ gzip:  3.70 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-Dzvyqlsx.js          [39m[1m[2m 10.51 kB[22m[1m[22m[2m │ gzip:  3.87 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-guK_pvuv.js          [39m[1m[2m 10.54 kB[22m[1m[22m[2m │ gzip:  4.22 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DrIz_2LD.js          [39m[1m[2m 10.77 kB[22m[1m[22m[2m │ gzip:  3.20 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-0bnrkPuK.js          [39m[1m[2m 11.69 kB[22m[1m[22m[2m │ gzip:  4.33 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DMzvTTkl.js          [39m[1m[2m 13.18 kB[22m[1m[22m[2m │ gzip:  4.34 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-C53hi5pR.js          [39m[1m[2m 13.44 kB[22m[1m[22m[2m │ gzip:  4.89 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/client-BE44mGFY.js         [39m[1m[2m 14.50 kB[22m[1m[22m[2m │ gzip:  6.15 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CqJAkWH9.js          [39m[1m[2m 14.86 kB[22m[1m[22m[2m │ gzip:  5.43 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-OBqYztWh.js          [39m[1m[2m 15.13 kB[22m[1m[22m[2m │ gzip:  5.38 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CraYYwsB.js          [39m[1m[2m 20.49 kB[22m[1m[22m[2m │ gzip:  7.11 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-jE1hOzlq.js          [39m[1m[2m 24.12 kB[22m[1m[22m[2m │ gzip:  8.73 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-BVNJ-bS6.js          [39m[1m[2m 27.75 kB[22m[1m[22m[2m │ gzip:  9.69 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DLXiHTdh.js          [39m[1m[2m 31.70 kB[22m[1m[22m[2m │ gzip: 10.75 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/admin-jePz_gWg.js          [39m[1m[2m 31.91 kB[22m[1m[22m[2m │ gzip: 13.02 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/admin-BwZoUx5T.js          [39m[1m[2m 35.99 kB[22m[1m[22m[2m │ gzip: 14.57 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/admin-C1uXhmaF.js          [39m[1m[2m 37.10 kB[22m[1m[22m[2m │ gzip: 12.85 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/admin-D2tKTpDY.js          [39m[1m[2m 39.56 kB[22m[1m[22m[2m │ gzip: 13.77 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CdD5oqdx.js          [39m[1m[2m 52.82 kB[22m[1m[22m[2m │ gzip: 18.77 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CQSwyDRJ.js          [39m[1m[2m 52.93 kB[22m[1m[22m[2m │ gzip: 18.37 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CGjeH1AB.js          [39m[1m[2m 55.54 kB[22m[1m[22m[2m │ gzip: 17.67 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-BKKWUs4s.js          [39m[1m[2m 80.61 kB[22m[1m[22m[2m │ gzip: 27.89 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-ieq7ewil.js          [39m[1m[2m 84.12 kB[22m[1m[22m[2m │ gzip: 23.85 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DhaSkVmF.js          [39m[1m[2m113.88 kB[22m[1m[22m[2m │ gzip: 39.13 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/vendor-Bw2gRmWG.js         [39m[1m[2m135.42 kB[22m[1m[22m[2m │ gzip: 52.66 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-D_-LwPDT.js          [39m[1m[2m179.99 kB[22m[1m[22m[2m │ gzip: 57.73 kB[22m
+@feige/admin:build: [32m✓ built in 3.92s[39m
+@feige/admin:type-check: cache hit, replaying logs 8be876690824a4a2
+@feige/admin:type-check: 
+@feige/admin:type-check: > @feige/admin@2.0.0 type-check C:\Users\Admin\Desktop\feige-campus\apps\admin
+@feige/admin:type-check: > vue-tsc --noEmit
+@feige/admin:type-check: 
+
+ Tasks:    11 successful, 11 total
+Cached:    11 cached, 11 total
+  Time:    622ms >>> FULL TURBO
+
