@@ -36,3 +36,5 @@ export type { components, operations, paths } from '../generated/typescript/sche
 export * from './lowcode/page-schema-v3'
 export * from './lowcode/component-registry'
 export * from './lowcode/templates'
+export * from './lowcode/data-source-registry'
+export * from './lowcode/route-registry'

@@ -8,7 +8,9 @@
  */
 import type { components } from '../../generated/typescript/schema'
 import { checkSchemaAgainstRegistry } from './component-registry'
+import { validateSchemaDataSources } from './data-source-registry'
 import { validateLowcodePageSchema, type LowcodeSchemaIssue } from './page-schema-v3'
+import { validateSchemaRoutes } from './route-registry'
 
 type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
 
@@ -276,8 +278,8 @@ const PRODUCT_DETAIL_SCHEMA: LowcodePageSchemaV3 = {
     { id: 'share-product', actionType: 'share', config: { title: '校园好物' } },
   ],
   dataBindings: [
-    { sourceId: 'ds-product-summary', targetNodeId: 'product-gallery-node', fieldMapping: [{ from: 'images', to: 'props.images' }] },
-    { sourceId: 'ds-product-summary', targetNodeId: 'product-info-node', fieldMapping: [{ from: 'title', to: 'props.title' }, { from: 'sellingPoints', to: 'props.sellingPoints' }] },
+    { sourceId: 'ds-product-summary', targetNodeId: 'product-gallery-node', fieldMapping: [{ from: 'mediaIds', to: 'props.images' }] },
+    { sourceId: 'ds-product-summary', targetNodeId: 'product-info-node', fieldMapping: [{ from: 'title', to: 'props.title' }] },
     { sourceId: 'ds-product-list', targetNodeId: 'recommend-list', fieldMapping: [{ from: 'items', to: 'props.items' }] },
   ],
   compatibility: { minSupportedVersion: '1.0.0', supportedTargets: ['h5', 'mini-program'], maxNodes: 300, maxSchemaBytes: 262144 },
@@ -331,7 +333,7 @@ export function instantiateTemplate(templateKey: string, overrides: LowcodeTempl
   return schema
 }
 
-/** 模板集自检：每个模板都必须过 Schema 校验与注册表交叉校验（测试与 CI 使用）。 */
+/** 模板集自检：Schema 形状 + 组件注册表 + 数据源白名单 + 路由安全四重校验（测试与 CI 使用）。 */
 export function validateLowcodeTemplates(): Record<string, LowcodeSchemaIssue[]> {
   const report: Record<string, LowcodeSchemaIssue[]> = {}
   for (const template of LOWCODE_TEMPLATES) {
@@ -340,6 +342,8 @@ export function validateLowcodeTemplates(): Record<string, LowcodeSchemaIssue[]>
     if (!schemaResult.ok) issues.push(...schemaResult.issues)
     const { blocking } = checkSchemaAgainstRegistry(template.schema)
     issues.push(...blocking)
+    issues.push(...validateSchemaDataSources(template.schema))
+    issues.push(...validateSchemaRoutes(template.schema))
     report[template.templateKey] = issues
   }
   return report
