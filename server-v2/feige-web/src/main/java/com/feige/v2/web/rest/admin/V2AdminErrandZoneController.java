@@ -108,7 +108,7 @@ public class V2AdminErrandZoneController {
 
     /** 契约 {@code ErrandCampusZoneRow}：标识为原始标量，serviceable 布尔、分钟整数（无枚举格）。 */
     public record ErrandZoneRow(UUID id, UUID campusId, String name, int openMinute, int closeMinute,
-                                      boolean serviceable, UUID createdBy, String tenantId, Instant createdAt,
+                                      boolean serviceable, UUID createdBy, Instant createdAt,
                                       Instant updatedAt, long version) {
     }
 
@@ -116,8 +116,7 @@ public class V2AdminErrandZoneController {
 
     private static ErrandZoneRow rowOf(ZoneRow row) {
         return new ErrandZoneRow(row.id().uuid(), row.campusId().uuid(), row.name(), row.openMinute(),
-                row.closeMinute(), row.serviceable(), row.createdBy().uuid(),
-                com.feige.v2.web.rest.V2Wire.tenant(row.tenantId()), row.createdAt(), row.updatedAt(),
+                row.closeMinute(), row.serviceable(), row.createdBy().uuid(), row.createdAt(), row.updatedAt(),
                 row.rowVersion());
     }
 
