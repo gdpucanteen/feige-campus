@@ -78,4 +78,33 @@ public interface ErrandOrderRepository {
 
     /** 结算命令已生成但未收到回执、或回执丢失的恢复扫描。 */
     CursorPage<ErrandOrder> findAwaitingSettlementBefore(Instant requestedBefore, String cursor, int limit);
+
+    /**
+     * 后台工作台的跑腿订单筛选列表（{@code GET /api/v2/admin/errand/orders}）：租户谓词必进 SQL，
+     * 其余筛选条件由 {@link AdminFilter} 携带（{@code null}/不勾选即不参与谓词），按 ID 升序游标翻页。
+     *
+     * <p>{@code pendingConfirmation} 的语义是"待确认且 24 小时内到期"
+     * （{@code state = DELIVERED_AWAITING_CONFIRMATION AND auto_complete_deadline_at <= now+24h}），
+     * {@code now} 由调用方从服务端时钟取，避免实现内嵌时钟让测试与重放不可复现。
+     */
+    CursorPage<ErrandOrder> findAdminPage(long tenantId, AdminFilter filter, String cursor, int limit);
+
+    /**
+     * 后台救援队列（{@code GET /api/v2/admin/errand/rescue-queue}）：本校
+     * {@code auto_completion_block_reason != 'NONE'} 的订单，按自动完结截止时间升序（NULL 最后）
+     * ——越早到期的越先被人工处理。游标是"（截止时刻, ID）"复合键的 keyset（本页最后一条的位置），
+     * 不用纯 ID 游标：那会与截止时间排序错位，翻页静默漏单——救援队列漏单等于漏掉一单卡死的资金。
+     */
+    CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason, String cursor, int limit);
+
+    /**
+     * 后台列表筛选条件；每个字符串字段取领域词表的 {@code name()}，{@code null} 即不参与谓词。
+     * 租户谓词不在这里——它是方法的必传参数，永远进 {@code WHERE}。
+     *
+     * @param pendingConfirmation true 时只取 24 小时内到期自动完结的待确认单；false/null 不筛选
+     * @param now                 服务端当前时刻（{@code pendingConfirmation} 的"24 小时内"基准）
+     */
+    record AdminFilter(String state, String completionMethod, String blockReason, String riskLevel,
+                       Boolean disputeOpen, Boolean pendingConfirmation, Instant now) {
+    }
 }

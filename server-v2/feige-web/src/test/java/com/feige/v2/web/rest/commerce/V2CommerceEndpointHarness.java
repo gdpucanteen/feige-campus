@@ -212,6 +212,13 @@ final class V2CommerceEndpointHarness {
     /** 跑腿订单替身：{@code earning} 为 null 表示"未固化骑手收益"（未完成）。 */
     static ErrandOrder errandOrder(ErrandOrderState orderState, PublicId publisherId, PublicId riderId,
                                    Instant acceptedAt) {
+        // contact-events 一类动作会把订单快照写进 StateMove 审计（StateAxes），替身一并喂上，
+        // 免得交付层测试里拿 null 聚合类型撞出 VALIDATION_FAILED。
+        java.util.Map<String, String> axes = new java.util.LinkedHashMap<>();
+        axes.put(com.feige.v2.commerce.domain.support.StateAxes.AXIS_ORDER, orderState.name());
+        axes.put(com.feige.v2.commerce.domain.support.StateAxes.AXIS_PAYMENT, PaymentState.PAID.name());
+        axes.put(com.feige.v2.commerce.domain.support.StateAxes.AXIS_SETTLEMENT,
+                SettlementState.NOT_SETTLED.name());
         return facts(ErrandOrder.class, factsOf("orderId", ORDER,
                 "tenantId", TENANT_A,
                 "publisherId", publisherId,
@@ -219,6 +226,9 @@ final class V2CommerceEndpointHarness {
                 "orderState", orderState,
                 "paymentState", PaymentState.PAID,
                 "settlementState", SettlementState.NOT_SETTLED,
+                "aggregateType", ErrandOrder.AGGREGATE_TYPE,
+                "aggregateId", ORDER,
+                "axes", axes,
                 "fee", FEE,
                 "riderEarning", null,
                 "pickUpPoint", "一号宿舍楼",

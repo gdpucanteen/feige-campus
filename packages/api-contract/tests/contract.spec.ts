@@ -111,6 +111,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/errand/orders/{id}/pickup': ['post'],
   '/api/v2/errand/orders/{id}/deliver': ['post'],
   '/api/v2/errand/orders/{id}/receipt-code': ['post'],
+  // 2026-09-29 跑腿 V4 第二批：联系方式视图与事件留痕、阶段证据清单、收货码重签
+  //（regenerate 是「V4 动作均带请求体」的唯一显式无请求体例外，见 x-interpretation-notes）
+  '/api/v2/errand/orders/{id}/contact': ['get'],
+  '/api/v2/errand/orders/{id}/contact-events': ['post'],
+  '/api/v2/errand/orders/{id}/evidence': ['get'],
+  '/api/v2/errand/orders/{id}/receipt-code/regenerate': ['post'],
   '/api/v2/errand/orders/{id}/dispute': ['post'],
   '/api/v2/errand/orders/{id}/cancel': ['post'],
   '/api/v2/errand/riders/me': ['get', 'put'],
@@ -136,6 +142,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/contents': ['get', 'post'],
   '/api/v2/admin/users': ['get', 'post'],
   '/api/v2/admin/orders': ['get', 'post'],
+  // 2026-09-29 跑腿 V4 第二批：管理端救援/争议台（队列、详情、收货码重置、敏感联系方式查看）
+  '/api/v2/admin/errand/orders': ['get'],
+  '/api/v2/admin/errand/orders/{id}': ['get'],
+  '/api/v2/admin/errand/orders/{id}/receipt-code/reset': ['post'],
+  '/api/v2/admin/errand/orders/{id}/contact': ['post'],
+  '/api/v2/admin/errand/rescue-queue': ['get'],
   '/api/v2/admin/boards': ['get', 'post'],
   '/api/v2/admin/announcements': ['get', 'post'],
   '/api/v2/admin/pages': ['get', 'post'],
@@ -165,7 +177,9 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 /** 游标分页集合的数量（附录B 路由表中所有返回集合的读取口）。 */
 // 2026-09-29：+2 接单广场（GET /errand/orders/open）+ 收藏夹条目（GET /favorites/folders/{id}/items）
 // 2026-09-29 二手/跑腿 V4 批次：+1 我的发布列表（GET /secondhand/listings/mine）= 37
-const EXPECTED_LIST_OPERATIONS = 37
+// 2026-09-29 跑腿 V4 第二批：+2 管理端队列（GET /admin/errand/orders、GET /admin/errand/rescue-queue）= 39
+// 注意：GET /errand/orders/{id}/evidence 是按单聚合的有界清单（ErrandEvidenceListResponse），不翻页，不计入此分母。
+const EXPECTED_LIST_OPERATIONS = 39
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /**
@@ -189,6 +203,13 @@ const UUID_V7_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}
 const ERROR_ENVELOPE_FIELDS = ['code', 'details', 'httpStatus', 'message', 'number', 'retryable', 'traceId']
 /** 供应商历史报文豁免 RFC3339 规则（原样接收，适配器负责转换）。 */
 const LEGACY_PROVIDER_SCHEMAS = /CallbackPayload|ProviderCallbackAck/
+/**
+ * 非游标的「有界清单」信封（封闭清单，名字是 allObjectSchemas 的组件全路径）：
+ * 按单个订单聚合返回，条数天然有限、不翻页。2026-09-29 跑腿 V4 第二批：
+ * ErrandEvidenceListResponse（按单聚合的阶段证据，参与方仅合格证据、管理员全量）。
+ * 新成员必须先论证"为什么不翻页"，并在 openapi.yaml 的 schema description 里写明同因。
+ */
+const BOUNDED_ITEM_LIST_SCHEMAS = ['components/schemas/ErrandEvidenceListResponse']
 
 // ==================== 小工具 ====================
 
@@ -363,7 +384,9 @@ describe('V2 路由表', () => {
     // （POST /secondhand/listings/{id}/remove）、买家取消未支付订单（POST /secondhand/orders/{id}/cancel）。
     // 2026-09-29 跑腿 V4：+4 详情（GET /errand/orders/{id}）与 location/receipt-code/dispute，
     // -1 /errand/orders/{id}/complete（被 /receipt-code 取代），共 133 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(133)
+    // 2026-09-29 跑腿 V4 第二批：+9 联系方式视图/事件留痕/证据清单/收货码重签（4 条公开）
+    // 与管理端队列/详情/收货码重置/敏感联系方式查看/救援队列（5 条 admin），共 142 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(142)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -451,11 +474,19 @@ describe('游标分页协议', () => {
     }
   })
 
-  it('任何带 items 属性的 schema 都是游标分页信封', () => {
+  it('任何带 items 属性的 schema 都是游标分页信封（有界清单例外须封闭登记）', () => {
     for (const { schema, name } of allObjectSchemas()) {
       const props = propertiesOf(schema)
       if (!('items' in props)) continue
+      if (BOUNDED_ITEM_LIST_SCHEMAS.includes(name)) continue
       expect(Object.keys(props), `${name} 是列表信封但缺游标字段`).toEqual(expect.arrayContaining(['items', 'nextCursor', 'hasMore']))
+    }
+    // 反向断言：清单里的每一项必须真的还是"无游标的有界清单"——一旦改成游标分页信封，例外就该删掉。
+    for (const name of BOUNDED_ITEM_LIST_SCHEMAS) {
+      const bareName = name.replace(/^components\/schemas\//, '')
+      const schema = deref({ $ref: `#/components/schemas/${bareName}` }) as Json
+      expect(isObject(schema), `${name} 不在契约里，例外登记指向了不存在的 schema`).toBe(true)
+      expect(propertiesOf(schema), `${name} 已改成游标分页信封，这条封闭例外该删掉`).not.toHaveProperty('nextCursor')
     }
   })
 })
@@ -471,7 +502,9 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-09-29：+2 页面草稿（PageDraftCreateRequest / PageDraftAppendRequest）
     // 2026-09-29 跑腿 V4：+4 接单携带定位同意、定位上报、收货码、异议
     //（原无请求体的 /errand/orders/{id}/complete 已随 /receipt-code 取代而删除）
-    expect(requestBodies.length).toBe(61)
+    // 2026-09-29 跑腿 V4 第二批：+3 联系方式事件、管理端收货码重置、管理端敏感联系方式查看
+    //（regenerate 是无请求体的显式例外，不计入此分母）
+    expect(requestBodies.length).toBe(64)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -590,7 +623,9 @@ describe('写操作幂等键', () => {
     // 2026-09-29：+4 支付意图、认证材料重签、页面草稿新建与追加
     // 2026-09-29 二手批次：+2 卖家下架、买家取消未支付订单。
     // 2026-09-29 跑腿 V4：+3 location/receipt-code/dispute，-1 /errand/orders/{id}/complete
-    expect(TABLE_WRITE_COUNT).toBe(74)
+    // 2026-09-29 跑腿 V4 第二批：+4 contact-events、receipt-code/regenerate（无请求体）、
+    // admin receipt-code/reset、admin contact 敏感查看
+    expect(TABLE_WRITE_COUNT).toBe(78)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -785,7 +820,8 @@ describe('客户端版本与安全面', () => {
     expect(adminOps).toBe(TABLE_ADMIN_COUNT)
     // 2026-09-23：新增 GET /api/v2/admin/exports/{jobId}（导出取件，adminGetExport）
     // 2026-09-29：+3 页面草稿（POST /admin/pages/drafts、GET+PUT /admin/pages/{pageId}/drafts）
-    expect(TABLE_ADMIN_COUNT).toBe(33)
+    // 2026-09-29 跑腿 V4 第二批：+5 /admin/errand/**（队列、详情、收货码重置、敏感联系方式查看、救援队列）
+    expect(TABLE_ADMIN_COUNT).toBe(38)
   })
 })
 

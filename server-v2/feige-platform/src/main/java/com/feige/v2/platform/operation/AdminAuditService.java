@@ -160,7 +160,11 @@ public final class AdminAuditService {
         /** 新建板块 */
         BOARD_CREATE(false),
         /** 新建活动 */
-        ACTIVITY_CREATE(false);
+        ACTIVITY_CREATE(false),
+        /** 管理员敏感查看跑腿订单联系方式（真实手机号；理由必填，响应不含收货码） */
+        ERRAND_CONTACT_VIEW(false),
+        /** 管理员重置跑腿收货码（旧码作废，新明文只经发布者端点可见） */
+        RECEIPT_CODE_RESET(true);
 
         private final boolean requiresApproval;
 

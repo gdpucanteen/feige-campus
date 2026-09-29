@@ -82,6 +82,10 @@ public class ErrandApplicationService {
     static final String ACTION_AUTO_COMPLETE = "errand.auto-complete";
     static final String ACTION_RISK_MARK = "errand.risk-mark";
 
+    /** 争议明细的 kind 词表（与 {@code errand_dispute.kind} 列同源）。 */
+    static final String DISPUTE_KIND_AWAITING_CONFIRMATION = "AWAITING_CONFIRMATION";
+    static final String DISPUTE_KIND_POST_SALE = "POST_SALE";
+
     private static final int MAX_SCAN_LIMIT = 200;
 
     private final ErrandOrderRepository orders;
@@ -875,6 +879,64 @@ public class ErrandApplicationService {
                 "只有订单参与方可以读取该订单");
         return order;
     }
+
+    // ------------------------------------------------------------------ 后台工作台（V4 读用例）
+
+    /**
+     * 后台跑腿订单筛选列表：租户谓词由仓储兑现（平台管理员也不跨校——本轮口径）；词表外的
+     * 取值由交付层先拒，这里只透传。读用例不进事务。
+     */
+    public CursorPage<ErrandOrder> adminPage(long tenantId, AdminListFilter filter, String cursor, int limit) {
+        Objects.requireNonNull(filter, "filter");
+        return orders.findAdminPage(tenantId, filter.toPort(), cursor, ListErrands.pageSize(limit));
+    }
+
+    /** 后台救援队列：本校被阻断自动完结的订单，按自动完结截止升序（NULL 最后）。 */
+    public CursorPage<ErrandOrder> rescueQueue(long tenantId, String blockReason, String cursor, int limit) {
+        return orders.findRescueQueue(tenantId, blockReason, cursor, ListErrands.pageSize(limit));
+    }
+
+    /** 后台单单详情的行事实：租户谓词下读取，不存在与别校的订单一律 RESOURCE_NOT_FOUND。 */
+    public ErrandOrder orderForAdmin(long tenantId, PublicId orderId) {
+        return load(tenantId, orderId);
+    }
+
+    /** 争议明细：两个 kind 里取存在的那个；无明细行回 empty（交付层按订单镜像 NONE 下发）。 */
+    public Optional<AdminDisputeDetail> adminDispute(long tenantId, PublicId orderId) {
+        return disputes.findDetail(tenantId, orderId, DISPUTE_KIND_AWAITING_CONFIRMATION)
+                .or(() -> disputes.findDetail(tenantId, orderId, DISPUTE_KIND_POST_SALE))
+                .map(detail -> new AdminDisputeDetail(detail.kind(), detail.dispute(), detail.resolvedBy()));
+    }
+
+    /** 手机号展示窗口事实（可见截止与隐藏原因），无窗口行回 empty。 */
+    public Optional<PhoneWindowView> phoneWindow(long tenantId, PublicId orderId) {
+        return phoneWindows.find(tenantId, orderId)
+                .map(window -> new PhoneWindowView(window.visibleUntil(), window.hiddenReason()));
+    }
+
+    /** 收货码计数事实：哈希/盐版本/展示密文在投影上不存在，交付层想泄漏也拿不到。 */
+    public Optional<ErrandReceiptCodeService.ReceiptStatus> receiptStatus(long tenantId, PublicId orderId) {
+        return receiptCodes.statusForAdmin(tenantId, orderId);
+    }
+
+    /** 后台筛选条件（词表 {@code name()}，{@code null} 即不参与谓词）。 */
+    public record AdminListFilter(String state, String completionMethod, String blockReason, String riskLevel,
+                                  Boolean disputeOpen, Boolean pendingConfirmation, Instant now) {
+
+        private ErrandOrderRepository.AdminFilter toPort() {
+            return new ErrandOrderRepository.AdminFilter(state, completionMethod, blockReason, riskLevel,
+                    disputeOpen, pendingConfirmation, now);
+        }
+    }
+
+    /** 争议明细投影：{@code kind} 是 AWAITING_CONFIRMATION/POST_SALE 词表值。 */
+    public record AdminDisputeDetail(String kind, ErrandOrder.Dispute dispute, PublicId resolvedBy) {
+    }
+
+    /** 手机号窗口投影。 */
+    public record PhoneWindowView(Instant visibleUntil, String hiddenReason) {
+    }
+
 
     /** {@code GET /errand/orders}：我发布的 / 我接的（V4 状态为单值词表，支持服务端过滤）。 */
     public CursorPage<ErrandOrder> listMine(ActiveTenant actor, ListErrands query) {

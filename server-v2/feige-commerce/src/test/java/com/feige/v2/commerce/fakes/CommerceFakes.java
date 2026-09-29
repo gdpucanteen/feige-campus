@@ -466,6 +466,87 @@ public final class CommerceFakes {
                     .toList(), ErrandOrder::orderId, cursor, pageSize);
         }
 
+        /** 与 jOOQ 侧同谓词：租户 + 各筛选条件"给了才比"，按 ID 升序游标翻页。 */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findAdminPage(long tenantId, AdminFilter filter,
+                                                                  String cursor, int limit) {
+            java.util.Objects.requireNonNull(filter, "filter");
+            List<ErrandOrder> matched = store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> filter.state() == null || filter.state().equals(order.orderState().name()))
+                    .filter(order -> filter.completionMethod() == null || order.completion() != null
+                            && filter.completionMethod().equals(order.completion().method().name()))
+                    .filter(order -> filter.blockReason() == null
+                            || filter.blockReason().equals(order.blockReason().name()))
+                    .filter(order -> filter.riskLevel() == null
+                            || filter.riskLevel().equals(order.riskLevel().name()))
+                    .filter(order -> !Boolean.TRUE.equals(filter.disputeOpen())
+                            || "OPEN".equals(order.dispute().status().name()))
+                    .filter(order -> !Boolean.TRUE.equals(filter.pendingConfirmation())
+                            || (order.orderState() == ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION
+                            && order.autoCompleteDeadlineAt() != null && filter.now() != null
+                            && !order.autoCompleteDeadlineAt()
+                            .isAfter(filter.now().plus(java.time.Duration.ofHours(24)))))
+                    .toList();
+            return page(matched, ErrandOrder::orderId, cursor, limit);
+        }
+
+        /**
+         * 与 jOOQ 侧同谓词与同游标语义：阻断单按截止时间升序（NULL 最后），游标是
+         * {@code <deadlineEpochMillis>|<id>}（无截止为 {@code n|<id>}）的复合 keyset。
+         */
+        @Override
+        public synchronized CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason,
+                                                                    String cursor, int limit) {
+            List<ErrandOrder> blocked = store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .filter(order -> order.blockReason() != null && !"NONE".equals(order.blockReason().name()))
+                    .filter(order -> blockReason == null || blockReason.equals(order.blockReason().name()))
+                    .sorted(Comparator
+                            .comparing(ErrandOrder::autoCompleteDeadlineAt,
+                                    Comparator.nullsLast(Comparator.naturalOrder()))
+                            .thenComparing(ErrandOrder::orderId, BY_ID))
+                    .toList();
+            List<ErrandOrder> afterCursor = cursor == null || cursor.isBlank() ? blocked : blocked.stream()
+                    .filter(order -> afterRescueCursor(order, cursor))
+                    .toList();
+            boolean hasMore = afterCursor.size() > limit;
+            List<ErrandOrder> items = afterCursor.subList(0, Math.min(limit, afterCursor.size()));
+            return CursorPage.of(items, hasMore && !items.isEmpty() ? rescueCursorOf(items.get(items.size() - 1))
+                    : null);
+        }
+
+        private static boolean afterRescueCursor(ErrandOrder order, String cursor) {
+            int separator = cursor.indexOf('|');
+            if (separator <= 0) {
+                throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
+            }
+            String deadlinePart = cursor.substring(0, separator);
+            PublicId cursorId;
+            try {
+                cursorId = PublicId.parse(cursor.substring(separator + 1));
+            } catch (IllegalArgumentException malformed) {
+                throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
+            }
+            java.time.Instant cursorDeadline = "n".equals(deadlinePart) ? null
+                    : java.time.Instant.ofEpochMilli(Long.parseLong(deadlinePart));
+            java.time.Instant deadline = order.autoCompleteDeadlineAt();
+            if (cursorDeadline == null) {
+                return deadline == null && PublicId.compare(order.orderId(), cursorId) > 0;
+            }
+            if (deadline == null) {
+                return true;
+            }
+            int byDeadline = deadline.compareTo(cursorDeadline);
+            return byDeadline > 0 || (byDeadline == 0 && PublicId.compare(order.orderId(), cursorId) > 0);
+        }
+
+        private static String rescueCursorOf(ErrandOrder order) {
+            return (order.autoCompleteDeadlineAt() == null ? "n"
+                    : String.valueOf(order.autoCompleteDeadlineAt().toEpochMilli()))
+                    + "|" + order.orderId().value();
+        }
+
         public synchronized List<ErrandOrder> all() {
             return store.values().stream().sorted(Comparator.comparing(ErrandOrder::orderId, BY_ID)).toList();
         }

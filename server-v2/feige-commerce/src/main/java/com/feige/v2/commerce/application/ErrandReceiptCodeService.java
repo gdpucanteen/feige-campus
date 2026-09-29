@@ -184,6 +184,20 @@ public class ErrandReceiptCodeService {
         });
     }
 
+    /**
+     * 后台详情的收货码计数投影：只有尝试计数、上限、锁定时刻与重置次数——哈希、盐版本与展示密文
+     * 在该返回类型上不存在，交付层想泄漏也拿不到。
+     */
+    public Optional<ReceiptStatus> statusForAdmin(long tenantId, PublicId orderId) {
+        return codes.find(tenantId, orderId)
+                .map(code -> new ReceiptStatus(code.attempts(), code.maxAttempts(), code.lockedUntil(),
+                        code.resetCount()));
+    }
+
+    /** 收货码状态投影（不含任何机密材料）。 */
+    public record ReceiptStatus(int attempts, int maxAttempts, Instant lockedUntil, int resetCount) {
+    }
+
     // ------------------------------------------------------------------ 私有
 
     /** 展示密文加密入口（由基础设施注入的 AAD 规则在这里收口，保证与服务端解密一致）。 */

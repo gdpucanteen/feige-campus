@@ -301,6 +301,17 @@ public class V2CommerceConfiguration {
         return services.receiptCodes();
     }
 
+    /**
+     * 联系方式窗口服务不进 {@code compose}（二手链不需要它），直接从端口构造：
+     * 与 {@code commerceErrandOrderRepository}/{@code commerceContactDirectory} 同一批单例端口，
+     * 避免出现第二套仓储实例。
+     */
+    @Bean
+    com.feige.v2.commerce.application.ErrandContactService errandContactService(
+            ErrandOrderRepository errandOrders, ContactDirectoryPort contactDirectory, TimeProvider time) {
+        return new com.feige.v2.commerce.application.ErrandContactService(errandOrders, contactDirectory, time);
+    }
+
     @Bean
     SecondhandListingApplicationService secondhandListingApplicationService(
             CommerceConfiguration.CommerceServices services) {

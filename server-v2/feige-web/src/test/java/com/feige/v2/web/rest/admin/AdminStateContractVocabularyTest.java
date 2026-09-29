@@ -154,8 +154,15 @@ class AdminStateContractVocabularyTest {
         }
         // 豁免不能是死的：审计那条路由若哪天不再带 state 参数，这条豁免就得跟着删
         assertThat(routeToEnum).as("豁免名单里的路由必须真的还带 state 参数").containsKey(AUDIT_STATE_ROUTE);
+        // 契约允许多条管理端路由共用同一个 subject 词表（V4 起 /admin/orders 与 /admin/errand/orders
+        // 的 state 都指向 AdminOrderState 联合词表——专项队列不另造第二套词汇）。所以两侧的对账
+        // 都是"集合"对"集合"：契约里每条 state 筛选必须落在已登记 subject 内，且每个登记过的
+        // subject 至少还有一条真实路由在用——多出的路由不红，失联的登记才红。
         assertThat(fromContract)
-                .as("契约按 state 筛的 subject 与 AdminStateVocabulary 的登记键集")
+                .as("契约里每条按 state 筛的路由都必须落在已登记的 subject 词表内")
+                .containsOnlyElementsOf(AdminStateVocabulary.registeredSubjects());
+        assertThat(java.util.Set.copyOf(fromContract))
+                .as("登记过的每个 subject 仍要有一条真实路由在用（登记不得失联）")
                 .containsExactlyInAnyOrderElementsOf(AdminStateVocabulary.registeredSubjects());
     }
 

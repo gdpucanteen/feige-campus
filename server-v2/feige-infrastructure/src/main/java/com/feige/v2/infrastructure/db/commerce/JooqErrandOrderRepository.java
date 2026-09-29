@@ -444,6 +444,102 @@ public final class JooqErrandOrderRepository implements ErrandOrderRepository {
                 .and(COMPLETED_AT.le(utc(requestedBefore))), cursor, limit);
     }
 
+    /**
+     * 后台筛选列表：租户谓词永远第一个进 {@code WHERE}（平台管理员也不跨校——本轮口径），
+     * 其余条件按"给了才拼"逐项追加；{@code completionMethod} 走镜像列（权威在完成事实表，
+     * 镜像列就是为列表筛选而存在的投影）。非法词表值由交付层在进 SQL 前拒绝，这里只做等值匹配。
+     */
+    @Override
+    public CursorPage<ErrandOrder> findAdminPage(long tenantId, ErrandOrderRepository.AdminFilter filter,
+                                                 String cursor, int limit) {
+        Objects.requireNonNull(filter, "filter");
+        Condition predicate = TENANT_ID.eq(tenantId);
+        if (filter.state() != null) {
+            predicate = predicate.and(ORDER_STATE.eq(filter.state()));
+        }
+        if (filter.completionMethod() != null) {
+            predicate = predicate.and(COMPLETION_METHOD_MIRROR.eq(filter.completionMethod()));
+        }
+        if (filter.blockReason() != null) {
+            predicate = predicate.and(BLOCK_REASON.eq(filter.blockReason()));
+        }
+        if (filter.riskLevel() != null) {
+            predicate = predicate.and(RISK_LEVEL.eq(filter.riskLevel()));
+        }
+        if (Boolean.TRUE.equals(filter.disputeOpen())) {
+            predicate = predicate.and(DISPUTE_STATUS.eq(ErrandDisputeStatus.OPEN.name()));
+        }
+        if (Boolean.TRUE.equals(filter.pendingConfirmation())) {
+            Objects.requireNonNull(filter.now(), "pendingConfirmation 筛选必须携带服务端当前时刻");
+            predicate = predicate.and(ORDER_STATE.eq(
+                            ErrandOrderState.DELIVERED_AWAITING_CONFIRMATION.name()))
+                    .and(AUTO_DEADLINE.isNotNull())
+                    .and(AUTO_DEADLINE.le(utc(filter.now().plus(java.time.Duration.ofHours(24)))));
+        }
+        return scan(predicate, cursor, limit);
+    }
+
+    /**
+     * 救援队列：{@code block_reason != 'NONE'}（可选再按具体原因等值过滤），按截止时间升序、
+     * NULL 最后。翻页用"（截止时刻, ID）"复合 keyset（见端口说明），游标由本页最后一条还原：
+     * {@code <deadlineEpochMillis>|<id>}，截止为空写成 {@code n|<id>}。
+     */
+    @Override
+    public CursorPage<ErrandOrder> findRescueQueue(long tenantId, String blockReason, String cursor, int limit) {
+        Condition predicate = TENANT_ID.eq(tenantId).and(BLOCK_REASON.ne(
+                com.feige.v2.commerce.domain.errand.ErrandAutoCompletionBlockReason.NONE.name()));
+        if (blockReason != null) {
+            predicate = predicate.and(BLOCK_REASON.eq(blockReason));
+        }
+        Condition condition = cursor == null || cursor.isBlank()
+                ? predicate
+                : predicate.and(afterRescueCursor(cursor));
+        List<ErrandOrder> fetched = dsl.select(COLUMNS)
+                .from(ORDERS)
+                .leftJoin(COMPLETIONS).on(field(name("errand_completion_fact", "order_id"), byte[].class)
+                        .eq(ID))
+                .where(condition)
+                .orderBy(AUTO_DEADLINE.asc().nullsLast(), ID.asc())
+                .limit(limit + 1)
+                .fetch(this::map);
+        return pageOf(fetched, limit, this::rescueCursorOf);
+    }
+
+    /** 复合 keyset"下一页"条件：先比截止时刻，同刻再比 ID；无截止的单按 NULLS LAST 落在队尾。 */
+    private Condition afterRescueCursor(String cursor) {
+        int separator = cursor.indexOf('|');
+        if (separator <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
+        }
+        String deadlinePart = cursor.substring(0, separator);
+        String idPart = cursor.substring(separator + 1);
+        PublicId cursorId;
+        try {
+            cursorId = PublicId.parse(idPart);
+        } catch (IllegalArgumentException malformed) {
+            throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
+        }
+        byte[] cursorBytes = UuidBytes.toBytes(cursorId.uuid());
+        if ("n".equals(deadlinePart)) {
+            return AUTO_DEADLINE.isNull().and(ID.gt(cursorBytes));
+        }
+        java.time.LocalDateTime cursorDeadline;
+        try {
+            cursorDeadline = utc(Instant.ofEpochMilli(Long.parseLong(deadlinePart)));
+        } catch (NumberFormatException malformed) {
+            throw ErrorCode.VALIDATION_FAILED.of("cursor 不是合法的救援队列游标");
+        }
+        return AUTO_DEADLINE.isNotNull().and(AUTO_DEADLINE.gt(cursorDeadline))
+                .or(AUTO_DEADLINE.eq(cursorDeadline).and(ID.gt(cursorBytes)))
+                .or(AUTO_DEADLINE.isNull().and(ID.gt(cursorBytes)));
+    }
+
+    private String rescueCursorOf(ErrandOrder order) {
+        return (order.autoCompleteDeadlineAt() == null ? "n"
+                : String.valueOf(order.autoCompleteDeadlineAt().toEpochMilli()))
+                + "|" + order.orderId().value();
+    }
+
     private static String[] completedStates() {
         return new String[] {ErrandOrderState.COMPLETED_MANUAL.name(), ErrandOrderState.COMPLETED_AUTO.name(),
                 ErrandOrderState.COMPLETED_ADMIN.name()};

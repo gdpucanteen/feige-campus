@@ -1,0 +1,233 @@
+package com.feige.v2.web.rest.commerce;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.ErrandContactService;
+import com.feige.v2.commerce.application.ErrandEvidenceService;
+import com.feige.v2.commerce.application.ErrandReceiptCodeService;
+import com.feige.v2.commerce.domain.errand.ErrandEvidence;
+import com.feige.v2.commerce.domain.errand.ErrandOrder;
+import com.feige.v2.commerce.domain.support.StateMove;
+import com.feige.v2.commerce.domain.support.Supervision;
+import com.feige.v2.commerce.port.AuditTrailPort;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2Requests;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 跑腿履约的参与方联系/证据/收货码端点（V4 工作台补齐）。
+ *
+ * <p>与 {@link V2ErrandOrderController} 同一根路径（{@code /api/v2/errand/orders}）但路由不重叠：
+ * 这里只放"读联系窗口、登记联系事件、看证据、重生成收货码"四个子资源。谁能看什么全部留在
+ * 应用服务里（{@code participantContact}/{@code visibleEvidence}/{@code regenerateForPublisher}
+ * 各自强制参与方/发布者身份），交付层只做：已验签身份 → 契约字段绑定 → 调用 → 视图映射。
+ *
+ * <p>联系口径：{@code party} 缺省取"对方"（发布者看骑手、骑手看发布者）；管理员在这里没有
+ * "对方"概念，必须显式给 {@code party}，且真实号码的敏感查看走
+ * {@code POST /api/v2/admin/errand/orders/{id}/contact}（原因 + 审计），本端点对管理员返回 403。
+ * {@code GET /contact} 只读、不落审计；显式的复制/拨打动作由 {@code POST /contact-events}
+ * 由客户端上报并写入 {@code trade_order_move} 监督轴（当事人动作，不需要审批引用）。
+ */
+@RestController
+@RequestMapping("/api/v2/errand/orders")
+public class V2ErrandFulfillmentController {
+
+    private final ErrandApplicationService errands;
+    private final ErrandContactService contacts;
+    private final ErrandEvidenceService evidence;
+    private final ErrandReceiptCodeService receiptCodes;
+    private final AuditTrailPort audit;
+
+    public V2ErrandFulfillmentController(ErrandApplicationService errands,
+                                         ErrandContactService contacts,
+                                         ErrandEvidenceService evidence,
+                                         ErrandReceiptCodeService receiptCodes,
+                                         AuditTrailPort audit) {
+        this.errands = Objects.requireNonNull(errands, "errands");
+        this.contacts = Objects.requireNonNull(contacts, "contacts");
+        this.evidence = Objects.requireNonNull(evidence, "evidence");
+        this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
+        this.audit = Objects.requireNonNull(audit, "audit");
+    }
+
+    // ------------------------------------------------------------------ 联系窗口
+
+    /** 参与方查看对方（或指定方）联系方式：窗口内给真实号码，窗口外给脱敏号，无绑定给 hidden。 */
+    @GetMapping("/{id}/contact")
+    public ErrandContactView getErrandOrderContact(@PathVariable String id,
+                                                   @RequestParam(required = false) String party,
+                                                   HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        PublicId orderId = requireId(id);
+        ErrandOrder order = errands.findForParticipant(viewer.tenantId(), orderId, viewer);
+        ErrandParty target = resolveParty(viewer, party, order);
+        PublicId targetAccountId = targetAccountIdOf(order, target);
+        if (targetAccountId == null) {
+            // 还没人接单：对方不存在是事实而不是错误——按"不可见"下发，前端渲染"暂无骑手"。
+            requireParticipant(order, viewer);
+            return new ErrandContactView(order.orderId(), target.name(), null, false, true, null, false,
+                    Instant.now());
+        }
+        ErrandContactService.ContactView view = contacts.participantContact(viewer.tenantId(), orderId,
+                targetAccountId, viewer);
+        return new ErrandContactView(order.orderId(), target.name(), view.phone(), view.masked(), view.hidden(),
+                view.visibleUntil(), view.hasPhone(), Instant.now());
+    }
+
+    /** 参与方上报一次联系方式使用（复制/拨打）：当事人监督动作，审计与幂等键同请求。 */
+    @PostMapping("/{id}/contact-events")
+    public ErrandContactEventReceipt recordErrandContactEvent(@PathVariable String id,
+                                                              @RequestBody @Valid ContactEventRequest body,
+                                                              HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        ErrandOrder order = errands.findForParticipant(viewer.tenantId(), requireId(id), viewer);
+        requireParticipant(order, viewer);
+        Instant now = Instant.now();
+        Supervision party = Supervision.byParty(viewer.actorId(), viewer.role(),
+                "联系方式" + body.action().name(), now);
+        audit.record(StateMove.of("errand.contact." + body.action().name().toLowerCase(java.util.Locale.ROOT),
+                order, order, party, TraceIdFilter.of(request)));
+        return new ErrandContactEventReceipt(order.orderId(), body.action().name(), now);
+    }
+
+    // ------------------------------------------------------------------ 证据
+
+    /** 参与方只看合格（ACCEPTED）证据；管理员看全量（含 PENDING/REJECTED 与拒绝原因）。 */
+    @GetMapping("/{id}/evidence")
+    public ErrandEvidenceView getErrandOrderEvidence(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        long tenantId = viewer.tenantId();
+        PublicId orderId = requireId(id);
+        // 参与方/管理员资格在这里一次判掉（非参与方 403、不存在的订单 404），再按角色取不同集合。
+        errands.findForParticipant(tenantId, orderId, viewer);
+        List<ErrandEvidence> records = viewer.role().administrative()
+                ? evidence.allEvidence(tenantId, orderId)
+                : evidence.visibleEvidence(tenantId, orderId, viewer);
+        return new ErrandEvidenceView(records.stream()
+                .map(item -> new ErrandEvidenceItem(item.id().uuid(), item.stage().name(), item.mediaId().uuid(),
+                        item.status().name(), item.rejectReason(), item.capturedAt(), item.createdAt()))
+                .toList(), Instant.now());
+    }
+
+    // ------------------------------------------------------------------ 收货码
+
+    /** 发布者重生成收货码（冷却期内一次）：新明文只出现在本响应，绝不写日志/审计。 */
+    @PostMapping("/{id}/receipt-code/regenerate")
+    public ErrandReceiptCodeIssued regenerateErrandReceiptCode(@PathVariable String id,
+                                                               HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
+        String code = receiptCodes.regenerateForPublisher(viewer.tenantId(), requireId(id), viewer, key);
+        return new ErrandReceiptCodeIssued(code, Instant.now());
+    }
+
+    // ------------------------------------------------------------------ 契约形状（请求）
+
+    /** 契约 {@code ErrandContactEventRequest}。 */
+    public record ContactEventRequest(@NotNull ContactAction action, @NotNull ErrandParty party) {
+    }
+
+    /** 契约 {@code ErrandContactAction}。 */
+    public enum ContactAction {
+        COPY, CALL
+    }
+
+    /** 契约 {@code ErrandParty}。 */
+    public enum ErrandParty {
+        RIDER, PUBLISHER
+    }
+
+    // ------------------------------------------------------------------ 契约形状（响应）
+
+    /** 契约 {@code ErrandContactView}。{@code party} 是按请求解析出的实际查看对象。 */
+    public record ErrandContactView(PublicId orderId, String party, String phone, boolean masked, boolean hidden,
+                                    Instant visibleUntil, boolean hasPhone, Instant serverNow) {
+    }
+
+    /** 契约 {@code ErrandContactEventReceipt}。 */
+    public record ErrandContactEventReceipt(PublicId orderId, String action, Instant occurredAt) {
+    }
+
+    /** 契约 {@code ErrandEvidenceItem}。标识用 UUID 字符串（{@code format: uuid}）。 */
+    public record ErrandEvidenceItem(UUID evidenceId, String stage, UUID mediaId, String status,
+                                     String rejectReason, Instant capturedAt, Instant createdAt) {
+    }
+
+    /** 契约 {@code ErrandEvidenceView}。 */
+    public record ErrandEvidenceView(List<ErrandEvidenceItem> items, Instant serverNow) {
+    }
+
+    /** 契约 {@code ErrandReceiptCodeIssued}。明文只在本响应体出现一次。 */
+    public record ErrandReceiptCodeIssued(String code, Instant serverNow) {
+    }
+
+    // ------------------------------------------------------------------ 私有
+
+    /**
+     * {@code party} 解析：缺省取"对方"（发布者→RIDER，骑手→PUBLISHER）；两者都不是（管理员）
+     * 就没有"对方"可推，必须显式给，否则 400。非法取值一律 400，不静默当缺省。
+     */
+    private static ErrandParty resolveParty(ActiveTenant viewer, String raw, ErrandOrder order) {
+        if (raw != null && !raw.isBlank()) {
+            try {
+                return ErrandParty.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+            } catch (IllegalArgumentException unknown) {
+                throw ErrorCode.VALIDATION_FAILED.of("party 只支持 RIDER/PUBLISHER，收到 " + raw);
+            }
+        }
+        if (order.publisherId().equals(viewer.actorId())) {
+            return ErrandParty.RIDER;
+        }
+        if (order.riderId() != null && order.riderId().equals(viewer.actorId())) {
+            return ErrandParty.PUBLISHER;
+        }
+        throw ErrorCode.VALIDATION_FAILED.of("必须显式指定 party（RIDER/PUBLISHER）");
+    }
+
+    private static PublicId targetAccountIdOf(ErrandOrder order, ErrandParty party) {
+        return party == ErrandParty.RIDER ? order.riderId() : order.publisherId();
+    }
+
+    /** 交付层与 {@code ErrandContactService#participantContact} 同一条参与方定义（发布者或骑手）。 */
+    private static void requireParticipant(ErrandOrder order, ActiveTenant viewer) {
+        boolean participant = order.publisherId().equals(viewer.actorId())
+                || (order.riderId() != null && order.riderId().equals(viewer.actorId()));
+        if (!participant) {
+            throw ErrorCode.ACCESS_DENIED.of("只有订单参与方可以执行该动作");
+        }
+    }
+
+    private static IdempotencyKey requireIdempotencyKey(HttpServletRequest request) {
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        if (key == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("跑腿订单写操作必须携带 Idempotency-Key 头");
+        }
+        return key;
+    }
+
+    private static PublicId requireId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+}

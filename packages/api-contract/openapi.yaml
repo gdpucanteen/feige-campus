@@ -63,7 +63,7 @@ x-interpretation-notes:
   - "`POST/DELETE /api/v2/reactions[/{id}]` 解释为 POST /reactions + DELETE /reactions/{id}。"
   - "`GET /api/v2/payments[/{id}]` 解释为 GET /payments、GET /payments/{id}（提现、二手订单、跑腿同形）。"
   - "`GET/PUT /api/v2/errand/riders/me[/eligibility]` 解释为两个路径各支持 GET 与 PUT。"
-  - "状态迁移动作必须声明 requestBody 并携带 Idempotency-Key，不存在「无请求体动作」豁免：V4 起跑腿订单的全部动作（accept/location/pickup/deliver/receipt-code/dispute/cancel）均声明请求体；原无请求体的 /errand/orders/{id}/complete 已被 /receipt-code 取代并删除。"
+  - "状态迁移动作必须声明 requestBody 并携带 Idempotency-Key，不存在「无请求体动作」豁免：V4 起跑腿订单的全部动作（accept/location/pickup/deliver/receipt-code/dispute/cancel）均声明请求体；原无请求体的 /errand/orders/{id}/complete 已被 /receipt-code 取代并删除。唯一显式例外是 V4 第二批的 POST /errand/orders/{id}/receipt-code/regenerate：重签收货码不携带任何参数，语义完全由路径与幂等键决定（409/429 语义见该操作说明）。"
 
 paths:
   # ==================== 身份 identity ====================
@@ -1865,6 +1865,108 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/errand/orders/{id}/contact:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    get:
+      operationId: getErrandOrderContact
+      tags: [trade]
+      summary: 读取订单联系方式视图（只读，无副作用）
+      description: |
+        V4 第二批：参与方（发布者/骑手）读取订单联系方式视图。phone 缺席 = 当前不可见；
+        masked=true 表示服务端已按脱敏口径下发，前端不得二次拼接或尝试还原；
+        hidden=true 表示窗口关闭或策略隐藏（此时 phone 必然缺席）。visibleUntil 是展示窗口截止时刻，
+        hasPhone 描述订单聚合里是否存在手机号事实（与当前可见性无关）。serverNow 是客户端时钟对齐基准。
+        复制/拨打事实由 POST /contact-events 单独留痕，本接口不产生任何副作用，故不带幂等键。
+        非参与方 403，订单不存在 404。
+      responses:
+        '200':
+          description: 联系方式视图
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandContactView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/errand/orders/{id}/contact-events:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: recordErrandContactEvent
+      tags: [trade]
+      summary: 上报联系方式使用事件（复制/拨打），逐次留痕
+      description: |
+        V4 第二批：客户端在用户复制或拨打联系方式时上报事实，服务端记录并回执发生时刻，
+        供争议举证与窗口策略审计。只记录事实，不改订单状态；同幂等键重放返回首次回执。
+        非参与方 403，订单不存在 404，请求体不合规 422。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandContactEventRequest' }
+      responses:
+        '201':
+          description: 事件已记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandContactEventReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v2/errand/orders/{id}/evidence:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    get:
+      operationId: getErrandOrderEvidence
+      tags: [trade]
+      summary: 读取订单阶段证据清单
+      description: |
+        V4 第二批：按订单聚合返回阶段证据。参与方仅返回合格证据，管理员返回全部状态
+        （含 PENDING/REJECTED/MISSING/EXPIRED）。清单按单个订单聚合、天然有界，不做游标分页。
+        非参与方 403，订单不存在 404。
+      responses:
+        '200':
+          description: 证据清单（含服务端时钟基准）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandEvidenceListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/errand/orders/{id}/receipt-code/regenerate:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: regenerateErrandReceiptCode
+      tags: [trade]
+      summary: 重新生成四位收货码（仅下单用户本人）
+      description: |
+        V4 第二批：发布者在待确认期可用新码替换旧码，旧码立即失效。动作本身不携带任何参数，
+        语义完全由路径与幂等键决定，是「V4 起跑腿全部动作均声明请求体」的唯一显式例外（见 x-interpretation-notes）。
+        订单不处于 DELIVERED_AWAITING_CONFIRMATION 409；重签冷却期内 429。
+        新码仅下单用户本人可见，骑手侧只得到「码已更新」的事实，不回显码值。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 新收货码已签发
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandReceiptCodeIssued' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/v2/errand/riders/me:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -2624,6 +2726,171 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  # ==================== 管理端·跑腿 V4 救援与争议台 ====================
+  /api/v2/admin/errand/orders:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listAdminErrandOrders
+      tags: [admin]
+      x-list: true
+      summary: 跑腿订单管理队列（按阻断/风险/争议/完成方式筛选）
+      description: |
+        V4 第二批：管理端跑腿专项队列，行视图 AdminErrandOrderRow；处置所需的全量事实
+        （证据/争议/轨迹/联系方式窗口/收货码防护）见 GET /{id} 详情。
+        pendingConfirmation=true 表示「待确认且 24 小时内到期」，供到期前人工介入排程。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: state
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/AdminOrderState' }
+        - name: completionMethod
+          in: query
+          required: false
+          description: 完成方式筛选
+          schema: { $ref: '#/components/schemas/ErrandCompletionMethod' }
+        - name: blockReason
+          in: query
+          required: false
+          description: 自动完结阻断原因筛选；NONE=当前无阻断
+          schema: { $ref: '#/components/schemas/ErrandAutoCompletionBlockReason' }
+        - name: riskLevel
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ErrandRiskLevel' }
+        - name: disputeOpen
+          in: query
+          required: false
+          description: true=仅 disputeStatus=OPEN（争议进行中）的订单
+          schema: { type: boolean }
+        - name: pendingConfirmation
+          in: query
+          required: false
+          description: true=待确认（DELIVERED_AWAITING_CONFIRMATION）且 24 小时内到期
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: 跑腿订单行游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminErrandOrderPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/errand/orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    get:
+      operationId: getAdminErrandOrder
+      tags: [admin]
+      summary: 跑腿订单管理详情（证据/争议/轨迹/联系方式窗口/收货码防护）
+      description: |
+        V4 第二批：管理端处置单屏的聚合详情。行字段与列表行视图完全一致（复用 AdminErrandOrderRow），
+        另带阶段证据全量（管理员视角，含全部状态）、争议事实、轨迹快照、联系方式展示窗口
+        与收货码防护计数。receipt 计数只含次数与锁定事实，不含哈希、密文或明文码值。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      responses:
+        '200':
+          description: 管理详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminErrandOrderDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/errand/orders/{id}/receipt-code/reset:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: resetErrandReceiptCode
+      tags: [admin]
+      summary: 重置收货码（救援动作，逐次落审计）
+      description: |
+        V4 第二批：骑手连续失败锁定或码不可用时的管理员救援——作废当前码并重新签发、清零尝试计数，
+        动作写操作审计并回执 auditLogId；同幂等键重放返回首次回执。订单不处于待确认态 409。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminErrandReceiptResetRequest' }
+      responses:
+        '201':
+          description: 动作回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/orders/{id}/contact:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: viewAdminErrandContact
+      tags: [admin]
+      summary: 管理员敏感查看联系方式（窗口关闭后的唯一入口，逐次审计）
+      description: |
+        V4 第二批：展示窗口关闭后，管理员凭理由（与可选审批单）查看订单指定一方（userId 须为该订单
+        发布者或骑手）的联系方式。每次调用都写审计并回执 auditLogId；hidden=true 或 phone 缺席表示
+        该方手机号事实缺失或策略禁止查看，接口如实返回、不得伪装成功。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminErrandContactViewRequest' }
+      responses:
+        '201':
+          description: 联系方式与审计回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminErrandContactView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/rescue-queue:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listErrandRescueQueue
+      tags: [admin]
+      x-list: true
+      summary: 自动完结被阻断的救援队列
+      description: |
+        V4 第二批：autoCompletionBlockReason 非 NONE（自动完结被挂起）的订单队列，按阻断原因筛选；
+        行视图与分页信封同 /admin/errand/orders（复用 AdminErrandOrderPage）。
+        reason 缺省 = 全部阻断中的订单；NONE 不是有效的入队状态，按它筛必然空页。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: reason
+          in: query
+          required: false
+          description: 阻断原因筛选（词表同 ErrandAutoCompletionBlockReason）
+          schema: { $ref: '#/components/schemas/ErrandAutoCompletionBlockReason' }
+      responses:
+        '200':
+          description: 跑腿订单行游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminErrandOrderPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v2/admin/boards:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -3549,6 +3816,18 @@ components:
       type: string
       enum: [UNPAID, PAID, ACCEPTED, PICKED_UP, DELIVERED_AWAITING_CONFIRMATION, COMPLETED_MANUAL, COMPLETED_AUTO, COMPLETED_ADMIN, CANCELLED, DISPUTED, POST_COMPLETION_DISPUTE]
       description: "跑腿订单状态词表 V4（feige-commerce ErrandOrderState，逐字同序）：UNPAID 已下单待支付；PAID 已支付待接单（接单广场池）；ACCEPTED 已接单履约中；PICKED_UP 已取货；DELIVERED_AWAITING_CONFIRMATION 已送达待确认；COMPLETED_MANUAL 收货码完成；COMPLETED_AUTO 到期自动完结；COMPLETED_ADMIN 管理员人工完结；CANCELLED 已取消（关单方式见 closeKind）；DISPUTED 待确认期异议（阻断自动完结）；POST_COMPLETION_DISPUTE 售后期争议（不改写完成事实）。三种完成态与 CANCELLED 是终态；售后期争议不是终态，必须还原到原完成态。V3 的 CREATED/AWAITING_PAYMENT/OPEN/DELIVERED/COMPLETED/EXPIRED 派生词全部废止"
+    ErrandAutoCompletionBlockReason:
+      type: string
+      enum: [NONE, HIGH_RISK, EVIDENCE_INCOMPLETE, LOCATION_ANOMALY, USER_DISPUTE, REFUND_PENDING, ARBITRATION_PENDING, LOST_OR_DAMAGED, RESPONSIBILITY_UNRESOLVED, CONTACT_FAILURE, MANUAL_HOLD]
+      description: 自动完结阻断原因词表（ErrandAutoCompletionBlockReason，逐字同序）；NONE 表示当前无阻断，非 NONE 时自动完结被挂起并进入救援队列
+    ErrandRiskLevel:
+      type: string
+      enum: [LOW, MEDIUM, HIGH, CRITICAL]
+      description: 订单风险等级（ErrandRiskLevel）；MEDIUM 及以上阻断自动完结，除非订单快照带明确豁免
+    ErrandCompletionMethod:
+      type: string
+      enum: [RIDER_RECEIPT_CODE, SYSTEM_AUTO_CONFIRM, ADMIN_MANUAL]
+      description: 完成方式词表（V4 第二批，逐字同序）：RIDER_RECEIPT_CODE 骑手提交收货码完成；SYSTEM_AUTO_CONFIRM 到期自动完结；ADMIN_MANUAL 管理员人工完结
     NotificationCategory:
       type: string
       enum: [COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER]
@@ -4510,14 +4789,8 @@ components:
         pickupCode: { type: string, maxLength: 12, deprecated: true, description: V4 起由 /receipt-code 与阶段证据取代；兼容期保留，仅双方可见 }
         proofMediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' }, deprecated: true, description: V4 起由 /receipt-code 与阶段证据取代；兼容期保留 }
         autoCompleteDeadlineAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 自动完结截止时刻（送达后起算）；待确认期读取，逾期且无阻断时由系统自动完结 }
-        autoCompletionBlockReason:
-          type: string
-          enum: [NONE, HIGH_RISK, EVIDENCE_INCOMPLETE, LOCATION_ANOMALY, USER_DISPUTE, REFUND_PENDING, ARBITRATION_PENDING, LOST_OR_DAMAGED, RESPONSIBILITY_UNRESOLVED, CONTACT_FAILURE, MANUAL_HOLD]
-          description: 自动完结阻断原因词表（ErrandAutoCompletionBlockReason，逐字同序）；NONE 表示当前无阻断，非 NONE 时自动完结被挂起并进入救援队列
-        riskLevel:
-          type: string
-          enum: [LOW, MEDIUM, HIGH, CRITICAL]
-          description: 订单风险等级（ErrandRiskLevel）；MEDIUM 及以上阻断自动完结，除非订单快照带明确豁免
+        autoCompletionBlockReason: { $ref: '#/components/schemas/ErrandAutoCompletionBlockReason' }
+        riskLevel: { $ref: '#/components/schemas/ErrandRiskLevel' }
         closeKind:
           type: string
           enum: [USER_CANCEL, ADMIN_CANCEL, EXPIRED_NO_PAYMENT, EXPIRED_NO_RIDER, RIDER_DEFAULT]
@@ -4544,6 +4817,92 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/ErrandOrder' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    # ---------- 跑腿 V4 第二批：联系方式/阶段证据/收货码重签 ----------
+    ErrandContactParty:
+      type: string
+      enum: [RIDER, PUBLISHER]
+      description: 联系方式视角方（V4 第二批，逐字同序）：RIDER=骑手联系方式，PUBLISHER=发布者联系方式
+    ErrandContactAction:
+      type: string
+      enum: [COPY, CALL]
+      description: 联系方式使用动作（V4 第二批，逐字同序）：COPY=复制到剪贴板，CALL=发起拨打
+    ErrandContactView:
+      type: object
+      required: [orderId, party, masked, hidden, hasPhone, serverNow]
+      additionalProperties: false
+      description: |
+        跑腿订单联系方式视图（V4 第二批）。phone 缺席 = 当前不可见（窗口未开/已关闭/事实缺失）；
+        masked=true 表示服务端已按脱敏口径下发，前端不得二次拼接或尝试还原；
+        hidden=true 表示窗口关闭或策略隐藏（此时 phone 必然缺席）。visibleUntil 是展示窗口截止时刻；
+        hasPhone 描述订单聚合里是否存在手机号事实，与当前可见性无关。
+      properties:
+        orderId: { $ref: '#/components/schemas/UuidV7' }
+        party: { $ref: '#/components/schemas/ErrandContactParty' }
+        phone: { type: string, maxLength: 20, description: 联系方式；缺席=不可见 }
+        masked: { type: boolean, description: 服务端已脱敏时 true }
+        hidden: { type: boolean, description: 窗口关闭或策略隐藏时 true }
+        visibleUntil: { $ref: '#/components/schemas/DateTimeRfc3339', description: 展示窗口截止时刻；从未开窗时省略 }
+        hasPhone: { type: boolean, description: 订单聚合是否存在手机号事实（与可见性无关） }
+        serverNow: { $ref: '#/components/schemas/DateTimeRfc3339', description: 服务端当前时刻（客户端时钟对齐基准） }
+    ErrandContactEventRequest:
+      type: object
+      required: [action, party]
+      additionalProperties: false
+      description: 联系方式使用事件上报（V4 第二批）：只记录事实，不改订单状态。
+      properties:
+        action: { $ref: '#/components/schemas/ErrandContactAction' }
+        party: { $ref: '#/components/schemas/ErrandContactParty' }
+    ErrandContactEventReceipt:
+      type: object
+      required: [orderId, action, occurredAt]
+      additionalProperties: false
+      description: 联系方式使用事件回执（V4 第二批）；occurredAt 是服务端记录的发生时刻。
+      properties:
+        orderId: { $ref: '#/components/schemas/UuidV7' }
+        action: { $ref: '#/components/schemas/ErrandContactAction' }
+        occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    ErrandEvidenceStage:
+      type: string
+      enum: [PICKUP, DELIVERY]
+      description: 阶段证据所属阶段（V4，逐字同序）
+    ErrandEvidenceStatus:
+      type: string
+      enum: [PENDING, ACCEPTED, REJECTED, MISSING, EXPIRED]
+      description: |
+        阶段证据状态词表（V4 第二批，逐字同序）：PENDING 待核验；ACCEPTED 合格；
+        REJECTED 已驳回（rejectReason 说明原因）；MISSING 策略要求但从未提交；EXPIRED 已过保留期被清理。
+    ErrandEvidenceItem:
+      type: object
+      required: [evidenceId, stage, mediaId, status, createdAt]
+      additionalProperties: false
+      description: 单条阶段证据（V4 第二批）。
+      properties:
+        evidenceId: { $ref: '#/components/schemas/UuidV7' }
+        stage: { $ref: '#/components/schemas/ErrandEvidenceStage' }
+        mediaId: { $ref: '#/components/schemas/UuidV7' }
+        uploadedBy: { $ref: '#/components/schemas/UuidV7', description: 上传人（管理端详情墙下发；参与方视图省略） }
+        status: { $ref: '#/components/schemas/ErrandEvidenceStatus' }
+        rejectReason: { type: string, maxLength: 255, description: 驳回原因；仅 REJECTED 携带 }
+        capturedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 拍摄时刻；MISSING（从未提交）省略 }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    ErrandEvidenceListResponse:
+      type: object
+      required: [items, serverNow]
+      additionalProperties: false
+      description: |
+        订单阶段证据清单（V4 第二批）。按单个订单聚合、天然有界，不做游标分页：
+        参与方仅返回合格证据（ACCEPTED），管理员返回全部状态。
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ErrandEvidenceItem' } }
+        serverNow: { $ref: '#/components/schemas/DateTimeRfc3339', description: 服务端当前时刻（客户端时钟对齐基准） }
+    ErrandReceiptCodeIssued:
+      type: object
+      required: [code, serverNow]
+      additionalProperties: false
+      description: 收货码签发回执（V4 第二批）。码值仅下单用户本人可见，管理端与骑手侧视图一律不得下发。
+      properties:
+        code: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$', description: 四位数字收货码；仅下单用户本人可见 }
+        serverNow: { $ref: '#/components/schemas/DateTimeRfc3339', description: 服务端当前时刻（客户端时钟对齐基准） }
     RiderProfile:
       type: object
       required: [userId, state, serviceAreas, updatedAt]
@@ -5012,6 +5371,131 @@ components:
         auditLogId: { $ref: '#/components/schemas/UuidV7' }
         tenantId: { $ref: '#/components/schemas/TenantId' }
         message: { type: string, maxLength: 500 }
+        occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    # ---------- 管理端·跑腿 V4 第二批：救援队列/处置详情/敏感动作 ----------
+    AdminErrandOrderRow:
+      type: object
+      required: [id, orderNo, state, blockReason, riskLevel, disputeStatus, publisherId, rewardAmountMinor, currency, createdAt, version]
+      additionalProperties: false
+      description: |
+        管理端跑腿订单行视图（V4 第二批）。省略语义 = 该事实尚未发生：completionMethod 仅完成态携带，
+        closeKind 仅 CANCELLED 态携带，riderId 未接单时省略，autoCompleteDeadlineAt/deliveredAt/completedAt
+        随对应事实出现。处置所需全量事实（证据/争议/轨迹/窗口/收货码防护）见 AdminErrandOrderDetail。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        orderNo: { type: string, maxLength: 32, description: 订单业务号（对外展示编号） }
+        state: { $ref: '#/components/schemas/AdminOrderState' }
+        completionMethod: { $ref: '#/components/schemas/ErrandCompletionMethod' }
+        blockReason: { $ref: '#/components/schemas/ErrandAutoCompletionBlockReason', description: 自动完结阻断原因；NONE 表示当前无阻断，非 NONE 时在救援队列 }
+        riskLevel: { $ref: '#/components/schemas/ErrandRiskLevel' }
+        disputeStatus: { type: string, enum: [NONE, OPEN, RESOLVED, REJECTED], description: 争议状态（ErrandDisputeStatus，逐字同序）；OPEN 阻断自动完结 }
+        autoCompleteDeadlineAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        deliveredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        completedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        publisherId: { $ref: '#/components/schemas/UuidV7' }
+        riderId: { $ref: '#/components/schemas/UuidV7', description: 接单骑手；未接单时省略 }
+        rewardAmountMinor: { $ref: '#/components/schemas/MoneyMinor' }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        closeKind: { type: string, enum: [USER_CANCEL, ADMIN_CANCEL, EXPIRED_NO_PAYMENT, EXPIRED_NO_RIDER, RIDER_DEFAULT], description: 关单方式（ErrandCloseKind，逐字同序）；仅 CANCELLED 态携带 }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        version: { type: integer, format: int64, description: 乐观锁版本 }
+    AdminErrandOrderPage:
+      type: object
+      x-list: true
+      required: [items, nextCursor, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminErrandOrderRow' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    AdminErrandOrderDetail:
+      # 组合 schema 与 AuthSessionTokens 同形：allOf 顶层不设 additionalProperties（会按无 sibling properties
+      # 拒掉组合进来的全部字段）；封闭性由两个分支各自的 additionalProperties: false 保证。
+      required: [evidence, dispute, location, phoneWindow, receipt]
+      description: |
+        管理端跑腿订单处置详情（V4 第二批）：行视图字段（复用 AdminErrandOrderRow）+ 阶段证据全量
+        （管理员视角，含全部状态）+ 争议/轨迹/联系方式窗口/收货码防护事实。
+        receipt 计数只含次数与锁定事实，不含哈希、密文或明文码值。
+      allOf:
+        - $ref: '#/components/schemas/AdminErrandOrderRow'
+        - type: object
+          required: [evidence, dispute, location, phoneWindow, receipt]
+          additionalProperties: false
+          properties:
+            evidence: { type: array, items: { $ref: '#/components/schemas/ErrandEvidenceItem' }, description: 阶段证据全量（管理员视角，含全部状态） }
+            dispute:
+              type: object
+              required: [status]
+              additionalProperties: false
+              description: 争议事实；kind 省略 = 该订单从未发生过争议。
+              properties:
+                kind: { type: string, enum: [AWAITING_CONFIRMATION, POST_SALE], description: 争议所属阶段（逐字同序）：待确认期 / 售后期 }
+                status: { type: string, enum: [NONE, OPEN, RESOLVED, REJECTED], description: 争议状态（ErrandDisputeStatus，逐字同序） }
+                category: { type: string, maxLength: 32, description: 最近一次异议的类别标签 }
+                description: { type: string, maxLength: 500, description: 最近一次异议的事实描述 }
+                resolution: { type: string, maxLength: 500, description: 裁决结论；仅 RESOLVED/REJECTED 携带 }
+                openedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+                resolvedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+                resolvedBy: { $ref: '#/components/schemas/UuidV7', description: 裁决处理人（仅已裁决携带） }
+            location:
+              type: object
+              required: [status]
+              additionalProperties: false
+              description: 轨迹快照（V4）。displayLatitude/displayLongitude 是服务端按展示精度取整后的值，不回传设备原值。
+              properties:
+                status: { type: string, enum: [CONSENT_REQUIRED, ACTIVE, STALE, JUMP_DETECTED, NETWORK_UNAVAILABLE, STOPPED], description: 轨迹状态词表（ErrandLocationStatus，逐字同序）；异常状态必须透出，不得静默吞掉 }
+                anomalyReason: { type: string, maxLength: 64, description: 异常原因摘要（如跳点距离/速度阈值超限）；正常轨迹省略 }
+                displayLatitude: { type: number, format: double, description: 展示用纬度（服务端取整后） }
+                displayLongitude: { type: number, format: double, description: 展示用经度（服务端取整后） }
+                lastReportAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 最近一次上报时刻 }
+                firstCapturedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 首点采集时刻 }
+                retentionExpiresAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 轨迹保留期截止；到期由清理任务删除 }
+                consented: { type: boolean, description: 该订单是否已完成定位同意（true=存在同意事实） }
+            phoneWindow:
+              type: object
+              additionalProperties: false
+              description: 联系方式展示窗口；两格都省略 = 该订单从未开窗。
+              properties:
+                visibleUntil: { $ref: '#/components/schemas/DateTimeRfc3339', description: 展示窗口截止时刻 }
+                hiddenReason: { type: string, maxLength: 64, description: 窗口关闭原因摘要（如送达超 24 小时自动关闭） }
+            receipt:
+              type: object
+              required: [attempts, maxAttempts, resetCount]
+              additionalProperties: false
+              description: 收货码防护计数（V4 第二批）。只含次数与锁定事实，不含哈希、密文或明文码值。
+              properties:
+                attempts: { type: integer, minimum: 0, description: 当前窗口内已失败的核验次数 }
+                maxAttempts: { type: integer, minimum: 1, description: 允许的最大失败次数 }
+                lockedUntil: { $ref: '#/components/schemas/DateTimeRfc3339', description: 锁定截止时刻；未锁定省略 }
+                resetCount: { type: integer, minimum: 0, description: 管理员重置次数（累计） }
+    AdminErrandReceiptResetRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: 管理员重置收货码请求（V4 第二批）；reason 进入操作审计。
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 500, description: 重置理由（审计必填，与 AdminAuditService 最小理由长度一致） }
+        approvalId: { $ref: '#/components/schemas/UuidV7' }
+    AdminErrandContactViewRequest:
+      type: object
+      required: [userId, reason]
+      additionalProperties: false
+      description: |
+        管理员敏感查看联系方式请求（V4 第二批）：userId 指定要查看哪一方（须为该订单的发布者或骑手），
+        reason 写明业务理由进入审计；approvalId 是二次确认审批单（策略要求审批而缺失时 409）。
+      properties:
+        userId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, minLength: 2, maxLength: 200, description: 查看理由（审计必填，与 AdminAuditService 最小理由长度一致） }
+        approvalId: { $ref: '#/components/schemas/UuidV7', description: 二次确认审批单；策略要求时缺失 409 }
+    AdminErrandContactView:
+      type: object
+      required: [masked, hidden, auditLogId, occurredAt]
+      additionalProperties: false
+      description: 管理员敏感查看回执（V4 第二批）。phone 缺席 = 该方手机号事实缺失或策略禁止查看；auditLogId 是本次查看的审计日志 ID。
+      properties:
+        phone: { type: string, maxLength: 20, description: 联系方式；缺席=不可见（事实缺失或策略拒绝，不得伪装成功） }
+        masked: { type: boolean, description: 服务端已脱敏时 true }
+        hidden: { type: boolean, description: 策略隐藏时 true }
+        auditLogId: { $ref: '#/components/schemas/UuidV7' }
         occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     Board:
       type: object
