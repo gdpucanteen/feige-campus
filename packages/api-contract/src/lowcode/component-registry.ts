@@ -1,0 +1,725 @@
+/**
+ * Lowcode 组件注册协议与首期组件注册表（阶段二冻结件）。
+ *
+ * - 本文件是编辑器组件面板、双端运行时分发、发布前校验的唯一组件事实源；
+ *   不允许任何一端另写硬编码组件清单（工程手册 §4.3.2）。
+ * - propsSchema/styleSchema 是 JSON Schema（受限子集），运行时与发布前共用
+ *   validateAgainstLowcodeJsonSchema 做组件级 props 校验。
+ * - 可完全编排（orchestration: free）与受控业务组件（controlled）在此显式标注；
+ *   受控业务组件不得暴露支付密钥、订单状态机或任意后端方法（§4.3.7）。
+ * - 未实现运行时的组件：注册表照常登记，运行时分发器按 fallback 显式降级并上报，
+ *   不允许静默空白（失败必须可见）。
+ */
+import type { components } from '../../generated/typescript/schema'
+import type { LowcodeSchemaIssue } from './page-schema-v3'
+
+type LowcodePageSchemaV3 = components['schemas']['LowcodePageSchemaV3']
+
+export type LowcodeTarget = 'h5' | 'mini-program'
+export type LowcodeComponentCategory = 'basic' | 'layout' | 'data' | 'business'
+/** free = 可完全编排；controlled = 受控业务组件（只暴露注册动作/受限数据）。 */
+export type LowcodeOrchestrationLevel = 'free' | 'controlled'
+export type LowcodeSecurityClass = 'content' | 'navigation' | 'data' | 'business'
+export type LowcodeEventName = 'tap' | 'long-press'
+export type LowcodeDataState = 'loading' | 'empty' | 'error'
+
+export interface LowcodeFallbackSpec {
+  mode: 'message' | 'placeholder' | 'hidden'
+  message?: string
+}
+
+export interface LowcodeEventSchema {
+  event: LowcodeEventName
+  description?: string
+}
+
+export interface LowcodeDataBindingSchema {
+  /** 允许 fieldMapping.to 写入的目标路径前缀（相对组件 props）。 */
+  fieldMappingTargets: readonly string[]
+  /** 组件声明支持的数据态。 */
+  states: readonly LowcodeDataState[]
+  pagination?: 'cursor'
+}
+
+/** JSON Schema 受限子集：覆盖组件 props/style 描述所需能力，不做完整 JSON Schema。 */
+export interface LowcodeJsonSchemaNode {
+  type?: 'object' | 'string' | 'number' | 'boolean' | 'array'
+  required?: readonly string[]
+  properties?: Record<string, LowcodeJsonSchemaNode>
+  additionalProperties?: false
+  maxProperties?: number
+  minLength?: number
+  maxLength?: number
+  minimum?: number
+  maximum?: number
+  enum?: readonly (string | number)[]
+  items?: LowcodeJsonSchemaNode
+  maxItems?: number
+}
+
+export interface LowcodeComponentManifest {
+  componentType: string
+  componentVersion: string
+  displayName: string
+  category: LowcodeComponentCategory
+  orchestration: LowcodeOrchestrationLevel
+  securityClass: LowcodeSecurityClass
+  propsSchema: LowcodeJsonSchemaNode
+  styleSchema: LowcodeJsonSchemaNode
+  eventSchema: readonly LowcodeEventSchema[]
+  dataBindingSchema?: LowcodeDataBindingSchema
+  capabilities: readonly string[]
+  supportedTargets: readonly LowcodeTarget[]
+  minRuntimeVersion: string
+  fallback: LowcodeFallbackSpec
+  owner: string
+  /** 组件包体预算（KB gzip），运行时纳入分包体积观测。 */
+  sizeBudgetKb: number
+  deprecation?: { deprecatedAt: string; replacement?: string }
+  migration?: { from: string; to: string; strategy: string }
+}
+
+export const LOWCODE_EVENT_NAMES: readonly LowcodeEventName[] = ['tap', 'long-press']
+
+const SEMVER_RE = /^\d+\.\d+\.\d+$/
+const COMPONENT_TYPE_RE = /^[a-z][a-z0-9-]{0,63}$/
+const FIELD_PATH_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$/
+const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
+
+// ---------- JSON Schema 子集校验（props 校验的执行器） ----------
+
+export function validateAgainstLowcodeJsonSchema(
+  value: unknown,
+  schema: LowcodeJsonSchemaNode,
+  path: string,
+  issues: LowcodeSchemaIssue[],
+  code = 'COMPONENT_PROPS_INVALID',
+): void {
+  const expected = schema.type
+  if (expected === undefined) {
+    // 空 schema = 任意值
+    return
+  }
+  if (expected === 'object') {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      issues.push({ code, path, message: '必须是对象' })
+      return
+    }
+    const record = value as Record<string, unknown>
+    if (schema.required) {
+      for (const key of schema.required) {
+        if (record[key] === undefined) {
+          issues.push({ code, path: path ? `${path}.${key}` : key, message: `必填字段 "${key}" 缺失` })
+        }
+      }
+    }
+    const keys = Object.keys(record)
+    if (schema.additionalProperties === false && schema.properties) {
+      for (const key of keys) {
+        if (!(key in schema.properties)) {
+          issues.push({ code, path: path ? `${path}.${key}` : key, message: `字段 "${key}" 不在该组件 props 白名单内` })
+        }
+      }
+    }
+    if (schema.maxProperties !== undefined && keys.length > schema.maxProperties) {
+      issues.push({ code, path, message: `最多 ${schema.maxProperties} 个字段` })
+    }
+    if (schema.properties) {
+      for (const [key, child] of Object.entries(schema.properties)) {
+        if (record[key] !== undefined) {
+          validateAgainstLowcodeJsonSchema(record[key], child, path ? `${path}.${key}` : key, issues, code)
+        }
+      }
+    }
+    return
+  }
+  if (expected === 'array') {
+    if (!Array.isArray(value)) {
+      issues.push({ code, path, message: '必须是数组' })
+      return
+    }
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) {
+      issues.push({ code, path, message: `最多 ${schema.maxItems} 项` })
+    }
+    if (schema.items) {
+      value.forEach((item, i) => validateAgainstLowcodeJsonSchema(item, schema.items!, `${path}[${i}]`, issues, code))
+    }
+    return
+  }
+  if (expected === 'string') {
+    if (typeof value !== 'string') {
+      issues.push({ code, path, message: '必须是字符串' })
+      return
+    }
+    if (schema.minLength !== undefined && value.length < schema.minLength) {
+      issues.push({ code, path, message: `长度不得小于 ${schema.minLength}` })
+    }
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
+      issues.push({ code, path, message: `长度不得超过 ${schema.maxLength}` })
+    }
+  } else if (expected === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      issues.push({ code, path, message: '必须是有限数字' })
+      return
+    }
+    if (schema.minimum !== undefined && value < schema.minimum) {
+      issues.push({ code, path, message: `不得小于 ${schema.minimum}` })
+    }
+    if (schema.maximum !== undefined && value > schema.maximum) {
+      issues.push({ code, path, message: `不得大于 ${schema.maximum}` })
+    }
+  } else if (expected === 'boolean') {
+    if (typeof value !== 'boolean') {
+      issues.push({ code, path, message: '必须是布尔值' })
+    }
+  }
+  if (schema.enum && !schema.enum.includes(value as string | number)) {
+    issues.push({ code, path, message: `必须是 ${schema.enum.join('/')}` })
+  }
+}
+
+// ---------- 注册表自检 ----------
+
+const STYLE_FIELD_KEYS = [
+  'width', 'height', 'padding', 'margin', 'backgroundColor', 'color', 'borderColor',
+  'fontSize', 'fontWeight', 'textAlign', 'borderRadius', 'borderWidth', 'boxShadow', 'opacity', 'overflow',
+] as const
+
+type StyleFieldKey = (typeof STYLE_FIELD_KEYS)[number]
+
+/** 组件 styleSchema 助手：声明该组件允许的样式字段（值约束由 Page Schema 层统一负责）。 */
+export function styleAllowing(...fields: StyleFieldKey[]): LowcodeJsonSchemaNode {
+  const properties: Record<string, LowcodeJsonSchemaNode> = {}
+  for (const field of fields) properties[field] = {}
+  return { type: 'object', additionalProperties: false, properties }
+}
+
+/** 全量样式（多数展示组件适用）。 */
+export const FULL_STYLE = styleAllowing(...STYLE_FIELD_KEYS)
+
+function propsSchemaOf(properties: Record<string, LowcodeJsonSchemaNode>, required: readonly string[] = []): LowcodeJsonSchemaNode {
+  return { type: 'object', additionalProperties: false, required, properties }
+}
+
+const str = (minLength = 0, maxLength = 500): LowcodeJsonSchemaNode => ({ type: 'string', minLength, maxLength })
+const num = (minimum: number, maximum: number): LowcodeJsonSchemaNode => ({ type: 'number', minimum, maximum })
+const bool: LowcodeJsonSchemaNode = { type: 'boolean' }
+const enumOf = (...values: (string | number)[]): LowcodeJsonSchemaNode => ({ type: 'string', enum: values })
+const obj = (properties: Record<string, LowcodeJsonSchemaNode>, maxProperties = 16): LowcodeJsonSchemaNode => ({
+  type: 'object', additionalProperties: false, maxProperties, properties,
+})
+
+export function validateComponentRegistry(manifests: readonly LowcodeComponentManifest[]): LowcodeSchemaIssue[] {
+  const issues: LowcodeSchemaIssue[] = []
+  const seen = new Set<string>()
+  manifests.forEach((m, i) => {
+    const p = `registry[${i}](${m.componentType ?? '?'})`
+    if (typeof m.componentType !== 'string' || !COMPONENT_TYPE_RE.test(m.componentType)) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.componentType`, message: 'componentType 必须是小写 kebab-case' })
+    } else if (seen.has(m.componentType)) {
+      issues.push({ code: 'REGISTRY_DUPLICATE', path: `${p}.componentType`, message: `组件 "${m.componentType}" 重复登记` })
+    } else {
+      seen.add(m.componentType)
+    }
+    if (typeof m.componentVersion !== 'string' || !SEMVER_RE.test(m.componentVersion)) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.componentVersion`, message: 'componentVersion 必须是 semver' })
+    }
+    if (typeof m.minRuntimeVersion !== 'string' || !SEMVER_RE.test(m.minRuntimeVersion)) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.minRuntimeVersion`, message: 'minRuntimeVersion 必须是 semver' })
+    }
+    if (!['basic', 'layout', 'data', 'business'].includes(m.category)) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.category`, message: 'category 只允许 basic/layout/data/business' })
+    }
+    if (!['content', 'navigation', 'data', 'business'].includes(m.securityClass)) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.securityClass`, message: 'securityClass 只允许 content/navigation/data/business' })
+    }
+    if (!['free', 'controlled'].includes(m.orchestration)) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.orchestration`, message: 'orchestration 只允许 free/controlled' })
+    }
+    if (m.orchestration === 'controlled' && m.securityClass !== 'business') {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}`, message: '受控组件（controlled）必须标 business 安全级' })
+    }
+    if (m.orchestration === 'free' && m.securityClass === 'business') {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}`, message: 'free 组件不得标 business 安全级' })
+    }
+    if (!Array.isArray(m.supportedTargets) || m.supportedTargets.length === 0 || m.supportedTargets.some((t) => t !== 'h5' && t !== 'mini-program')) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.supportedTargets`, message: 'supportedTargets 必须是 h5/mini-program 的非空组合' })
+    }
+    const events = Array.isArray(m.eventSchema) ? m.eventSchema.map((e) => e?.event) : []
+    if (events.some((e) => !LOWCODE_EVENT_NAMES.includes(e as LowcodeEventName))) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.eventSchema`, message: `事件只允许 ${LOWCODE_EVENT_NAMES.join('/')}` })
+    }
+    if (new Set(events).size !== events.length) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.eventSchema`, message: '事件声明重复' })
+    }
+    if (!['message', 'placeholder', 'hidden'].includes(m.fallback?.mode ?? '')) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.fallback.mode`, message: 'fallback.mode 只允许 message/placeholder/hidden' })
+    }
+    if (m.fallback?.message !== undefined && (typeof m.fallback.message !== 'string' || m.fallback.message.length > 120)) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.fallback.message`, message: 'fallback.message 不超过 120 字符' })
+    }
+    if (m.propsSchema?.type !== 'object') {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.propsSchema`, message: 'propsSchema 必须是 object schema' })
+    }
+    if (m.styleSchema?.type !== 'object') {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.styleSchema`, message: 'styleSchema 必须是 object schema' })
+    }
+    if (typeof m.sizeBudgetKb !== 'number' || m.sizeBudgetKb <= 0 || m.sizeBudgetKb > 200) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.sizeBudgetKb`, message: 'sizeBudgetKb 必须在 (0, 200] 内' })
+    }
+    if (typeof m.owner !== 'string' || m.owner.length === 0 || m.owner.length > 64) {
+      issues.push({ code: 'REGISTRY_INVALID', path: `${p}.owner`, message: 'owner 必填（负责人）' })
+    }
+    if (m.dataBindingSchema) {
+      const targets = m.dataBindingSchema.fieldMappingTargets
+      if (!Array.isArray(targets) || targets.length === 0 || targets.some((t) => !FIELD_PATH_RE.test(t))) {
+        issues.push({ code: 'REGISTRY_INVALID', path: `${p}.dataBindingSchema.fieldMappingTargets`, message: 'fieldMappingTargets 必须是非空受限字段路径数组' })
+      }
+      const states = m.dataBindingSchema.states
+      if (!Array.isArray(states) || states.some((s) => !['loading', 'empty', 'error'].includes(s))) {
+        issues.push({ code: 'REGISTRY_INVALID', path: `${p}.dataBindingSchema.states`, message: 'states 只允许 loading/empty/error' })
+      }
+    }
+    if (m.deprecation) {
+      if (typeof m.deprecation.deprecatedAt !== 'string' || !RFC3339_RE.test(m.deprecation.deprecatedAt)) {
+        issues.push({ code: 'REGISTRY_INVALID', path: `${p}.deprecation.deprecatedAt`, message: 'deprecatedAt 必须是 RFC3339 时间' })
+      }
+      if (m.deprecation.replacement !== undefined && !COMPONENT_TYPE_RE.test(m.deprecation.replacement)) {
+        issues.push({ code: 'REGISTRY_INVALID', path: `${p}.deprecation.replacement`, message: 'replacement 必须是已登记组件类型' })
+      }
+    }
+    if (m.migration) {
+      if (typeof m.migration.from !== 'string' || !SEMVER_RE.test(m.migration.from) || typeof m.migration.to !== 'string' || !SEMVER_RE.test(m.migration.to)) {
+        issues.push({ code: 'REGISTRY_INVALID', path: `${p}.migration`, message: 'migration.from/to 必须是 semver' })
+      }
+      if (typeof m.migration.strategy !== 'string' || m.migration.strategy.length === 0) {
+        issues.push({ code: 'REGISTRY_INVALID', path: `${p}.migration.strategy`, message: 'migration.strategy 必填' })
+      }
+    }
+  })
+  return issues
+}
+
+// ---------- 首期组件注册表（30 个，v1 = 1.0.0） ----------
+
+const BASIC_STYLE = FULL_STYLE
+const INTERACTIVE = ['units', 'theme-token', 'a11y', 'track', 'tap-feedback'] as const
+const STATIC = ['units', 'theme-token', 'a11y', 'track'] as const
+const DATA_STATES: readonly LowcodeDataState[] = ['loading', 'empty', 'error']
+
+/** 首期注册表。登记即承诺：manifest 变更必须过契约测试与迁移策略（§4.5）。 */
+export const LOWCODE_COMPONENTS: readonly LowcodeComponentManifest[] = [
+  // ===== 基础展示（可完全编排） =====
+  {
+    componentType: 'container', componentVersion: '1.0.0', displayName: '容器', category: 'basic',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({ minHeight: num(0, 2000) }),
+    styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC, 'tap-feedback'],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  {
+    componentType: 'text', componentVersion: '1.0.0', displayName: '文本', category: 'basic',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      content: str(1, 2000), lines: num(1, 20), ellipsis: bool,
+    }, ['content']),
+    styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC, 'tap-feedback'],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  {
+    componentType: 'rich-text', componentVersion: '1.0.0', displayName: '富文本（受限 Markdown）', category: 'basic',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({ markdown: str(1, 20000) }, ['markdown']),
+    styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '富文本暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 12,
+  },
+  {
+    componentType: 'image', componentVersion: '1.0.0', displayName: '图片', category: 'basic',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      asset: obj({ assetId: str(1, 64), alt: str(0, 120), widthRatio: num(0, 100) }, 8),
+      fit: enumOf('cover', 'contain', 'fill'), lazy: bool,
+    }, ['asset']),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '图片加载失败' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+  },
+  {
+    componentType: 'icon', componentVersion: '1.0.0', displayName: '图标', category: 'basic',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      iconKey: enumOf('arrow-right', 'close', 'location', 'clock', 'fire', 'star'),
+      size: num(16, 96),
+    }, ['iconKey']),
+    styleSchema: styleAllowing('color', 'margin', 'opacity'), eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+  },
+  {
+    componentType: 'divider', componentVersion: '1.0.0', displayName: '分割线', category: 'basic',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({ orientation: enumOf('horizontal', 'vertical'), inset: bool }),
+    styleSchema: styleAllowing('margin', 'backgroundColor', 'opacity'), eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 1,
+  },
+  {
+    componentType: 'spacer', componentVersion: '1.0.0', displayName: '占位', category: 'basic',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({}),
+    styleSchema: styleAllowing('height', 'width', 'margin'), eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 1,
+  },
+  {
+    componentType: 'badge', componentVersion: '1.0.0', displayName: '标签', category: 'basic',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      text: str(1, 20), tone: enumOf('neutral', 'primary', 'success', 'warning', 'danger'),
+    }, ['text']),
+    styleSchema: styleAllowing('margin', 'fontSize', 'borderRadius'), eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  {
+    componentType: 'button', componentVersion: '1.0.0', displayName: '按钮', category: 'basic',
+    orchestration: 'free', securityClass: 'navigation',
+    propsSchema: propsSchemaOf({
+      label: str(1, 20), size: enumOf('small', 'medium', 'large'),
+      tone: enumOf('primary', 'secondary', 'ghost', 'danger'), disabled: bool,
+    }, ['label']),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '按钮不可用' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+  },
+  // ===== 布局（可完全编排） =====
+  {
+    componentType: 'stack', componentVersion: '1.0.0', displayName: '纵向堆叠', category: 'layout',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({ gap: num(0, 100), align: enumOf('start', 'center', 'end', 'stretch') }),
+    styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  {
+    componentType: 'row', componentVersion: '1.0.0', displayName: '横向排列', category: 'layout',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      gap: num(0, 100), justify: enumOf('start', 'center', 'end', 'between'), wrap: bool,
+    }),
+    styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  {
+    componentType: 'grid', componentVersion: '1.0.0', displayName: '网格', category: 'layout',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({ columns: num(1, 6), gap: num(0, 100) }, ['columns']),
+    styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  {
+    componentType: 'card', componentVersion: '1.0.0', displayName: '卡片', category: 'layout',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      headerTitle: str(0, 40), padded: bool,
+    }),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  {
+    componentType: 'tabs', componentVersion: '1.0.0', displayName: '选项卡', category: 'layout',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      items: { type: 'array', maxItems: 6, items: obj({ key: str(1, 32), label: str(1, 12) }, 4) },
+    }, ['items']),
+    styleSchema: styleAllowing('backgroundColor', 'color', 'fontSize', 'margin'), eventSchema: [{ event: 'tap' }],
+    capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '选项卡不可用' }, owner: 'lowcode-platform', sizeBudgetKb: 6,
+  },
+  {
+    componentType: 'collapse', componentVersion: '1.0.0', displayName: '折叠面板', category: 'layout',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      title: str(1, 40), defaultOpen: bool,
+    }, ['title']),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '折叠面板不可用' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+  },
+  {
+    componentType: 'swiper-banner', componentVersion: '1.0.0', displayName: '轮播 Banner', category: 'layout',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({
+      autoplay: bool, intervalMs: num(1000, 10000), height: num(120, 600),
+      slides: { type: 'array', maxItems: 8, items: obj({ assetId: str(1, 64), alt: str(0, 120) }, 4) },
+    }),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '轮播暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 6,
+  },
+  // ===== 数据组件（可完全编排，数据面受白名单约束） =====
+  {
+    componentType: 'data-list', componentVersion: '1.0.0', displayName: '数据列表', category: 'data',
+    orchestration: 'free', securityClass: 'data',
+    propsSchema: propsSchemaOf({
+      itemLayout: enumOf('plain', 'card'), showDivider: bool,
+    }),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }],
+    dataBindingSchema: { fieldMappingTargets: ['props.items'], states: DATA_STATES, pagination: 'cursor' },
+    capabilities: [...INTERACTIVE, 'states'], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '列表暂时无法加载' }, owner: 'lowcode-platform', sizeBudgetKb: 8,
+  },
+  {
+    componentType: 'data-card', componentVersion: '1.0.0', displayName: '数据卡片', category: 'data',
+    orchestration: 'free', securityClass: 'data',
+    propsSchema: propsSchemaOf({ padded: bool }),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }],
+    dataBindingSchema: { fieldMappingTargets: ['props.data'], states: DATA_STATES },
+    capabilities: [...INTERACTIVE, 'states'], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '卡片暂时无法加载' }, owner: 'lowcode-platform', sizeBudgetKb: 6,
+  },
+  {
+    componentType: 'empty-state', componentVersion: '1.0.0', displayName: '空态', category: 'data',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({ title: str(1, 30), description: str(0, 120) }, ['title']),
+    styleSchema: BASIC_STYLE, eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+  },
+  {
+    componentType: 'loading-state', componentVersion: '1.0.0', displayName: '加载态', category: 'data',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({ text: str(0, 30) }),
+    styleSchema: styleAllowing('height', 'margin', 'color'), eventSchema: [], capabilities: [...STATIC],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  {
+    componentType: 'error-state', componentVersion: '1.0.0', displayName: '错误态', category: 'data',
+    orchestration: 'free', securityClass: 'content',
+    propsSchema: propsSchemaOf({ title: str(1, 30), retryable: bool }, ['title']),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 3,
+  },
+  {
+    componentType: 'load-more', componentVersion: '1.0.0', displayName: '加载更多', category: 'data',
+    orchestration: 'free', securityClass: 'data',
+    propsSchema: propsSchemaOf({ text: str(0, 20), exhaustedText: str(0, 20) }),
+    styleSchema: styleAllowing('height', 'margin', 'color', 'fontSize'), eventSchema: [{ event: 'tap' }],
+    dataBindingSchema: { fieldMappingTargets: ['props.state'], states: ['loading'] },
+    capabilities: [...INTERACTIVE], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 2,
+  },
+  // ===== 受控业务组件（只暴露注册动作与受限数据） =====
+  {
+    componentType: 'activity-entry', componentVersion: '1.0.0', displayName: '活动入口', category: 'business',
+    orchestration: 'controlled', securityClass: 'business',
+    propsSchema: propsSchemaOf({
+      title: str(1, 40), coverAssetId: str(1, 64), entryActionKey: str(1, 64),
+    }, ['title', 'entryActionKey']),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '活动入口不可用' }, owner: 'lowcode-platform', sizeBudgetKb: 5,
+  },
+  {
+    componentType: 'activity-countdown', componentVersion: '1.0.0', displayName: '活动倒计时', category: 'business',
+    orchestration: 'controlled', securityClass: 'business',
+    propsSchema: propsSchemaOf({ endsWithinMs: num(0, 31_536_000_000) }),
+    styleSchema: styleAllowing('color', 'fontSize', 'margin'), eventSchema: [], capabilities: [...STATIC],
+    dataBindingSchema: { fieldMappingTargets: ['props.endsAt'], states: ['loading', 'error'] },
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'hidden' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+  },
+  {
+    componentType: 'signup-entry', componentVersion: '1.0.0', displayName: '报名入口', category: 'business',
+    orchestration: 'controlled', securityClass: 'business',
+    propsSchema: propsSchemaOf({
+      label: str(1, 20), signupActionKey: str(1, 64), requireVerified: bool,
+    }, ['label', 'signupActionKey']),
+    styleSchema: styleAllowing('width', 'height', 'margin', 'borderRadius', 'backgroundColor'), eventSchema: [{ event: 'tap' }],
+    capabilities: [...INTERACTIVE], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '报名入口不可用' }, owner: 'lowcode-platform', sizeBudgetKb: 5,
+  },
+  {
+    componentType: 'product-info', componentVersion: '1.0.0', displayName: '商品信息', category: 'business',
+    orchestration: 'controlled', securityClass: 'business',
+    propsSchema: propsSchemaOf({ showSellingPoints: bool, titleLines: num(1, 3) }),
+    styleSchema: BASIC_STYLE, eventSchema: [],
+    dataBindingSchema: { fieldMappingTargets: ['props.title', 'props.sellingPoints'], states: DATA_STATES },
+    capabilities: [...STATIC, 'states'], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '商品信息暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 6,
+  },
+  {
+    componentType: 'product-gallery', componentVersion: '1.0.0', displayName: '商品图集', category: 'business',
+    orchestration: 'controlled', securityClass: 'business',
+    propsSchema: propsSchemaOf({ showThumbs: bool, autoplay: bool }),
+    styleSchema: styleAllowing('height', 'margin', 'borderRadius'),
+    dataBindingSchema: { fieldMappingTargets: ['props.images'], states: DATA_STATES },
+    eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE, 'states'],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '图集暂时无法显示' }, owner: 'lowcode-platform', sizeBudgetKb: 6,
+  },
+  {
+    componentType: 'product-purchase-entry', componentVersion: '1.0.0', displayName: '原生购买入口', category: 'business',
+    orchestration: 'controlled', securityClass: 'business',
+    propsSchema: propsSchemaOf({
+      purchaseActionKey: str(1, 64), label: str(1, 10),
+    }, ['purchaseActionKey', 'label']),
+    styleSchema: styleAllowing('height', 'borderRadius', 'margin', 'backgroundColor'), eventSchema: [{ event: 'tap' }],
+    capabilities: [...INTERACTIVE], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '购买入口不可用' }, owner: 'lowcode-platform', sizeBudgetKb: 5,
+  },
+  {
+    componentType: 'login-gate', componentVersion: '1.0.0', displayName: '登录闸门', category: 'business',
+    orchestration: 'controlled', securityClass: 'business',
+    propsSchema: propsSchemaOf({
+      hint: str(0, 60), gateActionKey: str(1, 64),
+    }, ['gateActionKey']),
+    styleSchema: BASIC_STYLE, eventSchema: [{ event: 'tap' }], capabilities: [...INTERACTIVE],
+    supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '需要登录后查看' }, owner: 'lowcode-platform', sizeBudgetKb: 4,
+  },
+  {
+    componentType: 'native-order-status', componentVersion: '1.0.0', displayName: '原生订单状态', category: 'business',
+    orchestration: 'controlled', securityClass: 'business',
+    propsSchema: propsSchemaOf({ showTimeline: bool }),
+    styleSchema: BASIC_STYLE, eventSchema: [],
+    dataBindingSchema: { fieldMappingTargets: ['props.statusLabel', 'props.timeline'], states: ['loading', 'error'] },
+    capabilities: [...STATIC, 'states'], supportedTargets: ['h5', 'mini-program'], minRuntimeVersion: '1.0.0',
+    fallback: { mode: 'placeholder', message: '订单状态以原生页面为准' }, owner: 'lowcode-platform', sizeBudgetKb: 5,
+  },
+]
+
+// ---------- 组件解析 ----------
+
+export type ComponentResolution =
+  | { status: 'ok'; manifest: LowcodeComponentManifest }
+  | { status: 'unknown-type' }
+  | { status: 'version-incompatible'; registeredVersion: string }
+
+function parseSemver(version: string): [number, number, number] {
+  const [major, minor, patch] = version.split('.').map((n) => Number.parseInt(n, 10))
+  return [major, minor, patch]
+}
+
+/**
+ * 版本兼容规则：主版本必须一致；请求版本 ≤ 注册表版本（注册表只增不破）。
+ * 请求 1.2.0 / 注册表 1.3.0 → ok；请求 1.4.0 / 注册表 1.3.0 → incompatible。
+ */
+export function resolveComponent(
+  componentType: string,
+  componentVersion?: string,
+  registry: readonly LowcodeComponentManifest[] = LOWCODE_COMPONENTS,
+): ComponentResolution {
+  const manifest = registry.find((m) => m.componentType === componentType)
+  if (!manifest) return { status: 'unknown-type' }
+  if (componentVersion === undefined) return { status: 'ok', manifest }
+  const [rMaj, rMin, rPat] = parseSemver(manifest.componentVersion)
+  const [qMaj, qMin, qPat] = parseSemver(componentVersion)
+  if (rMaj !== qMaj || rMin < qMin || (rMin === qMin && rPat < qPat)) {
+    return { status: 'version-incompatible', registeredVersion: manifest.componentVersion }
+  }
+  return { status: 'ok', manifest }
+}
+
+// ---------- Schema × 注册表交叉校验（发布前阻断的执行器） ----------
+
+export interface LowcodeRegistryCheck {
+  /** 阻断发布的问题。 */
+  blocking: LowcodeSchemaIssue[]
+  /** 不阻断但必须可见的降级（某端将按 manifest fallback 渲染）。 */
+  advisories: LowcodeSchemaIssue[]
+}
+
+function bindingTargetAllowed(manifest: LowcodeComponentManifest, to: string): boolean {
+  const schema = manifest.dataBindingSchema
+  if (!schema) return false
+  return schema.fieldMappingTargets.some((t) => to === t || to.startsWith(`${t}.`))
+}
+
+export function checkSchemaAgainstRegistry(
+  schema: LowcodePageSchemaV3,
+  registry: readonly LowcodeComponentManifest[] = LOWCODE_COMPONENTS,
+): LowcodeRegistryCheck {
+  const blocking: LowcodeSchemaIssue[] = []
+  const advisories: LowcodeSchemaIssue[] = []
+  const nodeById = new Map<string, LowcodeComponentNodeView>()
+
+  interface LowcodeComponentNodeView {
+    componentType: string
+    componentVersion?: string
+    props?: Record<string, unknown>
+    style?: Record<string, unknown>
+    events?: readonly { event: string; actionId: string }[]
+  }
+
+  for (const [ri, region] of (schema.regions ?? []).entries()) {
+    for (const [ni, node] of (region.nodes ?? []).entries()) {
+      const p = `regions[${ri}].nodes[${ni}]`
+      const view = node as unknown as LowcodeComponentNodeView
+      if (typeof view.componentType === 'string') nodeById.set(String(node.id), view)
+      const resolution = resolveComponent(view.componentType, view.componentVersion, registry)
+      if (resolution.status === 'unknown-type') {
+        blocking.push({ code: 'COMPONENT_NOT_REGISTERED', path: `${p}.componentType`, message: `组件 "${String(view.componentType)}" 未在注册表登记` })
+        continue
+      }
+      if (resolution.status === 'version-incompatible') {
+        blocking.push({ code: 'COMPONENT_VERSION_INCOMPATIBLE', path: `${p}.componentVersion`, message: `请求 ${String(view.componentVersion)} 与注册表 ${resolution.registeredVersion} 不兼容（主版本一致且注册表 ≥ 请求）` })
+        continue
+      }
+      const manifest = resolution.manifest
+      for (const target of schema.target ?? []) {
+        if (!manifest.supportedTargets.includes(target)) {
+          if (manifest.securityClass === 'business') {
+            blocking.push({ code: 'COMPONENT_TARGET_UNSUPPORTED', path: `${p}`, message: `业务组件 "${manifest.componentType}" 不支持端 ${target}，且不允许以 fallback 顶替业务入口` })
+          } else {
+            advisories.push({ code: 'COMPONENT_TARGET_FALLBACK', path: `${p}`, message: `组件 "${manifest.componentType}" 在端 ${target} 将按 fallback（${manifest.fallback.mode}）渲染` })
+          }
+        }
+      }
+      for (const [ei, event] of (view.events ?? []).entries()) {
+        if (!manifest.eventSchema.some((e) => e.event === event.event)) {
+          blocking.push({ code: 'EVENT_NOT_ALLOWED', path: `${p}.events[${ei}]`, message: `组件 "${manifest.componentType}" 未声明事件 ${event.event}` })
+        }
+      }
+      const propsIssues: LowcodeSchemaIssue[] = []
+      if (view.props !== undefined) {
+        validateAgainstLowcodeJsonSchema(view.props, manifest.propsSchema, `${p}.props`, propsIssues)
+      }
+      blocking.push(...propsIssues)
+      const styleIssues: LowcodeSchemaIssue[] = []
+      if (view.style !== undefined) {
+        validateAgainstLowcodeJsonSchema(view.style, manifest.styleSchema, `${p}.style`, styleIssues, 'COMPONENT_STYLE_INVALID')
+      }
+      blocking.push(...styleIssues)
+    }
+  }
+
+  for (const [bi, binding] of (schema.dataBindings ?? []).entries()) {
+    const p = `dataBindings[${bi}]`
+    const node = nodeById.get(String(binding.targetNodeId))
+    if (!node) continue // 引用完整性由 validateLowcodePageSchema 负责
+    const resolution = resolveComponent(node.componentType, undefined, registry)
+    if (resolution.status !== 'ok') continue
+    const manifest = resolution.manifest
+    if (!manifest.dataBindingSchema) {
+      blocking.push({ code: 'DATA_BINDING_NOT_ALLOWED', path: `${p}`, message: `组件 "${manifest.componentType}" 未声明数据绑定能力` })
+      continue
+    }
+    for (const [mi, mapping] of ((binding.fieldMapping ?? []) as readonly { from: string; to: string }[]).entries()) {
+      if (!bindingTargetAllowed(manifest, String(mapping.to))) {
+        blocking.push({ code: 'DATA_BINDING_TARGET_INVALID', path: `${p}.fieldMapping[${mi}].to`, message: `写入目标 "${String(mapping.to)}" 不在组件声明的绑定面 [${manifest.dataBindingSchema.fieldMappingTargets.join(', ')}] 内` })
+      }
+    }
+  }
+
+  return { blocking, advisories }
+}

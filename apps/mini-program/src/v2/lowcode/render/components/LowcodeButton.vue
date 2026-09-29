@@ -1,0 +1,84 @@
+<template>
+  <view
+    class="lowcode-button"
+    :class="[`lowcode-button--${tone}`, `lowcode-button--${size}`, { 'lowcode-button--disabled': disabled }]"
+    hover-class="lowcode-button--hover"
+    :hover-stay-time="60"
+    aria-role="button"
+    :aria-disabled="disabled"
+    @tap.stop="onPress"
+  >
+    <text>{{ label }}</text>
+  </view>
+</template>
+
+<script setup lang="ts">
+/**
+ * 按钮：按压后向上抛 press(actionId)；actionId 由分发器按 node.events 供给。
+ * disabled 时不抛事件也不产生按压反馈（hover-class 仍会触发，但样式类被 disabled 覆盖）。
+ * 注意 @tap.stop：防止冒泡到 LowcodeNode root 造成重复 action。
+ */
+const props = defineProps<{
+  label: string
+  size: string
+  tone: string
+  disabled?: boolean
+  actionId?: string
+}>()
+
+const emit = defineEmits<{
+  (e: 'press', actionId: string): void
+}>()
+
+function onPress(): void {
+  if (props.disabled) return
+  if (props.actionId) emit('press', props.actionId)
+}
+</script>
+
+<style>
+.lowcode-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12rpx;
+  font-size: 28rpx;
+  line-height: 1;
+}
+.lowcode-button--small {
+  height: 56rpx;
+  padding: 0 20rpx;
+}
+.lowcode-button--medium {
+  height: 72rpx;
+  padding: 0 32rpx;
+}
+.lowcode-button--large {
+  height: 88rpx;
+  padding: 0 48rpx;
+  font-size: 32rpx;
+}
+.lowcode-button--primary {
+  background: #1677ff;
+  color: #ffffff;
+}
+.lowcode-button--secondary {
+  background: rgba(22, 119, 255, 0.1);
+  color: #1677ff;
+}
+.lowcode-button--ghost {
+  background: transparent;
+  color: #303133;
+  border: 1rpx solid #dcdfe6;
+}
+.lowcode-button--danger {
+  background: #ff4d4f;
+  color: #ffffff;
+}
+.lowcode-button--hover {
+  opacity: 0.82;
+}
+.lowcode-button--disabled {
+  opacity: 0.45;
+}
+</style>
