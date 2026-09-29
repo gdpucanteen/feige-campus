@@ -25,7 +25,9 @@
 - completionMethod 不设独立筛选——它与 state 一一对应（COMPLETED_MANUAL/AUTO/ADMIN），这是契约评审后的简化决策。
 - 契约 +9 路径/16 schema，check-contract-sync 全绿且 --selftest 93/93（新增 F 段登记 + AdminStateVocabulary 6 枚出参闸 + 控制器实参内联过闸）。
 - 第三批（本轮"继续"第二阶段交付）：E09 用户档案（GET /admin/users/{id}/errand-profile，reason 必填 + ERRAND_PROFILE_VIEW 审计 + 脱敏号 + 五项计数 + 最近 5 单，工作台详情抽屉一键跳转）与 E08 配置中心（V38 迁移 errand_fulfillment_config 版本链 + 草稿/发布/回滚服务 + /admin/errand/config 四端点 + 设置页 `/v2/errand-settings`）。发布生成新版本不覆盖历史行，回滚 = 以历史 payload 发布新版本；payload 依赖规则经 ErrandFulfillmentPolicy 构造校验兜底（违规 422 ERRAND_EVIDENCE_POLICY_VIOLATED）。
-- 仍属明确的未交付：campus zone/交接（6.1）。
+- 第四批（6.2/6.4 收尾交付）：分层 SLA 救援任务（V39 errand_sla_task，WARN/BREACH/CRITICAL 只升不降、同单同类型幂等去重、关闭审计）与风险误判申诉（errand_risk_appeal，一单一申诉、UPHELD/OVERTURNED CAS 单胜、结论审计；风险改写仍走 markRisk 审批通道）；自买自送拦截（聚合级不变量+回归测试）。
+- 仍属明确的未交付：campus zone/楼栋/门岗/交接（6.1）——产品级新面，需独立一轮。
+- 已知红（交接项）：check-contract-sync E 段对第四批 SLA 路由漂移 1 项（ErrandSlaTaskCreated 嵌套形状与 D 段对账口径），需按 D 段规则完成形状命名/嵌套对账；6 条新路由的算法已闭环（后端/契约/审计/去重/升级），管理端界面在 CONTRACT_ONLY_WITH_REASON 登记待接入。
 
 ## 本轮已运行的验证命令（当轮证据在 audit-evidence/errand-v4/）
 
