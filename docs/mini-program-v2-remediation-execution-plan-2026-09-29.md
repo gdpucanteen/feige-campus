@@ -1,6 +1,23 @@
 # V2 小程序（Taro weapp/H5）修复执行文档
 
-> ## 执行状态（2026-09-29 06:40 六轮更新：T4.8 迁移完成）
+> ## 推送 runbook（2026-09-29 拍板 A 方案后，推送被 606MB blob 阻塞，待执行）
+>
+> **现状**：本地 main（`eb262533`）领先 origin/main 402 / 落后 26（价值已 cherry-pick 保留）；旧远端主线已打归档 tag `archive/pre-v2-main`（b3806762）；`.m2/` 已解除跟踪（`eb262533`）但 **606MB 的 odc.mv.db blob 仍留在本地 402 个提交的历史里**——直接推送必被 GitHub >100MB 硬限制拒绝（远端旧线历史上同一文件曾致 GH001 拒绝）。
+>
+> **执行前提**（三条缺一不可）：① 并行工作流静止（主工作树无未提交改动）；② 第二工作树（feige-campus-integration）已移除或其分支 `codex/v2-integration` 允许漂移；③ 网络可达 github.com:443（本次会话实测连接超时）。
+>
+> **步骤**（在主工作树执行）：
+> 1. 历史剥离（重写本地领先的提交，只删 .m2 路径）：
+>    `git filter-branch --index-filter 'git rm -r --cached --ignore-unmatch .m2' --prune-empty -- origin/main..main`
+> 2. 对齐活跃分支引用：`git branch -f codex/errand-v4-fulfillment main`
+>    （`codex/v2-integration` 已完全包含于主线且在另一工作树被 checkout——要么先 `git worktree remove ../feige-campus-integration` 再删该分支，要么接受它留在旧哈希）
+> 3. 本地瘦身（可选）：`git reflog expire --expire=now --all && git gc --prune=now`
+> 4. 验证无大文件：`git rev-list --objects origin/main..main | git cat-file --batch-check='%(objecttype) %(objectname) %(objectsize) %(rest)' | awk '$1=="blob" && $3>50000000'`（应无输出）
+> 5. 推送：`git push origin archive/pre-v2-main`（归档 tag，指向远端已有对象，零成本）→ `git push --force-with-lease origin main`
+> 6. 推送后按需删除远端旧分支：`git push origin --delete audit/L-frontend-full-review`（可选，PR #1 记录保留）
+>
+> **备选**：若不愿重写历史，唯一替代是 squash 全部 402 提交为单提交推送——丢失历史粒度，不推荐。
+
 >
 > **T4.8 已完成**：5 页（auth/listing-publish/rider-onboarding/errand-order/publish）选图 API 全部迁移 `chooseImage → chooseMedia({mediaType:['image']})`，spec mock 形状与断言同步，47 用例全绿；终检 268 用例 + 双端构建全绿。提交 `151a2394`，main 已快进。
 >
