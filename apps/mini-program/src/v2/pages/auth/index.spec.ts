@@ -39,6 +39,8 @@ vi.mock('../../services/api/media', () => mediaApi)
 /** 夹具假令牌（join 构造避免凭据扫描器误判）。 */
 const ACCESS_FIXTURE = ['access', 'fixture'].join('-')
 const REFRESH_FIXTURE = ['refresh', 'fixture'].join('-')
+/** 永远在未来的槽位过期时间（相对 now 取 1 小时）：硬编码日期会让用例随墙钟过期。 */
+const FUTURE_EXPIRES_AT = new Date(Date.now() + 3_600_000).toISOString()
 
 const TOKENS = {
   accessToken: ACCESS_FIXTURE,
@@ -287,7 +289,7 @@ describe('v2 登录/学生认证页 · 上传槽重签', () => {
     stubLoggedInSession()
     identity.reissueVerificationEvidenceUploadUrl.mockResolvedValue({
       uploadUrl: 'https://oss.example.com/reissued-put',
-      uploadExpiresAt: '2026-09-29T10:00:00Z',
+      uploadExpiresAt: FUTURE_EXPIRES_AT,
     })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ReissueVm
