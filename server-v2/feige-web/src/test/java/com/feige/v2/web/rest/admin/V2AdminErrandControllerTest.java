@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -325,11 +326,11 @@ class V2AdminErrandControllerTest {
                         .header("Idempotency-Key", "idem-sla-0")
                         .contentType("application/json").content(body))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.task.orderId").value(ORDER_ID.value()))
-                .andExpect(jsonPath("$.task.kind").value("ACCEPT_OVERDUE"))
-                .andExpect(jsonPath("$.task.layer").value("WARN"))
-                .andExpect(jsonPath("$.task.status").value("OPEN"))
-                .andExpect(jsonPath("$.deduped").value(false));
+                .andExpect(jsonPath("$.orderId").value(ORDER_ID.value()))
+                .andExpect(jsonPath("$.kind").value("ACCEPT_OVERDUE"))
+                .andExpect(jsonPath("$.layer").value("WARN"))
+                .andExpect(jsonPath("$.status").value("OPEN"))
+                .andExpect(header().string("X-Errand-Task-Deduped", "false"));
 
         mvc.perform(post("/api/v2/admin/errand/orders/{id}/sla-tasks", ORDER_ID.value())
                         .header("Authorization", "Bearer admin-token")
@@ -337,13 +338,13 @@ class V2AdminErrandControllerTest {
                         .contentType("application/json")
                         .content("{\"kind\":\"ACCEPT_OVERDUE\",\"layer\":\"CRITICAL\"}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.task.id").value(slaStore
+                .andExpect(jsonPath("$.id").value(slaStore
                         .byDedupe(V2AdminEndpointHarness.TENANT_A, ORDER_ID,
                                 com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.ACCEPT_OVERDUE)
                         .id().value()))
-                .andExpect(jsonPath("$.deduped").value(true))
+                .andExpect(header().string("X-Errand-Task-Deduped", "true"))
                 // 重复告警不得把别人刚建的 WARN 打成 CRITICAL
-                .andExpect(jsonPath("$.task.layer").value("WARN"));
+                .andExpect(jsonPath("$.layer").value("WARN"));
     }
 
     @Test

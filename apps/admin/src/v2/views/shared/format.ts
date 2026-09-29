@@ -501,6 +501,21 @@ export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
   'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'DISPUTED', 'POST_COMPLETION_DISPUTE',
 ]
 
+/** SLA 任务类型（V4 第四批，契约 ErrandSlaTaskKind）。 */
+export const ERRAND_SLA_KIND_DOMAIN: readonly AdminSchemas['ErrandSlaTaskKind'][] = [
+  'ACCEPT_OVERDUE', 'AUTO_COMPLETE_BLOCK', 'LOCATION_STALE', 'RECEIPT_LOCKED', 'DISPUTE_IDLE', 'CUSTOM',
+]
+/** SLA 分层（V4 第四批，契约 ErrandSlaLayer）。 */
+export const ERRAND_SLA_LAYER_DOMAIN: readonly AdminSchemas['ErrandSlaLayer'][] = ['WARN', 'BREACH', 'CRITICAL']
+/** SLA 任务状态（V4 第四批，契约 ErrandSlaTaskStatus）。 */
+export const ERRAND_SLA_STATUS_DOMAIN: readonly AdminSchemas['ErrandSlaTaskStatus'][] = [
+  'OPEN', 'DONE', 'CANCELLED',
+]
+/** 申诉状态（V4 第四批，契约 ErrandRiskAppealStatus）。 */
+export const ERRAND_APPEAL_STATUS_DOMAIN: readonly AdminSchemas['ErrandRiskAppealStatus'][] = [
+  'PENDING', 'UPHELD', 'OVERTURNED',
+]
+
 export const ORDER_BIZ_TYPE_DOMAIN: readonly AdminSchemas['AdminOrderRecord']['bizType'][] = [
   'SECONDHAND', 'ERRAND',
 ]

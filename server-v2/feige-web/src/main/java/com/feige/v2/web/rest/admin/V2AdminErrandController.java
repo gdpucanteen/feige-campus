@@ -531,8 +531,9 @@ public class V2AdminErrandController {
      */
     @PostMapping("/orders/{id}/sla-tasks")
     @ResponseStatus(HttpStatus.CREATED)
-    public AdminErrandSlaTaskCreated createErrandSlaTask(@PathVariable String id,
+    public AdminErrandSlaTaskRow createErrandSlaTask(@PathVariable String id,
                                                      @RequestBody @Valid ErrandSlaTaskCreateRequest body,
+                                                     jakarta.servlet.http.HttpServletResponse response,
                                                      HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
         requireIdempotency(request);
@@ -540,21 +541,21 @@ public class V2AdminErrandController {
                 requireEnumValue("kind", body.kind(), com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.class),
                 requireEnumValue("layer", body.layer(), com.feige.v2.commerce.domain.errand.ErrandSlaLayer.class),
                 body.dueAt(), body.owner(), admin.actorId());
-        // task 行内联构造 + 出参闸长在构造实参里（H 段探针口径）；deduped 单独暴露幂等事实。
+        // 幂等判定走响应头：响应体与列表行逐字同形（无派生形状 → 无歧义/漂移面）。
+        response.setHeader("X-Errand-Task-Deduped", String.valueOf(opened.deduped()));
         var task = opened.task();
-        return new AdminErrandSlaTaskCreated(new AdminErrandSlaTaskRow(task.id().uuid(), task.orderId().uuid(),
+        return new AdminErrandSlaTaskRow(task.id().uuid(), task.orderId().uuid(),
                 AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.kind", task.kind().name(), task.id()),
                 AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.layer", task.layer().name(), task.id()),
                 task.owner() == null ? null : task.owner().uuid(), task.dueAt(),
                 AdminStateVocabulary.requireEmitted("AdminErrandSlaTaskRow.status", task.status().name(),
                         task.id()),
-                task.result(), task.createdBy().uuid(), task.createdAt(), task.updatedAt(), task.rowVersion()),
-                opened.deduped());
+                task.result(), task.createdBy().uuid(), task.createdAt(), task.updatedAt(), task.rowVersion());
     }
 
     /** 救援队列翻页：status?/layer?/kind? 三把词表锁，按 due_at 升序 NULL 最后。 */
     @GetMapping("/sla-tasks")
-    public AdminErrandSlaTaskPage listErrandSlaTasks(@RequestParam(required = false) String status,
+    public ErrandSlaTaskPage listErrandSlaTasks(@RequestParam(required = false) String status,
                                                      @RequestParam(required = false) String layer,
                                                      @RequestParam(required = false) String kind,
                                                      @RequestParam(required = false) String cursor,
@@ -571,13 +572,13 @@ public class V2AdminErrandController {
                         optionalEnum("kind", kind,
                                 com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.class),
                         requireSlaCursor(cursor), limit);
-        return new AdminErrandSlaTaskPage(page.items().stream().map(V2AdminErrandController::slaRowOf).toList(),
+        return new ErrandSlaTaskPage(page.items().stream().map(V2AdminErrandController::slaRowOf).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
     /** 关单：OPEN→DONE + 处置结论；结论即审计理由，SLA_TASK_CLOSE 一行审计。 */
     @PostMapping("/sla-tasks/{id}/close")
-    public AdminErrandActionReceipt closeErrandSlaTask(@PathVariable String id,
+    public AdminActionReceipt closeErrandSlaTask(@PathVariable String id,
                                                        @RequestBody @Valid ErrandSlaTaskCloseRequest body,
                                                        HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
@@ -588,7 +589,7 @@ public class V2AdminErrandController {
                 "errand_sla_task", taskId, body.result(), null,
                 "order=" + closed.orderId().value() + " kind=" + closed.kind() + " layer=" + closed.layer(),
                 "status=DONE", V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new AdminErrandActionReceipt(taskId.value(), "SLA_TASK_CLOSE",
+        return new AdminActionReceipt(taskId.value(), "SLA_TASK_CLOSE",
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", taskId),
                 entry.id().value(), V2Wire.tenant(admin.tenantId()), "SLA 任务已关闭，处置结论已入审计",
                 entry.occurredAt());
@@ -621,7 +622,7 @@ public class V2AdminErrandController {
 
     /** 裁决：UPHELD=维持高风险 / OVERTURNED=误判翻案；结论即审计理由，并发裁决单胜。 */
     @PostMapping("/risk-appeals/{id}/resolve")
-    public AdminErrandActionReceipt resolveErrandRiskAppeal(@PathVariable String id,
+    public AdminActionReceipt resolveErrandRiskAppeal(@PathVariable String id,
                                                         @RequestBody @Valid ErrandRiskAppealResolveRequest body,
                                                         HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
@@ -633,7 +634,7 @@ public class V2AdminErrandController {
                 "errand_risk_appeal", appealId, body.resolution(), null,
                 "order=" + resolved.orderId().value(),
                 "status=" + resolved.status(), V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
-        return new AdminErrandActionReceipt(appealId.value(), "RISK_APPEAL_RESOLVE",
+        return new AdminActionReceipt(appealId.value(), "RISK_APPEAL_RESOLVE",
                 AdminStateVocabulary.requireEmitted("AdminActionReceipt.state", "APPLIED", appealId),
                 entry.id().value(), V2Wire.tenant(admin.tenantId()),
                 body.uphold() ? "维持高风险判定" : "误判翻案，结论已记录", entry.occurredAt());
@@ -670,11 +671,9 @@ public class V2AdminErrandController {
     }
 
     /** 建任务回执 = 列表行全字段 + deduped（幂等判定格）。 */
-    public record AdminErrandSlaTaskCreated(AdminErrandSlaTaskRow task, boolean deduped) {
-    }
 
     /** 契约 {@code AdminErrandSlaTaskPage}（与订单列表同一信封形状）。 */
-    public record AdminErrandSlaTaskPage(List<AdminErrandSlaTaskRow> items, String nextCursor,
+    public record ErrandSlaTaskPage(List<AdminErrandSlaTaskRow> items, String nextCursor,
                                          boolean hasMore) {
     }
 
@@ -686,7 +685,7 @@ public class V2AdminErrandController {
     }
 
     /** 契约 {@code AdminErrandActionReceipt}（沿用管理端强操作回执形状）。 */
-    public record AdminErrandActionReceipt(String receiptId, String action, String state, String auditLogId,
+    public record AdminActionReceipt(String receiptId, String action, String state, String auditLogId,
                                            String tenantId, String message, Instant occurredAt) {
     }
 
