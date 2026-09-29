@@ -1,0 +1,39 @@
+# Lowcode Release Activation & Idempotency Gate Evidence (V44)
+
+- captured_at: 2026-09-30T08:05:00+08:00
+- branch: codex/lowcode-platform-foundation
+
+## 语义变更（工程手册 §7.1/§7.2 的两个阻塞点在此落地）
+
+1. **发布即激活（v1 runtime-pull 模型）**：publish()/rollback() 在红线预检通过后，
+   用例内同步推进 release 至 PUBLISHED 并移动模板指针（复用 markResult 的取代/CAS 语义）。
+   outbox 事件 page.releaseRequested 照常投递（供未来索引/观测/静态化消费者）；
+   markResult 保持公开兼容未来异步 worker。依据：拉取式页面的"渲染"就是本地校验，
+   不存在离线静态产物；原 worker 设计面向静态化产物，与本模型不匹配。
+2. **发布幂等守卫**：V44 `uk_page_release_active (tenant_id, template_id, active_token)`
+   （STORED 生成列：PENDING/RENDERING='active'，终态 NULL）——同页面同时最多一个
+   进行中发布单；重复发布 → appendRelease false → 409 CONFLICT。
+   存量孤儿单（worker 从未处理）迁移内统一归档 ROLLED_BACK（不随 U44 回滚恢复）。
+
+## 迁移
+
+- V44__page_release_active_guard.sql / rollback/U44（V43 号段被并行会话的
+  secondhand_listing_review 占用，本迁移顺延为 V44；check-v2-migrations：
+  V1..V44 连续、回滚一对一、0 问题）
+
+## 测试
+
+- feige-platform：216/216（PagePublisherTest 适配同步激活语义 +
+  新增「幂等守卫：重复发布被拒」；markResult 单向迁移用例改用直接构造的非终态 release）
+- feige-infrastructure：755/755（appendRelease 增加 uk_page_release_active 冲突分支）
+
+## 门禁
+
+- check-v2-migrations 通过；assert-v2-only 通过
+- check-schema-catalog 现存红为并行 WIP 的 secondhand_listing_review 孤儿表（其代码未交付），
+  与本迁移无关（本迁移零新表）
+
+## 未验证项
+
+- MySQL 8 对 STORED 生成列唯一索引的真实 DDL 行为需在 staging 迁移演练确认（本环境无 Docker）
+- 归档历史孤儿单的数据转换为单向转换（U44 不恢复），回滚语义已在 U44 注释声明

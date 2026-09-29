@@ -244,8 +244,13 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            // release 只有主键唯一：冲突只能是发布 id 被复用（调用方 bug）
-            throw ErrorCode.CONFLICT.of("发布记录 id 冲突: " + duplicateKeyDetail(ex));
+            String detail = duplicateKeyDetail(ex);
+            // 幂等守卫（V43 uk_page_release_active）：同模板已存在进行中的发布单 → 409 交给调用方
+            if (detail.contains("uk_page_release_active")) {
+                return false;
+            }
+            // 其余冲突只能是发布 id 被复用（调用方 bug）
+            throw ErrorCode.CONFLICT.of("发布记录 id 冲突: " + detail);
         }
         return true;
     }

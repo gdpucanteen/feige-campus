@@ -42,7 +42,7 @@
 
 1. `docker-v2/docker-compose.yml` 起 staging（MySQL/Redis/RabbitMQ/后端/nginx），迁移至 V40+。
 2. 管理后台 `/v2/editor-v3` 从三模板各建一页（改主题色/Banner 高度/图标/文案/跳转）→ 保存草稿。
-3. 「页面发布(V2)」对三页各执行 PUBLISH（观察回执 PENDING→PUBLISHED 需要 worker——**当前 worker 缺位**，发布停留在受理态，运行时端点只服务 PUBLISHED；staging 验证前需先落地 markResult 触达路径或临时 SQL 置位，二选一，需 PM/后端拍板）。
+3. 「页面发布(V2)」对三页各执行 PUBLISH——**激活语义已改为同步生效**（V44/发布即激活）：发布用例内推进 PUBLISHED 并移动指针，无需 worker；outbox 事件保留给未来异步消费者。运行时端点发布后立即可服务。
 4. H5：`pnpm build:h5` + nginx 挂载 → 登录后访问 `/v2/pages/lowcode/index?pageKey=home` 逐项点击录屏（§8.1 操作清单）。
 5. 真机 weapp：预览版扫码同路径验证（§8.2/§8.3 清单：未登录点报名→登录后继续；原生购买入口点击→进入原生交易页；回滚后入口仍可用）。
 6. 弱网/断网/缓存过期三态；发布新版本→下次进入可见；回滚→恢复。
@@ -54,7 +54,7 @@
 2. **数据列表条目级动作**（点击列表某一项带其 id 跳转）需要 3.1 schema（条目上下文参数），v3.0 不支持——数据区点击当前只能触发节点级动作。
 3. grid 布局以 flex-wrap 近似（weapp 兼容性优先），子项等宽分栏登记为 3.1。
 4. share 在双端均为引导性降级（右上角菜单/navigator.share 未接）。
-5. 发布幂等缺口（阶段五登记）在真机验证前必须解决，否则 §8.2 的"发布、回滚并再次验证"会产生重复 release 行。
+5. 发布幂等缺口已修复（V44 `uk_page_release_active`：同页面同时最多一个进行中发布单，重复发布 409）。
 
 ## 5. 测试与门禁
 

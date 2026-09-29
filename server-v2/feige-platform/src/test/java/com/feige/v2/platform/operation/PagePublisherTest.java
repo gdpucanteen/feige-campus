@@ -55,13 +55,11 @@ class PagePublisherTest {
         return publisher.submitRevision(tenant, templateId, schema, pages.template(templateId).orElseThrow().version());
     }
 
-    /** 推进发布并模拟渲染 worker 回填终态为 PUBLISHED。 */
+    /** 发布即激活（v1 语义）：publish() 同步推进到 PUBLISHED 并移动指针。 */
     private PageModel.Release publishAndFinalize(String schema) {
         PageModel.Revision revision = submit(schema);
-        PageModel.Release pending = publisher.publish(tenant, templateId, revision.revision(),
+        return publisher.publish(tenant, templateId, revision.revision(),
                 pages.template(templateId).orElseThrow().version());
-        pages.updateRelease(pending.published(T0.plusSeconds(60)), pending.state());
-        return pending;
     }
 
     @Test
@@ -74,7 +72,7 @@ class PagePublisherTest {
         assertThat(view.releaseId()).isEqualTo(release.id().value());
         assertThat(view.revision()).isEqualTo(1);
         assertThat(view.schema()).contains("3.0");
-        assertThat(view.publishedAt()).isEqualTo(T0.plusSeconds(60));
+        assertThat(view.publishedAt()).isEqualTo(T0);
     }
 
     @Test
@@ -135,9 +133,8 @@ class PagePublisherTest {
         assertThat(publisher.revisionIntact(templateId, 1))
                 .as("schema 被改写后校验和不一致").isFalse();
         // 回滚到被篡改的修订必须被拒绝，而不是把坏内容重新上线
-        PageModel.Release live = publisher.publish(tenant, templateId, 1,
+        publisher.publish(tenant, templateId, 1,
                 pages.template(templateId).orElseThrow().version());
-        publisher.markResult(live.id(), true, null);
         submit("{\"blocks\":[\"v2\"]}");
         assertThatThrownBy(() -> publisher.rollback(tenant, templateId, 1,
                 pages.template(templateId).orElseThrow().version()))
@@ -146,24 +143,34 @@ class PagePublisherTest {
     }
 
     @Test
-    @DisplayName("发布只投递事件，不直接改线上指针")
-    void publishGoesThroughOutbox() {
+    @DisplayName("发布即激活：指针同步推进、outbox 事件仍投递、release 终态 PUBLISHED")
+    void publishActivatesImmediatelyAndStillEmitsOutbox() {
         submit("{\"blocks\":[\"a\"]}");
         int templateVersion = (int) pages.template(templateId).orElseThrow().version();
         PageModel.Release release = publisher.publish(tenant, templateId, 1, templateVersion);
 
-        assertThat(release.state()).isEqualTo(PageModel.Release.PENDING);
+        assertThat(release.state()).isEqualTo(PageModel.Release.PUBLISHED);
         assertThat(events.ofKind(EventKind.PAGE_RELEASE_REQUESTED)).hasSize(1);
         PagePublisher.PageReleaseRequested payload =
                 (PagePublisher.PageReleaseRequested) events.ofKind(EventKind.PAGE_RELEASE_REQUESTED).get(0).payload();
         assertThat(payload.revision()).isEqualTo(1);
         assertThat(payload.rollback()).isFalse();
-        assertThat(pages.template(templateId).orElseThrow().publishedRevision())
-                .as("事件未消费前线上版本不变").isNull();
-
-        publisher.markResult(release.id(), true, null);
         assertThat(pages.template(templateId).orElseThrow().publishedRevision()).isEqualTo(1);
         assertThat(pages.release(release.id()).orElseThrow().state()).isEqualTo(PageModel.Release.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("幂等守卫：同一页面存在进行中的发布单时重复发布被拒（§7.1）")
+    void duplicateActivePublishIsRejected() {
+        submit("{\"blocks\":[\"a\"]}");
+        // 直接放入一条进行中的发布单，模拟并发重复发布到达
+        pages.appendRelease(PageModel.Release.pending(PublicId.random(), tenant.tenantId(), templateId, 1,
+                tenant.actorId()));
+        long version = pages.template(templateId).orElseThrow().version();
+        assertThatThrownBy(() -> publisher.publish(tenant, templateId, 1, version))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.CONFLICT))
+                .hasMessageContaining("进行中的发布单");
     }
 
     @Test
@@ -182,14 +189,13 @@ class PagePublisherTest {
     void rollbackPointsAtOldRevisionWithoutOverwritingHistory() {
         submit("{\"blocks\":[\"v1\"]}");
         submit("{\"blocks\":[\"v2\"]}");
-        publisher.markResult(publisher.publish(tenant, templateId, 1,
-                pages.template(templateId).orElseThrow().version()).id(), true, null);
+        publisher.publish(tenant, templateId, 1,
+                pages.template(templateId).orElseThrow().version());
         PageModel.Release second = publisher.publish(tenant, templateId, 2,
                 pages.template(templateId).orElseThrow().version());
-        publisher.markResult(second.id(), true, null);
 
-        PageModel.Release v1Original = pages.publishedRelease(templateId).orElseThrow();
-        assertThat(v1Original.revision()).isEqualTo(2);
+        PageModel.Release live = pages.publishedRelease(templateId).orElseThrow();
+        assertThat(live.revision()).isEqualTo(2);
         String historyBefore = pages.releaseHistory(templateId, 10).toString();
 
         PageModel.Release rollback = publisher.rollback(tenant, templateId, 1,
@@ -197,9 +203,8 @@ class PagePublisherTest {
 
         assertThat(rollback.rollbackOf()).isEqualTo(second.id());
         assertThat(rollback.revision()).isEqualTo(1);
-        assertThat(pages.template(templateId).orElseThrow().publishedRevision())
-                .as("回滚也要等渲染 worker 回调才移动指针").isEqualTo(2);
-        publisher.markResult(rollback.id(), true, null);
+        // v1 发布即激活语义：回滚同样同步生效（指针立即指向旧修订）
+        assertThat(rollback.state()).isEqualTo(PageModel.Release.PUBLISHED);
         assertThat(pages.template(templateId).orElseThrow().publishedRevision()).isEqualTo(1);
         // 被回退的那次发布进入 ROLLED_BACK，但它指向的 revision 与时间戳没被改写
         PageModel.Release superseded = pages.release(second.id()).orElseThrow();
@@ -220,8 +225,8 @@ class PagePublisherTest {
     @DisplayName("回滚到当前线上版本属于非法状态迁移")
     void rollbackToCurrentIsRejected() {
         submit("{\"blocks\":[\"v1\"]}");
-        publisher.markResult(publisher.publish(tenant, templateId, 1,
-                pages.template(templateId).orElseThrow().version()).id(), true, null);
+        publisher.publish(tenant, templateId, 1,
+                pages.template(templateId).orElseThrow().version());
         assertThatThrownBy(() -> publisher.rollback(tenant, templateId, 1,
                 pages.template(templateId).orElseThrow().version()))
                 .isInstanceOf(V2Exception.class)
@@ -243,8 +248,10 @@ class PagePublisherTest {
     @DisplayName("release 终态不可再迁移；CAS 失败暴露并发")
     void releaseStateMachineIsOneWay() {
         submit("{\"blocks\":[\"v1\"]}");
-        PageModel.Release release = publisher.publish(tenant, templateId, 1,
-                pages.template(templateId).orElseThrow().version());
+        // 发布即激活，所以这里直接构造一个非终态 release 来验证 markResult 的单向迁移
+        PageModel.Release release = PageModel.Release.pending(PublicId.random(), tenant.tenantId(),
+                templateId, 1, tenant.actorId());
+        pages.appendRelease(release);
         publisher.markResult(release.id(), false, "渲染超时");
         assertThat(pages.release(release.id()).orElseThrow().state()).isEqualTo(PageModel.Release.FAILED);
         assertThat(pages.release(release.id()).orElseThrow().failureReason()).isEqualTo("渲染超时");
@@ -335,6 +342,18 @@ class PagePublisherTest {
 
         @Override
         public boolean appendRelease(PageModel.Release release) {
+            // 与 V43 uk_page_release_active 同语义：同模板最多一个进行中的发布单
+            boolean incomingActive = PageModel.Release.PENDING.equals(release.state())
+                    || PageModel.Release.RENDERING.equals(release.state());
+            if (incomingActive) {
+                boolean hasActive = releases.values().stream().anyMatch(row ->
+                        row.templateId().equals(release.templateId())
+                                && (PageModel.Release.PENDING.equals(row.state())
+                                        || PageModel.Release.RENDERING.equals(row.state())));
+                if (hasActive) {
+                    return false;
+                }
+            }
             releases.put(release.id(), release);
             return true;
         }

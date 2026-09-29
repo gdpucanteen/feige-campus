@@ -24,10 +24,12 @@ import com.feige.v2.platform.port.PageTemplateRepository;
  * <ol>
  *   <li><b>revision 不可变</b>：只能 {@link #submitRevision} 追加，任何"就地改已发布 schema"的入口都不存在；
  *       回读时用 {@code schema_checksum} 比对，被篡改立即暴露。</li>
- *   <li><b>发布走 Outbox</b>：先落 {@code PENDING} release 行，再通过
- *       {@link DomainEventPublisher} 投递 {@code page.releaseRequested}，
- *       由渲染 worker 完成后把 release 置 {@code PUBLISHED}。发布动作与事件同事务，
- *       不会出现"改了指针但没人渲染"。</li>
+ *   <li><b>发布即激活（v1，runtime-pull 模型）</b>：预检通过后发布用例内同步把 release
+ *       推进到 {@code PUBLISHED} 并移动模板指针——"渲染"对拉取式页面就是本地校验，
+ *       不存在需要离线生成的静态产物。outbox 事件仍照常投递，供未来的异步消费者
+ *       （索引/观测/静态化）使用；{@link #markResult} 保留为公开回调以兼容该演进。
+ *       同一页面同时最多一个进行中发布单，由 {@code uk_page_release_active} 唯一键
+ *       在仓储层强制（重复发布 → 409）。</li>
  *   <li><b>回滚 = 新增一条指向旧 revision 的 release</b>，把被取代的 release 标为
  *       {@code ROLLED_BACK}，历史行不覆写。</li>
  * </ol>
@@ -133,6 +135,12 @@ public final class PagePublisher {
      *
      * @return PENDING 状态的 release（终态由渲染 worker 回填）
      */
+    /**
+     * 发布指定修订：红线预检（控制器层）通过后，落 release 并<b>同步激活</b>（PUBLISHED + 指针移动），
+     * outbox 事件照常投递供异步消费者使用。
+     *
+     * @return PUBLISHED 状态的 release（失败原因记录见 {@link #markResult}，v1 仅同步路径）
+     */
     public PageModel.Release publish(ActiveTenant tenant, PublicId templateId, int revision,
                                      long expectedTemplateVersion) {
         Objects.requireNonNull(tenant, "tenant");
@@ -146,13 +154,18 @@ public final class PagePublisher {
         PageModel.Release release = PageModel.Release.pending(PublicId.random(), template.tenantId(), templateId,
                 revision, tenant.actorId());
         if (!pages.appendRelease(release)) {
-            throw ErrorCode.CONFLICT.of("发布记录写入失败，请重试");
+            throw ErrorCode.CONFLICT.of("该页面已有进行中的发布单（PENDING/RENDERING），请等待其终态后再发布");
         }
         events.publish(DomainEventEnvelope.of(EventKind.PAGE_RELEASE_REQUESTED, PublicId.random().value(),
                 templateId.value(), template.tenantId(), time.now(), null,
                 new PageReleaseRequested(release.id().value(), templateId.value(), revision,
                         target.schemaChecksum(), false)));
-        return release;
+        return activate(release);
+    }
+
+    /** v1 激活语义：runtime-pull 模型下发布即生效——同步推进终态并移动指针。 */
+    private PageModel.Release activate(PageModel.Release release) {
+        return markResult(release.id(), true, null);
     }
 
     /**
@@ -189,12 +202,12 @@ public final class PagePublisher {
         if (!pages.appendRelease(rollback)) {
             throw ErrorCode.CONFLICT.of("回滚记录写入失败");
         }
-        // 回滚同样走 outbox：让渲染 worker 重建静态产物，禁止直接改线上文件
+        // 回滚同样走 outbox：事件供异步消费者使用；激活本身同步完成（与发布同一语义）
         events.publish(DomainEventEnvelope.of(EventKind.PAGE_RELEASE_REQUESTED, PublicId.random().value(),
                 templateId.value(), template.tenantId(), time.now(), null,
                 new PageReleaseRequested(rollback.id().value(), templateId.value(), toRevision,
                         historical.schemaChecksum(), true)));
-        return rollback;
+        return activate(rollback);
     }
 
     /**
@@ -230,7 +243,7 @@ public final class PagePublisher {
         return current.rolledBack();
     }
 
-    /** 渲染 worker 回调：成功则移动指针，失败则记录原因（release 行状态单向迁移）。 */
+    /** 激活/失败回调：状态单向迁移 + 成功时取代旧线上版本并移动指针。v1 由发布/回滚用例同步调用；保留公开以兼容未来异步 worker。 */
     public PageModel.Release markResult(PublicId releaseId, boolean success, String failureReason) {
         PageModel.Release release = pages.release(releaseId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("发布记录不存在: " + releaseId));
