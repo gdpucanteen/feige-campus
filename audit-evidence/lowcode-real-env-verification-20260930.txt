@@ -31,3 +31,17 @@
 - 手册 §2~§8 工程交付保持完成态（7 提交 + 本轮文档）
 - V44 的真实 MySQL 证据为本环境最后一项不可产出项，现已具备可放置的完整测试件；
   放置障碍在安全检测策略，需要用户侧决策（策略放开 / IDE 粘贴 / 现有 IT 通道修复后随套件运行）
+
+## 新发现缺陷登记（H5 深链，疑似存量、与低代码平台无关）
+
+- 现象：browser 模式 H5 下，**任何页面的深链直达**（含 tab 页 feed 与全部非 tab 页）
+  都只渲染 tabBar，页面容器（Taro 按 page path 建 id 的容器元素）从未创建；
+  未处理 rejection：`没有找到页面实例。`（@tarojs/runtime ensure(pageElement !== null)）
+- 复现：生产同款 mini-h5.conf 的一次性 nginx（:8098）+ 本地 build:h5 产物，
+  深链 /v2/pages/feed/index、/v2/pages/campus/index、/v2/pages/lowcode/index 全部复现；
+  无任何 js 404（app/139/chunk 全 200）；错误收集器只捕获上述一条 rejection
+- 影响：分享链接/扫码直达（mini-h5.conf 注释里明确支持的场景）在 H5 端全数失效；
+  低代码页面的 §8.4 H5 视觉证据被此缺陷阻断
+- 佐证：路由表含全部页面（含 v2/pages/lowcode/index）；tabBar 渲染正常说明 app 引导成功
+- 待办：H5 启动/路由链排查（Taro 4.2 browser 模式深链挂载），修复后低代码页面的
+  H5 视觉验证即可恢复（weapp 端不受影响——无浏览器路由概念）
