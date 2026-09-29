@@ -70,7 +70,7 @@ const SERVER_FILTERED: ReadonlyArray<{
   },
   {
     dir: 'announcements', key: 'GET /api/v2/admin/announcements#state', api: 'listAnnouncements',
-    ref: 'stateFilter', param: 'state', value: 'EXPIRED',
+    ref: 'stateFilter', param: 'state', value: 'COMPLETED_AUTO',
   },
   {
     dir: 'feedback', key: 'GET /api/v2/admin/feedback#state', api: 'listFeedback',
@@ -95,7 +95,7 @@ const SERVER_FILTERED: ReadonlyArray<{
   },
   {
     dir: 'orders', key: 'GET /api/v2/admin/orders#bizType', api: 'listAdminOrders',
-    ref: 'stateFilter', param: 'state', value: 'DELIVERED',
+    ref: 'stateFilter', param: 'state', value: 'DELIVERED_AWAITING_CONFIRMATION',
   },
   {
     // 课程的关键字搜的是 name/code 两列明文（掩码列不参与 LIKE），按回车才发请求
@@ -287,7 +287,7 @@ describe('值域数组 = 契约上的字面量副本', () => {
     { name: 'ACTIVITY_STATE_DOMAIN', contract: 'AdminActivityState', values: ['DRAFT', 'OPEN', 'FULL', 'CLOSED', 'CANCELLED', 'SETTLED'] },
     { name: 'FEEDBACK_STATE_DOMAIN', contract: 'AdminFeedbackState', values: ['OPEN', 'HANDLING', 'CLOSED'] },
     { name: 'RATING_STATE_DOMAIN', contract: 'AdminRatingState', values: ['PUBLISHED', 'HIDDEN', 'DELETED'] },
-    { name: 'ORDER_STATE_DOMAIN', contract: 'AdminOrderState', values: ['CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED', 'ACCEPTED', 'PICKED_UP', 'DELIVERED', 'EXPIRED'] },
+    { name: 'ORDER_STATE_DOMAIN', contract: 'AdminOrderState', values: ['CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED', 'UNPAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION', 'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'DISPUTED', 'POST_COMPLETION_DISPUTE'] },
     { name: 'ORDER_BIZ_TYPE_DOMAIN', contract: 'AdminOrderRecord.bizType', values: ['SECONDHAND', 'ERRAND'] },
     { name: 'AUDIT_FILTER_STATE_DOMAIN', contract: 'AdminAuditFilterState', values: ['APPLIED', 'DENIED', 'UNKNOWN'] },
     { name: 'VERIFICATION_STATUS_DOMAIN', contract: 'VerificationStatus', values: ['UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED'] },

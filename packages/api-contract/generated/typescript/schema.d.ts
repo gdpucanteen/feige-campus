@@ -935,6 +935,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/secondhand/listings/mine": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我发布的商品列表（含已下架/已售出）
+         * @description 只返回当前登录卖家在本校发布的商品：卖家身份取自 accessToken（请求体/查询参数不可指定卖家），
+         *     含 REMOVED/SOLD 终态——"我发过的所有东西"是卖家自己的事实，管理在售与追溯历史都需要全量。
+         *     游标为商品 ID（UUIDv7），与全域游标分页同口径。
+         */
+        get: operations["listMySecondhandListings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/listings/{id}/remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 二手商品 ID */
+                listingId: components["parameters"]["ListingIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 卖家下架自己的商品
+         * @description 卖家自助下架：ON_SALE/LOCKED → REMOVED，终态不可复活。写操作强制 Idempotency-Key；
+         *     对终态商品重复下架返回 409（领域显式拒绝，不是静默成功）。他人商品 403；
+         *     管理员违规下架走交易域管理面（强制审批引用口径），不经本端点。
+         */
+        post: operations["removeSecondhandListing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/secondhand/orders": {
         parameters: {
             query?: never;
@@ -1019,6 +1072,35 @@ export interface paths {
         put?: never;
         /** 买家确认收货（不直接放款，放款由 complete 触发结算命令） */
         post: operations["confirmSecondhandOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/orders/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 买家取消未支付订单
+         * @description 买家自助取消：仅限本人订单且未支付（CREATED/AWAITING_PAYMENT）。取消即关闭订单并立即释放
+         *     库存预占（同一工作单元）；已支付订单的退出路径是退款流程（/{id}/refund），对已付款单调用
+         *     本端点一律 409，绝不顺手生成退款工单。管理员强制取消走 /api/v2/admin/orders（FORCE_CANCEL，
+         *     强制审批引用），不经本端点。
+         */
+        post: operations["cancelSecondhandOrder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1156,12 +1238,40 @@ export interface paths {
         };
         /**
          * 骑手接单广场（本校待接单池）
-         * @description 本校 state=OPEN（已支付且尚无骑手）的跑腿订单池，游标分页，items 复用 ErrandOrder 视图。
+         * @description 本校 state=PAID（已支付且尚无骑手）的跑腿订单池，游标分页，items 复用 ErrandOrder 视图。
          *     任何登录用户可读：接单资格（骑手资质/时段/配额）在 accept 时裁决，广场只负责发现。
-         *     隐私口径：视图不含收件人联系字段（V2 订单聚合无 contactPhone/serviceType 事实），
+         *     隐私口径：视图不含收件人联系字段（订单聚合未落 contactPhone 事实；serviceType 当前恒缺省），
          *     未接单时 rider 整体缺席。待支付/已被抢/已过期的订单不出现在池里（过期由超时任务迁移）。
          */
         get: operations["listOpenErrandOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/errand/orders/{id}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 跑腿订单详情
+         * @description 参与方（发布者/骑手）与管理员读取单个跑腿订单的聚合视图；非参与方 403，订单不存在 404。
+         *     V4 视图直接携带履约事实：state 单值词表、自动完结截止（autoCompleteDeadlineAt）与阻断原因、
+         *     风险等级、关单方式与争议状态。serverNow 供客户端推导自动完结倒计时，不得用本机时钟。
+         */
+        get: operations["getErrandOrder"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1185,8 +1295,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 骑手接单（CAS 防止并发抢单） */
+        /**
+         * 骑手接单（CAS 防止并发抢单）
+         * @description V4 破坏性变更：接单必须随请求携带定位同意（版本号 + 文本版本）与首个有效定位点，
+         *     同意事实与接单在同一事务落库。未同意/缺同意字段 422（ERRAND_LOCATION_CONSENT_REQUIRED、
+         *     ERRAND_LOCATION_FIRST_POINT_REQUIRED）；首点精度超限或时钟窗漂移 422（ERRAND_LOCATION_REJECTED）。
+         *     并发抢单由条件更新裁决：唯一胜出者 200，其余 409（ERRAND_ALREADY_TAKEN）。
+         */
         post: operations["acceptErrandOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/errand/orders/{id}/location": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 履约期定位上报（幂等键 providerEventId）
+         * @description 骑手在履约期持续上报轨迹点；providerEventId 是请求体幂等键，同一事件重放返回当前轨迹，
+         *     不追加第二个点。响应如实回填轨迹状态（ACTIVE/STALE/JUMP_DETECTED/NETWORK_UNAVAILABLE 等），
+         *     客户端与管理后台必须把异常状态透出，不得静默吞掉。送达进入待确认后服务端停止实时采集（STOPPED）。
+         */
+        post: operations["reportErrandLocation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1208,7 +1352,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 骑手取货 */
+        /**
+         * 骑手取货（阶段证据随动作提交）
+         * @description V4 破坏性变更：取货不再提交 pickupCode/weightKg，改提交统一的阶段证据快照（媒体 ID + 拍摄时刻）。
+         *     证据是否必交由订单快照策略裁决：REQUIRED 阶段缺证据 422、DISABLED 阶段上传证据同样 422
+         *     （ERRAND_EVIDENCE_POLICY_VIOLATED）；媒体不属于提交人或已归属其他订单 403（ERRAND_EVIDENCE_NOT_OWNED）。
+         */
         post: operations["pickupErrandOrder"];
         delete?: never;
         options?: never;
@@ -1231,7 +1380,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 骑手送达（上传凭证） */
+        /**
+         * 骑手送达（阶段证据 + 进入待确认）
+         * @description V4 破坏性变更：送达凭证由 proofMediaIds 数组改为统一的阶段证据快照。送达成功后订单进入
+         *     DELIVERED_AWAITING_CONFIRMATION：生成收货码、停止实时定位采集（STOPPED）、计算自动完结截止。
+         *     证据门禁与 accept/pickup 同口径（REQUIRED 缺照片 422、DISABLED 上传 422、非本人媒体 403）。
+         */
         post: operations["deliverErrandOrder"];
         delete?: never;
         options?: never;
@@ -1239,7 +1393,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v2/errand/orders/{id}/complete": {
+    "/api/v2/errand/orders/{id}/receipt-code": {
         parameters: {
             query?: never;
             header: {
@@ -1254,8 +1408,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 完成订单并投递 RIDER_EARNING 结算命令 */
-        post: operations["completeErrandOrder"];
+        /**
+         * 骑手提交四位收货码完成订单（COMPLETED_MANUAL）
+         * @description V4 起取代原 POST /{id}/complete（「用户确认完成」入口移除：完成只能走收货码、到期自动完结
+         *     或管理员人工完结）。码值正确性只在服务端裁决：错误 422（ERRAND_RECEIPT_CODE_INVALID）附剩余
+         *     尝试次数；连续失败锁定 429（ERRAND_RECEIPT_CODE_LOCKED）；订单没有可核验的收货码 409
+         *     （ERRAND_RECEIPT_CODE_NOT_CONFIGURED）。完成后投递 RIDER_EARNING 结算命令。
+         */
+        post: operations["submitErrandReceiptCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/errand/orders/{id}/dispute": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用户异议（待确认期阻断自动完结 / 售后期争议）
+         * @description 待确认期提交：state → DISPUTED，自动完结被阻断，等待客服/管理员裁决；
+         *     完成后提交：state → POST_COMPLETION_DISPUTE（售后期争议，完成事实不改写，只增加争议事实）。
+         *     售后期已结束 409（ERRAND_POST_SALE_WINDOW_CLOSED）；已有打开的异议 409（ERRAND_DISPUTE_ALREADY_OPEN）。
+         */
+        post: operations["openErrandDispute"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2366,10 +2554,10 @@ export interface components {
          */
         AdminBoardState: "ACTIVE" | "INACTIVE";
         /**
-         * @description 两台状态机共用一列的并集：TradeOrderState ⋃ ErrandOrderState（二手 7 值在前、跑腿新增 4 值在后）。值合法但属于另一台机器时结果就是空集，这不是筛不动——要区分请同时带 bizType
+         * @description 两台状态机共用一列的并集：TradeOrderState ⋃ ErrandOrderState V4 词表（二手 7 值在前、跑腿 11 值在后，PAID/CANCELLED 去重）。值合法但属于另一台机器时结果就是空集，这不是筛不动——要区分请同时带 bizType。V4 起跑腿侧旧值 DELIVERED/EXPIRED 被取消：DELIVERED 由 DELIVERED_AWAITING_CONFIRMATION 取代，EXPIRED 是超时任务迁移出来的 CANCELLED（关单方式见 closeKind），不再出现在本值域
          * @enum {string}
          */
-        AdminOrderState: "CREATED" | "RESERVED" | "PAID" | "SHIPPED" | "COMPLETED" | "CANCELLED" | "CLOSED" | "ACCEPTED" | "PICKED_UP" | "DELIVERED" | "EXPIRED";
+        AdminOrderState: "CREATED" | "RESERVED" | "PAID" | "SHIPPED" | "COMPLETED" | "CANCELLED" | "CLOSED" | "UNPAID" | "ACCEPTED" | "PICKED_UP" | "DELIVERED_AWAITING_CONFIRMATION" | "COMPLETED_MANUAL" | "COMPLETED_AUTO" | "COMPLETED_ADMIN" | "DISPUTED" | "POST_COMPLETION_DISPUTE";
         /**
          * @description 审计结论筛选的取值域，与服务端端口枚举 OperationAuditGateway.StateFilter 逐字逐序同名（Spring 直接绑它，域外值 400）。没有 FAILED 那一格：响应枚举留着它，但库里今天写不出按它筛的行——接受一个必然 0 行的取值等于替没发生过的事出具「查过了」。UNKNOWN 专指 outcome IS NULL（V28 补列之前写入的行）
          * @enum {string}
@@ -2392,8 +2580,11 @@ export interface components {
         WithdrawalStatus: "REQUESTED" | "PAID" | "FAILED";
         /** @enum {string} */
         SecondhandOrderState: "CREATED" | "AWAITING_PAYMENT" | "PAID" | "SHIPPED" | "CONFIRMED" | "REFUND_REQUESTED" | "REFUNDED" | "COMPLETED" | "CLOSED";
-        /** @enum {string} */
-        ErrandOrderState: "CREATED" | "AWAITING_PAYMENT" | "PAID" | "OPEN" | "ACCEPTED" | "PICKED_UP" | "DELIVERED" | "COMPLETED" | "CANCELLED";
+        /**
+         * @description 跑腿订单状态词表 V4（feige-commerce ErrandOrderState，逐字同序）：UNPAID 已下单待支付；PAID 已支付待接单（接单广场池）；ACCEPTED 已接单履约中；PICKED_UP 已取货；DELIVERED_AWAITING_CONFIRMATION 已送达待确认；COMPLETED_MANUAL 收货码完成；COMPLETED_AUTO 到期自动完结；COMPLETED_ADMIN 管理员人工完结；CANCELLED 已取消（关单方式见 closeKind）；DISPUTED 待确认期异议（阻断自动完结）；POST_COMPLETION_DISPUTE 售后期争议（不改写完成事实）。三种完成态与 CANCELLED 是终态；售后期争议不是终态，必须还原到原完成态。V3 的 CREATED/AWAITING_PAYMENT/OPEN/DELIVERED/COMPLETED/EXPIRED 派生词全部废止
+         * @enum {string}
+         */
+        ErrandOrderState: "UNPAID" | "PAID" | "ACCEPTED" | "PICKED_UP" | "DELIVERED_AWAITING_CONFIRMATION" | "COMPLETED_MANUAL" | "COMPLETED_AUTO" | "COMPLETED_ADMIN" | "CANCELLED" | "DISPUTED" | "POST_COMPLETION_DISPUTE";
         /** @enum {string} */
         NotificationCategory: "COMMENT" | "REPLY" | "REACTION" | "FOLLOW" | "DM" | "SYSTEM" | "TRADE" | "VERIFICATION" | "REMINDER";
         /** @description 链路追踪 ID，与日志/审计同一份 */
@@ -2404,7 +2595,7 @@ export interface components {
          * @description 稳定错误码，与 server-v2 `ErrorCode` 枚举一一对应；一经发布不得改名或复用
          * @enum {string}
          */
-        ErrorCode: "VALIDATION_FAILED" | "RESOURCE_NOT_FOUND" | "CONFLICT" | "INTERNAL_ERROR" | "MAINTENANCE_MODE" | "CLIENT_UPGRADE_REQUIRED" | "WRITE_FROZEN" | "CAPABILITY_NOT_CONFIGURED" | "METHOD_NOT_ALLOWED" | "UNSUPPORTED_MEDIA_TYPE" | "AUTH_INVALID_CREDENTIALS" | "AUTH_TOKEN_EXPIRED" | "AUTH_TOKEN_REVOKED" | "AUTH_REFRESH_REPLAY" | "AUTH_DEVICE_NOT_TRUSTED" | "AUTH_MFA_REQUIRED" | "AUTH_MFA_INVALID" | "ACCOUNT_DISABLED" | "ACCOUNT_NOT_ACTIVE" | "ACCESS_DENIED" | "TENANT_MISMATCH" | "TENANT_SWITCH_NOT_ALLOWED" | "TENANT_CONTEXT_MISSING" | "TENANT_DISABLED" | "ADMIN_ACTION_REQUIRES_APPROVAL" | "STUDENT_VERIFICATION_REQUIRED" | "STUDENT_VERIFICATION_PENDING" | "STUDENT_VERIFICATION_REJECTED" | "STUDENT_VERIFICATION_EXPIRED" | "STUDENT_VERIFICATION_REVOKED" | "STUDENT_VERIFICATION_DUPLICATE" | "STUDENT_NUMBER_CONFLICT" | "STUDENT_VERIFICATION_DISABLED" | "CONTENT_VISIBILITY_DENIED" | "IDEMPOTENT_REPLAY" | "IDEMPOTENT_KEY_REUSED" | "OPTIMISTIC_LOCK_CONFLICT" | "EVENT_ALREADY_CONSUMED" | "PAYMENT_ORDER_NOT_PAYABLE" | "PAYMENT_GATEWAY_UNAVAILABLE" | "PAYMENT_CALLBACK_SIGNATURE_INVALID" | "PAYMENT_CALLBACK_AMOUNT_MISMATCH" | "PAYMENT_CALLBACK_MERCHANT_MISMATCH" | "PAYMENT_CALLBACK_UNKNOWN_ORDER" | "PAYMENT_STATE_TRANSITION_DENIED" | "REFUND_EXCEEDS_PAID" | "REFUND_ALREADY_FINAL" | "WITHDRAW_INSUFFICIENT_BALANCE" | "NOTIFICATION_CHANNEL_UNAVAILABLE" | "LEDGER_IMBALANCE" | "LEDGER_ENTRY_DUPLICATE" | "LEDGER_INSUFFICIENT_BALANCE" | "LEDGER_ACCOUNT_FROZEN" | "SETTLEMENT_ALREADY_DONE" | "SETTLEMENT_NOT_ELIGIBLE" | "RECONCILIATION_DIFFERENCE" | "TRADE_STATE_TRANSITION_DENIED" | "TRADE_ALREADY_SHIPPED" | "TRADE_ALREADY_COMPLETED" | "TRADE_ESCROW_NOT_RELEASED" | "ERRAND_RIDER_NOT_ELIGIBLE" | "ERRAND_ALREADY_TAKEN" | "CONTENT_STATE_TRANSITION_DENIED" | "CONTENT_REVIEW_REQUIRED" | "CONTENT_DELETED" | "MEDIA_REJECTED" | "MEDIA_QUOTA_EXCEEDED" | "RATE_LIMITED" | "QUOTA_EXCEEDED" | "AI_TOKEN_INSUFFICIENT";
+        ErrorCode: "VALIDATION_FAILED" | "RESOURCE_NOT_FOUND" | "CONFLICT" | "INTERNAL_ERROR" | "MAINTENANCE_MODE" | "CLIENT_UPGRADE_REQUIRED" | "WRITE_FROZEN" | "CAPABILITY_NOT_CONFIGURED" | "METHOD_NOT_ALLOWED" | "UNSUPPORTED_MEDIA_TYPE" | "AUTH_INVALID_CREDENTIALS" | "AUTH_TOKEN_EXPIRED" | "AUTH_TOKEN_REVOKED" | "AUTH_REFRESH_REPLAY" | "AUTH_DEVICE_NOT_TRUSTED" | "AUTH_MFA_REQUIRED" | "AUTH_MFA_INVALID" | "ACCOUNT_DISABLED" | "ACCOUNT_NOT_ACTIVE" | "ACCESS_DENIED" | "TENANT_MISMATCH" | "TENANT_SWITCH_NOT_ALLOWED" | "TENANT_CONTEXT_MISSING" | "TENANT_DISABLED" | "ADMIN_ACTION_REQUIRES_APPROVAL" | "STUDENT_VERIFICATION_REQUIRED" | "STUDENT_VERIFICATION_PENDING" | "STUDENT_VERIFICATION_REJECTED" | "STUDENT_VERIFICATION_EXPIRED" | "STUDENT_VERIFICATION_REVOKED" | "STUDENT_VERIFICATION_DUPLICATE" | "STUDENT_NUMBER_CONFLICT" | "STUDENT_VERIFICATION_DISABLED" | "CONTENT_VISIBILITY_DENIED" | "IDEMPOTENT_REPLAY" | "IDEMPOTENT_KEY_REUSED" | "OPTIMISTIC_LOCK_CONFLICT" | "EVENT_ALREADY_CONSUMED" | "PAYMENT_ORDER_NOT_PAYABLE" | "PAYMENT_GATEWAY_UNAVAILABLE" | "PAYMENT_CALLBACK_SIGNATURE_INVALID" | "PAYMENT_CALLBACK_AMOUNT_MISMATCH" | "PAYMENT_CALLBACK_MERCHANT_MISMATCH" | "PAYMENT_CALLBACK_UNKNOWN_ORDER" | "PAYMENT_STATE_TRANSITION_DENIED" | "REFUND_EXCEEDS_PAID" | "REFUND_ALREADY_FINAL" | "WITHDRAW_INSUFFICIENT_BALANCE" | "NOTIFICATION_CHANNEL_UNAVAILABLE" | "LEDGER_IMBALANCE" | "LEDGER_ENTRY_DUPLICATE" | "LEDGER_INSUFFICIENT_BALANCE" | "LEDGER_ACCOUNT_FROZEN" | "SETTLEMENT_ALREADY_DONE" | "SETTLEMENT_NOT_ELIGIBLE" | "RECONCILIATION_DIFFERENCE" | "TRADE_STATE_TRANSITION_DENIED" | "TRADE_ALREADY_SHIPPED" | "TRADE_ALREADY_COMPLETED" | "TRADE_ESCROW_NOT_RELEASED" | "ERRAND_RIDER_NOT_ELIGIBLE" | "ERRAND_ALREADY_TAKEN" | "ERRAND_LOCATION_CONSENT_REQUIRED" | "ERRAND_LOCATION_FIRST_POINT_REQUIRED" | "ERRAND_AUTO_COMPLETION_BLOCKED" | "ERRAND_POST_SALE_WINDOW_CLOSED" | "ERRAND_RECEIPT_CODE_INVALID" | "ERRAND_RECEIPT_CODE_LOCKED" | "ERRAND_RECEIPT_CODE_NOT_CONFIGURED" | "ERRAND_EVIDENCE_POLICY_VIOLATED" | "ERRAND_EVIDENCE_NOT_OWNED" | "ERRAND_LOCATION_REJECTED" | "ERRAND_CONTACT_WINDOW_CLOSED" | "ERRAND_DISPUTE_ALREADY_OPEN" | "CONTENT_STATE_TRANSITION_DENIED" | "CONTENT_REVIEW_REQUIRED" | "CONTENT_DELETED" | "MEDIA_REJECTED" | "MEDIA_QUOTA_EXCEEDED" | "RATE_LIMITED" | "QUOTA_EXCEEDED" | "AI_TOKEN_INSUFFICIENT";
         /** @description 统一错误信封，一比一映射 server-v2 `ApiErrorEnvelope`；客户端只需依赖 code/number 分支 */
         Error: {
             code: components["schemas"]["ErrorCode"];
@@ -3084,25 +3275,150 @@ export interface components {
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
         };
-        ErrandPickupRequest: {
-            pickupCode: string;
-            /** @description 整千克，禁止小数 */
-            weightKg?: number;
+        /**
+         * @description 骑手接单请求（V4）：定位同意事实与首个有效定位点必须随接单提交，未同意或无有效首点 422。
+         * @example {
+         *       "consentVersion": 2,
+         *       "consentTextVersion": "rider-location-terms-v2",
+         *       "latitude": 30.5,
+         *       "longitude": 114.4,
+         *       "accuracyMeters": 20,
+         *       "capturedAt": "2026-09-29T02:00:00Z"
+         *     }
+         */
+        ErrandAcceptRequest: {
+            /** @description 骑手同意的定位采集条款版本号；小于 1 或缺省 422（ERRAND_LOCATION_CONSENT_REQUIRED） */
+            consentVersion: number;
+            /** @description 同意的条款文本版本标识，随同意事实留档备查 */
+            consentTextVersion: string;
+            /**
+             * Format: double
+             * @description 首点纬度（设备定位原值，服务端只按展示精度取整后外发）
+             */
+            latitude: number;
+            /**
+             * Format: double
+             * @description 首点经度
+             */
+            longitude: number;
+            /** @description 定位精度（米）；超过租户配置上限按 ERRAND_LOCATION_REJECTED 422 拒绝采信 */
+            accuracyMeters: number;
+            /** @description 定位采集时刻；与服务端时间偏差超限按 ERRAND_LOCATION_REJECTED 422（疑似设备时间作弊） */
+            capturedAt: components["schemas"]["DateTimeRfc3339"];
         };
-        ErrandDeliverRequest: {
-            proofMediaIds: components["schemas"]["UuidV7"][];
+        /**
+         * @description 履约期定位上报（V4）。providerEventId 是请求体幂等键：同一事件重复上报返回当前轨迹，不追加新点。
+         * @example {
+         *       "latitude": 30.5,
+         *       "longitude": 114.4,
+         *       "accuracyMeters": 15,
+         *       "capturedAt": "2026-09-29T02:05:00Z",
+         *       "providerEventId": "loc-evt-20260929-0001",
+         *       "networkUnavailable": false
+         *     }
+         */
+        ErrandLocationReportRequest: {
+            /**
+             * Format: double
+             * @description 纬度
+             */
+            latitude: number;
+            /**
+             * Format: double
+             * @description 经度
+             */
+            longitude: number;
+            /** @description 定位精度（米）；超过租户配置上限按 ERRAND_LOCATION_REJECTED 422 */
+            accuracyMeters: number;
+            /** @description 定位采集时刻；与服务端时间偏差超限按 ERRAND_LOCATION_REJECTED 422 */
+            capturedAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 定位提供方事件 ID（幂等键）；重放同一事件不产生第二个轨迹点 */
+            providerEventId: string;
+            /** @description 骑手端断网补报标记；true 时该点按离线补报口径入库，缺省视为 false */
+            networkUnavailable?: boolean;
+        };
+        /**
+         * @description 定位上报结果（V4）。异常状态必须真实下发客户端与管理后台，不得伪装成功。
+         * @example {
+         *       "status": "ACTIVE",
+         *       "lastPointCapturedAt": "2026-09-29T02:05:00Z",
+         *       "serverNow": "2026-09-29T02:05:01Z"
+         *     }
+         */
+        ErrandLocationReportResponse: {
+            /**
+             * @description 轨迹状态词表（ErrandLocationStatus，逐字同序）：CONSENT_REQUIRED 骑手未同意定位采集；ACTIVE 正常持续上报；STALE 超过过期阈值没有新有效点；JUMP_DETECTED 检测到跳点（速度/距离阈值超限）；NETWORK_UNAVAILABLE 骑手端上报网络不可用（允许离线补报）；STOPPED 送达待确认后停止实时采集
+             * @enum {string}
+             */
+            status: "CONSENT_REQUIRED" | "ACTIVE" | "STALE" | "JUMP_DETECTED" | "NETWORK_UNAVAILABLE" | "STOPPED";
+            /** @description 异常原因摘要（如跳点距离/速度阈值超限）；正常上报省略 */
+            anomalyReason?: string;
+            /** @description 最近一个有效轨迹点的采集时刻；尚无轨迹点时省略 */
+            lastPointCapturedAt?: components["schemas"]["DateTimeRfc3339"];
+            /** @description 服务端当前时刻（客户端时钟对齐基准） */
+            serverNow: components["schemas"]["DateTimeRfc3339"];
+        };
+        /**
+         * @description 取货/送达共用的阶段证据请求（V4）。证据是否必交由订单快照策略裁决：REQUIRED 阶段缺证据 422、DISABLED 阶段上传证据同样 422（ERRAND_EVIDENCE_POLICY_VIOLATED）。
+         * @example {
+         *       "evidence": {
+         *         "mediaIds": [
+         *           "018f1a2b-3c4d-7e5f-8a9b-0c1d2e3f4a5b"
+         *         ],
+         *         "capturedAt": "2026-09-29T02:10:00Z"
+         *       },
+         *       "note": "已在快递驿站完成交接"
+         *     }
+         */
+        ErrandStageEvidenceRequest: {
+            /** @description 阶段证据快照；策略为 OPTIONAL 时可整体省略 */
+            evidence?: {
+                /** @description 证据媒体 ID（ERRAND_PROOF 用途、已归属本订单）；不属于提交人或已归属其他订单 403（ERRAND_EVIDENCE_NOT_OWNED） */
+                mediaIds: components["schemas"]["UuidV7"][];
+                /** @description 拍摄时刻；省略时由服务端取当前时间 */
+                capturedAt?: components["schemas"]["DateTimeRfc3339"];
+            };
+            /** @description 阶段备注（如交接细节） */
             note?: string;
+        };
+        /**
+         * @description 骑手提交四位收货码完成订单（V4，COMPLETED_MANUAL）。码值正确性只在服务端裁决：错误 422 附剩余尝试次数，连续失败锁定 429。
+         * @example {
+         *       "code": "1234"
+         *     }
+         */
+        ErrandReceiptCodeRequest: {
+            /** @description 发布者收货码（四位数字）；格式校验不泄露码的存在性，是否正确由服务端裁决 */
+            code: string;
+        };
+        /**
+         * @description 用户异议（V4）。待确认期提交即阻断自动完结（state → DISPUTED）；完成后提交走售后期争议（state → POST_COMPLETION_DISPUTE，不改写完成事实）。
+         * @example {
+         *       "category": "少件",
+         *       "description": "订单包含两件商品，实际只取到一件。"
+         *     }
+         */
+        ErrandDisputeRequest: {
+            /** @description 异议类别标签（客服口径词表，如少件/损坏/超时） */
+            category: string;
+            /** @description 异议事实描述 */
+            description: string;
         };
         OrderCancelRequest: {
             /** @enum {string} */
             reason: "PUBLISHER_CANCEL" | "NO_RIDER" | "WRONG_INFO" | "DUPLICATE" | "RIDER_UNAVAILABLE" | "OTHER";
             note?: string;
         };
+        /** @description 跑腿订单聚合视图（V4）。state 直接是 11 值词表，不再做三轴派生折叠；省略语义 = 该事实尚未发生（未接单时 rider 整体省略）。 */
         ErrandOrder: {
             id: components["schemas"]["UuidV7"];
             publisher?: components["schemas"]["AuthorSnapshotPublic"];
+            /** @description 接单骑手；未接单时整个省略 */
             rider?: components["schemas"]["AuthorSnapshotPublic"];
-            /** @enum {string} */
+            /**
+             * @description 服务类型；订单聚合未补全该事实时省略
+             * @enum {string}
+             */
             serviceType?: "PICKUP_PACKAGE" | "DELIVER_PACKAGE" | "BUY_ERRAND" | "QUEUE" | "OTHER";
             state: components["schemas"]["ErrandOrderState"];
             pickupLocation?: string;
@@ -3112,18 +3428,51 @@ export interface components {
             currency: components["schemas"]["CurrencyCode"];
             paymentId?: components["schemas"]["UuidV7"];
             settlementId?: components["schemas"]["UuidV7"];
-            /** @description 仅双方可见 */
+            /**
+             * @deprecated
+             * @description V4 起由 /receipt-code 与阶段证据取代；兼容期保留，仅双方可见
+             */
             pickupCode?: string;
+            /**
+             * @deprecated
+             * @description V4 起由 /receipt-code 与阶段证据取代；兼容期保留
+             */
             proofMediaIds?: components["schemas"]["UuidV7"][];
+            /** @description 自动完结截止时刻（送达后起算）；待确认期读取，逾期且无阻断时由系统自动完结 */
+            autoCompleteDeadlineAt?: components["schemas"]["DateTimeRfc3339"];
+            /**
+             * @description 自动完结阻断原因词表（ErrandAutoCompletionBlockReason，逐字同序）；NONE 表示当前无阻断，非 NONE 时自动完结被挂起并进入救援队列
+             * @enum {string}
+             */
+            autoCompletionBlockReason?: "NONE" | "HIGH_RISK" | "EVIDENCE_INCOMPLETE" | "LOCATION_ANOMALY" | "USER_DISPUTE" | "REFUND_PENDING" | "ARBITRATION_PENDING" | "LOST_OR_DAMAGED" | "RESPONSIBILITY_UNRESOLVED" | "CONTACT_FAILURE" | "MANUAL_HOLD";
+            /**
+             * @description 订单风险等级（ErrandRiskLevel）；MEDIUM 及以上阻断自动完结，除非订单快照带明确豁免
+             * @enum {string}
+             */
+            riskLevel?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+            /**
+             * @description 关单方式（ErrandCloseKind，逐字同序）；仅 CANCELLED 态携带
+             * @enum {string}
+             */
+            closeKind?: "USER_CANCEL" | "ADMIN_CANCEL" | "EXPIRED_NO_PAYMENT" | "EXPIRED_NO_RIDER" | "RIDER_DEFAULT";
+            /**
+             * @description 争议状态（ErrandDisputeStatus）；OPEN 阻断自动完结
+             * @enum {string}
+             */
+            disputeStatus?: "NONE" | "OPEN" | "RESOLVED" | "REJECTED";
             expectedWindowStart?: components["schemas"]["DateTimeRfc3339"];
             expectedWindowEnd?: components["schemas"]["DateTimeRfc3339"];
             /** Format: int64 */
             version?: number;
             createdAt: components["schemas"]["DateTimeRfc3339"];
             acceptedAt?: components["schemas"]["DateTimeRfc3339"];
+            /** @description 取货时刻；未取货时省略 */
+            pickedUpAt?: components["schemas"]["DateTimeRfc3339"];
             deliveredAt?: components["schemas"]["DateTimeRfc3339"];
             completedAt?: components["schemas"]["DateTimeRfc3339"];
             cancelledAt?: components["schemas"]["DateTimeRfc3339"];
+            /** @description 服务端当前时刻；客户端据此推导自动完结倒计时，不得用本机时钟 */
+            serverNow: components["schemas"]["DateTimeRfc3339"];
         };
         ErrandOrderListResponse: {
             items: components["schemas"]["ErrandOrder"][];
@@ -4012,7 +4361,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description 参数校验失败（VALIDATION_FAILED）或幂等键不合规 */
+        /** @description 参数校验失败（VALIDATION_FAILED）、幂等键不合规，或领域 422 校验拒绝（如跑腿 V4 的 ERRAND_LOCATION_*、ERRAND_EVIDENCE_POLICY_VIOLATED、ERRAND_RECEIPT_CODE_INVALID） */
         ValidationError: {
             headers: {
                 /** @description 链路追踪 ID */
@@ -5951,6 +6300,70 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listMySecondhandListings: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 商品游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandListingListResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    removeSecondhandListing: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 二手商品 ID */
+                listingId: components["parameters"]["ListingIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 下架后的商品（state=REMOVED） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandListing"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     listSecondhandOrders: {
         parameters: {
             query?: {
@@ -6108,6 +6521,39 @@ export interface operations {
                     "application/json": components["schemas"]["SecondhandOrder"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    cancelSecondhandOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 取消后的订单（state=CLOSED） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandOrder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -6315,6 +6761,35 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    getErrandOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 订单视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandOrder"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     acceptErrandOrder: {
         parameters: {
             query?: never;
@@ -6330,9 +6805,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandAcceptRequest"];
+            };
+        };
         responses: {
-            /** @description 接单后的订单 */
+            /** @description 接单后的订单（state=ACCEPTED） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6341,10 +6820,49 @@ export interface operations {
                     "application/json": components["schemas"]["ErrandOrder"];
                 };
             };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    reportErrandLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandLocationReportRequest"];
+            };
+        };
+        responses: {
+            /** @description 轨迹状态（status 可能是异常值，须按状态分支处理） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandLocationReportResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
         };
     };
     pickupErrandOrder: {
@@ -6364,11 +6882,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ErrandPickupRequest"];
+                "application/json": components["schemas"]["ErrandStageEvidenceRequest"];
             };
         };
         responses: {
-            /** @description 更新后的订单 */
+            /** @description 更新后的订单（state=PICKED_UP） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6382,6 +6900,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
         };
     };
     deliverErrandOrder: {
@@ -6401,11 +6920,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ErrandDeliverRequest"];
+                "application/json": components["schemas"]["ErrandStageEvidenceRequest"];
             };
         };
         responses: {
-            /** @description 更新后的订单 */
+            /** @description 更新后的订单（state=DELIVERED_AWAITING_CONFIRMATION，含 autoCompleteDeadlineAt） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6419,9 +6938,10 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
         };
     };
-    completeErrandOrder: {
+    submitErrandReceiptCode: {
         parameters: {
             query?: never;
             header: {
@@ -6436,9 +6956,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandReceiptCodeRequest"];
+            };
+        };
         responses: {
-            /** @description 终态订单 */
+            /** @description 终态订单（state=COMPLETED_MANUAL） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6447,6 +6971,46 @@ export interface operations {
                     "application/json": components["schemas"]["ErrandOrder"];
                 };
             };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    openErrandDispute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandDisputeRequest"];
+            };
+        };
+        responses: {
+            /** @description 争议后的订单（state=DISPUTED 或 POST_COMPLETION_DISPUTE，disputeStatus=OPEN） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandOrder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

@@ -190,3 +190,114 @@ events:
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         settlementKind: { type: string, const: RIDER_EARNING }
         dueAt: { type: string, format: date-time }
+  errand.autoCompleted:
+    eventType: errand.autoCompleted
+    eventVersion: 1
+    aggregateType: errand_order
+    producer: commerce
+    category: TRADE
+    priority: HIGH
+    consumedBy: [notification, stats]
+    description: 到期自动完结（COMPLETED_AUTO）。blockReason 恒为 NONE，jobId 是自动完结任务号（auto-{orderId}）。
+    payload:
+      type: object
+      required: [orderId, blockReason, jobId]
+      additionalProperties: false
+      properties:
+        orderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        blockReason: { type: string, enum: [NONE, HIGH_RISK, EVIDENCE_INCOMPLETE, LOCATION_ANOMALY, USER_DISPUTE, REFUND_PENDING, ARBITRATION_PENDING, LOST_OR_DAMAGED, RESPONSIBILITY_UNRESOLVED, CONTACT_FAILURE, MANUAL_HOLD] }
+        jobId: { type: ['string', 'null'] }
+  errand.autoCompletionBlocked:
+    eventType: errand.autoCompletionBlocked
+    eventVersion: 1
+    aggregateType: errand_order
+    producer: commerce
+    category: TRADE
+    priority: HIGH
+    consumedBy: [notification, rescue-queue]
+    description: 自动完结被阻断（ErrandAutoCompletionBlockReason 非 NONE）并进入救援队列。jobId 当前恒为 null，预留给人工接管任务。
+    payload:
+      type: object
+      required: [orderId, blockReason, jobId]
+      additionalProperties: false
+      properties:
+        orderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        blockReason: { type: string, enum: [HIGH_RISK, EVIDENCE_INCOMPLETE, LOCATION_ANOMALY, USER_DISPUTE, REFUND_PENDING, ARBITRATION_PENDING, LOST_OR_DAMAGED, RESPONSIBILITY_UNRESOLVED, CONTACT_FAILURE, MANUAL_HOLD] }
+        jobId: { type: ['string', 'null'] }
+  errand.disputeOpened:
+    eventType: errand.disputeOpened
+    eventVersion: 1
+    aggregateType: errand_order
+    producer: commerce
+    category: TRADE
+    priority: HIGH
+    consumedBy: [notification, arbitration]
+    description: 用户异议打开。postSale=false 是待确认期异议（state → DISPUTED，阻断自动完结）；true 是售后期争议（不改写完成事实）。
+    payload:
+      type: object
+      required: [orderId, openedBy, category, postSale]
+      additionalProperties: false
+      properties:
+        orderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        openedBy:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        category: { type: string, maxLength: 32 }
+        postSale: { type: boolean }
+  errand.receiptCodeLocked:
+    eventType: errand.receiptCodeLocked
+    eventVersion: 1
+    aggregateType: errand_order
+    producer: commerce
+    category: TRADE
+    priority: NORMAL
+    consumedBy: [notification, risk]
+    description: 收货码错误次数达上限、订单锁定（词表预留）：当前实现以 ERRAND_RECEIPT_CODE_LOCKED(60_012) 同步拒绝，事件投递尚未接线，消费端先按 orderId 记录事实，不要依赖更多字段。
+    payload:
+      type: object
+      required: [orderId]
+      additionalProperties: false
+      properties:
+        orderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+  errand.evidenceRejected:
+    eventType: errand.evidenceRejected
+    eventVersion: 1
+    aggregateType: errand_evidence
+    producer: commerce
+    category: TRADE
+    priority: NORMAL
+    consumedBy: [notification, rider]
+    description: 阶段证据被策略拒绝（词表预留）：当前实现以 ERRAND_EVIDENCE_POLICY_VIOLATED(60_014) 同步拒绝，事件投递尚未接线；stage 取值见 ErrandEvidenceStage。
+    payload:
+      type: object
+      required: [orderId]
+      additionalProperties: false
+      properties:
+        orderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+  errand.locationStale:
+    eventType: errand.locationStale
+    eventVersion: 1
+    aggregateType: errand_location_track
+    producer: commerce
+    category: TRADE
+    priority: NORMAL
+    consumedBy: [notification, monitoring]
+    description: 履约期轨迹超过过期阈值没有新有效点（词表预留）：当前实现以轨迹 status=STALE 如实下发，事件投递尚未接线，消费端先按 orderId 记录事实。
+    payload:
+      type: object
+      required: [orderId]
+      additionalProperties: false
+      properties:
+        orderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'

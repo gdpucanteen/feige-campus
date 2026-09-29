@@ -96,13 +96,22 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/orders/{id}/arbitration': ['post'],
   // 2026-09-29 批次：买家支付意图入口（渠道未装配 503 fail-closed）
   '/api/v2/secondhand/orders/{id}/pay': ['post'],
+  // 2026-09-29 二手批次（同分支先行改动）：我的发布列表、卖家自助下架、买家取消未支付订单
+  '/api/v2/secondhand/listings/mine': ['get'],
+  '/api/v2/secondhand/listings/{id}/remove': ['post'],
+  '/api/v2/secondhand/orders/{id}/cancel': ['post'],
   '/api/v2/errand/orders': ['get'],
   // 2026-09-29 批次：骑手接单广场（本校 OPEN 池）
   '/api/v2/errand/orders/open': ['get'],
+  // 2026-09-29 跑腿 V4 批次：详情（GET {id}）+ location/receipt-code/dispute 三动作；
+  // /{id}/complete 已删除（被 /receipt-code 取代）
+  '/api/v2/errand/orders/{id}': ['get'],
   '/api/v2/errand/orders/{id}/accept': ['post'],
+  '/api/v2/errand/orders/{id}/location': ['post'],
   '/api/v2/errand/orders/{id}/pickup': ['post'],
   '/api/v2/errand/orders/{id}/deliver': ['post'],
-  '/api/v2/errand/orders/{id}/complete': ['post'],
+  '/api/v2/errand/orders/{id}/receipt-code': ['post'],
+  '/api/v2/errand/orders/{id}/dispute': ['post'],
   '/api/v2/errand/orders/{id}/cancel': ['post'],
   '/api/v2/errand/riders/me': ['get', 'put'],
   '/api/v2/errand/riders/me/eligibility': ['get', 'put'],
@@ -155,7 +164,8 @@ const TABLE_WRITE_COUNT = TABLE_OPERATIONS.filter((entry) => WRITE_METHODS.inclu
 const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWith('/api/v2/admin/')).length
 /** 游标分页集合的数量（附录B 路由表中所有返回集合的读取口）。 */
 // 2026-09-29：+2 接单广场（GET /errand/orders/open）+ 收藏夹条目（GET /favorites/folders/{id}/items）
-const EXPECTED_LIST_OPERATIONS = 36
+// 2026-09-29 二手/跑腿 V4 批次：+1 我的发布列表（GET /secondhand/listings/mine）= 37
+const EXPECTED_LIST_OPERATIONS = 37
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /**
@@ -349,7 +359,11 @@ describe('V2 路由表', () => {
     // 认证材料重签（POST /verifications/{id}/evidence-upload-url）、页面草稿三条
     // （POST /admin/pages/drafts、GET+PUT /admin/pages/{pageId}/drafts）、
     // 收藏夹条目读取（GET /favorites/folders/{id}/items，路由表补抄），共 127 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(127)
+    // 2026-09-29 二手批次：+3 我的发布（GET /secondhand/listings/mine）、卖家下架
+    // （POST /secondhand/listings/{id}/remove）、买家取消未支付订单（POST /secondhand/orders/{id}/cancel）。
+    // 2026-09-29 跑腿 V4：+4 详情（GET /errand/orders/{id}）与 location/receipt-code/dispute，
+    // -1 /errand/orders/{id}/complete（被 /receipt-code 取代），共 133 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(133)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -455,7 +469,9 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
 
   it('带请求体的操作规模正确', () => {
     // 2026-09-29：+2 页面草稿（PageDraftCreateRequest / PageDraftAppendRequest）
-    expect(requestBodies.length).toBe(57)
+    // 2026-09-29 跑腿 V4：+4 接单携带定位同意、定位上报、收货码、异议
+    //（原无请求体的 /errand/orders/{id}/complete 已随 /receipt-code 取代而删除）
+    expect(requestBodies.length).toBe(61)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -572,7 +588,9 @@ describe('写操作幂等键', () => {
   it('写操作规模与路由表一致', () => {
     expect(writes.length).toBe(TABLE_WRITE_COUNT)
     // 2026-09-29：+4 支付意图、认证材料重签、页面草稿新建与追加
-    expect(TABLE_WRITE_COUNT).toBe(70)
+    // 2026-09-29 二手批次：+2 卖家下架、买家取消未支付订单。
+    // 2026-09-29 跑腿 V4：+3 location/receipt-code/dispute，-1 /errand/orders/{id}/complete
+    expect(TABLE_WRITE_COUNT).toBe(74)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -848,7 +866,9 @@ describe('事件契约与 EventKind 对齐', () => {
   it('事件双向一致：不多登记、不漏登记、字段全等', () => {
     const fromJava = parseJavaEvents()
     const fromYaml = declaredEvents()
-    expect(fromJava.length).toBe(28)
+    // 2026-09-29 跑腿 V4：+6 autoCompleted / autoCompletionBlocked / disputeOpened /
+    // receiptCodeLocked / evidenceRejected / locationStale
+    expect(fromJava.length).toBe(34)
     expect(fromYaml.length).toBe(fromJava.length)
     const index = new Map(fromYaml.map((item) => [`${item.eventType}@${item.eventVersion}`, item]))
     for (const java of fromJava) {

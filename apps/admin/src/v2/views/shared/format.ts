@@ -234,11 +234,15 @@ const ORDER_STATE_TEXT: Record<string, string> = {
   COMPLETED: '已完成',
   CANCELLED: '已取消',
   CLOSED: '已关闭',
-  // 跑腿（PAID/COMPLETED/CANCELLED/CREATED 与二手同名）
+  // 跑腿 V4（PAID/CANCELLED/CREATED 与二手同名；完成态一分为三，DELIVERED/EXPIRED 已废弃）
   ACCEPTED: '已接单',
   PICKED_UP: '已取货',
-  DELIVERED: '已送达',
-  EXPIRED: '已超时',
+  DELIVERED_AWAITING_CONFIRMATION: '待确认收货',
+  COMPLETED_MANUAL: '骑手收货码完成',
+  COMPLETED_AUTO: '系统自动完结',
+  COMPLETED_ADMIN: '管理员人工完结',
+  DISPUTED: '异议处理中',
+  POST_COMPLETION_DISPUTE: '售后处理中',
 }
 
 export function orderStateText(state: string | undefined): string {
@@ -256,8 +260,12 @@ const ORDER_STATE_TAG: Record<string, TagType> = {
   CLOSED: 'info',
   ACCEPTED: 'primary',
   PICKED_UP: 'primary',
-  DELIVERED: 'success',
-  EXPIRED: 'danger',
+  DELIVERED_AWAITING_CONFIRMATION: 'warning',
+  COMPLETED_MANUAL: 'success',
+  COMPLETED_AUTO: 'success',
+  COMPLETED_ADMIN: 'success',
+  DISPUTED: 'danger',
+  POST_COMPLETION_DISPUTE: 'danger',
 }
 
 export function orderStateTag(state: string | undefined): TagType {
@@ -489,7 +497,8 @@ export const RATING_STATE_DOMAIN: readonly AdminSchemas['AdminRatingState'][] = 
 /** 两台状态机共用一列：并集，按 bizType 收窄才有意义（值合法但属于另一台机器时就是空集）。 */
 export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
   'CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED',
-  'ACCEPTED', 'PICKED_UP', 'DELIVERED', 'EXPIRED',
+  'UNPAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',
+  'COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'DISPUTED', 'POST_COMPLETION_DISPUTE',
 ]
 
 export const ORDER_BIZ_TYPE_DOMAIN: readonly AdminSchemas['AdminOrderRecord']['bizType'][] = [

@@ -63,7 +63,7 @@ x-interpretation-notes:
   - "`POST/DELETE /api/v2/reactions[/{id}]` 解释为 POST /reactions + DELETE /reactions/{id}。"
   - "`GET /api/v2/payments[/{id}]` 解释为 GET /payments、GET /payments/{id}（提现、二手订单、跑腿同形）。"
   - "`GET/PUT /api/v2/errand/riders/me[/eligibility]` 解释为两个路径各支持 GET 与 PUT。"
-  - "无请求体的状态迁移动作（如 /errand/orders/{id}/complete）不声明 requestBody，但仍必须携带 Idempotency-Key。"
+  - "状态迁移动作必须声明 requestBody 并携带 Idempotency-Key，不存在「无请求体动作」豁免：V4 起跑腿订单的全部动作（accept/location/pickup/deliver/receipt-code/dispute/cancel）均声明请求体；原无请求体的 /errand/orders/{id}/complete 已被 /receipt-code 取代并删除。"
 
 paths:
   # ==================== 身份 identity ====================
@@ -1279,6 +1279,57 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/secondhand/listings/mine:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listMySecondhandListings
+      tags: [trade]
+      x-list: true
+      x-roles: [STUDENT]
+      summary: 我发布的商品列表（含已下架/已售出）
+      description: |
+        只返回当前登录卖家在本校发布的商品：卖家身份取自 accessToken（请求体/查询参数不可指定卖家），
+        含 REMOVED/SOLD 终态——"我发过的所有东西"是卖家自己的事实，管理在售与追溯历史都需要全量。
+        游标为商品 ID（UUIDv7），与全域游标分页同口径。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 商品游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandListingListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/secondhand/listings/{id}/remove:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ListingIdPath'
+    post:
+      operationId: removeSecondhandListing
+      tags: [trade]
+      x-roles: [STUDENT]
+      summary: 卖家下架自己的商品
+      description: |
+        卖家自助下架：ON_SALE/LOCKED → REMOVED，终态不可复活。写操作强制 Idempotency-Key；
+        对终态商品重复下架返回 409（领域显式拒绝，不是静默成功）。他人商品 403；
+        管理员违规下架走交易域管理面（强制审批引用口径），不经本端点。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 下架后的商品（state=REMOVED）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandListing' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/secondhand/orders:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -1389,6 +1440,33 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecondhandOrder' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/secondhand/orders/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: cancelSecondhandOrder
+      tags: [trade]
+      summary: 买家取消未支付订单
+      description: |
+        买家自助取消：仅限本人订单且未支付（CREATED/AWAITING_PAYMENT）。取消即关闭订单并立即释放
+        库存预占（同一工作单元）；已支付订单的退出路径是退款流程（/{id}/refund），对已付款单调用
+        本端点一律 409，绝不顺手生成退款工单。管理员强制取消走 /api/v2/admin/orders（FORCE_CANCEL，
+        强制审批引用），不经本端点。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 取消后的订单（state=CLOSED）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1532,9 +1610,9 @@ paths:
       x-list: true
       summary: 骑手接单广场（本校待接单池）
       description: |
-        本校 state=OPEN（已支付且尚无骑手）的跑腿订单池，游标分页，items 复用 ErrandOrder 视图。
+        本校 state=PAID（已支付且尚无骑手）的跑腿订单池，游标分页，items 复用 ErrandOrder 视图。
         任何登录用户可读：接单资格（骑手资质/时段/配额）在 accept 时裁决，广场只负责发现。
-        隐私口径：视图不含收件人联系字段（V2 订单聚合无 contactPhone/serviceType 事实），
+        隐私口径：视图不含收件人联系字段（订单聚合未落 contactPhone 事实；serviceType 当前恒缺省），
         未接单时 rider 整体缺席。待支付/已被抢/已过期的订单不出现在池里（过期由超时任务迁移）。
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -1546,6 +1624,27 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrandOrderListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v2/errand/orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    get:
+      operationId: getErrandOrder
+      tags: [trade]
+      summary: 跑腿订单详情
+      description: |
+        参与方（发布者/骑手）与管理员读取单个跑腿订单的聚合视图；非参与方 403，订单不存在 404。
+        V4 视图直接携带履约事实：state 单值词表、自动完结截止（autoCompleteDeadlineAt）与阻断原因、
+        风险等级、关单方式与争议状态。serverNow 供客户端推导自动完结倒计时，不得用本机时钟。
+      responses:
+        '200':
+          description: 订单视图
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandOrder' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/errand/orders/{id}/accept:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -1554,19 +1653,62 @@ paths:
       operationId: acceptErrandOrder
       tags: [trade]
       summary: 骑手接单（CAS 防止并发抢单）
+      description: |
+        V4 破坏性变更：接单必须随请求携带定位同意（版本号 + 文本版本）与首个有效定位点，
+        同意事实与接单在同一事务落库。未同意/缺同意字段 422（ERRAND_LOCATION_CONSENT_REQUIRED、
+        ERRAND_LOCATION_FIRST_POINT_REQUIRED）；首点精度超限或时钟窗漂移 422（ERRAND_LOCATION_REJECTED）。
+        并发抢单由条件更新裁决：唯一胜出者 200，其余 409（ERRAND_ALREADY_TAKEN）。
       x-roles: [STUDENT]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandAcceptRequest' }
       responses:
         '200':
-          description: 接单后的订单
+          description: 接单后的订单（state=ACCEPTED）
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrandOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v2/errand/orders/{id}/location:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: reportErrandLocation
+      tags: [trade]
+      summary: 履约期定位上报（幂等键 providerEventId）
+      description: |
+        骑手在履约期持续上报轨迹点；providerEventId 是请求体幂等键，同一事件重放返回当前轨迹，
+        不追加第二个点。响应如实回填轨迹状态（ACTIVE/STALE/JUMP_DETECTED/NETWORK_UNAVAILABLE 等），
+        客户端与管理后台必须把异常状态透出，不得静默吞掉。送达进入待确认后服务端停止实时采集（STOPPED）。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandLocationReportRequest' }
+      responses:
+        '200':
+          description: 轨迹状态（status 可能是异常值，须按状态分支处理）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandLocationReportResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
   /api/v2/errand/orders/{id}/pickup:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -1574,7 +1716,11 @@ paths:
     post:
       operationId: pickupErrandOrder
       tags: [trade]
-      summary: 骑手取货
+      summary: 骑手取货（阶段证据随动作提交）
+      description: |
+        V4 破坏性变更：取货不再提交 pickupCode/weightKg，改提交统一的阶段证据快照（媒体 ID + 拍摄时刻）。
+        证据是否必交由订单快照策略裁决：REQUIRED 阶段缺证据 422、DISABLED 阶段上传证据同样 422
+        （ERRAND_EVIDENCE_POLICY_VIOLATED）；媒体不属于提交人或已归属其他订单 403（ERRAND_EVIDENCE_NOT_OWNED）。
       x-roles: [STUDENT]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1582,10 +1728,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ErrandPickupRequest' }
+            schema: { $ref: '#/components/schemas/ErrandStageEvidenceRequest' }
       responses:
         '200':
-          description: 更新后的订单
+          description: 更新后的订单（state=PICKED_UP）
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrandOrder' }
@@ -1594,6 +1740,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
   /api/v2/errand/orders/{id}/deliver:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -1601,7 +1748,11 @@ paths:
     post:
       operationId: deliverErrandOrder
       tags: [trade]
-      summary: 骑手送达（上传凭证）
+      summary: 骑手送达（阶段证据 + 进入待确认）
+      description: |
+        V4 破坏性变更：送达凭证由 proofMediaIds 数组改为统一的阶段证据快照。送达成功后订单进入
+        DELIVERED_AWAITING_CONFIRMATION：生成收货码、停止实时定位采集（STOPPED）、计算自动完结截止。
+        证据门禁与 accept/pickup 同口径（REQUIRED 缺照片 422、DISABLED 上传 422、非本人媒体 403）。
       x-roles: [STUDENT]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1609,10 +1760,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ErrandDeliverRequest' }
+            schema: { $ref: '#/components/schemas/ErrandStageEvidenceRequest' }
       responses:
         '200':
-          description: 更新后的订单
+          description: 更新后的订单（state=DELIVERED_AWAITING_CONFIRMATION，含 autoCompleteDeadlineAt）
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrandOrder' }
@@ -1621,23 +1772,68 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
-  /api/v2/errand/orders/{id}/complete:
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v2/errand/orders/{id}/receipt-code:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
       - $ref: '#/components/parameters/OrderIdPath'
     post:
-      operationId: completeErrandOrder
+      operationId: submitErrandReceiptCode
       tags: [trade]
-      summary: 完成订单并投递 RIDER_EARNING 结算命令
-      x-roles: [STUDENT, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      summary: 骑手提交四位收货码完成订单（COMPLETED_MANUAL）
+      description: |
+        V4 起取代原 POST /{id}/complete（「用户确认完成」入口移除：完成只能走收货码、到期自动完结
+        或管理员人工完结）。码值正确性只在服务端裁决：错误 422（ERRAND_RECEIPT_CODE_INVALID）附剩余
+        尝试次数；连续失败锁定 429（ERRAND_RECEIPT_CODE_LOCKED）；订单没有可核验的收货码 409
+        （ERRAND_RECEIPT_CODE_NOT_CONFIGURED）。完成后投递 RIDER_EARNING 结算命令。
+      x-roles: [STUDENT]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandReceiptCodeRequest' }
       responses:
         '200':
-          description: 终态订单
+          description: 终态订单（state=COMPLETED_MANUAL）
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrandOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v2/errand/orders/{id}/dispute:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: openErrandDispute
+      tags: [trade]
+      summary: 用户异议（待确认期阻断自动完结 / 售后期争议）
+      description: |
+        待确认期提交：state → DISPUTED，自动完结被阻断，等待客服/管理员裁决；
+        完成后提交：state → POST_COMPLETION_DISPUTE（售后期争议，完成事实不改写，只增加争议事实）。
+        售后期已结束 409（ERRAND_POST_SALE_WINDOW_CLOSED）；已有打开的异议 409（ERRAND_DISPUTE_ALREADY_OPEN）。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandDisputeRequest' }
+      responses:
+        '200':
+          description: 争议后的订单（state=DISPUTED 或 POST_COMPLETION_DISPUTE，disputeStatus=OPEN）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -3134,7 +3330,7 @@ components:
       schema: { $ref: '#/components/schemas/UuidV7' }
   responses:
     ValidationError:
-      description: 参数校验失败（VALIDATION_FAILED）或幂等键不合规
+      description: 参数校验失败（VALIDATION_FAILED）、幂等键不合规，或领域 422 校验拒绝（如跑腿 V4 的 ERRAND_LOCATION_*、ERRAND_EVIDENCE_POLICY_VIOLATED、ERRAND_RECEIPT_CODE_INVALID）
       headers:
         X-Trace-Id: { description: 链路追踪 ID, schema: { type: string } }
       content:
@@ -3321,8 +3517,8 @@ components:
       description: "board 表没有 state 列，这一格由 active 位推导（JooqAdminReadGateway 的 BOARD_STATE 投影）⇒ 可按值显示，不可按值筛"
     AdminOrderState:
       type: string
-      enum: [CREATED, RESERVED, PAID, SHIPPED, COMPLETED, CANCELLED, CLOSED, ACCEPTED, PICKED_UP, DELIVERED, EXPIRED]
-      description: "两台状态机共用一列的并集：TradeOrderState ⋃ ErrandOrderState（二手 7 值在前、跑腿新增 4 值在后）。值合法但属于另一台机器时结果就是空集，这不是筛不动——要区分请同时带 bizType"
+      enum: [CREATED, RESERVED, PAID, SHIPPED, COMPLETED, CANCELLED, CLOSED, UNPAID, ACCEPTED, PICKED_UP, DELIVERED_AWAITING_CONFIRMATION, COMPLETED_MANUAL, COMPLETED_AUTO, COMPLETED_ADMIN, DISPUTED, POST_COMPLETION_DISPUTE]
+      description: "两台状态机共用一列的并集：TradeOrderState ⋃ ErrandOrderState V4 词表（二手 7 值在前、跑腿 11 值在后，PAID/CANCELLED 去重）。值合法但属于另一台机器时结果就是空集，这不是筛不动——要区分请同时带 bizType。V4 起跑腿侧旧值 DELIVERED/EXPIRED 被取消：DELIVERED 由 DELIVERED_AWAITING_CONFIRMATION 取代，EXPIRED 是超时任务迁移出来的 CANCELLED（关单方式见 closeKind），不再出现在本值域"
     AdminAuditFilterState:
       type: string
       enum: [APPLIED, DENIED, UNKNOWN]
@@ -3351,7 +3547,8 @@ components:
       enum: [CREATED, AWAITING_PAYMENT, PAID, SHIPPED, CONFIRMED, REFUND_REQUESTED, REFUNDED, COMPLETED, CLOSED]
     ErrandOrderState:
       type: string
-      enum: [CREATED, AWAITING_PAYMENT, PAID, OPEN, ACCEPTED, PICKED_UP, DELIVERED, COMPLETED, CANCELLED]
+      enum: [UNPAID, PAID, ACCEPTED, PICKED_UP, DELIVERED_AWAITING_CONFIRMATION, COMPLETED_MANUAL, COMPLETED_AUTO, COMPLETED_ADMIN, CANCELLED, DISPUTED, POST_COMPLETION_DISPUTE]
+      description: "跑腿订单状态词表 V4（feige-commerce ErrandOrderState，逐字同序）：UNPAID 已下单待支付；PAID 已支付待接单（接单广场池）；ACCEPTED 已接单履约中；PICKED_UP 已取货；DELIVERED_AWAITING_CONFIRMATION 已送达待确认；COMPLETED_MANUAL 收货码完成；COMPLETED_AUTO 到期自动完结；COMPLETED_ADMIN 管理员人工完结；CANCELLED 已取消（关单方式见 closeKind）；DISPUTED 待确认期异议（阻断自动完结）；POST_COMPLETION_DISPUTE 售后期争议（不改写完成事实）。三种完成态与 CANCELLED 是终态；售后期争议不是终态，必须还原到原完成态。V3 的 CREATED/AWAITING_PAYMENT/OPEN/DELIVERED/COMPLETED/EXPIRED 派生词全部废止"
     NotificationCategory:
       type: string
       enum: [COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER]
@@ -3389,7 +3586,13 @@ components:
         LEDGER_INSUFFICIENT_BALANCE, LEDGER_ACCOUNT_FROZEN, SETTLEMENT_ALREADY_DONE,
         SETTLEMENT_NOT_ELIGIBLE, RECONCILIATION_DIFFERENCE, TRADE_STATE_TRANSITION_DENIED,
         TRADE_ALREADY_SHIPPED, TRADE_ALREADY_COMPLETED, TRADE_ESCROW_NOT_RELEASED,
-        ERRAND_RIDER_NOT_ELIGIBLE, ERRAND_ALREADY_TAKEN, CONTENT_STATE_TRANSITION_DENIED,
+        ERRAND_RIDER_NOT_ELIGIBLE, ERRAND_ALREADY_TAKEN,
+        ERRAND_LOCATION_CONSENT_REQUIRED, ERRAND_LOCATION_FIRST_POINT_REQUIRED,
+        ERRAND_AUTO_COMPLETION_BLOCKED, ERRAND_POST_SALE_WINDOW_CLOSED,
+        ERRAND_RECEIPT_CODE_INVALID, ERRAND_RECEIPT_CODE_LOCKED, ERRAND_RECEIPT_CODE_NOT_CONFIGURED,
+        ERRAND_EVIDENCE_POLICY_VIOLATED, ERRAND_EVIDENCE_NOT_OWNED,
+        ERRAND_LOCATION_REJECTED, ERRAND_CONTACT_WINDOW_CLOSED, ERRAND_DISPUTE_ALREADY_OPEN,
+        CONTENT_STATE_TRANSITION_DENIED,
         CONTENT_REVIEW_REQUIRED, CONTENT_DELETED, MEDIA_REJECTED, MEDIA_QUOTA_EXCEEDED,
         RATE_LIMITED, QUOTA_EXCEEDED, AI_TOKEN_INSUFFICIENT]
     Error:
@@ -4185,20 +4388,100 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SecondhandOrder' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
-    ErrandPickupRequest:
+    ErrandAcceptRequest:
       type: object
-      required: [pickupCode]
+      required: [consentVersion, consentTextVersion, latitude, longitude, accuracyMeters, capturedAt]
       additionalProperties: false
+      description: 骑手接单请求（V4）：定位同意事实与首个有效定位点必须随接单提交，未同意或无有效首点 422。
       properties:
-        pickupCode: { type: string, pattern: '^[0-9A-Za-z]{4,12}$' }
-        weightKg: { type: integer, minimum: 0, maximum: 200, description: 整千克，禁止小数 }
-    ErrandDeliverRequest:
+        consentVersion: { type: integer, minimum: 1, description: 骑手同意的定位采集条款版本号；小于 1 或缺省 422（ERRAND_LOCATION_CONSENT_REQUIRED） }
+        consentTextVersion: { type: string, minLength: 1, maxLength: 32, description: 同意的条款文本版本标识，随同意事实留档备查 }
+        latitude: { type: number, format: double, description: 首点纬度（设备定位原值，服务端只按展示精度取整后外发） }
+        longitude: { type: number, format: double, description: 首点经度 }
+        accuracyMeters: { type: integer, description: 定位精度（米）；超过租户配置上限按 ERRAND_LOCATION_REJECTED 422 拒绝采信 }
+        capturedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 定位采集时刻；与服务端时间偏差超限按 ERRAND_LOCATION_REJECTED 422（疑似设备时间作弊） }
+      example:
+        consentVersion: 2
+        consentTextVersion: rider-location-terms-v2
+        latitude: 30.5
+        longitude: 114.4
+        accuracyMeters: 20
+        capturedAt: '2026-09-29T02:00:00Z'
+    ErrandLocationReportRequest:
       type: object
-      required: [proofMediaIds]
+      required: [latitude, longitude, accuracyMeters, capturedAt, providerEventId]
       additionalProperties: false
+      description: 履约期定位上报（V4）。providerEventId 是请求体幂等键：同一事件重复上报返回当前轨迹，不追加新点。
       properties:
-        proofMediaIds: { type: array, minItems: 1, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
-        note: { type: string, maxLength: 200 }
+        latitude: { type: number, format: double, description: 纬度 }
+        longitude: { type: number, format: double, description: 经度 }
+        accuracyMeters: { type: integer, description: 定位精度（米）；超过租户配置上限按 ERRAND_LOCATION_REJECTED 422 }
+        capturedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 定位采集时刻；与服务端时间偏差超限按 ERRAND_LOCATION_REJECTED 422 }
+        providerEventId: { type: string, minLength: 1, maxLength: 64, description: 定位提供方事件 ID（幂等键）；重放同一事件不产生第二个轨迹点 }
+        networkUnavailable: { type: boolean, description: 骑手端断网补报标记；true 时该点按离线补报口径入库，缺省视为 false }
+      example:
+        latitude: 30.5
+        longitude: 114.4
+        accuracyMeters: 15
+        capturedAt: '2026-09-29T02:05:00Z'
+        providerEventId: loc-evt-20260929-0001
+        networkUnavailable: false
+    ErrandLocationReportResponse:
+      type: object
+      required: [status, serverNow]
+      additionalProperties: false
+      description: 定位上报结果（V4）。异常状态必须真实下发客户端与管理后台，不得伪装成功。
+      properties:
+        status:
+          type: string
+          enum: [CONSENT_REQUIRED, ACTIVE, STALE, JUMP_DETECTED, NETWORK_UNAVAILABLE, STOPPED]
+          description: 轨迹状态词表（ErrandLocationStatus，逐字同序）：CONSENT_REQUIRED 骑手未同意定位采集；ACTIVE 正常持续上报；STALE 超过过期阈值没有新有效点；JUMP_DETECTED 检测到跳点（速度/距离阈值超限）；NETWORK_UNAVAILABLE 骑手端上报网络不可用（允许离线补报）；STOPPED 送达待确认后停止实时采集
+        anomalyReason: { type: string, maxLength: 64, description: 异常原因摘要（如跳点距离/速度阈值超限）；正常上报省略 }
+        lastPointCapturedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 最近一个有效轨迹点的采集时刻；尚无轨迹点时省略 }
+        serverNow: { $ref: '#/components/schemas/DateTimeRfc3339', description: 服务端当前时刻（客户端时钟对齐基准） }
+      example:
+        status: ACTIVE
+        lastPointCapturedAt: '2026-09-29T02:05:00Z'
+        serverNow: '2026-09-29T02:05:01Z'
+    ErrandStageEvidenceRequest:
+      type: object
+      additionalProperties: false
+      description: 取货/送达共用的阶段证据请求（V4）。证据是否必交由订单快照策略裁决：REQUIRED 阶段缺证据 422、DISABLED 阶段上传证据同样 422（ERRAND_EVIDENCE_POLICY_VIOLATED）。
+      properties:
+        evidence:
+          type: object
+          required: [mediaIds]
+          additionalProperties: false
+          description: 阶段证据快照；策略为 OPTIONAL 时可整体省略
+          properties:
+            mediaIds: { type: array, minItems: 1, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' }, description: 证据媒体 ID（ERRAND_PROOF 用途、已归属本订单）；不属于提交人或已归属其他订单 403（ERRAND_EVIDENCE_NOT_OWNED） }
+            capturedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 拍摄时刻；省略时由服务端取当前时间 }
+        note: { type: string, maxLength: 200, description: 阶段备注（如交接细节） }
+      example:
+        evidence:
+          mediaIds: ['018f1a2b-3c4d-7e5f-8a9b-0c1d2e3f4a5b']
+          capturedAt: '2026-09-29T02:10:00Z'
+        note: 已在快递驿站完成交接
+    ErrandReceiptCodeRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      description: 骑手提交四位收货码完成订单（V4，COMPLETED_MANUAL）。码值正确性只在服务端裁决：错误 422 附剩余尝试次数，连续失败锁定 429。
+      properties:
+        code: { type: string, minLength: 4, maxLength: 8, description: 发布者收货码（四位数字）；格式校验不泄露码的存在性，是否正确由服务端裁决 }
+      example:
+        code: '1234'
+    ErrandDisputeRequest:
+      type: object
+      required: [category, description]
+      additionalProperties: false
+      description: 用户异议（V4）。待确认期提交即阻断自动完结（state → DISPUTED）；完成后提交走售后期争议（state → POST_COMPLETION_DISPUTE，不改写完成事实）。
+      properties:
+        category: { type: string, minLength: 1, maxLength: 32, description: 异议类别标签（客服口径词表，如少件/损坏/超时） }
+        description: { type: string, minLength: 1, maxLength: 500, description: 异议事实描述 }
+      example:
+        category: 少件
+        description: 订单包含两件商品，实际只取到一件。
     OrderCancelRequest:
       type: object
       required: [reason]
@@ -4208,13 +4491,14 @@ components:
         note: { type: string, maxLength: 500 }
     ErrandOrder:
       type: object
-      required: [id, state, rewardAmountMinor, currency, createdAt]
+      required: [id, state, rewardAmountMinor, currency, createdAt, serverNow]
       additionalProperties: false
+      description: 跑腿订单聚合视图（V4）。state 直接是 11 值词表，不再做三轴派生折叠；省略语义 = 该事实尚未发生（未接单时 rider 整体省略）。
       properties:
         id: { $ref: '#/components/schemas/UuidV7' }
         publisher: { $ref: '#/components/schemas/AuthorSnapshotPublic' }
-        rider: { $ref: '#/components/schemas/AuthorSnapshotPublic' }
-        serviceType: { type: string, enum: [PICKUP_PACKAGE, DELIVER_PACKAGE, BUY_ERRAND, QUEUE, OTHER] }
+        rider: { $ref: '#/components/schemas/AuthorSnapshotPublic', description: 接单骑手；未接单时整个省略 }
+        serviceType: { type: string, enum: [PICKUP_PACKAGE, DELIVER_PACKAGE, BUY_ERRAND, QUEUE, OTHER], description: 服务类型；订单聚合未补全该事实时省略 }
         state: { $ref: '#/components/schemas/ErrandOrderState' }
         pickupLocation: { type: string, maxLength: 200 }
         dropoffLocation: { type: string, maxLength: 200 }
@@ -4223,16 +4507,35 @@ components:
         currency: { $ref: '#/components/schemas/CurrencyCode' }
         paymentId: { $ref: '#/components/schemas/UuidV7' }
         settlementId: { $ref: '#/components/schemas/UuidV7' }
-        pickupCode: { type: string, maxLength: 12, description: 仅双方可见 }
-        proofMediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
+        pickupCode: { type: string, maxLength: 12, deprecated: true, description: V4 起由 /receipt-code 与阶段证据取代；兼容期保留，仅双方可见 }
+        proofMediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' }, deprecated: true, description: V4 起由 /receipt-code 与阶段证据取代；兼容期保留 }
+        autoCompleteDeadlineAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 自动完结截止时刻（送达后起算）；待确认期读取，逾期且无阻断时由系统自动完结 }
+        autoCompletionBlockReason:
+          type: string
+          enum: [NONE, HIGH_RISK, EVIDENCE_INCOMPLETE, LOCATION_ANOMALY, USER_DISPUTE, REFUND_PENDING, ARBITRATION_PENDING, LOST_OR_DAMAGED, RESPONSIBILITY_UNRESOLVED, CONTACT_FAILURE, MANUAL_HOLD]
+          description: 自动完结阻断原因词表（ErrandAutoCompletionBlockReason，逐字同序）；NONE 表示当前无阻断，非 NONE 时自动完结被挂起并进入救援队列
+        riskLevel:
+          type: string
+          enum: [LOW, MEDIUM, HIGH, CRITICAL]
+          description: 订单风险等级（ErrandRiskLevel）；MEDIUM 及以上阻断自动完结，除非订单快照带明确豁免
+        closeKind:
+          type: string
+          enum: [USER_CANCEL, ADMIN_CANCEL, EXPIRED_NO_PAYMENT, EXPIRED_NO_RIDER, RIDER_DEFAULT]
+          description: 关单方式（ErrandCloseKind，逐字同序）；仅 CANCELLED 态携带
+        disputeStatus:
+          type: string
+          enum: [NONE, OPEN, RESOLVED, REJECTED]
+          description: 争议状态（ErrandDisputeStatus）；OPEN 阻断自动完结
         expectedWindowStart: { $ref: '#/components/schemas/DateTimeRfc3339' }
         expectedWindowEnd: { $ref: '#/components/schemas/DateTimeRfc3339' }
         version: { type: integer, format: int64 }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         acceptedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        pickedUpAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 取货时刻；未取货时省略 }
         deliveredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         completedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         cancelledAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        serverNow: { $ref: '#/components/schemas/DateTimeRfc3339', description: 服务端当前时刻；客户端据此推导自动完结倒计时，不得用本机时钟 }
     ErrandOrderListResponse:
       type: object
       x-list: true
@@ -5261,6 +5564,18 @@ x-error-catalog:
   - { code: TRADE_ESCROW_NOT_RELEASED, number: 60004, httpStatus: 409, retryable: false, message: 担保资金未放款 }
   - { code: ERRAND_RIDER_NOT_ELIGIBLE, number: 60005, httpStatus: 403, retryable: false, message: 骑手资质不符合该订单 }
   - { code: ERRAND_ALREADY_TAKEN, number: 60006, httpStatus: 409, retryable: false, message: 订单已被接单 }
+  - { code: ERRAND_LOCATION_CONSENT_REQUIRED, number: 60007, httpStatus: 422, retryable: false, message: 接单前必须同意定位采集 }
+  - { code: ERRAND_LOCATION_FIRST_POINT_REQUIRED, number: 60008, httpStatus: 422, retryable: false, message: 接单必须携带首次有效定位 }
+  - { code: ERRAND_AUTO_COMPLETION_BLOCKED, number: 60009, httpStatus: 409, retryable: false, message: 自动完结被阻断，已进入救援队列 }
+  - { code: ERRAND_POST_SALE_WINDOW_CLOSED, number: 60010, httpStatus: 409, retryable: false, message: 售后期已结束，请走客服/仲裁路径 }
+  - { code: ERRAND_RECEIPT_CODE_INVALID, number: 60011, httpStatus: 422, retryable: false, message: 收货码不正确 }
+  - { code: ERRAND_RECEIPT_CODE_LOCKED, number: 60012, httpStatus: 429, retryable: false, message: 收货码错误次数已达上限，已锁定 }
+  - { code: ERRAND_RECEIPT_CODE_NOT_CONFIGURED, number: 60013, httpStatus: 409, retryable: false, message: 该订单没有可核验的收货码，请走管理员救援 }
+  - { code: ERRAND_EVIDENCE_POLICY_VIOLATED, number: 60014, httpStatus: 422, retryable: false, message: 证据不符合订单策略要求 }
+  - { code: ERRAND_EVIDENCE_NOT_OWNED, number: 60015, httpStatus: 403, retryable: false, message: 证据媒体不属于提交人或其他订单 }
+  - { code: ERRAND_LOCATION_REJECTED, number: 60016, httpStatus: 422, retryable: false, message: 定位上报未通过校验 }
+  - { code: ERRAND_CONTACT_WINDOW_CLOSED, number: 60017, httpStatus: 403, retryable: false, message: 手机号展示窗口已关闭 }
+  - { code: ERRAND_DISPUTE_ALREADY_OPEN, number: 60018, httpStatus: 409, retryable: false, message: 异议已打开，请等待裁决 }
   - { code: CONTENT_STATE_TRANSITION_DENIED, number: 65001, httpStatus: 409, retryable: false, message: 内容状态迁移非法 }
   - { code: CONTENT_REVIEW_REQUIRED, number: 65002, httpStatus: 409, retryable: false, message: 内容需先通过审核 }
   - { code: CONTENT_DELETED, number: 65003, httpStatus: 410, retryable: false, message: 内容已删除 }
