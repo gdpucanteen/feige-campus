@@ -1,0 +1,31 @@
+===== assert-v2-only =====
+[assert-v2-only] mode=v2-tree files_scanned=1433 hits=0 exempted=21
+[assert-v2-only] 通过
+===== check-schema-catalog =====
+[check-schema-catalog] {"migrations":37,"tables":95,"catalogRows":94,"orphanTables":0,"orphanCeiling":0,"mainJavaFiles":662,"scanRoot":"server-v2","tenantOwned":70,"global":20,"userOwned":3,"readModel":1,"appendOnly":10,"problems":0}
+[check-schema-catalog] 孤儿表 0/0（分母：迁移建表 95 张 × 主代码 662 个 .java，扫描根 server-v2，已排除 target 与 src/test）
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+===== check-v2-migrations =====
+[check-v2-migrations] {"migrations":37,"rollbacks":37,"latest":"V37","ignoredMigrations":0,"ignoredRollbacks":0,"problems":0}
+[check-v2-migrations] 通过：V1..V37 连续、回滚一对一、无游离散文行
+===== check-baseline-table =====
+✓ §2 表格 7 行 × 9 列与 2026-09-21T03:19:36Z 那份 JSON 逐格一致
+===== check-ledger-intact =====
+[33m  本轮未生效：EXECUTION-STATUS.md 的 R3（基线 HEAD 里一个 "### N.M" 都没有）[0m
+[33m           ——别把这句读成"那几条也绿了"；它只是说明基线里没有可对账的形状。[0m
+[32m  ✓ 判据成立：判了 2 个文件，上膛的 R0/R1/R2 都没说"少了"（内容改动它不管，那是 review 的事）[0m
+===== check-contract-sync =====
+[check-contract-sync]   折算口径：服务端比对成功 2 处、页面 formatBps 认出 3 处其中比上契约 3 处、视图里内联折算 0 处（必须 0）、名字带倍率后缀而契约未声明 ×N 5 枚（判不了不算通过）
+[check-contract-sync]   （另有 70 条"判不了"提示、0 条"登记不发但形状在场"提示、1 条折算提示，--list-emit 展开；三条都不计入通过）
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 0 条（上限 0）
+===== check-metric-emission =====
+消费面点名 53 个 · 发射面 28 个名字（662 个 src/main java 里有 9 个碰 Micrometer） · 基线登记 31 个已知缺口 · 现读缺口 22 个
+通过：缺口与基线逐名一致（22 个），告警/看板/发布门禁没有清单外的空白指标；33 条告警规则逐条核过，引用缺口的都已标 # INERT；看板 9 面板 / 15 条查询引用的数据源 uid 全部显式声明（feige-v2-prometheus）；0/9 个面板引用空白指标，description 已逐个点名；R10 发布门禁 6 行的 Max 都能在告警表达式里找到同一个数；R11 处置表点的 33 个告警名全部存在于规则文件，33 条规则也都在表里（含 k8s 副本的共用映射）；R12 33 条规则各自的 runbook 指针路径、锚点、落点逐条走通；R13 alertmanager 的 2 个接收器引用、1 个 alertname 匹配器、2 个 severity 值全部落在规则面上；R14 §5 的 4/4 条编号读数全部读进且都落在编号行上、与看板 4 个带档位的面板逐档相等，标题里的比较号也一并核过（红档与规则常数同一口径，0 条无规则指标只提示）
+　R8 接线：18 个 compose 服务 ↔ 7 条抓取/告警目标（主机名与端口逐条对上）· 1 条 rule_files glob 有挂载且有非空文件 · 1 个 provider path 挂上且有看板 · 1 个数据源 url 指向真服务
+===== check-metrics-contract =====
+  v2_pay_limit 边缘 20r/m ↔ 档位 pay 10.0 / 60/s ⇒ 应用更紧
+  v2_cb_limit 边缘 50r/s ↔ 档位 callback 5.0/s ⇒ 应用更紧
+结论：PASS —— 指标契约、注册与告警引用三者一致
+===== check-gate-runtime =====
+  "invokedCount": 24
+}
