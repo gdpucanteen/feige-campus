@@ -109,7 +109,7 @@ import { uploadMediaFile } from '../../services/api/media'
 import { getMyRiderEligibility, getMyRiderProfile, submitMyRiderEligibility, updateMyRiderProfile } from '../../services/api/trade'
 import type { RiderEligibility, RiderProfile } from '../../services/api/trade'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
-import { errorTextOf, formatDateTime } from '../shared/page-utils'
+import { errorTextOf, formatDateTime } from '../../pages/shared/page-utils'
 
 type RiderEligibilitySubmitInput = components['schemas']['RiderEligibilitySubmitRequest']
 type RiderProfileUpdateInput = components['schemas']['RiderProfileUpdateRequest']

@@ -79,7 +79,7 @@ import { uploadMediaFile } from '../../services/api/media'
 import { createListing } from '../../services/api/trade'
 import type { SecondhandListing } from '../../services/api/trade'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
-import { errorTextOf } from '../shared/page-utils'
+import { errorTextOf } from '../../pages/shared/page-utils'
 
 type ListingCreateInput = components['schemas']['SecondhandListingCreateRequest']
 

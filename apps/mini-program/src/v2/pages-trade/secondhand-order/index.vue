@@ -359,7 +359,7 @@ import {
   paySecondhandOrder,
 } from '../../services/api/trade'
 import type { PaymentOrder, SecondhandListing, SecondhandOrder } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../../pages/shared/page-utils'
 
 const PAGE_LIMIT = 20
 

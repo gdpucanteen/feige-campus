@@ -82,8 +82,8 @@
         <view class="v2-profile__menu-row" @tap="go('/v2/pages/notifications/index')"><text class="v2-profile__menu-label">通知中心</text><text class="v2-profile__menu-arrow">›</text></view>
         <view class="v2-profile__menu-row" @tap="go('/v2/pages/campus/index')"><text class="v2-profile__menu-label">校园公告 · 活动</text><text class="v2-profile__menu-arrow">›</text></view>
         <view class="v2-profile__menu-row" @tap="go('/v2/pages/favorites/index')"><text class="v2-profile__menu-label">我的收藏</text><text class="v2-profile__menu-arrow">›</text></view>
-        <view class="v2-profile__menu-row" @tap="go('/v2/pages/listing-publish/index')"><text class="v2-profile__menu-label">发布二手</text><text class="v2-profile__menu-arrow">›</text></view>
-        <view class="v2-profile__menu-row" @tap="go('/v2/pages/rider-onboarding/index')"><text class="v2-profile__menu-label">骑手入驻</text><text class="v2-profile__menu-arrow">›</text></view>
+        <view class="v2-profile__menu-row" @tap="go('/v2/pages-trade/listing-publish/index')"><text class="v2-profile__menu-label">发布二手</text><text class="v2-profile__menu-arrow">›</text></view>
+        <view class="v2-profile__menu-row" @tap="go('/v2/pages-trade/rider-onboarding/index')"><text class="v2-profile__menu-label">骑手入驻</text><text class="v2-profile__menu-arrow">›</text></view>
         <view class="v2-profile__menu-row" @tap="go('/v2/pages/feedback/index')"><text class="v2-profile__menu-label">提交反馈</text><text class="v2-profile__menu-arrow">›</text></view>
       </view>
     </view>

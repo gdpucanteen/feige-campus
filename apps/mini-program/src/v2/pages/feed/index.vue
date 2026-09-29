@@ -90,8 +90,8 @@ async function toggleLike(item: Content): Promise<void> {
 }
 function openSearch(): void { Taro.navigateTo({ url: '/v2/pages/search/index' }) }
 function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
-function openErrand(): void { Taro.navigateTo({ url: '/v2/pages/errand-order/index' }) }
-function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages/secondhand-order/index' }) }
+function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
+function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
 function openSchool(): void { Taro.navigateTo({ url: '/v2/pages/school-switch/index' }) }
 /**
  * 首屏/切 Tab 加载。`silent` 供 useDidShow 静默刷新：不翻整页 loading、失败保留旧列表，

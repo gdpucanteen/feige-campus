@@ -25,11 +25,6 @@ export default defineAppConfig({
     'v2/pages/search/index',
     // → 私信 →
     'v2/pages/chat/index',
-    // → 订单与交易 →
-    'v2/pages/secondhand-order/index',
-    'v2/pages/errand-order/index',
-    'v2/pages/listing-publish/index',
-    'v2/pages/rider-onboarding/index',
     // → 社区与校园 →
     'v2/pages/campus/index',
     'v2/pages/notifications/index',
@@ -39,6 +34,19 @@ export default defineAppConfig({
     'v2/pages/settings/index',
     'v2/pages/security/index',
     'v2/pages/feedback/index',
+  ],
+  // T-D1 分包：交易四页（低频高价值路径）独立分包，主包留给高频 tab 与内容页。
+  // 路由前缀 /v2/pages-trade/**，跳转方已全部同步；tab 三页必须留在主包（微信约束）。
+  subPackages: [
+    {
+      root: 'v2/pages-trade',
+      pages: [
+        'secondhand-order/index',
+        'errand-order/index',
+        'listing-publish/index',
+        'rider-onboarding/index',
+      ],
+    },
   ],
   // 原生 chrome（导航栏/窗口/tabBar）走 theme.json 变量：darkmode 开启后系统深色
   // 会自动切换到 dark 组。页面内容配色暂为浅色（见执行文档 T3.5 的拍板记录）。

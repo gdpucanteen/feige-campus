@@ -230,7 +230,7 @@ describe('v2 跑腿订单页 · 列表模式', () => {
     expect(trade.listErrandOrders).not.toHaveBeenCalledWith(expect.objectContaining({ role: 'RIDER' }))
 
     vm.goRiderOnboarding()
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/rider-onboarding/index' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/rider-onboarding/index' })
     wrapper.unmount()
   })
 
@@ -450,7 +450,7 @@ describe('v2 跑腿订单页 · 接单广场', () => {
     expect(trade.listOpenErrandOrders).not.toHaveBeenCalled()
 
     vm.goRiderOnboarding()
-    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/rider-onboarding/index' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages-trade/rider-onboarding/index' })
     wrapper.unmount()
   })
 

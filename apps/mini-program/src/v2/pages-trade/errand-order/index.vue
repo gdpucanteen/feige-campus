@@ -230,12 +230,12 @@ import type {
   ErrandOrder,
   RiderEligibility,
 } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../../pages/shared/page-utils'
 
 type OrderCancelInput = components['schemas']['OrderCancelRequest']
 
 const PAGE_LIMIT = 20
-const RIDER_ONBOARDING_URL = '/v2/pages/rider-onboarding/index'
+const RIDER_ONBOARDING_URL = '/v2/pages-trade/rider-onboarding/index'
 const PROOF_MAX_COUNT = 3
 const LOCATION_REPORT_INTERVAL_MS = 30_000
 const LOCATION_MAX_CONSECUTIVE_FAILURES = 3
