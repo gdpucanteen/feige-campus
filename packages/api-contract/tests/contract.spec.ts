@@ -119,6 +119,11 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/errand/orders/{id}/receipt-code/regenerate': ['post'],
   '/api/v2/errand/orders/{id}/dispute': ['post'],
   '/api/v2/errand/orders/{id}/cancel': ['post'],
+  // 2026-09-30 跑腿 V4 第五批（6.1）：骑手中转交接（要约/确认/撤回 + 当前交接读取）；
+  // confirm 与 cancel 是无请求体动作的显式例外（与 receipt-code/regenerate 同形，见 x-interpretation-notes）
+  '/api/v2/errand/orders/{id}/handoff': ['get', 'post'],
+  '/api/v2/errand/orders/{id}/handoff/confirm': ['post'],
+  '/api/v2/errand/orders/{id}/handoff/cancel': ['post'],
   '/api/v2/errand/riders/me': ['get', 'put'],
   '/api/v2/errand/riders/me/eligibility': ['get', 'put'],
   '/api/v2/wallet/top-up': ['post'],
@@ -161,6 +166,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/errand/orders/{id}/risk-appeals': ['post'],
   '/api/v2/admin/errand/risk-appeals': ['get'],
   '/api/v2/admin/errand/risk-appeals/{appealId}/resolve': ['post'],
+  // 2026-09-30 跑腿 V4 第五批（6.1）：校园取送区域管理（列表/新建/更新）
+  '/api/v2/admin/errand/zones': ['get', 'post'],
+  '/api/v2/admin/errand/zones/{id}': ['put'],
   '/api/v2/admin/boards': ['get', 'post'],
   '/api/v2/admin/announcements': ['get', 'post'],
   '/api/v2/admin/pages': ['get', 'post'],
@@ -191,8 +199,9 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-09-29：+2 接单广场（GET /errand/orders/open）+ 收藏夹条目（GET /favorites/folders/{id}/items）
 // 2026-09-29 二手/跑腿 V4 批次：+1 我的发布列表（GET /secondhand/listings/mine）= 37
 // 2026-09-29 跑腿 V4 第二批：+2 管理端队列（GET /admin/errand/orders、GET /admin/errand/rescue-queue）= 39
+// 2026-09-30 跑腿 V4 第五批（6.1）：+1 校园区域列表（GET /admin/errand/zones）= 40
 // 注意：GET /errand/orders/{id}/evidence 是按单聚合的有界清单（ErrandEvidenceListResponse），不翻页，不计入此分母。
-const EXPECTED_LIST_OPERATIONS = 40
+const EXPECTED_LIST_OPERATIONS = 41
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /**
@@ -406,7 +415,10 @@ describe('V2 路由表', () => {
     // 2026-09-30 跑腿 V4 第四批（6.2/6.4）：+6 SLA 救援任务（GET/POST /sla-tasks、
     // POST /sla-tasks/{taskId}/close）与风险误判申诉（GET/POST /risk-appeals、
     // POST /risk-appeals/{appealId}/resolve），共 153 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(153)
+    // 2026-09-30 跑腿 V4 第五批（6.1）：+7 校园区域（GET/POST /admin/errand/zones、
+    // PUT /admin/errand/zones/{id}）与骑手中转交接（GET/POST /errand/orders/{id}/handoff、
+    // POST .../handoff/confirm、POST .../handoff/cancel），共 160 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(160)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -525,7 +537,9 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-09-29 跑腿 V4 第二批：+3 联系方式事件、管理端收货码重置、管理端敏感联系方式查看
     //（regenerate 是无请求体的显式例外，不计入此分母）
     // 2026-09-29 跑腿 V4 第三批：+3 配置草稿新建、草稿发布、配置回滚
-    expect(requestBodies.length).toBe(71)
+    // 2026-09-30 跑腿 V4 第五批（6.1）：+3 区域新建/更新（共用 ErrandZoneUpsertRequest）、
+    // 交接要约 ErrandHandoffOfferRequest（confirm/cancel 是无请求体的显式例外，不计入此分母）
+    expect(requestBodies.length).toBe(74)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -635,7 +649,8 @@ describe('写操作幂等键', () => {
     // admin receipt-code/reset、admin contact 敏感查看
     // 2026-09-29 跑腿 V4 第三批：+3 配置草稿新建、草稿发布、配置回滚（全部要求 Idempotency-Key）
     // 2026-09-30 V4 第四批：+4（SLA 开立/关闭、申诉登记/裁决）。
-    expect(TABLE_WRITE_COUNT).toBe(85)
+    // 2026-09-30 V4 第五批（6.1）：+5（区域新建/更新、交接要约/确认/撤回）。
+    expect(TABLE_WRITE_COUNT).toBe(90)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -832,7 +847,8 @@ describe('客户端版本与安全面', () => {
     // 2026-09-29：+3 页面草稿（POST /admin/pages/drafts、GET+PUT /admin/pages/{pageId}/drafts）
     // 2026-09-29 跑腿 V4 第二批：+5 /admin/errand/**（队列、详情、收货码重置、敏感联系方式查看、救援队列）
     // 2026-09-29 跑腿 V4 第三批：+5 用户跑腿档案 + 配置中心四条（看板/草稿/发布/回滚）
-    expect(TABLE_ADMIN_COUNT).toBe(49)
+    // 2026-09-30 跑腿 V4 第五批（6.1）：+3 校园区域（GET/POST /admin/errand/zones、PUT /admin/errand/zones/{id}）
+    expect(TABLE_ADMIN_COUNT).toBe(52)
   })
 })
 

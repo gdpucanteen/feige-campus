@@ -5,6 +5,7 @@ import java.time.Duration;
 import com.feige.v2.bootstrap.event.CommerceSettlementWorker;
 import com.feige.v2.bootstrap.event.CommerceTimeoutDispatcher;
 import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.ErrandCampusZoneService;
 import com.feige.v2.commerce.application.RiderApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
@@ -163,6 +164,18 @@ public class V2CommerceConfiguration {
         return new com.feige.v2.infrastructure.db.commerce.JooqErrandRiskAppealRepository(dsl);
     }
 
+    /** 校园服务区域仓储（6.1）：同校同区唯一，接单/履约服务范围判据的读路径。 */
+    @Bean
+    com.feige.v2.commerce.port.ErrandCampusZoneRepository commerceErrandCampusZoneRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqErrandCampusZoneRepository(dsl);
+    }
+
+    /** 骑手中转交接仓储（6.1）：同单同发起骑手只一条 OPEN，承接确认走 CAS。 */
+    @Bean
+    com.feige.v2.commerce.port.ErrandHandoffRepository commerceErrandHandoffRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqErrandHandoffRepository(dsl);
+    }
+
     /** 联系方式目录（手机号解密/脱敏）：跑腿联系方式窗口与后续 IM 能力的唯一号码出口。 */
     @Bean
     ContactDirectoryPort commerceContactDirectory(DSLContext dsl, AesGcmCipher cipher) {
@@ -286,10 +299,16 @@ public class V2CommerceConfiguration {
     CommerceConfiguration.CommerceServices commerceServices(CommerceConfiguration configuration,
                                                             CommerceConfiguration.PortBundle ports,
                                                             UnitOfWork unitOfWork,
+                                                            ErrandCampusZoneService campusZones,
                                                             @Value("${feige.v2.errand.rider-terms-version:"
                                                                     + CommerceConfiguration.DEFAULT_RIDER_TERMS_VERSION
                                                                     + "}") String riderTermsVersion) {
-        return configuration.compose(ports, unitOfWork, riderTermsVersion);
+        CommerceConfiguration.CommerceServices services = configuration.compose(ports, unitOfWork,
+                riderTermsVersion);
+        // 校园服务区域闸（6.1）后置注入：compose 出口只有一个 errands 实例，注入即对全部接单入口生效；
+        // 与 zone/handoff 服务共享同一批端口单例（见下方两个 @Bean 的构造注释）。
+        services.errands().setCampusZoneService(campusZones);
+        return services;
     }
 
     @Bean
@@ -351,6 +370,31 @@ public class V2CommerceConfiguration {
             com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         return new com.feige.v2.commerce.application.ErrandSlaTaskService(slaTasks, riskAppeals, time,
                 unitOfWork);
+    }
+
+    /**
+     * 校园服务区域服务（6.1）：不进 {@code compose}（写面只在管理端），直接从端口构造；
+     * 生产接单闸的注入点在上方 {@code commerceServices}（compose 之后 set 进 errands）。
+     */
+    @Bean
+    com.feige.v2.commerce.application.ErrandCampusZoneService errandCampusZoneService(
+            com.feige.v2.commerce.port.ErrandCampusZoneRepository campusZones, TimeProvider time,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+        return new com.feige.v2.commerce.application.ErrandCampusZoneService(campusZones, time, unitOfWork);
+    }
+
+    /**
+     * 骑手中转交接服务（6.1）：与 {@code commerceErrandOrderRepository}/{@code commerceStateMoveAudit}
+     * 同一批单例端口；订单换人的聚合落账按 transferTo 授权口径以系统执行者代行。
+     */
+    @Bean
+    com.feige.v2.commerce.application.ErrandHandoffService errandHandoffService(
+            com.feige.v2.commerce.port.ErrandHandoffRepository handoffs,
+            com.feige.v2.commerce.port.ErrandOrderRepository errandOrders,
+            AuditTrailPort audit, CommercePolicy policy, TimeProvider time,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+        return new com.feige.v2.commerce.application.ErrandHandoffService(handoffs, errandOrders, audit,
+                policy.systemOperatorId(), time, unitOfWork);
     }
 
     @Bean

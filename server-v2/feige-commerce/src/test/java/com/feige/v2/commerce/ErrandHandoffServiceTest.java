@@ -1,0 +1,329 @@
+package com.feige.v2.commerce;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import com.feige.v2.commerce.application.ErrandHandoffService;
+import com.feige.v2.commerce.domain.errand.ErrandFulfillmentPolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidencePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
+import com.feige.v2.commerce.domain.errand.ErrandOrder;
+import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.support.Supervision;
+import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.commerce.port.ErrandHandoffRepository;
+import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffRow;
+import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffStatus;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 骑手中转交接（6.1）服务级测试：发起幂等（同单同 from 只一条 OPEN）、不能交给自己/发布者、
+ * 只有当前骑手可发起、确认后订单 rider 换人 + 原骑手失权（authorizeRider 拒绝）、撤回、
+ * 并发确认/撤回 CAS 单胜。订单用真聚合（transferTo 语义在领域层），仓储用内存实现。
+ */
+class ErrandHandoffServiceTest {
+
+    private static final long TENANT = 101L;
+    private static final Instant T0 = Instant.parse("2026-09-29T08:00:00Z");
+    private static final PublicId PUBLISHER = PublicId.parse("018f0000-0000-7000-8000-000000000001");
+    private static final PublicId RIDER_A = PublicId.parse("018f0000-0000-7000-8000-000000000002");
+    private static final PublicId RIDER_B = PublicId.parse("018f0000-0000-7000-8000-000000000003");
+    private static final PublicId RIDER_C = PublicId.parse("018f0000-0000-7000-8000-000000000004");
+    private static final PublicId CAMPUS = PublicId.parse("018f0000-0000-7000-8000-000000000005");
+    private static final PublicId SYSTEM = PublicId.parse("018f0000-0000-7000-8000-000000000006");
+    private static final Money FEE = Money.ofCnyMinor(2_000L);
+    private static final ErrandFulfillmentPolicy POLICY = new ErrandFulfillmentPolicy(4,
+            new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
+            new ErrandEvidencePolicy(ErrandEvidenceRequirement.REQUIRED, 1, 3),
+            30, 48, 5, 180, 7, false);
+
+    private final Map<String, HandoffRow> store = new LinkedHashMap<>();
+    /** CAS 失败注入点：并发确认/撤回用例里让下一次 compareAndSet 返回 0 行。 */
+    private boolean failNextCas;
+
+    private final ErrandHandoffRepository handoffs = new ErrandHandoffRepository() {
+        @Override
+        public boolean insert(HandoffRow row) {
+            if (store.values().stream().anyMatch(existing -> existing.orderId().equals(row.orderId())
+                    && existing.status() == row.status() && existing.fromRider().equals(row.fromRider()))) {
+                return false;
+            }
+            store.put(row.id().value(), row);
+            return true;
+        }
+
+        @Override
+        public boolean compareAndSet(HandoffRow next, long expectRowVersion) {
+            if (failNextCas) {
+                failNextCas = false;
+                return false;
+            }
+            HandoffRow current = store.get(next.id().value());
+            // 与生产同语义：谓词带 status='OFFERED'，终态行不可再推进
+            if (current == null || current.rowVersion() != expectRowVersion
+                    || current.status() != HandoffStatus.OFFERED) {
+                return false;
+            }
+            store.put(next.id().value(), next);
+            return true;
+        }
+
+        @Override
+        public Optional<HandoffRow> find(long tenantId, PublicId id) {
+            return Optional.ofNullable(store.get(id.value())).filter(row -> row.tenantId() == tenantId);
+        }
+
+        @Override
+        public Optional<HandoffRow> findOpenByOrder(long tenantId, PublicId orderId) {
+            return store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.orderId().equals(orderId)
+                            && row.status() == HandoffStatus.OFFERED)
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<HandoffRow> findOpenByOrderAndRider(long tenantId, PublicId orderId, PublicId fromRider) {
+            return store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId && row.orderId().equals(orderId)
+                            && row.fromRider().equals(fromRider) && row.status() == HandoffStatus.OFFERED)
+                    .findFirst();
+        }
+
+        @Override
+        public CursorPage<HandoffRow> page(long tenantId, HandoffStatus status, String cursor, int limit) {
+            List<HandoffRow> rows = store.values().stream()
+                    .filter(row -> row.tenantId() == tenantId)
+                    .filter(row -> status == null || row.status() == status)
+                    .sorted(java.util.Comparator.comparing(HandoffRow::createdAt)
+                            .thenComparing(row -> row.id().value()))
+                    .toList();
+            boolean hasMore = rows.size() > limit;
+            List<HandoffRow> items = hasMore ? rows.subList(0, limit) : rows;
+            return new CursorPage<>(items, hasMore ? "n|" + items.get(items.size() - 1).id().value() : null,
+                    hasMore);
+        }
+    };
+
+    private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
+    private final CommerceFakes.Audit audit = new CommerceFakes.Audit();
+
+    private final ErrandHandoffService service = new ErrandHandoffService(handoffs, orders, audit, SYSTEM,
+            TimeProvider.fixed(T0), UnitOfWork.passthrough());
+
+    @BeforeEach
+    void resetCas() {
+        failNextCas = false;
+    }
+
+    // ------------------------------------------------------------------ 发起
+
+    @Test
+    void offerIsIdempotentPerOrderAndRider() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        HandoffRow first = service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        assertThat(first.status()).isEqualTo(HandoffStatus.OFFERED);
+        assertThat(first.stage()).isEqualTo("ACCEPTED");
+        assertThat(first.fromConfirmedAt()).isEqualTo(T0);
+        assertThat(first.toConfirmedAt()).isNull();
+
+        // 同单同 from 同目标：幂等返回既有行，不建第二条 OPEN
+        HandoffRow replay = service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        assertThat(replay.id()).isEqualTo(first.id());
+        assertThat(store).hasSize(1);
+
+        // 同单同 from 改目标：409（改派必须先撤回，不是覆盖）
+        assertThatThrownBy(() -> service.offer(TENANT, order.orderId(), RIDER_A, RIDER_C, null, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("CONFLICT"));
+        assertThat(store).hasSize(1);
+    }
+
+    @Test
+    void offerRejectsSelfPublisherAndNonCurrentRider() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+
+        // 交接给自己 400
+        assertThatThrownBy(() -> service.offer(TENANT, order.orderId(), RIDER_A, RIDER_A, null, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("VALIDATION_FAILED"));
+        // 交接给发布者 403（反作弊不变量）
+        assertThatThrownBy(() -> service.offer(TENANT, order.orderId(), RIDER_A, PUBLISHER, null, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("ERRAND_RIDER_NOT_ELIGIBLE"));
+        // 非当前骑手（路人/原骑手已被换掉）403
+        assertThatThrownBy(() -> service.offer(TENANT, order.orderId(), RIDER_B, RIDER_C, null, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("ACCESS_DENIED"));
+        assertThat(store).isEmpty();
+
+        // PICKED_UP 阶段同样可发起；DELIVERED 之后不可
+        ErrandOrder picked = pickedUp(acceptedOrder(RIDER_A));
+        assertThat(service.offer(TENANT, picked.orderId(), RIDER_A, RIDER_B, null, "t").stage())
+                .isEqualTo("PICKED_UP");
+    }
+
+    // ------------------------------------------------------------------ 确认
+
+    @Test
+    void confirmTransfersRiderAndStripsOldRiderAuthority() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+
+        // 非 to_rider（路人）确认 403
+        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_C, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("ACCESS_DENIED"));
+
+        var confirmation = service.confirm(TENANT, order.orderId(), RIDER_B, "t");
+        assertThat(confirmation.handoff().status()).isEqualTo(HandoffStatus.CONFIRMED);
+        assertThat(confirmation.handoff().toConfirmedAt()).isEqualTo(T0);
+        ErrandOrder transferred = confirmation.order();
+        assertThat(transferred.riderId()).isEqualTo(RIDER_B);
+        assertThat(transferred.orderState()).isEqualTo(ErrandOrderState.ACCEPTED);
+        // timeline.acceptedAt 保留原值（接单时刻不因换人重置）
+        assertThat(transferred.acceptedAt()).isEqualTo(order.acceptedAt());
+        assertThat(transferred.version()).isEqualTo(order.version() + 1);
+
+        // 原骑手失权：对换人后的订单再取货，authorizeRider 拒绝（ACCESS_DENIED）
+        assertThatThrownBy(() -> transferred.markPickedUp(
+                new ErrandOrder.DeliveryProof("evi-1", "note", T0.plusSeconds(120)),
+                riderSupervision(RIDER_A), ErrandOrderState.ACCEPTED, transferred.version()))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("ACCESS_DENIED"));
+        // 新骑手可以继续取货
+        ErrandOrder picked = transferred.markPickedUp(
+                new ErrandOrder.DeliveryProof("evi-2", "note", T0.plusSeconds(180)),
+                riderSupervision(RIDER_B), ErrandOrderState.ACCEPTED, transferred.version());
+        assertThat(picked.orderState()).isEqualTo(ErrandOrderState.PICKED_UP);
+
+        // 确认审计一行，reason 记录承接人
+        assertThat(audit.withAction("errand.handoff.confirm")).hasSize(1);
+        assertThat(audit.withAction("errand.handoff.confirm").get(0).reason()).contains(RIDER_B.value());
+    }
+
+    @Test
+    void concurrentConfirmAndCancelHaveSingleWinner() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+
+        // 并发撤回赢下 CAS：确认输家拿到 CONFLICT，订单不变
+        failNextCas = true;
+        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_B, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("CONFLICT"));
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+        assertThat(store.values().iterator().next().status()).isEqualTo(HandoffStatus.OFFERED);
+
+        // 撤回成功后行是终态：再确认找不到 OPEN 行 404
+        service.cancel(TENANT, order.orderId(), RIDER_A, "t");
+        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_B, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("RESOURCE_NOT_FOUND"));
+
+        // PICKED_UP 阶段的交接同样成立：发起后订单继续推进取货，确认以订单当前态换人
+        // （行上 stage 快照仍是发起时的 ACCEPTED，订单态以当前为准）。
+        ErrandOrder fresh = acceptedOrder(RIDER_A);
+        service.offer(TENANT, fresh.orderId(), RIDER_A, RIDER_B, null, "t");
+        ErrandOrder picked = pickedUp(fresh);
+        var lateConfirmation = service.confirm(TENANT, fresh.orderId(), RIDER_B, "t");
+        assertThat(lateConfirmation.order().orderState()).isEqualTo(ErrandOrderState.PICKED_UP);
+        assertThat(lateConfirmation.order().riderId()).isEqualTo(RIDER_B);
+        assertThat(lateConfirmation.handoff().stage()).isEqualTo("ACCEPTED");
+    }
+
+    // ------------------------------------------------------------------ 撤回
+
+    @Test
+    void cancelIsOnlyForTheInitiator() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+
+        // 别的骑手撤不到这条行（幂等键查询按 from_rider 收口）→ 404
+        assertThatThrownBy(() -> service.cancel(TENANT, order.orderId(), RIDER_B, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode().name()).isEqualTo("RESOURCE_NOT_FOUND"));
+
+        HandoffRow cancelled = service.cancel(TENANT, order.orderId(), RIDER_A, "t");
+        assertThat(cancelled.status()).isEqualTo(HandoffStatus.CANCELLED);
+        assertThat(cancelled.toConfirmedAt()).isNull();
+        // 订单不变
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+
+        // 撤回后可重新发起（新 OPEN 行），改派目标也允许
+        HandoffRow again = service.offer(TENANT, order.orderId(), RIDER_A, RIDER_C, null, "t");
+        assertThat(again.status()).isEqualTo(HandoffStatus.OFFERED);
+        assertThat(again.id()).isNotEqualTo(cancelled.id());
+        assertThat(store).hasSize(2);
+    }
+
+    // ------------------------------------------------------------------ 读用例
+
+    @Test
+    void openForAndListNarrowByTenant() {
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        assertThat(service.openFor(TENANT, order.orderId())).isEmpty();
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        assertThat(service.openFor(TENANT, order.orderId())).isPresent();
+        assertThat(service.openFor(202L, order.orderId())).isEmpty();
+
+        assertThat(service.list(TENANT, HandoffStatus.OFFERED, null, 20).items()).hasSize(1);
+        assertThat(service.list(TENANT, HandoffStatus.CONFIRMED, null, 20).items()).isEmpty();
+        assertThat(service.list(TENANT, null, null, 20).items()).hasSize(1);
+    }
+
+    // ------------------------------------------------------------------ 夹具
+
+    /** 真聚合：开单 → 支付到账 → 骑手 A 接单（ACCEPTED，v3）。 */
+    private ErrandOrder acceptedOrder(PublicId rider) {
+        PublicId orderId = PublicId.random();
+        ErrandOrder open = ErrandOrder.open(new ErrandOrder.NewErrandOrder(orderId, TENANT,
+                "E" + orderId.value().substring(0, 13), PUBLISHER, CAMPUS, 1, 800,
+                T0.minusSeconds(3_600), T0.plusSeconds(21_600), "一号宿舍楼", "图书馆", FEE, POLICY, T0));
+        ErrandOrder paid = open.confirmPayment(new ErrandOrder.PaymentConfirmation(PublicId.random(), FEE,
+                PublicId.random(), PublicId.random(), T0), systemSupervision(), ErrandOrderState.UNPAID, 1);
+        Instant acceptedAt = T0;
+        ErrandOrder accepted = paid.accept(new ErrandOrder.RiderAcceptance(rider, acceptedAt),
+                eligibility(orderId, rider), consent(acceptedAt), riderSupervision(rider),
+                ErrandOrderState.PAID, 2);
+        orders.put(accepted);
+        return accepted;
+    }
+
+    private ErrandOrder pickedUp(ErrandOrder accepted) {
+        ErrandOrder picked = accepted.markPickedUp(new ErrandOrder.DeliveryProof("evi-pickup", "已取货", T0),
+                riderSupervision(accepted.riderId()), ErrandOrderState.ACCEPTED, accepted.version());
+        orders.put(picked);
+        return picked;
+    }
+
+    private static RiderEligibility eligibility(PublicId orderId, PublicId rider) {
+        return new RiderEligibility(rider, orderId, TENANT, CAMPUS, 3, 1, 800, 5_000,
+                T0.minusSeconds(3_600), T0.plusSeconds(21_600), T0, T0, RiderEligibility.Decision.ELIGIBLE, null);
+    }
+
+    private static ErrandOrder.LocationConsent consent(Instant at) {
+        return new ErrandOrder.LocationConsent(1, "rider-terms-2026-09", at, 30.6586D, 104.0634D, 20, at);
+    }
+
+    private static Supervision riderSupervision(PublicId rider) {
+        return Supervision.byParty(rider, com.feige.v2.contracts.tenant.ActorRole.STUDENT, "骑手动作", T0);
+    }
+
+    private static Supervision systemSupervision() {
+        return Supervision.bySystem(SYSTEM, "支付到账", "payment-test", T0);
+    }
+}

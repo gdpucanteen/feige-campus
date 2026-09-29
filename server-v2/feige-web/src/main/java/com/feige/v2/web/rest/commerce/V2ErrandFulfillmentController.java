@@ -8,17 +8,20 @@ import java.util.UUID;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandContactService;
 import com.feige.v2.commerce.application.ErrandEvidenceService;
+import com.feige.v2.commerce.application.ErrandHandoffService;
 import com.feige.v2.commerce.application.ErrandReceiptCodeService;
 import com.feige.v2.commerce.domain.errand.ErrandEvidence;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.port.AuditTrailPort;
+import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffRow;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.rest.admin.AdminStateVocabulary;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -30,21 +33,26 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 跑腿履约的参与方联系/证据/收货码端点（V4 工作台补齐）。
+ * 跑腿履约的参与方联系/证据/收货码/中转交接端点（V4 工作台补齐）。
  *
  * <p>与 {@link V2ErrandOrderController} 同一根路径（{@code /api/v2/errand/orders}）但路由不重叠：
- * 这里只放"读联系窗口、登记联系事件、看证据、重生成收货码"四个子资源。谁能看什么全部留在
+ * 这里只放"读联系窗口、登记联系事件、看证据、重生成收货码、中转交接"几个子资源。谁能看什么全部留在
  * 应用服务里（{@code participantContact}/{@code visibleEvidence}/{@code regenerateForPublisher}
- * 各自强制参与方/发布者身份），交付层只做：已验签身份 → 契约字段绑定 → 调用 → 视图映射。
+ * 各自强制参与方/发布者身份，交接的发起/承接/撤回资格在 {@code ErrandHandoffService}），交付层只做：
+ * 已验签身份 → 契约字段绑定 → 调用 → 视图映射。
  *
  * <p>联系口径：{@code party} 缺省取"对方"（发布者看骑手、骑手看发布者）；管理员在这里没有
  * "对方"概念，必须显式给 {@code party}，且真实号码的敏感查看走
  * {@code POST /api/v2/admin/errand/orders/{id}/contact}（原因 + 审计），本端点对管理员返回 403。
  * {@code GET /contact} 只读、不落审计；显式的复制/拨打动作由 {@code POST /contact-events}
  * 由客户端上报并写入 {@code trade_order_move} 监督轴（当事人动作，不需要审批引用）。
+ *
+ * <p>中转交接口径（6.1）：发起人必须是订单当前骑手本人、承接确认必须是被指定骑手本人——
+ * 身份全部来自已验签 token，请求体里不存在"我是谁"。交接状态行的枚举格过词表闸下发。
  */
 @RestController
 @RequestMapping("/api/v2/errand/orders")
@@ -54,17 +62,20 @@ public class V2ErrandFulfillmentController {
     private final ErrandContactService contacts;
     private final ErrandEvidenceService evidence;
     private final ErrandReceiptCodeService receiptCodes;
+    private final ErrandHandoffService handoffs;
     private final AuditTrailPort audit;
 
     public V2ErrandFulfillmentController(ErrandApplicationService errands,
                                          ErrandContactService contacts,
                                          ErrandEvidenceService evidence,
                                          ErrandReceiptCodeService receiptCodes,
+                                         ErrandHandoffService handoffs,
                                          AuditTrailPort audit) {
         this.errands = Objects.requireNonNull(errands, "errands");
         this.contacts = Objects.requireNonNull(contacts, "contacts");
         this.evidence = Objects.requireNonNull(evidence, "evidence");
         this.receiptCodes = Objects.requireNonNull(receiptCodes, "receiptCodes");
+        this.handoffs = Objects.requireNonNull(handoffs, "handoffs");
         this.audit = Objects.requireNonNull(audit, "audit");
     }
 
@@ -140,6 +151,50 @@ public class V2ErrandFulfillmentController {
         return new ErrandReceiptCodeIssued(code, Instant.now());
     }
 
+    // ------------------------------------------------------------------ 中转交接（6.1）
+
+    /** 原骑手发起交接：发起人身份取自 token；对同一目标重复发起幂等返回既有行。 */
+    @PostMapping("/{id}/handoff")
+    @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    public ErrandHandoffView offerErrandHandoff(@PathVariable String id,
+                                                @RequestBody @Valid ErrandHandoffOfferRequest body,
+                                                HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        HandoffRow row = handoffs.offer(viewer.tenantId(), requireId(id),
+                viewer.actorId(), body.toRider(), body.evidenceMediaId(), TraceIdFilter.of(request));
+        return handoffViewOf(row);
+    }
+
+    /** 承接骑手确认：确认人身份取自 token；确认即完成订单换人（同一工作单元）。 */
+    @PostMapping("/{id}/handoff/confirm")
+    public ErrandHandoffView confirmErrandHandoff(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        var confirmation = handoffs.confirm(viewer.tenantId(), requireId(id), viewer.actorId(),
+                TraceIdFilter.of(request));
+        return handoffViewOf(confirmation.handoff());
+    }
+
+    /** 原骑手撤回：撤回人身份取自 token；与承接确认并发时单胜。 */
+    @PostMapping("/{id}/handoff/cancel")
+    public ErrandHandoffView cancelErrandHandoff(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        requireIdempotencyKey(request);
+        return handoffViewOf(handoffs.cancel(viewer.tenantId(), requireId(id), viewer.actorId(),
+                TraceIdFilter.of(request)));
+    }
+
+    /**
+     * 参与方查看当前进行中的交接：发布者/当前骑手/被指定承接人（含管理员）；资格在应用服务
+     * 一次判掉，没有 OPEN 行按 404 下发（不是"空对象"）。
+     */
+    @GetMapping("/{id}/handoff")
+    public ErrandHandoffView getErrandHandoff(@PathVariable String id, HttpServletRequest request) {
+        ActiveTenant viewer = V2Requests.tenant(request);
+        return handoffViewOf(handoffs.openForParticipant(viewer.tenantId(), requireId(id), viewer));
+    }
+
     // ------------------------------------------------------------------ 契约形状（请求）
 
     /** 契约 {@code ErrandContactEventRequest}。 */
@@ -154,6 +209,10 @@ public class V2ErrandFulfillmentController {
     /** 契约 {@code ErrandParty}。 */
     public enum ErrandParty {
         RIDER, PUBLISHER
+    }
+
+    /** 契约 {@code ErrandHandoffOfferRequest}：evidenceMediaId 是交接现场照片的可选引用。 */
+    public record ErrandHandoffOfferRequest(@NotNull PublicId toRider, PublicId evidenceMediaId) {
     }
 
     // ------------------------------------------------------------------ 契约形状（响应）
@@ -180,7 +239,26 @@ public class V2ErrandFulfillmentController {
     public record ErrandReceiptCodeIssued(String code, Instant serverNow) {
     }
 
+    /** 契约 {@code ErrandHandoffView}：交接状态行；status/stage 过词表闸下发。 */
+    public record ErrandHandoffView(UUID id, UUID orderId, UUID fromRider, UUID toRider, String stage,
+                                    UUID evidenceMediaId, Instant fromConfirmedAt, Instant toConfirmedAt,
+                                    String status, Instant createdAt) {
+    }
+
     // ------------------------------------------------------------------ 私有
+
+    /**
+     * 交接状态行出参：枚举格（status/stage）过词表闸——必发格域外 500，闸长在构造实参里
+     * （H 段探针口径）。值域登记在 {@code AdminStateVocabulary}（与 V40 列声明同源）。
+     */
+    private static ErrandHandoffView handoffViewOf(HandoffRow row) {
+        return new ErrandHandoffView(row.id().uuid(), row.orderId().uuid(), row.fromRider().uuid(),
+                row.toRider().uuid(), row.stage(),
+                row.evidenceMediaId() == null ? null : row.evidenceMediaId().uuid(),
+                row.fromConfirmedAt(), row.toConfirmedAt(),
+                AdminStateVocabulary.requireEmitted("ErrandHandoffView.status", row.status().name(), row.id()),
+                row.createdAt());
+    }
 
     /**
      * {@code party} 解析：缺省取"对方"（发布者→RIDER，骑手→PUBLISHER）；两者都不是（管理员）

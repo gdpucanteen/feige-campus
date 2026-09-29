@@ -64,7 +64,7 @@ x-interpretation-notes:
   - "`POST/DELETE /api/v2/reactions[/{id}]` 解释为 POST /reactions + DELETE /reactions/{id}。"
   - "`GET /api/v2/payments[/{id}]` 解释为 GET /payments、GET /payments/{id}（提现、二手订单、跑腿同形）。"
   - "`GET/PUT /api/v2/errand/riders/me[/eligibility]` 解释为两个路径各支持 GET 与 PUT。"
-  - "状态迁移动作必须声明 requestBody 并携带 Idempotency-Key，不存在「无请求体动作」豁免：V4 起跑腿订单的全部动作（accept/location/pickup/deliver/receipt-code/dispute/cancel）均声明请求体；原无请求体的 /errand/orders/{id}/complete 已被 /receipt-code 取代并删除。唯一显式例外是 V4 第二批的 POST /errand/orders/{id}/receipt-code/regenerate：重签收货码不携带任何参数，语义完全由路径与幂等键决定（409/429 语义见该操作说明）。"
+  - "状态迁移动作必须声明 requestBody 并携带 Idempotency-Key，不存在「无请求体动作」豁免：V4 起跑腿订单的全部动作（accept/location/pickup/deliver/receipt-code/dispute/cancel）均声明请求体；原无请求体的 /errand/orders/{id}/complete 已被 /receipt-code 取代并删除。显式例外只有「动作不携带任何参数、语义完全由路径与幂等键决定」的三条：V4 第二批的 POST /errand/orders/{id}/receipt-code/regenerate（409/429 语义见该操作说明）与 V4 第五批（6.1）的 POST /errand/orders/{id}/handoff/confirm、POST /errand/orders/{id}/handoff/cancel（403/409 语义见各操作说明）。"
 
 paths:
   # ==================== 身份 identity ====================
@@ -1976,6 +1976,102 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v2/errand/orders/{id}/handoff:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    get:
+      operationId: getErrandHandoff
+      tags: [trade]
+      summary: 读取订单当前中转交接
+      description: |
+        V4 第五批（6.1）：发起/承接骑手读取当前中转交接事实；无进行中的交接（OPEN = status 为
+        OFFERED/CONFIRMED）404，非参与方 403。只读、无副作用，不带幂等键。
+      responses:
+        '200':
+          description: 交接视图
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandHandoffView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: offerErrandHandoff
+      tags: [trade]
+      summary: 发起中转交接要约（当前承接骑手转给另一名骑手）
+      description: |
+        V4 第五批（6.1）：当前承接骑手把订单中转给 toRider；要约即发起方确认（fromConfirmedAt 落当前时刻）。
+        已有进行中的交接（OPEN）409；toRider 是发起骑手本人或订单发布者 422。同幂等键重放返回首次结果。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandHandoffOfferRequest' }
+      responses:
+        '201':
+          description: 交接视图（status=OFFERED）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandHandoffView' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+  /api/v2/errand/orders/{id}/handoff/confirm:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: confirmErrandHandoff
+      tags: [trade]
+      summary: 承接骑手确认中转交接
+      description: |
+        V4 第五批（6.1）：只有 toRider 可确认（其余 403）；无进行中的交接 409。
+        确认后 status=CONFIRMED 并回填 toConfirmedAt。动作不携带任何参数，语义完全由路径与幂等键决定
+        （与 receipt-code/regenerate 同形，见 x-interpretation-notes）。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 交接视图（status=CONFIRMED）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandHandoffView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/errand/orders/{id}/handoff/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: cancelErrandHandoff
+      tags: [trade]
+      summary: 发起骑手撤回中转交接
+      description: |
+        V4 第五批（6.1）：只有发起方 fromRider 可撤回（其余 403）；无进行中的交接 409。
+        撤回后 status=CANCELLED，随后可再发起新要约。动作不携带任何参数，语义完全由路径与幂等键决定。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 交接视图（status=CANCELLED）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandHandoffView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/errand/riders/me:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -3224,6 +3320,95 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/zones:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listErrandZones
+      tags: [admin]
+      x-list: true
+      summary: 校园取送区域列表（游标分页）
+      description: |
+        V4 第五批（6.1）：本校校园区域（骑手中转交接的取送范围口径）管理队列，keyset 游标分页。
+        campusId（UUIDv7）缺省返回当前租户全部校区。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - name: campusId
+          in: query
+          required: false
+          description: 校区 ID（UUIDv7）；缺省 = 当前租户全部校区
+          schema: { $ref: '#/components/schemas/UuidV7' }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 校园区域行游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandZonePage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createErrandZone
+      tags: [admin]
+      summary: 新建校园取送区域
+      description: |
+        V4 第五批（6.1）：openMinute/closeMinute 是当日内的分钟数（0–1439，自零点起算）；
+        closeMinute < openMinute 表示跨零点营业窗口（如 1320→180 即 22:00 至次日 03:00）。
+        同幂等键重放返回首次结果。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandZoneUpsertRequest' }
+      responses:
+        '201':
+          description: 新建后的区域行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandZoneRow' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v2/admin/errand/zones/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: id
+        in: path
+        required: true
+        description: 区域 ID
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    put:
+      operationId: updateErrandZone
+      tags: [admin]
+      summary: 更新校园取送区域（请求形状与新建一致）
+      description: |
+        V4 第五批（6.1）：openMinute/closeMinute 语义同新建（0–1439 的当日分钟数，close < open 为跨零点）。
+        区域不存在 404；行携带 version 供并发更新乐观锁裁决，冲突 409。同幂等键重放返回首次结果。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandZoneUpsertRequest' }
+      responses:
+        '200':
+          description: 更新后的区域行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandZoneRow' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
   /api/v2/admin/boards:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5940,6 +6125,79 @@ components:
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         version: { type: integer, format: int64 }
+    ErrandZoneRow:
+      type: object
+      required: [id, campusId, name, openMinute, closeMinute, serviceable, createdBy, createdAt, updatedAt, version]
+      additionalProperties: false
+      description: |
+        校园取送区域行（V4 第五批 6.1）。openMinute/closeMinute 是当日内的分钟数（0–1439，自零点起算）；
+        closeMinute < openMinute 表示跨零点营业窗口。campusId 与 errand_order.campus_id 同一标识空间（UUIDv7）。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        campusId: { $ref: '#/components/schemas/UuidV7', description: 校区 ID（与 errand_order.campus_id 同一标识空间） }
+        name: { type: string, maxLength: 64, description: 区域名（1–64 字符） }
+        openMinute: { type: integer, minimum: 0, maximum: 1439, description: 服务开始分钟（自零点起算，0–1439） }
+        closeMinute: { type: integer, minimum: 0, maximum: 1439, description: 服务结束分钟（0–1439）；小于 openMinute 表示跨零点 }
+        serviceable: { type: boolean, description: 当前是否可服务 }
+        createdBy: { $ref: '#/components/schemas/UuidV7' }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        version: { type: integer, format: int64 }
+    ErrandZonePage:
+      type: object
+      x-list: true
+      required: [items, nextCursor, hasMore]
+      additionalProperties: false
+      description: 校园取送区域行游标分页（V4 第五批 6.1）。
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ErrandZoneRow' }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    ErrandZoneUpsertRequest:
+      type: object
+      required: [campusId, name, openMinute, closeMinute, serviceable]
+      additionalProperties: false
+      description: |
+        校园取送区域新建/更新请求（V4 第五批 6.1），两条路径共用同一形状。
+        openMinute/closeMinute 是当日内的分钟数（0–1439，自零点起算）；closeMinute < openMinute
+        表示跨零点营业窗口（如 1320→180 即 22:00 至次日 03:00）。
+      properties:
+        campusId: { $ref: '#/components/schemas/UuidV7', description: 校区 ID（与 errand_order.campus_id 同一标识空间） }
+        name: { type: string, minLength: 1, maxLength: 64, description: 区域名（1–64 字符） }
+        openMinute: { type: integer, minimum: 0, maximum: 1439, description: 服务开始分钟（自零点起算，0–1439） }
+        closeMinute: { type: integer, minimum: 0, maximum: 1439, description: 服务结束分钟（0–1439）；小于 openMinute 表示跨零点 }
+        serviceable: { type: boolean, description: 是否可服务 }
+    ErrandHandoffOfferRequest:
+      type: object
+      required: [toRider]
+      additionalProperties: false
+      description: |
+        骑手中转交接要约请求（V4 第五批 6.1）。toRider 不能是发起骑手本人或订单发布者（否则 422）；
+        evidenceMediaId 是可选的交接现场证据媒体。
+      properties:
+        toRider: { $ref: '#/components/schemas/UuidV7', description: 受让骑手（不能是自己或发布者） }
+        evidenceMediaId: { $ref: '#/components/schemas/UuidV7', description: 交接证据媒体 ID（可选） }
+    ErrandHandoffView:
+      type: object
+      required: [id, orderId, fromRider, toRider, stage, fromConfirmedAt, status, createdAt]
+      additionalProperties: false
+      description: |
+        骑手中转交接视图（V4 第五批 6.1）。发起要约即发起方确认：fromConfirmedAt 在要约时落值；
+        toConfirmedAt 在承接方 confirm 后才有。status=CANCELLED 表示已撤回（撤回后可再发起新要约）。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        orderId: { $ref: '#/components/schemas/UuidV7' }
+        fromRider: { $ref: '#/components/schemas/UuidV7', description: 发起（转出）骑手 }
+        toRider: { $ref: '#/components/schemas/UuidV7', description: 受让（承接）骑手 }
+        stage: { type: string, enum: [ACCEPTED, PICKED_UP], description: 发起交接时的订单阶段（逐字同序） }
+        evidenceMediaId: { $ref: '#/components/schemas/UuidV7', description: 交接证据媒体 ID；未提交省略 }
+        fromConfirmedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 发起方确认时刻（要约即确认） }
+        toConfirmedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 承接方确认时刻；仅 status=CONFIRMED 后存在 }
+        status: { type: string, enum: [OFFERED, CONFIRMED, CANCELLED], description: 交接状态（逐字同序） }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     AdminErrandUserProfile:
       type: object
       required: [userId, tenantId, phoneBound, errandStats, recentOrders, auditedAt]
@@ -6213,6 +6471,212 @@ components:
         targetVersion: { type: integer, format: int64, description: ROLLBACK 时必填 }
         expectedVersion: { type: integer, format: int64 }
         reason: { type: string, maxLength: 500 }
+    LowcodeLengthValue:
+      type: object
+      required: [value, unit]
+      additionalProperties: false
+      properties:
+        value: { type: number }
+        unit: { type: string, enum: [rpx, px, percent] }
+    LowcodeStyleValue:
+      description: 样式取值——数字（rpx）或受限字符串（如 100%）；禁止 url()/calc() 等函数形态
+      oneOf:
+        - { type: number }
+        - { type: string, maxLength: 40, pattern: '^[a-zA-Z0-9 .%_-]{1,40}$' }
+    LowcodeColorValue:
+      type: string
+      maxLength: 48
+      description: 十六进制颜色或主题 token 引用（token:xxx）
+      pattern: '^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|token:[a-z0-9][a-z0-9-]{0,39})$'
+    LowcodeStyle:
+      type: object
+      additionalProperties: false
+      properties:
+        width: { $ref: '#/components/schemas/LowcodeStyleValue' }
+        height: { $ref: '#/components/schemas/LowcodeStyleValue' }
+        padding: { $ref: '#/components/schemas/LowcodeLengthValue' }
+        margin: { $ref: '#/components/schemas/LowcodeLengthValue' }
+        backgroundColor: { $ref: '#/components/schemas/LowcodeColorValue' }
+        color: { $ref: '#/components/schemas/LowcodeColorValue' }
+        borderColor: { $ref: '#/components/schemas/LowcodeColorValue' }
+        fontSize: { type: number, minimum: 8, maximum: 96 }
+        fontWeight: { type: string, enum: [normal, bold] }
+        textAlign: { type: string, enum: [left, center, right] }
+        borderRadius: { type: number, minimum: 0, maximum: 200 }
+        borderWidth: { type: number, minimum: 0, maximum: 20 }
+        boxShadow: { type: string, maxLength: 120, pattern: '^[a-zA-Z0-9 ,.#()-]*$' }
+        opacity: { type: number, minimum: 0, maximum: 1 }
+        overflow: { type: string, enum: [visible, hidden] }
+    LowcodeCondition:
+      type: object
+      required: [fieldPath, operator]
+      additionalProperties: false
+      description: visibleWhen 条件；eq/ne 必须带 value，exists/not_exists 禁止 value
+      properties:
+        fieldPath: { type: string, pattern: '^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$' }
+        operator: { type: string, enum: [eq, ne, exists, not_exists] }
+        value: {}
+    LowcodeEventBinding:
+      type: object
+      required: [event, actionId]
+      additionalProperties: false
+      properties:
+        event: { type: string, enum: [tap, long-press] }
+        actionId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+    LowcodeComponentNode:
+      type: object
+      required: [id, componentType, componentVersion]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        componentType: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$', description: 必须在组件注册表登记，发布前校验；未知组件发布被阻断 }
+        componentVersion: { type: string, pattern: '^\d+\.\d+\.\d+$' }
+        props: { type: object, maxProperties: 32, description: 组件 props——结构由组件 manifest 的 propsSchema 在发布前校验；此处做全量字符串深扫拒绝危险协议 }
+        style: { $ref: '#/components/schemas/LowcodeStyle' }
+        events: { type: array, maxItems: 8, items: { $ref: '#/components/schemas/LowcodeEventBinding' } }
+        visibleWhen:
+          oneOf:
+            - { $ref: '#/components/schemas/LowcodeCondition' }
+            - { type: 'null' }
+    LowcodeRegion:
+      type: object
+      required: [id, nodes]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        layout:
+          type: object
+          additionalProperties: false
+          properties:
+            type: { type: string, enum: [stack, row, grid] }
+            gap: { $ref: '#/components/schemas/LowcodeLengthValue' }
+            columns: { type: integer, minimum: 1, maximum: 6 }
+        nodes:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/LowcodeComponentNode' }
+    LowcodeActionParamValue:
+      type: object
+      required: [type, value]
+      additionalProperties: false
+      properties:
+        type: { type: string, enum: [literal], description: v3.0 仅支持字面量参数；绑定类参数随数据绑定能力扩展 }
+        value: { type: string, maxLength: 256 }
+    LowcodeActionConfig:
+      type: object
+      additionalProperties: false
+      description: 字段形状在此约束；按 actionType 的必填/禁用字段与引用完整性由服务端校验与 validateLowcodePageSchema 执行
+      properties:
+        target: { type: string, enum: [internal-page, mini-program-route, h5-route, external-link] }
+        pageKey: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        route: { type: string, maxLength: 128, pattern: '^/[a-zA-Z0-9/_-]*$', description: 登记路由；查询参数必须走 params，不允许 ?/& 形态 }
+        externalUrl:
+          type: string
+          maxLength: 256
+          description: 仅 target=external-link 允许；必须 https 且域名在平台白名单（发布前校验）
+          pattern: '^https://[a-zA-Z0-9.-]+(:\d{2,5})?(/[a-zA-Z0-9./_?&=%-]*)?$'
+        params:
+          type: object
+          maxProperties: 16
+          additionalProperties: { $ref: '#/components/schemas/LowcodeActionParamValue' }
+        continueActionId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$', description: login-gate 登录成功后继续执行的动作 }
+        title: { type: string, maxLength: 60 }
+        content: { type: string, maxLength: 500 }
+        text: { type: string, maxLength: 500 }
+        phoneNumber: { type: string, pattern: '^[0-9+()-]{5,20}$' }
+        eventKey: { type: string, pattern: '^[a-z0-9_.-]{1,64}$' }
+        nativeActionKey: { type: string, pattern: '^[a-z0-9]+(:[a-z0-9-]+){1,4}$', description: 只能引用注册的原生业务动作（如 trade:secondhand:order-create），发布前核对注册表 }
+    LowcodeAction:
+      type: object
+      required: [id, actionType, config]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        actionType: { type: string, enum: [navigate, login-gate, open-modal, copy-text, call-phone, share, track-event, native-business-action], description: 白名单封闭；任意脚本/任意接口/任意 SQL 永不进入白名单 }
+        config: { $ref: '#/components/schemas/LowcodeActionConfig' }
+    LowcodeFieldMapping:
+      type: object
+      required: [from, to]
+      additionalProperties: false
+      properties:
+        from: { type: string, pattern: '^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$', description: 数据源 DTO 白名单字段路径 }
+        to: { type: string, pattern: '^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$', description: 组件 prop 路径 }
+    LowcodeDataBinding:
+      type: object
+      required: [sourceId, targetNodeId, fieldMapping]
+      additionalProperties: false
+      properties:
+        sourceId: { type: string, pattern: '^ds-[a-z0-9][a-z0-9-]{0,62}$', description: 只能引用数据源白名单登记的 sourceId，不允许写 URL；权限/脱敏/分页由数据源登记项决定 }
+        targetNodeId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        fieldMapping: { type: array, maxItems: 16, items: { $ref: '#/components/schemas/LowcodeFieldMapping' } }
+    LowcodeCompatibility:
+      type: object
+      required: [minSupportedVersion, supportedTargets]
+      additionalProperties: false
+      properties:
+        minSupportedVersion: { type: string, pattern: '^\d+\.\d+\.\d+$', description: 运行时最低版本（semver）；低于该版本的端使用 fallback 并上报 }
+        supportedTargets: { type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: { type: string, enum: [h5, mini-program] } }
+        maxNodes: { type: integer, minimum: 1, maximum: 1000, default: 300, description: 发布前按此值校验节点总数；硬上限 1000 }
+        maxSchemaBytes: { type: integer, minimum: 1024, maximum: 262144, default: 262144, description: 序列化字节数上限；与 PageDraft schema 256KB 存储上限对齐 }
+    LowcodeFallback:
+      type: object
+      required: [mode]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [page-safe-fallback, region-safe-fallback, node-safe-fallback] }
+        message: { type: string, maxLength: 120 }
+    LowcodeReleaseMeta:
+      type: object
+      additionalProperties: false
+      properties:
+        createdBy: { type: string, maxLength: 64 }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    LowcodePageRouteMapping:
+      type: object
+      additionalProperties: false
+      properties:
+        h5: { type: string, maxLength: 128, pattern: '^/[a-zA-Z0-9/_-]*$' }
+        miniProgram: { type: string, maxLength: 128, pattern: '^/[a-zA-Z0-9/_-]*$' }
+    LowcodePageMeta:
+      type: object
+      required: [title]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 60 }
+        route: { $ref: '#/components/schemas/LowcodePageRouteMapping' }
+        templateKey: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+    LowcodePageSchemaV3:
+      type: object
+      required: [schemaVersion, pageKey, target, pageMeta, regions, compatibility, fallback]
+      additionalProperties: false
+      description: |
+        低代码 Page Schema v3（结构化 DTO 视图，v1 冻结版本 3.0）。
+        schemaVersion 决定解析器；升级必须走 schema migration，不做原地改义。
+        形状校验之外，语义校验（组件注册表、数据源白名单、路由登记、参数与引用完整性）
+        由服务端发布前校验与 validateLowcodePageSchema 共同执行；两处约束不得分叉。
+      properties:
+        schemaVersion: { type: string, enum: ['3.0'] }
+        pageKey: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        releaseId: { type: string, pattern: '^rel_[a-zA-Z0-9][a-zA-Z0-9_-]{0,60}$', description: 发布后由服务端生成，不可变；草稿中不填 }
+        target: { type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: { type: string, enum: [h5, mini-program] } }
+        pageMeta: { $ref: '#/components/schemas/LowcodePageMeta' }
+        themeRef: { type: string, pattern: '^theme-[a-z0-9][a-z0-9-]{0,62}$' }
+        regions:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items: { $ref: '#/components/schemas/LowcodeRegion' }
+        actions:
+          type: array
+          maxItems: 64
+          items: { $ref: '#/components/schemas/LowcodeAction' }
+        dataBindings:
+          type: array
+          maxItems: 32
+          items: { $ref: '#/components/schemas/LowcodeDataBinding' }
+        compatibility: { $ref: '#/components/schemas/LowcodeCompatibility' }
+        fallback: { $ref: '#/components/schemas/LowcodeFallback' }
+        releaseMeta: { $ref: '#/components/schemas/LowcodeReleaseMeta' }
     Activity:
       type: object
       required: [id, title, state, startsAt, endsAt]

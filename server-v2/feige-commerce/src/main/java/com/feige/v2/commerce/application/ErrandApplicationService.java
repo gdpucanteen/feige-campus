@@ -110,6 +110,14 @@ public class ErrandApplicationService {
     private final ErrandPhoneWindowRepository phoneWindows;
     private final RiderProfileRepository riderProfiles;
 
+    /**
+     * 校园服务区域闸（6.1），<b>可空后置注入</b>：{@code null} = 不限制（测试台与存量装配的
+     * 向后兼容口径——构造器签名不动，未配置区域闸的调用点行为不变）。生产装配
+     * （V2CommerceConfiguration）在 compose 之后必须注入；一旦注入，接单时段判定即生效，
+     * 没有区域配置的校园仍然放行（判据在 {@link ErrandCampusZoneService#assertServiceableAt}）。
+     */
+    private volatile ErrandCampusZoneService campusZones;
+
     @SuppressWarnings("parameter-number")
     public ErrandApplicationService(ErrandOrderRepository orders,
                                     SettlementCommandPort settlements,
@@ -147,6 +155,14 @@ public class ErrandApplicationService {
         this.disputes = Objects.requireNonNull(disputes, "disputes");
         this.phoneWindows = Objects.requireNonNull(phoneWindows, "phoneWindows");
         this.riderProfiles = Objects.requireNonNull(riderProfiles, "riderProfiles");
+    }
+
+    /**
+     * 后置注入校园服务区域闸（6.1）：只允许装配根在 compose 之后调用一次；
+     * 传 {@code null} 显式关闭（与未注入同义，测试台向后兼容）。
+     */
+    public void setCampusZoneService(ErrandCampusZoneService campusZoneService) {
+        this.campusZones = campusZoneService;
     }
 
     // ------------------------------------------------------------------ 命令入参
@@ -384,6 +400,12 @@ public class ErrandApplicationService {
             throw ErrorCode.ERRAND_ALREADY_TAKEN.of("订单已有骑手接单: " + order.orderId());
         }
         Instant now = time.now();
+        // 校园服务区域闸（6.1）：接单时刻必须落在订单校园的任一开放时段内。
+        // 未注入闸 = 不限制（测试台向后兼容）；注入后未配置区域的校园同样放行（向后兼容口径）。
+        ErrandCampusZoneService zoneGate = this.campusZones;
+        if (zoneGate != null) {
+            zoneGate.assertServiceableAt(order.tenantId(), order.campusId(), now);
+        }
         Invariant.check(!order.serviceWindowEnd().isBefore(now), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
                 "服务时段已结束，不能再接单");
         RiderEligibility eligibility = riderEligibility.evaluate(new RiderEligibilityPort.Request(

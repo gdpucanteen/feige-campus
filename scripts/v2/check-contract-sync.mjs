@@ -137,14 +137,22 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
   ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
   ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
-  // 跑腿 V4 第四批（6.2/6.4）：后端与契约已闭环，管理端 SLA 任务/申诉界面随工作台下一迭代接入；
-  // 接入后这六条必须从这里删除（STALE_ALLOWLIST 会强制对账）。
+  // 跑腿 V4 第四批（6.2/6.4）与第五批（6.1）：后端/契约/审计已闭环；
+  // 管理端 SLA 任务/申诉/区域界面与骑手端交接卡片随工作台下一迭代接入。
+  // 接入后这些条目必须从这里删除（STALE_ALLOWLIST 会强制对账）。
   ['POST /api/v2/admin/errand/orders/{id}/sla-tasks', '前端接入排期：SLA 任务开立在工作台下一迭代接入（后端/契约/审计已闭环）'],
   ['GET /api/v2/admin/errand/sla-tasks', '前端接入排期：SLA 任务队列页随工作台下一迭代接入'],
   ['POST /api/v2/admin/errand/sla-tasks/{taskId}/close', '前端接入排期：SLA 关单随工作台下一迭代接入'],
   ['POST /api/v2/admin/errand/orders/{id}/risk-appeals', '前端接入排期：风险申诉登记随工作台下一迭代接入'],
   ['GET /api/v2/admin/errand/risk-appeals', '前端接入排期：申诉列表随工作台下一迭代接入'],
   ['POST /api/v2/admin/errand/risk-appeals/{appealId}/resolve', '前端接入排期：申诉裁决随工作台下一迭代接入'],
+  ['GET /api/v2/admin/errand/zones', '前端接入排期：校园区域配置页随工作台下一迭代接入（后端/契约已闭环）'],
+  ['POST /api/v2/admin/errand/zones', '前端接入排期：区域新建随工作台下一迭代接入'],
+  ['PUT /api/v2/admin/errand/zones/{id}', '前端接入排期：区域更新随工作台下一迭代接入'],
+  ['POST /api/v2/errand/orders/{id}/handoff', '前端接入排期：骑手交接发起卡随下一迭代接入（后端/契约已闭环）'],
+  ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
+  ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
+  ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */

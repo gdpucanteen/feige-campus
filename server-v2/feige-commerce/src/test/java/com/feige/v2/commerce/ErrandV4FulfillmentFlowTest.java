@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
@@ -19,6 +21,7 @@ import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
 import com.feige.v2.commerce.application.ErrandApplicationService.ResolveDispute;
 import com.feige.v2.commerce.application.ErrandApplicationService.ScanQuery;
 import com.feige.v2.commerce.application.ErrandApplicationService.TimeoutKind;
+import com.feige.v2.commerce.application.ErrandCampusZoneService;
 import com.feige.v2.commerce.application.ErrandEvidenceService;
 import com.feige.v2.commerce.application.ErrandEvidenceService.EvidenceSubmission;
 import com.feige.v2.commerce.application.ErrandLocationService;
@@ -47,6 +50,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -422,5 +426,70 @@ class ErrandV4FulfillmentFlowTest {
         Throwable thrown = catchThrowable(call);
         assertThat(thrown).isInstanceOf(V2Exception.class);
         assertThat(((V2Exception) thrown).errorCode()).as("错误码：%s", thrown.getMessage()).isEqualTo(expected);
+    }
+
+    // ------------------------------------------------------------------ 6.1 校园服务区域闸（accept 接线）
+
+    /**
+     * 后置注入的区域闸在接单入口生效：配置了区域但接单时刻不在任何开放时段 → VALIDATION_FAILED
+     * （"当前时段不在校园服务范围内"）；注入 null 关闸 / 校园无配置 → 不拦。
+     * 其余用例全部在"未注入"状态下通过，本身就是"未注入 = 不限制"的回归证明。
+     */
+    @Test
+    @DisplayName("6.1 接单闸：注入后不在开放时段拒绝，无配置/关闸放行")
+    void campusZoneGateWiresIntoAccept() {
+        Map<String, com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow> zoneStore = new HashMap<>();
+        com.feige.v2.commerce.port.ErrandCampusZoneRepository zoneRepo =
+                new com.feige.v2.commerce.port.ErrandCampusZoneRepository() {
+                    @Override
+                    public boolean insert(com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow row) {
+                        zoneStore.put(row.id().value(), row);
+                        return true;
+                    }
+
+                    @Override
+                    public boolean compareAndSet(
+                            com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow next,
+                            long expectRowVersion) {
+                        return false;
+                    }
+
+                    @Override
+                    public java.util.Optional<com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow>
+                            find(long tenantId, PublicId id) {
+                        return java.util.Optional.empty();
+                    }
+
+                    @Override
+                    public List<com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow> findByCampus(
+                            long tenantId, PublicId campus) {
+                        return zoneStore.values().stream()
+                                .filter(row -> row.tenantId() == tenantId && row.campusId().equals(campus))
+                                .toList();
+                    }
+
+                    @Override
+                    public CursorPage<com.feige.v2.commerce.port.ErrandCampusZoneRepository.ZoneRow> page(
+                            long tenantId, PublicId campus, String cursor, int limit) {
+                        return new CursorPage<>(List.of(), null, false);
+                    }
+                };
+        var zoneService = new ErrandCampusZoneService(zoneRepo, time, UnitOfWork.passthrough());
+
+        // 开放窗口设在别处（22:00~次日 06:00 跨零点），T0（08:00）不在其中
+        zoneService.upsert(TENANT, null, campusId, "夜班专区", 1320, 360, true, systemOperator);
+        service.setCampusZoneService(zoneService);
+        ErrandOrder paid = paid(placed());
+        riders.decide(riderId, com.feige.v2.commerce.domain.errand.RiderEligibility.Decision.ELIGIBLE);
+        Throwable rejected = catchThrowable(() -> service.accept(
+                new AcceptErrand(TENANT, paid.orderId(), 0, consent(), "t"), rider));
+        assertThat(rejected).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) rejected).errorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThat(rejected.getMessage()).contains("当前时段不在校园服务范围内");
+
+        // 显式关闸（null）：同一单照常可接
+        service.setCampusZoneService(null);
+        ErrandOrder accepted = accept(paid);
+        assertThat(accepted.orderState()).isEqualTo(ErrandOrderState.ACCEPTED);
     }
 }

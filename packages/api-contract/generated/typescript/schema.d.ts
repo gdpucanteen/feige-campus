@@ -1591,6 +1591,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/errand/orders/{id}/handoff": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读取订单当前中转交接
+         * @description V4 第五批（6.1）：发起/承接骑手读取当前中转交接事实；无进行中的交接（OPEN = status 为
+         *     OFFERED/CONFIRMED）404，非参与方 403。只读、无副作用，不带幂等键。
+         */
+        get: operations["getErrandHandoff"];
+        put?: never;
+        /**
+         * 发起中转交接要约（当前承接骑手转给另一名骑手）
+         * @description V4 第五批（6.1）：当前承接骑手把订单中转给 toRider；要约即发起方确认（fromConfirmedAt 落当前时刻）。
+         *     已有进行中的交接（OPEN）409；toRider 是发起骑手本人或订单发布者 422。同幂等键重放返回首次结果。
+         */
+        post: operations["offerErrandHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/errand/orders/{id}/handoff/confirm": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 承接骑手确认中转交接
+         * @description V4 第五批（6.1）：只有 toRider 可确认（其余 403）；无进行中的交接 409。
+         *     确认后 status=CONFIRMED 并回填 toConfirmedAt。动作不携带任何参数，语义完全由路径与幂等键决定
+         *     （与 receipt-code/regenerate 同形，见 x-interpretation-notes）。
+         */
+        post: operations["confirmErrandHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/errand/orders/{id}/handoff/cancel": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发起骑手撤回中转交接
+         * @description V4 第五批（6.1）：只有发起方 fromRider 可撤回（其余 403）；无进行中的交接 409。
+         *     撤回后 status=CANCELLED，随后可再发起新要约。动作不携带任何参数，语义完全由路径与幂等键决定。
+         */
+        post: operations["cancelErrandHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/errand/riders/me": {
         parameters: {
             query?: never;
@@ -2642,6 +2729,63 @@ export interface paths {
          *     approvalId 是二次确认审批单；toVersion 不存在 404。
          */
         post: operations["rollbackErrandConfig"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/zones": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 校园取送区域列表（游标分页）
+         * @description V4 第五批（6.1）：本校校园区域（骑手中转交接的取送范围口径）管理队列，keyset 游标分页。
+         *     campusId（UUIDv7）缺省返回当前租户全部校区。
+         */
+        get: operations["listErrandZones"];
+        put?: never;
+        /**
+         * 新建校园取送区域
+         * @description V4 第五批（6.1）：openMinute/closeMinute 是当日内的分钟数（0–1439，自零点起算）；
+         *     closeMinute < openMinute 表示跨零点营业窗口（如 1320→180 即 22:00 至次日 03:00）。
+         *     同幂等键重放返回首次结果。
+         */
+        post: operations["createErrandZone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/zones/{id}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 区域 ID */
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 更新校园取送区域（请求形状与新建一致）
+         * @description V4 第五批（6.1）：openMinute/closeMinute 语义同新建（0–1439 的当日分钟数，close < open 为跨零点）。
+         *     区域不存在 404；行携带 version 供并发更新乐观锁裁决，冲突 409。同幂等键重放返回首次结果。
+         */
+        put: operations["updateErrandZone"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4778,6 +4922,90 @@ export interface components {
             version: number;
         };
         /**
+         * @description 校园取送区域行（V4 第五批 6.1）。openMinute/closeMinute 是当日内的分钟数（0–1439，自零点起算）；
+         *     closeMinute < openMinute 表示跨零点营业窗口。campusId 与 errand_order.campus_id 同一标识空间（UUIDv7）。
+         */
+        ErrandZoneRow: {
+            id: components["schemas"]["UuidV7"];
+            /** @description 校区 ID（与 errand_order.campus_id 同一标识空间） */
+            campusId: components["schemas"]["UuidV7"];
+            /** @description 区域名（1–64 字符） */
+            name: string;
+            /** @description 服务开始分钟（自零点起算，0–1439） */
+            openMinute: number;
+            /** @description 服务结束分钟（0–1439）；小于 openMinute 表示跨零点 */
+            closeMinute: number;
+            /** @description 当前是否可服务 */
+            serviceable: boolean;
+            createdBy: components["schemas"]["UuidV7"];
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            updatedAt: components["schemas"]["DateTimeRfc3339"];
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description 校园取送区域行游标分页（V4 第五批 6.1）。 */
+        ErrandZonePage: {
+            items: components["schemas"]["ErrandZoneRow"][];
+            nextCursor: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
+        /**
+         * @description 校园取送区域新建/更新请求（V4 第五批 6.1），两条路径共用同一形状。
+         *     openMinute/closeMinute 是当日内的分钟数（0–1439，自零点起算）；closeMinute < openMinute
+         *     表示跨零点营业窗口（如 1320→180 即 22:00 至次日 03:00）。
+         */
+        ErrandZoneUpsertRequest: {
+            /** @description 校区 ID（与 errand_order.campus_id 同一标识空间） */
+            campusId: components["schemas"]["UuidV7"];
+            /** @description 区域名（1–64 字符） */
+            name: string;
+            /** @description 服务开始分钟（自零点起算，0–1439） */
+            openMinute: number;
+            /** @description 服务结束分钟（0–1439）；小于 openMinute 表示跨零点 */
+            closeMinute: number;
+            /** @description 是否可服务 */
+            serviceable: boolean;
+        };
+        /**
+         * @description 骑手中转交接要约请求（V4 第五批 6.1）。toRider 不能是发起骑手本人或订单发布者（否则 422）；
+         *     evidenceMediaId 是可选的交接现场证据媒体。
+         */
+        ErrandHandoffOfferRequest: {
+            /** @description 受让骑手（不能是自己或发布者） */
+            toRider: components["schemas"]["UuidV7"];
+            /** @description 交接证据媒体 ID（可选） */
+            evidenceMediaId?: components["schemas"]["UuidV7"];
+        };
+        /**
+         * @description 骑手中转交接视图（V4 第五批 6.1）。发起要约即发起方确认：fromConfirmedAt 在要约时落值；
+         *     toConfirmedAt 在承接方 confirm 后才有。status=CANCELLED 表示已撤回（撤回后可再发起新要约）。
+         */
+        ErrandHandoffView: {
+            id: components["schemas"]["UuidV7"];
+            orderId: components["schemas"]["UuidV7"];
+            /** @description 发起（转出）骑手 */
+            fromRider: components["schemas"]["UuidV7"];
+            /** @description 受让（承接）骑手 */
+            toRider: components["schemas"]["UuidV7"];
+            /**
+             * @description 发起交接时的订单阶段（逐字同序）
+             * @enum {string}
+             */
+            stage: "ACCEPTED" | "PICKED_UP";
+            /** @description 交接证据媒体 ID；未提交省略 */
+            evidenceMediaId?: components["schemas"]["UuidV7"];
+            /** @description 发起方确认时刻（要约即确认） */
+            fromConfirmedAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 承接方确认时刻；仅 status=CONFIRMED 后存在 */
+            toConfirmedAt?: components["schemas"]["DateTimeRfc3339"];
+            /**
+             * @description 交接状态（逐字同序）
+             * @enum {string}
+             */
+            status: "OFFERED" | "CONFIRMED" | "CANCELLED";
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /**
          * @description 管理端用户跑腿档案（V4 第三批）。tenantId 是服务端按当前安全租户解析出的口径标签
          *     （只读输出；租户上下文仍只能来自 access token，绝不接受请求传入，见契约测试封闭豁免）。
          *     maskedPhone 为服务端脱敏产出，前端不得二次拼接；真实号码不在本响应（走
@@ -5092,6 +5320,174 @@ export interface components {
             /** Format: int64 */
             expectedVersion?: number;
             reason?: string;
+        };
+        LowcodeLengthValue: {
+            value: number;
+            /** @enum {string} */
+            unit: "rpx" | "px" | "percent";
+        };
+        /** @description 样式取值——数字（rpx）或受限字符串（如 100%）；禁止 url()/calc() 等函数形态 */
+        LowcodeStyleValue: number | string;
+        /** @description 十六进制颜色或主题 token 引用（token:xxx） */
+        LowcodeColorValue: string;
+        LowcodeStyle: {
+            width?: components["schemas"]["LowcodeStyleValue"];
+            height?: components["schemas"]["LowcodeStyleValue"];
+            padding?: components["schemas"]["LowcodeLengthValue"];
+            margin?: components["schemas"]["LowcodeLengthValue"];
+            backgroundColor?: components["schemas"]["LowcodeColorValue"];
+            color?: components["schemas"]["LowcodeColorValue"];
+            borderColor?: components["schemas"]["LowcodeColorValue"];
+            fontSize?: number;
+            /** @enum {string} */
+            fontWeight?: "normal" | "bold";
+            /** @enum {string} */
+            textAlign?: "left" | "center" | "right";
+            borderRadius?: number;
+            borderWidth?: number;
+            boxShadow?: string;
+            opacity?: number;
+            /** @enum {string} */
+            overflow?: "visible" | "hidden";
+        };
+        /** @description visibleWhen 条件；eq/ne 必须带 value，exists/not_exists 禁止 value */
+        LowcodeCondition: {
+            fieldPath: string;
+            /** @enum {string} */
+            operator: "eq" | "ne" | "exists" | "not_exists";
+            value?: unknown;
+        };
+        LowcodeEventBinding: {
+            /** @enum {string} */
+            event: "tap" | "long-press";
+            actionId: string;
+        };
+        LowcodeComponentNode: {
+            id: string;
+            /** @description 必须在组件注册表登记，发布前校验；未知组件发布被阻断 */
+            componentType: string;
+            componentVersion: string;
+            /** @description 组件 props——结构由组件 manifest 的 propsSchema 在发布前校验；此处做全量字符串深扫拒绝危险协议 */
+            props?: Record<string, never>;
+            style?: components["schemas"]["LowcodeStyle"];
+            events?: components["schemas"]["LowcodeEventBinding"][];
+            visibleWhen?: components["schemas"]["LowcodeCondition"] | null;
+        };
+        LowcodeRegion: {
+            id: string;
+            layout?: {
+                /** @enum {string} */
+                type?: "stack" | "row" | "grid";
+                gap?: components["schemas"]["LowcodeLengthValue"];
+                columns?: number;
+            };
+            nodes: components["schemas"]["LowcodeComponentNode"][];
+        };
+        LowcodeActionParamValue: {
+            /**
+             * @description v3.0 仅支持字面量参数；绑定类参数随数据绑定能力扩展
+             * @enum {string}
+             */
+            type: "literal";
+            value: string;
+        };
+        /** @description 字段形状在此约束；按 actionType 的必填/禁用字段与引用完整性由服务端校验与 validateLowcodePageSchema 执行 */
+        LowcodeActionConfig: {
+            /** @enum {string} */
+            target?: "internal-page" | "mini-program-route" | "h5-route" | "external-link";
+            pageKey?: string;
+            /** @description 登记路由；查询参数必须走 params，不允许 ?/& 形态 */
+            route?: string;
+            /** @description 仅 target=external-link 允许；必须 https 且域名在平台白名单（发布前校验） */
+            externalUrl?: string;
+            params?: {
+                [key: string]: components["schemas"]["LowcodeActionParamValue"];
+            };
+            /** @description login-gate 登录成功后继续执行的动作 */
+            continueActionId?: string;
+            title?: string;
+            content?: string;
+            text?: string;
+            phoneNumber?: string;
+            eventKey?: string;
+            /** @description 只能引用注册的原生业务动作（如 trade:secondhand:order-create），发布前核对注册表 */
+            nativeActionKey?: string;
+        };
+        LowcodeAction: {
+            id: string;
+            /**
+             * @description 白名单封闭；任意脚本/任意接口/任意 SQL 永不进入白名单
+             * @enum {string}
+             */
+            actionType: "navigate" | "login-gate" | "open-modal" | "copy-text" | "call-phone" | "share" | "track-event" | "native-business-action";
+            config: components["schemas"]["LowcodeActionConfig"];
+        };
+        LowcodeFieldMapping: {
+            /** @description 数据源 DTO 白名单字段路径 */
+            from: string;
+            /** @description 组件 prop 路径 */
+            to: string;
+        };
+        LowcodeDataBinding: {
+            /** @description 只能引用数据源白名单登记的 sourceId，不允许写 URL；权限/脱敏/分页由数据源登记项决定 */
+            sourceId: string;
+            targetNodeId: string;
+            fieldMapping: components["schemas"]["LowcodeFieldMapping"][];
+        };
+        LowcodeCompatibility: {
+            /** @description 运行时最低版本（semver）；低于该版本的端使用 fallback 并上报 */
+            minSupportedVersion: string;
+            supportedTargets: ("h5" | "mini-program")[];
+            /**
+             * @description 发布前按此值校验节点总数；硬上限 1000
+             * @default 300
+             */
+            maxNodes: number;
+            /**
+             * @description 序列化字节数上限；与 PageDraft schema 256KB 存储上限对齐
+             * @default 262144
+             */
+            maxSchemaBytes: number;
+        };
+        LowcodeFallback: {
+            /** @enum {string} */
+            mode: "page-safe-fallback" | "region-safe-fallback" | "node-safe-fallback";
+            message?: string;
+        };
+        LowcodeReleaseMeta: {
+            createdBy?: string;
+            createdAt?: components["schemas"]["DateTimeRfc3339"];
+        };
+        LowcodePageRouteMapping: {
+            h5?: string;
+            miniProgram?: string;
+        };
+        LowcodePageMeta: {
+            title: string;
+            route?: components["schemas"]["LowcodePageRouteMapping"];
+            templateKey?: string;
+        };
+        /**
+         * @description 低代码 Page Schema v3（结构化 DTO 视图，v1 冻结版本 3.0）。
+         *     schemaVersion 决定解析器；升级必须走 schema migration，不做原地改义。
+         *     形状校验之外，语义校验（组件注册表、数据源白名单、路由登记、参数与引用完整性）
+         *     由服务端发布前校验与 validateLowcodePageSchema 共同执行；两处约束不得分叉。
+         */
+        LowcodePageSchemaV3: {
+            /** @enum {string} */
+            schemaVersion: "3.0";
+            pageKey: string;
+            /** @description 发布后由服务端生成，不可变；草稿中不填 */
+            releaseId?: string;
+            target: ("h5" | "mini-program")[];
+            pageMeta: components["schemas"]["LowcodePageMeta"];
+            themeRef?: string;
+            regions: components["schemas"]["LowcodeRegion"][];
+            actions?: components["schemas"]["LowcodeAction"][];
+            dataBindings?: components["schemas"]["LowcodeDataBinding"][];
+            compatibility: components["schemas"]["LowcodeCompatibility"];
+            fallback: components["schemas"]["LowcodeFallback"];
+            releaseMeta?: components["schemas"]["LowcodeReleaseMeta"];
         };
         Activity: {
             id: components["schemas"]["UuidV7"];
@@ -8228,6 +8624,137 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    getErrandHandoff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 交接视图 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandHandoffView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    offerErrandHandoff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandHandoffOfferRequest"];
+            };
+        };
+        responses: {
+            /** @description 交接视图（status=OFFERED） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandHandoffView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    confirmErrandHandoff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 交接视图（status=CONFIRMED） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandHandoffView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    cancelErrandHandoff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 交接视图（status=CANCELLED） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandHandoffView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     getMyRiderProfile: {
         parameters: {
             query?: never;
@@ -9796,6 +10323,109 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listErrandZones: {
+        parameters: {
+            query?: {
+                /** @description 校区 ID（UUIDv7）；缺省 = 当前租户全部校区 */
+                campusId?: components["schemas"]["UuidV7"];
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 校园区域行游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandZonePage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createErrandZone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandZoneUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description 新建后的区域行 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandZoneRow"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    updateErrandZone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 区域 ID */
+                id: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandZoneUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的区域行 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandZoneRow"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
         };
     };
     adminListBoards: {
