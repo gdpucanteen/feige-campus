@@ -151,6 +151,18 @@ public class V2CommerceConfiguration {
         return new JooqErrandFulfillmentConfigRepository(dsl);
     }
 
+    /** 分层 SLA 救援任务仓储（6.2）：同单同类型唯一，重复告警不重复建任务。 */
+    @Bean
+    com.feige.v2.commerce.port.ErrandSlaTaskRepository commerceErrandSlaTaskRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqErrandSlaTaskRepository(dsl);
+    }
+
+    /** 风险误判申诉仓储（6.4）：一单一申诉，翻案后不得重复申诉。 */
+    @Bean
+    com.feige.v2.commerce.port.ErrandRiskAppealRepository commerceErrandRiskAppealRepository(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqErrandRiskAppealRepository(dsl);
+    }
+
     /** 联系方式目录（手机号解密/脱敏）：跑腿联系方式窗口与后续 IM 能力的唯一号码出口。 */
     @Bean
     ContactDirectoryPort commerceContactDirectory(DSLContext dsl, AesGcmCipher cipher) {
@@ -326,6 +338,19 @@ public class V2CommerceConfiguration {
             com.feige.v2.commerce.port.ErrandFulfillmentConfigRepository configs, TimeProvider time,
             com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
         return new com.feige.v2.commerce.application.ErrandFulfillmentConfigService(configs, time, unitOfWork);
+    }
+
+    /**
+     * 分层 SLA 救援 + 风险申诉服务（6.2/6.4）：不进 {@code compose}（二手链不需要它），
+     * 直接从两个端口构造，与上面两个仓储 Bean 同一批单例。
+     */
+    @Bean
+    com.feige.v2.commerce.application.ErrandSlaTaskService errandSlaTaskService(
+            com.feige.v2.commerce.port.ErrandSlaTaskRepository slaTasks,
+            com.feige.v2.commerce.port.ErrandRiskAppealRepository riskAppeals, TimeProvider time,
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+        return new com.feige.v2.commerce.application.ErrandSlaTaskService(slaTasks, riskAppeals, time,
+                unitOfWork);
     }
 
     @Bean

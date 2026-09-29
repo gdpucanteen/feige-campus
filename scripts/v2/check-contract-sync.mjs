@@ -137,6 +137,14 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
   ['GET /api/v2/health/ready', '切换窗口的开写判据：由 blue-green-deploy.ps1 第 5 步轮询，免鉴权且在闸门豁免集内，客户端不应调用（L8 的 VC-170~174 实现）'],
   ['GET /api/v2/health/migrations', '切换窗口的"线上库到没到 head"判据：发布脚本第 4 步消费，同样免鉴权 + 闸门豁免，不走 REST 客户端（L8 的 VC-175 实现）'],
+  // 跑腿 V4 第四批（6.2/6.4）：后端与契约已闭环，管理端 SLA 任务/申诉界面随工作台下一迭代接入；
+  // 接入后这六条必须从这里删除（STALE_ALLOWLIST 会强制对账）。
+  ['POST /api/v2/admin/errand/orders/{id}/sla-tasks', '前端接入排期：SLA 任务开立在工作台下一迭代接入（后端/契约/审计已闭环）'],
+  ['GET /api/v2/admin/errand/sla-tasks', '前端接入排期：SLA 任务队列页随工作台下一迭代接入'],
+  ['POST /api/v2/admin/errand/sla-tasks/{taskId}/close', '前端接入排期：SLA 关单随工作台下一迭代接入'],
+  ['POST /api/v2/admin/errand/orders/{id}/risk-appeals', '前端接入排期：风险申诉登记随工作台下一迭代接入'],
+  ['GET /api/v2/admin/errand/risk-appeals', '前端接入排期：申诉列表随工作台下一迭代接入'],
+  ['POST /api/v2/admin/errand/risk-appeals/{appealId}/resolve', '前端接入排期：申诉裁决随工作台下一迭代接入'],
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */
@@ -708,6 +716,11 @@ const ADMIN_DOMAIN_PAIRS = [
   // 跑腿工作台（V4 第二批）的筛选值域抄本
   ['ErrandAutoCompletionBlockReason', 'ERRAND_BLOCK_REASON_DOMAIN'],
   ['ErrandRiskLevel', 'ERRAND_RISK_LEVEL_DOMAIN'],
+  // 跑腿 V4 第四批（6.2/6.4）：SLA 任务/申诉的值域抄本
+  ['ErrandSlaTaskKind', 'ERRAND_SLA_KIND_DOMAIN'],
+  ['ErrandSlaLayer', 'ERRAND_SLA_LAYER_DOMAIN'],
+  ['ErrandSlaTaskStatus', 'ERRAND_SLA_STATUS_DOMAIN'],
+  ['ErrandRiskAppealStatus', 'ERRAND_APPEAL_STATUS_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -757,6 +770,11 @@ const ADMIN_ENUM_PARAM_PAIRS = [
   ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'blockReason', 'ErrandAutoCompletionBlockReason'],
   ['/api/v2/admin/errand/orders', 'AdminErrandOrderRow', 'riskLevel', 'ErrandRiskLevel'],
   ['/api/v2/admin/errand/rescue-queue', 'AdminErrandOrderRow', 'blockReason', 'ErrandAutoCompletionBlockReason'],
+  // 跑腿 V4 第四批（6.2/6.4）：SLA 任务队列三枚 + 申诉状态一枚
+  ['/api/v2/admin/errand/sla-tasks', 'AdminErrandSlaTaskRow', 'status', 'ErrandSlaTaskStatus'],
+  ['/api/v2/admin/errand/sla-tasks', 'AdminErrandSlaTaskRow', 'layer', 'ErrandSlaLayer'],
+  ['/api/v2/admin/errand/sla-tasks', 'AdminErrandSlaTaskRow', 'kind', 'ErrandSlaTaskKind'],
+  ['/api/v2/admin/errand/risk-appeals', 'AdminErrandRiskAppealRow', 'status', 'ErrandRiskAppealStatus'],
 ]
 
 function resolveSchema(doc, refOrSchema, problems, where) {

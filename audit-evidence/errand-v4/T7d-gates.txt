@@ -1,0 +1,5 @@
+[check-v2-migrations] 通过：V1..V39 连续、回滚一对一、无游离散文行
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+[assert-v2-only] 通过
+[check-contract-sync] 失败：1 项未登记差异
+[check-contract-sync] 失败：1 项未登记差异

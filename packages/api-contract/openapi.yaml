@@ -2896,6 +2896,190 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/orders/{id}/sla-tasks:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: createErrandSlaTask
+      tags: [admin]
+      summary: 开立分层 SLA 救援任务（同单同类型幂等去重）
+      description: |
+        V4 第四批（6.2）：同租户同订单同 kind 只有一条 OPEN 任务——重复告警按唯一键去重，
+        响应 deduped=true 表示返回的是既有任务。layer 只能升不能降（升级走 escalate 语义的重开）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandSlaTaskCreateRequest' }
+      responses:
+        '201':
+          description: 任务行（响应头 X-Errand-Task-Deduped=true 表示同单同 kind 命中既有任务，幂等返回）
+          headers:
+            X-Errand-Task-Deduped:
+              schema: { type: string, enum: ['true', 'false'] }
+              description: true=幂等命中既有任务；false=新建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminErrandSlaTaskRow' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+  /api/v2/admin/errand/sla-tasks:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listErrandSlaTasks
+      tags: [admin]
+      x-list: true
+      summary: SLA 任务队列（按到期升序，NULLS LAST）
+      description: 'V4 第四批（6.2）：本校任务队列，keyset 游标；status/layer/kind 服务端筛选。'
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ErrandSlaTaskStatus' }
+        - name: layer
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ErrandSlaLayer' }
+        - name: kind
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ErrandSlaTaskKind' }
+      responses:
+        '200':
+          description: SLA 任务行游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandSlaTaskPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/errand/sla-tasks/{taskId}/close:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: taskId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: closeErrandSlaTask
+      tags: [admin]
+      summary: 关闭 SLA 任务（记录处置结果，审计一行）
+      description: 'V4 第四批（6.2）：只有 OPEN 可关闭；终态再动 409。结果与处置人进操作审计。'
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandSlaTaskCloseRequest' }
+      responses:
+        '200':
+          description: 处置回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/errand/orders/{id}/risk-appeals:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: fileErrandRiskAppeal
+      tags: [admin]
+      summary: 登记风险误判申诉（一单一申诉）
+      description: |
+        V4 第四批（6.4）：对 HIGH/CRITICAL 风险标注的申诉通道；一单只有一条申诉
+        （唯一键兜底，已有申诉 409）。申诉只记录结论，不改写风险等级——
+        风险改写仍走管理员 markRisk 既有审批/审计通道。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiskAppealFileRequest' }
+      responses:
+        '201':
+          description: 申诉行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminErrandRiskAppealRow' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+  /api/v2/admin/errand/risk-appeals:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: listErrandRiskAppeals
+      tags: [admin]
+      summary: 申诉列表（有界，≤200，低频人工面）
+      description: 'V4 第四批（6.4）：按状态筛选的申诉列表；非游标（低频人工面，上限 200）。'
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ErrandRiskAppealStatus' }
+      responses:
+        '200':
+          description: 申诉行有界清单（≤200）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrandRiskAppealListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/errand/risk-appeals/{appealId}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: appealId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    post:
+      operationId: resolveErrandRiskAppeal
+      tags: [admin]
+      summary: 裁决申诉（UPHELD=维持 / OVERTURNED=误判翻案；并发裁决单胜）
+      description: |
+        V4 第四批（6.4）：只有 PENDING 可裁决；并发裁决由 CAS 单胜，败方 409。
+        结论进审计；翻案不自动改写风险等级（改写走 markRisk 审批通道）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErrandRiskAppealResolveRequest' }
+      responses:
+        '200':
+          description: 裁决回执（含审计日志 ID）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/errand/rescue-queue:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -3775,6 +3959,13 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     Conflict:
       description: 状态冲突 / 幂等重放 / 乐观锁冲突（CONFLICT、IDEMPOTENT_*、OPTIMISTIC_LOCK_CONFLICT、*_STATE_TRANSITION_DENIED）
+      headers:
+        X-Trace-Id: { description: 链路追踪 ID, schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnprocessableEntity:
+      description: 状态请求体合法但业务依赖不满足（如配置依赖违规、策略不满足） / 幂等重放 / 乐观锁请求体合法但业务依赖不满足（如配置依赖违规、策略不满足）（CONFLICT、IDEMPOTENT_*、OPTIMISTIC_LOCK_CONFLICT、*_STATE_TRANSITION_DENIED）
       headers:
         X-Trace-Id: { description: 链路追踪 ID, schema: { type: string } }
       content:
@@ -5646,6 +5837,109 @@ components:
         hidden: { type: boolean, description: 策略隐藏时 true }
         auditLogId: { $ref: '#/components/schemas/UuidV7' }
         occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    ErrandSlaTaskKind:
+      type: string
+      enum: [ACCEPT_OVERDUE, AUTO_COMPLETE_BLOCK, LOCATION_STALE, RECEIPT_LOCKED, DISPUTE_IDLE, CUSTOM]
+      description: SLA 任务类型（V4 第四批，逐字同序）：接单超时/自动完结被阻断/定位过期/收货码锁定/争议搁置/自定义
+    ErrandSlaLayer:
+      type: string
+      enum: [WARN, BREACH, CRITICAL]
+      description: SLA 分层（V4 第四批，逐字同序）：预警/违约/紧急；只能升不能降
+    ErrandSlaTaskStatus:
+      type: string
+      enum: [OPEN, DONE, CANCELLED]
+      description: SLA 任务状态（V4 第四批，逐字同序）
+    ErrandRiskAppealStatus:
+      type: string
+      enum: [PENDING, UPHELD, OVERTURNED]
+      description: 申诉状态（V4 第四批，逐字同序）：待裁决/维持风险/误判翻案
+    ErrandSlaTaskCreateRequest:
+      type: object
+      required: [kind, layer]
+      additionalProperties: false
+      description: 开立 SLA 任务请求（V4 第四批）；同单同 kind 幂等去重。
+      properties:
+        kind: { $ref: '#/components/schemas/ErrandSlaTaskKind' }
+        layer: { $ref: '#/components/schemas/ErrandSlaLayer' }
+        dueAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        owner: { $ref: '#/components/schemas/UuidV7' }
+    ErrandSlaTaskCloseRequest:
+      type: object
+      required: [result]
+      additionalProperties: false
+      description: 关闭 SLA 任务请求（V4 第四批）。
+      properties:
+        result: { type: string, minLength: 2, maxLength: 500, description: 处置结果（审计必填） }
+    ErrandRiskAppealFileRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      description: 登记风险误判申诉请求（V4 第四批）。
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 500, description: 申诉理由（审计必填） }
+    ErrandRiskAppealResolveRequest:
+      type: object
+      required: [uphold, resolution]
+      additionalProperties: false
+      description: 申诉裁决请求（V4 第四批）。
+      properties:
+        uphold: { type: boolean, description: true=维持风险标注（UPHELD）；false=误判翻案（OVERTURNED） }
+        resolution: { type: string, minLength: 2, maxLength: 500, description: 裁决结论（审计必填） }
+    AdminErrandSlaTaskRow:
+      type: object
+      required: [id, orderId, kind, layer, status, createdBy, createdAt, updatedAt, version]
+      additionalProperties: false
+      description: SLA 任务行（V4 第四批）；列表与救援队列共用同一行形状口径。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        orderId: { $ref: '#/components/schemas/UuidV7' }
+        kind: { $ref: '#/components/schemas/ErrandSlaTaskKind' }
+        layer: { $ref: '#/components/schemas/ErrandSlaLayer' }
+        owner: { $ref: '#/components/schemas/UuidV7' }
+        dueAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        status: { $ref: '#/components/schemas/ErrandSlaTaskStatus' }
+        result: { type: string, maxLength: 500 }
+        createdBy: { $ref: '#/components/schemas/UuidV7' }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        version: { type: integer, format: int64 }
+    ErrandSlaTaskPage:
+      type: object
+      required: [items, hasMore]
+      additionalProperties: false
+      description: SLA 任务行游标分页（V4 第四批）。
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminErrandSlaTaskRow' }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    ErrandRiskAppealListResponse:
+      type: object
+      required: [items]
+      additionalProperties: false
+      description: 申诉行有界清单（V4 第四批；低频人工面，≤200，非游标）。
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminErrandRiskAppealRow' }
+    AdminErrandRiskAppealRow:
+      type: object
+      required: [id, orderId, appealedBy, reason, status, createdAt, updatedAt, version]
+      additionalProperties: false
+      description: 风险误判申诉行（V4 第四批）。
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        orderId: { $ref: '#/components/schemas/UuidV7' }
+        appealedBy: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, maxLength: 500 }
+        status: { $ref: '#/components/schemas/ErrandRiskAppealStatus' }
+        resolution: { type: string, maxLength: 500 }
+        resolvedBy: { $ref: '#/components/schemas/UuidV7' }
+        resolvedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        version: { type: integer, format: int64 }
     AdminErrandUserProfile:
       type: object
       required: [userId, tenantId, phoneBound, errandStats, recentOrders, auditedAt]

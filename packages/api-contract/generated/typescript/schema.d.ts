@@ -2368,6 +2368,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/errand/orders/{id}/sla-tasks": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 开立分层 SLA 救援任务（同单同类型幂等去重）
+         * @description V4 第四批（6.2）：同租户同订单同 kind 只有一条 OPEN 任务——重复告警按唯一键去重，
+         *     响应 deduped=true 表示返回的是既有任务。layer 只能升不能降（升级走 escalate 语义的重开）。
+         */
+        post: operations["createErrandSlaTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/sla-tasks": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * SLA 任务队列（按到期升序，NULLS LAST）
+         * @description V4 第四批（6.2）：本校任务队列，keyset 游标；status/layer/kind 服务端筛选。
+         */
+        get: operations["listErrandSlaTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/sla-tasks/{taskId}/close": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                taskId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 关闭 SLA 任务（记录处置结果，审计一行）
+         * @description V4 第四批（6.2）：只有 OPEN 可关闭；终态再动 409。结果与处置人进操作审计。
+         */
+        post: operations["closeErrandSlaTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/orders/{id}/risk-appeals": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 登记风险误判申诉（一单一申诉）
+         * @description V4 第四批（6.4）：对 HIGH/CRITICAL 风险标注的申诉通道；一单只有一条申诉
+         *     （唯一键兜底，已有申诉 409）。申诉只记录结论，不改写风险等级——
+         *     风险改写仍走管理员 markRisk 既有审批/审计通道。
+         */
+        post: operations["fileErrandRiskAppeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/risk-appeals": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 申诉列表（有界，≤200，低频人工面）
+         * @description V4 第四批（6.4）：按状态筛选的申诉列表；非游标（低频人工面，上限 200）。
+         */
+        get: operations["listErrandRiskAppeals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/errand/risk-appeals/{appealId}/resolve": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                appealId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 裁决申诉（UPHELD=维持 / OVERTURNED=误判翻案；并发裁决单胜）
+         * @description V4 第四批（6.4）：只有 PENDING 可裁决；并发裁决由 CAS 单胜，败方 409。
+         *     结论进审计；翻案不自动改写风险等级（改写走 markRisk 审批通道）。
+         */
+        post: operations["resolveErrandRiskAppeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/errand/rescue-queue": {
         parameters: {
             query?: never;
@@ -4541,6 +4693,91 @@ export interface components {
             occurredAt: components["schemas"]["DateTimeRfc3339"];
         };
         /**
+         * @description SLA 任务类型（V4 第四批，逐字同序）：接单超时/自动完结被阻断/定位过期/收货码锁定/争议搁置/自定义
+         * @enum {string}
+         */
+        ErrandSlaTaskKind: "ACCEPT_OVERDUE" | "AUTO_COMPLETE_BLOCK" | "LOCATION_STALE" | "RECEIPT_LOCKED" | "DISPUTE_IDLE" | "CUSTOM";
+        /**
+         * @description SLA 分层（V4 第四批，逐字同序）：预警/违约/紧急；只能升不能降
+         * @enum {string}
+         */
+        ErrandSlaLayer: "WARN" | "BREACH" | "CRITICAL";
+        /**
+         * @description SLA 任务状态（V4 第四批，逐字同序）
+         * @enum {string}
+         */
+        ErrandSlaTaskStatus: "OPEN" | "DONE" | "CANCELLED";
+        /**
+         * @description 申诉状态（V4 第四批，逐字同序）：待裁决/维持风险/误判翻案
+         * @enum {string}
+         */
+        ErrandRiskAppealStatus: "PENDING" | "UPHELD" | "OVERTURNED";
+        /** @description 开立 SLA 任务请求（V4 第四批）；同单同 kind 幂等去重。 */
+        ErrandSlaTaskCreateRequest: {
+            kind: components["schemas"]["ErrandSlaTaskKind"];
+            layer: components["schemas"]["ErrandSlaLayer"];
+            dueAt?: components["schemas"]["DateTimeRfc3339"];
+            owner?: components["schemas"]["UuidV7"];
+        };
+        /** @description 关闭 SLA 任务请求（V4 第四批）。 */
+        ErrandSlaTaskCloseRequest: {
+            /** @description 处置结果（审计必填） */
+            result: string;
+        };
+        /** @description 登记风险误判申诉请求（V4 第四批）。 */
+        ErrandRiskAppealFileRequest: {
+            /** @description 申诉理由（审计必填） */
+            reason: string;
+        };
+        /** @description 申诉裁决请求（V4 第四批）。 */
+        ErrandRiskAppealResolveRequest: {
+            /** @description true=维持风险标注（UPHELD）；false=误判翻案（OVERTURNED） */
+            uphold: boolean;
+            /** @description 裁决结论（审计必填） */
+            resolution: string;
+        };
+        /** @description SLA 任务行（V4 第四批）；列表与救援队列共用同一行形状口径。 */
+        AdminErrandSlaTaskRow: {
+            id: components["schemas"]["UuidV7"];
+            orderId: components["schemas"]["UuidV7"];
+            kind: components["schemas"]["ErrandSlaTaskKind"];
+            layer: components["schemas"]["ErrandSlaLayer"];
+            owner?: components["schemas"]["UuidV7"];
+            dueAt?: components["schemas"]["DateTimeRfc3339"];
+            status: components["schemas"]["ErrandSlaTaskStatus"];
+            result?: string;
+            createdBy: components["schemas"]["UuidV7"];
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            updatedAt: components["schemas"]["DateTimeRfc3339"];
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description SLA 任务行游标分页（V4 第四批）。 */
+        ErrandSlaTaskPage: {
+            items: components["schemas"]["AdminErrandSlaTaskRow"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
+        /** @description 申诉行有界清单（V4 第四批；低频人工面，≤200，非游标）。 */
+        ErrandRiskAppealListResponse: {
+            items: components["schemas"]["AdminErrandRiskAppealRow"][];
+        };
+        /** @description 风险误判申诉行（V4 第四批）。 */
+        AdminErrandRiskAppealRow: {
+            id: components["schemas"]["UuidV7"];
+            orderId: components["schemas"]["UuidV7"];
+            appealedBy: components["schemas"]["UuidV7"];
+            reason: string;
+            status: components["schemas"]["ErrandRiskAppealStatus"];
+            resolution?: string;
+            resolvedBy?: components["schemas"]["UuidV7"];
+            resolvedAt?: components["schemas"]["DateTimeRfc3339"];
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            updatedAt: components["schemas"]["DateTimeRfc3339"];
+            /** Format: int64 */
+            version: number;
+        };
+        /**
          * @description 管理端用户跑腿档案（V4 第三批）。tenantId 是服务端按当前安全租户解析出的口径标签
          *     （只读输出；租户上下文仍只能来自 access token，绝不接受请求传入，见契约测试封闭豁免）。
          *     maskedPhone 为服务端脱敏产出，前端不得二次拼接；真实号码不在本响应（走
@@ -5203,6 +5440,17 @@ export interface components {
         };
         /** @description 状态冲突 / 幂等重放 / 乐观锁冲突（CONFLICT、IDEMPOTENT_*、OPTIMISTIC_LOCK_CONFLICT、*_STATE_TRANSITION_DENIED） */
         Conflict: {
+            headers: {
+                /** @description 链路追踪 ID */
+                "X-Trace-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description 状态请求体合法但业务依赖不满足（如配置依赖违规、策略不满足） / 幂等重放 / 乐观锁请求体合法但业务依赖不满足（如配置依赖违规、策略不满足）（CONFLICT、IDEMPOTENT_*、OPTIMISTIC_LOCK_CONFLICT、*_STATE_TRANSITION_DENIED） */
+        UnprocessableEntity: {
             headers: {
                 /** @description 链路追踪 ID */
                 "X-Trace-Id"?: string;
@@ -9171,6 +9419,214 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminErrandContactView"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    createErrandSlaTask: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandSlaTaskCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 任务行（响应头 X-Errand-Task-Deduped=true 表示同单同 kind 命中既有任务，幂等返回） */
+            201: {
+                headers: {
+                    /** @description true=幂等命中既有任务；false=新建 */
+                    "X-Errand-Task-Deduped"?: "true" | "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrandSlaTaskRow"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    listErrandSlaTasks: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+                status?: components["schemas"]["ErrandSlaTaskStatus"];
+                layer?: components["schemas"]["ErrandSlaLayer"];
+                kind?: components["schemas"]["ErrandSlaTaskKind"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SLA 任务行游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandSlaTaskPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    closeErrandSlaTask: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                taskId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandSlaTaskCloseRequest"];
+            };
+        };
+        responses: {
+            /** @description 处置回执（含审计日志 ID） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    fileErrandRiskAppeal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandRiskAppealFileRequest"];
+            };
+        };
+        responses: {
+            /** @description 申诉行 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminErrandRiskAppealRow"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    listErrandRiskAppeals: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ErrandRiskAppealStatus"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 申诉行有界清单（≤200） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrandRiskAppealListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    resolveErrandRiskAppeal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                appealId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErrandRiskAppealResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description 裁决回执（含审计日志 ID） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionReceipt"];
                 };
             };
             400: components["responses"]["ValidationError"];

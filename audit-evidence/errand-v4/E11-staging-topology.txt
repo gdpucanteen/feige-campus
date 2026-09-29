@@ -1,0 +1,15 @@
+E11 staging 拓扑与健康（Task 7.4 Step 1）—— 2026-09-30 实测
+拓扑：docker-v2 全栈 20 容器，核心全部 healthy：
+  mysql healthy / redis 7.4.11 UP / rabbitmq 3.13.7 UP / backend×2 healthy
+  nginx healthy(80/443) / prometheus+grafana+pushgateway healthy / backup 容器在位
+健康端点（经 nginx /actuator/health）：status=UP；db=UP(MySQL)、rabbit=UP(3.13.7)、
+  redis=UP(7.4.11)、ssl=UP、liveness/readiness=UP、diskSpace UP(998G free)
+观察（如实）：
+  1. staging 镜像 Flyway=V35——早于本轮 V37/V38；镜像需重建部署后复测演练与 API 级验收
+  2. feige-v2-alertbridge unhealthy——告警出桥未健康，属 E12 事故演练素材（告警送达链路待修）
+  3. outbox_event 当前为空（MAX(created_at)=NULL）：无待投递事件积压
+未执行（需真实外部账号/网络）：
+  - 真实短信/微信订阅消息 provider 成败路径（fail-closed 行为已有单测与
+    UnconfiguredNotificationChannelAdapter 保障，staging 未配真实 provider）
+  - 真实定位 provider（小程序端真机）
+  - 对象存储病毒扫描 clamav 深度验证

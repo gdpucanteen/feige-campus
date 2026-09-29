@@ -70,6 +70,9 @@ class V2AdminErrandControllerTest {
     private MockMvc mvc;
 
     private InMemoryErrandConfigStore configStore;
+    private InMemoryErrandSlaStore slaStore;
+    private InMemoryErrandAppealStore appealStore;
+    private com.feige.v2.commerce.application.ErrandSlaTaskService slaTasks;
 
     @BeforeEach
     void setUp() {
@@ -80,12 +83,17 @@ class V2AdminErrandControllerTest {
         receiptCodes = mock(ErrandReceiptCodeService.class);
         audit = new V2AdminEndpointHarness.RecordingAudit();
         configStore = new InMemoryErrandConfigStore();
+        // 6.2/6.4：真服务 + 内存仓储（与 InMemoryErrandConfigStore 同一先例），不是 mock 自说自话
+        slaStore = new InMemoryErrandSlaStore();
+        appealStore = new InMemoryErrandAppealStore();
+        slaTasks = new com.feige.v2.commerce.application.ErrandSlaTaskService(slaStore, appealStore,
+                TimeProvider.fixed(V2AdminEndpointHarness.T0), com.feige.v2.kernel.tx.UnitOfWork.passthrough());
         com.feige.v2.commerce.application.ErrandFulfillmentConfigService configs =
                 new com.feige.v2.commerce.application.ErrandFulfillmentConfigService(
                         configStore, TimeProvider.fixed(V2AdminEndpointHarness.T0),
                         com.feige.v2.kernel.tx.UnitOfWork.passthrough());
         mvc = V2AdminEndpointHarness.mvc(new V2AdminErrandController(errands, evidence, locations, contacts,
-                receiptCodes, configs, V2AdminEndpointHarness.adminAudit(audit),
+                receiptCodes, configs, slaTasks, V2AdminEndpointHarness.adminAudit(audit),
                 TimeProvider.fixed(V2AdminEndpointHarness.T0)), V2AdminEndpointHarness.tenants());
     }
 
@@ -304,6 +312,258 @@ class V2AdminErrandControllerTest {
                         .header("Authorization", "Bearer student-token"))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(errands);
+    }
+
+    // ------------------------------------------------------------------ 分层 SLA 救援任务（6.2）
+
+    @Test
+    @DisplayName("POST /orders/{id}/sla-tasks：同单同 kind 两次 → 同一 id + deduped=true，且不覆盖既有层级")
+    void createSlaTaskIsIdempotentPerOrderAndKind() throws Exception {
+        String body = "{\"kind\":\"ACCEPT_OVERDUE\",\"layer\":\"WARN\",\"dueAt\":\"2026-03-01T01:00:00Z\"}";
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/sla-tasks", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-sla-0")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.task.orderId").value(ORDER_ID.value()))
+                .andExpect(jsonPath("$.task.kind").value("ACCEPT_OVERDUE"))
+                .andExpect(jsonPath("$.task.layer").value("WARN"))
+                .andExpect(jsonPath("$.task.status").value("OPEN"))
+                .andExpect(jsonPath("$.deduped").value(false));
+
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/sla-tasks", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-sla-1")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"ACCEPT_OVERDUE\",\"layer\":\"CRITICAL\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.task.id").value(slaStore
+                        .byDedupe(V2AdminEndpointHarness.TENANT_A, ORDER_ID,
+                                com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.ACCEPT_OVERDUE)
+                        .id().value()))
+                .andExpect(jsonPath("$.deduped").value(true))
+                // 重复告警不得把别人刚建的 WARN 打成 CRITICAL
+                .andExpect(jsonPath("$.task.layer").value("WARN"));
+    }
+
+    @Test
+    @DisplayName("POST /orders/{id}/sla-tasks：词表外 kind 400、缺 Idempotency-Key 400，仓储零写入")
+    void createSlaTaskRejectsBadInput() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/sla-tasks", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-sla-2")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"NOT_A_KIND\",\"layer\":\"WARN\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/sla-tasks", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType("application/json")
+                        .content("{\"kind\":\"ACCEPT_OVERDUE\",\"layer\":\"WARN\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v2/admin/errand/sla-tasks")
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("GET /sla-tasks：due_at 升序 NULL 最后、keyset 翻页、词表筛选；DONE 不进默认 OPEN 队列")
+    void listSlaTasksOrdersByDueAtAndPages() throws Exception {
+        var earliest = slaTasks.openTask(V2AdminEndpointHarness.TENANT_A, ORDER_ID,
+                com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.LOCATION_STALE,
+                com.feige.v2.commerce.domain.errand.ErrandSlaLayer.WARN,
+                V2AdminEndpointHarness.T0.plusSeconds(60), null, V2AdminEndpointHarness.ADMIN).task();
+        var later = slaTasks.openTask(V2AdminEndpointHarness.TENANT_A, PublicId.random(),
+                com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.ACCEPT_OVERDUE,
+                com.feige.v2.commerce.domain.errand.ErrandSlaLayer.BREACH,
+                V2AdminEndpointHarness.T0.plusSeconds(3_600), null, V2AdminEndpointHarness.ADMIN).task();
+        var noDue = slaTasks.openTask(V2AdminEndpointHarness.TENANT_A, PublicId.random(),
+                com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.CUSTOM,
+                com.feige.v2.commerce.domain.errand.ErrandSlaLayer.WARN, null, null,
+                V2AdminEndpointHarness.ADMIN).task();
+
+        // 第一页 1 条：最早的截止在前
+        MvcResult page1 = mvc.perform(get("/api/v2/admin/errand/sla-tasks")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(earliest.id().value()))
+                .andExpect(jsonPath("$.hasMore").value(true))
+                .andReturn();
+        String cursor = com.jayway.jsonpath.JsonPath.read(page1.getResponse().getContentAsString(),
+                "$.nextCursor");
+
+        mvc.perform(get("/api/v2/admin/errand/sla-tasks")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("limit", "1")
+                        .param("cursor", cursor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(later.id().value()))
+                .andExpect(jsonPath("$.hasMore").value(true));
+
+        // kind 筛选 + 无截止任务排在队尾；词表外 kind 400
+        mvc.perform(get("/api/v2/admin/errand/sla-tasks")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("kind", "CUSTOM"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(noDue.id().value()));
+        mvc.perform(get("/api/v2/admin/errand/sla-tasks")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("layer", "NOT_A_LAYER"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("POST /sla-tasks/{id}/close：关单回执 + SLA_TASK_CLOSE 审计一行；再关 409 不重复落审计")
+    void closeSlaTaskAuditsOnceAndConflictsOnReplay() throws Exception {
+        var opened = slaTasks.openTask(V2AdminEndpointHarness.TENANT_A, ORDER_ID,
+                com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.RECEIPT_LOCKED,
+                com.feige.v2.commerce.domain.errand.ErrandSlaLayer.WARN, null, null,
+                V2AdminEndpointHarness.ADMIN).task();
+
+        // 结论过短 400，不落审计
+        mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/close", opened.id().value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-close-0")
+                        .contentType("application/json").content("{\"result\":\"x\"}"))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/close", opened.id().value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-close-1")
+                        .contentType("application/json").content("{\"result\":\"已联系骑手补发收货码\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(opened.id().value()))
+                .andExpect(jsonPath("$.action").value("SLA_TASK_CLOSE"))
+                .andExpect(jsonPath("$.state").value("APPLIED"))
+                .andExpect(jsonPath("$.auditLogId").value(audit.appended.get(0).id().value()))
+                .andExpect(jsonPath("$.tenantId").value("101"));
+
+        assertThat(audit.appended).hasSize(1);
+        var entry = audit.appended.get(0);
+        assertThat(entry.action())
+                .isEqualTo(AdminAuditService.SensitiveAction.SLA_TASK_CLOSE.actionCode());
+        assertThat(entry.targetType()).isEqualTo("errand_sla_task");
+        assertThat(entry.targetId()).isEqualTo(opened.id());
+        assertThat(entry.reason()).isEqualTo("已联系骑手补发收货码");
+
+        // 终态再关 = 409，且审计不落第二行
+        mvc.perform(post("/api/v2/admin/errand/sla-tasks/{id}/close", opened.id().value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-close-2")
+                        .contentType("application/json").content("{\"result\":\"再次关闭\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+        assertThat(audit.appended).hasSize(1);
+    }
+
+    // ------------------------------------------------------------------ 风险误判申诉（6.4）
+
+    @Test
+    @DisplayName("POST /orders/{id}/risk-appeals：201 PENDING；同单再诉 409；理由过短 400")
+    void fileAppealIsOnePerOrder() throws Exception {
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk-appeals", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-appeal-0")
+                        .contentType("application/json").content("{\"reason\":\"定位异常是基站漂移\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orderId").value(ORDER_ID.value()))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.resolution").doesNotExist());
+
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk-appeals", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-appeal-1")
+                        .contentType("application/json").content("{\"reason\":\"换材料再诉一次\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk-appeals", ORDER_ID.value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-appeal-2")
+                        .contentType("application/json").content("{\"reason\":\"短\"}"))
+                .andExpect(status().isBadRequest());
+        assertThat(appealStore.list(V2AdminEndpointHarness.TENANT_A, null)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("POST /risk-appeals/{id}/resolve：裁决回执 + 审计一行；并发/重放裁决 409 单胜；status 筛选走词表")
+    void resolveAppealAuditsOnceAndKeepsSingleWinner() throws Exception {
+        var filed = slaTasks.fileAppeal(V2AdminEndpointHarness.TENANT_A, ORDER_ID,
+                V2AdminEndpointHarness.ADMIN, "高风险判定申诉：定位漂移非人为");
+        mvc.perform(get("/api/v2/admin/errand/risk-appeals")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("status", "PENDING"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(filed.id().value()));
+
+        mvc.perform(post("/api/v2/admin/errand/risk-appeals/{id}/resolve", filed.id().value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-resolve-0")
+                        .contentType("application/json")
+                        .content("{\"uphold\":true,\"resolution\":\"证据链完整，维持高风险\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(filed.id().value()))
+                .andExpect(jsonPath("$.action").value("RISK_APPEAL_RESOLVE"))
+                .andExpect(jsonPath("$.state").value("APPLIED"))
+                .andExpect(jsonPath("$.auditLogId").value(audit.appended.get(0).id().value()))
+                .andExpect(jsonPath("$.message").value("维持高风险判定"));
+
+        assertThat(audit.appended).hasSize(1);
+        assertThat(audit.appended.get(0).action())
+                .isEqualTo(AdminAuditService.SensitiveAction.RISK_APPEAL_RESOLVE.actionCode());
+
+        // 已裁决再裁决 = 409，审计不落第二行
+        mvc.perform(post("/api/v2/admin/errand/risk-appeals/{id}/resolve", filed.id().value())
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "idem-resolve-1")
+                        .contentType("application/json")
+                        .content("{\"uphold\":false,\"resolution\":\"慢一步的翻案\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+        assertThat(audit.appended).hasSize(1);
+
+        mvc.perform(get("/api/v2/admin/errand/risk-appeals")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("status", "UPHELD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].status").value("UPHELD"))
+                .andExpect(jsonPath("$[0].resolution").value("证据链完整，维持高风险"));
+        mvc.perform(get("/api/v2/admin/errand/risk-appeals")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("status", "OVERTURNED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/v2/admin/errand/risk-appeals")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("status", "NOT_A_STATUS"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("6.2/6.4 全部路由：学生角色 403")
+    void slaAndAppealRoutesRequireAdminRole() throws Exception {
+        mvc.perform(get("/api/v2/admin/errand/sla-tasks")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/sla-tasks", ORDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json").content("{\"kind\":\"CUSTOM\",\"layer\":\"WARN\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v2/admin/errand/risk-appeals")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v2/admin/errand/orders/{id}/risk-appeals", ORDER_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .contentType("application/json").content("{\"reason\":\"学生直诉\"}"))
+                .andExpect(status().isForbidden());
     }
 
     // ------------------------------------------------------------------ 配置中心（E08）

@@ -1,0 +1,9 @@
+E12 恢复演练（Task 7.5 Step 1/5 子集）—— 2026-09-30 对运行中 staging 执行
+拓扑：docker-v2 全栈在运行（mysql/redis/rabbitmq/backend×2/nginx/prometheus/grafana 均 healthy）
+备份：mysqldump --single-transaction（一致性快照）→ backups/drill/drill-backup.sql，177,120 字节，耗时 1s
+恢复：mysql:8.4 一次性容器 feige-drill-restore，建库+回灌耗时 3s，rc=0
+校验：flyway_schema_history 35 条全 success、MAX(version)=9 子版本号与源一致；
+      errand_order 存在（0 行=staging 无跑腿订单，如实）；schema_catalog 存在
+RTO 实测：备份 1s + 恢复 3s + 校验 <1s ≈ 5s（当前数据量级）；RPO=备份时点（--single-transaction 一致性时点）
+部署版本注记：staging 镜像 Flyway=V35（早于本轮 V37/V38）——镜像重建部署后需复测本演练
+演练容器已清理：docker rm -f feige-drill-restore

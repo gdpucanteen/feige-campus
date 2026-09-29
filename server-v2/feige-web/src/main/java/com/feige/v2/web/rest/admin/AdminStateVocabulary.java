@@ -282,6 +282,22 @@ public final class AdminStateVocabulary {
     public static final List<String> ERRAND_CLOSE_KIND = List.of("USER_CANCEL", "ADMIN_CANCEL",
             "EXPIRED_NO_PAYMENT", "EXPIRED_NO_RIDER", "RIDER_DEFAULT");
 
+    /** 出处：{@link com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind} 六格（6.2 任务类型）。 */
+    public static final List<String> ERRAND_SLA_KIND =
+            names(com.feige.v2.commerce.domain.errand.ErrandSlaTaskKind.values());
+
+    /** 出处：{@link com.feige.v2.commerce.domain.errand.ErrandSlaLayer} 三格（层内升级轴）。 */
+    public static final List<String> ERRAND_SLA_LAYER =
+            names(com.feige.v2.commerce.domain.errand.ErrandSlaLayer.values());
+
+    /** 出处：{@link com.feige.v2.commerce.port.ErrandSlaTaskRepository.SlaTaskStatus} 三格（任务生命周期）。 */
+    public static final List<String> ERRAND_SLA_TASK_STATUS =
+            names(com.feige.v2.commerce.port.ErrandSlaTaskRepository.SlaTaskStatus.values());
+
+    /** 出处：{@link com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus} 三格（申诉结论）。 */
+    public static final List<String> ERRAND_APPEAL_STATUS =
+            names(com.feige.v2.commerce.port.ErrandRiskAppealRepository.AppealStatus.values());
+
     /**
      * 出参枚举格登记表：键是<b>契约里的行 schema 名 + 属性名</b>，值是那一格的可发值。
      *
@@ -336,6 +352,11 @@ public final class AdminStateVocabulary {
             Map.entry("ErrandFulfillmentConfigView.status", CONFIG_STATUS),
             Map.entry("ErrandFulfillmentConfigPayload.pickupEvidenceReq", EVIDENCE_REQUIREMENT),
             Map.entry("ErrandFulfillmentConfigPayload.deliveryEvidenceReq", EVIDENCE_REQUIREMENT),
+            // 分层 SLA 救援（6.2）/ 风险误判申诉（6.4）：行视图四枚
+            Map.entry("AdminErrandSlaTaskRow.kind", ERRAND_SLA_KIND),
+            Map.entry("AdminErrandSlaTaskRow.layer", ERRAND_SLA_LAYER),
+            Map.entry("AdminErrandSlaTaskRow.status", ERRAND_SLA_TASK_STATUS),
+            Map.entry("AdminErrandRiskAppealRow.status", ERRAND_APPEAL_STATUS),
             Map.entry("ExportJob.state", EXPORT_JOB_STATE));
 
     /**

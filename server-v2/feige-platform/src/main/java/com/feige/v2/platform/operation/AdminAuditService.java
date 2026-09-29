@@ -170,7 +170,11 @@ public final class AdminAuditService {
         /** 管理员发布跑腿履约配置版本（DRAFT→PUBLISHED，旧版本置 SUPERSEDED；审批引用必带） */
         CONFIG_PUBLISH(true),
         /** 管理员回滚跑腿履约配置到历史版本（回滚即新发布，不覆盖旧行；审批引用必带） */
-        CONFIG_ROLLBACK(true);
+        CONFIG_ROLLBACK(true),
+        /** 管理员关闭分层 SLA 救援任务（OPEN→DONE，处置结论即审计理由） */
+        SLA_TASK_CLOSE(false),
+        /** 管理员裁决风险误判申诉（UPHELD=维持高风险 / OVERTURNED=误判翻案，结论即审计理由） */
+        RISK_APPEAL_RESOLVE(false);
 
         private final boolean requiresApproval;
 
