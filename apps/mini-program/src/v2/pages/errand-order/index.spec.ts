@@ -1,6 +1,8 @@
 /**
- * V2 跑腿订单页用例：列表模式（我发布的/我接的）、骑手资格闸门、真实送达凭证上传、
- * 订单动作状态机（接单/取件/送达/完成/取消）与 ?id= 详情定位。
+ * V2 跑腿订单页用例（履约 V4 契约）：列表模式（我发布的/我接的/接单广场）、骑手资格闸门、
+ * 11 值状态标签、服务端时间基准的自动完结倒计时、定位同意接单（拒绝授权不发请求）、
+ * 履约期定位上报心跳、阶段证据取件/送达、四位收货码完成、发布者异议/售后幂等，
+ * 以及"无完成订单按钮、无 IM 入口"的契约边界与 ?id= 详情。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -18,28 +20,39 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
     navigateTo: vi.fn(),
     navigateBack: vi.fn(),
     chooseMedia: vi.fn(),
+    getLocation: vi.fn(),
+    setClipboardData: vi.fn(),
+    useDidShow: vi.fn(),
+    useDidHide: vi.fn(),
+    useUnload: vi.fn(),
   },
   trade: {
-    TRADE_PATHS: { errandOrders: '/api/v2/errand/orders' },
+    TRADE_PATHS: {
+      errandOrders: '/api/v2/errand/orders',
+      errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
+    },
     acceptErrandOrder: vi.fn(),
     cancelErrandOrder: vi.fn(),
-    completeErrandOrder: vi.fn(),
     deliverErrandOrder: vi.fn(),
+    getErrandOrder: vi.fn(),
     getMyRiderEligibility: vi.fn(),
     listErrandOrders: vi.fn(),
     listOpenErrandOrders: vi.fn(),
+    openErrandDispute: vi.fn(),
     pickupErrandOrder: vi.fn(),
+    reportErrandLocation: vi.fn(),
+    submitErrandReceiptCode: vi.fn(),
   },
   mediaApi: {
     uploadMediaFile: vi.fn(),
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useDidShow: taro.useDidShow, useDidHide: taro.useDidHide, useUnload: taro.useUnload }))
 vi.mock('../../services/api/trade', () => trade)
 vi.mock('../../services/api/media', () => mediaApi)
 
-function apiError(code: string, message: string, httpStatus = 409): V2ApiError {
+function apiError(code: string, message: string, httpStatus = 409, details: Record<string, unknown> = {}): V2ApiError {
   return new V2ApiError({
     code,
     number: 10_004,
@@ -47,7 +60,7 @@ function apiError(code: string, message: string, httpStatus = 409): V2ApiError {
     message,
     traceId: 'trace-errand-1',
     retryable: false,
-    details: {},
+    details,
     envelope: true,
   })
 }
@@ -56,12 +69,13 @@ function errandOrder(overrides: Record<string, unknown> = {}): Record<string, un
   return {
     id: 'eo-1',
     serviceType: 'PICKUP_PACKAGE',
-    state: 'OPEN',
+    state: 'PAID',
     pickupLocation: '东门快递柜',
     dropoffLocation: '5 号楼',
     rewardAmountMinor: 500,
     currency: 'CNY',
     createdAt: '2026-09-19T08:00:00Z',
+    serverNow: '2026-09-19T08:00:00Z',
     ...overrides,
   }
 }
@@ -103,14 +117,29 @@ type ErrandVm = {
   riderGate: string
   riderGateReasons: string[]
   proofIdsByOrder: Record<string, string[]>
-  pickupFormOf: (orderId: string) => { code: string }
+  receiptFormOf: (orderId: string) => { code: string }
+  disputeFormOf: (orderId: string) => { category: string; description: string }
   publisherCanCancel: (order: Record<string, unknown>) => boolean
+  publisherCanDispute: (order: Record<string, unknown>) => boolean
+  disputeBlocked: (order: Record<string, unknown>) => boolean
+  disputeButtonLabel: (order: Record<string, unknown>) => string
+  autoCompletionCountdown: (order: Record<string, unknown>) => string
+  evidenceNoteOf: (order: Record<string, unknown>) => string
+  contactPhoneOf: (order: Record<string, unknown>) => string
+  copyContactPhone: (order: Record<string, unknown>) => void
+  locationReportDegraded: (order: Record<string, unknown>) => boolean
+  heartbeatRunning: (orderId: string) => boolean
+  reportHeartbeatOnce: (order: Record<string, unknown>) => Promise<void>
+  startLocationHeartbeat: (order: Record<string, unknown>) => void
+  stopAllHeartbeats: () => void
+  STATE_LABELS: Record<string, string>
   switchTab: (tab: string) => Promise<void>
   goRiderOnboarding: () => void
   handleAccept: (order: Record<string, unknown>) => Promise<void>
   handlePickup: (order: Record<string, unknown>) => Promise<void>
   handleDeliver: (order: Record<string, unknown>) => Promise<void>
-  handleComplete: (order: Record<string, unknown>) => Promise<void>
+  handleReceiptCode: (order: Record<string, unknown>) => Promise<void>
+  handleDispute: (order: Record<string, unknown>) => Promise<void>
   handleCancel: (order: Record<string, unknown>) => Promise<void>
   handleChooseProof: (order: Record<string, unknown>) => void
   uploadProofs: (order: Record<string, unknown>, filePaths: string[]) => Promise<void>
@@ -121,7 +150,9 @@ beforeEach(() => {
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
   taro.showModal.mockResolvedValue({ confirm: true })
+  taro.getLocation.mockResolvedValue({ latitude: 30.5, longitude: 114.4, accuracy: 20 })
   trade.listErrandOrders.mockResolvedValue(page([]))
+  trade.reportErrandLocation.mockResolvedValue({ status: 'ACTIVE', serverNow: '2026-09-19T08:00:01Z' })
 })
 
 describe('v2 跑腿订单页 · 列表模式', () => {
@@ -175,6 +206,185 @@ describe('v2 跑腿订单页 · 列表模式', () => {
   })
 })
 
+describe('v2 跑腿订单页 · V4 状态标签', () => {
+  it('11 值状态词表逐值渲染中文标签；COMPLETED_AUTO 必须是"系统自动完结"', async () => {
+    const stateCases: [string, string][] = [
+      ['UNPAID', '待支付'],
+      ['PAID', '待接单'],
+      ['ACCEPTED', '已接单'],
+      ['PICKED_UP', '已取件'],
+      ['DELIVERED_AWAITING_CONFIRMATION', '待确认收货'],
+      ['COMPLETED_MANUAL', '骑手完成'],
+      ['COMPLETED_AUTO', '系统自动完结'],
+      ['COMPLETED_ADMIN', '管理员完结'],
+      ['CANCELLED', '已取消'],
+      ['DISPUTED', '异议处理中'],
+      ['POST_COMPLETION_DISPUTE', '售后处理中'],
+    ]
+    trade.listErrandOrders.mockResolvedValue(page(
+      stateCases.map(([state], index) => errandOrder({ id: `eo-s${index}`, state })),
+    ))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    expect(vm.visibleOrders).toHaveLength(11)
+    const text = wrapper.text()
+    for (const [state, label] of stateCases) {
+      expect(vm.STATE_LABELS[state]).toBe(label)
+      expect(text).toContain(label)
+    }
+    // 三种完成态标签必须区分，不得都写成"已完成/骑手确认"
+    expect(text).toContain('骑手完成')
+    expect(text).toContain('系统自动完结')
+    expect(text).toContain('管理员完结')
+    expect(text).not.toContain('已完成')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · 自动完结倒计时（服务端时间基准）', () => {
+  it('倒计时 = autoCompleteDeadlineAt - serverNow，与设备本地时钟无关（serverNow 远早于本地时钟）', async () => {
+    // 本机真实时间已是 2026-09-29，fixture 的 serverNow/deadline 都停在 2026-09-19：
+    // 用本地时钟算 remaining 会归零，用服务端差值恒为 30 分钟。
+    const target = errandOrder({
+      state: 'DELIVERED_AWAITING_CONFIRMATION',
+      autoCompleteDeadlineAt: '2026-09-19T10:00:00Z',
+      serverNow: '2026-09-19T09:30:00Z',
+    })
+    trade.listErrandOrders.mockResolvedValue(page([target]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    expect(vm.autoCompletionCountdown(vm.visibleOrders[0] ?? {})).toBe('距离自动完结 30 分钟')
+    expect(wrapper.text()).toContain('距离自动完结 30 分钟')
+    wrapper.unmount()
+  })
+
+  it('DISPUTED 同样显示倒计时；非待确认态/缺服务端字段时不显示', async () => {
+    const disputed = errandOrder({
+      state: 'DISPUTED',
+      autoCompleteDeadlineAt: '2026-09-19T11:00:00Z',
+      serverNow: '2026-09-19T10:40:00Z',
+    })
+    const completed = errandOrder({ id: 'eo-c1', state: 'COMPLETED_AUTO', autoCompleteDeadlineAt: '2026-09-19T11:00:00Z' })
+    const noDeadline = errandOrder({ id: 'eo-c2', state: 'DELIVERED_AWAITING_CONFIRMATION' })
+    trade.listErrandOrders.mockResolvedValue(page([disputed, completed, noDeadline]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    const [first, second, third] = vm.visibleOrders
+    expect(vm.autoCompletionCountdown(first ?? {})).toBe('距离自动完结 20 分钟')
+    expect(vm.autoCompletionCountdown(second ?? {})).toBe('')
+    expect(vm.autoCompletionCountdown(third ?? {})).toBe('')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · 骑手接单（V4 定位同意）', () => {
+  async function mountRiderWithPaidOrder(orderId = 'eo-a1'): Promise<{ wrapper: VueWrapper<unknown>; vm: ErrandVm }> {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: orderId, state: 'PAID' })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+    return { wrapper, vm }
+  }
+
+  it('定位授权被拒 → 不发接单请求，卡片显示失败文案', async () => {
+    taro.getLocation.mockRejectedValue(new Error('getLocation:fail auth deny'))
+    const { wrapper, vm } = await mountRiderWithPaidOrder()
+    const target = vm.visibleOrders[0] ?? {}
+
+    await vm.handleAccept(target)
+    await flushPromises()
+    expect(trade.acceptErrandOrder).not.toHaveBeenCalled()
+    expect(vm.actionOk).toBe(false)
+    expect(vm.feedback).toBe('需要定位权限才能接单')
+    expect(wrapper.text()).toContain('需要定位权限才能接单')
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+
+  it('定位成功 → 组 ErrandAcceptRequest（同意版本 + 首点 + capturedAt）发请求，成功后才起定位心跳', async () => {
+    trade.acceptErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-a1', state: 'ACCEPTED' }))
+    const { wrapper, vm } = await mountRiderWithPaidOrder()
+    const target = vm.visibleOrders[0] ?? {}
+
+    await vm.handleAccept(target)
+    await flushPromises()
+    expect(trade.acceptErrandOrder).toHaveBeenCalledTimes(1)
+    expect(trade.acceptErrandOrder).toHaveBeenCalledWith(expect.objectContaining({
+      orderId: 'eo-a1',
+      consentVersion: 1,
+      consentTextVersion: 'rider-location-consent-v1',
+      latitude: 30.5,
+      longitude: 114.4,
+      accuracyMeters: 20,
+      capturedAt: expect.any(String),
+    }))
+    // 服务端受理后才上报（providerEventId 幂等键）
+    expect(trade.reportErrandLocation).toHaveBeenCalledWith(expect.objectContaining({
+      orderId: 'eo-a1',
+      latitude: 30.5,
+      longitude: 114.4,
+      providerEventId: expect.stringMatching(/^hb-eo-a1-/),
+      capturedAt: expect.any(String),
+    }))
+    expect(vm.heartbeatRunning('eo-a1')).toBe(true)
+    expect(vm.feedback).toBe('接单成功')
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+
+  it('接单成功后每 30 秒心跳上报一次', async () => {
+    trade.acceptErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-hb', state: 'ACCEPTED' }))
+    const { wrapper, vm } = await mountRiderWithPaidOrder('eo-hb')
+    const target = vm.visibleOrders[0] ?? {}
+
+    vi.useFakeTimers()
+    try {
+      const accepting = vm.handleAccept(target)
+      await vi.advanceTimersByTimeAsync(0)
+      await accepting
+      await vi.advanceTimersByTimeAsync(0)
+      const afterAccept = trade.reportErrandLocation.mock.calls.length
+      expect(afterAccept).toBeGreaterThanOrEqual(1)
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(trade.reportErrandLocation.mock.calls.length).toBeGreaterThan(afterAccept)
+    } finally {
+      vi.useRealTimers()
+      vm.stopAllHeartbeats()
+    }
+    wrapper.unmount()
+  })
+
+  it('心跳连续失败 3 次 → 卡片亮"定位上报异常"徽标；期间不发成功伪装', async () => {
+    const { wrapper, vm } = await mountRiderWithPaidOrder('eo-hb2')
+    const target = { ...(vm.visibleOrders[0] ?? {}), state: 'ACCEPTED' } as Record<string, unknown>
+    taro.getLocation.mockRejectedValue(new Error('network unavailable'))
+
+    vm.startLocationHeartbeat(target)
+    await flushPromises()
+    await vm.reportHeartbeatOnce(target)
+    await vm.reportHeartbeatOnce(target)
+    await flushPromises()
+    expect(vm.locationReportDegraded(target)).toBe(true)
+    expect(wrapper.text()).toContain('定位上报异常')
+    expect(trade.reportErrandLocation).not.toHaveBeenCalled()
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+
+  it('缺定位同意 422 → 专属文案', async () => {
+    trade.acceptErrandOrder.mockRejectedValue(apiError('ERRAND_LOCATION_CONSENT_REQUIRED', '接单前必须同意定位采集', 422))
+    const { wrapper, vm } = await mountRiderWithPaidOrder('eo-a2')
+    await vm.handleAccept(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.feedback).toBe('需要同意定位采集条款后才能接单')
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
+})
+
 describe('v2 跑腿订单页 · 接单广场', () => {
   it('未入驻（eligibility 404）→ 广场同样停在闸门卡片，不拉 OPEN 池', async () => {
     trade.getMyRiderEligibility.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '未找到骑手档案', 404))
@@ -194,7 +404,7 @@ describe('v2 跑腿订单页 · 接单广场', () => {
     wrapper.unmount()
   })
 
-  it('资格通过 → listOpenErrandOrders 拉本校 OPEN 池，广场单有"接单"按钮', async () => {
+  it('资格通过 → listOpenErrandOrders 拉本校 PAID 待接单池，广场单有"接单"按钮', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility())
     trade.listOpenErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-open-1' })]))
     const wrapper = await mountPage()
@@ -211,7 +421,7 @@ describe('v2 跑腿订单页 · 接单广场', () => {
     wrapper.unmount()
   })
 
-  it('广场接单成功 → 从广场移除 + 广场级反馈提示切到"我接的"', async () => {
+  it('广场接单成功 → 带 ErrandAcceptRequest 从广场移除 + 广场级反馈提示切到"我接的"', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility())
     trade.listOpenErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-open-2' })]))
     trade.acceptErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-open-2', state: 'ACCEPTED' }))
@@ -222,11 +432,16 @@ describe('v2 跑腿订单页 · 接单广场', () => {
 
     await vm.handleAccept(vm.visibleOrders[0] ?? {})
     await flushPromises()
-    expect(trade.acceptErrandOrder).toHaveBeenCalledWith('eo-open-2', expect.anything())
+    expect(trade.acceptErrandOrder).toHaveBeenCalledWith(expect.objectContaining({
+      orderId: 'eo-open-2',
+      consentVersion: 1,
+      consentTextVersion: 'rider-location-consent-v1',
+    }))
     expect(vm.openOrders).toHaveLength(0)
     expect(vm.squareFeedbackVisible).toBe(true)
     expect(vm.actionOk).toBe(true)
     expect(vm.feedback).toContain('我接的')
+    vm.stopAllHeartbeats()
     wrapper.unmount()
   })
 
@@ -249,60 +464,49 @@ describe('v2 跑腿订单页 · 接单广场', () => {
   })
 })
 
-describe('v2 跑腿订单页 · 动作', () => {
-  it('发布者取消需二次确认：取消弹窗不请求；确认后按契约 reason=PUBLISHER_CANCEL', async () => {
-    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ state: 'PAID' })]))
-    trade.cancelErrandOrder.mockResolvedValue(errandOrder({ state: 'CANCELLED' }))
-    const wrapper = await mountPage()
-    const vm = wrapper.vm as unknown as ErrandVm
-    expect(vm.publisherCanCancel(vm.visibleOrders[0] ?? {})).toBe(true)
-
-    taro.showModal.mockResolvedValue({ confirm: false })
-    await vm.handleCancel(vm.visibleOrders[0] ?? {})
-    expect(trade.cancelErrandOrder).not.toHaveBeenCalled()
-
-    taro.showModal.mockResolvedValue({ confirm: true })
-    await vm.handleCancel(vm.visibleOrders[0] ?? {})
-    await flushPromises()
-    expect(trade.cancelErrandOrder).toHaveBeenCalledWith('eo-1', { reason: 'PUBLISHER_CANCEL' }, expect.anything())
-    expect(vm.feedback).toBe('订单已取消')
-    wrapper.unmount()
-  })
-
-  it('骑手接单撞 ERRAND_ALREADY_TAKEN → 专属文案；取件缺取件码被拦截', async () => {
+describe('v2 跑腿订单页 · 骑手履约（阶段证据）', () => {
+  it('取件：无凭证也可提交（evidence 省略）；策略 422 → "请先上传取货凭证"；有凭证随请求提交', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility())
-    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-r1', state: 'OPEN' })]))
-    trade.acceptErrandOrder.mockRejectedValue(apiError('ERRAND_ALREADY_TAKEN', '冲突'))
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-p1', state: 'ACCEPTED' })]))
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-p1' })
+    trade.pickupErrandOrder
+      .mockRejectedValueOnce(apiError('ERRAND_EVIDENCE_POLICY_VIOLATED', '证据不符合订单策略要求', 422))
+      .mockResolvedValueOnce(errandOrder({ id: 'eo-p1', state: 'PICKED_UP' }))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ErrandVm
     await vm.switchTab('RIDER')
     await flushPromises()
-
     const target = vm.visibleOrders[0] ?? {}
-    await vm.handleAccept(target)
-    await flushPromises()
-    expect(vm.actionOk).toBe(false)
-    expect(vm.feedback).toBe('手慢了，该单已被其他骑手接走')
-    expect(vm.state).toBe('success')
 
-    await vm.handlePickup(target)
-    expect(trade.pickupErrandOrder).not.toHaveBeenCalled()
-
-    vm.pickupFormOf('eo-r1').code = '8899'
-    trade.pickupErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-r1', state: 'PICKED_UP' }))
+    // 无凭证直接取件：请求照发（必交与否由服务端策略裁决），422 给专属文案
     await vm.handlePickup(target)
     await flushPromises()
-    expect(trade.pickupErrandOrder).toHaveBeenCalledWith('eo-r1', { pickupCode: '8899' }, expect.anything())
+    expect(trade.pickupErrandOrder).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'eo-p1', mediaIds: [] }))
+    expect(vm.feedback).toBe('请先上传取货凭证')
+
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://pickup.jpg' }] })
+    })
+    vm.handleChooseProof(target)
+    await flushPromises()
+    expect(mediaApi.uploadMediaFile).toHaveBeenCalledWith({ filePath: 'tmp://pickup.jpg', purpose: 'ERRAND_PROOF' })
+
+    await vm.handlePickup(target)
+    await flushPromises()
+    expect(trade.pickupErrandOrder).toHaveBeenLastCalledWith(expect.objectContaining({ orderId: 'eo-p1', mediaIds: ['md-p1'] }))
+    expect(vm.feedback).toBe('取件成功')
     wrapper.unmount()
   })
 
-  it('送达凭证必须真实上传：chooseMedia → uploadMediaFile(ERRAND_PROOF) → proofMediaIds；未上传不许送达', async () => {
+  it('送达凭证必须真实上传：chooseMedia → uploadMediaFile(ERRAND_PROOF)；未上传不许送达', async () => {
     trade.getMyRiderEligibility.mockResolvedValue(eligibility())
     trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-r2', state: 'PICKED_UP' })]))
     mediaApi.uploadMediaFile
       .mockResolvedValueOnce({ id: 'md-1' })
       .mockResolvedValueOnce({ id: 'md-2' })
-    trade.deliverErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-r2', state: 'DELIVERED', proofMediaIds: ['md-1', 'md-2'] }))
+    trade.deliverErrandOrder.mockResolvedValue(
+      errandOrder({ id: 'eo-r2', state: 'DELIVERED_AWAITING_CONFIRMATION', autoCompleteDeadlineAt: '2026-09-19T12:00:00Z' }),
+    )
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ErrandVm
     await vm.switchTab('RIDER')
@@ -324,7 +528,7 @@ describe('v2 跑腿订单页 · 动作', () => {
 
     await vm.handleDeliver(target)
     await flushPromises()
-    expect(trade.deliverErrandOrder).toHaveBeenCalledWith('eo-r2', { proofMediaIds: ['md-1', 'md-2'] }, expect.anything())
+    expect(trade.deliverErrandOrder).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'eo-r2', mediaIds: ['md-1', 'md-2'] }))
     expect(vm.feedback).toBe('送达已登记')
     // 送达成功后本地凭证暂存清空，不会把旧凭证带进下一单
     expect(vm.proofIdsByOrder['eo-r2']).toBeUndefined()
@@ -350,34 +554,277 @@ describe('v2 跑腿订单页 · 动作', () => {
     expect(trade.deliverErrandOrder).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+
+  it('送达进入待确认后定位心跳立即停止（服务端 STOPPED，客户端同步 clear）', async () => {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-r4', state: 'PICKED_UP' })]))
+    mediaApi.uploadMediaFile.mockResolvedValue({ id: 'md-4' })
+    trade.deliverErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-r4', state: 'DELIVERED_AWAITING_CONFIRMATION' }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+    const target = vm.visibleOrders[0] ?? {}
+
+    vm.startLocationHeartbeat(target)
+    await flushPromises()
+    expect(vm.heartbeatRunning('eo-r4')).toBe(true)
+
+    taro.chooseMedia.mockImplementation(({ success }: { success: (result: { tempFiles: { tempFilePath: string }[] }) => void }) => {
+      success({ tempFiles: [{ tempFilePath: 'tmp://p4.jpg' }] })
+    })
+    vm.handleChooseProof(target)
+    await flushPromises()
+    await vm.handleDeliver(target)
+    await flushPromises()
+    expect(vm.heartbeatRunning('eo-r4')).toBe(false)
+    vm.stopAllHeartbeats()
+    wrapper.unmount()
+  })
 })
 
-describe('v2 跑腿订单页 · ?id= 详情兼容', () => {
-  it('订单定位：第一页未命中时按游标翻第二页，命中即 success；翻尽未命中 → empty', async () => {
+describe('v2 跑腿订单页 · 收货码完成（骑手）', () => {
+  async function mountAwaitingConfirmation(orderOverrides: Record<string, unknown> = {}): Promise<{ wrapper: VueWrapper<unknown>; vm: ErrandVm }> {
+    trade.getMyRiderEligibility.mockResolvedValue(eligibility())
+    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-rc', state: 'DELIVERED_AWAITING_CONFIRMATION', ...orderOverrides })]))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as ErrandVm
+    await vm.switchTab('RIDER')
+    await flushPromises()
+    return { wrapper, vm }
+  }
+
+  it('非四位输入不提交', async () => {
+    const { wrapper, vm } = await mountAwaitingConfirmation()
+    const target = vm.visibleOrders[0] ?? {}
+
+    vm.receiptFormOf('eo-rc').code = '12a'
+    await vm.handleReceiptCode(target)
+    expect(trade.submitErrandReceiptCode).not.toHaveBeenCalled()
+    expect(vm.feedback).toBe('请输入四位数字收货码')
+
+    vm.receiptFormOf('eo-rc').code = '12345'
+    await vm.handleReceiptCode(target)
+    expect(trade.submitErrandReceiptCode).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('422 ERRAND_RECEIPT_CODE_INVALID → 显示剩余次数（details 优先、message 兜底、统一文案兜底）', async () => {
+    const { wrapper, vm } = await mountAwaitingConfirmation()
+    const target = vm.visibleOrders[0] ?? {}
+
+    vm.receiptFormOf('eo-rc').code = '0000'
+    trade.submitErrandReceiptCode.mockRejectedValueOnce(
+      apiError('ERRAND_RECEIPT_CODE_INVALID', '收货码不正确', 422, { remainingAttempts: 2 }),
+    )
+    await vm.handleReceiptCode(target)
+    await flushPromises()
+    expect(trade.submitErrandReceiptCode).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'eo-rc', code: '0000' }))
+    expect(vm.feedback).toBe('收货码不正确，剩余 2 次')
+
+    trade.submitErrandReceiptCode.mockRejectedValueOnce(apiError('ERRAND_RECEIPT_CODE_INVALID', '收货码不正确，剩余 1 次', 422))
+    await vm.handleReceiptCode(target)
+    await flushPromises()
+    expect(vm.feedback).toBe('收货码不正确，剩余 1 次')
+
+    trade.submitErrandReceiptCode.mockRejectedValueOnce(apiError('ERRAND_RECEIPT_CODE_INVALID', '收货码不正确', 422))
+    await vm.handleReceiptCode(target)
+    await flushPromises()
+    expect(vm.feedback).toBe('收货码不正确，请核对后重试')
+    wrapper.unmount()
+  })
+
+  it('429 锁定 → "已锁定，请联系客服"', async () => {
+    const { wrapper, vm } = await mountAwaitingConfirmation()
+    vm.receiptFormOf('eo-rc').code = '1111'
+    trade.submitErrandReceiptCode.mockRejectedValue(apiError('ERRAND_RECEIPT_CODE_LOCKED', '收货码错误次数已达上限，已锁定', 429))
+    await vm.handleReceiptCode(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.feedback).toBe('收货码已锁定，请联系客服')
+    wrapper.unmount()
+  })
+
+  it('成功 → 订单刷新为骑手完成（COMPLETED_MANUAL）', async () => {
+    trade.submitErrandReceiptCode.mockResolvedValue(errandOrder({ id: 'eo-rc', state: 'COMPLETED_MANUAL' }))
+    const { wrapper, vm } = await mountAwaitingConfirmation()
+    vm.receiptFormOf('eo-rc').code = '8888'
+    await vm.handleReceiptCode(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.feedback).toBe('收货码核验成功，订单已完成')
+    expect(vm.visibleOrders[0]?.state).toBe('COMPLETED_MANUAL')
+    expect(wrapper.text()).toContain('骑手完成')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · 发布者：异议/售后 + 契约边界', () => {
+  async function mountPublisherWith(orders: Record<string, unknown>[]): Promise<{ wrapper: VueWrapper<unknown>; vm: ErrandVm }> {
+    trade.listErrandOrders.mockResolvedValue(page(orders))
+    const wrapper = await mountPage()
+    return { wrapper, vm: wrapper.vm as unknown as ErrandVm }
+  }
+
+  it('发布者无"完成订单"按钮、无 IM/聊天入口（V4 完成只走收货码/自动/管理员）', async () => {
+    const { wrapper, vm } = await mountPublisherWith([
+      errandOrder({ id: 'eo-x1', state: 'DELIVERED_AWAITING_CONFIRMATION' }),
+      errandOrder({ id: 'eo-x2', state: 'COMPLETED_MANUAL' }),
+      errandOrder({ id: 'eo-x3', state: 'COMPLETED_AUTO' }),
+    ])
+    expect(vm.showCards).toBe(true)
+    const text = wrapper.text()
+    expect(text).not.toContain('完成订单')
+    expect(text).not.toContain('聊天')
+    expect(text).not.toContain('发消息')
+    expect(text).not.toContain('联系对方')
+    const buttons = wrapper.findAll('button').map((button) => button.text())
+    expect(buttons.join('|')).not.toContain('完成订单')
+    wrapper.unmount()
+  })
+
+  it('异议幂等：disputeStatus=OPEN → 按钮禁用且 handleDispute 短路不发请求', async () => {
+    const { wrapper, vm } = await mountPublisherWith([
+      errandOrder({ id: 'eo-d1', state: 'DELIVERED_AWAITING_CONFIRMATION', disputeStatus: 'OPEN' }),
+    ])
+    const target = vm.visibleOrders[0] ?? {}
+    expect(vm.publisherCanDispute(target)).toBe(true)
+    expect(vm.disputeBlocked(target)).toBe(true)
+    const disputeButton = wrapper.find('.v2-errand__actions .v2-errand__ghost')
+    expect(disputeButton.exists()).toBe(true)
+    expect(disputeButton.attributes('disabled')).toBeDefined()
+
+    await vm.handleDispute(target)
+    expect(trade.openErrandDispute).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('待确认期提交异议：校验必填 → 成功后阻断自动完结', async () => {
+    trade.openErrandDispute.mockResolvedValue(errandOrder({ id: 'eo-d2', state: 'DISPUTED', disputeStatus: 'OPEN' }))
+    const { wrapper, vm } = await mountPublisherWith([
+      errandOrder({ id: 'eo-d2', state: 'DELIVERED_AWAITING_CONFIRMATION', disputeStatus: 'NONE' }),
+    ])
+    const target = vm.visibleOrders[0] ?? {}
+    expect(vm.disputeBlocked(target)).toBe(false)
+
+    await vm.handleDispute(target)
+    expect(trade.openErrandDispute).not.toHaveBeenCalled()
+    expect(vm.feedback).toBe('请填写异议类别和问题描述')
+
+    vm.disputeFormOf('eo-d2').category = '少件'
+    vm.disputeFormOf('eo-d2').description = '包裹内少了一件商品'
+    await vm.handleDispute(target)
+    await flushPromises()
+    expect(trade.openErrandDispute).toHaveBeenCalledWith(expect.objectContaining({
+      orderId: 'eo-d2',
+      category: '少件',
+      description: '包裹内少了一件商品',
+    }))
+    expect(vm.feedback).toBe('异议已提交，自动完结已暂停')
+    expect(vm.visibleOrders[0]?.state).toBe('DISPUTED')
+    expect(wrapper.text()).toContain('异议处理中')
+    wrapper.unmount()
+  })
+
+  it('完成态文案变"申请售后"，成功提示售后受理', async () => {
+    trade.openErrandDispute.mockResolvedValue(errandOrder({ id: 'eo-d3', state: 'POST_COMPLETION_DISPUTE', disputeStatus: 'OPEN' }))
+    const { wrapper, vm } = await mountPublisherWith([
+      errandOrder({ id: 'eo-d3', state: 'COMPLETED_MANUAL', disputeStatus: 'NONE' }),
+    ])
+    const target = vm.visibleOrders[0] ?? {}
+    expect(vm.disputeButtonLabel(target)).toBe('申请售后')
+    expect(wrapper.text()).toContain('申请售后')
+
+    vm.disputeFormOf('eo-d3').category = '损坏'
+    vm.disputeFormOf('eo-d3').description = '送达时商品已损坏'
+    await vm.handleDispute(target)
+    await flushPromises()
+    expect(trade.openErrandDispute).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'eo-d3', category: '损坏' }))
+    expect(vm.feedback).toBe('售后申请已提交，等待客服处理')
+    expect(vm.visibleOrders[0]?.state).toBe('POST_COMPLETION_DISPUTE')
+    expect(wrapper.text()).toContain('售后处理中')
+    wrapper.unmount()
+  })
+
+  it('已有打开异议时重复提交由服务端 409 兜底给专属文案', async () => {
+    trade.openErrandDispute.mockRejectedValue(apiError('ERRAND_DISPUTE_ALREADY_OPEN', '已有处理中的异议', 409))
+    const { wrapper, vm } = await mountPublisherWith([
+      errandOrder({ id: 'eo-d4', state: 'DELIVERED_AWAITING_CONFIRMATION', disputeStatus: 'NONE' }),
+    ])
+    vm.disputeFormOf('eo-d4').category = '超时'
+    vm.disputeFormOf('eo-d4').description = '超时 2 小时未送达'
+    await vm.handleDispute(vm.visibleOrders[0] ?? {})
+    await flushPromises()
+    expect(vm.feedback).toBe('已有处理中的异议，请等待客服裁决')
+    wrapper.unmount()
+  })
+
+  it('联系方式：契约未下发联系字段 → 显示"已隐藏（可联系客服）"；出现 contactPhone 才展示+可复制', async () => {
+    const { wrapper, vm } = await mountPublisherWith([
+      errandOrder({ id: 'eo-ct1', state: 'ACCEPTED', rider: { authorId: 'r-1', handle: '骑手小张', verification: 'VERIFIED' } }),
+      errandOrder({
+        id: 'eo-ct2',
+        state: 'ACCEPTED',
+        rider: { authorId: 'r-2', handle: '骑手小李', verification: 'VERIFIED', contactPhone: '13800001234' },
+      }),
+    ])
+    const text = wrapper.text()
+    expect(text).toContain('已隐藏（可联系客服）')
+    expect(text).toContain('13800001234')
+    expect(vm.contactPhoneOf(vm.visibleOrders[0] ?? {})).toBe('')
+    expect(vm.contactPhoneOf(vm.visibleOrders[1] ?? {})).toBe('13800001234')
+
+    vm.copyContactPhone(vm.visibleOrders[1] ?? {})
+    expect(taro.setClipboardData).toHaveBeenCalledWith({ data: '13800001234' })
+    // 隐藏态不给复制按钮（无码可复制，不做假成功）
+    vm.copyContactPhone(vm.visibleOrders[0] ?? {})
+    expect(taro.setClipboardData).toHaveBeenCalledTimes(1)
+    // 跑腿页面不引入任何 IM 入口
+    expect(text).not.toContain('聊天')
+    wrapper.unmount()
+  })
+
+  it('发布者取消需二次确认：取消弹窗不请求；确认后按契约 reason=PUBLISHER_CANCEL', async () => {
+    const { wrapper, vm } = await mountPublisherWith([errandOrder({ id: 'eo-cancel', state: 'PAID' })])
+    trade.cancelErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-cancel', state: 'CANCELLED' }))
+    const target = vm.visibleOrders[0] ?? {}
+    expect(vm.publisherCanCancel(target)).toBe(true)
+
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.handleCancel(target)
+    expect(trade.cancelErrandOrder).not.toHaveBeenCalled()
+
+    taro.showModal.mockResolvedValue({ confirm: true })
+    await vm.handleCancel(target)
+    await flushPromises()
+    expect(trade.cancelErrandOrder).toHaveBeenCalledWith('eo-cancel', { reason: 'PUBLISHER_CANCEL' })
+    expect(vm.feedback).toBe('订单已取消')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 跑腿订单页 · ?id= 详情（GET /errand/orders/{id}）', () => {
+  it('详情直读单订单接口：成功 → success；404 → empty', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'eo-2', role: 'PUBLISHER' } } })
-    trade.listErrandOrders
-      .mockResolvedValueOnce(page([errandOrder({ id: 'eo-other' })], { nextCursor: 'cur-2', hasMore: true }))
-      .mockResolvedValueOnce(page([errandOrder({ id: 'eo-2', state: 'ACCEPTED' })]))
+    trade.getErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-2', state: 'ACCEPTED' }))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ErrandVm
     expect(vm.state).toBe('success')
     expect(vm.view).toBe('detail')
     expect(vm.order?.id).toBe('eo-2')
     expect(vm.role).toBe('PUBLISHER')
-    expect(trade.listErrandOrders).toHaveBeenLastCalledWith({ role: 'PUBLISHER', limit: 50, cursor: 'cur-2' })
+    expect(trade.getErrandOrder).toHaveBeenCalledWith('eo-2')
     wrapper.unmount()
 
-    trade.listErrandOrders.mockReset()
-    trade.listErrandOrders.mockResolvedValue(page([errandOrder({ id: 'eo-other' })]))
+    trade.getErrandOrder.mockReset()
+    trade.getErrandOrder.mockRejectedValue(apiError('RESOURCE_NOT_FOUND', '订单不存在', 404))
     const notFound = await mountPage()
     expect((notFound.vm as unknown as ErrandVm).state).toBe('empty')
     notFound.unmount()
   })
 
-  it('骑手角色详情：接单成功 → 服务端状态回填', async () => {
+  it('骑手角色详情：接单成功 → 服务端状态回填 + 心跳启动', async () => {
     taro.getCurrentInstance.mockReturnValue({ router: { params: { id: 'eo-1', role: 'RIDER' } } })
-    trade.listErrandOrders.mockResolvedValue(page([errandOrder()]))
-    trade.acceptErrandOrder.mockResolvedValue(errandOrder({ state: 'ACCEPTED', rider: { authorId: 'r-1', handle: '骑手' } }))
+    trade.getErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-1', state: 'PAID' }))
+    trade.acceptErrandOrder.mockResolvedValue(errandOrder({ id: 'eo-1', state: 'ACCEPTED', rider: { authorId: 'r-1', handle: '骑手' } }))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as ErrandVm
     expect(vm.role).toBe('RIDER')
@@ -385,6 +832,8 @@ describe('v2 跑腿订单页 · ?id= 详情兼容', () => {
     await flushPromises()
     expect(vm.order?.state).toBe('ACCEPTED')
     expect(vm.feedback).toBe('接单成功')
+    expect(vm.heartbeatRunning('eo-1')).toBe(true)
+    vm.stopAllHeartbeats()
     wrapper.unmount()
   })
 })

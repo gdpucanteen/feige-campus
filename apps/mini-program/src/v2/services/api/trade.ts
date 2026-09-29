@@ -18,23 +18,28 @@ export type RiderEligibility = Schemas['RiderEligibility']
 
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
+  myListings: '/api/v2/secondhand/listings/mine',
   listing: (id: string) => `/api/v2/secondhand/listings/${id}`,
+  listingRemove: (id: string) => `/api/v2/secondhand/listings/${id}/remove`,
   secondhandOrders: '/api/v2/secondhand/orders',
   secondhandOrder: (id: string) => `/api/v2/secondhand/orders/${id}`,
   ship: (id: string) => `/api/v2/secondhand/orders/${id}/ship`,
   confirm: (id: string) => `/api/v2/secondhand/orders/${id}/confirm`,
   orderRefund: (id: string) => `/api/v2/secondhand/orders/${id}/refund`,
   orderComplete: (id: string) => `/api/v2/secondhand/orders/${id}/complete`,
+  orderCancel: (id: string) => `/api/v2/secondhand/orders/${id}/cancel`,
   secondhandOrderPay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   arbitration: (id: string) => `/api/v2/secondhand/orders/${id}/arbitration`,
   pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   errandOrders: '/api/v2/errand/orders',
-  openErrandOrders: '/api/v2/errand/orders/open',
+  errandOrder: (id: string) => `/api/v2/errand/orders/${id}`,
   errandOpenOrders: '/api/v2/errand/orders/open',
   errandAccept: (id: string) => `/api/v2/errand/orders/${id}/accept`,
+  errandLocation: (id: string) => `/api/v2/errand/orders/${id}/location`,
   errandPickup: (id: string) => `/api/v2/errand/orders/${id}/pickup`,
   errandDeliver: (id: string) => `/api/v2/errand/orders/${id}/deliver`,
-  errandComplete: (id: string) => `/api/v2/errand/orders/${id}/complete`,
+  errandReceiptCode: (id: string) => `/api/v2/errand/orders/${id}/receipt-code`,
+  errandDispute: (id: string) => `/api/v2/errand/orders/${id}/dispute`,
   errandCancel: (id: string) => `/api/v2/errand/orders/${id}/cancel`,
   riderProfile: '/api/v2/errand/riders/me',
   riderEligibility: '/api/v2/errand/riders/me/eligibility',
@@ -71,6 +76,23 @@ export function getListing(listingId: string, options?: RequestOptions): Promise
   return apiClient.get<SecondhandListing>(TRADE_PATHS.listing(listingId), undefined, options)
 }
 
+/**
+ * 我发布的商品（GET /secondhand/listings/mine）：卖家身份取自 token，含 REMOVED/SOLD 终态——
+ * 卖家管理在售与追溯历史需要全量，不是只有 ON_SALE 的浏览口径。
+ */
+export function listMyListings(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<SecondhandListing>> {
+  return apiClient.page<SecondhandListing>(TRADE_PATHS.myListings, query as QueryParams)
+}
+
+/**
+ * 卖家下架自己的商品（POST /secondhand/listings/{id}/remove）：终态不可复活，
+ * 重复下架服务端 409；Idempotency-Key 必填且不允许静默重试换新 key。
+ */
+export function removeSecondhandListing(listingId: string, options?: RequestOptions): Promise<SecondhandListing> {
+  return apiClient.post<SecondhandListing>(TRADE_PATHS.listingRemove(listingId), undefined,
+    { skipRetry: true, ...options })
+}
+
 export function createSecondhandOrder(body: Schemas['SecondhandOrderCreateRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
   // 下单是资金相关写操作：不允许静默重试换新 key，失败即反馈给用户
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.secondhandOrders, body, { skipRetry: true, ...options })
@@ -105,11 +127,19 @@ export function completeSecondhandOrder(orderId: string, options?: RequestOption
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.orderComplete(orderId), undefined, options)
 }
 
+/**
+ * 买家取消未支付订单（POST /secondhand/orders/{id}/cancel）：仅限本人 + 未支付，
+ * 取消即关闭并立即释放库存预占；已支付订单服务端 409（退出路径是退款），不产生退款工单。
+ */
+export function cancelSecondhandOrder(orderId: string, options?: RequestOptions): Promise<SecondhandOrder> {
+  return apiClient.post<SecondhandOrder>(TRADE_PATHS.orderCancel(orderId), undefined, options)
+}
+
 export function openSecondhandArbitration(orderId: string, body: Schemas['ArbitrationRequest'], options?: RequestOptions): Promise<SecondhandOrder> {
   return apiClient.post<SecondhandOrder>(TRADE_PATHS.arbitration(orderId), body, options)
 }
 
-// ---------- 跑腿 ----------
+// ---------- 跑腿（V4 履约契约） ----------
 
 export function errandOrdersPager(query: { cursor?: string; limit?: number; role?: 'PUBLISHER' | 'RIDER'; state?: Schemas['ErrandOrderState'] } = {}): CursorPager<ErrandOrder> {
   return apiClient.pager<ErrandOrder>(TRADE_PATHS.errandOrders, query as QueryParams)
@@ -120,8 +150,9 @@ export function listErrandOrders(query: { cursor?: string; limit?: number; role?
 }
 
 /**
- * 骑手接单广场（GET /errand/orders/open）：本校 state=OPEN（已支付且尚无骑手）的待接单池，
+ * 骑手接单广场（GET /errand/orders/open）：本校 state=PAID（已支付且尚无骑手）的待接单池，
  * 游标分页，items 复用 ErrandOrder 视图；任何登录用户可读，接单资格在 accept 时裁决。
+ * 视图不含收件人联系字段（订单聚合未落 contactPhone 事实）。
  */
 export function listOpenErrandOrders(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<ErrandOrder>> {
   return apiClient.page<ErrandOrder>(TRADE_PATHS.errandOpenOrders, query as QueryParams)
@@ -131,25 +162,119 @@ export function openErrandOrdersPager(query: { cursor?: string; limit?: number }
   return apiClient.pager<ErrandOrder>(TRADE_PATHS.errandOpenOrders, query as QueryParams)
 }
 
-/** 抢单：并发下单由服务端 CAS 裁决，客户端只按同一幂等键重试可重试错误。 */
-export function acceptErrandOrder(orderId: string, options?: RequestOptions): Promise<ErrandOrder> {
-  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandAccept(orderId), undefined, options)
+/** 单订单聚合视图（GET /errand/orders/{id}）：参与方与管理员可读，非参与方 403、不存在 404。 */
+export function getErrandOrder(orderId: string, options?: RequestOptions): Promise<ErrandOrder> {
+  return apiClient.get<ErrandOrder>(TRADE_PATHS.errandOrder(orderId), undefined, options)
 }
 
-export function pickupErrandOrder(orderId: string, body: Schemas['ErrandPickupRequest'], options?: RequestOptions): Promise<ErrandOrder> {
-  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandPickup(orderId), body, options)
+export type ErrandAcceptInput = {
+  orderId: string
+  consentVersion: number
+  consentTextVersion: string
+  latitude: number
+  longitude: number
+  accuracyMeters: number
+  capturedAt: string
 }
 
-export function deliverErrandOrder(orderId: string, body: Schemas['ErrandDeliverRequest'], options?: RequestOptions): Promise<ErrandOrder> {
-  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandDeliver(orderId), body, options)
+/**
+ * 骑手接单（POST /errand/orders/{id}/accept）：V4 起必须随请求携带定位同意
+ * （consentVersion + consentTextVersion，同意事实与接单同事务落库）与首个有效定位点，
+ * 缺 body / 缺同意 422（ERRAND_LOCATION_CONSENT_REQUIRED、ERRAND_LOCATION_FIRST_POINT_REQUIRED）。
+ * 并发抢单由服务端 CAS 裁决 409（ERRAND_ALREADY_TAKEN）；不允许静默重试换新 key。
+ */
+export function acceptErrandOrder(payload: ErrandAcceptInput, options?: RequestOptions): Promise<ErrandOrder> {
+  const { orderId, ...body } = payload
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandAccept(orderId), body satisfies Schemas['ErrandAcceptRequest'],
+    { skipRetry: true, ...options })
 }
 
-export function completeErrandOrder(orderId: string, options?: RequestOptions): Promise<ErrandOrder> {
-  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandComplete(orderId), undefined, options)
+export type ErrandLocationReportInput = {
+  orderId: string
+  latitude: number
+  longitude: number
+  accuracyMeters: number
+  capturedAt: string
+  providerEventId: string
+  networkUnavailable?: boolean
 }
 
+/**
+ * 履约期定位上报（POST /errand/orders/{id}/location）：providerEventId 是请求体幂等键，
+ * 同一事件重放返回当前轨迹、不追加第二个点；响应如实携带轨迹状态（含异常值，不得静默吞掉）。
+ */
+export function reportErrandLocation(payload: ErrandLocationReportInput, options?: RequestOptions): Promise<Schemas['ErrandLocationReportResponse']> {
+  const { orderId, ...body } = payload
+  return apiClient.post<Schemas['ErrandLocationReportResponse']>(TRADE_PATHS.errandLocation(orderId),
+    body satisfies Schemas['ErrandLocationReportRequest'], { skipRetry: true, ...options })
+}
+
+export type ErrandStageEvidenceInput = {
+  orderId: string
+  mediaIds: string[]
+  capturedAt?: string
+  note?: string
+}
+
+/** 取货/送达共用的阶段证据快照：mediaIds 为空数组时整体省略 evidence 字段（策略 OPTIONAL 才允许成功）。 */
+function errandStageEvidenceBody(payload: Omit<ErrandStageEvidenceInput, 'orderId'>): Schemas['ErrandStageEvidenceRequest'] {
+  const { mediaIds, capturedAt, note } = payload
+  return {
+    ...(mediaIds.length > 0 ? { evidence: { mediaIds, ...(capturedAt ? { capturedAt } : {}) } } : {}),
+    ...(note ? { note } : {}),
+  }
+}
+
+/**
+ * 骑手取货（POST /errand/orders/{id}/pickup）：V4 起不再提交 pickupCode，改提交统一阶段证据快照；
+ * 证据是否必交由订单快照策略裁决（REQUIRED 缺证据 422 ERRAND_EVIDENCE_POLICY_VIOLATED）。
+ */
+export function pickupErrandOrder(payload: ErrandStageEvidenceInput, options?: RequestOptions): Promise<ErrandOrder> {
+  const { orderId, ...rest } = payload
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandPickup(orderId), errandStageEvidenceBody(rest),
+    { skipRetry: true, ...options })
+}
+
+/**
+ * 骑手送达（POST /errand/orders/{id}/deliver）：送达成功订单进入 DELIVERED_AWAITING_CONFIRMATION
+ * （生成收货码、停止实时定位采集、计算自动完结截止 autoCompleteDeadlineAt）。
+ */
+export function deliverErrandOrder(payload: ErrandStageEvidenceInput, options?: RequestOptions): Promise<ErrandOrder> {
+  const { orderId, ...rest } = payload
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandDeliver(orderId), errandStageEvidenceBody(rest),
+    { skipRetry: true, ...options })
+}
+
+export type ErrandReceiptCodeInput = { orderId: string; code: string }
+
+/**
+ * 骑手提交四位收货码（POST /errand/orders/{id}/receipt-code）：V4 起取代已删除的 /complete，
+ * 成功即 COMPLETED_MANUAL。码值正确性只在服务端裁决：错误 422（ERRAND_RECEIPT_CODE_INVALID）、
+ * 连续失败锁定 429（ERRAND_RECEIPT_CODE_LOCKED），客户端不做任何本地码校验放行。
+ */
+export function submitErrandReceiptCode(payload: ErrandReceiptCodeInput, options?: RequestOptions): Promise<ErrandOrder> {
+  const { orderId, code } = payload
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandReceiptCode(orderId), { code } satisfies Schemas['ErrandReceiptCodeRequest'],
+    { skipRetry: true, ...options })
+}
+
+export type ErrandDisputeInput = { orderId: string; category: string; description: string }
+
+/**
+ * 用户异议（POST /errand/orders/{id}/dispute）：待确认期提交 → DISPUTED（阻断自动完结）；
+ * 完成态提交 → POST_COMPLETION_DISPUTE（售后期争议，不改写完成事实）。已有打开异议 409。
+ */
+export function openErrandDispute(payload: ErrandDisputeInput, options?: RequestOptions): Promise<ErrandOrder> {
+  const { orderId, ...body } = payload
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandDispute(orderId), body satisfies Schemas['ErrandDisputeRequest'],
+    { skipRetry: true, ...options })
+}
+
+/**
+ * 取消跑腿订单（POST /errand/orders/{id}/cancel）：已取货后取消需走退款链路，由服务端裁决。
+ */
 export function cancelErrandOrder(orderId: string, body: Schemas['OrderCancelRequest'], options?: RequestOptions): Promise<ErrandOrder> {
-  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandCancel(orderId), body, options)
+  return apiClient.post<ErrandOrder>(TRADE_PATHS.errandCancel(orderId), body, { skipRetry: true, ...options })
 }
 
 export function getMyRiderProfile(options?: RequestOptions): Promise<RiderProfile> {

@@ -32,10 +32,25 @@
           <text class="v2-errand__meta">服务：{{ SERVICE_LABELS[item.serviceType ?? ''] ?? '跑腿' }} · 悬赏：{{ formatMoney(item.rewardAmountMinor, item.currency) }}</text>
           <text v-if="item.pickupLocation" class="v2-errand__meta">取件：{{ item.pickupLocation }}</text>
           <text v-if="item.dropoffLocation" class="v2-errand__meta">送件：{{ item.dropoffLocation }}</text>
-          <text v-if="item.pickupCode" class="v2-errand__meta">取件码：{{ item.pickupCode }}（仅双方可见）</text>
+
+          <!-- 自动完结倒计时：只按服务端 autoCompleteDeadlineAt - serverNow 推导，不用本机时钟 -->
+          <text v-if="autoCompletionCountdown(item)" class="v2-errand__countdown">{{ autoCompletionCountdown(item) }}</text>
+
           <text class="v2-errand__meta">创建时间：{{ formatDateTime(item.createdAt) }}</text>
 
-          <!-- 发布者：未完成前可取消（二次确认；原因按契约枚举固定为发布者取消） -->
+          <!-- 履约证据占位：本轮视图无证据明细字段，只如实给查看入口提示，不做假明细 -->
+          <text v-if="evidenceNoteOf(item)" class="v2-errand__meta">{{ evidenceNoteOf(item) }}</text>
+
+          <!-- 对方联系方式：契约未下发联系字段时如实显示已隐藏，绝不伪装成可见 -->
+          <view class="v2-errand__contact">
+            <text class="v2-errand__meta">联系方式：{{ contactPhoneOf(item) || '已隐藏（可联系客服）' }}</text>
+            <button v-if="contactPhoneOf(item)" class="v2-errand__option-btn v2-errand__option-btn--inline" @tap="copyContactPhone(item)">复制</button>
+          </view>
+
+          <!-- 定位上报连续失败徽标：如实透出，不静默吞掉 -->
+          <text v-if="locationReportDegraded(item)" class="v2-errand__error">定位上报异常</text>
+
+          <!-- 发布者：未接单前可取消（二次确认；原因按契约枚举固定为发布者取消） -->
           <button
             v-if="roleFor() === 'PUBLISHER' && publisherCanCancel(item)"
             class="v2-errand__ghost"
@@ -43,30 +58,36 @@
             @tap="handleCancel(item)"
           >{{ pendingOrderId === item.id ? '处理中…' : '取消订单' }}</button>
 
-          <!-- 骑手：OPEN 才是可接单态（接单广场 / 我接的都一样；并发抢单由服务端 CAS 裁决） -->
+          <!-- 骑手：PAID 才是可接单态（接单广场 / 我接的都一样；并发抢单由服务端 CAS 裁决） -->
           <button
-            v-if="(roleFor() === 'RIDER' || activeTab === 'OPEN') && item.state === 'OPEN'"
+            v-if="(roleFor() === 'RIDER' || activeTab === 'OPEN') && item.state === 'PAID'"
             class="v2-errand__primary"
             :disabled="pendingOrderId !== ''"
             @tap="handleAccept(item)"
           >{{ pendingOrderId === item.id ? '处理中…' : '接单' }}</button>
 
-          <!-- 骑手：ACCEPTED → 取件（取件码必填） -->
+          <!-- 骑手：ACCEPTED → 取件（阶段证据随动作提交，必交与否由订单快照策略在服务端裁决） -->
           <view v-if="roleFor() === 'RIDER' && item.state === 'ACCEPTED'" class="v2-errand__actions">
-            <input v-model="pickupFormOf(item.id).code" class="v2-errand__input" placeholder="取件码" />
-            <button class="v2-errand__primary" :disabled="pendingOrderId !== '' || !pickupFormOf(item.id).code.trim()" @tap="handlePickup(item)">
+            <view class="v2-errand__proofs">
+              <text v-for="path in proofPreviewsByOrder[item.id] ?? []" :key="path" class="v2-errand__proof">已选凭证：{{ path.split('/').pop() }}</text>
+              <text class="v2-errand__meta">取货凭证按订单策略要求上传（若为必填，未上传将无法取件）</text>
+            </view>
+            <button class="v2-errand__option-btn" :disabled="proofUploadingOrderId === item.id" @tap="handleChooseProof(item)">
+              {{ proofUploadingOrderId === item.id ? '上传中…' : '拍照/选图上传取货凭证' }}
+            </button>
+            <button class="v2-errand__primary" :disabled="pendingOrderId !== ''" @tap="handlePickup(item)">
               {{ pendingOrderId === item.id ? '处理中…' : '确认取件' }}
             </button>
           </view>
 
-          <!-- 骑手：PICKED_UP → 送达（凭证必须真实上传，拒绝手填 mediaId） -->
+          <!-- 骑手：PICKED_UP → 送达（送达凭证必须真实上传，拒绝手填 mediaId） -->
           <view v-if="roleFor() === 'RIDER' && item.state === 'PICKED_UP'" class="v2-errand__actions">
             <view class="v2-errand__proofs">
               <text v-for="path in proofPreviewsByOrder[item.id] ?? []" :key="path" class="v2-errand__proof">已选凭证：{{ path.split('/').pop() }}</text>
               <text v-if="(proofIdsByOrder[item.id] ?? []).length === 0" class="v2-errand__meta">至少上传 1 张送达凭证</text>
             </view>
             <button class="v2-errand__option-btn" :disabled="proofUploadingOrderId === item.id" @tap="handleChooseProof(item)">
-              {{ proofUploadingOrderId === item.id ? '上传中…' : '拍照/选图上传凭证' }}
+              {{ proofUploadingOrderId === item.id ? '上传中…' : '拍照/选图上传送达凭证' }}
             </button>
             <button
               class="v2-errand__primary"
@@ -75,13 +96,32 @@
             >{{ pendingOrderId === item.id ? '处理中…' : '确认送达' }}</button>
           </view>
 
-          <!-- 骑手：DELIVERED → 完成 -->
-          <button
-            v-if="roleFor() === 'RIDER' && item.state === 'DELIVERED'"
-            class="v2-errand__primary"
-            :disabled="pendingOrderId !== ''"
-            @tap="handleComplete(item)"
-          >{{ pendingOrderId === item.id ? '处理中…' : '完成订单' }}</button>
+          <!-- 骑手：待确认 → 提交四位收货码完成（码值只在服务端裁决，无任何本地绕过入口） -->
+          <view v-if="roleFor() === 'RIDER' && item.state === 'DELIVERED_AWAITING_CONFIRMATION'" class="v2-errand__actions">
+            <text class="v2-errand__meta">向发布者索取四位收货码，核验成功订单即完成</text>
+            <input
+              v-model="receiptFormOf(item.id).code"
+              class="v2-errand__input"
+              type="number"
+              :maxlength="4"
+              placeholder="四位数字收货码"
+            />
+            <button class="v2-errand__primary" :disabled="pendingOrderId !== ''" @tap="handleReceiptCode(item)">
+              {{ pendingOrderId === item.id ? '处理中…' : '提交收货码' }}
+            </button>
+          </view>
+
+          <!-- 发布者：待确认期异议 / 完成态售后申请（disputeStatus=OPEN 时幂等禁用） -->
+          <view v-if="roleFor() === 'PUBLISHER' && publisherCanDispute(item)" class="v2-errand__actions">
+            <text class="v2-errand__meta">{{ afterSaleMode(item) ? '对本次服务有异议？可申请售后，由客服介入处理' : '提交异议将暂停自动完结，等待客服处理' }}</text>
+            <input v-model="disputeFormOf(item.id).category" class="v2-errand__input" placeholder="异议类别（如：少件/损坏/超时）" />
+            <input v-model="disputeFormOf(item.id).description" class="v2-errand__input" placeholder="异议描述（请写明事实经过）" />
+            <button
+              class="v2-errand__ghost"
+              :disabled="pendingOrderId !== '' || disputeBlocked(item)"
+              @tap="handleDispute(item)"
+            >{{ disputeBlocked(item) ? '异议处理中' : disputeButtonLabel(item) }}</button>
+          </view>
 
           <text v-if="feedbackOrderId === item.id" :class="actionOk ? 'v2-errand__ok' : 'v2-errand__error'">{{ feedback }}</text>
         </view>
@@ -105,19 +145,27 @@
 
 <script setup lang="ts">
 /**
- * V2 平行实现：跑腿订单（我发布的/我接的/接单广场 + 订单动作）。
+ * V2 平行实现：跑腿订单（我发布的/我接的/接单广场 + 订单动作），履约 V4 契约。
  * 契约约束：
  *  - 没有"发布跑腿订单"端点：列表展示我发布/我接的单，不做发布入口；
- *  - 接单广场 = GET /errand/orders/open（本校 OPEN 待接单池，游标分页，items 复用 ErrandOrder）：
+ *  - 接单广场 = GET /errand/orders/open（本校 state=PAID 待接单池，游标分页，items 复用 ErrandOrder）：
  *    任何登录用户可读，但本页复用骑手 tab 的资格闸门（未入驻先去入驻）；
  *  - 骑手 tab 先查骑手资格（/errand/riders/me/eligibility），未入驻/未通过时如实给出去入驻入口；
- *  - 送达凭证 proofMediaIds 必须来自真实上传（chooseMedia → /media 直传 → complete），不接受手填 mediaId；
- *  - 角色与动作可操作性全部来自服务端返回的订单状态（state），客户端不做本地裁决；
- *  - 抢单并发由服务端 CAS 裁决，ERRAND_ALREADY_TAKEN 等稳定码有专门文案；广场接单成功后
- *    把该单从广场移除并提示切到"我接的"查看。
+ *  - V4 接单必须随请求携带定位同意 + 首个定位点（Taro.getLocation gcj02），拒绝授权就不发请求，
+ *    如实给失败卡片；服务端 422（ERRAND_LOCATION_*）有对应文案；
+ *  - 履约期（ACCEPTED/PICKED_UP）每 30 秒上报一次定位（providerEventId 幂等），失败静默重试，
+ *    连续失败 3 次亮"定位上报异常"徽标；进入待确认/终态立即停止，onHide/onUnload 全量清理；
+ *  - 取货/送达走统一阶段证据快照（chooseMedia → /media 直传 → ErrandStageEvidenceRequest），
+ *    必交与否由订单快照策略在服务端裁决（422 ERRAND_EVIDENCE_POLICY_VIOLATED 有文案）；
+ *  - 完成只能走收货码（POST /receipt-code，服务端裁决）：错误 422 显示剩余次数、锁定 429 引导客服，
+ *    没有任何本地绕过码的按钮；V3 的发布者"完成订单"入口已随契约删除；
+ *  - 自动完结倒计时只用服务端 autoCompleteDeadlineAt - serverNow 推导并每分钟刷新，
+ *    不用本机时钟决定任何可操作性；三种完成态标签区分显示；
+ *  - 异议（/dispute）：待确认期阻断自动完结，完成态变"申请售后"；disputeStatus=OPEN 幂等禁用；
+ *  - 角色与动作可操作性全部来自服务端返回的订单状态（state），客户端不做本地裁决。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
-import Taro from '@tarojs/taro'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import Taro, { useDidHide, useUnload } from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -125,12 +173,15 @@ import {
   TRADE_PATHS,
   acceptErrandOrder,
   cancelErrandOrder,
-  completeErrandOrder,
   deliverErrandOrder,
+  getErrandOrder,
   getMyRiderEligibility,
   listErrandOrders,
   listOpenErrandOrders,
+  openErrandDispute,
   pickupErrandOrder,
+  reportErrandLocation,
+  submitErrandReceiptCode,
 } from '../../services/api/trade'
 import type { ErrandOrder, RiderEligibility } from '../../services/api/trade'
 import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../shared/page-utils'
@@ -140,6 +191,12 @@ type OrderCancelInput = components['schemas']['OrderCancelRequest']
 const PAGE_LIMIT = 20
 const RIDER_ONBOARDING_URL = '/v2/pages/rider-onboarding/index'
 const PROOF_MAX_COUNT = 3
+const LOCATION_REPORT_INTERVAL_MS = 30_000
+const LOCATION_MAX_CONSECUTIVE_FAILURES = 3
+const RECEIPT_CODE_PATTERN = /^\d{4}$/
+/** V4 定位采集同意事实：版本号随租户配置走，客户端按当前约定版本上送（服务端校验）。 */
+const RIDER_LOCATION_CONSENT_VERSION = 1
+const RIDER_LOCATION_CONSENT_TEXT_VERSION = 'rider-location-consent-v1'
 
 const TABS = [
   { key: 'PUBLISHER', label: '我发布的' },
@@ -148,16 +205,19 @@ const TABS = [
 ] as const
 type TabKey = (typeof TABS)[number]['key']
 
+/** ErrandOrderState V4 词表（11 值），逐值对应服务端状态，客户端不做派生折叠。 */
 const STATE_LABELS: Record<string, string> = {
-  CREATED: '已创建',
-  AWAITING_PAYMENT: '待支付',
-  PAID: '已支付',
-  OPEN: '待接单',
+  UNPAID: '待支付',
+  PAID: '待接单',
   ACCEPTED: '已接单',
   PICKED_UP: '已取件',
-  DELIVERED: '已送达',
-  COMPLETED: '已完成',
+  DELIVERED_AWAITING_CONFIRMATION: '待确认收货',
+  COMPLETED_MANUAL: '骑手完成',
+  COMPLETED_AUTO: '系统自动完结',
+  COMPLETED_ADMIN: '管理员完结',
   CANCELLED: '已取消',
+  DISPUTED: '异议处理中',
+  POST_COMPLETION_DISPUTE: '售后处理中',
 }
 
 const SERVICE_LABELS: Record<string, string> = {
@@ -167,6 +227,15 @@ const SERVICE_LABELS: Record<string, string> = {
   QUEUE: '排队代办',
   OTHER: '其他跑腿',
 }
+
+const PUBLISHER_CANCELLABLE_STATES = ['UNPAID', 'PAID']
+const AWAITING_CONFIRMATION_STATES = ['DELIVERED_AWAITING_CONFIRMATION', 'DISPUTED']
+const AFTER_SALE_STATES = ['COMPLETED_MANUAL', 'COMPLETED_AUTO', 'COMPLETED_ADMIN', 'POST_COMPLETION_DISPUTE']
+const DISPUTE_ELIGIBLE_STATES = [...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STATES]
+/** 已产生履约证据事实的状态（取货之后）：证据墙占位只在这些态展示。 */
+const EVIDENCE_FACT_STATES = ['PICKED_UP', ...AWAITING_CONFIRMATION_STATES, ...AFTER_SALE_STATES]
+/** 履约期（定位持续上报）状态；离开即停。 */
+const FULFILLING_STATES = ['ACCEPTED', 'PICKED_UP']
 
 const state = ref<PagePhase>('success')
 const errorText = ref('')
@@ -191,16 +260,23 @@ const moreError = ref('')
 const riderGate = ref<'unknown' | 'ok' | 'not-onboarded' | 'ineligible'>('unknown')
 const riderGateReasons = ref<string[]>([])
 
-// 详情模式（?id=）：契约没有单个跑腿订单 GET，按 id 从列表游标翻页定位
+// 详情模式（?id=）：GET /errand/orders/{id} 单订单聚合视图
 const order = ref<ErrandOrder | null>(null)
 
-/** 每张 ACCEPTED 卡独立的取件码表单：共享单例会在多张卡之间互相串写输入。
- *  返回响应式对象（而非原语）以支持模板内 `v-model="pickupFormOf(id).code"`。 */
-const pickupForms = reactive<Record<string, { code: string }>>({})
-function pickupFormOf(orderId: string): { code: string } {
-  if (!pickupForms[orderId]) pickupForms[orderId] = { code: '' }
-  return pickupForms[orderId]
+/** 每张卡独立的收货码表单：共享单例会在多张卡之间互相串写输入。 */
+const receiptForms = reactive<Record<string, { code: string }>>({})
+function receiptFormOf(orderId: string): { code: string } {
+  if (!receiptForms[orderId]) receiptForms[orderId] = { code: '' }
+  return receiptForms[orderId]
 }
+
+/** 每张卡独立的异议表单（类别 + 描述，对应 ErrandDisputeRequest）。 */
+const disputeForms = reactive<Record<string, { category: string; description: string }>>({})
+function disputeFormOf(orderId: string): { category: string; description: string } {
+  if (!disputeForms[orderId]) disputeForms[orderId] = { category: '', description: '' }
+  return disputeForms[orderId]
+}
+
 const proofIdsByOrder = ref<Record<string, string[]>>({})
 const proofPreviewsByOrder = ref<Record<string, string[]>>({})
 const proofUploadingOrderId = ref('')
@@ -252,9 +328,93 @@ function roleFor(): 'PUBLISHER' | 'RIDER' {
   return activeTab.value === 'PUBLISHER' ? 'PUBLISHER' : 'RIDER'
 }
 
-/** 服务端状态裁决：终态与骑手已接单后发布者不可取消。 */
+/** 服务端状态裁决：骑手接单前（UNPAID/PAID）发布者可取消，已取货后走退款链路由服务端裁决。 */
 function publisherCanCancel(target: ErrandOrder): boolean {
-  return ['CREATED', 'AWAITING_PAYMENT', 'PAID', 'OPEN'].includes(target.state)
+  return PUBLISHER_CANCELLABLE_STATES.includes(target.state)
+}
+
+/** 异议入口：待确认期（阻断自动完结）与完成态（售后期争议）。 */
+function publisherCanDispute(target: ErrandOrder): boolean {
+  return DISPUTE_ELIGIBLE_STATES.includes(target.state)
+}
+
+/** 已有打开的异议时按钮幂等禁用（重复提交由服务端 409 兜底）。 */
+function disputeBlocked(target: ErrandOrder): boolean {
+  return target.disputeStatus === 'OPEN'
+}
+
+/** 完成态的异议入口文案变"申请售后"。 */
+function disputeButtonLabel(target: ErrandOrder): string {
+  return afterSaleMode(target) ? '申请售后' : '提交异议'
+}
+
+function afterSaleMode(target: ErrandOrder): boolean {
+  return AFTER_SALE_STATES.includes(target.state)
+}
+
+/**
+ * 自动完结倒计时：只用服务端 autoCompleteDeadlineAt - serverNow 的差值推导，
+ * minuteTick 只是本地显示刷新（每分钟 +1），不参与时间基准，绝不用设备时钟判断。
+ */
+const minuteTick = ref(0)
+let minuteTimer: ReturnType<typeof setInterval> | null = null
+function startMinuteTick(): void {
+  if (minuteTimer) return
+  minuteTimer = setInterval(() => {
+    minuteTick.value += 1
+  }, 60_000)
+}
+function stopMinuteTick(): void {
+  if (minuteTimer) {
+    clearInterval(minuteTimer)
+    minuteTimer = null
+  }
+}
+
+function autoCompletionCountdown(target: ErrandOrder): string {
+  if (!AWAITING_CONFIRMATION_STATES.includes(target.state)) return ''
+  if (!target.autoCompleteDeadlineAt || !target.serverNow) return ''
+  const deadlineMs = new Date(target.autoCompleteDeadlineAt).getTime()
+  const serverNowMs = new Date(target.serverNow).getTime()
+  if (Number.isNaN(deadlineMs) || Number.isNaN(serverNowMs)) return ''
+  const remainingMs = Math.max(0, deadlineMs - serverNowMs - minuteTick.value * 60_000)
+  const remainingMinutes = Math.floor(remainingMs / 60_000)
+  if (remainingMinutes <= 0) return '距离自动完结不足 1 分钟'
+  const days = Math.floor(remainingMinutes / 1440)
+  const hours = Math.floor((remainingMinutes % 1440) / 60)
+  const minutes = remainingMinutes % 60
+  const parts: string[] = []
+  if (days > 0) parts.push(`${days} 天`)
+  if (hours > 0) parts.push(`${hours} 小时`)
+  if (minutes > 0 || parts.length === 0) parts.push(`${minutes} 分钟`)
+  return `距离自动完结 ${parts.join(' ')}`
+}
+
+/**
+ * 履约证据墙：本轮视图未下发证据明细字段，占位提示"证据可查看"，
+ * 不渲染任何假照片/假明细；照片明细查看端点上线前不给假成功。
+ */
+function evidenceNoteOf(target: ErrandOrder): string {
+  return EVIDENCE_FACT_STATES.includes(target.state)
+    ? '履约证据：证据可查看（照片明细暂不支持在线查看，如需核验请联系客服）'
+    : ''
+}
+
+/**
+ * 对方联系方式：契约 ErrandOrder 视图当前不含联系字段，快照里出现 contactPhone 才展示 + 复制；
+ * 没有就如实显示"已隐藏（可联系客服）"。跑腿页面不提供任何 IM/聊天入口。
+ */
+type ContactSnapshot = Record<string, unknown> | undefined
+function contactPhoneOf(target: ErrandOrder): string {
+  const counterpart: ContactSnapshot = roleFor() === 'RIDER' ? target.publisher : target.rider
+  const phone = counterpart?.contactPhone
+  return typeof phone === 'string' && phone.trim() !== '' ? phone : ''
+}
+
+function copyContactPhone(target: ErrandOrder): void {
+  const phone = contactPhoneOf(target)
+  if (!phone) return
+  void Taro.setClipboardData({ data: phone })
 }
 
 function setCardFeedback(orderId: string, ok: boolean, text: string): void {
@@ -333,7 +493,7 @@ async function loadOrders(roleFilter: 'PUBLISHER' | 'RIDER', nextCursor?: string
   }
 }
 
-/** 接单广场：本校 OPEN 待接单池（游标分页同款装载逻辑）。 */
+/** 接单广场：本校 PAID 待接单池（游标分页同款装载逻辑）。 */
 async function loadOpenOrders(nextCursor?: string): Promise<void> {
   const generation = ++listGeneration
   if (!nextCursor) {
@@ -369,22 +529,6 @@ function loadMore(): Promise<void> {
   })
 }
 
-/**
- * 契约没有"单个跑腿订单 GET"端点：详情按 id 从"我的订单"列表（role 过滤 + 游标翻页）定位，
- * 不发明契约外路径。
- */
-async function locateOrder(id: string): Promise<ErrandOrder | null> {
-  let pageCursor: string | null = null
-  for (let page = 0; page < 5; page += 1) {
-    const result = await listErrandOrders({ role: role.value, limit: 50, ...(pageCursor ? { cursor: pageCursor } : {}) })
-    const hit = result.items.find((item) => item.id === id)
-    if (hit) return hit
-    if (!result.hasMore || !result.nextCursor) return null
-    pageCursor = result.nextCursor
-  }
-  return null
-}
-
 async function loadExisting(): Promise<void> {
   if (!orderIdParam.value) {
     state.value = 'empty'
@@ -395,11 +539,16 @@ async function loadExisting(): Promise<void> {
   role.value = roleParam.value
   view.value = 'detail'
   try {
-    order.value = await locateOrder(orderIdParam.value)
-    state.value = order.value ? 'success' : 'empty'
+    order.value = await getErrandOrder(orderIdParam.value)
+    state.value = 'success'
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '订单加载失败')
-    state.value = 'error'
+    if (cause instanceof V2ApiError && cause.httpStatus === 404) {
+      order.value = null
+      state.value = 'empty'
+    } else {
+      errorText.value = errorTextOf(cause, '订单加载失败')
+      state.value = 'error'
+    }
   }
 }
 
@@ -437,17 +586,27 @@ async function runAction(
   action: () => Promise<ErrandOrder>,
   okText: string,
   fallbackError: string,
-): Promise<void> {
-  if (pendingOrderId.value !== '') return
+  errorTexts: Record<string, string> = {},
+  describeError?: (cause: V2ApiError) => string | undefined,
+): Promise<ErrandOrder | null> {
+  if (pendingOrderId.value) return null
   pendingOrderId.value = target.id
   try {
     const updated = await action()
     replaceOrder(updated)
+    // 状态离开履约期（进入待确认/终态）立即停掉该单的定位上报
+    syncHeartbeatWithState(updated)
     // 广场里接单成功：该单已不属于 OPEN 池，从广场移除并给广场级反馈
     if (squareMode.value) removeFromSquare(target.id)
     setCardFeedback(squareMode.value ? SQUARE_FEEDBACK_KEY : target.id, true, okText)
+    return updated
   } catch (cause) {
-    if (cause instanceof V2ApiError && cause.code === 'ERRAND_ALREADY_TAKEN') {
+    const described = cause instanceof V2ApiError ? describeError?.(cause) : undefined
+    if (described) {
+      setCardFeedback(target.id, false, described)
+    } else if (cause instanceof V2ApiError && errorTexts[cause.code]) {
+      setCardFeedback(target.id, false, errorTexts[cause.code])
+    } else if (cause instanceof V2ApiError && cause.code === 'ERRAND_ALREADY_TAKEN') {
       setCardFeedback(target.id, false, '手慢了，该单已被其他骑手接走')
     } else if (cause instanceof V2ApiError && cause.code === 'TRADE_STATE_TRANSITION_DENIED') {
       setCardFeedback(target.id, false, '订单状态已变化，请刷新后查看最新状态')
@@ -456,6 +615,7 @@ async function runAction(
     } else {
       setCardFeedback(target.id, false, errorTextOf(cause, fallbackError))
     }
+    return null
   } finally {
     pendingOrderId.value = ''
   }
@@ -465,36 +625,156 @@ function removeFromSquare(orderId: string): void {
   openOrders.value = openOrders.value.filter((item) => item.id !== orderId)
 }
 
-/** 广场接单成功文案明确指向"我接的"；?id= 详情与"我接的"里的接单维持原文案。 */
-function handleAccept(target: ErrandOrder): Promise<void> {
-  return runAction(
+/**
+ * 接单 = 定位授权 + ErrandAcceptRequest（同意事实 + 首点）。
+ * 授权被拒/定位无效是硬门槛：就地给失败卡片，绝不发无定位的接单请求（服务端 422）。
+ */
+async function handleAccept(target: ErrandOrder): Promise<void> {
+  if (pendingOrderId.value) return
+  pendingOrderId.value = target.id
+  let fix: { latitude?: number; longitude?: number; accuracy?: number }
+  try {
+    fix = await Taro.getLocation({ type: 'gcj02' })
+  } catch {
+    pendingOrderId.value = ''
+    setCardFeedback(target.id, false, '需要定位权限才能接单')
+    return
+  }
+  if (typeof fix.latitude !== 'number' || typeof fix.longitude !== 'number') {
+    pendingOrderId.value = ''
+    setCardFeedback(target.id, false, '定位无效，请检查定位服务后重试')
+    return
+  }
+  // 定位授权窗口结束，pendingOrderId 交还 runAction 管理（同步交接，无并发缝隙）
+  pendingOrderId.value = ''
+  const accepted = await runAction(
     target,
-    () => acceptErrandOrder(target.id, { skipRetry: true }),
+    () => acceptErrandOrder({
+      orderId: target.id,
+      consentVersion: RIDER_LOCATION_CONSENT_VERSION,
+      consentTextVersion: RIDER_LOCATION_CONSENT_TEXT_VERSION,
+      latitude: fix.latitude as number,
+      longitude: fix.longitude as number,
+      accuracyMeters: typeof fix.accuracy === 'number' && Number.isFinite(fix.accuracy) ? fix.accuracy : 0,
+      capturedAt: new Date().toISOString(),
+    }),
     squareMode.value ? '接单成功，请切换到"我接的"查看进度' : '接单成功',
     '接单失败，请稍后重试',
+    {
+      ERRAND_LOCATION_CONSENT_REQUIRED: '需要同意定位采集条款后才能接单',
+      ERRAND_LOCATION_FIRST_POINT_REQUIRED: '接单必须携带有效定位，请开启定位后重试',
+      ERRAND_LOCATION_REJECTED: '定位被服务端拒绝（精度或时间偏差超限），请检查后重试',
+    },
   )
+  // 服务端成功受理后才启动履约期定位上报
+  if (accepted && accepted.state === 'ACCEPTED') startLocationHeartbeat(accepted)
 }
 
+/** 取件：阶段证据随动作提交（无凭证也可提交，必交与否由服务端策略裁决）。 */
 function handlePickup(target: ErrandOrder): Promise<void> {
-  const form = pickupFormOf(target.id)
-  if (!form.code.trim()) return Promise.resolve()
   return runAction(
     target,
-    () => pickupErrandOrder(target.id, { pickupCode: form.code.trim() }, { skipRetry: true }),
+    async () => {
+      const updated = await pickupErrandOrder({ orderId: target.id, mediaIds: proofIdsByOrder.value[target.id] ?? [] })
+      clearProofsOf(target.id)
+      return updated
+    },
     '取件成功',
-    '取件失败，请核对取件码',
-  )
+    '取件失败，请稍后重试',
+    { ERRAND_EVIDENCE_POLICY_VIOLATED: '请先上传取货凭证' },
+  ).then(() => undefined)
 }
 
-function handleComplete(target: ErrandOrder): Promise<void> {
-  return runAction(target, () => completeErrandOrder(target.id, { skipRetry: true }), '订单已完成', '完成失败，请稍后重试')
+/** 送达：送达照片按 REQUIRED 策略必填，缺照片先本地拦截，服务端 422 同口径兜底。 */
+function handleDeliver(target: ErrandOrder): Promise<void> {
+  const proofMediaIds = proofIdsByOrder.value[target.id] ?? []
+  if (proofMediaIds.length === 0) {
+    setCardFeedback(target.id, false, '请先上传送达凭证')
+    return Promise.resolve()
+  }
+  return runAction(
+    target,
+    async () => {
+      const updated = await deliverErrandOrder({ orderId: target.id, mediaIds: proofMediaIds })
+      // 送达后清掉本地暂存，防止把旧凭证重复提交给下一单
+      clearProofsOf(target.id)
+      return updated
+    },
+    '送达已登记',
+    '送达登记失败，请稍后重试',
+    { ERRAND_EVIDENCE_POLICY_VIOLATED: '请先上传送达凭证' },
+  ).then(() => undefined)
+}
+
+function clearProofsOf(orderId: string): void {
+  const ids = { ...proofIdsByOrder.value }
+  const previews = { ...proofPreviewsByOrder.value }
+  delete ids[orderId]
+  delete previews[orderId]
+  proofIdsByOrder.value = ids
+  proofPreviewsByOrder.value = previews
+}
+
+/** 收货码完成（POST /receipt-code）：四位数字才提交，码值正确性只在服务端裁决。 */
+function handleReceiptCode(target: ErrandOrder): Promise<void> {
+  const code = receiptFormOf(target.id).code.trim()
+  if (!RECEIPT_CODE_PATTERN.test(code)) {
+    setCardFeedback(target.id, false, '请输入四位数字收货码')
+    return Promise.resolve()
+  }
+  return runAction(
+    target,
+    () => submitErrandReceiptCode({ orderId: target.id, code }),
+    '收货码核验成功，订单已完成',
+    '收货码核验失败，请稍后重试',
+    {
+      ERRAND_RECEIPT_CODE_LOCKED: '收货码已锁定，请联系客服',
+      ERRAND_RECEIPT_CODE_NOT_CONFIGURED: '该订单没有可核验的收货码，请联系客服',
+    },
+    describeReceiptCodeInvalid,
+  ).then(() => undefined)
+}
+
+/** 422 ERRAND_RECEIPT_CODE_INVALID：优先取服务端 details/文案里的剩余次数，取不到给统一文案。 */
+function describeReceiptCodeInvalid(cause: V2ApiError): string | undefined {
+  if (cause.code !== 'ERRAND_RECEIPT_CODE_INVALID') return undefined
+  const remaining = cause.details['remainingAttempts'] ?? cause.details['remainingCount']
+  if (typeof remaining === 'number' && Number.isFinite(remaining) && remaining >= 0) {
+    return `收货码不正确，剩余 ${Math.trunc(remaining)} 次`
+  }
+  const match = /剩余\s*(\d+)\s*次/.exec(cause.message ?? '')
+  if (match) return `收货码不正确，剩余 ${match[1]} 次`
+  return '收货码不正确，请核对后重试'
+}
+
+/** 异议/售后申请：幂等（disputeStatus=OPEN 时按钮已禁用，重复提交由服务端 409 兜底）。 */
+function handleDispute(target: ErrandOrder): Promise<void> {
+  if (disputeBlocked(target)) return Promise.resolve()
+  const form = disputeFormOf(target.id)
+  const category = form.category.trim()
+  const description = form.description.trim()
+  if (!category || !description) {
+    setCardFeedback(target.id, false, '请填写异议类别和问题描述')
+    return Promise.resolve()
+  }
+  const afterSale = afterSaleMode(target)
+  return runAction(
+    target,
+    () => openErrandDispute({ orderId: target.id, category, description }),
+    afterSale ? '售后申请已提交，等待客服处理' : '异议已提交，自动完结已暂停',
+    '异议提交失败，请稍后重试',
+    {
+      ERRAND_DISPUTE_ALREADY_OPEN: '已有处理中的异议，请等待客服裁决',
+      ERRAND_POST_SALE_WINDOW_CLOSED: '售后期已结束，无法再申请售后',
+    },
+  ).then(() => undefined)
 }
 
 async function handleCancel(target: ErrandOrder): Promise<void> {
   const confirmed = await Taro.showModal({ title: '取消订单', content: '取消后悬赏金额将按平台规则退回，确定取消吗？' })
   if (!confirmed.confirm) return
   const body: OrderCancelInput = { reason: 'PUBLISHER_CANCEL' }
-  await runAction(target, () => cancelErrandOrder(target.id, body, { skipRetry: true }), '订单已取消', '取消失败，请稍后重试')
+  await runAction(target, () => cancelErrandOrder(target.id, body), '订单已取消', '取消失败，请稍后重试')
 }
 
 // ---------- 送达凭证（真实上传） ----------
@@ -532,7 +812,7 @@ async function uploadProofs(target: ErrandOrder, filePaths: string[]): Promise<v
       ...proofPreviewsByOrder.value,
       [target.id]: [...(proofPreviewsByOrder.value[target.id] ?? []), ...previews],
     }
-    setCardFeedback(target.id, true, '凭证已上传，请确认送达')
+    setCardFeedback(target.id, true, '凭证已上传')
   } catch (cause) {
     setCardFeedback(target.id, false, errorTextOf(cause, '凭证上传失败，请重试'))
   } finally {
@@ -540,29 +820,88 @@ async function uploadProofs(target: ErrandOrder, filePaths: string[]): Promise<v
   }
 }
 
-function handleDeliver(target: ErrandOrder): Promise<void> {
-  const proofMediaIds = proofIdsByOrder.value[target.id] ?? []
-  if (proofMediaIds.length === 0) {
-    setCardFeedback(target.id, false, '请先上传送达凭证')
-    return Promise.resolve()
-  }
-  return runAction(
-    target,
-    async () => {
-      const updated = await deliverErrandOrder(target.id, { proofMediaIds }, { skipRetry: true })
-      // 送达后清掉本地暂存，防止把旧凭证重复提交给下一单
-      const ids = { ...proofIdsByOrder.value }
-      const previews = { ...proofPreviewsByOrder.value }
-      delete ids[target.id]
-      delete previews[target.id]
-      proofIdsByOrder.value = ids
-      proofPreviewsByOrder.value = previews
-      return updated
-    },
-    '送达已登记',
-    '送达登记失败，请稍后重试',
-  )
+// ---------- 履约期定位上报（30 秒心跳） ----------
+
+const heartbeatTimers = new Map<string, ReturnType<typeof setInterval>>()
+const heartbeatFailures = ref<Record<string, number>>({})
+
+function heartbeatRunning(orderId: string): boolean {
+  return heartbeatTimers.has(orderId)
 }
+
+/** 连续失败达到阈值：卡片亮"定位上报异常"徽标，上报继续重试、不静默吞掉。 */
+function locationReportDegraded(target: ErrandOrder): boolean {
+  return (heartbeatFailures.value[target.id] ?? 0) >= LOCATION_MAX_CONSECUTIVE_FAILURES
+}
+
+function startLocationHeartbeat(target: ErrandOrder): void {
+  stopLocationHeartbeat(target.id)
+  heartbeatFailures.value = { ...heartbeatFailures.value, [target.id]: 0 }
+  heartbeatTimers.set(target.id, setInterval(() => {
+    void reportHeartbeatOnce(target)
+  }, LOCATION_REPORT_INTERVAL_MS))
+  // 立即先报一点，之后按 30 秒节拍续报
+  void reportHeartbeatOnce(target)
+}
+
+function stopLocationHeartbeat(orderId: string): void {
+  const timer = heartbeatTimers.get(orderId)
+  if (timer) {
+    clearInterval(timer)
+    heartbeatTimers.delete(orderId)
+  }
+}
+
+function stopAllHeartbeats(): void {
+  for (const orderId of [...heartbeatTimers.keys()]) stopLocationHeartbeat(orderId)
+}
+
+function heartbeatEligible(target: ErrandOrder): boolean {
+  return roleFor() === 'RIDER' && FULFILLING_STATES.includes(target.state)
+}
+
+/** 动作成功回填订单后同步心跳：进入待确认/终态立即 clear。 */
+function syncHeartbeatWithState(target: ErrandOrder): void {
+  if (!heartbeatEligible(target)) stopLocationHeartbeat(target.id)
+}
+
+/** 单次上报：失败静默（下次 tick 再试），providerEventId 用 hb-{orderId}-{ts} 幂等。 */
+async function reportHeartbeatOnce(target: ErrandOrder): Promise<void> {
+  if (!heartbeatTimers.has(target.id)) return
+  try {
+    const fix = await Taro.getLocation({ type: 'gcj02' })
+    if (!heartbeatTimers.has(target.id)) return
+    await reportErrandLocation({
+      orderId: target.id,
+      latitude: typeof fix.latitude === 'number' ? fix.latitude : 0,
+      longitude: typeof fix.longitude === 'number' ? fix.longitude : 0,
+      accuracyMeters: typeof fix.accuracy === 'number' && Number.isFinite(fix.accuracy) ? fix.accuracy : 0,
+      capturedAt: new Date().toISOString(),
+      providerEventId: `hb-${target.id}-${Date.now()}`,
+    })
+    heartbeatFailures.value = { ...heartbeatFailures.value, [target.id]: 0 }
+  } catch {
+    const next = (heartbeatFailures.value[target.id] ?? 0) + 1
+    heartbeatFailures.value = { ...heartbeatFailures.value, [target.id]: next }
+  }
+}
+
+// ---------- 生命周期清理 ----------
+
+useDidHide(() => {
+  // 页面隐藏立即停上报，后台不再采集定位
+  stopAllHeartbeats()
+})
+
+useUnload(() => {
+  stopAllHeartbeats()
+  stopMinuteTick()
+})
+
+onUnmounted(() => {
+  stopAllHeartbeats()
+  stopMinuteTick()
+})
 
 defineExpose({
   state,
@@ -590,13 +929,30 @@ defineExpose({
   cursor,
   more,
   moreError,
-  pickupFormOf,
+  receiptFormOf,
+  disputeFormOf,
   proofIdsByOrder,
   proofPreviewsByOrder,
   pendingOrderId,
   orderIdParam,
+  minuteTick,
+  heartbeatFailures,
   STATE_LABELS,
   publisherCanCancel,
+  publisherCanDispute,
+  disputeBlocked,
+  disputeButtonLabel,
+  afterSaleMode,
+  autoCompletionCountdown,
+  evidenceNoteOf,
+  contactPhoneOf,
+  copyContactPhone,
+  locationReportDegraded,
+  heartbeatRunning,
+  reportHeartbeatOnce,
+  startLocationHeartbeat,
+  stopLocationHeartbeat,
+  stopAllHeartbeats,
   roleFor,
   load,
   loadExisting,
@@ -609,7 +965,8 @@ defineExpose({
   handleAccept,
   handlePickup,
   handleDeliver,
-  handleComplete,
+  handleReceiptCode,
+  handleDispute,
   handleCancel,
   handleChooseProof,
   uploadProofs,
@@ -617,6 +974,7 @@ defineExpose({
 })
 
 onMounted(() => {
+  startMinuteTick()
   void load()
 })
 </script>
@@ -642,7 +1000,9 @@ onMounted(() => {
   }
   &__section { font-size: 32rpx; font-weight: 700; color: #1f2329; }
   &__state { font-size: 36rpx; font-weight: 700; color: #1f2329; }
+  &__countdown { font-size: 28rpx; font-weight: 600; color: #d97706; }
   &__meta { font-size: 26rpx; color: #646a73; }
+  &__contact { display: flex; align-items: center; gap: 16rpx; }
   &__input {
     height: 80rpx; padding: 0 24rpx;
     border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
@@ -654,6 +1014,7 @@ onMounted(() => {
     height: 76rpx; line-height: 76rpx; background: #fff; color: #4f46e5;
     border: 2rpx solid #4f46e5; border-radius: 12rpx; font-size: 28rpx;
     &[disabled] { opacity: 0.5; }
+    &--inline { height: 56rpx; line-height: 56rpx; padding: 0 24rpx; font-size: 24rpx; }
   }
   &__primary {
     height: 84rpx; line-height: 84rpx; background: #4f46e5; color: #fff;
@@ -663,6 +1024,7 @@ onMounted(() => {
   &__ghost {
     height: 84rpx; line-height: 84rpx; background: #fff; color: #d03050;
     border: 2rpx solid #d03050; border-radius: 12rpx; font-size: 30rpx;
+    &[disabled] { opacity: 0.5; }
   }
   &__empty { text-align: center; color: #8f959e; font-size: 26rpx; padding: 48rpx 0; background: #fff; border-radius: 16rpx; }
   &__more { padding: 24rpx 0; text-align: center; color: #8f959e; font-size: 24rpx;
