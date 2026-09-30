@@ -45,3 +45,25 @@
 - 佐证：路由表含全部页面（含 v2/pages/lowcode/index）；tabBar 渲染正常说明 app 引导成功
 - 待办：H5 启动/路由链排查（Taro 4.2 browser 模式深链挂载），修复后低代码页面的
   H5 视觉验证即可恢复（weapp 端不受影响——无浏览器路由概念）
+
+## H5 深链缺陷根因诊断（更新：非深链特有，H5 全部页面挂载失效）
+
+- 决定性证据（dist 注入探针，生产同款 nginx 下）：
+  1. `/` 启动路径同样失败——**H5 下任何页面（含 feed）都无法完成挂载**，非深链特有
+  2. 挂载序列：插件 runtime `mount(component,id,cb)` = `createVue3Page` 包裹 → 根实例
+     `$forceUpdate()` + `$nextTick(cb)` → cb 内 `getElementById('/v2/pages/lowcode/index?stamp=AA')`
+     → **found: false**（探针实测），一个 `taro-view-core` 已创建但从未插入 DOM
+  3. Vue `errorHandler`/`console.error` 零输出，crash buffer 空——组件 setup 未抛错，
+     是 **slot 内容没有随根 $forceUpdate 重渲染**
+- 根因判定（高置信）：Taro 4.2.1 的 plugin-framework-vue3 挂载流依赖
+  「根 $forceUpdate → app.vue `<slot/>` 重渲染 → 页面容器出现 → $nextTick 回调查元素」，
+  而 Vue 3.5 对 slot 内容做了稳定化/缓存优化（3.4→3.5 破坏性变更类），
+  子级不再随根实例 forceUpdate 重渲染 → 容器永不出现。tabBar 在 slot 之外，故独存。
+- 修复路径（需网络/依赖变更，本沙箱不可行）：
+  a) apps/mini-program vue 钉到 3.4.x（store 中仅有 3.5.40，需联网拉取），或
+  b) 升级 @tarojs/* 至适配 Vue 3.5 的版本，或
+  c) 向 Taro 上游反馈 vue3 runtime 的 $forceUpdate+$nextTick 挂载流在 3.5 下的失效
+- 复现环境：一次性 nginx 容器（生产同款 mini-h5.conf）+ `pnpm build:h5` 产物；
+  纯静态伺服亦复现（非伺服器差异）；dev:h5 因 webpack-dev-server 5 不兼容
+  （`https` 选项更名 `server`，Taro 4.2 runner 内部默认值）与 prebundle 缓存损坏
+  两个独立存量问题无法使用——一并登记
