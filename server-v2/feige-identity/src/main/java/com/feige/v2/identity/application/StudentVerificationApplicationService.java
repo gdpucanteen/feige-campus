@@ -472,9 +472,11 @@ public class StudentVerificationApplicationService {
                 after.schoolId(), previous, after.status(), time.now(), currentPolicy.policyVersion());
         events.publish(envelopes.create(EventKind.STUDENT_VERIFICATION_CHANGED, after.verificationId().value(),
                 after.schoolId(), traceId, payload));
-        // 复用 ACCESS_POLICY_CHANGED 广播：下游缓存 key 含 viewerVerificationClass 且只监听这一事件，
-        // 单个读者认证状态变化必须触发按学校前缀的失效，policyVersion 保持原值即为"策略未变、读者类别已变"。
-        publishPolicyChange(currentPolicy, after.accountId(), traceId);
+        // 刻意<b>不</b>重发 ACCESS_POLICY_CHANGED（论坛审查 2026-10-01 P1-N2）：单个读者的认证
+        // 变化曾经以"policyVersion 保持原值"复用全校广播，而消费侧按 policyVersion-1 推导旧版本，
+        // 会驱动整校搜索重算 + 作废全校分享令牌，缓存失效还打在与现网 key 不同的版本代数上（空转）。
+        // 读者可见性由缓存 key 自身的 viewerVerificationClass 维度 + 5 分钟 TTL 收敛；
+        // 校级策略真变更（changePolicy）仍按原口径全校广播。
     }
 
     private void publishPolicyChange(SchoolAccessPolicy currentPolicy, PublicId changedBy, String traceId) {

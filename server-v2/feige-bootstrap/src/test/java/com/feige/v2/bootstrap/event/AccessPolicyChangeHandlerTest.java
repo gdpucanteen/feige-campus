@@ -75,7 +75,7 @@ class AccessPolicyChangeHandlerTest {
     }
 
     @Test
-    @DisplayName("MAX_PAGES 兜底：异常不收敛时截断并带 truncated 标记，不无限循环")
+    @DisplayName("MAX_PAGES 兜底：抛可重试异常交还 Inbox 重投续跑（收敛标记保证重投真实推进），不无限循环")
     void truncatesRunawayPaging() {
         AccessPolicyChangeHandler bounded = new AccessPolicyChangeHandler(contents, 1);
         // 首页游标是 null：nullable 才能同时匹配 null 首页与 "next" 后续页（anyString() 不匹配 null）
@@ -83,10 +83,11 @@ class AccessPolicyChangeHandlerTest {
                         org.mockito.ArgumentMatchers.nullable(String.class), eq(1)))
                 .thenReturn(new PolicyChange(7L, 1L, 2L, 1, List.of(PublicId.random()), "next", true, 0));
 
-        String summary = bounded.onAccessPolicyChanged(envelope(Map.of(
-                "schoolId", 7L, "policyVersion", 2L)));
-
-        assertThat(summary).contains("truncated");
+        assertThatThrownBy(() -> bounded.onAccessPolicyChanged(envelope(Map.of(
+                "schoolId", 7L, "policyVersion", 2L))))
+                .as("截断必须可重试（IllegalStateException 走 Inbox RETRY），此前是无人消费的 :truncated 回执")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("MAX_PAGES");
         verify(contents, org.mockito.Mockito.times(AccessPolicyChangeHandler.MAX_PAGES))
                 .handleAccessPolicyChange(anyLong(), anyLong(), anyLong(),
                         org.mockito.ArgumentMatchers.nullable(String.class), eq(1));

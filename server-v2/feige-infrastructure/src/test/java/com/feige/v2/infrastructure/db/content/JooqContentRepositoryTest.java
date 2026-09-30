@@ -282,13 +282,20 @@ class JooqContentRepositoryTest {
     }
 
     @Test
-    @DisplayName("stale 策略重算分页：谓词 policy_version < ? 且按 id 倒序游标化")
+    @DisplayName("stale 策略重算分页：脏集合收敛在镜像侧（镜像版本落后才入选），按 id 倒序游标化")
     void stalePolicyVersionPredicate() {
         db.enqueueRows(ROW, publishedRow(world, 7L, 3L));
 
         CursorPage<Content> page = repository.listStalePolicyVersion(TENANT, 6L, null, 5);
 
-        assertThat(db.wherePartAt(0)).contains("`tenant_id` = ?").contains("`policy_version` < ?");
+        // 论坛 P1-N3：content.policy_version 是不回写的可见性快照，不能当脏谓词（脏集合永不缩小）；
+        // 镜像行重算即改写自身版本，按"镜像版本落后"挑选才能收敛。
+        // 主语句在 at(0)——hydrate 的媒体补查会追加后续语句，last() 不是它
+        String sql = db.at(0).normalised();
+        assertThat(sql).contains("from `content`");
+        assertThat(sql).contains("search_document_content");
+        assertThat(sql).contains("`m`.`policy_version` < ?");
+        assertThat(sql).contains("`content`.`tenant_id` = ?");
         assertThat(db.bindingsAt(0)).contains(TENANT, 6L);
         assertThat(page.items()).hasSize(1);
         assertThat(page.hasMore()).isFalse();

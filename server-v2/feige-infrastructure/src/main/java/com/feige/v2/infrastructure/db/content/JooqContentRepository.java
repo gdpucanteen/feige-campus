@@ -391,7 +391,16 @@ public final class JooqContentRepository implements ContentRepository {
                                                       int limit) {
         List<Condition> conditions = new ArrayList<>();
         conditions.add(TENANT_ID.eq(tenantId));
-        conditions.add(POLICY_VERSION.lt(beforePolicyVersion));
+        // 脏集合的收敛标记在镜像侧（论坛审查 2026-10-01 P1-N3）：content.policy_version 是
+        // "写入当时的可见性快照"，设计上不回写，拿它当脏谓词会让脏集合永不缩小——每次投递
+        // 全量重算、MAX_PAGES 之后的尾部永远抢不到。镜像行重算时会把自身版本改写为当前版本，
+        // 按"镜像版本落后于目标版本"挑选，处理过的行自然缩出集合，重算可收敛。
+        // 从未进过镜像的行不会被挑中：它们本来就不可被搜索召回，没有需要修复的可见性。
+        conditions.add(org.jooq.impl.DSL.exists(dsl.selectOne()
+                .from(table(name("search_document_content")).as("m"))
+                .where(field(name("m", "tenant_id"), Long.class).eq(field(name("content", "tenant_id"), Long.class)))
+                .and(field(name("m", "content_id"), byte[].class).eq(field(name("content", "id"), byte[].class)))
+                .and(field(name("m", "policy_version"), Long.class).lt(beforePolicyVersion))));
         if (cursor != null) {
             conditions.add(ID.lt(bytes(decodeCursor(cursor))));
         }
