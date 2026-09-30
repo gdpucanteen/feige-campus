@@ -67,3 +67,20 @@
   纯静态伺服亦复现（非伺服器差异）；dev:h5 因 webpack-dev-server 5 不兼容
   （`https` 选项更名 `server`，Taro 4.2 runner 内部默认值）与 prebundle 缓存损坏
   两个独立存量问题无法使用——一并登记
+
+## E2E 发布→换版→回滚→再发布 全流程演练（真实后端 + 修复后 jar）
+
+| 步骤 | 操作 | 结果 |
+|---|---|---|
+| V1 发布 | PUBLISH rev1 | ✅ state=PUBLISHED |
+| runtime 拉取 | rev1 title=E2E 首页 | ✅ 200 |
+| V2 草稿 | PUT drafts rev2 | ✅ 200 |
+| V2 发布 | PUBLISH rev2 | ✅ state=PUBLISHED |
+| runtime 拉取 | rev2 title=E2E V2 换版 | ✅ 200 |
+| 回滚 V1 | ROLLBACK targetVersion=1 | ✅ state=PUBLISHED rev=1 |
+| runtime 拉取 | rev1 title=E2E 首页 | ✅ 200（换回旧版） |
+| 再发 V2 | PUBLISH rev2 | ✅ state=PUBLISHED |
+| runtime 拉取 | rev2 hero=V2 版本标题 | ✅ 200 |
+
+前提：DB 清理（DELETE page_release + 重置 template 指针）以消除前次 NPE 尝试的孤儿行。
+此清理属测试准备，非生产操作。真实部署只需注意首次发布 NPE 已修 + V44 幂等守卫防重。

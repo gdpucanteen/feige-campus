@@ -308,11 +308,10 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
     public boolean repointPublished(PageModel.Release newRelease, PublicId supersededReleaseId,
                                     long expectedTemplateVersion) {
         Objects.requireNonNull(newRelease, "newRelease");
-        // 1) 新 release 行（历史新增，不改任何旧行的 revision）
-        if (!appendRelease(newRelease)) {
-            return false;
-        }
-        // 2) 模板指针版本 CAS：0 行 = 模板被并发修改，本次发布不得生效
+        // newRelease 已由 publish()/rollback() 通过 appendRelease 插入（PENDING），并由
+        // markResult 通过 updateRelease 推进到 PUBLISHED——此处只做指针 CAS 与旧版取代，
+        // 不重复 INSERT（同一主键重复插入会导致所有发布永久失败——存量缺陷，E2E 实触后修复）。
+        // 1) 模板指针版本 CAS：0 行 = 模板被并发修改，本次发布不得生效
         int repointed = dsl.update(TEMPLATE)
                 .set(T_PUBLISHED, newRelease.revision())
                 .set(T_STATE, PageModel.Template.PUBLISHED)
@@ -324,7 +323,7 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
         if (repointed != 1) {
             return false;
         }
-        // 3) 被取代的 release 标记 ROLLED_BACK（只改状态列，revision 不可改）。
+        // 2) 被取代的 release 标记 ROLLED_BACK（只改状态列，revision 不可改）。
         //    首次发布没有被取代者（null），跳过此步——修正前 requireNonNull 使
         //    "全新页面第一次发布"必然 500（存量缺陷，E2E 首次触发后修复）。
         if (supersededReleaseId == null) {
