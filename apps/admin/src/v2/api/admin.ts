@@ -19,6 +19,7 @@ export type SchoolAccessPolicy = Schemas['SchoolAccessPolicy']
 
 export const ADMIN_PATHS = {
   contents: '/api/v2/admin/contents',
+  content: (contentId: string) => `/api/v2/admin/contents/${contentId}`,
   // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
   reports: '/api/v2/admin/reports',
   reportDecision: (reportId: string) => `/api/v2/admin/reports/${reportId}/decision`,
@@ -78,6 +79,16 @@ type ListQuery<O extends keyof operations> = NonNullable<operations[O]['paramete
 
 export function listAdminContents(query: ListQuery<'adminListContents'> = {}): Promise<CursorPage<Schemas['AdminContentRecord']>> {
   return apiClient.page<Schemas['AdminContentRecord']>(ADMIN_PATHS.contents, query as QueryParams)
+}
+
+/**
+ * 审核台查看全文（论坛 P1-9 盲审收口）：ADMIN_REVIEW 视角详情，正文按当前策略脱敏后下发。
+ * 服务端固定审计理由；处置动作自身才落 operation_audit。
+ */
+export type AdminContentDetail = Schemas['AdminContentDetail']
+
+export function getAdminContent(contentId: string, options?: RequestOptions): Promise<AdminContentDetail> {
+  return apiClient.get<AdminContentDetail>(ADMIN_PATHS.content(contentId), undefined, options)
 }
 
 /**
