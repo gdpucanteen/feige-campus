@@ -521,7 +521,10 @@ function startRabbit(name) {
     track(name);
     const run = () => docker(['run', '-d', '--name', name,
         '-v', bind(join(RABBIT_DIR, 'rabbitmq.conf'), '/etc/rabbitmq/rabbitmq.conf:ro'),
-        '-v', bind(join(RABBIT_DIR, 'definitions.json'), '/etc/rabbitmq/definitions.json:ro'),
+        // 挂进 definitions.d 目录（rabbitmq.conf 的 load_definitions 指向这里）——
+        // 挂到旧路径 /etc/rabbitmq/definitions.json 时目录不存在，prelaunch 以
+        // failed_to_prepare_configuration 崩退（本机两次复现；与 compose 的健康形态对齐）
+        '-v', bind(join(RABBIT_DIR, 'definitions.json'), '/etc/rabbitmq/definitions.d/10-topology.json:ro'),
         '-v', bind(join(RABBIT_DIR, 'enabled_plugins'), '/etc/rabbitmq/enabled_plugins:ro'),
         RABBIT_IMAGE]);
     const up = () => dex(name, 'rabbitmqctl status 2>&1', { allowFail: true }).all.includes('Status of node');
