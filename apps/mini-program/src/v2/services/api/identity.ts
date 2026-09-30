@@ -3,7 +3,7 @@
  * 学校上下文一律由服务端从 access token 得出；本模块只提交"意图"字段（如 targetTenantId、schoolCode），
  * 绝不提交 schoolId（客户端会在请求面直接拦下）。
  */
-import { apiClient, type CursorPage, type RequestOptions } from './client'
+import { apiClient, createTaroTokenStore, type CursorPage, type RequestOptions } from './client'
 import { defaultDeviceIdentity } from './device'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 
@@ -87,8 +87,15 @@ export function revokeSession(sessionId: string, options?: RequestOptions): Prom
   return apiClient.del<void>(IDENTITY_PATHS.session(sessionId), options)
 }
 
+// 切校重签令牌的落盘出口：Taro storage 是与 apiClient/登录页共享的同一存储介质（键一致）。
+const switchTokenStore = createTaroTokenStore()
+
 export function switchSchool(input: Schemas['SchoolSwitchRequest'], options?: RequestOptions): Promise<AuthTokens> {
   return apiClient.post<AuthTokens>(IDENTITY_PATHS.switchSchool, input, { skipRetry: true, ...options }).then((tokens) => {
+    // 服务端切换成功即吊销旧 access 令牌并轮换刷新凭据：重签令牌必须与登录同口径立即落盘。
+    // 此前只清缓存不落盘 → 下一个请求 401 → 旧刷新令牌命中重放判定 → 会话族整体撤销，
+    // 切校必被登出（论坛审查 2026-10-01 P0-N1）。
+    switchTokenStore.saveTokens(tokens)
     // token 已重签（租户变化），旧租户的读缓存必须整体失效，避免跨校串读
     apiClient.clearCache()
     return tokens

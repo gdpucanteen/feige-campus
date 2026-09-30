@@ -122,6 +122,58 @@ class NotificationEventHandlersTest {
     }
 
     @Test
+    @DisplayName("逐消息 DM 键（4 段+令牌，论坛 P1-3）：每条消息各自成事实并各自触达 WS")
+    void perMessageDirectMessageKeysAreConsumedIndividually() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId conversation = PublicId.random();
+        // 键直接用 social 侧单点构造生成（Notification.scopeOf），生产者-消费者同源：
+        // V46 起 DM 键是 5 段，消费侧若仍按"4 段固定"校验，每条 DM 通知都会死信（2026-10-01 审查 P1-N1）
+        String keyOne = Notification.scopeOf(recipient, actor, Notification.NotificationAction.DIRECT_MESSAGE,
+                conversation, PublicId.random().value());
+        String keyTwo = Notification.scopeOf(recipient, actor, Notification.NotificationAction.DIRECT_MESSAGE,
+                conversation, PublicId.random().value());
+
+        for (String key : List.of(keyOne, keyTwo)) {
+            DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                    PublicId.random().value(), TENANT, recipient, Map.of(
+                            "recipientId", recipient.value(),
+                            "action", "DIRECT_MESSAGE",
+                            "targetId", conversation.value(),
+                            "scopedIdempotencyKey", key));
+            assertThat(consume("feige.v2.notify.queue", "notification.issued",
+                    social::handleNotificationIssued, envelope))
+                    .as("逐消息键必须在消费侧放行并透传令牌")
+                    .isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        }
+
+        assertThat(wiring.facts.rows).as("同会话两条消息 = 两条平台事实（令牌进键，不再被合并）").hasSize(2);
+        assertThat(wiring.websocket.sent).as("每条消息各自触达一次 WS 推送").hasSize(2);
+        assertThat(wiring.facts.rows.values().stream().map(NotificationFact::dedupeKey).distinct().count())
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("历史 4 段 DM 键（无令牌）仍可消费：在途旧事件不因 V46 变死信")
+    void legacyFourSegmentDirectMessageKeyStillConsumed() {
+        PublicId recipient = PublicId.random();
+        PublicId actor = PublicId.random();
+        PublicId conversation = PublicId.random();
+        DomainEventEnvelope<?> envelope = EventConsumerTestSupport.envelope(EventKind.NOTIFICATION_ISSUED,
+                PublicId.random().value(), TENANT, recipient, Map.of(
+                        "recipientId", recipient.value(),
+                        "action", "DIRECT_MESSAGE",
+                        "targetId", conversation.value(),
+                        "scopedIdempotencyKey",
+                        Notification.scopeOf(recipient, actor, Notification.NotificationAction.DIRECT_MESSAGE,
+                                conversation)));
+
+        assertThat(consume("feige.v2.notify.queue", "notification.issued",
+                social::handleNotificationIssued, envelope)).isEqualTo(InboxConsumerTemplate.Result.PROCESSED);
+        assertThat(wiring.facts.rows).hasSize(1);
+    }
+
+    @Test
     @DisplayName("缺 recipientId：VALIDATION_FAILED 显式死信，不重试不落事实")
     void missingRecipientGoesDead() {
         PublicId actor = PublicId.random();

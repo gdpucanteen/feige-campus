@@ -32,8 +32,9 @@ import com.feige.v2.platform.port.NotificationPreferenceGateway;
  * <p>四条规则（附录B Task 10）：
  * <ol>
  *   <li><b>稳定幂等键</b>：事实的唯一键是 {@code recipient_id + dedupe_key}，
- *       {@code dedupe_key = actor:action:targetType:targetId}。所以重复事件只落 1 条事实、
- *       不同 actor 不合并；键由 {@link NotificationFact#dedupeKeyOf} 单点构造。</li>
+ *       {@code dedupe_key = actor:action:targetType:targetId}（命令携带 {@code dedupeToken} 时
+ *       键尾再拼令牌段，DM 逐消息口径）。所以重复事件只落 1 条事实、不同 actor 不合并；
+ *       键由 {@link NotificationFact#dedupeKeyOf} 单点构造。</li>
  *   <li><b>正文必须先过策略</b>：带 {@code contentId} 的通知，正文/标题一律以
  *       {@link ContentAccessGateway#decide} 对**收件人**的结论为准；被拒即写成占位（{@code masked=1}），
  *       本类不出现"收件人是否认证"的判断。</li>
@@ -95,7 +96,7 @@ public final class NotificationApplicationService {
         PublicId notificationId = Optional.ofNullable(command.notificationId()).orElseGet(PublicId::random);
         NotificationFact fact = new NotificationFact(notificationId, command.tenantId(), command.recipientId(),
                 NotificationFact.dedupeKeyOf(command.actorId(), command.action(), command.targetType(),
-                        command.targetId()),
+                        command.targetId(), command.dedupeToken()),
                 command.kind(), rendered.title(), rendered.body(), rendered.masked(), command.targetType(),
                 command.targetId(), command.sourceEventId(), null, now);
 
@@ -362,12 +363,26 @@ public final class NotificationApplicationService {
         private final ViewerAccess recipientViewer;
         private final Set<NotificationDelivery.Channel> requestedChannels;
         private final String traceId;
+        private final String dedupeToken;
 
         public NotificationCommand(long tenantId, PublicId recipientId, PublicId actorId, String action,
                                    String kind, String targetType, PublicId targetId, PublicId contentId,
                                    String sourceEventId, String title, String body, PublicId notificationId,
                                    ViewerAccess recipientViewer, Set<NotificationDelivery.Channel> requestedChannels,
                                    String traceId) {
+            this(tenantId, recipientId, actorId, action, kind, targetType, targetId, contentId, sourceEventId,
+                    title, body, notificationId, recipientViewer, requestedChannels, traceId, null);
+        }
+
+        /**
+         * @param dedupeToken 可选去重令牌（论坛 P1-3 逐消息口径）：非空时事实键尾追加该段，
+         *                    使同一 (收件人, 操作者, 动作, 目标) 的每条事实各自成键；其余动作传 null。
+         */
+        public NotificationCommand(long tenantId, PublicId recipientId, PublicId actorId, String action,
+                                   String kind, String targetType, PublicId targetId, PublicId contentId,
+                                   String sourceEventId, String title, String body, PublicId notificationId,
+                                   ViewerAccess recipientViewer, Set<NotificationDelivery.Channel> requestedChannels,
+                                   String traceId, String dedupeToken) {
             this.tenantId = tenantId;
             this.recipientId = recipientId;
             this.actorId = actorId;
@@ -384,6 +399,7 @@ public final class NotificationApplicationService {
             this.requestedChannels = requestedChannels == null
                     ? Set.of() : Set.copyOf(requestedChannels);
             this.traceId = traceId;
+            this.dedupeToken = dedupeToken;
         }
 
         public long tenantId() {
@@ -444,6 +460,10 @@ public final class NotificationApplicationService {
 
         public String traceId() {
             return traceId;
+        }
+
+        public String dedupeToken() {
+            return dedupeToken;
         }
     }
 

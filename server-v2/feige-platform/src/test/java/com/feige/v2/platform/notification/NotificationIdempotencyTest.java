@@ -82,6 +82,19 @@ class NotificationIdempotencyTest {
         return EnumSet.of(NotificationDelivery.Channel.WEBSOCKET, NotificationDelivery.Channel.SMS);
     }
 
+    /** 带去重令牌的命令（论坛 P1-3 逐消息口径）：键尾多一段，其余与 {@link #command} 相同。 */
+    private NotificationApplicationService.NotificationCommand command(PublicId actorId, String action,
+                                                                       String sourceEventId,
+                                                                       EnumSet<NotificationDelivery.Channel> channels,
+                                                                       PublicId notificationId, String dedupeToken) {
+        ViewerAccess recipientViewer = new ViewerAccess(recipient, ActorRole.STUDENT,
+                V2PlatformTestFakes.SCHOOL_A, VerificationStatus.UNVERIFIED, null,
+                V2PlatformTestFakes.POLICY_VERSION);
+        return new NotificationApplicationService.NotificationCommand(V2PlatformTestFakes.SCHOOL_A, recipient,
+                actorId, action, "SOCIAL", null, target, null, sourceEventId,
+                "你收到一条新的私信", null, notificationId, recipientViewer, channels, "trace-1", dedupeToken);
+    }
+
     @Test
     @DisplayName("同一事件重复投递只落 1 条事实")
     void duplicateEventProducesSingleFact() {
@@ -122,6 +135,21 @@ class NotificationIdempotencyTest {
         service.notifyRecipient(command(actorA, "LIKE", PublicId.random().value(), allChannels(), null));
         service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
         assertThat(facts.size()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("dedupeToken 进键：同会话逐消息事实不合并、渠道各自触达（论坛 P1-3）")
+    void dedupeTokenSplitsFactsPerMessage() {
+        NotificationApplicationService.NotificationOutcome first = service.notifyRecipient(
+                command(actorA, "DIRECT_MESSAGE", PublicId.random().value(), allChannels(), null, "msg-1"));
+        NotificationApplicationService.NotificationOutcome second = service.notifyRecipient(
+                command(actorA, "DIRECT_MESSAGE", PublicId.random().value(), allChannels(), null, "msg-2"));
+
+        assertThat(first.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SENT);
+        assertThat(second.status()).as("同会话第二条消息不得命中第一条的键（令牌区分维度）")
+                .isEqualTo(NotificationApplicationService.OutcomeStatus.SENT);
+        assertThat(facts.size()).isEqualTo(2);
+        assertThat(websocket.sent).as("逐消息事实各自触达渠道").hasSize(2);
     }
 
     @Test

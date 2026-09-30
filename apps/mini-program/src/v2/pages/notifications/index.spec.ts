@@ -89,6 +89,22 @@ describe('v2 通知中心', () => {
     wrapper.unmount()
   })
 
+  it('点击通知：评论被赞（REACTION+COMMENT）跳 contentId 承载帖，内容被赞（REACTION+CONTENT）跳 targetId', async () => {
+    // 回归（论坛审查 2026-10-01 P1-N5）：此前 REACTION 一律跳 targetId——评论被赞拿评论 ID
+    // 当内容 ID，落"内容不存在或已删除"
+    contentApi.listNotifications.mockResolvedValueOnce(page([]))
+    contentApi.markNotificationRead.mockResolvedValue(notification('n-x', { read: true }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openNotification: (item: { id: string; category: string; targetId?: string; contentId?: string; targetType?: string }) => void
+    }
+    vm.openNotification({ id: 'n-rc', category: 'REACTION', targetType: 'COMMENT', targetId: 'cm-7', contentId: 'ct-7' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-7' })
+    vm.openNotification({ id: 'n-rct', category: 'REACTION', targetType: 'CONTENT', targetId: 'ct-8' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-8' })
+    wrapper.unmount()
+  })
+
   it('渲染列表：未读标识/分类中文标签/时间；unreadCount 按已加载条目统计', async () => {
     contentApi.listNotifications.mockResolvedValueOnce(page([
       notification('n-1'),

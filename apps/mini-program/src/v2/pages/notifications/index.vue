@@ -186,7 +186,10 @@ function openNotification(item: Notification): void {
     return
   }
   if (item.category === 'REACTION' && targetId) {
-    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${targetId}` })
+    // 评论被赞的通知 targetId 是评论 ID、contentId 才是承载帖子（服务端反应通知口径）：
+    // 拿评论 ID 当内容 ID 会落"内容不存在或已删除"，按 targetType 分流（论坛审查 2026-10-01 P1-N5）。
+    const landing = item.targetType === 'COMMENT' && item.contentId ? item.contentId : targetId
+    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${landing}` })
     return
   }
   if (item.category === 'DM' && targetId) {

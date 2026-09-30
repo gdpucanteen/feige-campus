@@ -22,9 +22,12 @@ import com.feige.v2.platform.notification.NotificationDelivery;
  * <ul>
  *   <li>收件人 = {@code payload.recipientId}（生产者已定）；</li>
  *   <li>操作者从 {@code payload.scopedIdempotencyKey} 解析——它是 social
- *       {@code Notification.scopeOf} 的单点构造产物，格式固定为
- *       {@code recipientId:actorId:action:targetId}，且四段与本负载其余字段交叉校验，
- *       不一致即契约漂移（死信）。{@code system} 段按约定映射为 null 操作者。</li>
+ *       {@code Notification.scopeOf} 的单点构造产物，格式为
+ *       {@code recipientId:actorId:action:targetId}，或逐消息口径（论坛 P1-3，DM）在尾部
+ *       再拼一段去重令牌 {@code ...:targetId:token}。前四段与本负载其余字段交叉校验，
+ *       不一致即契约漂移（死信）。{@code system} 段按约定映射为 null 操作者；
+ *       令牌段不参与事实对照，但必须透传给平台事实键——否则同会话第二条私信会在
+ *       平台侧被判 DUPLICATE、不发 WS 推送（论坛审查 2026-10-01 P1-N1）。</li>
  * </ul>
  *
  * <p><b>两个如实的降级</b>（不是丢事实，是负载里本来就没有）：
@@ -68,34 +71,43 @@ public final class SocialNotificationEventHandler {
         if (!KNOWN_ACTIONS.contains(action)) {
             throw ErrorCode.VALIDATION_FAILED.of("notification.issued 携带未登记的动作: " + action);
         }
-        PublicId actorId = actorFromScopedKey(scopedKey, recipientId, action, targetId);
+        ScopedKey scoped = scopedKeyOf(scopedKey, recipientId, action, targetId);
 
         NotificationApplicationService.NotificationOutcome outcome = notifications.notifyRecipient(
                 new NotificationApplicationService.NotificationCommand(
-                        EventPayloads.requireTenant(envelope), recipientId, actorId, action, KIND,
+                        EventPayloads.requireTenant(envelope), recipientId, scoped.actorId(), action, KIND,
                         null, targetId, null, envelope.eventId(), titleOf(action), null,
-                        null, null, Set.of(NotificationDelivery.Channel.WEBSOCKET), envelope.traceId()));
+                        null, null, Set.of(NotificationDelivery.Channel.WEBSOCKET), envelope.traceId(),
+                        scoped.dedupeToken()));
         return "notification-issued:" + outcome.status()
                 + (outcome.notificationId() == null ? "" : ":" + outcome.notificationId().value());
     }
 
+    /** 解析产物：操作者 + 可选去重令牌（逐消息口径，仅 DM 携带）。 */
+    private record ScopedKey(PublicId actorId, String dedupeToken) {
+    }
+
     /**
-     * 从幂等键解析操作者。键格式是 {@code Notification.scopeOf} 的固定产物
-     * {@code recipientId:actorId:action:targetId}（UUID 与动作词都不含冒号，可安全分割），
-     * 四段与负载逐段对不上即生产者/消费者契约漂移：宁可死信让人看，不可错认操作者
-     * （错认会让幂等键把不同人的通知合并，那是丢事实）。
+     * 从幂等键解析操作者与去重令牌。键格式是 {@code Notification.scopeOf} 的固定产物
+     * {@code recipientId:actorId:action:targetId}，或逐消息口径在尾部再拼一段令牌
+     * （UUID 与动作词都不含冒号，可安全分割）。前四段与负载逐段对不上即生产者/消费者
+     * 契约漂移：宁可死信让人看，不可错认操作者（错认会让幂等键把不同人的通知合并，
+     * 那是丢事实）。
      */
-    private static PublicId actorFromScopedKey(String scopedKey, PublicId recipientId, String action,
-                                               PublicId targetId) {
+    private static ScopedKey scopedKeyOf(String scopedKey, PublicId recipientId, String action,
+                                         PublicId targetId) {
         String[] segments = scopedKey.split(":", -1);
-        if (segments.length != 4
+        if ((segments.length != 4 && segments.length != 5)
+                || (segments.length == 5 && segments[4].isBlank())
                 || !segments[0].equals(recipientId.value())
                 || !segments[2].equals(action)
                 || !segments[3].equals(targetId.value())) {
             throw ErrorCode.VALIDATION_FAILED
                     .of("notification.issued 幂等键与负载事实不一致: " + scopedKey);
         }
-        return "system".equals(segments[1]) ? null : EventPayloads.parsePublicId(segments[1], "scopedIdempotencyKey");
+        PublicId actor = "system".equals(segments[1]) ? null
+                : EventPayloads.parsePublicId(segments[1], "scopedIdempotencyKey");
+        return new ScopedKey(actor, segments.length == 5 ? segments[4] : null);
     }
 
     /**
