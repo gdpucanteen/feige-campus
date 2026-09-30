@@ -31,20 +31,24 @@
     "prepare": "husky"
   },
   "devDependencies": {
+    "@eslint/js": "^9.18.0",
+    "eslint": "^9.18.0",
+    "eslint-plugin-vue": "^9.32.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.2.0",
+    "prettier": "^3.9.6",
     "turbo": "^2.10.7",
     "typescript": "^5.8.0",
-    "eslint": "^9.18.0",
-    "@eslint/js": "^9.18.0",
-    "eslint-plugin-vue": "^9.32.0",
     "typescript-eslint": "^8.65.0",
-    "prettier": "^3.9.6",
-    "vue-eslint-parser": "^9.4.3",
-    "husky": "^9.1.7",
-    "lint-staged": "^17.2.0"
+    "vue-eslint-parser": "^9.4.3"
   },
   "lint-staged": {
-    "*.{ts,vue,js}": ["eslint --fix --max-warnings=0 --no-warn-ignored"],
-    "*.java": ["echo '提醒: 请运行 mvn spotbugs:check -Pci 验证'"]
+    "*.{ts,vue,js}": [
+      "eslint --fix --max-warnings=0 --no-warn-ignored"
+    ],
+    "*.java": [
+      "echo '提醒: 请运行 mvn spotbugs:check -Pci 验证'"
+    ]
   },
   "pnpm": {
     "overrides": {

@@ -176,10 +176,10 @@ importers:
         version: 4.2.1
       '@tarojs/plugin-framework-vue3':
         specifier: 4.2.1
-        version: 4.2.1(@tarojs/helper@4.2.1)(@tarojs/runner-utils@4.2.1)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@vitejs/plugin-vue@5.2.4(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.51.2)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2)))(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.51.2)(yaml@2.9.0))(vue-loader@17.4.2(vue@3.5.40(typescript@5.8.2))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(vue@3.5.40(typescript@5.8.2))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28))
+        version: 4.2.1(@tarojs/helper@4.2.1)(@tarojs/runner-utils@4.3.0)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@vitejs/plugin-vue@5.2.4(vue@3.5.40(typescript@5.8.2)))(vue-loader@17.4.2(vue@3.5.40(typescript@5.8.2))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(vue@3.5.40(typescript@5.8.2))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28))
       '@tarojs/plugin-platform-weapp':
         specifier: 4.2.1
-        version: 4.2.1(@tarojs/service@4.2.1)(@tarojs/shared@4.2.1)
+        version: 4.2.1(@tarojs/service@4.3.0)(@tarojs/shared@4.2.1)
       '@tarojs/runtime':
         specifier: 4.2.1
         version: 4.2.1
@@ -1960,6 +1960,10 @@ packages:
     resolution: {integrity: sha512-v1kvcOn+nyJkt27N/n4Y16tBqqLM5oXiEcFZA6oKKvxibCMJS2IWeCnjcyj/FFNFFzu7Oqo1sEDuSxBc71IDRQ==}
     engines: {node: '>= 18'}
 
+  '@tarojs/helper@4.3.0':
+    resolution: {integrity: sha512-C2SIEmuleL5slHwJRh8ehN5jwZXQHYdjW6hoFhfrCAe+/SQ62Y4ONKbmbBPObgQAEzIUJDKabuiqWPjQXjfk9Q==}
+    engines: {node: '>= 18'}
+
   '@tarojs/plugin-doctor-darwin-arm64@0.0.13':
     resolution: {integrity: sha512-BRqMB6jOflPIVdQEJ5vJ7j1OcEcgg65IPPY9YVNx5MnYE/SoZj6/yWvmDNc507ZEkWd4H1sJ4Jfk7eKUxm44PQ==}
     engines: {node: '>= 10'}
@@ -2075,6 +2079,10 @@ packages:
     resolution: {integrity: sha512-9cSNRGJkFJARIrYWzXosHbr8zrGPai4m4dXyTWkO34HIY0HQ5Ad1UnOWBtLr7I+deFfqS22kBmPYrqCyhW3vWg==}
     engines: {node: '>= 18'}
 
+  '@tarojs/runner-utils@4.3.0':
+    resolution: {integrity: sha512-+wZ8YAjgHFwcoetr/LUKhwBgpTJHVZETZp7O8t9tBK+yt4GhmExmBP1aF7MC+qxagEqubTqfnIJcJV9+u/hMmg==}
+    engines: {node: '>= 18'}
+
   '@tarojs/runtime@4.2.1':
     resolution: {integrity: sha512-7PgK9ohtmkTkY1zINx8hTQ8pe/1Ees8bYYkcb5w/pP+MnJt27xpKli3Tyeq6+wKwAHL58om+MizCz215SXoVcw==}
     engines: {node: '>= 18'}
@@ -2083,8 +2091,16 @@ packages:
     resolution: {integrity: sha512-d3xHGyJQBsMmYp6ajqR2DyykQb5rave9Sy1Nry737t47YK9r3upPdeHdsYC96TQORK0DfiJd1ZH6j62IkVXXfw==}
     engines: {node: '>= 18'}
 
+  '@tarojs/service@4.3.0':
+    resolution: {integrity: sha512-zXFDQ7Wsybwj31/TvmhSdXUsuzsnTRs2Yvtk+UjyHOwuicD+I0m4mX/KNPH559vXNLPyyyGFBe9iQw66UOCimg==}
+    engines: {node: '>= 18'}
+
   '@tarojs/shared@4.2.1':
     resolution: {integrity: sha512-rAQxBt490zjU9T7qGVmHivfVH1O02oQX7ZtaxVEEguwxVBqo4kr8hNs9v3OyPP4LiyROrwszT70cDkuynHpLUA==}
+    engines: {node: '>= 18'}
+
+  '@tarojs/shared@4.3.0':
+    resolution: {integrity: sha512-vHtsm/L+Nk5J97jXibt4hXtWd7J9ZMLjYhyUlIZuPjeTmp+pwQ7846u68gnluMuYRvMdChqC69o1wNC1bmIqig==}
     engines: {node: '>= 18'}
 
   '@tarojs/taro-h5@4.2.1':
@@ -2466,26 +2482,14 @@ packages:
     peerDependencies:
       '@babel/core': ^7.0.0-0
 
-  '@vue/compiler-core@3.5.39':
-    resolution: {integrity: sha512-16KBTEXAJCpDr0mwlw+AZyhu8iyC7R3S2vBwsI7QnWJU6X3WKc9VKeNEZpiMdZ569qWhz9574L3vV55qRL0Vtw==}
-
   '@vue/compiler-core@3.5.40':
     resolution: {integrity: sha512-39E8IgOhTbVDnoJFMKc2DvYnypcZwUqgUhQkccva/0m6FUwtIKSGV7n1hpVmYcFaoRAwf9pBcwnKlCEsN63ZEQ==}
-
-  '@vue/compiler-dom@3.5.39':
-    resolution: {integrity: sha512-oQPigALqYbNxTNPvNgSOe+czwVExfbVF02lz8jP0S3AXJiu3jxYDygNUiqSep4ezzW8XgnubqH63My2A7JR/vg==}
 
   '@vue/compiler-dom@3.5.40':
     resolution: {integrity: sha512-pwkx4vqlqOspFstrcmzwkKLePVMD3PT65imRzLhanU2V1Fj4K13g6OXjanOyzw3aTAuRk84BOmY8f3rEHqPaVA==}
 
-  '@vue/compiler-sfc@3.5.39':
-    resolution: {integrity: sha512-d0ki86iOyN8LoZPBmk5SJWNwHP19CnDDCfuo//+2WJa2g5Ke0Jay983PIBIcSSzldC68I8DrD5GrHV3OSDfodg==}
-
   '@vue/compiler-sfc@3.5.40':
     resolution: {integrity: sha512-gIf497P4kpuALcvs5n3AEg1Vdn0pSY4XbjASIfHNYF1/MP3T2Mf2STERTubysBxCRxzJGJYtF/O7vwJrxFB3Vw==}
-
-  '@vue/compiler-ssr@3.5.39':
-    resolution: {integrity: sha512-Ce7/wvwMHai74bdszfXExdazFigYnlF9zgCmEQUcM1j0fOymlouZ7XilTYNo8oUjhlnjYOZbGrcYKuqjz89Ucw==}
 
   '@vue/compiler-ssr@3.5.40':
     resolution: {integrity: sha512-rrE5xiXG663+vHCHa3J9p2z5OcBRjXmoqenprJxAFQxg5pSshzeBiCE6pu46axapRJ2Adk0YDA2BRZVjiHXnhg==}
@@ -2516,9 +2520,6 @@ packages:
 
   '@vue/server-renderer@3.5.40':
     resolution: {integrity: sha512-XNJym9WpevhTVt1HuwOrCRJ5Q+9z4BjTMrDtjTrvx74SmUll8spNTw6whWJa9mEkO4PKn5TihI/bm/8ds2QVJw==}
-
-  '@vue/shared@3.5.39':
-    resolution: {integrity: sha512-l1rrBtBfTnmxvtsvdQDXltUUy8S1Y+ZaqdfUzmAnJkTd8Z8rv5v/ytW+TKiqEOWyHPoqtPlNFSs0lhRmYVSHVA==}
 
   '@vue/shared@3.5.40':
     resolution: {integrity: sha512-WxnBtruIqOoV3rA4jeKDWzrYI5h7Cp4+pjwDi8kWGHz+IslhiN+wguLVVhtv2l8VoU02rzDCVfDjgCl1lNpZVg==}
@@ -2966,9 +2967,6 @@ packages:
 
   caniuse-api@3.0.0:
     resolution: {integrity: sha512-bsTwuIg/BZZK/vreVTYYbSWoe2F+71P7K5QGEX+pT250DZbfU1MQ5prOKpPR+LL6uWKK3KMwMCAS74QB3Um1uw==}
-
-  caniuse-lite@1.0.30001805:
-    resolution: {integrity: sha512-52noaS3DubycKSXaU30TwPGIp+POyQSUVa5jBEq3vkRkY0kjyb3LQgvhU6WGyCcyXqVLWO0Cw0Q6BSdD0kUfVA==}
 
   caniuse-lite@1.0.30001810:
     resolution: {integrity: sha512-TITQPUkaz+aVk5GL6NhOdwk1aEaNTSDPsGFWrTuhKGtjTF70jL/Oht2W4c6rXUe5fu7Ie19VIahAXHIIiWWNeg==}
@@ -3561,10 +3559,6 @@ packages:
 
   end-of-stream@1.4.5:
     resolution: {integrity: sha512-ooEGc6HP26xXq/N+GCGOT0JKCLDGrq2bQUZrQ7gyrJiZANJ/8YDTxTpQBXGMn+WbIQXNVpyWymm7KYVICQnyOg==}
-
-  enhanced-resolve@5.24.2:
-    resolution: {integrity: sha512-rpsZEGT1jFuve6QlpyRp9ckQ+kN61hvF9BzCPyMdaKTm8UJce96KBn3sorXOFXlzjPrs3Vc4T1NsSroZ3PxlFw==}
-    engines: {node: '>=10.13.0'}
 
   enhanced-resolve@5.24.5:
     resolution: {integrity: sha512-L1l8TNvomm6UVW5B253AGxQagSQr+vGwhMlrrfRS2qmhx46AMpMVJKQYLvWYbysTMY8VoicOvzHzoHMbyzB+4A==}
@@ -7887,7 +7881,7 @@ snapshots:
       globals: 13.24.0
       ignore: 5.3.2
       import-fresh: 3.3.1
-      js-yaml: 4.3.0
+      js-yaml: 4.3.2
       minimatch: 3.1.5
       strip-json-comments: 3.1.1
     transitivePeerDependencies:
@@ -8729,6 +8723,33 @@ snapshots:
       - '@swc/helpers'
       - supports-color
 
+  '@tarojs/helper@4.3.0':
+    dependencies:
+      '@babel/core': 7.29.7
+      '@babel/generator': 7.29.7
+      '@babel/parser': 7.29.7
+      '@babel/traverse': 7.29.7
+      '@babel/types': 7.29.7
+      '@swc/core': 1.3.96
+      '@swc/register': 0.1.10(@swc/core@1.3.96)
+      ansi-escapes: 4.3.2
+      chalk: 4.1.2
+      chokidar: 3.6.0
+      cross-spawn: 7.0.6
+      debug: 4.4.3(supports-color@10.2.2)
+      dotenv: 16.6.1
+      dotenv-expand: 11.0.7
+      esbuild: 0.25.12
+      find-yarn-workspace-root: 2.0.0
+      fs-extra: 11.3.6
+      lodash: 4.18.1
+      require-from-string: 2.0.2
+      resolve: 1.22.12
+      supports-hyperlinks: 3.2.0
+    transitivePeerDependencies:
+      - '@swc/helpers'
+      - supports-color
+
   '@tarojs/plugin-doctor-darwin-arm64@0.0.13':
     optional: true
 
@@ -8777,10 +8798,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tarojs/plugin-framework-vue3@4.2.1(@tarojs/helper@4.2.1)(@tarojs/runner-utils@4.2.1)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@vitejs/plugin-vue@5.2.4(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.51.2)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2)))(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.51.2)(yaml@2.9.0))(vue-loader@17.4.2(vue@3.5.40(typescript@5.8.2))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(vue@3.5.40(typescript@5.8.2))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28))':
+  '@tarojs/plugin-framework-vue3@4.2.1(@tarojs/helper@4.2.1)(@tarojs/runner-utils@4.3.0)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@vitejs/plugin-vue@5.2.4(vue@3.5.40(typescript@5.8.2)))(vue-loader@17.4.2(vue@3.5.40(typescript@5.8.2))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(vue@3.5.40(typescript@5.8.2))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28))':
     dependencies:
       '@tarojs/helper': 4.2.1
-      '@tarojs/runner-utils': 4.2.1
+      '@tarojs/runner-utils': 4.3.0
       '@tarojs/runtime': 4.2.1
       '@tarojs/shared': 4.2.1
       lodash: 4.18.1
@@ -8790,7 +8811,6 @@ snapshots:
       webpack: 5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)
     optionalDependencies:
       '@vitejs/plugin-vue': 5.2.4(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.51.2)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
-      vite: 6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.51.2)(yaml@2.9.0)
 
   '@tarojs/plugin-html@4.2.1(@tarojs/helper@4.2.1)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)':
     dependencies:
@@ -8827,9 +8847,9 @@ snapshots:
       - webpack-chain
       - webpack-dev-server
 
-  '@tarojs/plugin-platform-weapp@4.2.1(@tarojs/service@4.2.1)(@tarojs/shared@4.2.1)':
+  '@tarojs/plugin-platform-weapp@4.2.1(@tarojs/service@4.3.0)(@tarojs/shared@4.2.1)':
     dependencies:
-      '@tarojs/service': 4.2.1
+      '@tarojs/service': 4.3.0
       '@tarojs/shared': 4.2.1
 
   '@tarojs/router@4.2.1(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@tarojs/taro@4.2.1(@tarojs/components@4.2.1(@tarojs/helper@4.2.1)(html-webpack-plugin@5.6.7(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(postcss@8.5.28)(rollup@3.30.0)(vue@3.5.40(typescript@5.8.2))(webpack-chain@6.5.1)(webpack-dev-server@5.2.6(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(@tarojs/helper@4.2.1)(@tarojs/shared@4.2.1)(html-webpack-plugin@5.6.7(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(postcss@8.5.28)(rollup@3.30.0)(vue@3.5.40(typescript@5.8.2))(webpack-chain@6.5.1)(webpack-dev-server@5.2.6(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(webpack@5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))':
@@ -8847,6 +8867,15 @@ snapshots:
   '@tarojs/runner-utils@4.2.1':
     dependencies:
       '@tarojs/helper': 4.2.1
+      rollup: 3.30.0
+      scss-bundle: 3.1.2
+    transitivePeerDependencies:
+      - '@swc/helpers'
+      - supports-color
+
+  '@tarojs/runner-utils@4.3.0':
+    dependencies:
+      '@tarojs/helper': 4.3.0
       rollup: 3.30.0
       scss-bundle: 3.1.2
     transitivePeerDependencies:
@@ -8873,7 +8902,24 @@ snapshots:
       - '@swc/helpers'
       - supports-color
 
+  '@tarojs/service@4.3.0':
+    dependencies:
+      '@tarojs/helper': 4.3.0
+      '@tarojs/runner-utils': 4.3.0
+      '@tarojs/shared': 4.3.0
+      joi: 18.2.8
+      lodash: 4.18.1
+      ora: 5.4.1
+      resolve: 1.22.12
+      tapable: 2.3.3
+      webpack-merge: 5.10.0
+    transitivePeerDependencies:
+      - '@swc/helpers'
+      - supports-color
+
   '@tarojs/shared@4.2.1': {}
+
+  '@tarojs/shared@4.3.0': {}
 
   '@tarojs/taro-h5@4.2.1(c3198bb47fdad41f14499eb1a701eeb7)':
     dependencies:
@@ -8925,7 +8971,7 @@ snapshots:
     dependencies:
       '@tarojs/helper': 4.2.1
       '@tarojs/shared': 4.2.1
-      enhanced-resolve: 5.24.2
+      enhanced-resolve: 5.24.5
       es-module-lexer: 0.10.5
       lodash: 4.18.1
       webpack: 5.104.1(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)
@@ -9414,17 +9460,9 @@ snapshots:
       '@babel/helper-module-imports': 7.29.7
       '@babel/helper-plugin-utils': 7.29.7
       '@babel/parser': 7.29.7
-      '@vue/compiler-sfc': 3.5.39
+      '@vue/compiler-sfc': 3.5.40
     transitivePeerDependencies:
       - supports-color
-
-  '@vue/compiler-core@3.5.39':
-    dependencies:
-      '@babel/parser': 7.29.7
-      '@vue/shared': 3.5.39
-      entities: 7.0.1
-      estree-walker: 2.0.2
-      source-map-js: 1.2.1
 
   '@vue/compiler-core@3.5.40':
     dependencies:
@@ -9434,27 +9472,10 @@ snapshots:
       estree-walker: 2.0.2
       source-map-js: 1.2.1
 
-  '@vue/compiler-dom@3.5.39':
-    dependencies:
-      '@vue/compiler-core': 3.5.39
-      '@vue/shared': 3.5.39
-
   '@vue/compiler-dom@3.5.40':
     dependencies:
       '@vue/compiler-core': 3.5.40
       '@vue/shared': 3.5.40
-
-  '@vue/compiler-sfc@3.5.39':
-    dependencies:
-      '@babel/parser': 7.29.7
-      '@vue/compiler-core': 3.5.39
-      '@vue/compiler-dom': 3.5.39
-      '@vue/compiler-ssr': 3.5.39
-      '@vue/shared': 3.5.39
-      estree-walker: 2.0.2
-      magic-string: 0.30.21
-      postcss: 8.5.28
-      source-map-js: 1.2.1
 
   '@vue/compiler-sfc@3.5.40':
     dependencies:
@@ -9467,11 +9488,6 @@ snapshots:
       magic-string: 0.30.21
       postcss: 8.5.28
       source-map-js: 1.2.1
-
-  '@vue/compiler-ssr@3.5.39':
-    dependencies:
-      '@vue/compiler-dom': 3.5.39
-      '@vue/shared': 3.5.39
 
   '@vue/compiler-ssr@3.5.40':
     dependencies:
@@ -9496,8 +9512,8 @@ snapshots:
   '@vue/language-core@3.3.8':
     dependencies:
       '@volar/language-core': 2.4.28
-      '@vue/compiler-dom': 3.5.39
-      '@vue/shared': 3.5.39
+      '@vue/compiler-dom': 3.5.40
+      '@vue/shared': 3.5.40
       alien-signals: 3.2.1
       muggle-string: 0.4.1
       path-browserify: 1.0.1
@@ -9524,8 +9540,6 @@ snapshots:
       '@vue/compiler-ssr': 3.5.40
       '@vue/runtime-dom': 3.5.40
       '@vue/shared': 3.5.40
-
-  '@vue/shared@3.5.39': {}
 
   '@vue/shared@3.5.40': {}
 
@@ -9756,7 +9770,7 @@ snapshots:
   autoprefixer@10.5.3(postcss@8.5.28):
     dependencies:
       browserslist: 4.28.8
-      caniuse-lite: 1.0.30001805
+      caniuse-lite: 1.0.30001810
       fraction.js: 5.3.4
       picocolors: 1.1.1
       postcss: 8.5.28
@@ -10040,11 +10054,9 @@ snapshots:
   caniuse-api@3.0.0:
     dependencies:
       browserslist: 4.28.8
-      caniuse-lite: 1.0.30001805
+      caniuse-lite: 1.0.30001810
       lodash.memoize: 4.1.2
       lodash.uniq: 4.5.0
-
-  caniuse-lite@1.0.30001805: {}
 
   caniuse-lite@1.0.30001810: {}
 
@@ -10290,7 +10302,7 @@ snapshots:
     dependencies:
       env-paths: 2.2.1
       import-fresh: 3.3.1
-      js-yaml: 4.3.0
+      js-yaml: 4.3.2
       parse-json: 5.2.0
     optionalDependencies:
       typescript: 5.8.2
@@ -10700,11 +10712,6 @@ snapshots:
     dependencies:
       once: 1.4.0
 
-  enhanced-resolve@5.24.2:
-    dependencies:
-      graceful-fs: 4.2.11
-      tapable: 2.3.3
-
   enhanced-resolve@5.24.5:
     dependencies:
       graceful-fs: 4.2.11
@@ -10865,7 +10872,7 @@ snapshots:
       imurmurhash: 0.1.4
       is-glob: 4.0.3
       is-path-inside: 3.0.3
-      js-yaml: 4.3.0
+      js-yaml: 4.3.2
       json-stable-stringify-without-jsonify: 1.0.1
       levn: 0.4.1
       lodash.merge: 4.6.2
@@ -11411,7 +11418,7 @@ snapshots:
       he: 1.2.0
       param-case: 3.0.4
       relateurl: 0.2.7
-      terser: 5.49.0
+      terser: 5.51.2
 
   html-minifier@4.0.0:
     dependencies:
@@ -13576,7 +13583,6 @@ snapshots:
       acorn: 8.17.0
       commander: 2.20.3
       source-map-support: 0.5.21
-    optional: true
 
   test-exclude@7.0.2:
     dependencies:
