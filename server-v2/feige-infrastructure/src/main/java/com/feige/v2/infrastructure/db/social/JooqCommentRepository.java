@@ -166,9 +166,13 @@ public final class JooqCommentRepository implements CommentRepository {
     }
 
     @Override
-    public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit) {
+    public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest) {
         Condition condition = CONTENT_ID.eq(bytes(contentId)).and(PARENT_ID.isNull());
-        return page(condition, cursor, limit);
+        // HOTTEST（论坛审查 Phase 2）：回复数降序、id 降序收尾。reply_count 无列、由带索引的
+        // root_id 子查询实时推导，候选集是单篇内容的评论，代价可控。
+        return page(condition, cursor, limit, hottest
+                ? new org.jooq.OrderField<?>[]{REPLY_COUNT.desc(), ID.desc()}
+                : new org.jooq.OrderField<?>[]{ID.desc()});
     }
 
     @Override
@@ -203,7 +207,7 @@ public final class JooqCommentRepository implements CommentRepository {
                 .fetch(this::map);
     }
 
-    private CursorPage<Comment> page(Condition condition, String cursor, int limit) {
+    private CursorPage<Comment> page(Condition condition, String cursor, int limit, org.jooq.OrderField<?>... ordering) {
         int bounded = Math.max(1, limit);
         Condition keyset = condition;
         if (cursor != null && !cursor.isBlank()) {
@@ -211,7 +215,7 @@ public final class JooqCommentRepository implements CommentRepository {
         }
         List<Comment> fetched = dsl.select(COLUMNS).from(COMMENT)
                 .where(keyset)
-                .orderBy(ID.desc())
+                .orderBy(ordering)
                 .limit(bounded + 1)
                 .fetch(this::map);
         return SocialValues.pageOf(fetched, bounded, comment -> comment.id().value());

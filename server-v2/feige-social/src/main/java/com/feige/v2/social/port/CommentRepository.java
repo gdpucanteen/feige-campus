@@ -22,8 +22,11 @@ public interface CommentRepository {
 
     Optional<Comment> findById(PublicId commentId);
 
-    /** 顶层评论（parentId 为 null）。 */
-    CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit);
+    /**
+     * 顶层评论（parentId 为 null）。{@code hottest} 时按回复数降序、id 降序收尾（热度平局新在前）；
+     * 游标恒为末位评论 id——热评随回复数变化可能轻微重排，消费方按 id 去重兜底。
+     */
+    CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest);
 
     /** 楼中楼回复。 */
     CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit);

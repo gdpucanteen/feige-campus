@@ -27,12 +27,16 @@ class MySqlMirrorSearchIndexAdapterTest {
 
     private static final Instant NOW = Instant.parse("2026-09-24T00:00:00Z");
 
+    /** 热度分端口替身：默认 0 分（Mockito long 缺省），热度用例单独打桩。 */
+    private final com.feige.v2.content.port.ContentEngagementQuery engagement =
+            mock(com.feige.v2.content.port.ContentEngagementQuery.class);
+
     @Test
     void unverifiedSearchUsesPublicGateAndPassesTenantBoardAndCursor() {
         SearchMirrorStore mirror = mock(SearchMirrorStore.class);
         PublicId hit = PublicId.random();
         when(mirror.query(any())).thenReturn(List.of(document(hit)));
-        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror);
+        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror, engagement);
         SearchPolicyFilter filter = SearchPolicyFilter.forViewer(
                 ViewerAccess.anonymous(7L, 3L),
                 new com.feige.v2.content.domain.SchoolAccessPolicy(7L, SchoolAccessPolicyMode.VERIFIED_ONLY,
@@ -58,7 +62,7 @@ class MySqlMirrorSearchIndexAdapterTest {
     void verifiedSameSchoolSearchKeepsPublicAndSameSchoolGate() {
         SearchMirrorStore mirror = mock(SearchMirrorStore.class);
         when(mirror.query(any())).thenReturn(List.of());
-        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror);
+        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror, engagement);
         SearchPolicyFilter filter = SearchPolicyFilter.forViewer(
                 new ViewerAccess(PublicId.random(), com.feige.v2.contracts.tenant.ActorRole.STUDENT,
                         7L, VerificationStatus.VERIFIED, 7L, 3L),
@@ -76,7 +80,7 @@ class MySqlMirrorSearchIndexAdapterTest {
     @Test
     void upsertAndDeleteDelegateWithoutLosingDocumentFields() {
         SearchMirrorStore mirror = mock(SearchMirrorStore.class);
-        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror);
+        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror, engagement);
         PublicId content = PublicId.random();
         PublicId author = PublicId.random();
         adapter.upsert(new SearchableContent(content.value(), 7L, 3L, "PUBLISHED", "PUBLIC", author.value(),
@@ -87,9 +91,33 @@ class MySqlMirrorSearchIndexAdapterTest {
         assertThat(document.getValue().contentId()).isEqualTo(content);
         assertThat(document.getValue().authorSchoolId()).isEqualTo(9L);
         assertThat(document.getValue().authorVerification()).isEqualTo(VerificationStatus.VERIFIED);
+        verify(engagement).scoreOf(content);
 
         adapter.delete(content);
         verify(mirror).delete(content);
+    }
+
+    @Test
+    void upsertCarriesRealEngagementScoreAndClampsNegatives() {
+        SearchMirrorStore mirror = mock(SearchMirrorStore.class);
+        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror, engagement);
+        PublicId content = PublicId.random();
+        PublicId author = PublicId.random();
+        when(engagement.scoreOf(content)).thenReturn(42L);
+        adapter.upsert(new SearchableContent(content.value(), 7L, 3L, "PUBLISHED", "PUBLIC", author.value(),
+                false, true, true, 9L, "excerpt", 7, null, List.of("topic"), NOW, NOW));
+
+        ArgumentCaptor<SearchDocument> document = ArgumentCaptor.forClass(SearchDocument.class);
+        verify(mirror).upsert(document.capture());
+        assertThat(document.getValue().engagementScore())
+                .as("热度分进镜像（此前恒 0，HOT 排序名存实亡，论坛审查 Phase 2）").isEqualTo(42L);
+
+        // 端口异常返回负数：钳到 0，不让脏数据把排序打穿
+        when(engagement.scoreOf(content)).thenReturn(-7L);
+        adapter.upsert(new SearchableContent(content.value(), 7L, 3L, "PUBLISHED", "PUBLIC", author.value(),
+                false, true, true, 9L, "excerpt", 7, null, List.of("topic"), NOW, NOW));
+        verify(mirror, org.mockito.Mockito.times(2)).upsert(document.capture());
+        assertThat(document.getValue().engagementScore()).isZero();
     }
 
     @Test
@@ -100,7 +128,7 @@ class MySqlMirrorSearchIndexAdapterTest {
         PublicId third = PublicId.random();
         when(mirror.query(any())).thenReturn(List.of(document(first), document(second), document(third)),
                 List.of(document(third)));
-        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror);
+        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror, engagement);
         SearchPolicyFilter filter = new SearchPolicyFilter(7L, 3L, true, null, true);
 
         SearchIndexPort.SearchPage page = adapter.searchPage(new SearchIndexPort.Query(7L, "book", null,
@@ -122,7 +150,7 @@ class MySqlMirrorSearchIndexAdapterTest {
     @Test
     void mismatchedTenantFailsBeforeReadingMirror() {
         SearchMirrorStore mirror = mock(SearchMirrorStore.class);
-        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror);
+        MySqlMirrorSearchIndexAdapter adapter = new MySqlMirrorSearchIndexAdapter(mirror, engagement);
         assertThatThrownBy(() -> adapter.searchPage(new SearchIndexPort.Query(8L, "book", null, null, 2),
                 new SearchPolicyFilter(7L, 3L, true, null, true)))
                 .isInstanceOf(IllegalArgumentException.class);

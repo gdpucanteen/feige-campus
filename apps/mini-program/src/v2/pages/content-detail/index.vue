@@ -714,7 +714,10 @@ async function loadMoreComments(): Promise<void> {
   state.value = 'submitting'
   try {
     const page = await listComments(contentId.value, { limit: 20, cursor: nextCursor.value })
-    comments.value = [...comments.value, ...page.items]
+    // 热度序翻页可能因回复数变化轻微重排（服务端游标仍是末位 id）：按 id 去重合并（楼中楼同口径）
+    const merged = new Map(comments.value.map((item) => [item.id, item]))
+    for (const item of page.items) merged.set(item.id, item)
+    comments.value = [...merged.values()]
     nextCursor.value = page.nextCursor
     hasMoreComments.value = page.hasMore && page.nextCursor !== null
   } catch (cause) {

@@ -73,7 +73,7 @@ class V2CommentControllerTest {
     @Test
     @DisplayName("GET /contents/{id}/comments：领域线程原样翻成契约形状，游标与 hasMore 透传")
     void listsTopLevelComments() throws Exception {
-        when(comments.thread(any(), any(), any(), anyInt()))
+        when(comments.thread(any(), any(), any(), anyInt(), anyBoolean()))
                 .thenReturn(new CursorPage<>(List.of(comment(COMMENT_ID, null)), "next-20260301", true));
 
         mvc.perform(get("/api/v2/contents/{id}/comments", CONTENT_ID.value())
@@ -98,7 +98,7 @@ class V2CommentControllerTest {
                 .andExpect(jsonPath("$.hasMore").value(true));
 
         ArgumentCaptor<ViewerAccess> viewer = ArgumentCaptor.forClass(ViewerAccess.class);
-        verify(comments).thread(viewer.capture(), eq(CONTENT_ID), isNull(), eq(20));
+        verify(comments).thread(viewer.capture(), eq(CONTENT_ID), isNull(), eq(20), eq(false));
         assertThat(viewer.getValue().actorId()).isEqualTo(V2SocialEndpointHarness.STUDENT);
         assertThat(viewer.getValue().activeTenantId()).isEqualTo(V2SocialEndpointHarness.TENANT_A);
         assertThat(viewer.getValue().verificationSchoolId()).isEqualTo(V2SocialEndpointHarness.TENANT_A);
@@ -106,20 +106,23 @@ class V2CommentControllerTest {
     }
 
     @Test
-    @DisplayName("GET /contents/{id}/comments(sort=HOTTEST)：领域只有时间序游标 → 503 而不是静默按最新返回")
+    @DisplayName("GET /contents/{id}/comments(sort=HOTTEST)：热度序落域（回复数降序），不再 503（论坛审查 Phase 2）")
     void hottestSortIsRefusedHonestly() throws Exception {
+        when(comments.thread(any(), any(), any(), anyInt(), anyBoolean()))
+                .thenReturn(new CursorPage<>(List.of(comment(COMMENT_ID, null)), null, false));
+
         mvc.perform(get("/api/v2/contents/{id}/comments", CONTENT_ID.value())
                         .header("Authorization", "Bearer student-token")
                         .param("sort", "HOTTEST"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
-        verifyNoInteractions(comments);
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(COMMENT_ID.value()));
+        verify(comments).thread(any(), eq(CONTENT_ID), isNull(), eq(20), eq(true));
     }
 
     @Test
     @DisplayName("GET /contents/{id}/comments：内容不存在 → 领域错误码原样出 404（交付层不兜成空页）")
     void missingContentPropagatesDomainError() throws Exception {
-        when(comments.thread(any(), any(), any(), anyInt()))
+        when(comments.thread(any(), any(), any(), anyInt(), anyBoolean()))
                 .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在或已删除"));
 
         mvc.perform(get("/api/v2/contents/{id}/comments", CONTENT_ID.value())

@@ -172,12 +172,21 @@ public final class CommentApplicationService {
      * 那本身就是被保护的信息。
      */
     public CursorPage<CommentView> thread(ViewerAccess viewer, PublicId contentId, String cursor, int limit) {
+        return thread(viewer, contentId, cursor, limit, false);
+    }
+
+    /**
+     * @param hottest 热度序（回复数降序、id 收尾，论坛审查 Phase 2 落地，替代此前的
+     *                {@code CAPABILITY_NOT_CONFIGURED} 503）；NEWEST 恒为时间倒序。
+     */
+    public CursorPage<CommentView> thread(ViewerAccess viewer, PublicId contentId, String cursor, int limit,
+                                          boolean hottest) {
         AccessDecision decision = contentAccess.decideRead(viewer, contentId);
         if (!decision.allowed()) {
             return CursorPage.empty();
         }
         CursorPage<Comment> page = comments.topLevelOf(contentId, cursor,
-                settings.clamp(limit, settings.commentPageSize()));
+                settings.clamp(limit, settings.commentPageSize()), hottest);
         List<CommentView> views = new ArrayList<>(page.items().size());
         for (Comment comment : page.items()) {
             views.add(view(comment, decision, null));

@@ -154,11 +154,13 @@ public class V2ContentConfiguration {
      * MySQL 镜像（{@code search_document_content} 是事实源，写路径先镜像后索引事件），由
      * {@link MySqlMirrorSearchIndexAdapter} 复用平台侧带策略过滤的镜像 SQL 召回——绝不返回
      * 空列表把"没配置"伪装成"搜不到"。ES 接入后由 ES 侧 {@code SearchPort} 承担召回，
-     * 镜像退为重建事实源（IndexBuildRun 全量重建）。
+     * 镜像退为重建事实源（IndexBuildRun 全量重建）。热度分经 {@code ContentEngagementQuery}
+     * 在 upsert 时点算（论坛审查 Phase 2：此前恒 0，分数排序名存实亡）。
      */
     @Bean
-    SearchIndexPort searchIndexPort(SearchMirrorStore mirror) {
-        return new MySqlMirrorSearchIndexAdapter(mirror);
+    SearchIndexPort searchIndexPort(SearchMirrorStore mirror, org.jooq.DSLContext dsl) {
+        return new MySqlMirrorSearchIndexAdapter(mirror,
+                new com.feige.v2.infrastructure.db.content.JooqContentEngagementQuery(dsl));
     }
 
     /**

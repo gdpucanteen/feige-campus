@@ -201,13 +201,29 @@ class JooqCommentRepositoryTest {
 
         db.enqueueEmptySelect();
         String cursor = first.id().value();
-        assertThat(repository.topLevelOf(PublicId.random(), cursor, 20).items()).isEmpty();
+        assertThat(repository.topLevelOf(PublicId.random(), cursor, 20, false).items()).isEmpty();
         RecordingDatabase.Executed executed = db.last();
         assertThat(executed.normalised()).contains("`parent_id` is null");
         assertThat(executed.normalised()).contains("`content_comment`.`id` < ?");
         Object[] bindings = executed.bindings();
         assertThat(bindings[1]).isEqualTo(UuidBytes.toBytes(first.id().uuid()));
         assertThat(bindings[2]).isEqualTo(21L);
+    }
+
+    @Test
+    @DisplayName("topLevelOf hottest：按实时回复数降序、id 降序收尾（论坛审查 Phase 2）")
+    void topLevelOfHottestOrdersByReplyCount() {
+        db.enqueueEmptySelect();
+        assertThat(repository.topLevelOf(PublicId.random(), null, 20, true).items()).isEmpty();
+        String sql = db.last().normalised();
+        int orderBy = sql.indexOf(" order by ");
+        assertThat(orderBy).as("热度序的排序键落在 ORDER BY 里").isPositive();
+        String ordering = sql.substring(orderBy);
+        assertThat(ordering).as("首选排序键 = reply_count 别名（jOOQ 对带别名字段渲染别名，MySQL 语义等价）")
+                .contains("`reply_count` desc, `content_comment`.`id` desc");
+        assertThat(sql.substring(0, orderBy)).as("SELECT 列携带 root_id 实时子查询（原生 SQL 段不带反引号）")
+                .contains("reply.root_id = `content_comment`.`id`")
+                .contains("as `reply_count`");
     }
 
     @Test

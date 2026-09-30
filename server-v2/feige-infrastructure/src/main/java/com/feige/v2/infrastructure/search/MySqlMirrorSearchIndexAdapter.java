@@ -5,6 +5,7 @@ import java.util.Objects;
 
 import com.feige.v2.content.domain.SearchPolicyFilter;
 import com.feige.v2.content.domain.SearchableContent;
+import com.feige.v2.content.port.ContentEngagementQuery;
 import com.feige.v2.content.port.SearchIndexPort;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.kernel.id.PublicId;
@@ -25,9 +26,11 @@ public final class MySqlMirrorSearchIndexAdapter implements SearchIndexPort {
             "DRAFT", "UNDER_REVIEW", "HIDDEN", "DELETED", "ARCHIVED");
 
     private final SearchMirrorStore mirror;
+    private final ContentEngagementQuery engagement;
 
-    public MySqlMirrorSearchIndexAdapter(SearchMirrorStore mirror) {
+    public MySqlMirrorSearchIndexAdapter(SearchMirrorStore mirror, ContentEngagementQuery engagement) {
         this.mirror = Objects.requireNonNull(mirror, "mirror");
+        this.engagement = Objects.requireNonNull(engagement, "engagement");
     }
 
     @Override
@@ -72,14 +75,16 @@ public final class MySqlMirrorSearchIndexAdapter implements SearchIndexPort {
                 false, !filter.excludeGated(), false, null, null, NON_INDEXABLE_STATES);
     }
 
-    private static SearchDocument toPlatformDocument(SearchableContent document) {
+    private SearchDocument toPlatformDocument(SearchableContent document) {
         PublicId contentId = PublicId.parse(document.contentId());
         PublicId authorId = PublicId.parse(document.exposedAuthorId());
+        // 热度分真实计算（论坛审查 Phase 2）：此前写死 0，engagement_score 排序名存实亡
+        long score = Math.max(0L, engagement.scoreOf(contentId));
         return new SearchDocument(contentId, document.tenantId(), authorId,
                 document.authorVerifiedAtWriteTime() ? VerificationStatus.VERIFIED : VerificationStatus.UNVERIFIED,
                 document.requiredVerificationSchoolId(), document.policyVersion(), document.anonymousAuthor(),
                 document.excerpt(), document.excerpt(),
                 document.boardId() == null ? null : PublicId.parse(document.boardId()),
-                document.topicIds(), document.status(), 0L, document.publishedAt(), document.indexedAt());
+                document.topicIds(), document.status(), score, document.publishedAt(), document.indexedAt());
     }
 }

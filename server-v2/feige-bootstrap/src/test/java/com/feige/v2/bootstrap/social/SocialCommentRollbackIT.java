@@ -316,8 +316,8 @@ class SocialCommentRollbackIT {
 
         @Override
         public com.feige.v2.kernel.pagination.CursorPage<Comment> topLevelOf(PublicId contentId, String cursor,
-                                                                            int limit) {
-            return delegate.topLevelOf(contentId, cursor, limit);
+                                                                            int limit, boolean hottest) {
+            return delegate.topLevelOf(contentId, cursor, limit, hottest);
         }
 
         @Override

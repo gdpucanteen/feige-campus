@@ -426,7 +426,8 @@ public final class SocialFixtures {
         }
 
         @Override
-        public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit) {
+        public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest) {
+            // fake 不建模热度序（服务层透传 hottest，形状与排序由 jOOQ 形状断言守）
             return CursorPage.of(filtered(contentId, true), null);
         }
 

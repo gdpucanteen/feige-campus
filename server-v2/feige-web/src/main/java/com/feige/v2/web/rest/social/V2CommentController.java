@@ -78,12 +78,12 @@ public class V2CommentController {
                                         @RequestParam(defaultValue = "20") int limit,
                                         @RequestParam(defaultValue = "NEWEST") CommentSort sort,
                                         HttpServletRequest request) {
-        if (sort == CommentSort.HOTTEST) {
-            // 领域侧只有"按评论 ID（UUIDv7，时间有序）游标翻页"一种口径，静默按 NEWEST 返回是撒谎。
-            throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("评论热度排序未装配：评论域只提供时间有序的游标分页");
-        }
+        // HOTTEST = 回复数降序、id 收尾（论坛审查 Phase 2 落地，替代此前的
+        // CAPABILITY_NOT_CONFIGURED 503）；游标恒为末位 id，热评随回复数变化可能轻微重排，
+        // 客户端按 id 去重（楼中楼同口径）。
         CursorPage<CommentApplicationService.CommentView> page =
-                comments.thread(viewer(request), requireId(id), blankToNull(cursor), limit);
+                comments.thread(viewer(request), requireId(id), blankToNull(cursor), limit,
+                        sort == CommentSort.HOTTEST);
         return new CommentListView(page.items().stream().map(row -> toView(row, null)).toList(),
                 page.nextCursor(), page.hasMore());
     }
