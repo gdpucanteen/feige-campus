@@ -40,21 +40,32 @@ class PublishDecisionTest {
     @Test
     @DisplayName("未认证一律不可发布，与在线数无关")
     void notCertifiedBlockedRegardlessOfQuota() {
-        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.UNVERIFIED, 0,
+        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.UNVERIFIED, false, 0,
                 settings(4, false, true), null, NOW);
         assertThat(decision.canPublish()).isFalse();
         assertThat(decision.reasonCode()).isEqualTo("NOT_CERTIFIED");
     }
 
     @Test
+    @DisplayName("OFF 模式学校：展示事实仍是 UNVERIFIED，但门槛结论为可发布")
+    void offModeSchoolTreatsAsCertified() {
+        // certified=true 由策略服务按 Snapshot.certifiedAt(OFF 恒 true) 传入;
+        // certification 展示字段保持 UNVERIFIED 的事实口径
+        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.UNVERIFIED, true, 1,
+                settings(4, false, true), null, NOW);
+        assertThat(decision.canPublish()).isTrue();
+        assertThat(decision.certification()).isEqualTo(VerificationStatus.UNVERIFIED);
+    }
+
+    @Test
     @DisplayName("额度内可发布，额度按免费 + 会员加成计")
     void withinQuotaPublishableWithMembershipBonus() {
-        PublishDecision.Result without = PublishDecision.evaluate(VerificationStatus.VERIFIED, 4,
+        PublishDecision.Result without = PublishDecision.evaluate(VerificationStatus.VERIFIED, true, 4,
                 settings(4, false, true), null, NOW);
         assertThat(without.canPublish()).isFalse();
         assertThat(without.reasonCode()).isEqualTo("MEMBERSHIP_REQUIRED");
 
-        PublishDecision.Result withBonus = PublishDecision.evaluate(VerificationStatus.VERIFIED, 4,
+        PublishDecision.Result withBonus = PublishDecision.evaluate(VerificationStatus.VERIFIED, true, 4,
                 settings(4, false, true), activeMembership(10), NOW);
         assertThat(withBonus.canPublish()).isTrue();
         assertThat(withBonus.effectiveQuota()).isEqualTo(14);
@@ -63,7 +74,7 @@ class PublishDecisionTest {
     @Test
     @DisplayName("关闭会员触发后超额只报 QUOTA_EXCEEDED")
     void quotaExceededWithoutMembershipTrigger() {
-        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.VERIFIED, 5,
+        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.VERIFIED, true, 5,
                 settings(4, false, false), null, NOW);
         assertThat(decision.canPublish()).isFalse();
         assertThat(decision.reasonCode()).isEqualTo("QUOTA_EXCEEDED");
@@ -72,7 +83,7 @@ class PublishDecisionTest {
     @Test
     @DisplayName("免费不限制跳过额度判定，effectiveQuota 仍如实统计")
     void unlimitedSkipsQuotaCheck() {
-        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.VERIFIED, 40,
+        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.VERIFIED, true, 40,
                 settings(4, true, true), null, NOW);
         assertThat(decision.canPublish()).isTrue();
         assertThat(decision.unlimited()).isTrue();
@@ -92,13 +103,13 @@ class PublishDecisionTest {
                 new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
                 new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of()));
 
-        PublishDecision.Result inside = PublishDecision.evaluate(VerificationStatus.VERIFIED, 10, withGraduation,
+        PublishDecision.Result inside = PublishDecision.evaluate(VerificationStatus.VERIFIED, true, 10, withGraduation,
                 null, NOW);
         assertThat(inside.graduationSeasonActive()).isTrue();
         assertThat(inside.canPublish()).isTrue();
         assertThat(inside.effectiveQuota()).isEqualTo(20);
 
-        PublishDecision.Result after = PublishDecision.evaluate(VerificationStatus.VERIFIED, 10, withGraduation,
+        PublishDecision.Result after = PublishDecision.evaluate(VerificationStatus.VERIFIED, true, 10, withGraduation,
                 null, ends.plusSeconds(1));
         assertThat(after.graduationSeasonActive()).isFalse();
         assertThat(after.canPublish()).isFalse();
@@ -115,7 +126,7 @@ class PublishDecisionTest {
                 NOW.minusSeconds(31L * 24 * 3600), NOW.minusSeconds(31L * 24 * 3600), 2L);
         assertThat(expired.effectiveAt(NOW)).isFalse();
 
-        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.VERIFIED, 4,
+        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.VERIFIED, true, 4,
                 settings(4, false, true), null, NOW);
         assertThat(decision.canPublish()).isFalse();
     }

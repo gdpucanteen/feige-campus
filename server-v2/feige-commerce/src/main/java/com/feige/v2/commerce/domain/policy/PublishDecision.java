@@ -16,15 +16,18 @@ public final class PublishDecision {
     }
 
     /**
-     * @param onlineCount 有效在线商品数（ON_SALE/LOCKED，服务端统计口径）
-     * @param membership  生效中的会员权益；null 表示无会员
+     * @param certification  认证快照的展示事实(契约 certification 字段;学校 OFF 模式下可能是
+     *                       UNVERIFIED 但不构成门槛)
+     * @param certified      准入门槛结论:学校要求认证时 = 本校生效认证;OFF 模式恒 true
+     *                       (由 {@code Snapshot.certifiedAt} 判定,这里只消费结论)
+     * @param onlineCount    有效在线商品数（ON_SALE/LOCKED，服务端统计口径）
+     * @param membership     生效中的会员权益；null 表示无会员
      */
-    public static Result evaluate(VerificationStatus certification, long onlineCount,
+    public static Result evaluate(VerificationStatus certification, boolean certified, long onlineCount,
                                   SecondhandGlobalSettings settings, Entitlement membership,
                                   Instant now) {
         Objects.requireNonNull(certification, "certification");
         Objects.requireNonNull(settings, "settings");
-        boolean certified = certification.verified();
 
         SecondhandGlobalSettings.Quota quota = settings.quota();
         SecondhandGlobalSettings.GraduationSeason graduation = settings.graduationSeason();

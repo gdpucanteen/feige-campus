@@ -31,8 +31,8 @@ public class SecondhandSettingsApplicationService {
     }
 
     /**
-     * 保存设置（乐观锁）。expectedVersion 必须显式携带（0 = 首次初始化）；并发失败返回 false，
-     * 由调用方转 409。
+     * 保存设置（乐观锁）。expectedVersion 必须显式携带（0 = 首次初始化，仓储层转"仅当无行时插入"）；
+     * 并发失败返回 false，由调用方转 409。
      */
     public Optional<Saved> save(long tenantId, SecondhandGlobalSettings settings, PublicId operator,
                                 int expectedVersion, Instant at) {
@@ -42,7 +42,10 @@ public class SecondhandSettingsApplicationService {
         if (expectedVersion < 0) {
             throw ErrorCode.VALIDATION_FAILED.of("expectedVersion 不得为负: " + expectedVersion);
         }
-        return settingsStore.save(tenantId, settings, operator, expectedVersion, at)
+        // 仓储的 null 语义是"仅当无行时插入"——契约的 expectedVersion=0（首次初始化）映射到它；
+        // 非 0 则原样下传做常规 CAS。行已存在时的 0 同样得到 409（重复初始化），不会静默覆盖。
+        Integer repoExpected = expectedVersion == 0 ? null : Integer.valueOf(expectedVersion);
+        return settingsStore.save(tenantId, settings, operator, repoExpected, at)
                 .map(saved -> new Saved(saved.version(), saved.settings(), saved.updatedBy(), saved.updatedAt()));
     }
 

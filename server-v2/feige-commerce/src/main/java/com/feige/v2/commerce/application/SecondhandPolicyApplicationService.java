@@ -56,8 +56,10 @@ public class SecondhandPolicyApplicationService {
         Objects.requireNonNull(actor, "actor");
         StudentVerificationSnapshotPort.Snapshot snapshot = verifications.snapshot(actor.actorId(),
                 actor.tenantId());
-        return PublishDecision.evaluate(effectiveStatus(snapshot), onlineCount(actor), settings(actor.tenantId()),
-                activeEntitlement(actor), time.now());
+        // 准入门槛结论与展示事实分离：OFF 模式学校不把 UNVERIFIED 当作发布阻断
+        boolean certified = snapshot.certifiedAt(actor.tenantId());
+        return PublishDecision.evaluate(snapshot.status(), certified, onlineCount(actor),
+                settings(actor.tenantId()), activeEntitlement(actor), time.now());
     }
 
     /** 当前生效配置（读不到行 = 未配置，返回文档默认口径）。 */
@@ -113,12 +115,12 @@ public class SecondhandPolicyApplicationService {
         SecondhandGlobalSettings.GraduationSeason graduation = settings.graduationSeason();
         int freeQuotaAfter = graduation.activeAt(now) ? graduation.quota() : settings.quota().freeListingQuota();
         var handling = settings.expiryHandling();
-        int retained = freeQuotaAfter
-                + (handling.overQuotaStrategy() == SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST
-                        ? handling.keepRecentN() : 0);
+        boolean delist = handling.overQuotaStrategy() == SecondhandGlobalSettings.ExpiryHandling.Strategy.DELIST_OLDEST;
+        int retained = freeQuotaAfter + (delist ? handling.keepRecentN() : 0);
         long over = Math.max(0, onlineCount - retained);
 
-        List<ExpiryAffected> affected = over == 0 ? List.of()
+        // 契约口径：KEEP_ALL(全部保留豁免)恒为空——只有 DELIST_OLDEST 才有"将受影响清单"
+        List<ExpiryAffected> affected = over == 0 || !delist ? List.of()
                 : listings.findOnlineBySellerOrdered(actor.tenantId(), actor.actorId(),
                         (int) Math.min(over, 20)).stream()
                         .map(listing -> new ExpiryAffected(listing.listingId(), listing.title(),
@@ -159,11 +161,6 @@ public class SecondhandPolicyApplicationService {
 
     private SecondhandMembershipEntitlementRepository.Entitlement activeEntitlement(ActiveTenant actor) {
         return entitlements.findActive(actor.tenantId(), actor.actorId(), time.now()).orElse(null);
-    }
-
-    private static VerificationStatus effectiveStatus(StudentVerificationSnapshotPort.Snapshot snapshot) {
-        // 学校不强制认证时对外不宣称"已认证"——certification 字段是认证事实，不是门槛结论
-        return snapshot.status();
     }
 
     /** 读不到行 = 该租户从未配置：返回文档默认口径。行存在则原样返回；读失败由仓储异常向上传播。 */
