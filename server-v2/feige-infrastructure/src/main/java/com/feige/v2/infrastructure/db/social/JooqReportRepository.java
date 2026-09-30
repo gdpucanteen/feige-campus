@@ -162,10 +162,13 @@ public final class JooqReportRepository implements ReportRepository {
     @Override
     public List<Report> pendingFor(PublicId targetId, ReactionTargetType targetType, int limit) {
         Objects.requireNonNull(targetId, "targetId");
+        // 未决 = PENDING + FOLDED（阈值折叠的举报仍待人工裁决），UPHELD/REJECTED 是终态。
+        // 举报驳回的解封联动据此判断"目标上是否还有未决举报"（论坛审查 2026-10-01 P2-7）：
+        // 只查 PENDING 会把 FOLDED 的其余举报漏掉，第 1 份被驳回即解封的缺陷会原样复发。
         return dsl.select(COLUMNS).from(REPORT)
                 .where(TARGET_ID.eq(bytes(targetId)))
                 .and(TARGET_TYPE.eq(targetType.name()))
-                .and(STATE.eq(STATE_OPEN))
+                .and(STATE.in(STATE_OPEN, STATE_FOLDED))
                 .orderBy(CREATED_AT.asc())
                 .limit(Math.max(1, limit))
                 .fetch(JooqReportRepository::map);

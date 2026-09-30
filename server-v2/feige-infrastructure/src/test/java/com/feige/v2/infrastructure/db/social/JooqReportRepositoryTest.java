@@ -128,12 +128,15 @@ class JooqReportRepositoryTest {
     }
 
     @Test
-    @DisplayName("pendingFor：只取 OPEN 态，按创建时间升序，有 LIMIT")
+    @DisplayName("pendingFor：未决两态（OPEN+FOLDED），按创建时间升序，有 LIMIT")
     void pendingForFiltersOpenState() {
         db.enqueueEmptySelect();
         assertThat(repository.pendingFor(PublicId.random(), ReactionTargetType.COMMENT, 10)).isEmpty();
         String sql = db.last().normalised();
-        assertThat(sql).contains("`state` = ?").contains("limit ?");
+        // 未决 = PENDING + FOLDED（论坛审查 2026-10-01 P2-7）：只查 OPEN 会把阈值折叠的
+        // 其余举报漏掉，"第 1 份驳回即解封"在真库上原样复发
+        assertThat(sql).contains("`state` in (?, ?)").contains("limit ?");
+        assertThat(db.lastBindings()).contains("OPEN", "FOLDED");
         assertThat(db.lastBindings()[db.lastBindings().length - 1]).isEqualTo(10L);
     }
 
