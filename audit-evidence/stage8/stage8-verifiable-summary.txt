@@ -41,3 +41,13 @@ seal sha256:6085caec2f12b0c97c3a61fa0336f14626bc54ba3930f25a0e92a78c79b47f01,
 注意:扫描 coverage 自报 partial(动态派发调用图不完整),按钩子口径
 不据此宣称项目整体安全结论;扫描报告封印于
 ~/.mimosa/security-scans/project-1c1140784aceba557a00286f/scan-2026-09-30T19-02-17.654Z-c9aeda4726df/
+
+## 6. 恢复演练重跑 => 全绿(2026-09-30 晚间)
+
+根因修复:演练 rabbit 挂载从 /etc/rabbitmq/definitions.json(旧路径,目录不存在 =>
+rabbit_prelaunch failed_to_prepare_configuration 崩退,两次复现)对齐为
+definitions.d/10-topology.json(与 compose 健康形态一致,rabbitmq.conf 的
+load_definitions 指向该目录)。
+结果:演练退出码 0,45/45 断言全过——D1 备份+变异检验/D2 删库+GTID 恢复+反证/
+D3 Redis AOF/D4 quorum 跨重启存活+换卷重建。日志:recovery-drill-20260930-PASS.txt
+执行文档阶段 8 的"备份、迁移、恢复演练"本地闸门已真实闭合(共享 staging 全程未触碰)。

@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "kind": "recovery-drill",
+  "run_id": "20260930T201806Z",
+  "started_at": "2026-09-30T20:18:06.504Z",
+  "ended_at": "2026-09-30T20:32:15.402Z",
+  "classification": "FAILED",
+  "verified": false,
+  "dry_run": false,
+  "requested_segments": [
+    "D1",
+    "D2",
+    "D3",
+    "D4"
+  ],
+  "external_dependencies": [
+    "docker daemon",
+    "mysql:8.4",
+    "redis:7.4-alpine",
+    "rabbitmq:3.13-management-alpine"
+  ],
+  "failures": [
+    {
+      "label": "RabbitMQ w8dr-rabbit-a-20260930T201806Z 二次启动 等待超时",
+      "actual": ">90s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "definitions.json 重建出的队列数",
+      "actual": "0",
+      "expected": "= definitions.json 声明的 16 条"
+    },
+    {
+      "label": "money 队列存在（资金不被通知阻塞的前提）",
+      "actual": "false",
+      "expected": "在列"
+    },
+    {
+      "label": "业务交换机与 DLX 都在",
+      "actual": "false",
+      "expected": "feige.v2.exchange + feige.v2.dlx"
+    },
+    {
+      "label": "definitions.json 声明的绑定逐条落地（三元组集合相等）",
+      "actual": "false",
+      "expected": "declared=16 live=0 缺: feige.v2.exchange|feige.v2.money.queue|feige.v2.money.# , feige.v2.exchange|feige.v2.trade.queue|feige.v2.trade.# , feige.v2.exchange|feige.v2.notify.queue|feige.v2.notify.# , feige.v2.exchange|feige.v2.search.queue|feige.v2.search.#"
+    },
+    {
+      "label": "建号后 vhost 权限",
+      "actual": "false",
+      "expected": "list_permissions 里能看到 feige"
+    },
+    {
+      "label": "management HTTP 可用 等待超时",
+      "actual": ">60s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "三条投递全部被 broker 接受",
+      "actual": "0",
+      "expected": "3 次 \"Message published\" —— 实际: Error response from daemon: container 3767fe4b69411b18512120988f17c57cc9d37b4de768aa8d791193a7391326bd is not running / Error response from daemon: container 3767fe4b69411b18512120988f17c57cc9d37b4de768aa8d791193a7391326bd is not running / Error response from daemon: container 3767fe4b69411b18512120988f17c57cc9d37b4de768aa8d791193a7391326bd is not running"
+    },
+    {
+      "label": "quorum 统计收敛（money=2） 等待超时",
+      "actual": ">40s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "重启前 money 队列深度",
+      "actual": "undefined",
+      "expected": "2"
+    },
+    {
+      "label": "RabbitMQ 重启后就绪 等待超时",
+      "actual": ">120s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "重启后统计收敛 等待超时",
+      "actual": ">40s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "重启后 money 队列深度",
+      "actual": "undefined",
+      "expected": "2 —— 持久化 quorum 队列的消息不随进程重启消失"
+    },
+    {
+      "label": "重启后 management HTTP 可用 等待超时",
+      "actual": ">60s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "重启后仍能取回消息体（notify 队列）",
+      "actual": "false",
+      "expected": "能读到 payload"
+    },
+    {
+      "label": "SAC 队列拒绝 basic.get（这条约束要在手册里）",
+      "actual": "Error response from daemon: container 3767fe4b69411b18512120988f17c57cc9d37b4de768aa8d791193a7391326bd is not running\n",
+      "expected": "405 RESOURCE_LOCKED"
+    },
+    {
+      "label": "重启后应用账号仍在（随节点数据目录存活）",
+      "actual": "false",
+      "expected": "在 —— 所以\"删卷重建节点\"才是凭据真正会丢的场景"
+    },
+    {
+      "label": "RabbitMQ w8dr-rabbit-b-20260930T201806Z 二次启动 等待超时",
+      "actual": ">90s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "新节点 management HTTP 可用 等待超时",
+      "actual": ">60s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "补号之后新节点可以按绑定路由（重建闭环）",
+      "actual": "false",
+      "expected": "按 feige.v2.search.# 绑定投得进去"
+    },
+    {
+      "label": "重建后 search 队列统计收敛 等待超时",
+      "actual": ">40s",
+      "expected": "在时限内就绪"
+    },
+    {
+      "label": "重建后 search 队列真的收到了这条消息",
+      "actual": "0（等 40s 仍未收敛）",
+      "expected": "1 —— 若超时仍为 0，说明消息根本没按绑定路由，那才是拓扑缺陷而不是统计滞后"
+    }
+  ],
+  "remediation": [],
+  "assertion_count": 54,
+  "failure_count": 22,
+  "duration_ms": 848898,
+  "rto_ms": 848898,
+  "rpo_seconds": null,
+  "validation": {
+    "valid": true,
+    "errors": []
+  }
+}
