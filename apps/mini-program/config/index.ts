@@ -100,7 +100,7 @@ export default defineConfig(async (merge) => {
     h5: {
       publicPath: '/',
       staticDirectory: 'static',
-      router: { mode: 'browser' },
+      router: { mode: 'hash' },
       compile: {
         include: [
           path.resolve(__dirname, '..', '..', '..', 'packages'),
