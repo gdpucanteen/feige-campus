@@ -116,6 +116,43 @@ class JooqReactionRepositoryTest {
     }
 
     @Test
+    @DisplayName("撞 uk_reaction 且 FAVORITE 已生效：幂等重放同时补登记收藏条目（删夹→重建，论坛 P1-N4②）")
+    void activeFavoriteReplayReRegistersItem() {
+        PublicId folderId = PublicId.random();
+        Reaction favorite = Reaction.apply(PublicId.random(), PublicId.random(), ReactionTargetType.CONTENT,
+                tenant(), TENANT, PublicId.random(), ReactionKind.FAVORITE, folderId, "k-replay", T0);
+        db.enqueueDuplicateKey("uk_reaction");
+        db.enqueueRows(ROW, rowOf(favorite, null));
+
+        assertThat(repository.insertIfNew(favorite)).isEmpty();
+        assertThat(db.statementCount()).as("insert/重读/条目补登记").isEqualTo(3);
+        assertThat(db.last().normalised()).as("重放路径也必须补写 favorite_item")
+                .startsWith("insert into `favorite_item`");
+    }
+
+    @Test
+    @DisplayName("撞 uk_reaction 且 FAVORITE 已撤销：复活后条目必须回到指定夹（论坛 P1-N4①）")
+    void revokedFavoriteReactivationReRegistersItem() {
+        PublicId folderId = PublicId.random();
+        Reaction favorite = Reaction.apply(PublicId.random(), PublicId.random(), ReactionTargetType.CONTENT,
+                tenant(), TENANT, PublicId.random(), ReactionKind.FAVORITE, folderId, "k-revive", T0);
+        db.enqueueDuplicateKey("uk_reaction");
+        db.enqueueRows(ROW, rowOf(favorite, T0.minusSeconds(30)));
+        db.enqueueUpdateCount(1);
+        // 队列对任何语句都消费：CAS 之后、回读之前的条目 INSERT 要显式喂一个影响行数
+        db.enqueueUpdateCount(1);
+        db.enqueueRows(ROW, rowOf(favorite, null));
+
+        assertThat(repository.insertIfNew(favorite)).isPresent();
+        // 语句序：insert / 重读 / CAS / 条目登记 / 回读——条目登记夹在 CAS 与回读之间
+        assertThat(db.executed().get(3).normalised()).as("复活路径必须补写 favorite_item")
+                .startsWith("insert into `favorite_item`");
+        assertThat(db.executed().get(3).bindings()[0]).as("条目落调用方指定的夹")
+                .isEqualTo(UuidBytes.toBytes(folderId.uuid()));
+        assertThat(db.statementCount()).isEqualTo(5);
+    }
+
+    @Test
     @DisplayName("revoke：CAS 谓词 revoked_at IS NULL，0 行返回 false 且不动收藏条目")
     void revokeIsCasOnActiveState() {
         Reaction active = like();

@@ -59,6 +59,18 @@ class JooqFavoriteFolderRepositoryTest {
     }
 
     @Test
+    @DisplayName("findById 不回软删夹：读路径带 deleted_at IS NULL 谓词（论坛 P1-N4④）")
+    void findByIdSkipsSoftDeleted() {
+        // RecordingDatabase 不评估 WHERE 谓词：这里断言语句形状（软删过滤必须落在 SQL 里），
+        // 谓词的真实行为由真库集成测试负责
+        db.enqueueEmptySelect();
+
+        assertThat(repository.findById(folder().folderId())).isEmpty();
+        assertThat(db.last().normalised()).as("读路径必须带 deleted_at IS NULL 谓词")
+                .contains("`deleted_at` is null");
+    }
+
+    @Test
     @DisplayName("插入：全列绑定 PRIVATE，条目计数不入列（由 favorite_item 推导）")
     void insertBindsFolderColumns() {
         FavoriteFolder folder = folder();

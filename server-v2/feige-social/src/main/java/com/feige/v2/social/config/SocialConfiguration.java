@@ -73,8 +73,8 @@ public record SocialConfiguration(SocialOperationSettings settings) {
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
                 ports.contentAccess(), notifications, ports.time(), unitOfWork);
         FavoriteApplicationService favorites = new FavoriteApplicationService(ports.favorites(),
-                ports.reactions(), ports.contentAccess(), ports.contentSummaries(), reactions, settings,
-                ports.time(), unitOfWork);
+                ports.reactions(), ports.comments(), ports.contentAccess(), ports.contentSummaries(), reactions,
+                settings, ports.time(), unitOfWork);
         ReportApplicationService reports = new ReportApplicationService(ports.reports(), ports.comments(), comments,
                 ports.contentAccess(), ports.moderation(), settings, ports.time(), unitOfWork);
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),

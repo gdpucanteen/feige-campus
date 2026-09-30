@@ -20,6 +20,7 @@ import com.feige.v2.infrastructure.db.UuidBytes;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.Reaction;
 import com.feige.v2.social.domain.ReactionKind;
 import com.feige.v2.social.domain.ReactionTargetType;
@@ -106,7 +107,7 @@ public final class JooqReactionRepository implements ReactionRepository {
         return Optional.of(reaction);
     }
 
-    /** 生效中返回 empty（不重复计数）；已撤销则状态 CAS 复活并回读该行的真源字段。 */
+    /** 生效中=幂等重放并补登记条目；已撤销则状态 CAS 复活、回读该行并补登记条目。 */
     private Optional<Reaction> reactivateOrReplay(Reaction reaction) {
         Record existing = selectByKey(reaction.actorId(), reaction.targetType(), reaction.targetId(),
                 reaction.kind());
@@ -115,6 +116,10 @@ public final class JooqReactionRepository implements ReactionRepository {
                     + "数据库状态异常");
         }
         if (existing.get(REVOKED_AT) == null) {
+            // 幂等重放（行仍生效）也要补登记条目：删夹→重建→再收藏时 reaction 行从未撤销，
+            // 而 favorite_item 已随删夹清空——不补登记，条目永远不进新夹（论坛审查 2026-10-01 P1-N4②）。
+            // registerFavoriteItem 幂等：条目仍在时撞条目唯一键→确认存在→no-op。
+            registerFavoriteItem(reaction);
             return Optional.empty();
         }
         int affected = dsl.update(REACTION)
@@ -129,6 +134,9 @@ public final class JooqReactionRepository implements ReactionRepository {
             throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反应 " + reaction.reactionId()
                     + " 复活冲突：并发方先行变更");
         }
+        // 复活必须回到调用方指定的夹：revoke 时条目已随之清理，复活不补登记 = 再收藏"成功"
+        // 但条目从收藏夹消失（论坛审查 2026-10-01 P1-N4①）。
+        registerFavoriteItem(reaction);
         return Optional.ofNullable(selectByKey(reaction.actorId(), reaction.targetType(), reaction.targetId(),
                 reaction.kind())).map(JooqReactionRepository::map);
     }
@@ -136,11 +144,12 @@ public final class JooqReactionRepository implements ReactionRepository {
     /**
      * FAVORITE 事实同步登记 favorite_item（收藏夹条目的唯一真源）。
      *
-     * <p>条目 PK (folder_id, content_id) 撞行说明"该文件夹已含该内容"——与本次反应一致，
-     * 显式确认存在后按幂等成功处理；目标不是 CONTENT（收藏评论/用户没有文件夹条目模型）不登记。
+     * <p>V47 起条目带 target_type 维度：评论收藏同样是夹成员（论坛审查 2026-10-01 P1-N4③）。
+     * 条目 PK (folder_id, target_type, content_id) 撞行说明"该夹已含该目标"——与本次反应一致，
+     * 显式确认存在后按幂等成功处理。
      */
     private void registerFavoriteItem(Reaction reaction) {
-        if (reaction.folderId() == null || reaction.targetType() != ReactionTargetType.CONTENT) {
+        if (reaction.folderId() == null) {
             return;
         }
         try {
@@ -148,6 +157,7 @@ public final class JooqReactionRepository implements ReactionRepository {
                     .set(field(name("folder_id"), byte[].class), bytes(reaction.folderId()))
                     .set(field(name("tenant_id"), Long.class), reaction.tenantId())
                     .set(field(name("content_id"), byte[].class), bytes(reaction.targetId()))
+                    .set(field(name("target_type"), String.class), reaction.targetType().name())
                     .set(field(name("created_at"), LocalDateTime.class), utc(reaction.createdAt()))
                     .execute();
         } catch (RuntimeException ex) {
@@ -224,12 +234,13 @@ public final class JooqReactionRepository implements ReactionRepository {
     }
 
     private void unregisterFavoriteItem(Reaction revoked) {
-        if (revoked.folderId() == null || revoked.targetType() != ReactionTargetType.CONTENT) {
+        if (revoked.folderId() == null) {
             return;
         }
         dsl.deleteFrom(FAVORITE_ITEM)
                 .where(field(name("folder_id"), byte[].class).eq(bytes(revoked.folderId())))
                 .and(field(name("content_id"), byte[].class).eq(bytes(revoked.targetId())))
+                .and(field(name("target_type"), String.class).eq(revoked.targetType().name()))
                 .execute();
     }
 
@@ -244,7 +255,8 @@ public final class JooqReactionRepository implements ReactionRepository {
                 .and(REVOKED_AT.isNull())
                 .andExists(dsl.selectOne().from(FAVORITE_ITEM)
                         .where(field(name("folder_id"), byte[].class).eq(bytes(folderId)))
-                        .and(field(name("content_id"), byte[].class).eq(bytes(targetId)))));
+                        .and(field(name("content_id"), byte[].class).eq(bytes(targetId)))
+                        .and(field(name("target_type"), String.class).eq(targetType.name()))));
     }
 
     @Override
@@ -259,14 +271,22 @@ public final class JooqReactionRepository implements ReactionRepository {
                     .gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
         }
         int bounded = Math.max(1, limit);
+        // 条目流以 favorite_item 为主表（文件夹成员资格的真源，V47 起带 target_type 维度），
+        // 反应事实按"所有者 + 目标 + 类型"join；FAVORITE 反应的 folderId 已知，不需要相关子查询回读。
+        // 评论条目要求评论本体可见（删除/举报折叠的评论不再出现在清单里）；内容条目无此谓词。
         List<Reaction> fetched = dsl.select(FOLDER_COLUMNS)
                 .from(FAVORITE_ITEM.as("i"))
                 .join(REACTION)
                 .on(ACCOUNT_ID.eq(bytes(actorId)))
                 .and(TARGET_ID.eq(field(name("i", "content_id"), byte[].class)))
+                .and(TARGET_TYPE.eq(field(name("i", "target_type"), String.class)))
                 .and(KIND.eq(ReactionKind.FAVORITE.name()))
                 .and(REVOKED_AT.isNull())
+                .leftJoin(table(name("content_comment")).as("c"))
+                .on(field(name("c", "id"), byte[].class).eq(field(name("i", "content_id"), byte[].class)))
                 .where(inFolder)
+                .and(field(name("i", "target_type"), String.class).eq(ReactionTargetType.CONTENT.name())
+                        .or(field(name("c", "status"), String.class).eq(CommentStatus.VISIBLE.name())))
                 .orderBy(field(name("i", "created_at"), LocalDateTime.class).asc(),
                         field(name("i", "content_id"), byte[].class).asc())
                 .limit(bounded + 1)
@@ -292,7 +312,8 @@ public final class JooqReactionRepository implements ReactionRepository {
                 .and(REVOKED_AT.isNull())
                 .andExists(dsl.selectOne().from(FAVORITE_ITEM)
                         .where(field(name("folder_id"), byte[].class).eq(folder))
-                        .and(field(name("content_id"), byte[].class).eq(TARGET_ID)))
+                        .and(field(name("content_id"), byte[].class).eq(TARGET_ID))
+                        .and(field(name("target_type"), String.class).eq(TARGET_TYPE)))
                 .orderBy(CREATED_AT.asc())
                 .limit(Math.max(1, limit))
                 .fetch(row -> mapWithFolder(row, folderId));

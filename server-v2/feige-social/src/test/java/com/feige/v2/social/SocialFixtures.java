@@ -149,8 +149,8 @@ public final class SocialFixtures {
                     notificationService, settings, time, UnitOfWork.passthrough());
             this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
                     notificationService, time, UnitOfWork.passthrough());
-            this.favoriteService = new FavoriteApplicationService(folders, reactions, contentAccess, contentSummaries,
-                    reactionService, settings, time, UnitOfWork.passthrough());
+            this.favoriteService = new FavoriteApplicationService(folders, reactions, comments, contentAccess,
+                    contentSummaries, reactionService, settings, time, UnitOfWork.passthrough());
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
                     moderation, settings, time, UnitOfWork.passthrough());
             this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time,
@@ -477,6 +477,10 @@ public final class SocialFixtures {
     public static final class InMemoryReactionRepository implements ReactionRepository {
 
         private final Map<String, Reaction> activeSlots = new ConcurrentHashMap<>();
+        /** 已撤销槽：生产库是同行状态翻转（行不消失），复活分支依赖这半区被建模——
+         * 此前 fake 直接丢行，"取消→再反应"的复活路径在 fake 世界等于全新插入，
+         * 条目登记缺口因此不可见（论坛审查 2026-10-01 P1-N4① 的漏检根因）。 */
+        private final Map<String, Reaction> revokedSlots = new ConcurrentHashMap<>();
         private final Map<String, Reaction> bySlotKey = new ConcurrentHashMap<>();
         private final List<Reaction> history = new CopyOnWriteArrayList<>();
         private final Map<String, Reaction> folderSlots = new ConcurrentHashMap<>();
@@ -485,15 +489,29 @@ public final class SocialFixtures {
         public Optional<Reaction> insertIfNew(Reaction reaction) {
             history.add(reaction);
             bySlotKey.put(reaction.scopedIdempotencyKey(), reaction);
-            Reaction existing = activeSlots.putIfAbsent(slotOf(reaction), reaction);
-            if (existing != null) {
+            String slot = slotOf(reaction);
+            Reaction active = activeSlots.get(slot);
+            if (active != null) {
+                // 幂等重放（行仍生效）与修复后的 jOOQ 同口径：删夹→重建→再收藏时条目表已空，
+                // 重放路径补登记条目（论坛审查 2026-10-01 P1-N4②）；条目仍在时等价于 upsert no-op。
+                if (reaction.folderId() != null) {
+                    folderSlots.put(folderKey(reaction.folderId(), reaction.targetType(), reaction.targetId(),
+                            reaction.actorId()), reaction);
+                }
                 return Optional.empty();
             }
-            // 收藏事实自带 folderId，条目登记与反应写入是同一条事实，不引入第二处真源。
-            if (reaction.folderId() != null) {
-                folderSlots.put(folderKey(reaction.folderId(), reaction.targetId(), reaction.actorId()), reaction);
+            // 唯一键撞上已撤销行 = 状态 CAS 复活：条目随之补登记（论坛审查 2026-10-01 P1-N4①）。
+            Reaction revoked = revokedSlots.remove(slot);
+            Reaction stored = revoked == null ? reaction
+                    : new Reaction(revoked.reactionId(), revoked.targetId(), revoked.targetType(),
+                            revoked.tenantId(), revoked.actorId(), revoked.kind(), true, reaction.folderId(),
+                            revoked.scopedIdempotencyKey(), revoked.createdAt(), null);
+            if (stored.folderId() != null) {
+                folderSlots.put(folderKey(stored.folderId(), stored.targetType(), stored.targetId(),
+                        stored.actorId()), stored);
             }
-            return Optional.of(reaction);
+            activeSlots.put(slot, stored);
+            return Optional.of(stored);
         }
 
         @Override
@@ -546,6 +564,7 @@ public final class SocialFixtures {
                 return false;
             }
             history.add(revoked);
+            revokedSlots.put(slotKey(targetId, targetType, actorId, kind), removed);
             folderSlots.values().removeIf(entry -> entry.targetId().equals(targetId)
                     && entry.actorId().equals(actorId) && entry.kind() == kind);
             return true;
@@ -554,7 +573,7 @@ public final class SocialFixtures {
         @Override
         public boolean existsInFolder(PublicId folderId, PublicId targetId, ReactionTargetType targetType,
                                       PublicId actorId) {
-            return folderSlots.containsKey(folderKey(folderId, targetId, actorId));
+            return folderSlots.containsKey(folderKey(folderId, targetType, targetId, actorId));
         }
 
         @Override
@@ -575,8 +594,9 @@ public final class SocialFixtures {
             return actorId.value() + "|" + targetType + "|" + targetId.value() + "|" + kind;
         }
 
-        private static String folderKey(PublicId folderId, PublicId targetId, PublicId actorId) {
-            return folderId.value() + "|" + actorId.value() + "|" + targetId.value();
+        private static String folderKey(PublicId folderId, ReactionTargetType targetType, PublicId targetId,
+                                        PublicId actorId) {
+            return folderId.value() + "|" + targetType + "|" + actorId.value() + "|" + targetId.value();
         }
 
         public int historySize() {
@@ -591,6 +611,9 @@ public final class SocialFixtures {
     public static final class InMemoryFavoriteRepository implements FavoriteRepository {
 
         private final Map<String, FavoriteFolder> rows = new ConcurrentHashMap<>();
+        /** 软删标记：生产库软删（deleted_at 置位、行保留），findById/ownedBy 必须过滤——
+         * 此前 fake 直接丢行，"软删夹仍可读"（论坛审查 2026-10-01 P1-N4④）在 fake 世界不可见。 */
+        private final Set<String> deleted = ConcurrentHashMap.newKeySet();
 
         /** 版本戳：内存 fake 也要复刻 {@code UPDATE ... WHERE id = ? AND version = ?}。
          *  内存里存的是同一个可变聚合引用，聚合在调用 update 前就已自增 lockVersion，
@@ -609,6 +632,10 @@ public final class SocialFixtures {
             if (stored == null) {
                 throw ErrorCode.RESOURCE_NOT_FOUND.of("收藏夹不存在");
             }
+            if (deleted.contains(folder.folderId().value())) {
+                // 生产 UPDATE 带 deleted_at IS NULL 谓词：软删行 0 行受影响 = 乐观锁冲突口径
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("收藏夹并发更新冲突");
+            }
             Long stamped = versions.get(folder.folderId().value());
             if (stamped == null || stamped != expectedLockVersion) {
                 throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("收藏夹并发更新冲突");
@@ -619,12 +646,14 @@ public final class SocialFixtures {
 
         @Override
         public Optional<FavoriteFolder> findById(PublicId folderId) {
-            return Optional.ofNullable(rows.get(folderId.value()));
+            return Optional.ofNullable(rows.get(folderId.value()))
+                    .filter(folder -> !deleted.contains(folder.folderId().value()));
         }
 
         @Override
         public List<FavoriteFolder> ownedBy(PublicId ownerId, long tenantId) {
-            return rows.values().stream().filter(folder -> folder.ownerId().equals(ownerId)).toList();
+            return rows.values().stream().filter(folder -> folder.ownerId().equals(ownerId)
+                    && !deleted.contains(folder.folderId().value())).toList();
         }
 
         @Override
@@ -634,7 +663,7 @@ public final class SocialFixtures {
 
         @Override
         public void delete(PublicId folderId) {
-            rows.remove(folderId.value());
+            deleted.add(folderId.value());
         }
 
             }

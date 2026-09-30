@@ -365,6 +365,67 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("取消收藏→再收藏：条目回到收藏夹（论坛审查 2026-10-01 P1-N4①）")
+    void refavoriteAfterUnfavoriteRestoresItem() {
+        SocialCommandContext reader = world.verifiedCommenter("refav0001");
+        FavoriteFolder folder = world.favoriteService.create(reader, "再收藏");
+        FavoriteApplicationService.FavoriteItemView first =
+                world.favoriteService.favoriteItem(reader, folder.folderId(), ReactionTargetType.CONTENT, contentId);
+        assertThat(first.created()).isTrue();
+        assertThat(world.reactionService.cancelById(reader, first.favoriteItemId())).isTrue();
+
+        FavoriteApplicationService.FavoriteItemView second =
+                world.favoriteService.favoriteItem(reader, folder.folderId(), ReactionTargetType.CONTENT, contentId);
+
+        assertThat(second.created()).as("行复活走 created=true 语义（夹计数同口径回补）").isTrue();
+        var page = world.favoriteService.items(
+                world.newViewer(reader.actorId(), VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_A),
+                folder.folderId(), null, 20);
+        assertThat(page.items()).as("复活的收藏必须重新出现在条目列表（此前永久消失）").hasSize(1);
+        assertThat(page.items().get(0).targetId()).isEqualTo(contentId);
+    }
+
+    @Test
+    @DisplayName("删夹→重建→再收藏同内容：条目静默进新夹（论坛审查 2026-10-01 P1-N4②）")
+    void refavoriteIntoRebuiltFolderRegistersItem() {
+        SocialCommandContext reader = world.verifiedCommenter("refold0001");
+        FavoriteFolder original = world.favoriteService.create(reader, "旧夹");
+        world.favoriteService.favoriteItem(reader, original.folderId(), ReactionTargetType.CONTENT, contentId);
+        world.favoriteService.delete(reader, original.folderId());
+
+        FavoriteFolder rebuilt = world.favoriteService.create(reader, "新夹");
+        FavoriteApplicationService.FavoriteItemView refavorited =
+                world.favoriteService.favoriteItem(reader, rebuilt.folderId(), ReactionTargetType.CONTENT, contentId);
+        assertThat(refavorited.created()).as("reaction 行仍生效 = 幂等重放").isFalse();
+
+        var page = world.favoriteService.items(
+                world.newViewer(reader.actorId(), VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_A),
+                rebuilt.folderId(), null, 20);
+        assertThat(page.items()).as("重放的收藏必须补登记条目，否则 201 谎报成功").hasSize(1);
+        assertThat(page.items().get(0).targetId()).isEqualTo(contentId);
+    }
+
+    @Test
+    @DisplayName("软删收藏夹不可读不可写：items 与再收藏都答 404（论坛审查 2026-10-01 P1-N4④）")
+    void deletedFolderIsNeitherReadableNorWritable() {
+        SocialCommandContext reader = world.verifiedCommenter("delef0001");
+        FavoriteFolder folder = world.favoriteService.create(reader, "将删夹");
+        world.favoriteService.favoriteItem(reader, folder.folderId(), ReactionTargetType.CONTENT, contentId);
+        world.favoriteService.delete(reader, folder.folderId());
+
+        var owner = world.newViewer(reader.actorId(), VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_A);
+        assertThatThrownBy(() -> world.favoriteService.items(owner, folder.folderId(), null, 20))
+                .as("已删夹条目清单此前照常 200 空页")
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("收藏夹不存在");
+        assertThatThrownBy(() -> world.favoriteService.favoriteItem(reader, folder.folderId(),
+                        ReactionTargetType.CONTENT, contentId))
+                .as("向已删夹收藏此前照常 201 且条目落库")
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("收藏夹不存在");
+    }
+
+    @Test
     @DisplayName("举报达到阈值自动折叠评论；内容侧折叠通过端口请求")
     void reportFoldingThreshold() {
         PublicId topLevel = world.commentService.post(world.verifiedCommenter("reportkey01"), contentId,

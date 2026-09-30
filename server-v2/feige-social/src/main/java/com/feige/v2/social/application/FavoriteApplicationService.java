@@ -12,11 +12,14 @@ import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
+import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ContentSummary;
 import com.feige.v2.social.domain.FavoriteFolder;
 import com.feige.v2.social.domain.Reaction;
 import com.feige.v2.social.domain.ReactionKind;
 import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
 import com.feige.v2.social.port.FavoriteRepository;
@@ -33,6 +36,7 @@ public final class FavoriteApplicationService {
 
     private final FavoriteRepository folders;
     private final ReactionRepository reactions;
+    private final CommentRepository comments;
     private final ContentAccessQueryPort contentAccess;
     private final ContentSummaryQueryPort contentSummaries;
     private final ReactionApplicationService reactionService;
@@ -41,13 +45,14 @@ public final class FavoriteApplicationService {
     private final UnitOfWork unitOfWork;
 
     public FavoriteApplicationService(FavoriteRepository folders, ReactionRepository reactions,
-                                      ContentAccessQueryPort contentAccess,
+                                      CommentRepository comments, ContentAccessQueryPort contentAccess,
                                       ContentSummaryQueryPort contentSummaries,
                                       ReactionApplicationService reactionService,
-SocialOperationSettings settings, TimeProvider time,
+                                      SocialOperationSettings settings, TimeProvider time,
                                       UnitOfWork unitOfWork) {
         this.folders = Objects.requireNonNull(folders, "folders");
         this.reactions = Objects.requireNonNull(reactions, "reactions");
+        this.comments = Objects.requireNonNull(comments, "comments");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.contentSummaries = Objects.requireNonNull(contentSummaries, "contentSummaries");
         this.reactionService = Objects.requireNonNull(reactionService, "reactionService");
@@ -178,10 +183,22 @@ SocialOperationSettings settings, TimeProvider time,
                 settings.clamp(limit, 100));
         List<FavoriteItemView> items = new ArrayList<>();
         for (Reaction reaction : page.items()) {
-            if (!folderOwnerCanRead(viewer, reaction.targetId())) {
+            // 可见性闸门按目标类型分流（论坛审查 2026-10-01 P1-N4③）：评论条目 = 评论本体可见
+            // （删除/举报折叠在仓储层已过滤，这里兜底）且其承载内容对夹主可读；内容条目 = 内容直读。
+            PublicId contentGateId = reaction.targetId();
+            if (reaction.targetType() == ReactionTargetType.COMMENT) {
+                Comment comment = comments.findById(reaction.targetId())
+                        .filter(candidate -> candidate.status() == CommentStatus.VISIBLE)
+                        .orElse(null);
+                if (comment == null) {
+                    continue;
+                }
+                contentGateId = comment.contentId();
+            }
+            if (!folderOwnerCanRead(viewer, contentGateId)) {
                 continue;
             }
-            ContentSummary summary = contentSummaries.summaryFor(viewer, reaction.targetId());
+            ContentSummary summary = contentSummaries.summaryFor(viewer, contentGateId);
             if (summary.gated() || summary.deleted()) {
                 continue;
             }
