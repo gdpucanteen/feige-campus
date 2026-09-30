@@ -31,7 +31,7 @@
     "@tarojs/runtime": "4.2.1",
     "@tarojs/shared": "4.2.1",
     "@tarojs/taro": "4.2.1",
-    "vue": "^3.5.40",
+    "vue": "3.4.38",
     "@feige/api-core": "workspace:*",
     "@feige/page-renderer-schema": "workspace:*"
   },
