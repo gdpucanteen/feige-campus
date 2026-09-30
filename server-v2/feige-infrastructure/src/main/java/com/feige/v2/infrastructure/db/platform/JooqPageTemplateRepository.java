@@ -245,8 +245,36 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
                 throw ex;
             }
             String detail = duplicateKeyDetail(ex);
-            // 幂等守卫（V43 uk_page_release_active）：同模板已存在进行中的发布单 → 409 交给调用方
+            // 幂等守卫（V44 uk_page_release_active）：同模板已存在进行中的发布单
             if (detail.contains("uk_page_release_active")) {
+                // 自愈：归档孤儿 active 行（前次失败发布残留），重试一次
+                int archived = dsl.update(RELEASE)
+                        .set(P_STATE, PageModel.Release.ROLLED_BACK)
+                        .set(P_FAILURE, PlatformValues.truncate("archived: orphan active release (auto-heal)", 1024))
+                        .where(P_TEMPLATE.eq(bytes(release.templateId())))
+                        .and(T_TENANT.eq(release.tenantId()))
+                        .and(P_STATE.in(PageModel.Release.PENDING, PageModel.Release.RENDERING))
+                        .execute();
+                if (archived > 0) {
+                    try {
+                        dsl.insertInto(RELEASE)
+                                .set(P_ID, bytes(release.id()))
+                                .set(P_TENANT, release.tenantId())
+                                .set(P_TEMPLATE, bytes(release.templateId()))
+                                .set(P_REVISION, release.revision())
+                                .set(P_STATE, release.state())
+                                .set(P_PUBLISHED_BY, bytes(release.publishedBy()))
+                                .set(P_PUBLISHED_AT, utc(release.publishedAt()))
+                                .set(P_FAILURE, PlatformValues.truncate(release.failureReason(), 1024))
+                                .set(P_ROLLBACK_OF, bytes(release.rollbackOf()))
+                                .execute();
+                        return true;
+                    } catch (RuntimeException retryEx) {
+                        if (!isDuplicateKey(retryEx)) {
+                            throw retryEx;
+                        }
+                    }
+                }
                 return false;
             }
             // 其余冲突只能是发布 id 被复用（调用方 bug）
