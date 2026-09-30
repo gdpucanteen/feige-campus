@@ -46,7 +46,7 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useShareAppMessage: vi.fn() }))
 vi.mock('../../services/api/identity', () => identity)
 vi.mock('../../services/api/content', () => contentApi)
 
@@ -171,10 +171,30 @@ describe('v2 内容详情页', () => {
     expect(vm.commentError).toContain('1000')
 
     // 1000 码点（含 emoji 代理对）合法：emoji 按字符计
+    contentApi.createComment.mockResolvedValue({ id: 'cm-ok', contentId: 'ct-1', body: 'ok', createdAt: '2026-09-20T08:00:00Z' })
     vm.commentDraft = '👍'.repeat(500) + '评'.repeat(500)
     vm.commentError = ''
     await vm.submitComment()
     expect(contentApi.createComment).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('发表评论后就地插入（最新在前），不再整表重拉（论坛审查 P2-19）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-old', '旧评论')], nextCursor: null, hasMore: false })
+    contentApi.createComment.mockResolvedValue({ id: 'cm-new', contentId: 'ct-1', body: '新评论', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      commentDraft: string
+      submitComment: () => Promise<void>
+      comments: Array<{ id: string }>
+    }
+    const listCallsBefore = (contentApi.listComments as ReturnType<typeof vi.fn>).mock.calls.length
+    vm.commentDraft = '新评论'
+    await vm.submitComment()
+    await flushPromises()
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-new', 'cm-old'])
+    expect((contentApi.listComments as ReturnType<typeof vi.fn>).mock.calls.length).toBe(listCallsBefore)
     wrapper.unmount()
   })
 
@@ -375,19 +395,14 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
-  it('回复成功后就地刷新该楼层：计数+1、自动展开拉回复，不再整表重拉一级评论', async () => {
+  it('回复成功后就地插入并保留已加载分页，不再重拉第一页（论坛审查 P2-1）', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listComments.mockResolvedValue({
-      items: [{ ...comment('cm-1', '第一条'), replyCount: 0 }],
+      items: [{ ...comment('cm-1', '第一条'), replyCount: 2 }],
       nextCursor: null,
       hasMore: false,
     })
     contentApi.replyToComment.mockResolvedValue({ id: 'cm-reply', contentId: 'ct-1', parentId: 'cm-1', body: '回复内容', createdAt: '2026-09-20T08:00:00Z' })
-    contentApi.listCommentReplies.mockResolvedValue({
-      items: [{ ...comment('cm-reply', '回复内容'), parentId: 'cm-1' }],
-      nextCursor: null,
-      hasMore: false,
-    })
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       comments: Array<{ id: string; replyCount?: number }>
@@ -395,17 +410,131 @@ describe('v2 内容详情页', () => {
       replyDraft: string
       beginReply: (comment: { id: string; author?: { handle?: string } }) => void
       submitReply: () => Promise<void>
+      repliesByComment: Record<string, Array<{ id: string }>>
+      repliesCursor: Record<string, string | null>
+      repliesHasMore: Record<string, boolean>
     }
+    // 模拟已展开并翻到第二页的楼层：本地已有 2 条，游标在 cur-2
+    vm.repliesByComment['cm-1'] = [{ id: 'cm-r1' }, { id: 'cm-r0' }]
+    vm.repliesCursor['cm-1'] = 'cur-2'
+    vm.repliesHasMore['cm-1'] = true
+    const repliesCallsBefore = (contentApi.listCommentReplies as ReturnType<typeof vi.fn>).mock.calls.length
     const listCallsBefore = (contentApi.listComments as ReturnType<typeof vi.fn>).mock.calls.length
+
     vm.beginReply(vm.comments[0])
     vm.replyDraft = '回复内容'
     await vm.submitReply()
     await flushPromises()
-    expect((vm.comments[0] as unknown as { replyCount?: number }).replyCount).toBe(1)
+
+    expect((vm.comments[0] as unknown as { replyCount?: number }).replyCount).toBe(3)
     expect(vm.replyTarget).toBeNull()
-    // 阅读位置保护：一级评论列表不因发回复被重拉
+    // 新回复就地插到最前（回复流按 id 倒序 = 最新在前），已加载 2 条与游标/hasMore 原样保留
+    expect(vm.repliesByComment['cm-1'].map((reply) => reply.id)).toEqual(['cm-reply', 'cm-r1', 'cm-r0'])
+    expect(vm.repliesCursor['cm-1']).toBe('cur-2')
+    expect(vm.repliesHasMore['cm-1']).toBe(true)
+    expect((contentApi.listCommentReplies as ReturnType<typeof vi.fn>).mock.calls.length).toBe(repliesCallsBefore)
     expect((contentApi.listComments as ReturnType<typeof vi.fn>).mock.calls.length).toBe(listCallsBefore)
-    expect(contentApi.listCommentReplies).toHaveBeenCalledWith('cm-1', { limit: 20 })
+    wrapper.unmount()
+  })
+
+  it('楼层回复加载失败：错误态可重试，不误显"暂无回复"（论坛审查 P2-2）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '第一条'), replyCount: 1 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockRejectedValueOnce(apiError('INTERNAL_ERROR', '回复区故障', 500))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      toggleReplies: (comment: { id: string }) => Promise<void>
+      repliesError: Record<string, string>
+    }
+    await vm.toggleReplies(vm.comments[0])
+    await flushPromises()
+    expect(vm.repliesError['cm-1']).toContain('回复区故障')
+    expect(wrapper.text()).toContain('点击重试')
+    expect(wrapper.text()).not.toContain('暂无回复')
+
+    // 失败后本地无缓存：收起再展开会重新拉取并恢复
+    contentApi.listCommentReplies.mockResolvedValue({ items: [{ ...comment('cm-r1', '恢复') }], nextCursor: null, hasMore: false })
+    await vm.toggleReplies(vm.comments[0])
+    await vm.toggleReplies(vm.comments[0])
+    await flushPromises()
+    expect(vm.repliesError['cm-1']).toBe('')
+    wrapper.unmount()
+  })
+
+  it('并行展开两个楼层互不阻塞：第一层在飞时第二层照常发请求（论坛审查 P2-2）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '一楼'), replyCount: 1 }, { ...comment('cm-2', '二楼'), replyCount: 1 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    let releaseFirst: () => void = () => undefined
+    const firstPage = new Promise<{ items: unknown[]; nextCursor: null; hasMore: boolean }>((resolve) => {
+      releaseFirst = () => resolve({ items: [{ ...comment('cm-r1') }], nextCursor: null, hasMore: false })
+    })
+    contentApi.listCommentReplies.mockImplementationOnce(() => firstPage)
+    contentApi.listCommentReplies.mockResolvedValueOnce({ items: [{ ...comment('cm-r2') }], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      toggleReplies: (comment: { id: string }) => Promise<void>
+      repliesLoading: Record<string, boolean>
+    }
+    void vm.toggleReplies(vm.comments[0])
+    await vm.toggleReplies(vm.comments[1])
+    expect((contentApi.listCommentReplies as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2)
+    releaseFirst()
+    await flushPromises()
+    expect(vm.repliesLoading['cm-1']).toBe(false)
+    expect(vm.repliesLoading['cm-2']).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('详情点赞双态：react 持事实 ID，再点走 DELETE 取消且计数回落（论坛审查 P2-15）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockResolvedValue({ id: 'rx-1', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 3, createdAt: '2026-09-19T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      likeContent: () => Promise<void>
+      likedReactionId: string
+      content: { stats?: { reactionCount?: number } } | null
+    }
+    await vm.likeContent()
+    expect(vm.likedReactionId).toBe('rx-1')
+    expect(vm.content?.stats?.reactionCount).toBe(3)
+    await vm.likeContent()
+    expect(contentApi.removeReaction).toHaveBeenCalledWith('rx-1')
+    expect(vm.likedReactionId).toBe('')
+    expect(vm.content?.stats?.reactionCount).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('评论表态：COMMENT 目标 react 取服务端 totalCounter，再点取消回落（论坛审查 Phase 2）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '第一条'), reactionCount: 2 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.react.mockResolvedValue({ id: 'rx-2', targetType: 'COMMENT', targetId: 'cm-1', kind: 'LIKE', totalCounter: 5, createdAt: '2026-09-19T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string; reactionCount?: number }>
+      toggleCommentLike: (comment: { id: string; reactionCount?: number }) => Promise<void>
+      commentLikedReactions: Record<string, string>
+    }
+    await vm.toggleCommentLike(vm.comments[0])
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'COMMENT', targetId: 'cm-1', kind: 'LIKE' })
+    expect(vm.commentLikedReactions['cm-1']).toBe('rx-2')
+    expect((vm.comments[0] as unknown as { reactionCount?: number }).reactionCount).toBe(5)
+    await vm.toggleCommentLike(vm.comments[0])
+    expect(contentApi.removeReaction).toHaveBeenCalledWith('rx-2')
+    expect((vm.comments[0] as unknown as { reactionCount?: number }).reactionCount).toBe(4)
     wrapper.unmount()
   })
 

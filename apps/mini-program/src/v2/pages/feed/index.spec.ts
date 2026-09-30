@@ -33,6 +33,7 @@ vi.mock('@tarojs/taro', () => ({
   useReachBottom: taro.useReachBottom,
   useDidShow: taro.useDidShow,
   usePullDownRefresh: taro.usePullDownRefresh,
+  useShareAppMessage: vi.fn(),
 }))
 vi.mock('../../services/api/content', () => contentApi)
 
@@ -90,6 +91,8 @@ describe('v2 首页瀑布流', () => {
     expect(vm.items).toHaveLength(2)
     expect(vm.bodyOf({ accessGranted: false, body: '机密' })).toBe('完成学生认证后可查看')
     expect(wrapper.text()).not.toContain('机密')
+    // 分享是 open-type=share 的真按钮（论坛审查 Phase 2：此前"↗ 分享"是死文案）
+    expect(wrapper.find('.v2-feed__share-btn').attributes('open-type')).toBe('share')
     wrapper.unmount()
   })
 
