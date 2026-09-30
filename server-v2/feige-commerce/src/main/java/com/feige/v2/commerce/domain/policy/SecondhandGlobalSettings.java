@@ -22,7 +22,8 @@ import com.feige.v2.kernel.error.ErrorCode;
  */
 public record SecondhandGlobalSettings(Quota quota, Membership membership,
                                        GraduationSeason graduationSeason, ImRetention imRetention,
-                                       Moderation moderation, ExpiryHandling expiryHandling) {
+                                       Moderation moderation, ExpiryHandling expiryHandling,
+                                       NotificationTemplates notificationTemplates) {
 
     /** 每个租户可配置的会员产品上限（契约 {@code SecondhandMembershipPlan} maxItems 同源）。 */
     private static final int MAX_PLANS = 4;
@@ -34,12 +35,14 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
         Objects.requireNonNull(imRetention, "imRetention");
         Objects.requireNonNull(moderation, "moderation");
         Objects.requireNonNull(expiryHandling, "expiryHandling");
+        Objects.requireNonNull(notificationTemplates, "notificationTemplates");
         quota.validate();
         membership.validate();
         graduationSeason.validate();
         imRetention.validate();
         moderation.validate();
         expiryHandling.validate();
+        notificationTemplates.validate();
     }
 
     /** 文档登记的初始口径：免费 4 件、超额触发会员、毕业季关闭、IM 保留 90 天。 */
@@ -55,7 +58,8 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
                         "毕业季清仓", "毕业季活动进行中，闲置好物快快上架"),
                 new ImRetention(90, true),
                 new Moderation(false),
-                new ExpiryHandling(ExpiryHandling.Strategy.KEEP_ALL, 0));
+                new ExpiryHandling(ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new NotificationTemplates(List.of()));
     }
 
     // ------------------------------------------------------------------ 配置组
@@ -194,6 +198,46 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
             KEEP_ALL,
             /** 从旧到新自动下架至额度内（+keepRecentN 扩底），LOCKED 交易占用永不触碰。 */
             DELIST_OLDEST
+        }
+    }
+
+    /**
+     * 通知模板覆盖组（执行文档阶段 5.10）：按模板键覆盖二手通知的标题/正文。
+     * 空列表 = 全部走内置文案；覆盖只改文案，不改触发规则与收件人——触发语义是代码事实。
+     * 正文支持占位符（如 {orderId}/{quota}），由发送侧以 Notice params 替换，未知占位原样保留。
+     */
+    public record NotificationTemplates(List<TemplateOverride> overrides) {
+
+        private static final int MAX_OVERRIDES = 8;
+
+        public NotificationTemplates {
+            overrides = overrides == null ? List.of() : List.copyOf(overrides);
+        }
+
+        public void validate() {
+            Invariant.check(overrides.size() <= MAX_OVERRIDES, ErrorCode.VALIDATION_FAILED,
+                    "通知模板覆盖最多 " + MAX_OVERRIDES + " 条: " + overrides.size());
+            long distinct = overrides.stream().map(TemplateOverride::templateKey).distinct().count();
+            Invariant.check(distinct == overrides.size(), ErrorCode.VALIDATION_FAILED, "模板键不得重复");
+            overrides.forEach(TemplateOverride::validate);
+        }
+
+        public TemplateOverride overrideOf(String templateKey) {
+            return overrides.stream().filter(o -> o.templateKey().equals(templateKey)).findFirst().orElse(null);
+        }
+    }
+
+    /** 单条模板覆盖：title 必填，body 可空（空=只覆盖标题）。 */
+    public record TemplateOverride(String templateKey, String title, String body) {
+
+        public void validate() {
+            Objects.requireNonNull(templateKey, "templateKey");
+            Invariant.check(templateKey.length() >= 4 && templateKey.length() <= 40,
+                    ErrorCode.VALIDATION_FAILED, "模板键长度必须落在 4~40: " + templateKey);
+            Invariant.check(title != null && !title.isBlank() && title.length() <= 120,
+                    ErrorCode.VALIDATION_FAILED, "模板标题必填且最长 120 字");
+            Invariant.check(body == null || body.length() <= 300, ErrorCode.VALIDATION_FAILED,
+                    "模板正文最长 300 字");
         }
     }
 }

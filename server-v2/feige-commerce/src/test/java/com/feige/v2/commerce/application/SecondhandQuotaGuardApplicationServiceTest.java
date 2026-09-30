@@ -56,7 +56,8 @@ class SecondhandQuotaGuardApplicationServiceTest {
                 new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
                 new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(false),
-                new SecondhandGlobalSettings.ExpiryHandling(strategy, keepRecentN)));
+                new SecondhandGlobalSettings.ExpiryHandling(strategy, keepRecentN),
+                new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of())));
     }
 
     /** 免费额度 2：发布 4 件在线（不同创建时刻，旧→新）。 */

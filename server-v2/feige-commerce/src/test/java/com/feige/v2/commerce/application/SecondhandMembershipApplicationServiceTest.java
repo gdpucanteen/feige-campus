@@ -59,7 +59,8 @@ class SecondhandMembershipApplicationServiceTest {
                 new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
                 new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(false),
-                new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0)));
+                new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of())));
     }
 
     @Test

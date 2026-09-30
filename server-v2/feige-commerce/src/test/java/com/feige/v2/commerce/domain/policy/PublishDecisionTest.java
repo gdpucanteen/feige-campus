@@ -25,7 +25,8 @@ class PublishDecisionTest {
                 new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
                 new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(false),
-                new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0));
+                new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of()));
     }
 
     private static Entitlement activeMembership(int bonusQuota) {
@@ -88,7 +89,8 @@ class PublishDecisionTest {
                 new SecondhandGlobalSettings.GraduationSeason(true, starts, ends, 20, false, "毕业季清仓", "公告"),
                 new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(false),
-                new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0));
+                new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of()));
 
         PublishDecision.Result inside = PublishDecision.evaluate(VerificationStatus.VERIFIED, 10, withGraduation,
                 null, NOW);

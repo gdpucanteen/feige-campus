@@ -127,6 +127,36 @@
           </el-form-item>
         </el-form>
 
+        <h4>通知模板覆盖</h4>
+        <el-alert class="v2-sh-settings__note" type="info" :closable="false"
+                  title="按模板键覆盖二手通知的标题/正文（支持 {orderId}/{amount}/{trackingNo} 占位符）；空列表=全部走内置文案。只改文案，不改触发规则与收件人。" />
+        <el-table :data="form.templates" size="small">
+          <el-table-column label="模板键" min-width="200">
+            <template #default="{ row }">
+              <el-input v-model="row.templateKey" size="small" maxlength="40" placeholder="secondhand.order.shipped" />
+            </template>
+          </el-table-column>
+          <el-table-column label="覆盖标题" min-width="220">
+            <template #default="{ row }">
+              <el-input v-model="row.title" size="small" maxlength="120" />
+            </template>
+          </el-table-column>
+          <el-table-column label="覆盖正文（可空）" min-width="260">
+            <template #default="{ row }">
+              <el-input v-model="row.body" size="small" maxlength="300" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template #default="{ $index }">
+              <el-button size="small" text type="danger" @click="form.templates.splice($index, 1)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-button class="v2-sh-settings__add" size="small" :disabled="form.templates.length >= 8"
+                   @click="form.templates.push({ templateKey: 'secondhand.order.', title: '', body: '' })">
+          添加覆盖
+        </el-button>
+
         <h4>IM 保留与销毁</h4>
         <el-form label-width="190px">
           <el-form-item label="保留天数">
@@ -201,6 +231,7 @@ const form = ref({
   reviewEnabled: false,
   overQuotaStrategy: 'KEEP_ALL',
   keepRecentN: 0,
+  templates: [] as { templateKey: string; title: string; body?: string }[],
 })
 
 function applyView(view: SecondhandGlobalSettings): void {
@@ -224,6 +255,7 @@ function applyView(view: SecondhandGlobalSettings): void {
   form.value.reviewEnabled = view.moderation.reviewEnabled
   form.value.overQuotaStrategy = view.expiryHandling.overQuotaStrategy
   form.value.keepRecentN = view.expiryHandling.keepRecentN
+  form.value.templates = (view.notificationTemplates ?? []).map((o) => ({ ...o }))
 }
 
 async function reload(): Promise<void> {
@@ -296,6 +328,7 @@ async function save(): Promise<void> {
         overQuotaStrategy: form.value.overQuotaStrategy as 'KEEP_ALL' | 'DELIST_OLDEST',
         keepRecentN: form.value.keepRecentN,
       },
+      notificationTemplates: form.value.templates,
     }
     applyView(await updateSecondhandGlobalSettings(body))
     reason.value = ''

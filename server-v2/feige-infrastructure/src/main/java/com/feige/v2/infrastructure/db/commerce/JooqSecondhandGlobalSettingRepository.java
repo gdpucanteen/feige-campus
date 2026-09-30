@@ -168,6 +168,15 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
             ObjectNode expiry = root.putObject("expiryHandling");
             expiry.put("overQuotaStrategy", settings.expiryHandling().overQuotaStrategy().name());
             expiry.put("keepRecentN", settings.expiryHandling().keepRecentN());
+
+            ArrayNode templates = root.putArray("notificationTemplates");
+            for (SecondhandGlobalSettings.TemplateOverride override
+                    : settings.notificationTemplates().overrides()) {
+                ObjectNode node = templates.addObject();
+                node.put("templateKey", override.templateKey());
+                node.put("title", override.title());
+                node.put("body", override.body());
+            }
             return MAPPER.writeValueAsString(root);
         } catch (Exception ex) {
             throw ErrorCode.INTERNAL_ERROR.of("二手全局设置序列化失败: " + ex.getMessage());
@@ -183,6 +192,17 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
             JsonNode retention = requireSection(root, "imRetention");
             JsonNode moderation = requireSection(root, "moderation");
             JsonNode expiry = requireSection(root, "expiryHandling");
+            JsonNode templates = root.path("notificationTemplates");
+            java.util.List<SecondhandGlobalSettings.TemplateOverride> overrides = new java.util.ArrayList<>();
+            if (templates.isArray()) {
+                for (JsonNode node : templates) {
+                    overrides.add(new SecondhandGlobalSettings.TemplateOverride(
+                            node.path("templateKey").asText(null),
+                            node.path("title").asText(null),
+                            node.path("body").asText(null) == null ? null
+                                    : node.path("body").asText()));
+                }
+            }
 
             List<SecondhandGlobalSettings.Plan> plans = new java.util.ArrayList<>();
             for (JsonNode plan : membership.withArray("plans")) {
@@ -217,7 +237,8 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
                     new SecondhandGlobalSettings.ExpiryHandling(
                             SecondhandGlobalSettings.ExpiryHandling.Strategy.valueOf(
                                     expiry.path("overQuotaStrategy").asText("KEEP_ALL")),
-                            expiry.path("keepRecentN").asInt(0)));
+                            expiry.path("keepRecentN").asInt(0)),
+                    new SecondhandGlobalSettings.NotificationTemplates(overrides));
         } catch (V2Exception ex) {
             throw ex;
         } catch (Exception ex) {

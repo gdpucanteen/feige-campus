@@ -289,6 +289,18 @@ public class V2CommerceConfiguration {
         return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingReviewRepository(dsl);
     }
 
+    /** 通知模板覆盖端口（阶段 5.10）：读全局设置 notificationTemplates 组,未配置走内置文案。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandNotificationTemplatePort commerceNotificationTemplates(
+            SecondhandGlobalSettingRepository settingsStore) {
+        return (tenantId, recipientId, templateKey) -> settingsStore.find(tenantId)
+                .map(saved -> saved.settings().notificationTemplates().overrideOf(templateKey))
+                .flatMap(override -> override == null
+                        ? java.util.Optional.empty()
+                        : java.util.Optional.of(
+                                com.feige.v2.commerce.port.SecondhandNotificationTemplatePort.Override.of(override)));
+    }
+
     /** 用户档案访问审计（V45，append-only）：查看即留痕的 subject 维度落点。 */
     @Bean
     com.feige.v2.commerce.port.SecondhandProfileAccessAuditRepository commerceProfileAccessAudit(

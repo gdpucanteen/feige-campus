@@ -56,8 +56,10 @@ public class V2EventBusinessHandlerConfiguration {
     }
 
     @Bean
-    public TradeOrderNotificationHandler tradeOrderNotificationHandler(NotificationApplicationService notifications) {
-        return new TradeOrderNotificationHandler(notifications);
+    public TradeOrderNotificationHandler tradeOrderNotificationHandler(
+            NotificationApplicationService notifications,
+            com.feige.v2.commerce.port.SecondhandNotificationTemplatePort templateOverrides) {
+        return new TradeOrderNotificationHandler(notifications, templateOverrides);
     }
 
     /**

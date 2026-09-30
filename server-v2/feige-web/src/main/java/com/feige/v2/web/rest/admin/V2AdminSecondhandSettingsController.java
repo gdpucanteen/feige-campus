@@ -86,7 +86,11 @@ public class V2AdminSecondhandSettingsController {
                 new SecondhandGlobalSettings.ExpiryHandling(
                         SecondhandGlobalSettings.ExpiryHandling.Strategy.valueOf(
                                 body.expiryHandling().overQuotaStrategy()),
-                        body.expiryHandling().keepRecentN()));
+                        body.expiryHandling().keepRecentN()),
+                new SecondhandGlobalSettings.NotificationTemplates(
+                        body.notificationTemplates() == null ? java.util.List.of()
+                                : body.notificationTemplates().stream()
+                                        .map(TemplatePayload::toDomain).toList()));
 
         int expectedVersion = body.expectedVersion();
         var saved = settings.save(operator.tenantId(), next, operator.actorId(), expectedVersion, time.now());
@@ -106,7 +110,8 @@ public class V2AdminSecondhandSettingsController {
     /** 契约 {@code SecondhandGlobalSettings}。 */
     public record SettingsView(long version, Instant updatedAt, QuotaPayload quota, MembershipPayload membership,
                                GraduationSeasonPayload graduationSeason, ImRetentionPayload imRetention,
-                               ModerationPayload moderation, ExpiryHandlingPayload expiryHandling) {
+                               ModerationPayload moderation, ExpiryHandlingPayload expiryHandling,
+                               @Size(max = 8) List<TemplatePayload> notificationTemplates) {
     }
 
     /** 契约 {@code SecondhandGlobalSettingsUpdateRequest}。 */
@@ -116,7 +121,8 @@ public class V2AdminSecondhandSettingsController {
                                         @NotNull GraduationSeasonPayload graduationSeason,
                                         @NotNull ImRetentionPayload imRetention,
                                         @NotNull ModerationPayload moderation,
-                                        @NotNull ExpiryHandlingPayload expiryHandling) {
+                                        @NotNull ExpiryHandlingPayload expiryHandling,
+                                        @Size(max = 8) List<TemplatePayload> notificationTemplates) {
     }
 
     public record QuotaPayload(int freeListingQuota, boolean freeUnlimited, boolean membershipTriggerEnabled) {
@@ -148,6 +154,15 @@ public class V2AdminSecondhandSettingsController {
     public record ExpiryHandlingPayload(String overQuotaStrategy, int keepRecentN) {
     }
 
+    public record TemplatePayload(@NotBlank @Size(min = 4, max = 40) String templateKey,
+                                  @NotBlank @Size(max = 120) String title,
+                                  @Size(max = 300) String body) {
+
+        SecondhandGlobalSettings.TemplateOverride toDomain() {
+            return new SecondhandGlobalSettings.TemplateOverride(templateKey(), title(), body());
+        }
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private SettingsView viewOf(long tenantId) {
@@ -169,6 +184,8 @@ public class V2AdminSecondhandSettingsController {
                         global.imRetention().destroyEnabled()),
                 new ModerationPayload(global.moderation().reviewEnabled()),
                 new ExpiryHandlingPayload(global.expiryHandling().overQuotaStrategy().name(),
-                        global.expiryHandling().keepRecentN()));
+                        global.expiryHandling().keepRecentN()),
+                global.notificationTemplates().overrides().stream()
+                        .map(o -> new TemplatePayload(o.templateKey(), o.title(), o.body())).toList());
     }
 }

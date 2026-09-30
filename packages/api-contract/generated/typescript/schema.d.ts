@@ -4522,6 +4522,15 @@ export interface components {
                 /** @description DELIST_OLDEST 时额外保留最近 N 件不再下架；KEEP_ALL 忽略 */
                 keepRecentN: number;
             };
+            /** @description 二手通知模板覆盖（阶段 5.10）：按模板键覆盖标题/正文，空数组=全部走内置文案；只改文案不改触发规则 */
+            notificationTemplates: {
+                /** @description 如 secondhand.order.shipped / completed / refund-final / quota-guard */
+                templateKey: string;
+                /** @description 覆盖标题，支持 {orderId}/{amount} 等占位符 */
+                title: string;
+                /** @description 覆盖正文，缺席=只覆盖标题 */
+                body?: string;
+            }[];
         };
         SecondhandGlobalSettingsUpdateRequest: {
             /** @description 乐观锁版本；首次初始化传 0（该校从未配置时 GET 返回的 version 即为 0） */
@@ -4529,11 +4538,16 @@ export interface components {
             moderation: {
                 reviewEnabled: boolean;
             };
-            expiryHandling?: {
+            expiryHandling: {
                 /** @enum {string} */
                 overQuotaStrategy: "KEEP_ALL" | "DELIST_OLDEST";
                 keepRecentN: number;
             };
+            notificationTemplates: {
+                templateKey: string;
+                title: string;
+                body?: string;
+            }[];
             /** @description 变更理由，随操作审计落库（额度/收费/隐私口径的变更必须可追溯） */
             reason: string;
             quota: {

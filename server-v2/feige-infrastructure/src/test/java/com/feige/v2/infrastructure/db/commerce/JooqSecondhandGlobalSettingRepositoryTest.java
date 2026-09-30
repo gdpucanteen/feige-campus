@@ -26,7 +26,8 @@ class JooqSecondhandGlobalSettingRepositoryTest {
                         Instant.parse("2026-07-01T00:00:00Z"), 20, false, "毕业季清仓", "毕业好物快上架"),
                 new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(false),
-                new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0));
+                new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of()));
     }
 
     @Test
@@ -44,6 +45,7 @@ class JooqSecondhandGlobalSettingRepositoryTest {
         assertThat(decoded.graduationSeason().title()).isEqualTo("毕业季清仓");
         assertThat(decoded.imRetention()).isEqualTo(new SecondhandGlobalSettings.ImRetention(90, true));
         assertThat(decoded.moderation().reviewEnabled()).isFalse();
+        assertThat(decoded.notificationTemplates().overrides()).isEmpty();
     }
 
     @Test

@@ -31,6 +31,7 @@ const settingsView = {
   imRetention: { retentionDays: 90, destroyEnabled: true },
   moderation: { reviewEnabled: false },
   expiryHandling: { overQuotaStrategy: 'KEEP_ALL', keepRecentN: 0 },
+  notificationTemplates: [],
 }
 
 async function mountPage() {
@@ -84,6 +85,7 @@ describe('二手闲置全局设置（V2）', () => {
         expectedVersion: 2,
         moderation: { reviewEnabled: false },
         expiryHandling: { overQuotaStrategy: 'KEEP_ALL', keepRecentN: 0 },
+        notificationTemplates: [],
       }),
     )
     expect(wrapper.vm.version).toBe(3)

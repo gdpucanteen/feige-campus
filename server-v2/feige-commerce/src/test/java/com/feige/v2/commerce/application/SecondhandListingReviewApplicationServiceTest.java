@@ -67,7 +67,8 @@ class SecondhandListingReviewApplicationServiceTest {
                 new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(enabled),
                 new SecondhandGlobalSettings.ExpiryHandling(
-                        SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0)));
+                        SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of())));
     }
 
     private SecondhandListing publishUnderCurrentSwitch() {

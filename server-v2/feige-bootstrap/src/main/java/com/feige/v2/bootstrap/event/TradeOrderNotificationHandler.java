@@ -45,9 +45,17 @@ public final class TradeOrderNotificationHandler {
     private static final String ERRAND_ORDER = "errand_order";
 
     private final NotificationApplicationService notifications;
+    /** 后台模板覆盖（阶段 5.10）；null = 未装配，全部走内置文案。 */
+    private final com.feige.v2.commerce.port.SecondhandNotificationTemplatePort templateOverrides;
 
     public TradeOrderNotificationHandler(NotificationApplicationService notifications) {
+        this(notifications, null);
+    }
+
+    public TradeOrderNotificationHandler(NotificationApplicationService notifications,
+                                         com.feige.v2.commerce.port.SecondhandNotificationTemplatePort templateOverrides) {
         this.notifications = Objects.requireNonNull(notifications, "notifications");
+        this.templateOverrides = templateOverrides;
     }
 
     /** secondhand.shipped：卖家已发货 → 通知买家（含快递单号，负载里有什么带什么）。 */
@@ -57,9 +65,16 @@ public final class TradeOrderNotificationHandler {
         PublicId buyerId = EventPayloads.requirePublicId(payload, "buyerId");
         PublicId sellerId = EventPayloads.requirePublicId(payload, "sellerId");
         String trackingNo = EventPayloads.optionalText(payload, "trackingNo");
+        var override = overrideOf(EventPayloads.requireTenant(envelope), buyerId, "secondhand.order.shipped");
+        java.util.Map<String, String> params = java.util.Map.of(
+                "orderId", orderId.value(),
+                "trackingNo", trackingNo == null ? "" : trackingNo);
+        String title = override == null ? "您的二手订单已发货" : render(override.title(), params);
+        String body = override == null
+                ? (trackingNo == null ? null : "快递单号：" + trackingNo)
+                : (override.body() == null ? null : render(override.body(), params));
         return notify(envelope, buyerId, sellerId, "SECONDHAND_SHIPPED", SECONDHAND_ORDER, orderId,
-                "您的二手订单已发货",
-                trackingNo == null ? null : "快递单号：" + trackingNo);
+                title, body);
     }
 
     /** secondhand.completed：买家确认收货 → 通知卖家（货款从冻结进入待结算）。 */
@@ -69,9 +84,13 @@ public final class TradeOrderNotificationHandler {
         PublicId buyerId = EventPayloads.requirePublicId(payload, "buyerId");
         PublicId sellerId = EventPayloads.requirePublicId(payload, "sellerId");
         long heldMinor = EventPayloads.requireLong(payload, "heldMinor");
+        var override = overrideOf(EventPayloads.requireTenant(envelope), sellerId, "secondhand.order.completed");
+        java.util.Map<String, String> params = java.util.Map.of(
+                "orderId", orderId.value(), "amount", String.valueOf(heldMinor));
+        String title = override == null ? "订单已完成，货款待结算" : render(override.title(), params);
+        String body = override == null ? "解冻货款 " + heldMinor + " 分" : render(override.body(), params);
         return notify(envelope, sellerId, buyerId, "SECONDHAND_COMPLETED", SECONDHAND_ORDER, orderId,
-                "订单已完成，货款待结算",
-                "解冻货款 " + heldMinor + " 分");
+                title, body);
     }
 
     /** secondhand.refundFinal：退款终态 → 通知买家（系统终态，无操作者）。 */
@@ -81,9 +100,38 @@ public final class TradeOrderNotificationHandler {
         PublicId buyerId = EventPayloads.requirePublicId(payload, "buyerId");
         String paymentState = EventPayloads.requireText(payload, "paymentState");
         long refundedMinor = EventPayloads.requireLong(payload, "refundedMinor");
+        var override = overrideOf(EventPayloads.requireTenant(envelope), buyerId, "secondhand.order.refund-final");
+        java.util.Map<String, String> params = java.util.Map.of(
+                "orderId", orderId.value(), "amount", String.valueOf(refundedMinor), "state", paymentState);
+        String title = override == null ? "您的退款已处理完成" : render(override.title(), params);
+        String body = override == null ? "退款金额 " + refundedMinor + " 分，状态：" + paymentState
+                : render(override.body(), params);
         return notify(envelope, buyerId, null, "SECONDHAND_REFUND_FINAL", SECONDHAND_ORDER, orderId,
-                "您的退款已处理完成",
-                "退款金额 " + refundedMinor + " 分，状态：" + paymentState);
+                title, body);
+    }
+
+    // ------------------------------------------------------------------ 模板覆盖（阶段 5.10）
+
+    /** 覆盖查找：端口未装配/租户未配置/键不匹配一律 null（内置文案兜底），查询异常视为未配置。 */
+    private com.feige.v2.commerce.port.SecondhandNotificationTemplatePort.Override overrideOf(
+            long tenantId, PublicId recipientId, String templateKey) {
+        if (templateOverrides == null) {
+            return null;
+        }
+        try {
+            return templateOverrides.find(tenantId, recipientId, templateKey).orElse(null);
+        } catch (RuntimeException failure) {
+            return null;
+        }
+    }
+
+    /** 占位符替换：{key} 形式，未知占位原样保留（不吞文本）。 */
+    static String render(String template, java.util.Map<String, String> params) {
+        String rendered = template;
+        for (java.util.Map.Entry<String, String> entry : params.entrySet()) {
+            rendered = rendered.replace("{" + entry.getKey() + "}", entry.getValue());
+        }
+        return rendered;
     }
 
     /** errand.accepted：骑手接单 → 通知发布人。 */
