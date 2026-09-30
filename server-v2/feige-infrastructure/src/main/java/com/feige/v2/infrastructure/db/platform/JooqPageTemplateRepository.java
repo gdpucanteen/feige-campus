@@ -308,7 +308,6 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
     public boolean repointPublished(PageModel.Release newRelease, PublicId supersededReleaseId,
                                     long expectedTemplateVersion) {
         Objects.requireNonNull(newRelease, "newRelease");
-        Objects.requireNonNull(supersededReleaseId, "supersededReleaseId");
         // 1) 新 release 行（历史新增，不改任何旧行的 revision）
         if (!appendRelease(newRelease)) {
             return false;
@@ -325,7 +324,12 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
         if (repointed != 1) {
             return false;
         }
-        // 3) 被取代的 release 标记 ROLLED_BACK（只改状态列，revision 不可改）
+        // 3) 被取代的 release 标记 ROLLED_BACK（只改状态列，revision 不可改）。
+        //    首次发布没有被取代者（null），跳过此步——修正前 requireNonNull 使
+        //    "全新页面第一次发布"必然 500（存量缺陷，E2E 首次触发后修复）。
+        if (supersededReleaseId == null) {
+            return true;
+        }
         return dsl.update(RELEASE)
                 .set(P_STATE, PageModel.Release.ROLLED_BACK)
                 .where(P_ID.eq(bytes(supersededReleaseId)))

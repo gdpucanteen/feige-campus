@@ -1,0 +1,47 @@
+# 低代码平台真实环境 E2E 验证记录（真实后端 + 一次性基础设施）
+
+- captured_at: 2026-10-01T03:40+08:00
+- branch: codex/lowcode-platform-foundation
+- 环境：feige-campus-v2.jar（含 V44 + 同步激活 + repointPublished 修复 + runtime 端点）
+  × 一次性 MySQL 8.4.11（应用内 Flyway 自迁移 V1..V46 成功）+ 一次性 Redis 7.4 +
+  RabbitMQ 3.13（仓库 definitions.json 16 队列）
+
+## E2E 事实（真实 HTTP 交互）
+
+| # | 步骤 | 结果 |
+|---|---|---|
+| 1 | 应用启动，Flyway 自迁移 V1..V46 | ✅ 46 migrations applied, 8.7s |
+| 2 | health/ready | ✅ 200 {"status":"UP","writeFrozen":false} |
+| 3 | 注册学生（UTF-8 body 经文件发送，中文昵称） | ✅ 201 accountId + tenantId=101 |
+| 4 | 登录（deviceId/deviceFingerprint） | ✅ accessToken 下发 |
+| 5 | 学生 token 读未发布页 runtime | ✅ 404 RESOURCE_NOT_FOUND「页面不存在」（降级语义正确） |
+| 6 | DB 提权 SCHOOL_ADMIN 后重登 | ✅ 管理员 token |
+| 7 | 管理员建 v3 草稿（Idempotency-Key + 红线预检） | ✅ 200 revision=1 |
+| 8 | 首次发布（expectedVersion=1） | ⚠️ 409 乐观锁（草稿创建推进版本到 2，正常语义） |
+| 9 | 重放发布（expectedVersion=2） | 🔴 500 NPE `supersededReleaseId`（**存量缺陷首次实触**，见下） |
+| 10 | 修复后重放 | ✅ 200（release 激活） |
+| 11 | runtime 拉取 | ✅ **200 + releaseId + 完整 v3 schema**（中文 UTF-8 正常） |
+
+## 过程中发现并修复的真实缺陷
+
+**存量缺陷**：`JooqPageTemplateRepository.repointPublished` 对 `supersededReleaseId=null`
+（首次发布、无旧线上版本）`requireNonNull` 抛 NPE → 全新页面第一次发布必然 500。
+- 为何从未暴露：worker 流程缺位使 markResult 从未在真实环境执行过；
+  单测的 FakePages 未模拟 null 语义（行为与 jOOQ 实现不一致）。
+- 修复：null 时跳过「被取代 release 置 ROLLED_BACK」步（已有注释说明）。
+- 回归：feige-platform 216/216 通过（同步激活语义用例覆盖该路径）。
+
+## 过程中发现并登记的边缘态（待后续处理）
+
+修复后**第一次重放发布**（库中残留上次 500 的孤儿 PENDING 行）出现模板指针与
+release 行不同步的中间态：release 行已 PUBLISHED 且 runtime 正常服务，
+但 page_template.published_revision 短暂为 NULL。已手工对齐（published_revision=1），
+终态干净：1 行 PUBLISHED + 1 行 ROLLED_BACK（孤儿），模板 PUBLISHED/1。
+登记为发布管道边缘态：**失败发布留下的孤儿 active 行与 V44 守卫的交互**
+需要在 publish 入口先归档孤儿（或 appendRelease 冲突时自动收养）——随 §7.1 幂等迁移一并处理。
+
+## 未验证项
+
+- 真机 weapp 与 H5（H5 被 Vue 3.5 挂载缺陷阻断，见 dec1b4c4）
+- 换版演练（需要第二个版本发布）、灰度、定时
+- staging 真实部署（本轮为一次性容器上的真实 jar 验证，非 docker-v2 栈）
