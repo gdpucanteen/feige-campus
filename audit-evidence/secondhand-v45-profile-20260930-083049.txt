@@ -57,3 +57,11 @@ V2SchemaInstallIT 5/5 绿 => V43(审核记录表)/V44/V45(档案访问审计) �
 3. 回滚 IT 注入点: 生产已按 P1-13 移除回复路径的父行更新,ExplodingComments(failOnUpdate) 永不再炸;修:改 failOnInsert(回复事务里唯一可炸的写),回滚语义不变
 完整集成套件: mvn -B -ntp -Pintegration clean test => 12 模块全 SUCCESS, INTEGRATION_EXIT=0, 零失败零 skipped
 环境: Docker Desktop 引擎管道中途丢失,经拉起 Docker Desktop 恢复(Testcontainers 需 Linux 引擎)
+
+=== 收官批次(晚间轮) ===
+- 交付层测试补齐: V2SecondhandPolicyControllerTest(8 用例:publish-policy 形状/未认证/会员/信用分/预览/缺键 400/201 支付意图 VIP/渠道未装配 503)+ V2AdminSecondhandEndpointsTest(5 用例:队列默认 REVIEWING/审核透传/设置默认口径/乐观锁 409→200/档案聚合+审计落点), 13/13 绿
+- 二手域告警(执行文档 §5 闭环): v2-alerts.yml 两条 warning(V2SecondhandPublishBlockedRate 拒绝占比>50% for 15m, 标准"两名字/一次除法"比率形状过 C7; V2SecondhandQuotaGuardDelisted 24h increase>0)+ OBSERVABILITY §4 告警表两行(warning 不关写入口)+ runbook 锚点
+- 数据字典: docs/二手闲置V2数据字典-2026-09-30.md(八表+增量列+跨表口径)
+- 提交: 5a22d8eb(告警+交付层测试), 6f0610aa(数据字典)
+- 推送: github.com:443 持续不可达(连接重置), 6 个本地提交待网络恢复
+- 并行流同窗继续活跃(V46 迁移、dist 产物等已在其工作面), 我未纳入提交以免越权
