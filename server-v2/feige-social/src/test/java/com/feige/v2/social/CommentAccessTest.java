@@ -186,6 +186,24 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("DM 逐消息通知（论坛 P1-3 拍板）：同会话第二条消息各自成通知，未读随消息增长")
+    void directMessageNotificationsArePerMessage() {
+        SocialCommandContext firstSend = world.sender("dmpn000001");
+        var first = world.messageService.send(firstSend, SocialFixtures.DM_RECEIVER, "第一条", null);
+        long afterFirst = world.notifications.size();
+
+        // 新幂等键 = 新命令 = 新消息事实（同键会被消息级幂等重放——那也是正确行为）
+        var second = world.messageService.send(world.sender("dmpn000002"), SocialFixtures.DM_RECEIVER, "第二条", null);
+
+        assertThat(world.notifications.size())
+                .as("同会话第二条消息必须再落一条通知（此前被会话级去重键吞掉）")
+                .isEqualTo(afterFirst + 1);
+        assertThat(world.notifications.all())
+                .filteredOn(notification -> notification.action() == com.feige.v2.social.domain.Notification.NotificationAction.DIRECT_MESSAGE)
+                .hasSize(2);
+    }
+
+    @Test
     @DisplayName("通知幂等：同一事件重放只落一条事实，不同操作者不合并")
     void notificationIdempotencyKeepsActorsApart() {        PublicId alice = SocialFixtures.id("d1");
         PublicId bob = SocialFixtures.id("d2");

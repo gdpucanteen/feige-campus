@@ -214,10 +214,12 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
                 stored.id().value(), conversation.tenantId(), time.now(), ctx.traceId(),
                 new RoutedPayload(conversation.id().value(), stored.id().value(), outcome.name(),
                         quotedContentId == null)));
+        // 逐消息通知（论坛 P1-3，PM 拍板）：dedupeToken=消息 ID——同会话每条消息各自成键，
+        // 通知中心未读随消息增长；targetId 保持会话 ID（客户端跳转会话不受影响）。
         notifications.issue(new NotificationApplicationService.Issuance(recipientId, ctx.actorId(),
                 Notification.NotificationAction.DIRECT_MESSAGE, Notification.NotificationTargetType.CONVERSATION,
                 conversation.id(), quotedContentId, conversation.tenantId(), "dm:" + stored.id().value(),
-                ctx.actorId()));
+                ctx.actorId(), stored.id().value()));
         return new SendReceipt(stored.id(), conversation.id(), outcome, false);
     }
 

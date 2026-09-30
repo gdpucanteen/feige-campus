@@ -66,7 +66,8 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     private static final Field<LocalDateTime> CREATED_AT =
             field(name("notification", "created_at"), LocalDateTime.class);
 
-    static final int KEY_WIDTH = 160;
+    /** dedupe_key 列宽随 V46 放宽到 191（DM 逐消息键 ~163 字符），读写同宽防不对称截断（论坛 P3-6 同源教训）。 */
+    static final int KEY_WIDTH = 191;
     static final int EVENT_WIDTH = 160;
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND, ACTOR_ID,
@@ -206,21 +207,31 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
         String action = requireColumn(row.get(KIND), "kind", "通知", notificationId);
         PublicId actorId = id(row.get(ACTOR_ID));
         String eventId = row.get(EVENT_ID);
+        PublicId recipientId = requireColumn(id(row.get(RECIPIENT_ID)), "recipient_id", "通知", notificationId);
+        Notification.NotificationAction actionEnum = Notification.NotificationAction.valueOf(action);
+        PublicId targetId = requireColumn(id(row.get(TARGET_ID)), "target_id", "通知", notificationId);
+        String dedupeKey = requireColumn(row.get(DEDUPE_KEY), "dedupe_key", "通知", notificationId);
+        // 消息维度令牌不落独立列：键是唯一真源，恢复时按前缀反解（base = 四段式键；
+        // targetId 是 UUID 不含冒号，前缀匹配无歧义）。V46 前的历史行 token 恒为 null。
+        String base = Notification.scopeOf(recipientId, actorId, actionEnum, targetId);
+        String dedupeToken = dedupeKey.equals(base) ? null
+                : (dedupeKey.startsWith(base + ":") ? dedupeKey.substring(base.length() + 1) : null);
         return new Notification(notificationId,
                 requireColumn(eventId, "event_id", "通知", notificationId),
-                requireColumn(row.get(DEDUPE_KEY), "dedupe_key", "通知", notificationId),
-                requireColumn(id(row.get(RECIPIENT_ID)), "recipient_id", "通知", notificationId),
+                dedupeKey,
+                recipientId,
                 actorId,
-                Notification.NotificationAction.valueOf(action),
+                actionEnum,
                 Notification.NotificationTargetType.valueOf(
                         requireColumn(row.get(TARGET_TYPE), "target_type", "通知", notificationId)),
-                requireColumn(id(row.get(TARGET_ID)), "target_id", "通知", notificationId),
+                targetId,
                 id(row.get(CONTENT_ID)),
                 requireColumn(row.get(TENANT_ID), "tenant_id", "通知", notificationId),
                 requireInstant(row.get(CREATED_AT), "created_at", "通知", notificationId),
                 SocialValues.instant(row.get(READ_AT)),
                 id(row.get(EXPOSED_ACTOR_ID)),
-                row.get(READ_AT) != null);
+                row.get(READ_AT) != null,
+                dedupeToken);
     }
 
     private static String requireWidth(String value, int max, String column) {

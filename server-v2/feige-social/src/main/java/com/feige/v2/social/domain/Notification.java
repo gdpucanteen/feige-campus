@@ -33,7 +33,9 @@ public record Notification(
         Instant createdAt,
         Instant readAt,
         PublicId exposedActorId,
-        boolean read) {
+        boolean read,
+        /** 消息维度去重令牌（论坛 P1-3）：DM 传消息 ID；其余动作为 null（键与历史口径完全一致）。 */
+        String dedupeToken) {
 
     public enum NotificationAction {
         COMMENT, REPLY, LIKE, COLLECT, REPOST, FOLLOW, REPORT, MENTION, DIRECT_MESSAGE, SYSTEM
@@ -56,8 +58,8 @@ public record Notification(
         if (action != NotificationAction.SYSTEM && actorId == null) {
             throw ErrorCode.VALIDATION_FAILED.of("社交动作通知必须有操作者，否则无法生成不可合并的幂等键");
         }
-        if (!scopedIdempotencyKey.equals(scopeOf(recipientId, actorId, action, targetId))) {
-            throw ErrorCode.VALIDATION_FAILED.of("通知幂等键与收件人/操作者/动作/目标不一致");
+        if (!scopedIdempotencyKey.equals(scopeOf(recipientId, actorId, action, targetId, dedupeToken))) {
+            throw ErrorCode.VALIDATION_FAILED.of("通知幂等键与收件人/操作者/动作/目标(消息维度)不一致");
         }
         if (action == NotificationAction.COMMENT || action == NotificationAction.REPLY) {
             if (contentId == null) {
@@ -69,20 +71,41 @@ public record Notification(
     /** 幂等键的唯一生成处：任何调用方都不允许自己拼，避免"少拼一段"导致的错误合并。 */
     public static String scopeOf(PublicId recipientId, PublicId actorId, NotificationAction action,
                                  PublicId targetId) {
-        return recipientId.value() + ":" + (actorId == null ? "system" : actorId.value()) + ":" + action
+        return scopeOf(recipientId, actorId, action, targetId, null);
+    }
+
+    /**
+     * 带消息维度的幂等键（论坛 P1-3，PM 拍板逐消息口径）：token 非空时键再拼一段
+     * {@code ":token"}——DM 通知传消息 ID，targetId 仍是会话 ID（导航不变），
+     * 同会话每条消息各自成键，不再被会话级去重吞掉。
+     */
+    public static String scopeOf(PublicId recipientId, PublicId actorId, NotificationAction action,
+                                 PublicId targetId, String dedupeToken) {
+        String base = recipientId.value() + ":" + (actorId == null ? "system" : actorId.value()) + ":" + action
                 + ":" + targetId.value();
+        return dedupeToken == null ? base : base + ":" + dedupeToken;
     }
 
     public static Notification of(PublicId notificationId, String eventId, PublicId recipientId, PublicId actorId,
                                   NotificationAction action, NotificationTargetType targetType, PublicId targetId,
                                   PublicId contentId, long tenantId, PublicId exposedActorId, Instant createdAt) {
-        return new Notification(notificationId, eventId, scopeOf(recipientId, actorId, action, targetId), recipientId,
-                actorId, action, targetType, targetId, contentId, tenantId, createdAt, null, exposedActorId, false);
+        return of(notificationId, eventId, recipientId, actorId, action, targetType, targetId, contentId,
+                tenantId, exposedActorId, createdAt, null);
+    }
+
+    /** 带消息维度的工厂：dedupeToken 非空时幂等键按 (target, token) 发，导航语义仍由 targetId 承担。 */
+    public static Notification of(PublicId notificationId, String eventId, PublicId recipientId, PublicId actorId,
+                                  NotificationAction action, NotificationTargetType targetType, PublicId targetId,
+                                  PublicId contentId, long tenantId, PublicId exposedActorId, Instant createdAt,
+                                  String dedupeToken) {
+        return new Notification(notificationId, eventId, scopeOf(recipientId, actorId, action, targetId, dedupeToken),
+                recipientId, actorId, action, targetType, targetId, contentId, tenantId, createdAt, null,
+                exposedActorId, false, dedupeToken);
     }
 
     public Notification markRead(Instant now) {
         return read ? this : new Notification(notificationId, eventId, scopedIdempotencyKey, recipientId, actorId,
-                action, targetType, targetId, contentId, tenantId, createdAt, now, exposedActorId, true);
+                action, targetType, targetId, contentId, tenantId, createdAt, now, exposedActorId, true, dedupeToken);
     }
 
     /** 涉及正文展示的动作：展示前必须按收件人重新过一次内容访问判定。 */

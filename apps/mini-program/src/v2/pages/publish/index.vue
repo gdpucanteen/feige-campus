@@ -23,11 +23,12 @@
       </view>
 
       <!--
-        图片类型：契约 ContentCreateRequest.mediaIds 已开放（maxItems 9，用途固定
-        purpose=CONTENT_IMAGE）。选图 → 逐张 /media 三步直传拿真实 mediaId，
-        提交时随 createContent 请求体带上；失败可重试/移除，绝不伪造 mediaId。
+        图片附件：契约 ContentCreateRequest.mediaIds 已开放（maxItems 9，用途固定
+        purpose=CONTENT_IMAGE），POST 即可携带（ContentType#supportsMedia=true）。
+        选图 → 逐张 /media 三步直传拿真实 mediaId，提交时随 createContent 请求体带上；
+        失败可重试/移除，绝不伪造 mediaId。
       -->
-      <view v-if="form.kind === 'PHOTO'" class="v2-publish__media">
+      <view class="v2-publish__media">
         <view v-for="item in mediaItems" :key="item.key" class="v2-publish__media-item">
           <text class="v2-publish__media-name">{{ fileName(item.filePath) }}</text>
           <text :class="item.status === 'failed' ? 'v2-publish__error' : 'v2-publish__hint'">
@@ -55,7 +56,6 @@
       </view>
 
       <input
-        v-if="form.kind !== 'POST'"
         v-model="form.title"
         :maxlength="120"
         class="v2-publish__input"
@@ -126,8 +126,9 @@ type PublishMediaItem = {
 
 const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
   { value: 'POST', label: '帖子' },
-  { value: 'QUESTION', label: '提问' },
-  { value: 'PHOTO', label: '图片' },
+  // 提问/图片独立类型未在后端落地（ContentType 无 QUESTION/PHOTO，选了必 400——论坛 P1-17
+  // 对账发现）：发布器只呈现服务端真实支持的类型。图片作为 POST 的附件（supportsMedia=true），
+  // 入口保留在下方"添加图片"。"提问"等后端新增类型落地后再放开。
 ]
 
 const state = ref<PagePhase>('loading')
@@ -159,8 +160,8 @@ watch(form, () => {
 function selectKind(kind: ContentKind): void {
   if (form.value.kind === kind) return
   form.value.kind = kind
-  // 媒体仅随图片类型提交：切换类型即放弃未发布的图片，不让它被静默丢弃进别的类型
-  if (kind !== 'PHOTO') mediaItems.value = []
+  // 目前只有 POST 一种可选（切换逻辑保留：后端落地新类型后直接加 KIND_OPTIONS 即可）
+  mediaItems.value = []
 }
 
 function restoreDraft(): void {
@@ -241,10 +242,8 @@ function removeMediaItem(key: string): void {
 
 function validate(): string {
   if (!form.value.body.trim()) return '正文不能为空'
-  if (form.value.kind === 'PHOTO') {
-    if (mediaUploading.value) return '图片上传中，请稍候再发布'
-    if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
-  }
+  if (mediaUploading.value) return '图片上传中，请稍候再发布'
+  if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
   return ''
 }
 
@@ -267,7 +266,7 @@ async function handlePublish(): Promise<void> {
     const mediaIds = mediaItems.value
       .filter((item) => item.status === 'done' && item.mediaId)
       .map((item) => item.mediaId as string)
-    if (form.value.kind === 'PHOTO' && mediaIds.length > 0) payload.mediaIds = mediaIds
+    if (mediaIds.length > 0) payload.mediaIds = mediaIds
 
     // 幂等键跨重试复用（论坛 P1-21）：弱网下请求超时但服务端已落库时，"重试发布"若换新键
     // 会被当成新命令，产生重复帖子。口径：同一份载荷重试必须带同一个键（服务端按首次结果

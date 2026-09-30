@@ -67,7 +67,15 @@ public final class NotificationApplicationService {
      */
     public record Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
                            Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
-                           long tenantId, String eventId, PublicId exposedActorId) {
+                           long tenantId, String eventId, PublicId exposedActorId, String dedupeToken) {
+
+        /** 历史口径（无消息维度）的便捷构造：dedupeToken=null，幂等键与既有事实完全同形。 */
+        public Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
+                        Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
+                        long tenantId, String eventId, PublicId exposedActorId) {
+            this(recipientId, actorId, action, targetType, targetId, contentId, tenantId, eventId, exposedActorId,
+                    null);
+        }
 
         public Issuance {
             Objects.requireNonNull(recipientId, "recipientId");
@@ -120,7 +128,8 @@ public final class NotificationApplicationService {
         }
         Notification candidate = Notification.of(PublicId.random(), issuance.eventId(), issuance.recipientId(),
                 issuance.actorId(), issuance.action(), issuance.targetType(), issuance.targetId(),
-                issuance.contentId(), issuance.tenantId(), issuance.exposedActorId(), time.now());
+                issuance.contentId(), issuance.tenantId(), issuance.exposedActorId(), time.now(),
+                issuance.dedupeToken());
         return notifications.insertIfNew(candidate)
                 .map(inserted -> {
                     publishIssued(inserted);
