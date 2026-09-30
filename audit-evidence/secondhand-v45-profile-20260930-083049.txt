@@ -1,0 +1,59 @@
+=== 二手闲置 V43 审核流 + V45 用户 360° 档案 快照 20260930-083049 ===
+--- 后端全量 mvn clean test
+feige-campus-v2 .................................... SUCCESS [  0.314 s]
+feige-kernel ....................................... SUCCESS [  2.374 s]
+feige-contracts .................................... SUCCESS [  1.612 s]
+feige-identity ..................................... SUCCESS [  2.822 s]
+feige-content ...................................... SUCCESS [  2.427 s]
+feige-social ....................................... SUCCESS [  2.120 s]
+feige-commerce ..................................... SUCCESS [  5.230 s]
+feige-money ........................................ SUCCESS [  2.679 s]
+feige-platform ..................................... SUCCESS [  6.967 s]
+feige-infrastructure ............................... SUCCESS [ 16.709 s]
+feige-web .......................................... SUCCESS [ 19.413 s]
+feige-bootstrap .................................... SUCCESS [ 23.244 s]
+[INFO] BUILD SUCCESS
+--- 门禁
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 0 条（上限 0）
+[check-v2-migrations] 通过：V1..V45 连续、回滚一对一、无游离散文行
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+[assert-v2-only] 通过
+gate-runtime exit=0
+metric-emission exit=0
+metrics-contract exit=0
+--- 前端
+[2m      Tests [22m [1m[32m105 passed[39m[22m[90m (105)[39m
+pnpm test exit=0
+type-check exit=0
+build exit=0
+--- 本批交付物
+V43: 商品审核流(状态机 REVIEWING/REJECTED+审核记录表+管理端队列/决策+moderation 配置组+admin 审核页)
+V45: 用户二手 360° 档案(认证快照+商品/订单统计+信用分+最近商品,查看即审计: profile_access 表+操作审计双轨,reason 必填)
+修复: CRLF 根治(词表测试读入归一化),并行流中间态破损三处(favorites 类型/检查依赖),admin 三页覆盖率 spec
+--- 集成测试
+后台运行中(-Pintegration 含 V43/V45),结论待该轮完成后补充
+
+=== 集成测试结论补充（08:52 轮，含 V43/V45 代码） ===
+V2SchemaInstallIT 5/5 绿 => V43(审核记录表)/V44/V45(档案访问审计) 迁移在真 MySQL 容器全部安装成功
+二手域 IT 全绿: SecondhandArbitrationChainIT 2/2, SettlementIT 7/7, CommerceV18AdaptersIT 7/7, ReadPathsIT 3/3
+修复: CommercePlaceOrderAtomicityIT 幂等占有断言(发布+下单各一行=2,原断言 1 与双命令链语义不符,re-apply 批次遗留)——单跑 2/2 绿
+剩余失败(并行流评论/通知区,非二手域): V2ContentSocialE2EIT 1, NotificationOutboxIdentityIT 1, SocialCommentRollbackIT 2
+负载/安全/限流 E2E 全绿: V2ConcurrencyGuardIT/V2PerformanceBaselineIT/V2RateLimitE2EIT/V2SecurityE2EIT 0 失败
+
+=== V46 到期超额处理 批次补充（09:05 轮） ===
+交付: 契约 expiryHandling 配置组（KEEP_ALL 默认 | DELIST_OLDEST + keepRecentN）+ GET /secondhand/membership/expiry-preview（§8.8 提前通知：到时刻/回落后额度/受影响清单从旧到新有界 20）+ SecondhandQuotaGuardApplicationService（DELIST_OLDEST 从旧到新下架至额度内+keepRecentN 扩底, LOCKED 豁免, 有生效会员跳过, 卖家通知）+ SecondhandQuotaGuardWorker 调度（KEEP_ALL 默认整轮零动作）+ admin 设置页到期组 + mini 会员页到期预览段 + guard 单测 4 例
+门禁: contract-sync/catalog/migrations/assert/gate-runtime 全绿; 后端 mvn clean test 12 模块 BUILD SUCCESS; 前端 type-check/test/build 全绿
+遗留: 毕业季"结束时刻"的主动触发依赖本轮询扫（额度回落在窗口结束后自然生效）; DELIST 预览与执行的 keepRecentN 口径一致
+
+=== 二手域监控指标 批次补充（09:45 轮） ===
+交付: 内核 V2Metrics 端口新增三个语义事件（发布结果/守卫下架件数/档案查看）+ MicrometerV2Metrics 实现（feige_v2_secondhand_listing_publish_total{outcome}, feige_v2_secondhand_quota_guard_delist_total, feige_v2_secondhand_profile_access_total）+ 发射点（发布 ok/not_certified/quota_exceeded 分面, quota-guard, 档案查看）+ OBSERVABILITY.md §3.3.1 三行契约 + compose 注入 V2Metrics（noop 默认）
+门禁: check-metrics-contract PASS, check-metric-emission PASS（33 告警/9 看板/R10-R14 全核）, 后端 mvn clean test 12 模块 BUILD SUCCESS
+修复: PaymentCallbackWiringTest.CountingMetrics 手写实现补三方法; CommerceContextWiringTest 补 V2Metrics noop bean
+
+=== 集成套件全绿收口(14:55 轮) ===
+修复并真库验证(17/17 绿): 
+1. 通知扇出去重碰撞(生产 bug): notifyAuthors 对回复场景的内容作者通知误用 REPLY 动作,与被回复者通知的 (recipient, actor, REPLY, comment.id) 去重键完全相同——内容作者恰为父评论作者时第二条被 (recipient_id, dedupe_key) 唯一键静默吞掉(论坛 P1-6)。修:内容作者通知动作改为 COMMENT(按收件人分语义),与该批次测试声明的意图一致
+2. E2E 测试 bug: JsonNode.path("items[0].id") 是字面键查找不支持下标表达式,恒 MissingNode=>"";修:改 JSON pointer at("/items/0/id")(同 rootCommentId/replyCount 两处)
+3. 回滚 IT 注入点: 生产已按 P1-13 移除回复路径的父行更新,ExplodingComments(failOnUpdate) 永不再炸;修:改 failOnInsert(回复事务里唯一可炸的写),回滚语义不变
+完整集成套件: mvn -B -ntp -Pintegration clean test => 12 模块全 SUCCESS, INTEGRATION_EXIT=0, 零失败零 skipped
+环境: Docker Desktop 引擎管道中途丢失,经拉起 Docker Desktop 恢复(Testcontainers 需 Linux 引擎)

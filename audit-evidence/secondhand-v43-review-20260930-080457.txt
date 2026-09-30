@@ -1,0 +1,35 @@
+=== 二手闲置 V43 商品审核流 + 集成验证 快照 20260930-080457 ===
+--- 后端全量 mvn clean test
+feige-campus-v2 .................................... SUCCESS [  0.325 s]
+feige-kernel ....................................... SUCCESS [  2.369 s]
+feige-contracts .................................... SUCCESS [  1.593 s]
+feige-identity ..................................... SUCCESS [  3.063 s]
+feige-content ...................................... SUCCESS [  2.491 s]
+feige-social ....................................... SUCCESS [  2.061 s]
+feige-commerce ..................................... SUCCESS [  5.028 s]
+feige-money ........................................ SUCCESS [  2.550 s]
+feige-platform ..................................... SUCCESS [  5.878 s]
+feige-infrastructure ............................... SUCCESS [ 17.241 s]
+feige-web .......................................... SUCCESS [ 19.790 s]
+feige-bootstrap .................................... SUCCESS [ 22.954 s]
+[INFO] BUILD SUCCESS
+--- 契约门禁
+[check-contract-sync] 通过：A 侧无断链，未登记差异 0；backend=OK shape=OK、B2 无处理器 0 条（上限 0）
+--- 迁移/catalog/assert/gate-runtime
+[check-v2-migrations] 通过：V1..V44 连续、回滚一对一、无游离散文行
+[check-schema-catalog] 通过：全部表分类登记且租户约束成立
+[assert-v2-only] 通过
+gate-runtime exit=0
+--- 前端
+[2m      Tests [22m [1m[32m105 passed[39m[22m[90m (105)[39m
+frontend tests exit=0 (375+ 新增用例)
+type-check exit=0
+build exit=0
+--- 集成测试(07:15 那轮,审核流代码之前构建)结论
+二手域 IT 全绿: SecondhandArbitrationChainIT 2/2, SecondhandArbitrationSettlementIT 7/7, CommerceV18AdaptersIT 7/7, CommerceReadPathsIT 3/3
+V2SchemaInstallIT 5/5 => V41/V42 迁移在真 MySQL 容器安装成功
+8 个 IT 失败全部位于并行开发流活动区(评论通知扇出/幂等语义/负载基线/限流 E2E),与二手域无关
+--- 未验证项
+V43 迁移的真库安装待下一轮 -Pintegration(本轮集成跑启动早于 V43 代码);真实支付回调/RabbitMQ 持久投递/对象存储/staging 部署未验证
+--- 并行开发流说明
+工作树存在另一活跃执行流(评论/收藏/举报/低代码批次,迁移已推进到 V44)。本轮修复其三处中间态破损(V2FavoriteController 缺 import、LowcodeSchemaPrecheck 架构违规迁移至 platform、favorites 类型收口),并在其进行时快照上完成门禁收敛;后续以各自最终状态为准
