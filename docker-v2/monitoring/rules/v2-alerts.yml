@@ -88,6 +88,26 @@ groups:
           runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
           summary: "TENANT_MISMATCH 命中率超过 2%（跨校越权或租户上下文丢失）"
 
+      - alert: V2SecondhandPublishBlockedRate
+        expr: |
+          rate(feige_v2_secondhand_listing_publish_total{outcome!="ok"}[15m])
+            / clamp_min(rate(feige_v2_secondhand_listing_publish_total[15m]), 1) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "二手发布拒绝占比超过 50% 且持续 15 分钟(认证阻断或额度拦截大面积发生,执行文档 §5 观测项)"
+
+      - alert: V2SecondhandQuotaGuardDelisted
+        expr: increase(feige_v2_secondhand_quota_guard_delist_total[24h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          runbook_url: 'docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook'
+          summary: "到期超额处理已自动下架商品——确认通知已送达卖家且策略符合 §8.8 预期"
+
       - alert: V2ContentVisibilityDeniedRate
         expr: |
           rate(feige_v2_content_visibility_denied_total[5m])
