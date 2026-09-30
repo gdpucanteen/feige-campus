@@ -65,3 +65,15 @@ V2SchemaInstallIT 5/5 绿 => V43(审核记录表)/V44/V45(档案访问审计) �
 - 提交: 5a22d8eb(告警+交付层测试), 6f0610aa(数据字典)
 - 推送: github.com:443 持续不可达(连接重置), 6 个本地提交待网络恢复
 - 并行流同窗继续活跃(V46 迁移、dist 产物等已在其工作面), 我未纳入提交以免越权
+
+=== 自查三修复(99051e32) ===
+自查发现并修复三缺陷(均有回归用例或行为验证):
+1. OFF 模式学校用户永久不能发布: PublishDecision 把展示事实当门槛结论;修=evaluate
+   增 certified 参(OFF 恒 true),certification 展示字段保持事实
+2. expiry-preview 违背契约: KEEP_ALL(全部保留豁免)时 affected 仍列超额清单;
+   修=仅 DELIST_OLDEST 填清单,KEEP_ALL 恒空(契约口径)
+3. 全局设置首次初始化永久 409: expectedVersion=0 下传仓储被当 CAS 比对,空行永不匹配;
+   修=服务层把 0 映射为仓储 null 语义(仅当无行时插入),行已存在时 0 仍 409
+另: 已知窄窗口并发发布竞态(count-then-act, 同卖家毫秒级双击可超 1 件)记为已知限制,
+无资金风险,后续可用行锁或补偿核销收口
+验证: commerce/bootstrap/web 全绿; 双指标门禁与 contract-sync 复核 PASS
