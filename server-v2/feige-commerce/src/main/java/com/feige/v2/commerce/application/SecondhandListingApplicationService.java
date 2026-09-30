@@ -58,16 +58,24 @@ public class SecondhandListingApplicationService {
     private final IdempotentCommandRepository idempotency;
     private final OrderNumberGenerator identifiers;
     private final TimeProvider time;
+    /** 准入与额度策略（认证 + 在线额度）：发布是钱和公开面的入口，判定必须发生在聚合创建之前。 */
+    private final SecondhandPolicyApplicationService policy;
+    /** 观测端口（发布结果计数）；领域模块只见语义事件不见 Micrometer。 */
+    private final com.feige.v2.kernel.observability.V2Metrics metrics;
 
     public SecondhandListingApplicationService(SecondhandListingRepository listings,
                                                ReservationRepository reservations,
                                                IdempotentCommandRepository idempotency,
-                                               OrderNumberGenerator identifiers, TimeProvider time) {
+                                               OrderNumberGenerator identifiers, TimeProvider time,
+                                               SecondhandPolicyApplicationService policy,
+                                               com.feige.v2.kernel.observability.V2Metrics metrics) {
         this.listings = Objects.requireNonNull(listings, "listings");
         this.reservations = Objects.requireNonNull(reservations, "reservations");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.time = Objects.requireNonNull(time, "time");
+        this.policy = Objects.requireNonNull(policy, "policy");
+        this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
     // ------------------------------------------------------------------ 命令与查询入参
@@ -78,7 +86,8 @@ public class SecondhandListingApplicationService {
      */
     public record PublishListing(long tenantId, String title, String description,
                                  SecondhandListing.ConditionLevel conditionLevel, Money price, String category,
-                                 List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy) {
+                                 List<PublicId> mediaIds, SecondhandListing.ContactPolicy contactPolicy,
+                                 boolean anonymous) {
 
         public PublishListing {
             mediaIds = List.copyOf(mediaIds == null ? List.of() : mediaIds);
@@ -131,10 +140,25 @@ public class SecondhandListingApplicationService {
                         command.tenantId(), ACTION_PUBLISH, listingId, now, null)),
                 ErrorCode.CONFLICT, "发布请求正在处理中，请以同一幂等键重试");
 
+        // 准入与额度在占有幂等键之后判定：并发双击只有一个键能占到，超额的这次 abandon 后
+        // 以明确错误码失败——不会留下"占着键但没有商品"的悬挂事实。重放路径（上方）不再复检，
+        // 同一弱网重试永远返回首次那条商品。
+        try {
+            policy.assertCanPublish(actor);
+        } catch (V2Exception e) {
+            // 发布结果计数：准入拒绝按认证/额度分面（观测发布成功率与认证阻断率的直接口径）
+            metrics.secondhandListingPublish(
+                    e.errorCode() == ErrorCode.QUOTA_EXCEEDED ? "quota_exceeded" : "not_certified");
+            idempotency.abandon(scopedKey);
+            throw e;
+        }
+
+        // 审核开关读全局设置（配置驱动）：开启=REVIEWING 等管理员决策，关闭=发布即上架
+        boolean reviewRequired = policy.settings(command.tenantId()).moderation().reviewEnabled();
         SecondhandListing published = SecondhandListing.publish(new SecondhandListing.NewListing(listingId,
                 command.tenantId(), actor.actorId(), command.title(), command.description(),
                 command.conditionLevel(), command.price(), command.category(), command.mediaIds(),
-                command.contactPolicy(), now));
+                command.contactPolicy(), command.anonymous(), reviewRequired, now));
         if (!listings.insert(published)) {
             // 主键撞车只可能是同一次发布被另一个实例抢先落库（ID 由幂等记录预生成），直接返回既有事实。
             SecondhandListing concurrent = load(published.listingId(), command.tenantId());
@@ -144,6 +168,7 @@ public class SecondhandListingApplicationService {
         }
         reservations.ensureStock(published.listingId(), command.tenantId(), SINGLE_UNIT_STOCK);
         idempotency.complete(scopedKey, published.listingId(), time.now());
+        metrics.secondhandListingPublish("ok");
         return published;
     }
 

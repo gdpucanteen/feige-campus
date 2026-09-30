@@ -1,0 +1,157 @@
+package com.feige.v2.infrastructure.db.commerce;
+
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.id;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.isDuplicateKey;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireColumn;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.requireInstant;
+import static com.feige.v2.infrastructure.db.commerce.CommerceValues.utc;
+import static org.jooq.impl.DSL.field;
+import static org.jooq.impl.DSL.name;
+import static org.jooq.impl.DSL.table;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.commerce.port.SecondhandCreditRepository;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.kernel.id.PublicId;
+import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Table;
+
+/**
+ * {@code secondhand_credit_score} / {@code secondhand_credit_event} 的 jOOQ 仓储。
+ *
+ * <p>幂等在库层收口：{@code uk_credit_event_dedupe(tenant_id, dedupe_key)} 让事件重放
+ * 落不进第二行；分值更新以 (tenant,user) 行的 version CAS——并发计分只有一方生效，
+ * 分值是收敛量不是资金，CAS 失败按"下一事件追平"处理而不是重试风暴。
+ */
+public final class JooqSecondhandCreditRepository implements SecondhandCreditRepository {
+
+    private static final Table<?> SCORES = table(name("secondhand_credit_score"));
+    private static final Table<?> EVENTS = table(name("secondhand_credit_event"));
+
+    private static final Field<byte[]> SCORE_ID = field(name("secondhand_credit_score", "id"), byte[].class);
+    private static final Field<Long> SCORE_TENANT = field(name("secondhand_credit_score", "tenant_id"), Long.class);
+    private static final Field<byte[]> SCORE_USER = field(name("secondhand_credit_score", "user_id"), byte[].class);
+    private static final Field<Integer> SCORE_VALUE = field(name("secondhand_credit_score", "score"), Integer.class);
+    private static final Field<Long> SCORE_VERSION =
+            field(name("secondhand_credit_score", "version"), Long.class);
+    private static final Field<java.time.LocalDateTime> SCORE_UPDATED_AT =
+            field(name("secondhand_credit_score", "updated_at"), java.time.LocalDateTime.class);
+
+    private static final Field<byte[]> EVENT_ID = field(name("secondhand_credit_event", "id"), byte[].class);
+    private static final Field<Long> EVENT_TENANT = field(name("secondhand_credit_event", "tenant_id"), Long.class);
+    private static final Field<byte[]> EVENT_USER = field(name("secondhand_credit_event", "user_id"), byte[].class);
+    private static final Field<Integer> EVENT_DELTA = field(name("secondhand_credit_event", "delta"), Integer.class);
+    private static final Field<String> EVENT_REASON =
+            field(name("secondhand_credit_event", "reason_code"), String.class);
+    private static final Field<String> EVENT_SOURCE_TYPE =
+            field(name("secondhand_credit_event", "source_type"), String.class);
+    private static final Field<String> EVENT_SOURCE_REF =
+            field(name("secondhand_credit_event", "source_ref"), String.class);
+    private static final Field<String> EVENT_DEDUPE =
+            field(name("secondhand_credit_event", "dedupe_key"), String.class);
+    private static final Field<Integer> EVENT_RULE_VERSION =
+            field(name("secondhand_credit_event", "rule_version"), Integer.class);
+    private static final Field<java.time.LocalDateTime> EVENT_CREATED_AT =
+            field(name("secondhand_credit_event", "created_at"), java.time.LocalDateTime.class);
+
+    private final DSLContext dsl;
+
+    public JooqSecondhandCreditRepository(DSLContext dsl) {
+        this.dsl = Objects.requireNonNull(dsl, "dsl");
+    }
+
+    @Override
+    public Optional<Score> find(long tenantId, PublicId userId) {
+        Objects.requireNonNull(userId, "userId");
+        return dsl.select(SCORE_VALUE, SCORE_VERSION, SCORE_UPDATED_AT)
+                .from(SCORES)
+                .where(SCORE_TENANT.eq(tenantId))
+                .and(SCORE_USER.eq(UuidBytes.toBytes(userId.uuid())))
+                .limit(1)
+                .fetch(row -> new Score(userId,
+                        requireColumn(row.get(SCORE_VALUE), "score", "信用分", userId),
+                        requireColumn(row.get(SCORE_VERSION), "version", "信用分", userId),
+                        requireInstant(row.get(SCORE_UPDATED_AT), "updated_at", "信用分", userId)))
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public long countEvents(long tenantId, PublicId userId) {
+        Objects.requireNonNull(userId, "userId");
+        Long count = dsl.selectCount()
+                .from(EVENTS)
+                .where(EVENT_TENANT.eq(tenantId))
+                .and(EVENT_USER.eq(UuidBytes.toBytes(userId.uuid())))
+                .fetchOne(0, long.class);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public boolean record(Event event) {
+        Objects.requireNonNull(event, "event");
+        try {
+            dsl.insertInto(EVENTS)
+                    .set(EVENT_ID, UuidBytes.toBytes(event.eventId().uuid()))
+                    .set(EVENT_TENANT, event.tenantId())
+                    .set(EVENT_USER, UuidBytes.toBytes(event.userId().uuid()))
+                    .set(EVENT_DELTA, event.delta())
+                    .set(EVENT_REASON, event.reasonCode())
+                    .set(EVENT_SOURCE_TYPE, event.sourceType())
+                    .set(EVENT_SOURCE_REF, event.sourceRef())
+                    .set(EVENT_DEDUPE, event.dedupeKey())
+                    .set(EVENT_RULE_VERSION, event.ruleVersion())
+                    .set(EVENT_CREATED_AT, utc(event.occurredAt()))
+                    .execute();
+        } catch (RuntimeException ex) {
+            // 唯一键冲突 = 这条事实已经计过分（至少一次投递的重放），按"跳过"返回 false
+            if (!isDuplicateKey(ex)) {
+                throw ex;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public boolean updateScore(long tenantId, PublicId userId, long expectedVersion, int newScore, Instant at) {
+        Objects.requireNonNull(userId, "userId");
+        boolean exists = dsl.fetchExists(dsl.selectOne()
+                .from(SCORES)
+                .where(SCORE_TENANT.eq(tenantId))
+                .and(SCORE_USER.eq(UuidBytes.toBytes(userId.uuid()))));
+        if (!exists) {
+            try {
+                dsl.insertInto(SCORES)
+                        .set(SCORE_ID, UuidBytes.toBytes(PublicId.random().uuid()))
+                        .set(SCORE_TENANT, tenantId)
+                        .set(SCORE_USER, UuidBytes.toBytes(userId.uuid()))
+                        .set(SCORE_VALUE, newScore)
+                        .set(SCORE_VERSION, 1L)
+                        .set(SCORE_UPDATED_AT, utc(at))
+                        .execute();
+                return true;
+            } catch (RuntimeException ex) {
+                if (!isDuplicateKey(ex)) {
+                    throw ex;
+                }
+                // 并发首建：按已有行的下一版本走 CAS
+                return false;
+            }
+        }
+        int affected = dsl.update(SCORES)
+                .set(SCORE_VALUE, newScore)
+                .set(SCORE_VERSION, expectedVersion + 1)
+                .set(SCORE_UPDATED_AT, utc(at))
+                .where(SCORE_TENANT.eq(tenantId))
+                .and(SCORE_USER.eq(UuidBytes.toBytes(userId.uuid())))
+                .and(SCORE_VERSION.eq(expectedVersion))
+                .execute();
+        return affected > 0;
+    }
+}

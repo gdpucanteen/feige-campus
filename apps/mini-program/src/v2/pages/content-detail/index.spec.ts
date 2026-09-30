@@ -28,6 +28,9 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     getContent: vi.fn(),
     getMediaDownloadUrl: vi.fn(),
     listComments: vi.fn(),
+    listCommentReplies: vi.fn(),
+    deleteComment: vi.fn(),
+    removeReaction: vi.fn(),
     react: vi.fn(),
     createComment: vi.fn(),
     replyToComment: vi.fn(),
@@ -110,6 +113,7 @@ beforeEach(() => {
   taro.getStorageSync.mockReturnValue('')
   identity.me.mockResolvedValue({ userId: 'self-1', nickname: '本人' })
   contentApi.listComments.mockResolvedValue(emptyComments())
+  contentApi.listCommentReplies.mockResolvedValue(emptyComments())
 })
 
 describe('v2 内容详情页', () => {
@@ -224,7 +228,8 @@ describe('v2 内容详情页', () => {
     }
     vm.commentDraft = '  新评论  '
     await vm.submitComment()
-    expect(contentApi.createComment).toHaveBeenCalledWith('ct-1', { body: '新评论', anonymous: false })
+    expect(contentApi.createComment).toHaveBeenCalledWith('ct-1', { body: '新评论', anonymous: false },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }))
     expect(vm.commentDraft).toBe('')
     expect(vm.commentError).toBe('')
     expect(vm.content?.stats?.commentCount).toBe(2)
@@ -248,9 +253,119 @@ describe('v2 内容详情页', () => {
     expect(vm.replyTarget?.commentId).toBe('cm-1')
     vm.replyDraft = '回复内容'
     await vm.submitReply()
-    expect(contentApi.replyToComment).toHaveBeenCalledWith('cm-1', { body: '回复内容', anonymous: false })
+    expect(contentApi.replyToComment).toHaveBeenCalledWith('cm-1', { body: '回复内容', anonymous: false },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }))
     expect(vm.replyTarget).toBeNull()
     expect(vm.replyError).toBe('')
+    wrapper.unmount()
+  })
+
+  it('删除自己的评论：二次确认后 deleteComment，就地换占位并计数-1；他人/已删评论不显示删除入口', async () => {
+    // 回归（论坛 P1-7）：此前用户根本删不了自己的评论——领域 delete 用例无任何 REST 入口。
+    identity.me.mockResolvedValue({ userId: 'a-2', nickname: '本人' })
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [
+        { ...comment('cm-own', '我自己的评论'), state: 'PUBLISHED' },
+        { ...comment('cm-other', '别人的评论'), author: { authorId: 'a-9', handle: '同学C', verification: 'VERIFIED' }, state: 'PUBLISHED' },
+      ],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.deleteComment.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string; body?: string; state?: string }>
+      isSelfComment: (c: { author?: { authorId?: string; masked?: boolean }; state?: string }) => boolean
+      removeComment: (c: { id: string }) => Promise<void>
+    }
+    expect(vm.isSelfComment({ author: { authorId: 'a-2' }, state: 'PUBLISHED' })).toBe(true)
+    expect(vm.isSelfComment({ author: { authorId: 'a-9' }, state: 'PUBLISHED' })).toBe(false)
+    expect(vm.isSelfComment({ author: { authorId: 'a-2' }, state: 'DELETED' })).toBe(false)
+
+    taro.showModal.mockResolvedValue({ confirm: true })
+    await vm.removeComment({ id: 'cm-own' })
+    await flushPromises()
+    expect(contentApi.deleteComment).toHaveBeenCalledWith('cm-own')
+    expect((vm.comments.find((c) => c.id === 'cm-own') ?? {}).body).toBe('[评论已删除]')
+    expect((vm.comments.find((c) => c.id === 'cm-own') ?? {}).state).toBe('DELETED')
+    expect((wrapper.vm as unknown as { content: { stats?: { commentCount?: number } } | null }).content?.stats?.commentCount).toBe(0)
+
+    // 取消确认 → 不发请求
+    taro.showModal.mockResolvedValue({ confirm: false })
+    await vm.removeComment({ id: 'cm-own' })
+    expect(contentApi.deleteComment).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('楼中楼：replyCount>0 显示展开入口，toggleReplies 拉取回复就地渲染，再点收起', async () => {    // 回归（论坛 P0-1）：契约此前没有 GET /comments/{id}/replies，回复发得出、读不了。
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '第一条'), replyCount: 2 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{ ...comment('cm-r1', '这是回复'), parentId: 'cm-1' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      expandedReplies: Record<string, boolean>
+      repliesByComment: Record<string, Array<{ id: string }>>
+      toggleReplies: (comment: { id: string }) => Promise<void>
+    }
+    expect(wrapper.text()).toContain('展开 2 条回复')
+    await vm.toggleReplies(vm.comments[0])
+    await flushPromises()
+    expect(contentApi.listCommentReplies).toHaveBeenCalledWith('cm-1', { limit: 20 })
+    expect(vm.expandedReplies['cm-1']).toBe(true)
+    expect(vm.repliesByComment['cm-1'].map((reply) => reply.id)).toEqual(['cm-r1'])
+    expect(wrapper.text()).toContain('这是回复')
+    expect(wrapper.text()).toContain('收起回复')
+
+    await vm.toggleReplies(vm.comments[0])
+    expect(vm.expandedReplies['cm-1']).toBe(false)
+    // 收起不清缓存：再展开命中本地数据，不发第二次请求
+    const calls = (contentApi.listCommentReplies as ReturnType<typeof vi.fn>).mock.calls.length
+    await vm.toggleReplies(vm.comments[0])
+    expect((contentApi.listCommentReplies as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls)
+    wrapper.unmount()
+  })
+
+  it('回复成功后就地刷新该楼层：计数+1、自动展开拉回复，不再整表重拉一级评论', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '第一条'), replyCount: 0 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.replyToComment.mockResolvedValue({ id: 'cm-reply', contentId: 'ct-1', parentId: 'cm-1', body: '回复内容', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{ ...comment('cm-reply', '回复内容'), parentId: 'cm-1' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string; replyCount?: number }>
+      replyTarget: { commentId: string } | null
+      replyDraft: string
+      beginReply: (comment: { id: string; author?: { handle?: string } }) => void
+      submitReply: () => Promise<void>
+    }
+    const listCallsBefore = (contentApi.listComments as ReturnType<typeof vi.fn>).mock.calls.length
+    vm.beginReply(vm.comments[0])
+    vm.replyDraft = '回复内容'
+    await vm.submitReply()
+    await flushPromises()
+    expect((vm.comments[0] as unknown as { replyCount?: number }).replyCount).toBe(1)
+    expect(vm.replyTarget).toBeNull()
+    // 阅读位置保护：一级评论列表不因发回复被重拉
+    expect((contentApi.listComments as ReturnType<typeof vi.fn>).mock.calls.length).toBe(listCallsBefore)
+    expect(contentApi.listCommentReplies).toHaveBeenCalledWith('cm-1', { limit: 20 })
     wrapper.unmount()
   })
 
@@ -280,6 +395,34 @@ describe('v2 内容详情页', () => {
     await vm.favoriteContent()
     expect(contentApi.createFavoriteFolder).not.toHaveBeenCalled()
     expect(contentApi.addFavoriteItem).toHaveBeenCalledWith('folder-0', { targetType: 'CONTENT', targetId: 'ct-1' })
+    wrapper.unmount()
+  })
+
+  it('取消收藏：收藏后持 reaction 事实 ID，再点走 DELETE /reactions/{id} 且计数回落', async () => {
+    // 回归（论坛 P1-7/18）：收藏此前只进不出，全端没有任何取消入口
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listFavoriteFolders.mockResolvedValue({
+      items: [{ id: 'folder-0', name: '默认收藏', itemCount: 3, createdAt: '2026-09-01T08:00:00Z' }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.addFavoriteItem.mockResolvedValue({ id: 'fi-2', folderId: 'folder-0', targetType: 'CONTENT', targetId: 'ct-1', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.removeReaction.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      favoriteContent: () => Promise<void>
+      favoritedItemId: string
+      content: { stats?: { favoriteCount?: number } } | null
+    }
+    await vm.favoriteContent()
+    expect(vm.favoritedItemId).toBe('fi-2')
+    expect(vm.content?.stats?.favoriteCount).toBe(1)
+
+    await vm.favoriteContent()
+    await flushPromises()
+    expect(contentApi.removeReaction).toHaveBeenCalledWith('fi-2')
+    expect(vm.favoritedItemId).toBe('')
+    expect(vm.content?.stats?.favoriteCount).toBe(0)
     wrapper.unmount()
   })
 

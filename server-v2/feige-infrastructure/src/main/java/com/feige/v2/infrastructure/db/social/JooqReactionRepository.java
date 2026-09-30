@@ -171,6 +171,15 @@ public final class JooqReactionRepository implements ReactionRepository {
     }
 
     @Override
+    public Optional<Reaction> findByTargetAndActorInFolder(PublicId targetId, ReactionTargetType targetType,
+                                                           PublicId actorId, ReactionKind kind, PublicId folderId) {
+        // FAVORITE 的收藏夹归属由调用方给定：条目表只登记 CONTENT，评论收藏走通用回读
+        // 会在 map 里撞"FAVORITE 必须带收藏夹"不变量（论坛 P0-2 的根因）。
+        return Optional.ofNullable(selectByKey(actorId, targetType, targetId, kind))
+                .map(row -> map(row, folderId));
+    }
+
+    @Override
     public List<Reaction> activeBy(PublicId actorId, long tenantId, ReactionKind kind, int limit) {
         Objects.requireNonNull(actorId, "actorId");
         return dsl.select(COLUMNS).from(REACTION)

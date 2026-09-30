@@ -117,13 +117,21 @@ public final class ContentFixtures {
         public PublicId publishPublished(PublicId authorId, VerificationStatus authorVerification,
                                          Long authorVerificationSchool, boolean anonymous,
                                          ContentVisibilitySnapshot.Visibility visibility, String body) {
+            PublicId contentId = publishUnderReview(authorId, authorVerification, authorVerificationSchool,
+                    anonymous, visibility, body);
+            approve(contentId);
+            return contentId;
+        }
+
+        /** 发布一条待审内容（POST 需审核，止步 UNDER_REVIEW，不送审不通过）。 */
+        public PublicId publishUnderReview(PublicId authorId, VerificationStatus authorVerification,
+                                           Long authorVerificationSchool, boolean anonymous,
+                                           ContentVisibilitySnapshot.Visibility visibility, String body) {
             authors.registerIfAbsent(authorId, "作者-" + authorId.value().substring(24), SCHOOL_A, authorVerification);
             CommandFixture writer = new CommandFixture(authorId, ActorRole.STUDENT, SCHOOL_A, authorVerification,
                     authorVerificationSchool, "publish" + suffix(authorId));
-            PublicId contentId = service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
+            return service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
                     PublicId.parse(BOARD_ID), null, List.of(), body, List.of(), visibility, anonymous, null)).contentId();
-            approve(contentId);
-            return contentId;
         }
 
         /** 以本校管理员身份通过审核。 */
@@ -341,6 +349,12 @@ public final class ContentFixtures {
         @Override
         public void abandon(String scopedKey) {
             inFlight.remove(scopedKey);
+        }
+
+        /** fake 无过期语义：返回 0，只证明调度链路接通不炸。 */
+        @Override
+        public int purgeExpired(java.time.Instant now) {
+            return 0;
         }
     }
 

@@ -25,6 +25,15 @@ public interface V2Metrics {
 
     void wsOnlineSessions(int count);
 
+    /** 二手商品发布结果（outcome：ok / not_certified / quota_exceeded）。 */
+    void secondhandListingPublish(String outcome);
+
+    /** 到期超额处理自动下架件数（DELIST_OLDEST 策略，KEEP_ALL 恒不发）。 */
+    void secondhandQuotaGuardDelist(long count);
+
+    /** 二手 360° 档案查看（查看即审计的观测面，与访问审计表同源）。 */
+    void secondhandProfileAccessed();
+
     static V2Metrics noop() {
         return new V2Metrics() {
             @Override public void contentRead(String surface) { }
@@ -36,6 +45,9 @@ public interface V2Metrics {
             @Override public void tenantMismatch() { }
             @Override public void wsDelivery(String kind, Duration latency) { }
             @Override public void wsOnlineSessions(int count) { }
+            @Override public void secondhandListingPublish(String outcome) { }
+            @Override public void secondhandQuotaGuardDelist(long count) { }
+            @Override public void secondhandProfileAccessed() { }
         };
     }
 }

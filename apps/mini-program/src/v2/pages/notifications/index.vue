@@ -11,12 +11,22 @@
       <!-- 未读数是"本次已加载范围"的本地统计（契约事实见脚本注释），如实标注口径 -->
       <view class="v2-notify__toolbar">
         <text class="v2-notify__unread">未读 {{ unreadCount }} 条{{ serverUnreadCount === null ? '（已加载范围）' : '' }}</text>
-        <view
-          class="v2-notify__toggle"
-          :class="{ 'v2-notify__toggle--on': unreadOnly }"
-          @tap="toggleUnreadOnly"
-        >
-          <text>{{ unreadOnly ? '只看未读 · 开' : '只看未读 · 关' }}</text>
+        <view class="v2-notify__toolbar-actions">
+          <view
+            v-if="unreadCount > 0"
+            class="v2-notify__toggle"
+            :class="{ 'v2-notify__toggle--busy': markingAll }"
+            @tap="markAll"
+          >
+            <text>{{ markingAll ? '处理中…' : '全部已读' }}</text>
+          </view>
+          <view
+            class="v2-notify__toggle"
+            :class="{ 'v2-notify__toggle--on': unreadOnly }"
+            @tap="toggleUnreadOnly"
+          >
+            <text>{{ unreadOnly ? '只看未读 · 开' : '只看未读 · 关' }}</text>
+          </view>
         </view>
       </view>
 
@@ -30,7 +40,7 @@
           :key="item.id"
           class="v2-notify__item"
           :class="{ 'v2-notify__item--unread': !item.read }"
-          @tap="markRead(item)"
+          @tap="openNotification(item)"
         >
           <view class="v2-notify__row">
             <text class="v2-notify__dot" :class="{ 'v2-notify__dot--unread': !item.read }" />
@@ -60,10 +70,12 @@
  *    并在 UI 标注口径，两种口径都不伪装。
  *  - 已读是显式写操作：点未读条目 → PUT /notifications/{id}/read，成功后才把本地条目置为已读；
  *    已读条目点击不发请求。标记失败 toast 服务端文案，条目保持未读（事实不提前翻转）。
+ *  - 点击同时跳转目标（论坛 P1-20）：评论/回复按 contentId 进详情，赞按 targetId，
+ *    私信进会话，关注进对方主页（openNotification 的类目路由表）。
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
-import { listNotifications, markNotificationRead, type Notification } from '../../services/api/content'
+import { listNotifications, markAllNotificationsRead, markNotificationRead, type Notification } from '../../services/api/content'
 import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
 
 // 枚举来源：schema NotificationCategory（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER）
@@ -90,6 +102,7 @@ const loadingMore = ref(false)
 const moreError = ref('')
 const unreadOnly = ref(false)
 const markingIds = new Set<string>()
+const markingAll = ref(false)
 const serverUnreadCount = ref<number | null>(null)
 
 const unreadCount = computed(() => {
@@ -159,9 +172,57 @@ async function markRead(item: Notification): Promise<void> {
   }
 }
 
+/**
+ * 点通知 = 标记已读 + 跳转目标（论坛 P1-20：此前点击只标已读，回访链路断裂）。
+ * 评论/回复类通知跳 contentId（承载内容的帖子；targetId 是具体评论），目标已删时
+ * 详情页渲染"内容不存在或已删除"空态容错；私信 targetId 即会话 ID；其余类目契约
+ * 没有落地页，不跳不猜。
+ */
+function openNotification(item: Notification): void {
+  void markRead(item)
+  const targetId = item.targetId ?? ''
+  if ((item.category === 'COMMENT' || item.category === 'REPLY') && item.contentId) {
+    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${item.contentId}` })
+    return
+  }
+  if (item.category === 'REACTION' && targetId) {
+    void Taro.navigateTo?.({ url: `/v2/pages/content-detail/index?id=${targetId}` })
+    return
+  }
+  if (item.category === 'DM' && targetId) {
+    void Taro.navigateTo?.({ url: `/v2/pages/chat/index?id=${targetId}` })
+    return
+  }
+  if (item.category === 'FOLLOW' && item.actorIds && item.actorIds.length > 0) {
+    void Taro.navigateTo?.({ url: `/v2/pages/user-profile/index?userId=${item.actorIds[0]}` })
+  }
+}
+
 function toggleUnreadOnly(): void {
   unreadOnly.value = !unreadOnly.value
   void load()
+}
+
+/**
+ * 全部已读（论坛 P3-8/Phase 1）：走服务端 PUT /notifications/read-all，
+ * 以返回的 markedCount 为准扣减未读数；失败 toast，未读数不动（事实不提前翻转）。
+ */
+async function markAll(): Promise<void> {
+  if (markingAll.value) return
+  markingAll.value = true
+  try {
+    const receipt = await markAllNotificationsRead()
+    if (serverUnreadCount.value !== null) {
+      serverUnreadCount.value = Math.max(0, serverUnreadCount.value - receipt.markedCount)
+    }
+    items.value = items.value.map((item) => ({ ...item, read: true }))
+    if (unreadOnly.value) await load()
+    Taro.showToast({ title: `已读 ${receipt.markedCount} 条`, icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '全部已读失败'), icon: 'none' })
+  } finally {
+    markingAll.value = false
+  }
 }
 
 useReachBottom(() => void loadMore())
@@ -179,6 +240,9 @@ defineExpose({
   load,
   loadMore,
   markRead,
+  openNotification,
+  markAll,
+  markingAll,
   toggleUnreadOnly,
   categoryLabel,
 })
@@ -211,6 +275,8 @@ usePullDownRefresh(() => {
   &__toolbar {
     display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
   }
+  &__toolbar-actions { display: flex; align-items: center; gap: 12rpx; }
+  &__toggle--busy { opacity: 0.6; }
   &__unread { font-size: 24rpx; color: #8f959e; }
   &__toggle {
     padding: 10rpx 24rpx; border-radius: 28rpx; font-size: 24rpx;

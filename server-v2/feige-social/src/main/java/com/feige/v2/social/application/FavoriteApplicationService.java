@@ -140,7 +140,8 @@ SocialOperationSettings settings, TimeProvider time,
             folder.addItem(time.now());
             folders.update(folder, folder.lockVersion() - 1);
         }
-        Reaction fact = reactions.findByTargetAndActor(targetId, targetType, ctx.actorId(), ReactionKind.FAVORITE)
+        Reaction fact = reactions.findByTargetAndActorInFolder(targetId, targetType, ctx.actorId(),
+                        ReactionKind.FAVORITE, folderId)
                 .orElseThrow(() -> ErrorCode.CONFLICT.of("收藏事实在写入后不可追溯"));
         return new FavoriteItemView(fact.reactionId(), folderId, targetType, targetId, fact.createdAt(),
                 result.created());

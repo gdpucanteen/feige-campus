@@ -146,6 +146,53 @@ describe('v2 发帖页', () => {
     wrapper.unmount()
   })
 
+  it('幂等键跨重试复用（论坛 P1-21）：同载荷重试同键，改了载荷换新键', async () => {
+    // 回归：弱网超时但服务端已落库时，"重试发布"换新键会被当成新命令 → 重复帖子
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+
+    // 第一次失败（服务端其实可能已落库）
+    contentApi.createContent.mockRejectedValueOnce(new V2ApiError({
+      code: 'NETWORK', number: 10_000, httpStatus: 0,
+      message: '网络超时', traceId: 't', retryable: true, details: {}, envelope: false,
+    }))
+    vm.form.body = '弱网下的帖子'
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('error')
+    const firstKey = (contentApi.createContent.mock.calls[0][1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(firstKey).toBeTruthy()
+
+    // 同载荷重试：同一键（服务端按首次结果幂等重放，不产生第二条帖子）
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-new', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-19T08:00:00Z',
+    })
+    await vm.handlePublish()
+    await flushPromises()
+    expect(vm.state).toBe('success')
+    const retryKey = (contentApi.createContent.mock.calls[1][1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(retryKey).toBe(firstKey)
+    wrapper.unmount()
+
+    // 改动载荷再提交 = 新命令：必须换新键
+    const second = await mountPage()
+    const vm2 = second.vm as unknown as PublishVm
+    contentApi.createContent.mockResolvedValue({
+      id: 'ct-2', kind: 'POST', state: 'PUBLISHED', visibility: 'PUBLIC', createdAt: '2026-09-19T09:00:00Z',
+    })
+    vm2.form.body = '第一版'
+    await vm2.handlePublish()
+    await flushPromises()
+    vm2.form.body = '改过的正文'
+    await vm2.handlePublish()
+    await flushPromises()
+    const keyA = (contentApi.createContent.mock.calls[2][1] as { idempotencyKey?: string })?.idempotencyKey
+    const keyB = (contentApi.createContent.mock.calls[3][1] as { idempotencyKey?: string })?.idempotencyKey
+    expect(keyA).toBeTruthy()
+    expect(keyB).not.toBe(keyA)
+    second.unmount()
+  })
+
   it('标题输入框按契约 maxLength=120 设上限：服务端超长直接 400，不该让人多打', async () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as PublishVm

@@ -7,7 +7,10 @@ import com.feige.v2.bootstrap.event.CommerceTimeoutDispatcher;
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.ErrandCampusZoneService;
 import com.feige.v2.commerce.application.RiderApplicationService;
+import com.feige.v2.commerce.application.SecondhandCreditApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandMembershipApplicationService;
+import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
 import com.feige.v2.commerce.config.CommerceConfiguration;
 import com.feige.v2.commerce.config.CommercePolicy;
@@ -30,9 +33,13 @@ import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.commerce.port.SecondhandCreditRepository;
+import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
+import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
 import com.feige.v2.infrastructure.db.commerce.AesGcmReceiptDisplayCipher;
 import com.feige.v2.infrastructure.db.commerce.BcryptReceiptCodeCodec;
 import com.feige.v2.infrastructure.db.commerce.JooqCommerceNotifier;
@@ -240,6 +247,91 @@ public class V2CommerceConfiguration {
         return new JooqStateMoveAudit(dsl);
     }
 
+    // ------------------------------------------------------------------ 二手闲置 V2 批次（V41）
+
+    /** 二手全局设置（单行/租户、版本化）：额度/会员/毕业季/IM 保留的唯一解释源。 */
+    @Bean
+    SecondhandGlobalSettingRepository commerceSecondhandSettings(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandGlobalSettingRepository(dsl);
+    }
+
+    /** 会员权益：PENDING 建单 → 支付回执激活恰好一次。 */
+    @Bean
+    SecondhandMembershipEntitlementRepository commerceMembershipEntitlements(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandMembershipEntitlementRepository(dsl);
+    }
+
+    /** 信用分事实：事件 append-only + 分值 CAS。 */
+    @Bean
+    SecondhandCreditRepository commerceSecondhandCreditStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandCreditRepository(dsl);
+    }
+
+    /**
+     * 学生认证快照端口：把身份上下文的生效口径快照翻译给交易域准入策略。
+     * {@code verificationRequired} 来自学校准入策略——不强制认证的学校不构成二手准入门槛。
+     */
+    @Bean
+    StudentVerificationSnapshotPort commerceStudentVerificationSnapshot(
+            com.feige.v2.identity.application.StudentVerificationApplicationService verifications) {
+        return (accountId, tenantId) -> {
+            var snapshot = verifications.snapshotFor(accountId, tenantId);
+            boolean required = snapshot.effectiveMode()
+                    != com.feige.v2.contracts.access.SchoolAccessPolicyMode.OFF;
+            return new StudentVerificationSnapshotPort.Snapshot(snapshot.status(), snapshot.verificationSchoolId(),
+                    required);
+        };
+    }
+
+    /** 商品审核记录（V43，append-only）：决策留痕的唯一落点。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandListingReviewRepository commerceListingReviews(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandListingReviewRepository(dsl);
+    }
+
+    /** 用户档案访问审计（V45，append-only）：查看即留痕的 subject 维度落点。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandProfileAccessAuditRepository commerceProfileAccessAudit(
+            DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandProfileAccessAuditRepository(dsl);
+    }
+
+    /** 二手用户 360° 档案（V45）：聚合只读 + 查看即审计；web 层不直依赖仓储。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandUserProfileApplicationService secondhandUserProfileService(
+            SecondhandListingRepository listings,
+            SecondhandOrderRepository orders,
+            SecondhandCreditRepository credits,
+            com.feige.v2.commerce.port.SecondhandProfileAccessAuditRepository accessAudit,
+            StudentVerificationSnapshotPort verifications,
+            TimeProvider time,
+            com.feige.v2.kernel.observability.V2Metrics metrics) {
+        return new com.feige.v2.commerce.application.SecondhandUserProfileApplicationService(listings, orders,
+                credits, accessAudit, verifications, time, metrics);
+    }
+
+    /** 商品审核用例（V43）：恰好一次在商品状态 CAS，本服务只编排决策与留痕。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandListingReviewApplicationService secondhandListingReviewService(
+            SecondhandListingRepository listings,
+            com.feige.v2.commerce.port.SecondhandListingReviewRepository reviews,
+            TimeProvider time) {
+        return new com.feige.v2.commerce.application.SecondhandListingReviewApplicationService(listings, reviews,
+                time);
+    }
+
+    /** 会话 ↔ 商品绑定：二手咨询会话在 conversation.listing_id 登记商品归属。 */
+    @Bean
+    com.feige.v2.social.port.ConversationListingLinkPort commerceConversationListingLinks(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqConversationListingLinkPort(dsl);
+    }
+
+    /** IM 保留期销毁：扫描/清空/审计一个事务。 */
+    @Bean
+    com.feige.v2.social.port.ImRetentionPort commerceImRetention(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.social.JooqImRetentionPort(dsl);
+    }
+
     @Bean
     CommerceConfiguration.PortBundle commercePorts(SecondhandOrderRepository secondhandOrders,
                                                    SecondhandListingRepository secondhandListings,
@@ -263,13 +355,18 @@ public class V2CommerceConfiguration {
                                                    DomainEventPublisher events,
                                                    AuditTrailPort audit,
                                                    OrderNumberGenerator identifiers,
-                                                   TimeProvider time) {
+                                                   TimeProvider time,
+                                                   SecondhandGlobalSettingRepository secondhandSettings,
+                                                   SecondhandMembershipEntitlementRepository membershipEntitlements,
+                                                   StudentVerificationSnapshotPort studentVerifications,
+                                                   SecondhandCreditRepository creditStore) {
         // events 由 V2InfrastructureConfiguration 的 commerceEvents（OutboxAppenders.ForCommerce）提供。
         return new CommerceConfiguration.PortBundle(secondhandOrders, secondhandListings, errandOrders,
                 errandEvidence, errandEvidenceMedia, errandLocations, errandReceiptCodes, receiptCodeCodec,
                 receiptDisplayCipher, errandDisputes, errandPhoneWindows,
                 reservations, settlements, payments, riderEligibility, riderProfiles, riderDocuments,
-                notifications, idempotency, events, audit, identifiers, time);
+                notifications, idempotency, events, audit, identifiers, time,
+                secondhandSettings, membershipEntitlements, studentVerifications, creditStore);
     }
 
     /**
@@ -299,12 +396,15 @@ public class V2CommerceConfiguration {
     CommerceConfiguration.CommerceServices commerceServices(CommerceConfiguration configuration,
                                                             CommerceConfiguration.PortBundle ports,
                                                             UnitOfWork unitOfWork,
+                                                            org.springframework.beans.factory.ObjectProvider<com.feige.v2.kernel.observability.V2Metrics> metrics,
                                                             ErrandCampusZoneService campusZones,
                                                             @Value("${feige.v2.errand.rider-terms-version:"
                                                                     + CommerceConfiguration.DEFAULT_RIDER_TERMS_VERSION
                                                                     + "}") String riderTermsVersion) {
         CommerceConfiguration.CommerceServices services = configuration.compose(ports, unitOfWork,
-                riderTermsVersion);
+                riderTermsVersion,
+                metrics.getIfAvailable() != null ? metrics.getIfAvailable()
+                        : com.feige.v2.kernel.observability.V2Metrics.noop());
         // 校园服务区域闸（6.1）后置注入：compose 出口只有一个 errands 实例，注入即对全部接单入口生效；
         // 与 zone/handoff 服务共享同一批端口单例（见下方两个 @Bean 的构造注释）。
         services.errands().setCampusZoneService(campusZones);
@@ -401,6 +501,69 @@ public class V2CommerceConfiguration {
     SecondhandListingApplicationService secondhandListingApplicationService(
             CommerceConfiguration.CommerceServices services) {
         return services.listings();
+    }
+
+    /** 二手准入/额度策略：发布链路与 C 端资格查询共用同一 compose 出口实例。 */
+    @Bean
+    SecondhandPolicyApplicationService secondhandPolicyApplicationService(
+            CommerceConfiguration.CommerceServices services) {
+        return services.policy();
+    }
+
+    /** 二手会员：产品配置驱动，购买/激活与发布策略共享同一批端口单例。 */
+    @Bean
+    SecondhandMembershipApplicationService secondhandMembershipApplicationService(
+            CommerceConfiguration.CommerceServices services) {
+        return services.membership();
+    }
+
+    /** 二手信用分：交易事件驱动计分与读取。 */
+    @Bean
+    SecondhandCreditApplicationService secondhandCreditApplicationService(
+            CommerceConfiguration.CommerceServices services) {
+        return services.credit();
+    }
+
+    /** 到期超额处理（V46）：DELIST_OLDEST 策略的执行体；KEEP_ALL（默认）干净跳过。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandQuotaGuardApplicationService secondhandQuotaGuardService(
+            SecondhandListingRepository listings,
+            SecondhandGlobalSettingRepository settingsStore,
+            SecondhandMembershipEntitlementRepository membershipEntitlements,
+            NotificationPort notifications,
+            CommerceConfiguration configuration,
+            TimeProvider time,
+            com.feige.v2.kernel.observability.V2Metrics metrics) {
+        return new com.feige.v2.commerce.application.SecondhandQuotaGuardApplicationService(listings, settingsStore,
+                membershipEntitlements, notifications, configuration.policy().systemOperatorId(), time, metrics);
+    }
+
+    /**
+     * 到期超额处理调度循环（V46）：固定延迟轮询有在线商品的租户，按配置策略执行。
+     * KEEP_ALL（默认）整轮零动作；单租户失败不影响其它租户（与 IM 销毁循环同款纪律）。
+     */
+    @Bean
+    com.feige.v2.bootstrap.event.SecondhandQuotaGuardWorker secondhandQuotaGuardWorker(
+            com.feige.v2.commerce.application.SecondhandQuotaGuardApplicationService guard,
+            SecondhandListingRepository listings) {
+        return new com.feige.v2.bootstrap.event.SecondhandQuotaGuardWorker(guard, listings);
+    }
+
+    /** 二手全局设置用例：管理端读写的唯一入口（web 层不依赖 *Repository 端口）。 */
+    @Bean
+    com.feige.v2.commerce.application.SecondhandSettingsApplicationService secondhandSettingsApplicationService(
+            SecondhandGlobalSettingRepository settingsStore) {
+        return new com.feige.v2.commerce.application.SecondhandSettingsApplicationService(settingsStore);
+    }
+
+    /** IM 保留期销毁调度循环：固定延迟轮询，单租户失败不影响其它租户。 */
+    @Bean
+    com.feige.v2.bootstrap.event.ImRetentionDestroyWorker imRetentionDestroyWorker(
+            com.feige.v2.social.port.ImRetentionPort retention,
+            SecondhandPolicyApplicationService policy,
+            CommerceConfiguration configuration) {
+        return new com.feige.v2.bootstrap.event.ImRetentionDestroyWorker(retention, policy,
+                configuration.policy().systemOperatorId());
     }
 
     @Bean

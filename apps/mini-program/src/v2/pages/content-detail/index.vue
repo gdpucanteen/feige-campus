@@ -70,7 +70,12 @@
         <view class="v2-detail__actions">
           <button class="v2-detail__action" :disabled="likeSubmitting" @tap="likeContent">♡ 赞</button>
           <button class="v2-detail__action" @tap="scrollToComments">◌ 评论</button>
-          <button class="v2-detail__action" :disabled="favoriteSubmitting" @tap="favoriteContent">☆ 收藏</button>
+          <button
+            class="v2-detail__action"
+            :class="{ 'v2-detail__action--on': favoritedItemId }"
+            :disabled="favoriteSubmitting"
+            @tap="favoriteContent"
+          >{{ favoritedItemId ? '★ 已收藏' : '☆ 收藏' }}</button>
           <button class="v2-detail__action" :disabled="repostSubmitting" @tap="repostFlow">↗ 转发</button>
           <button class="v2-detail__action v2-detail__action--danger" @tap="reportFlow">举报</button>
         </view>
@@ -105,7 +110,16 @@
           <text class="v2-detail__comment-author">{{ comment.author?.handle ?? '匿名' }}</text>
           <text class="v2-detail__comment-body">{{ comment.body }}</text>
           <view class="v2-detail__comment-foot">
-            <text class="v2-detail__comment-reply" @tap="beginReply(comment)">回复</text>
+            <text
+              v-if="isSelfComment(comment)"
+              class="v2-detail__comment-delete"
+              @tap="removeComment(comment)"
+            >删除</text>
+            <text
+              v-if="comment.state !== 'DELETED'"
+              class="v2-detail__comment-reply"
+              @tap="beginReply(comment)"
+            >回复</text>
           </view>
           <view v-if="replyTarget?.commentId === comment.id" class="v2-detail__reply-box">
             <input
@@ -121,6 +135,28 @@
             >{{ replySubmitting ? '回复中…' : '回复' }}</button>
           </view>
           <text v-if="replyTarget?.commentId === comment.id && replyError" class="v2-detail__composer-error">{{ replyError }}</text>
+          <!-- 楼中楼：replyCount>0 才出现入口；展开后就地分页，不再整表重拉 -->
+          <text
+            v-if="(comment.replyCount ?? 0) > 0 || expandedReplies[comment.id]"
+            class="v2-detail__comment-reply v2-detail__replies-toggle"
+            @tap="toggleReplies(comment)"
+          >{{ expandedReplies[comment.id] ? '收起回复' : `展开 ${comment.replyCount} 条回复` }}</text>
+          <view v-if="expandedReplies[comment.id]" class="v2-detail__replies">
+            <view v-for="reply in repliesByComment[comment.id] ?? []" :key="reply.id" class="v2-detail__reply">
+              <text class="v2-detail__reply-author">{{ reply.author?.handle ?? '匿名' }}</text>
+              <text class="v2-detail__reply-body">{{ reply.body }}</text>
+            </view>
+            <text
+              v-if="repliesLoadingId !== comment.id && (repliesByComment[comment.id] ?? []).length === 0"
+              class="v2-detail__empty"
+            >暂无回复</text>
+            <button
+              v-if="repliesHasMore[comment.id]"
+              class="v2-detail__more"
+              :disabled="repliesLoadingId === comment.id"
+              @tap="loadMoreReplies(comment)"
+            >{{ repliesLoadingId === comment.id ? '加载中…' : '更多回复' }}</button>
+          </view>
         </view>
         <button
           v-if="hasMoreComments"
@@ -173,19 +209,22 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { V2ApiError } from '../../services/api/client'
+import { V2ApiError, generateIdempotencyKey } from '../../services/api/client'
 import {
   addFavoriteItem,
   CONTENT_PATHS,
   createComment,
   createDmConversation,
   createFavoriteFolder,
+  deleteComment,
   deleteContent,
   getContent,
   getMediaDownloadUrl,
   listComments,
+  listCommentReplies,
   listFavoriteFolders,
   react,
+  removeReaction,
   repostContent,
   replyToComment,
   reportContent,
@@ -216,6 +255,13 @@ const restrictedText = ref(STUDENT_VERIFY_GUIDE_TEXT)
 const comments = ref<Comment[]>([])
 const nextCursor = ref<string | null>(null)
 const hasMoreComments = ref(false)
+
+// ---------- 楼中楼（GET /comments/{id}/replies，按父评论就地分页） ----------
+const repliesByComment = ref<Record<string, Comment[]>>({})
+const repliesCursor = ref<Record<string, string | null>>({})
+const repliesHasMore = ref<Record<string, boolean>>({})
+const expandedReplies = ref<Record<string, boolean>>({})
+const repliesLoadingId = ref('')
 
 // ---------- 身份 / 作者互动 ----------
 const selfUserId = ref('')
@@ -317,6 +363,8 @@ function onMediaError(index: number): void {
 // ---------- 互动栏 ----------
 const likeSubmitting = ref(false)
 const favoriteSubmitting = ref(false)
+/** 会话内已藏态（FavoriteItem.id = 收藏反应事实 ID）：有值即可取消收藏 */
+const favoritedItemId = ref('')
 const repostSubmitting = ref(false)
 
 function patchStats(patch: Partial<NonNullable<Content['stats']>>): void {
@@ -345,16 +393,40 @@ async function likeContent(): Promise<void> {
  */
 async function favoriteContent(): Promise<void> {
   if (!contentId.value || favoriteSubmitting.value) return
+  // 已收藏（会话内）：再点 = 取消收藏。契约没有"我是否收藏过"读端点，状态只能会话内起步，
+  // 与点赞同口径；跨会话的"已藏"判定留给收藏夹页。
+  if (favoritedItemId.value) {
+    await unfavoriteContent()
+    return
+  }
   favoriteSubmitting.value = true
   try {
     const foldersPage = await listFavoriteFolders({ limit: 20 })
     let folder = foldersPage.items[0]
     if (!folder) folder = await createFavoriteFolder({ name: '默认收藏' })
-    await addFavoriteItem(folder.id, { targetType: 'CONTENT', targetId: contentId.value })
+    const item = await addFavoriteItem(folder.id, { targetType: 'CONTENT', targetId: contentId.value })
+    // FavoriteItem.id 即收藏反应事实 ID：持有它才有取消能力（论坛 P1-7 此前只进不出）
+    favoritedItemId.value = item.id
     patchStats({ favoriteCount: (content.value?.stats?.favoriteCount ?? 0) + 1 })
     Taro.showToast({ title: `已收藏到「${folder.name}」`, icon: 'none' })
   } catch (cause) {
     Taro.showToast({ title: errorTextOf(cause, '收藏失败'), icon: 'none' })
+  } finally {
+    favoriteSubmitting.value = false
+  }
+}
+
+async function unfavoriteContent(): Promise<void> {
+  const reactionId = favoritedItemId.value
+  if (!reactionId || favoriteSubmitting.value) return
+  favoriteSubmitting.value = true
+  try {
+    await removeReaction(reactionId)
+    favoritedItemId.value = ''
+    patchStats({ favoriteCount: Math.max(0, (content.value?.stats?.favoriteCount ?? 1) - 1) })
+    Taro.showToast({ title: '已取消收藏', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '取消收藏失败'), icon: 'none' })
   } finally {
     favoriteSubmitting.value = false
   }
@@ -485,6 +557,7 @@ async function confirmDelete(): Promise<void> {
 // ---------- 评论 ----------
 const commentDraft = ref('')
 const commentSubmitting = ref(false)
+const commentDeleting = ref(false)
 const commentError = ref('')
 const replyTarget = ref<{ commentId: string; placeholder: string } | null>(null)
 const replyDraft = ref('')
@@ -541,14 +614,31 @@ async function loadMoreComments(): Promise<void> {
   }
 }
 
+// 评论/回复的幂等键复用（论坛 P1-21）：同载荷失败重试同键，载荷变化换键。
+let commentIdempotencyKey = ''
+let commentPayloadSnapshot = ''
+let replyIdempotencyKey = ''
+let replyPayloadSnapshot = ''
+
+function idempotencyKeyFor(currentKey: string, snapshot: string, payloadSnapshot: string): string {
+  if (!currentKey || snapshot !== payloadSnapshot) return generateIdempotencyKey()
+  return currentKey
+}
+
 async function submitComment(): Promise<void> {
   const body = commentDraft.value.trim()
   if (!body || !contentId.value || commentSubmitting.value) return
   commentSubmitting.value = true
   commentError.value = ''
+  const payload = { body, anonymous: false }
+  const snapshot = JSON.stringify(payload)
+  commentIdempotencyKey = idempotencyKeyFor(commentIdempotencyKey, snapshot, commentPayloadSnapshot)
+  commentPayloadSnapshot = snapshot
   try {
-    await createComment(contentId.value, { body, anonymous: false })
+    await createComment(contentId.value, payload, { idempotencyKey: commentIdempotencyKey })
     commentDraft.value = ''
+    commentIdempotencyKey = ''
+    commentPayloadSnapshot = ''
     patchStats({ commentCount: (content.value?.stats?.commentCount ?? 0) + 1 })
     await loadComments()
   } catch (cause) {
@@ -573,11 +663,23 @@ async function submitReply(): Promise<void> {
   if (!target || !body || replySubmitting.value) return
   replySubmitting.value = true
   replyError.value = ''
+  const payload = { body, anonymous: false }
+  const snapshot = JSON.stringify({ ...payload, parent: target.commentId })
+  replyIdempotencyKey = idempotencyKeyFor(replyIdempotencyKey, snapshot, replyPayloadSnapshot)
+  replyPayloadSnapshot = snapshot
   try {
-    await replyToComment(target.commentId, { body, anonymous: false })
+    await replyToComment(target.commentId, payload, { idempotencyKey: replyIdempotencyKey })
     replyTarget.value = null
     replyDraft.value = ''
-    await loadComments()
+    replyIdempotencyKey = ''
+    replyPayloadSnapshot = ''
+    // 就地更新：计数 +1 并展开该楼层拉取回复。此前整表 loadComments() 会把列表重置回第一页
+    // （阅读位置丢失），且回复在旧契约下根本没有读端点，用户发完就"消失"。
+    comments.value = comments.value.map((item) =>
+      item.id === target.commentId ? { ...item, replyCount: (item.replyCount ?? 0) + 1 } : item,
+    )
+    expandedReplies.value = { ...expandedReplies.value, [target.commentId]: true }
+    await fetchReplies(target.commentId, null)
   } catch (cause) {
     replyError.value = errorTextOf(cause, '回复失败')
   } finally {
@@ -585,8 +687,69 @@ async function submitReply(): Promise<void> {
   }
 }
 
+/** 展开/收起某楼层回复；首次展开拉第一页，之后命中本地缓存不再重复请求。 */
+async function toggleReplies(comment: Comment): Promise<void> {
+  const id = comment.id
+  if (expandedReplies.value[id]) {
+    expandedReplies.value = { ...expandedReplies.value, [id]: false }
+    return
+  }
+  expandedReplies.value = { ...expandedReplies.value, [id]: true }
+  if (!repliesByComment.value[id]) await fetchReplies(id, null)
+}
+
+async function loadMoreReplies(comment: Comment): Promise<void> {
+  const cursor = repliesCursor.value[comment.id]
+  if (cursor) await fetchReplies(comment.id, cursor)
+}
+
+async function fetchReplies(commentId: string, cursor: string | null): Promise<void> {
+  if (repliesLoadingId.value) return
+  repliesLoadingId.value = commentId
+  try {
+    const page = cursor
+      ? await listCommentReplies(commentId, { limit: 20, cursor })
+      : await listCommentReplies(commentId, { limit: 20 })
+    // 按 id 去重合并：游标翻页期间有新回复插入时服务端边界会漂移
+    const merged = new Map((cursor ? repliesByComment.value[commentId] ?? [] : []).map((r) => [r.id, r]))
+    for (const reply of page.items) merged.set(reply.id, reply)
+    repliesByComment.value = { ...repliesByComment.value, [commentId]: [...merged.values()] }
+    repliesCursor.value = { ...repliesCursor.value, [commentId]: page.nextCursor }
+    repliesHasMore.value = { ...repliesHasMore.value, [commentId]: page.hasMore && page.nextCursor !== null }
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '回复加载失败'), icon: 'none' })
+  } finally {
+    repliesLoadingId.value = ''
+  }
+}
+
 function goVerify(): void {
   void Taro.navigateTo?.({ url: '/v2/pages/auth/index' })
+}
+
+/** 本人评论判定：脱敏/匿名作者的 authorId 是别名，永不相等；已删评论不再提供删除入口。 */
+function isSelfComment(comment: Comment): boolean {
+  return Boolean(selfUserId.value && comment.author && !comment.author.masked
+    && comment.state !== 'DELETED' && comment.author.authorId === selfUserId.value)
+}
+
+/** 删除自己的评论：软删事实。与服务端同口径就地收敛（正文换占位、回复线保留），计数 -1。 */
+async function removeComment(comment: Comment): Promise<void> {
+  if (commentDeleting.value) return
+  const confirmed = await Taro.showModal({ title: '删除评论', content: '删除后其他人将看不到这条评论' })
+  if (!confirmed.confirm) return
+  commentDeleting.value = true
+  try {
+    await deleteComment(comment.id)
+    comments.value = comments.value.map((item) =>
+      item.id === comment.id ? { ...item, body: '[评论已删除]', state: 'DELETED' } : item)
+    patchStats({ commentCount: Math.max(0, (content.value?.stats?.commentCount ?? 1) - 1) })
+    Taro.showToast({ title: '已删除', icon: 'none' })
+  } catch (cause) {
+    Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+  } finally {
+    commentDeleting.value = false
+  }
 }
 
 defineExpose({
@@ -597,6 +760,10 @@ defineExpose({
   restrictedText,
   comments,
   hasMoreComments,
+  repliesByComment,
+  repliesHasMore,
+  expandedReplies,
+  repliesLoadingId,
   selfUserId,
   isSelfContent,
   authorInteractable,
@@ -613,6 +780,8 @@ defineExpose({
   editConflict,
   load,
   loadMoreComments,
+  toggleReplies,
+  loadMoreReplies,
   loadSelf,
   openAuthorProfile,
   toggleFollow,
@@ -630,6 +799,10 @@ defineExpose({
   submitComment,
   beginReply,
   submitReply,
+  isSelfComment,
+  removeComment,
+  commentDeleting,
+  favoritedItemId,
   onMediaError,
   CONTENT_PATHS,
 })
@@ -708,7 +881,18 @@ onMounted(() => {
   &__comment-body { font-size: 28rpx; color: #1f2329; }
   &__comment-foot { display: flex; justify-content: flex-end; }
   &__comment-reply { font-size: 24rpx; color: #4e5969; }
+  &__comment-delete { font-size: 24rpx; color: #d03050; margin-right: 24rpx; }
+  &__action--on { color: #4f46e5; border-color: #4f46e5; }
   &__reply-box { display: flex; gap: 16rpx; }
+  &__replies-toggle { color: #4f46e5; }
+  &__replies {
+    display: flex; flex-direction: column; gap: 12rpx;
+    margin: 4rpx 0 4rpx 32rpx; padding: 16rpx;
+    background: #f7f8fa; border-radius: 12rpx;
+  }
+  &__reply { display: flex; flex-direction: column; gap: 4rpx; }
+  &__reply-author { font-size: 22rpx; color: #4f46e5; }
+  &__reply-body { font-size: 26rpx; color: #1f2329; }
   &__more { background: #fff; color: #4f46e5; font-size: 26rpx; }
   &__retry { margin: 0 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
   &__editor-mask {

@@ -134,6 +134,7 @@ public final class JooqContentIdempotentCommandRepository implements IdempotentC
     }
 
     /** 供 worker 清理过期记录：幂等记录保留期到点即可回收，重放窗口随之关闭。 */
+    @Override
     public int purgeExpired(java.time.Instant now) {
         return dsl.deleteFrom(RECORD).where(EXPIRES_AT.lt(ContentValues.utc(now))).execute();
     }

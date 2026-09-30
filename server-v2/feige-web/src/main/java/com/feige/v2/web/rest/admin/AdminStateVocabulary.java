@@ -9,6 +9,8 @@ import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Report;
 import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -87,6 +89,19 @@ public final class AdminStateVocabulary {
     public static final List<String> ORDER_STATE = concat(names(TradeOrderState.values()),
             names(ErrandOrderState.values()));
 
+    /** 出处：{@link com.feige.v2.commerce.domain.trade.SecondhandListing.State} 全部枚举（含 DRAFT——保留枚举但无入口）。 */
+    public static final List<String> SECONDHAND_LISTING_STATE =
+            names(com.feige.v2.commerce.domain.trade.SecondhandListing.State.values());
+
+    /** 审核队列的筛选值域（契约 {@code AdminSecondhandListingState}）：全集去掉不可筛的 DRAFT。 */
+    public static final List<String> SECONDHAND_LISTING_FILTER = SECONDHAND_LISTING_STATE.stream()
+            .filter(value -> !"DRAFT".equals(value))
+            .toList();
+
+    /** 出处：{@link com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel} 全部枚举。 */
+    public static final List<String> SECONDHAND_LISTING_CONDITION =
+            names(com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.values());
+
     /** 出处：联合派生表里那两枚常量（{@code JooqAdminReadGateway} 的 {@code order} 登记项）。 */
     public static final List<String> ORDER_BIZ_TYPE = List.of("SECONDHAND", "ERRAND");
 
@@ -109,7 +124,9 @@ public final class AdminStateVocabulary {
             "activity", ACTIVITY,
             "rating", RATING,
             "feedback", FEEDBACK,
-            "order", ORDER_STATE);
+            "order", ORDER_STATE,
+            // 二手商品审核队列（V43）：筛的是可筛选值域（无 DRAFT——草稿无入口，库里没有那一格）
+            "secondhand_listing", SECONDHAND_LISTING_FILTER);
 
     private AdminStateVocabulary() {
     }
@@ -210,6 +227,15 @@ public final class AdminStateVocabulary {
      * 那三台评价机今天没有读用例，所以这里按契约而不是按今天的投影登记：投影补上时不必改这一行。
      */
     public static final List<String> RATING_TARGET_TYPE = List.of("COURSE", "RIDER", "SELLER", "ACTIVITY");
+
+    /** 出处：{@link Report.Status}——举报状态机的唯一写入方是社交举报聚合。 */
+    public static final List<String> REPORT_STATUS = names(Report.Status.values());
+
+    /** 出处：{@link ReactionTargetType} 的对外子集（举报目标只有内容与评论可及）。 */
+    public static final List<String> REPORT_TARGET_TYPE = List.of("CONTENT", "COMMENT");
+
+    /** 出处：{@link Report.Reason} 六格（8→6 入口映射后的存储域）。 */
+    public static final List<String> REPORT_REASON = names(Report.Reason.values());
 
     /**
      * 出处：契约 {@code Feedback.category} 五格。这一列今天<b>没有任何值域约束</b>：
@@ -327,6 +353,9 @@ public final class AdminStateVocabulary {
             Map.entry("Activity.state", ACTIVITY),
             Map.entry("Rating.state", RATING),
             Map.entry("Rating.targetType", RATING_TARGET_TYPE),
+            Map.entry("AdminReport.status", REPORT_STATUS),
+            Map.entry("AdminReport.targetType", REPORT_TARGET_TYPE),
+            Map.entry("AdminReport.reason", REPORT_REASON),
             Map.entry("Feedback.state", FEEDBACK),
             Map.entry("Feedback.category", FEEDBACK_CATEGORY),
             Map.entry("Board.state", BOARD_STATE),
@@ -344,6 +373,11 @@ public final class AdminStateVocabulary {
             // （ExportJob.state 保持登记表末条且以 `));` 收口——自证探针 S70/S71/S74 以它为锚点）
             Map.entry("AdminErrandOrderRow.state", ORDER_STATE),
             Map.entry("AdminErrandOrderRow.blockReason", ERRAND_BLOCK_REASON),
+            // 二手商品（V41/V43 审核流）：管理端队列与决策回执共用 C 端商品行形状
+            Map.entry("SecondhandListing.state", SECONDHAND_LISTING_STATE),
+            Map.entry("SecondhandListing.conditionLevel", SECONDHAND_LISTING_CONDITION),
+            // 二手用户 360° 档案（V45）：认证快照格与最近商品行状态格
+            Map.entry("SecondhandUserProfile.verification", VERIFICATION),
             Map.entry("AdminErrandOrderRow.riskLevel", ERRAND_RISK),
             Map.entry("AdminErrandOrderRow.disputeStatus", ERRAND_DISPUTE),
             Map.entry("AdminErrandOrderRow.completionMethod", ERRAND_COMPLETION),

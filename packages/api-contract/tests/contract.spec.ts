@@ -67,10 +67,12 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/feed': ['get'],
   '/api/v2/users/{id}/contents': ['get'],
   '/api/v2/contents/{id}/comments': ['post', 'get'],
-  '/api/v2/comments/{id}/replies': ['post'],
+  '/api/v2/comments/{id}': ['delete'],
+  '/api/v2/comments/{id}/replies': ['post', 'get'],
   '/api/v2/reactions': ['post'],
   '/api/v2/reactions/{id}': ['delete'],
   '/api/v2/favorites/folders': ['get', 'post'],
+  '/api/v2/favorites/folders/{id}': ['patch', 'delete'],
   '/api/v2/favorites/folders/{id}/items': ['get', 'post'],
   '/api/v2/follows': ['get', 'post'],
   '/api/v2/dm/conversations': ['post', 'get'],
@@ -79,6 +81,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/dm/messages/{id}/read': ['put'],
   '/api/v2/notifications': ['get'],
   '/api/v2/notifications/{id}/read': ['put'],
+  '/api/v2/notifications/read-all': ['put'],
   '/api/v2/profile-privacy': ['get', 'put'],
   // 2026-09-28 WIP 批次：C 端校园只读面 + 反馈提交（后端 V2CampusController / V2FeedbackController 已实现）
   '/api/v2/announcements': ['get'],
@@ -100,6 +103,19 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/listings/mine': ['get'],
   '/api/v2/secondhand/listings/{id}/remove': ['post'],
   '/api/v2/secondhand/orders/{id}/cancel': ['post'],
+  // 2026-09-30 二手闲置 V2 批次：发布资格策略、会员产品/购买、信用分、管理端全局设置
+  '/api/v2/secondhand/publish-policy': ['get'],
+  '/api/v2/secondhand/membership': ['get'],
+  '/api/v2/secondhand/membership/orders': ['post'],
+  '/api/v2/secondhand/credit-score': ['get'],
+  // 2026-09-30 到期处理预览（§8.8 提前通知）：会员到期/额度回落的影响清单
+  '/api/v2/secondhand/membership/expiry-preview': ['get'],
+  '/api/v2/admin/secondhand/settings': ['get', 'put'],
+  // 2026-09-30 二手闲置审核流：待审核队列（GET）+ 审核决策（POST）
+  '/api/v2/admin/secondhand/listings': ['get'],
+  '/api/v2/admin/secondhand/listings/{id}/review': ['post'],
+  // 2026-09-30 二手 360° 档案：查看即审计（GET + reason 必填）
+  '/api/v2/admin/secondhand/users/{id}/profile': ['get'],
   '/api/v2/errand/orders': ['get'],
   // 2026-09-29 批次：骑手接单广场（本校 OPEN 池）
   '/api/v2/errand/orders/open': ['get'],
@@ -180,6 +196,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/activities': ['get', 'post'],
   '/api/v2/admin/courses': ['get', 'post'],
   '/api/v2/admin/ratings': ['get', 'post'],
+  // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
+  '/api/v2/admin/reports': ['get'],
+  '/api/v2/admin/reports/{id}/decision': ['post'],
   '/api/v2/admin/feedback': ['get', 'post'],
   '/api/v2/admin/audit-logs': ['get'],
   '/api/v2/admin/exports': ['post'],
@@ -203,7 +222,10 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-09-29 跑腿 V4 第二批：+2 管理端队列（GET /admin/errand/orders、GET /admin/errand/rescue-queue）= 39
 // 2026-09-30 跑腿 V4 第五批（6.1）：+1 校园区域列表（GET /admin/errand/zones）= 40
 // 注意：GET /errand/orders/{id}/evidence 是按单聚合的有界清单（ErrandEvidenceListResponse），不翻页，不计入此分母。
-const EXPECTED_LIST_OPERATIONS = 41
+// 2026-09-30：+1 listCommentReplies（楼中楼回复读取），41 → 42。
+// 2026-09-30：+1 adminListReports（举报裁决队列），42 → 43。
+// 2026-09-30 二手闲置审核流：+1 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）= 44。
+const EXPECTED_LIST_OPERATIONS = 44
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /**
@@ -420,7 +442,25 @@ describe('V2 路由表', () => {
     // 2026-09-30 跑腿 V4 第五批（6.1）：+7 校园区域（GET/POST /admin/errand/zones、
     // PUT /admin/errand/zones/{id}）与骑手中转交接（GET/POST /errand/orders/{id}/handoff、
     // POST .../handoff/confirm、POST .../handoff/cancel），共 160 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(161)
+    // 2026-09-30 二手闲置 V2 批次：+6 发布资格策略（GET /secondhand/publish-policy）、
+    // 会员产品与权益（GET /secondhand/membership）、购买会员（POST /secondhand/membership/orders）、
+    // 信用分（GET /secondhand/credit-score）、管理端全局设置（GET+PUT /admin/secondhand/settings），
+    // 共 166 条操作。
+    // 2026-09-30 论坛 P0 止血：+1 楼中楼回复读取（GET /comments/{id}/replies，
+    // 此前回复只有 POST、全端无法展开楼中楼），共 167 条操作。
+    // 2026-09-30 论坛 Phase 1：+1 删除自己的评论（DELETE /comments/{id}，
+    // 领域 delete 用例早已完备、此前无任何 REST 入口），共 168 条操作。
+    // 2026-09-30 低代码平台（阶段五）：+1 运行时按 pageKey 拉取当前 PUBLISHED 版本
+    // （GET /lowcode/pages/{pageKey}/runtime），共 169 条操作。
+    // 2026-09-30 论坛治理闭环：+2 举报裁决队列（GET /admin/reports）与裁决
+    // （POST /admin/reports/{id}/decision，折叠评论的唯一解封通道），共 171 条操作。
+    // 2026-09-30 论坛 Phase 1 第四批：+3 收藏夹改名/删除（PATCH+DELETE /favorites/folders/{id}）
+    // 与通知全部已读（PUT /notifications/read-all，服务 markAllRead 此前零调用），共 174 条操作。
+    // 2026-09-30 二手闲置审核流：+2 商品审核队列（GET /admin/secondhand/listings）与
+    // 审核决策（POST /admin/secondhand/listings/{id}/review），共 176 条操作。
+    // 2026-09-30 二手 360° 档案：+1 查看即审计（GET /admin/secondhand/users/{id}/profile）
+    // 2026-09-30 到期处理预览：+1 GET /secondhand/membership/expiry-preview，共 178 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(178)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -541,7 +581,12 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-09-29 跑腿 V4 第三批：+3 配置草稿新建、草稿发布、配置回滚
     // 2026-09-30 跑腿 V4 第五批（6.1）：+3 区域新建/更新（共用 ErrandZoneUpsertRequest）、
     // 交接要约 ErrandHandoffOfferRequest（confirm/cancel 是无请求体的显式例外，不计入此分母）
-    expect(requestBodies.length).toBe(74)
+    // 2026-09-30 二手闲置 V2 批次：+2 购买会员（SecondhandMembershipPurchaseRequest）、
+    // 管理端全局设置（SecondhandGlobalSettingsUpdateRequest）
+    // 2026-09-30 论坛治理闭环：+1 举报裁决（AdminReportDecisionRequest）
+    // 2026-09-30 论坛 Phase 1 第四批：+1 收藏夹更新（FavoriteFolderUpdateRequest）
+    // 2026-09-30 二手闲置审核流：+1 审核决策（SecondhandListingReviewRequest）
+    expect(requestBodies.length).toBe(79)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -652,7 +697,12 @@ describe('写操作幂等键', () => {
     // 2026-09-29 跑腿 V4 第三批：+3 配置草稿新建、草稿发布、配置回滚（全部要求 Idempotency-Key）
     // 2026-09-30 V4 第四批：+4（SLA 开立/关闭、申诉登记/裁决）。
     // 2026-09-30 V4 第五批（6.1）：+5（区域新建/更新、交接要约/确认/撤回）。
-    expect(TABLE_WRITE_COUNT).toBe(90)
+    // 2026-09-30 二手闲置 V2 批次：+2 购买会员、管理端全局设置更新（均强制 Idempotency-Key）。
+    // 2026-09-30 论坛 Phase 1：+1 deleteComment（删除自己的评论），92 → 93。
+    // 2026-09-30 论坛治理闭环：+1 adminDecideReport（举报裁决，幂等键必带），93 → 94。
+    // 2026-09-30 论坛 Phase 1 第四批：+3（收藏夹 PATCH/DELETE、通知全部已读），94 → 97。
+  // 2026-09-30 二手闲置审核流：+1 审核决策（强制 Idempotency-Key）
+  expect(TABLE_WRITE_COUNT).toBe(98)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -850,7 +900,11 @@ describe('客户端版本与安全面', () => {
     // 2026-09-29 跑腿 V4 第二批：+5 /admin/errand/**（队列、详情、收货码重置、敏感联系方式查看、救援队列）
     // 2026-09-29 跑腿 V4 第三批：+5 用户跑腿档案 + 配置中心四条（看板/草稿/发布/回滚）
     // 2026-09-30 跑腿 V4 第五批（6.1）：+3 校园区域（GET/POST /admin/errand/zones、PUT /admin/errand/zones/{id}）
-    expect(TABLE_ADMIN_COUNT).toBe(52)
+    // 2026-09-30 二手闲置 V2 批次：+2 管理端全局设置（GET+PUT /admin/secondhand/settings）
+    // 2026-09-30 论坛治理闭环：+2 举报队列与裁决（GET /admin/reports、POST .../decision）
+    // 2026-09-30 二手闲置审核流：+2 审核队列（GET）与审核决策（POST）
+    // 2026-09-30 二手 360° 档案：+1 档案查看（GET，reason 必填进审计）
+    expect(TABLE_ADMIN_COUNT).toBe(59)
   })
 })
 

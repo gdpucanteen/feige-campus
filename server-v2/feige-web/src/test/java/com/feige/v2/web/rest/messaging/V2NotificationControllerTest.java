@@ -56,13 +56,15 @@ class V2NotificationControllerTest {
     private static NotificationView visible() {
         return new NotificationView(V2MessagingEndpointHarness.NOTIFICATION, NotificationAction.COMMENT, true, null,
                 "同学 0198ab12 评论了你发布的内容：讲得不错", V2MessagingEndpointHarness.PEER,
-                V2MessagingEndpointHarness.CONTENT, false, V2MessagingEndpointHarness.T0, null);
+                V2MessagingEndpointHarness.CONTENT, com.feige.v2.social.domain.Notification.NotificationTargetType.COMMENT,
+                V2MessagingEndpointHarness.NOTIFICATION, false, V2MessagingEndpointHarness.T0, null);
     }
 
     /** 域内已经判过"无权"：正文是占位文案、操作者标识被清空。 */
     private static NotificationView masked() {
         return new NotificationView(V2MessagingEndpointHarness.MESSAGE, NotificationAction.LIKE, false,
                 ErrorCode.CONTENT_VISIBILITY_DENIED, AccessDecision.MASKED_EXCERPT, null,
+                V2MessagingEndpointHarness.CONTENT, com.feige.v2.social.domain.Notification.NotificationTargetType.CONTENT,
                 V2MessagingEndpointHarness.CONTENT, true, V2MessagingEndpointHarness.T1, V2MessagingEndpointHarness.T1);
     }
 
@@ -90,7 +92,7 @@ class V2NotificationControllerTest {
     }
 
     @Test
-    @DisplayName("GET /notifications：视图没有的事实（body/eventId/targetId）不凭 contentId 拼出来")
+    @DisplayName("GET /notifications：视图没有的事实（body/eventId）不拼出来；targetType/targetId/contentId 按事实投影")
     void omitsFactsTheDomainViewDoesNotHold() throws Exception {
         when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
                 .thenReturn(new CursorPage<>(List.of(visible(), masked()), null, false));
@@ -101,10 +103,38 @@ class V2NotificationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].body").doesNotExist())
                 .andExpect(jsonPath("$.items[0].eventId").doesNotExist())
-                .andExpect(jsonPath("$.items[0].targetId").doesNotExist())
-                .andExpect(jsonPath("$.items[0].targetType").doesNotExist())
+                // 评论类通知：targetId 是触发通知的评论（幂等键维度），contentId 才是承载内容的帖子
+                .andExpect(jsonPath("$.items[0].targetType").value("COMMENT"))
+                .andExpect(jsonPath("$.items[0].targetId").value(V2MessagingEndpointHarness.NOTIFICATION.value()))
+                .andExpect(jsonPath("$.items[0].contentId").value(V2MessagingEndpointHarness.CONTENT.value()))
                 .andExpect(jsonPath("$.items[1].actorIds").doesNotExist())
                 .andExpect(jsonPath("$.nextCursor").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("PUT /notifications/read-all：200 回执带 markedCount，幂等键直送领域")
+    void marksAllRead() throws Exception {
+        when(notifications.markAllRead(any(), eq(V2MessagingEndpointHarness.TENANT))).thenReturn(7);
+
+        mvc.perform(put("/api/v2/notifications/read-all")
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", READ_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.markedCount").value(7));
+
+        ArgumentCaptor<SocialCommandContext> ctx = ArgumentCaptor.forClass(SocialCommandContext.class);
+        verify(notifications).markAllRead(ctx.capture(), eq(V2MessagingEndpointHarness.TENANT));
+        assertThat(ctx.getValue().idempotencyKey()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("PUT /notifications/read-all 缺幂等键：400，领域未触")
+    void markAllRequiresIdempotencyKey() throws Exception {
+        mvc.perform(put("/api/v2/notifications/read-all")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(notifications);
     }
 
     @Test
@@ -145,7 +175,7 @@ class V2NotificationControllerTest {
     void reportActionMapsToSystemCategory() throws Exception {
         when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
                 .thenReturn(new CursorPage<>(List.of(new NotificationView(V2MessagingEndpointHarness.NOTIFICATION,
-                        NotificationAction.REPORT, true, null, "收到新的举报", null, null, false,
+                        NotificationAction.REPORT, true, null, "收到新的举报", null, null, null, null, false,
                         V2MessagingEndpointHarness.T0, null)), null, false));
         when(notifications.unreadCount(any(), anyLong())).thenReturn(1L);
 
@@ -160,7 +190,9 @@ class V2NotificationControllerTest {
     void marksRead() throws Exception {
         when(notifications.markReadView(any(), eq(V2MessagingEndpointHarness.NOTIFICATION))).thenReturn(
                 new NotificationView(V2MessagingEndpointHarness.NOTIFICATION, NotificationAction.DIRECT_MESSAGE, true,
-                        null, "同学 0198ab12 给你发来一条私信", V2MessagingEndpointHarness.PEER, null, true,
+                        null, "同学 0198ab12 给你发来一条私信", V2MessagingEndpointHarness.PEER, null,
+                        com.feige.v2.social.domain.Notification.NotificationTargetType.CONVERSATION,
+                        V2MessagingEndpointHarness.MESSAGE, true,
                         V2MessagingEndpointHarness.T0, V2MessagingEndpointHarness.T1));
 
         mvc.perform(put("/api/v2/notifications/" + V2MessagingEndpointHarness.NOTIFICATION.value() + "/read")

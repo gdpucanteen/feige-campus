@@ -22,6 +22,8 @@ const { taro, trade, mediaApi } = vi.hoisted(() => ({
   trade: {
     TRADE_PATHS: { listings: '/api/v2/secondhand/listings' },
     createListing: vi.fn(),
+    // V41 起页面挂载即取发布资格：测试默认"已认证 + 额度内"，闸门相关用例单独覆写
+    getPublishPolicy: vi.fn(),
   },
   mediaApi: {
     uploadMediaFile: vi.fn(),
@@ -78,6 +80,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   taro.getCurrentInstance.mockReturnValue({ router: { params: {} } })
   taro.getStorageSync.mockReturnValue('')
+  trade.getPublishPolicy.mockResolvedValue({
+    certification: 'VERIFIED',
+    quota: { onlineCount: 0, freeQuota: 4, memberBonusQuota: 0, effectiveQuota: 4, unlimited: false,
+      graduationSeasonActive: false },
+    membership: null,
+    canPublish: true,
+  })
 })
 
 describe('v2 发布二手商品页', () => {

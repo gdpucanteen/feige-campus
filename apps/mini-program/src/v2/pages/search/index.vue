@@ -41,7 +41,7 @@
     </view>
 
     <view v-else class="v2-search__list">
-      <text class="v2-search__summary">本页 {{ items.length }} 条结果（上拉加载更多）</text>
+      <text class="v2-search__summary">共 {{ items.length }} 条结果{{ hasMore ? '，上拉加载更多' : '' }}</text>
       <view
         v-for="item in items"
         :key="item.id"
@@ -60,6 +60,9 @@
         <text v-if="item.title" class="v2-search__title">{{ item.title }}</text>
         <text class="v2-search__body">{{ bodyOf(item) }}</text>
       </view>
+      <view v-if="loadingMore" class="v2-search__phase v2-search__phase--more">正在加载更多…</view>
+      <view v-else-if="moreError" class="v2-search__phase v2-search__phase--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
+      <view v-else-if="!hasMore" class="v2-search__phase v2-search__phase--more">没有更多结果了</view>
     </view>
   </view>
 </template>
@@ -71,7 +74,7 @@
  * 空关键词不发请求；结果卡与瀑布流同构，accessGranted=false 渲染认证引导占位。
  */
 import { onMounted, ref } from 'vue'
-import Taro from '@tarojs/taro'
+import Taro, { useReachBottom } from '@tarojs/taro'
 import { searchContents } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
 import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, type PagePhase } from '../shared/page-utils'
@@ -83,6 +86,11 @@ const query = ref('')
 const lastQuery = ref('')
 const searched = ref(false)
 const items = ref<Content[]>([])
+// ---------- 游标分页（论坛 P1-21：此前只拉一页，第 21 条起永远搜不到） ----------
+const nextCursor = ref<string | null>(null)
+const hasMore = ref(false)
+const loadingMore = ref(false)
+const moreError = ref('')
 
 // ---------- 搜索历史（本地最近 10 条，纯客户端无需契约） ----------
 const HISTORY_KEY = 'v2_search_history'
@@ -151,6 +159,8 @@ async function handleSearch(): Promise<void> {
   try {
     const page = await searchContents({ q: keyword, limit: 20 })
     items.value = page.items
+    nextCursor.value = page.nextCursor
+    hasMore.value = page.hasMore && page.nextCursor !== null
     searched.value = true
     saveHistory(keyword)
     state.value = page.items.length === 0 ? 'empty' : 'success'
@@ -159,6 +169,28 @@ async function handleSearch(): Promise<void> {
     state.value = 'error'
   }
 }
+
+async function loadMore(): Promise<void> {
+  const keyword = lastQuery.value
+  if (!keyword || !nextCursor.value || loadingMore.value) return
+  loadingMore.value = true
+  moreError.value = ''
+  try {
+    const page = await searchContents({ q: keyword, limit: 20, cursor: nextCursor.value })
+    // 按 id 去重合并：翻页期间新内容入选会造成游标边界漂移
+    const merged = new Map(items.value.map((item) => [item.id, item]))
+    for (const item of page.items) merged.set(item.id, item)
+    items.value = [...merged.values()]
+    nextCursor.value = page.nextCursor
+    hasMore.value = page.hasMore && page.nextCursor !== null
+  } catch (cause) {
+    moreError.value = errorTextOf(cause, '加载更多失败')
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+useReachBottom(() => void loadMore())
 
 defineExpose({
   state,
@@ -169,6 +201,8 @@ defineExpose({
   history,
   clearHistory,
   handleSearch,
+  loadMore,
+  hasMore,
   bodyOf,
   openDetail,
   canOpenAuthor,
@@ -210,7 +244,7 @@ onMounted(() => {
     font-size: 28rpx;
     &[disabled] { opacity: 0.5; }
   }
-  &__phase { padding: 160rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
+  &__phase { padding: 160rpx 0; text-align: center; color: #666; &--error { color: #d03050; } &--more { padding: 24rpx 0; } }
   &__list { padding: 24rpx; display: flex; flex-direction: column; gap: 20rpx; }
   &__summary { font-size: 24rpx; color: #86909c; }
   &__card {

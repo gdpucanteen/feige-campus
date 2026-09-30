@@ -495,6 +495,10 @@ export const RATING_STATE_DOMAIN: readonly AdminSchemas['AdminRatingState'][] = 
 ]
 
 /** 两台状态机共用一列：并集，按 bizType 收窄才有意义（值合法但属于另一台机器时就是空集）。 */
+// 二手商品审核队列（V43）的筛选值域抄本：DRAFT 保留枚举但无入口，不在筛选域
+export const SECONDHAND_LISTING_STATE_DOMAIN: readonly AdminSchemas['AdminSecondhandListingState'][] = [
+  'REVIEWING', 'ON_SALE', 'LOCKED', 'SOLD', 'REMOVED', 'REJECTED',
+]
 export const ORDER_STATE_DOMAIN: readonly AdminSchemas['AdminOrderState'][] = [
   'CREATED', 'RESERVED', 'PAID', 'SHIPPED', 'COMPLETED', 'CANCELLED', 'CLOSED',
   'UNPAID', 'ACCEPTED', 'PICKED_UP', 'DELIVERED_AWAITING_CONFIRMATION',

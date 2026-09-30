@@ -17,6 +17,7 @@ import static org.jooq.impl.DSL.table;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -69,6 +70,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private static final Field<String> MEDIA_IDS = field(name("secondhand_listing", "media_ids"), String.class);
     private static final Field<String> CONTACT_POLICY =
             field(name("secondhand_listing", "contact_policy"), String.class);
+    private static final Field<Boolean> ANONYMOUS =
+            field(name("secondhand_listing", "anonymous"), Boolean.class);
     private static final Field<Long> VIEW_COUNT = field(name("secondhand_listing", "view_count"), Long.class);
     private static final Field<Long> PRICE_MINOR = field(name("secondhand_listing", "price_minor"), Long.class);
     private static final Field<String> CURRENCY = field(name("secondhand_listing", "currency"), String.class);
@@ -82,7 +85,8 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
     private static final Field<Long> VERSION = field(name("secondhand_listing", "version"), Long.class);
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, SELLER_ID, TITLE, DESCRIPTION, CONDITION_LEVEL, CATEGORY,
-            MEDIA_IDS, CONTACT_POLICY, VIEW_COUNT, PRICE_MINOR, CURRENCY, STATE, CREATED_AT, UPDATED_AT, VERSION};
+            MEDIA_IDS, CONTACT_POLICY, ANONYMOUS, VIEW_COUNT, PRICE_MINOR, CURRENCY, STATE, CREATED_AT, UPDATED_AT,
+            VERSION};
 
     private final DSLContext dsl;
     private final AesGcmCipher cipher;
@@ -118,6 +122,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                     .set(CATEGORY, listing.category())
                     .set(MEDIA_IDS, mediaCsv)
                     .set(CONTACT_POLICY, listing.contactPolicy().name())
+                    .set(ANONYMOUS, listing.anonymous())
                     .set(PRICE_MINOR, listing.price().minor())
                     .set(CURRENCY, listing.price().currency())
                     .set(STATE, listing.state().name())
@@ -188,6 +193,105 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
         return scan(predicate, cursor, pageSize);
     }
 
+    /** 卖家在线清单（V46）：ON_SALE/LOCKED，created_at 升序（旧→新），限额内。 */
+    @Override
+    public List<SecondhandListing> findOnlineBySellerOrdered(long tenantId, PublicId sellerId, int limit) {
+        Objects.requireNonNull(sellerId, "sellerId");
+        return dsl.select(COLUMNS)
+                .from(LISTINGS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid())))
+                .and(STATE.in(SecondhandListing.State.ON_SALE.name(), SecondhandListing.State.LOCKED.name()))
+                .and(DELETED_AT.isNull())
+                .orderBy(CREATED_AT.asc(), ID.asc())
+                .limit(limit)
+                .fetch(this::map);
+    }
+
+    /** 卖家在线计数分组（V46）：GROUP BY seller，仅两在架态、未软删。 */
+    @Override
+    public List<SecondhandListingRepository.SellerOnlineCount> countOnlineGroupBySeller(long tenantId) {
+        return dsl.select(SELLER_ID, org.jooq.impl.DSL.count())
+                .from(LISTINGS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(STATE.in(SecondhandListing.State.ON_SALE.name(), SecondhandListing.State.LOCKED.name()))
+                .and(DELETED_AT.isNull())
+                .groupBy(SELLER_ID)
+                .fetch(row -> {
+                    byte[] seller = row.get(SELLER_ID, byte[].class);
+                    Long count = row.get(1, Long.class);
+                    if (seller == null || count == null) {
+                        throw ErrorCode.INTERNAL_ERROR.of("租户 " + tenantId + " 的在线计数分组出现空行");
+                    }
+                    return new SecondhandListingRepository.SellerOnlineCount(
+                            PublicId.of(UuidBytes.fromBytes(seller)), count);
+                });
+    }
+
+    /** 有在线商品的租户枚举（V46 扫描入口）。 */
+    @Override
+    public List<Long> tenantsWithOnline() {
+        return dsl.selectDistinct(TENANT_ID)
+                .from(LISTINGS)
+                .where(STATE.in(SecondhandListing.State.ON_SALE.name(), SecondhandListing.State.LOCKED.name()))
+                .and(DELETED_AT.isNull())
+                .fetch(row -> row.get(TENANT_ID));
+    }
+
+    /** 档案状态统计（V45）：GROUP BY state 一条聚合，软删过滤固定成立。 */
+    @Override
+    public SecondhandListingRepository.ListingStats listingStatsFor(long tenantId, PublicId sellerId) {
+        Objects.requireNonNull(sellerId, "sellerId");
+        var stateField = STATE;
+        var rows = dsl.select(stateField, org.jooq.impl.DSL.count())
+                .from(LISTINGS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid())))
+                .and(DELETED_AT.isNull())
+                .groupBy(stateField)
+                .fetch(row -> Map.entry(row.get(stateField, String.class), row.get(1, Long.class)));
+        long total = 0;
+        long onSale = 0;
+        long reviewing = 0;
+        long rejected = 0;
+        long sold = 0;
+        for (Map.Entry<String, Long> entry : rows) {
+            long count = entry.getValue() == null ? 0 : entry.getValue();
+            total += count;
+            switch (entry.getKey()) {
+                case "ON_SALE" -> onSale = count;
+                case "REVIEWING" -> reviewing = count;
+                case "REJECTED" -> rejected = count;
+                case "SOLD" -> sold = count;
+                default -> { /* REMOVED/LOCKED/DRAFT 只计入 total */ }
+            }
+        }
+        return new SecondhandListingRepository.ListingStats(total, onSale, reviewing, rejected, sold);
+    }
+
+    /** 管理端按状态分页（V43 审核队列）：租户+状态进 WHERE，软删过滤与 scan 同一口径。 */
+    @Override
+    public CursorPage<SecondhandListing> findPageByState(long tenantId, SecondhandListing.State state,
+                                                         String cursor, int pageSize) {
+        Objects.requireNonNull(state, "state");
+        Condition predicate = TENANT_ID.eq(tenantId).and(STATE.eq(state.name()));
+        return scan(predicate, cursor, pageSize);
+    }
+
+    /** 配额口径的在线计数：ON_SALE/LOCKED 两态、未软删，走 idx_listing_seller(seller_id, state)。 */
+    @Override
+    public long countOnlineBySeller(long tenantId, PublicId sellerId) {
+        Objects.requireNonNull(sellerId, "sellerId");
+        Long count = dsl.selectCount()
+                .from(LISTINGS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(SELLER_ID.eq(UuidBytes.toBytes(sellerId.uuid())))
+                .and(STATE.in(SecondhandListing.State.ON_SALE.name(), SecondhandListing.State.LOCKED.name()))
+                .and(DELETED_AT.isNull())
+                .fetchOne(0, long.class);
+        return count == null ? 0L : count;
+    }
+
     /** LIKE 元字符转义：反斜杠、%、_ 三个都按字面量匹配（与 JooqAdminReadGateway.likeEscape 同口径）。 */
     private static String likeEscape(String raw) {
         StringBuilder escaped = new StringBuilder(raw.length() + 8);
@@ -242,6 +346,7 @@ public final class JooqSecondhandListingRepository implements SecondhandListingR
                 mediaIdsOf(row.get(MEDIA_IDS), listingId),
                 enumOf(requireColumn(row.get(CONTACT_POLICY), "contact_policy", "二手商品", listingId),
                         SecondhandListing.ContactPolicy.class, "contact_policy", listingId),
+                Boolean.TRUE.equals(row.get(ANONYMOUS)),
                 enumOf(requireColumn(row.get(STATE), "state", "二手商品", listingId),
                         SecondhandListing.State.class, "state", listingId),
                 requireColumn(row.get(VIEW_COUNT), "view_count", "二手商品", listingId),

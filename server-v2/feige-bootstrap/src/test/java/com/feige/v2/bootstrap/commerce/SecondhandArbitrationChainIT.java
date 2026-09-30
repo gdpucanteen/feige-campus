@@ -175,7 +175,7 @@ class SecondhandArbitrationChainIT {
                 LedgerAccountType.USER_WALLET, com.feige.v2.money.domain.ledger.AccountNature.ASSET, "CNY"));
 
         // ① 二手下单：商品走真实发布链路（库存行由发布落初值，不再手工 INSERT 遮蔽发布→库存→下单闭环）。
-        PublicId listingId = publishSingleUnit(sellerActor, tenant, "九成新材料", PRICE, "it-chain-pub-");
+        PublicId listingId = publishSingleUnit(sellerActor, tenant, "九成新材料", PRICE, "it-chain-pub-").listingId();
         SecondhandOrder placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
                         tenant, listingId, seller, buyer, "九成新材料", PRICE, 1, "trace-chain"),
                 buyerActor, IdempotencyKey.of("it-chain-" + listingId.value().substring(0, 8)));
@@ -268,7 +268,7 @@ class SecondhandArbitrationChainIT {
         openPlatformCash(tenant);
 
         // 商品走真实发布链路：库存行由发布落初值，listingId 不再随机预生成。
-        PublicId listingId = publishSingleUnit(sellerActor, tenant, "强制完成商品", PRICE, "it-force-pub-");
+        PublicId listingId = publishSingleUnit(sellerActor, tenant, "强制完成商品", PRICE, "it-force-pub-").listingId();
         SecondhandOrder placed = trades.placeOrder(new TradeApplicationService.PlaceSecondhandOrder(
                         tenant, listingId, seller, buyer, "强制完成商品", PRICE, 1, "trace-force"),
                 buyerActor, IdempotencyKey.of("it-force-" + listingId.value().substring(0, 8)));
@@ -338,7 +338,7 @@ class SecondhandArbitrationChainIT {
                         tenant, title, "IT 全链夹具商品",
                         com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.GOOD,
                         price, null, java.util.List.of(),
-                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY),
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY, false),
                 com.feige.v2.contracts.idempotency.IdempotencyKey.of(keyPrefix
                         + sellerActor.actorId().value().substring(0, 8)));
     }

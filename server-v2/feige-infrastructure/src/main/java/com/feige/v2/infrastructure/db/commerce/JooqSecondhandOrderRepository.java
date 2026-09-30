@@ -130,6 +130,25 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
         this.cipher = Objects.requireNonNull(cipher, "cipher");
     }
 
+    /** 档案统计（V45）：买家/卖家两视角各两条计数，无行内容出仓；完成 = 主流程 COMPLETED。 */
+    @Override
+    public OrderStats orderStatsFor(long tenantId, PublicId userId) {
+        Objects.requireNonNull(userId, "userId");
+        byte[] userKey = UuidBytes.toBytes(userId.uuid());
+        return new OrderStats(
+                countOrders(TENANT_ID.eq(tenantId).and(BUYER_ID.eq(userKey))),
+                countOrders(TENANT_ID.eq(tenantId).and(BUYER_ID.eq(userKey))
+                        .and(ORDER_STATE.eq(TradeOrderState.COMPLETED.name()))),
+                countOrders(TENANT_ID.eq(tenantId).and(SELLER_ID.eq(userKey))),
+                countOrders(TENANT_ID.eq(tenantId).and(SELLER_ID.eq(userKey))
+                        .and(ORDER_STATE.eq(TradeOrderState.COMPLETED.name()))));
+    }
+
+    private long countOrders(org.jooq.Condition condition) {
+        Long count = dsl.selectCount().from(ORDERS).where(condition).fetchOne(0, Long.class);
+        return count == null ? 0L : count;
+    }
+
     @Override
     public Optional<SecondhandOrder> findById(PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");

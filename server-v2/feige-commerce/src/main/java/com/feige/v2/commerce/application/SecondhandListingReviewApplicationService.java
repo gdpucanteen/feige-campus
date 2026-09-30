@@ -1,0 +1,86 @@
+package com.feige.v2.commerce.application;
+
+import java.time.Instant;
+import java.util.Objects;
+
+import com.feige.v2.kernel.pagination.CursorPage;
+
+import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.domain.trade.SecondhandListing;
+import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.port.SecondhandListingReviewRepository;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 二手商品审核用例（V43，执行文档 §1.2/§2.3）：待审核 → 通过上架 / 驳回。
+ *
+ * <p>口径：
+ * <ul>
+ *   <li>只有 REVIEWING 商品可审，其他状态 409——决策恰好一次由商品状态 CAS 裁决，
+ *       重放/并发审核只有一方成功；</li>
+ *   <li>每次成功决策落一行 append-only 审核记录（谁、何时、决策、理由），
+ *       并进操作审计（审批引用=商品 ID）；</li>
+ *   <li>REJECTED 是终态：重发走新发布（重新过额度与审核开关），不存在"改一改复活"的旁路；</li>
+ *   <li>REASON 在两种决策下都必填（契约 minLength 4）：通过也要写明审核了什么，
+ *       驳回更要让卖家知道为什么。</li>
+ * </ul>
+ */
+public class SecondhandListingReviewApplicationService {
+
+    private final SecondhandListingRepository listings;
+    private final SecondhandListingReviewRepository reviews;
+    private final TimeProvider time;
+
+    public SecondhandListingReviewApplicationService(SecondhandListingRepository listings,
+                                                     SecondhandListingReviewRepository reviews,
+                                                     TimeProvider time) {
+        this.listings = Objects.requireNonNull(listings, "listings");
+        this.reviews = Objects.requireNonNull(reviews, "reviews");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /**
+     * 审核队列（管理端分页）：交付层不得直依赖 *Repository（web 层架构口径），
+     * 队列读取由本服务转发——租户与状态谓词在端口里，软删固定成立。
+     */
+    public CursorPage<SecondhandListing> queue(long tenantId, SecondhandListing.State state, String cursor,
+                                               int pageSize) {
+        Objects.requireNonNull(state, "state");
+        return listings.findPageByState(tenantId, state, cursor, pageSize);
+    }
+
+    /** 审核决策命令（reason 契约已限 4~200 字，领域再校验一次非空白）。 */
+    public record ReviewCommand(long tenantId, PublicId listingId,
+                                SecondhandListingReviewRepository.ReviewRecord.Decision decision, String reason) {
+    }
+
+    /** 审核决策：REVIEWING → APPROVE=ON_SALE / REJECT=REJECTED。 */
+    public SecondhandListing review(ActiveTenant admin, ReviewCommand command) {
+        Objects.requireNonNull(admin, "admin");
+        Objects.requireNonNull(command, "command");
+        Invariant.check(admin.role().administrative(), ErrorCode.ACCESS_DENIED, "商品审核需要管理员身份");
+        Invariant.check(command.reason() != null && !command.reason().isBlank(), ErrorCode.VALIDATION_FAILED,
+                "审核说明必填（通过写审核结论，驳回写理由）");
+        SecondhandListing current = listings.findById(command.listingId())
+                .filter(listing -> listing.tenantId() == command.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("二手商品不存在: " + command.listingId()));
+        Invariant.check(current.state() == SecondhandListing.State.REVIEWING, ErrorCode.CONFLICT,
+                "只有待审核的商品可以审核（当前 " + current.state() + "）");
+
+        SecondhandListing target = switch (command.decision()) {
+            case APPROVE -> current.approveReview(time.now());
+            case REJECT -> current.rejectReview(command.reason(), time.now());
+        };
+        // CAS 裁决"恰好一次"：并发双审/事件重放只有一方成功
+        Invariant.check(listings.compareAndSet(target, current.state(), current.version()),
+                ErrorCode.CONFLICT, "商品已被并发处理，请刷新后重试");
+
+        reviews.insert(new SecondhandListingReviewRepository.ReviewRecord(
+                PublicId.random(), command.tenantId(), command.listingId(), admin.actorId(),
+                command.decision(), command.reason(), time.now()));
+        return target;
+    }
+}

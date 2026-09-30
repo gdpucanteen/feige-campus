@@ -1,5 +1,6 @@
 package com.feige.v2.commerce.port;
 
+import java.util.List;
 import java.util.Optional;
 
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
@@ -59,4 +60,44 @@ public interface SecondhandListingRepository {
      */
     CursorPage<SecondhandListing> findPageByTenantForBrowse(long tenantId, String keyword, String cursor,
                                                             int pageSize);
+
+    /**
+     * 卖家有效在线商品数（配额口径：仅 ON_SALE/LOCKED，未软删）。
+     *
+     * <p>配额判定必须用服务端计数——前端计数可被并发与弱网打穿。已售/已下架是否释放额度
+     * 是登记在配置版本里的口径（V41 起：释放，计数只看在架两态）。
+     */
+    long countOnlineBySeller(long tenantId, PublicId sellerId);
+
+    /**
+     * 管理端按状态分页（V43 审核队列）：租户谓词进端口，state 必填（默认 REVIEWING 由调用方传），
+     * 软删过滤固定成立。游标为商品 ID（UUIDv7），与全域游标分页同口径。
+     */
+    CursorPage<SecondhandListing> findPageByState(long tenantId, SecondhandListing.State state, String cursor,
+                                                  int pageSize);
+
+    /**
+     * 卖家商品状态统计（V45 档案）：按状态聚合计数（未软删），reviewing/rejected 单列——
+     * 审核治理视角需要它们与在售数分开看。
+     */
+    ListingStats listingStatsFor(long tenantId, PublicId sellerId);
+
+    /** 档案统计视图（有界数字）。 */
+    record ListingStats(long total, long onSale, long reviewing, long rejected, long sold) {
+    }
+
+    /**
+     * 卖家在线商品清单（V46 到期处理）：ON_SALE/LOCKED 按 created_at 升序（旧→新），
+     * 供"从旧到新下架至额度内"的执行与预览共用同一口径。
+     */
+    List<SecondhandListing> findOnlineBySellerOrdered(long tenantId, PublicId sellerId, int limit);
+
+    /** 卖家在线计数分组（V46 到期处理扫描）：仅 ON_SALE/LOCKED，未软删。 */
+    List<SellerOnlineCount> countOnlineGroupBySeller(long tenantId);
+
+    /** 有在线商品的租户（到期处理扫描的租户枚举）。 */
+    List<Long> tenantsWithOnline();
+
+    record SellerOnlineCount(PublicId sellerId, long onlineCount) {
+    }
 }

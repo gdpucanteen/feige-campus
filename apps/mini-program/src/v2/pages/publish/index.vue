@@ -98,6 +98,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import { createContent } from '../../services/api/content'
+import { generateIdempotencyKey } from '../../services/api/client'
 import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -107,6 +108,9 @@ type ContentKind = components['schemas']['ContentKind']
 type ContentCreateInput = components['schemas']['ContentCreateRequest']
 
 const DRAFT_KEY = 'v2_publish_draft_v2'
+/** 待提交的幂等键与其载荷快照：失败重试同载荷复用同键（论坛 P1-21），载荷变化即换键。 */
+let pendingIdempotencyKey = ''
+let pendingPayloadSnapshot = ''
 
 /** 契约上限：ContentCreateRequest.mediaIds maxItems=9。 */
 const MAX_MEDIA_COUNT = 9
@@ -264,8 +268,20 @@ async function handlePublish(): Promise<void> {
       .filter((item) => item.status === 'done' && item.mediaId)
       .map((item) => item.mediaId as string)
     if (form.value.kind === 'PHOTO' && mediaIds.length > 0) payload.mediaIds = mediaIds
-    published.value = await createContent(payload, { skipRetry: true })
+
+    // 幂等键跨重试复用（论坛 P1-21）：弱网下请求超时但服务端已落库时，"重试发布"若换新键
+    // 会被当成新命令，产生重复帖子。口径：同一份载荷重试必须带同一个键（服务端按首次结果
+    // 幂等重放）；用户改动了载荷再提交 = 新命令，换新键。
+    const snapshot = JSON.stringify(payload)
+    if (!pendingIdempotencyKey || snapshot !== pendingPayloadSnapshot) {
+      pendingIdempotencyKey = generateIdempotencyKey()
+      pendingPayloadSnapshot = snapshot
+    }
+
+    published.value = await createContent(payload, { skipRetry: true, idempotencyKey: pendingIdempotencyKey })
     // 发布成功才算草稿使命完成；失败一律保留
+    pendingIdempotencyKey = ''
+    pendingPayloadSnapshot = ''
     Taro.removeStorageSync(DRAFT_KEY)
     state.value = 'success'
   } catch (cause) {
@@ -283,6 +299,8 @@ function resetForAnother(): void {
   mediaItems.value = []
   draftRestored.value = false
   published.value = null
+  pendingIdempotencyKey = ''
+  pendingPayloadSnapshot = ''
   state.value = 'empty'
 }
 

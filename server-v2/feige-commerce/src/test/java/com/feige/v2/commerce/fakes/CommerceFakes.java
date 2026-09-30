@@ -31,6 +31,7 @@ import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.commerce.domain.trade.TradeShippingState;
 import com.feige.v2.commerce.port.AuditTrailPort;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.port.DomainEventPublisher;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
@@ -41,9 +42,12 @@ import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
+import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SettlementCommandPort;
+import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.contracts.money.SettlementCommand;
@@ -83,6 +87,23 @@ public final class CommerceFakes {
 
         public synchronized void put(SecondhandOrder order) {
             store.put(order.orderId(), order);
+        }
+
+        /** 档案订单统计（V45）：与 jOOQ 同口径（租户+当事人，完成=COMPLETED）。 */
+        @Override
+        public synchronized OrderStats orderStatsFor(long tenantId, PublicId userId) {
+            var mine = store.values().stream()
+                    .filter(order -> order.tenantId() == tenantId)
+                    .toList();
+            long buyerTotal = mine.stream().filter(o -> o.buyerId().equals(userId)).count();
+            long buyerCompleted = mine.stream()
+                    .filter(o -> o.buyerId().equals(userId) && o.orderState() == TradeOrderState.COMPLETED)
+                    .count();
+            long sellerTotal = mine.stream().filter(o -> o.sellerId().equals(userId)).count();
+            long sellerCompleted = mine.stream()
+                    .filter(o -> o.sellerId().equals(userId) && o.orderState() == TradeOrderState.COMPLETED)
+                    .count();
+            return new OrderStats(buyerTotal, buyerCompleted, sellerTotal, sellerCompleted);
         }
 
         @Override
@@ -233,6 +254,209 @@ public final class CommerceFakes {
 
         public synchronized List<SecondhandListing> all() {
             return store.values().stream().sorted(Comparator.comparing(SecondhandListing::listingId, BY_ID)).toList();
+        }
+
+        /** 配额口径（V41）：仅 ON_SALE/LOCKED 计入在线数，与 jOOQ 适配器同一判定。 */
+        @Override
+        public synchronized long countOnlineBySeller(long tenantId, PublicId sellerId) {
+            return store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
+                    .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE
+                            || listing.state() == SecondhandListing.State.LOCKED)
+                    .count();
+        }
+
+        /** 管理端按状态分页（V43 审核队列）：租户+状态过滤，ID 升序。 */
+        @Override
+        public synchronized CursorPage<SecondhandListing> findPageByState(long tenantId,
+                                                                          SecondhandListing.State state,
+                                                                          String cursor, int pageSize) {
+            return page(store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId && listing.state() == state)
+                    .toList(), SecondhandListing::listingId, cursor, pageSize);
+        }
+
+        /** 卖家在线清单（V46）：ON_SALE/LOCKED，created_at 升序（旧→新）。 */
+        @Override
+        public synchronized java.util.List<SecondhandListing> findOnlineBySellerOrdered(long tenantId,
+                                                                                        PublicId sellerId,
+                                                                                        int limit) {
+            return store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
+                    .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE
+                            || listing.state() == SecondhandListing.State.LOCKED)
+                    .sorted(java.util.Comparator.comparing(SecondhandListing::createdAt)
+                            .thenComparing(SecondhandListing::listingId, BY_ID))
+                    .limit(limit)
+                    .toList();
+        }
+
+        /** 卖家在线计数分组（V46）。 */
+        @Override
+        public synchronized java.util.List<SellerOnlineCount> countOnlineGroupBySeller(long tenantId) {
+            var bySeller = new java.util.LinkedHashMap<PublicId, Long>();
+            store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId)
+                    .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE
+                            || listing.state() == SecondhandListing.State.LOCKED)
+                    .forEach(listing -> bySeller.merge(listing.sellerId(), 1L, Long::sum));
+            return bySeller.entrySet().stream()
+                    .map(entry -> new SellerOnlineCount(entry.getKey(), entry.getValue()))
+                    .toList();
+        }
+
+        /** 有在线商品的租户枚举（V46）。 */
+        @Override
+        public synchronized java.util.List<Long> tenantsWithOnline() {
+            return store.values().stream()
+                    .filter(listing -> listing.state() == SecondhandListing.State.ON_SALE
+                            || listing.state() == SecondhandListing.State.LOCKED)
+                    .map(SecondhandListing::tenantId)
+                    .distinct()
+                    .toList();
+        }
+
+        /** 档案状态统计（V45）：与 jOOQ 同口径（GROUP BY state 语义，未软删全量）。 */
+        @Override
+        public synchronized com.feige.v2.commerce.port.SecondhandListingRepository.ListingStats listingStatsFor(
+                long tenantId, PublicId sellerId) {
+            var mine = store.values().stream()
+                    .filter(listing -> listing.tenantId() == tenantId && sellerId.equals(listing.sellerId()))
+                    .toList();
+            return new com.feige.v2.commerce.port.SecondhandListingRepository.ListingStats(
+                    mine.size(),
+                    mine.stream().filter(l -> l.state() == SecondhandListing.State.ON_SALE).count(),
+                    mine.stream().filter(l -> l.state() == SecondhandListing.State.REVIEWING).count(),
+                    mine.stream().filter(l -> l.state() == SecondhandListing.State.REJECTED).count(),
+                    mine.stream().filter(l -> l.state() == SecondhandListing.State.SOLD).count());
+        }
+    }
+
+    /** 档案访问审计假件（V45）：内存 append-only。 */
+    public static final class ProfileAccessAudit
+            implements com.feige.v2.commerce.port.SecondhandProfileAccessAuditRepository {
+
+        private final java.util.List<AccessRecord> records = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override
+        public void insert(AccessRecord record) {
+            records.add(record);
+        }
+
+        public java.util.List<AccessRecord> all() {
+            return java.util.List.copyOf(records);
+        }
+    }
+
+    /** 商品审核记录假件（V43）：内存 append-only。 */
+    public static final class ListingReviews implements com.feige.v2.commerce.port.SecondhandListingReviewRepository {
+
+        private final java.util.List<ReviewRecord> records = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override
+        public void insert(ReviewRecord record) {
+            records.add(record);
+        }
+
+        public java.util.List<ReviewRecord> all() {
+            return java.util.List.copyOf(records);
+        }
+    }
+
+    /** 二手全局设置假件：默认无行（策略服务回落文档默认口径），put 可注入指定版本。 */
+    public static final class SecondhandSettings implements SecondhandGlobalSettingRepository {
+
+        private Saved saved;
+
+        public void put(long version, SecondhandGlobalSettings settings) {
+            saved = new Saved(version, settings, PublicId.random(), Instant.now());
+        }
+
+        @Override
+        public Optional<Saved> find(long tenantId) {
+            return Optional.ofNullable(saved);
+        }
+
+        @Override
+        public Optional<Saved> save(long tenantId, SecondhandGlobalSettings settings, PublicId updatedBy,
+                                    Integer expectedVersion, Instant at) {
+            long current = saved == null ? 0 : saved.version();
+            if (!java.util.Objects.equals(expectedVersion, (int) current)) {
+                return Optional.empty();
+            }
+            saved = new Saved(current + 1, settings, updatedBy, at);
+            return Optional.of(saved);
+        }
+    }
+
+    /** 会员权益假件：只保内存事实，激活/绑定走与真仓储相同的唯一键语义（payment 一比一）。 */
+    public static final class MembershipEntitlements implements SecondhandMembershipEntitlementRepository {
+
+        private final Map<PublicId, Entitlement> store = new ConcurrentHashMap<>();
+
+        @Override
+        public boolean insert(Entitlement entitlement) {
+            boolean uniquePayment = entitlement.paymentOrderId() == null
+                    || store.values().stream().noneMatch(e -> entitlement.paymentOrderId().equals(e.paymentOrderId()));
+            return uniquePayment && store.putIfAbsent(entitlement.entitlementId(), entitlement) == null;
+        }
+
+        @Override
+        public boolean compareAndSet(Entitlement next, Entitlement.State expectedState, long expectedVersion) {
+            Entitlement current = store.get(next.entitlementId());
+            if (current == null || current.state() != expectedState || current.version() != expectedVersion) {
+                return false;
+            }
+            store.put(next.entitlementId(), next);
+            return true;
+        }
+
+        @Override
+        public Optional<Entitlement> findById(PublicId entitlementId) {
+            return Optional.ofNullable(store.get(entitlementId));
+        }
+
+        @Override
+        public Optional<Entitlement> findByPaymentOrderId(long tenantId, PublicId paymentOrderId) {
+            return store.values().stream()
+                    .filter(e -> e.tenantId() == tenantId && paymentOrderId.equals(e.paymentOrderId()))
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<Entitlement> findActive(long tenantId, PublicId userId, Instant now) {
+            return store.values().stream()
+                    .filter(e -> e.tenantId() == tenantId && e.userId().equals(userId) && e.effectiveAt(now))
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<Entitlement> findPending(long tenantId, PublicId userId) {
+            return store.values().stream()
+                    .filter(e -> e.tenantId() == tenantId && e.userId().equals(userId)
+                            && e.state() == Entitlement.State.PENDING)
+                    .findFirst();
+        }
+
+        public Optional<Entitlement> any(PublicId entitlementId) {
+            return findById(entitlementId);
+        }
+    }
+
+    /** 认证快照假件：certified=true 时对任意租户返回生效认证（跨校场景由用例自选闭包）。 */
+    public static final class Verifications implements StudentVerificationSnapshotPort {
+
+        private final boolean certified;
+
+        public Verifications(boolean certified) {
+            this.certified = certified;
+        }
+
+        @Override
+        public Snapshot snapshot(PublicId accountId, long tenantId) {
+            return certified
+                    ? new Snapshot(com.feige.v2.contracts.access.VerificationStatus.VERIFIED, (long) tenantId, true)
+                    : new Snapshot(com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, null, true);
         }
     }
 
@@ -809,6 +1033,10 @@ public final class CommerceFakes {
         @Override
         public void notify(Notice notice) {
             sent.add(notice);
+        }
+
+        public List<Notice> all() {
+            return List.copyOf(sent);
         }
 
         public List<Notice> sent() {

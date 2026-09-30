@@ -69,6 +69,7 @@ public class V2ListingController {
      *
      * <p>缺 {@code Idempotency-Key} 直接 400：一次弱网重试产生两条在架商品，
      * 买家会在列表里看到同一件东西出现两次，而卖家无法解释。
+     * 认证与额度准入在应用服务内判定（未认证 35xxx、超额 QUOTA_EXCEEDED），交付层不复制规则。
      */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -78,8 +79,8 @@ public class V2ListingController {
         SecondhandListing published = listings.publish(actor, new SecondhandListingApplicationService.PublishListing(
                 actor.tenantId(), body.title(), body.description(), conditionOf(body.conditionLevel()),
                 moneyOf(body.priceAmountMinor(), body.currency()), body.category(), mediaIdsOf(body.mediaIds()),
-                contactPolicyOf(body.contactPolicy())), key);
-        return viewOf(published);
+                contactPolicyOf(body.contactPolicy()), Boolean.TRUE.equals(body.anonymous())), key);
+        return viewOf(published, actor);
     }
 
     /**
@@ -90,7 +91,7 @@ public class V2ListingController {
      */
     @GetMapping("/{id}")
     public ListingView getListing(@PathVariable String id, HttpServletRequest request) {
-        return viewOf(listings.detail(V2Requests.tenant(request), requireId(id)));
+        return viewOf(listings.detail(V2Requests.tenant(request), requireId(id)), V2Requests.tenant(request));
     }
 
     /** keyword 查询参数与契约 {@code /admin/courses} 的 keyword 同一上限。 */
@@ -118,7 +119,8 @@ public class V2ListingController {
         }
         CursorPage<SecondhandListing> page = listings.browse(V2Requests.tenant(request), keyword,
                 new SecondhandListingApplicationService.ListingPage(blankToNull(cursor), limit));
-        return new ListingPageView(page.items().stream().map(this::viewOf).toList(),
+        ActiveTenant viewer = V2Requests.tenant(request);
+        return new ListingPageView(page.items().stream().map(item -> viewOf(item, viewer)).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -142,7 +144,8 @@ public class V2ListingController {
         }
         CursorPage<SecondhandListing> page = listings.myListings(V2Requests.tenant(request),
                 new SecondhandListingApplicationService.ListingPage(blankToNull(cursor), limit));
-        return new ListingPageView(page.items().stream().map(this::viewOf).toList(),
+        ActiveTenant viewer = V2Requests.tenant(request);
+        return new ListingPageView(page.items().stream().map(item -> viewOf(item, viewer)).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -159,7 +162,7 @@ public class V2ListingController {
         requireIdempotencyKey(request, "下架二手商品");
         SecondhandListing removed = listings.remove(actor, new SecondhandListingApplicationService.RemoveListing(
                 actor.tenantId(), requireId(id), null));
-        return viewOf(removed);
+        return viewOf(removed, actor);
     }
 
     private static String blankToNull(String raw) {
@@ -176,7 +179,8 @@ public class V2ListingController {
                                        @NotBlank @Size(min = 3, max = 3) String currency,
                                        @Size(max = 32) String category,
                                        @Size(max = 9) List<PublicId> mediaIds,
-                                       ContactPolicy contactPolicy) {
+                                       ContactPolicy contactPolicy,
+                                       Boolean anonymous) {
     }
 
     /** 契约 {@code SecondhandListing.conditionLevel}。 */
@@ -192,9 +196,10 @@ public class V2ListingController {
     // ------------------------------------------------------------------ 契约形状（响应）
 
     /** 契约 {@code SecondhandListing}。 */
-    public record ListingView(String id, SellerView seller, String title, String description, String conditionLevel,
-                              Long priceAmountMinor, String currency, String category, List<String> mediaIds,
-                              String state, String tenantId, Long viewCount, Instant createdAt, Instant updatedAt) {
+    public record ListingView(String id, SellerView seller, Boolean anonymous, String title, String description,
+                              String conditionLevel, Long priceAmountMinor, String currency, String category,
+                              List<String> mediaIds, String state, String tenantId, Long viewCount,
+                              Instant createdAt, Instant updatedAt) {
     }
 
     /**
@@ -214,9 +219,21 @@ public class V2ListingController {
 
     // ------------------------------------------------------------------ 映射
 
-    /** 领域聚合 → 契约 {@code SecondhandListing}：枚举原样透传（两侧取值集合一致）。 */
-    ListingView viewOf(SecondhandListing listing) {
-        return new ListingView(listing.listingId().value(), SellerView.of(authors, listing.sellerId()),
+    /**
+     * 领域聚合 → 契约 {@code SecondhandListing}：枚举原样透传（两侧取值集合一致）。
+     *
+     * <p>匿名口径（执行文档 §1.1）：匿名商品前台以服务端按 (卖家, 学校) 生成的稳定别名出现——
+     * {@code seller.authorId} 换成别名、handle 置空，真实作者 ID 不出门；卖家本人与管理员
+     * 仍读真实身份（后台实名追溯不受影响）。{@code anonymous} 恒回显：契约字段存在即事实。
+     */
+    ListingView viewOf(SecondhandListing listing, ActiveTenant viewer) {
+        boolean masked = listing.anonymous() && viewer != null && !listing.sellerId().equals(viewer.actorId())
+                && !viewer.role().administrative();
+        SellerView seller = masked
+                ? new SellerView(authors.pseudonymFor(listing.sellerId(), listing.tenantId()).value(), null,
+                        "VERIFIED")
+                : SellerView.of(authors, listing.sellerId());
+        return new ListingView(listing.listingId().value(), seller, listing.anonymous(),
                 listing.title(), listing.description(), listing.conditionLevel().name(), listing.price().minor(),
                 listing.price().currency(), listing.category(),
                 listing.mediaIds().isEmpty() ? null : listing.mediaIds().stream().map(PublicId::value).toList(),

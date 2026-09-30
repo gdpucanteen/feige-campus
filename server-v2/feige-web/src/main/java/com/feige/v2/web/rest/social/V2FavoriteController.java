@@ -22,7 +22,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -84,6 +86,53 @@ public class V2FavoriteController {
     }
 
     /**
+     * 改名/改可见性（契约 {@code updateFavoriteFolder}，PATCH 语义）。
+     *
+     * <p>两个字段都缺省 400：PATCH 的"不改"必须显式缺席，而不是用空请求体静默成功——
+     * 那会让客户端把"什么都没改"当成"改成功了"。可见性可选值的展示语义见
+     * {@code FavoriteFolder} 聚合；条目列表本身仍仅本人可读（404 口径不因 PUBLIC 改变）。
+     */
+    @PatchMapping("/folders/{id}")
+    public FolderView updateFavoriteFolder(@PathVariable String id,
+                                           @RequestBody @Valid FolderUpdateRequest body,
+                                           HttpServletRequest request) {
+        if (body.name() == null && body.visibility() == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("name 与 visibility 至少携带一项");
+        }
+        SocialCommandContext ctx = commandContext(request);
+        FavoriteFolder folder = requireFolder(ctx, id);
+        if (body.name() != null) {
+            folder = favorites.rename(ctx, requireId(id), body.name());
+        }
+        if (body.visibility() != null) {
+            folder = favorites.changeVisibility(ctx, requireId(id), visibilityOf(body.visibility()));
+        }
+        return toView(folder);
+    }
+
+    /** 删除收藏夹（契约 {@code deleteFavoriteFolder}）：软删，仅所有者（他人与不存在同答 404）。 */
+    @DeleteMapping("/folders/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteFavoriteFolder(@PathVariable String id, HttpServletRequest request) {
+        favorites.delete(commandContext(request), requireId(id));
+    }
+
+    private FavoriteFolder requireFolder(SocialCommandContext ctx, String raw) {
+        return favorites.foldersOf(ctx.viewerAccess()).stream()
+                .filter(folder -> folder.folderId().equals(requireId(raw)))
+                .findFirst()
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("收藏夹不存在"));
+    }
+
+    private static FavoriteFolder.Visibility visibilityOf(String raw) {
+        try {
+            return FavoriteFolder.Visibility.valueOf(raw);
+        } catch (IllegalArgumentException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("visibility 只接受 PRIVATE/PUBLIC");
+        }
+    }
+
+    /**
      * 收藏夹条目分页（契约 {@code GET /api/v2/favorites/folders/{id}/items}）。
      *
      * <p>只能列自己的收藏夹：他人（哪怕 PUBLIC）与不存在的 ID 同答 404，判定在
@@ -130,6 +179,10 @@ public class V2FavoriteController {
     public record FavoriteItemCreateRequest(@NotNull ItemTargetType targetType, @NotNull PublicId targetId) {
     }
 
+    /** 契约 {@code FavoriteFolderUpdateRequest}（PATCH 语义：null 不改；全空由用例 400）。 */
+    public record FolderUpdateRequest(@Size(max = 32) String name, String visibility) {
+    }
+
     /** 契约 {@code FavoriteFolderListResponse}。 */
     public record FolderListView(List<FolderView> items, String nextCursor, boolean hasMore) {
     }
@@ -139,13 +192,15 @@ public class V2FavoriteController {
     }
 
     /**
-     * 契约 {@code FavoriteFolder}：{@code id/name/itemCount/createdAt}。
+     * 契约 {@code FavoriteFolder}：{@code id/name/visibility/itemCount/createdAt}。
      *
      * <p>{@code isDefault} 不出现在响应里——收藏聚合没有"默认文件夹"概念（每条收藏都必须显式指明
      * 目标文件夹），填 {@code false} 是在编造领域里没有的事实。
-     * {@code visibility / ownerId / updatedAt} 属于领域事实但契约未声明，一律不外泄。
+     * {@code visibility} 自 updateFavoriteFolder 起投影（契约已声明，可选字段）；
+     * {@code ownerId / updatedAt} 仍属领域事实且契约未声明，不外泄。
+     * 注意条目列表本身仍仅本人可读（{@code items} 的 404 口径不因 PUBLIC 改变）。
      */
-    public record FolderView(String id, String name, long itemCount, Instant createdAt) {
+    public record FolderView(String id, String name, String visibility, long itemCount, Instant createdAt) {
     }
 
     /** 契约 {@code FavoriteItem}：收藏事实本身（{@code created} 幂等重放标志不在契约里）。 */
@@ -184,7 +239,9 @@ public class V2FavoriteController {
      * 不做整体拷贝：聚合新增字段不会自动出现在响应里，{@code ownerId} 这类事实也就漏不出去。
      */
     private static FolderView toView(FavoriteFolder folder) {
-        return new FolderView(folder.folderId().value(), folder.name(), folder.itemCount(), folder.createdAt());
+        return new FolderView(folder.folderId().value(), folder.name(),
+                folder.visibility() == null ? null : folder.visibility().name(),
+                folder.itemCount(), folder.createdAt());
     }
 
     private SocialCommandContext commandContext(HttpServletRequest request) {

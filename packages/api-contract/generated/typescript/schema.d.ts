@@ -595,7 +595,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v2/comments/{id}/replies": {
+    "/api/v2/comments/{id}": {
         parameters: {
             query?: never;
             header: {
@@ -609,6 +609,38 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除自己的评论
+         * @description 作者软删自己的评论（版主治理走 admin 内容治理通道）。软删事实保留原文可审计，
+         *     读者侧只见"评论已删除"占位。只有作者本人可删：他人评论 403，已删重复删 204 幂等。
+         */
+        delete: operations["deleteComment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/comments/{id}/replies": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 楼中楼回复列表
+         * @description 按父评论（{id} 必须是顶层评论）游标分页返回其全部回复，时间倒序（与一级评论同序）。
+         *     路径评论不存在返回 404；内容对读者不可见时与一级评论同口径返回空页（不带游标）。
+         */
+        get: operations["listCommentReplies"];
         put?: never;
         /** 发表子评论 */
         post: operations["createCommentReply"];
@@ -680,6 +712,38 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v2/favorites/folders/{id}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 收藏文件夹 ID */
+                folderId: components["parameters"]["FolderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除收藏夹
+         * @description 仅所有者可删（软删：夹与条目关系解除，已收藏内容的反应事实保持一致）。
+         *     他人与不存在同答 404。
+         */
+        delete: operations["deleteFavoriteFolder"];
+        options?: never;
+        head?: never;
+        /**
+         * 改名/改可见性（PATCH 语义：null 不改）
+         * @description 仅收藏夹所有者可操作（他人与不存在同答 404）。name 与 visibility 至少携带一项，
+         *     全空 400。改名走码点校验（与创建同口径）。
+         */
+        patch: operations["updateFavoriteFolder"];
         trace?: never;
     };
     "/api/v2/favorites/folders/{id}/items": {
@@ -860,6 +924,29 @@ export interface paths {
         get?: never;
         /** 标记通知已读 */
         put: operations["markNotificationRead"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/notifications/read-all": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 全部通知标记已读
+         * @description 本校当前账号的全部未读通知一次性置为已读；重放安全（幂等，无未读时返回 markedCount=0）。
+         */
+        put: operations["markAllNotificationsRead"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1200,6 +1287,238 @@ export interface paths {
          *     支付渠道未装配（该租户未登记商户号）时 503 CAPABILITY_NOT_CONFIGURED，fail-closed 绝不伪装成功。
          */
         post: operations["paySecondhandOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/publish-policy": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 发布资格与在线额度策略（服务端统一解释，前端不得自行推导）
+         * @description 返回当前用户的认证状态、有效在线商品数与额度口径：免费额度、会员加成、毕业季活动覆盖、
+         *     是否可发布与不可发布原因码。额度与触发规则全部来自二手闲置全局设置（配置版本化），
+         *     服务端是唯一解释方；未认证用户也能调用（用于弹认证引导），此时 canPublish=false、
+         *     reasonCode=NOT_CERTIFIED。配置读取失败时本端点失败（fail-closed），不回退未知默认值。
+         */
+        get: operations["getSecondhandPublishPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/membership": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 会员产品与当前权益
+         * @description 返回后台配置的会员产品（月度/季度/学期/年度，各自启用状态、价格、加成额度）与当前用户
+         *     生效中的会员权益。周期与价格完全配置驱动，客户端不得写死。
+         */
+        get: operations["getSecondhandMembership"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/membership/orders": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 购买会员（建待激活权益 + 支付意图，不入账）
+         * @description 仅认证学生可购买。先登记 PENDING 权益（幂等键防重复开通），再镜像订单支付意图模式创建
+         *     payment_order（bizType=VIP、bizId=权益 ID），响应是契约 PaymentOrder 视图；是否生效由
+         *     渠道回调与 PAYMENT_SUCCEEDED 事件链决定。重复回调不会重复开通或重复记账。
+         *     支付渠道未装配时 503 CAPABILITY_NOT_CONFIGURED，fail-closed 绝不伪装成功。
+         */
+        post: operations["purchaseSecondhandMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/membership/expiry-preview": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 会员到期/额度回落的影响预览（提前通知）
+         * @description 执行文档 §8.8：到期处理必须提前通知，显示将受影响的商品清单和处理时间。
+         *     无生效会员或会员 14 天内到期时返回：到期时刻、回落后的免费额度、当前在线数、
+         *     将超出额度的商品清单（按创建时间从旧到新，有界 20 条）与后台配置的处理策略。
+         *     KEEP_ALL 策略下 affected 为空（全部保留豁免）；该预览只读，不做任何处理动作。
+         */
+        get: operations["getSecondhandExpiryPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/credit-score": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的二手信用分（与买家评价分开展示）
+         * @description 100 分制信用分，交易事件驱动、处理幂等。新用户交易数据不足时 sufficientData=false，
+         *     前端展示"暂无足够交易数据"，不直接显示满分。分值、事件、阈值、恢复与申诉规则由后台配置。
+         */
+        get: operations["getSecondhandCreditScore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/secondhand/listings": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 商品审核队列（按状态筛选）
+         * @description 管理端商品列表：state 默认 REVIEWING（待审核队列），可查任意状态；租户谓词取自令牌。
+         *     游标为商品 ID（UUIDv7），与全域游标分页同口径。
+         */
+        get: operations["adminListSecondhandListings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/secondhand/listings/{id}/review": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 二手商品 ID */
+                listingId: components["parameters"]["ListingIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 商品审核决策（通过上架 / 驳回）
+         * @description REVIEWING → APPROVE=ON_SALE / REJECT=REJECTED（终态，重发走新发布）。
+         *     决策恰好一次：状态 CAS 裁决，重放/重复审核 409。每次决策落 append-only 审核记录
+         *     （操作者、时间、理由）并进操作审计。仅待审核商品可审，其他状态 409。
+         */
+        post: operations["adminReviewSecondhandListing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/secondhand/users/{id}/profile": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 用户二手 360° 档案（查看即审计）
+         * @description 管理端处置/客服视角的单用户二手档案：认证快照、商品与订单统计、信用分与最近商品行
+         *     （有界清单，最多 5 条）。每次调用写 secondhand_user_profile_access 访问审计
+         *     （谁、何时、看了谁、为什么）并落 SECONDHAND_PROFILE_VIEW 操作审计；
+         *     reason 必填。不提供整档案导出；IM 正文不在本档案（90 天生命周期见私信域）。
+         */
+        get: operations["getSecondhandUserProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/secondhand/settings": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** 二手闲置全局设置（当前版本） */
+        get: operations["getSecondhandGlobalSettings"];
+        /**
+         * 更新二手闲置全局设置（乐观锁 + 操作审计）
+         * @description 带 expectedVersion 乐观锁：并发更新返回 409。每次成功更新 version+1 并落操作审计
+         *     （操作者、时间、变更后配置）。配置涉及权限、收费与删除口径，读取失败时相关操作 fail-closed。
+         */
+        put: operations["updateSecondhandGlobalSettings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2951,6 +3270,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/reports": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 举报裁决队列
+         * @description 本校待裁决举报（PENDING + FOLDED，时间倒序游标分页）。被阈值折叠的评论只有经
+         *     裁决 REJECTED 才会解封；历史裁决（UPHELD/REJECTED）经审计日志检索，不在此列。
+         */
+        get: operations["adminListReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/reports/{id}/decision": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 举报裁决
+         * @description 裁决一条举报：UPHELD 维持折叠/下架联动，REJECTED 视为误报并联动解封被折叠评论
+         *     （评论恢复可见）。裁决人、时间与理由落入 operation_audit；跨校举报 404。
+         */
+        post: operations["adminDecideReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/ratings": {
         parameters: {
             query?: never;
@@ -3750,6 +4120,11 @@ export interface components {
             id: components["schemas"]["UuidV7"];
             name: string;
             isDefault?: boolean;
+            /**
+             * @description 可见性；收藏夹条目列表本身仍仅本人可读（404 语义不变）
+             * @enum {string}
+             */
+            visibility?: "PRIVATE" | "PUBLIC";
             /** Format: int64 */
             itemCount: number;
             createdAt: components["schemas"]["DateTimeRfc3339"];
@@ -3761,6 +4136,11 @@ export interface components {
         };
         FavoriteFolderCreateRequest: {
             name: string;
+        };
+        FavoriteFolderUpdateRequest: {
+            name?: string;
+            /** @enum {string} */
+            visibility?: "PRIVATE" | "PUBLIC";
         };
         FavoriteItem: {
             id: components["schemas"]["UuidV7"];
@@ -3805,6 +4185,8 @@ export interface components {
             id: components["schemas"]["UuidV7"];
             peerUserId: components["schemas"]["UuidV7"];
             peerHandle?: string;
+            /** @description 商品咨询会话绑定的商品 ID；二手闲置复用论坛 IM，会话按商品聚合 */
+            listingId?: components["schemas"]["UuidV7"];
             /** @description 撤回/封禁后为占位文案 */
             lastMessagePreview?: string;
             lastMessageAt: components["schemas"]["DateTimeRfc3339"];
@@ -3825,6 +4207,8 @@ export interface components {
              * @enum {string}
              */
             source: "PROFILE" | "CONTENT" | "LISTING" | "ORDER" | "SEARCH";
+            /** @description source=LISTING 时必填；会话绑定商品，买卖双方均须认证学生，后台可按商品反查会话 */
+            listingId?: components["schemas"]["UuidV7"];
         };
         DmMessage: {
             id: components["schemas"]["UuidV7"];
@@ -3868,6 +4252,8 @@ export interface components {
             actorIds?: components["schemas"]["UuidV7"][];
             targetType?: string;
             targetId?: components["schemas"]["UuidV7"];
+            /** @description 评论/回复类通知承载内容的帖子 ID（跳内容详情用）；其余类目缺席 */
+            contentId?: components["schemas"]["UuidV7"];
             read: boolean;
             createdAt: components["schemas"]["DateTimeRfc3339"];
         };
@@ -3877,6 +4263,13 @@ export interface components {
             hasMore: components["schemas"]["HasMore"];
             /** Format: int64 */
             unreadCount?: number;
+        };
+        NotificationReadAllReceipt: {
+            /**
+             * Format: int64
+             * @description 本次实际置为已读的条数（幂等重放为 0）
+             */
+            markedCount: number;
         };
         ProfilePrivacy: {
             /** @enum {string} */
@@ -3911,10 +4304,17 @@ export interface components {
              * @enum {string}
              */
             contactPolicy: "DM_ONLY" | "DM_OR_VERIFY";
+            /**
+             * @description 匿名发布只隐藏前台展示身份，后台仍可按权限实名追溯；匿名不绕过权限、风控和审计
+             * @default false
+             */
+            anonymous: boolean;
         };
         SecondhandListing: {
             id: components["schemas"]["UuidV7"];
             seller: components["schemas"]["AuthorSnapshotPublic"];
+            /** @description 匿名商品前台 seller 携带服务端按 (卖家 */
+            anonymous?: boolean;
             title: string;
             description?: string;
             /** @enum {string} */
@@ -3923,8 +4323,12 @@ export interface components {
             currency: components["schemas"]["CurrencyCode"];
             category?: string;
             mediaIds?: components["schemas"]["UuidV7"][];
-            /** @enum {string} */
-            state: "DRAFT" | "ON_SALE" | "LOCKED" | "SOLD" | "REMOVED";
+            /**
+             * @description REVIEWING=待审核（后台开启商品审核后发布进入，卖家/管理员可读，校内列表不可见）；
+             *     REJECTED=审核拒绝（终态，重发走新发布）；额度口径只统计 ON_SALE/LOCKED。
+             * @enum {string}
+             */
+            state: "DRAFT" | "REVIEWING" | "ON_SALE" | "LOCKED" | "SOLD" | "REMOVED" | "REJECTED";
             tenantId?: components["schemas"]["TenantId"];
             /** Format: int64 */
             viewCount?: number;
@@ -3935,6 +4339,224 @@ export interface components {
             items: components["schemas"]["SecondhandListing"][];
             nextCursor?: components["schemas"]["CursorOrNull"];
             hasMore: components["schemas"]["HasMore"];
+        };
+        SecondhandPublishPolicy: {
+            /**
+             * @description 可信认证上下文快照，前端只据此弹认证引导，不得自行推导
+             * @enum {string}
+             */
+            certification: "UNVERIFIED" | "PENDING" | "VERIFIED" | "REJECTED" | "EXPIRED" | "REVOKED";
+            quota: {
+                /** @description 有效在线商品数（服务端统计口径，仅 ON_SALE/LOCKED） */
+                onlineCount: number;
+                /** @description 免费在线额度，0 表示免费不限制由 unlimited 表达 */
+                freeQuota: number;
+                /** @description 会员加成额度（未生效会员为 0） */
+                memberBonusQuota: number;
+                /** @description 当前生效额度；unlimited=true 时仅作展示参考 */
+                effectiveQuota: number;
+                /** @description 免费不限制（配置开启或毕业季免费不限制） */
+                unlimited: boolean;
+                /** @description 毕业季活动窗口内 */
+                graduationSeasonActive: boolean;
+            };
+            membership?: {
+                /** @enum {string} */
+                planCode: "MONTHLY" | "QUARTERLY" | "SEMESTER" | "YEARLY";
+                expiresAt: components["schemas"]["DateTimeRfc3339"];
+            } | null;
+            canPublish: boolean;
+            /**
+             * @description canPublish=false 时的引导依据；canPublish=true 时省略
+             * @enum {string}
+             */
+            reasonCode?: "OK" | "NOT_CERTIFIED" | "QUOTA_EXCEEDED" | "MEMBERSHIP_REQUIRED";
+        };
+        SecondhandMembershipPlan: {
+            /** @enum {string} */
+            planCode: "MONTHLY" | "QUARTERLY" | "SEMESTER" | "YEARLY";
+            enabled: boolean;
+            priceAmountMinor: components["schemas"]["MoneyMinor"];
+            currency: components["schemas"]["CurrencyCode"];
+            /** @description 该周期会员的在线商品加成额度 */
+            bonusQuota: number;
+            /** @description 权益时长（天），购买叠加到现有到期时间之后 */
+            durationDays: number;
+        };
+        SecondhandMembershipView: {
+            plans: components["schemas"]["SecondhandMembershipPlan"][];
+            entitlement?: {
+                /** @enum {string} */
+                planCode: "MONTHLY" | "QUARTERLY" | "SEMESTER" | "YEARLY";
+                startsAt: components["schemas"]["DateTimeRfc3339"];
+                expiresAt: components["schemas"]["DateTimeRfc3339"];
+                /** @enum {string} */
+                status: "PENDING" | "ACTIVE" | "EXPIRED" | "CANCELLED";
+            } | null;
+        };
+        SecondhandMembershipPurchaseRequest: {
+            /** @enum {string} */
+            planCode: "MONTHLY" | "QUARTERLY" | "SEMESTER" | "YEARLY";
+        };
+        SecondhandCreditScore: {
+            /** @description sufficientData=false 时为初始分展示口径，不代表满分信用 */
+            score: number;
+            /** @description 交易数据是否足以展示分值；false 时前端显示"暂无足够交易数据" */
+            sufficientData: boolean;
+            updatedAt?: components["schemas"]["DateTimeRfc3339"];
+        };
+        SecondhandExpiryPreview: {
+            /**
+             * @description 后台配置的超额处理策略
+             * @enum {string}
+             */
+            strategy: "KEEP_ALL" | "DELIST_OLDEST";
+            /** @description 生效会员的到期时刻；无会员时为该时刻的空占位（1970-01-01T00:00:00Z 表示当前已无会员） */
+            membershipExpiresAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 回落后的免费额度（含毕业季窗口覆盖） */
+            freeQuotaAfterExpiry: number;
+            /** @description 当前有效在线商品数 */
+            onlineCount: number;
+            /** @description 将超出额度的商品（从旧到新，有界 20 条）；KEEP_ALL 策略恒为空 */
+            affected: {
+                id: components["schemas"]["UuidV7"];
+                title: string;
+                /** @enum {string} */
+                state: "ON_SALE" | "LOCKED";
+                createdAt: components["schemas"]["DateTimeRfc3339"];
+            }[];
+        };
+        /** @description 用户二手 360° 档案（聚合只读视图，bounded：recentListings 最多 5 条，不翻页不导出） */
+        SecondhandUserProfile: {
+            userId: components["schemas"]["UuidV7"];
+            /**
+             * @description 本校认证生效口径快照
+             * @enum {string}
+             */
+            verification: "UNVERIFIED" | "PENDING" | "VERIFIED" | "REJECTED" | "EXPIRED" | "REVOKED";
+            listingStats: {
+                total: number;
+                onSale: number;
+                reviewing: number;
+                rejected: number;
+                sold: number;
+            };
+            orderStats: {
+                buyerTotal: number;
+                buyerCompleted: number;
+                sellerTotal: number;
+                sellerCompleted: number;
+            };
+            credit: {
+                score: number;
+                sufficientData: boolean;
+            };
+            /** @description 最近发布的商品（有界，按创建时间倒序，最多 5 条） */
+            recentListings: {
+                id: components["schemas"]["UuidV7"];
+                title: string;
+                /** @enum {string} */
+                state: "DRAFT" | "REVIEWING" | "ON_SALE" | "LOCKED" | "SOLD" | "REMOVED" | "REJECTED";
+                createdAt: components["schemas"]["DateTimeRfc3339"];
+            }[];
+            /** @description 本次查看写入访问审计的时刻 */
+            auditedAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /**
+         * @description 商品审核队列的筛选值域（SecondhandListing.state 去掉 DRAFT——草稿保留枚举但无入口，不可筛）
+         * @enum {string}
+         */
+        AdminSecondhandListingState: "REVIEWING" | "ON_SALE" | "LOCKED" | "SOLD" | "REMOVED" | "REJECTED";
+        /** @description REJECT 时 reason 必填且不少于 4 字（卖家要知道为什么）；APPROVE 也要求填写审核说明（进审计） */
+        SecondhandListingReviewRequest: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            reason: string;
+        };
+        SecondhandGlobalSettings: {
+            /** @description 配置版本，乐观锁依据；0 = 该校从未配置过（此时返回文档默认口径，PUT 以 expectedVersion=0 完成首次初始化） */
+            version: number;
+            updatedAt?: components["schemas"]["DateTimeRfc3339"];
+            moderation: {
+                /** @description 商品发布审核开关；开启后发布进入 REVIEWING，管理员通过后才 ON_SALE。默认关闭=发布即上架 */
+                reviewEnabled: boolean;
+            };
+            quota: {
+                /** @description 认证学生免费同时在线商品数，默认 4；0 表示免费不限制 */
+                freeListingQuota: number;
+                /** @description 免费不限制开关（开启后额度校验跳过） */
+                freeUnlimited: boolean;
+                /** @description 超额是否触发购买会员引导；关闭则直接拒绝发布 */
+                membershipTriggerEnabled: boolean;
+            };
+            membership: {
+                plans: components["schemas"]["SecondhandMembershipPlan"][];
+            };
+            graduationSeason: {
+                enabled: boolean;
+                startsAt?: components["schemas"]["DateTimeRfc3339"];
+                endsAt?: components["schemas"]["DateTimeRfc3339"];
+                /** @description 毕业季免费额度（如 20 件）；unlimited=true 时仅作展示 */
+                quota: number;
+                /** @description 毕业季免费不限制 */
+                unlimited: boolean;
+                /** @description 活动标题文案，页面只渲染不硬编码 */
+                title: string;
+                /** @description 活动公告文案 */
+                announcement: string;
+            };
+            imRetention: {
+                /** @description IM 保留天数，默认 90；期满自动销毁正文与附件 */
+                retentionDays: number;
+                /** @description 自动销毁任务开关 */
+                destroyEnabled: boolean;
+            };
+            /** @description 会员到期/毕业季结束导致额度回落时的超额商品处理策略（执行文档 §8.8：不静默删除） */
+            expiryHandling: {
+                /**
+                 * @description KEEP_ALL=全部保留豁免（默认；超额商品保持在架，发布闸自动停止新增）；
+                 *     DELIST_OLDEST=超额商品按创建时间从旧到新自动下架至额度内，并通知卖家
+                 * @enum {string}
+                 */
+                overQuotaStrategy: "KEEP_ALL" | "DELIST_OLDEST";
+                /** @description DELIST_OLDEST 时额外保留最近 N 件不再下架；KEEP_ALL 忽略 */
+                keepRecentN: number;
+            };
+        };
+        SecondhandGlobalSettingsUpdateRequest: {
+            /** @description 乐观锁版本；首次初始化传 0（该校从未配置时 GET 返回的 version 即为 0） */
+            expectedVersion: number;
+            moderation: {
+                reviewEnabled: boolean;
+            };
+            expiryHandling?: {
+                /** @enum {string} */
+                overQuotaStrategy: "KEEP_ALL" | "DELIST_OLDEST";
+                keepRecentN: number;
+            };
+            /** @description 变更理由，随操作审计落库（额度/收费/隐私口径的变更必须可追溯） */
+            reason: string;
+            quota: {
+                freeListingQuota: number;
+                freeUnlimited: boolean;
+                membershipTriggerEnabled: boolean;
+            };
+            membership: {
+                plans: components["schemas"]["SecondhandMembershipPlan"][];
+            };
+            graduationSeason: {
+                enabled: boolean;
+                startsAt?: components["schemas"]["DateTimeRfc3339"];
+                endsAt?: components["schemas"]["DateTimeRfc3339"];
+                quota: number;
+                unlimited: boolean;
+                title: string;
+                announcement: string;
+            };
+            imRetention: {
+                retentionDays: number;
+                destroyEnabled: boolean;
+            };
         };
         /** @description amountMinor 必须等于商品价；服务端不信任客户端价格，不等即 409 CONFLICT */
         SecondhandOrderCreateRequest: {
@@ -4702,6 +5324,34 @@ export interface components {
             amountMinor?: components["schemas"]["MoneyMinor"];
             currency?: components["schemas"]["CurrencyCode"];
         };
+        AdminReport: {
+            id: components["schemas"]["UuidV7"];
+            /** @enum {string} */
+            targetType: "CONTENT" | "COMMENT";
+            targetId: components["schemas"]["UuidV7"];
+            reporterId: components["schemas"]["UuidV7"];
+            /** @enum {string} */
+            reason: "SPAM" | "HARASSMENT" | "FRAUD" | "PRIVACY_LEAK" | "ILLEGAL" | "OTHER";
+            detail?: string;
+            /** @enum {string} */
+            status: "PENDING" | "FOLDED" | "UPHELD" | "REJECTED";
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            decidedAt?: components["schemas"]["DateTimeRfc3339"];
+            decidedBy?: components["schemas"]["UuidV7"];
+        };
+        AdminReportListResponse: {
+            items: components["schemas"]["AdminReport"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
+        AdminReportDecisionRequest: {
+            /**
+             * @description UPHELD=成立（维持联动）；REJECTED=误报（联动解封）
+             * @enum {string}
+             */
+            outcome: "UPHELD" | "REJECTED";
+            reason: string;
+        };
         AdminActionReceipt: {
             receiptId: components["schemas"]["UuidV7"];
             action: string;
@@ -5394,7 +6044,9 @@ export interface components {
             componentType: string;
             componentVersion: string;
             /** @description 组件 props——结构由组件 manifest 的 propsSchema 在发布前校验；此处做全量字符串深扫拒绝危险协议 */
-            props?: Record<string, never>;
+            props?: {
+                [key: string]: unknown;
+            };
             style?: components["schemas"]["LowcodeStyle"];
             events?: components["schemas"]["LowcodeEventBinding"][];
             visibleWhen?: components["schemas"]["LowcodeCondition"] | null;
@@ -7076,6 +7728,70 @@ export interface operations {
             410: components["responses"]["Gone"];
         };
     };
+    deleteComment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listCommentReplies: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 回复游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     createCommentReply: {
         parameters: {
             query?: never;
@@ -7233,6 +7949,72 @@ export interface operations {
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteFavoriteFolder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 收藏文件夹 ID */
+                folderId: components["parameters"]["FolderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateFavoriteFolder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 收藏文件夹 ID */
+                folderId: components["parameters"]["FolderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FavoriteFolderUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的收藏夹 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoriteFolder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
         };
     };
@@ -7628,6 +8410,33 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    markAllNotificationsRead: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 批量已读回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationReadAllReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     getProfilePrivacy: {
@@ -8179,6 +8988,301 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getSecondhandPublishPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 发布资格策略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandPublishPolicy"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getSecondhandMembership: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 会员产品与权益 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandMembershipView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    purchaseSecondhandMembership: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecondhandMembershipPurchaseRequest"];
+            };
+        };
+        responses: {
+            /** @description 支付意图 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOrder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getSecondhandExpiryPreview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 到期影响预览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandExpiryPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getSecondhandCreditScore: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 信用分 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandCreditScore"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    adminListSecondhandListings: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+                /** @default REVIEWING */
+                state?: components["schemas"]["AdminSecondhandListingState"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 商品游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandListingListResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminReviewSecondhandListing: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 二手商品 ID */
+                listingId: components["parameters"]["ListingIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecondhandListingReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 决策后的商品 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandListing"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getSecondhandUserProfile: {
+        parameters: {
+            query: {
+                /** @description 查看理由（审计必填） */
+                reason: string;
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 用户 ID（匿名内容不会出现在此列表，故不触发别名泄露） */
+                id: components["parameters"]["UserIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户二手档案 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandUserProfile"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getSecondhandGlobalSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全局设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandGlobalSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    updateSecondhandGlobalSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecondhandGlobalSettingsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的全局设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandGlobalSettings"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     listErrandOrders: {
@@ -10883,6 +11987,73 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    adminListReports: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 举报游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminReportListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminDecideReport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminReportDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description 裁决回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminActionReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
         };
     };

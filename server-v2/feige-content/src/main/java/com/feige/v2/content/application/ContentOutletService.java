@@ -135,7 +135,7 @@ public final class ContentOutletService {
                 // 占位投影同样按 viewerClass 分桶落缓存（只写不读）：命中路径只吃放行值体，
                 // 拒绝信封的错误码必须对当前读者实时复算，不能从加速器里端出来；
                 // 落桶的价值是把"该类别该版本下这是一条占位"固化成可审计的事实。
-                cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
+                cachePutQuietly(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
                         viewerClass.name(), false, false, denied.text(), null, null, null, time.now()),
                         settings.cacheTtl());
             }
@@ -144,9 +144,15 @@ public final class ContentOutletService {
         }
         metrics.contentRead("detail");
 
+        // 浏览量事实（论坛 P1-12）：只计真实用户读（写回执/审核视角不计；匿名读者无稳定标识，
+        // recordView 内部自行跳过）。缓存命中与否都要过这一步，否则热点内容反而少计。
+        if (purpose == AccessPurpose.USER_READ && useCache) {
+            recordView(viewer, content, decision);
+        }
+
         AuthorPresentation author = projectionAuthor(content, decision).orElse(null);
         if (useCache) {
-            Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
+            Optional<ContentCachePort.CachedProjection> hit = cacheGetQuietly(cacheKey)
                     .filter(value -> value.consistentWith(policyVersion, viewerClass.name()));
             if (hit.isPresent() && hit.get().allowed()) {
                 var cachedVerification = hit.get().authorVerification() == null ? null
@@ -166,7 +172,7 @@ public final class ContentOutletService {
         OutletProjection body = OutletProjection.project(ContentOutlet.DETAIL, decision,
                 content.redactedBody(decision), resolvedAuthor, policyVersion);
         if (useCache) {
-            cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
+            cachePutQuietly(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
                     viewerClass.name(), true, resolvedAuthor.masked(), body.text(),
                     resolvedAuthor.exposedAuthorId(), resolvedAuthor.handle(),
                     resolvedAuthor.verification() == null ? null : resolvedAuthor.verification().name(),
@@ -345,18 +351,22 @@ public final class ContentOutletService {
 
     /** 放行才累加；被拒读取落 DENIED_READ（不计数），用于发现绕过尝试。 */
     public void recordView(ViewerAccess viewer, PublicId contentId, AccessDecision decision) {
+        recordView(viewer, load(contentId), decision);
+    }
+
+    /** 详情路径复用已加载的聚合，避免为计一条浏览再查一次主键。 */
+    private void recordView(ViewerAccess viewer, Content content, AccessDecision decision) {
         if (viewer.anonymous()) {
             // 匿名读者没有稳定标识，伪造 actorId 会污染"谁看过"的审计链；PV 由基础设施计数器承担。
             return;
         }
-        Content content = load(contentId);
         ContentFactKind kind = decision.allowed() ? ContentFactKind.VIEW : ContentFactKind.DENIED_READ;
-        String scope = kind.name() + ":" + contentId.value() + ":" + viewer.actorId().value()
+        String scope = kind.name() + ":" + content.id().value() + ":" + viewer.actorId().value()
                 + ":" + time.nowEpochSecond();
         facts.insertIfAbsent(decision.allowed()
-                ? new ContentFact(PublicId.random(), contentId, content.tenantId(), viewer.actorId(), kind,
+                ? new ContentFact(PublicId.random(), content.id(), content.tenantId(), viewer.actorId(), kind,
                 scope, true, time.now())
-                : ContentFact.notCounted(PublicId.random(), contentId, content.tenantId(), viewer.actorId(),
+                : ContentFact.notCounted(PublicId.random(), content.id(), content.tenantId(), viewer.actorId(),
                 kind, scope, time.now()));
     }
 
@@ -479,6 +489,52 @@ public final class ContentOutletService {
                 viewer.actorId(), ContentFactKind.DENIED_READ,
                 "denied:" + content.id().value() + ":" + viewer.actorId().value() + ":" + time.nowEpochSecond(),
                 time.now()));
+    }
+
+    // ------------------------------------------------------------------ 缓存能力缺失的读侧降级
+
+    private static final java.util.concurrent.atomic.AtomicBoolean CACHE_UNCONFIGURED_WARNED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * 读侧对"环境没接 Redis"显式降级（论坛 P1-11）：{@code UnconfiguredContentCacheAdapter}
+     * 的拒绝式实现原样保留（它对自己契约的诚实不打折），但详情是八个读出口里唯一强依赖缓存
+     * 的——出厂配置（不开 {@code feige.v2.cache.enabled}）下，一条已经读到的内容不该因为
+     * "加速器缺席"变成 503。这里只翻译 {@code CAPABILITY_NOT_CONFIGURED} 这一种拒绝
+     * （当作未命中，直查库照常返回），真 Redis 错误照常上抛；WARN 每进程一次 +
+     * 指标里 contentRead 照打，穿透压力可被观测——"显式降级"而不是静默零缓存。
+     */
+    private java.util.Optional<ContentCachePort.CachedProjection> cacheGetQuietly(String key) {
+        try {
+            return cache.get(key);
+        } catch (com.feige.v2.kernel.error.V2Exception refusal) {
+            if (refusal.errorCode() != ErrorCode.CAPABILITY_NOT_CONFIGURED) {
+                throw refusal;
+            }
+            warnCacheUnconfiguredOnce();
+            return java.util.Optional.empty();
+        }
+    }
+
+    private void cachePutQuietly(String key, ContentCachePort.CachedProjection value, java.time.Duration ttl) {
+        try {
+            cache.put(key, value, ttl);
+        } catch (com.feige.v2.kernel.error.V2Exception refusal) {
+            if (refusal.errorCode() != ErrorCode.CAPABILITY_NOT_CONFIGURED) {
+                throw refusal;
+            }
+            warnCacheUnconfiguredOnce();
+        }
+    }
+
+    private static final System.Logger CACHE_UNCONFIGURED_LOG = System.getLogger(ContentOutletService.class.getName());
+
+    private static void warnCacheUnconfiguredOnce() {
+        if (CACHE_UNCONFIGURED_WARNED.compareAndSet(false, true)) {
+            CACHE_UNCONFIGURED_LOG.log(System.Logger.Level.WARNING,
+                    "内容读缓存未配置（feige.v2.cache.enabled 未开启）：详情读已降级为直查库，"
+                            + "热点流量将全部穿透到 MySQL——生产环境请接入 Redis");
+        }
     }
 
     /** 评论页中间结果，避免为承载游标再暴露一个公开视图类型。 */

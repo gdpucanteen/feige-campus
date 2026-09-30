@@ -80,6 +80,18 @@ class CommerceContextWiringTest {
         com.feige.v2.platform.port.SettlementGateway settlementGateway() {
             return org.mockito.Mockito.mock(com.feige.v2.platform.port.SettlementGateway.class);
         }
+
+        /** V41 二手准入策略的认证快照端口依赖身份应用服务；本测试不起 identity 装配，替身即可。 */
+        @Bean
+        com.feige.v2.identity.application.StudentVerificationApplicationService studentVerificationApplicationService() {
+            return org.mockito.Mockito.mock(com.feige.v2.identity.application.StudentVerificationApplicationService.class);
+        }
+
+        /** V46 观测端口：装配测试不起 Micrometer，noop 即语义事件零开销形态。 */
+        @Bean
+        com.feige.v2.kernel.observability.V2Metrics v2Metrics() {
+            return com.feige.v2.kernel.observability.V2Metrics.noop();
+        }
     }
 
     private ApplicationContextRunner runner() {

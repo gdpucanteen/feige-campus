@@ -105,6 +105,14 @@ Counter 以 `_total` 结尾，Gauge 用可读单位后缀。**禁止把 `tenantI
 | `feige_v2_idempotent_replay_total` | Counter | `scope` | `IDEMPOTENT_REPLAY` 命中（幂等生效证据） |
 | `feige_v2_write_frozen` | Gauge | — | 写闸门状态（0 开写 / 1 停写），切换窗口看板用 |
 
+### 3.3.1 二手闲置（交易准入/额度治理）
+
+| 指标 | 类型 | labels | 含义 |
+|---|---|---|---|
+| `feige_v2_secondhand_listing_publish_total` | Counter | `outcome`(ok/not_certified/quota_exceeded) | 发布结果：认证阻断率（not_certified 占比）与额度拦截率（quota_exceeded 占比）的直接口径；执行文档 §5 观测项 |
+| `feige_v2_secondhand_quota_guard_delist_total` | Counter | — | 到期超额处理（DELIST_OLDEST 策略）自动下架件数；>0 即策略已启用且发生回落处理，配合卖家通知（§8.8 不静默删除） |
+| `feige_v2_secondhand_profile_access_total` | Counter | — | 管理员查看二手 360° 档案次数（查看即审计的观测面，与 `secondhand_user_profile_access` 审计表同源不同档：本指标是速率视图，表是明细） |
+
 ### 3.4 实时与外部依赖
 
 | 指标 | 类型 | labels | 含义 |

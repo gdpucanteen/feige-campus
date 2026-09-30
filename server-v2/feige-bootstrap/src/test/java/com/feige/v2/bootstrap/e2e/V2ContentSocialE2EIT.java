@@ -142,9 +142,21 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
         assertThat(reply.status()).as("楼中楼走 replies 入口").isIn(200, 201);
         assertThat(reply.body().path("parentId").asText()).isEqualTo(commentId);
 
+        // 回复必须读得回来（论坛 P0-1）：此前契约只有 POST replies，回复全端不可见。
+        Response replies = author.get("/api/v2/comments/" + commentId + "/replies?limit=20");
+        assertThat(replies.status()).as("楼中楼回复列表 200").isEqualTo(200);
+        assertThat(replies.body().path("items")).as("回复出现在回复列表里").hasSize(1);
+        // path() 只做字面键查找，"items[0].id" 会被当成一个叫这个名字的字段而恒 Missing：
+        // 数组元素用 JSON pointer at() 取。
+        assertThat(replies.body().at("/items/0/id").asText())
+                .as("回复列表返回的就是刚发的那条").isEqualTo(reply.body().path("id").asText());
+        assertThat(replies.body().at("/items/0/rootCommentId").asText()).isEqualTo(commentId);
+
         Response list = author.get("/api/v2/contents/" + contentId + "/comments?limit=20&sort=NEWEST");
         assertThat(list.status()).isEqualTo(200);
         assertThat(list.body().path("items")).as("列表里能看到两条").hasSizeGreaterThanOrEqualTo(1);
+        assertThat(list.body().at("/items/0/replyCount").asInt())
+                .as("顶层评论的回复计数与回复列表一致").isEqualTo(1);
     }
 
     @Test

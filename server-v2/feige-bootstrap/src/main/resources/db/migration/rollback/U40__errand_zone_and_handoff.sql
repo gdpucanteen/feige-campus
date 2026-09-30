@@ -6,5 +6,5 @@
 -- operation_audit 里 errand.handoff.* 的审计行仍可回溯。
 
 DELETE FROM schema_catalog WHERE created_by_migration = 'V40__errand_zone_and_handoff.sql';
-DROP TABLE errand_handoff;
-DROP TABLE errand_campus_zone;
+DROP TABLE IF EXISTS `errand_handoff`;
+DROP TABLE IF EXISTS `errand_campus_zone`;

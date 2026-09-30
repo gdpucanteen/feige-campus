@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.ListingPage;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.PublishListing;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.RemoveListing;
@@ -53,8 +54,14 @@ class SecondhandListingLifecycleTest {
     private final CommerceFakes.Reservations reservations = new CommerceFakes.Reservations();
     private final CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
     private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
+    private final CommerceFakes.SecondhandSettings settings = new CommerceFakes.SecondhandSettings();
+    private final CommerceFakes.MembershipEntitlements entitlements = new CommerceFakes.MembershipEntitlements();
+    private final CommerceFakes.Verifications verifications = new CommerceFakes.Verifications(true);
+    private final SecondhandPolicyApplicationService policy = new SecondhandPolicyApplicationService(listings,
+            settings, entitlements, verifications, time);
     private final SecondhandListingApplicationService service = new SecondhandListingApplicationService(listings,
-            reservations, idempotency, identifiers, time);
+            reservations, idempotency, identifiers, time, policy,
+            com.feige.v2.kernel.observability.V2Metrics.noop());
 
     private final PublicId seller = PublicId.random();
     private final PublicId stranger = PublicId.random();
@@ -108,7 +115,7 @@ class SecondhandListingLifecycleTest {
     void publishedListingCanBeReservedWithoutManualSeed() {
         CommerceFakes.Reservations isolated = new CommerceFakes.Reservations();
         SecondhandListingApplicationService fresh = new SecondhandListingApplicationService(listings, isolated,
-                idempotency, identifiers, time);
+                idempotency, identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop());
         SecondhandListing published = fresh.publish(sellerTenant(), command("无需手工种库存行的商品"),
                 IdempotencyKey.of("publish-key-no-seed"));
 
@@ -225,7 +232,7 @@ class SecondhandListingLifecycleTest {
     @DisplayName("非 CNY 定价在聚合构造期即拒（商品价是下单比对的唯一可信来源）")
     void onlyCnyPricingIsAccepted() {
         PublishListing usd = new PublishListing(TENANT, "美元定价的商品", "描述正文", ConditionLevel.GOOD,
-                Money.ofMinor(1_000L, "USD"), null, List.of(), ContactPolicy.DM_ONLY);
+                Money.ofMinor(1_000L, "USD"), null, List.of(), ContactPolicy.DM_ONLY, false);
 
         assertDenied(() -> service.publish(sellerTenant(), usd, IdempotencyKey.of("publish-key-usd")),
                 ErrorCode.VALIDATION_FAILED);
@@ -236,19 +243,20 @@ class SecondhandListingLifecycleTest {
 
     private SecondhandListing publish(ActiveTenant actor, String title, Money price) {
         return service.publish(actor, new PublishListing(actor.tenantId(), title, "描述正文", ConditionLevel.NEW,
-                price, null, List.of(), ContactPolicy.DM_ONLY), IdempotencyKey.of("publish-key-" + ++keySequence));
+                price, null, List.of(), ContactPolicy.DM_ONLY, false),
+                IdempotencyKey.of("publish-key-" + ++keySequence));
     }
 
     private PublishListing command(String title) {
         return new PublishListing(TENANT, title, "描述正文", ConditionLevel.GOOD, PRICE, null, List.of(),
-                ContactPolicy.DM_ONLY);
+                ContactPolicy.DM_ONLY, false);
     }
 
     private SecondhandListing listing(long tenantId, State state, long version) {
         Instant created = T0.plusSeconds(version);
         return new SecondhandListing(PublicId.random(), tenantId, seller, "已存在的商品标题", "描述正文",
-                ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY, state, 0L, created, created,
-                version);
+                ConditionLevel.GOOD, PRICE, null, List.of(), ContactPolicy.DM_ONLY, false, state, 0L, created,
+                created, version);
     }
 
     private ActiveTenant sellerTenant() {

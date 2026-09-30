@@ -176,7 +176,19 @@ public final class Content {
         return this;
     }
 
+    /**
+     * 恢复公开。需审核类型必须有<b>通过的审核结论</b>才能直接回 PUBLISHED；
+     * 没有的（待审中被下架、结论被清）回 UNDER_REVIEW 重新走审核——
+     * {@code publish()} 的"审核未过不可发布"不变量不能被一次 RESTORE 绕开（论坛 P1-8）。
+     */
     public Content unhide(TimeProvider time) {
+        if (type.requiresReview() && (review == null || !review.approved())) {
+            status = status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
+            review = null;
+            submittedAt = time.now();
+            touch(time);
+            return this;
+        }
         status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
         touch(time);
         return this;

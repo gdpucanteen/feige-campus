@@ -2,7 +2,11 @@ package com.feige.v2.web.rest.messaging;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
@@ -15,6 +19,7 @@ import com.feige.v2.social.application.DirectMessageApplicationService.MessageVi
 import com.feige.v2.social.application.DirectMessageApplicationService.ReadReceiptView;
 import com.feige.v2.social.application.DirectMessageApplicationService.SentMessage;
 import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.port.ConversationListingLinkPort;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
@@ -69,11 +74,23 @@ public class V2DirectMessageController {
 
     private final DirectMessageApplicationService messages;
     private final StudentVerificationApplicationService profiles;
+    /** 二手准入策略：商品咨询的"双方均须认证学生"判据（执行文档 §1.4），不在私信域重抄一份。 */
+    private final SecondhandPolicyApplicationService secondhandPolicy;
+    /** 商品聚合读取：LISTING 卡片与会话绑定都要先确认商品在本校可见。 */
+    private final SecondhandListingApplicationService secondhandListings;
+    /** 会话 ↔ 商品绑定（V41 conversation.listing_id）。 */
+    private final ConversationListingLinkPort listingLinks;
 
     public V2DirectMessageController(DirectMessageApplicationService messages,
-                                     StudentVerificationApplicationService profiles) {
+                                     StudentVerificationApplicationService profiles,
+                                     SecondhandPolicyApplicationService secondhandPolicy,
+                                     SecondhandListingApplicationService secondhandListings,
+                                     ConversationListingLinkPort listingLinks) {
         this.messages = messages;
         this.profiles = profiles;
+        this.secondhandPolicy = secondhandPolicy;
+        this.secondhandListings = secondhandListings;
+        this.listingLinks = listingLinks;
     }
 
     // ------------------------------------------------------------------ 会话
@@ -84,7 +101,10 @@ public class V2DirectMessageController {
                                                     HttpServletRequest request) {
         SocialCommandContext ctx = readContext(request);
         CursorPage<DmConversationView> page = messages.conversationViews(ctx, cursor, limit);
-        return new DmConversationListResponse(page.items().stream().map(V2DirectMessageController::toWire).toList(),
+        Map<PublicId, PublicId> listings = listingLinks.listingIds(
+                page.items().stream().map(DmConversationView::conversationId).toList());
+        return new DmConversationListResponse(page.items().stream()
+                .map(view -> toWire(view, listings.get(view.conversationId()))).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -93,7 +113,17 @@ public class V2DirectMessageController {
     public DmConversation openConversation(@RequestBody @Valid DmConversationCreateRequest body,
                                            HttpServletRequest request) {
         SocialCommandContext ctx = commandContext(request);
-        return toWire(messages.openView(ctx, body.peerUserId()));
+        if (body.listingId() != null) {
+            // 商品咨询：双方均须认证学生，商品必须在本校可读——准入判据调交易域策略，交付层不复制规则。
+            secondhandPolicy.requireCertified(ctx.tenant(), "商品咨询私聊");
+            requirePeerCertified(ctx, body.peerUserId());
+            secondhandListings.detail(ctx.tenant(), body.listingId());
+        }
+        DmConversationView view = messages.openView(ctx, body.peerUserId());
+        if (body.listingId() != null) {
+            listingLinks.bind(ctx.tenantId(), view.conversationId(), body.listingId());
+        }
+        return toWire(view, body.listingId());
     }
 
     public record DmConversationListResponse(List<DmConversation> items, String nextCursor, boolean hasMore) {
@@ -106,9 +136,10 @@ public class V2DirectMessageController {
      * 没有"每会话最后一条正文"的查询，也没有黑名单事实（见
      * {@code DirectMessageApplicationService#conversationViews} 已登记的缺口）。挂一个恒为 null 的
      * 字段只是把缺口藏进 {@code non_null} 的省略里，等端口补齐时再随真实取值一起加回来。
+     * {@code listingId} 是 V41 起的商品咨询绑定：非商品会话该键缺席。
      */
-    public record DmConversation(String id, String peerUserId, String peerHandle, Instant lastMessageAt,
-                                 Long unreadCount, Instant createdAt) {
+    public record DmConversation(String id, String peerUserId, String peerHandle, String listingId,
+                                 Instant lastMessageAt, Long unreadCount, Instant createdAt) {
     }
 
     /**
@@ -116,8 +147,10 @@ public class V2DirectMessageController {
      *
      * <p>{@code source}（会话入口来源）按契约收下但不下传：私信域的 {@code open} 没有来源参数，
      * 会话聚合也不持有该事实。交付层自己"记一笔来源"只会造出一个领域读不到的影子字段。
+     * {@code listingId} 是二手咨询入口：非空时按 LISTING 来源处理准入与绑定。
      */
-    public record DmConversationCreateRequest(@NotNull PublicId peerUserId, ConversationSource source) {
+    public record DmConversationCreateRequest(@NotNull PublicId peerUserId, ConversationSource source,
+                                              PublicId listingId) {
     }
 
     public enum ConversationSource {
@@ -144,7 +177,7 @@ public class V2DirectMessageController {
                           HttpServletRequest request) {
         PublicId id = parseId(conversationId);
         SocialCommandContext ctx = commandContext(request);
-        SentMessage sent = messages.sendIn(ctx, id, body.body(), quotedContentOf(body));
+        SentMessage sent = messages.sendIn(ctx, id, body.body(), quotedContentOf(ctx.tenant(), body));
         return toWire(sent.message());
     }
 
@@ -205,9 +238,21 @@ public class V2DirectMessageController {
 
     // ------------------------------------------------------------------ 私有
 
-    private static DmConversation toWire(DmConversationView view) {
+    private static DmConversation toWire(DmConversationView view, PublicId listingId) {
         return new DmConversation(view.conversationId().value(), view.peerUserId().value(), view.peerHandle(),
-                view.lastMessageAt(), view.unreadCount(), view.createdAt());
+                listingId == null ? null : listingId.value(), view.lastMessageAt(), view.unreadCount(),
+                view.createdAt());
+    }
+
+    /** 商品咨询的收件人准入：买方开口之前，卖方也必须是本校认证学生（执行文档 §1.4）。 */
+    private void requirePeerCertified(SocialCommandContext ctx, PublicId peerUserId) {
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(peerUserId, ctx.tenantId());
+        if (!snapshot.status().verified()
+                || snapshot.verificationSchoolId() == null
+                || snapshot.verificationSchoolId() != ctx.tenantId()) {
+            throw ErrorCode.STUDENT_VERIFICATION_REQUIRED.of("对方尚未完成本校学生认证，暂不可发起咨询");
+        }
     }
 
     private static DmMessage toWire(MessageView view) {
@@ -219,21 +264,25 @@ public class V2DirectMessageController {
     /**
      * 卡片消息 → 领域唯一的"引用内容"通道。
      *
-     * <p>私信域把被引用的东西先过内容访问判定（{@code decideInteract(SHARE)}）再落
-     * {@code quotedContentId}，所以这条通道只认内容 ID：LISTING/ORDER 卡片拿商品/订单 ID 去问内容
-     * 闸门，判的其实是另一回事，放行等于给交易 ID 开了个绕过判定的口子——只能显式拒绝，
-     * 不能"先存下来看看"。IMAGE/AUDIO 同理：消息聚合没有媒体列，假装收下只会得到一条空正文消息。
+     * <p>CONTENT 卡沿用私信域的内容访问判定；LISTING 卡在交付层先确认商品在本校可见
+     * （{@code detail} 的 404/403 口径与商品面一致），再把商品 ID 走同一条引用通道落库——
+     * 二手咨询复用论坛 IM，卡片只是"把商品钉进会话"的展示形态。ORDER 卡与 IMAGE/AUDIO
+     * 仍显式拒绝：消息聚合没有对应事实，假装收下只会得到一条空正文消息。
      */
-    private static PublicId quotedContentOf(DmMessageSendRequest body) {
+    private PublicId quotedContentOf(ActiveTenant actor, DmMessageSendRequest body) {
         return switch (body.kind()) {
             case TEXT -> null;
             case CARD -> {
-                if (body.cardType() != CardType.CONTENT) {
-                    throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("卡片消息目前只支持引用内容（CONTENT），"
-                            + body.cardType() + " 卡片的分享判定尚未在私信域装配");
+                if (body.cardType() == CardType.ORDER) {
+                    throw ErrorCode.CAPABILITY_NOT_CONFIGURED.of("ORDER 卡片尚未装配：订单引用的访问判定"
+                            + "需要交易域只读端口，本轮未开放");
                 }
-                if (body.cardId() == null) {
-                    throw ErrorCode.VALIDATION_FAILED.of("CARD 消息必须携带 cardId");
+                if (body.cardType() == null || body.cardId() == null) {
+                    throw ErrorCode.VALIDATION_FAILED.of("CARD 消息必须携带 cardType 与 cardId");
+                }
+                if (body.cardType() == CardType.LISTING) {
+                    secondhandPolicy.requireCertified(actor, "商品咨询");
+                    secondhandListings.detail(actor, body.cardId());
                 }
                 yield body.cardId();
             }

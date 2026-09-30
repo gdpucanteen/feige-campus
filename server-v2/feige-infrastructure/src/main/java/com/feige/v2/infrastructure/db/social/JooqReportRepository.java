@@ -171,6 +171,29 @@ public final class JooqReportRepository implements ReportRepository {
                 .fetch(JooqReportRepository::map);
     }
 
+    @Override
+    public com.feige.v2.kernel.pagination.CursorPage<Report> pageByState(long tenantId,
+                                                                         java.util.Collection<Report.Status> states,
+                                                                         String cursor, int limit) {
+        Objects.requireNonNull(states, "states");
+        if (states.isEmpty()) {
+            return com.feige.v2.kernel.pagination.CursorPage.empty();
+        }
+        int bounded = Math.max(1, limit);
+        Condition condition = TENANT_ID.eq(tenantId).and(STATE.in(states.stream()
+                .map(JooqReportRepository::stateOf).toList()));
+        if (cursor != null && !cursor.isBlank()) {
+            condition = condition.and(ID.lt(com.feige.v2.infrastructure.db.UuidBytes
+                    .toBytes(PublicId.parse(cursor).uuid())));
+        }
+        List<Report> fetched = dsl.select(COLUMNS).from(REPORT)
+                .where(condition)
+                .orderBy(ID.desc())
+                .limit(bounded + 1L)
+                .fetch(JooqReportRepository::map);
+        return SocialValues.pageOf(fetched, bounded, report -> report.reportId().value());
+    }
+
     private Optional<Report> fetchOne(Condition condition) {
         return dsl.select(COLUMNS).from(REPORT).where(condition).limit(1)
                 .fetch(JooqReportRepository::map).stream().findFirst();

@@ -154,9 +154,9 @@ public final class CommentApplicationService {
             comment = Comment.reply(parent, PublicId.random(), ctx.actorId(), anonymous, pseudonym, frozen, body,
                     time.now());
             comments.insert(comment);
-            long expectedParentLock = parent.lockVersion();
-            parent.recordReply(time.now());
-            comments.update(parent, expectedParentLock);
+            // 刻意不回写父评论（论坛 P1-13）：reply_count 在读侧按 root_id 子查询推导
+            // （JooqCommentRepository.REPLY_COUNT），父行没有任何需要持久化的状态；
+            // 此前对父行的 CAS 更新让热评下的并发回复互相挤掉（后提交者整个事务回滚 409）。
         }
         idempotency.complete(scope, comment.id().value());
         notifyAuthors(ctx, contentId, comment);
@@ -201,6 +201,16 @@ public final class CommentApplicationService {
         return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
 
+    /**
+     * 楼中楼分页（契约 {@code GET /comments/{id}/replies}）：路径只给父评论 ID，
+     * 内容 ID 与 {@link #replyTo} 同法由父评论事实反查——评论不存在 404，
+     * 内容对读者不可见时与 {@link #thread} 同口径返回空页。
+     */
+    public CursorPage<CommentView> replies(ViewerAccess viewer, PublicId rootCommentId, String cursor, int limit) {
+        Comment root = load(rootCommentId);
+        return replies(viewer, root.contentId(), rootCommentId, cursor, limit);
+    }
+
     public CommentView single(ViewerAccess viewer, PublicId commentId) {
         Comment comment = load(commentId);
         AccessDecision decision = contentAccess.decideRead(viewer, comment.contentId());
@@ -212,6 +222,14 @@ public final class CommentApplicationService {
     public void delete(SocialCommandContext ctx, PublicId commentId) {
         Comment comment = load(commentId);
         ctx.tenant().requireSameTenant(comment.tenantId());
+        if (comment.status() == CommentStatus.DELETED) {
+            // 幂等：作者重复删除（弱网重试/双击）按成功收口，与"撤回表态重复撤 204"同口径；
+            // 非作者对已删评论的删除在这里显式拒绝，不落到深层再抛。
+            if (comment.authorId().equals(ctx.actorId())) {
+                return;
+            }
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能删除自己的评论");
+        }
         AccessDecision decision = contentAccess.decideRead(ctx.viewerAccess(), comment.contentId());
         if (!decision.allowed() && !ctx.actorId().equals(comment.authorId())) {
             throw new V2Exception(decision.errorCodeOrDefault(), "无权处理该评论");
@@ -276,14 +294,23 @@ public final class CommentApplicationService {
      *
      * <p>这里<b>不传正文</b>：通知里能出现什么文本，由收件人自己的权限在渲染时决定
      * （见 {@code NotificationApplicationService#render}）。
+     *
+     * <p><b>幂等键按互动事实（评论 ID）发</b>，targetId 一律是触发通知的那条评论本身：
+     * 此前作者通知顶层评论用 contentId、回复用 parentId 当 targetId，同一人对同一内容的
+     * 第二条评论、对同一父评论的第二条回复都会撞出相同的 (recipient, actor, action, target)
+     * 去重键被静默吞掉（论坛 P1-4/5）。导航靠 contentId（契约 Notification.contentId），
+     * 定位靠 targetId，两者职责分离。
+     *
+     * <p><b>动作语义按收件人分</b>：内容作者收到的是 COMMENT（"有人评论了你的内容"），
+     * 被回复者收到的是 REPLY（"有人回复了你"）——两者不能都用 REPLY：去重键是
+     * (recipient, actor, action, target)，当内容作者恰是父评论作者时，同键的第二条
+     * 会被 (recipient_id, dedupe_key) 唯一键静默吞掉（论坛 P1-6）。
      */
     private void notifyAuthors(SocialCommandContext ctx, PublicId contentId, Comment comment) {
         contentAccess.ownerForNotification(contentId).ifPresent(owner -> notifications.issue(new NotificationApplicationService.Issuance(
-                owner, ctx.actorId(), comment.isTopLevel() ? Notification.NotificationAction.COMMENT
-                        : Notification.NotificationAction.REPLY,
-                comment.isTopLevel() ? Notification.NotificationTargetType.CONTENT
-                        : Notification.NotificationTargetType.COMMENT,
-                comment.isTopLevel() ? contentId : comment.parentId(), contentId, ctx.tenantId(),
+                owner, ctx.actorId(), Notification.NotificationAction.COMMENT,
+                Notification.NotificationTargetType.COMMENT,
+                comment.id(), contentId, ctx.tenantId(),
                 comment.id().value(), comment.exposedAuthorId())));
         if (comment.parentId() != null) {
             // 被回复者单独通知：与"内容作者收到评论通知"是两条事实，幂等键里的 targetId 不同，不会互相吞掉。

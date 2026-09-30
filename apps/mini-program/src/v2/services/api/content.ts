@@ -27,6 +27,7 @@ export const CONTENT_PATHS = {
   repost: (id: string) => `/api/v2/contents/${seg(id)}/repost`,
   reports: (id: string) => `/api/v2/contents/${seg(id)}/reports`,
   comments: (id: string) => `/api/v2/contents/${seg(id)}/comments`,
+  comment: (id: string) => `/api/v2/comments/${seg(id)}`,
   replies: (id: string) => `/api/v2/comments/${seg(id)}/replies`,
   feed: '/api/v2/feed',
   userContents: (id: string) => `/api/v2/users/${seg(id)}/contents`,
@@ -34,6 +35,7 @@ export const CONTENT_PATHS = {
   reactions: '/api/v2/reactions',
   reaction: (id: string) => `/api/v2/reactions/${seg(id)}`,
   favoriteFolders: '/api/v2/favorites/folders',
+  favoriteFolder: (id: string) => `/api/v2/favorites/folders/${seg(id)}`,
   favoriteItems: (id: string) => `/api/v2/favorites/folders/${seg(id)}/items`,
   follows: '/api/v2/follows',
   dmConversations: '/api/v2/dm/conversations',
@@ -42,6 +44,7 @@ export const CONTENT_PATHS = {
   dmRead: (id: string) => `/api/v2/dm/messages/${seg(id)}/read`,
   notifications: '/api/v2/notifications',
   notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
+  notificationReadAll: '/api/v2/notifications/read-all',
   media: '/api/v2/media',
   mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
   mediaDownloadUrl: (id: string) => `/api/v2/media/${seg(id)}/download-url`,
@@ -107,6 +110,22 @@ export function replyToComment(commentId: string, body: Schemas['CommentReplyReq
   return apiClient.post<Comment>(CONTENT_PATHS.replies(commentId), body, options)
 }
 
+/**
+ * 删除自己的评论（DELETE /comments/{id}）：软删事实，服务端 204。
+ * 作者重复删除幂等收口，弱网重试安全。
+ */
+export function deleteComment(commentId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(CONTENT_PATHS.comment(commentId), options)
+}
+
+/**
+ * 楼中楼回复列表（GET /comments/{id}/replies）：路径 id 为父评论，游标分页，时间倒序。
+ * 内容对读者不可见时服务端与一级评论同口径返回空页（不带游标）。
+ */
+export function listCommentReplies(commentId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Comment>> {
+  return apiClient.page<Comment>(CONTENT_PATHS.replies(commentId), query as QueryParams)
+}
+
 // ---------- 表态 / 收藏 / 关注 ----------
 
 export function react(body: Schemas['ReactionCreateRequest'], options?: RequestOptions): Promise<Schemas['Reaction']> {
@@ -123,6 +142,16 @@ export function listFavoriteFolders(query: { cursor?: string; limit?: number } =
 
 export function createFavoriteFolder(body: Schemas['FavoriteFolderCreateRequest'], options?: RequestOptions): Promise<Schemas['FavoriteFolder']> {
   return apiClient.post<Schemas['FavoriteFolder']>(CONTENT_PATHS.favoriteFolders, body, options)
+}
+
+/** 收藏夹改名/改可见性（PATCH 语义：null 不改）。 */
+export function updateFavoriteFolder(folderId: string, body: Schemas['FavoriteFolderUpdateRequest'], options?: RequestOptions): Promise<Schemas['FavoriteFolder']> {
+  return apiClient.patch<Schemas['FavoriteFolder']>(CONTENT_PATHS.favoriteFolder(folderId), body, options)
+}
+
+/** 删除收藏夹（软删，仅本人）。 */
+export function deleteFavoriteFolder(folderId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(CONTENT_PATHS.favoriteFolder(folderId), options)
 }
 
 /**
@@ -191,6 +220,11 @@ export function listNotifications(query: { cursor?: string; limit?: number; unre
 
 export function markNotificationRead(notificationId: string, options?: RequestOptions): Promise<Notification> {
   return apiClient.put<Notification>(CONTENT_PATHS.notificationRead(notificationId), undefined, options)
+}
+
+/** 全部通知标记已读：返回本次实际置读条数（幂等，无未读为 0）。 */
+export function markAllNotificationsRead(options?: RequestOptions): Promise<Schemas['NotificationReadAllReceipt']> {
+  return apiClient.put<Schemas['NotificationReadAllReceipt']>(CONTENT_PATHS.notificationReadAll, undefined, options)
 }
 
 export function createMedia(body: Schemas['MediaCreateRequest'], options?: RequestOptions): Promise<Schemas['Media']> {

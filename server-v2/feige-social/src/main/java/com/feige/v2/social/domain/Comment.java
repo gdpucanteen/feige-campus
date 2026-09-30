@@ -152,12 +152,8 @@ public final class Comment {
         return this;
     }
 
-    public Comment recordReply(Instant now) {
-        this.replyCount++;
-        this.updatedAt = now;
-        this.lockVersion++;
-        return this;
-    }
+    // 刻意没有 recordReply：reply_count 由读侧按 root_id 子查询推导（JooqCommentRepository.REPLY_COUNT），
+    // 父行没有任何需要持久化的状态；领域方法只会诱导调用方对父行做无谓的 CAS 写（论坛 P1-13 的 409 风暴）。
 
     private void transitionTo(CommentStatus target, Instant now) {
         if (!status.canTransitionTo(target)) {

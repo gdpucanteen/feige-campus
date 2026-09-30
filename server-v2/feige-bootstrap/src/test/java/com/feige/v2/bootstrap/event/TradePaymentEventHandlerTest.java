@@ -52,7 +52,8 @@ class TradePaymentEventHandlerTest {
                 notice -> {
                     errandNotices.add(notice);
                     return null;
-                });
+                },
+                notice -> null);
     }
 
     @Test

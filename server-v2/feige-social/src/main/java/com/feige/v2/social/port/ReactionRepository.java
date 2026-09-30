@@ -24,6 +24,18 @@ public interface ReactionRepository {
     Optional<Reaction> findByTargetAndActor(PublicId targetId, ReactionTargetType targetType, PublicId actorId,
                                            ReactionKind kind);
 
+    /**
+     * 收藏事实回读（调用方已知收藏夹）：与 {@link #findByTargetAndActor} 同一行事实，
+     * 但 FAVORITE 的收藏夹归属由调用方给定，不靠 favorite_item 子查询反推。
+     *
+     * <p>为什么必须有这个方法：content_reaction 不持久化收藏夹，通用回读只能用
+     * "条目表反查"恢复归属，而条目表只登记 CONTENT 目标——收藏评论的通用回读恒拿
+     * null，撞上"FAVORITE 必须带收藏夹"聚合不变量，整笔收藏事务回滚。收藏动作的
+     * 发起方必然知道夹，回读时把已知事实传进来即可，不必为评论扩张条目表。
+     */
+    Optional<Reaction> findByTargetAndActorInFolder(PublicId targetId, ReactionTargetType targetType,
+                                                    PublicId actorId, ReactionKind kind, PublicId folderId);
+
     List<Reaction> activeBy(PublicId actorId, long tenantId, ReactionKind kind, int limit);
 
     /** 由事实表推导，Redis 只做加速。 */

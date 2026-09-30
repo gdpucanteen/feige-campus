@@ -1,9 +1,11 @@
 package com.feige.v2.social.port;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.domain.Report;
 
@@ -25,4 +27,11 @@ public interface ReportRepository {
     long distinctReporters(PublicId targetId, ReactionTargetType targetType);
 
     List<Report> pendingFor(PublicId targetId, ReactionTargetType targetType, int limit);
+
+    /**
+     * 管理端举报队列：本校、按状态集合过滤、UUIDv7 时间倒序游标分页。
+     * 状态集合参数支持"待处理 + 已折叠"一页看全（裁决工作台的两个入口），
+     * 游标是记录 ID 的排它下界（与全站列表口径一致）。
+     */
+    CursorPage<Report> pageByState(long tenantId, Collection<Report.Status> states, String cursor, int limit);
 }

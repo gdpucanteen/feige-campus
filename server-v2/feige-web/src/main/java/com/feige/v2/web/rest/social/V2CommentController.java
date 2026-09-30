@@ -21,6 +21,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,7 +32,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 评论与楼中楼（契约 {@code listComments} / {@code createComment} / {@code createCommentReply}）。
+ * 评论与楼中楼（契约 {@code listComments} / {@code listCommentReplies} / {@code createComment} /
+ * {@code createCommentReply} / {@code deleteComment}）。
  *
  * <p>交付层只做三件事：把已验签的 {@link ActiveTenant} 与服务端身份快照组装成
  * {@link SocialCommandContext} / {@link ViewerAccess}、把契约声明的字段绑成 DTO、把领域视图翻成
@@ -86,6 +88,26 @@ public class V2CommentController {
                 page.nextCursor(), page.hasMore());
     }
 
+    // ------------------------------------------------------------------ 读：楼中楼
+
+    /**
+     * 楼中楼回复列表（游标分页，契约 {@code listCommentReplies}）。
+     *
+     * <p>路径 {@code {id}} 是父评论；内容 ID 由领域侧反查（见
+     * {@link CommentApplicationService#replies(ViewerAccess, PublicId, String, int)}），
+     * 可见性口径与 {@link #listComments} 完全一致：无权读者得到空页而不是 403。
+     */
+    @GetMapping("/comments/{id}/replies")
+    public CommentListView listCommentReplies(@PathVariable String id,
+                                              @RequestParam(required = false) String cursor,
+                                              @RequestParam(defaultValue = "20") int limit,
+                                              HttpServletRequest request) {
+        CursorPage<CommentApplicationService.CommentView> page =
+                comments.replies(viewer(request), requireId(id), blankToNull(cursor), limit);
+        return new CommentListView(page.items().stream().map(row -> toView(row, null)).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
     // ------------------------------------------------------------------ 写：发言
 
     @PostMapping("/contents/{id}/comments")
@@ -118,6 +140,18 @@ public class V2CommentController {
         CommentApplicationService.CommentView posted =
                 comments.replyTo(ctx, parentCommentId, body.body(), Boolean.TRUE.equals(body.anonymous()));
         return toView(posted, ctx.verification());
+    }
+
+    // ------------------------------------------------------------------ 写：治理（本人）
+
+    /**
+     * 删除自己的评论（契约 {@code deleteComment}）：软删事实，读者侧只见"评论已删除"占位。
+     * 作者重复删除幂等收口 204（与撤回表态同口径）；版主治理走 admin 内容治理通道。
+     */
+    @DeleteMapping("/comments/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteComment(@PathVariable String id, HttpServletRequest request) {
+        comments.delete(commandContext(request), requireId(id));
     }
 
     // ------------------------------------------------------------------ 契约形状

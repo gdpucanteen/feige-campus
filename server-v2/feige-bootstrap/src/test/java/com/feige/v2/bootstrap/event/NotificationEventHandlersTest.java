@@ -475,23 +475,31 @@ class NotificationEventHandlersTest {
     }
 
     @Test
-    @DisplayName("登记表只登记确有处理器支撑的 11 个 (队列, 事件类型)")
+    @DisplayName("登记表只登记确有处理器支撑的 12 个 (队列, 事件类型)")
     void registryRegistersExactlyTheImplementedPairs() {
         StatsCounterEventHandler stats = new StatsCounterEventHandler(
                 new EventConsumerTestSupport.FakeStatsCounters());
         TradePaymentEventHandler payment = new TradePaymentEventHandler(new TradePaymentEventHandlerTest.FakePaymentQuery(),
-                notice -> null, notice -> null);
+                notice -> null, notice -> null, notice -> null);
+        com.feige.v2.bootstrap.event.SecondhandCreditEventHandler credit =
+                new com.feige.v2.bootstrap.event.SecondhandCreditEventHandler(
+                        org.mockito.Mockito.mock(com.feige.v2.commerce.application.SecondhandCreditApplicationService.class));
+        com.feige.v2.bootstrap.event.AccessPolicyChangeHandler accessPolicy =
+                new com.feige.v2.bootstrap.event.AccessPolicyChangeHandler(
+                        org.mockito.Mockito.mock(com.feige.v2.content.application.ContentApplicationService.class));
         InboxEventDispatcher.Registry registry = new com.feige.v2.bootstrap.config.V2EventBusinessHandlerConfiguration()
-                .businessEventConsumerRegistry(social, trade, payment, new SearchIndexMirrorHandler(
+                .businessEventConsumerRegistry(social, trade, payment, credit, new SearchIndexMirrorHandler(
                         new EventConsumerTestSupport.FakeMirror(), new EventConsumerTestSupport.FakeSearchPort(),
-                        "alias"), stats);
+                        "alias"), stats, accessPolicy);
 
         assertThat(registry.registeredEventTypes("feige.v2.notify.queue")).containsExactly("notification.issued");
         assertThat(registry.registeredEventTypes("feige.v2.money.queue")).containsExactly("payment.succeeded");
         assertThat(registry.registeredEventTypes("feige.v2.trade.queue")).containsExactly(
                 "secondhand.shipped", "secondhand.completed", "secondhand.refundFinal", "errand.accepted");
+        // accessPolicy.changed（策略版本变更 → 内容侧失效/重索引）登记后 search 队列共 5 种事件
         assertThat(registry.registeredEventTypes("feige.v2.search.queue")).containsExactly(
-                "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged");
+                "search.indexUpsert", "search.indexDelete", "content.published", "content.stateChanged",
+                "accessPolicy.changed");
         assertThat(registry.registeredEventTypes("feige.v2.stats.queue")).containsExactly("stats.counterIncremented");
         // 其余 3 条工作队列保持不注册：chat.messageRouted(send 已同步投递,事件消费=重复投递)/reminder.due(无生产者)/
         // announcement.published(租户扇出待决策)——WARN 继续点名；ai+job+cache 各自 Task 领域；

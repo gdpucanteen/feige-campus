@@ -105,9 +105,36 @@ class ContentLifecycleTest {
     }
 
     @Test
-    @DisplayName("非法状态迁移与已删终态一律拒绝")
-    void illegalTransitionsDenied() {
+    @DisplayName("UNHIDE 不绕审核：未过审内容恢复回审核队列，过审内容恢复直接公开")
+    void unhideWithoutApprovalReentersReview() {
+        // 回归（论坛 P1-8）：unhide 原先无条件下 PUBLISHED——UNDER_REVIEW 的内容被 HIDE 后
+        // 任意一次 RESTORE 都能跳过机审/人审进入公开分发与搜索索引。
         ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId pendingId = world.publishUnderReview(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        Content pending = world.contents.findById(pendingId).orElseThrow();
+        pending.hide(world.time);
+        pending.unhide(world.time);
+        assertThat(pending.status())
+                .as("没有通过结论的待审内容：恢复只能回 UNDER_REVIEW 重新走审核")
+                .isEqualTo(ContentStatus.UNDER_REVIEW);
+
+        PublicId approvedId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        Content approved = world.contents.findById(approvedId).orElseThrow();
+        approved.hide(world.time);
+        approved.unhide(world.time);
+        assertThat(approved.status())
+                .as("已有通过结论的内容：恢复照旧公开")
+                .isEqualTo(ContentStatus.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("非法状态迁移与已删终态一律拒绝")
+    void illegalTransitionsDenied() {        ContentFixtures.World world = new ContentFixtures.World();
         world.useMode(SchoolAccessPolicyMode.OFF);
         PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
                 ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,

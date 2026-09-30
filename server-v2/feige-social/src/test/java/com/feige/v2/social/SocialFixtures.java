@@ -401,8 +401,13 @@ public final class SocialFixtures {
             versions.put(comment.id().value(), comment.lockVersion());
         }
 
+        /** 生产 jOOQ 的 reply_count 是按 root_id 子查询推导的，父行本不应被回复路径改写；
+         * 该计数让"回复不得触碰父行"成为可断言的回归口径（论坛 P1-13）。 */
+        final java.util.concurrent.atomic.AtomicInteger updateCalls = new java.util.concurrent.atomic.AtomicInteger();
+
         @Override
         public void update(Comment comment, long expectedLockVersion) {
+            updateCalls.incrementAndGet();
             Comment stored = rows.get(comment.id().value());
             if (stored == null) {
                 throw ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在");
@@ -494,6 +499,27 @@ public final class SocialFixtures {
         @Override
         public Optional<Reaction> findByTargetAndActor(PublicId targetId, ReactionTargetType targetType,
                                                       PublicId actorId, ReactionKind kind) {
+            Reaction stored = activeSlots.get(slotKey(targetId, targetType, actorId, kind));
+            if (stored == null) {
+                return Optional.empty();
+            }
+            // 如实建模生产存储语义：content_reaction 不持久化收藏夹，通用回读靠条目表反推归属，
+            // 而条目表只登记 CONTENT——非 CONTENT 的 FAVORITE 通用回读拿不到 folderId
+            // （jOOQ map 的 FOLDER_ID 子查询返回 null）。缺口曾在 fake 里被掩盖，论坛 P0-2 据此漏检。
+            if (stored.kind() == ReactionKind.FAVORITE && stored.targetType() != ReactionTargetType.CONTENT
+                    && stored.folderId() != null) {
+                return Optional.of(new Reaction(stored.reactionId(), stored.targetId(), stored.targetType(),
+                        stored.tenantId(), stored.actorId(), stored.kind(), stored.active(), null,
+                        stored.scopedIdempotencyKey(), stored.createdAt(), stored.revokedAt()));
+            }
+            return Optional.of(stored);
+        }
+
+        @Override
+        public Optional<Reaction> findByTargetAndActorInFolder(PublicId targetId, ReactionTargetType targetType,
+                                                               PublicId actorId, ReactionKind kind,
+                                                               PublicId folderId) {
+            // 收藏夹归属调用方已知：返回原事实，与 jOOQ 适配器 map(row, presetFolderId) 同口径
             return Optional.ofNullable(activeSlots.get(slotKey(targetId, targetType, actorId, kind)));
         }
 
@@ -655,6 +681,23 @@ public final class SocialFixtures {
             return rows.values().stream()
                     .filter(report -> report.targetId().equals(targetId) && report.targetType() == targetType)
                     .toList();
+        }
+
+        @Override
+        public CursorPage<Report> pageByState(long tenantId, Collection<Report.Status> states,
+                                              String cursor, int limit) {
+            List<Report> matched = rows.values().stream()
+                    .filter(report -> report.tenantId() == tenantId && states.contains(report.status()))
+                    .sorted((left, right) -> PublicId.compare(right.reportId(), left.reportId()))
+                    .toList();
+            if (cursor != null && !cursor.isBlank()) {
+                PublicId exclusiveLower = PublicId.parse(cursor);
+                matched = matched.stream()
+                        .filter(report -> PublicId.compare(report.reportId(), exclusiveLower) < 0)
+                        .toList();
+            }
+            int bounded = Math.max(1, limit);
+            return CursorPage.of(matched.stream().limit(bounded + 1).toList(), null);
         }
     }
 

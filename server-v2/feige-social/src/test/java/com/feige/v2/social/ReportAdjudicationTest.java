@@ -66,6 +66,31 @@ class ReportAdjudicationTest {
     }
 
     @Test
+    @DisplayName("举报队列只出待裁决两态：折叠举报在列，裁决后离场；非管理员不可见")
+    void queueListsPendingAndFoldedOnly() {
+        var admin = adminOf(SocialFixtures.SCHOOL_A, "queue00001");
+        var queueStates = java.util.List.of(Report.Status.PENDING, Report.Status.FOLDED);
+
+        var queue = world.reportService.queue(admin, queueStates, null, 20);
+        assertThat(queue.items())
+                .extracting(ReportApplicationService.ReportAdminView::reportId)
+                .as("阈值折叠的举报必须出现在待裁决队列里（这是解封工作台的数据源）")
+                .contains(reportId);
+
+        world.reportService.decide(admin, reportId, Report.Status.REJECTED, "复核不构成违规");
+        var after = world.reportService.queue(admin, queueStates, null, 20);
+        assertThat(after.items())
+                .extracting(ReportApplicationService.ReportAdminView::reportId)
+                .as("已裁决（REJECTED）的举报离开待裁决队列")
+                .doesNotContain(reportId);
+
+        assertThatThrownBy(() -> world.reportService.queue(world.owner("queue00002"), queueStates, null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+    }
+
+    @Test
     @DisplayName("本校管理员驳回：评论恢复可见，举报落 UPHELD/REJECTED 结论与裁决人")
     void rejectingReportRestoresComment() {
         Report decided = world.reportService.decide(adminOf(SocialFixtures.SCHOOL_A, "decide0001"), reportId,

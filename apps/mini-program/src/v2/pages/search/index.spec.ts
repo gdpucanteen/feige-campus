@@ -14,11 +14,12 @@ const { taro, contentApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    useReachBottom: vi.fn(),
   },
   contentApi: { searchContents: vi.fn() },
 }))
 
-vi.mock('@tarojs/taro', () => ({ default: taro }))
+vi.mock('@tarojs/taro', () => ({ default: taro, useReachBottom: taro.useReachBottom }))
 vi.mock('../../services/api/content', () => contentApi)
 
 function result(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -148,6 +149,42 @@ describe('v2 内容搜索页', () => {
     await vm.handleSearch()
     expect(contentApi.searchContents).toHaveBeenCalledTimes(2)
     expect(contentApi.searchContents.mock.calls[1][0]).toMatchObject({ q: '关键词' })
+    wrapper.unmount()
+  })
+
+  it('游标分页（论坛 P1-21）：hasMore 时上拉拉第二页按 id 去重拼接，拉完显示到底', async () => {
+    // 回归：此前只拉一页 20 条却文案"上拉加载更多"，第 21 条起永远搜不到
+    contentApi.searchContents
+      .mockResolvedValueOnce({
+        items: [result('c-1'), result('c-dup')],
+        nextCursor: 'cur-2',
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        items: [result('c-2'), result('c-dup')],
+        nextCursor: null,
+        hasMore: false,
+      })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      query: string
+      state: string
+      items: Array<{ id: string }>
+      hasMore: boolean
+      handleSearch: () => Promise<void>
+      loadMore: () => Promise<void>
+    }
+    vm.query = '考研'
+    await vm.handleSearch()
+    expect(vm.state).toBe('success')
+    expect(vm.hasMore).toBe(true)
+
+    await vm.loadMore()
+    expect(contentApi.searchContents).toHaveBeenLastCalledWith({ q: '考研', limit: 20, cursor: 'cur-2' })
+    // 游标边界漂移防护：跨页重复命中的 c-dup 只保留一份
+    expect(vm.items.map((item) => item.id)).toEqual(['c-1', 'c-dup', 'c-2'])
+    expect(vm.hasMore).toBe(false)
+    expect(wrapper.text()).toContain('没有更多结果了')
     wrapper.unmount()
   })
 })

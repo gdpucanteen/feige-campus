@@ -25,9 +25,24 @@ export type ErrandEvidenceItem = Schemas['ErrandEvidenceItem']
 export type ErrandEvidenceListResponse = Schemas['ErrandEvidenceListResponse']
 /** 收货码签发回执（V4 二批）：新明文仅下单用户本人可见且只在响应出现一次。 */
 export type ErrandReceiptCodeIssued = Schemas['ErrandReceiptCodeIssued']
+/** 发布资格策略（V41）：certification/quota/canPublish 全部服务端口径，前端不得自行推导额度。 */
+export type SecondhandPublishPolicy = Schemas['SecondhandPublishPolicy']
+/** 会员产品与当前权益（V41）：周期/价格配置驱动。 */
+export type SecondhandMembershipView = Schemas['SecondhandMembershipView']
+export type SecondhandMembershipPlan = Schemas['SecondhandMembershipPlan']
+export type SecondhandMembershipPurchaseRequest = Schemas['SecondhandMembershipPurchaseRequest']
+/** 信用分（V41）：sufficientData=false 时显示"暂无足够交易数据"，不把初始分当满分。 */
+export type SecondhandCreditScore = Schemas['SecondhandCreditScore']
+export type SecondhandExpiryPreview = Schemas['SecondhandExpiryPreview']
 
 export const TRADE_PATHS = {
   listings: '/api/v2/secondhand/listings',
+  // 2026-09-30 二手闲置 V2 批次：发布资格策略 / 会员 / 信用分（服务端统一解释，前端只渲染）
+  publishPolicy: '/api/v2/secondhand/publish-policy',
+  membership: '/api/v2/secondhand/membership',
+  membershipOrders: '/api/v2/secondhand/membership/orders',
+  creditScore: '/api/v2/secondhand/credit-score',
+  expiryPreview: '/api/v2/secondhand/membership/expiry-preview',
   myListings: '/api/v2/secondhand/listings/mine',
   listing: (id: string) => `/api/v2/secondhand/listings/${id}`,
   listingRemove: (id: string) => `/api/v2/secondhand/listings/${id}/remove`,
@@ -60,6 +75,39 @@ export const TRADE_PATHS = {
 } as const
 
 // ---------- 二手 ----------
+
+/**
+ * 发布资格策略（GET /secondhand/publish-policy）：弹认证引导 / 额度弹窗的唯一依据。
+ * 未认证也能取到（canPublish=false + reasonCode=NOT_CERTIFIED），配置读取失败服务端 503，
+ * 前端按失败态提示重试而不是放行。
+ */
+export function getPublishPolicy(options?: RequestOptions): Promise<SecondhandPublishPolicy> {
+  return apiClient.get<SecondhandPublishPolicy>(TRADE_PATHS.publishPolicy, undefined, options)
+}
+
+/** 会员产品与当前权益（GET /secondhand/membership）。 */
+export function getMembership(options?: RequestOptions): Promise<SecondhandMembershipView> {
+  return apiClient.get<SecondhandMembershipView>(TRADE_PATHS.membership, undefined, options)
+}
+
+/**
+ * 购买会员（POST /secondhand/membership/orders，201 返回 PaymentOrder 支付意图）：
+ * 是否生效由渠道回调决定，本请求成功不等于已开通；重复回调服务端幂等。
+ */
+export function purchaseMembership(body: SecondhandMembershipPurchaseRequest,
+                                   options?: RequestOptions): Promise<PaymentOrder> {
+  return apiClient.post<PaymentOrder>(TRADE_PATHS.membershipOrders, body, options)
+}
+
+/** 我的信用分（GET /secondhand/credit-score）。 */
+export function getCreditScore(options?: RequestOptions): Promise<SecondhandCreditScore> {
+  return apiClient.get<SecondhandCreditScore>(TRADE_PATHS.creditScore, undefined, options)
+}
+
+/** 到期影响预览（§8.8 提前通知）：只读，不做处理动作。 */
+export function getExpiryPreview(options?: RequestOptions): Promise<SecondhandExpiryPreview> {
+  return apiClient.get<SecondhandExpiryPreview>(TRADE_PATHS.expiryPreview, undefined, options)
+}
 
 /**
  * 校内在售商品列表（服务端按 token 租户过滤本校，只回 ON_SALE 且未软删）。

@@ -1,5 +1,6 @@
 package com.feige.v2.social.application;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -7,6 +8,7 @@ import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
@@ -89,6 +91,35 @@ TimeProvider time, UnitOfWork unitOfWork) {
             throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可裁决举报");
         }
         return unitOfWork.inTransaction(() -> decideInTx(ctx, reportId, outcome, reason));
+    }
+
+    /** 管理端举报队列行：裁决理由不回读（走 operation_audit），duplicate 是存储口径（库里无行）。 */
+    public record ReportAdminView(PublicId reportId, PublicId targetId, ReactionTargetType targetType,
+                                  PublicId reporterId, Report.Reason reason, String detail, Report.Status status,
+                                  java.time.Instant createdAt, java.time.Instant decidedAt, PublicId decidedBy) {
+    }
+
+    /** 队列页大小上限（管理端读取，配合 SocialOperationSettings 钳制）。 */
+    static final int QUEUE_PAGE_CEILING = 50;
+
+    /**
+     * 举报队列（本校、按状态过滤、时间倒序游标分页）。管理端裁决工作台的数据源：
+     * 待处理 + 已折叠两态是"待裁决"，成立/驳回是历史。折叠后的评论只有走到这里的
+     * REJECTED 裁决才会解封（{@code decideInTx} 的 releaseFold）。
+     */
+    public CursorPage<ReportAdminView> queue(SocialCommandContext ctx, java.util.Collection<Report.Status> states,
+                                             String cursor, int limit) {
+        if (!ctx.administrative()) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可查看举报队列");
+        }
+        CursorPage<Report> page = reports.pageByState(ctx.tenantId(), states, cursor,
+                settings.clamp(limit, QUEUE_PAGE_CEILING));
+        List<ReportAdminView> views = page.items().stream()
+                .map(report -> new ReportAdminView(report.reportId(), report.targetId(), report.targetType(),
+                        report.reporterId(), report.reason(), report.detail(), report.status(),
+                        report.createdAt(), report.decidedAt(), report.decidedBy()))
+                .toList();
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
     }
 
     private Report decideInTx(SocialCommandContext ctx, PublicId reportId, Report.Status outcome, String reason) {

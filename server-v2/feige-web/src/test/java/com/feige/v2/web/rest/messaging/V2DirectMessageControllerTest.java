@@ -48,8 +48,23 @@ class V2DirectMessageControllerTest {
     @BeforeEach
     void setUp() {
         messages = mock(DirectMessageApplicationService.class);
-        mvc = V2MessagingEndpointHarness.mvc(
-                new V2DirectMessageController(messages, V2MessagingEndpointHarness.profiles()));
+        mvc = V2MessagingEndpointHarness.mvc(new V2DirectMessageController(messages,
+                V2MessagingEndpointHarness.profiles(),
+                org.mockito.Mockito.mock(com.feige.v2.commerce.application.SecondhandPolicyApplicationService.class),
+                org.mockito.Mockito.mock(com.feige.v2.commerce.application.SecondhandListingApplicationService.class),
+                new com.feige.v2.social.port.ConversationListingLinkPort() {
+                    @Override
+                    public boolean bind(long tenantId, com.feige.v2.kernel.id.PublicId conversationId,
+                                        com.feige.v2.kernel.id.PublicId listingId) {
+                        return true;
+                    }
+
+                    @Override
+                    public java.util.Map<com.feige.v2.kernel.id.PublicId, com.feige.v2.kernel.id.PublicId> listingIds(
+                            java.util.List<com.feige.v2.kernel.id.PublicId> conversationIds) {
+                        return java.util.Map.of();
+                    }
+                }));
     }
 
     private static DmConversationView conversation() {

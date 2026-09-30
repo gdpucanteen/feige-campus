@@ -1,0 +1,199 @@
+package com.feige.v2.commerce.domain.policy;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+
+import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.kernel.error.ErrorCode;
+
+/**
+ * 二手闲置全局设置（后台配置中心，单行/租户、版本化）。
+ *
+ * <p>执行文档口径：免费在线商品数、会员触发、周期价格、会员福利、毕业季活动、IM 保留期
+ * 全部配置驱动，客户端不得写死；"4 件 / 第 5 件触发会员"只是默认配置示例。
+ * 额度口径：仅统计有效上架商品（ON_SALE/LOCKED），已售、下架、冻结是否释放额度由配置决定——
+ * V2 当前实现：REMOVED/SOLD 一律释放（计数只看 ON_SALE/LOCKED），该口径记录于版本而不是另设开关。
+ *
+ * <p><b>fail-closed</b>：{@link #defaults()} 是文档登记过的初始口径，只允许在"租户从未配置过"
+ * 时作为展示与首次初始化的种子；仓储读取抛错（IO/损坏）必须让调用失败，不得拿默认值继续放行
+ * 权限、收费或删除类操作。
+ */
+public record SecondhandGlobalSettings(Quota quota, Membership membership,
+                                       GraduationSeason graduationSeason, ImRetention imRetention,
+                                       Moderation moderation, ExpiryHandling expiryHandling) {
+
+    /** 每个租户可配置的会员产品上限（契约 {@code SecondhandMembershipPlan} maxItems 同源）。 */
+    private static final int MAX_PLANS = 4;
+
+    public SecondhandGlobalSettings {
+        Objects.requireNonNull(quota, "quota");
+        Objects.requireNonNull(membership, "membership");
+        Objects.requireNonNull(graduationSeason, "graduationSeason");
+        Objects.requireNonNull(imRetention, "imRetention");
+        Objects.requireNonNull(moderation, "moderation");
+        Objects.requireNonNull(expiryHandling, "expiryHandling");
+        quota.validate();
+        membership.validate();
+        graduationSeason.validate();
+        imRetention.validate();
+        moderation.validate();
+        expiryHandling.validate();
+    }
+
+    /** 文档登记的初始口径：免费 4 件、超额触发会员、毕业季关闭、IM 保留 90 天。 */
+    public static SecondhandGlobalSettings defaults() {
+        return new SecondhandGlobalSettings(
+                new Quota(4, false, true),
+                new Membership(List.of(
+                        new Plan(PlanCode.MONTHLY, true, 800, 10, 30),
+                        new Plan(PlanCode.QUARTERLY, true, 2000, 30, 90),
+                        new Plan(PlanCode.SEMESTER, true, 3000, 50, 150),
+                        new Plan(PlanCode.YEARLY, true, 6800, 120, 365))),
+                new GraduationSeason(false, null, null, 20, false,
+                        "毕业季清仓", "毕业季活动进行中，闲置好物快快上架"),
+                new ImRetention(90, true),
+                new Moderation(false),
+                new ExpiryHandling(ExpiryHandling.Strategy.KEEP_ALL, 0));
+    }
+
+    // ------------------------------------------------------------------ 配置组
+
+    /** 免费额度组。 */
+    public record Quota(int freeListingQuota, boolean freeUnlimited, boolean membershipTriggerEnabled) {
+
+        public void validate() {
+            Invariant.check(freeListingQuota >= 0, ErrorCode.VALIDATION_FAILED,
+                    "免费在线额度不得为负: " + freeListingQuota);
+        }
+
+        /** "免费不限制"等价于把额度解释成无穷大。 */
+        public boolean unlimited() {
+            return freeUnlimited || freeListingQuota == 0;
+        }
+    }
+
+    /** 会员产品组。 */
+    public record Membership(List<Plan> plans) {
+
+        public Membership {
+            plans = plans == null ? List.of() : List.copyOf(plans);
+        }
+
+        public void validate() {
+            Invariant.check(plans.size() <= MAX_PLANS, ErrorCode.VALIDATION_FAILED,
+                    "会员产品最多 " + MAX_PLANS + " 个，收到 " + plans.size());
+            long distinct = plans.stream().map(p -> p.planCode().name()).distinct().count();
+            Invariant.check(distinct == plans.size(), ErrorCode.VALIDATION_FAILED, "会员产品周期不得重复");
+            for (Plan plan : plans) {
+                plan.validate();
+            }
+        }
+
+        public Plan plan(PlanCode code) {
+            return plans.stream().filter(p -> p.planCode() == code).findFirst().orElse(null);
+        }
+    }
+
+    /** 单个会员产品：周期、启用、价格与加成额度全部配置。 */
+    public record Plan(PlanCode planCode, boolean enabled, long priceAmountMinor, int bonusQuota,
+                       int durationDays) {
+
+        public void validate() {
+            Objects.requireNonNull(planCode, "planCode");
+            Invariant.check(priceAmountMinor >= 0, ErrorCode.VALIDATION_FAILED,
+                    planCode + " 价格不得为负: " + priceAmountMinor);
+            Invariant.check(bonusQuota >= 0, ErrorCode.VALIDATION_FAILED,
+                    planCode + " 加成额度不得为负: " + bonusQuota);
+            Invariant.check(durationDays >= 1, ErrorCode.VALIDATION_FAILED,
+                    planCode + " 权益时长至少 1 天: " + durationDays);
+        }
+
+        public boolean purchasable() {
+            return enabled && priceAmountMinor > 0;
+        }
+    }
+
+    /** 会员周期（契约枚举镜像）：默认时长只是展示参考，真实时长以配置行的 durationDays 为准。 */
+    public enum PlanCode {
+        MONTHLY, QUARTERLY, SEMESTER, YEARLY;
+
+        public static PlanCode parse(String raw) {
+            try {
+                return PlanCode.valueOf(String.valueOf(raw).strip().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw ErrorCode.VALIDATION_FAILED.of("未知会员周期: " + raw);
+            }
+        }
+    }
+
+    /** 毕业季活动组：窗口可空表示半开边界，页面文案只渲染不硬编码。 */
+    public record GraduationSeason(boolean enabled, Instant startsAt, Instant endsAt, int quota,
+                                   boolean unlimited, String title, String announcement) {
+
+        public void validate() {
+            Invariant.check(quota >= 0, ErrorCode.VALIDATION_FAILED, "毕业季额度不得为负: " + quota);
+            if (startsAt != null && endsAt != null) {
+                Invariant.check(!endsAt.isBefore(startsAt), ErrorCode.VALIDATION_FAILED,
+                        "毕业季结束时间不得早于开始时间");
+            }
+            Invariant.check(title == null || title.length() <= 64, ErrorCode.VALIDATION_FAILED,
+                    "毕业季标题最长 64 字");
+            Invariant.check(announcement == null || announcement.length() <= 500, ErrorCode.VALIDATION_FAILED,
+                    "毕业季公告最长 500 字");
+        }
+
+        /** 活动窗口判定：enabled 是总开关，空边界表示该侧不设限。 */
+        public boolean activeAt(Instant now) {
+            if (!enabled) {
+                return false;
+            }
+            if (startsAt != null && now.isBefore(startsAt)) {
+                return false;
+            }
+            return endsAt == null || !now.isAfter(endsAt);
+        }
+    }
+
+    /** IM 保留组：期满自动销毁正文与附件，只留不可恢复的销毁审计元数据。 */
+    public record ImRetention(int retentionDays, boolean destroyEnabled) {
+
+        public void validate() {
+            Invariant.check(retentionDays >= 1 && retentionDays <= 365, ErrorCode.VALIDATION_FAILED,
+                    "IM 保留天数必须落在 1~365: " + retentionDays);
+        }
+    }
+
+    /**
+     * 商品审核组：开启后发布进入 REVIEWING，管理员通过才上架（执行文档阶段 5.8 审核策略）。
+     * 默认关闭 = 发布即上架（V18 以来的现网行为）。
+     */
+    public record Moderation(boolean reviewEnabled) {
+
+        public void validate() {
+            // 布尔开关无取值域，占位校验点保持与其它配置组同形
+        }
+    }
+
+    /**
+     * 到期超额处理组（执行文档 §8.8）：会员到期/毕业季结束使额度回落时，对超额商品的策略。
+     * 不存在"静默删除"选项——KEEP_ALL（全部保留豁免，发布闸停止新增）是默认；
+     * DELIST_OLDEST = 超额商品按创建时间从旧到新自动下架至额度内 + keepRecentN 扩底，并通知卖家。
+     */
+    public record ExpiryHandling(Strategy overQuotaStrategy, int keepRecentN) {
+
+        public void validate() {
+            Objects.requireNonNull(overQuotaStrategy, "overQuotaStrategy");
+            Invariant.check(keepRecentN >= 0 && keepRecentN <= 99, ErrorCode.VALIDATION_FAILED,
+                    "keepRecentN 必须落在 0~99: " + keepRecentN);
+        }
+
+        public enum Strategy {
+            /** 全部保留豁免：超额商品保持在架，发布闸停止新增（默认，不静默删除）。 */
+            KEEP_ALL,
+            /** 从旧到新自动下架至额度内（+keepRecentN 扩底），LOCKED 交易占用永不触碰。 */
+            DELIST_OLDEST
+        }
+    }
+}

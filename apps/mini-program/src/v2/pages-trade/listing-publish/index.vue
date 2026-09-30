@@ -1,5 +1,20 @@
 <template>
   <view class="v2-lp">
+    <!-- 发布资格闸门（V41）：认证与额度全部服务端口径，前端只渲染与引导 -->
+    <view v-if="policyError" class="v2-lp__card v2-lp__card--error">
+      <text class="v2-lp__error">{{ policyError }}</text>
+      <button class="v2-lp__option-btn" @tap="loadPolicy">重试</button>
+    </view>
+    <view v-else-if="policy && !policy.canPublish" class="v2-lp__card v2-lp__card--gate">
+      <text class="v2-lp__label">{{ policyGateTitle }}</text>
+      <text class="v2-lp__hint">{{ policyGateHint }}</text>
+      <button v-if="policy.reasonCode === 'NOT_CERTIFIED'" class="v2-lp__primary" @tap="goVerification">去学生认证</button>
+      <button v-if="policy.reasonCode === 'MEMBERSHIP_REQUIRED'" class="v2-lp__primary" @tap="goMembership">了解会员权益</button>
+    </view>
+    <view v-else-if="policy" class="v2-lp__card v2-lp__card--gate">
+      <text class="v2-lp__hint">{{ quotaSummary }}</text>
+    </view>
+
     <view class="v2-lp__card">
       <text class="v2-lp__label">标题（必填）</text>
       <input v-model="title" class="v2-lp__input" placeholder="例如：九成新山地自行车" maxlength="64" />
@@ -51,6 +66,16 @@
         >{{ option.label }}</text>
       </view>
       <text class="v2-lp__hint">{{ contactPolicy === 'DM_ONLY' ? '仅允许私信联系，不公开其他联系方式。' : '允许私信或线下当面验货交易。' }}</text>
+
+      <text class="v2-lp__label">匿名发布</text>
+      <view class="v2-lp__row">
+        <text
+          class="v2-lp__option"
+          :class="{ 'v2-lp__option--active': anonymous }"
+          @tap="anonymous = !anonymous"
+        >{{ anonymous ? '匿名（对外展示稳定别名）' : '实名（展示昵称）' }}</text>
+      </view>
+      <text class="v2-lp__hint">匿名只隐藏前台展示身份，交易与风控仍按真实账号记录，后台可按权限追溯。</text>
     </view>
 
     <view v-for="line in serverErrorLines" :key="line" class="v2-lp__card v2-lp__card--error">
@@ -76,8 +101,8 @@ import { ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
-import { createListing } from '../../services/api/trade'
-import type { SecondhandListing } from '../../services/api/trade'
+import { createListing, getPublishPolicy } from '../../services/api/trade'
+import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf } from '../../pages/shared/page-utils'
 
@@ -111,6 +136,55 @@ const fieldErrors = ref<Record<string, string>>({})
 const serverErrorLines = ref<string[]>([])
 const submitting = ref(false)
 const published = ref<SecondhandListing | null>(null)
+
+// 发布资格（V41）：认证/额度服务端唯一解释，页面只渲染闸门与引导
+const anonymous = ref(false)
+const policy = ref<SecondhandPublishPolicy | null>(null)
+const policyError = ref('')
+
+const policyGateTitle = ref('')
+const policyGateHint = ref('')
+const quotaSummary = ref('')
+
+async function loadPolicy(): Promise<void> {
+  policyError.value = ''
+  try {
+    const result = await getPublishPolicy()
+    policy.value = result
+    if (!result.canPublish) {
+      if (result.reasonCode === 'NOT_CERTIFIED') {
+        policyGateTitle.value = '需要完成学生认证'
+        policyGateHint.value = '二手交易仅对广东药科大学中山校区认证学生开放；认证通过后即可发布。'
+      } else if (result.reasonCode === 'MEMBERSHIP_REQUIRED') {
+        policyGateTitle.value = '免费在线额度已用完'
+        policyGateHint.value = `当前在线 ${result.quota.onlineCount} 件（额度 ${result.quota.effectiveQuota} 件）。开通会员可获得更高在线额度。`
+      } else {
+        policyGateTitle.value = '发布额度已用完'
+        policyGateHint.value = `当前在线 ${result.quota.onlineCount} 件（额度 ${result.quota.effectiveQuota} 件）。先下架或售出部分商品后再试。`
+      }
+    } else {
+      policyGateTitle.value = ''
+      policyGateHint.value = ''
+      quotaSummary.value = result.quota.unlimited
+        ? `当前在线 ${result.quota.onlineCount} 件（不限制额度${result.quota.graduationSeasonActive ? ' · 毕业季活动' : ''}）`
+        : `当前在线 ${result.quota.onlineCount}/${result.quota.effectiveQuota} 件${result.quota.graduationSeasonActive ? ' · 毕业季活动' : ''}`
+    }
+  } catch (cause) {
+    // 配置读取失败服务端 fail-closed，这里如实给出失败态，不放行发布
+    policy.value = null
+    policyError.value = errorTextOf(cause, '发布资格读取失败，请重试')
+  }
+}
+
+function goVerification(): void {
+  void Taro.navigateTo?.({ url: '/v2/pages/auth/index' }).catch(() => undefined)
+}
+
+function goMembership(): void {
+  void Taro.navigateTo?.({ url: '/v2/pages-trade/membership/index' }).catch(() => undefined)
+}
+
+void loadPolicy()
 
 const imagePaths = ref<string[]>([])
 const imageMediaIds = ref<string[]>([])
@@ -196,6 +270,15 @@ async function submit(): Promise<void> {
   if (submitting.value) return
   serverErrorLines.value = []
   if (!validate()) return
+  // 闸门未放行不发请求：认证与额度以服务端策略为准，失败态下引导用户先处理
+  if (policyError.value) {
+    Taro.showToast({ title: '发布资格读取失败，请重试', icon: 'none' })
+    return
+  }
+  if (policy.value && !policy.value.canPublish) {
+    Taro.showToast({ title: policyGateTitle.value || '当前不满足发布条件', icon: 'none' })
+    return
+  }
   submitting.value = true
   try {
     const body: ListingCreateInput = {
@@ -205,6 +288,7 @@ async function submit(): Promise<void> {
       priceAmountMinor: parseYuanToMinor(priceYuan.value) ?? 0,
       currency: CURRENCY_CNY,
       contactPolicy: contactPolicy.value,
+      anonymous: anonymous.value,
       ...(category.value.trim() ? { category: category.value.trim() } : {}),
       ...(imageMediaIds.value.length > 0 ? { mediaIds: imageMediaIds.value } : {}),
     }
@@ -231,6 +315,13 @@ defineExpose({
   priceYuan,
   category,
   contactPolicy,
+  anonymous,
+  policy,
+  policyError,
+  policyGateTitle,
+  policyGateHint,
+  quotaSummary,
+  loadPolicy,
   fieldErrors,
   serverErrorLines,
   submitting,

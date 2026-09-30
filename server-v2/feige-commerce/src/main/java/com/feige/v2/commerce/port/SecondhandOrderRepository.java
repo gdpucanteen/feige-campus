@@ -47,6 +47,16 @@ public interface SecondhandOrderRepository {
      * （AWAITING_PAYMENT、CONFIRMED、REFUND_REQUESTED 都不是 {@code order_state} 的取值），
      * 拿它去谓词 {@code order_state} 会静默返回错集。
      */
+    /**
+     * 用户二手订单统计（V45 档案）：买家/卖家两视角的累计与完成数。
+     * 聚合口径与 findPageByParty 的租户谓词一致；完成 = orderState=COMPLETED。
+     */
+    OrderStats orderStatsFor(long tenantId, PublicId userId);
+
+    /** 档案统计视图（有界数字，不携带任何行内容）。 */
+    record OrderStats(long buyerTotal, long buyerCompleted, long sellerTotal, long sellerCompleted) {
+    }
+
     CursorPage<SecondhandOrder> findPageByParty(PartyRole role, long tenantId, PublicId partyId, String cursor,
                                                 int pageSize);
 

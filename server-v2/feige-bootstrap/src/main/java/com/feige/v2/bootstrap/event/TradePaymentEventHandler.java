@@ -40,6 +40,7 @@ public final class TradePaymentEventHandler {
     private final PaymentQueryPort payments;
     private final SecondhandPaymentConsumer secondhand;
     private final ErrandPaymentConsumer errands;
+    private final MembershipPaymentConsumer membership;
 
     /** 二手侧消费入口的结构子集（签名与 {@code TradeApplicationService#consumePaymentSucceeded} 一致）。 */
     public interface SecondhandPaymentConsumer {
@@ -53,11 +54,22 @@ public final class TradePaymentEventHandler {
         ErrandOrder consumePaymentSucceeded(ErrandApplicationService.PaymentSucceededNotice notice);
     }
 
+    /**
+     * 会员侧消费入口（V41）：{@code bizType=VIP} 的支付回执激活二手会员权益。
+     * 结构子集签名与 {@code SecondhandMembershipApplicationService#consumePaymentSucceeded} 一致。
+     */
+    public interface MembershipPaymentConsumer {
+
+        Object consumePaymentSucceeded(
+                com.feige.v2.commerce.application.SecondhandMembershipApplicationService.PaymentSucceededNotice notice);
+    }
+
     public TradePaymentEventHandler(PaymentQueryPort payments, SecondhandPaymentConsumer secondhand,
-                                    ErrandPaymentConsumer errands) {
+                                    ErrandPaymentConsumer errands, MembershipPaymentConsumer membership) {
         this.payments = Objects.requireNonNull(payments, "payments");
         this.secondhand = Objects.requireNonNull(secondhand, "secondhand");
         this.errands = Objects.requireNonNull(errands, "errands");
+        this.membership = Objects.requireNonNull(membership, "membership");
     }
 
     /** 注册到 feige.v2.money.queue 的 payment.succeeded 处理器。 */
@@ -79,6 +91,13 @@ public final class TradePaymentEventHandler {
                     facts.tenantId(), facts.orderId(), facts.paymentId(), facts.paidAmount(),
                     envelope.eventId(), envelope.traceId()));
             return "payment.succeeded:consumed:ERRAND:" + facts.orderId();
+        }
+        if (bizType == PaymentBizType.VIP) {
+            // 二手会员购买回执：bizId 是权益 ID，激活恰好一次（重复回调被权益 CAS 吸收）
+            membership.consumePaymentSucceeded(
+                    new com.feige.v2.commerce.application.SecondhandMembershipApplicationService.PaymentSucceededNotice(
+                            facts.tenantId(), facts.orderId(), facts.paidAmount().minor(), facts.succeededAt()));
+            return "payment.succeeded:consumed:VIP:" + facts.orderId();
         }
         return "payment.succeeded:skipped:" + (bizType == null ? "BIZ_TYPE_UNKNOWN" : bizType.name());
     }

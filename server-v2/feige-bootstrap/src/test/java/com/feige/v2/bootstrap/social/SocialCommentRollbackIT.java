@@ -288,20 +288,24 @@ class SocialCommentRollbackIT {
         };
     }
 
-    /** 故障注入装饰器：父评论计数 CAS 上抛注入异常，其余调用原样透传。 */
-    private record ExplodingComments(JooqCommentRepository delegate, boolean failOnUpdate)
+    /**
+     * 故障注入装饰器：子评论 INSERT 上抛注入异常，其余调用原样透传。
+     * P1-13 起回复不再回写父行（reply_count 读侧推导），回复事务里唯一可炸的写就是
+     * 子评论 insert 本身——炸它同样验证"任一写失败 ⇒ 整事务回滚零残留"。
+     */
+    private record ExplodingComments(JooqCommentRepository delegate, boolean failOnInsert)
             implements CommentRepository {
 
         @Override
         public void insert(Comment comment) {
+            if (failOnInsert) {
+                throw new IllegalStateException("IT 注入的子评论落库故障");
+            }
             delegate.insert(comment);
         }
 
         @Override
         public void update(Comment comment, long expectedLockVersion) {
-            if (failOnUpdate) {
-                throw new IllegalStateException("IT 注入的父评论计数故障");
-            }
             delegate.update(comment, expectedLockVersion);
         }
 

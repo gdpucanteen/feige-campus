@@ -126,7 +126,7 @@ class CommercePlaceOrderAtomicityIT {
                         TENANT, "真库发布闭环商品", "发布→下单→售罄全程走真实链路",
                         com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel.GOOD,
                         price, null, java.util.List.of(),
-                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY),
+                        com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy.DM_ONLY, false),
                 IdempotencyKey.of("it-publish-" + seller.value().substring(0, 8)));
         PublicId listingId = published.listingId();
         assertThat(jdbc.queryForObject(
@@ -141,7 +141,9 @@ class CommercePlaceOrderAtomicityIT {
         Integer orderRows = jdbc.queryForObject("SELECT COUNT(*) FROM secondhand_order", Integer.class);
         assertThat(orderRows).as("成功路径：订单真实落库").isEqualTo(1);
         Integer claimRows = jdbc.queryForObject("SELECT COUNT(*) FROM commerce_command_claim", Integer.class);
-        assertThat(claimRows).as("成功路径：幂等占有保留（重放返回首次结果）").isEqualTo(1);
+        // 发布 + 下单各占一行幂等占有，成功路径都保留（重放按 scoped_key 返回首次结果，
+        // 由 SecondhandListingLifecycleTest/TradeApplicationService 单测覆盖重放分支）
+        assertThat(claimRows).as("成功路径：发布与下单的幂等占有各自保留").isEqualTo(2);
         assertThat(jdbc.queryForObject(
                 "SELECT available FROM secondhand_listing_stock WHERE listing_id = UNHEX(REPLACE(?, '-', ''))",
                 Integer.class, listingId.value())).as("预占扣减真实发生：单件归零").isZero();

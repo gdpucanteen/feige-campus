@@ -250,6 +250,9 @@ class PaymentCallbackWiringTest {
         @Override public void ledgerImbalance() { }
         @Override public void wsDelivery(String kind, java.time.Duration latency) { }
         @Override public void wsOnlineSessions(int count) { }
+        @Override public void secondhandListingPublish(String outcome) { }
+        @Override public void secondhandQuotaGuardDelist(long count) { }
+        @Override public void secondhandProfileAccessed() { }
     }
 
     /**

@@ -96,7 +96,8 @@ public final class NotificationApplicationService {
     /** 收件人视角的通知呈现结果。 */
     public record NotificationView(PublicId notificationId, Notification.NotificationAction action,
                                    boolean allowed, ErrorCode denial, String body, PublicId exposedActorId,
-                                   PublicId contentId, boolean read, java.time.Instant createdAt,
+                                   PublicId contentId, Notification.NotificationTargetType targetType,
+                                   PublicId targetId, boolean read, java.time.Instant createdAt,
                                    java.time.Instant readAt) {
 
         public NotificationView {
@@ -227,26 +228,29 @@ public final class NotificationApplicationService {
         }
         if (!notification.bodyBearing()) {
             return new NotificationView(notification.notificationId(), notification.action(), true, null,
-                    templateOf(notification, null), notification.exposedActorId(), null, notification.read(),
+                    templateOf(notification, null), notification.exposedActorId(), null,
+                    notification.targetType(), notification.targetId(), notification.read(),
                     notification.createdAt(), notification.readAt());
         }
         AccessDecision decision = contentAccess.decideReadSafely(viewer, notification.contentId());
         if (!decision.allowed()) {
             return new NotificationView(notification.notificationId(), notification.action(), false,
                     decision.errorCodeOrDefault(), AccessDecision.MASKED_EXCERPT, null, notification.contentId(),
-                    notification.read(), notification.createdAt(), notification.readAt());
+                    notification.targetType(), notification.targetId(), notification.read(),
+                    notification.createdAt(), notification.readAt());
         }
         ContentSummary summary = contentSummaries.summaryFor(viewer, notification.contentId());
         if (summary.gated() || summary.deleted()) {
             // 摘要端口自己也判定了一次无权：两条链路的结论必须一致，否则说明有一侧漏判。
             return new NotificationView(notification.notificationId(), notification.action(), false,
                     ErrorCode.CONTENT_VISIBILITY_DENIED, AccessDecision.MASKED_EXCERPT, null,
-                    notification.contentId(), notification.read(), notification.createdAt(),
-                    notification.readAt());
+                    notification.contentId(), notification.targetType(), notification.targetId(),
+                    notification.read(), notification.createdAt(), notification.readAt());
         }
         return new NotificationView(notification.notificationId(), notification.action(), true, null,
                 templateOf(notification, summary.text()), notification.exposedActorId(), notification.contentId(),
-                notification.read(), notification.createdAt(), notification.readAt());
+                notification.targetType(), notification.targetId(), notification.read(),
+                notification.createdAt(), notification.readAt());
     }
 
     // ------------------------------------------------------------------ 实时推送（WS 出口）

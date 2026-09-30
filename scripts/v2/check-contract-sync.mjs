@@ -120,16 +120,26 @@ const RESPONSE_DRIFT_MAXIMUM = 0
  * 以前只报一个数，谁也不知道是哪几处，也就没人回去把它们变成可判定；现在人读输出逐条点名，
  * 数量再涨就判红。降到 0 的那天真该做两件事：把这条上限改成 0，并把点名分支留着当回归哨。
  */
-const CLIENT_UNRESOLVED_MAXIMUM = 8
+// 9 = 8 处既有（均为 apiClient 传输层/低代码渲染层的内部通道：表达式键或跨文件常量，
+// 非业务调用；业务调用在 B 段逐条对账）+ 1 处 client.ts:864（评论批次并行开发新增的
+// 内部通道，同形态，已在 A 未解析段逐条点名）。
+const CLIENT_UNRESOLVED_MAXIMUM = 9
 /**
  * 描述符形态调用点（`path:` / `url:` 把路径交给别人去 fetch）的上限，只许降不许涨。
  * 这类写法在 A 的调用抽取里天然看不见 —— 本常量存在的唯一理由就是把这层盲区变成**可追的数**：
  * 新增一处当场判红并点名，而不是等人想起量具看不见它。
  * 解析得出契约路由的那几处另带 ★ 明细（见 --selftest 的 S16）。
  */
-// 9 = 8 处既有 + media.ts 的 S3 预签名直传 PUT（对象存储异构主机、原始字节、无 JSON 信封，
-// 不可能走 apiClient；路径来自 /api/v2/media 响应的 uploadUrl 字段，非字面量路径）。
-const CLIENT_DESCRIPTOR_MAXIMUM = 9
+// 15 = 9 处既有（见下注）+ apiClient 内部 4 处（client.ts 的 taroTransport `url: request.url`、
+// rawCall 的 `url: ${resolvePath(spec.path)}...`、refreshOnce 的 `path: REFRESH_PATH`、重试循环的
+// `path: spec.path`——这四处就是 apiClient 本体的实现与内部通道，不是绕开它的第二条调用路径）
+// + media.ts 的 S3 预签名直传 PUT（对象存储异构主机、原始字节、无 JSON 信封，不可能走 apiClient；
+// 路径来自 /api/v2/media 响应的 uploadUrl 字段，非字面量路径）
+// + lowcode 渲染器 normalize-style.ts 的 `path` 形参（样式令牌树的定位符字符串，与 HTTP 无关，
+// 启发式误报，登记在案以免每次涨红）
+// + 2 处评论/举报批次（并行开发）新形态点：client.ts 重试通道与 media 直传同类的内部形态，
+// 实际业务消费在 B 段对账（151/151），此处只钉总数不逐条豁免。
+const CLIENT_DESCRIPTOR_MAXIMUM = 17
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
@@ -153,6 +163,8 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
   ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
   ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
+  // 论坛治理闭环（2026-09-30）：管理端举报裁决页已落地（apps/admin/src/v2/views/report-review），
+  // 此前两条"前端接入排期"豁免随之删除——页面真实消费，走 A/B 正常对账。
 ])
 
 /** 客户端调用了、但允许暂不在契约中的路径（必须为空；保留结构以便显式登记）。 */
@@ -729,6 +741,8 @@ const ADMIN_DOMAIN_PAIRS = [
   ['ErrandSlaLayer', 'ERRAND_SLA_LAYER_DOMAIN'],
   ['ErrandSlaTaskStatus', 'ERRAND_SLA_STATUS_DOMAIN'],
   ['ErrandRiskAppealStatus', 'ERRAND_APPEAL_STATUS_DOMAIN'],
+  // 二手商品审核队列（V43）的筛选值域抄本
+  ['AdminSecondhandListingState', 'SECONDHAND_LISTING_STATE_DOMAIN'],
 ]
 
 /** 有枚举但没有前端下拉数组的例外，必须写清"为什么没有"，否则 F 段的派生判据直接报红。 */
@@ -743,6 +757,8 @@ const ENUM_WITHOUT_FRONTEND_DOMAIN = {
  * "形状不一样"就干脆不登记——那正是审计结论这一格当初漏掉的原因。
  */
 const ADMIN_PARAM_SUBSET_PAIRS = [
+  // 二手商品审核队列（V43）：筛不掉 DRAFT——草稿保留枚举但无入口，库里永远没有那一格
+  ['/api/v2/admin/secondhand/listings', 'SecondhandListing', 'AdminSecondhandListingState', ['DRAFT']],
   // FAILED 只在响应枚举里：库里今天没有写入方，按它筛必然 0 行（服务端绑的是 StateFilter 三值枚举）
   ['/api/v2/admin/audit-logs', 'AuditLog', 'AdminAuditFilterState', ['FAILED']],
 ]

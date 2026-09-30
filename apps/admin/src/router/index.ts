@@ -59,6 +59,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '内容审核(V2)', icon: 'CircleCheck' },
       },
       {
+        path: 'reports',
+        name: 'V2Reports',
+        component: () => import('@/v2/views/report-review/index.vue'),
+        meta: { title: '举报裁决(V2)', icon: 'Warning' },
+      },
+      {
         path: 'orders',
         name: 'V2Orders',
         component: () => import('@/v2/views/orders/index.vue'),
@@ -75,6 +81,24 @@ export const routes: RouteRecordRaw[] = [
         name: 'V2ErrandSettings',
         component: () => import('@/v2/views/errand/settings.vue'),
         meta: { title: '跑腿配置中心(V2)', icon: 'Setting' },
+      },
+      {
+        path: 'secondhand-settings',
+        name: 'V2SecondhandSettings',
+        component: () => import('@/v2/views/secondhand/settings.vue'),
+        meta: { title: '二手闲置设置(V2)', icon: 'ShoppingCart' },
+      },
+      {
+        path: 'secondhand-review',
+        name: 'V2SecondhandReview',
+        component: () => import('@/v2/views/secondhand/review.vue'),
+        meta: { title: '二手商品审核(V2)', icon: 'Stamp' },
+      },
+      {
+        path: 'secondhand-user-profile',
+        name: 'V2SecondhandUserProfile',
+        component: () => import('@/v2/views/secondhand/user-profile.vue'),
+        meta: { title: '二手用户档案(V2)', icon: 'User' },
       },
       {
         path: 'verifications',

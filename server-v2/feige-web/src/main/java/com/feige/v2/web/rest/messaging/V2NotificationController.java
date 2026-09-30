@@ -34,12 +34,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 分叉，谁被看到什么就说不清了。所以正文与操作者标识一律原样搬运。
  *
  * <h2>字段缺席的原因（逐项登记）</h2>
- * 契约 {@code Notification} 的 {@code eventId}、{@code targetType}、{@code targetId}、{@code body}
- * 在领域视图里没有对应事实：视图只带 {@code contentId}（评论类通知里它与 targetId 不是同一个东西，
- * 私信类通知里 targetId 是会话 ID），把它改名成 {@code targetId} 会让客户端跳到错误的详情页。
+ * 契约 {@code Notification} 的 {@code eventId}、{@code body} 在领域视图里没有对应事实：
  * 领域渲染的是<b>一句</b>完整展示文案，契约却分 {@code title}/{@code body} 两段——文案落到
  * 必填的 {@code title} 上，{@code body} 缺席；摘要端口明确禁止二次截断，所以也不做"截 120 字"的粉饰
- * （长度口径差异见交付报告）。
+ * （长度口径差异见交付报告）。{@code targetType}/{@code targetId}/{@code contentId} 自论坛 P1-4/5
+ * 修复起投影（见 {@link Notification} 记录注释），{@code eventId} 仍缺席。
  *
  * <h2>幂等头</h2>
  * GET 的 {@code category} 按契约的枚举取值集合以字符串收下，交给领域解释（未知类目 → 400
@@ -81,13 +80,32 @@ public class V2NotificationController {
         return toWire(notifications.markReadView(commandContext(request), notificationId));
     }
 
+    /**
+     * 全部已读（契约 {@code markAllNotificationsRead}）：本校当前账号一次性置读。
+     * 领域按消息行幂等（已读保持已读），无未读时 markedCount=0，重放安全。
+     */
+    @PutMapping("/read-all")
+    public NotificationReadAllReceipt markAllRead(HttpServletRequest request) {
+        SocialCommandContext ctx = commandContext(request);
+        int marked = notifications.markAllRead(ctx, ctx.tenantId());
+        return new NotificationReadAllReceipt(marked);
+    }
+
     /** 契约 {@code NotificationListResponse}：分页三元组 + 未读总数。 */
     public record NotificationListResponse(List<Notification> items, String nextCursor, boolean hasMore,
                                            Long unreadCount) {
     }
 
-    /** 契约 {@code Notification}（仅投影领域视图确实持有的事实）。 */
+    /**
+     * 契约 {@code Notification}（投影领域视图确实持有的事实）。
+     *
+     * <p>{@code targetType/targetId} 回答"点这条通知去哪"：评论类通知的 targetId 是触发通知的
+     * 那条评论（幂等键按互动事实发，论坛 P1-4/5），{@code contentId} 才是承载内容的帖子——
+     * 客户端跳内容详情用 {@code contentId}、锚到具体楼层用 {@code targetId}，两者职责不同，
+     * 不做改名合并。
+     */
     public record Notification(String id, NotificationCategory category, String title, List<String> actorIds,
+                               String targetType, String targetId, String contentId,
                                boolean read, Instant createdAt) {
     }
 
@@ -96,12 +114,19 @@ public class V2NotificationController {
         COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER
     }
 
+    /** 契约 {@code NotificationReadAllReceipt}。 */
+    public record NotificationReadAllReceipt(long markedCount) {
+    }
+
     // ------------------------------------------------------------------ 私有
 
     private static Notification toWire(NotificationView view) {
         return new Notification(view.notificationId().value(), categoryOf(view.action()), view.body(),
-                view.exposedActorId() == null ? null : List.of(view.exposedActorId().value()), view.read(),
-                view.createdAt());
+                view.exposedActorId() == null ? null : List.of(view.exposedActorId().value()),
+                view.targetType() == null ? null : view.targetType().name(),
+                view.targetId() == null ? null : view.targetId().value(),
+                view.contentId() == null ? null : view.contentId().value(),
+                view.read(), view.createdAt());
     }
 
     /**

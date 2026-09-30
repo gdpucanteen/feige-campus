@@ -33,6 +33,13 @@ public interface IdempotentCommandRepository {
     /** 业务失败时释放占位，允许客户端用同一键安全重试。 */
     void abandon(String scopedKey);
 
+    /**
+     * 回收到点的占位行（{@code expires_at < now}），返回清理行数。
+     * 由 bootstrap 的定时任务驱动（论坛 P1-14：此前保留期只写不回收，表按写操作量无界增长）。
+     * 保留期内的行绝不动——重放窗口必须完整覆盖运维承诺。
+     */
+    int purgeExpired(java.time.Instant now);
+
     default void requireProceed(State state) {
         if (state == State.IN_FLIGHT) {
             throw ErrorCode.IDEMPOTENT_REPLAY.of("相同幂等键的请求正在处理中");

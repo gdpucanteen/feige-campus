@@ -1,0 +1,259 @@
+<template>
+  <div class="v2-report-review">
+    <el-card>
+      <template #header>
+        <div class="v2-report-review__bar">
+          <span class="v2-report-review__title">{{ t('admin.v2.reportReview.title') }}</span>
+          <el-button :disabled="list.busy.value" @click="list.reload()">{{ t('admin.v2.common.refresh') }}</el-button>
+        </div>
+      </template>
+
+      <p class="v2-report-review__note">{{ t('admin.v2.reportReview.tenantNote') }}</p>
+
+      <div v-if="list.phase.value === 'loading'" class="v2-report-review__phase">{{ t('admin.v2.common.loading') }}</div>
+      <div v-else-if="list.phase.value === 'error'" class="v2-report-review__phase v2-report-review__phase--error">
+        <p>{{ list.errorText.value }}</p>
+        <el-button @click="list.reload()">{{ t('admin.v2.common.retry') }}</el-button>
+      </div>
+      <el-empty v-else-if="list.phase.value === 'empty'" :description="t('admin.v2.reportReview.empty')" />
+
+      <template v-else>
+        <el-table :data="list.rows.value" class="v2-report-review__table">
+          <el-table-column :label="t('admin.v2.reportReview.colId')" min-width="200">
+            <template #default="{ row }">{{ asRow(row).id }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.reportReview.colTarget')" min-width="120">
+            <template #default="{ row }">{{ targetText(asRow(row)) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.reportReview.colReporter')" min-width="150">
+            <template #default="{ row }">{{ reporterText(asRow(row)) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.reportReview.colReason')" width="110">
+            <template #default="{ row }">{{ REASON_LABEL[asRow(row).reason] ?? asRow(row).reason ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.reportReview.colDetail')" min-width="180">
+            <template #default="{ row }">{{ maskedOrDash(asRow(row).detail) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colState')" width="110">
+            <template #default="{ row }">
+              <el-tag :type="statusTag(asRow(row).status)">{{ STATUS_LABEL[asRow(row).status] ?? asRow(row).status ?? '—' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.reportReview.colCreatedAt')" min-width="150">
+            <template #default="{ row }">{{ formatRfc3339(asRow(row).createdAt) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('admin.v2.common.colActions')" width="220" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" type="warning" :disabled="list.busy.value"
+                         @click="openDecision(asRow(row), 'REJECTED')">{{ t('admin.v2.reportReview.reject') }}</el-button>
+              <el-button size="small" type="danger" :disabled="list.busy.value"
+                         @click="openDecision(asRow(row), 'UPHELD')">{{ t('admin.v2.reportReview.uphold') }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div v-if="list.hasMore.value" class="v2-report-review__more">
+          <el-button :loading="list.loadingMore.value" @click="list.loadMore()">{{ t('admin.v2.common.loadMore') }}</el-button>
+        </div>
+      </template>
+    </el-card>
+
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
+      <p class="v2-report-review__dialog-fact">
+        {{ t('admin.v2.reportReview.dialogReport') }} {{ activeRow?.id }} ·
+        {{ STATUS_LABEL[activeRow?.status ?? 'PENDING'] }} ·
+        {{ t('admin.v2.reportReview.dialogTarget') }} {{ targetText(activeRow ?? null) }}
+      </p>
+      <p v-if="activeOutcome === 'REJECTED'" class="v2-report-review__dialog-warn">
+        {{ t('admin.v2.reportReview.rejectWarn') }}
+      </p>
+      <el-form>
+        <el-form-item :label="t('admin.v2.reportReview.labelReason')">
+          <el-input v-model="reason" type="textarea" :rows="3" maxlength="500"
+                    :placeholder="t('admin.v2.reportReview.reasonPlaceholder')" />
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button :disabled="list.busy.value" @click="dialogVisible = false">{{ t('admin.v2.common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.reportReview.confirmDecision') }}</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * V2 平行实现：举报裁决工作台（论坛 P1-7 治理闭环的管理端入口）。
+ *
+ * 服务端事实：
+ *  - 队列固定承载待裁决两态（PENDING + FOLDED），服务端硬编码不提供状态筛选——
+ *    历史裁决经审计日志按 REPORT_UPHELD/REPORT_REJECTED 检索，本页不重复承载；
+ *  - REJECTED 视为误报：服务端联动解封被折叠评论（restoreVisibility），是折叠评论的
+ *    唯一解封通道；UPHELD 维持折叠/下架联动。页面只把这两个词如实摆出来，不做第三种裁决；
+ *  - 裁决理由必填（2~500），进 operation_audit；回执 auditLogId 服务端已回填，
+ *    仍按可缺失处理（缺失时如实标注）；
+ *  - 跨校举报在服务端 404（TENANT_MISMATCH 前置），本页不传任何租户参数。
+ */
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
+import { decideReport, listAdminReports } from '../../api/admin'
+import {
+  formatRfc3339,
+  maskedOrDash,
+} from '../shared/format'
+import { describeActionFailure } from '../shared/errors'
+import { useCursorList } from '../shared/useCursorList'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+type ReportRow = Schemas['AdminReport']
+type DecisionOutcome = Schemas['AdminReportDecisionRequest']['outcome']
+
+const { t } = useI18n()
+
+const STATUS_LABEL: Record<ReportRow['status'], string> = {
+  PENDING: '待处理',
+  FOLDED: '已折叠',
+  UPHELD: '举报成立',
+  REJECTED: '举报驳回',
+}
+
+const REASON_LABEL: Record<ReportRow['reason'], string> = {
+  SPAM: '垃圾广告',
+  HARASSMENT: '骚扰辱骂',
+  FRAUD: '欺诈诈骗',
+  PRIVACY_LEAK: '隐私泄露',
+  ILLEGAL: '违法违规',
+  OTHER: '其他',
+}
+
+function asRow(row: unknown): ReportRow {
+  return row as ReportRow
+}
+
+function targetText(row: ReportRow | null): string {
+  if (!row?.targetId) return '—'
+  const kind = row.targetType === 'CONTENT' ? '帖子' : '评论'
+  return `${kind} ${row.targetId.slice(0, 8)}…`
+}
+
+/** 举报人只展示 ID 前缀；测试台架的假行缺字段时退回 '—'（渲染不炸）。 */
+function reporterText(row: ReportRow): string {
+  return row.reporterId ? `${row.reporterId.slice(0, 8)}…` : '—'
+}
+
+function statusTag(status: ReportRow['status']): 'warning' | 'info' | 'danger' | 'success' {
+  if (status === 'FOLDED') return 'danger'
+  if (status === 'PENDING') return 'warning'
+  if (status === 'REJECTED') return 'info'
+  return 'success'
+}
+
+const list = useCursorList<ReportRow, Record<string, never>>({
+  fetchPage: (query) => listAdminReports({ cursor: query.cursor, limit: query.limit }),
+  filter: () => ({}),
+})
+
+const dialogVisible = ref(false)
+const activeRow = ref<ReportRow | null>(null)
+const activeOutcome = ref<DecisionOutcome | null>(null)
+const reason = ref('')
+
+const dialogTitle = computed(() =>
+  `${activeOutcome.value === 'REJECTED' ? t('admin.v2.reportReview.reject') : t('admin.v2.reportReview.uphold')}（V2）`)
+
+function openDecision(row: ReportRow, outcome: DecisionOutcome): void {
+  activeRow.value = row
+  activeOutcome.value = outcome
+  reason.value = ''
+  dialogVisible.value = true
+}
+
+async function confirm(): Promise<void> {
+  const row = activeRow.value
+  const outcome = activeOutcome.value
+  if (!row || !outcome || list.phase.value === 'submitting') return
+
+  const text = reason.value.trim()
+  if (text.length < 2) {
+    ElMessage.warning(t('admin.v2.reportReview.reasonTooShort'))
+    return
+  }
+  if (text.length > 500) {
+    ElMessage.warning(t('admin.v2.reportReview.reasonTooLong'))
+    return
+  }
+
+  const result = await list.runAction(() => decideReport(row.id, { outcome, reason: text }))
+  if (!result.ok) {
+    ElMessage.error(describeActionFailure(result.cause))
+    return
+  }
+  dialogVisible.value = false
+  activeRow.value = null
+  activeOutcome.value = null
+  const receipt = result.value
+  ElMessage.success(receipt.auditLogId
+    ? `${t('admin.v2.reportReview.decided')}（${receipt.state}）；${t('admin.v2.reportReview.auditPrefix')} ${receipt.auditLogId}`
+    : `${t('admin.v2.reportReview.decided')}（${receipt.state}）；${t('admin.v2.reportReview.auditMissing')}`)
+  await list.reload()
+}
+
+defineExpose({
+  list,
+  dialogVisible,
+  activeRow,
+  activeOutcome,
+  reason,
+  openDecision,
+  confirm,
+  statusTag,
+  targetText,
+  reporterText,
+})
+
+onMounted(() => {
+  void list.reload()
+})
+</script>
+
+<style scoped>
+.v2-report-review__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.v2-report-review__title {
+  font-weight: 600;
+}
+.v2-report-review__note {
+  margin: 0 0 8px;
+  color: #646a73;
+  font-size: 12px;
+}
+.v2-report-review__phase {
+  padding: 48px 0;
+  text-align: center;
+  color: #646a73;
+}
+.v2-report-review__phase--error {
+  color: #d03050;
+}
+.v2-report-review__more {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+.v2-report-review__dialog-fact {
+  margin: 0 0 12px;
+  color: #646a73;
+  font-size: 13px;
+}
+.v2-report-review__dialog-warn {
+  margin: 0 0 12px;
+  color: #d03050;
+  font-size: 13px;
+}
+</style>

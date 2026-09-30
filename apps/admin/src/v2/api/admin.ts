@@ -19,6 +19,9 @@ export type SchoolAccessPolicy = Schemas['SchoolAccessPolicy']
 
 export const ADMIN_PATHS = {
   contents: '/api/v2/admin/contents',
+  // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
+  reports: '/api/v2/admin/reports',
+  reportDecision: (reportId: string) => `/api/v2/admin/reports/${reportId}/decision`,
   users: '/api/v2/admin/users',
   orders: '/api/v2/admin/orders',
   boards: '/api/v2/admin/boards',
@@ -40,6 +43,13 @@ export const ADMIN_PATHS = {
   accessPolicy: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy`,
   errandOrders: '/api/v2/admin/errand/orders',
   errandConfig: '/api/v2/admin/errand/config',
+  // 2026-09-30 二手闲置 V2 批次：全局设置（额度/会员/毕业季/IM 保留）
+  secondhandSettings: '/api/v2/admin/secondhand/settings',
+  // 2026-09-30 二手闲置审核流（V43）：待审核队列 + 审核决策
+  secondhandListings: '/api/v2/admin/secondhand/listings',
+  secondhandListingReview: (id: string) => `/api/v2/admin/secondhand/listings/${id}/review`,
+  // 2026-09-30 二手 360° 档案（V45）：查看即审计
+  secondhandUserProfile: (id: string) => `/api/v2/admin/secondhand/users/${id}/profile`,
   errandConfigDrafts: '/api/v2/admin/errand/config/drafts',
   errandConfigPublish: (draftId: string) => `/api/v2/admin/errand/config/drafts/${draftId}/publish`,
   errandConfigRollback: '/api/v2/admin/errand/config/rollback',
@@ -70,6 +80,24 @@ export function listAdminContents(query: ListQuery<'adminListContents'> = {}): P
   return apiClient.page<Schemas['AdminContentRecord']>(ADMIN_PATHS.contents, query as QueryParams)
 }
 
+/**
+ * 举报裁决队列（论坛 P1-7）：服务端固定承载待裁决两态（PENDING + FOLDED），
+ * 页面不提供状态筛选——历史裁决走审计日志检索，不是本队列的职责。
+ * 被阈值折叠的评论只有走到 REJECTED 裁决才会解封，这是治理工作台的入口页。
+ */
+export type AdminReportRow = Schemas['AdminReport']
+
+export function listAdminReports(query: ListQuery<'adminListReports'> = {}): Promise<CursorPage<AdminReportRow>> {
+  return apiClient.page<AdminReportRow>(ADMIN_PATHS.reports, query as QueryParams)
+}
+
+/** 举报裁决（UPHELD 维持联动 / REJECTED 误报解封）：理由必填，落 operation_audit。 */
+export function decideReport(reportId: string, body: Schemas['AdminReportDecisionRequest'],
+                             options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.reportDecision(reportId), body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
+}
+
 export function listAdminUsers(query: ListQuery<'adminListUsers'> = {}): Promise<CursorPage<Schemas['AdminUserRecord']>> {
   return apiClient.page<Schemas['AdminUserRecord']>(ADMIN_PATHS.users, query as QueryParams)
 }
@@ -84,6 +112,46 @@ export function listAdminOrders(query: ListQuery<'adminListOrders'> = {}): Promi
  * 契约 {@code AdminErrandOrderRow}：跑腿列表与救援队列共用的行视图。
  * 证据/争议/轨迹/窗口/收货码防护五段事实只在 {@link getAdminErrandOrder} 的详情里下发。
  */
+export type SecondhandGlobalSettings = Schemas['SecondhandGlobalSettings']
+export type SecondhandGlobalSettingsUpdateRequest = Schemas['SecondhandGlobalSettingsUpdateRequest']
+
+/**
+ * 二手闲置全局设置（GET）：租户从未配置时返回 version=0 的文档默认口径；
+ * 读取失败服务端 fail-closed，这里把异常如实抛给页面。
+ */
+export function getSecondhandGlobalSettings(options?: RequestOptions): Promise<SecondhandGlobalSettings> {
+  return apiClient.get<SecondhandGlobalSettings>(ADMIN_PATHS.secondhandSettings, undefined, options)
+}
+
+/** 更新全局设置（PUT）：expectedVersion 乐观锁（0 = 首次初始化），reason 随操作审计落库。 */
+export function updateSecondhandGlobalSettings(body: SecondhandGlobalSettingsUpdateRequest,
+                                               options?: RequestOptions): Promise<SecondhandGlobalSettings> {
+  return apiClient.put<SecondhandGlobalSettings>(ADMIN_PATHS.secondhandSettings, body, options)
+}
+
+export type SecondhandUserProfile = Schemas['SecondhandUserProfile']
+
+/** 用户二手 360° 档案（查看即审计）：reason 必填，随访问审计与操作审计落库。 */
+export function getSecondhandUserProfile(id: string, reason: string,
+                                         options?: RequestOptions): Promise<SecondhandUserProfile> {
+  return apiClient.get<SecondhandUserProfile>(
+    ADMIN_PATHS.secondhandUserProfile(id), { reason } as QueryParams, options)
+}
+
+export type SecondhandListingReviewRequest = Schemas['SecondhandListingReviewRequest']
+
+/** 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）。 */
+export function listSecondhandReviewQueue(query: ListQuery<'adminListSecondhandListings'> = {},
+                                         options?: RequestOptions): Promise<CursorPage<Schemas['SecondhandListing']>> {
+  return apiClient.page<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListings, query as QueryParams, options)
+}
+
+/** 审核决策（POST）：恰好一次由服务端状态 CAS 裁决，重放 409。 */
+export function reviewSecondhandListing(id: string, body: SecondhandListingReviewRequest,
+                                        options?: RequestOptions): Promise<Schemas['SecondhandListing']> {
+  return apiClient.post<Schemas['SecondhandListing']>(ADMIN_PATHS.secondhandListingReview(id), body, options)
+}
+
 export type AdminErrandOrderRow = Schemas['AdminErrandOrderRow']
 export type AdminErrandOrderDetail = Schemas['AdminErrandOrderDetail']
 /** 敏感查看联系方式回执：phone 缺席 = 事实缺失或策略隐藏，不得伪装成"查到了"。 */

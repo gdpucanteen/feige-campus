@@ -6,5 +6,5 @@
 -- 不回写订单风险列，删除两表不造成任何订单行为不一致。
 
 DELETE FROM schema_catalog WHERE created_by_migration = 'V39__errand_sla_and_appeal.sql';
-DROP TABLE errand_risk_appeal;
-DROP TABLE errand_sla_task;
+DROP TABLE IF EXISTS `errand_risk_appeal`;
+DROP TABLE IF EXISTS `errand_sla_task`;

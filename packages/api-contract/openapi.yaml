@@ -807,10 +807,50 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/Gone' }
+  /api/v2/comments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    delete:
+      operationId: deleteComment
+      tags: [social]
+      summary: 删除自己的评论
+      description: |
+        作者软删自己的评论（版主治理走 admin 内容治理通道）。软删事实保留原文可审计，
+        读者侧只见"评论已删除"占位。只有作者本人可删：他人评论 403，已删重复删 204 幂等。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: 已删除 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/comments/{id}/replies:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
       - $ref: '#/components/parameters/ResourceIdPath'
+    get:
+      operationId: listCommentReplies
+      tags: [social]
+      x-list: true
+      summary: 楼中楼回复列表
+      description: |
+        按父评论（{id} 必须是顶层评论）游标分页返回其全部回复，时间倒序（与一级评论同序）。
+        路径评论不存在返回 404；内容对读者不可见时与一级评论同口径返回空页（不带游标）。
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 回复游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommentListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       operationId: createCommentReply
       tags: [social]
@@ -914,6 +954,51 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/favorites/folders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/FolderIdPath'
+    patch:
+      operationId: updateFavoriteFolder
+      tags: [social]
+      summary: 改名/改可见性（PATCH 语义：null 不改）
+      description: |
+        仅收藏夹所有者可操作（他人与不存在同答 404）。name 与 visibility 至少携带一项，
+        全空 400。改名走码点校验（与创建同口径）。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FavoriteFolderUpdateRequest' }
+      responses:
+        '200':
+          description: 更新后的收藏夹
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FavoriteFolder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      operationId: deleteFavoriteFolder
+      tags: [social]
+      summary: 删除收藏夹
+      description: |
+        仅所有者可删（软删：夹与条目关系解除，已收藏内容的反应事实保持一致）。
+        他人与不存在同答 404。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: 已删除 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/favorites/folders/{id}/items:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -1179,6 +1264,25 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/notifications/read-all:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    put:
+      operationId: markAllNotificationsRead
+      tags: [social]
+      summary: 全部通知标记已读
+      description: 本校当前账号的全部未读通知一次性置为已读；重放安全（幂等，无未读时返回 markedCount=0）。
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 批量已读回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationReadAllReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v2/profile-privacy:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -1575,6 +1679,245 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v2/secondhand/publish-policy:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getSecondhandPublishPolicy
+      tags: [trade]
+      summary: 发布资格与在线额度策略（服务端统一解释，前端不得自行推导）
+      description: |
+        返回当前用户的认证状态、有效在线商品数与额度口径：免费额度、会员加成、毕业季活动覆盖、
+        是否可发布与不可发布原因码。额度与触发规则全部来自二手闲置全局设置（配置版本化），
+        服务端是唯一解释方；未认证用户也能调用（用于弹认证引导），此时 canPublish=false、
+        reasonCode=NOT_CERTIFIED。配置读取失败时本端点失败（fail-closed），不回退未知默认值。
+      responses:
+        '200':
+          description: 发布资格策略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandPublishPolicy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v2/secondhand/membership:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getSecondhandMembership
+      tags: [trade]
+      summary: 会员产品与当前权益
+      description: |
+        返回后台配置的会员产品（月度/季度/学期/年度，各自启用状态、价格、加成额度）与当前用户
+        生效中的会员权益。周期与价格完全配置驱动，客户端不得写死。
+      responses:
+        '200':
+          description: 会员产品与权益
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandMembershipView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v2/secondhand/membership/orders:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    post:
+      operationId: purchaseSecondhandMembership
+      tags: [trade]
+      summary: 购买会员（建待激活权益 + 支付意图，不入账）
+      description: |
+        仅认证学生可购买。先登记 PENDING 权益（幂等键防重复开通），再镜像订单支付意图模式创建
+        payment_order（bizType=VIP、bizId=权益 ID），响应是契约 PaymentOrder 视图；是否生效由
+        渠道回调与 PAYMENT_SUCCEEDED 事件链决定。重复回调不会重复开通或重复记账。
+        支付渠道未装配时 503 CAPABILITY_NOT_CONFIGURED，fail-closed 绝不伪装成功。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondhandMembershipPurchaseRequest' }
+      responses:
+        '201':
+          description: 支付意图
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v2/secondhand/membership/expiry-preview:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getSecondhandExpiryPreview
+      tags: [trade]
+      summary: 会员到期/额度回落的影响预览（提前通知）
+      description: |
+        执行文档 §8.8：到期处理必须提前通知，显示将受影响的商品清单和处理时间。
+        无生效会员或会员 14 天内到期时返回：到期时刻、回落后的免费额度、当前在线数、
+        将超出额度的商品清单（按创建时间从旧到新，有界 20 条）与后台配置的处理策略。
+        KEEP_ALL 策略下 affected 为空（全部保留豁免）；该预览只读，不做任何处理动作。
+      x-roles: [STUDENT]
+      responses:
+        '200':
+          description: 到期影响预览
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandExpiryPreview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v2/secondhand/credit-score:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getSecondhandCreditScore
+      tags: [trade]
+      summary: 我的二手信用分（与买家评价分开展示）
+      description: |
+        100 分制信用分，交易事件驱动、处理幂等。新用户交易数据不足时 sufficientData=false，
+        前端展示"暂无足够交易数据"，不直接显示满分。分值、事件、阈值、恢复与申诉规则由后台配置。
+      responses:
+        '200':
+          description: 信用分
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandCreditScore' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v2/admin/secondhand/listings:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListSecondhandListings
+      tags: [admin]
+      x-list: true
+      summary: 商品审核队列（按状态筛选）
+      description: |
+        管理端商品列表：state 默认 REVIEWING（待审核队列），可查任意状态；租户谓词取自令牌。
+        游标为商品 ID（UUIDv7），与全域游标分页同口径。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: state
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/AdminSecondhandListingState' }
+          default: REVIEWING
+      responses:
+        '200':
+          description: 商品游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandListingListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/secondhand/listings/{id}/review:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ListingIdPath'
+    post:
+      operationId: adminReviewSecondhandListing
+      tags: [admin]
+      summary: 商品审核决策（通过上架 / 驳回）
+      description: |
+        REVIEWING → APPROVE=ON_SALE / REJECT=REJECTED（终态，重发走新发布）。
+        决策恰好一次：状态 CAS 裁决，重放/重复审核 409。每次决策落 append-only 审核记录
+        （操作者、时间、理由）并进操作审计。仅待审核商品可审，其他状态 409。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondhandListingReviewRequest' }
+      responses:
+        '200':
+          description: 决策后的商品
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandListing' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/secondhand/users/{id}/profile:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/UserIdPath'
+    get:
+      operationId: getSecondhandUserProfile
+      tags: [admin]
+      summary: 用户二手 360° 档案（查看即审计）
+      description: |
+        管理端处置/客服视角的单用户二手档案：认证快照、商品与订单统计、信用分与最近商品行
+        （有界清单，最多 5 条）。每次调用写 secondhand_user_profile_access 访问审计
+        （谁、何时、看了谁、为什么）并落 SECONDHAND_PROFILE_VIEW 操作审计；
+        reason 必填。不提供整档案导出；IM 正文不在本档案（90 天生命周期见私信域）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - name: reason
+          in: query
+          required: true
+          description: 查看理由（审计必填）
+          schema: { type: string, minLength: 4, maxLength: 200 }
+      responses:
+        '200':
+          description: 用户二手档案
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandUserProfile' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/secondhand/settings:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getSecondhandGlobalSettings
+      tags: [admin]
+      summary: 二手闲置全局设置（当前版本）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: 全局设置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandGlobalSettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    put:
+      operationId: updateSecondhandGlobalSettings
+      tags: [admin]
+      summary: 更新二手闲置全局设置（乐观锁 + 操作审计）
+      description: |
+        带 expectedVersion 乐观锁：并发更新返回 409。每次成功更新 version+1 并落操作审计
+        （操作者、时间、变更后配置）。配置涉及权限、收费与删除口径，读取失败时相关操作 fail-closed。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondhandGlobalSettingsUpdateRequest' }
+      responses:
+        '200':
+          description: 更新后的全局设置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandGlobalSettings' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/errand/orders:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -3712,6 +4055,59 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/reports:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminListReports
+      tags: [admin]
+      x-list: true
+      summary: 举报裁决队列
+      description: |
+        本校待裁决举报（PENDING + FOLDED，时间倒序游标分页）。被阈值折叠的评论只有经
+        裁决 REJECTED 才会解封；历史裁决（UPHELD/REJECTED）经审计日志检索，不在此列。
+      x-roles: [MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 举报游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminReportListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/admin/reports/{id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    post:
+      operationId: adminDecideReport
+      tags: [admin]
+      summary: 举报裁决
+      description: |
+        裁决一条举报：UPHELD 维持折叠/下架联动，REJECTED 视为误报并联动解封被折叠评论
+        （评论恢复可见）。裁决人、时间与理由落入 operation_audit；跨校举报 404。
+      x-roles: [MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminReportDecisionRequest' }
+      responses:
+        '200':
+          description: 裁决回执
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminActionReceipt' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/admin/ratings:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -3929,7 +4325,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
-
   # ==================== 低代码运行时 ====================
   /api/v2/lowcode/pages/{pageKey}/runtime:
     parameters:
@@ -3953,6 +4348,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+
   # ==================== 切换窗口判据 cutover ====================
   # 这两条是**发布台本**消费的只读判据，不是应用客户端 API：免鉴权、且在 `V2GatewayProperties`
   # 的 `gateExemptPaths` 里（默认值同时含 `/api/v2/health/`），因此**不会**遇到 401 / 426 / 503+WRITE_FROZEN。
@@ -4915,6 +5311,7 @@ components:
         id: { $ref: '#/components/schemas/UuidV7' }
         name: { type: string, minLength: 1, maxLength: 32 }
         isDefault: { type: boolean }
+        visibility: { type: string, enum: [PRIVATE, PUBLIC], description: 可见性；收藏夹条目列表本身仍仅本人可读（404 语义不变） }
         itemCount: { type: integer, format: int64, minimum: 0 }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     FavoriteFolderListResponse:
@@ -4931,6 +5328,12 @@ components:
       additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 32 }
+    FavoriteFolderUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 32 }
+        visibility: { type: string, enum: [PRIVATE, PUBLIC] }
     FavoriteItem:
       type: object
       required: [id, folderId, targetType, targetId, createdAt]
@@ -4997,6 +5400,7 @@ components:
         id: { $ref: '#/components/schemas/UuidV7' }
         peerUserId: { $ref: '#/components/schemas/UuidV7' }
         peerHandle: { type: string, maxLength: 64 }
+        listingId: { $ref: '#/components/schemas/UuidV7', description: 商品咨询会话绑定的商品 ID；二手闲置复用论坛 IM，会话按商品聚合 }
         lastMessagePreview: { type: string, maxLength: 200, description: 撤回/封禁后为占位文案 }
         lastMessageAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         unreadCount: { type: integer, format: int64, minimum: 0 }
@@ -5017,6 +5421,9 @@ components:
       properties:
         peerUserId: { $ref: '#/components/schemas/UuidV7' }
         source: { type: string, enum: [PROFILE, CONTENT, LISTING, ORDER, SEARCH], default: PROFILE }
+        listingId:
+          $ref: '#/components/schemas/UuidV7'
+          description: source=LISTING 时必填；会话绑定商品，买卖双方均须认证学生，后台可按商品反查会话
     DmMessage:
       type: object
       required: [id, conversationId, kind, senderUserId, sentAt]
@@ -5069,6 +5476,7 @@ components:
         actorIds: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/UuidV7' }, description: 聚合的不同操作者，不得被错误合并 }
         targetType: { type: string, maxLength: 32 }
         targetId: { $ref: '#/components/schemas/UuidV7' }
+        contentId: { $ref: '#/components/schemas/UuidV7', description: 评论/回复类通知承载内容的帖子 ID（跳内容详情用）；其余类目缺席 }
         read: { type: boolean }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     NotificationListResponse:
@@ -5080,6 +5488,12 @@ components:
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
         unreadCount: { type: integer, format: int64, minimum: 0 }
+    NotificationReadAllReceipt:
+      type: object
+      required: [markedCount]
+      additionalProperties: false
+      properties:
+        markedCount: { type: integer, format: int64, minimum: 0, description: 本次实际置为已读的条数（幂等重放为 0） }
     ProfilePrivacy:
       type: object
       required: [directMessagePolicy, showFollowingList, showFavoritesList, showWalletEntry]
@@ -5118,6 +5532,7 @@ components:
         category: { type: string, maxLength: 32 }
         mediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
         contactPolicy: { type: string, enum: [DM_ONLY, DM_OR_VERIFY], default: DM_ONLY }
+        anonymous: { type: boolean, default: false, description: 匿名发布只隐藏前台展示身份，后台仍可按权限实名追溯；匿名不绕过权限、风控和审计 }
     SecondhandListing:
       type: object
       required: [id, seller, title, state, priceAmountMinor, currency, createdAt]
@@ -5125,6 +5540,7 @@ components:
       properties:
         id: { $ref: '#/components/schemas/UuidV7' }
         seller: { $ref: '#/components/schemas/AuthorSnapshotPublic' }
+        anonymous: { type: boolean, description: 匿名商品前台 seller 携带服务端按 (卖家,学校) 生成的稳定别名，不暴露真实 authorId；查看者本人与管理员仍可读真实身份 }
         title: { type: string, maxLength: 80 }
         description: { type: string, maxLength: 4000 }
         conditionLevel: { type: string, enum: [NEW, LIKE_NEW, GOOD, FAIR, BROKEN] }
@@ -5132,7 +5548,12 @@ components:
         currency: { $ref: '#/components/schemas/CurrencyCode' }
         category: { type: string, maxLength: 32 }
         mediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
-        state: { type: string, enum: [DRAFT, ON_SALE, LOCKED, SOLD, REMOVED] }
+        state:
+          type: string
+          enum: [DRAFT, REVIEWING, ON_SALE, LOCKED, SOLD, REMOVED, REJECTED]
+          description: |
+            REVIEWING=待审核（后台开启商品审核后发布进入，卖家/管理员可读，校内列表不可见）；
+            REJECTED=审核拒绝（终态，重发走新发布）；额度口径只统计 ON_SALE/LOCKED。
         tenantId: { $ref: '#/components/schemas/TenantId' }
         viewCount: { type: integer, format: int64, minimum: 0 }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
@@ -5145,6 +5566,277 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SecondhandListing' } }
         nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
         hasMore: { $ref: '#/components/schemas/HasMore' }
+    SecondhandPublishPolicy:
+      type: object
+      required: [certification, quota, canPublish]
+      additionalProperties: false
+      properties:
+        certification:
+          type: string
+          enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED]
+          description: 可信认证上下文快照，前端只据此弹认证引导，不得自行推导
+        quota:
+          type: object
+          required: [onlineCount, freeQuota, memberBonusQuota, effectiveQuota, unlimited, graduationSeasonActive]
+          additionalProperties: false
+          properties:
+            onlineCount: { type: integer, minimum: 0, description: 有效在线商品数（服务端统计口径，仅 ON_SALE/LOCKED） }
+            freeQuota: { type: integer, minimum: 0, description: 免费在线额度，0 表示免费不限制由 unlimited 表达 }
+            memberBonusQuota: { type: integer, minimum: 0, description: 会员加成额度（未生效会员为 0） }
+            effectiveQuota: { type: integer, minimum: 0, description: 当前生效额度；unlimited=true 时仅作展示参考 }
+            unlimited: { type: boolean, description: 免费不限制（配置开启或毕业季免费不限制） }
+            graduationSeasonActive: { type: boolean, description: 毕业季活动窗口内 }
+        membership:
+          type: object
+          nullable: true
+          required: [planCode, expiresAt]
+          additionalProperties: false
+          properties:
+            planCode: { type: string, enum: [MONTHLY, QUARTERLY, SEMESTER, YEARLY] }
+            expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        canPublish: { type: boolean }
+        reasonCode:
+          type: string
+          enum: [OK, NOT_CERTIFIED, QUOTA_EXCEEDED, MEMBERSHIP_REQUIRED]
+          description: canPublish=false 时的引导依据；canPublish=true 时省略
+    SecondhandMembershipPlan:
+      type: object
+      required: [planCode, enabled, priceAmountMinor, currency, bonusQuota, durationDays]
+      additionalProperties: false
+      properties:
+        planCode: { type: string, enum: [MONTHLY, QUARTERLY, SEMESTER, YEARLY] }
+        enabled: { type: boolean }
+        priceAmountMinor: { $ref: '#/components/schemas/MoneyMinor' }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        bonusQuota: { type: integer, minimum: 0, description: 该周期会员的在线商品加成额度 }
+        durationDays: { type: integer, minimum: 1, description: 权益时长（天），购买叠加到现有到期时间之后 }
+    SecondhandMembershipView:
+      type: object
+      required: [plans]
+      additionalProperties: false
+      properties:
+        plans: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/SecondhandMembershipPlan' } }
+        entitlement:
+          type: object
+          nullable: true
+          required: [planCode, startsAt, expiresAt, status]
+          additionalProperties: false
+          properties:
+            planCode: { type: string, enum: [MONTHLY, QUARTERLY, SEMESTER, YEARLY] }
+            startsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+            expiresAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+            status: { type: string, enum: [PENDING, ACTIVE, EXPIRED, CANCELLED] }
+    SecondhandMembershipPurchaseRequest:
+      type: object
+      required: [planCode]
+      additionalProperties: false
+      properties:
+        planCode: { type: string, enum: [MONTHLY, QUARTERLY, SEMESTER, YEARLY] }
+    SecondhandCreditScore:
+      type: object
+      required: [score, sufficientData]
+      additionalProperties: false
+      properties:
+        score: { type: integer, minimum: 0, maximum: 100, description: sufficientData=false 时为初始分展示口径，不代表满分信用 }
+        sufficientData: { type: boolean, description: 交易数据是否足以展示分值；false 时前端显示"暂无足够交易数据" }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    SecondhandExpiryPreview:
+      type: object
+      required: [strategy, freeQuotaAfterExpiry, onlineCount, affected, membershipExpiresAt]
+      additionalProperties: false
+      properties:
+        strategy: { type: string, enum: [KEEP_ALL, DELIST_OLDEST], description: 后台配置的超额处理策略 }
+        membershipExpiresAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 生效会员的到期时刻；无会员时为该时刻的空占位（1970-01-01T00:00:00Z 表示当前已无会员） }
+        freeQuotaAfterExpiry: { type: integer, minimum: 0, description: 回落后的免费额度（含毕业季窗口覆盖） }
+        onlineCount: { type: integer, minimum: 0, description: 当前有效在线商品数 }
+        affected:
+          type: array
+          maxItems: 20
+          description: 将超出额度的商品（从旧到新，有界 20 条）；KEEP_ALL 策略恒为空
+          items:
+            type: object
+            required: [id, title, state, createdAt]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/UuidV7' }
+              title: { type: string, maxLength: 80 }
+              state: { type: string, enum: [ON_SALE, LOCKED] }
+              createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    SecondhandUserProfile:
+      type: object
+      required: [userId, verification, listingStats, orderStats, credit, recentListings, auditedAt]
+      additionalProperties: false
+      description: 用户二手 360° 档案（聚合只读视图，bounded：recentListings 最多 5 条，不翻页不导出）
+      properties:
+        userId: { $ref: '#/components/schemas/UuidV7' }
+        verification:
+          type: string
+          enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED]
+          description: 本校认证生效口径快照
+        listingStats:
+          type: object
+          required: [total, onSale, reviewing, rejected, sold]
+          additionalProperties: false
+          properties:
+            total: { type: integer, minimum: 0 }
+            onSale: { type: integer, minimum: 0 }
+            reviewing: { type: integer, minimum: 0 }
+            rejected: { type: integer, minimum: 0 }
+            sold: { type: integer, minimum: 0 }
+        orderStats:
+          type: object
+          required: [buyerTotal, buyerCompleted, sellerTotal, sellerCompleted]
+          additionalProperties: false
+          properties:
+            buyerTotal: { type: integer, minimum: 0 }
+            buyerCompleted: { type: integer, minimum: 0 }
+            sellerTotal: { type: integer, minimum: 0 }
+            sellerCompleted: { type: integer, minimum: 0 }
+        credit:
+          type: object
+          required: [score, sufficientData]
+          additionalProperties: false
+          properties:
+            score: { type: integer, minimum: 0, maximum: 100 }
+            sufficientData: { type: boolean }
+        recentListings:
+          type: array
+          maxItems: 5
+          description: 最近发布的商品（有界，按创建时间倒序，最多 5 条）
+          items:
+            type: object
+            required: [id, title, state, createdAt]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/UuidV7' }
+              title: { type: string, maxLength: 80 }
+              state: { type: string, enum: [DRAFT, REVIEWING, ON_SALE, LOCKED, SOLD, REMOVED, REJECTED] }
+              createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        auditedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 本次查看写入访问审计的时刻 }
+    AdminSecondhandListingState:
+      type: string
+      enum: [REVIEWING, ON_SALE, LOCKED, SOLD, REMOVED, REJECTED]
+      description: 商品审核队列的筛选值域（SecondhandListing.state 去掉 DRAFT——草稿保留枚举但无入口，不可筛）
+    SecondhandListingReviewRequest:
+      type: object
+      required: [decision, reason]
+      additionalProperties: false
+      description: REJECT 时 reason 必填且不少于 4 字（卖家要知道为什么）；APPROVE 也要求填写审核说明（进审计）
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        reason: { type: string, minLength: 4, maxLength: 200 }
+    SecondhandGlobalSettings:
+      type: object
+      required: [version, quota, membership, graduationSeason, imRetention, moderation, expiryHandling]
+      additionalProperties: false
+      properties:
+        version: { type: integer, minimum: 0, description: 配置版本，乐观锁依据；0 = 该校从未配置过（此时返回文档默认口径，PUT 以 expectedVersion=0 完成首次初始化） }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        moderation:
+          type: object
+          required: [reviewEnabled]
+          additionalProperties: false
+          properties:
+            reviewEnabled: { type: boolean, description: 商品发布审核开关；开启后发布进入 REVIEWING，管理员通过后才 ON_SALE。默认关闭=发布即上架 }
+        quota:
+          type: object
+          required: [freeListingQuota, freeUnlimited, membershipTriggerEnabled]
+          additionalProperties: false
+          properties:
+            freeListingQuota: { type: integer, minimum: 0, description: 认证学生免费同时在线商品数，默认 4；0 表示免费不限制 }
+            freeUnlimited: { type: boolean, description: 免费不限制开关（开启后额度校验跳过） }
+            membershipTriggerEnabled: { type: boolean, description: 超额是否触发购买会员引导；关闭则直接拒绝发布 }
+        membership:
+          type: object
+          required: [plans]
+          additionalProperties: false
+          properties:
+            plans: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/SecondhandMembershipPlan' } }
+        graduationSeason:
+          type: object
+          required: [enabled, quota, unlimited, title, announcement]
+          additionalProperties: false
+          properties:
+            enabled: { type: boolean }
+            startsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+            endsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+            quota: { type: integer, minimum: 0, description: 毕业季免费额度（如 20 件）；unlimited=true 时仅作展示 }
+            unlimited: { type: boolean, description: 毕业季免费不限制 }
+            title: { type: string, maxLength: 64, description: 活动标题文案，页面只渲染不硬编码 }
+            announcement: { type: string, maxLength: 500, description: 活动公告文案 }
+        imRetention:
+          type: object
+          required: [retentionDays, destroyEnabled]
+          additionalProperties: false
+          properties:
+            retentionDays: { type: integer, minimum: 1, maximum: 365, description: IM 保留天数，默认 90；期满自动销毁正文与附件 }
+            destroyEnabled: { type: boolean, description: 自动销毁任务开关 }
+        expiryHandling:
+          type: object
+          required: [overQuotaStrategy, keepRecentN]
+          additionalProperties: false
+          description: 会员到期/毕业季结束导致额度回落时的超额商品处理策略（执行文档 §8.8：不静默删除）
+          properties:
+            overQuotaStrategy:
+              type: string
+              enum: [KEEP_ALL, DELIST_OLDEST]
+              description: |
+                KEEP_ALL=全部保留豁免（默认；超额商品保持在架，发布闸自动停止新增）；
+                DELIST_OLDEST=超额商品按创建时间从旧到新自动下架至额度内，并通知卖家
+            keepRecentN: { type: integer, minimum: 0, maximum: 99, description: DELIST_OLDEST 时额外保留最近 N 件不再下架；KEEP_ALL 忽略 }
+    SecondhandGlobalSettingsUpdateRequest:
+      type: object
+      required: [expectedVersion, reason, quota, membership, graduationSeason, imRetention, moderation]
+      additionalProperties: false
+      properties:
+        expectedVersion: { type: integer, minimum: 0, description: 乐观锁版本；首次初始化传 0（该校从未配置时 GET 返回的 version 即为 0） }
+        moderation:
+          type: object
+          required: [reviewEnabled]
+          additionalProperties: false
+          properties:
+            reviewEnabled: { type: boolean }
+        expiryHandling:
+          type: object
+          required: [overQuotaStrategy, keepRecentN]
+          additionalProperties: false
+          properties:
+            overQuotaStrategy: { type: string, enum: [KEEP_ALL, DELIST_OLDEST] }
+            keepRecentN: { type: integer, minimum: 0, maximum: 99 }
+        reason: { type: string, minLength: 4, maxLength: 200, description: 变更理由，随操作审计落库（额度/收费/隐私口径的变更必须可追溯） }
+        quota:
+          type: object
+          required: [freeListingQuota, freeUnlimited, membershipTriggerEnabled]
+          additionalProperties: false
+          properties:
+            freeListingQuota: { type: integer, minimum: 0 }
+            freeUnlimited: { type: boolean }
+            membershipTriggerEnabled: { type: boolean }
+        membership:
+          type: object
+          required: [plans]
+          additionalProperties: false
+          properties:
+            plans: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/SecondhandMembershipPlan' } }
+        graduationSeason:
+          type: object
+          required: [enabled, quota, unlimited, title, announcement]
+          additionalProperties: false
+          properties:
+            enabled: { type: boolean }
+            startsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+            endsAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+            quota: { type: integer, minimum: 0 }
+            unlimited: { type: boolean }
+            title: { type: string, maxLength: 64 }
+            announcement: { type: string, maxLength: 500 }
+        imRetention:
+          type: object
+          required: [retentionDays, destroyEnabled]
+          additionalProperties: false
+          properties:
+            retentionDays: { type: integer, minimum: 1, maximum: 365 }
+            destroyEnabled: { type: boolean }
     SecondhandOrderCreateRequest:
       type: object
       required: [listingId, amountMinor, currency]
@@ -5909,6 +6601,36 @@ components:
         approvalId: { $ref: '#/components/schemas/UuidV7', description: 二次确认审批单；缺失时返回 409 ADMIN_ACTION_REQUIRES_APPROVAL }
         amountMinor: { $ref: '#/components/schemas/MoneyMinor', description: 强制退款额，不得超过可退余额 }
         currency: { $ref: '#/components/schemas/CurrencyCode' }
+    AdminReport:
+      type: object
+      required: [id, targetType, targetId, reporterId, reason, status, createdAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        targetType: { type: string, enum: [CONTENT, COMMENT] }
+        targetId: { $ref: '#/components/schemas/UuidV7' }
+        reporterId: { $ref: '#/components/schemas/UuidV7' }
+        reason: { type: string, enum: [SPAM, HARASSMENT, FRAUD, PRIVACY_LEAK, ILLEGAL, OTHER] }
+        detail: { type: string, maxLength: 1024 }
+        status: { type: string, enum: [PENDING, FOLDED, UPHELD, REJECTED] }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        decidedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        decidedBy: { $ref: '#/components/schemas/UuidV7' }
+    AdminReportListResponse:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AdminReport' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
+    AdminReportDecisionRequest:
+      type: object
+      required: [outcome, reason]
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [UPHELD, REJECTED], description: UPHELD=成立（维持联动）；REJECTED=误报（联动解封） }
+        reason: { type: string, minLength: 2, maxLength: 500 }
     AdminActionReceipt:
       type: object
       required: [receiptId, action, state, auditLogId, occurredAt]
@@ -6555,7 +7277,7 @@ components:
         id: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
         componentType: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$', description: 必须在组件注册表登记，发布前校验；未知组件发布被阻断 }
         componentVersion: { type: string, pattern: '^\d+\.\d+\.\d+$' }
-        props: { type: object, maxProperties: 32, description: 组件 props——结构由组件 manifest 的 propsSchema 在发布前校验；此处做全量字符串深扫拒绝危险协议 }
+        props: { type: object, maxProperties: 32, additionalProperties: {}, description: 组件 props——结构由组件 manifest 的 propsSchema 在发布前校验；此处做全量字符串深扫拒绝危险协议 }
         style: { $ref: '#/components/schemas/LowcodeStyle' }
         events: { type: array, maxItems: 8, items: { $ref: '#/components/schemas/LowcodeEventBinding' } }
         visibleWhen:

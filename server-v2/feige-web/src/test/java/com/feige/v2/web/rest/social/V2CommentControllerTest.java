@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -210,6 +211,58 @@ class V2CommentControllerTest {
                 .andExpect(jsonPath("$.code").value("CONTENT_VISIBILITY_DENIED"));
     }
 
+    // ------------------------------------------------------------------ GET 楼中楼
+
+    @Test
+    @DisplayName("GET /comments/{id}/replies：回复游标原样翻成契约形状，路径父评论 ID 直送领域")
+    void listsCommentReplies() throws Exception {
+        when(comments.replies(any(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(comment(CHILD_ID, PARENT_ID)), "next-20260302", true));
+
+        mvc.perform(get("/api/v2/comments/{id}/replies", PARENT_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .param("cursor", "cur-1").param("limit", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(CHILD_ID.value()))
+                .andExpect(jsonPath("$.items[0].id").isString())
+                .andExpect(jsonPath("$.items[0].parentId").value(PARENT_ID.value()))
+                .andExpect(jsonPath("$.items[0].rootCommentId").value(PARENT_ID.value()))
+                .andExpect(jsonPath("$.items[0].body").value("讲得真好"))
+                .andExpect(jsonPath("$.items[0].author.masked").value(false))
+                .andExpect(jsonPath("$.nextCursor").value("next-20260302"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+
+        ArgumentCaptor<ViewerAccess> viewer = ArgumentCaptor.forClass(ViewerAccess.class);
+        verify(comments).replies(viewer.capture(), eq(PARENT_ID), eq("cur-1"), eq(10));
+        assertThat(viewer.getValue().actorId()).isEqualTo(V2SocialEndpointHarness.STUDENT);
+        assertThat(viewer.getValue().policyVersion()).isEqualTo(7L);
+    }
+
+    @Test
+    @DisplayName("GET /comments/{id}/replies：父评论不存在 → 领域 RESOURCE_NOT_FOUND 出 404")
+    void repliesToMissingCommentIsNotFound() throws Exception {
+        when(comments.replies(any(), any(), any(), anyInt()))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
+
+        mvc.perform(get("/api/v2/comments/{id}/replies", PARENT_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("GET /comments/{id}/replies：无权读者由领域返回空页，游标不随响应外泄")
+    void repliesForDeniedViewerAreEmptyPage() throws Exception {
+        when(comments.replies(any(), any(), any(), anyInt())).thenReturn(CursorPage.empty());
+
+        mvc.perform(get("/api/v2/comments/{id}/replies", PARENT_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.hasMore").value(false))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+    }
+
     // ------------------------------------------------------------------ POST 楼中楼
 
     @Test
@@ -256,6 +309,31 @@ class V2CommentControllerTest {
                         .content("{\"body\":\"+1\"}"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    // ------------------------------------------------------------------ DELETE 自己的评论
+
+    @Test
+    @DisplayName("DELETE /comments/{id}：204 软删，幂等键与路径 ID 直送领域")
+    void deletesOwnComment() throws Exception {
+        mvc.perform(delete("/api/v2/comments/{id}", COMMENT_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isNoContent());
+        verify(comments).delete(any(), eq(COMMENT_ID));
+    }
+
+    @Test
+    @DisplayName("DELETE /comments/{id}：非本人评论 → 领域 ACCESS_DENIED 出 403")
+    void deletesForeignCommentDenied() throws Exception {
+        org.mockito.Mockito.doThrow(ErrorCode.ACCESS_DENIED.of("只能删除自己的评论"))
+                .when(comments).delete(any(), eq(COMMENT_ID));
+
+        mvc.perform(delete("/api/v2/comments/{id}", COMMENT_ID.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2SocialEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
     // ------------------------------------------------------------------ 横切：认证与幂等

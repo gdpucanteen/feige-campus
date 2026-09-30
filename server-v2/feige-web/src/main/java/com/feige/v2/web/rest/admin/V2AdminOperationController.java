@@ -22,7 +22,7 @@ import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.web.rest.V2Wire;
-import com.feige.v2.web.rest.lowcode.LowcodeSchemaPrecheck;
+import com.feige.v2.platform.lowcode.LowcodeSchemaPrecheck;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;

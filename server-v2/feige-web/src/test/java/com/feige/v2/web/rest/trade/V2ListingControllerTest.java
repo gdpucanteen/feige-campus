@@ -3,6 +3,7 @@ package com.feige.v2.web.rest.trade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -349,20 +350,24 @@ class V2ListingControllerTest {
         mvc.perform(post(removePath).header("Authorization", "Bearer seller-token"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-        mvc.perform(post(removePath).header("Authorization", "Bearer seller-token")
+        // 非法路径 ID：形状守卫在触碰领域之前 400（合法 ID + 未打桩的仓储替身会落到 NPE 而不是 400）
+        mvc.perform(post("/api/v2/secondhand/listings/not-a-uuid/remove")
+                        .header("Authorization", "Bearer seller-token")
                         .header("Idempotency-Key", "listing-remove-0002"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         verify(listings, never()).remove(any(), any());
 
-        when(listings.remove(any(), any()))
-                .thenThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("下架条件更新失败"));
+        // doThrow 形式：异常在 mock 之外构造，规避 when() 求值期把真实方法链拉进栈
+        doThrow(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("下架条件更新失败"))
+                .when(listings).remove(any(), any());
         mvc.perform(post(removePath).header("Authorization", "Bearer seller-token")
                         .header("Idempotency-Key", "listing-remove-0003"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("OPTIMISTIC_LOCK_CONFLICT"));
 
-        when(listings.remove(any(), any())).thenThrow(ErrorCode.ACCESS_DENIED.of("只能下架自己的商品"));
+        doThrow(ErrorCode.ACCESS_DENIED.of("只能下架自己的商品"))
+                .when(listings).remove(any(), any());
         mvc.perform(post(removePath).header("Authorization", "Bearer seller-token")
                         .header("Idempotency-Key", "listing-remove-0004"))
                 .andExpect(status().isForbidden())
@@ -381,8 +386,8 @@ class V2ListingControllerTest {
         Instant at = V2TradeEndpointHarness.T0;
         return new SecondhandListing(V2TradeEndpointHarness.LISTING, V2TradeEndpointHarness.TENANT,
                 V2TradeEndpointHarness.SELLER, "九成新高数教材", "无笔记", SecondhandListing.ConditionLevel.LIKE_NEW,
-                Money.ofCnyMinor(1500L), "教材", mediaIds, SecondhandListing.ContactPolicy.DM_ONLY, state, 0L, at, at,
-                1L);
+                Money.ofCnyMinor(1500L), "教材", mediaIds, SecondhandListing.ContactPolicy.DM_ONLY, false, state, 0L,
+                at, at, 1L);
     }
 
     private static com.feige.v2.content.port.AuthorQueryPort authors() {

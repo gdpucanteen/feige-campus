@@ -64,6 +64,31 @@ beforeEach(() => {
 })
 
 describe('v2 通知中心', () => {
+  it('点击通知：标记已读 + 按类目跳转（评论→contentId 详情、DM→会话、其余类目不跳）', async () => {
+    // 回归（论坛 P1-20）：此前点击只标已读，通知不可到达，回访链路断裂
+    contentApi.listNotifications.mockResolvedValueOnce(page([
+      notification('n-c', { category: 'COMMENT', contentId: 'ct-9', targetId: 'cm-9' }),
+      notification('n-d', { category: 'DM', targetId: 'conv-3' }),
+      notification('n-s', { category: 'SYSTEM', targetId: 'whatever' }),
+    ]))
+    contentApi.markNotificationRead.mockResolvedValue(notification('n-c', { read: true }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; read: boolean }>
+      openNotification: (item: { id: string; read?: boolean; category?: string; targetId?: string; contentId?: string; actorIds?: string[] }) => void
+    }
+    vm.openNotification({ id: 'n-c', category: 'COMMENT', contentId: 'ct-9', targetId: 'cm-9' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=ct-9' })
+
+    vm.openNotification({ id: 'n-d', category: 'DM', targetId: 'conv-3' })
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/chat/index?id=conv-3' })
+
+    const callsBefore = (taro.navigateTo as ReturnType<typeof vi.fn>).mock.calls.length
+    vm.openNotification({ id: 'n-s', category: 'SYSTEM', targetId: 'whatever' })
+    expect((taro.navigateTo as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore)
+    wrapper.unmount()
+  })
+
   it('渲染列表：未读标识/分类中文标签/时间；unreadCount 按已加载条目统计', async () => {
     contentApi.listNotifications.mockResolvedValueOnce(page([
       notification('n-1'),

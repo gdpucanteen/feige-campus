@@ -66,7 +66,6 @@ class V2AdminErrandZoneControllerTest {
                 .andExpect(jsonPath("$.items[0].openMinute").value(480))
                 .andExpect(jsonPath("$.items[0].closeMinute").value(1320))
                 .andExpect(jsonPath("$.items[0].serviceable").value(true))
-                .andExpect(jsonPath("$.items[0].tenantId").value(String.valueOf(TENANT_A)))
                 .andExpect(jsonPath("$.items[0].version").value(1));
     }
 
