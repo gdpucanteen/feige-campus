@@ -138,6 +138,46 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('评论加载失败只降级评论区并可重试（论坛审查 P1-N6），整页保持 success 态', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockRejectedValueOnce(apiError('INTERNAL_ERROR', '评论区故障', 500))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      commentLoadError: string
+      retryComments: () => Promise<void>
+    }
+    expect(vm.state).toBe('success')
+    expect(vm.commentLoadError).toContain('评论区故障')
+    expect(wrapper.text()).toContain('点击重试')
+
+    await vm.retryComments()
+    expect(vm.commentLoadError).toBe('')
+    expect(contentApi.listComments).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('评论超 1000 码点发送前拦截（论坛审查 P1-N8）：不发请求并给出计数提示', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      commentDraft: string
+      commentError: string
+      submitComment: () => Promise<void>
+    }
+    vm.commentDraft = '评'.repeat(1001)
+    await vm.submitComment()
+    expect(contentApi.createComment).not.toHaveBeenCalled()
+    expect(vm.commentError).toContain('1000')
+
+    // 1000 码点（含 emoji 代理对）合法：emoji 按字符计
+    vm.commentDraft = '👍'.repeat(500) + '评'.repeat(500)
+    vm.commentError = ''
+    await vm.submitComment()
+    expect(contentApi.createComment).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('getContent 返回 STUDENT_VERIFICATION_REQUIRED → error 态渲染家族统一文案', async () => {
     contentApi.getContent.mockRejectedValue(apiError('STUDENT_VERIFICATION_REQUIRED', '内部细节'))
     const wrapper = await mountPage()

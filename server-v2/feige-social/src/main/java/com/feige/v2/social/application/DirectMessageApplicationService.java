@@ -260,13 +260,12 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
         DirectMessage message = load(messageId);
         Conversation conversation = loadConversation(message.conversationId());
         conversation.requireParticipant(ctx.actorId());
-        long expected = conversation.lockVersion();
         java.time.Instant readAt = time.now();
-        conversation.markRead(ctx.actorId(), readAt);
-        conversations.update(conversation, expected);
+        // 已读真源是消息行的 READ_AT（markConversationRead 一次置读）。会话行不再被回执触碰：
+        // 此前对会话行做"纯版本自增"CAS（位点根本不落库，jOOQ update 只写 last_message_at+version），
+        // 一边发消息一边回执时后提交者整事务回滚（论坛审查 2026-10-01 P1-N7）。
         messages.markConversationRead(conversation.id(), ctx.actorId(), readAt);
-        long unread = messages.unreadCount(conversation.id(), ctx.actorId(),
-                conversation.lastReadAt(ctx.actorId()));
+        long unread = messages.unreadCount(conversation.id(), ctx.actorId(), conversation.lastReadAt(ctx.actorId()));
         return new ReadReceiptView(message.id(), conversation.id(), readAt, unread);
     }
 
@@ -296,9 +295,7 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
     private int markReadInTx(SocialCommandContext ctx, PublicId conversationId) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
-        long expected = conversation.lockVersion();
-        conversation.markRead(ctx.actorId(), time.now());
-        conversations.update(conversation, expected);
+        // 会话行 CAS 移除，理由同 markMessageReadInTx（论坛审查 2026-10-01 P1-N7）
         return messages.markConversationRead(conversationId, ctx.actorId(), time.now());
     }
 

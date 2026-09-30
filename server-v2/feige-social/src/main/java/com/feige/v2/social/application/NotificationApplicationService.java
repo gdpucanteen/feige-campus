@@ -321,7 +321,15 @@ public final class NotificationApplicationService {
             case DIRECT_MESSAGE -> actor + " 给你发来一条私信";
             case SYSTEM -> "系统通知";
         };
-        return summaryText == null ? head : head + "：" + summaryText;
+        String title = summaryText == null ? head : head + "：" + summaryText;
+        // 契约 Notification.title maxLength=120（论坛审查 2026-10-01 P3，先榜 P1-16）：
+        // 整句塞 title 曾运行时超限，严格客户端/网关会整页拒收。正文全文经 body 按读者权限另发，
+        // 标题截断不丢信息。码点口径：119 + 省略号 = 120。
+        if (title.codePointCount(0, title.length()) <= 120) {
+            return title;
+        }
+        return title.codePoints().limit(119)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append) + "…";
     }
 
     /**

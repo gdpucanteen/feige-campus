@@ -707,8 +707,12 @@ public final class SocialFixtures {
 
         @Override
         public List<Report> pendingFor(PublicId targetId, ReactionTargetType targetType, int limit) {
+            // 未决 = PENDING + FOLDED（与 jOOQ 实现同口径），终态不算未决
             return rows.values().stream()
                     .filter(report -> report.targetId().equals(targetId) && report.targetType() == targetType)
+                    .filter(report -> report.status() == Report.Status.PENDING
+                            || report.status() == Report.Status.FOLDED)
+                    .limit(Math.max(1, limit))
                     .toList();
         }
 

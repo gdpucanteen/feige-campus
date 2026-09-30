@@ -128,10 +128,22 @@ TimeProvider time, UnitOfWork unitOfWork) {
         // 裁决是治理写：先确认这条举报属于当前学校，再动被举报对象。少了这一步，
         // 任一管理员拿到别校的举报 ID 就能驳回它并把对方被折叠的评论放出来。
         ctx.tenant().requireSameTenant(report.tenantId());
+        if (report.status() == Report.Status.UPHELD || report.status() == Report.Status.REJECTED) {
+            // 终态守卫（论坛审查 2026-10-01 P2-6）：此前 UPHELD⇄REJECTED 可反复翻转，每次都重复
+            // 触发解封/维持联动与审计行；控制器要求的 Idempotency-Key 只进上下文未消费，
+            // 网关同键重试即翻案。终态拒绝是可靠防线（重试拿到 409"已裁决"而非翻转）。
+            throw ErrorCode.CONFLICT.of("举报已裁决（" + report.status() + "），不可再次裁决");
+        }
         Report decided = report.decide(ctx.actorId(), outcome, reason, time.now());
         reports.update(decided);
         if (outcome == Report.Status.REJECTED) {
-            releaseFold(ctx, decided);
+            // 解封前提：该目标再无其他未决举报（论坛审查 2026-10-01 P2-7）——5 人举报折叠的
+            // 评论不能第 1 份被驳回就解封，其余 4 份"挂着但已解封"。
+            boolean othersUndecided = reports.pendingFor(decided.targetId(), decided.targetType(), 2).stream()
+                    .anyMatch(other -> !other.reportId().equals(decided.reportId()));
+            if (!othersUndecided) {
+                releaseFold(ctx, decided);
+            }
         }
         return decided;
     }

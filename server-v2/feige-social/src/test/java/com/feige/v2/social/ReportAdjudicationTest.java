@@ -91,17 +91,42 @@ class ReportAdjudicationTest {
     }
 
     @Test
-    @DisplayName("本校管理员驳回：评论恢复可见，举报落 UPHELD/REJECTED 结论与裁决人")
+    @DisplayName("本校管理员驳回：目标上全部未决举报裁完才解封；仍有未决时维持折叠（论坛审查 2026-10-01 P2-7）")
     void rejectingReportRestoresComment() {
+        // 第一份驳回：同目标还有 2 份未决举报，折叠必须维持——此前第 1 份被驳回即解封，
+        // 其余举报"挂着但已解封"
         Report decided = world.reportService.decide(adminOf(SocialFixtures.SCHOOL_A, "decide0001"), reportId,
                 Report.Status.REJECTED, "复核不构成违规");
-
         assertThat(decided.status()).isEqualTo(Report.Status.REJECTED);
+        assertThat(world.comments.findById(commentId).orElseThrow().status())
+                .as("仍有未决举报时不得提前解封")
+                .isEqualTo(CommentStatus.HIDDEN_BY_REPORT);
+
+        // 待裁决队列逐份裁完 → 解封
+        var admin = adminOf(SocialFixtures.SCHOOL_A, "decide0001");
+        var pending = world.reportService.queue(admin,
+                java.util.List.of(Report.Status.PENDING, Report.Status.FOLDED), null, 20).items();
+        for (int index = 0; index < pending.size(); index++) {
+            world.reportService.decide(admin, pending.get(index).reportId(), Report.Status.REJECTED,
+                    "批量复核不构成违规 " + index);
+        }
         assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
         assertThat(world.commentService.thread(world.verifiedViewer(), SocialFixtures.id("c0"), null, 20).items())
                 .singleElement()
                 .extracting(CommentApplicationService.CommentView::body)
                 .isEqualTo(SocialFixtures.SECRET_COMMENT);
+    }
+
+    @Test
+    @DisplayName("终态守卫：已裁决的举报不可再裁（此前 UPHELD⇄REJECTED 可反复翻转，论坛审查 P2-6）")
+    void decidedReportCannotBeReDecided() {
+        var admin = adminOf(SocialFixtures.SCHOOL_A, "guard00001");
+        world.reportService.decide(admin, reportId, Report.Status.UPHELD, "确认违规内容");
+
+        assertThatThrownBy(() -> world.reportService.decide(admin, reportId, Report.Status.REJECTED, "改判尝试"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
     }
 
     @Test

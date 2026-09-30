@@ -90,11 +90,18 @@
       <view class="v2-detail__comments">
         <text class="v2-detail__section">评论</text>
 
+        <!-- 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：正文/媒体/互动栏不被整页错误页替换 -->
+        <view v-if="commentLoadError" class="v2-detail__comments-error" @tap="retryComments">
+          <text>{{ commentLoadError }}</text>
+          <text class="v2-detail__comments-retry">· 点击重试</text>
+        </view>
+
         <view class="v2-detail__composer">
           <input
             v-model="commentDraft"
             class="v2-detail__composer-input"
-            placeholder="说点什么…"
+            placeholder="说点什么…（最多 1000 字）"
+            :maxlength="2000"
             :disabled="commentSubmitting"
           />
           <button
@@ -103,6 +110,7 @@
             @tap="submitComment"
           >{{ commentSubmitting ? '发表中…' : '发表' }}</button>
         </view>
+        <text v-if="commentDraft" class="v2-detail__composer-count">{{ codePointLength(commentDraft) }}/1000</text>
         <text v-if="commentError" class="v2-detail__composer-error">{{ commentError }}</text>
 
         <view v-if="comments.length === 0" class="v2-detail__empty">还没有评论</view>
@@ -126,6 +134,7 @@
               v-model="replyDraft"
               class="v2-detail__composer-input"
               :placeholder="replyTarget.placeholder"
+              :maxlength="2000"
               :disabled="replySubmitting"
             />
             <button
@@ -583,7 +592,12 @@ async function load(): Promise<void> {
       return
     }
     state.value = 'success'
-    await Promise.all([loadComments(), loadMedia(loaded)])
+    try {
+      await Promise.all([loadComments(), loadMedia(loaded)])
+    } catch (cause) {
+      // 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：整页错误页会把正文/媒体一起带走
+      commentLoadError.value = errorTextOf(cause, '评论加载失败')
+    }
   } catch (cause) {
     errorText.value = errorTextOf(cause, '内容加载失败')
     state.value = 'error'
@@ -596,6 +610,25 @@ async function loadComments(): Promise<void> {
   nextCursor.value = page.nextCursor
   hasMoreComments.value = page.hasMore && page.nextCursor !== null
 }
+
+// 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：此前整篇帖子被打成错误页
+const commentLoadError = ref('')
+
+async function retryComments(): Promise<void> {
+  commentLoadError.value = ''
+  try {
+    await loadComments()
+  } catch (cause) {
+    commentLoadError.value = errorTextOf(cause, '评论加载失败')
+  }
+}
+
+/** 服务端按码点限长（1000 码点，emoji 按字符计）；maxlength=2000 只挡 UTF-16 传输上限，CJK 长文必须码点预检。 */
+function codePointLength(value: string): number {
+  return Array.from(value).length
+}
+
+const COMMENT_MAX_CODEPOINTS = 1000
 
 async function loadMoreComments(): Promise<void> {
   if (!nextCursor.value || state.value === 'submitting') return
@@ -628,6 +661,10 @@ function idempotencyKeyFor(currentKey: string, snapshot: string, payloadSnapshot
 async function submitComment(): Promise<void> {
   const body = commentDraft.value.trim()
   if (!body || !contentId.value || commentSubmitting.value) return
+  if (codePointLength(body) > COMMENT_MAX_CODEPOINTS) {
+    commentError.value = `评论最多 ${COMMENT_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
+    return
+  }
   commentSubmitting.value = true
   commentError.value = ''
   const payload = { body, anonymous: false }
@@ -661,6 +698,10 @@ async function submitReply(): Promise<void> {
   const target = replyTarget.value
   const body = replyDraft.value.trim()
   if (!target || !body || replySubmitting.value) return
+  if (codePointLength(body) > COMMENT_MAX_CODEPOINTS) {
+    replyError.value = `回复最多 ${COMMENT_MAX_CODEPOINTS} 字（emoji 与生僻字按字符计）`
+    return
+  }
   replySubmitting.value = true
   replyError.value = ''
   const payload = { body, anonymous: false }
@@ -875,6 +916,9 @@ onMounted(() => {
     &[disabled] { opacity: 0.5; }
   }
   &__composer-error { font-size: 24rpx; color: #d03050; }
+  &__composer-count { font-size: 22rpx; color: #8f959e; }
+  &__comments-error { display: flex; gap: 12rpx; align-items: center; padding: 12rpx 0; font-size: 24rpx; color: #d03050; }
+  &__comments-retry { color: #4f46e5; }
   &__empty { font-size: 26rpx; color: #8f959e; text-align: center; padding: 24rpx 0; }
   &__comment { display: flex; flex-direction: column; gap: 8rpx; border-bottom: 2rpx solid #f0f1f5; padding-bottom: 16rpx; }
   &__comment-author { font-size: 24rpx; color: #4f46e5; }

@@ -27,6 +27,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.platform.port.PolicyFilter;
@@ -234,7 +235,9 @@ public final class JooqSearchMirrorStore implements SearchMirrorStore {
             condition = condition.and(BOARD_ID.eq(bytes(query.boardId())));
         }
         if (query.cursor() != null && !query.cursor().isBlank()) {
-            SearchMirrorStore.SearchCursor cursor = SearchMirrorStore.SearchCursor.parse(query.cursor()).orElseThrow();
+            // 非法游标答 400 而不是 500（论坛审查 2026-10-01 P2-13）：与内容列表游标同口径
+            SearchMirrorStore.SearchCursor cursor = SearchMirrorStore.SearchCursor.parse(query.cursor())
+                    .orElseThrow(() -> ErrorCode.VALIDATION_FAILED.of("搜索游标非法"));
             if (cursor.engagementScore() == null) {
                 // Older ID-only cursors only work for score=0 content; do not assume an arbitrary score.
                 condition = condition.and(ENGAGEMENT_SCORE.eq(0L)).and(CONTENT_ID.lt(bytes(cursor.contentId())));
