@@ -1,0 +1,532 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+  name: feige-v2-prod
+---
+apiVersion: v1
+automountServiceAccountToken: false
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2-backend
+  namespace: feige-v2-prod
+---
+apiVersion: v1
+data:
+  ES_ENABLED: "true"
+  ES_URIS: http://elasticsearch-master.feige-v2-middleware.svc.cluster.local:9200
+  ES_USERNAME: feige_v2_app
+  EVENTS_TRANSPORT: rabbit
+  FEIGE_V2_CUTOVER_PROBE_PATH: /api/v2/health/ready
+  FEIGE_V2_MIGRATION_PROBE_PATH: /api/v2/health/migrations
+  FEIGE_V2_WRITE_GATE_FILE: /etc/feige/v2/gate/enabled
+  HTTP_SSL_INSECURE: "false"
+  LOG_LEVEL: info
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: when_authorized
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,prometheus
+  MANAGEMENT_METRICS_TAGS_application: feige-campus-v2
+  MANAGEMENT_METRICS_TAGS_cluster: feige-v2-prod
+  MANAGEMENT_METRICS_TAGS_environment: production
+  PAYMENT_CALLBACK_IP_WHITELIST: REPLACE_ME_PAY_CALLBACK_CIDRS
+  RABBIT_CONFIRM_TIMEOUT: 5s
+  SERVER_PORT: "8082"
+  SPRING_DATA_REDIS_HOST: redis-master.feige-v2-middleware.svc.cluster.local
+  SPRING_DATA_REDIS_PORT: "6379"
+  SPRING_DATASOURCE_URL: jdbc:mysql://mysql-primary.feige-v2-middleware.svc.cluster.local:3306/feige_campus_v2?useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
+  SPRING_DATASOURCE_USERNAME: feige_v2_app
+  SPRING_PROFILES_ACTIVE: prod
+  SPRING_RABBITMQ_HOST: rabbitmq.feige-v2-middleware.svc.cluster.local
+  SPRING_RABBITMQ_PORT: "5672"
+  SPRING_RABBITMQ_USERNAME: feige_v2
+  SPRINGDOC_ENABLED: "false"
+  TRUSTED_PROXY_PREFIXES: REPLACE_ME_INGRESS_SERVICE_CIDR
+  TZ: Asia/Shanghai
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2-backend-config
+  namespace: feige-v2-prod
+---
+apiVersion: v1
+data:
+  enabled: "true"
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+    feige.v2/component: write-gate
+  name: feige-v2-write-gate
+  namespace: feige-v2-prod
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2-backend
+  namespace: feige-v2-prod
+spec:
+  ports:
+  - appProtocol: http
+    name: http
+    port: 8082
+    targetPort: http
+  selector:
+    app.kubernetes.io/name: feige-v2-backend
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+    feige.v2/component: metrics
+  name: feige-v2-backend-metrics
+  namespace: feige-v2-prod
+spec:
+  clusterIP: None
+  ports:
+  - appProtocol: http
+    name: metrics
+    port: 8082
+    targetPort: http
+  selector:
+    app.kubernetes.io/name: feige-v2-backend
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2-backend
+  namespace: feige-v2-prod
+spec:
+  replicas: 4
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feige-v2-backend
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        feige.v2/config-source: backend-configmap.yaml
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8082"
+        prometheus.io/scrape: "true"
+      labels:
+        app.kubernetes.io/name: feige-v2-backend
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: feige-v2-backend
+              topologyKey: kubernetes.io/hostname
+            weight: 100
+      automountServiceAccountToken: false
+      containers:
+      - envFrom:
+        - configMapRef:
+            name: feige-v2-backend-config
+        - secretRef:
+            name: feige-v2-backend-secret
+        image: ghcr.io/feige/feige-campus-v2-backend:v2.0.0
+        imagePullPolicy: IfNotPresent
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - sh
+              - -c
+              - sleep 10
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /actuator/health/liveness
+            port: http
+          periodSeconds: 20
+          timeoutSeconds: 3
+        name: backend
+        ports:
+        - containerPort: 8082
+          name: http
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /actuator/health/readiness
+            port: http
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 5
+        resources:
+          limits:
+            cpu: "2"
+            memory: 2Gi
+          requests:
+            cpu: "1"
+            memory: 1536Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        startupProbe:
+          failureThreshold: 30
+          httpGet:
+            path: /actuator/health
+            port: http
+          periodSeconds: 10
+        volumeMounts:
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /etc/feige/v2/gate
+          name: write-gate
+          readOnly: true
+      securityContext:
+        fsGroup: 10001
+        runAsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: feige-v2-backend
+      terminationGracePeriodSeconds: 45
+      topologySpreadConstraints:
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: feige-v2-backend
+        maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+      - labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: feige-v2-backend
+        maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+      volumes:
+      - emptyDir: {}
+        name: tmp
+      - configMap:
+          items:
+          - key: enabled
+            path: enabled
+          name: feige-v2-write-gate
+        name: write-gate
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2-backend
+  namespace: feige-v2-prod
+spec:
+  minAvailable: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feige-v2-backend
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2-backend
+  namespace: feige-v2-prod
+spec:
+  behavior:
+    scaleDown:
+      policies:
+      - periodSeconds: 120
+        type: Pods
+        value: 1
+      stabilizationWindowSeconds: 300
+    scaleUp:
+      policies:
+      - periodSeconds: 30
+        type: Percent
+        value: 100
+      stabilizationWindowSeconds: 30
+  maxReplicas: 12
+  metrics:
+  - resource:
+      name: cpu
+      target:
+        averageUtilization: 70
+        type: Utilization
+    type: Resource
+  - resource:
+      name: memory
+      target:
+        averageUtilization: 80
+        type: Utilization
+    type: Resource
+  minReplicas: 4
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: feige-v2-backend
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+    feige.v2/scrape: "true"
+  name: feige-v2-cutover-gates
+  namespace: feige-v2-prod
+spec:
+  groups:
+  - name: feige-v2-cutover-gates
+    rules:
+    - alert: V2GateLedgerImbalance
+      annotations:
+        runbook_url: docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook
+        summary: 开写门禁失败：账本存在不平分录
+      expr: sum(increase(feige_v2_ledger_imbalance_total[5m])) > 0
+      for: 0m
+      labels:
+        severity: critical
+    - alert: V2GateOutboxRpo
+      annotations:
+        runbook_url: docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook
+        summary: 开写门禁失败：outbox 最老事件已超 5 分钟未投递
+      expr: max(feige_v2_outbox_oldest_pending_seconds) > 300
+      for: 1m
+      labels:
+        severity: critical
+    - alert: V2GateTenantMismatch
+      annotations:
+        runbook_url: docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook
+        summary: 观察窗口内 TENANT_MISMATCH 命中率超 2%，需关闭 V2 写入口
+      expr: |
+        rate(feige_v2_tenant_mismatch_total[5m])
+          / clamp_min(rate(feige_v2_http_requests_total[5m]), 1) > 0.02
+      for: 5m
+      labels:
+        severity: critical
+    - alert: V2GateCallbackSignature
+      annotations:
+        runbook_url: docs/architecture-v2/OBSERVABILITY.md#v2-alert-runbook
+        summary: 观察窗口内支付回调验签失败率超 1%
+      expr: |
+        rate(feige_v2_payment_callback_signature_failure_total[5m])
+          / clamp_min(rate(feige_v2_payment_callback_received_total[5m]), 1) > 0.01
+      for: 3m
+      labels:
+        severity: critical
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+    feige.v2/scrape: "true"
+  name: feige-v2-backend
+  namespace: feige-v2-prod
+spec:
+  endpoints:
+  - interval: 30s
+    path: /actuator/prometheus
+    port: metrics
+    relabelings:
+    - replacement: feige-campus-v2
+      targetLabel: application
+    - replacement: backend
+      targetLabel: tier
+    scrapeTimeout: 10s
+  namespaceSelector:
+    ownNamespace: true
+  selector:
+    matchLabels:
+      feige.v2/component: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  annotations:
+    cert-manager.io/cluster-issuer: feige-v2-production
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"
+    nginx.ingress.kubernetes.io/limit-rps: "30"
+    nginx.ingress.kubernetes.io/proxy-body-size: 20m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/use-forwarded-headers: "true"
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2
+  namespace: feige-v2-prod
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: v2-api.feige-campus.com
+    http:
+      paths:
+      - backend:
+          service:
+            name: feige-v2-backend
+            port:
+              name: http
+        path: /api/v2/health/ready
+        pathType: Exact
+      - backend:
+          service:
+            name: feige-v2-backend
+            port:
+              name: http
+        path: /ws/v2
+        pathType: Prefix
+      - backend:
+          service:
+            name: feige-v2-backend
+            port:
+              name: http
+        path: /api/v2
+        pathType: Prefix
+  tls:
+  - hosts:
+    - v2-api.feige-campus.com
+    secretName: feige-v2-tls
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2-backend-ingress
+  namespace: feige-v2-prod
+spec:
+  egress:
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+  - ports:
+    - port: 3306
+      protocol: TCP
+    - port: 6379
+      protocol: TCP
+    - port: 5672
+      protocol: TCP
+    - port: 9200
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          feige.v2/tier: middleware
+  - ports:
+    - port: 443
+      protocol: TCP
+    to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+  - ports:
+    - port: 8082
+      protocol: TCP
+    to:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: feige-v2-backend
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+    ports:
+    - port: 8082
+      protocol: TCP
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+    ports:
+    - port: 8082
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: feige-v2-backend
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: feige-v2-backend
+    app.kubernetes.io/part-of: feige-campus-v2
+    environment: production
+  name: feige-v2-default-deny
+  namespace: feige-v2-prod
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
