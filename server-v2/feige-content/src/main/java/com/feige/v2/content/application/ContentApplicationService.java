@@ -304,6 +304,19 @@ public final class ContentApplicationService {
 
     // ------------------------------------------------------------------ 管理与审核
 
+    /** 审核台查看全文的固定口径：进策略请求（ADMIN_REVIEW 必带审计理由），不重复落审计行——
+     * 查看本身只是处置的前置，随后的治理动作才携带可追责理由并落 operation_audit。 */
+    static final String REVIEW_VIEW_JUSTIFICATION = "管理端审核台查看全文（治理动作前置）";
+
+    /**
+     * 审核视角详情（论坛 P1-9 盲审收口）：走 {@code ADMIN_REVIEW} 用途的详情出口——
+     * 管理员 + 校级作用域 + 审计理由三闸齐全才放行正文，其余读者照常按普通可见性判定。
+     * 此前该出口无任何 REST 消费者，审核员只能看标题与计数就给通过/拒绝结论。
+     */
+    public ContentDetailView reviewDetail(ViewerAccess viewer, PublicId contentId) {
+        return outlets.detail(viewer, contentId, AccessPurpose.ADMIN_REVIEW, REVIEW_VIEW_JUSTIFICATION);
+    }
+
     public ContentOperationResult moderate(CommandContext ctx, PublicId contentId, Moderation moderation,
                                            String reason) {
         return unitOfWork.inTransaction(() -> moderateInTx(ctx, contentId, moderation, reason));

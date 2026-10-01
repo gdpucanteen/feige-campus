@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.feige.v2.commerce.domain.policy.PublishDecision;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
@@ -167,6 +168,23 @@ public class SecondhandListingApplicationService {
             return concurrent;
         }
         reservations.ensureStock(published.listingId(), command.tenantId(), SINGLE_UNIT_STOCK);
+
+        // V41 并发收口：前置检查(count-then-act)存在窄窗口竞态——同卖家并发双发都拿到
+        // "额度内"的旧计数后双双落库。落库后以服务端口径复核在线额度，超限即把自己
+        // 刚插的这件 CAS 下架(ON_SALE→REMOVED)、放弃幂等占有并以 QUOTA_EXCEEDED 拒绝:
+        // 不变式"在线 ≤ 有效额度"在直接上架路径恒成立;双败保守但安全(边界竞态双方都拒)。
+        // REVIEWING 不计入在线额度,无需补偿。
+        if (published.state() == SecondhandListing.State.ON_SALE) {
+            PublishDecision.Result post = policy.publishPolicy(actor);
+            if (!post.unlimited() && post.onlineCount() > post.effectiveQuota()) {
+                SecondhandListing withdrawn =
+                        published.remove(published.state(), published.version(), time.now());
+                listings.compareAndSet(withdrawn, published.state(), published.version());
+                idempotency.abandon(scopedKey);
+                metrics.secondhandListingPublish("quota_exceeded");
+                throw ErrorCode.QUOTA_EXCEEDED.of("在线商品数已达额度上限（并发保护，请稍后重试）");
+            }
+        }
         idempotency.complete(scopedKey, published.listingId(), time.now());
         metrics.secondhandListingPublish("ok");
         return published;

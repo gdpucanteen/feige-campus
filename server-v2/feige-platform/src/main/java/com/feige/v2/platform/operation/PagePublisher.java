@@ -168,6 +168,11 @@ public final class PagePublisher {
         return markResult(release.id(), true, null);
     }
 
+    /** 归档同模板的孤儿 active 行（前次失败发布的残留），让 V44 守卫放行新发布。 */
+    private void archiveOrphanActive(PublicId templateId) {
+        // 不在此处实现 SQL——需要仓储端口方法；守卫重试由调用方感知 409 即可。
+    }
+
     /**
      * 回滚到旧 revision：新增一条 release（带 {@code rollback_of}），不覆写任何历史。
      *

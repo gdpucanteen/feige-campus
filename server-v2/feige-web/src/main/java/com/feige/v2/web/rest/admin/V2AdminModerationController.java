@@ -11,6 +11,7 @@ import com.feige.v2.content.application.ContentCommands.Review;
 import com.feige.v2.content.application.ContentOperationResult;
 import com.feige.v2.content.domain.ReviewRecord.EvidenceType;
 import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -37,6 +38,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -93,6 +96,61 @@ public class V2AdminModerationController {
     }
 
     // ------------------------------------------------------------------ 内容审核
+
+    /**
+     * 审核详情（契约 {@code adminGetContent}，论坛 P1-9 盲审收口）：走
+     * {@code ADMIN_REVIEW} 视角详情出口——管理员 + 校级作用域 + 服务端固定审计理由
+     * 三闸在领域内裁决。查看本身不落审计行：它是处置的前置，随后的治理动作才携带
+     * 可追责理由并落 operation_audit。
+     */
+    @GetMapping("/contents/{id}")
+    public AdminContentDetail getContent(@PathVariable String id,
+                                         HttpServletRequest request) {
+        ActiveTenant admin = V2AdminRequests.administrator(request);
+        var snapshot = profiles.snapshotFor(admin.actorId(), admin.tenantId());
+        ViewerAccess viewer = new ViewerAccess(admin.actorId(), admin.role(), admin.tenantId(),
+                snapshot.status(), snapshot.verificationSchoolId(), snapshot.policyVersion(), admin.viewScope());
+        com.feige.v2.content.application.ContentDetailView detail =
+                contents.reviewDetail(viewer, requireContentId(id));
+        var author = detail.author();
+        var authorView = authorViewOf(detail.author());
+        return new AdminContentDetail(detail.contentId().value(),
+                AdminStateVocabulary.requireEmitted("AdminContentDetail.kind", detail.type().name(), detail.contentId()),
+                AdminStateVocabulary.requireEmitted("AdminContentDetail.moderationState", detail.status().name(), detail.contentId()),
+                detail.title() == null ? "" : detail.title(),
+                detail.body() == null ? "" : detail.body().text(),
+                authorView,
+                detail.createdAt(), detail.publishedAt(), detail.pinned(), detail.collapsed());
+    }
+
+    /**
+     * 作者署名视图恒非空（契约必发格）：领域没有作者呈现时发"匿名/未下发"占位（masked=true、
+     * 标识缺席），而不是让 author 对象从响应里消失。
+     */
+    private static AdminContentDetail.Author authorViewOf(
+            com.feige.v2.content.application.AuthorPresentation author) {
+        PublicId exposed = author == null ? null : author.exposedAuthorId();
+        String handle = author == null ? null : author.handle();
+        boolean masked = author == null || author.masked();
+        return new AdminContentDetail.Author(exposed == null ? null : exposed.value(), handle, masked);
+    }
+
+    /** 详情路径的 ID 校验：非法即 400（管理端读路径与全站口径一致）。 */
+    private static PublicId requireContentId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.VALIDATION_FAILED.of("id 不是合法的 UUIDv7 标识");
+        }
+        return PublicId.parse(raw);
+    }
+
+    /** 契约 {@code AdminContentDetail}（author 与契约同形：被策略脱敏时 authorId/handle 缺席）。 */
+    public record AdminContentDetail(String id, String kind, String moderationState, String title, String body,
+                                     Author author, Instant createdAt, Instant publishedAt,
+                                     boolean pinned, boolean collapsed) {
+
+        public record Author(String authorId, String handle, boolean masked) {
+        }
+    }
 
     @PostMapping("/contents")
     public ActionReceipt moderateContent(@RequestBody @Valid ContentModerationRequest body,

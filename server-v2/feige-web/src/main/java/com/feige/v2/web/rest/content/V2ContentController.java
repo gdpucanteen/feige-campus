@@ -271,9 +271,9 @@ public class V2ContentController {
                                        Visibility visibility) {
     }
 
-    /** 契约 {@code ContentKind}。 */
+    /** 契约 {@code ContentKind}（论坛 P1-17 收敛后于同日落地 QUESTION/PHOTO：ContentType 已扩列）。 */
     public enum ContentKind {
-        POST, POLL, REPOST
+        POST, QUESTION, PHOTO, POLL, REPOST
     }
 
     /** 契约 {@code Visibility}。 */
@@ -409,8 +409,10 @@ public class V2ContentController {
             return null;
         }
         return switch (type) {
-            // 契约没有这三个枚举位；并入 POST 是"少披露"而不是"错披露"：类型细化需要契约补值。
+            // LOST_AND_FOUND/ANNOUNCEMENT/DRAFT 契约仍无这三个枚举位；并入 POST 是"少披露"而非"错披露"。
             case POST, LOST_AND_FOUND, ANNOUNCEMENT, DRAFT -> "POST";
+            case QUESTION -> "QUESTION";
+            case PHOTO -> "PHOTO";
             case POLL -> "POLL";
             case REPOST -> "REPOST";
         };
@@ -437,6 +439,8 @@ public class V2ContentController {
     private static ContentType typeOf(ContentKind kind) {
         return switch (kind) {
             case POST -> ContentType.POST;
+            case QUESTION -> ContentType.QUESTION;
+            case PHOTO -> ContentType.PHOTO;
             case POLL -> ContentType.POLL;
             case REPOST -> ContentType.REPOST;
         };

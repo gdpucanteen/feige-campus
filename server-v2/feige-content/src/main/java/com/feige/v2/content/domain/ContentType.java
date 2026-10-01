@@ -8,6 +8,10 @@ public enum ContentType {
 
     /** 普通帖子：进入公开分发，必须先过审核。 */
     POST(true, true, false, false, false),
+    /** 提问：与 POST 同审核/媒体口径（问答机制为产品后续迭代）。论坛 P1-17 拍板落地。 */
+    QUESTION(true, true, false, false, false),
+    /** 图片帖：与 POST 同口径，媒体为内容主体（发布器以选图入口引导）。论坛 P1-17 拍板落地。 */
+    PHOTO(true, true, false, false, false),
     /** 失物招领：需要额外的拾获/遗失事实，同样过审核。 */
     LOST_AND_FOUND(true, true, true, false, false),
     /** 转发：必须携带源内容引用，附言与正文受同一访问策略约束。 */

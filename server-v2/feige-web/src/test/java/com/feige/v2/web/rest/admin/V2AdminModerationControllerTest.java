@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -57,6 +58,7 @@ import com.feige.v2.platform.rating.RatingApplicationService;
 class V2AdminModerationControllerTest {
 
     private static final PublicId CONTENT_ID = PublicId.random();
+    private static final PublicId EXPOSED_AUTHOR = PublicId.random();
     private static final PublicId USER_ID = PublicId.random();
     private static final PublicId RATING_ID = PublicId.random();
 
@@ -123,6 +125,49 @@ class V2AdminModerationControllerTest {
 
     private static ContentOperationResult result() {
         return new ContentOperationResult(CONTENT_ID, ContentStatus.PUBLISHED, 1L, 3L, false, false, "cache-key");
+    }
+
+    // ------------------------------------------------------------------ 审核详情（查看全文）
+
+    @Test
+    @DisplayName("GET /admin/contents/{id}：ADMIN_REVIEW 视角下发正文与脱敏署名（论坛 P1-9 盲审收口）")
+    void getsContentDetailForReview() throws Exception {
+        var presentation = new com.feige.v2.content.application.AuthorPresentation(EXPOSED_AUTHOR, "作者甲", false,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED);
+        var noMedia = java.util.Collections.<com.feige.v2.content.port.MediaAccessPort.SignedMedia>emptyList();
+        var noTopics = java.util.Collections.<PublicId>emptyList();
+        var noComments = java.util.Collections.<com.feige.v2.content.application.ContentDetailView.CommentView>emptyList();
+        when(contents.reviewDetail(any(), eq(CONTENT_ID))).thenReturn(
+                new com.feige.v2.content.application.ContentDetailView(CONTENT_ID, 101L,
+                        com.feige.v2.content.domain.ContentType.POST,
+                        com.feige.v2.content.domain.ContentStatus.PUBLISHED, 1L, 7L,
+                        new com.feige.v2.content.application.OutletProjection(
+                                com.feige.v2.content.domain.ContentOutlet.DETAIL, true, null,
+                                "流星雨正文", EXPOSED_AUTHOR, "作者甲", 7L),
+                        null, "今晚操场有流星雨", null, presentation, noMedia,
+                        noTopics, null, false, false,
+                        java.time.Instant.parse("2026-03-01T00:00:00Z"),
+                        java.time.Instant.parse("2026-03-01T00:30:00Z"), null, noComments,
+                        null, "cache-key", false,
+                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC));
+
+        mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(CONTENT_ID.value()))
+                .andExpect(jsonPath("$.kind").value("POST"))
+                .andExpect(jsonPath("$.moderationState").value("PUBLISHED"))
+                .andExpect(jsonPath("$.body").value("流星雨正文"))
+                .andExpect(jsonPath("$.author.authorId").value(EXPOSED_AUTHOR.value()))
+                .andExpect(jsonPath("$.author.masked").value(false));
+    }
+
+    @Test
+    @DisplayName("GET /admin/contents/{id}：学生 token 403")
+    void studentCannotViewReviewDetail() throws Exception {
+        mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

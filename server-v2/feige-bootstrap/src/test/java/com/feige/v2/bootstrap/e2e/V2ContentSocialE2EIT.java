@@ -216,6 +216,42 @@ class V2ContentSocialE2EIT extends V2EndToEndFixture {
     }
 
     @Test
+    @DisplayName("DM 逐消息通知（论坛 P1-3）：同会话每条消息各落一条通知，未读随消息增长")
+    void directMessageNotificationsArePerMessage() {
+        Session sender = registerAndLogin(SCHOOL_A);
+        Session receiver = registerAndLogin(SCHOOL_A);
+
+        Response opened = sender.post("/api/v2/dm/conversations",
+                body().put("peerUserId", receiver.accountId).put("source", "PROFILE"));
+        assertThat(opened.status()).isEqualTo(201);
+        String conversationId = opened.body().path("id").asText();
+
+        java.util.function.UnaryOperator<String> sendMessage = text -> {
+            Response sent = sender.post("/api/v2/dm/conversations/" + conversationId + "/messages",
+                    body().put("clientMessageId", com.feige.v2.kernel.id.PublicId.random().value())
+                            .put("kind", "TEXT").put("body", text));
+            assertThat(sent.status()).as("发送成功（信封=%s）", sent.body()).isEqualTo(201);
+            return sent.body().path("id").asText();
+        };
+
+        sendMessage.apply("第一条：真库上 V46 的消息维度键要落得进去");
+        long afterFirst = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM notification WHERE recipient_id = ? AND kind = 'DIRECT_MESSAGE'",
+                Integer.class,
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(receiver.accountId)));
+        assertThat(afterFirst).as("第一条消息落一条 DM 通知").isEqualTo(1);
+
+        sendMessage.apply("第二条：此前被会话级去重键吞掉（论坛 P1-3）");
+        long afterSecond = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM notification WHERE recipient_id = ? AND kind = 'DIRECT_MESSAGE'",
+                Integer.class,
+                com.feige.v2.infrastructure.db.UuidBytes.toBytes(java.util.UUID.fromString(receiver.accountId)));
+        assertThat(afterSecond)
+                .as("同会话第二条消息必须再落一条通知——逐消息口径的真库回归")
+                .isEqualTo(afterFirst + 1);
+    }
+
+    @Test
     @DisplayName("私信准入在真进程上生效：默认放行开会话，对方收紧后同一入口立刻 403")
     void directMessageGateIsEnforcedAtOpen() {
         Session sender = registerAndLogin(SCHOOL_A);

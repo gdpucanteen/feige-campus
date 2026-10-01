@@ -2,6 +2,9 @@ package com.feige.v2.commerce;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.List;
@@ -16,6 +19,7 @@ import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.ListingPage;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.PublishListing;
 import com.feige.v2.commerce.application.SecondhandListingApplicationService.RemoveListing;
+import com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ConditionLevel;
 import com.feige.v2.commerce.domain.trade.SecondhandListing.ContactPolicy;
@@ -121,6 +125,63 @@ class SecondhandListingLifecycleTest {
 
         assertThat(isolated.hold(new ReservationRepository.Ticket(published.listingId(), PublicId.random(),
                 TENANT, 1, "hold-after-publish"))).as("缺行=售罄的断链已闭合").isPresent();
+    }
+
+    @Test
+    @DisplayName("并发收口：落库后复核超限 => CAS 自下架+放弃占有+QUOTA_EXCEEDED(不超额占架)")
+    void concurrentOverQuotaCompensates() {
+        // 额度 2;预置 1 件在线。前置检查放行(1<2),模拟竞态:落库后另一并发发布已把计数推到 3>2
+        settings.put(1, new SecondhandGlobalSettings(
+                new SecondhandGlobalSettings.Quota(2, false, true),
+                new SecondhandGlobalSettings.Membership(List.of()),
+                new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
+                new SecondhandGlobalSettings.ImRetention(90, true),
+                new SecondhandGlobalSettings.Moderation(false),
+                new SecondhandGlobalSettings.ExpiryHandling(
+                        SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                new SecondhandGlobalSettings.NotificationTemplates(List.of())));
+        var seededA = listing(TENANT, State.ON_SALE, 1L);
+        var seededB = listing(TENANT, State.ON_SALE, 2L);
+        listings.insert(seededA);
+        listings.insert(seededB);
+        listings.insert(listing(TENANT, State.REMOVED, 1L)); // 不计入在线
+
+        var overDecision = new com.feige.v2.commerce.domain.policy.PublishDecision.Result(
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, 3, 0, 2, 2, false, false,
+                null, false, "QUOTA_EXCEEDED");
+        var mockPolicy = org.mockito.Mockito.mock(SecondhandPolicyApplicationService.class);
+        org.mockito.Mockito.when(mockPolicy.settings(TENANT)).thenReturn(
+                new SecondhandGlobalSettings(
+                        new SecondhandGlobalSettings.Quota(2, false, true),
+                        new SecondhandGlobalSettings.Membership(List.of()),
+                        new SecondhandGlobalSettings.GraduationSeason(false, null, null, 20, false, "毕业季清仓", "公告"),
+                        new SecondhandGlobalSettings.ImRetention(90, true),
+                        new SecondhandGlobalSettings.Moderation(false),
+                        new SecondhandGlobalSettings.ExpiryHandling(
+                                SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
+                        new SecondhandGlobalSettings.NotificationTemplates(List.of())));
+        // 前置检查放行(1<2);竞态注入:落库后复核时计数已被并发发布推到 3>2
+        var withinDecision = new com.feige.v2.commerce.domain.policy.PublishDecision.Result(
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, 1, 2, 0, 2, false, false,
+                null, true, "OK");
+        org.mockito.Mockito.when(mockPolicy.assertCanPublish(any())).thenReturn(withinDecision);
+        org.mockito.Mockito.when(mockPolicy.publishPolicy(any())).thenReturn(overDecision);
+        var racing = new SecondhandListingApplicationService(listings, reservations, idempotency,
+                identifiers, time, mockPolicy, com.feige.v2.kernel.observability.V2Metrics.noop());
+
+        var thrown = catchThrowable(() -> racing.publish(sellerTenant(),
+                new PublishListing(TENANT, "竞态第 2 件", "描述正文", ConditionLevel.GOOD, PRICE, null,
+                        List.of(), ContactPolicy.DM_ONLY, false),
+                IdempotencyKey.of("publish-race-compensate")));
+
+        assertThat(thrown).isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.QUOTA_EXCEEDED);
+        // 补偿生效:自己的新行 CAS 自下架,在线回到额度内;幂等占有已放弃(同键可安全重试)
+        assertThat(listings.countOnlineBySeller(TENANT, seller)).isEqualTo(2);
+        assertThat(listings.all().stream()
+                .filter(l -> l.state() == State.REMOVED)).hasSize(2);
+        assertThat(idempotency.size()).as("放弃的占有不留悬挂行").isZero();
     }
 
     @Test

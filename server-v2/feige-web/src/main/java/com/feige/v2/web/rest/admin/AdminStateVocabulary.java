@@ -341,6 +341,8 @@ public final class AdminStateVocabulary {
     private static final Map<String, List<String>> EMITTED = Map.ofEntries(
             Map.entry("AdminContentRecord.kind", CONTENT_KIND),
             Map.entry("AdminContentRecord.state", CONTENT),
+            Map.entry("AdminContentDetail.kind", CONTENT_KIND),
+            Map.entry("AdminContentDetail.moderationState", CONTENT),
             // AdminContentRecord.author 这一枚子对象里的枚举格：契约把它列进 required，值出自身份侧枚举
             Map.entry("AuthorSnapshotPublic.verification", VERIFICATION),
             Map.entry("AdminUserRecord.role", ROLE),
