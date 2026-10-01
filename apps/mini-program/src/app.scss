@@ -8,6 +8,52 @@ body {
   background: var(--feige-bg);
 }
 
+/* H5 专属页面返回栏（元素由 app.ts 注入）：Taro H5 不挂载小程序式导航栏，
+   非 tab 页在 H5 上没有标题与返回键。weapp 不注入该元素，样式随 selector 空转。 */
+#h5-page-chrome {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1100;
+  height: 44px;
+  align-items: center;
+  background: var(--feige-surface, #fff);
+  border-bottom: 1px solid var(--feige-border, #e5e7eb);
+}
+
+#h5-page-chrome-back {
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  font-size: 26px;
+  line-height: 44px;
+  color: var(--feige-text, #111827);
+  padding: 0 0 2px;
+  cursor: pointer;
+}
+
+#h5-page-chrome-title {
+  flex: 1;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--feige-text, #111827);
+  /* 视觉居中补偿：左侧返回键占位 44px */
+  margin-right: 44px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 栏出现时把页面内容整体下移，避免首屏被覆盖 */
+body.h5-chrome-on .taro_page {
+  padding-top: 44px;
+  box-sizing: border-box;
+}
+
 /* H5 桌面视口锁定手机形态：Taro H5 的 rpx/rem 随视口宽度等比缩放，
    宽屏下整页会被等比放大而非呈现手机版式。宽屏时锁定 rem 基准
    （等价 375px 视口），内容约束为居中手机宽容器。
@@ -23,10 +69,11 @@ body {
     margin: 0 auto;
     box-shadow: 0 0 40px rgba(20, 20, 20, 0.18);
   }
-  /* tabBar / 导航栏等 fixed 元素同步约束到手机容器内 */
+  /* tabBar / 导航栏 / H5 返回栏等 fixed 元素同步约束到手机容器内 */
   .taro-tabbar__bar,
   .taro-navigation-bar,
-  .taro-navigation-bar-no-icon {
+  .taro-navigation-bar-no-icon,
+  #h5-page-chrome {
     max-width: 480PX !important;
     left: 50% !important;
     transform: translateX(-50%);

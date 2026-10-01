@@ -40,4 +40,55 @@ const app = createApp({
 app.config.errorHandler = (error: unknown) => {
   recordCrash('vue.errorHandler', error)
 }
+
+// H5 专属页面 chrome：Taro 4 的 H5 端不挂载小程序式导航栏（微信里它是原生壳提供的），
+// 而 V2 页面普遍按「原生栏存在」设计 → H5 上非 tab 页既无标题也无返回键（2026-10-02
+// 用户实测反馈）。此处注入一条全局返回栏：仅 H5、仅非 tabBar 页；标题取 document.title
+// （Taro 路由按页面配置写入）；返回键走 history.back，首屏无历史时隐藏。
+// weapp 构建零影响（TARO_ENV 分支裁剪）。
+if (process.env.TARO_ENV === 'h5') {
+  const TAB_PAGES = ['/v2/pages/feed/index', '/v2/pages/dm-list/index', '/v2/pages/profile/index']
+  const bar = document.createElement('div')
+  bar.id = 'h5-page-chrome'
+  const back = document.createElement('button')
+  back.id = 'h5-page-chrome-back'
+  back.setAttribute('aria-label', '返回')
+  back.textContent = '‹'
+  // 站内路由栈：SPA 会话内见过的 hash。有来路时 history.back()（保留原生页栈语义），
+  // 直达落地（外链/刷新进入）时回首页——history.length 含浏览器全局历史，不可靠。
+  const routeStack: string[] = []
+  let lastSeenHash: string | null = null
+  back.addEventListener('click', () => {
+    if (routeStack.length > 1) history.back()
+    else location.hash = '#/home'
+  })
+  const title = document.createElement('span')
+  title.id = 'h5-page-chrome-title'
+  bar.append(back, title)
+  const syncChrome = () => {
+    const path = location.hash.replace(/^#/, '').split('?')[0]
+    if (location.hash !== lastSeenHash) {
+      if (lastSeenHash !== null) routeStack.push(location.hash)
+      lastSeenHash = location.hash
+    }
+    const isTab = TAB_PAGES.some(p => path.startsWith(p))
+    const show = !isTab && path !== '/'
+    bar.style.display = show ? 'flex' : 'none'
+    document.body.classList.toggle('h5-chrome-on', show)
+    if (show) {
+      title.textContent = document.title || ''
+      // 首屏直达（SPA 会话内无来路）时返回键改为「回首页」语义，仍显示
+      back.style.visibility = 'visible'
+    }
+  }
+  const mount = () => {
+    document.body.prepend(bar)
+    window.addEventListener('hashchange', syncChrome)
+    setInterval(syncChrome, 800)
+    syncChrome()
+  }
+  if (document.body) mount()
+  else document.addEventListener('DOMContentLoaded', mount)
+}
+
 export default app
