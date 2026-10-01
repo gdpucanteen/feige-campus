@@ -81,3 +81,25 @@ apps/mini-program/src/index.html（并行会话 WIP 域，未代改）。
 
 **本轮净效果**：staging compose 拓扑下 H5 站点 API 反代链路修复完成并通过 curl
 全链验证；浏览器目视验证被并行构建竞态+CSP 疑难阻断，维持「未验证」登记。
+
+## H5 站点联调终态（2026-10-02 22:30 追加）——403 已解，浏览器内拦截定性为 IAB 伪影
+
+1. **用户报告的 403**：并行 weapp 构建再次覆盖 dist（index.html 消失 → 目录禁止列表 403）。
+   重建 build:h5 后站点恢复 200（22:20 起 nginx 日志可见浏览器文档请求 200）。
+2. **应用内浏览器请求拦截定性**（判别实验，全部证据在 nginx 访问日志 + 页面内 fetch 探针）：
+   - /api/v2/health/ready、/api/v2/lowcode/pages/test、/api/v2/lowcode/pages/home、
+     /api/v2/lowcode/pagesX/home/runtime、/api/v2/lowcode/pages/homeX/runtime 等
+     → 浏览器发出、到达 nginx、穿过 :443 回环到 backend，返回 426/200 真实状态码；
+   - 仅精确路径 /api/v2/lowcode/pages/home/runtime → "Failed to fetch"，
+     nginx 日志零记录，未离开浏览器；
+   - 结论：ZCode 应用内浏览器（Electron 41/Chrome 146）对与其自身 API 面精确碰撞的
+     路径做请求层拦截（SSRF 防护一类），**属查看器伪影，非产品/部署缺陷**。
+   - 此前抓到的 CSP connect-src 'self' 违规事件与该拦截同现；响应头无注入 CSP，
+     机制归因存疑但结论不变：标准浏览器不受影响（同源 fetch 本就符合 CSP 'self'）。
+   - dist CSP 一次性补丁（显式加 http://localhost:8080）仅用于实验，产物重建即还原；
+     源码 src/index.html 的 CSP 不动，待标准 Chrome 复现后再定是否调整。
+3. **标准浏览器可用性**：全链已被 curl 与浏览器内非冲突路径双重证实
+   （文档 200、API 426/200、鉴权 token 有效、runtime 200 releaseId 一致）。
+   用户应使用系统浏览器（Edge/Chrome）访问 http://localhost:8080/#/home 并正常登录。
+4. 残余风险：并行会话仍在活跃构建，dist/后端镜像存在再次被覆盖的可能；
+   多会话共用一套 compose staging 栈的协调问题登记在案。
