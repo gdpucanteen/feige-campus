@@ -1500,6 +1500,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/secondhand/users/lookup": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Exact secondhand user lookup by phone
+         * @description 仅限本校的精确手机号定位；手机号不做模糊搜索。必须携带审计理由，
+         *     每次调用写入敏感访问审计（SECONDHAND_PROFILE_VIEW）。
+         */
+        get: operations["lookupSecondhandUserByPhone"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/secondhand/orders/{id}/rating": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        /** List ratings for a secondhand order */
+        get: operations["listSecondhandOrderRatings"];
+        put?: never;
+        /**
+         * Rate a completed secondhand order
+         * @description 交易完成后互评（买家/卖家各一次，唯一键兜底；重复提交 409）。
+         */
+        post: operations["rateSecondhandOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/secondhand/settings": {
         parameters: {
             query?: never;
@@ -2497,6 +2548,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/activities/{activityId}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 活动详情
+         * @description 单条可见活动（DRAFT/CANCELLED 与跨租户 id 统一 404，不区分「不存在」与「不可见」）。低代码数据源 ds-activity-detail 的背书端点（2026-10-02 staging 实测登记的缺口）。
+         */
+        get: operations["getActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/boards": {
         parameters: {
             query?: never;
@@ -2562,6 +2638,33 @@ export interface paths {
          *     帧协议见 `events/notification.yaml` 的 chat.messageRouted。
          */
         get: operations["openChatSocket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/admin/contents/{id}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Moderation detail for one content item
+         * @description 审核台"查看全文"（论坛盲审收口）：ADMIN_REVIEW 视角详情出口——管理员 + 校级作用域 +
+         *     服务端固定审计理由三闸在领域内裁决。查看本身不落审计行，随后的治理动作才携带可追责理由。
+         */
+        get: operations["adminGetContent"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4219,6 +4322,10 @@ export interface components {
             senderUserId: components["schemas"]["UuidV7"];
             recalled?: boolean;
             sentAt: components["schemas"]["DateTimeRfc3339"];
+            /** @description 已读状态口径（SENT/READ）；已读位点挂在会话上，回执按消息行派生 */
+            readStatus?: string;
+            /** @description 对端置读时刻；缺席 = 尚未已读 */
+            readAt?: components["schemas"]["DateTimeRfc3339"];
         };
         DmMessageListResponse: {
             items: components["schemas"]["DmMessage"][];
@@ -4359,6 +4466,10 @@ export interface components {
                 unlimited: boolean;
                 /** @description 毕业季活动窗口内 */
                 graduationSeasonActive: boolean;
+                /** @description 毕业季活动标题；活动未启用时缺席 */
+                graduationTitle?: string;
+                /** @description 毕业季公告文案；缺席 = 未配置 */
+                graduationAnnouncement?: string;
             };
             membership?: {
                 /** @enum {string} */
@@ -4459,6 +4570,72 @@ export interface components {
                 state: "DRAFT" | "REVIEWING" | "ON_SALE" | "LOCKED" | "SOLD" | "REMOVED" | "REJECTED";
                 createdAt: components["schemas"]["DateTimeRfc3339"];
             }[];
+            /** @description 授权查看的身份三元组（含手机号，敏感；缺席 = 本次查看未授权详情）。 */
+            identity: {
+                userId: components["schemas"]["UuidV7"];
+                displayName: string;
+                phone: string;
+            };
+            /** @description 全量商品列表（授权详情视图；缺席 = 未授权或为空）。 */
+            listings: {
+                id: components["schemas"]["UuidV7"];
+                title: string;
+                state: string;
+                createdAt: components["schemas"]["DateTimeRfc3339"];
+            }[];
+            /** @description 全量订单列表（授权详情视图）。 */
+            orders: {
+                id: components["schemas"]["UuidV7"];
+                orderNo: string;
+                /** @enum {string} */
+                role: "BUYER" | "SELLER";
+                state: string;
+                /** Format: int64 */
+                amountMinor: number;
+                createdAt: components["schemas"]["DateTimeRfc3339"];
+            }[];
+            /** @description 全量跑腿订单列表（授权详情视图）。 */
+            errandOrders: {
+                id: components["schemas"]["UuidV7"];
+                /** @enum {string} */
+                role: "PUBLISHER" | "RIDER";
+                state: string;
+                createdAt: components["schemas"]["DateTimeRfc3339"];
+            }[];
+            /** @description 与商品绑定的会话列表（授权详情视图，含逐消息正文与销毁标记）。 */
+            conversations: {
+                conversationId: components["schemas"]["UuidV7"];
+                listingId: components["schemas"]["UuidV7"];
+                messages: {
+                    id: components["schemas"]["UuidV7"];
+                    body: string;
+                    sentAt: components["schemas"]["DateTimeRfc3339"];
+                    readStatus: string;
+                    readAt?: components["schemas"]["DateTimeRfc3339"];
+                    contentState?: string;
+                    attachmentPresent: boolean;
+                    destroyedAt?: components["schemas"]["DateTimeRfc3339"];
+                }[];
+            }[];
+            /** @description 信用分明细事件（授权详情视图）。 */
+            creditEvents: {
+                delta: number;
+                reasonCode: string;
+                sourceRef?: string;
+                occurredAt: components["schemas"]["DateTimeRfc3339"];
+            }[];
+            /** @description 双向评分列表；available=false 表示该用户暂无评分。 */
+            ratings: {
+                available: boolean;
+                items: {
+                    id: components["schemas"]["UuidV7"];
+                    score: number;
+                    /** @enum {string} */
+                    role: "BUYER" | "SELLER";
+                    comment?: string;
+                    createdAt: components["schemas"]["DateTimeRfc3339"];
+                }[];
+            };
             /** @description 本次查看写入访问审计的时刻 */
             auditedAt: components["schemas"]["DateTimeRfc3339"];
         };
@@ -4472,6 +4649,12 @@ export interface components {
             /** @enum {string} */
             decision: "APPROVE" | "REJECT";
             reason: string;
+        };
+        SecondhandFeePolicy: {
+            buyerServiceFeeBps: number;
+            sellerCommissionBps: number;
+            memberServiceFeeDiscountBps: number;
+            memberCommissionDiscountBps: number;
         };
         SecondhandGlobalSettings: {
             /** @description 配置版本，乐观锁依据；0 = 该校从未配置过（此时返回文档默认口径，PUT 以 expectedVersion=0 完成首次初始化） */
@@ -4531,6 +4714,7 @@ export interface components {
                 /** @description 覆盖正文，缺席=只覆盖标题 */
                 body?: string;
             }[];
+            feePolicy: components["schemas"]["SecondhandFeePolicy"];
         };
         SecondhandGlobalSettingsUpdateRequest: {
             /** @description 乐观锁版本；首次初始化传 0（该校从未配置时 GET 返回的 version 即为 0） */
@@ -4571,6 +4755,7 @@ export interface components {
                 retentionDays: number;
                 destroyEnabled: boolean;
             };
+            feePolicy: components["schemas"]["SecondhandFeePolicy"];
         };
         /** @description amountMinor 必须等于商品价；服务端不信任客户端价格，不等即 409 CONFLICT */
         SecondhandOrderCreateRequest: {
@@ -5240,6 +5425,52 @@ export interface components {
             hasMore: components["schemas"]["HasMore"];
             /** Format: int64 */
             quotaRemaining?: number;
+        };
+        /** @description Exact current-school secondhand user lookup result; returned only to audited administrators. */
+        SecondhandUserLookup: {
+            userId: components["schemas"]["UuidV7"];
+            displayName: string;
+            phone: string;
+            auditedAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        SecondhandTransactionRatingRequest: {
+            score: number;
+            communication: number;
+            itemAccuracy: number;
+            handoff: number;
+            comment?: string;
+        };
+        SecondhandTransactionRating: {
+            id: components["schemas"]["UuidV7"];
+            orderId: components["schemas"]["UuidV7"];
+            raterId: components["schemas"]["UuidV7"];
+            rateeId: components["schemas"]["UuidV7"];
+            /** @enum {string} */
+            side: "BUYER" | "SELLER";
+            score: number;
+            communication: number;
+            itemAccuracy: number;
+            handoff: number;
+            comment?: string;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /** @description Moderation detail returned to authorized administrators. */
+        AdminContentDetail: {
+            id: components["schemas"]["UuidV7"];
+            kind: components["schemas"]["AdminContentKind"];
+            moderationState: components["schemas"]["AdminContentState"];
+            title: string;
+            body: string;
+            /** @description 被策略脱敏时 authorId/handle 缺席、masked=true（署名视图恒非空）。 */
+            author?: {
+                authorId?: components["schemas"]["UuidV7"];
+                handle?: string;
+                masked: boolean;
+            };
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+            publishedAt?: components["schemas"]["DateTimeRfc3339"];
+            pinned: boolean;
+            collapsed: boolean;
         };
         AdminContentRecord: {
             contentId: components["schemas"]["UuidV7"];
@@ -5932,6 +6163,8 @@ export interface components {
             name?: string;
             /** Format: int64 */
             version: number;
+            headRevision: number;
+            publishedRevision?: number | null;
             state: components["schemas"]["AdminPageState"];
             /** @description page-renderer schema 的哈希，用于校验兼容 */
             schemaFingerprint?: string;
@@ -9240,6 +9473,104 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    lookupSecondhandUserByPhone: {
+        parameters: {
+            query: {
+                /** @description 精确 11 位手机号。 */
+                phone: string;
+                /** @description 敏感查看的审计理由。 */
+                reason: string;
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matched active user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandUserLookup"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listSecondhandOrderRatings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Order ratings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandTransactionRating"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    rateSecondhandOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecondhandTransactionRatingRequest"];
+            };
+        };
+        responses: {
+            /** @description Rating created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondhandTransactionRating"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     getSecondhandGlobalSettings: {
         parameters: {
             query?: never;
@@ -10657,6 +10988,35 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getActivity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                activityId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 活动详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserActivity"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listBoards: {
         parameters: {
             query?: {
@@ -10741,6 +11101,36 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    adminGetContent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Moderation detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContentDetail"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     adminListContents: {

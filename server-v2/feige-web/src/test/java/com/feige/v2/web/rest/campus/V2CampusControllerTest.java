@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -40,15 +41,14 @@ import com.feige.v2.web.error.RestErrorHandler;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -66,6 +66,8 @@ class V2CampusControllerTest {
     private static final PublicId ACCOUNT = PublicId.random();
     private static final long TENANT = 101L;
     private static final long OTHER_TENANT = 202L;
+    /** byId(ActiveTenant, …) 桩用：与 tenants.authenticate("student-token") 签发的租户态一致。 */
+    private static final ActiveTenant STUDENT_TENANT = new ActiveTenant(ACCOUNT, TENANT, TENANT, ActorRole.STUDENT, 1L, null);
     private static final Instant T0 = Instant.parse("2026-09-19T08:00:00Z");
 
     private OperationApplicationService operations;
@@ -94,17 +96,16 @@ class V2CampusControllerTest {
                         ACCOUNT, TENANT, com.feige.v2.contracts.access.VerificationStatus.UNVERIFIED, null,
                         com.feige.v2.contracts.access.SchoolAccessPolicyMode.OFF, 7L, null));
 
-        ObjectMapper viewMapper = new ObjectMapper()
-                .registerModule(new V2ValueJsonModule())
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+        JsonMapper viewMapper = JsonMapper.builder()
+                .addModule(new V2ValueJsonModule())
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .setSerializationInclusion(JsonInclude.Include.NON_NULL);
-        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new ObjectMapper(),
+                .changeDefaultPropertyInclusion(inc -> inc.withValueInclusion(JsonInclude.Include.NON_NULL))
+                .build();
+        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, new JsonMapper(),
                 new V2GatewayProperties(null, false, null, null, null).publicPaths());
         mvc = MockMvcBuilders.standaloneSetup(new V2CampusController(operations, activities, boards, profiles))
                 .setControllerAdvice(new RestErrorHandler())
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(viewMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(viewMapper))
                 .addFilters(new TraceIdFilter(), authentication)
                 .build();
     }
@@ -207,6 +208,41 @@ class V2CampusControllerTest {
         mvc.perform(get("/api/v2/activities"))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(activities);
+    }
+
+    @Test
+    @DisplayName("GET /activities/{id}：200 契约形状（低代码 ds-activity-detail 的背书端点）")
+    void activityDetailReturnsContractShape() throws Exception {
+        Activity open = Activity.create(PublicId.random(), TENANT, "校园歌手大赛", "本周五晚", 50, 0,
+                Money.ofCnyMinor(0L), T0.plusSeconds(86400), T0.plusSeconds(90000), null, T0);
+        when(activities.byId(STUDENT_TENANT, open.id())).thenReturn(open);
+
+        mvc.perform(get("/api/v2/activities/" + open.id().value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(open.id().value()))
+                .andExpect(jsonPath("$.title").value("校园歌手大赛"))
+                .andExpect(jsonPath("$.state").value("OPEN"))
+                .andExpect(jsonPath("$.capacity").value(50))
+                .andExpect(jsonPath("$.signedUpCount").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /activities/{id}：不可见/跨租户/不存在统一 404；非法 id 400")
+    void activityDetailRejectsInvisibleAndMalformed() throws Exception {
+        when(activities.byId(eq(STUDENT_TENANT), any()))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("活动不存在"));
+
+        mvc.perform(get("/api/v2/activities/" + PublicId.random().value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(get("/api/v2/activities/not-a-uuid")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        verify(activities, times(1)).byId(any(), any());
     }
 
     // ------------------------------------------------------------------ 板块

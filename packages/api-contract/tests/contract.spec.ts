@@ -86,6 +86,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-28 WIP 批次：C 端校园只读面 + 反馈提交（后端 V2CampusController / V2FeedbackController 已实现）
   '/api/v2/announcements': ['get'],
   '/api/v2/activities': ['get'],
+  '/api/v2/activities/{activityId}': ['get'],
   '/api/v2/boards': ['get'],
   '/api/v2/feedback': ['post'],
   '/api/v2/secondhand/listings': ['post', 'get'],
@@ -99,11 +100,11 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/secondhand/orders/{id}/arbitration': ['post'],
   // 2026-09-29 批次：买家支付意图入口（渠道未装配 503 fail-closed）
   '/api/v2/secondhand/orders/{id}/pay': ['post'],
+  '/api/v2/secondhand/orders/{id}/rating': ['get', 'post'],
   // 2026-09-29 二手批次（同分支先行改动）：我的发布列表、卖家自助下架、买家取消未支付订单
   '/api/v2/secondhand/listings/mine': ['get'],
   '/api/v2/secondhand/listings/{id}/remove': ['post'],
   '/api/v2/secondhand/orders/{id}/cancel': ['post'],
-  // 2026-09-30 二手闲置 V2 批次：发布资格策略、会员产品/购买、信用分、管理端全局设置
   '/api/v2/secondhand/publish-policy': ['get'],
   '/api/v2/secondhand/membership': ['get'],
   '/api/v2/secondhand/membership/orders': ['post'],
@@ -116,6 +117,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/secondhand/listings/{id}/review': ['post'],
   // 2026-09-30 二手 360° 档案：查看即审计（GET + reason 必填）
   '/api/v2/admin/secondhand/users/{id}/profile': ['get'],
+  '/api/v2/admin/secondhand/users/lookup': ['get'],
   '/api/v2/errand/orders': ['get'],
   // 2026-09-29 批次：骑手接单广场（本校 OPEN 池）
   '/api/v2/errand/orders/open': ['get'],
@@ -161,6 +163,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/ai/conversations/{id}/messages': ['post'],
   '/api/v2/ai/usage': ['get'],
   '/api/v2/admin/contents': ['get', 'post'],
+  // 2026-09-30 论坛审核台查看全文
+  '/api/v2/admin/contents/{id}': ['get'],
   '/api/v2/admin/users': ['get', 'post'],
   '/api/v2/admin/orders': ['get', 'post'],
   // 2026-09-29 跑腿 V4 第二批：管理端救援/争议台（队列、详情、收货码重置、敏感联系方式查看）
@@ -228,6 +232,10 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 const EXPECTED_LIST_OPERATIONS = 44
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
+/** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
+const UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS = {
+  rateSecondhandOrder: 'Database uniqueness on tenant, order, and rater returns 409 for duplicate submissions; this service does not consume request keys.',
+} as const
 /**
  * 切换窗口的两条只读判据（封闭豁免清单，下面三处都做了**双向**断言，不许悄悄扩表或留过期豁免）。
  *
@@ -460,7 +468,8 @@ describe('V2 路由表', () => {
     // 审核决策（POST /admin/secondhand/listings/{id}/review），共 176 条操作。
     // 2026-09-30 二手 360° 档案：+1 查看即审计（GET /admin/secondhand/users/{id}/profile）
     // 2026-09-30 到期处理预览：+1 GET /secondhand/membership/expiry-preview，共 178 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(178)
+    // 2026-10-02 低代码数据源背书：+1 GET /activities/{activityId}（ds-activity-detail 之前声明了无契约背书的端点），共 183 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(183)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -586,7 +595,7 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-09-30 论坛治理闭环：+1 举报裁决（AdminReportDecisionRequest）
     // 2026-09-30 论坛 Phase 1 第四批：+1 收藏夹更新（FavoriteFolderUpdateRequest）
     // 2026-09-30 二手闲置审核流：+1 审核决策（SecondhandListingReviewRequest）
-    expect(requestBodies.length).toBe(79)
+    expect(requestBodies.length).toBe(80)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -702,11 +711,12 @@ describe('写操作幂等键', () => {
     // 2026-09-30 论坛治理闭环：+1 adminDecideReport（举报裁决，幂等键必带），93 → 94。
     // 2026-09-30 论坛 Phase 1 第四批：+3（收藏夹 PATCH/DELETE、通知全部已读），94 → 97。
   // 2026-09-30 二手闲置审核流：+1 审核决策（强制 Idempotency-Key）
-  expect(TABLE_WRITE_COUNT).toBe(98)
+  expect(TABLE_WRITE_COUNT).toBe(99)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
     for (const view of writes) {
+      if (Object.hasOwn(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS, view.operationId)) continue
       const label = `${view.method.toUpperCase()} ${view.path}`
       const header = mergedParameters(view).find((parameter) => parameter.name === 'Idempotency-Key')
       expect(header, `${label} 缺少 Idempotency-Key 头`).toBeDefined()
@@ -719,7 +729,10 @@ describe('写操作幂等键', () => {
   it('除供应商回调外一律 required: true，且例外清单封闭', () => {
     const derived = writes.filter((view) => typeof view.operation['x-idempotency-source'] === 'string')
     expect(derived.map((view) => view.operationId).sort()).toEqual([...DERIVED_IDEMPOTENCY_OPERATIONS].sort())
+    expect(Object.keys(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS)).toEqual(['rateSecondhandOrder'])
+    expect(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS.rateSecondhandOrder.trim().length).toBeGreaterThan(30)
     for (const view of writes) {
+      if (Object.hasOwn(UNIQUE_CONSTRAINT_IDEMPOTENCY_EXCEPTIONS, view.operationId)) continue
       const label = `${view.method.toUpperCase()} ${view.path}`
       const header = mergedParameters(view).find((parameter) => parameter.name === 'Idempotency-Key') as Json
       if (DERIVED_IDEMPOTENCY_OPERATIONS.includes(view.operationId)) {
@@ -904,7 +917,7 @@ describe('客户端版本与安全面', () => {
     // 2026-09-30 论坛治理闭环：+2 举报队列与裁决（GET /admin/reports、POST .../decision）
     // 2026-09-30 二手闲置审核流：+2 审核队列（GET）与审核决策（POST）
     // 2026-09-30 二手 360° 档案：+1 档案查看（GET，reason 必填进审计）
-    expect(TABLE_ADMIN_COUNT).toBe(59)
+    expect(TABLE_ADMIN_COUNT).toBe(61)
   })
 })
 

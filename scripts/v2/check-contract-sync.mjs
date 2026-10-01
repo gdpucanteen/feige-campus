@@ -142,6 +142,7 @@ const CLIENT_UNRESOLVED_MAXIMUM = 9
 const CLIENT_DESCRIPTOR_MAXIMUM = 17
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
+  ['GET /api/v2/activities/{activityId}', '低代码数据源 ds-activity-detail 的背书端点：调用点在数据源注册表（provider.path 动态拼 activityId），由 DATASOURCE_PATH_UNCONTRACTED 断言对账，A 段调用扫描天然看不见（2026-10-02 staging 实测登记的缺口补齐）'],
   ['POST /api/v2/callbacks/wechat/pay', '供应商回调：只能由微信服务器调用，前端不得调用（Task 5 回调适配器）'],
   ['POST /api/v2/callbacks/tianque/pay', '供应商回调：只能由天阙调用，前端不得调用（后端为独立 TianqueCallbackHandler 端口，见 PaymentCallbackController）'],
   ['GET /api/v2/ws/chat', 'WebSocket 升级入口：不走 JSON 客户端，所以免 A 段调用点对账；后端存在性由 B2 段按 addHandler 注册判定（ChatWebSocketHandler 已落地）'],
@@ -211,7 +212,20 @@ async function loadContract() {
   } catch {
     throw new Error('无法解析 YAML：请先在仓库根执行 pnpm install（yaml 由 packages/api-contract 提供）')
   }
-  const doc = parse(readFileSync(CONTRACT, 'utf8'))
+  // 防写坏闸（2026-10-02 事故）：编码工具以 GBK 回写 UTF-8 曾在一天内两次毁掉契约，且
+  // GBK 类损坏"可解析、门禁绿"——结构检查拦不住。三道闸：U+FFFD（显式损坏）、
+  // CRLF（写出口径漂移）、标题金丝雀（GBK 静默腐坏的兜底）。命中即 fail-fast。
+  const raw = readFileSync(CONTRACT, 'utf8')
+  if (raw.includes('\uFFFD')) {
+    throw new Error('契约文件含 U+FFFD 替换符：编码已被写坏。修法：git show HEAD:packages/api-contract/openapi.yaml 恢复后重放在途新增（防写坏闸）')
+  }
+  if (raw.includes('\r\n')) {
+    throw new Error('契约文件含 CRLF 行尾：写出口径漂移，请以 LF 保存后再跑门禁（防写坏闸）')
+  }
+  const doc = parse(raw)
+  if (doc?.info?.title !== '肥哥校园 V2 API') {
+    throw new Error(`契约标题金丝雀不匹配：期望 "肥哥校园 V2 API"，实际 "${doc?.info?.title ?? '(缺席)'}"——契约被静默改写或写坏（防写坏闸）`)
+  }
   const operations = new Map()
   for (const [path, item] of Object.entries(doc?.paths ?? {})) {
     for (const method of HTTP_OPERATIONS) {
@@ -2633,6 +2647,26 @@ async function main() {
   } else if (client.summary.files > 0 && client.summary.descriptors.length < CLIENT_DESCRIPTOR_MAXIMUM) {
     fail(problems, 'STALE_ALLOWLIST',
       `描述符形态调用点已降到 ${client.summary.descriptors.length}，请把 CLIENT_DESCRIPTOR_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
+  }
+
+  // 低代码数据源注册表：provider.path 必须有契约背书。2026-10-02 staging 实测：
+  // ds-activity-detail 曾声明了契约里不存在的 /api/v2/activities/{activityId}，
+  // 后端如实 404「接口不存在」，页面顶部裸出 RESOURCE_NOT_FOUND——注册表先于契约
+  // 写了端点，而本门禁此前只对账路由表与调用点，不看数据源。路径参数名归一后比对。
+  const registrySource = readFileSync(join(REPO, 'packages', 'api-contract', 'src', 'lowcode', 'data-source-registry.ts'), 'utf8')
+  const declaredSources = [...registrySource.matchAll(/provider:\s*\{\s*method:\s*'(get|post)',\s*path:\s*'([^']+)'/g)]
+  if (declaredSources.length === 0) {
+    fail(problems, 'DATASOURCE_REGISTRY_EMPTY',
+      '低代码数据源注册表里解析不到任何 provider 声明——文件被改写或正则失配，先修注册表再跑门禁')
+  }
+  for (const match of declaredSources) {
+    const method = match[1].toUpperCase()
+    const path = match[2]
+    const entry = contractByPath.get(normalizePath(path))
+    if (!entry || !entry.methods.has(method)) {
+      fail(problems, 'DATASOURCE_PATH_UNCONTRACTED',
+        `数据源声明了契约里不存在的端点 ${method} ${path}：先在 openapi.yaml 落契约（含脱敏口径），再让注册表引用；页面顶部的裸 RESOURCE_NOT_FOUND 就是这类声明在真实环境的下场`)
+    }
   }
 
   // 契约声明但客户端未调用 → 必须在 CONTRACT_ONLY_WITH_REASON 里登记理由

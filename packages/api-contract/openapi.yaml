@@ -1876,6 +1876,80 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/secondhand/users/lookup:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: lookupSecondhandUserByPhone
+      tags: [admin]
+      summary: Exact secondhand user lookup by phone
+      description: |
+        仅限本校的精确手机号定位；手机号不做模糊搜索。必须携带审计理由，
+        每次调用写入敏感访问审计（SECONDHAND_PROFILE_VIEW）。
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - name: phone
+          in: query
+          required: true
+          description: 精确 11 位手机号。
+          schema: { type: string, pattern: "^[0-9]{11}$" }
+        - name: reason
+          in: query
+          required: true
+          description: 敏感查看的审计理由。
+          schema: { type: string, minLength: 4, maxLength: 200 }
+      responses:
+        '200':
+          description: Matched active user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandUserLookup' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v2/secondhand/orders/{id}/rating:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: rateSecondhandOrder
+      tags: [trade]
+      summary: Rate a completed secondhand order
+      description: 交易完成后互评（买家/卖家各一次，唯一键兜底；重复提交 409）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondhandTransactionRatingRequest' }
+      responses:
+        '201':
+          description: Rating created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondhandTransactionRating' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    get:
+      operationId: listSecondhandOrderRatings
+      tags: [trade]
+      summary: List ratings for a secondhand order
+      responses:
+        '200':
+          description: Order ratings
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SecondhandTransactionRating' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/admin/secondhand/settings:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -2954,6 +3028,28 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v2/activities/{activityId}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: activityId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    get:
+      operationId: getActivity
+      tags: [platform]
+      summary: 活动详情
+      description: 单条可见活动（DRAFT/CANCELLED 与跨租户 id 统一 404，不区分「不存在」与「不可见」）。低代码数据源 ds-activity-detail 的背书端点（2026-10-02 staging 实测登记的缺口）。
+      responses:
+        '200':
+          description: 活动详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserActivity' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/boards:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -3020,6 +3116,28 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
   # ==================== 管理端 admin ====================
+  /api/v2/admin/contents/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    get:
+      operationId: adminGetContent
+      tags: [admin]
+      summary: Moderation detail for one content item
+      description: |
+        审核台"查看全文"（论坛盲审收口）：ADMIN_REVIEW 视角详情出口——管理员 + 校级作用域 +
+        服务端固定审计理由三闸在领域内裁决。查看本身不落审计行，随后的治理动作才携带可追责理由。
+      x-roles: [MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: Moderation detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminContentDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/admin/contents:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5436,6 +5554,8 @@ components:
         senderUserId: { $ref: '#/components/schemas/UuidV7' }
         recalled: { type: boolean }
         sentAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        readStatus: { type: string, description: 已读状态口径（SENT/READ）；已读位点挂在会话上，回执按消息行派生 }
+        readAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 对端置读时刻；缺席 = 尚未已读 }
     DmMessageListResponse:
       type: object
       x-list: true
@@ -5586,6 +5706,8 @@ components:
             effectiveQuota: { type: integer, minimum: 0, description: 当前生效额度；unlimited=true 时仅作展示参考 }
             unlimited: { type: boolean, description: 免费不限制（配置开启或毕业季免费不限制） }
             graduationSeasonActive: { type: boolean, description: 毕业季活动窗口内 }
+            graduationTitle: { type: string, maxLength: 64, description: 毕业季活动标题；活动未启用时缺席 }
+            graduationAnnouncement: { type: string, maxLength: 500, description: 毕业季公告文案；缺席 = 未配置 }
         membership:
           type: object
           nullable: true
@@ -5664,7 +5786,7 @@ components:
               createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     SecondhandUserProfile:
       type: object
-      required: [userId, verification, listingStats, orderStats, credit, recentListings, auditedAt]
+      required: [userId, verification, identity, listingStats, orderStats, credit, recentListings, listings, orders, errandOrders, conversations, creditEvents, ratings, auditedAt]
       additionalProperties: false
       description: 用户二手 360° 档案（聚合只读视图，bounded：recentListings 最多 5 条，不翻页不导出）
       properties:
@@ -5712,6 +5834,109 @@ components:
               title: { type: string, maxLength: 80 }
               state: { type: string, enum: [DRAFT, REVIEWING, ON_SALE, LOCKED, SOLD, REMOVED, REJECTED] }
               createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        identity:
+          type: object
+          required: [userId, displayName, phone]
+          additionalProperties: false
+          description: 授权查看的身份三元组（含手机号，敏感；缺席 = 本次查看未授权详情）。
+          properties:
+            userId: { $ref: '#/components/schemas/UuidV7' }
+            displayName: { type: string, maxLength: 80 }
+            phone: { type: string, pattern: "^[0-9]{11}$" }
+        listings:
+          type: array
+          description: 全量商品列表（授权详情视图；缺席 = 未授权或为空）。
+          items:
+            type: object
+            required: [id, title, state, createdAt]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/UuidV7' }
+              title: { type: string, maxLength: 80 }
+              state: { type: string }
+              createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        orders:
+          type: array
+          description: 全量订单列表（授权详情视图）。
+          items:
+            type: object
+            required: [id, orderNo, role, state, amountMinor, createdAt]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/UuidV7' }
+              orderNo: { type: string, maxLength: 40 }
+              role: { type: string, enum: [BUYER, SELLER] }
+              state: { type: string }
+              amountMinor: { type: integer, format: int64, minimum: 0 }
+              createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        errandOrders:
+          type: array
+          description: 全量跑腿订单列表（授权详情视图）。
+          items:
+            type: object
+            required: [id, role, state, createdAt]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/UuidV7' }
+              role: { type: string, enum: [PUBLISHER, RIDER] }
+              state: { type: string }
+              createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        conversations:
+          type: array
+          description: 与商品绑定的会话列表（授权详情视图，含逐消息正文与销毁标记）。
+          items:
+            type: object
+            required: [conversationId, listingId, messages]
+            additionalProperties: false
+            properties:
+              conversationId: { $ref: '#/components/schemas/UuidV7' }
+              listingId: { $ref: '#/components/schemas/UuidV7' }
+              messages:
+                type: array
+                items:
+                  type: object
+                  required: [id, body, sentAt, readStatus, attachmentPresent]
+                  additionalProperties: false
+                  properties:
+                    id: { $ref: '#/components/schemas/UuidV7' }
+                    body: { type: string, maxLength: 4000 }
+                    sentAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+                    readStatus: { type: string }
+                    readAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+                    contentState: { type: string }
+                    attachmentPresent: { type: boolean }
+                    destroyedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        creditEvents:
+          type: array
+          description: 信用分明细事件（授权详情视图）。
+          items:
+            type: object
+            required: [delta, reasonCode, occurredAt]
+            additionalProperties: false
+            properties:
+              delta: { type: integer }
+              reasonCode: { type: string, maxLength: 40 }
+              sourceRef: { type: string, maxLength: 64 }
+              occurredAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        ratings:
+          type: object
+          required: [available, items]
+          additionalProperties: false
+          description: 双向评分列表；available=false 表示该用户暂无评分。
+          properties:
+            available: { type: boolean }
+            items:
+              type: array
+              items:
+                type: object
+                required: [id, score, role, createdAt]
+                additionalProperties: false
+                properties:
+                  id: { $ref: '#/components/schemas/UuidV7' }
+                  score: { type: integer, minimum: 0, maximum: 100 }
+                  role: { type: string, enum: [BUYER, SELLER] }
+                  comment: { type: string, maxLength: 500 }
+                  createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         auditedAt: { $ref: '#/components/schemas/DateTimeRfc3339', description: 本次查看写入访问审计的时刻 }
     AdminSecondhandListingState:
       type: string
@@ -5725,9 +5950,18 @@ components:
       properties:
         decision: { type: string, enum: [APPROVE, REJECT] }
         reason: { type: string, minLength: 4, maxLength: 200 }
+    SecondhandFeePolicy:
+      type: object
+      required: [buyerServiceFeeBps, sellerCommissionBps, memberServiceFeeDiscountBps, memberCommissionDiscountBps]
+      additionalProperties: false
+      properties:
+        buyerServiceFeeBps: { type: integer, minimum: 0, maximum: 10000 }
+        sellerCommissionBps: { type: integer, minimum: 0, maximum: 10000 }
+        memberServiceFeeDiscountBps: { type: integer, minimum: 0, maximum: 10000 }
+        memberCommissionDiscountBps: { type: integer, minimum: 0, maximum: 10000 }
     SecondhandGlobalSettings:
       type: object
-      required: [version, quota, membership, graduationSeason, imRetention, moderation, expiryHandling, notificationTemplates]
+      required: [version, quota, membership, graduationSeason, imRetention, moderation, expiryHandling, notificationTemplates, feePolicy]
       additionalProperties: false
       properties:
         version: { type: integer, minimum: 0, description: 配置版本，乐观锁依据；0 = 该校从未配置过（此时返回文档默认口径，PUT 以 expectedVersion=0 完成首次初始化） }
@@ -5796,9 +6030,10 @@ components:
               templateKey: { type: string, minLength: 4, maxLength: 40, description: 如 secondhand.order.shipped / completed / refund-final / quota-guard }
               title: { type: string, maxLength: 120, description: '覆盖标题，支持 {orderId}/{amount} 等占位符' }
               body: { type: string, maxLength: 300, description: 覆盖正文，缺席=只覆盖标题 }
+        feePolicy: { $ref: '#/components/schemas/SecondhandFeePolicy' }
     SecondhandGlobalSettingsUpdateRequest:
       type: object
-      required: [expectedVersion, reason, quota, membership, graduationSeason, imRetention, moderation, expiryHandling, notificationTemplates]
+      required: [expectedVersion, reason, quota, membership, graduationSeason, imRetention, moderation, expiryHandling, notificationTemplates, feePolicy]
       additionalProperties: false
       properties:
         expectedVersion: { type: integer, minimum: 0, description: 乐观锁版本；首次初始化传 0（该校从未配置时 GET 返回的 version 即为 0） }
@@ -5860,6 +6095,7 @@ components:
           properties:
             retentionDays: { type: integer, minimum: 1, maximum: 365 }
             destroyEnabled: { type: boolean }
+        feePolicy: { $ref: '#/components/schemas/SecondhandFeePolicy' }
     SecondhandOrderCreateRequest:
       type: object
       required: [listingId, amountMinor, currency]
@@ -6513,6 +6749,66 @@ components:
         hasMore: { $ref: '#/components/schemas/HasMore' }
         quotaRemaining: { type: integer, format: int64, minimum: 0 }
     # ---------- 管理端 ----------
+    SecondhandUserLookup:
+      type: object
+      required: [userId, displayName, phone, auditedAt]
+      additionalProperties: false
+      description: Exact current-school secondhand user lookup result; returned only to audited administrators.
+      properties:
+        userId: { $ref: '#/components/schemas/UuidV7' }
+        displayName: { type: string, maxLength: 80 }
+        phone: { type: string, pattern: "^[0-9]{11}$" }
+        auditedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    SecondhandTransactionRatingRequest:
+      type: object
+      required: [score, communication, itemAccuracy, handoff]
+      additionalProperties: false
+      properties:
+        score: { type: integer, minimum: 0, maximum: 100 }
+        communication: { type: integer, minimum: 0, maximum: 100 }
+        itemAccuracy: { type: integer, minimum: 0, maximum: 100 }
+        handoff: { type: integer, minimum: 0, maximum: 100 }
+        comment: { type: string, maxLength: 500 }
+    SecondhandTransactionRating:
+      type: object
+      required: [id, orderId, raterId, rateeId, side, score, communication, itemAccuracy, handoff, createdAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        orderId: { $ref: '#/components/schemas/UuidV7' }
+        raterId: { $ref: '#/components/schemas/UuidV7' }
+        rateeId: { $ref: '#/components/schemas/UuidV7' }
+        side: { type: string, enum: [BUYER, SELLER] }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        communication: { type: integer, minimum: 0, maximum: 100 }
+        itemAccuracy: { type: integer, minimum: 0, maximum: 100 }
+        handoff: { type: integer, minimum: 0, maximum: 100 }
+        comment: { type: string, maxLength: 500 }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminContentDetail:
+      type: object
+      required: [id, kind, moderationState, title, body, createdAt, pinned, collapsed]
+      additionalProperties: false
+      description: Moderation detail returned to authorized administrators.
+      properties:
+        id: { $ref: '#/components/schemas/UuidV7' }
+        kind: { $ref: '#/components/schemas/AdminContentKind' }
+        moderationState: { $ref: '#/components/schemas/AdminContentState' }
+        title: { type: string, maxLength: 120 }
+        body: { type: string, maxLength: 20000 }
+        author:
+          type: object
+          required: [masked]
+          additionalProperties: false
+          description: 被策略脱敏时 authorId/handle 缺席、masked=true（署名视图恒非空）。
+          properties:
+            authorId: { $ref: '#/components/schemas/UuidV7' }
+            handle: { type: string, maxLength: 80 }
+            masked: { type: boolean }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+        pinned: { type: boolean }
+        collapsed: { type: boolean }
     AdminContentRecord:
       type: object
       required: [contentId, tenantId, kind, state, pinned, collapsed]
@@ -7167,7 +7463,7 @@ components:
         offlineAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     PageTemplate:
       type: object
-      required: [id, key, version, state]
+      required: [id, key, version, headRevision, state]
       additionalProperties: false
       properties:
         id: { $ref: '#/components/schemas/UuidV7' }
@@ -7175,6 +7471,8 @@ components:
         key: { type: string, maxLength: 64 }
         name: { type: string, maxLength: 80 }
         version: { type: integer, format: int64 }
+        headRevision: { type: integer, minimum: 0 }
+        publishedRevision: { type: [integer, 'null'], minimum: 0 }
         state: { $ref: '#/components/schemas/AdminPageState' }
         schemaFingerprint: { type: string, maxLength: 64, description: page-renderer schema 的哈希，用于校验兼容 }
         publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
