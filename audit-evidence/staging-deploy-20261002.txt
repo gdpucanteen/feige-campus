@@ -57,3 +57,27 @@ web 壳预检 5/5、runtime 4/4；feige-web 必须带 -am 运行，本地 ~/.m2 
   控制器草稿测试族）一并带入，已在提交信息中披露归属。
 - 此前跨版本 H5 对照实验结论作废的修正见 lowcode-real-env-verification-20260930.txt（2026-10-02 附记）。
 - 未验证项：K8s 集群部署、告警真实送达、备份恢复演练（本轮未触发）、生产 HA。
+
+## H5 站点联调（2026-10-02 22:00-22:15 追加）——发现并修复第二处部署缺陷
+
+**缺陷 2（部署阻断）**：mini-h5.conf 的 API 反代回环目标是 :80——主入口迁移 :443 后，
+:80 已是纯 301 重定向服务器，H5 站点所有 /api/v2 请求被 301 断链（浏览器侧表现
+Failed to fetch，页面永远安全兜底）。浏览器实测发现。
+
+**修复**：回环目标改 :443（proxy_ssl_name + Host 覆写 v2-api.feige-campus.com），
+限流/停写闸门照走主入口。curl 全链验证：8080 → :443 → backend → 200（runtime 返回
+releaseId 与发布回执一致）。修复前后对比：301 → 404(:local 期间) → 200(fix1 恢复后)。
+
+**期间事件**：并行会话按 .env 默认 IMAGE_TAG=local 跑 compose up，把 backend 意外
+回滚到 9-28 旧镜像（无 V44 路由 → 404 接口不存在）；已恢复 staging-20261002-fix1。
+dist 亦被并行 weapp 构建再次覆盖（已知竞态），H5 目视验证暂停。
+
+**CSP 疑难（未定案，登记）**：IAB Chromium 146 下，页面 CSP connect-src 'self'
+对同源 /api/v2 fetch 触发 securitypolicyviolation（disposition enforce），而同源
+/index.html fetch 放行——同源同指令路径相关拦截，机制未定（单一 meta 策略、
+secureContext=true、origin 精确匹配）。需在标准 Chrome 复现判定；若成立，过渡档
+CSP 的 connect-src 需加显式源或交由 default-src 'self'。相关文件
+apps/mini-program/src/index.html（并行会话 WIP 域，未代改）。
+
+**本轮净效果**：staging compose 拓扑下 H5 站点 API 反代链路修复完成并通过 curl
+全链验证；浏览器目视验证被并行构建竞态+CSP 疑难阻断，维持「未验证」登记。
