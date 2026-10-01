@@ -1,1 +1,9 @@
-﻿@import './v2/shared/design-tokens.scss';
+@import './v2/shared/design-tokens.scss';
+
+/* 全局外壳：根组件改为 Taro 官方 options 形态后（见 app.ts 注释），
+   原先 app.vue 外壳 view 的背景/最小高度落到页面根上——weapp: page；H5: body。 */
+page,
+body {
+  min-height: 100vh;
+  background: var(--feige-bg);
+}

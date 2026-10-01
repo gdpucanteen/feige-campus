@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import Taro from '@tarojs/taro'
-import App from './app.vue'
+import './app.scss'
 import { initTheme } from './v2/shared/theme'
 import { recordCrash } from './v2/shared/crash-buffer'
 import { apiClient } from './v2/services/api/client'
@@ -28,7 +28,15 @@ Taro.onPageNotFound?.(() => {
   })
 })
 
-const app = createApp(App)
+// 根组件必须是「纯 options 对象」：Taro vue3 运行时靠覆盖根组件的 render 来渲染页面列表，
+// SFC/script-setup 形态的编译产物会让该覆盖失效 → H5 端所有页面挂载失败（「没有找到页面实例」）。
+// 官方模板即此形态（不 import 任何 App SFC）；全局样式经上方 import './app.scss' 全局生效。
+const app = createApp({
+  onShow() {
+    // 官方模板形态要求根组件带 onShow 钩子位；应用级 onShow 逻辑由下方 Taro 全局事件承担。
+  },
+})
+
 app.config.errorHandler = (error: unknown) => {
   recordCrash('vue.errorHandler', error)
 }
