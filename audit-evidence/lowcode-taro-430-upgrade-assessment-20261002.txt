@@ -1,0 +1,38 @@
+# Taro 4.2.1 → 4.3.0 升级评估结论（2026-10-02）
+
+- **分支**：`codex/lowcode-platform-foundation`
+- **结论**：**可以升级，技术风险低**——但建议等当前并行批次（lowcode 业务组件 WIP）合入后单独执行，避免工作树纠缠。本轮已完整实测并回退现场（package.json/lockfile 与 HEAD 一致）。
+
+## 实测证据（本环境真实验证）
+
+| 检查项 | 结果 |
+|---|---|
+| `pnpm install`（13 个 @tarojs 包 4.2.1→4.3.0 + babel-preset-taro） | ✅ 无冲突（Node 26 + pnpm 10） |
+| weapp 构建（主目标） | ✅ Compiled successfully |
+| H5 构建 | ✅ webpack 5.104.1 compiled（4 warnings，均为体积提示） |
+| H5 feed 广场页真渲染 | ✅ **完整 UI**：标题/搜索/tab/三快捷卡（跑腿/二手/切校）/失败态文案 |
+| H5 campus / settings / favorites / notifications / editor-preview | ✅ 全部正常导航+渲染（含无后端失败态） |
+| H5 lowcode 页 | ⚠️ 弹回 feed——**与 Taro 版本无关**（见下） |
+
+## lowcode 页弹回的归因（重要澄清）
+
+同树回退 4.2.1 后 lowcode **同样弹回**——该异常与 4.3.0 无关。根因：**并行会话正在
+工作树上大规模实现 lowcode 业务组件（未提交 WIP）**——改动了 action-executor、
+LowcodeNode、lowcode 页 index.vue、app.config.ts、config/index.ts，并新增
+LowcodeActivityCountdown / LowcodeControlledEntry 等组件。半成品 WIP 导致
+lowcode 页路由 resolve 失败（onPageNotFound → reLaunch feed），零错误零警告静默弹回。
+待其合入后 lowcode 页行为以提交态为准复验。
+
+## 升级操作清单（供执行时使用）
+
+1. `apps/mini-program/package.json`：13 处 `"4.2.1"` → `"4.3.0"`（12 个 @tarojs/* + babel-preset-taro）
+2. 仓库根 `pnpm install`
+3. 验证序列：`pnpm build`（weapp）→ `pnpm build:h5` → 浏览器抽查 feed/campus →
+   `npx vitest run src/v2`（全量前端测试 + 覆盖率棘轮）→ `pnpm type-check`
+4. 注意：构建产物入口 JS 是稳定文件名，跨版本验证务必换端口/清缓存（nginx 对 js 30 天长缓存）
+
+## 不升级的理由（当前时点）
+
+- 4.3.0 相对 4.2.1 以修复为主，无本项目急需的能力；
+- 并行会话 WIP 正在同一工作树上进行，升级会制造 lockfile/依赖纠缠；
+- 4.2.1 全链路已验证（weapp 构建 + H5 端到端 + 发布管道），无升级压力。
