@@ -7,3 +7,28 @@ body {
   min-height: 100vh;
   background: var(--feige-bg);
 }
+
+/* H5 桌面视口锁定手机形态：Taro H5 的 rpx/rem 随视口宽度等比缩放，
+   宽屏下整页会被等比放大而非呈现手机版式。宽屏时锁定 rem 基准
+   （等价 375px 视口），内容约束为居中手机宽容器。
+   weapp 真机视口 < 600px，此媒体查询不生效（主目标零影响）。 */
+/* stylelint-disable-next-line */
+@media screen and (min-width: 600px) {
+  html {
+    font-size: 37.5PX !important; /* 锁定 rem 基准：等价 375px 视口 */
+    background: #e8eaf0;
+  }
+  body {
+    max-width: 480PX;
+    margin: 0 auto;
+    box-shadow: 0 0 40px rgba(20, 20, 20, 0.18);
+  }
+  /* tabBar / 导航栏等 fixed 元素同步约束到手机容器内 */
+  .taro-tabbar__bar,
+  .taro-navigation-bar,
+  .taro-navigation-bar-no-icon {
+    max-width: 480PX !important;
+    left: 50% !important;
+    transform: translateX(-50%);
+  }
+}
