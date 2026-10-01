@@ -136,3 +136,17 @@ dist）为准，其可用性依赖「最后一次构建是 build:h5」的部署�
 
 **口径**：别名仅存在于临时查看器（$TEMP/feige-h5-view，产物与 conf 均仓库外），
 产品 API 路径与源码零改动；正式访问（含系统浏览器）仍走真实路径。
+
+## 完整首页模板上屏（2026-10-02 23:05 追加）
+
+用户反馈「显示 staging fix1 verify」——那是此前发布的部署验证页**真实内容**（单文本节点），
+渲染链路本身正常。为给出可演示页面，将 campus-home-v1 完整模板发布为 home 页修订 2：
+
+- API 链：登录 → GET drafts（version=3）→ PUT append（rev 2，乐观锁过）→ PUBLISH 202
+  （releaseId 01a0f9b1-028f…）→ runtime 200（rev 2，title 飞鸽校园，5 区域 10 节点）
+- 浏览器实测渲染（ZCode IAB + 别名补丁）：标题/副标题/Banner 两帧/三快捷按钮/
+  最新活动标题/页脚按钮全部上屏；data-list 绑定 ds-activity-list 真实拉取，
+  staging 无活动数据 → 正确渲染「暂无数据」空态（数据绑定+空态链路同时得证）
+- 截图：audit-evidence/lowcode-h5-8085-campus-home-rendered-20261002.png
+
+至此 H5 端到端演示闭环：发布（含完整模板）→ runtime 换版 → 浏览器刷新即见新版。
