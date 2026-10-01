@@ -1,5 +1,8 @@
 package com.feige.v2.web.rest.admin;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.List;
 
@@ -21,6 +24,7 @@ import com.feige.v2.platform.operation.PagePublisher;
 import com.feige.v2.platform.port.AdminExportJobRepository.ExportJob;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.web.rest.V2Wire;
 import com.feige.v2.platform.lowcode.LowcodeSchemaPrecheck;
 import com.feige.v2.web.security.V2Requests;
@@ -57,11 +61,12 @@ public class V2AdminOperationController {
     private final ActivityApplicationService activities;
     private final AdminAuditService adminAudit;
     private final AdminExportJobWorker exportJobs;
+    private final IdempotentRequestLog idempotency;
 
     public V2AdminOperationController(OperationApplicationService operations, PagePublisher pages,
                                       AdminQueryService adminQueries, BoardApplicationService boards,
                                       ActivityApplicationService activities, AdminAuditService adminAudit,
-                                      AdminExportJobWorker exportJobs) {
+                                      AdminExportJobWorker exportJobs, IdempotentRequestLog idempotency) {
         this.operations = operations;
         this.pages = pages;
         this.adminQueries = adminQueries;
@@ -69,6 +74,7 @@ public class V2AdminOperationController {
         this.activities = activities;
         this.adminAudit = adminAudit;
         this.exportJobs = exportJobs;
+        this.idempotency = idempotency;
     }
 
     // ------------------------------------------------------------------ 公告
@@ -134,7 +140,10 @@ public class V2AdminOperationController {
         }
         // v3 页面红线预检（PUBLISH 与 ROLLBACK 都过：不允许旧修订带着危险内容回线上）；
         // 带 schemaVersion 的内容才校验，存量 v2 block 模型由既有管道负责（见 LowcodeSchemaPrecheck）。
-        LowcodeSchemaPrecheck.requireV3Safe(pages.revisionSchema(admin, body.pageId(), body.targetVersion()));
+        String schema = pages.revisionSchema(admin, body.pageId(), body.targetVersion());
+        if (LowcodeSchemaPrecheck.declaresSchemaVersion(schema)) {
+            LowcodeSchemaPrecheck.requireV3Safe(schema);
+        }
         // 领域成功后写审计（与 OFFLINE 同一纪律）：releaseId/revision 进 afterSummary，
         // 审计可定位操作者、页面、版本与结果（工程手册 §7.2 第 6 步 / §7.5 验收）。
         PageModel.Release released = switch (body.action()) {
@@ -190,10 +199,29 @@ public class V2AdminOperationController {
     public PageDraftView createPageDraft(@RequestBody @Valid PageDraftCreateRequest body,
                                          HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        requireIdempotencyKey(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
         requireSchemaWithinLimit(body.schema());
-        PagePublisher.DraftSnapshot snapshot = pages.createDraft(admin, body.slug(), body.name(), body.schema());
-        return toDraftView(snapshot, "DRAFT");
+        // v3 内容在草稿创建时即 fail-fast（含 slug==pageKey 一致性，见 LowcodeSchemaPrecheck.requireV3Safe 重载）；
+        // 存量 v2 block 模型不带 schemaVersion，仍由发布闸门负责。
+        if (LowcodeSchemaPrecheck.declaresSchemaVersion(body.schema())) {
+            LowcodeSchemaPrecheck.requireV3Safe(body.schema(), body.slug());
+        }
+        String scopedKey = scopedKey(admin, "pages.createDraft", key);
+        String fingerprint = fingerprint("create", body.slug(), body.name(), body.schema());
+        PageDraftView replay = replayDraftIfPresent(admin, scopedKey, fingerprint);
+        if (replay != null) {
+            return replay;
+        }
+        reserveOrReject(scopedKey, fingerprint);
+        try {
+            PagePublisher.DraftSnapshot snapshot = pages.createDraft(admin, body.slug(), body.name(), body.schema());
+            PageDraftView result = toDraftView(snapshot, "DRAFT");
+            idempotency.complete(scopedKey, fingerprint, snapshot.template().id().value(), Instant.now());
+            return result;
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scopedKey);
+            throw ex;
+        }
     }
 
     /**
@@ -207,14 +235,35 @@ public class V2AdminOperationController {
     public PageDraftView appendPageDraft(@PathVariable String pageId, @RequestBody @Valid PageDraftAppendRequest body,
                                          HttpServletRequest request) {
         ActiveTenant admin = V2AdminRequests.administrator(request);
-        requireIdempotencyKey(request);
+        IdempotencyKey key = requireIdempotencyKey(request);
         if (body.expectedVersion() == null) {
             throw ErrorCode.VALIDATION_FAILED.of("追加草稿必须携带模板乐观锁版本 expectedVersion");
         }
         requireSchemaWithinLimit(body.schema());
-        PagePublisher.DraftSnapshot snapshot = pages.appendDraft(admin, requireId(pageId), body.schema(),
-                body.expectedVersion());
-        return toDraftView(snapshot, "DRAFT");
+        PublicId templateId = requireId(pageId);
+        // 与 createDraft 同一口径：v3 修订落库前即 fail-fast。slug 取自模板头（append 的目标必有修订），
+        // 不让 slug≠pageKey 的修订进入 append-only 版本线。
+        if (LowcodeSchemaPrecheck.declaresSchemaVersion(body.schema())) {
+            LowcodeSchemaPrecheck.requireV3Safe(body.schema(),
+                    pages.headDraft(admin, templateId).template().slug());
+        }
+        String scopedKey = scopedKey(admin, "pages.appendDraft:" + templateId.value(), key);
+        String fingerprint = fingerprint("append", templateId.value(), body.schema(), String.valueOf(body.expectedVersion()));
+        PageDraftView replay = replayDraftIfPresent(admin, scopedKey, fingerprint);
+        if (replay != null) {
+            return replay;
+        }
+        reserveOrReject(scopedKey, fingerprint);
+        try {
+            PagePublisher.DraftSnapshot snapshot = pages.appendDraft(admin, templateId, body.schema(),
+                    body.expectedVersion());
+            PageDraftView result = toDraftView(snapshot, "DRAFT");
+            idempotency.complete(scopedKey, fingerprint, snapshot.template().id().value(), Instant.now());
+            return result;
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scopedKey);
+            throw ex;
+        }
     }
 
     /**
@@ -467,10 +516,59 @@ public class V2AdminOperationController {
      * 追加修订尤其不是幂等动作——一次超时重试没有键的约束就会变成两个修订。
      * 缺头 400 让客户端显式带上重试意识，而不是收下之后既不去重也不告知。
      */
-    private static void requireIdempotencyKey(HttpServletRequest request) {
+    private static IdempotencyKey requireIdempotencyKey(HttpServletRequest request) {
         IdempotencyKey key = V2Requests.idempotencyKey(request);
         if (key == null) {
             throw ErrorCode.VALIDATION_FAILED.of("页面草稿写操作必须携带 Idempotency-Key 头");
+        }
+        return key;
+    }
+
+    private String scopedKey(ActiveTenant admin, String action, IdempotencyKey key) {
+        return key.scopedTo(admin.tenantId() + ":" + admin.actorId().value(), action);
+    }
+
+    private void reserveOrReject(String scopedKey, String fingerprint) {
+        if (!idempotency.tryReserve(scopedKey, fingerprint, Instant.now())) {
+            IdempotentRequestLog.RecordedResult existing = idempotency.find(scopedKey).orElse(null);
+            if (existing != null && !existing.requestFingerprint().equals(fingerprint)) {
+                throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
+            }
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的页面草稿请求正在处理，请稍后重试");
+        }
+    }
+
+    private PageDraftView replayDraftIfPresent(ActiveTenant admin, String scopedKey, String fingerprint) {
+        IdempotentRequestLog.RecordedResult existing = idempotency.find(scopedKey).orElse(null);
+        if (existing == null) {
+            return null;
+        }
+        if (!existing.requestFingerprint().equals(fingerprint)) {
+            throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键被不同请求体复用");
+        }
+        if (existing.resultRef() == null) {
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的页面草稿请求正在处理，请稍后重试");
+        }
+        PagePublisher.DraftSnapshot snapshot = pages.headDraft(admin, requireId(existing.resultRef()));
+        return toDraftView(snapshot, "DRAFT");
+    }
+
+    private static String fingerprint(String... parts) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            StringBuilder canonical = new StringBuilder();
+            for (String part : parts) {
+                String value = part == null ? "" : part;
+                canonical.append(value.length()).append(":").append(value);
+            }
+            byte[] hash = digest.digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(hash.length * 2);
+            for (byte value : hash) {
+                result.append(String.format(java.util.Locale.ROOT, "%02x", value));
+            }
+            return result.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw ErrorCode.INTERNAL_ERROR.of("SHA-256 不可用", ex);
         }
     }
 

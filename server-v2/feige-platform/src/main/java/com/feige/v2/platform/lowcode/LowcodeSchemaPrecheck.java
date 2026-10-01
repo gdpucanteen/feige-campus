@@ -1,7 +1,12 @@
 package com.feige.v2.platform.lowcode;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -13,174 +18,437 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-/**
- * 低代码 Page Schema v3 发布前红线预检（工程手册 §7.2 第 2/3 步的服务端执行点）。
- *
- * <p>只复核<b>与语言无关的红线</b>（任意代码注入、动作白名单、外链协议、数据源形态、
- * 租户参数、体积与节点上限）；组件 manifest/数据源字段/路由登记的白名单语义校验由
- * 共享契约包（packages/api-contract lowcode 模块）在编辑器与模板自检执行，
- * 两侧约束不得分叉，全量服务端镜像登记为已知缺口（见 docs/lowcode-platform-release-*.md）。
- *
- * <p>口径：<b>带 {@code schemaVersion} 字段的内容才按 v3 校验</b>；存量 v2 block 模型
- * （无该字段）直接放行，由既有页面管道负责。
- *
- * <p>位置纪律：本类原在 web 层（com.feige.v2.web.rest.lowcode），但 web 层架构门禁禁止
- * 依赖 Jackson ObjectMapper——schema 预检是平台能力而不是交付面职责，落在 platform 模块。
- */
+/** 发布前的 fail-closed Page Schema v3 预检。 */
 public final class LowcodeSchemaPrecheck {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    public static final int MAX_SCHEMA_BYTES = 262_144;
+    private static final int MAX_REGIONS = 30;
+    private static final int MAX_NODES_PER_REGION = 100;
+    private static final int MAX_NODES_TOTAL = 1_000;
+    private static final int MAX_ACTIONS = 64;
+    private static final int MAX_DATA_BINDINGS = 32;
+    private static final int MAX_FIELD_MAPPINGS = 16;
+    private static final int MAX_REPORTED_ISSUES = 12;
     private static final String SUPPORTED_VERSION = "3.0";
-    private static final int MAX_BYTES = 262144;
-    private static final int MAX_NODES = 1000;
-    private static final int MAX_REPORTED_ISSUES = 5;
-
-    private static final Set<String> ACTION_WHITELIST = Set.of(
-            "navigate", "login-gate", "open-modal", "copy-text", "call-phone",
-            "share", "track-event", "native-business-action");
-
-    private static final List<String> DANGEROUS_SUBSTRINGS = List.of(
-            "javascript:", "vbscript:", "data:text/html", "<script");
-
-    private static final Set<String> FORBIDDEN_PARAM_KEYS = Set.of(
-            "tenantId", "schoolId", "school_id", "targetSchoolId");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static final Pattern PAGE_KEY = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
-    private static final Pattern SOURCE_ID = Pattern.compile("^ds-[a-z0-9][a-z0-9-]{0,62}$");
+    private static final Pattern ID = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
+    private static final Pattern SEMVER = Pattern.compile("^\\d+\\.\\d+\\.\\d+$");
+    private static final Pattern ROUTE = Pattern.compile("^/[a-zA-Z0-9/_-]*(?:\\?[a-zA-Z0-9_-]+=[a-zA-Z0-9._~-]+(?:&[a-zA-Z0-9_-]+=[a-zA-Z0-9._~-]+)*)?$");
+    private static final Pattern COLOR = Pattern.compile("^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|token:[a-z0-9][a-z0-9-]{0,39})$");
+    private static final Pattern FIELD = Pattern.compile("^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,63}$");
+    private static final Pattern THEME = Pattern.compile("^theme-[a-z0-9][a-z0-9-]{0,62}$");
+    private static final Pattern SOURCE = Pattern.compile("^ds-[a-z0-9][a-z0-9-]{0,62}$");
 
-    private LowcodeSchemaPrecheck() {
+    private static final Set<String> ROOT_FIELDS = Set.of(
+            "schemaVersion", "pageKey", "releaseId", "target", "pageMeta", "themeRef", "regions",
+            "actions", "dataBindings", "compatibility", "fallback", "releaseMeta");
+    private static final Set<String> PAGE_META_FIELDS = Set.of("title", "route", "templateKey");
+    private static final Set<String> ROUTE_FIELDS = Set.of("h5", "miniProgram");
+    private static final Set<String> REGION_FIELDS = Set.of("id", "layout", "nodes");
+    private static final Set<String> LAYOUT_FIELDS = Set.of("type", "gap", "columns");
+    private static final Set<String> NODE_FIELDS = Set.of("id", "componentType", "componentVersion", "props", "style", "events", "visibleWhen");
+    private static final Set<String> STYLE_FIELDS = Set.of("width", "height", "padding", "margin", "backgroundColor", "color", "borderColor", "fontSize", "fontWeight", "textAlign", "borderRadius", "borderWidth", "boxShadow", "opacity", "overflow");
+    private static final Set<String> LENGTH_FIELDS = Set.of("value", "unit");
+    private static final Set<String> EVENT_FIELDS = Set.of("event", "actionId");
+    private static final Set<String> ACTION_FIELDS = Set.of("id", "actionType", "config");
+    private static final Set<String> ACTION_CONFIG_FIELDS = Set.of("target", "pageKey", "route", "externalUrl", "params", "continueActionId", "title", "content", "text", "phoneNumber", "eventKey", "nativeActionKey");
+    private static final Set<String> PARAM_FIELDS = Set.of("type", "value");
+    private static final Set<String> BINDING_FIELDS = Set.of("sourceId", "targetNodeId", "fieldMapping");
+    private static final Set<String> MAPPING_FIELDS = Set.of("from", "to");
+    private static final Set<String> COMPATIBILITY_FIELDS = Set.of("minSupportedVersion", "supportedTargets", "maxNodes", "maxSchemaBytes");
+    private static final Set<String> FALLBACK_FIELDS = Set.of("mode", "message");
+    private static final Set<String> RELEASE_META_FIELDS = Set.of("createdBy", "createdAt");
+    private static final Set<String> ACTION_TYPES = Set.of("navigate", "login-gate", "open-modal", "copy-text", "call-phone", "share", "track-event", "native-business-action");
+    private static final Set<String> COMPONENT_TYPES = Set.of(
+            "container", "text", "rich-text", "image", "icon", "divider", "spacer", "badge", "button", "stack", "row", "grid", "card", "tabs", "collapse", "swiper-banner", "data-list", "data-card", "empty-state", "loading-state", "error-state", "load-more", "activity-entry", "activity-countdown", "signup-entry", "product-info", "product-gallery", "product-purchase-entry", "login-gate", "native-order-status");
+    private static final Set<String> FORBIDDEN_PARAM_KEYS = Set.of("tenantId", "schoolId", "school_id", "targetSchoolId");
+
+    private record PageRoute(String h5, String miniProgram, Set<String> allowedParams) { }
+
+    private static final Map<String, PageRoute> PAGE_ROUTES = Map.ofEntries(
+            Map.entry("home", new PageRoute("/home", "/v2/pages/lowcode/index", Set.of())),
+            Map.entry("activity-detail", new PageRoute("/activity", "/v2/pages/lowcode/index", Set.of("activityId", "from"))),
+            Map.entry("product-detail", new PageRoute("/product", "/v2/pages/lowcode/index", Set.of("listingId", "from"))),
+            Map.entry("auth", new PageRoute("/auth", "/v2/pages/auth/index", Set.of())),
+            Map.entry("campus", new PageRoute("/campus", "/v2/pages/campus/index", Set.of())),
+            Map.entry("publish", new PageRoute("/publish", "/v2/pages/publish/index", Set.of())),
+            Map.entry("chat", new PageRoute(null, "/v2/pages/chat/index", Set.of("targetUserId"))),
+            Map.entry("secondhand-order", new PageRoute("/trade/secondhand", "/v2/pages-trade/secondhand-order/index", Set.of("listingId", "mode"))));
+
+    private static final Map<String, Set<String>> DATA_FIELDS = Map.of(
+            "ds-activity-list", Set.of("items", "id", "tenantId", "title", "description", "state", "capacity", "ticketAmountMinor", "currency", "startsAt", "endsAt"),
+            "ds-activity-detail", Set.of("items", "id", "tenantId", "title", "description", "state", "capacity", "ticketAmountMinor", "currency", "startsAt", "endsAt"),
+            "ds-product-summary", Set.of("items", "id", "title", "description", "conditionLevel", "priceAmountMinor", "currency", "category", "mediaIds", "state", "viewCount", "createdAt", "anonymous"),
+            "ds-product-list", Set.of("items", "id", "title", "description", "conditionLevel", "priceAmountMinor", "currency", "category", "mediaIds", "state", "viewCount", "createdAt", "anonymous"));
+
+    private LowcodeSchemaPrecheck() { }
+
+    /**
+     * 识别是否应按页面 Schema v3 预检。存量 v2 block 页面没有 schemaVersion，
+     * 继续交给原有发布管道处理；一旦声明了 schemaVersion，就必须完整通过 v3 预检。
+     */
+    public static boolean declaresSchemaVersion(String schema) {
+        if (schema == null || schema.isBlank()) {
+            return false;
+        }
+        try {
+            JsonNode root = MAPPER.readTree(schema);
+            return root != null && root.isObject() && root.has("schemaVersion");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+    public static void requireV3Safe(String schema) {
+        requireV3Safe(schema, null);
     }
 
     /**
-     * v3 红线校验：不通过抛 {@link ErrorCode#VALIDATION_FAILED}，消息携带最多 5 条问题。
-     * 非对象 JSON 或缺少 schemaVersion 的存量内容直接放行。
+     * 带 slug 一致性校验的 v3 预检。运行时端点按模板 slug 解析页面，客户端却按
+     * schema.pageKey 拉取——两者错位会发布成功但运行时永远 404
+     * （2026-10-02 staging 部署实测发现），所以声明 v3 的内容必须在落库前对齐。
+     *
+     * @param expectedPageKey 页面 slug；传 null 跳过一致性校验（历史调用方语义不变）
      */
-    public static void requireV3Safe(String schema) {
+    public static void requireV3Safe(String schema, String expectedPageKey) {
         if (schema == null || schema.isBlank()) {
-            return;
+            fail("Schema 不能为空");
         }
-        JsonNode root;
+        if (schema.getBytes(StandardCharsets.UTF_8).length > MAX_SCHEMA_BYTES) {
+            fail("Schema 序列化超过 " + MAX_SCHEMA_BYTES + " 字节上限");
+        }
+
+        final JsonNode root;
         try {
             root = MAPPER.readTree(schema);
         } catch (Exception ex) {
-            throw ErrorCode.VALIDATION_FAILED.of("页面 Schema 不是合法 JSON: " + ex.getMessage());
+            fail("页面 Schema 不是合法 JSON");
+            return;
         }
         if (root == null || !root.isObject()) {
-            return;
-        }
-        JsonNode version = root.get("schemaVersion");
-        if (version == null || !version.isTextual()) {
-            return;
-        }
-        if (!SUPPORTED_VERSION.equals(version.asText())) {
-            throw ErrorCode.VALIDATION_FAILED.of(
-                    "schemaVersion " + version.asText() + " 不受支持（只支持 " + SUPPORTED_VERSION + "），升级必须走 schema migration");
+            fail("页面 Schema 根节点必须是 JSON 对象");
         }
 
         List<String> issues = new ArrayList<>();
-        JsonNode pageKey = root.get("pageKey");
-        if (pageKey == null || !pageKey.isTextual() || !PAGE_KEY.matcher(pageKey.asText()).matches()) {
-            issues.add("pageKey 形态非法");
+        rejectUnknown(root, ROOT_FIELDS, "", issues);
+        requireText(root, "schemaVersion", "schemaVersion", issues);
+        if (!SUPPORTED_VERSION.equals(text(root, "schemaVersion"))) {
+            issues.add("schemaVersion 只支持 " + SUPPORTED_VERSION);
         }
-        if (schema.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
-            issues.add("Schema 序列化超过 " + MAX_BYTES + " 字节上限");
+        String pageKey = text(root, "pageKey");
+        if (pageKey == null || !PAGE_KEY.matcher(pageKey).matches() || !PAGE_ROUTES.containsKey(pageKey)) {
+            issues.add("pageKey 必须是已注册页面");
         }
-        int nodes = countNodes(root.get("regions"));
-        if (nodes > MAX_NODES) {
-            issues.add("节点总数 " + nodes + " 超过硬上限 " + MAX_NODES);
+        if (expectedPageKey != null && pageKey != null && !pageKey.equals(expectedPageKey)) {
+            issues.add("pageKey 与页面 slug 不一致");
         }
+        checkTargets(root.get("target"), issues);
+        checkPageMeta(root.get("pageMeta"), pageKey, issues);
+        String themeRef = text(root, "themeRef");
+        if (themeRef == null || !THEME.matcher(themeRef).matches()) {
+            issues.add("themeRef 格式非法");
+        }
+
+        Set<String> nodeIds = new HashSet<>();
+        checkRegions(root.get("regions"), nodeIds, issues);
+        Map<String, JsonNode> actions = checkActions(root.get("actions"), issues);
+        checkLoginChains(actions, issues);
+        checkDataBindings(root.get("dataBindings"), nodeIds, issues);
+        checkCompatibility(root.get("compatibility"), issues);
+        checkFallback(root.get("fallback"), issues);
+        checkReleaseMeta(root.get("releaseMeta"), issues);
         scanDangerous(root, issues);
-        checkActions(root.get("actions"), issues);
-        checkDataBindings(root.get("dataBindings"), issues);
 
         if (!issues.isEmpty()) {
-            String reported = String.join("；", issues.subList(0, Math.min(MAX_REPORTED_ISSUES, issues.size())));
-            long more = issues.size() - Math.min(MAX_REPORTED_ISSUES, issues.size());
-            throw ErrorCode.VALIDATION_FAILED.of("页面 v3 红线校验未通过（" + issues.size() + " 项）：" + reported
-                    + (more > 0 ? " 等" : ""));
+            int count = Math.min(MAX_REPORTED_ISSUES, issues.size());
+            String suffix = issues.size() > count ? " 等 " + issues.size() + " 项" : "";
+            fail("页面 v3 发布预检未通过：" + String.join("；", issues.subList(0, count)) + suffix);
         }
     }
 
-    private static int countNodes(JsonNode regions) {
-        int total = 0;
-        if (regions != null && regions.isArray()) {
-            for (JsonNode region : regions) {
-                JsonNode nodes = region.get("nodes");
-                if (nodes != null && nodes.isArray()) {
-                    total += nodes.size();
-                }
+    private static void checkTargets(JsonNode value, List<String> issues) {
+        if (value == null || !value.isArray() || value.isEmpty()) {
+            issues.add("target 必须是非空数组");
+            return;
+        }
+        for (JsonNode target : value) {
+            if (!target.isTextual() || (!"h5".equals(target.asText()) && !"mini-program".equals(target.asText()))) {
+                issues.add("target 只允许 h5/mini-program");
             }
         }
-        return total;
+    }
+
+    private static void checkPageMeta(JsonNode value, String pageKey, List<String> issues) {
+        if (value == null || !value.isObject()) {
+            issues.add("pageMeta 必须是对象");
+            return;
+        }
+        rejectUnknown(value, PAGE_META_FIELDS, "pageMeta", issues);
+        if (!textPresent(value, "title")) issues.add("pageMeta.title 必填");
+        if (!textPresent(value, "templateKey")) issues.add("pageMeta.templateKey 必填");
+        JsonNode route = value.get("route");
+        if (route == null || !route.isObject()) {
+            issues.add("pageMeta.route 必须是对象");
+            return;
+        }
+        rejectUnknown(route, ROUTE_FIELDS, "pageMeta.route", issues);
+        PageRoute registered = PAGE_ROUTES.get(pageKey);
+        if (!routeTextMatches(route, "h5", registered == null ? null : registered.h5())) issues.add("pageMeta.route.h5 未注册或与 pageKey 不匹配");
+        if (!routeTextMatches(route, "miniProgram", registered == null ? null : registered.miniProgram())) issues.add("pageMeta.route.miniProgram 未注册或与 pageKey 不匹配");
+    }
+
+    private static boolean routeTextMatches(JsonNode node, String name, String expected) {
+        JsonNode value = node.get(name);
+        return value != null && value.isTextual() && ROUTE.matcher(value.asText()).matches() && expected != null && expected.equals(value.asText());
+    }
+
+    private static void checkRegions(JsonNode value, Set<String> nodeIds, List<String> issues) {
+        if (value == null || !value.isArray() || value.isEmpty() || value.size() > MAX_REGIONS) {
+            issues.add("regions 必须是 1~" + MAX_REGIONS + " 项数组");
+            return;
+        }
+        int total = 0;
+        for (int ri = 0; ri < value.size(); ri++) {
+            JsonNode region = value.get(ri);
+            String path = "regions[" + ri + "]";
+            if (region == null || !region.isObject()) {
+                issues.add(path + " 必须是对象");
+                continue;
+            }
+            rejectUnknown(region, REGION_FIELDS, path, issues);
+            if (!validId(region.get("id"))) issues.add(path + ".id 非法");
+            checkLayout(region.get("layout"), path + ".layout", issues);
+            JsonNode nodes = region.get("nodes");
+            if (nodes == null || !nodes.isArray() || nodes.size() > MAX_NODES_PER_REGION) {
+                issues.add(path + ".nodes 必须是不超过 " + MAX_NODES_PER_REGION + " 项数组");
+                continue;
+            }
+            for (int ni = 0; ni < nodes.size(); ni++) {
+                total++;
+                checkNode(nodes.get(ni), path + ".nodes[" + ni + "]", nodeIds, issues);
+            }
+        }
+        if (total > MAX_NODES_TOTAL) issues.add("节点总数超过 " + MAX_NODES_TOTAL);
+    }
+
+    private static void checkLayout(JsonNode value, String path, List<String> issues) {
+        if (value == null || !value.isObject()) {
+            issues.add(path + " 必须是对象");
+            return;
+        }
+        rejectUnknown(value, LAYOUT_FIELDS, path, issues);
+        String type = text(value, "type");
+        if (!Set.of("stack", "row", "grid").contains(type)) issues.add(path + ".type 非法");
+        if (value.has("gap")) checkLength(value.get("gap"), path + ".gap", issues);
+        if (value.has("columns") && (!value.get("columns").isInt() || value.get("columns").asInt() < 1 || value.get("columns").asInt() > 6)) {
+            issues.add(path + ".columns 必须是 1~6");
+        }
+    }
+
+    private static void checkNode(JsonNode node, String path, Set<String> nodeIds, List<String> issues) {
+        if (node == null || !node.isObject()) {
+            issues.add(path + " 必须是对象");
+            return;
+        }
+        rejectUnknown(node, NODE_FIELDS, path, issues);
+        String id = text(node, "id");
+        if (id == null || !ID.matcher(id).matches() || !nodeIds.add(id)) issues.add(path + ".id 非法或重复");
+        String component = text(node, "componentType");
+        if (!COMPONENT_TYPES.contains(component)) issues.add(path + ".componentType 未注册");
+        if (!"1.0.0".equals(text(node, "componentVersion"))) issues.add(path + ".componentVersion 不受支持");
+        if (node.get("props") != null && !node.get("props").isObject()) issues.add(path + ".props 必须是对象");
+        if (node.get("style") != null) checkStyle(node.get("style"), path + ".style", issues);
+        JsonNode events = node.get("events");
+        if (events != null) {
+            if (!events.isArray() || events.size() > 8) issues.add(path + ".events 非法");
+            else for (int i = 0; i < events.size(); i++) {
+                JsonNode event = events.get(i);
+                if (event == null || !event.isObject()) { issues.add(path + ".events[" + i + "] 非法"); continue; }
+                rejectUnknown(event, EVENT_FIELDS, path + ".events[" + i + "]", issues);
+                if (!Set.of("tap", "long-press").contains(text(event, "event")) || !validId(event.get("actionId"))) issues.add(path + ".events[" + i + "] 非法");
+            }
+        }
+        if (node.has("visibleWhen") && !node.get("visibleWhen").isNull()) checkCondition(node.get("visibleWhen"), path + ".visibleWhen", issues);
+    }
+
+    private static void checkCondition(JsonNode value, String path, List<String> issues) {
+        if (value == null || !value.isObject() || !FIELD.matcher(text(value, "fieldPath") == null ? "" : text(value, "fieldPath")).matches()) issues.add(path + " 条件非法");
+    }
+
+    private static void checkLength(JsonNode value, String path, List<String> issues) {
+        if (value == null || !value.isObject() || !value.has("value") || !value.get("value").isNumber() || !Set.of("rpx", "px", "percent").contains(text(value, "unit"))) {
+            issues.add(path + " 必须是 {value, unit}");
+        } else rejectUnknown(value, LENGTH_FIELDS, path, issues);
+    }
+
+    private static void checkStyle(JsonNode value, String path, List<String> issues) {
+        if (!value.isObject()) { issues.add(path + " 必须是对象"); return; }
+        rejectUnknown(value, STYLE_FIELDS, path, issues);
+        for (String key : List.of("padding", "margin")) if (value.has(key)) checkLength(value.get(key), path + "." + key, issues);
+        for (String key : List.of("backgroundColor", "color", "borderColor")) if (value.has(key) && (!value.get(key).isTextual() || !COLOR.matcher(value.get(key).asText()).matches())) issues.add(path + "." + key + " 颜色非法");
+        if (value.has("fontWeight") && !Set.of("normal", "bold").contains(text(value, "fontWeight"))) issues.add(path + ".fontWeight 非法");
+        if (value.has("textAlign") && !Set.of("left", "center", "right").contains(text(value, "textAlign"))) issues.add(path + ".textAlign 非法");
+        for (String key : List.of("fontSize", "borderRadius", "borderWidth", "opacity")) if (value.has(key) && !value.get(key).isNumber()) issues.add(path + "." + key + " 必须是数字");
+    }
+
+    private static Map<String, JsonNode> checkActions(JsonNode value, List<String> issues) {
+        Map<String, JsonNode> byId = new HashMap<>();
+        if (value == null || !value.isArray() || value.size() > MAX_ACTIONS) { issues.add("actions 必须是不超过 " + MAX_ACTIONS + " 项数组"); return byId; }
+        for (int i = 0; i < value.size(); i++) {
+            JsonNode action = value.get(i);
+            String path = "actions[" + i + "]";
+            if (action == null || !action.isObject()) { issues.add(path + " 必须是对象"); continue; }
+            rejectUnknown(action, ACTION_FIELDS, path, issues);
+            String id = text(action, "id");
+            String type = text(action, "actionType");
+            if (id == null || !ID.matcher(id).matches() || byId.putIfAbsent(id, action) != null) issues.add(path + ".id 非法或重复");
+            if (!ACTION_TYPES.contains(type)) { issues.add(path + ".actionType 未注册"); continue; }
+            JsonNode config = action.get("config");
+            if (config == null || !config.isObject()) { issues.add(path + ".config 必须是对象"); continue; }
+            rejectUnknown(config, ACTION_CONFIG_FIELDS, path + ".config", issues);
+            checkAction(type, config, path, issues);
+        }
+        return byId;
+    }
+
+    private static void checkAction(String type, JsonNode config, String path, List<String> issues) {
+        switch (type) {
+            case "navigate" -> {
+                String target = text(config, "target");
+                if ("internal-page".equals(target)) {
+                    String pageKey = text(config, "pageKey");
+                    PageRoute route = PAGE_ROUTES.get(pageKey);
+                    if (route == null) issues.add(path + ".config.pageKey 未注册");
+                    checkParams(config.get("params"), route == null ? Set.of() : route.allowedParams(), path, issues);
+                } else if ("h5-route".equals(target) || "mini-program-route".equals(target)) {
+                    String raw = text(config, "route");
+                    boolean known = PAGE_ROUTES.values().stream().anyMatch(r -> raw != null && (raw.equals(r.h5()) || raw.equals(r.miniProgram())));
+                    if (!known) issues.add(path + ".config.route 未注册");
+                    checkParams(config.get("params"), Set.of(), path, issues);
+                } else if ("external-link".equals(target)) {
+                    String url = text(config, "externalUrl");
+                    if (!allowedExternalUrl(url)) issues.add(path + ".config.externalUrl 不在 HTTPS 白名单");
+                } else issues.add(path + ".config.target 非法");
+            }
+            case "login-gate" -> { if (!validId(config.get("continueActionId"))) issues.add(path + ".config.continueActionId 非法"); }
+            case "track-event" -> { if (!textPresent(config, "eventKey")) issues.add(path + ".config.eventKey 必填"); }
+            case "native-business-action" -> { if (!textPresent(config, "nativeActionKey")) issues.add(path + ".config.nativeActionKey 必填"); }
+            case "call-phone" -> { if (!textPresent(config, "phoneNumber")) issues.add(path + ".config.phoneNumber 必填"); }
+            case "copy-text" -> { if (!textPresent(config, "text")) issues.add(path + ".config.text 必填"); }
+            case "open-modal" -> { if (!textPresent(config, "title") && !textPresent(config, "content")) issues.add(path + ".config.title/content 至少一个必填"); }
+            default -> { }
+        }
+    }
+
+    private static void checkParams(JsonNode params, Set<String> allowed, String path, List<String> issues) {
+        if (params == null) return;
+        if (!params.isObject() || params.size() > 16) { issues.add(path + ".config.params 非法"); return; }
+        Iterator<Map.Entry<String, JsonNode>> fields = params.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            if (FORBIDDEN_PARAM_KEYS.contains(entry.getKey()) || !allowed.contains(entry.getKey())) issues.add(path + ".config.params." + entry.getKey() + " 不在白名单");
+            JsonNode spec = entry.getValue();
+            if (spec == null || !spec.isObject() || !"literal".equals(text(spec, "type")) || !spec.has("value")) issues.add(path + ".config.params." + entry.getKey() + " 必须是 literal");
+            else rejectUnknown(spec, PARAM_FIELDS, path + ".config.params." + entry.getKey(), issues);
+        }
+    }
+
+    private static void checkLoginChains(Map<String, JsonNode> actions, List<String> issues) {
+        for (JsonNode action : actions.values()) {
+            if (!"login-gate".equals(text(action, "actionType"))) continue;
+            Set<String> visited = new HashSet<>();
+            String current = text(action.get("config"), "continueActionId");
+            while (current != null) {
+                if (!visited.add(current)) { issues.add("login-gate 继续链存在环"); break; }
+                JsonNode next = actions.get(current);
+                if (next == null) { issues.add("login-gate 继续动作不存在"); break; }
+                JsonNode config = next.get("config");
+                if ("navigate".equals(text(next, "actionType")) && "external-link".equals(text(config, "target"))) { issues.add("login-gate 继续链禁止跳转外链"); break; }
+                if (!"login-gate".equals(text(next, "actionType"))) break;
+                current = text(config, "continueActionId");
+            }
+        }
+    }
+
+    private static void checkDataBindings(JsonNode value, Set<String> nodeIds, List<String> issues) {
+        if (value == null || !value.isArray() || value.size() > MAX_DATA_BINDINGS) { issues.add("dataBindings 必须是不超过 " + MAX_DATA_BINDINGS + " 项数组"); return; }
+        for (int i = 0; i < value.size(); i++) {
+            JsonNode binding = value.get(i);
+            String path = "dataBindings[" + i + "]";
+            if (binding == null || !binding.isObject()) { issues.add(path + " 必须是对象"); continue; }
+            rejectUnknown(binding, BINDING_FIELDS, path, issues);
+            String source = text(binding, "sourceId");
+            if (source == null || !SOURCE.matcher(source).matches() || !DATA_FIELDS.containsKey(source)) issues.add(path + ".sourceId 未注册");
+            if (!nodeIds.contains(text(binding, "targetNodeId"))) issues.add(path + ".targetNodeId 不存在");
+            JsonNode mappings = binding.get("fieldMapping");
+            if (mappings == null || !mappings.isArray() || mappings.size() > MAX_FIELD_MAPPINGS) { issues.add(path + ".fieldMapping 非法"); continue; }
+            for (int mi = 0; mi < mappings.size(); mi++) {
+                JsonNode mapping = mappings.get(mi);
+                String mp = path + ".fieldMapping[" + mi + "]";
+                if (mapping == null || !mapping.isObject()) { issues.add(mp + " 必须是对象"); continue; }
+                rejectUnknown(mapping, MAPPING_FIELDS, mp, issues);
+                String from = text(mapping, "from");
+                if (!FIELD.matcher(from == null ? "" : from).matches() || source == null || !DATA_FIELDS.getOrDefault(source, Set.of()).stream().anyMatch(f -> from.equals(f) || from.startsWith(f + "."))) issues.add(mp + ".from 不在数据源字段白名单");
+                String to = text(mapping, "to");
+                if (to == null || !to.startsWith("props.") || !FIELD.matcher(to.substring(6)).matches()) issues.add(mp + ".to 必须是 props.*");
+            }
+        }
+    }
+
+    private static void checkCompatibility(JsonNode value, List<String> issues) {
+        if (value == null || !value.isObject()) { issues.add("compatibility 必须是对象"); return; }
+        rejectUnknown(value, COMPATIBILITY_FIELDS, "compatibility", issues);
+        if (!SEMVER.matcher(text(value, "minSupportedVersion") == null ? "" : text(value, "minSupportedVersion")).matches()) issues.add("compatibility.minSupportedVersion 非法");
+        JsonNode targets = value.get("supportedTargets");
+        if (targets == null || !targets.isArray() || targets.isEmpty()) issues.add("compatibility.supportedTargets 必须非空");
+        else for (JsonNode t : targets) if (!t.isTextual() || (!"h5".equals(t.asText()) && !"mini-program".equals(t.asText()))) issues.add("compatibility.supportedTargets 非法");
+        if (value.has("maxNodes") && (!value.get("maxNodes").canConvertToInt() || value.get("maxNodes").asInt() < 1 || value.get("maxNodes").asInt() > MAX_NODES_TOTAL)) issues.add("compatibility.maxNodes 超限");
+        if (value.has("maxSchemaBytes") && (!value.get("maxSchemaBytes").canConvertToInt() || value.get("maxSchemaBytes").asInt() < 1024 || value.get("maxSchemaBytes").asInt() > MAX_SCHEMA_BYTES)) issues.add("compatibility.maxSchemaBytes 超限");
+    }
+
+    private static void checkFallback(JsonNode value, List<String> issues) {
+        if (value == null || !value.isObject()) { issues.add("fallback 必须是对象"); return; }
+        rejectUnknown(value, FALLBACK_FIELDS, "fallback", issues);
+        if (!Set.of("page-safe-fallback", "region-safe-fallback", "node-safe-fallback").contains(text(value, "mode"))) issues.add("fallback.mode 非法");
+        if (value.has("message") && (!value.get("message").isTextual() || value.get("message").asText().length() > 120)) issues.add("fallback.message 超限");
+    }
+
+    private static void checkReleaseMeta(JsonNode value, List<String> issues) {
+        if (value == null) return;
+        if (!value.isObject()) { issues.add("releaseMeta 必须是对象"); return; }
+        rejectUnknown(value, RELEASE_META_FIELDS, "releaseMeta", issues);
+        if (value.has("createdBy") && (!value.get("createdBy").isTextual() || value.get("createdBy").asText().length() > 64)) issues.add("releaseMeta.createdBy 非法");
+        if (value.has("createdAt")) try { Instant.parse(text(value, "createdAt")); } catch (Exception ex) { issues.add("releaseMeta.createdAt 必须是 RFC3339"); }
+    }
+
+    private static boolean allowedExternalUrl(String raw) {
+        if (raw == null || !raw.startsWith("https://")) return false;
+        try {
+            String host = URI.create(raw).getHost();
+            return host != null && (host.equalsIgnoreCase("feige.com") || host.toLowerCase(Locale.ROOT).endsWith(".feige.com"));
+        } catch (RuntimeException ex) { return false; }
     }
 
     private static void scanDangerous(JsonNode node, List<String> issues) {
-        if (node == null) {
-            return;
-        }
+        if (node == null) return;
         if (node.isTextual()) {
-            String lowered = node.asText().toLowerCase(Locale.ROOT);
-            for (String needle : DANGEROUS_SUBSTRINGS) {
-                if (lowered.contains(needle)) {
-                    issues.add("包含被禁止的内容 \"" + needle + "\"");
-                    return;
-                }
-            }
+            String value = node.asText().toLowerCase(Locale.ROOT);
+            if (value.contains("javascript:") || value.contains("vbscript:") || value.contains("data:text/html") || value.contains("<script")) issues.add("Schema 包含危险内容");
             return;
         }
-        if (node.isContainerNode()) {
-            for (Iterator<JsonNode> children = node.elements(); children.hasNext(); ) {
-                scanDangerous(children.next(), issues);
-            }
-        }
+        if (node.isContainerNode()) node.elements().forEachRemaining(child -> scanDangerous(child, issues));
     }
 
-    private static void checkActions(JsonNode actions, List<String> issues) {
-        if (actions == null || !actions.isArray()) {
-            return;
-        }
-        for (JsonNode action : actions) {
-            String id = textOr(action.get("id"), "?");
-            JsonNode type = action.get("actionType");
-            if (type == null || !type.isTextual() || !ACTION_WHITELIST.contains(type.asText())) {
-                issues.add("动作 " + id + " 的 actionType 不在白名单内");
-                continue;
-            }
-            JsonNode config = action.get("config");
-            if (config == null || !config.isObject()) {
-                continue;
-            }
-            if ("navigate".equals(type.asText()) && "external-link".equals(textOr(config.get("target"), ""))) {
-                String url = textOr(config.get("externalUrl"), "");
-                if (!url.startsWith("https://")) {
-                    issues.add("动作 " + id + " 的外链必须 https");
-                }
-            }
-            JsonNode params = config.get("params");
-            if (params != null && params.isObject()) {
-                for (Iterator<Map.Entry<String, JsonNode>> fields = params.fields(); fields.hasNext(); ) {
-                    String key = fields.next().getKey();
-                    if (FORBIDDEN_PARAM_KEYS.contains(key)) {
-                        issues.add("动作 " + id + " 的参数 " + key + " 属于租户上下文，禁止通过页面参数传递");
-                    }
-                }
-            }
-        }
+    private static void rejectUnknown(JsonNode object, Set<String> allowed, String path, List<String> issues) {
+        if (object == null || !object.isObject()) return;
+        object.fieldNames().forEachRemaining(name -> { if (!allowed.contains(name)) issues.add((path.isBlank() ? name : path + "." + name) + " 未知字段"); });
     }
 
-    private static void checkDataBindings(JsonNode bindings, List<String> issues) {
-        if (bindings == null || !bindings.isArray()) {
-            return;
-        }
-        for (JsonNode binding : bindings) {
-            JsonNode sourceId = binding.get("sourceId");
-            if (sourceId == null || !sourceId.isTextual() || !SOURCE_ID.matcher(sourceId.asText()).matches()) {
-                issues.add("数据绑定 sourceId 必须形如 ds-xxx（Schema 不允许写 URL）");
-            }
-        }
-    }
+    private static void requireText(JsonNode object, String field, String path, List<String> issues) { if (!textPresent(object, field)) issues.add(path + " 必须是非空字符串"); }
+    private static boolean textPresent(JsonNode object, String field) { return object != null && object.get(field) != null && object.get(field).isTextual() && !object.get(field).asText().isBlank(); }
+    private static String text(JsonNode object, String field) { return object != null && object.get(field) != null && object.get(field).isTextual() ? object.get(field).asText() : null; }
+    private static boolean validId(JsonNode value) { return value != null && value.isTextual() && ID.matcher(value.asText()).matches(); }
 
-    private static String textOr(JsonNode node, String fallback) {
-        return node != null && node.isTextual() ? node.asText() : fallback;
-    }
+    private static void fail(String message) { throw ErrorCode.VALIDATION_FAILED.of(message); }
 }
