@@ -1,0 +1,44 @@
+# B4 观测栈升级证据 — 2026-10-02（晚）
+
+## 升级内容（docker-v2/docker-compose.yml，文件 + 运行时均已落地）
+
+| 服务 | 旧 | 新 | 校验 |
+|---|---|---|---|
+| Prometheus | v2.54.0 | **v3.13.0** | promtool check config SUCCESS（含 rules/v2-alerts.yml） |
+| Alertmanager | v0.27.0 | **v0.34.1** | amtool check-config OK |
+| Grafana | 11.3.0 | **12.4.12** | 容器 healthy + /api/health database=ok |
+| node-exporter | v1.8.2 | **v1.12.1** | 容器 up，targets 采集 =1 |
+| pushgateway | v1.10.1 | **v1.11.0** | 容器 up |
+| MinIO | `latest`（违反可复现） | **RELEASE.2025-09-07T16-13-09Z**（镜像 label 实证 + 本地 docker tag 同源） | compose config VALID |
+
+## 运行时演练（staging compose 真实重建，仅观测面）
+
+- `docker compose up -d prometheus alertmanager grafana node-exporter pushgateway`：
+  五容器全部以新镜像运行（alertmanager 因 alertbridge 既有 unhealthy 挡住依赖门，
+  按 `--no-deps` 重建——该 unhealthy 为部署前已知问题，见 staging-deploy-20261002.txt）。
+- Prometheus：`/api/v1/rules` 返回告警组（feige-v2-adapter 等，state inactive=正常）；
+  `/api/v1/query?query=up` 的 node-exporter/cadvisor/rabbitmq 目标全部 =1；容器 healthy。
+- Grafana 12.4.12：`/api/health` → `{"database":"ok","version":"12.4.12"}`。
+- Alertmanager v0.34.1：`/-/ready` → OK。
+- 门禁：`check-metrics-contract` PASS（指标契约、注册与告警引用一致）；
+  `check-gate-runtime --json` 正常（invokedCount 24）。
+
+## 网络限制说明
+
+本环境 Docker Hub 出网被限（hub.docker.com 连接超时），新镜像来自本机既有缓存
+（此前经 docker.m.daocloud.io 镜像源拉取）。因此：
+
+## 登记为变更窗口执行项（镜像未在本机缓存，无法本轮实测）
+
+| 项 | 现状 | 目标 | 备注 |
+|---|---|---|---|
+| RabbitMQ | 3.13-management-alpine | 4.3.x（web 来源称 4.3.6） | 3.x OSS 已停更；需停写排空 + definitions 导出/回滚预案 |
+| Elasticsearch | 8.17.0 | 8.19.x | 8.x 维护至 2027-01-15 |
+| nginx | 1.28-alpine | 当前 stable | 低风险 |
+| ClamAV | 1.4 | 当前 stable | 病毒库链路实测 |
+| cadvisor | v0.49.1 | 当前 | 本地无新版缓存 |
+
+## 未验证项
+
+- RabbitMQ/ES/nginx/ClamAV 的升级未执行（上表）。
+- Grafana 11.3.0 → 12.4.12 的 dashboard 迁移仅验证了服务健康与 DB ok，未逐面板目检。

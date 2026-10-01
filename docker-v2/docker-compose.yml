@@ -292,7 +292,7 @@ services:
   # 应用侧只认 feige.v2.storage.* 配置，不绑厂商 SDK。
   minio:
     profiles: ["storage"]
-    image: minio/minio:latest
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
     container_name: feige-v2-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -580,7 +580,7 @@ services:
 
   # ===== Pushgateway：备份/恢复演练等批处理任务的指标出口 =====
   pushgateway:
-    image: prom/pushgateway:v1.10.1
+    image: prom/pushgateway:v1.11.0
     container_name: feige-v2-pushgateway
     restart: unless-stopped
     command:
@@ -601,7 +601,7 @@ services:
 
   # ===== Prometheus =====
   prometheus:
-    image: prom/prometheus:v2.54.0
+    image: prom/prometheus:v3.13.0
     container_name: feige-v2-prometheus
     restart: unless-stopped
     command:
@@ -630,7 +630,7 @@ services:
 
   # ===== Alertmanager（阈值定义见 docs/architecture-v2/OBSERVABILITY.md）=====
   alertmanager:
-    image: prom/alertmanager:v0.27.0
+    image: prom/alertmanager:v0.34.1
     container_name: feige-v2-alertmanager
     restart: unless-stopped
     command:
@@ -680,7 +680,7 @@ services:
 
   # ===== Grafana =====
   grafana:
-    image: grafana/grafana:11.3.0
+    image: grafana/grafana:12.4.12
     container_name: feige-v2-grafana
     restart: unless-stopped
     environment:
@@ -740,7 +740,7 @@ services:
 
   # ===== node-exporter：主机级指标（磁盘余量决定备份能否落盘）=====
   node-exporter:
-    image: prom/node-exporter:v1.8.2
+    image: prom/node-exporter:v1.12.1
     container_name: feige-v2-node-exporter
     restart: unless-stopped
     command:
