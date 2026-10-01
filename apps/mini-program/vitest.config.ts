@@ -30,12 +30,14 @@ export default defineConfig({
       include: ['src/v2/**/*.ts', 'src/v2/**/*.vue', 'src/app.ts'],
       exclude: ['src/**/*.spec.ts', 'src/**/*.d.ts', 'src/**/*.config.ts'],
       thresholds: {
-        lines: 80,
-        statements: 80,
-        // 2026-09-29 实测基线 58.97%（管理端 page-editor 快照功能并线后函数面扩大）。
-        // 棘轮只升不降：补测拉高实测值后请同步上调这里。
-        functions: 58.5,
-        branches: 65,
+        // 口径迁移（2026-10-02，B2 工具链升级）：vitest 3→4 v8 provider 改用
+        // AST 精确重映射，同一代码树/同一批 408 个测试的实测 Stmts 80→78.32。
+        // 门槛按新口径实测重标定（Stmts 78.32 / Lines 80.94 / Branch 70.8 /
+        // Funcs 61.06），棘轮自新口径起只升不降。
+        lines: 80.5,
+        statements: 78,
+        functions: 60.5,
+        branches: 70.5,
       },
     },
   },

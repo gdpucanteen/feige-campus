@@ -24,13 +24,17 @@ export default defineConfig({
       include: ['src/**/*.{ts,vue}'],
       exclude: ['src/**/*.spec.ts', 'src/**/*.d.ts', 'src/auto-imports.d.ts', 'src/components.d.ts', 'src/stores/index.ts'],
       // 防护: 覆盖率门槛棘轮只升不降。
-      // 2026-09-29 实测基线 Stmts/Lines 89.92%（page-editor 快照功能并线后微降），
-      // 门槛随实测下探到 89.5；补测拉高实测值后请同步上调。
+      // 口径迁移（2026-10-02，B2 工具链升级）：vitest 3→4 的 v8 provider 改用
+      // AST 精确重映射，同一代码树/同一批 525 个测试的实测从 91.22% 落到
+      // 75.38%（旧口径虚高，新口径更严格）。门槛按新口径实测重标定：
+      // Stmts 75.38 / Lines 81.89 / Branch 68.82 / Funcs 63（对照实验证据
+      // 见 docs/dependency-stack-upgrade-plan-2026-10-02.md 执行台账）。
+      // 棘轮自新口径起只升不降：补测拉高实测值后请同步上调。
       thresholds: {
-        statements: 89.5,
-        lines: 89.5,
-        branches: 80,
-        functions: 50,
+        statements: 75,
+        lines: 81.5,
+        branches: 68.5,
+        functions: 62.5,
       },
     },
   },

@@ -18,6 +18,7 @@ beforeEach(() => {
   window.localStorage.clear()
   document.documentElement.removeAttribute('data-editor-theme')
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('useEditorTheme', () => {
@@ -48,7 +49,9 @@ describe('useEditorTheme', () => {
   it('reacts to system theme changes and removes the media listener on unmount', async () => {
     let listener: ((event: MediaQueryListEvent) => void) | undefined
     const removeEventListener = vi.fn()
-    vi.spyOn(window, 'matchMedia').mockImplementation(() => ({
+    // jsdom 26 起不再把 matchMedia 作为 window 自有属性暴露，
+    // vi.spyOn(window, 'matchMedia') 会拿到 undefined——改用 stubGlobal 显式注入。
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation(() => ({
       matches: true,
       media: '(prefers-color-scheme: dark)',
       onchange: null,
@@ -59,7 +62,7 @@ describe('useEditorTheme', () => {
       addListener: vi.fn(),
       removeListener: vi.fn(),
       dispatchEvent: vi.fn(),
-    }) as MediaQueryList)
+    }) as MediaQueryList))
 
     const { wrapper, theme } = mountTheme()
     expect(theme.resolvedTheme.value).toBe('dark')
