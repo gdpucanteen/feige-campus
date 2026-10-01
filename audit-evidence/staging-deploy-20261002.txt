@@ -122,3 +122,17 @@ apps/mini-program/src/index.html（并行会话 WIP 域，未代改）。
 
 产线口径：此容器是临时查看器，不构成部署拓扑变更；正式 H5 仍以 :8080（compose 挂载
 dist）为准，其可用性依赖「最后一次构建是 build:h5」的部署纪律（compose 注释既有约定）。
+
+## 内置浏览器渲染成功（2026-10-02 22:50 追加）——别名补丁绕开 IAB 路径拦截
+
+用户坚持使用 ZCode 内置浏览器，为其补一层查看器侧 workaround：
+
+- 产物补丁：快照 JS 内 `/lowcode/pages/` → `/lc-pages/`（2 个 chunk 各 1 处）
+- 查看器 conf：`location /api/v2/lc-pages/` rewrite 回真实路径再反代主入口
+- 验证：别名路径 无 token → 401；带 token → 200；页面在 IAB 内完整渲染——
+  已发布页文本节点（token:primary 主题色、加粗 40 号）+ 宽屏居中 480PX 手机壳
+  （fcdf87b8 版式锁定）双双可见，截图存证
+  audit-evidence/lowcode-h5-8085-rendered-20261002.png
+
+**口径**：别名仅存在于临时查看器（$TEMP/feige-h5-view，产物与 conf 均仓库外），
+产品 API 路径与源码零改动；正式访问（含系统浏览器）仍走真实路径。
