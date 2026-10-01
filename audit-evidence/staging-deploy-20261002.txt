@@ -103,3 +103,22 @@ apps/mini-program/src/index.html（并行会话 WIP 域，未代改）。
    用户应使用系统浏览器（Edge/Chrome）访问 http://localhost:8080/#/home 并正常登录。
 4. 残余风险：并行会话仍在活跃构建，dist/后端镜像存在再次被覆盖的可能；
    多会话共用一套 compose staging 栈的协调问题登记在案。
+
+## 稳定 H5 查看器（2026-10-02 22:40 追加）——绕开 dist 竞态
+
+共享 dist 被并行 weapp 构建第三次覆盖（dist 仅剩 project.config.json，:8080 复发 403）。
+改为快照方案彻底绕开竞态：
+
+- 产物快照：$TEMP/feige-h5-view/html（构建后拷贝，仓库外、只读挂载）
+- 独立容器：feige-h5-view（nginx:1.28-alpine，feige-v2-net 网络，宿主 8085→容器 8080），
+  conf 由 mini-h5.conf 改 proxy_pass → https://feige-v2-nginx:443（同源反代链路一致，
+  限流/停写闸门照走主入口）
+- 验证：GET / → 200；GET /api/v2/lowcode/pages/home/runtime（无 token）→ 401
+  「缺少访问令牌」= 全链到达鉴权层，链路正确。
+
+**用户访问方式（最终）**：系统浏览器（Edge/Chrome）打开 http://localhost:8085/#/home，
+经页面登录流程正常登录后查看已发布页。ZCode 应用内浏览器因自身 API 路径精确碰撞
+（/api/v2/lowcode/pages/home/runtime，见上节）无法渲染该页，属查看器伪影。
+
+产线口径：此容器是临时查看器，不构成部署拓扑变更；正式 H5 仍以 :8080（compose 挂载
+dist）为准，其可用性依赖「最后一次构建是 build:h5」的部署纪律（compose 注释既有约定）。
