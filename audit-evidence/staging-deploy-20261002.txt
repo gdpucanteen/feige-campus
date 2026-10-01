@@ -161,6 +161,25 @@ dist）为准，其可用性依赖「最后一次构建是 build:h5」的部署�
 
 至此 H5 演示全要素闭环：发布换版、返回栏导航、主题渲染、**真实数据绑定**、空态/实数据两态。
 
+## activity-detail 页发布 + 新发现（2026-10-02 23:55 追加）
+
+**发布**：activity-detail-v1 模板（封面/标题+徽章/倒计时/富文本/登录闸门/报名入口/推荐列表）
+→ draft 201 → PUBLISH 202（releaseId 01a0f9d3-94fa…）。浏览器实测（#/activity）：
+- 全部区块渲染；倒计时实时走动；登录闸门按登录态显示（未报名态「请先登录」）
+- 猜你喜欢列表拉到 3 条真实活动（ds-activity-list 复用首页绑定）
+- **fail-closed 两态实测**：无 activityId → 数据源显式报 [CONTEXT_PARAM_INVALID]
+  「缺少合法上下文参数 activityId」（拒绝乱拉数据）；区域级错误不拖垮页面其余区块
+- 带 activityId → 参数错误消失；推荐列表实数据
+
+**新发现（登记为工作项，未在本轮修）**：ds-activity-detail 注册的
+`GET /api/v2/activities/{activityId}` 在 openapi.yaml 契约中**不存在**（只有列表端点
+/api/v2/activities），后端如实 404「接口不存在」，页面顶部显示
+`ds-activity-detail: [RESOURCE_NOT_FOUND]`。暴露两个缺口：
+1. 数据源注册表声明了无契约背书的端点（注册时未对照 openapi）；
+2. check-contract-sync 门禁不交叉核对数据源注册表的 provider.path。
+处置建议：后端补详情端点（契约+服务端+同步门禁同一提交），或注册表改绑列表端点过滤；
+contract-sync 增加「数据源 path ⊆ openapi paths」断言。归属契约/服务端批次。
+
 ## 内置浏览器渲染成功（2026-10-02 22:50 追加）——别名补丁绕开 IAB 路径拦截
 
 用户坚持使用 ZCode 内置浏览器，为其补一层查看器侧 workaround：
