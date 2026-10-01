@@ -149,6 +149,18 @@ dist）为准，其可用性依赖「最后一次构建是 build:h5」的部署�
 查看器已改 no-cache + index.html 资源版本戳（v=20261002c）；正式 8080 部署不受影响
 （发版走 CI 的 build:h5 产物纪律）。
 
+## 数据绑定实数据上屏（2026-10-02 23:45 追加）
+
+经真实管理端 API（POST /api/v2/admin/activities）创建 3 条活动（201，state OPEN），
+首页 data-list（ds-activity-list 绑定）刷新后渲染出全部真实卡片（标题+描述）：
+
+- 秋季校园歌手大赛报名开始 / 二手书市集 · 期末救急专场 / 夜跑打卡 · 操场七点见
+- 契约-存储对齐守卫实测生效：payload 带 location 字段被拒（「activity 表没有
+  location 列」），剔除后通过——契约字段必须有存储背书的 fail-closed 设计得到真实验证
+- 截图：audit-evidence/lowcode-h5-8085-datalist-live-20261002.png
+
+至此 H5 演示全要素闭环：发布换版、返回栏导航、主题渲染、**真实数据绑定**、空态/实数据两态。
+
 ## 内置浏览器渲染成功（2026-10-02 22:50 追加）——别名补丁绕开 IAB 路径拦截
 
 用户坚持使用 ZCode 内置浏览器，为其补一层查看器侧 workaround：
