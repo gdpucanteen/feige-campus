@@ -1,0 +1,59 @@
+# staging 镜像部署证据 — 2026-10-02
+
+## 镜像与部署
+
+| 项 | 值 | 证据 |
+|---|---|---|
+| 镜像 1 | feige-campus-v2-backend:staging-20261002（403MB） | audit-evidence/staging-image-build-20261002.log（Docker 内 BUILD SUCCESS） |
+| 镜像 2（修复版） | feige-campus-v2-backend:staging-20261002-fix1 | audit-evidence/staging-image-build-20261002-fix1.log |
+| 部署方式 | compose 滚动替换（IMAGE_TAG 环境变量覆盖），backend 双副本 | docker compose up -d backend 输出 |
+| 健康 | 双副本 healthy（首版 10s / 修复版 20s） | docker inspect State.Health |
+| 网关链路 | nginx TLS 443 → backend 反代 | curl -sk https://127.0.0.1/... 结构化 API 响应（带 traceId） |
+
+## 部署前基线
+
+- 原 staging 后端为 `feige-campus-v2-backend:local`（3 天前构建），2026-10-01T09:58Z 启动；
+  不含 V44 发布审计/runtime 端点与本日提交。
+- staging MySQL 为全新库（school/account/page_template 均 0 行），Flyway V1..V46 已在栈启动时全部应用（表结构存在）。
+- 告警桥 alertbridge 容器 unhealthy 为部署前已存在状态（日志正常 listening on 8060，健康检查定义问题），与本轮部署无关，未处理。
+
+## 种子数据（带外最小化，全部真实 API 优先）
+
+1. school 表 1 行（SQL 直插；首插误用 UUIDv1 触发领域校验「PublicId 只接受 UUIDv7」——
+   聚合根 UUID 版本约束在生产路径真实生效的意外佐证）。修正为 UUIDv7 后通过。
+2. 账号经 POST /api/v2/auth/register 真实注册（201），随后 SQL 提权 SCHOOL_ADMIN（首个管理员无 API 可用，租户开通本就是带外操作）。
+3. 登录 POST /api/v2/auth/login → accessToken（200）。
+
+## 全链验证（镜像 staging-20261002）
+
+- GET /api/v2/lowcode/pages/e2e-home/runtime（无此页）→ 404「页面不存在: e2e-home」
+  ——领域级错误信息出自 V44 runtime 控制器本体，路由挂载得证。
+- 建草稿（slug=staging-home，pageKey=home）→ 201；发布 → 202 PUBLISHED
+  （releaseId 01a0f8dc-445c…）→ GET /pages/staging-home/runtime → 200，releaseId 与发布回执一致。
+
+## 实测发现缺陷 → 修复 → 复测（镜像 staging-20261002-fix1）
+
+**缺陷**：slug=staging-home + schema.pageKey=home 能发布成功，但 runtime 按 slug 解析、
+客户端按 pageKey 拉取 → GET /pages/home/runtime 404。修复前无任何闸门拦截 slug≠pageKey。
+
+**修复**：commit 463e30e1——LowcodeSchemaPrecheck 增 expectedPageKey 重载；
+createDraft/appendDraft 对 v3 内容 fail-fast（服务端单测：平台预检 7/7、控制器 35/35、
+web 壳预检 5/5、runtime 4/4；feige-web 必须带 -am 运行，本地 ~/.m2 构件过期会误报）。
+
+**staging 复测**：
+- 拒绝态：createDraft slug=staging-mismatch + pageKey=home → 400
+  「pageKey 与页面 slug 不一致」（创建时拦截，零领域副作用）
+- 通过态：createDraft slug=home + pageKey=home → 201 → PUBLISH → 202 PUBLISHED
+  （releaseId 01a0f8e9-1fd3…）
+- 终态：GET /api/v2/lowcode/pages/home/runtime → 200
+  {pageKey:"home", releaseId:"01a0f8e9-1fd3…"（与发布回执一致）, revision:1, schema.pageKey:"home"}
+
+## 披露
+
+- 镜像构建上下文为工作树（含并行会话未提交 WIP）；BuildKit 默认 progress 隐藏 Maven 步骤内
+  Surefire 逐测试输出，镜像内测试门禁以「无 -DskipTests 且 BUILD SUCCESS（含 feige-web）」为准，
+  逐测试数以本地 mvn 测试报告为准。
+- commit 463e30e1 因 git add 文件粒度将并行会话在同一批文件中的未提交改动（预检 8 条路由注册、
+  控制器草稿测试族）一并带入，已在提交信息中披露归属。
+- 此前跨版本 H5 对照实验结论作废的修正见 lowcode-real-env-verification-20260930.txt（2026-10-02 附记）。
+- 未验证项：K8s 集群部署、告警真实送达、备份恢复演练（本轮未触发）、生产 HA。
