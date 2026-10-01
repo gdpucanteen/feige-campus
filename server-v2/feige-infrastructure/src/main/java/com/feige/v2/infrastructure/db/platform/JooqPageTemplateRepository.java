@@ -227,60 +227,51 @@ public final class JooqPageTemplateRepository implements PageTemplateRepository 
 
     @Override
     public boolean appendRelease(PageModel.Release release) {
-        Objects.requireNonNull(release, "release");
+        // 注意：不能用 duplicate-key 消息文本区分守卫冲突与主键复用——MySQL 8 会把
+        // Duplicate entry 消息里的索引名截断（uk_page_release_active 只剩 'page_release），
+        // 与主键冲突消息无法区分。改为按库状态判别：冲突后查同模板 active 行，
+        // 有则归档自愈并重试，无则必为主键复用（调用方 bug）。
         try {
-            dsl.insertInto(RELEASE)
-                    .set(P_ID, bytes(release.id()))
-                    .set(P_TENANT, release.tenantId())
-                    .set(P_TEMPLATE, bytes(release.templateId()))
-                    .set(P_REVISION, release.revision())
-                    .set(P_STATE, release.state())
-                    .set(P_PUBLISHED_BY, bytes(release.publishedBy()))
-                    .set(P_PUBLISHED_AT, utc(release.publishedAt()))
-                    .set(P_FAILURE, PlatformValues.truncate(release.failureReason(), 1024))
-                    .set(P_ROLLBACK_OF, bytes(release.rollbackOf()))
-                    .execute();
+            insertReleaseRow(release);
         } catch (RuntimeException ex) {
             if (!isDuplicateKey(ex)) {
                 throw ex;
             }
-            String detail = duplicateKeyDetail(ex);
-            // 幂等守卫（V44 uk_page_release_active）：同模板已存在进行中的发布单
-            if (detail.contains("uk_page_release_active")) {
-                // 自愈：归档孤儿 active 行（前次失败发布残留），重试一次
-                int archived = dsl.update(RELEASE)
-                        .set(P_STATE, PageModel.Release.ROLLED_BACK)
-                        .set(P_FAILURE, PlatformValues.truncate("archived: orphan active release (auto-heal)", 1024))
-                        .where(P_TEMPLATE.eq(bytes(release.templateId())))
-                        .and(T_TENANT.eq(release.tenantId()))
-                        .and(P_STATE.in(PageModel.Release.PENDING, PageModel.Release.RENDERING))
-                        .execute();
-                if (archived > 0) {
-                    try {
-                        dsl.insertInto(RELEASE)
-                                .set(P_ID, bytes(release.id()))
-                                .set(P_TENANT, release.tenantId())
-                                .set(P_TEMPLATE, bytes(release.templateId()))
-                                .set(P_REVISION, release.revision())
-                                .set(P_STATE, release.state())
-                                .set(P_PUBLISHED_BY, bytes(release.publishedBy()))
-                                .set(P_PUBLISHED_AT, utc(release.publishedAt()))
-                                .set(P_FAILURE, PlatformValues.truncate(release.failureReason(), 1024))
-                                .set(P_ROLLBACK_OF, bytes(release.rollbackOf()))
-                                .execute();
-                        return true;
-                    } catch (RuntimeException retryEx) {
-                        if (!isDuplicateKey(retryEx)) {
-                            throw retryEx;
-                        }
+            int archived = dsl.update(RELEASE)
+                    .set(P_STATE, PageModel.Release.ROLLED_BACK)
+                    .set(P_FAILURE, PlatformValues.truncate("archived: orphan active release (auto-heal)", 1024))
+                    .where(P_TEMPLATE.eq(bytes(release.templateId())))
+                    .and(P_TENANT.eq(release.tenantId()))
+                    .and(P_STATE.in(PageModel.Release.PENDING, PageModel.Release.RENDERING))
+                    .execute();
+            if (archived > 0) {
+                try {
+                    insertReleaseRow(release);
+                    return true;
+                } catch (RuntimeException retryEx) {
+                    if (!isDuplicateKey(retryEx)) {
+                        throw retryEx;
                     }
                 }
-                return false;
             }
-            // 其余冲突只能是发布 id 被复用（调用方 bug）
-            throw ErrorCode.CONFLICT.of("发布记录 id 冲突: " + detail);
+            throw ErrorCode.CONFLICT.of("发布记录写入冲突（同模板存在进行中的发布单且无法归档，或发布 id 被复用）: "
+                    + duplicateKeyDetail(ex));
         }
         return true;
+    }
+
+    private void insertReleaseRow(PageModel.Release release) {
+        dsl.insertInto(RELEASE)
+                .set(P_ID, bytes(release.id()))
+                .set(P_TENANT, release.tenantId())
+                .set(P_TEMPLATE, bytes(release.templateId()))
+                .set(P_REVISION, release.revision())
+                .set(P_STATE, release.state())
+                .set(P_PUBLISHED_BY, bytes(release.publishedBy()))
+                .set(P_PUBLISHED_AT, utc(release.publishedAt()))
+                .set(P_FAILURE, PlatformValues.truncate(release.failureReason(), 1024))
+                .set(P_ROLLBACK_OF, bytes(release.rollbackOf()))
+                .execute();
     }
 
     @Override

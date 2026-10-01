@@ -135,11 +135,29 @@ public class V2AdminOperationController {
         // v3 页面红线预检（PUBLISH 与 ROLLBACK 都过：不允许旧修订带着危险内容回线上）；
         // 带 schemaVersion 的内容才校验，存量 v2 block 模型由既有管道负责（见 LowcodeSchemaPrecheck）。
         LowcodeSchemaPrecheck.requireV3Safe(pages.revisionSchema(admin, body.pageId(), body.targetVersion()));
-        return switch (body.action()) {
-            case PUBLISH -> toView(pages.publish(admin, body.pageId(), body.targetVersion(), body.expectedVersion()));
-            case ROLLBACK -> toView(pages.rollback(admin, body.pageId(), body.targetVersion(), body.expectedVersion()));
+        // 领域成功后写审计（与 OFFLINE 同一纪律）：releaseId/revision 进 afterSummary，
+        // 审计可定位操作者、页面、版本与结果（工程手册 §7.2 第 6 步 / §7.5 验收）。
+        PageModel.Release released = switch (body.action()) {
+            case PUBLISH -> pages.publish(admin, body.pageId(), body.targetVersion(), body.expectedVersion());
+            case ROLLBACK -> pages.rollback(admin, body.pageId(), body.targetVersion(), body.expectedVersion());
             case OFFLINE -> throw new IllegalStateException("OFFLINE 已在上方分支处理");
         };
+        adminAudit.record(admin, body.action() == PageReleaseRequest.PageAction.ROLLBACK
+                ? AdminAuditService.SensitiveAction.PAGE_ROLLBACK
+                : AdminAuditService.SensitiveAction.PAGE_PUBLISH, "page_template",
+                body.pageId(), auditReason(body), null,
+                "revision=" + body.targetVersion(),
+                "state=" + released.state() + " release=" + released.id().value()
+                        + " revision=" + released.revision(),
+                V2AdminRequests.clientIp(request), TraceIdFilter.of(request));
+        return toView(released);
+    }
+
+    private static String auditReason(PageReleaseRequest body) {
+        if (body.reason() != null && !body.reason().isBlank()) {
+            return body.reason();
+        }
+        return body.action() == PageReleaseRequest.PageAction.ROLLBACK ? "页面回滚到修订 " + body.targetVersion() : "页面发布修订 " + body.targetVersion();
     }
 
     public record PageReleaseRequest(@NotNull PublicId pageId, PageAction action, Integer targetVersion,

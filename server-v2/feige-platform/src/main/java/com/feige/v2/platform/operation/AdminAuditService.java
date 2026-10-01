@@ -161,6 +161,10 @@ public final class AdminAuditService {
         RATING_EDIT(false),
         /** 页面模板下线（线上 release 终止 + 模板归档，产物由渲染 worker 回收） */
         PAGE_OFFLINE(false),
+        /** 页面发布（v1 发布即激活：红线预检通过后 release 同步生效；审计含 releaseId/revision 定位版本） */
+        PAGE_PUBLISH(false),
+        /** 页面回滚（新增 release 指向旧修订；审计含 releaseId/目标 revision） */
+        PAGE_ROLLBACK(false),
         /** 新建板块 */
         BOARD_CREATE(false),
         /** 新建活动 */
