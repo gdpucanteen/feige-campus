@@ -84,3 +84,24 @@
 
 前提：DB 清理（DELETE page_release + 重置 template 指针）以消除前次 NPE 尝试的孤儿行。
 此清理属测试准备，非生产操作。真实部署只需注意首次发布 NPE 已修 + V44 幂等守卫防重。
+
+## ⚠️ 证据修正（2026-10-02）：此前的跨版本对照实验结论作废
+
+上表「Taro 4.2.1/4.3.0 均复现」「Vue 3.4/3.5 均复现」的对照实验**全部被污染**：
+实验期间另一会话在同一工作树上持续编辑 lowcode 相关文件（app.config、lowcode 页、
+services/api/lowcode、node-view、组件等未提交 WIP），每次重建产物对应的源码状态
+都不相同——跨实验对照不成立。
+
+**仍然有效的结论**：
+1. SFC 根组件形态缺陷（真因）已修复并验证——官方 options 形态下页面正常挂载
+   （vanilla 最小应用 + 真项目 543b566c 双重验证，截图存证）
+2. hash 路由切换（e63cad27）与手机形态锁定（fcdf87b8）独立有效
+3. 当前工作树上 lowcode 页仍弹回 feed——归因于并行会话**未提交的 lowcode 组件
+   WIP**（改动 action-executor/LowcodeNode/lowcode 页/services-api 并新增
+   DataCard/ActivityCountdown/ControlledEntry 组件），同一树上 4.2.1/4.3.0
+   均弹回。该 WIP 合入后需以提交态复验 H5 渲染。
+
+## 教训登记
+
+多会话并行开发同一工作树时，浏览器级 E2E 验证必须在「无未提交 WIP」的
+干净快照上执行（worktree 隔离），否则产物与源码的对应关系不可信。
