@@ -187,6 +187,24 @@ dist）为准，其可用性依赖「最后一次构建是 build:h5」的部署�
 **未验证项**：GET /activities/{activityId} 的浏览器端到端（数据源绑定不再报
 RESOURCE_NOT_FOUND）待 staging 恢复后复验；curl 级验证待 API 恢复。
 
+## staging 恢复 + 详情端点终验通过（2026-10-03 08:35 追加）
+
+并行会话未即时落地 Jackson 修复，本会话从 Boot 4.1.1 实际构件反查确认正确命名空间
+（JacksonProperties 有独立 datetime 域，Jackson 3 把日期特性拆到 DateTimeFeature），
+将 `spring.jackson.serialization.write-dates-as-timestamps` 迁至
+`spring.jackson.datetime.write-dates-as-timestamps`（语义不变：日期出 ISO 字符串），
+构建 fix3 部署：
+
+- 双副本 30 秒 healthy；GET /activities/{activityId} → **200 真实数据**
+- 浏览器终验（#/activity?activityId=…）：数据源错误条消失、
+  **倒计时绑定真实活动截止时间（71:00:44，此前为 schema 默认 82h）**、
+  登录闸门/报名/推荐列表（3 条真实活动）全部在
+- 截图：audit-evidence/lowcode-h5-8085-activity-detail-live-20261003.png
+- 提交：yml 修复 8ea80609（该属性修复与并行会话 Boot4 迁移互补，其重命名落地时
+  如与本改动冲突按语义合并即可）
+
+**ds-activity-detail 契约缺口至此全链闭环**：契约→服务端→门禁→staging 部署→浏览器实数据。
+
 ## activity-detail 页发布 + 新发现（2026-10-02 23:55 追加）
 
 **发布**：activity-detail-v1 模板（封面/标题+徽章/倒计时/富文本/登录闸门/报名入口/推荐列表）
