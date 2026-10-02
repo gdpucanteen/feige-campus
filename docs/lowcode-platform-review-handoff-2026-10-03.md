@@ -39,7 +39,7 @@
 |---|---|---|---|
 | 首页（home） | ✅ 浏览器实测（完整模板+真实数据+返回栏） | ⚠️ weapp 可构建，**未真机验证** | 截图见证据索引 |
 | 活动详情（activity-detail） | ✅ 渲染/倒计时/登录闸门/fail-closed 两态 | ⚠️ 同上 | `ds-activity-detail` 后端端点已补（`6b67754c`），浏览器复验待 staging 恢复 |
-| 商品详情（product-detail） | ❌ 未发布模板 | ❌ | 模板已定稿、发布命令就绪；**阻塞链**：认证卖家种子——school_access_policy 开关已解，卡在「认证材料存储未配置」（OSS 显式 503 拒收，fail-closed 实证，见 staging 部署证据 23:xx 追加）；下一步为 staging 配 MinIO 凭据/桶后走真实认证流（提交→传材料→管理审核）→ 建商品 → 发布页面 |
+| 商品详情（product-detail） | ✅ 浏览器实测（真实商品绑定+购买入口+推荐列表） | ⚠️ 同上 | 2026-10-03 补齐：OSS/MinIO 启用 → 真实认证流（提交→凭证 MinIO 直传→MFA 管理审核）→ 商品上架 → 页面发布。购买走注册原生动作 `trade:secondhand:order-create`，装修页不伪造交易。阻塞链全部解开（详见 `staging-deploy-20261002.txt` 10-03 追加段）；图集空态正常（商品无媒体） |
 | 发布→换版→回滚 | ✅ 真实 MySQL 演练 + staging 两次实战 | 同左（服务端行为） | 证据见 §2 |
 | 恶意配置拦截 | ✅ 服务端预检（契约测试 22 例） | 同左 | 发布门禁 |
 | 性能/弱网/缓存 | ❌ **未测** | ❌ **未测** | Lighthouse/弱网/真机数据无——不能宣称 |
@@ -54,7 +54,8 @@
 6. **批次 A**（campus/notifications/user-profile/search）：启动清单已交，实现排在组件批次合入与 ZoneHost 契约定稿之后。
 7. **备份/恢复、告警送达、多副本 HA**：本轮未触发，维持未验证登记。
 8. **安全扫描**：Mimosa 对存量/并行测试文件报 23 项 high（硬编码凭据/弱加密提示），归属相应文件所有者，本轨道未改这些文件。
-9. **staging OSS/Media 阶段未配置**：认证材料上传链路显式 503 拒收（CAPABILITY_NOT_CONFIGURED，2026-10-03 实测）——这本身是「未配置能力显式拒绝」设计原则的实证；配置后即可解锁商品详情页验证。
+9. **staging OSS/Media 已配置**（2026-10-03）：MinIO（storage profile）+ `feige-v2-media` 桶 + OSS_* env（值在 gitignored 的 docker-v2/.env，不入 Git）。认证材料上传/审核全流程走通；此前 503 拒收为能力门禁正确行为。
+10. **首期三页验证（H5 端）全部完成**（2026-10-03）：home / activity-detail / product-detail 三页均以真实数据浏览器实测（发布→换版→绑定→渲染→动作），矩阵见上表；小程序端仍待真机。
 
 ## 6. 审查建议动线
 
