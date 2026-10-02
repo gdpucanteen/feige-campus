@@ -67,6 +67,22 @@ starter-webmvc + Jackson 3 转换器 + websocket 真链路）。余下 6 项归�
 **结论**：SB 4.1.1 在真实 MySQL/RabbitMQ 上的集成面已经打通；余下 6 项中 5 项实证归属
 并行 WIP 的在途特性，1 项待联判定界。
 
+## 集成第三轮（EventDeliveryIT 定界与修复后，最终态）
+
+EventDeliveryIT 的 DEAD→PROCESSED 定界完成：**本批测试迁移的又一处同型误伤**——该测试的
+毒负载识别依赖 `envelope.payload() instanceof JsonNode`，import 被本批迁到 tools.jackson 后
+与生产 Jackson 2 编解码器的负载类型失配，`instanceof` 恒 false → 毒负载静默放行。
+已回退该文件（与其余改动无纠缠）。同模式扫描其余迁移文件：V2LoadHarness（自报告文件自洽）、
+DeadLetterTopology/TianqueWiring/TradePaymentEventHandlerTest（Jackson 2 FQN 自洽）均无此问题。
+
+**最终轮：245 个集成测试 240 绿**。余 5 项全部为并行会话在途二手特性（与其余文件零交集）：
+- SecondhandArbitrationSettlementIT ×4（V50 fee snapshot missing，在途实现）；
+- V2MigrationRehearsalIT ×1（其 U50 回滚脚本 DELETE 空删失败，脚本 bug）。
+
+随附登记：bootstrap 单测 6 类定向实测 5 绿 + 1 架构失败——`V2ModuleArchitectureTest`
+的 webLayerIsAdapterOnly 规则抓到 `V2AdminReportController`/`V2DirectMessageController`
+（并行 WIP，M 状态）直接注入 Repository port，归属其报表/私信在途功能，非升级回归。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
