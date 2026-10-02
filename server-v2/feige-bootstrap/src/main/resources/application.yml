@@ -46,7 +46,10 @@ spring:
     default-property-inclusion: non_null
     deserialization:
       fail-on-unknown-properties: true   # 未知字段即失败，防止 Mass Assignment
-    serialization:
+    datetime:
+      # Jackson 3（Boot 4）把日期特性从 SerializationFeature 拆到 DateTimeFeature，
+      # 属性随之迁到 spring.jackson.datetime（旧 serialization 键启动即绑定失败，
+      # 2026-10-03 staging 实测）。语义不变：日期出 ISO-8601 字符串而非时间戳。
       write-dates-as-timestamps: false
   data:
     redis:
