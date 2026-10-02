@@ -6787,7 +6787,7 @@ components:
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     AdminContentDetail:
       type: object
-      required: [id, kind, moderationState, title, body, createdAt, pinned, collapsed]
+      required: [id, kind, moderationState, title, body, media, createdAt, pinned, collapsed]
       additionalProperties: false
       description: Moderation detail returned to authorized administrators.
       properties:
@@ -6796,6 +6796,16 @@ components:
         moderationState: { $ref: '#/components/schemas/AdminContentState' }
         title: { type: string, maxLength: 120 }
         body: { type: string, maxLength: 20000 }
+        media:
+          type: array
+          description: 按请求签发的短时效媒体地址（ADMIN_REVIEW 视角）；治理台"看得见"图片，文本帖为空表。
+          items:
+            type: object
+            required: [mediaId, url]
+            additionalProperties: false
+            properties:
+              mediaId: { $ref: '#/components/schemas/UuidV7' }
+              url: { type: string }
         author:
           type: object
           required: [masked]

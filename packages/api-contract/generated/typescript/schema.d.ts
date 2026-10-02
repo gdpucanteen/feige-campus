@@ -5461,6 +5461,11 @@ export interface components {
             moderationState: components["schemas"]["AdminContentState"];
             title: string;
             body: string;
+            /** @description 按请求签发的短时效媒体地址（ADMIN_REVIEW 视角）；治理台"看得见"图片，文本帖为空表。 */
+            media: {
+                mediaId: components["schemas"]["UuidV7"];
+                url: string;
+            }[];
             /** @description 被策略脱敏时 authorId/handle 缺席、masked=true（署名视图恒非空）。 */
             author?: {
                 authorId?: components["schemas"]["UuidV7"];

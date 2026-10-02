@@ -7,6 +7,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import { createGlobalConfig } from '@/test/mount-helper'
 import { V2ApiError } from '../../api/client'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
@@ -17,6 +18,7 @@ type ContentRow = Schemas['AdminContentRecord']
 const mockAdminApi = {
   listAdminContents: vi.fn(),
   moderateContent: vi.fn(),
+  getAdminContent: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -64,7 +66,15 @@ function failure(code: string, message: string): V2ApiError {
 
 async function mountPage() {
   const mod = await import('./index.vue')
-  const wrapper = mount(mod.default, createGlobalConfig())
+  const wrapper = mount(mod.default, createGlobalConfig({
+    stubs: {
+      ElDrawer: defineComponent({
+        props: { modelValue: Boolean, title: String, size: String },
+        emits: ['update:modelValue'],
+        template: '<aside class="el-drawer-stub"><slot /></aside>',
+      }),
+    },
+  }))
   await flushPromises()
   return wrapper
 }
@@ -73,9 +83,34 @@ beforeEach(() => {
   vi.resetAllMocks()
   mockAdminApi.listAdminContents.mockResolvedValue(pageBody([row()]))
   mockAdminApi.moderateContent.mockResolvedValue(receipt())
+  mockAdminApi.getAdminContent.mockResolvedValue({
+    id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+    kind: 'POST',
+    moderationState: 'UNDER_REVIEW',
+    title: '完整标题',
+    body: '完整正文内容',
+    media: [{ mediaId: '0197bbbb-7bbb-7ccc-8ddd-eeeeffff0002', url: 'https://signed.example/media/1' }],
+    createdAt: '2026-09-18T02:30:00Z',
+  })
 })
 
 describe('内容审核与处置页（V2）', () => {
+  it('查看全文先请求服务端详情，并把脱敏正文放进抽屉模型', async () => {
+    const wrapper = await mountPage()
+    await wrapper.vm.openBody(wrapper.vm.list.rows.value[0])
+    await flushPromises()
+
+    expect(mockAdminApi.getAdminContent).toHaveBeenCalledWith(
+      '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0001',
+      { skipCache: true },
+    )
+    expect(wrapper.vm.bodyVisible).toBe(true)
+    expect(wrapper.vm.bodyRow.body).toBe('完整正文内容')
+    // 媒体可见（论坛 B1.5）：图片随详情进入抽屉模型，治理台不再对带图违规盲审
+    expect(wrapper.vm.bodyRow.media).toHaveLength(1)
+    expect(wrapper.find('.el-drawer-stub').text()).toContain('完整正文内容')
+    wrapper.unmount()
+  })
   it('首屏：查询参数按服务端事实发出，不再有本地筛选口径那句话', async () => {
     const wrapper = await mountPage()
     expect(mockAdminApi.listAdminContents).toHaveBeenCalledWith({
