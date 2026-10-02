@@ -41,6 +41,32 @@
 - **未验证**：`-Pintegration` Docker 集成套件、`-Pci verify`、staging SB4 镜像部署——
   待 WIP 合入、B3 提交后按发布清单执行。
 
+## 集成验证（-Pintegration，真实 MySQL 8.4 + RabbitMQ 3.13 容器，2026-10-02 晚两轮）
+
+**第一轮**（ryuk 缺失 → 经镜像源补 testcontainers/ryuk:0.14.0 后完整跑通 12:13 分钟）：
+245 个集成测试，2 失败 + 22 错误。诊断出两处本批适配遗漏并当场修复：
+1. `EventConsumerTestSupport` 被本批测试迁移误迁为 Jackson 3，而生产消费链
+   （EventPayloads/JacksonEventCodec）是受控保留的 Jackson 2 → 负载类型不匹配，
+   StatsCounterProjectionIT 5 错误。**已回退**（该文件除本批迁移外无其它改动，干净还原）。
+2. E2E 全家（9 类）上下文启动失败：并行 WIP 的 `V2ContentConfiguration`
+   注入 Jackson 2 ObjectMapper，SB4 无此 bean。**新增桥接**：
+   `V2Jackson2RemainderConfiguration`（feige-bootstrap，显式命名的余量期 bean，
+   21 文件 Jackson 2 余量清理落地时整体删除）。
+
+**第二轮**（修复后）：**245 个集成测试，239 绿**。feige-web 全套件在 SB4 集成面全绿（含
+starter-webmvc + Jackson 3 转换器 + websocket 真链路）。余下 6 项归属：
+- 4 项 `SecondhandArbitrationSettlementIT`：fee snapshot missing —— 并行会话 V50
+  手续费快照特性的在途实现（迁移脚本 V48-50 亦为其未跟踪新文件）；
+- 1 项 `V2MigrationRehearsalIT`：U50 回滚脚本 `DELETE FROM schema_catalog` 空删失败 ——
+  其回滚脚本与 V50 实际写入不一致（脚本 bug，非升级回归）；
+- 1 项 `EventDeliveryIT.nonRetryableFailureLandsInDeadLetterTable`（期望 DEAD 实为
+  PROCESSED）：测试主体与生产消费链（InboxConsumerTemplate/TradePaymentEventHandler/
+  RabbitEventConsumer）均为 HEAD 态未改，定界需要与其 events 区域 WIP 联判——
+  登记为 WIP 合入联检项。
+
+**结论**：SB 4.1.1 在真实 MySQL/RabbitMQ 上的集成面已经打通；余下 6 项中 5 项实证归属
+并行 WIP 的在途特性，1 项待联判定界。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /

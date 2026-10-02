@@ -60,9 +60,12 @@ actuate 模块化包名三类改写、**Jackson 3（tools.jackson）交付层全
 `FAIL_ON_UNKNOWN_PROPERTIES` 默认翻转用 customizer 显式保住 V2 契约、测试面 31 文件迁移、
 健康端点 SB4 新装配模型适配（密封 IndicatedHealthDescriptor 反射构造）。
 
-**B3 验证**：全 reactor 编译绿；多轮全量单测——除 feige-infrastructure `JooqCommentRepositoryTest`
-2/15（并行会话正在编辑的论坛游标 WIP，非升级回归，该模块此前多轮 219/219）外全部通过；
-feige-web 健康两测 12/12 定向绿。**未验证**：`-Pintegration`、`-Pci verify`、staging SB4 部署。
+**B3 验证**：全 reactor 编译绿；全量单测多轮（唯一失败为并行 WIP 论坛游标文件，非升级回归）；
+**集成套件 `-Pintegration` 两轮实测（真实 MySQL 8.4 + RabbitMQ 容器）最终 245 测试 239 绿**——
+9 个 E2E IT 全绿（V2ContentConfiguration 的 Jackson 2 ObjectMapper 注入以
+`V2Jackson2RemainderConfiguration` 桥接 bean 解决）；余 6 项归属：5 项为并行 WIP 在途特性
+（V50 手续费快照 + U50 回滚脚本 bug），1 项（EventDeliveryIT DEAD/PROCESSED）待 WIP 合入联判定界。
+**未验证**：`-Pci verify`、staging SB4 部署。
 
 **B3 合入后动作清单**（届时执行）：① 提交 B3 整树（含纠缠文件）；② AGENTS.md 技术栈行
 Spring Boot 3.5→4.1；③ `mvn -Pintegration test` + `-Pci verify` + staging SB4 镜像部署演练；

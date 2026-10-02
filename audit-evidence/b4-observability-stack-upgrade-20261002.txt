@@ -42,3 +42,15 @@
 
 - RabbitMQ/ES/nginx/ClamAV 的升级未执行（上表）。
 - Grafana 11.3.0 → 12.4.12 的 dashboard 迁移仅验证了服务健康与 DB ok，未逐面板目检。
+
+## 变更窗口准备进展（2026-10-02 晚补记）
+
+经 docker.m.daocloud.io 镜像源（与并行会话同源）完成预拉与验证：
+- **RabbitMQ 4.3.6-management-alpine 已缓存并打标**；一次性容器冒烟通过
+  （`rabbitmq-diagnostics ping` 成功、版本 4.3.6、日志零 error、容器即弃）。
+  变更窗口只剩 staging 实切：停写排空 → definitions 导出 → compose 升 4.3 →
+  消费链路回归（发/收/死信/重投）。
+- **ClamAV 1.5 已缓存**（clamav/clamav:1.5）。
+- **testcontainers/ryuk:0.14.0 已缓存并打标**（testcontainers 2.x 必需；Docker Hub 不通
+  曾导致集成套件无法启动——镜像源解决，B3 集成验证依赖此项）。
+- nginx 1.29-alpine：daocloud 白名单拒绝该镜像（nginx 类公共镜像被限），维持登记。
