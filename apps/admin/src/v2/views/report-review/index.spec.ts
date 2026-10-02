@@ -22,6 +22,8 @@ const TARGET = '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0002'
 const mockAdminApi = {
   listAdminReports: vi.fn(),
   decideReport: vi.fn(),
+  getAdminComment: vi.fn(),
+  getAdminContent: vi.fn(),
 }
 vi.mock('../../api/admin', () => mockAdminApi)
 
@@ -62,6 +64,11 @@ type PageVm = {
   confirm: () => Promise<void>
   statusTag: (status: string) => string
   targetText: (row: ReportRow | null) => string
+  targetVisible: boolean
+  targetComment: { body: string } | null
+  targetContent: { title?: string | null } | null
+  openTarget: (row: ReportRow) => Promise<void>
+  openContent: (contentId: string) => Promise<void>
 }
 
 beforeEach(() => {
@@ -128,6 +135,34 @@ describe('v2 举报裁决工作台', () => {
     expect(mockElMessage.success).toHaveBeenCalledWith(expect.stringContaining('audit-1'))
     expect(vm.dialogVisible).toBe(false)
     expect(mockAdminApi.listAdminReports).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('目标预览（B1.5）：评论举报拉取解密正文；跳承载内容复用 /admin/contents/{id}', async () => {
+    mockAdminApi.getAdminComment.mockResolvedValue({
+      commentId: TARGET, contentId: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004',
+      body: '被举报的评论正文', state: 'HIDDEN_BY_REPORT', anonymous: false,
+      createdAt: '2026-09-30T02:00:00Z',
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PageVm
+    await vm.openTarget(vm.list.rows.value[0])
+    await flushPromises()
+
+    expect(mockAdminApi.getAdminComment).toHaveBeenCalledWith(TARGET, { skipCache: true })
+    expect(vm.targetVisible).toBe(true)
+    expect(vm.targetComment?.body).toBe('被举报的评论正文')
+
+    // 从评论预览跳承载内容：复用既有 /admin/contents/{id}（正文+媒体同抽屉）
+    mockAdminApi.getAdminContent.mockResolvedValue({
+      id: '0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004', kind: 'POST', moderationState: 'PUBLISHED',
+      title: '承载帖', body: '承载正文', media: [], createdAt: '2026-09-30T01:00:00Z',
+    })
+    await vm.openContent('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004')
+    await flushPromises()
+    expect(mockAdminApi.getAdminContent).toHaveBeenCalledWith('0197aaaa-7bbb-7ccc-8ddd-eeeeffff0004', { skipCache: true })
+    expect(vm.targetComment).toBeNull()
+    expect(vm.targetContent?.title).toBe('承载帖')
     wrapper.unmount()
   })
 

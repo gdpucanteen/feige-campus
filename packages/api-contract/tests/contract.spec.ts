@@ -203,6 +203,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
   '/api/v2/admin/reports': ['get'],
   '/api/v2/admin/reports/{id}/decision': ['post'],
+  // 2026-10-02 举报目标预览（B1.5 盲裁收口）：裁决前看被举报评论本体；CONTENT 目标走 /admin/contents/{id}
+  '/api/v2/admin/comments/{id}': ['get'],
   '/api/v2/admin/feedback': ['get', 'post'],
   '/api/v2/admin/audit-logs': ['get'],
   '/api/v2/admin/exports': ['post'],
@@ -469,7 +471,8 @@ describe('V2 路由表', () => {
     // 2026-09-30 二手 360° 档案：+1 查看即审计（GET /admin/secondhand/users/{id}/profile）
     // 2026-09-30 到期处理预览：+1 GET /secondhand/membership/expiry-preview，共 178 条操作。
     // 2026-10-02 低代码数据源背书：+1 GET /activities/{activityId}（ds-activity-detail 之前声明了无契约背书的端点），共 183 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(183)
+    // 2026-10-02 举报目标预览：+1 GET /admin/comments/{id}（B1.5 盲裁收口），共 184 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(184)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -917,7 +920,7 @@ describe('客户端版本与安全面', () => {
     // 2026-09-30 论坛治理闭环：+2 举报队列与裁决（GET /admin/reports、POST .../decision）
     // 2026-09-30 二手闲置审核流：+2 审核队列（GET）与审核决策（POST）
     // 2026-09-30 二手 360° 档案：+1 档案查看（GET，reason 必填进审计）
-    expect(TABLE_ADMIN_COUNT).toBe(61)
+    expect(TABLE_ADMIN_COUNT).toBe(62)
   })
 })
 

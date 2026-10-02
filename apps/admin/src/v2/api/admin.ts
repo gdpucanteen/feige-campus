@@ -23,6 +23,8 @@ export const ADMIN_PATHS = {
   // 2026-09-30 论坛治理闭环：举报裁决队列 + 裁决（折叠评论的唯一解封通道）
   reports: '/api/v2/admin/reports',
   reportDecision: (reportId: string) => `/api/v2/admin/reports/${reportId}/decision`,
+  // 2026-10-02 举报目标预览（B1.5 盲裁收口）：裁决前看被举报评论本体
+  adminComment: (commentId: string) => `/api/v2/admin/comments/${commentId}`,
   users: '/api/v2/admin/users',
   orders: '/api/v2/admin/orders',
   boards: '/api/v2/admin/boards',
@@ -51,6 +53,7 @@ export const ADMIN_PATHS = {
   secondhandListingReview: (id: string) => `/api/v2/admin/secondhand/listings/${id}/review`,
   // 2026-09-30 二手 360° 档案（V45）：查看即审计
   secondhandUserProfile: (id: string) => `/api/v2/admin/secondhand/users/${id}/profile`,
+  secondhandUserLookup: '/api/v2/admin/secondhand/users/lookup',
   errandConfigDrafts: '/api/v2/admin/errand/config/drafts',
   errandConfigPublish: (draftId: string) => `/api/v2/admin/errand/config/drafts/${draftId}/publish`,
   errandConfigRollback: '/api/v2/admin/errand/config/rollback',
@@ -109,6 +112,13 @@ export function decideReport(reportId: string, body: Schemas['AdminReportDecisio
     { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
+/** 举报目标预览（B1.5 盲裁收口）：被举报评论本体，正文对裁决人解密。 */
+export type AdminCommentDetail = Schemas['AdminCommentDetail']
+
+export function getAdminComment(commentId: string, options?: RequestOptions): Promise<AdminCommentDetail> {
+  return apiClient.get<AdminCommentDetail>(ADMIN_PATHS.adminComment(commentId), undefined, options)
+}
+
 export function listAdminUsers(query: ListQuery<'adminListUsers'> = {}): Promise<CursorPage<Schemas['AdminUserRecord']>> {
   return apiClient.page<Schemas['AdminUserRecord']>(ADMIN_PATHS.users, query as QueryParams)
 }
@@ -141,6 +151,7 @@ export function updateSecondhandGlobalSettings(body: SecondhandGlobalSettingsUpd
 }
 
 export type SecondhandUserProfile = Schemas['SecondhandUserProfile']
+export type SecondhandUserLookup = Schemas['SecondhandUserLookup']
 
 /** 用户二手 360° 档案（查看即审计）：reason 必填，随访问审计与操作审计落库。 */
 export function getSecondhandUserProfile(id: string, reason: string,
@@ -149,6 +160,12 @@ export function getSecondhandUserProfile(id: string, reason: string,
     ADMIN_PATHS.secondhandUserProfile(id), { reason } as QueryParams, options)
 }
 
+/** 按本校手机号精确定位用户；reason 必填并随请求写入敏感访问审计。 */
+export function lookupSecondhandUserByPhone(phone: string, reason: string,
+                                            options?: RequestOptions): Promise<SecondhandUserLookup> {
+  return apiClient.get<SecondhandUserLookup>(
+    ADMIN_PATHS.secondhandUserLookup, { phone, reason } as QueryParams, { skipCache: true, ...options })
+}
 export type SecondhandListingReviewRequest = Schemas['SecondhandListingReviewRequest']
 
 /** 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）。 */

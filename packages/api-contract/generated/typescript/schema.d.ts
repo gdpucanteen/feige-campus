@@ -3373,6 +3373,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/comments/{id}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Moderation preview for one reported comment
+         * @description 举报目标预览（论坛 B1.5 盲裁收口）：裁决前必须看到被举报评论本体——正文对裁决人
+         *     解密、状态过值域闸。CONTENT 目标复用 GET /api/v2/admin/contents/{id}。
+         */
+        get: operations["adminGetComment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/reports": {
         parameters: {
             query?: never;
@@ -5476,6 +5503,18 @@ export interface components {
             publishedAt?: components["schemas"]["DateTimeRfc3339"];
             pinned: boolean;
             collapsed: boolean;
+        };
+        /** @description Moderation preview of a reported comment; body decrypted for the adjudicator (论坛 B1.5 盲裁收口). */
+        AdminCommentDetail: {
+            commentId: components["schemas"]["UuidV7"];
+            /** @description 承载评论的内容，可跳 GET /admin/contents/{id} 复核上下文 */
+            contentId: components["schemas"]["UuidV7"];
+            /** @description 对裁决人解密的评论正文 */
+            body: string;
+            /** @enum {string} */
+            state: "VISIBLE" | "DELETED" | "HIDDEN_BY_REPORT";
+            anonymous: boolean;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
         };
         AdminContentRecord: {
             contentId: components["schemas"]["UuidV7"];
@@ -12397,6 +12436,36 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    adminGetComment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 资源 ID */
+                id: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comment moderation preview */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCommentDetail"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     adminListReports: {

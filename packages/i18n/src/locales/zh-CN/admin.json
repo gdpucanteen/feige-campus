@@ -918,8 +918,11 @@
         "notifyConsumed": "服务端已消费",
         "dialogNote": "补齐落点后这里要换成真开关，不是留着这句话。通过/拒绝会写入审核流水，其余六个动作走内容域的治理迁移。",
         "confirmAction": "确认执行",
-        "approve": "通过",
-        "reject": "拒绝"
+                "approve": "通过",
+        "reject": "拒绝",
+        "viewBody": "查看全文",
+        "bodyDrawer": "内容正文（审核视角）",
+        "noTitle": "（无标题）"
       },
       "reportReview": {
         "title": "举报裁决（V2）",
@@ -942,6 +945,9 @@
         "reasonTooLong": "裁决理由最长 500 个字符",
         "confirmDecision": "确认裁决",
         "decided": "已裁决",
+        "targetDrawer": "被举报对象预览",
+        "targetComment": "被举报的评论（正文对裁决人可见）",
+        "targetContent": "承载内容（点击复核正文与图片）",
         "auditPrefix": "审计",
         "auditMissing": "审计日志 ID 未回填（管理端审计矩阵待接入）"
       },

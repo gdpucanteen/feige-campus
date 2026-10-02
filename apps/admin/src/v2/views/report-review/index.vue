@@ -22,8 +22,10 @@
           <el-table-column :label="t('admin.v2.reportReview.colId')" min-width="200">
             <template #default="{ row }">{{ asRow(row).id }}</template>
           </el-table-column>
-          <el-table-column :label="t('admin.v2.reportReview.colTarget')" min-width="120">
-            <template #default="{ row }">{{ targetText(asRow(row)) }}</template>
+          <el-table-column :label="t('admin.v2.reportReview.colTarget')" min-width="140">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openTarget(asRow(row))">{{ targetText(asRow(row)) }}</el-button>
+            </template>
           </el-table-column>
           <el-table-column :label="t('admin.v2.reportReview.colReporter')" min-width="150">
             <template #default="{ row }">{{ reporterText(asRow(row)) }}</template>
@@ -79,6 +81,31 @@
         <el-button type="primary" :disabled="list.busy.value" @click="confirm">{{ t('admin.v2.reportReview.confirmDecision') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 目标预览（论坛 B1.5 盲裁收口）：裁决前必须看到被举报本体 -->
+    <el-drawer v-model="targetVisible" :title="t('admin.v2.reportReview.targetDrawer')" size="480px">
+      <p v-if="targetLoading" class="v2-report-review__note">{{ t('admin.v2.common.loading') }}</p>
+      <p v-else-if="targetError" class="v2-report-review__phase--error">{{ targetError }}</p>
+      <template v-else-if="targetComment">
+        <p class="v2-report-review__dialog-fact">
+          {{ t('admin.v2.reportReview.targetComment') }}
+          <el-tag size="small" type="warning">{{ targetComment.state }}</el-tag>
+        </p>
+        <p class="v2-report-review__target-body">{{ targetComment.body }}</p>
+        <p class="v2-report-review__dialog-fact">
+          {{ t('admin.v2.reportReview.targetContent') }}
+          <el-button link type="primary" @click="openContent(targetComment.contentId)">{{ targetComment.contentId }}</el-button>
+        </p>
+      </template>
+      <template v-else-if="targetContent">
+        <h4 class="v2-report-review__target-title">{{ targetContent.title || t('admin.v2.contentReview.noTitle') }}</h4>
+        <p class="v2-report-review__target-body">{{ targetContent.body }}</p>
+        <div v-if="targetContent.media?.length" class="v2-report-review__media">
+          <el-image v-for="item in targetContent.media" :key="item.mediaId" :src="item.url" fit="cover" lazy
+                    :preview-src-list="[item.url]" hide-on-click-modal class="v2-report-review__media-item" />
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -98,7 +125,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { decideReport, listAdminReports } from '../../api/admin'
+import { decideReport, getAdminComment, getAdminContent, listAdminReports } from '../../api/admin'
 import {
   formatRfc3339,
   maskedOrDash,
@@ -109,6 +136,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 
 type Schemas = components['schemas']
 type ReportRow = Schemas['AdminReport']
+type AdminCommentDetail = Schemas['AdminCommentDetail']
+type AdminContentDetail = Schemas['AdminContentDetail']
 type DecisionOutcome = Schemas['AdminReportDecisionRequest']['outcome']
 
 const { t } = useI18n()
@@ -161,6 +190,47 @@ const activeRow = ref<ReportRow | null>(null)
 const activeOutcome = ref<DecisionOutcome | null>(null)
 const reason = ref('')
 
+const targetVisible = ref(false)
+const targetLoading = ref(false)
+const targetError = ref('')
+const targetComment = ref<AdminCommentDetail | null>(null)
+const targetContent = ref<AdminContentDetail | null>(null)
+
+/** 目标预览（B1.5 盲裁收口）：COMMENT 走 /admin/comments/{id}，CONTENT 复用 /admin/contents/{id}。 */
+async function openTarget(row: ReportRow): Promise<void> {
+  if (!row.targetId) return
+  targetVisible.value = true
+  targetLoading.value = true
+  targetError.value = ''
+  targetComment.value = null
+  targetContent.value = null
+  try {
+    if (row.targetType === 'CONTENT') {
+      targetContent.value = await getAdminContent(row.targetId, { skipCache: true })
+    } else {
+      targetComment.value = await getAdminComment(row.targetId, { skipCache: true })
+    }
+  } catch (cause) {
+    targetError.value = describeActionFailure(cause)
+  } finally {
+    targetLoading.value = false
+  }
+}
+
+/** 从评论预览跳到承载内容的复核（正文+图片同抽屉）。 */
+async function openContent(contentId: string): Promise<void> {
+  targetComment.value = null
+  targetContent.value = null
+  targetLoading.value = true
+  try {
+    targetContent.value = await getAdminContent(contentId, { skipCache: true })
+  } catch (cause) {
+    targetError.value = describeActionFailure(cause)
+  } finally {
+    targetLoading.value = false
+  }
+}
+
 const dialogTitle = computed(() =>
   `${activeOutcome.value === 'REJECTED' ? t('admin.v2.reportReview.reject') : t('admin.v2.reportReview.uphold')}（V2）`)
 
@@ -212,6 +282,11 @@ defineExpose({
   statusTag,
   targetText,
   reporterText,
+  targetVisible,
+  targetComment,
+  targetContent,
+  openTarget,
+  openContent,
 })
 
 onMounted(() => {
@@ -255,5 +330,25 @@ onMounted(() => {
   margin: 0 0 12px;
   color: #d03050;
   font-size: 13px;
+}
+.v2-report-review__target-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.7;
+}
+.v2-report-review__target-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.v2-report-review__media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.v2-report-review__media-item {
+  width: 160px;
+  height: 160px;
+  border-radius: 8px;
 }
 </style>

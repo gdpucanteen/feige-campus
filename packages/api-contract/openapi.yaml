@@ -4173,6 +4173,28 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/admin/comments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/ResourceIdPath'
+    get:
+      operationId: adminGetComment
+      tags: [admin]
+      summary: Moderation preview for one reported comment
+      description: |
+        举报目标预览（论坛 B1.5 盲裁收口）：裁决前必须看到被举报评论本体——正文对裁决人
+        解密、状态过值域闸。CONTENT 目标复用 GET /api/v2/admin/contents/{id}。
+      x-roles: [MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: Comment moderation preview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCommentDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/admin/reports:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -6819,6 +6841,18 @@ components:
         publishedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
         pinned: { type: boolean }
         collapsed: { type: boolean }
+    AdminCommentDetail:
+      type: object
+      required: [commentId, contentId, body, state, anonymous, createdAt]
+      additionalProperties: false
+      description: Moderation preview of a reported comment; body decrypted for the adjudicator (论坛 B1.5 盲裁收口).
+      properties:
+        commentId: { $ref: '#/components/schemas/UuidV7' }
+        contentId: { $ref: '#/components/schemas/UuidV7', description: "承载评论的内容，可跳 GET /admin/contents/{id} 复核上下文" }
+        body: { type: string, maxLength: 2000, description: 对裁决人解密的评论正文 }
+        state: { type: string, enum: [VISIBLE, DELETED, HIDDEN_BY_REPORT] }
+        anonymous: { type: boolean }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     AdminContentRecord:
       type: object
       required: [contentId, tenantId, kind, state, pinned, collapsed]
