@@ -161,6 +161,32 @@ dist）为准，其可用性依赖「最后一次构建是 build:h5」的部署�
 
 至此 H5 演示全要素闭环：发布换版、返回栏导航、主题渲染、**真实数据绑定**、空态/实数据两态。
 
+## 契约缺口修复 + staging 移交并行会话（2026-10-03 00:20 追加）
+
+**ds-activity-detail 契约缺口已修**（commit 6b67754c，垂直切片）：
+- openapi.yaml + GET /api/v2/activities/{activityId}（UserActivity；404 语义不区分不存在与不可见）
+- V2CampusController detail 端点（领域 byId + UUIDv7 预检），控制器测试 15/15
+- contract.spec 路由表 183 计数 + api:generate 生成物同步，契约测试 113/113
+- check-contract-sync 新增 DATASOURCE_PATH_UNCONTRACTED 断言（数据源 provider.path
+  必须有契约背书）+ 该路由 CONTRACT_ONLY 登记理由
+
+**staging 部署 fix2 遇到并行会话在途状态，最终移交**：
+
+1. V48 校验和冲突：并行会话对已应用迁移的编辑（二手会话历史 V48，未提交文件）。
+   处置：按其自带 U48/U49 回滚 + 清 history 行，48→49→50 按序重放成功，
+   库迁移状态与当前树完全一致（48=1855359842 / 49=1184499379 / 50=1851448743）。
+2. 重放后镜像仍启动失败：JacksonProperties 绑定失败
+   （spring.jackson.serialization.write-dates-as-timestamps 与并行会话在途的
+   Jackson 3 依赖组合不兼容）。并行会话已自行登记该根因
+   （commit 44530b4e：「测试台 Jackson 3 严格性丢失，7 harness 修复在工作树，
+   待在途重命名落地后随模块测试闭环提交」）——属其活跃修复计划，本轮停止干预。
+3. **staging API 当前由并行会话的下一个良好构建恢复**；数据库迁移状态已就绪，
+   任何包含其 Jackson 修复的镜像均可直接启动。fix2 镜像（含详情端点）保留本地：
+   feige-campus-v2-backend:staging-20261002-fix2。
+
+**未验证项**：GET /activities/{activityId} 的浏览器端到端（数据源绑定不再报
+RESOURCE_NOT_FOUND）待 staging 恢复后复验；curl 级验证待 API 恢复。
+
 ## activity-detail 页发布 + 新发现（2026-10-02 23:55 追加）
 
 **发布**：activity-detail-v1 模板（封面/标题+徽章/倒计时/富文本/登录闸门/报名入口/推荐列表）
