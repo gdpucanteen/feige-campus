@@ -238,7 +238,7 @@ public final class V2LoadHarness {
             ArrayNode runs = root.withArray("runs");
             runs.add(result.toJson(mapper));
             Files.writeString(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root));
-        } catch (tools.jackson.core.JacksonException ex) {
+        } catch (java.io.IOException | tools.jackson.core.JacksonException ex) {
             throw new IllegalStateException("压测报告写入失败: " + path, ex);
         }
     }
