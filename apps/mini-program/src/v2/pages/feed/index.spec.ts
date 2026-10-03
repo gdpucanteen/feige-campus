@@ -219,13 +219,13 @@ describe('v2 首页瀑布流', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       items: Array<{ id: string; stats?: { reactionCount?: number } }>
-      likedReactionIds: Map<string, string>
+      reactionIds: Record<string, string>
       toggleLike: (item: { id: string }) => Promise<void>
     }
     await vm.toggleLike(vm.items[0])
     expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'c-1', kind: 'LIKE' })
     expect(vm.items[0].stats?.reactionCount).toBe(2)
-    expect(vm.likedReactionIds.get('c-1')).toBe('r-1')
+    expect(vm.reactionIds['c-1:LIKE']).toBe('r-1')
     wrapper.unmount()
 
     contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
@@ -251,7 +251,6 @@ describe('v2 首页瀑布流', () => {
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as {
       items: Array<{ id: string; stats?: { reactionCount?: number } }>
-      likedReactionIds: Map<string, string>
       likedOf: (item: { id: string }) => boolean
       toggleLike: (item: { id: string }) => Promise<void>
     }
@@ -261,6 +260,63 @@ describe('v2 首页瀑布流', () => {
     expect(contentApi.removeReaction).toHaveBeenCalledWith('r-9')
     expect(vm.items[0].stats?.reactionCount).toBe(1)
     expect(vm.likedOf(vm.items[0])).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('表态面板：长按点赞键弹出，选 AGREE 档真调 react(kind=AGREE) 且关闭面板', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.react.mockResolvedValueOnce({ id: 'r-2', targetType: 'CONTENT', targetId: 'c-1', kind: 'AGREE', createdAt: '2026-09-20T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { reactionCount?: number } }>
+      reactionTarget: unknown
+      reactionIds: Record<string, string>
+      openReactionPanel: (item: { id: string }) => void
+      closeReactionPanel: () => void
+      pickReaction: (kind: string) => Promise<void>
+    }
+    vm.openReactionPanel(vm.items[0])
+    expect(vm.reactionTarget).not.toBeNull()
+    await vm.pickReaction('AGREE')
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'c-1', kind: 'AGREE' })
+    expect(vm.reactionIds['c-1:AGREE']).toBe('r-2')
+    expect(vm.reactionTarget).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('表态面板：同一档再选 = 取消（removeReaction），失败回滚计数且面板保持打开', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.react.mockResolvedValueOnce({ id: 'r-2', targetType: 'CONTENT', targetId: 'c-1', kind: 'AGREE', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.removeReaction.mockResolvedValueOnce(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { reactionCount?: number } }>
+      reactionTarget: unknown
+      reactionIds: Record<string, string>
+      openReactionPanel: (item: { id: string }) => void
+      pickReaction: (kind: string) => Promise<void>
+    }
+    vm.openReactionPanel(vm.items[0])
+    await vm.pickReaction('AGREE')
+    expect(vm.reactionIds['c-1:AGREE']).toBe('r-2')
+
+    // 再选同档 → 取消
+    vm.openReactionPanel(vm.items[0])
+    await vm.pickReaction('AGREE')
+    expect(contentApi.removeReaction).toHaveBeenCalledWith('r-2')
+    expect(vm.reactionIds['c-1:AGREE']).toBeUndefined()
+    expect(vm.reactionTarget).toBeNull()
+
+    // 失败分支：计数回滚、面板不关
+    contentApi.react.mockRejectedValueOnce(new V2ApiError({
+      code: 'REACTION_DUPLICATE', number: 10_409, httpStatus: 409,
+      message: '已赞过', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    vm.openReactionPanel(vm.items[0])
+    await vm.pickReaction('INSIGHTFUL')
+    expect(vm.items[0].stats?.reactionCount).toBe(1)
+    expect(vm.reactionTarget).not.toBeNull()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '已赞过', icon: 'none' })
     wrapper.unmount()
   })
 
@@ -299,13 +355,13 @@ describe('v2 首页瀑布流', () => {
     const wrapper = await mountPage()
     await flushPromises()
     expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledWith('m-1')
-    expect(wrapper.find('.v2-feed__cover').attributes('src')).toBe('https://cdn.example.com/m-1?sig=1')
+    expect(wrapper.find('.v2-feed__post-cover').attributes('src')).toBe('https://cdn.example.com/m-1?sig=1')
     wrapper.unmount()
 
     contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-3')], hasMore: false }]))
     const noMedia = await mountPage()
     expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(1)
-    expect(noMedia.find('.v2-feed__cover').exists()).toBe(false)
+    expect(noMedia.find('.v2-feed__post-cover').exists()).toBe(false)
     noMedia.unmount()
   })
 })

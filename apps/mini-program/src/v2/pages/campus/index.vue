@@ -1,4 +1,5 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-campus">
     <view class="v2-campus__tabs">
       <view
@@ -68,6 +69,8 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：校园公告 · 活动（板块）三 Tab 只读页。
  * 契约事实（packages/api-contract/openapi.yaml）：
@@ -91,6 +94,10 @@ import {
 import type { CursorPager } from '../../services/api/client'
 import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const TABS = [
   { key: 'announcements', label: '公告' },
@@ -252,7 +259,7 @@ onMounted(() => {
   &__tab {
     padding-bottom: 14rpx;
     color: var(--feige-text-tertiary);
-    font-size: 28rpx;
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     border-bottom: 6rpx solid transparent;
     transition: color 120ms ease, border-color 120ms ease;
@@ -272,20 +279,20 @@ onMounted(() => {
     &:active { transform: scale(0.99); }
   }
   &__card-head { display: flex; align-items: center; gap: 12rpx; }
-  &__card-title { flex: 1; min-width: 0; font-size: 30rpx; font-weight: 700; color: var(--feige-text); }
+  &__card-title { flex: 1; min-width: 0; font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__badge {
     flex-shrink: 0;
     padding: 4rpx 16rpx;
     border-radius: var(--feige-radius-full);
-    font-size: 20rpx;
+    font-size: calc(20rpx * var(--feige-font-scale, 1));
     font-weight: 600;
     color: var(--feige-primary);
     background: var(--feige-primary-soft);
   }
-  &__card-text { font-size: 26rpx; color: var(--feige-text-secondary); line-height: 1.6; }
-  &__card-meta { font-size: 22rpx; color: var(--feige-text-tertiary); }
+  &__card-text { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.6; }
+  &__card-meta { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__card-foot { display: flex; align-items: center; gap: 20rpx; margin-top: 4rpx; }
-  &__price { font-size: 28rpx; color: #ef4444; font-weight: 700; font-variant-numeric: tabular-nums; }
-  &__quota { font-size: 22rpx; color: var(--feige-text-tertiary); }
+  &__price { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: #ef4444; font-weight: 700; font-variant-numeric: tabular-nums; }
+  &__quota { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 }
 </style>

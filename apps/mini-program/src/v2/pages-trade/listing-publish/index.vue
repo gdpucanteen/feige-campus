@@ -1,4 +1,5 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-lp">
     <!-- 发布资格闸门（V41）：认证与额度全部服务端口径，前端只渲染与引导 -->
     <view v-if="policyError" class="v2-lp__card v2-lp__card--error">
@@ -13,6 +14,11 @@
     </view>
     <view v-else-if="policy" class="v2-lp__card v2-lp__card--gate">
       <text class="v2-lp__hint">{{ quotaSummary }}</text>
+      <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationTitle" class="v2-lp__graduation-title">{{ policy.quota.graduationTitle }}</text>
+      <text v-if="policy.quota.graduationSeasonActive && policy.quota.graduationAnnouncement" class="v2-lp__hint">{{ policy.quota.graduationAnnouncement }}</text>
+    </view>
+    <view v-else class="v2-lp__card v2-lp__card--gate">
+      <text class="v2-lp__hint">&#27491;&#22312;&#26680;&#39564;&#23398;&#29983;&#35748;&#35777;&#19982;&#21457;&#24067;&#39069;&#24230;&#8230;</text>
     </view>
 
     <view class="v2-lp__card">
@@ -45,14 +51,20 @@
 
       <text class="v2-lp__label">图片（选填，最多 {{ IMAGE_MAX_COUNT }} 张）</text>
       <view class="v2-lp__images">
-        <text v-for="(path, index) in imagePaths" :key="path" class="v2-lp__image">图{{ index + 1 }}：{{ path.split('/').pop() }}</text>
-        <text v-if="imagePaths.length === 0" class="v2-lp__hint">未选择图片</text>
+        <view v-for="(path, index) in imagePaths" :key="`${path}-${index}`" class="v2-lp__image-row">
+          <image class="v2-lp__thumbnail" :src="path" mode="aspectFill" />
+          <text class="v2-lp__image">{{ index + 1 }}{{ imageMediaIds[index] ? '' : '&#65288;&#24453;&#19978;&#20256;&#65289;' }}</text>
+          <button class="v2-lp__mini-btn" :disabled="index === 0 || uploadingImage" @tap="moveImage(index, -1)">&#21069;&#31227;</button>
+          <button class="v2-lp__mini-btn" :disabled="index === imagePaths.length - 1 || uploadingImage" @tap="moveImage(index, 1)">&#21518;&#31227;</button>
+          <button class="v2-lp__mini-btn" :disabled="uploadingImage" @tap="removeImage(index)">&#21024;&#38500;</button>
+        </view>
+        <text v-if="imagePaths.length === 0" class="v2-lp__hint">&#36824;&#27809;&#26377;&#22270;&#29255;&#65292;&#25293;&#29031;&#21363;&#21487;&#24555;&#36895;&#24320;&#22987;&#21457;&#24067;</text>
       </view>
-      <button
-        class="v2-lp__option-btn"
-        :disabled="uploadingImage || imagePaths.length >= IMAGE_MAX_COUNT"
-        @tap="pickAndUploadImages"
-      >{{ uploadingImage ? '上传中…' : '拍照/选图上传' }}</button>
+      <view class="v2-lp__row">
+        <button class="v2-lp__option-btn v2-lp__camera-btn" :disabled="uploadingImage || imagePaths.length >= IMAGE_MAX_COUNT" @tap="pickAndUploadImages">{{ uploadingImage ? UPLOADING_LABEL : CAMERA_LABEL }}</button>
+        <button class="v2-lp__option-btn" :disabled="uploadingImage || imagePaths.length >= IMAGE_MAX_COUNT" @tap="pickFromAlbum">&#20174;&#30456;&#20876;&#36873;&#25321;</button>
+        <button v-if="imageMediaIds.some((id) => !id) && !uploadingImage" class="v2-lp__option-btn" @tap="retryFailedUploads">&#37325;&#35797;&#22833;&#36133;&#22270;&#29255;</button>
+      </view>
       <text v-if="imageError" class="v2-lp__error">{{ imageError }}</text>
 
       <text class="v2-lp__label">联系方式</text>
@@ -89,6 +101,8 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：发布二手商品（POST /api/v2/secondhand/listings）。
  * 契约约束（SecondhandListingCreateRequest）：
@@ -97,7 +111,7 @@
  *  - 价格输入用元字符串，提交前整数化成 minor（分）：全程字符串解析 + 整数运算，不让浮点参与金额；
  *  - 发布成功返回 201 的商品并退回上一页；服务端校验失败（400 VALIDATION_FAILED）逐条如实展示。
  */
-import { ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { uploadMediaFile } from '../../services/api/media'
@@ -105,10 +119,18 @@ import { createListing, getPublishPolicy } from '../../services/api/trade'
 import type { SecondhandListing, SecondhandPublishPolicy } from '../../services/api/trade'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf } from '../../pages/shared/page-utils'
+import { readListingPublishDraft, reorderListingImages, type ListingPublishDraft } from './index.utils'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 type ListingCreateInput = components['schemas']['SecondhandListingCreateRequest']
 
 const IMAGE_MAX_COUNT = 9
+const DRAFT_STORAGE_KEY = 'v2:secondhand:listing-publish:draft'
+const CAMERA_LABEL = '\uD83D\uDCF7 \u62CD\u7167\u53D1\u5E03'
+const UPLOADING_LABEL = '\u6B63\u5728\u4E0A\u4F20?'
 /** 契约 CurrencyCode 是开放 string，业务现役只有人民币计价。 */
 const CURRENCY_CNY = 'CNY'
 
@@ -166,8 +188,8 @@ async function loadPolicy(): Promise<void> {
       policyGateTitle.value = ''
       policyGateHint.value = ''
       quotaSummary.value = result.quota.unlimited
-        ? `当前在线 ${result.quota.onlineCount} 件（不限制额度${result.quota.graduationSeasonActive ? ' · 毕业季活动' : ''}）`
-        : `当前在线 ${result.quota.onlineCount}/${result.quota.effectiveQuota} 件${result.quota.graduationSeasonActive ? ' · 毕业季活动' : ''}`
+        ? `当前在线 ${result.quota.onlineCount} 件（不限制额度${result.quota.graduationSeasonActive ? ` · ${result.quota.graduationTitle ?? '毕业季活动'}` : ''}）`
+        : `当前在线 ${result.quota.onlineCount}/${result.quota.effectiveQuota} 件${result.quota.graduationSeasonActive ? ` · ${result.quota.graduationTitle ?? '毕业季活动'}` : ''}`
     }
   } catch (cause) {
     // 配置读取失败服务端 fail-closed，这里如实给出失败态，不放行发布
@@ -184,12 +206,40 @@ function goMembership(): void {
   void Taro.navigateTo?.({ url: '/v2/pages-trade/membership/index' }).catch(() => undefined)
 }
 
-void loadPolicy()
 
 const imagePaths = ref<string[]>([])
 const imageMediaIds = ref<string[]>([])
 const uploadingImage = ref(false)
 const imageError = ref('')
+
+const draftFields = (): ListingPublishDraft => ({
+  title: title.value, description: description.value, conditionLevel: conditionLevel.value,
+  priceYuan: priceYuan.value, category: category.value, contactPolicy: contactPolicy.value,
+  anonymous: anonymous.value, imagePaths: imagePaths.value, imageMediaIds: imageMediaIds.value,
+})
+
+function restoreDraft(): boolean {
+  const draft = readListingPublishDraft(Taro.getStorageSync?.(DRAFT_STORAGE_KEY))
+  if (!draft) return false
+  title.value = draft.title
+  description.value = draft.description
+  conditionLevel.value = draft.conditionLevel
+  priceYuan.value = draft.priceYuan
+  category.value = draft.category
+  contactPolicy.value = draft.contactPolicy
+  anonymous.value = draft.anonymous
+  imagePaths.value = draft.imagePaths
+  imageMediaIds.value = draft.imageMediaIds
+  return true
+}
+
+watch([title, description, conditionLevel, priceYuan, category, contactPolicy, anonymous, imagePaths, imageMediaIds], () => {
+  if (!published.value) Taro.setStorageSync?.(DRAFT_STORAGE_KEY, draftFields())
+}, { deep: true })
+onMounted(() => {
+  restoreDraft()
+  void loadPolicy()
+})
 
 /**
  * 元字符串 → minor 整数：只接受最多 2 位小数的非负数，其余一律拒绝。
@@ -219,42 +269,75 @@ function collectServerErrorLines(cause: unknown, fallback: string): string[] {
 }
 
 function pickAndUploadImages(): void {
+  chooseImages('camera')
+}
+
+function pickFromAlbum(): void {
+  chooseImages('album')
+}
+
+function chooseImages(source: 'camera' | 'album'): void {
   if (uploadingImage.value) return
   const remaining = IMAGE_MAX_COUNT - imagePaths.value.length
   if (remaining <= 0) return
   Taro.chooseMedia({
     count: remaining,
     mediaType: ['image'],
+    sourceType: [source],
     sizeType: ['compressed'],
-    success: (result) => {
-      void uploadImages(result.tempFiles.map((file) => file.tempFilePath))
-    },
-    fail: () => {
-      imageError.value = '未选择图片'
-    },
+    success: (result) => { void uploadImages(result.tempFiles.map((file) => file.tempFilePath)) },
+    fail: () => { imageError.value = '\u672a\u9009\u62e9\u56fe\u7247' },
   })
 }
 
 async function uploadImages(filePaths: string[]): Promise<void> {
   if (filePaths.length === 0) return
+  const knownPaths = new Set(imagePaths.value)
+  for (const path of filePaths) {
+    if (imagePaths.value.length >= IMAGE_MAX_COUNT) break
+    if (!knownPaths.has(path)) {
+      knownPaths.add(path)
+      imagePaths.value = [...imagePaths.value, path]
+      imageMediaIds.value = [...imageMediaIds.value, '']
+    }
+  }
+  await retryFailedUploads()
+}
+
+async function retryFailedUploads(): Promise<void> {
+  if (uploadingImage.value) return
+  const pendingIndexes = imagePaths.value.map((_, index) => index).filter((index) => !imageMediaIds.value[index])
+  if (pendingIndexes.length === 0) return
   uploadingImage.value = true
   imageError.value = ''
   try {
-    for (const filePath of filePaths) {
-      if (imagePaths.value.length >= IMAGE_MAX_COUNT) break
-      // 图片必须走 /media 三步直传换真实 mediaId，绝不上送本地临时路径
-      const media = await uploadMediaFile({ filePath, purpose: 'CONTENT_IMAGE' })
-      imageMediaIds.value = [...imageMediaIds.value, media.id]
-      imagePaths.value = [...imagePaths.value, filePath]
+    for (const index of pendingIndexes) {
+      try {
+        const media = await uploadMediaFile({ filePath: imagePaths.value[index], purpose: 'CONTENT_IMAGE' })
+        const next = [...imageMediaIds.value]
+        next[index] = media.id
+        imageMediaIds.value = next
+      } catch (cause) {
+        imageError.value = errorTextOf(cause, '\u56fe\u7247\u4e0a\u4f20\u5931\u8d25\uff0c\u8bf7\u91cd\u8bd5')
+      }
     }
-  } catch (cause) {
-    imageError.value = errorTextOf(cause, '图片上传失败，请重试')
   } finally {
     uploadingImage.value = false
   }
 }
 
-/** 逐字段客户端校验：只挡明显缺漏，最终以服务端裁决为准。 */
+function moveImage(index: number, offset: -1 | 1): void {
+  const moved = reorderListingImages(imagePaths.value, imageMediaIds.value, index, index + offset)
+  imagePaths.value = moved.imagePaths
+  imageMediaIds.value = moved.imageMediaIds
+}
+
+function removeImage(index: number): void {
+  if (index < 0 || index >= imagePaths.value.length) return
+  imagePaths.value = imagePaths.value.filter((_, itemIndex) => itemIndex !== index)
+  imageMediaIds.value = imageMediaIds.value.filter((_, itemIndex) => itemIndex !== index)
+}
+
 function validate(): boolean {
   const errors: Record<string, string> = {}
   if (!title.value.trim()) errors.title = '请填写标题'
@@ -271,11 +354,15 @@ async function submit(): Promise<void> {
   serverErrorLines.value = []
   if (!validate()) return
   // 闸门未放行不发请求：认证与额度以服务端策略为准，失败态下引导用户先处理
-  if (policyError.value) {
+  if (policyError.value || !policy.value) {
     Taro.showToast({ title: '发布资格读取失败，请重试', icon: 'none' })
     return
   }
-  if (policy.value && !policy.value.canPublish) {
+  if (imageMediaIds.value.some((id) => !id)) {
+    Taro.showToast({ title: '\u8BF7\u91CD\u8BD5\u6216\u79FB\u9664\u4E0A\u4F20\u5931\u8D25\u7684\u56FE\u7247', icon: 'none' })
+    return
+  }
+  if (!policy.value.canPublish) {
     Taro.showToast({ title: policyGateTitle.value || '当前不满足发布条件', icon: 'none' })
     return
   }
@@ -293,6 +380,7 @@ async function submit(): Promise<void> {
       ...(imageMediaIds.value.length > 0 ? { mediaIds: imageMediaIds.value } : {}),
     }
     published.value = await createListing(body)
+    Taro.removeStorageSync?.(DRAFT_STORAGE_KEY)
     Taro.showToast({ title: '商品已发布', icon: 'success' })
     // 分享/扫码直达时本页可能是栈底：navigateBack 失败兜底回首页，别把用户困在已清空的表单页
     try {
@@ -332,7 +420,12 @@ defineExpose({
   imageError,
   parseYuanToMinor,
   pickAndUploadImages,
+  pickFromAlbum,
   uploadImages,
+  retryFailedUploads,
+  moveImage,
+  removeImage,
+  restoreDraft,
   validate,
   submit,
 })
@@ -341,43 +434,69 @@ defineExpose({
 <style lang="scss">
 .v2-lp {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
   &__card {
-    background: #fff; border-radius: 16rpx; padding: 32rpx; margin-bottom: 24rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 32rpx; margin-bottom: 22rpx;
     display: flex; flex-direction: column; gap: 16rpx;
-    &--error { border: 2rpx solid #d03050; }
+    &--error { border: 2rpx solid var(--feige-danger); }
+    &--gate { border-left: 8rpx solid var(--feige-primary); }
   }
-  &__label { font-size: 26rpx; color: #646a73; }
+  &__graduation-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary); }
+  &__label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
   &__input {
-    height: 80rpx; padding: 0 24rpx;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+    height: 84rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__textarea {
-    width: 100%; height: 200rpx; padding: 20rpx 24rpx;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+    width: 100%; height: 220rpx; padding: 24rpx 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text); line-height: 1.6;
   }
-  &__row { display: flex; flex-wrap: wrap; gap: 16rpx; }
+  &__row { display: flex; flex-wrap: wrap; gap: 14rpx; }
   &__option {
-    padding: 8rpx 28rpx; border-radius: 999rpx; background: #fff;
-    border: 2rpx solid #e5e6eb; font-size: 26rpx; color: #4e5969;
-    &--active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
+    border: 1rpx solid var(--feige-border); font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); background: var(--feige-surface);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
   }
   &__option-btn {
-    height: 76rpx; line-height: 76rpx; background: #fff; color: #4f46e5;
-    border: 2rpx solid #4f46e5; border-radius: 12rpx; font-size: 28rpx;
-    &[disabled] { opacity: 0.5; }
+    height: 76rpx; line-height: 76rpx; padding: 0 30rpx; background: var(--feige-primary-soft); color: var(--feige-primary);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
   &__images { display: flex; flex-direction: column; gap: 8rpx; }
-  &__image { font-size: 24rpx; color: #4f46e5; }
-  &__primary {
-    height: 88rpx; line-height: 88rpx; background: #4f46e5; color: #fff;
-    border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+  &__image-row { display: flex; align-items: center; gap: 10rpx; padding: 8rpx 0; }
+  &__thumbnail { width: 112rpx; height: 112rpx; border-radius: 14rpx; background: var(--feige-surface-muted); flex-shrink: 0; }
+  &__image { flex: 1; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); }
+  &__mini-btn {
+    margin: 0; padding: 0 18rpx; height: 54rpx; line-height: 54rpx;
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-primary);
+    background: var(--feige-primary-soft); border: 0; border-radius: var(--feige-radius-full);
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
-  &__error { font-size: 26rpx; color: #d03050; }
-  &__hint { font-size: 24rpx; color: #8f959e; }
+  &__camera-btn { background: var(--feige-primary-grad); color: #fff; box-shadow: 0 6rpx 14rpx rgba(79, 70, 229, 0.24); }
+  &__primary {
+    height: 92rpx; line-height: 92rpx; background: var(--feige-primary-grad); color: #fff;
+    border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    box-shadow: var(--feige-shadow-primary);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
+  }
+  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 }
 </style>

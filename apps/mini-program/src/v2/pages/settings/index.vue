@@ -1,11 +1,9 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-settings">
-    <view v-if="state === 'loading'" class="v2-settings__phase">加载中…</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-settings__phase v2-settings__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-settings__retry" @tap="load">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-settings__body">
       <!-- 私信策略：四档单选；拒绝统一 ACCESS_DENIED，不回带策略名，页面也不承诺"对方能探测到你的设置" -->
@@ -22,7 +20,7 @@
             <text class="v2-settings__option-label">{{ option.label }}</text>
             <text class="v2-settings__option-hint">{{ option.hint }}</text>
           </view>
-          <view v-if="form.directMessagePolicy === option.value" class="v2-settings__check">✓</view>
+          <view v-if="form.directMessagePolicy === option.value" class="feige-i feige-i-check-indigo v2-settings__check" />
         </view>
       </view>
 
@@ -49,8 +47,31 @@
             </view>
             <view class="v2-settings__theme-label-row">
               <text class="v2-settings__theme-label">{{ option.label }}</text>
-              <view v-if="mode === option.value" class="v2-settings__check">✓</view>
+              <view v-if="mode === option.value" class="feige-i feige-i-check-indigo v2-settings__check" />
             </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 字号五档：展示偏好，与主题一样本地即时生效，不进服务端隐私表单 -->
+      <view class="v2-settings__card">
+        <view class="v2-settings__card-heading">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__card-title">字号</text>
+            <text class="v2-settings__option-hint">调整正文字号，立即生效</text>
+          </view>
+          <text class="v2-settings__theme-state">{{ activeFontLabel }}</text>
+        </view>
+        <view class="v2-settings__font-options">
+          <view
+            v-for="option in FONT_OPTIONS"
+            :key="option.value"
+            class="v2-settings__font-option"
+            :class="{ 'v2-settings__font-option--active': fontScale === option.value }"
+            @tap="chooseFont(option.value)"
+          >
+            <text class="v2-settings__font-sample" :style="{ fontSize: option.samplePx + 'px' }">字</text>
+            <text class="v2-settings__theme-label">{{ option.label }}</text>
           </view>
         </view>
       </view>
@@ -67,7 +88,7 @@
             <text class="v2-settings__option-label">{{ toggle.label }}</text>
           </view>
           <view class="v2-settings__switch" :class="{ 'v2-settings__switch--on': form[toggle.key] }">
-            <text>{{ form[toggle.key] ? '开' : '关' }}</text>
+            <view class="v2-settings__switch-knob" />
           </view>
         </view>
       </view>
@@ -82,6 +103,7 @@
 </template>
 
 <script setup lang="ts">
+
 /**
  * V2 平行实现：隐私设置（/api/v2/profile-privacy）。
  * 契约事实：directMessagePolicy 的执行点在私信 open/send，NONE 对已存在会话同样生效——
@@ -90,8 +112,13 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { getProfilePrivacy, updateProfilePrivacy } from '../../services/api/identity'
-import { useTheme, type ThemeMode } from '../../shared/theme'
-import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
+import { useFontScale, useTheme, type FontScale, type ThemeMode } from '../../shared/theme'
+import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta, fontScale, setFontScale } = useFontScale()
 
 type PrivacyForm = {
   directMessagePolicy: 'EVERYONE' | 'VERIFIED_ONLY' | 'FOLLOWERS_ONLY' | 'NONE'
@@ -115,6 +142,14 @@ const THEME_OPTIONS: ReadonlyArray<{ value: ThemeMode; label: string }> = [
   { value: 'dark', label: '深色' },
 ]
 
+const FONT_OPTIONS: ReadonlyArray<{ value: FontScale; label: string; samplePx: number }> = [
+  { value: 'sm', label: '小', samplePx: 12 },
+  { value: 'md', label: '标准', samplePx: 14 },
+  { value: 'lg', label: '大', samplePx: 16 },
+  { value: 'xl', label: '特大', samplePx: 18 },
+  { value: 'xxl', label: '超大', samplePx: 20 },
+]
+
 const TOGGLES = [
   { key: 'showFollowingList', label: '公开我的关注列表' },
   { key: 'showFavoritesList', label: '公开我的收藏' },
@@ -126,6 +161,7 @@ const TOGGLES = [
 const state = ref<PagePhase>('loading')
 const phase = computed(() => state.value)
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const saveError = ref('')
 const savedAt = ref('')
 const form = reactive<PrivacyForm>({
@@ -141,6 +177,12 @@ const activeThemeLabel = computed(() => THEME_OPTIONS.find((option) => option.va
 
 function chooseTheme(value: ThemeMode): void {
   setTheme(value)
+}
+
+const activeFontLabel = computed(() => FONT_OPTIONS.find((option) => option.value === fontScale.value)?.label ?? '标准')
+
+function chooseFont(value: FontScale): void {
+  setFontScale(value)
 }
 
 function fillFromServer(value: Partial<PrivacyForm> & Record<string, unknown>): void {
@@ -160,7 +202,9 @@ async function load(): Promise<void> {
     fillFromServer(current as unknown as Record<string, unknown>)
     state.value = 'success'
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '隐私设置加载失败')
+    const info = describePageError(cause, '隐私设置加载失败')
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -185,6 +229,8 @@ defineExpose({
   saveError,
   savedAt,
   form,
+  fontScale,
+  chooseFont,
   load,
   save,
 })
@@ -213,8 +259,8 @@ onMounted(() => {
     gap: 8rpx;
   }
   &__card-heading { display: flex; align-items: flex-start; gap: 16rpx; }
-  &__card-title { font-size: 28rpx; font-weight: 600; color: var(--feige-text); margin-bottom: 8rpx; }
-  &__theme-state { flex-shrink: 0; color: var(--feige-text-secondary); font-size: 22rpx; padding-top: 4rpx; }
+  &__card-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); margin-bottom: 8rpx; }
+  &__theme-state { flex-shrink: 0; color: var(--feige-text-secondary); font-size: calc(22rpx * var(--feige-font-scale, 1)); padding-top: 4rpx; }
   &__option {
     display: flex;
     align-items: center;
@@ -228,9 +274,9 @@ onMounted(() => {
     }
   }
   &__option-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
-  &__option-label { font-size: 28rpx; color: var(--feige-text); }
-  &__option-hint { font-size: 22rpx; color: var(--feige-text-secondary); }
-  &__check { color: var(--feige-accent); font-size: 28rpx; font-weight: 600; }
+  &__option-label { font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__option-hint { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__check { width: 32rpx; height: 32rpx; flex-shrink: 0; }
   &__theme-options { display: flex; gap: 16rpx; margin-top: 8rpx; }
   &__theme-option {
     flex: 1;
@@ -255,7 +301,22 @@ onMounted(() => {
   &__preview-bar { width: 42rpx; height: 10rpx; border-radius: 999rpx; background: #a4a4aa; }
   &__preview-line { width: 58%; height: 8rpx; border-radius: 999rpx; background: #a4a4aa; opacity: .65; &--long { width: 82%; opacity: .9; } }
   &__theme-label-row { display: flex; align-items: flex-start; gap: 6rpx; margin-top: 10rpx; }
-  &__theme-label { flex: 1; min-width: 0; color: var(--feige-text); font-size: 24rpx; white-space: nowrap; }
+  &__theme-label { flex: 1; min-width: 0; color: var(--feige-text); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
+  &__font-options { display: flex; gap: 12rpx; margin-top: 8rpx; }
+  &__font-option {
+    flex: 1;
+    min-width: 0;
+    padding: 16rpx 4rpx 12rpx;
+    border-radius: var(--feige-radius-sm);
+    border: 2rpx solid transparent;
+    background: var(--feige-surface-muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8rpx;
+    &--active { border-color: var(--feige-accent); }
+  }
+  &__font-sample { color: var(--feige-text); font-weight: 600; line-height: 1.2; }
   &__switch-row {
     display: flex;
     align-items: center;
@@ -265,27 +326,41 @@ onMounted(() => {
     &:last-child { border-bottom: none; }
   }
   &__switch {
-    background: var(--feige-surface-muted);
-    color: var(--feige-text-secondary);
-    font-size: 22rpx;
-    border-radius: 20rpx;
-    padding: 4rpx 20rpx;
+    width: 88rpx;
+    height: 50rpx;
+    border-radius: var(--feige-radius-full);
+    background: var(--feige-border-strong);
+    padding: 4rpx;
+    box-sizing: border-box;
     flex-shrink: 0;
-    &--on { background: var(--feige-surface-muted); color: var(--feige-accent); font-weight: 600; }
+    transition: background-color 180ms ease;
   }
+  &__switch--on { background: var(--feige-primary); }
+  &__switch-knob {
+    width: 42rpx;
+    height: 42rpx;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 2rpx 6rpx rgba(16, 24, 40, 0.25);
+    transition: transform 180ms var(--feige-ease, ease);
+  }
+  &__switch--on &__switch-knob { transform: translateX(38rpx); }
   &__save {
-    height: 88rpx;
-    line-height: 88rpx;
-    background: var(--feige-accent);
-    color: var(--feige-accent-contrast);
+    height: 92rpx;
+    line-height: 92rpx;
+    background: var(--feige-primary-grad);
+    color: #ffffff;
     border: 0;
-    border-radius: 999rpx;
-    font-size: 30rpx;
+    border-radius: var(--feige-radius-lg);
+    font-size: calc(30rpx * var(--feige-font-scale, 1));
     font-weight: 600;
-    &[disabled] { opacity: 0.5; }
+    box-shadow: var(--feige-shadow-primary);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
-  &__save-error { text-align: center; font-size: 24rpx; color: var(--feige-danger); }
-  &__saved { text-align: center; font-size: 24rpx; color: var(--feige-text-secondary); }
-  &__retry { margin: 16rpx 48rpx; background: var(--feige-accent); color: var(--feige-accent-contrast); border: 0; border-radius: 999rpx; font-size: 28rpx; }
+  &__save-error { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__saved { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
 }
 </style>

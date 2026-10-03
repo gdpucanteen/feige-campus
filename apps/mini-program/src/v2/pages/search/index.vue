@@ -1,13 +1,17 @@
 <template>
-  <view class="v2-search">
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <view class="v2-search feige-page">
     <view class="v2-search__bar">
-      <input
-        v-model="query"
-        class="v2-search__input"
-        placeholder="搜索内容关键词"
-        confirm-type="search"
-        @confirm="handleSearch"
-      />
+      <view class="v2-search__field">
+        <view class="feige-i feige-i-search-gray v2-search__glyph" />
+        <input
+          v-model="query"
+          class="v2-search__input"
+          placeholder="搜索内容关键词"
+          confirm-type="search"
+          @confirm="handleSearch"
+        />
+      </view>
       <button
         class="v2-search__go"
         :disabled="state === 'loading' || !query.trim()"
@@ -15,15 +19,15 @@
       >搜索</button>
     </view>
 
-    <view v-if="state === 'loading'" class="v2-search__phase">搜索中…</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>搜索中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-search__phase v2-search__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-search__retry" @tap="handleSearch">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="handleSearch" />
 
-    <view v-else-if="state === 'empty'" class="v2-search__phase">
-      {{ searched ? '没有找到相关内容' : '输入关键词搜索内容' }}
+    <view v-else-if="state === 'empty'" class="v2-search__empty-zone">
+      <view class="feige-phase">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-search-gray v2-search__empty-glyph" /></view>
+        <text class="feige-empty__title">{{ searched ? '没有找到相关内容' : '输入关键词搜索内容' }}</text>
+      </view>
       <view v-if="!searched && history.length > 0" class="v2-search__history">
         <view class="v2-search__history-head">
           <text class="v2-search__history-title">搜索历史</text>
@@ -60,14 +64,16 @@
         <text v-if="item.title" class="v2-search__title">{{ item.title }}</text>
         <text class="v2-search__body">{{ bodyOf(item) }}</text>
       </view>
-      <view v-if="loadingMore" class="v2-search__phase v2-search__phase--more">正在加载更多…</view>
-      <view v-else-if="moreError" class="v2-search__phase v2-search__phase--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!hasMore" class="v2-search__phase v2-search__phase--more">没有更多结果了</view>
+      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
+      <view v-else-if="!hasMore" class="feige-more feige-more--end">没有更多结果了</view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：内容搜索（/api/v2/search/contents）。
  * ES 不可用时服务端自行降级 search_mirror 读取——前端只渲染结果，不感知降级。
@@ -77,10 +83,16 @@ import { onMounted, ref } from 'vue'
 import Taro, { useReachBottom } from '@tarojs/taro'
 import { searchContents } from '../../services/api/content'
 import type { Content } from '../../services/api/content'
-import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('empty')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const query = ref('')
 // 失败重试必须记住搜索词：用户在失败后清空输入框时，"重试"按钮仍应重放上一次搜索
 const lastQuery = ref('')
@@ -165,7 +177,9 @@ async function handleSearch(): Promise<void> {
     saveHistory(keyword)
     state.value = page.items.length === 0 ? 'empty' : 'success'
   } catch (cause) {
-    errorText.value = errorTextOf(cause, '搜索失败，请稍后重试')
+    const info = describePageError(cause, '搜索失败，请稍后重试')
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -217,71 +231,89 @@ onMounted(() => {
 <style lang="scss">
 .v2-search {
   min-height: 100vh;
-  background: #f5f6fa;
+  background: var(--feige-bg);
 
   &__bar {
     display: flex;
     gap: 16rpx;
-    padding: 24rpx;
-    background: #fff;
+    padding: 24rpx 28rpx;
+    background: var(--feige-surface);
+    border-bottom: 1rpx solid var(--feige-border);
   }
-  &__input {
+  &__field {
     flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 14rpx;
     height: 76rpx;
-    padding: 0 24rpx;
-    border: 2rpx solid #e5e6eb;
-    border-radius: 38rpx;
-    font-size: 28rpx;
-    box-sizing: border-box;
+    padding: 0 26rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
   }
+  &__glyph { width: 30rpx; height: 30rpx; }
+  &__input { flex: 1; height: 76rpx; font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__go {
     width: 130rpx;
     height: 76rpx;
     line-height: 76rpx;
-    background: #4f46e5;
+    padding: 0;
+    background: var(--feige-primary-grad);
     color: #fff;
-    border-radius: 38rpx;
-    font-size: 28rpx;
-    &[disabled] { opacity: 0.5; }
+    border: 0;
+    border-radius: var(--feige-radius-full);
+    font-size: calc(27rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
-  &__phase { padding: 160rpx 0; text-align: center; color: #666; &--error { color: #d03050; } &--more { padding: 24rpx 0; } }
-  &__list { padding: 24rpx; display: flex; flex-direction: column; gap: 20rpx; }
-  &__summary { font-size: 24rpx; color: #86909c; }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__empty-zone { display: flex; flex-direction: column; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__list { padding: 26rpx 28rpx; display: flex; flex-direction: column; gap: 18rpx; }
+  &__summary { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__card {
-    background: #fff;
-    border-radius: 16rpx;
-    padding: 24rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 28rpx;
     display: flex;
     flex-direction: column;
     gap: 12rpx;
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.99); }
   }
   &__card-meta {
     display: flex;
     gap: 16rpx;
-    font-size: 24rpx;
-    color: #86909c;
+    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
   }
-  &__board { color: #4f46e5; }
-  &__author { color: #4e5969; }
-  &__author--link { color: #4f46e5; text-decoration: underline; text-underline-offset: 4rpx; }
-  &__title { font-size: 30rpx; font-weight: 600; color: #1d2129; }
+  &__board { color: var(--feige-primary); font-weight: 600; }
+  &__author { color: var(--feige-text-secondary); }
+  &__author--link { color: var(--feige-primary); font-weight: 600; }
+  &__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__body {
-    font-size: 26rpx;
-    color: #4e5969;
+    font-size: calc(26rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
+    line-height: 1.6;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
-  &__retry { margin: 16rpx 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
-  &__history { padding: 24rpx; display: flex; flex-direction: column; gap: 16rpx; }
+  &__history { padding: 8rpx 28rpx 40rpx; display: flex; flex-direction: column; gap: 18rpx; }
   &__history-head { display: flex; justify-content: space-between; align-items: center; }
-  &__history-title { font-size: 26rpx; font-weight: 600; color: #1d2129; }
-  &__history-clear { font-size: 24rpx; color: #86909c; }
+  &__history-title { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__history-clear { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__history-chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
   &__chip {
-    padding: 10rpx 24rpx; background: #fff; border-radius: 28rpx;
-    font-size: 24rpx; color: #4e5969;
+    padding: 12rpx 28rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-full);
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-secondary);
   }
 }
 </style>

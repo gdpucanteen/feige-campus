@@ -1,68 +1,509 @@
-﻿:root,
+/* ═══════════════════════════════════════════════════════════
+   飞鸽校园 V2 — 设计令牌（与管理后台同一品牌语言：靛蓝 Indigo）
+   所有页面只消费这里的变量与 .feige-* 基础类，不再各自硬编码色值。
+   深色模式双通道：H5 由 data-theme 显式指定；weapp 无 DOM，
+   走 prefers-color-scheme 媒体查询跟随系统（theme.json 的原生
+   导航/tabBar 与本文件的内容配色同源）。
+   ═══════════════════════════════════════════════════════════ */
+
+/* ─── 浅色令牌（Threads 白）─── */
+:root,
 html,
 page {
-  --feige-bg: #f7f7f8;
+  /* 中性面：Threads light = 纯白底 + 灰分隔线 */
+  --feige-bg: #ffffff;
   --feige-surface: #ffffff;
-  --feige-surface-muted: #f2f2f4;
-  --feige-text: #141414;
-  --feige-text-secondary: #6d6d72;
-  --feige-text-tertiary: #a4a4aa;
-  --feige-border: rgba(20, 20, 20, 0.08);
-  --feige-accent: #111111;
+  --feige-surface-muted: #efefef;
+  --feige-bg-muted: #efefef;
+  --feige-text: #000000;
+  --feige-text-secondary: #737373;
+  --feige-text-tertiary: #999999;
+  --feige-border: #efefef;
+  --feige-border-strong: #dbdbdb;
+
+  /* 品牌靛蓝仅保留在品牌瞬间（logo/主按钮），不做全局主题色 */
+  --feige-primary: #4f46e5;
+  --feige-primary-strong: #4338ca;
+  --feige-primary-light: #6366f1;
+  --feige-primary-lighter: #818cf8;
+  --feige-primary-soft: #eef2ff;
+  --feige-primary-grad: linear-gradient(135deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
+  --feige-avatar-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+
+  /* 兼容旧名：accent 即品牌主色 */
+  --feige-accent: #000000;
   --feige-accent-contrast: #ffffff;
-  --feige-success: #16803c;
-  --feige-warning: #b86b00;
-  --feige-danger: #d64545;
-  --feige-radius-sm: 12rpx;
-  --feige-radius-md: 22rpx;
-  --feige-radius-lg: 32rpx;
-  --feige-shadow-soft: 0 12rpx 40rpx rgba(20, 20, 20, 0.06);
+  --feige-accent-soft: #efefef;
+
+  /* 语义色：文字用深阶保证可读，底色用浅阶 */
+  --feige-success: #059669;
+  --feige-success-bg: #ecfdf5;
+  --feige-warning: #b45309;
+  --feige-warning-bg: #fffbeb;
+  --feige-danger: #ed4956;
+  --feige-danger-bg: #fef2f2;
+  --feige-info: #0284c7;
+  --feige-info-bg: #f0f9ff;
+  --feige-gold: #d97706;
+
+  /* 正文字号缩放：settings 五档（0.9/1/1.1/1.2/1.3），全部 font-size 以 calc 消费；
+     weapp 由 page-meta page-style 注入页面级覆盖，H5 由 theme.ts 写 documentElement */
+  --feige-font-scale: 1;
+
+  /* 圆角 */
+  --feige-radius-sm: 14rpx;
+  --feige-radius-md: 20rpx;
+  --feige-radius-lg: 28rpx;
+  --feige-radius-xl: 36rpx;
+  --feige-radius-full: 999rpx;
+
+  /* 阴影：Threads 几乎无阴影，保留极轻一层 */
+  --feige-shadow-soft: 0 1rpx 2rpx rgba(0, 0, 0, 0.03);
+  --feige-shadow-hover: 0 4rpx 12rpx rgba(0, 0, 0, 0.06);
+  --feige-shadow-primary: 0 4rpx 14rpx rgba(79, 70, 229, 0.25);
+  --feige-glass: rgba(255, 255, 255, 0.92);
 }
 
+/* ─── 深色令牌（Threads 黑 #101010，与浅色同一 mixin 结构）─── */
+@mixin feige-dark-vars {
+  --feige-bg: #101010;
+  --feige-surface: #101010;
+  --feige-surface-muted: #262626;
+  --feige-bg-muted: #262626;
+  --feige-text: #ffffff;
+  --feige-text-secondary: #777777;
+  --feige-text-tertiary: #666666;
+  --feige-border: #262626;
+  --feige-border-strong: #363636;
+
+  --feige-primary: #818cf8;
+  --feige-primary-strong: #6366f1;
+  --feige-primary-light: #a5b4fc;
+  --feige-primary-lighter: #c7d2fe;
+  --feige-primary-soft: rgba(99, 102, 241, 0.16);
+  --feige-primary-grad: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  --feige-avatar-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+
+  --feige-accent: #ffffff;
+  --feige-accent-contrast: #000000;
+  --feige-accent-soft: #262626;
+
+  --feige-success: #34d399;
+  --feige-success-bg: rgba(16, 185, 129, 0.14);
+  --feige-warning: #fbbf24;
+  --feige-warning-bg: rgba(245, 158, 11, 0.14);
+  --feige-danger: #ed4956;
+  --feige-danger-bg: rgba(237, 73, 86, 0.14);
+  --feige-info: #38bdf8;
+  --feige-info-bg: rgba(2, 132, 199, 0.16);
+  --feige-gold: #fbbf24;
+
+  --feige-shadow-soft: 0 1rpx 2rpx rgba(0, 0, 0, 0.4);
+  --feige-shadow-hover: 0 4rpx 12rpx rgba(0, 0, 0, 0.5);
+  --feige-shadow-primary: 0 4rpx 16rpx rgba(0, 0, 0, 0.5);
+  --feige-glass: rgba(16, 16, 16, 0.92);
+}
+
+/* H5：显式深色 */
 :root[data-theme="dark"],
 html[data-theme="dark"],
 page[data-theme="dark"] {
-  --feige-bg: #09090b;
-  --feige-surface: #151518;
-  --feige-surface-muted: #222226;
-  --feige-text: #f5f5f7;
-  --feige-text-secondary: #a5a5ad;
-  --feige-text-tertiary: #77777f;
-  --feige-border: rgba(255, 255, 255, 0.1);
-  --feige-accent: #f5f5f7;
-  --feige-accent-contrast: #111111;
-  --feige-shadow-soft: 0 12rpx 40rpx rgba(0, 0, 0, 0.22);
+  @include feige-dark-vars;
 }
 
+/* weapp：无 DOM 属性可挂，跟随系统深色；
+   H5 上 data-theme="light"（手动选浅色）优先于系统深色 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]),
+  html:not([data-theme="light"]),
+  page:not([data-theme="light"]) {
+    @include feige-dark-vars;
+  }
+}
+
+/* ─── 基础排版 ─── */
 page {
   background: var(--feige-bg);
   color: var(--feige-text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 .feige-page {
   min-height: 100vh;
   background: var(--feige-bg);
   color: var(--feige-text);
+  box-sizing: border-box;
 }
 
+/* 安全区兜底：内容页直接挂到根容器 */
+.feige-safe-bottom {
+  padding-bottom: calc(env(safe-area-inset-bottom) + 24rpx);
+}
+
+/* ─── 基础组件类（全局生效，页面可叠加私有布局） ─── */
+
+/* 卡片 */
 .feige-card {
   background: var(--feige-surface);
   border: 1rpx solid var(--feige-border);
-  border-radius: var(--feige-radius-md);
+  border-radius: var(--feige-radius-lg);
   box-shadow: var(--feige-shadow-soft);
+  box-sizing: border-box;
 }
 
 .feige-muted { color: var(--feige-text-secondary); }
 .feige-subtle { color: var(--feige-text-tertiary); }
 
+/* 分区标题行 */
+.feige-section {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+.feige-section__title {
+  color: var(--feige-text);
+  font-size: calc(30rpx * var(--feige-font-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.5rpx;
+}
+.feige-section__extra {
+  color: var(--feige-text-tertiary);
+  font-size: calc(23rpx * var(--feige-font-scale, 1));
+}
+
+/* 主按钮：品牌渐变 + 光晕 */
 .feige-button {
+  margin: 0;
   border: 0;
-  border-radius: 999rpx;
-  background: var(--feige-accent);
-  color: var(--feige-accent-contrast);
-  font-size: 26rpx;
+  border-radius: var(--feige-radius-full);
+  background: var(--feige-primary-grad);
+  color: #ffffff;
+  font-size: calc(27rpx * var(--feige-font-scale, 1));
+  font-weight: 600;
+  padding: 0 40rpx;
+  height: 80rpx;
+  line-height: 80rpx;
+  box-shadow: var(--feige-shadow-primary);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.feige-button::after { border: 0; }
+.feige-button:active { transform: scale(0.97); opacity: 0.92; }
+.feige-button[disabled] { opacity: 0.45; color: #ffffff; }
+
+.feige-button--soft {
+  background: var(--feige-primary-soft);
+  color: var(--feige-primary);
+  box-shadow: none;
+}
+.feige-button--plain {
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
+  box-shadow: none;
+}
+.feige-button--ghost {
+  background: transparent;
+  color: var(--feige-primary);
+  border: 2rpx solid var(--feige-primary);
+  box-shadow: none;
+}
+.feige-button--danger {
+  background: var(--feige-danger-bg);
+  color: var(--feige-danger);
+  box-shadow: none;
+}
+.feige-button--ghost-danger {
+  background: var(--feige-surface);
+  color: var(--feige-danger);
+  border: 2rpx solid var(--feige-danger);
+  box-shadow: none;
+}
+.feige-button--sm { height: 64rpx; line-height: 64rpx; padding: 0 28rpx; font-size: calc(24rpx * var(--feige-font-scale, 1)); }
+.feige-button--lg { height: 92rpx; line-height: 92rpx; font-size: calc(30rpx * var(--feige-font-scale, 1)); }
+.feige-button--block { display: block; width: 100%; }
+
+/* 胶囊小按钮（关注/私信/编辑等行内动作） */
+.feige-pill {
+  margin: 0;
+  padding: 0 26rpx;
+  height: 58rpx;
+  line-height: 58rpx;
+  border: 0;
+  border-radius: var(--feige-radius-full);
+  background: var(--feige-primary-grad);
+  color: #ffffff;
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
+  font-weight: 600;
+  box-shadow: 0 4rpx 12rpx rgba(79, 70, 229, 0.22);
+}
+.feige-pill::after { border: 0; }
+.feige-pill--on {
+  background: var(--feige-primary-soft);
+  color: var(--feige-primary);
+  box-shadow: none;
+}
+.feige-pill--plain {
+  background: var(--feige-surface-muted);
+  color: var(--feige-text-secondary);
+  box-shadow: none;
+}
+.feige-pill--danger {
+  background: var(--feige-surface);
+  color: var(--feige-danger);
+  border: 2rpx solid var(--feige-danger);
+  box-shadow: none;
+}
+.feige-pill[disabled] { opacity: 0.45; }
+
+/* 标签 */
+.feige-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4rpx 16rpx;
+  border-radius: var(--feige-radius-full);
+  font-size: calc(20rpx * var(--feige-font-scale, 1));
+  font-weight: 600;
+  color: var(--feige-text-secondary);
+  background: var(--feige-surface-muted);
+}
+.feige-tag--indigo { color: var(--feige-primary); background: var(--feige-primary-soft); }
+.feige-tag--green { color: var(--feige-success); background: var(--feige-success-bg); }
+.feige-tag--orange { color: var(--feige-warning); background: var(--feige-warning-bg); }
+.feige-tag--red { color: var(--feige-danger); background: var(--feige-danger-bg); }
+.feige-tag--gold { color: var(--feige-gold); background: rgba(217, 119, 6, 0.12); }
+
+/* 头像（字母占位）：品牌渐变 + 白字 */
+.feige-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--feige-avatar-grad);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 4rpx 12rpx rgba(99, 102, 241, 0.25);
+}
+.feige-avatar--sm { width: 56rpx; height: 56rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); }
+.feige-avatar--md { width: 72rpx; height: 72rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); }
+.feige-avatar--lg { width: 96rpx; height: 96rpx; font-size: calc(36rpx * var(--feige-font-scale, 1)); }
+
+/* 未读徽标 */
+.feige-badge {
+  min-width: 32rpx;
+  height: 32rpx;
+  line-height: 32rpx;
+  padding: 0 10rpx;
+  border-radius: var(--feige-radius-full);
+  background: #ef4444;
+  color: #ffffff;
+  font-size: calc(20rpx * var(--feige-font-scale, 1));
+  font-weight: 700;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+/* 表单控件 */
+.feige-input {
+  height: 84rpx;
+  padding: 0 28rpx;
+  background: var(--feige-surface-muted);
+  border: 2rpx solid transparent;
+  border-radius: var(--feige-radius-md);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text);
+  box-sizing: border-box;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.feige-textarea {
+  width: 100%;
+  min-height: 240rpx;
+  padding: 24rpx 28rpx;
+  background: var(--feige-surface-muted);
+  border: 2rpx solid transparent;
+  border-radius: var(--feige-radius-md);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
+  color: var(--feige-text);
+  box-sizing: border-box;
+  line-height: 1.6;
+}
+.feige-label {
+  display: block;
+  color: var(--feige-text-secondary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
   font-weight: 600;
 }
 
-.feige-button::after { border: 0; }
+/* 下划线式页签 */
+.feige-tabs {
+  display: flex;
+  gap: 40rpx;
+}
+.feige-tab {
+  padding: 0 2rpx 16rpx;
+  color: var(--feige-text-tertiary);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
+  font-weight: 600;
+  border-bottom: 6rpx solid transparent;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+.feige-tab--active {
+  color: var(--feige-text);
+  border-bottom-color: var(--feige-primary);
+}
+
+/* 分段选择器（胶囊组） */
+.feige-segmented {
+  display: flex;
+  gap: 6rpx;
+  padding: 6rpx;
+  background: var(--feige-surface-muted);
+  border-radius: var(--feige-radius-full);
+}
+.feige-segmented__item {
+  flex: 1;
+  text-align: center;
+  padding: 14rpx 0;
+  border-radius: var(--feige-radius-full);
+  color: var(--feige-text-secondary);
+  font-size: calc(25rpx * var(--feige-font-scale, 1));
+  font-weight: 600;
+}
+.feige-segmented__item--active {
+  background: var(--feige-surface);
+  color: var(--feige-primary);
+  box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08);
+}
+
+/* 单元格列表（设置/菜单类页面） */
+.feige-cells {
+  background: var(--feige-surface);
+  border: 1rpx solid var(--feige-border);
+  border-radius: var(--feige-radius-lg);
+  box-shadow: var(--feige-shadow-soft);
+  overflow: hidden;
+}
+.feige-cell {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  padding: 28rpx 28rpx;
+  background: var(--feige-surface);
+  border-bottom: 1rpx solid var(--feige-border);
+  transition: background-color 120ms ease;
+}
+.feige-cell:last-child { border-bottom: 0; }
+.feige-cell:active { background: var(--feige-surface-muted); }
+.feige-cell__label {
+  flex: 1;
+  min-width: 0;
+  color: var(--feige-text);
+  font-size: calc(28rpx * var(--feige-font-scale, 1));
+}
+.feige-cell__value {
+  color: var(--feige-text-tertiary);
+  font-size: calc(25rpx * var(--feige-font-scale, 1));
+}
+.feige-cell__arrow {
+  width: 28rpx;
+  height: 28rpx;
+  flex-shrink: 0;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+}
+
+/* 加载/错误/空态 */
+.feige-phase {
+  padding: 120rpx 48rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20rpx;
+  text-align: center;
+  color: var(--feige-text-secondary);
+  font-size: calc(27rpx * var(--feige-font-scale, 1));
+  line-height: 1.6;
+}
+.feige-phase--error { color: var(--feige-danger); }
+.feige-phase__icon {
+  width: 132rpx;
+  height: 132rpx;
+  border-radius: 50%;
+  background: var(--feige-surface);
+  border: 1rpx solid var(--feige-border);
+  box-shadow: var(--feige-shadow-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8rpx;
+}
+.feige-phase__icon .feige-i { width: 56rpx; height: 56rpx; }
+.feige-phase__title {
+  color: var(--feige-text);
+  font-size: calc(31rpx * var(--feige-font-scale, 1));
+  font-weight: 700;
+}
+.feige-phase__copy {
+  color: var(--feige-text-tertiary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
+  line-height: 1.65;
+  max-width: 480rpx;
+}
+.feige-spinner {
+  width: 52rpx;
+  height: 52rpx;
+  border-radius: 50%;
+  border: 5rpx solid var(--feige-border-strong);
+  border-top-color: var(--feige-primary);
+  animation: feige-spin 0.8s linear infinite;
+}
+@keyframes feige-spin {
+  to { transform: rotate(360deg); }
+}
+.feige-empty__icon {
+  width: 132rpx;
+  height: 132rpx;
+  border-radius: 50%;
+  background: var(--feige-surface);
+  border: 1rpx solid var(--feige-border);
+  box-shadow: var(--feige-shadow-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4rpx;
+}
+.feige-empty__title {
+  color: var(--feige-text);
+  font-size: calc(30rpx * var(--feige-font-scale, 1));
+  font-weight: 700;
+}
+.feige-empty__copy {
+  color: var(--feige-text-tertiary);
+  font-size: calc(24rpx * var(--feige-font-scale, 1));
+}
+
+/* 加载更多行 */
+.feige-more {
+  padding: 28rpx 0;
+  text-align: center;
+  color: var(--feige-text-tertiary);
+  font-size: calc(23rpx * var(--feige-font-scale, 1));
+}
+.feige-more--error { color: var(--feige-danger); }
+.feige-more--end { color: var(--feige-text-tertiary); opacity: 0.7; }
+
+/* 金额/数字：等宽数字防止跳动 */
+.feige-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 价格 */
+.feige-price {
+  color: #ef4444;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

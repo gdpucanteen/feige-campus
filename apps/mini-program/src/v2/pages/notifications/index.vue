@@ -1,4 +1,5 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-notify feige-page">
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
@@ -59,6 +60,8 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：通知中心（/api/v2/notifications，GET 列表 + PUT /{id}/read 已读）。
  * 契约事实：
@@ -76,6 +79,10 @@ import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { listNotifications, markAllNotificationsRead, markNotificationRead, type Notification } from '../../services/api/content'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 // 枚举来源：schema NotificationCategory（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER）
 const CATEGORY_LABELS: Record<Notification['category'], string> = {
@@ -279,9 +286,9 @@ usePullDownRefresh(() => {
   }
   &__toolbar-actions { display: flex; align-items: center; gap: 12rpx; }
   &__toggle--busy { opacity: 0.6; }
-  &__unread { font-size: 23rpx; color: var(--feige-text-tertiary); }
+  &__unread { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__toggle {
-    padding: 12rpx 26rpx; border-radius: var(--feige-radius-full); font-size: 24rpx;
+    padding: 12rpx 26rpx; border-radius: var(--feige-radius-full); font-size: calc(24rpx * var(--feige-font-scale, 1));
     border: 1rpx solid var(--feige-border); color: var(--feige-text-secondary); background: var(--feige-surface);
     transition: color 120ms ease, background-color 120ms ease;
     &--on { border-color: transparent; color: var(--feige-primary); background: var(--feige-primary-soft); font-weight: 600; }
@@ -302,12 +309,12 @@ usePullDownRefresh(() => {
     &--unread { background: #ef4444; }
   }
   &__category {
-    font-size: 20rpx; font-weight: 600;
+    font-size: calc(20rpx * var(--feige-font-scale, 1)); font-weight: 600;
     color: var(--feige-primary); background: var(--feige-primary-soft);
     padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
   }
-  &__time { margin-left: auto; font-size: 21rpx; color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
-  &__title { font-size: 29rpx; font-weight: 700; color: var(--feige-text); }
-  &__text { font-size: 25rpx; color: var(--feige-text-tertiary); line-height: 1.6; }
+  &__time { margin-left: auto; font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__text { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
 }
 </style>

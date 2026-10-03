@@ -1,11 +1,9 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-mv">
-    <view v-if="state === 'loading'" class="v2-mv__phase">加载中…</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-mv__phase v2-mv__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-mv__retry" @tap="load">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-mv__body">
       <!-- 当前权益：到期即不展示（服务端按时间判定），前端不做会员状态推导 -->
@@ -67,6 +65,8 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：二手会员（GET /secondhand/membership + POST /secondhand/membership/orders）
  * 与信用分（GET /secondhand/credit-score）。
@@ -80,7 +80,12 @@ import { computed, ref } from 'vue'
 import { V2ApiError } from '../../services/api/client'
 import { getCreditScore, getExpiryPreview, getMembership, purchaseMembership } from '../../services/api/trade'
 import type { SecondhandCreditScore, SecondhandExpiryPreview, SecondhandMembershipView } from '../../services/api/trade'
-import { errorTextOf } from '../../pages/shared/page-utils'
+import { errorTextOf, describePageError, type PageErrorKind } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const PLAN_LABELS: Record<string, string> = {
   MONTHLY: '月度会员',
@@ -91,6 +96,7 @@ const PLAN_LABELS: Record<string, string> = {
 
 const state = ref<'loading' | 'ready' | 'error'>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const view = ref<SecondhandMembershipView | null>(null)
 const credit = ref<SecondhandCreditScore | null>(null)
 const expiryPreview = ref<SecondhandExpiryPreview | null>(null)
@@ -119,8 +125,10 @@ async function load(): Promise<void> {
     }
     state.value = 'ready'
   } catch (cause) {
+    const info = describePageError(cause, '会员信息加载失败，请重试')
     state.value = 'error'
-    errorText.value = errorTextOf(cause, '会员信息加载失败，请重试')
+    errorText.value = info.text
+    errorKind.value = info.kind
   }
 }
 
@@ -166,86 +174,101 @@ defineExpose({ state, errorText, view, entitlement, credit, expiryPreview, selec
 <style lang="scss">
 .v2-mv {
   min-height: 100vh;
-  padding: 24rpx;
+  padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
-  background: #f6f7fb;
+  background: var(--feige-bg);
 
-  &__phase {
-    padding: 96rpx 32rpx;
-    text-align: center;
-    color: #666;
-
-    &--error {
-      color: #c0392b;
-    }
-  }
+  &__body { display: flex; flex-direction: column; }
 
   &__retry {
-    margin-top: 24rpx;
+    margin: 8rpx auto 0; width: 240rpx;
   }
 
   &__card {
-    background: #fff;
-    border-radius: 16rpx;
-    padding: 28rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 30rpx;
     margin-bottom: 20rpx;
     display: flex;
     flex-direction: column;
-    gap: 8rpx;
+    gap: 10rpx;
+    transition: transform 120ms ease, border-color 120ms ease;
 
     &--active {
-      border: 2rpx solid #2f80ed;
+      border: 2rpx solid var(--feige-primary);
+      background: var(--feige-primary-soft);
     }
 
     &--selected {
-      border: 2rpx solid #2f80ed;
+      border: 2rpx solid var(--feige-primary);
+      box-shadow: 0 8rpx 24rpx rgba(79, 70, 229, 0.18);
+      transform: translateY(-2rpx);
     }
+
+    &:active { transform: scale(0.99); }
   }
 
   &__title {
-    font-size: 30rpx;
-    font-weight: 600;
+    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    color: var(--feige-text);
   }
 
   &__section {
-    font-size: 28rpx;
-    font-weight: 600;
-    color: #333;
-    margin: 12rpx 0 8rpx 8rpx;
+    font-size: calc(28rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    color: var(--feige-text);
+    margin: 16rpx 0 14rpx 6rpx;
   }
 
   &__plan-name {
-    font-size: 30rpx;
-    font-weight: 600;
+    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    color: var(--feige-text);
   }
 
   &__price {
-    font-size: 34rpx;
-    color: #e67e22;
-    font-weight: 600;
+    font-size: calc(36rpx * var(--feige-font-scale, 1));
+    color: #ef4444;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
   }
 
   &__score {
-    font-size: 44rpx;
+    font-size: calc(48rpx * var(--feige-font-scale, 1));
     font-weight: 700;
-    color: #27ae60;
+    color: var(--feige-success);
+    font-variant-numeric: tabular-nums;
   }
 
   &__meta {
-    font-size: 24rpx;
-    color: #888;
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-text-tertiary);
+    line-height: 1.6;
   }
 
   &__error {
-    font-size: 24rpx;
-    color: #c0392b;
+    font-size: calc(24rpx * var(--feige-font-scale, 1));
+    color: var(--feige-danger);
     margin-top: 8rpx;
   }
 
   &__primary {
-    margin-top: 16rpx;
-    background: #2f80ed;
+    margin-top: 20rpx;
+    height: 92rpx;
+    line-height: 92rpx;
+    background: var(--feige-primary-grad);
     color: #fff;
+    border: 0;
+    border-radius: var(--feige-radius-lg);
+    font-size: calc(30rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    box-shadow: var(--feige-shadow-primary);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
 }
 </style>

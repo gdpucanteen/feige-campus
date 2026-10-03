@@ -1,13 +1,14 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-sh-order">
-    <view v-if="state === 'loading'" class="v2-sh-order__phase">加载中…</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-sh-order__phase v2-sh-order__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-sh-order__retry" @tap="load">重试</button>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
+
+    <view v-else-if="state === 'empty'" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-tag-indigo v2-sh-order__empty-glyph" /></view>
+      <text class="feige-empty__title">商品不存在或已下架</text>
     </view>
-
-    <view v-else-if="state === 'empty'" class="v2-sh-order__phase">商品不存在或已下架</view>
 
     <!-- 列表浏览：发现（本校在售）/ 我买的 / 我卖的 -->
     <view v-else-if="view === 'tabs'" class="v2-sh-order__body">
@@ -21,34 +22,85 @@
         >{{ tab.label }}</text>
       </view>
 
-      <!-- 发现：本校在售商品（契约 GET /secondhand/listings，keyword 标题子串匹配） -->
+      <!-- 发现：本校在售商品（契约 GET /secondhand/listings，keyword 标题子串匹配）——闲鱼式双列瀑布流 -->
       <template v-if="activeTab === 'DISCOVER'">
         <view class="v2-sh-order__search">
-          <input
-            v-model="keyword"
-            class="v2-sh-order__input"
-            placeholder="搜索在售商品标题"
-            confirm-type="search"
-            @confirm="searchListings"
-          />
+          <view class="v2-sh-order__field">
+            <view class="feige-i feige-i-search-gray v2-sh-order__search-glyph" />
+            <input
+              v-model="keyword"
+              class="v2-sh-order__search-input"
+              placeholder="搜索在售商品标题"
+              confirm-type="search"
+              @confirm="searchListings"
+            />
+          </view>
           <button class="v2-sh-order__search-btn" @tap="searchListings">搜索</button>
         </view>
-        <view v-if="listings.length === 0" class="v2-sh-order__empty">本校暂无在售商品</view>
-        <view
-          v-for="item in listings"
-          :key="item.id"
-          class="v2-sh-order__card v2-sh-order__listing"
-          @tap="openListing(item)"
-        >
-          <image
-            v-if="coverUrlOf(item)"
-            class="v2-sh-order__cover"
-            :src="coverUrlOf(item)"
-            mode="aspectFill"
-          />
-          <text class="v2-sh-order__title">{{ item.title }}</text>
-          <text class="v2-sh-order__price">{{ formatMoney(item.priceAmountMinor, item.currency) }}</text>
-          <text class="v2-sh-order__meta">卖家：{{ item.seller?.handle ?? '未知' }} · 成色 {{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '未知' }}</text>
+        <view v-if="listings.length === 0" class="v2-sh-order__empty">本校暂无在售商品，点下方"发布"挂出第一件闲置吧</view>
+        <view v-else class="v2-sh-order__waterfall">
+          <view class="v2-sh-order__col">
+            <view
+              v-for="item in listingColumns.left"
+              :key="item.id"
+              class="v2-sh-order__goods"
+              @tap="openListing(item)"
+            >
+              <image
+                v-if="coverUrlOf(item)"
+                class="v2-sh-order__goods-cover"
+                :src="coverUrlOf(item)"
+                mode="aspectFill"
+                lazy-load
+              />
+              <view v-else class="v2-sh-order__goods-cover v2-sh-order__goods-cover--ph">
+                <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
+              </view>
+              <view class="v2-sh-order__goods-body">
+                <text class="v2-sh-order__goods-title">{{ item.title }}</text>
+                <view class="v2-sh-order__goods-tags">
+                  <text class="feige-tag">{{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '成色未知' }}</text>
+                  <text v-if="item.category" class="feige-tag">{{ item.category }}</text>
+                </view>
+                <text class="v2-sh-order__goods-price feige-price">¥{{ priceYuanOf(item) }}</text>
+                <view class="v2-sh-order__goods-seller">
+                  <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? '卖').slice(0, 1).toUpperCase() }}</view>
+                  <text class="v2-sh-order__goods-seller-name">{{ item.seller?.handle ?? '未知' }}</text>
+                </view>
+              </view>
+            </view>
+          </view>
+          <view class="v2-sh-order__col">
+            <view
+              v-for="item in listingColumns.right"
+              :key="item.id"
+              class="v2-sh-order__goods"
+              @tap="openListing(item)"
+            >
+              <image
+                v-if="coverUrlOf(item)"
+                class="v2-sh-order__goods-cover"
+                :src="coverUrlOf(item)"
+                mode="aspectFill"
+                lazy-load
+              />
+              <view v-else class="v2-sh-order__goods-cover v2-sh-order__goods-cover--ph">
+                <view class="feige-i feige-i-image-gray v2-sh-order__goods-ph-icon" />
+              </view>
+              <view class="v2-sh-order__goods-body">
+                <text class="v2-sh-order__goods-title">{{ item.title }}</text>
+                <view class="v2-sh-order__goods-tags">
+                  <text class="feige-tag">{{ CONDITION_LABELS[item.conditionLevel ?? ''] ?? '成色未知' }}</text>
+                  <text v-if="item.category" class="feige-tag">{{ item.category }}</text>
+                </view>
+                <text class="v2-sh-order__goods-price feige-price">¥{{ priceYuanOf(item) }}</text>
+                <view class="v2-sh-order__goods-seller">
+                  <view class="feige-avatar feige-avatar--sm">{{ (item.seller?.handle ?? '卖').slice(0, 1).toUpperCase() }}</view>
+                  <text class="v2-sh-order__goods-seller-name">{{ item.seller?.handle ?? '未知' }}</text>
+                </view>
+              </view>
+            </view>
+          </view>
         </view>
         <view v-if="listingsMore" class="v2-sh-order__more" @tap="loadMoreListings">
           {{ listingsLoadingMore ? '正在加载更多…' : '加载更多' }}
@@ -195,6 +247,27 @@
             @tap="contactOrderPeer(order)"
           >联系对方</button>
 
+          <view v-if="isRateableOrder(order)" class="v2-sh-order__rating">
+            <text class="v2-sh-order__label">交易评价</text>
+            <text v-if="ratingStateOf(order.id) === 'loading'" class="v2-sh-order__hint">评价状态加载中…</text>
+            <text v-else-if="ratingStateOf(order.id) === 'success'" class="v2-sh-order__ok">已评价</text>
+            <view v-else class="v2-sh-order__rating-form">
+              <text class="v2-sh-order__hint">去评价</text>
+              <view class="v2-sh-order__row">
+                <input v-model.number="ratingFormOf(order.id).score" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="综合评分 0-100" />
+                <input v-model.number="ratingFormOf(order.id).communication" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="沟通 0-100" />
+                <input v-model.number="ratingFormOf(order.id).itemAccuracy" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="描述相符 0-100" />
+                <input v-model.number="ratingFormOf(order.id).handoff" class="v2-sh-order__input v2-sh-order__rating-input" type="number" placeholder="交接履约 0-100" />
+              </view>
+              <textarea v-model="ratingFormOf(order.id).comment" class="v2-sh-order__input v2-sh-order__rating-comment" maxlength="500" placeholder="评价内容（选填，最多500字）" />
+              <button
+                class="v2-sh-order__primary"
+                :disabled="ratingStateOf(order.id) === 'submitting'"
+                @tap="handleRate(order)"
+              >{{ ratingStateOf(order.id) === 'submitting' ? '提交中…' : '提交评价' }}</button>
+              <text v-if="ratingStateOf(order.id) === 'error'" class="v2-sh-order__error">评价失败：{{ ratingErrorOf(order.id) }}</text>
+            </view>
+          </view>
           <text v-if="feedbackOrderId === order.id" :class="actionOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ feedback }}</text>
         </view>
         <view v-if="ordersMore" class="v2-sh-order__more" @tap="loadMoreOrders">
@@ -322,10 +395,18 @@
       <view v-if="view === 'listing' && !listingParam" class="v2-sh-order__more" @tap="backToTabs">返回列表</view>
       <text v-if="feedbackOrderId === (activeOrder?.id ?? 'create')" :class="actionOk ? 'v2-sh-order__ok' : 'v2-sh-order__error'">{{ feedback }}</text>
     </view>
+
+    <!-- 闲鱼式中央发布按钮：列表浏览态常驻，直达发布页 -->
+    <view v-if="view === 'tabs'" class="v2-sh-order__fab" @tap="goPublish">
+      <view class="feige-i feige-i-plus-white v2-sh-order__fab-icon" />
+      <text>发布闲置</text>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：二手交易页（发现/我买的/我卖的 + 下单视图）。
  * 契约约束：
@@ -357,9 +438,16 @@ import {
   shipSecondhandOrder,
   completeSecondhandOrder,
   paySecondhandOrder,
+  rateSecondhandOrder,
+  listSecondhandOrderRatings,
 } from '../../services/api/trade'
-import type { PaymentOrder, SecondhandListing, SecondhandOrder } from '../../services/api/trade'
-import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../../pages/shared/page-utils'
+import type { PaymentOrder, SecondhandListing, SecondhandOrder, SecondhandTransactionRating } from '../../services/api/trade'
+import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../../pages/shared/page-utils'
+import FeigeErrorPhase from '../../pages/shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const PAGE_LIMIT = 20
 
@@ -442,6 +530,7 @@ const PAY_CHANNEL_LABELS: Record<string, string> = {
 
 const state = ref<PagePhase>('success')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const feedback = ref('')
 const actionOk = ref(false)
 const feedbackOrderId = ref('')
@@ -488,6 +577,19 @@ interface RefundFormState { reason: 'NOT_AS_DESCRIBED' | 'DAMAGED' | 'NOT_RECEIV
 const shipForms = reactive<Record<string, ShipFormState>>({})
 const arbForms = reactive<Record<string, ArbFormState>>({})
 const refundForms = reactive<Record<string, RefundFormState>>({})
+type RatingSide = 'BUYER' | 'SELLER'
+type RatingUiState = 'loading' | 'idle' | 'submitting' | 'success' | 'error'
+interface RatingFormState {
+  score: number
+  communication: number
+  itemAccuracy: number
+  handoff: number
+  comment: string
+}
+const ratingForms = reactive<Record<string, RatingFormState>>({})
+const ratingStates = reactive<Record<string, RatingUiState>>({})
+const ratingErrors = reactive<Record<string, string>>({})
+const ratingFacts = reactive<Record<string, SecondhandTransactionRating | undefined>>({})
 function shipFormOf(orderId: string): ShipFormState {
   if (!shipForms[orderId]) shipForms[orderId] = { mode: 'CAMPUS_PICKUP', trackingNo: '', note: '' }
   return shipForms[orderId]
@@ -499,6 +601,74 @@ function arbFormOf(orderId: string): ArbFormState {
 function refundFormOf(orderId: string): RefundFormState {
   if (!refundForms[orderId]) refundForms[orderId] = { reason: 'CHANGE_MIND', detail: '' }
   return refundForms[orderId]
+}
+
+function ratingSideForView(): RatingSide | null {
+  return activeTab.value === 'BUYER' || activeTab.value === 'SELLER' ? activeTab.value : null
+}
+
+function ratingKey(orderId: string, side = ratingSideForView() ?? 'BUYER'): string {
+  return `${orderId}:${side}`
+}
+
+function ratingFormOf(orderId: string): RatingFormState {
+  const key = ratingKey(orderId)
+  if (!ratingForms[key]) {
+    ratingForms[key] = { score: 0, communication: 0, itemAccuracy: 0, handoff: 0, comment: '' }
+  }
+  return ratingForms[key]
+}
+
+function ratingStateOf(orderId: string): RatingUiState {
+  return ratingStates[ratingKey(orderId)] ?? 'idle'
+}
+
+function ratingErrorOf(orderId: string): string {
+  return ratingErrors[ratingKey(orderId)] ?? ''
+}
+
+function isRateableOrder(order: SecondhandOrder): boolean {
+  return order.state === 'COMPLETED' && ratingSideForView() !== null
+}
+
+/**
+ * 交易评价：仅完成订单允许提交；评分字段在客户端先做边界校验，服务端仍会再次校验。
+ * 评价写入失败保留表单与 error 状态，用户可以修正或重试，不伪造成功。
+ */
+async function handleRate(order: SecondhandOrder): Promise<void> {
+  const side = ratingSideForView()
+  if (side === null || order.state !== 'COMPLETED') return
+  const key = ratingKey(order.id, side)
+  if (ratingStates[key] === 'submitting' || ratingStates[key] === 'success') return
+  const form = ratingFormOf(order.id)
+  const dimensions = [form.score, form.communication, form.itemAccuracy, form.handoff]
+  if (dimensions.some((value) => !Number.isInteger(value) || value < 0 || value > 100)) {
+    ratingStates[key] = 'error'
+    ratingErrors[key] = '评分必须是 0~100 的整数'
+    return
+  }
+  if (form.comment.trim().length > 500) {
+    ratingStates[key] = 'error'
+    ratingErrors[key] = '评价内容最多500字'
+    return
+  }
+  ratingStates[key] = 'submitting'
+  ratingErrors[key] = ''
+  try {
+    const rating = await rateSecondhandOrder(order.id, {
+      score: form.score,
+      communication: form.communication,
+      itemAccuracy: form.itemAccuracy,
+      handoff: form.handoff,
+      ...(form.comment.trim() ? { comment: form.comment.trim() } : {}),
+    }, { skipRetry: true })
+    ratingFacts[key] = rating
+    ratingStates[key] = 'success'
+    setCardFeedback(order.id, true, '评价已提交')
+  } catch (cause) {
+    ratingStates[key] = 'error'
+    ratingErrors[key] = errorTextOf(cause, '评价提交失败，请稍后重试')
+  }
 }
 
 const routerParams = (): Record<string, string | undefined> =>
@@ -516,6 +686,28 @@ const visibleOrders = computed<SecondhandOrder[]>(() => {
   if (activeTab.value === 'SELLER') return sellerOrders.value
   return []
 })
+
+/** 闲鱼式双列瀑布流：按奇偶交替分列（高度近似均衡，封面比例一致时不严苛）。 */
+const listingColumns = computed<{ left: SecondhandListing[]; right: SecondhandListing[] }>(() => {
+  const left: SecondhandListing[] = []
+  const right: SecondhandListing[] = []
+  listings.value.forEach((item, index) => {
+    (index % 2 === 0 ? left : right).push(item)
+  })
+  return { left, right }
+})
+
+/** minor（分）→ "299" / "299.5" / "299.99"：整数元省略小数，闲鱼式简洁价签。 */
+function priceYuanOf(listing: SecondhandListing): string {
+  const minor = listing.priceAmountMinor
+  const yuan = Math.floor(minor / 100)
+  const cents = minor % 100
+  return cents === 0 ? String(yuan) : `${yuan}.${String(cents).padStart(2, '0')}`
+}
+
+function goPublish(): void {
+  void Taro.navigateTo?.({ url: '/v2/pages-trade/listing-publish/index' })
+}
 
 /**
  * 已支付未发货才展示直接退款；已发货后服务端只认仲裁（TRADE_ALREADY_SHIPPED），
@@ -610,7 +802,9 @@ async function loadDiscover(): Promise<void> {
   } catch (cause) {
     if (generation !== viewGeneration) return
     // 发现列表接口失败时如实展示错误（后端未就绪/网关异常都直接可见），不伪装成空列表
-    errorText.value = errorTextOf(cause, '在售商品加载失败')
+    const info = describePageError(cause, '在售商品加载失败')
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -660,13 +854,16 @@ async function loadOrders(role: 'BUYER' | 'SELLER', cursor?: string): Promise<vo
     ordersCursor.value = page.nextCursor
     ordersMore.value = page.hasMore && page.nextCursor !== null
     state.value = 'success'
+    await loadRatingsForOrders(page.items, role, generation)
   } catch (cause) {
     if (generation !== viewGeneration) return
     if (cursor) {
       // 游标加载失败：行内可重试，不把已渲染的列表整个翻成 error 态
       ordersError.value = errorTextOf(cause, '加载更多失败')
     } else {
-      errorText.value = errorTextOf(cause, '订单加载失败')
+      const info = describePageError(cause, '订单加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -679,6 +876,25 @@ function loadMoreOrders(): Promise<void> {
   return loadOrders(role, ordersCursor.value).finally(() => {
     ordersLoadingMore.value = false
   })
+}
+
+async function loadRatingsForOrders(orders: SecondhandOrder[], side: RatingSide, generation: number): Promise<void> {
+  await Promise.all(orders.filter((order) => order.state === 'COMPLETED').map(async (order) => {
+    const key = ratingKey(order.id, side)
+    ratingStates[key] = 'loading'
+    ratingErrors[key] = ''
+    try {
+      const ratings = await listSecondhandOrderRatings(order.id, { skipCache: true }) ?? []
+      if (generation !== viewGeneration) return
+      const ownRating = ratings.find((rating) => rating.side === side)
+      if (ownRating) ratingFacts[key] = ownRating
+      ratingStates[key] = ownRating ? 'success' : 'idle'
+    } catch (cause) {
+      if (generation !== viewGeneration) return
+      ratingStates[key] = 'error'
+      ratingErrors[key] = errorTextOf(cause, '评价状态加载失败，请重试')
+    }
+  }))
 }
 
 async function loadMine(cursor?: string): Promise<void> {
@@ -700,7 +916,9 @@ async function loadMine(cursor?: string): Promise<void> {
     if (cursor) {
       mineError.value = errorTextOf(cause, '加载更多失败')
     } else {
-      errorText.value = errorTextOf(cause, '我的商品加载失败')
+      const info = describePageError(cause, '我的商品加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -1149,6 +1367,11 @@ defineExpose({
   handleShip,
   handleComplete,
   handleArbitration,
+  ratingFormOf,
+  ratingStateOf,
+  ratingErrorOf,
+  isRateableOrder,
+  handleRate,
   TRADE_PATHS,
 })
 
@@ -1177,74 +1400,164 @@ Taro.usePullDownRefresh(() => {
 <style lang="scss">
 .v2-sh-order {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
+  padding-bottom: calc(180rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__phase { padding: 120rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__body { display: flex; flex-direction: column; gap: 24rpx; }
-  &__tabs { display: flex; gap: 16rpx; }
+  &__tabs {
+    display: flex; gap: 6rpx; padding: 6rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
+  }
   &__tab {
-    flex: 1; text-align: center; padding: 16rpx 0; border-radius: 12rpx;
-    background: #fff; font-size: 28rpx; color: #4e5969; border: 2rpx solid #e5e6eb;
-    &--active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    flex: 1; text-align: center; padding: 16rpx 0; border-radius: var(--feige-radius-full);
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
   }
   &__search { display: flex; gap: 16rpx; }
+  &__field {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 12rpx;
+    height: 76rpx;
+    padding: 0 26rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-full);
+  }
+  &__search-glyph { width: 30rpx; height: 30rpx; }
+  &__search-input { flex: 1; height: 76rpx; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
   &__search-btn {
-    width: 160rpx; height: 80rpx; line-height: 80rpx; padding: 0;
-    background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 26rpx;
-    &[disabled] { opacity: 0.5; }
+    width: 140rpx; height: 76rpx; line-height: 76rpx; padding: 0;
+    background: var(--feige-primary-grad); color: #fff;
+    border: 0; border-radius: var(--feige-radius-full); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
+  }
+  /* 闲鱼式双列瀑布流 */
+  &__waterfall { display: flex; gap: 16rpx; align-items: flex-start; }
+  &__col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16rpx; }
+  &__goods {
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    overflow: hidden;
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.98); }
+  }
+  &__goods-cover { width: 100%; height: 320rpx; background: var(--feige-surface-muted); display: block; }
+  &__goods-cover--ph { display: flex; align-items: center; justify-content: center; }
+  &__goods-ph-icon { width: 56rpx; height: 56rpx; opacity: 0.6; }
+  &__goods-body { padding: 18rpx 20rpx 20rpx; display: flex; flex-direction: column; gap: 12rpx; }
+  &__goods-title {
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); line-height: 1.45;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  }
+  &__goods-tags { display: flex; flex-wrap: wrap; gap: 8rpx; }
+  &__goods-price { font-size: calc(34rpx * var(--feige-font-scale, 1)); line-height: 1.1; }
+  &__goods-seller { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
+  &__goods-seller .feige-avatar--sm { width: 36rpx; height: 36rpx; font-size: calc(16rpx * var(--feige-font-scale, 1)); }
+  &__goods-seller-name {
+    font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  /* 闲鱼式中央发布按钮 */
+  &__fab {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(40rpx + env(safe-area-inset-bottom));
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 10rpx;
+    height: 88rpx;
+    padding: 0 48rpx;
+    background: var(--feige-primary-grad);
+    color: #ffffff;
+    border-radius: var(--feige-radius-full);
+    box-shadow: 0 12rpx 28rpx rgba(79, 70, 229, 0.38);
+    font-size: calc(29rpx * var(--feige-font-scale, 1));
+    font-weight: 700;
+    text { color: #ffffff; }
+    &:active { transform: translateX(-50%) scale(0.96); }
+  }
+  &__fab-icon { width: 30rpx; height: 30rpx; }
+  &__input {
+    flex: 1; height: 80rpx; padding: 0 28rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md);
+    font-size: calc(27rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__card {
-    background: #fff; border-radius: 16rpx; padding: 32rpx;
-    display: flex; flex-direction: column; gap: 16rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 30rpx;
+    display: flex; flex-direction: column; gap: 14rpx;
   }
-  &__listing { position: relative; }
-  &__cover { width: 100%; height: 280rpx; border-radius: 12rpx; background: #f0f1f5; }
+  &__listing { transition: transform 120ms ease; &:active { transform: scale(0.99); } }
+  &__cover { width: 100%; height: 300rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); }
   &__gallery { display: flex; gap: 12rpx; overflow-x: auto; }
-  &__gallery-image { width: 300rpx; height: 300rpx; border-radius: 12rpx; background: #f0f1f5; flex-shrink: 0; }
-  &__title { font-size: 34rpx; font-weight: 700; color: #1f2329; }
-  &__price { font-size: 40rpx; font-weight: 700; color: #d03050; }
-  &__label { font-size: 26rpx; color: #646a73; }
-  &__state { font-size: 36rpx; font-weight: 700; color: #1f2329; }
-  &__meta { font-size: 26rpx; color: #646a73; }
-  &__input {
-    height: 80rpx; padding: 0 24rpx;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
-  }
-  &__row { display: flex; flex-wrap: wrap; gap: 16rpx;
+  &__gallery-image { width: 300rpx; height: 300rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); flex-shrink: 0; }
+  &__title { font-size: calc(32rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
+  &__price { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 700; color: #ef4444; font-variant-numeric: tabular-nums; }
+  &__label { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__state { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.55; }
+  &__row { display: flex; flex-wrap: wrap; gap: 14rpx;
     &--split { justify-content: space-between; align-items: center; }
   }
   &__state-chip {
-    font-size: 22rpx; color: #8f959e; background: #f2f3f5;
-    border-radius: 999rpx; padding: 4rpx 20rpx;
-    &--on { color: #18a058; background: #e8f7ef; }
+    font-size: calc(22rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full); padding: 6rpx 22rpx;
+    &--on { color: var(--feige-success); background: var(--feige-success-bg); }
   }
   &__option {
-    padding: 8rpx 28rpx; border-radius: 999rpx; background: #fff;
-    border: 2rpx solid #e5e6eb; font-size: 26rpx; color: #4e5969;
-    &--active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    padding: 12rpx 30rpx; border-radius: var(--feige-radius-full);
+    border: 1rpx solid var(--feige-border); font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); background: var(--feige-surface);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { background: var(--feige-primary-soft); border-color: transparent; color: var(--feige-primary); font-weight: 600; }
   }
   &__actions { display: flex; flex-direction: column; gap: 16rpx; }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: #4f46e5; color: #fff;
-    border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    height: 84rpx; line-height: 84rpx; background: var(--feige-primary-grad); color: #fff;
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
   &__ghost {
-    height: 84rpx; line-height: 84rpx; background: #fff; color: #d03050;
-    border: 2rpx solid #d03050; border-radius: 12rpx; font-size: 30rpx;
+    height: 84rpx; line-height: 84rpx; background: var(--feige-danger-bg); color: var(--feige-danger);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
     &--dm {
-      color: #4f46e5; border-color: #4f46e5;
+      background: var(--feige-primary-soft); color: var(--feige-primary);
     }
+    &[disabled] { opacity: 0.45; }
   }
-  &__empty { text-align: center; color: #8f959e; font-size: 26rpx; padding: 48rpx 0; background: #fff; border-radius: 16rpx; }
-  &__more { padding: 24rpx 0; text-align: center; color: #8f959e; font-size: 24rpx;
-    &--error { color: #d03050; }
+  &__empty {
+    text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0;
+    background: var(--feige-surface);
+    border: 1rpx dashed var(--feige-border-strong); border-radius: var(--feige-radius-lg);
   }
-  &__error { font-size: 26rpx; color: #d03050; }
-  &__ok { font-size: 26rpx; color: #18a058; }
-  &__hint { font-size: 24rpx; color: #8f959e; }
-  &__retry { margin-top: 16rpx; }
+  &__more { padding: 26rpx 0; text-align: center; color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1));
+    &--error { color: var(--feige-danger); }
+  }
+  &__rating { margin-top: 8rpx; padding-top: 24rpx; border-top: 1rpx solid var(--feige-border); gap: 16rpx; display: flex; flex-direction: column; }
+  &__rating-form { display: flex; flex-direction: column; gap: 16rpx; }
+  &__rating-input { flex: 1; min-width: 220rpx; }
+  &__rating-comment { min-height: 120rpx; padding-top: 20rpx; height: auto; line-height: 1.6; }
+  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__hint { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.5; }
 }
 </style>

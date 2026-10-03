@@ -1,13 +1,11 @@
 <template>
-  <view class="v2-switch">
-    <view v-if="state === 'loading'" class="v2-switch__phase">加载中…</view>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <view class="v2-switch feige-page">
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-switch__phase v2-switch__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-switch__retry" @tap="loadCurrent">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadCurrent" />
 
-    <view v-else-if="state === 'empty'" class="v2-switch__phase">当前未登录，无法查看学校上下文</view>
+    <view v-else-if="state === 'empty'" class="feige-phase">当前未登录，无法查看学校上下文</view>
 
     <view v-else class="v2-switch__panel">
       <view class="v2-switch__card">
@@ -33,6 +31,8 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：学校切换。
  * 契约：POST /api/v2/auth/schools/switch 只提交 targetTenantId；
@@ -43,10 +43,16 @@ import Taro from '@tarojs/taro'
 import { V2ApiError } from '../../services/api/client'
 import { me, switchSchool } from '../../services/api/identity'
 import type { CurrentUser } from '../../services/api/identity'
-import { errorTextOf, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const currentUser = ref<CurrentUser | null>(null)
 const targetTenantId = ref('')
 const feedback = ref('')
@@ -59,7 +65,9 @@ async function loadCurrent(): Promise<void> {
     currentUser.value = await me()
     state.value = currentUser.value ? 'success' : 'empty'
   } catch (cause) {
-    errorText.value = errorTextOf(cause)
+    const info = describePageError(cause)
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -108,31 +116,39 @@ onMounted(() => {
 <style lang="scss">
 .v2-switch {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
   box-sizing: border-box;
 
-  &__phase { padding: 120rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
-  &__panel { display: flex; flex-direction: column; gap: 24rpx; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__panel { display: flex; flex-direction: column; gap: 22rpx; }
   &__card {
-    background: #fff; border-radius: 16rpx; padding: 32rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 32rpx;
     display: flex; flex-direction: column; gap: 16rpx;
   }
-  &__label { font-size: 28rpx; color: #646a73; }
-  &__value { font-size: 36rpx; font-weight: 700; color: #1f2329; }
-  &__meta { font-size: 24rpx; color: #8f959e; }
+  &__label { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__value { font-size: calc(36rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__meta { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__input {
-    height: 80rpx; padding: 0 24rpx;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+    height: 88rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: #4f46e5; color: #fff;
-    border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    height: 88rpx; line-height: 88rpx; background: var(--feige-primary-grad); color: #fff;
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
-  &__error { font-size: 26rpx; color: #d03050; }
-  &__ok { font-size: 26rpx; color: #18a058; }
-  &__hint { font-size: 24rpx; color: #8f959e; }
-  &__retry { margin-top: 16rpx; }
+  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
+  &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); line-height: 1.6; }
 }
 </style>

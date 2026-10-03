@@ -1,5 +1,5 @@
 /**
- * V2 隐私设置页用例：加载回填、全量 upsert 保存、保存失败文案、五态。
+ * V2 隐私设置页用例：加载回填、全量 upsert 保存、保存失败文案、五态、字号五档本地即时生效。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -113,6 +113,37 @@ describe('v2 隐私设置页', () => {
     const vm = wrapper.vm as unknown as { state: string; errorText: string }
     expect(vm.state).toBe('error')
     expect(vm.errorText).toBe('登录已过期')
+    wrapper.unmount()
+  })
+
+  it('字号五档：默认标准档，点击档位立即持久化且不改隐私表单', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      fontScale: string
+      chooseFont: (value: string) => void
+      form: Record<string, unknown>
+    }
+    expect(vm.state).toBe('success')
+    expect(vm.fontScale).toBe('md')
+    vm.chooseFont('lg')
+    expect(vm.fontScale).toBe('lg')
+    expect(taro.setStorageSync).toHaveBeenCalledWith('feige-font-scale', 'lg')
+    // 字号是本地展示偏好：不得混入服务端隐私 upsert
+    expect(identityApi.updateProfilePrivacy).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('字号档位从本地存储回读（持久化跨会话）', async () => {
+    taro.getStorageSync.mockImplementation((key: string) => (key === 'feige-font-scale' ? 'xxl' : ''))
+    // theme.ts 是模块级单例：重置模块后重新初始化，才能验证「新会话从存储回读」
+    vi.resetModules()
+    const mod = await import('./index.vue')
+    const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { fontScale: string }
+    expect(vm.fontScale).toBe('xxl')
+    expect(wrapper.text()).toContain('超大')
     wrapper.unmount()
   })
 })

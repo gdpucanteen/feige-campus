@@ -1,13 +1,12 @@
-﻿<template>
+<template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-feed feige-page">
+    <!-- Threads 式极简顶栏：左侧标志字，右侧搜索 + "发布"胶囊按钮 -->
     <view class="v2-feed__topbar">
-      <view>
-        <text class="v2-feed__eyebrow">FEIGE CAMPUS</text>
-        <text class="v2-feed__headline">今天，校园里有什么新鲜事？</text>
-      </view>
-      <view class="v2-feed__actions">
-        <view class="v2-feed__icon-button" @tap="openSearch">⌕</view>
-        <view class="v2-feed__icon-button" @tap="openPublish">＋</view>
+      <text class="v2-feed__logo">飞鸽</text>
+      <view class="v2-feed__topbar-right">
+        <view class="v2-feed__icon-button feige-press" @tap="openSearch"><view class="feige-i feige-i-search-gray v2-feed__icon" /></view>
+        <view class="v2-feed__publish-pill feige-press" @tap="openPublish"><text>＋ 发布</text></view>
       </view>
     </view>
 
@@ -17,69 +16,255 @@
       </view>
     </view>
 
+    <!-- 快捷入口：三板块卡（保留） -->
     <view class="v2-feed__quick-grid">
-      <view class="v2-feed__quick-card" @tap="openErrand"><text class="v2-feed__quick-icon">↗</text><text class="v2-feed__quick-title">校园跑腿</text><text class="v2-feed__quick-hint">帮你省一点时间</text></view>
-      <view class="v2-feed__quick-card" @tap="openSecondhand"><text class="v2-feed__quick-icon">◌</text><text class="v2-feed__quick-title">二手好物</text><text class="v2-feed__quick-hint">让闲置继续流动</text></view>
-      <view class="v2-feed__quick-card" @tap="openSchool"><text class="v2-feed__quick-icon">▦</text><text class="v2-feed__quick-title">切换学校</text><text class="v2-feed__quick-hint">切到你的其他校区</text></view>
+      <view class="v2-feed__quick-card feige-press" @tap="openErrand">
+        <view class="v2-feed__quick-icon v2-feed__quick-icon--indigo"><view class="feige-i feige-i-bolt-indigo v2-feed__quick-glyph" /></view>
+        <text class="v2-feed__quick-title">校园跑腿</text>
+        <text class="v2-feed__quick-hint">帮你省一点时间</text>
+      </view>
+      <view class="v2-feed__quick-card feige-press" @tap="openSecondhand">
+        <view class="v2-feed__quick-icon v2-feed__quick-icon--green"><view class="feige-i feige-i-tag-indigo v2-feed__quick-glyph" /></view>
+        <text class="v2-feed__quick-title">二手好物</text>
+        <text class="v2-feed__quick-hint">让闲置继续流动</text>
+      </view>
+      <view class="v2-feed__quick-card feige-press" @tap="openSchool">
+        <view class="v2-feed__quick-icon v2-feed__quick-icon--orange"><view class="feige-i feige-i-building-indigo v2-feed__quick-glyph" /></view>
+        <text class="v2-feed__quick-title">切换学校</text>
+        <text class="v2-feed__quick-hint">切到你的其他校区</text>
+      </view>
     </view>
 
-    <view v-if="state === 'loading'" class="v2-feed__phase">正在加载校园动态…</view>
-    <view v-else-if="state === 'error'" class="v2-feed__phase v2-feed__phase--error"><text>{{ errorText }}</text><button class="feige-button v2-feed__retry" @tap="load">重新试试</button></view>
-    <view v-else-if="state === 'empty'" class="v2-feed__phase"><text class="v2-feed__empty-title">这里还很安静</text><text class="v2-feed__empty-copy">发布第一条动态，和同校同学打个招呼。</text><button class="feige-button v2-feed__retry" @tap="openPublish">去发布</button></view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>正在加载校园动态…</text></view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
+    <view v-else-if="state === 'empty'" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-feed__empty-glyph" /></view>
+      <text class="feige-empty__title">这里还很安静</text>
+      <text class="feige-empty__copy">发布第一条动态，和同校同学打个招呼。</text>
+      <button class="feige-button v2-feed__retry" @tap="openPublish">去发布</button>
+    </view>
     <view v-else class="v2-feed__list">
-      <view v-for="item in items" :key="item.id" class="v2-feed__card" @tap="openDetail(item.id)">
-        <view class="v2-feed__card-head"><view class="v2-feed__avatar">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view><view class="v2-feed__author-block" @tap.stop="openAuthor(item)"><text class="v2-feed__author" :class="{ 'v2-feed__author--link': canOpenAuthor(item) }">{{ item.author?.handle || '校园同学' }}</text><text class="v2-feed__meta">{{ item.boardName || '校园广场' }} · {{ formatDateTime(item.createdAt) }}</text></view><text v-if="item.author?.verification === 'VERIFIED'" class="v2-feed__verified">✓</text></view>
-        <image v-if="coverUrlOf(item)" class="v2-feed__cover" :src="coverUrlOf(item)" mode="aspectFill" lazy-load />
-        <text v-if="item.title" class="v2-feed__title">{{ item.title }}</text><text class="v2-feed__body">{{ bodyOf(item) }}</text>
-        <view class="v2-feed__card-stats"><text class="v2-feed__stat-btn" @tap.stop="toggleLike(item)">{{ likedOf(item) ? '♥' : '♡' }} {{ item.stats?.reactionCount ?? 0 }}</text><text class="v2-feed__stat-btn" @tap.stop="openDetail(item.id)">◌ {{ item.stats?.commentCount ?? 0 }}</text><button class="v2-feed__stat-btn v2-feed__share-btn" open-type="share">↗ 分享</button><text class="v2-feed__time">{{ item.stats?.viewCount ?? 0 }} 次浏览</text></view>
+      <view
+        v-for="(item, index) in items"
+        :key="item.id"
+        class="v2-feed__post"
+        :class="{ 'v2-feed__post--first': index === 0 }"
+        @longpress="openCardMenu(item)"
+        @tap="openDetail(item.id)"
+      >
+        <view class="v2-feed__post-avatar-col" @tap.stop="openAuthor(item)">
+          <view class="feige-avatar feige-avatar--md">{{ (item.author?.handle || '同').slice(0, 1).toUpperCase() }}</view>
+        </view>
+        <view class="v2-feed__post-main">
+          <view class="v2-feed__post-head">
+            <view class="v2-feed__post-id" @tap.stop="openAuthor(item)">
+              <text class="v2-feed__author">{{ item.author?.handle || '校园同学' }}</text>
+              <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-feed__verified" />
+              <text class="v2-feed__post-time">· {{ relativeTimeOf(item.createdAt) }}</text>
+            </view>
+            <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><text>···</text></view>
+          </view>
+          <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
+          <text class="v2-feed__post-body">{{ bodyOf(item) }}</text>
+          <!-- 图片：Threads 布局——1 图大卡 / 2 图双列 / 4 图 2×2 / 其余 3 列（第 5 张起 +N 蒙层） -->
+          <view v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
+            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+          </view>
+          <view v-else-if="coverUrlsOf(item).length === 2" class="v2-feed__grid v2-feed__grid--two">
+            <image v-for="(url, i) in coverUrlsOf(item)" :key="i" class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+          </view>
+          <view v-else-if="coverUrlsOf(item).length === 4" class="v2-feed__grid v2-feed__grid--quad">
+            <image v-for="(url, i) in coverUrlsOf(item)" :key="i" class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+          </view>
+          <view v-else-if="coverUrlsOf(item).length > 4" class="v2-feed__grid v2-feed__grid--trio">
+            <view v-for="(url, i) in coverUrlsOf(item).slice(0, 3)" :key="i" class="v2-feed__grid-cell">
+              <image class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+              <view v-if="i === 2 && coverUrlsOf(item).length > 3" class="v2-feed__grid-more">
+                <text>+{{ coverUrlsOf(item).length - 3 }}</text>
+              </view>
+            </view>
+          </view>
+          <!-- 操作行：Threads 式图标 + 数字，点赞带弹跳动画 -->
+          <view class="v2-feed__post-actions">
+            <view class="v2-feed__act feige-press" @tap.stop="toggleLike(item)" @longpress.stop="openReactionPanel(item)">
+              <view class="feige-i v2-feed__act-icon" :class="[likedOf(item) ? 'feige-i-heart-red' : 'feige-i-heart-gray', { 'v2-feed__act-icon--pop': likedOf(item) }]" />
+              <text v-if="(item.stats?.reactionCount ?? 0) > 0" class="v2-feed__act-count" :class="{ 'v2-feed__act-count--liked': likedOf(item) }">{{ item.stats?.reactionCount }}</text>
+            </view>
+            <view class="v2-feed__act feige-press" @tap.stop="openDetail(item.id)">
+              <view class="feige-i feige-i-comment-gray v2-feed__act-icon" />
+              <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-feed__act-count">{{ item.stats?.commentCount }}</text>
+            </view>
+            <button class="v2-feed__act v2-feed__share-btn" open-type="share">
+              <view class="feige-i feige-i-share-gray v2-feed__act-icon" />
+            </button>
+          </view>
+        </view>
       </view>
-      <view v-if="loadingMore" class="v2-feed__more">正在加载更多…</view><view v-else-if="moreError" class="v2-feed__more v2-feed__more--error" @tap="loadMore">{{ moreError }} · 点击重试</view><view v-else-if="!exhausted" class="v2-feed__more" @tap="loadMore">加载更多</view><view v-else class="v2-feed__more v2-feed__more--end">你已经看到最新了</view>
+      <view v-if="loadingMore" class="feige-more">正在加载更多…</view><view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view><view v-else-if="!exhausted" class="feige-more" @tap="loadMore">加载更多</view><view v-else class="feige-more feige-more--end">你已经看到最新了</view>
+    </view>
+
+    <!-- 表态面板（论坛 B7 复用详情页组件）：长按点赞键弹出，五档语义化回应 -->
+    <ReactionPanel
+      :visible="reactionTarget !== null"
+      :active-kinds="reactionActiveKinds"
+      @pick="pickReaction"
+      @close="closeReactionPanel"
+    />
+
+    <!-- 宽屏（≥900px）Threads 式右侧面板：搜索 + 校园服务（fixed 贴右，窄屏隐藏） -->
+    <view class="v2-feed__aside">
+      <view class="v2-feed__aside-search" @tap="openSearch">
+        <view class="feige-i feige-i-search-gray v2-feed__aside-search-icon" />
+        <text>搜索</text>
+      </view>
+      <view class="v2-feed__aside-panel">
+        <text class="v2-feed__aside-title">校园服务</text>
+        <view class="v2-feed__aside-item" @tap="openErrand">
+          <view class="v2-feed__aside-ico"><view class="feige-i feige-i-bolt-indigo v2-feed__aside-glyph" /></view>
+          <text>校园跑腿</text>
+        </view>
+        <view class="v2-feed__aside-item" @tap="openSecondhand">
+          <view class="v2-feed__aside-ico"><view class="feige-i feige-i-tag-indigo v2-feed__aside-glyph" /></view>
+          <text>二手好物</text>
+        </view>
+        <view class="v2-feed__aside-item" @tap="goNotifications">
+          <view class="v2-feed__aside-ico"><view class="feige-i feige-i-bell-indigo v2-feed__aside-glyph" /></view>
+          <text>通知中心</text>
+        </view>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
- * V2 首页瀑布流。
+ * V2 首页瀑布流（Threads 式排版：无边框流式帖子 + 图标操作行 + 相对时间）。
  * 互动口径（契约事实）：Content/FeedItem 不携带本人表态状态与表态 ID，
  * 点赞只能乐观更新 + 失败回滚；react 成功返回的 Reaction.id 存在本页会话内，
  * 用于本页会话内的取消赞（removeReaction）。重新进入页面后"已赞"状态以服务端为准（当前无法查询）。
  * 匿名/脱敏作者的 authorId 是稳定别名 ID，不代表真实用户，不提供用户主页跳转。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
-import { feedPager, getMediaDownloadUrl, react, removeReaction, type Content } from '../../services/api/content'
+import { deleteContent, feedPager, getMediaDownloadUrl, react, removeReaction, reportContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
-import { errorTextOf, formatDateTime, STUDENT_VERIFY_GUIDE_TEXT, type PagePhase } from '../shared/page-utils'
+import { me } from '../../services/api/identity'
+import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import ReactionPanel from '../shared/ReactionPanel.vue'
+import { REACTIONS, reactionKey, type ReactionKind } from '../shared/reactions'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 const TABS = [{ key: 'RECOMMEND', label: '为你推荐' }, { key: 'FOLLOWING', label: '关注' }, { key: 'SCHOOL', label: '本校' }] as const
 type TabKey = (typeof TABS)[number]['key']
-const state = ref<PagePhase>('loading'); const errorText = ref(''); const activeTab = ref<TabKey>('RECOMMEND'); const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false); let pager: CursorPager<Content> | null = null; let loadGeneration = 0
-// 会话内已赞表：contentId → react 返回的 Reaction.id；跨页面/重进后以服务端为准
-const likedReactionIds = new Map<string, string>()
+const state = ref<PagePhase>('loading'); const errorText = ref(''); const errorKind = ref<PageErrorKind>('error'); const activeTab = ref<TabKey>('RECOMMEND'); const items = ref<Content[]>([]); const loadingMore = ref(false); const moreError = ref(''); const exhausted = ref(false); let pager: CursorPager<Content> | null = null; let loadGeneration = 0
+// 会话内反应表：`${contentId}:${kind}` → react 返回的 Reaction.id（LIKE 与四档语义回应同表）；
+// 契约无"我是否表态过"读端点，跨页面/重进后以服务端为准
+const reactionIds = ref<Record<string, string>>({})
 const likeSubmittingIds = new Set<string>()
 const coverUrls = ref<Record<string, string>>({}); let coverGeneration = 0
+const selfUserId = ref('')
+
+/** 长按卡片管理菜单：不感兴趣（本地隐藏）/ 举报；自己的帖子提供删除。 */
+async function openCardMenu(item: Content): Promise<void> {
+  const isOwn = Boolean(selfUserId.value) && !item.author?.anonymous && item.author?.authorId === selfUserId.value
+  try {
+    const picked = await Taro.showActionSheet({
+      itemList: isOwn ? ['不感兴趣', '删除这条帖子'] : ['不感兴趣', '举报这条内容'],
+    })
+    if (picked.tapIndex === 0) {
+      items.value = items.value.filter((entry) => entry.id !== item.id)
+      Taro.showToast({ title: '已从当前列表隐藏', icon: 'none' })
+      return
+    }
+    if (isOwn && picked.tapIndex === 1) {
+      const confirmed = await Taro.showModal({ title: '删除帖子', content: '删除后不可恢复，确定删除这条内容吗？' })
+      if (!confirmed.confirm) return
+      try {
+        await deleteContent(item.id)
+        items.value = items.value.filter((entry) => entry.id !== item.id)
+        Taro.showToast({ title: '已删除', icon: 'none' })
+      } catch (cause) {
+        Taro.showToast({ title: errorTextOf(cause, '删除失败'), icon: 'none' })
+      }
+      return
+    }
+    if (!isOwn && picked.tapIndex === 1) {
+      const confirmed = await Taro.showModal({ title: '举报内容', content: '确定举报这条内容吗？' })
+      if (!confirmed.confirm) return
+      try {
+        await reportContent(item.id, { reason: 'OTHER' })
+        Taro.showToast({ title: '举报已提交', icon: 'none' })
+      } catch (cause) {
+        Taro.showToast({ title: errorTextOf(cause, '举报提交失败'), icon: 'none' })
+      }
+    }
+  } catch {
+    // 用户取消 ActionSheet：不是失败
+  }
+}
+
 function bodyOf(item: Content): string { return item.accessGranted === false ? STUDENT_VERIFY_GUIDE_TEXT : item.excerpt || item.body || '' }
+
+/** Threads 式相对时间：刚刚 / n 分钟 / n 小时 / n 天 / 具体日期。 */
+function relativeTimeOf(iso: string | undefined): string {
+  if (!iso) return ''
+  const then = Date.parse(iso)
+  if (!Number.isFinite(then)) return ''
+  const diff = Date.now() - then
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时`
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天`
+  const date = new Date(then)
+  const now = new Date()
+  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1} 月 ${date.getDate()} 日`
+  return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`
+}
+
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
 function canOpenAuthor(item: Content): boolean { return Boolean(item.author && !item.author.anonymous && !item.author.masked && item.author.authorId) }
 function openAuthor(item: Content): void { if (!canOpenAuthor(item)) return; Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${item.author?.authorId ?? ''}` }) }
-function likedOf(item: Content): boolean { return likedReactionIds.has(item.id) }
 function applyStats(id: string, patch: { reactionCount?: number }): void { const target = items.value.find((item) => item.id === id); if (!target) return; target.stats = { ...(target.stats ?? {}), ...patch } }
 /** 卡片首图：mediaIds[0] 换短时效下载链接；失败不渲染首图，不打断信息流。 */
 function coverUrlOf(item: Content): string { const mediaId = item.mediaIds?.[0]; return mediaId ? (coverUrls.value[mediaId] ?? '') : '' }
-async function resolveCovers(list: Content[]): Promise<void> { const generation = ++coverGeneration; await Promise.all(list.map(async (item) => { const mediaId = item.mediaIds?.[0]; if (!mediaId || coverUrls.value[mediaId]) return; try { const download = await getMediaDownloadUrl(mediaId); if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url } } catch { /* 封面拉取失败：卡片只渲染文字 */ } })) }
+/** 全部媒体 URL（多图网格用）：取不到的返回空串由模板过滤。 */
+function coverUrlsOf(item: Content): string[] {
+  return (item.mediaIds ?? []).map((mediaId) => coverUrls.value[mediaId] ?? '').filter((url) => url !== '')
+}
+async function resolveCovers(list: Content[]): Promise<void> {
+  const generation = ++coverGeneration
+  await Promise.all(list.map(async (item) => {
+    const ids = item.mediaIds ?? []
+    await Promise.all(ids.map(async (mediaId) => {
+      if (!mediaId || coverUrls.value[mediaId]) return
+      try {
+        const download = await getMediaDownloadUrl(mediaId)
+        if (generation === coverGeneration) coverUrls.value = { ...coverUrls.value, [mediaId]: download.url }
+      } catch { /* 拉取失败：该格渲染占位或省略 */ }
+    }))
+  }))
+}
 async function toggleLike(item: Content): Promise<void> {
   if (!item.id || likeSubmittingIds.has(item.id)) return
   likeSubmittingIds.add(item.id)
   const previousCount = item.stats?.reactionCount ?? 0
-  const reactionId = likedReactionIds.get(item.id)
+  const likeKey = reactionKey(item.id, 'LIKE')
+  const reactionId = reactionIds.value[likeKey]
   applyStats(item.id, { reactionCount: reactionId ? Math.max(0, previousCount - 1) : previousCount + 1 })
   try {
     if (reactionId) {
       await removeReaction(reactionId)
-      likedReactionIds.delete(item.id)
+      const next = { ...reactionIds.value }
+      delete next[likeKey]
+      reactionIds.value = next
     } else {
       const reaction = await react({ targetType: 'CONTENT', targetId: item.id, kind: 'LIKE' })
-      likedReactionIds.set(item.id, reaction.id)
+      reactionIds.value = { ...reactionIds.value, [likeKey]: reaction.id }
     }
   } catch (cause) {
     applyStats(item.id, { reactionCount: previousCount })
@@ -88,13 +273,57 @@ async function toggleLike(item: Content): Promise<void> {
     likeSubmittingIds.delete(item.id)
   }
 }
+
+// ---------- 表态面板（论坛 B7）：长按点赞键弹出，五档语义化回应；与详情页同一组件 ----------
+const reactionTarget = ref<Content | null>(null)
+const likedOf = (item: Content): boolean => Boolean(reactionIds.value[reactionKey(item.id, 'LIKE')])
+
+function openReactionPanel(item: Content): void {
+  reactionTarget.value = item
+}
+
+function closeReactionPanel(): void {
+  reactionTarget.value = null
+}
+
+const reactionActiveKinds = computed(() => {
+  const targetId = reactionTarget.value?.id ?? ''
+  return Object.fromEntries(REACTIONS.map((r) => [r.kind, Boolean(reactionIds.value[reactionKey(targetId, r.kind)])])) as Record<ReactionKind, boolean>
+})
+
+async function pickReaction(kind: ReactionKind): Promise<void> {
+  const item = reactionTarget.value
+  if (!item || !item.id || likeSubmittingIds.has(item.id)) return
+  likeSubmittingIds.add(item.id)
+  const key = reactionKey(item.id, kind)
+  const reactionId = reactionIds.value[key]
+  const previousCount = item.stats?.reactionCount ?? 0
+  applyStats(item.id, { reactionCount: reactionId ? Math.max(0, previousCount - 1) : previousCount + 1 })
+  try {
+    if (reactionId) {
+      await removeReaction(reactionId)
+      const next = { ...reactionIds.value }
+      delete next[key]
+      reactionIds.value = next
+    } else {
+      const reaction = await react({ targetType: 'CONTENT', targetId: item.id, kind })
+      reactionIds.value = { ...reactionIds.value, [key]: reaction.id }
+    }
+    reactionTarget.value = null
+  } catch (cause) {
+    applyStats(item.id, { reactionCount: previousCount })
+    Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
+  } finally {
+    likeSubmittingIds.delete(item.id)
+  }
+}
 function openSearch(): void { Taro.navigateTo({ url: '/v2/pages/search/index' }) }
+function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages/notifications/index' }) }
 function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
 function openErrand(): void { Taro.navigateTo({ url: '/v2/pages-trade/errand-order/index' }) }
 function openSecondhand(): void { Taro.navigateTo({ url: '/v2/pages-trade/secondhand-order/index' }) }
 function openSchool(): void { Taro.navigateTo({ url: '/v2/pages/school-switch/index' }) }
-// 微信分享（论坛审查 Phase 2）：此前"↗ 分享"是死文案、全端无 onShareAppMessage；
-// 卡片改为 open-type=share 按钮，落地页是信息流本页
+// 微信分享（论坛审查 Phase 2）：卡片改为 open-type=share 按钮，落地页是信息流本页
 useShareAppMessage(() => ({ title: '校园圈子', path: '/v2/pages/feed/index' }))
 /**
  * 首屏/切 Tab 加载。`silent` 供 useDidShow 静默刷新：不翻整页 loading、失败保留旧列表，
@@ -120,7 +349,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
   } catch (cause) {
     if (generation !== loadGeneration) return
     if (!silent) {
-      errorText.value = errorTextOf(cause, '内容加载失败')
+      const info = describePageError(cause, '内容加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -165,12 +396,176 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, activeTab, items, loadingMore, moreError, exhausted, likedReactionIds, coverUrls, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, canOpenAuthor, openAuthor, openDetail, toggleLike })
+defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openReactionPanel, closeReactionPanel, pickReaction })
 
-onMounted(() => void load())
+onMounted(() => {
+  void load()
+  void (async () => {
+    try {
+      selfUserId.value = (await me()).userId
+    } catch {
+      selfUserId.value = ''
+    }
+  })()
+})
 </script>
 
 <style lang="scss">
-.v2-feed { padding: 28rpx 28rpx 56rpx; box-sizing: border-box; }
-.v2-feed__topbar { display:flex; align-items:flex-start; justify-content:space-between; padding: 22rpx 0 34rpx; }.v2-feed__eyebrow { display:block; color:var(--feige-text-tertiary); font-size:20rpx; letter-spacing:4rpx; font-weight:700; }.v2-feed__headline { display:block; margin-top:12rpx; color:var(--feige-text); font-size:38rpx; line-height:1.25; font-weight:700; letter-spacing:-1rpx; }.v2-feed__actions { display:flex; gap:12rpx; }.v2-feed__icon-button { width:68rpx; height:68rpx; display:flex; align-items:center; justify-content:center; background:var(--feige-surface); border:1rpx solid var(--feige-border); border-radius:50%; font-size:38rpx; box-shadow:var(--feige-shadow-soft); }.v2-feed__tabs { display:flex; gap:30rpx; margin-bottom:24rpx; }.v2-feed__tab { padding-bottom:14rpx; color:var(--feige-text-tertiary); font-size:27rpx; font-weight:600; border-bottom:4rpx solid transparent; }.v2-feed__tab--active { color:var(--feige-text); border-bottom-color:var(--feige-text); }.v2-feed__quick-grid { display:flex; gap:12rpx; margin-bottom:28rpx; overflow:hidden; }.v2-feed__quick-card { flex:1; min-width:0; padding:20rpx 16rpx; background:var(--feige-surface); border:1rpx solid var(--feige-border); border-radius:20rpx; }.v2-feed__quick-icon { display:block; font-size:30rpx; font-weight:700; }.v2-feed__quick-title { display:block; margin-top:18rpx; font-size:25rpx; font-weight:700; }.v2-feed__quick-hint { display:block; margin-top:6rpx; color:var(--feige-text-tertiary); font-size:19rpx; white-space:nowrap; }.v2-feed__list { display:flex; flex-direction:column; gap:12rpx; }.v2-feed__card { padding:26rpx 4rpx 24rpx; border-bottom:1rpx solid var(--feige-border); }.v2-feed__card-head { display:flex; align-items:center; gap:14rpx; }.v2-feed__avatar { width:64rpx; height:64rpx; display:flex; align-items:center; justify-content:center; border-radius:50%; background:var(--feige-surface-muted); color:var(--feige-text); font-size:25rpx; font-weight:700; }.v2-feed__author-block { flex:1; display:flex; flex-direction:column; gap:4rpx; }.v2-feed__author { font-size:25rpx; font-weight:700; }.v2-feed__author--link { color:var(--feige-text); text-decoration:underline; text-underline-offset:6rpx; }.v2-feed__meta { color:var(--feige-text-tertiary); font-size:20rpx; }.v2-feed__verified { color:var(--feige-success); font-size:26rpx; font-weight:700; }.v2-feed__cover { width:100%; height:340rpx; margin:20rpx 0 0 78rpx; border-radius:16rpx; background:var(--feige-surface-muted); }.v2-feed__title { display:block; margin:20rpx 0 8rpx 78rpx; font-size:30rpx; font-weight:700; }.v2-feed__body { display:block; margin-left:78rpx; color:var(--feige-text-secondary); font-size:27rpx; line-height:1.55; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; }.v2-feed__card-stats { display:flex; gap:26rpx; margin:20rpx 0 0 78rpx; color:var(--feige-text-tertiary); font-size:21rpx; }.v2-feed__stat-btn { padding:4rpx 0; }.v2-feed__share-btn { background:none; border:none; margin:0; line-height:inherit; font-size:inherit; color:inherit; }.v2-feed__time { margin-left:auto; }.v2-feed__phase { padding:180rpx 0; text-align:center; color:var(--feige-text-secondary); }.v2-feed__empty-title,.v2-feed__empty-copy { display:block; }.v2-feed__empty-title { color:var(--feige-text); font-size:32rpx; font-weight:700; }.v2-feed__empty-copy { margin-top:12rpx; font-size:24rpx; }.v2-feed__retry { margin:28rpx auto 0; width:220rpx; }.v2-feed__more { padding:28rpx 0; text-align:center; color:var(--feige-text-tertiary); font-size:22rpx; }.v2-feed__more--error { color:var(--feige-danger); }
+.v2-feed {
+  padding: 0 0 calc(56rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+/* ── Threads 式极简顶栏 ── */
+.v2-feed__topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 20rpx 32rpx 16rpx;
+}
+.v2-feed__logo {
+  font-size: calc(46rpx * var(--feige-font-scale, 1)); font-weight: 900; font-style: italic;
+  letter-spacing: -2rpx; color: var(--feige-text);
+}
+.v2-feed__topbar-right { display: flex; align-items: center; gap: 20rpx; }
+.v2-feed__icon-button {
+  width: 64rpx; height: 64rpx; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+}
+.v2-feed__icon { width: 34rpx; height: 34rpx; }
+.v2-feed__publish-pill {
+  padding: 14rpx 30rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-text); color: var(--feige-bg);
+  font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  text { color: var(--feige-bg); }
+}
+/* ── 极简文字 tab ── */
+.v2-feed__tabs { display: flex; gap: 36rpx; padding: 8rpx 32rpx 4rpx; }
+.v2-feed__tab { color: var(--feige-text-tertiary); font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; transition: color 120ms ease; }
+.v2-feed__tab--active { color: var(--feige-text); font-weight: 800; }
+/* ── 三板块快捷卡（保留）── */
+.v2-feed__quick-grid { display: flex; gap: 14rpx; padding: 16rpx 32rpx 24rpx; }
+.v2-feed__quick-card {
+  flex: 1; min-width: 0; padding: 22rpx 18rpx;
+  background: var(--feige-surface-muted); border-radius: 20rpx;
+}
+.v2-feed__quick-icon {
+  width: 56rpx; height: 56rpx; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--feige-bg);
+  &--green { background: var(--feige-success-bg); }
+  &--orange { background: var(--feige-warning-bg); }
+}
+.v2-feed__quick-glyph { width: 30rpx; height: 30rpx; }
+.v2-feed__quick-title { display: block; margin-top: 16rpx; font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-feed__quick-hint { display: block; margin-top: 6rpx; color: var(--feige-text-tertiary); font-size: calc(19rpx * var(--feige-font-scale, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ── Threads 式帖子流：无边框、细分隔线 ── */
+.v2-feed__list { display: flex; flex-direction: column; }
+.v2-feed__post {
+  display: flex; gap: 20rpx;
+  padding: 26rpx 32rpx 22rpx;
+  border-bottom: 1rpx solid var(--feige-border);
+}
+.v2-feed__post--first { padding-top: 16rpx; }
+.v2-feed__post-avatar-col { padding-top: 2rpx; }
+.v2-feed__post-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
+.v2-feed__post-head { display: flex; align-items: center; justify-content: space-between; }
+.v2-feed__post-id { display: flex; align-items: center; gap: 8rpx; min-width: 0; }
+.v2-feed__author {
+  color: var(--feige-text); font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.v2-feed__verified { width: 26rpx; height: 26rpx; flex-shrink: 0; }
+.v2-feed__post-time { color: var(--feige-text-tertiary); font-size: calc(24rpx * var(--feige-font-scale, 1)); white-space: nowrap; }
+.v2-feed__post-more { color: var(--feige-text-tertiary); font-size: calc(30rpx * var(--feige-font-scale, 1)); line-height: 1; padding: 0 6rpx; letter-spacing: 2rpx; }
+.v2-feed__post-title { font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.4; }
+.v2-feed__post-body {
+  color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.45;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+}
+.v2-feed__post-cover-wrap { margin-top: 4rpx; }
+.v2-feed__post-cover {
+  width: 100%; height: 420rpx;
+  border-radius: 20rpx;
+  background: var(--feige-surface-muted);
+  display: block;
+}
+/* ── 多图网格（Threads 规则）── */
+/* ── 操作行 ── */
+.v2-feed__post-actions { display: flex; align-items: center; gap: 48rpx; margin-top: 8rpx; }
+.v2-feed__act {
+  display: inline-flex; align-items: center; gap: 10rpx;
+  margin: 0; padding: 0; background: none; border: none; line-height: 1;
+  color: var(--feige-text-tertiary);
+}
+.v2-feed__grid { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 4rpx; }
+.v2-feed__grid--two .v2-feed__grid-img,
+.v2-feed__grid--trio .v2-feed__grid-cell { width: calc(50% - 4rpx); }
+.v2-feed__grid--two .v2-feed__grid-img { height: 340rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
+.v2-feed__grid--quad .v2-feed__grid-img { width: calc(50% - 4rpx); height: 240rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
+.v2-feed__grid--trio .v2-feed__grid-cell { position: relative; }
+.v2-feed__grid--trio .v2-feed__grid-cell .v2-feed__grid-img { width: 100%; height: 240rpx; border-radius: 16rpx; background: var(--feige-surface-muted); display: block; }
+.v2-feed__grid-more {
+  position: absolute; inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 16rpx;
+  display: flex; align-items: center; justify-content: center;
+  text { color: #ffffff; font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+}
+/* ── 点赞弹跳动画（Threads 心形 scale 反弹）── */
+.v2-feed__act-icon { width: 36rpx; height: 36rpx; }
+.v2-feed__act-icon--pop { animation: feige-heart-pop 0.35s cubic-bezier(0.28, 1.7, 0.5, 1); }
+@keyframes feige-heart-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.45); }
+  70% { transform: scale(0.85); }
+  100% { transform: scale(1); }
+}
+.v2-feed__act-count { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-feed__act-count--liked { color: var(--feige-danger); }
+.v2-feed__share-btn { font-size: inherit; color: inherit; }
+.v2-feed__retry { margin: 8rpx auto 0; width: 240rpx; }
+.v2-feed__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+
+/* ── 宽屏 Threads 式右侧面板（窄屏隐藏）── */
+.v2-feed__aside { display: none; }
+@media screen and (min-width: 900px) {
+  .v2-feed__aside {
+    display: flex;
+    flex-direction: column;
+    gap: 24rpx;
+    position: fixed;
+    top: 40px;
+    right: 32px;
+    width: 320px;
+  }
+  .v2-feed__aside-search {
+    display: flex; align-items: center; gap: 14rpx;
+    height: 84rpx; padding: 0 32rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+    text { color: var(--feige-text-tertiary); font-size: 27rpx; }
+  }
+  .v2-feed__aside-search-icon { width: 32rpx; height: 32rpx; }
+  .v2-feed__aside-panel {
+    background: var(--feige-surface-muted);
+    border-radius: 24rpx;
+    padding: 28rpx;
+    display: flex; flex-direction: column; gap: 8rpx;
+  }
+  .v2-feed__aside-title {
+    font-size: 27rpx; font-weight: 800; color: var(--feige-text);
+    padding: 8rpx 16rpx 16rpx;
+  }
+  .v2-feed__aside-item {
+    display: flex; align-items: center; gap: 18rpx;
+    padding: 18rpx 16rpx;
+    border-radius: 16rpx;
+    &:active { background: var(--feige-border); }
+    text { font-size: 26rpx; font-weight: 600; color: var(--feige-text); }
+  }
+  .v2-feed__aside-ico {
+    width: 52rpx; height: 52rpx; border-radius: 50%;
+    background: var(--feige-bg);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .v2-feed__aside-glyph { width: 28rpx; height: 28rpx; }
+}
 </style>

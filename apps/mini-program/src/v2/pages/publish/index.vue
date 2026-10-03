@@ -1,25 +1,42 @@
 <template>
-  <view class="v2-publish">
-    <view v-if="state === 'error'" class="v2-publish__phase v2-publish__phase--error">
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <view class="v2-publish feige-page">
+    <view v-if="state === 'error'" class="feige-phase feige-phase--error">
       <text>{{ errorText }}</text>
-      <button class="v2-publish__retry" @tap="retryPublish">重试发布</button>
+      <button class="feige-button v2-publish__retry" @tap="retryPublish">重试发布</button>
       <text class="v2-publish__hint">草稿已保留，重试不会丢失内容</text>
     </view>
 
-    <view v-else-if="state === 'success'" class="v2-publish__phase v2-publish__phase--ok">
-      <text>发布成功</text>
-      <button class="v2-publish__retry" @tap="resetForAnother">再发一篇</button>
+    <view v-else-if="state === 'success'" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-check-green v2-publish__ok-glyph" /></view>
+      <text class="feige-empty__title">发布成功</text>
+      <button class="feige-button v2-publish__retry" @tap="resetForAnother">再发一篇</button>
     </view>
 
     <view v-else class="v2-publish__panel">
-      <view class="v2-publish__kinds">
-        <text
-          v-for="kind in KIND_OPTIONS"
-          :key="kind.value"
-          class="v2-publish__kind"
-          :class="{ 'v2-publish__kind--active': form.kind === kind.value }"
-          @tap="selectKind(kind.value)"
-        >{{ kind.label }}</text>
+      <!-- Threads 式顶部操作条：取消 + 类型胶囊 + "发布"实心胶囊 -->
+      <view class="v2-publish__topbar">
+        <text class="v2-publish__cancel" @tap="resetForAnother">取消</text>
+        <view class="v2-publish__kinds">
+          <text
+            v-for="kind in KIND_OPTIONS"
+            :key="kind.value"
+            class="v2-publish__kind"
+            :class="{ 'v2-publish__kind--active': form.kind === kind.value }"
+            @tap="selectKind(kind.value)"
+          >{{ kind.label }}</text>
+        </view>
+        <button
+          class="v2-publish__post-btn"
+          :disabled="state === 'submitting' || !form.body.trim()"
+          @tap="handlePublish"
+        >{{ state === 'submitting' ? '发布中…' : '发布' }}</button>
+      </view>
+
+      <!-- Threads 式作者行：头像 + 昵称 -->
+      <view class="v2-publish__who">
+        <view class="feige-avatar feige-avatar--md">{{ authorInitial }}</view>
+        <text class="v2-publish__who-name">{{ nickname || '校园同学' }}{{ form.anonymous ? '（匿名）' : '' }}</text>
       </view>
 
       <!--
@@ -28,7 +45,7 @@
         选图 → 逐张 /media 三步直传拿真实 mediaId，提交时随 createContent 请求体带上；
         失败可重试/移除，绝不伪造 mediaId。
       -->
-      <view class="v2-publish__media">
+      <view v-if="canAttachMedia" class="v2-publish__media">
         <view v-for="item in mediaItems" :key="item.key" class="v2-publish__media-item">
           <text class="v2-publish__media-name">{{ fileName(item.filePath) }}</text>
           <text :class="item.status === 'failed' ? 'v2-publish__error' : 'v2-publish__hint'">
@@ -47,15 +64,10 @@
             >移除</text>
           </view>
         </view>
-        <button
-          v-if="mediaItems.length < MAX_MEDIA_COUNT"
-          class="v2-publish__option-btn"
-          :disabled="mediaUploading"
-          @tap="choosePublishImages"
-        >添加图片（{{ mediaItems.length }}/{{ MAX_MEDIA_COUNT }}）</button>
       </view>
 
       <input
+        v-if="form.kind !== 'POST'"
         v-model="form.title"
         :maxlength="120"
         class="v2-publish__input"
@@ -64,27 +76,38 @@
       <textarea
         v-model="form.body"
         class="v2-publish__textarea"
-        placeholder="正文（必填）"
+        placeholder="分享点什么…"
         :maxlength="5000"
+        :focus="false"
       />
 
-      <view class="v2-publish__row" @tap="form.anonymous = !form.anonymous">
-        <text>{{ form.anonymous ? '☑' : '☐' }} 匿名发布</text>
+      <view class="v2-publish__toolbar">
+        <view
+          v-if="canAttachMedia && mediaItems.length < MAX_MEDIA_COUNT"
+          class="v2-publish__tool feige-press"
+          :class="{ 'v2-publish__tool--disabled': mediaUploading }"
+          @tap="choosePublishImages"
+        >
+          <view class="feige-i feige-i-image-gray v2-publish__tool-icon" />
+          <text class="v2-publish__tool-label">{{ mediaItems.length }}/{{ MAX_MEDIA_COUNT }}</text>
+        </view>
+        <view class="v2-publish__tool feige-press" @tap="form.anonymous = !form.anonymous">
+          <view class="v2-publish__checkbox" :class="{ 'v2-publish__checkbox--on': form.anonymous }">
+            <view v-if="form.anonymous" class="feige-i feige-i-check-white v2-publish__checkbox-icon" />
+          </view>
+          <text class="v2-publish__tool-label">匿名发布</text>
+        </view>
       </view>
 
       <text v-if="draftRestored" class="v2-publish__hint">已恢复上次未发布的草稿</text>
       <text v-if="validationText" class="v2-publish__error">{{ validationText }}</text>
-
-      <button
-        class="v2-publish__primary"
-        :disabled="state === 'submitting' || !form.body.trim()"
-        @tap="handlePublish"
-      >{{ state === 'submitting' ? '发布中…' : '发布' }}</button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：发帖。
  * 草稿策略：表单每次变更即落 Taro storage（key 固定），发布成功才清除；
@@ -103,6 +126,27 @@ import type { Content } from '../../services/api/content'
 import { uploadMediaFile } from '../../services/api/media'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf, type PagePhase } from '../shared/page-utils'
+import { me } from '../../services/api/identity'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
+
+const nickname = ref('')
+const authorInitial = computed(() => (nickname.value || '同').slice(0, 1).toUpperCase())
+
+onMounted(() => {
+  restoreDraft()
+  // 五态映射：草稿为空 → empty（待填写）；有草稿 → loading（就绪待发布）
+  state.value = form.value.body.trim().length > 0 ? 'loading' : 'empty'
+  void (async () => {
+    try {
+      nickname.value = (await me()).nickname
+    } catch {
+      nickname.value = ''
+    }
+  })()
+})
 
 type ContentKind = components['schemas']['ContentKind']
 type ContentCreateInput = components['schemas']['ContentCreateRequest']
@@ -126,9 +170,9 @@ type PublishMediaItem = {
 
 const KIND_OPTIONS: { value: ContentKind; label: string }[] = [
   { value: 'POST', label: '帖子' },
-  // 提问/图片独立类型未在后端落地（ContentType 无 QUESTION/PHOTO，选了必 400——论坛 P1-17
-  // 对账发现）：发布器只呈现服务端真实支持的类型。图片作为 POST 的附件（supportsMedia=true），
-  // 入口保留在下方"添加图片"。"提问"等后端新增类型落地后再放开。
+  { value: 'QUESTION', label: '提问' },
+  { value: 'PHOTO', label: '图片' },
+  // 论坛 P1-17 拍板落地：QUESTION/PHOTO 已在 ContentType 扩列（同 POST 的审核/媒体口径）。
 ]
 
 const state = ref<PagePhase>('loading')
@@ -145,6 +189,11 @@ const form = ref<{ kind: ContentKind; title: string; body: string; anonymous: bo
 const mediaItems = ref<PublishMediaItem[]>([])
 let mediaKeySeq = 0
 
+function canAttachMediaForKind(kind: ContentKind): boolean {
+  return kind === 'POST' || kind === 'QUESTION' || kind === 'PHOTO'
+}
+
+const canAttachMedia = computed(() => canAttachMediaForKind(form.value.kind))
 const mediaUploading = computed(() => mediaItems.value.some((item) => item.status === 'uploading'))
 
 function fileName(path: string): string {
@@ -160,8 +209,8 @@ watch(form, () => {
 function selectKind(kind: ContentKind): void {
   if (form.value.kind === kind) return
   form.value.kind = kind
-  // 目前只有 POST 一种可选（切换逻辑保留：后端落地新类型后直接加 KIND_OPTIONS 即可）
-  mediaItems.value = []
+  // 媒体仅随支持媒体的类型提交：切换到不支持媒体的类型时放弃未发布附件，避免静默带入
+  if (!canAttachMediaForKind(kind)) mediaItems.value = []
 }
 
 function restoreDraft(): void {
@@ -242,8 +291,10 @@ function removeMediaItem(key: string): void {
 
 function validate(): string {
   if (!form.value.body.trim()) return '正文不能为空'
-  if (mediaUploading.value) return '图片上传中，请稍候再发布'
-  if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
+  if (canAttachMedia.value) {
+    if (mediaUploading.value) return '图片上传中，请稍候再发布'
+    if (mediaItems.value.some((item) => item.status === 'failed')) return '有图片未上传成功，请重试或移除后再发布'
+  }
   return ''
 }
 
@@ -266,7 +317,7 @@ async function handlePublish(): Promise<void> {
     const mediaIds = mediaItems.value
       .filter((item) => item.status === 'done' && item.mediaId)
       .map((item) => item.mediaId as string)
-    if (mediaIds.length > 0) payload.mediaIds = mediaIds
+    if (canAttachMedia.value && mediaIds.length > 0) payload.mediaIds = mediaIds
 
     // 幂等键跨重试复用（论坛 P1-21）：弱网下请求超时但服务端已落库时，"重试发布"若换新键
     // 会被当成新命令，产生重复帖子。口径：同一份载荷重试必须带同一个键（服务端按首次结果
@@ -321,61 +372,111 @@ defineExpose({
   selectKind,
   DRAFT_KEY,
 })
-
-onMounted(() => {
-  restoreDraft()
-  // 五态映射：草稿为空 → empty（待填写）；有草稿 → loading（就绪待发布）
-  state.value = form.value.body.trim().length > 0 ? 'loading' : 'empty'
-})
 </script>
 
 <style lang="scss">
 .v2-publish {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
   box-sizing: border-box;
 
-  &__phase { padding: 120rpx 0; text-align: center; color: #666; display: flex; flex-direction: column; gap: 24rpx; align-items: center;
-    &--error { color: #d03050; }
-    &--ok { color: #18a058; font-size: 32rpx; } }
+  &__ok-glyph { width: 52rpx; height: 52rpx; }
+  &__retry { margin: 8rpx auto 0; width: 260rpx; }
   &__panel { display: flex; flex-direction: column; gap: 24rpx; }
-  &__kinds { display: flex; gap: 16rpx; }
-  &__kind {
-    padding: 8rpx 28rpx; border-radius: 999rpx; background: #fff;
-    border: 2rpx solid #e5e6eb; font-size: 26rpx; color: #4e5969;
-    &--active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+  /* ── Threads 式顶部操作条 ── */
+  &__topbar { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-bottom: 24rpx; }
+  &__cancel { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary); }
+  &__post-btn {
+    margin: 0; padding: 0 40rpx; height: 64rpx; line-height: 64rpx;
+    background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.35; }
   }
-  &__media { display: flex; flex-direction: column; gap: 16rpx; }
-  &__media-item {
-    background: #fff; border: 2rpx solid #e5e6eb; border-radius: 12rpx;
-    padding: 16rpx 24rpx; display: flex; flex-direction: column; gap: 8rpx;
-  }
-  &__media-name { font-size: 26rpx; color: #1f2329; }
-  &__media-actions { display: flex; gap: 24rpx; }
-  &__media-btn { font-size: 24rpx; color: #4f46e5;
-    &--danger { color: #d03050; } }
-  &__option-btn {
-    height: 76rpx; line-height: 76rpx; background: #fff; color: #4f46e5;
-    border: 2rpx solid #4f46e5; border-radius: 12rpx; font-size: 26rpx;
-    &[disabled] { opacity: 0.5; }
+  &__who { display: flex; align-items: center; gap: 16rpx; margin-bottom: 8rpx; }
+  &__who-name { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__textarea {
+    width: 100%; min-height: 420rpx; padding: 8rpx 0;
+    background: transparent; border: 0;
+    font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55; box-sizing: border-box;
   }
   &__input {
-    height: 84rpx; padding: 0 24rpx; background: #fff;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 30rpx; box-sizing: border-box;
+    height: 88rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: calc(29rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
+  }
+  /* ── Threads 式底部工具行 ── */
+  &__toolbar {
+    display: flex; align-items: center; gap: 40rpx;
+    padding: 20rpx 8rpx 0;
+    border-top: 1rpx solid var(--feige-border);
+  }
+  &__tool { display: inline-flex; align-items: center; gap: 12rpx; }
+  &__tool--disabled { opacity: 0.45; }
+  &__tool-icon { width: 40rpx; height: 40rpx; }
+  &__tool-label { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+
+  &__kinds {
+    display: flex; gap: 6rpx; padding: 6rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-full);
+  }
+  &__kind {
+    flex: 1; text-align: center; padding: 14rpx 0; border-radius: var(--feige-radius-full);
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
+  }
+  &__media { display: flex; flex-direction: column; gap: 14rpx; }
+  &__media-item {
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-md); box-shadow: var(--feige-shadow-soft);
+    padding: 20rpx 26rpx; display: flex; flex-direction: column; gap: 10rpx;
+  }
+  &__media-name { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 600; word-break: break-all; }
+  &__media-actions { display: flex; gap: 26rpx; }
+  &__media-btn { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-primary); font-weight: 600;
+    &--danger { color: var(--feige-danger); } }
+  &__option-btn {
+    height: 80rpx; line-height: 80rpx; background: var(--feige-primary-soft); color: var(--feige-primary);
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
+  }
+  &__input {
+    height: 88rpx; padding: 0 28rpx;
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); box-sizing: border-box;
+    color: var(--feige-text);
   }
   &__textarea {
-    width: 100%; height: 360rpx; padding: 24rpx; background: #fff;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 30rpx; box-sizing: border-box;
+    width: 100%; height: 380rpx; padding: 26rpx 28rpx;
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); box-sizing: border-box;
+    color: var(--feige-text); line-height: 1.65;
   }
-  &__row { font-size: 26rpx; color: #4f46e5; }
-  &__hint { font-size: 24rpx; color: #8f959e; }
-  &__error { font-size: 26rpx; color: #d03050; }
+  &__row {
+    display: flex; align-items: center; gap: 14rpx;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text);
+  }
+  &__checkbox {
+    width: 40rpx; height: 40rpx; border-radius: 12rpx;
+    border: 2rpx solid var(--feige-border-strong); background: var(--feige-surface);
+    display: flex; align-items: center; justify-content: center;
+    &--on { background: var(--feige-primary-grad); border-color: transparent; }
+  }
+  &__checkbox-icon { width: 24rpx; height: 24rpx; }
+  &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
   &__primary {
-    height: 88rpx; line-height: 88rpx; background: #4f46e5; color: #fff;
-    border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    height: 92rpx; line-height: 92rpx; background: var(--feige-primary-grad); color: #fff;
+    border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;
+    box-shadow: var(--feige-shadow-primary);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
-  &__retry { margin: 0 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
 }
 </style>

@@ -1,13 +1,15 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-dm-list">
-    <view v-if="state === 'loading'" class="v2-dm-list__phase">加载中…</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-dm-list__phase v2-dm-list__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-dm-list__retry" @tap="load">重试</button>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
+
+    <view v-else-if="state === 'empty'" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-dm-list__empty-glyph" /></view>
+      <text class="feige-empty__title">暂无私信会话</text>
+      <text class="feige-empty__copy">从内容详情或同学主页都可以发起私信。</text>
     </view>
-
-    <view v-else-if="state === 'empty'" class="v2-dm-list__phase">暂无私信会话</view>
 
     <view v-else class="v2-dm-list__content">
       <view class="v2-dm-list__header">
@@ -24,7 +26,7 @@
         class="v2-dm-list__item"
         @tap="openChat(conversation.id)"
       >
-        <view class="v2-dm-list__avatar">
+        <view class="feige-avatar feige-avatar--lg">
           <text>{{ initialOf(conversation) }}</text>
         </view>
         <view class="v2-dm-list__main">
@@ -36,7 +38,7 @@
             <text class="v2-dm-list__preview">
               {{ conversation.blocked ? '会话已屏蔽' : conversation.lastMessagePreview || '（无消息内容）' }}
             </text>
-            <view v-if="conversation.unreadCount > 0" class="v2-dm-list__unread">
+            <view v-if="conversation.unreadCount > 0" class="feige-badge">
               <text>{{ unreadLabel(conversation.unreadCount) }}</text>
             </view>
           </view>
@@ -45,14 +47,16 @@
 
       </view>
 
-      <view v-if="loadingMore" class="v2-dm-list__more">加载中…</view>
-      <view v-else-if="moreError" class="v2-dm-list__more v2-dm-list__more--error">{{ moreError }}</view>
-      <view v-else-if="hasMore" class="v2-dm-list__more" @tap="loadMore">加载更多</view>
+      <view v-if="loadingMore" class="feige-more">加载中…</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error">{{ moreError }}</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：私信会话列表（/api/v2/dm/conversations）。
  * 只读列表 + 进入既有会话详情页；会话的"对方后来收紧私信策略"由后端在 open/send 强制，
@@ -63,10 +67,16 @@ import { onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro'
 import { listDmConversationsPager } from '../../services/api/content'
 import type { DmConversation } from '../../services/api/content'
-import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const moreError = ref('')
 const loadingMore = ref(false)
 const hasMore = ref(false)
@@ -103,7 +113,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     state.value = conversations.value.length === 0 ? 'empty' : 'success'
   } catch (cause) {
     if (!silent) {
-      errorText.value = errorTextOf(cause, '会话加载失败')
+      const info = describePageError(cause, '会话加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
@@ -162,82 +174,62 @@ usePullDownRefresh(() => {
 <style lang="scss">
 .v2-dm-list {
   min-height: 100vh;
-  background: var(--feige-bg, #fff);
-  color: var(--feige-text, #0a0a0a);
+  background: var(--feige-bg);
+  color: var(--feige-text);
 
-  &__phase {
-    padding: 160rpx 40rpx;
-    text-align: center;
-    color: var(--feige-text-secondary, #6f6f76);
-    font-size: 28rpx;
-    &--error { color: #d92d4b; }
-  }
-  &__content { padding: 28rpx 24rpx 48rpx; }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__content { padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom)); }
   &__header {
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
     gap: 20rpx;
-    padding: 20rpx 8rpx 32rpx;
+    padding: 20rpx 4rpx 30rpx;
   }
   &__eyebrow {
     display: block;
-    color: var(--feige-text-tertiary, #8f8f96);
-    font-size: 20rpx;
-    font-weight: 700;
+    color: var(--feige-primary-lighter);
+    font-size: calc(20rpx * var(--feige-font-scale, 1));
+    font-weight: 800;
     letter-spacing: 3rpx;
   }
   &__title {
     display: block;
     margin-top: 8rpx;
-    color: var(--feige-text, #0a0a0a);
-    font-size: 56rpx;
-    line-height: 1.05;
+    color: var(--feige-text);
+    font-size: calc(48rpx * var(--feige-font-scale, 1));
+    line-height: 1.1;
     font-weight: 700;
-    letter-spacing: -1rpx;
+    letter-spacing: -0.5rpx;
   }
   &__hint {
     max-width: 230rpx;
-    color: var(--feige-text-tertiary, #8f8f96);
-    font-size: 22rpx;
+    color: var(--feige-text-tertiary);
+    font-size: calc(22rpx * var(--feige-font-scale, 1));
     line-height: 1.45;
     text-align: right;
   }
   &__list {
     overflow: hidden;
-    background: var(--feige-surface, #fff);
-    border: 1rpx solid var(--feige-border, #e9e9ed);
-    border-radius: 28rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
   }
   &__item {
     display: flex;
     gap: 20rpx;
-    padding: 28rpx 24rpx;
-    border-bottom: 1rpx solid var(--feige-border, #e9e9ed);
+    padding: 26rpx 32rpx;
+    border-bottom: 1rpx solid var(--feige-border);
     transition: background-color 160ms ease;
     &:last-child { border-bottom: 0; }
-    &:active { background: var(--feige-bg-muted, #f6f6f7); }
-  }
-  &__avatar {
-    width: 88rpx;
-    height: 88rpx;
-    border-radius: 50%;
-    background: var(--feige-text, #0a0a0a);
-    color: var(--feige-surface, #fff);
-    font-size: 30rpx;
-    font-weight: 700;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
+    &:active { background: var(--feige-surface-muted); }
   }
   &__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10rpx; }
   &__row { display: flex; align-items: center; gap: 16rpx; min-width: 0; }
-  &__peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 30rpx; color: var(--feige-text, #0a0a0a); font-weight: 700; }
-  &__time { margin-left: auto; flex-shrink: 0; font-size: 22rpx; color: var(--feige-text-tertiary, #8f8f96); }
-  &__preview { flex: 1; min-width: 0; font-size: 26rpx; color: var(--feige-text-secondary, #6f6f76); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  &__unread { min-width: 32rpx; background: var(--feige-accent, #0a0a0a); color: var(--feige-accent-contrast, #fff); font-size: 20rpx; line-height: 32rpx; text-align: center; border-radius: 20rpx; padding: 0 8rpx; flex-shrink: 0; }
-  &__more { text-align: center; color: var(--feige-text-secondary, #6f6f76); font-size: 24rpx; padding: 28rpx 0; }
-  &__more--error { color: #d92d4b; }
+  &__peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(29rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }
+  &__time { margin-left: auto; flex-shrink: 0; font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__preview { flex: 1; min-width: 0; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 </style>

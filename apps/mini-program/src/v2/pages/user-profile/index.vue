@@ -1,57 +1,64 @@
 <template>
-  <view class="v2-user">
-    <view v-if="state === 'loading'" class="v2-user__phase">加载中…</view>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
+  <view class="v2-user feige-page">
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-user__phase v2-user__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-user__retry" @tap="load">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-user__body">
-      <!-- 作者信息：契约没有公开用户资料端点，只能从内容项的作者快照取；
-           取不到的字段如实显示"——"，绝不伪造 -->
-      <view class="v2-user__card v2-user__header">
-        <view class="v2-user__avatar"><text>{{ avatarInitial }}</text></view>
-        <view class="v2-user__who">
-          <text class="v2-user__handle">{{ authorHandle }}</text>
-          <view class="v2-user__tags">
-            <text class="v2-user__tag">{{ verificationLabel }}</text>
-            <text v-if="isSelf" class="v2-user__tag">这是你的主页</text>
+      <!-- Threads 式个人主页：大头像 + 粗昵称 + 认证标 + 操作按钮行 + 帖子流 -->
+      <view class="v2-user__header">
+        <view class="v2-user__avatar-row">
+          <view class="feige-avatar v2-user__big-avatar"><text>{{ avatarInitial }}</text></view>
+          <view class="v2-user__actions">
+            <template v-if="!isSelf">
+              <button
+                class="v2-user__follow-btn"
+                :class="{ 'v2-user__follow-btn--on': following }"
+                :disabled="followSubmitting"
+                @tap="toggleFollow"
+              >{{ following ? '已关注' : '关注' }}</button>
+              <button class="v2-user__dm-btn" :disabled="dmSubmitting" @tap="startDm">私信</button>
+            </template>
+            <view v-else class="v2-user__self-hint"><text>这是你的主页</text></view>
           </view>
         </view>
-        <template v-if="!isSelf">
-          <button
-            class="v2-user__pill"
-            :class="{ 'v2-user__pill--on': following }"
-            :disabled="followSubmitting"
-            @tap="toggleFollow"
-          >{{ following ? '已关注' : '关注' }}</button>
-          <button class="v2-user__pill v2-user__pill--plain" :disabled="dmSubmitting" @tap="startDm">私信</button>
-        </template>
+        <view class="v2-user__who">
+          <view class="v2-user__name-row">
+            <text class="v2-user__handle">{{ authorHandle }}</text>
+            <view v-if="authorSnapshot?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-user__verified" />
+          </view>
+          <text class="v2-user__meta">{{ verificationLabel }}{{ itemTotalText }}</text>
+        </view>
       </view>
 
-      <view v-if="items.length === 0" class="v2-user__card v2-user__empty">TA 还没有发布过内容</view>
+      <view v-if="items.length === 0" class="v2-user__empty">TA 还没有发布过内容</view>
       <view v-else class="v2-user__list">
-        <view v-for="item in items" :key="item.id" class="v2-user__card v2-user__item" @tap="openDetail(item.id)">
+        <view v-for="item in items" :key="item.id" class="v2-user__item" @tap="openDetail(item.id)">
+          <view class="v2-user__item-head">
+            <text class="v2-user__item-author">{{ item.author?.handle ?? '校园同学' }}</text>
+            <text class="v2-user__item-time">{{ item.boardName || '校园广场' }} · {{ formatDateTime(item.createdAt) }}</text>
+          </view>
           <text v-if="item.title" class="v2-user__item-title">{{ item.title }}</text>
           <text class="v2-user__item-body">{{ bodyOf(item) }}</text>
-          <view class="v2-user__item-meta">
-            <text>{{ item.boardName || '校园广场' }}</text>
-            <text>赞 {{ item.stats?.reactionCount ?? 0 }} · 评 {{ item.stats?.commentCount ?? 0 }}</text>
-            <text class="v2-user__item-time">{{ formatDateTime(item.createdAt) }}</text>
+          <view class="v2-user__item-stats">
+            <text>♡ {{ item.stats?.reactionCount ?? 0 }}</text>
+            <text>💬 {{ item.stats?.commentCount ?? 0 }}</text>
           </view>
         </view>
       </view>
 
-      <view v-if="loadingMore" class="v2-user__more">正在加载更多…</view>
-      <view v-else-if="moreError" class="v2-user__more v2-user__more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="hasMore" class="v2-user__more" @tap="loadMore">加载更多</view>
-      <view v-else-if="items.length > 0" class="v2-user__more v2-user__more--end">没有更多了</view>
+      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
+      <view v-else-if="items.length > 0" class="feige-more feige-more--end">没有更多了</view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：用户主页（?userId=）。
  * 诚实口径：契约没有"公开用户资料"读端点，作者资料只能从其内容项的
@@ -66,10 +73,16 @@ import { createDmConversation, setFollow, userContentsPager } from '../../servic
 import type { Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
-import { errorTextOf, formatDateTime, STUDENT_VERIFY_GUIDE_TEXT, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const items = ref<Content[]>([])
 const loadingMore = ref(false)
 const moreError = ref('')
@@ -111,6 +124,9 @@ const verificationLabel = computed(() => {
   return '未认证'
 })
 
+/** 帖子小计（Threads 主页的 "N 帖子" 行）。 */
+const itemTotalText = computed(() => (items.value.length > 0 ? ` · ${items.value.length} 帖子` : ''))
+
 function bodyOf(item: Content): string {
   if (item.accessGranted === false) return STUDENT_VERIFY_GUIDE_TEXT
   return item.excerpt || item.body || ''
@@ -143,7 +159,9 @@ async function load(): Promise<void> {
     state.value = items.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
     if (generation !== loadGeneration) return
-    errorText.value = errorTextOf(cause, '用户内容加载失败')
+    const info = describePageError(cause, '用户内容加载失败')
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -226,50 +244,60 @@ onMounted(() => {
 <style lang="scss">
 .v2-user {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 0;
   box-sizing: border-box;
 
-  &__phase {
-    padding: 120rpx 0; text-align: center; color: #666;
-    display: flex; flex-direction: column; gap: 24rpx; align-items: center;
-    &--error { color: #d03050; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__body { display: flex; flex-direction: column; }
+  /* Threads 式主页头：大头像 + 操作按钮行 */
+  &__header { padding: 32rpx 32rpx 24rpx; display: flex; flex-direction: column; gap: 18rpx; }
+  &__avatar-row { display: flex; align-items: flex-start; justify-content: space-between; }
+  &__big-avatar {
+    width: 168rpx; height: 168rpx;
+    font-size: calc(60rpx * var(--feige-font-scale, 1));
+    background: var(--feige-avatar-grad);
   }
-  &__body { display: flex; flex-direction: column; gap: 20rpx; }
-  &__card { background: #fff; border-radius: 16rpx; padding: 32rpx; }
-  &__header { display: flex; align-items: center; gap: 20rpx; }
-  &__avatar {
-    width: 96rpx; height: 96rpx; display: flex; align-items: center; justify-content: center;
-    border-radius: 50%; background: #eef0ff; color: #4f46e5; font-size: 36rpx; font-weight: 700;
+  &__actions { display: flex; gap: 14rpx; padding-top: 12rpx; }
+  &__self-hint {
+    padding: 10rpx 24rpx; border-radius: var(--feige-radius-full);
+    background: var(--feige-surface-muted);
+    text { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); font-weight: 600; }
   }
-  &__who { flex: 1; display: flex; flex-direction: column; gap: 10rpx; min-width: 0; }
-  &__handle { font-size: 32rpx; font-weight: 700; color: #1f2329; }
-  &__tags { display: flex; gap: 12rpx; flex-wrap: wrap; }
-  &__tag {
-    font-size: 20rpx; color: #4e5969; background: #f5f6fa;
-    padding: 4rpx 14rpx; border-radius: 16rpx;
+  &__who { display: flex; flex-direction: column; gap: 8rpx; }
+  &__name-row { display: flex; align-items: center; gap: 10rpx; }
+  &__handle { font-size: calc(40rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text); letter-spacing: -0.5rpx; }
+  &__verified { width: 32rpx; height: 32rpx; }
+  &__meta { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__follow-btn {
+    margin: 0; padding: 0 40rpx; height: 68rpx; line-height: 68rpx;
+    background: var(--feige-text); color: var(--feige-bg);
+    border: 0; border-radius: var(--feige-radius-full);
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
-  &__pill {
-    margin: 0; padding: 0 24rpx; height: 56rpx; line-height: 56rpx;
-    background: #4f46e5; color: #fff; font-size: 24rpx; border-radius: 28rpx;
-    &[disabled] { opacity: 0.5; }
-    &--on { background: #eef0ff; color: #4f46e5; }
-    &--plain { background: #f5f6fa; color: #4e5969; }
+  &__follow-btn--on { background: var(--feige-surface-muted); color: var(--feige-text-secondary); }
+  &__dm-btn {
+    margin: 0; padding: 0 40rpx; height: 68rpx; line-height: 68rpx;
+    background: transparent; color: var(--feige-text);
+    border: 2rpx solid var(--feige-border-strong); border-radius: var(--feige-radius-full);
+    font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 700;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
-  &__list { display: flex; flex-direction: column; gap: 20rpx; }
-  &__item { display: flex; flex-direction: column; gap: 12rpx; }
-  &__item-title { font-size: 30rpx; font-weight: 700; color: #1f2329; }
+  /* 帖子流：Threads 式分隔线列表 */
+  &__list { display: flex; flex-direction: column; border-top: 1rpx solid var(--feige-border); }
+  &__item { padding: 26rpx 32rpx; border-bottom: 1rpx solid var(--feige-border); display: flex; flex-direction: column; gap: 10rpx; }
+  &__item-head { display: flex; align-items: center; gap: 12rpx; }
+  &__item-author { font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__item-time { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
+  &__item-title { font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__item-body {
-    font-size: 27rpx; color: #4e5969; line-height: 1.55;
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
   }
-  &__item-meta { display: flex; gap: 20rpx; font-size: 22rpx; color: #8f959e; }
-  &__item-time { margin-left: auto; }
-  &__empty { text-align: center; color: #8f959e; font-size: 26rpx; }
-  &__more { padding: 24rpx 0; text-align: center; color: #8f959e; font-size: 24rpx;
-    &--error { color: #d03050; }
-    &--end { color: #c9cdd4; }
-  }
-  &__retry { margin: 0 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
+  &__item-stats { display: flex; gap: 30rpx; font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__empty { text-align: center; color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); padding: 56rpx 0; }
 }
 </style>

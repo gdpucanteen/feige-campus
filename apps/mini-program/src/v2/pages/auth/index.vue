@@ -1,11 +1,9 @@
 <template>
+  <page-meta v-if="feigeWeappRuntime" :page-style="feigeFontScaleMeta" />
   <view class="v2-auth">
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="feige-phase feige-phase--error">
-      <text>{{ errorText }}</text>
-      <button class="feige-button v2-auth__retry" :disabled="isSubmitting" @tap="loadSession">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="loadSession" />
 
     <!-- 未登录（empty）：登录/注册表单。submitting 也停在本面板（按钮已 disabled），
          不能落进已登录分支——否则登录期间会闪现一张 currentUser 为空的"已登录"空壳卡片。 -->
@@ -150,6 +148,8 @@
 </template>
 
 <script setup lang="ts">
+import { useFontScale } from '../../shared/theme'
+
 /**
  * V2 平行实现：登录 + 学生认证状态/提交入口。
  * 只依赖 v2 身份接口与 v2 client（不 import V1 页面/服务）。
@@ -164,11 +164,17 @@ import { V2ApiError, apiClient, createTaroTokenStore, type AuthTokens } from '..
 import { IDENTITY_PATHS, login, logout, me, myVerification, register, reissueVerificationEvidenceUploadUrl, submitVerification } from '../../services/api/identity'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { guessMimeType, putBytesToUploadUrl, readFileBytes } from '../../services/api/media'
-import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+
+// weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
+const feigeWeappRuntime = process.env.TARO_ENV === 'weapp'
+const { pageMetaStyle: feigeFontScaleMeta } = useFontScale()
 
 const tokenStore = createTaroTokenStore()
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const currentUser = ref<CurrentUser | null>(null)
 const verification = ref<StudentVerification | null>(null)
 
@@ -378,7 +384,15 @@ async function loadSession(): Promise<void> {
     }
     state.value = 'success'
   } catch (cause) {
-    errorText.value = errorTextOf(cause)
+    const info = describePageError(cause)
+    if (info.kind === 'auth') {
+      // 本地挂着已失效的令牌：清掉直接回登录表单，而不是停在报错页
+      tokenStore.clear()
+      state.value = 'empty'
+      return
+    }
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -509,8 +523,8 @@ onMounted(() => {
     margin-bottom: 10rpx;
   }
   &__brand-glyph { width: 60rpx; height: 60rpx; }
-  &__title { font-size: 42rpx; font-weight: 700; color: var(--feige-text); }
-  &__subtitle { font-size: 25rpx; color: var(--feige-text-tertiary); }
+  &__title { font-size: calc(42rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__subtitle { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__form-card {
     padding: 36rpx 32rpx;
     display: flex; flex-direction: column; gap: 22rpx;
@@ -523,7 +537,7 @@ onMounted(() => {
   &__mode-tab {
     flex: 1; text-align: center; padding: 14rpx 0;
     border-radius: var(--feige-radius-full);
-    font-size: 26rpx; font-weight: 600;
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 600;
     color: var(--feige-text-secondary);
     &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
   }
@@ -534,19 +548,19 @@ onMounted(() => {
   }
   &__card--me { flex-direction: row; align-items: center; gap: 22rpx; }
   &__me-main { display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
-  &__nickname { font-size: 34rpx; font-weight: 700; color: var(--feige-text); }
-  &__meta { font-size: 25rpx; color: var(--feige-text-secondary); }
-  &__section { font-size: 30rpx; font-weight: 700; color: var(--feige-text); }
+  &__nickname { font-size: calc(34rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+  &__meta { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); }
+  &__section { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
   &__input {
     height: 88rpx; padding: 0 28rpx;
     background: var(--feige-surface-muted);
     border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
-    font-size: 28rpx; box-sizing: border-box; color: var(--feige-text);
+    font-size: calc(28rpx * var(--feige-font-scale, 1)); box-sizing: border-box; color: var(--feige-text);
   }
   &__input--picker { line-height: 88rpx; }
   &__primary {
     height: 88rpx; line-height: 88rpx; background: var(--feige-primary-grad); color: #fff;
-    border: 0; border-radius: var(--feige-radius-md); font-size: 29rpx; font-weight: 600;
+    border: 0; border-radius: var(--feige-radius-md); font-size: calc(29rpx * var(--feige-font-scale, 1)); font-weight: 600;
     box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
     &::after { border: 0; }
     &:active { transform: scale(0.98); }
@@ -554,10 +568,10 @@ onMounted(() => {
   }
   &__ghost {
     height: 84rpx; line-height: 84rpx; background: var(--feige-surface); color: var(--feige-text-secondary);
-    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md); font-size: 28rpx;
+    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md); font-size: calc(28rpx * var(--feige-font-scale, 1));
     box-shadow: none;
   }
-  &__error { font-size: 25rpx; color: var(--feige-danger); }
-  &__ok { font-size: 25rpx; color: var(--feige-success); }
+  &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__ok { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-success); }
 }
 </style>

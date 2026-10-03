@@ -1,11 +1,12 @@
 import { createApp } from 'vue'
 import Taro from '@tarojs/taro'
 import './app.scss'
-import { initTheme } from './v2/shared/theme'
+import { initFontScale, initTheme } from './v2/shared/theme'
 import { recordCrash } from './v2/shared/crash-buffer'
 import { apiClient } from './v2/services/api/client'
 
 initTheme()
+initFontScale()
 
 // 会话死亡（吊销/刷新裁决）统一送回登录页：不再依赖每个页面各自处理 401 死胡同。
 apiClient.onUnauthorized(() => {
