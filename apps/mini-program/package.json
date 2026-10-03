@@ -32,8 +32,7 @@
     "@tarojs/shared": "4.3.0",
     "@tarojs/taro": "4.3.0",
     "vue": "^3.5.40",
-    "@feige/api-core": "workspace:*",
-    "@feige/page-renderer-schema": "workspace:*"
+    "@feige/api-core": "workspace:*"
   },
   "devDependencies": {
     "@babel/preset-typescript": "7.29.7",
