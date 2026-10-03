@@ -73,6 +73,7 @@ class AuthEndpointTest {
     private static final Instant T0 = Instant.parse("2026-03-01T00:00:00Z");
     private static final Instant ACCESS_EXPIRES = T0.plusSeconds(900);
     private static final String DEVICE_ID = "dev-01a0b9c0-d000-7000-8000-000000000001";
+    private static final String OLD_REFRESH_FIXTURE = "refresh-plain-old-value";
     private static final String FINGERPRINT = "fp-9f2c1d0a4b7e8c6d5a3f1e0c9b8a7f6e";
     private static final String TENANT_A = "101";
 
@@ -209,8 +210,6 @@ class AuthEndpointTest {
     // ------------------------------------------------------------------ 刷新
 
     @Test
-    private static final String OLD_REFRESH_FIXTURE = "refresh-plain-old-value";
-
     @DisplayName("POST /auth/refresh：轮换同样必须带设备两件套，响应是 AuthTokens")
     void refreshRequiresDevicePair() throws Exception {
         when(identity.refresh(any(), any())).thenReturn(issuedTokens());

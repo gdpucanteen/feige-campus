@@ -166,7 +166,7 @@ StatsCounterProjectionIT 5/5、健康两测、E2E 全家、真 broker 三件套
 教训登记：`-pl feige-web`（无 -am）的定向测试会从本地仓库解析**过期上游构件**，产生
 NoSuchMethodError 假失败（IdempotentRequestLog.tryReserve）——跨模块定向测试必须带 -am。
 
-## Jackson 3 全仓统一完成（2026-10-04 收官，d84934c7）
+## Jackson 3 全仓统一完成（2026-10-04 收官，d84934c7/0cd18738/98a8ef85）
 
 原"Jackson 2 余量立项"已执行完毕——23 个余量文件（事件链 5 + 编解码/支付回调验签/
 DB JSON 列/AI 网关/缓存/通知/搜索 16 + 测试若干）全迁 tools.jackson：
@@ -186,6 +186,19 @@ DB JSON 列/AI 网关/缓存/通知/搜索 16 + 测试若干）全迁 tools.jack
 Redis/ES 测试与 platform 45 测试）；feige-web/feige-bootstrap 全套件复跑与
 集成复测被并行会话进行中的 forum settings 类型归一化重构（validated
 Integer→Object，调用点未跟上）阻塞——随其批次完成复跑归档。
+
+### 复测追记（2026-10-04 深夜，0cd18738 后）
+
+- 全 reactor 编译绿（V2ContentConfiguration 的 JsonMapper.copy()→rebuild().build()
+  J3 惯用法适配 + 残留 FQN 清扫后）；`com.fasterxml.jackson` 在 server-v2 主代码
+  零残留（注解包两代共用按设计保留）。
+- 全量单测：**10/12 模块全绿**（775+723+224+154+105 等）；feige-bootstrap 两处
+  失败为并行会话进行中重构的中间态（ContentContextWiringTest 跟随其 forum
+  装配改造、AccessPolicyChangeHandlerTest 跟随其 PolicyChange 签名改动），
+  归属其批次收尾。
+- Jackson 3 事件链单测（TradePaymentEventHandlerTest 5/5）与
+  infrastructure 全套件在统一后的 tools 栈上全绿；MQ 往返集成验证
+  （EventDeliveryIT 等）随并行批次合入后复跑归档。
 
 ## 提交纠缠（为什么本批暂不提交）
 

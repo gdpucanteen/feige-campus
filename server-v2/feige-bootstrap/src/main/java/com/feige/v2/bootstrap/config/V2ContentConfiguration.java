@@ -121,8 +121,8 @@ public class V2ContentConfiguration {
             prefix = "feige.v2.cache", name = "enabled", havingValue = "true")
     ContentCachePort redisContentCachePort(
             org.springframework.data.redis.core.StringRedisTemplate redis,
-            com.fasterxml.jackson.databind.JsonMapper mapper) {
-        return new com.feige.v2.infrastructure.cache.RedisContentCacheAdapter(redis, mapper.copy());
+            tools.jackson.databind.json.JsonMapper mapper) {
+        return new com.feige.v2.infrastructure.cache.RedisContentCacheAdapter(redis, mapper.rebuild().build());
     }
 
     /**
