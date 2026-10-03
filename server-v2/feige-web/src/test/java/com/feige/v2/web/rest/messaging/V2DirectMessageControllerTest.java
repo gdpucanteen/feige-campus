@@ -15,8 +15,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Map;
 
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService.DmConversationView;
@@ -43,28 +45,19 @@ class V2DirectMessageControllerTest {
     private static final String SEND_KEY = "dm-send-20260301-0001";
 
     private DirectMessageApplicationService messages;
+    private com.feige.v2.commerce.application.SecondhandPolicyApplicationService secondhandPolicy;
+    private com.feige.v2.commerce.application.SecondhandListingApplicationService secondhandListings;
+    private com.feige.v2.social.port.ConversationListingLinkPort listingLinks;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         messages = mock(DirectMessageApplicationService.class);
+        secondhandPolicy = mock(com.feige.v2.commerce.application.SecondhandPolicyApplicationService.class);
+        secondhandListings = mock(com.feige.v2.commerce.application.SecondhandListingApplicationService.class);
+        listingLinks = mock(com.feige.v2.social.port.ConversationListingLinkPort.class);
         mvc = V2MessagingEndpointHarness.mvc(new V2DirectMessageController(messages,
-                V2MessagingEndpointHarness.profiles(),
-                org.mockito.Mockito.mock(com.feige.v2.commerce.application.SecondhandPolicyApplicationService.class),
-                org.mockito.Mockito.mock(com.feige.v2.commerce.application.SecondhandListingApplicationService.class),
-                new com.feige.v2.social.port.ConversationListingLinkPort() {
-                    @Override
-                    public boolean bind(long tenantId, com.feige.v2.kernel.id.PublicId conversationId,
-                                        com.feige.v2.kernel.id.PublicId listingId) {
-                        return true;
-                    }
-
-                    @Override
-                    public java.util.Map<com.feige.v2.kernel.id.PublicId, com.feige.v2.kernel.id.PublicId> listingIds(
-                            java.util.List<com.feige.v2.kernel.id.PublicId> conversationIds) {
-                        return java.util.Map.of();
-                    }
-                }));
+                V2MessagingEndpointHarness.profiles(), secondhandPolicy, secondhandListings, listingLinks));
     }
 
     private static DmConversationView conversation() {
@@ -207,6 +200,31 @@ class V2DirectMessageControllerTest {
 
         verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("看这条"),
                 eq(V2MessagingEndpointHarness.CONTENT));
+    }
+
+    @Test
+    @DisplayName("historical secondhand conversation remains writable after listing is unavailable")
+    void sendsInHistoricalSecondhandConversationAfterListingIsUnavailable() throws Exception {
+        PublicId listingId = PublicId.random();
+        when(listingLinks.listingIdsForConversations(V2MessagingEndpointHarness.TENANT, List.of(V2MessagingEndpointHarness.CONVERSATION)))
+                .thenReturn(Map.of(V2MessagingEndpointHarness.CONVERSATION, List.of(listingId)));
+        when(messages.peerIdForConversation(any(), eq(V2MessagingEndpointHarness.CONVERSATION)))
+                .thenReturn(V2MessagingEndpointHarness.PEER);
+        when(secondhandListings.detail(any(), eq(listingId)))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("listing unavailable"));
+        when(messages.sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("still available"), eq(null)))
+                .thenReturn(new SentMessage(V2MessagingEndpointHarness.CONVERSATION,
+                        message("still available", false, false), false));
+
+        mvc.perform(post("/api/v2/dm/conversations/" + V2MessagingEndpointHarness.CONVERSATION.value()
+                        + "/messages").header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", SEND_KEY).contentType("application/json")
+                        .content("{\"clientMessageId\":\"" + V2MessagingEndpointHarness.MESSAGE.value()
+                                + "\",\"kind\":\"TEXT\",\"body\":\"still available\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.body").value("still available"));
+
+        verify(messages).sendIn(any(), eq(V2MessagingEndpointHarness.CONVERSATION), eq("still available"), eq(null));
     }
 
     @Test

@@ -27,7 +27,8 @@ class JooqSecondhandGlobalSettingRepositoryTest {
                 new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(false),
                 new SecondhandGlobalSettings.ExpiryHandling(SecondhandGlobalSettings.ExpiryHandling.Strategy.KEEP_ALL, 0),
-                new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of()));
+                new SecondhandGlobalSettings.NotificationTemplates(java.util.List.of()),
+                new SecondhandGlobalSettings.FeePolicy(500, 300, 2000, 1500));
     }
 
     @Test
@@ -46,8 +47,51 @@ class JooqSecondhandGlobalSettingRepositoryTest {
         assertThat(decoded.imRetention()).isEqualTo(new SecondhandGlobalSettings.ImRetention(90, true));
         assertThat(decoded.moderation().reviewEnabled()).isFalse();
         assertThat(decoded.notificationTemplates().overrides()).isEmpty();
+        assertThat(decoded.feePolicy()).isEqualTo(new SecondhandGlobalSettings.FeePolicy(500, 300, 2000, 1500));
     }
 
+    @Test
+    @DisplayName("旧 JSON 缺少 feePolicy 时兼容为零费率")
+    void legacyPayloadDefaultsFeePolicyToZero() {
+        String legacyJson = """
+                {
+                  "quota": {"freeListingQuota": 1, "freeUnlimited": false, "membershipTriggerEnabled": true},
+                  "membership": {"plans": []},
+                  "graduationSeason": {"enabled": false, "startsAt": null, "endsAt": null, "quota": 0,
+                    "unlimited": false, "title": "Graduation", "announcement": null},
+                  "imRetention": {"retentionDays": 90, "destroyEnabled": true},
+                  "moderation": {"reviewEnabled": false},
+                  "expiryHandling": {"overQuotaStrategy": "KEEP_ALL", "keepRecentN": 0},
+                  "notificationTemplates": []
+                }
+                """;
+
+        SecondhandGlobalSettings decoded = JooqSecondhandGlobalSettingRepository.fromJson(legacyJson);
+
+        assertThat(decoded.feePolicy()).isEqualTo(SecondhandGlobalSettings.FeePolicy.defaults());
+    }
+
+    @Test
+    @DisplayName("feePolicy 缺少字段时拒绝载荷")
+    void feePolicyMissingFieldFailsClosed() {
+        String json = JooqSecondhandGlobalSettingRepository.toJson(sample())
+                .replace("\"sellerCommissionBps\":300,", "");
+
+        Throwable thrown = catchThrowable(() -> JooqSecondhandGlobalSettingRepository.fromJson(json));
+
+        assertThat(thrown).isInstanceOf(V2Exception.class);
+    }
+
+    @Test
+    @DisplayName("feePolicy 超出费率上限时拒绝载荷")
+    void feePolicyOutOfRangeFailsClosed() {
+        String json = JooqSecondhandGlobalSettingRepository.toJson(sample())
+                .replace("\"buyerServiceFeeBps\":500", "\"buyerServiceFeeBps\":10001");
+
+        Throwable thrown = catchThrowable(() -> JooqSecondhandGlobalSettingRepository.fromJson(json));
+
+        assertThat(thrown).isInstanceOf(V2Exception.class);
+    }
     @Test
     @DisplayName("缺配置组/坏 JSON 一律抛错（fail-closed），不回退默认口径")
     void corruptPayloadFailsClosed() {

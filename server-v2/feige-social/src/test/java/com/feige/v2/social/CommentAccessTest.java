@@ -51,6 +51,37 @@ class CommentAccessTest {
     }
 
     @Test
+    @DisplayName("已删/折叠父评论不可续楼（B2）：治理绕过口收口")
+    void deletedParentCommentCannotBeReplied() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("delpar0001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.delete(world.verifiedCommenter("delpar0001"), topLevel);
+
+        assertThatThrownBy(() -> world.commentService.reply(world.owner("delpar0002"), contentId, topLevel,
+                SocialFixtures.SECRET_REPLY, false))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("回复幂等键带父维度（B2）：同键先顶层后回复不再静默串条")
+    void replyIdempotencyScopeIncludesParent() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("idempar01"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+
+        // 同一幂等键：第一次顶层成功；同键改发回复——旧代码命中顶层的重放（静默串条），
+        // B2 后回复作用域带父维度，正常创建为楼层回复
+        world.commentService.post(world.owner("idempar02"), contentId, "第一条", false);
+        CommentApplicationService.CommentView reply = world.commentService.reply(world.owner("idempar02"),
+                contentId, topLevel, "同键回复", false);
+
+        assertThat(reply.commentId()).as("必须创建新楼层而不是串回顶层评论").isNotEqualTo(topLevel);
+        assertThat(reply.parentId()).as("挂在被回复楼层下").isEqualTo(topLevel);
+        assertThat(world.rawComments()).as("回复事实真实落库").hasSize(3);
+    }
+
+    @Test
     @DisplayName("已认证读者可发言，未认证读者既看不到也发不出评论")
     void commentThreadHiddenAndUncommentableForUnverifiedReader() {
         CommentApplicationService.CommentView posted = world.commentService.post(

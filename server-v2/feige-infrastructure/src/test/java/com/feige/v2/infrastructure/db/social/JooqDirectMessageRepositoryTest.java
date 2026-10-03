@@ -40,12 +40,13 @@ class JooqDirectMessageRepositoryTest {
     private static final Field<LocalDateTime> DELIVERED_AT = field(name("delivered_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> READ_AT = field(name("read_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> RECALLED_AT = field(name("recalled_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> DESTROYED_AT = field(name("destroyed_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT = field(name("created_at"), LocalDateTime.class);
     private static final Field<byte[]> PARTICIPANT_A = field(name("participant_a"), byte[].class);
     private static final Field<byte[]> PARTICIPANT_B = field(name("participant_b"), byte[].class);
 
     private static final Field<?>[] ROW = {ID, TENANT_ID, CONVERSATION_ID, SENDER_ID, BODY, QUOTED, SCOPE,
-            DELIVERED_AT, READ_AT, RECALLED_AT, CREATED_AT, PARTICIPANT_A, PARTICIPANT_B};
+            DELIVERED_AT, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT, PARTICIPANT_A, PARTICIPANT_B};
 
     private static final Instant T0 = Instant.parse("2026-09-19T02:00:00Z");
     private static final LocalDateTime UTC_T0 = LocalDateTime.ofInstant(T0, ZoneOffset.UTC);
@@ -131,7 +132,7 @@ class JooqDirectMessageRepositoryTest {
         byte[] body = CIPHER.encrypt("还原正文", JooqDirectMessageRepository.bodyAad(messageId));
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(messageId.uuid()), 7301L,
                 UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), body, null, "scope-x",
-                LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC), null, null, UTC_T0,
+                LocalDateTime.ofInstant(T0.plusSeconds(1), ZoneOffset.UTC), null, null, null, UTC_T0,
                 UuidBytes.toBytes(sender.uuid()), UuidBytes.toBytes(recipient.uuid())});
 
         DirectMessage restored = repository.findById(messageId).orElseThrow();
@@ -142,6 +143,27 @@ class JooqDirectMessageRepositoryTest {
         assertThat(restored.lockVersion()).as("派生版本 = 1 + delivered").isEqualTo(2L);
     }
 
+    @Test
+    @DisplayName("90天销毁消息读取安全占位，不解密空正文且不再暴露引用内容")
+    void mapDestroyedMessageWithoutCiphertext() {
+        PublicId messageId = PublicId.random();
+        PublicId conversationId = PublicId.random();
+        PublicId sender = PublicId.random();
+        PublicId recipient = PublicId.random();
+        PublicId quotedContentId = PublicId.random();
+        db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(messageId.uuid()), 7301L,
+                UuidBytes.toBytes(conversationId.uuid()), UuidBytes.toBytes(sender.uuid()), null,
+                UuidBytes.toBytes(quotedContentId.uuid()), "scope-destroyed", null, null, null,
+                LocalDateTime.ofInstant(T0.plusSeconds(90 * 24 * 60 * 60L), ZoneOffset.UTC), UTC_T0,
+                UuidBytes.toBytes(sender.uuid()), UuidBytes.toBytes(recipient.uuid())});
+
+        DirectMessage restored = repository.findById(messageId).orElseThrow();
+
+        assertThat(restored.persistedBodyForStorage()).isEqualTo("[消息已销毁]");
+        assertThat(restored.renderedBody()).isEqualTo("[消息已销毁]");
+        assertThat(restored.quotedContentId()).isNull();
+        assertThat(restored.carriesContent()).isFalse();
+    }
     @Test
     @DisplayName("批量置读：单条 UPDATE 同时筛选对方消息与未读状态，返回影响行数")
     void markConversationReadIsSingleConditionalUpdate() {

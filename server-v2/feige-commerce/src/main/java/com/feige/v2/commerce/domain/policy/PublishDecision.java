@@ -49,14 +49,42 @@ public final class PublishDecision {
             reasonCode = "OK";
         }
         return new Result(certification, onlineCount, freeQuota, memberBonus, effectiveQuota, unlimited,
-                graduationActive, membership, "OK".equals(reasonCode), reasonCode);
+                graduationActive, graduation.title(), graduation.announcement(), membership,
+                "OK".equals(reasonCode), reasonCode);
     }
 
     /** 契约 {@code SecondhandPublishPolicy} 的领域形状；membershipView 为 null 表示无生效会员。 */
     public record Result(VerificationStatus certification, long onlineCount, int freeQuota, int memberBonusQuota,
                          int effectiveQuota, boolean unlimited, boolean graduationSeasonActive,
-                         Entitlement membership, boolean canPublish, String reasonCode) {
+                         String graduationTitle, String graduationAnnouncement, Entitlement membership,
+                         boolean canPublish, String reasonCode) {
 
+        /** Backward-compatible constructor for callers that do not expose graduation copy. */
+        public Result(
+                VerificationStatus certification,
+                long onlineCount,
+                int freeQuota,
+                int memberBonusQuota,
+                int effectiveQuota,
+                boolean unlimited,
+                boolean graduationSeasonActive,
+                Entitlement membership,
+                boolean canPublish,
+                String reasonCode) {
+            this(
+                    certification,
+                    onlineCount,
+                    freeQuota,
+                    memberBonusQuota,
+                    effectiveQuota,
+                    unlimited,
+                    graduationSeasonActive,
+                    null,
+                    null,
+                    membership,
+                    canPublish,
+                    reasonCode);
+        }
         public Result {
             Objects.requireNonNull(certification, "certification");
             Objects.requireNonNull(reasonCode, "reasonCode");

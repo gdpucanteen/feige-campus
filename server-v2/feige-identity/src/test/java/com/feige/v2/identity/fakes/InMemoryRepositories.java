@@ -484,7 +484,32 @@ public final class InMemoryRepositories {
         }
 
         @Override
-        public void record(String scopedKey, String requestFingerprint, String resultRef, Instant occurredAt) {
+        public synchronized boolean tryReserve(String scopedKey, String requestFingerprint, Instant occurredAt) {
+            if (rows.containsKey(scopedKey)) {
+                return false;
+            }
+            rows.put(scopedKey, new RecordedResult(requestFingerprint, null, occurredAt));
+            return true;
+        }
+
+        @Override
+        public synchronized void complete(String scopedKey, String requestFingerprint, String resultRef, Instant occurredAt) {
+            RecordedResult existing = rows.get(scopedKey);
+            if (existing == null || existing.resultRef() == null) {
+                rows.put(scopedKey, new RecordedResult(requestFingerprint, resultRef, occurredAt));
+            }
+        }
+
+        @Override
+        public synchronized void abandon(String scopedKey) {
+            RecordedResult existing = rows.get(scopedKey);
+            if (existing != null && existing.resultRef() == null) {
+                rows.remove(scopedKey);
+            }
+        }
+
+        @Override
+        public synchronized void record(String scopedKey, String requestFingerprint, String resultRef, Instant occurredAt) {
             rows.putIfAbsent(scopedKey, new RecordedResult(requestFingerprint, resultRef, occurredAt));
         }
 

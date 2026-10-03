@@ -8,7 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -84,7 +84,7 @@ class WriteGateTest {
     @DisplayName("闸门文件内容改动立即生效，不需要重建过滤器")
     void fileIsReReadOnEveryRequest() throws Exception {
         Path file = gateFile("true");
-        V2GatewayGateFilter filter = new V2GatewayGateFilter(new ObjectMapper(), "2.0.0",
+        V2GatewayGateFilter filter = new V2GatewayGateFilter(new JsonMapper(), "2.0.0",
                 WriteGate.fileBacked(false, file.toString()),
                 new com.feige.v2.web.config.V2GatewayProperties(null, false, null, null, null).gateExemptPaths());
 

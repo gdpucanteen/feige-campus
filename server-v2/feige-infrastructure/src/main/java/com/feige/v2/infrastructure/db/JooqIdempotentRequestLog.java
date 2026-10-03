@@ -78,6 +78,26 @@ public final class JooqIdempotentRequestLog implements IdempotentRequestLog {
                 .execute();
     }
 
+    @Override
+    public void complete(String scopedKey, String requestFingerprint, String resultRef, Instant occurredAt) {
+        String key = requireKey(scopedKey);
+        int updated = dsl.update(RECORD)
+                .set(REQUEST_HASH, hashOf(requestFingerprint))
+                .set(SNAPSHOT, resultRef == null ? null : cipher.encrypt(resultRef, aad(key)))
+                .set(CREATED_AT, utc(occurredAt))
+                .set(EXPIRES_AT, utc(occurredAt.plus(retention)))
+                .where(SCOPED_KEY.eq(key).and(SNAPSHOT.isNull()))
+                .execute();
+        if (updated == 0 && find(key).isEmpty()) {
+            record(key, requestFingerprint, resultRef, occurredAt);
+        }
+    }
+
+    @Override
+    public void abandon(String scopedKey) {
+        dsl.deleteFrom(RECORD).where(SCOPED_KEY.eq(requireKey(scopedKey)).and(SNAPSHOT.isNull())).execute();
+    }
+
     /** @return true 表示这一行由本次调用首次写入，调用方才可以继续执行副作用 */
     public boolean tryReserve(String scopedKey, String requestFingerprint, Instant occurredAt) {
         String key = requireKey(scopedKey);

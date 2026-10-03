@@ -169,6 +169,12 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
             expiry.put("overQuotaStrategy", settings.expiryHandling().overQuotaStrategy().name());
             expiry.put("keepRecentN", settings.expiryHandling().keepRecentN());
 
+            ObjectNode feePolicy = root.putObject("feePolicy");
+            feePolicy.put("buyerServiceFeeBps", settings.feePolicy().buyerServiceFeeBps());
+            feePolicy.put("sellerCommissionBps", settings.feePolicy().sellerCommissionBps());
+            feePolicy.put("memberServiceFeeDiscountBps", settings.feePolicy().memberServiceFeeDiscountBps());
+            feePolicy.put("memberCommissionDiscountBps", settings.feePolicy().memberCommissionDiscountBps());
+
             ArrayNode templates = root.putArray("notificationTemplates");
             for (SecondhandGlobalSettings.TemplateOverride override
                     : settings.notificationTemplates().overrides()) {
@@ -192,6 +198,14 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
             JsonNode retention = requireSection(root, "imRetention");
             JsonNode moderation = requireSection(root, "moderation");
             JsonNode expiry = requireSection(root, "expiryHandling");
+            JsonNode feeNode = root.get("feePolicy");
+            SecondhandGlobalSettings.FeePolicy feePolicy = feeNode == null || feeNode.isNull()
+                    ? SecondhandGlobalSettings.FeePolicy.defaults()
+                    : new SecondhandGlobalSettings.FeePolicy(
+                            requiredBasisPoints(feeNode, "buyerServiceFeeBps"),
+                            requiredBasisPoints(feeNode, "sellerCommissionBps"),
+                            requiredBasisPoints(feeNode, "memberServiceFeeDiscountBps"),
+                            requiredBasisPoints(feeNode, "memberCommissionDiscountBps"));
             JsonNode templates = root.path("notificationTemplates");
             java.util.List<SecondhandGlobalSettings.TemplateOverride> overrides = new java.util.ArrayList<>();
             if (templates.isArray()) {
@@ -238,7 +252,8 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
                             SecondhandGlobalSettings.ExpiryHandling.Strategy.valueOf(
                                     expiry.path("overQuotaStrategy").asText("KEEP_ALL")),
                             expiry.path("keepRecentN").asInt(0)),
-                    new SecondhandGlobalSettings.NotificationTemplates(overrides));
+                    new SecondhandGlobalSettings.NotificationTemplates(overrides),
+                    feePolicy);
         } catch (V2Exception ex) {
             throw ex;
         } catch (Exception ex) {
@@ -252,6 +267,17 @@ public final class JooqSecondhandGlobalSettingRepository implements SecondhandGl
             throw ErrorCode.INTERNAL_ERROR.of("二手全局设置缺少 " + section + " 配置组，拒绝回退默认值");
         }
         return node;
+    }
+
+    private static int requiredBasisPoints(JsonNode node, String field) {
+        if (!node.isObject()) {
+            throw ErrorCode.INTERNAL_ERROR.of("feePolicy must be an object");
+        }
+        JsonNode value = node.get(field);
+        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt()) {
+            throw ErrorCode.INTERNAL_ERROR.of("feePolicy missing integer field: " + field);
+        }
+        return value.intValue();
     }
 
     private static String text(JsonNode node, String field) {

@@ -21,6 +21,9 @@ public final class DirectMessage {
     /** 撤回后的统一占位文案：不区分"谁撤回的"，避免旁观者从文案推断撤回方。 */
     public static final String REVOKED_PLACEHOLDER = "[消息已撤回]";
 
+    /** 90 day retention destruction safe placeholder; original body and quote are not exposed. */
+    public static final String DESTROYED_PLACEHOLDER = "[\u6D88\u606F\u5DF2\u9500\u6BC1]";
+
     private final PublicId id;
     private final PublicId conversationId;
     private final PublicId senderId;
@@ -79,17 +82,16 @@ public final class DirectMessage {
     }
 
     /**
-     * 撤回：只有发送者、且必须在撤回窗口内。
-     *
-     * <p>窗口存在的意义不是"给对方留面子"，而是限制可撤回的历史范围，
-     * 否则任意时刻都能改写已投递内容，会让 WS 与已读回执出现无法解释的分叉。
+     * 撤回：只有发送者、且必须在撤回窗口内；只挡已撤回（论坛 B2 / 裁决 D4）——
+     * 此前还挡 READ，而收件人进会话即逐条置读，撤回功能事实失效；撤回是"呈现层占位"
+     * 不是消息生命周期终止，已读不影响其语义。
      */
     public DirectMessage revoke(PublicId actorId, Instant now, Duration window) {
         if (!senderId.equals(actorId)) {
             throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能撤回自己发送的消息");
         }
-        if (status != DirectMessageStatus.SENT) {
-            throw ErrorCode.CONFLICT.of("消息当前状态不可撤回: " + status);
+        if (status == DirectMessageStatus.REVOKED) {
+            throw ErrorCode.CONFLICT.of("消息已撤回，不可重复撤回");
         }
         if (window != null && Duration.between(createdAt, now).compareTo(window) > 0) {
             throw ErrorCode.VALIDATION_FAILED.of("已超过可撤回时间窗口");

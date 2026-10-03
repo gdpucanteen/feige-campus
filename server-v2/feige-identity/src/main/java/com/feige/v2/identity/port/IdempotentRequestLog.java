@@ -20,6 +20,19 @@ public interface IdempotentRequestLog {
 
     Optional<RecordedResult> find(String scopedKey);
 
+    /**
+     * 原子抢占幂等键。返回 {@code true} 表示本次请求首次占有该键，可以执行副作用；
+     * 返回 {@code false} 表示已有请求占有或完成了该键。
+     */
+    boolean tryReserve(String scopedKey, String requestFingerprint, Instant occurredAt);
+
+    /** 将已抢占的幂等键标记为完成，并保存可重放的响应引用。 */
+    void complete(String scopedKey, String requestFingerprint, String resultRef, Instant occurredAt);
+
+    /** 业务失败时释放尚未完成的抢占，允许客户端重试。 */
+    void abandon(String scopedKey);
+
+    /** 兼容只记录最终结果的调用方；新写路径应使用 tryReserve/complete。 */
     void record(String scopedKey, String requestFingerprint, String resultRef, Instant occurredAt);
 
     record RecordedResult(String requestFingerprint, String resultRef, Instant occurredAt) {

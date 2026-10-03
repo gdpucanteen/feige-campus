@@ -49,13 +49,13 @@ class AccessPolicyChangeHandlerTest {
     @DisplayName("单页收敛：previousVersion=policyVersion-1，无游标续页")
     void drivesSinglePage() {
         when(contents.handleAccessPolicyChange(7L, 2L, 3L, null, 50))
-                .thenReturn(new PolicyChange(7L, 2L, 3L, 4, List.of(PublicId.random()), null, false, 1));
+                .thenReturn(new PolicyChange(7L, 2L, 3L, 4, List.of(PublicId.random()), null, false));
 
         String summary = handler.onAccessPolicyChanged(envelope(Map.of(
                 "schoolId", 7L, "policyVersion", 3L)));
 
         assertThat(summary).contains("school=7").contains("v2->v3").contains("pages=1")
-                .contains("reindexed=1").contains("evicted=4").contains("sharesRevoked=1")
+                .contains("reindexed=1").contains("evicted=4")
                 .doesNotContain("truncated");
     }
 
@@ -63,9 +63,9 @@ class AccessPolicyChangeHandlerTest {
     @DisplayName("多页：按 nextCursor 驱动到 hasMore=false，页间游标衔接")
     void drivesPagesUntilExhausted() {
         when(contents.handleAccessPolicyChange(9L, 0L, 1L, null, 50))
-                .thenReturn(new PolicyChange(9L, 0L, 1L, 2, List.of(PublicId.random()), "cur-2", true, 0));
+                .thenReturn(new PolicyChange(9L, 0L, 1L, 2, List.of(PublicId.random()), "cur-2", true));
         when(contents.handleAccessPolicyChange(9L, 0L, 1L, "cur-2", 50))
-                .thenReturn(new PolicyChange(9L, 0L, 1L, 0, List.of(), null, false, 0));
+                .thenReturn(new PolicyChange(9L, 0L, 1L, 0, List.of(), null, false));
 
         String summary = handler.onAccessPolicyChanged(envelope(Map.of(
                 "schoolId", 9L, "policyVersion", 1L)));
@@ -81,7 +81,7 @@ class AccessPolicyChangeHandlerTest {
         // 首页游标是 null：nullable 才能同时匹配 null 首页与 "next" 后续页（anyString() 不匹配 null）
         when(contents.handleAccessPolicyChange(anyLong(), anyLong(), anyLong(),
                         org.mockito.ArgumentMatchers.nullable(String.class), eq(1)))
-                .thenReturn(new PolicyChange(7L, 1L, 2L, 1, List.of(PublicId.random()), "next", true, 0));
+                .thenReturn(new PolicyChange(7L, 1L, 2L, 1, List.of(PublicId.random()), "next", true));
 
         assertThatThrownBy(() -> bounded.onAccessPolicyChanged(envelope(Map.of(
                 "schoolId", 7L, "policyVersion", 2L))))

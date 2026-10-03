@@ -30,11 +30,8 @@ public interface StudentVerificationSnapshotPort {
             Objects.requireNonNull(status, "status");
         }
 
-        /** 准入判据：学校要求认证时必须本校内生效认证；不要求时不构成门槛。 */
+        /** 二手域硬门槛：必须是当前学校的有效 VERIFIED 快照；论坛全局 OFF 不能绕过。 */
         public boolean certifiedAt(long tenantId) {
-            if (!verificationRequired) {
-                return true;
-            }
             return status.verified() && verificationSchoolId != null && verificationSchoolId == tenantId;
         }
     }

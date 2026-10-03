@@ -150,6 +150,19 @@ public final class JooqSecondhandOrderRepository implements SecondhandOrderRepos
     }
 
     @Override
+    public boolean existsByListingAndParty(long tenantId, PublicId listingId, PublicId partyId) {
+        Objects.requireNonNull(listingId, "listingId");
+        Objects.requireNonNull(partyId, "partyId");
+        byte[] listingKey = UuidBytes.toBytes(listingId.uuid());
+        byte[] partyKey = UuidBytes.toBytes(partyId.uuid());
+        return dsl.fetchExists(dsl.selectOne()
+                .from(ORDERS)
+                .where(TENANT_ID.eq(tenantId))
+                .and(LISTING_ID.eq(listingKey))
+                .and(SELLER_ID.eq(partyKey).or(BUYER_ID.eq(partyKey))));
+    }
+
+    @Override
     public Optional<SecondhandOrder> findById(PublicId orderId) {
         Objects.requireNonNull(orderId, "orderId");
         return fetchOne(ID.eq(UuidBytes.toBytes(orderId.uuid())));

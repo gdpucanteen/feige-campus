@@ -18,6 +18,13 @@ public interface ConversationRepository {
 
     void update(Conversation conversation, long expectedLockVersion);
 
+    /**
+     * 单调推进"最后消息时刻"，无版本谓词（论坛 B2）：两个参与者同时发送时，后提交者的
+     * CAS 会连已插入的消息行一起回滚（409 风暴）。位点真源是消息行本身，会话行只是
+     * 列表排序投影——单调 UPDATE 让并发发送各走各的，位点只前进不回退。
+     */
+    void touchLastMessageAt(PublicId conversationId, java.time.Instant lastMessageAt);
+
     Optional<Conversation> findById(PublicId conversationId);
 
     Optional<Conversation> findBetween(PublicId first, PublicId second, long tenantId);

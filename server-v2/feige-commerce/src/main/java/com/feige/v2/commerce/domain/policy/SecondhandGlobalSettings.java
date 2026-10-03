@@ -23,7 +23,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 public record SecondhandGlobalSettings(Quota quota, Membership membership,
                                        GraduationSeason graduationSeason, ImRetention imRetention,
                                        Moderation moderation, ExpiryHandling expiryHandling,
-                                       NotificationTemplates notificationTemplates) {
+                                       NotificationTemplates notificationTemplates, FeePolicy feePolicy) {
 
     /** 每个租户可配置的会员产品上限（契约 {@code SecondhandMembershipPlan} maxItems 同源）。 */
     private static final int MAX_PLANS = 4;
@@ -36,6 +36,7 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
         Objects.requireNonNull(moderation, "moderation");
         Objects.requireNonNull(expiryHandling, "expiryHandling");
         Objects.requireNonNull(notificationTemplates, "notificationTemplates");
+        Objects.requireNonNull(feePolicy, "feePolicy");
         quota.validate();
         membership.validate();
         graduationSeason.validate();
@@ -43,8 +44,21 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
         moderation.validate();
         expiryHandling.validate();
         notificationTemplates.validate();
+        feePolicy.validate();
     }
 
+    /** Backward-compatible constructor for callers without fee configuration. */
+    public SecondhandGlobalSettings(
+            Quota quota,
+            Membership membership,
+            GraduationSeason graduationSeason,
+            ImRetention imRetention,
+            Moderation moderation,
+            ExpiryHandling expiryHandling,
+            NotificationTemplates notificationTemplates) {
+        this(quota, membership, graduationSeason, imRetention, moderation,
+                expiryHandling, notificationTemplates, FeePolicy.defaults());
+    }
     /** 文档登记的初始口径：免费 4 件、超额触发会员、毕业季关闭、IM 保留 90 天。 */
     public static SecondhandGlobalSettings defaults() {
         return new SecondhandGlobalSettings(
@@ -59,9 +73,42 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
                 new ImRetention(90, true),
                 new Moderation(false),
                 new ExpiryHandling(ExpiryHandling.Strategy.KEEP_ALL, 0),
-                new NotificationTemplates(List.of()));
+                new NotificationTemplates(List.of()),
+                FeePolicy.defaults());
     }
 
+    /** Configurable secondhand transaction fees in basis points (10000 = 100%). */
+    public record FeePolicy(
+            int buyerServiceFeeBps,
+            int sellerCommissionBps,
+            int memberServiceFeeDiscountBps,
+            int memberCommissionDiscountBps) {
+
+        public static final int BASIS_POINTS_MAX = 10_000;
+
+        public FeePolicy {
+            validateBasisPoints("buyerServiceFeeBps", buyerServiceFeeBps);
+            validateBasisPoints("sellerCommissionBps", sellerCommissionBps);
+            validateBasisPoints("memberServiceFeeDiscountBps", memberServiceFeeDiscountBps);
+            validateBasisPoints("memberCommissionDiscountBps", memberCommissionDiscountBps);
+        }
+
+        public static FeePolicy defaults() {
+            return new FeePolicy(0, 0, 0, 0);
+        }
+
+        public void validate() {
+            validateBasisPoints("buyerServiceFeeBps", buyerServiceFeeBps);
+            validateBasisPoints("sellerCommissionBps", sellerCommissionBps);
+            validateBasisPoints("memberServiceFeeDiscountBps", memberServiceFeeDiscountBps);
+            validateBasisPoints("memberCommissionDiscountBps", memberCommissionDiscountBps);
+        }
+
+        private static void validateBasisPoints(String name, int value) {
+            Invariant.check(value >= 0 && value <= BASIS_POINTS_MAX, ErrorCode.VALIDATION_FAILED,
+                    name + " must be between 0 and " + BASIS_POINTS_MAX + " basis points: " + value);
+        }
+    }
     // ------------------------------------------------------------------ 配置组
 
     /** 免费额度组。 */
@@ -164,8 +211,10 @@ public record SecondhandGlobalSettings(Quota quota, Membership membership,
     public record ImRetention(int retentionDays, boolean destroyEnabled) {
 
         public void validate() {
-            Invariant.check(retentionDays >= 1 && retentionDays <= 365, ErrorCode.VALIDATION_FAILED,
-                    "IM 保留天数必须落在 1~365: " + retentionDays);
+            Invariant.check(retentionDays == 90, ErrorCode.VALIDATION_FAILED,
+                    "IM 保留策略固定为 90 天: " + retentionDays);
+            Invariant.check(destroyEnabled, ErrorCode.VALIDATION_FAILED,
+                    "IM 到期自动销毁不可关闭");
         }
     }
 

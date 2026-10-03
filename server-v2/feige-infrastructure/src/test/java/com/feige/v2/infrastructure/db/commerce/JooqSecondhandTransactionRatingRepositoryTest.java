@@ -1,0 +1,117 @@
+package com.feige.v2.infrastructure.db.commerce;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Locale;
+
+import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating;
+import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.Dimensions;
+import com.feige.v2.commerce.domain.trade.SecondhandTransactionRating.RatedSide;
+import com.feige.v2.infrastructure.db.UuidBytes;
+import com.feige.v2.kernel.id.PublicId;
+import org.jooq.Field;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class JooqSecondhandTransactionRatingRepositoryTest {
+
+    private static final Field<byte[]> ID = DSL.field(DSL.name("id"), byte[].class);
+    private static final Field<Long> TENANT = DSL.field(DSL.name("tenant_id"), Long.class);
+    private static final Field<byte[]> BUYER = DSL.field(DSL.name("buyer_id"), byte[].class);
+    private static final Field<byte[]> SELLER = DSL.field(DSL.name("seller_id"), byte[].class);
+    private static final Field<String> STATE = DSL.field(DSL.name("order_state"), String.class);
+    private static final Instant NOW = Instant.parse("2026-10-01T08:00:00Z");
+
+    private final RecordingDatabase db = new RecordingDatabase(SQLDialect.MYSQL);
+    private final JooqSecondhandTransactionRatingRepository repository =
+            new JooqSecondhandTransactionRatingRepository(db.dsl());
+
+    @Test
+    @DisplayName("璁㈠崟鏂硅鍙栧湪 SQL 涓悓鏃堕檺瀹氱鎴峰拰璁㈠崟 ID")
+    void orderLookupIsTenantScoped() {
+        PublicId orderId = PublicId.random();
+        PublicId buyerId = PublicId.random();
+        PublicId sellerId = PublicId.random();
+        db.enqueueRows(new Field<?>[] {ID, TENANT, BUYER, SELLER, STATE},
+                new Object[] {UuidBytes.toBytes(orderId.uuid()), 71L, UuidBytes.toBytes(buyerId.uuid()),
+                        UuidBytes.toBytes(sellerId.uuid()), "COMPLETED"});
+
+        var facts = repository.findOrder(71L, orderId).orElseThrow();
+
+        assertThat(facts.buyerId()).isEqualTo(buyerId);
+        assertThat(facts.sellerId()).isEqualTo(sellerId);
+        assertThat(facts.state().name()).isEqualTo("COMPLETED");
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("from `secondhand_order`").contains("`tenant_id` = ?")
+                .contains("`id` = ?");
+        assertThat(db.lastBindings()[0]).isEqualTo(71L);
+    }
+
+    @Test
+    @DisplayName("insert 浣跨敤鏁版嵁搴撳敮涓€绾︽潫澶勭悊閲嶅璇勪环锛屽苟鍙皢鍞竴鍐茬獊杞负 false")
+    void duplicateRatingMapsOnlyUniqueConflictToFalse() {
+        SecondhandTransactionRating rating = new SecondhandTransactionRating(PublicId.random(), 71L,
+                PublicId.random(), PublicId.random(), PublicId.random(), RatedSide.BUYER, 90,
+                new Dimensions(89, 92, 88), "椤哄埄", NOW);
+
+        assertThat(repository.insert(rating)).isTrue();
+        assertThat(db.lastSql().toLowerCase(Locale.ROOT)).startsWith("insert into `secondhand_transaction_rating`");
+        assertThat(db.lastBindings()).contains(71L, "BUYER", 90, "椤哄埄",
+                LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+
+        db.enqueueDuplicateKey("uk_sh_rating_order_rater");
+        assertThat(repository.insert(rating)).isFalse();
+
+        db.enqueueFailure(new org.jooq.exception.DataAccessException("connection dead"));
+        org.assertj.core.api.Assertions.assertThatExceptionOfType(org.jooq.exception.DataAccessException.class)
+                .isThrownBy(() -> repository.insert(rating));
+    }
+
+    @Test
+    @DisplayName("用户评价列表同时按租户和被评价用户过滤，并按创建时间稳定排序")
+    void listIsTenantAndRateeScoped() {
+        PublicId ratingId = PublicId.random();
+        PublicId orderId = PublicId.random();
+        PublicId raterId = PublicId.random();
+        PublicId rateeId = PublicId.random();
+        db.enqueueRows(new Field<?>[] {ID, TENANT, DSL.field(DSL.name("order_id"), byte[].class),
+                        DSL.field(DSL.name("rater_id"), byte[].class), DSL.field(DSL.name("ratee_id"), byte[].class),
+                        DSL.field(DSL.name("rated_side"), String.class), DSL.field(DSL.name("score"), Integer.class),
+                        DSL.field(DSL.name("communication"), Integer.class), DSL.field(DSL.name("item_accuracy"), Integer.class),
+                        DSL.field(DSL.name("handoff"), Integer.class), DSL.field(DSL.name("comment_text"), String.class),
+                        DSL.field(DSL.name("created_at"), LocalDateTime.class)},
+                new Object[] {UuidBytes.toBytes(ratingId.uuid()), 71L, UuidBytes.toBytes(orderId.uuid()),
+                        UuidBytes.toBytes(raterId.uuid()), UuidBytes.toBytes(rateeId.uuid()), "BUYER", 92, 90, 94, 92,
+                        "顺利", LocalDateTime.ofInstant(NOW, ZoneOffset.UTC)});
+
+        var result = repository.findForUser(71L, rateeId);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).ratingId()).isEqualTo(ratingId);
+        assertThat(result.get(0).rateeId()).isEqualTo(rateeId);
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("from `secondhand_transaction_rating`")
+                .contains("`tenant_id` = ?").contains("`ratee_id` = ?")
+                .contains("order by");
+        assertThat(db.lastBindings()[0]).isEqualTo(71L);
+        assertThat(db.lastBindings()[1]).isEqualTo(UuidBytes.toBytes(rateeId.uuid()));
+    }
+    @Test
+    @DisplayName("璁㈠崟璇勪环鍒楄〃鎸夌鎴峰拰璁㈠崟杩囨护")
+    void listIsTenantAndOrderScoped() {
+        PublicId orderId = PublicId.random();
+
+        assertThat(repository.findForOrder(71L, orderId)).isEmpty();
+
+        String sql = db.lastSql().toLowerCase(Locale.ROOT);
+        assertThat(sql).contains("from `secondhand_transaction_rating`")
+                .contains("`tenant_id` = ?").contains("`order_id` = ?")
+                .contains("order by");
+        assertThat(db.lastBindings()[0]).isEqualTo(71L);
+    }
+}

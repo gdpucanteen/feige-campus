@@ -130,6 +130,28 @@ class ReportAdjudicationTest {
     }
 
     @Test
+    @DisplayName("折叠阈值只数未决举报（B2 / D5）：已裁决举报不再贡献阈值，误伤解封不被一人翻案")
+    void decidedReportsDoNotCountTowardThreshold() {
+        // 全部 3 份驳回 → 解封（沿用 P2-7 的批量裁决路径）
+        var admin = adminOf(SocialFixtures.SCHOOL_A, "thresh0001");
+        var pending = world.reportService.queue(admin,
+                java.util.List.of(Report.Status.PENDING, Report.Status.FOLDED), null, 20).items();
+        for (var row : pending) {
+            world.reportService.decide(admin, row.reportId(), Report.Status.REJECTED, "批量复核不构成违规");
+        }
+        assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
+
+        // 第 4 人一人举报：已裁决的 3 份不计入阈值（阈值 3）——旧口径下立即再次折叠
+        ReportApplicationService.Filing fourth = world.reportService.file(
+                world.verifiedCommenter("thresh0002"), commentId, ReactionTargetType.COMMENT,
+                Report.Reason.SPAM, "个人恩怨举报");
+        assertThat(fourth.foldedByThreshold())
+                .as("已裁决举报不得计入阈值：解封后不该被一个新举报翻回折叠")
+                .isFalse();
+        assertThat(world.comments.findById(commentId).orElseThrow().status()).isEqualTo(CommentStatus.VISIBLE);
+    }
+
+    @Test
     @DisplayName("本校管理员认定成立：折叠维持原样，不是裁决就顺手放开")
     void upholdingReportKeepsCommentFolded() {
         world.reportService.decide(adminOf(SocialFixtures.SCHOOL_A, "decide0002"), reportId,

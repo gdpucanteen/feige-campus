@@ -18,7 +18,6 @@ import com.feige.v2.content.port.IdempotentCommandRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
 import com.feige.v2.content.port.SearchIndexPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.infrastructure.cache.UnconfiguredContentCacheAdapter;
 import com.feige.v2.infrastructure.db.content.JooqAuthorQueryAdapter;
 import com.feige.v2.infrastructure.db.content.JooqCommentThreadQueryAdapter;
@@ -27,7 +26,6 @@ import com.feige.v2.infrastructure.db.content.JooqContentFactRepository;
 import com.feige.v2.infrastructure.db.content.JooqContentIdempotentCommandRepository;
 import com.feige.v2.infrastructure.db.content.JooqContentNotificationMirrorAdapter;
 import com.feige.v2.infrastructure.db.content.JooqContentRepository;
-import com.feige.v2.infrastructure.db.content.JooqShareGrantRepository;
 import com.feige.v2.infrastructure.search.MySqlMirrorSearchIndexAdapter;
 import com.feige.v2.platform.port.SearchMirrorStore;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
@@ -68,11 +66,6 @@ public class V2ContentConfiguration {
     @Bean
     ContentFactRepository contentFactRepository(DSLContext dsl) {
         return new JooqContentFactRepository(dsl);
-    }
-
-    @Bean
-    ShareGrantRepository shareGrantRepository(DSLContext dsl, TimeProvider time) {
-        return new JooqShareGrantRepository(dsl, time);
     }
 
     @Bean
@@ -191,15 +184,35 @@ public class V2ContentConfiguration {
 
     // ---------------------------------------------------------------- 组装
 
+    /**
+     * 内容运行参数从设置中心解析（B5）：页大小/缓存 TTL/摘要长度/分享 TTL 等 7 键不再钉死
+     * productionDefaults——compose 时读取，admin 保存后重启生效（与 social 侧同语义）。
+     */
     @Bean
-    ContentPolicyConfiguration contentPolicyConfiguration() {
-        return ContentPolicyConfiguration.productionDefaults();
+    ContentPolicyConfiguration contentPolicyConfiguration(
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        var values = forumSettings.current().values();
+        var registry = com.feige.v2.platform.operation.ForumSettingRegistry.class;
+        return new ContentPolicyConfiguration(
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_PAGE_SIZE),
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_MAX_PAGE_SIZE),
+                com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_CACHE_TTL_MINUTES),
+                com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_LIST_CACHE_TTL_MINUTES),
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_SEARCH_EXCERPT_CODE_POINTS),
+                com.feige.v2.platform.operation.ForumSettingRegistry.durationDays(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_SHARE_TTL_DAYS),
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_COMMENT_PAGE_SIZE));
     }
 
     @Bean
     ContentConfiguration.PortBundle contentPorts(ContentRepository contents,
                                                  ContentFactRepository facts,
-                                                 ShareGrantRepository shareGrants,
                                                  AccessPolicyRepository policies,
                                                  AuthorQueryPort authors,
                                                  CommentThreadQueryPort commentThreads,
@@ -210,7 +223,7 @@ public class V2ContentConfiguration {
                                                  MediaAccessPort media,
                                                  DomainEventPublisher events,
                                                  TimeProvider time) {
-        return new ContentConfiguration.PortBundle(contents, facts, shareGrants, policies, authors, commentThreads,
+        return new ContentConfiguration.PortBundle(contents, facts, policies, authors, commentThreads,
                 idempotency, notifications, cache, searchIndex, media, events, time);
     }
 

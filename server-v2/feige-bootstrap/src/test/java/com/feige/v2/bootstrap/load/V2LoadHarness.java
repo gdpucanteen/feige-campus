@@ -15,10 +15,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 闭环压测台架（W8-2）：固定并发 + 固定总请求数，逐次记录延迟与状态码，产出分位数与吞吐。
@@ -102,7 +102,7 @@ public final class V2LoadHarness {
                     requestsPerSecond(), wallMillis, new java.util.TreeMap<>(outcomes));
         }
 
-        public ObjectNode toJson(ObjectMapper mapper) {
+        public ObjectNode toJson(JsonMapper mapper) {
             ObjectNode node = mapper.createObjectNode();
             node.put("scenario", scenario);
             node.put("total", total);
@@ -221,7 +221,7 @@ public final class V2LoadHarness {
      * <p>报告路径靠 {@code -Dv2.load.report=<file>} 显式指定；没指定就不写文件——
      * 默认跑法不在工作树里留产物。
      */
-    public static void appendToReport(ObjectMapper mapper, LoadResult result, String environmentNote) {
+    public static void appendToReport(JsonMapper mapper, LoadResult result, String environmentNote) {
         String path = System.getProperty("v2.load.report");
         if (path == null || path.isBlank()) {
             return;
@@ -243,6 +243,6 @@ public final class V2LoadHarness {
     }
 
     private static ObjectNode asObject(JsonNode node) {
-        return node instanceof ObjectNode object ? object : new ObjectMapper().createObjectNode();
+        return node instanceof ObjectNode object ? object : new JsonMapper().createObjectNode();
     }
 }

@@ -7,8 +7,8 @@ import java.util.List;
 
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.web.error.TraceIdFilter;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
@@ -23,7 +23,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
  */
 class GatewayGateAndTraceFilterTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = new JsonMapper();
 
     // ------------------------------------------------------------------ trace
 

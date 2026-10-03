@@ -13,6 +13,7 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ContentInteractionVerb;
 import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.domain.Report;
@@ -35,6 +36,7 @@ public final class ReportApplicationService {
     private final CommentApplicationService commentService;
     private final ContentAccessQueryPort contentAccess;
     private final ContentModerationPort contentModeration;
+    private final com.feige.v2.social.port.SocialActorQueryPort actors;
     private final SocialOperationSettings settings;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
@@ -42,13 +44,16 @@ public final class ReportApplicationService {
     public ReportApplicationService(ReportRepository reports, CommentRepository comments,
                                     CommentApplicationService commentService,
                                     ContentAccessQueryPort contentAccess,
-                                    ContentModerationPort contentModeration, SocialOperationSettings settings,
-TimeProvider time, UnitOfWork unitOfWork) {
+                                    ContentModerationPort contentModeration,
+                                    com.feige.v2.social.port.SocialActorQueryPort actors,
+                                    SocialOperationSettings settings,
+                                    TimeProvider time, UnitOfWork unitOfWork) {
         this.reports = Objects.requireNonNull(reports, "reports");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.commentService = Objects.requireNonNull(commentService, "commentService");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.contentModeration = Objects.requireNonNull(contentModeration, "contentModeration");
+        this.actors = Objects.requireNonNull(actors, "actors");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
@@ -91,6 +96,26 @@ TimeProvider time, UnitOfWork unitOfWork) {
             throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可裁决举报");
         }
         return unitOfWork.inTransaction(() -> decideInTx(ctx, reportId, outcome, reason));
+    }
+
+    /**
+     * 举报目标预览（论坛 B1.5 盲裁收口）：被举报评论正文对裁决人解密。
+     * 管理员守卫在交付层（administrator 过滤器），租户归属在这里裁决——跨校评论 404。
+     */
+    public CommentPreview commentPreview(SocialCommandContext ctx, PublicId commentId) {
+        if (!ctx.administrative()) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可查看举报目标");
+        }
+        Comment comment = comments.findById(commentId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("被举报评论不存在"));
+        ctx.tenant().requireSameTenant(comment.tenantId());
+        return new CommentPreview(comment.id(), comment.contentId(), comment.persistedBodyForStorage(),
+                comment.status(), comment.anonymous(), comment.createdAt());
+    }
+
+    /** 举报目标预览视图（契约 {@code AdminCommentDetail}）。 */
+    public record CommentPreview(PublicId commentId, PublicId contentId, String body, CommentStatus status,
+                                 boolean anonymous, java.time.Instant createdAt) {
     }
 
     /** 管理端举报队列行：裁决理由不回读（走 operation_audit），duplicate 是存储口径（库里无行）。 */
@@ -162,7 +187,11 @@ TimeProvider time, UnitOfWork unitOfWork) {
                         ContentInteractionVerb.REPORT));
             }
             case USER -> {
-                // 用户主页举报不设内容闸门，由隐私端口在举报受理前校验。
+                // 用户主页举报不设内容闸门，由隐私端口在举报受理前校验；但目标必须真实存在
+                // （B2）：零校验会让任意 UUID 都能开出工单，污染管理端裁决队列。
+                if (actors.findActor(targetId).isEmpty()) {
+                    throw ErrorCode.RESOURCE_NOT_FOUND.of("被举报用户不存在");
+                }
             }
         }
     }

@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.util.Map;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.feige.v2.money.application.MoneyDurableJobWorker;
 import com.feige.v2.money.port.DurableJobPort.Kind;
 import org.junit.jupiter.api.DisplayName;

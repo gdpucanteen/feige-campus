@@ -111,6 +111,11 @@ class SecondhandCreditApplicationServiceTest {
         }
 
         @Override
+        public java.util.List<Event> findEvents(long tenantId, PublicId userId) {
+            return java.util.List.of();
+        }
+
+        @Override
         public boolean record(Event event) {
             boolean inserted = dedupe.computeIfAbsent(tenantId(event), k -> new java.util.HashSet<>())
                     .add(event.dedupeKey());

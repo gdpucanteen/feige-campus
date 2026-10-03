@@ -157,8 +157,8 @@ class TradePaymentEventHandlerTest {
     /** 仅本测试用：把负载 Map 转 JSON 树（与 EventConsumerTestSupport 的信封工厂同形）。 */
     private static final class EventPayloadsTestSupport {
 
-        private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
-                new com.fasterxml.jackson.databind.ObjectMapper();
+        private static final com.fasterxml.jackson.databind.json.JsonMapper MAPPER =
+                new com.fasterxml.jackson.databind.json.JsonMapper();
 
         private static com.fasterxml.jackson.databind.JsonNode json(Map<String, Object> payload) {
             return MAPPER.valueToTree(payload);

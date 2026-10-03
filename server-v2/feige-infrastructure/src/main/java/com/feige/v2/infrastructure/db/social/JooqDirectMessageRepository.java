@@ -70,6 +70,8 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     private static final Field<LocalDateTime> READ_AT = field(name("direct_message", "read_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> RECALLED_AT =
             field(name("direct_message", "recalled_at"), LocalDateTime.class);
+    private static final Field<LocalDateTime> DESTROYED_AT =
+            field(name("direct_message", "destroyed_at"), LocalDateTime.class);
     private static final Field<LocalDateTime> CREATED_AT =
             field(name("direct_message", "created_at"), LocalDateTime.class);
 
@@ -84,7 +86,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
             .plus(when(RECALLED_AT.isNotNull(), inline(1L)).otherwise(inline(0L)));
 
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, CONVERSATION_ID, SENDER_ID, BODY_CIPHERTEXT,
-            QUOTED_CONTENT_ID, CLIENT_MESSAGE_ID, DELIVERED_AT, READ_AT, RECALLED_AT, CREATED_AT,
+            QUOTED_CONTENT_ID, CLIENT_MESSAGE_ID, DELIVERED_AT, READ_AT, RECALLED_AT, DESTROYED_AT, CREATED_AT,
             PARTICIPANT_A, PARTICIPANT_B};
 
     private final DSLContext dsl;
@@ -179,7 +181,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
     public List<DirectMessage> undeliveredFor(PublicId recipientId, int limit) {
         Objects.requireNonNull(recipientId, "recipientId");
         byte[] recipient = bytes(recipientId);
-        // 收件人 = 会话中非发送方一方；不含已撤回消息（占位文案没有补发价值）。
+        // 收件人 = 会话中非发送方一方；不含已撤回与已销毁消息（占位文案没有补发价值，B1.2）。
         Condition recipientSide = PARTICIPANT_A.eq(recipient).or(PARTICIPANT_B.eq(recipient));
         return dsl.select(COLUMNS).from(MESSAGE).join(CONVERSATION)
                 .on(CONVERSATION_ID.eq(field(name("conversation", "id"), byte[].class)))
@@ -187,6 +189,7 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                 .and(SENDER_ID.ne(recipient))
                 .and(DELIVERED_AT.isNull())
                 .and(RECALLED_AT.isNull())
+                .and(DESTROYED_AT.isNull())
                 .orderBy(ID.asc())
                 .limit(Math.max(1, limit))
                 .fetch(this::map);
@@ -241,6 +244,8 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
         LocalDateTime deliveredAt = row.get(DELIVERED_AT);
         LocalDateTime readAt = row.get(READ_AT);
         LocalDateTime recalledAt = row.get(RECALLED_AT);
+        LocalDateTime destroyedAt = row.get(DESTROYED_AT);
+        boolean destroyed = destroyedAt != null;
         // 派生状态与派生版本必须与 UPDATE 的 CAS 口径同源，见类注释。
         DirectMessageStatus status = recalledAt != null ? DirectMessageStatus.REVOKED
                 : readAt != null ? DirectMessageStatus.READ
@@ -253,9 +258,10 @@ public final class JooqDirectMessageRepository implements DirectMessageRepositor
                 id(sender),
                 requireColumn(id(recipient), "recipient(会话参与者)", "私信", messageId),
                 requireColumn(row.get(TENANT_ID), "tenant_id", "私信", messageId),
-                id(row.get(QUOTED_CONTENT_ID)),
-                cipher.decryptToText(requireColumn(row.get(BODY_CIPHERTEXT), "body_ciphertext", "私信", messageId),
-                        bodyAad(messageId)),
+                destroyed ? null : id(row.get(QUOTED_CONTENT_ID)),
+                destroyed ? DirectMessage.DESTROYED_PLACEHOLDER
+                        : cipher.decryptToText(requireColumn(row.get(BODY_CIPHERTEXT), "body_ciphertext", "private message", messageId),
+                                bodyAad(messageId)),
                 status,
                 requireColumn(row.get(CLIENT_MESSAGE_ID), "client_message_id", "私信", messageId),
                 createdAt,

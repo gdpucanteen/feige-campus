@@ -266,9 +266,31 @@ public final class JooqReactionRepository implements ReactionRepository {
         // 条目流以 favorite_item 为主表（文件夹成员资格的真源），反应事实按"所有者 + 目标内容"join；
         // FAVORITE 反应的 folderId 已知，不需要相关子查询回读。
         Condition inFolder = field(name("i", "folder_id"), byte[].class).eq(folder);
+        Condition keyset = null;
         if (cursor != null && !cursor.isBlank()) {
-            inFolder = inFolder.and(field(name("i", "content_id"), byte[].class)
-                    .gt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+            // 复合 keyset（B2）：条目按 (created_at, content_id) 升序，收藏时间与目标 ID 序无关，
+            // 纯 content_id 游标在夹内条目超一页时漏条目。游标格式 epochMicros:contentId，对客户端不透明。
+            int separator = cursor.indexOf(':');
+            if (separator <= 0) {
+                throw ErrorCode.VALIDATION_FAILED.of("收藏夹游标格式非法（应为 epochMicros:contentId）");
+            }
+            final java.time.Instant itemCreatedAt;
+            try {
+                itemCreatedAt = java.time.Instant.ofEpochSecond(
+                        Long.parseLong(cursor.substring(0, separator)) / 1_000_000L,
+                        Long.parseLong(cursor.substring(0, separator)) % 1_000_000L * 1_000L);
+            } catch (NumberFormatException ex) {
+                throw ErrorCode.VALIDATION_FAILED.of("收藏夹游标的收藏时间不是合法微秒时间戳");
+            }
+            PublicId tail = PublicId.parse(cursor.substring(separator + 1));
+            Field<LocalDateTime> itemCreatedAtField =
+                    field(name("i", "created_at"), LocalDateTime.class);
+            Field<byte[]> itemContentId = field(name("i", "content_id"), byte[].class);
+            keyset = itemCreatedAtField.gt(utc(itemCreatedAt))
+                    .or(itemCreatedAtField.eq(utc(itemCreatedAt)).and(itemContentId.gt(UuidBytes.toBytes(tail.uuid()))));
+        }
+        if (keyset != null) {
+            inFolder = inFolder.and(keyset);
         }
         int bounded = Math.max(1, limit);
         // 条目流以 favorite_item 为主表（文件夹成员资格的真源，V47 起带 target_type 维度），
@@ -291,7 +313,9 @@ public final class JooqReactionRepository implements ReactionRepository {
                         field(name("i", "content_id"), byte[].class).asc())
                 .limit(bounded + 1)
                 .fetch(row -> mapWithFolder(row, folderId));
-        return SocialValues.pageOf(fetched, bounded, reaction -> reaction.targetId().value());
+        // 游标带末行收藏时间：与 WHERE 复合谓词同一键序，下一页无缝续传（B2）。
+        return SocialValues.pageOf(fetched, bounded,
+                reaction -> reaction.createdAt().toEpochMilli() * 1000 + ":" + reaction.targetId().value());
     }
 
     /** 折叠页投影：不含相关子查询列，folderId 由调用处以被分页的文件夹补齐。 */

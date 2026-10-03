@@ -72,6 +72,24 @@ public class V2AdminReportController {
                 page.nextCursor(), page.hasMore());
     }
 
+    /** 举报目标预览（契约 {@code adminGetComment}，论坛 B1.5 盲裁收口）：裁决前必须看到被举报评论本体。 */
+    @GetMapping("/comments/{commentId}")
+    public AdminCommentDetail getComment(@PathVariable String commentId, HttpServletRequest request) {
+        SocialCommandContext ctx = readContext(request);
+        ReportApplicationService.CommentPreview preview =
+                reports.commentPreview(ctx, requireCommentId(commentId));
+        return new AdminCommentDetail(preview.commentId().value(), preview.contentId().value(),
+                preview.body(),
+                AdminStateVocabulary.requireEmitted("AdminCommentDetail.state", preview.status().name(),
+                        preview.commentId()),
+                preview.anonymous(), preview.createdAt());
+    }
+
+    /** 契约 {@code AdminCommentDetail}（评论目标预览：正文对裁决人解密，状态过值域闸）。 */
+    public record AdminCommentDetail(String commentId, String contentId, String body, String state,
+                                     boolean anonymous, Instant createdAt) {
+    }
+
     @PostMapping("/reports/{id}/decision")
     public ActionReceipt decide(@PathVariable String id,
                                 @RequestBody @Valid ReportDecisionRequest body,
@@ -171,6 +189,13 @@ public class V2AdminReportController {
     private static PublicId requireId(String raw) {
         if (!PublicId.isValid(raw)) {
             throw ErrorCode.RESOURCE_NOT_FOUND.of("举报不存在");
+        }
+        return PublicId.parse(raw);
+    }
+
+    private static PublicId requireCommentId(String raw) {
+        if (!PublicId.isValid(raw)) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("被举报评论不存在");
         }
         return PublicId.parse(raw);
     }

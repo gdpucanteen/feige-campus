@@ -29,7 +29,7 @@ class V2ModuleArchitectureTest {
             "org.springframework..", "org.apache.ibatis..", "com.baomidou..", "org.jooq..",
             "org.springframework.data.redis..", "redis..", "com.rabbitmq..", "org.springframework.amqp..",
             "co.elastic..", "org.elasticsearch..", "org.apache.http..", "java.net.http..",
-            "com.aliyun..", "com.auth0..", "com.fasterxml.jackson..", "jakarta.validation..",
+            "com.aliyun..", "com.auth0..", "com.fasterxml.jackson..", "tools.jackson..", "jakarta.validation..",
             "jakarta.servlet..", "io.github.resilience4j..", "javax.crypto..", "java.sql..",
     };
 
@@ -107,7 +107,9 @@ class V2ModuleArchitectureTest {
                 .orShould().dependOnClassesThat().haveSimpleNameEndingWith("Repository")
                 .orShould().dependOnClassesThat().haveSimpleNameEndingWith("Mapper")
                 .orShould().dependOnClassesThat().haveFullyQualifiedName("org.springframework.data.redis.core.RedisTemplate")
-                .orShould().dependOnClassesThat().haveFullyQualifiedName("com.fasterxml.jackson.databind.ObjectMapper")
+                .orShould().dependOnClassesThat().haveFullyQualifiedName("com.fasterxml.jackson.databind.json.JsonMapper")
+                .orShould().dependOnClassesThat().haveFullyQualifiedName("tools.jackson.databind.JsonMapper")
+                .orShould().dependOnClassesThat().haveFullyQualifiedName("tools.jackson.databind.json.JsonMapper")
                 .because("Controller 只做认证上下文、参数校验、调用 application、映射响应")
                 .check(productionClasses);
     }

@@ -112,7 +112,9 @@ public class V2AdminModerationController {
                 snapshot.status(), snapshot.verificationSchoolId(), snapshot.policyVersion(), admin.viewScope());
         com.feige.v2.content.application.ContentDetailView detail =
                 contents.reviewDetail(viewer, requireContentId(id));
-        var author = detail.author();
+        if (detail.author() == null) {
+            throw ErrorCode.INTERNAL_ERROR.of("Missing author presentation in moderation detail");
+        }
         var authorView = authorViewOf(detail.author());
         return new AdminContentDetail(detail.contentId().value(),
                 AdminStateVocabulary.requireEmitted("AdminContentDetail.kind", detail.type().name(), detail.contentId()),
@@ -120,6 +122,10 @@ public class V2AdminModerationController {
                 detail.title() == null ? "" : detail.title(),
                 detail.body() == null ? "" : detail.body().text(),
                 authorView,
+                detail.media().stream()
+                        .map(signed -> new AdminContentDetail.AdminMedia(signed.ref().mediaId().value(),
+                                signed.signedUrl()))
+                        .toList(),
                 detail.createdAt(), detail.publishedAt(), detail.pinned(), detail.collapsed());
     }
 
@@ -143,12 +149,16 @@ public class V2AdminModerationController {
         return PublicId.parse(raw);
     }
 
-    /** 契约 {@code AdminContentDetail}（author 与契约同形：被策略脱敏时 authorId/handle 缺席）。 */
+    /** 契约 {@code AdminContentDetail}（author 与契约同形：被策略脱敏时 authorId/handle 缺席；
+     *  media 为按请求签发的短时效图片地址——审核台"看得见"图片，治理盲审收口 B1.5）。 */
     public record AdminContentDetail(String id, String kind, String moderationState, String title, String body,
-                                     Author author, Instant createdAt, Instant publishedAt,
+                                     Author author, List<AdminMedia> media, Instant createdAt, Instant publishedAt,
                                      boolean pinned, boolean collapsed) {
 
         public record Author(String authorId, String handle, boolean masked) {
+        }
+
+        public record AdminMedia(String mediaId, String url) {
         }
     }
 

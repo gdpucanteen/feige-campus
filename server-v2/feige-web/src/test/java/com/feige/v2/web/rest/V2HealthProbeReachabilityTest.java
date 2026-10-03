@@ -12,13 +12,15 @@ import com.feige.v2.web.config.V2GatewayProperties;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.feige.v2.web.security.V2GatewayGateFilter;
 import com.feige.v2.web.security.WriteGate;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.HealthEndpoint;
+import org.springframework.boot.health.actuate.endpoint.HealthDescriptor;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.actuate.endpoint.IndicatedHealthDescriptor;
+import org.springframework.boot.health.contributor.Health;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 两条切换判据到底"能不能被敲到"（附录B Task 13 / Task 16 开写门禁；台账 B-1 的收尾）。
@@ -28,12 +30,12 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  * 任何一处漏了 {@code /api/v2/health/}，表现都是发布机拿到 401 / 426 / WRITE_FROZEN。
  * 本类用生产代码里那份默认名单，把三者拼成一条真请求打一遍。
  *
- * <p>这里把 {@link HealthEndpoint} mock 掉：本类的主题是"过滤器链与映射"，
- * 健康语义本身在 {@code V2ReadinessControllerTest} 里用真端点证过，不在这里重复。
+ * <p>{@link HealthEndpoint} 用 mock（SB4 的 {@code HealthDescriptor} 是密封抽象类，反射之外
+ * 无法构造；本类只证"过滤器链与映射"，健康装配语义在集成面与 staging 真探针覆盖）。
  */
 class V2HealthProbeReachabilityTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = new JsonMapper();
 
     /** 全走紧凑构造器补齐的生产默认名单：测试不另抄一份路径，抄了就会和线上分叉。 */
     private final V2GatewayProperties gateway = new V2GatewayProperties(null, false, null, null, null);
@@ -100,7 +102,7 @@ class V2HealthProbeReachabilityTest {
 
     private MockMvc mockMvc(boolean frozen) {
         HealthEndpoint health = mock(HealthEndpoint.class);
-        when(health.healthForPath("readiness")).thenReturn(Health.up().build());
+        when(health.healthForPath("readiness")).thenReturn(upDescriptor());
         MigrationStatusSource migrations = () -> MigrationStatusSource.MigrationStatus.available("23", 23, false);
         WriteGate writeGate = WriteGate.fromStartupConfig(frozen);
         V2ReadinessController controller = new V2ReadinessController(health, writeGate, migrations);
@@ -113,5 +115,16 @@ class V2HealthProbeReachabilityTest {
                         // 这里表现为 NPE 而不是悄悄放行，同样会红。
                         new V2AuthenticationFilter(null, mapper, gateway.publicPaths()))
                 .build();
+    }
+
+    /** {@link IndicatedHealthDescriptor} 构造器包私有 + 类密封：反射是测试侧唯一构造路径。 */
+    private static HealthDescriptor upDescriptor() {
+        try {
+            var ctor = IndicatedHealthDescriptor.class.getDeclaredConstructor(Health.class);
+            ctor.setAccessible(true);
+            return ctor.newInstance(Health.up().build());
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException("构造健康描述符失败", ex);
+        }
     }
 }

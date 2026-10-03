@@ -32,17 +32,20 @@ public final class ReactionApplicationService {
     private final ReactionRepository reactions;
     private final CommentRepository comments;
     private final ContentAccessQueryPort contentAccess;
+    private final com.feige.v2.social.port.SocialActorQueryPort actors;
     private final NotificationApplicationService notifications;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
 
     public ReactionApplicationService(ReactionRepository reactions, CommentRepository comments,
                                       ContentAccessQueryPort contentAccess,
+                                      com.feige.v2.social.port.SocialActorQueryPort actors,
                                       NotificationApplicationService notifications,
                                       TimeProvider time, UnitOfWork unitOfWork) {
         this.reactions = Objects.requireNonNull(reactions, "reactions");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
+        this.actors = Objects.requireNonNull(actors, "actors");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
@@ -161,7 +164,13 @@ public final class ReactionApplicationService {
             case CONTENT -> contentFacts(ctx, targetId, kind);
             case COMMENT -> commentFacts(ctx, targetId, kind);
             // 用户主页的"点赞 TA"不指向任何正文，因此没有内容闸门可言；租户由会话上下文决定。
-            case USER -> new Facts(ctx.tenantId(), true, null, targetId, null);
+            // 但目标必须真实存在（B2）：零校验会让人给任意 UUID 点赞并给不存在的"作者"落通知。
+            case USER -> {
+                if (actors.findActor(targetId).isEmpty()) {
+                    throw ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在");
+                }
+                yield new Facts(ctx.tenantId(), true, null, targetId, null);
+            }
         };
     }
 

@@ -35,6 +35,17 @@ public interface UnitOfWork {
     <T> T inTransaction(Supplier<T> action);
 
     /**
+     * 注册"提交后执行"的回调（论坛 B2 尾巴：WS 直推等外部副作用移出事务）。
+     *
+     * <p>默认实现立即执行——透传/内存台架与无事务调用点的语义保持不变；生产实现
+     * （如 {@code JooqUnitOfWork}）应在<b>事务成功提交后</b>按注册顺序执行，
+     * 回滚时丢弃。事务内注册、事务外调用均合法：无活动事务 = 立即执行。
+     */
+    default void afterCommit(Runnable action) {
+        action.run();
+    }
+
+    /**
      * 无事务边界的退化实现：<b>只允许</b>出现在内存测试台里。
      * 生产装配必须提供 {@code JooqUnitOfWork}，否则"原子性"退化为顺序写。
      */

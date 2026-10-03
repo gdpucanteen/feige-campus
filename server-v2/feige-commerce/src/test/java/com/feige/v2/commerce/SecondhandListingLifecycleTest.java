@@ -61,10 +61,11 @@ class SecondhandListingLifecycleTest {
     private final CommerceFakes.SecondhandSettings settings = new CommerceFakes.SecondhandSettings();
     private final CommerceFakes.MembershipEntitlements entitlements = new CommerceFakes.MembershipEntitlements();
     private final CommerceFakes.Verifications verifications = new CommerceFakes.Verifications(true);
+    private final CommerceFakes.SecondhandOrders orders = new CommerceFakes.SecondhandOrders();
     private final SecondhandPolicyApplicationService policy = new SecondhandPolicyApplicationService(listings,
             settings, entitlements, verifications, time);
     private final SecondhandListingApplicationService service = new SecondhandListingApplicationService(listings,
-            reservations, idempotency, identifiers, time, policy,
+            orders, reservations, idempotency, identifiers, time, policy,
             com.feige.v2.kernel.observability.V2Metrics.noop());
 
     private final PublicId seller = PublicId.random();
@@ -118,8 +119,8 @@ class SecondhandListingLifecycleTest {
     @DisplayName("发布落了库存行的商品可直接预占并转 RESERVED（发布→下单闭环）")
     void publishedListingCanBeReservedWithoutManualSeed() {
         CommerceFakes.Reservations isolated = new CommerceFakes.Reservations();
-        SecondhandListingApplicationService fresh = new SecondhandListingApplicationService(listings, isolated,
-                idempotency, identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop());
+        SecondhandListingApplicationService fresh = new SecondhandListingApplicationService(listings, orders,
+                isolated, idempotency, identifiers, time, policy, com.feige.v2.kernel.observability.V2Metrics.noop());
         SecondhandListing published = fresh.publish(sellerTenant(), command("无需手工种库存行的商品"),
                 IdempotencyKey.of("publish-key-no-seed"));
 
@@ -166,7 +167,7 @@ class SecondhandListingLifecycleTest {
                 null, true, "OK");
         org.mockito.Mockito.when(mockPolicy.assertCanPublish(any())).thenReturn(withinDecision);
         org.mockito.Mockito.when(mockPolicy.publishPolicy(any())).thenReturn(overDecision);
-        var racing = new SecondhandListingApplicationService(listings, reservations, idempotency,
+        var racing = new SecondhandListingApplicationService(listings, orders, reservations, idempotency,
                 identifiers, time, mockPolicy, com.feige.v2.kernel.observability.V2Metrics.noop());
 
         var thrown = catchThrowable(() -> racing.publish(sellerTenant(),

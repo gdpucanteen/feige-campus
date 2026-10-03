@@ -128,6 +128,8 @@ class V2AdminReadControllerTest {
             case "/pages" -> {
                 fields.add(new AdminField("key", "home", false));
                 fields.add(new AdminField("version", "2", false));
+                fields.add(new AdminField("headRevision", "3", false));
+                fields.add(new AdminField("publishedRevision", "2", false));
             }
             case "/courses" -> {
                 fields.add(new AdminField("code", "CS101", false));
@@ -823,6 +825,8 @@ class V2AdminReadControllerTest {
                 org.junit.jupiter.params.provider.Arguments.of("/pages", "PUBLISHED", "key", "PageTemplate 的 key 一格"),
                 org.junit.jupiter.params.provider.Arguments.of("/pages", "PUBLISHED", "version",
                         "PageTemplate 的 version 一格"),
+                org.junit.jupiter.params.provider.Arguments.of("/pages", "PUBLISHED", "headRevision",
+                        "PageTemplate 的 headRevision 一格"),
                 org.junit.jupiter.params.provider.Arguments.of("/courses", "-", "code", "Course 的 code 一格"),
                 org.junit.jupiter.params.provider.Arguments.of("/courses", "-", "name", "Course 的 name 一格"),
                 org.junit.jupiter.params.provider.Arguments.of("/activities", "OPEN", "title", "Activity 的 title 一格"),

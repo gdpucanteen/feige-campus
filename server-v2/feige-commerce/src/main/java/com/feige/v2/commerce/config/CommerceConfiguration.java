@@ -25,6 +25,7 @@ import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.commerce.port.SecondhandCreditRepository;
+import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
 import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
@@ -102,10 +103,6 @@ public record CommerceConfiguration(CommercePolicy policy) {
                                     com.feige.v2.kernel.observability.V2Metrics metrics) {
         Objects.requireNonNull(ports, "ports");
         Objects.requireNonNull(unitOfWork, "unitOfWork");
-        TradeApplicationService trades = new TradeApplicationService(ports.secondhandOrders(),
-                ports.reservations(), ports.settlements(), ports.payments(), ports.notifications(),
-                ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), policy,
-                unitOfWork);
         ErrandEvidenceService evidenceService = new ErrandEvidenceService(ports.errandOrders(),
                 ports.errandEvidence(), ports.errandEvidenceMedia(), ports.idempotency(), ports.identifiers(),
                 ports.time(), unitOfWork);
@@ -128,9 +125,14 @@ public record CommerceConfiguration(CommercePolicy policy) {
         SecondhandPolicyApplicationService policy = new SecondhandPolicyApplicationService(
                 ports.secondhandListings(), ports.secondhandSettings(), ports.membershipEntitlements(),
                 ports.studentVerifications(), ports.time());
+        TradeApplicationService trades = new TradeApplicationService(ports.secondhandOrders(),
+                ports.reservations(), ports.settlements(), ports.payments(), ports.notifications(),
+                ports.idempotency(), ports.events(), ports.audit(), ports.identifiers(), ports.time(), this.policy,
+                unitOfWork, ports.studentVerifications(), ports.secondhandSettings(),
+                ports.membershipEntitlements(), ports.feeSnapshots());
         SecondhandListingApplicationService listings = new SecondhandListingApplicationService(
-                ports.secondhandListings(), ports.reservations(), ports.idempotency(), ports.identifiers(),
-                ports.time(), policy, metrics);
+                ports.secondhandListings(), ports.secondhandOrders(), ports.reservations(), ports.idempotency(),
+                ports.identifiers(), ports.time(), policy, metrics);
         SecondhandMembershipApplicationService membership = new SecondhandMembershipApplicationService(
                 policy, ports.secondhandSettings(), ports.membershipEntitlements(), ports.idempotency(),
                 ports.identifiers(), ports.time());
@@ -169,7 +171,8 @@ public record CommerceConfiguration(CommercePolicy policy) {
                              SecondhandGlobalSettingRepository secondhandSettings,
                              SecondhandMembershipEntitlementRepository membershipEntitlements,
                              StudentVerificationSnapshotPort studentVerifications,
-                             SecondhandCreditRepository creditStore) {
+                             SecondhandCreditRepository creditStore,
+                             SecondhandFeeSnapshotRepository feeSnapshots) {
 
         /** 收货码展示密文端口的应用侧别名（实现由基础设施用 AesGcmCipher 提供）。 */
         public interface ErrandReceiptServiceCipher extends
@@ -204,6 +207,7 @@ public record CommerceConfiguration(CommercePolicy policy) {
             Objects.requireNonNull(membershipEntitlements, "membershipEntitlements");
             Objects.requireNonNull(studentVerifications, "studentVerifications");
             Objects.requireNonNull(creditStore, "creditStore");
+            Objects.requireNonNull(feeSnapshots, "feeSnapshots");
         }
     }
 

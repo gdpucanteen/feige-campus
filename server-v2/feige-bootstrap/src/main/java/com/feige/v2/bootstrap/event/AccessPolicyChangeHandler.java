@@ -56,7 +56,6 @@ public final class AccessPolicyChangeHandler {
         int pages = 0;
         int reindexed = 0;
         int evicted = 0;
-        int revokedShares = 0;
         String cursor = null;
         boolean truncated = false;
         while (true) {
@@ -65,7 +64,6 @@ public final class AccessPolicyChangeHandler {
             pages++;
             reindexed += page.reindexedContentIds().size();
             evicted += page.evictedKeys();
-            revokedShares += page.revokedShareGrants();
             cursor = page.nextCursor();
             if (!page.hasMore() || cursor == null) {
                 break;
@@ -80,7 +78,6 @@ public final class AccessPolicyChangeHandler {
             }
         }
         return "access-policy-changed:school=" + schoolId + ":v" + previousVersion + "->v" + policyVersion
-                + ":pages=" + pages + ":reindexed=" + reindexed + ":evicted=" + evicted
-                + ":sharesRevoked=" + revokedShares;
+                + ":pages=" + pages + ":reindexed=" + reindexed + ":evicted=" + evicted;
     }
 }

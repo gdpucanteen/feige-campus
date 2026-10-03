@@ -1,0 +1,139 @@
+package com.feige.v2.platform.operation;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 论坛设置中心用例（B5）：默认回落、覆盖合并、CAS/理由校验、fail-closed。 */
+class ForumSettingsServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-10-02T08:00:00Z");
+
+    static final class FakeStore implements ForumSettingStore {
+        Map<String, Object> row;
+        long version = 0L;
+        int loadCalls = 0;
+
+        FakeStore() {
+        }
+
+        FakeStore(Map<String, Object> row, long version) {
+            this.row = row;
+            this.version = version;
+        }
+
+        @Override
+        public Optional<StoredSettings> load() {
+            loadCalls++;
+            if (row == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new StoredSettings(Map.copyOf(row), version, NOW));
+        }
+
+        @Override
+        public long casUpdate(Map<String, Object> values, long expectedVersion, String reason, String updatedBy,
+                              Instant at) {
+            if (row == null) {
+                if (expectedVersion != 0L) {
+                    throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("尚未初始化");
+                }
+                row = Map.copyOf(values);
+                version = 1L;
+                return 1L;
+            }
+            if (version != expectedVersion) {
+                throw com.feige.v2.kernel.error.ErrorCode.CONFLICT.of("并发保存冲突");
+            }
+            row = Map.copyOf(values);
+            version = expectedVersion + 1;
+            return version;
+        }
+    }
+
+    private static ForumSettingsService service(ForumSettingStore store) {
+        return new ForumSettingsService(store, () -> NOW);
+    }
+
+    @Test
+    @DisplayName("无行：回落注册表全默认，version=0")
+    void defaultsWhenNoRow() {
+        var resolved = service(new FakeStore()).current();
+        assertThat(resolved.version()).isZero();
+        assertThat(resolved.values()).containsEntry(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 5);
+        assertThat(resolved.values()).hasSize(ForumSettingRegistry.ENTRIES.size());
+    }
+
+    @Test
+    @DisplayName("覆盖合并：store 值盖默认，未覆盖键保持默认")
+    void overridesMergeOntoDefaults() {
+        var resolved = service(new FakeStore(Map.of(
+                ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 8,
+                ForumSettingRegistry.CONTENT_CACHE_TTL_MINUTES, 15), 3)).current();
+        assertThat(resolved.version()).isEqualTo(3);
+        assertThat(resolved.values()).containsEntry(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 8)
+                .containsEntry(ForumSettingRegistry.CONTENT_CACHE_TTL_MINUTES, 15)
+                .containsEntry(ForumSettingRegistry.CONTENT_DEFAULT_PAGE_SIZE, 20);
+    }
+
+    @Test
+    @DisplayName("update：理由缺失 400、未知键 400、越界 400；成功后缓存失效立即可见新值")
+    void updateValidatesAndRefreshes() {
+        FakeStore store = new FakeStore();
+        ForumSettingsService service = service(store);
+
+        assertThatThrownBy(() -> service.update(Map.of(), 0, "  ", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(Map.of("no.such.key", 1), 0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+        assertThatThrownBy(() -> service.update(Map.of(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 1),
+                0, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class);
+
+        long version = service.update(Map.of(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 6), 0,
+                "开学季提高阈值", "admin");
+        assertThat(version).isEqualTo(1);
+        assertThat(service.current().values())
+                .containsEntry(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 6);
+        assertThat(store.loadCalls).as("保存后本实例用新鲜缓存应答，不打库").isZero();
+    }
+
+    @Test
+    @DisplayName("CAS 冲突透传：并发方先行保存时 409")
+    void casConflictPropagates() {
+        ForumSettingsService service = service(new FakeStore(
+                Map.of(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 5), 4));
+
+        assertThatThrownBy(() -> service.update(Map.of(ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD, 6),
+                2, "理由", "admin"))
+                .isInstanceOf(com.feige.v2.kernel.error.V2Exception.class)
+                .extracting(ex -> ((com.feige.v2.kernel.error.V2Exception) ex).errorCode())
+                .isEqualTo(com.feige.v2.kernel.error.ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("fail-closed：存储抛异常回落注册表默认，论坛不停摆")
+    void storageFailureFallsBackToDefaults() {
+        ForumSettingStore broken = new ForumSettingStore() {
+            @Override
+            public Optional<StoredSettings> load() {
+                throw new IllegalStateException("db down");
+            }
+
+            @Override
+            public long casUpdate(Map<String, Object> values, long expectedVersion, String reason, String updatedBy,
+                                  Instant at) {
+                throw new IllegalStateException("db down");
+            }
+        };
+        var resolved = service(broken).current();
+        assertThat(resolved.values()).isEqualTo(ForumSettingRegistry.DEFAULTS);
+    }
+}

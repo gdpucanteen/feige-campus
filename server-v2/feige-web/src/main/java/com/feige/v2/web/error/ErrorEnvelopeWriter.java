@@ -6,9 +6,10 @@ import java.nio.charset.StandardCharsets;
 
 import com.feige.v2.contracts.api.ApiErrorEnvelope;
 import com.feige.v2.kernel.error.ErrorCode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * advice 够不到的交付面出口（servlet 过滤器、ws 握手拒绝、流式端点的同步错误段）共用的
@@ -21,7 +22,7 @@ import org.springframework.http.MediaType;
  */
 public final class ErrorEnvelopeWriter {
 
-    private static final ObjectMapper WRITER = new ObjectMapper();
+    private static final JsonMapper WRITER = new JsonMapper();
 
     private ErrorEnvelopeWriter() {
     }
@@ -45,7 +46,7 @@ public final class ErrorEnvelopeWriter {
     public static void writeTo(OutputStream out, ErrorCode code, String detail, String traceId) {
         try {
             WRITER.writeValue(out, ApiErrorEnvelope.of(code, detail, traceId));
-        } catch (IOException ignored) {
+        } catch (JacksonException ignored) {
             // 错误体写不出去时状态码已置位；无第二出口
         }
     }

@@ -9,6 +9,7 @@ import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.trade.TradeOrderState;
 import com.feige.v2.content.domain.ContentStatus;
 import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.domain.Report;
 import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
@@ -115,6 +116,9 @@ public final class AdminStateVocabulary {
      * 与 {@code AdminStateVocabularyTest#verificationDomainIsTheSharedEnum} 一起钉住。
      */
     public static final List<String> VERIFICATION = names(VerificationStatus.values());
+
+    /** 评论状态（举报目标预览 B1.5）：裁决台展示被举报评论本体的状态格。 */
+    public static final List<String> COMMENT_STATE = names(CommentStatus.values());
 
     /** subjectType → 该 subject 的 state 取值域；没登记的 subject 不允许接受 state 参数。 */
     private static final Map<String, List<String>> BY_SUBJECT = Map.of(
@@ -343,6 +347,7 @@ public final class AdminStateVocabulary {
             Map.entry("AdminContentRecord.state", CONTENT),
             Map.entry("AdminContentDetail.kind", CONTENT_KIND),
             Map.entry("AdminContentDetail.moderationState", CONTENT),
+            Map.entry("AdminCommentDetail.state", COMMENT_STATE),
             // AdminContentRecord.author 这一枚子对象里的枚举格：契约把它列进 required，值出自身份侧枚举
             Map.entry("AuthorSnapshotPublic.verification", VERIFICATION),
             Map.entry("AdminUserRecord.role", ROLE),

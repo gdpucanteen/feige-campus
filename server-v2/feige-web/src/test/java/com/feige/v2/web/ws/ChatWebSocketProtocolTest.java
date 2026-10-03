@@ -22,6 +22,8 @@ import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
@@ -30,8 +32,9 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.feige.v2.social.port.ConversationListingLinkPort;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -76,9 +79,12 @@ class ChatWebSocketProtocolTest {
     private TenantApplicationService tenants;
     private DirectMessageApplicationService messages;
     private StudentVerificationApplicationService profiles;
+    private SecondhandPolicyApplicationService secondhandPolicy;
+    private SecondhandListingApplicationService secondhandListings;
+    private ConversationListingLinkPort listingLinks;
     @SuppressWarnings("unchecked")
     private final ObjectProvider<ChatSessionGateway> gateway = mock(ObjectProvider.class);
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = new JsonMapper();
     private ChatWebSocketHandler handler;
 
     @BeforeEach
@@ -86,11 +92,15 @@ class ChatWebSocketProtocolTest {
         tenants = mock(TenantApplicationService.class);
         messages = mock(DirectMessageApplicationService.class);
         profiles = mock(StudentVerificationApplicationService.class);
+        secondhandPolicy = mock(SecondhandPolicyApplicationService.class);
+        secondhandListings = mock(SecondhandListingApplicationService.class);
+        listingLinks = mock(ConversationListingLinkPort.class);
         when(profiles.snapshotFor(eq(STUDENT), eq(TENANT))).thenReturn(
                 new StudentVerificationApplicationService.VerificationSnapshot(
                         STUDENT, TENANT, VerificationStatus.VERIFIED, TENANT, SchoolAccessPolicyMode.OFF,
                         7L, null));
-        handler = new ChatWebSocketHandler(messages, profiles, gateway,
+        handler = new ChatWebSocketHandler(messages, profiles, secondhandPolicy, secondhandListings,
+                listingLinks, gateway,
                 new com.feige.v2.web.config.V2RealtimeJson(mapper));
     }
 
@@ -322,6 +332,54 @@ class ChatWebSocketProtocolTest {
         assertThat(ack.get("replay").asBoolean()).isFalse();
     }
 
+    @Test
+    @DisplayName("二手商品关联会话在 WebSocket 发送时重验双方学生身份")
+    void linkedSecondhandConversationRejectsUnverifiedPeer() {
+        PublicId conversationId = PublicId.random();
+        PublicId listingId = PublicId.random();
+        PublicId peerId = PublicId.random();
+        when(listingLinks.listingIdsForConversations(TENANT, List.of(conversationId)))
+                .thenReturn(Map.of(conversationId, List.of(listingId)));
+        when(messages.peerIdForConversation(any(SocialCommandContext.class), eq(conversationId))).thenReturn(peerId);
+        when(profiles.snapshotFor(eq(peerId), eq(TENANT))).thenReturn(
+                new StudentVerificationApplicationService.VerificationSnapshot(
+                        peerId, TENANT, VerificationStatus.UNVERIFIED, null, SchoolAccessPolicyMode.OFF,
+                        7L, null));
+        TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
+
+        frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + conversationId
+                + "\",\"clientMessageId\":\"" + PublicId.random() + "\",\"body\":\"hello\"}");
+
+        assertThat(read(session.sent.get(0)).get("type").asText()).isEqualTo("chat.error");
+        verify(messages, never()).sendIn(any(), eq(conversationId), any(), any());
+    }
+
+    @Test
+    @DisplayName("历史二手商品已下架时，WebSocket 关联会话仍允许认证学生发送消息")
+    void historicalSecondhandConversationRemainsWritableAfterListingIsUnavailable() {
+        PublicId conversationId = PublicId.random();
+        PublicId listingId = PublicId.random();
+        PublicId peerId = PublicId.random();
+        PublicId clientMessageId = PublicId.random();
+        when(listingLinks.listingIdsForConversations(TENANT, List.of(conversationId)))
+                .thenReturn(Map.of(conversationId, List.of(listingId)));
+        when(messages.peerIdForConversation(any(SocialCommandContext.class), eq(conversationId))).thenReturn(peerId);
+        when(profiles.snapshotFor(eq(peerId), eq(TENANT))).thenReturn(
+                new StudentVerificationApplicationService.VerificationSnapshot(
+                        peerId, TENANT, VerificationStatus.VERIFIED, TENANT, SchoolAccessPolicyMode.OFF,
+                        7L, null));
+        when(secondhandListings.detail(any(), eq(listingId)))
+                .thenThrow(ErrorCode.RESOURCE_NOT_FOUND.of("商品已下架"));
+        when(messages.sendIn(any(), eq(conversationId), eq("仍可沟通"), eq(null)))
+                .thenReturn(new DirectMessageApplicationService.SentMessage(conversationId, null, false));
+        TestSession session = connectedSession(ActorRole.STUDENT, mock(ChatSessionGateway.class));
+
+        frame(session.ws, "{\"type\":\"chat.send\",\"conversationId\":\"" + conversationId
+                + "\",\"clientMessageId\":\"" + clientMessageId + "\",\"body\":\"仍可沟通\"}");
+
+        assertThat(read(session.sent.get(0)).get("type").asText()).isEqualTo("chat.ack");
+        verify(messages).sendIn(any(), eq(conversationId), eq("仍可沟通"), eq(null));
+    }
     @Test
     @DisplayName("重复 clientMessageId：仍回 ack 且 replay=true（不重复投递由服务层保证）")
     void duplicateClientMessageIdAcksReplay() {

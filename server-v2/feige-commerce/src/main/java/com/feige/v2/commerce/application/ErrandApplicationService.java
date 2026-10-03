@@ -47,6 +47,7 @@ import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.money.SettlementCommand;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -502,8 +503,22 @@ public class ErrandApplicationService {
                 Supervision replay = Supervision.byParty(actor.actorId(), actor.role(), "收货码完成重放", time.now());
                 return new CompletionResult(order, submitEarning(order, replay, traceId));
             }
-            ErrandReceiptCodeService.Verification verification = receiptCodes.verify(tenantId, orderId, code,
-                    actor.actorId(), idempotencyKey);
+            ErrandReceiptCodeService.Verification verification;
+            try {
+                verification = receiptCodes.verify(tenantId, orderId, code, actor.actorId(), idempotencyKey);
+            } catch (V2Exception failure) {
+                // A competing completion can commit between the initial load and receipt-code verification.
+                // Treat that completed state as an idempotent replay instead of leaking a state-machine
+                // denial from the verification sub-use-case.
+                ErrandOrder current = load(tenantId, orderId);
+                if (failure.errorCode() == ErrorCode.TRADE_STATE_TRANSITION_DENIED
+                        && current.orderState().completed()) {
+                    Supervision replay = Supervision.byParty(actor.actorId(), actor.role(), "收货码完成并发重放",
+                            time.now());
+                    return new CompletionResult(current, submitEarning(current, replay, traceId));
+                }
+                throw failure;
+            }
             Invariant.check(verification.outcome() == ErrandReceiptCodeService.Verification.Outcome.VERIFIED,
                     verification.outcome() == ErrandReceiptCodeService.Verification.Outcome.LOCKED
                             ? ErrorCode.ERRAND_RECEIPT_CODE_LOCKED : ErrorCode.ERRAND_RECEIPT_CODE_INVALID,
@@ -991,6 +1006,9 @@ public class ErrandApplicationService {
     /** 用户跑腿档案聚合投影（最近订单保留领域形状，出参闸在交付层 {@code rowOf}）。 */
     public record ErrandUserProfile(PublicId userId, RiderSummary rider, UserErrandStats errandStats,
                                     List<ErrandOrder> recentOrders) {
+        public ErrandUserProfile {
+            recentOrders = List.copyOf(recentOrders);
+        }
     }
 
     /** 后台筛选条件（词表 {@code name()}，{@code null} 即不参与谓词）。 */

@@ -14,6 +14,8 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
+import com.feige.v2.platform.lowcode.LowcodeSchemaPrecheck;
 import com.feige.v2.platform.port.DomainEventPublisher;
 import com.feige.v2.platform.port.PageTemplateRepository;
 
@@ -39,19 +41,30 @@ public final class PagePublisher {
     private final PageTemplateRepository pages;
     private final DomainEventPublisher events;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
 
     public PagePublisher(PageTemplateRepository pages, DomainEventPublisher events, TimeProvider time) {
+        this(pages, events, time, UnitOfWork.passthrough());
+    }
+
+    public PagePublisher(PageTemplateRepository pages, DomainEventPublisher events, TimeProvider time,
+                         UnitOfWork unitOfWork) {
         this.pages = Objects.requireNonNull(pages, "pages");
         this.events = Objects.requireNonNull(events, "events");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** 追加一个不可变修订并把模板头前移（CAS）。 */
     public PageModel.Revision submitRevision(ActiveTenant tenant, PublicId templateId, String schema,
                                              long expectedTemplateVersion) {
+        return unitOfWork.inTransaction(() -> submitRevisionInternal(tenant, templateId, schema, expectedTemplateVersion));
+    }
+
+    private PageModel.Revision submitRevisionInternal(ActiveTenant tenant, PublicId templateId, String schema,
+                                             long expectedTemplateVersion) {
         Objects.requireNonNull(tenant, "tenant");
-        require(schema != null && !schema.isBlank(), ErrorCode.VALIDATION_FAILED, "页面 schema 不能为空");
-        require(schema.length() <= 512 * 1024, ErrorCode.VALIDATION_FAILED, "页面 schema 超过 512KB");
+        validateSchema(schema);
         PageModel.Template template = loadTemplate(tenant, templateId);
         require(template.version() == expectedTemplateVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
                 "模板已被并发修改，请重读（当前版本 " + template.version() + "）");
@@ -85,9 +98,12 @@ public final class PagePublisher {
      * 修订号 append-only，不存在把半成品悄悄补完的路径。
      */
     public DraftSnapshot createDraft(ActiveTenant tenant, String slug, String name, String schema) {
+        return unitOfWork.inTransaction(() -> createDraftInternal(tenant, slug, name, schema));
+    }
+
+    private DraftSnapshot createDraftInternal(ActiveTenant tenant, String slug, String name, String schema) {
         Objects.requireNonNull(tenant, "tenant");
-        require(schema != null && !schema.isBlank(), ErrorCode.VALIDATION_FAILED, "页面 schema 不能为空");
-        require(schema.length() <= 512 * 1024, ErrorCode.VALIDATION_FAILED, "页面 schema 超过 512KB");
+        validateSchema(schema);
         require(slug != null && !slug.isBlank(), ErrorCode.VALIDATION_FAILED, "页面 slug 不能为空");
         if (pages.findBySlug(tenant.tenantId(), slug).isPresent()) {
             throw ErrorCode.CONFLICT.of("页面 slug 已存在: " + slug);
@@ -98,7 +114,7 @@ public final class PagePublisher {
             // 预检与插入之间的并发创建：唯一键兜底，语义与预检相同。
             throw ErrorCode.CONFLICT.of("页面 slug 已存在: " + slug);
         }
-        PageModel.Revision revision = submitRevision(tenant, template.id(), schema, template.version());
+        PageModel.Revision revision = submitRevisionInternal(tenant, template.id(), schema, template.version());
         return new DraftSnapshot(pages.template(template.id()).orElse(template), revision);
     }
 
@@ -143,6 +159,11 @@ public final class PagePublisher {
      */
     public PageModel.Release publish(ActiveTenant tenant, PublicId templateId, int revision,
                                      long expectedTemplateVersion) {
+        return unitOfWork.inTransaction(() -> publishInternal(tenant, templateId, revision, expectedTemplateVersion));
+    }
+
+    private PageModel.Release publishInternal(ActiveTenant tenant, PublicId templateId, int revision,
+                                     long expectedTemplateVersion) {
         Objects.requireNonNull(tenant, "tenant");
         PageModel.Template template = loadTemplate(tenant, templateId);
         require(template.version() == expectedTemplateVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
@@ -165,7 +186,7 @@ public final class PagePublisher {
 
     /** v1 激活语义：runtime-pull 模型下发布即生效——同步推进终态并移动指针。 */
     private PageModel.Release activate(PageModel.Release release) {
-        return markResult(release.id(), true, null);
+        return markResultInternal(release.id(), true, null);
     }
 
     /** 归档同模板的孤儿 active 行（前次失败发布的残留），让 V44 守卫放行新发布。 */
@@ -179,6 +200,11 @@ public final class PagePublisher {
      * @param toRevision 必须是已存在且校验和一致的修订
      */
     public PageModel.Release rollback(ActiveTenant tenant, PublicId templateId, int toRevision,
+                                      long expectedTemplateVersion) {
+        return unitOfWork.inTransaction(() -> rollbackInternal(tenant, templateId, toRevision, expectedTemplateVersion));
+    }
+
+    private PageModel.Release rollbackInternal(ActiveTenant tenant, PublicId templateId, int toRevision,
                                       long expectedTemplateVersion) {
         Objects.requireNonNull(tenant, "tenant");
         PageModel.Template template = loadTemplate(tenant, templateId);
@@ -223,6 +249,10 @@ public final class PagePublisher {
      * <p>没有线上版本的模板无"在线"可下，按状态迁移拒绝——那是对着不存在的页面按下线按钮。
      */
     public PageModel.Release offline(ActiveTenant tenant, PublicId templateId, long expectedTemplateVersion) {
+        return unitOfWork.inTransaction(() -> offlineInternal(tenant, templateId, expectedTemplateVersion));
+    }
+
+    private PageModel.Release offlineInternal(ActiveTenant tenant, PublicId templateId, long expectedTemplateVersion) {
         Objects.requireNonNull(tenant, "tenant");
         PageModel.Template template = loadTemplate(tenant, templateId);
         require(template.version() == expectedTemplateVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
@@ -250,6 +280,10 @@ public final class PagePublisher {
 
     /** 激活/失败回调：状态单向迁移 + 成功时取代旧线上版本并移动指针。v1 由发布/回滚用例同步调用；保留公开以兼容未来异步 worker。 */
     public PageModel.Release markResult(PublicId releaseId, boolean success, String failureReason) {
+        return unitOfWork.inTransaction(() -> markResultInternal(releaseId, success, failureReason));
+    }
+
+    private PageModel.Release markResultInternal(PublicId releaseId, boolean success, String failureReason) {
         PageModel.Release release = pages.release(releaseId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("发布记录不存在: " + releaseId));
         if (!PageModel.Release.PENDING.equals(release.state())
@@ -342,6 +376,12 @@ public final class PagePublisher {
         } catch (NoSuchAlgorithmException ex) {
             throw ErrorCode.INTERNAL_ERROR.of("SHA-256 不可用", ex);
         }
+    }
+
+    private static void validateSchema(String schema) {
+        require(schema != null && !schema.isBlank(), ErrorCode.VALIDATION_FAILED, "schema cannot be blank");
+        require(schema.getBytes(StandardCharsets.UTF_8).length <= LowcodeSchemaPrecheck.MAX_SCHEMA_BYTES,
+                ErrorCode.VALIDATION_FAILED, "schema exceeds 256KB");
     }
 
     private static void require(boolean condition, ErrorCode code, String detail) {

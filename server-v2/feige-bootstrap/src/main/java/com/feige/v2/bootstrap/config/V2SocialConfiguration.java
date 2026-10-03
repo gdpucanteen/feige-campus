@@ -9,6 +9,7 @@ import com.feige.v2.infrastructure.db.social.JooqContentModerationAdapter;
 import com.feige.v2.infrastructure.db.social.JooqContentSummaryQuery;
 import com.feige.v2.infrastructure.db.social.JooqConversationRepository;
 import com.feige.v2.infrastructure.db.social.JooqDirectMessageRepository;
+import com.feige.v2.infrastructure.db.social.JooqDirectMessageAdminReadPort;
 import com.feige.v2.infrastructure.db.social.JooqFavoriteFolderRepository;
 import com.feige.v2.infrastructure.db.social.JooqFollowRepository;
 import com.feige.v2.infrastructure.db.social.JooqNotificationRepository;
@@ -35,12 +36,14 @@ import com.feige.v2.social.application.ProfilePrivacyApplicationService;
 import com.feige.v2.social.application.ReactionApplicationService;
 import com.feige.v2.social.application.ReportApplicationService;
 import com.feige.v2.social.config.SocialConfiguration;
+import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.port.CommentRepository;
 import com.feige.v2.social.port.ContentAccessQueryPort;
 import com.feige.v2.social.port.ContentModerationPort;
 import com.feige.v2.social.port.ContentSummaryQueryPort;
 import com.feige.v2.social.port.ConversationRepository;
 import com.feige.v2.social.port.DirectMessageRepository;
+import com.feige.v2.social.port.DirectMessageAdminReadPort;
 import com.feige.v2.social.port.FavoriteRepository;
 import com.feige.v2.social.port.FollowRepository;
 import com.feige.v2.social.port.IdempotentCommandRepository;
@@ -110,6 +113,11 @@ public class V2SocialConfiguration {
     @Bean
     ConversationRepository socialConversationRepository(DSLContext dsl) {
         return new JooqConversationRepository(dsl);
+    }
+
+    @Bean
+    DirectMessageAdminReadPort socialDirectMessageAdminRead(DSLContext dsl, AesGcmCipher cipher) {
+        return new JooqDirectMessageAdminReadPort(dsl, cipher);
     }
 
     @Bean
@@ -238,9 +246,47 @@ public class V2SocialConfiguration {
                 idempotency, realtime, events, time);
     }
 
+    /**
+     * 论坛设置存储（V52 {@code forum_setting} 单行）：设置中心的持久化半区。
+     */
     @Bean
-    SocialConfiguration socialConfiguration() {
-        return SocialConfiguration.defaults();
+    com.feige.v2.platform.operation.ForumSettingStore forumSettingStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.platform.JooqForumSettingRepository(dsl);
+    }
+
+    /**
+     * 论坛设置解析服务（B5）：compose 时从注册表默认 + 单行覆盖解析出运行参数——
+     * SocialConfiguration 是"只 compose 一次"的架构，设置在组装时读取；管理端保存后
+     * 重启（或重新组装）生效，运行时热更留给服务层 Supplier 化的二期。
+     */
+    @Bean
+    com.feige.v2.platform.operation.ForumSettingsService forumSettingsService(
+            com.feige.v2.platform.operation.ForumSettingStore store, TimeProvider time) {
+        return new com.feige.v2.platform.operation.ForumSettingsService(store, time);
+    }
+
+    /**
+     * 社交运行参数从设置中心解析（B5）：折叠阈值/撤回窗口/分页大小等 6 键不再钉死在
+     * productionDefaults——admin 保存 → forum_setting 单行覆盖 → 重启生效。
+     */
+    @Bean
+    SocialConfiguration socialConfiguration(
+            com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
+        var values = forumSettings.current().values();
+        return new SocialConfiguration(new SocialOperationSettings(
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_COMMENT_PAGE_SIZE),
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REPLY_PAGE_SIZE),
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REPORT_FOLD_THRESHOLD),
+                com.feige.v2.platform.operation.ForumSettingRegistry.durationMinutes(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_REVOKE_WINDOW_MINUTES),
+                java.time.Duration.ofDays(90),
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_UNDELIVERED_FLUSH_BATCH),
+                com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
+                        com.feige.v2.platform.operation.ForumSettingRegistry.SOCIAL_MAX_FOLDERS_PER_USER)));
     }
 
     /** 只 compose 一次：八个服务互持（评论/反应/关注/私信借通知服务发通知，举报收口评论展示，私信按隐私设置判准入）。 */

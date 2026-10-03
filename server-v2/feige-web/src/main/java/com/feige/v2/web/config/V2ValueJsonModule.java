@@ -1,15 +1,13 @@
 package com.feige.v2.web.config;
 
-import java.io.IOException;
-
 import com.feige.v2.kernel.id.PublicId;
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.module.SimpleModule;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.module.SimpleModule;
 
 /**
  * 领域值类型与 HTTP JSON 的唯一映射：{@link PublicId} 在线上一律是 UUID 字符串。
@@ -30,9 +28,9 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
  * 不在这里发明第二套错误码，也不放松成"解析失败给 null"——那会让 {@code @NotNull} 之外的
  * 语义（例如游标 ID）静默变成"第一页"。
  *
- * <p>Spring Boot 会把容器里所有 {@code Module} Bean 注入自动配置的
- * {@code ObjectMapper}，因此真机与 MockMvc 台架共用本模块；测试台架直接
- * {@code registerModule(new V2ValueJsonModule())}，不另建一套"测试专用"映射。
+ * <p>Spring Boot 4（Jackson 3）会把容器里所有 {@code JacksonModule} Bean 注入自动配置的
+ * {@code JsonMapper}，因此真机与 MockMvc 台架共用本模块；测试台架直接
+ * {@code addModule(new V2ValueJsonModule())}，不另建一套"测试专用"映射。
  */
 public final class V2ValueJsonModule extends SimpleModule {
 
@@ -42,17 +40,16 @@ public final class V2ValueJsonModule extends SimpleModule {
         addDeserializer(PublicId.class, new PublicIdDeserializer());
     }
 
-    private static final class PublicIdSerializer extends JsonSerializer<PublicId> {
+    private static final class PublicIdSerializer extends ValueSerializer<PublicId> {
         @Override
-        public void serialize(PublicId value, JsonGenerator generator, SerializerProvider provider)
-                throws IOException {
+        public void serialize(PublicId value, JsonGenerator generator, SerializationContext context) {
             generator.writeString(value.value());
         }
     }
 
-    private static final class PublicIdDeserializer extends JsonDeserializer<PublicId> {
+    private static final class PublicIdDeserializer extends ValueDeserializer<PublicId> {
         @Override
-        public PublicId deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+        public PublicId deserialize(JsonParser parser, DeserializationContext context) {
             String raw = parser.getValueAsString();
             if (!PublicId.isValid(raw)) {
                 context.handleWeirdStringValue(PublicId.class, raw, "不是合法的 UUIDv7 标识");

@@ -151,7 +151,7 @@ class NotificationOutboxIdentityIT {
         comments = new CommentApplicationService(commentRows, access(), actors(), idempotency, notifications,
                 SocialOperationSettings.productionDefaults(), time, unitOfWork);
         reactions = new ReactionApplicationService(new JooqReactionRepository(dsl), commentRows, access(),
-                notifications, time, unitOfWork);
+                actors(), notifications, time, unitOfWork);
     }
 
     @BeforeEach

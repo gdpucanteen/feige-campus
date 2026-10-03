@@ -35,6 +35,7 @@ import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
 import com.feige.v2.commerce.port.SecondhandNotificationTemplatePort;
 import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.commerce.port.SecondhandProfileAccessAuditRepository;
+import com.feige.v2.commerce.port.SecondhandUserDirectoryPort;
 import com.feige.v2.commerce.port.StudentVerificationSnapshotPort;
 import com.feige.v2.contracts.identity.AuthorSnapshot;
 import com.feige.v2.contracts.tenant.ActorRole;
@@ -145,7 +146,8 @@ class V2AdminSecondhandEndpointsTest {
                 .andExpect(jsonPath("$.quota.freeListingQuota").value(4))
                 .andExpect(jsonPath("$.expiryHandling.overQuotaStrategy").value("KEEP_ALL"))
                 .andExpect(jsonPath("$.moderation.reviewEnabled").value(false))
-                .andExpect(jsonPath("$.notificationTemplates").isEmpty());
+                .andExpect(jsonPath("$.notificationTemplates").isEmpty())
+                .andExpect(jsonPath("$.feePolicy.buyerServiceFeeBps").value(0));
     }
 
     @Test
@@ -159,6 +161,7 @@ class V2AdminSecondhandEndpointsTest {
                 + "\"imRetention\":{\"retentionDays\":90,\"destroyEnabled\":true},"
                 + "\"moderation\":{\"reviewEnabled\":false},"
                 + "\"expiryHandling\":{\"overQuotaStrategy\":\"KEEP_ALL\",\"keepRecentN\":0},"
+                + "\"feePolicy\":{\"buyerServiceFeeBps\":500,\"sellerCommissionBps\":300,\"memberServiceFeeDiscountBps\":2000,\"memberCommissionDiscountBps\":1500},"
                 + "\"notificationTemplates\":[]}";
 
         when(settingsService.save(eq(TENANT), any(), any(), eq(1), any())).thenReturn(java.util.Optional.empty());
@@ -191,6 +194,42 @@ class V2AdminSecondhandEndpointsTest {
     // ------------------------------------------------------------------ 360° 档案
 
     @Test
+    @DisplayName("PUT settings：即使请求体尝试关闭 IM 销毁，服务端仍强制固定 90 天自动销毁")
+    void imRetentionCannotBeOverriddenByAdminPayload() throws Exception {
+        String body = "{\"expectedVersion\":0,\"reason\":\"验证 IM 固定安全策略\",\"quota\":"
+                + "{\"freeListingQuota\":4,\"freeUnlimited\":false,\"membershipTriggerEnabled\":true},"
+                + "\"membership\":{\"plans\":[]},"
+                + "\"graduationSeason\":{\"enabled\":false,\"quota\":20,\"unlimited\":false,"
+                + "\"title\":\"毕业季\",\"announcement\":\"公告\"},"
+                + "\"imRetention\":{\"retentionDays\":30,\"destroyEnabled\":false},"
+                + "\"moderation\":{\"reviewEnabled\":false},"
+                + "\"expiryHandling\":{\"overQuotaStrategy\":\"KEEP_ALL\",\"keepRecentN\":0},"
+                + "\"feePolicy\":{\"buyerServiceFeeBps\":0,\"sellerCommissionBps\":0,"
+                + "\"memberServiceFeeDiscountBps\":0,\"memberCommissionDiscountBps\":0},"
+                + "\"notificationTemplates\":[]}";
+        SecondhandGlobalSettings fixed = SecondhandGlobalSettings.defaults();
+        when(settingsService.save(eq(TENANT), any(), any(), eq(0), any()))
+                .thenReturn(Optional.of(new SecondhandSettingsApplicationService.Saved(
+                        1, fixed, PublicId.random(), T0)));
+        when(policy.settings(TENANT)).thenReturn(fixed);
+        when(settingsService.find(TENANT)).thenReturn(Optional.of(
+                new SecondhandSettingsApplicationService.Saved(1, fixed, PublicId.random(), T0)));
+
+        settingsMvc.perform(put("/api/v2/admin/secondhand/settings")
+                        .header("Authorization", "Bearer admin-token")
+                        .header("Idempotency-Key", "sh-settings-fixed-im-0001")
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imRetention.retentionDays").value(90))
+                .andExpect(jsonPath("$.imRetention.destroyEnabled").value(true));
+
+        ArgumentCaptor<SecondhandGlobalSettings> captured = ArgumentCaptor.forClass(SecondhandGlobalSettings.class);
+        Mockito.verify(settingsService).save(eq(TENANT), captured.capture(), any(), eq(0), any());
+        org.assertj.core.api.Assertions.assertThat(captured.getValue().imRetention().retentionDays()).isEqualTo(90);
+        org.assertj.core.api.Assertions.assertThat(captured.getValue().imRetention().destroyEnabled()).isTrue();
+    }
+    @Test
     @DisplayName("GET 档案:reason 必填;返回聚合形状并写访问审计")
     void profileAggregatesAndAudits() throws Exception {
         PublicId subject = PublicId.random();
@@ -216,9 +255,12 @@ class V2AdminSecondhandEndpointsTest {
         when(listings.findPageBySeller(eq(TENANT), any(), any(), eq(5)))
                 .thenReturn(new CursorPage<>(List.of(listing(SecondhandListing.State.ON_SALE)), null, false));
 
+        SecondhandUserDirectoryPort directory = mock(SecondhandUserDirectoryPort.class);
+        when(directory.findByUserId(eq(TENANT), eq(subject))).thenReturn(Optional.of(
+                new SecondhandUserDirectoryPort.Identity(subject, "student", "13800138000")));
         SecondhandUserProfileApplicationService realProfiles =
                 new SecondhandUserProfileApplicationService(listings, orders, credits, audit, verifications,
-                        time, V2Metrics.noop());
+                        time, V2Metrics.noop(), directory);
 
         TenantApplicationService tenants = V2AdminEndpointHarness.tenants();
         org.springframework.test.web.servlet.MockMvc profileMvc = V2AdminEndpointHarness.mvc(
@@ -243,5 +285,42 @@ class V2AdminSecondhandEndpointsTest {
         org.assertj.core.api.Assertions.assertThat(captured[0]).isNotNull();
         org.assertj.core.api.Assertions.assertThat(captured[0].subjectId()).isEqualTo(subject);
         org.assertj.core.api.Assertions.assertThat(captured[0].reason()).isEqualTo("投诉处置核查");
+    }
+    @Test
+    @DisplayName("GET 手机号定位：仅接受本校精确匹配并写入访问审计")
+    void lookupByPhoneIsTenantScopedAndAudited() throws Exception {
+        PublicId subject = PublicId.random();
+        SecondhandUserDirectoryPort directory = mock(SecondhandUserDirectoryPort.class);
+        SecondhandProfileAccessAuditRepository accessAudit = mock(SecondhandProfileAccessAuditRepository.class);
+        when(directory.findByExactPhone(TENANT, "13800138000"))
+                .thenReturn(List.of(new SecondhandUserDirectoryPort.Identity(subject, "张三", "13800138000")));
+
+        SecondhandUserProfileApplicationService realProfiles =
+                new SecondhandUserProfileApplicationService(listings, mock(SecondhandOrderRepository.class),
+                        mock(SecondhandCreditRepository.class), accessAudit,
+                        (accountId, schoolId) -> new StudentVerificationSnapshotPort.Snapshot(
+                                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, schoolId, true),
+                        time, V2Metrics.noop(), directory);
+        org.springframework.test.web.servlet.MockMvc profileMvc = V2AdminEndpointHarness.mvc(
+                new V2AdminSecondhandProfileController(realProfiles, adminAudit),
+                V2AdminEndpointHarness.tenants());
+
+        profileMvc.perform(get("/api/v2/admin/secondhand/users/lookup")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("phone", "13800138000")
+                        .param("reason", "投诉处置核查"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(subject.value()))
+                .andExpect(jsonPath("$.displayName").value("张三"))
+                .andExpect(jsonPath("$.phone").value("13800138000"));
+
+        profileMvc.perform(get("/api/v2/admin/secondhand/users/lookup")
+                        .header("Authorization", "Bearer admin-token")
+                        .param("phone", "13800138000")
+                        .param("reason", "短"))
+                .andExpect(status().isBadRequest());
+
+        Mockito.verify(accessAudit).insert(any(SecondhandProfileAccessAuditRepository.AccessRecord.class));
+        Mockito.verify(directory).findByExactPhone(TENANT, "13800138000");
     }
 }

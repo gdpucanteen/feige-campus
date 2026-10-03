@@ -84,7 +84,14 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
     public record MessageView(PublicId messageId, PublicId conversationId, PublicId senderId, PublicId recipientId,
                               String body, boolean revoked, java.time.Instant createdAt,
                               java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
-                              boolean quotedDenied) {
+                              boolean quotedDenied, String readStatus, java.time.Instant readAt) {
+        public MessageView(PublicId messageId, PublicId conversationId, PublicId senderId, PublicId recipientId,
+                           String body, boolean revoked, java.time.Instant createdAt,
+                           java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
+                           boolean quotedDenied) {
+            this(messageId, conversationId, senderId, recipientId, body, revoked, createdAt, revokedAt,
+                    quotedContentId, quotedText, quotedDenied, revoked ? "READ" : "UNREAD", null);
+        }
     }
 
     /**
@@ -175,6 +182,13 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
         return conversationView(ctx, conversation);
     }
 
+    /** 定位会话对端（IM 收件人）：参与者双方中非当前操作者的一方。 */
+    public PublicId peerIdForConversation(SocialCommandContext ctx, PublicId conversationId) {
+        Conversation conversation = loadConversation(conversationId);
+        conversation.requireParticipant(ctx.actorId());
+        return conversation.otherParticipant(ctx.actorId());
+    }
+
     // ------------------------------------------------------------------ 发送
 
     public SendReceipt send(SocialCommandContext ctx, PublicId recipientId, String body,
@@ -205,22 +219,26 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
             // 重放不再投递：outcome 为 null 表示"这次没有产生任何投递动作"。
             return new SendReceipt(original.id(), conversation.id(), null, true);
         }
-        long expectedLock = conversation.lockVersion();
-        conversation.recordMessage(time.now());
-        conversations.update(conversation, expectedLock);
+        // 位点单调推进（B2）：此前对会话行做 version CAS，两人同时发送时后提交者整事务回滚
+        // （连已插入的消息行）——位点真源是消息行，会话行只是列表排序投影，改单调 UPDATE。
+        conversations.touchLastMessageAt(conversation.id(), time.now());
 
-        RealtimeDeliveryPort.Outcome outcome = deliverToRecipient(recipientId, conversation, stored);
+        // WS 直推移出事务（B2 尾巴）：事务内推 WS，后续步骤失败回滚后收件人会看到
+        // "幽灵消息"——推送注册为 afterCommit 动作；outbox 事件仍随事务落库，
+        // outcome 记录投递计划（实际投递结果由 RealtimeDeliveryPort 离线补发兜底）。
+        unitOfWork.afterCommit(() -> deliverToRecipient(recipientId, conversation, stored));
         events.publish(DomainEventEnvelope.of(EventKind.CHAT_MESSAGE_ROUTED, eventIdOf(stored),
                 stored.id().value(), conversation.tenantId(), time.now(), ctx.traceId(),
-                new RoutedPayload(conversation.id().value(), stored.id().value(), outcome.name(),
-                        quotedContentId == null)));
+                new RoutedPayload(conversation.id().value(), stored.id().value(),
+                        RealtimeDeliveryPort.Outcome.ROUTED_REMOTE.name(), quotedContentId == null)));
         // 逐消息通知（论坛 P1-3，PM 拍板）：dedupeToken=消息 ID——同会话每条消息各自成键，
         // 通知中心未读随消息增长；targetId 保持会话 ID（客户端跳转会话不受影响）。
         notifications.issue(new NotificationApplicationService.Issuance(recipientId, ctx.actorId(),
                 Notification.NotificationAction.DIRECT_MESSAGE, Notification.NotificationTargetType.CONVERSATION,
                 conversation.id(), quotedContentId, conversation.tenantId(), "dm:" + stored.id().value(),
                 ctx.actorId(), stored.id().value()));
-        return new SendReceipt(stored.id(), conversation.id(), outcome, false);
+        return new SendReceipt(stored.id(), conversation.id(),
+                RealtimeDeliveryPort.Outcome.ROUTED_REMOTE, false);
     }
 
     // ------------------------------------------------------------------ 撤回 / 已读
@@ -284,8 +302,10 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
         long expected = message.lockVersion();
         message.revoke(ctx.actorId(), time.now(), settings.revokeWindow());
         messages.update(message, expected);
-        realtime.replaceDelivered(new RealtimeDeliveryPort.Receipt(message.recipientId(), message.conversationId(),
-                message.id(), DirectMessage.REVOKED_PLACEHOLDER, eventIdOf(message)));
+        // 撤回占位的 WS 替换同样移出事务（B2 尾巴）：回滚不能让收件人看到幽灵撤回
+        unitOfWork.afterCommit(() -> realtime.replaceDelivered(new RealtimeDeliveryPort.Receipt(
+                message.recipientId(), message.conversationId(), message.id(),
+                DirectMessage.REVOKED_PLACEHOLDER, eventIdOf(message))));
     }
 
     public int markRead(SocialCommandContext ctx, PublicId conversationId) {
@@ -376,20 +396,31 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
             if (!decision.allowed()) {
                 return new MessageView(message.id(), message.conversationId(), message.senderId(),
                         message.recipientId(), message.renderedBody(), message.revoked(), message.createdAt(),
-                        message.revokedAt(), message.quotedContentId(), AccessDecision.MASKED_EXCERPT, true);
+                        message.revokedAt(), message.quotedContentId(), AccessDecision.MASKED_EXCERPT, true,
+                        readStatus(viewer, message), message.readAt());
             }
             ContentSummary summary = contentSummaries.summaryFor(viewer, message.quotedContentId());
             return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
                     message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(),
                     message.quotedContentId(), summary.gated() ? AccessDecision.MASKED_EXCERPT : summary.text(),
-                    summary.gated());
+                    summary.gated(), readStatus(viewer, message), message.readAt());
         }
         return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
                 message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(), null, null,
-                false);
+                false, readStatus(viewer, message), message.readAt());
     }
 
     /** 服务端组装收件人读取快照：角色按学生处理，管理员审核走独立治理入口。 */
+    static String readStatus(ViewerAccess viewer, DirectMessage message) {
+        // readStatus is an unread/read projection only. Message lifecycle states such as
+        // SENT and REVOKED are represented by the message fields, not this contract enum.
+        if (message.revoked() || message.readAt() != null
+                || Objects.equals(viewer.actorId(), message.senderId())) {
+            return "READ";
+        }
+        return "UNREAD";
+    }
+
     private ViewerAccess viewerOf(PublicId userId, long tenantId) {
         AuthorSnapshot snapshot = actors.findActor(userId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在: " + userId));

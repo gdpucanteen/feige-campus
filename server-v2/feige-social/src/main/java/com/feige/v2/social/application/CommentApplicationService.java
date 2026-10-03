@@ -132,7 +132,10 @@ public final class CommentApplicationService {
             throw new V2Exception(ErrorCode.ACCOUNT_DISABLED, "账号已停用，不能发表评论");
         }
 
-        String action = "comment." + verb.name().toLowerCase() + ":" + contentId.value();
+        // 幂等键带父评论维度（B2）：同键"先顶层后回复"此前会静默返回第一条评论——
+        // 顶层与回复是两个动作事实，开放 API 面下不能共用一个作用域。
+        String action = "comment." + verb.name().toLowerCase() + ":" + contentId.value()
+                + (parentCommentId == null ? "" : ":reply:" + parentCommentId.value());
         String scope = ctx.scopedKey(action);
         CommentView replayed = replayOf(scope, ctx);
         if (replayed != null) {
@@ -150,6 +153,11 @@ public final class CommentApplicationService {
             Comment parent = load(parentCommentId);
             if (!parent.contentId().equals(contentId)) {
                 throw ErrorCode.VALIDATION_FAILED.of("被回复的评论不属于该内容");
+            }
+            // 父评论状态守卫（B2）：已删/被举报折叠的楼层不能续楼——治理绕过口（折叠后
+            // 继续在楼下对话）与"删评静默复活"都从这里堵住；可见性已在上面的内容闸统一裁决。
+            if (parent.status() != CommentStatus.VISIBLE) {
+                throw ErrorCode.CONFLICT.of("被回复的评论当前不可回复: " + parent.status());
             }
             comment = Comment.reply(parent, PublicId.random(), ctx.actorId(), anonymous, pseudonym, frozen, body,
                     time.now());

@@ -72,7 +72,7 @@ class V2SecondhandPolicyControllerTest {
 
     private PublishDecision.Result okDecision() {
         return new PublishDecision.Result(VerificationStatus.VERIFIED, 1L, 4, 0, 4, false, false,
-                null, true, "OK");
+                "\\u6BD5\\u4E1A\\u5B63\\u6E05\\u4ED3", "\\u6BD5\\u4E1A\\u5B63\\u6D3B\\u52A8\\u8FDB\\u884C\\u4E2D", null, true, "OK");
     }
 
     @Test
@@ -86,6 +86,8 @@ class V2SecondhandPolicyControllerTest {
                 .andExpect(jsonPath("$.certification").value("VERIFIED"))
                 .andExpect(jsonPath("$.quota.onlineCount").value(1))
                 .andExpect(jsonPath("$.quota.freeQuota").value(4))
+                .andExpect(jsonPath("$.quota.graduationTitle").value("\\u6BD5\\u4E1A\\u5B63\\u6E05\\u4ED3"))
+                .andExpect(jsonPath("$.quota.graduationAnnouncement").value("\\u6BD5\\u4E1A\\u5B63\\u6D3B\\u52A8\\u8FDB\\u884C\\u4E2D"))
                 .andExpect(jsonPath("$.canPublish").value(true));
     }
 
@@ -93,7 +95,8 @@ class V2SecondhandPolicyControllerTest {
     @DisplayName("GET publish-policy：未认证 => canPublish=false + reasonCode，不抛 5xx")
     void publishPolicyNotCertified() throws Exception {
         when(policy.publishPolicy(any())).thenReturn(new PublishDecision.Result(
-                VerificationStatus.UNVERIFIED, 0L, 4, 0, 4, false, false, null, false, "NOT_CERTIFIED"));
+                VerificationStatus.UNVERIFIED, 0L, 4, 0, 4, false, false,
+                "\\u6BD5\\u4E1A\\u5B63\\u6E05\\u4ED3", "\\u6BD5\\u4E1A\\u5B63\\u6D3B\\u52A8\\u8FDB\\u884C\\u4E2D", null, false, "NOT_CERTIFIED"));
 
         mvc.perform(get("/api/v2/secondhand/publish-policy")
                         .header("Authorization", "Bearer seller-token"))

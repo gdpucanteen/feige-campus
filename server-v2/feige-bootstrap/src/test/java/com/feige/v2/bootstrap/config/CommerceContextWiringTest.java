@@ -92,6 +92,12 @@ class CommerceContextWiringTest {
         com.feige.v2.kernel.observability.V2Metrics v2Metrics() {
             return com.feige.v2.kernel.observability.V2Metrics.noop();
         }
+
+        /** Search mirror substitute keeps this wiring test database-free. */
+        @Bean
+        com.feige.v2.platform.port.SearchMirrorStore searchMirrorStore() {
+            return org.mockito.Mockito.mock(com.feige.v2.platform.port.SearchMirrorStore.class);
+        }
     }
 
     private ApplicationContextRunner runner() {
@@ -101,7 +107,7 @@ class CommerceContextWiringTest {
                 .withInitializer(context -> context.getBeanFactory()
                         .setConversionService(ApplicationConversionService.getSharedInstance()))
                 .withUserConfiguration(SupportBeans.class, V2InfrastructureConfiguration.class,
-                        V2CommerceConfiguration.class);
+                        V2ContentConfiguration.class, V2SocialConfiguration.class, V2CommerceConfiguration.class);
     }
 
     @Test

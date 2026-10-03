@@ -344,8 +344,8 @@ public class V2AdminReadController {
     public record PageTemplateListView(List<PageTemplateView> items, String nextCursor, boolean hasMore) {
     }
 
-    public record PageTemplateView(String id, String tenantId, String key, String name, Integer version,
-                                   String state) {
+    public record PageTemplateView(String id, String tenantId, String key, String name, Long version,
+                                   Integer headRevision, Integer publishedRevision, String state) {
     }
 
     private PageTemplateListView pagesView(String subjectType, String cursor, int limit,
@@ -360,7 +360,9 @@ public class V2AdminReadController {
                 // 读模型里 key 投影的是 page_template.slug（NOT NULL），name 投影的是 name
                 AdminStateVocabulary.requirePresent("PageTemplate.key", field(row, "key"), row.recordId()),
                 field(row, "name"),
-                AdminStateVocabulary.requirePresent("PageTemplate.version", integer(row, "version"), row.recordId()),
+                AdminStateVocabulary.requirePresent("PageTemplate.version", longField(row, "version"), row.recordId()),
+                AdminStateVocabulary.requirePresent("PageTemplate.headRevision", integer(row, "headRevision"), row.recordId()),
+                integer(row, "publishedRevision"),
                 AdminStateVocabulary.requireEmitted("PageTemplate.state", row.state(), row.recordId()));
     }
 

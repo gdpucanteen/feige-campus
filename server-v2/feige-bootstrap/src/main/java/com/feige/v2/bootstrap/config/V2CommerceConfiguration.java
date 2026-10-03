@@ -34,6 +34,7 @@ import com.feige.v2.commerce.port.RiderDocumentRepository;
 import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.commerce.port.RiderProfileRepository;
 import com.feige.v2.commerce.port.SecondhandCreditRepository;
+import com.feige.v2.commerce.port.SecondhandFeeSnapshotRepository;
 import com.feige.v2.commerce.port.SecondhandGlobalSettingRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
 import com.feige.v2.commerce.port.SecondhandMembershipEntitlementRepository;
@@ -64,6 +65,7 @@ import com.feige.v2.infrastructure.db.commerce.JooqSecondhandOrderRepository;
 import com.feige.v2.infrastructure.db.commerce.JooqSettlementCommandQueue;
 import com.feige.v2.infrastructure.db.commerce.JooqStateMoveAudit;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
+import com.feige.v2.infrastructure.security.HmacIndexer;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
@@ -267,9 +269,15 @@ public class V2CommerceConfiguration {
         return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandCreditRepository(dsl);
     }
 
+    /** 订单创建时冻结费用事实；结算只读取该快照，避免后台改费率影响已成立订单。 */
+    @Bean
+    SecondhandFeeSnapshotRepository commerceSecondhandFeeSnapshotStore(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandFeeSnapshotRepository(dsl);
+    }
+
     /**
      * 学生认证快照端口：把身份上下文的生效口径快照翻译给交易域准入策略。
-     * {@code verificationRequired} 来自学校准入策略——不强制认证的学校不构成二手准入门槛。
+     * 二手交易独立于论坛全局准入策略：发布、购买和商品关联私聊始终要求本校有效学生认证。
      */
     @Bean
     StudentVerificationSnapshotPort commerceStudentVerificationSnapshot(
@@ -308,7 +316,26 @@ public class V2CommerceConfiguration {
         return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandProfileAccessAuditRepository(dsl);
     }
 
+    /** 管理端二手用户目录：手机号只走 HMAC 精确查找，明文仅在审计响应内存中短暂存在。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandUserDirectoryPort commerceSecondhandUserDirectory(
+            DSLContext dsl, AesGcmCipher cipher, HmacIndexer phoneIndexer) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandUserDirectory(dsl, cipher, phoneIndexer);
+    }
+
     /** 二手用户 360° 档案（V45）：聚合只读 + 查看即审计；web 层不直依赖仓储。 */
+    @Bean
+    com.feige.v2.commerce.port.SecondhandAdminProfileReadPort commerceSecondhandAdminProfileRead(
+            SecondhandListingRepository listings, SecondhandOrderRepository orders,
+            ErrandOrderRepository errands,
+            com.feige.v2.social.port.ConversationListingLinkPort links,
+            com.feige.v2.social.port.DirectMessageAdminReadPort messages,
+            SecondhandCreditRepository credits,
+            com.feige.v2.commerce.port.SecondhandTransactionRatingRepository ratings) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandAdminProfileReadPort(
+                listings, orders, errands, links, messages, credits, ratings);
+    }
+
     @Bean
     com.feige.v2.commerce.application.SecondhandUserProfileApplicationService secondhandUserProfileService(
             SecondhandListingRepository listings,
@@ -317,11 +344,24 @@ public class V2CommerceConfiguration {
             com.feige.v2.commerce.port.SecondhandProfileAccessAuditRepository accessAudit,
             StudentVerificationSnapshotPort verifications,
             TimeProvider time,
-            com.feige.v2.kernel.observability.V2Metrics metrics) {
+            com.feige.v2.kernel.observability.V2Metrics metrics,
+            com.feige.v2.commerce.port.SecondhandUserDirectoryPort directory,
+            com.feige.v2.commerce.port.SecondhandAdminProfileReadPort profileRead) {
         return new com.feige.v2.commerce.application.SecondhandUserProfileApplicationService(listings, orders,
-                credits, accessAudit, verifications, time, metrics);
+                credits, accessAudit, verifications, time, metrics, directory, profileRead);
     }
 
+    @Bean
+    com.feige.v2.commerce.port.SecondhandTransactionRatingRepository commerceSecondhandTransactionRatings(DSLContext dsl) {
+        return new com.feige.v2.infrastructure.db.commerce.JooqSecondhandTransactionRatingRepository(dsl);
+    }
+
+    @Bean
+    com.feige.v2.commerce.application.SecondhandTransactionRatingApplicationService secondhandTransactionRatingService(
+            com.feige.v2.commerce.port.SecondhandTransactionRatingRepository ratings,
+            TimeProvider time) {
+        return new com.feige.v2.commerce.application.SecondhandTransactionRatingApplicationService(ratings, time);
+    }
     /** 商品审核用例（V43）：恰好一次在商品状态 CAS，本服务只编排决策与留痕。 */
     @Bean
     com.feige.v2.commerce.application.SecondhandListingReviewApplicationService secondhandListingReviewService(
@@ -371,14 +411,15 @@ public class V2CommerceConfiguration {
                                                    SecondhandGlobalSettingRepository secondhandSettings,
                                                    SecondhandMembershipEntitlementRepository membershipEntitlements,
                                                    StudentVerificationSnapshotPort studentVerifications,
-                                                   SecondhandCreditRepository creditStore) {
+                                                   SecondhandCreditRepository creditStore,
+                                                   SecondhandFeeSnapshotRepository feeSnapshots) {
         // events 由 V2InfrastructureConfiguration 的 commerceEvents（OutboxAppenders.ForCommerce）提供。
         return new CommerceConfiguration.PortBundle(secondhandOrders, secondhandListings, errandOrders,
                 errandEvidence, errandEvidenceMedia, errandLocations, errandReceiptCodes, receiptCodeCodec,
                 receiptDisplayCipher, errandDisputes, errandPhoneWindows,
                 reservations, settlements, payments, riderEligibility, riderProfiles, riderDocuments,
                 notifications, idempotency, events, audit, identifiers, time,
-                secondhandSettings, membershipEntitlements, studentVerifications, creditStore);
+                secondhandSettings, membershipEntitlements, studentVerifications, creditStore, feeSnapshots);
     }
 
     /**
@@ -572,9 +613,8 @@ public class V2CommerceConfiguration {
     @Bean
     com.feige.v2.bootstrap.event.ImRetentionDestroyWorker imRetentionDestroyWorker(
             com.feige.v2.social.port.ImRetentionPort retention,
-            SecondhandPolicyApplicationService policy,
             CommerceConfiguration configuration) {
-        return new com.feige.v2.bootstrap.event.ImRetentionDestroyWorker(retention, policy,
+        return new com.feige.v2.bootstrap.event.ImRetentionDestroyWorker(retention,
                 configuration.policy().systemOperatorId());
     }
 

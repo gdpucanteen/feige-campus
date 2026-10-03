@@ -1,16 +1,14 @@
 package com.feige.v2.web.config;
 
-import java.io.IOException;
-
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 实时通道（ws/sse 交付面）的 JSON 出入口：Jackson 只在这一处被装配，rest/ws/sse 包内
- * 不直接持有 {@code ObjectMapper}（架构门禁 webLayerIsAdapterOnly 的约束）。
+ * 不直接持有 {@code JsonMapper}（架构门禁 webLayerIsAdapterOnly 的约束）。
  *
  * <p>帧载荷是"已过访问判定的原文 + 去重锚"的包装，不含租户/资金等需要值类型模块的形状；
  * MVC 响应的序列化仍走容器统一的 message converters，不经此处。
@@ -18,9 +16,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class V2RealtimeJson {
 
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
 
-    public V2RealtimeJson(ObjectMapper mapper) {
+    public V2RealtimeJson(JsonMapper mapper) {
         this.mapper = mapper;
     }
 
@@ -28,7 +26,7 @@ public class V2RealtimeJson {
     public JsonNode parse(String json) {
         try {
             return mapper.readTree(json);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalArgumentException("帧不是合法 JSON", ex);
         }
     }
@@ -37,7 +35,7 @@ public class V2RealtimeJson {
     public String write(Object frame) {
         try {
             return mapper.writeValueAsString(frame);
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("服务端帧序列化失败", ex);
         }
     }
@@ -52,7 +50,7 @@ public class V2RealtimeJson {
         frame.put("eventId", eventId);
         try {
             frame.set("message", mapper.readTree(payloadText));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalArgumentException("推送载荷不是合法 JSON", ex);
         }
         return write(frame);

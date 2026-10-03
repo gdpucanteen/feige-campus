@@ -1,6 +1,7 @@
 package com.feige.v2.commerce.port;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -22,6 +23,9 @@ public interface SecondhandCreditRepository {
 
     /** 事件条数（sufficientData 判据：有过交易事实才展示分值）。 */
     long countEvents(long tenantId, PublicId userId);
+
+    /** 管理员 360 档案读取用户的信用事件，必须同时带租户和用户条件。 */
+    List<Event> findEvents(long tenantId, PublicId userId);
 
     /**
      * 记事件并同步分值：事件插入成功才加减分；重复事件（唯一键冲突）整体跳过。

@@ -10,7 +10,7 @@ import com.feige.v2.web.config.V2GatewayProperties;
 import com.feige.v2.web.error.RestErrorHandler;
 import com.feige.v2.web.security.V2GatewayGateFilter;
 import com.feige.v2.web.security.WriteGate;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import org.junit.jupiter.api.DisplayName;
@@ -36,7 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 class V2MetricExpositionTest {
 
     private final PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = new JsonMapper();
     private final V2GatewayProperties gateway = new V2GatewayProperties(null, false, null, null, null);
 
     // feige_v2_write_frozen 的暴露名实测不在这个类里做：那个 @Bean 是包私有（仓库风格），

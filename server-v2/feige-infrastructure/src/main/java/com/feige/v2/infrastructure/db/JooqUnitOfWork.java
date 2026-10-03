@@ -32,6 +32,9 @@ public final class JooqUnitOfWork implements UnitOfWork {
 
     private final DSLContext dsl;
     private final ThreadLocal<Integer> depth = ThreadLocal.withInitial(() -> 0);
+    /** afterCommit 回调队列：最外层事务提交成功后按注册顺序执行，回滚即丢弃。 */
+    private final ThreadLocal<java.util.List<Runnable>> afterCommitActions =
+            ThreadLocal.withInitial(java.util.ArrayList::new);
 
     public JooqUnitOfWork(DSLContext dsl) {
         this.dsl = Objects.requireNonNull(dsl, "dsl");
@@ -44,10 +47,30 @@ public final class JooqUnitOfWork implements UnitOfWork {
             return action.get();
         }
         depth.set(1);
+        boolean committed = false;
         try {
-            return dsl.transactionResult(transactionContext -> action.get());
+            T result = dsl.transactionResult(transactionContext -> action.get());
+            committed = true;
+            return result;
         } finally {
+            java.util.List<Runnable> pending = afterCommitActions.get();
+            afterCommitActions.remove();
             depth.remove();
+            // 提交成功才执行回调；回滚路径丢弃（幽灵副作用比丢失副作用更危险）。
+            if (committed) {
+                pending.forEach(Runnable::run);
+            }
+        }
+    }
+
+    /** 事务内注册、提交后执行；无活动事务时立即执行（保持无事务调用点语义不变）。 */
+    @Override
+    public void afterCommit(Runnable action) {
+        Objects.requireNonNull(action, "action");
+        if (depth.get() > 0) {
+            afterCommitActions.get().add(action);
+        } else {
+            action.run();
         }
     }
 }

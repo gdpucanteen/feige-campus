@@ -2,6 +2,7 @@ package com.feige.v2.social.port;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Collections;
 import java.util.Objects;
 
 import com.feige.v2.kernel.id.PublicId;
@@ -20,7 +21,20 @@ public interface ConversationListingLinkPort {
     boolean bind(long tenantId, PublicId conversationId, PublicId listingId);
 
     /** 批量读取会话的商品绑定：缺失的会话不出现在结果里。 */
-    Map<PublicId, PublicId> listingIds(List<PublicId> conversationIds);
+    Map<PublicId, PublicId> listingIds(long tenantId, List<PublicId> conversationIds);
+
+    /** 会话 → 全部历史绑定商品（V48 append-only，按绑定时间升序）；发送闸门只消费现行绑定，历史列表供审计与展示。 */
+    default Map<PublicId, List<PublicId>> listingIdsForConversations(long tenantId, List<PublicId> conversationIds) {
+        Map<PublicId, PublicId> primary = listingIds(tenantId, conversationIds);
+        Map<PublicId, List<PublicId>> result = new java.util.HashMap<>();
+        primary.forEach((conversationId, listingId) -> result.put(conversationId, List.of(listingId)));
+        return Map.copyOf(result);
+    }
+
+    /** 按商品反查绑定的会话（二手订单事件定位 IM 会话用）。 */
+    default List<PublicId> conversationIdsForListing(long tenantId, PublicId listingId) {
+        return Collections.emptyList();
+    }
 
     static Map<PublicId, PublicId> copy(Map<PublicId, PublicId> raw) {
         Objects.requireNonNull(raw, "raw");

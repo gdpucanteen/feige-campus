@@ -12,7 +12,6 @@ import com.feige.v2.platform.port.RateLimitStore;
 import com.feige.v2.web.config.V2RateLimitProperties.Rule;
 import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.observability.V2MetricsFilter;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -22,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 分层限流过滤器：命中的路径在进入业务前先向 {@link RateLimitStore} 取一个令牌，
@@ -53,13 +53,13 @@ public final class V2RateLimitFilter extends OncePerRequestFilter {
 
     private final RateLimitStore store;
     private final UnaryOperator<String> principalHasher;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final List<Rule> rules;
     private final boolean enabled;
     private final TimeProvider time;
     private final MeterRegistry registry;
 
-    public V2RateLimitFilter(RateLimitStore store, UnaryOperator<String> principalHasher, ObjectMapper mapper,
+    public V2RateLimitFilter(RateLimitStore store, UnaryOperator<String> principalHasher, JsonMapper mapper,
                              List<Rule> rules, boolean enabled, TimeProvider time, MeterRegistry registry) {
         this.store = store;
         this.principalHasher = principalHasher;

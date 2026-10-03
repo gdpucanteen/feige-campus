@@ -79,7 +79,7 @@ class ContentWriteReceiptTest {
         world.approve(contentId);
 
         ContentOutletService withoutCache = new ContentOutletService(world.contents, world.accessPolicy, world.keys,
-                REFUSING, world.comments, world.media, world.search, world.shares, world.facts, world.authors,
+                REFUSING, world.comments, world.media, world.search, world.facts, world.authors,
                 world.settings, world.time);
 
         // 论坛 P1-11：详情是八个读出口里唯一强依赖缓存的——出厂配置（未接 Redis）下，

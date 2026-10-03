@@ -80,10 +80,21 @@ public final class JooqCommentRepository implements CommentRepository {
             field(name("content_comment", "deleted_at"), LocalDateTime.class);
     private static final Field<Long> VERSION = field(name("content_comment", "version"), Long.class);
 
-    /** 楼中楼计数实时推导：按 root_id 数回复行，不看 state（删除不回退计数）。 */
+    /**
+     * 楼中楼计数实时推导（B2 口径统一）：按 root_id 数回复行、排除作者已删——与详情出口
+     * （JooqCommentThreadQueryAdapter）和用户直觉"删了就不算"一致；HIDDEN（举报折叠）照算，
+     * 折叠是展示权重不是删除。SELECT 别名形态（ORDER BY/SELECT 用）与 WHERE 复合谓词的
+     * 无别名形态必须保持同一 WHERE 语义——排序、游标、计数三出口同值。
+     */
+    private static final String REPLY_COUNT_WHERE =
+            "where reply.root_id = {0} and reply.parent_id is not null "
+                    + "and reply.deleted_at is null and reply.state <> 'DELETED'";
     private static final Field<Integer> REPLY_COUNT = field(
-            "(select count(*) from content_comment reply where reply.root_id = {0} "
-                    + "and reply.parent_id is not null)", Integer.class, ID).as("reply_count");
+            "(select count(*) from content_comment reply " + REPLY_COUNT_WHERE + ")", Integer.class, ID)
+            .as("reply_count");
+    /** 同一子查询的无别名形态：WHERE 不能引用 SELECT 别名（HOTTEST 复合 keyset 用）。 */
+    private static final Field<Integer> REPLY_COUNT_EXPR = field(
+            "(select count(*) from content_comment reply " + REPLY_COUNT_WHERE + ")", Integer.class, ID);
 
     /** insert 时从内容行继承的访问快照两列（对 content 只读）。 */
     private static final Field<Long> CONTENT_POLICY_VERSION =
@@ -168,24 +179,28 @@ public final class JooqCommentRepository implements CommentRepository {
     @Override
     public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest) {
         Condition condition = CONTENT_ID.eq(bytes(contentId)).and(PARENT_ID.isNull());
-        // HOTTEST（论坛审查 Phase 2）：回复数降序、id 降序收尾。reply_count 无列、由带索引的
-        // root_id 子查询实时推导，候选集是单篇内容的评论，代价可控。
-        return page(condition, cursor, limit, hottest
-                ? new org.jooq.OrderField<?>[]{REPLY_COUNT.desc(), ID.desc()}
-                : new org.jooq.OrderField<?>[]{ID.desc()});
+        // HOTTEST（论坛审查 Phase 2 / 执行计划 B1.3）：回复数降序、id 降序收尾。reply_count 无列、
+        // 由带索引的 root_id 子查询实时推导，候选集是单篇内容的评论，代价可控。
+        // 游标必须是复合 keyset（replyCount:id）：只按 id 跳页会把"热度低于游标但 id 更大"的
+        // 评论整段跳过（重复返回 + 永久不可达）。
+        return page(condition, cursor, limit,
+                hottest ? new org.jooq.OrderField<?>[] {REPLY_COUNT.desc(), ID.desc()}
+                        : new org.jooq.OrderField<?>[] {ID.desc()},
+                hottest);
     }
 
     @Override
     public CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit) {
         // 顶层评论自身 parent_id 为 NULL，天然不会混进回复流。
         Condition condition = ROOT_ID.eq(bytes(rootCommentId)).and(PARENT_ID.isNotNull());
-        return page(condition, cursor, limit);
+        // 显式 ORDER BY id desc（B1.3）：无序 LIMIT 的返回顺序由执行计划决定，跨页必重复/漏读。
+        return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
     }
 
     @Override
     public CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit) {
         Condition condition = AUTHOR_ID.eq(bytes(authorId)).and(TENANT_ID.eq(tenantId));
-        return page(condition, cursor, limit);
+        return page(condition, cursor, limit, new org.jooq.OrderField<?>[] {ID.desc()}, false);
     }
 
     @Override
@@ -207,18 +222,46 @@ public final class JooqCommentRepository implements CommentRepository {
                 .fetch(this::map);
     }
 
-    private CursorPage<Comment> page(Condition condition, String cursor, int limit, org.jooq.OrderField<?>... ordering) {
+    private CursorPage<Comment> page(Condition condition, String cursor, int limit,
+            org.jooq.OrderField<?>[] ordering, boolean heatKeyset) {
         int bounded = Math.max(1, limit);
         Condition keyset = condition;
         if (cursor != null && !cursor.isBlank()) {
-            keyset = keyset.and(ID.lt(UuidBytes.toBytes(PublicId.parse(cursor).uuid())));
+            keyset = keyset.and(heatKeyset ? heatKeysetPredicate(cursor) : ID.lt(idBytes(cursor)));
         }
         List<Comment> fetched = dsl.select(COLUMNS).from(COMMENT)
                 .where(keyset)
                 .orderBy(ordering)
                 .limit(bounded + 1)
                 .fetch(this::map);
-        return SocialValues.pageOf(fetched, bounded, comment -> comment.id().value());
+        return SocialValues.pageOf(fetched, bounded,
+                heatKeyset ? comment -> comment.replyCount() + ":" + comment.id().value()
+                        : comment -> comment.id().value());
+    }
+
+    /**
+     * HOTTEST 复合 keyset 谓词（B1.3）：{@code reply_count < c OR (reply_count = c AND id < x)}。
+     * WHERE 不能引用 SELECT 别名，这里用与 ORDER BY 同一子查询的无别名形态；游标格式
+     * {@code replyCount:commentId} 对客户端不透明，解析失败按 400 拒绝（与内容/搜索游标同口径）。
+     */
+    private static Condition heatKeysetPredicate(String cursor) {
+        int separator = cursor.indexOf(':');
+        if (separator <= 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论热度游标格式非法（应为 replyCount:commentId）");
+        }
+        final int heat;
+        try {
+            heat = Integer.parseInt(cursor.substring(0, separator));
+        } catch (NumberFormatException ex) {
+            throw ErrorCode.VALIDATION_FAILED.of("评论热度游标的热度值不是整数");
+        }
+        PublicId tail = PublicId.parse(cursor.substring(separator + 1));
+        return REPLY_COUNT_EXPR.lessThan(heat)
+                .or(REPLY_COUNT_EXPR.eq(heat).and(ID.lt(UuidBytes.toBytes(tail.uuid()))));
+    }
+
+    private static byte[] idBytes(String cursor) {
+        return UuidBytes.toBytes(PublicId.parse(cursor).uuid());
     }
 
     private Optional<Comment> fetchOne(Condition condition) {

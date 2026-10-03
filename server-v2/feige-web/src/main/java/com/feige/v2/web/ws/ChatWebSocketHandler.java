@@ -2,6 +2,7 @@ package com.feige.v2.web.ws;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -9,12 +10,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.commerce.application.SecondhandListingApplicationService;
+import com.feige.v2.commerce.application.SecondhandPolicyApplicationService;
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.port.ConversationListingLinkPort;
 import com.feige.v2.web.config.V2RealtimeJson;
 import com.feige.v2.web.error.TraceIdFilter;
 import org.slf4j.Logger;
@@ -74,16 +78,25 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     private final DirectMessageApplicationService messages;
     private final StudentVerificationApplicationService profiles;
+    private final SecondhandPolicyApplicationService secondhandPolicy;
+    private final SecondhandListingApplicationService secondhandListings;
+    private final ConversationListingLinkPort listingLinks;
     private final ObjectProvider<ChatSessionGateway> gateway;
     private final V2RealtimeJson json;
     private final ConcurrentMap<PublicId, AtomicInteger> connections = new ConcurrentHashMap<>();
 
     public ChatWebSocketHandler(DirectMessageApplicationService messages,
                                 StudentVerificationApplicationService profiles,
+                                SecondhandPolicyApplicationService secondhandPolicy,
+                                SecondhandListingApplicationService secondhandListings,
+                                ConversationListingLinkPort listingLinks,
                                 ObjectProvider<ChatSessionGateway> gateway,
                                 V2RealtimeJson json) {
         this.messages = messages;
         this.profiles = profiles;
+        this.secondhandPolicy = secondhandPolicy;
+        this.secondhandListings = secondhandListings;
+        this.listingLinks = listingLinks;
         this.gateway = gateway;
         this.json = json;
     }
@@ -134,7 +147,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             session.close(new CloseStatus(CloseStatus.POLICY_VIOLATION.getCode(), "frame too large"));
             return;
         }
-        com.fasterxml.jackson.databind.JsonNode frame;
+        tools.jackson.databind.JsonNode frame;
         try {
             frame = json.parse(payload);
         } catch (IllegalArgumentException ex) {
@@ -179,7 +192,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     // ------------------------------------------------------------------ 帧处理
 
     private void handleChatSend(WebSocketSession session, ActiveTenant tenant,
-                                com.fasterxml.jackson.databind.JsonNode frame) throws IOException {
+                                tools.jackson.databind.JsonNode frame) throws IOException {
         String clientMessageId = frame.path("clientMessageId").asText("");
         PublicId conversationId = parseId(frame.path("conversationId").asText(""));
         String body = frame.path("body").asText("");
@@ -197,7 +210,9 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         try {
-            send(session, ackOf(messages.sendIn(context(tenant, clientMessageId), conversationId, body, null),
+            SocialCommandContext commandContext = context(tenant, clientMessageId);
+            ensureSecondhandConversationAllowed(commandContext, conversationId);
+            send(session, ackOf(messages.sendIn(commandContext, conversationId, body, null),
                     clientMessageId));
         } catch (V2Exception ex) {
             sendError(session, clientMessageId, ex.errorCode(), ex.detail());
@@ -208,6 +223,29 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
+    /**
+     * 二手商品咨询复用私信会话；WebSocket 与 HTTP 写入口必须共享同一套准入判断，
+     * 否则客户端只需切换传输协议即可绕过认证和商品可见性校验。
+     */
+    private void ensureSecondhandConversationAllowed(SocialCommandContext context, PublicId conversationId) {
+        List<PublicId> linkedListings = listingLinks.listingIdsForConversations(context.tenantId(), List.of(conversationId))
+                .getOrDefault(conversationId, List.of());
+        if (linkedListings.isEmpty()) {
+            return;
+        }
+        secondhandPolicy.requireCertified(context.tenant(), "商品咨询私聊");
+        requirePeerCertified(context, messages.peerIdForConversation(context, conversationId));
+    }
+
+    private void requirePeerCertified(SocialCommandContext context, PublicId peerUserId) {
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(peerUserId, context.tenantId());
+        if (!snapshot.status().verified()
+                || snapshot.verificationSchoolId() == null
+                || snapshot.verificationSchoolId() != context.tenantId()) {
+            throw ErrorCode.STUDENT_VERIFICATION_REQUIRED.of("对方尚未完成本校学生认证，暂不可发起咨询");
+        }
+    }
     private SocialCommandContext context(ActiveTenant tenant, String clientMessageId) {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(tenant.actorId(), tenant.tenantId());

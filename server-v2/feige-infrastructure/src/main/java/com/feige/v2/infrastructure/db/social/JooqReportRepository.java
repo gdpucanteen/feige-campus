@@ -150,11 +150,13 @@ public final class JooqReportRepository implements ReportRepository {
     @Override
     public long distinctReporters(PublicId targetId, ReactionTargetType targetType) {
         Objects.requireNonNull(targetId, "targetId");
-        // 阈值只数"去重后的独立举报人"；重复举报本来就被唯一键挡在库外。
+        // 阈值只数"去重后的独立举报人"且只数未决两态（B2 / D5）：已裁决（UPHELD/REJECTED）
+        // 的举报不再贡献阈值——否则误伤解封后，一个新举报者就能靠历史举报把目标翻回折叠。
         Field<Integer> countDistinct = field("count(distinct {0})", Integer.class, REPORTER_ID);
         Integer count = dsl.select(countDistinct).from(REPORT)
                 .where(TARGET_ID.eq(bytes(targetId)))
                 .and(TARGET_TYPE.eq(targetType.name()))
+                .and(STATE.in(STATE_OPEN, STATE_FOLDED))
                 .fetchOne(countDistinct);
         return count == null ? 0L : count;
     }

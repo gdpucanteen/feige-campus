@@ -17,9 +17,12 @@ import java.time.Instant;
 import java.util.List;
 
 import com.feige.v2.identity.application.StudentVerificationApplicationService;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.domain.CommentStatus;
 import com.feige.v2.social.domain.ReactionTargetType;
 import com.feige.v2.social.domain.Report;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +62,32 @@ class V2AdminReportControllerTest {
         return new ReportApplicationService.ReportAdminView(REPORT_ID, TARGET_ID, ReactionTargetType.COMMENT,
                 REPORTER_ID, Report.Reason.SPAM, "广告", Report.Status.FOLDED,
                 Instant.parse("2026-03-01T00:00:00Z"), Instant.parse("2026-03-01T01:00:00Z"), PublicId.random());
+    }
+
+    @Test
+    @DisplayName("GET /admin/comments/{id}：举报目标预览返回解密正文与状态（B1.5 盲裁收口）")
+    void previewsCommentTarget() throws Exception {
+        when(reports.commentPreview(any(), any())).thenReturn(new ReportApplicationService.CommentPreview(
+                TARGET_ID, PublicId.random(), "被举报的评论正文", CommentStatus.HIDDEN_BY_REPORT, false,
+                Instant.parse("2026-03-01T00:00:00Z")));
+
+        mvc.perform(get("/api/v2/admin/comments/" + TARGET_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.commentId").value(TARGET_ID.value()))
+                .andExpect(jsonPath("$.body").value("被举报的评论正文"))
+                .andExpect(jsonPath("$.state").value("HIDDEN_BY_REPORT"));
+    }
+
+    @Test
+    @DisplayName("GET /admin/comments/{id}：不存在的评论 404，不给存在性探针之外的噪音")
+    void previewRejectsUnknownComment() throws Exception {
+        when(reports.commentPreview(any(), any()))
+                .thenThrow(new V2Exception(ErrorCode.RESOURCE_NOT_FOUND, "被举报评论不存在"));
+
+        mvc.perform(get("/api/v2/admin/comments/" + PublicId.random().value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isNotFound());
     }
 
     @Test

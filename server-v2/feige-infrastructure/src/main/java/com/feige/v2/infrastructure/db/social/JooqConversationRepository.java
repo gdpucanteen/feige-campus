@@ -108,6 +108,23 @@ public final class JooqConversationRepository implements ConversationRepository 
         }
     }
 
+    /**
+     * 单调推进位点（B2）：{@code CASE WHEN 无位点或更旧 THEN ? ELSE 原值 END}——
+     * 并发发送后提交者不会把位点拉回，也不产生 CAS 冲突；NULL 位点（新会话）一次写齐。
+     */
+    @Override
+    public void touchLastMessageAt(PublicId conversationId, java.time.Instant lastMessageAt) {
+        Objects.requireNonNull(conversationId, "conversationId");
+        Objects.requireNonNull(lastMessageAt, "lastMessageAt");
+        LocalDateTime candidate = utc(lastMessageAt);
+        dsl.update(CONVERSATION)
+                .set(LAST_MESSAGE_AT, org.jooq.impl.DSL.when(LAST_MESSAGE_AT.isNull().or(LAST_MESSAGE_AT.lt(candidate)),
+                                candidate)
+                        .otherwise(LAST_MESSAGE_AT))
+                .where(ID.eq(bytes(conversationId)))
+                .execute();
+    }
+
     @Override
     public Optional<Conversation> findById(PublicId conversationId) {
         Objects.requireNonNull(conversationId, "conversationId");

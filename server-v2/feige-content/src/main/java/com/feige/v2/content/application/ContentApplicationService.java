@@ -26,7 +26,6 @@ import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.ReviewRecord;
 import com.feige.v2.content.domain.SchoolAccessPolicy;
 import com.feige.v2.content.domain.SearchableContent;
-import com.feige.v2.content.domain.ShareGrant;
 import com.feige.v2.content.port.AccessPolicyRepository;
 import com.feige.v2.content.port.AuthorQueryPort;
 import com.feige.v2.content.port.ContentCachePort;
@@ -35,7 +34,6 @@ import com.feige.v2.content.port.DomainEventPublisher;
 import com.feige.v2.content.port.IdempotentCommandRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -57,7 +55,6 @@ public final class ContentApplicationService {
     private final IdempotentCommandRepository idempotency;
     private final DomainEventPublisher events;
     private final NotificationMirrorPort notifications;
-    private final ShareGrantRepository shareGrants;
     private final AccessPolicyRepository policyRepository;
     private final ContentAccessPolicy access;
     private final ContentCacheKeyFactory keys;
@@ -69,7 +66,7 @@ public final class ContentApplicationService {
 
     public ContentApplicationService(ContentRepository contents, AuthorQueryPort authors, MediaAccessPort media,
                                      IdempotentCommandRepository idempotency, DomainEventPublisher events,
-                                     NotificationMirrorPort notifications, ShareGrantRepository shareGrants,
+                                     NotificationMirrorPort notifications,
                                      AccessPolicyRepository policyRepository, ContentAccessPolicy access,
                                      ContentCacheKeyFactory keys, ContentCachePort cache,
                                      ContentOutletService outlets, ContentPolicyConfiguration settings,
@@ -80,7 +77,6 @@ public final class ContentApplicationService {
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.events = Objects.requireNonNull(events, "events");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
-        this.shareGrants = Objects.requireNonNull(shareGrants, "shareGrants");
         this.policyRepository = Objects.requireNonNull(policyRepository, "policyRepository");
         this.access = Objects.requireNonNull(access, "access");
         this.keys = Objects.requireNonNull(keys, "keys");
@@ -431,38 +427,9 @@ public final class ContentApplicationService {
         return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
     }
 
-    // ------------------------------------------------------------------ 分享令牌
-
-    /**
-     * 签发分享令牌。
-     *
-     * <p>令牌只承载"指向哪条内容"，不承载权限也不承载正文字节；兑换时必须重新过一次策略。
-     */
-    public ShareGrant issueShare(CommandContext ctx, ContentCommands.ShareIssue cmd) {
-        return unitOfWork.inTransaction(() -> issueShareInTx(ctx, cmd));
-    }
-
-    private ShareGrant issueShareInTx(CommandContext ctx, ContentCommands.ShareIssue cmd) {
-        Content content = load(cmd.contentId());
-        SchoolAccessPolicy policy = currentPolicy(content.tenantId());
-        ViewerAccess viewer = ctx.viewerAccess(policy.policyVersion());
-        requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.SHARE), "当前身份不能分享该内容");
-        Instant now = time.now();
-        Instant expiresAt = now.plus(cmd.ttl() == null ? settings.defaultShareTtl() : cmd.ttl());
-        ShareGrant grant = new ShareGrant(PublicId.random(), PublicId.random(), content.id(), content.tenantId(),
-                ctx.actorId(), policy.policyVersion(), now, expiresAt, null);
-        shareGrants.issue(grant);
-        return grant;
-    }
-
-    public void revokeShare(CommandContext ctx, PublicId grantId) {
-        ShareGrant grant = shareGrants.findById(grantId)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("分享令牌不存在"));
-        if (!grant.createdBy().equals(ctx.actorId()) && !ctx.administrative()) {
-            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能撤销自己签发的分享令牌");
-        }
-        shareGrants.revoke(grant.grantId(), grant.revokeAt(time.now()));
-    }
+    // 分享令牌全链已删除（论坛执行计划 D2 裁决）：签发/兑换/撤销零 REST/FE 调用，
+    // 分享走微信原生 onShareAppMessage；令牌表（V6 share_grant）留库不 drop，将来
+    // 需要"平台外分享"时连迁移一起重建。
 
     // ------------------------------------------------------------------ 策略变更（事件消费侧）
 
@@ -495,9 +462,8 @@ public final class ContentApplicationService {
             emitSearchUpsert(content, null);
             reindexed.add(content.id());
         }
-        int revokedShares = shareGrants.revokeAllForTenant(tenantId, newVersion);
         return new PolicyChange(tenantId, previousVersion, newVersion, evicted.size(), reindexed,
-                stale.nextCursor(), stale.hasMore(), revokedShares);
+                stale.nextCursor(), stale.hasMore());
     }
 
     /**
@@ -517,8 +483,7 @@ public final class ContentApplicationService {
 
     /** @param evictedKeys 已提交的失效 key 数量；nextCursor 供 worker 继续分页 */
     public record PolicyChange(long tenantId, long previousVersion, long newVersion, int evictedKeys,
-                               List<PublicId> reindexedContentIds, String nextCursor, boolean hasMore,
-                               int revokedShareGrants) {
+                               List<PublicId> reindexedContentIds, String nextCursor, boolean hasMore) {
 
         public PolicyChange {
             reindexedContentIds = reindexedContentIds == null ? List.of() : List.copyOf(reindexedContentIds);

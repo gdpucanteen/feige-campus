@@ -99,15 +99,4 @@ public final class ContentCommands {
             }
         }
     }
-
-    /** 分享令牌签发命令。 */
-    public record ShareIssue(PublicId contentId, java.time.Duration ttl) {
-
-        public ShareIssue {
-            Objects.requireNonNull(contentId, "contentId");
-            if (ttl == null || ttl.isZero() || ttl.isNegative()) {
-                throw ErrorCode.VALIDATION_FAILED.of("分享有效期必须为正");
-            }
-        }
-    }
 }

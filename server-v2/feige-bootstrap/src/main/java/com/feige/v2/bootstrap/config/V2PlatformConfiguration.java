@@ -38,6 +38,7 @@ import com.feige.v2.infrastructure.search.UnavailableSearchAdapter;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.infrastructure.storage.UnconfiguredBlobStorageAdapter;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.money.application.SettlementApplicationService;
 import com.feige.v2.money.port.SettlementRepository;
 import com.feige.v2.platform.ai.AiApplicationService;
@@ -478,8 +479,9 @@ public class V2PlatformConfiguration {
     @Bean
     PagePublisher pagePublisher(PageTemplateRepository pages,
                                 com.feige.v2.platform.port.DomainEventPublisher events,
-                                TimeProvider time) {
-        return new PagePublisher(pages, events, time);
+                                TimeProvider time,
+                                UnitOfWork unitOfWork) {
+        return new PagePublisher(pages, events, time, unitOfWork);
     }
 
     @Bean

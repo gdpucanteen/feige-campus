@@ -16,6 +16,8 @@ import com.feige.v2.web.error.TraceIdFilter;
 import com.feige.v2.web.security.V2Requests;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -80,8 +82,7 @@ public class V2AdminSecondhandSettingsController {
                         body.graduationSeason().startsAt(), body.graduationSeason().endsAt(),
                         body.graduationSeason().quota(), body.graduationSeason().unlimited(),
                         body.graduationSeason().title(), body.graduationSeason().announcement()),
-                new SecondhandGlobalSettings.ImRetention(body.imRetention().retentionDays(),
-                        body.imRetention().destroyEnabled()),
+                new SecondhandGlobalSettings.ImRetention(90, true),
                 new SecondhandGlobalSettings.Moderation(body.moderation().reviewEnabled()),
                 new SecondhandGlobalSettings.ExpiryHandling(
                         SecondhandGlobalSettings.ExpiryHandling.Strategy.valueOf(
@@ -90,7 +91,12 @@ public class V2AdminSecondhandSettingsController {
                 new SecondhandGlobalSettings.NotificationTemplates(
                         body.notificationTemplates() == null ? java.util.List.of()
                                 : body.notificationTemplates().stream()
-                                        .map(TemplatePayload::toDomain).toList()));
+                                        .map(TemplatePayload::toDomain).toList()),
+                new SecondhandGlobalSettings.FeePolicy(
+                        body.feePolicy().buyerServiceFeeBps(),
+                        body.feePolicy().sellerCommissionBps(),
+                        body.feePolicy().memberServiceFeeDiscountBps(),
+                        body.feePolicy().memberCommissionDiscountBps()));
 
         int expectedVersion = body.expectedVersion();
         var saved = settings.save(operator.tenantId(), next, operator.actorId(), expectedVersion, time.now());
@@ -111,7 +117,8 @@ public class V2AdminSecondhandSettingsController {
     public record SettingsView(long version, Instant updatedAt, QuotaPayload quota, MembershipPayload membership,
                                GraduationSeasonPayload graduationSeason, ImRetentionPayload imRetention,
                                ModerationPayload moderation, ExpiryHandlingPayload expiryHandling,
-                               @Size(max = 8) List<TemplatePayload> notificationTemplates) {
+                               @Size(max = 8) List<TemplatePayload> notificationTemplates,
+                               @NotNull @Valid FeePolicyPayload feePolicy) {
     }
 
     /** 契约 {@code SecondhandGlobalSettingsUpdateRequest}。 */
@@ -122,7 +129,8 @@ public class V2AdminSecondhandSettingsController {
                                         @NotNull ImRetentionPayload imRetention,
                                         @NotNull ModerationPayload moderation,
                                         @NotNull ExpiryHandlingPayload expiryHandling,
-                                        @Size(max = 8) List<TemplatePayload> notificationTemplates) {
+                                        @Size(max = 8) List<TemplatePayload> notificationTemplates,
+                                        @NotNull @Valid FeePolicyPayload feePolicy) {
     }
 
     public record QuotaPayload(int freeListingQuota, boolean freeUnlimited, boolean membershipTriggerEnabled) {
@@ -153,6 +161,11 @@ public class V2AdminSecondhandSettingsController {
 
     public record ExpiryHandlingPayload(String overQuotaStrategy, int keepRecentN) {
     }
+public record FeePolicyPayload(@NotNull @Min(0) @Max(10_000) Integer buyerServiceFeeBps,
+                                  @NotNull @Min(0) @Max(10_000) Integer sellerCommissionBps,
+                                  @NotNull @Min(0) @Max(10_000) Integer memberServiceFeeDiscountBps,
+                                  @NotNull @Min(0) @Max(10_000) Integer memberCommissionDiscountBps) {
+    }
 
     public record TemplatePayload(@NotBlank @Size(min = 4, max = 40) String templateKey,
                                   @NotBlank @Size(max = 120) String title,
@@ -180,12 +193,15 @@ public class V2AdminSecondhandSettingsController {
                         global.graduationSeason().startsAt(), global.graduationSeason().endsAt(),
                         global.graduationSeason().quota(), global.graduationSeason().unlimited(),
                         global.graduationSeason().title(), global.graduationSeason().announcement()),
-                new ImRetentionPayload(global.imRetention().retentionDays(),
-                        global.imRetention().destroyEnabled()),
+                new ImRetentionPayload(90, true),
                 new ModerationPayload(global.moderation().reviewEnabled()),
                 new ExpiryHandlingPayload(global.expiryHandling().overQuotaStrategy().name(),
                         global.expiryHandling().keepRecentN()),
                 global.notificationTemplates().overrides().stream()
-                        .map(o -> new TemplatePayload(o.templateKey(), o.title(), o.body())).toList());
+                        .map(o -> new TemplatePayload(o.templateKey(), o.title(), o.body())).toList(),
+                new FeePolicyPayload(global.feePolicy().buyerServiceFeeBps(),
+                        global.feePolicy().sellerCommissionBps(),
+                        global.feePolicy().memberServiceFeeDiscountBps(),
+                        global.feePolicy().memberCommissionDiscountBps()));
     }
 }

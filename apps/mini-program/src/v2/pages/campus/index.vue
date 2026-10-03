@@ -12,15 +12,15 @@
       </view>
     </view>
 
-    <view v-if="state === 'loading'" class="v2-campus__phase">加载中…</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-campus__phase v2-campus__phase--error">
-      <text>{{ errorText }}</text>
-      <button class="v2-campus__retry" @tap="load">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-campus__body">
-      <view v-if="state === 'empty'" class="v2-campus__phase">{{ EMPTY_TEXT[activeTab] }}</view>
+      <view v-if="state === 'empty'" class="feige-phase">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-campus__empty-glyph" /></view>
+        <text class="feige-empty__title">{{ EMPTY_TEXT[activeTab] }}</text>
+      </view>
 
       <!-- 公告：标题 + 正文 + 发布时间；publishedAt 缺失时如实回退创建时间并标注（契约事实见脚本注释） -->
       <view v-else-if="activeTab === 'announcements'" class="v2-campus__list">
@@ -59,10 +59,10 @@
         </view>
       </view>
 
-      <view v-if="loadingMore" class="v2-campus__more">正在加载更多…</view>
-      <view v-else-if="moreError" class="v2-campus__more v2-campus__more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="!exhausted && state === 'success'" class="v2-campus__more" @tap="loadMore">加载更多</view>
-      <view v-else-if="state === 'success'" class="v2-campus__more v2-campus__more--end">没有更多了</view>
+      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
+      <view v-else-if="!exhausted && state === 'success'" class="feige-more" @tap="loadMore">加载更多</view>
+      <view v-else-if="state === 'success'" class="feige-more feige-more--end">没有更多了</view>
     </view>
   </view>
 </template>
@@ -89,7 +89,8 @@ import {
   type UserAnnouncement,
 } from '../../services/api/campus'
 import type { CursorPager } from '../../services/api/client'
-import { errorTextOf, formatDateTime, formatMoney, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, formatMoney, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 const TABS = [
   { key: 'announcements', label: '公告' },
@@ -118,6 +119,7 @@ const ACTIVITY_STATE_LABELS: Record<UserActivity['state'], string> = {
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const activeTab = ref<TabKey>('announcements')
 const announcements = ref<UserAnnouncement[]>([])
 const activities = ref<UserActivity[]>([])
@@ -182,7 +184,9 @@ async function load(): Promise<void> {
     state.value = (page?.items.length ?? 0) > 0 ? 'success' : 'empty'
   } catch (cause) {
     if (generation !== loadGeneration) return
-    errorText.value = errorTextOf(cause, '校园信息加载失败')
+    const info = describePageError(cause, '校园信息加载失败')
+    errorText.value = info.text
+    errorKind.value = info.kind
     state.value = 'error'
   }
 }
@@ -239,42 +243,49 @@ onMounted(() => {
 <style lang="scss">
 .v2-campus {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
   box-sizing: border-box;
 
-  &__tabs { display: flex; gap: 32rpx; margin-bottom: 24rpx; }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__tabs { display: flex; gap: 34rpx; margin-bottom: 26rpx; }
   &__tab {
-    padding-bottom: 14rpx; color: #8f959e; font-size: 28rpx; font-weight: 600;
-    border-bottom: 4rpx solid transparent;
-    &--active { color: #4f46e5; border-bottom-color: #4f46e5; }
+    padding-bottom: 14rpx;
+    color: var(--feige-text-tertiary);
+    font-size: 28rpx;
+    font-weight: 600;
+    border-bottom: 6rpx solid transparent;
+    transition: color 120ms ease, border-color 120ms ease;
+    &--active { color: var(--feige-text); border-bottom-color: var(--feige-primary); }
   }
-  &__phase {
-    padding: 120rpx 0; text-align: center; color: #666; font-size: 26rpx;
-    display: flex; flex-direction: column; gap: 24rpx; align-items: center;
-    &--error { color: #d03050; }
-  }
-  &__body { display: flex; flex-direction: column; gap: 16rpx; }
-  &__list { display: flex; flex-direction: column; gap: 16rpx; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__body { display: flex; flex-direction: column; gap: 18rpx; }
+  &__list { display: flex; flex-direction: column; gap: 18rpx; }
   &__card {
-    background: #fff; border-radius: 16rpx; padding: 28rpx 32rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 30rpx;
     display: flex; flex-direction: column; gap: 12rpx;
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.99); }
   }
   &__card-head { display: flex; align-items: center; gap: 12rpx; }
-  &__card-title { flex: 1; min-width: 0; font-size: 30rpx; font-weight: 600; color: #1f2329; }
+  &__card-title { flex: 1; min-width: 0; font-size: 30rpx; font-weight: 700; color: var(--feige-text); }
   &__badge {
-    flex-shrink: 0; font-size: 20rpx; color: #4f46e5; background: #eef0ff;
-    padding: 2rpx 12rpx; border-radius: 14rpx;
+    flex-shrink: 0;
+    padding: 4rpx 16rpx;
+    border-radius: var(--feige-radius-full);
+    font-size: 20rpx;
+    font-weight: 600;
+    color: var(--feige-primary);
+    background: var(--feige-primary-soft);
   }
-  &__card-text { font-size: 26rpx; color: #4e5969; line-height: 1.55; }
-  &__card-meta { font-size: 22rpx; color: #8f959e; }
-  &__card-foot { display: flex; align-items: center; gap: 20rpx; }
-  &__price { font-size: 26rpx; color: #d03050; font-weight: 600; }
-  &__quota { font-size: 22rpx; color: #8f959e; }
-  &__more { padding: 24rpx 0; text-align: center; color: #8f959e; font-size: 24rpx;
-    &--error { color: #d03050; }
-    &--end { color: #c9cdd4; }
-  }
-  &__retry { margin: 0 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
+  &__card-text { font-size: 26rpx; color: var(--feige-text-secondary); line-height: 1.6; }
+  &__card-meta { font-size: 22rpx; color: var(--feige-text-tertiary); }
+  &__card-foot { display: flex; align-items: center; gap: 20rpx; margin-top: 4rpx; }
+  &__price { font-size: 28rpx; color: #ef4444; font-weight: 700; font-variant-numeric: tabular-nums; }
+  &__quota { font-size: 22rpx; color: var(--feige-text-tertiary); }
 }
 </style>

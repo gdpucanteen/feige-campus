@@ -43,7 +43,6 @@ import com.feige.v2.content.domain.MediaRef;
 import com.feige.v2.content.domain.SearchPolicyFilter;
 import com.feige.v2.content.domain.SearchableContent;
 import com.feige.v2.content.domain.SchoolAccessPolicy;
-import com.feige.v2.content.domain.ShareGrant;
 import com.feige.v2.content.port.AccessPolicyRepository;
 import com.feige.v2.content.port.AuthorQueryPort;
 import com.feige.v2.content.port.CommentThreadQueryPort;
@@ -55,7 +54,6 @@ import com.feige.v2.content.port.IdempotentCommandRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
 import com.feige.v2.content.port.SearchIndexPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
@@ -90,7 +88,6 @@ public final class ContentFixtures {
         public final InMemoryIdempotency idempotency = new InMemoryIdempotency();
         public final RecordingEventPublisher events = new RecordingEventPublisher();
         public final InMemoryCache cache = new InMemoryCache();
-        public final InMemoryShareGrants shares = new InMemoryShareGrants();
         public final FakeMediaAccess media = new FakeMediaAccess();
         public final FakeCommentThread comments = new FakeCommentThread();
         public final FakeSearchIndex search = new FakeSearchIndex(contents);
@@ -105,9 +102,9 @@ public final class ContentFixtures {
         public World() {
             this.accessPolicy = new ContentAccessPolicy(policies, authors, new AccessPolicyEngine(), time);
             this.outlets = new ContentOutletService(contents, accessPolicy, keys, cache, comments, media, search,
-                    shares, facts, authors, settings, time);
+                    facts, authors, settings, time);
             this.service = new ContentApplicationService(contents, authors, media, idempotency, events,
-                    notifications, shares, policies, accessPolicy, keys, cache, outlets, settings, time,
+                    notifications, policies, accessPolicy, keys, cache, outlets, settings, time,
                     UnitOfWork.passthrough());
             this.events.upsertSink = search::upsert;
             this.events.deleteSink = search::delete;
@@ -406,59 +403,6 @@ public final class ContentFixtures {
         public void evict(Collection<String> keys) {
             this.evicted.addAll(keys);
             keys.forEach(entries::remove);
-        }
-    }
-
-    public static final class InMemoryShareGrants implements ShareGrantRepository {
-
-        private final Map<String, ShareGrant> byToken = new ConcurrentHashMap<>();
-
-        @Override
-        public void issue(ShareGrant grant) {
-            byToken.put(grant.token().value(), grant);
-        }
-
-        @Override
-        public Optional<ShareGrant> findByToken(PublicId token) {
-            return Optional.ofNullable(byToken.get(token.value()));
-        }
-
-        /** 测试用：按内容取已签发的令牌。 */
-        public PublicId tokenOf(PublicId contentId) {
-            return byToken.values().stream()
-                    .filter(grant -> grant.contentId().equals(contentId))
-                    .map(ShareGrant::token)
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalStateException("未签发分享令牌: " + contentId));
-        }
-
-        @Override
-        public Optional<ShareGrant> findById(PublicId grantId) {
-            return byToken.values().stream().filter(grant -> grant.grantId().equals(grantId)).findFirst();
-        }
-
-        @Override
-        public void revoke(PublicId grantId, ShareGrant revoked) {
-            byToken.put(revoked.token().value(), revoked);
-        }
-
-        @Override
-        public int revokeAllForContent(PublicId contentId, long beforePolicyVersion) {
-            List<ShareGrant> affected = byToken.values().stream()
-                    .filter(grant -> grant.contentId().equals(contentId)).toList();
-            affected.forEach(grant -> byToken.put(grant.token().value(),
-                    grant.revokeAt(Instant.parse("2026-09-18T10:00:00Z"))));
-            return affected.size();
-        }
-
-        @Override
-        public int revokeAllForTenant(long tenantId, long beforePolicyVersion) {
-            List<ShareGrant> affected = byToken.values().stream()
-                    .filter(grant -> grant.tenantId() == tenantId && grant.policyVersionAtIssue() < beforePolicyVersion)
-                    .toList();
-            affected.forEach(grant -> byToken.put(grant.token().value(),
-                    grant.revokeAt(Instant.parse("2026-09-18T10:00:00Z"))));
-            return affected.size();
         }
     }
 

@@ -48,13 +48,13 @@ class PublishDecisionTest {
 
     @Test
     @DisplayName("OFF 模式学校：展示事实仍是 UNVERIFIED，但门槛结论为可发布")
-    void offModeSchoolTreatsAsCertified() {
+    void offModeSchoolStillRequiresVerifiedStudent() {
         // certified=true 由策略服务按 Snapshot.certifiedAt(OFF 恒 true) 传入;
         // certification 展示字段保持 UNVERIFIED 的事实口径
-        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.UNVERIFIED, true, 1,
+        PublishDecision.Result decision = PublishDecision.evaluate(VerificationStatus.UNVERIFIED, false, 1,
                 settings(4, false, true), null, NOW);
-        assertThat(decision.canPublish()).isTrue();
-        assertThat(decision.certification()).isEqualTo(VerificationStatus.UNVERIFIED);
+        assertThat(decision.canPublish()).isFalse();
+        assertThat(decision.reasonCode()).isEqualTo("NOT_CERTIFIED");
     }
 
     @Test

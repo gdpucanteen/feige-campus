@@ -79,6 +79,7 @@ final class V4CommercePortBundles {
                 new JooqSecondhandMembershipEntitlementRepository(dsl),
                 (accountId, tenantId) -> new com.feige.v2.commerce.port.StudentVerificationSnapshotPort.Snapshot(
                         com.feige.v2.contracts.access.VerificationStatus.VERIFIED, tenantId, true),
-                new JooqSecondhandCreditRepository(dsl));
+                 new JooqSecondhandCreditRepository(dsl),
+                 new com.feige.v2.infrastructure.db.commerce.JooqSecondhandFeeSnapshotRepository(dsl));
     }
 }

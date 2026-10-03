@@ -28,7 +28,6 @@ import com.feige.v2.content.port.ContentFactRepository;
 import com.feige.v2.content.port.ContentRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.SearchIndexPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -55,7 +54,6 @@ public final class ContentOutletService {
     private final CommentThreadQueryPort commentThread;
     private final MediaAccessPort media;
     private final SearchIndexPort searchIndex;
-    private final ShareGrantRepository shareGrants;
     private final ContentFactRepository facts;
     private final AuthorQueryPort authors;
     private final ContentPolicyConfiguration settings;
@@ -65,17 +63,17 @@ public final class ContentOutletService {
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
                                 CommentThreadQueryPort commentThread, MediaAccessPort media,
-                                SearchIndexPort searchIndex, ShareGrantRepository shareGrants,
+                                SearchIndexPort searchIndex,
                                 ContentFactRepository facts, AuthorQueryPort authors,
                                 ContentPolicyConfiguration settings, TimeProvider time) {
-        this(contents, access, keys, cache, commentThread, media, searchIndex, shareGrants, facts, authors,
+        this(contents, access, keys, cache, commentThread, media, searchIndex, facts, authors,
                 settings, time, V2Metrics.noop());
     }
 
     public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
                                 ContentCacheKeyFactory keys, ContentCachePort cache,
                                 CommentThreadQueryPort commentThread, MediaAccessPort media,
-                                SearchIndexPort searchIndex, ShareGrantRepository shareGrants,
+                                SearchIndexPort searchIndex,
                                 ContentFactRepository facts, AuthorQueryPort authors,
                                 ContentPolicyConfiguration settings, TimeProvider time, V2Metrics metrics) {
         this.contents = Objects.requireNonNull(contents, "contents");
@@ -85,7 +83,6 @@ public final class ContentOutletService {
         this.commentThread = Objects.requireNonNull(commentThread, "commentThread");
         this.media = Objects.requireNonNull(media, "media");
         this.searchIndex = Objects.requireNonNull(searchIndex, "searchIndex");
-        this.shareGrants = Objects.requireNonNull(shareGrants, "shareGrants");
         this.facts = Objects.requireNonNull(facts, "facts");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.settings = Objects.requireNonNull(settings, "settings");
@@ -131,14 +128,8 @@ public final class ContentOutletService {
             recordDenial(viewer, content);
             OutletProjection denied = OutletProjection.project(ContentOutlet.DETAIL, decision, null,
                     AuthorPresentation.undisclosed(), policyVersion);
-            if (useCache) {
-                // 占位投影同样按 viewerClass 分桶落缓存（只写不读）：命中路径只吃放行值体，
-                // 拒绝信封的错误码必须对当前读者实时复算，不能从加速器里端出来；
-                // 落桶的价值是把"该类别该版本下这是一条占位"固化成可审计的事实。
-                cachePutQuietly(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
-                        viewerClass.name(), false, false, denied.text(), null, null, null, time.now()),
-                        settings.cacheTtl());
-            }
+            // 拒绝投影不落缓存（B2）：占位与放行投影共用同一 viewerClass 桶（缓存键无关系维度），
+            // 落桶会把同桶内好友的放行投影挤成 miss——"只写不读"的审计价值与命中率损失不成比例。
             return assemble(content, decision, denied, AuthorPresentation.undisclosed(), CommentPage.EMPTY,
                     List.of(), cacheKey, policyVersion, false);
         }
@@ -162,9 +153,10 @@ public final class ContentOutletService {
                 OutletProjection body = new OutletProjection(ContentOutlet.DETAIL, true, null,
                         hit.get().projectedText(), cachedAuthor.exposedAuthorId(), cachedAuthor.handle(),
                         policyVersion);
+                // 评论页 EMPTY（B2）：契约四出口（详情/列表/feed/搜索）均不携带 comments——
+                // 命中路径此前仍白跑一页评论查询（2 条 SQL + ≤20 次解密）再被交付层丢弃。
                 return assemble(content, decision, body, cachedAuthor,
-                        loadComments(content, decision, policyVersion, null),
-                        signFor(content, decision), cacheKey, policyVersion, true);
+                        CommentPage.EMPTY, signFor(content, decision), cacheKey, policyVersion, true);
             }
         }
 
@@ -288,23 +280,6 @@ public final class ContentOutletService {
 
     // ------------------------------------------------------------------ 出口 4：分享视图
 
-    /**
-     * 分享兑换：令牌只回答"指向哪条内容"，能否读仍由策略决定。
-     *
-     * <p>令牌可以跨越策略变更存活，所以判定必须用<b>当前</b>版本，而不是签发时的版本。
-     */
-    public ContentDetailView shareView(ViewerAccess viewer, PublicId token) {
-        var grant = shareGrants.findByToken(token)
-                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("分享链接无效"));
-        if (!grant.validAt(time.now())) {
-            throw new V2Exception(ErrorCode.ACCESS_DENIED, "分享链接已失效");
-        }
-        if (grant.tenantId() != viewer.activeTenantId() && !viewer.administrative()) {
-            throw new V2Exception(ErrorCode.TENANT_MISMATCH, "分享链接所属学校与当前浏览学校不一致");
-        }
-        return detail(viewer, grant.contentId(), AccessPurpose.USER_READ, null);
-    }
-
     // ------------------------------------------------------------------ 出口 5~8：评论 / 通知 / WS / AI
 
     public List<ContentDetailView.CommentView> commentThread(ViewerAccess viewer, PublicId contentId, String cursor) {
@@ -396,7 +371,7 @@ public final class ContentOutletService {
             recordDenial(viewer, content);
             return OutletProjection.project(outlet, decision, null, AuthorPresentation.undisclosed(), policyVersion);
         }
-        Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
+        Optional<ContentCachePort.CachedProjection> hit = cacheGetQuietly(cacheKey)
                 .filter(value -> value.consistentWith(policyVersion, viewerClass.name()) && value.allowed());
         if (hit.isPresent()) {
             return new OutletProjection(outlet, true, null, hit.get().projectedText(),
@@ -405,10 +380,13 @@ public final class ContentOutletService {
         AuthorPresentation author = projectionAuthor(content, decision).orElse(realAuthorPresentation(content));
         OutletProjection projection = OutletProjection.project(outlet, decision, textExtractor.apply(content),
                 author, policyVersion);
-        cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion, viewerClass.name(),
-                true, author.masked(), projection.text(), author.exposedAuthorId(), author.handle(),
-                author.verification() == null ? null : author.verification().name(), time.now()),
-                settings.cacheTtl());
+        // quiet 变体（B2）：这五个出口（通知正文/WS 推送/AI 摘要/搜索摘要/转发附言）的消费者
+        // 一旦在未配缓存的部署上接线，裸 cache.get/put 会把 CAPABILITY_NOT_CONFIGURED 翻成 503——
+        // 加速器缺席不得改变出口语义（与 detail 路径同一纪律）。
+        cachePutQuietly(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion,
+                viewerClass.name(), true, author.masked(), projection.text(), author.exposedAuthorId(),
+                author.handle(), author.verification() == null ? null : author.verification().name(),
+                time.now()), settings.cacheTtl());
         return projection;
     }
 

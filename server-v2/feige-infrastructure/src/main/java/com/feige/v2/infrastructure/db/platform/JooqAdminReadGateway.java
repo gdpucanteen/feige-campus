@@ -221,7 +221,9 @@ public final class JooqAdminReadGateway implements AdminReadGateway {
                 Map.entry("page", new SubjectSpec(table(name("page_template")), F_ID, F_TENANT, F_STATE,
                         F_CREATED, List.of(new FieldProjection(F_SLUG, "key", false),
                                 new FieldProjection(F_NAME, "name", false),
-                                new FieldProjection(field(name("version"), Integer.class), "version", false)))),
+                                new FieldProjection(field(name("version"), Long.class), "version", false),
+                                new FieldProjection(field(name("head_revision"), Integer.class), "headRevision", false),
+                                new FieldProjection(field(name("published_revision"), Integer.class), "publishedRevision", false)))),
                 // activity 的时间列是 start_at/end_at/signup_deadline_at：活动档期不是创建时刻
                 Map.entry("activity", new SubjectSpec(table(name("activity")), F_ID, F_TENANT, F_STATE,
                         NO_CREATED, List.of(new FieldProjection(F_TITLE, "title", false),

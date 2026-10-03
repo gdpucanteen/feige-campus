@@ -125,18 +125,21 @@ class JooqCommentThreadQueryAdapterTest {
     }
 
     @Test
-    @DisplayName("楼中楼计数：一次 GROUP BY parent_id，不做每行一查")
+    @DisplayName("楼中楼计数：一次 GROUP BY root_id（复用 V42 索引，B2）+ parent_id IS NOT NULL 排除顶层自身")
     void replyCountComesFromSingleGroupBy() {
         db.enqueueRows(COMMENT_ROW, row("PUBLISHED", false, null));
-        Field<byte[]> parent = DSL.field(DSL.name("content_comment", "parent_id"), byte[].class);
+        Field<byte[]> root = DSL.field(DSL.name("content_comment", "root_id"), byte[].class);
         Field<Integer> replyCount = DSL.field(DSL.name("reply_count"), Integer.class);
-        db.enqueueRows(new Field<?>[] {parent, replyCount},
+        db.enqueueRows(new Field<?>[] {root, replyCount},
                 new Object[] {UuidBytes.toBytes(commentId.uuid()), 4});
 
         RawComment comment = adapter.topLevelOf(contentId, null, 5).items().get(0);
 
         assertThat(comment.replyCount()).isEqualTo(4);
         assertThat(db.executed().get(1).sql()).containsIgnoringCase("group by");
+        assertThat(db.executed().get(1).sql()).as("按 root_id 汇聚走 idx_comment_root，不再按 parent_id 全表扫")
+                .contains("`root_id` in")
+                .contains("`parent_id` is not null");
         assertThat(db.statementCount()).isEqualTo(2);
     }
 

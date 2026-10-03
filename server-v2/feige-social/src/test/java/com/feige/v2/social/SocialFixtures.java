@@ -148,11 +148,11 @@ public final class SocialFixtures {
             this.commentService = new CommentApplicationService(comments, contentAccess, actors, idempotency,
                     notificationService, settings, time, UnitOfWork.passthrough());
             this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
-                    notificationService, time, UnitOfWork.passthrough());
+                    actors, notificationService, time, UnitOfWork.passthrough());
             this.favoriteService = new FavoriteApplicationService(folders, reactions, comments, contentAccess,
                     contentSummaries, reactionService, settings, time, UnitOfWork.passthrough());
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
-                    moderation, settings, time, UnitOfWork.passthrough());
+                    moderation, actors, settings, time, UnitOfWork.passthrough());
             this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time,
                     UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
@@ -425,23 +425,74 @@ public final class SocialFixtures {
             return Optional.ofNullable(rows.get(commentId.value()));
         }
 
+        /** 与 jOOQ 同口径：NEWEST = id 降序；HOTTEST = (replyCount, id) 复合降序。 */
+        private static final java.util.Comparator<Comment> ID_DESC =
+                (left, right) -> PublicId.compare(right.id(), left.id());
+        private static final java.util.Comparator<Comment> HEAT_DESC = (left, right) -> {
+            int byHeat = Integer.compare(right.replyCount(), left.replyCount());
+            return byHeat != 0 ? byHeat : PublicId.compare(right.id(), left.id());
+        };
+
         @Override
         public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit, boolean hottest) {
-            // fake 不建模热度序（服务层透传 hottest，形状与排序由 jOOQ 形状断言守）
-            return CursorPage.of(filtered(contentId, true), null);
+            List<Comment> sorted = filtered(contentId, true);
+            sorted.sort(hottest ? HEAT_DESC : ID_DESC);
+            return pageOf(sorted, cursor, limit, hottest);
         }
 
         @Override
         public CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit) {
             List<Comment> replies = rows.values().stream()
                     .filter(comment -> rootCommentId.equals(comment.rootId()) && !rootCommentId.equals(comment.id()))
+                    .sorted(ID_DESC)
                     .toList();
-            return CursorPage.of(replies, null);
+            return pageOf(replies, cursor, limit, false);
         }
 
         @Override
         public CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit) {
-            return CursorPage.of(rows.values().stream().filter(c -> c.authorId().equals(authorId)).toList(), null);
+            List<Comment> authored = rows.values().stream()
+                    .filter(c -> c.authorId().equals(authorId))
+                    .sorted(ID_DESC)
+                    .toList();
+            return pageOf(authored, cursor, limit, false);
+        }
+
+        /** 与生产 page() 同口径的 keyset 翻页：HOTTEST 游标 = replyCount:id（B1.3 复合 keyset）。 */
+        private CursorPage<Comment> pageOf(List<Comment> sorted, String cursor, int limit, boolean hottest) {
+            int from = 0;
+            if (cursor != null && !cursor.isBlank()) {
+                if (hottest) {
+                    int separator = cursor.indexOf(':');
+                    int heat = Integer.parseInt(cursor.substring(0, separator));
+                    PublicId tail = PublicId.parse(cursor.substring(separator + 1));
+                    while (from < sorted.size()) {
+                        Comment candidate = sorted.get(from);
+                        int replyCount = candidate.replyCount();
+                        if (replyCount < heat
+                                || (replyCount == heat && PublicId.compare(candidate.id(), tail) < 0)) {
+                            break;
+                        }
+                        from++;
+                    }
+                } else {
+                    PublicId tail = PublicId.parse(cursor);
+                    while (from < sorted.size() && PublicId.compare(sorted.get(from).id(), tail) >= 0) {
+                        from++;
+                    }
+                }
+            }
+            List<Comment> window = sorted.subList(from, Math.min(from + limit + 1, sorted.size()));
+            boolean hasMore = window.size() > limit;
+            List<Comment> items = hasMore ? window.subList(0, limit) : window;
+            if (items.isEmpty()) {
+                return CursorPage.empty();
+            }
+            Comment last = items.get(items.size() - 1);
+            String nextCursor = hasMore
+                    ? (hottest ? last.replyCount() + ":" + last.id().value() : last.id().value())
+                    : null;
+            return new CursorPage<>(List.copyOf(items), nextCursor, hasMore);
         }
 
         @Override
@@ -701,8 +752,13 @@ public final class SocialFixtures {
 
         @Override
         public long distinctReporters(PublicId targetId, ReactionTargetType targetType) {
-            return reporterSlots.stream()
-                    .filter(slot -> slot.endsWith("|" + targetType + "|" + targetId.value()))
+            // 与 jOOQ 同口径（B2 / D5）：只数未决两态的独立举报人，终态不计入阈值
+            return rows.values().stream()
+                    .filter(report -> report.targetId().equals(targetId) && report.targetType() == targetType)
+                    .filter(report -> report.status() == Report.Status.PENDING
+                            || report.status() == Report.Status.FOLDED)
+                    .map(report -> report.reporterId().value())
+                    .distinct()
                     .count();
         }
 
@@ -889,6 +945,18 @@ public final class SocialFixtures {
             }
             versions.put(conversation.id().value(), conversation.lockVersion());
             rows.put(conversation.id().value(), conversation);
+        }
+
+        /** 与生产同口径（B2）：位点只前进不回退、无版本谓词、不触碰版本戳。 */
+        @Override
+        public void touchLastMessageAt(PublicId conversationId, java.time.Instant lastMessageAt) {
+            Conversation stored = rows.get(conversationId.value());
+            if (stored == null) {
+                return;
+            }
+            if (stored.lastMessageAt() == null || stored.lastMessageAt().isBefore(lastMessageAt)) {
+                stored.recordMessage(lastMessageAt);
+            }
         }
 
         @Override

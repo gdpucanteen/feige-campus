@@ -93,6 +93,27 @@ public final class JooqSecondhandCreditRepository implements SecondhandCreditRep
     }
 
     @Override
+    public java.util.List<Event> findEvents(long tenantId, PublicId userId) {
+        Objects.requireNonNull(userId, "userId");
+        return dsl.select(EVENT_ID, EVENT_TENANT, EVENT_USER, EVENT_DELTA, EVENT_REASON,
+                        EVENT_SOURCE_TYPE, EVENT_SOURCE_REF, EVENT_DEDUPE, EVENT_RULE_VERSION, EVENT_CREATED_AT)
+                .from(EVENTS)
+                .where(EVENT_TENANT.eq(tenantId))
+                .and(EVENT_USER.eq(UuidBytes.toBytes(userId.uuid())))
+                .orderBy(EVENT_CREATED_AT.asc(), EVENT_ID.asc())
+                .fetch(row -> new Event(
+                        requireColumn(id(row.get(EVENT_ID)), "id", "信用事件", userId),
+                        requireColumn(row.get(EVENT_TENANT), "tenant_id", "信用事件", userId),
+                        requireColumn(id(row.get(EVENT_USER)), "user_id", "信用事件", userId),
+                        requireColumn(row.get(EVENT_DELTA), "delta", "信用事件", userId),
+                        requireColumn(row.get(EVENT_REASON), "reason_code", "信用事件", userId),
+                        requireColumn(row.get(EVENT_SOURCE_TYPE), "source_type", "信用事件", userId),
+                        requireColumn(row.get(EVENT_SOURCE_REF), "source_ref", "信用事件", userId),
+                        requireColumn(row.get(EVENT_DEDUPE), "dedupe_key", "信用事件", userId),
+                        requireColumn(row.get(EVENT_RULE_VERSION), "rule_version", "信用事件", userId),
+                        requireInstant(row.get(EVENT_CREATED_AT), "created_at", "信用事件", userId)));
+    }
+    @Override
     public boolean record(Event event) {
         Objects.requireNonNull(event, "event");
         try {

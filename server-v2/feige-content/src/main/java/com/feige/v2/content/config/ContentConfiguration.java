@@ -18,7 +18,6 @@ import com.feige.v2.content.port.IdempotentCommandRepository;
 import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
 import com.feige.v2.content.port.SearchIndexPort;
-import com.feige.v2.content.port.ShareGrantRepository;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.observability.V2Metrics;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -65,10 +64,10 @@ public final class ContentConfiguration {
         ContentAccessPolicy access = new ContentAccessPolicy(ports.policies(), ports.authors(),
                 new AccessPolicyEngine(), ports.time());
         ContentOutletService outlets = new ContentOutletService(ports.contents(), access, keys, ports.cache(),
-                ports.commentThreads(), ports.media(), ports.searchIndex(), ports.shareGrants(), ports.facts(),
+                ports.commentThreads(), ports.media(), ports.searchIndex(), ports.facts(),
                 ports.authors(), settings, ports.time(), metrics);
         ContentApplicationService contents = new ContentApplicationService(ports.contents(), ports.authors(),
-                ports.media(), ports.idempotency(), ports.events(), ports.notifications(), ports.shareGrants(),
+                ports.media(), ports.idempotency(), ports.events(), ports.notifications(),
                 ports.policies(), access, keys, ports.cache(), outlets, settings, ports.time(), unitOfWork);
         return new ContentServices(contents, outlets, access, keys);
     }
@@ -76,7 +75,6 @@ public final class ContentConfiguration {
     /** 端口清单：由基础设施层提供实现；{@code time} 与端口并列，因为它是 kernel 原语而非端口。 */
     public record PortBundle(ContentRepository contents,
                              ContentFactRepository facts,
-                             ShareGrantRepository shareGrants,
                              AccessPolicyRepository policies,
                              AuthorQueryPort authors,
                              CommentThreadQueryPort commentThreads,
@@ -91,7 +89,6 @@ public final class ContentConfiguration {
         public PortBundle {
             Objects.requireNonNull(contents, "contents");
             Objects.requireNonNull(facts, "facts");
-            Objects.requireNonNull(shareGrants, "shareGrants");
             Objects.requireNonNull(policies, "policies");
             Objects.requireNonNull(authors, "authors");
             Objects.requireNonNull(commentThreads, "commentThreads");

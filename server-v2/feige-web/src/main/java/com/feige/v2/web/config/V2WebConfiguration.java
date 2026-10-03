@@ -9,12 +9,11 @@ import com.feige.v2.web.rest.MigrationStatusSource;
 import com.feige.v2.web.security.V2AuthenticationFilter;
 import com.feige.v2.web.security.V2GatewayGateFilter;
 import com.feige.v2.web.security.WriteGate;
-import com.fasterxml.jackson.databind.Module;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
-import org.springframework.boot.actuate.flyway.FlywayEndpoint;
+import org.springframework.boot.flyway.actuate.endpoint.FlywayEndpoint;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -25,6 +24,9 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JacksonModule;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * V2 交付层的过滤器编排。
@@ -42,12 +44,22 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class V2WebConfiguration {
 
     /**
-     * 交付层的 JSON 值类型映射（{@link PublicId} ↔ UUID 字符串）。Boot 会把容器内全部
-     * {@code Module} Bean 装进自动配置的 ObjectMapper，Controller、过滤器与测试台架共用同一份。
+     * 交付层的 JSON 值类型映射（{@link PublicId} ↔ UUID 字符串）。Boot 4（Jackson 3）会把容器内全部
+     * {@code JacksonModule} Bean 装进自动配置的 JsonMapper，Controller、过滤器与测试台架共用同一份。
      */
     @Bean
-    Module v2ValueJsonModule() {
+    JacksonModule v2ValueJsonModule() {
         return new V2ValueJsonModule();
+    }
+
+    /**
+     * V2 契约语义：请求体里的未知字段必须 400（VALIDATION_FAILED），不静默忽略。
+     * Jackson 3 把 FAIL_ON_UNKNOWN_PROPERTIES 的默认翻成了 false——不显式开回来，
+     * 打错字段的客户端会拿到"静默成功"，契约回归无从谈起。
+     */
+    @Bean
+    JsonMapperBuilderCustomizer v2StrictJson() {
+        return builder -> builder.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     }
 
     @Bean
@@ -133,7 +145,7 @@ public class V2WebConfiguration {
                                       V2GatewayProperties gateway,
                                       WriteGate writeGate,
                                       TenantApplicationService tenants,
-                                      ObjectMapper mapper) throws Exception {
+                                      JsonMapper mapper) throws Exception {
         V2GatewayGateFilter gate = new V2GatewayGateFilter(mapper, gateway.minimumClientVersion(),
                 writeGate, gateway.gateExemptPaths());
         V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, mapper, gateway.publicPaths());

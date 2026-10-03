@@ -18,8 +18,8 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.RateLimitDecision;
 import com.feige.v2.platform.port.RateLimitStore;
 import com.feige.v2.web.config.V2RateLimitProperties.Rule;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,7 +41,7 @@ class RateLimitFilterTest {
             new Rule("/api/v2/auth/login", "login"),
             new Rule("/api/v2/content/", "publish"));
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = new JsonMapper();
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private RecordingStore store;
 

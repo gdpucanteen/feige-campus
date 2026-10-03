@@ -91,7 +91,8 @@ public class V2SecondhandPolicyController {
             Entitlement active = decision.membership();
             return new PublishPolicyView(decision.certification().name(),
                     new QuotaView(decision.onlineCount(), decision.freeQuota(), decision.memberBonusQuota(),
-                            decision.effectiveQuota(), decision.unlimited(), decision.graduationSeasonActive()),
+                            decision.effectiveQuota(), decision.unlimited(), decision.graduationSeasonActive(),
+                            decision.graduationTitle(), decision.graduationAnnouncement()),
                     active == null ? null
                             : new MembershipView(active.plan().planCode().name(), active.expiresAt()),
                     decision.canPublish(),
@@ -101,7 +102,8 @@ public class V2SecondhandPolicyController {
 
     /** 契约 {@code SecondhandPublishPolicy.quota}。 */
     public record QuotaView(long onlineCount, int freeQuota, int memberBonusQuota, int effectiveQuota,
-                            boolean unlimited, boolean graduationSeasonActive) {
+                            boolean unlimited, boolean graduationSeasonActive,
+                            String graduationTitle, String graduationAnnouncement) {
     }
 
     /** 契约 {@code SecondhandPublishPolicy.membership}。 */

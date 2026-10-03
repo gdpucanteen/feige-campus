@@ -7,11 +7,14 @@ import java.util.Optional;
 
 import com.feige.v2.commerce.domain.policy.PublishDecision;
 import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.trade.SecondhandListing;
 import com.feige.v2.commerce.port.IdempotentCommandRepository;
 import com.feige.v2.commerce.port.OrderNumberGenerator;
+import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.port.ReservationRepository;
 import com.feige.v2.commerce.port.SecondhandListingRepository;
+import com.feige.v2.commerce.port.SecondhandOrderRepository;
 import com.feige.v2.contracts.idempotency.IdempotencyKey;
 import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -55,6 +58,7 @@ public class SecondhandListingApplicationService {
     private static final int MAX_PUBLIC_PAGE_SIZE = 100;
 
     private final SecondhandListingRepository listings;
+    private final com.feige.v2.commerce.port.SecondhandOrderRepository orders;
     private final ReservationRepository reservations;
     private final IdempotentCommandRepository idempotency;
     private final OrderNumberGenerator identifiers;
@@ -65,18 +69,39 @@ public class SecondhandListingApplicationService {
     private final com.feige.v2.kernel.observability.V2Metrics metrics;
 
     public SecondhandListingApplicationService(SecondhandListingRepository listings,
+                                               com.feige.v2.commerce.port.SecondhandOrderRepository orders,
                                                ReservationRepository reservations,
                                                IdempotentCommandRepository idempotency,
                                                OrderNumberGenerator identifiers, TimeProvider time,
                                                SecondhandPolicyApplicationService policy,
                                                com.feige.v2.kernel.observability.V2Metrics metrics) {
         this.listings = Objects.requireNonNull(listings, "listings");
+        this.orders = Objects.requireNonNull(orders, "orders");
         this.reservations = Objects.requireNonNull(reservations, "reservations");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
         this.identifiers = Objects.requireNonNull(identifiers, "identifiers");
         this.time = Objects.requireNonNull(time, "time");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.metrics = Objects.requireNonNull(metrics, "metrics");
+    }
+
+    /**
+     * 商品咨询会话的双方准入（论坛 B2 架构下沉）：卖方本人可与"已就该商品下过单"的对方
+     * 互开咨询会话，其余拒绝——校验原先散在交付层，下沉到应用层后 web 不再直依赖订单仓储。
+     */
+    public void requireConversationParty(com.feige.v2.contracts.tenant.ActiveTenant actor, PublicId listingId,
+                                         PublicId peerUserId) {
+        SecondhandListing listing = detail(actor, listingId);
+        PublicId actorId = actor.actorId();
+        boolean actorIsSeller = listing.sellerId().equals(actorId);
+        boolean peerIsSeller = listing.sellerId().equals(peerUserId);
+        boolean actorIsOrderParty = orders.existsByListingAndParty(actor.tenantId(), listingId, actorId);
+        boolean peerIsOrderParty = orders.existsByListingAndParty(actor.tenantId(), listingId, peerUserId);
+        boolean allowed = actorIsSeller
+                ? !peerIsSeller && peerIsOrderParty
+                : !actorIsSeller && peerIsSeller && actorIsOrderParty;
+        Invariant.check(allowed, ErrorCode.ACCESS_DENIED,
+                "只能就本人发布的商品与交易对方开启会话");
     }
 
     // ------------------------------------------------------------------ 命令与查询入参

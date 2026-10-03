@@ -71,12 +71,12 @@ public record SocialConfiguration(SocialOperationSettings settings) {
         CommentApplicationService comments = new CommentApplicationService(ports.comments(), ports.contentAccess(),
                 ports.actors(), ports.idempotency(), notifications, settings, ports.time(), unitOfWork);
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
-                ports.contentAccess(), notifications, ports.time(), unitOfWork);
+                ports.contentAccess(), ports.actors(), notifications, ports.time(), unitOfWork);
         FavoriteApplicationService favorites = new FavoriteApplicationService(ports.favorites(),
                 ports.reactions(), ports.comments(), ports.contentAccess(), ports.contentSummaries(), reactions,
                 settings, ports.time(), unitOfWork);
         ReportApplicationService reports = new ReportApplicationService(ports.reports(), ports.comments(), comments,
-                ports.contentAccess(), ports.moderation(), settings, ports.time(), unitOfWork);
+                ports.contentAccess(), ports.moderation(), ports.actors(), settings, ports.time(), unitOfWork);
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),
                 ports.actors(), notifications, ports.time(), unitOfWork);
         // 隐私设置必须在私信之前组装：会话创建的唯一入口要用收件人的准入策略判放行，

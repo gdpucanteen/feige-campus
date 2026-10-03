@@ -163,6 +163,30 @@ class V2AdminModerationControllerTest {
     }
 
     @Test
+    @DisplayName("GET /admin/contents/{id}：领域返回缺失作者时 fail-closed，不生成空作者对象")
+    void missingAuthorIsRejectedInsteadOfFakingAuthor() throws Exception {
+        var noMedia = java.util.Collections.<com.feige.v2.content.port.MediaAccessPort.SignedMedia>emptyList();
+        var noTopics = java.util.Collections.<PublicId>emptyList();
+        var noComments = java.util.Collections.<com.feige.v2.content.application.ContentDetailView.CommentView>emptyList();
+        when(contents.reviewDetail(any(), eq(CONTENT_ID))).thenReturn(
+                new com.feige.v2.content.application.ContentDetailView(CONTENT_ID, 101L,
+                        com.feige.v2.content.domain.ContentType.POST,
+                        com.feige.v2.content.domain.ContentStatus.PUBLISHED, 1L, 7L,
+                        new com.feige.v2.content.application.OutletProjection(
+                                com.feige.v2.content.domain.ContentOutlet.DETAIL, true, null,
+                                "正文", EXPOSED_AUTHOR, "作者甲", 7L),
+                        null, "标题", null, null, noMedia, noTopics, null, false, false,
+                        java.time.Instant.parse("2026-03-01T00:00:00Z"),
+                        java.time.Instant.parse("2026-03-01T00:30:00Z"), null, noComments,
+                        null, "cache-key", false,
+                        com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC));
+
+        mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
+    }
+    @Test
     @DisplayName("GET /admin/contents/{id}：学生 token 403")
     void studentCannotViewReviewDetail() throws Exception {
         mvc.perform(get("/api/v2/admin/contents/{id}", CONTENT_ID.value())
