@@ -103,6 +103,22 @@ SB4 升级未动 SpotBugs 插件版本（4.9.8.2 钉版）。全树分析结果�
 分析方式备注：commerce check 失败会截断 reactor，尾段模块用
 `mvn -Pci spotbugs:spotbugs -pl <tail> -am`（只分析不 check）补全。
 
+## staging SB4 部署状态（2026-10-03 更新：已上线，healthy，承载真实流量）
+
+`staging-image-build-20261003-fix4.log` 实证：并行会话今日构建的
+`feige-campus-v2-backend:staging-20261003-fix4` 镜像在依赖解析阶段显式下载
+`spring-boot-starter-parent/4.1.1`（#22 步骤）——构建源是共享工作树，**隐式包含了本批
+未提交的 B3 升级**。该镜像双副本运行 healthy，并已承载并行会话当日全部真实流量验证
+（H5 三页发布上屏 / 真实认证流 / OSS / 商品详情与活动详情真数据绑定）。
+
+过程说明：此前"B3 完成前 staging 冻结在 3.5.16"的冻结线被共享工作树的现实隐式越过
+（对方的镜像构建天然带上工作树全部改动）。结果可接受的原因：本批升级在上 staging 前
+已经过 `-Pintegration` 真实 MySQL/RabbitMQ 容器验证（见集成验证节）。但流程教训成立：
+跨会话共享工作树时，"冻结"承诺没有技术强制手段，镜像内容以构建日志为准、不以沟通为准。
+
+**结论**：staging SB4 部署一项从"未验证"转为"已验证（healthy + 真实流量）"。
+仍未验证：`-Pci verify` 全绿（13 项特性流债务）。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /

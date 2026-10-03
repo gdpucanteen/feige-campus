@@ -70,7 +70,11 @@ actuate 模块化包名三类改写、**Jackson 3（tools.jackson）交付层全
 全树 13 项缺陷全部位于并行会话 errand/secondhand/lowcode 特性文件（其中 3 项在 HEAD 未修改
 文件上复现——证明其近期批次从未跑过该门禁），修复责任归属第二功能流，是 B3 合入前
 `-Pci verify` 全绿的最后一道外部依赖。
-**未验证**：`-Pci verify` 全绿（待其修复 13 项）、staging SB4 部署。
+**staging SB4 部署（2026-10-03）**：并行会话的 `staging-20261003-fix4` 镜像构建日志实证
+其依赖为 spring-boot-starter-parent **4.1.1**（共享工作树隐式包含 B3 未提交改动）——
+双副本 healthy，已承载当日全部真实流量验证。staging SB4 部署从"未验证"转"已验证"。
+流程教训：跨会话共享工作树的"冻结"承诺无技术强制手段，镜像内容以构建日志为准。
+**未验证**：`-Pci verify` 全绿（13 项特性流债务，清单见 B3 证据文件）。
 
 **B3 合入后动作清单**（届时执行）：① 提交 B3 整树（含纠缠文件）；② AGENTS.md 技术栈行
 Spring Boot 3.5→4.1；③ `mvn -Pintegration test` + `-Pci verify` + staging SB4 镜像部署演练；
