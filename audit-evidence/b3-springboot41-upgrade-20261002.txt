@@ -151,6 +151,21 @@ StatsCounterProjectionIT 5/5、健康两测、E2E 全家、真 broker 三件套
 - V2VerifiedAuthorE2EIT ×1：读者桶收敛断言（其可见性功能在途）；
 - V2MigrationRehearsalIT ×1：U50 回滚脚本空删（脚本 bug，已登记）。
 
+## SpotBugs 债清零（2026-10-04 第二批收尾，`-Pci verify` 全绿）
+
+整树提交（ca13a813）后剩余 12 项全部清零，**`-Pci verify` BUILD SUCCESS**：
+
+| 文件 | 修复 |
+|---|---|
+| ForumSettingStore.StoredSettings / ForumSettingsService.Resolved | record 紧凑构造器 `Map.copyOf` 防御性拷贝（2 项 EI_EXPOSE_REP） |
+| PagePublisher.revisionSchema | 死存储 `template` 消除——**保留 loadTemplate 的租户归属校验语义**（内联为 `tenant.requireSameTenant(loadTemplate(...).tenantId())`），裸删会丢掉跨租户读取拦截 |
+| V2AdminReportController.commandContext | 死赋值 `admin` 删除——已核验 `context(request, key)` 内部自带 `V2AdminRequests.administrator` 管理员校验，鉴权副作用不丢失 |
+| V2ContentConfiguration | 死存储 `registry` class 字面量删除 |
+| TradeApplicationService CT_CONSTRUCTOR_THROW ×3 + EI_EXPOSE_REP2 ×2 | **v2-spotbugs-excludes.xml 登记式豁免**（伸缩 DI 构造器委托 + 16 参全 Spring 单例端口，逐条核验说明见排除清单注释；与 AdminExportJobWorker/PortBundle 既有豁免同型） |
+
+教训登记：`-pl feige-web`（无 -am）的定向测试会从本地仓库解析**过期上游构件**，产生
+NoSuchMethodError 假失败（IdempotentRequestLog.tryReserve）——跨模块定向测试必须带 -am。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /

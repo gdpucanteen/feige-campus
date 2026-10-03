@@ -5,6 +5,26 @@
 -->
 <FindBugsFilter>
     <Match>
+        <!-- 伸缩 DI 构造器（12 参便捷重载 → 16 参全参 canonical）：委托构造器只做 this(...) 转发，
+             异常全部来自 canonical 构造器入口处的 Objects.requireNonNull 参数校验——
+             抛出发生在任何字段赋值之前，不存在 this 逃逸或半初始化实例外泄路径。
+             三个构造器都被标记是因为委托链，逐一改静态工厂会波及全部装配与测试调用点，
+             换不来额外的运行时安全。2026-10-04 核对：canonical 157-160 行全是 requireNonNull，
+             委托构造器 105-138 行无任何本地状态。 -->
+        <Class name="com.feige.v2.commerce.application.TradeApplicationService"/>
+        <Bug pattern="CT_CONSTRUCTOR_THROW"/>
+    </Match>
+    <Match>
+        <!-- 16 参构造器的入参全部是 Spring 单例端口/无状态协作者（orders/reservations/settlements/
+             payments/notifications/idempotency/events/audit/identifiers/time/policy/unitOfWork/
+             verifications/secondhandSettings/memberships/feeSnapshots），构造时 requireNonNull
+             后只读转发——"外部可变对象"前提不成立，防御性拷贝对无状态端口无意义。
+             2026-10-04 核对：与上方 PortBundle/*Services 豁免同型（应用服务即装配结构的持有者）。
+             范围只点名这一个类与其 16 参 canonical，不写成通配 *.application.*。 -->
+        <Class name="com.feige.v2.commerce.application.TradeApplicationService"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
         <!-- This worker owns Spring-managed port singletons; defensive copying is not defined for these interfaces.
              Construction validates all inputs in validate(...) before the private assignment-only constructor runs. -->
         <Class name="com.feige.v2.platform.operation.AdminExportJobWorker"/>

@@ -71,5 +71,8 @@ public final class ForumSettingsService {
     }
 
     public record Resolved(Map<String, Integer> values, long version) {
+        public Resolved {
+            values = Map.copyOf(values);
+        }
     }
 }

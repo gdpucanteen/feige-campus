@@ -16,5 +16,8 @@ public interface ForumSettingStore {
     long casUpdate(Map<String, Object> values, long expectedVersion, String reason, String updatedBy, Instant at);
 
     record StoredSettings(Map<String, Object> values, long version, Instant updatedAt) {
+        public StoredSettings {
+            values = Map.copyOf(values);
+        }
     }
 }

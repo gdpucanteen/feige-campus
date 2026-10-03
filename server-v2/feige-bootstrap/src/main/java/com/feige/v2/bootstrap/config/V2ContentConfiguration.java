@@ -192,7 +192,6 @@ public class V2ContentConfiguration {
     ContentPolicyConfiguration contentPolicyConfiguration(
             com.feige.v2.platform.operation.ForumSettingsService forumSettings) {
         var values = forumSettings.current().values();
-        var registry = com.feige.v2.platform.operation.ForumSettingRegistry.class;
         return new ContentPolicyConfiguration(
                 com.feige.v2.platform.operation.ForumSettingRegistry.intValue(values,
                         com.feige.v2.platform.operation.ForumSettingRegistry.CONTENT_DEFAULT_PAGE_SIZE),

@@ -350,7 +350,8 @@ public final class PagePublisher {
 
     /** 读取指定修订的 schema 文本（发布/回滚前 v3 红线预检的输入）；跨租户访问被拒绝。 */
     public String revisionSchema(ActiveTenant tenant, PublicId templateId, int revision) {
-        PageModel.Template template = loadTemplate(tenant, templateId);
+        // 模板归属校验必须先行（与 submitRevisionInternal 同源），跨租户读取在 loadTemplate 内被拒
+        tenant.requireSameTenant(loadTemplate(tenant, templateId).tenantId());
         PageModel.Revision historical = pages.revision(templateId, revision)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("目标修订不存在: " + revision));
         tenant.requireSameTenant(historical.tenantId());

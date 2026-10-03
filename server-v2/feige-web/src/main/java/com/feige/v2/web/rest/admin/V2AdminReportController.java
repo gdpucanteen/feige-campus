@@ -164,7 +164,6 @@ public class V2AdminReportController {
     }
 
     private SocialCommandContext commandContext(HttpServletRequest request) {
-        ActiveTenant admin = V2AdminRequests.administrator(request);
         IdempotencyKey key = V2Requests.idempotencyKey(request);
         if (key == null) {
             throw ErrorCode.VALIDATION_FAILED.of("举报治理必须携带 Idempotency-Key 头");
