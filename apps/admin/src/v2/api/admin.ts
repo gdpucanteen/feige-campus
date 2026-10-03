@@ -25,6 +25,8 @@ export const ADMIN_PATHS = {
   reportDecision: (reportId: string) => `/api/v2/admin/reports/${reportId}/decision`,
   // 2026-10-02 举报目标预览（B1.5 盲裁收口）：裁决前看被举报评论本体
   adminComment: (commentId: string) => `/api/v2/admin/comments/${commentId}`,
+  // 2026-10-02 论坛设置中心（B5）：13 键运行参数管理端读写
+  forumSettings: '/api/v2/admin/forum/settings',
   users: '/api/v2/admin/users',
   orders: '/api/v2/admin/orders',
   boards: '/api/v2/admin/boards',
@@ -117,6 +119,21 @@ export type AdminCommentDetail = Schemas['AdminCommentDetail']
 
 export function getAdminComment(commentId: string, options?: RequestOptions): Promise<AdminCommentDetail> {
   return apiClient.get<AdminCommentDetail>(ADMIN_PATHS.adminComment(commentId), undefined, options)
+}
+
+/** 论坛设置读取（B5）：values 键集 = 注册表，整数语义；version 乐观锁依据。 */
+export type AdminForumSettings = Schemas['AdminForumSettings']
+
+export function getForumSettings(options?: RequestOptions): Promise<AdminForumSettings> {
+  return apiClient.get<AdminForumSettings>(ADMIN_PATHS.forumSettings, undefined,
+    { skipCache: true, ...options })
+}
+
+/** 论坛设置保存：expectedVersion 乐观锁 + 理由必填（落 forum_setting.reason 行内审计）。 */
+export function updateForumSettings(body: Schemas['AdminForumSettingsUpdateRequest'],
+                                    options?: RequestOptions): Promise<AdminForumSettings> {
+  return apiClient.put<AdminForumSettings>(ADMIN_PATHS.forumSettings, body,
+    { skipRetry: true, idempotencyKey: generateIdempotencyKey(), ...options })
 }
 
 export function listAdminUsers(query: ListQuery<'adminListUsers'> = {}): Promise<CursorPage<Schemas['AdminUserRecord']>> {

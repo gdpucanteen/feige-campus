@@ -164,9 +164,8 @@ const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/errand/orders/{id}/handoff/confirm', '前端接入排期：承接确认随下一迭代接入'],
   ['POST /api/v2/errand/orders/{id}/handoff/cancel', '前端接入排期：交接撤回随下一迭代接入'],
   ['GET /api/v2/errand/orders/{id}/handoff', '前端接入排期：交接状态查看随下一迭代接入'],
-  // 论坛设置中心（B5）：admin 页面与小程序 client 消费随 B5 前端批次接入（B7/B9 依赖 client 键）
-  ['GET /api/v2/admin/forum/settings', '前端接入排期：论坛设置中心页随 B5 前端批次接入（B7/B9 消费 client 键）'],
-  ['PUT /api/v2/admin/forum/settings', '前端接入排期：论坛设置中心页随 B5 前端批次接入'],
+  // 论坛设置中心（B5）：admin GET/PUT 已由 apps/admin/src/v2/views/forum/settings.vue 真实消费，
+  // 此前两条豁免随之删除；client GET 仍登记（小程序侧 B7/B9 批次消费）。
   ['GET /api/v2/forum-settings/client', '前端接入排期：小程序 client 键随 B7/B9 批次消费'],
   // 论坛治理闭环（2026-09-30）：管理端举报裁决页已落地（apps/admin/src/v2/views/report-review），
   // 此前两条"前端接入排期"豁免随之删除——页面真实消费，走 A/B 正常对账。

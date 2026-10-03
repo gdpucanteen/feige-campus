@@ -65,6 +65,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '举报裁决(V2)', icon: 'Warning' },
       },
       {
+        path: 'forum-settings',
+        name: 'V2ForumSettings',
+        component: () => import('@/v2/views/forum/settings.vue'),
+        meta: { title: '论坛设置中心(V2)', icon: 'Setting' },
+      },
+      {
         path: 'orders',
         name: 'V2Orders',
         component: () => import('@/v2/views/orders/index.vue'),
