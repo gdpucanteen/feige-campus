@@ -138,7 +138,6 @@ export function normalizeLegacySchema(input: unknown): unknown {
 export function parsePageSchema(input: unknown): SchemaParseResult {
   const issues: SchemaIssue[] = []
   let parsed: unknown = input
-  let migrated = false
 
   if (typeof input === 'string') {
     if (utf8Length(input) > MAX_SCHEMA_BYTES) {
@@ -152,7 +151,7 @@ export function parsePageSchema(input: unknown): SchemaParseResult {
   }
 
   const normalized = normalizeLegacySchema(parsed)
-  migrated = normalized !== parsed || Array.isArray(parsed)
+  const migrated = normalized !== parsed || Array.isArray(parsed)
   if (!isRecord(normalized)) {
     return failure([{ path: '$', code: 'invalid_schema', message: 'schema must be an object or block array' }], migrated)
   }

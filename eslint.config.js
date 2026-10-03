@@ -5,6 +5,7 @@
 import js from '@eslint/js'
 import vue from 'eslint-plugin-vue'
 import tseslint from 'typescript-eslint'
+import globals from 'globals'
 
 export default tseslint.config(
   // 基础 JS 规则
@@ -117,8 +118,54 @@ export default tseslint.config(
     files: ['apps/mini-program/**/*.ts', 'apps/mini-program/**/*.vue'],
     languageOptions: {
       globals: {
+        ...globals.browser,
         process: 'readonly',
       },
+    },
+  },
+
+  // 管理后台（浏览器应用）：eslint 10 起不再隐式认识 console/document 等宿主全局
+  {
+    files: ['apps/admin/**/*.ts', 'apps/admin/**/*.vue'],
+    languageOptions: {
+      globals: globals.browser,
+    },
+  },
+
+  // 管理后台的 Node 工具脚本（i18n 提取/生成等 .mjs）
+  {
+    files: ['apps/admin/scripts/**/*.mjs', 'apps/admin/scripts/**/*.cjs'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+
+  // 小程序的 Node 工具脚本（i18n 提取等）
+  {
+    files: ['apps/mini-program/scripts/**/*.mjs', 'apps/mini-program/scripts/**/*.cjs'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+
+  // 共享包的全局声明：eslint 10 起不再隐式认识 console/document 等宿主全局
+  {
+    // Node 运行时（i18n 构建脚本）
+    files: [
+      'packages/i18n/**/*.ts',
+      'packages/i18n/**/*.js',
+      'packages/i18n/**/*.mjs',
+      'packages/i18n/**/*.cjs',
+    ],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+  {
+    // 浏览器运行时（ui 组件库）
+    files: ['packages/ui/**/*.ts', 'packages/ui/**/*.vue'],
+    languageOptions: {
+      globals: globals.browser,
     },
   },
 

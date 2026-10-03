@@ -7,8 +7,8 @@ shadow traffic, or rollback to an older application in the release workflow.
 
 ## Stack
 
-- Backend: Java 21, Spring Boot 3.5, Maven, jOOQ, Flyway, Spring Security
-- Mini program: Taro 4.2, Vue 3, TypeScript
+- Backend: Java 21, Spring Boot 4.1, Maven, jOOQ, Flyway, Spring Security
+- Mini program: Taro 4.3, Vue 3, TypeScript
 - Admin console: Vue 3, Element Plus, Vite, TypeScript
 - Shared contracts: `packages/api-contract` (OpenAPI plus generated types)
 - Runtime: MySQL 8.4, Redis 7.4, RabbitMQ 3.13, optional Elasticsearch 8.17

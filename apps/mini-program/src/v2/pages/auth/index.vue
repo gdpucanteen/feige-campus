@@ -1,38 +1,111 @@
 <template>
   <view class="v2-auth">
-    <view v-if="state === 'loading'" class="v2-auth__phase">加载中…</view>
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-auth__phase v2-auth__phase--error">
+    <view v-else-if="state === 'error'" class="feige-phase feige-phase--error">
       <text>{{ errorText }}</text>
-      <button class="v2-auth__retry" :disabled="isSubmitting" @tap="loadSession">重试</button>
+      <button class="feige-button v2-auth__retry" :disabled="isSubmitting" @tap="loadSession">重试</button>
     </view>
 
-    <!-- 未登录（empty）：登录表单。submitting 也停在本面板（按钮已 disabled），
+    <!-- 未登录（empty）：登录/注册表单。submitting 也停在本面板（按钮已 disabled），
          不能落进已登录分支——否则登录期间会闪现一张 currentUser 为空的"已登录"空壳卡片。 -->
     <view v-else-if="state === 'empty' || state === 'submitting'" class="v2-auth__panel">
-      <text class="v2-auth__title">登录肥哥校园</text>
-      <input v-model="identifier" class="v2-auth__input" placeholder="手机号 / 账号" />
-      <input v-model="credential" class="v2-auth__input" :password="true" placeholder="登录口令" />
-      <button
-        class="v2-auth__primary"
-        :disabled="isSubmitting || !canLogin"
-        @tap="handleLogin"
-      >{{ isSubmitting ? '登录中…' : '登录' }}</button>
-      <text v-if="errorText" class="v2-auth__error">{{ errorText }}</text>
+      <view class="v2-auth__brand">
+        <view class="v2-auth__brand-mark">
+          <view class="feige-i feige-i-send-white v2-auth__brand-glyph" />
+        </view>
+        <text class="v2-auth__title">{{ mode === 'login' ? '登录肥哥校园' : '注册肥哥校园' }}</text>
+        <text class="v2-auth__subtitle">和同校同学分享校园生活</text>
+      </view>
+      <view class="feige-card v2-auth__form-card">
+        <view class="v2-auth__mode-tabs">
+          <text
+            class="v2-auth__mode-tab"
+            :class="{ 'v2-auth__mode-tab--active': mode === 'login' }"
+            @tap="mode = 'login'"
+          >登录</text>
+          <text
+            class="v2-auth__mode-tab"
+            :class="{ 'v2-auth__mode-tab--active': mode === 'register' }"
+            @tap="mode = 'register'"
+          >注册</text>
+        </view>
+        <input
+          v-if="mode === 'login'"
+          v-model="identifier"
+          class="v2-auth__input"
+          placeholder="手机号 / 账号"
+        />
+        <input
+          v-if="mode === 'login'"
+          v-model="credential"
+          class="v2-auth__input"
+          :password="true"
+          placeholder="登录口令"
+        />
+        <button
+          v-if="mode === 'login'"
+          class="v2-auth__primary"
+          :disabled="isSubmitting || !canLogin"
+          @tap="handleLogin"
+        >{{ isSubmitting ? '登录中…' : '登录' }}</button>
+        <input
+          v-if="mode === 'register'"
+          v-model="regForm.phone"
+          class="v2-auth__input"
+          type="number"
+          :maxlength="15"
+          placeholder="手机号（11 位）"
+        />
+        <input
+          v-if="mode === 'register'"
+          v-model="regForm.nickname"
+          class="v2-auth__input"
+          :maxlength="32"
+          placeholder="昵称"
+        />
+        <input
+          v-if="mode === 'register'"
+          v-model="regForm.credential"
+          class="v2-auth__input"
+          :password="true"
+          placeholder="设置登录口令（至少 8 位）"
+        />
+        <input
+          v-if="mode === 'register'"
+          v-model="regForm.homeSchoolId"
+          class="v2-auth__input"
+          type="number"
+          placeholder="学校编号（向学校管理员索取）"
+        />
+        <button
+          v-if="mode === 'register'"
+          class="v2-auth__primary"
+          :disabled="registering || !canRegister"
+          @tap="handleRegister"
+        >{{ registering ? '注册中…' : '注册' }}</button>
+        <text v-if="errorText" class="v2-auth__error">{{ errorText }}</text>
+        <text v-if="registerFeedback" :class="registerOk ? 'v2-auth__ok' : 'v2-auth__error'">{{ registerFeedback }}</text>
+      </view>
     </view>
 
     <!-- 已登录（success）：身份 + 认证状态 -->
     <view v-else class="v2-auth__panel">
-      <view class="v2-auth__card">
-        <text class="v2-auth__nickname">{{ currentUser?.nickname }}</text>
-        <text class="v2-auth__meta">租户 {{ currentUser?.tenantName ?? currentUser?.tenantId }}</text>
-        <text class="v2-auth__meta">认证状态：{{ verificationLabel }}</text>
+      <view class="feige-card v2-auth__card v2-auth__card--me">
+        <view class="feige-avatar feige-avatar--lg v2-auth__me-avatar">
+          <text>{{ (currentUser?.nickname || '同').slice(0, 1) }}</text>
+        </view>
+        <view class="v2-auth__me-main">
+          <text class="v2-auth__nickname">{{ currentUser?.nickname }}</text>
+          <text class="v2-auth__meta">租户 {{ currentUser?.tenantName ?? currentUser?.tenantId }}</text>
+          <text class="v2-auth__meta">认证状态：{{ verificationLabel }}</text>
+        </view>
       </view>
 
-      <button class="v2-auth__ghost" :disabled="verifying" @tap="handleLogout">退出登录</button>
+      <button class="feige-button feige-button--plain v2-auth__ghost" :disabled="verifying" @tap="handleLogout">退出登录</button>
 
       <!-- 认证提交入口：仅未认证/被拒/过期可见 -->
-      <view v-if="showVerifyEntry" class="v2-auth__card v2-auth__card--verify">
+      <view v-if="showVerifyEntry" class="feige-card v2-auth__card v2-auth__card--verify">
         <text class="v2-auth__section">提交学生认证</text>
         <input v-model="verifyForm.studentNumber" class="v2-auth__input" placeholder="学号" />
         <picker :range="verificationTypeLabels" :value="verificationTypeIndex" @change="onVerificationTypeChange">
@@ -45,7 +118,7 @@
         >{{ verifying ? '提交中…' : '提交认证' }}</button>
         <text v-if="verifyFeedback" :class="verifyOk ? 'v2-auth__ok' : 'v2-auth__error'">{{ verifyFeedback }}</text>
       </view>
-      <view v-else-if="verification" class="v2-auth__card">
+      <view v-else-if="verification" class="feige-card v2-auth__card">
         <text class="v2-auth__meta">{{ verificationLabel }}（{{ verification.studentNumberMasked ?? '' }}）</text>
       </view>
 
@@ -55,7 +128,7 @@
         重新获取，不再"离开本页就永远失去上传入口"。服务端签发的是 S3 预签名 PUT（仅 host 参与
         签名），客户端把图片字节直传过去即可；重签 503（对象存储未装配）走 errorTextOf 如实提示。
       -->
-      <view v-if="showMaterialCard" class="v2-auth__card v2-auth__card--verify">
+      <view v-if="showMaterialCard" class="feige-card v2-auth__card v2-auth__card--verify">
         <text class="v2-auth__section">{{ slotUsable ? uploadWindowLabel : slotMissingLabel }}</text>
         <button
           v-if="slotUsable"
@@ -88,7 +161,7 @@
 import { computed, onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { V2ApiError, apiClient, createTaroTokenStore, type AuthTokens } from '../../services/api/client'
-import { IDENTITY_PATHS, login, logout, me, myVerification, reissueVerificationEvidenceUploadUrl, submitVerification } from '../../services/api/identity'
+import { IDENTITY_PATHS, login, logout, me, myVerification, register, reissueVerificationEvidenceUploadUrl, submitVerification } from '../../services/api/identity'
 import type { CurrentUser, StudentVerification } from '../../services/api/identity'
 import { guessMimeType, putBytesToUploadUrl, readFileBytes } from '../../services/api/media'
 import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
@@ -101,6 +174,47 @@ const verification = ref<StudentVerification | null>(null)
 
 const identifier = ref('')
 const credential = ref('')
+
+// 注册模式：契约 AuthRegisterRequest = phone/nickname/credential/homeSchoolId（注册只建档不发令牌）。
+// 学校没有公开列表端点，编号向学校管理员索取；错号服务端 422 如实回显。
+const mode = ref<'login' | 'register'>('login')
+const regForm = ref({ phone: '', nickname: '', credential: '', homeSchoolId: '' })
+const registering = ref(false)
+const registerFeedback = ref('')
+const registerOk = ref(false)
+
+const canRegister = computed(() =>
+  /^\+?[0-9]{11,15}$/.test(regForm.value.phone.trim())
+  && regForm.value.nickname.trim().length > 0
+  && regForm.value.credential.length >= 8
+  && /^[0-9]{1,19}$/.test(regForm.value.homeSchoolId.trim()),
+)
+
+async function handleRegister(): Promise<void> {
+  if (!canRegister.value || registering.value) return
+  registering.value = true
+  registerFeedback.value = ''
+  errorText.value = ''
+  try {
+    await register({
+      phone: regForm.value.phone.trim(),
+      nickname: regForm.value.nickname.trim(),
+      credential: regForm.value.credential,
+      homeSchoolId: regForm.value.homeSchoolId.trim(),
+    }, { skipRetry: true })
+    registerOk.value = true
+    registerFeedback.value = '注册成功，请登录'
+    identifier.value = regForm.value.phone.trim()
+    credential.value = ''
+    regForm.value = { phone: '', nickname: '', credential: '', homeSchoolId: '' }
+    mode.value = 'login'
+  } catch (cause) {
+    registerOk.value = false
+    registerFeedback.value = errorTextOf(cause, '注册失败，请稍后重试')
+  } finally {
+    registering.value = false
+  }
+}
 
 const verifying = ref(false)
 const verifyFeedback = ref('')
@@ -196,7 +310,7 @@ async function chooseAndUploadMaterial(): Promise<void> {
   if (!uploadUrl || materialState.value === 'uploading') return
   materialError.value = ''
 
-  let filePath = ''
+  let filePath: string
   try {
     const chosen = await Taro.chooseMedia({ count: 1, mediaType: ['image'] })
     filePath = chosen.tempFiles?.[0]?.tempFilePath ?? ''
@@ -340,6 +454,13 @@ defineExpose({
   showVerifyEntry,
   verifying,
   verifyFeedback,
+  mode,
+  regForm,
+  registering,
+  registerFeedback,
+  registerOk,
+  canRegister,
+  handleRegister,
   materialState,
   materialError,
   pendingUploadUrl,
@@ -369,37 +490,74 @@ onMounted(() => {
 <style lang="scss">
 .v2-auth {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 
-  &__phase { padding: 120rpx 0; text-align: center; color: #666; &--error { color: #d03050; } }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
   &__panel { display: flex; flex-direction: column; gap: 24rpx; }
-  &__title { font-size: 40rpx; font-weight: 700; text-align: center; color: #1f2329; }
+  &__brand {
+    display: flex; flex-direction: column; align-items: center; gap: 14rpx;
+    padding: 60rpx 0 40rpx;
+  }
+  &__brand-mark {
+    width: 128rpx; height: 128rpx; border-radius: 40rpx;
+    background: var(--feige-primary-grad);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 16rpx 36rpx rgba(79, 70, 229, 0.32);
+    margin-bottom: 10rpx;
+  }
+  &__brand-glyph { width: 60rpx; height: 60rpx; }
+  &__title { font-size: 42rpx; font-weight: 700; color: var(--feige-text); }
+  &__subtitle { font-size: 25rpx; color: var(--feige-text-tertiary); }
+  &__form-card {
+    padding: 36rpx 32rpx;
+    display: flex; flex-direction: column; gap: 22rpx;
+  }
+  &__mode-tabs {
+    display: flex; gap: 6rpx; padding: 6rpx;
+    background: var(--feige-surface-muted);
+    border-radius: var(--feige-radius-full);
+  }
+  &__mode-tab {
+    flex: 1; text-align: center; padding: 14rpx 0;
+    border-radius: var(--feige-radius-full);
+    font-size: 26rpx; font-weight: 600;
+    color: var(--feige-text-secondary);
+    &--active { background: var(--feige-surface); color: var(--feige-primary); box-shadow: 0 2rpx 8rpx rgba(16, 24, 40, 0.08); }
+  }
   &__card {
-    background: #fff; border-radius: 16rpx; padding: 32rpx;
+    padding: 32rpx;
     display: flex; flex-direction: column; gap: 16rpx;
-    &--verify { border: 2rpx solid #e5e6eb; }
+    &--verify { border: 1rpx solid var(--feige-border); }
   }
-  &__nickname { font-size: 34rpx; font-weight: 600; color: #1f2329; }
-  &__meta { font-size: 26rpx; color: #646a73; }
-  &__section { font-size: 30rpx; font-weight: 600; color: #1f2329; }
+  &__card--me { flex-direction: row; align-items: center; gap: 22rpx; }
+  &__me-main { display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
+  &__nickname { font-size: 34rpx; font-weight: 700; color: var(--feige-text); }
+  &__meta { font-size: 25rpx; color: var(--feige-text-secondary); }
+  &__section { font-size: 30rpx; font-weight: 700; color: var(--feige-text); }
   &__input {
-    height: 80rpx; padding: 0 24rpx; background: #fff;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+    height: 88rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: 28rpx; box-sizing: border-box; color: var(--feige-text);
   }
-  &__row { font-size: 26rpx; color: #4f46e5; }
+  &__input--picker { line-height: 88rpx; }
   &__primary {
-    height: 84rpx; line-height: 84rpx; background: #4f46e5; color: #fff;
-    border-radius: 12rpx; font-size: 30rpx;
-    &[disabled] { opacity: 0.5; }
+    height: 88rpx; line-height: 88rpx; background: var(--feige-primary-grad); color: #fff;
+    border: 0; border-radius: var(--feige-radius-md); font-size: 29rpx; font-weight: 600;
+    box-shadow: 0 8rpx 20rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &:active { transform: scale(0.98); }
+    &[disabled] { opacity: 0.45; }
   }
   &__ghost {
-    height: 80rpx; line-height: 80rpx; background: #fff; color: #646a73;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 28rpx;
+    height: 84rpx; line-height: 84rpx; background: var(--feige-surface); color: var(--feige-text-secondary);
+    border: 1rpx solid var(--feige-border); border-radius: var(--feige-radius-md); font-size: 28rpx;
+    box-shadow: none;
   }
-  &__error { font-size: 26rpx; color: #d03050; }
-  &__ok { font-size: 26rpx; color: #18a058; }
-  &__retry { margin-top: 16rpx; }
+  &__error { font-size: 25rpx; color: var(--feige-danger); }
+  &__ok { font-size: 25rpx; color: var(--feige-success); }
 }
 </style>
