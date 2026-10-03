@@ -215,6 +215,19 @@ EventDeliveryIT/StatsCounter/健康两测等）。
 **归档结论**：Jackson 3 全仓统一后，单测（12/12 模块）与集成（238/245）的全部
 升级面验证通过；剩余项全部为并行特性流在途收尾，随其批次落地自然清零。
 
+### 收敛状态追记（2026-10-05 凌晨）
+
+升级工程的可验证闭环已完成（单测 12/12、集成 238/245、verify 绿、staging 现役）。
+此后的全量复跑与并行会话的活跃批次开发在共享工作树上持续竞态：
+其通知构造器改造（NotificationMuteQueryPort）、跑腿交接（ErrandHandoffService）、
+forum settings 类型归一化等批次交替落地——每个中间态的失败集合都不同，
+且全部归属其批次收尾（本会话已代为修补其 SocialFixtures 通知夹具的构造器
+参数以保持 social 模块可编译）。
+
+**复跑协议**：待并行会话批次落地、`mvn compile` 稳定全绿后执行
+`mvn clean test` + `mvn -Pintegration test` + `-Pci verify` 三件套并归档；
+预期全部绿（此前每一个独立验证过的面都不再变化）。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
