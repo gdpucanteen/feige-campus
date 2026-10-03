@@ -166,6 +166,27 @@ StatsCounterProjectionIT 5/5、健康两测、E2E 全家、真 broker 三件套
 教训登记：`-pl feige-web`（无 -am）的定向测试会从本地仓库解析**过期上游构件**，产生
 NoSuchMethodError 假失败（IdempotentRequestLog.tryReserve）——跨模块定向测试必须带 -am。
 
+## Jackson 3 全仓统一完成（2026-10-04 收官，d84934c7）
+
+原"Jackson 2 余量立项"已执行完毕——23 个余量文件（事件链 5 + 编解码/支付回调验签/
+DB JSON 列/AI 网关/缓存/通知/搜索 16 + 测试若干）全迁 tools.jackson：
+
+- pom：feige-infrastructure 的 com.fasterxml databind+jsr310 → tools databind；
+  feige-platform 补 tools databind（LowcodeSchemaPrecheck 预检用）
+- API 改名适配（Jackson 3 JsonNode 清理）：fields()→properties()、
+  elements()→values()、fieldNames()→properties()/forEachEntry、
+  isContainerNode()→isContainer()
+- 异常模型：IOException 死捕获删除/改 JacksonException（Jackson 3 非受检）
+- JavaTimeModule 注册删除（Jackson 3 内建 java.time）
+- **V2Jackson2RemainderConfiguration 桥接 bean 删除**：全仓零 Jackson 2
+  ObjectMapper 注入与 import 残留（com.fasterxml.jackson.annotation 注解包
+  两代共用，按设计保留）
+
+**验证**：infrastructure/-platform/上游 BUILD SUCCESS + 测试全绿（含迁移的
+Redis/ES 测试与 platform 45 测试）；feige-web/feige-bootstrap 全套件复跑与
+集成复测被并行会话进行中的 forum settings 类型归一化重构（validated
+Integer→Object，调用点未跟上）阻塞——随其批次完成复跑归档。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
