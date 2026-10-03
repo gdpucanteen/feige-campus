@@ -205,6 +205,9 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/admin/reports/{id}/decision': ['post'],
   // 2026-10-02 举报目标预览（B1.5 盲裁收口）：裁决前看被举报评论本体；CONTENT 目标走 /admin/contents/{id}
   '/api/v2/admin/comments/{id}': ['get'],
+  // 2026-10-02 论坛设置中心（B5）：管理端读写 + 小程序 client 键
+  '/api/v2/admin/forum/settings': ['get', 'put'],
+  '/api/v2/forum-settings/client': ['get'],
   '/api/v2/admin/feedback': ['get', 'post'],
   '/api/v2/admin/audit-logs': ['get'],
   '/api/v2/admin/exports': ['post'],
@@ -472,7 +475,8 @@ describe('V2 路由表', () => {
     // 2026-09-30 到期处理预览：+1 GET /secondhand/membership/expiry-preview，共 178 条操作。
     // 2026-10-02 低代码数据源背书：+1 GET /activities/{activityId}（ds-activity-detail 之前声明了无契约背书的端点），共 183 条操作。
     // 2026-10-02 举报目标预览：+1 GET /admin/comments/{id}（B1.5 盲裁收口），共 184 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(184)
+    // 2026-10-02 论坛设置中心（B5）：+3 GET/PUT /admin/forum/settings + GET /forum-settings/client，共 187 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(187)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -598,7 +602,7 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-09-30 论坛治理闭环：+1 举报裁决（AdminReportDecisionRequest）
     // 2026-09-30 论坛 Phase 1 第四批：+1 收藏夹更新（FavoriteFolderUpdateRequest）
     // 2026-09-30 二手闲置审核流：+1 审核决策（SecondhandListingReviewRequest）
-    expect(requestBodies.length).toBe(80)
+    expect(requestBodies.length).toBe(81)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -714,7 +718,7 @@ describe('写操作幂等键', () => {
     // 2026-09-30 论坛治理闭环：+1 adminDecideReport（举报裁决，幂等键必带），93 → 94。
     // 2026-09-30 论坛 Phase 1 第四批：+3（收藏夹 PATCH/DELETE、通知全部已读），94 → 97。
   // 2026-09-30 二手闲置审核流：+1 审核决策（强制 Idempotency-Key）
-  expect(TABLE_WRITE_COUNT).toBe(99)
+  expect(TABLE_WRITE_COUNT).toBe(100)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
@@ -920,7 +924,7 @@ describe('客户端版本与安全面', () => {
     // 2026-09-30 论坛治理闭环：+2 举报队列与裁决（GET /admin/reports、POST .../decision）
     // 2026-09-30 二手闲置审核流：+2 审核队列（GET）与审核决策（POST）
     // 2026-09-30 二手 360° 档案：+1 档案查看（GET，reason 必填进审计）
-    expect(TABLE_ADMIN_COUNT).toBe(62)
+    expect(TABLE_ADMIN_COUNT).toBe(64)
   })
 })
 

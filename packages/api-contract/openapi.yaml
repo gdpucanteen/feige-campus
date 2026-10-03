@@ -4195,6 +4195,58 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/admin/forum/settings:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: adminGetForumSettings
+      tags: [admin]
+      summary: 论坛设置中心读取（B5）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: 当前有效设置（注册表默认 + 单行覆盖合并）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminForumSettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      operationId: adminUpdateForumSettings
+      tags: [admin]
+      summary: 论坛设置中心保存（乐观锁 + 变更理由必填）
+      x-roles: [SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminForumSettingsUpdateRequest' }
+      responses:
+        '200':
+          description: 保存成功（返回新版本）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminForumSettings' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v2/forum-settings/client:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getForumSettingsClient
+      tags: [campus]
+      summary: 论坛设置的 client 键（页大小等无敏感展示参数）
+      responses:
+        '200':
+          description: client 键值
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForumSettingsClient' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v2/admin/reports:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -6853,6 +6905,39 @@ components:
         state: { type: string, enum: [VISIBLE, DELETED, HIDDEN_BY_REPORT] }
         anonymous: { type: boolean }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminForumSettings:
+      type: object
+      required: [values, version, updatedAt]
+      additionalProperties: false
+      description: 论坛设置中心读取视图；values 的键集 = 设置注册表（整数语义）。
+      properties:
+        values:
+          type: object
+          additionalProperties: { type: integer }
+        version: { type: integer, format: int64, minimum: 0 }
+        reason: { type: string, maxLength: 200, description: 最近一次变更理由；从未变更时缺席 }
+        updatedBy: { type: string, maxLength: 64, description: 最近一次变更操作者；从未变更时缺席 }
+        updatedAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    AdminForumSettingsUpdateRequest:
+      type: object
+      required: [expectedVersion, reason, overrides]
+      additionalProperties: false
+      properties:
+        expectedVersion: { type: integer, format: int64, minimum: 0, description: 乐观锁版本；从未保存过时传 0 }
+        reason: { type: string, minLength: 2, maxLength: 200, description: 变更理由（落 forum_setting.reason） }
+        overrides:
+          type: object
+          additionalProperties: { type: integer }
+          description: 本批要覆盖的键值（键必须是注册表已声明键，值域校验后合并）
+    ForumSettingsClient:
+      type: object
+      required: [values]
+      additionalProperties: false
+      description: 下发小程序的 client 键（无敏感值；键集由设置注册表的 client 标记决定）。
+      properties:
+        values:
+          type: object
+          additionalProperties: { type: integer }
     AdminContentRecord:
       type: object
       required: [contentId, tenantId, kind, state, pinned, collapsed]

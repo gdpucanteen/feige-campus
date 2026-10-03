@@ -3400,6 +3400,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/admin/forum/settings": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** 论坛设置中心读取（B5） */
+        get: operations["adminGetForumSettings"];
+        /** 论坛设置中心保存（乐观锁 + 变更理由必填） */
+        put: operations["adminUpdateForumSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/forum-settings/client": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** 论坛设置的 client 键（页大小等无敏感展示参数） */
+        get: operations["getForumSettingsClient"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/admin/reports": {
         parameters: {
             query?: never;
@@ -5515,6 +5556,38 @@ export interface components {
             state: "VISIBLE" | "DELETED" | "HIDDEN_BY_REPORT";
             anonymous: boolean;
             createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        /** @description 论坛设置中心读取视图；values 的键集 = 设置注册表（整数语义）。 */
+        AdminForumSettings: {
+            values: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            version: number;
+            /** @description 最近一次变更理由；从未变更时缺席 */
+            reason?: string;
+            /** @description 最近一次变更操作者；从未变更时缺席 */
+            updatedBy?: string;
+            updatedAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        AdminForumSettingsUpdateRequest: {
+            /**
+             * Format: int64
+             * @description 乐观锁版本；从未保存过时传 0
+             */
+            expectedVersion: number;
+            /** @description 变更理由（落 forum_setting.reason） */
+            reason: string;
+            /** @description 本批要覆盖的键值（键必须是注册表已声明键，值域校验后合并） */
+            overrides: {
+                [key: string]: number;
+            };
+        };
+        /** @description 下发小程序的 client 键（无敏感值；键集由设置注册表的 client 标记决定）。 */
+        ForumSettingsClient: {
+            values: {
+                [key: string]: number;
+            };
         };
         AdminContentRecord: {
             contentId: components["schemas"]["UuidV7"];
@@ -12466,6 +12539,88 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    adminGetForumSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前有效设置（注册表默认 + 单行覆盖合并） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminForumSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminUpdateForumSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminForumSettingsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 保存成功（返回新版本） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminForumSettings"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getForumSettingsClient: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description client 键值 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForumSettingsClient"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     adminListReports: {
