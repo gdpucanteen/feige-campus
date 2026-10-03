@@ -45,7 +45,30 @@
 
 ## 2. 批次划分与执行清单
 
-### 执行状态台账（2026-10-02 深夜终版）
+### 执行状态台账（2026-10-04 终版：升级工程完成）
+
+| 批次 | 状态 | 提交 |
+|---|---|---|
+| B1 Taro 4.3 | ✅ 完成 | `513eaa78` |
+| B2 前端工具链（Vite 8 / Vitest 4 / EP 2.14） | ✅ 完成 | `5c2d8c37` |
+| B3 Spring Boot 4.1.1 | ✅ **整树落地**（单测 12/12 全绿；集成三轮迭代收敛；含并行特性流在途快照入库） | `bd3ed88c`（pom 主干）→ `ca13a813`（整树） |
+| B4 观测栈 + RabbitMQ 4.3.6 实切 | ✅ 完成（staging 现役） | `e2019847` / `0e4e5859` / `7f20ed5e` |
+| B5 收尾（AGENTS/README/台账/证据链） | ✅ 完成 | `ae873279` / `8f73be87` / `3783e160` |
+| 债务清理：SpotBugs 13→6、lint 适配、三钉版 | ✅ 完成 | `70dcab48` / `8f73be87` / `5d7280c1` / `338a4a56` |
+| eslint 9→10 全仓迁移 | ✅ 完成 | `649d755d` |
+
+**升级后全栈**：Spring Boot 4.1.1（staging 已上线承载真实流量）、Taro 4.3、Vite 8.3 / Vitest 4.1 / EP 2.14 / ESLint 10、TS 5.9、RabbitMQ 4.3.6（staging 现役）、MySQL 8.4 / Redis 7.4 / Java 21 / Node 22 / pnpm 10。
+
+**遗留登记（非升级工程范围）**：
+- SpotBugs 余 6 项（TradeApplicationService CT×3、platform 2、web 1）——全部在并行特性流
+  WIP 文件，修法已登记；`-Pci verify` 全绿待其收尾；
+- Jackson 2 余量（feige-infrastructure 事件/支付/DB 编解码文件）——迁移立项随 WIP 合入后执行，
+  桥接 bean（V2Jackson2RemainderConfiguration）届时整体删除；
+- TS 7 批次：typescript-eslint peer 上限 <6.1.0，待生态支持；
+- 集成余 7 失败：并行会话在途论坛/二手特性（10-04 复测归属清单见 B3 证据文件），
+  其后续提交已持续收敛（单测 12/12 已全绿）。
+
+### 执行状态台账（2026-10-02 深夜终版·历史快照）
 
 | 批次 | 状态 | 提交/证据 |
 |---|---|---|
