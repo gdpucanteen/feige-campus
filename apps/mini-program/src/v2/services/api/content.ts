@@ -18,6 +18,7 @@ export type Comment = Schemas['Comment']
 export type DmMessage = Schemas['DmMessage']
 export type DmConversation = Schemas['DmConversation']
 export type Notification = Schemas['Notification']
+export type NotificationPreferenceKind = Schemas['NotificationPreferenceKind']
 
 export const CONTENT_PATHS = {
   collection: '/api/v2/contents',
@@ -45,6 +46,7 @@ export const CONTENT_PATHS = {
   notifications: '/api/v2/notifications',
   notificationRead: (id: string) => `/api/v2/notifications/${seg(id)}/read`,
   notificationReadAll: '/api/v2/notifications/read-all',
+  notificationPreferences: '/api/v2/notification-preferences',
   media: '/api/v2/media',
   mediaComplete: (id: string) => `/api/v2/media/${seg(id)}/complete`,
   mediaDownloadUrl: (id: string) => `/api/v2/media/${seg(id)}/download-url`,
@@ -225,6 +227,21 @@ export function markNotificationRead(notificationId: string, options?: RequestOp
 /** 全部通知标记已读：返回本次实际置读条数（幂等，无未读为 0）。 */
 export function markAllNotificationsRead(options?: RequestOptions): Promise<Schemas['NotificationReadAllReceipt']> {
   return apiClient.put<Schemas['NotificationReadAllReceipt']>(CONTENT_PATHS.notificationReadAll, undefined, options)
+}
+
+// ---------- 通知退订偏好（论坛 B9） ----------
+
+/** 读当前账号退订集合：空数组 = 全部接收；REPORT/DIRECT_MESSAGE/SYSTEM 不在值域（服务端判定）。 */
+export function getNotificationPreferences(options?: RequestOptions): Promise<Schemas['NotificationPreference']> {
+  return apiClient.get<Schemas['NotificationPreference']>(CONTENT_PATHS.notificationPreferences, undefined, options)
+}
+
+/** 全量替换退订集合：客户端提交完整集合（服务端不做单字段合并），返回保存后的固定顺序投影。 */
+export function updateNotificationPreferences(
+  body: Schemas['NotificationPreferenceUpdateRequest'],
+  options?: RequestOptions,
+): Promise<Schemas['NotificationPreference']> {
+  return apiClient.put<Schemas['NotificationPreference']>(CONTENT_PATHS.notificationPreferences, body, options)
 }
 
 export function createMedia(body: Schemas['MediaCreateRequest'], options?: RequestOptions): Promise<Schemas['Media']> {

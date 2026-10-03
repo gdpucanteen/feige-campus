@@ -93,6 +93,35 @@
         </view>
       </view>
 
+      <!-- 通知退订（论坛 B9）：服务端即时保存，独立于隐私表单的「保存设置」按钮 -->
+      <view class="v2-settings__card">
+        <view class="v2-settings__card-heading">
+          <view class="v2-settings__option-main">
+            <text class="v2-settings__card-title">通知偏好</text>
+            <text class="v2-settings__option-hint">关闭即不再收到该类通知，立即生效</text>
+          </view>
+        </view>
+        <view v-if="prefState === 'loading'" class="v2-settings__pref-state">加载中…</view>
+        <view v-else-if="prefState === 'error'" class="v2-settings__pref-state v2-settings__pref-state--error" @tap="loadPreferences">
+          {{ prefError }} · 点击重试
+        </view>
+        <template v-else>
+          <view
+            v-for="kind in NOTIFICATION_KINDS"
+            :key="kind.value"
+            class="v2-settings__switch-row"
+            @tap="() => toggleNotificationKind(kind.value)"
+          >
+            <view class="v2-settings__option-main">
+              <text class="v2-settings__option-label">{{ kind.label }}</text>
+            </view>
+            <view class="v2-settings__switch" :class="{ 'v2-settings__switch--on': !mutedKinds.has(kind.value) }">
+              <view class="v2-settings__switch-knob" />
+            </view>
+          </view>
+        </template>
+      </view>
+
       <button class="v2-settings__save" :disabled="phase === 'submitting'" @tap="save">
         {{ phase === 'submitting' ? '保存中…' : '保存设置' }}
       </button>
@@ -111,7 +140,9 @@
  * 保存是全量 upsert（读-合并-写由服务端保证，客户端提交完整表单而不是单字段补丁）。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
+import Taro from '@tarojs/taro'
 import { getProfilePrivacy, updateProfilePrivacy } from '../../services/api/identity'
+import { getNotificationPreferences, updateNotificationPreferences, type NotificationPreferenceKind } from '../../services/api/content'
 import { useFontScale, useTheme, type FontScale, type ThemeMode } from '../../shared/theme'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -185,6 +216,59 @@ function chooseFont(value: FontScale): void {
   setFontScale(value)
 }
 
+// ---------- 通知退订（论坛 B9）：服务端即时保存的全量替换，与隐私表单的统一保存分离 ----------
+
+/** 可退订类型与文案：与契约 NotificationPreferenceKind 值域一一对应（REPORT/私信/系统不可退订，服务端判定）。 */
+const NOTIFICATION_KINDS: ReadonlyArray<{ value: NotificationPreferenceKind; label: string }> = [
+  { value: 'COMMENT', label: '评论' },
+  { value: 'REPLY', label: '回复' },
+  { value: 'LIKE', label: '点赞' },
+  { value: 'COLLECT', label: '收藏' },
+  { value: 'REPOST', label: '转发' },
+  { value: 'FOLLOW', label: '关注' },
+  { value: 'MENTION', label: '提及' },
+]
+
+const prefState = ref<PagePhase>('loading')
+const prefError = ref('')
+/** 会话内退订事实：kind → 已退订。开关语义 = 接收该类通知（与 mutedKinds 相反）。 */
+const mutedKinds = reactive(new Set<NotificationPreferenceKind>())
+const prefSavingKinds = new Set<string>()
+
+async function loadPreferences(): Promise<void> {
+  prefState.value = 'loading'
+  prefError.value = ''
+  try {
+    const preference = await getNotificationPreferences()
+    mutedKinds.clear()
+    for (const kind of preference.mutedKinds) mutedKinds.add(kind)
+    prefState.value = 'success'
+  } catch (cause) {
+    prefError.value = describePageError(cause, '通知偏好加载失败').text
+    prefState.value = 'error'
+  }
+}
+
+async function toggleNotificationKind(kind: NotificationPreferenceKind): Promise<void> {
+  if (prefState.value !== 'success' || prefSavingKinds.has(kind)) return
+  const wasMuted = mutedKinds.has(kind)
+  if (wasMuted) mutedKinds.delete(kind)
+  else mutedKinds.add(kind)
+  prefSavingKinds.add(kind)
+  try {
+    // 全量替换：以乐观后的集合提交；成功后用服务端固定顺序投影收敛，杜绝会话内漂移
+    const saved = await updateNotificationPreferences({ mutedKinds: [...mutedKinds] })
+    mutedKinds.clear()
+    for (const entry of saved.mutedKinds) mutedKinds.add(entry)
+  } catch (cause) {
+    if (wasMuted) mutedKinds.add(kind)
+    else mutedKinds.delete(kind)
+    Taro.showToast({ title: errorTextOf(cause, '保存失败，设置未生效'), icon: 'none' })
+  } finally {
+    prefSavingKinds.delete(kind)
+  }
+}
+
 function fillFromServer(value: Partial<PrivacyForm> & Record<string, unknown>): void {
   form.directMessagePolicy = value.directMessagePolicy ?? 'EVERYONE'
   form.showFollowingList = value.showFollowingList ?? true
@@ -231,12 +315,18 @@ defineExpose({
   form,
   fontScale,
   chooseFont,
+  prefState,
+  prefError,
+  mutedKinds,
   load,
+  loadPreferences,
+  toggleNotificationKind,
   save,
 })
 
 onMounted(() => {
   void load()
+  void loadPreferences()
 })
 </script>
 
@@ -317,6 +407,9 @@ onMounted(() => {
     &--active { border-color: var(--feige-accent); }
   }
   &__font-sample { color: var(--feige-text); font-weight: 600; line-height: 1.2; }
+  &__pref-state { text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); padding: 8rpx 0;
+    &--error { color: var(--feige-danger); }
+  }
   &__switch-row {
     display: flex;
     align-items: center;

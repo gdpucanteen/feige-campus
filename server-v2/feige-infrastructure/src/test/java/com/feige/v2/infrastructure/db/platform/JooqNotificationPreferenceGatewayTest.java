@@ -46,7 +46,7 @@ class JooqNotificationPreferenceGatewayTest {
         byte[] key = new byte[32];
         new SecureRandom().nextBytes(key);
         cipher = new AesGcmCipher(key);
-        gateway = new JooqNotificationPreferenceGateway(db.dsl(), cipher);
+        gateway = new JooqNotificationPreferenceGateway(db.dsl(), cipher, java.time.Clock.systemUTC());
         accountId = PublicId.random();
     }
 
@@ -69,6 +69,33 @@ class JooqNotificationPreferenceGatewayTest {
         assertThat(preference.smsAllowed()).isTrue();
         assertThat(preference.pushAllowed()).isTrue();
         assertThat(preference.inQuietHours(java.time.Instant.now())).isFalse();
+    }
+
+    @Test
+    @DisplayName("upsertMutedKinds：单条 upsert，重复键只更新退订集合与时间戳（邻居列不动）")
+    void upsertReplacesMutedKindsOnly() {
+        gateway.upsertMutedKinds(accountId, java.util.Set.of("LIKE", "MENTION"));
+
+        var executed = db.last();
+        assertThat(executed.normalised()).contains("insert into");
+        assertThat(executed.normalised()).contains("on duplicate key update");
+        assertThat(executed.normalised()).contains("muted_kinds");
+        // 绑定序：insert 三列（account_id/muted_kinds/updated_at）+ update 两列（muted_kinds/updated_at）
+        assertThat(executed.bindings()).hasSize(5);
+        assertThat(executed.bindings()[1]).isEqualTo("LIKE,MENTION");
+        assertThat(executed.bindings()[3]).isEqualTo("LIKE,MENTION");
+        assertThat(String.valueOf(executed.bindings()[0]))
+                .as("主键绑定账号字节，不是 PublicId 字符串")
+                .isNotEqualTo(accountId.value());
+    }
+
+    @Test
+    @DisplayName("upsertMutedKinds：空集合写 NULL（表语义：NULL = 全部接收）")
+    void upsertEmptyWritesNull() {
+        gateway.upsertMutedKinds(accountId, java.util.Set.of());
+
+        assertThat(db.last().bindings()[1]).isNull();
+        assertThat(db.last().bindings()[3]).isNull();
     }
 
     @Test

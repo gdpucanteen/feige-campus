@@ -954,6 +954,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/notification-preferences": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取通知退订偏好
+         * @description 当前账号的退订集合；未配置返回空数组（= 全部接收）。REPORT/DIRECT_MESSAGE/SYSTEM 属安全与既有私信策略管辖通道，不在可退订值域内。
+         */
+        get: operations["getNotificationPreferences"];
+        /**
+         * 全量替换通知退订集合
+         * @description 与 profile-privacy 同型的全量 upsert：提交完整退订集合，空数组 = 恢复全部接收；包含不可退订或未登记 kind 时返回 400（不做静默过滤）。退订即时生效：后续通知不再为该收件人落站内行、不推渠道。
+         */
+        put: operations["updateNotificationPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/profile-privacy": {
         parameters: {
             query?: never;
@@ -4443,6 +4470,19 @@ export interface components {
              * @description 本次实际置为已读的条数（幂等重放为 0）
              */
             markedCount: number;
+        };
+        /**
+         * @description 可退订的通知类型（NotificationAction 的社交互动子集）；REPORT/DIRECT_MESSAGE/SYSTEM 不可退订
+         * @enum {string}
+         */
+        NotificationPreferenceKind: "COMMENT" | "REPLY" | "LIKE" | "COLLECT" | "REPOST" | "FOLLOW" | "MENTION";
+        NotificationPreference: {
+            /** @description 已退订类型；空数组 = 全部接收。读出顺序固定（与值域枚举同序） */
+            mutedKinds: components["schemas"]["NotificationPreferenceKind"][];
+        };
+        NotificationPreferenceUpdateRequest: {
+            /** @description 全量替换的目标集合；空数组 = 恢复全部接收 */
+            mutedKinds: components["schemas"]["NotificationPreferenceKind"][];
         };
         ProfilePrivacy: {
             /** @enum {string} */
@@ -8793,6 +8833,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationReadAllReceipt"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退订偏好 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreference"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    updateNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPreferenceUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 保存后的退订偏好（按固定顺序投影） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreference"];
                 };
             };
             400: components["responses"]["ValidationError"];

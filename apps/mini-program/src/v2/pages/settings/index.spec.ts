@@ -1,12 +1,12 @@
 /**
- * V2 隐私设置页用例：加载回填、全量 upsert 保存、保存失败文案、五态、字号五档本地即时生效。
+ * V2 隐私设置页用例：加载回填、全量 upsert 保存、保存失败文案、五态、字号五档本地即时生效、通知退订即时保存。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
 
-const { taro, identityApi } = vi.hoisted(() => ({
+const { taro, identityApi, contentApi } = vi.hoisted(() => ({
   taro: {
     getCurrentInstance: vi.fn(),
     getStorageSync: vi.fn(),
@@ -19,10 +19,15 @@ const { taro, identityApi } = vi.hoisted(() => ({
     getProfilePrivacy: vi.fn(),
     updateProfilePrivacy: vi.fn(),
   },
+  contentApi: {
+    getNotificationPreferences: vi.fn(),
+    updateNotificationPreferences: vi.fn(),
+  },
 }))
 
 vi.mock('@tarojs/taro', () => ({ default: taro }))
 vi.mock('../../services/api/identity', () => identityApi)
+vi.mock('../../services/api/content', () => contentApi)
 
 function serverPrivacy(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -53,6 +58,10 @@ beforeEach(() => {
   identityApi.updateProfilePrivacy.mockImplementation(async (body: Record<string, unknown>) => ({
     ...body,
     updatedAt: '2026-09-20T09:30:00Z',
+  }))
+  contentApi.getNotificationPreferences.mockResolvedValue({ mutedKinds: [] })
+  contentApi.updateNotificationPreferences.mockImplementation(async (body: { mutedKinds: string[] }) => ({
+    mutedKinds: [...body.mutedKinds].sort(),
   }))
 })
 
@@ -134,9 +143,60 @@ describe('v2 隐私设置页', () => {
     wrapper.unmount()
   })
 
+  it('通知退订：服务端 mutedKinds 回填，切换以全量集合 PUT 并用服务端投影收敛', async () => {
+    contentApi.getNotificationPreferences.mockResolvedValueOnce({ mutedKinds: ['LIKE', 'MENTION'] })
+    contentApi.updateNotificationPreferences.mockResolvedValueOnce({ mutedKinds: ['MENTION'] })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      state: string
+      prefState: string
+      mutedKinds: Set<string>
+      toggleNotificationKind: (kind: string) => Promise<void>
+    }
+    expect(vm.state).toBe('success')
+    expect(vm.prefState).toBe('success')
+    expect(vm.mutedKinds.has('LIKE')).toBe(true)
+    expect(vm.mutedKinds.has('FOLLOW')).toBe(false)
+
+    // 已退订的「点赞」再切 = 恢复接收：从退订集合移除 LIKE，PUT 全量集合
+    await vm.toggleNotificationKind('LIKE')
+    expect(contentApi.updateNotificationPreferences).toHaveBeenCalledWith({ mutedKinds: ['MENTION'] })
+    // 服务端回读投影收敛会话内事实
+    expect(vm.mutedKinds.has('LIKE')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('通知退订失败：乐观翻面回滚 + toast，不静默伪装成功', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      mutedKinds: Set<string>
+      toggleNotificationKind: (kind: string) => Promise<void>
+    }
+    contentApi.updateNotificationPreferences.mockRejectedValueOnce(new NetworkError('弱网'))
+    await vm.toggleNotificationKind('REPLY')
+    expect(vm.mutedKinds.has('REPLY')).toBe(false)
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '网络不稳定，请检查网络后重试', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('通知退订加载失败：偏好卡内联错误可重试，不拖垮整页隐私表单', async () => {
+    contentApi.getNotificationPreferences.mockRejectedValueOnce(new V2ApiError({
+      code: 'AUTH_TOKEN_EXPIRED', number: 10_001, httpStatus: 401,
+      message: '登录已过期', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as { state: string; prefState: string; prefError: string }
+    expect(vm.state).toBe('success')
+    expect(vm.prefState).toBe('error')
+    expect(vm.prefError).toBe('登录已过期')
+    expect(wrapper.text()).toContain('登录已过期 · 点击重试')
+    wrapper.unmount()
+  })
+
   it('字号档位从本地存储回读（持久化跨会话）', async () => {
     taro.getStorageSync.mockImplementation((key: string) => (key === 'feige-font-scale' ? 'xxl' : ''))
-    // theme.ts 是模块级单例：重置模块后重新初始化，才能验证「新会话从存储回读」
+    // theme.ts 是模块级单例：重置模块后重新初始化，才能验证「新会话从存储回读」。
+    // 本用例放在末尾：resetModules 会刷新整个模块图，先跑会让后续用例拿旧 client 类引用导致 instanceof 失配。
     vi.resetModules()
     const mod = await import('./index.vue')
     const wrapper = mount(mod.default, { global: { config: { warnHandler: () => undefined } } })

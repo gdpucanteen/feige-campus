@@ -235,6 +235,41 @@ public final class NotificationApplicationService {
         return facts.findBySourceEvent(sourceEventId).size();
     }
 
+    // ------------------------------------------------------------------ 退订偏好（论坛 B9）
+
+    /**
+     * 可退订类型（论坛 B9）：值域即 social 侧 {@code NotificationAction} 的社交互动子集。
+     * REPORT（滥用通道）、DIRECT_MESSAGE（已有私信四档策略管辖）、SYSTEM（账号安全事实）
+     * 不可退订——退订了安全与合规通道等于关闭告警，必须拒绝而不是过滤。
+     */
+    public static final List<String> MUTEABLE_KIND_ORDER =
+            List.of("COMMENT", "REPLY", "LIKE", "COLLECT", "REPOST", "FOLLOW", "MENTION");
+
+    /** 与 {@link #MUTEABLE_KIND_ORDER} 同值的集合判定域。 */
+    public static final Set<String> MUTEABLE_KINDS = Set.copyOf(MUTEABLE_KIND_ORDER);
+
+    /** 收件人当前退订集合（缺失行 = 空集 = 全部接收，与投递读侧同一份事实）；按固定顺序投影。 */
+    public List<String> mutedKindsOf(PublicId accountId) {
+        Set<String> kinds = preferences.of(accountId).kinds();
+        return MUTEABLE_KIND_ORDER.stream().filter(kinds::contains).toList();
+    }
+
+    /**
+     * 全量替换退订集合：未登记的 kind 直接 400（显式拒绝，不做静默过滤——
+     * 客户端提交了服务端不认识的值说明两端值域已经分叉，必须响亮失败）。
+     */
+    public void updateMutedKinds(PublicId accountId, java.util.Collection<String> mutedKinds) {
+        Objects.requireNonNull(accountId, "accountId");
+        Objects.requireNonNull(mutedKinds, "mutedKinds");
+        List<String> unknown = mutedKinds.stream()
+                .filter(kind -> !MUTEABLE_KINDS.contains(kind))
+                .toList();
+        if (!unknown.isEmpty()) {
+            throw ErrorCode.VALIDATION_FAILED.of("不可退订的通知类型: " + String.join(",", unknown));
+        }
+        preferences.upsertMutedKinds(accountId, Set.copyOf(mutedKinds));
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private Set<NotificationDelivery.Channel> selectChannels(NotificationCommand command,

@@ -82,6 +82,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/notifications': ['get'],
   '/api/v2/notifications/{id}/read': ['put'],
   '/api/v2/notifications/read-all': ['put'],
+  '/api/v2/notification-preferences': ['get', 'put'],
   '/api/v2/profile-privacy': ['get', 'put'],
   // 2026-09-28 WIP 批次：C 端校园只读面 + 反馈提交（后端 V2CampusController / V2FeedbackController 已实现）
   '/api/v2/announcements': ['get'],
@@ -476,7 +477,8 @@ describe('V2 路由表', () => {
     // 2026-10-02 低代码数据源背书：+1 GET /activities/{activityId}（ds-activity-detail 之前声明了无契约背书的端点），共 183 条操作。
     // 2026-10-02 举报目标预览：+1 GET /admin/comments/{id}（B1.5 盲裁收口），共 184 条操作。
     // 2026-10-02 论坛设置中心（B5）：+3 GET/PUT /admin/forum/settings + GET /forum-settings/client，共 187 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(187)
+    // 2026-10-04 通知退订偏好（B9）：+2 GET/PUT /notification-preferences（设置页退订，服务端值域判定），共 189 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(189)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -602,7 +604,8 @@ describe('租户上下文只能由服务端从 access token 得出', () => {
     // 2026-09-30 论坛治理闭环：+1 举报裁决（AdminReportDecisionRequest）
     // 2026-09-30 论坛 Phase 1 第四批：+1 收藏夹更新（FavoriteFolderUpdateRequest）
     // 2026-09-30 二手闲置审核流：+1 审核决策（SecondhandListingReviewRequest）
-    expect(requestBodies.length).toBe(81)
+    // 2026-10-04 通知退订偏好（B9）：+1 退订集合全量替换（NotificationPreferenceUpdateRequest）
+    expect(requestBodies.length).toBe(82)
   })
 
   it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
@@ -718,7 +721,8 @@ describe('写操作幂等键', () => {
     // 2026-09-30 论坛治理闭环：+1 adminDecideReport（举报裁决，幂等键必带），93 → 94。
     // 2026-09-30 论坛 Phase 1 第四批：+3（收藏夹 PATCH/DELETE、通知全部已读），94 → 97。
   // 2026-09-30 二手闲置审核流：+1 审核决策（强制 Idempotency-Key）
-  expect(TABLE_WRITE_COUNT).toBe(100)
+  // 2026-10-04 通知退订偏好（B9）：+1 PUT /notification-preferences（全量替换 upsert，强制 Idempotency-Key）
+  expect(TABLE_WRITE_COUNT).toBe(101)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {

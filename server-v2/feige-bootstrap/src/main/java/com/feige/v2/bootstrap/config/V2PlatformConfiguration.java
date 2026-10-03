@@ -273,8 +273,8 @@ public class V2PlatformConfiguration {
     }
 
     @Bean
-    NotificationPreferenceGateway notificationPreferenceGateway(DSLContext dsl, AesGcmCipher cipher) {
-        return new JooqNotificationPreferenceGateway(dsl, cipher);
+    NotificationPreferenceGateway notificationPreferenceGateway(DSLContext dsl, AesGcmCipher cipher, Clock clock) {
+        return new JooqNotificationPreferenceGateway(dsl, cipher, clock);
     }
 
     /** 结算端口桥接：platform 只声明"投递一笔结算命令"，资金事实在 money 上下文落账。 */

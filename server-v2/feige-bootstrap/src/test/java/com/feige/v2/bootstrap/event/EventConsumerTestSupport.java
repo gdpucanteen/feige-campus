@@ -127,6 +127,12 @@ final class EventConsumerTestSupport {
         }
 
         @Override
+        public void upsertMutedKinds(PublicId accountId, java.util.Set<String> next) {
+            mutedKinds.clear();
+            mutedKinds.addAll(next == null ? java.util.Set.of() : next);
+        }
+
+        @Override
         public Optional<String> pushToken(PublicId accountId) {
             return Optional.of("token-" + accountId.value());
         }

@@ -1280,6 +1280,43 @@ paths:
               schema: { $ref: '#/components/schemas/NotificationReadAllReceipt' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v2/notification-preferences:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+    get:
+      operationId: getNotificationPreferences
+      tags: [social]
+      summary: 读取通知退订偏好
+      description: 当前账号的退订集合；未配置返回空数组（= 全部接收）。REPORT/DIRECT_MESSAGE/SYSTEM 属安全与既有私信策略管辖通道，不在可退订值域内。
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      responses:
+        '200':
+          description: 退订偏好
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreference' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      operationId: updateNotificationPreferences
+      tags: [social]
+      summary: 全量替换通知退订集合
+      description: 与 profile-privacy 同型的全量 upsert：提交完整退订集合，空数组 = 恢复全部接收；包含不可退订或未登记 kind 时返回 400（不做静默过滤）。退订即时生效：后续通知不再为该收件人落站内行、不推渠道。
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationPreferenceUpdateRequest' }
+      responses:
+        '200':
+          description: 保存后的退订偏好（按固定顺序投影）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreference' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v2/profile-privacy:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5685,6 +5722,30 @@ components:
       additionalProperties: false
       properties:
         markedCount: { type: integer, format: int64, minimum: 0, description: 本次实际置为已读的条数（幂等重放为 0） }
+    NotificationPreferenceKind:
+      type: string
+      enum: [COMMENT, REPLY, LIKE, COLLECT, REPOST, FOLLOW, MENTION]
+      description: 可退订的通知类型（NotificationAction 的社交互动子集）；REPORT/DIRECT_MESSAGE/SYSTEM 不可退订
+    NotificationPreference:
+      type: object
+      required: [mutedKinds]
+      additionalProperties: false
+      properties:
+        mutedKinds:
+          type: array
+          maxItems: 7
+          items: { $ref: '#/components/schemas/NotificationPreferenceKind' }
+          description: 已退订类型；空数组 = 全部接收。读出顺序固定（与值域枚举同序）
+    NotificationPreferenceUpdateRequest:
+      type: object
+      required: [mutedKinds]
+      additionalProperties: false
+      properties:
+        mutedKinds:
+          type: array
+          maxItems: 7
+          items: { $ref: '#/components/schemas/NotificationPreferenceKind' }
+          description: 全量替换的目标集合；空数组 = 恢复全部接收
     ProfilePrivacy:
       type: object
       required: [directMessagePolicy, showFollowingList, showFavoritesList, showWalletEntry]
