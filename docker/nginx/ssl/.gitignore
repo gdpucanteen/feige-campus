@@ -1,7 +1,0 @@
-# SSL 证书文件 — 禁止提交到 Git
-*.pem
-*.key
-*.crt
-*.csr
-# 保留 README
-!README.md
