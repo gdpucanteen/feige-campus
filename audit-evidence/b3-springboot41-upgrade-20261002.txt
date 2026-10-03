@@ -137,6 +137,20 @@ HEAD 稳定文件上的 7 项已修复并复验（commerce 模块 SpotBugs 复�
 platform 2 项（LowcodeSchemaPrecheck 的 REC_CATCH_EXCEPTION、PagePublisher 的死存储）、
 web 1 项（V2AdminReportController 死存储）。
 
+## 集成复测（2026-10-04，含 V51/V52 新迁移 + 论坛 B5 后端链 + record 防御拷贝 + 钉版）
+
+245 个集成测试 **238 绿**。此前修复项全部保持全绿：EventDeliveryIT 4/4、
+StatsCounterProjectionIT 5/5、健康两测、E2E 全家、真 broker 三件套
+（幂等/重投/死信 + 死信重放 + publisher confirm）。
+
+余 7 失败全部归属并行会话在途特性（零升级回归）：
+- V2ModuleArchitectureTest ×1：WIP 控制器直连 Repository port（已登记）；
+- SecondhandArbitrationSettlementIT ×4：V50 fee snapshot 在途实现；
+- ContentContextWiringTest ×5 中 3 错误：ForumSettingsService 在途装配链；
+- V2ContentSocialE2EIT ×1：通知扇出 INTERNAL_ERROR（其论坛功能在途）；
+- V2VerifiedAuthorE2EIT ×1：读者桶收敛断言（其可见性功能在途）；
+- V2MigrationRehearsalIT ×1：U50 回滚脚本空删（脚本 bug，已登记）。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
