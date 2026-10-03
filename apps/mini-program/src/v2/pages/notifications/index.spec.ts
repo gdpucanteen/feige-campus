@@ -108,7 +108,8 @@ describe('v2 通知中心', () => {
   it('渲染列表：未读标识/分类中文标签/时间；unreadCount 按已加载条目统计', async () => {
     contentApi.listNotifications.mockResolvedValueOnce(page([
       notification('n-1'),
-      notification('n-2', { read: true, category: 'TRADE', body: '订单已发货' }),
+      // body 是契约删除的幻影字段（服务端从未下发）——服务端语义是 title 承载全文（templateOf）
+      notification('n-2', { read: true, category: 'TRADE', title: '订单已发货' }),
     ]))
     const wrapper = await mountPage()
     const vm = wrapper.vm as unknown as { state: string; unreadCount: number; categoryLabel: (category: string) => string }

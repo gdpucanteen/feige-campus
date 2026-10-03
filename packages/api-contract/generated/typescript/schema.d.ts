@@ -3752,12 +3752,12 @@ export interface components {
         /** @enum {string} */
         ReleaseState: "DRAFT" | "PUBLISHED" | "OFFLINE" | "ROLLED_BACK";
         /** @enum {string} */
-        ContentKind: "POST" | "PHOTO" | "QUESTION" | "ANSWER" | "POLL" | "REPOST" | "SECONDHAND" | "ERRAND";
+        ContentKind: "POST" | "QUESTION" | "PHOTO" | "POLL" | "REPOST";
         /**
          * @description 内容列表按领域 ContentType 过滤的白名单。
          * @enum {string}
          */
-        ContentFilterKind: "POST" | "LOST_AND_FOUND" | "REPOST" | "POLL" | "ANNOUNCEMENT" | "DRAFT";
+        ContentFilterKind: "POST" | "QUESTION" | "PHOTO" | "LOST_AND_FOUND" | "REPOST" | "POLL" | "ANNOUNCEMENT" | "DRAFT";
         /** @enum {string} */
         ContentState: "PENDING_REVIEW" | "PUBLISHED" | "FOLDED" | "REMOVED" | "DELETED";
         /**
@@ -4227,6 +4227,7 @@ export interface components {
         ReportCreateRequest: {
             /** @enum {string} */
             reason: "PORN" | "VIOLENCE" | "POLITICAL" | "ADVERTISEMENT" | "HARASSMENT" | "PRIVACY_LEAK" | "FRAUD" | "OTHER";
+            /** @description 举报补充说明（领域按 500 码点判定，超限 400） */
             detail?: string;
         };
         ReportReceipt: {
@@ -4418,12 +4419,9 @@ export interface components {
         };
         Notification: {
             id: components["schemas"]["UuidV7"];
-            /** @description 稳定事件 ID，重复通知只落一条事实 */
-            eventId?: components["schemas"]["UuidV7"];
             category: components["schemas"]["NotificationCategory"];
             title: string;
-            body?: string;
-            /** @description 聚合的不同操作者，不得被错误合并 */
+            /** @description 聚合的不同操作者（B9 起多操作者合并；此前恒单元素） */
             actorIds?: components["schemas"]["UuidV7"][];
             targetType?: string;
             targetId?: components["schemas"]["UuidV7"];
@@ -7811,7 +7809,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            410: components["responses"]["Gone"];
         };
     };
     deleteContent: {
@@ -8051,8 +8048,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            410: components["responses"]["Gone"];
         };
     };
     createComment: {
@@ -8090,6 +8085,8 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             410: components["responses"]["Gone"];
+            /** @description 携带 mediaIds 时（评论配图能力未开放） */
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     deleteComment: {
@@ -8515,7 +8512,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
         };
     };
     listDmConversations: {

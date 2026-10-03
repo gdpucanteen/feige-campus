@@ -622,7 +622,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '410': { $ref: '#/components/responses/Gone' }
     patch:
       operationId: updateContent
       tags: [content]
@@ -782,8 +781,6 @@ paths:
               schema: { $ref: '#/components/schemas/CommentListResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '410': { $ref: '#/components/responses/Gone' }
     post:
       operationId: createComment
       tags: [social]
@@ -807,6 +804,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/Gone' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable', description: 携带 mediaIds 时（评论配图能力未开放） }
   /api/v2/comments/{id}:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -1092,7 +1090,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
   /api/v2/dm/conversations:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -4873,10 +4870,10 @@ components:
       enum: [DRAFT, PUBLISHED, OFFLINE, ROLLED_BACK]
     ContentKind:
       type: string
-      enum: [POST, PHOTO, QUESTION, ANSWER, POLL, REPOST, SECONDHAND, ERRAND]
+      enum: [POST, QUESTION, PHOTO, POLL, REPOST]
     ContentFilterKind:
       type: string
-      enum: [POST, LOST_AND_FOUND, REPOST, POLL, ANNOUNCEMENT, DRAFT]
+      enum: [POST, QUESTION, PHOTO, LOST_AND_FOUND, REPOST, POLL, ANNOUNCEMENT, DRAFT]
       description: 内容列表按领域 ContentType 过滤的白名单。
     ContentState:
       type: string
@@ -5420,7 +5417,8 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, enum: [PORN, VIOLENCE, POLITICAL, ADVERTISEMENT, HARASSMENT, PRIVACY_LEAK, FRAUD, OTHER] }
-        detail: { type: string, maxLength: 1000 }
+        # 领域不变量是"500 个码点"（Report 构造期）；maxLength 1000 = UTF-16 等效值（增对字符占两单元）
+        detail: { type: string, maxLength: 1000, description: 举报补充说明（领域按 500 码点判定，超限 400） }
     ReportReceipt:
       type: object
       required: [reportId, status]
@@ -5466,6 +5464,7 @@ components:
         # UTF-16 单元，增对字符（emoji、CJK 扩展汉字）一个占两个单元，所以这里放到 2000，
         # 真判定留在域内——写成 1000 会把合法评论挡在门外。
         body: { type: string, minLength: 1, maxLength: 2000 }
+        # 媒体能力未建（聚合不持有媒体引用）：携带即 503 CAPABILITY_NOT_CONFIGURED，见 POST 响应声明
         mediaIds: { type: array, maxItems: 9, items: { $ref: '#/components/schemas/UuidV7' } }
         anonymous: { type: boolean, default: false }
     CommentReplyRequest:
@@ -5663,11 +5662,9 @@ components:
       additionalProperties: false
       properties:
         id: { $ref: '#/components/schemas/UuidV7' }
-        eventId: { $ref: '#/components/schemas/UuidV7', description: 稳定事件 ID，重复通知只落一条事实 }
         category: { $ref: '#/components/schemas/NotificationCategory' }
         title: { type: string, maxLength: 120 }
-        body: { type: string, maxLength: 500 }
-        actorIds: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/UuidV7' }, description: 聚合的不同操作者，不得被错误合并 }
+        actorIds: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/UuidV7' }, description: 聚合的不同操作者（B9 起多操作者合并；此前恒单元素） }
         targetType: { type: string, maxLength: 32 }
         targetId: { $ref: '#/components/schemas/UuidV7' }
         contentId: { $ref: '#/components/schemas/UuidV7', description: 评论/回复类通知承载内容的帖子 ID（跳内容详情用）；其余类目缺席 }

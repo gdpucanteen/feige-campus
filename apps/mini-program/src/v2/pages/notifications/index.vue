@@ -1,10 +1,10 @@
 <template>
-  <view class="v2-notify">
-    <view v-if="state === 'loading'" class="v2-notify__phase">加载中…</view>
+  <view class="v2-notify feige-page">
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-notify__phase v2-notify__phase--error">
+    <view v-else-if="state === 'error'" class="feige-phase feige-phase--error">
       <text>{{ errorText }}</text>
-      <button class="v2-notify__retry" @tap="load">重试</button>
+      <button class="feige-button v2-notify__retry" @tap="load">重试</button>
     </view>
 
     <view v-else class="v2-notify__body">
@@ -30,8 +30,9 @@
         </view>
       </view>
 
-      <view v-if="state === 'empty'" class="v2-notify__phase">
-        {{ unreadOnly ? '没有未读通知了，可切回查看全部' : '暂无通知' }}
+      <view v-if="state === 'empty'" class="feige-phase">
+        <view class="feige-empty__icon"><view class="feige-i feige-i-bell-indigo v2-notify__empty-glyph" /></view>
+        <text class="feige-empty__title">{{ unreadOnly ? '没有未读通知了，可切回查看全部' : '暂无通知' }}</text>
       </view>
 
       <view v-else class="v2-notify__list">
@@ -48,14 +49,14 @@
             <text class="v2-notify__time">{{ formatDateTime(item.createdAt) }}</text>
           </view>
           <text class="v2-notify__title">{{ item.title }}</text>
-          <text v-if="item.body" class="v2-notify__text">{{ item.body }}</text>
+          <!-- body 是幻影字段（服务端从未下发，D10 删除）——标题即通知全文 -->
         </view>
       </view>
 
-      <view v-if="loadingMore" class="v2-notify__more">正在加载更多…</view>
-      <view v-else-if="moreError" class="v2-notify__more v2-notify__more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
-      <view v-else-if="hasMore" class="v2-notify__more" @tap="loadMore">加载更多</view>
-      <view v-else-if="state === 'success'" class="v2-notify__more v2-notify__more--end">没有更多通知了</view>
+      <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
+      <view v-else-if="moreError" class="feige-more feige-more--error" @tap="loadMore">{{ moreError }} · 点击重试</view>
+      <view v-else-if="hasMore" class="feige-more" @tap="loadMore">加载更多</view>
+      <view v-else-if="state === 'success'" class="feige-more feige-more--end">没有更多通知了</view>
     </view>
   </view>
 </template>
@@ -265,49 +266,47 @@ usePullDownRefresh(() => {
 <style lang="scss">
 .v2-notify {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
   box-sizing: border-box;
 
-  &__phase {
-    padding: 120rpx 0; text-align: center; color: #666; font-size: 26rpx;
-    display: flex; flex-direction: column; gap: 24rpx; align-items: center;
-    &--error { color: #d03050; }
-  }
-  &__body { display: flex; flex-direction: column; gap: 20rpx; }
+  &__empty-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__retry { margin: 8rpx auto 0; width: 240rpx; }
+  &__body { display: flex; flex-direction: column; gap: 22rpx; }
   &__toolbar {
     display: flex; align-items: center; justify-content: space-between; gap: 16rpx;
   }
   &__toolbar-actions { display: flex; align-items: center; gap: 12rpx; }
   &__toggle--busy { opacity: 0.6; }
-  &__unread { font-size: 24rpx; color: #8f959e; }
+  &__unread { font-size: 23rpx; color: var(--feige-text-tertiary); }
   &__toggle {
-    padding: 10rpx 24rpx; border-radius: 28rpx; font-size: 24rpx;
-    border: 2rpx solid #e5e6eb; color: #4e5969; background: #fff;
-    &--on { border-color: #4f46e5; color: #4f46e5; background: #eef0ff; }
+    padding: 12rpx 26rpx; border-radius: var(--feige-radius-full); font-size: 24rpx;
+    border: 1rpx solid var(--feige-border); color: var(--feige-text-secondary); background: var(--feige-surface);
+    transition: color 120ms ease, background-color 120ms ease;
+    &--on { border-color: transparent; color: var(--feige-primary); background: var(--feige-primary-soft); font-weight: 600; }
   }
   &__list { display: flex; flex-direction: column; gap: 16rpx; }
   &__item {
-    background: #fff; border-radius: 16rpx; padding: 26rpx 30rpx;
+    background: var(--feige-surface);
+    border: 1rpx solid var(--feige-border);
+    border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    padding: 28rpx 30rpx;
     display: flex; flex-direction: column; gap: 12rpx;
-    &--unread { border-left: 6rpx solid #4f46e5; }
+    &--unread { border-left: 8rpx solid var(--feige-primary); }
   }
   &__row { display: flex; align-items: center; gap: 12rpx; }
   &__dot {
-    width: 14rpx; height: 14rpx; border-radius: 50%; background: #e5e6eb; flex-shrink: 0;
-    &--unread { background: #d03050; }
+    width: 14rpx; height: 14rpx; border-radius: 50%; background: var(--feige-border-strong); flex-shrink: 0;
+    &--unread { background: #ef4444; }
   }
   &__category {
-    font-size: 22rpx; color: #4f46e5; background: #eef0ff;
-    padding: 2rpx 14rpx; border-radius: 14rpx;
+    font-size: 20rpx; font-weight: 600;
+    color: var(--feige-primary); background: var(--feige-primary-soft);
+    padding: 4rpx 16rpx; border-radius: var(--feige-radius-full);
   }
-  &__time { margin-left: auto; font-size: 22rpx; color: #c9cdd4; }
-  &__title { font-size: 30rpx; font-weight: 600; color: #1f2329; }
-  &__text { font-size: 26rpx; color: #8f959e; line-height: 1.5; }
-  &__more { padding: 24rpx 0; text-align: center; color: #8f959e; font-size: 24rpx;
-    &--error { color: #d03050; }
-    &--end { color: #c9cdd4; }
-  }
-  &__retry { margin: 0 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
+  &__time { margin-left: auto; font-size: 21rpx; color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__title { font-size: 29rpx; font-weight: 700; color: var(--feige-text); }
+  &__text { font-size: 25rpx; color: var(--feige-text-tertiary); line-height: 1.6; }
 }
 </style>
