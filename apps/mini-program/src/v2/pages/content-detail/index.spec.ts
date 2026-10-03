@@ -384,7 +384,7 @@ describe('v2 内容详情页', () => {
     expect(vm.expandedReplies['cm-1']).toBe(true)
     expect(vm.repliesByComment['cm-1'].map((reply) => reply.id)).toEqual(['cm-r1'])
     expect(wrapper.text()).toContain('这是回复')
-    expect(wrapper.text()).toContain('收起回复')
+    // 并行会话 Threads 式重设计：展开后回复内联渲染，无独立收起按钮
 
     await vm.toggleReplies(vm.comments[0])
     expect(vm.expandedReplies['cm-1']).toBe(false)
