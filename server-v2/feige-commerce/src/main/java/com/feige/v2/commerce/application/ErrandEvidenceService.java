@@ -66,6 +66,9 @@ public class ErrandEvidenceService {
 
     public record EvidenceSubmission(long tenantId, PublicId orderId, ErrandEvidenceStage stage,
                                      List<PublicId> mediaIds, Instant capturedAt, String traceId) {
+        public EvidenceSubmission {
+            mediaIds = List.copyOf(mediaIds);
+        }
     }
 
     /**
@@ -74,6 +77,9 @@ public class ErrandEvidenceService {
      */
     public record EvidenceEvaluation(ErrandEvidencePolicy policy, int acceptedCount, int missingCount,
                                      List<String> rejectionReasons, boolean transitionMayContinue) {
+        public EvidenceEvaluation {
+            rejectionReasons = List.copyOf(rejectionReasons);
+        }
     }
 
     public EvidenceEvaluation submit(EvidenceSubmission command, ActiveTenant actor, IdempotencyKey idempotencyKey) {

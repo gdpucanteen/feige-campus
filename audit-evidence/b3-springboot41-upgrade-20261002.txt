@@ -119,6 +119,24 @@ SB4 升级未动 SpotBugs 插件版本（4.9.8.2 钉版）。全树分析结果�
 **结论**：staging SB4 部署一项从"未验证"转为"已验证（healthy + 真实流量）"。
 仍未验证：`-Pci verify` 全绿（13 项特性流债务）。
 
+## SpotBugs 债修复（2026-10-03 本会话，13 项中的 7 项已清）
+
+HEAD 稳定文件上的 7 项已修复并复验（commerce 模块 SpotBugs 复测 + 全量单测 BUILD SUCCESS，
+含重载这些 record 的 ErrandV4FulfillmentFlowTest 8/8）：
+
+| 文件 | 修复 |
+|---|---|
+| ErrandEvidenceService | EvidenceSubmission/EvidenceEvaluation 两个 record 加紧凑构造器 `List.copyOf` 防御性拷贝（2 项 EI_EXPOSE_REP） |
+| ErrandApplicationService | ErrandUserProfile 同型修复（1 项 EI_EXPOSE_REP；该文件为 WIP-M，仅 record 处 3 行 hunk，随 B3 提交） |
+| ErrandReceiptCodeRepository | ReceiptCode 的 displayCiphertext 密文字节数组：紧凑构造器克隆 + 访问器逐次克隆（保持 null 语义，调用方空检查不受影响） |
+| ErrandFulfillmentConfigService | requireEnum 的 catch NullPointerException 改为显式 null 检查（null → VALIDATION_FAILED 语义逐字保留） |
+| SecondhandQuotaGuardApplicationService | 删除两个死局部变量（P1 `system`/P2 `approvalRef`——遗留的弃用审计设计残留，纯死代码移除零行为变化） |
+
+**剩余 6 项全部在并行 WIP 文件上，归属其特性流**：TradeApplicationService ×3
+（CT_CONSTRUCTOR_THROW，伸缩构造器模式，标准修法是静态工厂或参数前置校验，波及全部调用点）、
+platform 2 项（LowcodeSchemaPrecheck 的 REC_CATCH_EXCEPTION、PagePublisher 的死存储）、
+web 1 项（V2AdminReportController 死存储）。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /

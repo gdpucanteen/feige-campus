@@ -102,9 +102,6 @@ public class SecondhandQuotaGuardApplicationService {
         if (over <= 0) {
             return 0;
         }
-        ActiveTenant system = new ActiveTenant(systemOperatorId, tenantId, tenantId, ActorRole.SCHOOL_ADMIN,
-                1L, java.util.Set.of());
-        String approvalRef = "quota-guard:" + time.now();
         List<SecondhandListing> ordered = listings.findOnlineBySellerOrdered(tenantId, sellerId,
                 (int) Math.min(onlineCount, 200));
         List<PublicId> removed = new ArrayList<>();

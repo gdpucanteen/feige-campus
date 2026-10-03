@@ -51,6 +51,13 @@ public interface ErrandReceiptCodeRepository {
                 throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
                         .of("收货码错误上限必须落在 3–10: " + maxAttempts);
             }
+            displayCiphertext = displayCiphertext == null ? null : displayCiphertext.clone();
+        }
+
+        /** 密文字节数组可变：访问器逐次克隆，调用方拿到的是快照而非内部字段。 */
+        @Override
+        public byte[] displayCiphertext() {
+            return displayCiphertext == null ? null : displayCiphertext.clone();
         }
 
         public boolean lockedAt(Instant now) {
