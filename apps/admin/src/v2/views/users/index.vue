@@ -234,7 +234,7 @@ const list = useCursorList<UserRow, { verification?: Schemas['VerificationStatus
   // 只有 keyword 落在浏览器里筛（服务端不参与）；verification 已由服务端筛掉，本地再比一次
   // 只会把"服务端筛错了"这件事藏起来，所以这里刻意不看它。
   local: LOCAL_FILTER
-    ? (row, filter) => {
+    ? (row, _filter) => {
         const needle = keyword.value.trim().toLowerCase()
         return needle === ''
           || (row.nickname ?? '').toLowerCase().includes(needle)

@@ -362,7 +362,6 @@ import {
 } from '../../api/admin'
 import {
   ERRAND_BLOCK_REASON_DOMAIN,
-  ERRAND_COMPLETION_METHOD_DOMAIN,
   ERRAND_RISK_LEVEL_DOMAIN,
   ERRAND_STATE_DOMAIN,
   actionReceiptStateText,

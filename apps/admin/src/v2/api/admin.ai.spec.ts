@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiClient, createMemoryTokenStore } from './client'
+import { apiClient } from './client'
 import {
   aiMessagesRequest,
   parseAiSse,

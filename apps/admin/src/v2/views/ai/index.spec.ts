@@ -75,7 +75,7 @@ describe('admin AI V2 page', () => {
   })
 
   it('rejects a duplicate submit while a turn is in flight', async () => {
-    mockAi.createAiConversation.mockImplementation(() => new Promise(() => {}))
+    mockAi.createAiConversation.mockImplementation(() => new Promise(() => undefined))
     const wrapper = await mountPage()
     wrapper.vm.draft = 'question'
     void wrapper.vm.send()

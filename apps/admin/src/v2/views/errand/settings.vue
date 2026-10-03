@@ -49,7 +49,7 @@
         <h4>草稿</h4>
         <el-table v-if="drafts.length" :data="drafts">
           <el-table-column label="版本" width="80">
-            <template #default="{ row }">草稿</template>
+            <template #default>草稿</template>
           </el-table-column>
           <el-table-column prop="changeReason" label="变更理由" min-width="180" />
           <el-table-column prop="createdAt" label="创建时刻" min-width="160" />
@@ -260,7 +260,7 @@ async function submitApproval() {
   try {
     if (pendingPublishDraftId.value) {
       await publishErrandConfig(pendingPublishDraftId.value, { approvalId: approvalIdInput.value.trim() })
-    } else if (pendingRollbackVersion.value != null) {
+    } else if (pendingRollbackVersion.value !== null) {
       await rollbackErrandConfig({
         toVersion: pendingRollbackVersion.value,
         changeReason: draftForm.value.changeReason.trim() || `回滚到 v${pendingRollbackVersion.value}`,

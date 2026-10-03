@@ -2,12 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '../../../test/mount-helper'
 import Settings from './settings.vue'
-import {
-  getErrandConfig,
-  createErrandConfigDraft,
-  publishErrandConfig,
-  rollbackErrandConfig,
-} from '../../api/admin'
 
 vi.mock('element-plus', async (importOriginal) => {
   const mod = await importOriginal<typeof import('element-plus')>()
