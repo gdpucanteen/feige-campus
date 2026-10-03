@@ -53,8 +53,8 @@ public class V2AdminForumSettingsController {
                 Instant.now());
     }
 
-    /** 契约 {@code AdminForumSettings}（values 键集 = 注册表，整数语义）。 */
-    public record ForumSettingsView(Map<String, ? extends Number> values, long version, String reason,
+    /** 契约 {@code AdminForumSettings}（values 键集 = 注册表；值经注册表归一为 Object，运行时仍是 Integer 实例，JSON 线格式不变）。 */
+    public record ForumSettingsView(Map<String, Object> values, long version, String reason,
                                     String updatedBy, Instant updatedAt) {
     }
 
