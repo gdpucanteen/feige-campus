@@ -26,7 +26,7 @@ export default tseslint.config(
       '**/coverage/**',
       '**/*.d.ts',
       // 后端 Java 工程由独立门禁（Maven/SpotBugs）管控，前端 ESLint 不扫描
-      'server/**',
+      'server-v2/**',
       '**/target/**',
       // IDE/工具生成物与根目录临时调试文件
       '.qoder/**',
