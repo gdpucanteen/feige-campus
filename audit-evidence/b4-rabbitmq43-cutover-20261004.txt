@@ -1,0 +1,37 @@
+# B4 变更窗口执行：staging RabbitMQ 4.3 实切证据 — 2026-10-04 00:2x
+
+## 切换内容（按彩排清单执行，零意外）
+
+| 步骤 | 操作 | 结果 |
+|---|---|---|
+| conf | `load_definitions = /etc/rabbitmq/definitions.d` 替换为 `definitions.import_backend = local_filesystem` + `definitions.local.path = /etc/rabbitmq/definitions.d`（**目录装载在 local_filesystem 后端下验证通过**——彩排遗留未测项已闭合） | ✅ |
+| 镜像 | broker + mq-definitions sidecar 两处 `3.13-management-alpine` → `4.3-management-alpine`（4.3.6） | ✅ |
+| 重建 | `docker compose up -d mq-definitions rabbitmq`（sidecar 先完成渲染，broker 随后启动） | ✅ healthy（40s 内） |
+
+## 验证（全绿）
+
+- **broker**：4.3.6；16 条队列全部装载、类型全部 quorum、与 staging 现态一致；
+  `feige_v2` 账号从 definitions 装载（无 guest 播种）。
+- **后端零重启自愈**：spring-amqp CachingConnectionFactory 在切换窗口经历
+  ConnectException → 自动重连 → `Created new connection`（日志时间线完整）；
+  **无需重启后端容器**。
+- **消费者全注册**：money/trade/stats/notify/search 五条业务队列各 4 个 consumer
+  在新 broker 上注册（`rabbitmqctl list_queues ... consumers` 实测）；零消息积压。
+- **就绪判据**（nginx TLS 入口，与发布脚本同路径）：
+  `/api/v2/health/ready` → `{"status":"UP","writeFrozen":false}`；
+  `/api/v2/health/migrations` → `currentVersion=50, migrationsApplied=50, failed=false`。
+
+## 回滚路径（如需）
+
+revert conf + compose 两文件 → `docker compose up -d rabbitmq mq-definitions` →
+**需重建数据卷**（4.3 已启用 khepri 元数据存储，3.13 无法读取 4.3 写入后的卷）：
+`docker volume rm v2_rabbitmq_data && docker volume create v2_rabbitmq_data` +
+重建容器，definitions 重导重建拓扑（声明式架构下等价于 broker 重建，消息按设计由
+outbox 至少一次兜底）。
+
+## 备注
+
+- 切换窗口内后端无需停写：消费中断窗口 ≈ 40s（broker 启动 + 后端重连），期间消息
+  由生产者侧 outbox 重投语义兜底。
+- 本切换使 **RabbitMQ 4.3.6 成为 staging 现役版本**，3.13 OSS EOL 风险关闭。
+- B4 至此全项闭环（除 k8s-v2 观测清单——核实为 compose-only，不存在传导项）。
