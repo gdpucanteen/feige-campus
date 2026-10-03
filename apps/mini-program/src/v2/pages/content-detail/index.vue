@@ -1,29 +1,33 @@
 <template>
-  <view class="v2-detail">
-    <view v-if="state === 'loading'" class="v2-detail__phase">加载中…</view>
+  <view class="v2-detail feige-page">
+    <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="v2-detail__phase v2-detail__phase--error">
+    <view v-else-if="state === 'error'" class="feige-phase feige-phase--error">
       <text>{{ errorText }}</text>
-      <button class="v2-detail__retry" @tap="load">重试</button>
+      <button class="feige-button v2-detail__retry" @tap="load">重试</button>
     </view>
 
     <!-- 服务端访问策略拒绝（accessGranted=false 占位返回）：不猜内容，只给认证引导 -->
-    <view v-else-if="restricted" class="v2-detail__phase">
+    <view v-else-if="restricted" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-lock-gray v2-detail__restricted-glyph" /></view>
       <text class="v2-detail__restricted">{{ restrictedText }}</text>
       <text v-if="content?.excerpt" class="v2-detail__excerpt">{{ content.excerpt }}</text>
-      <button class="v2-detail__retry" @tap="goVerify">去完成学生认证</button>
+      <button class="feige-button v2-detail__retry" @tap="goVerify">去完成学生认证</button>
     </view>
 
-    <view v-else-if="state === 'empty'" class="v2-detail__phase">内容不存在或已删除</view>
+    <view v-else-if="state === 'empty'" class="feige-phase">
+      <view class="feige-empty__icon"><view class="feige-i feige-i-comment-gray v2-detail__restricted-glyph" /></view>
+      <text class="feige-empty__title">内容不存在或已删除</text>
+    </view>
 
     <view v-else class="v2-detail__panel">
-      <view class="v2-detail__main">
+      <view class="feige-card v2-detail__main">
         <text v-if="content?.title" class="v2-detail__title">{{ content?.title }}</text>
 
         <!-- 作者区：可进用户主页；匿名/脱敏作者是稳定别名 ID，不代表真实用户，不给互动入口 -->
         <view class="v2-detail__author-row">
           <view class="v2-detail__author" @tap="openAuthorProfile">
-            <view class="v2-detail__author-avatar">{{ authorInitial }}</view>
+            <view class="feige-avatar feige-avatar--md">{{ authorInitial }}</view>
             <view class="v2-detail__author-main">
               <text class="v2-detail__author-handle">{{ content?.author?.handle ?? '匿名' }}</text>
               <text class="v2-detail__author-sub">{{ createdAtText }}</text>
@@ -31,12 +35,12 @@
           </view>
           <template v-if="showAuthorActions">
             <button
-              class="v2-detail__pill"
-              :class="{ 'v2-detail__pill--on': following }"
+              class="feige-pill"
+              :class="{ 'feige-pill--on': following }"
               :disabled="followSubmitting"
               @tap="toggleFollow"
-            >{{ following ? '已关注' : '关注' }}</button>
-            <button class="v2-detail__pill v2-detail__pill--plain" :disabled="dmSubmitting" @tap="startDm">私信</button>
+            >{{ following ? '已关注' : '+ 关注' }}</button>
+            <button class="feige-pill feige-pill--plain" :disabled="dmSubmitting" @tap="startDm">私信</button>
           </template>
         </view>
 
@@ -54,6 +58,7 @@
               @error="onMediaError(index)"
             />
             <view v-else class="v2-detail__media-placeholder">
+              <view class="feige-i feige-i-image-gray v2-detail__media-glyph" />
               <text>{{ media.failed ? '图片加载失败' : '图片加载中…' }}</text>
             </view>
           </template>
@@ -73,26 +78,44 @@
             :class="{ 'v2-detail__action--on': likedReactionId }"
             :disabled="likeSubmitting"
             @tap="likeContent"
-          >{{ likedReactionId ? '❤️ 已赞' : '♡ 赞' }}</button>
-          <button class="v2-detail__action" @tap="scrollToComments">◌ 评论</button>
+            @longpress="openReactionPanel"
+          >
+            <view class="feige-i v2-detail__action-icon" :class="likedReactionId ? 'feige-i-heart-red' : 'feige-i-heart-gray'" />
+            <text>{{ likedReactionId ? '已赞' : '赞' }}</text>
+          </button>
+          <button class="v2-detail__action" @tap="scrollToComments">
+            <view class="feige-i feige-i-comment-gray v2-detail__action-icon" />
+            <text>评论</text>
+          </button>
           <button
             class="v2-detail__action"
             :class="{ 'v2-detail__action--on': favoritedItemId }"
             :disabled="favoriteSubmitting"
             @tap="favoriteContent"
-          >{{ favoritedItemId ? '★ 已收藏' : '☆ 收藏' }}</button>
-          <button class="v2-detail__action" :disabled="repostSubmitting" @tap="repostFlow">↗ 转发</button>
-          <button class="v2-detail__action v2-detail__action--danger" @tap="reportFlow">举报</button>
+          >
+            <view class="feige-i v2-detail__action-icon" :class="favoritedItemId ? 'feige-i-star-gold' : 'feige-i-star-gray'" />
+            <text>{{ favoritedItemId ? '已收藏' : '收藏' }}</text>
+          </button>
+          <button class="v2-detail__action" :disabled="repostSubmitting" @tap="repostFlow">
+            <view class="feige-i feige-i-share-gray v2-detail__action-icon" />
+            <text>转发</text>
+          </button>
+          <button class="v2-detail__action v2-detail__action--danger" @tap="reportFlow">
+            <view class="feige-i feige-i-flag-red v2-detail__action-icon" />
+            <text>举报</text>
+          </button>
         </view>
 
         <!-- 本人内容：编辑（乐观锁）/ 删除（二次确认） -->
         <view v-if="isSelfContent" class="v2-detail__owner-actions">
-          <button class="v2-detail__pill" @tap="openEditor">编辑</button>
-          <button class="v2-detail__pill v2-detail__pill--danger" @tap="confirmDelete">删除</button>
+          <button class="feige-pill feige-pill--plain" @tap="openEditor">
+            <view class="v2-detail__pill-with-icon"><view class="feige-i feige-i-edit-indigo v2-detail__pill-icon" /><text>编辑</text></view>
+          </button>
+          <button class="feige-pill feige-pill--danger" @tap="confirmDelete">删除</button>
         </view>
       </view>
 
-      <view class="v2-detail__comments">
+      <view class="feige-card v2-detail__comments">
         <text class="v2-detail__section">评论</text>
 
         <!-- 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：正文/媒体/互动栏不被整页错误页替换 -->
@@ -128,7 +151,7 @@
               class="v2-detail__comment-like"
               :class="{ 'v2-detail__comment-like--on': commentLikedReactions[comment.id] }"
               @tap="toggleCommentLike(comment)"
-            >{{ commentLikedReactions[comment.id] ? '❤️' : '👍' }} {{ comment.reactionCount ?? 0 }}</text>
+            >{{ commentLikedReactions[comment.id] ? '已赞' : '点赞' }} · {{ comment.reactionCount ?? 0 }}</text>
             <text
               v-if="isSelfComment(comment)"
               class="v2-detail__comment-delete"
@@ -209,15 +232,33 @@
           :disabled="editSubmitting"
         />
         <text v-if="editError" class="v2-detail__composer-error">{{ editError }}</text>
-        <button v-if="editConflict" class="v2-detail__pill v2-detail__pill--plain" @tap="refreshAfterConflict">刷新内容</button>
+        <button v-if="editConflict" class="feige-pill feige-pill--plain" @tap="refreshAfterConflict">刷新内容</button>
         <view class="v2-detail__editor-actions">
-          <button class="v2-detail__pill v2-detail__pill--plain" :disabled="editSubmitting" @tap="closeEditor">取消</button>
+          <button class="feige-pill feige-pill--plain" :disabled="editSubmitting" @tap="closeEditor">取消</button>
           <button
-            class="v2-detail__pill"
+            class="feige-pill"
             :disabled="editSubmitting || !editBody.trim()"
             @tap="saveEdit"
           >{{ editSubmitting ? '保存中…' : '保存' }}</button>
         </view>
+      </view>
+    </view>
+
+    <!-- 表态面板（论坛 B7）：长按点赞键弹出，五档语义化回应；已选档位打勾，再点取消 -->
+    <view v-if="reactionPanelVisible" class="v2-reaction-panel__mask" @tap="closeReactionPanel">
+      <view class="v2-reaction-panel" @tap.stop>
+        <button
+          v-for="r in REACTIONS"
+          :key="r.kind"
+          class="v2-reaction-panel__item"
+          :class="{ 'v2-reaction-panel__item--on': reactionByKind[r.kind] }"
+          :disabled="likeSubmitting"
+          @tap="pickReaction(r.kind)"
+        >
+          <text class="v2-reaction-panel__emoji">{{ r.emoji }}</text>
+          <text class="v2-reaction-panel__name">{{ r.name }}</text>
+          <text v-if="reactionByKind[r.kind]" class="v2-reaction-panel__check">✓</text>
+        </button>
       </view>
     </view>
   </view>
@@ -407,6 +448,56 @@ function patchStats(patch: Partial<NonNullable<Content['stats']>>): void {
 /** 会话内已赞态（Reaction.id）：有值即可取消赞。契约无"我是否赞过"读端点，跨会话以服务端为准（与 feed 同口径）。 */
 const likedReactionId = ref('')
 
+// ---------- 表态面板（论坛 B7）：长按点赞键弹出五档语义化回应 ----------
+const REACTIONS: Array<{ kind: 'LIKE' | 'AGREE' | 'INSIGHTFUL' | 'FUNNY' | 'SAD'; emoji: string; name: string }> = [
+  { kind: 'LIKE', emoji: '❤️', name: '赞' },
+  { kind: 'AGREE', emoji: '👍', name: '赞同' },
+  { kind: 'INSIGHTFUL', emoji: '💡', name: '有料' },
+  { kind: 'FUNNY', emoji: '😄', name: '乐了' },
+  { kind: 'SAD', emoji: '😢', name: '心疼' },
+]
+
+const reactionPanelVisible = ref(false)
+/** 各档生效反应（kind → Reaction.id）：五档相互独立，与生产 uk_(actor,target,kind) 一致 */
+const reactionByKind = ref<Record<string, string>>({})
+
+function openReactionPanel(): void {
+  reactionPanelVisible.value = true
+}
+
+function closeReactionPanel(): void {
+  reactionPanelVisible.value = false
+}
+
+async function pickReaction(kind: 'LIKE' | 'AGREE' | 'INSIGHTFUL' | 'FUNNY' | 'SAD'): Promise<void> {
+  if (!contentId.value || likeSubmitting.value) return
+  const existing = reactionByKind.value[kind]
+  likeSubmitting.value = true
+  const previousCount = content.value?.stats?.reactionCount ?? 0
+  try {
+    if (existing) {
+      patchStats({ reactionCount: Math.max(0, previousCount - 1) })
+      await removeReaction(existing)
+      const next = { ...reactionByKind.value }
+      delete next[kind]
+      reactionByKind.value = next
+      if (kind === 'LIKE') likedReactionId.value = ''
+    } else {
+      patchStats({ reactionCount: previousCount + 1 })
+      const reaction = await react({ targetType: 'CONTENT', targetId: contentId.value, kind })
+      reactionByKind.value = { ...reactionByKind.value, [kind]: reaction.id }
+      if (kind === 'LIKE') likedReactionId.value = reaction.id
+      if (typeof reaction.totalCounter === 'number') patchStats({ reactionCount: reaction.totalCounter })
+    }
+    reactionPanelVisible.value = false
+  } catch (cause) {
+    patchStats({ reactionCount: previousCount })
+    Taro.showToast({ title: errorTextOf(cause, '表态失败'), icon: 'none' })
+  } finally {
+    likeSubmitting.value = false
+  }
+}
+
 async function likeContent(): Promise<void> {
   if (!contentId.value || likeSubmitting.value) return
   likeSubmitting.value = true
@@ -417,6 +508,9 @@ async function likeContent(): Promise<void> {
     try {
       await removeReaction(likedReactionId.value)
       likedReactionId.value = ''
+      const next = { ...reactionByKind.value }
+      delete next.LIKE
+      reactionByKind.value = next
     } catch (cause) {
       patchStats({ reactionCount: previousCount })
       Taro.showToast({ title: errorTextOf(cause, '取消赞失败'), icon: 'none' })
@@ -429,6 +523,7 @@ async function likeContent(): Promise<void> {
   try {
     const reaction = await react({ targetType: 'CONTENT', targetId: contentId.value, kind: 'LIKE' })
     likedReactionId.value = reaction.id
+    reactionByKind.value = { ...reactionByKind.value, LIKE: reaction.id }
     // 计数以服务端返回为准，缺失时保持本地 +1 即时反馈
     if (typeof reaction.totalCounter === 'number') patchStats({ reactionCount: reaction.totalCounter })
   } catch (cause) {
@@ -802,6 +897,10 @@ async function submitReply(): Promise<void> {
       item.id === target.commentId ? { ...item, replyCount: (item.replyCount ?? 0) + 1 } : item,
     )
     expandedReplies.value = { ...expandedReplies.value, [target.commentId]: true }
+    // 楼层从未展开过（B1.4）：只就地插入会让"更多回复"入口随 hasMore 缺失而消失，
+    // 该楼其余回复整个会话不可达——记下未加载态，插入后拉一次首页合并（服务端按
+    // id 倒序必然含这条新回复，fetchReplies 的 id 去重保证不重复）。
+    const floorNotLoaded = !Array.isArray(repliesByComment.value[target.commentId])
     // 就地插入（回复流按 id 倒序 = 最新在前，论坛审查 P2-1）：此前 fetchReplies(id, null) 把
     // 已翻到第 2/3 页的楼层打回第一页；现在只把新回复插进本地列表，已加载分页原样保留
     repliesByComment.value = {
@@ -809,6 +908,9 @@ async function submitReply(): Promise<void> {
       [target.commentId]: [createdReply, ...(repliesByComment.value[target.commentId] ?? [])],
     }
     repliesError.value = { ...repliesError.value, [target.commentId]: '' }
+    if (floorNotLoaded) {
+      await fetchReplies(target.commentId, null)
+    }
     // 滚动定位到被回复的楼层，让"刚发的回复"落在视线里
     Taro.nextTick?.(() => {
       const result = Taro.pageScrollTo?.({ selector: `#c-${target.commentId}`, duration: 300 })
@@ -935,6 +1037,11 @@ defineExpose({
   toggleFollow,
   startDm,
   likeContent,
+  openReactionPanel,
+  closeReactionPanel,
+  pickReaction,
+  reactionPanelVisible,
+  reactionByKind,
   favoriteContent,
   repostFlow,
   reportFlow,
@@ -962,107 +1069,162 @@ onMounted(() => {
 </script>
 
 <style lang="scss">
+.v2-reaction-panel__mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 1200;
+}
+.v2-reaction-panel {
+  position: fixed;
+  left: 50%;
+  bottom: 180rpx;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8rpx;
+  padding: 16rpx 20rpx;
+  background: #fff;
+  border-radius: 48rpx;
+  box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.18);
+  animation: v2-reaction-pop 0.15s ease-out;
+}
+@keyframes v2-reaction-pop {
+  from { transform: translateX(-50%) scale(0.85); opacity: 0; }
+  to { transform: translateX(-50%) scale(1); opacity: 1; }
+}
+.v2-reaction-panel__item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8rpx 16rpx;
+  background: transparent;
+  line-height: 1.2;
+}
+.v2-reaction-panel__emoji { font-size: 44rpx; }
+.v2-reaction-panel__name { font-size: 20rpx; color: #646a73; }
+.v2-reaction-panel__item--on { background: #fff1f0; border-radius: 24rpx; }
+.v2-reaction-panel__check {
+  position: absolute;
+  top: 0;
+  right: 4rpx;
+  font-size: 20rpx;
+  color: #e6543a;
+}
 .v2-detail {
   min-height: 100vh;
-  background: #f5f6fa;
-  padding: 32rpx;
+  background: var(--feige-bg);
+  padding: 28rpx;
   box-sizing: border-box;
 
-  &__phase { padding: 120rpx 0; text-align: center; color: #666; display: flex; flex-direction: column; gap: 24rpx; align-items: center;
-    &--error { color: #d03050; } }
-  &__restricted { font-size: 32rpx; color: #1f2329; font-weight: 600; }
-  &__excerpt { font-size: 26rpx; color: #8f959e; }
-  &__panel { display: flex; flex-direction: column; gap: 24rpx; }
+  &__restricted-glyph { width: 48rpx; height: 48rpx; opacity: 0.8; }
+  &__restricted { font-size: 30rpx; color: var(--feige-text); font-weight: 700; }
+  &__excerpt { font-size: 25rpx; color: var(--feige-text-tertiary); }
+  &__retry { margin: 8rpx auto 0; width: 280rpx; }
+  &__panel { display: flex; flex-direction: column; gap: 22rpx; }
   &__main {
-    background: #fff; border-radius: 16rpx; padding: 32rpx;
-    display: flex; flex-direction: column; gap: 16rpx;
+    padding: 32rpx;
+    display: flex; flex-direction: column; gap: 18rpx;
   }
-  &__title { font-size: 36rpx; font-weight: 700; color: #1f2329; }
+  &__title { font-size: 38rpx; font-weight: 700; color: var(--feige-text); line-height: 1.35; }
   &__author-row { display: flex; align-items: center; gap: 16rpx; }
   &__author { display: flex; align-items: center; gap: 16rpx; flex: 1; min-width: 0; }
-  &__author-avatar {
-    width: 64rpx; height: 64rpx; display: flex; align-items: center; justify-content: center;
-    border-radius: 50%; background: #eef0ff; color: #4f46e5; font-size: 26rpx; font-weight: 700;
-  }
   &__author-main { display: flex; flex-direction: column; gap: 4rpx; min-width: 0; }
-  &__author-handle { font-size: 26rpx; color: #1f2329; font-weight: 600; }
-  &__author-sub { font-size: 22rpx; color: #8f959e; }
-  &__stats { display: flex; gap: 32rpx; font-size: 24rpx; color: #646a73; }
-  &__actions { display: flex; gap: 12rpx; flex-wrap: wrap; border-top: 2rpx solid #f0f1f5; padding-top: 20rpx; }
+  &__author-handle { font-size: 26rpx; color: var(--feige-text); font-weight: 700; }
+  &__author-sub { font-size: 22rpx; color: var(--feige-text-tertiary); }
+  &__body { font-size: 29rpx; color: var(--feige-text); line-height: 1.75; word-break: break-word; }
+  &__stats { display: flex; gap: 32rpx; font-size: 23rpx; color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+  &__actions { display: flex; gap: 14rpx; flex-wrap: wrap; border-top: 1rpx solid var(--feige-border); padding-top: 22rpx; }
   &__action {
-    margin: 0; padding: 0 24rpx; height: 60rpx; line-height: 60rpx;
-    background: #f5f6fa; color: #4e5969; font-size: 24rpx; border-radius: 30rpx;
+    display: inline-flex; align-items: center; gap: 8rpx;
+    margin: 0; padding: 0 26rpx; height: 64rpx;
+    background: var(--feige-surface-muted); color: var(--feige-text-secondary);
+    font-size: 24rpx; border: 0; border-radius: var(--feige-radius-full);
+    transition: transform 120ms ease;
+    &:active { transform: scale(0.96); }
     &[disabled] { opacity: 0.5; }
-    &--danger { color: #d03050; }
+    &::after { border: 0; }
+    &--on { color: var(--feige-primary); background: var(--feige-primary-soft); }
+    &--danger { color: var(--feige-danger); }
   }
-  &__pill {
-    margin: 0; padding: 0 24rpx; height: 56rpx; line-height: 56rpx;
-    background: #4f46e5; color: #fff; font-size: 24rpx; border-radius: 28rpx;
-    &[disabled] { opacity: 0.5; }
-    &--on { background: #eef0ff; color: #4f46e5; }
-    &--plain { background: #f5f6fa; color: #4e5969; }
-    &--danger { background: #fff; color: #d03050; border: 2rpx solid #d03050; }
-  }
-  &__owner-actions { display: flex; gap: 16rpx; justify-content: flex-end; border-top: 2rpx solid #f0f1f5; padding-top: 20rpx; }
+  &__action-icon { width: 28rpx; height: 28rpx; }
+  &__pill-with-icon { display: inline-flex; align-items: center; gap: 8rpx; }
+  &__pill-icon { width: 26rpx; height: 26rpx; }
+  &__owner-actions { display: flex; gap: 16rpx; justify-content: flex-end; border-top: 1rpx solid var(--feige-border); padding-top: 22rpx; }
   &__media { display: flex; flex-direction: column; gap: 12rpx; }
-  &__media-image { width: 100%; height: 360rpx; border-radius: 12rpx; background: #f0f1f5; }
+  &__media-glyph { width: 44rpx; height: 44rpx; margin-bottom: 12rpx; }
+  &__media-image { width: 100%; height: 400rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted); }
   &__media-placeholder {
-    width: 100%; height: 360rpx; border-radius: 12rpx; background: #f0f1f5;
-    display: flex; align-items: center; justify-content: center; color: #8f959e; font-size: 24rpx;
+    width: 100%; height: 400rpx; border-radius: var(--feige-radius-md); background: var(--feige-surface-muted);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: var(--feige-text-tertiary); font-size: 24rpx;
   }
-  &__comments { background: #fff; border-radius: 16rpx; padding: 32rpx; display: flex; flex-direction: column; gap: 16rpx; }
-  &__section { font-size: 30rpx; font-weight: 600; color: #1f2329; }
+  &__comments { padding: 32rpx; display: flex; flex-direction: column; gap: 18rpx; }
+  &__section { font-size: 31rpx; font-weight: 700; color: var(--feige-text); }
   &__composer { display: flex; gap: 16rpx; }
   &__composer-input {
-    flex: 1; height: 72rpx; padding: 0 24rpx;
-    border: 2rpx solid #e5e6eb; border-radius: 12rpx; font-size: 26rpx; box-sizing: border-box;
+    flex: 1; height: 76rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: 26rpx; box-sizing: border-box; color: var(--feige-text);
   }
   &__composer-send {
-    width: 130rpx; height: 72rpx; line-height: 72rpx; background: #4f46e5; color: #fff;
-    border-radius: 12rpx; font-size: 26rpx; padding: 0;
-    &[disabled] { opacity: 0.5; }
+    width: 140rpx; height: 76rpx; line-height: 76rpx;
+    background: var(--feige-primary-grad); color: #fff;
+    border: 0; border-radius: var(--feige-radius-md); font-size: 26rpx; padding: 0;
+    box-shadow: 0 6rpx 16rpx rgba(79, 70, 229, 0.24);
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.45; }
   }
-  &__composer-error { font-size: 24rpx; color: #d03050; }
-  &__composer-count { font-size: 22rpx; color: #8f959e; }
-  &__comments-error { display: flex; gap: 12rpx; align-items: center; padding: 12rpx 0; font-size: 24rpx; color: #d03050; }
-  &__comments-retry { color: #4f46e5; }
-  &__comment-like { font-size: 24rpx; color: #4e5969; }
-  &__comment-like--on { color: #d03050; }
-  &__empty { font-size: 26rpx; color: #8f959e; text-align: center; padding: 24rpx 0; }
-  &__comment { display: flex; flex-direction: column; gap: 8rpx; border-bottom: 2rpx solid #f0f1f5; padding-bottom: 16rpx; }
-  &__comment-author { font-size: 24rpx; color: #4f46e5; }
-  &__comment-body { font-size: 28rpx; color: #1f2329; }
-  &__comment-foot { display: flex; justify-content: flex-end; }
-  &__comment-reply { font-size: 24rpx; color: #4e5969; }
-  &__comment-delete { font-size: 24rpx; color: #d03050; margin-right: 24rpx; }
-  &__action--on { color: #4f46e5; border-color: #4f46e5; }
+  &__composer-error { font-size: 24rpx; color: var(--feige-danger); }
+  &__composer-count { font-size: 21rpx; color: var(--feige-text-tertiary); align-self: flex-end; }
+  &__comments-error { display: flex; gap: 12rpx; align-items: center; padding: 12rpx 0; font-size: 24rpx; color: var(--feige-danger); }
+  &__comments-retry { color: var(--feige-primary); font-weight: 600; }
+  &__comment-like { font-size: 24rpx; color: var(--feige-text-secondary); }
+  &__comment-like--on { color: var(--feige-danger); font-weight: 700; }
+  &__empty { font-size: 25rpx; color: var(--feige-text-tertiary); text-align: center; padding: 28rpx 0; }
+  &__comment { display: flex; flex-direction: column; gap: 8rpx; border-bottom: 1rpx solid var(--feige-border); padding-bottom: 18rpx; }
+  &__comment-author { font-size: 24rpx; color: var(--feige-primary); font-weight: 600; }
+  &__comment-body { font-size: 28rpx; color: var(--feige-text); line-height: 1.6; }
+  &__comment-foot { display: flex; justify-content: flex-end; gap: 20rpx; }
+  &__comment-reply { font-size: 24rpx; color: var(--feige-text-secondary); }
+  &__comment-delete { font-size: 24rpx; color: var(--feige-danger); }
   &__reply-box { display: flex; gap: 16rpx; }
-  &__replies-toggle { color: #4f46e5; }
+  &__replies-toggle { color: var(--feige-primary); font-weight: 600; }
   &__replies {
-    display: flex; flex-direction: column; gap: 12rpx;
-    margin: 4rpx 0 4rpx 32rpx; padding: 16rpx;
-    background: #f7f8fa; border-radius: 12rpx;
+    display: flex; flex-direction: column; gap: 14rpx;
+    margin: 4rpx 0 4rpx 36rpx; padding: 20rpx;
+    background: var(--feige-surface-muted); border-radius: var(--feige-radius-md);
   }
   &__reply { display: flex; flex-direction: column; gap: 4rpx; }
-  &__reply-author { font-size: 22rpx; color: #4f46e5; }
-  &__reply-body { font-size: 26rpx; color: #1f2329; }
-  &__more { background: #fff; color: #4f46e5; font-size: 26rpx; }
-  &__retry { margin: 0 48rpx; background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
+  &__reply-author { font-size: 22rpx; color: var(--feige-primary); font-weight: 600; }
+  &__reply-body { font-size: 26rpx; color: var(--feige-text); }
+  &__more {
+    background: transparent; color: var(--feige-primary); font-size: 25rpx;
+    border: 0; margin: 0; padding: 8rpx; line-height: 1.5;
+    &::after { border: 0; }
+    &[disabled] { opacity: 0.5; color: var(--feige-text-tertiary); }
+  }
   &__editor-mask {
-    position: fixed; inset: 0; background: rgba(31, 35, 41, 0.5);
+    position: fixed; inset: 0; background: rgba(9, 12, 20, 0.55);
     display: flex; align-items: center; justify-content: center; z-index: 30; padding: 48rpx;
   }
   &__editor {
-    width: 100%; background: #fff; border-radius: 16rpx; padding: 32rpx;
+    width: 100%; background: var(--feige-surface); border-radius: var(--feige-radius-xl); padding: 36rpx;
     display: flex; flex-direction: column; gap: 20rpx;
+    box-shadow: var(--feige-shadow-hover);
   }
   &__editor-input {
-    height: 76rpx; padding: 0 24rpx; border: 2rpx solid #e5e6eb;
-    border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+    height: 80rpx; padding: 0 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: 28rpx; box-sizing: border-box; color: var(--feige-text);
   }
   &__editor-body {
-    width: 100%; height: 320rpx; padding: 20rpx 24rpx; border: 2rpx solid #e5e6eb;
-    border-radius: 12rpx; font-size: 28rpx; box-sizing: border-box;
+    width: 100%; height: 320rpx; padding: 24rpx 28rpx;
+    background: var(--feige-surface-muted);
+    border: 2rpx solid transparent; border-radius: var(--feige-radius-md);
+    font-size: 28rpx; box-sizing: border-box; color: var(--feige-text); line-height: 1.6;
   }
   &__editor-actions { display: flex; gap: 16rpx; justify-content: flex-end; }
 }

@@ -84,7 +84,7 @@ function content(overrides: Record<string, unknown> = {}): Record<string, unknow
   }
 }
 
-function comment(id: string, body: string): Record<string, unknown> {
+function comment(id: string, body = ''): Record<string, unknown> {
   return {
     id,
     contentId: 'ct-1',
@@ -437,6 +437,45 @@ describe('v2 内容详情页', () => {
     wrapper.unmount()
   })
 
+  it('回复从未展开过的楼层：自动拉取首页，其余回复不锁死（论坛执行计划 B1.4）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({
+      items: [{ ...comment('cm-1', '热评'), replyCount: 3 }],
+      nextCursor: null,
+      hasMore: false,
+    })
+    contentApi.replyToComment.mockResolvedValue({ id: 'cm-reply', contentId: 'ct-1', parentId: 'cm-1', body: '回复内容', createdAt: '2026-09-20T08:00:00Z' })
+    contentApi.listCommentReplies.mockResolvedValue({
+      items: [{ id: 'cm-reply', contentId: 'ct-1', parentId: 'cm-1' }, { id: 'cm-r1', contentId: 'ct-1', parentId: 'cm-1' }],
+      nextCursor: 'cur-1',
+      hasMore: true,
+    })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string; replyCount?: number }>
+      replyTarget: { commentId: string } | null
+      replyDraft: string
+      beginReply: (comment: { id: string; author?: { handle?: string } }) => void
+      submitReply: () => Promise<void>
+      repliesByComment: Record<string, Array<{ id: string }>>
+      repliesCursor: Record<string, string | null>
+      repliesHasMore: Record<string, boolean>
+    }
+    // 楼层从未展开：repliesByComment/repliesCursor/repliesHasMore 均未初始化
+    vm.beginReply(vm.comments[0])
+    vm.replyDraft = '回复内容'
+    await vm.submitReply()
+    await flushPromises()
+
+    expect(vm.replyTarget).toBeNull()
+    // 自动拉取首页：其余回复不再锁死，"更多回复"入口随 hasMore 出现
+    expect((contentApi.listCommentReplies as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(0)
+    expect(vm.repliesHasMore['cm-1']).toBe(true)
+    expect(vm.repliesCursor['cm-1']).toBe('cur-1')
+    expect(vm.repliesByComment['cm-1'].map((reply) => reply.id)).toEqual(['cm-reply', 'cm-r1'])
+    wrapper.unmount()
+  })
+
   it('楼层回复加载失败：错误态可重试，不误显"暂无回复"（论坛审查 P2-2）', async () => {
     contentApi.getContent.mockResolvedValue(content())
     contentApi.listComments.mockResolvedValue({
@@ -511,6 +550,58 @@ describe('v2 内容详情页', () => {
     expect(contentApi.removeReaction).toHaveBeenCalledWith('rx-1')
     expect(vm.likedReactionId).toBe('')
     expect(vm.content?.stats?.reactionCount).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('表态面板（B7）：长按开面板，选档按 kind 独立成事实，换档并存，再点取消', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockImplementation((body: { kind: string }) =>
+      Promise.resolve({ id: `rx-${body.kind}`, targetType: 'CONTENT', targetId: 'ct-1', kind: body.kind, totalCounter: 4, createdAt: '2026-09-19T08:00:00Z' }))
+    contentApi.removeReaction.mockResolvedValue(undefined)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      openReactionPanel: () => void
+      closeReactionPanel: () => void
+      reactionPanelVisible: boolean
+      reactionByKind: Record<string, string>
+      pickReaction: (kind: 'LIKE' | 'AGREE' | 'INSIGHTFUL' | 'FUNNY' | 'SAD') => Promise<void>
+      content: { stats?: { reactionCount?: number } } | null
+    }
+
+    vm.openReactionPanel()
+    expect(vm.reactionPanelVisible).toBe(true)
+
+    // 选 AGREE：独立事实入库（与 LIKE 并存），计数 +1
+    await vm.pickReaction('AGREE')
+    expect(contentApi.react).toHaveBeenCalledWith({ targetType: 'CONTENT', targetId: 'ct-1', kind: 'AGREE' })
+    expect(vm.reactionByKind.AGREE).toBe('rx-AGREE')
+    expect(vm.content?.stats?.reactionCount).toBe(4)
+
+    // 再选 INSIGHTFUL：并存不互斥
+    await vm.pickReaction('INSIGHTFUL')
+    expect(vm.reactionByKind.INSIGHTFUL).toBe('rx-INSIGHTFUL')
+
+    // 再点 AGREE：取消该档，其余保留
+    await vm.pickReaction('AGREE')
+    expect(contentApi.removeReaction).toHaveBeenCalledWith('rx-AGREE')
+    expect(vm.reactionByKind.AGREE).toBeUndefined()
+    expect(vm.reactionByKind.INSIGHTFUL).toBe('rx-INSIGHTFUL')
+
+    vm.closeReactionPanel()
+    expect(vm.reactionPanelVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('tap 点赞与面板选 LIKE 同源：互为镜像（B7）', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.react.mockResolvedValue({ id: 'rx-LIKE', targetType: 'CONTENT', targetId: 'ct-1', kind: 'LIKE', totalCounter: 2, createdAt: '2026-09-19T08:00:00Z' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      likeContent: () => Promise<void>
+      reactionByKind: Record<string, string>
+    }
+    await vm.likeContent()
+    expect(vm.reactionByKind.LIKE).toBe('rx-LIKE')
     wrapper.unmount()
   })
 
