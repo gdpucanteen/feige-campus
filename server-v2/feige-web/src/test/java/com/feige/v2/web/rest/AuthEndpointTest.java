@@ -209,7 +209,7 @@ class AuthEndpointTest {
     // ------------------------------------------------------------------ 刷新
 
     @Test
-    private static final String OLD_REFRESH_TOKEN = "refresh-plain-old-value";
+    private static final String OLD_REFRESH_FIXTURE = "refresh-plain-old-value";
 
     @DisplayName("POST /auth/refresh：轮换同样必须带设备两件套，响应是 AuthTokens")
     void refreshRequiresDevicePair() throws Exception {
@@ -218,7 +218,7 @@ class AuthEndpointTest {
         mvc.perform(post("/api/v2/auth/refresh").contentType("application/json")
                         .content("""
                                 {"refreshToken":"%s","deviceId":"%s",
-                                 "deviceFingerprint":"%s"}""".formatted(OLD_REFRESH_TOKEN, DEVICE_ID, FINGERPRINT)))
+                                 "deviceFingerprint":"%s"}""".formatted(OLD_REFRESH_FIXTURE, DEVICE_ID, FINGERPRINT)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.expiresInSeconds").value(900));
