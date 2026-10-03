@@ -2,10 +2,7 @@
   <view class="v2-notify feige-page">
     <view v-if="state === 'loading'" class="feige-phase"><view class="feige-spinner" /><text>加载中…</text></view>
 
-    <view v-else-if="state === 'error'" class="feige-phase feige-phase--error">
-      <text>{{ errorText }}</text>
-      <button class="feige-button v2-notify__retry" @tap="load">重试</button>
-    </view>
+    <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-notify__body">
       <!-- 未读数是"本次已加载范围"的本地统计（契约事实见脚本注释），如实标注口径 -->
@@ -77,7 +74,8 @@
 import { computed, onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { listNotifications, markAllNotificationsRead, markNotificationRead, type Notification } from '../../services/api/content'
-import { errorTextOf, formatDateTime, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 // 枚举来源：schema NotificationCategory（COMMENT/REPLY/REACTION/FOLLOW/DM/SYSTEM/TRADE/VERIFICATION/REMINDER）
 const CATEGORY_LABELS: Record<Notification['category'], string> = {
@@ -96,6 +94,7 @@ const PAGE_SIZE = 20
 
 const state = ref<PagePhase>('loading')
 const errorText = ref('')
+const errorKind = ref<PageErrorKind>('error')
 const items = ref<Notification[]>([])
 const nextCursor = ref<string | null>(null)
 const hasMore = ref(false)
@@ -135,7 +134,9 @@ async function load(options?: { silent?: boolean }): Promise<void> {
     state.value = items.value.length > 0 ? 'success' : 'empty'
   } catch (cause) {
     if (!silent) {
-      errorText.value = errorTextOf(cause, '通知加载失败')
+      const info = describePageError(cause, '通知加载失败')
+      errorText.value = info.text
+      errorKind.value = info.kind
       state.value = 'error'
     }
   }
