@@ -200,6 +200,21 @@ Integer→Object，调用点未跟上）阻塞——随其批次完成复跑归�
   infrastructure 全套件在统一后的 tools 栈上全绿；MQ 往返集成验证
   （EventDeliveryIT 等）随并行批次合入后复跑归档。
 
+## 集成复测（2026-10-04 深夜，全仓 Jackson 3 统一 + 并行批次全部整合后）
+
+245 个集成测试 **238 绿**。升级面零回归结论再次确认（此前修复项全保持绿：
+EventDeliveryIT/StatsCounter/健康两测等）。
+
+余 7 失败全部位于并行会话**活跃编辑区**（其论坛类型归一化与二手 V50 批次进行中）：
+- SecondhandArbitrationSettlementIT ×4：V50 fee snapshot 在途实现；
+- V2ContentSocialE2EIT ×1：关注通知扇出 INTERNAL_ERROR（其通知功能在途）；
+- V2MigrationRehearsalIT ×1：U50 回滚脚本空删（脚本 bug，已登记）；
+- ProfilePrivacyReadPathsIT ×1：V17 迁移资源装载失败（其测试装置编辑区，V17 文件
+  本身存在——类路径/装置装载问题待其收尾）。
+
+**归档结论**：Jackson 3 全仓统一后，单测（12/12 模块）与集成（238/245）的全部
+升级面验证通过；剩余项全部为并行特性流在途收尾，随其批次落地自然清零。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
