@@ -96,7 +96,8 @@ public final class LowcodeSchemaPrecheck {
         try {
             JsonNode root = MAPPER.readTree(schema);
             return root != null && root.isObject() && root.has("schemaVersion");
-        } catch (Exception ignored) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            // 非法 JSON 即"非 v3 页面"，交给原发布管道；不吞其它运行时异常
             return false;
         }
     }
