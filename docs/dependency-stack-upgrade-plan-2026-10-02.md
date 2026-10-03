@@ -66,8 +66,11 @@ actuate 模块化包名三类改写、**Jackson 3（tools.jackson）交付层全
 `V2Jackson2RemainderConfiguration` 桥接 bean 解决）；EventDeliveryIT 的 DEAD/PROCESSED 已定界
 （本批测试迁移误伤：payload instanceof 的 JsonNode 包名失配，已回退修复）；
 余 5 项为并行 WIP 在途特性（V50 手续费快照 ×4 + U50 回滚脚本 bug ×1）。
-bootstrap 单测另登记 1 项架构失败（并行 WIP 控制器直连 Repository port，非升级回归）。
-**未验证**：`-Pci verify`、staging SB4 部署。
+**SpotBugs（-Pci verify 首次 SB4 实测）**：升级触碰代码零缺陷（8 模块 0 findings）；
+全树 13 项缺陷全部位于并行会话 errand/secondhand/lowcode 特性文件（其中 3 项在 HEAD 未修改
+文件上复现——证明其近期批次从未跑过该门禁），修复责任归属第二功能流，是 B3 合入前
+`-Pci verify` 全绿的最后一道外部依赖。
+**未验证**：`-Pci verify` 全绿（待其修复 13 项）、staging SB4 部署。
 
 **B3 合入后动作清单**（届时执行）：① 提交 B3 整树（含纠缠文件）；② AGENTS.md 技术栈行
 Spring Boot 3.5→4.1；③ `mvn -Pintegration test` + `-Pci verify` + staging SB4 镜像部署演练；

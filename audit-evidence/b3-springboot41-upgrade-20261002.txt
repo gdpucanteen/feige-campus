@@ -83,6 +83,26 @@ DeadLetterTopology/TianqueWiring/TradePaymentEventHandlerTest（Jackson 2 FQN �
 的 webLayerIsAdapterOnly 规则抓到 `V2AdminReportController`/`V2DirectMessageController`
 （并行 WIP，M 状态）直接注入 Repository port，归属其报表/私信在途功能，非升级回归。
 
+## SpotBugs 门禁（-Pci verify 首次 SB4 实测，2026-10-03）
+
+SB4 升级未动 SpotBugs 插件版本（4.9.8.2 钉版）。全树分析结果：**13 项缺陷，全部位于并行会话
+的特性文件，升级触碰的代码零缺陷**。
+
+| 模块 | 缺陷数 | 归属 |
+|---|---|---|
+| kernel / contracts / identity / content / social / money / infrastructure / bootstrap | **0** | 升级核心区全净（含 Jackson 3 迁移文件、桥接 bean、feige-infrastructure 余量区） |
+| commerce | 10（P1×1 + P2×9） | ErrandEvidenceService/ErrandFulfillmentConfigService/SecondhandQuotaGuardApplicationService/ErrandReceiptCodeRepository（HEAD，来自 933d36e3 errand v4 与 fbbab516 二手 V2 批次）+ ErrandApplicationService/TradeApplicationService（WIP-M） |
+| platform | 2（P2） | LowcodeSchemaPrecheck / PagePublisher（WIP-M，lowcode 流） |
+| web | 1（P2） | V2AdminReportController（WIP-M） |
+
+**重要旁证**：3 个发现所在文件在 HEAD 未被本批修改（ErrandEvidenceService 等）却报缺陷——
+证明该分支近期的 errand/secondhand 批次提交**从未跑过 `-Pci verify`**（.java 的 pre-commit
+钩子只 echo 提醒，不拦）。这 13 项为分支既有债，归属第二功能流（errand/secondhand/lowcode），
+修复责任在其特性流；`-Pci verify` 全绿是其合入门禁的前置。
+
+分析方式备注：commerce check 失败会截断 reactor，尾段模块用
+`mvn -Pci spotbugs:spotbugs -pl <tail> -am`（只分析不 check）补全。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
