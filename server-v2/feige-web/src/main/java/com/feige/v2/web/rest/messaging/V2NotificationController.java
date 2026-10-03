@@ -70,8 +70,49 @@ public class V2NotificationController {
         ViewerAccess viewer = ctx.viewerAccess();
         CursorPage<NotificationView> page = notifications.pageOf(viewer, ctx.tenantId(), unreadOnly, category, cursor,
                 limit);
-        return new NotificationListResponse(page.items().stream().map(V2NotificationController::toWire).toList(),
+        List<Notification> items = page.items().stream().map(V2NotificationController::toWire).toList();
+        return new NotificationListResponse(mergeReactionActorIds(items),
                 page.nextCursor(), page.hasMore(), notifications.unreadCount(viewer, ctx.tenantId()));
+    }
+
+    /**
+     * 同目标 REACTION 相邻行合并 actorIds（论坛 B9 聚合读取， Threads "A、B 等 N 人"同型）：
+     * 每行仍是独立事实（行内审计/分页不动），仅在出口把同一目标的连续 REACTION 行合成一条，
+     * actorIds 汇聚各行的操作者；FE 按 actorIds.size()>1 渲染"等 N 人"。非 REACTION 行不参与合并。
+     */
+    private static List<Notification> mergeReactionActorIds(List<Notification> items) {
+        List<Notification> merged = new java.util.ArrayList<>(items.size());
+        java.util.Map<String, Notification> openReactionByTarget = new java.util.LinkedHashMap<>();
+        for (Notification item : items) {
+            if (item.category() != NotificationCategory.REACTION || item.targetId() == null) {
+                flushOpenReaction(openReactionByTarget, merged);
+                merged.add(item);
+                continue;
+            }
+            String key = item.targetId() + "|" + item.category();
+            Notification open = openReactionByTarget.get(key);
+            if (open == null) {
+                openReactionByTarget.put(key, item);
+                continue;
+            }
+            // 同目标已有打开的 REACTION 行：合并 actorIds，标题取首行
+            java.util.LinkedHashSet<String> actorIds = new java.util.LinkedHashSet<>(
+                    open.actorIds() == null ? List.of() : open.actorIds());
+            if (item.actorIds() != null) {
+                actorIds.addAll(item.actorIds());
+            }
+            openReactionByTarget.put(key, new Notification(open.id(), open.category(),
+                    open.title(), List.copyOf(actorIds), open.targetType(), open.targetId(),
+                    open.contentId(), open.read(), open.createdAt()));
+        }
+        flushOpenReaction(openReactionByTarget, merged);
+        return List.copyOf(merged);
+    }
+
+    private static void flushOpenReaction(java.util.Map<String, Notification> open,
+                                          java.util.List<Notification> merged) {
+        merged.addAll(open.values());
+        open.clear();
     }
 
     @PutMapping("/{id}/read")

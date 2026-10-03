@@ -140,13 +140,13 @@ public final class TianqueCodec {
 
     private static Map<String, Object> parseJsonObject(String json) {
         try {
-            Object parsed = new com.fasterxml.jackson.databind.ObjectMapper().readValue(
+            Object parsed = new tools.jackson.databind.json.JsonMapper().readValue(
                     json, Object.class);
             if (!(parsed instanceof Map<?, ?> map)) {
                 throw ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE.of("天阙响应不是 JSON 对象");
             }
             return (Map<String, Object>) map;
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+        } catch (tools.jackson.core.JacksonException ex) {
             throw ErrorCode.PAYMENT_GATEWAY_UNAVAILABLE.of("天阙响应 JSON 解析失败", ex);
         }
     }

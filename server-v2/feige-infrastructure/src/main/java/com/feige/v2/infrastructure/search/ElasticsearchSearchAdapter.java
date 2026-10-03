@@ -14,9 +14,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 import com.feige.v2.contracts.access.VerificationStatus;
 import com.feige.v2.infrastructure.http.HttpTransport;
 import com.feige.v2.infrastructure.http.ResilientHttp;
@@ -48,7 +49,7 @@ import com.feige.v2.platform.search.SearchQuery;
  */
 public final class ElasticsearchSearchAdapter implements SearchPort {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = new JsonMapper();
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() { };
     private static final Duration PROBE_TTL = Duration.ofSeconds(3);
     private static final Set<Integer> RETRY_STATUSES = Set.of(429, 500, 502, 503, 504);
@@ -248,7 +249,7 @@ public final class ElasticsearchSearchAdapter implements SearchPort {
             throw new SearchUnavailableException("docCount 失败 HTTP " + response.status(), true);
             }
             return MAPPER.readTree(response.body()).path("count").asLong();
-        } catch (IOException ex) {
+        } catch (tools.jackson.core.JacksonException ex) {
             throw new SearchUnavailableException("docCount 网络失败", ex);
         }
     }
@@ -413,11 +414,8 @@ public final class ElasticsearchSearchAdapter implements SearchPort {
     }
 
     private static String toJson(Map<String, Object> source) {
-        try {
-            return MAPPER.writeValueAsString(source);
-        } catch (IOException ex) {
-            throw new UncheckedIOException(ex);
-        }
+        // Jackson 3 序列化异常是非受检 JacksonException，直接放行
+        return MAPPER.writeValueAsString(source);
     }
 
     private HttpTransport.Response call(String operation, String method, String path, Object body, String contentType)
@@ -432,11 +430,7 @@ public final class ElasticsearchSearchAdapter implements SearchPort {
     }
 
     private static byte[] toJsonBytes(Object body) {
-        try {
-            return MAPPER.writeValueAsBytes(body);
-        } catch (IOException ex) {
-            throw new UncheckedIOException(ex);
-        }
+        return MAPPER.writeValueAsBytes(body);
     }
 
     private Map<String, String> headers() {

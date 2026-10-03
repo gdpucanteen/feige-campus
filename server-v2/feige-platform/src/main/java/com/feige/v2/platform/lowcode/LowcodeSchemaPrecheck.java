@@ -15,8 +15,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import com.feige.v2.kernel.error.ErrorCode;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 发布前的 fail-closed Page Schema v3 预检。 */
 public final class LowcodeSchemaPrecheck {
@@ -30,7 +30,7 @@ public final class LowcodeSchemaPrecheck {
     private static final int MAX_FIELD_MAPPINGS = 16;
     private static final int MAX_REPORTED_ISSUES = 12;
     private static final String SUPPORTED_VERSION = "3.0";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = new JsonMapper();
 
     private static final Pattern PAGE_KEY = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
     private static final Pattern ID = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
@@ -96,7 +96,7 @@ public final class LowcodeSchemaPrecheck {
         try {
             JsonNode root = MAPPER.readTree(schema);
             return root != null && root.isObject() && root.has("schemaVersion");
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+        } catch (tools.jackson.core.JacksonException ignored) {
             // 非法 JSON 即"非 v3 页面"，交给原发布管道；不吞其它运行时异常
             return false;
         }
@@ -345,9 +345,7 @@ public final class LowcodeSchemaPrecheck {
     private static void checkParams(JsonNode params, Set<String> allowed, String path, List<String> issues) {
         if (params == null) return;
         if (!params.isObject() || params.size() > 16) { issues.add(path + ".config.params 非法"); return; }
-        Iterator<Map.Entry<String, JsonNode>> fields = params.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = fields.next();
+        for (Map.Entry<String, JsonNode> entry : params.properties()) {
             if (FORBIDDEN_PARAM_KEYS.contains(entry.getKey()) || !allowed.contains(entry.getKey())) issues.add(path + ".config.params." + entry.getKey() + " 不在白名单");
             JsonNode spec = entry.getValue();
             if (spec == null || !spec.isObject() || !"literal".equals(text(spec, "type")) || !spec.has("value")) issues.add(path + ".config.params." + entry.getKey() + " 必须是 literal");
@@ -438,12 +436,12 @@ public final class LowcodeSchemaPrecheck {
             if (value.contains("javascript:") || value.contains("vbscript:") || value.contains("data:text/html") || value.contains("<script")) issues.add("Schema 包含危险内容");
             return;
         }
-        if (node.isContainerNode()) node.elements().forEachRemaining(child -> scanDangerous(child, issues));
+        if (node.isContainer()) node.values().forEach(child -> scanDangerous(child, issues));
     }
 
     private static void rejectUnknown(JsonNode object, Set<String> allowed, String path, List<String> issues) {
         if (object == null || !object.isObject()) return;
-        object.fieldNames().forEachRemaining(name -> { if (!allowed.contains(name)) issues.add((path.isBlank() ? name : path + "." + name) + " 未知字段"); });
+        object.properties().forEach(entry -> { if (!allowed.contains(entry.getKey())) issues.add((path.isBlank() ? entry.getKey() : path + "." + entry.getKey()) + " 未知字段"); });
     }
 
     private static void requireText(JsonNode object, String field, String path, List<String> issues) { if (!textPresent(object, field)) issues.add(path + " 必须是非空字符串"); }

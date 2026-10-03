@@ -20,6 +20,7 @@ import java.util.List;
 import com.feige.v2.contracts.access.AccessDecision;
 import com.feige.v2.contracts.access.ViewerAccess;
 import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.social.application.NotificationApplicationService;
 import com.feige.v2.social.application.NotificationApplicationService.NotificationView;
@@ -237,5 +238,36 @@ class V2NotificationControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
         verifyNoInteractions(notifications);
+    }
+
+    @Test
+    @DisplayName("B9 同目标 REACTION 相邻行合并 actorIds（聚合读取，Threads '等 N 人'同型）")
+    void reactionActorIdsMergeForSameTarget() throws Exception {
+        PublicId target = PublicId.random();
+        NotificationView reaction1 = reaction(target, PublicId.random(), false);
+        NotificationView reaction2 = reaction(target, PublicId.random(), false);
+        NotificationView reaction3 = reaction(target, PublicId.random(), true);
+
+        when(notifications.pageOf(any(), anyLong(), anyBoolean(), any(), any(), anyInt()))
+                .thenReturn(new CursorPage<>(List.of(reaction1, reaction2, reaction3), "next-1", true));
+        when(notifications.unreadCount(any(), anyLong())).thenReturn(3L);
+
+        mvc.perform(get("/api/v2/notifications").header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].actorIds.length()").value(3));
+    }
+
+    private static NotificationView reaction(PublicId targetId, PublicId actorId, boolean read) {
+        return new NotificationView(V2MessagingEndpointHarness.NOTIFICATION, NotificationAction.LIKE, true, null,
+                "同学赞了你", actorId, targetId,
+                com.feige.v2.social.domain.Notification.NotificationTargetType.CONTENT,
+                targetId, read, V2MessagingEndpointHarness.T0, null);
+    }
+
+    private static NotificationView commentReply() {
+        return new NotificationView(V2MessagingEndpointHarness.NOTIFICATION, NotificationAction.COMMENT, true, null,
+                "评论了你", V2MessagingEndpointHarness.PEER,
+                V2MessagingEndpointHarness.CONTENT, com.feige.v2.social.domain.Notification.NotificationTargetType.COMMENT,
+                V2MessagingEndpointHarness.NOTIFICATION, false, V2MessagingEndpointHarness.T0, null);
     }
 }

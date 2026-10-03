@@ -22,7 +22,7 @@ public final class ForumSettingsService {
     private final TimeProvider time;
     private final AtomicReference<Cached> cache = new AtomicReference<>();
 
-    private record Cached(Map<String, Integer> values, long version, Instant fetchedAt) {
+    private record Cached(Map<String, Object> values, long version, Instant fetchedAt) {
     }
 
     private static final long CACHE_TTL_MILLIS = 60_000L;
@@ -39,7 +39,7 @@ public final class ForumSettingsService {
         if (cached != null && now.toEpochMilli() - cached.fetchedAt().toEpochMilli() < CACHE_TTL_MILLIS) {
             return new Resolved(cached.values(), cached.version());
         }
-        Map<String, Integer> merged = Map.copyOf(ForumSettingRegistry.DEFAULTS);
+        Map<String, Object> merged = Map.copyOf(ForumSettingRegistry.DEFAULTS);
         long version = 0L;
         try {
             Optional<ForumSettingStore.StoredSettings> stored = store.load();
@@ -57,20 +57,19 @@ public final class ForumSettingsService {
     }
 
     /** @return 新版本号；抛 {@code ErrorCode.CONFLICT} = 乐观锁冲突 */
-    public long update(Map<String, ? extends Number> overrides, long expectedVersion, String reason,
-                       String updatedBy) {
+    public long update(Map<String, Object> overrides, long expectedVersion, String reason, String updatedBy) {
         if (reason == null || reason.isBlank() || reason.length() > 200) {
             throw com.feige.v2.kernel.error.ErrorCode.VALIDATION_FAILED
                     .of("设置变更必须携带理由（2~200 字，进变更记录）");
         }
-        Map<String, Integer> validated = ForumSettingRegistry.validated(overrides);
+        Map<String, Object> validated = ForumSettingRegistry.validated(overrides);
         long newVersion = store.casUpdate(Map.copyOf(validated), expectedVersion, reason.strip(), updatedBy,
                 time.now());
         cache.set(new Cached(validated, newVersion, time.now()));
         return newVersion;
     }
 
-    public record Resolved(Map<String, Integer> values, long version) {
+    public record Resolved(Map<String, Object> values, long version) {
         public Resolved {
             values = Map.copyOf(values);
         }

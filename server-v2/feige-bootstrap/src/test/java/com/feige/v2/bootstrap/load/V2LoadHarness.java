@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import tools.jackson.databind.JsonNode;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -237,7 +238,7 @@ public final class V2LoadHarness {
             ArrayNode runs = root.withArray("runs");
             runs.add(result.toJson(mapper));
             Files.writeString(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root));
-        } catch (IOException ex) {
+        } catch (tools.jackson.core.JacksonException ex) {
             throw new IllegalStateException("压测报告写入失败: " + path, ex);
         }
     }

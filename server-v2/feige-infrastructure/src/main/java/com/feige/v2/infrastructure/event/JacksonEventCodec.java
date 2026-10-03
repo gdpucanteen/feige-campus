@@ -6,11 +6,10 @@ import java.util.Objects;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 事件载荷的序列化与封存编解码。
@@ -27,7 +26,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
  */
 public final class JacksonEventCodec {
 
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final AesGcmCipher cipher;
     private final String aadPrefix;
 
@@ -35,16 +34,16 @@ public final class JacksonEventCodec {
         this(defaultMapper(), cipher, "feige.v2.event");
     }
 
-    public JacksonEventCodec(ObjectMapper mapper, AesGcmCipher cipher, String aadPrefix) {
+    public JacksonEventCodec(JsonMapper mapper, AesGcmCipher cipher, String aadPrefix) {
         this.mapper = Objects.requireNonNull(mapper, "mapper");
         this.cipher = Objects.requireNonNull(cipher, "cipher");
         this.aadPrefix = Objects.requireNonNull(aadPrefix, "aadPrefix");
     }
 
-    private static ObjectMapper defaultMapper() {
-        ObjectMapper created = new ObjectMapper();
-        created.registerModule(new JavaTimeModule());
-        created.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+    private static JsonMapper defaultMapper() {
+        JsonMapper created = JsonMapper.builder()
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
         // 事件负载里的未知字段由消费侧策略决定，不能在这里静默吞掉：解码后仍以强类型为准
         return created;
     }

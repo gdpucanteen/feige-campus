@@ -158,6 +158,6 @@ class TianqueChannelWiringTest {
         WechatPayV3Crypto crypto = new WechatPayV3Crypto(platform.getPublic(), platform.getPrivate(),
                 apiV3Key, "1900000109", "SERIAL-WECHAT-1");
         return new WechatPayV3CallbackVerifier(crypto, TimeProvider.fixed(Instant.ofEpochSecond(1_789_000_000L)),
-                new com.fasterxml.jackson.databind.json.JsonMapper(), 300);
+                new tools.jackson.databind.json.JsonMapper(), 300);
     }
 }

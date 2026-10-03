@@ -3,7 +3,7 @@ package com.feige.v2.bootstrap.event;
 import java.util.Objects;
 import java.util.Set;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.feige.v2.contracts.event.DomainEventEnvelope;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;

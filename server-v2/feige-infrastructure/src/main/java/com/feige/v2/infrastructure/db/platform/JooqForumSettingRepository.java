@@ -1,8 +1,8 @@
 package com.feige.v2.infrastructure.db.platform;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.platform.operation.ForumSettingStore;
 import org.jooq.DSLContext;
@@ -32,7 +32,7 @@ public final class JooqForumSettingRepository implements ForumSettingStore {
     private static final Field<LocalDateTime> UPDATED_AT = DSL.field(DSL.name("updated_at"), LocalDateTime.class);
 
     private static final long SINGLETON_ID = 1L;
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = new JsonMapper();
 
     private final DSLContext dsl;
 
@@ -100,11 +100,7 @@ public final class JooqForumSettingRepository implements ForumSettingStore {
         try {
             JsonNode root = MAPPER.readTree(json);
             Map<String, Object> values = new LinkedHashMap<>();
-            var fields = root.fields();
-            while (fields.hasNext()) {
-                var field = fields.next();
-                values.put(field.getKey(), field.getValue().asLong());
-            }
+            root.properties().forEach(field -> values.put(field.getKey(), field.getValue().asLong()));
             return values;
         } catch (Exception ex) {
             throw ErrorCode.INTERNAL_ERROR.of("forum_setting.settings_json 解析失败：" + ex.getMessage());

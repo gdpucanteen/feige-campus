@@ -10,8 +10,8 @@ import java.util.Base64;
 import java.util.Objects;
 
 import com.feige.v2.infrastructure.security.AesGcmCipher;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.money.domain.payment.PaymentChannel;
@@ -42,14 +42,14 @@ public final class WechatPayV3CallbackVerifier implements CallbackSignatureVerif
 
     private final WechatPayV3Crypto crypto;
     private final TimeProvider time;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final long toleranceSeconds;
 
     public WechatPayV3CallbackVerifier(WechatPayV3Crypto crypto, TimeProvider time) {
-        this(crypto, time, new ObjectMapper(), DEFAULT_TIMESTAMP_TOLERANCE_SECONDS);
+        this(crypto, time, new JsonMapper(), DEFAULT_TIMESTAMP_TOLERANCE_SECONDS);
     }
 
-    public WechatPayV3CallbackVerifier(WechatPayV3Crypto crypto, TimeProvider time, ObjectMapper mapper,
+    public WechatPayV3CallbackVerifier(WechatPayV3Crypto crypto, TimeProvider time, JsonMapper mapper,
                                        long toleranceSeconds) {
         this.crypto = Objects.requireNonNull(crypto, "crypto");
         this.time = Objects.requireNonNull(time, "time");

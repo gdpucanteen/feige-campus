@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import com.feige.v2.content.port.ContentCachePort.CachedProjection;
 import com.feige.v2.kernel.id.PublicId;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 内容缓存适配器的值体语义（不起真 Redis 也要钉住的部分）。
@@ -33,7 +33,7 @@ class RedisContentCacheAdapterTest {
 
     private final FakeValues store = new FakeValues();
     private final RedisContentCacheAdapter adapter =
-            new RedisContentCacheAdapter(store, new ObjectMapper());
+            new RedisContentCacheAdapter(store, new JsonMapper());
 
     @Test
     @DisplayName("put/get 往返保住判定字段与 cachedAt；key 未写过即未命中")

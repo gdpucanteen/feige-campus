@@ -8,7 +8,7 @@ import java.util.Optional;
 
 import com.feige.v2.content.port.ContentCachePort;
 import com.feige.v2.kernel.id.PublicId;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -40,13 +40,13 @@ public final class RedisContentCacheAdapter implements ContentCachePort {
     private static final Logger log = LoggerFactory.getLogger(RedisContentCacheAdapter.class);
 
     private final Values values;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
 
-    public RedisContentCacheAdapter(StringRedisTemplate redis, ObjectMapper mapper) {
+    public RedisContentCacheAdapter(StringRedisTemplate redis, JsonMapper mapper) {
         this(new RedisValues(redis), mapper);
     }
 
-    RedisContentCacheAdapter(Values values, ObjectMapper mapper) {
+    RedisContentCacheAdapter(Values values, JsonMapper mapper) {
         this.values = values;
         this.mapper = mapper;
     }
@@ -59,7 +59,7 @@ public final class RedisContentCacheAdapter implements ContentCachePort {
         }
         try {
             return Optional.of(decode(mapper.readTree(raw)));
-        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException corrupt) {
+        } catch (tools.jackson.core.JacksonException | IllegalArgumentException corrupt) {
             // 坏值不能变成 500：那会让一次滚动发布把整条详情路径打挂；但也不能留着——
             // 它可能是旧版本写的、字段含义已经不同的投影，读到一次就应该清掉。
             log.warn("内容缓存值体不可解析，按未命中处理并删除: key={} reason={}", key, corrupt.getMessage());
@@ -76,7 +76,7 @@ public final class RedisContentCacheAdapter implements ContentCachePort {
         }
         try {
             values.write(key, mapper.writeValueAsString(encode(value)), ttl);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException impossible) {
+        } catch (tools.jackson.core.JacksonException impossible) {
             // 值体全是字符串/数字/布尔，序列化不会失败；真失败说明值体形状变了，
             // 这里显式抛出比"缓存静默不生效"更容易被发现。
             throw new IllegalStateException("内容缓存投影无法序列化: " + key, impossible);
@@ -103,7 +103,7 @@ public final class RedisContentCacheAdapter implements ContentCachePort {
      * "放行的投影必须有公开作者标识""被拒的投影不得带作者标识""文本不得为 null"——
      * 坏值在这里被拒，与写入侧同一套规则，不靠字段默许。
      */
-    private static CachedProjection decode(com.fasterxml.jackson.databind.JsonNode node) {
+    private static CachedProjection decode(tools.jackson.databind.JsonNode node) {
         return new CachedProjection(PublicId.parse(requireText(node, "contentId")),
                 node.path("policyVersion").asLong(), requireText(node, "verificationClass"),
                 node.path("allowed").asBoolean(), node.path("authorMasked").asBoolean(),
@@ -114,7 +114,7 @@ public final class RedisContentCacheAdapter implements ContentCachePort {
                 Instant.ofEpochMilli(node.path("cachedAt").asLong()));
     }
 
-    private static String requireText(com.fasterxml.jackson.databind.JsonNode node, String field) {
+    private static String requireText(tools.jackson.databind.JsonNode node, String field) {
         if (!node.hasNonNull(field)) {
             throw new IllegalArgumentException("缓存值体缺少字段 " + field);
         }

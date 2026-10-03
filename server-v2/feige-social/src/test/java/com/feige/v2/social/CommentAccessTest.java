@@ -295,9 +295,10 @@ class CommentAccessTest {
     void revokeKeepsFactAndOfflineFlushRechecks() {
         SocialCommandContext sender = world.sender("dmkey00004");
         var receipt = world.messageService.send(sender, SocialFixtures.DM_RECEIVER, SocialFixtures.SECRET_DM, null);
+        // B2 语义：回执=受理口径（消息已落库并进入投递计划）；收件人无路由令牌，
+        // 提交后的实际投递进入离线补发队列（OFFLINE_QUEUED 由 afterCommit 投递产生）
         assertThat(receipt.outcome())
-                .as("收件人没有路由令牌，进入离线队列")
-                .isEqualTo(com.feige.v2.social.port.RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED);
+                .isEqualTo(com.feige.v2.social.port.RealtimeDeliveryPort.Outcome.ROUTED_REMOTE);
 
         world.realtime.routeTo(SocialFixtures.DM_RECEIVER, SocialFixtures.OWNER_INSTANCE, 1L);
         SocialCommandContext receiver = world.ctx(SocialFixtures.DM_RECEIVER, ActorRole.STUDENT,
