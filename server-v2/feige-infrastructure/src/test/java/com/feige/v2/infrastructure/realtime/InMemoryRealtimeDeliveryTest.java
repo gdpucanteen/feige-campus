@@ -63,7 +63,7 @@ class InMemoryRealtimeDeliveryTest {
         // 会话注册后时钟越过 expiresAt：投递退回离线，路由表同步摘除死令牌。
         TimeProvider.MutableTimeProvider clock = TimeProvider.mutable(T0);
         InMemoryRealtimeDelivery aging = new InMemoryRealtimeDelivery(self, clock);
-        aging.registerSession(token(self, 1), payload -> { });
+        aging.registerSession(token(self, 1), payload -> true);
         assertThat(aging.deliver(receipt("x")).outcome()).isEqualTo(RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL);
         clock.advance(Duration.ofHours(2));
         assertThat(aging.deliver(receipt("x")).outcome()).isEqualTo(RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED);
@@ -102,7 +102,7 @@ class InMemoryRealtimeDeliveryTest {
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
-            pushed.add(payload);
+            return pushed.add(payload);
         });
 
         assertThat(delivery.deliver(receipt("1")).outcome()).isEqualTo(RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL);
@@ -175,10 +175,75 @@ class InMemoryRealtimeDeliveryTest {
             assertThat(expected.getMessage()).contains("registerSession");
         }
 
-        delivery.registerSession(token(self, 1), payload -> { });
+        delivery.registerSession(token(self, 1), payload -> true);
         // 同会话续期：只刷新令牌，不清会话。
         delivery.registerRoute(new RealtimeRouteToken(recipient, self, 1, T0, T0.plus(Duration.ofHours(2))));
         assertThat(delivery.routeOf(recipient)).isPresent();
         delivery.close();
+    }
+
+    @Test
+    @DisplayName("写失败（D-B26-004）：本条转未送达登记、死会话拆除、后续投递改走离线")
+    void writeFailureMarksUndeliveredAndTearsDownSession() throws InterruptedException {
+        InMemoryRealtimeDelivery delivery = new InMemoryRealtimeDelivery(self, time);
+        List<RealtimeDeliveryPort.Receipt> undelivered = new CopyOnWriteArrayList<>();
+        delivery.onUndelivered(undelivered::add);
+        // 第 1 条成功（验证 sink 正常时无回调），第 2 条起连接死亡。
+        java.util.concurrent.atomic.AtomicBoolean dead = new java.util.concurrent.atomic.AtomicBoolean(false);
+        delivery.registerSession(token(self, 1), payload -> !dead.get());
+
+        assertThat(delivery.deliver(receipt("成功条")).outcome())
+                .isEqualTo(RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL);
+        assertThat(delivery.awaitDrained(recipient, 2000)).isTrue();
+        assertThat(undelivered).as("推送成功不触发登记").isEmpty();
+
+        dead.set(true);
+        RealtimeDeliveryPort.Receipt failed = receipt("写失败条");
+        assertThat(delivery.deliver(failed).outcome()).isEqualTo(RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL);
+        assertThat(delivery.awaitDrained(recipient, 2000)).isTrue();
+
+        assertThat(undelivered).as("写失败的本条必须转未送达登记").hasSize(1);
+        assertThat(undelivered.get(0).recipientId()).isEqualTo(recipient);
+        assertThat(undelivered.get(0).payloadText()).isEqualTo("写失败条");
+        // 死会话已拆：后续投递诚实降级为离线（收件人上线后由补发兜底）。
+        assertThat(delivery.routeOf(recipient)).as("死会话路由已摘除").isEmpty();
+        assertThat(delivery.deliver(receipt("后续条")).outcome())
+                .isEqualTo(RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED);
+        assertThat(delivery.localSessionCount()).isZero();
+        delivery.close();
+    }
+
+    @Test
+    @DisplayName("停机残留（D-B26-004）：close 时队列里未推出的消息逐条转未送达登记")
+    void closeFlushesQueuedRemainderToUndelivered() throws InterruptedException {
+        InMemoryRealtimeDelivery delivery = new InMemoryRealtimeDelivery(self, time);
+        List<RealtimeDeliveryPort.Receipt> undelivered = new CopyOnWriteArrayList<>();
+        delivery.onUndelivered(undelivered::add);
+        // sink 永久阻塞：第 1 条占住消费线程，第 2/3 条滞留队列。
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        delivery.registerSession(token(self, 1), payload -> {
+            try {
+                release.await();
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            return true;
+        });
+        delivery.deliver(receipt("占住线程"));
+        java.util.concurrent.CountDownLatch secondEntered = new java.util.concurrent.CountDownLatch(1);
+        while (delivery.pendingFor(recipient) == 0) {
+            if (secondEntered.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                break;
+            }
+        }
+        delivery.deliver(receipt("滞留一"));
+        delivery.deliver(receipt("滞留二"));
+
+        delivery.close();
+
+        assertThat(undelivered).as("队列残留逐条登记，绝不静默丢弃").hasSize(2);
+        assertThat(undelivered).extracting(RealtimeDeliveryPort.Receipt::payloadText)
+                .containsExactlyInAnyOrder("滞留一", "滞留二");
+        release.countDown();
     }
 }
