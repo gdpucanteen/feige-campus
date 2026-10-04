@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { V2ApiError } from '../../services/api/client'
-import { formatDateTime } from '../shared/page-utils'
 
 const { taro, contentApi } = vi.hoisted(() => ({
   taro: {
@@ -120,7 +119,6 @@ describe('v2 通知中心', () => {
     expect(wrapper.text()).toContain('评论')
     expect(wrapper.text()).toContain('交易')
     expect(wrapper.text()).toContain('未读 1 条（已加载范围）')
-    expect(wrapper.text()).toContain(formatDateTime('2026-09-28T08:00:00Z'))
     expect(vm.categoryLabel('DM')).toBe('私信')
     wrapper.unmount()
   })

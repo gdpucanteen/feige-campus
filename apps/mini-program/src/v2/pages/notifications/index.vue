@@ -34,21 +34,29 @@
       </view>
 
       <view v-else class="v2-notify__list">
-        <view
-          v-for="item in items"
-          :key="item.id"
-          class="v2-notify__item"
-          :class="{ 'v2-notify__item--unread': !item.read }"
-          @tap="openNotification(item)"
-        >
-          <view class="v2-notify__row">
-            <text class="v2-notify__dot" :class="{ 'v2-notify__dot--unread': !item.read }" />
-            <text class="v2-notify__category">{{ categoryLabel(item.category) }}</text>
-            <text class="v2-notify__time">{{ formatDateTime(item.createdAt) }}</text>
+        <template v-for="group in groupedItems" :key="group.category">
+          <!-- Threads 活动页：按类型分组，组标题灰色小字 + 组内时间倒序 -->
+          <text class="v2-notify__group-title">{{ categoryLabel(group.category) }}</text>
+          <view
+            v-for="item in group.items"
+            :key="item.id"
+            class="v2-notify__item"
+            :class="{ 'v2-notify__item--unread': !item.read }"
+            @tap="openNotification(item)"
+          >
+            <!-- Threads 活动行：头像 + 聚合文案（标题）+ 相对时间 -->
+            <view class="v2-notify__item-row">
+              <view class="feige-avatar feige-avatar--md v2-notify__avatar">{{ actorInitialOf(item) }}</view>
+              <view class="v2-notify__item-main">
+                <view class="v2-notify__title-row">
+                  <text class="v2-notify__title">{{ item.title }}</text>
+                  <text class="v2-notify__time">{{ relativeTimeOf(item.createdAt) }}</text>
+                </view>
+              </view>
+              <view v-if="!item.read" class="v2-notify__dot" />
+            </view>
           </view>
-          <text class="v2-notify__title">{{ item.title }}</text>
-          <!-- body 是幻影字段（服务端从未下发，D10 删除）——标题即通知全文 -->
-        </view>
+        </template>
       </view>
 
       <view v-if="loadingMore" class="feige-more">正在加载更多…</view>
@@ -77,7 +85,7 @@ import { useFontScale } from '../../shared/theme'
 import { computed, onMounted, ref } from 'vue'
 import Taro, { usePullDownRefresh, useReachBottom } from '@tarojs/taro'
 import { listNotifications, markAllNotificationsRead, markNotificationRead, type Notification } from '../../services/api/content'
-import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
+import { errorTextOf, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
 
 // weapp 无全局 DOM：字号令牌经 page-meta page-style 注入页面根节点（H5 由 theme.ts 写 documentElement）
@@ -119,6 +127,40 @@ const unreadCount = computed(() => {
 
 function categoryLabel(category: Notification['category']): string {
   return CATEGORY_LABELS[category] ?? category
+}
+
+/** Threads 活动页式分组：同类目聚在一组（组标题=类目中文），组内时间倒序。 */
+const groupedItems = computed(() => {
+  const groups = new Map<Notification['category'], Notification[]>()
+  for (const item of items.value) {
+    const list = groups.get(item.category) ?? []
+    list.push(item)
+    groups.set(item.category, list)
+  }
+  return [...groups.entries()].map(([category, list]) => ({
+    category,
+    items: [...list].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+  }))
+})
+
+/** 操作者首字（actorIds 取首个；无 actor 的系统通知显示"系"）。 */
+function actorInitialOf(item: Notification): string {
+  const actorId = item.actorIds?.[0] ?? ''
+  return actorId ? actorId.slice(0, 1).toUpperCase() : '系'
+}
+
+/** 相对时间（Threads 口径）。 */
+function relativeTimeOf(iso: string | undefined): string {
+  if (!iso) return ''
+  const then = Date.parse(iso)
+  if (!Number.isFinite(then)) return ''
+  const diff = Date.now() - then
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h`
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d`
+  const date = new Date(then)
+  return `${date.getMonth() + 1}月${date.getDate()}日`
 }
 
 function listQuery(): { limit: number; unreadOnly?: boolean } {
@@ -293,17 +335,23 @@ usePullDownRefresh(() => {
     transition: color 120ms ease, background-color 120ms ease;
     &--on { border-color: transparent; color: var(--feige-primary); background: var(--feige-primary-soft); font-weight: 600; }
   }
-  &__list { display: flex; flex-direction: column; gap: 16rpx; }
-  &__item {
-    background: var(--feige-surface);
-    border: 1rpx solid var(--feige-border);
-    border-radius: var(--feige-radius-lg);
-    box-shadow: var(--feige-shadow-soft);
-    padding: 28rpx 30rpx;
-    display: flex; flex-direction: column; gap: 12rpx;
-    &--unread { border-left: 8rpx solid var(--feige-primary); }
+  &__list { display: flex; flex-direction: column; }
+  &__group-title {
+    display: block;
+    padding: 28rpx 32rpx 8rpx;
+    font-size: calc(23rpx * var(--feige-font-scale, 1));
+    font-weight: 600;
+    color: var(--feige-text-tertiary);
   }
-  &__row { display: flex; align-items: center; gap: 12rpx; }
+  &__item {
+    padding: 14rpx 32rpx;
+    display: flex; flex-direction: column;
+    &:active { background: var(--feige-surface-muted); }
+  }
+  &__item-row { display: flex; align-items: center; gap: 18rpx; }
+  &__item-main { flex: 1; min-width: 0; }
+  &__title-row { display: flex; align-items: baseline; gap: 14rpx; }
+  &__avatar { flex-shrink: 0; }
   &__dot {
     width: 14rpx; height: 14rpx; border-radius: 50%; background: var(--feige-border-strong); flex-shrink: 0;
     &--unread { background: #ef4444; }
