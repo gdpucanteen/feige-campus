@@ -2,7 +2,7 @@
  * V2 首页瀑布流用例：三 Tab 切换、游标加载更多、访问策略占位（accessGranted=false）、五态、
  * 点赞真调 react/removeReaction（乐观更新 + 失败回滚）、作者跳用户主页、评论图标进详情、卡片首图。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { NetworkError, V2ApiError } from '../../services/api/client'
@@ -14,6 +14,8 @@ const { taro, contentApi } = vi.hoisted(() => ({
     setStorageSync: vi.fn(),
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
+    showActionSheet: vi.fn(),
+    showModal: vi.fn(),
     navigateTo: vi.fn(),
     useReachBottom: vi.fn(),
     useDidShow: vi.fn(),
@@ -25,6 +27,7 @@ const { taro, contentApi } = vi.hoisted(() => ({
     getMediaDownloadUrl: vi.fn(),
     react: vi.fn(),
     removeReaction: vi.fn(),
+    repostContent: vi.fn(),
   },
 }))
 
@@ -48,6 +51,13 @@ function makePager(pages: Array<{ items: unknown[]; hasMore: boolean }>): {
       return Promise.resolve(page)
     }),
   }
+}
+
+/** 手工了结的 promise：用于「请求在飞」这类需要显式放行的用例。 */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((res) => { resolve = res })
+  return { promise, resolve }
 }
 
 function content(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -75,9 +85,16 @@ async function mountPage(): Promise<VueWrapper<unknown>> {
   return wrapper
 }
 
+// 微信端是本页的主目标平台，转发/引用的 ActionSheet + editable 弹窗都只在 weapp 分支存在；
+// 默认按 weapp 跑，H5 分支单独用一条用例钉住（afterEach 还原，避免污染别的文件）
+const taroEnvBefore = process.env.TARO_ENV
 beforeEach(() => {
   vi.clearAllMocks()
   taro.getStorageSync.mockReturnValue('')
+  process.env.TARO_ENV = 'weapp'
+})
+afterEach(() => {
+  process.env.TARO_ENV = taroEnvBefore
 })
 
 describe('v2 首页瀑布流', () => {
@@ -363,5 +380,168 @@ describe('v2 首页瀑布流', () => {
     expect(contentApi.getMediaDownloadUrl).toHaveBeenCalledTimes(1)
     expect(noMedia.find('.v2-feed__post-cover').exists()).toBe(false)
     noMedia.unmount()
+  })
+
+  // ---------- 转发位（Threads 操作行第四键：赞/回复/转发/分享）----------
+
+  it('转发位：卡片渲染转发键与 repostCount，ActionSheet 选「转发」→ repostContent(id,{rootContentId}) 且计数乐观 +1', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { stats: { commentCount: 2, reactionCount: 1, repostCount: 4 } })], hasMore: false },
+    ]))
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 0 })
+    contentApi.repostContent.mockResolvedValue({ id: 'c-repost-1' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { repostCount?: number } }>
+      repostFromFeed: (item: { id: string }) => Promise<void>
+    }
+    expect(wrapper.find('.v2-feed__act-repost').exists()).toBe(true)
+    await vm.repostFromFeed(vm.items[0])
+    expect(contentApi.repostContent).toHaveBeenCalledWith('c-1', { rootContentId: 'c-1' })
+    expect(vm.items[0].stats?.repostCount).toBe(5)
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '已转发', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('转发链：转发的是别人的转发 → rootContentId 取 repostRoot，与服务端按根聚合口径一致', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-2', { repostOf: 'c-1', repostRoot: 'root-9' })], hasMore: false },
+    ]))
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 0 })
+    contentApi.repostContent.mockResolvedValue({ id: 'c-repost-2' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string }>
+      repostFromFeed: (item: { id: string }) => Promise<void>
+    }
+    await vm.repostFromFeed(vm.items[0])
+    expect(contentApi.repostContent).toHaveBeenCalledWith('c-2', { rootContentId: 'root-9' })
+    wrapper.unmount()
+  })
+
+  it('引用转发：ActionSheet 第二项 → editable 弹窗按语随 comment 下发，成功 toast「已引用转发」', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 1 })
+    taro.showModal.mockResolvedValue({ confirm: true, content: '这句写得实在' })
+    contentApi.repostContent.mockResolvedValue({ id: 'c-repost-3' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { repostCount?: number } }>
+      repostFromFeed: (item: { id: string }) => Promise<void>
+    }
+    await vm.repostFromFeed(vm.items[0])
+    expect(contentApi.repostContent).toHaveBeenCalledWith('c-1', { rootContentId: 'c-1', comment: '这句写得实在' })
+    expect(vm.items[0].stats?.repostCount).toBe(1)
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '已引用转发', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('引用转发：空按语与超长按语都不发起请求（契约 comment maxLength=2000，按码点预检）', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1'), content('c-2'), content('c-3')], hasMore: false },
+    ]))
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 1 })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { repostCount?: number } }>
+      repostFromFeed: (item: { id: string }) => Promise<void>
+    }
+    taro.showModal.mockResolvedValue({ confirm: true, content: '   ' })
+    await vm.repostFromFeed(vm.items[0])
+    expect(contentApi.repostContent).not.toHaveBeenCalled()
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '引用需要写一句话', icon: 'none' })
+    expect(vm.items[0].stats?.repostCount).toBeUndefined()
+
+    taro.showModal.mockResolvedValue({ confirm: true, content: '长'.repeat(2001) })
+    await vm.repostFromFeed(vm.items[1])
+    expect(contentApi.repostContent).not.toHaveBeenCalled()
+
+    taro.showModal.mockResolvedValue({ confirm: true, content: '🧋'.repeat(2000) })
+    await vm.repostFromFeed(vm.items[2])
+    expect(contentApi.repostContent).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('转发：弹窗取消（confirm=false）不发请求；转发失败只回滚计数并 toast 服务端文案', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { stats: { commentCount: 2, reactionCount: 1, repostCount: 4 } }), content('c-2', { stats: { commentCount: 1, reactionCount: 0, repostCount: 0 } })], hasMore: false },
+    ]))
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 1 })
+    taro.showModal.mockResolvedValue({ confirm: false, content: '' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { repostCount?: number } }>
+      repostFromFeed: (item: { id: string }) => Promise<void>
+    }
+    await vm.repostFromFeed(vm.items[0])
+    expect(contentApi.repostContent).not.toHaveBeenCalled()
+    expect(vm.items[0].stats?.repostCount).toBe(4)
+
+    contentApi.repostContent.mockRejectedValueOnce(new V2ApiError({
+      code: 'CONTENT_NOT_FOUND', number: 10_404, httpStatus: 404,
+      message: '内容已被作者删除', traceId: 't', retryable: false, details: {}, envelope: true,
+    }))
+    // 失败分支走「转发」（第一项）：上一段的 confirm=false 只作用于取消那一次调用
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 0 })
+    await vm.repostFromFeed(vm.items[1])
+    expect(contentApi.repostContent).toHaveBeenCalledTimes(1)
+    expect(vm.items[1].stats?.repostCount).toBe(0)
+    expect(taro.showToast).toHaveBeenCalledWith({ title: '内容已被作者删除', icon: 'none' })
+    wrapper.unmount()
+  })
+
+  it('转发：取消 ActionSheet 不是失败——不发请求、不 toast、计数不动', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { stats: { commentCount: 2, reactionCount: 1, repostCount: 7 } })], hasMore: false },
+    ]))
+    taro.showActionSheet.mockRejectedValue({ errMsg: 'showActionSheet:fail cancel' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { repostCount?: number } }>
+      repostFromFeed: (item: { id: string }) => Promise<void>
+    }
+    await vm.repostFromFeed(vm.items[0])
+    expect(contentApi.repostContent).not.toHaveBeenCalled()
+    expect(taro.showToast).not.toHaveBeenCalled()
+    expect(vm.items[0].stats?.repostCount).toBe(7)
+    wrapper.unmount()
+  })
+
+  it('转发：同一卡片在飞时重复点击不再发第二条请求', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    taro.showActionSheet.mockResolvedValue({ tapIndex: 0 })
+    const pending = deferred<{ id: string }>()
+    contentApi.repostContent.mockImplementation(() => pending.promise)
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { repostCount?: number } }>
+      repostFromFeed: (item: { id: string }) => Promise<void>
+    }
+    const first = vm.repostFromFeed(vm.items[0])
+    await vi.waitFor(() => expect(contentApi.repostContent).toHaveBeenCalledTimes(1))
+    await vm.repostFromFeed(vm.items[0])
+    expect(contentApi.repostContent).toHaveBeenCalledTimes(1)
+    expect(vm.items[0].stats?.repostCount).toBe(1)
+    pending.resolve({ id: 'c-repost-4' })
+    await first
+    expect(vm.items[0].stats?.repostCount).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('H5 端：showModal 没有 editable，转发键直转且不弹选单（不给按不动的引用档）', async () => {
+    process.env.TARO_ENV = 'h5'
+    contentApi.feedPager.mockReturnValue(makePager([{ items: [content('c-1')], hasMore: false }]))
+    contentApi.repostContent.mockResolvedValue({ id: 'c-repost-h5' })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      items: Array<{ id: string; stats?: { repostCount?: number } }>
+      repostFromFeed: (item: { id: string }) => Promise<void>
+    }
+    await vm.repostFromFeed(vm.items[0])
+    expect(taro.showActionSheet).not.toHaveBeenCalled()
+    expect(taro.showModal).not.toHaveBeenCalled()
+    expect(contentApi.repostContent).toHaveBeenCalledWith('c-1', { rootContentId: 'c-1' })
+    expect(vm.items[0].stats?.repostCount).toBe(1)
+    wrapper.unmount()
   })
 })

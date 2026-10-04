@@ -248,7 +248,7 @@ describe('v2 内容详情页', () => {
     await flushPromises()
     expect(vm.comments.map((item) => item.id)).toEqual(['cm-1', 'cm-2'])
     expect(vm.hasMoreComments).toBe(false)
-    expect(contentApi.listComments).toHaveBeenLastCalledWith('ct-1', { limit: 20, cursor: 'cur-2' })
+    expect(contentApi.listComments).toHaveBeenLastCalledWith('ct-1', { limit: 20, cursor: 'cur-2', sort: 'NEWEST' })
     wrapper.unmount()
   })
 
@@ -874,6 +874,84 @@ describe('v2 内容详情页', () => {
     const wrapper = await mountPage()
     expect(wrapper.find('.v2-detail__media').exists()).toBe(false)
     expect(contentApi.getMediaDownloadUrl).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  // ---------- 回复排序条（Threads 详情页口径：热门 / 近期）----------
+
+  it('回复排序条：首屏按契约默认 NEWEST 拉取，两条分段都渲染且高亮跟着 commentSort', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments.mockResolvedValue({ items: [comment('cm-1', '第一条')], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      commentSort: string
+      switchCommentSort: (sort: 'HOTTEST' | 'NEWEST') => Promise<void>
+    }
+    expect(contentApi.listComments).toHaveBeenCalledWith('ct-1', { limit: 20, sort: 'NEWEST' })
+    expect(wrapper.find('.v2-detail__sort').findAll('.v2-detail__sort-item').map((node) => node.text())).toEqual(['热门', '近期'])
+    expect(wrapper.find('.v2-detail__sort-item--active').text()).toBe('近期')
+    await vm.switchCommentSort('HOTTEST')
+    expect(contentApi.listComments).toHaveBeenLastCalledWith('ct-1', { limit: 20, sort: 'HOTTEST' })
+    expect(vm.commentSort).toBe('HOTTEST')
+    expect(wrapper.find('.v2-detail__sort-item--active').text()).toBe('热门')
+    wrapper.unmount()
+  })
+
+  it('换序：整页替换成热度序那一页，不与旧序列表拼接、不保留旧游标', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments
+      .mockResolvedValueOnce({ items: [comment('cm-new', '时间序末位')], nextCursor: 'cur-old', hasMore: true })
+      .mockResolvedValueOnce({ items: [comment('cm-hot', '热度序首位')], nextCursor: 'cur-hot', hasMore: true })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      nextCursor: string | null
+      hasMoreComments: boolean
+      switchCommentSort: (sort: 'HOTTEST' | 'NEWEST') => Promise<void>
+    }
+    await vm.switchCommentSort('HOTTEST')
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-hot'])
+    expect(vm.nextCursor).toBe('cur-hot')
+    expect(vm.hasMoreComments).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('换序失败：旧列表与旧序原样留着（不半换），只降级评论区并给出可点重试', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments
+      .mockResolvedValueOnce({ items: [comment('cm-1', '第一条')], nextCursor: null, hasMore: false })
+      .mockRejectedValueOnce(apiError('RATE_LIMITED', '请求太频繁，稍后再试', 429))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      commentSort: string
+      commentLoadError: string
+      switchCommentSort: (sort: 'HOTTEST' | 'NEWEST') => Promise<void>
+    }
+    await vm.switchCommentSort('HOTTEST')
+    expect(vm.commentSort).toBe('NEWEST')
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-1'])
+    expect(vm.commentLoadError).toBe('请求太频繁，稍后再试')
+    expect(wrapper.find('.v2-detail__comments-error').text()).toContain('请求太频繁，稍后再试')
+    wrapper.unmount()
+  })
+
+  it('换序后翻页：游标与新 sort 一起带上，不把热度序游标接到时间序下一页', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listComments
+      .mockResolvedValueOnce({ items: [comment('cm-1')], nextCursor: 'cur-1', hasMore: true })
+      .mockResolvedValueOnce({ items: [comment('cm-hot-1')], nextCursor: 'cur-hot-1', hasMore: true })
+      .mockResolvedValueOnce({ items: [comment('cm-hot-2')], nextCursor: null, hasMore: false })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      comments: Array<{ id: string }>
+      switchCommentSort: (sort: 'HOTTEST' | 'NEWEST') => Promise<void>
+      loadMoreComments: () => Promise<void>
+    }
+    await vm.switchCommentSort('HOTTEST')
+    await vm.loadMoreComments()
+    expect(contentApi.listComments).toHaveBeenLastCalledWith('ct-1', { limit: 20, cursor: 'cur-hot-1', sort: 'HOTTEST' })
+    expect(vm.comments.map((item) => item.id)).toEqual(['cm-hot-1', 'cm-hot-2'])
     wrapper.unmount()
   })
 })

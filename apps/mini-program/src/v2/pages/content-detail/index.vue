@@ -84,6 +84,17 @@
       <view class="v2-detail__comments">
         <text class="v2-detail__section">{{ comments.length > 0 ? `${comments.length} 条回复` : '回复' }}</text>
 
+        <!-- 回复排序条（Threads 详情口径：热门 / 近期）：换序整页重取，进行中走 submitting 态 -->
+        <view class="v2-detail__sort">
+          <text
+            v-for="option in COMMENT_SORTS"
+            :key="option.key"
+            class="v2-detail__sort-item feige-press"
+            :class="{ 'v2-detail__sort-item--active': commentSort === option.key }"
+            @tap="switchCommentSort(option.key)"
+          >{{ option.label }}</text>
+        </view>
+
         <!-- 评论加载失败只降级评论区（论坛审查 2026-10-01 P1-N6）：正文/媒体/互动栏不被整页错误页替换 -->
         <view v-if="commentLoadError" class="v2-detail__comments-error" @tap="retryComments">
           <text>{{ commentLoadError }}</text>
@@ -350,6 +361,11 @@ const restrictedText = ref(STUDENT_VERIFY_GUIDE_TEXT)
 const comments = ref<Comment[]>([])
 const nextCursor = ref<string | null>(null)
 const hasMoreComments = ref(false)
+// 回复排序（Threads 详情口径：热门 / 近期）：契约 sort 值域 HOTTEST|NEWEST，默认 NEWEST。
+// 游标是"某个排序坐标系里的末位 id"，所以翻页必须沿用当前 sort，换序必须作废旧游标。
+const COMMENT_SORTS = [{ key: 'HOTTEST', label: '热门' }, { key: 'NEWEST', label: '近期' }] as const
+type CommentSortKey = (typeof COMMENT_SORTS)[number]['key']
+const commentSort = ref<CommentSortKey>('NEWEST')
 
 // ---------- 楼中楼（GET /comments/{id}/replies，按父评论就地分页） ----------
 const repliesByComment = ref<Record<string, Comment[]>>({})
@@ -880,7 +896,7 @@ async function load(): Promise<void> {
 }
 
 async function loadComments(): Promise<void> {
-  const page = await listComments(contentId.value, { limit: 20 })
+  const page = await listComments(contentId.value, { limit: 20, sort: commentSort.value })
   comments.value = page.items
   nextCursor.value = page.nextCursor
   hasMoreComments.value = page.hasMore && page.nextCursor !== null
@@ -898,6 +914,27 @@ async function retryComments(): Promise<void> {
   }
 }
 
+/**
+ * 换序 = 换分页坐标系：整页替换成目标序的第一页，成功落地后才改 commentSort/游标，
+ * 失败保持旧序旧列表（否则高亮说"热门"而屏幕上是时间序那批，且旧游标会接到新序的下一页上）。
+ */
+async function switchCommentSort(sort: CommentSortKey): Promise<void> {
+  if (sort === commentSort.value || state.value === 'submitting') return
+  state.value = 'submitting'
+  commentLoadError.value = ''
+  try {
+    const page = await listComments(contentId.value, { limit: 20, sort })
+    commentSort.value = sort
+    comments.value = page.items
+    nextCursor.value = page.nextCursor
+    hasMoreComments.value = page.hasMore && page.nextCursor !== null
+  } catch (cause) {
+    commentLoadError.value = errorTextOf(cause, '评论加载失败')
+  } finally {
+    state.value = 'success'
+  }
+}
+
 /** 服务端按码点限长（1000 码点，emoji 按字符计）；maxlength=2000 只挡 UTF-16 传输上限，CJK 长文必须码点预检。 */
 function codePointLength(value: string): number {
   return Array.from(value).length
@@ -909,7 +946,7 @@ async function loadMoreComments(): Promise<void> {
   if (!nextCursor.value || state.value === 'submitting') return
   state.value = 'submitting'
   try {
-    const page = await listComments(contentId.value, { limit: 20, cursor: nextCursor.value })
+    const page = await listComments(contentId.value, { limit: 20, cursor: nextCursor.value, sort: commentSort.value })
     // 热度序翻页可能因回复数变化轻微重排（服务端游标仍是末位 id）：按 id 去重合并（楼中楼同口径）
     const merged = new Map(comments.value.map((item) => [item.id, item]))
     for (const item of page.items) merged.set(item.id, item)
@@ -1111,6 +1148,9 @@ defineExpose({
   restrictedText,
   comments,
   hasMoreComments,
+  commentSort,
+  nextCursor,
+  commentLoadError,
   repliesByComment,
   repliesHasMore,
   expandedReplies,
@@ -1132,6 +1172,7 @@ defineExpose({
   editConflict,
   load,
   loadMoreComments,
+  switchCommentSort,
   toggleReplies,
   loadMoreReplies,
   loadSelf,
@@ -1239,6 +1280,10 @@ onMounted(() => {
   border-top: 1rpx solid var(--feige-border);
 }
 .v2-detail__section { font-size: calc(25rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-tertiary); padding: 12rpx 0 8rpx; }
+/* 回复排序条：Threads 的极简文字分段（无底色胶囊），高亮只换字重与字色 */
+.v2-detail__sort { display: flex; gap: 28rpx; padding: 0 0 10rpx; }
+.v2-detail__sort-item { font-size: calc(24rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-tertiary); padding: 6rpx 0; }
+.v2-detail__sort-item--active { color: var(--feige-text); font-weight: 800; }
 .v2-detail__comment { padding: 18rpx 0; border-bottom: 1rpx solid var(--feige-border); }
 .v2-detail__comment:last-of-type { border-bottom: 0; }
 .v2-detail__comment-row { display: flex; align-items: flex-start; gap: 16rpx; }

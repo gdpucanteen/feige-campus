@@ -1,0 +1,80 @@
+Threads UI 泳道（fg-threads-ui）验证记录 — 2026-10-04
+母本：`git worktree add -b fg-threads-ui ../feige-campus-threads-ui d7f96837`
+母本读数：`HEAD is now at d7f96837`，开树后 `git status --porcelain | wc -l` = 0（干净树）
+本轮不做逐像素搬运，只用 Threads 的信息架构与交互口径，样式走本仓 `--feige-*` 令牌。
+研究底稿见同目录 threads-interaction-study.md。
+
+────────────────────────────────────────────────────────
+0. 前置事实：提交链不自足（阻塞任何"这版能构建"的说法）
+
+`git ls-files apps/mini-program/src/v2/pages/shared/` 只有
+  ReactionPanel.vue / page-utils.ts / page-utils.spec.ts / reactions.ts
+但已提交的 feed/index.vue:155 写着 `import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'`，
+且从 page-utils 里 import 了 committed 版本不存在的 `describePageError` / `PageErrorKind`。
+⇒ 首轮 `npx vitest run src/v2/pages/feed/index.spec.ts` 真实报错：
+   `Error: Failed to resolve import "../shared/FeigeErrorPhase.vue" from "src/v2/pages/feed/index.vue". Does the file exist?`
+   该轮结果：20 例全红（连跑都跑不起来），不是"我的改动写坏了"。
+`git check-ignore -v` 对 FeigeErrorPhase.vue / FeigeActionSheet.vue / FeigeEmojiPicker.vue /
+  shared/icons.scss / pages/follows/index.vue 全部无匹配 ⇒ 不是被 .gitignore 吃掉，是从来没 `git add`。
+同一类的还有：
+  pages-trade/listing-publish/index.utils.ts（committed 页 import 它，文件不在链上）
+  services/api/trade.ts 的 rateSecondhandOrder / listSecondhandOrderRatings / SecondhandTransactionRating
+  services/api/lowcode.ts 的 resolveLowcodeAsset
+影响面：b4630393 / 9ddbf8d2 / 94c25a45 / d7f96837 这几笔提交不可能独立构建，
+        任何针对它们的 "pnpm build / pnpm test 已验证" 结论都需重跑才算。
+
+借道清单（拷进泳道只为能编译，**一笔都没提交**，全部留在未跟踪/本地修改态）：
+  src/v2/pages/shared/FeigeErrorPhase.vue, FeigeActionSheet.vue, FeigeEmojiPicker.vue
+  src/v2/shared/icons.scss
+  src/v2/pages-trade/listing-publish/index.utils.ts
+  src/v2/services/api/trade.ts, src/v2/services/api/lowcode.ts
+  src/v2/pages/shared/page-utils.ts（取自主树 WIP，补 describePageError/PageErrorKind）
+  src/v2/services/api/content.ts **没有**覆盖——本轮代码仍按 committed 版 API 层写，
+  以免把并行流的接口形状当成自己的依据。
+
+────────────────────────────────────────────────────────
+1. 先红（新用例先打红）
+
+`npx vitest run src/v2/pages/feed/index.spec.ts`  → `Tests  7 failed | 13 passed (20)`
+  红的正是新增 7 条（转发位/转发链/引用下发/空按语与超长/取消与失败回滚/ActionSheet 取消/在飞重复）
+实现后同一条命令 → `Tests  21 passed (21)`（13 条既有用例在 TARO_ENV=weapp 下仍全绿）
+`npx vitest run src/v2/pages/content-detail/index.spec.ts` → `Tests  40 passed (40)`（含新增 4 条排序条用例）
+
+2. 存量红的对照复跑（证明不是我带进来的）
+
+把这 4 个文件回退到 d7f96837（feed/index.vue+spec、content-detail/index.vue+spec，先整体备份再 cp 还原），
+单跑当时失败的三个 spec：
+  `npx vitest run src/app.spec.ts src/v2/pages-trade/listing-publish/index.spec.ts src/v2/pages/publish/index.spec.ts`
+  → `Tests  7 failed | 11 passed (18)`
+红点名称与带改动全量运行逐字相同 ⇒ 存量红。随后 cp 还原我的版本，重跑两页 60 例全绿。
+
+3. 全量与静态闸（带改动）
+
+  `npx vitest run`（apps/mini-program）        → `Tests  3 failed | 482 passed (485)`
+      3 条存量红：src/app.spec.ts / pages-trade/listing-publish(选图) / pages/publish(标题 maxLength)
+      —— 都在本轮未触碰的文件里
+  `npx vue-tsc --noEmit`                       → 1 处 error TS，位于 src/v2/pages/lowcode/index.vue（存量）
+      本轮改动的 4 个文件 0 error
+  `npx eslint <4 files>`                        → exit 0
+  `node scripts/v2/assert-v2-only.mjs`          → 通过（mode=v2-tree files_scanned=1636 hits=0 exempted=21）
+  `node scripts/v2/check-contract-sync.mjs`     → 通过（A 侧无断链，未登记差异 0；backend=OK shape=OK）
+
+4. 构建与产物回看（只有真构建能验模板/样式）
+
+  `npx taro build --type weapp` → `Compiled successfully in 1.55s`
+  `node ../../audit-evidence/threads-ui-20261004/ui-lookback.mjs`（在 apps/mini-program 下跑）
+    → 分母 14 条（含 1 条阳性对照：不存在的类名必须判假），红 0 条
+    覆盖：feed 转发键 class/glyph ↻/repostFromFeed/引用档文案/repostCount/`.v2-feed__act-glyph` 规则；
+          detail 排序条 class/热门·近期文案/HOTTEST/listComments 带 sort/`.v2-detail__sort-item--active` 规则；
+          `/repost` 端点在共用分片 common.js 可达（页面分片里没有该字面量——CONTENT_PATHS 被打包进 common.js）
+    注：v-for 节点的 class 与文案编译后落在页面 JS 的 vnode 里而不是 wxml 字面量，
+        所以探针按"转义/非转义两种形态都认"，并在首轮就靠这条判据把"我以为在 wxml 里"的错误预期打红过。
+
+5. 未验证（不得当成已验证）
+
+  微信真机/开发者工具未跑：本机无设备，`project.config.json` 的 appid 仍是 touristappid 占位。
+  H5 构建本轮未跑（只跑了 weapp）。引用转发依赖 showModal 的 editable，
+    @tarojs/taro-h5 4.3.0 的 modal.js 实测 0 处 input/textarea ⇒ H5 不提供引用档，点转发即直转（有用例钉住）。
+  后端零改动，故未跑 mvn 测试与集成；staging/生产不可达，未验证。
+  转发键用排版符号 ↻ 而不是 `.feige-i-*` 掩膜：icons.scss 不在提交链上，
+    等并行流把它 add 之后可一行替换成掩膜图标（现在造新类名会和他们的表分叉）。

@@ -94,6 +94,10 @@
               <view class="feige-i feige-i-comment-gray v2-feed__act-icon" />
               <text v-if="(item.stats?.commentCount ?? 0) > 0" class="v2-feed__act-count">{{ item.stats?.commentCount }}</text>
             </view>
+            <view class="v2-feed__act v2-feed__act-repost feige-press" @tap.stop="repostFromFeed(item)">
+              <text class="v2-feed__act-glyph">↻</text>
+              <text v-if="(item.stats?.repostCount ?? 0) > 0" class="v2-feed__act-count">{{ item.stats?.repostCount }}</text>
+            </view>
             <button class="v2-feed__act v2-feed__share-btn" open-type="share">
               <view class="feige-i feige-i-share-gray v2-feed__act-icon" />
             </button>
@@ -148,7 +152,7 @@ import { useFontScale } from '../../shared/theme'
  */
 import { computed, onMounted, ref } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh, useReachBottom, useShareAppMessage } from '@tarojs/taro'
-import { deleteContent, feedPager, getMediaDownloadUrl, react, removeReaction, reportContent, type Content } from '../../services/api/content'
+import { deleteContent, feedPager, getMediaDownloadUrl, react, removeReaction, reportContent, repostContent, type Content } from '../../services/api/content'
 import type { CursorPager } from '../../services/api/client'
 import { me } from '../../services/api/identity'
 import { errorTextOf, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
@@ -229,7 +233,7 @@ function relativeTimeOf(iso: string | undefined): string {
 function openDetail(id: string): void { if (id) Taro.navigateTo({ url: `/v2/pages/content-detail/index?id=${id}` }) }
 function canOpenAuthor(item: Content): boolean { return Boolean(item.author && !item.author.anonymous && !item.author.masked && item.author.authorId) }
 function openAuthor(item: Content): void { if (!canOpenAuthor(item)) return; Taro.navigateTo({ url: `/v2/pages/user-profile/index?userId=${item.author?.authorId ?? ''}` }) }
-function applyStats(id: string, patch: { reactionCount?: number }): void { const target = items.value.find((item) => item.id === id); if (!target) return; target.stats = { ...(target.stats ?? {}), ...patch } }
+function applyStats(id: string, patch: { reactionCount?: number; repostCount?: number }): void { const target = items.value.find((item) => item.id === id); if (!target) return; target.stats = { ...(target.stats ?? {}), ...patch } }
 /** 卡片首图：mediaIds[0] 换短时效下载链接；失败不渲染首图，不打断信息流。 */
 function coverUrlOf(item: Content): string { const mediaId = item.mediaIds?.[0]; return mediaId ? (coverUrls.value[mediaId] ?? '') : '' }
 /** 全部媒体 URL（多图网格用）：取不到的返回空串由模板过滤。 */
@@ -317,6 +321,60 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
     likeSubmittingIds.delete(item.id)
   }
 }
+// ---------- 转发（Threads 操作行第四键：赞/回复/转发/分享）----------
+
+/** 契约 ContentRepostRequest.comment maxLength=2000；按码点预检，口径同评论 1000 码点上限。 */
+const REPOST_QUOTE_MAX_CODEPOINTS = 2000
+const repostBusy = new Set<string>()
+
+/**
+ * 转发 = 服务端生成一条新内容（POST /contents/{id}/repost），引用档把按语放进同一端点的 comment 字段。
+ * 契约的 Content 不带"我是否转发过"读端点，所以只做乐观 +1 与失败回滚，口径同点赞。
+ */
+async function repostFromFeed(item: Content): Promise<void> {
+  if (!item.id || repostBusy.has(item.id)) return
+  let quote = ''
+  try {
+    // 引用档依赖 showModal 的 editable，而 H5 端 @tarojs/taro-h5 4.3 的 showModal 没有输入框
+    // （实测 modal.js 里 0 处 input/textarea）：所以 H5 点转发=直转，不给一个按不动的选项。
+    if (feigeWeappRuntime) {
+      const picked = await Taro.showActionSheet({ itemList: ['转发', '引用并附一句话'] })
+      if (picked.tapIndex === 1) {
+        // editable/placeholderText 是微信端扩展字段，@tarojs/taro 的 Option 类型未收录（口径同收藏夹重命名）
+        const edited = await Taro.showModal({
+          title: '引用转发', editable: true, placeholderText: '说点什么',
+        } as Taro.showModal.Option)
+        if (!edited.confirm) return
+        quote = (edited as { content?: string }).content?.trim() ?? ''
+        if (!quote) {
+          Taro.showToast({ title: '引用需要写一句话', icon: 'none' })
+          return
+        }
+        if (Array.from(quote).length > REPOST_QUOTE_MAX_CODEPOINTS) {
+          Taro.showToast({ title: `引用最多 ${REPOST_QUOTE_MAX_CODEPOINTS} 字`, icon: 'none' })
+          return
+        }
+      }
+    }
+  } catch {
+    // 取消 ActionSheet 不是失败：不发请求、不回滚、不 toast
+    return
+  }
+  repostBusy.add(item.id)
+  const previousCount = item.stats?.repostCount ?? 0
+  applyStats(item.id, { repostCount: previousCount + 1 })
+  try {
+    // 转发链按根聚合：转发的转发仍挂到 repostRoot（口径同详情页 repostFlow）
+    await repostContent(item.id, { rootContentId: item.repostRoot ?? item.id, ...(quote ? { comment: quote } : {}) })
+    Taro.showToast({ title: quote ? '已引用转发' : '已转发', icon: 'none' })
+  } catch (cause) {
+    applyStats(item.id, { repostCount: previousCount })
+    Taro.showToast({ title: errorTextOf(cause, '转发失败'), icon: 'none' })
+  } finally {
+    repostBusy.delete(item.id)
+  }
+}
+
 function openSearch(): void { Taro.navigateTo({ url: '/v2/pages/search/index' }) }
 function goNotifications(): void { Taro.navigateTo({ url: '/v2/pages/notifications/index' }) }
 function openPublish(): void { Taro.navigateTo({ url: '/v2/pages/publish/index' }) }
@@ -396,7 +454,7 @@ usePullDownRefresh(() => {
   })
 })
 
-defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openReactionPanel, closeReactionPanel, pickReaction })
+defineExpose({ state, errorText, errorKind, activeTab, items, loadingMore, moreError, exhausted, reactionIds, reactionTarget, coverUrls, selfUserId, openCardMenu, load, loadMore, switchTab, bodyOf, coverUrlOf, likedOf, canOpenAuthor, openAuthor, openDetail, toggleLike, openReactionPanel, closeReactionPanel, pickReaction, repostFromFeed })
 
 onMounted(() => {
   void load()
@@ -511,6 +569,11 @@ onMounted(() => {
 }
 /* ── 点赞弹跳动画（Threads 心形 scale 反弹）── */
 .v2-feed__act-icon { width: 36rpx; height: 36rpx; }
+/* 转发键用排版符号而不是 .feige-i 掩膜：图标表 icons.scss 尚不在提交链上，新造类名会和并行流分叉 */
+.v2-feed__act-glyph {
+  font-size: calc(32rpx * var(--feige-font-scale, 1)); line-height: 1;
+  color: var(--feige-text-tertiary);
+}
 .v2-feed__act-icon--pop { animation: feige-heart-pop 0.35s cubic-bezier(0.28, 1.7, 0.5, 1); }
 @keyframes feige-heart-pop {
   0% { transform: scale(1); }
