@@ -974,6 +974,9 @@ public final class SocialFixtures {
             }
             if (stored.lastMessageAt() == null || stored.lastMessageAt().isBefore(lastMessageAt)) {
                 stored.recordMessage(lastMessageAt);
+                // recordMessage 经 touch() 自增 lockVersion：真库路径下行版本随行走，
+                // 这里必须同步重盖版本戳，否则后续按聚合当前版本做 CAS 会被误判并发冲突。
+                versions.put(conversationId.value(), stored.lockVersion());
             }
         }
 

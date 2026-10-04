@@ -174,6 +174,15 @@ public class RefundApplicationService {
             throw ErrorCode.VALIDATION_FAILED.of("退款币种 " + command.amount().currency()
                     + " 与支付订单币种 " + order.amount().currency() + " 不一致");
         }
+        // 在途退款闸门（D-B15-002）：订单的已退金额只在退款事实确认后推进（recordRefundSettled），
+        // 在途单（REQUESTED/PROCESSING）占着待退科目却不占可退额度——不拦住它，同一订单换一把
+        // 幂等键就能再次受理；商户共享受付账户余额充足时两笔 reserve 都会落账并各自提交渠道，
+        // 一笔订单被双倍退款。额度校验拦不住它（可退额度没动），只有"订单在途唯一"能拦。
+        Optional<RefundOrder> inFlight = findInFlight(order.orderId());
+        if (inFlight.isPresent()) {
+            throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED.of("订单 " + order.orderId() + " 已有在途退款 "
+                    + inFlight.get().refundId() + "（" + inFlight.get().state() + "），待其到达终态后再发起新退款");
+        }
         if (command.amount().isGreaterThan(order.remainingRefundable())) {
             throw ErrorCode.REFUND_EXCEEDS_PAID.of("订单 " + order.orderId() + " 可退 " + order.remainingRefundable()
                     + "，申请 " + command.amount());

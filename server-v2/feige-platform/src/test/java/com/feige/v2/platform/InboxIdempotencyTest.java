@@ -80,9 +80,30 @@ class InboxIdempotencyTest {
     }
 
     @Test
+    @DisplayName("解封失败的毒报文：落 Inbox 失败事实与死信台账；同一报文重投按 DUPLICATE 吸收")
+    void deadLetterUnprocessedEstablishesFactAndLedgerEntry() {
+        String eventId = PublicId.random().value();
+
+        assertThat(template.deadLetterUnprocessed("notify", eventId, "notification.issued", 1, null,
+                "AAD 不对（换钥）")).isEqualTo(InboxConsumerTemplate.Result.DEAD);
+
+        // Inbox 事实落为 FAILED（复核入口），死信台账有一条 OPEN 记录
+        var fact = inbox.find(eventId, "notify").orElseThrow();
+        assertThat(fact.state()).isEqualTo(com.feige.v2.platform.event.InboxEvent.State.FAILED);
+        assertThat(deadLetters.findOpen(10)).hasSize(1);
+        assertThat(deadLetters.findOpen(10).get(0).eventId()).isEqualTo(eventId);
+        assertThat(new String(deadLetters.findOpen(10).get(0).payload(), StandardCharsets.UTF_8))
+                .as("解封失败不得伪造可自证的哈希").isEqualTo("unavailable");
+
+        // 同一物理报文在确认前的极小窗口重投：按重复吸收，不重复落台账
+        assertThat(template.deadLetterUnprocessed("notify", eventId, "notification.issued", 1, null,
+                "AAD 不对（换钥）")).isEqualTo(InboxConsumerTemplate.Result.DUPLICATE);
+        assertThat(deadLetters.findOpen(10)).hasSize(1);
+    }
+
+    @Test
     @DisplayName("并发投递：唯一键只放行一个执行者，净效果由业务幂等键保证为一次")
-    void concurrentDeliveryOnlyOneWins() throws Exception {
-        DomainEventEnvelope<String> event = envelope("race");
+    void concurrentDeliveryOnlyOneWins() throws Exception {        DomainEventEnvelope<String> event = envelope("race");
         AtomicInteger handlerRuns = new AtomicInteger();
         java.util.Set<String> applied = java.util.concurrent.ConcurrentHashMap.newKeySet();
         var start = new CountDownLatch(1);

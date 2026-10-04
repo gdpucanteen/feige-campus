@@ -35,6 +35,19 @@ public interface UnitOfWork {
     <T> T inTransaction(Supplier<T> action);
 
     /**
+     * 当前线程是否已处于本端口发起的事务内（嵌套检测）。
+     *
+     * <p>存在理由（D-B15-001）：账本 {@code post} 的重试纪律是"重试只发生在最外层边界"——
+     * 嵌套调用（用例套用例，如收款确认内落账）若就地重试，前次尝试落下的半笔分录没有回滚，
+     * 重试会撞上自己刚插的唯一键被误判成"重放"、跳过检查点 CAS，留下账实分离。
+     * 带边界语义的实现（{@code JooqUnitOfWork}、{@code MoneyLockContentionGuard}）按各自
+     * 深度回答；透传/内存台架恒为 {@code false}（无事务边界即无嵌套）。
+     */
+    default boolean inTransaction() {
+        return false;
+    }
+
+    /**
      * 注册"提交后执行"的回调（论坛 B2 尾巴：WS 直推等外部副作用移出事务）。
      *
      * <p>默认实现立即执行——透传/内存台架与无事务调用点的语义保持不变；生产实现

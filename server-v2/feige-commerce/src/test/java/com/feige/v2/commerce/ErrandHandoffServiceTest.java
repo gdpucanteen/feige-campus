@@ -13,11 +13,14 @@ import com.feige.v2.commerce.domain.errand.ErrandEvidenceRequirement;
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
 import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderStanding;
 import com.feige.v2.commerce.domain.support.Supervision;
 import com.feige.v2.commerce.fakes.CommerceFakes;
 import com.feige.v2.commerce.port.ErrandHandoffRepository;
 import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffRow;
 import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffStatus;
+import com.feige.v2.commerce.port.RiderEligibilityPort;
+import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
@@ -26,6 +29,8 @@ import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.kernel.tx.UnitOfWork;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -121,12 +126,61 @@ class ErrandHandoffServiceTest {
     private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
     private final CommerceFakes.Audit audit = new CommerceFakes.Audit();
 
+    /** 承接资质评估替身：按请求回显资质事实；置位后返回不合格决策（测 confirm 资质闸门）。 */
+    private final AtomicReference<String> ineligibleReason = new AtomicReference<>(null);
+
     private final ErrandHandoffService service = new ErrandHandoffService(handoffs, orders, audit, SYSTEM,
-            TimeProvider.fixed(T0), UnitOfWork.passthrough());
+            TimeProvider.fixed(T0), UnitOfWork.passthrough(), echoEligibility());
+
+    private RiderEligibilityPort echoEligibility() {
+        return new RiderEligibilityPort() {
+            @Override
+            public RiderEligibility evaluate(Request request) {
+                return new RiderEligibility(request.riderId(), request.orderId(), request.tenantId(),
+                        request.campusId(), 3, 1, request.distanceMeters(), 5_000,
+                        T0.minusSeconds(3_600), T0.plusSeconds(21_600), T0, T0,
+                        ineligibleReason.get() == null ? RiderEligibility.Decision.ELIGIBLE
+                                : RiderEligibility.Decision.TIER_TOO_LOW,
+                        ineligibleReason.get());
+            }
+
+            @Override
+            public RiderStanding evaluateStanding(StandingRequest request) {
+                throw new UnsupportedOperationException("交接确认不使用 evaluateStanding");
+            }
+        };
+    }
 
     @BeforeEach
     void resetCas() {
         failNextCas = false;
+        ineligibleReason.set(null);
+    }
+
+    // ------------------------------------------------------------------ 承接资质
+
+    @Test
+    void confirmRejectsIneligibleTargetRider() {
+        // D-B12-001 回归：交接是接单的后门——承接骑手等级不足/校园不符/被停用时，
+        // 即使被指定为 to_rider 并点击确认，也必须在评估器处被拒，而不是换人后靠
+        // 结算复核兜底（那道防线拦不住"等级不足但账号正常"的承接人拿收益）。
+        ErrandOrder order = acceptedOrder(RIDER_A);
+        service.offer(TENANT, order.orderId(), RIDER_A, RIDER_B, null, "t");
+        ineligibleReason.set("等级 2 低于订单要求 3");
+
+        assertThatThrownBy(() -> service.confirm(TENANT, order.orderId(), RIDER_B, "t"))
+                .isInstanceOfSatisfying(V2Exception.class,
+                        ex -> assertThat(ex.errorCode()).isEqualTo(ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE));
+
+        // 行未被置 CONFIRMED（可由合格骑手重新确认），订单骑手未换人。
+        assertThat(orders.findById(order.orderId()).orElseThrow().riderId()).isEqualTo(RIDER_A);
+        assertThat(store.values().iterator().next().status()).isEqualTo(HandoffStatus.OFFERED);
+
+        // 资质恢复后同一行可正常确认换人。
+        ineligibleReason.set(null);
+        var confirmation = service.confirm(TENANT, order.orderId(), RIDER_B, "t");
+        assertThat(confirmation.order().riderId()).isEqualTo(RIDER_B);
+        assertThat(confirmation.handoff().status()).isEqualTo(HandoffStatus.CONFIRMED);
     }
 
     // ------------------------------------------------------------------ 发起

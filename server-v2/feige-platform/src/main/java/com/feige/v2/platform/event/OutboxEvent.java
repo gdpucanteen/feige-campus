@@ -151,14 +151,19 @@ public final class OutboxEvent {
         return this;
     }
 
-    /** 失败后按指数退避回到可抢占状态；超过 maxAttempts 进入 DEAD，必须人工重放。 */
+    /**
+     * 失败后按指数退避回到可抢占状态；超过重试预算进入 DEAD，必须人工重放。
+     *
+     * <p>预算取自调用方按事件类别选择的 {@code policy}（D-B26-005：MONEY/TRADE 是 12 次，
+     * 其余默认 8）——本行旧实现读的是仓储配置字段，导致类别化预算从不生效。
+     */
     public OutboxEvent markFailed(String workerId, Instant now, Throwable error, RetryPolicy policy) {
         requireLease(workerId);
         this.attempts++;
         this.lastError = error == null ? "unknown" : error.getClass().getSimpleName() + ": " + error.getMessage();
         this.leaseOwner = null;
         this.leaseUntil = null;
-        this.state = attempts >= maxAttempts ? OutboxState.DEAD : OutboxState.FAILED;
+        this.state = attempts >= policy.maxAttempts() ? OutboxState.DEAD : OutboxState.FAILED;
         this.nextRetryAt = state == OutboxState.DEAD ? now : now.plus(policy.backoff(attempts));
         this.version++;
         return this;

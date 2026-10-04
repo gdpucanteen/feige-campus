@@ -117,4 +117,25 @@ class DirectMessagePolicyTest {
                 .as("文案只说\"不在范围内\"，不回带策略名——回带等于让抓取方逐人读出谁设了 NONE")
                 .asString().doesNotContain("NONE");
     }
+
+    @Test
+    @DisplayName("写失败回调（D-B26-004）：投递层补记与离线同一条 recordUndelivered 口径")
+    void writeFailureCallbackMarksUndelivered() {
+        // 真实发一条建立会话；随后按投递层构造方式重放 Receipt，模拟"deliver 已报成功、
+        // socket 写失败"的回调路径。
+        var sent = world.messageService.send(world.sender("dm-callback"), SocialFixtures.DM_RECEIVER,
+                "回调测试", null);
+        var receipt = new com.feige.v2.social.port.RealtimeDeliveryPort.Receipt(SocialFixtures.DM_RECEIVER,
+                sent.conversationId(), sent.messageId(), "回调测试", sent.messageId().value());
+        // 夹具无活跃 WS 会话：send 已按离线口径记过一次，回调必须在此基础上净增。
+        int baseline = world.conversations.findById(sent.conversationId()).orElseThrow()
+                .undeliveredCount(SocialFixtures.DM_RECEIVER);
+
+        world.messageService.recordUndeliveredFromDelivery(receipt);
+
+        var conversation = world.conversations.findById(sent.conversationId()).orElseThrow();
+        assertThat(conversation.undeliveredCount(SocialFixtures.DM_RECEIVER))
+                .as("写失败必须计入未送达，收件人上线后由补发兜底").isEqualTo(baseline + 1);
+        assertThat(conversation.undeliveredCount(SocialFixtures.DM_SENDER)).isZero();
+    }
 }

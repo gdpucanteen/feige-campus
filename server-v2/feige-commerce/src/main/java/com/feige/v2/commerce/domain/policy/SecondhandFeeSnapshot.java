@@ -38,4 +38,20 @@ public record SecondhandFeeSnapshot(
                 breakdown.sellerCommission(), breakdown.buyerTotal(), breakdown.sellerNet(),
                 breakdown.platformRevenue(), createdAt);
     }
+
+    /**
+     * 结算放款（V50 语义）：费率在创建时冻结，但放款基数按<b>已落账退款之后</b>的担保余额算——
+     * 放款 = 余额 − 余额 × (冻结卖家佣金 / 冻结商品额)，佣金取整口径 HALF_UP 与费率计算器一致。
+     * 例：10000 分订单、2% 佣金、部分退款 3000 后 → (10000−3000) × 98% = 6860。
+     */
+    public Money sellerNetOn(Money heldBalance) {
+        if (itemAmount.minor() <= 0 || sellerCommission.minor() == 0) {
+            return heldBalance;
+        }
+        long commissionOnBalance = java.math.BigDecimal.valueOf(heldBalance.minor())
+                .multiply(java.math.BigDecimal.valueOf(sellerCommission.minor()))
+                .divide(java.math.BigDecimal.valueOf(itemAmount.minor()), 0, java.math.RoundingMode.HALF_UP)
+                .longValueExact();
+        return heldBalance.subtract(new Money(commissionOnBalance, heldBalance.currency()));
+    }
 }

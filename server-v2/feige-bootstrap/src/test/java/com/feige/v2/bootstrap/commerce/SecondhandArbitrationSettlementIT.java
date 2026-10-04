@@ -470,12 +470,20 @@ class SecondhandArbitrationSettlementIT {
                 bytes(seller), cents, cents, bytes(buyerWallet), bytes(escrowAccount),
                 utc(now), utc(now), utc(now));
         // V50 起，结算按订单创建时冻结的费用快照放款（TradeApplicationService#settleEscrow）。
-        // 裸 SQL 播种绕过了 place() 的 freezeFees——这里补齐零费率快照：买家付 cents、
-        // 卖家收 cents，与钱包余额断言一致。
+        // 裸 SQL 播种绕过了 place() 的 freezeFees——这里按生产同源费率（默认 2% 卖家佣金，
+        // 与下方断言 8624/6860 一致）冻结快照：买家付 cents（零买家服务费），
+        // 卖家净得 cents × 98%。
+        var feePolicy = new com.feige.v2.commerce.domain.policy.SecondhandGlobalSettings.FeePolicy(
+                0, 200, 0, 0);
+        var fees = com.feige.v2.commerce.domain.policy.SecondhandFeeCalculator.calculate(
+                com.feige.v2.kernel.money.Money.ofCnyMinor(cents), false, feePolicy);
         jdbc.update("INSERT INTO secondhand_fee_snapshot (tenant_id, order_id, item_minor, buyer_fee_minor,"
                 + " seller_fee_minor, buyer_total_minor, seller_net_minor, platform_revenue_minor,"
-                + " currency, created_at) VALUES (?, ?, ?, 0, 0, ?, ?, 0, 'CNY', ?)",
-                TENANT, bytes(id), cents, cents, cents, utc(now));
+                + " currency, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CNY', ?)",
+                TENANT, bytes(id), cents,
+                fees.buyerServiceFee().minor(), fees.sellerCommission().minor(),
+                fees.buyerTotal().minor(), fees.sellerNet().minor(), fees.platformRevenue().minor(),
+                utc(now));
         return id;
     }
 

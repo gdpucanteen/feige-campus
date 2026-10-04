@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.time.TimeProvider;
 import com.feige.v2.platform.port.DeadLetterRepository;
@@ -118,6 +119,50 @@ public final class InboxConsumerTemplate {
                 return Result.DEAD;
             }
             return Result.RETRY;
+        }
+    }
+
+    /**
+     * 解码/路由阶段的确定性失败（负载解封失败、登记表漂移）：处理器从未到达，但事件身份已可用。
+     * 直接建立 Inbox 失败事实并落死信台账，返回 {@link Result#DEAD} 让调用方按 DEAD 协议确认
+     * （nack requeue=false，原件进 DLX 供授权重放）——绝不留在 broker 无限重投
+     * （D-B26-001：毒报文会占死 prefetch 槽位；与 {@code RabbitEventConsumer} 注明的
+     * "解密失败走 Inbox→死信表"口径一致）。
+     *
+     * <p>负载无法解封时 {@code payloadHash} 传 {@code null}：事实与台账如实记 {@code unavailable}，
+     * 不伪造一个看似可自证的哈希。
+     *
+     * @param eventVersion 用于 durable 判定；解析不出（不应发生：类型头在解封前已校验）按 durable 处理
+     * @return 恒为 {@link Result#DEAD}
+     */
+    public Result deadLetterUnprocessed(String consumerGroup, String eventId, String eventType, int eventVersion,
+                                        String payloadHash, String reason) {
+        Objects.requireNonNull(eventId, "eventId");
+        Instant now = time.now();
+        String recordedHash = payloadHash == null ? "unavailable" : payloadHash;
+        InboxEvent event = InboxEvent.received(eventId, consumerGroup, eventType, recordedHash,
+                "UNKNOWN", "UNKNOWN");
+        if (!inbox.insertIfAbsent(event)) {
+            // 同一物理报文在 ack 前的极小窗口内重投：按重复处理，不重复落台账。
+            metrics.onInboxDuplicate(consumerGroup);
+            return Result.DUPLICATE;
+        }
+        event.markFailed(new IllegalStateException(reason));
+        inbox.update(event, 0);
+        deadLetters.append(new DeadLetterEntry(eventId + "@" + consumerGroup, "INBOX", eventId, eventType,
+                consumerGroup, recordedHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                "DECODE_PIPELINE", "consumer=" + consumerGroup + " " + reason,
+                maxAttempts, now, durableDelivery(eventType, eventVersion), DeadLetterEntry.State.OPEN, 1L));
+        metrics.onDeadLetter("INBOX", eventType);
+        return Result.DEAD;
+    }
+
+    private boolean durableDelivery(String eventType, int eventVersion) {
+        try {
+            return EventKind.resolve(eventType, eventVersion).requiresDurableDelivery();
+        } catch (RuntimeException unknown) {
+            // 登记表与拓扑漂移时按 durable 处理：宁可要求人工授权重放，不可放任静默丢失。
+            return true;
         }
     }
 

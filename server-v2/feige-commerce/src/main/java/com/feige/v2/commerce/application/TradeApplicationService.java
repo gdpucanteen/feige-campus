@@ -864,7 +864,8 @@ public class TradeApplicationService {
             Optional<SecondhandFeeSnapshot> feeSnapshot = feeSnapshots.find(requested.tenantId(), requested.orderId());
             Invariant.check(feeSnapshot.isPresent(), ErrorCode.VALIDATION_FAILED,
                     "fee snapshot missing for settlement: " + requested.orderId());
-            payout = feeSnapshot.get().sellerNet();
+            // V50 语义：费率冻结于创建时，放款基数 = 已落账退款之后的担保余额
+            payout = feeSnapshot.get().sellerNetOn(requested.heldBalance());
         }
         PublicId sellerAccount = payments.settlementAccountOf(requested.tenantId(), requested.sellerId());
         SettlementCommand command = requested.escrowReleaseCommand(sellerAccount, payout, time.now(), traceId);

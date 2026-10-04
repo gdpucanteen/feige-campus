@@ -202,9 +202,15 @@ public class V2SocialConfiguration {
      * （JooqReactionRepository 同款口径——端口注入与具体注入命中同一实例）。
      */
     @Bean
-    InMemoryRealtimeDelivery socialRealtimeDelivery(TimeProvider time, ObjectProvider<V2Metrics> metrics) {
-        return new InMemoryRealtimeDelivery(PublicId.random(), time,
+    InMemoryRealtimeDelivery socialRealtimeDelivery(TimeProvider time, ObjectProvider<V2Metrics> metrics,
+                                                    org.springframework.beans.factory.ObjectProvider<com.feige.v2.social.application.DirectMessageApplicationService> directMessages) {
+        InMemoryRealtimeDelivery delivery = new InMemoryRealtimeDelivery(PublicId.random(), time,
                 128, metrics.getIfAvailable(V2Metrics::noop));
+        // 写失败补发登记（D-B26-004）：连接死亡时投递层回调此口，补记与离线同一条
+        // recordUndelivered 补偿。经 ObjectProvider 延迟解析，规避与 DM 服务的环状构造依赖。
+        delivery.onUndelivered(receipt -> directMessages.ifAvailable(
+                service -> service.recordUndeliveredFromDelivery(receipt)));
+        return delivery;
     }
 
     /**

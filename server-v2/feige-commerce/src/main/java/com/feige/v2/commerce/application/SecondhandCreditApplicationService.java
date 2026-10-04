@@ -25,6 +25,9 @@ public class SecondhandCreditApplicationService {
     /** 当前规则版本：换口径必须换版本号，历史事件按落库时的版本解释。 */
     public static final int RULE_VERSION = 1;
 
+    /** 计分 CAS 的有界重读次数（D-B11-002）：预算耗尽放弃本增量，事件行仍留库可据事件表重算修复。 */
+    private static final int MAX_SCORE_ATTEMPTS = 3;
+
     private final SecondhandCreditRepository credits;
     private final TimeProvider time;
 
@@ -71,16 +74,23 @@ public class SecondhandCreditApplicationService {
         if (!credits.record(event)) {
             return;
         }
-        SecondhandCreditRepository.Score current = credits.find(event.tenantId(), event.userId())
-                .orElseGet(() -> SecondhandCreditRepository.Score.initial(event.userId()));
-        int next = Math.max(0, Math.min(100, current.score() + event.delta()));
-        if (next == current.score()) {
-            return;
+        // 并发计分（D-B11-002）：CAS 失败就静默丢弃会让该事件增量永久丢失——事件已按
+        // dedupeKey 记账，不会再来第二次，旧注释"下一次事件追平"不成立（下次读的是已更新分）。
+        // 分值是收敛量不抛错，但有界重读重算：clamp 保证无论重读到的基线是多少都落在 [0,100]。
+        for (int attempt = 0; attempt < MAX_SCORE_ATTEMPTS; attempt++) {
+            SecondhandCreditRepository.Score current = credits.find(event.tenantId(), event.userId())
+                    .orElseGet(() -> SecondhandCreditRepository.Score.initial(event.userId()));
+            int next = Math.max(0, Math.min(100, current.score() + event.delta()));
+            if (next == current.score()) {
+                return;
+            }
+            if (credits.updateScore(event.tenantId(), event.userId(), current.version(), next,
+                    event.occurredAt())) {
+                return;
+            }
         }
-        if (!credits.updateScore(event.tenantId(), event.userId(), current.version(), next, event.occurredAt())) {
-            // 并发计分：下一次事件会把分值追平，这里不抛——分值是收敛量，不是资金
-            return;
-        }
+        // 预算耗尽：放弃本增量（极小概率事件）。事件行已按 dedupeKey 留库含 delta，
+        // 修复路径 = 据事件表重算分数；无日志依赖的领域模块不另留痕。
     }
 
     private static String dedupeKey(long tenantId, String role, PublicId orderId) {

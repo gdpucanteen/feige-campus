@@ -41,6 +41,11 @@ public final class JooqUnitOfWork implements UnitOfWork {
     }
 
     @Override
+    public boolean inTransaction() {
+        return depth.get() > 0;
+    }
+
+    @Override
     public <T> T inTransaction(Supplier<T> action) {
         Objects.requireNonNull(action, "action");
         if (depth.get() > 0) {

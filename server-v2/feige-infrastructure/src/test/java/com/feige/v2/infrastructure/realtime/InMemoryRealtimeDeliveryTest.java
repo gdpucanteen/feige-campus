@@ -200,7 +200,12 @@ class InMemoryRealtimeDeliveryTest {
         dead.set(true);
         RealtimeDeliveryPort.Receipt failed = receipt("写失败条");
         assertThat(delivery.deliver(failed).outcome()).isEqualTo(RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL);
-        assertThat(delivery.awaitDrained(recipient, 2000)).isTrue();
+        // 不能用 awaitDrained：消息被 take 走的瞬间 pendingFor 就是 0，早于 markUndelivered。
+        // 等 teardown（mark 之后的最后一步）：路由摘除 ⇒ 登记必已完成。
+        long deadline = System.currentTimeMillis() + 2000;
+        while (delivery.routeOf(recipient).isPresent() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5);
+        }
 
         assertThat(undelivered).as("写失败的本条必须转未送达登记").hasSize(1);
         assertThat(undelivered.get(0).recipientId()).isEqualTo(recipient);
@@ -221,7 +226,9 @@ class InMemoryRealtimeDeliveryTest {
         delivery.onUndelivered(undelivered::add);
         // sink 永久阻塞：第 1 条占住消费线程，第 2/3 条滞留队列。
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch sinkEntered = new java.util.concurrent.CountDownLatch(1);
         delivery.registerSession(token(self, 1), payload -> {
+            sinkEntered.countDown();
             try {
                 release.await();
             } catch (InterruptedException ignored) {
@@ -230,12 +237,10 @@ class InMemoryRealtimeDeliveryTest {
             return true;
         });
         delivery.deliver(receipt("占住线程"));
-        java.util.concurrent.CountDownLatch secondEntered = new java.util.concurrent.CountDownLatch(1);
-        while (delivery.pendingFor(recipient) == 0) {
-            if (secondEntered.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                break;
-            }
-        }
+        // 等"第 1 条已被消费线程取走"——用 sink 进入倒数，不能看 pendingFor（取走前是 1、取走后才是 0，
+        // 但若消费线程尚未调度，这里会读到 1 而跳过等待，三条全部滞留队列）。
+        assertThat(sinkEntered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                .as("消费线程必须已取走第 1 条并进入 sink").isTrue();
         delivery.deliver(receipt("滞留一"));
         delivery.deliver(receipt("滞留二"));
 

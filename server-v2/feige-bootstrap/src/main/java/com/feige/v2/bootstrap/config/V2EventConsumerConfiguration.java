@@ -112,8 +112,9 @@ public class V2EventConsumerConfiguration {
             container.setMessageListener(
                     (org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener) (message, channel) -> {
                 long tag = message.getMessageProperties().getDeliveryTag();
+                RabbitEventConsumer.Decoded decoded = null;
                 try {
-                    var decoded = consumer.decode(message, queueName);
+                    decoded = consumer.decode(message, queueName);
                     InboxConsumerTemplate.Result result = dispatcher.consume(
                             new InboxEventDispatcher.DecodedEvent(queueName, decoded.envelope(),
                                     decoded.payloadHash()));
@@ -122,11 +123,33 @@ public class V2EventConsumerConfiguration {
                     // 无法建立 Inbox 幂等事实的报文（缺头/未登记事件）：直接交 DLX，绝不回环重投。
                     log.error("事件报文畸形，转 DLX queue={} : {}", queueName, malformed.getMessage());
                     basicNackQuietly(channel, tag);
+                } catch (RabbitEventConsumer.PayloadUnsealFailure unseal) {
+                    // 负载解封失败（换钥/AAD/哈希被改）：eventId 可用 ⇒ 建 Inbox 死信事实并按 DEAD
+                    // 确认——留在 broker 无限重投会占死 prefetch 槽位且永不收敛（D-B26-001）。
+                    log.error("事件负载解封失败，落 Inbox 死信 queue={} eventId={} : {}",
+                            queueName, unseal.eventId(), unseal.getMessage());
+                    RabbitAckProtocol.apply(channel, tag, dispatcher.deadLetterUnprocessed(queueName,
+                            unseal.eventId(), unseal.eventType(), unseal.eventVersion(), unseal.payloadHash(),
+                            String.valueOf(unseal.getMessage())));
+                } catch (IllegalArgumentException drift) {
+                    if (decoded == null) {
+                        // decode 自身的未归类异常退回原兜底语义（畸形分支已覆盖其类型化路径）。
+                        log.error("事件处理管线异常 queue={}", queueName, drift);
+                        return;
+                    }
+                    // 已解码但队列没有该类型的处理器 = 登记表与拓扑漂移：确定性失败，落 Inbox 死信
+                    // 表后 DEAD 确认。信封完整，可精确复核与授权重放。
+                    log.error("事件登记表漂移，落 Inbox 死信 queue={} eventId={} : {}",
+                            queueName, decoded.envelope().eventId(), drift.getMessage());
+                    RabbitAckProtocol.apply(channel, tag, dispatcher.deadLetterUnprocessed(queueName,
+                            decoded.envelope().eventId(), decoded.envelope().eventType(),
+                            decoded.envelope().eventVersion(), decoded.payloadHash(),
+                            "登记表漂移: " + drift.getMessage()));
                 } catch (IOException io) {
                     log.error("事件 ACK/NACK 失败 queue={}：连接层问题由 broker 重投兜底", queueName, io);
                 } catch (RuntimeException broken) {
-                    // 解密/路由等非畸形失败：不 ack 也不 nack，消息留在 broker 侧（连接恢复后重投），
-                    // 而不是伪装成已处理。
+                    // 其余未知运行时失败（多为基础设施抖动）：不 ack 也不 nack，消息留在 broker 侧
+                    // （连接恢复后重投），而不是伪装成已处理。
                     log.error("事件处理管线异常 queue={}", queueName, broken);
                 }
             });

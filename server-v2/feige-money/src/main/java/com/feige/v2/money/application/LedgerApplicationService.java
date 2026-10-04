@@ -87,6 +87,13 @@ public class LedgerApplicationService {
      */
     public PostResult post(String businessEventId, long tenantId, List<LedgerLeg> legs, PublicId operatorId) {
         Objects.requireNonNull(legs, "legs");
+        // 嵌套调用（用例套用例，如收款确认内落账）不得就地重试（D-B15-001）：前次尝试落下的
+        // 半笔分录没有回滚，同事务重试会撞上自己刚插的唯一键被误判成"重放"、跳过检查点 CAS——
+        // 分录落了、余额没推进，账实分离与丢事件由此而来。与 MoneyLockContentionGuard 同一条
+        // 纪律：重试只发生在最外层边界，冲突上抛由它整笔回滚后完整重跑用例。
+        if (unitOfWork.inTransaction()) {
+            return unitOfWork.inTransaction(() -> postOnce(businessEventId, tenantId, legs, operatorId));
+        }
         V2Exception lastConflict = null;
         for (int attempt = 0; attempt < MAX_APPEND_ATTEMPTS; attempt++) {
             try {

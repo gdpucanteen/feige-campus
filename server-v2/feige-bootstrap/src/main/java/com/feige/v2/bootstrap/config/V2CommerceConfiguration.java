@@ -545,9 +545,10 @@ public class V2CommerceConfiguration {
             com.feige.v2.commerce.port.ErrandHandoffRepository handoffs,
             com.feige.v2.commerce.port.ErrandOrderRepository errandOrders,
             AuditTrailPort audit, CommercePolicy policy, TimeProvider time,
-            com.feige.v2.kernel.tx.UnitOfWork unitOfWork) {
+            com.feige.v2.kernel.tx.UnitOfWork unitOfWork,
+            com.feige.v2.commerce.port.RiderEligibilityPort riderEligibility) {
         return new com.feige.v2.commerce.application.ErrandHandoffService(handoffs, errandOrders, audit,
-                policy.systemOperatorId(), time, unitOfWork);
+                policy.systemOperatorId(), time, unitOfWork, riderEligibility);
     }
 
     @Bean

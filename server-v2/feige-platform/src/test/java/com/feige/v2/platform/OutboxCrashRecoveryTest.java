@@ -141,20 +141,29 @@ class OutboxCrashRecoveryTest {
     }
 
     @Test
-    @DisplayName("可重试失败按退避重来；超过上限进入死信")
+    @DisplayName("可重试失败按退避重来；交易类事件按 MONEY 预算（12 次）耗尽才进入死信")
     void retryThenDeadLetter() {
         OutboxEvent staged = stageEvent(EventKind.SECONDHAND_COMPLETED);
-        transport.failNext(10, true);
+        transport.failNext(30, true);
 
         publisher().publishBatch("worker-1", 10);
         assertThat(staged.state()).isEqualTo(OutboxState.FAILED);
         assertThat(staged.attempts()).isEqualTo(1);
 
-        for (int round = 0; round < 4 && staged.state() != OutboxState.DEAD; round++) {
+        for (int round = 0; round < 4; round++) {
             clock.advance(Duration.ofSeconds(10));
             publisher().publishBatch("worker-1", 10);
         }
-        assertThat(staged.state()).isEqualTo(OutboxState.DEAD);
+        // 交易类事件的类别化预算是 12 次（RetryPolicy.MONEY）——旧实现读仓储配置字段，
+        // 类别化预算从不生效（D-B26-005）；这里锁住"第 5 次失败仍不提前死信"的新语义。
+        assertThat(staged.state()).as("交易类事件在旧上限（3 次）处不得提前死信").isEqualTo(OutboxState.FAILED);
+        assertThat(staged.attempts()).isEqualTo(5);
+
+        while (staged.state() != OutboxState.DEAD) {
+            clock.advance(Duration.ofMinutes(10));
+            publisher().publishBatch("worker-1", 10);
+        }
+        assertThat(staged.attempts()).as("MONEY 预算 12 次耗尽才死信").isEqualTo(12);
         assertThat(deadLetters.size()).isEqualTo(1);
         assertThat(deadLetters.all().get(0).durableEvent()).as("交易类事件属于 durable，重放需授权").isTrue();
         assertThat(deadLetters.all().get(0).errorClass()).isEqualTo("RETRY_EXHAUSTED");

@@ -98,6 +98,26 @@ public final class MoneyLockContentionGuard implements UnitOfWork {
         }
     }
 
+    /**
+     * 边界内可"回滚重跑"的失败：MySQL 1213/1205 争用，以及账本检查点 CAS 的乐观锁冲突。
+     * 后者来自 {@code LedgerApplicationService.post} 嵌套守卫时的直通上抛（D-B15-001）：
+     * 账本不再就地重试半截分录，冲突一律交给本守卫整笔回滚后完整重跑用例——两者对客户端的
+     * 动作指引一致（带同一把 Idempotency-Key 重放），预算耗尽后共用同一个可重试 409。
+     */
+    private static boolean retryableAtBoundary(RuntimeException ex) {
+        if (LockContentions.isLockContention(ex)) {
+            return true;
+        }
+        return ex instanceof V2Exception v2 && v2.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT;
+    }
+
+    @Override
+    public boolean inTransaction() {
+        // 守卫自身处于重试边界（depth>0），或被包住的实现已在意外的更外层边界里。
+        // 账本 post 嵌套守卫时据此识别"已在事务内"，把冲突上抛到这里统一回滚重跑（D-B15-001）。
+        return depth.get() > 0 || delegate.inTransaction();
+    }
+
     @Override
     public <T> T inTransaction(Supplier<T> action) {
         Objects.requireNonNull(action, "action");
@@ -118,7 +138,7 @@ public final class MoneyLockContentionGuard implements UnitOfWork {
                 try {
                     return delegate.inTransaction(action);
                 } catch (RuntimeException ex) {
-                    if (!LockContentions.isLockContention(ex)) {
+                    if (!retryableAtBoundary(ex)) {
                         throw ex;
                     }
                     lastContention = ex;

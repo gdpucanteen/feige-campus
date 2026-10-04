@@ -70,6 +70,14 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     static final int KEY_WIDTH = 191;
     static final int EVENT_WIDTH = 160;
 
+    /**
+     * 平台投递网关（{@code JooqNotificationFactGateway}）与本仓储共用 {@code notification} 表：
+     * 平台行 kind='SOCIAL'（投递退订口径），社产行 kind=动作名。社交流读路径必须排除
+     * 平台行——{@link #map} 按动作枚举解析 kind，读进 'SOCIAL' 会直接 500
+     * （2026-10-05 staging 实测：每产生一条平台投递，用户通知列表就打挂一次）。
+     */
+    private static final Condition IS_SOCIAL_ACTION_ROW = KIND.ne("SOCIAL");
+
     private static final Field<?>[] COLUMNS = {ID, TENANT_ID, RECIPIENT_ID, DEDUPE_KEY, EVENT_ID, KIND, ACTOR_ID,
             CONTENT_ID, EXPOSED_ACTOR_ID, TARGET_TYPE, TARGET_ID, READ_AT, CREATED_AT};
 
@@ -141,7 +149,8 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
     public CursorPage<Notification> pageOf(PublicId recipientId, long tenantId, boolean unreadOnly, String cursor,
                                            int limit) {
         Objects.requireNonNull(recipientId, "recipientId");
-        Condition condition = RECIPIENT_ID.eq(bytes(recipientId)).and(TENANT_ID.eq(tenantId));
+        Condition condition = RECIPIENT_ID.eq(bytes(recipientId)).and(TENANT_ID.eq(tenantId))
+                .and(IS_SOCIAL_ACTION_ROW);
         if (unreadOnly) {
             condition = condition.and(READ_AT.isNull());
         }
@@ -163,6 +172,7 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
         Integer count = dsl.selectCount().from(NOTIFICATION)
                 .where(RECIPIENT_ID.eq(bytes(recipientId)))
                 .and(TENANT_ID.eq(tenantId))
+                .and(IS_SOCIAL_ACTION_ROW)
                 .and(READ_AT.isNull())
                 .fetchOne(0, Integer.class);
         return count == null ? 0L : count;
@@ -189,10 +199,12 @@ public final class JooqNotificationRepository implements IdempotentNotificationR
         Objects.requireNonNull(recipientId, "recipientId");
         Objects.requireNonNull(readAt, "readAt");
         // 单条 UPDATE 完成"筛选 + 置读"，读回的行数即生效数，不存在中间态。
+        // 只置读社交流自己的行：平台投递行（kind='SOCIAL'）的已读态归投递网关管。
         return dsl.update(NOTIFICATION)
                 .set(READ_AT, utc(readAt))
                 .where(RECIPIENT_ID.eq(bytes(recipientId)))
                 .and(TENANT_ID.eq(tenantId))
+                .and(IS_SOCIAL_ACTION_ROW)
                 .and(READ_AT.isNull())
                 .execute();
     }

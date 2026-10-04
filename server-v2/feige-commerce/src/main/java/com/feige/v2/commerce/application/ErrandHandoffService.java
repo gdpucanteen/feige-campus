@@ -6,6 +6,7 @@ import java.util.Optional;
 
 import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.errand.RiderEligibility;
 import com.feige.v2.commerce.domain.support.Invariant;
 import com.feige.v2.commerce.domain.support.StateMove;
 import com.feige.v2.commerce.domain.support.Supervision;
@@ -14,6 +15,7 @@ import com.feige.v2.commerce.port.ErrandHandoffRepository;
 import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffRow;
 import com.feige.v2.commerce.port.ErrandHandoffRepository.HandoffStatus;
 import com.feige.v2.commerce.port.ErrandOrderRepository;
+import com.feige.v2.commerce.port.RiderEligibilityPort;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
@@ -50,16 +52,18 @@ public class ErrandHandoffService {
     private final PublicId systemOperatorId;
     private final TimeProvider time;
     private final UnitOfWork unitOfWork;
+    private final RiderEligibilityPort riderEligibility;
 
     public ErrandHandoffService(ErrandHandoffRepository handoffs, ErrandOrderRepository orders,
                                 AuditTrailPort audit, PublicId systemOperatorId, TimeProvider time,
-                                UnitOfWork unitOfWork) {
+                                UnitOfWork unitOfWork, RiderEligibilityPort riderEligibility) {
         this.handoffs = Objects.requireNonNull(handoffs, "handoffs");
         this.orders = Objects.requireNonNull(orders, "orders");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.systemOperatorId = Objects.requireNonNull(systemOperatorId, "systemOperatorId");
         this.time = Objects.requireNonNull(time, "time");
         this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
+        this.riderEligibility = Objects.requireNonNull(riderEligibility, "riderEligibility");
     }
 
     /** 确认结果：CONFIRMED 行与换人后的订单（同一工作单元）。 */
@@ -121,7 +125,22 @@ public class ErrandHandoffService {
                     "只有被指定的承接骑手可以确认交接");
             Invariant.check(order.riderId() != null && order.riderId().equals(open.fromRider()),
                     ErrorCode.TRADE_STATE_TRANSITION_DENIED, "发起交接的骑手已不是订单当前骑手，交接失效");
+            // 承接资质复核（D-B12-001）：交接是接单的后门，必须与 accept 同门槛——等级/校园/
+            // 账号可用性/服务窗用同一评估器复核承接骑手；当日配额沿用结算复核口径传 0
+            // （换人不新增当日接单事实）。资格凭证时间窗由聚合 accept 同款规则约束。
             Instant now = time.now();
+            RiderEligibility eligibility = riderEligibility.evaluate(new RiderEligibilityPort.Request(
+                    open.toRider(), order.orderId(), order.campusId(), order.tenantId(),
+                    order.requiredRiderTier(), order.distanceMeters(), order.serviceWindowStart(),
+                    order.serviceWindowEnd(), now, 0));
+            Invariant.check(eligibility.riderId().equals(open.toRider())
+                    && eligibility.orderId().equals(order.orderId()) && eligibility.tenantId() == tenantId
+                    && eligibility.campusId().equals(order.campusId())
+                    && !eligibility.evaluatedAt().isBefore(order.paidAt())
+                    && !eligibility.evaluatedAt().isAfter(now),
+                    ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE, "承接资质核验凭证与本次交接不一致");
+            Invariant.check(eligibility.eligible(), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE,
+                    "承接骑手资质复核不通过：" + eligibility.describe());
             HandoffRow confirmed = new HandoffRow(open.id(), tenantId, orderId, open.fromRider(), open.toRider(),
                     open.stage(), open.evidenceMediaId(), open.fromConfirmedAt(), now, HandoffStatus.CONFIRMED,
                     open.createdBy(), open.createdAt(), now, open.rowVersion() + 1);

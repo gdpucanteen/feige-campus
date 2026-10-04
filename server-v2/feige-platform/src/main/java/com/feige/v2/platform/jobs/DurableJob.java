@@ -120,6 +120,12 @@ public final class DurableJob {
         if (!due(now)) {
             throw new V2Exception(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "任务 " + businessKey + " 不可抢占");
         }
+        if (state == State.RUNNING) {
+            // 租约到期接管（D-B26-006）：上一个持有者已死、执行结果未知——与 OutboxEvent.claim
+            // 同一条纪律，只增加 attempts 供重试预算判断。不增的话，进程反复被硬杀（OOM）的
+            // 任务会被无限接管，FAILED/BLOCKED 的预算永远不前进。
+            this.attempts++;
+        }
         this.state = State.RUNNING;
         this.leaseOwner = Objects.requireNonNull(workerId, "workerId");
         this.leaseUntil = now.plus(lease);

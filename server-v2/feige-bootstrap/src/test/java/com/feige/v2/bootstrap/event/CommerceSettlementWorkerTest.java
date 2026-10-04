@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.feige.v2.commerce.application.ErrandApplicationService;
 import com.feige.v2.commerce.application.TradeApplicationService;
@@ -17,6 +18,8 @@ import com.feige.v2.commerce.domain.errand.ErrandOrder;
 import com.feige.v2.commerce.domain.trade.SecondhandOrder;
 import com.feige.v2.commerce.port.SettlementCommandPort;
 import com.feige.v2.contracts.money.SettlementCommand;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.money.Money;
 import com.feige.v2.platform.port.SettlementGateway;
@@ -167,6 +170,95 @@ class CommerceSettlementWorkerTest {
         assertThat(secondhandReceipts.get(0).success()).isTrue();
     }
 
+    @Test
+    @DisplayName("先路由后标记：标记被并发抢先时回执仍已送达，不丢回执（D-B26-002）")
+    void receiptIsRoutedBeforeMarkAndSurvivesLostMark() {
+        SettlementCommand command = escrowRelease();
+        queue.enqueue(command);
+        gateway.answer(SettlementGateway.Status.APPLIED);
+        List<String> callOrder = new ArrayList<>();
+        CommerceSettlementWorker ordered = new CommerceSettlementWorker(queue, gateway,
+                new CommerceSettlementWorker.SecondhandSettlementReceipts() {
+                    @Override
+                    public SecondhandOrder recordSettlementResult(
+                            TradeApplicationService.SettlementReceipt receipt) {
+                        callOrder.add("route");
+                        return null;
+                    }
+
+                    @Override
+                    public SecondhandOrder confirmRefund(TradeApplicationService.RefundReceipt receipt) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
+                }, new CommerceSettlementWorker.ErrandSettlementReceipts() {
+                    @Override
+                    public ErrandOrder recordSettlementResult(ErrandApplicationService.SettlementReceipt receipt) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
+
+                    @Override
+                    public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
+                }, 10);
+        queue.failNextMark();
+
+        ordered.dispatchPending();
+
+        assertThat(callOrder).as("回执必须在标记之前送达").containsExactly("route");
+    }
+
+    @Test
+    @DisplayName("重投重放：回执遇订单已终态按已送达吸收，不炸批、不再路由（D-B26-002）")
+    void replayedReceiptIsAbsorbedAndMarkConverges() {
+        SettlementCommand command = escrowRelease();
+        queue.enqueue(command);
+        gateway.answer(SettlementGateway.Status.APPLIED);
+        gateway.answer(SettlementGateway.Status.DUPLICATE);
+        AtomicInteger routeCalls = new AtomicInteger();
+        List<TradeApplicationService.SettlementReceipt> routed = new ArrayList<>();
+        CommerceSettlementWorker healingWorker = new CommerceSettlementWorker(queue, gateway,
+                new CommerceSettlementWorker.SecondhandSettlementReceipts() {
+                    @Override
+                    public SecondhandOrder recordSettlementResult(
+                            TradeApplicationService.SettlementReceipt receipt) {
+                        if (routeCalls.incrementAndGet() > 1) {
+                            // 崩溃窗口后的重投重放：订单已在更早执行里终态
+                            throw new V2Exception(ErrorCode.SETTLEMENT_ALREADY_DONE, "担保资金已放款，回执为重放");
+                        }
+                        routed.add(receipt);
+                        return null;
+                    }
+
+                    @Override
+                    public SecondhandOrder confirmRefund(TradeApplicationService.RefundReceipt receipt) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
+                }, new CommerceSettlementWorker.ErrandSettlementReceipts() {
+                    @Override
+                    public ErrandOrder recordSettlementResult(ErrandApplicationService.SettlementReceipt receipt) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
+
+                    @Override
+                    public ErrandOrder confirmRefund(ErrandApplicationService.RefundReceipt receipt) {
+                        throw new UnsupportedOperationException("本用例不驱动");
+                    }
+                }, 10);
+
+        healingWorker.dispatchPending();
+        assertThat(queue.state(command.businessEventId())).isEqualTo("APPLIED");
+
+        // 模拟旧崩溃位（标记已落、回执未送达）后的重投：命令复位 PENDING 再跑一轮
+        queue.reopen(command.businessEventId());
+        gateway.answer(SettlementGateway.Status.DUPLICATE);
+        healingWorker.dispatchPending();
+
+        assertThat(routeCalls).hasValue(2);
+        assertThat(routed).as("重放回执被吸收，不重复送达").hasSize(1);
+        assertThat(queue.state(command.businessEventId())).isEqualTo("APPLIED");
+    }
+
     // ------------------------------------------------------------------ 夹具
 
     private static SettlementCommand escrowRelease() {
@@ -178,12 +270,19 @@ class CommerceSettlementWorkerTest {
     /** PENDING/APPLIED/REJECTED 三态的内存队列，替代 jOOQ 仓储。 */
     private static final class FakeCommandQueue implements SettlementCommandPort {
 
+        private boolean failMarkOnce;
+
         private final Map<String, SettlementCommand> rows = new LinkedHashMap<>();
         private final Map<String, String> states = new LinkedHashMap<>();
 
         void enqueue(SettlementCommand command) {
             rows.put(command.businessEventId(), command);
             states.put(command.businessEventId(), "PENDING");
+        }
+
+        /** 模拟旧崩溃位：把已 APPLIED 的命令复位回 PENDING（标记回滚、回执未送达）。 */
+        void reopen(String businessEventId) {
+            states.put(businessEventId, "PENDING");
         }
 
         String state(String businessEventId) {
@@ -205,7 +304,16 @@ class CommerceSettlementWorkerTest {
 
         @Override
         public boolean markApplied(String businessEventId) {
+            if (failMarkOnce) {
+                failMarkOnce = false;
+                return false;
+            }
             return states.replace(businessEventId, "PENDING", "APPLIED");
+        }
+
+        /** 模拟并发 worker 抢先落终态：下一次 markApplied 返回 false。 */
+        void failNextMark() {
+            failMarkOnce = true;
         }
 
         @Override

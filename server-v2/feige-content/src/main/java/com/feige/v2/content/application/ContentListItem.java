@@ -1,6 +1,7 @@
 package com.feige.v2.content.application;
 
 import java.time.Instant;
+import java.util.List;
 
 import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
 import com.feige.v2.content.domain.ContentStatus;
@@ -15,16 +16,19 @@ import com.feige.v2.kernel.id.PublicId;
  *
  * @param visibility 作者发布时固化的可见性意图；与摘要、作者呈现一样由策略判定之后才输出
  * @param title 已脱敏标题：只有允许的候选才会生成列表项（构造期断言兜住），因此这里恒为真实标题或 null
+ * @param mediaIds 帖子媒体 ID 字符串（TIMELINE 出口下发，信息流图片网格用）；SEARCH_SUMMARY 等摘要出口为空列表
  */
 public record ContentListItem(PublicId contentId, ContentType type, ContentStatus status,
                               OutletProjection excerpt, AuthorPresentation author, String title,
                               PublicId boardId, Instant createdAt, Instant publishedAt,
                               boolean pinned, long policyVersion,
-                              ContentVisibilitySnapshot.Visibility visibility) {
+                              ContentVisibilitySnapshot.Visibility visibility,
+                              List<String> mediaIds) {
 
     public ContentListItem {
         if (excerpt != null && !excerpt.allowed()) {
             throw new IllegalStateException("被拒条目不应出现在列表结果中，请检查 canList 过滤");
         }
+        mediaIds = mediaIds == null ? List.of() : List.copyOf(mediaIds);
     }
 }

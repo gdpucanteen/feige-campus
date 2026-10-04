@@ -390,6 +390,21 @@ TimeProvider time, ProfilePrivacyApplicationService privacySettings,
         return result.outcome();
     }
 
+    /**
+     * 实时通道写失败回调（D-B26-004）：投递层在连接死亡时发现消息未真正写进 socket——
+     * 此时 deliver() 早已返回 DELIVERED_LOCAL，离线口径没触发。这里补记与离线同一条
+     * {@code recordUndelivered} 补偿路径，由投递装配层（{@code V2SocialConfiguration}）接线。
+     */
+    public void recordUndeliveredFromDelivery(RealtimeDeliveryPort.Receipt receipt) {
+        Objects.requireNonNull(receipt, "receipt");
+        unitOfWork.inTransaction(() -> {
+            Conversation conversation = loadConversation(receipt.conversationId());
+            Conversation marked = conversation.recordUndelivered(receipt.recipientId());
+            conversations.update(marked, conversation.lockVersion());
+            return null;
+        });
+    }
+
     private MessageView toView(ViewerAccess viewer, DirectMessage message) {
         if (message.carriesContent()) {
             AccessDecision decision = contentAccess.decideReadSafely(viewer, message.quotedContentId());
