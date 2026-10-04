@@ -1,0 +1,613 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] feige-campus-v2                                                    [pom]
+[INFO] feige-kernel                                                       [jar]
+[INFO] feige-contracts                                                    [jar]
+[INFO] feige-identity                                                     [jar]
+[INFO] feige-content                                                      [jar]
+[INFO] feige-social                                                       [jar]
+[INFO] feige-commerce                                                     [jar]
+[INFO] feige-money                                                        [jar]
+[INFO] feige-platform                                                     [jar]
+[INFO] feige-infrastructure                                               [jar]
+[INFO] feige-web                                                          [jar]
+[INFO] feige-bootstrap                                                    [jar]
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-campus-v2 >--------------------
+[INFO] Building feige-campus-v2 2.0.0                                    [1/12]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-campus-v2 ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\target\\jacoco.exec
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-campus-v2 ---
+[INFO] Skipping JaCoCo execution due to missing execution data file.
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-kernel >----------------------
+[INFO] Building feige-kernel 2.0.0                                       [2/12]
+[INFO]   from feige-kernel\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-kernel ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-kernel\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-kernel\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-kernel\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-kernel ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-kernel\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-kernel ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-kernel ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-kernel ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-kernel\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-kernel' with 12 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-contracts >--------------------
+[INFO] Building feige-contracts 2.0.0                                    [3/12]
+[INFO]   from feige-contracts\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-contracts ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-contracts\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-contracts\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-contracts\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-contracts ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-contracts\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-contracts ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-contracts ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-contracts ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-contracts\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-contracts' with 18 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-identity >---------------------
+[INFO] Building feige-identity 2.0.0                                     [4/12]
+[INFO]   from feige-identity\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-identity ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-identity\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-identity\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-identity\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-identity ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-identity\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-identity ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-identity ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-identity ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-identity\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-identity' with 97 classes
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-content >---------------------
+[INFO] Building feige-content 2.0.0                                      [5/12]
+[INFO]   from feige-content\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-content ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-content\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-content\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-content\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-content ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-content\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-content ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-content ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-content ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-content\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-content' with 66 classes
+[INFO] 
+[INFO] ---------------------< com.feige.v2:feige-social >----------------------
+[INFO] Building feige-social 2.0.0                                       [6/12]
+[INFO]   from feige-social\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-social ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-social\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-social ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-social ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-social ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-social ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-social\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-social' with 76 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-commerce >---------------------
+[INFO] Building feige-commerce 2.0.0                                     [7/12]
+[INFO]   from feige-commerce\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-commerce ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-commerce\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-commerce\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-commerce\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-commerce ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-commerce\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-commerce ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-commerce ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-commerce ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-commerce\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-commerce' with 267 classes
+[INFO] 
+[INFO] ----------------------< com.feige.v2:feige-money >----------------------
+[INFO] Building feige-money 2.0.0                                        [8/12]
+[INFO]   from feige-money\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-money ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-money\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-money\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-money\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-money ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-money\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-money ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-money ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-money ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-money\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-money' with 115 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-platform >---------------------
+[INFO] Building feige-platform 2.0.0                                     [9/12]
+[INFO]   from feige-platform\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-platform ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-platform\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-platform\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-platform\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-platform ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-platform\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-platform ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-platform ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-platform ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-platform\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-platform' with 180 classes
+[INFO] 
+[INFO] -----------------< com.feige.v2:feige-infrastructure >------------------
+[INFO] Building feige-infrastructure 2.0.0                              [10/12]
+[INFO]   from feige-infrastructure\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-infrastructure ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-infrastructure\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-infrastructure\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-infrastructure\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-infrastructure ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-infrastructure\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-infrastructure ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-infrastructure ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-infrastructure ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-infrastructure\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-infrastructure' with 239 classes
+[INFO] 
+[INFO] -----------------------< com.feige.v2:feige-web >-----------------------
+[INFO] Building feige-web 2.0.0                                         [11/12]
+[INFO]   from feige-web\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-web ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-web\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\main\resources
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-web ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-web ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-web ---
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-web ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-web\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-web' with 395 classes
+[INFO] 
+[INFO] --------------------< com.feige.v2:feige-bootstrap >--------------------
+[INFO] Building feige-bootstrap 2.0.0                                   [12/12]
+[INFO]   from feige-bootstrap\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (default) @ feige-bootstrap ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server-v2\\feige-bootstrap\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ feige-bootstrap ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 112 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ feige-bootstrap ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ feige-bootstrap ---
+[INFO] Copying 10 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ feige-bootstrap ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 88 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: 某些输入文件使用或覆盖了已过时的 API。
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/src/test/java/com/feige/v2/architecture/V2ModuleArchitectureTest.java: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+04:53:52.205 [main] INFO com.tngtech.archunit.ArchConfiguration -- Reading ArchUnit properties from file:/C:/Users/Admin/Desktop/feige-campus/server-v2/feige-bootstrap/target/test-classes/archunit.properties
+04:53:52.624 [main] INFO org.testcontainers.DockerClientFactory -- Testcontainers version: 2.0.5
+04:53:53.131 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Loaded org.testcontainers.dockerclient.NpipeSocketClientProviderStrategy from ~/.testcontainers.properties, will try it first
+04:53:53.722 [main] INFO org.testcontainers.dockerclient.DockerClientProviderStrategy -- Found Docker environment with local Npipe socket (npipe:////./pipe/docker_engine)
+04:53:53.725 [main] INFO org.testcontainers.DockerClientFactory -- Docker host IP address is localhost
+04:53:53.743 [main] INFO org.testcontainers.DockerClientFactory -- Connected to docker: 
+  Server Version: 29.8.0
+  API Version: 1.56
+  Operating System: Docker Desktop
+  Total Memory: 31723 MB
+  Labels: 
+    com.docker.desktop.address=npipe://\\.\pipe\docker_cli
+04:53:53.769 [main] INFO org.testcontainers.images.PullPolicy -- Image pull policy will be performed by: DefaultPullPolicy()
+04:53:53.774 [main] INFO org.testcontainers.utility.ImageNameSubstitutor -- Image name substitution will be performed by: DefaultImageNameSubstitutor (composite of 'ConfigurationFileImageNameSubstitutor' and 'PrefixingImageNameSubstitutor')
+04:53:53.904 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Creating container for image: testcontainers/ryuk:0.14.0
+04:53:54.156 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Container testcontainers/ryuk:0.14.0 is starting: 3d00b1ea9d136ef9bc21580f53deed8080da7954f42be943f85b3c2c012cc688
+04:53:54.400 [main] INFO tc.testcontainers/ryuk:0.14.0 -- Container testcontainers/ryuk:0.14.0 started in PT0.4956153S
+04:53:54.405 [main] INFO org.testcontainers.utility.RyukResourceReaper -- Ryuk started - will monitor and terminate Testcontainers containers on JVM exit
+04:53:54.406 [main] INFO org.testcontainers.DockerClientFactory -- Checking the system...
+04:53:54.407 [main] INFO org.testcontainers.DockerClientFactory -- ?? Docker server version should be at least 1.6.0
+[INFO] Running E2E 内容与社交：发布→详情(真缓存)→评论→点赞→收藏→关注→私信→隐私闸门
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.1.1)
+
+2026-10-04T20:53:55.976Z INFO  [] [t=] [a=] [e=] c.f.v.b.e2e.V2ContentSocialE2EIT - Starting V2ContentSocialE2EIT using Java 21.0.11 with PID 43248 (started by 肥哥食堂 in C:\Users\Admin\Desktop\feige-campus\server-v2\feige-bootstrap)
+2026-10-04T20:53:55.978Z INFO  [] [t=] [a=] [e=] c.f.v.b.e2e.V2ContentSocialE2EIT - The following 1 profile is active: "dev"
+2026-10-04T20:54:10.104Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:10.141Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:10.363Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:10.363Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:10.437Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:10.474Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:10.775Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:10.803Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:10.840Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:11.094Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:11.536Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:11.735Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:11.885Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:11.958Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:12.113Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:12.113Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:12.732Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:13.258Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:13.425Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:13.666Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:13.822Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:15.115Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:15.586Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:15.886Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:15.886Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:16.038Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:16.129Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:16.129Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:16.129Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:16.129Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:16.129Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:18.213Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:18.213Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:18.254Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:18.522Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:18.698Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:18.819Z WARN  [] [t=] [a=] [e=] o.f.c.i.s.DefaultSqlScriptExecutor - DB: Integer display width is deprecated and will be removed in a future release. (SQL State: HY000 - Error Code: 1681)
+2026-10-04T20:54:22.634Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2ContentConfiguration - MediaAccessPort 使用拒绝式实现：feige.v2.storage.enabled 未开启，内容携带媒体一律 CAPABILITY_NOT_CONFIGURED(503)。接了对象存储请打开该开关。
+2026-10-04T20:54:22.636Z WARN  [] [t=] [a=] [e=] c.f.v.i.s.UnconfiguredMediaAccessAdapter - MediaAccessPort 使用拒绝式实现：requireUsable/signFor 返回 CAPABILITY_NOT_CONFIGURED。接入媒体上下文与对象存储后请替换为真实适配器。
+2026-10-04T20:54:22.726Z WARN  [] [t=] [a=] [e=] c.f.v.i.d.p.UnconfiguredNotificationChannelAdapter - NotificationChannelGateway 存在拒绝式实现注册：外部投递一律 CAPABILITY_NOT_CONFIGURED。接入真实渠道 provider 后请用真实适配器替换。
+2026-10-04T20:54:22.820Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - BlobStorageGateway 使用拒绝式实现：未接入对象存储，媒体上传/签名下载一律 CAPABILITY_NOT_CONFIGURED
+2026-10-04T20:54:22.822Z WARN  [] [t=] [a=] [e=] c.f.v.i.s.UnconfiguredBlobStorageAdapter - BlobStorageGateway 使用拒绝式实现：媒体上传/读取/签名均返回 CAPABILITY_NOT_CONFIGURED。接入对象存储后请用真实适配器替换。
+2026-10-04T20:54:22.864Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - VirusScanGateway 使用拒绝式实现：未接入病毒扫描，媒体在扫描环节显式失败而不是跳过
+2026-10-04T20:54:22.866Z WARN  [] [t=] [a=] [e=] c.f.v.i.m.UnconfiguredVirusScanAdapter - VirusScanGateway 使用拒绝式实现：所有扫描返回 ScannerUnavailableException，媒体对象将保持隔离态。接入扫描引擎后请用真实适配器替换。
+2026-10-04T20:54:23.128Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - AiGatewayPort 使用拒绝式实现：未接入 AI 供应商，回合以可重试故障拒绝并触发额度回补
+2026-10-04T20:54:23.208Z WARN  [] [t=] [a=] [e=] c.f.v.b.config.V2MoneyConfiguration - PaymentGatewayPort 使用拒绝式实现：未配置任何支付渠道（feige.v2.payment.wechat.enabled / feige.v2.payment.tianque.enabled 均未开启），渠道下单/查询/退款/回调确认一律返回 CAPABILITY_NOT_CONFIGURED。接入渠道后请开启配置。
+2026-10-04T20:54:23.217Z WARN  [] [t=] [a=] [e=] c.f.v.b.config.V2MoneyConfiguration - CallbackSignatureVerifier 使用拒绝式实现：未配置任何渠道的支付验签材料，供应商回调将收到 CAPABILITY_NOT_CONFIGURED(503) 并按供应商协议自动重试。
+2026-10-04T20:54:23.243Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - SearchPort 使用降级实现：未接入 Elasticsearch，检索读路径落到 search_mirror（MySQL）
+2026-10-04T20:54:23.856Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2EventConsumerConfiguration - 事件队列 [feige.v2.cache.queue, feige.v2.ai.queue, feige.v2.job.queue] 有拓扑但没有业务处理器，消费容器不订阅（事件留在 broker 里可见）：补齐消费者后在 V2EventBusinessHandlerConfiguration 登记一行
+2026-10-04T20:54:23.916Z WARN  [] [t=] [a=] [e=] c.f.v.i.s.UnconfiguredVerificationEvidenceAdapter - VerificationEvidencePort 使用拒绝式实现：学生认证材料上传/读取均返回 CAPABILITY_NOT_CONFIGURED。接入对象存储后请替换为真实适配器。
+2026-10-04T20:54:23.956Z WARN  [] [t=] [a=] [e=] c.f.v.b.event.PlatformJobDispatcher - 平台任务类型 [media.transcode, media.virusScanRetry, notification.quietHoursRelease] 有排产路径但没有业务处理器，worker 不领取（留在 durable_job 队列里可见）：补齐对应用例前不要指望它们自动推进
+2026-10-04T20:54:24.465Z WARN  [] [t=] [a=] [e=] o.s.b.s.a.UserDetailsServiceAutoConfiguration - 
+
+Using generated security password: 98299af2-ed44-4f5f-be44-ba5c8bce8963
+
+This generated password is for development use only. Your security configuration must be updated before running your application in production.
+
+2026-10-04T20:54:25.480Z INFO  [] [t=] [a=] [e=] c.f.v.b.c.V2ProductionCapabilityGuard - 生产能力矩阵未强制（dev 本地形态）：transport=memory，12 项能力按桩装配
+2026-10-04T20:54:25.675Z INFO  [] [t=] [a=] [e=] c.f.v.b.e2e.V2ContentSocialE2EIT - Started V2ContentSocialE2EIT in 30.487 seconds (process running for 34.305)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.11\byte-buddy-agent-1.18.11.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:30.751Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.831Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.831Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.831Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.831Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.847Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.847Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.847Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.847Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.877Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:35.877Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:37.292Z WARN  [9ccb03c6ea3c42919c8de7d3d9b290fc] [t=] [a=] [e=] c.f.v2.web.error.RestErrorHandler - V2 请求被拒 code=ACCESS_DENIED path=/api/v2/dm/conversations detail=对方设置了私信准入范围，当前账号不在范围内
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 42.93 s -- in E2E 内容与社交：发布→详情(真缓存)→评论→点赞→收藏→关注→私信→隐私闸门
+[INFO] Running E2E 学生认证闸门：二次因子→策略收紧→认证批准→VERIFIED_ONLY 放行/拒绝
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.1.1)
+
+2026-10-04T20:54:37.452Z INFO  [] [t=] [a=] [e=] c.f.v.b.e2e.V2VerifiedAuthorE2EIT - Starting V2VerifiedAuthorE2EIT using Java 21.0.11 with PID 43248 (started by 肥哥食堂 in C:\Users\Admin\Desktop\feige-campus\server-v2\feige-bootstrap)
+2026-10-04T20:54:37.452Z INFO  [] [t=] [a=] [e=] c.f.v.b.e2e.V2VerifiedAuthorE2EIT - The following 1 profile is active: "dev"
+2026-10-04T20:54:39.314Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2ContentConfiguration - MediaAccessPort 使用拒绝式实现：feige.v2.storage.enabled 未开启，内容携带媒体一律 CAPABILITY_NOT_CONFIGURED(503)。接了对象存储请打开该开关。
+2026-10-04T20:54:39.321Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - BlobStorageGateway 使用拒绝式实现：未接入对象存储，媒体上传/签名下载一律 CAPABILITY_NOT_CONFIGURED
+2026-10-04T20:54:39.323Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - VirusScanGateway 使用拒绝式实现：未接入病毒扫描，媒体在扫描环节显式失败而不是跳过
+2026-10-04T20:54:39.332Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - AiGatewayPort 使用拒绝式实现：未接入 AI 供应商，回合以可重试故障拒绝并触发额度回补
+2026-10-04T20:54:39.338Z WARN  [] [t=] [a=] [e=] c.f.v.b.config.V2MoneyConfiguration - PaymentGatewayPort 使用拒绝式实现：未配置任何支付渠道（feige.v2.payment.wechat.enabled / feige.v2.payment.tianque.enabled 均未开启），渠道下单/查询/退款/回调确认一律返回 CAPABILITY_NOT_CONFIGURED。接入渠道后请开启配置。
+2026-10-04T20:54:39.339Z WARN  [] [t=] [a=] [e=] c.f.v.b.config.V2MoneyConfiguration - CallbackSignatureVerifier 使用拒绝式实现：未配置任何渠道的支付验签材料，供应商回调将收到 CAPABILITY_NOT_CONFIGURED(503) 并按供应商协议自动重试。
+2026-10-04T20:54:39.340Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2PlatformConfiguration - SearchPort 使用降级实现：未接入 Elasticsearch，检索读路径落到 search_mirror（MySQL）
+2026-10-04T20:54:39.376Z WARN  [] [t=] [a=] [e=] c.f.v.b.c.V2EventConsumerConfiguration - 事件队列 [feige.v2.cache.queue, feige.v2.ai.queue, feige.v2.job.queue] 有拓扑但没有业务处理器，消费容器不订阅（事件留在 broker 里可见）：补齐消费者后在 V2EventBusinessHandlerConfiguration 登记一行
+2026-10-04T20:54:39.383Z WARN  [] [t=] [a=] [e=] c.f.v.b.event.PlatformJobDispatcher - 平台任务类型 [media.transcode, media.virusScanRetry, notification.quietHoursRelease] 有排产路径但没有业务处理器，worker 不领取（留在 durable_job 队列里可见）：补齐对应用例前不要指望它们自动推进
+2026-10-04T20:54:39.405Z WARN  [] [t=] [a=] [e=] o.s.b.s.a.UserDetailsServiceAutoConfiguration - 
+
+Using generated security password: baf027a6-98b4-4306-8fb6-39c4341a338c
+
+This generated password is for development use only. Your security configuration must be updated before running your application in production.
+
+2026-10-04T20:54:39.545Z INFO  [] [t=] [a=] [e=] c.f.v.b.c.V2ProductionCapabilityGuard - 生产能力矩阵未强制（dev 本地形态）：transport=memory，12 项能力按桩装配
+2026-10-04T20:54:39.611Z INFO  [] [t=] [a=] [e=] c.f.v.b.e2e.V2VerifiedAuthorE2EIT - Started V2VerifiedAuthorE2EIT in 2.203 seconds (process running for 48.24)
+2026-10-04T20:54:39.921Z INFO  [] [t=] [a=] [e=] c.f.v.b.event.OutboxDispatcher - Outbox 批次完成 workerId=outbox-4b047cfb claimed=21 published=21 retried=0
+2026-10-04T20:54:40.097Z WARN  [c51285cbe10d4f81966d4856f21952ae] [t=] [a=] [e=] c.f.v2.web.error.RestErrorHandler - V2 请求被拒 code=AUTH_MFA_REQUIRED path=/api/v2/admin/schools/7303/access-policy detail=管理员必须先绑定 MFA 才能执行 ACCESS_POLICY_CHANGE
+2026-10-04T20:54:40.203Z WARN  [f5c6191fcd814b8e81c33f222d33e3bb] [t=] [a=] [e=] c.f.v2.web.error.RestErrorHandler - V2 请求被拒 code=AUTH_MFA_INVALID path=/api/v2/admin/schools/7303/access-policy detail=MFA 校验码不正确或已使用
+2026-10-04T20:54:44.680Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.680Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.680Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.680Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.680Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.680Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.680Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.711Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.742Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:44.757Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.793Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.793Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.793Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.793Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.793Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.793Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.810Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.826Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.842Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:49.842Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.873Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.873Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.873Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.873Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.873Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.889Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.889Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.905Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.922Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:54.922Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:59.953Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:59.953Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:59.953Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:59.953Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:59.969Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:59.969Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:59.969Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:54:59.984Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:00.000Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:00.016Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.099Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.115Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.115Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.115Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.130Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.145Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.145Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.161Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.161Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:05.161Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.189Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.189Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.189Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.204Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.204Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.236Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.236Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.236Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.236Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:10.236Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.280Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.295Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.295Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.311Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.311Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.326Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.326Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.358Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.374Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:15.374Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.366Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.382Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.382Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.397Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.397Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.412Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.412Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.458Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.474Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:20.474Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.482Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.497Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.497Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.512Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.512Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.512Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.528Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.575Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.575Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:25.575Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.612Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.612Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.627Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.627Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.627Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.627Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.643Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.704Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.719Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:30.719Z WARN  [] [t=] [a=] [e=] o.s.a.r.l.SimpleMessageListenerContainer - Consumer raised exception, processing can restart if the connection factory supports it. Exception summary: org.springframework.amqp.AmqpConnectException: java.net.ConnectException: Connection refused: getsockopt
+2026-10-04T20:55:31.609Z WARN  [f2cf889eacfd4776b5ddfaa142dc376a] [t=] [a=] [e=] c.f.v2.web.error.RestErrorHandler - V2 请求被拒 code=STUDENT_VERIFICATION_REQUIRED path=/api/v2/reactions detail=当前身份不能对该目标作出反应
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 54.31 s -- in E2E 学生认证闸门：二次因子→策略收紧→认证批准→VERIFIED_ONLY 放行/拒绝
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jacoco:0.8.12:report (report) @ feige-bootstrap ---
+[INFO] Loading execution data file C:\Users\Admin\Desktop\feige-campus\server-v2\feige-bootstrap\target\jacoco.exec
+[INFO] Analyzed bundle 'feige-bootstrap' with 64 classes
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for feige-campus-v2 2.0.0:
+[INFO] 
+[INFO] feige-campus-v2 .................................... SUCCESS [  0.333 s]
+[INFO] feige-kernel ....................................... SUCCESS [  0.494 s]
+[INFO] feige-contracts .................................... SUCCESS [  0.156 s]
+[INFO] feige-identity ..................................... SUCCESS [  0.282 s]
+[INFO] feige-content ...................................... SUCCESS [  0.252 s]
+[INFO] feige-social ....................................... SUCCESS [  0.249 s]
+[INFO] feige-commerce ..................................... SUCCESS [  0.749 s]
+[INFO] feige-money ........................................ SUCCESS [  0.498 s]
+[INFO] feige-platform ..................................... SUCCESS [  0.630 s]
+[INFO] feige-infrastructure ............................... SUCCESS [  1.532 s]
+[INFO] feige-web .......................................... SUCCESS [  1.427 s]
+[INFO] feige-bootstrap .................................... SUCCESS [01:48 min]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  01:55 min
+[INFO] Finished at: 2026-10-05T04:55:32+08:00
+[INFO] ------------------------------------------------------------------------

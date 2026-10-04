@@ -129,16 +129,21 @@ class V2VerifiedAuthorE2EIT extends V2EndToEndFixture {
                         + "AND kind = 'LIKE' AND revoked_at IS NULL", Integer.class, contentKey))
                 .as("拒绝必须落在写之前，不能留下反应事实").isZero();
 
-        // 缓存分桶必须与判定同向：这一面在 PUBLISHED + 认证闸门下才是可归因的
-        // （作者自己永远先被"作者本人可读"短路，所以作者读不构成任何闸门证据）。
+        // 缓存分桶（B2 语义）：拒绝投影不落缓存——详情缓存键只有读者类别维度、没有关系维度，
+        // FRIENDS_ONLY 场景下"被拒投影"一旦落桶，同桶的放行读者会被毒化成占位（ContentOutletService
+        // detail 的落库决策注释）。因此四类读者访问后，缓存里只有放行读者那一桶。
         Map<String, String> buckets = detailBuckets(SCHOOL_D, policyVersion, contentId);
-        assertThat(buckets).as("四类读者收敛成三类桶：跨校那位与本校未认证读者同落 UNVERIFIED 桶")
-                .containsOnlyKeys("VERIFIED_SAME_SCHOOL", "PENDING", "UNVERIFIED");
+        assertThat(buckets).as("拒绝不落缓存：只有放行读者（同校已认证）产生缓存条目")
+                .containsOnlyKeys("VERIFIED_SAME_SCHOOL");
         assertThat(buckets.get("VERIFIED_SAME_SCHOOL")).contains("\"allowed\":true");
-        assertThat(buckets.get("PENDING")).contains("\"allowed\":false").doesNotContain(tail);
-        assertThat(buckets.get("UNVERIFIED")).contains("\"allowed\":false").doesNotContain(tail);
-        // 被拒的投影绝不能出现在放行桶里，也不反过来：这是"谁先访问谁定义可见性"的唯一实防。
         assertThat(buckets.get("VERIFIED_SAME_SCHOOL")).contains(tail);
+        // "谁先访问谁定义可见性"的唯一实防：被拒读者先访问过之后，放行桶不被毒化——
+        // 放行读者再读一次仍拿全文（若拒绝投影落了共享桶，这里会变成占位）。
+        Response reReadAfterDenials = verifiedReader.get("/api/v2/contents/" + contentId);
+        assertThat(reReadAfterDenials.status()).isEqualTo(200);
+        assertThat(reReadAfterDenials.body().path("body").asText()).isEqualTo(text);
+        assertThat(detailBuckets(SCHOOL_D, policyVersion, contentId))
+                .as("被拒读者多次访问后仍只有放行一桶").containsOnlyKeys("VERIFIED_SAME_SCHOOL");
     }
 
     @Test

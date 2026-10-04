@@ -50,7 +50,9 @@ public final class JooqUserProfilePrivacyAdapter implements UserProfilePrivacyPo
 
     private static final Field<byte[]> ACCOUNT_ID = field(name("account", "id"), byte[].class);
     private static final Field<String> ACCOUNT_STATUS = field(name("account", "status"), String.class);
-    private static final Field<Long> ACCOUNT_TENANT_ID = field(name("account", "tenant_id"), Long.class);
+    // account 的租户事实列是 home_school_id（注册校）；tenant_id 列不存在——
+    // 此前按想象中的列名写字段，查询一执行即 SQLSyntaxErrorException（E2E 实测 2026-10-05）
+    private static final Field<Long> ACCOUNT_TENANT_ID = field(name("account", "home_school_id"), Long.class);
 
     private static final Field<byte[]> PRIVACY_ACCOUNT_ID =
             field(name("user_profile_privacy", "account_id"), byte[].class);
