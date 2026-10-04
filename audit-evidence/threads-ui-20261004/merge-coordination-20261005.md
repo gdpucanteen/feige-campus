@@ -79,14 +79,21 @@ emoji 浮层（82 行）与定时抽屉（94–103 行），**紧邻但不相交
 
 1. **等并行流把这 146 个文件落一次提交**（现在合，等于拿他们未定型的 WIP 当基线）。
 2. 合 `fg-threads-ui`（fast-forward 或普通 merge 都一样），A 组与 B 组前 4 行**不做人工判断**，直接取主树版本。
-3. `pages/feed/index.vue` 人工合：以主树版本为底，把泳道这三件事逐条搬回去——
+   ⇒ **这条被 §5 收窄了**：A 组"免人工"的前提是合并那一刻再比一次 sha（他们还没提交）；
+   而"各有独有内容"的**不是 1 个而是 5 个**文件，见下面第 3 步。
+3. **人工读的是这五个**（行段不相交只意味着 git 不报冲突，不意味着合对）：
+   `pages/feed/index.vue`、`pages/content-detail/index.vue`、`pages/notifications/index.vue`、
+   `pages/publish/index.vue`、`pages/publish/index.spec.ts`。
+   其中 `pages/feed/index.vue` 以主树版本为底，把泳道这三件事逐条搬回去——
    ① 时间戳 `@tap.stop="openDetail(item.id)"` + `.feige-press`；② 单图 `v2-feed__post-cover`（460rpx、无圆角）；
    ③ 多图 `scroll-view` 胶片条（`.v2-feed__strip` / `.v2-feed__strip-cell` 300rpx 等高单行），
    并确认**旧宫格类与 `+N` 蒙层在合并结果里仍然是 0 命中**（`grep -c v2-feed__grid` 必须为 0）。
+   `pages/notifications/index.spec.ts` 另有一处**不是加行而是删行**（§5 那条实录）：主树删掉了
+   `formatDateTime('2026-09-28T08:00:00Z')` 那条断言，链上泳道那份第 130 行还留着 ⇒ 合完必须是删掉的状态。
 4. 合完必须重跑泳道整条验证链，**不接受"没报冲突"当绿灯**：
    `npx vitest run`（分母与红名单逐条对，见 verification §7 末尾的 4 条存量红归属）→ `vue-tsc` →
    `eslint --max-warnings=0` → `npx taro build --type weapp` → `node ../../audit-evidence/threads-ui-20261004/ui-lookback.mjs`
-   （当前分母 41，含 6 条阳性对照）。
+   （分母随卡增长，**以脚本自己打印的那行为准**：T3 后 41，T11 后 53 = 判据 44 + 阳性对照 9）。
 5. 链上一旦两边都提交，`merge-base` 就不再是 `d7f96837` ⇒ 本文第 1 节的两个脚本要**现重跑**，
    别引用这张表的数字（这些数字是 2026-10-05 01:20 那一刻的读数）。
 
@@ -98,3 +105,70 @@ emoji 浮层（82 行）与定时抽屉（94–103 行），**紧邻但不相交
 T10（编辑器路线 C）压在 `lowcode/*` 与 `page-editor-v3` 上——那是并行流的主战场。
 ⇒ 现在开任何一张都必然和他们同时改 `openapi.yaml` / `lowcode`，冲突面比 feed 那处大得多。
 可先动的只有等他们落提交，或做**不碰上述文件**的事（本轮就做这个对账）。
+
+## 5. 同日重跑追记（2026-10-05 01:5x，泳道落 T11 与其复验之后）
+
+身份现读：泳道 `fg-threads-ui` HEAD = `3efc129b`，主树 HEAD = `d7f96837`，
+`git merge-base fg-threads-ui d7f96837` = `d7f96837c6bad710a997a9d9c4802b0bf1d3a0b1`
+⇒ **底还是那一笔，§2 的"fast-forward ⇒ 零冲突是空读数"这条结论不变**。
+分母变了：泳道改动 26 → **31** 个文件；主树未提交 **146** 个（现读 93 `M` + 53 `??`）；交集仍 **15** 个。
+
+**A 组复核（5 个 add/add）：仍逐字节相同**，但这次把 sha 写下来，免得下次只能凭"看起来一样"。
+比较姿势 = `git show fg-threads-ui:<f>` 与主树工作树文件各自 `tr -d '\r'` 再 sha256（本仓有 EOL 归一化）：
+
+| 文件 | sha256 前 12 位（两边同值） |
+|---|---|
+| `pages/shared/FeigeActionSheet.vue` | `27540d3b72ed` |
+| `pages/shared/FeigeEmojiPicker.vue` | `3c1632938302` |
+| `pages/shared/FeigeErrorPhase.vue` | `e07537e82500` |
+| `v2/shared/icons.scss` | `e0efacefdb02` |
+| `pages-trade/listing-publish/index.utils.ts` | `583e99e124e7` |
+
+⇒ §3 第 2 步"直接取主树那份"要加一句前提：**这五份他们还没提交**，"相同"只在取数那一刻成立；
+合并那一刻必须现比重跑，相同才免人工。
+
+**真正"两边各写不同东西"的是 5 个文件，不是 1 个。** §2 D 组当时只说"行段不相交、仍要复验"，
+这次按新增行集合量化，读数是（泳道新增 / 主树新增 / 逐字相同）：
+
+| 文件 | 泳道 | 主树 | 相同 |
+|---|---|---|---|
+| `pages/content-detail/index.vue` | 45 | 101 | **4** |
+| `pages/feed/index.vue` | 83 | 81 | **16** |
+| `pages/notifications/index.vue` | 70 | 68 | **7** |
+| `pages/publish/index.vue` | 61 | 155 | **13** |
+| `pages/publish/index.spec.ts` | 115 | 45 | **49** |
+
+行段不相交只证明 **git 不会报文本冲突**，不证明合完页面是对的——这五个都要人工读过合并结果，
+其中前四个合并后必须重跑 `ui-lookback.mjs`（它只认构建产物，正好治"文本看着对"）。
+
+**量具又一新坑（本轮实录，第 9 条）：`overlap-detail.mjs` 的"子集"判定只看 `+` 行集合，
+对方"新增 0 行"会被判成"一边是另一边的子集 ⇒ 取超集那一份就完事"——这句话能直接骗过执行者。**
+实测就是 `pages/notifications/index.spec.ts`：主树那 1 个 hunk 是**纯删一行**
+（删掉 `expect(wrapper.text()).toContain(formatDateTime('2026-09-28T08:00:00Z'))`），
+而链上泳道那份第 130 行**仍保留**这条断言 ⇒ 真按"取超集那份"合，会把别人故意删掉的断言复活，
+且 git 一声不响。⇒ 判"取哪一边"要比**整文件 blob** 或走真三方合并；`+` 行集合只配用来判
+"同一批补链动作被两边各做一遍"，不配用来下"随便取一边"的结论（脚本那句判定文案已越权，别再照抄）。
+
+跑具已就地改（`overlap-detail.mjs`），四类判定各有当场跑到的样本：
+**未跟踪**（A 组 5 个文件）、**一行都没加**（`notifications/index.spec.ts`）、
+**+ 行子集**（`app.scss`、`page-utils.ts`、`lowcode.ts`、`trade.ts`）、
+**各有独有内容**（上面那 5 个）。改前/改后对照（同一条命令、同两个文件）：
+
+| 判据 | 改前（`HEAD` 那份，sha `3abfcd243ed7`） | 改后 |
+|---|---|---|
+| 越权那句"就完事"命中数 | **1**（`page-utils.ts` 被它判成"取超集那一份就完事"） | **0** |
+| 不带参数（= 0 交集时长得像"查过了"） | 输出 **0 行、退出码 0**（空转，最坏的一种假干净） | 直接 `throw`，退出码 **1** |
+
+⚠ 我自己在这里先写错过一次：改后那条对照我本想打印"改前同一命令为 2"，**现跑实测是 1**
+（`feed/index.vue` 走的是"各有独有"分支，不产那句）⇒ 数红因的判据要落成命令现读，不能凭印象写进表里。
+
+**主树新动向，与 T8 直接相关**：并行流此刻正握着 `JooqReactionRepository.java`、
+`ReactionApplicationService.java`、`port/ReactionRepository.java`、`V2ReactionController.java`(+Test)、
+`SocialFixtures.java`，并新建未跟踪 `ReactionActorsTest.java`。读他们的 diff：加的是
+`pageOfTarget`（互动明细读端，按 `(created_at, account_id, kind)` 倒序复合 keyset，游标
+`epochMicros:actorId:kind`）——**不是 T8 的换夹归属**。在**他们当前工作树那份字节**上现读
+`JooqReactionRepository.java:69–72`，`FOLDER_ID` 相关子查询仍是
+`... where i.content_id = {1} limit 1` 且**没有 `order by`**
+⇒ T8 的根因在最新状态下依然成立、**目前没人修**。
+⇒ 但 T8 要动的那四个文件正整片被另一棵树握着，两棵树同一个底、彼此的未提交面 git 互相看不见：
+现在下手 = 两边各写一版仓储，合的时候只能整片选一遍。**等他们落提交**，届时先重跑 §1 两个跑具再动刀。
