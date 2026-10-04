@@ -238,6 +238,10 @@ fee snapshot 特性收敛、V17 装置与 U50 脚本问题自愈），升级面�
 **门禁终态**：单测 12/12 模块全绿 + 集成 245/245 + verify 绿 + lint 绿 +
 staging 现役（SB 4.1.1 / Jackson 3.1 / RabbitMQ 4.3.6）。
 
+**verify 复跑确认（2026-10-05）**：最后三处收尾适配（rebuild 惯用法/夹具
+常量区/ES 多重 catch）之后 `-Pci verify` 复跑 **BUILD SUCCESS**——
+SpotBugs 门禁在最终态代码上重新确认绿。
+
 ## 提交纠缠（为什么本批暂不提交）
 
  feige-web 若干测试文件（V2AdminReadControllerTest / V2DirectMessageControllerTest /
