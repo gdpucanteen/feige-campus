@@ -46,8 +46,8 @@
         <text v-if="content?.title" class="v2-detail__title">{{ content?.title }}</text>
         <text class="v2-detail__body">{{ content?.body }}</text>
 
-        <!-- 媒体：右缩进卡（与头像列对齐），圆角 16px（Threads 口径）；失败渲染占位 -->
-        <view v-if="mediaViews.length > 0" class="v2-detail__media">
+        <!-- 媒体：右缩进卡（与头像列对齐），多图双列（Threads 口径）；失败渲染占位 -->
+        <view v-if="mediaViews.length > 0" class="v2-detail__media" :class="{ 'v2-detail__media--multi': mediaViews.length > 1 }">
           <template v-for="(media, index) in mediaViews" :key="media.mediaId">
             <image
               v-if="media.url"
@@ -67,7 +67,8 @@
         <view class="v2-detail__stats">
           <text>{{ createdAtText }}</text>
           <text v-if="(content?.stats?.viewCount ?? 0) > 0">{{ content?.stats?.viewCount }} 次浏览</text>
-          <text v-if="(content?.stats?.reactionCount ?? 0) > 0">{{ content?.stats?.reactionCount }} 赞</text>
+          <!-- 互动明细：作者本人点开看"谁赞过"（非作者点击由服务端 403，如实 toast） -->
+          <text v-if="(content?.stats?.reactionCount ?? 0) > 0" class="v2-detail__stats-actors" @tap="openReactionActors">{{ content?.stats?.reactionCount }} 赞</text>
           <text v-if="(content?.stats?.repostCount ?? 0) > 0">{{ content?.stats?.repostCount }} 转发</text>
         </view>
 
@@ -120,7 +121,7 @@
                   @tap="removeComment(comment)"
                 >删除</text>
               </view>
-              <!-- 楼中楼：Threads 式灰底圆角块 -->
+              <!-- 楼中楼：Threads 式——每条回复带头像+竖线缩进 -->
               <view
                 v-if="(comment.replyCount ?? 0) > 0 || expandedReplies[comment.id]"
                 class="v2-detail__replies-block"
@@ -132,11 +133,17 @@
                 >—— 展开 {{ comment.replyCount }} 条回复</text>
                 <template v-else>
                   <view v-for="reply in repliesByComment[comment.id] ?? []" :key="reply.id" class="v2-detail__reply">
-                    <view class="v2-detail__reply-head">
-                      <text class="v2-detail__reply-author">{{ reply.author?.handle ?? '匿名' }}</text>
-                      <text class="v2-detail__comment-time">{{ relativeTimeOf(reply.createdAt) }}</text>
+                    <view class="v2-detail__reply-col">
+                      <view class="feige-avatar v2-detail__reply-avatar">{{ (reply.author?.handle ?? '匿').slice(0, 1).toUpperCase() }}</view>
+                      <view class="v2-detail__reply-line" />
                     </view>
-                    <text class="v2-detail__reply-body">{{ reply.body }}</text>
+                    <view class="v2-detail__reply-main">
+                      <view class="v2-detail__reply-head">
+                        <text class="v2-detail__reply-author">{{ reply.author?.handle ?? '匿名' }}</text>
+                        <text class="v2-detail__comment-time">{{ relativeTimeOf(reply.createdAt) }}</text>
+                      </view>
+                      <text class="v2-detail__reply-body">{{ reply.body }}</text>
+                    </view>
                   </view>
                   <text v-if="repliesLoading[comment.id] && (repliesByComment[comment.id] ?? []).length === 0" class="v2-detail__reply-body v2-detail__reply-body--muted">回复加载中…</text>
                   <view v-if="repliesError[comment.id]" class="v2-detail__comments-error" @tap="retryReplies(comment)">
@@ -196,6 +203,7 @@
     <!-- Threads 式底部：胶囊"添加回复"输入栏 + 分隔 + 图标操作行，合一个固定底栏 -->
     <view class="v2-detail__bottombar">
       <view class="v2-detail__replybar" @tap="focusComposer">
+        <view class="feige-avatar v2-detail__replybar-avatar">{{ (selfNickname || '我').slice(0, 1) }}</view>
         <text class="v2-detail__replybar-hint">{{ replyTarget ? `回复 @${replyTarget.handle}…` : '添加回复…' }}</text>
       </view>
       <view v-if="replyTarget" class="v2-detail__replytarget">
@@ -234,13 +242,29 @@
       </view>
     </view>
 
-    <!-- 回复弹窗（Threads 式底部抽屉）：textarea + emoji + 发布 -->
-    <view v-if="replySheetVisible" class="v2-detail__sheet-mask" @tap="closeReplySheet">
-      <view class="v2-detail__sheet" @tap.stop>
-        <view class="v2-detail__sheet-grip" />
-        <view v-if="replyTarget" class="v2-detail__sheet-quote">
-          <text>回复 @{{ replyTarget.handle }}</text>
-          <text class="v2-detail__replytarget-cancel" @tap="cancelReply">取消</text>
+    <!-- 回复弹窗（Threads 式全屏 modal）：顶栏 取消|回复|发布 + 作者行 + 大输入区 + emoji -->
+    <view v-if="replySheetVisible" class="v2-detail__sheet-mask">
+      <view class="v2-detail__sheet-topbar">
+        <text class="v2-detail__sheet-cancel" @tap="closeReplySheet">取消</text>
+        <text class="v2-detail__sheet-title">回复</text>
+        <button
+          class="v2-detail__sheet-post"
+          :disabled="(commentSubmitting || replySubmitting) || !composerDraft.trim()"
+          @tap="submitComposer"
+        >{{ submittingLabel }}</button>
+      </view>
+      <view class="v2-detail__sheet">
+        <view class="v2-detail__sheet-author">
+          <view class="feige-avatar feige-avatar--md">{{ (selfNickname || '我').slice(0, 1) }}</view>
+          <view class="v2-detail__sheet-author-main">
+            <text class="v2-detail__sheet-author-name">{{ selfNickname || '我' }}</text>
+            <text v-if="replyTarget" class="v2-detail__sheet-author-sub">回复 @{{ replyTarget.handle }}</text>
+          </view>
+          <text
+            v-if="replyTarget"
+            class="v2-detail__replytarget-cancel"
+            @tap="cancelReply"
+          >取消回复目标</text>
         </view>
         <textarea
           v-model="composerDraft"
@@ -250,21 +274,9 @@
           :disabled="commentSubmitting || replySubmitting"
           :focus="replySheetVisible"
         />
-        <view class="v2-detail__sheet-emoji-row">
-          <text
-            v-for="face in EMOJIS"
-            :key="face"
-            class="v2-detail__emoji"
-            @tap="insertEmoji(face)"
-          >{{ face }}</text>
-        </view>
         <text v-if="composerDraft" class="v2-detail__composer-count">{{ codePointLength(composerDraft) }}/1000</text>
         <text v-if="commentError || replyError" class="v2-detail__composer-error">{{ commentError || replyError }}</text>
-        <button
-          class="v2-detail__sheet-post"
-          :disabled="(commentSubmitting || replySubmitting) || !composerDraft.trim()"
-          @tap="submitComposer"
-        >{{ submittingLabel }}</button>
+        <feige-emoji-picker @insert="insertEmoji" @backspace="composerDraft = composerDraft.slice(0, -1)" />
       </view>
     </view>
 
@@ -276,6 +288,27 @@
       @pick="pickReaction"
       @close="closeReactionPanel"
     />
+
+    <!-- 互动明细（作者可见）：点「N 赞」弹出，谁赞过 + 档位；撤回即刻出流 -->
+    <view v-if="actorsSheet.visible" class="v2-actors__mask" @tap="closeReactionActors">
+      <view class="v2-actors__sheet" @tap.stop>
+        <view class="v2-actors__head">
+          <text class="v2-actors__title">谁赞过</text>
+          <text class="v2-actors__count">{{ content?.stats?.reactionCount ?? 0 }}</text>
+        </view>
+        <scroll-view scroll-y class="v2-actors__list">
+          <view v-for="(actor, index) in actorsSheet.items" :key="`${actor.actorId}:${actor.kind}:${index}`" class="v2-actors__row">
+            <view class="feige-avatar feige-avatar--md">{{ (actor.handle || '同').slice(0, 1).toUpperCase() }}</view>
+            <text class="v2-actors__name">{{ actor.handle || '已注销账号' }}</text>
+            <text class="v2-actors__emoji">{{ reactionEmojiOf(actor.kind) }}</text>
+          </view>
+          <view v-if="actorsSheet.loading" class="v2-actors__hint">加载中…</view>
+          <view v-else-if="actorsSheet.error" class="v2-actors__hint v2-actors__hint--error" @tap="openReactionActors">{{ actorsSheet.error }} · 点击重试</view>
+          <view v-else-if="actorsSheet.hasMore" class="v2-actors__hint" @tap="loadMoreReactionActors">加载更多</view>
+          <view v-else-if="actorsSheet.items.length === 0" class="v2-actors__hint">还没有表态</view>
+        </scroll-view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -294,7 +327,7 @@ import { useFontScale } from '../../shared/theme'
  *   动作结果以 setFollow 返回的 FollowState.following 为准，之后按它切换文案。
  * - 所有写操作幂等键由 client 统一生成并在重试中复用（见 services/api/client.ts）。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import Taro, { useShareAppMessage } from '@tarojs/taro'
 import { V2ApiError, generateIdempotencyKey } from '../../services/api/client'
 import {
@@ -310,6 +343,7 @@ import {
   listComments,
   listCommentReplies,
   listFavoriteFolders,
+  listReactionActors,
   react,
   removeReaction,
   repostContent,
@@ -318,10 +352,11 @@ import {
   setFollow,
   updateContent,
 } from '../../services/api/content'
-import type { Comment, Content } from '../../services/api/content'
+import type { Comment, Content, ReactionActor } from '../../services/api/content'
 import { me } from '../../services/api/identity'
 import { errorTextOf, formatDateTime, STUDENT_VERIFY_GUIDE_TEXT, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
+import FeigeEmojiPicker from '../shared/FeigeEmojiPicker.vue'
 import ReactionPanel from '../shared/ReactionPanel.vue'
 import { REACTIONS, type ReactionKind } from '../shared/reactions'
 
@@ -363,6 +398,7 @@ const repliesError = ref<Record<string, string>>({})
 
 // ---------- 身份 / 作者互动 ----------
 const selfUserId = ref('')
+const selfNickname = ref('')
 const following = ref(false)
 const followSubmitting = ref(false)
 const dmSubmitting = ref(false)
@@ -409,8 +445,10 @@ async function loadSelf(): Promise<void> {
   try {
     const user = await me()
     selfUserId.value = user.userId
+    selfNickname.value = user.nickname || ''
   } catch {
     selfUserId.value = ''
+    selfNickname.value = ''
   }
 }
 
@@ -533,6 +571,59 @@ async function pickReaction(kind: ReactionKind): Promise<void> {
   } finally {
     likeSubmitting.value = false
   }
+}
+
+// ---------- 互动明细（作者可见）：点「N 赞」弹出，谁赞过 + 档位 ----------
+
+const actorsSheet = reactive({
+  visible: false,
+  loading: false,
+  error: '',
+  cursor: '' as string | null,
+  hasMore: false,
+  items: [] as ReactionActor[],
+})
+
+/** 档位 → 面板同源 emoji（REACTIONS 单一事实源）。 */
+function reactionEmojiOf(kind: string): string {
+  return REACTIONS.find((entry) => entry.kind === kind)?.emoji ?? '👍'
+}
+
+async function fetchReactionActors(cursor: string | null): Promise<void> {
+  if (!contentId.value || actorsSheet.loading) return
+  actorsSheet.loading = true
+  actorsSheet.error = ''
+  try {
+    const page = await listReactionActors('CONTENT', contentId.value, {
+      cursor: cursor ?? undefined,
+      limit: 20,
+    })
+    actorsSheet.items = cursor ? [...actorsSheet.items, ...page.items] : page.items
+    actorsSheet.cursor = page.nextCursor ?? null
+    actorsSheet.hasMore = page.hasMore
+  } catch (cause) {
+    // 403（非作者）/404 与其他失败一样如实内联，不整页打断
+    actorsSheet.error = errorTextOf(cause, '互动明细加载失败')
+  } finally {
+    actorsSheet.loading = false
+  }
+}
+
+function openReactionActors(): void {
+  actorsSheet.visible = true
+  actorsSheet.items = []
+  actorsSheet.cursor = null
+  actorsSheet.hasMore = false
+  void fetchReactionActors(null)
+}
+
+function loadMoreReactionActors(): void {
+  if (!actorsSheet.hasMore || actorsSheet.cursor === null) return
+  void fetchReactionActors(actorsSheet.cursor)
+}
+
+function closeReactionActors(): void {
+  actorsSheet.visible = false
 }
 
 async function likeContent(): Promise<void> {
@@ -776,7 +867,6 @@ async function confirmDelete(): Promise<void> {
 
 // ---------- 评论 ----------
 const commentDraft = ref('')
-const EMOJIS = ['😀', '😂', '🥹', '😊', '🎉', '👍', '🙏', '💪', '❤️', '😮', '😭', '🤔']
 const commentSubmitting = ref(false)
 
 /** Threads 式底部抽屉回复弹窗：统一承接"主评论"与"楼中楼回复"的输入。 */
@@ -1130,6 +1220,9 @@ defineExpose({
   editBody,
   editError,
   editConflict,
+  actorsSheet,
+  openReactionActors,
+  loadMoreReactionActors,
   load,
   loadMoreComments,
   toggleReplies,
@@ -1219,12 +1312,47 @@ onMounted(() => {
 .v2-detail__title { font-size: calc(38rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); line-height: 1.3; }
 .v2-detail__body { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; word-break: break-word; }
 .v2-detail__stats { display: flex; gap: 20rpx; font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-detail__stats-actors { text-decoration: underline; text-underline-offset: 6rpx; text-decoration-color: var(--feige-border-strong); }
+
+/* 互动明细（作者可见）：底部弹层，头像首字 + 展示名 + 档位 emoji */
+.v2-actors__mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 1210; }
+.v2-actors__sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 62vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--feige-surface);
+  border-radius: 36rpx 36rpx 0 0;
+  box-shadow: var(--feige-shadow-hover);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.v2-actors__head { display: flex; align-items: baseline; gap: 12rpx; padding: 28rpx 32rpx 16rpx; border-bottom: 2rpx solid var(--feige-border); }
+.v2-actors__title { font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text); }
+.v2-actors__count { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-variant-numeric: tabular-nums; }
+.v2-actors__list { max-height: 50vh; padding: 8rpx 32rpx 24rpx; box-sizing: border-box; }
+.v2-actors__row { display: flex; align-items: center; gap: 20rpx; padding: 18rpx 0; border-bottom: 2rpx solid var(--feige-border); }
+.v2-actors__row:last-child { border-bottom: none; }
+.v2-actors__name { flex: 1; min-width: 0; font-size: calc(27rpx * var(--feige-font-scale, 1)); color: var(--feige-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-actors__emoji { font-size: calc(32rpx * var(--feige-font-scale, 1)); flex-shrink: 0; }
+.v2-actors__hint { padding: 24rpx 0; text-align: center; font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary);
+  &--error { color: var(--feige-danger); }
+}
 .v2-detail__pill-with-icon { display: inline-flex; align-items: center; gap: 8rpx; }
 .v2-detail__pill-icon { width: 26rpx; height: 26rpx; }
 .v2-detail__owner-actions { display: flex; gap: 16rpx; justify-content: flex-end; padding-top: 6rpx; }
 
 /* 媒体：右缩进（与头像列对齐）圆角卡，Threads 口径 16px 圆角 */
 .v2-detail__media { display: flex; flex-direction: column; gap: 12rpx; margin-left: 90rpx; }
+.v2-detail__media--multi {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8rpx;
+}
+.v2-detail__media--multi .v2-detail__media-image,
+.v2-detail__media--multi .v2-detail__media-placeholder { height: 340rpx; }
 .v2-detail__media-glyph { width: 44rpx; height: 44rpx; margin-bottom: 12rpx; }
 .v2-detail__media-image { width: 100%; height: 440rpx; border-radius: 32rpx; background: var(--feige-surface-muted); }
 .v2-detail__media-placeholder {
@@ -1255,16 +1383,30 @@ onMounted(() => {
 .v2-detail__comment-delete { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__empty { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); text-align: center; padding: 36rpx 0; }
 
-/* 楼中楼：Threads 式灰底圆角块 */
+/* 楼中楼：Threads 式——头像下挂 2px 灰竖线缩进（不用灰底块），小头像 28px */
+.v2-detail__comment-avatar-col { padding-top: 2rpx; position: relative; }
+.v2-detail__comment-avatar-col::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(56rpx + 8rpx);
+  bottom: -12rpx;
+  width: 4rpx;
+  border-radius: 4rpx;
+  background: var(--feige-border-strong);
+}
+.v2-detail__comment:last-of-type .v2-detail__comment-avatar-col::after { display: none; }
 .v2-detail__replies-block {
   margin-top: 8rpx;
-  background: var(--feige-surface-muted);
-  border-radius: 24rpx;
-  padding: 18rpx 22rpx;
   display: flex; flex-direction: column; gap: 14rpx;
 }
 .v2-detail__replies-toggle { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); font-weight: 600; }
-.v2-detail__reply { display: flex; flex-direction: column; gap: 4rpx; }
+.v2-detail__reply { display: flex; align-items: flex-start; gap: 14rpx; }
+.v2-detail__reply-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+.v2-detail__reply-avatar { width: 56rpx; height: 56rpx; font-size: 21rpx; }
+.v2-detail__reply-line { flex: 1; width: 4rpx; border-radius: 4rpx; background: var(--feige-border-strong); margin-top: 4rpx; min-height: 24rpx; }
+.v2-detail__reply-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
 .v2-detail__reply-head { display: flex; align-items: center; gap: 10rpx; }
 .v2-detail__reply-author { font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }
 .v2-detail__reply-body { font-size: calc(26rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5; word-break: break-word; }
@@ -1290,11 +1432,20 @@ onMounted(() => {
   padding-bottom: calc(14rpx + env(safe-area-inset-bottom));
   display: flex; flex-direction: column; gap: 12rpx;
 }
-.v2-detail__replybar {
-  height: 72rpx; border-radius: var(--feige-radius-full);
-  background: var(--feige-surface-muted);
-  display: flex; align-items: center; padding: 0 30rpx;
+/* 平板三栏（≥900px）：底栏与中间列同宽对齐（避开左侧导航栏） */
+@media screen and (min-width: 900px) {
+  .v2-detail__bottombar {
+    left: calc(44PX + (100vw - 88PX - 640PX) / 2) !important;
+    right: auto;
+    width: 640PX;
+  }
 }
+.v2-detail__replybar {
+  height: 88rpx; border-radius: var(--feige-radius-full);
+  background: var(--feige-surface-muted);
+  display: flex; align-items: center; gap: 16rpx; padding: 0 24rpx;
+}
+.v2-detail__replybar-avatar { width: 52rpx; height: 52rpx; font-size: 22rpx; flex-shrink: 0; }
 .v2-detail__replybar-hint { color: var(--feige-text-tertiary); font-size: calc(26rpx * var(--feige-font-scale, 1)); }
 .v2-detail__replytarget {
   display: flex; align-items: center; justify-content: space-between;
@@ -1323,12 +1474,12 @@ onMounted(() => {
 .v2-detail__composer-count { font-size: calc(21rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); align-self: flex-end; }
 .v2-detail__composer-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
 
-/* ── 回复弹窗（Threads 式底部抽屉，丝滑上滑）── */
+/* ── 回复弹窗（Threads 式全屏 modal：顶栏"取消|回复|发布" + 作者行 + 大输入区 + emoji 面板）── */
 .v2-detail__sheet-mask {
   position: fixed; inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  z-index: 40;
-  display: flex; align-items: flex-end; justify-content: center;
+  background: var(--feige-bg);
+  z-index: 80;
+  display: flex; flex-direction: column;
   animation: feige-fade-in 0.18s ease-out;
 }
 @keyframes feige-fade-in {
@@ -1337,29 +1488,47 @@ onMounted(() => {
 }
 .v2-detail__sheet {
   width: 100%;
+  flex: 1;
   background: var(--feige-bg);
-  border-radius: 32rpx 32rpx 0 0;
-  padding: 16rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
+  padding: 20rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
   display: flex; flex-direction: column; gap: 16rpx;
-  animation: feige-sheet-up 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: feige-sheet-up 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes feige-sheet-up {
-  from { transform: translateY(48%); opacity: 0.6; }
+  from { transform: translateY(30rpx); opacity: 0.4; }
   to { transform: translateY(0); opacity: 1; }
 }
-.v2-detail__sheet-grip { align-self: center; width: 72rpx; height: 8rpx; border-radius: 8rpx; background: var(--feige-border-strong); }
+.v2-detail__sheet-grip { display: none; }
 .v2-detail__sheet-quote {
   display: flex; align-items: center; justify-content: space-between;
   font-size: calc(23rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary);
 }
 .v2-detail__sheet-input {
-  width: 100%; min-height: 220rpx;
-  font-size: calc(28rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.5;
+  width: 100%; flex: 1; min-height: 200rpx;
+  font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); line-height: 1.55;
   background: transparent;
 }
-.v2-detail__sheet-emoji-row { display: flex; flex-wrap: wrap; gap: 16rpx; }
+/* 全屏 modal 顶栏：取消 | 回复 | 发布（Threads composer 三段式） */
+.v2-detail__sheet-topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 24rpx 32rpx 12rpx;
+  border-bottom: 1rpx solid var(--feige-border);
+  flex-shrink: 0;
+}
+.v2-detail__sheet-cancel {
+  font-size: calc(28rpx * var(--feige-font-scale, 1)); font-weight: 600; color: var(--feige-text-secondary);
+  padding: 8rpx 0;
+}
+.v2-detail__sheet-title {
+  font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 800; color: var(--feige-text);
+}
+.v2-detail__sheet-author {
+  display: flex; align-items: center; gap: 18rpx; flex-shrink: 0;
+}
+.v2-detail__sheet-author-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2rpx; }
+.v2-detail__sheet-author-name { font-size: calc(27rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-text); }
+.v2-detail__sheet-author-sub { font-size: calc(22rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
 .v2-detail__sheet-post {
-  align-self: flex-end;
   margin: 0; padding: 0 44rpx; height: 68rpx; line-height: 68rpx;
   background: var(--feige-text); color: var(--feige-bg);
   border: 0; border-radius: var(--feige-radius-full);

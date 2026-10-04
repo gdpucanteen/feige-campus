@@ -71,6 +71,7 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   '/api/v2/comments/{id}/replies': ['post', 'get'],
   '/api/v2/reactions': ['post'],
   '/api/v2/reactions/{id}': ['delete'],
+  '/api/v2/reactions/{targetType}/{targetId}/actors': ['get'],
   '/api/v2/favorites/folders': ['get', 'post'],
   '/api/v2/favorites/folders/{id}': ['patch', 'delete'],
   '/api/v2/favorites/folders/{id}/items': ['get', 'post'],
@@ -235,7 +236,8 @@ const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWi
 // 2026-09-30：+1 listCommentReplies（楼中楼回复读取），41 → 42。
 // 2026-09-30：+1 adminListReports（举报裁决队列），42 → 43。
 // 2026-09-30 二手闲置审核流：+1 商品审核队列（GET /admin/secondhand/listings，state 默认 REVIEWING）= 44。
-const EXPECTED_LIST_OPERATIONS = 44
+// 2026-10-04 互动明细读端（GET /reactions/{targetType}/{targetId}/actors）：45 个列表操作
+const EXPECTED_LIST_OPERATIONS = 45
 /** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
 const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
 /** Closed, endpoint-specific exception: a transactional unique key rejects duplicate order/participant ratings. */
@@ -478,7 +480,8 @@ describe('V2 路由表', () => {
     // 2026-10-02 举报目标预览：+1 GET /admin/comments/{id}（B1.5 盲裁收口），共 184 条操作。
     // 2026-10-02 论坛设置中心（B5）：+3 GET/PUT /admin/forum/settings + GET /forum-settings/client，共 187 条操作。
     // 2026-10-04 通知退订偏好（B9）：+2 GET/PUT /notification-preferences（设置页退订，服务端值域判定），共 189 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(189)
+    // 2026-10-04 互动明细读端：+1 GET /reactions/{targetType}/{targetId}/actors（作者可见谁表态过），共 190 条操作。
+    expect(TABLE_OPERATIONS.length).toBe(190)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {

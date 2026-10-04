@@ -1,5 +1,6 @@
 package com.feige.v2.social.application;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -154,6 +155,62 @@ public final class ReactionApplicationService {
 
     public boolean hasReacted(PublicId targetId, ReactionTargetType targetType, PublicId actorId, ReactionKind kind) {
         return reactions.findByTargetAndActor(targetId, targetType, actorId, kind).isPresent();
+    }
+
+    // ------------------------------------------------------------------ 互动明细（作者可见）
+
+    /** 互动明细行（契约 {@code ReactionActor}）：档位 + 操作者 + 时刻；handle 为注销/缺失时的 null。 */
+    public record ReactionActorView(PublicId actorId, ReactionKind kind, String handle,
+                                    java.time.Instant createdAt) {
+    }
+
+    /**
+     * 目标的生效表态明细（Threads 式"谁赞过"）：<b>只有目标作者可读</b>。
+     *
+     * <p>表态计数是公开事实，但明细是社交图谱——对非作者开放等于把"谁在看/赞这篇内容"
+     * 变成可枚举名单。目标不存在 404、存在而非作者 403，两个口径分开收口；
+     * 租户口径与写入路径一致（跨租户一律拒绝）。
+     */
+    public com.feige.v2.kernel.pagination.CursorPage<ReactionActorView> pageOfActors(
+            SocialCommandContext ctx, ReactionTargetType targetType, PublicId targetId,
+            ReactionKind kind, String cursor, int limit) {
+        long tenantId = tenantOf(targetType, targetId);
+        ctx.tenant().requireSameTenant(tenantId);
+        if (!ownerOf(targetType, targetId).equals(ctx.actorId())) {
+            throw ErrorCode.ACCESS_DENIED.of("只有作者可以查看互动明细");
+        }
+        com.feige.v2.kernel.pagination.CursorPage<Reaction> page =
+                reactions.pageOfTarget(targetId, targetType, kind, cursor, limit);
+        List<ReactionActorView> items = page.items().stream().map(this::toActorView).toList();
+        return new com.feige.v2.kernel.pagination.CursorPage<>(items, page.nextCursor(), page.hasMore());
+    }
+
+    private long tenantOf(ReactionTargetType targetType, PublicId targetId) {
+        return switch (targetType) {
+            case CONTENT -> contentAccess.tenantOf(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在或已删除"));
+            case COMMENT -> comments.findById(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在")).tenantId();
+            // USER 目标不提供互动明细（契约路径值域已限 CONTENT/COMMENT）；此处防御性收口
+            case USER -> throw ErrorCode.VALIDATION_FAILED.of("用户目标不提供互动明细");
+        };
+    }
+
+    private PublicId ownerOf(ReactionTargetType targetType, PublicId targetId) {
+        return switch (targetType) {
+            case CONTENT -> contentAccess.ownerForNotification(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在或已删除"));
+            case COMMENT -> comments.findById(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在")).authorId();
+            case USER -> throw ErrorCode.VALIDATION_FAILED.of("用户目标不提供互动明细");
+        };
+    }
+
+    /** handle 用身份快照<b>当时</b>值：注销/缺失如实 null，不伪装成"认证用户"。 */
+    private ReactionActorView toActorView(Reaction reaction) {
+        String handle = actors.findActor(reaction.actorId())
+                .map(com.feige.v2.contracts.identity.AuthorSnapshot::handle).orElse(null);
+        return new ReactionActorView(reaction.actorId(), reaction.kind(), handle, reaction.createdAt());
     }
 
     // ------------------------------------------------------------------ 内部

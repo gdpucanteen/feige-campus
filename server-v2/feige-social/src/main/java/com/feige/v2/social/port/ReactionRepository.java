@@ -50,6 +50,14 @@ public interface ReactionRepository {
     CursorPage<Reaction> pageOfFolder(PublicId folderId, PublicId actorId, String cursor, int limit);
 
     /**
+     * 目标的生效表态事实流（互动明细读端，论坛批次）：按 {@code (created_at, account_id, kind)}
+     * 倒序复合 keyset，游标格式 {@code epochMicros:actorId:kind}，对客户端不透明。
+     * {@code kind == null} 表示不分档全量；只有 {@code revoked_at IS NULL} 的生效事实入流。
+     */
+    CursorPage<Reaction> pageOfTarget(PublicId targetId, ReactionTargetType targetType, ReactionKind kind,
+                                      String cursor, int limit);
+
+    /**
      * 按事实 ID 定位<b>本人当前生效</b>的反应（契约 {@code DELETE /api/v2/reactions/{id}} 的入口）。
      *
      * <p>默认实现按 kind 逐档扫描 {@link #activeBy}：语义正确但每次撤回都全档扫一遍，

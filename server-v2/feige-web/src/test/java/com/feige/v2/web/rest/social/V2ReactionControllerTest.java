@@ -3,17 +3,20 @@ package com.feige.v2.web.rest.social;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -246,5 +249,52 @@ class V2ReactionControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_TOKEN_REVOKED"));
         verifyNoInteractions(reactions);
+    }
+
+    // ------------------------------------------------------------------ GET 互动明细（作者可见）
+
+    @Test
+    @DisplayName("GET actors：投影分页三元组，handle/kind 原样透传；kind 过滤参数到达服务")
+    void listsActorsForAuthor() throws Exception {
+        PublicId actorId = PublicId.random();
+        when(reactions.pageOfActors(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(new com.feige.v2.kernel.pagination.CursorPage<>(
+                        List.of(new ReactionApplicationService.ReactionActorView(actorId, ReactionKind.LIKE,
+                                "同学甲", CREATED_AT)),
+                        "cursor-1", true));
+
+        mvc.perform(get("/api/v2/reactions/{targetType}/{targetId}/actors", "CONTENT", TARGET_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].actorId").value(actorId.value()))
+                .andExpect(jsonPath("$.items[0].kind").value("LIKE"))
+                .andExpect(jsonPath("$.items[0].handle").value("同学甲"))
+                .andExpect(jsonPath("$.items[0].createdAt").value("2026-03-01T00:00:00Z"))
+                .andExpect(jsonPath("$.nextCursor").value("cursor-1"))
+                .andExpect(jsonPath("$.hasMore").value(true));
+
+        mvc.perform(get("/api/v2/reactions/{targetType}/{targetId}/actors", "CONTENT", TARGET_ID.value())
+                        .param("kind", "AGREE")
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isOk());
+        verify(reactions).pageOfActors(any(), eq(ReactionTargetType.CONTENT), eq(TARGET_ID),
+                eq(ReactionKind.AGREE), isNull(), eq(20));
+    }
+
+    @Test
+    @DisplayName("GET actors：非作者 403 由服务裁决出 403；未认证 401 不进 Controller")
+    void actorsAuthorizationBoundaries() throws Exception {
+        when(reactions.pageOfActors(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenThrow(ErrorCode.ACCESS_DENIED.of("只有作者可以查看互动明细"));
+
+        mvc.perform(get("/api/v2/reactions/{targetType}/{targetId}/actors", "CONTENT", TARGET_ID.value())
+                        .header("Authorization", "Bearer student-token"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
+        mvc.perform(get("/api/v2/reactions/{targetType}/{targetId}/actors", "CONTENT", TARGET_ID.value()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TENANT_CONTEXT_MISSING"));
     }
 }

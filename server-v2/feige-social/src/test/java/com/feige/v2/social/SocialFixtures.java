@@ -144,7 +144,7 @@ public final class SocialFixtures {
             actors.register(DM_SENDER, "发信人", SCHOOL_A, VerificationStatus.VERIFIED);
             actors.register(DM_RECEIVER, "收信人", SCHOOL_A, VerificationStatus.UNVERIFIED);
             this.notificationService = new NotificationApplicationService(notifications, contentAccess,
-                    contentSummaries, realtime, events, settings, time);
+                    contentSummaries, realtime, events, (tenantId, recipientId, action) -> false, settings, time);
             this.commentService = new CommentApplicationService(comments, contentAccess, actors, idempotency,
                     notificationService, settings, time, UnitOfWork.passthrough());
             this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
@@ -635,6 +635,22 @@ public final class SocialFixtures {
                     .filter(reaction -> reaction.folderId() != null && reaction.folderId().equals(folderId)
                             && reaction.actorId().equals(actorId))
                     .toList(), null);
+        }
+
+        @Override
+        public CursorPage<Reaction> pageOfTarget(PublicId targetId, ReactionTargetType targetType, ReactionKind kind,
+                                                 String cursor, int limit) {
+            // activeSlots 是唯一生效事实源（bySlotKey 含撤销历史）；非生效事实不入流。
+            // fake 不模拟游标续传（返回整流），分页语义的验收在 jOOQ 语句形状测试里。
+            List<Reaction> stream = activeSlots.values().stream()
+                    .filter(reaction -> reaction.active() && reaction.targetId().equals(targetId)
+                            && reaction.targetType() == targetType && (kind == null || reaction.kind() == kind))
+                    .sorted(java.util.Comparator.comparing(Reaction::createdAt).reversed()
+                            .thenComparing(reaction -> reaction.actorId().value(),
+                                    java.util.Comparator.reverseOrder())
+                            .thenComparing(reaction -> reaction.kind().name(), java.util.Comparator.reverseOrder()))
+                    .toList();
+            return CursorPage.of(stream, null);
         }
 
         private static String slotOf(Reaction reaction) {

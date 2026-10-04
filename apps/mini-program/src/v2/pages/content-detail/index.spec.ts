@@ -43,6 +43,7 @@ const { taro, identity, contentApi } = vi.hoisted(() => ({
     deleteContent: vi.fn(),
     setFollow: vi.fn(),
     createDmConversation: vi.fn(),
+    listReactionActors: vi.fn(),
   },
 }))
 
@@ -874,6 +875,60 @@ describe('v2 内容详情页', () => {
     const wrapper = await mountPage()
     expect(wrapper.find('.v2-detail__media').exists()).toBe(false)
     expect(contentApi.getMediaDownloadUrl).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('互动明细：点「N 赞」拉取表态人并渲染，注销账号如实显示，分页续传拼接', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listReactionActors
+      .mockResolvedValueOnce({
+        items: [
+          { actorId: 'a-2', kind: 'LIKE', handle: '同学B', createdAt: '2026-09-19T09:00:00Z' },
+          { actorId: 'a-3', kind: 'AGREE', handle: null, createdAt: '2026-09-19T10:00:00Z' },
+        ],
+        nextCursor: 'cur-1',
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        items: [{ actorId: 'a-4', kind: 'LIKE', handle: '同学D', createdAt: '2026-09-19T11:00:00Z' }],
+        nextCursor: null,
+        hasMore: false,
+      })
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      actorsSheet: { visible: boolean; items: Array<{ actorId: string; handle: string | null; kind: string }>; hasMore: boolean; cursor: string | null; loading: boolean }
+      openReactionActors: () => void
+      loadMoreReactionActors: () => void
+    }
+    vm.openReactionActors()
+    await flushPromises()
+    expect(contentApi.listReactionActors).toHaveBeenCalledWith('CONTENT', 'ct-1', { cursor: undefined, limit: 20 })
+    expect(vm.actorsSheet.items).toHaveLength(2)
+    // 注销账号 handle 为 null：页面层渲染"已注销账号"，不伪装成真实用户
+    expect(wrapper.text()).toContain('已注销账号')
+    // 下一页拼接而非覆盖
+    vm.loadMoreReactionActors()
+    await flushPromises()
+    expect(contentApi.listReactionActors).toHaveBeenLastCalledWith('CONTENT', 'ct-1', { cursor: 'cur-1', limit: 20 })
+    expect(vm.actorsSheet.items).toHaveLength(3)
+    expect(vm.actorsSheet.hasMore).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('互动明细 403（非作者）：内联错误可重试，不整页打断', async () => {
+    contentApi.getContent.mockResolvedValue(content())
+    contentApi.listReactionActors.mockRejectedValueOnce(apiError('ACCESS_DENIED', '只有作者可以查看互动明细'))
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as {
+      actorsSheet: { visible: boolean; error: string; loading: boolean }
+      openReactionActors: () => void
+    }
+    vm.openReactionActors()
+    await flushPromises()
+    expect(vm.actorsSheet.visible).toBe(true)
+    expect(vm.actorsSheet.error).toBe('只有作者可以查看互动明细')
+    expect(vm.actorsSheet.loading).toBe(false)
+    expect(wrapper.text()).toContain('只有作者可以查看互动明细 · 点击重试')
     wrapper.unmount()
   })
 })

@@ -913,6 +913,41 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/reactions/{targetType}/{targetId}/actors:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - name: targetType
+        in: path
+        required: true
+        schema: { type: string, enum: [CONTENT, COMMENT] }
+      - name: targetId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/UuidV7' }
+    get:
+      operationId: listReactionActors
+      tags: [social]
+      x-list: true
+      summary: 互动明细（谁表态过）
+      description: 仅目标作者可读（非作者 403，与 404 分口）。返回生效表态事实流（撤回即刻出流），按时间倒序游标分页；kind 缺省为不分档全量。handle 为身份快照当时值，账号注销/缺失为 null。
+      x-roles: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: kind
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/ReactionKind' }
+      responses:
+        '200':
+          description: 表态人游标分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReactionActorPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v2/favorites/folders:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
@@ -5512,6 +5547,27 @@ components:
         body: { type: string, minLength: 1, maxLength: 2000 }
         replyToCommentId: { $ref: '#/components/schemas/UuidV7' }
         anonymous: { type: boolean, default: false }
+    ReactionKind:
+      type: string
+      enum: [LIKE, AGREE, INSIGHTFUL, FUNNY, SAD]
+      description: 公开计数型表态档位（五档语义化回应）
+    ReactionActor:
+      type: object
+      required: [actorId, kind, createdAt]
+      additionalProperties: false
+      properties:
+        actorId: { $ref: '#/components/schemas/UuidV7' }
+        kind: { $ref: '#/components/schemas/ReactionKind' }
+        handle: { type: string, maxLength: 64, description: 操作者展示名（身份快照当时值）；账号注销/缺失为 null }
+        createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
+    ReactionActorPage:
+      type: object
+      x-list: true
+      required: [items, hasMore]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/ReactionActor' } }
+        nextCursor: { $ref: '#/components/schemas/CursorOrNull' }
+        hasMore: { $ref: '#/components/schemas/HasMore' }
     Reaction:
       type: object
       required: [id, targetType, targetId, kind, createdAt]
@@ -5520,7 +5576,7 @@ components:
         id: { $ref: '#/components/schemas/UuidV7' }
         targetType: { type: string, enum: [CONTENT, COMMENT] }
         targetId: { $ref: '#/components/schemas/UuidV7' }
-        kind: { type: string, enum: [LIKE, AGREE, INSIGHTFUL, FUNNY, SAD] }
+        kind: { $ref: '#/components/schemas/ReactionKind' }
         totalCounter: { type: integer, format: int64, minimum: 0 }
         createdAt: { $ref: '#/components/schemas/DateTimeRfc3339' }
     ReactionCreateRequest:

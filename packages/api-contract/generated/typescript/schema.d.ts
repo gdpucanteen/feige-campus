@@ -693,6 +693,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/reactions/{targetType}/{targetId}/actors": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                targetType: "CONTENT" | "COMMENT";
+                targetId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 互动明细（谁表态过）
+         * @description 仅目标作者可读（非作者 403，与 404 分口）。返回生效表态事实流（撤回即刻出流），按时间倒序游标分页；kind 缺省为不分档全量。handle 为身份快照当时值，账号注销/缺失为 null。
+         */
+        get: operations["listReactionActors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/favorites/folders": {
         parameters: {
             query?: never;
@@ -4297,13 +4323,29 @@ export interface components {
             /** @default false */
             anonymous: boolean;
         };
+        /**
+         * @description 公开计数型表态档位（五档语义化回应）
+         * @enum {string}
+         */
+        ReactionKind: "LIKE" | "AGREE" | "INSIGHTFUL" | "FUNNY" | "SAD";
+        ReactionActor: {
+            actorId: components["schemas"]["UuidV7"];
+            kind: components["schemas"]["ReactionKind"];
+            /** @description 操作者展示名（身份快照当时值）；账号注销/缺失为 null */
+            handle?: string;
+            createdAt: components["schemas"]["DateTimeRfc3339"];
+        };
+        ReactionActorPage: {
+            items: components["schemas"]["ReactionActor"][];
+            nextCursor?: components["schemas"]["CursorOrNull"];
+            hasMore: components["schemas"]["HasMore"];
+        };
         Reaction: {
             id: components["schemas"]["UuidV7"];
             /** @enum {string} */
             targetType: "CONTENT" | "COMMENT";
             targetId: components["schemas"]["UuidV7"];
-            /** @enum {string} */
-            kind: "LIKE" | "AGREE" | "INSIGHTFUL" | "FUNNY" | "SAD";
+            kind: components["schemas"]["ReactionKind"];
             /** Format: int64 */
             totalCounter?: number;
             createdAt: components["schemas"]["DateTimeRfc3339"];
@@ -8287,6 +8329,42 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listReactionActors: {
+        parameters: {
+            query?: {
+                /** @description 不透明游标（上一次响应的 nextCursor）；缺省表示第一页。禁止 page/size/offset。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 单页条数 */
+                limit?: components["parameters"]["Limit"];
+                kind?: components["schemas"]["ReactionKind"];
+            };
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                targetType: "CONTENT" | "COMMENT";
+                targetId: components["schemas"]["UuidV7"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 表态人游标分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionActorPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

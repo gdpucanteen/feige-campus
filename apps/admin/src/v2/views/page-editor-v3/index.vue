@@ -1,7 +1,9 @@
 <template>
   <div class="pe3">
     <!-- 未建页：固定模板选择（不允许空白页） -->
-    <div v-if="!page" class="pe3__picker">
+    <div v-if="loadingExisting" class="pe3__picker"><p class="pe3__hint">正在加载页面草稿…</p></div>
+
+    <div v-if="!page && !loadingExisting" class="pe3__picker">
       <h2>新建低代码页面</h2>
       <p class="pe3__hint">必须从版本化模板实例化；模板快照复制后不会随模板演进隐式改变。</p>
       <div class="pe3__templates">
@@ -19,17 +21,24 @@
       </div>
     </div>
 
-    <div v-else class="pe3__workspace">
+    <div v-else-if="page" class="pe3__workspace">
       <header class="pe3__toolbar">
-        <label>页面标识 <input v-model="pageKeyDraft" class="pe3__input" data-test="page-key" @change="onPageKeyChange" /></label>
+        <label>页面标识
+          <select v-model="pageKeyDraft" class="pe3__input" data-test="page-key" @change="onPageKeyChange">
+            <option v-for="registration in pageRoutes" :key="registration.pageKey" :value="registration.pageKey">{{ registration.pageKey }}</option>
+          </select>
+        </label>
         <label>标题 <input v-model="titleDraft" class="pe3__input" data-test="page-title" @change="onTitleChange" /></label>
-        <label>H5 路由 <input v-model="routeH5Draft" class="pe3__input" @change="onRouteH5Change" /></label>
-        <label>小程序路由 <input v-model="routeMpDraft" class="pe3__input" @change="onRouteMpChange" /></label>
+        <label>H5 路由 <output class="pe3__route" data-test="route-h5">{{ selectedPageRoute?.h5 ?? '未注册' }}</output></label>
+        <label>小程序路由 <output class="pe3__route" data-test="route-mini-program">{{ selectedPageRoute?.miniProgram ?? '未注册' }}</output></label>
         <span class="pe3__spacer" />
         <span class="pe3__meta">{{ byteSize }} / 262144 字节<em v-if="dirty" class="pe3__dirty">未保存</em></span>
         <button :disabled="!canUndo" @click="undo">撤销</button>
         <button :disabled="!canRedo" @click="redo">重做</button>
-        <button class="pe3__primary" data-test="save-draft" :disabled="saving" @click="saveDraft">保存草稿</button>
+        <button data-test="save-draft" :disabled="saving || !selectedPageRoute" @click="saveDraft">仅保存草稿</button>
+        <label class="pe3__preview-theme">预览主题 <select v-model="previewTheme" data-test="preview-theme"><option value="light">浅色</option><option value="dark">深色</option></select></label>
+        <button data-test="open-h5-preview" @click="openH5Preview">打开 H5 预览</button>
+        <button class="pe3__primary" data-test="save-publish" :disabled="saving || !selectedPageRoute" @click="saveAndPublish">保存并发布</button>
       </header>
 
       <div class="pe3__columns">
@@ -154,15 +163,21 @@
  * 固定模板新建 → 页面树/组件面板/属性面板/校验面板 → 撤销重做 → 草稿保存（复用 PageDraft API）。
  * 组件面板与属性面板完全由组件注册表派生；本文件刻意不写协议外的硬编码表单。
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { LOWCODE_TEMPLATES } from '../../../../../../packages/api-contract/src/lowcode/templates'
+import { LOWCODE_PAGE_ROUTES, findPageRoute } from '../../../../../../packages/api-contract/src/lowcode/route-registry'
 import { resolveComponent } from '../../../../../../packages/api-contract/src/lowcode/component-registry'
 import { componentPanelGroups, propFieldDescriptors, styleFieldKeys } from './panel'
 import { useLowcodeDocument } from './composables/useLowcodeDocument'
-import { createPageDraft } from '../../api/admin'
+import { appendPageDraft, createPageDraft, getPageDraft, releasePage } from '../../api/admin'
+import { createLowcodePreviewChannel } from '../../../../../../packages/api-contract/src/lowcode/preview-channel-v3'
+import { createLowcodePreviewPublisher } from './preview-sync'
 
+const route = useRoute()
 const templates = LOWCODE_TEMPLATES
+const pageRoutes = LOWCODE_PAGE_ROUTES
 const panelGroups = componentPanelGroups()
 
 const editor = useLowcodeDocument()
@@ -177,6 +192,22 @@ const titleDraft = ref('')
 const routeH5Draft = ref('')
 const routeMpDraft = ref('')
 const saving = ref(false)
+const loadingExisting = ref(false)
+const serverPageId = ref<string | null>(null)
+const serverVersion = ref<number | null>(null)
+const serverRevision = ref<number | null>(null)
+const previewTheme = ref<'light' | 'dark'>('light')
+const selectedPageRoute = computed(() => findPageRoute(pageKeyDraft.value))
+const previewWindow = ref<Window | null>(null)
+const previewSourceId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+  ? `editor-${crypto.randomUUID()}`
+  : `editor-${Math.random().toString(36).slice(2)}`
+const previewChannel = typeof window !== 'undefined' ? createLowcodePreviewChannel() : null
+const previewPublisher = createLowcodePreviewPublisher({
+  channel: previewChannel,
+  getWindow: () => previewWindow.value,
+  sourceId: previewSourceId,
+})
 
 function syncMetaDrafts(): void {
   pageKeyDraft.value = page.value?.pageKey ?? ''
@@ -186,21 +217,35 @@ function syncMetaDrafts(): void {
 }
 
 function onPickTemplate(templateKey: string): void {
+  serverPageId.value = null
+  serverVersion.value = null
+  serverRevision.value = null
   editor.instantiateFromTemplate(templateKey)
   syncMetaDrafts()
 }
 
 function onPageKeyChange(): void {
-  editor.updatePageKey(pageKeyDraft.value.trim())
-  pageKeyDraft.value = page.value?.pageKey ?? pageKeyDraft.value
+  const registration = findPageRoute(pageKeyDraft.value)
+  if (!registration) {
+    syncMetaDrafts()
+    ElMessage.error('页面标识不在服务端路由注册表中，无法保存')
+    return
+  }
+  editor.updatePageKey(registration.pageKey)
+  editor.updatePageMeta({
+    routeH5: registration.h5 ?? '',
+    routeMiniProgram: registration.miniProgram ?? '',
+  })
+  syncMetaDrafts()
 }
 function onTitleChange(): void {
   editor.updatePageMeta({ title: titleDraft.value })
 }
-function onRouteH5Change(): void {
+// 路由草稿回调：模板绑定在区块抽屉改造中暂缺，恢复绑定时去掉 _ 前缀即可（lint 放行有意未用）。
+function _onRouteH5Change(): void {
   editor.updatePageMeta({ routeH5: routeH5Draft.value })
 }
-function onRouteMpChange(): void {
+function _onRouteMpChange(): void {
   editor.updatePageMeta({ routeMiniProgram: routeMpDraft.value })
 }
 
@@ -258,28 +303,128 @@ function setStyle(key: string, value: unknown): void {
   if (selectedNodeId.value) editor.updateNodeStyle(selectedNodeId.value, key, value)
 }
 
-async function saveDraft(): Promise<void> {
-  if (!page.value || saving.value) return
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+
+function postPreviewState(): void {
+  if (!page.value) return
+  previewPublisher.publish(page.value, previewTheme.value, {
+    pageBackground: previewTheme.value === 'dark' ? '#09090b' : '#f5f6fa',
+    fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  })
+}
+
+function schedulePreviewBroadcast(): void {
+  if (previewTimer) clearTimeout(previewTimer)
+  previewTimer = setTimeout(postPreviewState, 50)
+}
+
+function openH5Preview(): void {
+  if (typeof window === 'undefined') return
+  const path = '/editor-preview-v3'
+  const joiner = path.includes('?') ? '&' : '?'
+  previewWindow.value = window.open(`${path}${joiner}sourceId=${encodeURIComponent(previewSourceId)}`, 'feige-lowcode-v3-preview', 'popup,width=430,height=860,resizable=yes,scrollbars=yes')
+  postPreviewState()
+  window.setTimeout(postPreviewState, 250)
+  window.setTimeout(postPreviewState, 800)
+}
+
+async function persistDraft(): Promise<{ pageId: string; revision: number; version: number }> {
+  if (!page.value || saving.value) throw new Error('page is not ready')
+  if (!selectedPageRoute.value) {
+    ElMessage.error('页面标识未注册，不能保存')
+    throw new Error('page route is not registered')
+  }
   const reportNow = report.value
   if (reportNow.errors.length > 0) {
     ElMessage.error(`存在 ${reportNow.errors.length} 个校验错误，保存被阻断；请先处理校验面板`)
-    return
+    throw new Error('schema validation failed')
   }
   saving.value = true
   try {
-    const draft = await createPageDraft({
-      slug: page.value.pageKey,
-      name: page.value.pageMeta.title,
-      schema: editor.toJson(),
-    })
-    ElMessage.success(`草稿已保存（revision ${draft.revision}）；发布请到「页面发布(V2)」提交审核`)
+    const schema = editor.toJson()
+    const draft = serverPageId.value
+      ? await appendPageDraft(serverPageId.value, {
+        schema,
+        expectedVersion: serverVersion.value ?? 0,
+      })
+      : await createPageDraft({
+        slug: page.value.pageKey,
+        name: page.value.pageMeta.title,
+        schema,
+      })
+    serverPageId.value = draft.pageId
+    serverVersion.value = draft.version ?? draft.revision
+    serverRevision.value = draft.revision
     dirty.value = false
+    return { pageId: draft.pageId, revision: draft.revision, version: draft.version ?? draft.revision }
   } catch (error) {
-    const status = (error as { status?: number }).status
-    if (status === 409) ElMessage.error('页面标识已存在（409）：请更换页面标识或走追加草稿')
-    else ElMessage.error('草稿保存失败，请稍后重试')
+    const errorRecord = error && typeof error === 'object' ? error as { httpStatus?: unknown; status?: unknown } : {}
+    const status = typeof errorRecord.httpStatus === 'number'
+      ? errorRecord.httpStatus
+      : typeof errorRecord.status === 'number' ? errorRecord.status : undefined
+    if (status === 409) ElMessage.error('草稿版本冲突（409）：请重新加载最新草稿后再保存，本地修改仍保留')
+    else if (!(error instanceof Error && (error.message === 'schema validation failed' || error.message === 'page route is not registered'))) ElMessage.error('草稿保存失败，请稍后重试')
+    throw error
+  } finally {
+    saving.value = false
   }
 }
+
+async function saveDraft(): Promise<void> {
+  if (!page.value || saving.value) return
+  try {
+    const draft = await persistDraft()
+    ElMessage.success(`草稿已保存（revision ${draft.revision}）；发布请使用“保存并发布”或页面发布(V2)`)
+  } catch {
+    // persistDraft 已展示错误；保留本地修改供用户修复或重试。
+  }
+}
+
+async function saveAndPublish(): Promise<void> {
+  if (!page.value || saving.value) return
+  try {
+    const draft = await persistDraft()
+    const receipt = await releasePage({
+      pageId: draft.pageId,
+      action: 'PUBLISH',
+      targetVersion: draft.revision,
+      expectedVersion: draft.version,
+    })
+    ElMessage.success(`发布已受理（revision ${receipt.revision}，状态 ${receipt.state}）；运行时将按发布事件切换`)
+  } catch {
+    // 草稿可能已经保存成功；发布失败时保留草稿，避免用户误以为内容丢失。
+  }
+}
+async function loadExistingDraft(pageId: string): Promise<void> {
+  loadingExisting.value = true
+  try {
+    const draft = await getPageDraft(pageId)
+    if (!draft.schema) throw new Error('草稿响应缺少 schema')
+    const loaded = editor.loadFromJson(draft.schema)
+    if (!loaded.ok) throw new Error(loaded.message)
+    serverPageId.value = draft.pageId
+    serverVersion.value = draft.version ?? draft.revision
+    serverRevision.value = draft.revision
+    syncMetaDrafts()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '页面草稿加载失败')
+  } finally {
+    loadingExisting.value = false
+  }
+}
+
+watch([page, previewTheme], schedulePreviewBroadcast, { deep: true, immediate: true })
+
+onMounted(() => {
+  const pageId = typeof route.query.pageId === 'string' ? route.query.pageId.trim() : ''
+  if (pageId) void loadExistingDraft(pageId)
+})
+
+onBeforeUnmount(() => {
+  if (previewTimer) clearTimeout(previewTimer)
+  previewWindow.value = null
+  previewChannel?.close()
+})
 </script>
 
 <style>
@@ -292,9 +437,12 @@ async function saveDraft(): Promise<void> {
 .pe3__toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .pe3__toolbar label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .pe3__input { width: 140px; padding: 4px 8px; border: 1px solid #dcdfe6; border-radius: 4px; }
+.pe3__route { min-width: 140px; padding: 4px 8px; color: #606266; background: #f5f7fa; border: 1px solid #dcdfe6; border-radius: 4px; }
 .pe3__spacer { flex: 1; }
 .pe3__meta { font-size: 12px; color: #606266; }
 .pe3__dirty { color: #e6a23c; margin-left: 6px; font-style: normal; }
+.pe3__preview-theme { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #606266; }
+.pe3__preview-theme select { padding: 4px 6px; border: 1px solid #dcdfe6; border-radius: 4px; }
 .pe3__primary { background: #1677ff; color: #fff; border: none; border-radius: 4px; padding: 6px 16px; cursor: pointer; }
 .pe3__columns { display: grid; grid-template-columns: 280px 240px 1fr; gap: 12px; align-items: start; }
 .pe3__tree, .pe3__panel, .pe3__props { border: 1px solid #ebeef5; border-radius: 8px; padding: 12px; background: #fff; }

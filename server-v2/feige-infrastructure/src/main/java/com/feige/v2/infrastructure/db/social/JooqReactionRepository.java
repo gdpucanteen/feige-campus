@@ -318,6 +318,62 @@ public final class JooqReactionRepository implements ReactionRepository {
                 reaction -> reaction.createdAt().toEpochMilli() * 1000 + ":" + reaction.targetId().value());
     }
 
+    @Override
+    public CursorPage<Reaction> pageOfTarget(PublicId targetId, ReactionTargetType targetType, ReactionKind kind,
+                                             String cursor, int limit) {
+        Objects.requireNonNull(targetId, "targetId");
+        Objects.requireNonNull(targetType, "targetType");
+        Condition predicate = TARGET_ID.eq(bytes(targetId))
+                .and(TARGET_TYPE.eq(targetType.name()))
+                .and(REVOKED_AT.isNull());
+        if (kind != null) {
+            predicate = predicate.and(KIND.eq(kind.name()));
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            // 复合 keyset：流按 (created_at, account_id, kind) 倒序——同一行 (actor,target,kind) 唯一，
+            // 三元组做键序可严格去重续传。游标格式 epochMicros:actorId:kind，对客户端不透明。
+            String[] parts = cursor.split(":", 3);
+            if (parts.length != 3) {
+                throw ErrorCode.VALIDATION_FAILED.of("表态明细游标格式非法（应为 epochMicros:actorId:kind）");
+            }
+            final java.time.Instant tailCreatedAt;
+            try {
+                long micros = Long.parseLong(parts[0]);
+                tailCreatedAt = java.time.Instant.ofEpochSecond(micros / 1_000_000L, micros % 1_000_000L * 1_000L);
+            } catch (NumberFormatException ex) {
+                throw ErrorCode.VALIDATION_FAILED.of("表态明细游标的时间不是合法微秒时间戳");
+            }
+            final PublicId tailActor;
+            try {
+                tailActor = PublicId.parse(parts[1]);
+            } catch (RuntimeException ex) {
+                throw ErrorCode.VALIDATION_FAILED.of("表态明细游标的操作者标识非法");
+            }
+            final ReactionKind tailKind;
+            try {
+                tailKind = ReactionKind.valueOf(parts[2]);
+            } catch (IllegalArgumentException ex) {
+                throw ErrorCode.VALIDATION_FAILED.of("表态明细游标的档位非法");
+            }
+            Field<LocalDateTime> createdAtField = CREATED_AT;
+            Field<byte[]> actorField = ACCOUNT_ID;
+            Field<String> kindField = KIND;
+            predicate = predicate.and(createdAtField.lt(utc(tailCreatedAt))
+                    .or(createdAtField.eq(utc(tailCreatedAt)).and(actorField.lt(UuidBytes.toBytes(tailActor.uuid()))))
+                    .or(createdAtField.eq(utc(tailCreatedAt)).and(actorField.eq(UuidBytes.toBytes(tailActor.uuid())))
+                            .and(kindField.lt(tailKind.name()))));
+        }
+        int bounded = Math.max(1, limit);
+        List<Reaction> fetched = dsl.select(FOLDER_COLUMNS).from(REACTION)
+                .where(predicate)
+                .orderBy(CREATED_AT.desc(), ACCOUNT_ID.desc(), KIND.desc())
+                .limit(bounded + 1)
+                .fetch(row -> map(row, null));
+        return SocialValues.pageOf(fetched, bounded,
+                reaction -> reaction.createdAt().toEpochMilli() * 1000 + ":"
+                        + reaction.actorId().value() + ":" + reaction.kind().name());
+    }
+
     /** 折叠页投影：不含相关子查询列，folderId 由调用处以被分页的文件夹补齐。 */
     private static final Field<?>[] FOLDER_COLUMNS = {TENANT_ID, ACCOUNT_ID, TARGET_TYPE, TARGET_ID, KIND,
             IDEMPOTENCY_KEY, CREATED_AT, REVOKED_AT};

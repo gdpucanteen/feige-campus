@@ -18,10 +18,12 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -78,6 +80,40 @@ public class V2ReactionController {
         reactions.cancelById(ctx, requireId(id));
     }
 
+    /**
+     * 互动明细（契约 {@code listReactionActors}）：目标作者查看"谁赞过"。
+     *
+     * <p>授权裁决（作者可见、403/404 分口、租户一致）在服务内；本出口只投影。
+     * {@code kind} 缺席 = 不分档全量；handle 是身份快照当时值，注销为 null（客户端渲染"已注销"）。
+     * GET 不要求幂等头，读取用现造键（与通知列表同口径）。
+     */
+    @GetMapping("/reactions/{targetType}/{targetId}/actors")
+    public ReactionActorPage listReactionActors(@PathVariable TargetType targetType,
+                                                @PathVariable String targetId,
+                                                @RequestParam(required = false) Kind kind,
+                                                @RequestParam(required = false) String cursor,
+                                                @RequestParam(defaultValue = "20") int limit,
+                                                HttpServletRequest request) {
+        SocialCommandContext ctx = readContext(request);
+        int bounded = Math.max(1, Math.min(limit, 100));
+        var page = reactions.pageOfActors(ctx, targetType.toDomain(), requireId(targetId),
+                kind == null ? null : kind.toDomain(), cursor, bounded);
+        return new ReactionActorPage(page.items().stream().map(V2ReactionController::toActorWire).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    private static ReactionActor toActorWire(ReactionApplicationService.ReactionActorView view) {
+        return new ReactionActor(view.actorId().value(), view.kind().name(), view.handle(), view.createdAt());
+    }
+
+    /** 契约 {@code ReactionActor}：操作者 + 档位 + 展示名（注销/缺失为 null）+ 时刻。 */
+    public record ReactionActor(String actorId, String kind, String handle, Instant createdAt) {
+    }
+
+    /** 契约 {@code ReactionActorPage}：游标分页三元组。 */
+    public record ReactionActorPage(java.util.List<ReactionActor> items, String nextCursor, boolean hasMore) {
+    }
+
     // ------------------------------------------------------------------ 契约形状
 
     /** 契约 {@code ReactionCreateRequest}：三个字段全部必填，未声明字段被 fail-on-unknown-properties 拒收。 */
@@ -119,6 +155,19 @@ public class V2ReactionController {
         StudentVerificationApplicationService.VerificationSnapshot snapshot =
                 profiles.snapshotFor(actor.actorId(), actor.tenantId());
         return new SocialCommandContext(actor, snapshot.status(), snapshot.verificationSchoolId(), key,
+                snapshot.policyVersion(), TraceIdFilter.of(request));
+    }
+
+    /** GET 读上下文：幂等键缺失时现造（读路径无写事实，与通知列表同口径）。 */
+    private SocialCommandContext readContext(HttpServletRequest request) {
+        IdempotencyKey key = V2Requests.idempotencyKey(request);
+        IdempotencyKey effective = key == null
+                ? IdempotencyKey.of(com.feige.v2.kernel.id.PublicId.random().value())
+                : key;
+        ActiveTenant actor = V2Requests.tenant(request);
+        StudentVerificationApplicationService.VerificationSnapshot snapshot =
+                profiles.snapshotFor(actor.actorId(), actor.tenantId());
+        return new SocialCommandContext(actor, snapshot.status(), snapshot.verificationSchoolId(), effective,
                 snapshot.policyVersion(), TraceIdFilter.of(request));
     }
 

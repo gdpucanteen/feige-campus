@@ -35,6 +35,7 @@ export const CONTENT_PATHS = {
   searchContents: '/api/v2/search/contents',
   reactions: '/api/v2/reactions',
   reaction: (id: string) => `/api/v2/reactions/${seg(id)}`,
+  reactionActors: (targetType: string, targetId: string) => `/api/v2/reactions/${targetType}/${seg(targetId)}/actors`,
   favoriteFolders: '/api/v2/favorites/folders',
   favoriteFolder: (id: string) => `/api/v2/favorites/folders/${seg(id)}`,
   favoriteItems: (id: string) => `/api/v2/favorites/folders/${seg(id)}/items`,
@@ -227,6 +228,27 @@ export function markNotificationRead(notificationId: string, options?: RequestOp
 /** 全部通知标记已读：返回本次实际置读条数（幂等，无未读为 0）。 */
 export function markAllNotificationsRead(options?: RequestOptions): Promise<Schemas['NotificationReadAllReceipt']> {
   return apiClient.put<Schemas['NotificationReadAllReceipt']>(CONTENT_PATHS.notificationReadAll, undefined, options)
+}
+
+// ---------- 互动明细（作者可见"谁表态过"） ----------
+
+export type ReactionActor = Schemas['ReactionActor']
+
+/**
+ * 目标的表态人游标分页：仅作者可读（非作者 403），撤回即刻出流。
+ * kind 缺省 = 不分档全量；handle 为注销/缺失时的 null，页面按"已注销"渲染。
+ */
+export function listReactionActors(
+  targetType: 'CONTENT' | 'COMMENT',
+  targetId: string,
+  query: { kind?: string; cursor?: string; limit?: number } = {},
+  options?: RequestOptions,
+): Promise<Schemas['ReactionActorPage']> {
+  return apiClient.page<ReactionActor>(
+    CONTENT_PATHS.reactionActors(targetType, targetId),
+    query as QueryParams,
+    options,
+  )
 }
 
 // ---------- 通知退订偏好（论坛 B9） ----------
