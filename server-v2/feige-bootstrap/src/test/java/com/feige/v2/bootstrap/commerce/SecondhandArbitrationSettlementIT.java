@@ -469,6 +469,13 @@ class SecondhandArbitrationSettlementIT {
                 bytes(id), TENANT, "it-" + id.value().substring(0, 12), bytes(PublicId.random()), bytes(buyer),
                 bytes(seller), cents, cents, bytes(buyerWallet), bytes(escrowAccount),
                 utc(now), utc(now), utc(now));
+        // V50 起，结算按订单创建时冻结的费用快照放款（TradeApplicationService#settleEscrow）。
+        // 裸 SQL 播种绕过了 place() 的 freezeFees——这里补齐零费率快照：买家付 cents、
+        // 卖家收 cents，与钱包余额断言一致。
+        jdbc.update("INSERT INTO secondhand_fee_snapshot (tenant_id, order_id, item_minor, buyer_fee_minor,"
+                + " seller_fee_minor, buyer_total_minor, seller_net_minor, platform_revenue_minor,"
+                + " currency, created_at) VALUES (?, ?, ?, 0, 0, ?, ?, 0, 'CNY', ?)",
+                TENANT, bytes(id), cents, cents, cents, utc(now));
         return id;
     }
 
