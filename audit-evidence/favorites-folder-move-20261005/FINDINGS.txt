@@ -1,0 +1,53 @@
+收藏夹换夹孤儿条目 —— 真库实测结论（2026-10-05，feige-social / feige-infrastructure）
+
+1. 缺陷（实测，非推断）
+  同一目标先后收藏到 A、B 两个夹 ⇒ `favorite_item` 留 **2 行**，而 `content_reaction` 只有 **1 条** FAVORITE 事实
+  （`uk_reaction (account_id,target_type,target_id,kind)` 不含 folder_id，见 V1__v2_baseline.sql）。
+  取消收藏（唯一入口 `DELETE /api/v2/reactions/{id}` → `cancelById` → `revoke`）只删 **1 行** ⇒ **残留 1 行孤儿条目**；
+  再点一次取消返回 false（事实已撤销，`findByTargetAndActor` 取不到 active 行），**这行再也删不掉**。
+  `existsInFolder(残留夹)` = false —— 成员资格查询 join 生效事实，不认这行。
+
+2. 我先前静态推断错了一处方位，实测纠正
+  静态读时假设"事实的 folder_id 仍是旧夹 A ⇒ 删 A 留 B"。真库读数相反：**回读到的 folderId 是 B**（子查询命中 B），
+  于是删的是 B、**孤儿落在 A**。成因是这条字段根本不是列，而是相关子查询：
+    JooqReactionRepository.FOLDER_ID =
+      (select i.folder_id from favorite_item i join favorite_folder f on f.id = i.folder_id and f.account_id = {0}
+        where i.content_id = {1} limit 1)
+  ⇒ **`limit 1` 无 `order by` ⇒ 归属不确定**：同一份数据两次读可能归到不同夹，取消收藏删哪一行也随之不定。
+  这条"不确定性"比"残留"本身更危险：它让修法不能只盯着"删干净"。
+
+3. 由读数直接导出的用户可见症状（标注：导出，非直接实测）
+  `JooqFavoriteFolderRepository` 注释写明 item_count 无列、由 favorite_item 实时 COUNT
+  ⇒ 残留行使 A 夹 **计数显示 1 条**，而 `existsInFolder`=false、条目流按生效事实 join ⇒ **点进去看不到**。
+  要实测这一条，需在服务层（FolderView）跑同序列，探针没走到那一层。
+
+4. 修法候选（都要连带回归 P1-N4 三轮修过的补登记路径：JooqReactionRepository:119-122、137-139）
+  A) 移动语义（无迁移，与现有不变量一致）：`reactivateOrReplay` 里若已有生效事实且其条目行不在请求夹，
+     先 `deleteFrom favorite_item where content_id/target_type = 本目标 and folder_id <> 请求夹`，再登记请求夹；
+     并把 `FOLDER_ID` 子查询补 `order by i.created_at desc`（或直接改成按 folder_id 精确定位），消除不确定归属。
+     代价：`favoriteItemInTx` 返回给客户端的 `folderId` 与事实一致，"同一内容只属于一个夹"要在契约文案里写明。
+  B) 多夹并存（要迁移）：`uk_reaction` 加 folder_id ⇒ 一个目标可在多夹，取消收藏按 (事实行) 精确删；
+     代价：迁移 + `tally`/`publicCountable` 口径、`existsInFolder`、`pageOfFolder` 的 join 条件全部要跟着改，
+     且 FAVORITE 不再是"一目标一事实"，通知扇出与计数语义要重判。
+  推荐 A（改动面小、和现有 DB 不变量同向），但 **A 还是 B 是产品语义决定，要业主拍**。
+
+5. 可提交判据（修法卡直接拿来用；探针蓝本已在实测中跑通并删除）
+  @Tag("integration") + V2TestSchemas.mysql()/migrate + new JooqReactionRepository(DSL.using(ds, MYSQL))
+  序列：insertFolder(A)、insertFolder(B) → insertIfNew(FAVORITE,folder=A) → insertIfNew(...,folder=B)
+  断言（修好后应为真）：
+    favorite_item 行数 == 1 且落在 B；
+    事实回读 folderId == B（且重复读 20 次同值 ⇒ 钉住"归属确定"）；
+    revoke 后行数 == 0；
+    existsInFolder(B) 在 revoke 后为 false。
+  跑法：mvn -B -ntp -o -Pintegration -pl feige-bootstrap -am test -Dtest=<新IT> -Dsurefire.failIfNoSpecifiedTests=false
+  ⚠ 判据必须带"能看见旧行为"的正对照：同一序列在**改前 blob** 上跑必须红（本轮已经这么证过一次）。
+
+6. 顺带纠正一条我自己写错的旧结论（同一条链上查出来的）
+  "取消收藏拿 FavoriteItem id 去调 DELETE /reactions/{id} 是打错端点" —— **错**。
+  `FavoriteItemView` 第一位放的就是 `reaction.reactionId()`（FavoriteApplicationService:151/205），
+  `favorite_item` 表没有 id 列，`cancelById` 不按 kind 过滤，`revoke` 成对调 `unregisterFavoriteItem`。
+  契约不给 `/favorites/folders/{id}/items` 开 DELETE 是设计如此。
+
+7. 本轮没做（不得当成已验证）
+  没改任何生产代码；没跑全量 mvn 测试；feige-web 主树当前编译不过（并行流未提交 WIP 缺 `RequestParam` import），
+  所以探针是在泳道树 feige-campus-threads-ui 上跑的，主树 server-v2 未被本次改动（只加删过一个临时测试文件）。
