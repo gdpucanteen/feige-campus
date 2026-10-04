@@ -1,0 +1,77 @@
+# 社区面按 Threads 规格改造 —— 规划（2026-10-04）
+
+规格底稿：`threads-ui-spec-20261004.md`（同目录，浏览器实测）。
+**这份规划的第一条结论不是"怎么改"，而是：你说的"接上可视化前端编辑器"，现在这个编辑器接不上社区面。**
+
+## 0. 一句话现状
+
+lowcode 平台今天是一台**静态块渲染器**：30 个节点类型、**节点是扁平列表（没有 children/slots）**，
+`container/stack/row/grid/card` 只渲染占位文字（"纵向堆叠"/"N 列网格"/"卡片"`LowcodeNode.vue:49-56`），
+数据源只有 4 个白名单（`data-source-registry.ts:77-128`：活动列表/活动详情/商品摘要/商品列表，**没有内容/帖子/板块/通知/主页**），
+异步翻页是死代码（fetcher 支持 cursor，但 `use-lowcode-page.ts:139-142` 从不传、也不返回 loadMore；`load-more` 是个静态文案），
+`data-list` 的卡片体被硬编码成 `title|description|status` 且不派发任何事件（`LowcodeDataList.vue:9-11`），
+动作只有 8 种且全是导航/展示类（`navigate, login-gate, open-modal, copy-text, call-phone, share, track-event, native-business-action`，
+**没有任何写操作**），30 个类型里**没有一个是输入控件**；`visibleWhen` 在契约里声明、入库时被置 null、渲染器一次都没读。
+编辑器侧更直接：`useLowcodeDocument.ts` 只暴露节点增删/改 props/改 style/改 pageMeta，
+**actions 与 dataBindings 在编辑器里根本不能创作**，只存在于 3 个手写模板里。可编辑的 pageKey 只有 `home / activity-detail / product-detail`。
+
+既有文档也早判过同一件事：`docs/lowcode-platform-batch-a-migration-2026-10-02.md:24-46` 把
+**ZoneHost（原生页内嵌一个 lowcode 区块）**列为不存在的缺口 G-A1，`docs/page-inventory-2026-09-30.md:20-31`
+把 feed / dm-list / profile / chat 标为"不可迁移到低代码"（瀑布流、点赞、切 Tab 明确要留在原生）。
+
+⇒ 所以"改的时候接上可视化编辑器"必须先选一条路，不能默认它接得上。
+
+## 1. 三条路线
+
+| | 做什么 | 代价 | 交付后能配什么 |
+|---|---|---|---|
+| **A. 分层（建议）** | 社区面保持原生 Vue；编辑器只负责**运营可配的那几块**：首页/板块头图、活动位、话题榜、推荐关注卡、发布引导卡 | 小；只需补 ZoneHost 最小版（原生页里插一个 region 宿主） | 运营能改流中插入卡与入口，动不了卡片本体 |
+| **B. 卡片可配** | 在 A 之上，给 `data-list` 加**逐条数据绑定 + 逐条事件上下文**，把 feed 卡片的字段/按钮组合变成可配 | 中；要改契约（node 增加 slot/repeat 语义）、渲染器、编辑器面板 | 运营能改卡片显示哪些字段与哪几个动作 |
+| **C. 全量可视化驱动** | 社区面整体搬进 lowcode | 大；需要嵌套节点或真卡片槽、输入类节点（正文/回复/搜索框）、异步分页驱动、**变更类动作**、编辑器里能创作 actions+dataBindings、新增 content/community datasource | 全可配，但等于重做一遍渲染平台 |
+
+**路线 A 是本仓既有文档已经同意的口径**（编辑器当运营载体，不当论坛基座）；
+C 的工作量按当前 30 节点 + 无输入 + 无翻页 + 无写动作的起点看，是**整个批次里最贵的一项**，
+而它换来的可配性对论坛类页面收益有限（论坛卡的时序、@、投票、引用是结构性的，不是运营参数）。
+
+## 2. 前置阻塞（不做这条，后面全不可验证）
+
+提交链不自足：`d7f96837` 上已提交的页面 import 了从未 `git add` 的
+`FeigeErrorPhase.vue / FeigeActionSheet.vue / FeigeEmojiPicker.vue / shared/icons.scss / index.utils.ts`，
+以及 `page-utils` 的 `describePageError`/`PageErrorKind`、`trade.ts` 的 `rateSecondhandOrder` 等
+（`git check-ignore` 对这些路径无匹配 ⇒ 是没 add，不是被忽略）。
+**b4630393 / 9ddbf8d2 / 94c25a45 / d7f96837 这几笔独立拉出来必然构建失败。**
+改造前必须由并行流把它们补落链（或明确由我补一笔 `chore(mini): 补齐被 import 但未 add 的共享件`）。
+
+## 3. 任务卡（按可独立提交切，顺序即依赖顺序）
+
+| 卡 | 内容 | 落点 | 后端事实 / 缺口 |
+|---|---|---|---|
+| **T0** | 修链（§2） | `src/v2/pages/shared/*`, `shared/icons.scss`, `services/api/*` | 无 API 变更 |
+| **T1** | feed 卡片对齐规格：时间戳改**链接语义**（点时间进详情）、操作行第四键（转发已做 `db3bc31b`）、**多图等高横向胶片条**（现在我们是 1/2/4 宫格 + `+N` 蒙层，规格是等高 280 + 左右滑 + 无蒙层）、流内插 `推荐关注/推荐话题` 卡 | `pages/feed/index.vue:69-86, 93-99` | 插卡要新端点或前端合成（现无 /suggestions）；先做"前端合成 + 显式标注来源" |
+| **T2** | 详情排序条（已做 `db3bc31b`）+ 楼中楼「查看更多回复」文案对齐 + 回复框三档能力（展开编辑框） | `pages/content-detail/index.vue` | `comments?sort=HOTTEST\|NEWEST` 已有 |
+| **T3** | 发布器改成**块序列**：正文块 / 图片块 / 投票块（默认两选项 + 时长 + 移除，且上投票后收走其他键）/ 长文块（B/I/U/S/高亮）/ 引用块；**话题从工具条挪到作者行行内输入**；离开时"存为草稿？"确认 | `pages/publish/index.vue` | `ContentCreateRequest` 已有 `pollOptions`（≤10）；**长文块/引用块/话题/草稿无字段** ⇒ 话题与草稿要先立契约，否则只做 UI 并显式降级 |
+| **T4** | 帖子选项三组：谁能回复和引用（四档单选）+ 先审后放开关 + 同时分享到 | `pages/publish/index.vue` + 契约 | **契约无字段**，`Visibility` 只有可见范围 ⇒ 必须后端先加 `replyQuoters`/`requireApproval`，前端不得先做假开关 |
+| **T5** | 搜索：输入即联想（话题词 + 用户行带关注钮）→ SERP 三档 热门/最新/用户 → 筛选面板 | `pages/search/index.vue` | `/search/contents` 只收 `q`（`kind/from/to` 是**有意删掉**的，见 b3aa424f）⇒ "最新"档需要后端加 sort 参数；用户联想需要 `/search/users`（现无） |
+| **T6** | 通知分类 chips 6 档 | `pages/notifications/index.vue:22` | `listNotifications` 已支持 `category` ⇒ **纯前端可闭环**，性价比最高 |
+| **T7** | 主页 4 分段（串文/回复/影音/转发）+ 空账号任务清单 + 门槛式引导 | `pages/profile/index.vue`, `pages/user-profile/index.vue` | `/users/{id}/contents` 只有 cursor/limit ⇒ 回复/影音/转发三档要后端加分流参数；任务清单需要关注数/帖子数读数（已有） |
+| **T8** | 帖子 `···` 菜单 9 项按本仓语义收敛（收藏/不看/举报/复制已有一部分） | `pages/feed/index.vue:173-209` | `favorites` 有已知缺陷：`favorites/index.vue:275` 拿 FavoriteItem id 当 reaction id 调 `DELETE /reactions/{id}`，且契约**没有删条目路由** ⇒ 先立项修 |
+| **T9** | 私信按规格收：收件箱/陌生消息两档 + 新消息=推荐人列表 + **"把串直接发给人"** | `pages/dm-list`, `pages/chat` | 已有 `/dm/conversations`、`/dm/messages`、`recall`、`read`；**陌生消息(requests) 无对应端点** |
+| **T10** | 编辑器接入（路线 A/B/C 任选其一） | `apps/admin/src/v2/views/page-editor-v3`、`src/v2/lowcode/*`、契约 | 见 §1 代价表 |
+
+**T4/T5/T7/T9 的接口缺口是硬的**：按本仓 AGENTS.md「未配置的外部能力必须显式降级或拒绝，不能伪装成功」，
+这几张卡在契约补齐前只能做到"能看不能发"+ 明示降级文案，不能摆一个假开关。
+
+## 4. 每张卡的验证判据（沿用本轮已跑通的这套）
+
+先写红测（新用例必须先红）→ 实现 → 页面 spec 全绿 → 全量 `vitest`（存量红必须在回退到母本后红点逐字相同才算存量）→
+`vue-tsc` 只看本次文件 0 error → `eslint` → `taro build --type weapp` **Compiled successfully** →
+**产物回看**：`v-for` 节点的 class/中文落在页面 JS 的转义形态、`CONTENT_PATHS` 在 `common.js`，
+探针要带一条"不存在的类名必须判假"的阳性对照（本轮 `ui-lookback.mjs`，14/14）。
+微信真机与 H5 需另行验证；`@tarojs/taro-h5` 的 `showModal` 没有 `editable`（实测 `modal.js` 0 处 input/textarea），
+凡依赖可编辑弹窗的能力在 H5 必须显式不提供（本轮转发的引用档就是这么处理的）。
+
+## 5. 明确不做
+
+- 不逐像素搬 Threads 的外观、图标、文案、素材（备案站侵权风险落在你自己身上）。
+- 不为了"可配"把论坛结构塞进静态块渲染器（路线 C 的成本会在 T10 才暴露，届时再决定）。
+- 不在后端没有字段时摆假开关、假倒计时、假"已发送"。
