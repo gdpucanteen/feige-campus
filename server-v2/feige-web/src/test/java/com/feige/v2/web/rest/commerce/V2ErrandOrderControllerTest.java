@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -73,6 +74,9 @@ class V2ErrandOrderControllerTest {
     private ErrandLocationService locations;
     private ErrandReceiptCodeService receiptCodes;
     private ErrandFulfillmentConfigService fulfillmentConfigs;
+    private com.feige.v2.money.application.PaymentApplicationService payments;
+    private com.feige.v2.money.application.WalletApplicationService wallets;
+    private com.feige.v2.money.application.LedgerApplicationService ledger;
     private MockMvc mvc;
 
     @BeforeEach
@@ -82,9 +86,12 @@ class V2ErrandOrderControllerTest {
         locations = mock(ErrandLocationService.class);
         receiptCodes = mock(ErrandReceiptCodeService.class);
         fulfillmentConfigs = mock(ErrandFulfillmentConfigService.class);
+        payments = mock(com.feige.v2.money.application.PaymentApplicationService.class);
+        wallets = mock(com.feige.v2.money.application.WalletApplicationService.class);
+        ledger = mock(com.feige.v2.money.application.LedgerApplicationService.class);
         mvc = V2CommerceEndpointHarness.mvc(
                 new V2ErrandOrderController(errands, evidence, locations, receiptCodes, fulfillmentConfigs,
-                        authors()),
+                        payments, wallets, ledger, authors()),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -599,6 +606,113 @@ class V2ErrandOrderControllerTest {
                         .contentType("application/json")
                         .content(createBody()))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // ------------------------------------------------------------------ 去支付（发布者支付意图）
+
+    private static final PublicId PAYMENT_ORDER = PublicId.random();
+    private static final PublicId ESCROW_ACCOUNT = PublicId.random();
+    private static final PublicId WALLET_ACCOUNT = PublicId.random();
+
+    /** 支付意图替身：CREATED（契约 PAYING），bizType=ERRAND、bizId=订单号。 */
+    private static com.feige.v2.money.domain.payment.PaymentOrder errandPayingIntent() {
+        return com.feige.v2.money.domain.payment.PaymentOrder.restore(PAYMENT_ORDER,
+                V2CommerceEndpointHarness.TENANT_A, V2CommerceEndpointHarness.STUDENT, WALLET_ACCOUNT,
+                ESCROW_ACCOUNT, "M-2026", com.feige.v2.money.domain.payment.PaymentChannel.WECHAT,
+                Money.ofCnyMinor(2_000L),
+                com.feige.v2.money.domain.payment.PaymentState.CREATED, Money.ZERO_CNY,
+                null, null, "trace-1", V2CommerceEndpointHarness.T0,
+                V2CommerceEndpointHarness.T0.plusSeconds(1_800), null, V2CommerceEndpointHarness.T0, 1L,
+                null, "ERRAND", V2CommerceEndpointHarness.ORDER);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/pay：发布者为 UNPAID 单建支付意图——金额=跑腿费，入账平台担保户，201 回 PaymentOrder")
+    void payCreatesEscrowBoundPaymentIntent() throws Exception {
+        when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(
+                V2CommerceEndpointHarness.errandOrder(ErrandOrderState.UNPAID,
+                        V2CommerceEndpointHarness.STUDENT, null, null));
+        when(payments.merchantIdOf(org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn("M-2026");
+        when(wallets.findWalletAccount(org.mockito.ArgumentMatchers.anyLong(), any()))
+                .thenReturn(java.util.Optional.empty());
+        when(wallets.openWalletAccount(org.mockito.ArgumentMatchers.anyLong(), any(), any()))
+                .thenReturn(com.feige.v2.money.domain.ledger.LedgerAccount.open(WALLET_ACCOUNT,
+                        V2CommerceEndpointHarness.TENANT_A,
+                        com.feige.v2.money.domain.ledger.LedgerAccountType.USER_WALLET,
+                        V2CommerceEndpointHarness.STUDENT, "CNY"));
+        when(ledger.findPlatformAccount(org.mockito.ArgumentMatchers.anyLong(), any(), any()))
+                .thenReturn(java.util.Optional.empty());
+        when(ledger.openAccount(any())).thenReturn(
+                com.feige.v2.money.domain.ledger.LedgerAccount.openPlatformAccount(ESCROW_ACCOUNT,
+                        V2CommerceEndpointHarness.TENANT_A,
+                        com.feige.v2.money.domain.ledger.LedgerAccountType.PLATFORM_ESCROW,
+                        com.feige.v2.money.domain.ledger.AccountNature.LIABILITY, "CNY"));
+        when(payments.createPayment(any())).thenReturn(
+                new com.feige.v2.money.application.PaymentApplicationService.CreatePaymentResult(
+                        PAYMENT_ORDER, com.feige.v2.money.domain.payment.PaymentState.CREATED, false, null));
+        when(payments.findForTenant(org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn(errandPayingIntent());
+
+        mvc.perform(post("/api/v2/errand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(PAYMENT_ORDER.value()))
+                .andExpect(jsonPath("$.bizType").value("ERRAND"))
+                .andExpect(jsonPath("$.bizId").value(V2CommerceEndpointHarness.ORDER.value()))
+                .andExpect(jsonPath("$.amountMinor").value(2_000))
+                .andExpect(jsonPath("$.status").value("PAYING"));
+
+        ArgumentCaptor<com.feige.v2.money.application.PaymentApplicationService.CreatePaymentCommand> command =
+                ArgumentCaptor.forClass(
+                        com.feige.v2.money.application.PaymentApplicationService.CreatePaymentCommand.class);
+        verify(payments).createPayment(command.capture());
+        assertThat(command.getValue().payeeAccountId()).isEqualTo(ESCROW_ACCOUNT);
+        assertThat(command.getValue().amount()).isEqualTo(Money.ofCnyMinor(2_000L));
+        assertThat(command.getValue().bizType()).isEqualTo("ERRAND");
+        assertThat(command.getValue().bizId()).isEqualTo(V2CommerceEndpointHarness.ORDER);
+    }
+
+    @Test
+    @DisplayName("POST /{id}/pay：非发布者 403；已支付/已接单 409（仅 UNPAID 可发起）")
+    void payGuardsPartyAndState() throws Exception {
+        when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(
+                V2CommerceEndpointHarness.errandOrder(ErrandOrderState.UNPAID,
+                        V2CommerceEndpointHarness.COUNTERPARTY, null, null));
+        mvc.perform(post("/api/v2/errand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
+        when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(
+                V2CommerceEndpointHarness.publishedErrand());
+        mvc.perform(post("/api/v2/errand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TRADE_STATE_TRANSITION_DENIED"));
+        verify(payments, never()).createPayment(any());
+    }
+
+    @Test
+    @DisplayName("POST /{id}/pay：渠道未装配 503 fail-closed——探针失败后不开户、不建单、不查支付")
+    void payFailsClosedWhenChannelMissing() throws Exception {
+        when(errands.findForParticipant(anyLong(), any(), any())).thenReturn(
+                V2CommerceEndpointHarness.errandOrder(ErrandOrderState.UNPAID,
+                        V2CommerceEndpointHarness.STUDENT, null, null));
+        when(payments.merchantIdOf(org.mockito.ArgumentMatchers.anyLong(), any()))
+                .thenThrow(ErrorCode.CAPABILITY_NOT_CONFIGURED.of("跑腿支付渠道未装配"));
+
+        mvc.perform(post("/api/v2/errand/orders/{id}/pay", V2CommerceEndpointHarness.ORDER.value())
+                        .header("Authorization", "Bearer student-token")
+                        .header("Idempotency-Key", V2CommerceEndpointHarness.IDEMPOTENCY_KEY))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_CONFIGURED"));
+
+        // merchantIdOf 本身就是 fail-closed 探针：探针失败后不允许任何资金侧写入
+        verify(payments, never()).createPayment(any());
+        verify(payments, never()).findForTenant(org.mockito.ArgumentMatchers.anyLong(), any());
+        verifyNoInteractions(wallets, ledger);
     }
 
     // ------------------------------------------------------------------ 跨路由共性

@@ -1712,6 +1712,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/errand/orders/{id}/pay": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发布者为待支付跑腿单发起支付（建支付意图，不入账）
+         * @description 仅发布者、仅 UNPAID：镜像二手买家支付与钱包充值的支付意图模式创建 payment_order
+         *     （金额 = 跑腿费（服务端权威价），bizType=ERRAND，bizId=订单号，入账账户 = 平台担保户），
+         *     响应是契约 PaymentOrder 视图（status 通常为 PAYING）；钱是否到账由渠道回调与
+         *     PAYMENT_SUCCEEDED 事件链决定，本动作不推进订单状态、绝不伪装成功。
+         *     同一 Idempotency-Key 重放返回首次支付单。支付渠道未装配（该租户未登记商户号）时
+         *     503 CAPABILITY_NOT_CONFIGURED——刻意放在任何写之前：既不开钱包户也不建支付单，
+         *     不留永远等不到渠道的假单。
+         */
+        post: operations["payErrandOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/errand/orders/{id}/accept": {
         parameters: {
             query?: never;
@@ -10101,6 +10133,40 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    payErrandOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 客户端版本（semver）。服务端据此判定是否返回 426 CLIENT_UPGRADE_REQUIRED 触发强更；缺失、空白或解析失败同样返回 426（不是 400）。 */
+                "X-Client-Version": components["parameters"]["ClientVersion"];
+                /** @description 写操作幂等键，作用域 = 操作者 + 业务动作 + 键值；重放返回首次结果，同键不同体返回 409 IDEMPOTENT_KEY_REUSED。客户端重试必须复用同一个 key。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description 订单 ID */
+                orderId: components["parameters"]["OrderIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 支付意图 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOrder"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     acceptErrandOrder: {

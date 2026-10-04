@@ -73,6 +73,14 @@
           <!-- 定位上报连续失败徽标：如实透出，不静默吞掉 -->
           <text v-if="locationReportDegraded(item)" class="v2-errand__error">定位上报异常</text>
 
+          <!-- 发布者：UNPAID 单给"去支付"入口（渠道未装配 503 如实呈现，绝不伪装成功） -->
+          <button
+            v-if="roleFor() === 'PUBLISHER' && item.state === 'UNPAID'"
+            class="v2-errand__primary"
+            :disabled="pendingOrderId !== ''"
+            @tap="handlePay(item)"
+          >{{ pendingOrderId === item.id ? '发起支付中…' : '去支付' }}</button>
+
           <!-- 发布者：未接单前可取消（二次确认；原因按契约枚举固定为发布者取消） -->
           <button
             v-if="roleFor() === 'PUBLISHER' && publisherCanCancel(item)"
@@ -222,6 +230,7 @@ import {
   listErrandOrders,
   listOpenErrandOrders,
   openErrandDispute,
+  payErrandOrder,
   pickupErrandOrder,
   recordErrandContactEvent,
   regenerateErrandReceiptCode,
@@ -1051,6 +1060,31 @@ async function handleCancel(target: ErrandOrder): Promise<void> {
   await runAction(target, () => cancelErrandOrder(target.id, body), '订单已取消', '取消失败，请稍后重试')
 }
 
+/**
+ * 去支付（POST /{id}/pay）：建支付意图后如实回显结果；渠道未装配 503 时提示
+ * "托管支付接入后开放"，绝不伪装支付成功。成功（真实渠道场景）后刷新订单状态。
+ */
+async function handlePay(target: ErrandOrder): Promise<void> {
+  if (pendingOrderId.value) return
+  pendingOrderId.value = target.id
+  try {
+    await payErrandOrder(target.id)
+    setCardFeedback(target.id, true, '支付单已创建，请完成支付')
+    const refreshed = await getErrandOrder(target.id)
+    replaceOrder(refreshed)
+  } catch (cause) {
+    if (cause instanceof V2ApiError && cause.httpStatus === 503) {
+      setCardFeedback(target.id, false, '托管支付渠道尚未接入，接入后即可支付')
+    } else if (cause instanceof V2ApiError && cause.code === 'TRADE_STATE_TRANSITION_DENIED') {
+      setCardFeedback(target.id, false, '订单状态已变化，请刷新后查看最新状态')
+    } else {
+      setCardFeedback(target.id, false, errorTextOf(cause, '发起支付失败，请稍后重试'))
+    }
+  } finally {
+    pendingOrderId.value = ''
+  }
+}
+
 // ---------- 送达凭证（真实上传） ----------
 
 /** 选图后立即走 /media 三步直传，拿真实 mediaId；失败如实反馈，绝不进入手填兜底。 */
@@ -1251,6 +1285,7 @@ defineExpose({
   ensureRiderEligibility,
   goRiderOnboarding,
   handleAccept,
+  handlePay,
   handlePickup,
   handleDeliver,
   handleReceiptCode,

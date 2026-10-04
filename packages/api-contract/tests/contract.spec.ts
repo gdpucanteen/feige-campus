@@ -127,6 +127,8 @@ const ROUTE_TABLE: Record<string, HttpMethod[]> = {
   // 2026-09-29 跑腿 V4 批次：详情（GET {id}）+ location/receipt-code/dispute 三动作；
   // /{id}/complete 已删除（被 /receipt-code 取代）
   '/api/v2/errand/orders/{id}': ['get'],
+  // 2026-10-05 跑腿去支付：+post（发布者为 UNPAID 单建支付意图，503 fail-closed 同二手口径）
+  '/api/v2/errand/orders/{id}/pay': ['post'],
   '/api/v2/errand/orders/{id}/accept': ['post'],
   '/api/v2/errand/orders/{id}/location': ['post'],
   '/api/v2/errand/orders/{id}/pickup': ['post'],
@@ -482,8 +484,9 @@ describe('V2 路由表', () => {
     // 2026-10-02 论坛设置中心（B5）：+3 GET/PUT /admin/forum/settings + GET /forum-settings/client，共 187 条操作。
     // 2026-10-04 通知退订偏好（B9）：+2 GET/PUT /notification-preferences（设置页退订，服务端值域判定），共 189 条操作。
     // 2026-10-04 互动明细读端：+1 GET /reactions/{targetType}/{targetId}/actors（作者可见谁表态过），共 190 条操作。
-    // 2026-10-05 跑腿发单：+1 POST /errand/orders（发布跑腿单，UNPAID 待支付），共 191 条操作。
-    expect(TABLE_OPERATIONS.length).toBe(191)
+    // 2026-10-05 跑腿发单：+1 POST /errand/orders（发布跑腿单，UNPAID 待支付），190 → 191。
+    // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（发布者支付意图），191 → 192
+    expect(TABLE_OPERATIONS.length).toBe(192)
   })
 
   it('每个操作都有全局唯一且小驼峰的 operationId', () => {
@@ -728,8 +731,9 @@ describe('写操作幂等键', () => {
     // 2026-09-30 论坛 Phase 1 第四批：+3（收藏夹 PATCH/DELETE、通知全部已读），94 → 97。
   // 2026-09-30 二手闲置审核流：+1 审核决策（强制 Idempotency-Key）
   // 2026-10-04 通知退订偏好（B9）：+1 PUT /notification-preferences（全量替换 upsert，强制 Idempotency-Key）
-  // 2026-10-05 跑腿发单：+1 POST /errand/orders（发布跑腿单，强制 Idempotency-Key），101 → 102
-  expect(TABLE_WRITE_COUNT).toBe(102)
+  // 2026-10-05 跑腿发单：+1 POST /errand/orders（发布跑腿单，强制 Idempotency-Key），101 → 102。
+  // 2026-10-05 跑腿去支付：+1 POST /errand/orders/{id}/pay（无请求体，强制 Idempotency-Key），102 → 103
+  expect(TABLE_WRITE_COUNT).toBe(103)
   })
 
   it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {

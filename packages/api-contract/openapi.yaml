@@ -2162,6 +2162,37 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v2/errand/orders/{id}/pay:
+    parameters:
+      - $ref: '#/components/parameters/ClientVersion'
+      - $ref: '#/components/parameters/OrderIdPath'
+    post:
+      operationId: payErrandOrder
+      tags: [trade]
+      summary: 发布者为待支付跑腿单发起支付（建支付意图，不入账）
+      description: |
+        仅发布者、仅 UNPAID：镜像二手买家支付与钱包充值的支付意图模式创建 payment_order
+        （金额 = 跑腿费（服务端权威价），bizType=ERRAND，bizId=订单号，入账账户 = 平台担保户），
+        响应是契约 PaymentOrder 视图（status 通常为 PAYING）；钱是否到账由渠道回调与
+        PAYMENT_SUCCEEDED 事件链决定，本动作不推进订单状态、绝不伪装成功。
+        同一 Idempotency-Key 重放返回首次支付单。支付渠道未装配（该租户未登记商户号）时
+        503 CAPABILITY_NOT_CONFIGURED——刻意放在任何写之前：既不开钱包户也不建支付单，
+        不留永远等不到渠道的假单。
+      x-roles: [STUDENT]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 支付意图
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentOrder' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v2/errand/orders/{id}/accept:
     parameters:
       - $ref: '#/components/parameters/ClientVersion'
