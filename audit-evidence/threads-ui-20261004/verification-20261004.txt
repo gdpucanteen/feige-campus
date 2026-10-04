@@ -214,3 +214,15 @@ Threads UI 泳道（fg-threads-ui）验证记录 — 2026-10-04
     没有新跑真库证明；T8 那条"换夹留孤儿"仍未修、与本卡无关（本卡的撤销永远回到同一个夹，正好绕开 T8 的缺陷面）。
     真机 / H5 未验。
 
+9. T11 落链后复验（2026-10-05 01:49，在**提交后那份字节**上重跑，不是复用 8 节的读数）
+  动机：这笔提交走了 lint-staged（eslint --fix 会改我提交前刚测过的字节），
+        而 8 节的 dist 产物 mtime 01:40:56 **早于**源文件 mtime 01:44:13（探针还原重新落盘）——
+        单看时间戳无法证明"产物就是被测那份"，所以不靠推论，重建一遍。
+  字节对账：git status 只有 .swc 那个未跟踪构建二进制 ⇒ 工作树 == HEAD(7322974c)；
+        sha256 src/v2/pages/favorites/index.vue = 9a130a5def75…，与 8 节探针还原 sha **逐字相同**
+        ⇒ eslint --fix 实际没动这两个文件，测过的就是链上的。
+  选例：npx vitest run src/v2/pages/favorites/index.spec.ts → 12 passed (12)。
+  重建：npx taro build --type weapp → Compiled successfully in 437.63ms（dist/v2/pages/favorites/index.js 新 mtime 01:49:38）。
+  产物回看：ui-lookback.mjs 在新 dist 上 分母 53 条（判据 44 + 阳性对照 9），红 0 条。
+  ⇒ 至此 T11 的绿灯是"链上字节 → 现建产物 → 现跑探针"一圈，不再依赖提交前的那一份 dist。
+
