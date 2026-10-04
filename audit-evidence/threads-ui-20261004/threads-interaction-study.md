@@ -81,4 +81,4 @@
 | 通知：无分类 chips（只有「只看未读」） | `listNotifications` 已支持 `category` 参数；B9 的 `muted_kinds` 读侧已闭环 | 排队：纯前端可闭环 |
 | 主页：无内容标签页 | `GET /users/{id}/contents` 只有 cursor/limit | 排队：「回复/已收藏/已赞」三类需后端加分流参数 |
 | 发布：「谁能回复和引用」四档 + 先审后回 | 契约 `Visibility` 有档位，但"谁可回复/引用"与"先审"无字段 | 排队：**必须后端先立字段**，前端不得先做假开关 |
-| 收藏：取消收藏打的是 `removeReaction` | `favorites/index.vue:275` 用 FavoriteItem 的 id 冒充 reaction id；`/favorites/folders/{id}/items` 契约无删除路由 | 缺陷，待立项 |
+| 收藏：取消收藏打的是 `removeReaction` | ~~用 FavoriteItem 的 id 冒充 reaction id~~ **2026-10-04 复核推翻**：`FavoriteApplicationService:151/205` 放进 `FavoriteItemView` 第一位的就是 `reaction.reactionId()`（`favorite_item` 没有 id 列），`cancelById` 不限 kind 且 `revoke` 成对调 `unregisterFavoriteItem` ⇒ 这条调用是对的，契约不给 items 开 DELETE 是设计如此。**真缺陷换成了"换夹收藏留孤儿条目"**，判据与修法见 `threads-ui-retrofit-plan-20261004.md` §3 T8 | ~~缺陷，待立项~~ → 已纠偏，另立新缺陷（未实测） |
