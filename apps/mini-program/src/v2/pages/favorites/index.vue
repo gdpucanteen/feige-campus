@@ -6,6 +6,17 @@
     <feige-error-phase v-else-if="state === 'error'" :text="errorText" :kind="errorKind" @retry="load" />
 
     <view v-else class="v2-fav__body">
+      <!-- 撤销横幅（规格 §15 三件套）：常驻、不自动消失、只在用户明确处置后收起；失败就地把错误讲在这条上 -->
+      <view v-if="undo" class="v2-fav__undo">
+        <text class="v2-fav__undo-text">
+          {{ undoError ? `撤销失败：${undoError}` : `已从「${undo.folderName}」移除一条收藏` }}
+        </text>
+        <text class="v2-fav__undo-action" :class="{ 'v2-fav__undo-action--busy': undoing }" @tap="undoRemove">
+          {{ undoing ? '恢复中…' : '撤销' }}
+        </text>
+        <text class="v2-fav__undo-close" @tap="dismissUndo">×</text>
+      </view>
+
       <!-- 新建收藏夹 -->
       <view class="v2-fav__create">
         <input
@@ -81,7 +92,8 @@ import { useFontScale } from '../../shared/theme'
  */
 import { onMounted, ref } from 'vue'
 import Taro from '@tarojs/taro'
-import { createFavoriteFolder, deleteFavoriteFolder, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
+import { addFavoriteItem, createFavoriteFolder, deleteFavoriteFolder, listFavoriteFolders, listFavoriteItems, removeReaction, updateFavoriteFolder } from '../../services/api/content'
+import { generateIdempotencyKey } from '../../services/api/client'
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
 import { errorTextOf, formatDateTime, describePageError, type PageErrorKind, type PagePhase } from '../shared/page-utils'
 import FeigeErrorPhase from '../shared/FeigeErrorPhase.vue'
@@ -265,27 +277,61 @@ async function manageFolder(folder: FavoriteFolder): Promise<void> {
 /**
  * 取消收藏：FavoriteItem.id 就是收藏反应事实 ID，走既有 DELETE /reactions/{id}
  * （幂等撤回 + 条目表同步删除）。成功后就地移除并回扣夹计数。
+ *
+ * <p>形状按规格 §15/§18.4：**即时生效 + 常驻可撤销横幅**，不再弹确认框。代价小、反向通道现成
+ * （同夹 POST /favorites/folders/{id}/items 重放，复活路径会补登记条目——论坛 P1-N4①），
+ * 所以不该让用户为一次可逆动作多点一下。撤销失败必须如实留着横幅，不许说"已恢复"。
  */
+const undo = ref<{ folderId: string; folderName: string; targetType: FavoriteItem['targetType']; targetId: string } | null>(null)
+const undoing = ref(false)
+const undoError = ref('')
+
 async function removeItem(item: FavoriteItem): Promise<void> {
-  if (removingItemId.value) return
-  const confirmed = await Taro.showModal({ title: '取消收藏', content: '将从该收藏夹移除这条内容' })
-  if (!confirmed.confirm) return
+  const folder = selectedFolder.value
+  if (removingItemId.value || !folder) return
   removingItemId.value = item.id
   try {
     await removeReaction(item.id)
     folderItems.value = folderItems.value.filter((candidate) => candidate.id !== item.id)
-    const folder = selectedFolder.value
-    if (folder) {
-      selectedFolder.value = { ...folder, itemCount: Math.max(0, (folder.itemCount ?? 1) - 1) }
-      folders.value = folders.value.map((entry) =>
-        entry.id === folder.id ? { ...entry, itemCount: Math.max(0, (entry.itemCount ?? 1) - 1) } : entry)
-    }
-    Taro.showToast({ title: '已取消收藏', icon: 'none' })
+    selectedFolder.value = { ...folder, itemCount: Math.max(0, (folder.itemCount ?? 1) - 1) }
+    folders.value = folders.value.map((entry) =>
+      entry.id === folder.id ? { ...entry, itemCount: Math.max(0, (entry.itemCount ?? 1) - 1) } : entry)
+    // 目标夹记在横幅上而不是"当前视图"：用户可能先退回夹列表再点撤销
+    undo.value = { folderId: folder.id, folderName: folder.name, targetType: item.targetType, targetId: item.targetId }
+    undoError.value = ''
   } catch (cause) {
+    // 没做成的事不给"撤销"：条目仍在列表里，只报错误
     Taro.showToast({ title: errorTextOf(cause, '取消收藏失败'), icon: 'none' })
   } finally {
     removingItemId.value = ''
   }
+}
+
+async function undoRemove(): Promise<void> {
+  const pending = undo.value
+  if (!pending || undoing.value) return
+  undoing.value = true
+  undoError.value = ''
+  try {
+    await addFavoriteItem(pending.folderId, { targetType: pending.targetType, targetId: pending.targetId },
+      { idempotencyKey: generateIdempotencyKey() })
+    folders.value = folders.value.map((entry) =>
+      entry.id === pending.folderId ? { ...entry, itemCount: (entry.itemCount ?? 0) + 1 } : entry)
+    if (selectedFolder.value?.id === pending.folderId) {
+      // 条目顺序由服务端定，客户端不猜插位：直接重取这一夹
+      await openFolder(selectedFolder.value)
+    }
+    undo.value = null
+  } catch (cause) {
+    undoError.value = errorTextOf(cause, '恢复收藏失败')
+  } finally {
+    undoing.value = false
+  }
+}
+
+function dismissUndo(): void {
+  undo.value = null
+  undoError.value = ''
 }
 
 function closeFolder(): void {
@@ -325,6 +371,9 @@ defineExpose({
   folderItemsLoadingMore,
   folderItemsError,
   TARGET_TYPE_LABELS,
+  undo,
+  undoing,
+  undoError,
   openFolder,
   loadMoreItems,
   closeFolder,
@@ -362,6 +411,18 @@ onMounted(() => {
     &[disabled] { opacity: 0.45; }
   }
   &__create-error { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__undo {
+    display: flex; align-items: center; gap: 18rpx;
+    padding: 18rpx 24rpx; margin-bottom: 20rpx;
+    background: var(--feige-surface); border: 1rpx solid var(--feige-border-strong);
+    border-radius: var(--feige-radius-md);
+  }
+  &__undo-text { flex: 1; font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text); }
+  &__undo-action {
+    font-size: calc(26rpx * var(--feige-font-scale, 1)); font-weight: 700; color: var(--feige-primary);
+    &--busy { opacity: 0.55; }
+  }
+  &__undo-close { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); padding: 0 8rpx; }
   &__list { display: flex; flex-direction: column; gap: 16rpx; }
   &__items { display: flex; flex-direction: column; gap: 16rpx; }
   &__items-head { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; }

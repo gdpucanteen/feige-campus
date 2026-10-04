@@ -12,6 +12,8 @@ const notifyJs = readFileSync('dist/v2/pages/notifications/index.js', 'utf8')
 const notifyWxss = readFileSync('dist/v2/pages/notifications/index.wxss', 'utf8')
 const publishJs = readFileSync('dist/v2/pages/publish/index.js', 'utf8')
 const publishWxss = readFileSync('dist/v2/pages/publish/index.wxss', 'utf8')
+const favJs = readFileSync('dist/v2/pages/favorites/index.js', 'utf8')
+const favWxss = readFileSync('dist/v2/pages/favorites/index.wxss', 'utf8')
 // 全局样式（含 app.scss 的 @import 链）编译后进 app-origin.wxss，app.wxss 只是 @import 壳
 const appOrigin = readFileSync('dist/app-origin.wxss', 'utf8')
 
@@ -63,6 +65,17 @@ const checks = [
   ['publish: 遮罩 position:fixed 规则在页面 wxss', hasRule(publishWxss, '.v2-publish__leave-mask', 'position:fixed')],
   ['publish: 确认卡 560rpx 定宽规则在页面 wxss', hasRule(publishWxss, '.v2-publish__leave', '560rpx')],
   ['publish: 三枚按钮整宽规则在页面 wxss', hasRule(publishWxss, '.v2-publish__leave-btn', 'width:100%')],
+  // ---------- T11-favorites 取消收藏即时生效 + 撤销横幅 ----------
+  ['fav: 撤销横幅容器 class 进了页面 JS', has(favJs, 'v2-fav__undo')],
+  ['fav: 撤销动作键 class 进了页面 JS', has(favJs, 'v2-fav__undo-action')],
+  ['fav: 收起横幅的关闭键 class 进了页面 JS', has(favJs, 'v2-fav__undo-close')],
+  ['fav: 「撤销 / 恢复中…」两态文案进了页面 JS', has(favJs, '撤销') && has(favJs, '恢复中')],
+  ['fav: 撤销失败要把错误讲在横幅上（「撤销失败：」在页面 JS）', has(favJs, '撤销失败：')],
+  ['fav: 重放端点条目路径段 /items 在共用分片可达', has(commonJs, '/items')],
+  ['fav: 撤回端点段 reactions 在共用分片可达', has(commonJs, 'reactions')],
+  ['fav: 横幅样式规则落在页面 wxss', hasRule(favWxss, '.v2-fav__undo', 'display:flex')],
+  // 旧形状必须已从产物消失（改前这句在 showModal 的参数里，判据是红的）
+  ['fav: 旧"取消收藏先弹确认框"的文案已从页面 JS 消失', !has(favJs, '将从该收藏夹移除')],
 ]
 
 /**
@@ -98,6 +111,9 @@ const controls = [
   ['探针自证: publish 卡存在但 999rpx 不在其规则里 ⇒ hasRule 必须判假', !hasRule(publishWxss, '.v2-publish__leave', '999rpx')],
   ['探针自证: publish 页面 JS 里没有的类名必须判假', !has(publishJs, 'v2-publish__leave-definitely-absent')],
   ['探针自证: 前缀选择器不许串门（读 .a 不能拿到 .a-b 的规则体）', ruleBody('.a-b{width:999rpx}.a{width:560rpx}', '.a').includes('560rpx')],
+  ['探针自证: fav 横幅存在但 999rpx 不在其规则里 ⇒ hasRule 必须判假', !hasRule(favWxss, '.v2-fav__undo', '999rpx')],
+  ['探针自证: 真产物上也不许串门（.v2-fav__undo-text 里没有 display:flex）', !hasRule(favWxss, '.v2-fav__undo-text', 'display:flex')],
+  ['探针自证: fav 页面 JS 里没有的类名必须判假', !has(favJs, 'v2-fav__undo-definitely-absent')],
 ]
 
 let red = 0
