@@ -10,6 +10,8 @@ import type { components } from '../../../../../../packages/api-contract/generat
 type Schemas = components['schemas']
 export type SecondhandListing = Schemas['SecondhandListing']
 export type SecondhandOrder = Schemas['SecondhandOrder']
+export type SecondhandTransactionRating = Schemas['SecondhandTransactionRating']
+export type SecondhandTransactionRatingRequest = Schemas['SecondhandTransactionRatingRequest']
 /** 支付意图视图：POST /secondhand/orders/{id}/pay 返回 PaymentOrder（契约无独立 Payment schema）。 */
 export type PaymentOrder = Schemas['PaymentOrder']
 export type ErrandOrder = Schemas['ErrandOrder']
@@ -54,6 +56,7 @@ export const TRADE_PATHS = {
   orderComplete: (id: string) => `/api/v2/secondhand/orders/${id}/complete`,
   orderCancel: (id: string) => `/api/v2/secondhand/orders/${id}/cancel`,
   secondhandOrderPay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
+  orderRating: (id: string) => `/api/v2/secondhand/orders/${id}/rating`,
   arbitration: (id: string) => `/api/v2/secondhand/orders/${id}/arbitration`,
   pay: (id: string) => `/api/v2/secondhand/orders/${id}/pay`,
   errandOrders: '/api/v2/errand/orders',
@@ -171,6 +174,14 @@ export function paySecondhandOrder(orderId: string, options?: RequestOptions): P
 
 export function getSecondhandOrder(orderId: string, options?: RequestOptions): Promise<SecondhandOrder> {
   return apiClient.get<SecondhandOrder>(TRADE_PATHS.secondhandOrder(orderId), undefined, options)
+}
+
+export function rateSecondhandOrder(orderId: string, body: SecondhandTransactionRatingRequest, options?: RequestOptions): Promise<SecondhandTransactionRating> {
+  return apiClient.post<SecondhandTransactionRating>(TRADE_PATHS.orderRating(orderId), body, { skipRetry: true, ...options })
+}
+
+export function listSecondhandOrderRatings(orderId: string, options?: RequestOptions): Promise<SecondhandTransactionRating[]> {
+  return apiClient.get<SecondhandTransactionRating[]>(TRADE_PATHS.orderRating(orderId), undefined, options)
 }
 
 export function shipSecondhandOrder(orderId: string, body: Schemas['SecondhandShipRequest'], options?: RequestOptions): Promise<SecondhandOrder> {

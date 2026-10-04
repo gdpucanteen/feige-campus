@@ -1,20 +1,53 @@
-/**
- * 低代码运行时 API（V2）——页面渲染运行时按 pageKey 拉取当前 PUBLISHED 版本。
- *
- * 契约：GET /api/v2/lowcode/pages/{pageKey}/runtime（lowcodeRuntimePage）。
- * 缓存与降级语义在 ../lowcode/runtime/runtime-page-store（§7.4：最近一次已验证
- * 有效版本 → 安全兜底）；本文件只做传输。
+﻿/**
+ * Lowcode runtime API helpers shared by the page host and renderer.
+ * Asset IDs are resolved through the V2 media download-url contract; callers never
+ * manufacture CDN URLs and failures are surfaced as an empty source.
  */
 import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+import { getMediaDownloadUrl } from './content'
 import { apiClient, type RequestOptions } from './client'
 
 type LowcodeRuntimePage = components['schemas']['LowcodeRuntimePage']
+type AssetCacheEntry = { url: string; expiresAt: number }
 
-/** 拉取低代码页面当前线上发布版本（404 = 没有已发布版本，调用方走兜底）。 */
+const assetUrlCache = new Map<string, AssetCacheEntry>()
+const assetPending = new Map<string, Promise<string>>()
+
 export function fetchLowcodeRuntimePage(pageKey: string, options?: RequestOptions): Promise<LowcodeRuntimePage> {
   return apiClient.get<LowcodeRuntimePage>(
     `/api/v2/lowcode/pages/${encodeURIComponent(pageKey)}/runtime`,
     undefined,
     options,
   )
+}
+
+export function resolveLowcodeAsset(assetId: string, options?: RequestOptions): string | Promise<string> {
+  const normalizedId = assetId.trim()
+  if (!normalizedId) return ''
+
+  const cached = assetUrlCache.get(normalizedId)
+  if (cached && cached.expiresAt > Date.now() + 5_000) return cached.url
+
+  const pending = assetPending.get(normalizedId)
+  if (pending) return pending
+
+  const request = getMediaDownloadUrl(normalizedId, options)
+    .then((result) => {
+      const url = typeof result.url === 'string' ? result.url : ''
+      const expiresAt = Date.parse(result.expiresAt)
+      if (url) assetUrlCache.set(normalizedId, { url, expiresAt: Number.isFinite(expiresAt) ? expiresAt : Date.now() + 60_000 })
+      return url
+    })
+    .catch(() => '')
+    .finally(() => {
+      assetPending.delete(normalizedId)
+    })
+
+  assetPending.set(normalizedId, request)
+  return request
+}
+
+export function clearLowcodeAssetCache(): void {
+  assetUrlCache.clear()
+  assetPending.clear()
 }
