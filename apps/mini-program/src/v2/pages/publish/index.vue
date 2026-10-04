@@ -16,7 +16,7 @@
     <view v-else class="v2-publish__panel">
       <!-- Threads 式顶部操作条：取消 + 类型胶囊 + "发布"实心胶囊 -->
       <view class="v2-publish__topbar">
-        <text class="v2-publish__cancel" @tap="resetForAnother">取消</text>
+        <text class="v2-publish__cancel" @tap="requestLeave">取消</text>
         <view class="v2-publish__kinds">
           <text
             v-for="kind in KIND_OPTIONS"
@@ -101,6 +101,20 @@
 
       <text v-if="draftRestored" class="v2-publish__hint">已恢复上次未发布的草稿</text>
       <text v-if="validationText" class="v2-publish__error">{{ validationText }}</text>
+    </view>
+
+    <!--
+      离开确认（规格 §14）：正文非空才问，三枚整宽纵排。每一枚都 @tap.stop——
+      实测对手的层级取消是穿透的（子层取消会连带关掉整个面板），组件里要显式拦住。
+    -->
+    <view v-if="leaveSheetVisible" class="v2-publish__leave-mask" @tap="stayEditing">
+      <view class="v2-publish__leave" @tap.stop>
+        <text class="v2-publish__leave-title">存为草稿？</text>
+        <text class="v2-publish__leave-desc">草稿只留在这台设备上，下次进入本页可以继续编辑。</text>
+        <button class="feige-button v2-publish__leave-btn" @tap.stop="saveDraftAndLeave">保存</button>
+        <button class="feige-button feige-button--plain v2-publish__leave-btn" @tap.stop="discardDraftAndLeave">不保存</button>
+        <button class="feige-button feige-button--plain v2-publish__leave-btn" @tap.stop="stayEditing">取消</button>
+      </view>
     </view>
   </view>
 </template>
@@ -354,6 +368,46 @@ function resetForAnother(): void {
   state.value = 'empty'
 }
 
+// ---------- 离开（规格 §14「存为草稿？」）----------
+
+const leaveSheetVisible = ref(false)
+
+/**
+ * 草稿本来就在每次表单变更时落盘（比"只在这次回答不保存"更耐进程被杀），
+ * 这里的确认只决定**离开时留不留**，不是第一次保存的机会。空正文没什么可留，直接退。
+ */
+function requestLeave(): void {
+  if (form.value.body.trim().length > 0) {
+    leaveSheetVisible.value = true
+    return
+  }
+  leavePage()
+}
+
+function saveDraftAndLeave(): void {
+  leaveSheetVisible.value = false
+  Taro.setStorageSync(DRAFT_KEY, JSON.stringify(form.value))
+  leavePage()
+}
+
+function discardDraftAndLeave(): void {
+  leaveSheetVisible.value = false
+  Taro.removeStorageSync(DRAFT_KEY)
+  form.value = { kind: 'POST', title: '', body: '', anonymous: false }
+  mediaItems.value = []
+  draftRestored.value = false
+  leavePage()
+}
+
+function stayEditing(): void {
+  leaveSheetVisible.value = false
+}
+
+/** 直达本页时没有上一页可退，navigateBack 会失败——留在原地、内容不丢，比硬清更诚实。 */
+function leavePage(): void {
+  Taro.navigateBack({ delta: 1, fail: () => undefined })
+}
+
 defineExpose({
   state,
   errorText,
@@ -470,6 +524,20 @@ defineExpose({
   &__checkbox-icon { width: 24rpx; height: 24rpx; }
   &__hint { font-size: calc(24rpx * var(--feige-font-scale, 1)); color: var(--feige-text-tertiary); }
   &__error { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-danger); }
+  &__leave-mask {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex; align-items: center; justify-content: center;
+  }
+  &__leave {
+    width: 560rpx; padding: 34rpx 30rpx; box-sizing: border-box;
+    background: var(--feige-surface); border-radius: var(--feige-radius-lg);
+    box-shadow: var(--feige-shadow-soft);
+    display: flex; flex-direction: column; gap: 16rpx;
+  }
+  &__leave-title { font-size: calc(30rpx * var(--feige-font-scale, 1)); color: var(--feige-text); font-weight: 700; }
+  &__leave-desc { font-size: calc(25rpx * var(--feige-font-scale, 1)); color: var(--feige-text-secondary); line-height: 1.5; }
+  &__leave-btn { width: 100%; height: 84rpx; line-height: 84rpx; }
   &__primary {
     height: 92rpx; line-height: 92rpx; background: var(--feige-primary-grad); color: #fff;
     border: 0; border-radius: var(--feige-radius-lg); font-size: calc(30rpx * var(--feige-font-scale, 1)); font-weight: 600;

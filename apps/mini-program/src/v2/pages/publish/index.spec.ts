@@ -15,6 +15,7 @@ const { taro, contentApi, mediaApi } = vi.hoisted(() => ({
     removeStorageSync: vi.fn(),
     showToast: vi.fn(),
     navigateTo: vi.fn(),
+    navigateBack: vi.fn(),
     chooseMedia: vi.fn(),
   },
   contentApi: { createContent: vi.fn() },
@@ -306,6 +307,141 @@ describe('v2 发帖页 · 图片类型真实上传', () => {
     await vm.handlePublish()
     await flushPromises()
     expect(contentApi.createContent.mock.calls[0][0]).not.toHaveProperty('mediaIds')
+    wrapper.unmount()
+  })
+})
+
+describe('v2 发帖页 · 离开确认（存为草稿？）', () => {
+  // Threads 规格 §14：正文非空才问；三枚整宽纵排 保存/不保存/取消；子层取消不许穿透
+  it('取消（正文非空）→ 弹三按钮确认，内容不清、不退页', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '还没发的正文'
+    await flushPromises()
+
+    await wrapper.find('.v2-publish__cancel').trigger('tap')
+    await flushPromises()
+
+    expect(wrapper.find('.v2-publish__leave').exists()).toBe(true)
+    const labels = wrapper.findAll('.v2-publish__leave-btn').map((node) => node.text())
+    expect(labels).toEqual(['保存', '不保存', '取消'])
+    expect(vm.form.body).toBe('还没发的正文')
+    expect(taro.navigateBack).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('「保存」→ 草稿留在 storage 且退回上一页（清表单的隐式写不许覆盖它）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '要留的正文'
+    await flushPromises()
+    taro.setStorageSync.mockClear()
+
+    await wrapper.find('.v2-publish__cancel').trigger('tap')
+    await flushPromises()
+    await wrapper.findAll('.v2-publish__leave-btn')[0].trigger('tap')
+    await flushPromises()
+
+    expect(taro.navigateBack).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.v2-publish__leave').exists()).toBe(false)
+    // 确认之后的每一次写入都必须仍是"有正文"的草稿—— watcher 若在重置时补写空草稿，这里就红
+    for (const call of taro.setStorageSync.mock.calls) {
+      expect(String(call[1])).toContain('要留的正文')
+    }
+    wrapper.unmount()
+  })
+
+  it('「不保存」→ 清 storage 与表单后退回，且不再有补写', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '不要的正文'
+    await flushPromises()
+    taro.setStorageSync.mockClear()
+
+    await wrapper.find('.v2-publish__cancel').trigger('tap')
+    await flushPromises()
+    await wrapper.findAll('.v2-publish__leave-btn')[1].trigger('tap')
+    await flushPromises()
+
+    expect(taro.removeStorageSync).toHaveBeenCalledWith(DRAFT_KEY)
+    expect(vm.form.body).toBe('')
+    expect(taro.navigateBack).toHaveBeenCalledTimes(1)
+    // 清空表单会让 watcher 再落一次盘：那一次必须是空草稿，"不保存"不许留下任何正文
+    for (const call of taro.setStorageSync.mock.calls) {
+      const written = JSON.parse(String(call[1])) as { body?: string }
+      expect(written.body ?? '').toBe('')
+    }
+    wrapper.unmount()
+  })
+
+  it('sheet 里的「取消」只收面板：不穿透成页面取消，草稿原样留着', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '继续编辑'
+    await flushPromises()
+    taro.removeStorageSync.mockClear()
+    taro.navigateBack.mockClear()
+
+    await wrapper.find('.v2-publish__cancel').trigger('tap')
+    await flushPromises()
+    await wrapper.findAll('.v2-publish__leave-btn')[2].trigger('tap')
+    await flushPromises()
+
+    expect(wrapper.find('.v2-publish__leave').exists()).toBe(false)
+    expect(vm.form.body).toBe('继续编辑')
+    expect(taro.removeStorageSync).not.toHaveBeenCalled()
+    expect(taro.navigateBack).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('点遮罩 = 留在面板（层级取消不穿透）', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '遮罩测试'
+    await flushPromises()
+
+    await wrapper.find('.v2-publish__cancel').trigger('tap')
+    await flushPromises()
+    await wrapper.find('.v2-publish__leave-mask').trigger('tap')
+    await flushPromises()
+
+    expect(wrapper.find('.v2-publish__leave').exists()).toBe(false)
+    expect(vm.form.body).toBe('遮罩测试')
+    expect(taro.navigateBack).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('空正文时取消不问，直接退页', async () => {
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-publish__cancel').trigger('tap')
+    await flushPromises()
+
+    expect(wrapper.find('.v2-publish__leave').exists()).toBe(false)
+    expect(taro.navigateBack).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('navigateBack 失败（直进本页无历史）→ 留在原地且已保存的草稿不被抹掉', async () => {
+    const wrapper = await mountPage()
+    const vm = wrapper.vm as unknown as PublishVm
+    vm.form.body = '首屏就要离开'
+    await flushPromises()
+
+    await wrapper.find('.v2-publish__cancel').trigger('tap')
+    await flushPromises()
+    await wrapper.findAll('.v2-publish__leave-btn')[0].trigger('tap')
+    await flushPromises()
+
+    // 不假定 navigateBack 一定成功：把回调真的打一次，验"失败也没把内容清掉"
+    const options = taro.navigateBack.mock.calls[0][0] as { fail?: (error: unknown) => void }
+    expect(typeof options.fail).toBe('function')
+    options.fail?.({ errMsg: 'navigateBack:fail cannot navigate back at first page' })
+    await flushPromises()
+
+    expect(vm.form.body).toBe('首屏就要离开')
+    const lastWrite = taro.setStorageSync.mock.calls.at(-1)
+    expect(lastWrite?.[0]).toBe(DRAFT_KEY)
+    expect(String(lastWrite?.[1])).toContain('首屏就要离开')
     wrapper.unmount()
   })
 })

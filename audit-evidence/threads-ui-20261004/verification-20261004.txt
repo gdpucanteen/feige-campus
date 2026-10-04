@@ -118,3 +118,51 @@ Threads UI 泳道（fg-threads-ui）验证记录 — 2026-10-04
       或前端对每张图 Taro.getImageInfo（要下载域名白名单、每图多一次往返、首屏抖动）——两条都已登记在 plan §3.1 T1 修正项。
   仍未验：微信真机（无设备、appid 仍是 touristappid）、H5 构建（本轮只跑 weapp）。
 
+7. T3 发帖页「存为草稿？」离开确认（2026-10-05，泳道 feige-campus-threads-ui，node v22.23.3）
+  改前现状（读代码得出的缺陷，非猜）：pages/publish/index.vue 的 取消 直连 resetForAnother，
+  而 watch(form) 每次变更都把表单写回 storage ⇒ 取消 = 静默把草稿覆盖成空，正文不可恢复，且不问。
+  红测先行：新增 7 例（describe「v2 发帖页 · 离开确认（存为草稿？）」）
+    取消（正文非空）→ 弹三按钮确认，内容不清、不退页
+    「保存」→ 草稿留在 storage 且退回上一页（清表单的隐式写不许覆盖它）
+    「不保存」→ 清 storage 与表单后退回，且不再有补写
+    sheet 里的「取消」只收面板：不穿透成页面取消，草稿原样留着
+    点遮罩 = 留在面板（层级取消不穿透）
+    空正文时取消不问，直接退页
+    navigateBack 失败（直进本页无历史）→ 留在原地且已保存的草稿不被抹掉
+    —— 首跑读数：Tests 8 failed | 9 passed (17) = 本卡 7 条全红（红因都是"面板不存在"这一条第一红因）
+       + 1 条存量红（publish 标题门禁，见本节末"存量红的归属"）
+  实现后读数：
+    单文件 vitest            16 passed | 1 failed (17)   ← 那 1 条是存量红，见下
+    全量 vitest              500 passed | 3 failed (503)  ← 与 T1 那三条同名同因，无新红
+    vue-tsc                  仅 1 条存量 error（src/v2/pages/lowcode/index.vue:29，非本次文件）
+    eslint（两个改动文件）    exit 0
+    taro build --type weapp  Compiled successfully in 2.20s
+    产物回看 ui-lookback.mjs 分母 41 条（判据 35 + 阳性对照 6），红 0 条
+      本卡新增判据：遮罩 class / 三枚整宽按钮 class / 「存为草稿？」文案 / 保存·不保存·取消三文案 /
+                   navigateBack 调用在场 / 遮罩 position:fixed / 卡 560rpx / 按钮 width:100%
+  判据能不能红（变异实测，只打在 dist 产物上，源码不动）：
+    抹掉 v2-publish__leave-mask      → 红 1 条，且正是"遮罩 class"那条
+    确认卡 width:560rpx → 600rpx     → 红 1 条，且正是"560rpx 定宽"那条
+    navigateBack → navigateXXX       → 红 1 条，且正是"离开动作真的调了 navigateBack"那条
+    还原后两文件 readFileSync().equals() 均一致，复跑分母 41 红 0
+    跑具：apps/mini-program/probe-t3.mjs（一次性，读完读数后删除；不留在链上免得 CI 依赖 dist）
+  量具自己有两处被这次改动打回原形（先修量具再报绿）：
+    1) ruleBody 只按 indexOf 定位选择器 ⇒ `.v2-publish__leave` 会读到 `.v2-publish__leave-mask`
+       的规则体，一条本来成立的判据假红。改成"选择器后必须紧跟 { 或 ,"定界，并补一条阳性对照
+       （合成 css `.a-b{width:999rpx}.a{width:560rpx}` 读 .a 必须拿到 560rpx）证明边界真的有牙。
+    2) 我一开始写的两条"页面 WXML 里必须看得见 class"是假覆盖：Taro 的页面 wxml 只有
+       `<import src="../../../base.wxml"/>` + `<template is="taro_tmpl">` 两行（实测 83 字节，
+       grep -c leave = 0），节点树在页面 JS 里 ⇒ 那条"必须判假"的阳性对照永远绿。
+       两条判据合并成页面 JS 版，WXML 自证换成 JS 自证；分母从 42 收到 41。
+  能力边界（不许当成已验）：
+    "@tap.stop 拦住层级穿透"这条只在单测里钉（点 sheet 内取消/点遮罩都不退页、不清 storage）；
+    产物侧看不到它——grep catch:tap / catchtap 在 dist/v2/pages/publish/index.{js,wxml} 均 0 命中，
+    所以这条不能靠产物回看背书。真机手势与 H5 仍无设备/未跑。
+  存量红的归属（本卡不重复改，避免与并行流撞车）：
+    三条红 src/app.spec.ts、pages-trade/listing-publish、pages/publish 标题门禁
+    = 主树工作区里正在改的同一批文件（git status 显示并行流已把这三处标 M），
+    且我用"把 HEAD 那两个 blob 拷到 src/v2/pages/__pbcheck__/ 现跑"证明了
+    publish 标题那条在**未改动的 HEAD 上就红**（1 failed | 9 passed，10 例）——不是我引入的。
+    该测试的期望（"标题栏常驻"）与代码（v-if="form.kind !== 'POST'"）相反，
+    并行流的 WIP 已把测试改成"默认 POST 无标题栏，QUESTION 才有"，即门禁方向由他们定 ⇒ 泳道跟主树版本。
+
