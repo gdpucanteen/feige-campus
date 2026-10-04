@@ -89,7 +89,9 @@ C 的工作量按当前 30 节点 + 无输入 + 无翻页 + 无写动作的起�
 `vue-tsc` 只看本次文件 0 error → `eslint` → `taro build --type weapp` **Compiled successfully** →
 **产物回看**：`v-for` 节点的 class/中文落在页面 JS 的转义形态、`CONTENT_PATHS` 在 `common.js`，
 探针要带一条"不存在的类名必须判假"的阳性对照（本轮 `ui-lookback.mjs`，14/14）。
-微信真机与 H5 需另行验证；`@tarojs/taro-h5` 的 `showModal` 没有 `editable`（实测 `modal.js` 0 处 input/textarea），
+微信真机仍需另行验证；**H5 这一层本轮补上了"编得出来 + 产物对得上"的判据**（`h5-lookback.mjs` 分母 16 红 0，
+`rpx→rem` 因子在两份产物间中位 40.000000 处处一致，四张卡的关键口径与两段文案都在 H5 侧在场，
+读数与三条量具自伤见 `verification-20261004.txt` §11）——但 H5 **没有跑起来点过**，浏览器里的真实渲染与手势仍未验。`@tarojs/taro-h5` 的 `showModal` 没有 `editable`（实测 `modal.js` 0 处 input/textarea），
 凡依赖可编辑弹窗的能力在 H5 必须显式不提供（本轮转发的引用档就是这么处理的）。
 
 ## 5. 明确不做

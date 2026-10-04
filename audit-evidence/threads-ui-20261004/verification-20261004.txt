@@ -272,3 +272,50 @@ Threads UI 泳道（fg-threads-ui）验证记录 — 2026-10-04
        **不是**"缺失 0 处"（实测）。⇒ 这三条是防"0 命中长得像干净"的，判据本身宁可红也不要沉默。
   判据已可复跑：`node audit-evidence/threads-ui-20261004/chain-import-audit.mjs <ref>`，退出码 0 才算自足。
 
+11. H5 端产物回看（2026-10-05 02:2x，新跑具 `h5-lookback.mjs` + `h5-lookback-mutate.mjs`）
+  动机：规格 §19 有一条一直挂着——**H5 从没构建过**。四张卡（T6 chips / T1 胶片条 / T3 离开确认 /
+  T11 撤销横幅）过去只在 weapp 产物上验，H5 侧连"编不编得出来"都不知道。
+
+  构建读数：`npx taro build --type h5` → `webpack 5.104.1 compiled with 5 warnings in 11281 ms`，无 error。
+  5 条 warning 全是体积（`js/app.js` 454 KiB、`chunk/442.js` 539 KiB、`js/737.js` 360 KiB，entrypoint 848 KiB）
+  ——登记，不是本轮判据。
+
+  **撞到一条真坑（不是判据，是复跑姿势）**：H5 与 weapp **共用 `outputRoot = dist`**，H5 构建把 weapp
+  产物整片覆掉（`dist/app-origin.wxss`、`dist/common.js`、`dist/v2/pages/*/index.{js,wxss}` 全没了）。
+  这条顺带成了一发**免费对照**：weapp 产物没了之后 `ui-lookback.mjs` 报 `ENOENT … dist\v2\pages\feed\index.js`
+  且退出码 1——**响亮地失败，没有静默报绿**（实测）。⇒ 复跑必须先各留一份：构建 H5 → 快照 → 再构建 weapp。
+  快照位置 `/tmp/feige-h5-pristine` 与 `/tmp/feige-h5-dist`（各 62 文件、23 个 css 分片），
+  重建 weapp dist（434.81ms）后 `ui-lookback.mjs` 回到 **分母 53 条、红 0**。
+
+  `h5-lookback.mjs` 读数（node v22.23.3）：**分母 16 条（判据 11 + 阳性对照 5），红 0 条**。
+    H5 选择器 906 个、与 weapp 同名 139 个；`rpx→rem` 因子**中位 40.000000**（= 1rpx : 0.025rem），
+    可配平 469 对、比不了 47 处（同选择器同属性多义声明，只作提示不判红）。
+    在场判据：`.v2-notify__chips` 容器、`.v2-feed__strip` 仍 `white-space:nowrap`、
+    `.v2-publish__leave-mask` 仍 `position:fixed`、`.v2-publish__leave` 仍 `flex-direction:column`、
+    `.v2-fav__undo` 仍 `display:flex` + `.v2-fav__undo-action` 在场、
+    「存为草稿？」与「恢复中」两段文案进了 H5 的 js 分片、旧宫格类已从 H5 产物消失（否定判据）。
+  有牙验证 `h5-lookback-mutate.mjs`（只打在 /tmp 副本上，仓库源文件一个字节不碰）：
+    基线闸 退出码 0 / FAIL 0；三发刀各 **FAIL 1 条且点名该点名的那条**
+      掩膜 `position:fixed`→`relative` → 红「T3 离开确认掩膜」
+      胶片条格 `7.5rem`→`8rem`      → 红「rpx→rem 因子」（并打印偏离的选择器）
+      抹掉「恢复中」               → 红「T11 撤销横幅文案」
+    还原后复跑 退出码 0 / FAIL 0；还原判据用 **62 个文件的内容 sha256 指纹**，
+    另用 `diff -r pristine live` 独立复验一次：**退出码 0、差异 0 字节**。
+
+  量具本轮四处自伤（全是"红因归错地方"那一族，逐条记）：
+    ① `collect()` 少收 `.wxss` ⇒ weapp 侧**所有页面级选择器都读不到**，胶片条那条判据报红。
+       红是对的，但红因在清单少一档（与 §10 的漏 `.d.ts` 同族，第 2 次）。修后补一条肯定性对照
+       「weapp 页面级 wxss 必须在场」钉住它。
+    ② 因子配平按"取第一条同名的配"，遇上 `.v2-publish__input` 这种**一个选择器两条 `border`**
+       （基态 2rpx + 覆盖态 1rpx）配错档 ⇒ 因子 20 vs 中位 40 的**假红**（1470 对里约 1000 对是这种多义配出来的）。
+       改成"两侧各只声明一条才配平"，其余归**比不了**（只提示）。
+       ⇒ 配平对数从 1470 变 469、另计出 47 处比不了；**这两个分母不同源**（旧口径是"逐条乘法配"，
+       一个选择器两条 `border` 就能乘出好几对；新口径按"选择器 × 属性"三态归类），
+       所以 1470 − 469 不等于"丢了 1001 条判据"，别拿差值说话（本轮差点在这里写出一条假事实）。
+    ③ 对照循环一开始用"真值即红"的**整体反转**，可其中两条（不许串门、形状闸必须抛）希望的是真值
+       ⇒ 两条好对照被印成 FAIL。改成每条自带 `want`。
+    ④ 还原基准一开始写的是**尺寸**指纹——同字节数的改写躲得过 ⇒ 升级为内容 sha，并加 `diff -r` 独立复验。
+  仍未验（不许当成已验）：真机（iOS/Android 微信客户端）、浏览器里跑起来点一遍（H5 只到"编得出来 +
+  产物对得上"这一层）、H5 的 tabbar/路由壳——并行流在 `app.scss`/`app.ts` 上有 H5 全局导航的**未提交** WIP
+  （`主树新增、泳道没有`的那 155 行就是它），本泳道不接手也不替它背书。
+
