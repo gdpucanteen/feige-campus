@@ -60,30 +60,18 @@
             <view class="v2-feed__post-id" @tap.stop="openAuthor(item)">
               <text class="v2-feed__author">{{ item.author?.handle || '校园同学' }}</text>
               <view v-if="item.author?.verification === 'VERIFIED'" class="feige-i feige-i-verified-indigo v2-feed__verified" />
-              <text class="v2-feed__post-time">· {{ relativeTimeOf(item.createdAt) }}</text>
+              <text class="v2-feed__post-time feige-press" @tap.stop="openDetail(item.id)">· {{ relativeTimeOf(item.createdAt) }}</text>
             </view>
             <view class="v2-feed__post-more" @tap.stop="openCardMenu(item)"><text>···</text></view>
           </view>
           <text v-if="item.title" class="v2-feed__post-title">{{ item.title }}</text>
           <text class="v2-feed__post-body">{{ bodyOf(item) }}</text>
-          <!-- 图片：Threads 布局——1 图大卡 / 2 图双列 / 4 图 2×2 / 其余 3 列（第 5 张起 +N 蒙层） -->
-          <view v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover-wrap">
-            <image class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
-          </view>
-          <view v-else-if="coverUrlsOf(item).length === 2" class="v2-feed__grid v2-feed__grid--two">
-            <image v-for="(url, i) in coverUrlsOf(item)" :key="i" class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
-          </view>
-          <view v-else-if="coverUrlsOf(item).length === 4" class="v2-feed__grid v2-feed__grid--quad">
-            <image v-for="(url, i) in coverUrlsOf(item)" :key="i" class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
-          </view>
-          <view v-else-if="coverUrlsOf(item).length > 4" class="v2-feed__grid v2-feed__grid--trio">
-            <view v-for="(url, i) in coverUrlsOf(item).slice(0, 3)" :key="i" class="v2-feed__grid-cell">
-              <image class="v2-feed__grid-img" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
-              <view v-if="i === 2 && coverUrlsOf(item).length > 3" class="v2-feed__grid-more">
-                <text>+{{ coverUrlsOf(item).length - 3 }}</text>
-              </view>
-            </view>
-          </view>
+          <!-- 媒体按规格 §3：单图限高不限宽、无圆角；≥2 图进一条等高横向胶片条（不折行、不滑成宫格、不压成 +N 蒙层）。
+               契约 Media 不返回宽高 ⇒ 做不到"宽按原比例"，这里降级成等高定宽，不用假比例糊过去。 -->
+          <image v-if="coverUrlsOf(item).length === 1" class="v2-feed__post-cover" :src="coverUrlsOf(item)[0]" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+          <scroll-view v-else-if="coverUrlsOf(item).length > 1" class="v2-feed__strip" scroll-x>
+            <image v-for="(url, i) in coverUrlsOf(item)" :key="`${item.id}-${url}-${i}`" class="v2-feed__strip-cell" :src="url" mode="aspectFill" lazy-load @tap.stop="openDetail(item.id)" />
+          </scroll-view>
           <!-- 操作行：Threads 式图标 + 数字，点赞带弹跳动画 -->
           <view class="v2-feed__post-actions">
             <view class="v2-feed__act feige-press" @tap.stop="toggleLike(item)" @longpress.stop="openReactionPanel(item)">
@@ -538,14 +526,11 @@ onMounted(() => {
   color: var(--feige-text); font-size: calc(28rpx * var(--feige-font-scale, 1)); line-height: 1.45;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
 }
-.v2-feed__post-cover-wrap { margin-top: 4rpx; }
 .v2-feed__post-cover {
-  width: 100%; height: 420rpx;
-  border-radius: 20rpx;
+  /* 规格 §3 单图：限高不限宽、无圆角、无卡内边距（实测列 650 上高 430 ⇒ 高 ≈0.66 列宽） */
+  display: block; width: 100%; height: 460rpx; margin-top: 4rpx;
   background: var(--feige-surface-muted);
-  display: block;
 }
-/* ── 多图网格（Threads 规则）── */
 /* ── 操作行 ── */
 .v2-feed__post-actions { display: flex; align-items: center; gap: 48rpx; margin-top: 8rpx; }
 .v2-feed__act {
@@ -553,20 +538,18 @@ onMounted(() => {
   margin: 0; padding: 0; background: none; border: none; line-height: 1;
   color: var(--feige-text-tertiary);
 }
-.v2-feed__grid { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 4rpx; }
-.v2-feed__grid--two .v2-feed__grid-img,
-.v2-feed__grid--trio .v2-feed__grid-cell { width: calc(50% - 4rpx); }
-.v2-feed__grid--two .v2-feed__grid-img { height: 340rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
-.v2-feed__grid--quad .v2-feed__grid-img { width: calc(50% - 4rpx); height: 240rpx; border-radius: 16rpx; background: var(--feige-surface-muted); }
-.v2-feed__grid--trio .v2-feed__grid-cell { position: relative; }
-.v2-feed__grid--trio .v2-feed__grid-cell .v2-feed__grid-img { width: 100%; height: 240rpx; border-radius: 16rpx; background: var(--feige-surface-muted); display: block; }
-.v2-feed__grid-more {
-  position: absolute; inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  border-radius: 16rpx;
-  display: flex; align-items: center; justify-content: center;
-  text { color: #ffffff; font-size: calc(48rpx * var(--feige-font-scale, 1)); font-weight: 700; }
+/* ── 多图胶片条（规格 §3：等高、单行不折行、左右滑、无 +N 蒙层）── */
+.v2-feed__strip {
+  width: 100%; margin-top: 4rpx;
+  white-space: nowrap;
 }
+.v2-feed__strip-cell {
+  display: inline-block; vertical-align: top;
+  /* 实测高 280 / 列 650 ⇒ 等高 ≈0.43 列宽；宽取方图比例（契约无宽高，见模板注释） */
+  width: 228rpx; height: 300rpx; margin-right: 8rpx;
+  background: var(--feige-surface-muted);
+}
+.v2-feed__strip-cell:last-child { margin-right: 0; }
 /* ── 点赞弹跳动画（Threads 心形 scale 反弹）── */
 .v2-feed__act-icon { width: 36rpx; height: 36rpx; }
 /* 转发键用排版符号而不是 .feige-i 掩膜：图标表 icons.scss 尚不在提交链上，新造类名会和并行流分叉 */

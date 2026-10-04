@@ -382,6 +382,64 @@ describe('v2 首页瀑布流', () => {
     noMedia.unmount()
   })
 
+  // ---------- 媒体呈现（规格书 §3：单图限高不限宽、多图等高横向胶片条、无宫格、无 +N 蒙层）----------
+
+  it('五图卡片 → 一条横向胶片条含全部五格，且不出现宫格类与 +N 蒙层', async () => {
+    const many = ['m-1', 'm-2', 'm-3', 'm-4', 'm-5']
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { mediaIds: many })], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrl.mockImplementation((id: string) =>
+      Promise.resolve({ mediaId: id, url: `https://cdn.example.com/${id}`, expiresAt: '2026-09-20T09:00:00Z' }),
+    )
+    const wrapper = await mountPage()
+    expect(wrapper.findAll('.v2-feed__strip-cell')).toHaveLength(5)
+    expect(wrapper.find('.v2-feed__strip').exists()).toBe(true)
+    // 旧形状必须彻底消失：2×2 宫格、三列 + 蒙层、以及任何 v2-feed__grid* 类
+    expect(wrapper.find('.v2-feed__grid').exists()).toBe(false)
+    expect(wrapper.find('.v2-feed__grid-more').exists()).toBe(false)
+    expect(wrapper.html()).not.toContain('v2-feed__grid')
+    wrapper.unmount()
+  })
+
+  it('两图卡片 → 走同一条胶片条且两格都在（不再折成双列宫格）', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { mediaIds: ['m-1', 'm-2'] })], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrl.mockImplementation((id: string) =>
+      Promise.resolve({ mediaId: id, url: `https://cdn.example.com/${id}`, expiresAt: '2026-09-20T09:00:00Z' }),
+    )
+    const wrapper = await mountPage()
+    expect(wrapper.findAll('.v2-feed__strip-cell')).toHaveLength(2)
+    expect(wrapper.find('.v2-feed__strip').exists()).toBe(true)
+    expect(wrapper.find('.v2-feed__post-cover').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('单图卡片 → 限高不限宽的单图容器，不进胶片条', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-1', { mediaIds: ['m-1'] })], hasMore: false },
+    ]))
+    contentApi.getMediaDownloadUrl.mockResolvedValue({ mediaId: 'm-1', url: 'https://cdn.example.com/m-1', expiresAt: '2026-09-20T09:00:00Z' })
+    const wrapper = await mountPage()
+    expect(wrapper.find('.v2-feed__strip').exists()).toBe(false)
+    expect(wrapper.find('.v2-feed__post-cover').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  // ---------- 时间即链接（规格书 §13 第 1 条）----------
+
+  it('点时间戳进原帖详情，而不是进作者主页', async () => {
+    contentApi.feedPager.mockReturnValue(makePager([
+      { items: [content('c-time-1')], hasMore: false },
+    ]))
+    const wrapper = await mountPage()
+    await wrapper.find('.v2-feed__post-time').trigger('tap')
+    expect(taro.navigateTo).toHaveBeenCalledWith({ url: '/v2/pages/content-detail/index?id=c-time-1' })
+    expect(taro.navigateTo).not.toHaveBeenCalledWith({ url: '/v2/pages/user-profile/index?userId=u-1' })
+    wrapper.unmount()
+  })
+
   // ---------- 转发位（Threads 操作行第四键：赞/回复/转发/分享）----------
 
   it('转发位：卡片渲染转发键与 repostCount，ActionSheet 选「转发」→ repostContent(id,{rootContentId}) 且计数乐观 +1', async () => {

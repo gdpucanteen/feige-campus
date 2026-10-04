@@ -78,3 +78,43 @@ Threads UI 泳道（fg-threads-ui）验证记录 — 2026-10-04
   后端零改动，故未跑 mvn 测试与集成；staging/生产不可达，未验证。
   转发键用排版符号 ↻ 而不是 `.feige-i-*` 掩膜：icons.scss 不在提交链上，
     等并行流把它 add 之后可一行替换成掩膜图标（现在造新类名会和他们的表分叉）。
+
+6. T1 feed 媒体等高胶片条 + 时间戳链接（2026-10-04 深夜，红测先行；HEAD 起点 9b15ef46）
+
+  改前红（新用例先复现旧错误）：
+    × 五图卡片 → 一条横向胶片条含全部五格（AssertionError: expected [] to have a length of 5）
+    × 两图卡片 → 走同一条胶片条且两格都在（expected [] to have a length of 2）
+    × 点时间戳进原帖详情（navigateTo 实际收到 user-profile 的 URL）
+    ✓ 单图卡片 → 不进胶片条（回归钉，改前即绿，用来钉住"单图不并进条里"）
+  实现（只动 src/v2/pages/feed/index.vue + index.spec.ts）：
+    单图：`.v2-feed__post-cover` 限高不限宽 460rpx、**去掉 20rpx 圆角**（规格 §3 实测列 650 上高 430）
+    ≥2 图：`<scroll-view scroll-x>` 单行不折行、格等高 300rpx、定宽 228rpx、间隔 8rpx、无圆角；
+      **1/2/4/5+ 的三套宫格分支与 `+N` 蒙层整体删除**（规格 §12 更正 2 的落地）
+    时间戳：`.v2-feed__post-time` 挂 `@tap.stop="openDetail(item.id)"` + `.feige-press`
+  读数（node v22.23.3，在 apps/mini-program 下）：
+    feed 页 spec             25 passed（21 → 25，+4）
+    全量 vitest              3 failed | 493 passed (496)
+      三条红逐条 = src/app.spec.ts、src/v2/pages-trade/listing-publish/index.spec.ts、
+        src/v2/pages/publish/index.spec.ts（并行流的 page/spec 脱钩，本卡只碰 feed/* 两文件，
+        改动文件之外不可归因）；分母 492 → 496 正是新增 4 例，无新红。
+    vue-tsc                  仅 1 条存量 error（src/v2/pages/lowcode/index.vue:29，非本次文件）
+    eslint（两个改动文件）    exit 0
+    taro build --type weapp  Compiled successfully in 1.88s
+    产物回看 ui-lookback.mjs 分母 30 条（含 3 条阳性对照），红 0 条
+      新增判据：strip 轨 class / strip 格 class / 格等高 300rpx / 单图 460rpx 且该规则体内无 border-radius /
+               轨是**原生 scroll-view 组件** / 旧宫格类·+N 蒙层类·旧宫格样式三处"必须已从产物消失"
+    判据能不能红（可证伪实测）：
+      往 dist/v2/pages/feed/index.js 末尾注入 `v2-feed__grid v2-feed__grid-more`
+        → FAIL 旧宫格类已从页面 JS 消失、FAIL 旧 +N 蒙层类已从页面 JS 消失（分母 29，红 2）
+      还原备份后 → 红 0，且 `cmp` 备份与产物**字节一致**（变异只打在构建产物上，源码不动）
+      scroll-view 那条的"改前必红"改用源码侧证据钉：
+        git show HEAD:apps/mini-program/src/v2/pages/feed/index.vue | grep -c scroll-view = 0
+      hasRule 自带反向自证：拿旧规则 `height: 420rpx` 试 `460rpx` 必须判假
+        （防"选择器在场就算真"的空转——这是 [[feedback-verify-own-audit-instrument]] 里"0 命中四种故障"的一种）
+  契约缺口（显式降级，不摆假形状）：
+    Media / MediaDownloadUrl 不返回宽高（openapi.yaml:6848-6871 只有 mimeType/sizeBytes）
+    ⇒ 规格 §3 的"宽按原比例"客户端做不到，本卡降级为"等高 + 定宽 228rpx"；
+      要真按比例，得给 Media 补 width/height（服务端上传期量一次并落库），
+      或前端对每张图 Taro.getImageInfo（要下载域名白名单、每图多一次往返、首屏抖动）——两条都已登记在 plan §3.1 T1 修正项。
+  仍未验：微信真机（无设备、appid 仍是 touristappid）、H5 构建（本轮只跑 weapp）。
+
