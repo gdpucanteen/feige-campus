@@ -74,7 +74,9 @@ class JooqNotificationPreferenceGatewayTest {
     @Test
     @DisplayName("upsertMutedKinds：单条 upsert，重复键只更新退订集合与时间戳（邻居列不动）")
     void upsertReplacesMutedKindsOnly() {
-        gateway.upsertMutedKinds(accountId, java.util.Set.of("LIKE", "MENTION"));
+        // 故意反序传入：存储序必须字典序规范化（Set 迭代顺序随 JVM 随机，不得渗入 CSV）
+        gateway.upsertMutedKinds(accountId,
+                new java.util.LinkedHashSet<>(java.util.List.of("MENTION", "LIKE")));
 
         var executed = db.last();
         assertThat(executed.normalised()).contains("insert into");

@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import com.feige.v2.infrastructure.security.AesGcmCipher;
@@ -102,7 +103,9 @@ public final class JooqNotificationPreferenceGateway implements NotificationPref
     public void upsertMutedKinds(PublicId accountId, Set<String> mutedKinds) {
         Objects.requireNonNull(accountId, "accountId");
         Set<String> kinds = mutedKinds == null ? Set.of() : Set.copyOf(mutedKinds);
-        String csv = kinds.isEmpty() ? null : String.join(",", kinds);
+        // CSV 必须字典序规范化：Set 迭代顺序随 JVM 启动随机，同一集合两次写入若顺序不同，
+        // muted_kinds 上的字符串等值判断（变更检测/幂等重放）会把"没变更"误判成"变更"。
+        String csv = kinds.isEmpty() ? null : String.join(",", new TreeSet<>(kinds));
         java.time.OffsetDateTime now = java.time.OffsetDateTime.now(clock);
         // 首插只落主键+退订集合+时间戳：免打扰/渠道开关列吃表默认值，读侧「缺失列 = 默认开启」口径不变
         dsl.insertInto(PREFERENCE)
