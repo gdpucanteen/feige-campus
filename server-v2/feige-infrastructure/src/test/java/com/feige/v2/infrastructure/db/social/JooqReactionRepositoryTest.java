@@ -82,9 +82,22 @@ class JooqReactionRepositoryTest {
 
         assertThat(repository.insertIfNew(favorite)).contains(favorite);
 
-        assertThat(db.statementCount()).isEqualTo(2);
-        assertThat(db.executed().get(1).normalised()).startsWith("insert into `favorite_item`");
-        Object[] itemBindings = db.executed().get(1).bindings();
+        // 语句序：insert 事实 / 清本人其它夹的同目标条目（移动语义）/ 登记条目
+        assertThat(db.statementCount()).isEqualTo(3);
+        String purge = db.executed().get(1).normalised();
+        assertThat(purge).as("移动语义：登记前必须清掉旧夹的行，否则条目变成 2 行而事实只有 1 条")
+                .startsWith("delete from `favorite_item`");
+        // favorite_item 没有所有者列，归属只能经 favorite_folder.account_id 定位——少这层 join 就是越权删。
+        assertThat(purge).contains("`favorite_folder`").contains("`account_id`").contains("`folder_id` <> ?");
+        // 绑定序：content_id / target_type / 所有者 account_id（子查询）/ 保留的那个夹
+        Object[] purgeBindings = db.executed().get(1).bindings();
+        assertThat(purgeBindings).as("四条绑定：目标、类型、所有者、保留夹").hasSize(4);
+        assertThat(purgeBindings[0]).isEqualTo(UuidBytes.toBytes(favorite.targetId().uuid()));
+        assertThat(purgeBindings[1]).isEqualTo("CONTENT");
+        assertThat(purgeBindings[3]).as("folder_id <> ? 绑的正是请求指定的那个夹（只清其它夹）")
+                .isEqualTo(UuidBytes.toBytes(folderId.uuid()));
+        assertThat(db.executed().get(2).normalised()).startsWith("insert into `favorite_item`");
+        Object[] itemBindings = db.executed().get(2).bindings();
         assertThat(itemBindings[0]).isEqualTo(UuidBytes.toBytes(folderId.uuid()));
         assertThat(itemBindings[2]).isEqualTo(UuidBytes.toBytes(favorite.targetId().uuid()));
     }
@@ -125,7 +138,9 @@ class JooqReactionRepositoryTest {
         db.enqueueRows(ROW, rowOf(favorite, null));
 
         assertThat(repository.insertIfNew(favorite)).isEmpty();
-        assertThat(db.statementCount()).as("insert/重读/条目补登记").isEqualTo(3);
+        assertThat(db.statementCount()).as("insert/重读/清旧夹/条目补登记").isEqualTo(4);
+        assertThat(db.executed().get(2).normalised()).as("补登记前同样走移动语义")
+                .startsWith("delete from `favorite_item`");
         assertThat(db.last().normalised()).as("重放路径也必须补写 favorite_item")
                 .startsWith("insert into `favorite_item`");
     }
@@ -139,17 +154,20 @@ class JooqReactionRepositoryTest {
         db.enqueueDuplicateKey("uk_reaction");
         db.enqueueRows(ROW, rowOf(favorite, T0.minusSeconds(30)));
         db.enqueueUpdateCount(1);
-        // 队列对任何语句都消费：CAS 之后、回读之前的条目 INSERT 要显式喂一个影响行数
+        // 队列对任何语句都消费：CAS 之后、回读之前的"清旧夹 + 条目登记"要显式各喂一个影响行数
+        db.enqueueUpdateCount(1);
         db.enqueueUpdateCount(1);
         db.enqueueRows(ROW, rowOf(favorite, null));
 
         assertThat(repository.insertIfNew(favorite)).isPresent();
-        // 语句序：insert / 重读 / CAS / 条目登记 / 回读——条目登记夹在 CAS 与回读之间
-        assertThat(db.executed().get(3).normalised()).as("复活路径必须补写 favorite_item")
+        // 语句序：insert / 重读 / CAS / 清旧夹 / 条目登记 / 回读——条目登记夹在 CAS 与回读之间
+        assertThat(db.executed().get(3).normalised()).as("复活前按移动语义清旧夹")
+                .startsWith("delete from `favorite_item`");
+        assertThat(db.executed().get(4).normalised()).as("复活路径必须补写 favorite_item")
                 .startsWith("insert into `favorite_item`");
-        assertThat(db.executed().get(3).bindings()[0]).as("条目落调用方指定的夹")
+        assertThat(db.executed().get(4).bindings()[0]).as("条目落调用方指定的夹")
                 .isEqualTo(UuidBytes.toBytes(folderId.uuid()));
-        assertThat(db.statementCount()).isEqualTo(5);
+        assertThat(db.statementCount()).isEqualTo(6);
     }
 
     @Test

@@ -226,6 +226,64 @@ Threads UI 泳道（fg-threads-ui）验证记录 — 2026-10-04
   产物回看：ui-lookback.mjs 在新 dist 上 分母 53 条（判据 44 + 阳性对照 9），红 0 条。
   ⇒ 至此 T11 的绿灯是"链上字节 → 现建产物 → 现跑探针"一圈，不再依赖提交前的那一份 dist。
 
+12. T8 修法 A（移动语义）落地 + 真库判据（2026-10-05 03:0x，业主授权代拍 A/B）
+  拍板依据：B 要改 `uk_reaction`（迁移）并把 FAVORITE 从"一目标一事实"变成"一目标一夹一事实"，
+  `tally`/`publicCountable`/`existsInFolder`/`pageOfFolder` 与通知扇出语义全部要重判；A 无迁移、
+  与现有 DB 不变量同向（条目表 PK 含 folder_id 而事实槽唯一 ⇒ 本来就只能有一个夹）。
+
+  下手前提先量过（不是印象）：主树那五个反应文件的 hunk **全是纯插入**——
+  `JooqReactionRepository @@ -320,0`、`ReactionApplicationService @@ -2,0 / -158,0`、
+  `port/ReactionRepository @@ -51,0`、`V2ReactionController @@ -80,0 / -124,0`，
+  `SocialFixtures` 只有 `@@ -147` 是改行（`NotificationApplicationService` 多一个构造参数）。
+  我改的是 `FOLDER_ID`(:69–72)、`registerFavoriteItem`、`unregisterFavoriteItem` 与新增 `deleteFavoriteItems`，
+  与他们逐条错开 ⇒ 两棵树可以各写各的，合并时是不同 hunk。
+
+  改动三处：
+    ① 登记新夹之前先清"本人在其它夹的同一目标条目"（移动语义）。删除条件必须经
+       `favorite_folder.account_id` join 定位——`favorite_item` 没有所有者列，少这层就是越权删。
+    ② 取消收藏改成按"本人 + 该目标"全清，不再按回读到的那一个 folder 删（旧数据里的孤儿因此自愈）；
+       闸门由 `folderId == null` 换成 `kind().requiresFolder()`（语义而非巧合）。
+    ③ `FOLDER_ID` 相关子查询补 `order by i.created_at desc, i.folder_id desc`——§3 实测的"归属不确定"就出在
+       `limit 1` 没有排序。
+  另补契约文案（A 的代价）：`POST /api/v2/favorites/folders/{id}/items` 明写"同一目标只属于一个夹、
+  换夹即迁移、重复收藏幂等、取消收藏清本人在该目标上的全部条目"；纯 description，
+  `node scripts/v2/check-contract-sync.mjs` 退出码 0。
+
+  判据与读数（Docker 29.8.0 / MySQL 8.4 Testcontainers / node 无关；surefire 报告为准）：
+    新 IT `feige-bootstrap/.../FavoriteFolderMoveIT`（6 例）
+      **改前**：Tests run 5，红 3 条 —— `favorite_item` 行数 expected 1L **but was 2L**；
+        revoke 后 expected 0L **but was 1L**（删不掉的孤儿，和 §3 一次性探针的读数对上）；
+        归属连读 20 次不全是 B（不确定的 limit 1）。
+      **改后**：Tests run 6，Failures 0，BUILD SUCCESS。
+      两条 P1-N4 回归钉（重放补登记 / 复活回指定夹）**改前改后都绿** ⇒ 没有把旧修复改掉。
+      新增的第 6 例是**给我自己的新删除语句配的越权删钉**：另一个账号收藏同一内容的那一行，
+      在本人的两次换夹之后必须原样在场（该条不属于"红测先行"——旧代码根本不删，所以它改前也绿；
+      它的身份是"新写的删除条件不许过界"的回归钉，别记成缺陷复现）。
+    SQL 形状单测 `JooqReactionRepositoryTest`：随语句序更新（登记 2→3、重放 3→4、复活 5→6，
+      复活路径要给新的 DELETE 多喂一个影响行数，否则队列错位、回读拿不到行），
+      并加钉 DELETE 里带 `favorite_folder`/`account_id`/`folder_id <> ?` 且"保留的正是请求夹"。**12 例全绿**。
+    `mvn -o -pl feige-social test`：**44 例全绿**（`SocialFixtures` 内存替身同步走移动语义 `registerIntoFolder`）。
+    同族真库旁路回归 `ProfilePrivacyReadPathsIT`（也碰 favorite）：**6 例全绿**。
+
+  归因（一条不是我引入的红）：`JooqNotificationPreferenceGatewayTest.upsertReplacesMutedKindsOnly`
+  全量跑时红（expected "LIKE,MENTION" / was "MENTION,LIKE"，集合序依赖），**单跑绿**。
+  定罪方法：临时树 `git worktree add --detach ../feige-t8-attr HEAD` 上跑**全量** feige-infrastructure
+  ⇒ 同一红点逐字复现（777 跑 1 红）；而 `git log d7f96837..HEAD -- <gateway 主/测两文件>` **为空**
+  ⇒ 泳道一行没动过它，归主树 B9 那条链。临时树用完已 `git worktree remove --force` 删除
+  （里面只有 target/ 构建产物，`git status --porcelain` 排除 target/ 后为空可证）。
+  ⚠ 顺带一条量具教训：第一次归因用 `-pl feige-infrastructure` **不带 `-am`**，在临时树里编译失败——
+  那**不是**测试结果，别把"构建挂了"读成"这条红不是我"。归因必须看得到 `Tests run:` 行才算数。
+
+  本轮另一处自己的假红（第 5 次同族）：给新 DELETE 写绑定时用了
+  `assertThat(bindings).anyMatch(v -> v.equals(UuidBytes.toBytes(...)))` —— `byte[]` 的 `equals` 是**引用相等**，
+  于是"保留的正是请求指定的那个夹"这条恒假。改成按下标 + AssertJ 的深比较（`isEqualTo` 对数组按内容比）。
+  ⇒ 拿数组当绑定值断言时，先问"这条比较有没有牙"。
+
+  仍未验（不许当成已验）：同一个人**并发**换夹（A→B 与 A→C 同时发生）没有压测，本轮只在单线程序列上证语义；
+  staging/生产没有迁移所以无迁移演练，但**存量孤儿数据**要靠"用户点一次取消收藏"自愈，没有后台清理任务；
+  真机与 H5 浏览器渲染的口径不变（见 §11）。复跑命令：
+  `mvn -B -ntp -o -Pintegration -pl feige-bootstrap -am test -Dtest=FavoriteFolderMoveIT -Dsurefire.failIfNoSpecifiedTests=false`
+
 10. 链上依赖自足性审计（2026-10-05 02:0x，新跑具 `chain-import-audit.mjs`）
   问题不是"页面渲染对不对"，而是"**那一笔提交单独拉出来还构不构得起来**"——本泳道踩过一次实伤：
   共享件被已提交页面 import，却从未 `git add`。工作树里文件在 ⇒ 构建照过、测试照绿，谁都没察觉；
