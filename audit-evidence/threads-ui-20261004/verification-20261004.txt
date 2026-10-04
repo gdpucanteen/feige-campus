@@ -226,3 +226,49 @@ Threads UI 泳道（fg-threads-ui）验证记录 — 2026-10-04
   产物回看：ui-lookback.mjs 在新 dist 上 分母 53 条（判据 44 + 阳性对照 9），红 0 条。
   ⇒ 至此 T11 的绿灯是"链上字节 → 现建产物 → 现跑探针"一圈，不再依赖提交前的那一份 dist。
 
+10. 链上依赖自足性审计（2026-10-05 02:0x，新跑具 `chain-import-audit.mjs`）
+  问题不是"页面渲染对不对"，而是"**那一笔提交单独拉出来还构不构得起来**"——本泳道踩过一次实伤：
+  共享件被已提交页面 import，却从未 `git add`。工作树里文件在 ⇒ 构建照过、测试照绿，谁都没察觉；
+  干净检出（CI、别人、发布机）第一次构建就崩。⇒ 判据坐标必须是**提交树**（`git ls-tree`），
+  用 `fs.existsSync` 在这一案上是瞎的（它量的是工作树）。
+  跑具口径：扫 `<ref>` 上 `apps/mini-program/src` 下 `.vue/.ts/.scss`，从**那一棵树自己的**
+  `config/index.ts` 现读 alias 表（`@`、`@feige/api-core`、`@feige/page-renderer-schema`），
+  把 `from/require/import/@import` 的说明符逐个解析成"该树是否跟踪该文件"；外部裸包名单列，不算缺失。
+  两条"解析器空转"闸：`说明符 0 条` 与 `本地解析成功 0 条` 都直接 throw——否则"缺失 0 处"
+  长得和"什么都没认出来"一模一样。
+
+  读数量（node v22.23.3）：
+    自证 --selftest：分母 13 条，红 0 条（含 2 条"该红必须红"的缺失样例与 1 条 .d.ts 命中钉）
+    d7f96837（合并目标尖端）  跟踪 2588 / 扫描 124 / 说明符 373 / 本地解析 232 / 外部 123 ⇒ **缺失 18 处，退出码 1**
+    db3bc31b（泳道第一笔功能提交）同上 ⇒ 缺失 18 处
+    622975c3（T0 补链）           跟踪 2593 / 本地解析 251 ⇒ **缺失 0 处**
+    fg-threads-ui（本泳道 HEAD）  跟踪 2600 / 本地解析 253 ⇒ **缺失 0 处**
+  18 处按目标去重：`../shared/FeigeErrorPhase.vue` 13 处 + `../../pages/shared/FeigeErrorPhase.vue` 4 处
+  + `./index.utils`（`pages-trade/listing-publish/index.vue`）1 处。
+
+  ⇒ **结论（这是别人家的问题，不是泳道的）**：合并目标 `codex/lowcode-platform-foundation` 的尖端
+  `d7f96837` **自身不自足**——`FeigeErrorPhase.vue` 与 `listing-publish/index.utils.ts` 从未进链，
+  却被链上 17 处 import 指着。主树此刻能构得起来，只是因为这两个文件躺在**未跟踪**状态。
+  干净检出、CI 从零构建、或谁把那笔提交单独 cherry-pick 出来，都会在解析阶段就失败。
+  泳道 T0 已补齐**同内容**的两份（§5 的 sha 对账：`e07537e82500`、`583e99e124e7` 与主树工作树逐字节相同），
+  所以合 `fg-threads-ui` 会顺带修好它；若他们先 `git add` 这两个文件，也是同一份内容，两条路都行。
+  旁证（同一条 grep 的正负对照）：`git ls-tree -r d7f96837` 里 `errorphase`/`index.utils` **0 命中**，
+  而 `pages/shared` 目录本身看得见 `ReactionPanel.vue`/`page-utils.spec.ts` ⇒ 不是搜索姿势瞎；
+  同一条 grep 在 `fg-threads-ui` 上两个文件都命中。
+
+  量具本轮两处自伤（都是"先按旧口径跑一遍"才现形）：
+    ① 第一跑直接崩：`git grep -E` 吃的是 **POSIX ERE**，我把 JS 正则的 `(?:…)` 原样塞进去 ⇒
+       `Invalid preceding regular expression`。这条是响亮的失败，算好事。
+       顺带钉住另一条：`git grep` **零命中时退出码是 1**，execFileSync 会抛 ⇒ 必须接住并落到
+       "说明符 0 条 ⇒ 结论作废"那条闸，绝不能把崩溃误读成"审计通过"。
+    ② 更危险的一条是**静默假红**：扩展名表漏 `.d.ts`，于是 `…/generated/typescript/schema`
+       （真文件 `schema.d.ts`，且它**是跟踪文件**）在链上 HEAD 上报出 **24 处"缺失"**。
+       差点被我写成"链上依赖不齐"。⇒ 整批同类缺失先怀疑解析表而不是被检对象；已在自证里补一条
+       "省略扩展名要能命中 .d.ts"的钉（现跑自证分母 12 → 13，红 0）。
+    ③ 三条"不许把空转读成干净"的闸都**现场打过实弹**，不是只写在代码里：
+       不带 ref 参数 ⇒ 打印用法并退出码 **1**（实测）；
+       把根提交 `a368e648`（那会儿还没有 `apps/mini-program/src`）当被审树 ⇒ 打印
+       "跟踪 1 个 / 扫描 0 / 说明符 0"后 **throw**，报的是"一条说明符都没抓到 ⇒ 本次结论作废"，
+       **不是**"缺失 0 处"（实测）。⇒ 这三条是防"0 命中长得像干净"的，判据本身宁可红也不要沉默。
+  判据已可复跑：`node audit-evidence/threads-ui-20261004/chain-import-audit.mjs <ref>`，退出码 0 才算自足。
+
